@@ -16,6 +16,7 @@ import { planarOffset } from "./openOffset";
 import { pullPlanar } from "./pullPlanar";
 import { projectFrame } from "./projectFrame";
 import { projectMeshPolyline } from "../core/geometry/projectMeshPolyline";
+import { extrusionCap } from "../core/geometry/planarRing";
 import { circularSamples } from "./circularSamples";
 import { curveChain } from "./selChain";
 import type { CameraPreset, RhinoUnitSystem, CurveData, DisplayMode, TriMeshData, Vec3, ViewportLayout } from "../types/blueprint";
@@ -2216,17 +2217,27 @@ function handlePlan(c: NormCtx): true {
   return done(c, "result", `Plan: planarized ${meshes.length} mesh(es) + ${curves.length} curve(s) onto their best-fit plane through the centroid.`);
 }
 function handlePlanarSrf(c: NormCtx): true {
-  const cv = firstTargetCurve(c);
-  if (cv && curvePts(cv).length >= 3) {
+  const selected = targetCurves(c);
+  if (selected.length > 1) return done(c, "error", "PlanarSrf: select one closed outline.");
+  const cv = selected[0] ?? (c.curves().length ? null : c.selectedCurve());
+  if (cv) {
     const pts = curvePts(cv);
-    const cen = centroidPts(pts);
-    const tris: Array<[P3, P3, P3]> = [];
-    const seq = cv.closed ? pts : pts;
-    for (let i = 0; i + 1 < seq.length; i++) tris.push([cen, seq[i] as P3, seq[i + 1] as P3]);
-    if (cv.closed && seq.length > 2) tris.push([cen, seq[seq.length - 1] as P3, seq[0] as P3]);
+    const repeated = pts.length > 1 && pts[0].every((n,i) => n === pts[pts.length-1][i]);
+    if (repeated) pts.pop();
+    if ((!cv.closed && !repeated) || pts.length < 3 || pts.some(p=>!p.every(Number.isFinite)) ||
+        new Set(pts.map(p=>p.join(","))).size !== pts.length)
+      return done(c, "error", "PlanarSrf: select a closed outline without duplicate vertices.");
+    // The arithmetic center of a concave profile can lie outside the face.
+    // Reuse the proven extrusion lid rather than drawing a fan over its notch.
+    const lid = extrusionCap(pts);
+    if (!lid) return done(c, "error", "PlanarSrf: the outline must be simple and planar.");
+    const tris: Array<[P3,P3,P3]> = lid.center
+      ? pts.map((p,i)=>[lid.center!,p,pts[(i+1)%pts.length]])
+      : lid.faces.map(([a,b,d])=>[pts[a],pts[b],pts[d]]);
     const mesh = soupMesh(`PlanarSrf (${cv.name ?? "curve"})`, tris, cv.layer ?? c.activeLayer());
+    mesh.edges = pts.flatMap((p,i)=>[p,pts[(i+1)%pts.length]]);
     c.addMesh(mesh, "PlanarSrf");
-    return done(c, "result", `PlanarSrf: planar fan surface from “${cv.name ?? "curve"}” (${pts.length} boundary points).`);
+    return done(c, "result", `PlanarSrf: created a planar surface with ${pts.length} boundary edges.`);
   }
   const m = firstTargetMesh(c);
   const width = optNum(c, ["Width"], m ? (meshBounds(m)?.size[0] ?? 20) : 20);
