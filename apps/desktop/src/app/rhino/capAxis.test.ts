@@ -137,3 +137,52 @@ it("does not partially cap an offset, tapered, holed, inverted or multi-opening 
     expect(input).toEqual(original);
   }
 });
+
+it.each([["circle", Array.from({length:64}, (_,i)=>[3*Math.cos(i*Math.PI/32),3*Math.sin(i*Math.PI/32)])],
+  ["rotated rectangle", [[0,0],[2,1],[.5,4],[-1.5,3]]],
+  ["concave with a collinear knot", [[0,0],[3,0],[6,0],[6,1],[1,1],[1,4],[0,4]]]
+] as const)("caps a certified %s without moving or welding walls",(_name, xy)=>{
+  const points = xy.map(([x,y])=>toVec3([x,y,0]));
+  const shell = {...straightTube(2,4), ...extrudeCurveMesh({kind:"Polyline",closed:true,points},toVec3([0,0,4]),false)};
+  const original = structuredClone(shell);
+  const result = capAxis(shell);
+  expect(shell).toEqual(original);
+  expect(result.positions.slice(0,shell.positions.length)).toEqual(shell.positions);
+  expect(result.indices.slice(0,shell.indices.length)).toEqual(shell.indices);
+  expect(result.positions.length-shell.positions.length).toBe(2*xy.length);
+  expect(result.indices.length-shell.indices.length).toBe(6*(xy.length-2));
+  const twiceArea=xy.reduce((s,[x,y],i)=>s+x*xy[(i+1)%xy.length][1]-y*xy[(i+1)%xy.length][0],0);
+  const stats=computeMeshStats(result);
+  expect(stats.volume).toBeCloseTo(twiceArea*2,9);
+  expect(canMeasureVolume(result,stats.volume)).toBe(true);
+});
+
+it("preserves exact coincident render tuple splits, and distinctly refuses oblique planes",()=>{
+  const points=([[0,0,0],[2,1,0],[.5,4,0],[-1.5,3,0]] as Pt[]).map(toVec3);
+  const shell=extrudeCurveMesh({kind:"Polyline",closed:true,points},toVec3([0,0,4]),false);
+  const split={...shell,positions:shell.indices.map(i=>shell.positions[i]),normals:shell.indices.map(i=>shell.normals[i]),
+    indices:shell.indices.map((_,i)=>i)};
+  const out=capAxis(split);
+  expect(out.positions.slice(0,24)).toEqual(split.positions);
+  expect(computeMeshStats(out).volume).toBeCloseTo(30,9);
+  const obliquePoints=([[0,0,0],[2,0,0],[2,2.4,1.8],[0,2.4,1.8]] as Pt[]).map(toVec3);
+  const oblique=extrudeCurveMesh({kind:"Polyline",closed:true,points:obliquePoints},toVec3([0,-2.4,3.2]),false);
+  expect(()=>capAxis(oblique)).toThrow(/axis-plane/);
+});
+
+it("refuses crossed planar profiles and four openings from nested straight shells",()=>{
+  const make=(xy:Pt[])=>extrudeCurveMesh({kind:"Polyline",closed:true,points:xy.map(toVec3)},toVec3([0,0,4]),false);
+  const cross=make([[0,0,0],[4,4,0],[0,4,0],[3,0,0]]);
+  expect(()=>capAxis(cross)).toThrow();
+  const outer=straightTube(2,4), inner=make([[.5,.5,0],[1.5,.5,0],[1.5,2.5,0],[.5,2.5,0]]);
+  const nested={...outer,positions:[...outer.positions,...inner.positions],normals:[...outer.normals,...inner.normals],
+    indices:[...outer.indices,...inner.indices.map(i=>i+outer.positions.length)]};
+  expect(()=>capAxis(nested)).toThrow();
+});
+
+it("does not certify almost-matching rims by geometric tolerance",()=>{
+  const points=([[0,0,0],[2,1,0],[.5,4,0],[-1.5,3,0]] as Pt[]).map(toVec3);
+  const shell=extrudeCurveMesh({kind:"Polyline",closed:true,points},toVec3([0,0,4]),false);
+  const almost={...shell,positions:shell.positions.map(([x,y,z]):Pt=>[x===0&&y===0&&z===4?1e-10:x,y,z])};
+  expect(()=>capAxis(almost)).toThrow();
+});

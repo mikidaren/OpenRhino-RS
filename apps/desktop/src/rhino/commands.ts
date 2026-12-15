@@ -422,8 +422,8 @@ export const RHINO_COMMAND_CATALOG: RhinoCommandSpec[] = [
   }),
   c({
     name: "Cap", aliases: ["CapHoles"], category: "Solid",
-    summary: "Close one supported planar mesh opening or both rectangular ends of one straight box shell",
-    prompt: "Cap — select one standalone mesh with a convex or orthogonal L-shaped axis-plane opening, or two matching ends of an axis-aligned rectangular shell",
+    summary: "Close one supported planar mesh opening or both matching axis-plane ends of one straight shell",
+    prompt: "Cap — select one standalone mesh with a convex or orthogonal L-shaped axis-plane opening, or two matching axis-plane ends of one certified straight shell",
   }),
   c({
     name: "BooleanSplit", aliases: [], category: "Boolean",

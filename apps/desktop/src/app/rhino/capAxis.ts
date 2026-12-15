@@ -1,4 +1,5 @@
 import { crossPt, subPt, type Pt } from "../../core/geometry/math";
+import { capStraightEnds } from "./capStraightEnds";
 import { axisBox } from "../../core/geometry/axisBox";
 import { computeMeshStats } from "../../core/geometry/localOps";
 import { canMeasureVolume } from "../../core/meshVolumeGate";
@@ -31,7 +32,7 @@ function lFan(ps:Pt[], axis:number) {
   return {center,sign};
 }
 
-// The only supported multi-boundary case. Use the final box certificate to
+// Keep the existing axis-box fast path. Use the final box certificate to
 // prove all six complete axis rectangles and edge connectivity, not just the
 // two rings' equal bounds. Do not move or weld any of the authored side mesh.
 function capRectangularEnds(mesh:TriMeshData, first:Pt[], second:Pt[]):TriMeshData {
@@ -107,9 +108,13 @@ export function stageAxisCap(mesh:TriMeshData):{mesh:TriMeshData; openings:1|2} 
   };
   const ring=readRing(), ps=ring.map(i=>points[i]);
   if(next.size){
-    const second=readRing().map(i=>points[i]);
-    if(next.size) throw Error("Cap supports one planar opening or two matching rectangular ends.");
-    return {mesh:capRectangularEnds(mesh,ps,second),openings:2};
+    const second=readRing();
+    if(next.size) throw Error("Cap supports one planar opening or two matching ends of one straight shell.");
+    try {
+      return {mesh:capRectangularEnds(mesh,ps,second.map(i=>points[i])),openings:2};
+    } catch {
+      return {mesh:capStraightEnds(mesh,points,indices.map(i=>remap[i]),ring,second),openings:2};
+    }
   }
   const axis=[0,1,2].find(k=>ps.every(p=>p[k]===ps[0][k]));
   if(axis===undefined) throw Error("Boundary must lie on a single axis plane.");
