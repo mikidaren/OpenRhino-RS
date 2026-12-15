@@ -49,3 +49,14 @@ it("refuses repeated or degenerate profiles before preview or commit", () => {
     expect(applyInteractivePoint(session,[0,0,1],"SLAB",[]).status).toBe("cancel");
   }
 });
+
+it.each([2,-2])("can create only the sidewalls of a closed profile at signed height %s", height => {
+  const original = structuredClone(slab);
+  const open = extrudeCurveLocal(slab, height, false);
+  expect(computeMeshStats(open).triangles).toBe(8);
+  expect(computeMeshStats(open).area).toBeCloseTo(40);
+  expect(hasClosedTriangleShell(open)).toBe(false);
+  expect(new Set(open.positions.map(p => p[2]))).toEqual(new Set([0,height]));
+  expect(slab).toEqual(original);
+  expect(hasClosedTriangleShell(extrudeCurveLocal(slab, height))).toBe(true);
+});

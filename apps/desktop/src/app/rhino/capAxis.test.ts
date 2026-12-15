@@ -4,6 +4,8 @@ import { canMeasureVolume } from "../../core/meshVolumeGate";
 import { computeMeshStats } from "../../core/geometry/localOps";
 import { splitPatch } from "./splitMesh";
 import { capAxis } from "./capAxis";
+import { extrudeCurveMesh } from "../../core/geometry/meshBuilders";
+import { toVec3, type Pt } from "../../core/geometry/math";
 
 const box={...subdCageToMesh({...createSubDBoxCage(2,2,2),smooth:false},"shell"),layer:"壳",opacity:0.6};
 function halves(axis:number){
@@ -86,4 +88,52 @@ it("rejects an inward L shell and a pinched elbow",()=>{
   const pinched=structuredClone(m);
   for(const p of pinched.positions) p[0]*=1e-10;
   expect(()=>capAxis(pinched)).toThrow();
+});
+
+function straightTube(axis: number, signedHeight: number) {
+  const points=[[0,0],[2,0],[2,3],[0,3]].map(([x,y])=>{
+    const p:Pt=[0,0,0];
+    p[(axis+1)%3]=x;
+    p[(axis+2)%3]=y;
+    return toVec3(p);
+  });
+  const direction:Pt=[0,0,0]; direction[axis]=signedHeight;
+  const mesh=extrudeCurveMesh({kind:"Polyline",closed:true,points},toVec3(direction),false);
+  return {...mesh,id:"tube",name:"Original tube",layer:"shell",opacity:.6};
+}
+
+it("caps both opposite ends of a straight rectangular tube along every world axis and height sign",()=>{
+  for(const axis of [0,1,2]) for(const height of [4,-4]){
+    const shell=straightTube(axis,height), original=structuredClone(shell);
+    const open=computeMeshStats(shell);
+    expect(open.area).toBeCloseTo(40,10);
+    expect(canMeasureVolume(shell,open.volume)).toBe(false);
+    const solid=capAxis(shell), stats=computeMeshStats(solid);
+    expect(shell).toEqual(original);
+    expect(solid).toMatchObject({id:shell.id,name:shell.name,layer:shell.layer,opacity:.6,edges:shell.edges});
+    expect(solid.indices.slice(0,shell.indices.length)).toEqual(shell.indices);
+    expect(solid.positions.slice(0,shell.positions.length)).toEqual(shell.positions);
+    expect(solid.normals.slice(0,shell.normals.length)).toEqual(shell.normals);
+    expect(stats.triangles).toBe(12);
+    expect(stats.area).toBeCloseTo(52,10);
+    expect(stats.volume).toBeCloseTo(24,10);
+    expect(canMeasureVolume(solid,stats.volume)).toBe(true);
+  }
+});
+
+it("does not partially cap an offset, tapered, holed, inverted or multi-opening non-prism shell",()=>{
+  const shell=straightTube(2,4);
+  const movedEnd={...shell,positions:shell.positions.map(([x,y,z]):Pt=>[x+(z===4?.25:0),y,z])};
+  const taperedEnd={...shell,positions:shell.positions.map(([x,y,z]):Pt=>[x===2&&z===4?1.7:x,y,z])};
+  const warpedEnd={...shell,positions:shell.positions.map(([x,y,z]):Pt=>[x,y,x===2&&y===3&&z===4?4.125:z])};
+  const holed={...shell,indices:shell.indices.slice(3)};
+  const reversed={...shell,indices:shell.indices.map((v,i,a)=>i%3===1?a[i+1]:i%3===2?a[i-1]:v)};
+  const [half]=halves(2);
+  const disjoint={...half,positions:[...half.positions,...half.positions.map(([x,y,z]):Pt=>[x+10,y,z])],
+    normals:[...half.normals,...half.normals],indices:[...half.indices,...half.indices.map(i=>i+half.positions.length)]};
+  for(const input of [movedEnd,taperedEnd,warpedEnd,holed,reversed,disjoint]){
+    const original=structuredClone(input);
+    expect(()=>capAxis(input)).toThrow();
+    expect(input).toEqual(original);
+  }
 });

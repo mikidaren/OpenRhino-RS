@@ -1,4 +1,5 @@
 import { crossPt, subPt, type Pt } from "../../core/geometry/math";
+import { axisBox } from "../../core/geometry/axisBox";
 import { computeMeshStats } from "../../core/geometry/localOps";
 import { canMeasureVolume } from "../../core/meshVolumeGate";
 import type { TriMeshData } from "../../types/blueprint";
@@ -30,9 +31,41 @@ function lFan(ps:Pt[], axis:number) {
   return {center,sign};
 }
 
-// Deliberately only one convex or orthogonal L opening. Exact position keys
-// support split triangle soup without moving vertices or welding nearby seams.
+// The only supported multi-boundary case. Use the final box certificate to
+// prove all six complete axis rectangles and edge connectivity, not just the
+// two rings' equal bounds. Do not move or weld any of the authored side mesh.
+function capRectangularEnds(mesh:TriMeshData, first:Pt[], second:Pt[]):TriMeshData {
+  const unsupported = () => Error("Two openings require matching opposite ends of one straight axis-aligned rectangular shell.");
+  if (mesh.indices.length !== 24 || first.length !== 4 || second.length !== 4 ||
+      new Set(mesh.indices).size !== mesh.positions.length) throw unsupported();
+  const axis = [0,1,2].find(k=>first.every(p=>p[k]===first[0][k]) &&
+    second.every(p=>p[k]===second[0][k]) && first[0][k]!==second[0][k]);
+  if (axis === undefined) throw unsupported();
+
+  const out={...mesh,positions:mesh.positions.slice(),indices:mesh.indices.slice(),normals:mesh.normals.slice()};
+  for(const ring of [first,second]){
+    const area = crossPt(subPt(ring[1],ring[0]),subPt(ring[2],ring[0]))[axis];
+    if (!area || !Number.isFinite(area)) throw unsupported();
+    const normal:Pt=[0,0,0]; normal[axis]=Math.sign(area);
+    const start=out.positions.length;
+    for(const p of ring){out.positions.push([...p]);out.normals.push([...normal]);}
+    out.indices.push(start,start+1,start+2,start,start+2,start+3);
+  }
+  const box=axisBox(out);
+  if(!box) throw unsupported();
+  const expected=box.hi.reduce((volume,hi,i)=>volume*(hi-box.lo[i]),1);
+  const {volume}=computeMeshStats(out);
+  if(!(expected>0 && Number.isFinite(expected) && volume>0 && Math.abs(volume-expected)<=expected*1e-10))
+    throw Error("Did not produce one outward closed rectangular shell.");
+  return out;
+}
+
 export function capAxis(mesh:TriMeshData):TriMeshData {
+  return stageAxisCap(mesh).mesh;
+}
+
+// Exact position keys support split triangle soup without moving side vertices.
+export function stageAxisCap(mesh:TriMeshData):{mesh:TriMeshData; openings:1|2} {
   const {positions,indices,normals}=mesh;
   if(!indices.length || indices.length%3 || indices.length>300000 || positions.length>300000 ||
     positions.length!==normals.length || mesh.vertexColors || mesh.heatmapMeta || mesh.bakeSource)
@@ -59,17 +92,25 @@ export function capAxis(mesh:TriMeshData):TriMeshData {
   if(open.size<3||open.size>512) throw Error("Need one opening with 3–512 edges.");
   const next=new Map(open.values());
   if(next.size!==open.size) throw Error("Branched opening.");
-  const ring:number[]=[];
-  let v=next.keys().next().value!;
-  const start=v;
-  while(next.has(v)) {
-    ring.push(v);
-    const w=next.get(v)!;
-    next.delete(v);
-    v=w;
+  const readRing=()=>{
+    const ring:number[]=[];
+    const start=next.keys().next().value!;
+    let v=start;
+    while(next.has(v)) {
+      ring.push(v);
+      const w=next.get(v)!;
+      next.delete(v);
+      v=w;
+    }
+    if(v!==start) throw Error("Need a closed boundary.");
+    return ring;
+  };
+  const ring=readRing(), ps=ring.map(i=>points[i]);
+  if(next.size){
+    const second=readRing().map(i=>points[i]);
+    if(next.size) throw Error("Cap supports one planar opening or two matching rectangular ends.");
+    return {mesh:capRectangularEnds(mesh,ps,second),openings:2};
   }
-  if(v!==start || next.size) throw Error("Need one closed boundary only.");
-  const ps=ring.map(i=>points[i]);
   const axis=[0,1,2].find(k=>ps.every(p=>p[k]===ps[0][k]));
   if(axis===undefined) throw Error("Boundary must lie on a single axis plane.");
   const elbow=lFan(ps,axis);
@@ -99,5 +140,5 @@ export function capAxis(mesh:TriMeshData):TriMeshData {
   }
   const {volume}=computeMeshStats(out);
   if(!(volume>0) || !canMeasureVolume(out,volume)) throw Error("Did not produce one oriented closed shell.");
-  return out;
+  return {mesh:out,openings:1};
 }

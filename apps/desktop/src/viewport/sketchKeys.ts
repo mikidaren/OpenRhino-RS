@@ -19,5 +19,5 @@ export function sketchKey(e: SketchKey, state: "idle" | "drawing" | "busy") {
   const tool = tools.get(e.key.toLowerCase());
   if (!tool) return null;
   if (e.repeat) return "consume";
-  return state === "idle" ? tool : null;
+  return tool;
 }

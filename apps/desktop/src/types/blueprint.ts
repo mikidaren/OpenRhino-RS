@@ -401,6 +401,8 @@ export type ComponentDelta =
 export interface InteractiveSessionState {
   /** Captured for a two-corner Rectangle on an explicitly set CPlane. */
   rectanglePlane?: import("../viewport/cplane").CPlaneState;
+  /** SU-only: the confirmed rectangle births a face in this document/layer. */
+  sketchRectangleFace?: { session: object; revision: number; layer: string };
   /** Ephemeral, held only until this Polyline command ends. */
   facePlane?: import("../rhino/facePlane").FacePlane;
   chamferPick?: { first?: CurveData; values: { a:number; b:number; trim:boolean } };

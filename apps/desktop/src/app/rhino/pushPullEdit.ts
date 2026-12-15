@@ -1,6 +1,7 @@
 import type { LayerState } from "../types";
 import type { SubObjectSelection, TriMeshData } from "../../types/blueprint";
 import { preparePushPull } from "../../rhino/arch";
+import { prepareRectangularSurfacePull } from "../../core/geometry/extrudePlanarSurface";
 
 interface Scene {
   meshes: readonly TriMeshData[];
@@ -28,13 +29,15 @@ type Candidate =
 
 /** One pointer gesture or typed invocation. Face and mesh identity are revision
  * tokens: scene edits replace meshes and Undo resets the component selection. */
-export function beginPushPull(source: TriMeshData, face: SubObjectSelection, extrude: boolean, current: () => boolean = () => true) {
+export function beginPushPull(source: TriMeshData, face: SubObjectSelection, extrude: boolean,
+  current: () => boolean = () => true, sketchRectangle = false) {
   if (face.kind !== "face" || face.controlComponent || source.id !== face.meshId ||
       !face.triangleIndices.length || face.triangleIndices.some(i =>
         !Number.isInteger(i) || i < 0 || i * 3 + 2 >= source.indices.length)) {
     throw new Error("Select one current mesh face.");
   }
-  const plan = preparePushPull(source, face, extrude);
+  const rectangular = sketchRectangle && extrude ? prepareRectangularSurfacePull(source, face) : undefined;
+  const plan = rectangular ? {verified:true,evaluate:rectangular} : preparePushPull(source, face, extrude);
   let latest: Candidate | undefined;
   let closed = false;
   function preview(distance: number): Candidate {
@@ -93,9 +96,9 @@ export function captureFacePick(face: SubObjectSelection, read: () => FaceDocume
       !live.selectedMeshIds.length && !live.selectedCurveIds.length &&
       editableFaceSource(face.meshId, live) === source;
   }
-  const begin = (sub: SubObjectSelection, extrude: boolean, hit?: TriMeshData) => {
+  const begin = (sub: SubObjectSelection, extrude: boolean, hit?: TriMeshData, sketchRectangle = false) => {
     if (sub !== face || (hit && hit !== source) || !current()) return;
-    return beginPushPull(source, face, extrude, current);
+    return beginPushPull(source, face, extrude, current, sketchRectangle);
   };
   return Object.assign(begin, { current });
 }

@@ -41,6 +41,26 @@ export function pullProjection(face: SubObjectSelection, ray: Ray) {
 const delta = (a: Point, b: Point) => Math.hypot(a.clientX-b.clientX, a.clientY-b.clientY);
 const consume = (e: Event) => { e.preventDefault(); e.stopImmediatePropagation(); };
 
+/** The focused P gesture validates the same camera, pane and projection.
+ * Orbit controls may normalize an idle pose by a few floating-point ulps. */
+export function sameSketchPullView(captured: string, current: string): boolean {
+  if (current === captured) return true;
+  const a = captured.split(","), b = current.split(",");
+  if (a.length !== 28 || b.length !== a.length) return false;
+  for (let i = 0; i < a.length; i++) {
+    if (a[i] === b[i]) continue;
+    // UUID (0), pane rectangle (1..4) and projection matrix (12..27)
+    // must all match exactly. Only the world position/quaternion may drift.
+    if (i < 5 || i > 11) return false;
+    const oldPose = Number(a[i]), newPose = Number(b[i]);
+    if (!Number.isFinite(oldPose) || !Number.isFinite(newPose)) return false;
+    const magnitude = Math.max(1, Math.abs(oldPose), Math.abs(newPose));
+    const tolerance = i < 8 ? Math.max(1e-8, 64 * Number.EPSILON * magnitude) : 1e-12;
+    if (Math.abs(oldPose - newPose) > tolerance) return false;
+  }
+  return true;
+}
+
 // Installed only on the focused SketchUp model canvas. No document-level
 // key mapping: P in the command bar still belongs to the command parser.
 export function installSketchPull(canvas: HTMLCanvasElement, view: View) {
@@ -67,7 +87,7 @@ export function installSketchPull(canvas: HTMLCanvasElement, view: View) {
   function current() {
     if (!tool) return false;
     const key = view.key();
-    if (!key || tool.phase === "closed" || (target && target.key !== key)) {
+    if (!key || tool.phase === "closed" || (target && !sameSketchPullView(target.key, key))) {
       end();
       return false;
     }
@@ -98,21 +118,25 @@ export function installSketchPull(canvas: HTMLCanvasElement, view: View) {
       }
     });
   }
+  function start() {
+    if (tool || view.owner.mode !== "idle" || document.activeElement !== canvas ||
+        document.querySelector('dialog[open], [aria-modal="true"]:not([hidden])')) return false;
+    const host = view.host();
+    if (!host) return false;
+    tool = host.begin(!!view.key());
+    if (tool) {
+      view.hint("Pick a rectangle face, box face or extrusion cap · Esc cancels", "选择矩形面、盒体表面或直挤出封盖 · Esc 取消");
+      frame = requestAnimationFrame(tick);
+    }
+    return true;
+  }
   function key(e: KeyboardEvent) {
     if (document.activeElement !== canvas || e.defaultPrevented || isCommandImeKey(e)) return;
     if (e.key === "Enter" && e.repeat && consumedEnter) { consume(e); return; }
     consumedEnter = false;
     if (e.ctrlKey || e.metaKey || e.altKey || e.shiftKey) { end(); return; }
     if (!tool) {
-      if (e.key.toLowerCase() !== "p" || e.repeat || view.owner.mode !== "idle" ||
-          document.querySelector('dialog[open], [aria-modal="true"]:not([hidden])')) return;
-      const host = view.host();
-      if (!host) return;
-      consume(e);
-      tool = host.begin(!!view.key());
-      if (!tool) return;
-      view.hint("Pick a box face or an extrusion cap · Esc cancels", "选择盒体表面或直挤出封盖 · Esc 取消");
-      frame = requestAnimationFrame(tick);
+      if (e.key.toLowerCase() === "p" && !e.repeat && start()) consume(e);
       return;
     }
     consume(e);
@@ -175,7 +199,7 @@ export function installSketchPull(canvas: HTMLCanvasElement, view: View) {
       } catch { /* Incomplete or invalid region: stay in pick mode. */ }
       host.clear(hit.face);
     }
-    view.hint("Pick an editable box face or cap at an angle", "请斜视点选可编辑盒体的面或直挤出封盖");
+    view.hint("Pick an editable rectangle, box face or cap at an angle", "请斜视点选可编辑矩形面、盒体表面或直挤出封盖");
   }
   function dbl(e: MouseEvent) { if (swallowDoubleClick) consume(e); }
   function cancel(e: PointerEvent) { if (press?.pointerId === e.pointerId) end(); }
@@ -189,7 +213,7 @@ export function installSketchPull(canvas: HTMLCanvasElement, view: View) {
   canvas.addEventListener("wheel",end,true);
   canvas.addEventListener("blur",end);
   window.addEventListener("blur",end);
-  return () => {
+  function dispose() {
     end();
     canvas.removeEventListener("keydown",key);
     canvas.removeEventListener("pointerdown",down,true);
@@ -201,5 +225,6 @@ export function installSketchPull(canvas: HTMLCanvasElement, view: View) {
     canvas.removeEventListener("wheel",end,true);
     canvas.removeEventListener("blur",end);
     window.removeEventListener("blur",end);
-  };
+  }
+  return {start, dispose};
 }

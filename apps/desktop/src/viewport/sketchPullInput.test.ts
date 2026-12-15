@@ -2,7 +2,7 @@ import { Ray, Vector3 } from "three";
 import { expect, it } from "vitest";
 import { makeBox } from "../core/geometry/meshBuilders";
 import { extractCoplanarFaceRegion } from "../rhino/arch";
-import { pullProjection } from "./sketchPullInput";
+import { pullProjection, sameSketchPullView } from "./sketchPullInput";
 
 const mesh = makeBox(8,7,6,{x:0,y:0,z:0});
 const face = Array.from({length:12},(_,i)=>extractCoplanarFaceRegion(mesh,i)!).find(f=>f.normal[2]===1)!;
@@ -18,4 +18,17 @@ it("measures signed distance through the picked point instead of the centroid", 
 
 it("does not invent a drag depth for an end-on face", () => {
   expect(pullProjection(face, new Ray(new Vector3(2,-1,10), new Vector3(0,0,-1)))).toBeUndefined();
+});
+
+
+it("keeps a sketch pull alive for idle pose roundoff but not real navigation", () => {
+  const frame = (camera = "camera-1", x = 61, q = 0.32, width = 860, zoom = 1) =>
+    [camera, 52,146,width,579, x,-61,48, 0.5,0.2,q,0.77, zoom,...Array(15).fill(0)].join(",");
+  const original = frame();
+  expect(sameSketchPullView(original, frame("camera-1",61 + 6e-13,0.32 + 5e-15))).toBe(true);
+  expect(sameSketchPullView(original, frame("camera-1",61 + 1e-4))).toBe(false);
+  expect(sameSketchPullView(original, frame("camera-1",61,0.32 + 1e-6))).toBe(false);
+  expect(sameSketchPullView(original, frame("camera-2"))).toBe(false);
+  expect(sameSketchPullView(original, frame("camera-1",61,0.32,861))).toBe(false);
+  expect(sameSketchPullView(original, frame("camera-1",61,0.32,860,1.001))).toBe(false);
 });

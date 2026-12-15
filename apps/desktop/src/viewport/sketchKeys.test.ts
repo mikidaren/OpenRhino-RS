@@ -1,11 +1,12 @@
 import { expect, it } from "vitest";
 import { sketchKey } from "./sketchKeys";
 
-it("only starts interactive drawing and transform tools from idle, never a default PushPull", () => {
+it("starts or switches ordinary viewport tools, never acting as the Push/Pull picker", () => {
   for (const [key, name] of [["l", "Line"], ["R", "Rectangle"], ["c", "Circle"], ["m", "Move"], ["Q", "Rotate"], ["s", "Scale"]]) {
     expect(sketchKey({key}, "idle")).toBe(name);
     expect(sketchKey({key}, "busy")).toBeNull();
-    expect(sketchKey({key}, "drawing")).toBeNull();
+    expect(sketchKey({key}, "drawing")).toBe(name);
+    expect(sketchKey({key, repeat: true}, "drawing")).toBe("consume");
     expect(sketchKey({key, repeat: true}, "idle")).toBe("consume");
   }
   expect(sketchKey({key:"p"}, "idle")).toBeNull();
