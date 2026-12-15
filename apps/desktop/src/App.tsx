@@ -142,8 +142,7 @@ import { releaseLayerIsolation, stageLayerIsolation, type LayerIsolationState } 
 import { readDxf } from "./cad/readDxf";
 import { decodeDxfImport, DXF_ENCODING_ERROR, dxfEncodingGuidance } from "./cad/decodeDxfImport";
 import { DWG_PILOT_MAX_BYTES, DWG_PILOT_MIN_BYTES, readCadSource } from "./cad/readCadSource";
-import type { PendingCadCalibrationImport } from "./cad/pendingCadCalibrationImport";
-import type { PreviewCalibrationRequest } from "./cad/calibrationRawPreview";
+import type { CalibrationImportConfirmation, PendingCadCalibrationImport } from "./cad/pendingCadCalibrationImport";
 import type { CadImportOptions, CadParsedDocument, DwgHeaderInfo } from "./cad/tomoCad";
 import {
   DEFAULT_ARCH_LEVELS,
@@ -4541,7 +4540,7 @@ export default function App() {
   );
 
   const handleConfirmCadImport = useCallback(
-    async (options: CadImportOptions, retain=false, calibrationDraft?:PreviewCalibrationRequest) => {
+    async (options: CadImportOptions, retain=false, calibrationDraft?:CalibrationImportConfirmation) => {
       if (!cadImportModalState?.parsedDoc || retainedCadClaim.current) return;
       if (cadImportModalState.pilot && (!cadImportModalState.pilot.current() || exactRegistry.current)) {
         log("error","ImportCAD: document changed. Choose the DWG again.");
@@ -4556,12 +4555,12 @@ export default function App() {
       const restart=zh ? "工程已改变。重新选择 DXF 文件以继续。" : "The project changed. Reopen the DXF to continue.";
       let paperRecords=0;
       if(calibrationDraft){
-        if(retain || !calibration) return;
+        if(retain || !calibration || !calibrationDraft.current()) return;
         const claim={};
         retainedCadClaim.current=claim;
         try {
-          verifiedCalibration=await calibration.validate(calibrationDraft,options);
-          if(retainedCadClaim.current!==claim) return;
+          verifiedCalibration=await calibration.validate(calibrationDraft.request,options);
+          if(retainedCadClaim.current!==claim || !calibrationDraft.current()) return;
           if(!calibration.current()) throw Error("CAD_CALIBRATION_EXPIRED");
         } catch {
           if(retainedCadClaim.current!==claim) return;

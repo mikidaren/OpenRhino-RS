@@ -2,6 +2,7 @@ import {calibrateCadByKnownLength} from "./calibrateCadByKnownLength";
 import {readCalibrationSource,type PreviewCalibrationRequest,type PreviewSource} from "./calibrationRawPreview";
 import type {CadImportOptions,CadParsedDocument,CadSceneImportResult} from "./tomoCad";
 
+export type CalibrationImportConfirmation=Readonly<{request:PreviewCalibrationRequest; current:()=>boolean}>;
 export type PendingCadCalibrationImport=NonNullable<ReturnType<typeof createPendingCadCalibrationImport>>;
 const equalPoint=(a:readonly number[]|undefined,b:readonly number[])=>a?.length===3 && a.every((n,i)=>n===b[i]);
 
@@ -17,7 +18,7 @@ export function createPendingCadCalibrationImport(file:File,doc:CadParsedDocumen
   let cached:Promise<PreviewSource>|undefined;
   async function preview(){
     if(!current()) throw Error("CAD_CALIBRATION_EXPIRED");
-    const src=await (cached??=readCalibrationSource(file,1).then(raw=>{
+    const src=await (cached??=readCalibrationSource(file,1,true).then(raw=>{
       if(raw.lines.length!==doc.entities.length || raw.lines.some((line,i)=>{
         const entity=doc.entities[i]!;
         return line.layer!==entity.layer || !equalPoint(entity.start,line.start) || !equalPoint(entity.end,line.end);

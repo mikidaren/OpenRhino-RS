@@ -2,7 +2,7 @@ import React, { useEffect, useMemo, useRef, useState } from "react";
 import { Layers, Upload, CheckSquare, Square, AlertTriangle, Compass, X, FileCode2 } from "lucide-react";
 import { CadCalibrationProof } from "./CadCalibrationProof";
 import { calibrateCadByKnownLength } from "../cad/calibrateCadByKnownLength";
-import type { PendingCadCalibrationImport } from "../cad/pendingCadCalibrationImport";
+import type { CalibrationImportConfirmation, PendingCadCalibrationImport } from "../cad/pendingCadCalibrationImport";
 import type { PreviewCalibrationRequest } from "../cad/calibrationRawPreview";
 import { hatchNotice } from "../cad/hatchNotices";
 import type { CadImportOptions, CadParsedDocument, DwgHeaderInfo } from "../cad/tomoCad";
@@ -35,7 +35,7 @@ export interface CadImportModalProps {
   zh?: boolean;
   onConfirm: (options: CadImportOptions) => void;
   calibration?: PendingCadCalibrationImport;
-  onConfirmCalibrated?: (options:CadImportOptions, request:PreviewCalibrationRequest) => void;
+  onConfirmCalibrated?: (options:CadImportOptions, confirmation:CalibrationImportConfirmation) => void;
   onConfirmReadOnlyReferences?: (options: CadImportOptions) => void;
   readOnlyReferenceProblem?: string;
   readOnlyReferenceBusy?: boolean;
@@ -169,7 +169,13 @@ export function CadImportModal({
   const [query, setQuery] = useState("");
   const [unitScale, setUnitScale] = useState("auto");
   const [calibrationOpen,setCalibrationOpen]=useState(false);
-  const [adoption,setAdoption]=useState<{request:PreviewCalibrationRequest;scale:number;layers:string[];source:PendingCadCalibrationImport}|null>(null);
+  const activeAdoption=useRef<object|null>(null);
+  const [adoption,setAdoption]=useState<{request:PreviewCalibrationRequest;scale:number;layers:string[];source:PendingCadCalibrationImport;claim:object}|null>(null);
+  const updateAdoption=(value:Omit<NonNullable<typeof adoption>,"claim">|null)=>{
+    const claim=value ? {} : null;
+    activeAdoption.current=claim;
+    setAdoption(value && claim ? {...value,claim} : null);
+  };
   const [shiftToOrigin, setCenterToOrigin] = useState(false);
   const [requestReferences, setRequestReferences] = useState(false);
   const offersReferences = !!onConfirmReadOnlyReferences && /\.dxf$/i.test(fileName)
@@ -178,12 +184,16 @@ export function CadImportModal({
   const centerToOrigin = !useReferences && !calibrationOpen && shiftToOrigin;
   const [showSkipped, setShowSkipped] = useState(false);
   const defaults = useMemo(() => (parsedDoc?.layers ?? []).filter(autoLayer).map(l => l.name), [parsedDoc]);
-  const [selectedLayerNames, setSelectedLayerNames] = useState<string[]>(defaults);
+  const [selectedLayerNames, writeLayerNames] = useState<string[]>(defaults);
+  const setSelectedLayerNames=(value:React.SetStateAction<string[]>)=>{
+    updateAdoption(null);
+    writeLayerNames(value);
+  };
   const adopted=calibration && calibrationOpen && adoption?.source===calibration &&
-    adoption.layers===selectedLayerNames && calibration.current() ? adoption : null;
+    adoption.layers===selectedLayerNames && activeAdoption.current===adoption.claim && calibration.current() ? adoption : null;
   const [calibrationDraftVersion,setCalibrationDraftVersion]=useState(0);
   useEffect(()=>{
-    setAdoption(null);
+    updateAdoption(null);
     setCalibrationDraftVersion(version=>version+1);
   },[selectedLayerNames]);
 
@@ -196,7 +206,7 @@ export function CadImportModal({
     setShowSkipped(false);
     setUnitScale("auto");
     setCalibrationOpen(false);
-    setAdoption(null);
+    updateAdoption(null);
     setQuery("");
   }, [open, defaults, calibration]);
 
@@ -342,7 +352,10 @@ export function CadImportModal({
   const handleConfirm = () => {
     if (cannotImport) return;
     const options={unitScaleOverride,centerToOrigin,includeLayers:selectedLayerNames,curveSegments:32};
-    if(adopted){onConfirmCalibrated?.(options,adopted.request);return;}
+    if(adopted){
+      onConfirmCalibrated?.(options,{request:adopted.request,current:()=>activeAdoption.current===adopted.claim});
+      return;
+    }
     const confirm = (useReferences ? onConfirmReadOnlyReferences : undefined) ?? onConfirm;
     confirm(options);
   };
@@ -477,7 +490,7 @@ export function CadImportModal({
                 onChange={(e) => {
                   setUnitScale(e.target.value);
                   setCalibrationOpen(false);
-                  setAdoption(null);
+                  updateAdoption(null);
                 }}
                 style={{
                   padding: "6px 9px",
@@ -534,11 +547,11 @@ export function CadImportModal({
               setCalibrationOpen(!calibrationOpen);
               setUnitScale("auto");
               setCenterToOrigin(false);
-              setAdoption(null);
+              updateAdoption(null);
             }}>{calibrationOpen ? (isZh ? "关闭两点校准" : "Close two-point calibration")
               : (isZh ? "用已知长度校准（两点）" : "Calibrate with a known length (two points)")}</button>
             {calibrationOpen && <CadCalibrationProof key={calibrationDraftVersion} zh={isZh} stage={calibrateCadByKnownLength}
-              pending={{load:calibration.preview,onAdopt:value=>setAdoption(value ? {...value,layers:selectedLayerNames,source:calibration}:null)}}/>}
+              pending={{load:calibration.preview,onAdopt:value=>updateAdoption(value ? {...value,layers:selectedLayerNames,source:calibration}:null)}}/>}
           </div>}
 
           {/* Layer toolbar: search + batch actions */}
