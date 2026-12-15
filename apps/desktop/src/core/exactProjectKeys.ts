@@ -2,12 +2,20 @@
 // reviver) sees only the last value of each key. Check the original spelling
 // before accepting document ownership, without rebuilding the mesh arrays.
 export function checkExactProjectKeys(raw: string): void {
+  checkAuthorityKeys(raw, new Set(["canonicalBodies","exactBodies"]), "exact");
+}
+
+export function checkRetainedDxfProjectKeys(raw: string): void {
+  checkAuthorityKeys(raw, new Set(["cadLineReferences"]), "retained CAD");
+}
+
+function checkAuthorityKeys(raw:string, owned:ReadonlySet<string>, kind:string):void {
   const keys: (Set<string> | null)[] = [];
   let authority = false;
   for (let i = 0; i < raw.length; i++) {
     const ch = raw[i];
     if (ch === "{" || ch === "[") {
-      if (keys.length >= 128) throw Error("Exact project exceeds nesting depth 128.");
+      if (keys.length >= 128) throw Error((kind==="exact" ? "Exact" : kind)+" project exceeds nesting depth 128.");
       const check = keys.length === 0 || authority;
       keys.push(check && ch === "{" ? new Set<string>() : null);
     } else if (ch === "}" || ch === "]") {
@@ -23,10 +31,10 @@ export function checkExactProjectKeys(raw: string): void {
       while (raw.charCodeAt(next) <= 32) next++;
       if (raw[next] !== ":") continue; // string value, not a key
       const key: string = JSON.parse(raw.slice(start, i + 1));
-      if (seen.has(key)) throw Error("Duplicate key in exact project.");
+      if (seen.has(key)) throw Error("Duplicate key in "+kind+" project.");
       seen.add(key);
       // Each top-level member owns a separate subtree.
-      if (keys.length === 1) authority = key === "canonicalBodies" || key === "exactBodies";
+      if (keys.length === 1) authority = owned.has(key);
     }
   }
 }

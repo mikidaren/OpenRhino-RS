@@ -1,4 +1,5 @@
-import { checkExactProjectKeys } from "./exactProjectKeys";
+import { checkExactProjectKeys, checkRetainedDxfProjectKeys } from "./exactProjectKeys";
+import { readRetainedDxfAssets, type RetainedDxfAssets } from "../cad/retainedDxfArchive";
 import { canonicalEnvelope } from "../app/rhino/canonicalArchive";
 import type { CanonicalBody } from "../api/canonicalKernel";
 import { exactEnvelope, type ExactBox } from "../app/rhino/prismArchive";
@@ -56,6 +57,8 @@ export const OPENRHINO_PROJECT_SCHEMA_VERSION = 2;
 export const EXACT_PROJECT_SCHEMA_VERSION = 3;
 export const MULTI_EXACT_PROJECT_SCHEMA_VERSION = 4;
 export const CANONICAL_PROJECT_SCHEMA_VERSION = 5;
+// Older readers must refuse instead of silently losing reference linework.
+export const RETAINED_DXF_PROJECT_SCHEMA_VERSION = 6;
 function exactSchema(value: unknown) {
   return value===EXACT_PROJECT_SCHEMA_VERSION || value===MULTI_EXACT_PROJECT_SCHEMA_VERSION;
 }
@@ -123,7 +126,8 @@ export interface OpenRhinoSubDCage { meshId: string; cage: SubDCage }
 export interface OpenRhinoProjectFile {
   exactBodies?: ExactBox[];
   canonicalBodies?: CanonicalBody[];
-  schemaVersion: 2 | 3 | 4 | 5;
+  cadLineReferences?: RetainedDxfAssets;
+  schemaVersion: 2 | 3 | 4 | 5 | 6;
   app: "OpenRhino-RS";
   savedAt: string;
   name: string;
@@ -159,6 +163,7 @@ export interface OpenRhinoProjectFile {
 export interface OpenRhinoProjectState {
   exactBodies?: ExactBox[];
   canonicalBodies?: CanonicalBody[];
+  cadLineReferences?: RetainedDxfAssets;
   name?: string;
   savedAt?: string;
   meshes?: TriMeshData[];
@@ -966,6 +971,18 @@ function buildProjectFrom(
   }
   project.layers = trimLayerOwners(layers, meshes, curves, project.hiddenMeshIds ?? [], project.hiddenCurveIds ?? [],
     project.lockedMeshIds ?? [], project.lockedCurveIds ?? []);
+  if (source["cadLineReferences"]!==undefined || source["schemaVersion"]===RETAINED_DXF_PROJECT_SCHEMA_VERSION) {
+    const cadLineReferences=readRetainedDxfAssets(source["cadLineReferences"]);
+    if (cadLineReferences.length) {
+      if (source["canonicalBodies"]!==undefined || source["exactBodies"]!==undefined ||
+          source["schemaVersion"]===CANONICAL_PROJECT_SCHEMA_VERSION || exactSchema(source["schemaVersion"]))
+        throw Error("Retained CAD references cannot share an exact project.");
+      project.cadLineReferences=cadLineReferences;
+      project.schemaVersion=RETAINED_DXF_PROJECT_SCHEMA_VERSION;
+      return project;
+    }
+    if (source["schemaVersion"]===RETAINED_DXF_PROJECT_SCHEMA_VERSION) throw Error("Empty retained CAD project.");
+  }
   if (source["canonicalBodies"]!==undefined || source["schemaVersion"]===CANONICAL_PROJECT_SCHEMA_VERSION) {
     project.canonicalBodies=canonicalEnvelope(source["canonicalBodies"],project,source);
     project.schemaVersion=CANONICAL_PROJECT_SCHEMA_VERSION;
@@ -1084,7 +1101,9 @@ export function serializeOpenRhinoProjectStrict(state: OpenRhinoProjectState): s
 export function serializeOpenRhinoProject(
   state?: OpenRhinoProjectState | Partial<OpenRhinoProjectFile> | null,
 ): string {
-  if (state && (state.canonicalBodies!==undefined || state.exactBodies!==undefined || ("schemaVersion" in state && (state.schemaVersion===CANONICAL_PROJECT_SCHEMA_VERSION || exactSchema(state.schemaVersion)))))
+  if (state && (state.cadLineReferences!==undefined || state.canonicalBodies!==undefined || state.exactBodies!==undefined ||
+      ("schemaVersion" in state && (state.schemaVersion===CANONICAL_PROJECT_SCHEMA_VERSION ||
+        state.schemaVersion===RETAINED_DXF_PROJECT_SCHEMA_VERSION || exactSchema(state.schemaVersion)))))
     return serializeOpenRhinoProjectStrict(state);
   try {
     return `${JSON.stringify(buildOpenRhinoProject(state), null, 2)}\n`;
@@ -1155,7 +1174,7 @@ export function deserializeOpenRhinoProject(raw: string): OpenRhinoDeserializeRe
     // Only a missing version may use legacy graph detection. An explicit
     // malformed tag could otherwise lose unsupported data on the next Save.
     if (schemaVersion === null && Object.prototype.hasOwnProperty.call(parsed, "schemaVersion")) {
-      return { ok: false, error: "Invalid project schemaVersion (supported: 1, 2 and exact 3/4/5)." };
+      return { ok: false, error: "Invalid project schemaVersion (supported: 1, 2, exact 3/4/5, and CAD references 6)." };
     }
 
     const canonical=parsed["schemaVersion"]===CANONICAL_PROJECT_SCHEMA_VERSION;
@@ -1165,8 +1184,13 @@ export function deserializeOpenRhinoProject(raw: string): OpenRhinoDeserializeRe
     if (Object.prototype.hasOwnProperty.call(parsed,"exactBodies") !== exact) {
       return {ok:false,error:"Unsupported project: numeric schemaVersion 3/4 requires exactBodies and vice versa."};
     }
+    const retained=parsed["schemaVersion"]===RETAINED_DXF_PROJECT_SCHEMA_VERSION;
+    if (Object.prototype.hasOwnProperty.call(parsed,"cadLineReferences")!==retained ||
+        (schemaVersion===RETAINED_DXF_PROJECT_SCHEMA_VERSION && !retained))
+      return {ok:false,error:"Numeric schemaVersion 6 requires cadLineReferences and vice versa."};
     if (canonical || exact) checkExactProjectKeys(raw);
-    if (schemaVersion === OPENRHINO_PROJECT_SCHEMA_VERSION || exact || canonical) {
+    if (retained) checkRetainedDxfProjectKeys(raw);
+    if (schemaVersion === OPENRHINO_PROJECT_SCHEMA_VERSION || exact || canonical || retained) {
       if (typeof app === "string" && app.length > 0 && app !== OPENRHINO_PROJECT_APP) {
         return {
           ok: false,
@@ -1223,7 +1247,7 @@ export function deserializeOpenRhinoProject(raw: string): OpenRhinoDeserializeRe
       ok: false,
       error: `Unsupported TOMO3D project schemaVersion ${String(
         parsed["schemaVersion"],
-      )} (supported: 1, 2 and exact 3/4/5).`,
+      )} (supported: 1, 2, exact 3/4/5, and CAD references 6).`,
     };
   } catch (e) {
     return {

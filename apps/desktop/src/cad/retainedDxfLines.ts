@@ -144,6 +144,7 @@ export function planRetainedDxfLines(source:string, options:CadImportOptions={})
       retainedPlacements:placements.length, retainedDefinitions:retained.length,
       legacyRootRecords:remaining.length, legacyInsertRecords:entityBreakdown.INSERT??0,
       rawNonLineOrUncertified:raw.nonLineRecords, paperRecords:raw.paper, layer0,
+      uncertifiedRootKinds:raw.uncertifiedRootKinds, modelRecords:raw.modelRecords,
       packedStructureBytesBeforePrune:packed}};
 }
 

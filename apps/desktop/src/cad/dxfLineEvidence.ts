@@ -20,12 +20,19 @@ export function insertEvidenceKey(name:string,layer:string,at:Point,scale:Point,
   return JSON.stringify([name.toUpperCase(),layer.toUpperCase(),at,scale,angle]);
 }
 
+function supportedStyle(tags:Tags) {
+  return number(tags,62,256)===256 && number(tags,370,-1)===-1 &&
+    ![347,390,420,430,440].some(code=>tags.has(code)) &&
+    /^(?:BYLAYER|CONTINUOUS)$/i.test(text(tags,6,"BYLAYER")) &&
+    (tags.get(6)?.length ?? 0)<=1 && number(tags,48,1)===1;
+}
+
 function insert(tags:Tags) {
   const name=text(tags,2), at=point(tags), scale:Point=[number(tags,41,1),number(tags,42,1),number(tags,43,1)];
   const angle=number(tags,50);
   return {
     name, placement:insertEvidenceKey(name,text(tags,8,"0"),at,scale,angle),
-    ok:!!name && tags.get(2)?.length===1 && at.every(Number.isFinite) &&
+    ok:!!name && tags.get(2)?.length===1 && supportedStyle(tags) && at.every(Number.isFinite) &&
       scale.every(n=>Number.isFinite(n) && n!==0) && Number.isFinite(angle) &&
       zero(tags,39,44,45,60,66,67,210,220) && number(tags,230,1)===1 &&
       number(tags,70,1)===1 && number(tags,71,1)===1,
@@ -34,31 +41,40 @@ function insert(tags:Tags) {
 
 function ordinary(kind:string,tags:Tags) {
   if (kind==="INSERT") return insert(tags).ok;
-  if (!zero(tags,39,60,210,220) || number(tags,230,1)!==1) return false;
-  if (number(tags,62,256)!==256 || tags.has(420) ||
-      !/^(?:BYLAYER|CONTINUOUS)$/i.test(text(tags,6,"BYLAYER"))) return false;
+  if (!zero(tags,39,60,67,210,220) || number(tags,230,1)!==1 || !supportedStyle(tags)) return false;
   if (kind==="LINE") {
     return [10,20,11,21].every(code=>tags.has(code)) && point(tags).every(Number.isFinite) &&
       point(tags,11).every(Number.isFinite);
   }
   if (kind!=="LWPOLYLINE" || tags.has(30) || !zero(tags,40,41,42,43) || ![0,1].includes(number(tags,70))) return false;
   const xs=tags.get(10) ?? [], ys=tags.get(20) ?? [];
+  const order=tags.get(-20) ?? [];
   return xs.length>=2 && xs.length===ys.length && number(tags,90,xs.length)===xs.length &&
+    order.every((code,i)=>code===(i%2 ? "20" : "10")) &&
     [...xs,...ys].every(s=>s && Number.isFinite(Number(s))) && Number.isFinite(number(tags,38));
 }
 
 export function inspectDxfLineEvidence(source:string) {
   const definitions=new Map<string,DefEvidence>(), roots:RootEvidence[]=[];
-  const nonLineRecords=new Map<string,number>();
+  const nonLineRecords=new Map<string,number>(), uncertifiedRootKinds=new Map<string,number>();
+  const seenSections=new Set<string>();
+  let modelRecords=0;
   let section="", block:DefEvidence|undefined, paper=0, sawEof=false, cursor=0, kind="";
   let tags:Tags = new Map();
   function process() {
-    if (kind==="SECTION") { section=text(tags,2).toUpperCase(); return; }
+    if (kind==="SECTION") {
+      if (section || sawEof || tags.get(2)?.length!==1) throw Error("Invalid DXF section");
+      section=text(tags,2).toUpperCase();
+      if (!section || seenSections.has(section)) throw Error("Unrecognized or repeated DXF section");
+      seenSections.add(section);
+      return;
+    }
     if (kind==="ENDSEC") {
       if (block) throw Error("Unclosed DXF block");
       section=""; return;
     }
-    if (kind==="EOF") { sawEof=true; return; }
+    if (kind==="EOF") { if (sawEof || section) throw Error("Invalid DXF EOF"); sawEof=true; return; }
+    if (kind && sawEof) throw Error("Unexpected record after DXF EOF");
     if (section==="BLOCKS") {
       if (kind==="BLOCK") {
         if (block) throw Error("Unclosed DXF block");
@@ -76,6 +92,8 @@ export function inspectDxfLineEvidence(source:string) {
       if (!ordinary(kind,tags) || number(tags,67)!==0) block.ok=false;
     } else if (section==="ENTITIES") {
       if (number(tags,67)===1) { paper++; return; }
+      modelRecords++;
+      if (!ordinary(kind,tags)) uncertifiedRootKinds.set(kind,(uncertifiedRootKinds.get(kind) ?? 0)+1);
       if (kind==="INSERT") roots.push(insert(tags));
     }
     if ((section==="ENTITIES" || section==="BLOCKS") && kind && !ordinary(kind,tags)) {
@@ -100,9 +118,14 @@ export function inspectDxfLineEvidence(source:string) {
     } else if (kind==="SECTION" || section==="ENTITIES" || section==="BLOCKS") {
       const row=tags.get(code) ?? [];
       row.push(value); tags.set(code,row);
+      if (kind==="LWPOLYLINE" && (code===10 || code===20)) {
+        const order=tags.get(-20) ?? [];
+        order.push(String(code)); tags.set(-20,order);
+      }
     }
   }
   process();
   if (!sawEof || section || block) throw Error("Incomplete DXF source");
-  return {definitions,roots,paper,nonLineRecords:Object.fromEntries(nonLineRecords)};
+  return {definitions,roots,paper,modelRecords,nonLineRecords:Object.fromEntries(nonLineRecords),
+    uncertifiedRootKinds:Object.fromEntries(uncertifiedRootKinds)};
 }

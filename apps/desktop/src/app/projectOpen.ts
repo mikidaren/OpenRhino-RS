@@ -34,7 +34,8 @@ function claimsProject(raw: string, app: string): boolean {
     const root = JSON.parse(raw);
     return !!root && typeof root === "object" && !Array.isArray(root) &&
       (root.app === app || Object.prototype.hasOwnProperty.call(root, "exactBodies") ||
-        Object.prototype.hasOwnProperty.call(root, "canonicalBodies"));
+        Object.prototype.hasOwnProperty.call(root, "canonicalBodies") ||
+        Object.prototype.hasOwnProperty.call(root, "cadLineReferences"));
   } catch {
     return false;
   }
