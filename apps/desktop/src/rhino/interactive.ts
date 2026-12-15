@@ -1,3 +1,4 @@
+import { cplaneZAxis, cplanePointToWorld, crossPt, normalizeCPlane, sameCPlane, WORLD_TOP_CPLANE, type CPlaneState } from "../viewport/cplane";
 import { scaledOrientation } from "./scale1dNormals";
 import { cellOffsets, finishCell, pickCell, textCell, type UnitCell } from "./unitCell";
 import { mirrorCurve, rotateCurve, scaleCurve, translateCurve, unsupportedScale2D } from "./translateCurves";
@@ -222,7 +223,7 @@ function derive(s: InteractiveSessionState): Pick<InteractiveSessionState, "step
 function withDerived(s: InteractiveSessionState): InteractiveSessionState { return { ...s, ...derive(s) }; }
 export function startInteractiveSession(
   commandName: string, options: Record<string, string>, selectedTargetIds: string[], sourceCurve?: CurveData | null,
-  facePlane?: InteractiveSessionState["facePlane"],
+  facePlane?: InteractiveSessionState["facePlane"], rectanglePlane?: CPlaneState,
 ): InteractiveSessionState {
   const cmd = canonical(commandName);
   const merged: Record<string, string> = { ...options };
@@ -254,6 +255,14 @@ export function startInteractiveSession(
     selectedTargetIds: [...selectedTargetIds], sourceCurve: sourceCurve ?? null,
   };
   if (facePlane && cmd === "Polyline") base.facePlane = facePlane;
+  if (cmd === "Rectangle" && rectanglePlane && !sameCPlane(rectanglePlane, WORLD_TOP_CPLANE)) {
+    const {origin,xAxis,yAxis} = rectanglePlane;
+    const area = Math.hypot(...crossPt(xAxis,yAxis));
+    if (origin.every(Number.isFinite) && Number.isFinite(area) &&
+        area >= Math.max(1e-9, Math.hypot(...xAxis) * Math.hypot(...yAxis) * 1e-12)) {
+      base.rectanglePlane = normalizeCPlane(rectanglePlane);
+    }
+  }
   return withDerived(base);
 }
 /** Update the post-selection target list (Shift+click add, Ctrl+click remove) without mutating the original session. */
@@ -274,6 +283,14 @@ function rectCurve(p0: Pt, p1: Pt, cen: boolean): CurveData {
   const r = rectCorners(p0, p1, cen);
   if (r.w <= 1e-12 || r.d <= 1e-12) return { points: r.corners.map(vec), closed: true, kind: "Rectangle" };
   return createCurvePrimitive("rectangle", { center: [r.cx, r.cy, p0[2]], width: r.w, depth: r.d });
+}
+function framedRectangle(frame: CPlaneState, p0: Pt, p1: Pt, center: boolean) {
+  const delta = sub(p1,p0);
+  const r = rectCorners([0,0,0], [dot(delta,frame.xAxis),dot(delta,frame.yAxis),0], center);
+  const plane = {...frame,origin:p0};
+  const curve: CurveData = { points:r.corners.map(([u,v])=>vec(cplanePointToWorld(plane,u,v))),
+    closed:true,kind:"Rectangle" };
+  return {...r,curve};
 }
 function smoothCurve(pts: Pt[], closed: boolean, kind: CurveData["kind"]): CurveData {
   if (pts.length < 2) return { points: pts.map(vec), closed, kind };
@@ -409,9 +426,14 @@ function commitFromPoints(s: InteractiveSessionState, pts: Pt[], layer: string):
   switch (cmd) {
     case "Rectangle": {
       if (!p1) break;
-      const r = rectCorners(p0, p1, cen);
+      const framed = s.rectanglePlane && framedRectangle(s.rectanglePlane,p0,p1,cen);
+      const r = framed ?? rectCorners(p0, p1, cen);
+      if (!Number.isFinite(r.w) || !Number.isFinite(r.d) ||
+          framed?.curve.points.some(p=>![p.x,p.y,p.z].every(Number.isFinite))) {
+        return cancelOut("Rectangle cancelled: invalid coordinates.");
+      }
       if (r.w <= 1e-12 || r.d <= 1e-12) return cancelOut("Rectangle cancelled: zero width or depth.");
-      return commitOut({ newCurves: [rectCurve(p0, p1, cen)], logMessage: `Rectangle: W ${fmt(r.w)} × D ${fmt(r.d)}` });
+      return commitOut({ newCurves: [framed?.curve ?? rectCurve(p0, p1, cen)], logMessage: `Rectangle: W ${fmt(r.w)} × D ${fmt(r.d)}` });
     }
     case "Box": {
       if (!p1 || !p2) break;
@@ -555,7 +577,7 @@ function optPositiveNum(s: InteractiveSessionState, keys: string[], fallback: nu
   return Number.isFinite(value) && value > 1e-12 ? value : fallback;
 }
 
-function optCenterPt(s: InteractiveSessionState): Pt {
+function optCenterPt(s: InteractiveSessionState, fallback: Pt = [0,0,0]): Pt {
   const raw = optVal(s.options, ["Center"]);
   if (raw && !isYes(raw) && raw.trim().toLowerCase() !== "no") {
     const parts = raw.split(/[\s,]+/).filter(Boolean).map((p) => Number.parseFloat(p));
@@ -566,7 +588,7 @@ function optCenterPt(s: InteractiveSessionState): Pt {
       return [parts[0] as number, parts[1] as number, 0];
     }
   }
-  return [0, 0, 0];
+  return fallback;
 }
 
 /**
@@ -626,7 +648,13 @@ export function commitDefaultPrimitive(
     case "Rectangle": {
       const width = optPositiveNum(session, ["Width", "width"], 10);
       const depth = optPositiveNum(session, ["Depth", "depth", "Height", "height"], 10);
-      return commitOut({ newCurves: [createCurvePrimitive("rectangle", { center, width, depth })], logMessage: `Rectangle: W ${fmt(width)} × D ${fmt(depth)} (default)` });
+      const frame = session.rectanglePlane;
+      const origin = frame ? optCenterPt(session, frame.origin) : center;
+      const curve: CurveData = frame ? {
+        kind:"Rectangle",closed:true,points:rectCorners([0,0,0],[width/2,depth/2,0],true).corners.map(
+          ([u,v])=>vec(cplanePointToWorld({...frame,origin},u,v))),
+      } : createCurvePrimitive("rectangle", { center, width, depth });
+      return commitOut({ newCurves: [curve], logMessage: `Rectangle: W ${fmt(width)} × D ${fmt(depth)} (default)` });
     }
     default:
       return cancelOut(`${cmd} cancelled.`);
@@ -831,9 +859,11 @@ export function computeInteractivePreview(
   switch (cmd) {
     case "Rectangle": case "Plane": {
       if (!p0) break;
-      const cur: Pt = cen ? [2 * p0[0] - cursor[0], 2 * p0[1] - cursor[1], p0[2]] : cursor;
-      const r = rectCorners(p0, cur, cen);
-      out.curves.push(rectCurve(p0, cur, cen));
+      const frame = cmd === "Rectangle" ? session.rectanglePlane : undefined;
+      const cur: Pt = cen && !frame ? [2 * p0[0] - cursor[0], 2 * p0[1] - cursor[1], p0[2]] : cursor;
+      const framed = frame && framedRectangle(frame,p0,cur,cen);
+      const r = framed ?? rectCorners(p0, cur, cen);
+      out.curves.push(framed?.curve ?? rectCurve(p0, cur, cen));
       guide(p0, cur);
       if (cmd === "Plane" && r.w > 1e-12 && r.d > 1e-12) {
         out.meshes.push(ghostPrimitive(createPrimitiveMesh("plane", { width: r.w, depth: r.d, center: [r.cx, r.cy, p0[2]] }), "Plane"));
@@ -1309,13 +1339,24 @@ export function applyInteractiveTextInput(
     return continueOut(next, { logMessage: `${key}=${val}` });
   }
 
+  const typedRectangleCorner = (pt:Pt) => {
+    const frame=session.rectanglePlane, start=session.pickedPoints[0];
+    if (frame && start) {
+      const delta=sub(pt,start), offset=dot(delta,cplaneZAxis(frame));
+      if (!Number.isFinite(offset) || Math.abs(offset) > Math.max(1e-9,Math.hypot(...delta)*1e-12)) {
+        return continueOut(cloneSession(session), {logMessage:"Rectangle: enter a world point on the rectangle plane, or type local Width Depth."});
+      }
+    }
+    return applyInteractivePoint(session,pt,activeLayer,allMeshes);
+  };
+
   // Relative coordinates @dx,dy[,dz]
   if (text.startsWith("@")) {
     const nums = parseNums(text.slice(1).replace(/,/g, " "));
     if (nums && nums.length >= 2) {
       const base = session.pickedPoints[session.pickedPoints.length - 1] ?? [0, 0, 0] as Pt;
       const pt: Pt = [base[0] + (nums[0] as number), base[1] + (nums[1] as number), base[2] + (nums[2] ?? 0)];
-      return applyInteractivePoint(session, pt, activeLayer, allMeshes);
+      return typedRectangleCorner(pt);
     }
     return continueOut(cloneSession(session), { logMessage: "Relative point needs @dx,dy[,dz]." });
   }
@@ -1329,12 +1370,14 @@ export function applyInteractiveTextInput(
     // entered with a comma from a non-origin start in tests following the
     // contract's explicit "20 15" wording; space form is always W,D here.
     // For comma form, treat as W,D as the contract lists space/comma numbers.
-    const pt: Pt = [p0[0] + (nums[0] as number), p0[1] + (nums[1] as number), p0[2]];
+    const frame = session.rectanglePlane;
+    const pt: Pt = frame ? cplanePointToWorld({...frame,origin:p0},nums[0],nums[1])
+      : [p0[0] + (nums[0] as number), p0[1] + (nums[1] as number), p0[2]];
     return applyInteractivePoint(session, pt, activeLayer, allMeshes);
   }
   // Absolute coordinates x,y[,z] (comma or space separated, 2-3 numbers)
   if (nums && nums.length >= 2) {
-    return applyInteractivePoint(session, pointFromNums(nums, session, cursor), activeLayer, allMeshes);
+    return typedRectangleCorner(pointFromNums(nums, session, cursor));
   }
 
   // Only scalar lengths at these stages use document or explicit units.

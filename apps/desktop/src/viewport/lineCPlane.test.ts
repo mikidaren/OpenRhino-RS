@@ -8,16 +8,16 @@ import { computeInteractivePoint, type ComputeInteractivePointContext } from "./
 
 function pick(target: CPlanePt, {
   cp = WORLD_FRONT_CPLANE, cameraAt = [6,-12,10], cmd = "Line", last, snap = null,
-  planar = false, gridSnap = false, shift = false, fixed, far = 10000,
+  planar = false, gridSnap = false, shift = false, fixed, far = 10000, captureRectangle = false,
 }: {
   cp?: CPlaneState; cameraAt?: CPlanePt; cmd?: string; last?: CPlanePt; snap?: SnapHit | null;
-  planar?: boolean; gridSnap?: boolean; shift?: boolean; fixed?: number; far?: number;
+  planar?: boolean; gridSnap?: boolean; shift?: boolean; fixed?: number; far?: number; captureRectangle?: boolean;
 } = {}) {
   const camera = new PerspectiveCamera(60, 1, 0.1, far);
   camera.position.set(...cameraAt);
   camera.lookAt(...target);
   camera.updateMatrixWorld();
-  const session = startInteractiveSession(cmd, {}, []);
+  const session = startInteractiveSession(cmd, {}, [], null, undefined, captureRectangle ? cp : undefined);
   if (last) session.pickedPoints = [last];
   const ctx: ComputeInteractivePointContext = {
     session, cplane:cp, referenceFixedCoordinate:fixed,
@@ -80,4 +80,15 @@ it("rechecks camera depth after local grid or Ortho changes a visible hit", () =
   expect(pick(target,{cameraAt})).not.toBeNull();
   expect(pick(target,{cameraAt,gridSnap:true})).toBeNull();
   expect(pick(target,{cameraAt,last:[0,0,2],shift:true})).toBeNull();
+});
+
+it("uses the explicit Rectangle frame from the first point and holds its elevation through an off-plane snap",()=>{
+  expect(pick([2,0,4],{cmd:"Rectangle",captureRectangle:true})?.point[2]).toBeCloseTo(4,9);
+  const hit = pick([5,2,5],{cmd:"Rectangle",captureRectangle:true,last:[2,2,3]});
+  expect(hit?.point[1]).toBeCloseTo(2,9);
+  expect(hit?.point[2]).toBeCloseTo(5,9);
+});
+
+it("rejects an end-on custom Rectangle pointer ray instead of falling back to XY",()=>{
+  expect(pick([0,2,4],{cmd:"Rectangle",captureRectangle:true,cameraAt:[6,2,4]})).toBeNull();
 });

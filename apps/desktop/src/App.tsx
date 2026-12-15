@@ -3690,7 +3690,9 @@ export default function App() {
       componentTransform?: InteractiveSessionState["componentTransform"],
       facePlane?: InteractiveSessionState["facePlane"],
     ) => {
-      const session = startInteractiveSession(commandName, options, targetIds, sourceCurve ?? null, facePlane);
+      const rectanglePlane = cameraPresetRef.current === "perspective" && viewportLayoutRef.current === "single"
+        ? cplaneRef.current : undefined;
+      const session = startInteractiveSession(commandName, options, targetIds, sourceCurve ?? null, facePlane, rectanglePlane);
       if (componentTransform) session.componentTransform = componentTransform;
       if (commandName==="ArrayPolar" && options.Axis==="CPlane") session.polarNormal=parsePolarAxis({Axis:"CPlane"},cplaneRef.current).normal;
       // Never inherit the previous command's hover direction on an elevated floor.
