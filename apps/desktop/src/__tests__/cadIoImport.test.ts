@@ -182,6 +182,35 @@ describe("parseObj / importCadFileBytes (.obj)", () => {
     expect(b.max[2]).toBeCloseTo(1);
   });
 
+  it("retains independent edit targets for OBJ groups with shared global and relative indices", () => {
+    const { meshes } = parseObj([
+      "o Building", "v 400 500 1", "v 402 500 1", "v 400 502 1",
+      "v 410 500 1", "v 412 500 1", "v 410 502 1",
+      "g Structure", "f 1 2 3", "g Marker", "f -3 -2 -1",
+    ].join("\n"));
+    expect(meshes.map(m => [m.name, m.layer, m.positions[0], m.indices])).toEqual([
+      ["Building / Structure", "Default", [400, 500, 1], [0,1,2]],
+      ["Building / Marker", "Default", [410, 500, 1], [0,1,2]],
+    ]);
+  });
+  it("does not duplicate geometry for multiple group labels, and resets group labels at objects", () => {
+    const { meshes } = parseObj([
+      "v 0 0 0", "v 1 0 0", "v 0 1 0", "v 0 0 1",
+      "o First", "g A B", "f 1 2 3 # One face, two memberships",
+      "g A B", "f 1 2 4",
+      "o Second", "f 1 3 4",
+    ].join("\n"));
+    expect(meshes.map(m => [m.name, m.indices.length])).toEqual([["First / A B", 6], ["Second", 3]]);
+  });
+  it.each(["f 1 2 999", "f 1 2 3junk", "f -9 2 3"])(
+    "rejects malformed OBJ geometry without returning phantom meshes (%s)", (face) => {
+      expect(() => parseObj("v 0 0 0\nv 1 0 0\nv 0 1 0\nf 1 2 3\n"+face)).toThrow(/Invalid OBJ face/);
+    });
+  it("does not shift face indices when an earlier vertex is malformed", () => {
+    const vertices = "v missing 0 0\nv 1 0 0\nv 0 1 0\nv 0 0 1\n";
+    expect(() => parseObj(vertices+"f 1 2 3")).toThrow(/Invalid OBJ face/);
+    expect(parseObj(vertices+"f 2 3 4").meshes[0]?.positions).toEqual([[1,0,0],[0,1,0],[0,0,1]]);
+  });
   it("routes .obj bytes through importCadFileBytes (case-insensitive ext)", () => {
     const result = importCadFileBytes("MODEL.OBJ", enc(meshesToObj([tetraMesh()])));
     expectFiniteMeshes(result, 4);
