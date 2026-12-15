@@ -1,5 +1,8 @@
 import { expect, it, vi } from "vitest";
 import { makeBox } from "../../core/geometry/meshBuilders";
+import { addPt, rotateZPt, toPt, toVec3, type Pt } from "../../core/geometry/math";
+import { hasClosedTriangleShell } from "../../core/meshVolumeGate";
+import { triangleMetrics } from "../../core/geometry/triangleMetrics";
 import { createExactRequests, type Display, type ExactScope } from "./exactRequest";
 
 function fixture() {
@@ -270,3 +273,59 @@ it.each([0,.2])("gives inward progress instead of raw signed world travel (face 
   expect(cut.inwardDistance(.1*sign)).toBe(.1);
   expect(cut.inwardDistance(-.1*sign)).toBe(-.1);
 });
+
+function turnedWall(degrees: number, offset: Pt = [0,0,0]) {
+  const f=fixture(), radians=degrees*Math.PI/180;
+  const turn = (p: Pt) => addPt(rotateZPt(p,[0,0,0],radians),offset);
+  f.state.meshes[0]={...f.state.meshes[0],positions:f.state.meshes[0].positions.map(turn)};
+  f.state.curves[0]={...f.state.curves[0],points:f.state.curves[0].points.map(p=>toVec3(turn(toPt(p))))};
+  return f;
+}
+
+it.each([[30,[0,0,0]],[-45,[33,-78,4]]] as const)(
+  "previews a through-opening in a straight vertical box rotated %d degrees in plan",
+  (angle, offset) => {
+    const {state,slot,host,wall,screen}=turnedWall(angle,[...offset]);
+    const original=structuredClone(state);
+    const source=state.meshes[0];
+    slot.dispatch("MakeHole",host);
+    const display=screen();
+    expect(display?.ticket.label).toBe("MakeHole");
+    const cut=display!.candidate!.patch.sceneMeshes[0];
+    expect(display!.candidate!.patch.sceneMeshes[1]).toBe(state.meshes[1]);
+    expect(cut.id).toBe(source.id);
+    expect(hasClosedTriangleShell(cut)).toBe(true);
+    const {signedVolume,surfaceArea}=triangleMetrics(cut.positions,cut.indices);
+    expect(signedVolume).toBeCloseTo(3.72,10);
+    expect(surfaceArea).toBeCloseTo(41.8,10);
+    const corners=new Set(cut.positions.map(p=>p.join(",")));
+    expect(source.positions.every(p=>corners.has(p.join(",")))).toBe(true);
+    expect(cut.positions.some(p=>source.positions.includes(p))).toBe(false);
+    expect(state).toEqual(original);
+    expect(wall.commit).not.toHaveBeenCalled();
+    slot.confirm(display!.ticket);
+    slot.confirm(display!.ticket);
+    expect(wall.commit).toHaveBeenCalledOnce();
+    expect(wall.commit.mock.calls[0][0].sceneMeshes[0]).toBe(cut);
+  },
+);
+
+it.each(["off-face","skewed-loop","bow-tie","touches-perimeter","sheared-box","tilted-box","inverted-box"] as const)(
+  "refuses a %s in the rotated wall path without publishing a preview", variant => {
+    const {state,slot,host,wall,screen}=turnedWall(30), mesh=state.meshes[0], outline=state.curves[0];
+    const angular=Math.PI/6;
+    if(variant==="off-face") outline.points=outline.points.map(p=>({...p,x:p.x+.001*Math.cos(angular),y:p.y+.001*Math.sin(angular)}));
+    if(variant==="skewed-loop") outline.points[0].z+=.001;
+    if(variant==="bow-tie") [outline.points[1],outline.points[2]]=[outline.points[2],outline.points[1]];
+    if(variant==="touches-perimeter") outline.points[0].z=outline.points[1].z=0;
+    if(variant==="sheared-box") mesh.positions=mesh.positions.map(([x,y,z])=>[x+z*.01,y,z]);
+    if(variant==="tilted-box") {
+      const roll=.1;
+      mesh.positions=mesh.positions.map(([x,y,z])=>[x,y*Math.cos(roll)-z*Math.sin(roll),y*Math.sin(roll)+z*Math.cos(roll)]);
+    }
+    if(variant==="inverted-box") mesh.indices=mesh.indices.map((v,i,a)=>i%3===1?a[i+1]:i%3===2?a[i-1]:v);
+    slot.dispatch("MakeHole",host);
+    expect(screen()).toBeNull();
+    expect(wall.commit).not.toHaveBeenCalled();
+  },
+);

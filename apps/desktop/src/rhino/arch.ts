@@ -1,4 +1,5 @@
 import { foldsEntireRim } from "../core/geometry/foldsEntireRim";
+import { incidentFaceSlideLimit } from "../core/geometry/incidentFaceSlide";
 import { preparePushPullBox } from "../core/geometry/pushPullBox";
 import { preparePushPullPrism } from "../core/geometry/pushPullPrism";
 // Architectural BIM-lite data, Rhino options defaults/storage, and the pure
@@ -843,10 +844,14 @@ export function moveSubObjectLocal(
 /** Recognize a closed envelope once, not on every pointer event. */
 export function preparePushPull(mesh: TriMeshData, sub: SubObjectSelection, extrudeWalls: boolean) {
   const resize = preparePushPullBox(mesh, sub) ?? preparePushPullPrism(mesh, sub);
-  if (!resize && !extrudeWalls && sub.kind === "face") guardExtendFans(mesh, sub);
-  return resize ? { verified: true, evaluate: resize } : {
+  if (resize) return { verified: true, evaluate: resize };
+  const guard = !extrudeWalls && sub.kind === "face" ? prepareExtendGuard(mesh, sub) : undefined;
+  return {
     verified: false,
-    evaluate: (distance: number) => pushPullRegion(mesh, sub, distance, extrudeWalls),
+    evaluate(distance: number) {
+      guard?.(distance);
+      return pushPullRegion(mesh, sub, distance, extrudeWalls);
+    },
   };
 }
 
@@ -858,9 +863,12 @@ export function pushPullFaceLocal(
 }
 
 // Extend moves all coincident render vertices, not just the selected indices.
-// Every moved vertex must have one connected fan of incident triangles.
-function guardExtendFans(mesh: TriMeshData, sub: SubObjectSelection) {
+// Every moved vertex must have one connected fan, and a partially moved
+// adjoining triangle must not collapse or turn over during a planar slide.
+function prepareExtendGuard(mesh: TriMeshData, sub: SubObjectSelection) {
   const selected = selectionVertexKeys(mesh, sub);
+  const normal = selectionNormal(mesh, sub), reverse = scalePt(normal,-1);
+  let min = -Infinity, max = Infinity;
   // moveSubObjectLocal uses rounded coordinates. Refuse an ambiguous weld.
   const exact = new Map<string,string>();
   for (const p of mesh.positions) {
@@ -874,10 +882,19 @@ function guardExtendFans(mesh: TriMeshData, sub: SubObjectSelection) {
   for (const tri of getTriangles(mesh)) {
     const pts = triPoints(mesh, tri);
     if (!pts) continue;
-    const keys = pts.map(spatialKey);
+    const keys = pts.map(spatialKey), moves = keys.map(k=>selected.has(k));
+    const moved = Number(moves[0])+Number(moves[1])+Number(moves[2]);
+    if (moved === 1 || moved === 2) {
+      const apex = moves.indexOf(moved === 1);
+      const limit = incidentFaceSlideLimit(pts[apex],pts[(apex+1)%3],pts[(apex+2)%3],moved===1 ? normal : reverse);
+      if (limit !== undefined) {
+        if (limit < 0) min = Math.max(min,limit);
+        else max = Math.min(max,limit);
+      }
+    }
     for (let i=0; i<3; i++) {
+      if (!moves[i]) continue;
       const k = keys[i];
-      if (!selected.has(k)) continue;
       let fan = fans.get(k);
       if (!fan) fans.set(k, fan = new Map());
       const a = pts[(i+1)%3].join(","), b = pts[(i+2)%3].join(",");
@@ -899,6 +916,9 @@ function guardExtendFans(mesh: TriMeshData, sub: SubObjectSelection) {
     }
     if (fan.size) throw new Error("Cannot extend across a point contact. Separate the touching panels first.");
   }
+  return (distance: number) => {
+    if (distance <= min || distance >= max) throw new Error("Cannot extend this far: an adjoining face would fold.");
+  };
 }
 
 /** General mesh behavior is not an envelope proof. Keep the folded-rim guard. */

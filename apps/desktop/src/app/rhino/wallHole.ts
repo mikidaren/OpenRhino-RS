@@ -1,4 +1,4 @@
-import { boxWallOpening } from "../../core/geometry/boxWallOpening";
+import { verticalWallOpening } from "../../core/geometry/verticalWallOpening";
 import type { TriMeshData } from "../../types/blueprint";
 import type { ExactScope, previewSlot } from "./exactRequest";
 
@@ -54,10 +54,10 @@ export function previewWallHole(slot: ReturnType<typeof previewSlot>,
   const initial = host.read();
   const {meshes} = initial;
   const start = !host.busy() && wallPair(initial);
-  const replacement = start && boxWallOpening(start.wall, start.profile);
+  const replacement = start && verticalWallOpening(start.wall, start.profile);
   if (!start || !replacement) return log("error", host.zh
-    ? "MakeHole：普通场景中，请预选轴对齐薄墙和墙面内不贴边的闭合矩形。两者及所在图层均须可见、未锁定。"
-    : "MakeHole: preselect one axis-aligned box wall and a closed rectangle inside its face in an ordinary scene. Both objects and their layers must be visible and unlocked.");
+    ? "MakeHole：普通场景中，请预选一面竖直长方体薄墙和墙面内不贴边的闭合矩形。两者及所在图层均须可见、未锁定。"
+    : "MakeHole: preselect one vertical box wall and a closed rectangle inside its face in an ordinary scene. Both objects and their layers must be visible and unlocked.");
 
   const current = () => {
     const s = host.read();
