@@ -354,6 +354,8 @@ type CapturedCamera = {
   target: [number, number, number];
 };
 
+type PendingPrimitiveEdit = { session: object; name: string; cancelled: boolean };
+
 type RestoreCameraSignal = {
   seq: number;
   position: [number, number, number];
@@ -898,6 +900,7 @@ export default function App() {
   splitRatioRef.current = splitRatio;
   const lastExecutedRef = useRef<ParsedCommand | null>(null);
   const coldIntent = useRef({ stopped: false });
+  const pendingPrimitiveEdits = useRef(new Set<PendingPrimitiveEdit>());
   const lastNonEnterCommandRef = useRef<ParsedCommand | null>(null);
   const lastCreatedIdsRef = useRef<string[]>([]);
   const subdCagesRef = useRef<Map<string, SubDCage>>(new Map());
@@ -4932,11 +4935,34 @@ export default function App() {
      duplicated into the file), layers, graph, annotations, layout sheet,
      named views, CPlane, lights, display mode and options — as a v2
      `.openrhino.json` download (web mode; also works in the Tauri webview). */
+  const refuseSaveDuringPrimitive = useCallback(() => {
+    const edit = [...pendingPrimitiveEdits.current].find(job => !job.cancelled && job.session === documentStore.session);
+    if (!edit) return false;
+    log("info", rhinoOptionsRef.current.appearance.language === "zh-CN"
+      ? `保存：${edit.name} 正在完成，请完成后再保存。`
+      : `Save: ${edit.name} is still finishing. Try Save again after it completes.`);
+    return true;
+  }, [documentStore, log]);
+
+  const cancelPendingPrimitives = useCallback(() => {
+    for (const edit of pendingPrimitiveEdits.current)
+      if (edit.session === documentStore.session) edit.cancelled = true;
+  }, [documentStore]);
+
   const saveOpenRhinoProject = useCallback(
     async (asName?: string): Promise<boolean> => {
+      if (refuseSaveDuringPrimitive()) return false;
+      const session = documentStore.session;
       try {
         const { serializeOpenRhinoProjectStrict, openRhinoProjectFileName } =
           await import("./core/projectIO");
+        if (documentStore.session !== session) {
+          log("info", rhinoOptionsRef.current.appearance.language === "zh-CN"
+            ? "保存：工程已切换。请在当前工程重新执行保存。"
+            : "Save: the project changed. Save again from the current project.");
+          return false;
+        }
+        if (refuseSaveDuringPrimitive()) return false;
         const projectName =
           asName?.trim() || graphRef.current.name?.trim() || projectNameRef.current || "Untitled";
         const text = serializeOpenRhinoProjectStrict({
@@ -4999,7 +5025,7 @@ export default function App() {
         return false;
       }
     },
-    [log],
+    [documentStore, log, refuseSaveDuringPrimitive],
   );
 
   /** Restore only the latest validated file or built-in example. */
@@ -5321,10 +5347,11 @@ export default function App() {
     }), []);
 
   /* ---------------- command execution ---------------- */
-  const executeParsed = useCallback(
-    async (parsed: ParsedCommand): Promise<void> => {
+  const executeParsedBody = useCallback(
+    async (parsed: ParsedCommand, pending?: PendingPrimitiveEdit): Promise<void> => {
       const spec: RhinoCommandSpec = parsed.spec;
       const name = spec.name;
+      const primitiveCurrent = () => !pending || (!pending.cancelled && pending.session === documentStore.session);
       // Read live document references only for commands that replace mesh inputs.
       // Selection-only compatibility commands bypass commit (no Undo).
       // Invalidate the component owner synchronously, even on empty selection.
@@ -5902,6 +5929,7 @@ export default function App() {
         shrinkWrapMeshes,
         updateClippingSectionDrawing,
       } = await loadRhino8Module();
+      if (!primitiveCurrent()) return;
 
       /* ---- Q-16B: .openrhino.json project Save / SaveAs / Open ----
          Intercepted before every gap-fill pack (R6-11B also lists SaveAs)
@@ -7791,6 +7819,7 @@ export default function App() {
       /* ---- Primitives (Box/Cylinder/Sphere/Cone/Torus/Plane) ---- */
       const primKind = PRIMITIVE_KINDS[name];
       if (primKind) {
+        if (!primitiveCurrent()) return;
         const mesh = createPrimitiveMesh(primKind, { ...options });
         finishCreatedMesh(mesh, name, MESH_COLORS[name]);
         return;
@@ -11321,6 +11350,16 @@ export default function App() {
     ],
   );
 
+  // Explicit primitive creation is already authorized; an interactive
+  // point picker has not committed anything and does not block Save.
+  const executeParsed = useCallback(async (parsed: ParsedCommand): Promise<void> => {
+    if (!parsed.hasExplicitArgs || !PRIMITIVE_KINDS[parsed.spec.name]) return executeParsedBody(parsed);
+    const edit = { session: documentStore.session, name: parsed.spec.name, cancelled: false };
+    pendingPrimitiveEdits.current.add(edit);
+    try { await executeParsedBody(parsed, edit); }
+    finally { pendingPrimitiveEdits.current.delete(edit); }
+  }, [documentStore, executeParsedBody]);
+
   /* Aid toggles need a stable definition before executeParsed's closure above
      re-renders; function declaration via const below is assigned each render
      through the closure variable hoisting trick — instead define directly. */
@@ -11613,6 +11652,12 @@ export default function App() {
     async (raw: string, manual = false): Promise<void> => {
       const segments = parseRhinoMacro(raw);
       const aliases = rhinoOptionsRef.current.customAliases;
+      if (segments.length === 1) {
+        const token = segments[0]!.split(/\s+/, 1)[0]!;
+        const canonical = findCommandSpec(token, aliases)?.name ?? token.replace(/^[-_!]+/, "");
+        // Refusal must be before changing coldIntent or cancelling previews.
+        if (/^save(?:as|project|acopy)?$/i.test(canonical) && refuseSaveDuringPrimitive()) return;
+      }
       if (segments.some(segment => {
         const token = segment.split(/\s+/, 1)[0]!;
         return /^[-_!]*new$/i.test(token) ||
@@ -11693,7 +11738,7 @@ export default function App() {
         }
       }
     },
-    [applyOpenRhinoProject, beginOpen, blankLayoutSheet, cancelKnife, cancelMatch, cancelLoft, cancelRevolve, executeRawSingle, hasProjectWork, log, repeatLast, cancelInteractiveSession],
+    [applyOpenRhinoProject, beginOpen, blankLayoutSheet, cancelKnife, cancelMatch, cancelLoft, cancelRevolve, executeRawSingle, hasProjectWork, log, refuseSaveDuringPrimitive, repeatLast, cancelInteractiveSession],
   );
 
   const acceptPrompt = useCallback((text = "") => {
@@ -11723,6 +11768,7 @@ export default function App() {
   }, [activePrompt, executeParsed, log]);
 
   const cancelPrompt = useCallback(() => {
+    cancelPendingPrimitives();
     coldIntent.current = { stopped: false };
     pendingPushPull.current=null;
     if(exactPreviewCancel()) return;
@@ -11736,7 +11782,7 @@ export default function App() {
     }
     log("info", `${activePrompt.spec.name}: cancelled.`);
     setActivePrompt(null);
-  }, [activePrompt, log, finishChain, stopSubDPostSelect, syncNativeSubDSelection, handleClearSubObject]);
+  }, [activePrompt, cancelPendingPrimitives, log, finishChain, stopSubDPostSelect, syncNativeSubDSelection, handleClearSubObject]);
 
   const updatePromptOption = useCallback(
     (key: string, value: string) => {
@@ -12525,6 +12571,7 @@ export default function App() {
   }, []);
 
   const handleEscape = useCallback(() => {
+    cancelPendingPrimitives();
     coldIntent.current = { stopped: false };
     if(exactPreviewCancel()) return;
     if (finishChain("cancel")) return;
@@ -12570,7 +12617,7 @@ export default function App() {
     }
     selectedMeshIdsRef.current = [];
     setSelectedMeshIds([]);
-  }, [activePrompt, cancelInteractiveSession, cancelPrompt, closeMmb, layoutOpen, mmbOpen, namedViewsOpen, optionsOpen, shortcutsOpen, finishChain, stopSubDPostSelect, syncNativeSubDSelection, handleClearSubObject, handleExitGroupEdit]);
+  }, [activePrompt, cancelPendingPrimitives, cancelInteractiveSession, cancelPrompt, closeMmb, layoutOpen, mmbOpen, namedViewsOpen, optionsOpen, shortcutsOpen, finishChain, stopSubDPostSelect, syncNativeSubDSelection, handleClearSubObject, handleExitGroupEdit]);
 
   const handleDeleteSmart = useCallback(() => {
     const chain=chainRef.current;
