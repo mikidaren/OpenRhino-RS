@@ -2,7 +2,7 @@ import { useEffect, useRef, useState } from "react";
 import type { CSSProperties } from "react";
 import { ExternalLink, Puzzle, Trash2, Upload, X, Zap } from "lucide-react";
 import { pluginRegistry } from "../plugins/sdk";
-import type { OpenRhinoPlugin, PluginRegistry } from "../plugins/sdk";
+import type { Tomo3DPlugin, PluginRegistry } from "../plugins/sdk";
 
 /*
  * Rhino 9-style Plug-in Manager (Wave Q-24B, LAZY-LOADED from App.tsx so it
@@ -74,7 +74,7 @@ export function PluginManagerModal({
   onGenerateCommercialFloorplan,
   registry = pluginRegistry,
 }: PluginManagerModalProps) {
-  const [plugins, setPlugins] = useState<OpenRhinoPlugin[]>(registry.list());
+  const [plugins, setPlugins] = useState<Tomo3DPlugin[]>(registry.list());
   const [enabledIds, setEnabledIds] = useState<string[]>(registry.enabledIds());
   const [errorText, setErrorText] = useState<string>("");
   const [noticeText, setNoticeText] = useState<string>("");

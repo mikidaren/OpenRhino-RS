@@ -1,3 +1,4 @@
+import { readBrandPreference } from "../core/brandStorage";
 /*
  * Wave R6-9A: Rhino 6.0 Workflow, Viewports, Layers, Blocks & Drafting Order.
  *
@@ -234,8 +235,8 @@ export interface WorkflowR69State {
   findTextMatches: string[];
 }
 
-const VIEWPORTS_STORAGE_KEY = "openrhino.r69.viewports.v1";
-const AUTOSAVE_STORAGE_KEY = "openrhino.r69.autosave.v1";
+const VIEWPORTS_STORAGE_KEY = "tomo3d.r69.viewports.v1";
+const AUTOSAVE_STORAGE_KEY = "tomo3d.r69.autosave.v1";
 
 function freshViewports(): ViewportEntryState[] {
   return [
@@ -331,7 +332,7 @@ export function resetWorkflowR69State(): void {
 
 function storageGet(key: string): string | null {
   try {
-    return typeof localStorage !== "undefined" ? localStorage.getItem(key) : null;
+    return typeof localStorage !== "undefined" ? readBrandPreference(localStorage, key) : null;
   } catch {
     return null;
   }
@@ -1581,8 +1582,8 @@ export function executeWorkflowCommandR69(cmdLower: string, rawArgs: string, ctx
         })),
       };
       const text = JSON.stringify(manifest, null, 2);
-      if (c.downloadText("openrhino-linked-blocks.json", text)) {
-        return done(c, "result", `ExportLinkedBlocks: ${st.blocks.length} linked block definition(s) written to openrhino-linked-blocks.json.`);
+      if (c.downloadText("tomo3d-linked-blocks.json", text)) {
+        return done(c, "result", `ExportLinkedBlocks: ${st.blocks.length} linked block definition(s) written to tomo3d-linked-blocks.json.`);
       }
       return done(c, "info", `ExportLinkedBlocks: ${st.blocks.length} linked block(s) — ${st.blocks.map((b) => b.name).join(", ") || "(none)"}. (No download callback in this host.)`);
     }
@@ -2716,8 +2717,8 @@ export function executeWorkflowCommandR69(cmdLower: string, rawArgs: string, ctx
         mapping: mappings[m.id] ?? st.mappingLabels[m.id] ?? "(none)",
       }));
       const text = JSON.stringify({ packedAt: new Date().toISOString(), textures: entries }, null, 2);
-      if (c.downloadText("openrhino-textures.json", text)) {
-        return done(c, "result", `PackTextures: ${entries.length} texture mapping(s) packed to openrhino-textures.json.`);
+      if (c.downloadText("tomo3d-textures.json", text)) {
+        return done(c, "result", `PackTextures: ${entries.length} texture mapping(s) packed to tomo3d-textures.json.`);
       }
       return done(c, "info", `PackTextures: ${entries.length} mapping(s) — ${entries.map((e) => `${e.mesh}:${e.mapping}`).join(", ") || "(none)"}. (No download callback in this host.)`);
     }

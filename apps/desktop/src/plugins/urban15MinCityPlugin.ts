@@ -6,7 +6,7 @@
  * streetwall blocks. Deterministic: no randomness anywhere. Distances are
  * metres, walk times are minutes at the given walk speed (default 1.35 m/s).
  */
-import type { OpenRhinoPlugin, PluginManifest } from "./sdk";
+import type { Tomo3DPlugin, PluginManifest } from "./sdk";
 import type { CurveData, HeatmapMetadata, TriMeshData, Vec3 } from "../types/blueprint";
 import { clampInt, emptyCurveData, emptyMeshData, finiteOr, positiveOr } from "../core/geometry/math";
 import { makeBox, mergeMeshes } from "../core/geometry/meshBuilders";
@@ -360,5 +360,5 @@ export const urban15MinManifest: PluginManifest = {
     { label: "Shannon (1948) — A Mathematical Theory of Communication (entropy).", url: "https://doi.org/10.1002/j.1538-7305.1948.tb01338.x" },
   ],
 };
-export const urban15MinPlugin: OpenRhinoPlugin = { manifest: urban15MinManifest };
+export const urban15MinPlugin: Tomo3DPlugin = { manifest: urban15MinManifest };
 export default urban15MinPlugin;

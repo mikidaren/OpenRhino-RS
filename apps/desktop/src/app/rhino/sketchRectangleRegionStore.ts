@@ -1,5 +1,5 @@
 import type {TriMeshData,Vec3} from "../../types/blueprint";
-import type {OpenRhinoProjectState} from "../../core/projectIO";
+import type {Tomo3DProjectState} from "../../core/projectIO";
 import {deserializeSketchRectangleProject,serializeSketchRectangleProject} from "../../core/sketchRectangleProject";
 import {partitionRectangleInset} from "../../core/geometry/rectangleInset";
 import {rectangleInsetGeometry} from "../../core/geometry/rectangleInsetPull";
@@ -18,7 +18,7 @@ interface Host<E> {
   editable(source:TriMeshData):boolean;
   allocateId():string;
   /** Uses the same full metadata as product Save. */
-  project(meshes:TriMeshData[]):OpenRhinoProjectState;
+  project(meshes:TriMeshData[]):Tomo3DProjectState;
   capture():E;
   publish(patch:Partial<DocSnapshot>,next:Scene):void;
 }

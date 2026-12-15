@@ -2,7 +2,7 @@ import {it,expect} from "vitest";
 import {stageNativeSubDEdit} from "./nativeSubDEdit";
 import {subdCageToMesh,type SubDCage} from "../core/geometry/subd";
 import {defaultArchProps} from "../rhino/arch";
-import {serializeOpenRhinoProjectStrict as save} from "../core/projectIO";
+import {serializeTomo3DProjectStrict as save} from "../core/projectIO";
 
 function pair(){
   const cages=new Map<string,SubDCage>(["a","b"].map((id,i)=>[id,{

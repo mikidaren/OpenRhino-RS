@@ -1,11 +1,11 @@
 [workspace]
 resolver = "2"
 members = [
-    "crates/openrhino-geom",
-    "crates/openrhino-nurbs",
-    "crates/openrhino-subd",
-    "crates/openrhino-blueprint",
-    "crates/openrhino-cli",
+    "crates/tomo-geom",
+    "crates/tomo-nurbs",
+    "crates/tomo-subd",
+    "crates/tomo-blueprint",
+    "crates/tomo-cli",
     "crates/tomo-cad",
     "crates/tomo-dxf-arc",
     "crates/tomo-skp",
@@ -22,10 +22,10 @@ serde = { version = "1.0", features = ["derive"] }
 serde_json = "1.0"
 thiserror = "2.0"
 uuid = { version = "1.11", features = ["v4", "serde"] }
-openrhino-geom = { path = "crates/openrhino-geom" }
-openrhino-nurbs = { path = "crates/openrhino-nurbs" }
-openrhino-subd = { path = "crates/openrhino-subd" }
-openrhino-blueprint = { path = "crates/openrhino-blueprint" }
+tomo-geom = { path = "crates/tomo-geom" }
+tomo-nurbs = { path = "crates/tomo-nurbs" }
+tomo-subd = { path = "crates/tomo-subd" }
+tomo-blueprint = { path = "crates/tomo-blueprint" }
 tomo-cad = { path = "crates/tomo-cad" }
 tomo-dxf-arc = { path = "crates/tomo-dxf-arc" }
 tomo-skp = { path = "crates/tomo-skp" }

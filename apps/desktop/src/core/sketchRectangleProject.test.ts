@@ -2,7 +2,7 @@ import {expect,it,vi} from "vitest";
 import {DocumentStore} from "../app/documentStore";
 import {decodeSketchRectangleOwners,sketchRectangleRegionAt} from "../app/sketchRectangleOwners";
 import {defaultArchProps} from "../rhino/arch";
-import {deserializeOpenRhinoProject,serializeOpenRhinoProjectStrict,type OpenRhinoProjectState} from "./projectIO";
+import {deserializeTomo3DProject,serializeTomo3DProjectStrict,type Tomo3DProjectState} from "./projectIO";
 import {declaresSketchRectangleProject,deserializeSketchRectangleProject,serializeSketchRectangleProject} from "./sketchRectangleProject";
 import {makeRectangleSurface} from "./geometry/rectangleSurface";
 import {rectangleInsetGeometry} from "./geometry/rectangleInsetPull";
@@ -19,7 +19,7 @@ const sheet=(height:number)=>{
   const pts=corners().map(toVec3), m=makeRectangleSurface(pts)!;
   const {positions,indices,normals,edges}=rectangleInsetGeometry(pts,.5,height)!;
   const display={...m,positions,indices,normals,edges,id:"sheet",name:"Plate",layer:"Envelope",color:[201,88,20] as Pt,opacity:.74};
-  const state:OpenRhinoProjectState={name:"Test plate",savedAt:"2026-12-15T00:00:00Z",
+  const state:Tomo3DProjectState={name:"Test plate",savedAt:"2026-12-15T00:00:00Z",
     meshes:[{...m,id:"ordinary-first"},display,{...m,id:"ordinary-last"}],
     curves:[{id:"neighbor-line",kind:"Line",closed:false,points:[{x:0,y:0,z:0},{x:0,y:8,z:0}],layer:"Default"}],
     layers:[{name:"Default",color:[180,180,180]},{name:"Envelope",color:[210,208,199]}],
@@ -31,7 +31,7 @@ const sheet=(height:number)=>{
 it.each([0,-2])("cold-loads signed height %s without archived display triangles for the owner",height=>{
   const {owners,state}=sheet(height);
   const raw=serializeSketchRectangleProject(state,owners);
-  const old=deserializeOpenRhinoProject(raw);
+  const old=deserializeTomo3DProject(raw);
   expect(old).toMatchObject({ok:false,error:expect.stringMatching(/schemaVersion 7/)});
   const wire=JSON.parse(raw);
   expect(wire.project.meshes.map((m:{id:string})=>m.id)).toEqual(["ordinary-first","ordinary-last"]);
@@ -39,7 +39,7 @@ it.each([0,-2])("cold-loads signed height %s without archived display triangles 
   const reopened=deserializeSketchRectangleProject(raw);
   expect(reopened.ok).toBe(true);
   if(!reopened.ok) throw Error(reopened.error);
-  const oldProjection=deserializeOpenRhinoProject(serializeOpenRhinoProjectStrict(state));
+  const oldProjection=deserializeTomo3DProject(serializeTomo3DProjectStrict(state));
   expect(oldProjection.ok).toBe(true);
   if(!oldProjection.ok) throw Error(oldProjection.error);
   expect(reopened.project).toEqual(oldProjection.project);
@@ -90,10 +90,22 @@ it("won't save a mismatched display or retained/exact mixture; real legacy input
   const {owners,state}=sheet(0);
   const badMesh={...state.meshes![1]!,indices:[...state.meshes![1]!.indices].reverse()};
   expect(()=>serializeSketchRectangleProject({...state,meshes:[badMesh]},owners)).toThrow();
-  expect(()=>serializeSketchRectangleProject({...state,cadLineReferences:[] as unknown as NonNullable<OpenRhinoProjectState["cadLineReferences"]>},owners)).toThrow();
+  expect(()=>serializeSketchRectangleProject({...state,cadLineReferences:[] as unknown as NonNullable<Tomo3DProjectState["cadLineReferences"]>},owners)).toThrow();
   expect(()=>serializeSketchRectangleProject({...state,exactBodies:[]},owners)).toThrow();
-  const ordinary=serializeOpenRhinoProjectStrict(state);
-  expect(deserializeOpenRhinoProject(ordinary).ok).toBe(true);
+  const ordinary=serializeTomo3DProjectStrict(state);
+  expect(deserializeTomo3DProject(ordinary).ok).toBe(true);
   expect(declaresSketchRectangleProject(JSON.parse(ordinary))).toBe(false);
   expect(deserializeSketchRectangleProject(ordinary).ok).toBe(false);
+});
+
+it("migrates a matching legacy V7 header pair without loosening the nested project check", () => {
+  const { state, owners } = sheet(-2);
+  const canonical = serializeSketchRectangleProject(state, owners);
+  const legacy = JSON.parse(canonical);
+  legacy.app = "OpenRhino-RS";
+  expect(deserializeSketchRectangleProject(JSON.stringify(legacy)).ok).toBe(false);
+  legacy.project.app = legacy.app;
+  const reopened = deserializeSketchRectangleProject(JSON.stringify(legacy));
+  if (!reopened.ok) throw Error(reopened.error);
+  expect(serializeSketchRectangleProject(reopened.project, reopened.owners)).toBe(canonical);
 });

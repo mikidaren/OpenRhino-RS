@@ -20,7 +20,7 @@ desktop() { (cd "$app" && node "$@"); }
 begin=$SECONDS
 smoke=tools/kernel-smoke/Cargo.toml
 # Use the smoke lock also for the B-Rep unit tests: no Tauri dependency resolution.
-step brep cargo test --locked --manifest-path "$smoke" -p openrhino-nurbs --lib -- brep:: --quiet
+step brep cargo test --locked --manifest-path "$smoke" -p tomo-nurbs --lib -- brep:: --quiet
 step ts "$app/node_modules/.bin/tsc" --noEmit -p "$app/tsconfig.json"
 (
   cd "$app"

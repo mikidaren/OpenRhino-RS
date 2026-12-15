@@ -4,8 +4,8 @@
 
 ## 从清单到行为
 
-1. 读取 [历史矩阵](rhino9_command_matrix.csv)（UTF-8 BOM，962 条），按 `Domain → Toolbar_EN → No` 分组，保留原始 Command、两个 OpenRhino 入口列及 Status。用 No 追踪，不把同名按钮、别名或「已对齐」视为执行证据。组合手势另记 G 编号，不计入命令通过数。
-2. 每行分别追踪 Web 的[命令栏](../apps/desktop/src/components/CommandBar.tsx) → [分发](../apps/desktop/src/App.tsx) → 拾取/计算 → 文档提交，以及 Native 的桌面交互 → [Tauri](../apps/desktop/src-tauri/src/lib.rs) → 实际处理器。共享前端也要分平台回放。仅前端处理的手势注明无需原生调用；[CLI](../crates/openrhino-cli/src/scene/commands.rs) 和蓝图另列，不能抵扣桌面交互。
+1. 读取 [历史矩阵](rhino9_command_matrix.csv)（UTF-8 BOM，962 条），按 `Domain → Toolbar_EN → No` 分组，保留原始 Command、两个 TOMO3D 入口列及 Status。用 No 追踪，不把同名按钮、别名或「已对齐」视为执行证据。组合手势另记 G 编号，不计入命令通过数。
+2. 每行分别追踪 Web 的[命令栏](../apps/desktop/src/components/CommandBar.tsx) → [分发](../apps/desktop/src/App.tsx) → 拾取/计算 → 文档提交，以及 Native 的桌面交互 → [Tauri](../apps/desktop/src-tauri/src/lib.rs) → 实际处理器。共享前端也要分平台回放。仅前端处理的手势注明无需原生调用；[CLI](../crates/tomo-cli/src/scene/commands.rs) 和蓝图另列，不能抵扣桌面交互。
 3. 记录 `No/G｜平台与构建 SHA｜入口及参数｜操作前选集｜逐步输入｜预期/实测｜证据路径｜结论`。结论限待测、缺入口、明确拒绝、部分、通过。按平台分别报可回放数和通过数。缺支持时说明卡在哪一步，拒绝无损也不算功能通过。
 
 ## 第一轮：八条回放及墙面扩展

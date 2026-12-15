@@ -833,16 +833,16 @@ describe("layerStates persistence", () => {
 
   it("returns [] for corrupt JSON and non-array payloads", () => {
     const storage = new FakeStorage();
-    storage.setItem("openrhino.layerStates.v1", "{not json");
+    storage.setItem("tomo3d.layerStates.v1", "{not json");
     expect(loadLayerStates(storage)).toEqual([]);
-    storage.setItem("openrhino.layerStates.v1", JSON.stringify({ nope: true }));
+    storage.setItem("tomo3d.layerStates.v1", JSON.stringify({ nope: true }));
     expect(loadLayerStates(storage)).toEqual([]);
   });
 
   it("sanitizes malformed entries on load", () => {
     const storage = new FakeStorage();
     storage.setItem(
-      "openrhino.layerStates.v1",
+      "tomo3d.layerStates.v1",
       JSON.stringify([
         { name: "  ", layers: [] },
         { name: "Kept", createdAt: "soon", layers: [{ name: "Default", visible: 1, color: "rgb(1,2,3)" }, { nope: 1 }] },

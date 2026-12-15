@@ -1,6 +1,6 @@
 import { expect, it } from "vitest";
 import { parseDxfText, cadDocumentToScene } from "../cad/tomoCad";
-import { deserializeOpenRhinoProject, serializeOpenRhinoProjectStrict } from "../core/projectIO";
+import { deserializeTomo3DProject, serializeTomo3DProjectStrict } from "../core/projectIO";
 
 it("joins MTEXT 3/3/1 groups before stripping formatting, retaining internal spaces and paragraph boundaries", () => {
   // Two 250-character chunks: the first ends in a space, the second
@@ -16,7 +16,7 @@ it("joins MTEXT 3/3/1 groups before stripping formatting, retaining internal spa
     0,"ENDSEC",0,"EOF","",
   ].join("\r\n");
   const {annotations} = cadDocumentToScene(parseDxfText(source));
-  const opened = deserializeOpenRhinoProject(serializeOpenRhinoProjectStrict({annotations}));
+  const opened = deserializeTomo3DProject(serializeTomo3DProjectStrict({annotations}));
   if (!opened.ok) throw Error(opened.error);
   expect(opened.project.annotations).toMatchObject([
     {layer:"说明",value:first+second+"\n次行\n末行",insertion:{x:3,y:1.5,z:.45}},

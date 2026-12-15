@@ -1,6 +1,6 @@
 import {expect,it} from "vitest";
 import {planTomoAiLocal,type TomoSkill} from "../ai/tomoAiEngine";
-import {generateRhinoAIScript} from "../components/RhinoAIPanel";
+import {generateTomoAIScript} from "../components/TomoAIPanel";
 
 it.each([
   ["Create one simple box: width 4.125 m, depth 2750 mm, height 190 cm."],
@@ -11,7 +11,7 @@ it.each([
   const plan=planTomoAiLocal(prompt);
   expect(plan.commands).toEqual(["Box Width=4.125 Depth=2.75 Height=1.9"]);
   expect(plan.providerUsed).toBe("local");
-  expect(generateRhinoAIScript(prompt)).toEqual(plan.commands);
+  expect(generateTomoAIScript(prompt)).toEqual(plan.commands);
 });
 
 it.each([
@@ -26,7 +26,7 @@ it.each([
   expect(plan.commands).toEqual([]);
   expect(plan.needsBoxDimensions).toBe(true);
   expect(plan.summary).toMatch(/width|宽/);
-  expect(generateRhinoAIScript(prompt)).toEqual([]);
+  expect(generateTomoAIScript(prompt)).toEqual([]);
 });
 
 it("doesn't relabel a multi-shape building prompt or override an existing custom trigger",()=>{

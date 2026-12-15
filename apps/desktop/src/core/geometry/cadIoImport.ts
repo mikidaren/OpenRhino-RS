@@ -14,7 +14,7 @@
  *   .svg  (line / polyline / polygon / rect / circle / ellipse /
  *          path M·L·H·V·Z, plus sampled C·Q curves)
  *   .off  (OFF triangle/polygon soup with counts line)
- *   .3dm  (OpenRhino's own chunked format written by
+ *   .3dm  (TOMO3D's own chunked format written by
  *          `meshesAndCurvesTo3dmBytes`: META / MESH / CURV / END)
  *
  * `importCadFileBytes(filename, bytes)` is the unified router used by
@@ -1019,7 +1019,7 @@ export function parseGltfOrGlbBytes(bytes: Uint8Array, name?: string): CadImport
 }
 
 /* ------------------------------------------------------------------ */
-/* OpenRhino `.3dm` chunks (see meshesAndCurvesTo3dmBytes)             */
+/* TOMO3D `.3dm` chunks (see meshesAndCurvesTo3dmBytes)             */
 /* ------------------------------------------------------------------ */
 
 export function parse3dmBytes(bytes: Uint8Array, name?: string): CadImportResult {

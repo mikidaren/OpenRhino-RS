@@ -68,7 +68,7 @@ it("warns about lost stored curve data without logging coordinates or changing G
   expect(evaluateGraphLocal(parseGhxString(xml).graph).meshes.some(m => m.positions.length)).toBe(false);
   for (const zh of [true, false]) {
     const notice = ghxCurveNotice(filled, zh);
-    expect(notice).toContain(".openrhino.json");
+    expect(notice).toContain(".tomo3d.json");
     expect(notice).not.toMatch(/points_json|\[|\d/);
   }
   expect(exportBlueprintToGhx(filled).xml).toBe(xml);

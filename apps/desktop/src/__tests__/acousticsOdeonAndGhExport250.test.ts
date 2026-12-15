@@ -10,7 +10,7 @@ import rawCanvasSource from "../components/BlueprintCanvas.tsx?raw";
 // @ts-expect-error -- Vite ?raw import
 import rawMenuSource from "../components/RhinoMenuBar.tsx?raw";
 import { buildCatalog } from "../core/blueprint/catalog";
-import { downloadBlueprintGhx, exportBlueprintToGhx, OPENRHINO_TO_GH_COMPONENT } from "../core/blueprint/ghExport";
+import { downloadBlueprintGhx, exportBlueprintToGhx, TOMO3D_TO_GH_COMPONENT } from "../core/blueprint/ghExport";
 import { parseGhxString } from "../core/blueprint/ghImport";
 import { evaluateGraphLocal } from "../core/blueprint/localEval";
 import { buildConcertHallAcousticsShowcase, getShowcaseBlueprint } from "./fixtures/legacyGraphs";
@@ -240,7 +240,7 @@ describe("generateAcousticCanopyArray", () => {
 });
 
 describe("Bidirectional .ghx Export & parseGhxString Round-Trip", () => {
-  it("GH component map has at least 35 entries", () => { expect(mapCount(OPENRHINO_TO_GH_COMPONENT)).toBeGreaterThanOrEqual(35); });
+  it("GH component map has at least 35 entries", () => { expect(mapCount(TOMO3D_TO_GH_COMPONENT)).toBeGreaterThanOrEqual(35); });
   it("XML has declaration, Root archive and DefinitionObjects chunk", () => { const r = exportG(makeGraph()); expect(r.xml.trimStart().startsWith("<?xml")).toBe(true); expect(r.xml).toContain('<Archive name="Root">'); expect(r.xml).toContain('<chunk name="DefinitionObjects">'); });
   it("export XML is deterministic", () => { expect(exportG(makeGraph(), "Hall").xml).toBe(exportG(makeGraph(), "Hall").xml); });
   it("XML text is escaped", () => { const r = exportG(makeGraph('A & B <Hall> "Main"'), 'A & B <Hall> "Main"'); expect(r.xml).toContain("&amp;"); expect(r.xml).toContain("&lt;Hall&gt;"); expect(r.xml).not.toContain("<Hall>"); });

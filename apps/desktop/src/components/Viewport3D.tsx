@@ -2943,7 +2943,7 @@ export default function Viewport3D({
     pushPullPreviewRef.current = pushPullGroup;
 
     const model = new MultiViewModel();
-    model.name = "OpenRhinoModel";
+    model.name = "Tomo3DModel";
     scene.add(model);
     modelRef.current = model;
 

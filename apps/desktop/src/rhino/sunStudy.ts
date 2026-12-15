@@ -1,7 +1,7 @@
 /*
  * Wave Q-20B: pure astronomical solar engine for the Rhino 9 Sun & Shadow
  * Study panel — the TypeScript twin of Rust
- * `openrhino_geom::solar_and_data_v9::compute_solar_position` (Spec A).
+ * `tomo_geom::solar_and_data_v9::compute_solar_position` (Spec A).
  *
  * Formula (identical in both implementations):
  *   day-of-year n (1..=365, non-leap cumulative months)

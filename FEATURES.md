@@ -24,11 +24,11 @@
 按 [README](README.md) 编译。在仓库根目录运行，输入文件路径换成自己的工程。
 
 ```powershell
-.\target\release\openrhino.exe help
-.\target\release\openrhino.exe catalog --category Curve
-.\target\release\openrhino.exe eval model.blueprint.json --json
-.\target\release\openrhino.exe cmd "Box 10 20 30" --json
-.\target\release\openrhino.exe mcp
+.\target\release\tomo3d.exe help
+.\target\release\tomo3d.exe catalog --category Curve
+.\target\release\tomo3d.exe eval model.blueprint.json --json
+.\target\release\tomo3d.exe cmd "Box 10 20 30" --json
+.\target\release\tomo3d.exe mcp
 ```
 
 Web 和桌面界面的文件能力见 [CAD 导入指引](docs/CAD-IMPORT.md)。CLI 的 `--out-3dm` 和相应读入使用 TOMO 私有交换格式，虽也用 `.3dm` 扩展名，但不能替代 Rhino 原生 3DM；CLI 也不是 DWG 导入入口。

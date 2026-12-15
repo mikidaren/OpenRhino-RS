@@ -4,7 +4,7 @@ import type { SubObjectSelection, TriMeshData } from "../types/blueprint";
 import { parseColorSafe } from "./constants";
 
 /* Local fallback coplanar extractor (used only if the arch engine returns null),
-   mirroring openrhino-geom::subobject: spatial-epsilon connectivity, 5deg, plane 1e-3. */
+   mirroring tomo-geom::subobject: spatial-epsilon connectivity, 5deg, plane 1e-3. */
 export function extractCoplanarFaceRegionFallback(
   mesh: TriMeshData,
   seedTriangleIndex: number,

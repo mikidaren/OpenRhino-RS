@@ -9,7 +9,7 @@ import { profileRing, profileRequest, profileHelp, checkProfileMap } from "./pri
 import type { CurveData, TriMeshData, SubObjectSelection } from "../../types/blueprint";
 import type { ExactBox } from "./prismArchive";
 import { restoreExactDocument, restoreCanonicalDocument } from "./exactDocument";
-import type { OpenRhinoProjectFile } from "../../core/projectIO";
+import type { Tomo3DProjectFile } from "../../core/projectIO";
 
 import type { Pt } from "../types";
 
@@ -74,7 +74,7 @@ export async function splitThickness(body:CanonicalBody,z:number,
   return {lower:canonicalPart(result.lower,layer),upper:canonicalPart(result.upper,layer)};
 }
 
-export function restoreExact(file:OpenRhinoProjectFile, current:()=>boolean) {
+export function restoreExact(file:Tomo3DProjectFile, current:()=>boolean) {
   const enabled=isCanonicalKernelEnabled();
   if(file.schemaVersion===5 && !enabled) throw Error("Enable the canonical B-Rep kernel to open schema 5.");
   if(enabled && (file.schemaVersion===5 || file.schemaVersion===4 || file.schemaVersion===3)) {

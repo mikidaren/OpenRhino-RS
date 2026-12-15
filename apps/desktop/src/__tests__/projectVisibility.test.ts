@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { buildOpenRhinoProject, deserializeOpenRhinoProject, serializeOpenRhinoProject } from "../core/projectIO";
+import { buildTomo3DProject, deserializeTomo3DProject, serializeTomo3DProject } from "../core/projectIO";
 import type { CurveData, TriMeshData } from "../types/blueprint";
 
 const shell: TriMeshData = {
@@ -18,10 +18,10 @@ describe("project object visibility", () => {
     const layerStates = [{
       name: "Cutaway", createdAt: 1, layers: [{ name: "Default", visible: false, locked: false, color: "#ffffff" }],
     }];
-    const saved = serializeOpenRhinoProject({
+    const saved = serializeTomo3DProject({
       meshes: [shell], curves: [section], layerStates, hiddenMeshIds: [], hiddenCurveIds: [section.id!],
     });
-    const loaded = deserializeOpenRhinoProject(saved);
+    const loaded = deserializeTomo3DProject(saved);
     expect(loaded.ok && loaded.project.hiddenCurveIds).toEqual([section.id]);
     expect(loaded.ok && loaded.project.hiddenMeshIds).toEqual([]);
     expect(loaded.ok && loaded.project.curves).toEqual([section]);
@@ -30,14 +30,14 @@ describe("project object visibility", () => {
   });
 
   it("retains only deduplicated IDs for persisted objects of the matching type", () => {
-    const project = buildOpenRhinoProject({
+    const project = buildTomo3DProject({
       meshes: [shell], curves: [section],
       hiddenMeshIds: [shell.id, "deleted", section.id!, shell.id],
       hiddenCurveIds: [shell.id, section.id!, section.id!, "unknown"],
     });
     expect(project.hiddenMeshIds).toEqual([shell.id]);
     expect(project.hiddenCurveIds).toEqual([section.id]);
-    const legacy = buildOpenRhinoProject({ meshes: [shell], curves: [section] });
+    const legacy = buildTomo3DProject({ meshes: [shell], curves: [section] });
     expect(legacy.hiddenMeshIds).toBeUndefined();
     expect(legacy.hiddenCurveIds).toBeUndefined();
   });

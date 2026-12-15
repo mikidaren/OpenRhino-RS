@@ -1,6 +1,6 @@
 import { expect, it, vi } from "vitest";
 import { defaultTomoAiConfig, generateTomoAiPlan, planTomoAiLocal } from "../ai/tomoAiEngine";
-import { generateRhinoAIScript } from "../components/RhinoAIPanel";
+import { generateTomoAIScript } from "../components/TomoAIPanel";
 
 it.each([
   "根据这份平剖建模",
@@ -14,7 +14,7 @@ it.each([
   const plan=planTomoAiLocal(prompt);
   expect(plan.commands).toEqual([]);
   expect(plan.notes.join(" ")).toMatch(/units|单位/);
-  expect(generateRhinoAIScript(prompt)).toEqual([]);
+  expect(generateTomoAIScript(prompt)).toEqual([]);
   expect(await generateTomoAiPlan(prompt,defaultTomoAiConfig("magpie"),[],undefined,approve)).toEqual(plan);
   expect(approve).not.toHaveBeenCalled();
 });

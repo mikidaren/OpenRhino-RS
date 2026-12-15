@@ -81,10 +81,10 @@ it("invalidates an old published preview before debounce, and on failed rebuild 
 });
 
 it("persists the historical provenance without granting imported objects preview authority", async () => {
-  const {serializeOpenRhinoProjectStrict,deserializeOpenRhinoProject} = await import("../core/projectIO");
+  const {serializeTomo3DProjectStrict,deserializeTomo3DProject} = await import("../core/projectIO");
   const batch = resolve(all);
   if (!batch.ok) throw Error(batch.reason);
-  const roundtrip = deserializeOpenRhinoProject(serializeOpenRhinoProjectStrict({
+  const roundtrip = deserializeTomo3DProject(serializeTomo3DProjectStrict({
     meshes:batch.meshes, curves:batch.curves,
     blueprint:{version:"1",name:"S3",description:"",nodes:[{id:"base",kind:"solid.box",position:[0,0],params:{},preview:false}],wires:[]},
   }));

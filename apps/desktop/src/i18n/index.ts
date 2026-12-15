@@ -1,4 +1,4 @@
-// OpenRhino-RS UI internationalization (English / 简体中文).
+// TOMO3D UI internationalization (English / 简体中文).
 //
 // Contract (Sprint 5 §2):
 //   export type AppLanguage = "en" | "zh-CN";
@@ -123,7 +123,7 @@ const en: Record<string, string> = {
   "ribbon.group.lights": "Lights",
   "ribbon.group.materialmapping": "Material & Mapping",
   "ribbon.group.capture": "Capture",
-  "ribbon.group.rhinoai": "RhinoAI",
+  "ribbon.group.tomoai": "TomoAI",
   "ribbon.group.modeling": "Modeling",
   "ribbon.group.analysisdrafting": "Analysis & Drafting",
   "ribbon.displayModeAria": "Display mode",
@@ -668,7 +668,7 @@ const zhCN: Record<string, string> = {
   "ribbon.group.lights": "光源",
   "ribbon.group.materialmapping": "材质与映射",
   "ribbon.group.capture": "捕捉",
-  "ribbon.group.rhinoai": "RhinoAI",
+  "ribbon.group.tomoai": "TomoAI",
   "ribbon.group.modeling": "建模",
   "ribbon.group.analysisdrafting": "分析与制图",
   "ribbon.displayModeAria": "显示模式",

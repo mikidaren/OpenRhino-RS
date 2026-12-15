@@ -1,5 +1,5 @@
 import { canonicalEnvelope, graphId, readBytes, type DocumentOwner as ExactOwner, type DocumentRecord, type GraphRecord } from "./canonicalArchive";
-import type { OpenRhinoProjectFile } from "../../core/projectIO";
+import type { Tomo3DProjectFile } from "../../core/projectIO";
 import type { TriMeshData } from "../../types/blueprint";
 import { checkExactBudget, exactEnvelope, exactReadBytes, exactShellId, MAX_EXACT_BODIES, type ExactBox } from "./prismArchive";
 
@@ -149,18 +149,18 @@ type ReadExact<T extends DocumentRecord> = (archive: T, layer: string) => Promis
 
 /** Read sequentially so a failed or superseded Open stops dispatching work.
  * Only expose a complete set. Never promote persisted triangles to authority. */
-export async function restoreExactDocument(file: OpenRhinoProjectFile, read: ReadExact<ExactBox>, current = () => true) {
+export async function restoreExactDocument(file: Tomo3DProjectFile, read: ReadExact<ExactBox>, current = () => true) {
   return restoreBatch(file,exactEnvelope(file.exactBodies,file),read,current,false);
 }
 
-export function restoreCanonicalDocument(file:OpenRhinoProjectFile,read:ReadExact<DocumentRecord>,current:()=>boolean) {
+export function restoreCanonicalDocument(file:Tomo3DProjectFile,read:ReadExact<DocumentRecord>,current:()=>boolean) {
   const records:DocumentRecord[]=file.schemaVersion===5
     ? canonicalEnvelope(file.canonicalBodies,file).map((body):GraphRecord=>({version:"canonical",body}))
     : exactEnvelope(file.exactBodies,file);
   return restoreBatch(file,records,read,current,true);
 }
 
-async function restoreBatch<T extends DocumentRecord>(file:OpenRhinoProjectFile,records:T[],read:ReadExact<T>,
+async function restoreBatch<T extends DocumentRecord>(file:Tomo3DProjectFile,records:T[],read:ReadExact<T>,
     current:()=>boolean,canonical:boolean) {
   const caches = new Map(file.meshes.map(m => [m.id,m]));
   const owners: ExactOwner[] = [];
