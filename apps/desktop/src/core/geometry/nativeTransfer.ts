@@ -3,10 +3,16 @@ import type { Pt } from "./math";
 
 type Batch = Exclude<Native3dmPlan,{ status:"empty" }>;
 
+function guardStatus(plan: Pick<Batch,"status"|"skipped">) {
+  if (!Array.isArray(plan.skipped) || !(plan.status === "complete" && !plan.skipped.length ||
+      plan.status === "partial" && plan.skipped.length && plan.skipped.every(row=>row?.safeToOmit === true)))
+    throw Error("Incomplete import");
+}
+
 // Private worker wire format only. Preserve every field outside the four
 // large arrays. Two backing stores avoid a transfer per object or edge.
 export function packNative(plan: Batch) {
-  if (plan.status !== "complete") throw Error("Incomplete import");
+  guardStatus(plan);
   const source = plan.candidate.meshes;
   const xyz = new Float64Array(3 * source.reduce((n,m) => n+m.positions.length+m.normals.length+m.edges.length, 0));
   const triangles = new Uint32Array(source.reduce((n,m) => n+m.indices.length, 0));
@@ -30,7 +36,8 @@ export function packNative(plan: Batch) {
 }
 
 export function unpackNative(plan: ReturnType<typeof packNative>["plan"]): Batch {
-  if (plan.status !== "complete" || !Array.isArray(plan.candidate.curves)) throw Error("Incomplete import");
+  guardStatus(plan);
+  if (!Array.isArray(plan.candidate.curves)) throw Error("Incomplete import");
   function points(a: Float64Array): Pt[] {
     if (!(a instanceof Float64Array) || a.length % 3) throw Error("Invalid mesh buffer");
     const out: Pt[] = [];

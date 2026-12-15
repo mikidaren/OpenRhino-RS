@@ -1072,8 +1072,8 @@ export const RHINO_COMMAND_CATALOG: RhinoCommandSpec[] = [
   }),
   c({
     name: "ImportCAD", aliases: ["ImportDXF", "CADImport", "DXFImport", "导入CAD"], category: "File",
-    summary: "Import AutoCAD DXF/DWG layers & geometry (pure-Rust tomo-cad engine)",
-    prompt: "ImportCAD — choose a .dxf or .dwg file to import layers & geometry",
+    summary: "Import ASCII DXF layers and geometry. Default DWG: header check only; save as ASCII DXF to import.",
+    prompt: "ImportCAD — choose ASCII DXF to import, or DWG to check its header in the default build",
   }),
   c({
     name: "ImportSKP", aliases: ["ImportSketchUp", "SKPImport", "导入SKP"], category: "File",

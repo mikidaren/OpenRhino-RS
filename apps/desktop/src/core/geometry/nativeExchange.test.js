@@ -2,7 +2,7 @@ import { packNative, unpackNative } from "./nativeTransfer";
 import { beforeAll, expect, it } from "vitest";
 import { readFileSync } from "node:fs";
 import init from "three/examples/jsm/libs/rhino3dm/rhino3dm.module.js";
-import { readCompleteNative3dm } from "./nativeExchange";
+import { readCompleteNative3dm, readImportableNative3dm } from "./nativeExchange";
 import { makeMesh } from "./cadIoImport";
 
 let sdk;
@@ -144,4 +144,19 @@ it("transfers dense tuples once without rounding or aliasing model arrays", () =
   expect(() => unpackNative(received)).toThrow(/coordinate/);
   m.positions = m.positions.subarray(1);
   expect(() => unpackNative(received)).toThrow(/buffer/);
+});
+
+it("offers a mixed native model only with the exact supported geometry and a skip reason",()=>{
+  const plan=readImportableNative3dm(sdk,sample("mixed"),true);
+  expect(plan.status).toBe("partial");
+  expect(plan.skipped).toEqual([expect.objectContaining({type:"NurbsCurve",safeToOmit:true})]);
+  const packet=packNative(plan);
+  const proposed=unpackNative(structuredClone(packet.plan,{transfer:packet.transfer}));
+  expect(proposed).toStrictEqual(plan);
+  expect(proposed.candidate.curves.map(c=>c.kind)).toEqual(["Line","Polyline"]);
+  expect(proposed.candidate.meshes[0].positions[2]).toEqual([4,2,.5]);
+});
+it("still vetoes unsafe nonempty candidates even when partial import is allowed",()=>{
+  expect(()=>readImportableNative3dm(sdk,sample("warped"),true)).toThrow(/Non-planar quad/);
+  expect(()=>readImportableNative3dm(sdk,sample("far"),true)).toThrow(/precision/);
 });
