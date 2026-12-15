@@ -89,3 +89,32 @@ describe("Perp on finite geometry", () => {
     expect(foot([.0001,1,0],{...short,b:[0,0,0]})).toBeNull();
   });
 });
+
+describe("contests between discrete snap kinds", () => {
+  const mid: SnapCandidate = {kind:"Mid",point:[0,0,0]};
+  it("prefers a centred midpoint over an unrelated distant endpoint", () => {
+    const {pick} = setup();
+    for (const dx of [.11, .13]) {
+      expect(pick([mid, end([dx,0,0])])).toMatchObject(mid);
+    }
+  });
+
+  it("keeps the configured kind precedence in a tight neighbourhood without chaining", () => {
+    const {pick} = setup();
+    const nearEnd = end([.019,0,0]);
+    expect(pick([mid, nearEnd])).toMatchObject(nearEnd);
+    // Depth clustering cannot push the winner past the 2-pixel kind budget.
+    expect(pick([mid, nearEnd, end([.022,0,1])])).toMatchObject(nearEnd);
+    const almost: SnapCandidate = {kind:"Point",point:[.019,0,0]};
+    expect(pick([mid, almost, end([.038,0,0])])).toMatchObject(almost);
+  });
+
+  it("does not let an arbitrary point along a segment steal a discrete snap", () => {
+    const {ctx, pick} = setup();
+    ctx.snapSegments = [{a:[-1,0,0], b:[1,0,0], closedCurve:false}];
+    const target = end([.1,0,0]);
+    expect(pick([target])).toMatchObject(target);
+    ctx.aids.osnapFilters = {...DEFAULT_AIDS.osnapFilters, end:false};
+    expect(pick([target])).toMatchObject({kind:"Near",point:[0,0,0]});
+  });
+});
