@@ -388,49 +388,6 @@ function mergeOptionsFile(parsed: unknown): RhinoOptionsState | null {
   return next;
 }
 
-const KEYBOARD_GROUPS: { title: string; rows: [string, string][] }[] = [
-  {
-    title: "General",
-    rows: [
-      ["F1", "Help / command reference"],
-      ["Esc", "Cancel command / clear sub-object selection"],
-      ["Enter / Space", "Accept default / repeat last command"],
-      ["Ctrl+B", "Build (evaluate Blueprint graph)"],
-      ["Ctrl+Z / Ctrl+Y", "Undo / Redo"],
-      ["Ctrl+S", "Save document"],
-    ],
-  },
-  {
-    title: "Modeling Aids",
-    rows: [
-      ["F3", "Osnap on/off"],
-      ["F7", "Grid on/off"],
-      ["F8", "Ortho on/off"],
-      ["F10", "Gumball on/off"],
-      ["Ctrl+Shift+Click", "Sub-object (face/edge) selection — PushPull"],
-      ["Delete", "Delete selected objects / sub-object face"],
-    ],
-  },
-  {
-    title: "View & Display",
-    rows: [
-      ["F6", "Zoom extents (ZE)"],
-      ["Ctrl+1…4", "Saved views / display mode presets"],
-      ["Alt+Wheel", "Zoom to cursor"],
-      ["MMB drag", "Pan view / popup command toolbar (hold)"],
-    ],
-  },
-  {
-    title: "Transform",
-    rows: [
-      ["M / Copy / RO", "Move · Copy · Rotate (aliases)"],
-      ["MI / SC / S1", "Mirror · Scale · Scale1D (aliases)"],
-      ["Array / PolarArray", "Linear / polar arrays"],
-      ["Gumball drag", "Move / rotate / scale selection (F10 on)"],
-    ],
-  },
-];
-
 const DISPLAY_MODE_CARDS: { id: string; label: string; blurb: string; swatch: string }[] = [
   { id: "wireframe", label: "Wireframe", blurb: "Edges only", swatch: "#2b3542" },
   { id: "shaded", label: "Shaded", blurb: "Flat shaded + edges", swatch: "#8d99a8" },
@@ -1128,32 +1085,69 @@ export default function RhinoOptionsModal({
     "View & Display": "options.keyboard.group.view",
     Transform: "options.keyboard.group.transform",
   };
-  const KB_DESC_SUFFIXES: string[] = [
-    "help", "escape", "enterSpace", "build", "undoRedo", "save",
-    "osnap", "grid", "ortho", "gumball", "subobject", "delete",
-    "zoomExtents", "savedViews", "zoomCursor", "mmb",
-    "aliasesMove", "aliasesMirror", "arrays", "gumballDrag",
+  // Display the active bindings, not a static Rhino reference. Keep each
+  // localized description with its key so profile-specific rows cannot shift it.
+  const zh = lang === "zh-CN";
+  const su = interactionProfile === "sketchup";
+  const keyLabel = (id: string, fallback: string) => tr("options.keyboard.desc." + id, fallback);
+  const keyboardGroups: { title: string; rows: [string, string][] }[] = [
+    { title: "General", rows: [
+      ["F1", keyLabel("help", "Help / command reference")],
+      ["Esc", keyLabel("escape", "Cancel command / clear sub-object selection")],
+      [su ? "Enter" : "Enter / Space", keyLabel("enterSpace", "Accept default / repeat last command")],
+      ["Ctrl+B", keyLabel("build", "Build (evaluate Blueprint graph)")],
+      ["Ctrl+Z / Ctrl+Y", keyLabel("undoRedo", "Undo / Redo")],
+      ["Ctrl+S", keyLabel("save", "Save document")],
+    ]},
+    { title: "Modeling Aids", rows: [
+      ["F3", keyLabel("osnap", "Osnap on/off")],
+      ["F7", keyLabel("grid", "Grid on/off")],
+      ["F8", keyLabel("ortho", "Ortho on/off")],
+      ["F10 / F11", zh ? "显示 / 隐藏控制点" : "PointsOn / PointsOff"],
+      ["Ctrl+Shift+Click", keyLabel("subobject", "Select a sub-object")],
+      ["Delete", keyLabel("delete", "Delete selected objects")],
+    ]},
+    { title: "View & Display", rows: [
+      ["Ctrl+Shift+E / Ctrl+Shift+S", zh ? "缩放至全部 / 所选对象" : "Zoom extents / zoom selected"],
+      [zh ? "滚轮" : "Wheel", zh ? "缩放光标所在视图" : "Zoom the view under the pointer"],
+      su ? [zh ? "中键拖动" : "MMB drag", zh ? "旋转视图" : "Orbit"]
+        : [zh ? "中键单击" : "MMB click", zh ? "空闲时打开最近使用和常用命令，可搜索命令" : "When idle, open recent and common commands with search"],
+      [(su ? "Shift+" : "") + (zh ? "中键拖动" : "MMB drag"), zh ? "平移视图" : "Pan"],
+    ]},
+    { title: "Transform", rows: [
+      ["M / Copy / RO", keyLabel("aliasesMove", "Move · Copy · Rotate (aliases)")],
+      ["MI / SC3 / S1", keyLabel("aliasesMirror", "Mirror · Scale · Scale1D (aliases)")],
+      ["ArrayLinear / PolarArray", keyLabel("arrays", "Linear / polar arrays")],
+      ["Gumball drag", zh ? "移动、旋转或缩放所选对象" : "Move, rotate or scale the selection"],
+    ]},
   ];
+  if (su) keyboardGroups.unshift({
+    title: zh ? "SketchUp · 先单击模型视口" : "SketchUp · Click the model viewport first",
+    rows: [
+      ["L / R / C", zh ? "直线 / 矩形 / 圆" : "Line / Rectangle / Circle"],
+      ["M / Q / S", zh ? "移动 / 旋转 / 缩放" : "Move / Rotate / Scale"],
+      ["P", zh ? "未裁切单透视图中推拉盒体面或直挤出封盖" : "Push/Pull a box face or extrusion cap in unclipped single Perspective"],
+      ["Space", zh ? "取消上述视口工具，空闲时不重复命令" : "Cancel these viewport tools without repeating a command"],
+    ],
+  });
 
   const paneKeyboard = (
     <div style={S.card}>
-      <div style={S.cardTitle}>{tr("options.keyboard.title", "Keyboard Shortcuts (Rhino Reference)")}</div>
-      {KEYBOARD_GROUPS.map((group, gi) => {
-        const offset = KEYBOARD_GROUPS.slice(0, gi).reduce((acc, g) => acc + g.rows.length, 0);
+      <div style={S.cardTitle}>{zh ? "快捷键" : "Shortcuts"} · {su ? "SketchUp" : "Rhino"}</div>
+      {keyboardGroups.map((group) => {
         const groupKey = KB_GROUP_KEYS[group.title] ?? "";
         return (
           <div key={group.title} style={{ marginBottom: "12px" }}>
             <div style={{ color: "#8fa0b5", fontWeight: 700, fontSize: "12px", marginBottom: "4px" }}>{groupKey ? tr(groupKey, group.title) : group.title}</div>
             <table style={{ width: "100%", borderCollapse: "collapse" }}>
               <tbody>
-                {group.rows.map(([key, desc], ri) => {
-                  const suffix = KB_DESC_SUFFIXES[offset + ri];
+                {group.rows.map(([key, desc]) => {
                   return (
                     <tr key={key}>
                       <td style={{ padding: "4px 8px 4px 0", width: "170px" }}>
                         <code style={{ background: "#0f141b", border: "1px solid #39434f", borderRadius: "5px", padding: "2px 7px", color: "#ffd166" }}>{key}</code>
                       </td>
-                      <td style={{ padding: "4px 0", color: "#c9d3e0" }}>{suffix ? tr(`options.keyboard.desc.${suffix}`, desc) : desc}</td>
+                      <td style={{ padding: "4px 0", color: "#c9d3e0" }}>{desc}</td>
                     </tr>
                   );
                 })}
