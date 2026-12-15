@@ -303,7 +303,7 @@ function freshState(): WorkflowR69State {
     notes: [],
     macros: [],
     packages: ["TOMO3D Core", "TOMO3D Arch", "TOMO3D SubD"],
-    plugins: ["RhinoCycles (built-in)", "Grasshopper Player", "TOMO3D Bridge"],
+    plugins: [],
     grasshopperPlaying: false,
     grasshopperDefinition: null,
     lastScript: null,
@@ -1954,7 +1954,9 @@ export function executeWorkflowCommandR69(cmdLower: string, rawArgs: string, ctx
       );
     }
     case "grasshopperpluginlist": {
-      return done(c, "info", `GrasshopperPlugInList: ${st.plugins.join("; ")}.`);
+      return done(c, "info", st.plugins.length
+        ? `GrasshopperPlugInList: ${st.plugins.join("; ")}.`
+        : "GrasshopperPlugInList: external plugin inventory unavailable in TOMO3D.");
     }
     case "earthanchorpoint": {
       const pt = optVec(c, ["Point", "Location", "Position"], c.cursor);

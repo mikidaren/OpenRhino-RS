@@ -991,8 +991,8 @@ export function TomoAIPanel({
       saveCustomTomoSkills(next);
       setStatus(
         zh
-          ? `已导入 MikiRhino 技能「${skill.titleZh || skill.name}」。`
-          : `Imported MikiRhino skill “${skill.titleEn || skill.name}”.`,
+          ? `已导入 TOMO AI 技能「${skill.titleZh || skill.name}」。`
+          : `Imported TOMO AI skill “${skill.titleEn || skill.name}”.`,
       );
     } catch (err) {
       setStatus(
@@ -1227,13 +1227,13 @@ export function TomoAIPanel({
                   accept=".md,.txt"
                   onChange={(e) => void importSkillFile(e)}
                   style={{ display: "none" }}
-                  aria-label={zh ? "导入 MikiRhino SKILL.md" : "Import MikiRhino SKILL.md"}
+                  aria-label={zh ? "导入自定义 SKILL.md" : "Import custom SKILL.md"}
                 />
               </div>
               <div style={{ fontSize: 10.5, lineHeight: 1.4, color: "#8fa6bc" }}>
                 {zh
-                  ? "8 套建筑与科研技能 + 自定义 MikiRhino SKILL.md"
-                  : "8 built-in architecture & research skills + custom MikiRhino SKILL.md"}
+                  ? "8 套建筑与科研技能 + 自定义 SKILL.md"
+                  : "8 built-in architecture & research skills + custom SKILL.md"}
               </div>
 
               {/* Category filter pills: 全部 / 建筑 / 城市 / 科研分析 / 出图 */}

@@ -1825,8 +1825,8 @@ export const RHINO_COMMAND_CATALOG: RhinoCommandSpec[] = [
     options: [opt("Prefix", "string", "tomo3d"), opt("Scale", "number", "1")],
   }),
   c({
-    name: "TomoAI", aliases: ["AI", "Tomo3DAI", "RhinoAI", "Tomo", "图谋AI"], category: "AI",
-    summary: "Open TOMO AI · 图谋智能 (MikiRhino BYOK + SKILL.md architectural copilot)",
+    name: "TomoAI", aliases: ["AI", "Tomo3DAI", "Tomo", "图谋AI"], category: "AI",
+    summary: "Open TOMO AI · 图谋智能 (BYOK + SKILL.md architectural copilot)",
     prompt: "TomoAI — describe CAD in words, e.g. TomoAI Prompt=\"12m twisted glass pavilion\"",
     options: [opt("Prompt", "string", "")],
   }),
@@ -2534,7 +2534,7 @@ export const RHINO_COMMAND_CATALOG: RhinoCommandSpec[] = [
   c({ name: "EditScript", aliases: [], category: "Edit", summary: "Edit the current/last script (Rhino 6)", prompt: "EditScript options - File or press Enter/Space", options: [opt("File", "string", "")] }),
   c({ name: "PackageManager", aliases: [], category: "File", summary: "List/install/uninstall packages (Rhino 6)", prompt: "PackageManager options - Action/Name or press Enter/Space to list", options: [opt("Action", "string", "List"), opt("Name", "string", "")] }),
   c({ name: "GrasshopperPlayer", aliases: [], category: "Blueprint", summary: "Play/stop a Grasshopper definition (Rhino 6)", prompt: "GrasshopperPlayer options - Definition or press Enter/Space to toggle", options: [opt("Definition", "string", ""), opt("Enabled", "bool", "true")] }),
-  c({ name: "GrasshopperPlugInList", aliases: [], category: "Blueprint", summary: "List Grasshopper plug-ins (Rhino 6)", prompt: "GrasshopperPlugInList - press Enter/Space", options: [] }),
+  c({ name: "GrasshopperPlugInList", aliases: [], category: "Blueprint", summary: "Report Grasshopper plug-in inventory availability", prompt: "GrasshopperPlugInList - press Enter/Space", options: [] }),
   c({ name: "EarthAnchorPoint", aliases: [], category: "Drafting", summary: "Set the earth anchor point (Rhino 6)", prompt: "EarthAnchorPoint options - Point/Latitude/Longitude or press Enter/Space (cursor)", options: [opt("Point", "vec3", "0,0,0"), opt("Latitude", "string", ""), opt("Longitude", "string", "")] }),
   c({ name: "Picture", aliases: [], category: "Drafting", summary: "Place a picture plane in the scene (Rhino 6)", prompt: "Picture options - Point/Width/Height or press Enter/Space (cursor)", options: [opt("Point", "vec3", "0,0,0"), opt("Width", "number", "20"), opt("Height", "number", "12")] }),
   c({ name: "Hyperlink", aliases: [], category: "Drafting", summary: "Attach/open a hyperlink on an object (Rhino 6)", prompt: "Hyperlink options - Url or press Enter/Space (select an object)", options: [opt("Url", "string", "")] }),
@@ -2807,7 +2807,6 @@ export const RHINO_COMMAND_CATALOG: RhinoCommandSpec[] = [
   c({ name: "MeshPolyline", aliases: [], category: "Solid", summary: "Create a ribbon mesh through points (Rhino 6)", prompt: "MeshPolyline options - Width or press Enter/Space (points or select a curve)", options: [opt("Width", "number", "0.6")] }),
   c({ name: "MeshSplit", aliases: [], category: "Edit", summary: "MeshSplit unavailable: reliable clipping is not implemented", prompt: "MeshSplit unavailable. Model unchanged.", options: [] }),
   c({ name: "MeshTruncatedCone", aliases: [], category: "Solid", summary: "Create a truncated cone (frustum) mesh (Rhino 6)", prompt: "MeshTruncatedCone options - Center/Radius1/Radius2/Height or press Enter/Space", options: [opt("Center", "vec3", "0,0,0"), opt("Radius1", "number", "4"), opt("Radius2", "number", "2"), opt("Height", "number", "8")] }),
-  c({ name: "MikiRhino", aliases: [], category: "AI", summary: "Open the MikiRhino panel (Rhino 6)", prompt: "MikiRhino - press Enter/Space", options: [] }),
   c({ name: "MoveExtractedIsocurve", aliases: [], category: "Curve", summary: "Extract an isocurve and move it (Rhino 6)", prompt: "MoveExtractedIsocurve options - U/Distance or press Enter/Space (select a mesh)", options: [opt("U", "number", "0.5"), opt("Distance", "number", "2")] }),
   c({ name: "NoEcho", aliases: [], category: "Edit", summary: "Suppress command echo (Rhino 6)", prompt: "NoEcho - press Enter/Space", options: [] }),
   c({ name: "OffsetCrvOnSrf", aliases: [], category: "Curve", summary: "Offset a curve along a surface normal (Rhino 6)", prompt: "OffsetCrvOnSrf options - Distance or press Enter/Space (select curve + mesh)", options: [opt("Distance", "number", "1")] }),
@@ -2819,7 +2818,7 @@ export const RHINO_COMMAND_CATALOG: RhinoCommandSpec[] = [
   c({ name: "PlanarIntersection", aliases: [], category: "Boolean", summary: "PlanarIntersection unavailable: reliable clipping is not implemented", prompt: "PlanarIntersection unavailable. Model unchanged.", options: [] }),
   c({ name: "PlanarUnion", aliases: [], category: "Boolean", summary: "PlanarUnion unavailable: reliable clipping is not implemented", prompt: "PlanarUnion unavailable. Model unchanged.", options: [] }),
   c({ name: "PlaneThroughPt", aliases: [], category: "CPlane", summary: "Create a plane through selected points (Rhino 6)", prompt: "PlaneThroughPt options - Width/Height/Point or press Enter/Space (select points/curve/mesh)", options: [opt("Width", "number", "20"), opt("Height", "number", "12"), opt("Point", "vec3", "0,0,0")] }),
-  c({ name: "Plugin", aliases: [], category: "File", summary: "Load/manage a plugin (Rhino 6)", prompt: "Plugin options - Name or press Enter/Space", options: [opt("Name", "string", "RhinoCycles")] }),
+  c({ name: "Plugin", aliases: [], category: "File", summary: "Open the TOMO3D Plug-in Manager", prompt: "Plugin - press Enter/Space", options: [] }),
   c({ name: "PointCloudSection", aliases: [], category: "Analysis", summary: "Section a point cloud at a plane (Rhino 6)", prompt: "PointCloudSection options - Z/Tolerance or press Enter/Space (select point curves)", options: [opt("Z", "number", "0"), opt("Tolerance", "number", "1")] }),
   c({ name: "PolygonCount", aliases: [], category: "Analysis", summary: "Count vertices/triangles/edges (Rhino 6)", prompt: "PolygonCount - press Enter/Space (selection or whole document)", options: [] }),
   c({ name: "PolylineOnMesh", aliases: [], category: "Curve", summary: "Drape a polyline onto a mesh (Rhino 6)", prompt: "PolylineOnMesh - select a mesh (and optional curve), press Enter/Space", options: [] }),
@@ -3225,7 +3224,8 @@ function findCatalogSpec(normalizedLower: string): RhinoCommandSpec | null {
     }
   }
   // Read legacy macros without advertising the previous product alias.
-  return builtins.get(normalizedLower === "openrhinoai" ? "tomoai" : normalizedLower) ?? null;
+  const legacyAI = normalizedLower === "openrhinoai" || normalizedLower === "mikirhino" || normalizedLower === "rhinoai";
+  return builtins.get(legacyAI ? "tomoai" : normalizedLower) ?? null;
 }
 
 export function findCommandSpec(

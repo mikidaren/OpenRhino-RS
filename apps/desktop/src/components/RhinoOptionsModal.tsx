@@ -498,12 +498,12 @@ export default function RhinoOptionsModal({
     const url = URL.createObjectURL(blob);
     const a = document.createElement("a");
     a.href = url;
-    a.download = "tomo3d-rhino-options.json";
+    a.download = "tomo3d-options.json";
     document.body.appendChild(a);
     a.click();
     a.remove();
     window.setTimeout(() => URL.revokeObjectURL(url), 1000);
-    setFeedback(`${tr("options.exportedPrefix", "Exported")} tomo3d-rhino-options.json`);
+    setFeedback(`${tr("options.exportedPrefix", "Exported")} tomo3d-options.json`);
   };
 
   const handleImportFile = (file: File | undefined) => {
