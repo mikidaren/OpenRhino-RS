@@ -4202,8 +4202,14 @@ export default function App() {
         ...groupsRef.current.flatMap(g => g.ids),
         ...blockInstancesRef.current.flatMap(b => [b.id, ...b.objectIds]),
       ]);
+      const zh = rhinoOptionsRef.current.appearance.language === "zh-CN";
       if (!res.meshes.length && !res.curves.length && !res.annotations.length) {
-        log("info", "ImportCAD: no supported objects on the chosen layers.");
+        const problem = res.skippedMInsert ? zh
+          ? "ImportCAD：已跳过不支持的阵列块，所选图层无可导入对象。工程未修改。"
+          : "ImportCAD: Skipped MINSERT array blocks; no supported objects on the chosen layers. No changes made."
+          : zh ? "ImportCAD：所选图层无可导入对象。" : "ImportCAD: no supported objects on the chosen layers.";
+        if (res.skippedMInsert) setCadImportModalState(prev => prev?.parsedDoc === parsedDoc ? {...prev, conversionProblem: problem} : prev);
+        log("info", problem);
         return;
       }
       /* Register every imported CAD layer with its real AutoCAD ACI RGB
@@ -4237,11 +4243,14 @@ export default function App() {
           : `ImportCAD: subtracted offset (${offset.join(", ")}) m using all model layers after expanding blocks.`);
       }
       const pickCount = arrival.selectedMeshIds.length + arrival.selectedCurveIds.length;
+      const partial = res.skippedMInsert ? zh
+        ? "部分导入：已跳过不支持的阵列块。"
+        : "Partial import: Skipped MINSERT array blocks. " : "";
       log(
         "result",
-        rhinoOptionsRef.current.appearance.language === "zh-CN"
-          ? `ImportCAD：已导入 ${res.stats.curves} 条曲线、${res.stats.meshes} 个网格、${res.stats.annotations} 个标注。SelLast 可重选本批 ${pickCount} 个网格和曲线。`
-          : `ImportCAD: imported ${res.stats.curves} curves, ${res.stats.meshes} meshes, ${res.stats.annotations} annotations across ${res.stats.layers} CAD layers. SelLast: ${pickCount} selectable meshes/curves.`,
+        zh
+          ? `ImportCAD：${partial}已导入 ${res.stats.curves} 条曲线、${res.stats.meshes} 个网格、${res.stats.annotations} 个标注。SelLast 可重选本批 ${pickCount} 个网格和曲线。`
+          : `ImportCAD: ${partial}imported ${res.stats.curves} curves, ${res.stats.meshes} meshes, ${res.stats.annotations} annotations across ${res.stats.layers} CAD layers. SelLast: ${pickCount} selectable meshes/curves.`,
       );
     },
     [allMeshesNow, cadImportModalState, closeCadImport, commit, finishImport, log],
