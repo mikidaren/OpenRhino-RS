@@ -10,6 +10,14 @@
 import { marqueeProjection, meshMarqueeTest } from "./marqueeMesh";
 import * as THREE from "three";
 import type { PaneRect } from "./osnap";
+import type { TriMeshData } from "../types/blueprint";
+
+export type PhysicalEdgePick = {
+  source: TriMeshData;
+  edge: readonly [number, number];
+  a: [number, number, number];
+  b: [number, number, number];
+};
 
 export interface MarqueeState {
   startX: number;
@@ -98,6 +106,31 @@ function segmentIntersectsMarquee(a: THREE.Vector3, b: THREE.Vector3, frustum: T
     if (enter > exit) return false;
   }
   return true;
+}
+
+/** Window contains the full edge; crossing includes an intersection
+ * anywhere along the edge path, even when both ends fall outside. */
+export function marqueeEdgeTest(m: MarqueeState, camera: THREE.Camera, pane: PaneRect) {
+  const rect = marqueeRectFromState(m);
+  const view = marqueeProjection(camera, pane, {
+    ...rect, left: Math.max(pane.left, rect.left), top: Math.max(pane.top, rect.top),
+    right: Math.min(pane.left + pane.width, rect.right), bottom: Math.min(pane.top + pane.height, rect.bottom),
+  });
+  if (!view) return () => false;
+  const frustum = new THREE.Frustum().setFromProjectionMatrix(view);
+  const previous = new THREE.Vector3(), next = new THREE.Vector3();
+  return (points: readonly (readonly [number, number, number])[]) => {
+    if (points.length < 2 || points.some(point => !point.every(Number.isFinite))) return false;
+    previous.fromArray(points[0]!);
+    if (rect.windowSelect && !frustum.containsPoint(previous)) return false;
+    for (let i = 1; i < points.length; i++) {
+      next.fromArray(points[i]!);
+      if (rect.windowSelect ? !frustum.containsPoint(next) : segmentIntersectsMarquee(previous, next, frustum))
+        return !rect.windowSelect;
+      previous.copy(next);
+    }
+    return rect.windowSelect;
+  };
 }
 
 /** Curve Window uses full containment; Crossing also includes intersecting segments. */

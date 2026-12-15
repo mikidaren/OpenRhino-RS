@@ -156,8 +156,12 @@ import { orthoCurvePickRadius } from "../viewport/curvePickRadius";
 import {
   computeMarqueeCurveSelection as computeMarqueeCurveSelectionCore,
   computeMarqueeMeshSelection,
+  marqueeEdgeTest,
 } from "../viewport/marqueeSelect";
-import type { MarqueeState } from "../viewport/marqueeSelect";
+import type { MarqueeState, PhysicalEdgePick } from "../viewport/marqueeSelect";
+import { physicalSubObjectEdges } from "../viewport/physicalSubObjectEdges";
+import { LineSegments2 } from "three/examples/jsm/lines/LineSegments2.js";
+import { LineSegmentsGeometry } from "three/examples/jsm/lines/LineSegmentsGeometry.js";
 import {
   GRIP_ACTIVE_COLOR,
   GRIP_COLOR,
@@ -290,6 +294,8 @@ export interface Viewport3DProps {
   subObjectSelection?: SubObjectSelection | null;
   subdCages?: ReadonlyMap<string, SubDCage>;
   nativeSubDSelection?: readonly SubObjectSelection[];
+  physicalEdgeSelection?: readonly PhysicalEdgePick[];
+  onSelectComponentEdges?: (physical: PhysicalEdgePick[], subd: SubObjectSelection[]) => void;
   subdSelectionMode?: SubDSelectionMode;
   subdPostSelectKind?: SubObjectKind | null;
   onSelectSubObject?: (sub: SubObjectSelection | null, subtract?: boolean, ctrl?: boolean) => void;
@@ -357,6 +363,7 @@ interface DownInfo {
   shiftKey: boolean;
   ctrlKey: boolean;
   ctrlShift: boolean;
+  edgeRecords?: MeshRecord[];
   selectionCtrlKey: boolean;
   startedOnGumball: boolean;
   startedOnMeshId: string | null;
@@ -445,6 +452,8 @@ export default function Viewport3D({
   subObjectSelection = null,
   subdCages,
   nativeSubDSelection,
+  physicalEdgeSelection,
+  onSelectComponentEdges,
   subdSelectionMode = "auto",
   subdPostSelectKind = null,
   onSelectSubObject,
@@ -786,6 +795,7 @@ export default function Viewport3D({
     onInteractiveFinish,
     onInteractiveCancel,
     onSelectSubObject,
+    onSelectComponentEdges,
     onBeginPushPull,
     onBeginFaceCopy,
     onSubObjectPushPullDrag,
@@ -821,6 +831,7 @@ export default function Viewport3D({
     onInteractiveFinish,
     onInteractiveCancel,
     onSelectSubObject,
+    onSelectComponentEdges,
     onBeginPushPull,
     onBeginFaceCopy,
     onSubObjectPushPullDrag,
@@ -1455,7 +1466,8 @@ export default function Viewport3D({
       if (!mesh) continue;
       const cage = nativeSubDRef.current.cages?.get(meshId);
       if (cage) return strict ? null : pickSubDControl(cage,mesh,hit,pane,ndc,preset);
-      if (nativeSubDRef.current.postSelect) return null;
+      if (nativeSubDRef.current.postSelect || nativeSubDRef.current.mode === "edge" ||
+          nativeSubDRef.current.mode === "vertex") return null;
       if (typeof hit.faceIndex !== "number") continue;
       const faceIndex = hit.faceIndex;
       let sub: SubObjectSelection | null = null;
@@ -1469,6 +1481,67 @@ export default function Viewport3D({
     }
     return null;
   }
+  function pickComponentEdges(m: MarqueeState, preset: CameraPreset) {
+    const picked: {physical: PhysicalEdgePick[]; subd: SubObjectSelection[]} = {physical: [], subd: []};
+    const pane = panesRef.current.get(preset);
+    if (!pane || pencilReferenceClipped() || !passesSelectionFilter("subObject", selectionFilterRef.current)) return picked;
+    const {w, h} = containerSize();
+    pane.camera.updateMatrixWorld();
+    const hit = marqueeEdgeTest(m, pane.camera, paneRectForPreset(preset, w, h));
+    const locked = new Set(lockedRef.current), seen = new Set<string>();
+    for (const {id, object} of recordsRef.current) {
+      if (seen.has(id) || !object.visible || locked.has(id)) continue;
+      seen.add(id);
+      const source = meshesDataRef.current.get(id);
+      if (!source) continue;
+      const cage = nativeSubDRef.current.cages?.get(id);
+      if (cage) {
+        if (!passesSelectionFilter("subd", selectionFilterRef.current)) continue;
+        for (const {edge, path} of subdPickTopology(cage).edges.values()) {
+          if (hit(path)) picked.subd.push({
+            meshId:id, kind:"edge", area:0, normal:[0,0,1], centroid:path[Math.floor(path.length / 2)]!,
+            triangleIndices:[], vertexIndices:[], controlPath:path,
+            controlComponent:{kind:"edge", vertices:[...edge]},
+          });
+        }
+      } else if (passesMeshSelectionFilter(id)) {
+        for (const edge of physicalSubObjectEdges(source)) {
+          if (hit([edge.a, edge.b])) picked.physical.push({source, ...edge});
+        }
+      }
+    }
+    return picked;
+  }
+
+  function singlePhysicalEdge(x: number, y: number, preset: CameraPreset, wrap: HTMLElement) {
+    const pane = panesRef.current.get(preset);
+    if (!pane || paneAtClient(x, y) !== preset) return;
+    const bounds = wrap.getBoundingClientRect(), px = x - bounds.left, py = y - bounds.top;
+    const picks = pickComponentEdges({startX:px + 5, curX:px - 5, startY:py - 5, curY:py + 5}, preset);
+    if (picks.physical.length !== 1 || picks.subd.length) return;
+    const candidate = picks.physical[0]!;
+    // A bounded hit is read-only; never select it through a closer surface.
+    const ndc = ndcForClient(x, y, preset);
+    if (!ndc) return;
+    const camera = pane.camera;
+    const a = new THREE.Vector3(...candidate.a).project(camera);
+    const b = new THREE.Vector3(...candidate.b).project(camera);
+    const delta = new THREE.Vector2(b.x - a.x, b.y - a.y);
+    const {w, h} = containerSize(), frame = paneRectForPreset(preset, w, h);
+    const scaled = new THREE.Vector2(delta.x * frame.width, delta.y * frame.height);
+    const offset = new THREE.Vector2((ndc.x - a.x) * frame.width, (ndc.y - a.y) * frame.height);
+    const t = scaled.lengthSq() ? THREE.MathUtils.clamp(offset.dot(scaled) / scaled.lengthSq(), 0, 1) : 0;
+    const screen = new THREE.Vector2(a.x + t * delta.x, a.y + t * delta.y);
+    const world = new THREE.Vector3(screen.x, screen.y, a.z + t * (b.z - a.z)).unproject(camera);
+    const ray = new THREE.Raycaster();
+    ray.setFromCamera(screen,camera);
+    const depth = world.sub(ray.ray.origin).dot(ray.ray.direction);
+    if (!Number.isFinite(depth) || depth <= 0) return;
+    ray.far = depth - Math.max(1e-5, depth * 1e-7);
+    if (ray.intersectObjects(recordsRef.current.filter(r => r.object.visible).map(r => r.object),false).length) return;
+    return candidate;
+  }
+
   function computeMarqueeSelection(m: MarqueeState, preset: CameraPreset): string[] {
     const pane = panesRef.current.get(preset);
     if (!pane) return [];
@@ -4226,6 +4299,22 @@ export default function Viewport3D({
       disposeObject(child);
     }
     const color = subObjectColorOpt || optionsRef.current?.appearance.subObjectColor || "#ffae00";
+    const bySource = new Map<TriMeshData, PhysicalEdgePick[]>();
+    for (const pick of physicalEdgeSelection ?? []) {
+      if (meshesDataRef.current.get(pick.source.id) !== pick.source) continue;
+      const previous = bySource.get(pick.source);
+      if (previous) previous.push(pick);
+      else bySource.set(pick.source, [pick]);
+    }
+    for (const picks of bySource.values()) {
+      // Render-relative coordinates preserve short edges at survey-scale offsets.
+      const origin = picks[0]!.a;
+      const geometry = new LineSegmentsGeometry().setPositions(picks.flatMap(({a, b}) =>
+        [a, b].flatMap(point => point.map((value, index) => value - origin[index]!))));
+      const line = new LineSegments2(geometry, new LineMaterial({color, linewidth:3, depthTest:false, depthWrite:false}));
+      line.position.set(...origin);
+      line.renderOrder=35;group.add(line);
+    }
     for (const sub of [subObjectSelection, ...(nativeSubDSelection ?? [])]) {
       if (!sub) continue;
       const mesh = meshesDataRef.current.get(sub.meshId);
@@ -4248,7 +4337,7 @@ export default function Viewport3D({
       } else buildSubObjectHighlight(group,mesh,sub,color,
         exactOrigins?.get(mesh.id));
     }
-  }, [subObjectSelection, nativeSubDSelection, result, extraMeshes, subObjectColorOpt, exactOrigins]);
+  }, [subObjectSelection, nativeSubDSelection, physicalEdgeSelection, result, extraMeshes, subObjectColorOpt, exactOrigins]);
 
   /* ================================================================== */
   /* Gumball sync: seat pivot at selection centroid, snaps + canExtrude */
@@ -4624,8 +4713,14 @@ export default function Viewport3D({
       let pickedId: string | null = null;
       let pickedCurveId: string | null = null;
       let startedOnGrip = false;
-      /* PointsOn grips win over regular object picking (and marquee). */
-      if (e.button === 0 && !grabbedGumball && !interactiveAtDown && pointsOnRef.current) {
+      const ctrlKey = e.ctrlKey || e.metaKey;
+      const ctrlShiftSub = e.button === 0 && !interactiveAtDown && !grabbedGumball &&
+        isSubObjectPick({ctrlKey,shiftKey:e.shiftKey},capturedProfile,!!nativeSubDRef.current.postSelect);
+      // PointsOn grips never claim an idle edge marquee chord.
+      if (e.button === 0 && !grabbedGumball && !interactiveAtDown && pointsOnRef.current &&
+          !(ctrlShiftSub && ctrlKey && e.shiftKey && !sessionRef.current &&
+            !nativeSubDRef.current.postSelect && nativeSubDRef.current.mode !== "face" &&
+            nativeSubDRef.current.mode !== "vertex" && callbacksRef.current.onSelectComponentEdges)) {
         const grip = pickGripAt(e.clientX, e.clientY, pane);
         const paneState = grip ? panesRef.current.get(pane) : undefined;
         if (grip && paneState) {
@@ -4659,9 +4754,6 @@ export default function Viewport3D({
         pickedId = downPick.meshId;
         pickedCurveId = downPick.curveId;
       }
-      const ctrlKey = e.ctrlKey || e.metaKey;
-      const ctrlShiftSub = e.button === 0 && !interactiveAtDown && !grabbedGumball &&
-        isSubObjectPick({ctrlKey,shiftKey:e.shiftKey},capturedProfile,!!nativeSubDRef.current.postSelect);
       if(!pointerOwner.begin(e.button!==0 ? "orbiting" : interactiveAtDown ? "picking" : "selecting",e.pointerId)) return;
       downInfoRef.current = {
         interactionProfile: capturedProfile,
@@ -4680,6 +4772,10 @@ export default function Viewport3D({
         ctrlKey,
         selectionCtrlKey: capturedProfile === "sketchup" ? sketchUpSelectModifier(e,macOS) : ctrlKey,
         ctrlShift: ctrlShiftSub,
+        edgeRecords: ctrlShiftSub && ctrlKey && e.shiftKey && !e.altKey && !!pane &&
+          !startedOnGrip && !sessionRef.current && !nativeSubDRef.current.postSelect &&
+          nativeSubDRef.current.mode !== "face" && nativeSubDRef.current.mode !== "vertex" &&
+          callbacksRef.current.onSelectComponentEdges ? recordsRef.current : undefined,
         startedOnGumball: grabbedGumball,
         startedOnMeshId: pickedId,
         startedOnCurveId: pickedCurveId,
@@ -4964,8 +5060,8 @@ export default function Viewport3D({
         !down.interactive &&
         (!sessionRef.current || (sessionRef.current.cellPostSelect && sessionRef.current.options.__selecting === "Yes")) &&
         !down.startedOnGumball &&
-        !down.ctrlShift &&
-        down.startedOnEmpty
+        ((!down.ctrlShift && down.startedOnEmpty) ||
+          (down.edgeRecords && down.edgeRecords === recordsRef.current && !!callbacksRef.current.onSelectComponentEdges))
       ) {
         const dist = Math.hypot(e.clientX - down.startX, e.clientY - down.startY);
         if (dist >= 5) {
@@ -5146,6 +5242,12 @@ export default function Viewport3D({
       /* Ctrl+Shift+Left-Click: Rhino sub-object face selection (exact shortcut). */
       if (((down as DownInfo).ctrlShift || nativeSubDRef.current.postSelect) && dist < 5) {
         const sub = pickSubObjectAt(e.clientX, e.clientY, down.pane);
+        if (!sub && down.edgeRecords === recordsRef.current && cb.onSelectComponentEdges &&
+            !sessionRef.current && !nativeSubDRef.current.postSelect && nativeSubDRef.current.mode === "edge") {
+          const target = singlePhysicalEdge(e.clientX, e.clientY, down.pane, wrap);
+          if (target) cb.onSelectComponentEdges([target], []);
+          return;
+        }
         cb.onSelectSubObject?.(sub, e.altKey, e.ctrlKey || e.metaKey);
         return;
       }
@@ -5222,6 +5324,19 @@ export default function Viewport3D({
         return;
       }
 
+      if (down.ctrlShift) {
+        if (down.marquee && down.edgeRecords === recordsRef.current && cb.onSelectComponentEdges &&
+            !sessionRef.current && !nativeSubDRef.current.postSelect &&
+            nativeSubDRef.current.mode !== "face" && nativeSubDRef.current.mode !== "vertex") {
+          const rect = wrap.getBoundingClientRect();
+          const hits = pickComponentEdges({
+            startX:down.relX, startY:down.relY, curX:e.clientX - rect.left, curY:e.clientY - rect.top,
+          }, down.pane);
+          if (hits.physical.length || hits.subd.length) cb.onSelectComponentEdges(hits.physical, hits.subd);
+        }
+        return;
+      }
+
       if (down.marquee && down.startedOnEmpty) {
         const rect = wrap.getBoundingClientRect();
         const ids = computeMarqueeSelection(
@@ -5280,6 +5395,11 @@ export default function Viewport3D({
     const onKeyDownGumballCopy = (e: KeyboardEvent) => {
       /* Q-9B: Esc clears temporary SmartPoints. */
       if (e.key === "Escape") {
+        if (downInfoRef.current?.edgeRecords && pointerOwner.cancel("canvas")) {
+          downInfoRef.current = null;
+          setMarquee(null);
+          updateControlsEnabled();
+        }
         if(pointerOwner.mode==="dragging") cancelHandleDrag();
         else cancelFaceDrag();
         if (downInfoRef.current) downInfoRef.current.orbitRecords = undefined;
@@ -6389,6 +6509,10 @@ export default function Viewport3D({
         </div>
       )}
 
+      {!!physicalEdgeSelection?.length && <div role="status" className="vp-chip" data-testid="viewport-physical-edge-selection"
+        style={{position:"absolute",left:10,bottom:viewportLayout === "4view" ? 10 : 86,zIndex:6,pointerEvents:"none"}}>
+        {language === "zh-CN" ? `已选边：${physicalEdgeSelection.length}` : `Edges selected: ${physicalEdgeSelection.length}`}
+      </div>}
       {/* Active sub-object chip */}
       {subObjectSelection && pushPullSubLabel && (
         <div

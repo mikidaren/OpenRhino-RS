@@ -1,3 +1,4 @@
+import type { PhysicalEdgePick } from "./viewport/marqueeSelect";
 import { tomoAiCommandPrompt } from "./ai/commandPrompt";
 import { namedLayerTarget, stageCurrentLayerMove } from "./app/rhino/currentLayerMove";
 import { drawingInputNotice } from "./ai/drawingIntent";
@@ -683,6 +684,9 @@ export default function App() {
   const [levels] = useState<ArchLevelDef[]>(() => clone(DEFAULT_ARCH_LEVELS));
   const [subObjectSelection, setSubObjectSelection] = useState<SubObjectSelection | null>(null);
   const [nativeSubDSelection, setNativeSubDSelection] = useState<SubObjectSelection[]>([]);
+  // Ordinary certified edges are selection-only, never transform inputs.
+  const [physicalEdgeSelection, setPhysicalEdgeSelection] = useState<readonly PhysicalEdgePick[]>([]);
+  const physicalEdgeRef = useRef<readonly PhysicalEdgePick[]>([]);
   const [subDSelectionMode, setSubDSelectionMode] = useState<SubDSelectionMode>("auto");
   const [subDPostSelectKind, setSubDPostSelectKind] = useState<SubObjectKind | null>(null);
   const nativeSubDSelectionRef = useRef<SubObjectSelection[]>([]);
@@ -692,6 +696,7 @@ export default function App() {
   const subDPostSelectRef = useRef<ParsedCommand | null>(null);
   const syncNativeSubDSelection = useCallback((items:SubObjectSelection[])=>{
     nativeSubDSelectionRef.current=items;setNativeSubDSelection(items);
+    if (physicalEdgeRef.current.length) { physicalEdgeRef.current = []; setPhysicalEdgeSelection([]); }
   },[]);
   const stopSubDPostSelect = useCallback(()=>{
     chainRef.current=null;
@@ -1310,6 +1315,10 @@ export default function App() {
       if (subObjectRef.current && (patch.selectedMeshIds || patch.selectedCurveIds || patch.sceneMeshes)) {
         subObjectRef.current = null;
         setSubObjectSelection(null);
+      }
+      if (physicalEdgeRef.current.length && (patch.selectedMeshIds !== undefined || patch.selectedCurveIds !== undefined)) {
+        physicalEdgeRef.current = [];
+        setPhysicalEdgeSelection([]);
       }
       if (patch.selectedMeshIds !== undefined) {
         selectedMeshIdsRef.current = patch.selectedMeshIds;
@@ -2997,6 +3006,35 @@ export default function App() {
     pickedFace.current = face ? captureFacePick(face, () => readFaceDocument(face.meshId)) : undefined;
     syncNativeSubDSelection(items);
   },[syncNativeSubDSelection,readFaceDocument]);
+  const selectComponentEdges = useCallback((physical: PhysicalEdgePick[], subd: SubObjectSelection[]) => {
+    if (chainRef.current || subDPostSelectRef.current || interactiveSessionRef.current || exactRegistry.current) return;
+    const merge = <T,>(previous: readonly T[], incoming: readonly T[], key: (item:T) => string) =>
+      [...new Map([...previous, ...incoming].map(item => [key(item), item] as const)).values()];
+    const masked = new Set(layersRef.current.filter(layer => layer.layerHidden || layer.layerLocked).map(layer => layer.name));
+    const blocked = new Set([...lockedMeshIdsRef.current, ...hiddenMeshIdsRef.current, ...deletedMeshIdsRef.current]);
+    const available = new Set(sceneMeshesRef.current.filter(mesh => !blocked.has(mesh.id) && !masked.has(mesh.layer || "Default")));
+    const nextPhysical = merge(physicalEdgeRef.current.filter(p => available.has(p.source)),
+      physical.filter(p => available.has(p.source)), p => JSON.stringify([p.source.id,p.edge]));
+    const nextSubd = merge(nativeSubDSelectionRef.current, subd.filter(p => liveChainCage(p.meshId)),
+      p => JSON.stringify([p.meshId,p.controlComponent]));
+    if (!nextPhysical.length && !nextSubd.length) return;
+    selectComponents(nextSubd);
+    physicalEdgeRef.current = nextPhysical;
+    setPhysicalEdgeSelection(nextPhysical);
+    const count = nextPhysical.length + nextSubd.filter(p => p.kind === "edge").length;
+    log("result", lang === "zh-CN" ? `已选择 ${count} 条子对象边。` : `Selected sub-object edges: ${count}.`);
+  }, [selectComponents, liveChainCage, lang, log]);
+  useEffect(() => {
+    if (!physicalEdgeRef.current.length) return;
+    const blocked = new Set([...hiddenMeshIds, ...lockedMeshIds, ...deletedMeshIds]);
+    const masked = new Set(layers.filter(layer => layer.layerHidden || layer.layerLocked).map(layer => layer.name));
+    const live = new Set(sceneMeshes);
+    const marks = physicalEdgeRef.current.filter(p =>
+      live.has(p.source) && !blocked.has(p.source.id) && !masked.has(p.source.layer || "Default"));
+    if (marks.length !== physicalEdgeRef.current.length) {
+      physicalEdgeRef.current = marks; setPhysicalEdgeSelection(marks);
+    }
+  }, [sceneMeshes, hiddenMeshIds, lockedMeshIds, deletedMeshIds, layers]);
   const edgeFilter=useSubDEdgeFilter(liveChainCage,selectComponents,log,lang==="zh-CN");
   const {begin:beginEdgeFilter,cancel:cancelEdgeFilter,advance:advanceEdgeFilter}=edgeFilter;
   const finishChain = useCallback((stage:"accept"|"cancel") => {
@@ -6366,6 +6404,10 @@ export default function App() {
         selectionFilterOpenRef.current = selectionFilterResult.open;
         setSelectionFilterOpen(selectionFilterResult.open);
         if (selectionFilterResult.pointsOn !== null) setPointsOn(selectionFilterResult.pointsOn);
+        if (selectionFilterResult.kind === "Edges") setSubDSelectionMode("edge");
+        else if (selectionFilterResult.kind === "Faces") setSubDSelectionMode("face");
+        else if (selectionFilterResult.kind === "Vertices") setSubDSelectionMode("vertex");
+        else if (selectionFilterResult.kind === "None") setSubDSelectionMode("auto");
         log("result", selectionFilterResult.message);
         return;
       }
@@ -12264,7 +12306,7 @@ export default function App() {
       stopSubDPostSelect();syncNativeSubDSelection([]);return;
     }
     if (!activePrompt) {
-      if (subObjectRef.current || nativeSubDSelectionRef.current.length) handleClearSubObject();
+      if (subObjectRef.current || nativeSubDSelectionRef.current.length || physicalEdgeRef.current.length) handleClearSubObject();
       return;
     }
     log("info", `${activePrompt.spec.name}: cancelled.`);
@@ -12342,7 +12384,7 @@ export default function App() {
 
   const releaseComponentPick = useCallback(() => {
     if (!chainRef.current && !subDPostSelectRef.current &&
-        (subObjectRef.current || nativeSubDSelectionRef.current.length)) handleClearSubObject();
+        (subObjectRef.current || nativeSubDSelectionRef.current.length || physicalEdgeRef.current.length)) handleClearSubObject();
   }, [handleClearSubObject]);
 
   const handleSelectMeshes = useCallback(
@@ -13149,7 +13191,7 @@ export default function App() {
       return;
     }
 
-    if (subObjectRef.current) {
+    if (subObjectRef.current || physicalEdgeRef.current.length) {
       handleClearSubObject();
       return;
     }
@@ -14334,6 +14376,9 @@ export default function App() {
               subObjectSelection={exactPreviewActive ? null : subObjectSelection}
               subdCages={knifeUI.active ? knifeUI.boxCages : subdCagesRef.current}
               nativeSubDSelection={edgeFilter.session?.marks ?? (knifeUI.active ? knifeUI.marks : matchUI.active ? matchUI.picks ?? [] : nativeSubDSelection)}
+              physicalEdgeSelection={exactPreviewActive ? undefined : physicalEdgeSelection}
+              onSelectComponentEdges={(exactPreviewActive || edgeFilter.session || knifeUI.active || matchUI.active)
+                ? undefined : selectComponentEdges}
               subdSelectionMode={subDSelectionMode}
               subdPostSelectKind={knifeUI.active || matchUI.active ? "edge" : subDPostSelectKind}
               onSelectSubObject={edgeFilter.session ? () => {} : knifeUI.active ? knifeUI.select : matchUI.active ? matchUI.select : handleSelectSubObject}
