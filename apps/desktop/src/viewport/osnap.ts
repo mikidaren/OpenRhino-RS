@@ -552,6 +552,10 @@ export function findOsnapHit(
   const paneRect = paneRectForLayout(ctx.layout, preset, rect.width, rect.height);
   const pointerX = clientX - rect.left;
   const pointerY = clientY - rect.top;
+  // Keep the pointer and its aperture in the same pane. The candidate
+  // may be on the border, but must not be in an adjacent view.
+  if (!(pointerX >= paneRect.left && pointerX <= paneRect.left + paneRect.width &&
+        pointerY >= paneRect.top && pointerY <= paneRect.top + paneRect.height)) return null;
   const isPerspective = pane.camera instanceof THREE.PerspectiveCamera;
   const camDir = pane.camera.getWorldDirection(new THREE.Vector3());
   const v = new THREE.Vector3();
@@ -572,8 +576,7 @@ export function findOsnapHit(
     const camDepth = camDir.dot(toPoint.copy(v).sub(pane.camera.position));
     if (isPerspective && camDepth <= 0) return null;
     const p = v.project(pane.camera);
-    if (!Number.isFinite(p.x) || !Number.isFinite(p.y)) return null;
-    if (!(p.z >= -1 && p.z <= 1)) return null;
+    if (!(Math.abs(p.x) <= 1 && Math.abs(p.y) <= 1 && p.z >= -1 && p.z <= 1)) return null;
     const sx = paneRect.left + ((p.x + 1) / 2) * paneRect.width;
     const sy = paneRect.top + ((1 - p.y) / 2) * paneRect.height;
     const dx = sx - pointerX;
@@ -661,9 +664,12 @@ export function findOsnapHit(
       for (const r of window.slice(0, 16)) {
         const ab = new THREE.Vector3(r.seg.b[0] - r.seg.a[0], r.seg.b[1] - r.seg.a[1], r.seg.b[2] - r.seg.a[2]);
         const len2 = ab.lengthSq();
-        if (len2 < TOL_EPS) continue;
+        if (!(len2 > 0 && Number.isFinite(len2))) continue;
         const ap = prevVec.clone().sub(new THREE.Vector3(r.seg.a[0], r.seg.a[1], r.seg.a[2]));
-        const t = THREE.MathUtils.clamp(ap.dot(ab) / len2, 0, 1);
+        const t = ap.dot(ab) / len2;
+        // A clamped endpoint is not a perpendicular foot. Let End/Near
+        // handle an out-of-segment projection under their own filters.
+        if (!(t >= 0 && t <= 1)) continue;
         const foot: [number, number, number] = [r.seg.a[0] + ab.x * t, r.seg.a[1] + ab.y * t, r.seg.a[2] + ab.z * t];
         const hit = projectHit(foot);
         if (hit) pushHit("Perp", hit);
@@ -707,38 +713,30 @@ export function findOsnapHit(
     }
   }
 
-  /* Priority follows Rhino's default order (End > Point > Mid > Int > Cen >
-     Perp > Tan > Quad > Near). Within a kind, a combined score favours
-     closest pixel distance and, as a depth tie-break, points closer to the
-     camera. The depth term is normalised across the in-radius candidates of
-     that kind, so it can overturn only a near-tie on screen (up to half the
-     snap radius). */
+  // Keep the existing kind policy. Within one kind, choose the nearest
+  // CSS-pixel location, then the frontmost indistinguishable detail. A
+  // remote third depth must not rescale the contest. Anchor the cluster
+  // once: a chain of half-pixel neighbours must not pull the result away.
+  const overlapPx = 0.5;
+  const screenOrder = (a: OsnapCandidateHit, b: OsnapCandidateHit) =>
+    a.dist2 - b.dist2 || a.screenX - b.screenX || a.screenY - b.screenY;
   for (const kind of OSNAP_ORDER) {
     const candidates = byKind.get(kind);
-    if (!candidates || candidates.length === 0) continue;
-    let minDepth = Infinity;
-    let maxDepth = -Infinity;
+    if (!candidates?.length) continue;
+    let anchor = candidates[0];
     for (const c of candidates) {
-      if (c.camDepth < minDepth) minDepth = c.camDepth;
-      if (c.camDepth > maxDepth) maxDepth = c.camDepth;
+      if (screenOrder(c, anchor) < 0) anchor = c;
     }
-    const depthRange = maxDepth - minDepth;
-    let bestHit: OsnapCandidateHit | null = null;
-    let bestScore = Infinity;
+    let best = anchor;
     for (const c of candidates) {
-      const pixelDist = Math.sqrt(c.dist2);
-      const depthNorm = depthRange > 1e-9 ? (c.camDepth - minDepth) / depthRange : 0;
-      const score = pixelDist + depthNorm * osnapRadiusPx * 0.5;
-      if (score < bestScore) {
-        bestScore = score;
-        bestHit = c;
-      }
+      const dx = c.screenX - anchor.screenX, dy = c.screenY - anchor.screenY;
+      if (dx * dx + dy * dy > overlapPx * overlapPx) continue;
+      if (c.camDepth < best.camDepth ||
+          (c.camDepth === best.camDepth && screenOrder(c, best) < 0)) best = c;
     }
-    if (bestHit) {
-      const {point,near,screenX,screenY}=bestHit;
-      const pencilEdge=near && ctx.certifyNear?.(near.segment,point,near.t);
-      return {point,kind,screenX,screenY,...(pencilEdge ? {pencilEdge} : {})};
-    }
+    const {point,near,screenX,screenY} = best;
+    const pencilEdge = near && ctx.certifyNear?.(near.segment,point,near.t);
+    return {point,kind,screenX,screenY,...(pencilEdge ? {pencilEdge} : {})};
   }
   return null;
 }
