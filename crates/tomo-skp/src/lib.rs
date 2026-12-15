@@ -494,6 +494,13 @@ pub fn import_skp_bytes(bytes: &[u8], opts: &SkpImportOptions) -> Result<SkpImpo
     }
 
     for (idx, curve_set) in scene.curve_sets.iter().enumerate() {
+        // OpenSKP exposes the resolved curve tag even in its flattened scene.
+        // Exclude hidden tags before charging geometry budget or checking precision.
+        if !opts.include_hidden_layers
+            && scene.layer_hidden.get(&curve_set.layer).copied().unwrap_or(false)
+        {
+            continue;
+        }
         vertex_count = vertex_count
             .checked_add(curve_set.points_m.len())
             .ok_or_else(|| SkpError::BudgetExceeded("vertex count overflow".into()))?;
@@ -509,7 +516,7 @@ pub fn import_skp_bytes(bytes: &[u8], opts: &SkpImportOptions) -> Result<SkpImpo
         curves.push(SkpCurveOut {
             id: format!("curve-{}", idx),
             name: format!("curve-{}", idx),
-            layer: String::new(),
+            layer: curve_set.layer.clone(),
             color: [0, 0, 0],
             points: points_m,
             closed: curve_set.closed,
