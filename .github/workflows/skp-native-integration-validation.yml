@@ -1,0 +1,30 @@
+name: SKP integration targeted cloud validation
+on:
+  push:
+    branches: [astra/skp-native-integration-cloud-validation-02]
+permissions:
+  contents: read
+jobs:
+  combined:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - name: Combined product SHA and metadata call sites
+        run: |
+          set -euo pipefail
+          echo "PRODUCT_SHA=d8b5bfb81bd5f4c5cd6e069045a852df5ecba565"
+          git log -1 --oneline
+          git grep -n -E 'is_vff|isVff|SkpInspectSummary' -- ':!*.lock' || test "$?" -eq 1
+      - name: Five original cards and combined synthetic regression
+        shell: bash
+        run: |
+          set -euo pipefail
+          status=0
+          for name in hidden_tag_curves_are_filtered_before_budget_and_keep_their_layer version_metadata_uses_structured_decoder_and_bounded_header native_visibility_ancestors_and_siblings native_nested_mirror_world_geometry native_far_coordinates_reject_only_lossy_geometry native_format_family_uses_container_evidence; do
+            echo "TARGET=$name"
+            cargo test -p tomo-skp --lib "$name" -- --nocapture || status=1
+          done
+          cargo test -p tomo-skp --test visibility_mixed -- --nocapture || status=1
+          cargo test -p tomo-skp --test combined -- --nocapture || status=1
+          exit "$status"
