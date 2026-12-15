@@ -1,6 +1,7 @@
 /** This classifier only decides when real source evidence is required. A
  * read-only request must not become either geometry or a modeling candidate. */
 export function drawingIntent(prompt:string):"model"|"read"|null {
+  if(usesLocalDrawingCandidate(prompt)) return "model";
   const text=prompt.toLowerCase().replace(/\s+/g," ").trim();
   const compact=text.replace(/\s/g,"");
   const noModel=/(?:不要|别|不用|无需|不需要)(?:再|进行)?(?:建模|造型|生成|创建)/.test(compact) ||
@@ -35,4 +36,13 @@ export function drawingInputNotice(prompt: string, zh: boolean): string | null {
   return zh
     ? "当前规划器不能读取图纸。请先核对图纸来源、单位、平剖对应关系和楼层及洞口标高，再按已确认的尺寸分步建模。未生成命令，也未发送请求。"
     : "This planner cannot read drawings. Verify drawing sources, units, plan-to-section alignment, floor levels and opening heights before modeling manually. No commands generated or request sent.";
+}
+
+/** The pilot acts only on the currently selected DXF source. A request
+ * naming another format, a file, or a building type must not adopt it. */
+export function usesLocalDrawingCandidate(prompt:string):boolean {
+  const text=prompt.toLowerCase().trim().replace(/[。!?！]$/,"");
+  const zh=text.replace(/\s/g,"");
+  return /^(?:请)?(?:给我)?(?:按照|根据|按)(?:所选|当前)?(?:图纸|dxf轮廓|轮廓)(?:进行)?建模$/.test(zh) ||
+    /^(?:please )?(?:model|build) (?:from|using) (?:the )?selected (?:dxf )?(?:contour|profile|drawing)$/.test(text);
 }

@@ -1,3 +1,4 @@
+import { closedLineLoops,type ModelLineEvidence } from "../cad/closedLineLoops";
 import type { CadImportOptions,CadParsedDocument,CadSceneImportResult } from "../cad/tomoCad";
 import type { CurveData,TriMeshData } from "../types/blueprint";
 import { extrudeCurveMesh } from "../core/geometry/meshBuilders";
@@ -7,14 +8,18 @@ import { triangleMetrics } from "../core/geometry/triangleMetrics";
 import { createAiEditTransaction } from "./aiEditTransaction";
 import type { Pt } from "./types";
 
-const MAX_RECORDS=10_000, MAX_PROFILE=128, MAX_CANDIDATES=128;
+const MAX_RECORDS=10_000, MAX_PROFILE=128, MAX_CANDIDATES=128, MAX_LINE_EVIDENCE=2048;
 
 export type DrawingEvidence = Readonly<{
   file:string; sourceRecord:number; entityId:string; layer:string;
   declaredUnit:string; metreScale:number; originOffsetMetres:readonly number[];
+  lineRecords?:readonly Readonly<{entityId:string;sourceRecord:number}>[];
 }>;
-type Source = {curve:CurveData; world:Pt[]; evidence:DrawingEvidence};
-export type CadDrawingBatch = {session:object; units:"declared"|"unverified"; profiles:ReadonlyMap<string,Source>};
+type BoundCurve = {curve:CurveData; world:Pt[]};
+type Source = BoundCurve & {evidence:DrawingEvidence; members:readonly BoundCurve[]};
+export type CadDrawingBatch = {
+  session:object; units:"declared"|"unverified"; profiles:ReadonlyMap<string,Source>; loops:readonly Source[];
+};
 
 function coordinates(curve:CurveData):Pt[] {
   return curve.points.map(({x,y,z})=>[x,y,z]);
@@ -37,30 +42,60 @@ export function captureCadDrawingBatch(session:object,fileName:string,doc:CadPar
   // an explicit known length is a separate workflow.
   if(opts.unitScaleOverride!==undefined || doc.invalidUnitDeclaration ||
     !doc.insunits || !doc.unitLabel || doc.unitLabel==="Unitless")
-    return {session,units:"unverified",profiles:new Map()};
+    return {session,units:"unverified",profiles:new Map(),loops:[]};
   if(doc.entityBreakdown.INSERT || result.skippedMInsert ||
     doc.entities.length>MAX_RECORDS || result.curves.length>MAX_RECORDS ||
     !Number.isFinite(metreScale) || metreScale<=0) return null;
   const originOffsetMetres=Object.freeze(result.originOffset.map(x=>x*metreScale));
   if(originOffsetMetres.length!==3 || !originOffsetMetres.every(Number.isFinite)) return null;
-  const byShape=new Map<string,CurveData|null>();
-  let candidates=0;
+  const byShape=new Map<string,CurveData|null>(), byLine=new Map<string,CurveData|null>();
+  let candidates=0,lines=0;
+  const model=(p:Pt)=>p.map((x,i)=>(x-result.originOffset[i]!)*metreScale) as Pt;
   for(const curve of result.curves){
-    if(!curve.id || !curve.layer || !curve.closed || curve.kind!=="Polyline" ||
-       curve.points.length<4 || curve.points.length>MAX_PROFILE+1) continue;
-    if(++candidates>MAX_CANDIDATES) return null;
-    const sig=key(curve.layer,coordinates(curve));
-    byShape.set(sig,byShape.has(sig) ? null : curve);
+    if(!curve.id || !curve.layer) continue;
+    if(!curve.closed && curve.kind==="Line" && curve.points.length===2){
+      if(++lines<=MAX_LINE_EVIDENCE){
+        const sig=key(curve.layer,coordinates(curve));
+        byLine.set(sig,byLine.has(sig) ? null : curve);
+      }
+    } else if(curve.closed && curve.kind==="Polyline" && curve.points.length>=4 &&
+       curve.points.length<=MAX_PROFILE+1){
+      if(++candidates>MAX_CANDIDATES) return null;
+      const sig=key(curve.layer,coordinates(curve));
+      byShape.set(sig,byShape.has(sig) ? null : curve);
+    }
   }
   const profiles=new Map<string,Source>(),ambiguous=new Set<string>();
   const selectedLayers=opts.includeLayers ? new Set(opts.includeLayers) : null;
+  const lineSources=new Map<string,BoundCurve & {sourceRecord:number}>();
+  const lineEdges:ModelLineEvidence[]=[];
+  const incompleteLineLayers=new Set<string>();
+  const layerSpellings=new Map<string,string|null>();
   doc.entities.forEach((entity,index)=>{
+    if(selectedLayers && !selectedLayers.has(entity.layer)) return;
+    if(lines<=MAX_LINE_EVIDENCE){
+      const folded=entity.layer.toLowerCase();
+      if(!layerSpellings.has(folded)) layerSpellings.set(folded,entity.layer);
+      else if(layerSpellings.get(folded)!==entity.layer) layerSpellings.set(folded,null);
+      // Never claim a closed LINE boundary on a layer whose other geometry
+      // is not represented in this certificate. Do not drop mismatched lines.
+      if(entity.kind!=="LINE" || !entity.start || !entity.end || entity.start[2]!==entity.end[2])
+        incompleteLineLayers.add(entity.layer);
+      else {
+        const world=[model(entity.start),model(entity.end)];
+        const curve=byLine.get(key(entity.layer,world));
+        if(!curve?.id || lineSources.has(curve.id)) incompleteLineLayers.add(entity.layer);
+        else {
+          lineSources.set(curve.id,{curve,world,sourceRecord:index+1});
+          lineEdges.push({id:curve.id,layer:entity.layer,start:world[0]!,end:world[1]!});
+        }
+      }
+    }
     const pts=entity.vertices;
     if(entity.kind!=="LWPOLYLINE" || !entity.closed || entity.lwPlane || !pts ||
-       (selectedLayers && !selectedLayers.has(entity.layer)) ||
        pts.length<3 || pts.length>MAX_PROFILE || pts.some(v=>v.bulge!==0 || v.p.length!==3 ||
        !v.p.every(Number.isFinite) || v.p[2]!==pts[0]!.p[2])) return;
-    const world=pts.map(({p})=>p.map((x,i)=>(x-result.originOffset[i]!)*metreScale) as Pt);
+    const world=pts.map(({p})=>model(p));
     if(world.some(point=>!point.every(Number.isFinite))) return;
     if(new Set(world.map(point=>point.join(","))).size!==world.length) return;
     world.push([...world[0]!] as Pt);
@@ -69,14 +104,31 @@ export function captureCadDrawingBatch(session:object,fileName:string,doc:CadPar
     if(profiles.has(curve.id) || ambiguous.has(curve.id)){
       profiles.delete(curve.id);ambiguous.add(curve.id);return;
     }
-    profiles.set(curve.id,{curve,world,evidence:Object.freeze({file,sourceRecord:index+1,entityId:curve.id,layer:entity.layer,
+    profiles.set(curve.id,{curve,world,members:[{curve,world}],evidence:Object.freeze({file,sourceRecord:index+1,entityId:curve.id,layer:entity.layer,
       declaredUnit:doc.unitLabel,metreScale,originOffsetMetres})});
   });
-  return {session,units:"declared",profiles};
+  const loops:Source[]=[];
+  const report=closedLineLoops(lineEdges.filter(edge=>!incompleteLineLayers.has(edge.layer) &&
+    layerSpellings.get(edge.layer.toLowerCase())!==null));
+  for(const loop of report.loops){
+    if(loop.points.length>MAX_PROFILE) continue;
+    const members=loop.objectIds.map(id=>lineSources.get(id)!);
+    const world=loop.points.map(point=>[...point] as Pt);
+    world.push([...world[0]!] as Pt);
+    // Virtual profile for the existing extrusion builder; never added to
+    // the document, selection or save file.
+    const curve:CurveData={kind:"Polyline",layer:loop.layer,closed:true,
+      points:world.map(([x,y,z])=>({x,y,z}))};
+    const lineRecords=Object.freeze(members.map(({curve,sourceRecord})=>
+      Object.freeze({entityId:curve.id!,sourceRecord})));
+    loops.push({curve,world,members,evidence:Object.freeze({file,layer:loop.layer,
+      ...lineRecords[0]!,lineRecords,declaredUnit:doc.unitLabel,metreScale,originOffsetMetres})});
+  }
+  return {session,units:"declared",profiles,loops};
 }
 
 export type DrawingPreparation =
-  | {kind:"blocked";reason:"selection"|"units"|"source"|"geometry"}
+  | {kind:"blocked";reason:"selection"|"units"|"source"|"geometry";loopCount?:number}
   | {kind:"height";evidence:DrawingEvidence}
   | {kind:"ready";evidence:DrawingEvidence;heightInput:string;heightMetres:number;baseZ:number;area:number;volume:number;
      cancel:()=>void;confirm:()=>boolean};
@@ -103,12 +155,23 @@ export function prepareDrawingExtrusion(input:string,read:()=>DrawingScope|null,
   if(!start) return {kind:"blocked",reason:"selection"};
   const batch=start.batch?.session===start.session ? start.batch : null;
   if(batch?.units==="unverified") return {kind:"blocked",reason:"units"};
-  if(start.curveIds.length!==1) return {kind:"blocked",reason:"selection"};
-  const id=start.curveIds[0]!;
-  const source=batch?.profiles.get(id);
-  if(!source || start.unavailable.has(id) || start.sceneCurves.filter(c=>c.id===id).length!==1 ||
-    !start.sceneCurves.includes(source.curve) || !same(coordinates(source.curve),source.world))
-    return {kind:"blocked",reason:"source"};
+  const selected=new Set(start.curveIds);
+  const own=(live:DrawingScope)=>{
+    const unique=new Map<string,CurveData|null>();
+    for(const c of live.sceneCurves) if(c.id) unique.set(c.id,unique.has(c.id) ? null : c);
+    return (source:Source)=>source.members.every(({curve,world})=>!!curve.id &&
+      unique.get(curve.id)===curve && !live.unavailable.has(curve.id) && same(coordinates(curve),world));
+  };
+  const sourceIsCurrent=own(start);
+  const loops=batch?.loops.filter(sourceIsCurrent) ?? [];
+  const reported=loops.length ? {loopCount:loops.length} : {};
+  if(!selected.size || selected.size!==start.curveIds.length) return {kind:"blocked",reason:"selection",...reported};
+  const one=selected.size===1 ? batch?.profiles.get(start.curveIds[0]!) : undefined;
+  const matched=loops.filter(loop=>selected.size===1
+    ? loop.members.some(({curve})=>selected.has(curve.id!))
+    : loop.members.length===selected.size && loop.members.every(({curve})=>selected.has(curve.id!)));
+  const source=one && sourceIsCurrent(one) ? one : matched.length===1 ? matched[0] : null;
+  if(!source) return {kind:"blocked",reason:selected.size===1 ? "source" : "selection",...reported};
   const evidence=source.evidence;
   const ring=source.world.slice(0,-1);
   const projected=projectPlanarRing(ring,ring.map((_,i)=>i));
@@ -123,10 +186,8 @@ export function prepareDrawingExtrusion(input:string,read:()=>DrawingScope|null,
   const tx=createAiEditTransaction({
     readBinding(){
       const live=read();
-      if(!live || live.batch!==batch || live.curveIds!==start.curveIds || live.unavailable.has(id) ||
-        !live.sceneCurves.includes(source.curve) || live.sceneCurves.filter(c=>c.id===id).length!==1 ||
-        !same(coordinates(source.curve),source.world)) return null;
-      return {session:live.session,revision:live.revision,targetIds:live.curveIds};
+      if(!live || live.batch!==batch || live.curveIds!==start.curveIds || !own(live)(source)) return null;
+      return {session:live.session,revision:live.revision,targetIds:source.members.map(({curve})=>curve.id!)};
     },
     readDraft:()=>source.curve,
     commit:publish,

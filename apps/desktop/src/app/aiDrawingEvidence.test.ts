@@ -101,3 +101,61 @@ it.each(["missing","multiple","changed-source","lock","replacement","re-import",
     expect(store.getSnapshot().sceneMeshes).toEqual([]);
   },
 );
+
+function lineDxf(second=true,extra:number[]|Array<string|number>=[],units=4){
+  const edge=(x:number,y:number,u:number,v:number,layer="Lines",z=0)=>
+    [0,"LINE",8,layer,10,x,20,y,30,z,11,u,21,v,31,z];
+  const ring=(x:number)=>[...edge(x,0,x+6000,0),...edge(x+6000,0,x+6000,4000),
+    ...edge(x+6000,4000,x,4000),...edge(x,4000,x,0)];
+  return [0,"SECTION",2,"HEADER",9,"$INSUNITS",70,units,0,"ENDSEC",0,"SECTION",2,"ENTITIES",
+    ...ring(0),...(second?ring(8000):[]),...extra,0,"ENDSEC",0,"EOF"].join("\n");
+}
+
+it("offers no default loop; one selected source edge or one complete edge set identifies exactly one candidate",()=>{
+  const {prepare,state,result,store,publish}=fixture({},lineDxf());
+  const ids=result.curves.map(c=>c.id!);
+  for(const selection of [[],ids,[ids[0]!,ids[4]!],[ids[0]!,ids[1]!]]){
+    state.curveIds=selection;
+    expect(prepare("3m")).toEqual({kind:"blocked",reason:"selection",loopCount:2});
+  }
+  state.curveIds=[ids[1]!];
+  const fromEdge=prepare("3m");
+  expect(fromEdge).toMatchObject({kind:"ready",evidence:{lineRecords:expect.arrayContaining([
+    {entityId:ids[0],sourceRecord:1},{entityId:ids[1],sourceRecord:2},
+    {entityId:ids[2],sourceRecord:3},{entityId:ids[3],sourceRecord:4},
+  ])}});
+  state.curveIds=ids.slice(4).reverse();
+  if(fromEdge.kind!=="ready") throw Error(fromEdge.kind);
+  expect(fromEdge.confirm()).toBe(false);
+  expect(publish).not.toHaveBeenCalled();
+  const full=prepare("3000mm");
+  if(full.kind!=="ready") throw Error(full.kind);
+  expect(full.area).toBeCloseTo(24);
+  expect(full.volume).toBeCloseTo(72);
+  expect(full.confirm()).toBe(true);
+  expect(full.confirm()).toBe(false);
+  expect(store.getSnapshot().sceneMeshes[0]?.positions.every(p=>p[0]>=8)).toBe(true);
+  expect(store.getSnapshot().sceneCurves).toBe(result.curves);
+  expect(store.undo(()=>null,()=>{})).toBe(true);
+  expect(store.getSnapshot().sceneMeshes).toEqual([]);
+});
+
+it("invalidates the proof when another edge of the certified loop is locked or replaced",()=>{
+  const {prepare,state,result,publish}=fixture({},lineDxf(false));
+  const plan=prepare("3 m");
+  if(plan.kind!=="ready") throw Error(plan.kind);
+  state.unavailable.add(result.curves[2]!.id!);
+  expect(plan.confirm()).toBe(false);
+  expect(prepare("3 m")).toEqual({kind:"blocked",reason:"source"});
+  expect(publish).not.toHaveBeenCalled();
+});
+
+it("does not repair a branching loop, cross layers, or accept an unverified scale",()=>{
+  const branch=[0,"LINE",8,"Lines",10,0,20,0,11,1000,21,-1000];
+  expect(fixture({},lineDxf(false,branch)).prepare("3m")).toEqual({kind:"blocked",reason:"source"});
+  expect(fixture({},lineDxf(false).replace("8\nLines\n10\n0\n20\n0","8\nDifferent\n10\n0\n20\n0")).prepare("3m"))
+    .toEqual({kind:"blocked",reason:"source"});
+  expect(fixture({},lineDxf(false,branch).replace("8\nLines\n10\n0\n20\n0","8\nlines\n10\n0\n20\n0")).prepare("3m"))
+    .toEqual({kind:"blocked",reason:"source"});
+  expect(fixture({unitScaleOverride:0.001},lineDxf(false,[],0)).prepare("3m")).toEqual({kind:"blocked",reason:"units"});
+});
