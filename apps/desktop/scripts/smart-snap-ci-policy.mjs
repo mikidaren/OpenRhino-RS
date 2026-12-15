@@ -6,9 +6,9 @@ const required = [
   "S3 pane",
   "S4 different floors", "S4 same floor",
   "S5 midpoint", "S5 endpoint filter",
-  "S6 first", "S7 next",
+  "S6 last", "S6 first", "S7 next",
 ];
-const knownMisses = ["S6 last", "S7 first"];
+const knownMisses = ["S7 first"];
 const names = new Set([...required, ...knownMisses]);
 
 export function evaluateSmartSnapReport(report, mode) {
@@ -30,7 +30,7 @@ export function evaluateSmartSnapReport(report, mode) {
   if (!isDeepStrictEqual(failures.map(row => row.name).sort(), [...report.failures].sort()))
     throw Error("Smart Snap failure list does not match observed rows.");
 
-  // Only waive the two documented misses, never a wrong hit or a new failure.
+  // Only waive the remaining documented miss, never a wrong hit or a new failure.
   const open = mode === "--baseline"
     ? failures.filter(row => knownMisses.includes(row.name) && row.got === null)
     : [];
