@@ -2708,7 +2708,7 @@ export function buildCatalog(): NodeSpec[] {
     ),
     spec(
       "math.wind_canyon", "Urban Wind Canyon", "Math", true,
-      "Pure node computing pedestrian wind speeds (openrhino_geom::microclimate_v9::compute_wind_canyon) over a width x depth grid at cols x rows for a freestream speed and direction against obstacle meshes, emitting per-cell speeds, mean/venturi peak, Lawson comfort ratio and a viridis heatmap mesh. Plugin: Urban Microclimate & Solar.",
+      "Samples pedestrian wind speeds against obstacle meshes. The grid-aligned exterior_mask is 1 for exterior samples and 0 for excluded footprint cells, whose displayed zero is not a wind sample. comfort_ratio is qualifying exterior cells (at or below 4 m/s) divided by eligible exterior cells. Only interpret mean_speed, venturi_peak and comfort_ratio when has_exterior is true; otherwise these legacy Float pins are zero placeholders. Plugin: Urban Microclimate & Solar.",
       [
         inp("width", "Float", fv(80.0)),
         inp("depth", "Float", fv(60.0)),
@@ -2724,6 +2724,11 @@ export function buildCatalog(): NodeSpec[] {
         outp("venturi_peak", "Float", fv(0)),
         outp("comfort_ratio", "Float", fv(0)),
         outp("heatmap", "Geometry", emptyGeometryPin()),
+        outp("exterior_mask", "FloatList", { kind: "FloatList", value: [] }),
+        outp("eligible_cells", "Int", iv(0)),
+        outp("excluded_cells", "Int", iv(0)),
+        outp("qualifying_cells", "Int", iv(0)),
+        outp("has_exterior", "Bool", bv(false)),
       ],
     ),
     spec(

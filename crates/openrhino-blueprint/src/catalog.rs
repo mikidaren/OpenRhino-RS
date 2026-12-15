@@ -2687,9 +2687,9 @@ pub fn node_catalog() -> Vec<NodeSpec> {
             vec![input("width", Float, f(80.0)), input("depth", Float, f(60.0)), input("cols", Int, i(12)), input("rows", Int, i(10)), input("latitude", Float, f(39.9)), input("obstacles", GeometryList, empty_geometry_list())],
             vec![output("radiation_kwh", FloatList, empty_float_list()), output("mean_kwh", Float, f(0.0)), output("max_kwh", Float, f(0.0)), output("shaded_ratio", Float, f(0.0)), output("heatmap", Geometry, empty_geometry())]),
         spec("math.wind_canyon", "Urban Wind Canyon", NodeCategory::Math, true,
-            "Pure node computing pedestrian wind speeds (openrhino_geom::microclimate_v9::compute_wind_canyon) over a width x depth grid at cols x rows for a freestream speed and direction against obstacle meshes, emitting per-cell speeds, mean/venturi peak, Lawson comfort ratio and a viridis heatmap mesh.",
+            "Screens pedestrian wind over a grid. The exterior_mask aligns with wind_speeds (1 = exterior, 0 = footprint). Only exterior cells count toward mean speed, peak and the share at or below 4 m/s. When has_exterior is false these three Float outputs are unavailable (0 placeholders).",
             vec![input("width", Float, f(80.0)), input("depth", Float, f(60.0)), input("cols", Int, i(12)), input("rows", Int, i(10)), input("wind_speed", Float, f(4.5)), input("wind_dir_deg", Float, f(315.0)), input("obstacles", GeometryList, empty_geometry_list())],
-            vec![output("wind_speeds", FloatList, empty_float_list()), output("mean_speed", Float, f(0.0)), output("venturi_peak", Float, f(0.0)), output("comfort_ratio", Float, f(0.0)), output("heatmap", Geometry, empty_geometry())]),
+            vec![output("wind_speeds", FloatList, empty_float_list()), output("mean_speed", Float, f(0.0)), output("venturi_peak", Float, f(0.0)), output("comfort_ratio", Float, f(0.0)), output("heatmap", Geometry, empty_geometry()), output("exterior_mask", FloatList, empty_float_list()), output("eligible_cells", Int, i(0)), output("excluded_cells", Int, i(0)), output("qualifying_cells", Int, i(0)), output("has_exterior", Bool, b(false))]),
         spec("math.utci_comfort", "UTCI Thermal Comfort", NodeCategory::Math, true,
             "Pure node computing the UTCI thermal comfort index (openrhino_geom::microclimate_v9::compute_utci_comfort) from air temperature, relative humidity, per-cell wind speeds and solar radiation, emitting UTCI values, mean UTCI and the comfortable (9..26 C) ratio.",
             vec![input("air_temp_c", Float, f(28.0)), input("rel_humidity", Float, f(55.0)), input("wind_speeds", FloatList, empty_float_list()), input("radiation_kwh", FloatList, empty_float_list())],
@@ -4140,6 +4140,11 @@ mod tests {
                 ("venturi_peak", PinType::Float),
                 ("comfort_ratio", PinType::Float),
                 ("heatmap", PinType::Geometry),
+                ("exterior_mask", PinType::FloatList),
+                ("eligible_cells", PinType::Int),
+                ("excluded_cells", PinType::Int),
+                ("qualifying_cells", PinType::Int),
+                ("has_exterior", PinType::Bool),
             ]
         );
 

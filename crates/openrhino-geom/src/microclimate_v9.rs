@@ -46,10 +46,17 @@ pub struct SolarGridReport {
 pub struct WindCanyonReport {
     pub cols: usize,
     pub rows: usize,
+    /// Row-major grid; excluded cells retain their legacy zero placeholder.
     pub wind_speeds_ms: Vec<f64>,
-    pub mean_speed_ms: f64,
-    pub venturi_peak_ms: f64,
-    pub comfort_ratio: f64,
+    /// Same alignment as wind_speeds_ms; true means a pedestrian sample.
+    pub exterior_mask: Vec<bool>,
+    pub eligible_cells: usize,
+    pub excluded_cells: usize,
+    pub qualifying_cells: usize,
+    /// Exterior samples only; None when there is no pedestrian domain.
+    pub mean_speed_ms: Option<f64>,
+    pub venturi_peak_ms: Option<f64>,
+    pub comfort_ratio: Option<f64>,
     pub heatmap_mesh: TriMesh,
 }
 
@@ -555,6 +562,9 @@ pub fn compute_wind_canyon(
     let cell_w = width / cols as f64;
     let cell_d = depth / rows as f64;
     let mut wind_speeds_ms = Vec::with_capacity(cols * rows);
+    let mut exterior_mask = Vec::with_capacity(cols * rows);
+    let (mut eligible_cells, mut qualifying_cells) = (0, 0);
+    let (mut speed_sum, mut speed_peak) = (0.0, 0.0_f64);
     for row in 0..rows {
         for col in 0..cols {
             let cx = (col as f64 + 0.5) * cell_w;
@@ -563,6 +573,7 @@ pub fn compute_wind_canyon(
             let inside = aabbs
                 .iter()
                 .any(|b| cx >= b.min.x && cx <= b.max.x && cy >= b.min.y && cy <= b.max.y);
+            exterior_mask.push(!inside);
             if inside {
                 wind_speeds_ms.push(0.0);
                 continue;
@@ -605,20 +616,28 @@ pub fn compute_wind_canyon(
                     speed = speed.max(freestream * v.boost);
                 }
             }
-            wind_speeds_ms.push(finite_or(speed, 0.0).max(0.0));
+            let speed = finite_or(speed, 0.0).max(0.0);
+            wind_speeds_ms.push(speed);
+            eligible_cells += 1;
+            qualifying_cells += usize::from(speed <= 4.0);
+            speed_sum += speed;
+            speed_peak = speed_peak.max(speed);
         }
     }
 
-    let n = wind_speeds_ms.len().max(1) as f64;
-    let mean_speed_ms = wind_speeds_ms.iter().sum::<f64>() / n;
-    let (_, venturi_peak_ms) = values_min_max(&wind_speeds_ms);
-    let comfort_count = wind_speeds_ms.iter().filter(|&&v| v <= 4.0).count();
-    let comfort_ratio = comfort_count as f64 / n;
+    let excluded_cells = wind_speeds_ms.len() - eligible_cells;
+    let mean_speed_ms = (eligible_cells != 0).then(|| speed_sum / eligible_cells as f64);
+    let venturi_peak_ms = (eligible_cells != 0).then_some(speed_peak);
+    let comfort_ratio = (eligible_cells != 0).then(|| qualifying_cells as f64 / eligible_cells as f64);
 
     let heatmap_mesh = build_grid_heatmap(
         "Urban_Wind_Heatmap",
         "Microclimate::Wind",
-        "Pedestrian Wind Speed",
+        if eligible_cells == 0 {
+            "Pedestrian Wind Speed (no exterior samples)"
+        } else {
+            "Pedestrian Wind Speed"
+        },
         "m/s",
         "viridis",
         width,
@@ -633,6 +652,10 @@ pub fn compute_wind_canyon(
         cols,
         rows,
         wind_speeds_ms,
+        exterior_mask,
+        eligible_cells,
+        excluded_cells,
+        qualifying_cells,
         mean_speed_ms,
         venturi_peak_ms,
         comfort_ratio,
@@ -1186,9 +1209,11 @@ mod tests {
         let w = compute_wind_canyon(80.0, 60.0, 12, 10, 4.5, 90.0, &[]);
         assert_eq!(w.wind_speeds_ms.len(), 120);
         assert!(w.wind_speeds_ms.iter().all(|&v| (v - 4.5).abs() < 1e-9));
-        assert!((w.mean_speed_ms - 4.5).abs() < 1e-9);
-        assert!((w.venturi_peak_ms - 4.5).abs() < 1e-9);
-        assert!(w.comfort_ratio < 1e-9); // 4.5 m/s exceeds the 4.0 Lawson threshold
+        assert_eq!(w.mean_speed_ms, Some(4.5));
+        assert_eq!(w.venturi_peak_ms, Some(4.5));
+        assert_eq!(w.comfort_ratio, Some(0.0)); // 4.5 m/s exceeds the 4.0 threshold
+        assert_eq!((w.eligible_cells, w.excluded_cells, w.qualifying_cells), (120, 0, 0));
+        assert_eq!(w.exterior_mask, vec![true; 120]);
         let meta = w.heatmap_mesh.heatmap_meta.as_ref().expect("meta");
         assert_eq!(meta.title, "Pedestrian Wind Speed");
         assert_eq!(meta.palette, "viridis");
@@ -1203,6 +1228,7 @@ mod tests {
         // Cell well inside the footprint.
         let inside_idx = 6 * 16 + 6; // center ~(32.5, 32.5)
         assert_eq!(w.wind_speeds_ms[inside_idx], 0.0);
+        assert!(!w.exterior_mask[inside_idx]);
         // Cell east of the box, within 2.5*height wake, same lane.
         let wake_idx = 6 * 16 + 10; // center ~(52.5, 32.5)
         assert!(w.wind_speeds_ms[wake_idx] < 6.0, "wake={}", w.wind_speeds_ms[wake_idx]);
@@ -1210,7 +1236,46 @@ mod tests {
         // Far upwind cell is unattenuated.
         let up_idx = 6 * 16 + 1;
         assert!((w.wind_speeds_ms[up_idx] - 6.0).abs() < 1e-9);
-        assert!(w.comfort_ratio > 0.0 && w.comfort_ratio < 1.0);
+        let ratio = w.comfort_ratio.unwrap();
+        assert!(ratio > 0.0 && ratio < 1.0);
+    }
+
+    #[test]
+    fn wind_canyon_footprints_do_not_count_as_comfortable() {
+        let obstacle = box_at(40.0, 40.0, 20.0, 20.0, 20.0);
+        let w = compute_wind_canyon(80.0, 80.0, 16, 16, 6.0, 90.0, &[obstacle]);
+        assert_eq!(w.wind_speeds_ms.len(), 256);
+        assert_eq!((w.eligible_cells, w.excluded_cells, w.qualifying_cells), (240, 16, 24));
+        assert_eq!(w.comfort_ratio, Some(0.1));
+        let mut outside_sum = 0.0;
+        for (i, &speed) in w.wind_speeds_ms.iter().enumerate() {
+            let masked = (6..10).contains(&(i % 16)) && (6..10).contains(&(i / 16));
+            assert_eq!(w.exterior_mask[i], !masked);
+            if masked {
+                assert_eq!(speed, 0.0);
+            } else {
+                outside_sum += speed;
+            }
+        }
+        assert_eq!(w.mean_speed_ms, Some(outside_sum / 240.0));
+    }
+
+    #[test]
+    fn wind_canyon_no_exterior_is_not_the_same_as_calm_exterior() {
+        let cover = box_at(40.0, 40.0, 80.0, 80.0, 20.0);
+        let no_exterior = compute_wind_canyon(80.0, 80.0, 16, 16, 6.0, 90.0, &[cover]);
+        assert_eq!(no_exterior.wind_speeds_ms, vec![0.0; 256]);
+        assert_eq!(no_exterior.exterior_mask, vec![false; 256]);
+        assert_eq!(no_exterior.heatmap_mesh.heatmap_meta.as_ref().unwrap().title,
+            "Pedestrian Wind Speed (no exterior samples)");
+        assert_eq!((no_exterior.eligible_cells, no_exterior.excluded_cells, no_exterior.qualifying_cells), (0, 256, 0));
+        assert_eq!((no_exterior.mean_speed_ms, no_exterior.venturi_peak_ms, no_exterior.comfort_ratio), (None, None, None));
+
+        let partial = box_at(40.0, 40.0, 20.0, 20.0, 20.0);
+        let calm = compute_wind_canyon(80.0, 80.0, 16, 16, 0.0, 90.0, &[partial]);
+        assert_eq!(calm.wind_speeds_ms, no_exterior.wind_speeds_ms);
+        assert_eq!((calm.eligible_cells, calm.excluded_cells, calm.qualifying_cells), (240, 16, 240));
+        assert_eq!((calm.mean_speed_ms, calm.venturi_peak_ms, calm.comfort_ratio), (Some(0.0), Some(0.0), Some(1.0)));
     }
 
     #[test]
@@ -1220,8 +1285,9 @@ mod tests {
         let b = box_at(40.0, 38.0, 16.0, 12.0, 30.0);
         let single = compute_wind_canyon(80.0, 60.0, 16, 12, 5.0, 90.0, &[a.clone()]);
         let paired = compute_wind_canyon(80.0, 60.0, 16, 12, 5.0, 90.0, &[a, b]);
-        assert!(paired.venturi_peak_ms > 5.0 * 1.15, "peak={}", paired.venturi_peak_ms);
-        assert!(paired.venturi_peak_ms <= 5.0 * 1.55 + 1e-9);
+        let peak = paired.venturi_peak_ms.unwrap();
+        assert!(peak > 5.0 * 1.15, "peak={peak}");
+        assert!(peak <= 5.0 * 1.55 + 1e-9);
         assert!(paired.venturi_peak_ms > single.venturi_peak_ms);
     }
 

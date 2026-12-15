@@ -1942,12 +1942,20 @@ impl<'a> Evaluator<'a> {
                     wind_dir_deg,
                     &obstacles,
                 );
+                // Keep legacy Float pins connectable. These three values are
+                // placeholders only when has_exterior is false.
                 vec![
                     out("wind_speeds", PinValue::FloatList(report.wind_speeds_ms)),
-                    out("mean_speed", PinValue::Float(report.mean_speed_ms)),
-                    out("venturi_peak", PinValue::Float(report.venturi_peak_ms)),
-                    out("comfort_ratio", PinValue::Float(report.comfort_ratio)),
+                    out("mean_speed", PinValue::Float(report.mean_speed_ms.unwrap_or(0.0))),
+                    out("venturi_peak", PinValue::Float(report.venturi_peak_ms.unwrap_or(0.0))),
+                    out("comfort_ratio", PinValue::Float(report.comfort_ratio.unwrap_or(0.0))),
                     out("heatmap", PinValue::Geometry(report.heatmap_mesh)),
+                    out("exterior_mask", PinValue::FloatList(report.exterior_mask.into_iter()
+                        .map(|sample| if sample { 1.0 } else { 0.0 }).collect())),
+                    out("eligible_cells", PinValue::Int(report.eligible_cells as i64)),
+                    out("excluded_cells", PinValue::Int(report.excluded_cells as i64)),
+                    out("qualifying_cells", PinValue::Int(report.qualifying_cells as i64)),
+                    out("has_exterior", PinValue::Bool(report.eligible_cells != 0)),
                 ]
             }
             "math.utci_comfort" => {
@@ -4320,6 +4328,27 @@ mod tests {
             PinValue::Geometry(mesh) => assert_mesh_valid(&mesh),
             other => panic!("heatmap gave {other:?}"),
         }
+    }
+
+    #[test]
+    fn wind_canyon_covered_grid_exposes_no_valid_pedestrian_statistic() {
+        let kind = "math.wind_canyon";
+        let parameters = vec![
+            ("width", PinValue::Float(80.0)),
+            ("depth", PinValue::Float(80.0)),
+            ("cols", PinValue::Int(16)),
+            ("rows", PinValue::Int(16)),
+            ("obstacles", PinValue::GeometryList(vec![
+                make_box(80.0, 80.0, 20.0, Vec3::new(40.0, 40.0, 10.0)),
+            ])),
+        ];
+        assert!(matches!(eval_pin(kind, parameters.clone(), "has_exterior"), PinValue::Bool(false)));
+        assert!(matches!(eval_pin(kind, parameters.clone(), "eligible_cells"), PinValue::Int(0)));
+        assert!(matches!(eval_pin(kind, parameters.clone(), "excluded_cells"), PinValue::Int(256)));
+        assert!(matches!(eval_pin(kind, parameters.clone(), "qualifying_cells"), PinValue::Int(0)));
+        assert!(matches!(eval_pin(kind, parameters.clone(), "exterior_mask"),
+            PinValue::FloatList(mask) if mask == vec![0.0; 256]));
+        assert_eq!(float_pin(kind, parameters, "comfort_ratio"), 0.0);
     }
 
     #[test]

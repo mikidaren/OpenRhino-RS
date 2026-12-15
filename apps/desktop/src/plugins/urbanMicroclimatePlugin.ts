@@ -435,9 +435,14 @@ export interface WindCanyonReport {
   cols: number;
   rows: number;
   windSpeedsMs: number[];
-  meanSpeedMs: number;
-  venturiPeakMs: number;
-  comfortRatio: number;
+  /** One entry per grid cell, true for an exterior sample; masked speeds are display placeholders. */
+  exteriorMask: boolean[];
+  eligibleCells: number;
+  excludedCells: number;
+  qualifyingCells: number;
+  meanSpeedMs: number | null;
+  venturiPeakMs: number | null;
+  comfortRatio: number | null;
   heatmapMesh: TriMeshData;
 }
 
@@ -480,12 +485,18 @@ export function computeWindCanyon(
   const cellW = width / cols;
   const cellD = depth / rows;
   const windSpeedsMs: number[] = [];
+  const exteriorMask: boolean[] = [];
+  let eligibleCells = 0;
+  let qualifyingCells = 0;
+  let speedSum = 0;
+  let speedPeak = 0;
   for (let row = 0; row < rows; row += 1) {
     for (let col = 0; col < cols; col += 1) {
       const cx = (col + 0.5) * cellW;
       const cy = (row + 0.5) * cellD;
       if (aabbs.some((b) => cx >= b.min.x && cx <= b.max.x && cy >= b.min.y && cy <= b.max.y)) {
         windSpeedsMs.push(0);
+        exteriorMask.push(false);
         continue;
       }
       let speed = freestream;
@@ -512,20 +523,25 @@ export function computeWindCanyon(
       for (const v of venturis) {
         if (Math.hypot(cx - v.midX, cy - v.midY) <= v.radius) speed = Math.max(speed, freestream * v.boost);
       }
-      windSpeedsMs.push(Math.max(0, finiteOr(speed, 0)));
+      const sample = Math.max(0, finiteOr(speed, 0));
+      windSpeedsMs.push(sample);
+      exteriorMask.push(true);
+      eligibleCells += 1;
+      speedSum += sample;
+      speedPeak = Math.max(speedPeak, sample);
+      if (sample <= 4.0) qualifyingCells += 1;
     }
   }
 
-  const n = Math.max(1, windSpeedsMs.length);
-  const [, venturiPeakMs] = valuesMinMax(windSpeedsMs);
   return {
-    cols, rows, windSpeedsMs,
-    meanSpeedMs: windSpeedsMs.reduce((s, v) => s + v, 0) / n,
-    venturiPeakMs,
-    comfortRatio: windSpeedsMs.filter((v) => v <= 4.0).length / n,
+    cols, rows, windSpeedsMs, exteriorMask,
+    eligibleCells, excludedCells: windSpeedsMs.length - eligibleCells, qualifyingCells,
+    meanSpeedMs: eligibleCells ? speedSum / eligibleCells : null,
+    venturiPeakMs: eligibleCells ? speedPeak : null,
+    comfortRatio: eligibleCells ? qualifyingCells / eligibleCells : null,
     heatmapMesh: buildGridHeatmap({
       name: "Urban_Wind_Heatmap", layer: "Microclimate::Wind",
-      title: "Pedestrian Wind Speed", unit: "m/s",
+      title: eligibleCells ? "Pedestrian Wind Speed" : "Pedestrian Wind Speed (no exterior samples)", unit: "m/s",
       width, depth, cols, rows, values: windSpeedsMs, turbo: false,
     }),
   };
