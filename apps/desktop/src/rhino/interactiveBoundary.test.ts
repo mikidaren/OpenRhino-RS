@@ -34,3 +34,13 @@ it("negative Scale2D reverses two axes, preserving winding on a sloped triangle"
   }
   expect(scaled.normals.length).toBe(3);
 });
+
+it("only advertises finishing after a second point, independent of mouse profile", () => {
+  for (const name of ["Polyline", "InterpCrv", "Copy"]) {
+    const first = applyInteractivePoint(startInteractiveSession(name, {}, ["roof"]), [0,0,0], "Default", []);
+    expect(first.logMessage ?? "").not.toMatch(/finish|RMB/);
+    const second = applyInteractivePoint(first.session!, [1,0,0], "Default", []);
+    expect(second.logMessage).toContain("Enter to finish");
+    expect(second.logMessage).not.toContain("RMB");
+  }
+});

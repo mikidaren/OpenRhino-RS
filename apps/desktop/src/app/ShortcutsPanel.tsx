@@ -2,16 +2,43 @@ import { useState } from "react";
 import type { CSSProperties } from "react";
 import { RHINO_COMMAND_CATALOG } from "../rhino/commands";
 
-const MOUSE_SHORTCUTS: [string, string][] = [
+import { t, type AppLanguage } from "../i18n/index";
+import { useViewportInteractionProfile } from "../rhino/interactionPreference";
+
+const RHINO_MOUSE: [string, string][] = [
   ["RMB drag", "Orbit in Perspective / Pan in parallel views"],
   ["Shift+RMB drag", "Pan / Orbit — inverse of plain RMB"],
   ["Ctrl+RMB drag", "Dolly zoom (vertical)"],
   ["MMB drag", "Pan (middle-drag), never browser autoscroll"],
   ["MMB click", "Middle-Mouse Popup Toolbar (pin/drag it)"],
-  ["RMB click (<4px)", "Repeat last command (Enter/Space equivalent)"],
+  ["RMB click", "Finish/cancel a command or repeat the last one when idle"],
+];
+
+const RHINO_MOUSE_ZH: [string, string][] = [
+  ["右键拖动", "透视图旋转，平行视图平移"],
+  ["Shift+右键拖动", "透视图平移，平行视图旋转"],
+  ["Ctrl+右键拖动", "上下拖动缩放"],
+  ["中键拖动", "平移"],
+  ["中键单击", "打开快捷工具栏"],
+  ["右键单击", "结束或取消当前命令，空闲时重复上一条命令"],
+];
+
+const SKETCHUP_MOUSE: [string, string][] = [
+  ["MMB drag", "Orbit in Perspective"],
+  ["Shift+MMB drag", "Pan in Perspective"],
+  ["RMB click", "Viewport context menu when idle"],
+];
+
+const SKETCHUP_MOUSE_ZH: [string, string][] = [
+  ["中键拖动", "在透视图中旋转"],
+  ["Shift+中键拖动", "在透视图中平移"],
+  ["右键单击", "空闲时打开视口菜单"],
+];
+
+const MOUSE_SHORTCUTS: [string, string][] = [
   ["LMB drag L→R", "Blue Window box-select (fully inside)"],
   ["LMB drag R→L", "Green Crossing box-select (intersecting)"],
-  ["LMB click", "Pick object (Shift = toggle, Ctrl = remove)"],
+  ["LMB click", "Pick object (Shift = add, Ctrl = remove)"],
   ["Wheel", "Zoom the pane under the cursor"],
 ];
 
@@ -37,13 +64,25 @@ const KEYBOARD_SHORTCUTS: [string, string][] = [
   ["F10 / F11", "PointsOn / PointsOff (control points)"],
 ];
 
-export default function ShortcutsPanel() {
+export default function ShortcutsPanel({ lang = "en" }: { lang?: AppLanguage }) {
+  const profile = useViewportInteractionProfile();
+  const zh = lang === "zh-CN";
+  const profileName = profile === "sketchup" ? "SketchUp" : "Rhino";
+  const navigation = profile === "sketchup"
+    ? (zh ? SKETCHUP_MOUSE_ZH : SKETCHUP_MOUSE)
+    : (zh ? RHINO_MOUSE_ZH : RHINO_MOUSE);
   const [filter, setFilter] = useState("");
   const q = filter.trim().toLowerCase();
   const match = (s: string) => !q || s.toLowerCase().includes(q);
 
-  const mouse = MOUSE_SHORTCUTS.filter(([k, d]) => match(`${k} ${d}`));
-  const keys = KEYBOARD_SHORTCUTS.filter(([k, d]) => match(`${k} ${d}`));
+  const mouse = navigation.filter(([k, d]) => match(`${profileName} ${k} ${d}`))
+    .concat(MOUSE_SHORTCUTS.filter(([k, d]) => match(`${k} ${d}`)));
+  const keys = (profile === "sketchup" ? [
+    ...KEYBOARD_SHORTCUTS.slice(2),
+    ["L / R / C", zh ? "视口聚焦并空闲时：直线 / 矩形 / 圆" : "Focused idle viewport: Line / Rectangle / Circle"],
+    ["Space", zh ? "在视口取消上述绘制，不重复上一条命令" : "Cancel those drawing tools in the viewport; never repeat the last command"],
+    ["Enter", zh ? "确认当前绘制或命令" : "Confirm the current drawing or command"],
+  ] : KEYBOARD_SHORTCUTS).filter(([k, d]) => match(`${k} ${d}`));
   const aliases = RHINO_COMMAND_CATALOG.filter(
     (s) => s.aliases.length > 0 && match(`${s.name} ${s.aliases.join(" ")} ${s.summary} ${s.shortcut ?? ""}`),
   );
@@ -70,6 +109,10 @@ export default function ShortcutsPanel() {
 
   return (
     <div>
+      <div style={{ fontSize: 12, lineHeight: 1.5, marginBottom: 8, color: "var(--text-1)" }}>
+        <strong>{zh ? "视图操作习惯" : "Viewport navigation"} · {profileName}</strong>
+        <div>{zh ? "切换：" : "Switch: "}{t(lang, "options.title", "Options")} → {t(lang, "options.section.modeling", "Modeling Aids")}</div>
+      </div>
       <input
         value={filter}
         onChange={(e) => setFilter(e.target.value)}
@@ -90,7 +133,7 @@ export default function ShortcutsPanel() {
       />
       {mouse.length > 0 && (
         <>
-          <div style={headStyle}>Mouse</div>
+          <div style={headStyle}>{zh ? "鼠标" : "Mouse"}</div>
           {mouse.map(([k, d]) => (
             <div key={k} style={rowStyle}>
               <span style={{ fontFamily: "var(--mono)", color: "var(--amber)", flex: "none", minWidth: 128 }}>{k}</span>

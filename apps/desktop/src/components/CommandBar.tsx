@@ -100,7 +100,7 @@ const usesWindowsCommandKeys = () =>
   (/^Win/i.test(navigator.platform) || /Windows NT/i.test(navigator.userAgent));
 
 const INTERACTIVE_HINT =
-  "Click in 3D viewport · Type value or x,y · RMB/Enter finish · Esc cancel";
+  "Click in 3D viewport · Type value or x,y · Enter to confirm · Esc to cancel";
 
 export default function CommandBar({
   language,
@@ -738,7 +738,7 @@ export default function CommandBar({
                 disabled={disabled}
                 title={
                   interactiveSession
-                    ? tr("command.finishTitle", "Finish (Enter/RMB)")
+                    ? tr("command.finishTitle", "Finish (Enter)")
                     : tr("command.acceptTitle", "Accept (Enter/Space on empty line)")
                 }
                 onClick={(e) => {
@@ -849,7 +849,7 @@ export default function CommandBar({
             onKeyDown={onInputKeyDown}
             placeholder={
               interactiveSession
-                ? tr("command.placeholder.interactive", "Type value, x,y or Key=Value — Enter/RMB finish, Esc cancel…")
+                ? tr("command.placeholder.interactive", "Type value, x,y or Key=Value — Enter to confirm, Esc to cancel…")
                 : activePrompt
                   ? tr("command.placeholder.prompt", "Type Key=Value, or press Enter/Space to accept, Esc to cancel…")
                   : tr("command.placeholder.normal", "Type a command — Box, ZE, Move 10,0,5… (Enter/Space on empty repeats)")

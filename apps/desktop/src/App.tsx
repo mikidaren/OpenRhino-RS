@@ -74,6 +74,7 @@ import {
 import type { SunStudyState } from "./rhino/sunStudy";
 import { flushSync } from "react-dom";
 import CommandBar from "./components/CommandBar";
+import { sketchKey } from "./viewport/sketchKeys";
 import { commandPhysicalText, isCommandImeKey } from "./rhino/commandPhysicalKeys";
 import type { ActivePromptState } from "./components/CommandBar";
 import type { ViewportContextPosition } from "./viewport/viewportContext";
@@ -134,7 +135,7 @@ import {
   resizeMeshToDimensions,
 } from "./rhino/arch";
 import { useWallCutPreference, wallCutPreference } from "./rhino/wallCutPreference";
-import { useViewportInteractionProfile } from "./rhino/interactionPreference";
+import { useViewportInteractionProfile, viewportInteractionProfile } from "./rhino/interactionPreference";
 import {
   computeMeshStats,
   createCurvePrimitive,
@@ -11973,6 +11974,11 @@ export default function App() {
     duplicateSelection: () => offsetCopySelection([10, 0, 0], "Duplicate"),
   };
 
+  const sketchKeysBusy = useRef(false);
+  sketchKeysBusy.current = !!(contextBusy || cadImportModalState || viewportMenu || mmbOpen || optionsOpen || shortcutsOpen ||
+    namedViewsOpen || layoutOpen || pluginManagerOpen || rhinoAIOpen || kineticOpen || referencesOpen ||
+    selectionFilterOpen || sunStudyOpen || transientMesh);
+
   /* ---------------- global Rhino keyboard shortcuts + type-to-command ---------------- */
   useEffect(() => {
     let cancelledWallKey = "";
@@ -12161,6 +12167,19 @@ export default function App() {
         '[role="menuitem"], [role="menuitemcheckbox"], [role="menuitemradio"]'
       )) return;
 
+      if (target instanceof HTMLCanvasElement && target.dataset.modelViewport === "true" &&
+          target === document.activeElement && viewportInteractionProfile() === "sketchup" &&
+          !document.querySelector('dialog[open], [aria-modal="true"]:not([hidden])')) {
+        const session = interactiveSessionRef.current;
+        const drawing = session && ["Line", "Rectangle", "Circle"].includes(session.commandName);
+        const action = sketchKey(e, drawing ? "drawing" : sketchKeysBusy.current || session ? "busy" : "idle");
+        if (action) {
+          e.preventDefault();
+          if (action === "cancelDrawing") cancelInteractiveSession();
+          else if (action !== "consume") void a.executeRaw(action);
+          return;
+        }
+      }
       if (isTab && subdCagesRef.current.size > 0) {
         e.preventDefault();
         void a.executeRaw("SubDTab");
@@ -12195,7 +12214,7 @@ export default function App() {
     };
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
-  }, [exactPreviewCancel]);
+  }, [exactPreviewCancel, cancelInteractiveSession]);
 
   /* ---------------- derived render data ---------------- */
   const allMeshesRender = useMemo(() => {
@@ -13219,7 +13238,7 @@ export default function App() {
 
               {dockTab === "shortcuts" && (
                 <Suspense fallback={null}>
-                  <ShortcutsPanel />
+                  <ShortcutsPanel lang={lang} />
                 </Suspense>
               )}
             </div>
@@ -13482,7 +13501,7 @@ export default function App() {
             </div>
             <div style={{ overflowY: "auto", padding: "12px 14px 16px" }}>
               <Suspense fallback={null}>
-                <ShortcutsPanel />
+                <ShortcutsPanel lang={lang} />
               </Suspense>
             </div>
           </div>
