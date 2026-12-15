@@ -1951,7 +1951,8 @@ export default function App() {
           : "未封闭或无法确认闭合";
         log("result", `已在图层 ${mesh.layer} 创建 ${mesh.name}，${stats.triangles} 个三角面，${summary}，面积 ${formatMeasurement(stats.area, 2, units)}。`);
       } else {
-        const quantity = !subD ? `volume ${fmt2(Math.abs(stats.volume))}`
+        const quantity = !subD
+          ? (canMeasureVolume(mesh, stats.volume) ? `volume ${fmt2(Math.abs(stats.volume))}` : "volume N/A (open or unverified mesh)")
           : estimated ? `mesh volume estimate ${fmt2(Math.abs(stats.volume))}`
           : "open or unverified SubD";
         log("result", `Created ${mesh.name} on layer ${mesh.layer} — ${stats.triangles} triangles, ${quantity}, area ${fmt2(stats.area)}.`);
@@ -4055,9 +4056,23 @@ export default function App() {
   const importGrasshopperFile = useCallback(
     async (file: File): Promise<boolean> => {
       try {
-        const { parseGhFile } = await import("./core/blueprint/ghImport");
+        const { parseGhFile, parseGhxString } = await import("./core/blueprint/ghImport");
         const bytes = new Uint8Array(await file.arrayBuffer());
-        const ghResult = await parseGhFile(bytes, file.name);
+        const ghResult = /\.ghx$/i.test(file.name) ? (() => {
+          const source = new TextDecoder("utf-8", { fatal: true }).decode(bytes);
+          // The tolerant converter can recover placeholders from truncated XML.
+          // Validate this file before replacing the working blueprint. A GHX
+          // archive does not need a DTD; do not pass one to the browser parser.
+          if (/<!DOCTYPE\b/.test(source)) {
+            throw Error("GHX document types are not supported. Export a standard Grasshopper XML (.ghx) file.");
+          }
+          const parsed = new DOMParser().parseFromString(source, "application/xml");
+          if (parsed.documentElement?.localName === "parsererror" ||
+              parsed.getElementsByTagNameNS("*", "parsererror").length) {
+            throw Error("Invalid or incomplete Grasshopper XML. Export the .ghx file again; the current blueprint was not changed.");
+          }
+          return parseGhxString(source, { sourceName: file.name });
+        })() : await parseGhFile(bytes, file.name);
         return await applyGhImportResult(ghResult);
       } catch (err) {
         log(
@@ -5068,6 +5083,9 @@ export default function App() {
         ? "替换当前工程？任何未保存的修改都会丢失。"
         : "Replace the current project? Any unsaved changes will be lost.")) return false;
       if (!canReplace()) return false;
+      // An open menu belongs to the old viewport selection, even if the user
+      // opened it while the incoming project was still being read.
+      setViewportMenu(null);
       endColdStart();
       exactPreviewCancel();
       interactiveSessionRef.current = null;
@@ -5201,7 +5219,6 @@ export default function App() {
         setPointsOn(false);
         turntableRef.current = false;
         setTurntable(false);
-        setViewportMenu(null);
         setMmbOpen(false);
         setLayoutOpen(false);
         uvMappingsRef.current = {};
