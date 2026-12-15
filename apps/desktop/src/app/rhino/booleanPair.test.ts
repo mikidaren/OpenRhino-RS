@@ -1,3 +1,4 @@
+import { BOOLEAN_OPS } from "../constants";
 import { expect,it } from "vitest";
 import { makeBox } from "../../core/geometry/meshBuilders";
 import { meshCsg } from "../../core/geometry/meshCsg";
@@ -64,4 +65,22 @@ it("distinguishes genuinely empty solid operations from an invalid input with no
   const invalid={...inside,positions:inside.positions.map(()=>[0,0,0] as [number,number,number])};
   expect(()=>meshCsg("Difference",invalid,containing)).toThrow(/empty or invalid/);
   expect(()=>meshCsg("Difference",invalid,containing)).not.toThrow(MeshCsgEmptyResult);
+});
+
+it("BooleanUnion produces one closed outward shell from the current verified solver, not the legacy preview",()=>{
+  const a={...makeBox(2,2,2,{x:0,y:0,z:0}),id:"union-a"};
+  const b={...makeBox(2,2,2,{x:1,y:0,z:0}),id:"union-b"};
+  const originals=structuredClone([a,b]);
+  const scope={...scene(),sceneMeshes:[a,b],selectedMeshIds:[b.id,a.id],instances:[]};
+  const pair=captureBooleanPair(scope);
+  expect(pair).not.toBeNull();
+  const op=BOOLEAN_OPS.BooleanUnion;
+  expect(op).toBe("Union");
+  expect(BOOLEAN_OPS.MeshBooleanUnion).toBeUndefined();
+  const result=verifiedSolidBooleanResult(meshCsg(op!,pair!.a,pair!.b));
+  expect(result).not.toBeNull();
+  expect(hasClosedTriangleShell(result!)).toBe(true);
+  expect(triangleMetrics(result!.positions,result!.indices).signedVolume).toBeCloseTo(12,10);
+  expect([a,b]).toEqual(originals);
+  expect(pair!.matches({...scope,revision:scope.revision+1})).toBe(false);
 });

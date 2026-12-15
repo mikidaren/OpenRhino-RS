@@ -576,15 +576,14 @@ describe("R6-8 dispatcher (executeGapFillR68Command)", () => {
     expect(b.size[2]).toBeGreaterThan(9);
   });
 
-  it("MeshBooleanUnion keeps the outside faces of two overlapping boxes", () => {
+  it("MeshBooleanUnion handles the legacy command without publishing an approximate mesh", () => {
     scene.select(["box-a", "box-b"], []);
-    const before = scene.meshes.length;
+    const before = structuredClone(scene.meshes);
     const ok = scene.run68("meshbooleanunion", "", {});
     expect(ok).toBe(true);
-    const created = expectFiniteMesh(scene.newMeshesSince(before)[0], "MeshBooleanUnion");
-    expect(created.indices.length).toBeGreaterThan(0);
-    expect(scene.lastLog()).toMatch(/MeshBooleanUnion: union of BoxA \+ BoxB/);
-    expect(scene.lastLog()).not.toContain("NaN");
+    expect(scene.newMeshesSince(before.length)).toEqual([]);
+    expect(scene.meshes).toEqual(before);
+    expect(scene.lastLog()).toContain("Mesh Boolean unavailable; no geometry changed.");
   });
 
   it("Clash reports overlapping boxes with intersection segments", () => {

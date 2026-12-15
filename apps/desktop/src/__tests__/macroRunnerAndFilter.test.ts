@@ -369,9 +369,19 @@ describe("App wiring", () => {
     expect(handlerIdx).toBeLessThan(lazyIdx);
   });
 
-  it("wires parseRhinoMacro into the raw command entry point", () => {
-    expect(appSource).toContain("parseRhinoMacro(raw)");
-    expect(appSource).toContain("executeRawSingle(segment)");
+  it("routes parsed macros and standalone commands with distinct execution modes and the same session fence", () => {
+    const start=appSource.indexOf("const executeRaw =");
+    expect(start).toBeGreaterThanOrEqual(0);
+    const body=appSource.slice(start);
+    const parse=body.indexOf("parseRhinoMacro(raw)");
+    const multiple=body.indexOf("if (segments.length > 1)",parse);
+    const macro=body.indexOf("await executeRawSingle(segment, true, ownsAiSession);",multiple);
+    const standalone=body.indexOf("await executeRawSingle(segment, false, ownsAiSession);",macro);
+    expect(parse).toBeGreaterThanOrEqual(0);
+    expect(multiple).toBeGreaterThan(parse);
+    expect(macro).toBeGreaterThan(multiple);
+    expect(standalone).toBeGreaterThan(macro);
+    expect(body.slice(macro,standalone)).toMatch(/if \(intent\.stopped \|\| ownsAiSession\?\.\(\) === false\) return;/);
   });
 
   it("passes the Filter chip props to RhinoStatusBar", () => {

@@ -4,6 +4,10 @@ import {useSyncExternalStore} from "react";
 // imported options file. No build environment is needed for the user switch.
 const key="tomo3d.superLineFaceSplit.v1";
 const listeners=new Set<()=>void>();
+// SSR cannot see a browser's opt-in. Use one stable off snapshot for the
+// initial render so hydration can subscribe and read the client choice.
+const serverSnapshot=Object.freeze({enabled:false});
+const getServerSnapshot=()=>serverSnapshot;
 function read(){try{return localStorage.getItem(key)==="1";}catch{return false;}}
 let current=Object.freeze({enabled:read()});
 function update(enabled:boolean){
@@ -26,4 +30,4 @@ export function setSuperLineFaceSplitEnabled(enabled:boolean){
   update(enabled);return true;
 }
 export const superLineFaceSplitPreference=()=>current;
-export const useSuperLineFaceSplitPreference=()=>useSyncExternalStore(subscribe,superLineFaceSplitPreference);
+export const useSuperLineFaceSplitPreference=()=>useSyncExternalStore(subscribe,superLineFaceSplitPreference,getServerSnapshot);

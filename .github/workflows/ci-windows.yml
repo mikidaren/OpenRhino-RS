@@ -23,12 +23,18 @@ jobs:
       - name: Test Rust workspace crates
         run: cargo test --workspace --exclude openrhino-desktop
 
-      - name: Install & Build Frontend
+      # Keep each native command's exit code; a successful build must not mask failed tests.
+      - name: Install Frontend Dependencies
         working-directory: apps/desktop
-        run: |
-          npm install
-          npm test
-          npm run build
+        run: npm install
+
+      - name: Test Frontend
+        working-directory: apps/desktop
+        run: npm test
+
+      - name: Build Frontend
+        working-directory: apps/desktop
+        run: npm run build
 
       - name: Check Tauri Desktop Crate (Windows)
         working-directory: apps/desktop/src-tauri
