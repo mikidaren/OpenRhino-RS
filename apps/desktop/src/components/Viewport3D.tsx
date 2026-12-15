@@ -1,6 +1,7 @@
 import { createCadReferenceRenderOwner, type CadReferenceRenderState } from "../viewport/cadReferenceRenderOwner";
 import type { RetainedDxfAssets } from "../cad/retainedDxfArchive";
-import { axisForKey, canLockAxis, worldAxisPoint, validAxisPreview, type WorldAxis, type SketchAxisLock } from "../viewport/sketchAxis";
+import { axisForKey, wantsSketchInferenceShift, canLockAxis, worldAxisPoint, validAxisPreview, type WorldAxis, type SketchAxisLock } from "../viewport/sketchAxis";
+import { inferSketchPencilAxis, pencilAxisGridPoint, PENCIL_AXIS_COLORS, visibleSketchAxisPoint } from "../viewport/sketchPencilAxis";
 import { PointerOwner } from "../viewport/pointerOwner";
 import { isFaceCopyGrip, type FaceCopyGripLease } from "../viewport/faceCopyGrip";
 import { surfaceExtrudeAxisMask, type SurfaceExtrudeAxis, type SurfaceExtrudeHost, type SurfaceExtrudeLease } from "../viewport/surfaceExtrude";
@@ -859,9 +860,13 @@ export default function Viewport3D({
   // Segment-local: a new point, document edit or preset switch revokes the lock.
   useLayoutEffect(() => () => { axisLock.current = null; }, [axisLock]);
   const [axisCue, setAxisCue] = useState<WorldAxis | null>(null);
+  const [inferredAxis, setInferredAxis] = useState<WorldAxis | null>(null);
+  const pencilColorAxis = interactionProfile === "sketchup" && interactiveSession?.commandName === "Line"
+    ? axisCue ?? inferredAxis : null;
   const [axisEndOn, setAxisEndOn] = useState(false);
   useLayoutEffect(() => {
-    if (!axisLock.current) return;
+    setInferredAxis(null);
+    if (!axisLock.current && !isSketchPencilSession(interactiveSession)) return;
     axisLock.current = null;
     setAxisCue(null);
     setAxisEndOn(false);
@@ -871,7 +876,7 @@ export default function Viewport3D({
     const points = interactiveSession?.pickedPoints;
     if (interactiveSession && canLockAxis(interactiveSession) && points?.length)
       callbacksRef.current.onViewportHoverPoint?.(points[points.length - 1]!, null);
-  }, [interactiveSession, interactionProfile, documentRevision]);
+  }, [interactiveSession, interactionProfile, documentRevision, cameraPreset, viewportLayout]);
   const blockDrags = useRef(new WeakMap<GumballSnapshot,(delta:GumballTransformDelta)=>boolean|undefined>());
   const gumballSnapshotRef = useRef<GumballSnapshot | null>(null);
   /* Center-handle pivot relocation: custom pivot per selection, no geometry. */
@@ -1667,12 +1672,17 @@ export default function Viewport3D({
     return THREE.MathUtils.clamp(dist * 0.012, 0.25, 2.5);
   }
 
+  type InteractivePoint = {point:[number,number,number]; snap:SnapHit|null; pencilAxis?:WorldAxis};
+  function isSketchPencilSession(session: InteractiveSessionState | null | undefined) {
+    return interactionProfileRef.current === "sketchup" && session?.commandName === "Line" && canLockAxis(session);
+  }
+
   function computeInteractivePoint(
     clientX: number,
     clientY: number,
     preset: CameraPreset,
     shiftKey: boolean,
-  ): { point: [number, number, number]; snap: SnapHit | null } | null {
+  ): InteractivePoint | null {
     const session = sessionRef.current;
     if (session?.facePlane) {
       // This lock replaces the working plane for this command only. Never
@@ -1690,17 +1700,42 @@ export default function Viewport3D({
     if (lock && session === lock.session) {
       const ray = modelRayAt(clientX, clientY, preset);
       const base = session.pickedPoints[session.pickedPoints.length - 1]!;
-      const point = ray && worldAxisPoint(base, lock.axis, ray.ray);
-      setAxisEndOn(!point);
-      if (!point) return null;
-      return { point, snap: null };
+      const projected = ray && worldAxisPoint(base, lock.axis, ray.ray);
+      const point = projected && lock.source === "shift" && aidsRef.current.gridSnap
+        ? pencilAxisGridPoint(base,lock.axis,projected,aidsRef.current.gridSnapStep) : projected;
+      const camera = panesRef.current.get(preset)?.camera;
+      const visible = point && (!isSketchPencilSession(session) || (camera && visibleSketchAxisPoint(point,camera)));
+      setAxisEndOn(!visible);
+      return visible && point ? { point, snap: null } : null;
     }
+    const pencil = isSketchPencilSession(session);
+    const autoAxis = (fallback: InteractivePoint | null): InteractivePoint | null => {
+      // Real object snaps and explicit Ortho still win. Grid OSnap is the
+      // weak planar fallback; explicit Grid Snap spaces the inferred distance.
+      const aids = aidsRef.current;
+      if (!session || !pencil || aids.ortho || (fallback?.snap && fallback.snap.kind !== "Grid")) return fallback;
+      const pane = panesRef.current.get(preset), ndc = ndcForClient(clientX,clientY,preset);
+      const ray = ndc && modelRayAt(clientX,clientY,preset);
+      if (!pane || !ndc || !ray) return fallback;
+      const {w,h} = containerSize();
+      const anchor = session.pickedPoints[session.pickedPoints.length-1]!;
+      const candidate = inferSketchPencilAxis(anchor,ndc,ray.ray,pane.camera,paneRectForPreset(preset,w,h));
+      if (!candidate) return fallback;
+      const point = aids.gridSnap ? pencilAxisGridPoint(anchor,candidate.axis,candidate.point,aids.gridSnapStep)
+        : candidate.point;
+      if (fallback?.snap?.kind === "Grid") {
+        smartTrackDwellRef.current?.clearCandidate();
+        clearSmartTrackTimer();
+      }
+      return point && visibleSketchAxisPoint(point,pane.camera) ? {point,snap:null,pencilAxis:candidate.axis} : null;
+    };
     const cp = cplaneRef.current;
     const n = cplaneZAxis(cp);
     const axis = preset === "top" ? 2 : preset === "front" ? 1 : preset === "right" ? 0 : null;
     const referenceFixedCoordinate = tracePlaneRef.current === preset && axis !== null && Math.abs(n[axis]) > 0.999999
       ? cp.origin[axis] : undefined;
-    const core = computeInteractivePointCore(clientX, clientY, preset, shiftKey, {
+    // In Pencil mode Shift holds an acquired inference, not Rhino temporary Ortho.
+    const core = computeInteractivePointCore(clientX, clientY, preset, pencil ? false : shiftKey, {
       referenceFixedCoordinate, cplane: cp,
       session: sessionRef.current,
       panes: panesRef.current,
@@ -1717,7 +1752,7 @@ export default function Viewport3D({
       smartTrackDwellRef.current?.clearCandidate();
       clearSmartTrackTimer();
       renderSmartTrackOverlay(null, preset);
-      return null;
+      return autoAxis(null);
     }
     if (smartTrackEnabledRef.current && sessionRef.current) {
       if (core.snap) noteSmartTrackCandidate(core.snap);
@@ -1743,7 +1778,7 @@ export default function Viewport3D({
         smartTrackWinRef.current = null;
         setSmartTrackHud(null);
         renderSmartTrackOverlay(null, preset);
-        return core;
+        return autoAxis(core);
       }
       smartTrackWinRef.current = resolved.smartTrack;
       if (resolved.smartTrack) {
@@ -1757,7 +1792,7 @@ export default function Viewport3D({
       smartTrackWinRef.current = null;
       setSmartTrackHud(null);
     }
-    return core;
+    return autoAxis(core);
   }
   /* ---------------------------------------------------------------- */
   /* 3D pick-point marker (dot + drop-line to z = 0) + zero-drift cache */
@@ -1778,6 +1813,7 @@ export default function Viewport3D({
     point: [number, number, number],
     snap: SnapHit | null,
     preset: CameraPreset,
+    pencilAxis?: WorldAxis,
   ) {
     const group = previewGroupRef.current;
     if (!group) return;
@@ -1794,7 +1830,7 @@ export default function Viewport3D({
     const dot = new THREE.Mesh(
       new THREE.SphereGeometry(radius, 20, 14),
       new THREE.MeshBasicMaterial({
-        color: snap ? 0xffd84d : 0x5eead4,
+        color: pencilAxis !== undefined ? PENCIL_AXIS_COLORS[pencilAxis] : snap ? 0xffd84d : 0x5eead4,
         transparent: true,
         opacity: 0.98,
         depthTest: false,
@@ -1805,7 +1841,7 @@ export default function Viewport3D({
     dot.renderOrder = 20;
     group.add(dot);
 
-    if (Math.abs(pointVec.z) > 1e-4) {
+    if (pencilAxis !== 2 && Math.abs(pointVec.z) > 1e-4) {
       const ground = new THREE.Vector3(pointVec.x, pointVec.y, 0);
       const dash = THREE.MathUtils.clamp(camDist * 0.03, 0.2, 1.5);
       const dropGeo = new THREE.BufferGeometry().setFromPoints([pointVec.clone(), ground]);
@@ -1842,7 +1878,7 @@ export default function Viewport3D({
   }
 
   function cacheHoverPick(
-    computed: { point: [number, number, number]; snap: SnapHit | null },
+    computed: InteractivePoint,
     clientX: number,
     clientY: number,
     preset: CameraPreset,
@@ -1859,7 +1895,9 @@ export default function Viewport3D({
     };
     lastHoverPickRef.current = entry;
     lastComputedPickRef.current = entry;
-    renderPickMarker(entry.point, entry.snap, preset);
+    const pencilAxis = isSketchPencilSession(sessionRef.current)
+      ? computed.pencilAxis ?? axisLock.current?.axis : undefined;
+    renderPickMarker(entry.point, entry.snap, preset, pencilAxis);
   }
   /* ---------------------------------------------------------------- */
   /* Gumball live preview + delta                                      */
@@ -3638,7 +3676,7 @@ export default function Viewport3D({
       const pts = curve.points.map((p) => new THREE.Vector3(p.x, p.y, p.z));
       const geo = new THREE.BufferGeometry().setFromPoints(pts);
       const mat = new THREE.LineBasicMaterial({
-        color: 0x38bdf8,
+        color: pencilColorAxis === null ? 0x38bdf8 : PENCIL_AXIS_COLORS[pencilColorAxis],
         transparent: true,
         opacity: 0.98,
         depthTest: false,
@@ -3719,7 +3757,8 @@ export default function Viewport3D({
       const to = new THREE.Vector3(guide.to[0], guide.to[1], guide.to[2]);
       if (from.distanceToSquared(to) < 1e-12) return;
       const geo = new THREE.BufferGeometry().setFromPoints([from, to]);
-      const guideColor = guide.color ? new THREE.Color(guide.color) : new THREE.Color(0xf5b93d);
+      const guideColor = pencilColorAxis === null ? new THREE.Color(guide.color ?? 0xf5b93d)
+        : new THREE.Color(PENCIL_AXIS_COLORS[pencilColorAxis]);
       const isDashed = guide.dashed !== false;
       let mat: THREE.Material;
       if (isDashed) {
@@ -3765,7 +3804,7 @@ export default function Viewport3D({
       points.renderOrder = 12;
       group.add(points);
     }
-  }, [interactivePreview]);
+  }, [interactivePreview, pencilColorAxis]);
 
   /* Live RhinoOptionsState: dynamic grid rebuild from options.grid */
   const gridCount = resolvedOptions.grid?.count;
@@ -4542,22 +4581,8 @@ export default function Viewport3D({
       });
     }
     let axisCursor: { x: number; y: number } | null = null;
-    const onAxisKey = (e: KeyboardEvent) => {
-      const axis = axisForKey(e);
-      const canvas = rendererRef.current?.domElement;
-      const session = sessionRef.current;
-      if (axis === null || !canvas || e.target !== canvas || document.activeElement !== canvas ||
-          interactionProfileRef.current !== "sketchup" || !session || !canLockAxis(session) ||
-          downInfoRef.current || pointerOwner.mode !== "idle" ||
-          document.querySelector('dialog[open], [aria-modal="true"]:not([hidden])')) return;
-      e.preventDefault();
-      e.stopPropagation();
-      const next = axisLock.current?.axis === axis ? null : axis;
-      axisLock.current = next === null ? null : { session, axis: next };
-      setAxisCue(next);
-      setAxisEndOn(false);
-      const cached = lastHoverPickRef.current;
-      const cursor = cached ? { x: cached.clientX, y: cached.clientY } : axisCursor;
+    function refreshAxisCursor(session: InteractiveSessionState, refresh = true) {
+      const cursor = axisCursor;
       clearPickMarker();
       clearSmartTrackTimer();
       smartTrackWinRef.current = null;
@@ -4566,12 +4591,53 @@ export default function Viewport3D({
       renderSmartTrackOverlay(null, activePaneRef.current);
       setHoverSnap(null);
       const pane = cursor && paneAtClient(cursor.x, cursor.y);
-      if (cursor && pane) hoverAt(cursor.x, cursor.y, pane, false, wrap!.getBoundingClientRect());
+      if (refresh && cursor && pane) hoverAt(cursor.x, cursor.y, pane, false, wrap!.getBoundingClientRect());
       else callbacksRef.current.onViewportHoverPoint?.(session.pickedPoints[session.pickedPoints.length - 1]!, null);
+    }
+    const onAxisKey = (e: KeyboardEvent) => {
+      const axis = axisForKey(e), hold = wantsSketchInferenceShift(e);
+      const canvas = rendererRef.current?.domElement;
+      const session = sessionRef.current;
+      if ((axis === null && !hold) || !canvas || e.target !== canvas || document.activeElement !== canvas ||
+          interactionProfileRef.current !== "sketchup" || !session || !canLockAxis(session) ||
+          downInfoRef.current || pointerOwner.mode !== "idle" ||
+          document.querySelector('dialog[open], [aria-modal="true"]:not([hidden])')) return;
+      let next: WorldAxis | null;
+      if (hold) {
+        const cursor = axisCursor;
+        const pane = cursor && paneAtClient(cursor.x,cursor.y);
+        if (!isSketchPencilSession(session) || axisLock.current || !cursor || !pane) return;
+        const current = computeInteractivePoint(cursor.x,cursor.y,pane,false)?.pencilAxis;
+        if (current === undefined) return;
+        next = current;
+      } else {
+        next = axisLock.current?.axis === axis ? null : axis;
+      }
+      e.preventDefault();
+      e.stopPropagation();
+      axisLock.current = next === null ? null : {session,axis:next,source:hold ? "shift" : "arrow"};
+      setAxisCue(next);
+      setInferredAxis(null);
+      setAxisEndOn(false);
+      refreshAxisCursor(session);
     };
+    function releasePencilShift(refresh: boolean) {
+      const lock = axisLock.current;
+      if (lock?.source !== "shift") return;
+      axisLock.current = null;
+      setAxisCue(null);
+      setInferredAxis(null);
+      setAxisEndOn(false);
+      if (sessionRef.current === lock.session) refreshAxisCursor(lock.session,refresh);
+    }
+    const onAxisKeyUp = (e: KeyboardEvent) => {
+      if (e.key === "Shift" && !e.shiftKey) releasePencilShift(!downInfoRef.current);
+    };
+    const onAxisBlur = () => releasePencilShift(false);
     function hoverAt(x:number,y:number,preset:CameraPreset,shift:boolean,rect:DOMRect) {
       axisCursor = { x, y };
       const computed=computeInteractivePoint(x,y,preset,shift);
+      setInferredAxis(computed?.pencilAxis ?? null);
       if (!computed) {
         const points = axisLock.current?.session.pickedPoints;
         if (points?.length) callbacksRef.current.onViewportHoverPoint?.(points[points.length - 1]!, null);
@@ -4803,6 +4869,7 @@ export default function Viewport3D({
             down.sessionAtDown?.pickConstraint.kind === "surface-distance";
           if (surfacePick && down.sessionAtDown !== sessionRef.current) return;
           const canReusePick = !surfacePick && !rectanglePlane && !axisLock.current && !down.facePlane &&
+            !isSketchPencilSession(sessionRef.current) &&
             cachedPick !== null &&
             cachedPick.cplane === cplaneRef.current &&
             cachedPick.pane === down.pane &&
@@ -4816,10 +4883,10 @@ export default function Viewport3D({
               : computeInteractivePoint(e.clientX, e.clientY, down.pane, e.shiftKey);
           if (computed) {
             const lock = axisLock.current;
-            if (lock) {
-              const points = lock.session.pickedPoints;
-              if (!validAxisPreview(points[points.length - 1]!, computed.point, lock.axis)) return;
-            }
+            const axis = lock?.axis ?? computed.pencilAxis;
+            const points = (lock?.session ?? sessionRef.current)?.pickedPoints;
+            if (axis !== undefined && points?.length &&
+                !validAxisPreview(points[points.length - 1]!, computed.point, axis)) return;
             const rect = wrap.getBoundingClientRect();
             setHoverScreen({ x: e.clientX - rect.left, y: e.clientY - rect.top });
             setHoverSnap(computed.snap);
@@ -4943,6 +5010,7 @@ export default function Viewport3D({
     const onCancel = (e: PointerEvent) => endPointer(e, true);
     const onLeave = () => {
       axisCursor = null;
+      setInferredAxis(null);
       cancelAnimationFrame(refreshFrame);
       setHoverSnap(null);
       setHoverScreen(null);
@@ -5029,6 +5097,8 @@ export default function Viewport3D({
     window.addEventListener("keydown", interruptSunOrbit, true);
     window.addEventListener("keydown", onKeyDownGumballCopy);
     window.addEventListener("keyup", onKeyUpGumballCopy);
+    window.addEventListener("keyup", onAxisKeyUp);
+    window.addEventListener("blur", onAxisBlur);
 
     return () => {
       cancelAnimationFrame(refreshFrame);
@@ -5046,6 +5116,8 @@ export default function Viewport3D({
       window.removeEventListener("keydown", interruptSunOrbit, true);
       window.removeEventListener("keydown", onKeyDownGumballCopy);
       window.removeEventListener("keyup", onKeyUpGumballCopy);
+      window.removeEventListener("keyup", onAxisKeyUp);
+      window.removeEventListener("blur", onAxisBlur);
       pointerOwner.cancel("canvas");
       finishGripDrag();
       downInfoRef.current = null;
@@ -6209,7 +6281,16 @@ export default function Viewport3D({
         {axisCue !== null ? (
           <span className="vp-axes-legend" role="status" data-locked-axis={"XYZ"[axisCue]}>
             <span className={["axis-x", "axis-y", "axis-z"][axisCue]}>{["→ X", "← Y", "↑ Z"][axisCue]}</span>
-            {axisEndOn ? (isZh ? "请旋转视图" : "Orbit to pick") : (isZh ? "再按解锁" : "Press again to unlock")}
+            {axisEndOn ? (isZh ? "请旋转视图" : "Orbit to pick")
+              : axisLock.current?.source === "shift" ? (isZh ? "松开 Shift 解锁" : "Release Shift to unlock")
+              : (isZh ? "再按解锁" : "Press again to unlock")}
+          </span>
+        ) : inferredAxis !== null ? (
+          <span className="vp-axes-legend" role="status" data-inferred-axis={"XYZ"[inferredAxis]}>
+            <span className={["axis-x","axis-y","axis-z"][inferredAxis]}>
+              {(isZh ? ["沿红轴","沿绿轴","沿蓝轴"] : ["On Red Axis","On Green Axis","On Blue Axis"])[inferredAxis]}
+            </span>
+            {isZh ? "按住 Shift 锁定" : "Hold Shift to lock"}
           </span>
         ) : <span className="vp-hint" title={navigationHint}>{navigationHint}</span>}
         <span className="vp-axes-legend">

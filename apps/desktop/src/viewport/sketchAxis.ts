@@ -3,7 +3,7 @@ import type { Ray } from "three";
 import { isCommandImeKey } from "../rhino/commandPhysicalKeys";
 
 export type WorldAxis = 0 | 1 | 2;
-export type SketchAxisLock = { session: InteractiveSessionState; axis: WorldAxis };
+export type SketchAxisLock = { session: InteractiveSessionState; axis: WorldAxis; source?: "arrow" | "shift" };
 type Pt = [number, number, number];
 type ArrowEvent = Pick<KeyboardEvent, "key"> & Partial<Pick<KeyboardEvent, "ctrlKey" | "metaKey" |
   "altKey" | "shiftKey" | "repeat" | "defaultPrevented" | "isComposing" | "keyCode">>;
@@ -17,6 +17,11 @@ export function axisForKey(event: ArrowEvent): WorldAxis | null {
     case "ArrowUp": return 2;
     default: return null;
   }
+}
+
+export function wantsSketchInferenceShift(event: ArrowEvent) {
+  return event.key === "Shift" && !event.ctrlKey && !event.metaKey && !event.altKey &&
+    !event.repeat && !event.defaultPrevented && !isCommandImeKey(event);
 }
 
 export function canLockAxis(session: {
