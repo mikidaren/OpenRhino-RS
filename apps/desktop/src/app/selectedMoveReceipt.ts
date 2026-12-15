@@ -1,3 +1,4 @@
+import { createAiEditTransaction } from "./aiEditTransaction";
 import { formatCoordinateTriple } from "../core/measurement";
 import { prepareBlockEdit, prepareSeparateTranslation, restoreBlockLinks, type BlockEditContext } from "./blockTransaction";
 
@@ -53,7 +54,7 @@ export function selectedMoveLabel(ctx:Context|null) {
 /** App-local only. read() must return null in edit, component or command
  * sessions. Never serialise the receipt or call a provider with it. A new
  * prompt, plan or panel close must discard the old receipt. */
-export function prepareSelectedMove(prompt:string, read:()=>Context|null, publish:(patch:Patch)=>void) {
+export function prepareSelectedMove(prompt:string, read:()=>Context|null, publish:(patch:Patch)=>boolean) {
   const delta = parseSelectedTranslation(prompt);
   const start = read();
   if (!delta || !start) return null;
@@ -68,27 +69,45 @@ export function prepareSelectedMove(prompt:string, read:()=>Context|null, publis
   if (!draft.ok) return null;
   const from = owner.insertion;
   const to = from.map((value, i) => value + delta[i]!);
-  let used = false;
-  return {
-    name,
-    preview:["X","Y","Z"][delta.findIndex(v=>v!==0)] + " " + delta.find(v=>v!==0) + " m · " +
-      formatCoordinateTriple(from) + " → " + formatCoordinateTriple(to),
-    cancel(){used=true;draft.cancel();},
-    run(){
-      if (used) return false;
-      used=true;
-      const live=read();
-      if (!live || selectedOwner(live)?.owner!==owner) {draft.cancel();return false;}
+  const preview=["X","Y","Z"][delta.findIndex(v=>v!==0)] + " " + delta.find(v=>v!==0) + " m · " +
+    formatCoordinateTriple(from) + " → " + formatCoordinateTriple(to);
+  const readBoundTarget = () => {
+    const live=read();
+    // The App replaces its selection arrays on selection gestures. A fresh
+    // pick of even the same IDs must not confirm an older visible preview.
+    return live && live.meshIds===start.meshIds && selectedOwner(live)?.owner===owner ? live : null;
+  };
+  const tx=createAiEditTransaction({
+    readBinding(){
+      const live=readBoundTarget();
+      return live && {session:live.session,revision:live.revision,targetIds:live.meshIds};
+    },
+    // Freeze the reviewed placement intent, not a copy of unrelated meshes.
+    // The existing block receipt stages and verifies both arrays as one.
+    readDraft:()=>({ownerId,id}),
+    commit(target:{ownerId:string;id:string}){
+      const live=readBoundTarget();
+      if(!live || target.ownerId!==ownerId || target.id!==id) return false;
       const result=draft.confirm(live);
-      if (!result.ok) return false;
+      if(!result.ok) return false;
       // Separate placement already preserves each member’s authored normals.
-      if(separate){publish(result.patch);return true;}
+      if(separate) return publish(result.patch);
       // D1 updates placement and geometry together. Translation alone must
       // not recalculate authored normals.
-      const source = live.scene.sceneMeshes.find(m=>m.id===id)!;
-      publish({...result.patch,sceneMeshes:result.patch.sceneMeshes.map(m=>
+      const source=live.scene.sceneMeshes.find(m=>m.id===id)!;
+      return publish({...result.patch,sceneMeshes:result.patch.sceneMeshes.map(m=>
         m.id===id ? {...m,normals:source.normals} : m)});
-      return true;
+    },
+  });
+  const plan=tx.begin()?.prepare(patch=>({preview,patch}));
+  if(!plan?.ok){draft.cancel();return null;}
+  return {
+    name,
+    preview:plan.preview,
+    cancel(){tx.invalidate();draft.cancel();},
+    confirm(){
+      try {return tx.confirm(plan.ticket).ok;}
+      finally {draft.cancel();}
     },
   };
 }
