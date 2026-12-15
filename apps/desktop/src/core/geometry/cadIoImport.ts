@@ -198,51 +198,75 @@ function decodeLatin1(bytes: Uint8Array): string {
 
 export function parseObj(text: string, name?: string): CadImportResult {
   const fallback = baseName(name, "imported");
-  const positions: Pt[] = [];
-  const normals: Pt[] = [];
-  const indices: number[] = [];
-  let meshName = fallback;
-  let layer = "Default";
+  const positions: (Pt | null)[] = [];
+  const normals: (Pt | null)[] = [];
+  const batches: { object: string; group: string; indices: number[] }[] = [];
+  let batch = { object: "", group: "", indices: [] as number[] };
+
+  const start = (object: string, group: string) => {
+    if (batch.indices.length) batches.push(batch);
+    batch = { object, group, indices: [] };
+  };
+  const invalidFace = () => new Error("Invalid OBJ face index or missing vertex. Fix the source OBJ and try again.");
 
   const resolve = (token: string): number => {
-    const head = token.split("/")[0] ?? "";
-    const idx = Number.parseInt(head, 10);
-    if (!Number.isFinite(idx) || idx === 0) return -1;
-    return idx > 0 ? idx - 1 : positions.length + idx;
+    const head = token.split("/", 1)[0] ?? "";
+    const idx = Number(head);
+    if (!/^[+-]?\d+$/.test(head) || !Number.isSafeInteger(idx) || idx === 0) throw invalidFace();
+    const index = idx > 0 ? idx - 1 : positions.length + idx;
+    if (index < 0) throw invalidFace();
+    return index;
   };
 
   for (const rawLine of text.split(/\r?\n/)) {
-    const line = rawLine.trim();
-    if (line.startsWith("o ") || line.startsWith("g ")) {
-      const label = line.slice(2).trim();
-      // First object/group label names the mesh; later ones are ignored
-      // (single-mesh return keeps OBJ `o` handling simple and stable).
-      if (label && meshName === fallback && positions.length === 0) meshName = label;
-      else if (line.startsWith("g ") && label) layer = label;
-    } else if (line.startsWith("v ")) {
-      const parts = line.slice(2).trim().split(/\s+/).map(Number);
-      const p = parts.length >= 3 ? finitePt(parts[0] as number, parts[1] as number, parts[2] as number) : null;
-      if (p) positions.push(p);
-    } else if (line.startsWith("vn ")) {
-      const parts = line.slice(3).trim().split(/\s+/).map(Number);
-      const p = parts.length >= 3 ? finitePt(parts[0] as number, parts[1] as number, parts[2] as number) : null;
-      if (p) normals.push(p);
-    } else if (line.startsWith("f ")) {
-      const verts = line.slice(2).trim().split(/\s+/).filter(Boolean).map(resolve);
-      for (let i = 1; i + 1 < verts.length; i += 1) {
-        const a = verts[0] as number;
-        const b = verts[i] as number;
-        const c = verts[i + 1] as number;
-        if (a >= 0 && b >= 0 && c >= 0) indices.push(a, b, c);
-      }
+    const comment = rawLine.indexOf("#");
+    const line = (comment < 0 ? rawLine : rawLine.slice(0, comment)).trim();
+    const split = line.search(/\s/);
+    const tag = split < 0 ? line : line.slice(0, split);
+    const value = split < 0 ? "" : line.slice(split).trim();
+    if (tag === "o") {
+      start(value, "");
+    } else if (tag === "g") {
+      // Multiple group names on one line are labels for the same faces.
+      // Keep the combined label, not one duplicated mesh per membership.
+      const label = value.replace(/\s+/g, " ");
+      if (label !== batch.group) start(batch.object, label);
+    } else if (tag === "v" || tag === "vn") {
+      const parts = value.split(/\s+/, 3).map(Number);
+      const pt = parts.length === 3 ? finitePt(parts[0], parts[1], parts[2]) : null;
+      // OBJ indices are file-global, including before an invalid vertex.
+      (tag === "v" ? positions : normals).push(pt);
+    } else if (tag === "f") {
+      const face = value.split(/\s+/).map(resolve);
+      if (face.length < 3) throw invalidFace();
+      for (let i = 1; i + 1 < face.length; i++) batch.indices.push(face[0], face[i], face[i + 1]);
     }
   }
+  if (batch.indices.length) batches.push(batch);
 
-  if (positions.length === 0 || indices.length === 0) return { meshes: [], curves: [] };
-  const mesh = makeMesh(meshName, layer, positions, indices, {
-    normals: normals.length === positions.length ? normals : null,
+  const sharedNormals = normals.length === positions.length && normals.every(n => n !== null);
+  const meshes = batches.map(({ object, group, indices }) => {
+    const vertexMap = new Map<number, number>();
+    const local: Pt[] = [];
+    const localNormals: Pt[] = [];
+    for (let i = 0; i < indices.length; i++) {
+      const source = indices[i];
+      let vertex = vertexMap.get(source);
+      if (vertex === undefined) {
+        const point = positions[source];
+        if (!point) throw invalidFace();
+        vertex = local.length;
+        local.push(point);
+        vertexMap.set(source, vertex);
+        if (sharedNormals) localNormals.push(normals[source]!);
+      }
+      indices[i] = vertex;
+    }
+    const label = object && group && group !== "Default" ? `${object} / ${group}` : object || group || fallback;
+    // Section labels are object names, not destination document layer names.
+    return makeMesh(label, "Default", local, indices, { normals: sharedNormals ? localNormals : null });
   });
-  return { meshes: [mesh], curves: [] };
+  return { meshes, curves: [] };
 }
 
 /* ------------------------------------------------------------------ */
