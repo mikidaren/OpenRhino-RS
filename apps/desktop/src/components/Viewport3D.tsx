@@ -1,4 +1,5 @@
 import { PointerOwner } from "../viewport/pointerOwner";
+import { installSketchPull, type SketchPullHost } from "../viewport/sketchPullInput";
 import type { ExactNormalDrag } from "../app/rhino/exactRequest";
 import type { PushPullEdit } from "../app/rhino/pushPullEdit";
 import { formatMeasurement, parseModelLength } from "../core/measurement";
@@ -216,6 +217,7 @@ export { isSupportedCadFilename } from "../viewport/studioEnv";
 /* ------------------------------------------------------------------ */
 export interface Viewport3DProps {
   interactionProfile?: InteractionProfile;
+  sketchPull?: SketchPullHost;
   wallCut?: import("../app/rhino/wallCut").WallCut;
   result: EvaluationResult | null;
   // Exact authored array only in documents free of block, group, history and SubD owners.
@@ -403,6 +405,7 @@ export default function Viewport3D({
   onGumballExtrude,
   language = "en",
   interactionProfile = "rhino",
+  sketchPull,
   wallCut,
   interactiveSession = null,
   interactivePreview = null,
@@ -638,6 +641,9 @@ export default function Viewport3D({
   }, [gfxQuality]);
 
   /* ---- live mirrors read by native handlers / three loop ---- */
+  const sketchPullRef = useRef(sketchPull);
+  sketchPullRef.current = sketchPull;
+  const [sketchHint, setSketchHint] = useState("");
   const interactionProfileRef = useRef(interactionProfile);
   interactionProfileRef.current = interactionProfile;
   const aidsRef = useRef(aids);
@@ -1274,25 +1280,27 @@ export default function Viewport3D({
     return {...common,kind:"face",triangleIndices:tris,controlComponent:{kind:"face",index:face}};
   }
   /* Ctrl+Shift+Click: true SubD control identity or ordinary solid face. */
-  function pickSubObjectAt(clientX: number, clientY: number, preset: CameraPreset): SubObjectSelection | null {
+  function pickSubObjectAt(clientX: number, clientY: number, preset: CameraPreset, strict = false): SubObjectSelection | null {
     if (!nativeSubDRef.current.postSelect && !passesSelectionFilter("subObject", selectionFilterRef.current)) return null;
     const pane = panesRef.current.get(preset);
     if (!pane) return null;
     const ndc = ndcForClient(clientX, clientY, preset);
     if (!ndc) return null;
     const locked = new Set(lockedRef.current);
-    const objects = recordsRef.current.filter((r) => !locked.has(r.id)).map((r) => r.object);
+    // A tool must never reach through the locked foreground to edit a face behind it.
+    const objects = recordsRef.current.filter((r) => strict ? r.object.visible : !locked.has(r.id)).map((r) => r.object);
     if (objects.length === 0) return null;
     const ray = new THREE.Raycaster();
     ray.setFromCamera(ndc, pane.camera);
     const hits = ray.intersectObjects(objects, false);
+    if (strict) hits.length = Math.min(1, hits.length);
     for (const hit of hits) {
       const meshId = hit.object.userData.meshId as string | undefined;
       if (!meshId || locked.has(meshId)) continue;
       const mesh = meshesDataRef.current.get(meshId);
       if (!mesh) continue;
       const cage = nativeSubDRef.current.cages?.get(meshId);
-      if (cage) return pickSubDControl(cage,mesh,hit,pane,ndc,preset);
+      if (cage) return strict ? null : pickSubDControl(cage,mesh,hit,pane,ndc,preset);
       if (nativeSubDRef.current.postSelect) return null;
       if (typeof hit.faceIndex !== "number") continue;
       const faceIndex = hit.faceIndex;
@@ -1302,7 +1310,7 @@ export default function Viewport3D({
       } catch {
         sub = null;
       }
-      if (!sub) sub = extractCoplanarFaceRegionFallback(mesh, faceIndex ?? 0);
+      if (!sub && !strict) sub = extractCoplanarFaceRegionFallback(mesh, faceIndex ?? 0);
       if (sub) return sub;
     }
     return null;
@@ -1767,6 +1775,24 @@ export default function Viewport3D({
     });
   }
 
+  function paintFaceShell(record: MeshRecord, mesh: TriMeshData, group: THREE.Group) {
+    const candidate = buildPushPullPreviewGroup(mesh, parseColorSafe(optionsRef.current.appearance.subObjectColor, 0xffae00));
+    group.add(candidate);
+    const objects = [record.object, record.displayEdge, subObjectGroupRef.current]
+      .flatMap(object => object ? [{object, visible: object.visible}] : []);
+    faceMask.current = {
+      hide() {
+        for (const entry of objects) {
+          entry.visible = entry.object.visible;
+          entry.object.visible = false;
+        }
+      },
+      restore() { for (const entry of objects) entry.object.visible = entry.visible; },
+    };
+    faceMask.current.hide();
+    return candidate.getObjectByName("PushPullCandidate");
+  }
+
   function showFaceCandidate(edit: PushPullEdit, distance: number, normal: THREE.Vector3) {
     clearPushPullPreview();
     const sub = edit.face;
@@ -1775,22 +1801,7 @@ export default function Viewport3D({
     if (!group || !record || edit.source !== meshesDataRef.current.get(sub.meshId) ||
         sub !== subObjectRef.current || lockedRef.current.includes(sub.meshId)) return;
     const result = edit.preview(distance);
-    if (result.kind === "shell") {
-      group.add(buildPushPullPreviewGroup(result.mesh,
-        parseColorSafe(optionsRef.current.appearance.subObjectColor, 0xffae00)));
-      const objects = [record.object, record.displayEdge, subObjectGroupRef.current]
-        .flatMap(object => object ? [{object, visible: object.visible}] : []);
-      faceMask.current = {
-        hide() {
-          for (const entry of objects) {
-            entry.visible = entry.object.visible;
-            entry.object.visible = false;
-          }
-        },
-        restore() { for (const entry of objects) entry.object.visible = entry.visible; },
-      };
-      faceMask.current.hide();
-    }
+    if (result.kind === "shell") paintFaceShell(record, result.mesh, group);
     const zh = optionsRef.current.appearance.language === "zh-CN";
     const label = result.kind === "shell" ? "PushPull" : result.kind === "unverified"
       ? (zh ? "未验证 · 仅距离" : "Unverified · distance only")
@@ -2966,7 +2977,44 @@ export default function Viewport3D({
     const canvas = rendererRef.current?.domElement;
     if (!canvas || interactionProfile !== "sketchup") return;
     canvas.tabIndex = -1;
+    const disposePull = installSketchPull(canvas, {
+      owner: pointerOwner,
+      host: () => sketchPullRef.current,
+      key: () => layoutRef.current === "single" && cameraPresetRef.current === "perspective" &&
+        !turntableRef.current && !clippingPlaneRef.current?.enabled && !clippingSectionsRef.current?.some(s=>s.enabled) &&
+        !gumballNumericRef.current && !sessionRef.current ? pickCameraKey("perspective") : "",
+      ray({clientX,clientY}) {
+        const ndc = ndcForClient(clientX,clientY,"perspective");
+        const pane = panesRef.current.get("perspective");
+        if (!ndc || !pane) return;
+        const caster = new THREE.Raycaster();
+        caster.setFromCamera(ndc,pane.camera);
+        return caster.ray;
+      },
+      pick({clientX,clientY}) {
+        const face = pickSubObjectAt(clientX,clientY,"perspective",true);
+        const source = face && meshesDataRef.current.get(face.meshId);
+        if (source && face) return {source,face};
+      },
+      paint(source, mesh, rendered) {
+        const record = recordsRef.current.find(r=>r.id===source.id), group = pushPullPreviewRef.current;
+        if (!record || !group || source !== meshesDataRef.current.get(source.id)) return;
+        const shell = paintFaceShell(record,mesh,group);
+        if (shell) shell.onAfterRender = (renderer, _scene, camera) => {
+          if (camera !== panesRef.current.get("perspective")?.camera || renderer.getRenderTarget()) return;
+          shell.onAfterRender = () => {};
+          rendered();
+        };
+      },
+      clear: clearPushPullPreview,
+      hint(en,zh,distance) {
+        const options = optionsRef.current;
+        const text = options.appearance.language === "zh-CN" ? zh : en;
+        setSketchHint(distance == null ? text : formatMeasurement(Number(distance.toPrecision(6)),1,options.units) + " · " + text);
+      },
+    });
     return () => {
+      disposePull();
       canvas.removeAttribute("tabindex");
       if (document.activeElement === canvas) canvas.blur();
     };
@@ -5355,6 +5403,13 @@ export default function Viewport3D({
           {interactivePreview.dimensionLabel}
         </div>
       )}
+
+      {sketchHint && <div role="status" data-sketch-pull=""
+        style={{ position:"absolute", zIndex:20, top:42, left:"50%", transform:"translateX(-50%)",
+          background:"var(--surface, #fff)", color:"var(--text, #172030)", border:"1px solid #8896a4",
+          borderRadius:6, padding:"6px 12px", fontSize:12, width:"max-content", maxWidth:"90%", pointerEvents:"none" }}>
+        {sketchHint}
+      </div>}
 
       {/* Floating PushPull distance pill while dragging the sub-object Gumball */}
       {pushPullUi && (

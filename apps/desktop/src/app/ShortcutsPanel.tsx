@@ -81,6 +81,8 @@ export default function ShortcutsPanel({ lang = "en" }: { lang?: AppLanguage }) 
     ...KEYBOARD_SHORTCUTS.slice(2),
     ["L / R / C", zh ? "视口聚焦并空闲时：直线 / 矩形 / 圆" : "Focused idle viewport: Line / Rectangle / Circle"],
     ["M / Q / S", zh ? "视口聚焦并空闲时：移动 / 旋转 / 缩放" : "Focused idle viewport: Move / Rotate / Scale"],
+    ["P", zh ? "单透视图：选择盒体面或直挤出封盖，移动预览，再单击或按 Enter 确认" :
+      "Single Perspective: pick a box face or extrusion cap, move to preview, then click or Enter to confirm"],
     ["Space", zh ? "在视口取消上述工具，不重复上一条命令" : "Cancel these viewport tools without repeating the last command"],
     ["Enter", zh ? "确认当前绘制或命令" : "Confirm the current drawing or command"],
   ] : KEYBOARD_SHORTCUTS).filter(([k, d]) => match(`${k} ${d}`));
