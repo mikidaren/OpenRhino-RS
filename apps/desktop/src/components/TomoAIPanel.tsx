@@ -51,7 +51,7 @@ export interface TomoAIPromptSignal {
   session: object;
 }
 
-type MoveReceipt = { name:string; preview:string; cancel:()=>void; confirm:()=>boolean };
+type MoveReceipt = { kind:"block"|"mesh"; name:string; preview:string; cancel:()=>void; confirm:()=>boolean };
 
 export interface TomoAIPanelProps {
   eligibleBlock?: string | null;
@@ -922,8 +922,8 @@ export function TomoAIPanel({
     }
     const note = moveHelpFor(text);
     setPlanNotes([note !== moveHelp ? note : zh
-      ? "请完整选中一个可编辑的网格图块。例：将选中图块沿 Z 轴移动 450 mm。"
-      : "Select all members of one editable mesh block. Example: Move the selected block by 450 mm along Z."]);
+      ? "请选中一个可编辑的独立网格，或完整选中一个网格图块。例：将选中对象沿 Z 轴移动 450 mm。"
+      : "Select one editable independent mesh or one complete mesh block. Example: Move the selected object by 450 mm along Z."]);
   };
 
   /** BYOK plan generation with local fallback + diagnostics. */
@@ -1413,7 +1413,11 @@ export function TomoAIPanel({
                 }}
                 rows={3}
                 placeholder={
-                  !eligibleBlock ? (zh ? "例如：缩放到全部" : "Example: Zoom extents") : zh
+                  !eligibleBlock
+                    ? selectedCount===1
+                      ? (zh ? "例如：将选中对象沿 Z 轴移动 450 mm" : "Example: Move the selected object by 450 mm along Z")
+                      : (zh ? "例如：缩放到全部" : "Example: Zoom extents")
+                    : zh
                     ? "例如：将选中图块沿 X 轴移动 2 米"
                     : "Example: Move the selected block by 2 m along X"
                 }
@@ -1477,13 +1481,17 @@ export function TomoAIPanel({
               {move && (
                 <div role="group" aria-label={zh ? "确认移动" : "Confirm move"}>
                   <div style={{ fontSize: 12, lineHeight: 1.6, overflowWrap: "anywhere" }}>
-                    <strong>{move.name}</strong> · {zh ? "插入点预览，尚未应用" : "Insertion point preview, not applied"}
+                    <strong>{move.name}</strong> · {move.kind==="mesh"
+                      ? (zh ? "包围盒中心预览，尚未应用" : "Bounding-box centre preview, not applied")
+                      : (zh ? "插入点预览，尚未应用" : "Insertion point preview, not applied")}
                     <div>{move.preview}</div>
                   </div>
                   <button type="button" style={runBtnStyle} onClick={()=>{
                     try {
                       const ok=move.confirm();
-                      setStatus(ok ? (zh ? "已移动所选实例。" : "Moved selected instance.") :
+                      setStatus(ok ? (move.kind==="mesh"
+                        ? (zh ? "已移动所选对象。" : "Moved selected object.")
+                        : (zh ? "已移动所选实例。" : "Moved selected instance.")) :
                         (zh ? "移动未提交，请核对选集后重新预览。" : "Move not committed. Check the selection and preview again."));
                     } catch {
                       setStatus(zh ? "无法确认移动是否完成，请检查工程。" : "Could not verify the move. Check the document.");

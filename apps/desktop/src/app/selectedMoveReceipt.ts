@@ -1,27 +1,45 @@
+import { prepareSelectedLooseMove } from "./selectedLooseMove";
+import type { MeshTargetScope } from "./rhino/meshTargets";
 import { createAiEditTransaction } from "./aiEditTransaction";
 import { formatCoordinateTriple } from "../core/measurement";
 import { prepareBlockEdit, prepareSeparateTranslation, restoreBlockLinks, type BlockEditContext } from "./blockTransaction";
 
 type Delta = [number, number, number];
 type Context = BlockEditContext & {
-  meshIds: readonly string[];
+  meshIds: string[];
   curveIds: readonly string[];
   historyLinks: ReadonlyMap<string,string>;
+  loose?: Pick<MeshTargetScope,"layers"|"groups"|"previews">;
 };
-type Patch = Pick<Context["scene"], "sceneMeshes" | "blockInstances">;
+type Patch = Pick<Context["scene"],"sceneMeshes"> & Partial<Pick<Context["scene"],"blockInstances">>;
 
-export function parseSelectedTranslation(prompt: string): Delta | null {
+function translationIntent(prompt: string) {
   const text = prompt.trim();
   // One explicit direction, signed distance and unit. No bare numbers,
   // multiple commands, named targets, or positional descriptions.
-  const zh = /^(?:请\s*)?(?:将|把)?\s*(?:当前)?(?:选中|所选)(?:的)?(?:对象|块|图块|实例)\s*沿\s*([xyz])\s*轴\s*(?:平移|移动)\s*([+-]?\d+(?:\.\d+)?)\s*(毫米|厘米|米|mm|cm|m)[。！]?$/i.exec(text);
-  const en = /^(?:please\s+)?move\s+(?:the\s+)?selected\s+(?:object|block|instance)\s+(?:by\s+)?([+-]?\d+(?:\.\d+)?)\s*(mm|cm|m)\s+along\s+([xyz])(?:\s+axis)?[.!]?$/i.exec(text);
+  const zh = /^(?:请\s*)?(?:将|把)?\s*(?:当前)?(?:选中|所选)(?:的)?(对象|块|图块|实例)\s*沿\s*([xyz])\s*轴\s*(?:平移|移动)\s*([+-]?\d+(?:\.\d+)?)\s*(毫米|厘米|米|mm|cm|m)[。！]?$/i.exec(text);
+  const en = /^(?:please\s+)?move\s+(?:the\s+)?selected\s+(object|block|instance)\s+(?:by\s+)?([+-]?\d+(?:\.\d+)?)\s*(mm|cm|m)\s+along\s+([xyz])(?:\s+axis)?[.!]?$/i.exec(text);
   if (!zh && !en) return null;
-  const axis = (zh?.[1] ?? en![3]!).toUpperCase();
-  const unit = (zh?.[3] ?? en![2]!).toLowerCase();
-  const amount = Number(zh?.[2] ?? en![1]) / (/^(mm|毫米)$/.test(unit) ? 1000 : /^(cm|厘米)$/.test(unit) ? 100 : 1);
+  const axis = (zh?.[2] ?? en![4]!).toUpperCase();
+  const unit = (zh?.[4] ?? en![3]!).toLowerCase();
+  const amount = Number(zh?.[3] ?? en![2]) / (/^(mm|毫米)$/.test(unit) ? 1000 : /^(cm|厘米)$/.test(unit) ? 100 : 1);
   if (!Number.isFinite(amount) || !amount) return null;
-  return [axis==="X"?amount:0, axis==="Y"?amount:0, axis==="Z"?amount:0];
+  const delta:Delta=[axis==="X"?amount:0, axis==="Y"?amount:0, axis==="Z"?amount:0];
+  return {delta, blockOnly:zh ? zh[1]!=="对象" : en![1]!.toLowerCase()!=="object"};
+}
+
+export function parseSelectedTranslation(prompt:string):Delta|null {
+  return translationIntent(prompt)?.delta ?? null;
+}
+
+function looseScope(ctx:Context|null):MeshTargetScope|null {
+  if(!ctx?.loose) return null;
+  const {meshIds,curveIds,scene,historyLinks,unavailable}=ctx;
+  const id=meshIds[0];
+  if(!id || meshIds.length!==1 || curveIds.length || scene.sceneCurves.some(c=>c.id===id) ||
+    scene.blockInstances.some(block=>block.memberIds?.includes(id))) return null;
+  return {...ctx.loose,session:ctx.session,revision:ctx.revision,sceneMeshes:scene.sceneMeshes,
+    selectedMeshIds:meshIds,instances:scene.blockInstances,blocked:unavailable,history:historyLinks,mixed:false};
 }
 
 /** Selection metadata only. No geometry reads, drafts or provider calls.
@@ -55,11 +73,15 @@ export function selectedMoveLabel(ctx:Context|null) {
  * sessions. Never serialise the receipt or call a provider with it. A new
  * prompt, plan or panel close must discard the old receipt. */
 export function prepareSelectedMove(prompt:string, read:()=>Context|null, publish:(patch:Patch)=>boolean) {
-  const delta = parseSelectedTranslation(prompt);
-  const start = read();
-  if (!delta || !start) return null;
+  const intent=translationIntent(prompt);
+  const start=read();
+  if(!intent || !start) return null;
+  const {delta,blockOnly}=intent;
   const target=selectedOwner(start);
-  if(!target) return null;
+  if(!target){
+    const scope=blockOnly ? null : looseScope(start);
+    return scope ? prepareSelectedLooseMove(scope,delta,()=>looseScope(read()),publish) : null;
+  }
   const {owner,separate,name}=target;
   const ownerId=owner.id;
   const id=start.meshIds[0]!;
@@ -102,6 +124,7 @@ export function prepareSelectedMove(prompt:string, read:()=>Context|null, publis
   const plan=tx.begin()?.prepare(patch=>({preview,patch}));
   if(!plan?.ok){draft.cancel();return null;}
   return {
+    kind:"block" as const,
     name,
     preview:plan.preview,
     cancel(){tx.invalidate();draft.cancel();},

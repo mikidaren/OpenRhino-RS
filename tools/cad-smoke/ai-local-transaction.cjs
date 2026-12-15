@@ -1,5 +1,5 @@
 // NODE_PATH=/path/to/node_modules CAD_CHROMIUM=/usr/bin/chromium \
-//   node tools/cad-smoke/ai-local-transaction.cjs http://127.0.0.1:5173/
+//   node tools/cad-smoke/ai-local-transaction.cjs http://127.0.0.1:5173/ [mesh]
 const assert = require("node:assert/strict");
 const { floorFixture } = require("./fixtures.cjs");
 
@@ -19,7 +19,7 @@ function chromiumDriver() {
   throw Error("Playwright or playwright-core is required");
 }
 
-function sameNameFixture() {
+function sameNameFixture(mode) {
   const file = floorFixture();
   file.name = "AI Local Same Name";
   file.meshes.forEach((mesh, i) => {
@@ -31,6 +31,10 @@ function sameNameFixture() {
     file.layers.push({ name: mesh.layer, color: [166, 176, 186] });
     for (const p of mesh.positions) p[0] += offset;
   });
+  if (mode === "mesh") {
+    delete file.blocks;
+    delete file.blockInstances;
+  }
   return file;
 }
 
@@ -50,10 +54,14 @@ function expectMove(before, after, index, rise) {
   const other = 1 - index;
   assert.deepEqual(after.blocks, before.blocks);
   assert.deepEqual(after.meshes[other], before.meshes[other]);
-  assert.deepEqual(after.blockInstances[other], before.blockInstances[other]);
-  const prev = before.blockInstances[index];
-  const next = after.blockInstances[index];
-  assert.deepEqual(next, { ...prev, insertion: [prev.insertion[0], prev.insertion[1], prev.insertion[2] + rise] });
+  if (before.blockInstances?.length) {
+    assert.deepEqual(after.blockInstances[other], before.blockInstances[other]);
+    const prev = before.blockInstances[index];
+    const next = after.blockInstances[index];
+    assert.deepEqual(next, { ...prev, insertion: [prev.insertion[0], prev.insertion[1], prev.insertion[2] + rise] });
+  } else {
+    assert.deepEqual(after.blockInstances, before.blockInstances, "loose move must not create an instance");
+  }
   const { positions, edges, ...invariant } = after.meshes[index];
   const source = before.meshes[index];
   assert.deepEqual(invariant, Object.fromEntries(
@@ -70,6 +78,8 @@ function expectMove(before, after, index, rise) {
 
 async function main() {
   const url = loopback(process.argv[2]);
+  const mode = process.argv[3] ?? "block";
+  assert(["block","mesh"].includes(mode), "Choose block or mesh");
   const browser = await chromiumDriver().launch({
     headless: true,
     executablePath: process.env.CAD_CHROMIUM || undefined,
@@ -96,6 +106,9 @@ async function main() {
     const preview = page.getByRole("group", { name: "Confirm move", exact: true });
     const previewZ = page.getByRole("button", { name: "Preview Z", exact: true });
     const rise = page.getByRole("textbox", { name: "Elevation change (mm)", exact: true });
+    const prompt = page.getByRole("textbox", { name: "Natural-language plan prompt", exact: true });
+    const generated = page.getByRole("button", { name: "Generate Plan", exact: true });
+    const movedStatus = mode === "mesh" ? "Moved selected object." : "Moved selected instance.";
     const picked = page.getByRole("dialog", { name: "TOMO AI · Design Copilot" }).getByText("1 selected", { exact: true });
     const confirm = () => preview.getByRole("button", { name: "Confirm Move", exact: true }).click();
     const cancel = () => preview.getByRole("button", { name: "Cancel", exact: true }).click();
@@ -108,7 +121,7 @@ async function main() {
       data.items.add(new File([JSON.stringify(doc)], "ai-local.tomo3d.json", { type: "application/json" }));
       input.files = data.files;
       input.dispatchEvent(new Event("change", { bubbles: true }));
-    }, sameNameFixture());
+    }, sameNameFixture(mode));
     await logs.filter({ hasText: "Opened project" }).first().waitFor();
     await command("TomoAI");
     await page.getByRole("textbox", { name: "Natural-language plan prompt" }).waitFor();
@@ -118,11 +131,16 @@ async function main() {
       await command("SelLayer Layer=" + layer);
       await logs.last().filter({ hasText: new RegExp(layer + ": 1 object", "i") }).waitFor();
       await picked.waitFor();
-      await previewZ.waitFor();
+      if (mode === "block") await previewZ.waitFor();
     }
     async function stage(side, mm) {
-      await rise.fill(String(mm));
-      await previewZ.click();
+      if (mode === "mesh") {
+        await prompt.fill("Move the selected object by " + mm + " mm along Z");
+        await generated.click();
+      } else {
+        await rise.fill(String(mm));
+        await previewZ.click();
+      }
       await preview.waitFor();
       // Insertions, not identical display names, distinguish the targets.
       assert.match(await preview.innerText(), side ? /\(12 m,/ : /\(-12 m,/);
@@ -146,7 +164,7 @@ async function main() {
     assert.deepEqual(await saveScene(page), original, "changing targets retires A's preview");
     await stage(1, 500);
     await confirm();
-    await page.getByText("Moved selected instance.", { exact: true }).waitFor();
+    await page.getByText(movedStatus, { exact: true }).waitFor();
     expectMove(original, await saveScene(page), 1, 0.5);
     await command("Undo");
     await logs.filter({ hasText: "reverted the last change" }).first().waitFor();
@@ -156,11 +174,11 @@ async function main() {
     await select(0);
     await stage(0, 250);
     await confirm();
-    await page.getByText("Moved selected instance.", { exact: true }).waitFor();
+    await page.getByText(movedStatus, { exact: true }).waitFor();
     expectMove(original, await saveScene(page), 0, 0.25);
     assert.deepEqual(errors, []);
     assert.deepEqual(external, [], "no external requests");
-    console.log("PASS local AI preview, cancel, stale reselection, same-name A/B, commit and one Undo; no external requests");
+    console.log("PASS local AI " + mode + " preview, cancel, stale reselection, same-name A/B, commit and one Undo; no external requests");
   } finally {
     await browser.close();
   }
