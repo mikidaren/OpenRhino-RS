@@ -1,3 +1,4 @@
+import { pointerOrtho } from "./osnap";
 import { expect, it } from "vitest";
 import * as THREE from "three";
 import { makeBox } from "../core/geometry/meshBuilders";
@@ -162,4 +163,11 @@ it.each([[1,11,-1],[.3,1,1]])("accepts an exact frustum boundary despite project
   else camera.far -= 1e-6;
   camera.updateProjectionMatrix();
   expect(pick()).toBeNull();
+});
+
+it.each([
+  [false,false,false], [false,true,true],
+  [true,false,true], [true,true,false],
+] as const)("Shift temporarily inverts Ortho (Ortho %s, Shift %s)", (ortho, shift, expected)=>{
+  expect(pointerOrtho(ortho,shift)).toBe(expected);
 });

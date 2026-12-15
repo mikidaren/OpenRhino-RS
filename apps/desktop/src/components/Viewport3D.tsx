@@ -70,7 +70,7 @@ import {
 import {
   buildCurveSegments,
   buildSnapCandidates,
-  computeInteractivePoint as computeInteractivePointCore, commandDrawingFrame,
+  computeInteractivePoint as computeInteractivePointCore, pointerOrtho, commandDrawingFrame,
   findOsnapHit as findOsnapHitCore,
   paneRectForLayout,
   projectToContainer,
@@ -1612,7 +1612,7 @@ export default function Viewport3D({
       if (!pane || !ndc || meshesDataRef.current.get(lock.source.id) !== lock.source ||
           lockedRef.current.includes(lock.source.id) || clippingPlaneRef.current?.enabled) return null;
       return pickFacePlane(lock,pane.camera,ndc,recordsRef.current.map(r => r.object).filter(o => o.visible),
-        points => findOsnapHit(clientX,clientY,preset,points),session.pickedPoints,shiftKey || aidsRef.current.ortho);
+        points => findOsnapHit(clientX,clientY,preset,points),session.pickedPoints,pointerOrtho(aidsRef.current.ortho,shiftKey));
     }
     // Explicit axis inference outranks drawing aids. A projected point is
     // not the original object snap, so never attach a misleading snap label.

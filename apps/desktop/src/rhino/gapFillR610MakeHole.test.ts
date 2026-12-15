@@ -38,3 +38,22 @@ it("keeps the preview discoverable without claiming round or blind cuts", () => 
   expect(spec?.options).toEqual([]);
   expect(executeGapFillR610Command("RoundHole", "")).toBe(false);
 });
+
+it.each([
+  ["Depth=0.2", /blind.*depth/i],
+  ["Radius=1 Depth=0.2", /round.*blind/i],
+  ["Width=2", /does not accept options/i],
+  ["", /by itself/i],
+] as const)("reports the actual unsupported MakeHole request %j without opening a preview", (args, reason) => {
+  const log=vi.fn(), write=vi.fn(), selection=vi.fn();
+  const before=structuredClone(getGapFillR610State());
+  expect(executeGapFillR610Command("makehole",args,{
+    selectedMeshes:selection, selectedCurves:selection, addMesh:write, updateMesh:write, removeMeshes:write,
+    selectMeshes:write, selectCurves:write, log,
+  })).toBe(true);
+  expect(log).toHaveBeenCalledWith("error",expect.stringMatching(reason));
+  expect(log.mock.calls[0][1]).toMatch(/rectangle.*through-opening.*unchanged/i);
+  expect(selection).not.toHaveBeenCalled();
+  expect(write).not.toHaveBeenCalled();
+  expect(getGapFillR610State()).toEqual(before);
+});
