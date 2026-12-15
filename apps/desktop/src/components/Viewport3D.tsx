@@ -248,6 +248,7 @@ export interface Viewport3DProps {
   onDisplayModeChange?: (mode: DisplayMode) => void;
   onCameraPresetChange?: (preset: CameraPreset) => void;
   onViewportLayoutChange?: (layout: ViewportLayout) => void;
+  onPickMixedGroup?: (id: string, mode: "replace" | "add" | "toggle" | "remove") => boolean;
   onSelectMeshes?: (ids: string[], mode: "replace" | "add" | "toggle" | "remove") => void;
   onSelectCurves?: (ids: string[], mode: "replace" | "add" | "toggle" | "remove") => void;
   onRepeatLastCommand?: () => void;
@@ -394,6 +395,7 @@ export default function Viewport3D({
   onDisplayModeChange,
   onCameraPresetChange,
   onViewportLayoutChange,
+  onPickMixedGroup,
   onSelectMeshes,
   onSelectCurves,
   onRepeatLastCommand,
@@ -721,6 +723,7 @@ export default function Viewport3D({
     onDisplayModeChange,
     onCameraPresetChange,
     onViewportLayoutChange,
+    onPickMixedGroup,
     onSelectMeshes,
     onSelectCurves,
     onRepeatLastCommand,
@@ -753,6 +756,7 @@ export default function Viewport3D({
     onDisplayModeChange,
     onCameraPresetChange,
     onViewportLayoutChange,
+    onPickMixedGroup,
     onSelectMeshes,
     onSelectCurves,
     onRepeatLastCommand,
@@ -4599,9 +4603,9 @@ export default function Viewport3D({
           pickedBoth.curveId &&
           (!pickedBoth.meshId || pickedBoth.curveDistance <= pickedBoth.meshDistance)
         ) {
-          cb.onSelectCurves?.([pickedBoth.curveId], mode);
+          if (!cb.onPickMixedGroup?.(pickedBoth.curveId, mode)) cb.onSelectCurves?.([pickedBoth.curveId], mode);
         } else if (pickedBoth.meshId) {
-          cb.onSelectMeshes?.([pickedBoth.meshId], mode);
+          if (!cb.onPickMixedGroup?.(pickedBoth.meshId, mode)) cb.onSelectMeshes?.([pickedBoth.meshId], mode);
         } else {
           /* Wave P-4H2: no mesh/curve hit -> try light / annotation gizmos. */
           const aux = pickLightOrAnnotationAt(e.clientX, e.clientY, down.pane);
