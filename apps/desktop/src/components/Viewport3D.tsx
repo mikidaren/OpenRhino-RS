@@ -159,6 +159,7 @@ import {
   computeMarqueeMeshSelection,
 } from "../viewport/marqueeSelect";
 import type { MarqueeState } from "../viewport/marqueeSelect";
+import { paintMarqueeOverlay } from "../viewport/marqueeOverlay";
 import {
   GRIP_ACTIVE_COLOR,
   GRIP_COLOR,
@@ -364,6 +365,7 @@ interface DownInfo {
   startedOnCurveId: string | null;
   startedOnEmpty: boolean;
   marquee: boolean;
+  domOnlyMarquee?: true;
   interactive: boolean;
   facePlane?: InteractiveSessionState["facePlane"];
   startedOnGrip?: boolean;
@@ -606,7 +608,7 @@ export default function Viewport3D({
   /* Q-10B: frosted CAD drop-zone overlay visibility while dragging files. */
   const [cadDragOver, setCadDragOver] = useState(false);
   const [activePane, setActivePane] = useState<CameraPreset>(cameraPreset);
-  const [marquee, setMarquee] = useState<MarqueeState | null>(null);
+  const marqueeOverlayRef = useRef<HTMLDivElement | null>(null);
   const [cutStatus,setCutStatus] = useState<{distance:number;ready:boolean}|null>(null);
   const [cutHover,setCutHover] = useState(false);
   const [surfaceAxisHover, setSurfaceAxisHover] = useState<number | null>(null);
@@ -854,6 +856,37 @@ export default function Viewport3D({
   const activePaneRef = useRef<CameraPreset>(cameraPreset);
   const [pointerOwner]=useState(()=>new PointerOwner());
   const downInfoRef = useRef<DownInfo | null>(null);
+
+  function canPaintOnlyMarquee(down: DownInfo) {
+    return down.button === 0 && down.startedOnEmpty && !down.interactive && !down.navigationDragged &&
+      !down.sessionAtDown && !sessionRef.current && pointerOwner.mode === "selecting" &&
+      down.interactionProfile === interactionProfileRef.current &&
+      layoutRef.current === "single" && activePaneRef.current === down.pane && cameraPresetRef.current === down.pane &&
+      (displayModeRef.current === "shaded" || displayModeRef.current === "wireframe") &&
+      !turntableRef.current && !orbitingRef.current && !ctrlDollyRef.current && !gripDragRef.current &&
+      !gumballDraggingRef.current && !gumballRef.current?.dragging &&
+      !gumballCenterDragRef.current && !gumballNumericRef.current && !gumballSnapshotRef.current &&
+      !auxDragRef.current && !subObjectRef.current && !subObjectDragRef.current.edit && !faceMask.current &&
+      !pointsOnRef.current && !selectedLightIdRef.current && !selectedAnnotationIdRef.current &&
+      !clippingPlaneRef.current?.enabled && !clippingSectionsRef.current?.some(section => section.enabled) &&
+      !previewGroupRef.current?.children.length && previewFrame.current === null;
+  }
+
+  function isPlainMarqueePointer(event: PointerEvent) {
+    return event.pointerType === "mouse" && event.isPrimary && event.buttons === 1 &&
+      !event.shiftKey && !event.ctrlKey && !event.metaKey && !event.altKey &&
+      event.target === rendererRef.current?.domElement && pointerOwner.owns("canvas", event.pointerId);
+  }
+
+  function isDomOnlyMarqueeMove(event: PointerEvent) {
+    const down = downInfoRef.current;
+    return !!down?.domOnlyMarquee && canPaintOnlyMarquee(down) && isPlainMarqueePointer(event);
+  }
+
+  function setMarquee(next: MarqueeState | null, domOnly = false) {
+    paintMarqueeOverlay(marqueeOverlayRef.current, next);
+    if (!domOnly) quadFrames.invalidate();
+  }
   const ctrlDollyRef = useRef<{ pane: CameraPreset; lastY: number } | null>(null);
   const gumballDraggingRef = useRef(false);
   const gumballCopyRef = useRef(false);
@@ -3045,7 +3078,8 @@ export default function Viewport3D({
     panesRef.current = panes;
     syncSizesRef.current = syncCameraSizes;
     /* Wave P-4H2: DRS dips the render resolution while the camera orbits. */
-    const stopWatchingCanvas = quadFrames.listen(renderer.domElement);
+    const stopWatchingCanvas = quadFrames.listen(renderer.domElement, event =>
+      event instanceof PointerEvent && isDomOnlyMarqueeMove(event));
     const onOrbitStart = () => { orbitingRef.current = true; staticOrbitKey.current = {}; };
     const onOrbitEnd = () => { orbitingRef.current = false; };
     panes.forEach((p) => {
@@ -3196,9 +3230,11 @@ export default function Viewport3D({
 
       // Leave RAF + controls running. Reuse the preserved image only for a
       // settled, unattended single view or the existing static quad composite.
+      const down = downInfoRef.current;
+      const domOnlyMarquee = !!down?.domOnlyMarquee && canPaintOnlyMarquee(down);
       const live = driftingClouds || !!turntableRef.current ||
         orbitingRef.current || lodPendingAfterOrbit || gumballDraggingRef.current ||
-        !!gripDragRef.current || !!ctrlDollyRef.current || !!downInfoRef.current || !!sessionRef.current;
+        !!gripDragRef.current || !!ctrlDollyRef.current || (!!down && !domOnlyMarquee) || !!sessionRef.current;
       // One selected mesh among ordinary opaque Shaded meshes. orbitEdge excludes anchored,
       // preview, locked and preset-material meshes. Selection changes invalidate
       // via the React effect; canvas capture wakes hover even over a handle.
@@ -4983,6 +5019,14 @@ export default function Viewport3D({
       ) {
         const dist = Math.hypot(e.clientX - down.startX, e.clientY - down.startY);
         if (dist >= 5) {
+          if (!down.marquee && canPaintOnlyMarquee(down) && isPlainMarqueePointer(e)) {
+            // The first move still invalidates. Reuse the down ray only at
+            // the same view and exclude light/annotation starts as well.
+            if (down.pickReuse?.cameraKey === pickCameraKey(down.pane)) {
+              const aux = pickLightOrAnnotationAt(down.startX, down.startY, down.pane);
+              if (!aux.lightId && !aux.annotationId) down.domOnlyMarquee = true;
+            }
+          }
           down.marquee = true;
           const rect = wrap.getBoundingClientRect();
           setMarquee({
@@ -4990,7 +5034,7 @@ export default function Viewport3D({
             startY: down.relY,
             curX: e.clientX - rect.left,
             curY: e.clientY - rect.top,
-          });
+          }, isDomOnlyMarqueeMove(e));
         }
         return;
       }
@@ -5296,6 +5340,12 @@ export default function Viewport3D({
       if (e.key === "Escape") {
         if(pointerOwner.mode==="dragging") cancelHandleDrag();
         else cancelFaceDrag();
+        if (downInfoRef.current?.domOnlyMarquee && pointerOwner.mode === "selecting") {
+          pointerOwner.cancel("canvas");
+          downInfoRef.current = null;
+          setMarquee(null);
+          updateControlsEnabled();
+        }
         if (downInfoRef.current) downInfoRef.current.orbitRecords = undefined;
         clearSmartTrackPoints();
         return;
@@ -5578,16 +5628,6 @@ export default function Viewport3D({
       </button>
     </div>
   );
-
-  const marqueeRect = marquee
-    ? {
-        left: Math.min(marquee.startX, marquee.curX),
-        top: Math.min(marquee.startY, marquee.curY),
-        width: Math.abs(marquee.curX - marquee.startX),
-        height: Math.abs(marquee.curY - marquee.startY),
-        windowSelect: marquee.curX >= marquee.startX,
-      }
-    : null;
 
   const isInteractive = interactiveSession != null;
   const navigationHint = interactionProfile === "sketchup"
@@ -5955,34 +5995,10 @@ export default function Viewport3D({
         })}
 
       {/* Rhino window / crossing selection marquee */}
-      {marqueeRect && (
-        <div
-          style={{
-            position: "absolute",
-            inset: 0,
-            overflow: "hidden",
-            pointerEvents: "none",
-            zIndex: 7,
-          }}
-        >
-          <div
-            style={{
-              position: "absolute",
-              left: marqueeRect.left,
-              top: marqueeRect.top,
-              width: marqueeRect.width,
-              height: marqueeRect.height,
-              border: marqueeRect.windowSelect
-                ? "1.5px solid rgba(56, 152, 255, 0.95)"
-                : "1.5px dashed rgba(64, 214, 128, 0.95)",
-              background: marqueeRect.windowSelect
-                ? "rgba(56, 152, 255, 0.12)"
-                : "rgba(64, 214, 128, 0.12)",
-              boxSizing: "border-box",
-            }}
-          />
-        </div>
-      )}
+      <div style={{ position: "absolute", inset: 0, overflow: "hidden", pointerEvents: "none", zIndex: 7 }}>
+        <div ref={marqueeOverlayRef} hidden aria-hidden="true" data-testid="viewport-marquee"
+          style={{ position: "absolute", boxSizing: "border-box" }} />
+      </div>
 
       {/* Interactive crosshair pick indicator */}
       {isInteractive && hoverScreen && (

@@ -42,3 +42,25 @@ it("removes its DOM event subscriptions, including context restore and absent po
   canvas.dispatchEvent(new Event("pointermove"));
   expect(gate.take(20,false)).toBe("skip");
 });
+
+it("suppresses only a certified DOM pointermove, not clicks, release, cancellation, wheel or recovery", () => {
+  const gate=createQuadFrameGate();
+  const canvas=new EventTarget();
+  let rectangleOnly=false;
+  const release=gate.listen(canvas,()=>rectangleOnly);
+  expect(gate.take(0,false)).toBe("wake");
+  canvas.dispatchEvent(new Event("pointermove"));
+  expect(gate.take(1,false)).toBe("wake"); // unconfirmed movement wakes as before
+  rectangleOnly=true;
+  canvas.dispatchEvent(new Event("pointermove"));
+  expect(gate.take(2,false)).toBe("skip");
+  for (const type of ["pointerdown","pointerup","pointercancel","pointerleave","wheel","webglcontextrestored"]) {
+    canvas.dispatchEvent(new Event(type));
+    expect(gate.take(3,false)).toBe("wake");
+    expect(gate.take(4,false)).toBe("skip");
+  }
+  gate.invalidate(); // camera/resize/React content invalidation is independent
+  expect(gate.take(5,false)).toBe("wake");
+  expect(gate.take(6,true)).toBe("live"); // drag never suppresses a true live renderer
+  release();
+});
