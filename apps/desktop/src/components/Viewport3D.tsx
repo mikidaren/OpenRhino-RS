@@ -5111,12 +5111,15 @@ export default function Viewport3D({
           const drawingPlane = sessionRef.current?.centerArcPlane ?? sessionRef.current?.rectanglePlane;
           if ((drawingPlane || down.sessionAtDown?.centerArcPlane || down.sessionAtDown?.rectanglePlane) &&
               down.sessionAtDown !== sessionRef.current) return;
+          const componentPick = sessionRef.current?.commandName==="ComponentInsert" ||
+            down.sessionAtDown?.commandName==="ComponentInsert";
+          if(componentPick&&down.sessionAtDown!==sessionRef.current)return;
           if (axisLock.current && down.sessionAtDown !== axisLock.current.session) return;
           const surfacePick = sessionRef.current?.pickConstraint.kind === "surface-distance" ||
             down.sessionAtDown?.pickConstraint.kind === "surface-distance";
           if (surfacePick && down.sessionAtDown !== sessionRef.current) return;
           const pencilClick = down.interactionProfile === "sketchup" && sessionRef.current?.commandName === "Line";
-          const canReusePick = !surfacePick && !drawingPlane && !axisLock.current && !down.facePlane &&
+          const canReusePick = !surfacePick && !componentPick && !drawingPlane && !axisLock.current && !down.facePlane &&
             !pencilClick &&
             cachedPick !== null &&
             cachedPick.cplane === cplaneRef.current &&

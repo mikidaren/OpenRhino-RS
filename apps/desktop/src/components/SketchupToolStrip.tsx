@@ -1,5 +1,6 @@
 import { useEffect, useId, useRef, useState } from "react";
 import type {AppLanguage} from "../i18n/index";
+import { SketchupLocalComponents, type LocalComponentMenu } from "./sketchUpTools/SketchupLocalComponents";
 import { SketchupToolGlyph } from "./sketchUpTools/SketchupToolGlyphs";
 import {
   SKETCHUP_MAIN_TOOL_GROUPS, SKETCHUP_SECONDARY_TOOL_GROUPS,
@@ -15,6 +16,7 @@ interface Props {
   onLayers?:()=>void;
   onProperties?:()=>void;
   onMaterials?:()=>void;
+  onPrepareComponents?:()=>LocalComponentMenu|null;
   paintingObjects?:boolean;
   /** Reserved for future positively identified reference slots. */
   onEnvironment?:()=>void;
@@ -22,9 +24,10 @@ interface Props {
   onSketchPushPull?:()=>void;
 }
 
-export function SketchupToolStrip({language,activeCommand,onRunCommand,onSelect,onLayers,onProperties,onMaterials,onSketchPushPull,paintingObjects}:Props){
+export function SketchupToolStrip({language,activeCommand,onRunCommand,onSelect,onLayers,onProperties,onMaterials,onSketchPushPull,paintingObjects,onPrepareComponents}:Props){
   const locale=language==="zh-CN"?1:0;
-  const [preset,setPreset]=useState<SketchupToolPreset|null>(null);
+  const [preset,setPreset]=useState<SketchupToolPreset|"components"|null>(null);
+  const [componentMenu,setComponentMenu]=useState<LocalComponentMenu|null>(null);
   const dialog=useRef<HTMLDialogElement>(null),titleId=useId();
   useEffect(()=>{
     if(preset && dialog.current && !dialog.current.open) dialog.current.showModal();
@@ -34,9 +37,14 @@ export function SketchupToolStrip({language,activeCommand,onRunCommand,onSelect,
     // not clear a newer chooser reopened with the same toolbar button.
     dialog.current?.close();
     setPreset(null);
+    setComponentMenu(null);
   };
   const callbacks:Record<SketchupToolAction,(()=>void)|undefined>={
     select:onSelect,pull:onSketchPushPull,layers:onLayers,materials:onMaterials??onProperties,
+    components:onPrepareComponents?()=>{
+      const menu=onPrepareComponents();
+      if(menu){setComponentMenu(menu);setPreset("components");}
+    }:undefined,
   };
   const active=activeCommand?.toLowerCase();
   const group=({id,name,tools}:SketchupToolGroup)=>(
@@ -49,7 +57,7 @@ export function SketchupToolStrip({language,activeCommand,onRunCommand,onSelect,
         const disabledReason="unavailable" in tool ? tool.unavailable[locale]
           :"action" in tool && !callback ? tool.missing[locale] : undefined;
         const isActive=Boolean(action) && (command ? active===command.toLowerCase()
-          : "action" in tool && (tool.action==="select" && !active && !paintingObjects || tool.action==="materials" && paintingObjects || tool.action==="pull"&&(active==="pushpull"||active==="sketchpushpull")));
+          : "action" in tool && (tool.action==="select" && !active && !paintingObjects || tool.action==="materials" && paintingObjects || tool.action==="components" && active==="componentinsert" || tool.action==="pull"&&(active==="pushpull"||active==="sketchpushpull")));
         const materialFallback="action" in tool && tool.action==="materials" && !onMaterials && onProperties;
         const detail=disabledReason ?? (materialFallback
           ? (locale?"打开现有属性面板，不直接涂面。":"Open the existing Properties panel; does not paint faces.")
@@ -58,7 +66,7 @@ export function SketchupToolStrip({language,activeCommand,onRunCommand,onSelect,
         return <span className="su-tool-cell" title={hint} key={`${tool.id}-${index}`}>
           <button type="button" className="sketchup-tool-strip__button" data-sketchup-tool={tool.id}
             data-command={command} title={hint} aria-label={title}
-            aria-description={detail} aria-haspopup={"preset" in tool ? "dialog" : undefined}
+            aria-description={detail} aria-haspopup={"preset" in tool || "action" in tool && tool.action==="components" ? "dialog" : undefined}
             aria-pressed={isActive||undefined} aria-disabled={!action||undefined} disabled={!action} onClick={action}>
             <SketchupToolGlyph name={tool.id}/>
           </button>
@@ -73,7 +81,11 @@ export function SketchupToolStrip({language,activeCommand,onRunCommand,onSelect,
     <dialog className="su-tool-presets" ref={dialog}
       onCancel={event=>{event.preventDefault();dismiss();}}
       onKeyDown={event=>event.stopPropagation()} aria-labelledby={titleId}>
-      {preset && <>
+      {preset==="components" && componentMenu && <>
+        <h2 id={titleId}>{locale?"本工程组件":"Local components"}</h2>
+        <SketchupLocalComponents language={language} menu={componentMenu} close={dismiss}/>
+      </>}
+      {preset && preset!=="components" && <>
         <h2 id={titleId}>{preset==="camera"?(locale?"相机视图":"Camera views"):(locale?"施工平面预设":"Construction plane presets")}</h2>
         <div className="su-tool-presets__choices">
           {SKETCHUP_TOOL_PRESETS[preset].map(choice=>

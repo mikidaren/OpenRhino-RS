@@ -19,7 +19,7 @@ export const SKETCHUP_TOOL_PRESETS={
   ],
 } as const satisfies Record<string,readonly {name:Label;command:string}[]>;
 export type SketchupToolPreset=keyof typeof SKETCHUP_TOOL_PRESETS;
-export type SketchupToolAction="select"|"pull"|"layers"|"materials";
+export type SketchupToolAction="select"|"pull"|"layers"|"materials"|"components";
 type Common={id:SketchupToolGlyphName;name:Label;key?:string;help?:Label};
 export type SketchupTool=Common & ({command:string}|{action:SketchupToolAction;missing:Label}|{preset:SketchupToolPreset}|{unavailable:Label});
 export type SketchupToolGroup={id:string;name:Label;tools:SketchupTool[]};
@@ -45,7 +45,7 @@ export const SKETCHUP_MAIN_TOOL_GROUPS:SketchupToolGroup[]=[
     off("lasso",["Lasso","套索选择"],["Freehand viewport lasso is not connected.","尚未接入视口手绘套索。"]),
     hook("paint",["Paint bucket","材质桶"],"materials",["No click-to-paint material tool is connected.","尚未接入点选面上材质的工具。"],undefined,["Open Materials; does not paint on click.","打开材质面板，不直接涂面。"]),
     off("eraser",["Eraser","橡皮擦"],["No click-to-erase tool is connected. To delete selected objects, use Delete.","尚未接入点擦工具；删除选中对象可用 Delete。"]),
-    cmd("component",["Make component","创建组件"],"Block",undefined,["Make a reusable TOMO3D block from selected editable geometry.","从选中的可编辑几何创建可复用图块。"]),
+    hook("component",["Components","组件"],"components",["Local component tools are not available in this view.","当前视图没有本工程组件工具。"],undefined,["Create from the selection or pick a local definition to place in the model.","从选中对象创建，或选择本工程定义后在模型中放置。"]),
     hook("tag",["Tags","标签"],"layers",["Tag paint/assignment is not connected.","尚未接入点选分配标签。"],undefined,["Open Layers. Does not assign tags by clicking geometry.","打开图层，不会点击几何分配标签。"]),
   ]},
   {id:"drawing",name:["Drawing","绘制"],tools:[

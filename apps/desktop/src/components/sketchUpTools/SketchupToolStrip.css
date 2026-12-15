@@ -99,3 +99,10 @@
 .su-tool-presets button:hover {background:#dcebf6}
 .su-tool-presets button:focus-visible {outline:2px solid #326b9a;outline-offset:1px}
 .su-tool-presets__cancel {display:block;margin:12px 0 0 auto}
+
+.su-component-note {margin:0 0 8px;font-size:12px;line-height:1.35}
+.su-component-list {max-height:min(46vh,320px);overflow:auto;margin:0;padding:2px;list-style:none}
+.su-component-list li+li {margin-top:4px}
+.su-component-row {width:100%;display:flex;justify-content:space-between;gap:6px;text-align:left;overflow-wrap:anywhere}
+.su-component-actions {display:flex;flex-wrap:wrap;justify-content:space-between;gap:5px;margin-top:10px}
+.su-tool-presets button:disabled {opacity:.48;cursor:not-allowed}

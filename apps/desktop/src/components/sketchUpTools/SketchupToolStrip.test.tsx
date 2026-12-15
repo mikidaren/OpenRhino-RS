@@ -37,3 +37,11 @@ it("offers reversible view/work-plane choices and never writes an angle on the i
   expect(findCommandSpec("DimAngle")?.interactive).toBe(true);
   for(const id of ["lasso","pan","fov","zoomWindow","previous","walk"]) expect(lookup(id)).toHaveProperty("unavailable");
 });
+
+
+it("opens a native Components dialog rather than inserting a fallback definition",()=>{
+  const callbacks={onPrepareComponents:()=>({entries:[],canCreate:false,create:vi.fn(),choose:vi.fn()})};
+  const markup=renderToStaticMarkup(<SketchupToolStrip language="en" activeCommand="ComponentInsert" onRunCommand={vi.fn()} onSelect={vi.fn()} {...callbacks}/>);
+  expect(markup).toMatch(/data-sketchup-tool="component"[^>]*aria-label="Components"[^>]*aria-haspopup="dialog"[^>]*aria-pressed="true"/);
+  expect(markup).not.toMatch(/data-sketchup-tool="component"[^>]*data-command="(?:Block|Insert)"/);
+});

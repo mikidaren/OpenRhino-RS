@@ -143,6 +143,7 @@ function derive(s: InteractiveSessionState): Pick<InteractiveSessionState, "step
     return P(base.stepIndex, `Select objects for ${cmd} (Shift+click add, Ctrl+click remove), press Enter/Space when done: ${base.prompt}`, cplane(), true);
   }
   switch (cmd) {
+    case "ComponentInsert": return P(0,"Pick the insertion point for this component:");
     case "Rectangle": return n === 0 ? P(0, cen ? "Center point of rectangle:" : "First corner of rectangle:", cplane(), true) : P(1, cen ? "Other corner of rectangle:" : "Other corner or length:");
     case "Box":
       if (n === 0) return P(0, cen ? "Center point of base:" : "First corner of base:", cplane(), true);

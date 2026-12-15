@@ -60,6 +60,8 @@ const SelectionFilterBar = lazy(() => import("./components/SelectionFilterBar"))
 import { stopViewportToolKeys } from "./components/stopViewportToolKeys";
 import { sampleTrayObjectBrush, stageTrayMaterial, stageTrayObjectBrush, trayEditableMeshes } from "./app/sketchUpMaterial";
 import type { TrayObjectBrush, TrayMaterialEdit } from "./app/sketchUpMaterial";
+import { armLocalComponent, armLocalComponentCreation, localComponentChoice, type LocalComponentCreationScope, type LocalComponentWorkspace } from "./app/localComponentPlacement";
+import type { LocalComponentMenu } from "./components/sketchUpTools/SketchupLocalComponents";
 import type { SketchUpWorkbenchTrayProps } from "./components/sketchUpTray/SketchUpWorkbenchTray";
 const SketchUpWorkbenchTray = lazy(() => import("./components/sketchUpTray/SketchUpWorkbenchTray"));
 import type { SelectionFilterState } from "./components/SelectionFilterBar";
@@ -861,6 +863,7 @@ export default function App() {
   const sketchUpMaterialPickLease = useRef<{session:object;revision:number}|null>(null);
   const [dockTab, setDockTab] = useState<DockTab>("properties");
   const [interactiveSession, setInteractiveSession] = useState<InteractiveSessionState | null>(null);
+  const localComponentPlacement = useRef<{ mode:InteractiveSessionState; lease:NonNullable<ReturnType<typeof armLocalComponent>> }|null>(null);
   const [hoverPoint, setHoverPoint] = useState<Pt>([0, 0, 0]);
   const [osnapFilters, setOsnapFilters] = useState<OsnapFilters>({
     end: true,
@@ -1312,6 +1315,10 @@ export default function App() {
       if (patch.groups !== undefined) {
         groupsRef.current = patch.groups;
         setGroups(patch.groups);
+      }
+      if (patch.blocks !== undefined) {
+        blocksRef.current = patch.blocks;
+        setBlocks(patch.blocks);
       }
       if (patch.blockInstances && nextOwners) {
         blockInstancesRef.current = patch.blockInstances;
@@ -3565,6 +3572,8 @@ export default function App() {
         selectedCurveIdsRef.current = []; setSelectedCurveIds([]);
       }
       pencilDraft.current=undefined;
+      localComponentPlacement.current?.lease.cancel();
+      localComponentPlacement.current=null;
       interactiveSessionRef.current = null;
       setInteractiveSession(null);
       log("info", message);
@@ -4160,10 +4169,49 @@ export default function App() {
     [log],
   );
 
+  const readLocalComponentWorkspace=useCallback(():LocalComponentWorkspace=>{
+    const layer=activeLayerRef.current;
+    const eligible=viewportInteractionProfile()==="sketchup" &&
+      (!interactiveSessionRef.current || interactiveSessionRef.current.commandName==="ComponentInsert") &&
+      !activePrompt && !groupEditCtxRef.current && !exactRegistry.current && !subObjectRef.current &&
+      !nativeSubDSelectionRef.current.length && !loft.active && !knifeUI.active && !matchUI.active && !revolveUI.active &&
+      !clippingPlaneRef.current.enabled && !clippingSectionsRef.current.some(item=>item.enabled);
+    return {session:documentStore.session,revision:documentStore.revision,layer,
+      writable:eligible&&layersRef.current.some(item=>item.name===layer&&!item.layerLocked&&!item.layerHidden),
+      definitions:blocksRef.current};
+  },[activePrompt,documentStore,knifeUI.active,loft.active,matchUI.active,revolveUI.active]);
+
+  const finishLocalComponent=useCallback((mode:InteractiveSessionState,point:Pt)=>{
+    const placement=localComponentPlacement.current;
+    localComponentPlacement.current=null;
+    interactiveSessionRef.current=null;
+    setInteractiveSession(null);
+    if(!placement || placement.mode!==mode){
+      log("info",lang==="zh-CN"?"组件放置已取消。没有写入。":"Component placement canceled. Nothing changed.");
+      return;
+    }
+    const occupied=new Set([...allMeshesNow(),...sceneCurvesRef.current,...blockInstancesRef.current]
+      .flatMap(item=>item.id?[item.id]:[]));
+    const proposal=placement.lease.place(readLocalComponentWorkspace(),point,occupied,uid);
+    if(!proposal.ok){
+      log("error",lang==="zh-CN"?"无法放置此组件。请检查当前工程、图层和插入点。没有写入。":proposal.error);
+      return;
+    }
+    const revision=documentStore.revision;
+    commit({sceneMeshes:[...sceneMeshesRef.current,...proposal.meshes],
+      blockInstances:[...blockInstancesRef.current,proposal.owner],
+      selectedMeshIds:proposal.owner.objectIds,selectedCurveIds:[]});
+    if(documentStore.revision===revision)return;
+    lastCreatedIdsRef.current=[...proposal.owner.objectIds];
+    log("result",lang==="zh-CN"?`已放置组件“${placement.lease.label}”，可一次撤销。`:
+      `Placed local component “${placement.lease.label}”. One Undo restores the previous model.`);
+  },[allMeshesNow,commit,documentStore,lang,log,readLocalComponentWorkspace]);
+
   const handleInteractivePoint = useCallback(
     (point: Pt, snap?:unknown, curveId?:string) => {
       const session = interactiveSessionRef.current;
       if (!session) return;
+      if(session.commandName==="ComponentInsert"){finishLocalComponent(session,point);return;}
       if (session.chamferPick || session.filletPick) {
         const line = sceneCurvesRef.current.find(c=>c.id===curveId);
         const pick = session.chamferPick ? pickChamferLine : pickFilletLine;
@@ -4176,7 +4224,7 @@ export default function App() {
         pencil?.pencilEdge,pencil?.pencilRim,
       );
     },
-    [allMeshesNow, applyInteractiveOutcome],
+    [allMeshesNow, applyInteractiveOutcome, finishLocalComponent],
   );
 
   const handleInteractiveHover = useCallback((point: Pt) => {
@@ -4189,6 +4237,10 @@ export default function App() {
     (raw: string) => {
       const session = interactiveSessionRef.current;
       if (!session) return;
+      if(session.commandName==="ComponentInsert"){
+        log("info",lang==="zh-CN"?"请在视口拾取组件插入点，或按 Esc 取消。":"Click the insertion point in the viewport, or press Esc to cancel.");
+        return;
+      }
       const lock = sketchAxisLock.current;
       if (lock?.session === session && parseModelLength(raw, rhinoOptionsRef.current.units) !== null &&
           !validSketchLockPreview(session.pickedPoints[session.pickedPoints.length - 1]!, hoverPointRef.current, lock)) {
@@ -4208,7 +4260,7 @@ export default function App() {
         ),
       );
     },
-    [allMeshesNow, applyInteractiveOutcome, log],
+    [allMeshesNow, applyInteractiveOutcome, lang, log],
   );
 
   const handleInteractiveOptionClick = useCallback(
@@ -12419,6 +12471,73 @@ export default function App() {
     [executeRaw],
   );
 
+  const prepareLocalComponentMenu=useCallback(():LocalComponentMenu|null=>{
+    const saved=readLocalComponentWorkspace();
+    const stale=()=>log("info",lang==="zh-CN"
+      ?"当前工程或图层已改变。请重新打开组件列表；没有写入。"
+      :"The document or layer changed. Open Local components again; nothing changed.");
+    if(!saved.writable||interactiveSessionRef.current){
+      log("info",lang==="zh-CN"?"请先结束编辑并选择可写图层，再打开组件列表。":
+        "Finish the current edit and choose a writable layer before opening Local components.");
+      return null;
+    }
+    stopSketchUpMaterialPick();
+    stopSketchUpObjectPaint();
+    const same=()=>{
+      const now=readLocalComponentWorkspace();
+      return !interactiveSessionRef.current && now.writable && now.session===saved.session &&
+        now.revision===saved.revision && now.layer===saved.layer && now.definitions===saved.definitions;
+    };
+    function creationScope(workspace:LocalComponentWorkspace):LocalComponentCreationScope{
+      const blocked=new Set([...hiddenMeshIdsRef.current,...lockedMeshIdsRef.current,...deletedMeshIdsRef.current,
+        ...groupsRef.current.flatMap(group=>group.ids),...blockObjectMapRef.current.keys(),
+        ...subdCagesRef.current.keys(),...historyLinksRef.current.keys(),...historyLinksRef.current.values(),
+        ...documentStore.getSnapshot().sketchRectangleOwners.map(owner=>owner.meshId)]);
+      const layerCounts=new Map<string,number>();
+      for(const row of layersRef.current)layerCounts.set(row.name,(layerCounts.get(row.name)??0)+1);
+      const writableLayers=new Set(layersRef.current.filter(row=>!row.layerLocked&&!row.layerHidden &&
+        layerCounts.get(row.name)===1).map(row=>row.name));
+      for(const curve of sceneCurvesRef.current)if(curve.id)blocked.add(curve.id);
+      return {...workspace,meshes:sceneMeshesRef.current,meshIds:selectedMeshIdsRef.current,blocked,writableLayers,
+        mixed:!!(selectedCurveIdsRef.current.length || selectedLightIdRef.current || selectedAnnotationIdRef.current ||
+          selectedClippingSectionIdRef.current || interactiveSessionRef.current)};
+    }
+    const creation=armLocalComponentCreation(creationScope(saved));
+    const entries=saved.definitions.slice(0,128);
+    return {
+      entries:entries.map(def=>({label:def.name,members:def.meshes.length,available:localComponentChoice(saved.definitions,def)})),
+      canCreate:creation!==null,
+      create(){
+        if(!creation||!same()){stale();return;}
+        const occupied=new Set([...allMeshesNow(),...sceneCurvesRef.current,...blockInstancesRef.current]
+          .flatMap(item=>item.id?[item.id]:[]));
+        const proposal=creation.create(creationScope(readLocalComponentWorkspace()),occupied,()=>uid("blk"));
+        if(!proposal.ok){
+          log("error",lang==="zh-CN"?"无法创建组件；没有改动当前模型。":proposal.error);
+          return;
+        }
+        const revision=documentStore.revision;
+        commit({blocks:[...blocksRef.current,proposal.def],blockInstances:[...blockInstancesRef.current,proposal.owner],
+          selectedMeshIds:proposal.owner.objectIds,selectedCurveIds:[]});
+        if(documentStore.revision!==revision)log("result",lang==="zh-CN"
+          ?`已从 ${proposal.def.meshes.length} 个对象原地创建组件“${proposal.def.name}”，可一次撤销。`
+          :`Created local component “${proposal.def.name}” in place from ${proposal.def.meshes.length} object(s). One Undo restores the original selection.`);
+      },
+      choose(index){
+        const def=entries[index];
+        if(!def||!same()){stale();return;}
+        const lease=armLocalComponent(readLocalComponentWorkspace(),def);
+        if(!lease){
+          log("info",lang==="zh-CN"?"只能放置已验证的普通网格定义。没有写入。":"This definition is not a verified mesh-only component. Nothing changed.");
+          return;
+        }
+        const mode=beginInteractiveSession("ComponentInsert",{},[]);
+        localComponentPlacement.current={mode,lease};
+        viewportPaneRef.current?.querySelector<HTMLCanvasElement>("canvas[data-model-viewport=true]")?.focus({preventScroll:true});
+      },
+    };
+  },[allMeshesNow,beginInteractiveSession,commit,documentStore,lang,log,readLocalComponentWorkspace,stopSketchUpMaterialPick,stopSketchUpObjectPaint]);
+
   /** CommandBar empty-line `Tab` handoff (reuses the SubDTab command path). */
   const handleToggleSubDSmooth = useCallback(() => {
     runCommand("SubDTab");
@@ -13293,6 +13412,10 @@ export default function App() {
   }, [activePrompt, cancelPendingExplicitEdits, cancelInteractiveSession, escapeInteractiveSession, cancelPrompt, closeMmb, layoutOpen, mmbOpen, namedViewsOpen, optionsOpen, shortcutsOpen, finishChain, stopSubDPostSelect, syncNativeSubDSelection, handleClearSubObject, handleExitGroupEdit, stopSketchUpMaterialPick, stopSketchUpObjectPaint]);
 
   const handleDeleteSmart = useCallback(() => {
+    if(interactiveSessionRef.current?.commandName==="ComponentInsert"){
+      cancelInteractiveSession();
+      return;
+    }
     const chain=chainRef.current;
     if(chain && "accept" in chain){
       if(chain.items!==nativeSubDSelectionRef.current || liveChainCage(chain.id)!==chain.cage) { finishChain("cancel"); return; }
@@ -13729,6 +13852,17 @@ export default function App() {
   // from the viewport's post-filtered display meshes or another preview.
   const interactionProfile = useViewportInteractionProfile();
   useLayoutEffect(()=>{
+    const current=localComponentPlacement.current;
+    if(!current)return;
+    if(interactiveSessionRef.current!==current.mode){
+      current.lease.cancel();
+      localComponentPlacement.current=null;
+    }else if(!current.lease.matches(readLocalComponentWorkspace())){
+      cancelInteractiveSession(lang==="zh-CN"?"放置已取消：工程或图层发生变化。":"Placement canceled: project or layer changed.");
+    }
+  },[activeLayer,cancelInteractiveSession,clippingPlane,clippingSections,documentStore.session,documentStore.revision,groupEditCtx,interactionProfile,
+    interactiveSession,lang,readLocalComponentWorkspace]);
+  useLayoutEffect(()=>{
     if (interactionProfile!=="sketchup" || !sketchUpTrayOpen) stopSketchUpMaterialPick();
   },[interactionProfile,sketchUpTrayOpen,stopSketchUpMaterialPick]);
   const sketchUpTrayVisible=interactionProfile==="sketchup" && layoutMode!=="blueprint" && sketchUpTrayOpen;
@@ -13832,6 +13966,12 @@ export default function App() {
   const viewportSession=exactDrawing?.session??interactiveSession??surfaceDrawing?.session;
   const interactivePreview=useMemo(()=>{
     if(!viewportSession)return null;
+    if(viewportSession.commandName==="ComponentInsert"){
+      const pending=localComponentPlacement.current;
+      if(pending?.mode!==viewportSession || !pending.lease.matches(readLocalComponentWorkspace()))return null;
+      return {curves:[],meshes:[],markers:[hoverPoint],guideLines:pending.lease.guides(hoverPoint),
+        dimensionLabel:pending.lease.label,dimensionAnchor:hoverPoint};
+    }
     if(surfaceDrawing?.session!==viewportSession)
       return computeInteractivePreview(viewportSession,hoverPoint,allMeshesRender,sceneCurves);
     const constraint=viewportSession.pickConstraint;
@@ -13844,7 +13984,7 @@ export default function App() {
     const guideLines=top.flatMap((p,i)=>[{from:rim[i]!,to:p},{from:p,to:top[(i+1)%top.length]!}]);
     return {curves:[],meshes:[],markers:[],guideLines,
       dimensionLabel:formatMeasurement(distance,1,rhinoOptions.units),dimensionAnchor:hoverPoint};
-  },[viewportSession,surfaceDrawing,hoverPoint,allMeshesRender,sceneCurves,rhinoOptions.units]);
+  },[viewportSession,surfaceDrawing,hoverPoint,allMeshesRender,sceneCurves,rhinoOptions.units,readLocalComponentWorkspace]);
 
   /* ---------------- draggable split pane (Rhino viewport | UE-GH) ---------------- */
   const viewportPaneRef = useRef<HTMLElement | null>(null);
@@ -14397,6 +14537,7 @@ export default function App() {
           <SketchupToolStrip
             onProperties={() => openSketchUpLegacyDock("properties")}
             onMaterials={()=>showSketchUpTraySection("materials")}
+            onPrepareComponents={prepareLocalComponentMenu}
             paintingObjects={sketchUpObjectPainting}
             onEnvironment={()=>showSketchUpTraySection("environment")}
             onShadows={()=>showSketchUpTraySection("shadows")}
