@@ -246,6 +246,7 @@ export interface ArchObjectProps {
   phase?: ArchPhase;
   comments: string;
   materialId: ArchMaterialId;
+  customMaterialName?: string;
   customColor?: string;
   customRoughness?: number;
   customMetalness?: number;
@@ -309,6 +310,11 @@ export interface RhinoOptionsState {
     groundShadowPlane: boolean;
     exposure: number;
     envStyle: "studio" | "sky" | "overcast";
+    sketchUpEnvironmentPreset?: string;
+    sketchUpEnvironmentBackground?: string;
+    sketchUpEnvironmentLightStyle?: "studio" | "sky" | "overcast";
+    sketchUpSunForShading?: boolean;
+    sketchUpTimeOffsetMinutes?: number;
   };
   displayOverrides: {
     showEdges: boolean;

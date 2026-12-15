@@ -1,0 +1,14 @@
+.tomo-su-workbench-tray {
+  z-index: 3;
+  display: flex;
+  flex: none;
+  min-width: 0;
+  min-height: 0;
+}
+.tomo-su-workbench-tray.is-floating {
+  position: absolute;
+  inset: 0 0 0 auto;
+  z-index: 25;
+  max-width: 100%;
+  box-shadow: -4px 0 14px #27364e26;
+}

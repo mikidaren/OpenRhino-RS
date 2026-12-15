@@ -153,6 +153,7 @@ import { viewportRightAction, type ViewportContextPosition } from "../viewport/v
 import { pickViewKey } from "../viewport/navigationPick";
 import { isOrbitDrag, opensMiddlePopup, shouldCtrlDolly, type InteractionProfile } from "../viewport/interactionProfile";
 import { orthoCurvePickRadius } from "../viewport/curvePickRadius";
+import { sketchUpTrayBackground } from "../viewport/sketchUpTrayAppearance";
 import {
   computeMarqueeCurveSelection as computeMarqueeCurveSelectionCore,
   computeMarqueeMeshSelection,
@@ -262,6 +263,7 @@ export interface Viewport3DProps {
   onCameraPresetChange?: (preset: CameraPreset) => void;
   onViewportLayoutChange?: (layout: ViewportLayout) => void;
   onPickMixedGroup?: (id: string, mode: "replace" | "add" | "toggle" | "remove") => boolean;
+  onSampleMeshAppearance?: (id: string | null) => void;
   onSelectMeshes?: (ids: string[], mode: "replace" | "add" | "toggle" | "remove") => void;
   onSelectCurves?: (ids: string[], mode: "replace" | "add" | "toggle" | "remove") => void;
   onRepeatLastCommand?: () => void;
@@ -342,6 +344,7 @@ export interface Viewport3DProps {
   onExitGroupEdit?: () => void;
 }
 interface DownInfo {
+  appearanceSample?: (id:string|null) => void;
   interactionProfile: InteractionProfile;
   sessionAtDown: InteractiveSessionState | null;
   button: number;
@@ -414,6 +417,7 @@ export default function Viewport3D({
   onCameraPresetChange,
   onViewportLayoutChange,
   onPickMixedGroup,
+  onSampleMeshAppearance,
   onSelectMeshes,
   onSelectCurves,
   onRepeatLastCommand,
@@ -770,6 +774,7 @@ export default function Viewport3D({
     onViewportLayoutChange,
     onPickMixedGroup,
     onSelectMeshes,
+    onSampleMeshAppearance,
     onSelectCurves,
     onRepeatLastCommand,
     onOpenViewportMenu,
@@ -805,6 +810,7 @@ export default function Viewport3D({
     onViewportLayoutChange,
     onPickMixedGroup,
     onSelectMeshes,
+    onSampleMeshAppearance,
     onSelectCurves,
     onRepeatLastCommand,
     onOpenViewportMenu,
@@ -3160,7 +3166,9 @@ export default function Viewport3D({
         // Zero is the slider's static sky, not a missing legacy preference.
         const speed = cloudDriftSpeed(q.cloudSpeed);
         const mode = displayModeRef.current;
-        const showClouds = q.volumetricClouds && (mode === "rendered" || mode === "concept" || mode === "shaded");
+        const trayColor = sketchUpTrayBackground(optionsRef.current,interactionProfileRef.current,mode);
+        const showClouds = !trayColor && q.volumetricClouds &&
+          (mode === "rendered" || mode === "concept" || mode === "shaded");
         dome.mesh.visible = showClouds;
         driftingClouds = showClouds && speed > 0;
         if (showClouds && active) {
@@ -4040,6 +4048,9 @@ export default function Viewport3D({
   const exposureOpt = resolvedOptions.render?.exposure;
   const envStyleOpt = resolvedOptions.render?.envStyle;
   const bgTopOpt = resolvedOptions.appearance?.viewportBgTop;
+  const trayBackgroundOpt = resolvedOptions.render?.sketchUpEnvironmentBackground;
+  const trayLightOpt = resolvedOptions.render?.sketchUpEnvironmentLightStyle;
+  const traySunShadingOpt = resolvedOptions.render?.sketchUpSunForShading === true;
   const techBgOpt = resolvedOptions.displayOverrides?.technicalBgColor;
   const penPaperOpt = resolvedOptions.displayOverrides?.penPaperColor;
   useEffect(() => {
@@ -4051,6 +4062,8 @@ export default function Viewport3D({
     const isShadowMode =
       isRendered || isArctic || displayMode === "concept" || displayMode === "shaded";
     const shadowsEnabled = shadowsEnabledOpt ?? true;
+    const inSketchUp = interactionProfile === "sketchup";
+    const fixedShading = inSketchUp && !shadowsEnabled && !traySunShadingOpt;
     const shadowMapSz = gfxQuality.shadowMapSize;
     if (renderer) {
       renderer.shadowMap.enabled = isShadowMode;
@@ -4078,15 +4091,16 @@ export default function Viewport3D({
         /* Rhino 9 Concept: crisp soft blue-gray architectural sky */
         scene.background = parseColorSafe(CONCEPT_SKY, 0xdce6f0);
       } else {
-        scene.background = parseColorSafe(bgTopOpt || "#191c22", 0x191c22);
+        const trayColor=sketchUpTrayBackground(opts,interactionProfile,displayMode);
+        scene.background = parseColorSafe(trayColor || bgTopOpt || "#191c22", 0x191c22);
       }
     }
     const key = keyLightRef.current;
     const { cx, cy, minZ, radius } = sceneBounds;
     const half = Math.max(45, radius * 1.25);
     if (key) {
-      const el = THREE.MathUtils.degToRad(finiteOr(sunElevationDeg, 50));
-      const az = THREE.MathUtils.degToRad(finiteOr(sunAzimuthDeg, -35));
+      const el = THREE.MathUtils.degToRad(fixedShading ? 50 : finiteOr(sunElevationDeg, 50));
+      const az = THREE.MathUtils.degToRad(fixedShading ? -35 : finiteOr(sunAzimuthDeg, -35));
       const fit = sunFrustum(radius, minZ, sceneBounds.maxZ, el);
       const { r, targetZ } = fit;
       key.position.set(
@@ -4110,7 +4124,8 @@ export default function Viewport3D({
         if (key.shadow.map) { key.shadow.map.dispose(); key.shadow.map = null; }
       }
       key.shadow.camera.updateProjectionMatrix();
-      const envDim = envStyleOpt === "overcast" ? 0.55 : envStyleOpt === "sky" ? 1.15 : 1;
+      const style=(inSketchUp && trayLightOpt) || envStyleOpt;
+      const envDim=style === "overcast" ? 0.55 : style === "sky" ? 1.15 : 1;
       key.intensity = isShadowMode
         ? finiteOr(sunIntensityOpt, 3) * envDim
         : isRendered ? 3.0 : 2.4;
@@ -4155,6 +4170,10 @@ export default function Viewport3D({
     groundShadowOpt,
     exposureOpt,
     envStyleOpt,
+    interactionProfile,
+    trayBackgroundOpt,
+    trayLightOpt,
+    traySunShadingOpt,
     bgTopOpt,
     techBgOpt,
     penPaperOpt,
@@ -4660,10 +4679,14 @@ export default function Viewport3D({
         pickedCurveId = downPick.curveId;
       }
       const ctrlKey = e.ctrlKey || e.metaKey;
+      const appearanceSample = e.button === 0 && !ctrlKey && !e.shiftKey && !e.altKey &&
+        !interactiveAtDown && !grabbedGumball && !startedOnGrip && capturedProfile === "sketchup"
+        ? callbacksRef.current.onSampleMeshAppearance : undefined;
       const ctrlShiftSub = e.button === 0 && !interactiveAtDown && !grabbedGumball &&
         isSubObjectPick({ctrlKey,shiftKey:e.shiftKey},capturedProfile,!!nativeSubDRef.current.postSelect);
       if(!pointerOwner.begin(e.button!==0 ? "orbiting" : interactiveAtDown ? "picking" : "selecting",e.pointerId)) return;
       downInfoRef.current = {
+        appearanceSample,
         interactionProfile: capturedProfile,
         sessionAtDown: sessionRef.current,
         button: e.button,
@@ -4688,6 +4711,7 @@ export default function Viewport3D({
           !interactiveAtDown &&
           !grabbedGumball &&
           !startedOnGrip &&
+          !appearanceSample &&
           pickedId === null &&
           pickedCurveId === null &&
           !ctrlShiftSub,
@@ -5140,6 +5164,14 @@ export default function Viewport3D({
         return;
       }
       if (down.startedOnGumball) return;
+
+      if (down.appearanceSample) {
+        if (dist < 5 && cb.onSampleMeshAppearance === down.appearanceSample) {
+          const pick=pickMeshAndCurveAt(e.clientX,e.clientY,down.pane);
+          down.appearanceSample(pick.meshId);
+        }
+        return;
+      }
 
       const selectionKeys = {shiftKey:down.shiftKey,ctrlKey:down.selectionCtrlKey};
 
