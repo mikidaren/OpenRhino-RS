@@ -95,9 +95,12 @@ export function planarOffset(curve: CurveData, raw: string, units?: RhinoUnitSys
     const a=pts[0]!,b=pts[pts.length-1]!;
     if(a.x===b.x && a.y===b.y && a.z===b.z) pts=pts.slice(0,-1);
   }
-  if(curve.kind!=="Polyline" || pts.length<2 || pts.length>512 ||
+  // A native Rectangle is four straight closed edges. Still certify its
+  // plane, winding, intersections and setback using the existing ring path.
+  const rectangle=curve.kind==="Rectangle" && curve.closed && pts.length===4;
+  if((curve.kind!=="Polyline" && !rectangle) || pts.length<2 || pts.length>512 ||
      length(pts[0]!,pts[pts.length-1]!)<=eps) {
-    throw Error("Select one open, strictly convex closed or six-corner axis-aligned L polyline (up to 512 vertices).");
+    throw Error("Select one XY rectangle or supported polyline (open, strictly convex closed or six-corner axis-aligned L; up to 512 vertices).");
   }
   validate(pts);
   const x=pts.map(p=>p.x),y=pts.map(p=>p.y);

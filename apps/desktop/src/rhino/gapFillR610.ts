@@ -3342,7 +3342,7 @@ export function executeGapFillR610Command(cmdLower: string, rawArgs: string, ctx
       if (!source || sources.length !== 1 || c.selectedMeshes().length || c.selectedMeshIds().length ||
           c.selectedCurveIds().some(id => id !== source.id) ||
           c.hiddenCurveIds().includes(source.id ?? "") || c.lockedCurveIds().includes(source.id ?? "")) {
-        return done(c, "error", "Offset: preselect exactly one visible, unlocked XY polyline (open, strictly convex closed or closed six-corner axis-aligned L).");
+        return done(c, "error", "Offset: preselect exactly one visible, unlocked XY rectangle or polyline (open, strictly convex closed or closed six-corner axis-aligned L).");
       }
       let result: ReturnType<typeof planarOffset>;
       try {
