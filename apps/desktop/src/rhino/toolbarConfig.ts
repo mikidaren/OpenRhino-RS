@@ -151,6 +151,10 @@ const cad = {
   PlanarSrf: cadTool("planarFace"),
   ExtrudeSrf: cadTool("extrudeFace"),
   PushPull: cadTool("pushPull"),
+  Offset: cadTool("offsetCurve"),
+  OffsetSrf: cadTool("offsetSurface"),
+  Inset: cadTool("insetFace"),
+  Cap: cadTool("cap"),
   ExtrudeCrv: cadTool("extrude"),
   Move: cadTool("move"),
   SelAll: cadTool("select"),
@@ -191,6 +195,10 @@ export function iconForCommand(name: string): LucideIcon {
     case "PlanarSrf":
     case "ExtrudeSrf":
     case "PushPull":
+    case "Offset":
+    case "OffsetSrf":
+    case "Inset":
+    case "Cap":
       return cad[name];
     case "ExtrudeCrv":
       return cad.ExtrudeCrv;
@@ -200,8 +208,6 @@ export function iconForCommand(name: string): LucideIcon {
       return Layers;
     case "Pipe":
       return Donut;
-    case "Inset":
-      return Minimize2;
     case "SubDBox":
     case "ToSubD":
       return Box;
@@ -722,6 +728,7 @@ const SHORT_LABELS_ZH: Record<string, string> = {
   SrfPtGrid: "点阵成面",
   PlanarSrf: "轮廓成面",
   PushPull: "推拉",
+  Inset: "面内缩",
   Loft: "放样",
   Sweep1: "单轨",
   Sweep2: "双轨",
