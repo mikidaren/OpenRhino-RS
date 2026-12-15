@@ -3399,6 +3399,7 @@ export default function Viewport3D({
         };
       },
       clear: clearPushPullPreview,
+      parseDistance:text=>parseModelLength(text,optionsRef.current.units),
       hint(en,zh,distance) {
         const options = optionsRef.current;
         const text = options.appearance.language === "zh-CN" ? zh : en;
