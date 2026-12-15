@@ -168,41 +168,51 @@ fn contains_utf16le(haystack: &[u8], needle: &str) -> bool {
         .any(|window| window == pattern.as_slice())
 }
 
+/// Read the two length-delimited UTF-16LE header records used by both
+/// Classic and VFF. A version is a short, complete {major.minor.build}
+/// token, never a scan of the model payload.
 fn parse_version_from_header(bytes: &[u8]) -> Option<String> {
-    // Classic files store a UTF-16LE version token such as "SketchUp 2017".
-    if let Some(idx) = find_utf16le(bytes, "SketchUp ") {
-        let start = idx;
-        // Read up to ~40 UTF-16 code units after the token.
-        let mut units = Vec::new();
-        let mut i = start;
-        while i + 1 < bytes.len() && units.len() < 40 {
-            let u = u16::from_le_bytes([bytes[i], bytes[i + 1]]);
-            if u == 0 {
-                break;
-            }
-            units.push(u);
-            i += 2;
+    fn record(bytes: &[u8]) -> Option<(String, &[u8])> {
+        if !bytes.starts_with(&[0xff, 0xfe, 0xff]) {
+            return None;
         }
-        if let Some(s) = String::from_utf16(&units).ok() {
-            if s.len() >= 9 {
-                return Some(s);
-            }
+        let len = usize::from(*bytes.get(3)?);
+        // The model label and version token are short strings. Do not
+        // interpret extended-length records or unrelated payload as metadata.
+        if len == 0 || len == 0xff {
+            return None;
         }
+        let end = 4 + len * 2;
+        let units: Vec<u16> = bytes.get(4..end)?
+            .chunks_exact(2)
+            .map(|c| u16::from_le_bytes([c[0], c[1]]))
+            .collect();
+        Some((String::from_utf16(&units).ok()?, bytes.get(end..)?))
     }
-    None
-}
-
-fn find_utf16le(haystack: &[u8], needle: &str) -> Option<usize> {
-    let pattern: Vec<u8> = needle
-        .encode_utf16()
-        .flat_map(|u| u.to_le_bytes())
-        .collect();
-    if pattern.is_empty() || haystack.len() < pattern.len() {
+    let (label, rest) = record(bytes)?;
+    if label != "SketchUp Model" {
         return None;
     }
-    haystack
-        .windows(pattern.len())
-        .position(|window| window == pattern.as_slice())
+    let (version, _) = record(rest)?;
+    let body = version.strip_prefix('{')?.strip_suffix('}')?;
+    let parts: Vec<&str> = body.split('.').collect();
+    if parts.len() != 3 || parts.iter().any(|p| {
+        p.is_empty() || !p.bytes().all(|c| c.is_ascii_digit())
+    }) {
+        return None;
+    }
+    Some(version)
+}
+
+/// Prefer the decoder's structured version when the header confirms it.
+/// A header-only inspection can still report a complete version record;
+/// an absent or untrustworthy token is not a format-family label.
+fn resolved_version(bytes: &[u8], decoded: Option<&str>) -> String {
+    match (parse_version_from_header(bytes), decoded) {
+        (Some(header), Some(version)) if header == version => version.to_owned(),
+        (Some(header), None) => header,
+        _ => "unknown".into(),
+    }
 }
 
 /// Return true when `bytes` looks like a SketchUp file (classic MFC or VFF).
@@ -305,16 +315,13 @@ pub fn inspect_skp_bytes(bytes: &[u8]) -> Result<SkpInspectSummary, SkpError> {
         ));
     }
     let is_vff = bytes.starts_with(b"SketchUp") || bytes.starts_with(b"VFF");
-    let version = parse_version_from_header(bytes)
-        .unwrap_or_else(|| if is_vff { "SketchUp 2021+ (VFF)" } else { "SketchUp 3-2020" }.into());
 
     // Try to gather shallow counts from openskp; fall back to zero counts if
     // parsing fails (inspect must tolerate a truncated file).
+    let model = openskp::parse_skp(bytes, &openskp::observability::ParseOptions::default()).ok();
+    let version = resolved_version(bytes, model.as_ref().map(|m| m.version.as_str()));
     let (definition_count, layer_count, material_count, page_count) =
-        match openskp::parse_skp(bytes, &openskp::observability::ParseOptions::default()) {
-            Ok(model) => model_counts(&model),
-            Err(_) => (0, 0, 0, 0),
-        };
+        model.as_ref().map(model_counts).unwrap_or((0, 0, 0, 0));
 
     Ok(SkpInspectSummary {
         version,
@@ -352,6 +359,7 @@ pub fn import_skp_bytes(bytes: &[u8], opts: &SkpImportOptions) -> Result<SkpImpo
     let parse_opts = openskp::observability::ParseOptions::default();
     let model = openskp::parse_skp(bytes, &parse_opts)
         .map_err(|e| SkpError::InvalidSkp(format!("openskp parse failed: {e}")))?;
+    let version = resolved_version(bytes, Some(&model.version));
     let scene = openskp::build_scene(bytes, &parse_opts)
         .map_err(|e| SkpError::InvalidSkp(format!("openskp build_scene failed: {e}")))?;
 
