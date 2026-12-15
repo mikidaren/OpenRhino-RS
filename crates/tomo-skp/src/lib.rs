@@ -494,6 +494,15 @@ pub fn import_skp_bytes(bytes: &[u8], opts: &SkpImportOptions) -> Result<SkpImpo
     }
 
     for (idx, curve_set) in scene.curve_sets.iter().enumerate() {
+        vertex_count = vertex_count
+            .checked_add(curve_set.points_m.len())
+            .ok_or_else(|| SkpError::BudgetExceeded("vertex count overflow".into()))?;
+        if vertex_count > opts.max_vertices {
+            return Err(SkpError::BudgetExceeded(format!(
+                "vertex count {} exceeds limit {}",
+                vertex_count, opts.max_vertices
+            )));
+        }
         let points_m: Vec<[f64; 3]> = curve_set.points_m.iter().map(|p| y_up_to_z_up(*p)).collect();
         assert_finite(&points_m)?;
         assert_precision(&points_m)?;
@@ -1109,6 +1118,39 @@ mod tests {
             &SkpExportOptions::default(),
         )
         .unwrap();
+        assert!(matches!(
+            import_skp_bytes(&bytes, &opts),
+            Err(SkpError::BudgetExceeded(_))
+        ));
+    }
+
+    #[test]
+    fn curve_points_share_the_mesh_vertex_budget() {
+        let line = SkpCurveOut {
+            id: "line".into(),
+            name: "Line".into(),
+            layer: "Layer0".into(),
+            color: [1, 2, 3],
+            points: vec![[3.0, 0.0, 0.0], [4.0, 0.0, 0.0], [4.0, 1.0, 0.0]],
+            closed: false,
+        };
+        let bytes = export_skp_bytes(
+            &[cube_mesh()],
+            &[line],
+            &test_layers(),
+            &SkpExportOptions::default(),
+        )
+        .unwrap();
+        let scene = import_skp_bytes(&bytes, &SkpImportOptions::default()).unwrap();
+        let mesh_count: usize = scene.meshes.iter().map(|m| m.positions.len()).sum();
+        let curve_count: usize = scene.curves.iter().map(|c| c.points.len()).sum();
+        assert!(mesh_count > 0 && curve_count > 0);
+        let mut opts = SkpImportOptions {
+            max_vertices: mesh_count + curve_count,
+            ..Default::default()
+        };
+        assert!(import_skp_bytes(&bytes, &opts).is_ok());
+        opts.max_vertices -= 1;
         assert!(matches!(
             import_skp_bytes(&bytes, &opts),
             Err(SkpError::BudgetExceeded(_))
