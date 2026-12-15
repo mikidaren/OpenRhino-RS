@@ -63,3 +63,29 @@ it("rejects either proposed ID occupied by a non-curve model owner without rewri
    expect([source,other]).toEqual(before);
  }
 });
+
+it("replaces one current edge by exactly three ordered nonoverlapping intervals using two receipts",()=>{
+ const a=original(),neighbor=line("other",[0,3,0],[4,3,0]),live=scope(neighbor,a);
+ const lo:Pt=[1,0,0],hi:Pt=[2.5,0,0];
+ const hit=(point:Pt)=>({curve:a,segmentIndex:0,point});
+ const draft=line("not-stored",lo,hi,"Active");
+ const p=planSuperLineSplit(live,draft,hit(lo),0,hit(hi));
+ if(p?.kind!=="interior-split")throw Error("unexpected");
+ expect(p.curves).toHaveLength(4);
+ expect(p.curves[0]).toBe(neighbor);
+ expect(p.curves.slice(1).map(c=>c.points.map(v=>v.x))).toEqual([[0,1],[1,2.5],[2.5,4]]);
+ expect(p.curves.slice(1).every(c=>c.layer===a.layer&&c.color===a.color)).toBe(true);
+ expect(p.lineage.ids).toEqual(["source","source/superline/1,0,0","source/superline/2.5,0,0"]);
+ expect(planSuperLineSplit(live,line("different",hi,lo),hit(hi),0,hit(lo))).toEqual(p);
+ expect(a.points[1]!.x).toBe(4);
+ for(const id of p.lineage.ids)expect(planSuperLineSplit({...live,modelIds:new Set([id])},draft,hit(lo),0,hit(hi))).toEqual({kind:"id-conflict"});
+ expect(planSuperLineSplit(live,draft,hit(lo),0)).toEqual({kind:"overlap"});
+ expect(planSuperLineSplit(live,line("off-edge",lo,[2,0.01,0]),hit(lo),0,hit([2,0.01,0]))).toBeNull();
+ expect(planSuperLineSplit(live,draft,hit(lo),0,{...hit(hi),curve:structuredClone(a)})).toEqual({kind:"overlap"});
+ expect(planSuperLineSplit(live,draft,hit(lo),0,hit([2,0,0]))).toEqual({kind:"overlap"});
+ expect(planSuperLineSplit(live,line("same",lo,lo),hit(lo),0,hit(lo))).toBeNull();
+ const sliver:Pt=[1.000000001,0,0];
+ expect(planSuperLineSplit(live,line("short",lo,sliver),hit(lo),0,hit(sliver))).toEqual({kind:"overlap"});
+ expect(planSuperLineSplit({...live,canEdit:()=>false},draft,hit(lo),0,hit(hi))).toEqual({kind:"unauthorized-overlap"});
+ expect(planSuperLineSplit({...live,canEdit:()=>false},line("free",lo,[2,1,0]),hit(lo),0,hit([2,1,0]))).toBeNull();
+});

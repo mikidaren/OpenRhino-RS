@@ -35,7 +35,8 @@ export function createSuperLineAuthority() {
   };
 }
 type SplitPlan =
-  | {kind:"overlap"|"id-conflict"}
+  | {kind:"interior-split";curves:CurveData[];lineage:{oldId:string;ids:[string,string,string];points:[Pt,Pt]}}
+  | {kind:"overlap"|"id-conflict"|"unauthorized-overlap"}
   | {kind:"split";curves:CurveData[];lineage:{oldId:string;firstId:string;secondId:string;point:Pt}};
 type Scope = {
   curves:readonly CurveData[];
@@ -52,27 +53,55 @@ export function planSuperLineSplit(
   stroke:CurveData,
   receipt:SuperLineEdgeReceipt,
   endpoint:0|1,
+  oppositeReceipt?:SuperLineEdgeReceipt,
 ):SplitPlan|null {
   const source=receipt.curve;
   if(receipt.segmentIndex!==0||!validLine(source)||!validLine(stroke)||source===stroke||
-      receipt.point.length!==3||!receipt.point.every(Number.isFinite)||!scope.canEdit(source)||
+      (!oppositeReceipt&&!scope.canEdit(source))||
+      receipt.point.length!==3||!receipt.point.every(Number.isFinite)||
       scope.curves.filter(c=>c.id===source.id).length!==1||!scope.curves.includes(source)||
       !equal(toPt(stroke.points[endpoint]!),receipt.point))return null;
-  if(scope.curves.some(c=>c.id===stroke.id)||scope.modelIds?.has(source.id)||
-    scope.modelIds?.has(stroke.id))return {kind:"id-conflict"};
+  const idsConflict=()=>scope.curves.some(c=>c.id===stroke.id)||scope.modelIds?.has(source.id)||
+    scope.modelIds?.has(stroke.id);
+  if(!oppositeReceipt&&idsConflict())return {kind:"id-conflict"};
   const [a,b]=source.points.map(toPt),p=receipt.point;
   const edge=subPt(b!,a!),length=lengthPt(edge);
   if(!(length>0&&Number.isFinite(length)))return null;
-  const dir=scalePt(edge,1/length),fromA=subPt(p,a!);
-  const scalar=dotPt(fromA,dir),t=scalar/length;
+  const dir=scalePt(edge,1/length);
+  const isInterior=(point:Pt)=>{
+    if(point.length!==3||!point.every(Number.isFinite)) return false;
+    const local=subPt(point,a!),t=dotPt(local,dir)/length;
+    return Number.isFinite(t)&&t>1e-6&&t<1-1e-6&&
+      lengthPt(crossPt(local,dir))<=64*Number.EPSILON*Math.max(1,length)&&
+      point.every((v,k)=>a![k]!==b![k]||a![k]===v);
+  };
   // Certify current 3D geometry independently of the pick radius. Reject
   // endpoint slivers (any ordinary End hit still draws without a split).
-  if(!Number.isFinite(t)||t<=1e-6||t>=1-1e-6||
-      lengthPt(crossPt(fromA,dir))>64*Number.EPSILON*Math.max(1,length)||
-      p.some((v,k)=>a![k]===b![k]&&a![k]!==v))return null;
-  const leg=subPt(toPt(stroke.points[endpoint===0?1:0]!),p),legLength=lengthPt(leg);
+  if(!isInterior(p))return null;
+  const q=toPt(stroke.points[endpoint===0?1:0]!);
+  const leg=subPt(q,p),legLength=lengthPt(leg);
   if(!(legLength>1e-12&&Number.isFinite(legLength)))return null;
-  if(lengthPt(crossPt(leg,dir))<=64*Number.EPSILON*Math.max(1,legLength))return {kind:"overlap"};
+  if(lengthPt(crossPt(leg,dir))<=64*Number.EPSILON*Math.max(1,legLength)){
+    // Without a fresh second receipt, retain the existing overlap refusal.
+    if(oppositeReceipt?.curve!==source||oppositeReceipt.segmentIndex!==0||
+        !equal(q,oppositeReceipt.point)||!isInterior(q)||
+        Math.abs(dotPt(leg,dir))/length<=1e-6)return scope.canEdit(source)?{kind:"overlap"}:null;
+    if(!scope.canEdit(source))return {kind:"unauthorized-overlap"};
+    if(idsConflict())return {kind:"id-conflict"};
+    const [lo,hi]=dotPt(leg,dir)>0?[p,q]:[q,p];
+    const idAt=(point:Pt)=>source.id+"/superline/"+point.join(",");
+    const ids:[string,string,string]=[source.id,idAt(lo),idAt(hi)];
+    if(new Set(ids).size!==3||ids.slice(1).some(id=>id===stroke.id||
+       scope.curves.some(c=>c.id===id)||scope.modelIds?.has(id)))return {kind:"id-conflict"};
+    const pieces:CurveData[]=[
+      {...source,points:[{...source.points[0]!},toVec3(lo)]},
+      {...source,id:ids[1],name:scope.nextName((source.name||"Line")+" middle"),points:[toVec3(lo),toVec3(hi)]},
+      {...source,id:ids[2],name:scope.nextName((source.name||"Line")+" end"),points:[toVec3(hi),{...source.points[1]!}]},
+    ];
+    return {kind:"interior-split",curves:scope.curves.flatMap(c=>c===source?pieces:[c]),
+      lineage:{oldId:source.id,ids,points:[[...lo],[...hi]]}};
+  }
+  if(oppositeReceipt)return null;
   // Canonical parent-start retains the original object ID. The other ID derives
   // from the exact junction (not pixels, elapsed time, or click direction).
   const childId=source.id+"/superline/"+p.join(",");

@@ -2,6 +2,7 @@ import { Plane, Ray, Vector3 } from "three";
 import type { armSketchPushPull } from "../app/rhino/sketchPushPull";
 import { isCommandImeKey } from "../rhino/commandPhysicalKeys";
 import type { SubObjectSelection, TriMeshData } from "../types/blueprint";
+import { createSketchPullPaintLease, sketchPullNumericKey } from "./sketchPullNumeric";
 import type { PointerOwner } from "./pointerOwner";
 
 type Tool = NonNullable<ReturnType<typeof armSketchPushPull>>;
@@ -20,6 +21,7 @@ type View = {
   pick(p: Point): {face: SubObjectSelection; source: TriMeshData} | undefined;
   paint(source: TriMeshData, mesh: TriMeshData, rendered: () => void): void;
   clear(): void;
+  parseDistance?(text:string): number|null;
   hint(en: string, zh: string, distance?: number): void;
 };
 
@@ -68,12 +70,18 @@ export function installSketchPull(canvas: HTMLCanvasElement, view: View) {
   let target: { face: SubObjectSelection; source: TriMeshData; start: Point; distance: NonNullable<ReturnType<typeof pullProjection>>; key: string } | undefined;
   let pending: Point | undefined, sampled: Point | undefined, displayed: Sample;
   let swallowDoubleClick = false, consumedEnter = false, dragged = false;
+  let numeric="", numericDirty=false;
+  const paintLease=createSketchPullPaintLease();
+  const distanceHint=()=>view.hint("Move along the normal or type a height · Esc cancels",
+    "沿法线移动鼠标，或输入高度 · Esc 取消");
 
   function end() {
     if (!tool) return;
     tool.cancel();
     tool = undefined;
     cancelAnimationFrame(frame);
+    paintLease.invalidate();
+    numeric="";numericDirty=false;
     if (press) {
       view.owner.end("canvas", press.pointerId);
       if (canvas.hasPointerCapture(press.pointerId)) canvas.releasePointerCapture(press.pointerId);
@@ -94,29 +102,41 @@ export function installSketchPull(canvas: HTMLCanvasElement, view: View) {
     return true;
   }
   function confirm() {
-    if (current() && displayed && !pending && tool!.confirm(displayed)) end();
+    if (current() && displayed && !pending && !numericDirty && tool!.confirm(displayed)) end();
+  }
+  function paint(distance:number|null, typed:boolean) {
+    if(!target || !tool) return;
+    const valid=paintLease.begin();
+    const sample=tool.preview(distance);
+    view.clear();
+    if(sample?.kind!=="shell") {
+      if(typed) view.hint(`Height: ${numeric} · enter a valid nonzero length`,`高度：${numeric} · 请输入有效的非零长度`);
+      else distanceHint();
+      return;
+    }
+    view.paint(target.source,sample.mesh,()=>{
+      if(valid()&&!pending&&!numericDirty&&current()) {
+        displayed=sample;
+        if(typed)view.hint(`Typed preview (${numeric}) · Enter to confirm · Esc cancels`,`数字预览（${numeric}）· Enter 确认 · Esc 取消`,sample.distance);
+        else view.hint("Click or Enter to confirm · Esc cancels","单击或 Enter 确认 · Esc 取消",sample.distance);
+      }
+    });
   }
   function tick() {
     if (!current()) return;
     frame = requestAnimationFrame(tick);
-    if (!pending || !target) return;
+    if(numericDirty) {
+      numericDirty=false;
+      if(numeric) paint(view.parseDistance?.(numeric)??null,true);
+      else distanceHint();
+      return;
+    }
+    if (!pending || !target || numeric) return;
     sampled = pending;
     pending = undefined;
     const ray = view.ray(sampled);
     const distance = ray && delta(sampled, target.start) >= 3 ? target.distance(ray) : null;
-    const sample = tool!.preview(distance);
-    view.clear();
-    if (sample?.kind !== "shell") {
-      view.hint("Move along the normal · Esc cancels", "沿法线移动鼠标 · Esc 取消");
-      return;
-    }
-    const at = sampled;
-    view.paint(target.source, sample.mesh, () => {
-      if (!pending && sampled === at && current()) {
-        displayed = sample;
-        view.hint("Click or Enter to confirm · Esc cancels", "单击或 Enter 确认 · Esc 取消", sample.distance);
-      }
-    });
+    paint(distance,false);
   }
   function start() {
     if (tool || view.owner.mode !== "idle" || document.activeElement !== canvas ||
@@ -134,13 +154,23 @@ export function installSketchPull(canvas: HTMLCanvasElement, view: View) {
     if (document.activeElement !== canvas || e.defaultPrevented || isCommandImeKey(e)) return;
     if (e.key === "Enter" && e.repeat && consumedEnter) { consume(e); return; }
     consumedEnter = false;
-    if (e.ctrlKey || e.metaKey || e.altKey || e.shiftKey) { end(); return; }
+    if(e.key==="Shift" && tool && target && view.parseDistance) return; // allow the physical + key
+    const nextNumber=tool && target && view.parseDistance && !press ? sketchPullNumericKey(numeric,e.key):undefined;
+    if (e.ctrlKey || e.metaKey || e.altKey || (e.shiftKey && nextNumber===undefined)) { end(); return; }
     if (!tool) {
       if (e.key.toLowerCase() === "p" && !e.repeat && start()) consume(e);
       return;
     }
     consume(e);
     if (e.repeat) return;
+    if(nextNumber!==undefined) {
+      numeric=nextNumber;
+      numericDirty=true;pending=sampled=displayed=undefined;
+      paintLease.invalidate();view.clear();tool.preview(null);
+      if(numeric)view.hint(`Height: ${numeric} · updating preview`,`高度：${numeric} · 正在更新预览`);
+      else distanceHint();
+      return;
+    }
     if (e.key === "Escape" || e.key === " ") end();
     if (e.key === "Enter") { consumedEnter = true; if (!press) confirm(); }
   }
@@ -163,6 +193,7 @@ export function installSketchPull(canvas: HTMLCanvasElement, view: View) {
           // Dragging is not confirmation. Revoke the old receipt even
           // when the pointer returns to its starting pixel before release.
           pending = sampled = displayed = undefined;
+          paintLease.invalidate();numericDirty=Boolean(numeric);
           tool?.preview(null);
           view.clear();
           view.hint("Move to preview again · Esc cancels", "移动鼠标重新预览 · Esc 取消");
@@ -170,10 +201,10 @@ export function installSketchPull(canvas: HTMLCanvasElement, view: View) {
       }
       return;
     }
-    if (!tool || !target || (sampled && !pending && delta(e,sampled) === 0)) return;
+    if (!tool || !target || numeric || (sampled && !pending && delta(e,sampled) === 0)) return;
     consume(e);
     displayed = undefined;
-    pending = e;
+    paintLease.invalidate();pending = e;
   }
   function up(e: PointerEvent) {
     if (!press || press.pointerId !== e.pointerId) return;
@@ -193,7 +224,7 @@ export function installSketchPull(canvas: HTMLCanvasElement, view: View) {
       try {
         if (tool!.select(hit.source)) {
           target = { ...hit, start:e, distance, key:view.key() };
-          view.hint("Move along the normal · Esc cancels", "沿法线移动鼠标 · Esc 取消");
+          distanceHint();
           return;
         }
       } catch { /* Incomplete or invalid region: stay in pick mode. */ }

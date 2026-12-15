@@ -3549,25 +3549,54 @@ export default function App() {
           const edge={...outcome.newCurves[0]!,id:uid("crv"),layer,name:uniqueCurveName("Line"),
             color:outcome.newCurves[0]!.color || [61,211,245] as Pt};
           const prior=previous?.edges===null ? null : previous?.edges ?? [];
-          const anchors=([previous?.anchor,edgeReceipt] as const)
-            .flatMap((receipt,i)=>receipt&&canSplit(receipt.curve)&&!prior?.includes(receipt.curve)
+          const trusted=([previous?.anchor,edgeReceipt] as const)
+            .flatMap((receipt,i)=>receipt&&!prior?.includes(receipt.curve)
               ? [{receipt,endpoint:i as 0|1}] : []);
-          const anchor=anchors.length===1||anchors.every(a=>a.receipt.curve===anchors[0]?.receipt.curve) ? anchors[0] : undefined;
+          const sameEdge=trusted.length===2&&trusted[0]?.receipt.curve===trusted[1]?.receipt.curve;
+          const editable=trusted.filter(({receipt})=>canSplit(receipt.curve));
+          const anchor=sameEdge ? trusted[0] : editable.length===1 ? editable[0] : undefined;
+          const opposite=sameEdge ? trusted[1]?.receipt : undefined;
           const split=anchor&&planSuperLineSplit({
             curves:sceneCurvesRef.current,canEdit:canSplit,nextName:name=>uniqueCurveName(name+" segment"),
             modelIds:new Set([...allMeshesNow(),...(resultRef.current?.curves??[]),
               ...blockInstancesRef.current,...annotationsRef.current,...sceneLightsRef.current,...clippingSectionsRef.current,
               ...referenceImagesRef.current,...documentStore.getSnapshot().cadLineReferences].flatMap(o=>o.id ? [o.id] : [])
               .concat(deletedMeshIdsRef.current,[...blockObjectMapRef.current.keys()])),
-          },edge,anchor.receipt,anchor.endpoint);
+          },edge,anchor.receipt,anchor.endpoint,opposite);
+          if(opposite&&anchor&&canSplit(anchor.receipt.curve)&&!split){
+            log("info",zh?"SuperLine：分割需要同一线段的两个有效内部捕捉点。未改动。"
+              :"SuperLine: splitting requires two valid interior snaps on the same edge. Nothing changed.");
+            return;
+          }
           if(split?.kind==="id-conflict"){
             log("error",zh?"SuperLine：目标编号与现有模型对象冲突，未改动。"
               :"SuperLine: an existing model object has a conflicting ID. Nothing changed.");
             return;
           }
+          if(split?.kind==="unauthorized-overlap"){
+            // End this refused stroke so the status bar shows the reason, not a stale point prompt.
+            pencilDraft.current=undefined;
+            interactiveSessionRef.current=null;setInteractiveSession(null);
+            log("info",zh?"SuperLine：目前只能分割本次会话中用 SuperLine 创建的线。未添加重叠边。"
+              :"SuperLine can only split lines drawn with SuperLine in this session. No overlapping edge added.");
+            return;
+          }
           if(split?.kind==="overlap"){
             log("info",zh?"SuperLine：该段与已有线重合。请点选其他方向，未添加重复边。"
               :"SuperLine: this segment overlaps an existing line. Pick another direction; no duplicate edge added.");
+            return;
+          }
+          if(split?.kind==="interior-split"){
+            const next=outcome.session,[,middleId]=split.lineage.ids;
+            interactiveSessionRef.current=next;setInteractiveSession(next);
+            commit({sceneCurves:split.curves,selectedCurveIds:[middleId],selectedMeshIds:[]});
+            for(const c of sceneCurvesRef.current)if(c.id&&split.lineage.ids.includes(c.id))superLines.record(documentStore.session,c);
+            lastCreatedIdsRef.current=[middleId];
+            lastCurveRef.current=sceneCurvesRef.current.find(c=>c.id===middleId)??null;
+            remember(next,null);
+            log("result",zh?"已将原线分成三条可独立编辑的边。一次撤销可恢复。"
+              :"Split the existing line into three editable edges. Undo restores the original.");
+            lastInteractiveCommitAtRef.current=performance.now();
             return;
           }
           if(split?.kind==="split"){
