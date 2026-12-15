@@ -423,6 +423,8 @@ export interface InteractiveSessionState {
   sketchPencil?: boolean;
   /** Captured for a two-corner Rectangle on an explicitly set CPlane. */
   rectanglePlane?: import("../viewport/cplane").CPlaneState;
+  /** Frozen work plane for center-first arc preview, snaps, and commit. */
+  centerArcPlane?: import("../viewport/cplane").CPlaneState;
   /** SU-only: the confirmed rectangle births a face in this document/layer. */
   sketchRectangleFace?: { session: object; revision: number; layer: string };
   sketchCircleFace?: InteractiveSessionState["sketchRectangleFace"];

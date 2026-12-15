@@ -126,6 +126,12 @@ export const RHINO_COMMAND_CATALOG: RhinoCommandSpec[] = [
     interactive: true,
   }),
   c({
+    name: "ArcCenter", aliases: ["CenterArc"], category: "Curve",
+    summary: "Pick center, start and end direction on the current construction plane",
+    prompt: "ArcCenter — pick center, start and end direction (Direction=CW or CCW)",
+    options: [opt("Direction", "string", "CCW")],
+  }),
+  c({
     name: "Rectangle", aliases: ["Rec", "Rect"], category: "Curve",
     summary: "Create a rectangle by corner, width and height",
     prompt: "Rectangle options — enter dimensions or press Enter/Space to accept",

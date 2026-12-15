@@ -4131,9 +4131,10 @@ export default function App() {
       facePlane?: InteractiveSessionState["facePlane"],
       allowSketchCircleFace = false,
     ) => {
-      const rectanglePlane = cameraPresetRef.current === "perspective" && viewportLayoutRef.current === "single"
+      const drawingPlane = commandName==="ArcCenter" ||
+        (cameraPresetRef.current === "perspective" && viewportLayoutRef.current === "single")
         ? cplaneRef.current : undefined;
-      const session = startInteractiveSession(commandName, options, targetIds, sourceCurve ?? null, facePlane, rectanglePlane,
+      const session = startInteractiveSession(commandName, options, targetIds, sourceCurve ?? null, facePlane, drawingPlane,
         commandName==="Line" && viewportInteractionProfile()==="sketchup");
       if (commandName === "Rectangle" && viewportInteractionProfile() === "sketchup") {
         session.sketchRectangleFace = {session:documentStore.session, revision:documentStore.revision, layer:activeLayerRef.current};
@@ -8348,7 +8349,13 @@ export default function App() {
       const polarAxis = name==="ArrayPolar" ? parsePolarAxis(options,cplaneRef.current) : undefined;
       if (polarAxis?.error) { log("error",polarAxis.error); return; }
       const polarPick = name==="ArrayPolar" && /^axis\s*=\s*(cplane|worldz)$/i.test(parsed.rawArgs.trim());
-      if ((!parsed.hasExplicitArgs || polarPick) && isInteractiveViewportCommand(name)) {
+      const centerArcPick = name==="ArcCenter" && !parsed.inMacro &&
+        (!parsed.hasExplicitArgs || /^direction\s*=\s*(cw|ccw)$/i.test(parsed.rawArgs.trim()));
+      if(name==="ArcCenter"&&!centerArcPick){
+        log("error","ArcCenter: start the viewport tool with no arguments, or Direction=CW/CCW.");
+        return;
+      }
+      if ((!parsed.hasExplicitArgs || polarPick || centerArcPick) && isInteractiveViewportCommand(name)) {
         const transformCommandNames = new Set(["Move", "Copy", "Rotate", "Scale", "Scale1D", "Scale2D", "Mirror", "ArrayLinear", "ArrayPolar", "Array"]);
         if (transformCommandNames.has(name)) {
           const targetIds = resolveSelected().map((m) => m.id);
@@ -13725,6 +13732,9 @@ export default function App() {
     if (interactionProfile!=="sketchup" || !sketchUpTrayOpen) stopSketchUpMaterialPick();
   },[interactionProfile,sketchUpTrayOpen,stopSketchUpMaterialPick]);
   const sketchUpTrayVisible=interactionProfile==="sketchup" && layoutMode!=="blueprint" && sketchUpTrayOpen;
+  // Keep the real inspector slot (rail or dock) at its usual width under
+  // an unpinned overlay. Visibility removes its controls, not its layout.
+  const sketchUpTrayFloating=sketchUpTrayVisible && !sketchUpTrayPinned;
   useLayoutEffect(()=>{
     const lease=sketchUpObjectPaintLease.current;
     if(lease&&(!sketchUpTrayVisible || sketchUpTrayClosedSections.includes("materials") ||
@@ -14758,7 +14768,7 @@ export default function App() {
         </div>
 
         {/* ======================= Right Dock ======================= */}
-        {sketchUpTrayVisible ? (
+        {sketchUpTrayVisible && (
           <Suspense fallback={null}>
             <SketchUpWorkbenchTray language={lang} options={rhinoOptions}
               pinned={sketchUpTrayPinned} onPinnedChange={setSketchUpTrayPinned}
@@ -14783,11 +14793,14 @@ export default function App() {
               }}
             />
           </Suspense>
-        ) : rightDockOpen ? (
+        )}
+        {(!sketchUpTrayVisible || sketchUpTrayFloating) && (rightDockOpen ? (
           <aside
             className="right-dock"
             aria-label="Rhino dock"
+            aria-hidden={sketchUpTrayFloating || undefined}
             style={{
+              visibility: sketchUpTrayFloating ? "hidden" : undefined,
               flex: "none",
               width: 260,
               minWidth: 260,
@@ -14913,6 +14926,8 @@ export default function App() {
           </aside>
         ) : (
           <nav className="right-rail" aria-label={lang === "zh-CN" ? "检查器侧栏" : "Rhino inspector rail"}
+            aria-hidden={sketchUpTrayFloating || undefined}
+            style={{visibility:sketchUpTrayFloating ? "hidden" : undefined}}
             onKeyDown={stopViewportToolKeys}
           >
             {interactionProfile==="sketchup" && layoutMode!=="blueprint" && <button type="button"
@@ -14967,7 +14982,7 @@ export default function App() {
               <ChevronLeft size={15} />
             </button>
           </nav>
-        )}
+        ))}
       </main>
 
       <Suspense fallback={null}>

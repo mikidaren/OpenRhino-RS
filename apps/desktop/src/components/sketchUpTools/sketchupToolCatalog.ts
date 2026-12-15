@@ -55,7 +55,7 @@ export const SKETCHUP_MAIN_TOOL_GROUPS:SketchupToolGroup[]=[
     off("rotated",["Rotated rectangle","旋转矩形"],["The three-pick angled rectangle is not connected.","尚未接入三点旋转矩形。"]),
     cmd("circle",["Circle","圆"],"Circle","C"),
     cmd("polygon",["Polygon","多边形"],"Polygon"),
-    off("arcCenter",["Center arc","圆心弧"],["The dedicated center-arc button is not connected.","尚未接入独立圆心弧工具。"]),
+    cmd("arcCenter",["Center arc","圆心弧"],"ArcCenter",undefined,["Pick center, start and end direction on the construction plane.","在施工平面依次拾取圆心、起点与末端方向。"]),
     cmd("arc",["2-point arc","两点圆弧"],"Arc","A",["Pick start, end, then bulge point.","依次拾取起点、终点和弧上点。"]),
     off("arcThree",["3-point arc","三点圆弧"],["This start–through–end picking order is not connected.","尚未接入起点—中间点—终点的取点顺序。"]),
     off("pie",["Pie","扇形"],["The pie sector tool is not connected.","尚未接入闭合扇形。"]),

@@ -11,13 +11,14 @@ import { polarInput, validPolarAngle, validPolarCount } from "./arrayPolarInput"
 import type { CurveData, InteractivePreview, InteractiveSessionState, PickConstraint, RhinoUnitSystem, TriMeshData, Vec3 } from "../types/blueprint";
 import { createCurvePrimitive, createPrimitiveMesh, extrudeCurveLocal, transformMeshLocal } from "../api/bridge";
 import { extrusionOffset } from "./extrusionDistance";
+import { arcPointOnPlane, centerArcOnPlane, readCenterArcDirection } from "./centerArc";
 import { formatMeasurement, parseModelLength } from "../core/measurement";
 
 type Pt = [number, number, number];
 
 export const INTERACTIVE_VIEWPORT_COMMANDS: ReadonlySet<string> = new Set([
   "Rectangle", "Box", "Circle", "Cylinder", "Sphere", "Cone", "Torus", "Plane", "Line", "Polyline",
-  "InterpCrv", "Arc", "Polygon", "Move", "Copy", "Rotate", "Scale", "Scale1D", "Scale2D", "Mirror", "ExtrudeCrv", "Distance",
+  "InterpCrv", "Arc", "ArcCenter", "Polygon", "Move", "Copy", "Rotate", "Scale", "Scale1D", "Scale2D", "Mirror", "ExtrudeCrv", "Distance",
   "ArrayLinear", "ArrayPolar", "Array",
   "Dot", "Text", "Leader", "Dim", "DimAligned", "PointLight", "Spotlight",
 ]);
@@ -92,6 +93,7 @@ function extrusionOptionMetres(s: InteractiveSessionState): number | null {
 }
 function isYes(v: string | undefined): boolean { return ["yes", "true", "1", "on"].includes((v ?? "").trim().toLowerCase()); }
 function centerYes(s: InteractiveSessionState): boolean { return isYes(optVal(s.options, ["Center"])); }
+const centerArcDirection=(s:InteractiveSessionState)=>readCenterArcDirection(optVal(s.options,["Direction"]))??"CCW";
 const COPY_TRANSFORM_COMMANDS: readonly string[] = ["Scale1D", "Scale2D", "Scale", "Rotate", "Mirror"];
 function copyYes(s: InteractiveSessionState): boolean { return isYes(optVal(s.options, ["Copy"])); }
 function scale1D(base: Pt, reference: Pt, target: Pt, factor?: string) {
@@ -165,6 +167,8 @@ function derive(s: InteractiveSessionState): Pick<InteractiveSessionState, "step
       ? P(n, n ? "OnFace · Next point (Close):" : "OnFace · Start point on selected face:", cplane(), n >= 2)
       : P(n, n === 0 ? "Start point of polyline:" : "Next point of polyline:", cplane(), n >= 2);
     case "InterpCrv": return P(n, n === 0 ? "Start point of curve:" : "Next point of curve:", cplane(), n >= 2);
+    case "ArcCenter":
+      return P(Math.min(n,2),["Center of arc:","Arc start point:","Arc end direction:"][Math.min(n,2)]!);
     case "Arc":
       if (cen) return P(Math.min(n, 2), ["Center point of arc:", "Start point of arc:", "End point of arc:"][Math.min(n, 2)] as string);
       return P(Math.min(n, 2), ["Start point of arc:", "End point of arc:", "Point on arc:"][Math.min(n, 2)] as string);
@@ -266,6 +270,14 @@ export function startInteractiveSession(
         area >= Math.max(1e-9, Math.hypot(...xAxis) * Math.hypot(...yAxis) * 1e-12)) {
       base.rectanglePlane = normalizeCPlane(rectanglePlane);
     }
+  }
+  if(cmd==="ArcCenter"){
+    const frame=rectanglePlane??WORLD_TOP_CPLANE;
+    const {origin,xAxis,yAxis}=frame;
+    const area=Math.hypot(...crossPt(xAxis,yAxis));
+    const scale=Math.hypot(...xAxis)*Math.hypot(...yAxis);
+    if(origin.every(Number.isFinite)&&Number.isFinite(area)&&area>=Math.max(1e-9,scale*1e-12))
+      base.centerArcPlane=normalizeCPlane(frame);
   }
   return withDerived(base);
 }
@@ -755,6 +767,18 @@ export function applyInteractivePoint(
       return picked.length < 3 ? continueOut(cloneSession(session, picked)) : commitFromPoints(session, picked, activeLayer);
     case "Box": case "Cylinder": case "Cone": case "Arc":
       return picked.length < 3 ? continueOut(cloneSession(session, picked)) : commitFromPoints(session, picked, activeLayer);
+    case "ArcCenter": {
+      const frame=session.centerArcPlane;
+      if(!frame)return cancelOut("ArcCenter: no valid construction plane.");
+      if(!arcPointOnPlane(frame,pt))return continueOut(session,{logMessage:"ArcCenter: pick a point on the captured construction plane."});
+      if(picked.length===1)return continueOut(cloneSession(session,picked));
+      if(dist(picked[0]!,pt)<=1e-9)return continueOut(session,{logMessage:"ArcCenter: the point must differ from the center."});
+      if(picked.length===2)return continueOut(cloneSession(session,picked));
+      const direction=centerArcDirection(session);
+      const arc=centerArcOnPlane(frame,picked[0]!,picked[1]!,pt,direction);
+      return arc?commitOut({newCurves:[arc.curve],logMessage:`ArcCenter: radius ${fmt(arc.radius)} · ${fmt(Math.abs(arc.sweepRadians)*180/Math.PI)}° ${direction}.`})
+        :continueOut(session,{logMessage:"ArcCenter: choose a distinct, nonzero end direction."});
+    }
     case "Polyline": case "InterpCrv":
       if (session.facePlane) {
         const lock = session.facePlane;
@@ -961,6 +985,18 @@ export function computeInteractivePreview(
       const last = picked[picked.length - 1] as Pt;
       guide(last, cursor);
       labelAt(`L ${fmt(dist(last, cursor))} ∠ ${fmt(angleDeg(sub(cursor, last)))}°`, cursor);
+      break;
+    }
+    case "ArcCenter": {
+      const frame=session.centerArcPlane;
+      if(!frame||!p0||!arcPointOnPlane(frame,cursor))break;
+      const direction=centerArcDirection(session);
+      guide(p0,cursor);
+      if(!p1){labelAt(`R ${fmt(dist(p0,cursor))}`,cursor);break;}
+      const arc=centerArcOnPlane(frame,p0,p1,cursor,direction);
+      if(!arc)break;
+      out.curves.push(arc.curve);
+      labelAt(`R ${fmt(arc.radius)} · ${fmt(Math.abs(arc.sweepRadians)*180/Math.PI)}° ${direction}`,cursor);
       break;
     }
     case "Arc": {
@@ -1260,6 +1296,13 @@ export function applyInteractiveTextInput(
   const lower = text.toLowerCase();
   const cmd = canonical(session.commandName);
 
+  if(cmd==="ArcCenter"&&/^(?:direction\s*=|cw$|ccw$)/i.test(text)){
+    const direction=readCenterArcDirection(text.replace(/^direction\s*=\s*/i,""));
+    if(!direction)return continueOut(session,{logMessage:"ArcCenter: Direction accepts CW or CCW only."});
+    const next=cloneSession(session);
+    next.options.Direction=direction;
+    return continueOut(next,{logMessage:`ArcCenter: Direction=${direction}`});
+  }
   if (cmd==="ArrayPolar" && /^(?:axis|orientation|rotate|uselastaxis|zoffset|stepangle)\b/i.test(text)) {
     return continueOut(session,{logMessage:"Unsupported live option. Start ArrayPolar Axis=CPlane or Axis=WorldZ. Copies rotate with the array."});
   }

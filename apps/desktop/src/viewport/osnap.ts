@@ -766,7 +766,7 @@ export function usesLineCPlane(preset: CameraPreset, session: InteractiveSession
 }
 
 export function commandDrawingFrame(preset: CameraPreset, session: InteractiveSessionState, cp?: CPlaneState) {
-  return session.rectanglePlane ?? (usesLineCPlane(preset,session,cp) ? cp : undefined);
+  return session.centerArcPlane ?? session.rectanglePlane ?? (usesLineCPlane(preset,session,cp) ? cp : undefined);
 }
 
 /** Shift temporarily inverts Ortho without changing the saved modeling aid. */
@@ -815,7 +815,7 @@ export function computeInteractivePoint(
     const scale = Math.hypot(...xAxis) * Math.hypot(...yAxis);
     if (!origin.every(Number.isFinite) || !Number.isFinite(area) || area < Math.max(1e-9, scale * 1e-12)) return null;
     frame = normalizeCPlane(drawingFrame);
-    const fixedPoint = session.rectanglePlane ? session.pickedPoints[0] : planarPrev;
+    const fixedPoint = session.centerArcPlane ? undefined : session.rectanglePlane ? session.pickedPoints[0] : planarPrev;
     if (fixedPoint) {
       // Move only along the normal; do not shift the local grid origin in U/V.
       const normal = new THREE.Vector3(...cplaneZAxis(frame));
