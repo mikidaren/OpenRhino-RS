@@ -1,0 +1,30 @@
+name: SKP-RUST-03 native visibility
+on:
+  push:
+    branches: [astra/skp-rust-03-cloud-validation]
+permissions:
+  contents: read
+jobs:
+  visibility:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - uses: dtolnay/rust-toolchain@stable
+      - name: Native visibility red and green
+        shell: bash
+        run: |
+          set -euo pipefail
+          f=crates/tomo-skp/src/lib.rs
+          cp "$f" /tmp/fixed.rs
+          git show 743a46ae8bdd093441bf5de7e27e89df8afeeade:"$f" > "$f"
+          set +e
+          cargo test -p tomo-skp native_visibility_ancestors_and_siblings -- --nocapture 2>&1 | tee /tmp/red.log
+          red=${PIPESTATUS[0]}
+          set -e
+          cp /tmp/fixed.rs "$f"
+          echo "RED_EXIT=$red"
+          test "$red" -ne 0
+          grep -F 'test tests::native_visibility_ancestors_and_siblings ... FAILED' /tmp/red.log
+          cargo test -p tomo-skp native_visibility_ancestors_and_siblings -- --nocapture
