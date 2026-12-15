@@ -2,6 +2,8 @@ import {useEffect,useMemo,useRef,useState,type KeyboardEvent,type MouseEvent} fr
 import {parseKnownPreviewLength,type LengthBasis} from "../cad/calibrationRawPreview";
 import type {MixedCadWorkerSession} from "../cad/mixedCadWorkerClient";
 import type {MixedCadEligibility,MixedCadPick,MixedCadReviewReceipt,MixedCadView} from "../cad/mixedCadWorkerProtocol";
+import {MixedCadContourReviewControl} from "./MixedCadContourReviewControl";
+const contourPreviewEnabled=import.meta.env.VITE_TOMO_MIXED_CONTOUR_PREVIEW==="1";
 
 type XY=readonly [number,number];
 type View=MixedCadView;
@@ -190,6 +192,8 @@ export function MixedCadCalibrationPanel({session,summary,zh,onDraft}:{
       {" "}{format(review.metresPerRawUnit)} {t("m/原始单位 · 保留原点。","m/raw unit · preserve source origin.")}<br/>
       {review.counts.LINE} LINE · {review.counts.ARC} ARC · {review.counts.TEXT} TEXT
     </div>}
+    {contourPreviewEnabled && review && <MixedCadContourReviewControl key={review.receipt} session={session}
+      reviewReceipt={review.receipt} zh={zh}/>}
     <button type="button" disabled={!review||isAdopted} onClick={()=>{
       if(review){setIsAdopted(true);publish.current(review);}
     }}>{t("采用比例（仅草稿）","Adopt scale in draft")}</button>

@@ -3,6 +3,7 @@ import {startMixedCadWorker} from "./mixedCadWorkerClient";
 import type {MixedCadWorkerRequest} from "./mixedCadWorkerProtocol";
 import {parseDxfText} from "./tomoCad";
 import fixture from "./fixtures/calibration-line-arc-text.dxf?raw";
+import {syntheticMixedContourPresentation} from "./fixtures/mixedContourPresentationSynthetic";
 
 class QueuedWorker {
   static last:QueuedWorker;
@@ -128,5 +129,104 @@ it("does not enroll a stale CSS frame or accept a pick when resize/paging moves 
   const current=session.pickNamed(pageC,0,0);
   worker.answer(last(worker),{ok:true,witness:"current-marker"});
   await expect(current).resolves.toMatchObject({witness:"current-marker"});
+  session.close();
+});
+
+async function beginReviewed(){
+  const out=await start();
+  const {worker,session}=out;
+  const stage=session.review(input);
+  worker.answer(last(worker),reviewed("review-live"));
+  await stage;
+  return out;
+}
+const contour=(reviewReceipt="review-live")=>({reviewReceipt,evidence:syntheticMixedContourPresentation()});
+
+it("needs a currently reviewed mixed scale, starts with no choice and never consumes adoption or writes",async()=>{
+  const {worker,session}=await beginReviewed();
+  const authored=vi.fn(()=>true);
+  const before=worker.seen.length;
+  await expect(session.previewContours("foreign-review")).rejects.toMatchObject({name:"AbortError"});
+  expect(worker.seen).toHaveLength(before);
+  expect(session.readContourPreview("review-live")).toBeNull();
+  const pending=session.previewContours("review-live"),req=last(worker);
+  expect(req).toMatchObject({op:"contours",payload:{reviewReceipt:"review-live"}});
+  worker.answer(req,contour(),{sourceRevision:999});
+  worker.answer(req,contour(),{requestId:req.requestId-1});
+  worker.answer(req,contour());
+  await expect(pending).resolves.toBe(true);
+  expect(session.readContourPreview("review-live")?.selected).toBeNull();
+  expect(session.readContourPreview("foreign-review")).toBeNull();
+  expect(session.chooseContourPreview("review-live","contour-1")).toBe(true);
+  expect(session.readContourPreview("review-live")?.selected?.holeCount).toBe(1);
+  expect(worker.seen).toHaveLength(before+1);
+  expect(authored).not.toHaveBeenCalled();
+
+  const adopt=session.adopt("review-live",authored);
+  expect(session.readContourPreview("review-live")).toBeNull();
+  expect(session.chooseContourPreview("review-live","contour-1")).toBe(false);
+  expect(last(worker).op).toBe("adopt");
+  worker.answer(last(worker),{curves:[],meshes:[],annotations:[]});
+  await expect(adopt).resolves.toBe(true);
+  expect(authored).toHaveBeenCalledTimes(1);
+  await expect(session.adopt("review-live",authored)).rejects.toMatchObject({name:"AbortError"});
+  session.close();
+});
+
+it("takes only the newest contour reply, and only when the Worker echoes its actual review receipt",async()=>{
+  const {worker,session}=await beginReviewed();
+  const first=session.previewContours("review-live"),a=last(worker);
+  const newest=session.previewContours("review-live"),b=last(worker);
+  worker.answer(a,contour());
+  worker.answer(b,contour("other-review"));
+  await expect(first).resolves.toBe(false);
+  await expect(newest).resolves.toBe(false);
+  expect(session.readContourPreview("review-live")).toBeNull();
+  worker.answer(b,contour());
+  expect(session.readContourPreview("review-live")).toBeNull(); // already consumed response
+  const fresh=session.previewContours("review-live");
+  worker.answer(last(worker),contour());
+  await expect(fresh).resolves.toBe(true);
+  expect(session.readContourPreview("review-live")?.selected).toBeNull();
+  session.close();
+});
+
+it.each(["scale-edit","file-cancel","document-change","close-preview","import"] as const)(
+  "does not show a late preview after %s",async(reason)=>{
+    const {worker,session,aborter,retire}=await beginReviewed();
+    const pending=session.previewContours("review-live");
+    const received=pending.then(value=>value,error=>error);
+    const request=last(worker), apply=vi.fn(()=>true);
+    let importPromise:Promise<boolean>|null=null;
+    if(reason==="scale-edit") session.invalidateDraft();
+    else if(reason==="file-cancel") aborter.abort();
+    else if(reason==="document-change") retire();
+    else if(reason==="close-preview") session.closeContourPreview("review-live");
+    else importPromise=session.adopt("review-live",apply);
+    expect(session.readContourPreview("review-live")).toBeNull();
+    worker.answer(request,contour());
+    if(reason==="close-preview") expect(await received).toBe(false);
+    else expect(await received).toMatchObject({name:"AbortError"});
+    expect(session.readContourPreview("review-live")).toBeNull();
+    expect(session.chooseContourPreview("review-live","contour-1")).toBe(false);
+    expect(apply).not.toHaveBeenCalled();
+    if(importPromise){
+      worker.answer(last(worker),{});
+      await expect(importPromise).resolves.toBe(true);
+      expect(apply).toHaveBeenCalledTimes(1);
+    }
+    session.close();
+  });
+
+it("drops a younger shown preview immediately when the real host fence retires the file/document",async()=>{
+  const {worker,session,retire}=await beginReviewed();
+  const p=session.previewContours("review-live");
+  worker.answer(last(worker),contour());
+  expect(await p).toBe(true);
+  expect(session.chooseContourPreview("review-live","contour-1")).toBe(true);
+  retire();
+  expect(session.canPreviewContours("review-live")).toBe(false);
+  expect(session.readContourPreview("review-live")).toBeNull();
+  expect(session.chooseContourPreview("review-live","contour-1")).toBe(false);
   session.close();
 });

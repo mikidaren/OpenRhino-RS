@@ -1,4 +1,5 @@
 import { calibrateCadByKnownLength } from "./calibrateCadByKnownLength";
+import { buildMixedCadContourEvidence } from "./mixedCadContourEvidence";
 import type { PreviewCalibrationRequest, RawCadCalibrationEndpoint, SourceTag } from "./calibrationRawPreview";
 import { decodeDxfImport } from "./decodeDxfImport";
 import { cadDocumentToScene, parseDxfText, type CadEntity, type CadSceneImportResult } from "./tomoCad";
@@ -242,7 +243,14 @@ async function verifySnapshot(buffer:ArrayBuffer,text:string,parsed:ReturnType<t
     const result=cadDocumentToScene(parsed,{includeLayers:[...selected],unitScaleOverride:k,centerToOrigin:false,curveSegments:ARC_SEGMENTS});
     const verify=(candidate:CadSceneImportResult)=>matchesResult(records,selected,k,candidate);
     if (!verify(result)) return error("CONVERSION_MISMATCH");
-    return {measurement,result,verify};
+    const contourCalibration=Object.freeze({rawLength:measurement.evidence.rawLength,
+      knownMetres:measurement.evidence.knownMetres,metresPerRawUnit:k});
+    // Unwired read-only seam: a future preview uses this *live* strict stage,
+    // not saved curves, Worker tessellation, TEXT, or a scale from the caller.
+    const previewContours=()=>verify(result)
+      ? buildMixedCadContourEvidence(records.filter(record=>selected.has(record.layer)),contourCalibration)
+      : null;
+    return {measurement,result,verify,previewContours};
   }
   return Object.freeze({source,records,lineEndpoint,stage});
 }

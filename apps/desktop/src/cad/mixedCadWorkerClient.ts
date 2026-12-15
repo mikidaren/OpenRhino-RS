@@ -1,4 +1,5 @@
 import type { CadSceneImportResult } from "./tomoCad";
+import { createMixedContourPreviewLease } from "./mixedContourPreviewLease";
 import { sameMixedCadView, type MixedCadPayload, type MixedCadResult, type MixedCadReviewInput,
   type MixedCadView, type MixedCadWorkerCommand, type MixedCadWorkerReply, type MixedCadWorkerRequest,
   type MixedCadWorkerRequestMeta } from "./mixedCadWorkerProtocol";
@@ -27,6 +28,8 @@ export function startMixedCadWorker(buffer:ArrayBuffer,options:Options) {
   const documentLease=crypto.randomUUID();
   const worker=new Worker(new URL("./mixedCadCalibration.worker.ts",import.meta.url),{type:"module"});
   let requestId=0,draftRevision=0,closed=false;
+  let reviewSequence=0, activeReceipt:string|undefined;
+  let contourPreview:ReturnType<typeof createMixedContourPreviewLease>|undefined;
   const pending=new Map<number,Pending>();
 
   function remove(id:number){
@@ -37,6 +40,7 @@ export function startMixedCadWorker(buffer:ArrayBuffer,options:Options) {
   function close(error:unknown=stale()){
     if (closed) return;
     closed=true;
+    contourPreview?.clear();
     options.signal.removeEventListener("abort",onAbort);
     worker.onmessage=worker.onerror=worker.onmessageerror=null;
     worker.terminate();
@@ -62,9 +66,11 @@ export function startMixedCadWorker(buffer:ArrayBuffer,options:Options) {
     else task.fail(Error(data.reason));
   };
 
-  function send<K extends MixedCadWorkerCommand>(op:K,payload:MixedCadPayload<K>,transfer:Transferable[]=[]):Promise<MixedCadResult<K>> {
+  function send<K extends MixedCadWorkerCommand>(op:K,payload:MixedCadPayload<K>,transfer:Transferable[]=[],
+    track?:(meta:MixedCadWorkerRequestMeta)=>boolean):Promise<MixedCadResult<K>> {
     if (!current()) { close(); return Promise.reject(stale()); }
     const meta:MixedCadWorkerRequestMeta={documentLease,sourceRevision:options.sourceRevision,requestId:++requestId,draftRevision};
+    if(track && !track(meta)) return Promise.reject(stale());
     return new Promise<MixedCadResult<K>>((resolve,fail)=>{
       const task:Pending={op,draftRevision,fail,complete:value=>resolve(value as MixedCadResult<K>),
         timeout:setTimeout(()=>close(Error("CAD_MIXED_WORKER_TIMEOUT")),30000)};
@@ -85,11 +91,21 @@ export function startMixedCadWorker(buffer:ArrayBuffer,options:Options) {
   // projection as an unhandled promise; both still reject if awaited.
   void standardDocument.catch(()=>{});
   void ready.catch(()=>{});
-  let reviewSequence=0, activeReceipt:string|undefined;
+  // isCurrent() is the App's live file/document session, revision, marker
+  // and graph fence. The opaque identity is local to this exact Worker
+  // attachment; it must never be sent or saved.
+  const contourDocument={};
+  const contourLease=createMixedContourPreviewLease(()=>current()&&activeReceipt ? {
+    document:contourDocument,documentRevision:options.sourceRevision,documentLease,
+    sourceRevision:options.sourceRevision,draftRevision,reviewReceipt:activeReceipt,
+  }:null);
+  contourPreview=contourLease;
+  const canPreviewContours=(reviewReceipt:string)=>current() && activeReceipt===reviewReceipt;
   let viewSequence=0, previewedView:MixedCadView|undefined;
   function invalidateDraft(){
     draftRevision++;
     activeReceipt=undefined;
+    contourLease.clear();
     for(const [id,task] of pending) if (task.op!=="prepare") remove(id)?.fail(stale());
     if (current()) void send("invalidate",{}).catch(()=>{});
   }
@@ -120,11 +136,42 @@ export function startMixedCadWorker(buffer:ArrayBuffer,options:Options) {
     async review(input:MixedCadReviewInput){
       const seq=++reviewSequence;
       activeReceipt=undefined;
+      contourLease.clear();
       const result=await send("review",{input});
       check();
       if (seq!==reviewSequence) throw stale();
       activeReceipt=result.receipt;
       return result;
+    },
+    canPreviewContours,
+    async previewContours(reviewReceipt:string){
+      if(!canPreviewContours(reviewReceipt)) throw stale();
+      const revision=draftRevision, sequence=reviewSequence;
+      const tracked:{ticket?:NonNullable<ReturnType<typeof contourLease.begin>>}={};
+      const result=await send("contours",{reviewReceipt},[],meta=>{
+        const ticket=contourLease.begin(meta.requestId);
+        if(!ticket) return false;
+        tracked.ticket=ticket;
+        return true;
+      });
+      check(revision);
+      const ticket=tracked.ticket;
+      if(sequence!==reviewSequence || !canPreviewContours(reviewReceipt) || !ticket) throw stale();
+      if(!result || typeof result.reviewReceipt!=="string") return false;
+      // send already verifies the actual Worker transport metadata. The
+      // returned receipt is still obtained from the Worker, not presumed.
+      return contourLease.accept(ticket,{...ticket.key,reviewReceipt:result.reviewReceipt,value:result.evidence});
+    },
+    readContourPreview(reviewReceipt:string){
+      // Reading invalidates a stale host snapshot, even without a reply.
+      const shown=contourLease.read();
+      return canPreviewContours(reviewReceipt) ? shown : null;
+    },
+    chooseContourPreview(reviewReceipt:string,id:string|null){
+      return canPreviewContours(reviewReceipt) && contourLease.choose(id);
+    },
+    closeContourPreview(reviewReceipt:string){
+      if(activeReceipt===reviewReceipt) contourLease.clear();
     },
     /** Consume once. No async gap between the final lease check and commit.
      * A successful host commit may close/abort its own import synchronously. */
@@ -132,6 +179,7 @@ export function startMixedCadWorker(buffer:ArrayBuffer,options:Options) {
       if (receipt!==activeReceipt || !current()) throw stale();
       const revision=draftRevision, sequence=reviewSequence;
       activeReceipt=undefined;
+      contourLease.clear();
       const result=await send("adopt",{receipt});
       check(revision);
       if (sequence!==reviewSequence) throw stale();
