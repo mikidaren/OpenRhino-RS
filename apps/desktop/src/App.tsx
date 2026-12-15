@@ -258,6 +258,7 @@ import type { SessionStepOutcome } from "./rhino/interactive";
 import { interactiveAffine } from "./rhino/interactiveAffine";
 import { includesCurveTargets, editCurves, unsupportedScale2D } from "./rhino/translateCurves";
 import { surfaceExtrusionArgs } from "./rhino/surfaceExtrusionArgs";
+import { createPushPullTextIntent, readPushPullInput } from "./app/rhino/pushPullInput";
 import { explicitExtrusionHeight } from "./rhino/extrusionDistance";
 import { whatCurveLabel } from "./rhino/circularSamples";
 import { explicitScale1D } from "./rhino/scale1dExplicit";
@@ -774,6 +775,7 @@ export default function App() {
 
   const [logs, setLogs] = useState<CommandLogEntry[]>([]);
   const [activePrompt, setActivePrompt] = useState<ActivePromptState | null>(null);
+  const pendingPushPull = useRef<object|null>(null);
   const [lastCommand, setLastCommand] = useState<string | null>(null);
   const [focusRequest, setFocusRequest] = useState<{ seq: number; seedText?: string } | undefined>(undefined);
 
@@ -1231,6 +1233,10 @@ export default function App() {
   const publishPatch = useCallback(
     (patch: Partial<DocSnapshot>, nextScene: ReturnType<typeof documentStore.getSnapshot>, nextOwners?: ReturnType<typeof blockMemberIndex>) => {
       if (patch.referenceImages !== undefined) replaceReferenceImages(patch.referenceImages);
+      if (patch.annotations !== undefined) {
+        annotationsRef.current = patch.annotations;
+        setAnnotations(patch.annotations);
+      }
       if (patch.groups !== undefined) {
         groupsRef.current = patch.groups;
         setGroups(patch.groups);
@@ -9645,26 +9651,63 @@ export default function App() {
         return;
       }
       if (name === "PushPull") {
-        const sub = subObjectRef.current;
+        if (pendingPushPull.current) {
+          pendingPushPull.current=null;
+          setActivePrompt(prev=>prev?.spec.name==="PushPull" ? null : prev);
+        }
+        const sub=subObjectRef.current;
         if (!sub) {
-          log(
-            "info",
-            "Ctrl+Shift+Click any face on a solid to select it, then drag the Gumball or enter PushPull <distance>.",
-          );
+          log("info","Ctrl+Shift+Click any face on a solid to select it, then drag the Gumball or enter PushPull <distance>.");
           setRightDockOpen(true);
           setDockTab("properties");
           return;
         }
-        const raw = findOptString(options, ["Dist", "D", "Value", "Distance"]) ?? "3";
-        const distance = parseModelLength(raw, rhinoOptionsRef.current.units);
-        if (distance == null) { log("error", "PushPull: invalid distance."); return; }
-        const modeRaw = findOptString(options, ["Mode"]);
-        const explicitMode = modeRaw !== undefined && /mode\s*=/i.test(parsed.rawArgs);
-        const extrudeWalls =
-          modeRaw && explicitMode
-            ? !/(extend|move)/i.test(modeRaw)
-            : rhinoOptionsRef.current.modelingAids.pushPullMode !== "extend";
-        handleSubObjectPushPull(sub, distance, extrudeWalls);
+        const settings=rhinoOptionsRef.current;
+        const units=settings.units;
+        const input=readPushPullInput(parsed,units,settings.modelingAids.pushPullMode!=="extend");
+        const zh=settings.appearance.language==="zh-CN";
+        const prompt=zh ? "PushPull：输入非零的有符号距离（如 -500mm 或 2m），Enter 确认，Esc 取消。"
+          : "PushPull: enter a nonzero signed distance (e.g. -500mm or 2m). Enter confirms; Esc cancels.";
+        if (input.kind==="invalid") {
+          log("error",prompt);
+          return;
+        }
+        if (input.kind==="ready") {
+          handleSubObjectPushPull(sub,input.distance,input.extrude);
+          return;
+        }
+        if (parsed.inMacro) {
+          coldIntent.current.stopped=true;
+          log("error",zh ? "PushPull：宏中必须明确输入距离。宏已停止。" : "PushPull requires an explicit distance in a macro. Macro stopped.");
+          return;
+        }
+        const pick=pickedFace.current;
+        const stale=zh ? "PushPull：选择或工程已改变，请重新选面。"
+          : "PushPull: selection or document changed. Select the face again.";
+        if (!pick?.current()) {
+          log("error",stale);
+          return;
+        }
+        const owner={};
+        pendingPushPull.current=owner;
+        const isCurrent=()=>pendingPushPull.current===owner && pickedFace.current===pick &&
+          subObjectRef.current===sub && pick.current() && rhinoOptionsRef.current.units===units &&
+          !interactiveSessionRef.current && !exactRegistry.current;
+        const take=createPushPullTextIntent(units,input.extrude,isCurrent);
+        setActivePrompt({spec:{...spec,prompt,options:[]},values:{},isCurrent,staleMessage:stale,
+          submitText:(text)=>{
+            const reply=take(text);
+            if (reply.kind==="prompt" || reply.kind==="invalid") { log("info",prompt);return; }
+            pendingPushPull.current=null;
+            setActivePrompt(null);
+            if (reply.kind==="stale") { log("error",stale);return; }
+            lastExecutedRef.current=resolveCommandInput(
+              `PushPull Distance=${reply.distance}m Mode=${reply.extrude ? "Extrude" : "Extend"}`);
+            setLastCommand("PushPull");
+            log("command","PushPull "+text);
+            handleSubObjectPushPull(sub,reply.distance,reply.extrude);
+          }});
+        log("info",prompt);
         return;
       }
       if (name === "Inset") {
@@ -10845,8 +10888,7 @@ export default function App() {
         const vecFrom = (p: Pt): Vec3 => ({ x: p[0], y: p[1], z: p[2] });
         const addAnnotation = (annotation: DraftingAnnotation): number => {
           const next = [...annotationsRef.current, annotation];
-          annotationsRef.current = next;
-          setAnnotations(next);
+          commit({annotations:next});
           return next.length;
         };
         const addGeneratedCurves = (label: string, generated: CurveData[]): void => {
@@ -11556,7 +11598,7 @@ export default function App() {
       /* Q-19B: inside a macro (`_Box; _SelAll`) no segment may stall on the
          interactive prompt — run it with explicit (default) args instead. */
       const copyOnly = parsed.spec.name === "Scale1D" && /^copy\s*=\s*(yes|no)$/i.test(parsed.rawArgs);
-      const toExecute = inMacro ? { ...parsed, hasExplicitArgs: true }
+      const toExecute = inMacro ? { ...parsed, hasExplicitArgs: true, inMacro:true }
         : copyOnly ? { ...parsed, hasExplicitArgs: false } : parsed;
       lastExecutedRef.current = { ...toExecute, options: { ...toExecute.options } };
       setLastCommand(parsed.spec.name);
@@ -11661,10 +11703,12 @@ export default function App() {
   const acceptPrompt = useCallback((text = "") => {
     if (!activePrompt) return;
     if (activePrompt.isCurrent && !activePrompt.isCurrent()) {
+      if (activePrompt.spec.name==="PushPull") pendingPushPull.current=null;
       setActivePrompt(null);
-      log("error", "ExtrudeSrf: selection or document changed. Select the surface again.");
+      log("error", activePrompt.staleMessage ?? "ExtrudeSrf: selection or document changed. Select the surface again.");
       return;
     }
+    if (activePrompt.submitText) { activePrompt.submitText(text);return; }
     if (activePrompt.spec.name === "ExtrudeSrf" && !surfaceExtrusionArgs(text, rhinoOptionsRef.current.units)) {
       log("error", activePrompt.spec.prompt);
       return;
@@ -11684,6 +11728,7 @@ export default function App() {
 
   const cancelPrompt = useCallback(() => {
     coldIntent.current = { stopped: false };
+    pendingPushPull.current=null;
     if(exactPreviewCancel()) return;
     if (finishChain("cancel")) return;
     if (subDPostSelectRef.current) {

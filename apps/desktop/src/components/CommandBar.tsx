@@ -21,6 +21,8 @@ import type { AppLanguage } from "../i18n/index";
 
 export interface ActivePromptState {
   isCurrent?: () => boolean;
+  staleMessage?: string;
+  submitText?: (text:string) => void;
   spec: RhinoCommandSpec;
   values: Record<string, string>;
 }
@@ -291,7 +293,7 @@ export default function CommandBar({
     }
     if (activePrompt) {
       const text = value.trim();
-      if (activePrompt.spec.name === "ExtrudeSrf") {
+      if (activePrompt.submitText || activePrompt.spec.name === "ExtrudeSrf") {
         setValue("");
         void onAcceptPrompt(text);
         return;
@@ -752,7 +754,7 @@ export default function CommandBar({
                   e.currentTarget.blur();
                   if (interactiveSession) {
                     if (!submitInteractive("")) void onAcceptPrompt();
-                  } else if (activePrompt?.spec.name === "ExtrudeSrf") {
+                  } else if (activePrompt?.submitText || activePrompt?.spec.name === "ExtrudeSrf") {
                     submitCurrent();
                   } else {
                     void onAcceptPrompt();

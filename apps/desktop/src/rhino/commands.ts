@@ -47,6 +47,9 @@ export interface ParsedCommand {
   rawArgs: string;
   options: Record<string, string>;
   hasExplicitArgs: boolean;
+  /** Parsed user-supplied options only; options also contains catalog defaults. */
+  explicitOptions?: ReadonlySet<string>;
+  inMacro?: boolean;
 }
 
 function opt(
@@ -3348,7 +3351,7 @@ export function resolveCommandInput(
   // Keep both keys if the caller actually supplied both: the edit rejects that ambiguity.
   if (spec.name === "Fill" && !explicit.has("Mode") &&
       [...explicit].some(k => k.toLowerCase() === "facetype")) delete options.Mode;
-  return { spec, rawArgs, options, hasExplicitArgs: rawArgs.length > 0 };
+  return { spec, rawArgs, options, hasExplicitArgs: rawArgs.length > 0, explicitOptions:explicit };
 }
 
 export function suggestCommands(
