@@ -1,0 +1,53 @@
+name: SKP-RUST-05 native format family
+on:
+  push:
+    branches: [astra/skp-rust-05-cloud-validation]
+permissions:
+  contents: read
+jobs:
+  format:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - uses: dtolnay/rust-toolchain@stable
+      - name: Format family red and green
+        shell: bash
+        run: |
+          set -euo pipefail
+          f=crates/tomo-skp/src/lib.rs
+          cp "$f" /tmp/fixed.rs
+          git show dd38e1c85d81ca4f157650e481d03e204e493342:"$f" > "$f"
+          set +e
+          cargo test -p tomo-skp native_format_family_uses_container_evidence -- --nocapture 2>&1 | tee /tmp/red.log
+          red=${PIPESTATUS[0]}
+          set -e
+          cp /tmp/fixed.rs "$f"
+          echo "RED_EXIT=$red"
+          test "$red" -ne 0
+          grep -F 'test tests::native_format_family_uses_container_evidence ... FAILED' /tmp/red.log
+          cargo test -p tomo-skp native_format_family_uses_container_evidence -- --nocapture
+      - name: Public TestUp files and misleading extension
+        shell: bash
+        run: |
+          mkdir -p /tmp/skp-format crates/tomo-skp/examples
+          ROOT='https://raw.githubusercontent.com/SketchUp/testup-2/8d9c2acdb0d4a46f5e2cddc60a2fc4a0f67a09bd/tests/SketchUp%20Ruby%20API'
+          curl -fL --retry 3 "$ROOT/TC_Sketchup_Skp/2021.skp" -o /tmp/skp-format/2021.skp
+          curl -fL --retry 3 "$ROOT/TC_Sketchup_Model/2021_lc.skp" -o /tmp/skp-format/2021_lc.skp
+          sha256sum /tmp/skp-format/*.skp
+          cp /tmp/skp-format/2021.skp /tmp/skp-format/2021.txt
+          cat > crates/tomo-skp/examples/format_probe.rs <<'RS'
+          use tomo_skp::*;
+          fn main() {
+              for (name,version) in [("2021.skp","{21.0.394}"),("2021_lc.skp","{21.0.0}"),("2021.txt","{21.0.394}")] {
+                  let bytes=std::fs::read(format!("/tmp/skp-format/{name}")).unwrap();
+                  let inspected=inspect_skp_bytes(&bytes).unwrap();
+                  println!("FORMAT {name} {}",serde_json::to_string(&inspected).unwrap());
+                  assert_eq!(inspected.is_vff,Some(true));
+                  assert_eq!(inspected.format_family,SkpFormatFamily::Vff);
+                  assert_eq!(inspected.version,version);
+              }
+          }
+          RS
+          cargo run -p tomo-skp --example format_probe
