@@ -107,13 +107,13 @@ import { useGumballSettings, resetGumballPivot } from "../viewport/gumballSettin
 import { objectFrame } from "../viewport/gumballFrame";
 import { extrudeCurveLocal } from "../core/geometry/localOps";
 import {
-  buildSceneCurve,
   buildSceneMesh,
   selectionUpdater,
   resolveHeatmapMeta,
   resolveVertexColors,
 } from "../viewport/materials";
 import type { CurveRecord, MeshRecord } from "../viewport/materials";
+import { CurveDisplayPrefix, type CurveDisplayInput } from "../viewport/curveDisplayPrefix";
 import { buildSceneLightsGroup } from "../viewport/lights";
 import type { SceneLight } from "../viewport/lights";
 import type { UvMappingMode } from "../viewport/uvMapping";
@@ -511,7 +511,8 @@ export default function Viewport3D({
   const studioEnvTextureRef = useRef<THREE.Texture | null>(null);
   const cadDragCounterRef = useRef(0);
   const [exactMeshPass]=useState(()=>new ExactMeshPass());
-  const modelRef = useRef<THREE.Group | null>(null);
+  const [curveDisplay] = useState(() => new CurveDisplayPrefix());
+  const modelRef = useRef<MultiViewModel | null>(null);
   const gridRef = useRef<THREE.Group | null>(null);
   const pivotRef = useRef<THREE.Object3D | null>(null);
   const gumballRef = useRef<RhinoGumball | null>(null);
@@ -3340,6 +3341,7 @@ export default function Viewport3D({
       gumball.dispose();
       gumballRef.current = null;
       exactMeshPass.clear();
+      curveDisplay.clear();
       disposeObject(model);
       disposeObject(previewGroup);
       disposeObject(smartTrackGroup);
@@ -3485,20 +3487,33 @@ export default function Viewport3D({
     const exactPass=exactOrigins && standaloneScene && !result?.meshes.length && !result?.curves.length &&
       !extraCurves.length && !faceMask.current && (!gumballDraggingRef.current || exactDrag) && !gumballSnapshotRef.current
       ? exactMeshPass.begin(model) : undefined;
-    if (!exactPass) exactMeshPass.clear();
-    while (model.children.length > 0) {
-      const child = model.children[0];
-      model.remove(child);
-      disposeObject(child);
+    const meshes: TriMeshData[] = [...(result?.meshes ?? []), ...extraMeshes];
+    const curves: CurveData[] = [...(result?.curves ?? []), ...extraCurves];
+    const visibleCurves: CurveDisplayInput[] = [];
+    let onlyLines = !!standaloneScene && !meshes.length && !result?.curves.length && !!curves.length;
+    curves.forEach((curve, curveIndex) => {
+      if (!curve.points || curve.points.length < 2) return;
+      const curveId = curve.id || "curve_" + curveIndex;
+      if (hiddenCurves.has(curveId)) return;
+      const isLockedCurve = lockedCurves.has(curveId);
+      if (isLockedCurve || curve.kind !== "Line" || curve.closed || curve.bakeSource ||
+          curve.points.length !== 2 || !curve.id) onlyLines = false;
+      visibleCurves.push({
+        standalone: !!standaloneScene && extraCurves[curveIndex - (result?.curves.length ?? 0)] === curve,
+        curve,curveIndex,isLockedCurve,
+      });
+    });
+    const curvePlan = curveDisplay.begin(model,visibleCurves,
+      !exactPass && !!standaloneScene && !meshes.length && !result?.curves.length &&
+      !faceMask.current && !gumballDraggingRef.current && !gumballSnapshotRef.current);
+    if (!exactPass) {
+      exactMeshPass.clear();
+      for (const child of model.detachRootsFrom(curvePlan.prefix)) disposeObject(child);
     }
     const records: MeshRecord[] = [];
     let idleIds: Set<string> | undefined = new Set();
     const pass = createPreviewOrbitPass();
-    const curveRecords: CurveRecord[] = [];
-    const pickCurves: THREE.Object3D[] = [];
 
-    const meshes: TriMeshData[] = [...(result?.meshes ?? []), ...extraMeshes];
-    const curves: CurveData[] = [...(result?.curves ?? []), ...extraCurves];
     meshes.forEach((mesh, meshIndex) => {
       if (hidden.has(mesh.id)) return;
       records.push(
@@ -3534,26 +3549,8 @@ export default function Viewport3D({
     denseOrbit.current = createDenseOrbitPass(records);
     previewOrbit.current = pass;
 
-    let onlyLines = !!standaloneScene && !meshes.length && !result?.curves.length && !!curves.length;
-    curves.forEach((curve, ci) => {
-      if (!curve.points || curve.points.length < 2) return;
-      const curveId = curve.id || "curve_" + ci;
-      if (hiddenCurves.has(curveId)) return;
-      const isLockedCurve = lockedCurves.has(curveId);
-      if (isLockedCurve || curve.kind !== "Line" || curve.closed || curve.bakeSource ||
-          curve.points.length !== 2 || !curve.id) onlyLines = false;
-      const record = buildSceneCurve({
-        standalone: !!standaloneScene && extraCurves[ci - (result?.curves.length ?? 0)] === curve,
-        model,
-        curve,
-        curveIndex: ci,
-        isLockedCurve,
-        isSelectedCurve: false,
-      });
-      if (!record) return;
-      curveRecords.push(record);
-      if (!isLockedCurve) pickCurves.push(record.object);
-    });
+    const curveRecords = curvePlan.build();
+    const pickCurves = curveRecords.filter(record => !lockedCurves.has(record.id)).map(record => record.object);
 
     if (faceMask.current) cancelFaceDrag();
     recordsRef.current = records;
