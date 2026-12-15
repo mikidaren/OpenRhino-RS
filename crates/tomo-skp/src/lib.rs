@@ -334,6 +334,52 @@ fn model_counts(model: &openskp::SkpModel) -> (usize, usize, usize, usize) {
     (definition_count, layer_count, material_count, page_count)
 }
 
+/// Filter source entity IDs before OpenSKP flattens placements. Shared
+/// definitions remain shared; pruning a placement never deletes its definition.
+/// Keep edges used by retained faces for triangulation, but never turn removed
+/// face boundaries into new loose drawing geometry.
+fn filter_source_visibility(raw: &mut openskp::internal::RawParsed, include_hidden_layers: bool) -> (usize, usize, usize) {
+    use openskp::internal::GeometryBuilder;
+    use std::collections::{BTreeMap, BTreeSet};
+    let hidden = &raw.layer_hidden;
+    let names = &raw.layer_id_to_name;
+    let masked = |id: openskp::EntityId| names.get(&id)
+        .and_then(|name| hidden.get(name)).copied().unwrap_or(false);
+    let masked_text = |layer: &str| {
+        layer.parse::<openskp::EntityId>().ok().map(&masked)
+            .unwrap_or_else(|| hidden.get(layer).copied().unwrap_or(false))
+    };
+    let mut counts = (0, 0, 0);
+    let mut filter = |b: &mut GeometryBuilder| {
+        let n = b.instances.len();
+        b.instances.retain(|i| !i.hidden && (include_hidden_layers || !masked_text(&i.layer)));
+        counts.0 += n - b.instances.len();
+        let used = |faces: &BTreeMap<_, openskp::internal::RawFace>| -> BTreeSet<_> {
+            faces.values().flat_map(|f| f.loops.iter().flatten().map(|e| e.edge_id)).collect()
+        };
+        let original_edges = used(&b.faces);
+        let n = b.faces.len();
+        b.faces.retain(|_, f| !f.hidden && (include_hidden_layers ||
+            !f.layer_id.map(&masked).unwrap_or_else(|| masked_text(&f.layer))));
+        counts.1 += n - b.faces.len();
+        b.face_order.retain(|id| b.faces.contains_key(id));
+        let retained_edges = used(&b.faces);
+        let n = b.edges.len();
+        b.edges.retain(|id, _| retained_edges.contains(id) ||
+            (!original_edges.contains(id) && b.edge_flags.get(id).copied().unwrap_or(0) & 1 == 0 &&
+             (include_hidden_layers || !b.edge_layers.get(id).copied().map(&masked).unwrap_or(false))));
+        counts.2 += n - b.edges.len();
+        b.edge_curves.retain(|id, _| b.edges.contains_key(id));
+        b.edge_layers.retain(|id, _| b.edges.contains_key(id));
+        b.edge_flags.retain(|id, _| b.edges.contains_key(id));
+    };
+    filter(&mut raw.root.builder);
+    for d in raw.definitions.values_mut() {
+        filter(&mut d.builder);
+    }
+    counts
+}
+
 /// Import a `.skp` file into TOMO3D scene payload.
 pub fn import_skp_bytes(bytes: &[u8], opts: &SkpImportOptions) -> Result<SkpImportPayload, SkpError> {
     if bytes.is_empty() {
@@ -352,7 +398,10 @@ pub fn import_skp_bytes(bytes: &[u8], opts: &SkpImportOptions) -> Result<SkpImpo
     let parse_opts = openskp::observability::ParseOptions::default();
     let model = openskp::parse_skp(bytes, &parse_opts)
         .map_err(|e| SkpError::InvalidSkp(format!("openskp parse failed: {e}")))?;
-    let scene = openskp::build_scene(bytes, &parse_opts)
+    let mut raw = openskp::internal::full_parse(bytes, &parse_opts)
+        .map_err(|e| SkpError::InvalidSkp(format!("openskp parse failed: {e}")))?;
+    let visibility = filter_source_visibility(&mut raw, opts.include_hidden_layers);
+    let scene = openskp::scene_build::build_scene_raw(raw, &parse_opts)
         .map_err(|e| SkpError::InvalidSkp(format!("openskp build_scene failed: {e}")))?;
 
     let mut layers = Vec::new();
