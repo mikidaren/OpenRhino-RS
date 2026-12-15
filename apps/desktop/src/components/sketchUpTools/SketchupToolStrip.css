@@ -1,0 +1,101 @@
+.sketchup-tool-strip[data-layout="large-tool-set"] {
+  --su-column: 95px;
+  --su-side: 47px;
+  --su-tool-size: 33px;
+  min-height:0;
+  background:#f0f3f6;
+  border-right:1px solid #bccad5;
+  color:#255f80;
+  scrollbar-width:thin;
+}
+.sketchup-tool-strip[data-layout="large-tool-set"] .sketchup-tool-strip__primary {
+  box-sizing:border-box;
+  width:var(--su-column);
+  padding:4px 5px;
+}
+.sketchup-tool-strip[data-layout="large-tool-set"] .sketchup-tool-strip__secondary {
+  box-sizing:border-box;
+  width:var(--su-side);
+  padding:4px 4px;
+  gap:2px;
+  background:#e8edf2;
+  border-left:1px solid #c0cdd8;
+  align-items:stretch;
+}
+.sketchup-tool-strip[data-layout="large-tool-set"] .sketchup-tool-strip__group {
+  display:grid;
+  grid-template-columns:repeat(2,minmax(0,1fr));
+  gap:1px 4px;
+  padding-bottom:5px;
+  margin-bottom:5px;
+  border-bottom:1px solid #c2cfda;
+}
+.sketchup-tool-strip[data-layout="large-tool-set"] .sketchup-tool-strip__group:last-child {border-bottom:0}
+.sketchup-tool-strip[data-layout="large-tool-set"] .sketchup-tool-strip__secondary .sketchup-tool-strip__group {
+  grid-template-columns:minmax(0,1fr);
+  width:100%;
+}
+.su-tool-cell {display:block;position:relative;min-width:0}
+.sketchup-tool-strip[data-layout="large-tool-set"] .sketchup-tool-strip__button {
+  position:relative;
+  width:100%;
+  height:var(--su-tool-size);
+  padding:0;
+  border-radius:2px;
+  color:#225d80;
+}
+.sketchup-tool-strip[data-layout="large-tool-set"] .sketchup-tool-strip__button:enabled:hover {background:#d8e9f4}
+.sketchup-tool-strip[data-layout="large-tool-set"] .sketchup-tool-strip__button:focus-visible {outline:2px solid #326b9a}
+.sketchup-tool-strip[data-layout="large-tool-set"] .sketchup-tool-strip__button[aria-pressed=true] {
+  background:#dcebf6;
+  border-color:#a0c0d7;
+}
+.sketchup-tool-strip[data-layout="large-tool-set"] .sketchup-tool-strip__button[aria-pressed=true]::after {
+  content:"";
+  position:absolute;
+  width:4px;
+  height:4px;
+  top:3px;
+  right:3px;
+  border-radius:50%;
+  background:#bf333c;
+}
+.sketchup-tool-strip[data-layout="large-tool-set"] .sketchup-tool-strip__button:disabled {
+  opacity:.49;
+  cursor:not-allowed;
+}
+.su-tool-icon__accent {stroke:#c84040}
+.su-tool-icon__dot {fill:#c84040;stroke:none}
+.su-tool-icon__fill {fill:#cee3f0}
+.su-tool-icon__dark {fill:#3f4750;stroke:none}
+.su-tool-icon__light {stroke:#f8f9fa}
+@media (max-width:760px) {
+  .sketchup-tool-strip[data-layout="large-tool-set"] {--su-column:74px;--su-side:36px;--su-tool-size:29px}
+  .sketchup-tool-strip[data-layout="large-tool-set"] .sketchup-tool-strip__primary {padding-inline:3px}
+  .sketchup-tool-strip[data-layout="large-tool-set"] .sketchup-tool-strip__secondary {padding-inline:2px}
+}
+
+.su-tool-presets {
+  box-sizing:border-box;
+  width:min(330px,calc(100vw - 28px));
+  max-height:calc(100dvh - 28px);
+  padding:14px;
+  border:1px solid #a0b8cc;
+  border-radius:6px;
+  background:#edf3f7;
+  color:#193e55;
+  box-shadow:0 8px 32px #122e4777;
+}
+.su-tool-presets::backdrop {background:#172b454d}
+.su-tool-presets h2 {margin:0 0 12px;font-size:16px}
+.su-tool-presets__choices {display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:6px}
+.su-tool-presets button {
+  padding:7px 8px;
+  border:1px solid #b1c5d7;
+  border-radius:3px;
+  background:#f8fbfe;
+  color:inherit;
+}
+.su-tool-presets button:hover {background:#dcebf6}
+.su-tool-presets button:focus-visible {outline:2px solid #326b9a;outline-offset:1px}
+.su-tool-presets__cancel {display:block;margin:12px 0 0 auto}

@@ -2064,6 +2064,7 @@ export const RHINO_COMMAND_CATALOG: RhinoCommandSpec[] = [
       opt("Point1", "vec3", "10,0,0"),
       opt("Point2", "vec3", "0,10,0"),
     ],
+    interactive: true,
   }),
   c({
     name: "DimRadius", aliases: ["DimRad"], category: "Drafting",

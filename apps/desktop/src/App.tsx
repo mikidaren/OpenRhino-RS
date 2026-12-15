@@ -13694,6 +13694,12 @@ export default function App() {
     setSketchUpTrayOpen(false);
     requestAnimationFrame(()=>sketchUpTrayTrigger.current?.focus());
   };
+  const showSketchUpTraySection=(section:"materials"|"environment"|"shadows")=>{
+    setSketchUpTrayFocus(false);
+    setSketchUpTrayClosedSections(previous=>previous.filter(value=>value!==section));
+    setSketchUpTrayOpenSections(previous=>({...previous,[section]:true}));
+    setSketchUpTrayOpen(true);
+  };
   const openSketchUpLegacyDock=(tab:"properties"|"layers")=>{
     setSketchUpTrayOpen(false);
     setDockTab(tab);
@@ -14330,6 +14336,9 @@ export default function App() {
         {interactionProfile === "sketchup" ? layoutMode !== "blueprint" && (
           <SketchupToolStrip
             onProperties={() => openSketchUpLegacyDock("properties")}
+            onMaterials={()=>showSketchUpTraySection("materials")}
+            onEnvironment={()=>showSketchUpTraySection("environment")}
+            onShadows={()=>showSketchUpTraySection("shadows")}
             onSketchPushPull={startSketchPullFromToolbar}
             language={lang}
             activeCommand={interactiveSession?.commandName ?? activePrompt?.spec.name}
