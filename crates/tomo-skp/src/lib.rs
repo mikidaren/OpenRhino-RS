@@ -421,6 +421,12 @@ pub fn import_skp_bytes(bytes: &[u8], opts: &SkpImportOptions) -> Result<SkpImpo
     let mut curves = Vec::new();
     let mut skipped: Vec<SkpSkippedItem> = Vec::new();
     let mut warnings: Vec<String> = Vec::new();
+    if visibility != (0, 0, 0) {
+        warnings.push(format!(
+            "source visibility: filtered {} placement records, {} face records and {} edge records (definition-local counts, not expanded geometry)",
+            visibility.0, visibility.1, visibility.2
+        ));
+    }
     let mut vertex_count: usize = 0;
     let mut triangle_count: usize = 0;
 
