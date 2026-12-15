@@ -15,8 +15,8 @@ use std::path::Path;
 use std::process::ExitCode;
 
 use crate::scene::{
-    apply_param_overrides, convert_file, doc_from_json_value_with_params, eval_blueprint_graph,
-    inspect_with_preview, load_blueprint, parse_section_heights, CliResult,
+    apply_param_overrides, convert_file_with_skp_options, doc_from_json_value_with_params, eval_blueprint_graph,
+    inspect_with_skp_options, load_blueprint, parse_section_heights, CliResult,
     SceneDoc,
 };
 use openrhino_blueprint::{node_catalog, NodeSpec};
@@ -83,11 +83,11 @@ fn help_text() -> &'static str {
        openrhino catalog [--category <cat>] [--search <query>] [--compact] [--json]\n\
        openrhino eval <blueprint.json> [--param key=value ...] [--out-step <p>] [--out-iges <p>] [--out-obj <p>] [--out-stl <p>] [--out-dxf <p>] [--out-gltf <p>] [--out-glb <p>] [--out-ply <p>] [--out-svg <p>] [--out-pdf <p>] [--out-3dm <p>] [--json]\n\
        openrhino cmd <command-string> | --script <file> [--doc <scene.json>] [--out-doc <scene.json>] [--out-step <p>] [--out-obj <p>] [--out-stl <p>] [--out-dxf <p>] [--out-gltf <p>] [--out-glb <p>] [--out-ply <p>] [--out-svg <p>] [--out-pdf <p>] [--out-3dm <p>] [--json]\n\
-       openrhino inspect <path> [--sections z1,z2,...] [--extrude-height h] [--json]\n\
+       openrhino inspect <path> [--sections z1,z2,...] [--extrude-height h] [--include-hidden-layers] [--json]\n\
        openrhino render <input> --out <preview.png> [-o <preview.png>] [--param key=value ...] [--width 1200] [--height 600] [--views 4view|perspective|front|top] [--view quad|persp] [--azimuth <deg>] [--elevation <deg>] [--bg dark|light] [--mode shaded|arctic|technical] [--json]\n\
        openrhino animate <input> --out <demo.gif> [--param key=start..end ...] [--orbit a0..a1] [--elevation 26] [--frames 24] [--fps 12] [--ping-pong] [--width 640] [--height 480] [--views perspective|4view] [--bg dark|light] [--save-keyframes <dir>] [--json]\n\
        openrhino make2d <input> --out <out.svg|out.dxf> [--views 4view|top|front|right|perspective] [--hidden] [--width-mm 297] [--height-mm 210] [--param key=value ...] [--json]\n\
-       openrhino convert <input> <output> [--json]\n\
+       openrhino convert <input> <output> [--include-hidden-layers] [--json]\n\
        openrhino mcp\n\
      \n\
      Geometry commands for `cmd` (chain with `;`):\n\
@@ -124,6 +124,9 @@ pub(crate) fn run(args: &[String]) -> CliResult<Value> {
     let (command, rest) = args
         .split_first()
         .ok_or_else(|| "missing command (try 'help')".to_string())?;
+    if !matches!(command.as_str(), "inspect" | "convert") && rest.iter().any(|arg| arg == "--include-hidden-layers") {
+        return Err("--include-hidden-layers is supported by inspect and convert".into());
+    }
     match command.as_str() {
         "help" | "--help" | "-h" => Ok(json!({
             "ok": true,
@@ -188,7 +191,7 @@ const VALUE_FLAGS: &[&str] = &[
     "fps",
     "save-keyframes",
 ];
-const BOOL_FLAGS: &[&str] = &["json", "compact", "ping-pong"];
+const BOOL_FLAGS: &[&str] = &["json", "compact", "ping-pong", "include-hidden-layers"];
 /// Repeatable value flags collected into `Args::multi` instead of `kv`.
 const REPEATABLE_FLAGS: &[&str] = &["param"];
 
@@ -524,10 +527,11 @@ fn run_inspect(rest: &[String]) -> CliResult<Value> {
         .value("sections")
         .map(parse_section_heights)
         .transpose()?;
-    let value = inspect_with_preview(
+    let value = inspect_with_skp_options(
         Path::new(&path),
         height,
         sections.as_deref(),
+        args.flag("include-hidden-layers"),
     )?;
     Ok(with_field(value, "command", json!("inspect")))
 }
@@ -536,10 +540,10 @@ fn run_convert(rest: &[String]) -> CliResult<Value> {
     let args = parse_args(rest)?;
     let input = args.positional(0, "input path")?.to_string();
     let output = args.positional(1, "output path")?.to_string();
-    let value = convert_file(
+    let value = convert_file_with_skp_options(
         Path::new(&input),
         Path::new(&output),
-        None,
+        args.flag("include-hidden-layers"),
     )?;
     Ok(with_field(value, "command", json!("convert")))
 }
