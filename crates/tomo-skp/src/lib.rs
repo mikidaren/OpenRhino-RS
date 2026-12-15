@@ -1171,6 +1171,49 @@ mod tests {
     }
 
     #[test]
+    fn version_metadata_uses_structured_decoder_and_bounded_header() {
+        for format in [SkpExportFormat::Classic2017, SkpExportFormat::Vff2021] {
+            let bytes = export_skp_bytes(
+                &[cube_mesh()],
+                &[],
+                &test_layers(),
+                &SkpExportOptions { format, ..Default::default() },
+            ).unwrap();
+            let model = openskp::parse_skp(
+                &bytes, &openskp::observability::ParseOptions::default()
+            ).unwrap();
+            assert!(model.version.starts_with('{') && model.version.ends_with('}'));
+            let inspected = inspect_skp_bytes(&bytes).unwrap();
+            let imported = import_skp_bytes(&bytes, &SkpImportOptions::default()).unwrap();
+            assert_eq!(inspected.version, model.version);
+            assert_eq!(imported.version, model.version);
+            assert!(!imported.meshes.is_empty());
+        }
+
+        fn record(s: &str) -> Vec<u8> {
+            let mut bytes = vec![0xff, 0xfe, 0xff, s.encode_utf16().count() as u8];
+            bytes.extend(contains_utf16le_bytes(s));
+            bytes
+        }
+        let mut header = record("SketchUp Model");
+        let no_version = header.clone();
+        header.extend(record("{21.0.394}"));
+        let complete_header = header.clone();
+        header.extend([0x56, 0x46, 0x46, 0x08, 0x01, 0x01, 0x02, 0x03]);
+        assert_eq!(inspect_skp_bytes(&header).unwrap().version, "{21.0.394}");
+        assert_eq!(inspect_skp_bytes(&complete_header).unwrap().version, "{21.0.394}");
+        assert_eq!(inspect_skp_bytes(&complete_header[..complete_header.len()-2]).unwrap().version, "unknown");
+        assert_eq!(inspect_skp_bytes(&no_version).unwrap().version, "unknown");
+        let mut decoy = no_version;
+        decoy.extend([0x11, 0x22, 0x33, 0x44]);
+        decoy.extend(record("{99.0.0}"));
+        assert_eq!(inspect_skp_bytes(&decoy).unwrap().version, "unknown");
+        let mut malformed = record("SketchUp Model");
+        malformed.extend(record("{21.0.394}junk"));
+        assert_eq!(inspect_skp_bytes(&malformed).unwrap().version, "unknown");
+    }
+
+    #[test]
     fn t24_version_defaults() {
         let s = SkpInspectSummary {
             version: "v".into(),
