@@ -1,3 +1,4 @@
+import type { Pt } from "../core/geometry/math";
 import { createCadReferenceRenderOwner, type CadReferenceRenderState } from "../viewport/cadReferenceRenderOwner";
 import type { RetainedDxfAssets } from "../cad/retainedDxfArchive";
 import { axisForKey, wantsSketchInferenceShift, wantsSketchReferenceKey, canLockAxis, worldAxisPoint, validAxisPreview, type WorldAxis, type SketchAxisLock } from "../viewport/sketchAxis";
@@ -1485,7 +1486,8 @@ export default function Viewport3D({
   /* ---------------------------------------------------------------- */
   /* Interactive Osnap + Ortho + height picking (solvers: viewport/osnap) */
   /* ---------------------------------------------------------------- */
-  function findOsnapHit(clientX: number, clientY: number, preset: CameraPreset, facePoints?: SnapCandidate[]): SnapHit | null {
+  function findOsnapHit(clientX: number, clientY: number, preset: CameraPreset,
+    facePoints?: SnapCandidate[], certify=false): SnapHit | null {
     const picked = sessionRef.current?.pickedPoints;
     const prevPoint =
       picked && picked.length > 0 ? picked[picked.length - 1] : null;
@@ -1497,6 +1499,8 @@ export default function Viewport3D({
       canvasWrapEl: canvasWrapRef.current,
       snapCandidates: facePoints ?? snapCandidatesRef.current,
       snapSegments: facePoints ? [] : snapSegmentsRef.current,
+      certifyNear: certify && !facePoints
+        ? (segment,point,t)=>certifyPencilEdge(segment,point,t,preset) : undefined,
       prevPoint,
     });
   }
@@ -1697,6 +1701,42 @@ export default function Viewport3D({
     const xyz = (p:typeof line.points[number]): [number,number,number] => [p.x,p.y,p.z];
     return {source:line,a:xyz(line.points[0]!),b:xyz(line.points[1]!)};
   }
+  function certifyPencilEdge(segment:SnapSegment, point:Pt, t:number, preset:CameraPreset) {
+    const {curve,curveIndex,segmentIndex}=segment;
+    if (!curve?.id || curveIndex===undefined || segmentIndex!==0 || !(t>0 && t<1) ||
+        displayModeRef.current!=="shaded" || !livePencilEdge(curve.id,curve,curveIndex)) return undefined;
+    const pane=panesRef.current.get(preset);
+    if (!pane) return undefined;
+    const camera=pane.camera, target=new THREE.Vector3(...point), ndc=target.clone().project(camera);
+    if (![ndc.x,ndc.y,ndc.z].every(Number.isFinite) || Math.abs(ndc.x)>1 || Math.abs(ndc.y)>1 || Math.abs(ndc.z)>1)
+      return undefined;
+    const ray=new THREE.Raycaster();
+    ray.setFromCamera(new THREE.Vector2(ndc.x,ndc.y),camera);
+    const depth=target.clone().sub(ray.ray.origin).dot(ray.ray.direction);
+    const near=new THREE.Vector3(ndc.x,ndc.y,-1).unproject(camera).sub(ray.ray.origin).dot(ray.ray.direction);
+    const epsilon=Math.min(1e-3,Math.max(1e-6,Math.abs(depth)*1e-8));
+    if (!Number.isFinite(depth) || !Number.isFinite(near) || !(depth>near)) return undefined;
+    ray.near=Math.max(0,near);
+    ray.far=depth+epsilon;
+    if (ray.intersectObjects(recordsRef.current.map(r=>r.object).filter(o=>o.visible),false)
+      .some(hit=>hit.distance<=depth+epsilon)) return undefined;
+    const {w,h}=containerSize();
+    const {width,height}=paneRectForPreset(preset,w,h);
+    // Use the renderer's actual registered straight lines, not a coordinate-only ID
+    // search. Filter Three's coarse world threshold back to one displayed pixel.
+    ray.params.Line.threshold=camera instanceof THREE.PerspectiveCamera
+      ? 3*depth/(camera.projectionMatrix.elements[5]!*height)
+      : 3/(camera.projectionMatrix.elements[5]!*height);
+    let own=false;
+    for (const hit of ray.intersectObjects(curveRecordsRef.current.map(r=>r.object).filter(o=>o.visible),false)) {
+      const p=hit.point.clone().project(camera);
+      if (Math.abs(p.z)>1 || Math.hypot((p.x-ndc.x)*width*.5,(p.y-ndc.y)*height*.5)>1)
+        continue;
+      if (hit.object.userData.curveIndex!==curveIndex || hit.object.userData.curveId!==curve.id) return undefined;
+      if (Math.abs(hit.distance-depth)<=epsilon) own=true;
+    }
+    return own ? {curve,segmentIndex,point:[...point] as Pt} : undefined;
+  }
   function referencePointer(clientX:number,clientY:number,preset:CameraPreset) {
     const pane=panesRef.current.get(preset), cursor=ndcForClient(clientX,clientY,preset);
     const ray=cursor && modelRayAt(clientX,clientY,preset);
@@ -1717,6 +1757,7 @@ export default function Viewport3D({
     clientY: number,
     preset: CameraPreset,
     shiftKey: boolean,
+    capturePencilEdge = false,
   ): InteractivePoint | null {
     const session = sessionRef.current;
     if (session?.facePlane) {
@@ -1796,7 +1837,8 @@ export default function Viewport3D({
       layout: layoutRef.current,
       canvasWrapEl: canvasWrapRef.current,
       ndcForClient,
-      findOsnapHit,
+      findOsnapHit: capturePencilEdge && interactionProfileRef.current === "sketchup" && session?.commandName === "Line"
+        ? (x,y,pane)=>findOsnapHit(x,y,pane,undefined,true) : findOsnapHit,
     });
     if (!core) {
       smartTrackWinRef.current = null;
@@ -4999,8 +5041,9 @@ export default function Viewport3D({
           const surfacePick = sessionRef.current?.pickConstraint.kind === "surface-distance" ||
             down.sessionAtDown?.pickConstraint.kind === "surface-distance";
           if (surfacePick && down.sessionAtDown !== sessionRef.current) return;
+          const pencilClick = down.interactionProfile === "sketchup" && sessionRef.current?.commandName === "Line";
           const canReusePick = !surfacePick && !rectanglePlane && !axisLock.current && !down.facePlane &&
-            !isSketchPencilSession(sessionRef.current) &&
+            !pencilClick &&
             cachedPick !== null &&
             cachedPick.cplane === cplaneRef.current &&
             cachedPick.pane === down.pane &&
@@ -5011,7 +5054,7 @@ export default function Viewport3D({
           const computed =
             canReusePick && cachedPick
               ? { point: cachedPick.point, snap: cachedPick.snap }
-              : computeInteractivePoint(e.clientX, e.clientY, down.pane, e.shiftKey);
+              : computeInteractivePoint(e.clientX, e.clientY, down.pane, e.shiftKey, pencilClick);
           if (computed) {
             const lock = axisLock.current;
             const axis = lock?.axis ?? computed.pencilAxis;
@@ -5022,7 +5065,12 @@ export default function Viewport3D({
             setHoverScreen({ x: e.clientX - rect.left, y: e.clientY - rect.top });
             setHoverSnap(computed.snap);
             cacheHoverPick(computed, e.clientX, e.clientY, down.pane,e.shiftKey);
-            cb.onViewportPickPoint?.(computed.point, computed.snap);
+            const snap=computed.snap;
+            // Planar/other constraints can deliberately project the selected
+            // point elsewhere; that no longer authorizes a topological split.
+            const receiptMatches=snap?.pencilEdge?.point.every((n,i)=>n===computed.point[i]);
+            cb.onViewportPickPoint?.(computed.point,snap?.pencilEdge && !receiptMatches
+              ? {...snap,pencilEdge:undefined} : snap);
           }
         }
         return;

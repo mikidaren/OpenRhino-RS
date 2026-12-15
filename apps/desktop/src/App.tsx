@@ -196,9 +196,11 @@ import { EMPTY_WALL_OBSTACLES, type WallScope } from "./app/rhino/wallHole";
 import { useExactPreview } from "./app/rhino/useExactPreview";
 import { lockFacePlane } from "./rhino/facePlane";
 import { makeRectangleSurface } from "./core/geometry/rectangleSurface";
+import { makeCircleSurface } from "./core/geometry/circleSurface";
 import { captureFacePick, editableFaceSource, type PushPullEdit } from "./app/rhino/pushPullEdit";
 import { armSketchPushPull } from "./app/rhino/sketchPushPull";
 import { MAX_OWNED_PENCIL_EDGES, planPencilClosure } from "./app/rhino/pencilStroke";
+import { createSuperLineAuthority, planSuperLineSplit, type SuperLineEdgeReceipt } from "./app/rhino/superLineSplit";
 import type { SketchPullHost } from "./viewport/sketchPullInput";
 import { formatCoordinateTriple, formatMeasurement, parseModelLength } from "./core/measurement";
 /* Q-21B: type-only import (erased at build) — the runtime layer-state
@@ -3413,9 +3415,11 @@ export default function App() {
   );
 
   /* ---------------- interactive Rhino viewport commands ---------------- */
+  const [superLines]=useState(createSuperLineAuthority);
   const pencilDraft=useRef<{
     picker:InteractiveSessionState; document:object; revision:number; marker:number; layer:string;
-    edges:CurveData[] | null; // Null is an over-budget stroke; preserve linework.
+    edges:CurveData[] | null; // Null is an over-budget or connected stroke; preserve linework.
+    anchor?:SuperLineEdgeReceipt;
   }>();
   const cancelInteractiveSession = useCallback(
     (message = "Command canceled.") => {
@@ -3489,7 +3493,7 @@ export default function App() {
   }, []);
 
   const applyInteractiveOutcome = useCallback(
-    (outcome: SessionStepOutcome) => {
+    (outcome: SessionStepOutcome, edgeReceipt?:SuperLineEdgeReceipt) => {
       const plane = interactiveSessionRef.current?.facePlane;
       if (plane && !plane.current()) {
         outcome = {status:"cancel",session:null,logMessage:"Polyline OnFace: face or layer changed. Nothing added."};
@@ -3513,9 +3517,18 @@ export default function App() {
         const layer=activeLayerRef.current;
         const zh=rhinoOptionsRef.current.appearance.language==="zh-CN";
         const previous=pencilDraft.current?.picker===pencil ? pencilDraft.current : undefined;
-        const remember=(picker:InteractiveSessionState,edges:CurveData[] | null)=>{
+        const remember=(picker:InteractiveSessionState,edges:CurveData[] | null,anchor?:SuperLineEdgeReceipt)=>{
           pencilDraft.current={picker,document:documentStore.session,revision:documentStore.revision,
-            marker:documentStore.marker,layer,edges};
+            marker:documentStore.marker,layer,edges,anchor};
+        };
+        const canSplit=(curve:CurveData)=>{
+          const id=curve.id;
+          return !!id && superLines.owns(documentStore.session,curve) &&
+            !hiddenCurveIdsRef.current.includes(id) && !lockedCurveIdsRef.current.includes(id) &&
+            !blockObjectMapRef.current.has(id) && !groupsRef.current.some(g=>g.ids.includes(id)) &&
+            !historyLinksRef.current.has(id) && !Array.from(historyLinksRef.current.values()).includes(id) &&
+            !clippingPlaneRef.current.enabled && !clippingSectionsRef.current.some(section=>section.enabled) &&
+            layersRef.current.some(l=>l.name===curve.layer&&!l.layerHidden&&!l.layerLocked);
         };
         if (viewportInteractionProfile()!=="sketchup" ||
             !layersRef.current.some(entry=>entry.name===layer && !entry.layerHidden && !entry.layerLocked)) {
@@ -3528,12 +3541,50 @@ export default function App() {
           outcome={status:"continue",session:resetSketchPencilStroke(pencil),logMessage:zh
             ? "模型或图层已变更，请重新选择 SuperLine 起点。" : "The model or layer changed. Pick a new SuperLine start."};
         } else if (outcome.status==="continue" && outcome.session) {
-          remember(outcome.session,previous?.edges===null ? null : previous?.edges ?? []);
+          const anchor=!pencil.pickedPoints.length&&outcome.session.pickedPoints.length===1
+            ? edgeReceipt : previous?.anchor;
+          remember(outcome.session,previous?.edges===null ? null : previous?.edges ?? [],anchor);
         } else if (outcome.status==="commit" && outcome.session && outcome.newCurves?.length===1 &&
             !exactRegistry.current && !groupEditCtxRef.current) {
           const edge={...outcome.newCurves[0]!,id:uid("crv"),layer,name:uniqueCurveName("Line"),
             color:outcome.newCurves[0]!.color || [61,211,245] as Pt};
           const prior=previous?.edges===null ? null : previous?.edges ?? [];
+          const anchors=([previous?.anchor,edgeReceipt] as const)
+            .flatMap((receipt,i)=>receipt&&canSplit(receipt.curve)&&!prior?.includes(receipt.curve)
+              ? [{receipt,endpoint:i as 0|1}] : []);
+          const anchor=anchors.length===1||anchors.every(a=>a.receipt.curve===anchors[0]?.receipt.curve) ? anchors[0] : undefined;
+          const split=anchor&&planSuperLineSplit({
+            curves:sceneCurvesRef.current,canEdit:canSplit,nextName:name=>uniqueCurveName(name+" segment"),
+            modelIds:new Set([...allMeshesNow(),...(resultRef.current?.curves??[]),
+              ...blockInstancesRef.current,...annotationsRef.current,...sceneLightsRef.current,...clippingSectionsRef.current,
+              ...referenceImagesRef.current,...documentStore.getSnapshot().cadLineReferences].flatMap(o=>o.id ? [o.id] : [])
+              .concat(deletedMeshIdsRef.current,[...blockObjectMapRef.current.keys()])),
+          },edge,anchor.receipt,anchor.endpoint);
+          if(split?.kind==="id-conflict"){
+            log("error",zh?"SuperLine：目标编号与现有模型对象冲突，未改动。"
+              :"SuperLine: an existing model object has a conflicting ID. Nothing changed.");
+            return;
+          }
+          if(split?.kind==="overlap"){
+            log("info",zh?"SuperLine：该段与已有线重合。请点选其他方向，未添加重复边。"
+              :"SuperLine: this segment overlaps an existing line. Pick another direction; no duplicate edge added.");
+            return;
+          }
+          if(split?.kind==="split"){
+            const next=outcome.session;
+            interactiveSessionRef.current=next;setInteractiveSession(next);
+            commit({sceneCurves:split.curves,selectedCurveIds:[edge.id],selectedMeshIds:[]});
+            const ids=[split.lineage.firstId,split.lineage.secondId,edge.id];
+            for(const c of sceneCurvesRef.current)if(c.id&&ids.includes(c.id))superLines.record(documentStore.session,c);
+            lastCreatedIdsRef.current=[edge.id];lastCurveRef.current=edge;
+            // This stroke is now part of an existing edge network. Do not
+            // pass it to the independent closed-stroke face builder.
+            remember(next,null);
+            log("result",zh?"已分割原线并添加接线。一次撤销可恢复。"
+              :"Split the existing line and added the branch. Undo restores both.");
+            lastInteractiveCommitAtRef.current=performance.now();
+            return;
+          }
           const closure=prior && planPencilClosure(prior,edge,sceneCurvesRef.current);
           const next=closure ? resetSketchPencilStroke(outcome.session) : outcome.session;
           interactiveSessionRef.current=next;
@@ -3552,6 +3603,7 @@ export default function App() {
               : "Planar face created. In Perspective, press P to Push/Pull.");
           } else {
             commit({sceneCurves:[...sceneCurvesRef.current,edge],selectedCurveIds:[edge.id],selectedMeshIds:[]});
+            if(sceneCurvesRef.current.includes(edge))superLines.record(documentStore.session,edge);
             lastCreatedIdsRef.current=[edge.id];
             lastCurveRef.current=edge;
             remember(next,closure ? [] : prior && prior.length<MAX_OWNED_PENCIL_EDGES ? [...prior,edge] : null);
@@ -3563,19 +3615,24 @@ export default function App() {
         } else if (!outcome.session) pencilDraft.current=undefined;
       }
       const rectangleFace = interactiveSessionRef.current?.sketchRectangleFace;
-      if (rectangleFace && outcome.status === "commit") {
+      const circleFace = interactiveSessionRef.current?.sketchCircleFace;
+      const shapeFace = rectangleFace ?? circleFace;
+      if (shapeFace && outcome.status === "commit") {
         const curve = outcome.newCurves?.length === 1 ? outcome.newCurves[0] : undefined;
         const valid = !exactRegistry.current && !groupEditCtxRef.current &&
-          rectangleFace.session === documentStore.session && rectangleFace.revision === documentStore.revision &&
-          viewportInteractionProfile() === "sketchup" && rectangleFace.layer === activeLayerRef.current &&
-          layersRef.current.some(layer => layer.name === rectangleFace.layer && !layer.layerHidden && !layer.layerLocked);
-        const face = valid && curve?.closed && makeRectangleSurface(curve.points);
+          shapeFace.session === documentStore.session && shapeFace.revision === documentStore.revision &&
+          viewportInteractionProfile() === "sketchup" && shapeFace.layer === activeLayerRef.current &&
+          layersRef.current.some(layer => layer.name === shapeFace.layer && !layer.layerHidden && !layer.layerLocked);
+        const face = valid && curve?.closed && (circleFace ? makeCircleSurface(curve) : makeRectangleSurface(curve.points));
         const zh = rhinoOptionsRef.current.appearance.language === "zh-CN";
+        const label=circleFace ? (zh ? "圆形" : "Circle") : (zh ? "矩形" : "Rectangle");
         outcome = face
           ? {...outcome, newCurves:undefined, newMeshes:[face],
-            logMessage:zh ? "矩形面已建立。按 P 推拉。" : "Rectangle face created. Press P to Push/Pull."}
+            logMessage:zh ? `${label}面已建立。按 P 推拉。` : `${label} face created. Press P to Push/Pull.`}
           : {status:"cancel",session:null,
-            logMessage:zh ? "无法建立矩形面。请检查图层并重新拾取两个角点。" : "Could not create the rectangle face. Check the layer and pick two corners again."};
+            logMessage:circleFace
+              ? (zh ? "无法建立圆形面。请检查图层，再选择圆心和半径。" : "Could not create the circle face. Check the layer and choose a center and radius again.")
+              : (zh ? "无法建立矩形面。请检查图层并重新拾取两个角点。" : "Could not create the rectangle face. Check the layer and pick two corners again.")};
       }
       const componentTransform = interactiveSessionRef.current?.componentTransform;
       const commandName = interactiveSessionRef.current?.commandName ?? "Command";
@@ -3859,7 +3916,7 @@ export default function App() {
         log("result", `${commandName} complete.`);
       }
     },
-    [allMeshesNow, arraySources, attachAndSyncNewBlockObjects, bakeTransformed, commit, commitArray, commitLinearArray, documentStore, log, prepareMove, pushHistory, uniqueCurveName, uniqueMeshName],
+    [allMeshesNow, arraySources, attachAndSyncNewBlockObjects, bakeTransformed, commit, commitArray, commitLinearArray, documentStore, log, prepareMove, pushHistory, superLines, uniqueCurveName, uniqueMeshName],
   );
 
   const beginInteractiveSession = useCallback(
@@ -3870,6 +3927,7 @@ export default function App() {
       sourceCurve?: CurveData | null,
       componentTransform?: InteractiveSessionState["componentTransform"],
       facePlane?: InteractiveSessionState["facePlane"],
+      allowSketchCircleFace = false,
     ) => {
       const rectanglePlane = cameraPresetRef.current === "perspective" && viewportLayoutRef.current === "single"
         ? cplaneRef.current : undefined;
@@ -3877,6 +3935,9 @@ export default function App() {
         commandName==="Line" && viewportInteractionProfile()==="sketchup");
       if (commandName === "Rectangle" && viewportInteractionProfile() === "sketchup") {
         session.sketchRectangleFace = {session:documentStore.session, revision:documentStore.revision, layer:activeLayerRef.current};
+      }
+      if (allowSketchCircleFace && commandName === "Circle" && viewportInteractionProfile() === "sketchup") {
+        session.sketchCircleFace = {session:documentStore.session, revision:documentStore.revision, layer:activeLayerRef.current};
       }
       if (componentTransform) session.componentTransform = componentTransform;
       if (commandName==="ArrayPolar" && options.Axis==="CPlane") session.polarNormal=parsePolarAxis({Axis:"CPlane"},cplaneRef.current).normal;
@@ -3897,7 +3958,7 @@ export default function App() {
   );
 
   const handleInteractivePoint = useCallback(
-    (point: Pt, _snap?:unknown, curveId?:string) => {
+    (point: Pt, snap?:unknown, curveId?:string) => {
       const session = interactiveSessionRef.current;
       if (!session) return;
       if (session.chamferPick || session.filletPick) {
@@ -3908,6 +3969,7 @@ export default function App() {
       }
       applyInteractiveOutcome(
         applyInteractivePoint(session, point, activeLayerRef.current, allMeshesNow()),
+        session.sketchPencil ? (snap as {pencilEdge?:SuperLineEdgeReceipt}|null|undefined)?.pencilEdge : undefined,
       );
     },
     [allMeshesNow, applyInteractiveOutcome],
@@ -8059,7 +8121,8 @@ export default function App() {
           beginInteractiveSession(name, polarPick ? {...options,Axis:polarAxis?.normal ? "CPlane" : "WorldZ"} : {...options}, targetIds);
           return;
         }
-        beginInteractiveSession(name, { ...options }, []);
+        beginInteractiveSession(name, { ...options }, [], undefined, undefined, undefined,
+          name === "Circle" && !parsed.inMacro && !parsed.hasExplicitArgs);
         return;
       }
 

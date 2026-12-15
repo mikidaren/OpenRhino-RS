@@ -368,7 +368,15 @@ export const DEFAULT_OSNAP_FILTERS: Required<OsnapFilters> = {
   grid: true,
 };
 
+/** A transient, certified authored edge hit from the final Pencil pointer pick. */
+export type PencilEdgeReceipt = Readonly<{
+  curve: CurveData;
+  segmentIndex: number;
+  point: [number, number, number];
+}>;
+
 export interface SnapHit {
+  pencilEdge?: PencilEdgeReceipt;
   point: [number, number, number];
   kind: OsnapKind;
   screenX?: number;
@@ -406,6 +414,7 @@ export interface InteractiveSessionState {
   rectanglePlane?: import("../viewport/cplane").CPlaneState;
   /** SU-only: the confirmed rectangle births a face in this document/layer. */
   sketchRectangleFace?: { session: object; revision: number; layer: string };
+  sketchCircleFace?: InteractiveSessionState["sketchRectangleFace"];
   /** Ephemeral, held only until this Polyline command ends. */
   facePlane?: import("../rhino/facePlane").FacePlane;
   chamferPick?: { first?: CurveData; values: { a:number; b:number; trim:boolean } };
