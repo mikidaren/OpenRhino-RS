@@ -11,6 +11,7 @@ import { controlEdgeFraction } from "../rhino/knifeStripSession";
 import { subdPickTopology, subdPickEdge } from "../core/geometry/subdPickTopology";
 import type { SubDCage } from "../core/geometry/subd";
 import { createDenseOrbitPass } from "../viewport/denseOrbit";
+import { createSunOrbitReuse } from "../viewport/sunOrbit";
 import { createPreviewOrbitPass } from "../viewport/previewOrbitPass";
 import { createSettledLodGate } from "../viewport/settledLod";
 import { createCameraSettledCheck } from "../viewport/settledCamera";
@@ -333,6 +334,7 @@ interface DownInfo {
   navigationDragged: boolean;
   contextStart?: number;
   orbitRecords?: MeshRecord[];
+  sunOrbitInterrupted?: true;
   startX: number;
   startY: number;
   relX: number;
@@ -487,6 +489,7 @@ export default function Viewport3D({
   const idleMeshIds = useRef<ReadonlySet<string>>();
   const recordsRef = useRef<MeshRecord[]>([]);
   const denseOrbit = useRef<ReturnType<typeof createDenseOrbitPass>>(undefined);
+  const sunOrbitModel = useRef(false);
   const previewOrbit = useRef<ReturnType<typeof createPreviewOrbitPass> | null>(null);
   const curveRecordsRef = useRef<CurveRecord[]>([]);
   const pickCurvesRef = useRef<THREE.Object3D[]>([]);
@@ -2512,6 +2515,9 @@ export default function Viewport3D({
     renderer.localClippingEnabled = true;
     renderer.shadowMap.enabled = true;
     renderer.shadowMap.type = THREE.PCFSoftShadowMap;
+    const sunOrbit = createSunOrbitReuse();
+    renderer.domElement.addEventListener("webglcontextlost", sunOrbit.invalidate);
+    renderer.domElement.addEventListener("webglcontextrestored", sunOrbit.invalidate);
     mount.appendChild(renderer.domElement);
     renderer.domElement.style.display = "block";
     renderer.domElement.dataset.modelViewport = "true";
@@ -2914,9 +2920,22 @@ export default function Viewport3D({
           // Mesh selection changes materials and edge visibility, not transforms.
           // This dense orbit excludes live edits; the Gumball is a scene sibling.
           const key = selectedCurveRef.current.length ? undefined : staticOrbitKey.current;
-          pass(pane.camera, h, gfxQualityRef.current.lodEdgeCullPx, selectedRef.current, () => draw(key));
-        } else draw(staticKey);
+          const sun = keyLightRef.current;
+          const view = pane.camera;
+          const stableSun = staticKey && sun && sunOrbitModel.current && down.interactionProfile === "rhino" &&
+            interactionProfileRef.current === "rhino" && down.button === 2 && !down.sunOrbitInterrupted &&
+            !sceneLightsRef.current?.length && !faceMask.current && previewFrame.current === null &&
+            renderer.shadowMap.enabled && renderer.shadowMap.autoUpdate && !renderer.shadowMap.needsUpdate &&
+            renderer.shadowMap.type === THREE.PCFSoftShadowMap;
+          pass(view, h, gfxQualityRef.current.lodEdgeCullPx, selectedRef.current, () =>
+            sunOrbit.render(stableSun ? { key:staticKey, camera:view, sun, model, records:recordsRef.current } : undefined,
+              () => draw(key)));
+        } else {
+          sunOrbit.invalidate();
+          draw(staticKey);
+        }
       } else {
+        sunOrbit.invalidate();
         renderer.setScissorTest(true);
         model.renderViews(FOUR_PRESETS, (preset) => {
           const pane = panes.get(preset);
@@ -2988,6 +3007,8 @@ export default function Viewport3D({
         if (m.geometry) m.geometry.dispose();
       });
       renderer.domElement.removeEventListener("webglcontextrestored", updateGraphicsStatus);
+      renderer.domElement.removeEventListener("webglcontextlost", sunOrbit.invalidate);
+      renderer.domElement.removeEventListener("webglcontextrestored", sunOrbit.invalidate);
       renderer.dispose();
       if (renderer.domElement.parentElement === mount) {
         mount.removeChild(renderer.domElement);
@@ -3160,6 +3181,10 @@ export default function Viewport3D({
     recordsRef.current = records;
     idleLineScene.current = onlyLines && curveRecords.length === curves.length;
     idleMeshIds.current = idleIds;
+    // Only the simple static model used by the orbit-edge pass is certified:
+    // no authored/exact/preview mix, extra lights, anchored or edited meshes.
+    sunOrbitModel.current = !!idleIds && !exactOrigins && !result?.meshes.length &&
+      !result?.curves.length && !extraCurves.length;
     curveRecordsRef.current = curveRecords;
     pickCurvesRef.current = pickCurves;
     updateMeshSelection.current = selectionUpdater(records);
@@ -4339,9 +4364,17 @@ export default function Viewport3D({
       callbacksRef.current.onViewportHoverPoint?.(computed.point,computed.snap);
     }
 
+    // Do not resume shadow reuse in a mixed gesture after releasing a key.
+    // This only retires the sun optimization; existing navigation owns input.
+    const interruptSunOrbit = () => {
+      const down = downInfoRef.current;
+      if (down?.button === 2 && down.orbitRecords) down.sunOrbitInterrupted = true;
+    };
+
     /* Wheel over a pane routes zoom to that pane's camera
        (its OrbitControls does the actual smooth dolly). */
     const onWheelCapture = (e: WheelEvent) => {
+      interruptSunOrbit();
       if (!downInfoRef.current) refreshAfterNavigation(e);
       const pane = paneAtClient(e.clientX, e.clientY);
       if (pane && pane !== activePaneRef.current && !downInfoRef.current && !gumballDraggingRef.current) {
@@ -4353,6 +4386,9 @@ export default function Viewport3D({
       if(pointerOwner.mode!=="idle" && !pointerOwner.owns("canvas",e.pointerId))return;
       if (refreshFrame) { cancelAnimationFrame(refreshFrame); refreshFrame=0; }
       const down = downInfoRef.current;
+      if (down?.button === 2 && (e.buttons !== 2 || e.shiftKey || e.ctrlKey || e.metaKey || e.altKey)) {
+        interruptSunOrbit();
+      }
       if (down && (down.button === 1 || down.button === 2)
           && Math.hypot(e.clientX - down.startX, e.clientY - down.startY) >= 4) {
         down.navigationDragged = true;
@@ -4751,6 +4787,7 @@ export default function Viewport3D({
     window.addEventListener("pointermove", onMove);
     window.addEventListener("pointerup", onUp);
     window.addEventListener("pointercancel", onCancel);
+    window.addEventListener("keydown", interruptSunOrbit, true);
     window.addEventListener("keydown", onKeyDownGumballCopy);
     window.addEventListener("keyup", onKeyUpGumballCopy);
 
@@ -4767,6 +4804,7 @@ export default function Viewport3D({
       window.removeEventListener("pointermove", onMove);
       window.removeEventListener("pointerup", onUp);
       window.removeEventListener("pointercancel", onCancel);
+      window.removeEventListener("keydown", interruptSunOrbit, true);
       window.removeEventListener("keydown", onKeyDownGumballCopy);
       window.removeEventListener("keyup", onKeyUpGumballCopy);
       pointerOwner.cancel("canvas");

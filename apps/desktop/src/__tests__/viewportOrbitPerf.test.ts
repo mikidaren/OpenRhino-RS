@@ -109,14 +109,14 @@ describe("viewport orbit perf: lost orbit-end on focus loss recovers", () => {
   });
 });
 
-describe("viewport orbit perf: shadow behavior untouched by orbiting", () => {
+describe("viewport orbit perf: no persistent renderer-wide shadow changes", () => {
   it("never freezes or restores shadow-map updates on orbit transitions", () => {
     const transition = sliceBetween(loopBody, "if (orbitingRef.current !== lastOrbiting)", "/* Turntable:");
     /* No freeze/restore: a missed orbit-end event could otherwise leave
-       shadows stuck frozen. Prior (always-auto-update) behavior stands. */
+       shadows stuck frozen. Scoped sun reuse may read, never write, the global flags. */
     expect(transition).not.toContain("shadowMap.autoUpdate");
     expect(transition).not.toContain("shadowMap.needsUpdate");
-    expect(rawViewport).not.toContain("shadowMap.autoUpdate");
+    expect(rawViewport).not.toMatch(/shadowMap\.(?:autoUpdate|needsUpdate)\s*=(?!=)/);
     /* Dynamic-resolution + LOD-deferral handling on the same transition
        are unchanged. */
     expect(transition).toContain("applyEffectivePixelRatio(renderer)");
