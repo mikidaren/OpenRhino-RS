@@ -329,6 +329,7 @@ import type {
   Pt,
 } from "./app/types";
 import { readLayoutPreference, rememberLayoutPreference } from "./app/layoutPreference";
+import { createWorkspaceLayoutLink, finishWorkspaceSplitter, workspaceSplitterRatioAt, type WorkspaceSplitterPress } from "./app/workspaceLayoutLink";
 import {
   BOOLEAN_OPS,
   CAMERA_BY_COMMAND,
@@ -597,7 +598,16 @@ const exactStepIssue = "STEP export does not preserve exact solids. Use Save to 
 const tomo3dmLabel = "TOMO 交换格式（非 Rhino 原生 3DM） / TOMO exchange (not native Rhino 3DM)";
 
 export default function App() {
-  const [layoutMode, setLayoutMode] = useState<LayoutMode>(readLayoutPreference);
+  const [workspaceLayoutBoot] = useState(() => {
+    const baseline = {mode:readLayoutPreference(),ratio:0.68};
+    const link = createWorkspaceLayoutLink(import.meta.env.VITE_TOMO_WORKSPACE_LAYOUT_PREFS === "1",
+      viewportInteractionProfile(),baseline,()=>window.localStorage);
+    return {link,live:link?.initial??baseline};
+  });
+  const workspaceLayoutLink=workspaceLayoutBoot.link;
+  const [layoutMode, setLayoutMode] = useState<LayoutMode>(workspaceLayoutBoot.live.mode);
+  const layoutModeRef=useRef(layoutMode);
+  layoutModeRef.current=layoutMode;
   const [catalog, setCatalog] = useState<NodeSpec[]>([]);
   const [status, setStatus] = useState("Ready — Ctrl+B compiles the blueprint.");
   const {
@@ -879,7 +889,7 @@ export default function App() {
     quad: false,
     grid: true,
   });
-  const [splitRatio, setSplitRatio] = useState(0.68);
+  const [splitRatio, setSplitRatio] = useState(workspaceLayoutBoot.live.ratio);
   /* P-4J: auto-DPI UI scale for 2K/4K displays (user override in Options → Graphics). */
   const [uiScale, setUiScale] = useState<number>(() =>
     resolveEffectiveUiScale(loadGraphicsQuality(), window.innerWidth, window.devicePixelRatio || 1),
@@ -949,6 +959,15 @@ export default function App() {
   osnapFiltersRef.current = osnapFilters;
   const splitRatioRef = useRef(splitRatio);
   splitRatioRef.current = splitRatio;
+  const readWorkspaceLayout=useCallback(()=>({mode:layoutModeRef.current,ratio:splitRatioRef.current}),[]);
+  const showWorkspaceLayout=useCallback((next:ReturnType<typeof readWorkspaceLayout>)=>{
+    if(next.mode!==layoutModeRef.current){layoutModeRef.current=next.mode;setLayoutMode(next.mode);}
+    if(next.ratio!==splitRatioRef.current){splitRatioRef.current=next.ratio;setSplitRatio(next.ratio);}
+  },[]);
+  const chooseWorkspaceLayoutButton=(mode:LayoutMode)=>{
+    if(!workspaceLayoutLink||mode==="blueprint"){chooseLayout(mode);return;}
+    showWorkspaceLayout(workspaceLayoutLink.choose(readWorkspaceLayout(),mode));
+  };
   const lastExecutedRef = useRef<ParsedCommand | null>(null);
   const coldIntent = useRef({ stopped: false });
   const pendingExplicitEdits = useRef(new Set<PendingExplicitEdit>());
@@ -14016,11 +14035,36 @@ export default function App() {
   /* ---------------- draggable split pane (Rhino viewport | UE-GH) ---------------- */
   const viewportPaneRef = useRef<HTMLElement | null>(null);
   const blueprintPaneRef = useRef<HTMLElement | null>(null);
-  const splitDragRef = useRef<{ startX: number; startViewportWidth: number; totalWidth: number } | null>(
-    null,
-  );
+  const splitDragRef=useRef<(WorkspaceSplitterPress&{splitter:HTMLDivElement})|null>(null);
+  const clearWorkspaceSplitter=useCallback(()=>{
+    const drag=splitDragRef.current;
+    if(!drag)return null;
+    splitDragRef.current=null;
+    drag.splitter.classList.remove("is-dragging");
+    document.body.classList.remove("split-dragging");
+    try{drag.splitter.releasePointerCapture(drag.pointerId);}catch{/* already released */}
+    return drag;
+  },[]);
+  useLayoutEffect(()=>{
+    if(!workspaceLayoutLink)return;
+    const stop=subscribeViewportInteractionTransition(({after})=>{
+      const current=readWorkspaceLayout();
+      const drag=clearWorkspaceSplitter();
+      const committed=drag?{...current,ratio:drag.initialRatio}:current;
+      showWorkspaceLayout(workspaceLayoutLink.activate(after,committed));
+    });
+    return ()=>{stop();clearWorkspaceSplitter();};
+  },[clearWorkspaceSplitter,readWorkspaceLayout,showWorkspaceLayout,workspaceLayoutLink]);
+  useLayoutEffect(()=>{
+    if(!workspaceLayoutLink||layoutMode==="split")return;
+    // Automatic (Open/import/reference/etc.) layout changes can remove the
+    // splitter. Discard its unfinished preview, but do not store either change.
+    const drag=clearWorkspaceSplitter();
+    if(drag)showWorkspaceLayout({...readWorkspaceLayout(),ratio:drag.initialRatio});
+  },[clearWorkspaceSplitter,layoutMode,readWorkspaceLayout,showWorkspaceLayout,workspaceLayoutLink]);
 
   const handleSplitPointerDown = (e: ReactPointerEvent<HTMLDivElement>) => {
+    if(workspaceLayoutLink&&(e.button!==0||splitDragRef.current))return;
     e.preventDefault();
     const viewportEl = viewportPaneRef.current;
     const blueprintEl = blueprintPaneRef.current;
@@ -14037,6 +14081,7 @@ export default function App() {
       startX: e.clientX,
       startViewportWidth: viewportRect.width,
       totalWidth: viewportRect.width + blueprintRect.width + 4,
+      pointerId:e.pointerId,splitter,initialRatio:splitRatioRef.current,
     };
     splitter.classList.add("is-dragging");
     document.body.classList.add("split-dragging");
@@ -14045,6 +14090,10 @@ export default function App() {
   const handleSplitPointerMove = (e: ReactPointerEvent<HTMLDivElement>) => {
     const drag = splitDragRef.current;
     if (!drag) return;
+    if(workspaceLayoutLink){
+      if(drag.pointerId===e.pointerId)showWorkspaceLayout({...readWorkspaceLayout(),ratio:workspaceSplitterRatioAt(drag,e.clientX)});
+      return;
+    }
     const nextViewportWidth = Math.min(
       Math.max(drag.startViewportWidth + (e.clientX - drag.startX), 300),
       Math.max(360, drag.totalWidth - 360),
@@ -14053,7 +14102,17 @@ export default function App() {
   };
 
   const endSplitDrag = (e: ReactPointerEvent<HTMLDivElement>) => {
-    if (!splitDragRef.current) return;
+    const drag=splitDragRef.current;
+    if(!drag)return;
+    if(workspaceLayoutLink){
+      const current=readWorkspaceLayout();
+      const release=finishWorkspaceSplitter(drag,e.pointerId,e.clientX,e.type!=="pointerup"||current.mode!=="split");
+      if(!release)return;
+      clearWorkspaceSplitter();
+      const settled={...current,ratio:release.ratio};
+      showWorkspaceLayout(release.save?workspaceLayoutLink.commitSplit(settled,release.ratio):settled);
+      return;
+    }
     splitDragRef.current = null;
     e.currentTarget.classList.remove("is-dragging");
     document.body.classList.remove("split-dragging");
@@ -14455,7 +14514,7 @@ export default function App() {
                   key={m.id}
                   type="button"
                   className={layoutMode === m.id ? "is-active" : ""}
-                  onClick={() => chooseLayout(m.id)}
+                  onClick={() => chooseWorkspaceLayoutButton(m.id)}
                 >
                   {m.label}
                 </button>
@@ -14778,6 +14837,7 @@ export default function App() {
             onPointerMove={handleSplitPointerMove}
             onPointerUp={endSplitDrag}
             onPointerCancel={endSplitDrag}
+            onLostPointerCapture={workspaceLayoutLink?endSplitDrag:undefined}
             onDoubleClick={() => setSplitRatio(0.68)}
           >
             <GripVertical size={14} />
