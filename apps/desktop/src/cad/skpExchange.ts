@@ -1,4 +1,5 @@
-import { buildScene, checkIntegrity, create, createVff, parseSkp } from "openskp";
+import { emitSkpInstances, type Placement, type Primitive, type Run, type SkpOwner } from "./skpInstances";
+import { buildInstancedScene, buildScene, checkIntegrity, create, createVff, parseSkp } from "openskp";
 import type { CurveData, TriMeshData } from "../types/blueprint";
 
 /**
@@ -26,12 +27,16 @@ const DEFAULT_LAYER_NAME = "Layer0";
 type Pt3 = [number, number, number];
 
 export interface SkpImportOptions {
+  preserveComponentGroups?: boolean;
   includeHiddenLayers?: boolean;
   maxVertices?: number;
   maxTriangles?: number;
 }
 
 export interface SkpSceneImportResult {
+  owners?: SkpOwner[];
+  /** Total when the bounded diagnostic sample is truncated. */
+  skippedCount?: number;
   version: string;
   meshes: TriMeshData[];
   curves: CurveData[];
@@ -251,9 +256,9 @@ export function importSkpBytes(bytes: Uint8Array, options?: SkpImportOptions): S
   } catch (e) {
     throw new Error(`ImportSKP: failed to parse SKP file: ${errorMessage(e)}`);
   }
-  let scene: ReturnType<typeof buildScene>;
+  let scene: ReturnType<typeof buildScene> | ReturnType<typeof buildInstancedScene>;
   try {
-    scene = buildScene(bytes);
+    scene = options?.preserveComponentGroups ? buildInstancedScene(bytes) : buildScene(bytes);
   } catch (e) {
     throw new Error(`ImportSKP: failed to build SKP scene: ${errorMessage(e)}`);
   }
@@ -264,6 +269,16 @@ export function importSkpBytes(bytes: Uint8Array, options?: SkpImportOptions): S
 
   const skipped: SkpSceneImportResult["skipped"] = [];
   const warnings: string[] = [];
+  // One shared definition can produce thousands of identical diagnostics.
+  const detailLimit = options?.preserveComponentGroups ? 256 : Infinity;
+  let skippedCount = 0;
+  function recordSkip(item: SkpSceneImportResult["skipped"][number]) {
+    skippedCount++;
+    if (skipped.length < detailLimit) skipped.push(item);
+  }
+  function warn(message: string) {
+    if (warnings.length < detailLimit) warnings.push(message);
+  }
 
   // Layers from the parsed model, reconciled with buildScene's visibility map.
   const layers = new Map<string, { name: string; color: Pt3; visible: boolean }>();
@@ -299,19 +314,19 @@ export function importSkpBytes(bytes: Uint8Array, options?: SkpImportOptions): S
       (mat.pbrMetallicRoughness?.baseColorTexture != null);
     if (textured) {
       const name = typeof mat.name === "string" && mat.name ? mat.name : `material-${i}`;
-      skipped.push({
+      recordSkip({
         kind: "material",
         name,
         reason: `Textured material "${name}" imported as flat colour; texture image not imported.`,
       });
-      warnings.push(`Textured material "${name}" imported as flat colour; texture image not imported.`);
+      warn(`Textured material "${name}" imported as flat colour; texture image not imported.`);
     }
   });
 
   // Section planes have no editable TOMO3D mapping.
   for (const definition of model.definitions.values()) {
     for (const plane of definition.sectionPlanes ?? []) {
-      skipped.push({
+      recordSkip({
         kind: "section-plane",
         name: plane.name || plane.label || "SectionPlane",
         reason: "Section planes are not imported.",
@@ -324,11 +339,7 @@ export function importSkpBytes(bytes: Uint8Array, options?: SkpImportOptions): S
   let usedVertices = 0;
   let usedTriangles = 0;
 
-  scene.glbPrimitives.forEach((prim, primIndex) => {
-    const meta = prim.geomName ? scene.meshIndex?.[prim.geomName] : undefined;
-    const name = meta?.name || prim.geomName || `mesh-${primIndex}`;
-    const layer = meta?.layer || DEFAULT_LAYER_NAME;
-
+  function emitMesh(prim: Primitive, name: string, layer: string, placement?: Placement) {
     // Back copies of unpainted faces duplicate the front primitive.
     if (prim.unpaintedBack) return;
     if (!includeHidden && layerHidden(layer)) return;
@@ -337,13 +348,13 @@ export function importSkpBytes(bytes: Uint8Array, options?: SkpImportOptions): S
     const vertexCount = Math.floor(prim.positions.length / 3);
     const triangleCount = Math.floor(prim.indices.length / 3);
     if (vertexCount === 0 || triangleCount === 0 || prim.positions.length % 3 !== 0) {
-      skipped.push({ kind: "mesh", name, reason: "Degenerate primitive: empty or malformed vertex/index buffers." });
+      recordSkip({ kind: "mesh", name, reason: "Degenerate primitive: empty or malformed vertex/index buffers." });
       return;
     }
     if (usedVertices + vertexCount > maxVertices || usedTriangles + triangleCount > maxTriangles) {
       const reason = `Vertex/triangle budget exceeded (max ${maxVertices} vertices / ${maxTriangles} triangles); mesh skipped.`;
-      skipped.push({ kind: "mesh", name, reason });
-      warnings.push(`SKP mesh "${name}" skipped: ${reason}`);
+      recordSkip({ kind: "mesh", name, reason });
+      warn(`SKP mesh "${name}" skipped: ${reason}`);
       return;
     }
 
@@ -351,9 +362,9 @@ export function importSkpBytes(bytes: Uint8Array, options?: SkpImportOptions): S
     let nonFinite = false;
     let precisionLoss = false;
     for (let v = 0; v < vertexCount; v += 1) {
-      const x = prim.positions[v * 3];
-      const y = prim.positions[v * 3 + 1];
-      const z = prim.positions[v * 3 + 2];
+      const px = prim.positions[v * 3], py = prim.positions[v * 3 + 1], pz = prim.positions[v * 3 + 2];
+      const point: Pt3 = placement ? placement.point(px, py, pz) : [px, -pz, py];
+      const [x, y, z] = point;
       if (!Number.isFinite(x) || !Number.isFinite(y) || !Number.isFinite(z)) {
         nonFinite = true;
         break;
@@ -367,18 +378,19 @@ export function importSkpBytes(bytes: Uint8Array, options?: SkpImportOptions): S
         precisionLoss = true;
         break;
       }
-      // glTF Y-up metres -> TOMO3D Z-up metres: [x, y, z] -> [x, -z, y]
-      positions.push([x, -z, y]);
+      // Match baked Float32 mesh buffers after the world precision check.
+      // This also drops triangles that collapse on the renderer’s precision grid.
+      positions.push(placement ? [Math.fround(x), Math.fround(y), Math.fround(z)] : point);
     }
     if (nonFinite) {
-      skipped.push({ kind: "mesh", name, reason: "Degenerate primitive: non-finite vertex coordinates." });
+      recordSkip({ kind: "mesh", name, reason: "Degenerate primitive: non-finite vertex coordinates." });
       return;
     }
     if (precisionLoss) {
       const reason =
         "Mesh precision: >0.5 mm risk. 网格远离原点，请在源文件选用局部基点另存；TOMO 不自动改坐标。";
-      skipped.push({ kind: "mesh", name, reason });
-      warnings.push(`SKP mesh "${name}" skipped: ${reason}`);
+      recordSkip({ kind: "mesh", name, reason });
+      warn(`SKP mesh "${name}" skipped: ${reason}`);
       return;
     }
 
@@ -399,10 +411,11 @@ export function importSkpBytes(bytes: Uint8Array, options?: SkpImportOptions): S
       if (!pa || !pb || !pc) continue;
       const n = cross(sub(pb, pa), sub(pc, pa));
       if (Math.hypot(n[0], n[1], n[2]) === 0) continue; // zero-area triangle
-      indices.push(a, b, c);
+      if (placement?.mirrored) indices.push(a, c, b);
+      else indices.push(a, b, c);
     }
     if (indices.length === 0) {
-      skipped.push({ kind: "mesh", name, reason: "Degenerate primitive: no non-degenerate triangles." });
+      recordSkip({ kind: "mesh", name, reason: "Degenerate primitive: no non-degenerate triangles." });
       return;
     }
 
@@ -424,7 +437,9 @@ export function importSkpBytes(bytes: Uint8Array, options?: SkpImportOptions): S
           usable = false;
           break;
         }
-        converted.push([nx / len, -nz / len, ny / len]);
+        const normal: Pt3 | null = placement ? placement.normal(nx, ny, nz) : [nx / len, -nz / len, ny / len];
+        if (!normal) { usable = false; break; }
+        converted.push(normal);
       }
       if (usable) normals = converted;
     }
@@ -450,38 +465,36 @@ export function importSkpBytes(bytes: Uint8Array, options?: SkpImportOptions): S
       edges: buildBoundaryCreaseEdges(positions, indices),
       opacity,
     });
-  });
+    return meshes.length - 1;
+  }
 
-  (scene.curveSets ?? []).forEach((curveSet) => {
-    const name = curveSet.name || "curve";
-    const layer = curveSet.layer || DEFAULT_LAYER_NAME;
+  function emitCurve(curveSet: Run, name: string, layer: string, placement?: Placement) {
     if (!includeHidden && layerHidden(layer)) return;
     const layerInfo = ensureLayer(layer);
 
     const minPoints = curveSet.closed ? 3 : 2;
     if (!Array.isArray(curveSet.pointsM) || curveSet.pointsM.length < minPoints) {
-      skipped.push({ kind: "curve", name, reason: "Degenerate curve: insufficient points." });
+      recordSkip({ kind: "curve", name, reason: "Degenerate curve: insufficient points." });
       return;
     }
     if (usedVertices + curveSet.pointsM.length > maxVertices) {
       const reason = `Vertex budget exceeded (max ${maxVertices}); curve skipped.`;
-      skipped.push({ kind: "curve", name, reason });
-      warnings.push(`SKP curve "${name}" skipped: ${reason}`);
+      recordSkip({ kind: "curve", name, reason });
+      warn(`SKP curve "${name}" skipped: ${reason}`);
       return;
     }
     const points: CurveData["points"] = [];
     let nonFinite = false;
     for (const p of curveSet.pointsM) {
-      const [x, y, z] = p;
+      const [x, y, z] = placement ? placement.point(...p) : [p[0], -p[2], p[1]];
       if (!Number.isFinite(x) || !Number.isFinite(y) || !Number.isFinite(z)) {
         nonFinite = true;
         break;
       }
-      // glTF Y-up metres -> TOMO3D Z-up metres: [x, y, z] -> [x, -z, y]
-      points.push({ x, y: -z, z: y });
+      points.push({ x, y, z });
     }
     if (nonFinite) {
-      skipped.push({ kind: "curve", name, reason: "Degenerate curve: non-finite coordinates." });
+      recordSkip({ kind: "curve", name, reason: "Degenerate curve: non-finite coordinates." });
       return;
     }
     usedVertices += points.length;
@@ -494,10 +507,37 @@ export function importSkpBytes(bytes: Uint8Array, options?: SkpImportOptions): S
       closed: curveSet.closed,
       kind: curveSet.closed ? "Polygon" : "Polyline",
     });
-  });
+    return curves.length - 1;
+  }
 
+  let owners: SkpOwner[] | undefined;
+  if ("meshResources" in scene) {
+    owners = emitSkpInstances(scene, model, (name, reason, priority) => {
+      if (priority) {
+        skippedCount++;
+        skipped.unshift({ kind: "component", name, reason });
+        warnings.unshift(reason);
+        if (skipped.length > detailLimit) skipped.pop();
+        if (warnings.length > detailLimit) warnings.pop();
+        return;
+      }
+      recordSkip({ kind: "component", name, reason });
+      warn(`SKP "${name}": ${reason}`);
+    }, name => !includeHidden && layerHidden(name), emitMesh, emitCurve);
+  } else {
+    const { meshIndex } = scene;
+    scene.glbPrimitives.forEach((prim, index) => {
+      const meta = prim.geomName ? meshIndex?.[prim.geomName] : undefined;
+      emitMesh(prim, meta?.name || prim.geomName || `mesh-${index}`, meta?.layer || DEFAULT_LAYER_NAME);
+    });
+    for (const run of scene.curveSets ?? []) {
+      emitCurve(run, run.name || "curve", run.layer || DEFAULT_LAYER_NAME);
+    }
+  }
   const layerList = [...layers.values()];
   return {
+    ...(owners ? { owners } : {}),
+    ...(skippedCount > skipped.length ? { skippedCount } : {}),
     version: model.version ?? "",
     meshes,
     curves,

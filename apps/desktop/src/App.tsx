@@ -124,6 +124,8 @@ const PluginManagerModal = lazy(() => import("./components/PluginManagerModal"))
 /* Wave C-1I: native AutoCAD DXF/DWG import dialog (own lazy chunk). */
 const CadImportModal = lazy(() => import("./components/CadImportModal"));
 import { importArrival, type ImportBounds } from "./cad/importArrival";
+import { mixedGroupPick } from "./rhino/mixedGroupPick";
+import { skpGroups } from "./cad/skpGroups";
 import { allocateCadIds } from "./cad/allocateCadIds";
 import { computeLayerIsolation } from "./cad/layerIsolation";
 import { readDxf } from "./cad/readDxf";
@@ -1201,6 +1203,10 @@ export default function App() {
 
   const publishPatch = useCallback(
     (patch: Partial<DocSnapshot>, nextScene: ReturnType<typeof documentStore.getSnapshot>, nextOwners?: ReturnType<typeof blockMemberIndex>) => {
+      if (patch.groups !== undefined) {
+        groupsRef.current = patch.groups;
+        setGroups(patch.groups);
+      }
       if (patch.blockInstances && nextOwners) {
         blockInstancesRef.current = patch.blockInstances;
         blockObjectMapRef.current = nextOwners;
@@ -4269,7 +4275,7 @@ export default function App() {
       try {
         const buffer = await file.arrayBuffer();
         const { readSkp } = await import("./cad/readSkp");
-        rawResult = await readSkp(buffer, controller.signal);
+        rawResult = await readSkp(buffer, controller.signal, { preserveComponentGroups: true });
       } catch (error) {
         if (controller.signal.aborted) return;
         log("error", "ImportSKP: " + (error instanceof Error ? error.message : String(error)));
@@ -4326,7 +4332,9 @@ export default function App() {
           }
         }
         const arrival = importArrival(res, mergedLayers);
+        const importedGroups = skpGroups(res, rawResult.owners, groupsRef.current);
         commit({
+          ...(importedGroups.length ? { groups: [...groupsRef.current, ...importedGroups] } : {}),
           layers: mergedLayers,
           sceneMeshes: [...sceneMeshesRef.current, ...res.meshes],
           sceneCurves: [...sceneCurvesRef.current, ...res.curves],
@@ -4350,7 +4358,9 @@ export default function App() {
         if (rawResult.skipped.length > 0) {
           log(
             "info",
-            `ImportSKP skipped ${rawResult.skipped.length} unsupported item(s): ${rawResult.skipped.slice(0, 3).map((s) => s.name + ' (' + s.reason + ')').join('; ')}`,
+            zh
+              ? `ImportSKP：${rawResult.skippedCount ?? rawResult.skipped.length} 条跳过记录：${rawResult.skipped.slice(0, 3).map((s) => s.name + ' (' + s.reason + ')').join('；')}`
+              : `ImportSKP: ${rawResult.skippedCount ?? rawResult.skipped.length} skip notice(s): ${rawResult.skipped.slice(0, 3).map((s) => s.name + ' (' + s.reason + ')').join('; ')}`,
           );
         }
       } catch (error) {
@@ -11915,6 +11925,29 @@ export default function App() {
     layoutMode === "blueprint");
   useEffect(() => { if (contextBusy) closeViewportMenu(); }, [contextBusy, closeViewportMenu]);
 
+  // A mixed group is one click, not two selection gestures. Never commit
+  // half a group when one member is unavailable.
+  const handleMixedGroupPick = useCallback((id: string, mode: "replace" | "add" | "remove" | "toggle") => {
+    if (!groupsRef.current.length || exactRegistry.current || interactiveSessionRef.current ||
+        chainRef.current || subDPostSelectRef.current) return false;
+    const next = mixedGroupPick({
+      id, mode, groups: groupsRef.current, instances: blockInstancesRef.current, edit: groupEditCtxRef.current,
+      meshes: allMeshesNow(), curves: sceneCurvesRef.current, layers: layersRef.current,
+      blocked: [...hiddenMeshIdsRef.current, ...lockedMeshIdsRef.current, ...deletedMeshIdsRef.current,
+        ...hiddenCurveIdsRef.current, ...lockedCurveIdsRef.current],
+      selectedMeshIds: selectedMeshIdsRef.current, selectedCurveIds: selectedCurveIdsRef.current,
+    });
+    if (!next) return false;
+    if (next.blocked) return true;
+    blueprintFocusRef.current = false;
+    if (mode !== "remove") releaseComponentPick();
+    selectedMeshIdsRef.current = next.selectedMeshIds;
+    selectedCurveIdsRef.current = next.selectedCurveIds;
+    setSelectedMeshIds(next.selectedMeshIds);
+    setSelectedCurveIds(next.selectedCurveIds);
+    return true;
+  }, [allMeshesNow, releaseComponentPick]);
+
   const handleOpenMmb = useCallback((pos: { x: number; y: number }) => {
     if (mmbBusy || interactiveSessionRef.current || chainRef.current || subDPostSelectRef.current) return;
     setMmbPosition(pos);
@@ -13207,6 +13240,7 @@ export default function App() {
               onDisplayModeChange={setDisplayMode}
               onCameraPresetChange={setCameraPreset}
               onViewportLayoutChange={setViewportLayout}
+              onPickMixedGroup={mmbBusy || pointsOn || softCreasePreview || groupEditCtx ? undefined : handleMixedGroupPick}
               onSelectMeshes={edgeFilter.session ? edgeFilter.pick : revolveUI.active || loft.active ? () => {} : handleSelectMeshes}
               onSelectCurves={edgeFilter.session || revolveUI.active ? () => {} : loft.active ? (ids, mode) => loft.select(
                 ids.filter(id => !hiddenCurveIds.includes(id) && !lockedCurveIds.includes(id)), mode,
