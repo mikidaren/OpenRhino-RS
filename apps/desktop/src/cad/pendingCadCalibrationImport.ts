@@ -47,7 +47,8 @@ export function createPendingCadCalibrationImport(file:File,doc:CadParsedDocumen
     const scale=staged.metresPerRawUnit;
     const usedLines=src.lines.filter(line=>chosenLayers.has(line.layer));
     return {
-      options:{...options,centerToOrigin:false,unitScaleOverride:scale},
+      options:{...options,includeLayers:[...chosenLayers],centerToOrigin:false,unitScaleOverride:scale},
+      measure:{rawLength:staged.evidence.rawLength,knownMetres:staged.evidence.knownMetres,metresPerRawUnit:scale},
       verify(result:CadSceneImportResult){
         if(!current() || result.stats.scaleApplied!==scale ||
           !equalPoint(result.originOffset,[0,0,0]) ||
