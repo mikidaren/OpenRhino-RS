@@ -139,7 +139,7 @@ import {
   syncPaneCameraSizes,
 } from "../viewport/cameraController";
 import type { PaneState } from "../viewport/cameraController";
-import { selectionMode } from "../viewport/selectionGesture";
+import { isSubObjectPick, selectionMode, sketchUpSelectModifier } from "../viewport/selectionGesture";
 import { frontContextHit, type FrontHit } from "../viewport/frontContextHit";
 import { meshPickTargets, curvePickTargets } from "../viewport/objectPickTargets";
 import { viewportRightAction, type ViewportContextPosition } from "../viewport/viewportContext";
@@ -347,6 +347,7 @@ interface DownInfo {
   shiftKey: boolean;
   ctrlKey: boolean;
   ctrlShift: boolean;
+  selectionCtrlKey: boolean;
   startedOnGumball: boolean;
   startedOnMeshId: string | null;
   startedOnCurveId: string | null;
@@ -4273,6 +4274,7 @@ export default function Viewport3D({
        see the gesture. */
     let refreshFrame = 0;
     let capturedProfile: InteractionProfile = "rhino";
+    const macOS = /^Mac/.test(window.navigator.platform);
     const onDownCapture = (e: PointerEvent) => {
       if(pointerOwner.mode!=="idle") return;
       cancelAnimationFrame(refreshFrame);
@@ -4342,7 +4344,9 @@ export default function Viewport3D({
         pickedId = downPick.meshId;
         pickedCurveId = downPick.curveId;
       }
-      const ctrlShiftSub = e.button === 0 && ((e.ctrlKey || e.metaKey) && e.shiftKey || !!nativeSubDRef.current.postSelect) && !interactiveAtDown && !grabbedGumball;
+      const ctrlKey = e.ctrlKey || e.metaKey;
+      const ctrlShiftSub = e.button === 0 && !interactiveAtDown && !grabbedGumball &&
+        isSubObjectPick({ctrlKey,shiftKey:e.shiftKey},capturedProfile,!!nativeSubDRef.current.postSelect);
       if(!pointerOwner.begin(e.button!==0 ? "orbiting" : interactiveAtDown ? "picking" : "selecting",e.pointerId)) return;
       downInfoRef.current = {
         interactionProfile: capturedProfile,
@@ -4358,7 +4362,8 @@ export default function Viewport3D({
         relY: e.clientY - rect.top,
         pane,
         shiftKey: e.shiftKey,
-        ctrlKey: e.ctrlKey || e.metaKey,
+        ctrlKey,
+        selectionCtrlKey: capturedProfile === "sketchup" ? sketchUpSelectModifier(e,macOS) : ctrlKey,
         ctrlShift: ctrlShiftSub,
         startedOnGumball: grabbedGumball,
         startedOnMeshId: pickedId,
@@ -4687,6 +4692,8 @@ export default function Viewport3D({
       }
       if (down.startedOnGumball) return;
 
+      const selectionKeys = {shiftKey:down.shiftKey,ctrlKey:down.selectionCtrlKey};
+
       /* Ctrl+Shift+Left-Click: Rhino sub-object face selection (exact shortcut). */
       if (((down as DownInfo).ctrlShift || nativeSubDRef.current.postSelect) && dist < 5) {
         const sub = pickSubObjectAt(e.clientX, e.clientY, down.pane);
@@ -4720,7 +4727,7 @@ export default function Viewport3D({
             }
           : pickMeshAndCurveAt(e.clientX, e.clientY, down.pane);
         const hitMeshOrCurve = !!(pickedBoth.meshId || pickedBoth.curveId);
-        const mode = selectionMode(down, hitMeshOrCurve);
+        const mode = selectionMode(selectionKeys, hitMeshOrCurve,down.interactionProfile);
         if (!mode) return; // a modified miss must not clear the rest of the selection
         if (hitMeshOrCurve) {
           cb.onSelectLight?.(null);
@@ -4776,7 +4783,7 @@ export default function Viewport3D({
           },
           down.pane,
         );
-        const mode = selectionMode(down,ids.length+curveIds.length>0);
+        const mode = selectionMode(selectionKeys,ids.length+curveIds.length>0,down.interactionProfile);
         if (!mode) return;
         cb.onSelectMeshes?.(ids, mode);
         cb.onSelectCurves?.(curveIds, mode);
