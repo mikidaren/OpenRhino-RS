@@ -263,7 +263,7 @@ async function run(){
     await click(.58,.42);
     const labeled=await save();
     assert.equal(labeled.annotations.at(-1).kind,"text");
-    assert.equal(labeled.annotations.at(-1).text,"Synthetic label");
+    assert.equal(labeled.annotations.at(-1).value,"Synthetic label");
     assert.deepEqual(labeled.meshes,solid.meshes,"drafting tools added annotations only");
     if(out){
       await pointer(btn("orbit"));
