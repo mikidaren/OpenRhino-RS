@@ -1222,6 +1222,42 @@ mod tests {
     }
 
     #[test]
+    fn native_format_family_uses_container_evidence() {
+        let inspect = |b: &[u8]| serde_json::to_value(inspect_skp_bytes(b).unwrap()).unwrap();
+        let classic = export_skp_bytes(&[cube_mesh()], &[], &test_layers(),
+            &SkpExportOptions { format: SkpExportFormat::Classic2017, ..Default::default() }).unwrap();
+        let vff = export_skp_bytes(&[cube_mesh()], &[], &test_layers(),
+            &SkpExportOptions::default()).unwrap();
+        let v = inspect(&vff);
+        assert_eq!(v["isVff"], serde_json::json!(true));
+        assert_eq!(v["formatFamily"], "vff");
+        let c = inspect(&classic);
+        assert_eq!(c["isVff"], serde_json::json!(false));
+        assert_eq!(c["formatFamily"], "classic");
+        assert_ne!(v["version"], c["version"]);
+        // Byte API has no path or suffix. Even a synthetic wrong filename
+        // cannot influence the classification of the same bytes.
+        let mut conflict = vff.clone();
+        let marker = contains_utf16le_bytes("{25.");
+        let offset = conflict.windows(marker.len()).position(|w|w==marker).unwrap();
+        conflict[offset+2] = b'1';
+        conflict[offset+4] = b'7';
+        let unknown = |bytes: &[u8]| {
+            let value = inspect(bytes);
+            assert!(value["isVff"].is_null());
+            assert_eq!(value["formatFamily"], "unknown");
+        };
+        unknown(&conflict);
+        let marker = vff.windows(3).position(|w|w==b"VFF").unwrap();
+        unknown(&vff[..marker+5]);
+        unknown(&vff[..marker]);
+        unknown(&[0xff,0xfe,0xff,0x0e]);
+        unknown(b"SketchUp VFF file");
+        unknown(b"VFF\x00\x01");
+        assert!(inspect_skp_bytes(b"not an skp").is_err());
+    }
+
+    #[test]
     fn t24_version_defaults() {
         let s = SkpInspectSummary {
             version: "v".into(),
