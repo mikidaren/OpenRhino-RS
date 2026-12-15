@@ -1,3 +1,4 @@
+import { CANONICAL_PROJECT_SCHEMA_VERSION, REFERENCED_CANONICAL_PROJECT_SCHEMA_VERSION } from "./canonicalProjectSchema";
 import { checkExactProjectKeys, checkRetainedDxfProjectKeys } from "./exactProjectKeys";
 import { readRetainedDxfAssets, type RetainedDxfAssets } from "../cad/retainedDxfArchive";
 import { canonicalEnvelope } from "../app/rhino/canonicalArchive";
@@ -56,7 +57,7 @@ import type { SubDCage } from "./geometry/subd";
 export const TOMO3D_PROJECT_SCHEMA_VERSION = 2;
 export const EXACT_PROJECT_SCHEMA_VERSION = 3;
 export const MULTI_EXACT_PROJECT_SCHEMA_VERSION = 4;
-export const CANONICAL_PROJECT_SCHEMA_VERSION = 5;
+export { CANONICAL_PROJECT_SCHEMA_VERSION, REFERENCED_CANONICAL_PROJECT_SCHEMA_VERSION };
 // Older readers must refuse instead of silently losing reference linework.
 export const RETAINED_DXF_PROJECT_SCHEMA_VERSION = 6;
 function exactSchema(value: unknown) {
@@ -129,7 +130,7 @@ export interface Tomo3DProjectFile {
   exactBodies?: ExactBox[];
   canonicalBodies?: CanonicalBody[];
   cadLineReferences?: RetainedDxfAssets;
-  schemaVersion: 2 | 3 | 4 | 5 | 6;
+  schemaVersion: 2 | 3 | 4 | 5 | 6 | 8;
   app: "TOMO3D";
   savedAt: string;
   name: string;
@@ -973,7 +974,22 @@ function buildProjectFrom(
   }
   project.layers = trimLayerOwners(layers, meshes, curves, project.hiddenMeshIds ?? [], project.hiddenCurveIds ?? [],
     project.lockedMeshIds ?? [], project.lockedCurveIds ?? []);
-  if (source["cadLineReferences"]!==undefined || source["schemaVersion"]===RETAINED_DXF_PROJECT_SCHEMA_VERSION) {
+  const version = source["schemaVersion"];
+  const combined = version===REFERENCED_CANONICAL_PROJECT_SCHEMA_VERSION ||
+    (version===undefined && source["canonicalBodies"]!==undefined && source["cadLineReferences"]!==undefined);
+  if (combined) {
+    if (source["exactBodies"]!==undefined) throw Error("Referenced canonical projects cannot include legacy exact bodies.");
+    const cadLineReferences = readRetainedDxfAssets(source["cadLineReferences"]);
+    if (!cadLineReferences.length) throw Error("Referenced canonical projects require retained CAD references.");
+    // Validate the canonical portion with the unchanged v5 bindings. In
+    // particular, no ordinary meshes, curves or editable CAD records join it.
+    project.canonicalBodies=canonicalEnvelope(source["canonicalBodies"],project,
+      {...source,schemaVersion:CANONICAL_PROJECT_SCHEMA_VERSION});
+    project.cadLineReferences=cadLineReferences;
+    project.schemaVersion=REFERENCED_CANONICAL_PROJECT_SCHEMA_VERSION;
+    return project;
+  }
+  if (source["cadLineReferences"]!==undefined || version===RETAINED_DXF_PROJECT_SCHEMA_VERSION) {
     const cadLineReferences=readRetainedDxfAssets(source["cadLineReferences"]);
     if (cadLineReferences.length) {
       if (source["canonicalBodies"]!==undefined || source["exactBodies"]!==undefined ||
@@ -1105,7 +1121,8 @@ export function serializeTomo3DProject(
 ): string {
   if (state && (state.cadLineReferences!==undefined || state.canonicalBodies!==undefined || state.exactBodies!==undefined ||
       ("schemaVersion" in state && (state.schemaVersion===CANONICAL_PROJECT_SCHEMA_VERSION ||
-        state.schemaVersion===RETAINED_DXF_PROJECT_SCHEMA_VERSION || exactSchema(state.schemaVersion)))))
+        state.schemaVersion===RETAINED_DXF_PROJECT_SCHEMA_VERSION ||
+        state.schemaVersion===REFERENCED_CANONICAL_PROJECT_SCHEMA_VERSION || exactSchema(state.schemaVersion)))))
     return serializeTomo3DProjectStrict(state);
   try {
     return `${JSON.stringify(buildTomo3DProject(state), null, 2)}\n`;
@@ -1176,20 +1193,25 @@ export function deserializeTomo3DProject(raw: string): Tomo3DDeserializeResult {
     // Only a missing version may use legacy graph detection. An explicit
     // malformed tag could otherwise lose unsupported data on the next Save.
     if (schemaVersion === null && Object.prototype.hasOwnProperty.call(parsed, "schemaVersion")) {
-      return { ok: false, error: "Invalid project schemaVersion (supported: 1, 2, exact 3/4/5, and CAD references 6)." };
+      return { ok: false, error: "Invalid project schemaVersion (supported: 1, 2, exact 3/4/5, CAD references 6, and referenced canonical 8)." };
     }
 
-    const canonical=parsed["schemaVersion"]===CANONICAL_PROJECT_SCHEMA_VERSION;
+    const combined=parsed["schemaVersion"]===REFERENCED_CANONICAL_PROJECT_SCHEMA_VERSION;
+    if (schemaVersion===REFERENCED_CANONICAL_PROJECT_SCHEMA_VERSION && !combined)
+      return {ok:false,error:"Referenced canonical projects require numeric schemaVersion 8."};
+    if (combined && app!==TOMO3D_PROJECT_APP)
+      return {ok:false,error:"Referenced canonical projects require the TOMO3D app tag."};
+    const canonical=combined || parsed["schemaVersion"]===CANONICAL_PROJECT_SCHEMA_VERSION;
     if (Object.prototype.hasOwnProperty.call(parsed,"canonicalBodies")!==canonical)
-      return {ok:false,error:"Numeric schemaVersion 5 requires canonicalBodies and vice versa."};
+      return {ok:false,error:"Numeric schemaVersion 5 or 8 requires canonicalBodies and vice versa."};
     const exact = exactSchema(parsed["schemaVersion"]);
     if (Object.prototype.hasOwnProperty.call(parsed,"exactBodies") !== exact) {
       return {ok:false,error:"Unsupported project: numeric schemaVersion 3/4 requires exactBodies and vice versa."};
     }
-    const retained=parsed["schemaVersion"]===RETAINED_DXF_PROJECT_SCHEMA_VERSION;
+    const retained=combined || parsed["schemaVersion"]===RETAINED_DXF_PROJECT_SCHEMA_VERSION;
     if (Object.prototype.hasOwnProperty.call(parsed,"cadLineReferences")!==retained ||
         (schemaVersion===RETAINED_DXF_PROJECT_SCHEMA_VERSION && !retained))
-      return {ok:false,error:"Numeric schemaVersion 6 requires cadLineReferences and vice versa."};
+      return {ok:false,error:"Numeric schemaVersion 6 or 8 requires cadLineReferences and vice versa."};
     if (canonical || exact) checkExactProjectKeys(raw);
     if (retained) checkRetainedDxfProjectKeys(raw);
     if (schemaVersion === TOMO3D_PROJECT_SCHEMA_VERSION || exact || canonical || retained) {
@@ -1249,7 +1271,7 @@ export function deserializeTomo3DProject(raw: string): Tomo3DDeserializeResult {
       ok: false,
       error: `Unsupported TOMO3D project schemaVersion ${String(
         parsed["schemaVersion"],
-      )} (supported: 1, 2, exact 3/4/5, and CAD references 6).`,
+      )} (supported: 1, 2, exact 3/4/5, CAD references 6, and referenced canonical 8).`,
     };
   } catch (e) {
     return {
