@@ -1149,6 +1149,7 @@ export default function App() {
   const takeSnapshot = useCallback((): LegacySnapshot => {
     return {...clone({
       graph: graphRef.current,
+      commentGroups: pendingCommentGroupsRef.current,
       lastCreatedIds: lastCreatedIdsRef.current,
       groups: groupsRef.current,
       blocks: blocksRef.current,
@@ -1193,6 +1194,8 @@ export default function App() {
     lastCreatedIdsRef.current = s.lastCreatedIds;
     historyLinksRef.current = new Map(s.historyLinks ?? []);
     changeGraph(s.graph);
+    pendingCommentGroupsRef.current = s.commentGroups;
+    setBlueprintCommentGroups(s.commentGroups ?? []);
     groupsRef.current = s.groups ?? [];
     setGroups(groupsRef.current);
     blocksRef.current = s.blocks ?? [];
@@ -1261,6 +1264,10 @@ export default function App() {
       if (patch.subdCages !== undefined) subdCagesRef.current = new Map(patch.subdCages);
       if (patch.graph !== undefined) {
         changeGraph(patch.graph);
+      }
+      if (patch.commentGroups !== undefined) {
+        pendingCommentGroupsRef.current = patch.commentGroups;
+        setBlueprintCommentGroups(patch.commentGroups);
       }
       if (patch.hiddenMeshIds !== undefined) {
         hiddenMeshIdsRef.current = patch.hiddenMeshIds;
@@ -4024,9 +4031,7 @@ export default function App() {
       ghResult: Awaited<ReturnType<typeof import("./core/blueprint/ghImport").parseGhFile>>,
     ): Promise<boolean> => {
       clearGhReport();
-      pendingCommentGroupsRef.current = ghResult.commentGroups;
-      setBlueprintCommentGroups(ghResult.commentGroups);
-      commit({ graph: ghResult.graph });
+      commit({ graph: ghResult.graph, commentGroups: ghResult.commentGroups });
       projectNameRef.current = ghResult.graph.name;
       setSelectedNodeId(null);
       setActivePrompt(null);
@@ -11531,8 +11536,20 @@ export default function App() {
         projectToken === "saveacopy"
       ) {
         const fileMatch = /\b(?:file|filename|name|path)\s*=\s*(\S+)/i.exec(text);
+        let asName = fileMatch?.[1]?.replace(/^"|"$/g, "");
+        if (projectToken === "saveas" && fileMatch && /^["']/.test(fileMatch[1]!)) {
+          const value = text.slice(fileMatch.index + fileMatch[0].length - fileMatch[1]!.length);
+          const quoted = /^(?:"((?:\\.|[^"\\])*)"|'((?:\\.|[^'\\])*)')(?=\s|$)/.exec(value);
+          if (!quoted) {
+            log("error", rhinoOptionsRef.current.appearance.language === "zh-CN"
+              ? "SaveAs：请用成对的引号括住完整文件名。"
+              : "SaveAs: enclose the full filename in matching quotes.");
+            return;
+          }
+          asName = quoted[1] ?? quoted[2];
+        }
         log("command", text);
-        await saveOpenRhinoProject(fileMatch?.[1]?.replace(/^"|"$/g, "") || undefined);
+        await saveOpenRhinoProject(asName || undefined);
         return;
       }
       if (projectToken === "open" || projectToken === "openproject") {
