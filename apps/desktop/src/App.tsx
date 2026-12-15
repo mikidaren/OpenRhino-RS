@@ -4664,9 +4664,9 @@ export default function App() {
       // An exact document can reject the entire append. Only publish extra
       // state when the same transaction installed the fresh selection.
       if (selectedMeshIdsRef.current !== arrival.selectedMeshIds) return;
-      // Unitless length calibration is an import transform, not a declared-
-      // units drawing or persisted authority for AI modeling.
-      aiCadBatch.current = !verifiedCalibration && !retain && !cadImportModalState.pilot
+      // Pass the original options, not the calibrated transform or witness:
+      // an undeclared DXF still enters the ordinary AI "unverified" branch.
+      aiCadBatch.current = !retain && !cadImportModalState.pilot
         ? captureCadDrawingBatch(documentStore.session,cadImportModalState.fileName,parsedDoc,options,res) : null;
       const nextAnnotations = [...annotationsRef.current, ...res.annotations];
       annotationsRef.current = nextAnnotations;

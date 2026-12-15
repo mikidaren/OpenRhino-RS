@@ -82,3 +82,18 @@ out=$(mktemp -d) &&
 CPLANE_ONLY=1 CPLANE_STEP_PROOF_DIR="$out" node tools/cad-smoke/exact-box.cjs PROOF_PORT &&
 python3 tools/kernel-smoke/step-proof.py --cplane "$out/1.stp" "$out/2.stp"
 ```
+
+### Pending DXF two-point scale
+
+`cad-calibration-import.cjs` uses only synthetic drawings and the normal
+`ImportCAD` dialog. The bounded first slice requires a unitless model-space
+DXF containing only supported, visible, unlocked horizontal LINEs with explicit
+XYZ. Pick two unambiguous endpoints, give a verified length with units, adopt
+the scale in the draft, then commit the import. No existing geometry is
+rescaled, the origin is not moved, and the import does not authorize AI or
+persist the witness in project data.
+
+Next scope: retain LINE endpoints as the evidence, but support incoming ARC
+and TEXT with the same uniform transform; verify retained entity types,
+positions, arc spans, and text content/height across save and reopen. Do not
+silently omit unsupported entities (including those on deselected layers).
