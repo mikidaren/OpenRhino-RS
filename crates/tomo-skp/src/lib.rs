@@ -17,7 +17,7 @@ use serde::{Deserialize, Serialize};
 pub const METRES_PER_INCH: f64 = 0.0254;
 /// Multiply metres by this to obtain SketchUp internal inches.
 pub const METRES_TO_INCHES: f64 = 1.0 / METRES_PER_INCH;
-/// Half an millimetre, in metres — the Float32 precision-loss threshold.
+/// 0.25 mm per vertex (0.5 mm two-endpoint edge-error budget), in metres.
 pub const PRECISION_LIMIT_M: f64 = 0.00025;
 
 // ---------------------------------------------------------------------------
@@ -31,7 +31,7 @@ pub enum SkpError {
     InvalidSkp(String),
     #[error("non-finite coordinate encountered")]
     NonFiniteCoordinate,
-    #[error("Float32 precision loss exceeds 0.5 mm: {0}")]
+    #[error("Float32 precision loss risk: {0}")]
     PrecisionLoss(String),
     #[error("geometry budget exceeded: {0}")]
     BudgetExceeded(String),
@@ -333,10 +333,11 @@ fn assert_precision(points: &[[f64; 3]]) -> Result<(), SkpError> {
             let err = f32_ulp_half(*c) + (as_f32 - *c).abs();
             sum += err * err;
         }
-        if sum.sqrt() > PRECISION_LIMIT_M {
+        let bound = sum.sqrt();
+        if bound > PRECISION_LIMIT_M {
             return Err(SkpError::PrecisionLoss(format!(
-                "vertex {:?} would lose > 0.5 mm of precision when stored as Float32",
-                p
+                "vertex {:?}: estimated Float32 position rounding bound {:.6} mm exceeds {:.3} mm limit (0.5 mm two-endpoint edge-error budget)",
+                p, bound * 1000.0, PRECISION_LIMIT_M * 1000.0
             )));
         }
     }
