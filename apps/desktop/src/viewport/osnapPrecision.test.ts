@@ -59,3 +59,29 @@ it("keeps drawing order at the Near 64-segment cutoff but admits a later closer 
   snapSegments.push(segment(0, -0.5));
   expect(near()).toMatchObject({ kind: "Near", point: [0, 0, -0.5] });
 });
+
+function pickIntersection(lines: SnapSegment[], center:[number,number,number]=[0,0,0], halfWidth=10) {
+  const camera=new THREE.OrthographicCamera(-halfWidth,halfWidth,halfWidth,-halfWidth,.1,100);
+  camera.position.set(center[0],center[1],center[2]+10);
+  return findOsnapHit(500,500,"top",{
+    aids:{...DEFAULT_AIDS, osnap:true,osnapFilters:{end:false,near:false,point:false,mid:false,cen:false,int:true,perp:false,tan:false,quad:false,grid:false}},
+    panes:new Map([["top",{camera,target:new THREE.Vector3(...center)}]]),
+    canvasWrapEl:{getBoundingClientRect:()=>({left:0,top:0,width:1000,height:1000})} as HTMLDivElement,
+    layout:"single",options:undefined,snapCandidates:[],snapSegments:lines,
+  });
+}
+it("only snaps Int to a real 3D crossing, never screen-overlap of different floors",()=>{
+  const a:SnapSegment={a:[-5,0,0],b:[5,0,0],closedCurve:false};
+  const b:SnapSegment={a:[0,-5,2],b:[0,5,2],closedCurve:false};
+  expect(pickIntersection([a,b])).toBeNull();
+  expect(pickIntersection([a,{...b,a:[0,-5,.0004],b:[0,5,.0004]}], [0,0,0],1e3)).toBeNull();
+  expect(pickIntersection([a,{...b,a:[.00390625,-5,0],b:[.00390625,5,0]}])).toMatchObject({kind:"Int",point:[.00390625,0,0]});
+  expect(pickIntersection([a,{...b,a:[0,.002,0],b:[0,5,0]}])).toBeNull(); // supporting lines meet; finite edges do not
+});
+it("keeps small and surveyed exact angled crossings without snapping nearly parallel overlap",()=>{
+  const center:[number,number,number]=[40000000,-20000000,3];
+  const a:SnapSegment={a:[center[0]-.012,center[1]-.005,3],b:[center[0]+.012,center[1]+.005,3],closedCurve:false};
+  const b:SnapSegment={a:[center[0]-.01,center[1]+.007,3],b:[center[0]+.01,center[1]-.007,3],closedCurve:false};
+  expect(pickIntersection([a,b],center,.03)).toMatchObject({kind:"Int",point:center});
+  expect(pickIntersection([a,{...b,a:[a.a[0],a.a[1]+.002,3],b:[a.b[0],a.b[1]+.002,3]}],center,.03)).toBeNull();
+});

@@ -643,6 +643,8 @@
 /* Group captions are title attributes; the strip stays a single 34px row. */
 .rhino-ribbon__group-label { display: none; }
 .rhino-ribbon-command { border-radius: 3px; }
+/* The Standard ribbon is a separate widget; each of its toolbar glyphs starts at 16px. */
+.rhino-top-toolbar .standard-tools svg { width: 20px; height: 20px; }
 .rhino-ribbon-command__label {
   font-size: 8px; line-height: 1.1; font-weight: 600;
   max-width: 38px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
@@ -653,8 +655,8 @@
 .rhino-ribbon-btn { border-radius: 3px; }
 .rhino-gumball-toggle { border-radius: 3px; }
 
-/* ---- Left sidebar: sleek 52px 2-column palette of 22x22px buttons ---- */
-.rhino-left-sidebar { width: 52px; padding: 4px 3px; gap: 2px; align-items: stretch; }
+/* ---- Rhino left sidebar: two 26px icon cells with a separate flyout cue ---- */
+.rhino-left-sidebar { --rhino-palette-cell: 26px; width: 61px; padding: 4px 3px; gap: 2px; align-items: stretch; }
 .rhino-left-sidebar__header {
   display: flex; align-items: center; justify-content: center; gap: 3px;
   writing-mode: horizontal-tb;
@@ -664,11 +666,12 @@
 }
 .rhino-left-sidebar__grid {
   display: grid;
-  grid-template-columns: repeat(2, 22px);
+  grid-template-columns: repeat(2, var(--rhino-palette-cell));
   gap: 2px;
   justify-content: center;
 }
-.rhino-sidebar-btn { width: 22px; height: 22px; padding: 0; border-radius: 3px; }
+.rhino-left-sidebar__slot { position: relative; width: var(--rhino-palette-cell); height: var(--rhino-palette-cell); }
+.rhino-sidebar-btn { width: 100%; height: 100%; padding: 0; border-radius: 3px; justify-content: center; }
 .rhino-sidebar-btn.is-active { background: #1f6feb; border-color: #1f6feb; color: #fff; }
 /* Labels remain in the DOM (aria-label/title); cells are icon-only like Rhino. */
 .rhino-sidebar-btn__label { display: none; }
