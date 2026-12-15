@@ -1,0 +1,14 @@
+[package]
+name = "tomo-skp"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+description = "Pure-Rust SketchUp (.skp) VFF 2021+ & Classic 3-2020 import/export engine for TOMO3D (MIT openskp)"
+
+[dependencies]
+openskp = { git = "https://github.com/iamahsanmehmood/openskp", tag = "v1.9.0" }
+serde = { workspace = true }
+thiserror = { workspace = true }
+
+[dev-dependencies]
+serde_json = { workspace = true }

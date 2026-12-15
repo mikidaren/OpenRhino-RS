@@ -686,6 +686,12 @@ export default function App() {
     setCadImportModalState(null);
   }, []);
   const cadFileInputRef = useRef<HTMLInputElement | null>(null);
+  /* Wave SKP-4: SketchUp (.skp) picker + in-flight import abort handle.
+     openskp stays out of the entry chunk: readSkp/skpExchange are only
+     reached via dynamic import() inside the handlers below. */
+  const skpFileInputRef = useRef<HTMLInputElement | null>(null);
+  const skpAbortRef = useRef<AbortController | null>(null);
+  useEffect(() => () => skpAbortRef.current?.abort(), []);
 
   /* Wave R6-3a: construction plane, groups, block instances, named CPlanes */
   const [cplane, setCplane] = useState<CPlaneState>(WORLD_TOP_CPLANE);
@@ -4223,6 +4229,183 @@ export default function App() {
     [log],
   );
 
+  /* Wave SKP-4: SketchUp (.skp) import. The openskp-backed reader loads only
+     through the dynamic import below, so neither `openskp` nor `skpExchange`
+     enters the entry chunk. A new import aborts the previous one, and the
+     session/marker guard discards a result that finishes after the document
+     changed underneath it. Merge is one checkpoint + one commit update
+     (mirroring handleConfirmCadImport), i.e. a single Undo step. */
+  const openSkpFile = useCallback(
+    async (file: File) => {
+      skpAbortRef.current?.abort();
+      const controller = new AbortController();
+      skpAbortRef.current = controller;
+      const docSession = documentStore.session;
+      const docMarker = documentStore.marker;
+      let rawResult: Awaited<ReturnType<typeof import("./cad/readSkp").readSkp>>;
+      try {
+        const buffer = await file.arrayBuffer();
+        const { readSkp } = await import("./cad/readSkp");
+        rawResult = await readSkp(buffer, controller.signal);
+      } catch (error) {
+        if (controller.signal.aborted) return;
+        log("error", "ImportSKP: " + (error instanceof Error ? error.message : String(error)));
+        return;
+      }
+      if (controller.signal.aborted || documentStore.session !== docSession || documentStore.marker !== docMarker) {
+        log("info", "ImportSKP: discarded stale import after document changed.");
+        return;
+      }
+      try {
+        const existingMeshes = allMeshesNow();
+        const wasEmpty = existingMeshes.length === 0 && sceneCurvesRef.current.length === 0;
+        /* allocateCadIds takes the CAD batch shape; SKP layers/annotations/
+           stats are adapted to it (allocation only rekeys meshes/curves). */
+        const toHex = (c: [number, number, number]) =>
+          "#" + c.map((v) => Math.max(0, Math.min(255, Math.round(v))).toString(16).padStart(2, "0")).join("");
+        const res = allocateCadIds(
+          {
+            curves: rawResult.curves,
+            meshes: rawResult.meshes,
+            annotations: [],
+            layers: rawResult.layers.map((l) => ({
+              name: l.name,
+              aciColor: 0,
+              rgb: l.color,
+              colorHex: toHex(l.color),
+              visible: l.visible,
+              frozen: false,
+              locked: false,
+              linetype: "Continuous",
+              entityCount: 0,
+            })),
+            originOffset: [0, 0, 0],
+            stats: {
+              curves: rawResult.stats.curves,
+              meshes: rawResult.stats.meshes,
+              annotations: 0,
+              layers: rawResult.stats.layers,
+              scaleApplied: 1,
+            },
+            warnings: rawResult.warnings,
+          },
+          [
+            ...existingMeshes.map(m => m.id), ...deletedMeshIdsRef.current,
+            ...sceneCurvesRef.current.map(c => c.id), ...annotationsRef.current.map(a => a.id),
+            ...groupsRef.current.flatMap(g => g.ids),
+            ...blockInstancesRef.current.flatMap(b => [b.id, ...b.objectIds]),
+          ],
+        );
+        const mergedLayers = [...layersRef.current];
+        for (const skpLayer of rawResult.layers) {
+          const name = skpLayer.name || "Layer0";
+          if (!mergedLayers.some((l) => l.name.toLowerCase() === name.toLowerCase())) {
+            mergedLayers.push({ name, color: skpLayer.color });
+          }
+        }
+        const meshIds = res.meshes.map((m) => m.id);
+        const curveIds = res.curves.map((c) => c.id).filter((id): id is string => Boolean(id));
+        pushHistory();
+        commit(
+          {
+            layers: mergedLayers,
+            sceneMeshes: [...sceneMeshesRef.current, ...res.meshes],
+            sceneCurves: [...sceneCurvesRef.current, ...res.curves],
+            selectedMeshIds: meshIds,
+            selectedCurveIds: curveIds,
+          },
+          false,
+        );
+        if (skpAbortRef.current === controller) skpAbortRef.current = null;
+        if (wasEmpty) setFitSignal((s) => s + 1);
+        log(
+          "result",
+          `ImportSKP: imported ${rawResult.stats.meshes} mesh(es), ${rawResult.stats.curves} curve(s) across ${rawResult.stats.layers} SketchUp tag(s) (${rawResult.version}).`,
+        );
+        if (rawResult.skipped.length > 0) {
+          log(
+            "info",
+            `ImportSKP skipped ${rawResult.skipped.length} unsupported item(s): ${rawResult.skipped.slice(0, 3).map((s) => s.name + ' (' + s.reason + ')').join('; ')}`,
+          );
+        }
+      } catch (error) {
+        log("error", "ImportSKP: " + (error instanceof Error ? error.message : String(error)));
+      }
+    },
+    [allMeshesNow, commit, log, pushHistory],
+  );
+
+  /* Wave SKP-4: SketchUp (.skp) export, mirroring handleExportCad's scope and
+     stale-document guard. Exact B-Rep solids refuse to export as triangle
+     meshes unless the caller explicitly opted into TessellateExact. */
+  const handleExportSkp = useCallback(
+    async (opts?: { format?: "vff" | "2017"; selectedOnly?: boolean; tessellateExact?: boolean }) => {
+      const hasExactBrep = !!exactRegistry.current;
+      if (hasExactBrep && !opts?.tessellateExact) {
+        log("error", "ExportSKP: exact B-Rep solids require TessellateExact=Yes before exporting to SketchUp triangle meshes.");
+        return;
+      }
+      const scope = dxfScope(sceneMeshesRef.current, sceneCurvesRef.current, deletedMeshIdsRef.current,
+        selectedMeshIdsRef.current, selectedCurveIdsRef.current, opts?.selectedOnly ? "selected" : "all",
+        opts?.selectedOnly ? hiddenMeshIdsRef.current : [], lockedMeshIdsRef.current,
+        [...hiddenCurveIdsRef.current, ...lockedCurveIdsRef.current]);
+      const meshes = scope?.meshes ?? [];
+      const curves = scope?.curves ?? [];
+      if (meshes.length === 0 && curves.length === 0) {
+        log("error", "ExportSKP: no exportable document geometry. Bake previews first.");
+        return;
+      }
+      const docSession = documentStore.session;
+      const docRevision = documentStore.revision;
+      let skpBytes: Uint8Array;
+      try {
+        const { exportSceneToSkpLazy } = await import("./cad/readSkp");
+        if (documentStore.session !== docSession || documentStore.revision !== docRevision) {
+          log("error", "ExportSKP: document changed. Retry the export.");
+          return;
+        }
+        skpBytes = await exportSceneToSkpLazy(
+          {
+            meshes,
+            curves,
+            layers: layersRef.current.map((l) => ({ name: l.name, color: l.color })),
+            hasExactBrep,
+          },
+          {
+            format: opts?.format,
+            tessellateExact: opts?.tessellateExact,
+            /* dxfScope already applied the selection; forward the id sets so
+               the writer's own selectedOnly filter keeps the same meshes. */
+            selectedOnly: opts?.selectedOnly,
+            ...(opts?.selectedOnly
+              ? {
+                  selectedMeshIds: new Set(selectedMeshIdsRef.current),
+                  selectedCurveIds: new Set(selectedCurveIdsRef.current),
+                }
+              : {}),
+          },
+        );
+        if (documentStore.session !== docSession || documentStore.revision !== docRevision) {
+          log("error", "ExportSKP: document changed. Retry the export.");
+          return;
+        }
+      } catch (error) {
+        const msg = error instanceof Error ? error.message : String(error);
+        log("error", msg.startsWith("ExportSKP:") ? msg : `ExportSKP: ${msg}`);
+        return;
+      }
+      const blob = new Blob([skpBytes.slice()], { type: "application/octet-stream" });
+      const url = URL.createObjectURL(blob);
+      const anchor = document.createElement("a");
+      anchor.href = url;
+      anchor.download = "tomo3d-export.skp";
+      anchor.click();
+      URL.revokeObjectURL(url);
+      log("result", `ExportSKP: exported ${opts?.format === "2017" ? "SketchUp 2017" : "SketchUp 2021+ VFF"} (${skpBytes.byteLength} bytes).`);
+    },
+    [log],
+  );
+
   const handleIsolateLayer = useCallback(
     (layerName: string) => {
       const allLayerNames = Array.from(
@@ -4403,6 +4586,11 @@ export default function App() {
         await openCadFile(file);
         return;
       }
+      /* Wave SKP-4: SketchUp files import straight into the scene. */
+      if (/\.skp$/i.test(file.name)) {
+        await openSkpFile(file);
+        return;
+      }
       try {
         if (/\.3dm$/i.test(file.name) && await tryNative3dm(file)) return;
         const bytes = new Uint8Array(await file.arrayBuffer());
@@ -4446,7 +4634,7 @@ export default function App() {
     },
     /* Q-16B: applyOpenRhinoProject is declared below (stable useCallback) —
        intentionally omitted here so the deps array is not evaluated before it. */
-    [beginOpen, handleImportedGeometry, importGrasshopperFile, importReferenceImage, log, openCadFile, tryNative3dm],
+    [beginOpen, handleImportedGeometry, importGrasshopperFile, importReferenceImage, log, openCadFile, openSkpFile, tryNative3dm],
   );
 
   /* Q-10B: CAD files dropped onto the 3D viewport — routed through the same
@@ -4483,6 +4671,11 @@ export default function App() {
             await openCadFile(file);
             continue;
           }
+          /* Wave SKP-4: dropped SketchUp files import straight into the scene. */
+          if (/\.skp$/i.test(file.name)) {
+            await openSkpFile(file);
+            continue;
+          }
           /* Q-16B: dropped project files restore the full document. */
           if (ticket && /\.json$/i.test(file.name) && await routeProjectFile(ticket, file, true)) continue;
           const bytes = new Uint8Array(await file.arrayBuffer());
@@ -4511,7 +4704,7 @@ export default function App() {
     },
     /* Q-16B: applyOpenRhinoProject declared below (stable useCallback) —
        see the matching note on onImportFile. */
-    [beginOpen, handleImportedGeometry, importGrasshopperFile, importReferenceImage, log, openCadFile, tryNative3dm],
+    [beginOpen, handleImportedGeometry, importGrasshopperFile, importReferenceImage, log, openCadFile, openSkpFile, tryNative3dm],
   );
 
   /* ---------------- Q-16B: .openrhino.json project Save / Open ----------------
@@ -4907,7 +5100,15 @@ export default function App() {
         const issue = dxfExportIssue(!!exactRegistry.current);
         if (issue) { log("error", issue); return; }
       }
-      if (exactRegistry.current && !/^(Undo|Redo|Save|SaveAs|Open|What|Volume|Area|Top|Front|Right|Perspective|ZoomExtents|Zoom|SelAll|SelNone|Lock|Unlock|UnlockAll|Hide|Show)$/i.test(name)) {
+      /* Wave SKP-4: SketchUp export writes triangle meshes, so exact solids
+         refuse unless the caller opted into TessellateExact. (`options` is
+         only bound later in this handler, hence parsed.options here.) */
+      if (name === "ExportSKP" && exactRegistry.current &&
+          !/^(yes|true|1|on)$/i.test((findOptString(parsed.options, ["TessellateExact"]) ?? "").trim())) {
+        log("error", "ExportSKP: exact B-Rep solids require TessellateExact=Yes before exporting to SketchUp triangle meshes.");
+        return;
+      }
+      if (exactRegistry.current && !/^(Undo|Redo|Save|SaveAs|Open|What|Volume|Area|Top|Front|Right|Perspective|ZoomExtents|Zoom|SelAll|SelNone|Lock|Unlock|UnlockAll|Hide|Show|ExportSKP)$/i.test(name)) {
         log("error", name === "ExportSTEP" ? exactStepIssue : "Exact solids: use ExactResize on a picked face; mesh commands disabled.");
         return;
       }
@@ -7803,7 +8004,7 @@ export default function App() {
               ? ".dxf"
               : name === "ImportPLY"
                 ? ".ply"
-                : ".dxf,.ply,.obj,.stl,.gltf,.glb,.svg,.off,.3dm,.step,.stp,.iges,.json,.gh,.ghx,.jpg,.jpeg,.png";
+                : ".dxf,.ply,.obj,.stl,.gltf,.glb,.svg,.off,.3dm,.step,.stp,.iges,.json,.gh,.ghx,.jpg,.jpeg,.png,.skp";
         }
         fileInputRef.current?.click();
         log(
@@ -8034,6 +8235,20 @@ export default function App() {
       }
       if (name === "ImportCAD") {
         cadFileInputRef.current?.click();
+        return;
+      }
+      if (name === "ImportSKP") {
+        skpFileInputRef.current?.click();
+        return;
+      }
+      if (name === "ExportSKP") {
+        const fmt = String(findOptString(options, ["Format"]) ?? "vff").toLowerCase() === "2017" ? "2017" : "vff";
+        const isYesOpt = (v: string | undefined) => /^(yes|true|1|on)$/i.test((v ?? "").trim());
+        await handleExportSkp({
+          format: fmt,
+          selectedOnly: isYesOpt(findOptString(options, ["SelectedOnly"])),
+          tessellateExact: isYesOpt(findOptString(options, ["TessellateExact"])),
+        });
         return;
       }
       if (name === "ExportCAD") {
@@ -10730,6 +10945,7 @@ export default function App() {
       rememberAnnotationPick,
       selectedNodeId,
       handleExportCad,
+      handleExportSkp,
       doRedo,
       doUndo,
       finishCreatedCurve,
@@ -12658,6 +12874,8 @@ export default function App() {
         onImportCad={() => cadFileInputRef.current?.click()}
         onExportCad={() => handleExportCad(false)}
         onExportSelectedCad={() => handleExportCad(true)}
+        onImportSkp={() => skpFileInputRef.current?.click()}
+        onExportSkp={() => void handleExportSkp({ format: "vff" })}
         language={lang}
         rightSlot={
           <>
@@ -13588,9 +13806,21 @@ export default function App() {
         }}
       />
       <input
+        ref={skpFileInputRef}
+        type="file"
+        accept=".skp"
+        aria-label="Import SketchUp .skp file"
+        style={{ display: "none" }}
+        onChange={(e) => {
+          const file = e.target.files?.[0];
+          e.target.value = "";
+          if (file) void openSkpFile(file);
+        }}
+      />
+      <input
         ref={fileInputRef}
         type="file"
-        accept=".dxf,.dwg,.ply,.obj,.stl,.gltf,.glb,.svg,.off,.3dm,.step,.stp,.iges,.json,.openrhino.json,.blueprint.json,.gh,.ghx,.jpg,.jpeg,.png"
+        accept=".dxf,.dwg,.ply,.obj,.stl,.gltf,.glb,.svg,.off,.3dm,.step,.stp,.iges,.json,.openrhino.json,.blueprint.json,.gh,.ghx,.jpg,.jpeg,.png,.skp"
         aria-label="Import CAD file, TOMO3D project, or Grasshopper .gh/.ghx file"
         style={{ display: "none" }}
         onChange={(e) => {
