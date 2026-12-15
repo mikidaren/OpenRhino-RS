@@ -5,6 +5,7 @@ import {useSyncExternalStore} from "react";
 const key="tomo3d.superLineFaceSplit.v1";
 const listeners=new Set<()=>void>();
 function read(){try{return localStorage.getItem(key)==="1";}catch{return false;}}
+const serverSnapshot=Object.freeze({enabled:false});
 let current=Object.freeze({enabled:read()});
 function update(enabled:boolean){
   if(current.enabled===enabled)return;
@@ -26,4 +27,4 @@ export function setSuperLineFaceSplitEnabled(enabled:boolean){
   update(enabled);return true;
 }
 export const superLineFaceSplitPreference=()=>current;
-export const useSuperLineFaceSplitPreference=()=>useSyncExternalStore(subscribe,superLineFaceSplitPreference);
+export const useSuperLineFaceSplitPreference=()=>useSyncExternalStore(subscribe,superLineFaceSplitPreference,()=>serverSnapshot);

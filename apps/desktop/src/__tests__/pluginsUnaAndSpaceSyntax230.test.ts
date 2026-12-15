@@ -804,9 +804,12 @@ describe("Q-24B App, status-bar and lazy modal wiring", () => {
 
   it("intercepts raw plug-in commands before catalog resolution", () => {
     const tokenIdx = appSource.indexOf('pluginToken === "pluginmanager"');
-    const resolveIdx = appSource.indexOf("const parsed = resolveCommandInput(text");
+    const resolveIdx = appSource.indexOf("const parsed = resolveSketchCommandInput(text");
     expect(tokenIdx).toBeGreaterThan(-1);
     expect(resolveIdx).toBeGreaterThan(tokenIdx);
+    expect(appSource.slice(tokenIdx, resolveIdx)).toMatch(
+      /await handlePluginCommand\(commandToken, text\.slice\(commandToken\.length\)\.trim\(\)\);\s*return;/,
+    );
   });
 
   it("status bar has a compact Plugins chip with enabled count", () => {
