@@ -5,6 +5,7 @@
 //! graphs can be evaluated into a `SceneDoc`, and native CAD files
 //! (STEP/OBJ/IGES and other supported formats) can be imported into one.
 
+mod boolean_split;
 mod commands;
 mod export;
 mod extrusion;

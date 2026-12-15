@@ -767,6 +767,26 @@ mod tests {
     }
 
     #[test]
+    fn cli_booleansplit_error_does_not_replace_a_scene_or_output_file() {
+        let input = temp_path("split_exact_input", "json");
+        let output = temp_path("split_exact_output", "json");
+        let step = temp_path("split_exact_step", "step");
+        let mut doc = SceneDoc::new();
+        doc.apply_command("Box 4 4 4; Box 4 4 4 2,0,0").unwrap();
+        doc.save(&input).unwrap();
+        let original = std::fs::read(&input).unwrap();
+        std::fs::write(&output, b"existing scene").unwrap();
+        std::fs::write(&step, b"existing STEP").unwrap();
+        let error = run(&args(&["cmd","BooleanSplit 0 1","--doc",input.to_str().unwrap(),
+            "--out-doc",output.to_str().unwrap(),"--out-step",step.to_str().unwrap(),"--json"])).unwrap_err();
+        assert!(error.contains("exact or SubD authority"), "{error}");
+        assert_eq!(std::fs::read(&input).unwrap(), original);
+        assert_eq!(std::fs::read(&output).unwrap(), b"existing scene");
+        assert_eq!(std::fs::read(&step).unwrap(), b"existing STEP");
+        for path in [input,output,step] { std::fs::remove_file(path).unwrap(); }
+    }
+
+    #[test]
     fn cmd_box_move_pushpull_what() {
         let value = run(&args(&[
             "cmd",

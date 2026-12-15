@@ -753,6 +753,33 @@ mod tests {
     }
 
     #[test]
+    fn mcp_booleansplit_refusal_preserves_input_output_and_step_files() {
+        let input = temp_path("split_exact_input", "json");
+        let output = temp_path("split_exact_output", "json");
+        let step = temp_path("split_exact_step", "step");
+        let mut doc = SceneDoc::new();
+        doc.apply_command("Box 4 4 4; Box 4 4 4 2,0,0").unwrap();
+        doc.save(&input).unwrap();
+        let original = std::fs::read(&input).unwrap();
+        std::fs::write(&output, b"existing scene").unwrap();
+        std::fs::write(&step, b"existing STEP").unwrap();
+        for command in ["BooleanSplit","BooleanSplit a=0 b=1"] {
+            let id = json!(500);
+            let response = call(id.clone(), "tools/call",json!({"name":"openrhino_cmd","arguments":{
+                "command":command,"doc_path":input,"out_doc_path":output,"out_step_path":step
+            }}));
+            let result = assert_valid(&response,&id);
+            assert_eq!(result["isError"], json!(true), "{result}");
+            let message = result["content"][0]["text"].as_str().unwrap();
+            assert!(message.contains("no geometry changed"), "{message}");
+            assert_eq!(std::fs::read(&input).unwrap(), original);
+            assert_eq!(std::fs::read(&output).unwrap(), b"existing scene");
+            assert_eq!(std::fs::read(&step).unwrap(), b"existing STEP");
+        }
+        for path in [input,output,step] { std::fs::remove_file(path).unwrap(); }
+    }
+
+    #[test]
     fn initialize_negotiates_protocol_and_capabilities() {
         let id = json!(1);
         let response = call(

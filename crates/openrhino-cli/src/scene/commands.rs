@@ -298,6 +298,16 @@ impl SceneDoc {
         }
     }
 
+    // Group and block instance membership shares the same reference strings.
+    // Include stale references so a newly minted result cannot inherit them.
+    fn split_output_id_reserved(&self, id: &str) -> bool {
+        split_curve_reference(id)
+            || self.meshes.iter().any(|mesh| mesh.id == id)
+            || self.selection.iter().chain(&self.hidden).chain(&self.locked).any(|reference| reference == id)
+            || self.groups.values().flatten().any(|member| member == id)
+            || self.block_instances.iter().flat_map(|instance| &instance.members).any(|member| member == id)
+    }
+
     /// Shared `BooleanUnion`/`BooleanDifference`/`BooleanIntersection`
     /// driver: resolve the two operand meshes, run `op`, drop both
     /// inputs and push the result (now the last mesh, i.e. the target
@@ -1358,45 +1368,41 @@ impl SceneDoc {
                 Ok(format!("WireCut split '{base}' into {}", parts.join(" + ")))
             }
             "booleansplit" | "boolean_split" => {
-                let (index_a, index_b) =
-                    resolve_csg_pair(&self.meshes, &parsed, "BooleanSplit")?;
-                let mesh_a = self.meshes[index_a].clone();
-                let mesh_b = self.meshes[index_b].clone();
-                let base = if mesh_a.name.trim().is_empty() {
-                    "BooleanSplit".to_string()
-                } else {
-                    mesh_a.name.clone()
-                };
-                let (mut difference, mut intersection) = boolean_split(&mesh_a, &mesh_b);
-                difference.name = format!("{base}_difference");
-                intersection.name = format!("{base}_intersection");
-                let mut parts: Vec<String> = Vec::new();
-                if difference.triangle_count() > 0 {
-                    parts.push(format!("difference '{}'", difference.name));
+                let (index_a, index_b) = explicit_split_operands(&self.meshes, &parsed)?;
+                // These authorities have no reliable mesh ownership IDs.
+                // A mesh-only mutation could leave stale exact STEP geometry.
+                if !self.nurbs_solids.is_empty() || !self.subd_meshes.is_empty() {
+                    return Err("BooleanSplit: exact or SubD authority cannot be updated safely; no geometry changed".into());
                 }
-                if intersection.triangle_count() > 0 {
-                    parts.push(format!("intersection '{}'", intersection.name));
+                let mesh_a = &self.meshes[index_a];
+                let mesh_b = &self.meshes[index_b];
+                if [mesh_a, mesh_b].iter().any(|mesh| {
+                    self.hidden.contains(&mesh.id) || self.locked.contains(&mesh.id)
+                        || self.groups.values().any(|members| members.contains(&mesh.id))
+                        || self.block_instances.iter().any(|instance| instance.members.contains(&mesh.id))
+                        || self.layers.iter().any(|layer| layer.name.eq_ignore_ascii_case(&mesh.layer) && (!layer.visible || layer.locked))
+                }) {
+                    return Err("BooleanSplit: operands must be visible, unlocked, and standalone; no geometry changed".into());
                 }
-                if parts.is_empty() {
-                    return Err(
-                        "BooleanSplit: both pieces are empty (the operands do not touch)"
-                            .to_string(),
-                    );
+                if [mesh_a, mesh_b].iter().any(|mesh| !mesh.vertex_colors.is_empty() || mesh.heatmap_meta.is_some()) {
+                    return Err("BooleanSplit: per-vertex colors or heatmap data cannot be preserved; no geometry changed".into());
                 }
-                let (high, low) = if index_a > index_b {
-                    (index_a, index_b)
-                } else {
-                    (index_b, index_a)
-                };
-                self.meshes.remove(high);
-                self.meshes.remove(low);
-                if difference.triangle_count() > 0 {
-                    self.meshes.push(difference);
+                let (outside, inside) = super::boolean_split::certified_box_split(mesh_a, mesh_b)
+                    .ok_or_else(|| "BooleanSplit: cannot verify two closed parts of one axis-aligned split; no geometry changed".to_string())?;
+                if outside.id == inside.id || self.split_output_id_reserved(&outside.id)
+                    || self.split_output_id_reserved(&inside.id)
+                {
+                    return Err("BooleanSplit: result identity collision; no geometry changed".into());
                 }
-                if intersection.triangle_count() > 0 {
-                    self.meshes.push(intersection);
-                }
-                Ok(format!("BooleanSplit of '{base}' into {}", parts.join(" + ")))
+                let replaced = [mesh_a.id.clone(), mesh_b.id.clone()];
+                // Stage both outputs and edited references before replacing the model.
+                let message = format!("BooleanSplit: two verified closed pieces '{}' and '{}'; replaced both operands", outside.name, inside.name);
+                let next = self.meshes.iter().enumerate()
+                    .filter(|(i, _)| *i != index_a && *i != index_b)
+                    .map(|(_, mesh)| mesh.clone()).chain([outside, inside]).collect();
+                self.meshes = next;
+                self.selection.retain(|reference| !replaced.contains(reference));
+                Ok(message)
             }
             "cap" | "capholes" | "cap_holes" => {
                 let mesh = self.meshes.last_mut().ok_or_else(|| {
@@ -5583,8 +5589,13 @@ fn parse_command(raw: &str) -> CliResult<Parsed> {
                     .all(|c| c.is_ascii_alphabetic() || c == '_' || c == '-')
             {
                 let key = key.to_ascii_lowercase().replace('-', "_");
-                if verb == "inset" && kv.contains_key(&key) {
-                    return Err(format!("Inset: duplicate argument {key}"));
+                if kv.contains_key(&key) {
+                    if verb == "inset" {
+                        return Err(format!("Inset: duplicate argument {key}"));
+                    }
+                    if matches!(verb.as_str(), "booleansplit" | "boolean_split") {
+                        return Err(format!("BooleanSplit: duplicate argument {key}; no geometry changed"));
+                    }
                 }
                 kv.insert(key, token[eq + 1..].to_string());
                 continue;
@@ -6345,6 +6356,59 @@ fn find_mesh_index(
     None
 }
 
+fn split_curve_reference(value: &str) -> bool {
+    // The common selection resolver always interprets curve:<index> as a
+    // curve, even when a stored mesh has that ID or the index is not live.
+    value.get(..6).is_some_and(|prefix| prefix.eq_ignore_ascii_case("curve:"))
+}
+
+fn explicit_split_operands(meshes: &[TriMesh], parsed: &Parsed) -> CliResult<(usize, usize)> {
+    let usage = || "BooleanSplit: specify two explicit, distinct operands: BooleanSplit A B or BooleanSplit a=A b=B; no geometry changed".to_string();
+    let (a, b) = match (parsed.pos.as_slice(), parsed.kv.is_empty()) {
+        ([a, b], true) => (a.as_str(), b.as_str()),
+        ([], false) => {
+            let mut slots = [None; 2];
+            for (key, value) in &parsed.kv {
+                let k = match key.as_str() {
+                    "a" | "first" | "mesh1" => 0,
+                    "b" | "second" | "mesh2" => 1,
+                    _ => return Err(usage()),
+                };
+                if slots[k].replace(value.as_str()).is_some() {
+                    return Err(usage());
+                }
+            }
+            (slots[0].ok_or_else(usage)?, slots[1].ok_or_else(usage)?)
+        }
+        _ => return Err(usage()),
+    };
+    let lookup = |token: &str| -> Option<usize> {
+        if token.is_empty() || split_curve_reference(token) {
+            return None;
+        }
+        // Refuse every conflicting interpretation: a numeric name must not
+        // silently turn an index into a different destructive target.
+        let mut found = token.parse::<usize>().ok().filter(|&i| i < meshes.len());
+        for (i, mesh) in meshes.iter().enumerate() {
+            if mesh.id.eq_ignore_ascii_case(token) || mesh.name.eq_ignore_ascii_case(token) {
+                if found.is_some_and(|previous| previous != i) {
+                    return None;
+                }
+                found = Some(i);
+            }
+        }
+        found
+    };
+    let a = lookup(a).ok_or_else(usage)?;
+    let b = lookup(b).ok_or_else(usage)?;
+    if a == b || [a, b].iter().any(|&i| meshes[i].id.is_empty()
+        || split_curve_reference(&meshes[i].id)
+        || meshes.iter().filter(|m| m.id == meshes[i].id).count() != 1) {
+        return Err(usage());
+    }
+    Ok((a, b))
+}
+
 /// Resolve the two CSG operands: explicit `[a] [b]` tokens (matched by
 /// id or name, or `a=`/`b=` keys) win; with no tokens the last two
 /// meshes are used (there is no selection list on `SceneDoc`). With a
@@ -6826,20 +6890,150 @@ mod tests {
         assert!(doc.apply_command("WireCut").is_err());
     }
 
-    #[test]
-    fn cli_booleansplit_returns_difference_and_intersection() {
+    fn split_boxes(tool: &str) -> SceneDoc {
         let mut doc = SceneDoc::default();
         doc.apply_command("Box 4 4 4").unwrap();
-        doc.apply_command("Box 4 4 4 2,0,0").unwrap();
-        doc.apply_command("BooleanSplit").unwrap();
-        assert_eq!(doc.meshes.len(), 2);
-        assert_eq!(doc.meshes[0].name, "Box_difference");
-        assert_eq!(doc.meshes[1].name, "Box_intersection");
-        approx_tol(mesh_volume(&doc.meshes[0]), 32.0, 1e-2);
-        approx_tol(mesh_volume(&doc.meshes[1]), 32.0, 1e-2);
+        doc.apply_command(tool).unwrap();
+        doc.meshes[0].name = "Target".into();
+        doc.meshes[1].name = "Cutter".into();
+        doc
+    }
 
-        // Needs two meshes.
-        assert!(box_doc().apply_command("BooleanSplit").is_err());
+    #[test]
+    fn cli_booleansplit_preserves_parallel_exact_authority_without_guessing_ownership() {
+        let mut doc = split_boxes("Box 4 4 4 2,0,0");
+        doc.apply_command("Box 2 2 2 20,0,0").unwrap();
+        let before = doc.clone();
+        let error = doc.apply_command("BooleanSplit a=Target b=Cutter").unwrap_err();
+        assert!(error.contains("exact or SubD authority"), "{error}");
+        assert_eq!(doc, before);
+        assert_eq!(doc.nurbs_solids.len(), 3);
+    }
+
+    #[test]
+    fn cli_booleansplit_never_infers_or_shifts_operands() {
+        let mut doc = split_boxes("Box 4 4 4 2,0,0");
+        for command in ["BooleanSplit","BooleanSplit 0","BooleanSplit a=Target",
+            "BooleanSplit 0 0","BooleanSplit a=Target b=Target",
+            "BooleanSplit a=Target a=Cutter b=Target","BooleanSplit 0 1 2"] {
+            let before = doc.clone();
+            assert!(doc.apply_command(command).is_err(), "{command}");
+            assert_eq!(doc, before, "{command}");
+        }
+        doc.meshes[0].name = "Same".into();
+        doc.meshes[1].name = "Same".into();
+        let before = doc.clone();
+        assert!(doc.apply_command("BooleanSplit Same Same").is_err());
+        assert_eq!(doc, before);
+        doc.nurbs_solids.clear();
+        doc.meshes[0].name = "Cutter".into();
+        doc.meshes[1].name = "0".into();
+        let before = doc.clone();
+        assert!(doc.apply_command("BooleanSplit 0 1").is_err());
+        assert_eq!(doc, before);
+    }
+
+    #[test]
+    fn cli_booleansplit_does_not_discard_per_vertex_or_legend_data_on_either_operand() {
+        for operand in [0, 1] {
+            for colors in [false, true] {
+                let mut doc = split_boxes("Box 4 4 4 2,0,0");
+                doc.nurbs_solids.clear();
+                let mesh = &mut doc.meshes[operand];
+                if colors {
+                    mesh.vertex_colors = vec![[10, 20, 30]; mesh.positions.len()];
+                } else {
+                    mesh.heatmap_meta = Some(openrhino_geom::HeatmapMetadata {
+                        title: "fixture".into(), unit: "units".into(), min_value: 0., max_value: 1.,
+                        palette: "viridis".into(),
+                    });
+                }
+                let before = doc.clone();
+                let err = doc.apply_command("BooleanSplit 0 1").unwrap_err();
+                assert!(err.contains("per-vertex colors or heatmap data"), "{err}");
+                assert_eq!(doc, before);
+            }
+        }
+    }
+
+    #[test]
+    fn cli_booleansplit_respects_curve_and_block_reference_namespace() {
+        let mut doc = split_boxes("Box 4 4 4 2,0,0");
+        doc.nurbs_solids.clear();
+        doc.apply_command("Line 0,0,0 1,0,0").unwrap();
+        doc.selection = vec!["curve:0".into()];
+        doc.meshes[0].id = "curve:0".into();
+        let before = doc.clone();
+        assert!(doc.apply_command("BooleanSplit 0 1").is_err());
+        assert_eq!(doc, before);
+
+        doc.meshes[0].id = "subject".into();
+        doc.meshes[0].name = "curve:0".into();
+        let before = doc.clone();
+        assert!(doc.apply_command("BooleanSplit curve:0 1").is_err());
+        assert_eq!(doc, before);
+
+        doc.block_instances.push(BlockInstance {
+            name: "Definition".into(), members: vec!["future-id".into(), "subject".into()],
+        });
+        let before = doc.clone();
+        assert!(doc.apply_command("BooleanSplit 0 1").is_err());
+        assert_eq!(doc, before);
+        assert!(doc.split_output_id_reserved("curve:0"));
+        assert!(doc.split_output_id_reserved("curve:99"));
+        assert!(doc.split_output_id_reserved("future-id"));
+        assert!(!doc.split_output_id_reserved("free-id"));
+    }
+
+    #[test]
+    fn cli_booleansplit_refuses_no_two_closed_results_or_lost_exact_pairing() {
+        for tool in ["Box 4 4 4 8,0,0","Box 4 4 4 4,0,0","Box 6 6 6",
+            "Box 2 2 2","Box 2 4 4","Box 4 4 4 2,2,2"] {
+            let mut doc = split_boxes(tool);
+            doc.nurbs_solids.clear(); // Test refusal in the ordinary mesh lane independently of B-Rep.
+            let before = doc.clone();
+            assert!(doc.apply_command("BooleanSplit 0 1").is_err(), "{tool}");
+            assert_eq!(doc, before, "{tool}");
+        }
+        for invalid in ["open input","lost exact authority","locked","grouped"] {
+            let mut doc = split_boxes("Box 4 4 4 2,0,0");
+            match invalid {
+                "open input" => doc.meshes[0].indices.drain(0..3).for_each(drop),
+                "lost exact authority" => {doc.nurbs_solids.pop();},
+                "locked" => doc.locked.push(doc.meshes[0].id.clone()),
+                "grouped" => {doc.groups.insert("Group".into(), vec![doc.meshes[0].id.clone()]);},
+                _ => unreachable!(),
+            }
+            if invalid != "lost exact authority" { doc.nurbs_solids.clear(); }
+            let before = doc.clone();
+            assert!(doc.apply_command("BooleanSplit 0 1").is_err(), "{invalid}");
+            assert_eq!(doc, before, "{invalid}");
+        }
+    }
+
+    #[test]
+    fn cli_booleansplit_certifies_independent_mesh_inputs_without_new_brep_authority() {
+        let mut doc = split_boxes("Box 2 4 4 1.5,0,0");
+        doc.apply_command("Box 2 2 2 20,0,0").unwrap();
+        let unrelated = doc.meshes[2].clone();
+        doc.nurbs_solids.clear();
+        let a = &mut doc.meshes[0];
+        a.color = [12, 34, 56];
+        a.opacity = 0.72;
+        a.roughness = 0.31;
+        a.metalness = 0.23;
+        let result = doc.apply_command("BooleanSplit a=Target b=Cutter").unwrap();
+        assert!(result["message"].as_str().unwrap().contains("two verified closed pieces"));
+        assert!(doc.nurbs_solids.is_empty());
+        assert_eq!(doc.meshes.len(), 3);
+        assert_eq!(doc.meshes[0], unrelated);
+        assert!(doc.meshes.iter().all(|m| mesh_watertight_diagnostics(m).is_watertight));
+        for mesh in &doc.meshes[1..] {
+            assert_eq!(mesh.color, [12, 34, 56]);
+            assert_eq!((mesh.opacity, mesh.roughness, mesh.metalness), (0.72, 0.31, 0.23));
+        }
+        approx_tol(mesh_volume(&doc.meshes[1]), 40.0, 1e-10);
+        approx_tol(mesh_volume(&doc.meshes[2]), 24.0, 1e-10);
     }
 
     #[test]

@@ -31,6 +31,8 @@
 .\target\release\openrhino.exe mcp
 ```
 
+CLI `cmd` 和 MCP `openrhino_cmd` 的 `BooleanSplit A B`（或 `BooleanSplit a=A b=B`）要求明确给出两个不同的网格 ID、唯一名称或从零开始的索引，不会自动取最后两个物件。它只支持可核验的普通轴对齐网格盒：刀具须完整贯穿目标的一个截面，且交集只占目标的一端。成功时两个输入被两个闭合片替换。仅接触、无交叠、整体包含、会产生多块、含逐顶点颜色/热图数据或无法验证时，拒绝且不改模型、不写输出文件。带有 B-Rep 或 SubD 权威记录的工程（包括 CLI `Box` 同时生成 B-Rep 的工程）目前拒绝此文本操作，避免网格与 STEP 源实体不一致。此限制不改变 Blueprint 节点或其他布尔命令。
+
 Web 和桌面界面的文件能力见 [CAD 导入指引](docs/CAD-IMPORT.md)。CLI 的 `--out-3dm` 和相应读入使用 TOMO 私有交换格式，虽也用 `.3dm` 扩展名，但不能替代 Rhino 原生 3DM；CLI 也不是 DWG 导入入口。
 
 [旧版功能清单](https://github.com/mikidaren/OpenRhino-RS/blob/c19a0c4/FEATURES.md)
