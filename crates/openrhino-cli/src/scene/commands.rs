@@ -3371,9 +3371,14 @@ impl SceneDoc {
                     &obstacles,
                 );
                 let (cols, rows) = (report.cols, report.rows);
-                let mean_speed = report.mean_speed_ms;
-                let venturi_peak = report.venturi_peak_ms;
-                let comfort_ratio = report.comfort_ratio;
+                let format_stat = |v: Option<f64>| {
+                    v.map_or_else(|| "unavailable".to_owned(), |x| format!("{x:.4}"))
+                };
+                let mean_speed = format_stat(report.mean_speed_ms);
+                let venturi_peak = format_stat(report.venturi_peak_ms);
+                let comfort_ratio = format_stat(report.comfort_ratio);
+                let (eligible, excluded, qualifying) =
+                    (report.eligible_cells, report.excluded_cells, report.qualifying_cells);
                 let (ribbon_mesh, streamline_curves) = generate_wind_streamlines(
                     width,
                     depth,
@@ -3389,7 +3394,7 @@ impl SceneDoc {
                 self.meshes.push(ribbon_mesh);
                 self.curves.extend(streamline_curves);
                 Ok(format!(
-                    "Created WindCanyon width={width} depth={depth} cols={cols} rows={rows} wind_speed={wind_speed} wind_dir_deg={wind_dir_deg} mean_speed={mean_speed:.4} mean_speed_ms={mean_speed:.4} venturi_peak={venturi_peak:.4} venturi_peak_ms={venturi_peak:.4} comfort_ratio={comfort_ratio:.4} streamlines={streamline_count} obstacles={} heatmap_triangles={heatmap_tris} ribbon_triangles={ribbon_tris}",
+                    "Created WindCanyon width={width} depth={depth} cols={cols} rows={rows} wind_speed={wind_speed} wind_dir_deg={wind_dir_deg} mean_speed={mean_speed} mean_speed_ms={mean_speed} venturi_peak={venturi_peak} venturi_peak_ms={venturi_peak} comfort_ratio={comfort_ratio} eligible_cells={eligible} excluded_cells={excluded} qualifying_cells={qualifying} streamlines={streamline_count} obstacles={} heatmap_triangles={heatmap_tris} ribbon_triangles={ribbon_tris}",
                     obstacles.len()
                 ))
             }
@@ -8763,6 +8768,19 @@ mod tests {
         assert!(alias_message.contains("cols=8"), "{alias_message}");
         assert_eq!(alias_doc.meshes.len(), 2);
         assert!(!alias_doc.curves.is_empty());
+    }
+
+    #[test]
+    fn cli_wind_canyon_reports_no_exterior_as_unavailable() {
+        let mut doc = SceneDoc::default();
+        doc.meshes.push(make_box(80.0, 80.0, 20.0, Vec3::new(40.0, 40.0, 10.0)));
+        let message = cli_message(&mut doc, "WindCanyon 80 80 16 16 6 90");
+        for term in [
+            "eligible_cells=0 ", "excluded_cells=256 ", "qualifying_cells=0 ",
+            "mean_speed_ms=unavailable ", "venturi_peak_ms=unavailable ", "comfort_ratio=unavailable ",
+        ] {
+            assert!(message.contains(term), "missing {term}: {message}");
+        }
     }
 
     #[test]

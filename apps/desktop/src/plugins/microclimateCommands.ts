@@ -61,10 +61,15 @@ export function runMicroclimateCommand(
       obstacles,
     });
     const streamlines = generateWindStreamlines({ width, depth, windDirDeg, windSpeed, obstacles });
+    const { meanSpeedMs, venturiPeakMs, comfortRatio, eligibleCells, excludedCells, qualifyingCells } = report;
+    const grid = `WindCanyon: ${report.cols}x${report.rows} grid`;
+    const metrics = meanSpeedMs === null || venturiPeakMs === null || comfortRatio === null
+      ? `metrics unavailable: no exterior samples (${excludedCells} cells excluded).`
+      : `mean wind ${fmt(meanSpeedMs)} m/s, venturi peak ${fmt(venturiPeakMs)} m/s, comfort ${fmt(comfortRatio * 100, 1)}% (${qualifyingCells}/${eligibleCells} exterior cells at or below 4 m/s; ${excludedCells} cells excluded).`;
     return {
       meshes: [report.heatmapMesh, streamlines.mesh],
       curves: streamlines.curves,
-      message: `WindCanyon: ${report.cols}x${report.rows} grid, mean wind ${fmt(report.meanSpeedMs)} m/s, venturi peak ${fmt(report.venturiPeakMs)} m/s, comfort ${fmt(report.comfortRatio * 100, 1)}%.`,
+      message: `${grid}, ${metrics}`,
       disabled: false,
     };
   }

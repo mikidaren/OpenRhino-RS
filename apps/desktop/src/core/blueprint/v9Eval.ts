@@ -3802,10 +3802,16 @@ function windCanyonOutputs(inputs: Inputs): Record<string, PinValue> {
   });
   return {
     wind_speeds: { kind: "FloatList", value: report.windSpeedsMs },
-    mean_speed: fv(report.meanSpeedMs),
-    venturi_peak: fv(report.venturiPeakMs),
-    comfort_ratio: fv(report.comfortRatio),
+    // Preserve the Float contract of existing pins; check has_exterior before using them.
+    mean_speed: fv(report.meanSpeedMs ?? 0),
+    venturi_peak: fv(report.venturiPeakMs ?? 0),
+    comfort_ratio: fv(report.comfortRatio ?? 0),
     heatmap: { kind: "Geometry", value: report.heatmapMesh },
+    exterior_mask: { kind: "FloatList", value: report.exteriorMask.map((eligible) => eligible ? 1 : 0) },
+    eligible_cells: iv(report.eligibleCells),
+    excluded_cells: iv(report.excludedCells),
+    qualifying_cells: iv(report.qualifyingCells),
+    has_exterior: bv(report.eligibleCells > 0),
   };
 }
 
