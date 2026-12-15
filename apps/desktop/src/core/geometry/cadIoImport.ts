@@ -998,16 +998,19 @@ export function parseGltfOrGlbBytes(bytes: Uint8Array, name?: string): CadImport
     for (const child of node.children ?? []) walk(child, world, depth + 1);
   };
 
-  const sceneIndex = doc.scene ?? 0;
-  const sceneNodes = doc.scenes?.[sceneIndex]?.nodes;
-  if (nodes.length > 0 && sceneNodes && sceneNodes.length > 0) {
-    for (const n of sceneNodes) walk(n, MAT4_IDENTITY(), 0);
-  } else if (nodes.length > 0) {
+  if (doc.scenes) {
+    // A declared scene owns its roots, including a deliberately empty scene.
+    // Other nodes and uninstantiated mesh definitions are not its geometry.
+    const active = doc.scenes[doc.scene ?? 0];
+    if (!active) throw new Error("Invalid glTF default scene index.");
+    for (const node of active.nodes ?? []) walk(node, MAT4_IDENTITY(), 0);
+  } else {
+    // Preserve the standalone geometry-library fallback only for scene-less assets.
     nodes.forEach((_, i) => walk(i, MAT4_IDENTITY(), 0));
+    gltfMeshes.forEach((_, i) => {
+      if (!visitedMeshInstances.has(i)) meshesOut.push(...buildMesh(i, MAT4_IDENTITY(), undefined));
+    });
   }
-  gltfMeshes.forEach((_, i) => {
-    if (!visitedMeshInstances.has(i)) meshesOut.push(...buildMesh(i, MAT4_IDENTITY(), undefined));
-  });
 
   meshesOut.forEach((m, i) => {
     m.id = meshesOut.length === 1 ? m.name || fallback : `${m.name || fallback}_${i}`;

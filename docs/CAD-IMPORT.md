@@ -1,6 +1,6 @@
 # TOMO3D｜导入 CAD 底图
 
-在命令行输入 `ImportCAD`，选择一份 DXF。也可以直接把 DXF 拖进三维视口。
+在命令行输入 `ImportCAD`，选择一份 ASCII DXF。也可以直接把它拖进三维视口。
 
 ## 选图层、核对单位
 
@@ -22,7 +22,12 @@
 
 ## DWG 能直接导入吗？
 
-目前默认版本只识别二进制 DWG 的文件头并显示版本提示，不解码几何。当前可用的办法是另存为 ASCII DXF，再按上面步骤导入。[显式启用的独立 Web 试点](../tools/cad-smoke/DWG-LINES.md)可直接选取符合限制的 AC1032 DWG，浏览器本地转换后进入同一选层对话框，不需手动导出 DXF。仅支持有声明毫米或英寸的模型空间直线和无弧、零宽轻量多段线；遇到不支持的模型图元或数据不能核验时，本次 DWG 不会部分导入；HATCH 不在试点范围。未随默认版本或 Studio 上线。
+默认 Web 和桌面版只检查二进制 DWG 的文件头，不解码或导入几何。在能打开原图的 CAD 软件里另存为 ASCII DXF，再回 TOMO3D 导入并核对单位。开发者可参考[独立 Web 解码试点](../tools/cad-smoke/DWG-LINES.md)：它只面向部分 AC1032 直线和直段多段线，依赖另行配置并验证的本地解码组件，不是默认、桌面或 Studio 的功能。源码中的可选转换适配器也不等于产品或 CLI 已支持直接导入 DWG。
+
+## Rhino 3DM 与 OBJ
+
+- **Rhino 原生 `.3dm`（Web）**：在普通工程里用「文件 → 导入」单独选取文件。可导入通过检查的可见直线、折线和网格，按原单位换算为米，保留世界位置。像 Brep、隐藏对象这类可明确跳过的对象不会跟随其他对象导入，确认框会提示跳过的数量和原因。没有可导入对象，或文件未通过单位、精度、结构检查时，不会修改工程。不会把 Brep 转成网格，也不承诺块、组、材质或 Rhino 原生 3DM 回写。
+- **`.obj`（Web）**：用「文件 → 导入」读入网格。OBJ 不声明长度单位，请先在源软件确认输出坐标的单位；这里不会自动把毫米换算成米。
 
 ## DXF 只读块参照试点
 
@@ -31,3 +36,10 @@
 试点适用于符合校验要求的直线和直段多段线块。源图如果有尚未支持的内容，即使位于未勾选的图层，试点也可能整次拒绝且不修改当前工程。可以手动切回常规导入，原选项保留，不自动执行。当前不承诺参照单实例编辑、关联定义编辑或参照直接导出。剖切时仅临时隐藏参照，不删改数据。
 
 带参照的工程保存为 schema v6，需要支持该试点的版本打开。无法包含参照的导出会明确阻止；如需交换几何，请保留当前工程，在另一个工程中按需要常规导入原始 DXF，再导出。默认版的 DWG 能力不因这个 DXF 试点改变。
+
+## 临时隔离图层 / Temporary layer isolation
+
+- `LayIso` 和图层面板的「仅显示此图层」属于临时图层隔离；`LayUniso` 只恢复本次隔离隐藏的对象，保留其他隐藏状态。切换视图或按 Esc 不会退出隔离。对象级 `Isolate` 和图层隔离分别退出。
+- 保存时记录当时的可见性，重开不恢复旧的临时隔离会话。如果想让可见对象按原状态保存，请先 `LayUniso` 再保存。
+- `LayUniso` exits `LayIso` by restoring only objects hidden by this layer isolation. Other hides stay in effect. Switching views or pressing Esc does not exit isolation.
+- Save records current visibility. Reopening does not restore the temporary isolation session. To save the original visibility, run `LayUniso` first.
