@@ -1,5 +1,15 @@
-import { parseDxfText } from "./tomoCad";
+import { decodeDxfImport, DXF_ENCODING_ERROR } from "./decodeDxfImport";
+import { parseDxfText, type CadParsedDocument } from "./tomoCad";
+
+export type DxfReaderResponse = {ok:true; doc:CadParsedDocument} | {ok:false; error:string};
 
 self.onmessage = ({ data }: MessageEvent<ArrayBuffer>) => {
-  self.postMessage(parseDxfText(new TextDecoder("utf-8").decode(data)));
+  let reply: DxfReaderResponse;
+  try {
+    reply = {ok:true, doc:parseDxfText(decodeDxfImport(new Uint8Array(data)))};
+  } catch (error) {
+    reply = {ok:false, error:error instanceof Error && error.message === DXF_ENCODING_ERROR
+      ? DXF_ENCODING_ERROR : "DXF reader failed"};
+  }
+  self.postMessage(reply);
 };

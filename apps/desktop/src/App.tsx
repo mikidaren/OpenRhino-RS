@@ -129,6 +129,7 @@ import { skpGroups } from "./cad/skpGroups";
 import { allocateCadIds } from "./cad/allocateCadIds";
 import { computeLayerIsolation } from "./cad/layerIsolation";
 import { readDxf } from "./cad/readDxf";
+import { decodeDxfImport, DXF_ENCODING_ERROR, dxfEncodingGuidance } from "./cad/decodeDxfImport";
 import { DWG_PILOT_MAX_BYTES, DWG_PILOT_MIN_BYTES, readCadSource } from "./cad/readCadSource";
 import type { CadImportOptions, CadParsedDocument, DwgHeaderInfo } from "./cad/tomoCad";
 import {
@@ -4144,17 +4145,19 @@ export default function App() {
         }
         const parsedDoc = background
           ? await readDxf(buffer, reader.signal)
-          : parseDxfText(new TextDecoder("utf-8").decode(bytes));
+          : parseDxfText(decodeDxfImport(bytes));
         if (reader.signal.aborted) return;
         setCadImportModalState({ convert, fileName: file.name, parsedDoc, dwgInfo: null });
         log(
           "info",
           `ImportCAD: parsed ${file.name} — ${parsedDoc.entityCount} entities across ${parsedDoc.layers.length} layer(s).`,
         );
-      } catch {
+      } catch (error) {
         if (reader.signal.aborted) return;
         setCadImportModalState(null);
-        log("error", `ImportCAD: failed to read ${file.name}.`);
+        log("error", error instanceof Error && error.message === DXF_ENCODING_ERROR
+          ? `ImportCAD: ${file.name} · ${dxfEncodingGuidance(lang === "zh-CN")}`
+          : `ImportCAD: failed to read ${file.name}.`);
       }
       finally { window.removeEventListener("keydown", cancel, true); }
     },

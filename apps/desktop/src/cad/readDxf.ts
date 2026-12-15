@@ -1,4 +1,5 @@
 import type { CadParsedDocument } from "./tomoCad";
+import type { DxfReaderResponse } from "./dxfReader.worker";
 
 // Takes ownership of the entire file buffer after the binary DWG check.
 export async function readDxf(buffer: ArrayBuffer, signal: AbortSignal): Promise<CadParsedDocument> {
@@ -12,7 +13,10 @@ export async function readDxf(buffer: ArrayBuffer, signal: AbortSignal): Promise
       signal.addEventListener("abort", abort);
       timer = setTimeout(() => reject(Error("DXF reader timed out")), 30000);
       worker.onerror = worker.onmessageerror = () => reject(Error("DXF reader failed"));
-      worker.onmessage = ({ data }) => resolve(data);
+      worker.onmessage = ({ data }: MessageEvent<DxfReaderResponse>) => {
+        if (data.ok) resolve(data.doc);
+        else reject(Error(data.error));
+      };
       worker.postMessage(buffer, [buffer]);
     });
     // Structured clone creates ordinary objects. Preserve safe INSERT name lookup.
