@@ -870,10 +870,12 @@ function composableInsert(e: CadEntity): boolean {
 }
 
 const MAX_INSERT_DEPTH = 8;
+const MAX_INSERT_VISITS = 100_000;
+export const CAD_INSERT_BUDGET_ERROR = "CAD_INSERT_BUDGET_EXCEEDED";
 
-function expandInserts(entities: CadEntity[], blocks: Record<string, CadBlock>, depth: number, warnings: string[]): CadEntity[] {
-  const out: CadEntity[] = [];
+function expandInserts(entities: CadEntity[], blocks: Record<string, CadBlock>, depth: number, warnings: string[], budget: { remaining: number }, out: CadEntity[]): void {
   for (const e of entities) {
+    if (depth === 0 && --budget.remaining < 0) throw Error(CAD_INSERT_BUDGET_ERROR);
     if (e.kind !== "INSERT") {
       out.push(e);
       continue;
@@ -893,6 +895,7 @@ function expandInserts(entities: CadEntity[], blocks: Record<string, CadBlock>, 
     const planar = !e.nonWorldXY && scale[0] > 0 && scale[0] === scale[1];
     const transformed: CadEntity[] = [];
     for (const be of block.entities) {
+      if (--budget.remaining < 0) throw Error(CAD_INSERT_BUDGET_ERROR);
       if (be.kind === "INSERT" && (!composableInsert(e) || !composableInsert(be))) continue;
       const member = transformEntity(onInsertLayer(be, e.layer),
         p => xformInsert(p, insertion, scale, rot, block.basePoint),
@@ -919,9 +922,8 @@ function expandInserts(entities: CadEntity[], blocks: Record<string, CadBlock>, 
       }
       transformed.push(member);
     }
-    out.push(...expandInserts(transformed, blocks, depth + 1, warnings));
+    expandInserts(transformed, blocks, depth + 1, warnings, budget, out);
   }
-  return out;
 }
 
 function lwWorld({ origin, u, v }: NonNullable<CadEntity["lwPlane"]>, [x, y]: P3): P3 {
@@ -1371,7 +1373,7 @@ function polylinePoints(e: CadEntity, segments: number): P3[] {
  * 4c. Document -> Scene conversion
  * ============================================================ */
 
-export function cadDocumentToScene(doc: CadParsedDocument, options?: CadImportOptions): CadSceneImportResult {
+export function cadDocumentToScene(doc: CadParsedDocument, options?: CadImportOptions, maxInsertVisits = MAX_INSERT_VISITS): CadSceneImportResult {
   const opts = options ?? {};
   const warnings: string[] = doc.warnings ? doc.warnings.slice() : [];
   const segments = Math.max(2, Math.round(opts.curveSegments ?? 32));
@@ -1383,7 +1385,12 @@ export function cadDocumentToScene(doc: CadParsedDocument, options?: CadImportOp
 
   // INSERT entities reference blocks; expand them (with rotation/scale/translation)
   // before tessellating so block geometry reaches the scene.
-  const sceneEntities = expandInserts(doc.entities ?? [], doc.blocks ?? {}, 0, warnings);
+  const sceneEntities: CadEntity[] = doc.entityBreakdown.INSERT ? [] : (doc.entities ?? []);
+  if (doc.entityBreakdown.INSERT) {
+    const limit = Number.isSafeInteger(maxInsertVisits) && maxInsertVisits >= 0
+      ? Math.min(maxInsertVisits, MAX_INSERT_VISITS) : MAX_INSERT_VISITS;
+    expandInserts(doc.entities ?? [], doc.blocks ?? {}, 0, warnings, {remaining:limit}, sceneEntities);
+  }
 
   let originOffset: P3 = [0, 0, 0];
   if (opts.centerToOrigin) {
