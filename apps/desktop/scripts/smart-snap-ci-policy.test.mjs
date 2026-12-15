@@ -14,21 +14,21 @@ function report(overrides = {}) {
   return { rows, failures: rows.filter(row => !row.pass).map(row => row.name) };
 }
 
-it("reports only the two documented null misses as open in baseline mode", () => {
-  const observed = report({ "S6 last": null, "S7 first": null });
+it("gates both S6 orders and reports only the documented S7 null miss", () => {
+  const observed = report({ "S7 first": null });
   expect(evaluateSmartSnapReport(observed, "--baseline")).toEqual({
-    total: 13, passed: 11, open: ["S6 last", "S7 first"], blocked: [],
+    total: 13, passed: 12, open: ["S7 first"], blocked: [],
   });
-  expect(evaluateSmartSnapReport(observed, "--strict").blocked).toEqual(["S6 last", "S7 first"]);
+  expect(evaluateSmartSnapReport(observed, "--strict").blocked).toEqual(["S7 first"]);
   expect(evaluateSmartSnapReport(report(), "--strict")).toEqual({
     total: 13, passed: 13, open: [], blocked: [],
   });
 });
 
 it("blocks a baseline regression, a new open case, and a wrong hit in a known case", () => {
-  const observed = report({ "S2 outside": null, "S6 last": 2, "S6 first": null, "S7 first": null });
+  const observed = report({ "S2 outside": null, "S6 last": null, "S6 first": null, "S7 first": 2 });
   expect(evaluateSmartSnapReport(observed, "--baseline")).toEqual({
-    total: 13, passed: 9, open: ["S7 first"], blocked: ["S2 outside", "S6 last", "S6 first"],
+    total: 13, passed: 9, open: [], blocked: ["S2 outside", "S6 last", "S6 first", "S7 first"],
   });
 });
 
