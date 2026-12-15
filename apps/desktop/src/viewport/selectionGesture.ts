@@ -1,8 +1,25 @@
+import type { InteractionProfile } from "./interactionProfile";
+
 type Mode = "replace"|"add"|"remove"|"toggle";
 
-/** Ctrl+Shift sub-object picks are handled before ordinary object gestures. */
-export function selectionMode(keys:{shiftKey:boolean;ctrlKey:boolean},hit=true) {
+type SelectionKeys = {shiftKey:boolean;ctrlKey:boolean};
+
+/** The active selection tool owns component post-selection in either profile.
+ * Idle Ctrl+Shift is a Rhino sub-object shortcut, not SketchUp subtraction. */
+export function isSubObjectPick(keys:SelectionKeys,profile:InteractionProfile,postSelect:boolean) {
+  return postSelect || (profile==="rhino" && keys.ctrlKey && keys.shiftKey);
+}
+
+export function sketchUpSelectModifier(keys:{ctrlKey:boolean;altKey:boolean},macOS:boolean) {
+  return macOS ? keys.altKey : keys.ctrlKey;
+}
+
+/** In SketchUp keys.ctrlKey is the normalized Ctrl (Win/Linux) / Option (Mac). */
+export function selectionMode(keys:SelectionKeys,hit=true,profile:InteractionProfile="rhino"):Mode|null {
   if (!hit && (keys.shiftKey || keys.ctrlKey)) return null;
+  if(profile==="sketchup") {
+    return keys.shiftKey ? (keys.ctrlKey ? "remove" : "toggle") : keys.ctrlKey ? "add" : "replace";
+  }
   return keys.shiftKey ? "add" : keys.ctrlKey ? "remove" : "replace";
 }
 
