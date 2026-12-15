@@ -123,6 +123,7 @@ const RhinoLayerPanel = lazy(() =>
 const PluginManagerModal = lazy(() => import("./components/PluginManagerModal"));
 /* Wave C-1I: native AutoCAD DXF/DWG import dialog (own lazy chunk). */
 const CadImportModal = lazy(() => import("./components/CadImportModal"));
+import { finishRetainedChooser } from "./cad/retainedChooserState";
 import { importArrival, type ImportBounds } from "./cad/importArrival";
 import { mixedGroupPick } from "./rhino/mixedGroupPick";
 import { skpGroups } from "./cad/skpGroups";
@@ -682,12 +683,20 @@ export default function App() {
   const [uvMappings, setUvMappings] = useState<Record<string, UvMappingMode>>({});
   const [mappingWidgetVisible, setMappingWidgetVisible] = useState(false);
   /* Wave C-1I: native CAD (.dxf/.dwg) import dialog + hidden file picker. */
+  // Keep the single-source pilot off until the retained reference renderer
+  // and the browser replay are both present in the same build.
+  const retainedDxfReady = false as boolean;
+  const retainedDxfEnabled = retainedDxfReady && import.meta.env.VITE_RETAINED_DXF_LINES === "1";
+  const retainedCadClaim = useRef<object | null>(null);
   const [cadImportModalState, setCadImportModalState] = useState<{
     fileName: string;
     parsedDoc: CadParsedDocument | null;
     convert: typeof import("./cad/tomoCad").cadDocumentToScene;
     dwgInfo: DwgHeaderInfo | null;
     conversionProblem?: string;
+    retainedSource?: {file:File; current:()=>boolean};
+    retainedBusy?: boolean;
+    retainedProblem?: string;
     readProblem?: string;
     reading?: AbortController;
     pilot?: {current: () => boolean; problem?: string};
@@ -696,6 +705,7 @@ export default function App() {
   useEffect(() => () => cadRead.current?.abort(), []);
   const closeCadImport = useCallback(() => {
     cadRead.current?.abort();
+    retainedCadClaim.current=null;
     setCadImportModalState(null);
   }, []);
   const cadFileInputRef = useRef<HTMLInputElement | null>(null);
@@ -2953,6 +2963,10 @@ export default function App() {
 
   const handleCapturedImage = useCallback(
     (dataUrl: string) => {
+      if (documentStore.getSnapshot().cadLineReferences.length) {
+        log("error", "Use Save to preserve read-only DXF references; PNG capture is not supported for them in this build.");
+        return;
+      }
       try {
         const a = document.createElement("a");
         a.href = dataUrl;
@@ -2965,7 +2979,7 @@ export default function App() {
       }
       log("result", "Viewport captured to PNG.");
     },
-    [log],
+    [documentStore, log],
   );
 
   const canUpdateArchProps = useCallback((ids: readonly string[]) => {
@@ -3824,6 +3838,10 @@ export default function App() {
       dxfMode: "auto"|"selected"|"all" = "auto",
       sheetView: import("./core/geometry/cadIoR6").SheetView = "top",
     ) => {
+      if (documentStore.getSnapshot().cadLineReferences.length) {
+        log("error", "Use Save to preserve read-only DXF references; this export cannot include them.");
+        return;
+      }
       // The STEP toolbar calls this directly, bypassing command dispatch.
       if (exactRegistry.current) {
         log("error", kind === "step" ? exactStepIssue : "Mesh export disabled. Use Save to preserve the B-Rep.");
@@ -4062,6 +4080,7 @@ export default function App() {
   const openCadFile = useCallback(
     async (file: File) => {
       cadRead.current?.abort();
+      retainedCadClaim.current=null;
       const reader = new AbortController();
       cadRead.current = reader;
       setCadImportModalState(null);
@@ -4150,7 +4169,9 @@ export default function App() {
           ? await readDxf(buffer, reader.signal)
           : parseDxfText(decodeDxfImport(bytes));
         if (reader.signal.aborted) return;
-        setCadImportModalState({ convert, fileName: file.name, parsedDoc, dwgInfo: null });
+        setCadImportModalState({ convert, fileName: file.name, parsedDoc, dwgInfo: null,
+          ...(retainedDxfEnabled ? {retainedSource:{file,current}} : {}),
+        });
         log(
           "info",
           `ImportCAD: parsed ${file.name} — ${parsedDoc.entityCount} entities across ${parsedDoc.layers.length} layer(s).`,
@@ -4172,38 +4193,79 @@ export default function App() {
       }
       finally { window.removeEventListener("keydown", cancel, true); }
     },
-    [log, documentStore, closeCadImport, isTauri, lang],
+    [log, documentStore, closeCadImport, isTauri, lang, retainedDxfEnabled],
   );
 
   const handleConfirmCadImport = useCallback(
-    (options: CadImportOptions) => {
-      if (!cadImportModalState?.parsedDoc) return;
+    async (options: CadImportOptions, retain=false) => {
+      if (!cadImportModalState?.parsedDoc || retainedCadClaim.current) return;
       if (cadImportModalState.pilot && (!cadImportModalState.pilot.current() || exactRegistry.current)) {
         log("error","ImportCAD: document changed. Choose the DWG again.");
         return;
       }
-      const { parsedDoc, convert } = cadImportModalState;
-      const meshes = allMeshesNow();
+      const { parsedDoc, convert, retainedSource } = cadImportModalState;
       let converted: ReturnType<typeof convert>;
-      try {
-        converted = convert(parsedDoc, options);
-      } catch (error) {
-        const limited = error instanceof Error && error.message === "CAD_INSERT_BUDGET_EXCEEDED";
-        const problem = rhinoOptionsRef.current.appearance.language === "zh-CN"
+      let assets: NonNullable<OpenRhinoProjectFile["cadLineReferences"]> | undefined;
+      let retainedBounds: ReturnType<typeof importArrival>["bounds"]=null;
+      const zh = rhinoOptionsRef.current.appearance.language === "zh-CN";
+      if (retain) {
+        if (!retainedDxfEnabled || !retainedSource?.current() || exactRegistry.current) return;
+        const claim={};
+        retainedCadClaim.current=claim;
+        const current=()=>retainedCadClaim.current===claim && retainedSource.current() && !exactRegistry.current;
+        setCadImportModalState(prev => prev?.retainedSource===retainedSource
+          ? {...prev,retainedBusy:true,retainedProblem:undefined} : prev);
+        try {
+          const [{stageRetainedDxfImport},{readRetainedDxfAssets},bytes]=await Promise.all([
+            import("./cad/stageRetainedDxfImport"),import("./cad/retainedDxfArchive"),retainedSource.file.arrayBuffer(),
+          ]);
+          if (!current()) return;
+          const stage=stageRetainedDxfImport(decodeDxfImport(new Uint8Array(bytes)),{...options,centerToOrigin:false});
+          if (stage.kind!=="ready") throw Error(stage.reason);
+          assets=readRetainedDxfAssets([...documentStore.getSnapshot().cadLineReferences,{
+            id:"dxfref-"+crypto.randomUUID(),name:retainedSource.file.name,reference:stage.reference,
+          }]);
+          retainedBounds=stage.bounds;
+          converted=stage.editable;
+          if (!current()) return;
+        } catch(error) {
+          if (!current()) return;
+          const reason=error instanceof Error && error.message === "mixed-model";
+          const problem=zh
+            ? reason ? "DXF 引用：所选内容含暂不支持的图元，工程未修改。可按原选项普通导入。"
+              : "DXF 引用：无法保留所选内容为只读引用。工程未修改，可按原选项普通导入。"
+            : reason ? "DXF reference: the selected content includes unsupported entities. Nothing was changed. Use standard import with the same choices."
+              : "DXF reference: the selected content cannot be kept as a read-only reference. Nothing was changed. Use standard import with the same choices.";
+          setCadImportModalState(prev => prev?.retainedSource===retainedSource ? {...prev,retainedProblem:problem} : prev);
+          log("info",problem);
+          return;
+        } finally {
+          const expired=!retainedSource.current() || !!exactRegistry.current;
+          if (retainedCadClaim.current===claim) retainedCadClaim.current=null;
+          const restart=expired ? zh
+            ? "工程已改变。重新选择 DXF 文件以继续。"
+            : "The project changed. Reopen the DXF to continue." : undefined;
+          setCadImportModalState(prev=>finishRetainedChooser(prev,retainedSource,restart));
+        }
+      } else try {
+        converted=convert(parsedDoc, options);
+      } catch(error) {
+        const limited=error instanceof Error && error.message==="CAD_INSERT_BUDGET_EXCEEDED";
+        const problem=zh
           ? limited ? "ImportCAD：块展开超出安全上限，工程未修改。请将图纸拆分后重新导入。" : "ImportCAD：无法转换图纸，工程未修改。"
           : limited ? "ImportCAD: block expansion exceeded the limit. No changes made. Split the drawing and try again." : "ImportCAD: conversion failed. No changes made.";
-        setCadImportModalState(prev => prev?.parsedDoc === parsedDoc ? {...prev, conversionProblem: problem} : prev);
-        log("error", problem);
+        setCadImportModalState(prev=>prev?.parsedDoc===parsedDoc?{...prev,conversionProblem:problem}:prev);
+        log("error",problem);
         return;
       }
+      const meshes=allMeshesNow();
       const res = allocateCadIds(converted, [
         ...meshes.map(m => m.id), ...deletedMeshIdsRef.current,
         ...sceneCurvesRef.current.map(c => c.id), ...annotationsRef.current.map(a => a.id),
         ...groupsRef.current.flatMap(g => g.ids),
         ...blockInstancesRef.current.flatMap(b => [b.id, ...b.objectIds]),
       ]);
-      const zh = rhinoOptionsRef.current.appearance.language === "zh-CN";
-      if (!res.meshes.length && !res.curves.length && !res.annotations.length) {
+      if (!assets && !res.meshes.length && !res.curves.length && !res.annotations.length) {
         const problem = res.skippedMInsert ? zh
           ? "ImportCAD：已跳过不支持的阵列块，所选图层无可导入对象。工程未修改。"
           : "ImportCAD: Skipped MINSERT array blocks; no supported objects on the chosen layers. No changes made."
@@ -4223,6 +4285,7 @@ export default function App() {
       }
       const arrival = importArrival(res, mergedLayers);
       commit({
+        ...(assets ? {cadLineReferences:assets} : {}),
         layers: mergedLayers,
         sceneMeshes: [...sceneMeshesRef.current, ...res.meshes],
         sceneCurves: [...sceneCurvesRef.current, ...res.curves],
@@ -4235,8 +4298,14 @@ export default function App() {
       annotationsRef.current = nextAnnotations;
       setAnnotations(nextAnnotations);
       closeCadImport();
-      finishImport(arrival);
-      if (options.centerToOrigin && parsedDoc.entityBreakdown.INSERT) {
+      finishImport(retainedBounds ? {...arrival,bounds:retainedBounds} : arrival);
+      if (assets) {
+        const count=assets[assets.length-1]?.reference.placements.length ?? 0;
+        log("info",zh
+          ? `DXF 引用：已保留 ${count} 个只读块参照，原坐标不变。SelLast 仅选择可编辑对象。`
+          : `DXF reference: retained ${count} read-only block placements at source coordinates. SelLast selects editable objects only.`);
+      }
+      if (!retain && options.centerToOrigin && parsedDoc.entityBreakdown.INSERT) {
         const offset = res.originOffset.map(value => value * res.stats.scaleApplied);
         log("info", rhinoOptionsRef.current.appearance.language === "zh-CN"
           ? `ImportCAD：按块展开后的全图范围减去 (${offset.join(", ")}) m。`
@@ -4253,11 +4322,15 @@ export default function App() {
           : `ImportCAD: ${partial}imported ${res.stats.curves} curves, ${res.stats.meshes} meshes, ${res.stats.annotations} annotations across ${res.stats.layers} CAD layers. SelLast: ${pickCount} selectable meshes/curves.`,
       );
     },
-    [allMeshesNow, cadImportModalState, closeCadImport, commit, finishImport, log],
+    [allMeshesNow, cadImportModalState, closeCadImport, commit, documentStore, finishImport, log, retainedDxfEnabled],
   );
 
   const handleExportCad = useCallback(
     async (selectedOnly = false, currentLayerOnly = false) => {
+      if (documentStore.getSnapshot().cadLineReferences.length) {
+        log("error", "Use Save to preserve read-only DXF references; this export cannot include them.");
+        return;
+      }
       const issue = dxfExportIssue(!!exactRegistry.current);
       if (issue) { log("error", issue); return; }
       const pick = cadAnnotationPick.current;
@@ -4443,6 +4516,10 @@ export default function App() {
      meshes unless the caller explicitly opted into TessellateExact. */
   const handleExportSkp = useCallback(
     async (opts?: { format?: "vff" | "2017"; selectedOnly?: boolean; tessellateExact?: boolean }) => {
+      if (documentStore.getSnapshot().cadLineReferences.length) {
+        log("error", "Use Save to preserve read-only DXF references; this export cannot include them.");
+        return;
+      }
       const hasExactBrep = !!exactRegistry.current;
       if (hasExactBrep && !opts?.tessellateExact) {
         log("error", "ExportSKP: exact B-Rep solids require TessellateExact=Yes before exporting to SketchUp triangle meshes.");
@@ -4827,6 +4904,8 @@ export default function App() {
           asName?.trim() || graphRef.current.name?.trim() || projectNameRef.current || "Untitled";
         const text = serializeOpenRhinoProjectStrict({
           ...exactRegistry.current?.projectBodies(),
+          ...(documentStore.getSnapshot().cadLineReferences.length
+            ? {cadLineReferences:documentStore.getSnapshot().cadLineReferences} : {}),
           name: projectName,
           meshes: sceneMeshesRef.current,
           curves: sceneCurvesRef.current,
@@ -4886,7 +4965,7 @@ export default function App() {
     [log],
   );
 
-  /** Restore only the latest validated file (v1-v5) or built-in example. */
+  /** Restore only the latest validated file or built-in example. */
   const applyOpenRhinoProject = useCallback(
     async (ticket: OpenTicket, p: OpenRhinoProjectFile, sourceName?: string, migrated = false): Promise<boolean> => {
       const canReplace = () => {
@@ -4896,6 +4975,10 @@ export default function App() {
         return false;
       };
       if (!canReplace()) return false;
+      if (p.cadLineReferences?.length && !retainedDxfReady) {
+        log("error", "Open: this build cannot display retained DXF references. The current project was not changed.");
+        return false;
+      }
       let restored: typeof exactRegistry.current = null;
       if (p.exactBodies || p.canonicalBodies) {
         try {
@@ -4945,6 +5028,7 @@ export default function App() {
       commit({
         graph: p.blueprint,
         exactRegistry:restored,
+        cadLineReferences:p.cadLineReferences,
         sceneMeshes: p.meshes,
         sceneCurves: p.curves,
         layers: p.layers,
@@ -5732,7 +5816,7 @@ export default function App() {
 
       /* ---- Q-16B: .openrhino.json project Save / SaveAs / Open ----
          Intercepted before every gap-fill pack (R6-11B also lists SaveAs)
-         so Save/SaveAs always write the v2 project file and Open always
+         so Save/SaveAs always write the correct project schema and Open always
          opens the project picker. */
       if (name === "Save" || name === "SaveAs" || name === "SaveProject" || name === "SaveACopy") {
         const fileOpt = findOptString(options, ["File", "Filename", "Name", "Path"]);
@@ -11352,6 +11436,10 @@ export default function App() {
       /* Q-29B2b: `ExportGHX` is not a catalog entry either — export the
          current Blueprint graph as Grasshopper .ghx XML (lazy ghExport). */
       if (projectToken === "exportghx") {
+        if (documentStore.getSnapshot().cadLineReferences.length) {
+          log("error","Use Save to preserve read-only DXF references; a Grasshopper export cannot include them.");
+          return;
+        }
         log("command", text);
         setLastCommand("ExportGHX");
         try {
@@ -14065,6 +14153,9 @@ export default function App() {
             pilot={cadImportModalState.pilot}
             zh={lang === "zh-CN"}
             onConfirm={handleConfirmCadImport}
+            onConfirmReadOnlyReferences={cadImportModalState.retainedSource ? options=>void handleConfirmCadImport(options,true) : undefined}
+            readOnlyReferenceBusy={cadImportModalState.retainedBusy}
+            readOnlyReferenceProblem={cadImportModalState.retainedProblem}
             onClose={closeCadImport}
           />
         </Suspense>
