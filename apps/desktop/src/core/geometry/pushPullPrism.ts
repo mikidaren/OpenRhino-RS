@@ -1,52 +1,92 @@
 import type { SubObjectSelection, TriMeshData } from "../../types/blueprint";
 import { hasClosedTriangleShell } from "../meshVolumeGate";
-import type { Pt } from "./math";
+import { addPt, dotPt, lengthPt, normalizePt, scalePt, subPt, toVec3, type Pt } from "./math";
 import { extrudeCurveMesh } from "./meshBuilders";
+import { projectPlanarRing } from "./planarRing";
+import { triangleMetrics } from "./triangleMetrics";
 
-/** Only the native ExtrudeCrv layout: two wall triangles per segment,
- * then paired cap triangles. Replay the simple-ring builder at unit height
- * to prove both caps and every vertical rectangle, never to replace the mesh.
- * Exact XY and layer matches only; no welding, name or bounds heuristic. */
-export function preparePushPullPrism(mesh: TriMeshData, sub: SubObjectSelection): ((distance:number) => TriMeshData) | null {
-  const { positions, indices, edges } = mesh;
-  if (sub.kind !== "face" || sub.normal[0] !== 0 || sub.normal[1] !== 0 ||
-      positions.length < 24 || positions.length % 6 || positions.length > 12 * 2048 ||
-      indices.length !== positions.length ||
-      indices.some((v,i) => v !== i)) return null;
+type PrismProof={axis:Pt;height:number;half:number;wallTriangles:number;pairs:number;tolerance:number;origin:Pt};
+const equal=(p:Pt,q:Pt)=>p.every((v,i)=>v===q[i]);
 
-  const base = positions[0][2], end = positions[2][2];
-  if (base === end) return null;
-  let wallEnd = 0;
-  while (wallEnd < positions.length && positions[wallEnd][2] !== positions[wallEnd+2][2]) {
-    wallEnd += 6;
+/** The builder emits 4 wire points and 6 wall vertices per profile edge,
+ * followed by paired bottom/top cap triangles. Replay the entire geometry
+ * (not the world box) in local coordinates, then edit the original points. */
+function provePrism(mesh:TriMeshData,n:number):PrismProof|null {
+  const {positions,edges}=mesh;
+  if (n<3 || n>2048 || edges.length<4*n || edges.length>6*n) return null;
+  const base:Pt[]=[], top:Pt[]=[];
+  for(let i=0;i<n;i++){
+    const j=(i+1)%n;
+    if (!equal(edges[4*i+1],edges[4*j]) || !equal(edges[4*i+3],edges[4*j+2])) return null;
+    base.push(edges[4*i]);top.push(edges[4*i+2]);
   }
-  // An n-gon contributes 6n wall vertices, then 6n (center fan) or 6(n-2) cap vertices.
-  if (wallEnd < 18 || wallEnd > 6 * 2048 ||
-      ![2 * wallEnd, 2 * wallEnd - 12].includes(positions.length)) return null;
-  const points = [];
-  for (let i=0; i<wallEnd; i+=6) points.push({x:positions[i][0],y:positions[i][1],z:0});
-  const dir = Math.sign(end - base);
-  const proof = extrudeCurveMesh({kind:"Polyline",closed:true,points}, {x:0,y:0,z:dir}, true);
-  const matches = (actual: Pt[], expected: Pt[]) => actual.length === expected.length &&
-    expected.every(([x,y,z],i) => actual[i][0] === x && actual[i][1] === y && actual[i][2] === (z === 0 ? base : end));
-  if (!matches(positions,proof.positions) || !matches(edges,proof.edges) || !hasClosedTriangleShell(mesh)) return null;
+  const domain=projectPlanarRing(base,base.map((_,i)=>i));
+  if (!domain.ok) return null;
+  const translation=subPt(top[0],base[0]), along=dotPt(translation,domain.z), height=Math.abs(along);
+  const axis=scalePt(domain.z,Math.sign(along));
+  let worldExtent=0;
+  for (const p of [...base,...top]) for (const v of p) worldExtent=Math.max(worldExtent,Math.abs(v));
+  // Allow only rigid/affine roundoff, relative to local profile scale and a
+  // few world-coordinate ulps. Refuse badly conditioned or nearly zero depth.
+  const tolerance=Math.max(domain.scale*1e-10,worldExtent*Number.EPSILON*4);
+  if (!(Number.isFinite(height) && height>tolerance*1e5 && domain.scale>tolerance*1e5)) return null;
+  const local=base.map(p=>subPt(p,domain.origin));
+  const replay=extrudeCurveMesh({kind:"Polyline",closed:true,points:local.map(toVec3)},toVec3(translation),true);
+  if (positions.length!==replay.positions.length ||
+      !positions.every((p,i)=>lengthPt(subPt(subPt(p,domain.origin),replay.positions[i]))<=tolerance)) return null;
+  const capSide=(p:Pt)=>Math.abs(dotPt(subPt(p,domain.origin),axis)-height/2);
+  if (edges.some(p=>!(Math.abs(capSide(p)-height/2)<=tolerance))) return null;
+  return {axis,height,half:height/2,wallTriangles:2*n,pairs:(positions.length-6*n)/6,tolerance,origin:domain.origin};
+}
 
-  const sign = Math.sign(sub.normal[2]);
-  const level = sign === dir ? end : base;
-  const selected = new Set(sub.triangleIndices);
-  if (sub.meshId !== mesh.id || !sign || selected.size !== (positions.length - wallEnd)/6 ||
-      [...selected].some(i => !Number.isInteger(i) || i*3 < wallEnd || positions[i*3]?.[2] !== level)) {
-    throw new Error("Select one complete extrusion cap again.");
+/** Certify native closed extrusions in any orientation, including oblique
+ * extrusion. A parallel cap motion changes perpendicular depth, not the rim
+ * or topology. No coordinate welding and no generic-surface rebuild. */
+export function preparePushPullPrism(mesh:TriMeshData,sub:SubObjectSelection):((distance:number)=>TriMeshData)|null {
+  const {positions,indices,edges}=mesh;
+  if (sub.kind!=="face" || sub.controlComponent || positions.length<24 ||
+      positions.length%12 || positions.length>12*2048 || indices.length!==positions.length ||
+      indices.some((v,i)=>v!==i)) return null;
+  // Cheap native counts before testing the shell. The count differs between
+  // a fan cap and an ear-clipped cap.
+  const n=positions.length/12;
+  const proof=provePrism(mesh,n) ?? provePrism(mesh,n+1);
+  if (!proof) return null;
+  const {axis,height,half,wallTriangles,pairs,tolerance,origin}=proof;
+  const alignment=dotPt(axis,sub.normal);
+  if (!(Math.abs(alignment)>=1-1e-8) || !hasClosedTriangleShell(mesh)) return null;
+  const onTop=alignment>0;
+  const selected=new Set(sub.triangleIndices);
+  if (sub.meshId!==mesh.id || sub.triangleIndices.length!==pairs || selected.size!==pairs ||
+      [...selected].some(i=>!Number.isInteger(i) || i<wallTriangles || i>=positions.length/3 ||
+        ((i-wallTriangles)%2===1)!==onTop)) {
+    throw Error("Select one complete extrusion cap again.");
   }
-  return (distance) => {
-    const moved = level + sign * distance;
-    const opposite = level === end ? base : end;
-    if (!Number.isFinite(moved) || moved === level || sign * (moved - opposite) <= Math.abs(end - base)*1e-12) {
-      throw new Error("Choose a shorter distance that stays clear of the opposite cap.");
+  const initial=triangleMetrics(positions,indices).signedVolume;
+  if (!(initial>0 && Number.isFinite(initial))) return null;
+  const outward=onTop ? axis : scalePt(axis,-1);
+  return (distance)=>{
+    const thickness=height+distance;
+    if (!Number.isFinite(distance) || !Number.isFinite(thickness) || thickness<=Math.max(height*1e-12,tolerance*1e5)) {
+      throw Error("Choose a shorter distance that stays clear of the opposite cap.");
     }
-    const move = ([x,y,z]:Pt):Pt => [x,y,z === level ? moved : z];
-    const next = { ...mesh, positions:positions.map(move), edges:edges.map(move) };
-    if (!hasClosedTriangleShell(next)) throw new Error("The extrusion would collapse.");
+    const displacement=scalePt(outward,distance);
+    const move=(p:Pt):Pt=>((dotPt(subPt(p,origin),axis)>half)===onTop ? addPt(p,displacement) : [...p]);
+    // Parallel depth scaling about the fixed cap changes angled wall normals.
+    // Its inverse transpose preserves both planar lids and normal extrusions.
+    const factor=distance/thickness;
+    const normals=mesh.normals.map(normal=>{
+      const component=dotPt(normal,axis);
+      if (Math.abs(component)<=1e-14 || Math.abs(Math.abs(component)-1)<=1e-14) return normal;
+      return normalizePt(subPt(normal,scalePt(axis,factor*component)),normal);
+    });
+    const next={...mesh,positions:positions.map(move),edges:edges.map(move),normals};
+    const actual=triangleMetrics(next.positions,indices).signedVolume;
+    const expected=initial*(thickness/height);
+    if (!hasClosedTriangleShell(next) || !(actual>0 && Number.isFinite(expected) &&
+        Math.abs(actual-expected)<=expected*5e-6) || next.positions.every((p,i)=>equal(p,positions[i]))) {
+      throw Error("The extrusion would collapse or the distance is not representable.");
+    }
     return next;
   };
 }

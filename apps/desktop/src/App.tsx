@@ -4674,6 +4674,7 @@ export default function App() {
             try {
               if (file.size > 16 * 1024 * 1024) throw Error("16 MiB limit");
               const check = () => {
+                if (exactRegistry.current) throw Error("Use a non-B-Rep project to import Rhino meshes and curves.");
                 if (documentStore.session !== session || revision !== documentStore.revision ||
                     interactiveSessionRef.current || groupEditCtxRef.current)
                   throw Error("Document changed or editing active");
@@ -4709,9 +4710,14 @@ export default function App() {
                 return true;
               }
               check();
+              const arrival = importArrival({ meshes, curves, annotations: [] }, layers);
               commit({layers,sceneMeshes:[...sceneMeshesRef.current,...meshes],sceneCurves:[...sceneCurvesRef.current,...curves],
-                selectedMeshIds:meshes.map(m=>m.id),selectedCurveIds:curves.map(c=>c.id!)});
-              log("result",`Native 3DM: added ${meshes.length} mesh(es), ${curves.length} curve(s), ${names.size} layer(s) used.`);
+                selectedMeshIds:arrival.selectedMeshIds,selectedCurveIds:arrival.selectedCurveIds});
+              if (selectedMeshIdsRef.current !== arrival.selectedMeshIds)
+                throw Error("Document did not accept the import");
+              finishImport(arrival);
+              const count = arrival.selectedMeshIds.length + arrival.selectedCurveIds.length;
+              log("result",`Native 3DM: added ${meshes.length} mesh(es), ${curves.length} curve(s), ${names.size} layer(s) used. SelLast: ${count} selectable imported objects.`);
             } catch (e) {
               log("error", "Native 3DM: nothing imported. "+(e instanceof Error ? e.message : "Read error"));
             }
@@ -4724,7 +4730,7 @@ export default function App() {
         return true;
       }
     },
-    [allMeshesNow, commit, log],
+    [allMeshesNow, commit, finishImport, log, documentStore],
   );
 
   const [beginOpen] = useState(() => {

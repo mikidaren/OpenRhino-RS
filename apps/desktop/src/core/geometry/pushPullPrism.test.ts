@@ -1,8 +1,11 @@
 import { expect, it } from "vitest";
-import { extractCoplanarFaceRegion, pushPullFaceLocal } from "../../rhino/arch";
+import { extractCoplanarFaceRegion, preparePushPull, pushPullFaceLocal } from "../../rhino/arch";
 import { hasClosedTriangleShell } from "../meshVolumeGate";
 import { computeMeshStats, extrudeCurveLocal, transformMeshLocal } from "./localOps";
-import type { Pt } from "./math";
+import { crossPt, dotPt, normalizePt, subPt, type Pt } from "./math";
+import { extrudePlanarSurface } from "./extrudePlanarSurface";
+import { makePlaneSurface } from "./meshBuilders";
+import { triangleMetrics } from "./triangleMetrics";
 
 const prism = (height = 6) => ({
   ...extrudeCurveLocal({ kind:"Polyline", closed:true,
@@ -38,7 +41,9 @@ it("keeps native caps reversible and leaves incomplete overlap evidence alone", 
   expect(pushPullFaceLocal(mesh,extractCoplanarFaceRegion(mesh,4)!,-1).indices.length).toBeGreaterThan(mesh.indices.length);
   for (const p of [...mesh.positions,...mesh.edges]) if (p[2]===6) p[0]++;
   const shear = transformMeshLocal(mesh,{ rotateDeg:[30,0,0] });
-  expect(pushPullFaceLocal(shear,extractCoplanarFaceRegion(shear,13)!,-2).indices.length).toBeGreaterThan(mesh.indices.length);
+  const sheared=pushPullFaceLocal(shear,extractCoplanarFaceRegion(shear,13)!,-2);
+  expect(sheared.indices).toEqual(shear.indices);
+  expect(computeMeshStats(sheared).volume).toBeCloseTo(200,8);
 });
 
 it("rejects a partial cap and a push through the other cap before any change", () => {
@@ -70,7 +75,7 @@ it("rejects folded inward extrusion around a complete rim, before any mutation",
   legacy.indices.splice(0,3,1,2,0);
   const raised = pushPullFaceLocal(legacy,extractCoplanarFaceRegion(legacy,13)!,1);
   expect(raised.indices.length).toBeGreaterThan(mesh.indices.length);
-  for (const [solid,seed] of [[mesh,0],[tilted,13],[raised,16]] as const) {
+  for (const [solid,seed] of [[mesh,0],[raised,16]] as const) {
     const before = structuredClone(solid);
     const face = extractCoplanarFaceRegion(solid,seed)!;
     expect(() => pushPullFaceLocal(solid,face,-2)).toThrow(/Cannot safely push inward/);
@@ -78,4 +83,48 @@ it("rejects folded inward extrusion around a complete rim, before any mutation",
   }
   const extend = pushPullFaceLocal(tilted,extractCoplanarFaceRegion(tilted,13)!,-2,false);
   expect(computeMeshStats(extend).area).toBeCloseTo(244,8);
+});
+
+it("edits vertical ExtrudeSrf caps in default mode, and refuses inward inversion in Extend",()=>{
+  const plate=makePlaneSurface(6,4,{x:0,y:0,z:0});
+  plate.positions=plate.positions.map(([x,y,z])=>[z,x,y]);
+  plate.edges=plate.edges.map(([x,y,z])=>[z,x,y]);
+  const body={...extrudePlanarSurface(plate,2),id:"wall",name:"Facade"};
+  const before=structuredClone(body);
+  const cap=extractCoplanarFaceRegion(body,9)!;
+  for(const mode of [false,true]) {
+    const proof=preparePushPull(body,cap,mode);
+    expect(proof.verified).toBe(true);
+    expect(()=>proof.evaluate(-3)).toThrow(/opposite cap/);
+    const next=proof.evaluate(-.5);
+    expect(hasClosedTriangleShell(next)).toBe(true);
+    expect(triangleMetrics(next.positions,next.indices).signedVolume).toBeCloseTo(36);
+    expect(next.indices).toEqual(body.indices);
+    expect(next.name).toBe("Facade");
+  }
+  expect(body).toEqual(before);
+});
+
+it("shortens, then grows an oblique cap without changing solid connectivity; updates slanted wall normals",()=>{
+  const plate=makePlaneSurface(6,4,{x:40_000,y:50_000,z:0});
+  const body={...extrudePlanarSurface(plate,2,[1,0,1]),id:"oblique"};
+  const initial=structuredClone(body);
+  const cap=extractCoplanarFaceRegion(body,9)!;
+  expect(()=>pushPullFaceLocal(body,cap,-3)).toThrow(/opposite cap/);
+  const next=pushPullFaceLocal(body,cap,-.5);
+  expect(hasClosedTriangleShell(next)).toBe(true);
+  expect(next.indices).toEqual(body.indices);
+  expect(triangleMetrics(next.positions,next.indices).signedVolume).toBeCloseTo(24*Math.SQRT2-12,7);
+  const tri=next.indices.slice(0,24);
+  for(let i=0;i<tri.length;i+=3) {
+    const [a,b,c]=tri.slice(i,i+3).map(v=>next.positions[v]);
+    const n=normalizePt(crossPt(subPt(b,a),subPt(c,a)));
+    expect(dotPt(next.normals[tri[i]],n)).toBeGreaterThan(1-1e-9);
+  }
+  const pickedAgain=extractCoplanarFaceRegion(next,9)!;
+  const twice=pushPullFaceLocal(next,pickedAgain,.25,false);
+  expect(twice.indices).toEqual(body.indices);
+  expect(hasClosedTriangleShell(twice)).toBe(true);
+  expect(triangleMetrics(twice.positions,twice.indices).signedVolume).toBeCloseTo(24*Math.SQRT2-6,7);
+  expect(body).toEqual(initial);
 });
