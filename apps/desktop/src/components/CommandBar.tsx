@@ -20,6 +20,7 @@ import { t } from "../i18n/index";
 import type { AppLanguage } from "../i18n/index";
 
 export interface ActivePromptState {
+  isCurrent?: () => boolean;
   spec: RhinoCommandSpec;
   values: Record<string, string>;
 }
@@ -33,7 +34,7 @@ export interface CommandBarProps {
   focusRequest?: { seq: number; seedText?: string };
   onExecuteRaw: (raw: string) => void | Promise<void>;
   onUpdatePromptOption: (key: string, value: string) => void;
-  onAcceptPrompt: () => void | Promise<void>;
+  onAcceptPrompt: (text?: string) => void | Promise<void>;
   onCancelPrompt: () => void;
   onRepeatLast: () => void;
   onClearLogs?: () => void;
@@ -130,6 +131,7 @@ export default function CommandBar({
   const [expanded, setExpanded] = useState(false);
   const [highlight, setHighlight] = useState(-1);
   const [dismissed, setDismissed] = useState(false);
+  const composing = useRef(false);
   const [editingKey, setEditingKey] = useState<string | null>(null);
   const [editDraft, setEditDraft] = useState("");
   const [typedHistory, setTypedHistory] = useState<string[]>([]);
@@ -289,6 +291,11 @@ export default function CommandBar({
     }
     if (activePrompt) {
       const text = value.trim();
+      if (activePrompt.spec.name === "ExtrudeSrf") {
+        setValue("");
+        void onAcceptPrompt(text);
+        return;
+      }
       if (!text) {
         void onAcceptPrompt();
         return;
@@ -607,7 +614,7 @@ export default function CommandBar({
 
       {/* Single fixed-height row. A live prompt is rendered INLINE in the
           Command: label slot so the bar never grows or jumps by a pixel. */}
-      <div className={`command-bar__row${promptActive ? " is-prompt" : ""}`}>
+      <div className={`command-bar__row${promptActive ? " is-prompt" : showSuggestions ? " is-suggesting" : ""}`}>
         {promptActive ? (
           <div
             className="command-bar__prompt-inline"
@@ -745,6 +752,8 @@ export default function CommandBar({
                   e.currentTarget.blur();
                   if (interactiveSession) {
                     if (!submitInteractive("")) void onAcceptPrompt();
+                  } else if (activePrompt?.spec.name === "ExtrudeSrf") {
+                    submitCurrent();
                   } else {
                     void onAcceptPrompt();
                   }
@@ -802,6 +811,11 @@ export default function CommandBar({
             value={value}
             disabled={disabled}
             readOnly={windowsCommandKeys}
+            // Tab and history recall intentionally close the list. A fresh
+            // visit to the same draft must not require retyping a character.
+            onFocus={() => { if (!composing.current) setDismissed(false); }}
+            onClick={() => { if (!composing.current) setDismissed(false); }}
+            onCompositionStart={() => { composing.current = !windowsCommandKeys; }}
             onChange={(e) => {
               if (windowsCommandKeys) return;
               // A controlled input must echo the live draft or React restores
@@ -817,6 +831,7 @@ export default function CommandBar({
               setHistoryIndex(null);
             }}
             onCompositionEnd={(e) => {
+              composing.current = false;
               if (windowsCommandKeys) return;
               setValue(sanitizeCommandLine(e.currentTarget.value));
               setHighlight(-1);
@@ -898,7 +913,7 @@ export default function CommandBar({
                   disabled={disabled}
                   onMouseDown={(e) => {
                     e.preventDefault();
-                    run(spec.name);
+                    if (e.button === 0) run(spec.name);
                   }}
                 >
                   <span className="command-suggest-item__name">
