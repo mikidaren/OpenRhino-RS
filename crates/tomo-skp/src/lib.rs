@@ -1104,6 +1104,107 @@ mod tests {
         assert_eq!(imported.curves.len(), 1);
     }
 
+    // Fixtures are generated in memory from explicit inch coordinates.
+    #[test]
+    fn native_nested_mirror_world_geometry() {
+        use openskp::{DefinitionOptions, FaceOptions, InstanceOptions, PolylineOptions};
+        use openskp::create_vff::{create_vff, VffCreateOptions};
+        let mut b = create_vff(VffCreateOptions::default()).unwrap();
+        let mut leaf = b.add_component_definition("Leaf", &DefinitionOptions::default()).unwrap();
+        leaf.add_face(&[[0.,0.,0.],[10.,0.,0.],[0.,10.,10.]], &FaceOptions::default()).unwrap();
+        leaf.add_polyline(&[[0.,0.,20.],[10.,0.,20.]], &PolylineOptions::default()).unwrap();
+        let leaf = leaf.close().unwrap();
+        let mut parent = b.add_component_definition("Parent", &DefinitionOptions::default()).unwrap();
+        for (x, sx) in [(10.,-2.),(60.,2.)] {
+            parent.add_instance(&leaf, &InstanceOptions {
+                translation:[x,20.,5.], matrix3x3:Some([sx,0.,0.,0.,3.,0.,0.,0.,4.]),
+                ..Default::default()
+            }).unwrap();
+        }
+        let parent = parent.close().unwrap();
+        b.add_instance(&parent, &InstanceOptions {
+            translation:[100.,200.,30.], matrix3x3:Some([0.,-1.,0.,1.,0.,0.,0.,0.,1.]),
+            ..Default::default()
+        }).unwrap();
+        let scene = import_skp_bytes(&b.to_bytes().unwrap(), &SkpImportOptions::default()).unwrap();
+        let close = |a: [f64;3], b: [f64;3]| (0..3).all(|k| (a[k]-b[k]).abs()<2e-6);
+        let metres = |p:[f64;3]| p.map(|x|x*0.0254);
+        let expected = [
+            [[80.,210.,35.],[80.,190.,35.],[50.,210.,75.]],
+            [[80.,260.,35.],[80.,280.,35.],[50.,260.,75.]]
+        ];
+        assert_eq!(scene.meshes.len(),2);
+        assert_eq!(scene.curves.len(),2);
+        for (n,pts) in expected.iter().enumerate() {
+            let mesh = scene.meshes.iter().find(|m| pts.iter().all(|p|m.positions.iter().any(|q|close(*q,metres(*p))))).unwrap();
+            assert_eq!(mesh.indices.len(),3);
+            let p = mesh.positions[mesh.indices[0] as usize];
+            let q = mesh.positions[mesh.indices[1] as usize];
+            let r = mesh.positions[mesh.indices[2] as usize];
+            let u = [q[0]-p[0],q[1]-p[1],q[2]-p[2]];
+            let v = [r[0]-p[0],r[1]-p[1],r[2]-p[2]];
+            let c = [u[1]*v[2]-u[2]*v[1],u[2]*v[0]-u[0]*v[2],u[0]*v[1]-u[1]*v[0]];
+            let len = c.iter().map(|x|x*x).sum::<f64>().sqrt();
+            assert!(close(c.map(|x|x/len),[0.8,0.,0.6]));
+            assert!(mesh.normals.iter().all(|p|close(*p,[0.8,0.,0.6])));
+            let ends = if n==0 {[[80.,210.,115.],[80.,190.,115.]]} else {[[80.,260.,115.],[80.,280.,115.]]};
+            assert!(scene.curves.iter().any(|c| ends.iter().all(|p|c.points.iter().any(|q|close(*q,metres(*p))))));
+            let bounds = |positions: &[[f64;3]]| -> [[f64;3];2] {
+                [std::array::from_fn(|i|positions.iter().map(|p|p[i]).fold(f64::INFINITY,f64::min)),
+                 std::array::from_fn(|i|positions.iter().map(|p|p[i]).fold(f64::NEG_INFINITY,f64::max))]
+            };
+            let actual=bounds(&mesh.positions);
+            let want=bounds(&pts.map(metres));
+            assert!(close(actual[0],want[0])&&close(actual[1],want[1]));
+            eprintln!("MIRROR instance={} bbox={:?} normal={:?}",n,actual,mesh.normals[0]);
+        }
+    }
+
+    #[test]
+    fn native_far_coordinates_reject_only_lossy_geometry() {
+        use openskp::{DefinitionOptions, FaceOptions, InstanceOptions, PolylineOptions};
+        use openskp::create_vff::{create_vff, VffCreateOptions};
+        let mut b = create_vff(VffCreateOptions::default()).unwrap();
+        let mut leaf = b.add_component_definition("Thin", &DefinitionOptions::default()).unwrap();
+        let a=0.125/0.0254;
+        leaf.add_face(&[[0.,0.,0.],[a,0.,0.],[0.,2.*a,0.]], &FaceOptions::default()).unwrap();
+        leaf.add_polyline(&[[0.,0.,a],[a,0.,a]], &PolylineOptions::default()).unwrap();
+        let leaf=leaf.close().unwrap();
+        b.add_instance(&leaf,&InstanceOptions::default()).unwrap();
+        b.add_instance(&leaf,&InstanceOptions {
+            translation:[40_000_000./0.0254,5_000_000./0.0254,0.], ..Default::default()
+        }).unwrap();
+        let bytes=b.to_bytes().unwrap();
+        let raw=openskp::build_scene(&bytes,&openskp::ParseOptions::default()).unwrap();
+        for prim in raw.glb_primitives.iter().filter(|p|!p.unpainted_back) {
+            let p:Vec<_>=prim.positions.chunks_exact(3).map(|p|[p[0] as f64,-(p[2] as f64),p[1] as f64]).collect();
+            let far=p.iter().any(|v|v[0]>1e7);
+            let x=if far {40_000_000.} else {0.};
+            let y=if far {5_000_000.} else {0.};
+            let expected=[[x,y,0.],[x+0.125,y,0.],[x,y+0.25,0.]];
+            let dist=|a:&[f64;3],b:&[f64;3]| (0..3).map(|k|(a[k]-b[k]).powi(2)).sum::<f64>().sqrt();
+            let max_error=expected.iter().map(|q|p.iter().map(|v|dist(v,q)).fold(f64::INFINITY,f64::min)).fold(0.,f64::max);
+            let span=p.iter().map(|v|v[0]).fold(f64::NEG_INFINITY,f64::max)-p.iter().map(|v|v[0]).fold(f64::INFINITY,f64::min);
+            eprintln!("PRECISION upstream far={} x_span={} edge_error={} max_point_error={}",far,span,(span-0.125).abs(),max_error);
+            if far { assert!(max_error>PRECISION_LIMIT_M); }
+            else { assert!(max_error<1e-6 && (span-0.125).abs()<1e-6); }
+        }
+        let result=import_skp_bytes(&bytes,&SkpImportOptions::default());
+        eprintln!("PRECISION import result={:?}",result.as_ref().map(|s|(s.meshes.len(),s.curves.len(),&s.skipped)).map_err(|e|e.to_string()));
+        let scene=result.unwrap();
+        assert_eq!(scene.meshes.len(),1);
+        assert_eq!(scene.curves.len(),1);
+        assert!(scene.meshes[0].positions.iter().all(|p|p[0].abs()<1.));
+        assert!(scene.curves[0].points.iter().all(|p|p[0].abs()<1.));
+        assert!(scene.skipped.iter().filter(|s|s.kind=="precisionLoss").count()>=2);
+        let budget=SkpImportOptions {
+            max_vertices:scene.meshes[0].positions.len()+scene.curves[0].points.len(),
+            max_triangles:scene.meshes[0].indices.len()/3, ..Default::default()
+        };
+        let again=import_skp_bytes(&bytes,&budget).unwrap();
+        assert_eq!((again.meshes.len(),again.curves.len()),(1,1));
+    }
+
     #[test]
     fn t22_budget_overflow_rejected() {
         let opts = SkpImportOptions {
