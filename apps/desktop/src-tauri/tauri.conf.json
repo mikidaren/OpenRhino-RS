@@ -12,7 +12,7 @@
   "app": {
     "windows": [
       {
-        "title": "TOMO3D — Rust CAD & Blueprint Grasshopper",
+        "title": "TOMO3D 图谋 · AI CAD & Parametric Modeling",
         "width": 1520,
         "height": 940,
         "minWidth": 1080,
