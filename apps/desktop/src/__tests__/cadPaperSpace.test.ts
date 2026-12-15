@@ -27,13 +27,14 @@ it("keeps absent/zero model flags and block inheritance on the same layer as a s
   expect(scene.annotations).toHaveLength(0);
 });
 
-it("explains skipped paper space and prevents an empty import even with declared layers", () => {
-  const parsedDoc = drawing();
-  expect(parsedDoc.entityCount).toBe(0);
+it.each([{model:[]}, {model:[0,"INSERT",8,"PLAN",2,"MISSING",10,2,20,0]}])("explains skipped paper space and prevents an empty import even with declared layers", ({model}) => {
+  const parsedDoc = drawing(...model);
+  expect(parsedDoc.layers.every(l => l.entityCount === 0)).toBe(true);
   const html = renderToStaticMarkup(createElement(CadImportModal, {
     open:true,fileName:"sheet.dxf",parsedDoc,zh:true,onClose:()=>{},onConfirm:()=>{},
   }));
   expect(html).toContain("图纸空间");
+  expect(html).toContain("没有可导入的模型图元");
   expect(html.slice(html.lastIndexOf("<button"))).toContain('disabled=""');
 });
 

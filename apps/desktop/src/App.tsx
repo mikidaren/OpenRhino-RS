@@ -129,6 +129,7 @@ import { skpGroups } from "./cad/skpGroups";
 import { allocateCadIds } from "./cad/allocateCadIds";
 import { computeLayerIsolation } from "./cad/layerIsolation";
 import { readDxf } from "./cad/readDxf";
+import { DWG_PILOT_MAX_BYTES, DWG_PILOT_MIN_BYTES, readCadSource } from "./cad/readCadSource";
 import type { CadImportOptions, CadParsedDocument, DwgHeaderInfo } from "./cad/tomoCad";
 import {
   DEFAULT_ARCH_LEVELS,
@@ -4072,14 +4073,13 @@ export default function App() {
       };
       if (pilot && /\.dwg$/i.test(file.name)) window.addEventListener("keydown", cancel, true);
       try {
-        const source = pilot && /\.dwg$/i.test(file.name) && file.size > 2*1024*1024
-          ? file.slice(0,8192) : file;
-        const [buffer, { inspectDwgBytes, parseDxfText, cadDocumentToScene: convert }] =
-          await Promise.all([source.arrayBuffer(), import("./cad/tomoCad")]);
+        const [source, { inspectDwgBytes, parseDxfText, cadDocumentToScene: convert }] =
+          await Promise.all([readCadSource(file), import("./cad/tomoCad")]);
         if (reader.signal.aborted) return;
+        const buffer = source.initial;
         const bytes = new Uint8Array(buffer);
         const dwgInfo = inspectDwgBytes(bytes);
-        if (dwgInfo.isDwg || /\.dwg$/i.test(file.name)) {
+        if (dwgInfo.isDwg || source.namedDwg) {
           if (pilot && dwgInfo.versionCode === "AC1032") {
             const common = {convert, fileName:file.name, parsedDoc:null, dwgInfo};
             const reject = (zh:string, en:string) => {
@@ -4092,23 +4092,29 @@ export default function App() {
               log("error","ImportCAD: "+problem);
             };
             if (exactRegistry.current) return reject("请在普通工程中导入线条。","Use a non-B-Rep project for line imports.");
-            if (file.size>2*1024*1024) return reject("试验仅支持不超过 2 MiB 的文件。","The pilot accepts files up to 2 MiB.");
+            if (file.size > DWG_PILOT_MAX_BYTES) return reject("试验仅支持不超过 2 MiB 的文件。","The pilot accepts files up to 2 MiB.");
+            const invalid = () => reject("未通过校验。仅支持毫米或英寸的模型空间直线和无弧、零宽轻量多段线。",
+              "Validation failed. Only model-space LINE and straight, zero-width LWPOLYLINE in mm or inches are supported.");
+            if (file.size < DWG_PILOT_MIN_BYTES) return invalid();
             if (!current()) return;
             setCadImportModalState({...common, reading:reader, pilot:{current}});
             window.addEventListener("keydown", cancel, true);
             let parsedDoc:CadParsedDocument;
             try {
               const {previewDwgLines} = await import("./cad/dwgLines");
-              if (reader.signal.aborted) return;
-              parsedDoc = await previewDwgLines(buffer,reader.signal);
+              const payload = await source.readDwgPayload({pilot, versionCode:dwgInfo.versionCode, current});
+              if (!payload || !current()) {
+                if (cadRead.current === reader) closeCadImport();
+                return;
+              }
+              parsedDoc = await previewDwgLines(payload,reader.signal);
             } catch (e) {
               const message=e instanceof Error ? e.message : "";
               if (/assets unavailable|worker failed/i.test(message))
                 return reject("本地 DWG 组件不可用。","Local DWG component unavailable.");
               if (/timed out/.test(message)) return reject("本地解析超时。","Local conversion timed out.");
               if (/declared/.test(message)) return reject("原图须明确标注毫米或英寸。","The drawing must declare millimetres or inches.");
-              return reject("未通过校验。仅支持毫米或英寸的模型空间直线和无弧、零宽轻量多段线。",
-                "Validation failed. Only model-space LINE and straight, zero-width LWPOLYLINE in mm or inches are supported.");
+              return invalid();
             }
             if (!current()) {
               if (cadRead.current === reader) closeCadImport();

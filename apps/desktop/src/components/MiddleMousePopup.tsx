@@ -260,7 +260,7 @@ export default function MiddleMousePopup({
       onClick={stopViewportEvents}
       onContextMenu={(e) => {
         e.stopPropagation();
-        e.preventDefault();
+        if (!(e.target instanceof HTMLInputElement)) e.preventDefault();
       }}
       style={{
         position: "fixed",
