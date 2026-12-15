@@ -21,12 +21,14 @@ import {
   Search,
   Spline,
   Square,
+  Star,
   Torus,
   X,
 } from "lucide-react";
 import type { LucideIcon } from "lucide-react";
 import { cadTool } from "./CadIcon";
 import { iconForCommand as ribbonIcon } from "../rhino/toolbarConfig";
+import { canFavoriteCommand, MAX_POPUP_FAVORITES, setPopupFavorites, usePopupFavorites } from "../rhino/popupFavorites";
 import { popupCommands } from "../rhino/popupCommands";
 import type { CommandLogEntry } from "../types/blueprint";
 import { t } from "../i18n";
@@ -149,6 +151,8 @@ export default function MiddleMousePopup({
   onPositionChange,
   language = "en",
 }: MiddleMousePopupProps) {
+  const favorites = usePopupFavorites();
+  const [sessionOnly, setSessionOnly] = useState(false);
   const [filter, setFilter] = useState("");
   const rootRef = useRef<HTMLDivElement | null>(null);
   const dragRef = useRef<{ startX: number; startY: number; origX: number; origY: number } | null>(
@@ -205,8 +209,8 @@ export default function MiddleMousePopup({
     };
   }, [dragging, onPositionChange]);
 
-  const groups = useMemo(() => popupCommands(commands, logs, aliases, language, filter),
-    [commands, logs, aliases, language, filter]);
+  const groups = useMemo(() => popupCommands(commands, logs, aliases, language, filter, favorites),
+    [commands, logs, aliases, language, filter, favorites]);
   const zh = language === "zh-CN";
   const focusResult = (delta:number) => {
     const buttons = Array.from(rootRef.current?.querySelectorAll<HTMLButtonElement>("button[data-popup-command]:enabled") ?? []);
@@ -384,6 +388,9 @@ export default function MiddleMousePopup({
         />
       </div>
 
+      {sessionOnly && <div role="status" style={{ padding: 8, fontSize: 12 }}>
+        {zh ? "无法保存收藏，仅本次生效。" : "Favorites are available for this session only."}
+      </div>}
       {busy && <div role="status" style={{ padding: 8 }}>{zh ? "请先完成当前命令" : "Finish the current command first"}</div>}
       <div style={{ overflowY: "auto", minHeight: 0, padding: "8px 8px 10px" }}>
         {!groups.some(group => group.items.length) ? (
@@ -415,12 +422,18 @@ export default function MiddleMousePopup({
                 {group.items.map((spec) => {
                   const name = spec.name;
                   const Icon = iconForCommand(name);
+                  const label = t(language, "cmd." + name, name);
+                  const saved = favorites.includes(name);
+                  const full = !saved && favorites.length >= MAX_POPUP_FAVORITES;
+                  const favoriteLabel = saved
+                    ? (zh ? `取消收藏：${label}` : `Remove ${label} from favorites`)
+                    : (zh ? `收藏：${label}` : `Add ${label} to favorites`);
                   const aliasHint =
                     spec.aliases.length > 0 ? ` [${spec.aliases.join("] [")}]` : "";
                   const shortcutHint = spec.shortcut ? ` (${spec.shortcut})` : "";
                   return (
+                    <div key={name} style={{ display: "flex", alignItems: "center", minWidth: 0 }}>
                     <button
-                      key={name}
                       data-popup-command={name}
                       disabled={busy}
                       type="button"
@@ -445,6 +458,8 @@ export default function MiddleMousePopup({
                         alignItems: "center",
                         justifyContent: "flex-start",
                         gap: 8,
+                        flex: 1,
+                        minWidth: 0,
                         minHeight: 38,
                         padding: "6px 8px",
                         borderRadius: 7,
@@ -465,9 +480,31 @@ export default function MiddleMousePopup({
                     >
                       <Icon size={17} aria-hidden style={{ flex: "none" }} />
                       <span style={{ fontSize: 12.5, lineHeight: 1.25, textAlign: "left", overflowWrap: "anywhere" }}>
-                        {t(language, "cmd." + name, name)}
+                        {label}
                       </span>
                     </button>
+                    {canFavoriteCommand(name) && <button
+                      type="button"
+                      data-popup-favorite={name}
+                      aria-pressed={saved}
+                      aria-label={favoriteLabel}
+                      title={full ? (zh ? `最多收藏 ${MAX_POPUP_FAVORITES} 条命令，请先取消一项。`
+                        : `Limit: ${MAX_POPUP_FAVORITES} favorites. Remove one first.`) : favoriteLabel}
+                      disabled={full || busy}
+                      onClick={(e) => {
+                        e.stopPropagation();
+                        // A group change unmounts the focused star. Keep the
+                        // next Enter inside the palette, not in the viewport.
+                        if (!filter.trim()) rootRef.current?.querySelector("input")?.focus();
+                        const next = saved ? favorites.filter(item => item !== name) : [...favorites, name];
+                        setSessionOnly(!setPopupFavorites(next));
+                      }}
+                      style={{ ...headerBtnStyle, width: 28, height: 30, opacity: full ? 0.5 : 1,
+                        color: saved ? "var(--amber)" : "var(--text-2)" }}
+                    >
+                      <Star size={14} fill={saved ? "currentColor" : "none"} aria-hidden />
+                    </button>}
+                    </div>
                   );
                 })}
               </div>

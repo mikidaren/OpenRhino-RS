@@ -122,3 +122,44 @@ it("only proposes a visible fourth corner within the Point radius, behind real E
   blocker.position.set(7,-1,4); blocker.updateMatrixWorld();
   expect(hover(410,true,points.slice(0,3),400,[wall,blocker])).toBeNull();
 });
+
+it.each(["perspective","right"] as const)("ignores near-clipped occluders in %s, including at the snap destination", preset => {
+  const camera = preset === "perspective"
+    ? new THREE.PerspectiveCamera(60,1,1,100)
+    : new THREE.OrthographicCamera(-5,5,5,-5,1,100);
+  camera.position.set(12,0,3); camera.up.set(0,0,1); camera.lookAt(5,0,3);
+  camera.updateMatrixWorld();
+  const g = new THREE.BufferGeometry();
+  g.setAttribute("position",new THREE.Float32BufferAttribute(box.positions.flat(),3)); g.setIndex(box.indices);
+  const wall = new THREE.Mesh(g);
+  wall.userData.meshId = "wall";
+  const blocker = new THREE.Mesh(new THREE.BoxGeometry(.1,3,3));
+  blocker.userData.meshId = "blocker";
+  function pick(x: number, snap: boolean) {
+    blocker.position.set(x,0,3);
+    blocker.updateMatrixWorld();
+    return pickFacePlane(lock,camera,new THREE.Vector2(0,0),[wall,blocker],
+      () => snap ? {kind:"End",point:[5,0,3]} : null,[],false);
+  }
+  expect(pick(11.5,false)?.point).toEqual([5,0,3]);
+  expect(pick(11.5,true)?.snap?.point).toEqual([5,0,3]);
+  expect(pick(10.5,false)).toBeNull();
+});
+
+it.each([[1,11,-1],[.3,1,1]])("accepts an exact frustum boundary despite projection roundoff (%s,%s)", (near,far,boundary) => {
+  const camera = new THREE.PerspectiveCamera(60,1,near,far);
+  camera.position.set(6,0,3); camera.up.set(0,0,1); camera.lookAt(5,0,3);
+  camera.updateMatrixWorld();
+  expect(Math.abs(new THREE.Vector3(5,0,3).project(camera).z)).toBeGreaterThan(1);
+  const g = new THREE.BufferGeometry();
+  g.setAttribute("position",new THREE.Float32BufferAttribute(box.positions.flat(),3)); g.setIndex(box.indices);
+  const wall = new THREE.Mesh(g);
+  wall.userData.meshId = "wall";
+  const pick = () => pickFacePlane(lock,camera,new THREE.Vector2(0,0),[wall],
+    () => ({kind:"End",point:[5,0,3]}),[],false);
+  expect(pick()?.snap?.point).toEqual([5,0,3]);
+  if (boundary < 0) camera.near += 1e-6;
+  else camera.far -= 1e-6;
+  camera.updateProjectionMatrix();
+  expect(pick()).toBeNull();
+});

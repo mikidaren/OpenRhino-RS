@@ -19,7 +19,7 @@ function fixture(kind: "cut" | "scale") {
   const cancel = vi.fn(()=>true), release = vi.fn();
   const begin = vi.fn(()=>({sample:()=>true, cancel, release}));
   tool.setEnabled(true);
-  tool.setCut({axis:0,id:"outline",current:()=>true,begin});
+  tool.setCut({axis:0,id:"outline",current:()=>true,thickness:.2,inwardDistance:d=>d,begin});
   tool.update(camera);
   vi.spyOn(tool,"pick").mockReturnValue({kind,axisIndex:0,axisLocal:new Vector3(1,0,0)});
   function send(type:string, shiftKey=false) {
