@@ -10,7 +10,7 @@ class Reader {
   postMessage = vi.fn((buffer: ArrayBuffer, transfer: Transferable[]) => {
     const bytes = structuredClone(buffer, { transfer });
     const doc = parseDxfText(new TextDecoder().decode(bytes));
-    queueMicrotask(() => this.onmessage?.({data: structuredClone(doc)}));
+    queueMicrotask(() => this.onmessage?.({data: {ok:true, doc:structuredClone(doc)}}));
   });
 }
 afterEach(() => { vi.unstubAllGlobals(); vi.useRealTimers(); });
@@ -39,4 +39,13 @@ it("terminates superseded and timed out reads without resolving stale data", asy
   await expect(slow).rejects.toThrow(/timed out/);
   expect(Reader.last.terminate).toHaveBeenCalledOnce();
   expect(vi.getTimerCount()).toBe(0);
+});
+
+it("surfaces the encoding refusal and terminates the worker", async () => {
+  vi.stubGlobal("Worker", class extends Reader {
+    postMessage = vi.fn(() => queueMicrotask(() =>
+      this.onmessage?.({data:{ok:false,error:"DXF_ENCODING_UNSUPPORTED"}})));
+  });
+  await expect(readDxf(new ArrayBuffer(1),new AbortController().signal)).rejects.toThrow("DXF_ENCODING_UNSUPPORTED");
+  expect(Reader.last.terminate).toHaveBeenCalledOnce();
 });

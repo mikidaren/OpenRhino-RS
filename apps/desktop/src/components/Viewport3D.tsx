@@ -4495,8 +4495,14 @@ export default function Viewport3D({
         const action = viewportRightAction(down, e, dist, down.sessionAtDown === activeSession);
         if (action === "menu" && !activeSession) {
           if (down.interactionProfile !== interactionProfileRef.current) return;
-          cb.onOpenViewportMenu?.({ x: e.clientX, y: e.clientY }, down.interactionProfile === "sketchup"
-            ? contextHitAt(e.clientX, e.clientY, down.pane) : undefined);
+          const sketchup = down.interactionProfile === "sketchup";
+          const invoker = rendererRef.current?.domElement;
+          cb.onOpenViewportMenu?.({
+            x: e.clientX, y: e.clientY,
+            focusInvoker: sketchup && invoker ? () => {
+              if (invoker.isConnected && wrap.contains(invoker)) invoker.focus({preventScroll:true});
+            } : undefined,
+          }, sketchup ? contextHitAt(e.clientX, e.clientY, down.pane) : undefined);
         } else if (action === "command") {
           if (!activeSession) cb.onRepeatLastCommand?.();
           else if (activeSession.canFinishWithEnter) cb.onInteractiveFinish?.();

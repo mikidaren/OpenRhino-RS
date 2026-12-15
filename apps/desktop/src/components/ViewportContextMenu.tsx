@@ -1,4 +1,4 @@
-import { useEffect, useRef } from "react";
+import { useCallback, useEffect, useLayoutEffect, useRef } from "react";
 import type { ViewportContextCommand, ViewportContextPosition } from "../viewport/viewportContext";
 
 const labels: Record<ViewportContextCommand,[string,string]> = {
@@ -13,13 +13,37 @@ export default function ViewportContextMenu({position, selected, zh, close, run}
   close:()=>void; run:(command:ViewportContextCommand)=>void;
 }) {
   const root=useRef<HTMLDivElement>(null);
+  const returnCanvas=useRef<HTMLCanvasElement|null>(null);
+  useLayoutEffect(()=>{
+    const previous=document.activeElement;
+    if (previous instanceof HTMLCanvasElement && previous.dataset.modelViewport === "true") {
+      returnCanvas.current=previous;
+    }
+    root.current?.querySelector<HTMLButtonElement>("button")?.focus({preventScroll:true});
+  },[]);
+  const restoreViewportFocus=useCallback(()=>{
+    const active=document.activeElement;
+    const ownsFocus=root.current?.contains(active);
+    if (position.focusInvoker && (ownsFocus || active === document.body)) {
+      position.focusInvoker();
+    } else {
+      const canvas=returnCanvas.current;
+      if (canvas?.isConnected && ownsFocus) canvas.focus({preventScroll:true});
+    }
+  },[position.focusInvoker]);
   useEffect(()=>{
     const outside=(event:PointerEvent)=>{
       if (event.target instanceof Node && !root.current?.contains(event.target)) close();
     };
     const escape=(event:KeyboardEvent)=>{
       if (event.key!=="Escape" || event.isComposing) return;
-      event.preventDefault(); event.stopPropagation(); close();
+      const active=document.activeElement;
+      if (active !== document.body && !root.current?.contains(active)) {
+        // A separately focused widget handles its own Escape.
+        close();
+        return;
+      }
+      event.preventDefault(); event.stopPropagation(); restoreViewportFocus(); close();
     };
     document.addEventListener("pointerdown",outside,true);
     document.addEventListener("keydown",escape,true);
@@ -29,7 +53,7 @@ export default function ViewportContextMenu({position, selected, zh, close, run}
       document.removeEventListener("keydown",escape,true);
       window.removeEventListener("blur",close);
     };
-  },[close]);
+  },[close,restoreViewportFocus]);
 
   const choices:ViewportContextCommand[]=selected ? ["ZoomSelected","SelNone"] : ["ZoomExtents","UndoView"];
   return <div role="menu" tabIndex={-1} ref={root} aria-label={zh ? "视口操作" : "Viewport actions"}
@@ -47,8 +71,8 @@ export default function ViewportContextMenu({position, selected, zh, close, run}
     style={{position:"fixed", zIndex:82, left:Math.max(8,Math.min(position.x,window.innerWidth-228)),
       top:Math.max(8,Math.min(position.y,window.innerHeight-104)),width:216,padding:5,
       border:"1px solid var(--line-strong)",borderRadius:9,background:"var(--bg-2)",boxShadow:"0 8px 24px #0006"}}>
-    {choices.map((command,i)=><button key={command} role="menuitem" type="button" autoFocus={i===0}
-      onClick={()=>{close();run(command);}}
+    {choices.map(command=><button key={command} role="menuitem" type="button"
+      onClick={()=>{restoreViewportFocus();close();run(command);}}
       style={{display:"block",width:"100%",padding:"9px 12px",textAlign:"left",fontSize:13,
         color:"var(--text-0)",border:"none",borderRadius:5,background:"transparent"}}
       onMouseEnter={e=>{e.currentTarget.style.background="var(--accent-soft)";}}

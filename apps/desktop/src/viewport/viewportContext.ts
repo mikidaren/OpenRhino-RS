@@ -28,4 +28,8 @@ export function viewportRightAction(down: RightPress, up: RightRelease, distance
 }
 
 export type ViewportContextCommand = "ZoomExtents" | "UndoView" | "ZoomSelected" | "SelNone";
-export type ViewportContextPosition = { x:number; y:number };
+export type ViewportContextPosition = {
+  x:number; y:number;
+  /** Restore the invoking viewport only after explicit menu dismissal. */
+  focusInvoker?: () => void;
+};
