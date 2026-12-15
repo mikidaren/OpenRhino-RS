@@ -583,7 +583,7 @@ describe("R6-8 dispatcher (executeGapFillR68Command)", () => {
     expect(scene.run68("meshbooleanunion", "", {})).toBe(true);
     expect(scene.meshes).toEqual(before);
     expect(scene.meshes.every((mesh, i) => mesh === originalMeshes[i])).toBe(true);
-    expect(scene.logs.at(-1)).toMatchObject({
+    expect(scene.logs[scene.logs.length - 1]).toMatchObject({
       kind: "error", text: expect.stringContaining("Mesh Boolean unavailable; no geometry changed."),
     });
   });
