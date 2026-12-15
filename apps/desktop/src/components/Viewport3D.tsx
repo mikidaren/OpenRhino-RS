@@ -2,6 +2,8 @@ import { createCadReferenceRenderOwner, type CadReferenceRenderState } from "../
 import type { RetainedDxfAssets } from "../cad/retainedDxfArchive";
 import { axisForKey, canLockAxis, worldAxisPoint, validAxisPreview, type WorldAxis, type SketchAxisLock } from "../viewport/sketchAxis";
 import { PointerOwner } from "../viewport/pointerOwner";
+import { isFaceCopyGrip, type FaceCopyGripLease } from "../viewport/faceCopyGrip";
+import { surfaceExtrudeAxisMask, type SurfaceExtrudeAxis, type SurfaceExtrudeHost, type SurfaceExtrudeLease } from "../viewport/surfaceExtrude";
 import { installSketchPull, type SketchPullHost } from "../viewport/sketchPullInput";
 import type { ExactNormalDrag } from "../app/rhino/exactRequest";
 import type { PushPullEdit } from "../app/rhino/pushPullEdit";
@@ -84,7 +86,6 @@ import {
   buildGumballSnapshot,
   buildGumballTransformDelta,
   gumballModeForHandleKind,
-  planarMeshNormal,
 } from "../viewport/gumball";
 import type { GumballSnapshot } from "../viewport/gumball";
 import {
@@ -222,6 +223,7 @@ export { isSupportedCadFilename } from "../viewport/studioEnv";
 export interface Viewport3DProps {
   interactionProfile?: InteractionProfile;
   sketchPull?: SketchPullHost;
+  bindSketchPullViewport?: (start: (() => void) | null) => void;
   documentRevision?: number;
   axisLock: MutableRefObject<SketchAxisLock | null>;
   wallCut?: import("../app/rhino/wallCut").WallCut;
@@ -268,6 +270,7 @@ export interface Viewport3DProps {
   /* U1c: Rhino Gumball extrude-dot commit (curve / planar surface extrusion
      along the gumball +Z/normal axis; wired by App in U1e). */
   onGumballExtrude?: (distance: number, axis: [number, number, number]) => void;
+  surfaceExtrude?: SurfaceExtrudeHost | null;
   language?: "en" | "zh-CN";
   interactiveSession?: InteractiveSessionState | null;
   interactivePreview?: InteractivePreview | null;
@@ -285,6 +288,7 @@ export interface Viewport3DProps {
   subdPostSelectKind?: SubObjectKind | null;
   onSelectSubObject?: (sub: SubObjectSelection | null, subtract?: boolean, ctrl?: boolean) => void;
   onBeginPushPull?: (sub: SubObjectSelection, extrude: boolean, hit: TriMeshData, normalArrow:boolean) => PushPullEdit | ExactNormalDrag | undefined;
+  onBeginFaceCopy?: (face: SubObjectSelection, source: TriMeshData) => FaceCopyGripLease | null;
   onSubObjectPushPullDrag?: (edit: PushPullEdit, distance: number, extrudeWalls: boolean) => void;
   captureSignal?: number;
   onCapturedImage?: (dataUrl: string) => void;
@@ -416,9 +420,11 @@ export default function Viewport3D({
   onGumballTransformCurves,
   onGumballModeChange,
   onGumballExtrude,
+  surfaceExtrude,
   language = "en",
   interactionProfile = "rhino",
   sketchPull,
+  bindSketchPullViewport,
   documentRevision,
   axisLock,
   wallCut,
@@ -437,6 +443,7 @@ export default function Viewport3D({
   subdPostSelectKind = null,
   onSelectSubObject,
   onBeginPushPull,
+  onBeginFaceCopy,
   onSubObjectPushPullDrag,
   captureSignal = 0,
   onCapturedImage,
@@ -535,6 +542,9 @@ export default function Viewport3D({
     /* Extrude-dot drags feed an explicit distance (pivot stays put). */
     explicit?: boolean;
     edit?: PushPullEdit | ExactNormalDrag;
+    normalArrowFace?: SubObjectSelection;
+    /** Even a refused copy owns the gesture and cannot become PushPull on release. */
+    copy?: { face: SubObjectSelection; lease: FaceCopyGripLease | null };
   }>({
     active: false,
     startCentroid: new THREE.Vector3(),
@@ -576,6 +586,8 @@ export default function Viewport3D({
   const [marquee, setMarquee] = useState<MarqueeState | null>(null);
   const [cutStatus,setCutStatus] = useState<{distance:number;ready:boolean}|null>(null);
   const [cutHover,setCutHover] = useState(false);
+  const [surfaceAxisHover, setSurfaceAxisHover] = useState<number | null>(null);
+  const surfaceExtrudeLease = useRef<SurfaceExtrudeLease | null>(null);
   const [gumballDraggingUi, setGumballDraggingUi] = useState(false);
   const [gumballCopyUi, setGumballCopyUi] = useState(false);
   /* Wave P-4H2: game-style graphics quality (LOD / DRS / clouds / shadows). */
@@ -756,12 +768,14 @@ export default function Viewport3D({
     onGumballTransformCurves,
     onGumballModeChange,
     onGumballExtrude,
+    surfaceExtrude,
     onViewportPickPoint,
     onViewportHoverPoint,
     onInteractiveFinish,
     onInteractiveCancel,
     onSelectSubObject,
     onBeginPushPull,
+    onBeginFaceCopy,
     onSubObjectPushPullDrag,
     onCapturedImage,
     onMoveControlPoint,
@@ -789,12 +803,14 @@ export default function Viewport3D({
     onGumballTransformCurves,
     onGumballModeChange,
     onGumballExtrude,
+    surfaceExtrude,
     onViewportPickPoint,
     onViewportHoverPoint,
     onInteractiveFinish,
     onInteractiveCancel,
     onSelectSubObject,
     onBeginPushPull,
+    onBeginFaceCopy,
     onSubObjectPushPullDrag,
     onCapturedImage,
     onMoveControlPoint,
@@ -1848,21 +1864,29 @@ export default function Viewport3D({
 
   function applySubObjectPushPullPreview() {
     const pivot = pivotRef.current;
-    const edit = subObjectDragRef.current.edit;
-    if (!pivot || !edit) return;
-    const sub = edit.face;
+    const dragState = subObjectDragRef.current;
+    const { edit, copy } = dragState;
+    const sub = copy?.face ?? edit?.face;
+    if (!pivot || !sub) return;
     pivot.updateMatrixWorld(true);
     const normal = new THREE.Vector3(...sub.normal);
     if (normal.lengthSq() < 1e-14) normal.set(0, 0, 1);
     normal.normalize();
-    const dragState = subObjectDragRef.current;
     /* Extrude-dot drags report an explicit distance (the pivot stays put);
        arrow drags keep deriving it from the pivot displacement. */
     const distance = dragState.explicit
       ? dragState.distance
       : pivot.position.clone().sub(dragState.startCentroid).dot(normal);
     dragState.distance = distance;
-    if (previewFrame.current !== null) return;
+    if (copy) {
+      const zh = optionsRef.current.appearance.language === "zh-CN";
+      const label = copy.lease?.isCurrent()
+        ? (zh ? "复制面 · 仅距离预览" : "Copy face · distance only")
+        : (zh ? "此面不能复制" : "Face copy unavailable");
+      showFaceDistanceGuide(sub, distance, normal, label);
+      return;
+    }
+    if (!edit || previewFrame.current !== null) return;
     previewFrame.current = requestAnimationFrame(() => {
       previewFrame.current = null;
       if ("release" in edit) {
@@ -1905,7 +1929,11 @@ export default function Viewport3D({
     const label = result.kind === "shell" ? "PushPull" : result.kind === "unverified"
       ? (zh ? "未验证 · 仅距离" : "Unverified · distance only")
       : (zh ? "不能推拉" : "Invalid distance");
-    /* Floating distance pill position (project centroid + normal*distance). */
+    showFaceDistanceGuide(sub, distance, normal, label);
+  }
+
+  /** A guide can state distance without rendering unverified model geometry. */
+  function showFaceDistanceGuide(sub: SubObjectSelection, distance: number, normal: THREE.Vector3, label: string) {
     const pane = panesRef.current.get(activePaneRef.current);
     const wrapEl = canvasWrapRef.current;
     if (pane && wrapEl) {
@@ -1974,7 +2002,37 @@ export default function Viewport3D({
     if (!snap || !pivot) return;
     applyGumballDeltaToOriginals(pivot, snap);
   }
-  function startGumballDrag(handle: RhinoGumballHandleInfo, ctrlDown: boolean) {
+  function settleSurfaceExtrude(distance?: number) {
+    const lease = surfaceExtrudeLease.current;
+    surfaceExtrudeLease.current = null;
+    if (!lease) return;
+    if (distance !== undefined && Number.isFinite(distance) && Math.abs(distance) > 1e-4 && lease.isCurrent()) {
+      lease.commit(distance);
+    } else {
+      lease.cancel();
+    }
+  }
+
+  function latchFaceCopy() {
+    const drag = subObjectDragRef.current;
+    if (!drag.active || !drag.normalArrowFace) return false;
+    if (drag.copy) return true;
+    const face = drag.normalArrowFace;
+    // Latch first, including a rejected host lease. There is no PushPull fallback.
+    const copy: { face: SubObjectSelection; lease: FaceCopyGripLease | null } = { face, lease: null };
+    drag.copy = copy;
+    const previous = drag.edit;
+    drag.edit = undefined;
+    previous?.cancel();
+    clearPushPullPreview();
+    const mesh = meshesDataRef.current.get(face.meshId);
+    copy.lease = (mesh && callbacksRef.current.onBeginFaceCopy?.(face, mesh)) ?? null;
+    setGumballCopy(true);
+    applySubObjectPushPullPreview();
+    return true;
+  }
+
+  function startGumballDrag(handle: RhinoGumballHandleInfo, ctrlDown: boolean, altDown: boolean) {
     const pivot = pivotRef.current;
     if (!pivot || gumballSnapshotRef.current || sessionRef.current) return;
     const sub0 = subObjectRef.current;
@@ -2001,8 +2059,13 @@ export default function Viewport3D({
     if (sub0 && aidsRef.current.gumball && translateClass) {
       const mesh = meshesDataRef.current.get(sub0.meshId);
       const extrude = optionsRef.current.modelingAids.pushPullMode !== "extend";
+      const normalArrow = handle.kind === "move" && handle.axisIndex === 2;
+      const copyFace = isFaceCopyGrip(handle.kind, handle.axisIndex, sub0.kind,
+        interactionProfileRef.current === "sketchup");
       subObjectDragRef.current = {
-        edit: mesh && callbacksRef.current.onBeginPushPull?.(sub0, extrude, mesh, handle.kind==="move" && handle.axisIndex===2),
+        edit: !(copyFace && altDown) && mesh
+          ? callbacksRef.current.onBeginPushPull?.(sub0, extrude, mesh, normalArrow) : undefined,
+        normalArrowFace: copyFace ? sub0 : undefined,
         active: true,
         startCentroid: new THREE.Vector3(...sub0.centroid),
         distance: 0,
@@ -2012,7 +2075,7 @@ export default function Viewport3D({
       setGumballCopy(false);
       setGumballDraggingUi(true);
       updateControlsEnabled();
-      applySubObjectPushPullPreview();
+      if (!(altDown && latchFaceCopy())) applySubObjectPushPullPreview();
       return;
     }
     gumballDraggingRef.current = true;
@@ -2060,6 +2123,7 @@ export default function Viewport3D({
     const g=gumballRef.current;
     if(!gumballDraggingRef.current && !g?.dragging) return false;
     g?.cancelDrag();
+    settleSurfaceExtrude();
     const snap=gumballSnapshotRef.current;
     if(snap){
       for(const {object,matrix,matrixAutoUpdate} of snap.originals){
@@ -2083,6 +2147,7 @@ export default function Viewport3D({
   function cancelFaceDrag() {
     if (!subObjectDragRef.current.active) return false;
     subObjectDragRef.current.edit?.cancel();
+    subObjectDragRef.current.copy?.lease?.cancel();
     gumballRef.current?.cancelDrag();
     subObjectDragRef.current.distance = 0;
     cancelGumballNumericInput();
@@ -2091,7 +2156,11 @@ export default function Viewport3D({
   }
 
   useEffect(() => {
-    const { active, edit } = subObjectDragRef.current;
+    const { active, edit, copy } = subObjectDragRef.current;
+    if (active && copy && (copy.face !== subObjectSelection || (copy.lease && !copy.lease.isCurrent()))) {
+      cancelFaceDrag();
+      return;
+    }
     if (active && edit && (!edit.isCurrent() || edit.face !== subObjectSelection ||
         edit.source !== ("release" in edit ? standaloneScene?.find(m=>m.id===edit.source.id) :
           meshesDataRef.current.get(edit.source.id)) ||
@@ -2099,12 +2168,18 @@ export default function Viewport3D({
         edit.extrude !== (resolvedOptions.modelingAids.pushPullMode !== "extend"))) cancelFaceDrag();
   }); // Check active gesture even on selection-only and document revision changes.
 
+  useLayoutEffect(() => {
+    if (!surfaceExtrudeLease.current || surfaceExtrudeLease.current.isCurrent()) return;
+    if (gumballNumericRef.current?.handle.surfaceExtrude) cancelGumballNumericInput();
+    else cancelHandleDrag();
+  });
+
   function finishGumballDrag() {
     /* Sub-object PushPull commit */
     if (subObjectDragRef.current.active) {
       const sub = subObjectRef.current;
       const pivot = pivotRef.current;
-      const { distance, edit } = subObjectDragRef.current;
+      const { distance, edit, copy } = subObjectDragRef.current;
       // The last pointer sample may still be waiting for its animation frame.
       if (previewFrame.current !== null && distance !== 0 && edit && !("release" in edit)) edit.preview(distance);
       subObjectDragRef.current = { active: false, startCentroid: new THREE.Vector3(), distance: 0 };
@@ -2124,6 +2199,12 @@ export default function Viewport3D({
         pivot.updateMatrixWorld(true);
       }
       updateControlsEnabled();
+      if (copy) {
+        const { lease } = copy;
+        if (lease && Number.isFinite(distance) && Math.abs(distance) > 1e-4 && lease.isCurrent()) lease.commit(distance);
+        else lease?.cancel();
+        return;
+      }
       if (edit && "release" in edit) edit.release(distance);
       else if (edit && distance !== 0) {
         const extrudeWalls = (optionsRef.current?.modelingAids.pushPullMode ?? "extrude") === "extrude";
@@ -2196,7 +2277,10 @@ export default function Viewport3D({
     clientX: number,
     clientY: number,
   ) {
-    if (sessionRef.current) return;
+    if (sessionRef.current) {
+      if (handle.surfaceExtrude) settleSurfaceExtrude();
+      return;
+    }
     if (handle.kind === "center") {
       resetCustomGumballPivot();
       return;
@@ -2210,6 +2294,11 @@ export default function Viewport3D({
       return;
     }
     const subActive = subObjectDragRef.current.active;
+    if (subObjectDragRef.current.copy) {
+      // This first copy mode is drag-only. Do not open ordinary move/PushPull.
+      cancelFaceDrag();
+      return;
+    }
     /* Whole-object transforms apply against the pointerdown snapshot;
        extrude-dot keeps no snapshot (distance-only commit). */
     if (handle.kind !== "extrude" && !subActive && !gumballSnapshotRef.current) return;
@@ -2237,6 +2326,7 @@ export default function Viewport3D({
 
   function cancelGumballNumericInput() {
     if (!gumballNumericRef.current) return; /* blur after Enter-apply: no-op */
+    if (gumballNumericRef.current.handle.surfaceExtrude) settleSurfaceExtrude();
     gumballNumericRef.current = null;
     const pivot = pivotRef.current;
     const snap = gumballSnapshotRef.current;
@@ -2265,7 +2355,7 @@ export default function Viewport3D({
     const entry = gumballNumericRef.current;
     if (!entry) return;
     const input = parseGumballNumericExpression(gumballNumericText);
-    const value = subObjectDragRef.current.active
+    const value = subObjectDragRef.current.active || entry.handle.surfaceExtrude
       ? parseModelLength(input === null ? gumballNumericText : String(input), optionsRef.current.units) : input;
     if (value === null) {
       gumballNumericInputRef.current?.select();
@@ -2306,7 +2396,8 @@ export default function Viewport3D({
       clearGumballExtrudeGhost();
       setPushPullUi(null);
       updateControlsEnabled();
-      if (Math.abs(transform.distance) > 1e-4) {
+      if (entry.handle.surfaceExtrude) settleSurfaceExtrude(transform.distance);
+      else if (Math.abs(transform.distance) > 1e-4) {
         callbacksRef.current.onGumballExtrude?.(transform.distance, entry.axisWorld);
       }
       return;
@@ -2361,6 +2452,10 @@ export default function Viewport3D({
   }
 
   function previewGumballExtrude(distance: number, axisWorld: THREE.Vector3, active: boolean) {
+    if (active && surfaceExtrudeLease.current && !surfaceExtrudeLease.current.isCurrent()) {
+      cancelHandleDrag();
+      return;
+    }
     /* Sub-object face: reuse the validated shell and distance readout. */
     if (subObjectDragRef.current.active) {
       if (!active) return;
@@ -2402,12 +2497,13 @@ export default function Viewport3D({
       guide.computeLineDistances();
       group.add(guide);
     }
-    /* Selected curve: solid ghost extrusion along the world Z axis. */
+    // Match the curve commit: Rhino Gumball previews open sidewalls.
     const curveIds = new Set(selectedCurveRef.current);
     const curve = curveIds.size ? curvesDataRef.current.find((c, idx) => curveIds.has(c.id ?? `curve_${idx}`)) : undefined;
     if (curve && Math.abs(axisWorld.z) > 0.999 && curve.points.length > 1) {
       try {
-        const ghostData = extrudeCurveLocal(curve, distance);
+        const cap = interactionProfileRef.current !== "rhino";
+        const ghostData = extrudeCurveLocal(curve, distance, cap);
         const geo = new THREE.BufferGeometry();
         const pos = new Float32Array(ghostData.positions.length * 3);
         ghostData.positions.forEach((p, i) => {
@@ -2534,7 +2630,8 @@ export default function Viewport3D({
       setPushPullUi(null);
       updateControlsEnabled();
       const d = result.distance;
-      if (Math.abs(d) > 1e-4) {
+      if (result.handle.surfaceExtrude) settleSurfaceExtrude(d);
+      else if (Math.abs(d) > 1e-4) {
         callbacksRef.current.onGumballExtrude?.(d, [
           result.axisWorld.x,
           result.axisWorld.y,
@@ -2702,13 +2799,27 @@ export default function Viewport3D({
       toNdc: (cx, cy) => ndcForClient(cx, cy, activePaneRef.current),
       getCamera: () => panesRef.current.get(activePaneRef.current)?.camera ?? null,
       isCopy: () => gumballCopyRef.current,
-      onHoverChange:handle=>setCutHover(handle?.kind==="cut"),
+      onHoverChange: handle => {
+        setCutHover(handle?.kind === "cut");
+        setSurfaceAxisHover(handle?.surfaceExtrude ? handle.axisIndex : null);
+      },
+      onBeginSurfaceExtrude: axis => {
+        if (gumballNumericRef.current) cancelGumballNumericInput();
+        settleSurfaceExtrude();
+        const host = callbacksRef.current.surfaceExtrude;
+        if (!host || selectedRef.current.length !== 1 || selectedRef.current[0] !== host.sourceId ||
+            selectedCurveRef.current.length || subObjectRef.current || sessionRef.current) return false;
+        const edit = host.begin(axis.toArray());
+        if (!edit) return false;
+        surfaceExtrudeLease.current = edit;
+        return true;
+      },
       onCutChange:state=>{
         gumballDraggingRef.current=!!state;
         updateControlsEnabled();
         setCutStatus(state);
       },
-      onDragStart: (handle, ctrlDown) => startGumballDrag(handle, ctrlDown),
+      onDragStart: startGumballDrag,
       onPreview: (handle) => {
         if (handle.kind === "extrude") return;
         if (handle.kind === "center" && gumballCenterDragRef.current) return;
@@ -3042,6 +3153,8 @@ export default function Viewport3D({
       panes.clear();
       panesRef.current = new Map();
       draftingLayer.clear();
+      settleSurfaceExtrude();
+      subObjectDragRef.current.copy?.lease?.cancel();
       gumball.dispose();
       gumballRef.current = null;
       exactMeshPass.clear();
@@ -3112,12 +3225,17 @@ export default function Viewport3D({
     const canvas = rendererRef.current?.domElement;
     if (!canvas || interactionProfile !== "sketchup") return;
     canvas.tabIndex = -1;
-    const disposePull = installSketchPull(canvas, {
+    const pull = installSketchPull(canvas, {
       owner: pointerOwner,
       host: () => sketchPullRef.current,
-      key: () => layoutRef.current === "single" && cameraPresetRef.current === "perspective" &&
-        !turntableRef.current && !clippingPlaneRef.current?.enabled && !clippingSectionsRef.current?.some(s=>s.enabled) &&
-        !gumballNumericRef.current && !sessionRef.current ? pickCameraKey("perspective") : "",
+      key() {
+        if (layoutRef.current !== "single" || cameraPresetRef.current !== "perspective" ||
+            turntableRef.current || clippingPlaneRef.current?.enabled || clippingSectionsRef.current?.some(s=>s.enabled) ||
+            gumballNumericRef.current || sessionRef.current) return "";
+        const camera = panesRef.current.get("perspective")?.camera;
+        const pose = pickCameraKey("perspective");
+        return camera && pose ? camera.uuid + "," + pose : "";
+      },
       ray({clientX,clientY}) {
         const ndc = ndcForClient(clientX,clientY,"perspective");
         const pane = panesRef.current.get("perspective");
@@ -3148,12 +3266,17 @@ export default function Viewport3D({
         setSketchHint(distance == null ? text : formatMeasurement(Number(distance.toPrecision(6)),1,options.units) + " · " + text);
       },
     });
+    bindSketchPullViewport?.(() => {
+      canvas.focus({preventScroll:true});
+      pull.start();
+    });
     return () => {
-      disposePull();
+      bindSketchPullViewport?.(null);
+      pull.dispose();
       canvas.removeAttribute("tabindex");
       if (document.activeElement === canvas) canvas.blur();
     };
-  }, [interactionProfile]);
+  }, [interactionProfile, bindSketchPullViewport]);
 
   /* ================================================================== */
   /* Rebuild model geometry on data / display changes                   */
@@ -3972,6 +4095,7 @@ export default function Viewport3D({
        normal — the extrude dot extrudes the face along that normal. */
     const sub = subObjectSelection ?? null;
     let canExtrude = false;
+    let surfaceAxes: number | undefined;
     if (sub) {
       canExtrude = true;
       pivot.position.set(sub.centroid[0], sub.centroid[1], sub.centroid[2]);
@@ -4052,21 +4176,9 @@ export default function Viewport3D({
         pivot.position.copy(center);
       }
       pivot.scale.set(1, 1, 1);
-      /* Planar surface (Rhino `Plane`): seat the extrude axis (+Z) on the
-         surface normal; curves keep world axes (extrude straight up). */
-      let planarFound = false;
-      for (const rec of picked) {
-        const mesh = meshesDataRef.current.get(rec.id);
-        if (!mesh) continue;
-        if (planarMeshNormal(mesh)) {
-          planarFound = true;
-          break;
-        }
-      }
+      // Preserve the transform frame; the standalone extrusion dots follow
+      // the actual arrows within that frame, not a substitute normal.
       if (gumballSettings.space === "object") {
-        /* Object space: first selected object's own frame. For a planar
-           mesh its Z is the first face normal, i.e. the extrusion normal,
-           so planar extrusion keeps working via objectFrame. */
         pivot.quaternion.identity();
         const firstRec = picked[0] ?? pickedCurves[0];
         if (blockAxisDeg !== undefined) {
@@ -4079,11 +4191,17 @@ export default function Viewport3D({
         pivot.quaternion.identity();
       }
       pivot.updateMatrixWorld(true);
-      canExtrude = pickedCurves.length > 0 || planarFound;
+      canExtrude = pickedCurves.length > 0;
+      if (surfaceExtrude && picked.length === 1 && picked[0].id === surfaceExtrude.sourceId && !pickedCurves.length) {
+        const axes: SurfaceExtrudeAxis[] = [0, 1, 2].map(i =>
+          new THREE.Vector3().setComponent(i, 1).applyQuaternion(pivot.quaternion).toArray());
+        surfaceAxes = surfaceExtrudeAxisMask(surfaceExtrude.normal, axes);
+      }
       if (wallCut && !customGumballPivotRef.current && gumballSettings.space === "world" &&
           !picked.length && pickedCurves.length === 1 && pickedCurves[0].id === wallCut.id) g.setCut(wallCut);
     }
-    g.setCanExtrude(canExtrude);
+    if (surfaceAxes !== undefined) g.setSurfaceExtrudeAxes(surfaceAxes);
+    else g.setCanExtrude(canExtrude);
     g.setEnabled(true);
   }, [
     selectedMeshIds,
@@ -4110,6 +4228,7 @@ export default function Viewport3D({
     annotations,
     blockAxisDeg,
     wallCut,
+    surfaceExtrude,
     gumballSettings.space,
     gumballSettings.angleSnap,
     gumballSettings.resetVersion,
@@ -4133,6 +4252,7 @@ export default function Viewport3D({
     // The pressed handle is solved against the camera and pane at pointer-down.
     // A view change invalidates that gesture, not the original geometry.
     if (pointerOwner.mode === "dragging") cancelHandleDrag();
+    if (gumballNumericRef.current?.handle.surfaceExtrude) cancelGumballNumericInput();
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [cameraPreset, viewportLayout]);
 
@@ -4654,6 +4774,10 @@ export default function Viewport3D({
         return;
       }
 
+      // SketchUp keyboard tools can take ownership without moving focus away
+      // from the canvas. The previous tool must not use this press's release.
+      if (down.interactionProfile === "sketchup" && down.sessionAtDown !== sessionRef.current) return;
+
       if (down.interactive) {
         /* Interactive LMB click: snapped 3D point pick (no marquee / object select). */
         if (dist < 5) {
@@ -4832,7 +4956,8 @@ export default function Viewport3D({
         return;
       }
       const isAlt = e.key === "Alt" || e.code === "AltLeft" || e.code === "AltRight";
-      if (gumballRef.current?.cutting && (isAlt || e.key === "Shift" || e.key === "Control" || e.key === "Meta")) {
+      if ((gumballRef.current?.cutting || gumballRef.current?.surfaceExtruding) &&
+          (isAlt || e.key === "Shift" || e.key === "Control" || e.key === "Meta")) {
         e.preventDefault(); cancelHandleDrag(); return;
       }
       if (isAlt) {
@@ -4840,7 +4965,7 @@ export default function Viewport3D({
         if (gumballDraggingRef.current) {
           /* Keep Windows from handing focus to the browser menu bar mid-drag. */
           e.preventDefault();
-          setGumballCopy(true);
+          if (!latchFaceCopy()) setGumballCopy(true);
         }
         return;
       }
@@ -4859,7 +4984,7 @@ export default function Viewport3D({
           renderSmartTrackOverlay(smartTrackWinRef.current, activePaneRef.current);
         }
       }
-      if (gumballDraggingRef.current && !e.repeat) {
+      if (gumballDraggingRef.current && !e.repeat && !subObjectDragRef.current.copy) {
         setGumballCopy(!gumballCopyRef.current);
       }
     };
@@ -5893,6 +6018,14 @@ export default function Viewport3D({
           return isZh ? `向内拖 · ${progress} / ${target}` : `Drag inward · ${progress} / ${target}`;
         })()}
       </div>}
+
+      {surfaceExtrude && aids.gumball && !interactiveSession && !subObjectSelection && !gumballDraggingUi && !gumballNumeric && (
+        <div className="vp-chip" role="status" style={{position:"absolute",top:56,left:12,zIndex:7,pointerEvents:"none"}}>
+          {surfaceAxisHover !== null
+            ? (isZh ? `沿 ${"XYZ"[surfaceAxisHover]} 轴拉伸 · 拖动或点击输入距离` : `Extrude along ${"XYZ"[surfaceAxisHover]} · drag or click to enter a distance`)
+            : (isZh ? "金色圆点可拉伸；平行的轴不可拉伸" : "Gold dots extrude; axes parallel to the surface are unavailable")}
+        </div>
+      )}
 
       {/* Alt/Ctrl tap/hold Copy while dragging the Gumball */}
       {gumballCopyUi && (

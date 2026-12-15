@@ -87,11 +87,13 @@ const ViewportContextMenu = lazy(() => import("./components/ViewportContextMenu"
 const MiddleMousePopup = lazy(() => import("./components/MiddleMousePopup"));
 import { RhinoLeftSidebar, RhinoTopToolbar } from "./components/RhinoToolbars";
 import type { RibbonTabId } from "./components/RhinoToolbars";
+import { SketchupToolStrip } from "./components/SketchupToolStrip";
 import RhinoStatusBar from "./components/RhinoStatusBar";
 const KineticTimeline = lazy(() => import("./components/KineticTimeline"));
 import { RhinoMenuBar } from "./components/RhinoMenuBar";
 import { SkipToStandard } from "./components/SkipToStandard";
 import { planarMeshNormal } from "./viewport/gumball";
+import type { SurfaceExtrudeHost } from "./viewport/surfaceExtrude";
 import {
   WORLD_FRONT_CPLANE,
   WORLD_RIGHT_CPLANE,
@@ -185,11 +187,13 @@ import { isR610Command } from "./rhino/r610Names";
 import { captureBooleanPair, verifiedSolidBooleanResult } from "./app/rhino/booleanPair";
 import { MeshCsgEmptyResult } from "./core/geometry/meshCsgEmpty";
 import { captureMeshTargets } from "./app/rhino/meshTargets";
+import { beginFaceCopy } from "./app/rhino/faceCopyEdit";
 import { joinMeshes } from "./app/rhino/joinMeshes";
 import { joinOpenLines } from "./app/rhino/joinOpenLines";
 import { EMPTY_WALL_OBSTACLES, type WallScope } from "./app/rhino/wallHole";
 import { useExactPreview } from "./app/rhino/useExactPreview";
 import { lockFacePlane } from "./rhino/facePlane";
+import { makeRectangleSurface } from "./core/geometry/rectangleSurface";
 import { captureFacePick, editableFaceSource, type PushPullEdit } from "./app/rhino/pushPullEdit";
 import { armSketchPushPull } from "./app/rhino/sketchPushPull";
 import type { SketchPullHost } from "./viewport/sketchPullInput";
@@ -261,7 +265,7 @@ import { interactiveAffine } from "./rhino/interactiveAffine";
 import { includesCurveTargets, editCurves, unsupportedScale2D } from "./rhino/translateCurves";
 import { surfaceExtrusionArgs } from "./rhino/surfaceExtrusionArgs";
 import { createPushPullTextIntent, readPushPullInput } from "./app/rhino/pushPullInput";
-import { explicitExtrusionHeight } from "./rhino/extrusionDistance";
+import { explicitExtrusionOptions } from "./rhino/extrusionDistance";
 import { whatCurveLabel } from "./rhino/circularSamples";
 import { explicitDistance } from "./rhino/distanceExplicit";
 import { explicitScaleRotate, scaleRotateUsage } from "./rhino/explicitScaleRotate";
@@ -2829,6 +2833,68 @@ export default function App() {
     }
   }, [log,commit,readExact,beginExactNormal]);
 
+  const faceCopyTicket=useRef<object | null>(null);
+  const beginSubObjectFaceCopy=useCallback((face:SubObjectSelection, hit:TriMeshData) => {
+    const pick=pickedFace.current;
+    const id=face.meshId;
+    const read=()=>readFaceDocument(id);
+    const reject=(detail?:string)=>{
+      log("error",detail ? "Copy face: "+detail
+        : "Copy face: select one editable standalone planar mesh face.");
+      return null;
+    };
+    const eligible=()=>!exactRegistry.current && !interactiveSessionRef.current && !clippingPlaneRef.current.enabled &&
+      !selectedLightIdRef.current && !selectedAnnotationIdRef.current && !selectedClippingSectionIdRef.current &&
+      pickedFace.current===pick && !!pick?.current() &&
+      standaloneTargets([id],[id],[id],blockObjectMapRef.current,historyLinksRef.current,
+        resultRef.current?.meshes ?? [],groupsRef.current) &&
+      editableFaceSource(id,read())===hit;
+    if (!eligible()) return reject();
+    const normalLength=Math.hypot(...face.normal);
+    if (!(normalLength>0 && Number.isFinite(normalLength))) return reject();
+    const normal:Pt=[face.normal[0]/normalLength,face.normal[1]/normalLength,face.normal[2]/normalLength];
+    try {
+      const copy=beginFaceCopy(face,read);
+      if (!copy || copy.source!==hit) return reject();
+      const ticket=faceCopyTicket.current={};
+      const {session,revision,marker}=documentStore;
+      const authorized=()=>faceCopyTicket.current===ticket && documentStore.session===session &&
+        documentStore.revision===revision && documentStore.marker===marker && eligible();
+      const isCurrent=()=>authorized() && copy.current();
+      const cancel=()=>{
+        copy.cancel();
+        if (faceCopyTicket.current===ticket) faceCopyTicket.current=null;
+      };
+      return {
+        isCurrent,cancel,
+        commit(distance:number) {
+          if (!isCurrent() || !Number.isFinite(distance) || Math.abs(distance)<=1e-9) {cancel();return;}
+          try {
+            const offset:Pt=[normal[0]*distance,normal[1]*distance,normal[2]*distance];
+            const newId=uid("mesh");
+            const mesh=copy.finish(offset,newId,uniqueMeshName(hit.name+" Face Copy"));
+            if (!mesh || !authorized()) return;
+            if (allMeshesNow().some(other=>other.id===newId)) throw Error("Could not allocate a new object ID.");
+            // Do not reuse finishCreatedMesh here: copying a face preserves its source layer.
+            subObjectRef.current=null;
+            pickedFace.current=undefined;
+            setSubObjectSelection(null);
+            commit({
+              sceneMeshes:[...sceneMeshesRef.current,mesh],selectedMeshIds:[mesh.id],selectedCurveIds:[],
+              archPropsMap:{...archPropsMapRef.current,[mesh.id]:defaultArchProps(mesh)},
+            });
+            lastCreatedIdsRef.current=[mesh.id];
+            log("result","Copy face: added one open surface; the source is unchanged.");
+          } catch (error) {
+            reject(error instanceof Error ? error.message : String(error));
+          } finally {cancel();}
+        },
+      };
+    } catch (error) {
+      return reject(error instanceof Error ? error.message : String(error));
+    }
+  },[allMeshesNow,commit,documentStore,log,readFaceDocument,uniqueMeshName]);
+
   const commitFaceEdit = useCallback((edit: PushPullEdit, distance: number, extrude: boolean) => {
     const id = edit.source.id;
     try {
@@ -3412,6 +3478,21 @@ export default function App() {
       if (transform?.kind === "scale2d" && unsupportedScale2D(sceneCurvesRef.current,new Set(transform.targetIds))) {
         outcome = {status:"cancel",session:null,logMessage:"Scale2D: only Line and Polyline curves are supported. Nothing changed."};
       }
+      const rectangleFace = interactiveSessionRef.current?.sketchRectangleFace;
+      if (rectangleFace && outcome.status === "commit") {
+        const curve = outcome.newCurves?.length === 1 ? outcome.newCurves[0] : undefined;
+        const valid = !exactRegistry.current && !groupEditCtxRef.current &&
+          rectangleFace.session === documentStore.session && rectangleFace.revision === documentStore.revision &&
+          viewportInteractionProfile() === "sketchup" && rectangleFace.layer === activeLayerRef.current &&
+          layersRef.current.some(layer => layer.name === rectangleFace.layer && !layer.layerHidden && !layer.layerLocked);
+        const face = valid && curve?.closed && makeRectangleSurface(curve.points);
+        const zh = rhinoOptionsRef.current.appearance.language === "zh-CN";
+        outcome = face
+          ? {...outcome, newCurves:undefined, newMeshes:[face],
+            logMessage:zh ? "矩形面已建立。按 P 推拉。" : "Rectangle face created. Press P to Push/Pull."}
+          : {status:"cancel",session:null,
+            logMessage:zh ? "无法建立矩形面。请检查图层并重新拾取两个角点。" : "Could not create the rectangle face. Check the layer and pick two corners again."};
+      }
       const componentTransform = interactiveSessionRef.current?.componentTransform;
       const commandName = interactiveSessionRef.current?.commandName ?? "Command";
       interactiveSessionRef.current = outcome.session;
@@ -3709,6 +3790,9 @@ export default function App() {
       const rectanglePlane = cameraPresetRef.current === "perspective" && viewportLayoutRef.current === "single"
         ? cplaneRef.current : undefined;
       const session = startInteractiveSession(commandName, options, targetIds, sourceCurve ?? null, facePlane, rectanglePlane);
+      if (commandName === "Rectangle" && viewportInteractionProfile() === "sketchup") {
+        session.sketchRectangleFace = {session:documentStore.session, revision:documentStore.revision, layer:activeLayerRef.current};
+      }
       if (componentTransform) session.componentTransform = componentTransform;
       if (commandName==="ArrayPolar" && options.Axis==="CPlane") session.polarNormal=parsePolarAxis({Axis:"CPlane"},cplaneRef.current).normal;
       // Never inherit the previous command's hover direction on an elevated floor.
@@ -5573,14 +5657,17 @@ export default function App() {
           return;
         }
         try {
-          const {capAxis}=await import("./app/rhino/capAxis");
+          const {stageAxisCap}=await import("./app/rhino/capAxis");
           const live=readMeshScope();
           if (!request.matches(live)) throw Error("Document changed. Select again.");
           const source=request.picked[0];
-          const capped=capAxis(source);
+          const {mesh:capped,openings}=stageAxisCap(source);
           commit({sceneMeshes:live.sceneMeshes.map(m=>m===source ? capped : m)});
-          log("result",zh ? "Cap：已封闭一个轴对齐的凸形或正交 L 形开口，网格通过闭壳检查。" :
-            "Cap: filled one convex or orthogonal L-shaped axis-plane opening. Closed mesh topology verified.");
+          log("result",openings===2
+            ? (zh ? "Cap：已封闭直长方体壳两端匹配的矩形开口，网格通过闭壳检查。"
+              : "Cap: closed two matching rectangular ends of one straight box shell. Closed mesh topology verified.")
+            : (zh ? "Cap：已封闭一个轴对齐的凸形或正交 L 形开口，网格通过闭壳检查。"
+              : "Cap: filled one convex or orthogonal L-shaped axis-plane opening. Closed mesh topology verified."));
         } catch(error) {
           log("error","Cap: "+(error instanceof Error ? error.message : String(error)));
         }
@@ -7799,12 +7886,21 @@ export default function App() {
           beginInteractiveSession(name, { ...options }, [], clone(profile));
           return;
         }
-        const height = explicitExtrusionHeight(parsed.rawArgs, rhinoOptionsRef.current.units);
-        if (height === null) {
-          log("error", "ExtrudeCrv: enter a finite nonzero height along Z, e.g. Height=150mm.");
+        const typed = explicitExtrusionOptions(parsed.rawArgs, rhinoOptionsRef.current.units);
+        const zh = rhinoOptionsRef.current.appearance.language === "zh-CN";
+        if ("error" in typed) {
+          log("error", typed.error === "solid" ? (zh
+            ? "ExtrudeCrv：Solid 只能指定一次，取值为 Yes 或 No。"
+            : "ExtrudeCrv: specify Solid=Yes or Solid=No once.")
+            : "ExtrudeCrv: enter a finite nonzero height along Z, e.g. Height=150mm.");
           return;
         }
-        const mesh = extrudeCurveLocal(profile, height);
+        if (typed.solid === "yes" && !profile.closed) {
+          log("error", zh ? "ExtrudeCrv：Solid=Yes 需要闭合平面轮廓。"
+            : "ExtrudeCrv: Solid=Yes needs a closed planar profile.");
+          return;
+        }
+        const mesh = extrudeCurveLocal(profile, typed.height, typed.solid !== "no");
         if (!mesh.positions.length) {
           log("error", rhinoOptionsRef.current.appearance.language === "zh-CN"
             ? "ExtrudeCrv：轮廓含重复点或拉伸后退化，请检查轮廓和拉伸方向。"
@@ -12323,12 +12419,12 @@ export default function App() {
 
   /**
    * Rhino Gumball extrude dot commit. Precedence mirrors the viewport:
-   * a Ctrl+Shift face sub-object pushes/pulls its face, an explicitly
-   * selected curve extrudes into a solid, and a planar surface mesh is
-   * extruded along its own normal into a solid slab.
+   * a Ctrl+Shift face sub-object pushes/pulls its face, and an explicitly
+   * selected curves in Rhino create open sidewalls. Standalone surfaces use a
+   * separate axis-directed lease below.
    */
   const handleGumballExtrude = useCallback(
-    (distance: number, axis: [number, number, number]) => {
+    (distance: number) => {
       if (!Number.isFinite(distance) || Math.abs(distance) < 1e-4) return;
       const sub = subObjectRef.current;
       if (sub && sub.kind === "face") {
@@ -12337,7 +12433,8 @@ export default function App() {
       }
       const curve = resolveSelectedCurves()[0];
       if (curve) {
-        const mesh = extrudeCurveLocal(curve, distance);
+        const cap = viewportInteractionProfile() !== "rhino";
+        const mesh = extrudeCurveLocal(curve, distance, cap);
         if (!mesh.positions.length) {
           log("error", rhinoOptionsRef.current.appearance.language === "zh-CN"
             ? "ExtrudeCrv：轮廓含重复点或拉伸后退化，请检查轮廓和拉伸方向。"
@@ -12347,47 +12444,16 @@ export default function App() {
         mesh.layer = curve.layer || activeLayerRef.current;
         mesh.color = MESH_COLORS["ExtrudeCrv"] ?? mesh.color;
         finishCreatedMesh(mesh, "ExtrudeCrv");
-        /* Drop the consumed profile curve from the selection so a repeat
-           cannot stack another solid onto it. */
+        // Keep the original profile, but leave only the new mesh selected.
         commit({ selectedCurveIds: [] }, false);
         return;
       }
-      const planar = resolveSelected()
-        .map((mesh) => ({ mesh, normal: planarMeshNormal(mesh) }))
-        .find((entry) => entry.normal !== null);
-      if (planar && planar.normal) {
-        const { mesh } = planar;
-        const n = planar.normal;
-        /* Honor the gumball drag direction against the surface normal. */
-        const sign = n.x * axis[0] + n.y * axis[1] + n.z * axis[2] < 0 ? -1 : 1;
-        const triCount = Math.floor(mesh.indices.length / 3);
-        if (triCount > 0) {
-          /* A planar surface is one face: push/pull it into a solid slab with
-             watertight side walls (same kernel as a Ctrl+Shift face drag). */
-          const stats = computeMeshStats(mesh);
-          const sub: SubObjectSelection = {
-            meshId: mesh.id,
-            kind: "face",
-            triangleIndices: Array.from({ length: triCount }, (_, i) => i),
-            vertexIndices: Array.from(new Set(mesh.indices)),
-            normal: [n.x * sign, n.y * sign, n.z * sign],
-            centroid: stats.center,
-            area: stats.area,
-          };
-          applySubObjectTransform(
-            sub,
-            (m) => pushPullFaceLocal(m, sub, distance, true),
-            `Gumball extrude ${fmt2(distance)}`,
-          );
-          return;
-        }
-      }
       log(
         "info",
-        "Gumball extrude: select a curve, a planar surface, or Ctrl+Shift+Click a face first.",
+        "Gumball extrude: select a curve or Ctrl+Shift+Click a face first.",
       );
     },
-    [applySubObjectTransform, commit, finishCreatedMesh, handleSubObjectPushPull, log, resolveSelected, resolveSelectedCurves],
+    [commit, finishCreatedMesh, handleSubObjectPushPull, log, resolveSelectedCurves],
   );
 
   const mmbBusy = !!(interactiveSession || activePrompt || exactPreviewActive || edgeFilter.session ||
@@ -12396,6 +12462,74 @@ export default function App() {
     nativeSubDSelection.length || selectedAnnotationId || selectedLightId || selectedClippingSectionId ||
     layoutMode === "blueprint");
   useEffect(() => { if (contextBusy) closeViewportMenu(); }, [contextBusy, closeViewportMenu]);
+
+  const surfaceExtrudeBusy=useRef(false);
+  surfaceExtrudeBusy.current=contextBusy || !aids.gumball || clippingPlane.enabled;
+  const readGumballSurface=useCallback(() => {
+    if (surfaceExtrudeBusy.current || exactRegistry.current || interactiveSessionRef.current ||
+        nativeSubDSelectionRef.current.length || subObjectRef.current || selectedCurveIdsRef.current.length ||
+        selectedMeshIdsRef.current.length!==1 || clippingPlaneRef.current.enabled) return;
+    const id=selectedMeshIdsRef.current[0]!;
+    const layer=layersRef.current.find(layer=>layer.name===activeLayerRef.current);
+    if (!layer || layer.layerHidden || layer.layerLocked ||
+        !standaloneTargets([id],selectedMeshIdsRef.current,[id],blockObjectMapRef.current,
+          historyLinksRef.current,resultRef.current?.meshes ?? [],groupsRef.current)) return;
+    const source=editableFaceSource(id,readFaceDocument(id));
+    if (!source || source.heatmapMeta || source.vertexColors) return;
+    return source;
+  }, [readFaceDocument]);
+  const surfaceCandidate=readGumballSurface();
+  const [certifiedSurface,setCertifiedSurface]=useState<{
+    source:TriMeshData;
+    normal:Pt;
+    extrude:typeof import("./core/geometry/extrudePlanarSurface").extrudePlanarSurface;
+  }>();
+  useEffect(()=>{
+    if (!surfaceCandidate) return;
+    let live=true;
+    void import("./core/geometry/extrudePlanarSurface").then(mod=>{
+      if (!live || readGumballSurface()!==surfaceCandidate) return;
+      try {
+        mod.validatePlanarExtrusionSource(surfaceCandidate);
+        const normal=planarMeshNormal(surfaceCandidate);
+        if (normal) setCertifiedSurface({source:surfaceCandidate,normal:[normal.x,normal.y,normal.z],extrude:mod.extrudePlanarSurface});
+      } catch { /* Unverified surfaces do not get extrusion dots. */ }
+    }).catch(()=>{ /* An unavailable lazy kernel exposes no authoring action. */ });
+    return ()=>{live=false;};
+  },[surfaceCandidate,readGumballSurface]);
+
+  const surfaceExtrudeTicket=useRef<object | null>(null);
+  const surfaceExtrude=useMemo<SurfaceExtrudeHost | null>(()=>certifiedSurface && certifiedSurface.source===surfaceCandidate ? {
+    sourceId:certifiedSurface.source.id,
+    normal:certifiedSurface.normal,
+    begin(axis) {
+      const {source,normal,extrude}=certifiedSurface;
+      const magnitude=Math.hypot(...axis);
+      if (readGumballSurface()!==source || !(magnitude>0 && Number.isFinite(magnitude))) return null;
+      const direction:Pt=[axis[0]/magnitude,axis[1]/magnitude,axis[2]/magnitude];
+      if (Math.abs(direction[0]*normal[0]+direction[1]*normal[1]+direction[2]*normal[2])<=1e-10) return null;
+      const ticket=surfaceExtrudeTicket.current={};
+      const {session,revision,marker}=documentStore;
+      const layer=activeLayerRef.current;
+      const isCurrent=()=>surfaceExtrudeTicket.current===ticket && documentStore.session===session &&
+        documentStore.revision===revision && documentStore.marker===marker && activeLayerRef.current===layer &&
+        readGumballSurface()===source;
+      const cancel=()=>{if (surfaceExtrudeTicket.current===ticket) surfaceExtrudeTicket.current=null;};
+      return {
+        isCurrent,cancel,
+        commit(distance) {
+          if (!isCurrent() || !Number.isFinite(distance) || distance===0) {cancel();return;}
+          try {
+            const solid=extrude(source,distance,direction);
+            if (!isCurrent()) return;
+            finishCreatedMesh(solid,"ExtrudeSrf");
+          } catch (error) {
+            log("error","ExtrudeSrf: "+(error instanceof Error ? error.message : String(error)));
+          } finally {cancel();}
+        },
+      };
+    },
+  } : null,[certifiedSurface,surfaceCandidate,documentStore,finishCreatedMesh,log,readGumballSurface]);
 
   // A mixed group is one click, not two selection gestures. Never commit
   // half a group when one member is unavailable.
@@ -12778,7 +12912,13 @@ export default function App() {
     namedViewsOpen || layoutOpen || pluginManagerOpen || rhinoAIOpen || kineticOpen || referencesOpen ||
     selectionFilterOpen || sunStudyOpen || transientMesh);
 
-  // P is a preview-only picker. Never dispatch the legacy bare PushPull command.
+  const sketchPullViewport = useRef<(() => void) | null>(null);
+  const bindSketchPullViewport = useCallback((start: (() => void) | null) => {
+    sketchPullViewport.current = start;
+  }, []);
+  const startSketchPullFromToolbar = useCallback(() => sketchPullViewport.current?.(), []);
+
+  // P and its toolbar button share the same picker, not the Rhino command.
   const sketchPull: SketchPullHost = {
     begin(viewReady) {
       if (sketchKeysBusy.current || interactiveSessionRef.current) return;
@@ -12998,12 +13138,15 @@ export default function App() {
           target === document.activeElement && viewportInteractionProfile() === "sketchup" &&
           !document.querySelector('dialog[open], [aria-modal="true"]:not([hidden])')) {
         const session = interactiveSessionRef.current;
-        const drawing = session && !session.componentTransform && isSketchViewportTool(session.commandName);
+        const drawing = session && !session.componentTransform && !session.facePlane && isSketchViewportTool(session.commandName);
         const action = sketchKey(e, drawing ? "drawing" : sketchKeysBusy.current || session ? "busy" : "idle");
         if (action) {
           e.preventDefault();
           if (action === "cancelDrawing") cancelInteractiveSession();
-          else if (action !== "consume") void a.executeRaw(action);
+          else if (action !== "consume" && action !== session?.commandName) {
+            if (drawing) cancelInteractiveSession();
+            void a.executeRaw(action);
+          }
           return;
         }
       }
@@ -13667,11 +13810,22 @@ export default function App() {
           overflow: "hidden",
         }}
       >
-        <RhinoLeftSidebar
-          activeCommand={interactiveSession?.commandName ?? activePrompt?.spec.name ?? lastCommand}
-          language={lang}
-          onRunCommand={runCommand}
-        />
+        {interactionProfile === "sketchup" ? layoutMode !== "blueprint" && (
+          <SketchupToolStrip
+            onSketchPushPull={startSketchPullFromToolbar}
+            language={lang}
+            activeCommand={interactiveSession?.commandName ?? activePrompt?.spec.name}
+            onRunCommand={runCommand}
+            onSelect={() => { if (interactiveSession || activePrompt) handleEscape(); }}
+            onLayers={() => { setDockTab("layers"); setRightDockOpen(true); }}
+          />
+        ) : (
+          <RhinoLeftSidebar
+            activeCommand={interactiveSession?.commandName ?? activePrompt?.spec.name ?? lastCommand}
+            language={lang}
+            onRunCommand={runCommand}
+          />
+        )}
 
         <div className="split-panes">
         {layoutMode !== "blueprint" && (
@@ -13704,6 +13858,7 @@ export default function App() {
               cadLineReferences={retainedDxfReady ? cadLineReferences : undefined}
               interactionProfile={interactionProfile}
               sketchPull={sketchPull}
+              bindSketchPullViewport={bindSketchPullViewport}
               documentRevision={documentStore.revision}
               axisLock={sketchAxisLock}
               result={result}
@@ -13749,6 +13904,7 @@ export default function App() {
               onGumballTransformCurves={handleGumballTransformCurves}
               onGumballModeChange={handleGumballModeChange}
               onGumballExtrude={handleGumballExtrude}
+              surfaceExtrude={surfaceExtrude}
               language={lang}
               interactiveSession={revolveUI.session ?? viewportSession}
               interactivePreview={revolveUI.session ? {
@@ -13769,6 +13925,7 @@ export default function App() {
               onSelectSubObject={edgeFilter.session ? () => {} : knifeUI.active ? knifeUI.select : matchUI.active ? matchUI.select : handleSelectSubObject}
               onBeginPushPull={startFaceEdit}
               onSubObjectPushPullDrag={commitFaceEdit}
+              onBeginFaceCopy={beginSubObjectFaceCopy}
               captureSignal={captureSignal}
               onCapturedImage={handleCapturedImage}
               pointsOn={pointsOn}

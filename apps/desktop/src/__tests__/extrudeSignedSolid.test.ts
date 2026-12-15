@@ -1,5 +1,5 @@
 import { expect, it } from "vitest";
-import { explicitExtrusionHeight } from "../rhino/extrusionDistance";
+import { explicitExtrusionHeight, explicitExtrusionOptions } from "../rhino/extrusionDistance";
 import { applyInteractiveTextInput, computeInteractivePreview, startInteractiveSession } from "../rhino/interactive";
 import type { CurveData, TriMeshData } from "../types/blueprint";
 
@@ -51,5 +51,21 @@ it("parses inline distances in document units, including separated suffixes, wit
   expect(explicitExtrusionHeight("Distance = 0.15 m","mm")).toBe(0.15);
   for(const args of ["0","Height=150bad","H=Infinity","Height=1e309m","Height=0.1 Height=5"]) {
     expect(explicitExtrusionHeight(args,"mm")).toBeNull();
+  }
+});
+
+it("accepts one explicit Solid choice without changing omitted command defaults", () => {
+  expect(explicitExtrusionOptions("Height=2m Solid=No", "m")).toEqual({height:2,solid:"no"});
+  expect(explicitExtrusionOptions("solid = YES H = -150 mm", "m")).toEqual({height:-.15,solid:"yes"});
+  expect(explicitExtrusionOptions("Height=2m", "m")).toEqual({height:2,solid:undefined});
+  expect(explicitExtrusionOptions("", "mm")).toEqual({height:10});
+  expect(explicitExtrusionOptions("Height=2m Both=No Direction=0,0,1 Solid=No", "m")).toEqual({height:2,solid:"no"});
+});
+it("refuses malformed, duplicate, or unsupported explicit Solid options", () => {
+  for(const args of ["2m Solid=Maybe", "2m Solid=1", "2m Solid=", "2m Solid", "2m Solid=No Solid=Yes", "2m Solid=No Solid=No"]) {
+    expect(explicitExtrusionOptions(args, "m")).toEqual({error:"solid"});
+  }
+  for(const args of ["Solid=No", "Solid=No Height=0", "Solid=No Height=2m Height=3m", "Solid=No Direction=1,0,0 Height=2m"]) {
+    expect(explicitExtrusionOptions(args, "m")).toEqual({error:"height"});
   }
 });

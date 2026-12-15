@@ -314,7 +314,7 @@ export const RHINO_COMMAND_CATALOG: RhinoCommandSpec[] = [
   c({
     name: "ExtrudeCrv", aliases: ["Ext", "Extrude"], category: "Solid",
     summary: "Extrude one selected curve along Z; closed planar profiles can form solids",
-    prompt: "ExtrudeCrv: select one visible, unlocked curve first, then pick a height or enter Height=150mm",
+    prompt: "ExtrudeCrv: select one visible, unlocked curve; pick a height or enter Height=150mm with optional Solid=Yes or Solid=No",
     options: [
       opt("Height", "number", "10"),
       opt("Direction", "vec3", "0,0,1"),
@@ -422,8 +422,8 @@ export const RHINO_COMMAND_CATALOG: RhinoCommandSpec[] = [
   }),
   c({
     name: "Cap", aliases: ["CapHoles"], category: "Solid",
-    summary: "Close one convex or orthogonal L-shaped mesh opening on an axis-aligned plane",
-    prompt: "Cap — preselect one standalone mesh with one convex or orthogonal L-shaped XY, YZ or XZ opening",
+    summary: "Close one supported planar mesh opening or both rectangular ends of one straight box shell",
+    prompt: "Cap — select one standalone mesh with a convex or orthogonal L-shaped axis-plane opening, or two matching ends of an axis-aligned rectangular shell",
   }),
   c({
     name: "BooleanSplit", aliases: [], category: "Boolean",

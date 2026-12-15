@@ -21,3 +21,23 @@ export function explicitExtrusionHeight(raw: string, units: RhinoUnitSystem): nu
   const height = parseModelLength(text, units);
   return height !== null && Math.abs(height) > 1e-12 ? height : null;
 }
+
+/** The direct ExtrudeCrv command accepts a single explicit Solid=Yes|No.
+ * Keep the legacy height parser and no-argument macro default unchanged. */
+export function explicitExtrusionOptions(raw: string, units: RhinoUnitSystem):
+  {height: number; solid?: "yes" | "no"} | {error: "solid" | "height"} {
+  if (!raw.trim()) return {height: 10};
+  const heightArgs: string[] = [];
+  let solid: "yes" | "no" | undefined;
+  for (const token of raw.trim().replace(/\s*=\s*/g, "=").split(/\s+/)) {
+    if (!/^Solid(?:=|$)/i.test(token)) {
+      heightArgs.push(token);
+      continue;
+    }
+    const value = /^Solid=(yes|no)$/i.exec(token)?.[1].toLowerCase();
+    if (solid || (value !== "yes" && value !== "no")) return {error:"solid"};
+    solid = value;
+  }
+  const height = heightArgs.length ? explicitExtrusionHeight(heightArgs.join(" "), units) : null;
+  return height === null ? {error:"height"} : {height, solid};
+}

@@ -1,3 +1,4 @@
+import { ViewportProfileSwitch } from "./ViewportProfileSwitch";
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import type { CSSProperties } from "react";
 import { StandardRibbon } from "./StandardRibbon";
@@ -169,7 +170,9 @@ export function RhinoTopToolbar(props: RhinoTopToolbarProps): JSX.Element {
 
   return (
     <div className="rhino-top-toolbar rhino-ribbon">
-      {/* 24px tab strip (Rhino 9 ribbon tab row) */}
+      {/* The profile stays reachable even when the ribbon tabs scroll. */}
+      <div className="viewport-profile-row">
+      <ViewportProfileSwitch language={lang} />
       <div
         role="tablist"
         aria-label="Rhino ribbon tabs"
@@ -261,6 +264,8 @@ export function RhinoTopToolbar(props: RhinoTopToolbarProps): JSX.Element {
             {tr("topbar.options", "Options")}
           </button>
         </span>
+      </div>
+
       </div>
 
       {/* 34px single-row icon strip body (total ribbon height ~58px) */}

@@ -54,7 +54,7 @@ export function armSketchPushPull(
   function select(hit: TriMeshData) {
     const s = current();
     if (!s?.face || !s.pick || target || s.face.kind !== "face" || s.face.controlComponent) return false;
-    const edit = s.pick(s.face, mode === "extrude", hit);
+    const edit = s.pick(s.face, mode === "extrude", hit, true);
     if (!edit?.supportsShellPreview) {
       edit?.cancel();
       return false;

@@ -461,8 +461,8 @@ export function createCurvePrimitive(
   }
 }
 
-export function extrudeCurveLocal(curve: CurveData, height: number): TriMeshData {
-  const mesh = extrudeCurveMesh(curve, { x: 0, y: 0, z: height }, true);
+export function extrudeCurveLocal(curve: CurveData, height: number, cap = true): TriMeshData {
+  const mesh = extrudeCurveMesh(curve, { x: 0, y: 0, z: height }, cap);
   mesh.name = "ExtrudeCrv";
   return mesh;
 }

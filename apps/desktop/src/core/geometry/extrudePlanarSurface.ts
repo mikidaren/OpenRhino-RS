@@ -4,6 +4,7 @@ import { crossPt, dotPt, scalePt, subPt, toVec3, type Pt } from "./math";
 import { extrudeCurveMesh } from "./meshBuilders";
 import { PLANE_EPS, projectPlanarRing } from "./planarRing";
 import { triangleMetrics } from "./triangleMetrics";
+import { rectangularCorners } from "./rectangleSurface";
 
 // Recover only the authored patch. Match duplicated render vertices exactly;
 // do not splice near misses, take the longest loop or invent a bounding box.
@@ -99,4 +100,24 @@ export function extrudePlanarSurface(
     throw Error("Cannot verify a closed solid at this height and direction.");
   return {...mesh, name:"ExtrudeSrf", layer:source.layer, color:[...source.color],
     opacity:source.opacity, roughness:source.roughness, metalness:source.metalness};
+}
+
+/**
+ * Opt-in first Push/Pull on one complete rectangular open face. Only the
+ * actual picked two-triangle surface qualifies; no inferred face from a curve,
+ * partial patch on a larger mesh or transfer from render-only geometry.
+ */
+export function prepareRectangularSurfacePull(source: TriMeshData, face: SubObjectSelection) {
+  if (!source.id || source.indices.length !== 6 || source.positions.length > 6 ||
+      new Set(source.indices).size !== source.positions.length || face.triangleIndices.length !== 2 ||
+      source.bakeSource || source.vertexColors || source.heatmapMeta) return;
+  try {
+    if (!rectangularCorners(patchRim(source,face).points)) return;
+  } catch {
+    return;
+  }
+  return (height: number): TriMeshData => {
+    const {positions,indices,normals,edges} = extrudePlanarSurface(source,height,undefined,face);
+    return {...source,positions,indices,normals,edges};
+  };
 }

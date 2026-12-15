@@ -1,6 +1,6 @@
 import { extractCoplanarFaceRegion } from "../../rhino/arch";
 import { emptyMeshData, type Pt } from "./math";
-import { extrudePlanarSurface, validatePlanarExtrusionSource } from "./extrudePlanarSurface";
+import { extrudePlanarSurface, prepareRectangularSurfacePull, validatePlanarExtrusionSource } from "./extrudePlanarSurface";
 import { expect, it } from "vitest";
 import { hasClosedTriangleShell } from "../meshVolumeGate";
 import { executeGapFillR67Command } from "./gapFillR67";
@@ -91,4 +91,32 @@ it("preflights the exact source region before requesting a distance", () => {
   expect(()=>validatePlanarExtrusionSource(owner)).toThrow(/open planar face/);
   expect(()=>validatePlanarExtrusionSource(owner,{...face,meshId:"stale"})).toThrow();
   expect({owner,source}).toEqual(before);
+});
+
+it("turns the complete picked rectangular sheet into an identical-owner closed body on either side",()=>{
+  const source={...plane(),name:"Rectangle Face",opacity:.65,roughness:.4};
+  const face=extractCoplanarFaceRegion(source,0)!;
+  const original=structuredClone(source);
+  const evaluate=prepareRectangularSurfacePull(source,face)!;
+  for(const height of [2,-2]){
+    const result=evaluate(height);
+    expect(result).toMatchObject({id:source.id,name:source.name,layer:source.layer,opacity:.65,roughness:.4});
+    expect(hasClosedTriangleShell(result)).toBe(true);
+    expect(triangleMetrics(result.positions,result.indices).signedVolume).toBeCloseTo(48,10);
+    const z=result.positions.map(p=>p[2]);
+    expect([Math.min(...z),Math.max(...z)]).toEqual([Math.min(0,height),Math.max(0,height)]);
+  }
+  for(const height of [0,NaN,Infinity])expect(()=>evaluate(height)).toThrow();
+  expect(source).toEqual(original);
+});
+
+it("does not guess a selected side from part of a face, a trapezoid or unrelated data",()=>{
+  const source=plane(), face=extractCoplanarFaceRegion(source,0)!;
+  for(const patch of [{meshId:"other"},{triangleIndices:[0]},{triangleIndices:[0,0]}, {normal:[0,0,-1] as Pt}])
+    expect(prepareRectangularSurfacePull(source,{...face,...patch})).toBeUndefined();
+  expect(prepareRectangularSurfacePull({...source,positions:[...source.positions,[0,0,3]]},face)).toBeUndefined();
+  const trapezoid={...source,positions:source.positions.map(([x,y,z]):Pt=>[x===3&&y===2?x-.5:x,y,z])};
+  expect(prepareRectangularSurfacePull(trapezoid,extractCoplanarFaceRegion(trapezoid,0)!)).toBeUndefined();
+  const solid={...makeBox(6,4,2,{x:0,y:0,z:1}),id:"box"};
+  expect(prepareRectangularSurfacePull(solid,extractCoplanarFaceRegion(solid,0)!)).toBeUndefined();
 });

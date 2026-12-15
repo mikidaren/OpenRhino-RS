@@ -973,3 +973,43 @@
 /* Command input absorbs narrowing instead of forcing the row wider. */
 .command-bar__form { min-width: 0; }
 
+
+/* Compact SketchUp-workflow rail; a separate profile, not a Rhino palette skin. */
+.sketchup-tool-strip {
+  box-sizing: border-box;
+  flex: 0 0 72px;
+  min-height: 0;
+  overflow: auto;
+  background: var(--bg-1);
+  border-right: 1px solid var(--line);
+  padding: 4px;
+}
+.sketchup-tool-strip__group {
+  display: grid;
+  grid-template-columns: repeat(2, 28px);
+  gap: 3px;
+  padding-bottom: 4px;
+  margin-bottom: 4px;
+  border-bottom: 1px solid var(--line);
+}
+.sketchup-tool-strip__button {
+  display: grid;
+  place-items: center;
+  color: inherit;
+  background: transparent;
+  border: 1px solid transparent;
+  border-radius: 4px;
+  padding: 0;
+  height: 29px;
+  cursor: pointer;
+}
+.sketchup-tool-strip__button:hover { background: #8883; }
+.sketchup-tool-strip__button[aria-pressed="true"] { background: #4499ff35; border-color: #4499ff; }
+
+.viewport-profile-row { display: flex; min-width: 0; }
+.viewport-profile-row > [role="tablist"] { flex: 1; min-width: 0; }
+.viewport-profile-switch {
+  display: flex; align-items: center; flex: none; gap: 4px;
+  margin-inline: 4px; font-size: 10px; white-space: nowrap;
+}
+.viewport-profile-switch select { font: inherit; color: inherit; background: var(--bg-1); border-color: var(--line); }
