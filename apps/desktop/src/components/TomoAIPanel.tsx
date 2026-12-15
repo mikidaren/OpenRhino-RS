@@ -51,7 +51,7 @@ export interface TomoAIPromptSignal {
   session: object;
 }
 
-type MoveReceipt = { name:string; preview:string; cancel:()=>void; run:()=>boolean };
+type MoveReceipt = { name:string; preview:string; cancel:()=>void; confirm:()=>boolean };
 
 export interface TomoAIPanelProps {
   eligibleBlock?: string | null;
@@ -788,6 +788,7 @@ export function TomoAIPanel({
   /** Abandon any in-flight plan so a late provider result cannot overwrite
    *  newer user intent; clearing loading here lets a new generation start. */
   const invalidatePendingPlan = () => {
+    move?.cancel();
     setMove(null);
     planRequestGate.invalidate();
     setLoadingPlan(false);
@@ -1480,12 +1481,17 @@ export function TomoAIPanel({
                     <div>{move.preview}</div>
                   </div>
                   <button type="button" style={runBtnStyle} onClick={()=>{
-                    const ok=move.run();
-                    setMove(null);
-                    setStatus(ok ? (zh ? "已移动所选实例。" : "Moved selected instance.") :
-                      (zh ? "选择或工程已变化，请重新规划。" : "Selection or document changed. Plan again."));
+                    try {
+                      const ok=move.confirm();
+                      setStatus(ok ? (zh ? "已移动所选实例。" : "Moved selected instance.") :
+                        (zh ? "移动未提交，请核对选集后重新预览。" : "Move not committed. Check the selection and preview again."));
+                    } catch {
+                      setStatus(zh ? "无法确认移动是否完成，请检查工程。" : "Could not verify the move. Check the document.");
+                    } finally {
+                      setMove(null);
+                    }
                   }}>{zh ? "确认移动" : "Confirm Move"}</button>
-                  <button type="button" style={secondaryBtnStyle} onClick={()=>setMove(null)}>
+                  <button type="button" style={secondaryBtnStyle} onClick={()=>{move.cancel();setMove(null);}}>
                     {zh ? "取消" : "Cancel"}
                   </button>
                 </div>

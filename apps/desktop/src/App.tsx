@@ -1365,6 +1365,7 @@ export default function App() {
         publishPatch(patch, next, nextOwners);
       }, record === "replace" ? "replace" : record ? "record" : "update");
       if (!changed) log("error","Exact solids: use ExactResize on the picked face. Mesh changes are disabled.");
+      return changed;
     },
     [documentStore, takeSnapshot, publishPatch, log],
   );
@@ -12462,7 +12463,7 @@ export default function App() {
   // this App-local closure can read the session, IDs or geometry.
   const readAiMove = useCallback(() => {
     const meshIds = selectedMeshIdsRef.current;
-    if (groupEditCtxRef.current || interactiveSessionRef.current || subObjectRef.current ||
+    if (exactRegistry.current || groupEditCtxRef.current || interactiveSessionRef.current || subObjectRef.current ||
         nativeSubDSelectionRef.current.length || chainRef.current || subDPostSelectRef.current ||
         groupsRef.current.some(group=>meshIds.some(id=>group.ids.includes(id)))) return null;
     return {

@@ -1,3 +1,4 @@
+import { DocumentStore } from "./documentStore";
 import * as transaction from "./blockTransaction";
 import { prepareBlockEdit, prepareSeparateTranslation } from "./blockTransaction";
 import {expect,it,vi} from "vitest";
@@ -32,8 +33,8 @@ it("parses only complete single translations",()=>{
 });
 it("commits exactly once on middle ID; equal names, unavailable siblings, and authored normals stay intact",()=>{
   const state=context(),before=structuredClone(state.scene);
-  const draft=prepareSelectedMove(prompt,()=>state,patch=>Object.assign(state.scene,patch));
-  expect(draft?.run()).toBe(true);expect(draft?.run()).toBe(false);
+  const draft=prepareSelectedMove(prompt,()=>state,patch=>{Object.assign(state.scene,patch);return true;});
+  expect(draft?.confirm()).toBe(true);expect(draft?.confirm()).toBe(false);
   expect(state.scene.blockInstances[1]!.insertion).toEqual([11,0,0]);
   expect(state.scene.sceneMeshes[1]!.positions[0]).toEqual([11,0,0]);
   expect(state.scene.sceneMeshes[1]!.normals).toEqual(before.sceneMeshes[1]!.normals);
@@ -48,14 +49,14 @@ it.each(["change","session","lock","revision","history","cancel","curve"])("reje
   if(kind==="history")state.historyLinks.set("c","b");
   if(kind==="cancel")draft?.cancel();
   if(kind==="curve")state.curveIds=["x"];
-  expect(draft?.run()).toBe(false);
+  expect(draft?.confirm()).toBe(false);
 });
 
 it("disambiguates same-name blocks using the insertion, without exposing IDs",()=>{
   const state=context();
   const receipt=prepareSelectedMove(prompt,()=>state,()=>{throw Error("published")});
   expect(receipt?.preview).toBe("X 5 m · (6 m, 0 m, 0 m) → (11 m, 0 m, 0 m)");
-  expect(prepareSelectedMove("Move selected block 2 ft along X",()=>state,()=>{})).toBeNull();
+  expect(prepareSelectedMove("Move selected block 2 ft along X",()=>state,()=>false)).toBeNull();
 });
 
 function floors(){
@@ -78,9 +79,9 @@ it("moves one complete separate instance in reverse selection order exactly once
     for(const p of [...m.positions,...m.edges])p[0]+=5;
   }
   expected.blockInstances[0]!.insertion[0]+=5;
-  const receipt=prepareSelectedMove(prompt,()=>s,patch=>Object.assign(s.scene,patch));
-  expect(receipt?.run()).toBe(true);
-  expect(receipt?.run()).toBe(false);
+  const receipt=prepareSelectedMove(prompt,()=>s,patch=>{Object.assign(s.scene,patch);return true;});
+  expect(receipt?.confirm()).toBe(true);
+  expect(receipt?.confirm()).toBe(false);
   expect(s.scene).toEqual(expected);
 });
 
@@ -102,7 +103,7 @@ it.each(["switch","lock","history","undo"])("invalidates multi-member receipt on
   if(kind==="lock")s.unavailable.add("a2");
   if(kind==="history")s.historyLinks.set("x","a2");
   if(kind==="undo")s.revision++;
-  expect(receipt?.run()).toBe(false);
+  expect(receipt?.confirm()).toBe(false);
 });
 
 it("does not broaden regular placements or allow a different complete owner",()=>{
@@ -143,4 +144,91 @@ it.each(["missing","partial","curve","ownership","history","locked","slots"])("h
   if(kind==="locked")s.unavailable.add("a2");
   if(kind==="slots")s.scene.blocks[0]!.meshes.pop();
   expect(selectedMoveLabel(s)).toBeNull();
+});
+
+function documentFixture() {
+  const initial=context();
+  const store=new DocumentStore<BlockScene["blockInstances"]>();
+  let instances=initial.scene.blockInstances;
+  const capture=()=>structuredClone(instances);
+  const restore=(value:typeof instances)=>{instances=value;};
+  store.commit({sceneMeshes:initial.scene.sceneMeshes},capture,()=>{},"update");
+  const read=()=>({
+    ...initial,session:store.session,revision:store.revision,
+    scene:{ ...initial.scene, sceneMeshes:store.getSnapshot().sceneMeshes,
+      sceneCurves:store.getSnapshot().sceneCurves, blockInstances:instances },
+  });
+  const publish=vi.fn((patch:Pick<BlockScene,"sceneMeshes"|"blockInstances">)=>
+    store.commit(patch,capture,()=>restore(patch.blockInstances)));
+  const prepare=()=>prepareSelectedMove(prompt,read,publish);
+  return {store,initial,read,capture,restore,publish,prepare};
+}
+
+it("publishes graph-free local Move through a single real store commit and restores both arrays together",()=>{
+  const {store,read,capture,restore,publish,prepare}=documentFixture();
+  const before=read().scene, revision=store.revision;
+  const preview=prepare()!;
+  expect(store.revision).toBe(revision);
+  expect(store.hasHistory).toBe(false);
+  expect(publish).not.toHaveBeenCalled();
+  expect(preview.confirm()).toBe(true);
+  expect(preview.confirm()).toBe(false);
+  const moved=read().scene;
+  expect(moved.blockInstances[1]!.insertion).toEqual([11,0,0]);
+  expect(moved.sceneMeshes[1]!.positions[0]).toEqual([11,0,0]);
+  for(const i of [0,2]){
+    expect(moved.blockInstances[i]).toBe(before.blockInstances[i]);
+    expect(moved.sceneMeshes[i]).toBe(before.sceneMeshes[i]);
+  }
+  expect(publish).toHaveBeenCalledTimes(1);
+  expect(store.revision).toBe(revision+1);
+  expect(store.undo(capture,restore)).toBe(true);
+  expect(read().scene).toEqual(before);
+  expect(store.undo(capture,restore)).toBe(false);
+  expect(store.redo(capture,restore)).toBe(true);
+  expect(read().scene).toEqual(moved);
+});
+
+it.each(["reopened","actual undo","same ID repick","other ID","lock","cancel"])(
+  "does not publish a local Move preview after %s",change=>{
+    const {store,initial,read,capture,restore,publish,prepare}=documentFixture();
+    if(change==="actual undo") store.commit({},capture,()=>{});
+    const preview=prepare()!;
+    if(change==="reopened"){
+      const {sceneMeshes,sceneCurves}=store.getSnapshot();
+      store.commit({exactRegistry:null,sceneMeshes,sceneCurves},capture,()=>{},"replace");
+    }
+    if(change==="actual undo") expect(store.undo(capture,restore)).toBe(true);
+    if(change==="same ID repick") initial.meshIds=["b"];
+    if(change==="other ID"){initial.meshIds=["c"];initial.unavailable.clear();}
+    if(change==="lock") initial.unavailable.add("b");
+    if(change==="cancel") preview.cancel();
+    const stable=read().scene, revision=store.revision, hasHistory=store.hasHistory;
+    expect(preview.confirm()).toBe(false);
+    expect(publish).not.toHaveBeenCalled();
+    expect(read().scene).toEqual(stable);
+    expect(store.revision).toBe(revision);
+    expect(store.hasHistory).toBe(hasHistory);
+  },
+);
+
+it("does not report success if the store refuses the patch, and never retries a spent receipt",()=>{
+  const {store,publish,prepare}=documentFixture();
+  publish.mockReturnValueOnce(false);
+  const revision=store.revision;
+  const preview=prepare()!;
+  expect(preview.confirm()).toBe(false);
+  expect(preview.confirm()).toBe(false);
+  expect(publish).toHaveBeenCalledTimes(1);
+  expect(store.revision).toBe(revision);
+  expect(store.hasHistory).toBe(false);
+});
+
+it("does not promote an ordinary loose mesh into the initial block-only capability",()=>{
+  const state=context();
+  state.scene.sceneMeshes.push({...state.scene.sceneMeshes[1]!,id:"loose"});
+  state.meshIds=["loose"];
+  const publish=vi.fn(()=>true);
+  expect(prepareSelectedMove(prompt,()=>state,publish)).toBeNull();
+  expect(publish).not.toHaveBeenCalled();
 });
