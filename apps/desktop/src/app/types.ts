@@ -36,6 +36,7 @@ export interface DocSnapshot {
   annotations?: import("../viewport/drafting").DraftingAnnotation[];
   referenceImages?: import("../core/referenceImage").ReferenceImage[];
   cadLineReferences?: import("../cad/retainedDxfArchive").RetainedDxfAssets;
+  sketchRectangleOwners?: import("./sketchRectangleOwners").SketchRectangleOwners;
   exactRegistry?: import("./rhino/exactDocument").ExactDocumentRegistry | null;
   groups?: import("../core/projectIO").OpenRhinoObjectGroup[];
   blocks?: import("../core/projectIO").OpenRhinoBlockDef[];

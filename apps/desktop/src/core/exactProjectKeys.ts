@@ -9,6 +9,10 @@ export function checkRetainedDxfProjectKeys(raw: string): void {
   checkAuthorityKeys(raw, new Set(["cadLineReferences"]), "retained CAD");
 }
 
+export function checkSketchRectangleProjectKeys(raw:string):void {
+  checkAuthorityKeys(raw,new Set(["project","sketchRectangleOwners","ownedRectangleStyles"]),"rectangle");
+}
+
 function checkAuthorityKeys(raw:string, owned:ReadonlySet<string>, kind:string):void {
   const keys: (Set<string> | null)[] = [];
   let authority = false;

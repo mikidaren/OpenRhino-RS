@@ -38,6 +38,7 @@ import {
 } from "../rhino/arch";
 import { setViewportInteractionProfile, useViewportInteractionProfile } from "../rhino/interactionPreference";
 import { setWallCutEnabled, useWallCutPreference } from "../rhino/wallCutPreference";
+import { setSuperLineFaceSplitEnabled, useSuperLineFaceSplitPreference } from "../rhino/superLineFaceSplitPreference";
 import { formatRhinoAliasText, parseRhinoAliasText } from "../rhino/options";
 import type { RhinoOptionsState, RhinoUnitSystem } from "../types/blueprint";
 import { t } from "../i18n/index";
@@ -417,6 +418,8 @@ export default function RhinoOptionsModal({
   const [collapsed, setCollapsed] = useState<Record<string, boolean>>({});
   const [modePreview, setModePreview] = useState("rendered");
   const interactionProfile = useViewportInteractionProfile();
+  const faceSplit=useSuperLineFaceSplitPreference();
+  const faceSplitLabel=lang==="zh-CN" ? "SuperLine 矩形分面（实验）" : "SuperLine rectangle split (experimental)";
   const cutPreference = useWallCutPreference();
   const cutLabel = lang === "zh-CN" ? "操作轴切割（试验）" : "Gumball Cut (experimental)";
   const [bimMode, setBimMode] = useState<boolean>(() => loadBimMode());
@@ -996,6 +999,14 @@ export default function RhinoOptionsModal({
           <option value="sketchup">SketchUp</option>
         </select>
       </Row>
+      {interactionProfile==="sketchup"&&<Row label={faceSplitLabel} hint={lang==="zh-CN"
+        ? "在未裁切的单透视图中，用 SuperLine 在新矩形的两条对边各点一下，再按 P 分别推拉。启用后新建的矩形可能需要用新版工程格式保存。"
+        : "In unclipped single Perspective, click opposite edges of a new rectangle with SuperLine, then use P on either face. New rectangles may use a newer project file format."}>
+        <Toggle label={faceSplitLabel} checked={faceSplit.enabled} onChange={enabled=>{
+          const saved=setSuperLineFaceSplitEnabled(enabled);
+          setFeedback(saved?null:(lang==="zh-CN"?"无法保存 SuperLine 分面设置。":"Cannot save the SuperLine split preference."));
+        }}/>
+      </Row>}
       <NumberRow label={tr("options.modeling.gridSnapStep", "Grid snap step")} value={options.modelingAids.gridSnapStep} min={0.01} step={0.1}
         onChange={(v) => patchAids({ gridSnapStep: v })} />
       <Row label={tr("options.modeling.orthoAngle", "Ortho snap angle")}>

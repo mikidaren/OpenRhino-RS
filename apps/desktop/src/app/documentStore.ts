@@ -2,18 +2,29 @@ import type { DocSnapshot } from "./types";
 import type { RetainedDxfAssets } from "../cad/retainedDxfArchive";
 import { DocumentHistory } from "./documentHistory";
 import { clone } from "./sceneHelpers";
+import {
+  NO_SKETCH_RECTANGLE_OWNERS, prepareWholeSketchRectangleSolid, stageSketchRectanglePairs, withoutPromotedSketchRectangle,
+  type SketchRectangleOwner,
+} from "./sketchRectangleOwners";
+import type { TriMeshData } from "../types/blueprint";
 
-type Scene = Readonly<Required<Pick<DocSnapshot,"exactRegistry"|"sceneMeshes"|"sceneCurves"|"cadLineReferences">>>;
+type Scene = Readonly<Required<Pick<DocSnapshot,"exactRegistry"|"sceneMeshes"|"sceneCurves"|"cadLineReferences"|"sketchRectangleOwners">>>;
 type Mode = "record" | "update" | "replace";
 type Frame<E> = {scene:Scene; extra:E};
+export type SketchRectanglePromotionReceipt = Readonly<{source:TriMeshData;mesh:TriMeshData;distance:number}>;
+type Promotion = NonNullable<Parameters<typeof stageSketchRectanglePairs>[3]>;
 const NO_CAD_REFERENCES=Object.freeze([]) as unknown as RetainedDxfAssets;
 
 // Exact caches are owned together with their immutable registry. Ordinary
 // mesh tools still consume mutable arrays: detach those for history only.
 function detached(scene:Scene):Scene {
   if (scene.exactRegistry) return scene;
-  const {cadLineReferences,...ordinary}=scene;
-  return Object.freeze({...clone(ordinary),cadLineReferences});
+  const {cadLineReferences,sketchRectangleOwners,...ordinary}=scene;
+  if (!sketchRectangleOwners.length) return Object.freeze({...clone(ordinary),cadLineReferences,sketchRectangleOwners});
+  const owned=new Set(sketchRectangleOwners.map(owner=>owner.meshId));
+  const sceneMeshes=scene.sceneMeshes.map(mesh=>owned.has(mesh.id)?mesh:clone(mesh));
+  Object.freeze(sceneMeshes);
+  return Object.freeze({...ordinary,sceneMeshes,sceneCurves:clone(scene.sceneCurves),cadLineReferences,sketchRectangleOwners});
 }
 
 function freezeCache(value:unknown) {
@@ -23,19 +34,33 @@ function freezeCache(value:unknown) {
   }
 }
 
-function stage(before:Scene, patch:Partial<DocSnapshot>, mode:Mode):Scene | null {
-  const {exactRegistry,sceneMeshes,sceneCurves,cadLineReferences}=patch;
+function stage(before:Scene, patch:Partial<DocSnapshot>, mode:Mode,promotion?:Promotion):Scene | null {
+  const {exactRegistry,sceneMeshes,sceneCurves,cadLineReferences,sketchRectangleOwners}=patch;
   if (before.exactRegistry && exactRegistry===undefined &&
-      (sceneMeshes || sceneCurves || patch.deletedMeshIds || patch.subdCages || patch.blockInstances || cadLineReferences)) return null;
+      (sceneMeshes || sceneCurves || patch.deletedMeshIds || patch.subdCages || patch.blockInstances || cadLineReferences || sketchRectangleOwners)) return null;
   if (mode==="replace" && (exactRegistry===undefined || !sceneMeshes || !sceneCurves))
     throw Error("Incomplete document replacement.");
-  if (exactRegistry===undefined && !sceneMeshes && !sceneCurves && !cadLineReferences) return before;
+  const rectangleOwners=sketchRectangleOwners ?? (mode==="replace" ? NO_SKETCH_RECTANGLE_OWNERS : before.sketchRectangleOwners);
+  if (rectangleOwners.length) {
+    const ids=new Set(rectangleOwners.map(owner=>owner.meshId));
+    const hits=(members?:readonly string[])=>members?.some(id=>ids.has(id));
+    if (hits(patch.deletedMeshIds) || patch.subdCages?.some(([id])=>ids.has(id)) ||
+        patch.groups?.some(group=>hits(group.ids) || hits(group.memberIds)) ||
+        patch.blockInstances?.some(block=>ids.has(block.id) || hits(block.objectIds) || hits(block.memberIds)) ||
+        patch.historyLinks?.some(link=>hits(link))) return null;
+  }
+  if (exactRegistry===undefined && !sceneMeshes && !sceneCurves && !cadLineReferences && !sketchRectangleOwners) return before;
   if (exactRegistry!==undefined && !sceneMeshes) throw Error("Missing exact display meshes.");
-  const next = Object.freeze({
+  let next:Scene = Object.freeze({
     exactRegistry:exactRegistry===undefined ? before.exactRegistry : exactRegistry,
     sceneMeshes:sceneMeshes ?? before.sceneMeshes, sceneCurves:sceneCurves ?? before.sceneCurves,
     cadLineReferences:cadLineReferences ?? (mode==="replace" ? NO_CAD_REFERENCES : before.cadLineReferences),
+    sketchRectangleOwners:rectangleOwners,
   });
+  if (rectangleOwners.length && (next.exactRegistry || next.cadLineReferences.length)) return null;
+  const paired=stageSketchRectanglePairs(before,next,mode,promotion);
+  if (!paired) return null;
+  if (paired!==next.sceneMeshes) next=Object.freeze({...next,sceneMeshes:paired});
   if (!Object.isFrozen(next.cadLineReferences)) throw Error("Unverified retained CAD references.");
   if (next.exactRegistry) {
     if (next.cadLineReferences.length) throw Error("Mixed exact and retained CAD document.");
@@ -68,7 +93,12 @@ function stage(before:Scene, patch:Partial<DocSnapshot>, mode:Mode):Scene | null
 export class DocumentStore<E> {
   readonly #history=new DocumentHistory<Frame<E>>();
   readonly #listeners=new Set<()=>void>();
-  #scene:Scene=Object.freeze({exactRegistry:null,sceneMeshes:[],sceneCurves:[],cadLineReferences:NO_CAD_REFERENCES});
+  #rectanglePromotion?:{
+    receipt:SketchRectanglePromotionReceipt;scene:Scene;owner:SketchRectangleOwner;
+    session:object;revision:number;marker:number;
+  };
+  #scene:Scene=Object.freeze({exactRegistry:null,sceneMeshes:[],sceneCurves:[],cadLineReferences:NO_CAD_REFERENCES,
+    sketchRectangleOwners:NO_SKETCH_RECTANGLE_OWNERS});
 
   get session() { return this.#history.session; }
   get revision() { return this.#history.revision; }
@@ -97,12 +127,55 @@ export class DocumentStore<E> {
     for (const listener of this.#listeners) listener();
   }
 
-  commit(patch:Partial<DocSnapshot>, capture:()=>E, publish:(next:Scene)=>void, mode:Mode="record") {
-    const next=stage(this.#scene,patch,mode);
+  #commit(patch:Partial<DocSnapshot>, capture:()=>E, publish:(next:Scene)=>void, mode:Mode,promotion?:Promotion) {
+    const next=stage(this.#scene,patch,mode,promotion);
     if (!next) return false;
+    this.#rectanglePromotion=undefined;
     this.#history.commit(()=>this.#capture(capture),()=>publish(next),mode);
     this.#install(next);
     return true;
+  }
+
+  /** Check staged owner-bearing file data before clearing any live host UI. */
+  canReplaceWithSketchRectangles(patch:Partial<DocSnapshot>) {
+    return Boolean(patch.sketchRectangleOwners?.length && stage(this.#scene,patch,"replace"));
+  }
+
+  commit(patch:Partial<DocSnapshot>,capture:()=>E,publish:(next:Scene)=>void,mode:Mode="record") {
+    return this.#commit(patch,capture,publish,mode);
+  }
+
+  /** Host still owns tool/profile/layer/pointer checks. The receipt binds only
+   * the exact certified geometry, owner and document state, never a UI choice. */
+  prepareSketchRectanglePromotion(source:TriMeshData,distance:number): SketchRectanglePromotionReceipt|undefined {
+    this.#rectanglePromotion=undefined; // A missing/new sample also revokes the previous preview.
+    const scene=this.#scene;
+    const owner=scene.sketchRectangleOwners.find(o=>o.meshId===source.id);
+    if (!owner || scene.exactRegistry || scene.cadLineReferences.length || !scene.sceneMeshes.includes(source)) return;
+    const mesh=prepareWholeSketchRectangleSolid(owner,source,distance);
+    if (!mesh) return;
+    const receipt=Object.freeze({source,mesh,distance});
+    this.#rectanglePromotion={receipt,scene,owner,session:this.session,revision:this.revision,marker:this.marker};
+    return receipt;
+  }
+
+  cancelSketchRectanglePromotion(receipt:SketchRectanglePromotionReceipt) {
+    if (this.#rectanglePromotion?.receipt===receipt) this.#rectanglePromotion=undefined;
+  }
+
+  commitSketchRectanglePromotion(
+    receipt:SketchRectanglePromotionReceipt,capture:()=>E,publish:(patch:Partial<DocSnapshot>,next:Scene)=>void,
+  ) {
+    const expected=this.#rectanglePromotion;
+    if (expected?.receipt!==receipt) return false;
+    this.#rectanglePromotion=undefined;
+    if (expected.scene!==this.#scene || expected.session!==this.session ||
+        expected.revision!==this.revision || expected.marker!==this.marker) return false;
+    const solid=clone(receipt.mesh); // A verified closed result returns to the ordinary mutable scene family.
+    const patch={sceneMeshes:this.#scene.sceneMeshes.map(mesh=>mesh===receipt.source?solid:mesh),
+      sketchRectangleOwners:withoutPromotedSketchRectangle(this.#scene.sketchRectangleOwners,expected.owner),
+      selectedMeshIds:[solid.id],selectedCurveIds:[]};
+    return this.#commit(patch,capture,next=>publish(patch,next),"record",{owner:expected.owner,source:receipt.source,solid});
   }
 
   // Slider / grip updates participate in revision checks without adding
