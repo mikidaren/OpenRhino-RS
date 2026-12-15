@@ -10,8 +10,8 @@ mod export;
 mod extrusion;
 
 pub use export::{
-    apply_param_overrides, convert_file, doc_from_json_value_with_params,
-    eval_blueprint_graph, inspect_path_with_sections, inspect_with_preview, load_any, load_blueprint,
+    apply_param_overrides, convert_file, convert_file_with_skp_options, doc_from_json_value_with_params,
+    eval_blueprint_graph, inspect_path_with_sections, inspect_with_preview, inspect_with_skp_options, load_any, load_blueprint,
     parse_section_heights,
 };
 
