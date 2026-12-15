@@ -26,6 +26,7 @@ export interface CadImportModalProps {
   parsedDoc: CadParsedDocument | null;
   dwgInfo?: DwgHeaderInfo | null;
   pilot?: {problem?: string};
+  conversionProblem?: string | null;
   zh?: boolean;
   onConfirm: (options: CadImportOptions) => void;
   onClose: () => void;
@@ -142,6 +143,7 @@ export function CadImportModal({
   parsedDoc,
   dwgInfo,
   pilot,
+  conversionProblem,
   zh = false,
   onConfirm,
   onClose,
@@ -625,6 +627,11 @@ export function CadImportModal({
             })}
           </div>
 
+          {conversionProblem && (
+            <p role="alert" style={{ margin: "12px 20px 0", color: "#f0c675", fontSize: 13, lineHeight: 1.5 }}>
+              {conversionProblem}
+            </p>
+          )}
           {/* Footer */}
           <div
             style={{

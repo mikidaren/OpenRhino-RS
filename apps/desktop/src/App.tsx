@@ -686,6 +686,7 @@ export default function App() {
     parsedDoc: CadParsedDocument | null;
     convert: typeof import("./cad/tomoCad").cadDocumentToScene;
     dwgInfo: DwgHeaderInfo | null;
+    conversionProblem?: string;
     reading?: AbortController;
     pilot?: {current: () => boolean; problem?: string};
   } | null>(null);
@@ -4169,7 +4170,19 @@ export default function App() {
       }
       const { parsedDoc, convert } = cadImportModalState;
       const meshes = allMeshesNow();
-      const res = allocateCadIds(convert(parsedDoc, options), [
+      let converted: ReturnType<typeof convert>;
+      try {
+        converted = convert(parsedDoc, options);
+      } catch (error) {
+        const limited = error instanceof Error && error.message === "CAD_INSERT_BUDGET_EXCEEDED";
+        const problem = rhinoOptionsRef.current.appearance.language === "zh-CN"
+          ? limited ? "ImportCAD：块展开超出安全上限，工程未修改。请将图纸拆分后重新导入。" : "ImportCAD：无法转换图纸，工程未修改。"
+          : limited ? "ImportCAD: block expansion exceeded the limit. No changes made. Split the drawing and try again." : "ImportCAD: conversion failed. No changes made.";
+        setCadImportModalState(prev => prev?.parsedDoc === parsedDoc ? {...prev, conversionProblem: problem} : prev);
+        log("error", problem);
+        return;
+      }
+      const res = allocateCadIds(converted, [
         ...meshes.map(m => m.id), ...deletedMeshIdsRef.current,
         ...sceneCurvesRef.current.map(c => c.id), ...annotationsRef.current.map(a => a.id),
         ...groupsRef.current.flatMap(g => g.ids),
@@ -14001,6 +14014,7 @@ export default function App() {
             open
             fileName={cadImportModalState.fileName}
             parsedDoc={cadImportModalState.parsedDoc}
+            conversionProblem={cadImportModalState.conversionProblem}
             dwgInfo={cadImportModalState.dwgInfo}
             pilot={cadImportModalState.pilot}
             zh={lang === "zh-CN"}
