@@ -30,6 +30,11 @@ export async function readSkp(
     if (!response.ok) {
       throw Error(response.error || "SKP reader failed");
     }
+    const { meshes, curves, skipped, warnings } = response.result;
+    if (!meshes.length && !curves.length) {
+      const detail = skipped[0]?.reason || warnings[0] || "Check that the file contains visible faces or edges.";
+      throw Error(`No importable SketchUp geometry. ${detail}`);
+    }
     return response.result;
   } finally {
     clearTimeout(timer);
