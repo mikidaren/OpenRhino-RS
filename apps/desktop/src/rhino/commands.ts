@@ -427,9 +427,9 @@ export const RHINO_COMMAND_CATALOG: RhinoCommandSpec[] = [
   }),
   c({
     name: "BooleanSplit", aliases: [], category: "Boolean",
-    summary: "Boolean split into difference and intersection pieces (Rhino 6)",
-    prompt: "BooleanSplit - select two solids, press Enter/Space (handled by gapFillR68)",
-    options: [opt("Point", "vec3", "0,0,0"), opt("Normal", "vec3", "0,0,1")],
+    summary: "Legacy solid split; no verified closed result is available",
+    prompt: "BooleanSplit is unavailable. No geometry changes.",
+    options: [],
   }),
   c({
     name: "FilletEdge", aliases: ["FilletEdges"], category: "Solid",
@@ -2430,7 +2430,7 @@ export const RHINO_COMMAND_CATALOG: RhinoCommandSpec[] = [
   c({ name: "MeshBooleanUnion", aliases: [], category: "Boolean", summary: "Mesh boolean union of two meshes (Rhino 6)", prompt: "MeshBooleanUnion - select two meshes, press Enter/Space", options: [] }),
   c({ name: "MeshBooleanDifference", aliases: [], category: "Boolean", summary: "Mesh boolean difference: first minus second (Rhino 6)", prompt: "MeshBooleanDifference - select two meshes, press Enter/Space", options: [] }),
   c({ name: "MeshBooleanIntersection", aliases: [], category: "Boolean", summary: "Mesh boolean intersection of two meshes (Rhino 6)", prompt: "MeshBooleanIntersection - select two meshes, press Enter/Space", options: [] }),
-  c({ name: "MeshBooleanSplit", aliases: [], category: "Boolean", summary: "Split a mesh by another mesh (Rhino 6)", prompt: "MeshBooleanSplit - select two meshes, press Enter/Space", options: [] }),
+  c({ name: "MeshBooleanSplit", aliases: [], category: "Boolean", summary: "Legacy mesh split; no verified closed result is available", prompt: "MeshBooleanSplit is unavailable. No geometry changes.", options: [] }),
   c({ name: "MeshIntersect", aliases: [], category: "Analysis", summary: "Compute intersection curves between two meshes (Rhino 6)", prompt: "MeshIntersect - select two meshes, press Enter/Space", options: [] }),
   c({ name: "MeshRepair", aliases: [], category: "Edit", summary: "Repair a mesh: weld, cull degenerates, fix winding, fill holes (Rhino 6)", prompt: "MeshRepair options - Tolerance or press Enter/Space (select a mesh)", options: [opt("Tolerance", "number", "0.0001")] }),
   c({ name: "ExtrudeMesh", aliases: [], category: "Solid", summary: "Extrude a mesh along a direction (Rhino 6)", prompt: "ExtrudeMesh options - Height/Direction or press Enter/Space (select a mesh)", options: [opt("Height", "number", "5"), opt("Direction", "vec3", "0,0,1")] }),
@@ -2473,7 +2473,7 @@ export const RHINO_COMMAND_CATALOG: RhinoCommandSpec[] = [
   c({ name: "ShowEndsOff", aliases: [], category: "Analysis", summary: "Remove ShowEnds markers (Rhino 6)", prompt: "ShowEndsOff - press Enter/Space", options: [] }),
   c({ name: "JoinCopy", aliases: [], category: "Solid", summary: "Join copies of selected meshes into a new mesh (Rhino 6)", prompt: "JoinCopy - select meshes, press Enter/Space", options: [] }),
   c({ name: "JoinEdge", aliases: [], category: "Edit", summary: "Join curves edge-to-edge, or join/weld meshes (Rhino 6)", prompt: "JoinEdge options - Tolerance or press Enter/Space (select curves or meshes)", options: [opt("Tolerance", "number", "0.1")] }),
-  c({ name: "Boolean2Objects", aliases: [], category: "Boolean", summary: "Boolean operation between two objects (Rhino 6)", prompt: "Boolean2Objects options - Operation=Union|Difference|Intersection|Split (select two solids)", options: [opt("Operation", "string", "Split")] }),
+  c({ name: "Boolean2Objects", aliases: [], category: "Boolean", summary: "Legacy two-object Boolean; no verified closed result is available", prompt: "Boolean2Objects is unavailable. No geometry changes.", options: [] }),
   c({ name: "FlatShade", aliases: [], category: "Display", summary: "Set flat (per-face) shading on meshes (Rhino 6)", prompt: "FlatShade - select a mesh, press Enter/Space", options: [] }),
 
   // ---- Wave R6-9A: Rhino 6.0 Workflow, Viewports, Layers, Blocks & Drafting Order (workflowCommandsR69.ts) ----

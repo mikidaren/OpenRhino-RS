@@ -1120,62 +1120,6 @@ export const GAP_FILL_R68_COMMAND_NAMES: string[] = [
   "booleansplit", "flatshade",
 ];
 
-function meshBooleanClassify(
-  c: NormCtx,
-  o: Opts,
-  cmd: string,
-): boolean {
-  const sel = c.selectedMeshes();
-  const pool = sel.length >= 2 ? sel : c.meshes().slice(-2);
-  const A = pool[0];
-  const B = pool[1];
-  if (!A || !B) {
-    c.log("info", `${cmd}: select two solids/meshes first.`);
-    return true;
-  }
-  const labelOf =
-    cmd === "meshbooleanunion" ? "MeshBooleanUnion" :
-    cmd === "meshbooleandifference" ? "MeshBooleanDifference" :
-    cmd === "meshbooleanintersection" ? "MeshBooleanIntersection" :
-    cmd === "meshbooleansplit" ? "MeshBooleanSplit" :
-    cmd === "booleansplit" ? "BooleanSplit" : "Boolean2Objects";
-  let op = "split";
-  if (cmd === "meshbooleanunion") op = "union";
-  else if (cmd === "meshbooleandifference") op = "difference";
-  else if (cmd === "meshbooleanintersection") op = "intersection";
-  else if (cmd === "boolean2objects") {
-    const raw = o.str(["Operation", "Op", "Mode"], "Split").toLowerCase();
-    op = raw.includes("union") ? "union" : raw.includes("diff") ? "difference" : raw.includes("intersect") ? "intersection" : "split";
-  }
-  const aTris = meshTriPts(A);
-  const bTris = meshTriPts(B);
-  const aIn: TriPts[] = [];
-  const aOut: TriPts[] = [];
-  const bIn: TriPts[] = [];
-  const bOut: TriPts[] = [];
-  for (const t of aTris) (pointInMesh(triCentroid(t), B) ? aIn : aOut).push(t);
-  for (const t of bTris) (pointInMesh(triCentroid(t), A) ? bIn : bOut).push(t);
-  const emit = (tris: TriPts[], name: string) => {
-    if (tris.length === 0) return;
-    c.addMesh(rebuildLike(B, tris, name, false), name);
-  };
-  if (op === "union") {
-    emit([...aOut, ...bOut], `${A.name}_Union_${B.name}`);
-    c.log("result", `${labelOf}: union of ${A.name} + ${B.name} — ${aOut.length + bOut.length} faces kept by centroid classification (inside faces ${aIn.length + bIn.length} dropped). Rims follow the input tessellation in the preview fallback.`);
-  } else if (op === "difference") {
-    emit(aOut, `${A.name}_Minus_${B.name}`);
-    c.log("result", `${labelOf}: ${A.name} − ${B.name} — ${aOut.length} faces outside kept, ${aIn.length} inside dropped.`);
-  } else if (op === "intersection") {
-    emit([...aIn, ...bIn], `${A.name}_Intersect_${B.name}`);
-    c.log("result", `${labelOf}: intersection of ${A.name} ∩ ${B.name} — ${aIn.length + bIn.length} faces kept.`);
-  } else {
-    emit(aOut, `${A.name}_SplitOutside`);
-    emit(aIn, `${A.name}_SplitInside`);
-    c.log("result", `${labelOf}: ${A.name} split by ${B.name} into ${aOut.length}-face outside and ${aIn.length}-face inside pieces.`);
-  }
-  return true;
-}
-
 export function executeGapFillR68Command(cmdLower: string, rawArgs: string, ctx: GapFillR68Ctx): boolean {
   const cmd = cmdLower.trim().replace(/^_+/, "").toLowerCase();
   if (!GAP_FILL_R68_COMMAND_NAMES.includes(cmd)) return false;
@@ -1324,9 +1268,12 @@ export function executeGapFillR68Command(cmdLower: string, rawArgs: string, ctx:
     case "meshbooleansplit":
     case "booleansplit":
     case "boolean2objects": {
-      const done = meshBooleanClassify(c, o, cmd);
-      rememberMeshes();
-      return done;
+      // These legacy operations have no verified closed-result transaction.
+      // Do not infer operands or persist centroid-classified triangle fragments.
+      const name = cmd === "meshbooleansplit" ? "MeshBooleanSplit" :
+        cmd === "booleansplit" ? "BooleanSplit" : "Boolean2Objects";
+      c.log("error", `${name}: 当前无法生成经验证的闭合布尔结果，未修改模型。No verified closed Boolean result is available; no geometry changed.`);
+      return true;
     }
     case "meshintersect":
     case "clash": {
