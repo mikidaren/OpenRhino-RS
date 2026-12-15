@@ -586,7 +586,9 @@ export function findOsnapHit(
     return { point: [point[0], point[1], point[2]], screenX: sx, screenY: sy, dist2, camDepth };
   };
   const byKind = new Map<Exclude<OsnapKind, "Grid">, OsnapCandidateHit[]>();
+  let nearestDiscrete2 = Infinity;
   const pushHit = (kind: Exclude<OsnapKind, "Grid">, hit: OsnapCandidateHit) => {
+    if (kind !== "Near") nearestDiscrete2 = Math.min(nearestDiscrete2, hit.dist2);
     const list = byKind.get(kind);
     if (list) list.push(hit);
     else byKind.set(kind, [hit]);
@@ -713,7 +715,12 @@ export function findOsnapHit(
     }
   }
 
-  // Keep the existing kind policy. Within one kind, choose the nearest
+  // TOMO3D policy: retain the existing kind order only within 2 CSS px
+  // of the nearest discrete snap. Near is a continuous fallback, never
+  // the reference that would suppress a preferred discrete candidate.
+  const kindSlackPx = 2;
+  const discreteLimit2 = (Math.sqrt(nearestDiscrete2) + kindSlackPx) ** 2;
+  // Within one kind, choose the nearest
   // CSS-pixel location, then the frontmost indistinguishable detail. A
   // remote third depth must not rescale the contest. Anchor the cluster
   // once: a chain of half-pixel neighbours must not pull the result away.
@@ -727,8 +734,10 @@ export function findOsnapHit(
     for (const c of candidates) {
       if (screenOrder(c, anchor) < 0) anchor = c;
     }
+    if (kind !== "Near" && anchor.dist2 > discreteLimit2) continue;
     let best = anchor;
     for (const c of candidates) {
+      if (kind !== "Near" && c.dist2 > discreteLimit2) continue;
       const dx = c.screenX - anchor.screenX, dy = c.screenY - anchor.screenY;
       if (dx * dx + dy * dy > overlapPx * overlapPx) continue;
       if (c.camDepth < best.camDepth ||
