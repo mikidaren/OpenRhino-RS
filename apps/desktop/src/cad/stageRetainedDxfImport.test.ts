@@ -24,7 +24,7 @@ it("stages visible lines in shared original coordinates and keeps standalone geo
   expect(r.report.paperRecords).toBe(1);
 });
 it("refuses a mixed hidden/unchecked root, nested unsupported definitions, and unrepresented style overrides",()=>{
-  const arc=[0,"ARC",8,"OFF",10,0,20,0,40,1,50,0,51,90];
+  const arc=[0,"ARC",8,"OFF",10,0,20,0,40,1,50,0,51,90,210,0,220,1,230,0];
   expect(stageRetainedDxfImport(drawing([...put(),...arc]),{includeLayers:["Walls"]})).toMatchObject({kind:"unsupported",reason:"mixed-model",detail:"ARC"});
   expect(stageRetainedDxfImport(drawing(put(),[...line("0"),...arc]))).toMatchObject({kind:"unsupported",reason:"mixed-model",detail:"INSERT"});
   for (const tags of [[62,1],[420,1],[6,"DASHED"],[370,100],[440,0],[70,2,44,4]]) {

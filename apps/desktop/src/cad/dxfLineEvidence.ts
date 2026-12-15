@@ -39,9 +39,29 @@ function insert(tags:Tags) {
   };
 }
 
-function ordinary(kind:string,tags:Tags) {
+function declaredDecimal(tags:Tags,code:number) {
+  const values=tags.get(code);
+  if (values?.length!==1 || !/^[+-]?(?:\d+(?:\.\d*)?|\.\d+)(?:e[+-]?\d+)?$/i.test(values[0])) return NaN;
+  return Number(values[0]);
+}
+
+function circularNeighbor(kind:string,tags:Tags) {
+  const radius=declaredDecimal(tags,40);
+  const center=[declaredDecimal(tags,10),declaredDecimal(tags,20),tags.has(30)?declaredDecimal(tags,30):0];
+  if (!Number.isFinite(radius) || !(radius>0) || !center.every(Number.isFinite)) return false;
+  if (kind==="CIRCLE") return !tags.has(50) && !tags.has(51);
+  const a=declaredDecimal(tags,50), b=declaredDecimal(tags,51);
+  if (!(a>=0 && a<=360 && b>=0 && b<=360)) return false;
+  const difference=b-a, sweep=difference>0 ? difference : difference+360;
+  // Match the ordinary converter's near-full-circle cutoff. Equal ends
+  // describe no unambiguous ARC, rather than an implicitly full circle.
+  return sweep>0 && sweep<360-180e-6/Math.PI;
+}
+
+function ordinary(kind:string,tags:Tags,editableRoot=false) {
   if (kind==="INSERT") return insert(tags).ok;
   if (!zero(tags,39,60,67,210,220) || number(tags,230,1)!==1 || !supportedStyle(tags)) return false;
+  if (kind==="ARC" || kind==="CIRCLE") return editableRoot && circularNeighbor(kind,tags);
   if (kind==="LINE") {
     return [10,20,11,21].every(code=>tags.has(code)) && point(tags).every(Number.isFinite) &&
       point(tags,11).every(Number.isFinite);
@@ -93,10 +113,10 @@ export function inspectDxfLineEvidence(source:string) {
     } else if (section==="ENTITIES") {
       if (number(tags,67)===1) { paper++; return; }
       modelRecords++;
-      if (!ordinary(kind,tags)) uncertifiedRootKinds.set(kind,(uncertifiedRootKinds.get(kind) ?? 0)+1);
+      if (!ordinary(kind,tags,true)) uncertifiedRootKinds.set(kind,(uncertifiedRootKinds.get(kind) ?? 0)+1);
       if (kind==="INSERT") roots.push(insert(tags));
     }
-    if ((section==="ENTITIES" || section==="BLOCKS") && kind && !ordinary(kind,tags)) {
+    if ((section==="ENTITIES" || section==="BLOCKS") && kind && !ordinary(kind,tags,section==="ENTITIES")) {
       nonLineRecords.set(kind,(nonLineRecords.get(kind) ?? 0)+1);
     }
   }

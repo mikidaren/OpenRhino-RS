@@ -2,6 +2,7 @@ import {
   BufferAttribute, Color, Group, InstancedBufferAttribute,
   InstancedBufferGeometry, LineSegments, ShaderMaterial, SRGBColorSpace,
 } from "three";
+import { referenceStrokeContrast } from "./referenceStrokeContrast";
 import type { DxfLineReference } from "./retainedDxfLines";
 import { inspectRetainedDxfLinePreview, type LeafBatch } from "./retainedDxfLineLayout";
 
@@ -52,9 +53,28 @@ export function buildRetainedDxfLinePreview(ref:DxfLineReference) {
     geometry.instanceCount=batch.instances;
     instances.set(label,{written:0,geometry});
     const [r,g,b]=ref.layers[batch.layer].color;
+    const original=new Color().setRGB(r/255,g/255,b/255,SRGBColorSpace);
+    const neutral=Math.max(r,g,b)-Math.min(r,g,b)<=12;
     const material=new ShaderMaterial({vertexShader,fragmentShader,toneMapped:false,
-      uniforms:{strokeColor:{value:new Color().setRGB(r/255,g/255,b/255,SRGBColorSpace)}}});
+      uniforms:{strokeColor:{value:original.clone()}}});
     const object=new LineSegments(geometry,material);
+    if (neutral) {
+      let br=NaN,bg=NaN,bb=NaN;
+      object.onBeforeRender=(_renderer,scene)=>{
+        const backdrop=scene.background;
+        const uniform=material.uniforms.strokeColor.value as Color;
+        if (!(backdrop instanceof Color)) {
+          if (Number.isNaN(br)) return;
+          br=NaN;
+          uniform.copy(original);
+        } else if (backdrop.r!==br || backdrop.g!==bg || backdrop.b!==bb) {
+          br=backdrop.r;bg=backdrop.g;bb=backdrop.b;
+          uniform.copy(referenceStrokeContrast(original,backdrop,true));
+        } else return;
+        // Three may reuse the same program across adjacent preview batches.
+        material.uniformsNeedUpdate=true;
+      };
+    }
     // LineSegments.raycast does not apply our instance transforms.
     object.raycast=()=>{};
     object.frustumCulled=false;
