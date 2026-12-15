@@ -429,7 +429,7 @@ export default function Viewport3D({
   axisLock,
   wallCut,
   interactiveSession = null,
-  interactivePreview = null,
+  interactivePreview: requestedInteractivePreview = null,
   onViewportPickPoint,
   onViewportHoverPoint,
   onInteractiveFinish,
@@ -599,6 +599,11 @@ export default function Viewport3D({
   /* Q-9B: winning SmartTrack snap label for the OSnap HUD badge (cyan). */
   const [smartTrackHud, setSmartTrackHud] = useState<{ label: string } | null>(null);
   const [hoverScreen, setHoverScreen] = useState<{ x: number; y: number } | null>(null);
+  // An invalid normal ray or leaving the canvas clears hoverScreen.
+  // Don't show a distance that is no longer pickable in this view.
+  const interactivePreview = interactiveSession?.pickConstraint.kind === "surface-distance" && hoverScreen === null
+    ? null
+    : requestedInteractivePreview;
   const [pushPullUi, setPushPullUi] = useState<{ distance: number; x: number; y: number; label?: string } | null>(null);
   /* Q-25B: heatmap legend dismissed per current heatmap title. */
   const [dismissedHeatmapTitle, setDismissedHeatmapTitle] = useState<string | null>(null);
@@ -4794,7 +4799,10 @@ export default function Viewport3D({
           const rectanglePlane = sessionRef.current?.rectanglePlane;
           if ((rectanglePlane || down.sessionAtDown?.rectanglePlane) && down.sessionAtDown !== sessionRef.current) return;
           if (axisLock.current && down.sessionAtDown !== axisLock.current.session) return;
-          const canReusePick = !rectanglePlane && !axisLock.current && !down.facePlane &&
+          const surfacePick = sessionRef.current?.pickConstraint.kind === "surface-distance" ||
+            down.sessionAtDown?.pickConstraint.kind === "surface-distance";
+          if (surfacePick && down.sessionAtDown !== sessionRef.current) return;
+          const canReusePick = !surfacePick && !rectanglePlane && !axisLock.current && !down.facePlane &&
             cachedPick !== null &&
             cachedPick.cplane === cplaneRef.current &&
             cachedPick.pane === down.pane &&
@@ -4864,13 +4872,23 @@ export default function Viewport3D({
           cb.onSelectLight?.(null);
           cb.onSelectAnnotation?.(null);
         }
+        // SketchUp Select replaces the whole ordinary selection, not just
+        // the clicked geometry type. Mixed groups already own both channels.
+        const replaceWhole = down.interactionProfile === "sketchup" && mode === "replace" &&
+          !down.sessionAtDown && !sessionRef.current;
         if (
           pickedBoth.curveId &&
           (!pickedBoth.meshId || pickedBoth.curveDistance <= pickedBoth.meshDistance)
         ) {
-          if (!cb.onPickMixedGroup?.(pickedBoth.curveId, mode)) cb.onSelectCurves?.([pickedBoth.curveId], mode);
+          if (!cb.onPickMixedGroup?.(pickedBoth.curveId, mode)) {
+            if (replaceWhole) cb.onSelectMeshes?.([], "replace");
+            cb.onSelectCurves?.([pickedBoth.curveId], mode);
+          }
         } else if (pickedBoth.meshId) {
-          if (!cb.onPickMixedGroup?.(pickedBoth.meshId, mode)) cb.onSelectMeshes?.([pickedBoth.meshId], mode);
+          if (!cb.onPickMixedGroup?.(pickedBoth.meshId, mode)) {
+            if (replaceWhole) cb.onSelectCurves?.([], "replace");
+            cb.onSelectMeshes?.([pickedBoth.meshId], mode);
+          }
         } else {
           /* Wave P-4H2: no mesh/curve hit -> try light / annotation gizmos. */
           const aux = pickLightOrAnnotationAt(e.clientX, e.clientY, down.pane);

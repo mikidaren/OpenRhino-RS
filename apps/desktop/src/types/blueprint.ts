@@ -377,7 +377,8 @@ export interface SnapHit {
 
 export type PickConstraint =
   | { kind: "cplane" }
-  | { kind: "height"; basePoint: [number, number, number] };
+  | { kind: "height"; basePoint: [number, number, number] }
+  | { kind: "surface-distance"; basePoint: [number, number, number]; axis: [number, number, number] };
 
 export interface InteractivePreview {
   curves: CurveData[];
