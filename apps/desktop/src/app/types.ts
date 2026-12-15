@@ -31,6 +31,7 @@ export interface LayerState {
 }
 
 export interface DocSnapshot {
+  commentGroups?: import("../core/projectIO").OpenRhinoCommentGroup[];
   layerIsolation?: import("../cad/layerIsolation").LayerIsolationState | null;
   annotations?: import("../viewport/drafting").DraftingAnnotation[];
   referenceImages?: import("../core/referenceImage").ReferenceImage[];
