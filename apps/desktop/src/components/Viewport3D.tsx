@@ -429,7 +429,7 @@ export default function Viewport3D({
   axisLock,
   wallCut,
   interactiveSession = null,
-  interactivePreview = null,
+  interactivePreview: requestedInteractivePreview = null,
   onViewportPickPoint,
   onViewportHoverPoint,
   onInteractiveFinish,
@@ -599,6 +599,11 @@ export default function Viewport3D({
   /* Q-9B: winning SmartTrack snap label for the OSnap HUD badge (cyan). */
   const [smartTrackHud, setSmartTrackHud] = useState<{ label: string } | null>(null);
   const [hoverScreen, setHoverScreen] = useState<{ x: number; y: number } | null>(null);
+  // An invalid normal ray or leaving the canvas clears hoverScreen.
+  // Don't show a distance that is no longer pickable in this view.
+  const interactivePreview = interactiveSession?.pickConstraint.kind === "surface-distance" && hoverScreen === null
+    ? null
+    : requestedInteractivePreview;
   const [pushPullUi, setPushPullUi] = useState<{ distance: number; x: number; y: number; label?: string } | null>(null);
   /* Q-25B: heatmap legend dismissed per current heatmap title. */
   const [dismissedHeatmapTitle, setDismissedHeatmapTitle] = useState<string | null>(null);
