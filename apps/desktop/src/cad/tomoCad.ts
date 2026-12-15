@@ -1381,9 +1381,17 @@ export function cadDocumentToScene(doc: CadParsedDocument, options?: CadImportOp
   const scale = opts.unitScaleOverride !== undefined ? num(opts.unitScaleOverride, 1) : insunitsToMeters(doc.insunits);
   const includeSet = opts.includeLayers ? new Set(opts.includeLayers) : null;
 
+  // INSERT entities reference blocks; expand them (with rotation/scale/translation)
+  // before tessellating so block geometry reaches the scene.
+  const sceneEntities = expandInserts(doc.entities ?? [], doc.blocks ?? {}, 0, warnings);
+
   let originOffset: P3 = [0, 0, 0];
-  if (opts.centerToOrigin && doc.bounds.valid) {
-    originOffset = [(doc.bounds.min[0] + doc.bounds.max[0]) / 2, (doc.bounds.min[1] + doc.bounds.max[1]) / 2, doc.bounds.min[2]];
+  if (opts.centerToOrigin) {
+    // Use the already-expanded source once, before any layer filter.
+    const bounds = doc.entityBreakdown.INSERT ? computeBounds(sceneEntities, scale) : doc.bounds;
+    if (bounds.valid) originOffset = [
+      (bounds.min[0] + bounds.max[0]) / 2, (bounds.min[1] + bounds.max[1]) / 2, bounds.min[2],
+    ];
   }
   const ox = originOffset[0], oy = originOffset[1], oz = originOffset[2];
   const tp = (p: P3): P3 => [(p[0] - ox) * scale, (p[1] - oy) * scale, (p[2] - oz) * scale];
@@ -1396,10 +1404,6 @@ export function cadDocumentToScene(doc: CadParsedDocument, options?: CadImportOp
   const layerSummary = new Map<string, CadLayerSummary>();
   for (const l of doc.layers) layerSummary.set(l.name, l);
   const includedLayers = doc.layers.filter((l) => !includeSet || includeSet.has(l.name));
-
-  // INSERT entities reference blocks; expand them (with rotation/scale/translation)
-  // before tessellating so block geometry reaches the scene.
-  const sceneEntities = expandInserts(doc.entities ?? [], doc.blocks ?? {}, 0, warnings);
 
   const layerRgb = (layerName: string, e: CadEntity): Rgb => {
     const l = layerSummary.get(layerName);

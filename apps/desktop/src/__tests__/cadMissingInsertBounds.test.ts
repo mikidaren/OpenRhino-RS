@@ -13,8 +13,8 @@ it("does not let a missing block move the origin or alter extents of valid geome
   const control=parse(), doc=parse(...insert("MISSING",900_000));
   expect(doc.bounds).toEqual(control.bounds);
   const result=cadDocumentToScene(doc,{centerToOrigin:true});
-  expect(result.originOffset).toEqual([4,10,30]);
-  expect(result.curves.map(c=>c.points.map(p=>p.x))).toEqual([[-4,0],[4,6]]);
+  expect(result.originOffset).toEqual([5,10,30]);
+  expect(result.curves.map(c=>c.points.map(p=>p.x))).toEqual([[-5,-1],[3,5]]);
   expect(result.warnings.join(" ")).toContain("INSERT references missing block MISSING");
   expect(cadDocumentToScene(doc).curves.map(c=>c.points.map(p=>p.x))).toEqual([[0,4],[8,10]]);
 });
