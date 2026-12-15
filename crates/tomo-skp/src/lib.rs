@@ -129,11 +129,21 @@ pub struct SkpSkippedItem {
     pub reason: String,
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub enum SkpFormatFamily {
+    Classic,
+    Vff,
+    Unknown,
+}
+
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct SkpInspectSummary {
     pub version: String,
-    pub is_vff: bool,
+    /// None means the container could not be established; JSON null, not false.
+    pub is_vff: Option<bool>,
+    pub format_family: SkpFormatFamily,
     pub definition_count: usize,
     pub layer_count: usize,
     pub material_count: usize,
@@ -171,7 +181,7 @@ fn contains_utf16le(haystack: &[u8], needle: &str) -> bool {
 /// Read the two length-delimited UTF-16LE header records used by both
 /// Classic and VFF. A version is a short, complete {major.minor.build}
 /// token, never a scan of the model payload.
-fn parse_version_from_header(bytes: &[u8]) -> Option<String> {
+fn version_header_record(bytes: &[u8]) -> Option<(String, &[u8])> {
     fn record(bytes: &[u8]) -> Option<(String, &[u8])> {
         if !bytes.starts_with(&[0xff, 0xfe, 0xff]) {
             return None;
@@ -193,7 +203,7 @@ fn parse_version_from_header(bytes: &[u8]) -> Option<String> {
     if label != "SketchUp Model" {
         return None;
     }
-    let (version, _) = record(rest)?;
+    let (version, remainder) = record(rest)?;
     let body = version.strip_prefix('{')?.strip_suffix('}')?;
     let parts: Vec<&str> = body.split('.').collect();
     if parts.len() != 3 || parts.iter().any(|p| {
@@ -201,7 +211,40 @@ fn parse_version_from_header(bytes: &[u8]) -> Option<String> {
     }) {
         return None;
     }
-    Some(version)
+    Some((version, remainder))
+}
+
+fn parse_version_from_header(bytes: &[u8]) -> Option<String> {
+    version_header_record(bytes).map(|(version, _)| version)
+}
+
+/// Classify only successfully decoded files whose bounded header and
+/// container agree. The VFF trailer follows the two UTF-16 records; the
+/// complete 13-byte trailer and ZIP local-header magic are required.
+fn format_family(bytes: &[u8], model: Option<&openskp::SkpModel>) -> SkpFormatFamily {
+    let Some(model) = model else { return SkpFormatFamily::Unknown; };
+    let Some((version, rest)) = version_header_record(bytes) else {
+        return SkpFormatFamily::Unknown;
+    };
+    if model.version != version {
+        return SkpFormatFamily::Unknown;
+    }
+    let major = version.trim_start_matches('{').split('.').next()
+        .and_then(|v| v.parse::<u32>().ok());
+    if rest.starts_with(b"VFF") {
+        if matches!(major, Some(n) if n >= 21)
+            && rest.starts_with(b"VFF\x08\x00\x01\x00")
+            && rest.get(13..17) == Some(b"PK\x03\x04")
+        {
+            SkpFormatFamily::Vff
+        } else {
+            SkpFormatFamily::Unknown
+        }
+    } else if matches!(major, Some(3..=20)) && openskp::internal::is_legacy(bytes) {
+        SkpFormatFamily::Classic
+    } else {
+        SkpFormatFamily::Unknown
+    }
 }
 
 /// Prefer the decoder's structured version when the header confirms it.
@@ -314,18 +357,25 @@ pub fn inspect_skp_bytes(bytes: &[u8]) -> Result<SkpInspectSummary, SkpError> {
             "does not begin with a SketchUp MFC or VFF header".into(),
         ));
     }
-    let is_vff = bytes.starts_with(b"SketchUp") || bytes.starts_with(b"VFF");
+
 
     // Try to gather shallow counts from openskp; fall back to zero counts if
     // parsing fails (inspect must tolerate a truncated file).
     let model = openskp::parse_skp(bytes, &openskp::observability::ParseOptions::default()).ok();
     let version = resolved_version(bytes, model.as_ref().map(|m| m.version.as_str()));
+    let format_family = format_family(bytes, model.as_ref());
+    let is_vff = match format_family {
+        SkpFormatFamily::Vff => Some(true),
+        SkpFormatFamily::Classic => Some(false),
+        SkpFormatFamily::Unknown => None,
+    };
     let (definition_count, layer_count, material_count, page_count) =
         model.as_ref().map(model_counts).unwrap_or((0, 0, 0, 0));
 
     Ok(SkpInspectSummary {
         version,
         is_vff,
+        format_family,
         definition_count,
         layer_count,
         material_count,
@@ -1261,13 +1311,14 @@ mod tests {
     fn t24_version_defaults() {
         let s = SkpInspectSummary {
             version: "v".into(),
-            is_vff: true,
+            is_vff: Some(true),
+            format_family: SkpFormatFamily::Vff,
             definition_count: 0,
             layer_count: 0,
             material_count: 0,
             page_count: 0,
         };
-        assert!(s.is_vff);
+        assert_eq!(s.is_vff, Some(true));
     }
 
     #[test]
