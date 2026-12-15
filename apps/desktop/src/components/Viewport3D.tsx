@@ -494,7 +494,9 @@ export default function Viewport3D({
   const sceneRef = useRef<THREE.Scene | null>(null);
   const cadRenderOwnerRef = useRef<ReturnType<typeof createCadReferenceRenderOwner> | null>(null);
   const [cadRenderState, setCadRenderState] = useState<CadReferenceRenderState>("empty");
-  const cadAssets = exactOrigins ? undefined : cadLineReferences;
+  // A retained drawing is an independent scene sibling, not an editable
+  // mesh or a preview. A changed exact origin must not remove or rebuild it.
+  const cadAssets = cadLineReferences;
   const cadClipped = !!(clippingPlane?.enabled || clippingSections?.some(section=>section.enabled));
   const cadRenderInputs = useRef({assets:cadAssets,clipped:cadClipped,authored:false,importBounds});
   cadRenderInputs.current = {assets:cadAssets,clipped:cadClipped,importBounds,
@@ -6331,8 +6333,7 @@ export default function Viewport3D({
 
       {!!cadLineReferences?.length && <div role="status" className="vp-chip"
         style={{position:"absolute",bottom:36,left:12,zIndex:7,pointerEvents:"none"}}>
-        {exactOrigins ? (isZh ? "精确模型中不显示 CAD 参照" : "CAD reference unavailable in exact mode")
-          : cadClipped ? (isZh ? "剖切时隐藏只读 CAD 参照" : "Read-only CAD reference hidden while clipping")
+        {cadClipped ? (isZh ? "剖切时隐藏只读 CAD 参照" : "Read-only CAD reference hidden while clipping")
           : cadRenderState === "failed" ? (isZh ? "CAD 参照显示失败，数据仍保留" : "CAD reference could not be displayed; data retained")
           : cadRenderState === "context-lost" ? (isZh ? "图形上下文已丢失，CAD 参照仍保留" : "Graphics context lost; CAD reference data retained")
           : cadRenderState === "ready" ? (isZh ? "只读 CAD 参照" : "Read-only CAD reference")
