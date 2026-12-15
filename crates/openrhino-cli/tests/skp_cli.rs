@@ -202,3 +202,31 @@ fn cli_skp_hidden_tags_units_and_non_skp_regression() {
     assert!(output.exists());
     assert!(err(invoke("inspect",&obj,None,&["--include-hidden-layers"])).contains("only to SKP inputs"));
 }
+
+#[test]
+fn cli_skp_unknown_metadata_and_output_name_boundaries() {
+    let t=Temp::new();
+    let truncated=t.path("unknown.skp");
+    let mut bytes=Vec::new();
+    for token in ["SketchUp Model","{25.0.571}"] {
+        bytes.extend([0xff,0xfe,0xff,token.encode_utf16().count() as u8]);
+        bytes.extend(token.encode_utf16().flat_map(u16::to_le_bytes));
+    }
+    fs::write(&truncated,&bytes).unwrap();
+    let message=err(invoke("inspect",&truncated,None,&[]));
+    assert!(message.contains("\"isVff\":null")&&message.contains("\"formatFamily\":\"unknown\""),"{message}");
+    let output=t.path("unknown.json");
+    let message=err(invoke("convert",&truncated,Some(&output),&[]));
+    assert!(message.contains("\"isVff\":null"),"{message}");
+    assert!(!output.exists());
+
+    let source=t.path("normal.skp");
+    fixture(&source,true,false,false);
+    let original=fs::read(&source).unwrap();
+    assert!(err(invoke("convert",&source,Some(&source),&[])).contains("unsupported output format"));
+    assert_eq!(fs::read(&source).unwrap(),original);
+    let no_ext=t.path("no-extension");
+    fs::write(&no_ext,b"do not replace").unwrap();
+    assert!(err(invoke("convert",&source,Some(&no_ext),&[])).contains("unsupported output format"));
+    assert_eq!(fs::read(&no_ext).unwrap(),b"do not replace");
+}
