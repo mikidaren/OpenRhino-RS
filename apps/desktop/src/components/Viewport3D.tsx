@@ -935,20 +935,20 @@ export default function Viewport3D({
     return found && !union.isEmpty() ? union : null;
   }
 
-  function fitPaneToBox(pane: PaneState, box: THREE.Box3, usePresetDir: boolean) {
+  function fitPaneToBox(pane: PaneState, box: THREE.Box3, usePresetDir: boolean, fit: "default" | "import" = "default") {
     const { w, h } = containerSize();
     const rect = paneRectForPreset(pane.preset, w, h);
     const aspect = rect.width / Math.max(1, rect.height);
-    fitCameraToBounds(pane, box, usePresetDir, aspect);
+    fitCameraToBounds(pane, box, usePresetDir, aspect, fit);
   }
 
-  function fitPanes(box: THREE.Box3 | null, usePresetDir: boolean) {
+  function fitPanes(box: THREE.Box3 | null, usePresetDir: boolean, fit: "default" | "import" = "default") {
     if (!box) return;
     const presets =
       layoutRef.current === "4view" ? FOUR_PRESETS : [cameraPresetRef.current];
     for (const preset of presets) {
       const pane = panesRef.current.get(preset);
-      if (pane) fitPaneToBox(pane, box, usePresetDir);
+      if (pane) fitPaneToBox(pane, box, usePresetDir, fit);
     }
   }
 
@@ -3956,7 +3956,7 @@ export default function Viewport3D({
   useEffect(() => {
     if (!importBounds) return;
     const { min, max } = importBounds;
-    fitPanes(new THREE.Box3(new THREE.Vector3(...min), new THREE.Vector3(...max)), false);
+    fitPanes(new THREE.Box3(new THREE.Vector3(...min), new THREE.Vector3(...max)), false, "import");
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [importBounds]);
 
