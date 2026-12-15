@@ -16,3 +16,7 @@ openrhino-geom.workspace = true
 openrhino-blueprint.workspace = true
 openrhino-nurbs.workspace = true
 openrhino-subd.workspace = true
+tomo-skp.workspace = true
+
+[dev-dependencies]
+openskp = { git = "https://github.com/iamahsanmehmood/openskp", tag = "v1.9.0" }
