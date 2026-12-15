@@ -135,6 +135,7 @@ import {
 } from "../viewport/cameraController";
 import type { PaneState } from "../viewport/cameraController";
 import { selectionMode } from "../viewport/selectionGesture";
+import { frontContextHit, type FrontHit } from "../viewport/frontContextHit";
 import { meshPickTargets, curvePickTargets } from "../viewport/objectPickTargets";
 import { viewportRightAction, type ViewportContextPosition } from "../viewport/viewportContext";
 import { pickViewKey } from "../viewport/navigationPick";
@@ -245,7 +246,7 @@ export interface Viewport3DProps {
   onSelectMeshes?: (ids: string[], mode: "replace" | "add" | "toggle" | "remove") => void;
   onSelectCurves?: (ids: string[], mode: "replace" | "add" | "toggle" | "remove") => void;
   onRepeatLastCommand?: () => void;
-  onOpenViewportMenu?: (position:ViewportContextPosition) => void;
+  onOpenViewportMenu?: (position:ViewportContextPosition, hit?:FrontHit) => void;
   onOpenMmbPopup?: (pos: { x: number; y: number }) => void;
   onCursorMove?: (pos: [number, number, number]) => void;
   blockAxisDeg?: number;
@@ -963,20 +964,13 @@ export default function Viewport3D({
   /* ---------------------------------------------------------------- */
   /* Picking, marquee, cursor raycast                                  */
   /* ---------------------------------------------------------------- */
-  function pickMeshAndCurveAt(
-    clientX: number,
-    clientY: number,
-    preset: CameraPreset,
-  ): { meshId: string | null; curveId: string | null; meshDistance: number; curveDistance: number; curvePoint?: THREE.Vector3 } {
-    const none = { meshId: null, curveId: null, meshDistance: Infinity, curveDistance: Infinity };
+  function modelRayAt(clientX: number, clientY: number, preset: CameraPreset) {
     const pane = panesRef.current.get(preset);
-    if (!pane) return none;
+    if (!pane) return null;
     const ndc = ndcForClient(clientX, clientY, preset);
-    if (!ndc) return none;
+    if (!ndc) return null;
     pane.camera.updateMatrixWorld();
     pane.camera.updateProjectionMatrix();
-    const locked = new Set(lockedRef.current);
-    const lockedCurves = new Set(lockedCurveRef.current);
     const ray = new THREE.Raycaster();
     const camDist = pane.camera.position.distanceTo(pane.target);
     // Parallel views zoom by frustum size, not distance to the target.
@@ -990,6 +984,36 @@ export default function Viewport3D({
     }
     ray.setFromCamera(ndc, pane.camera);
 
+    return ray;
+  }
+
+  function contextHitAt(x: number, y: number, preset: CameraPreset): FrontHit {
+    if (paneAtClient(x, y) !== preset || clippingPlaneRef.current?.enabled ||
+        gumballRef.current?.pick(x, y)) return { kind: "blocked" };
+    const ray = modelRayAt(x, y, preset);
+    if (!ray) return { kind: "blocked" };
+    const aux = pickLightOrAnnotationAt(x, y, preset);
+    if (aux.lightId || aux.annotationId) return { kind: "blocked" };
+    // Visible locked or filtered objects must occlude, not disappear from, this pick.
+    const empty = new Set<string>();
+    const meshes = meshPickTargets(recordsRef.current, empty, true, true, passesMeshSelectionFilter);
+    const curves = curvePickTargets(pickCurvesRef.current, empty, true);
+    return frontContextHit(ray.intersectObjects(meshes, false), ray.intersectObjects(curves, false),
+      (type, id) => type === "mesh"
+        ? !lockedRef.current.includes(id) && passesMeshSelectionFilter(id)
+        : !lockedCurveRef.current.includes(id) && passesSelectionFilter("curve", selectionFilterRef.current));
+  }
+
+  function pickMeshAndCurveAt(
+    clientX: number,
+    clientY: number,
+    preset: CameraPreset,
+  ): { meshId: string | null; curveId: string | null; meshDistance: number; curveDistance: number; curvePoint?: THREE.Vector3 } {
+    const none = { meshId: null, curveId: null, meshDistance: Infinity, curveDistance: Infinity };
+    const ray = modelRayAt(clientX, clientY, preset);
+    if (!ray) return none;
+    const locked = new Set(lockedRef.current);
+    const lockedCurves = new Set(lockedCurveRef.current);
     let meshId: string | null = null;
     let meshDistance = Infinity;
     const filter = selectionFilterRef.current;
@@ -4344,7 +4368,9 @@ export default function Viewport3D({
         const activeSession = sessionRef.current;
         const action = viewportRightAction(down, e, dist, down.sessionAtDown === activeSession);
         if (action === "menu" && !activeSession) {
-          cb.onOpenViewportMenu?.({ x: e.clientX, y: e.clientY });
+          if (down.interactionProfile !== interactionProfileRef.current) return;
+          cb.onOpenViewportMenu?.({ x: e.clientX, y: e.clientY }, down.interactionProfile === "sketchup"
+            ? contextHitAt(e.clientX, e.clientY, down.pane) : undefined);
         } else if (action === "command") {
           if (!activeSession) cb.onRepeatLastCommand?.();
           else if (activeSession.canFinishWithEnter) cb.onInteractiveFinish?.();
