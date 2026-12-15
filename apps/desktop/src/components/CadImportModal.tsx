@@ -27,6 +27,7 @@ export interface CadImportModalProps {
   dwgInfo?: DwgHeaderInfo | null;
   pilot?: {problem?: string};
   conversionProblem?: string | null;
+  readProblem?: string;
   zh?: boolean;
   onConfirm: (options: CadImportOptions) => void;
   onClose: () => void;
@@ -144,6 +145,7 @@ export function CadImportModal({
   dwgInfo,
   pilot,
   conversionProblem,
+  readProblem,
   zh = false,
   onConfirm,
   onClose,
@@ -784,14 +786,24 @@ export function CadImportModal({
   /* ----- Fallback: nothing parsed and no binary-DWG info ----- */
   return (
     <div style={overlayStyle} role="presentation" onMouseDown={(e) => e.target === e.currentTarget && onClose()}>
-      <div style={{ ...panelStyle, width: "min(520px, 95vw)" }} role="dialog" aria-modal="true" aria-label={isZh ? "导入 CAD" : "Import CAD"}>
-        {header(isZh ? "导入 CAD" : "Import CAD", isZh ? "导入 CAD" : "Import CAD", fileName)}
+      <div style={{ ...panelStyle, width: "min(520px, 95vw)" }} role="dialog" aria-modal="true"
+        onKeyDown={readProblem ? (event) => {
+          if (event.key !== "Escape" || event.nativeEvent.isComposing) return;
+          event.preventDefault();
+          event.stopPropagation();
+          onClose();
+        } : undefined}
+        aria-label={readProblem ? (isZh ? "无法读取 DXF" : "Cannot read DXF") : (isZh ? "导入 CAD" : "Import CAD")}>
+        {header(readProblem ? "无法读取 DXF" : "导入 CAD", readProblem ? "Cannot read DXF" : "Import CAD", fileName)}
         <div style={{ padding: "40px 24px", textAlign: "center", color: "#93a0b1", fontSize: 13, lineHeight: 1.6 }}>
           <FileCode2 size={30} style={{ color: "#5b6b7d", marginBottom: 12 }} />
-          <div>{isZh ? "尚未解析到可导入的 CAD 文档。" : "No CAD document has been parsed yet."}</div>
+          {readProblem ? <div role="alert" style={{ color: "#f0c675", overflowWrap: "anywhere" }}>
+            <div>{fileName}</div>
+            <div>{readProblem}</div>
+          </div> : <div>{isZh ? "尚未解析到可导入的 CAD 文档。" : "No CAD document has been parsed yet."}</div>}
         </div>
         <div style={{ display: "flex", justifyContent: "flex-end", padding: "16px 24px" }}>
-          <button type="button" onClick={onClose} style={{ ...batchButtonStyle, padding: "8px 18px", fontSize: 13 }}>
+          <button type="button" autoFocus={!!readProblem} onClick={onClose} style={{ ...batchButtonStyle, padding: "8px 18px", fontSize: 13 }}>
             {isZh ? "关闭" : "Close"}
           </button>
         </div>

@@ -31,7 +31,7 @@ import { copiedArchProps } from "./app/copiedArchProps";
 import { stageAffineSubDCages } from "./app/affineSubDCages";
 import { useLoftSubD } from "./rhino/useLoftSubD";
 import { ChunkSuspense as Suspense, endColdStart } from "./app/chunkRecovery";
-import { lazy, useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
+import { lazy, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
 import type { ChangeEvent, CSSProperties, PointerEvent as ReactPointerEvent } from "react";
 import {
   Activity,
@@ -688,6 +688,7 @@ export default function App() {
     convert: typeof import("./cad/tomoCad").cadDocumentToScene;
     dwgInfo: DwgHeaderInfo | null;
     conversionProblem?: string;
+    readProblem?: string;
     reading?: AbortController;
     pilot?: {current: () => boolean; problem?: string};
   } | null>(null);
@@ -4076,9 +4077,11 @@ export default function App() {
         closeCadImport();
       };
       if (pilot && /\.dwg$/i.test(file.name)) window.addEventListener("keydown", cancel, true);
+      let convertForReadProblem: typeof import("./cad/tomoCad").cadDocumentToScene | undefined;
       try {
         const [source, { inspectDwgBytes, parseDxfText, cadDocumentToScene: convert }] =
           await Promise.all([readCadSource(file), import("./cad/tomoCad")]);
+        convertForReadProblem = convert;
         if (reader.signal.aborted) return;
         const buffer = source.initial;
         const bytes = new Uint8Array(buffer);
@@ -4154,10 +4157,18 @@ export default function App() {
         );
       } catch (error) {
         if (reader.signal.aborted) return;
-        setCadImportModalState(null);
-        log("error", error instanceof Error && error.message === DXF_ENCODING_ERROR
-          ? `ImportCAD: ${file.name} · ${dxfEncodingGuidance(lang === "zh-CN")}`
-          : `ImportCAD: failed to read ${file.name}.`);
+        if (error instanceof Error && error.message === DXF_ENCODING_ERROR) {
+          if (!current()) {
+            if (cadRead.current === reader) closeCadImport();
+            return;
+          }
+          const readProblem = dxfEncodingGuidance(lang === "zh-CN");
+          if (convertForReadProblem) setCadImportModalState({ convert: convertForReadProblem, fileName: file.name, parsedDoc: null, dwgInfo: null, readProblem });
+          log("error", `ImportCAD: ${file.name} · ${readProblem}`);
+        } else {
+          setCadImportModalState(null);
+          log("error", `ImportCAD: failed to read ${file.name}.`);
+        }
       }
       finally { window.removeEventListener("keydown", cancel, true); }
     },
@@ -11510,10 +11521,21 @@ export default function App() {
   }, [runCommand]);
 
   /* ---------------- viewport callbacks ---------------- */
+  const sketchupGroupEdit = useRef(false);
   const handleExitGroupEdit = useCallback(() => {
+    if (groupEditCtxRef.current && (sketchupGroupEdit.current || viewportInteractionProfile() === "sketchup")) {
+      // Inside a group, a click can select just one child. That edit-local
+      // selection must not still authorize object commands after closing it.
+      selectedMeshIdsRef.current = [];
+      selectedCurveIdsRef.current = [];
+      setSelectedMeshIds([]);
+      setSelectedCurveIds([]);
+      handleClearSubObject();
+    }
+    sketchupGroupEdit.current = false;
     groupEditCtxRef.current = null;
     setGroupEditCtx(null);
-  }, []);
+  }, [handleClearSubObject]);
 
   const handleDoubleClickMesh = useCallback(
     (hitId: string | null) => {
@@ -11523,6 +11545,10 @@ export default function App() {
         blockInstancesRef.current,
         groupEditCtxRef.current,
       );
+      if (groupEditCtxRef.current && !next) {
+        handleExitGroupEdit();
+        return;
+      }
       groupEditCtxRef.current = next;
       setGroupEditCtx(next);
       if (next) {
@@ -11536,7 +11562,7 @@ export default function App() {
         );
       }
     },
-    [allMeshesNow, log],
+    [allMeshesNow, handleExitGroupEdit, log],
   );
 
   const releaseComponentPick = useCallback(() => {
@@ -12297,13 +12323,12 @@ export default function App() {
       return;
     }
     if (groupEditCtxRef.current) {
-      groupEditCtxRef.current = null;
-      setGroupEditCtx(null);
+      handleExitGroupEdit();
       return;
     }
     selectedMeshIdsRef.current = [];
     setSelectedMeshIds([]);
-  }, [activePrompt, cancelInteractiveSession, cancelPrompt, closeMmb, layoutOpen, mmbOpen, namedViewsOpen, optionsOpen, shortcutsOpen, finishChain, stopSubDPostSelect, syncNativeSubDSelection, handleClearSubObject]);
+  }, [activePrompt, cancelInteractiveSession, cancelPrompt, closeMmb, layoutOpen, mmbOpen, namedViewsOpen, optionsOpen, shortcutsOpen, finishChain, stopSubDPostSelect, syncNativeSubDSelection, handleClearSubObject, handleExitGroupEdit]);
 
   const handleDeleteSmart = useCallback(() => {
     const chain=chainRef.current;
@@ -12684,6 +12709,14 @@ export default function App() {
   // Only the ordinary scene may authorize a Cut. Never infer targets
   // from the viewport's post-filtered display meshes or another preview.
   const interactionProfile = useViewportInteractionProfile();
+  useLayoutEffect(() => {
+    // Changing navigation in Options does not end an edit or convert a
+    // child pick into a top-level selection. Once a context uses SketchUp,
+    // it keeps the same safe exit rule until closed.
+    if (!groupEditCtx) sketchupGroupEdit.current = false;
+    else if (interactionProfile === "sketchup") sketchupGroupEdit.current = true;
+  }, [groupEditCtx, interactionProfile]);
+
 
   const contextSelection = () => ({ meshIds: selectedMeshIdsRef.current, curveIds: selectedCurveIdsRef.current });
   function openViewportMenu(position: ViewportContextPosition, hit?: FrontHit) {
@@ -14018,6 +14051,7 @@ export default function App() {
             fileName={cadImportModalState.fileName}
             parsedDoc={cadImportModalState.parsedDoc}
             conversionProblem={cadImportModalState.conversionProblem}
+            readProblem={cadImportModalState.readProblem}
             dwgInfo={cadImportModalState.dwgInfo}
             pilot={cadImportModalState.pilot}
             zh={lang === "zh-CN"}
