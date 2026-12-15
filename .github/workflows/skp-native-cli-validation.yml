@@ -1,0 +1,26 @@
+name: SKP native executable targeted cloud validation
+on:
+  push:
+    branches: [astra/skp-native-cli-cloud-validation]
+permissions:
+  contents: read
+jobs:
+  cli:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - name: Lock product SHA and run real executable tests
+        shell: bash
+        run: |
+          set -euo pipefail
+          echo "PRODUCT_SHA=9fb885afe0233ee180be0d2a4ae0562a0c7296f6"
+          git grep -n -E 'is_vff|isVff|SkpInspectSummary' -- ':!*.lock' || test "$?" -eq 1
+          cargo test -p openrhino-cli --test skp_cli -- --nocapture
+      - name: Public TestUp pinned CLI probe
+        shell: bash
+        run: |
+          set -euo pipefail
+          cargo build -p openrhino-cli --bin openrhino
+          target="$(cargo metadata --no-deps --format-version 1 | python3 -c 'import json,sys; print(json.load(sys.stdin)["target_directory"])')"
+          python3 crates/openrhino-cli/tests/skp_public_probe.py --bin "$target/debug/openrhino"
