@@ -158,8 +158,8 @@ function documentFixture() {
     scene:{ ...initial.scene, sceneMeshes:store.getSnapshot().sceneMeshes,
       sceneCurves:store.getSnapshot().sceneCurves, blockInstances:instances },
   });
-  const publish=vi.fn((patch:Pick<BlockScene,"sceneMeshes"|"blockInstances">)=>
-    store.commit(patch,capture,()=>restore(patch.blockInstances)));
+  const publish=vi.fn((patch:Pick<BlockScene,"sceneMeshes"> & Partial<Pick<BlockScene,"blockInstances">>)=>
+    store.commit(patch,capture,()=>{if(patch.blockInstances) restore(patch.blockInstances);}));
   const prepare=()=>prepareSelectedMove(prompt,read,publish);
   return {store,initial,read,capture,restore,publish,prepare};
 }
@@ -224,7 +224,7 @@ it("does not report success if the store refuses the patch, and never retries a 
   expect(store.hasHistory).toBe(false);
 });
 
-it("does not promote an ordinary loose mesh into the initial block-only capability",()=>{
+it("does not move a loose mesh without the host’s audited mesh scope",()=>{
   const state=context();
   state.scene.sceneMeshes.push({...state.scene.sceneMeshes[1]!,id:"loose"});
   state.meshIds=["loose"];

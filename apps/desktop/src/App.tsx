@@ -12465,17 +12465,22 @@ export default function App() {
     const meshIds = selectedMeshIdsRef.current;
     if (exactRegistry.current || groupEditCtxRef.current || interactiveSessionRef.current || subObjectRef.current ||
         nativeSubDSelectionRef.current.length || chainRef.current || subDPostSelectRef.current ||
+        selectedLightIdRef.current || selectedAnnotationIdRef.current || selectedClippingSectionIdRef.current ||
+        blueprintFocusRef.current ||
         groupsRef.current.some(group=>meshIds.some(id=>group.ids.includes(id)))) return null;
     return {
       session:documentStore.session, revision:documentStore.revision, meshIds,
       curveIds:selectedCurveIdsRef.current, historyLinks:historyLinksRef.current,
       scene:{blocks:blocksRef.current, blockInstances:blockInstancesRef.current,
         sceneMeshes:sceneMeshesRef.current, sceneCurves:sceneCurvesRef.current},
+      loose:{layers:layersRef.current,groups:groupsRef.current,previews:resultRef.current?.meshes ?? []},
       unavailable:new Set([...lockedMeshIdsRef.current,...hiddenMeshIdsRef.current,
-        ...deletedMeshIdsRef.current,...subdCagesRef.current.keys()]),
+        ...deletedMeshIdsRef.current,...subdCagesRef.current.keys(),
+        ...documentStore.getSnapshot().sketchRectangleOwners.map(owner=>owner.meshId)]),
     };
   }, [selectedMeshIds,selectedCurveIds,sceneMeshes,sceneCurves,hiddenMeshIds,lockedMeshIds,
-    deletedMeshIds,groupEditCtx,subObjectSelection,nativeSubDSelection]);
+    deletedMeshIds,groupEditCtx,subObjectSelection,nativeSubDSelection,layers,groups,result,
+    selectedLightId,selectedAnnotationId,selectedClippingSectionId]);
   const prepareAiMove = useCallback((prompt:string)=>
     prepareSelectedMove(prompt,readAiMove,patch=>commit(patch)),[commit,readAiMove]);
   const eligibleAiBlock = useMemo(() => tomoAIOpen ? selectedMoveLabel(readAiMove()) : null,
