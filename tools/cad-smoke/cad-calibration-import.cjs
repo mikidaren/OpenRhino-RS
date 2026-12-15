@@ -157,7 +157,11 @@ async function run(){
     await ai.getByRole("textbox",{name:"Natural-language plan prompt"}).fill("给我按照图纸建模");
     await ai.getByRole("button",{name:"Generate Plan"}).click();
     await ai.getByText("Drawing units are not verified.",{exact:false}).waitFor();
-    assert.equal(await ai.getByRole("textbox",{name:"Command script (editable)"}).inputValue(),"");
+    const draftScript=ai.getByRole("textbox",{name:"Command script (editable)"});
+    if(await draftScript.count()) assert.equal(await draftScript.inputValue(),"");
+    assert.equal(await ai.getByRole("button",{name:"Confirm extrusion",exact:true}).count(),0);
+    const run=ai.getByRole("button",{name:"Run",exact:true});
+    if(await run.count()) assert(await run.isDisabled());
     assert.deepEqual(await save(),imported,"AI must not use the import scale as evidence");
     await command("Undo");
     await rows.last().filter({hasText:"reverted the last change"}).waitFor();
