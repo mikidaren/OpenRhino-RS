@@ -1,3 +1,4 @@
+import { simpleBoxDimensionHint } from "../ai/simpleBoxIntent";
 import { drawingInputNotice } from "../ai/drawingIntent";
 import { reviewLines, reviewSources } from "../ai/reviewReading";
 import { measurementHint, selectionElevation } from "../ai/selectedElevation";
@@ -47,6 +48,7 @@ import { createPlanRequestGate } from "../ai/planRequest";
 export interface RhinoAIPromptSignal {
   seq: number;
   prompt: string;
+  session: object;
 }
 
 type MoveReceipt = { name:string; preview:string; cancel:()=>void; run:()=>boolean };
@@ -56,7 +58,8 @@ export interface RhinoAIPanelProps {
   prepareMove?: (prompt:string)=>MoveReceipt|null;
   open: boolean;
   onClose: () => void;
-  onRunCommand: (cmd: string) => void;
+  onRunCommand: (cmd: string) => boolean | void;
+  isCurrentProject?: () => boolean;
   language?: AppLanguage;
   /** `RhinoAI Prompt="…"` from the command line lands here (seq-gated). */
   promptSignal?: RhinoAIPromptSignal | null;
@@ -263,11 +266,12 @@ function generateLegacyRhinoAIScript(prompt: string): string[] {
  * Public API kept for full backwards compatibility: TOMO AI plans locally
  * over the built-in MikiRhino-style skills (deterministic, zero API key).
  */
-export function generateRhinoAIScript(prompt: string): string[] {
-  if (asksToMove(prompt)) return [];
-  const plan = planTomoAiLocal(prompt, BUILTIN_TOMO_SKILLS);
-  if (plan.needsDrawingInput) return [];
+function localPlanScript(prompt:string, plan:ReturnType<typeof planTomoAiLocal>):string[] {
+  if (asksToMove(prompt) || plan.needsDrawingInput || plan.needsBoxDimensions) return [];
   return plan.commands.length > 0 ? plan.commands : generateLegacyRhinoAIScript(prompt);
+}
+export function generateRhinoAIScript(prompt: string): string[] {
+  return localPlanScript(prompt,planTomoAiLocal(prompt,BUILTIN_TOMO_SKILLS));
 }
 
 /* ------------------------------------------------------------------ */
@@ -744,6 +748,7 @@ export function RhinoAIPanel({
   open,
   onClose,
   onRunCommand,
+  isCurrentProject,
   language = "en",
   promptSignal = null,
   selectedCount = 0,
@@ -813,11 +818,13 @@ export function RhinoAIPanel({
     planRequestGate.invalidate();
     setLoadingPlan(false);
     if (promptSignal.prompt.trim()) {
+      const plan=planTomoAiLocal(promptSignal.prompt,BUILTIN_TOMO_SKILLS);
       setPrompt(promptSignal.prompt);
-      setScript(generateRhinoAIScript(promptSignal.prompt));
+      setScript(localPlanScript(promptSignal.prompt,plan));
       setPlanSummary(null);
       setPlanNotes([]);
       setStatus(drawingInputNotice(promptSignal.prompt, zh) ??
+        (plan.needsBoxDimensions ? simpleBoxDimensionHint(zh) : null) ??
         (asksToMove(promptSignal.prompt) ? moveHelpFor(promptSignal.prompt) : zh ? "已按指令生成脚本 — 点击 Run 执行。" : "Script generated from command — press Run to execute."));
     }
     // Surface the generated preview for a new AI command invocation.
@@ -837,16 +844,24 @@ export function RhinoAIPanel({
 
   useEffect(() => () => planRequestGate.invalidate(), [planRequestGate]);
 
-  const runLines = (lines: string[]): number => {
+  const runLines = (lines: string[]) => {
     const runnable = lines.map((l) => l.trim()).filter((l) => l && !l.startsWith("#"));
-    for (const line of runnable) onRunCommand(line);
-    return runnable.length;
+    let count = 0;
+    for (const line of runnable) {
+      if (onRunCommand(line) === false) return { count, stale: true };
+      count++;
+    }
+    return { count, stale: false };
   };
 
   const runScript = () => {
     if (move) return;
     invalidatePendingPlan();
-    const count = runLines(script);
+    const { count, stale } = runLines(script);
+    if (stale) {
+      setStatus(zh ? "工程已切换，不再提交旧计划的命令。请重新规划。" : "Project changed. Old plan commands are no longer submitted. Plan again.");
+      return;
+    }
     setStatus(
       count > 0
         ? zh
@@ -860,8 +875,10 @@ export function RhinoAIPanel({
 
   const undo = () => {
     invalidatePendingPlan();
-    onRunCommand("Undo");
-    setStatus(zh ? "已撤销上一步命令。" : "Undid the last command.");
+    const sent = onRunCommand("Undo") !== false;
+    setStatus(sent
+      ? (zh ? "已请求撤销，请在命令栏核对结果。" : "Undo requested. Check the command bar for the result.")
+      : (zh ? "工程已切换，未提交撤销。" : "Project changed. No undo was submitted."));
   };
 
   const clearPlan = () => {
@@ -910,7 +927,7 @@ export function RhinoAIPanel({
 
   /** BYOK plan generation with local fallback + diagnostics. */
   const generatePlan = async () => {
-    if (loadingPlan || !prompt.trim()) return;
+    if (loadingPlan || !prompt.trim() || isCurrentProject?.() === false) return;
     const notice = drawingInputNotice(prompt, zh);
     if (notice) {
       clearPlan();
@@ -922,7 +939,7 @@ export function RhinoAIPanel({
       return;
     }
     clearPlan();
-    const requestId = planRequestGate.begin();
+    const requestId = planRequestGate.begin(isCurrentProject);
     setLoadingPlan(true);
     setPlanNotes([]);
     try {

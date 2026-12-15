@@ -117,3 +117,19 @@ describe('createPlanRequestGate', () => {
     expect(appliedRight).toEqual(['right']);
   });
 });
+
+it('drops a deferred result when its originating project is replaced, even before panel cleanup', async () => {
+  const gate = createPlanRequestGate();
+  let currentSession = 4;
+  const originatingSession = currentSession;
+  const stale = deferred<string>();
+  const id = gate.begin(() => currentSession === originatingSession);
+  const applied: string[] = [];
+  const pending = settle(gate, id, stale, applied);
+  expect(gate.isCurrent(id)).toBe(true);
+  currentSession++;
+  stale.resolve('old project Box');
+  await pending;
+  expect(applied).toEqual([]);
+  expect(gate.isCurrent(id)).toBe(false);
+});
