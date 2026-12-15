@@ -23,12 +23,18 @@ jobs:
       - name: Test Rust workspace crates
         run: cargo test --workspace --exclude openrhino-desktop
 
-      - name: Install & Build Frontend
+      - name: Install frontend dependencies
         working-directory: apps/desktop
-        run: |
-          npm install
-          npm test
-          npm run build
+        run: npm ci
+
+      # Separate steps keep a successful Vite build from masking a failed test.
+      - name: Test frontend
+        working-directory: apps/desktop
+        run: npm test
+
+      - name: Build frontend
+        working-directory: apps/desktop
+        run: npm run build
 
       - name: Check Tauri Desktop Crate (Windows)
         working-directory: apps/desktop/src-tauri
