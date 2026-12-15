@@ -77,6 +77,8 @@ import CommandBar from "./components/CommandBar";
 import { isSketchViewportTool, sketchKey } from "./viewport/sketchKeys";
 import { commandPhysicalText, isCommandImeKey } from "./rhino/commandPhysicalKeys";
 import type { ActivePromptState } from "./components/CommandBar";
+import { contextTargetCommands, planContextTarget, type ContextPlan } from "./viewport/contextTarget";
+import type { FrontHit } from "./viewport/frontContextHit";
 import type { ViewportContextPosition } from "./viewport/viewportContext";
 const ViewportContextMenu = lazy(() => import("./components/ViewportContextMenu"));
 const MiddleMousePopup = lazy(() => import("./components/MiddleMousePopup"));
@@ -745,7 +747,9 @@ export default function App() {
   const [focusRequest, setFocusRequest] = useState<{ seq: number; seedText?: string } | undefined>(undefined);
 
 
-  const [viewportMenu, setViewportMenu] = useState<ViewportContextPosition | null>(null);
+  const [viewportMenu, setViewportMenu] = useState<(ViewportContextPosition & {
+    context?: { plan: ContextPlan; session: object; revision: number };
+  }) | null>(null);
   const closeViewportMenu = useCallback(() => setViewportMenu(null), []);
   const [mmbOpen, setMmbOpen] = useState(false);
   const [mmbPosition, setMmbPosition] = useState({ x: 160, y: 140 });
@@ -12491,6 +12495,41 @@ export default function App() {
   // Only the ordinary scene may authorize a Cut. Never infer targets
   // from the viewport's post-filtered display meshes or another preview.
   const interactionProfile = useViewportInteractionProfile();
+
+  const contextSelection = () => ({ meshIds: selectedMeshIdsRef.current, curveIds: selectedCurveIdsRef.current });
+  function openViewportMenu(position: ViewportContextPosition, hit?: FrontHit) {
+    if (contextBusy || interactiveSessionRef.current || chainRef.current || subDPostSelectRef.current) return;
+    if (interactionProfile !== "sketchup") return setViewportMenu(position);
+    if (!hit || hit.kind === "blocked") return;
+    let plan: ContextPlan = { kind: "view" };
+    if (hit.kind === "picked") {
+      const ids = expandSelectionForGroupsAndBlocks([hit.id], groupsRef.current, blockInstancesRef.current, null);
+      const meshes = new Set(allMeshesNow().map(m => m.id));
+      const curves = new Set(sceneCurvesRef.current.map(c => c.id));
+      const meshIds: string[] = [], curveIds: string[] = [];
+      for (const id of ids) {
+        // Avoid partial group selection, duplicate namespaces and stale render IDs.
+        if (meshes.has(id) === curves.has(id)) return;
+        if (meshes.has(id)) {
+          if (hiddenMeshIdsRef.current.includes(id) || lockedMeshIdsRef.current.includes(id)) return;
+          meshIds.push(id);
+        } else {
+          if (hiddenCurveIdsRef.current.includes(id) || lockedCurveIdsRef.current.includes(id)) return;
+          curveIds.push(id);
+        }
+      }
+      plan = planContextTarget({ ...hit, owner: { meshIds, curveIds } }, contextSelection());
+      if (plan.kind !== "picked") return;
+      if (plan.action === "replace") {
+        blueprintFocusRef.current = false;
+        selectedMeshIdsRef.current = meshIds;
+        selectedCurveIdsRef.current = curveIds;
+        setSelectedMeshIds(meshIds);
+        setSelectedCurveIds(curveIds);
+      }
+    }
+    setViewportMenu({ ...position, context: { plan, session: documentStore.session, revision: documentStore.revision } });
+  }
   const cutPreference = useWallCutPreference();
   const cutBusy = useRef(false);
   cutBusy.current = !!(wallToolBusy.current || transientMesh || edgeFilter.session || clippingPlane.enabled ||
@@ -13064,7 +13103,7 @@ export default function App() {
                 ids.filter(id => !hiddenCurveIds.includes(id) && !lockedCurveIds.includes(id)), mode,
               ) : handleSelectCurves}
               onRepeatLastCommand={edgeFilter.session ? () => advanceEdgeFilter() : revolveUI.active ? revolveUI.advance : knifeUI.active ? knifeUI.advance : matchUI.active ? matchUI.advance : handleRepeatLastFromViewport}
-              onOpenViewportMenu={contextBusy ? undefined : setViewportMenu}
+              onOpenViewportMenu={contextBusy ? undefined : openViewportMenu}
               onOpenMmbPopup={handleOpenMmb}
               onCursorMove={setCursorPos}
               onBeginBlockGumball={startBlockGumball}
@@ -13621,10 +13660,14 @@ export default function App() {
         <Suspense fallback={null}>
           <ViewportContextMenu
             position={viewportMenu}
-            selected={!!(selectedMeshIds.length || selectedCurveIds.length)}
+            selected={viewportMenu.context ? viewportMenu.context.plan.kind === "picked"
+              : !!(selectedMeshIds.length || selectedCurveIds.length)}
             zh={lang === "zh-CN"}
             close={closeViewportMenu}
             run={name => {
+              const ctx = viewportMenu.context;
+              if (ctx && (ctx.session !== documentStore.session || ctx.revision !== documentStore.revision ||
+                  !contextTargetCommands(ctx.plan, contextSelection()).includes(name))) return;
               // A user alias must never turn a read-only view action into a write.
               if (resolveCommandInput(name, rhinoOptionsRef.current.customAliases)?.spec.name === name)
                 runCommand(name);

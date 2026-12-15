@@ -19,7 +19,9 @@ without changing edge directions. Check the gesture, not just the setting.
 2. **Switch to SketchUp in Options.** Confirm the change. The view, selection
    and object count stay intact. Middle drag orbits; Shift + middle drag
    pans. Middle click does not show the Rhino palette. Idle right click
-   opens context actions; right drag neither orbits nor executes a command.
+   opens context actions for the clicked unlocked object, preserving an already selected group.
+   Blank right-click offers only view actions. Locked foreground geometry blocks the
+   pick rather than targeting an object behind it. Right drag neither orbits nor executes a command.
    The wheel still zooms. No browser autoscroll or native menu on the canvas.
 3. **Interrupt a drawing gesture.** Start Polyline, pick the first point,
    orbit using middle drag and release. Continue at the second point, press
