@@ -40,7 +40,7 @@ it("retires each owned resource once, without touching borrowed resources or sta
   }
 });
 
-it("keeps invisible-material hit geometry raycast-equivalent along every axis", () => {
+it("keeps the CPU-only hit sphere raycast-equivalent along every axis", () => {
   vi.stubGlobal("document", { createElement: () => ({ getContext: () => null }) });
   const layer = new DraftingLayer();
   const scene = new THREE.Scene();
@@ -54,7 +54,7 @@ it("keeps invisible-material hit geometry raycast-equivalent along every axis", 
     const hit = layer.group!.getObjectByProperty("isMesh", true) as THREE.Mesh<THREE.SphereGeometry, THREE.MeshBasicMaterial>;
     const sprite = layer.group!.getObjectByProperty("isSprite", true) as THREE.Sprite;
     expect(sprite.material.visible).toBe(true);
-    expect(hit.visible).toBe(true);
+    expect(hit.visible).toBe(false);
     expect(hit.material.visible).toBe(false);
     expect(hit.geometry.parameters).toMatchObject({ radius: 0.9, widthSegments: 10, heightSegments: 8 });
     expect(hit.position.toArray()).toEqual(anchor.toArray());
@@ -65,9 +65,9 @@ it("keeps invisible-material hit geometry raycast-equivalent along every axis", 
       new THREE.Vector3(4, .21, .38), new THREE.Vector3(-.19, -4, .4), new THREE.Vector3(.33, -.4, 4),
     ]) {
       const view = new THREE.Raycaster(anchor.clone().add(offset), offset.clone().normalize().negate());
-      hit.material.visible = true;
+      hit.visible = true; // Legacy material-only visibility.
       const expected = view.intersectObject(hit).map(({ distance, point, faceIndex }) => ({ distance, point, faceIndex }));
-      hit.material.visible = false;
+      hit.visible = false;
       const actual = view.intersectObject(hit);
       expect(expected.length).toBeGreaterThan(0);
       expect(actual.map(({ distance, point, faceIndex }) => ({ distance, point, faceIndex }))).toEqual(expected);
