@@ -2545,14 +2545,6 @@ function handleSmoothCmd(c: NormCtx): true {
   }
   return done(c, "result", `Smooth: Laplacian-smoothed ${targets.length} mesh(es) (${iterations} pass(es), strength ${fmt(strength)}).`);
 }
-function planeFromOpts(c: NormCtx): { point: P3; normal: P3 } {
-  const point = optVec(c, ["Point", "Center", "Origin"], c.cursor);
-  const axis = (optStr(c, ["Axis"]) ?? "z").toLowerCase();
-  const normal: P3 = axis.includes("x") ? [1, 0, 0] : axis.includes("y") ? [0, 1, 0] : [0, 0, 1];
-  const nOpt = optStr(c, ["Normal"]);
-  if (nOpt) return { point, normal: norm(optVec(c, ["Normal"], normal)) };
-  return { point, normal };
-}
 function handleSplitCmd(c: NormCtx): true {
   // This compatibility adapter cannot verify document ownership or atomically
   // replace one mesh with two. Never delete a mesh or classify whole triangles here.
@@ -2603,26 +2595,7 @@ function handleSweep2(c: NormCtx): true {
   return done(c, "result", `Sweep2: swept “${(curves[2] as CurveData).name ?? "profile"}” between rails “${(curves[0] as CurveData).name ?? "rail 1"}” and “${(curves[1] as CurveData).name ?? "rail 2"}” (shape interpolated along both).`);
 }
 function handleTrimCmd(c: NormCtx): true {
-  // Unlike a read-only query, a destructive plane cut has no implicit target.
-  const ids = c.selectedMeshIds();
-  const candidates = ids.length === 1 ? c.meshes().filter(m => m.id === ids[0]) : [];
-  const m = candidates[0];
-  if (!m || candidates.length !== 1 || c.selectedCurveIds().length || c.selectedCurves().length ||
-      m.bakeSource || c.historyLinks().some(([child,parent]) => child === m.id || parent === m.id) ||
-      c.hiddenMeshIds().includes(m.id) || c.lockedMeshIds().includes(m.id)) {
-    return done(c, "error", "Trim: select one standalone, visible, unlocked document mesh only. Plane cut only; curve trimming is not supported.");
-  }
-  const { point, normal } = planeFromOpts(c);
-  const keepNegative = (optStr(c, ["Keep", "Side"]) ?? "").toLowerCase().includes("neg") || c.raw.toLowerCase().includes("negative");
-  const tris = triList(m).filter((t) => {
-    const s = dot(sub(triCentroid(t), point), normal);
-    return keepNegative ? s <= 0 : s >= 0;
-  });
-  if (tris.length === 0) return done(c, "error", `Trim: the plane would remove every face of “${m.name}” — move the cursor onto the mesh or flip Keep=Negative.`);
-  const out = soupMesh(m.name, tris, m.layer, m.color);
-  out.id = m.id;
-  c.updateMesh(out);
-  return done(c, "result", `Trim: trimmed “${m.name}” to the ${keepNegative ? "negative" : "positive"} side of the plane (${tris.length}/${triList(m).length} faces kept).`);
+  return done(c, "error", "Trim: safe plane clipping is unavailable in this command adapter. No objects changed.");
 }
 function handleTweenCurves(c: NormCtx): true {
   const pair = resampledPair(c, "TweenCurves");
@@ -3294,7 +3267,7 @@ export function executeGapFillR610Command(cmdLower: string, rawArgs: string, ctx
       : blind ? "blind cuts (Depth) aren't supported."
       : input ? "the rectangular preview does not accept options."
       : "run the command by itself, not in a macro.";
-    return done(c, "error", `MakeHole unavailable: ${reason} Preselect one vertical box wall and a closed rectangle inside its face, then run MakeHole without options to preview a through-opening. Model unchanged.`);
+    return done(c, "error", `MakeHole unavailable: ${reason} Preselect one axis-aligned box wall and a closed rectangle inside its face, then run MakeHole without options to preview a through-opening. Model unchanged.`);
   }
   const st = gapFillR610State;
   st.commandsExecuted += 1;

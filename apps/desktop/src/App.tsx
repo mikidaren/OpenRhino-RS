@@ -25,6 +25,7 @@ import { useKnifeStrip } from "./rhino/useKnifeStrip";
 import { useMatchSubD } from "./rhino/useMatchSubD";
 import { beginCell } from "./rhino/unitCell";
 import { standaloneTargets } from "./app/standaloneTargets";
+import { explicitArrayComplete, rectangularArrayOffsets } from "./rhino/rectangularArray";
 import { stageArrayOffsets, stageLegacyArray } from "./app/legacyArray";
 import { canMeasureVolume } from "./core/meshVolumeGate";
 import { hasClosedSubDCage } from "./app/subDClosure";
@@ -181,8 +182,8 @@ import {
   isGapFillPackLoaded,
 } from "./rhino/lazyGapFillLoader";
 import { isR610Command } from "./rhino/r610Names";
-import { captureBooleanPair } from "./app/rhino/booleanPair";
-import { conformBoxShell } from "./core/geometry/conformBoxShell";
+import { captureBooleanPair, verifiedSolidBooleanResult } from "./app/rhino/booleanPair";
+import { MeshCsgEmptyResult } from "./core/geometry/meshCsgEmpty";
 import { captureMeshTargets } from "./app/rhino/meshTargets";
 import { joinMeshes } from "./app/rhino/joinMeshes";
 import { joinOpenLines } from "./app/rhino/joinOpenLines";
@@ -263,6 +264,8 @@ import { createPushPullTextIntent, readPushPullInput } from "./app/rhino/pushPul
 import { explicitExtrusionHeight } from "./rhino/extrusionDistance";
 import { whatCurveLabel } from "./rhino/circularSamples";
 import { explicitDistance } from "./rhino/distanceExplicit";
+import { explicitScaleRotate, scaleRotateUsage } from "./rhino/explicitScaleRotate";
+import { insetRatio } from "./rhino/insetRatio";
 import { explicitScale1D } from "./rhino/scale1dExplicit";
 import { t } from "./i18n";
 import type { AppLanguage } from "./i18n";
@@ -1764,27 +1767,9 @@ export default function App() {
 
   const curveOptsFromCommand = useCallback((
     cmdName: string,
-    opts: Record<string, string>,
-    num: (aliases: string[], fallback: number) => number,
     vec: (aliases: string[], fallback: Pt) => Pt,
-    centerVec: (fallback?: Pt) => Pt,
   ): CurveTransformOptions => {
     switch (cmdName) {
-      case "Rotate": {
-        const angle = num(["Angle", "AngleDeg", "Degrees"], 45);
-        const axis = vec(["Axis", "Direction"], [0, 0, 1]);
-        const ax = Math.abs(axis[0]);
-        const ay = Math.abs(axis[1]);
-        const az = Math.abs(axis[2]);
-        return {
-          rotateDeg: ax >= ay && ax >= az ? [angle * Math.sign(axis[0] || 1), 0, 0] : ay >= az ? [0, angle * Math.sign(axis[1] || 1), 0] : [0, 0, angle * Math.sign(axis[2] || 1)],
-          pivot: centerVec(),
-        };
-      }
-      case "Scale": {
-        const f = num(["Factor", "Scale", "ScaleFactor"], 1.5);
-        return { scale: [f, f, f], pivot: centerVec() };
-      }
       case "Mirror": return { mirrorNormal: vec(["Normal", "PlaneNormal"], [0, 0, 1]), pivot: vec(["Point", "Center", "Origin", "Pivot"], [0, 0, 0]) };
       default: return {};
     }
@@ -3434,6 +3419,21 @@ export default function App() {
         commitLinearArray(transform.targetIds, { Count: String(transform.arrayCount), Step: transform.arrayVector?.join(",") ?? "" });
         return;
       }
+      if (transform?.kind === "array_rect") {
+        const sources=arraySources("Array",transform.targetIds);
+        if (!sources) return;
+        const offsets=transform.arrayCounts && transform.arraySpacing &&
+          rectangularArrayOffsets(transform.arrayCounts,transform.arraySpacing);
+        if (!offsets) {
+          log("error","Array: pick a finite nonzero spacing in each copied direction, or reduce the counts.");
+          return;
+        }
+        const existing=new Set([...allMeshesNow(),...sceneCurvesRef.current].flatMap(o=>o.id ? [o.id] : []));
+        const result=stageArrayOffsets(offsets,sources.meshes,sources.curves,subdCagesRef.current,archPropsMapRef.current,existing);
+        if (result.ok) lastInteractiveCommitAtRef.current=performance.now();
+        commitArray(result,"Array");
+        return;
+      }
       if (outcome.transformAction?.kind === "array_polar") {
         const action = outcome.transformAction;
         const sources = arraySources("ArrayPolar", action.targetIds);
@@ -3542,45 +3542,6 @@ export default function App() {
           ...freshCurves.map(c => c.id!),
         ];
         lastCurveRef.current = freshCurves[freshCurves.length - 1] ?? null;
-      }
-      const arrayAction = outcome.transformAction;
-      if (arrayAction?.kind === "array_rect") {
-        const targetSet = new Set(arrayAction.targetIds);
-        const sources = allMeshesNow().filter((m) => targetSet.has(m.id));
-        if (sources.length > 0) {
-          const copies: TriMeshData[] = [];
-          const [nx, ny, nz] = arrayAction.arrayCounts ?? [3, 2, 1];
-          const [dx, dy, dz] = arrayAction.arraySpacing ?? [10, 10, 4];
-          for (let ix = 0; ix < nx; ix += 1) {
-            for (let iy = 0; iy < ny; iy += 1) {
-              for (let iz = 0; iz < nz; iz += 1) {
-                if (ix === 0 && iy === 0 && iz === 0) continue;
-                for (const src of sources) {
-                  copies.push(
-                    transformMeshLocal(src, {
-                      translate: [ix * dx, iy * dy, iz * dz],
-                    }),
-                  );
-                }
-              }
-            }
-          }
-          const fresh = copies.map((m) => {
-            const copy = clone(m);
-            copy.id = uid("mesh");
-            copy.name = uniqueMeshName(copy.name || commandName);
-            copy.layer = activeLayerRef.current;
-            return copy;
-          });
-          commit(
-            {
-              sceneMeshes: [...sceneMeshesRef.current, ...fresh],
-              selectedMeshIds: fresh.map((m) => m.id),
-            },
-            false,
-          );
-          lastCreatedIdsRef.current = fresh.map((m) => m.id);
-        }
       }
       if (
         outcome.transformAction &&
@@ -5457,8 +5418,6 @@ export default function App() {
         };
       };
       const validR610 = !isGapFillPackLoaded("r610") && isR610Command(name) ? captureColdR610() : undefined;
-      const trim = name==="Trim" && selectedMeshIdsRef.current.length===1
-        ? captureMeshTargets(readMeshScope()) : null;
       if (!/^(?:save|saveas)$/i.test(name)) softCreaseAbort.current?.abort();
       if (name.toLowerCase() !== "enter") lastNonEnterCommandRef.current = parsed;
       const pendingKind = chainRef.current?.kind ?? subDPostSelectKind;
@@ -5617,6 +5576,34 @@ export default function App() {
             "Cap: filled one convex or orthogonal L-shaped axis-plane opening. Closed mesh topology verified.");
         } catch(error) {
           log("error","Cap: "+(error instanceof Error ? error.message : String(error)));
+        }
+        return;
+      }
+      if (name==="Trim") {
+        const request=selectedMeshIdsRef.current.length===1 ? captureMeshTargets(readMeshScope()) : null;
+        const zh=rhinoOptionsRef.current.appearance.language==="zh-CN";
+        if (!request) {
+          log("error",zh ? "Trim：请选择一个独立网格；暂不支持修剪曲线。未修改模型。"
+            : "Trim: select one editable standalone mesh. Curve trimming is not supported. No geometry changed.");
+          return;
+        }
+        const intent=coldIntent.current;
+        try {
+          const units=rhinoOptionsRef.current.units;
+          const {trimMesh,trimPlane}=await import("./app/rhino/trimMesh");
+          if (coldIntent.current!==intent || intent.stopped) return;
+          const plane=trimPlane(parsed.rawArgs,units);
+          const live=readMeshScope();
+          if (!request.matches(live) || units!==rhinoOptionsRef.current.units || lastNonEnterCommandRef.current!==parsed)
+            throw Error("Document or selection changed. Select again.");
+          const source=request.picked[0]!;
+          const result=trimMesh(source,plane);
+          commit({sceneMeshes:live.sceneMeshes.map(m=>m===source ? result : m)});
+          log("result",zh ? "Trim：已裁切网格，切口未封闭，不可测实体体积。"
+            : "Trim: clipped the mesh, without a cap. The result is not a closed solid.");
+        } catch(error) {
+          log("error","Trim: "+(error instanceof Error ? error.message : String(error))+
+            (zh ? " 未修改模型。" : " No geometry changed."));
         }
         return;
       }
@@ -6118,6 +6105,12 @@ export default function App() {
 
       // R68's mesh soup path duplicates originals and cannot preserve cage ownership.
       if (name === "Array") {
+        if (!parsed.hasExplicitArgs) {
+          const ids=resolveSelected().map(m=>m.id);
+          ids.push(...resolveSelectedCurves().flatMap(c=>c.id ? [c.id] : []));
+          beginInteractiveSession(name,{},ids);
+          return;
+        }
         if (/^mode\s*=\s*unitcell$/i.test(parsed.rawArgs.trim())) {
           if (!selectedMeshIdsRef.current.length && !selectedCurveIdsRef.current.length) {
             const session = startInteractiveSession("Array",{},[]);
@@ -6127,6 +6120,10 @@ export default function App() {
             const sources = arraySources("Array");
             if (sources) applyInteractiveOutcome(beginCell(cplaneRef.current, sources.meshes, sources.curves));
           }
+          return;
+        }
+        if (!explicitArrayComplete(parsed,"linear")) {
+          log("error","Array: use Count and Step=x,y,z, or run Array on its own to pick two spacing points.");
           return;
         }
         commitLinearArray(undefined, options, "Array");
@@ -6517,8 +6514,7 @@ export default function App() {
         await executeGapFillR610CommandLazy(name.toLowerCase(), parsed.rawArgs, {
           getModelUnits: () => rhinoOptionsRef.current.units,
           options,
-          meshes: () => name!=="Trim" ? allMeshesNow()
-            : trim?.matches(readMeshScope()) ? trim.picked : [],
+          meshes: () => allMeshesNow(),
           selectedMeshes: () => resolveSelected(),
           curves: () => sceneCurvesRef.current,
           selectedCurves: () => resolveSelectedCurves(),
@@ -8100,30 +8096,17 @@ export default function App() {
             verb = `${name} ${fmtVec(delta)}`;
             break;
           }
-          case "Rotate": {
-            const angle = num(["Angle", "AngleDeg", "Degrees"], 45);
-            const axis = vec(["Axis", "Direction"], [0, 0, 1]);
-            const pivot = centerVec();
-            const ax = Math.abs(axis[0]);
-            const ay = Math.abs(axis[1]);
-            const az = Math.abs(axis[2]);
-            const rotateDeg: Pt =
-              ax >= ay && ax >= az
-                ? [angle * Math.sign(axis[0] || 1), 0, 0]
-                : ay >= az
-                  ? [0, angle * Math.sign(axis[1] || 1), 0]
-                  : [0, 0, angle * Math.sign(axis[2] || 1)];
-            affine = { rotateDeg, pivot };
-            fn = (m) => transformMeshLocal(m, affine!);
-            verb = `Rotate ${fmt2(angle)}°`;
-            break;
-          }
+          case "Rotate":
           case "Scale": {
-            const factor = num(["Factor", "Scale", "ScaleFactor"], 1.5);
-            const pivot = centerVec();
-            affine = { scale: [factor, factor, factor], pivot };
-            fn = (m) => transformMeshLocal(m, affine!);
-            verb = `Scale ×${fmt2(factor)}`;
+            const transform=explicitScaleRotate(name,parsed.rawArgs);
+            if(!transform) {
+              log("error",scaleRotateUsage(name,rhinoOptionsRef.current.appearance.language==="zh-CN"));
+              return;
+            }
+            const {value,pivot,rotateDeg}=transform;
+            affine=name==="Rotate" ? {rotateDeg,pivot} : {scale:[value,value,value],pivot};
+            fn=m=>transformMeshLocal(m,affine!);
+            verb=name==="Rotate" ? `Rotate ${fmt2(value)}°` : `Scale ×${fmt2(value)}`;
             break;
           }
           case "Mirror": {
@@ -8142,10 +8125,18 @@ export default function App() {
             break;
           }
           case "ArrayLinear": {
+            if (!explicitArrayComplete(parsed,"linear")) {
+              log("error","ArrayLinear: use Count and Step=x,y,z, or run ArrayLinear on its own to pick spacing.");
+              return;
+            }
             commitLinearArray([...sources.map(m => m.id), ...curveSources.flatMap(c => c.id ? [c.id] : [])], options);
             return;
           }
           default: {
+            if (!explicitArrayComplete(parsed,"polar")) {
+              log("error","ArrayPolar: use Count, Center=x,y,z and Angle, or run ArrayPolar on its own for the point picker.");
+              return;
+            }
             // Explicit ArrayPolar shares the interactive copy transaction, never replace the source.
             const targetIds = [...sources.map(m=>m.id),...curveSources.flatMap(c=>c.id ? [c.id] : [])];
             const center = polarCenter(options.Center);
@@ -8179,9 +8170,9 @@ export default function App() {
         let nextCurves = [...sceneCurvesRef.current];
         const newCurveIds: string[] = [];
         for (const curve of curveSources) {
-          const transformed = curveTransform(curve, (name === "Move" || name === "Copy") && affine
-            ? { translate: affine.translate }
-            : curveOptsFromCommand(name, options, num, vec, centerVec));
+          const transformed = curveTransform(curve,
+            (name==="Move" || name==="Copy" || name==="Scale" || name==="Rotate") && affine
+              ? affine : curveOptsFromCommand(name,vec));
           if (mode === "copy") {
             transformed.id = uid("crv");
             transformed.name = `${curve.name || name}_Copy`;
@@ -8357,12 +8348,19 @@ export default function App() {
           return;
         }
         const {a,b} = pair;
+        const current = () => {
+          if (pair.matches(readMeshScope())) return true;
+          log("error", zh ? `${name}：文档或选择已改变，请重新选择。`
+            : `${name}: document or selection changed. Select again.`);
+          return false;
+        };
         try {
           const raw = await nativeMeshBoolean(boolOp, clone(a), clone(b));
-          const resultMesh = conformBoxShell(raw) ?? raw;
-          if (!pair.matches(readMeshScope())) {
-            log("error", zh ? `${name}：文档或选择已改变，请重新选择。`
-              : `${name}: document or selection changed. Select again.`);
+          if (!current()) return;
+          const resultMesh = verifiedSolidBooleanResult(raw);
+          if (!resultMesh) {
+            log("error", zh ? `${name}：结果未形成单个闭合实体，已保留两个原对象。`
+              : `${name}: could not verify one closed solid result. Both originals kept.`);
             return;
           }
           resultMesh.id = uid("mesh");
@@ -8377,10 +8375,15 @@ export default function App() {
           lastCreatedIdsRef.current = [resultMesh.id];
           log("result", `${name}: created ${resultMesh.name} from ${a.name} and ${b.name}.`);
         } catch (e) {
-          log(
-            "error",
-            `${name} failed: ${e instanceof Error ? e.message : String(e)}`,
-          );
+          if (!current()) return;
+          if (e instanceof MeshCsgEmptyResult && boolOp !== "Union") {
+            const message = boolOp === "Difference"
+              ? (zh ? "没有剩余实体，已保留两个原对象。" : "No solid remains. Both originals kept.")
+              : (zh ? "没有交集实体，已保留两个原对象。" : "No solid intersection. Both originals kept.");
+            log("info", `${name}: ${message}`);
+          } else {
+            log("error", `${name} failed: ${e instanceof Error ? e.message : String(e)}`);
+          }
         }
         return;
       }
@@ -9780,7 +9783,14 @@ export default function App() {
           setDockTab("properties");
           return;
         }
-        handleSubObjectInset(num(["Ratio"], 0.2));
+        const ratio=insetRatio(parsed.rawArgs);
+        if (ratio===null) {
+          const zh=rhinoOptionsRef.current.appearance.language==="zh-CN";
+          log("info",zh ? "Inset：请输入 0.01 至 0.9 的比例，例如 Inset 0.2。未修改模型。"
+            : "Inset: enter a ratio from 0.01 to 0.9, e.g. Inset 0.2. No geometry changed.");
+          return;
+        }
+        handleSubObjectInset(ratio);
         return;
       }
 
@@ -11729,6 +11739,14 @@ export default function App() {
           cplane: WORLD_TOP_CPLANE, displayMode: "shaded", layoutSheet: blankLayoutSheet,
         }, undefined, false, true);
         return;
+      }
+      if (segments.length>1) for(const segment of segments) {
+        const transform=resolveCommandInput(segment,aliases);
+        const name=transform?.spec.name;
+        if (transform && (name==="Scale" || name==="Rotate") && !explicitScaleRotate(name,transform.rawArgs)) {
+          log("error",scaleRotateUsage(name,rhinoOptionsRef.current.appearance.language==="zh-CN"));
+          return;
+        }
       }
       const intent = coldIntent.current = { stopped: false };
       if (interactiveSessionRef.current?.facePlane && !/^\s*_*save(?:as)?\b/i.test(raw)) cancelInteractiveSession();
