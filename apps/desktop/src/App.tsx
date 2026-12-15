@@ -180,6 +180,7 @@ import { conformBoxShell } from "./core/geometry/conformBoxShell";
 import { captureMeshTargets } from "./app/rhino/meshTargets";
 import { joinMeshes } from "./app/rhino/joinMeshes";
 import { joinOpenLines } from "./app/rhino/joinOpenLines";
+import { EMPTY_WALL_OBSTACLES, type WallScope } from "./app/rhino/wallHole";
 import { useExactPreview } from "./app/rhino/useExactPreview";
 import { lockFacePlane } from "./rhino/facePlane";
 import { captureFacePick, editableFaceSource, type PushPullEdit } from "./app/rhino/pushPullEdit";
@@ -2749,6 +2750,23 @@ export default function App() {
     extras:!!(resultRef.current?.curves.length || referenceImagesRef.current.length ||
       annotationsRef.current.length || sceneLightsRef.current.length),
   }),[documentStore]);
+  const readWall = useCallback((): WallScope => {
+    const shared = readExact();
+    const preview = resultRef.current;
+    return {
+      ...shared,
+      marker: documentStore.marker,
+      // The ordinary wall lease rejects tools and target ownership, not
+      // unrelated document groups or block definitions.
+      busy: !!(groupEditCtxRef.current || interactiveSessionRef.current),
+      previewMeshes: preview?.meshes ?? EMPTY_WALL_OBSTACLES,
+      isStandalone: id => !subdCagesRef.current.has(id) &&
+        !blockInstancesRef.current.some(instance => instance.id === id || instance.objectIds.includes(id)) &&
+        !preview?.curves.some(curve => curve.id === id) &&
+        standaloneTargets([id], [id], [id], blockObjectMapRef.current, historyLinksRef.current,
+          preview?.meshes ?? EMPTY_WALL_OBSTACLES, groupsRef.current),
+    };
+  }, [documentStore, readExact]);
   const readFaceDocument = useCallback((id: string) => ({
     session: documentStore.session, revision: documentStore.revision, face: subObjectRef.current,
     selectedMeshIds: selectedMeshIdsRef.current, selectedCurveIds: selectedCurveIdsRef.current,
@@ -11128,7 +11146,7 @@ export default function App() {
         log("command", text);
       }
       const exact = dispatchExact(text, {
-        wall: wall ? {busy:()=>wallToolBusy.current, commit, zh:rhinoOptionsRef.current.appearance.language==="zh-CN"} : undefined,
+        wall: wall ? {read:readWall, busy:()=>wallToolBusy.current, commit, zh:rhinoOptionsRef.current.appearance.language==="zh-CN"} : undefined,
         read:readExact, log,
         commit(patch) {
           commit(patch);
@@ -11320,7 +11338,7 @@ export default function App() {
       setLastCommand(parsed.spec.name);
       await executeParsed(toExecute);
     },
-    [commit, dispatchExact, readExact, cancelEdgeFilter, allMeshesNow, applySunStudyCommand, executeParsed, handleLayerStateCommand, handlePluginCommand, log, repeatLast],
+    [commit, dispatchExact, readExact, readWall, cancelEdgeFilter, allMeshesNow, applySunStudyCommand, executeParsed, handleLayerStateCommand, handlePluginCommand, log, repeatLast],
   );
 
   /* Q-18B: Rhino macro entry point. A submitted line may be a whole
@@ -12669,9 +12687,9 @@ export default function App() {
     !viewportAids.gumball || cameraPreset !== "perspective" || viewportLayout !== "single" || turntable || pointsOn);
   const wallCut = useMemo(() => cutPreference.enabled && !exactPreviewActive &&
       !cutBusy.current && selectedCurveIds.length === 1 && !selectedMeshIds.length
-    ? prepareCut(readExact,{busy:()=>cutBusy.current || wallCutPreference() !== cutPreference,commit,zh:lang==="zh-CN"},log) : undefined,
-    [cutPreference,prepareCut,readExact,commit,lang,log,exactPreviewActive,cutBusy.current,selectedCurveIds,selectedMeshIds,
-      sceneCurves,sceneMeshes,layers,lockedMeshIds,hiddenMeshIds,lockedCurveIds,hiddenCurveIds,documentStore.revision]);
+    ? prepareCut({read:readWall, busy:()=>cutBusy.current || wallCutPreference() !== cutPreference,commit,zh:lang==="zh-CN"},log) : undefined,
+    [cutPreference,prepareCut,readWall,commit,lang,log,exactPreviewActive,cutBusy.current,selectedCurveIds,selectedMeshIds,
+      sceneCurves,sceneMeshes,layers,groups,blockInstancesRef.current,result,lockedMeshIds,hiddenMeshIds,lockedCurveIds,hiddenCurveIds,documentStore.revision,documentStore.marker]);
 
   /* Live rubber-band preview for the active interactive session. */
   const viewportSession = exactDrawing?.session ?? interactiveSession;

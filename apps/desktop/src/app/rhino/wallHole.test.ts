@@ -12,11 +12,12 @@ function fixture() {
     selection:["wall"], curveSelection:["window"], layers:[{name:"L",color:[0,0,0]}], activeLayer:"L",
     hidden:[], locked:[], deleted:[], hiddenCurves:[], lockedCurves:[], busy:false, mixed:false, extras:false,
   };
-  const wall = { busy:vi.fn(()=>false), zh:false, commit:vi.fn() };
+  const lease = { marker:0, previewMeshes: [] as ExactScope["meshes"], protectedIds:new Set<string>() };
+  const wall = { read:()=>({...state, ...lease, isStandalone:(id:string)=>!lease.protectedIds.has(id)}), busy:vi.fn(()=>false), zh:false, commit:vi.fn() };
   const host = { read:()=>state, commit:vi.fn(), log:vi.fn(), wall };
   let panel: Display = null;
   const slot = createExactRequests(d => { panel=d; });
-  return { state, host, wall, slot, screen:()=>panel };
+  return { state, host, wall, slot, lease, screen:()=>panel };
 }
 
 it("previews a wall patch only, without staging a registry, replacing neighbours or consuming the curve", () => {
@@ -99,7 +100,7 @@ it("never turns a radius, depth, or macro into a through cut", () => {
 function cutFixture() {
   const f=fixture();
   f.state.selection=[];
-  const arm=()=>f.slot.wallCut(f.host.read,f.wall,f.host.log);
+  const arm=()=>f.slot.wallCut(f.wall,f.host.log);
   return {...f,arm};
 }
 
@@ -205,6 +206,61 @@ it.each([0,.2])("Cut reuses only the ghost for side %s; release independently re
   expect(wall.commit.mock.calls[0][0].sceneMeshes[0]).toBe(replacement);
 });
 
+it("permits distant owned furniture without leasing the exact-document scope", () => {
+  const {state,wall,host,slot,screen,lease} = fixture();
+  lease.protectedIds.add("other");
+  const exactOnly = {...host,read:()=>({...state,busy:true})};
+  slot.dispatch("MakeHole",exactOnly);
+  const candidate = screen()!;
+  expect(wall.commit).not.toHaveBeenCalled();
+  expect(candidate.candidate?.patch.sceneMeshes[1]).toBe(state.meshes[1]);
+  slot.confirm(candidate.ticket);
+  expect(wall.commit).toHaveBeenCalledTimes(1);
+});
+
+it.each(["wall","window"])("refuses a protected %s or a lease invalidated during review", id => {
+  const f=fixture();
+  f.slot.dispatch("MakeHole",f.host);
+  const ticket=f.screen()!.ticket;
+  f.lease.protectedIds.add(id);
+  f.slot.confirm(ticket);
+  expect(f.wall.commit).not.toHaveBeenCalled();
+  f.slot.dispatch("MakeHole",f.host);
+  expect(f.screen()).toBeNull();
+  f.lease.protectedIds.clear();
+  f.slot.dispatch("MakeHole",f.host);
+  const valid=f.screen()!.ticket;
+  f.lease.marker++;
+  f.slot.confirm(valid);
+  expect(f.wall.commit).not.toHaveBeenCalled();
+});
+
+it("Cut ignores distant ownership but keeps generated geometry in the sweep", () => {
+  const {arm,state,wall,screen,slot,lease} = cutFixture();
+  lease.protectedIds.add("other");
+  const distant = arm()!.begin()!;
+  distant.release(-.21);
+  const ticket = screen()!.ticket;
+  const mesh = {...state.meshes[0],id:"evaluated",positions:state.meshes[0].positions.map(
+    ([x,y,z]): [number,number,number] => [x-.5,y,z])};
+  lease.previewMeshes = [mesh];
+  slot.confirm(ticket);
+  expect(wall.commit).not.toHaveBeenCalled();
+
+  const fresh = arm()!.begin()!;
+  expect(fresh.sample(-.21)).toBe(true);
+  expect(fresh.sample(-.6)).toBe(false);
+  fresh.release(-.6);
+  expect(screen()).toBeNull();
+  expect(wall.commit).not.toHaveBeenCalled();
+  const shortOfBlocker=arm()!.begin()!;
+  shortOfBlocker.release(-.21);
+  slot.confirm(screen()!.ticket);
+  const patch = wall.commit.mock.calls[0][0];
+  expect(patch.sceneMeshes).toHaveLength(state.meshes.length);
+  expect(patch.sceneMeshes[1]).toBe(state.meshes[1]);
+  expect(patch.sceneMeshes.some((m:{id:string})=>m.id===mesh.id)).toBe(false);
+});
 it.each([0,.2])("gives inward progress instead of raw signed world travel (face %s)", side => {
   const {state,arm} = cutFixture();
   for (const p of state.curves[0].points) p.x=side;
