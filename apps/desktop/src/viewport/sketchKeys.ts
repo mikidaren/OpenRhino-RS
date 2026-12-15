@@ -4,13 +4,19 @@ type SketchKey = Pick<KeyboardEvent, "key"> & Partial<Pick<KeyboardEvent,
   "code" | "keyCode" | "isComposing" | "defaultPrevented" | "repeat" |
   "metaKey" | "ctrlKey" | "altKey" | "shiftKey">>;
 
+const tools: ReadonlyMap<string, string> = new Map([
+  ["l", "Line"], ["r", "Rectangle"], ["c", "Circle"],
+  ["m", "Move"], ["q", "Rotate"], ["s", "Scale"],
+] as const);
+const toolNames = new Set(tools.values());
+export const isSketchViewportTool = (name: string) => toolNames.has(name);
+
 // A viewport shortcut must start a picker, never apply a default dimension.
 export function sketchKey(e: SketchKey, state: "idle" | "drawing" | "busy") {
   if (e.defaultPrevented || e.metaKey || e.ctrlKey || e.altKey || e.shiftKey || isCommandImeKey(e)) return null;
   if (e.key === " ") return state === "drawing" && !e.repeat ? "cancelDrawing" : "consume";
   if (state === "busy") return null;
-  const key = e.key.toLowerCase();
-  const tool = key === "l" ? "Line" : key === "r" ? "Rectangle" : key === "c" ? "Circle" : null;
+  const tool = tools.get(e.key.toLowerCase());
   if (!tool) return null;
   if (e.repeat) return "consume";
   return state === "idle" ? tool : null;

@@ -1,8 +1,8 @@
 import { expect, it } from "vitest";
 import { sketchKey } from "./sketchKeys";
 
-it("only starts interactive curve tools from idle, never a default PushPull", () => {
-  for (const [key, name] of [["l", "Line"], ["R", "Rectangle"], ["c", "Circle"]]) {
+it("only starts interactive drawing and transform tools from idle, never a default PushPull", () => {
+  for (const [key, name] of [["l", "Line"], ["R", "Rectangle"], ["c", "Circle"], ["m", "Move"], ["Q", "Rotate"], ["s", "Scale"]]) {
     expect(sketchKey({key}, "idle")).toBe(name);
     expect(sketchKey({key}, "busy")).toBeNull();
     expect(sketchKey({key}, "drawing")).toBeNull();
