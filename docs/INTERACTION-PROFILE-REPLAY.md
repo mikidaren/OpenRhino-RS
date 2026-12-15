@@ -1,11 +1,12 @@
 # Viewport interaction profile replay
 
-Scope: mouse navigation in the model viewport. Switching presets must not
-convert geometry, select another kernel, or import a file. Passing this replay
-does not certify SKP decoding, SketchUp shortcuts, face healing or Push/Pull.
+Scope: mouse navigation and focused keyboard tools in the model viewport. Switching presets must not
+convert geometry, select another kernel, or import a file. Passing the mouse checks alone
+does not certify keyboard tools, SKP decoding or face healing.
 
 Choose the preset under **Options → Modeling Aids → Viewport navigation**.
-Rhino is the default; SketchUp changes navigation, not modeling commands.
+Rhino is the default. SketchUp changes navigation and how tools start in the focused viewport.
+Both presets share the same modeling kernel, command registry and command-line aliases.
 
 Use a clean browser profile with storage enabled. Record commit, browser and
 OS, then use an asymmetric box and a separate line in Perspective. Save as A.
@@ -17,7 +18,7 @@ without changing edge directions. Check the gesture, not just the setting.
    drag pans. Middle click opens the command palette once; dismiss it. In
    Top, right drag pans. A drag must not also open a menu.
 2. **Switch to SketchUp in Options.** Confirm the change. The view, selection
-   and object count stay intact. Middle drag orbits; Shift + middle drag
+   and object count stay intact. In Perspective and Top, middle drag orbits and Shift + middle drag
    pans. Middle click does not show the Rhino palette. Idle right click
    opens context actions for the clicked unlocked object, preserving an already selected group.
    Blank right-click offers only view actions. Locked foreground geometry blocks the
@@ -48,7 +49,7 @@ Keyboard follow-up: In SketchUp, click the model canvas and start Line (L), Rect
 (R) or Circle (C); M/Q/S enter Move, Rotate and Scale picking without default
 distances, rotations or factors. Space cancels those ordinary tools without clearing selection or repeating
 a command. Blank/idle Space is non-destructive. Text focus, held keys, IME and
-modified actions must not start these tools; Rhino aliases still use the command line.
+modified actions must not start these tools. Click the command line and type P or S: expect literal text, not viewport tools. Clear it and click the model canvas again.
 P arms Push/Pull without editing. In a single Perspective pane with clipping off,
 pick a visible unlocked face of an ordinary standalone box or a native extrusion
 cap. Move to see the verified shell preview; click at the shown point or press

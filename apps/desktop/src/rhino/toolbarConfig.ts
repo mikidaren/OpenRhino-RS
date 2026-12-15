@@ -145,6 +145,12 @@ const cad = {
   Rectangle: cadTool("rectangle"),
   Arc: cadTool("arc"),
   Box: cadTool("box"),
+  Plane: cadTool("plane"),
+  SrfPt: cadTool("surfacePoints"),
+  SrfPtGrid: cadTool("surfaceGrid"),
+  PlanarSrf: cadTool("planarFace"),
+  ExtrudeSrf: cadTool("extrudeFace"),
+  PushPull: cadTool("pushPull"),
   ExtrudeCrv: cadTool("extrude"),
   Move: cadTool("move"),
   SelAll: cadTool("select"),
@@ -180,7 +186,12 @@ export function iconForCommand(name: string): LucideIcon {
     case "Torus":
       return Torus;
     case "Plane":
-      return SquareDashed;
+    case "SrfPt":
+    case "SrfPtGrid":
+    case "PlanarSrf":
+    case "ExtrudeSrf":
+    case "PushPull":
+      return cad[name];
     case "ExtrudeCrv":
       return cad.ExtrudeCrv;
     case "Revolve":
@@ -189,8 +200,6 @@ export function iconForCommand(name: string): LucideIcon {
       return Layers;
     case "Pipe":
       return Donut;
-    case "PushPull":
-      return ArrowUpDown;
     case "Inset":
       return Minimize2;
     case "SubDBox":
@@ -710,14 +719,16 @@ const SHORT_LABELS_ZH: Record<string, string> = {
   // Surfaces
   SrfPt: "点成面",
   EdgeSrf: "边成面",
-  PlanarSrf: "平面洞",
+  SrfPtGrid: "点阵成面",
+  PlanarSrf: "轮廓成面",
+  PushPull: "推拉",
   Loft: "放样",
   Sweep1: "单轨",
   Sweep2: "双轨",
   NetworkSrf: "网面",
   Patch: "嵌面",
   Revolve: "旋转面",
-  ExtrudeCrv: "挤出",
+  ExtrudeCrv: "曲线挤出",
   ExtrudeSrf: "面挤出",
   OffsetSrf: "偏移面",
   FilletSrf: "面圆角",
