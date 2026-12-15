@@ -5941,13 +5941,16 @@ export default function App() {
           return;
         }
         try {
-          const {stageAxisCap}=await import("./app/rhino/capAxis");
+          const {stageCapWithTranslatedFallback}=await import("./app/rhino/capWithTranslatedFallback");
           const live=readMeshScope();
           if (!request.matches(live)) throw Error("Document changed. Select again.");
           const source=request.picked[0];
-          const {mesh:capped,openings}=stageAxisCap(source);
+          const {mesh:capped,openings,family}=stageCapWithTranslatedFallback(source);
           commit({sceneMeshes:live.sceneMeshes.map(m=>m===source ? capped : m)});
-          log("result",openings===2
+          log("result",family==="translated"
+            ? (zh ? "Cap：已封闭同一直拉壳的两个平移匹配平面端口，网格通过闭壳检查。"
+              : "Cap: filled two exactly translated planar ends. Closed mesh topology verified.")
+            : openings===2
             ? (zh ? "Cap：已封闭直拉壳两端匹配的轴对齐平面开口，网格通过闭壳检查。"
               : "Cap: closed two matching axis-plane ends of one straight shell. Closed mesh topology verified.")
             : (zh ? "Cap：已封闭一个轴对齐的凸形或正交 L 形开口，网格通过闭壳检查。"
