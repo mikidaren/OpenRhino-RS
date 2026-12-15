@@ -134,6 +134,7 @@ import {
   resizeMeshToDimensions,
 } from "./rhino/arch";
 import { useWallCutPreference, wallCutPreference } from "./rhino/wallCutPreference";
+import { useViewportInteractionProfile } from "./rhino/interactionPreference";
 import {
   computeMeshStats,
   createCurvePrimitive,
@@ -12252,6 +12253,7 @@ export default function App() {
 
   // Only the ordinary scene may authorize a Cut. Never infer targets
   // from the viewport's post-filtered display meshes or another preview.
+  const interactionProfile = useViewportInteractionProfile();
   const cutPreference = useWallCutPreference();
   const cutBusy = useRef(false);
   cutBusy.current = !!(wallToolBusy.current || transientMesh || edgeFilter.session || clippingPlane.enabled ||
@@ -12789,6 +12791,7 @@ export default function App() {
             {matchUI.panel}
             <Suspense fallback={<div style={{ flex: 1, minHeight: 0, display: "grid", placeItems: "center", color: "var(--text-2)" }}>Loading viewport…</div>}>
             <Viewport3D
+              interactionProfile={interactionProfile}
               result={result}
               exactOrigins={previewOrigins ?? renderRegistry?.origins}
               standaloneScene={!groupEditCtx && !groups.length && !blockInstancesRef.current.length &&

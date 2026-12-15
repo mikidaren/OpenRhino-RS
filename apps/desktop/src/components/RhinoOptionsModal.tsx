@@ -36,6 +36,7 @@ import {
   saveBimMode,
   saveRhinoOptions,
 } from "../rhino/arch";
+import { setViewportInteractionProfile, useViewportInteractionProfile } from "../rhino/interactionPreference";
 import { setWallCutEnabled, useWallCutPreference } from "../rhino/wallCutPreference";
 import { formatRhinoAliasText, parseRhinoAliasText } from "../rhino/options";
 import type { RhinoOptionsState, RhinoUnitSystem } from "../types/blueprint";
@@ -129,6 +130,8 @@ const SECTION_ALIASES: Record<string, SectionId> = {
   display: "display",
   displaymodes: "display",
   displaymode: "display",
+  navigation: "modeling",
+  sketchup: "modeling",
   modeling: "modeling",
   modelingaids: "modeling",
   aids: "modeling",
@@ -456,6 +459,7 @@ export default function RhinoOptionsModal({
   const [section, setSection] = useState<SectionId>(() => normalizeSection(initialSection));
   const [collapsed, setCollapsed] = useState<Record<string, boolean>>({});
   const [modePreview, setModePreview] = useState("rendered");
+  const interactionProfile = useViewportInteractionProfile();
   const cutPreference = useWallCutPreference();
   const cutLabel = lang === "zh-CN" ? "操作轴切割（试验）" : "Gumball Cut (experimental)";
   const [bimMode, setBimMode] = useState<boolean>(() => loadBimMode());
@@ -1021,6 +1025,20 @@ export default function RhinoOptionsModal({
   const paneModeling = (
     <div style={S.card}>
       <div style={S.cardTitle}>{tr("options.modeling.title", "Modeling Aids")}</div>
+      <Row label={lang === "zh-CN" ? "视图操作习惯" : "Viewport navigation"}
+        hint={lang === "zh-CN"
+          ? "透视图中，Rhino 用右键拖动旋转，SketchUp 用中键拖动旋转。按住 Shift 拖动可平移。切换立即生效，不改变模型。"
+          : "Orbit in perspective with the right button (Rhino) or middle button (SketchUp). Hold Shift to pan. Applies immediately without changing the model."}>
+        <select style={S.select} value={interactionProfile}
+          aria-label={lang === "zh-CN" ? "视图操作习惯" : "Viewport navigation"}
+          onChange={(e) => {
+            const saved = setViewportInteractionProfile(e.target.value === "sketchup" ? "sketchup" : "rhino");
+            setFeedback(saved ? null : lang === "zh-CN" ? "无法保存操作习惯，仅本次生效。" : "Navigation preference applies to this session only.");
+          }}>
+          <option value="rhino">Rhino</option>
+          <option value="sketchup">SketchUp</option>
+        </select>
+      </Row>
       <NumberRow label={tr("options.modeling.gridSnapStep", "Grid snap step")} value={options.modelingAids.gridSnapStep} min={0.01} step={0.1}
         onChange={(v) => patchAids({ gridSnapStep: v })} />
       <Row label={tr("options.modeling.orthoAngle", "Ortho snap angle")}>
