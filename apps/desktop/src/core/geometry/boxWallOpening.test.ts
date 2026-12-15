@@ -1,7 +1,7 @@
 import { Ray, Vector3 } from "three";
 import { expect, it } from "vitest";
 import type { CurveData, TriMeshData } from "../../types/blueprint";
-import { extractCoplanarFaceRegion } from "../../rhino/arch";
+import { extractCoplanarFaceRegion, preparePushPull, pushPullFaceLocal } from "../../rhino/arch";
 import { hasClosedTriangleShell } from "../meshVolumeGate";
 import { boxWallOpening } from "./boxWallOpening";
 import { type Pt, crossPt, dotPt, subPt, toVec3 } from "./math";
@@ -109,4 +109,57 @@ it("rejects invalid walls, an existing opening and collapsed render precision", 
   const offset = 1e9;
   const distant = {...wall,positions:wall.positions.map(([x,y,z]):Pt=>[x+offset,y,z])};
   expect(boxWallOpening(distant,{...outline,points:outline.points.map(p=>({...p,x:p.x+offset}))})).toBeNull();
+});
+
+function windowWall() {
+  const {wall,outline} = fixture();
+  const mesh = boxWallOpening(wall,outline)!;
+  const top = meshTriangles(mesh).findIndex(tri=>tri.every(i=>mesh.positions[i][2]===3.3));
+  return {mesh,top};
+}
+
+it.each([-1.2,-1.3])(
+  "refuses to lower a wall top %s m through the existing window head",
+  distance => {
+    const {mesh,top}=windowWall(), before=structuredClone(mesh);
+    const face=extractCoplanarFaceRegion(mesh,top)!;
+    expect(face.normal[2]).toBeCloseTo(1,10);
+    expect(()=>pushPullFaceLocal(mesh,face,distance,false)).toThrow(/adjoining face|fold/i);
+    expect(mesh).toEqual(before);
+  },
+);
+
+it("refuses a positive Extend that brings the lintel through its sill",()=>{
+  const {mesh}=windowWall();
+  const underside=meshTriangles(mesh).findIndex(tri=>tri.every(i=>mesh.positions[i][2]===2.1));
+  const face=extractCoplanarFaceRegion(mesh,underside)!;
+  expect(face.normal[2]).toBeCloseTo(-1,10);
+  expect(()=>pushPullFaceLocal(mesh,face,1.3,false)).toThrow(/adjoining face|fold/i);
+});
+
+it.each([[-1,2.52],[.5,4.32]])(
+  "extends a wall top by %s m inside the admissible interval, keeping the opening and closed shell",
+  (distance, volume) => {
+    const {mesh,top}=windowWall(), face=extractCoplanarFaceRegion(mesh,top)!;
+    const result=pushPullFaceLocal(mesh,face,distance,false);
+    expect(hasClosedTriangleShell(result)).toBe(true);
+    expect(triangleMetrics(result.positions,result.indices).signedVolume).toBeCloseTo(volume,10);
+    const ray=new Ray(new Vector3(2.6,-1,1.5),new Vector3(0,1,0));
+    expect(meshTriangles(result).some(tri=>{
+      const [a,b,c]=tri.map(i=>new Vector3(...result.positions[i]));
+      return ray.intersectTriangle(a,b,c,false,new Vector3())!==null;
+    })).toBe(false);
+  },
+);
+
+it("leaves a benign generic Extend on an oblique adjoining face editable",()=>{
+  const {mesh,top}=windowWall();
+  const shear=([x,y,z]:Pt):Pt=>[x+.32*z,y,z];
+  const body={...mesh,positions:mesh.positions.map(shear),edges:mesh.edges.map(shear)};
+  const face=extractCoplanarFaceRegion(body,top)!;
+  const plan=preparePushPull(body,face,false);
+  expect(plan.verified).toBe(false);
+  const result=plan.evaluate(.5);
+  expect(hasClosedTriangleShell(result)).toBe(true);
+  expect(triangleMetrics(result.positions,result.indices).signedVolume).toBeCloseTo(4.32,10);
 });

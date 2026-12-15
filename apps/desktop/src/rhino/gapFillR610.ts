@@ -3294,7 +3294,7 @@ export function executeGapFillR610Command(cmdLower: string, rawArgs: string, ctx
       : blind ? "blind cuts (Depth) aren't supported."
       : input ? "the rectangular preview does not accept options."
       : "run the command by itself, not in a macro.";
-    return done(c, "error", `MakeHole unavailable: ${reason} Preselect one axis-aligned box wall and a closed rectangle inside its face, then run MakeHole without options to preview a through-opening. Model unchanged.`);
+    return done(c, "error", `MakeHole unavailable: ${reason} Preselect one vertical box wall and a closed rectangle inside its face, then run MakeHole without options to preview a through-opening. Model unchanged.`);
   }
   const st = gapFillR610State;
   st.commandsExecuted += 1;
