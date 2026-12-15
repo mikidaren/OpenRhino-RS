@@ -121,6 +121,7 @@ export function fitCameraToBounds(
   box: THREE.Box3,
   usePresetDir: boolean,
   orthoAspect: number,
+  fit: "default" | "import" = "default",
 ): void {
   const camera = pane.camera;
   let dir: THREE.Vector3;
@@ -141,7 +142,12 @@ export function fitCameraToBounds(
     const halfV = THREE.MathUtils.degToRad(camera.fov) / 2;
     const halfH = Math.atan(Math.tan(halfV) * aspect);
     const halfEff = Math.min(halfV, halfH);
-    const dist = Math.max((radius / Math.sin(halfEff)) * 1.08, 18);
+    // The 18 m scene overview leaves small imported components almost
+    // invisible. Fit their actual extent, except for a point with no scale.
+    const detail = fit === "import" && sphere.radius > 0;
+    const fitRadius = detail ? sphere.radius : radius;
+    const minimum = detail ? Math.max(pane.controls.minDistance, fitRadius + camera.near * 1.08) : 18;
+    const dist = Math.max((fitRadius / Math.sin(halfEff)) * 1.08, minimum);
     camera.position.copy(center).addScaledVector(dir, dist);
   } else {
     const aspect = Math.max(orthoAspect, 0.0001);
