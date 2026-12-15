@@ -4505,12 +4505,18 @@ export default function App() {
         const parsedDoc = background
           ? await readDxf(buffer, reader.signal)
           : parseDxfText(decodeDxfImport(bytes));
-        if (!current()) return;
+        if (!current()) {
+          if (cadRead.current===reader) closeCadImport();
+          return;
+        }
         const canCalibrate=()=>current() && !exactRegistry.current;
         const calibration=parsedDoc.insunits===0 && canCalibrate()
           ? (await import("./cad/pendingCadCalibrationImport")).createPendingCadCalibrationImport(file,parsedDoc,canCalibrate)
           : null;
-        if (!current()) return;
+        if (!current()) {
+          if (cadRead.current===reader) closeCadImport();
+          return;
+        }
         setCadImportModalState({ convert, fileName: file.name, parsedDoc, dwgInfo: null,
           ...(calibration ? {calibration} : {}),
           ...(retainedDxfEnabled ? {retainedSource:{file,current}} : {}),
@@ -4673,9 +4679,13 @@ export default function App() {
       setAnnotations(nextAnnotations);
       closeCadImport();
       finishImport({...arrival,bounds:retainedImportBounds(retainedBounds,arrival.bounds)});
-      if (verifiedCalibration) log("info",zh
-        ? "已使用明确校准比例，只缩放此次导入的直线；保留原点。原图单位仍未声明。"
-        : "Applied the adopted calibration to incoming lines only, preserving the origin. Source units remain undeclared.");
+      if (verifiedCalibration) {
+        const {rawLength,knownMetres,metresPerRawUnit}=verifiedCalibration.measure;
+        const pretty=(n:number)=>Number(n.toPrecision(8));
+        log("info",zh
+          ? `校准：原始跨度 ${pretty(rawLength)} = 已知 ${pretty(knownMetres)} m，比例 ${pretty(metresPerRawUnit)} m/原始单位。仅应用于此次导入的直线，保留原点；原图单位仍未声明。`
+          : `Calibration: raw span ${pretty(rawLength)} = known ${pretty(knownMetres)} m at ${pretty(metresPerRawUnit)} m/raw unit. Incoming lines only; source origin preserved and file units remain undeclared.`);
+      }
       if (assets) {
         const count=assets[assets.length-1]?.reference.placements.length ?? 0;
         if (paperRecords) log("info",zh ? `DXF 引用：已跳过 ${paperRecords} 条布局空间记录。`
