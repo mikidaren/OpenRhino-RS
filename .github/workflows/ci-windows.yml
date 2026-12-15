@@ -21,7 +21,7 @@ jobs:
           node-version: "22"
 
       - name: Test Rust workspace crates
-        run: cargo test --workspace --exclude openrhino-desktop
+        run: cargo test --workspace --exclude tomo-desktop
 
       - name: Install frontend dependencies
         working-directory: apps/desktop
