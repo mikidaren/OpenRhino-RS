@@ -1,0 +1,35 @@
+name: SKP native final targeted validation
+on:
+  push:
+    branches: [astra/skp-native-final-cloud-validation]
+permissions:
+  contents: read
+jobs:
+  final:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - name: Native targeted regressions
+        shell: bash
+        run: |
+          set -euo pipefail
+          echo "PRODUCT_SHA=20b47b7ebe6a88e0396941a5711358ee058acf16"
+          git diff --exit-code 20b47b7ebe6a88e0396941a5711358ee058acf16 HEAD -- crates
+          git grep -n -E 'is_vff|isVff|SkpInspectSummary' -- ':!*.lock' || test "$?" -eq 1
+          for name in hidden_tag_curves_are_filtered_before_budget_and_keep_their_layer version_metadata_uses_structured_decoder_and_bounded_header native_visibility_ancestors_and_siblings native_nested_mirror_world_geometry native_far_coordinates_reject_only_lossy_geometry native_format_family_uses_container_evidence native_precision_diagnostic_matches_vertex_budget; do
+            echo "TARGET=$name"
+            cargo test -p tomo-skp --lib "$name" -- --nocapture
+          done
+          cargo test -p tomo-skp --test visibility_mixed -- --nocapture
+          cargo test -p tomo-skp --test combined -- --nocapture
+      - name: Real executable
+        shell: bash
+        run: cargo test -p openrhino-cli --test skp_cli -- --nocapture
+      - name: Pinned public probe
+        shell: bash
+        run: |
+          set -euo pipefail
+          cargo build -p openrhino-cli --bin openrhino
+          target="$(cargo metadata --no-deps --format-version 1 | python3 -c 'import json,sys; print(json.load(sys.stdin)["target_directory"])')"
+          python3 crates/openrhino-cli/tests/skp_public_probe.py --bin "$target/debug/openrhino"
