@@ -5226,27 +5226,35 @@ export default function App() {
         const units = rhinoOptionsRef.current.units;
         const current = () => valid() && subObjectRef.current === face && units === rhinoOptionsRef.current.units &&
           editableFaceSource(id, readFaceDocument(id)) === source && !interactiveSessionRef.current && !exactRegistry.current;
-        if (!parsed.hasExplicitArgs) {
-          const prompt = zh ? "ExtrudeSrf：输入沿法线的有符号高度，如 2m 或 Height=-150mm；可指定 Direction=x,y,z。Esc 取消。" : spec.prompt;
-          setActivePrompt({ spec: { ...spec, prompt }, values: {}, isCurrent: current });
-          log("info", prompt);
-          return;
-        }
-        const args = surfaceExtrusionArgs(parsed.rawArgs, units);
-        if (!args) {
+        const args = parsed.hasExplicitArgs ? surfaceExtrusionArgs(parsed.rawArgs, units) : null;
+        if (parsed.hasExplicitArgs && !args) {
           log("error", zh ? "ExtrudeSrf：需要非零高度，如 Height=2m。仅支持实心拉伸并保留原对象。"
             : "ExtrudeSrf: enter a nonzero height, e.g. Height=2m. Only a new solid retaining the source is supported.");
           return;
         }
         const intent = coldIntent.current;
+        const stillRequested = () => current() && coldIntent.current === intent && lastNonEnterCommandRef.current === parsed;
         try {
-          const { extrudePlanarSurface } = await import("./core/geometry/extrudePlanarSurface");
-          if (!current() || coldIntent.current !== intent || lastNonEnterCommandRef.current !== parsed) return;
+          const { extrudePlanarSurface, validatePlanarExtrusionSource } = await import("./core/geometry/extrudePlanarSurface");
+          if (!stillRequested()) return;
+          if (!args) {
+            validatePlanarExtrusionSource(source, face);
+            const prompt = zh ? "ExtrudeSrf：输入沿法线的有符号高度，如 2m 或 Height=-150mm；可指定 Direction=x,y,z。Esc 取消。" : spec.prompt;
+            setActivePrompt({ spec: { ...spec, prompt }, values: {}, isCurrent: current });
+            log("info", prompt);
+            return;
+          }
           const solid = extrudePlanarSurface(source, args.height, args.direction, face);
           clearCommandFace();
           finishCreatedMesh(solid, name);
         } catch (error) {
-          log("error", "ExtrudeSrf: " + (error instanceof Error ? error.message : String(error)));
+          if (!stillRequested()) return;
+          const detail = error instanceof Error ? error.message : String(error);
+          log("error", !args
+            ? zh
+              ? "ExtrudeSrf：请选择一个无孔平面，或 Ctrl+Shift 单击一个实体的平面子面。"
+              : "ExtrudeSrf: " + detail + " For a solid, Ctrl+Shift click a single planar face."
+            : "ExtrudeSrf: " + detail);
         }
         return;
       }

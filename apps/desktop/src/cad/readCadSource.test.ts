@@ -66,11 +66,29 @@ it("revokes a result if the document lease changes during full read", async () =
   expect(await pending).toBeNull();
 });
 
-it("keeps the full existing DXF read without a prefix copy", async () => {
+it("retains the original DXF bytes after probing and does not read twice for small DXF", async () => {
   const reads = spy();
   const drawing=file("detail.dxf","0\nSECTION\n",0,30000);
   const source=await readCadSource(drawing);
   expect(source.namedDwg).toBe(false);
   expect(source.initial.byteLength).toBe(drawing.size);
-  expect(reads).toEqual([drawing.size]);
+  expect(new TextDecoder().decode(source.initial.slice(0,10))).toBe("0\nSECTION\n");
+  expect(reads).toEqual([8192,drawing.size]);
+  const small = file("small.dxf","0\nSECTION\n",0,120);
+  expect((await readCadSource(small)).initial.byteLength).toBe(small.size);
+  expect(reads).toEqual([8192,drawing.size,small.size]);
+});
+
+it("recognizes a DWG header under another suffix without eagerly reading its geometry", async () => {
+  const reads = spy();
+  const disguised = file("wall.dxf","ac1032",0,30000);
+  const source = await readCadSource(disguised);
+  expect(source.namedDwg).toBe(false);
+  expect(source.initial.byteLength).toBe(8192);
+  expect(await source.readDwgPayload({...live,pilot:false})).toBeNull();
+  expect(reads).toEqual([8192]);
+  const payload = await source.readDwgPayload(live);
+  expect(payload?.byteLength).toBe(disguised.size);
+  expect(await source.readDwgPayload(live)).toBeNull();
+  expect(reads).toEqual([8192,disguised.size]);
 });

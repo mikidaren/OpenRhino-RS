@@ -4,11 +4,17 @@ export const DWG_PILOT_MAX_BYTES = 2 * 1024 * 1024;
 
 type PilotLease = { pilot: boolean; versionCode: string; current: () => boolean };
 
-/** A named DWG is diagnostic until a live, opt-in line reader needs more.
- * Keep the existing full-file path for DXF and unclassified filenames. */
+/** Probe once before allocating the full file: a DWG can have any suffix.
+ * Ordinary DXF still gets its byte-for-byte original buffer, and tiny files
+ * reuse the probe. Keep the decoder/diagnostic code out of the entry chunk. */
 export async function readCadSource(file: Pick<File, "name" | "size" | "slice" | "arrayBuffer">) {
   const namedDwg = /\.dwg$/i.test(file.name);
-  const initial = await (namedDwg ? file.slice(0,DWG_PREFIX_BYTES) : file).arrayBuffer();
+  const probe = await (file.size > DWG_PREFIX_BYTES ? file.slice(0,DWG_PREFIX_BYTES) : file).arrayBuffer();
+  let initial = probe;
+  if (!namedDwg && probe.byteLength < file.size) {
+    const { inspectDwgBytes } = await import("./tomoCad");
+    if (!inspectDwgBytes(new Uint8Array(probe, 0, 6)).isDwg) initial = await file.arrayBuffer();
+  }
   let issued = false;
   return {
     initial,
