@@ -1436,13 +1436,14 @@ export function buildDraftingGroup(
 
     b.finish(selected);
 
-    // Pick-only: renderer skips a hidden material, but Mesh.raycast still
-    // uses its geometry and material side. Keep the object and layers intact.
+    // Pick-only: hide the object before WebGL uploads its vertex buffers.
+    // Raycaster still traverses hidden objects and respects their layers.
     const [ax, ay, az] = annotationAnchorPosition(ann);
     const hitSphere = new THREE.Mesh(
       new THREE.SphereGeometry(0.9, 10, 8),
       new THREE.MeshBasicMaterial({ visible: false, transparent: true, opacity: 0, depthWrite: false }),
     );
+    hitSphere.visible = false;
     hitSphere.position.set(ax, ay, az);
     hitSphere.userData.annotationId = ann.id;
     hitSphere.userData.isHitHelper = true;
