@@ -1,19 +1,23 @@
 import { useEffect, useId, useRef, useState } from "react";
 import { Pipette, Star } from "lucide-react";
 import type { AppLanguage } from "../../i18n";
+import { sketchUpSwatchOpacity, type TrayObjectBrush } from "../../app/sketchUpMaterial";
 import type { ArchMaterialId } from "../../types/blueprint";
 import "./SketchUpMaterials.css";
 
 export type SketchupMaterialValue = { materialId: ArchMaterialId; name: string; color: string };
-export type SketchupMaterialTarget = SketchupMaterialValue & { meshId: string };
+export type SketchupMaterialTarget = TrayObjectBrush & { meshId: string };
 export type SketchupMaterialsProps = {
   language: AppLanguage;
   selectedMaterial: SketchupMaterialTarget | null;
-  pickedMaterial?: SketchupMaterialValue | null;
+  pickedMaterial?: TrayObjectBrush | null;
   canApply: boolean;
   picking?: boolean;
+  objectPainting?: boolean;
+  onArmObjectPaint?: (brush:TrayObjectBrush) => void;
+  onCancelObjectPaint?: () => void;
   onPickMaterial: () => void;
-  onApply: (value: SketchupMaterialValue) => void;
+  onApply: (value: TrayObjectBrush) => void;
   onEdit: (edit: { meshId: string; name: string; color: string }) => void;
 };
 
@@ -67,8 +71,8 @@ function shade(color: string, light: number): string {
 }
 
 /** Original SVG thumbnails; the plaster flecks are a preview graphic only. */
-function MaterialCube({ color, plaster }: { color: string; plaster?: boolean }) {
-  return <svg viewBox="0 0 93 88" aria-hidden="true" focusable="false">
+function MaterialCube({color,plaster,opacity=1}: {color:string;plaster?:boolean;opacity?:number}) {
+  return <svg opacity={opacity} viewBox="0 0 93 88" aria-hidden="true" focusable="false">
     <path d="M46 6 82 23 46 41 10 23Z" fill={shade(color, .24)} />
     <path d="M10 23 46 41 46 79 10 60Z" fill={shade(color, -.13)} />
     <path d="M46 41 82 23 82 60 46 79Z" fill={shade(color, -.35)} />
@@ -80,12 +84,14 @@ function MaterialCube({ color, plaster }: { color: string; plaster?: boolean }) 
 
 export function SketchUpMaterials({
   language, selectedMaterial, pickedMaterial, canApply, picking = false, onPickMaterial, onApply, onEdit,
+  objectPainting = false,onArmObjectPaint,onCancelObjectPaint,
 }: SketchupMaterialsProps) {
   const tr = (en: string, cn: string) => language === "zh-CN" ? cn : en;
   const id = useId();
   const [tab, setTab] = useState<"select" | "edit">("select");
   const [category, setCategory] = useState<"colors" | "surfaces" | "favorites">("colors");
-  const [choice, setChoice] = useState<SketchupMaterialValue | null>(null);
+  const [choice, setChoice] = useState<TrayObjectBrush | null>(null);
+  const priorSample=useRef<TrayObjectBrush|null>(null);
   const [favorites, setFavorites] = useState(readFavorites);
   const [draft, setDraft] = useState<EditDraft | null>(null);
   const selectRef = useRef<HTMLButtonElement>(null), editRef = useRef<HTMLButtonElement>(null);
@@ -106,7 +112,15 @@ export function SketchUpMaterials({
   const palette = category === "favorites" ? favorites : (category === "colors" ? colors : finishes).map(toValue);
 
   useEffect(() => {
-    if (pickedMaterial) { setChoice(pickedMaterial); setTab("select"); }
+    if(pickedMaterial){
+      priorSample.current=pickedMaterial;
+      setChoice(pickedMaterial);
+      setTab("select");
+    }else if(priorSample.current){
+      const previous=priorSample.current;
+      priorSample.current=null;
+      setChoice(current=>current===previous?null:current);
+    }
   }, [pickedMaterial]);
   useEffect(() => setDraft(null), [meshId, nameSeed, colorSeed, materialIdSeed]);
 
@@ -120,19 +134,30 @@ export function SketchUpMaterials({
   const updateDraft = (patch: Partial<Pick<EditDraft, "name" | "color">>) => {
     if (selectedMaterial && editable) setDraft({ source: { ...selectedMaterial }, name, color, ...patch });
   };
-  const apply = (item: SketchupMaterialValue) => {
-    if (canApply) onApply({ materialId: item.materialId, name: item.name, color: hex(item.color) });
+  const apply = (item: TrayObjectBrush) => {
+    if(objectPainting)onCancelObjectPaint?.();
+    if (canApply) onApply({ ...item, color: hex(item.color) });
+  };
+  const choose=(value:SketchupMaterialValue)=>{
+    if(objectPainting)onCancelObjectPaint?.();
+    setChoice(value);
   };
   const jump = (value: typeof tab) => {
+    if(value==="edit"&&objectPainting)onCancelObjectPaint?.();
     setTab(value);
     (value === "select" ? selectRef : editRef).current?.focus();
   };
 
-  return <div className="su-materials">
+  const heroAlpha=sketchUpSwatchOpacity(preview);
+  return <div className="su-materials" onKeyDownCapture={event=>{
+    if(objectPainting&&event.key==="Escape"){
+      event.preventDefault();event.stopPropagation();onCancelObjectPaint?.();
+    }
+  }}>
     <div className="su-materials__preview">
-      <div className="su-materials__hero" data-color={hex(preview.color)}>
-        <div className="su-materials__hero-sample" style={{ backgroundColor: hex(preview.color) }} aria-hidden="true" />
-        <MaterialCube color={preview.color} plaster={preview.materialId === "plaster"} />
+      <div className="su-materials__hero" data-color={hex(preview.color)} data-opacity={heroAlpha}>
+        <div className="su-materials__hero-sample" style={{ backgroundColor: hex(preview.color),opacity:heroAlpha }} aria-hidden="true" />
+        <MaterialCube color={preview.color} plaster={preview.materialId === "plaster"} opacity={heroAlpha} />
       </div>
       <div className="su-materials__preview-meta">
         <span className="su-materials__preview-label">{tr("Name", "名称")}</span>
@@ -168,7 +193,7 @@ export function SketchUpMaterials({
       <div className="su-materials__palette" role="group" aria-label={tr("Material swatches", "材质色板")}>
         {palette.map((item) => <button type="button" className="su-materials__swatch" aria-label={item.name}
           title={item.name} aria-pressed={same(item, preview)} key={`${item.materialId}/${item.name}/${item.color}`}
-          onClick={() => setChoice(item)} onDoubleClick={() => apply(item)}>
+          onClick={() => choose(item)} onDoubleClick={() => apply(item)}>
           <MaterialCube color={item.color} plaster={item.materialId === "plaster"} />
         </button>)}
         {!palette.length && <p className="su-materials__hint">{tr("No favorites yet. Use the star on a material to save it here.", "暂无收藏。点击材质旁的星标可添加。")}</p>}
@@ -178,7 +203,7 @@ export function SketchUpMaterials({
         <div className="su-materials__palette" role="group" aria-label={tr("Plaster swatches", "石膏色板")}>
           {plasterCollection.map(toValue).map((item) => <button type="button" className="su-materials__swatch"
             aria-label={item.name} title={item.name} aria-pressed={same(item, preview)} key={item.name}
-            onClick={() => setChoice(item)} onDoubleClick={() => apply(item)}>
+            onClick={() => choose(item)} onDoubleClick={() => apply(item)}>
             <MaterialCube color={item.color} plaster />
           </button>)}
         </div>
@@ -187,6 +212,13 @@ export function SketchUpMaterials({
         {tr("Apply to selection", "应用到选中对象")}
       </button>
       {!canApply && <p className="su-materials__hint">{tr("Select an editable object to apply a material.", "选中可编辑对象后可应用材质。")}</p>}
+      {onArmObjectPaint && <>
+        <button type="button" className="su-materials__primary" aria-pressed={objectPainting}
+          disabled={!choice || picking} onClick={()=>objectPainting?onCancelObjectPaint?.():choice&&onArmObjectPaint(choice)}>
+          {objectPainting ? tr("Cancel whole-object painting","取消整件涂材质") : tr("Paint one whole object","给一整件对象涂材质")}
+        </button>
+        <p className="su-materials__hint">{tr("Choose or sample a material, then click one editable object. Applies to the whole object, not one face.","先选择或吸取材质，再点击一个可编辑对象。会应用到整件对象，不会只涂一张面。")}</p>
+      </>}
     </div>
     <div role="tabpanel" id={`${id}-edit-panel`} aria-labelledby={`${id}-edit`} hidden={tab !== "edit"}>
       <form className="su-materials__editor" onSubmit={(event) => {

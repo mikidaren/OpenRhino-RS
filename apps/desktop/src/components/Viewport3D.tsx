@@ -264,6 +264,7 @@ export interface Viewport3DProps {
   onViewportLayoutChange?: (layout: ViewportLayout) => void;
   onPickMixedGroup?: (id: string, mode: "replace" | "add" | "toggle" | "remove") => boolean;
   onSampleMeshAppearance?: (id: string | null) => void;
+  paintingWholeObject?: boolean;
   onSelectMeshes?: (ids: string[], mode: "replace" | "add" | "toggle" | "remove") => void;
   onSelectCurves?: (ids: string[], mode: "replace" | "add" | "toggle" | "remove") => void;
   onRepeatLastCommand?: () => void;
@@ -418,6 +419,7 @@ export default function Viewport3D({
   onViewportLayoutChange,
   onPickMixedGroup,
   onSampleMeshAppearance,
+  paintingWholeObject=false,
   onSelectMeshes,
   onSelectCurves,
   onRepeatLastCommand,
@@ -1115,7 +1117,7 @@ export default function Viewport3D({
     return ray;
   }
 
-  function contextHitAt(x: number, y: number, preset: CameraPreset): FrontHit {
+  function contextHitAt(x: number, y: number, preset: CameraPreset, exactObject=false): FrontHit {
     if (paneAtClient(x, y) !== preset || clippingPlaneRef.current?.enabled ||
         gumballRef.current?.pick(x, y)) return { kind: "blocked" };
     const ray = modelRayAt(x, y, preset);
@@ -1129,7 +1131,7 @@ export default function Viewport3D({
     return frontContextHit(ray.intersectObjects(meshes, false), ray.intersectObjects(curves, false),
       (type, id) => type === "mesh"
         ? !lockedRef.current.includes(id) && passesMeshSelectionFilter(id)
-        : !lockedCurveRef.current.includes(id) && passesSelectionFilter("curve", selectionFilterRef.current));
+        : !lockedCurveRef.current.includes(id) && passesSelectionFilter("curve", selectionFilterRef.current),exactObject);
   }
 
   function pickMeshAndCurveAt(
@@ -4673,15 +4675,15 @@ export default function Viewport3D({
       /* One combined pick (was pickAt + pickCurveAt = two full-scene
          mesh+curve raycasts). Kept for validated reuse at pointerup. */
       let downPick: ReturnType<typeof pickMeshAndCurveAt> | null = null;
-      if (e.button === 0 && !grabbedGumball && !interactiveAtDown && !startedOnGrip) {
-        downPick = pickMeshAndCurveAt(e.clientX, e.clientY, pane);
-        pickedId = downPick.meshId;
-        pickedCurveId = downPick.curveId;
-      }
       const ctrlKey = e.ctrlKey || e.metaKey;
       const appearanceSample = e.button === 0 && !ctrlKey && !e.shiftKey && !e.altKey &&
         !interactiveAtDown && !grabbedGumball && !startedOnGrip && capturedProfile === "sketchup"
         ? callbacksRef.current.onSampleMeshAppearance : undefined;
+      if (e.button === 0 && !grabbedGumball && !interactiveAtDown && !startedOnGrip && !appearanceSample) {
+        downPick = pickMeshAndCurveAt(e.clientX, e.clientY, pane);
+        pickedId = downPick.meshId;
+        pickedCurveId = downPick.curveId;
+      }
       const ctrlShiftSub = e.button === 0 && !interactiveAtDown && !grabbedGumball &&
         isSubObjectPick({ctrlKey,shiftKey:e.shiftKey},capturedProfile,!!nativeSubDRef.current.postSelect);
       if(!pointerOwner.begin(e.button!==0 ? "orbiting" : interactiveAtDown ? "picking" : "selecting",e.pointerId)) return;
@@ -5167,8 +5169,8 @@ export default function Viewport3D({
 
       if (down.appearanceSample) {
         if (dist < 5 && cb.onSampleMeshAppearance === down.appearanceSample) {
-          const pick=pickMeshAndCurveAt(e.clientX,e.clientY,down.pane);
-          down.appearanceSample(pick.meshId);
+          const pick=contextHitAt(e.clientX,e.clientY,down.pane,true);
+          down.appearanceSample(pick.kind==="picked"&&pick.type==="mesh"?pick.id:null);
         }
         return;
       }
@@ -5753,6 +5755,12 @@ export default function Viewport3D({
         onDragLeave={handleCadDragLeave}
         onDrop={handleCadDrop}
       />
+
+      {paintingWholeObject && <div role="status" data-whole-object-paint=""
+        style={{position:"absolute",bottom:18,left:"50%",transform:"translateX(-50%)",pointerEvents:"none",
+          background:"var(--bg-1)",color:"var(--text-1)",border:"1px solid var(--line)",padding:"6px 10px",borderRadius:4}}>
+        {language==="zh-CN"?"点击一个可编辑对象，涂整件对象。Esc 取消。":"Click one editable object to paint the whole object. Esc cancels."}
+      </div>}
 
       {/* Q-25B: scientific heatmap legend (bottom-right, dismissible) */}
       {showHeatmapLegend && heatmapMeta && (

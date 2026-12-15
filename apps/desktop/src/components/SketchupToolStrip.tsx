@@ -15,13 +15,14 @@ interface Props {
   onLayers?:()=>void;
   onProperties?:()=>void;
   onMaterials?:()=>void;
+  paintingObjects?:boolean;
   /** Reserved for future positively identified reference slots. */
   onEnvironment?:()=>void;
   onShadows?:()=>void;
   onSketchPushPull?:()=>void;
 }
 
-export function SketchupToolStrip({language,activeCommand,onRunCommand,onSelect,onLayers,onProperties,onMaterials,onSketchPushPull}:Props){
+export function SketchupToolStrip({language,activeCommand,onRunCommand,onSelect,onLayers,onProperties,onMaterials,onSketchPushPull,paintingObjects}:Props){
   const locale=language==="zh-CN"?1:0;
   const [preset,setPreset]=useState<SketchupToolPreset|null>(null);
   const dialog=useRef<HTMLDialogElement>(null),titleId=useId();
@@ -48,7 +49,7 @@ export function SketchupToolStrip({language,activeCommand,onRunCommand,onSelect,
         const disabledReason="unavailable" in tool ? tool.unavailable[locale]
           :"action" in tool && !callback ? tool.missing[locale] : undefined;
         const isActive=Boolean(action) && (command ? active===command.toLowerCase()
-          : "action" in tool && (tool.action==="select" && !active || tool.action==="pull"&&(active==="pushpull"||active==="sketchpushpull")));
+          : "action" in tool && (tool.action==="select" && !active && !paintingObjects || tool.action==="materials" && paintingObjects || tool.action==="pull"&&(active==="pushpull"||active==="sketchpushpull")));
         const materialFallback="action" in tool && tool.action==="materials" && !onMaterials && onProperties;
         const detail=disabledReason ?? (materialFallback
           ? (locale?"打开现有属性面板，不直接涂面。":"Open the existing Properties panel; does not paint faces.")

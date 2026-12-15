@@ -58,8 +58,8 @@ const BlueprintCanvas = lazy(() => import("./components/BlueprintCanvas"));
 /* Q-13B: Rhino 9 floating Selection Filter dock (own lazy chunk). */
 const SelectionFilterBar = lazy(() => import("./components/SelectionFilterBar"));
 import { stopViewportToolKeys } from "./components/stopViewportToolKeys";
-import { describeTrayMaterial, stageTrayMaterial, trayEditableMeshes } from "./app/sketchUpMaterial";
-import type { TrayMaterial, TrayMaterialEdit } from "./app/sketchUpMaterial";
+import { sampleTrayObjectBrush, stageTrayMaterial, stageTrayObjectBrush, trayEditableMeshes } from "./app/sketchUpMaterial";
+import type { TrayObjectBrush, TrayMaterialEdit } from "./app/sketchUpMaterial";
 import type { SketchUpWorkbenchTrayProps } from "./components/sketchUpTray/SketchUpWorkbenchTray";
 const SketchUpWorkbenchTray = lazy(() => import("./components/sketchUpTray/SketchUpWorkbenchTray"));
 import type { SelectionFilterState } from "./components/SelectionFilterBar";
@@ -855,7 +855,9 @@ export default function App() {
   const [sketchUpTrayOpenSections,setSketchUpTrayOpenSections] = useState({materials:false,environment:false,shadows:false});
   const [sketchUpTrayClosedSections,setSketchUpTrayClosedSections] = useState<("materials"|"environment"|"shadows")[]>([]);
   const [sketchUpMaterialPicking,setSketchUpMaterialPicking] = useState(false);
-  const [sketchUpPickedMaterial,setSketchUpPickedMaterial] = useState<TrayMaterial|null>(null);
+  const [sketchUpPickedMaterial,setSketchUpPickedMaterial] = useState<TrayObjectBrush|null>(null);
+  const [sketchUpObjectPainting,setSketchUpObjectPainting] = useState(false);
+  const sketchUpObjectPaintLease=useRef<{session:object;revision:number;brush:TrayObjectBrush}|null>(null);
   const sketchUpMaterialPickLease = useRef<{session:object;revision:number}|null>(null);
   const [dockTab, setDockTab] = useState<DockTab>("properties");
   const [interactiveSession, setInteractiveSession] = useState<InteractiveSessionState | null>(null);
@@ -3165,23 +3167,59 @@ export default function App() {
     sketchUpMaterialPickLease.current=null;
     setSketchUpMaterialPicking(false);
   },[]);
+  const stopSketchUpObjectPaint=useCallback(()=>{
+    sketchUpObjectPaintLease.current=null;
+    setSketchUpObjectPainting(false);
+  },[]);
+  const canSketchUpObjectPaint=useCallback(()=>viewportInteractionProfile()==="sketchup" &&
+    !exactRegistry.current && !groupEditCtxRef.current && !interactiveSessionRef.current &&
+    !activePrompt && !pointsOn && !subObjectRef.current && !nativeSubDSelectionRef.current.length &&
+    !clippingPlaneRef.current.enabled && !clippingSectionsRef.current.some(section=>section.enabled) &&
+    (displayModeRef.current==="shaded" || displayModeRef.current==="rendered"),[activePrompt,pointsOn]);
+  const beginSketchUpObjectPaint=useCallback((brush:TrayObjectBrush)=>{
+    stopSketchUpMaterialPick();
+    if(!canSketchUpObjectPaint()){
+      log("info",lang==="zh-CN"?"请结束当前编辑，并使用未剖切的着色或渲染视图，再给整件对象涂材质。":"Finish the current edit and use an unclipped Shaded or Rendered view to paint one whole object.");
+      return;
+    }
+    sketchUpObjectPaintLease.current={session:documentStore.session,revision:documentStore.revision,
+      brush:{...brush,...(brush.appearance?{appearance:{...brush.appearance}}:{})}};
+    setSketchUpObjectPainting(true);
+    // The tray owns its own keyboard events. Transfer the explicit tool's
+    // focus to the real viewport so one Esc cancels even before a mouse pick.
+    viewportPaneRef.current?.querySelector<HTMLCanvasElement>("canvas[data-model-viewport=true]")?.focus({preventScroll:true});
+  },[canSketchUpObjectPaint,documentStore,lang,log,stopSketchUpMaterialPick]);
+  const paintSketchUpObject=useCallback((id:string|null)=>{
+    const lease=sketchUpObjectPaintLease.current;
+    stopSketchUpObjectPaint(); // every click consumes the ticket, even a miss
+    if(!id || !lease || lease.session!==documentStore.session || lease.revision!==documentStore.revision || !canSketchUpObjectPaint())return;
+    const read=readSketchUpMaterialScope();
+    const scope={...read,blocked:new Set([...read.blocked,...groupsRef.current.flatMap(group=>group.ids)])};
+    if(!trayEditableMeshes(scope,[id]).length || refuseRectangleLegacyEdit("SetMaterial",[id]))return;
+    const patch=stageTrayObjectBrush(scope,id,lease.brush);
+    if(!patch)return;
+    const revision=documentStore.revision;
+    commit(patch);
+    if(documentStore.revision!==revision)log("result",lang==="zh-CN"?"材质已应用到命中的整件对象。":"Material applied to the whole object that was clicked.");
+  },[canSketchUpObjectPaint,commit,documentStore,lang,log,readSketchUpMaterialScope,refuseRectangleLegacyEdit,stopSketchUpObjectPaint]);
   const beginSketchUpMaterialPick = useCallback(()=>{
+    stopSketchUpObjectPaint();
     if (sketchUpMaterialPickLease.current) {stopSketchUpMaterialPick();return;}
     if (viewportInteractionProfile()!=="sketchup" || exactRegistry.current ||
         groupEditCtxRef.current || interactiveSessionRef.current) return;
     sketchUpMaterialPickLease.current={session:documentStore.session,revision:documentStore.revision};
     setSketchUpMaterialPicking(true);
-  },[documentStore,stopSketchUpMaterialPick]);
+  },[documentStore,stopSketchUpMaterialPick,stopSketchUpObjectPaint]);
   const sampleSketchUpMaterial = useCallback((id:string|null)=>{
     const lease=sketchUpMaterialPickLease.current;
     stopSketchUpMaterialPick();
     if (!id || !lease || lease.session!==documentStore.session || lease.revision!==documentStore.revision ||
         viewportInteractionProfile()!=="sketchup") return;
     const scope=readSketchUpMaterialScope();
-    const [mesh]=trayEditableMeshes(scope,[id]);
-    if (mesh) setSketchUpPickedMaterial(describeTrayMaterial(mesh,scope.arch[id],lang==="zh-CN"));
+    const brush=sampleTrayObjectBrush(scope,id,lang==="zh-CN");
+    if(brush)setSketchUpPickedMaterial(brush);
   },[documentStore,readSketchUpMaterialScope,stopSketchUpMaterialPick,lang]);
-  const applySketchUpMaterial=useCallback((value:TrayMaterial)=>{
+  const applySketchUpMaterial=useCallback((value:TrayObjectBrush)=>{
     const ids=currentSketchUpMaterialIds();
     if (!ids.length || refuseRectangleLegacyEdit("SetMaterial",[...ids])) return;
     const patch=stageTrayMaterial(readSketchUpMaterialScope(),ids,value);
@@ -5586,6 +5624,7 @@ export default function App() {
         },
       }));
       stopSketchUpMaterialPick();
+      stopSketchUpObjectPaint();
       setSketchUpPickedMaterial(null);
       const nextGroups = (p.groups ?? []).map(({name,ids})=>({name,ids}));
       setGroups(nextGroups);
@@ -13196,6 +13235,7 @@ export default function App() {
   }, []);
 
   const handleEscape = useCallback(() => {
+    if(sketchUpObjectPaintLease.current){stopSketchUpObjectPaint();return;}
     if (sketchUpMaterialPickLease.current) {stopSketchUpMaterialPick();return;}
     cancelPendingExplicitEdits();
     coldIntent.current = { stopped: false };
@@ -13243,7 +13283,7 @@ export default function App() {
     }
     selectedMeshIdsRef.current = [];
     setSelectedMeshIds([]);
-  }, [activePrompt, cancelPendingExplicitEdits, cancelInteractiveSession, escapeInteractiveSession, cancelPrompt, closeMmb, layoutOpen, mmbOpen, namedViewsOpen, optionsOpen, shortcutsOpen, finishChain, stopSubDPostSelect, syncNativeSubDSelection, handleClearSubObject, handleExitGroupEdit, stopSketchUpMaterialPick]);
+  }, [activePrompt, cancelPendingExplicitEdits, cancelInteractiveSession, escapeInteractiveSession, cancelPrompt, closeMmb, layoutOpen, mmbOpen, namedViewsOpen, optionsOpen, shortcutsOpen, finishChain, stopSubDPostSelect, syncNativeSubDSelection, handleClearSubObject, handleExitGroupEdit, stopSketchUpMaterialPick, stopSketchUpObjectPaint]);
 
   const handleDeleteSmart = useCallback(() => {
     const chain=chainRef.current;
@@ -13674,8 +13714,8 @@ export default function App() {
 
   const pickingGuard=!!chainRef.current && "accept" in chainRef.current;
   const viewportAids = useMemo(
-    () => pickingGuard || edgeFilter.session || revolveUI.active || knifeUI.active || loft.active || matchUI.active ? { ...aidsWithOsnap, gumball: false } : aidsWithOsnap,
-    [pickingGuard, edgeFilter.session, revolveUI.active, knifeUI.active, loft.active, matchUI.active, aidsWithOsnap],
+    () => pickingGuard || sketchUpObjectPainting || edgeFilter.session || revolveUI.active || knifeUI.active || loft.active || matchUI.active ? { ...aidsWithOsnap, gumball: false } : aidsWithOsnap,
+    [pickingGuard, sketchUpObjectPainting, edgeFilter.session, revolveUI.active, knifeUI.active, loft.active, matchUI.active, aidsWithOsnap],
   );
 
   // Only the ordinary scene may authorize a Cut. Never infer targets
@@ -13685,6 +13725,13 @@ export default function App() {
     if (interactionProfile!=="sketchup" || !sketchUpTrayOpen) stopSketchUpMaterialPick();
   },[interactionProfile,sketchUpTrayOpen,stopSketchUpMaterialPick]);
   const sketchUpTrayVisible=interactionProfile==="sketchup" && layoutMode!=="blueprint" && sketchUpTrayOpen;
+  useLayoutEffect(()=>{
+    const lease=sketchUpObjectPaintLease.current;
+    if(lease&&(!sketchUpTrayVisible || sketchUpTrayClosedSections.includes("materials") ||
+        !sketchUpTrayOpenSections.materials || !canSketchUpObjectPaint() ||
+        lease.session!==documentStore.session || lease.revision!==documentStore.revision))stopSketchUpObjectPaint();
+  },[canSketchUpObjectPaint,displayMode,clippingPlane,clippingSections,groupEditCtx,interactiveSession,documentStore.session,
+    documentStore.revision,sketchUpTrayVisible,sketchUpTrayClosedSections,sketchUpTrayOpenSections,stopSketchUpObjectPaint]);
   const toggleSketchUpTray=(event:React.MouseEvent<HTMLButtonElement>)=>{
     setSketchUpTrayClosedSections([]);
     setSketchUpTrayFocus(event.detail===0);
@@ -13707,8 +13754,11 @@ export default function App() {
   };
   const sketchUpScope=sketchUpTrayVisible ? readSketchUpMaterialScope() : null;
   const sketchUpSelections=sketchUpScope ? trayEditableMeshes(sketchUpScope,currentSketchUpMaterialIds()) : [];
-  const sketchUpMaterialTarget=sketchUpScope && sketchUpSelections.length===1
-    ? describeTrayMaterial(sketchUpSelections[0],sketchUpScope.arch[sketchUpSelections[0].id],lang==="zh-CN") : null;
+  const sketchUpMaterialTargetId=sketchUpSelections.length===1?sketchUpSelections[0].id:null;
+  const sketchUpMaterialPreview=sketchUpScope&&sketchUpMaterialTargetId
+    ? sampleTrayObjectBrush(sketchUpScope,sketchUpMaterialTargetId,lang==="zh-CN"):null;
+  const sketchUpMaterialTarget=sketchUpMaterialPreview&&sketchUpMaterialTargetId
+    ? {...sketchUpMaterialPreview,meshId:sketchUpMaterialTargetId}:null;
   const sketchUpTrayLabel=lang==="zh-CN" ? "打开默认面板" : "Open Default Tray";
   useLayoutEffect(() => {
     if (interactionProfile!=="sketchup" && interactiveSessionRef.current?.sketchPencil) cancelInteractiveSession();
@@ -14337,6 +14387,7 @@ export default function App() {
           <SketchupToolStrip
             onProperties={() => openSketchUpLegacyDock("properties")}
             onMaterials={()=>showSketchUpTraySection("materials")}
+            paintingObjects={sketchUpObjectPainting}
             onEnvironment={()=>showSketchUpTraySection("environment")}
             onShadows={()=>showSketchUpTraySection("shadows")}
             onSketchPushPull={startSketchPullFromToolbar}
@@ -14344,6 +14395,7 @@ export default function App() {
             activeCommand={interactiveSession?.commandName ?? activePrompt?.spec.name}
             onRunCommand={runCommand}
             onSelect={() => {
+              if(sketchUpObjectPaintLease.current){stopSketchUpObjectPaint();return;}
               // Select leaves the Pencil tool; Esc only clears its pending stroke.
               if (interactiveSessionRef.current?.sketchPencil) cancelInteractiveSession();
               else if (interactiveSession || activePrompt) handleEscape();
@@ -14422,7 +14474,10 @@ export default function App() {
               onViewportLayoutChange={setViewportLayout}
               onPickMixedGroup={mmbBusy || pointsOn || softCreasePreview || groupEditCtx ? undefined : handleMixedGroupPick}
               onSelectMeshes={edgeFilter.session ? edgeFilter.pick : revolveUI.active || loft.active ? () => {} : handleSelectMeshes}
-              onSampleMeshAppearance={sketchUpTrayVisible && sketchUpMaterialPicking ? sampleSketchUpMaterial : undefined}
+              onSampleMeshAppearance={sketchUpTrayVisible
+                ? sketchUpObjectPainting?paintSketchUpObject:sketchUpMaterialPicking?sampleSketchUpMaterial:undefined
+                : undefined}
+              paintingWholeObject={sketchUpObjectPainting}
               onSelectCurves={edgeFilter.session || revolveUI.active ? () => {} : loft.active ? (ids, mode) => loft.select(
                 ids.filter(id => !hiddenCurveIds.includes(id) && !lockedCurveIds.includes(id)), mode,
               ) : handleSelectCurves}
@@ -14715,6 +14770,7 @@ export default function App() {
                 selectedMaterial:sketchUpMaterialTarget,pickedMaterial:sketchUpPickedMaterial,
                 canApply:!!sketchUpSelections.length,picking:sketchUpMaterialPicking,
                 onPickMaterial:beginSketchUpMaterialPick,onApply:applySketchUpMaterial,onEdit:editSketchUpMaterial,
+                objectPainting:sketchUpObjectPainting,onArmObjectPaint:beginSketchUpObjectPaint,onCancelObjectPaint:stopSketchUpObjectPaint,
               }}
               shadow={{
                 state:{...sunStudyState,shadows:rhinoOptions.render.shadowsEnabled},
