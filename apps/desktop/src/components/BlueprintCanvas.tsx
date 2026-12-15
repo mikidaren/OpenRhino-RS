@@ -63,8 +63,8 @@ import {
   visibleWorldRect,
   worldToMinimapPoint,
 } from "../core/blueprint/blueprintReadability";
-/* Q-23B: type-only — the runtime ghImport module stays lazy (dynamic
-   import in importGhFile below) so it never weighs down this chunk. */
+/* The shared browser reader lazy-loads the runtime importer on file choice. */
+import { readGrasshopperFile } from "../app/readGrasshopperFile";
 import { ghImportNotice } from "../core/blueprint/ghImportNotice";
 import type { GhImportResult } from "../core/blueprint/ghImport";
 
@@ -2388,9 +2388,7 @@ export default function BlueprintCanvas(props: BlueprintCanvasProps) {
   const importGhFile = useCallback(
     async (file: File) => {
       try {
-        const { parseGhFile } = await import("../core/blueprint/ghImport");
-        const bytes = new Uint8Array(await file.arrayBuffer());
-        const ghResult = await parseGhFile(bytes, file.name);
+        const ghResult = await readGrasshopperFile(file);
         setGhImportNote(ghImportNotice(ghResult, language === "zh-CN") ??
           `${ghResult.graph.name}: ${ghResult.mappedCount} mapped`);
         if (props.onGrasshopperImported) {
