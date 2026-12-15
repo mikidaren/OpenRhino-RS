@@ -1,3 +1,4 @@
+import { axisBox } from "../core/geometry/axisBox";
 import { formatMeasurement, type MeasurementUnit } from "../core/measurement";
 import * as THREE from "three";
 import type { CurveData, TriMeshData, Vec3 } from "../types/blueprint";
@@ -598,6 +599,18 @@ function collectMake2DPolylines(
   };
 
   for (const mesh of meshes) {
+    // Certified closed boxes have 12 physical edges. Their triangle-soup
+    // indexing duplicates face corners and exposes coplanar diagonals.
+    const box = view === "perspective" ? null : axisBox(mesh);
+    if (box) {
+      const {lo, hi} = box;
+      const corners = Array.from({length:8}, (_,i) =>
+        v3(i & 1 ? hi[0] : lo[0], i & 2 ? hi[1] : lo[1], i & 4 ? hi[2] : lo[2]));
+      for (const bit of [1,2,4]) for (let i=0;i<8;i++) {
+        if (!(i & bit)) emitEdge(corners[i], corners[i | bit]);
+      }
+      continue;
+    }
     const tris = meshTriangles(mesh);
     const edgeFaces = new Map<string, { tris: number[]; a: number; b: number }>();
     tris.forEach((tri, ti) => {
@@ -813,31 +826,55 @@ function detailCells(count: number, paperW: number, paperH: number) {
   });
 }
 
-/**
- * Fit a detail's model polylines into a cell (mm, SVG y-down coordinates).
- * Returns the transform mapping (u, vModelYup) -> svg (x, y).
- */
-function fitTransform(
-  polylines: Polyline2[],
-  cell: { x: number; y: number; w: number; h: number },
-): (u: number, v: number) => [number, number] {
+type SheetCell = { x: number; y: number; w: number; h: number };
+
+/** Orthographic projections are in metres; paper-space coordinates are mm. */
+function placeSheetDetail(polylines: Polyline2[], detail: DetailViewConfig, cell: SheetCell) {
   const b = boundsOf(polylines);
-  const bw = b.maxX - b.minX;
-  const bh = b.maxY - b.minY;
-  const pad = 3;
-  const iw = Math.max(1e-6, cell.w - pad * 2);
-  const ih = Math.max(1e-6, cell.h - pad * 2);
-  const scale = Math.min(iw / bw, ih / bh);
-  const ox = cell.x + (cell.w - bw * scale) / 2;
-  const oy = cell.y + (cell.h - bh * scale) / 2;
-  return (u: number, v: number): [number, number] => [
-    ox + (u - b.minX) * scale,
-    oy + (b.maxY - v) * scale, // flip y
-  ];
+  const bw = b.maxX - b.minX, bh = b.maxY - b.minY;
+  const left = cell.x + 3, top = cell.y + 8;
+  const iw = Math.max(1e-6, cell.w - 6), ih = Math.max(1e-6, cell.h - 11);
+  const fit = Math.min(iw / bw, ih / bh);
+  const exact = 1000 / detail.scale;
+  const reason = detail.view === "perspective" ? "perspective" :
+    !Number.isFinite(exact) || exact <= 0 ? "invalid scale" : exact > fit ? "oversize" : null;
+  const scale = reason ? fit : exact;
+  const ox = left + (iw - bw * scale) / 2;
+  const oy = top + (ih - bh * scale) / 2;
+  return {
+    scaleLabel: reason ? `Fit: not to scale (${reason})` : `1:${detail.scale}`,
+    map: (u:number,v:number):[number,number] => [ox+(u-b.minX)*scale, oy+(b.maxY-v)*scale],
+  };
 }
 
 const xmlEscape = (s: string): string =>
   s.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;").replace(/"/g, "&quot;");
+
+function sheetDetailMarkup(detail:DetailViewConfig, cell:SheetCell, meshes:TriMeshData[], curves:CurveData[]):string[] {
+  const {polylines}=collectMake2DPolylines(meshes,curves,detail.view,false);
+  const {map,scaleLabel}=placeSheetDetail(polylines,detail,cell);
+  const paths=polylines.filter(line=>line.pts.length>=2).map(line=>{
+    const d=line.pts.map(([u,v],i)=>{
+      const [x,y]=map(u,v);
+      return `${i===0?"M":"L"}${x.toFixed(3)} ${y.toFixed(3)}`;
+    }).join(" ");
+    return `<path d="${d}" fill="none" stroke="#111" stroke-width="0.25"/>`;
+  });
+  return [
+    `<rect x="${cell.x}" y="${cell.y}" width="${cell.w}" height="${cell.h}" fill="none" stroke="#888" stroke-width="0.35"/>`,
+    ...paths,
+    `<text x="${(cell.x+2).toFixed(2)}" y="${(cell.y+5).toFixed(2)}" font-family="sans-serif" font-size="4" fill="#111">${xmlEscape(detail.name)} (${xmlEscape(detail.view)}, ${scaleLabel})</text>`,
+  ];
+}
+
+export function buildSheetDetailSvg(sheet: LayoutSheet, index:number, meshes:TriMeshData[], curves:CurveData[]):string {
+  const paper=PAPER_SIZES_MM[sheet.paperSize] ?? PAPER_SIZES_MM.A4;
+  const cell=detailCells(sheet.details.length,paper.width,paper.height)[index];
+  const detail=sheet.details[index];
+  if (!cell || !detail) return "";
+  const box={...cell,x:0,y:0};
+  return `<svg xmlns="http://www.w3.org/2000/svg" width="100%" height="100%" viewBox="0 0 ${box.w} ${box.h}">${sheetDetailMarkup(detail,box,meshes,curves).join("")}</svg>`;
+}
 
 export function buildSheetSvg(sheet: LayoutSheet, meshes: TriMeshData[], curves: CurveData[]): string {
   const paper = PAPER_SIZES_MM[sheet.paperSize] ?? PAPER_SIZES_MM.A4;
@@ -853,27 +890,7 @@ export function buildSheetSvg(sheet: LayoutSheet, meshes: TriMeshData[], curves:
     `<rect x="${margin}" y="${margin}" width="${W - margin * 2}" height="${H - margin * 2}" fill="none" stroke="#111" stroke-width="0.7"/>`,
   ];
   sheet.details.forEach((detail, i) => {
-    const cell = cells[i];
-    const { polylines } = collectMake2DPolylines(meshes, curves, detail.view, false);
-    const fit = fitTransform(polylines, cell);
-    const bw = boundsOf(polylines);
-    const strokeW = Math.max(0.2, ((bw.maxX - bw.minX) * 0.004 * (cell.w / Math.max(1, bw.maxX - bw.minX))) * 0.1);
-    parts.push(
-      `<rect x="${cell.x}" y="${cell.y}" width="${cell.w}" height="${cell.h}" fill="none" stroke="#888" stroke-width="0.35"/>`,
-    );
-    for (const line of polylines) {
-      if (line.pts.length < 2) continue;
-      const d = line.pts
-        .map(([u, v], idx) => {
-          const [x, y] = fit(u, v);
-          return `${idx === 0 ? "M" : "L"}${x.toFixed(3)} ${y.toFixed(3)}`;
-        })
-        .join(" ");
-      parts.push(`<path d="${d}" fill="none" stroke="#111" stroke-width="${strokeW.toFixed(3)}"/>`);
-    }
-    parts.push(
-      `<text x="${(cell.x + 2).toFixed(2)}" y="${(cell.y + 5).toFixed(2)}" font-family="sans-serif" font-size="4" fill="#111">${xmlEscape(detail.name)} (${xmlEscape(detail.view)}, 1:${detail.scale})</text>`,
-    );
+    parts.push(...sheetDetailMarkup(detail, cells[i], meshes, curves));
   });
   const tx = W - margin - titleW;
   const ty = H - margin - titleH;
@@ -882,7 +899,7 @@ export function buildSheetSvg(sheet: LayoutSheet, meshes: TriMeshData[], curves:
     `<line x1="${tx}" y1="${ty + titleH / 2}" x2="${tx + titleW}" y2="${ty + titleH / 2}" stroke="#111" stroke-width="0.35"/>`,
     `<line x1="${tx + titleW / 2}" y1="${ty}" x2="${tx + titleW / 2}" y2="${ty + titleH}" stroke="#111" stroke-width="0.35"/>`,
     `<text x="${tx + 2}" y="${ty + 5.5}" font-family="sans-serif" font-size="4.5" fill="#111">${xmlEscape(sheet.project)}</text>`,
-    `<text x="${tx + 2}" y="${ty + 11}" font-family="sans-serif" font-size="3.5" fill="#444">Scale ${xmlEscape(sheet.scale)} · ${xmlEscape(sheet.date)}</text>`,
+    `<text x="${tx + 2}" y="${ty + 11}" font-family="sans-serif" font-size="3.5" fill="#444">Scale: see details · ${xmlEscape(sheet.date)}</text>`,
     `<text x="${tx + titleW / 2 + 2}" y="${ty + 5.5}" font-family="sans-serif" font-size="4" fill="#111">Drawing No. ${xmlEscape(sheet.drawingNo)}</text>`,
     `<text x="${tx + titleW / 2 + 2}" y="${ty + 11}" font-family="sans-serif" font-size="3.5" fill="#444">${xmlEscape(sheet.paperSize)}</text>`,
     `</svg>`,
@@ -917,7 +934,7 @@ export function buildSheetDxf(sheet: LayoutSheet, meshes: TriMeshData[], curves:
     ["0", "TEXT", "8", "0", "10", x.toFixed(4), "20", y.toFixed(4), "30", "0", "40", h.toFixed(4), "1", value].join("\n");
   extras.push(
     dxfText(tx + 2, ty + titleH - 6, 4.5, sheet.project),
-    dxfText(tx + 2, ty + 3, 3.5, `Scale ${sheet.scale}  ${sheet.date}`),
+    dxfText(tx + 2, ty + 3, 3.5, `Scale: see details  ${sheet.date}`),
     dxfText(tx + titleW / 2 + 2, ty + titleH - 6, 4, `Drawing No. ${sheet.drawingNo}`),
     dxfText(tx + titleW / 2 + 2, ty + 3, 3.5, sheet.paperSize),
   );
@@ -926,20 +943,14 @@ export function buildSheetDxf(sheet: LayoutSheet, meshes: TriMeshData[], curves:
   sheet.details.forEach((detail, i) => {
     const cell = cells[i];
     const { polylines } = collectMake2DPolylines(meshes, curves, detail.view, false);
-    const b = boundsOf(polylines);
-    const bw = b.maxX - b.minX;
-    const bh = b.maxY - b.minY;
-    const pad = 3;
-    const scale = Math.min(Math.max(1e-6, cell.w - pad * 2) / bw, Math.max(1e-6, cell.h - pad * 2) / bh);
-    const ox = cell.x + (cell.w - bw * scale) / 2;
-    // cell.y is SVG-top-based; convert to DXF bottom-based origin.
-    const oyDxf = H - (cell.y + cell.h) + (cell.h - bh * scale) / 2;
-    for (const line of polylines) {
+    const {map,scaleLabel}=placeSheetDetail(polylines,detail,cell);
+    for(const line of polylines) {
       allLines.push({
-        hidden: line.hidden,
-        pts: line.pts.map(([u, v]): [number, number] => [ox + (u - b.minX) * scale, oyDxf + (v - b.minY) * scale]),
+        hidden:line.hidden,
+        pts:line.pts.map(([u,v]):[number,number]=>{const [x,y]=map(u,v);return [x,H-y];}),
       });
     }
+    extras.push(dxfText(cell.x+2,H-cell.y-5,4,`${detail.name} (${detail.view}, ${scaleLabel})`));
     extras.push(
       dxfLine(cell.x, H - (cell.y + cell.h), cell.x + cell.w, H - (cell.y + cell.h)),
       dxfLine(cell.x + cell.w, H - (cell.y + cell.h), cell.x + cell.w, H - cell.y),

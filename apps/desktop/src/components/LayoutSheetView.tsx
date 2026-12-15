@@ -1,10 +1,11 @@
-import { useMemo } from "react";
+import { useEffect, useMemo, useState } from "react";
+import { clearLayoutPrint, printLayoutSvg } from "../viewport/layoutPrint";
 import type { CurveData, TriMeshData } from "../types/blueprint";
 import {
   PAPER_SIZES_MM,
   buildSheetDxf,
   buildSheetSvg,
-  computeMake2D,
+  buildSheetDetailSvg,
 } from "../viewport/drafting";
 import type { DetailViewConfig, LayoutSheet, PaperSize } from "../viewport/drafting";
 
@@ -64,17 +65,19 @@ const buttonStyle: React.CSSProperties = {
 };
 
 function DetailPreview({
-  detail,
+  sheet,
+  index,
   meshes,
   curves,
 }: {
-  detail: DetailViewConfig;
+  sheet: LayoutSheet;
+  index: number;
   meshes: TriMeshData[];
   curves: CurveData[];
 }) {
   const svg = useMemo(
-    () => computeMake2D(meshes, curves, detail.view, false).svg,
-    [meshes, curves, detail.view],
+    () => buildSheetDetailSvg(sheet, index, meshes, curves),
+    [sheet, index, meshes, curves],
   );
   return (
     <div
@@ -92,6 +95,11 @@ export default function LayoutSheetView({
   onSheetChange,
   onClose,
 }: LayoutSheetViewProps) {
+  const [printProblem, setPrintProblem] = useState(false);
+  useEffect(() => {
+    setPrintProblem(false);
+    return () => clearLayoutPrint();
+  }, [open]);
   if (!open) return null;
 
   const paper = PAPER_SIZES_MM[sheet.paperSize] ?? PAPER_SIZES_MM.A4;
@@ -166,9 +174,14 @@ export default function LayoutSheetView({
           <button type="button" style={buttonStyle} onClick={exportDxf}>
             Export DXF
           </button>
-          <button type="button" style={buttonStyle} onClick={() => window.print()}>
+          <button type="button" style={buttonStyle} onClick={() => {
+            setPrintProblem(false);
+            void printLayoutSvg(sheet.paperSize, buildSheetSvg(sheet, meshes, curves))
+              .catch(() => setPrintProblem(true));
+          }}>
             Print
           </button>
+          {printProblem && <span role="alert">Unable to print. Try Export SVG.</span>}
           <button type="button" style={buttonStyle} onClick={addDetail}>
             Add Detail
           </button>
@@ -200,10 +213,6 @@ export default function LayoutSheetView({
               value={sheet.project}
               onChange={(e) => patchSheet({ project: e.target.value })}
             />
-          </label>
-          <label style={labelStyle}>
-            Scale
-            <input style={inputStyle} value={sheet.scale} onChange={(e) => patchSheet({ scale: e.target.value })} />
           </label>
           <label style={labelStyle}>
             Date
@@ -263,7 +272,7 @@ export default function LayoutSheetView({
                   gap: 10,
                 }}
               >
-                {sheet.details.map((detail) => (
+                {sheet.details.map((detail, index) => (
                   <div
                     key={detail.id}
                     style={{
@@ -328,7 +337,7 @@ export default function LayoutSheetView({
                       </button>
                     </div>
                     <div style={{ aspectRatio: `${paper.width} / ${paper.height}`, maxHeight: 320, width: "100%" }}>
-                      <DetailPreview detail={detail} meshes={meshes} curves={curves} />
+                      <DetailPreview sheet={sheet} index={index} meshes={meshes} curves={curves} />
                     </div>
                   </div>
                 ))}
@@ -353,7 +362,7 @@ export default function LayoutSheetView({
                 Drawing No. <strong>{sheet.drawingNo || "—"}</strong>
               </div>
               <div style={{ padding: "5px 8px", borderRight: "1px solid #111" }}>
-                Scale {sheet.scale || "—"} · {sheet.date || "—"}
+                Scale: see details · {sheet.date || "—"}
               </div>
               <div style={{ padding: "5px 8px" }}>{sheet.paperSize} sheet</div>
             </div>
