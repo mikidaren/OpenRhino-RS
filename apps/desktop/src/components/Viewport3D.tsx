@@ -532,6 +532,18 @@ export default function Viewport3D({
   const keyLightRef = useRef<THREE.DirectionalLight | null>(null);
   const lightsGroupRef = useRef<THREE.Group | null>(null);
   const [draftingLayer] = useState(() => new DraftingLayer());
+  // View state only: the project keeps its complete annotation list.
+  const [showText, setShowText] = useState(true);
+  const viewportAnnotations = useMemo(
+    () => showText ? annotations : annotations.filter(a => a.kind !== "text"),
+    [annotations, showText],
+  );
+  const hiddenTextSelection = !showText && selectedAnnotationId !== null &&
+    annotations.some(a => a.id === selectedAnnotationId && a.kind === "text");
+  const viewportSelectedAnnotationId = hiddenTextSelection ? null : selectedAnnotationId;
+  useEffect(() => {
+    if (hiddenTextSelection) onSelectAnnotation?.(null);
+  }, [hiddenTextSelection, onSelectAnnotation]);
   const cloudDomeRef = useRef<VolumetricCloudDome | null>(null);
   const syncSizesRef = useRef<(() => void) | null>(null);
   const previewGroupRef = useRef<THREE.Group | null>(null);
@@ -725,12 +737,12 @@ export default function Viewport3D({
   lockedCurveRef.current = lockedCurveIds;
   const selectedLightIdRef = useRef<string | null>(selectedLightId);
   selectedLightIdRef.current = selectedLightId;
-  const selectedAnnotationIdRef = useRef<string | null>(selectedAnnotationId);
-  selectedAnnotationIdRef.current = selectedAnnotationId;
+  const selectedAnnotationIdRef = useRef<string | null>(viewportSelectedAnnotationId);
+  selectedAnnotationIdRef.current = viewportSelectedAnnotationId;
   const sceneLightsRef = useRef<SceneLight[] | undefined>(sceneLights);
   sceneLightsRef.current = sceneLights;
-  const annotationsRef = useRef<DraftingAnnotation[]>(annotations);
-  annotationsRef.current = annotations;
+  const annotationsRef = useRef<DraftingAnnotation[]>(viewportAnnotations);
+  annotationsRef.current = viewportAnnotations;
   const selectionFilterRef = useRef<SelectionFilterState | undefined>(selectionFilter);
   selectionFilterRef.current = selectionFilter;
   /* Scene meshes are tessellated surfaces/solids, so a mesh record
@@ -3642,8 +3654,8 @@ export default function Viewport3D({
   useEffect(() => {
     const scene = sceneRef.current;
     if (!scene) return;
-    return draftingLayer.replace(scene, annotations, selectedAnnotationId, options?.units);
-  }, [annotations, selectedAnnotationId, draftingLayer, options?.units]);
+    return draftingLayer.replace(scene, viewportAnnotations, viewportSelectedAnnotationId, options?.units);
+  }, [viewportAnnotations, viewportSelectedAnnotationId, draftingLayer, options?.units]);
 
   /* Osnap candidates: rebuilt whenever the scene geometry changes. */
   useEffect(() => {
@@ -4410,9 +4422,9 @@ export default function Viewport3D({
     options?.modelingAids.orthoAngleDeg,
     options?.modelingAids.gumballSize,
     selectedLightId,
-    selectedAnnotationId,
+    viewportSelectedAnnotationId,
     sceneLights,
-    annotations,
+    viewportAnnotations,
     blockAxisDeg,
     wallCut,
     surfaceExtrude,
@@ -6450,6 +6462,18 @@ export default function Viewport3D({
           fitAll={() => fitAllPanes(false)}
           fitSelected={fitSelectedPanes}
         />
+        <button
+          type="button"
+          className={`vp-pill vp-pill--action${showText ? " is-active" : ""}`}
+          aria-label={isZh ? "显示文字" : "Show text"}
+          aria-pressed={showText}
+          title={isZh
+            ? "切换视口文字显示；尺寸和引线保留，不修改工程"
+            : "Toggle text in this viewport; dimensions, leaders and project data are unchanged"}
+          onClick={() => setShowText(value => !value)}
+        >
+          {isZh ? (showText ? "文字" : "文字已隐藏") : (showText ? "Text" : "Text hidden")}
+        </button>
         {firstSelected && (
           <span className="vp-chip">
             <MousePointer2 size={11} /> {firstSelected.name || firstSelected.id}
