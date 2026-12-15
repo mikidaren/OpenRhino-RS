@@ -723,13 +723,15 @@ export function applyInteractivePoint(
         }
         if (session.pickedPoints.some(p => dist(p,pt) <= lock.eps)) return continueOut(session,{logMessage:"Pick another point."});
       }
-      return continueOut(cloneSession(session, picked), { logMessage: `${cmd}: ${picked.length} point(s) — Enter/RMB to finish.` });
+      return continueOut(cloneSession(session, picked), {
+        logMessage: picked.length === 1 ? `${cmd}: pick the next point.` : `${cmd}: ${picked.length} points — Enter to finish.`,
+      });
     case "Copy": {
       if (picked.length === 1) return continueOut(cloneSession(session, picked));
       const base = picked[0] as Pt;
       return continueOut(cloneSession(session, picked), {
         transformAction: { kind: "copy", targetIds: [...session.selectedTargetIds], translate: sub(pt, base) },
-        logMessage: `Copy: placed copy ${picked.length - 1} — Enter/RMB to finish.`,
+        logMessage: `Copy: placed copy ${picked.length - 1} — Enter to finish.`,
       });
     }
     case "ArrayLinear": {

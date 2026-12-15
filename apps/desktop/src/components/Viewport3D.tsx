@@ -2432,6 +2432,7 @@ export default function Viewport3D({
     renderer.shadowMap.type = THREE.PCFSoftShadowMap;
     mount.appendChild(renderer.domElement);
     renderer.domElement.style.display = "block";
+    renderer.domElement.dataset.modelViewport = "true";
     rendererRef.current = renderer;
     const updateGraphicsStatus = () => setSoftwareRenderer(isSoftwareRenderer(renderer.getContext()));
     updateGraphicsStatus();
@@ -2934,6 +2935,19 @@ export default function Viewport3D({
     };
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
+  /* ================================================================== */
+  /* Keep single-key tool shortcuts local to the model canvas.         */
+  /* ================================================================== */
+  useEffect(() => {
+    const canvas = rendererRef.current?.domElement;
+    if (!canvas || interactionProfile !== "sketchup") return;
+    canvas.tabIndex = -1;
+    return () => {
+      canvas.removeAttribute("tabindex");
+      if (document.activeElement === canvas) canvas.blur();
+    };
+  }, [interactionProfile]);
+
   /* ================================================================== */
   /* Rebuild model geometry on data / display changes                   */
   /* ================================================================== */
@@ -4040,6 +4054,9 @@ export default function Viewport3D({
       if (pane) setActivePanePreset(pane);
       if (e.button === 1) e.preventDefault();
       capturedProfile = interactionProfileRef.current;
+      const canvas = rendererRef.current?.domElement;
+      if (capturedProfile === "sketchup" && e.button === 0 && canvas && e.target === canvas)
+        canvas.focus({ preventScroll: true });
       const active = panesRef.current.get(pane ?? activePaneRef.current);
       if (active) applyPaneMouseProfile(active.controls, active.preset, capturedProfile);
       if (shouldCtrlDolly(capturedProfile, e)) {

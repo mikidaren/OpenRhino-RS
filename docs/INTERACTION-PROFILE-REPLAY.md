@@ -41,3 +41,9 @@ Navigation references: [McNeel](https://docs.mcneel.com/rhino/6/usersguide/en-us
 and [SketchUp](https://help.sketchup.com/en/sketchup/viewing-model).
 
 UX precedent: [Blender keymap presets](https://docs.blender.org/manual/en/4.4/editors/preferences/keymap.html).
+
+Keyboard follow-up: In SketchUp, click the model canvas and start Line (L), Rectangle
+(R) or Circle (C). Space cancels these tools without clearing selection or repeating
+a command. Blank/idle Space is non-destructive. Text focus, held keys, IME and
+modified actions must not start these tools; Rhino aliases still use the command line.
+P is deliberately not bound until it can start Push/Pull without an implicit edit.
