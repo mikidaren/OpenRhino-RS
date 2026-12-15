@@ -1,3 +1,4 @@
+import {certifyPackedMixedDxf,type PackedMixedDxfReceipt} from "./cad/packedMixedDxfReceipt";
 import { createPackedViewportCadLeases, packedCadProofImport } from "./viewport/packedCadViewportProof";
 import { captureCadDrawingBatch,prepareDrawingExtrusion,type CadDrawingBatch } from "./app/aiDrawingEvidence";
 import { readBrandPreference } from "./core/brandStorage";
@@ -740,6 +741,7 @@ export default function App() {
     readProblem?: string;
     reading?: AbortController;
     pilot?: {current: () => boolean; problem?: string};
+    mixedSnapCurrent?:()=>boolean;
   } | null>(null);
   const cadRead = useRef<AbortController | null>(null);
   const aiCadBatch = useRef<CadDrawingBatch|null>(null);
@@ -772,6 +774,9 @@ export default function App() {
   const packedDxfProofSession=useRef<object|null>(null);
   const packedDxfProofLease=useMemo(createPackedViewportCadLeases,[]);
   const packedDxfProofEnabled=import.meta.env.VITE_EXPERIMENTAL_PACKED_TOP_DXF_SNAPS==="1";
+  const mixedPackedDxfEnabled=packedDxfProofEnabled&&import.meta.env.VITE_EXPERIMENTAL_PACKED_MIXED_DXF_SNAPS==="1";
+  const mixedDxfProof=useRef<{session:object;receipt:PackedMixedDxfReceipt}|null>(null);
+  const mixedDxfVisibility=useRef<{ids:readonly string[];hidden:ReadonlySet<string>}|null>(null);
   const {sceneMeshes, sceneCurves, cadLineReferences, exactRegistry:renderRegistry} =
     useSyncExternalStore(documentStore.subscribe, documentStore.getSnapshot);
   const {sceneMeshesRef, sceneCurvesRef, exactRegistry} = documentStore.refs;
@@ -4502,12 +4507,13 @@ export default function App() {
           log("info", `ImportCAD: ${file.name} — ${dwgInfo.isDwg ? "DWG header " + dwgInfo.versionCode : dwgInfo.hintEn} No geometry imported.`);
           return;
         }
-        const background = buffer.byteLength >= 1024 * 1024 && typeof Worker !== "undefined";
+        const auditMixed=mixedPackedDxfEnabled&&/\.dxf$/i.test(file.name)&&typeof Worker!=="undefined";
+        const background = (auditMixed || buffer.byteLength >= 1024 * 1024) && typeof Worker !== "undefined";
         if (background) {
           setCadImportModalState({ convert, fileName: file.name, parsedDoc: null, dwgInfo: null, reading: reader });
         }
         const parsedDoc = background
-          ? await readDxf(buffer, reader.signal)
+          ? await readDxf(buffer, reader.signal,auditMixed)
           : parseDxfText(decodeDxfImport(bytes));
         if (!current()) {
           if (cadRead.current===reader) closeCadImport();
@@ -4522,6 +4528,7 @@ export default function App() {
           return;
         }
         setCadImportModalState({ convert, fileName: file.name, parsedDoc, dwgInfo: null,
+          ...(auditMixed&&parsedDoc.mixedSnapInventory ? {mixedSnapCurrent:current}:{}),
           ...(calibration ? {calibration} : {}),
           ...(retainedDxfEnabled ? {retainedSource:{file,current}} : {}),
         });
@@ -4546,7 +4553,7 @@ export default function App() {
       }
       finally { window.removeEventListener("keydown", cancel, true); }
     },
-    [log, documentStore, closeCadImport, isTauri, lang, retainedDxfEnabled],
+    [log, documentStore, closeCadImport, isTauri, lang, retainedDxfEnabled,mixedPackedDxfEnabled],
   );
 
   const handleConfirmCadImport = useCallback(
@@ -4664,16 +4671,24 @@ export default function App() {
         }
       }
       const arrival = importArrival(res, mergedLayers);
+      // Only a correctly audited ordinary append to an empty editable scene
+      // can authorize the mixed proof. Install the actual converted array.
+      const mixedReceipt=mixedPackedDxfEnabled&&!retain&&!assets&&!calibrationDraft&&!cadImportModalState.pilot&&
+          cadImportModalState.mixedSnapCurrent?.()&&!sceneCurvesRef.current.length&&!sceneMeshesRef.current.length&&
+          !annotationsRef.current.length&&!documentStore.getSnapshot().cadLineReferences.length&&!exactRegistry.current
+        ? certifyPackedMixedDxf(cadImportModalState.fileName,parsedDoc,res,"1",options):null;
       commit({
         ...(assets ? {cadLineReferences:assets} : {}),
         layers: mergedLayers,
         sceneMeshes: [...sceneMeshesRef.current, ...res.meshes],
-        sceneCurves: [...sceneCurvesRef.current, ...res.curves],
+        sceneCurves: mixedReceipt ? res.curves : [...sceneCurvesRef.current, ...res.curves],
         selectedMeshIds: arrival.selectedMeshIds, selectedCurveIds: arrival.selectedCurveIds,
       });
       // An exact document can reject the entire append. Only publish extra
       // state when the same transaction installed the fresh selection.
       if (selectedMeshIdsRef.current !== arrival.selectedMeshIds) return;
+      if(mixedPackedDxfEnabled)mixedDxfProof.current=mixedReceipt&&sceneCurvesRef.current===mixedReceipt.curves
+        ? {session:documentStore.session,receipt:mixedReceipt}:null;
       if(packedDxfProofEnabled)packedDxfProofSession.current=!retain&&!calibrationDraft&&!cadImportModalState.pilot&&
           packedCadProofImport(cadImportModalState.fileName,parsedDoc.entityBreakdown,res)
         ? documentStore.session : null;
@@ -4718,7 +4733,7 @@ export default function App() {
           : `ImportCAD: ${partial}imported ${res.stats.curves} curves, ${res.stats.meshes} meshes, ${res.stats.annotations} annotations across ${res.stats.layers} CAD layers. SelLast: ${pickCount} selectable meshes/curves.`,
       );
     },
-    [allMeshesNow, cadImportModalState, closeCadImport, commit, documentStore, finishImport, log, packedDxfProofEnabled, retainedDxfEnabled],
+    [allMeshesNow, cadImportModalState, closeCadImport, commit, documentStore, finishImport, log, packedDxfProofEnabled, retainedDxfEnabled,mixedPackedDxfEnabled],
   );
 
   const handleExportCad = useCallback(
@@ -14371,6 +14386,18 @@ export default function App() {
                 const live=documentStore.session;
                 if(packedDxfProofSession.current!==live)return null;
                 return packedDxfProofLease(live,sceneCurvesRef.current,hiddenCurveIdsRef.current);
+              }:undefined}
+              packedMixedDxfSource={mixedPackedDxfEnabled&&mixedDxfProof.current?.session===documentStore.session&&
+                mixedDxfProof.current.receipt.curves===sceneCurves ? {
+                  receipt:mixedDxfProof.current.receipt,
+                  read:()=>{
+                    const live=documentStore.session,proof=mixedDxfProof.current,curves=sceneCurvesRef.current;
+                    if(!proof||proof.session!==live||proof.receipt.curves!==curves||sceneMeshesRef.current.length||
+                        documentStore.getSnapshot().cadLineReferences.length||exactRegistry.current)return null;
+                    const ids=hiddenCurveIdsRef.current;
+                    if(mixedDxfVisibility.current?.ids!==ids)mixedDxfVisibility.current={ids,hidden:new Set(ids)};
+                    return {lease:packedDxfProofLease(live,curves,ids),curves,hiddenIds:mixedDxfVisibility.current.hidden};
+                  },
               }:undefined}
               axisLock={sketchAxisLock}
               result={result}

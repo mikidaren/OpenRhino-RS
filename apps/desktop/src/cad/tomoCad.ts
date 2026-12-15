@@ -1,3 +1,4 @@
+import { MixedDxfTokenAudit, type MixedDxfInventory } from "./mixedDxfTokenAudit";
 import { readSolidHatch } from "./dxfSolidHatch";
 import { checkGbkFields, decodeGbkEvidence, requireGbkHeader, requireUtf8FormatWithAnsiTag } from "./gbkEvidence";
 import { dimensionKind, dimensionMeasurement, dimensionNotices, dimensionTextMode } from "./dimensionNotices";
@@ -344,6 +345,8 @@ export interface CadBlock {
 }
 
 export interface CadParsedDocument {
+  /** Present only when explicitly audited by the normal DXF reader. */
+  mixedSnapInventory?:MixedDxfInventory;
   acadVersion: string;
   insunits: number;
   unitLabel: string;
@@ -388,7 +391,7 @@ export interface CadSceneImportResult {
  * 4. ASCII DXF tokenizer / parser
  * ============================================================ */
 
-function tokenizeDxf(dxfText: string, trackGbk = false): Token[] {
+function tokenizeDxf(dxfText: string, trackGbk = false, mixedAudit?:MixedDxfTokenAudit): Token[] {
   // Consume code/value pairs without materializing two strings per token
   // in a file-sized split array. A trailing newline still yields an empty line.
   const text = String(dxfText ?? "");
@@ -405,8 +408,10 @@ function tokenizeDxf(dxfText: string, trackGbk = false): Token[] {
   const tokens: Token[] = [];
   let entity = "";
   for (let valueLine = 2; cursor < text.length; valueLine += 2) {
-    const code = parseInt(readLine().trim(), 10);
-    if (cursor > text.length) break; // unpaired code at EOF
+    const codeText=readLine().trim();
+    const code = parseInt(codeText, 10);
+    if(mixedAudit&&!/^\d+$/.test(codeText))mixedAudit.invalidate();
+    if (cursor > text.length) {if(codeText)mixedAudit?.invalidate();break;} // unpaired code at EOF
     const raw = readLine();
     if (!Number.isFinite(code)) continue;
     if (code === 0) entity = raw.trim().toUpperCase();
@@ -416,6 +421,7 @@ function tokenizeDxf(dxfText: string, trackGbk = false): Token[] {
     const token: Token = { code, value: preserve ? raw : raw.trim() };
     if (trackGbk && /[^\x00-\x7f]/.test(raw)) token.gbkLine = valueLine;
     tokens.push(token);
+    mixedAudit?.token(code,token.value);
   }
   return tokens;
 }
@@ -1151,9 +1157,10 @@ function drawingUnits(header: Token[]): number | null {
   return unit ?? 0;
 }
 
-export function parseDxfText(dxfText: string): CadParsedDocument {
+export function parseDxfText(dxfText: string, auditMixed=false): CadParsedDocument {
   const warnings: string[] = [];
-  const tokens = tokenizeDxf(dxfText);
+  const auditor=auditMixed&&dxfText.length<=8*1024*1024?new MixedDxfTokenAudit():undefined;
+  const tokens = tokenizeDxf(dxfText,false,auditor);
   const { sections, repeatedHeader } = splitSections(tokens);
   const header = sections.HEADER ?? [];
   const tables = sections.TABLES ?? [];
@@ -1316,8 +1323,10 @@ export function parseDxfText(dxfText: string): CadParsedDocument {
   // so scene conversion still reports each missing reference.
   const bounds = computeBounds(entities.filter(e => e.kind !== "INSERT" ||
     (mInsertGrid(e) !== null && e.blockName && Object.prototype.hasOwnProperty.call(blocks, e.blockName))), insunitsToMeters(insunits));
+  const mixedSnapInventory=auditor?.finish(entities);
   return {
     acadVersion,
+    ...(mixedSnapInventory?{mixedSnapInventory}:{}),
     insunits,
     unitLabel: insunitsLabel(insunits),
     layers: Array.from(layerMap.values()),

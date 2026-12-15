@@ -5,6 +5,7 @@ declare module "*.md?raw" {
 
 interface ImportMetaEnv {
   readonly VITE_EXPERIMENTAL_PACKED_TOP_DXF_SNAPS?:string;
+  readonly VITE_EXPERIMENTAL_PACKED_MIXED_DXF_SNAPS?:string;
   readonly VITE_SKETCH_RECTANGLE_REGIONS?: string;
   readonly VITE_WALL_CUT?: string;
   readonly BASE_URL: string;
