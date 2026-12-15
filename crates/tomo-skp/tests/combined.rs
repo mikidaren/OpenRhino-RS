@@ -25,7 +25,7 @@ fn combined_visibility_mirror_precision_and_siblings() {
     }
     let parent = parent.close().unwrap();
     b.add_instance(&parent, &InstanceOptions {
-        translation: [100.,200.,30.], matrix3x3: Some([0.,-1.,0.,1.,0.,0.,0.,1.]),
+        translation: [100.,200.,30.], matrix3x3: Some([0.,-1.,0.,1.,0.,0.,0.,0.,1.]),
         layer: Some(visible), ..Default::default()
     }).unwrap();
     for (x, tag, hidden) in [(1000.,off,false),(2000.,visible,true)] {
