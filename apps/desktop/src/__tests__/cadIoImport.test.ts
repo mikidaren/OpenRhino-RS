@@ -7,6 +7,9 @@
  * through each of the six packs via `lazyGapFillLoader`.
  */
 import { describe, expect, it } from "vitest";
+import { decodeDxfImport } from "../cad/decodeDxfImport";
+import { cadDocumentToScene, parseDxfText } from "../cad/tomoCad";
+import { isSupportedCadFilename } from "../viewport/studioEnv";
 import {
   meshesAndCurvesTo3dmBytes,
   meshesAndCurvesToDxf,
@@ -257,12 +260,43 @@ describe("PLY and DXF import", () => {
     expectFiniteMeshes(result, 4);
   });
 
-  it("round-trips DXF 3DFACE meshes and POLYLINE curves", () => {
+  it("round-trips DXF 3DFACE meshes and POLYLINE curves through the ImportCAD parser", () => {
     const text = meshesAndCurvesToDxf([tetraMesh()], [squareCurve(false)]);
-    const result = importCadFileBytes("scene.dxf", enc(text));
+    const result = cadDocumentToScene(parseDxfText(decodeDxfImport(enc(text))));
     expectFiniteMeshes(result, 4);
     const curves = expectFiniteCurves(result.curves, 1);
     expect(curves.some((c) => c.points.length === 4)).toBe(true);
+  });
+
+  function lineDxf(hasUnits: boolean) {
+    return enc([
+      0,"SECTION",2,"HEADER",9,"$ACADVER",1,"AC1021",
+      ...(hasUnits ? [9,"$INSUNITS",70,4] : []),0,"ENDSEC",
+      0,"SECTION",2,"ENTITIES",0,"LINE",8,"Axes",10,0,20,0,30,0,
+      11,6000,21,0,31,0,0,"ENDSEC",0,"EOF","",
+    ].join("\n"));
+  }
+
+  it("does not let accepted CAD drops or content sniffing bypass DXF unit confirmation", () => {
+    for (const name of ["grid.dxf#copy", "grid.dxf "]) {
+      expect(isSupportedCadFilename(name)).toBe(true);
+      expect(/\.(dxf|dwg)$/i.test(name)).toBe(false); // App uses the generic router for these names.
+    }
+    for (const hasUnits of [true,false]) {
+      const bytes = lineDxf(hasUnits);
+      for (const name of ["grid.dxf#copy", "grid.dxf ", "grid.txt", "grid", "grid.dxf"]) {
+        expect(() => importCadFileBytes(name, bytes)).toThrow(/ImportCAD.*drawing units/);
+      }
+    }
+  });
+
+  it("keeps the calibrated ImportCAD path for declared and manually confirmed millimetres", () => {
+    const declared = parseDxfText(decodeDxfImport(lineDxf(true)));
+    const undeclared = parseDxfText(decodeDxfImport(lineDxf(false)));
+    expect(declared.insunits).toBe(4);
+    expect(undeclared.unitLabel).toBe("Unitless");
+    expect(cadDocumentToScene(declared).curves[0]?.points[1]?.x).toBe(6);
+    expect(cadDocumentToScene(undeclared,{unitScaleOverride:.001}).curves[0]?.points[1]?.x).toBe(6);
   });
 });
 

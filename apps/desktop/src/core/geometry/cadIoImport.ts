@@ -8,7 +8,6 @@
  *   .obj  (Wavefront OBJ, indexed faces, fan-triangulated polygons)
  *   .stl  (ASCII *and* binary — auto-detected)
  *   .ply  (ASCII via `parsePly`; binary-little/big-endian too)
- *   .dxf  (ASCII DXF via `parseDxf` from cadIoR6)
  *   .gltf (JSON, embedded `data:` base64 buffers)
  *   .glb  (binary glTF 2.0 container)
  *   .svg  (line / polyline / polygon / rect / circle / ellipse /
@@ -20,9 +19,11 @@
  * `importCadFileBytes(filename, bytes)` is the unified router used by
  * the App file-upload handler; unknown extensions fall back to content
  * sniffing (GLB magic, JSON, STL size check, "3D Geometry" header …).
+ * A DXF must use the separate ImportCAD flow where the drawing units
+ * can be checked or explicitly selected before creating any geometry.
  */
 import type { CurveData, TriMeshData } from "../../types/blueprint";
-import { parseDxf, parsePly } from "./cadIoR6";
+import { parsePly } from "./cadIoR6";
 import { copyPt, emptyMeshData, normalizePt } from "./math";
 import type { Pt } from "./math";
 
@@ -35,7 +36,6 @@ export const SUPPORTED_CAD_IMPORT_EXTENSIONS = [
   ".obj",
   ".stl",
   ".ply",
-  ".dxf",
   ".gltf",
   ".glb",
   ".svg",
@@ -1233,8 +1233,11 @@ function sniffFormat(bytes: Uint8Array): string {
 export function importCadFileBytes(filename: string, bytes: Uint8Array): CadImportResult {
   const name = baseName(filename, "imported");
   let ext = extensionOf(filename);
-  if (!SUPPORTED_CAD_IMPORT_EXTENSIONS.includes(ext as (typeof SUPPORTED_CAD_IMPORT_EXTENSIONS)[number])) {
+  if (ext !== ".dxf" && !SUPPORTED_CAD_IMPORT_EXTENSIONS.includes(ext as (typeof SUPPORTED_CAD_IMPORT_EXTENSIONS)[number])) {
     ext = sniffFormat(bytes);
+  }
+  if (ext === ".dxf") {
+    throw new Error("Use ImportCAD to open a correctly named ASCII .dxf and verify the drawing units. 请通过 ImportCAD 打开扩展名为 .dxf 的 ASCII DXF 并核对原图单位。");
   }
   switch (ext) {
     case ".obj":
@@ -1243,8 +1246,6 @@ export function importCadFileBytes(filename: string, bytes: Uint8Array): CadImpo
       return parseStlBytes(bytes, name);
     case ".ply":
       return parsePlyBytes(bytes, name);
-    case ".dxf":
-      return parseDxf(decodeText(bytes));
     case ".gltf":
     case ".glb":
       return parseGltfOrGlbBytes(bytes, name);
