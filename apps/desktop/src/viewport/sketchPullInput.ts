@@ -125,7 +125,7 @@ export function installSketchPull(canvas: HTMLCanvasElement, view: View) {
     if (!host) return false;
     tool = host.begin(!!view.key());
     if (tool) {
-      view.hint("Pick a rectangle face, box face or extrusion cap · Esc cancels", "选择矩形面、盒体表面或直挤出封盖 · Esc 取消");
+      view.hint("Pick a Pencil or rectangle face, box face or extrusion cap · Esc cancels", "选择铅笔闭合面、矩形面、盒体表面或直挤出封盖 · Esc 取消");
       frame = requestAnimationFrame(tick);
     }
     return true;
@@ -199,7 +199,7 @@ export function installSketchPull(canvas: HTMLCanvasElement, view: View) {
       } catch { /* Incomplete or invalid region: stay in pick mode. */ }
       host.clear(hit.face);
     }
-    view.hint("Pick an editable rectangle, box face or cap at an angle", "请斜视点选可编辑矩形面、盒体表面或直挤出封盖");
+    view.hint("Pick an editable Pencil face, rectangle, box face or cap at an angle", "请斜视点选可编辑的铅笔闭合面、矩形面、盒体表面或直挤出封盖");
   }
   function dbl(e: MouseEvent) { if (swallowDoubleClick) consume(e); }
   function cancel(e: PointerEvent) { if (press?.pointerId === e.pointerId) end(); }

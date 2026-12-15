@@ -1,0 +1,129 @@
+/* Only the SketchUp interaction profile uses the compact top and bottom rails. */
+.su-top-tools {
+  flex: none;
+  height: 38px;
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  padding: 0 8px;
+  border-bottom: 1px solid var(--line);
+  background: var(--bg-1);
+  color: var(--text-1);
+  zoom: var(--tomo-ui-scale, 1);
+}
+.su-top-tools__actions {
+  flex: 1 1 auto;
+  min-width: 0;
+  display: flex;
+  gap: 5px;
+  align-items: center;
+  overflow: auto hidden;
+  scrollbar-width: none;
+}
+.su-top-tools > .viewport-profile-switch {
+  flex: none;
+  white-space: nowrap;
+}
+.su-top-tools__group {
+  flex: none;
+  display: flex;
+  gap: 2px;
+  align-items: center;
+  padding-right: 5px;
+  border-right: 1px solid var(--line);
+}
+.su-top-tools__group:last-child { border: 0; }
+.su-top-tools button {
+  display: grid;
+  place-items: center;
+  width: 31px;
+  height: 29px;
+  color: inherit;
+  background: transparent;
+  border: 1px solid transparent;
+  border-radius: 4px;
+  cursor: pointer;
+}
+.su-top-tools button:hover, .su-top-tools button[aria-pressed="true"] {
+  color: var(--text-0);
+  background: var(--bg-3);
+  border-color: var(--line);
+}
+.su-top-tools button:focus-visible, .su-status summary:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: -2px;
+}
+.app > .command-bar--measurement {
+  order: 1;
+  flex: none;
+  position: relative;
+  border-top: 1px solid var(--line);
+  border-bottom: 0;
+  z-index: 12;
+}
+.app > .command-bar--measurement > .command-bar__history:not(.is-expanded) { display: none; }
+.command-bar--measurement > .command-bar__history.is-expanded {
+  position: absolute;
+  inset: auto 0 100%;
+  background: var(--bg-1);
+  box-shadow: 0 -4px 12px #0003;
+}
+.command-bar--measurement .command-bar__row { height: 34px; }
+.command-bar--measurement .command-bar__measurement-label {
+  flex: none;
+  padding-right: 3px;
+  color: var(--text-2);
+  font-size: 11.5px;
+  white-space: nowrap;
+}
+.command-bar--measurement .command-bar__input-wrap {
+  order: -1;
+  flex: 0 1 clamp(145px, 22vw, 305px);
+  min-width: 120px;
+}
+.command-bar--measurement .command-bar__measurement-label { order: -2; }
+.command-bar--measurement .command-bar__options { max-width: none; }
+.command-bar--measurement .command-bar__suggestions {
+  top: auto;
+  bottom: calc(100% + 4px);
+  min-width: min(320px, 70vw);
+  z-index: 4;
+}
+.command-bar--measurement .command-bar__expand-btn { margin-left: auto; }
+.su-status {
+  order: 2;
+  flex: none;
+  position: relative;
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  height: 25px;
+  padding: 0 9px;
+  color: var(--text-2);
+  background: var(--bg-1);
+  border-top: 1px solid var(--line);
+  font-size: 11px;
+  zoom: var(--tomo-ui-scale, 1);
+  z-index: 13;
+}
+.su-status__message { flex: 1 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.su-status__measurement { flex: none; color: var(--text-0); font-family: var(--mono); max-width: 36%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.su-status__details { flex: none; }
+.su-status__details summary { cursor: pointer; white-space: nowrap; }
+.su-status__aids { position: absolute; right: 4px; left: 4px; bottom: 100%; background: var(--bg-1); border: 1px solid var(--line); box-shadow: 0 -4px 12px #0003; }
+@media (max-width: 720px) {
+  .su-top-tools { height: 36px; }
+  .su-top-tools button { width: 28px; }
+  .command-bar--measurement .command-bar__repeat { display: none; }
+  .command-bar--measurement .command-bar__measurement-label { font-size: 11px; }
+}
+
+/* Chromium and supporting engines follow the visual tab order while the
+   existing command input remains the same DOM node across profiles. */
+.app--sketchup-chrome, .command-bar--measurement .command-bar__row { reading-flow: flex-visual; }
+/* The top strip is the entry point in this profile; preserve the real open
+   timeline but don't consume 29px of viewport with its duplicate launcher. */
+.app--sketchup-chrome > .kinetic-timeline--collapsed { display: none; }
+/* The live prompt is written in the lower status line; retain its options
+   and action buttons next to the real input only. */
+.command-bar--measurement .command-bar__prompt-inline .command-bar__prompt-text { display: none; }

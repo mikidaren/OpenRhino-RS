@@ -400,6 +400,8 @@ export type ComponentDelta =
   | { scalePoint: (point: ControlPoint) => ControlPoint; copy?: boolean };
 
 export interface InteractiveSessionState {
+  /** SketchUp Pencil: each confirmed edge seeds the next pick. */
+  sketchPencil?: boolean;
   /** Captured for a two-corner Rectangle on an explicitly set CPlane. */
   rectanglePlane?: import("../viewport/cplane").CPlaneState;
   /** SU-only: the confirmed rectangle births a face in this document/layer. */

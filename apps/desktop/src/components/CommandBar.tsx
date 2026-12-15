@@ -28,6 +28,7 @@ export interface ActivePromptState {
 }
 
 export interface CommandBarProps {
+  measurementMode?: boolean;
   language?: AppLanguage;
   logs: CommandLogEntry[];
   activePrompt: ActivePromptState | null;
@@ -107,6 +108,7 @@ const INTERACTIVE_HINT =
 
 export default function CommandBar({
   language,
+  measurementMode = false,
   logs,
   activePrompt,
   lastCommand,
@@ -373,7 +375,7 @@ export default function CommandBar({
         if (onInteractiveText) submitInteractive(value);
         return;
       }
-      if (interactiveSession.canFinishWithEnter) {
+      if (interactiveSession.canFinishWithEnter || interactiveSession.sketchPencil) {
         if (onInteractiveText) submitInteractive("");
         else void onAcceptPrompt();
       }
@@ -584,7 +586,7 @@ export default function CommandBar({
       : "";
 
   return (
-    <div className="command-bar">
+    <div className={measurementMode ? "command-bar command-bar--measurement" : "command-bar"}>
       {/* Rhino command history — 2 lines, expandable to 6 */}
       <div
         ref={logRef}
@@ -622,6 +624,7 @@ export default function CommandBar({
       {/* Single fixed-height row. A live prompt is rendered INLINE in the
           Command: label slot so the bar never grows or jumps by a pixel. */}
       <div className={`command-bar__row${promptActive ? " is-prompt" : showSuggestions ? " is-suggesting" : ""}`}>
+        {measurementMode && <span className="command-bar__measurement-label">{lang === "zh-CN" ? "测量 / 命令" : "Measurements / Command"}</span>}
         {promptActive ? (
           <div
             className="command-bar__prompt-inline"
@@ -785,11 +788,11 @@ export default function CommandBar({
               </button>
             </span>
           </div>
-        ) : (
+        ) : !measurementMode ? (
           <span className="command-bar__prompt">
             <Terminal size={13} /> {tr("command.label", "Command:")}
           </span>
-        )}
+        ) : null}
         <div className="command-bar__input-wrap">
           {ghostSuffix && (
             <div
@@ -876,9 +879,9 @@ export default function CommandBar({
                   ? lang === "zh-CN" ? "例如 Height=2m Direction=1,1,1；Enter 确认，Esc 取消…" : "Example: Height=2m Direction=1,1,1 · Enter to confirm, Esc to cancel…"
                   : activePrompt
                     ? tr("command.placeholder.prompt", "Type Key=Value, or press Enter/Space to accept, Esc to cancel…")
-                    : tr("command.placeholder.normal", "Type a command — Box, ZE, Move 10,0,5… (Enter/Space on empty repeats)")
+                    : measurementMode ? (lang === "zh-CN" ? "输入命令…" : "Type a command…") : tr("command.placeholder.normal", "Type a command — Box, ZE, Move 10,0,5… (Enter/Space on empty repeats)")
             }
-            aria-label={tr("command.inputAria", "Rhino command input")}
+            aria-label={measurementMode ? (lang === "zh-CN" ? "测量与命令输入" : "Measurements and command input") : tr("command.inputAria", "Rhino command input")}
             spellCheck={false}
             autoComplete="off"
             style={{

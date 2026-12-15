@@ -89,6 +89,7 @@ import { RhinoLeftSidebar, RhinoTopToolbar } from "./components/RhinoToolbars";
 import type { RibbonTabId } from "./components/RhinoToolbars";
 import { SketchupToolStrip } from "./components/SketchupToolStrip";
 import RhinoStatusBar from "./components/RhinoStatusBar";
+import { SketchupStatus, SketchupTopToolbar } from "./components/SketchupChrome";
 const KineticTimeline = lazy(() => import("./components/KineticTimeline"));
 import { RhinoMenuBar } from "./components/RhinoMenuBar";
 import { SkipToStandard } from "./components/SkipToStandard";
@@ -196,6 +197,7 @@ import { lockFacePlane } from "./rhino/facePlane";
 import { makeRectangleSurface } from "./core/geometry/rectangleSurface";
 import { captureFacePick, editableFaceSource, type PushPullEdit } from "./app/rhino/pushPullEdit";
 import { armSketchPushPull } from "./app/rhino/sketchPushPull";
+import { MAX_OWNED_PENCIL_EDGES, planPencilClosure } from "./app/rhino/pencilStroke";
 import type { SketchPullHost } from "./viewport/sketchPullInput";
 import { formatCoordinateTriple, formatMeasurement, parseModelLength } from "./core/measurement";
 /* Q-21B: type-only import (erased at build) — the runtime layer-state
@@ -256,6 +258,7 @@ import {
   scaleCurveAlongAxis,
   shouldCommitDefaultOnEmptyEnter,
   startInteractiveSession,
+  resetSketchPencilStroke,
   updateInteractiveSelection,
 } from "./rhino/interactive";
 import { parsePolarAxis, polarCenter } from "./rhino/polarAxis";
@@ -1200,7 +1203,8 @@ export default function App() {
     const owners = blockMemberIndex(s.blockInstances ?? []);
     // Undo/Redo replaces the drawing's source scene. Do not leave a locked
     // segment ready to accept a point against the restored document.
-    if (sketchAxisLock.current && sketchAxisLock.current.session === interactiveSessionRef.current) {
+    if (interactiveSessionRef.current?.sketchPencil ||
+        (sketchAxisLock.current && sketchAxisLock.current.session === interactiveSessionRef.current)) {
       interactiveSessionRef.current = null;
       setInteractiveSession(null);
     }
@@ -3408,6 +3412,10 @@ export default function App() {
   );
 
   /* ---------------- interactive Rhino viewport commands ---------------- */
+  const pencilDraft=useRef<{
+    picker:InteractiveSessionState; document:object; revision:number; marker:number; layer:string;
+    edges:CurveData[] | null; // Null is an over-budget stroke; preserve linework.
+  }>();
   const cancelInteractiveSession = useCallback(
     (message = "Command canceled.") => {
       if (!interactiveSessionRef.current) return;
@@ -3415,12 +3423,25 @@ export default function App() {
         selectedMeshIdsRef.current = []; setSelectedMeshIds([]);
         selectedCurveIdsRef.current = []; setSelectedCurveIds([]);
       }
+      pencilDraft.current=undefined;
       interactiveSessionRef.current = null;
       setInteractiveSession(null);
       log("info", message);
     },
     [log],
   );
+
+  const escapeInteractiveSession = useCallback(() => {
+    const session=interactiveSessionRef.current;
+    if (!session?.sketchPencil) {cancelInteractiveSession();return;}
+    pencilDraft.current=undefined;
+    const ready=resetSketchPencilStroke(session);
+    interactiveSessionRef.current=ready;
+    setInteractiveSession(ready);
+    log("info",rhinoOptionsRef.current.appearance.language==="zh-CN"
+      ? "直线：请选择新的起点。空格切回选择。"
+      : "Line: pick a new start point. Space returns to Select.");
+  },[cancelInteractiveSession,log]);
 
   const commitArray = useCallback((result:ReturnType<typeof stageLegacyArray>,label="Array")=>{
     if (!result.ok) { log("error",label+": "+result.error); return; }
@@ -3485,6 +3506,60 @@ export default function App() {
       const transform = outcome.transformAction;
       if (transform?.kind === "scale2d" && unsupportedScale2D(sceneCurvesRef.current,new Set(transform.targetIds))) {
         outcome = {status:"cancel",session:null,logMessage:"Scale2D: only Line and Polyline curves are supported. Nothing changed."};
+      }
+      const pencil=interactiveSessionRef.current;
+      if (pencil?.sketchPencil) {
+        const layer=activeLayerRef.current;
+        const zh=rhinoOptionsRef.current.appearance.language==="zh-CN";
+        const previous=pencilDraft.current?.picker===pencil ? pencilDraft.current : undefined;
+        const remember=(picker:InteractiveSessionState,edges:CurveData[] | null)=>{
+          pencilDraft.current={picker,document:documentStore.session,revision:documentStore.revision,
+            marker:documentStore.marker,layer,edges};
+        };
+        if (viewportInteractionProfile()!=="sketchup" ||
+            !layersRef.current.some(entry=>entry.name===layer && !entry.layerHidden && !entry.layerLocked)) {
+          pencilDraft.current=undefined;
+          outcome={status:"cancel",session:null,logMessage:zh
+            ? "直线：请选择可写图层。未添加线段。" : "Line: use a writable layer. No edge added."};
+        } else if (previous && (previous.document!==documentStore.session || previous.revision!==documentStore.revision ||
+            previous.marker!==documentStore.marker || previous.layer!==layer)) {
+          pencilDraft.current=undefined;
+          outcome={status:"continue",session:resetSketchPencilStroke(pencil),logMessage:zh
+            ? "模型或图层已变更，请重新选择直线起点。" : "The model or layer changed. Pick a new line start."};
+        } else if (outcome.status==="continue" && outcome.session) {
+          remember(outcome.session,previous?.edges===null ? null : previous?.edges ?? []);
+        } else if (outcome.status==="commit" && outcome.session && outcome.newCurves?.length===1 &&
+            !exactRegistry.current && !groupEditCtxRef.current) {
+          const edge={...outcome.newCurves[0]!,id:uid("crv"),layer,name:uniqueCurveName("Line"),
+            color:outcome.newCurves[0]!.color || [61,211,245] as Pt};
+          const prior=previous?.edges===null ? null : previous?.edges ?? [];
+          const closure=prior && planPencilClosure(prior,edge,sceneCurvesRef.current);
+          const next=closure ? resetSketchPencilStroke(outcome.session) : outcome.session;
+          interactiveSessionRef.current=next;
+          setInteractiveSession(next);
+          if (closure?.face) {
+            const mesh={...closure.face,id:uid("mesh"),name:uniqueMeshName(closure.face.name)};
+            // Closing click atomically turns only our committed draft edges into mesh boundary edges.
+            commit({sceneMeshes:[...sceneMeshesRef.current,mesh],
+              sceneCurves:sceneCurvesRef.current.filter(curve=>!closure.consumed.has(curve)),
+              selectedMeshIds:[mesh.id],selectedCurveIds:[],
+              archPropsMap:{...archPropsMapRef.current,[mesh.id]:defaultArchProps(mesh)}});
+            lastCreatedIdsRef.current=[mesh.id];
+            lastCurveRef.current=null;
+            remember(next,[]);
+            log("result",zh ? "已建立闭合平面。按空格退出铅笔，再按 P 推拉。"
+              : "Planar face created. Press Space to leave Pencil, then P to Push/Pull.");
+          } else {
+            commit({sceneCurves:[...sceneCurvesRef.current,edge],selectedCurveIds:[edge.id],selectedMeshIds:[]});
+            lastCreatedIdsRef.current=[edge.id];
+            lastCurveRef.current=edge;
+            remember(next,closure ? [] : prior && prior.length<MAX_OWNED_PENCIL_EDGES ? [...prior,edge] : null);
+            log("result",closure ? (zh ? "无法建立单一平面，保留所画线段。"
+              : "No single planar face could be made. The drawn edges were kept.") : outcome.logMessage ?? "Line added.");
+          }
+          lastInteractiveCommitAtRef.current=performance.now();
+          return;
+        } else if (!outcome.session) pencilDraft.current=undefined;
       }
       const rectangleFace = interactiveSessionRef.current?.sketchRectangleFace;
       if (rectangleFace && outcome.status === "commit") {
@@ -3783,7 +3858,7 @@ export default function App() {
         log("result", `${commandName} complete.`);
       }
     },
-    [allMeshesNow, arraySources, attachAndSyncNewBlockObjects, bakeTransformed, commit, commitArray, commitLinearArray, log, prepareMove, pushHistory, uniqueMeshName],
+    [allMeshesNow, arraySources, attachAndSyncNewBlockObjects, bakeTransformed, commit, commitArray, commitLinearArray, documentStore, log, prepareMove, pushHistory, uniqueCurveName, uniqueMeshName],
   );
 
   const beginInteractiveSession = useCallback(
@@ -3797,7 +3872,8 @@ export default function App() {
     ) => {
       const rectanglePlane = cameraPresetRef.current === "perspective" && viewportLayoutRef.current === "single"
         ? cplaneRef.current : undefined;
-      const session = startInteractiveSession(commandName, options, targetIds, sourceCurve ?? null, facePlane, rectanglePlane);
+      const session = startInteractiveSession(commandName, options, targetIds, sourceCurve ?? null, facePlane, rectanglePlane,
+        commandName==="Line" && viewportInteractionProfile()==="sketchup");
       if (commandName === "Rectangle" && viewportInteractionProfile() === "sketchup") {
         session.sketchRectangleFace = {session:documentStore.session, revision:documentStore.revision, layer:activeLayerRef.current};
       }
@@ -12858,7 +12934,7 @@ export default function App() {
       stopSubDPostSelect();syncNativeSubDSelection([]);return;
     }
     if (interactiveSessionRef.current) {
-      cancelInteractiveSession();
+      escapeInteractiveSession();
       return;
     }
     if (activePrompt) {
@@ -12892,7 +12968,7 @@ export default function App() {
     }
     selectedMeshIdsRef.current = [];
     setSelectedMeshIds([]);
-  }, [activePrompt, cancelPendingExplicitEdits, cancelInteractiveSession, cancelPrompt, closeMmb, layoutOpen, mmbOpen, namedViewsOpen, optionsOpen, shortcutsOpen, finishChain, stopSubDPostSelect, syncNativeSubDSelection, handleClearSubObject, handleExitGroupEdit]);
+  }, [activePrompt, cancelPendingExplicitEdits, cancelInteractiveSession, escapeInteractiveSession, cancelPrompt, closeMmb, layoutOpen, mmbOpen, namedViewsOpen, optionsOpen, shortcutsOpen, finishChain, stopSubDPostSelect, syncNativeSubDSelection, handleClearSubObject, handleExitGroupEdit]);
 
   const handleDeleteSmart = useCallback(() => {
     const chain=chainRef.current;
@@ -13289,6 +13365,9 @@ export default function App() {
   // from the viewport's post-filtered display meshes or another preview.
   const interactionProfile = useViewportInteractionProfile();
   useLayoutEffect(() => {
+    if (interactionProfile!=="sketchup" && interactiveSessionRef.current?.sketchPencil) cancelInteractiveSession();
+  },[interactionProfile,cancelInteractiveSession]);
+  useLayoutEffect(() => {
     // Changing navigation in Options does not end an edit or convert a
     // child pick into a top-level selection. Once a context uses SketchUp,
     // it keeps the same safe exit rule until closed.
@@ -13553,8 +13632,12 @@ export default function App() {
     const previous = activeLayerRef.current;
     activeLayerRef.current = name;
     setActiveLayer(name);
+    if (name === previous) return;
+    // This panel change is not a document transaction. Retire the stroke
+    // now so a second layer click cannot restore its original layer lease.
+    if (interactiveSessionRef.current?.sketchPencil) escapeInteractiveSession();
     const facePlane = interactiveSessionRef.current?.facePlane;
-    if (name !== previous && facePlane && !facePlane.current()) {
+    if (facePlane && !facePlane.current()) {
       cancelInteractiveSession(lang === "zh-CN"
         ? "Polyline OnFace：当前图层已切换，未添加轮廓。请重新选中墙面再开始。"
         : "Polyline OnFace: current layer changed. No outline added. Reselect the wall face to restart.");
@@ -13721,10 +13804,45 @@ export default function App() {
   });
 
 
+  const modelingStatus = (
+    <RhinoStatusBar
+        language={lang}
+        cursorPos={cursorPos}
+        units={rhinoOptions.units}
+        activeLayer={activeLayer}
+        aids={aidsWithOsnap}
+        osnapFilters={osnapFilters}
+        onToggleOsnapFilter={toggleOsnapFilter}
+        selectedCount={selectedRender.length + selectedCurveIds.length}
+        totalObjects={allMeshesRender.length + sceneCurves.length}
+        lastCommand={lastCommand}
+        isTauri={isTauri}
+        onToggleAid={toggleAid}
+        onGumballModeChange={handleGumballModeChange}
+        onToggleSelectionFilter={() => runCommand("SelectionFilter")}
+        selectionFilterActive={selectionFilter.enabled}
+        selectionFilterOpen={selectionFilterOpen}
+        onToggleSunStudy={() => runCommand("Sun")}
+        sunStudyActive={sunStudyState.shadows}
+        sunStudyOpen={sunStudyOpen}
+        onTogglePlugins={() => setPluginManagerOpen((v) => !v)}
+        pluginsOpen={pluginManagerOpen}
+        enabledPluginCount={enabledPluginCount}
+        onRunCommand={runCommand}
+        activeViewport={cameraPreset}
+        onViewportTabSelect={(preset) => {
+          setViewportLayout("single");
+          setCameraPreset(preset);
+        }}
+        viewportLayout={viewportLayout}
+        onToggle4View={() => setViewportLayout((v) => (v === "4view" ? "single" : "4view"))}
+      />
+  );
+
   return (
-    <div className="app" style={uiScale !== 1 ? ({ "--tomo-ui-scale": uiScale } as CSSProperties) : undefined}>
+    <div className={interactionProfile === "sketchup" ? "app app--sketchup-chrome" : "app"} style={uiScale !== 1 ? ({ "--tomo-ui-scale": uiScale } as CSSProperties) : undefined}>
       {/* ======================= Rhino 9 native top stack: Menu → Command → Ribbon ======================= */}
-      {ribbonTab === "Standard" && !interactiveSession && !activePrompt && <SkipToStandard lang={lang} />}
+      {interactionProfile !== "sketchup" && ribbonTab === "Standard" && !interactiveSession && !activePrompt && <SkipToStandard lang={lang} />}
       <RhinoMenuBar
         blueprintOpen={layoutMode !== "viewport"}
         onToggleBlueprint={() => chooseLayout(layoutMode === "viewport" ? "split" : "viewport")}
@@ -13809,6 +13927,7 @@ export default function App() {
 
       {/* ======================= Command line ======================= */}
       <CommandBar
+        measurementMode={interactionProfile === "sketchup"}
         logs={logs}
         language={lang}
         activePrompt={activePrompt}
@@ -13825,11 +13944,18 @@ export default function App() {
         interactiveSession={interactiveSession}
         onInteractiveText={handleInteractiveText}
         onInteractiveOptionClick={handleInteractiveOptionClick}
-        onInteractiveCancel={revolveUI.active ? revolveUI.cancel : () => cancelInteractiveSession()}
+        onInteractiveCancel={revolveUI.active ? revolveUI.cancel : escapeInteractiveSession}
       />
 
       {/* ======================= Ribbon ======================= */}
-      <RhinoTopToolbar
+      {interactionProfile === "sketchup" ? <SketchupTopToolbar
+        language={lang}
+        onRunCommand={runCommand}
+        osnap={aids.osnap}
+        onToggleOsnap={() => toggleAid("osnap")}
+        onToggleKinetic={() => setKineticOpen(open => !open)}
+        kineticOpen={kineticOpen}
+      /> : <RhinoTopToolbar
         activeTab={ribbonTab}
         language={lang}
         onTabChange={setRibbonTab}
@@ -13842,7 +13968,7 @@ export default function App() {
           setOptionsSection(undefined);
           setOptionsOpen(true);
         }}
-      />
+      />}
 
       {/* Rhino 9 3-bar chrome only (MenuBar → CommandBar → Ribbon above);
           the redundant 4th topbar row was consolidated into RhinoMenuBar's
@@ -13861,11 +13987,16 @@ export default function App() {
       >
         {interactionProfile === "sketchup" ? layoutMode !== "blueprint" && (
           <SketchupToolStrip
+            onProperties={() => { setDockTab("properties"); setRightDockOpen(true); }}
             onSketchPushPull={startSketchPullFromToolbar}
             language={lang}
             activeCommand={interactiveSession?.commandName ?? activePrompt?.spec.name}
             onRunCommand={runCommand}
-            onSelect={() => { if (interactiveSession || activePrompt) handleEscape(); }}
+            onSelect={() => {
+              // Select leaves the Pencil tool; Esc only clears its pending stroke.
+              if (interactiveSessionRef.current?.sketchPencil) cancelInteractiveSession();
+              else if (interactiveSession || activePrompt) handleEscape();
+            }}
             onLayers={() => { setDockTab("layers"); setRightDockOpen(true); }}
           />
         ) : (
@@ -14412,38 +14543,12 @@ export default function App() {
       </Suspense>
 
       {/* ======================= Status bar ======================= */}
-      <RhinoStatusBar
-        language={lang}
-        cursorPos={cursorPos}
-        units={rhinoOptions.units}
-        activeLayer={activeLayer}
-        aids={aidsWithOsnap}
-        osnapFilters={osnapFilters}
-        onToggleOsnapFilter={toggleOsnapFilter}
-        selectedCount={selectedRender.length + selectedCurveIds.length}
-        totalObjects={allMeshesRender.length + sceneCurves.length}
-        lastCommand={lastCommand}
-        isTauri={isTauri}
-        onToggleAid={toggleAid}
-        onGumballModeChange={handleGumballModeChange}
-        onToggleSelectionFilter={() => runCommand("SelectionFilter")}
-        selectionFilterActive={selectionFilter.enabled}
-        selectionFilterOpen={selectionFilterOpen}
-        onToggleSunStudy={() => runCommand("Sun")}
-        sunStudyActive={sunStudyState.shadows}
-        sunStudyOpen={sunStudyOpen}
-        onTogglePlugins={() => setPluginManagerOpen((v) => !v)}
-        pluginsOpen={pluginManagerOpen}
-        enabledPluginCount={enabledPluginCount}
-        onRunCommand={runCommand}
-        activeViewport={cameraPreset}
-        onViewportTabSelect={(preset) => {
-          setViewportLayout("single");
-          setCameraPreset(preset);
-        }}
-        viewportLayout={viewportLayout}
-        onToggle4View={() => setViewportLayout((v) => (v === "4view" ? "single" : "4view"))}
-      />
+      {interactionProfile === "sketchup" ? <SketchupStatus language={lang}
+        prompt={viewportSession?.prompt ?? activePrompt?.spec.prompt}
+        status={logs[logs.length - 1]?.text}
+        measurement={interactivePreview?.dimensionLabel}
+        modelAids={modelingStatus}
+      /> : modelingStatus}
 
       {/* ======================= Floating overlays ======================= */}
       {/* Fixed anchor so the absolute-positioned Named Views panel lands

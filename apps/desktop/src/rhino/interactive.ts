@@ -224,7 +224,7 @@ function derive(s: InteractiveSessionState): Pick<InteractiveSessionState, "step
 function withDerived(s: InteractiveSessionState): InteractiveSessionState { return { ...s, ...derive(s) }; }
 export function startInteractiveSession(
   commandName: string, options: Record<string, string>, selectedTargetIds: string[], sourceCurve?: CurveData | null,
-  facePlane?: InteractiveSessionState["facePlane"], rectanglePlane?: CPlaneState,
+  facePlane?: InteractiveSessionState["facePlane"], rectanglePlane?: CPlaneState, sketchPencil = false,
 ): InteractiveSessionState {
   const cmd = canonical(commandName);
   const merged: Record<string, string> = { ...options };
@@ -255,6 +255,7 @@ export function startInteractiveSession(
     pickConstraint: { kind: "cplane" }, canFinishWithEnter: false,
     selectedTargetIds: [...selectedTargetIds], sourceCurve: sourceCurve ?? null,
   };
+  if (sketchPencil && cmd === "Line") base.sketchPencil = true;
   if (facePlane && cmd === "Polyline") base.facePlane = facePlane;
   if (cmd === "Rectangle" && rectanglePlane && !sameCPlane(rectanglePlane, WORLD_TOP_CPLANE)) {
     const {origin,xAxis,yAxis} = rectanglePlane;
@@ -265,6 +266,10 @@ export function startInteractiveSession(
     }
   }
   return withDerived(base);
+}
+/** Cancel the incomplete Pencil stroke without leaving the tool. */
+export function resetSketchPencilStroke(session: InteractiveSessionState): InteractiveSessionState {
+  return withDerived(cloneSession(session, []));
 }
 /** Update the post-selection target list (Shift+click add, Ctrl+click remove) without mutating the original session. */
 export function updateInteractiveSelection(session: InteractiveSessionState, targetIds: string[]): InteractiveSessionState {
@@ -485,7 +490,12 @@ function commitFromPoints(s: InteractiveSessionState, pts: Pt[], layer: string):
     }
     case "Line": {
       if (!p1) break;
-      return commitOut({ newCurves: [createCurvePrimitive("line", { from: p0, to: p1 })], logMessage: `Line: L ${fmt(dist(p0, p1))}` });
+      const length = dist(p0, p1);
+      if (s.sketchPencil && (!Number.isFinite(length) || length <= 1e-12)) {
+        return continueOut(cloneSession(s), { logMessage:"Pick a different endpoint." });
+      }
+      const edge = commitOut({ newCurves: [createCurvePrimitive("line", { from: p0, to: p1 })], logMessage: `Line: L ${fmt(length)}` });
+      return s.sketchPencil ? {...edge,session:withDerived(cloneSession(s,[p1]))} : edge;
     }
     case "Polyline": {
       if (pts.length < 2) break;
@@ -665,6 +675,7 @@ export function commitDefaultPrimitive(
 export const createDefaultPrimitiveOutcome = commitDefaultPrimitive;
 
 export function finishInteractiveSession(session: InteractiveSessionState, activeLayer: string): SessionStepOutcome {
+  if (session.sketchPencil) return cancelOut("Line finished.");
   if (session.unitCell) return finishCell(session);
   if (session.cellPostSelect) return {status:"continue",session,acceptCellSelection:true};
   if (session.chamferPick || session.filletPick) return { status:"continue",session,logMessage:session.prompt };
@@ -1387,6 +1398,22 @@ export function applyInteractiveTextInput(
   // Absolute coordinates x,y[,z] (comma or space separated, 2-3 numbers)
   if (nums && nums.length >= 2) {
     return typedRectangleCorner(pointFromNums(nums, session, cursor));
+  }
+
+  // Pencil's Measurements field is a length, in document units unless
+  // suffixed. Coordinates above retain their existing parsing and scale.
+  if (cmd === "Line" && session.sketchPencil && session.pickedPoints.length === 1) {
+    const length = parseModelLength(text, units);
+    if (length === null || Math.abs(length) <= 1e-12 || !Number.isFinite(Math.fround(length)))
+      return continueOut(session, { logMessage: "Enter a nonzero length (mm, cm, m, ft or in)." });
+    const base = session.pickedPoints[0]!;
+    const aim = dist(cursor,base);
+    if (!(aim > 1e-12 && Number.isFinite(aim)))
+      return continueOut(session, { logMessage: "Move the pointer to preview a line direction before entering its length." });
+    const point = directDistancePoint(session,cursor,length);
+    if (!point || !point.every(v=>Number.isFinite(Math.fround(v))) || !(dist(point,base)>1e-12))
+      return continueOut(session, { logMessage: "That length cannot be represented at this point." });
+    return applyInteractivePoint(session,point,activeLayer,allMeshes);
   }
 
   // Only scalar lengths at these stages use document or explicit units.
