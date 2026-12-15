@@ -2,6 +2,9 @@ import { expect, it, vi } from "vitest";
 import { createAiEditTransaction } from "./aiEditTransaction";
 import { DocumentStore } from "./documentStore";
 import { makeBox } from "../core/geometry/meshBuilders";
+import type { TriMeshData } from "../types/blueprint";
+
+type ScenePatch = { sceneMeshes: TriMeshData[] };
 
 function scenario() {
   const store = new DocumentStore<null>();
@@ -13,7 +16,7 @@ function scenario() {
   }));
   store.commit({ sceneMeshes }, () => null, () => {}, "update");
   const state = { selected: ["b"], unavailable: new Set<string>() };
-  const commit = vi.fn((patch: { sceneMeshes: typeof sceneMeshes }) => store.commit(patch, () => null, () => {}));
+  const commit = vi.fn((patch: ScenePatch) => store.commit(patch, () => null, () => {}));
   const tx = createAiEditTransaction({
     readBinding: () => {
       const byId = store.getSnapshot().sceneMeshes;
@@ -23,7 +26,7 @@ function scenario() {
     readDraft: () => ({ sceneMeshes: store.getSnapshot().sceneMeshes }),
     commit,
   });
-  const stage = ({ sceneMeshes }: { sceneMeshes: typeof sceneMeshes }, targets: readonly string[]) => {
+  const stage = ({ sceneMeshes }: ScenePatch, targets: readonly string[]) => {
     for (const mesh of sceneMeshes.filter(m => targets.includes(m.id))) {
       for (const p of [...mesh.positions, ...mesh.edges]) { p[0] += 5; p[2] += 0.25; }
     }
