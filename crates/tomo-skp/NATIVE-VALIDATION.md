@@ -1,7 +1,7 @@
-# Native SKP acceptance checklist (03–05)
+# Native SKP acceptance checklist (integrated 01–05 + executable CLI)
 
-Scope: `tomo_skp` Rust library, not the product `openrhino` CLI and not
-the shared desktop UI's JavaScript Worker. Run from repository root with
+Scope: native `tomo_skp` Rust library and actual `openrhino` CLI executable;
+not the shared desktop UI's JavaScript Worker. Run from repository root with
 stable Rust/Cargo. All generated SKP bytes are synthetic and kept in memory
 or in a temporary directory. Never commit third-party models.
 
@@ -14,6 +14,8 @@ must stop or propagate nonzero status; do not mask it with `|| echo`.
 
 | Card | Command | Expected result |
 |---|---|---|
+| 01 | `cargo test -p tomo-skp --lib hidden_tag_curves_are_filtered_before_budget_and_keep_their_layer -- --nocapture` | Hidden loose curves excluded before budget; retain visible tag and coordinates. |
+| 02 | `cargo test -p tomo-skp --lib version_metadata_uses_structured_decoder_and_bounded_header -- --nocapture` | Bounded header + structured version, malformed metadata unknown. |
 | 03 | `cargo test -p tomo-skp native_visibility_ancestors_and_siblings -- --nocapture` | Default origins (in): meshes/curves [310,400]; include hidden tags: meshes [110,310,400], curves [110,310,400,500]. Never emit hidden object at 200 or hidden loose edge at 600. Tight budget succeeds, retained tags and metre coordinates correct. |
 | 03 | `cargo test -p tomo-skp --test visibility_mixed -- --nocapture` | Default one visible triangle/one loose line, max x=10 in; include hidden tags two triangles/one loose line, max x=110 in. Hidden face boundaries must not reappear as loose lines. |
 | 04 | `cargo test -p tomo-skp native_nested_mirror_world_geometry -- --nocapture` | Two mesh/curve pairs, independent world reference, correct winding and normal (0.8,0,0.6). No algorithm change needed for tested mirror case. |
@@ -72,10 +74,66 @@ differences rather than forcing identical triangulation.
   04 [native mirror/precision](https://github.com/mikidaren/OpenRhino-RS/actions/runs/49482979659/job/152330788698),
   05 [native format](https://github.com/mikidaren/OpenRhino-RS/actions/runs/49483178217/job/152331446155).
   No new browser result is inferred from 03–05.
-- CLI SKP dispatch is still unsupported. Before connecting it, pass the
-  existing #519/#522 gates plus 03–05 together on one exact revision;
-  ensure partial skips, empty/all-rejected models and unknown metadata
-  surface explicitly, retain world Z-up metres and tags, respect budget,
-  then add actual CLI inspect/convert tests separately. Do not promise
-  grouping, all-version compatibility, far-coordinate recovery, or saved
-  scene/tag-folder semantics from these fixtures.
+- Combined branch baseline: `67e7993220bff74136df92842852124c4df83211`.
+  [Draft integration #538](https://github.com/mikidaren/OpenRhino-RS/pull/538).
+  Original five Drafts unchanged. The six original named unit tests, mixed-face
+  integration test and two new combined tests passed together on
+  `d8b5bfb81bd5f4c5cd6e069045a852df5ecba565`:
+  [job 152372912953](https://github.com/mikidaren/OpenRhino-RS/actions/runs/49495667485/job/152372912953).
+  Default combined fixture: two mesh/curve pairs, two precision skips;
+  include closed tags: three mesh/curve pairs, same two precision skips.
+  Explicitly hidden ancestor remains excluded in both. Repository-wide
+  `git grep -n -E 'is_vff|isVff|SkpInspectSummary'` found the Tauri passthrough
+  and Rust definition/tests; no Boolean consumer needing migration.
+- Initial combined fixture compile failed on an eight-element rotation matrix
+  ([job 152372471566](https://github.com/mikidaren/OpenRhino-RS/actions/runs/49495534686/job/152372471566));
+  corrected the fixture to nine elements before claiming combined PASS.
+- Initial CLI end-to-end and pinned public samples passed on
+  `9fb885afe0233ee180be0d2a4ae0562a0c7296f6`:
+  [job 152374631300](https://github.com/mikidaren/OpenRhino-RS/actions/runs/49496166890/job/152374631300).
+  Boundary diagnostic red
+  [job 152375631018](https://github.com/mikidaren/OpenRhino-RS/actions/runs/49496465652/job/152375631018)
+  demonstrated the misleading 0.5 mm message at an estimated 0.488281 mm
+  vertex bound. Correct only the wording, preserve the original 0.25 mm
+  per-vertex threshold (0.5 mm two-endpoint budget). Final exact HEAD and
+  validation links are recorded in the Draft body.
+
+## Combined and executable regression commands
+
+From the repository root, run the seven original targeted tests above, then:
+
+```sh
+cargo test -p tomo-skp --test combined -- --nocapture
+cargo test -p tomo-skp --lib native_precision_diagnostic_matches_vertex_budget -- --nocapture
+cargo test -p openrhino-cli --test skp_cli -- --nocapture
+cargo build -p openrhino-cli --bin openrhino
+python3 crates/openrhino-cli/tests/skp_public_probe.py --bin target/debug/openrhino
+```
+
+The executable integration tests launch `CARGO_BIN_EXE_openrhino` via
+`std::process::Command` and check exit codes, stdout/stderr, output files,
+world-coordinate geometry, units, winding, normals, hidden tags, partial
+precision rejection and all-rejected output safety. The pinned probe uses
+temporary downloads with SHA256 checks and compares output bounds against
+the earlier independent Web flat decoder reference; missing downloads are
+explicitly reported (exit 77). No public SKP is committed.
+
+Example usage:
+```sh
+target/debug/openrhino inspect input.skp --json
+target/debug/openrhino convert input.skp "output model.json" --json
+target/debug/openrhino inspect input.skp --include-hidden-layers --json
+```
+
+Native CLI import is flattened. The JSON stdout `skp` report carries
+metadata, warnings, skip records/count, units, and curve-layer associations.
+The existing SceneDoc curve type has no layer field, so the output scene
+JSON itself cannot store that association; the report retains it by index.
+Skipped-count means diagnostic records, not unique objects; source visibility
+and degenerate-face counts are additionally present in warnings. On a
+complete rejection the CLI exits 1 with diagnostics in its existing JSON
+error string and does not create or overwrite the output. Mesh-only output
+formats explicitly reject conversions containing curves rather than silently
+discard them. No claim is made for all export formats, native grouping,
+texture fidelity, all-version compatibility, precision recovery, scene/page
+or tag-folder semantics. Do not merge validation-only workflows into product.
