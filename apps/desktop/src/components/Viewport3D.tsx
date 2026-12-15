@@ -127,6 +127,7 @@ import {
 import type { AnalysisOverlayState } from "../viewport/analysisModes";
 import {
   clientToPaneNdc,
+  applyPaneMouseProfile,
   createPaneCameras,
   dollyPaneByDragDelta,
   fitCameraToBounds,
@@ -135,8 +136,9 @@ import {
 import type { PaneState } from "../viewport/cameraController";
 import { selectionMode } from "../viewport/selectionGesture";
 import { meshPickTargets, curvePickTargets } from "../viewport/objectPickTargets";
-import { viewportContextHold, type ViewportContextPosition } from "../viewport/viewportContext";
-import { pickViewKey, shortNavigationClick } from "../viewport/navigationPick";
+import { viewportRightAction, type ViewportContextPosition } from "../viewport/viewportContext";
+import { pickViewKey } from "../viewport/navigationPick";
+import { isOrbitDrag, opensMiddlePopup, shouldCtrlDolly, type InteractionProfile } from "../viewport/interactionProfile";
 import { orthoCurvePickRadius } from "../viewport/curvePickRadius";
 import {
   computeMarqueeCurveSelection as computeMarqueeCurveSelectionCore,
@@ -212,6 +214,7 @@ export { isSupportedCadFilename } from "../viewport/studioEnv";
 /* Contract props (rhino-ui-contract.md section 6)                     */
 /* ------------------------------------------------------------------ */
 export interface Viewport3DProps {
+  interactionProfile?: InteractionProfile;
   wallCut?: import("../app/rhino/wallCut").WallCut;
   result: EvaluationResult | null;
   // Exact authored array only in documents free of block, group, history and SubD owners.
@@ -317,6 +320,8 @@ export interface Viewport3DProps {
   onExitGroupEdit?: () => void;
 }
 interface DownInfo {
+  interactionProfile: InteractionProfile;
+  sessionAtDown: InteractiveSessionState | null;
   button: number;
   navigationDragged: boolean;
   contextStart?: number;
@@ -396,6 +401,7 @@ export default function Viewport3D({
   onGumballModeChange,
   onGumballExtrude,
   language = "en",
+  interactionProfile = "rhino",
   wallCut,
   interactiveSession = null,
   interactivePreview = null,
@@ -631,6 +637,8 @@ export default function Viewport3D({
   }, [gfxQuality]);
 
   /* ---- live mirrors read by native handlers / three loop ---- */
+  const interactionProfileRef = useRef(interactionProfile);
+  interactionProfileRef.current = interactionProfile;
   const aidsRef = useRef(aids);
   aidsRef.current = aids;
   const cplaneRef = useRef<CPlaneState>(cplane);
@@ -4024,13 +4032,17 @@ export default function Viewport3D({
        Ctrl+RMB dolly can disable the orbit controls before they ever
        see the gesture. */
     let refreshFrame = 0;
+    let capturedProfile: InteractionProfile = "rhino";
     const onDownCapture = (e: PointerEvent) => {
       if(pointerOwner.mode!=="idle") return;
       cancelAnimationFrame(refreshFrame);
       const pane = paneAtClient(e.clientX, e.clientY);
       if (pane) setActivePanePreset(pane);
       if (e.button === 1) e.preventDefault();
-      if (e.button === 2 && e.ctrlKey) {
+      capturedProfile = interactionProfileRef.current;
+      const active = panesRef.current.get(pane ?? activePaneRef.current);
+      if (active) applyPaneMouseProfile(active.controls, active.preset, capturedProfile);
+      if (shouldCtrlDolly(capturedProfile, e)) {
         ctrlDollyRef.current = { pane: pane ?? activePaneRef.current, lastY: e.clientY };
         updateControlsEnabled();
         e.preventDefault();
@@ -4090,11 +4102,13 @@ export default function Viewport3D({
       const ctrlShiftSub = e.button === 0 && ((e.ctrlKey || e.metaKey) && e.shiftKey || !!nativeSubDRef.current.postSelect) && !interactiveAtDown && !grabbedGumball;
       if(!pointerOwner.begin(e.button!==0 ? "orbiting" : interactiveAtDown ? "picking" : "selecting",e.pointerId)) return;
       downInfoRef.current = {
+        interactionProfile: capturedProfile,
+        sessionAtDown: sessionRef.current,
         button: e.button,
         navigationDragged: false,
         contextStart: e.button === 2 && !e.altKey && !sessionRef.current && !grabbedGumball &&
           callbacksRef.current.onOpenViewportMenu ? e.timeStamp : undefined,
-        orbitRecords: e.button === 2 && !e.shiftKey && !e.ctrlKey && !e.metaKey && !e.altKey ? recordsRef.current : undefined,
+        orbitRecords: isOrbitDrag(capturedProfile, e) ? recordsRef.current : undefined,
         startX: e.clientX,
         startY: e.clientY,
         relX: e.clientX - rect.left,
@@ -4310,30 +4324,21 @@ export default function Viewport3D({
       const cb = callbacksRef.current;
 
       if (down.button === 2) {
-        // Only a stable, idle press may open a menu. A mode change during
-        // the hold must not turn its release into Repeat Last Command.
-        if (viewportContextHold(down, e, dist)) {
-          if (!sessionRef.current) cb.onOpenViewportMenu?.({x:e.clientX,y:e.clientY});
-          return;
-        }
-        /* RMB short click (< 4px, no Shift/Ctrl):
-           interactive = Rhino finish/cancel, idle = Repeat Last Command.
-           A longer RMB drag still orbits/pans mid-command via OrbitControls. */
-        if (shortNavigationClick(down,dist)) {
-          const activeSession = sessionRef.current;
-          if (activeSession) {
-            if (activeSession.canFinishWithEnter) cb.onInteractiveFinish?.();
-            else cb.onInteractiveCancel?.();
-          } else {
-            cb.onRepeatLastCommand?.();
-          }
-        } else if (down.navigationDragged || dist >= 4) refreshAfterNavigation(e);
+        const activeSession = sessionRef.current;
+        const action = viewportRightAction(down, e, dist, down.sessionAtDown === activeSession);
+        if (action === "menu" && !activeSession) {
+          cb.onOpenViewportMenu?.({ x: e.clientX, y: e.clientY });
+        } else if (action === "command") {
+          if (!activeSession) cb.onRepeatLastCommand?.();
+          else if (activeSession.canFinishWithEnter) cb.onInteractiveFinish?.();
+          else cb.onInteractiveCancel?.();
+        } else if (action === "refresh") refreshAfterNavigation(e);
         return;
       }
       if (down.button === 1) {
-        /* MMB short click (< 4px) = Middle-Mouse Popup Toolbar */
-        if (!down.navigationDragged && dist < 4) cb.onOpenMmbPopup?.({ x: e.clientX, y: e.clientY });
-        else refreshAfterNavigation(e);
+        if (down.navigationDragged || dist >= 4) refreshAfterNavigation(e);
+        else if (e.button === 1 && opensMiddlePopup(down.interactionProfile) && down.sessionAtDown === sessionRef.current)
+          cb.onOpenMmbPopup?.({ x: e.clientX, y: e.clientY });
         return;
       }
       if (down.button !== 0) return;
@@ -4789,7 +4794,13 @@ export default function Viewport3D({
     : null;
 
   const isInteractive = interactiveSession != null;
-  const navigationHint = isInteractive
+  const navigationHint = interactionProfile === "sketchup"
+    ? isInteractive
+      ? (isZh ? "单击取点 · 中键拖动旋转 · Shift+中键平移 · Enter 确认 · Esc 取消"
+        : "Click to pick · MMB orbit · Shift+MMB pan · Enter confirm · Esc cancel")
+      : (isZh ? "中键拖动旋转 · Shift+中键平移 · 滚轮缩放 · 右键菜单 · Ctrl+Shift+单击选面"
+        : "MMB orbit · Shift+MMB pan · Wheel zoom · RMB menu · Ctrl+Shift+Click face")
+    : isInteractive
     ? (isZh ? "单击取点 · 右键完成或取消 · 拖动右键旋转 · 输入数值或 x,y · Esc 取消"
       : "Click viewport to pick · RMB click finish/cancel · RMB drag orbit · type value or x,y · Esc cancel")
     : (isZh ? "右键拖动旋转或平移 · Shift+右键切换平移或旋转 · Ctrl+右键或滚轮缩放 · 右键单击重复 · 中键打开菜单 · Ctrl+Shift+单击选面 · 空白处拖动框选或交叉选择 · 拖动 Gumball 时按 Ctrl 复制"

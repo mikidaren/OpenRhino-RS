@@ -12,6 +12,7 @@ import { OrbitControls } from "three/examples/jsm/controls/OrbitControls.js";
 import type { CameraPreset } from "../types/blueprint";
 import { CAMERA_PRESETS, presetDirection, presetUp } from "./constants";
 import type { PaneRect } from "./osnap";
+import { middleMouseButton, rightMouseButton, type InteractionProfile } from "./interactionProfile";
 
 export interface PaneState {
   preset: CameraPreset;
@@ -22,7 +23,17 @@ export interface PaneState {
   viewHeight: number;
 }
 
-/** One camera + OrbitControls per preset, Rhino mouse-button mapping. */
+// Set on capture, before OrbitControls handles pointerdown. Shift reverses
+// orbit/pan inside OrbitControls; left-click tools and touch are unchanged.
+export function applyPaneMouseProfile(
+  controls: OrbitControls, preset: CameraPreset, profile: InteractionProfile = "rhino",
+) {
+  controls.mouseButtons.LEFT = null;
+  controls.mouseButtons.MIDDLE = middleMouseButton(profile);
+  controls.mouseButtons.RIGHT = rightMouseButton(profile, preset === "perspective");
+}
+
+/** One camera + OrbitControls per preset. */
 export function createPaneCameras(
   domElement: HTMLElement,
   startAspect: number,
@@ -58,17 +69,7 @@ export function createPaneCameras(
       controls.minZoom = 0.02;
       controls.maxZoom = 200;
     }
-    /* Left button is reserved for picking / marquee / gumball;
-       Middle drag pans. Right button follows the Rhino rule and
-       OrbitControls itself swaps rotate<->pan when Shift is held:
-       perspective RMB = ROTATE (Shift = PAN),
-       parallel panes  RMB = PAN    (Shift = ROTATE).
-       Ctrl+RMB dolly is intercepted manually by the component. */
-    controls.mouseButtons = {
-      LEFT: null,
-      MIDDLE: THREE.MOUSE.PAN,
-      RIGHT: preset === "perspective" ? THREE.MOUSE.ROTATE : THREE.MOUSE.PAN,
-    };
+    applyPaneMouseProfile(controls, preset);
     controls.touches = { ONE: THREE.TOUCH.ROTATE, TWO: THREE.TOUCH.DOLLY_PAN };
     controls.enabled = false;
     panes.set(preset, { preset, camera, target, controls, viewHeight: 100 });

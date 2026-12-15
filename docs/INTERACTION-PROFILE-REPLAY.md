@@ -1,0 +1,43 @@
+# Viewport interaction profile replay
+
+Scope: mouse navigation in the model viewport. Switching presets must not
+convert geometry, select another kernel, or import a file. Passing this replay
+does not certify SKP decoding, SketchUp shortcuts, face healing or Push/Pull.
+
+Choose the preset under **Options → Modeling Aids → Viewport navigation**.
+Rhino is the default; SketchUp changes navigation, not modeling commands.
+
+Use a clean browser profile with storage enabled. Record commit, browser and
+OS, then use an asymmetric box and a separate line in Perspective. Save as A.
+For each drag, start on empty grid, move about 100 px diagonally and release.
+Orbit changes visible side proportions; pan translates both objects equally
+without changing edge directions. Check the gesture, not just the setting.
+
+1. **Rhino default.** Right drag orbits, Shift + right drag pans, middle
+   drag pans. Middle click opens the command palette once; dismiss it. In
+   Top, right drag pans. A drag must not also open a menu.
+2. **Switch to SketchUp in Options.** Confirm the change. The view, selection
+   and object count stay intact. Middle drag orbits; Shift + middle drag
+   pans. Middle click does not show the Rhino palette. Idle right click
+   opens context actions; right drag neither orbits nor executes a command.
+   The wheel still zooms. No browser autoscroll or native menu on the canvas.
+3. **Interrupt a drawing gesture.** Start Polyline, pick the first point,
+   orbit using middle drag and release. Continue at the second point, press
+   Enter. Expect a single segment, no extra vertex. One Undo returns to A;
+   Redo restores the segment. Repeat but press Esc before point two: no edit.
+4. **Separate preferences from documents.** Reload the same browser origin,
+   open A and repeat the middle drag. Expect SketchUp. Save as B; compare
+   model geometry, IDs, layers and units with A, ignoring timestamps and
+   camera state. No interaction profile should be written into B.
+5. **Switch back.** Confirm Rhino and open B. Repeat step 1 without a reload,
+   then after reload. In a second clean browser profile open B: expect Rhino.
+   Switching presets must never consume an Undo step.
+
+Report each step as pass, fail or not run, with the first failing gesture,
+active pane and active command. Distinguish a preference that survives reload
+from an already mounted viewport actually changing its mouse bindings.
+
+Navigation references: [McNeel](https://docs.mcneel.com/rhino/6/usersguide/en-us/html/ch-04_navigatingviewports.htm)
+and [SketchUp](https://help.sketchup.com/en/sketchup/viewing-model).
+
+UX precedent: [Blender keymap presets](https://docs.blender.org/manual/en/4.4/editors/preferences/keymap.html).
