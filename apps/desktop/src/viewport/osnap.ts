@@ -12,6 +12,7 @@ import type {
   OsnapKind,
   RhinoOptionsState,
   SnapHit,
+  PencilEdgeReceipt,
   TriMeshData,
   ViewportLayout,
 } from "../types/blueprint";
@@ -67,6 +68,9 @@ export interface SnapSegment {
   closedCurve: boolean;
   /** Index of the owning curve in the array passed to buildCurveSegments (groups closed loops for Tan). */
   curveIndex?: number;
+  /** Original segment index and exact source, independent of tessellation/render order. */
+  curve?: CurveData;
+  segmentIndex?: number;
 }
 
 /** Rhino defaults per kind, used when a filter key is missing (backwards-compatible old 4-key states). */
@@ -140,6 +144,7 @@ export function buildCurveSegments(
         b: pts[(i + 1) % pts.length],
         closedCurve: curve.closed,
         curveIndex,
+        curve, segmentIndex:i,
       });
     }
   }
@@ -348,6 +353,44 @@ export interface FindOsnapHitContext {
   snapSegments?: SnapSegment[];
   /** Last picked point; enables Perp/Tan. */
   prevPoint?: [number, number, number] | null;
+  /** Only supplied by a confirmed Pencil click. Never runs for hover or other kinds. */
+  certifyNear?: (segment:SnapSegment, point:[number,number,number], t:number) => PencilEdgeReceipt | undefined;
+}
+
+/** Pixel-nearest world point on the visible part of a 3D segment.
+ * Under perspective the pixel interpolation factor is not a world parameter. */
+export function projectedNearSegment(
+    segment:SnapSegment, camera:OsnapPaneLike["camera"],
+    cursor:{x:number;y:number}, viewport:{left:number;top:number;width:number;height:number}): {point:[number,number,number];t:number} | null {
+  const a=new THREE.Vector3(...segment.a), b=new THREE.Vector3(...segment.b);
+  const offset=b.clone().sub(a);
+  const depth0=-a.clone().applyMatrix4(camera.matrixWorldInverse).z;
+  const depth1=-b.clone().applyMatrix4(camera.matrixWorldInverse).z;
+  if (!Number.isFinite(depth0) || !Number.isFinite(depth1)) return null;
+  const delta=depth1-depth0;
+  let lo=0, hi=1;
+  if (delta === 0) {
+    if (depth0<camera.near || depth0>camera.far) return null;
+  } else {
+    const enter=(camera.near-depth0)/delta, exit=(camera.far-depth0)/delta;
+    lo=Math.max(0,Math.min(enter,exit));
+    hi=Math.min(1,Math.max(enter,exit));
+  }
+  if (!(lo<hi)) return null;
+  const from=a.clone().addScaledVector(offset,lo).project(camera);
+  const to=a.clone().addScaledVector(offset,hi).project(camera);
+  const dx=(to.x-from.x)*viewport.width*.5,dy=(from.y-to.y)*viewport.height*.5;
+  const x=viewport.left+(from.x+1)*viewport.width*.5;
+  const y=viewport.top+(1-from.y)*viewport.height*.5;
+  const denom=dx*dx+dy*dy;
+  if (!(denom>1e-12 && Number.isFinite(denom))) return null;
+  const screenT=THREE.MathUtils.clamp(((cursor.x-x)*dx+(cursor.y-y)*dy)/denom,0,1);
+  const w0=camera instanceof THREE.PerspectiveCamera ? depth0+delta*lo : 1;
+  const w1=camera instanceof THREE.PerspectiveCamera ? depth0+delta*hi : 1;
+  const fraction=(screenT/w1)/((1-screenT)/w0+screenT/w1);
+  const t=lo+(hi-lo)*fraction;
+  const point=a.addScaledVector(offset,t).toArray();
+  return Number.isFinite(t) && point.every(Number.isFinite) ? {point,t} : null;
 }
 
 const TOL_EPS = 1e-7;
@@ -520,6 +563,7 @@ export function findOsnapHit(
     screenY: number;
     dist2: number;
     camDepth: number;
+    near?: {segment:SnapSegment;t:number};
   };
   const projectHit = (point: [number, number, number]): OsnapCandidateHit | null => {
     v.set(point[0], point[1], point[2]);
@@ -582,7 +626,7 @@ export function findOsnapHit(
     /* Only segments within a generous world window of the cursor matter. */
     const nearRadiusWorld = osnapRadiusPx * (isPerspective ? Math.max(1, refVec.distanceTo(pane.camera.position) * 0.01) : 1);
 
-    interface SegDist { seg: SnapSegment; closest: [number, number, number]; dist: number }
+    interface SegDist { seg: SnapSegment; dist: number }
     // Keep the same stable nearest 64 without sorting every visible CAD segment.
     const window: SegDist[] = [];
     const limit = 64;
@@ -599,13 +643,17 @@ export function findOsnapHit(
         else hi = mid;
       }
       if (window.length === limit) window.pop();
-      window.splice(lo, 0, { seg, closest, dist });
+      window.splice(lo, 0, { seg, dist });
     }
 
     if (enabled("Near")) {
       for (const r of window) {
-        const hit = projectHit(r.closest);
-        if (hit) pushHit("Near", hit);
+        const nearest=projectedNearSegment(r.seg,pane.camera,{x:pointerX,y:pointerY},paneRect);
+        const hit=nearest && projectHit(nearest.point);
+        if (hit && nearest) {
+          if (ctx.certifyNear) hit.near={segment:r.seg,t:nearest.t};
+          pushHit("Near", hit);
+        }
       }
     }
     if (enabled("Perp") && prev) {
@@ -687,7 +735,9 @@ export function findOsnapHit(
       }
     }
     if (bestHit) {
-      return { point: bestHit.point, kind, screenX: bestHit.screenX, screenY: bestHit.screenY };
+      const {point,near,screenX,screenY}=bestHit;
+      const pencilEdge=near && ctx.certifyNear?.(near.segment,point,near.t);
+      return {point,kind,screenX,screenY,...(pencilEdge ? {pencilEdge} : {})};
     }
   }
   return null;
