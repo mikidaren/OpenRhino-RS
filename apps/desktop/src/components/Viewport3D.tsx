@@ -482,11 +482,12 @@ export default function Viewport3D({
   const [cadRenderState, setCadRenderState] = useState<CadReferenceRenderState>("empty");
   const cadAssets = exactOrigins ? undefined : cadLineReferences;
   const cadClipped = !!(clippingPlane?.enabled || clippingSections?.some(section=>section.enabled));
-  const cadRenderInputs = useRef({assets:cadAssets,clipped:cadClipped,authored:false});
-  cadRenderInputs.current = {assets:cadAssets,clipped:cadClipped,
+  const cadRenderInputs = useRef({assets:cadAssets,clipped:cadClipped,authored:false,importBounds});
+  cadRenderInputs.current = {assets:cadAssets,clipped:cadClipped,importBounds,
     authored:!!(extraMeshes.length || extraCurves.length || result?.meshes.length || result?.curves.length)};
   const lastCadAssets = useRef<RetainedDxfAssets|undefined>(undefined);
-  const pendingCadFit = useRef<RetainedDxfAssets|undefined>(undefined);
+  const pendingCadFit = useRef<{assets:RetainedDxfAssets; reason:"first-reference"|"extents"}>();
+  const framedImportBounds = useRef<typeof importBounds>();
   const cadFitsDone = useRef(new WeakSet<RetainedDxfAssets>());
 
   const referencePlanesRef = useRef<ReturnType<typeof createReferencePlanes> | null>(null);
@@ -966,8 +967,13 @@ export default function Viewport3D({
 
   function fitReadyCad() {
     const current = cadRenderInputs.current;
-    if (!current.assets || current.clipped || pendingCadFit.current !== current.assets ||
+    const pending = pendingCadFit.current;
+    if (!current.assets || current.clipped || pending?.assets !== current.assets ||
         !cadRenderOwnerRef.current?.bounds()) return;
+    // The same commit may also request a tighter import fit. Wait for that
+    // effect instead of reframing an already positioned reference-only view.
+    if (pending.reason === "first-reference" && current.importBounds &&
+        current.importBounds !== framedImportBounds.current) return;
     pendingCadFit.current = undefined;
     cadFitsDone.current.add(current.assets);
     fitAllPanes(false);
@@ -979,8 +985,9 @@ export default function Viewport3D({
     const {assets,clipped,authored} = cadRenderInputs.current;
     if (lastCadAssets.current !== assets) {
       if (!assets?.length) pendingCadFit.current = undefined;
-      else if (!lastCadAssets.current?.length && !authored && !cadFitsDone.current.has(assets)) pendingCadFit.current = assets;
-      else if (pendingCadFit.current !== assets) pendingCadFit.current = undefined;
+      else if (!lastCadAssets.current?.length && !authored && !cadFitsDone.current.has(assets)) {
+        pendingCadFit.current = {assets, reason:"first-reference"};
+      } else if (pendingCadFit.current?.assets !== assets) pendingCadFit.current = undefined;
       lastCadAssets.current = assets;
     }
     owner.setShown(!clipped);
@@ -4158,7 +4165,7 @@ export default function Viewport3D({
     if (fitSignal > 0 && fitSignal !== prevFitSignalRef.current) {
       prevFitSignalRef.current = fitSignal;
       if (cadAssets?.length && !cadClipped && cadRenderOwnerRef.current?.state() === "loading") {
-        pendingCadFit.current = cadAssets;
+        pendingCadFit.current = {assets:cadAssets, reason:"extents"};
         return;
       }
       fitAllPanes(false);
@@ -4170,6 +4177,12 @@ export default function Viewport3D({
     if (!importBounds) return;
     const { min, max } = importBounds;
     fitPanes(new THREE.Box3(new THREE.Vector3(...min), new THREE.Vector3(...max)), false, "import");
+    framedImportBounds.current = importBounds;
+    const pending = pendingCadFit.current;
+    if (cadAssets && pending?.assets === cadAssets && pending.reason === "first-reference") {
+      pendingCadFit.current = undefined;
+      cadFitsDone.current.add(cadAssets);
+    }
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [importBounds]);
 
