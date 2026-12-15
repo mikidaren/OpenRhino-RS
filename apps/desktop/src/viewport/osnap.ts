@@ -340,6 +340,11 @@ export interface FindOsnapHitContext {
   panes: Map<CameraPreset, OsnapPaneLike>;
   canvasWrapEl: HTMLDivElement | null;
   snapCandidates: SnapCandidate[];
+  /** Private End/Mid packed prototype. Default callers still use snapCandidates. */
+  experimentalPackedDiscrete?:(
+    camera:OsnapPaneLike["camera"],pane:PaneRect,x:number,y:number,radius:number,
+    visit:(candidate:SnapCandidate)=>void,
+  )=>void;
   /** Curve segments for Near/Int/Perp/Tan; built from visible curves when omitted. */
   snapSegments?: SnapSegment[];
   /** Last picked point; enables Perp/Tan. */
@@ -584,11 +589,14 @@ export function findOsnapHit(
     if (list) list.push(hit);
     else byKind.set(kind, [hit]);
   };
-  visitSnapPointAperture(ctx.snapCandidates,pane.camera,paneRect,pointerX,pointerY,osnapRadiusPx,cand => {
+  const acceptDiscrete=(cand:SnapCandidate)=>{
     if (!enabled(cand.kind)) return;
-    const hit = projectHit(cand.point);
-    if (hit) pushHit(cand.kind, hit);
-  });
+    const hit=projectHit(cand.point);
+    if (hit) pushHit(cand.kind,hit);
+  };
+  if(ctx.experimentalPackedDiscrete)
+    ctx.experimentalPackedDiscrete(pane.camera,paneRect,pointerX,pointerY,osnapRadiusPx,acceptDiscrete);
+  else visitSnapPointAperture(ctx.snapCandidates,pane.camera,paneRect,pointerX,pointerY,osnapRadiusPx,acceptDiscrete);
 
   const prev = ctx.prevPoint ?? null;
 
