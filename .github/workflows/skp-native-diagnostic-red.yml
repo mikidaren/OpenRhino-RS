@@ -1,0 +1,16 @@
+name: SKP precision diagnostic boundary red validation
+on:
+  push:
+    branches: [astra/skp-native-diagnostic-red-validation]
+permissions:
+  contents: read
+jobs:
+  boundary:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - name: Observe existing diagnostic at actual threshold
+        run: |
+          echo "PRODUCT_SHA=598ace80f5db65a0f49096189a2986e5d4249d54"
+          cargo test -p tomo-skp --lib native_precision_diagnostic_matches_vertex_budget -- --nocapture
