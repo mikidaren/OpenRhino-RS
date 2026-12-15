@@ -448,10 +448,6 @@ pub fn import_skp_bytes(bytes: &[u8], opts: &SkpImportOptions) -> Result<SkpImpo
         ));
     }
 
-    let is_vff = bytes.starts_with(b"SketchUp") || bytes.starts_with(b"VFF");
-    let version = parse_version_from_header(bytes)
-        .unwrap_or_else(|| if is_vff { "SketchUp 2021+ (VFF)" } else { "SketchUp 3-2020" }.into());
-
     let parse_opts = openskp::observability::ParseOptions::default();
     let model = openskp::parse_skp(bytes, &parse_opts)
         .map_err(|e| SkpError::InvalidSkp(format!("openskp parse failed: {e}")))?;
