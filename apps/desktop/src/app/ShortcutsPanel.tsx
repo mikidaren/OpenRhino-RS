@@ -24,15 +24,15 @@ const RHINO_MOUSE_ZH: [string, string][] = [
 ];
 
 const SKETCHUP_MOUSE: [string, string][] = [
-  ["MMB drag", "Orbit in Perspective"],
-  ["Shift+MMB drag", "Pan in Perspective"],
-  ["RMB click", "Viewport context menu when idle"],
+  ["MMB drag", "Orbit in Perspective and parallel views"],
+  ["Shift+MMB drag", "Pan in Perspective and parallel views"],
+  ["RMB click", "When idle: object actions on an unlocked object, view actions on empty space"],
 ];
 
 const SKETCHUP_MOUSE_ZH: [string, string][] = [
-  ["中键拖动", "在透视图中旋转"],
-  ["Shift+中键拖动", "在透视图中平移"],
-  ["右键单击", "空闲时打开视口菜单"],
+  ["中键拖动", "在透视图和平行视图中旋转"],
+  ["Shift+中键拖动", "在透视图和平行视图中平移"],
+  ["右键单击", "空闲时，右击未锁定对象显示对象操作，右击空白处显示视图操作"],
 ];
 
 const MOUSE_SHORTCUTS: [string, string][] = [
@@ -50,9 +50,9 @@ const KEYBOARD_SHORTCUTS: [string, string][] = [
   ["Ctrl+Z", "Undo"],
   ["Ctrl+Y / Ctrl+Shift+Z", "Redo"],
   ["Ctrl+A", "SelAll"],
-  ["Ctrl+C", "Copy selection (offset duplicate)"],
+  ["Ctrl+C", "Copy selection to the model clipboard"],
   ["Ctrl+V", "Paste as offset copy"],
-  ["Ctrl+D", "Duplicate selection in place"],
+  ["Ctrl+D", "Duplicate selection with an offset"],
   ["Ctrl+H / Ctrl+Alt+H", "Hide / Show"],
   ["Ctrl+Shift+E / Ctrl+Shift+S", "ZoomExtents / ZoomSelected"],
   ["Ctrl+B", "Build (evaluate the Blueprint)"],
@@ -81,10 +81,10 @@ export default function ShortcutsPanel({ lang = "en" }: { lang?: AppLanguage }) 
     ...KEYBOARD_SHORTCUTS.slice(2),
     ["L / R / C", zh ? "视口聚焦并空闲时：直线 / 矩形 / 圆" : "Focused idle viewport: Line / Rectangle / Circle"],
     ["M / Q / S", zh ? "视口聚焦并空闲时：移动 / 旋转 / 缩放" : "Focused idle viewport: Move / Rotate / Scale"],
-    ["P", zh ? "单透视图：选择盒体面或直挤出封盖，移动预览，再单击或按 Enter 确认" :
-      "Single Perspective: pick a box face or extrusion cap, move to preview, then click or Enter to confirm"],
+    ["P", zh ? "推拉：在未裁切的单透视图中选独立盒体面或直挤出封盖，移动鼠标预览，单击或按 Enter 确认" :
+      "Push/Pull in an unclipped single Perspective view: pick a standalone box face or extrusion cap, move to preview, then click or press Enter"],
     ["Space", zh ? "在视口取消上述工具，不重复上一条命令" : "Cancel these viewport tools without repeating the last command"],
-    ["Enter", zh ? "确认当前绘制或命令" : "Confirm the current drawing or command"],
+    ["Enter", zh ? "完成可确认的步骤；空闲时重复上一条命令" : "Finish a ready step or repeat the last command when idle"],
   ] : KEYBOARD_SHORTCUTS).filter(([k, d]) => match(`${k} ${d}`));
   const aliases = RHINO_COMMAND_CATALOG.filter(
     (s) => s.aliases.length > 0 && match(`${s.name} ${s.aliases.join(" ")} ${s.summary} ${s.shortcut ?? ""}`),
@@ -115,6 +115,9 @@ export default function ShortcutsPanel({ lang = "en" }: { lang?: AppLanguage }) 
       <div style={{ fontSize: 12, lineHeight: 1.5, marginBottom: 8, color: "var(--text-1)" }}>
         <strong>{zh ? "视图操作习惯" : "Viewport navigation"} · {profileName}</strong>
         <div>{zh ? "切换：" : "Switch: "}{t(lang, "options.title", "Options")} → {t(lang, "options.section.modeling", "Modeling Aids")}</div>
+        {profile === "sketchup" && <div>{zh
+          ? "先单击模型视口，再按单键。要输入命令或别名，请单击命令行。"
+          : "Click the model viewport before using single keys. Click the command line to type commands or aliases."}</div>}
       </div>
       <input
         value={filter}

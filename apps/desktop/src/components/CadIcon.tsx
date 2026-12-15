@@ -10,6 +10,24 @@ const glyphs = {
   rectangle: <><path d="M4 18V6h16v12z"/><path fill="currentColor" stroke="none" d="M2 16h4v4H2zM18 4h4v4h-4z"/></>,
   arc: <><path d="M4 19A15 15 0 0 1 19 4M4 4h2m-2 0v2"/><path fill="currentColor" stroke="none" d="M2 17h4v4H2zM17 2h4v4h-4z"/></>,
   box: <><path d="M3 7 12 2.5 21 7v10l-9 4.5L3 17zM3 7l9 4.5L21 7m-9 4.5v10"/><path fill="currentColor" opacity=".2" stroke="none" d="M12 11.5 21 7v10l-9 4.5z"/></>,
+  plane: <path d="M2 18 8 6h14l-6 12z" fill="currentColor" fillOpacity=".16"/>,
+  surfacePoints: <>
+    <path d="M4 19 7 7l13-3-3 12z" fill="currentColor" fillOpacity=".12"/>
+    <path d="M2 17h4v4H2zM5 5h4v4H5zM18 2h4v4h-4zM15 14h4v4h-4z" fill="currentColor" stroke="none"/>
+  </>,
+  surfaceGrid: <>
+    <path d="M3 4q9 5 18 0v14q-9 5-18 0zM3 11q9 5 18 0M12 6.5v14"/>
+    <path d="M10 11.5h4v4h-4z" fill="currentColor" stroke="none"/>
+  </>,
+  planarFace: <path d="M3 4h10v8h8v8H3z" fill="currentColor" fillOpacity=".35"/>,
+  extrudeFace: <>
+    <path d="M3 10h8v4h7v7H3z" fill="currentColor" fillOpacity=".36"/>
+    <path d="m3 10 4-4h8v4h7v7l-4 4m-7-7 4-4m3 4 4-4M11 10l4-4"/>
+  </>,
+  pushPull: <>
+    <path d="m3 17 9-4 9 4-9 4z" fill="currentColor" fillOpacity=".26"/>
+    <path d="M12 2v14M8 6l4-4 4 4M8 12l4 4 4-4"/>
+  </>,
   extrude: <><path d="M8 8 3 10.5l9 4.5 9-4.5L16 8M3 10.5V17l9 4.5 9-4.5v-6.5M12 15v6.5M12 10V2.5m-3.5 3.5L12 2.5 15.5 6"/><path fill="currentColor" opacity=".2" stroke="none" d="M12 15l9-4.5V17l-9 4.5z"/></>,
   opening: <><path fill="currentColor" fillRule="evenodd" opacity=".16" stroke="none" d="M3 5l18-2v16L3 21zM8 9l8-1v7l-8 1z"/><path d="M3 5l18-2v16L3 21zM8 9l8-1v7l-8 1z"/></>,
   layers: <path d="m2.5 7 9.5-4.5L21.5 7 12 11.5zM3 12l9 4.5 9-4.5M3 17l9 4.5 9-4.5"/>,
