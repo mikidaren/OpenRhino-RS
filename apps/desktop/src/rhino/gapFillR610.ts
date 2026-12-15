@@ -2089,17 +2089,6 @@ function handleNetworkSrf(c: NormCtx): true {
   c.addMesh(mesh, "NetworkSrf");
   return done(c, "result", `NetworkSrf: surface lofted through ${curves.length} network curves.`);
 }
-function handleNewCmd(c: NormCtx): true {
-  const meshIds = c.meshes().map((m) => m.id);
-  const curveIds = c.curves().map((cv) => cv.id ?? "").filter(Boolean);
-  if (meshIds.length > 0) c.removeMeshes(meshIds);
-  if (curveIds.length > 0) c.removeCurves(curveIds);
-  c.selectMeshes([]);
-  c.selectCurves([]);
-  gapFillR610State.newDocumentsCreated += 1;
-  gapFillR610State.selectedAnnotationIds = [];
-  return done(c, "result", `New: started a blank document (${meshIds.length} mesh(es) + ${curveIds.length} curve(s) cleared; layer “${c.activeLayer()}” kept).`);
-}
 function offsetHandler(c: NormCtx, verb: string): true {
   const m = needMesh(c, verb);
   if (!m) return true;
@@ -3349,7 +3338,7 @@ export function executeGapFillR610Command(cmdLower: string, rawArgs: string, ctx
     case "meshtrim": return handleMeshTrim(c);
     case "moveface": return handleMoveFace(c);
     case "networksrf": return handleNetworkSrf(c);
-    case "new": return handleNewCmd(c);
+    case "new": return done(c, "info", "Run New directly from the command bar to start a blank project.");
     case "flip": {
       const ids = c.selectedCurveIds();
       const id = ids[0];
