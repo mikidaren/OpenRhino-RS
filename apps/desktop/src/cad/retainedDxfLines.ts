@@ -176,16 +176,23 @@ function placementBounds(ref:DxfLineReference, roots:readonly Placement[]) {
   const selected=ref.includeLayers ? new Set(ref.includeLayers) : null;
   const layer0=ref.layers.findIndex(l=>l.name==="0");
   const memo=new Map<string,Bounds|null>();
+  let remaining=1_500_000;
+  const charge=(n:number)=>{
+    remaining-=n;
+    if (remaining<0) throw Error("Retained DXF layer-context work limit");
+  };
   function local(id:number, owner:number):Bounds|null {
     if (!visible(owner)) return null;
     const key=id+":"+owner;
     if (memo.has(key)) return memo.get(key)!;
     if (memo.size>=MAX_RECORDS) throw Error("Retained DXF layer-context limit");
     const def=ref.definitions[id];
+    charge(1+def.strokes.length+def.children.length);
     let box:Bounds|null=null;
     for (const sf of def.strokes) {
       const l=sf.layer===layer0 ? owner : sf.layer;
       if (!visible(l) || (selected && !selected.has(l))) continue;
+      charge(sf.xy.length/2);
       const pt={min:[Infinity,Infinity,0] as Point,max:[-Infinity,-Infinity,0] as Point};
       for (let i=0;i<sf.xy.length;i++) {
         const k=i%2,v=sf.xy[i];pt.min[k]=Math.min(pt.min[k],v);pt.max[k]=Math.max(pt.max[k],v);

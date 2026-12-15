@@ -62,11 +62,11 @@ export function readRetainedDxfAssets(value:unknown):RetainedDxfAssets {
     const layers=array(ref.layers), definitions=array(ref.definitions), placements=array(ref.placements);
     if (!layers.length || !definitions.length || !placements.length) throw Error("Empty retained CAD graph");
 
-    const layerNames=new Set<string>();
+    const layerNames=new Set<string>(), usedLayers=new Set<number>();
     for (const layer of layers) {
       const l=object(layer,["name","color","hidden","frozen","locked"]), name=label(l.name);
-      if (layerNames.has(name) || ![l.hidden,l.frozen,l.locked].every(n=>typeof n==="boolean"))
-        throw Error("Invalid retained CAD layer");
+      if (layerNames.has(name) || l.hidden!==false || l.frozen!==false || typeof l.locked!=="boolean")
+        throw Error("Invalid retained CAD layer: project authority must be pruned.");
       layerNames.add(name);
       const color=array(l.color);
       if (color.length!==3) throw Error("Invalid retained CAD layer RGB");
@@ -74,12 +74,7 @@ export function readRetainedDxfAssets(value:unknown):RetainedDxfAssets {
       count(1,48+name.length*2);
     }
     if (!layerNames.has("0")) throw Error("Missing CAD Layer 0");
-    if (ref.includeLayers!==null) {
-      const selection=array(ref.includeLayers);
-      const selected=new Set(selection.map(i=>index(i,layers.length)));
-      if (selection.length!==selected.size) throw Error("Duplicate retained CAD layer selection");
-      count(selection.length,selection.length*8);
-    }
+    if (ref.includeLayers!==null) throw Error("Retained CAD project authority must be pruned, not display-filtered.");
 
     const depth:number[]=[], touched=new Uint8Array(definitions.length), definitionNames=new Set<string>();
     const childrenByDef:number[][]=[];
@@ -107,7 +102,7 @@ export function readRetainedDxfAssets(value:unknown):RetainedDxfAssets {
       for (const entry of strokes) {
         const stroke=object(entry,["sourceOrdinal","layer","xy","closed"]), ordinal=index(stroke.sourceOrdinal);
         if (seen.has(ordinal) || typeof stroke.closed!=="boolean") throw Error("Invalid retained CAD stroke");
-        seen.add(ordinal); index(stroke.layer,layers.length);
+        seen.add(ordinal); usedLayers.add(index(stroke.layer,layers.length));
         const xy=array(stroke.xy);
         if (xy.length%2 || xy.length<(stroke.closed ? 6 : 4)) throw Error("Invalid retained CAD stroke vertices");
         count(1,24+xy.length*8);
@@ -124,6 +119,9 @@ export function readRetainedDxfAssets(value:unknown):RetainedDxfAssets {
       if (height>MAX_DEPTH) throw Error("Retained CAD depth limit");
       depth.push(height); childrenByDef.push(childIds);
     }
+    const zero=layers.findIndex(l=>(l as {name:string}).name==="0");
+    usedLayers.add(zero);
+    if (usedLayers.size!==layers.length) throw Error("Unreferenced layer in retained CAD project.");
     let prior=-1;
     for (const p of placements) {
       const {ordinal,definition}=inferPlacement(p,definitions.length);
