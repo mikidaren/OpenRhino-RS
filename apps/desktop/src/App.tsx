@@ -180,6 +180,8 @@ import { joinOpenLines } from "./app/rhino/joinOpenLines";
 import { useExactPreview } from "./app/rhino/useExactPreview";
 import { lockFacePlane } from "./rhino/facePlane";
 import { captureFacePick, editableFaceSource, type PushPullEdit } from "./app/rhino/pushPullEdit";
+import { armSketchPushPull } from "./app/rhino/sketchPushPull";
+import type { SketchPullHost } from "./viewport/sketchPullInput";
 import { formatCoordinateTriple, formatMeasurement, parseModelLength } from "./core/measurement";
 /* Q-21B: type-only import (erased at build) — the runtime layer-state
    manager is lazy-loaded via dynamic import() below. */
@@ -12201,6 +12203,34 @@ export default function App() {
     namedViewsOpen || layoutOpen || pluginManagerOpen || rhinoAIOpen || kineticOpen || referencesOpen ||
     selectionFilterOpen || sunStudyOpen || transientMesh);
 
+  // P is a preview-only picker. Never dispatch the legacy bare PushPull command.
+  const sketchPull: SketchPullHost = {
+    begin(viewReady) {
+      if (sketchKeysBusy.current || interactiveSessionRef.current) return;
+      if (!viewReady) {
+        log("info", lang === "zh-CN" ? "推拉请切换至未裁切的单透视视图。" : "Use an unclipped single Perspective view for Push/Pull.");
+        return;
+      }
+      if (exactRegistry.current) {
+        log("info", lang === "zh-CN" ? "精确实体请使用 ExactResize。" : "Use ExactResize for an exact solid.");
+        return;
+      }
+      return armSketchPushPull(() => ({
+        profile: viewportInteractionProfile(), session: documentStore.session, revision: documentStore.revision,
+        registry: exactRegistry.current, mode: rhinoOptionsRef.current.modelingAids.pushPullMode,
+        face: subObjectRef.current, pick: pickedFace.current,
+        busy: !!(interactiveSessionRef.current || groupEditCtxRef.current || wallToolBusy.current),
+      }), commitFaceEdit);
+    },
+    select(face, source) {
+      if (groupsRef.current.some(g => g.ids.includes(source.id)) ||
+          editableFaceSource(source.id, readFaceDocument(source.id)) !== source) return false;
+      selectComponents([], face);
+      return true;
+    },
+    clear(face) { if (subObjectRef.current === face) handleClearSubObject(); },
+  };
+
   /* ---------------- global Rhino keyboard shortcuts + type-to-command ---------------- */
   useEffect(() => {
     let cancelledWallKey = "";
@@ -13070,6 +13100,7 @@ export default function App() {
             <Suspense fallback={<div style={{ flex: 1, minHeight: 0, display: "grid", placeItems: "center", color: "var(--text-2)" }}>Loading viewport…</div>}>
             <Viewport3D
               interactionProfile={interactionProfile}
+              sketchPull={sketchPull}
               result={result}
               exactOrigins={previewOrigins ?? renderRegistry?.origins}
               standaloneScene={!groupEditCtx && !groups.length && !blockInstancesRef.current.length &&

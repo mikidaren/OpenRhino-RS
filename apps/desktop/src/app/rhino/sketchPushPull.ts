@@ -1,0 +1,90 @@
+import type { RhinoOptionsState, SubObjectSelection, TriMeshData } from "../../types/blueprint";
+import type { InteractionProfile } from "../../viewport/interactionProfile";
+import type { captureFacePick, PushPullEdit } from "./pushPullEdit";
+
+export interface SketchPullScope {
+  profile: InteractionProfile;
+  session: object;
+  revision: number;
+  registry: object | null;
+  busy: boolean; // Other commands, previews, or incompatible object owners.
+  mode: RhinoOptionsState["modelingAids"]["pushPullMode"];
+  face: SubObjectSelection | null;
+  pick: ReturnType<typeof captureFacePick>;
+}
+
+type Preview = Readonly<ReturnType<PushPullEdit["preview"]>>;
+type Target = {
+  pick: NonNullable<SketchPullScope["pick"]>;
+  edit: PushPullEdit;
+  shown?: Extract<Preview, { kind: "shell" }>;
+};
+
+// Arming never executes PushPull, even with a face already selected. Use
+// signed model distances, not cursor pixels. The existing synchronous
+// commitFaceEdit host remains the only authority to publish and record Undo.
+export function armSketchPushPull(
+  read: () => SketchPullScope,
+  commitFaceEdit: (edit: PushPullEdit, distance: number, extrude: boolean) => void,
+) {
+  const start = read();
+  const { session, revision, mode } = start;
+  const eligible = (s: SketchPullScope) =>
+    s.profile === "sketchup" && !s.busy && s.registry === null &&
+    s.session === session && s.revision === revision && s.mode === mode;
+  if (!eligible(start)) return;
+
+  let target: Target | undefined;
+  let closed = false;
+  function cancel() {
+    closed = true;
+    target?.edit.cancel();
+    target = undefined;
+  }
+  function current() {
+    if (closed) return;
+    const s = read();
+    if (!eligible(s) || (target && (s.pick !== target.pick || s.face !== target.edit.face || !target.edit.isCurrent()))) {
+      cancel();
+      return;
+    }
+    return s;
+  }
+
+  function select(hit: TriMeshData) {
+    const s = current();
+    if (!s?.face || !s.pick || target || s.face.kind !== "face" || s.face.controlComponent) return false;
+    const edit = s.pick(s.face, mode === "extrude", hit);
+    if (!edit?.supportsShellPreview) {
+      edit?.cancel();
+      return false;
+    }
+    target = { pick: s.pick, edit };
+    return true;
+  }
+
+  function preview(distance: number | null): Preview | undefined {
+    if (!current() || !target) return;
+    target.shown = undefined;
+    if (distance === null) return; // Missing projection or new sample pending.
+    // Each paint has its own receipt even when geometry is cached by distance.
+    const next = Object.freeze({ ...target.edit.preview(distance) });
+    if (next.kind === "shell") target.shown = next;
+    return next;
+  }
+
+  function confirm(shown?: Preview) {
+    if (!current() || !target || !shown || target.shown !== shown) return false;
+    const { edit } = target;
+    closed = true;
+    target = undefined;
+    try { commitFaceEdit(edit, shown.distance, edit.extrude); }
+    finally { edit.cancel(); }
+    return true; // Confirmation consumed, not an assertion about publication.
+  }
+
+  return {
+    select, preview, confirm, cancel,
+    get phase() { return !current() ? "closed" : !target ? "pick" : target.shown ? "ready" : "move"; },
+  };
+}

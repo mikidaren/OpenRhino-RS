@@ -55,7 +55,7 @@ export function beginPushPull(source: TriMeshData, face: SubObjectSelection, ext
     }
   }
   return {
-    face, source, extrude, preview, isCurrent: () => !closed && current(),
+    face, source, extrude, supportsShellPreview: plan.verified, preview, isCurrent: () => !closed && current(),
     cancel() { closed = true; latest = undefined; },
     confirm(distance: number, live: TriMeshData | undefined, selection: SubObjectSelection | null, mode: boolean) {
       if (closed || !current() || live !== source || selection !== face || mode !== extrude ||

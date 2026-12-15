@@ -49,4 +49,9 @@ Keyboard follow-up: In SketchUp, click the model canvas and start Line (L), Rect
 distances, rotations or factors. Space cancels those ordinary tools without clearing selection or repeating
 a command. Blank/idle Space is non-destructive. Text focus, held keys, IME and
 modified actions must not start these tools; Rhino aliases still use the command line.
-P is deliberately not bound until it can start Push/Pull without an implicit edit.
+P arms Push/Pull without editing. In a single Perspective pane with clipping off,
+pick a visible unlocked face of an ordinary standalone box or a native extrusion
+cap. Move to see the verified shell preview; click at the shown point or press
+Enter to commit once. Before a preview is rendered, Enter must not edit. Esc,
+an invalidated target or a changed document must leave the scene untouched.
+This is not general SketchUp face healing, group editing or exact-solid editing.
