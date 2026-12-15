@@ -95,7 +95,7 @@ async function run(){
       await command("Rectangle");
       await waitAlert(/First corner of rectangle/i);
       await page.mouse.click(...a);
-      await prompt.filter({hasText:/Other corner or length/i}).waitFor().catch(async error=>{
+      await prompt.filter({hasText:/Other corner or length/i}).waitFor({state:"attached"}).catch(async error=>{
         throw Error(mode+": "+error.message+"; current prompt: "+await prompt.allTextContents());
       });
       await arm();
