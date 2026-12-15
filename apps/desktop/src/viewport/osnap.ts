@@ -721,6 +721,10 @@ export function usesLineCPlane(preset: CameraPreset, session: InteractiveSession
     !sameCPlane(cp, WORLD_TOP_CPLANE);
 }
 
+export function commandDrawingFrame(preset: CameraPreset, session: InteractiveSessionState, cp?: CPlaneState) {
+  return session.rectanglePlane ?? (usesLineCPlane(preset,session,cp) ? cp : undefined);
+}
+
 export function computeInteractivePoint(
   clientX: number,
   clientY: number,
@@ -749,16 +753,18 @@ export function computeInteractivePoint(
     ? session.pickedPoints[session.pickedPoints.length - 1]
     : null;
   let frame: CPlaneState | undefined;
-  if (ctx.referenceFixedCoordinate === undefined && ctx.cplane && usesLineCPlane(preset, session, ctx.cplane)) {
-    const { xAxis, yAxis, origin } = ctx.cplane;
+  const drawingFrame = ctx.referenceFixedCoordinate === undefined ? commandDrawingFrame(preset,session,ctx.cplane) : undefined;
+  if (drawingFrame) {
+    const { xAxis, yAxis, origin } = drawingFrame;
     const area = Math.hypot(...crossPt(xAxis, yAxis));
     const scale = Math.hypot(...xAxis) * Math.hypot(...yAxis);
     if (!origin.every(Number.isFinite) || !Number.isFinite(area) || area < Math.max(1e-9, scale * 1e-12)) return null;
-    frame = normalizeCPlane(ctx.cplane);
-    if (planarPrev) {
+    frame = normalizeCPlane(drawingFrame);
+    const fixedPoint = session.rectanglePlane ? session.pickedPoints[0] : planarPrev;
+    if (fixedPoint) {
       // Move only along the normal; do not shift the local grid origin in U/V.
       const normal = new THREE.Vector3(...cplaneZAxis(frame));
-      const offset = new THREE.Vector3(...planarPrev).sub(new THREE.Vector3(...origin)).dot(normal);
+      const offset = new THREE.Vector3(...fixedPoint).sub(new THREE.Vector3(...origin)).dot(normal);
       frame.origin = new THREE.Vector3(...origin).addScaledVector(normal, offset).toArray();
       if (snap) {
         const {u,v} = projectToCPlane(frame, snap.point);

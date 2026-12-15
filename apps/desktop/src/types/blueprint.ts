@@ -399,6 +399,8 @@ export type ComponentDelta =
   | { scalePoint: (point: ControlPoint) => ControlPoint; copy?: boolean };
 
 export interface InteractiveSessionState {
+  /** Captured for a two-corner Rectangle on an explicitly set CPlane. */
+  rectanglePlane?: import("../viewport/cplane").CPlaneState;
   /** Ephemeral, held only until this Polyline command ends. */
   facePlane?: import("../rhino/facePlane").FacePlane;
   chamferPick?: { first?: CurveData; values: { a:number; b:number; trim:boolean } };

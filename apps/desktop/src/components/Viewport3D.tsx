@@ -69,7 +69,7 @@ import {
 import {
   buildCurveSegments,
   buildSnapCandidates,
-  computeInteractivePoint as computeInteractivePointCore, usesLineCPlane,
+  computeInteractivePoint as computeInteractivePointCore, commandDrawingFrame,
   findOsnapHit as findOsnapHitCore,
   paneRectForLayout,
   projectToContainer,
@@ -1652,7 +1652,8 @@ export default function Viewport3D({
         smartTrackDwellRef.current?.clearCandidate();
         clearSmartTrackTimer();
       }
-      const n = cplaneZAxis(cplaneRef.current);
+      const drawingFrame = commandDrawingFrame(preset, sessionRef.current, cp);
+      const n = cplaneZAxis(drawingFrame ?? cplaneRef.current);
       const resolved = resolveSmartTrackPoint({
         cursor: core.point,
         osnapPoint: core.snap?.point ?? null,
@@ -1664,7 +1665,7 @@ export default function Viewport3D({
       });
       // Guides from an earlier, off-plane snap cannot drag a free point
       // back onto that guide's plane. True object snaps already win above.
-      if (resolved.smartTrack && usesLineCPlane(preset, sessionRef.current, cp) &&
+      if (resolved.smartTrack && drawingFrame &&
           Math.abs(resolved.point.reduce((d, value, i) => d + n[i]! * (value - core.point[i]!), 0)) > 1e-8) {
         smartTrackWinRef.current = null;
         setSmartTrackHud(null);
@@ -4530,8 +4531,10 @@ export default function Viewport3D({
           }
           if (down.facePlane !== sessionRef.current?.facePlane) return;
           const cachedPick = lastHoverPickRef.current;
+          const rectanglePlane = sessionRef.current?.rectanglePlane;
+          if ((rectanglePlane || down.sessionAtDown?.rectanglePlane) && down.sessionAtDown !== sessionRef.current) return;
           if (axisLock.current && down.sessionAtDown !== axisLock.current.session) return;
-          const canReusePick = !axisLock.current && !down.facePlane &&
+          const canReusePick = !rectanglePlane && !axisLock.current && !down.facePlane &&
             cachedPick !== null &&
             cachedPick.cplane === cplaneRef.current &&
             cachedPick.pane === down.pane &&
