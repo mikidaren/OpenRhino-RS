@@ -76,7 +76,7 @@ import {
 import type { SunStudyState } from "./rhino/sunStudy";
 import { flushSync } from "react-dom";
 import CommandBar from "./components/CommandBar";
-import { validAxisPreview, type SketchAxisLock } from "./viewport/sketchAxis";
+import { validSketchLockPreview, type SketchAxisLock } from "./viewport/sketchAxis";
 import { canSketchPullReplace, isSketchViewportTool, sketchKey } from "./viewport/sketchKeys";
 import { commandPhysicalText, isCommandImeKey } from "./rhino/commandPhysicalKeys";
 import type { ActivePromptState } from "./components/CommandBar";
@@ -3924,7 +3924,7 @@ export default function App() {
       if (!session) return;
       const lock = sketchAxisLock.current;
       if (lock?.session === session && parseModelLength(raw, rhinoOptionsRef.current.units) !== null &&
-          !validAxisPreview(session.pickedPoints[session.pickedPoints.length - 1]!, hoverPointRef.current, lock.axis)) {
+          !validSketchLockPreview(session.pickedPoints[session.pickedPoints.length - 1]!, hoverPointRef.current, lock)) {
         log("info", rhinoOptionsRef.current.appearance.language === "zh-CN"
           ? "请移动鼠标或旋转视图，沿锁定轴预览后再输入长度。"
           : "Move the pointer or orbit to preview the locked direction before typing a length.");
