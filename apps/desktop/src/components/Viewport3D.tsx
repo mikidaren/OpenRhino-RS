@@ -160,6 +160,7 @@ import {
 } from "../viewport/marqueeSelect";
 import type { MarqueeState } from "../viewport/marqueeSelect";
 import { paintMarqueeOverlay } from "../viewport/marqueeOverlay";
+import { createMarqueeSkyClock } from "../viewport/marqueeSkyClock";
 import {
   GRIP_ACTIVE_COLOR,
   GRIP_COLOR,
@@ -859,10 +860,7 @@ export default function Viewport3D({
 
   function canPaintOnlyMarquee(down: DownInfo) {
     const mode = displayModeRef.current;
-    const sky = gfxQualityRef.current;
-    const animatedSky = mode === "shaded" && cloudDomeRef.current &&
-      sky.volumetricClouds && cloudDriftSpeed(sky.cloudSpeed) > 0;
-    return !animatedSky && down.button === 0 && down.startedOnEmpty && !down.interactive && !down.navigationDragged &&
+    return down.button === 0 && down.startedOnEmpty && !down.interactive && !down.navigationDragged &&
       !down.sessionAtDown && !sessionRef.current && pointerOwner.mode === "selecting" &&
       down.interactionProfile === interactionProfileRef.current &&
       layoutRef.current === "single" && activePaneRef.current === down.pane && cameraPresetRef.current === down.pane &&
@@ -3157,6 +3155,8 @@ export default function Viewport3D({
     const turntableSpherical = new THREE.Spherical();
     const turntablePos = new THREE.Vector3();
     const cloudSunDir = new THREE.Vector3();
+    const marqueeSkyTime = createMarqueeSkyClock();
+    const marqueeSkyCameraSettled = createCameraSettledCheck();
     /* Per-pane gumball refresh: update() rebases scale/billboards for
        the given camera, so it must run for every rendered pane. */
     const updateGumballForCamera = (camera: THREE.PerspectiveCamera | THREE.OrthographicCamera) => {
@@ -3206,6 +3206,13 @@ export default function Viewport3D({
       }
       if (active && !gumballDraggingRef.current) active.controls.update();
 
+      const down = downInfoRef.current;
+      const domOnlyMarquee = !!down?.domOnlyMarquee && canPaintOnlyMarquee(down);
+      // Preserve the decorative sky only when the camera is independently
+      // settled. Damping/dolly, tools and other live work keep their own
+      // render signals; pausing this clock does not pause the renderer.
+      const canPauseSky = domOnlyMarquee && !lodPendingAfterOrbit && !!active &&
+        marqueeSkyCameraSettled(active.camera);
       /* Wave P-4H2: volumetric cloud dome follows the active camera. */
       const dome = cloudDomeRef.current;
       let driftingClouds = false;
@@ -3216,13 +3223,15 @@ export default function Viewport3D({
         const mode = displayModeRef.current;
         const showClouds = q.volumetricClouds && (mode === "rendered" || mode === "concept" || mode === "shaded");
         dome.mesh.visible = showClouds;
-        driftingClouds = showClouds && speed > 0;
-        if (showClouds && active) {
+        const pauseSky = showClouds && speed > 0 && canPauseSky;
+        const skyTime = marqueeSkyTime(now, pauseSky);
+        driftingClouds = showClouds && speed > 0 && !pauseSky;
+        if (showClouds && active && !pauseSky) {
           const sunDir = keyLightRef.current
             ? cloudSunDir.copy(keyLightRef.current.position).normalize()
             : cloudSunDir.set(0.45, -0.35, 0.82);
           dome.update({
-            elapsedSec: (now / 1000) * speed,
+            elapsedSec: (skyTime / 1000) * speed,
             sunDirection: sunDir,
             coverage: q.cloudCoverage,
             speed,
@@ -3234,8 +3243,6 @@ export default function Viewport3D({
 
       // Leave RAF + controls running. Reuse the preserved image only for a
       // settled, unattended single view or the existing static quad composite.
-      const down = downInfoRef.current;
-      const domOnlyMarquee = !!down?.domOnlyMarquee && canPaintOnlyMarquee(down);
       const live = driftingClouds || !!turntableRef.current ||
         orbitingRef.current || lodPendingAfterOrbit || gumballDraggingRef.current ||
         !!gripDragRef.current || !!ctrlDollyRef.current || (!!down && !domOnlyMarquee) || !!sessionRef.current;
