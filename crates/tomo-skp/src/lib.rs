@@ -404,7 +404,17 @@ pub fn import_skp_bytes(bytes: &[u8], opts: &SkpImportOptions) -> Result<SkpImpo
             .map(|c| y_up_to_z_up([c[0] as f64, c[1] as f64, c[2] as f64]))
             .collect();
         assert_finite(&positions_m)?;
-        assert_precision(&positions_m)?;
+        // OpenSKP already baked positions to f32; widening does not restore
+        // detail. Reject the primitive if its world-space rounding bound
+        // exceeds the tolerance, before charging budget or emitting triangles.
+        if let Err(e) = assert_precision(&positions_m) {
+            let reason = e.to_string();
+            warnings.push(format!("SKP mesh {name}: {reason}"));
+            skipped.push(SkpSkippedItem {
+                kind: "precisionLoss".into(), name: name.into(), reason,
+            });
+            continue;
+        }
         vertex_count += positions_m.len();
         if vertex_count > opts.max_vertices {
             return Err(SkpError::BudgetExceeded(format!(
@@ -494,8 +504,18 @@ pub fn import_skp_bytes(bytes: &[u8], opts: &SkpImportOptions) -> Result<SkpImpo
     }
 
     for (idx, curve_set) in scene.curve_sets.iter().enumerate() {
+        let points_m: Vec<[f64; 3]> = curve_set.points_m.iter().map(|p| y_up_to_z_up(*p)).collect();
+        assert_finite(&points_m)?;
+        if let Err(e) = assert_precision(&points_m) {
+            let reason = e.to_string();
+            warnings.push(format!("SKP curve {}: {reason}", curve_set.name));
+            skipped.push(SkpSkippedItem {
+                kind: "precisionLoss".into(), name: curve_set.name.clone(), reason,
+            });
+            continue;
+        }
         vertex_count = vertex_count
-            .checked_add(curve_set.points_m.len())
+            .checked_add(points_m.len())
             .ok_or_else(|| SkpError::BudgetExceeded("vertex count overflow".into()))?;
         if vertex_count > opts.max_vertices {
             return Err(SkpError::BudgetExceeded(format!(
@@ -503,9 +523,6 @@ pub fn import_skp_bytes(bytes: &[u8], opts: &SkpImportOptions) -> Result<SkpImpo
                 vertex_count, opts.max_vertices
             )));
         }
-        let points_m: Vec<[f64; 3]> = curve_set.points_m.iter().map(|p| y_up_to_z_up(*p)).collect();
-        assert_finite(&points_m)?;
-        assert_precision(&points_m)?;
         curves.push(SkpCurveOut {
             id: format!("curve-{}", idx),
             name: format!("curve-{}", idx),
