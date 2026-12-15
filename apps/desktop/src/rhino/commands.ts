@@ -2300,7 +2300,7 @@ export const RHINO_COMMAND_CATALOG: RhinoCommandSpec[] = [
   c({ name: "Heightfield", aliases: [], category: "Solid", summary: "Create a heightfield surface from a function (Rhino 6)", prompt: "Heightfield options - Center/Width/Depth/Amplitude or press Enter/Space", options: [opt("Center", "vec3", "0,0,0"), opt("Width", "number", "30"), opt("Depth", "number", "30"), opt("Amplitude", "number", "4"), opt("Resolution", "number", "25")] }),
   c({ name: "Paraboloid", aliases: [], category: "Solid", summary: "Create an elliptic paraboloid surface (Rhino 6)", prompt: "Paraboloid options - Center/RadiusX/RadiusY/Height or press Enter/Space", options: [opt("Center", "vec3", "0,0,0"), opt("RadiusX", "number", "12"), opt("RadiusY", "number", "12"), opt("Height", "number", "6"), opt("Resolution", "number", "24")] }),
   c({ name: "TruncatedPyramid", aliases: ["TruncatedPyr"], category: "Solid", summary: "Create a truncated pyramid (frustum) solid (Rhino 6)", prompt: "TruncatedPyramid options - Center/Width/Depth/TopWidth/Height or press Enter/Space", options: [opt("Center", "vec3", "0,0,0"), opt("Width", "number", "16"), opt("Depth", "number", "16"), opt("TopWidth", "number", "8"), opt("Height", "number", "10")] }),
-  c({ name: "ExtrudeSrf", aliases: [], category: "Solid", summary: "Extrude a surface along a direction (Rhino 6)", prompt: "ExtrudeSrf options - Height/Direction or press Enter/Space (select a surface)", options: [opt("Height", "number", "10"), opt("Direction", "vec3", "0,0,1"), opt("Steps", "number", "4")] }),
+  c({ name: "ExtrudeSrf", aliases: [], category: "Solid", summary: "Extrude one selected planar surface or face into a new solid", prompt: "ExtrudeSrf: enter signed height along the normal (e.g. 2m or Height=-150mm); optional Direction=x,y,z. Esc cancels." }),
   c({ name: "ExtrudeSrfTapered", aliases: [], category: "Solid", summary: "Extrude a surface with a taper scale (Rhino 6)", prompt: "ExtrudeSrfTapered options - Height/TopScale or press Enter/Space (select a surface)", options: [opt("Height", "number", "10"), opt("TopScale", "number", "0.5"), opt("Direction", "vec3", "0,0,1"), opt("Steps", "number", "4")] }),
   c({ name: "ExtrudeSrfToPoint", aliases: [], category: "Solid", summary: "Extrude a surface to an apex point (Rhino 6)", prompt: "ExtrudeSrfToPoint options - Point or press Enter/Space (select a surface)", options: [opt("Point", "vec3", "0,0,20"), opt("Steps", "number", "4")] }),
   c({ name: "ExtrudeSrfAlongCrv", aliases: [], category: "Solid", summary: "Extrude a surface along a curve path (Rhino 6)", prompt: "ExtrudeSrfAlongCrv options - Height/Steps or press Enter/Space (select a surface and a path curve)", options: [opt("Height", "number", "10"), opt("Steps", "number", "12")] }),
@@ -3387,6 +3387,12 @@ export function suggestCommands(
   }
   for (const [key, target] of Object.entries(customAliases ?? {})) {
     if (key.trim().toLowerCase().includes(p)) push(findCommandSpec(target, customAliases));
+  }
+  // Keep literal aliases first. Only offer a fallback for a single decorated
+  // name: a dash in search does not grant a new executable command or macro.
+  if (!out.length) {
+    const decorated = /^(?:_+|_*-_*)([a-z][a-z0-9]*)$/.exec(p);
+    if (decorated) return suggestCommands(decorated[1], limit, customAliases);
   }
   return out.slice(0, limit);
 }

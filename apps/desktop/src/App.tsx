@@ -247,6 +247,7 @@ import { polarTransforms } from "./rhino/polarCopies";
 import type { SessionStepOutcome } from "./rhino/interactive";
 import { interactiveAffine } from "./rhino/interactiveAffine";
 import { includesCurveTargets, editCurves, unsupportedScale2D } from "./rhino/translateCurves";
+import { surfaceExtrusionArgs } from "./rhino/surfaceExtrusionArgs";
 import { explicitExtrusionHeight } from "./rhino/extrusionDistance";
 import { whatCurveLabel } from "./rhino/circularSamples";
 import { explicitScale1D } from "./rhino/scale1dExplicit";
@@ -5152,6 +5153,50 @@ export default function App() {
       if (!/^(?:save|saveas)$/i.test(name)) {
         if (name.toLowerCase()==="enter" && advanceEdgeFilter()) return;
         cancelEdgeFilter();
+      }
+      if (name === "ExtrudeSrf") {
+        const face = subObjectRef.current;
+        const ids = selectedMeshIdsRef.current;
+        const id = face ? face.meshId : ids[0];
+        const source = id && editableFaceSource(id, readFaceDocument(id));
+        const layer = layersRef.current.find(l => l.name === activeLayerRef.current);
+        const zh = rhinoOptionsRef.current.appearance.language === "zh-CN";
+        if (!source || !layer || layer.layerHidden || layer.layerLocked ||
+            (face ? face.kind !== "face" || !!face.controlComponent || ids.length !== 0 : ids.length !== 1) ||
+            selectedCurveIdsRef.current.length || nativeSubDSelectionRef.current.length ||
+            selectedAnnotationIdRef.current || selectedLightIdRef.current || selectedClippingSectionIdRef.current ||
+            interactiveSessionRef.current || subDPostSelectRef.current || pendingKind) {
+          log("error", zh ? "ExtrudeSrf：请只选一个可编辑平面，或 Ctrl+Shift 单击一个平面子面，当前图层需可写。"
+            : "ExtrudeSrf: select one editable planar surface or Ctrl+Shift click one planar face. Use a writable layer.");
+          return;
+        }
+        const valid = capturePackValidity();
+        const units = rhinoOptionsRef.current.units;
+        const current = () => valid() && subObjectRef.current === face && units === rhinoOptionsRef.current.units &&
+          editableFaceSource(id, readFaceDocument(id)) === source && !interactiveSessionRef.current && !exactRegistry.current;
+        if (!parsed.hasExplicitArgs) {
+          const prompt = zh ? "ExtrudeSrf：输入沿法线的有符号高度，如 2m 或 Height=-150mm；可指定 Direction=x,y,z。Esc 取消。" : spec.prompt;
+          setActivePrompt({ spec: { ...spec, prompt }, values: {}, isCurrent: current });
+          log("info", prompt);
+          return;
+        }
+        const args = surfaceExtrusionArgs(parsed.rawArgs, units);
+        if (!args) {
+          log("error", zh ? "ExtrudeSrf：需要非零高度，如 Height=2m。仅支持实心拉伸并保留原对象。"
+            : "ExtrudeSrf: enter a nonzero height, e.g. Height=2m. Only a new solid retaining the source is supported.");
+          return;
+        }
+        const intent = coldIntent.current;
+        try {
+          const { extrudePlanarSurface } = await import("./core/geometry/extrudePlanarSurface");
+          if (!current() || coldIntent.current !== intent || lastNonEnterCommandRef.current !== parsed) return;
+          const solid = extrudePlanarSurface(source, args.height, args.direction, face);
+          clearCommandFace();
+          finishCreatedMesh(solid, name);
+        } catch (error) {
+          log("error", "ExtrudeSrf: " + (error instanceof Error ? error.message : String(error)));
+        }
+        return;
       }
       if (name==="CheckSubDCurtain") {
         const zh=lang==="zh-CN";
@@ -11319,18 +11364,27 @@ export default function App() {
     [cancelKnife, cancelMatch, cancelLoft, cancelRevolve, executeRawSingle, log, repeatLast, cancelInteractiveSession],
   );
 
-  const acceptPrompt = useCallback(() => {
+  const acceptPrompt = useCallback((text = "") => {
     if (!activePrompt) return;
+    if (activePrompt.isCurrent && !activePrompt.isCurrent()) {
+      setActivePrompt(null);
+      log("error", "ExtrudeSrf: selection or document changed. Select the surface again.");
+      return;
+    }
+    if (activePrompt.spec.name === "ExtrudeSrf" && !surfaceExtrusionArgs(text, rhinoOptionsRef.current.units)) {
+      log("error", activePrompt.spec.prompt);
+      return;
+    }
     const parsed: ParsedCommand = {
       spec: activePrompt.spec,
-      rawArgs: "",
+      rawArgs: text,
       options: { ...activePrompt.values },
       hasExplicitArgs: true,
     };
     setActivePrompt(null);
     lastExecutedRef.current = parsed;
     setLastCommand(parsed.spec.name);
-    log("command", `${parsed.spec.name} ${formatCommandOptions(parsed.spec, parsed.options)}`.trim());
+    log("command", `${parsed.spec.name} ${text || formatCommandOptions(parsed.spec, parsed.options)}`.trim());
     void executeParsed(parsed);
   }, [activePrompt, executeParsed, log]);
 

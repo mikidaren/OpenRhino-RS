@@ -960,6 +960,9 @@
   overflow-x: auto;
   overflow-y: hidden;
 }
+/* The idle listbox extends below its row. A scroll container clips it
+   regardless of z-index; keep horizontal scrolling for long prompts only. */
+.command-bar__row.is-suggesting { overflow: visible; }
 /* The ribbon content is a flex item of the scrolling body: it must be
    allowed to shrink to the body width (its own overflow then scrolls
    the groups), despite the shrink-proof `> *` rule above. */

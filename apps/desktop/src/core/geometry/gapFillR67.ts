@@ -32,6 +32,7 @@ import {
 } from "./math";
 import type { Pt } from "./math";
 import { hasClosedTriangleShell } from "../meshVolumeGate";
+import { extrudePlanarSurface } from "./extrudePlanarSurface";
 import { addEdge, addQuad, addTri, meshTriangles, pipeCurveMesh } from "./meshBuilders";
 
 /* ===================================================================== */
@@ -2401,7 +2402,26 @@ export function executeGapFillR67Command(cmdLower: string, rawArgs: string, ctx:
       c.log("result", `TruncatedPyramid: base ${fmt(width)}×${fmt(depth)} → top ${fmt(topW)}×${fmt(topD)}, height ${fmt(height)}.`);
       return true;
     }
-    case "extrudesrf":
+    case "extrudesrf": {
+      const selected = c.selectedMeshes();
+      if (selected.length !== 1 || c.selectedCurves().length) {
+        c.log("error", "ExtrudeSrf: select exactly one planar surface.");
+        return true;
+      }
+      try {
+        const height = Number(o.str(["Height", "Distance"], ""));
+        const raw = o.str(["Direction", "Axis"], "");
+        const direction = o.has("Direction") || o.has("Axis") || (raw && raw !== "0,0,1")
+          ? raw.split(",").map(v => v.trim() ? Number(v) : NaN) : undefined;
+        if (direction && direction.length !== 3) throw Error("Direction needs three coordinates.");
+        const solid = extrudePlanarSurface(selected[0], height, direction as Pt | undefined);
+        c.addMesh(solid, "ExtrudeSrf");
+        c.log("result", "ExtrudeSrf: created a closed solid.");
+      } catch (error) {
+        c.log("error", "ExtrudeSrf: " + (error instanceof Error ? error.message : String(error)));
+      }
+      return true;
+    }
     case "extrudesrftapered":
     case "extrudesrftopoint":
     case "extrudesrfalongcrv": {
@@ -2428,9 +2448,7 @@ export function executeGapFillR67Command(cmdLower: string, rawArgs: string, ctx:
         const topScale = clamp(o.num(["TopScale", "Scale"], 1), 0.01, 10);
         for (let s = 0; s <= steps; s += 1) {
           const t = steps === 0 ? 0 : s / steps;
-          if (cmd === "extrudesrf") {
-            rings.push(loop.map((p) => addPt(p, scalePt(dir, height * t))));
-          } else if (cmd === "extrudesrftapered") {
+          if (cmd === "extrudesrftapered") {
             const sc = 1 + (topScale - 1) * t;
             rings.push(loop.map((p) => addPt(addPt(center, scalePt(subPt(p, center), sc)), scalePt(dir, height * t))));
           } else {
