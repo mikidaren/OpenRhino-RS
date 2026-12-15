@@ -22,7 +22,7 @@ export type { Pt };
 /** Maximum number of simultaneously tracked SmartPoints (Rhino behaviour). */
 export const MAX_SMART_POINTS = 8;
 
-export type SmartPointKind = "point" | "end" | "mid" | "center" | "quad" | "near";
+export type SmartPointKind = "point" | "end" | "mid" | "center" | "quad" | "near" | "grid";
 
 export interface SmartPoint {
   id: string;

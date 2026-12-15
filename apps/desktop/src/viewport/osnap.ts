@@ -974,9 +974,10 @@ export function computeInteractivePoint(
     }
   }
 
-  const filtersGrid = a.osnapFilters?.grid ?? true;
-  const gridActive = a.gridSnap || (fixedReference === undefined && a.osnap && filtersGrid);
-  if (gridActive && step > 0) {
+  // Grid Snap owns quantization; the Osnap Grid filter only controls the
+  // badge. In particular, default Osnap filters cannot re-enable Grid Snap.
+  const gridActive = a.gridSnap && step > 0;
+  if (gridActive) {
     u = Math.round(u / step) * step;
     v = Math.round(v / step) * step;
     /* Keep the Ortho-locked coordinate exact after grid snapping. */
@@ -995,7 +996,7 @@ export function computeInteractivePoint(
   }
 
   let gridSnapHit: SnapHit | null = null;
-  if (a.osnap && filtersGrid && gridActive && step > 0) {
+  if (gridActive && a.osnap && (a.osnapFilters?.grid ?? true)) {
     const el = ctx.canvasWrapEl;
     if (el) {
       const elRect = el.getBoundingClientRect();

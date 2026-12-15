@@ -1364,6 +1364,7 @@ export default function App() {
         publishPatch(patch, next, nextOwners);
       }, record === "replace" ? "replace" : record ? "record" : "update");
       if (!changed) log("error","Exact solids: use ExactResize on the picked face. Mesh changes are disabled.");
+      return changed;
     },
     [documentStore, takeSnapshot, publishPatch, log],
   );
@@ -1976,7 +1977,8 @@ export default function App() {
   );
 
   const finishCreatedMesh = useCallback(
-    (mesh: TriMeshData, label: string, color?: [number, number, number], subD?: SubDCage) => {
+    (mesh: TriMeshData, label: string, color?: [number, number, number], subD?: SubDCage,
+      selection:"preserve-curves"|"mesh-only"="preserve-curves") => {
       mesh.id = uid("mesh");
       mesh.layer = activeLayerRef.current;
       mesh.name = uniqueMeshName(mesh.name || label);
@@ -1985,6 +1987,7 @@ export default function App() {
       commit({
         sceneMeshes: [...sceneMeshesRef.current, mesh, ...synced.extraMeshes],
         selectedMeshIds: [mesh.id],
+        ...(selection==="mesh-only" ? {selectedCurveIds:[]} : {}),
         archPropsMap: { ...archPropsMapRef.current, [mesh.id]: defaultArchProps(mesh) },
       });
       lastCreatedIdsRef.current = [mesh.id];
@@ -5936,8 +5939,8 @@ export default function App() {
         const request=selectedMeshIdsRef.current.length===1 ? captureMeshTargets(readMeshScope()) : null;
         const zh=rhinoOptionsRef.current.appearance.language==="zh-CN";
         if (!request || parsed.rawArgs.trim()) {
-          log("error",zh ? "Cap：请只选一个未锁定、可见且无关联的独立网格，不带参数。" :
-            "Cap: preselect one visible, unlocked standalone mesh. No arguments.");
+          log("error",zh ? "Cap：请只选一个未锁定、可见且无关联的独立网格，不带参数；不会自动拼接分开的面。" :
+            "Cap: preselect one visible, unlocked standalone mesh. No arguments. Cap does not join separate walls.");
           return;
         }
         try {
@@ -5946,7 +5949,7 @@ export default function App() {
           if (!request.matches(live)) throw Error("Document changed. Select again.");
           const source=request.picked[0];
           const {mesh:capped,openings}=stageAxisCap(source);
-          commit({sceneMeshes:live.sceneMeshes.map(m=>m===source ? capped : m)});
+          if (!commit({sceneMeshes:live.sceneMeshes.map(m=>m===source ? capped : m)})) return;
           log("result",openings===2
             ? (zh ? "Cap：已封闭直拉壳两端匹配的轴对齐平面开口，网格通过闭壳检查。"
               : "Cap: closed two matching axis-plane ends of one straight shell. Closed mesh topology verified.")
@@ -8191,7 +8194,9 @@ export default function App() {
             : "ExtrudeCrv: repeated points or degenerate extrusion. Check the profile and direction.");
           return;
         }
-        finishCreatedMesh(mesh, name, MESH_COLORS[name]);
+        // Keep the authored profile; transfer the selection to the new shell
+        // in the same transaction, as the interactive extrusion does.
+        finishCreatedMesh(mesh, name, MESH_COLORS[name], undefined, "mesh-only");
         return;
       }
 

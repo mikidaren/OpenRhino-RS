@@ -851,6 +851,8 @@ export default function Viewport3D({
   const ctrlKeyHeldRef = useRef(false);
   const altKeyHeldRef = useRef(false);
   const lastComputedPickRef = useRef<{
+    session: InteractiveSessionState | null;
+    aids: ModelingAids;
     cplane: CPlaneState;
     cameraKey: string;
     shiftKey: boolean;
@@ -1585,6 +1587,8 @@ export default function Viewport3D({
         return "quad";
       case "Near":
         return "near";
+      case "Grid":
+        return "grid";
       default:
         return "point";
     }
@@ -1632,7 +1636,7 @@ export default function Viewport3D({
       smartTrackTimerRef.current = null;
       if (!smartTrackEnabledRef.current || !sessionRef.current) return;
       const last = lastHoverPickRef.current;
-      if (!last?.snap) return;
+      if (!last?.snap || last.aids !== aidsRef.current || last.session !== sessionRef.current) return;
       const lastKind = smartPointKindForSnap(last.snap.kind);
       const reg = tracker.consider(
         {
@@ -1832,8 +1836,8 @@ export default function Viewport3D({
     }
     const pencil = isSketchPencilSession(session);
     const autoAxis = (fallback: InteractivePoint | null): InteractivePoint | null => {
-      // Real object snaps and explicit Ortho still win. Grid OSnap is the
-      // weak planar fallback; explicit Grid Snap spaces the inferred distance.
+      // Real object snaps and explicit Ortho still win. Grid Snap spaces the
+      // inferred distance without outranking a sketch axis.
       const aids = aidsRef.current;
       if (!session || !pencil || aids.ortho || (fallback?.snap && fallback.snap.kind !== "Grid")) return fallback;
       const donor = pencilReference.current;
@@ -2022,6 +2026,7 @@ export default function Viewport3D({
   ) {
     const entry = {
       cameraKey: pickCameraKey(preset), shiftKey, cplane: cplaneRef.current,
+      session: sessionRef.current, aids: aidsRef.current,
       point: [computed.point[0], computed.point[1], computed.point[2]] as [number, number, number],
       snap: computed.snap,
       clientX,
@@ -2036,6 +2041,30 @@ export default function Viewport3D({
     renderPickMarker(entry.point, entry.snap, preset, pencilAxis,
       !!computed.pencilReference || axisLock.current?.source === "reference");
   }
+
+  // F9 can change Grid Snap without moving the mouse. Refresh the same
+  // interactive preview and retire Grid-derived tracks, not object guides.
+  useLayoutEffect(() => {
+    const last = lastHoverPickRef.current;
+    clearSmartTrackTimer();
+    smartTrackDwellRef.current?.reset();
+    if (!aids.gridSnap && smartPointsRef.current.some(point => point.kind === "grid")) {
+      smartPointsRef.current = smartPointsRef.current.filter(point => point.kind !== "grid");
+      smartTrackWinRef.current = null;
+      setSmartTrackHud(null);
+      renderSmartTrackOverlay(null, last?.pane ?? activePaneRef.current);
+    }
+    if (!last?.session || last.session !== sessionRef.current || downInfoRef.current ||
+        paneAtClient(last.clientX,last.clientY) !== last.pane) return;
+    const next = computeInteractivePoint(last.clientX,last.clientY,last.pane,last.shiftKey);
+    setInferredAxis(next?.pencilAxis ?? null);
+    setHoverSnap(next?.snap ?? null);
+    if (!next) { clearPickMarker(); return; }
+    cacheHoverPick(next,last.clientX,last.clientY,last.pane,last.shiftKey);
+    callbacksRef.current.onViewportHoverPoint?.(next.point,next.snap);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [aids.gridSnap, aids.gridSnapStep]);
+
   /* ---------------------------------------------------------------- */
   /* Gumball live preview + delta                                      */
   /* ---------------------------------------------------------------- */
@@ -5092,6 +5121,8 @@ export default function Viewport3D({
           const canReusePick = !surfacePick && !rectanglePlane && !axisLock.current && !down.facePlane &&
             !pencilClick &&
             cachedPick !== null &&
+            cachedPick.session === sessionRef.current &&
+            cachedPick.aids === aidsRef.current &&
             cachedPick.cplane === cplaneRef.current &&
             cachedPick.pane === down.pane &&
             cachedPick.cameraKey === pickCameraKey(down.pane) &&
@@ -5306,7 +5337,8 @@ export default function Viewport3D({
          (max 8, duplicates suppressed) at the current hovered pick. */
       if (smartTrackEnabledRef.current && sessionRef.current && !e.repeat) {
         const last = lastHoverPickRef.current;
-        const pt = last?.snap?.point ?? last?.point;
+        const pt = last?.aids === aidsRef.current && last.session === sessionRef.current
+          ? last.snap?.point ?? last.point : undefined;
         if (pt) {
           registerSmartPointLocal(
             [pt[0], pt[1], pt[2]],
