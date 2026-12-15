@@ -351,16 +351,16 @@ export default function CommandBar({
     historyDraftRef.current = "";
   };
 
-  // SPACEBAR = CONFIRM / EXECUTE for a normal single command. A literal
-  // space is inserted ONLY inside an unclosed quote (quoted text) or right
-  // after a macro separator `;` (starting the next macro segment).
+  // ExtrudeSrf accepts multiple fields in one prompt; Enter commits them
+  // together. Elsewhere Space still confirms, except quoted text and macros.
+  const compoundExtrudePrompt = !interactiveSession && activePrompt?.spec.name === "ExtrudeSrf";
   const handleSpace = (e: React.KeyboardEvent<HTMLInputElement>) => {
     e.preventDefault();
     if (disabled) return;
     const caretPos =
       e.currentTarget?.selectionStart ?? inputRef.current?.selectionStart ?? value.length;
     if (
-      isInsideUnclosedQuote(value, caretPos ?? undefined) ||
+      compoundExtrudePrompt || isInsideUnclosedQuote(value, caretPos ?? undefined) ||
       value.trimEnd().endsWith(";")
     ) {
       const el = e.currentTarget;
@@ -751,7 +751,7 @@ export default function CommandBar({
                 className="command-prompt-btn command-prompt-btn--accept"
                 disabled={disabled}
                 title={
-                  interactiveSession
+                  interactiveSession || compoundExtrudePrompt
                     ? tr("command.finishTitle", "Finish (Enter)")
                     : tr("command.acceptTitle", "Accept (Enter/Space on empty line)")
                 }
@@ -872,9 +872,11 @@ export default function CommandBar({
             placeholder={
               interactiveSession
                 ? tr("command.placeholder.interactive", "Type value, x,y or Key=Value — Enter to confirm, Esc to cancel…")
-                : activePrompt
-                  ? tr("command.placeholder.prompt", "Type Key=Value, or press Enter/Space to accept, Esc to cancel…")
-                  : tr("command.placeholder.normal", "Type a command — Box, ZE, Move 10,0,5… (Enter/Space on empty repeats)")
+                : compoundExtrudePrompt
+                  ? lang === "zh-CN" ? "例如 Height=2m Direction=1,1,1；Enter 确认，Esc 取消…" : "Example: Height=2m Direction=1,1,1 · Enter to confirm, Esc to cancel…"
+                  : activePrompt
+                    ? tr("command.placeholder.prompt", "Type Key=Value, or press Enter/Space to accept, Esc to cancel…")
+                    : tr("command.placeholder.normal", "Type a command — Box, ZE, Move 10,0,5… (Enter/Space on empty repeats)")
             }
             aria-label={tr("command.inputAria", "Rhino command input")}
             spellCheck={false}
@@ -887,7 +889,9 @@ export default function CommandBar({
           <span
             className="command-bar__en-badge"
             aria-hidden="true"
-            title={tr("command.enBadgeTitle", "English-only command input — Space/Enter confirms, never inserts a space")}
+            title={compoundExtrudePrompt
+              ? lang === "zh-CN" ? "空格分隔参数，Enter 确认拉伸" : "Space separates fields; Enter confirms extrusion."
+              : tr("command.enBadgeTitle", "English-only command input — Space/Enter confirms, never inserts a space")}
             style={{
               position: "absolute",
               right: 8,
