@@ -87,6 +87,9 @@ import {
 } from "../viewport/osnap";
 import { pickFacePlane } from "../viewport/pickFacePlane";
 import { createPackedCadBrowserTransport } from "../viewport/packedCadBrowserTransport";
+import {createPackedMixedCadBrowserTransport} from "../viewport/packedMixedCadBrowserTransport";
+import {PackedMixedCadHost,type MixedCadHostAuthority} from "../viewport/packedMixedCadHost";
+import type {PackedMixedDxfReceipt} from "../cad/packedMixedDxfReceipt";
 import { PackedCadSnapLifecycle,PREPARING_PACKED_CAD_SNAP,type PackedCadSnapScope } from "../viewport/packedCadSnapLifecycle";
 import type { PackedViewportCadLease } from "../viewport/packedCadViewportProof";
 import type { PackedSnapLease } from "../viewport/packedEndMidSnap";
@@ -239,6 +242,7 @@ export interface Viewport3DProps {
   bindSketchPullViewport?: (start: (() => void) | null) => void;
   documentRevision?: number;
   readPackedDxfProofLease?:()=>PackedViewportCadLease|null;
+  packedMixedDxfSource?:{receipt:PackedMixedDxfReceipt;read:()=>MixedCadHostAuthority|null};
   axisLock: MutableRefObject<SketchAxisLock | null>;
   wallCut?: import("../app/rhino/wallCut").WallCut;
   result: EvaluationResult | null;
@@ -443,6 +447,7 @@ export default function Viewport3D({
   bindSketchPullViewport,
   documentRevision,
   readPackedDxfProofLease,
+  packedMixedDxfSource,
   axisLock,
   wallCut,
   interactiveSession = null,
@@ -562,11 +567,17 @@ export default function Viewport3D({
   const smartTrackGroupRef = useRef<THREE.Group | null>(null);
   const snapCandidatesRef = useRef<SnapCandidate[]>([]);
   const packedProofHeld=useRef<PackedCadSnapLifecycle|null>(null);
+  const packedMixedHeld=useRef<PackedMixedCadHost|null>(null);
+  const packedMixedSource=useRef(packedMixedDxfSource);
+  packedMixedSource.current=packedMixedDxfSource;
   const packedProofRead=useRef(readPackedDxfProofLease);
-  packedProofRead.current=readPackedDxfProofLease;
+  packedProofRead.current=packedMixedDxfSource?()=>{
+    const live=packedMixedSource.current?.read();
+    return live?{...live.lease,curves:live.curves}:null;
+  }:readPackedDxfProofLease;
   const packedProofLegacy=useRef<PackedSnapLease|null>(null);
   const [packedProofStatus,setPackedProofStatus]=useState<"preparing"|"ready"|null>(null);
-  const packedProofBoundary=!!readPackedDxfProofLease&&interactionProfile==="rhino"&&viewportLayout==="single"&&
+  const packedProofBoundary=!!(readPackedDxfProofLease||packedMixedDxfSource)&&interactionProfile==="rhino"&&viewportLayout==="single"&&
     cameraPreset==="top"&&!clippingPlane?.enabled&&!clippingSections?.some(section=>section.enabled)&&!focusReference&&
     !result?.curves?.length&&!result?.meshes?.length&&!extraMeshes.length&&!lockedCurveIds.length&&
     (!interactiveSession||(interactiveSession.commandName==="Line"&&interactiveSession.pickConstraint.kind==="cplane"&&
@@ -582,8 +593,10 @@ export default function Viewport3D({
   packedProofScope.current={enabled:packedProofSupports,rhino:interactionProfile==="rhino",layout:viewportLayout,
     preset:cameraPreset,knownUnclipped:packedProofBoundary,osnapEnabled:aids.osnap,
     filterKinds:packedProofKinds?packedProofKinds.split(","):[]};
-  const packedProofDocument=readPackedDxfProofLease?.()?.session;
-  useEffect(()=>()=>{packedProofHeld.current?.close();packedProofHeld.current=null;},[]);
+  const packedProofDocument=packedProofRead.current?.()?.session;
+  const packedMixedReceipt=packedMixedDxfSource?.receipt;
+  useEffect(()=>()=>{packedProofHeld.current?.close();packedProofHeld.current=null;
+    packedMixedHeld.current?.cancel();packedMixedHeld.current=null;},[]);
   const snapSegmentsRef = useRef<SnapSegment[]>([]);
   const subObjectGroupRef = useRef<THREE.Group | null>(null);
   const pushPullPreviewRef = useRef<THREE.Group | null>(null);
@@ -1966,11 +1979,14 @@ export default function Viewport3D({
     let core:ReturnType<typeof computeInteractivePointCore>;
     const packedLease=packedProofRead.current?.();
     const packedScope=packedProofScope.current;
-    if(packedLease&&packedScope.enabled&&packedScope.osnapEnabled&&preset==="top"&&
+    if((packedLease||packedMixedSource.current)&&packedScope.enabled&&packedScope.osnapEnabled&&preset==="top"&&
         layoutRef.current==="single"&&interactionProfileRef.current==="rhino"&&!pencilReferenceClipped()&&
         tracePlaneRef.current===undefined&&session?.commandName==="Line"){
-      const route=packedProofHeld.current?.route(packedScope);
-      if(!route||route.route==="blocked")core=null;
+      const route=packedMixedSource.current
+        ? packedMixedHeld.current?.route("1",{...packedScope,command:"Line",gridSnap:aidsRef.current.gridSnap})
+        : packedProofHeld.current?.route(packedScope);
+      if(!packedLease||!route||route.route==="blocked"||route.route==="waiting"||
+          (packedMixedSource.current&&route.route==="legacy"))core=null;
       else if(route.route==="packed"){
         const proof=route.receiver.query(packedLease,context,clientX,clientY,preset,shiftKey);
         // An indexed miss is proven; pending/expired snapshots are not
@@ -3769,9 +3785,13 @@ export default function Viewport3D({
         meshes,curves,new Set(hiddenMeshIds),new Set(hiddenCurveIds),
       );
       snapSegmentsRef.current = buildCurveSegments(curves,new Set(hiddenCurveIds));
-      packedProofLegacy.current=lease&&lease.visibility===hiddenCurveIds&&lease.curves===extraCurves?lease:null;
+      packedProofLegacy.current=lease&&lease.visibility===hiddenCurveIds&&lease.curves===extraCurves&&
+        !result?.meshes?.length&&!result?.curves?.length&&!extraMeshes.length?lease:null;
     };
     if(!lease||!packedProofSupports||lease.visibility!==hiddenCurveIds||lease.curves!==extraCurves){
+      if(packedMixedHeld.current){
+        packedMixedHeld.current.cancel();packedMixedHeld.current=null;setPackedProofStatus(null);
+      }
       if(packedProofHeld.current){
         // A new document drops authority immediately; an old eligible
         // document/view can retain a ready cache without being queried here.
@@ -3782,6 +3802,52 @@ export default function Viewport3D({
       buildLegacy();
       return;
     }
+    const mixed=packedMixedSource.current;
+    if(mixed){
+      packedProofHeld.current?.close();packedProofHeld.current=null;
+      const host=packedMixedHeld.current??(packedMixedHeld.current=new PackedMixedCadHost(
+        ()=>packedMixedSource.current?.read()??null,sameLegacy,createPackedMixedCadBrowserTransport));
+      // Keep the existing F3 semantics. Index work is independent of real
+      // object snaps being off; a pointer reads the actual aid and scope.
+      const scope={...packedProofScope.current,osnapEnabled:true,command:"Line" as const,gridSnap:false};
+      if(!host.prepare("1",scope,mixed.receipt)){
+        if(!sameLegacy(lease))buildLegacy();
+        setPackedProofStatus(null);
+        return;
+      }
+      const stop=new AbortController();
+      let timer:number|undefined;
+      const schedule=(drive:()=>void)=>{
+        const scheduler=(window as unknown as {scheduler?:{postTask?:(task:()=>void,
+          options:{priority:"background";signal:AbortSignal})=>Promise<unknown>}}).scheduler;
+        if(scheduler?.postTask&&host.workStage()!=="worker"){
+          void scheduler.postTask(drive,{priority:"background",signal:stop.signal}).catch(()=>{});
+        }else timer=window.setTimeout(drive,host.workStage()==="worker"?8:4);
+      };
+      const drive=()=>{
+        const live=packedProofRead.current?.();
+        if(stop.signal.aborted)return;
+        if(packedMixedSource.current?.receipt!==mixed.receipt||!live||
+            live.session!==lease.session||live.geometryRevision!==lease.geometryRevision||
+            live.visibility!==lease.visibility||live.visibilityRevision!==lease.visibilityRevision){
+          setPackedProofStatus(null);return;
+        }
+        const route=host.route("1",scope);
+        if(route.route==="packed"){setPackedProofStatus("ready");return;}
+        if(host.needsExactLegacy()){
+          if(!sameLegacy(lease))buildLegacy();
+          setPackedProofStatus(null);return;
+        }
+        setPackedProofStatus(route.route==="waiting"?"preparing":null);
+        host.step();
+        schedule(drive);
+      };
+      // Do not pack in React's paint/update turn.
+      setPackedProofStatus(sameLegacy(lease)?null:"preparing");
+      schedule(drive);
+      return ()=>{stop.abort();if(timer!==undefined)window.clearTimeout(timer);};
+    }
+    if(packedMixedHeld.current){packedMixedHeld.current.cancel();packedMixedHeld.current=null;}
     const owner=packedProofHeld.current??(packedProofHeld.current=new PackedCadSnapLifecycle(
       ()=>packedProofRead.current?.()??null,sameLegacy,createPackedCadBrowserTransport(),
     ));
@@ -3818,7 +3884,7 @@ export default function Viewport3D({
       setPackedProofStatus(null);
     }else drive();
     return ()=>{if(timer!==undefined)window.clearTimeout(timer);};
-  }, [result, extraMeshes, extraCurves, hiddenMeshIds, hiddenCurveIds,packedProofDocument,packedProofSupports,packedProofKinds]);
+  }, [result, extraMeshes, extraCurves, hiddenMeshIds, hiddenCurveIds,packedProofDocument,packedProofSupports,packedProofKinds,packedMixedReceipt]);
 
   /* Live ClippingPlane: push axis/position/flip onto every model material
      and show/hide the translucent cyan section gizmo (never clipped).
