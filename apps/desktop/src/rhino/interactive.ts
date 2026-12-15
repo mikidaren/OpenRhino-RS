@@ -160,7 +160,7 @@ function derive(s: InteractiveSessionState): Pick<InteractiveSessionState, "step
     case "Plane": return n === 0 ? P(0, cen ? "Center point of plane:" : "First corner of plane:", cplane(), true) : P(1, cen ? "Other corner of plane:" : "Other corner of plane or length:");
     case "Line": return n === 0 ? P(0, "Start point of line:") : P(1, "End point of line:");
     case "Polyline": return s.facePlane
-      ? P(n, n ? "OnFace · Next point (Close):" : "OnFace · Start point:", cplane(), n >= 2)
+      ? P(n, n ? "OnFace · Next point (Close):" : "OnFace · Start point on selected face:", cplane(), n >= 2)
       : P(n, n === 0 ? "Start point of polyline:" : "Next point of polyline:", cplane(), n >= 2);
     case "InterpCrv": return P(n, n === 0 ? "Start point of curve:" : "Next point of curve:", cplane(), n >= 2);
     case "Arc":

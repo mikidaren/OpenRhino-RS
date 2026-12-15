@@ -5694,8 +5694,8 @@ export default function App() {
           const {mesh:capped,openings}=stageAxisCap(source);
           commit({sceneMeshes:live.sceneMeshes.map(m=>m===source ? capped : m)});
           log("result",openings===2
-            ? (zh ? "Cap：已封闭直长方体壳两端匹配的矩形开口，网格通过闭壳检查。"
-              : "Cap: closed two matching rectangular ends of one straight box shell. Closed mesh topology verified.")
+            ? (zh ? "Cap：已封闭直拉壳两端匹配的轴对齐平面开口，网格通过闭壳检查。"
+              : "Cap: closed two matching axis-plane ends of one straight shell. Closed mesh topology verified.")
             : (zh ? "Cap：已封闭一个轴对齐的凸形或正交 L 形开口，网格通过闭壳检查。"
               : "Cap: filled one convex or orthogonal L-shaped axis-plane opening. Closed mesh topology verified."));
         } catch(error) {
@@ -7941,22 +7941,31 @@ export default function App() {
         return;
       }
 
-      if (name === "Polyline" && /^OnFace\b/i.test(parsed.rawArgs.trim())) {
-        const face = subObjectRef.current, pick = pickedFace.current, layer = activeLayerRef.current;
-        const source = face && editableFaceSource(face.meshId,readFaceDocument(face.meshId));
-        const current = () => !!pick?.current() && pickedFace.current === pick && !exactRegistry.current &&
-          !clippingPlaneRef.current.enabled && !groupEditCtxRef.current && layer === activeLayerRef.current &&
-          layersRef.current.some(l => l.name === layer && !l.layerHidden && !l.layerLocked);
-        const plane = face && source && !interactiveSessionRef.current && /^OnFace$/i.test(parsed.rawArgs.trim()) &&
-          lockFacePlane(source,face,current);
-        if (!plane) {
-          log("error",rhinoOptionsRef.current.appearance.language === "zh-CN"
-            ? "Polyline OnFace：请 Ctrl+Shift 选中可编辑的无孔凸平面（2–128 个三角面），关闭剖切并使用可写图层。"
-            : "Polyline OnFace: Ctrl+Shift pick an editable convex planar face without holes (2–128 triangles). Turn off clipping and use a writable layer.");
+      if (name === "Polyline") {
+        const requested = parsed.rawArgs.trim();
+        const face = subObjectRef.current;
+        const explicit = /^OnFace\b/i.test(requested);
+        // A real Rhino subface selection is explicit user intent. Leave
+        // ordinary CPlane drawing, macros, and SketchUp's keys untouched.
+        const inferFace = !parsed.inMacro && !parsed.hasExplicitArgs && !requested &&
+          viewportInteractionProfile() === "rhino" && face?.kind === "face";
+        if (explicit || inferFace) {
+          const pick = pickedFace.current, layer = activeLayerRef.current;
+          const source = face && editableFaceSource(face.meshId,readFaceDocument(face.meshId));
+          const current = () => !!pick?.current() && pickedFace.current === pick && !exactRegistry.current &&
+            !clippingPlaneRef.current.enabled && !groupEditCtxRef.current && layer === activeLayerRef.current &&
+            layersRef.current.some(l => l.name === layer && !l.layerHidden && !l.layerLocked);
+          const plane = face && source && !interactiveSessionRef.current &&
+            (!explicit || /^OnFace$/i.test(requested)) && lockFacePlane(source,face,current);
+          if (!plane) {
+            log("error",rhinoOptionsRef.current.appearance.language === "zh-CN"
+              ? "Polyline OnFace：所选面不能用于贴面绘制。请选择可编辑的无孔凸平面（2–128 个三角面），关闭剖切并使用可写图层；如需在工作平面绘制，请先取消面选择。"
+              : "Polyline OnFace: cannot draw on this face. Choose an editable convex planar face without holes (2–128 triangles), turn off clipping, and use a writable layer. Clear the face selection to draw on the CPlane.");
+            return;
+          }
+          beginInteractiveSession(name, {}, [], null, undefined, plane);
           return;
         }
-        beginInteractiveSession(name, {}, [], null, undefined, plane);
-        return;
       }
 
       /* ---- Interactive viewport commands (no explicit args → point-picking) ---- */
