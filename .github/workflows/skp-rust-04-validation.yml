@@ -1,0 +1,34 @@
+name: SKP-RUST-04 native mirror and precision
+on:
+  push:
+    branches: [astra/skp-rust-04-cloud-validation]
+permissions:
+  contents: read
+jobs:
+  precision:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - uses: dtolnay/rust-toolchain@stable
+      - name: Mirror baseline and far red green
+        shell: bash
+        run: |
+          set -euo pipefail
+          f=crates/tomo-skp/src/lib.rs
+          cp "$f" /tmp/fixed.rs
+          git show 6599a65bcda4c8568eaee0234ca0bcf7f76e8982:"$f" > "$f"
+          set +e
+          cargo test -p tomo-skp native_nested_mirror_world_geometry -- --nocapture
+          mirror=$?
+          cargo test -p tomo-skp native_far_coordinates_reject_only_lossy_geometry -- --nocapture 2>&1 | tee /tmp/red.log
+          red=${PIPESTATUS[0]}
+          set -e
+          cp /tmp/fixed.rs "$f"
+          echo "MIRROR_BASELINE_EXIT=$mirror RED_EXIT=$red"
+          test "$red" -ne 0
+          grep -F 'test tests::native_far_coordinates_reject_only_lossy_geometry ... FAILED' /tmp/red.log
+          cargo test -p tomo-skp native_far_coordinates_reject_only_lossy_geometry -- --nocapture
+          cargo test -p tomo-skp native_nested_mirror_world_geometry -- --nocapture
+          test "$mirror" -eq 0
