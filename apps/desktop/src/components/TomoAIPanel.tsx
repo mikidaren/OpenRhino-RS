@@ -1,5 +1,6 @@
+import type { DrawingPreparation } from "../app/aiDrawingEvidence";
 import { simpleBoxDimensionHint } from "../ai/simpleBoxIntent";
-import { drawingInputNotice } from "../ai/drawingIntent";
+import { drawingInputNotice,drawingIntent } from "../ai/drawingIntent";
 import { reviewLines, reviewSources } from "../ai/reviewReading";
 import { measurementHint, selectionElevation } from "../ai/selectedElevation";
 import type { CurveData, TriMeshData } from "../types/blueprint";
@@ -56,6 +57,7 @@ type MoveReceipt = { kind:"block"|"mesh"; name:string; preview:string; cancel:()
 export interface TomoAIPanelProps {
   eligibleBlock?: string | null;
   prepareMove?: (prompt:string)=>MoveReceipt|null;
+  prepareDrawing?: (height:string)=>DrawingPreparation;
   open: boolean;
   onClose: () => void;
   onRunCommand: (cmd: string) => boolean | void;
@@ -758,6 +760,7 @@ export function TomoAIPanel({
   selectedOutline,
   eligibleBlock = null,
   prepareMove,
+  prepareDrawing,
 }: TomoAIPanelProps): JSX.Element | null {
   const zh = language === "zh-CN";
 
@@ -769,6 +772,10 @@ export function TomoAIPanel({
   const [skillFilter, setSkillFilter] = useState<SkillFilterId>("all");
   const [prompt, setPrompt] = useState("");
   const [move,setMove] = useState<MoveReceipt|null>(null);
+  const [drawing,setDrawing] = useState<DrawingPreparation|null>(null);
+  const [drawingHeight,setDrawingHeight] = useState("");
+  useEffect(()=>{setDrawing(null);},[prepareDrawing,open,config.provider,promptSignal]);
+  useEffect(()=>()=>{if(drawing?.kind==="ready") drawing.cancel();},[drawing]);
   // Cancel on same-count reselection, project changes, provider changes
   // and close. No script text can grant or execute this capability.
   useEffect(() => {
@@ -790,6 +797,9 @@ export function TomoAIPanel({
   const invalidatePendingPlan = () => {
     move?.cancel();
     setMove(null);
+    if(drawing?.kind==="ready") drawing.cancel();
+    setDrawing(null);
+    setDrawingHeight("");
     planRequestGate.invalidate();
     setLoadingPlan(false);
   };
@@ -824,7 +834,13 @@ export function TomoAIPanel({
       setScript(localPlanScript(promptSignal.prompt,plan));
       setPlanSummary(null);
       setPlanNotes([]);
-      setStatus(drawingInputNotice(promptSignal.prompt, zh) ??
+      const drawingNotice=drawingInputNotice(promptSignal.prompt,zh);
+      const localCandidate=drawingNotice && prepareDrawing && drawingIntent(promptSignal.prompt)==="model";
+      if(localCandidate){
+        setDrawingHeight("");
+        setDrawing(prepareDrawing(""));
+      }
+      setStatus(localCandidate ? null : drawingNotice ??
         (plan.needsBoxDimensions ? simpleBoxDimensionHint(zh) : null) ??
         (asksToMove(promptSignal.prompt) ? moveHelpFor(promptSignal.prompt) : zh ? "已按指令生成脚本 — 点击 Run 执行。" : "Script generated from command — press Run to execute."));
     }
@@ -832,7 +848,7 @@ export function TomoAIPanel({
     setActiveTab("plan");
     setCollapsed(false);
     setSettingsOpen(false);
-  }, [promptSignal, zh, planRequestGate]);
+  }, [promptSignal, zh, planRequestGate,prepareDrawing]);
 
   /* Panel close abandons in-flight work so a delayed result cannot
      overwrite edits made after reopening. */
@@ -932,7 +948,8 @@ export function TomoAIPanel({
     const notice = drawingInputNotice(prompt, zh);
     if (notice) {
       clearPlan();
-      setStatus(notice);
+      if(prepareDrawing && drawingIntent(prompt)==="model") setDrawing(prepareDrawing(""));
+      else setStatus(notice);
       return;
     }
     if (config.provider === "local" && prepareMove && asksToMove(prompt)) {
@@ -1478,6 +1495,65 @@ export function TomoAIPanel({
                 </div>
               )}
 
+              {drawing && (
+                <div role="group" aria-label={zh ? "本地图纸证据" : "Local drawing evidence"}
+                  style={{display:"grid",gap:6,fontSize:12}}>
+                  {drawing.kind==="blocked" ? <div>
+                    {drawing.reason==="selection" ? (zh
+                      ? "请选择一条明确的闭合 DXF 轮廓，不要混选。未建模。"
+                      : "Select just one closed DXF contour. No model created.")
+                      : drawing.reason==="units" ? (zh
+                        ? "原图单位未核实。请确认图上一段已知长度及其单位。人工导入比例不作为建模证据。未建模。"
+                        : "Drawing units are not verified. Confirm a known length and its units. A manual import scale is not modeling evidence. No model created.")
+                      : drawing.reason==="source" ? (zh
+                        ? "无法核实这条轮廓的来源、单位或原点。请普通导入 DXF 后重新选择。未建模。"
+                        : "Cannot verify the contour source, units or origin. Import a DXF normally and reselect it. No model created.")
+                        : (zh ? "无法验证轮廓或闭合挤出候选。未建模。" : "Could not verify the contour or a closed extrusion. No model created.")}
+                  </div> : <>
+                    <div>{drawing.evidence.file} · {zh ? "解析记录" : "parsed record"} #{drawing.evidence.sourceRecord}
+                      {" · "}{drawing.evidence.entityId} · {drawing.evidence.layer}</div>
+                    <div>{drawing.evidence.metreScale} m/{zh ? "源单位" : "source unit"}
+                      {" · "}{zh ? "DXF 声明" : "DXF declaration"} ({drawing.evidence.declaredUnit})</div>
+                    <div>{zh ? "导入时减去的偏移" : "Offset subtracted at import"}: ({drawing.evidence.originOffsetMetres.join(", ")}) m</div>
+                    <div>{zh ? "只创建无建筑分类的闭合挤出体。高度必须由你输入，不从图纸推断。"
+                      : "Creates only a neutral closed extrusion. Enter the height yourself; no height is inferred from the drawing."}</div>
+                    <label>{zh ? "挤出高度（必填单位）" : "Extrusion height (unit required)"} <input
+                      value={drawingHeight}
+                      aria-label={zh ? "挤出高度（必填单位）" : "Extrusion height (unit required)"}
+                      placeholder="3000 mm" style={inputStyle}
+                      onChange={e=>{
+                        if(drawing.kind==="ready"){drawing.cancel();setDrawing({kind:"height",evidence:drawing.evidence});}
+                        setDrawingHeight(e.target.value);
+                      }}
+                    /></label>
+                    <button type="button" style={planBtnStyle} disabled={!drawingHeight.trim()} onClick={()=>{
+                      if(drawing.kind==="ready") drawing.cancel();
+                      if(prepareDrawing) setDrawing(prepareDrawing(drawingHeight));
+                    }}>{zh ? "校验并预览挤出" : "Validate and preview extrusion"}</button>
+                    {drawing.kind==="height" && <div>{zh ? "请输入正高度，必须带 mm、cm 或 m。"
+                      : "Enter a positive height in mm, cm or m."}</div>}
+                    {drawing.kind==="ready" && <>
+                      <div>{zh ? "数值预览（尚未写入，不显示视口网格）" : "Numeric preview (not committed or drawn in the viewport)"}</div>
+                      <div>{zh ? "用户输入" : "Operator input"}: {drawing.heightInput} = {drawing.heightMetres} m ·
+                        {" "}{Number(drawing.area.toPrecision(8))} m² · {Number(drawing.volume.toPrecision(8))} m³</div>
+                      <div>{zh ? "底面 Z（保留原轮廓）" : "Base Z (retained from source contour)"}: {drawing.baseZ} m</div>
+                      <button type="button" style={runBtnStyle} onClick={()=>{
+                        try {
+                          const ok=drawing.confirm();
+                          setStatus(ok ? (zh ? "已创建一个可编辑挤出体，原轮廓保留。" : "Created one editable extrusion. Source contour retained.")
+                            : (zh ? "候选已失效或工程拒绝提交；请重新预览。" : "Candidate is stale or was rejected. Preview again."));
+                        } catch {
+                          setStatus(zh ? "无法确认是否完成，请核对工程。" : "Could not verify publication. Check the document.");
+                        } finally {setDrawing(null);}
+                      }}>{zh ? "确认创建挤出体" : "Confirm extrusion"}</button>
+                    </>}
+                  </>}
+                  <button type="button" style={secondaryBtnStyle} onClick={clearPlan}>
+                    {zh ? "取消" : "Cancel"}
+                  </button>
+                </div>
+              )}
+
               {move && (
                 <div role="group" aria-label={zh ? "确认移动" : "Confirm move"}>
                   <div style={{ fontSize: 12, lineHeight: 1.6, overflowWrap: "anywhere" }}>
@@ -1504,7 +1580,7 @@ export function TomoAIPanel({
                   </button>
                 </div>
               )}
-              {!move && <>
+              {!move && !drawing && <>
               <textarea
                 value={script.join("\n")}
                 onChange={(e) => {

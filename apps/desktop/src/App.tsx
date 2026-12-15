@@ -1,7 +1,8 @@
+import { captureCadDrawingBatch,prepareDrawingExtrusion,type CadDrawingBatch } from "./app/aiDrawingEvidence";
 import { readBrandPreference } from "./core/brandStorage";
 import { tomoAiCommandPrompt } from "./ai/commandPrompt";
 import { namedLayerTarget, stageCurrentLayerMove } from "./app/rhino/currentLayerMove";
-import { drawingInputNotice } from "./ai/drawingIntent";
+import { drawingInputNotice,drawingIntent } from "./ai/drawingIntent";
 import { MAX_ELEVATION_MESHES } from "./ai/selectedElevation";
 import { setLayerMask, trimLayerOwners } from "./app/layerMasks";
 import { selectedRenderMeshes } from "./app/selectedRender";
@@ -738,6 +739,7 @@ export default function App() {
     pilot?: {current: () => boolean; problem?: string};
   } | null>(null);
   const cadRead = useRef<AbortController | null>(null);
+  const aiCadBatch = useRef<CadDrawingBatch|null>(null);
   useEffect(() => () => cadRead.current?.abort(), []);
   const closeCadImport = useCallback(() => {
     cadRead.current?.abort();
@@ -4411,6 +4413,7 @@ export default function App() {
   /* ---------------- Wave C-1I: native AutoCAD DXF/DWG import/export ---------------- */
   const openCadFile = useCallback(
     async (file: File) => {
+      aiCadBatch.current=null;
       cadRead.current?.abort();
       retainedCadClaim.current=null;
       const reader = new AbortController();
@@ -4631,6 +4634,8 @@ export default function App() {
       // An exact document can reject the entire append. Only publish extra
       // state when the same transaction installed the fresh selection.
       if (selectedMeshIdsRef.current !== arrival.selectedMeshIds) return;
+      aiCadBatch.current = !retain && !cadImportModalState.pilot
+        ? captureCadDrawingBatch(documentStore.session,cadImportModalState.fileName,parsedDoc,options,res) : null;
       const nextAnnotations = [...annotationsRef.current, ...res.annotations];
       annotationsRef.current = nextAnnotations;
       setAnnotations(nextAnnotations);
@@ -11045,7 +11050,9 @@ export default function App() {
           const drawingNotice = drawingInputNotice(promptText, rhinoOptionsRef.current.appearance.language === "zh-CN");
           log(
             drawingNotice ? "info" : "result",
-            drawingNotice ?? (promptText
+            drawingNotice && drawingIntent(promptText)==="model" ? (rhinoOptionsRef.current.appearance.language==="zh-CN"
+              ? "TomoAI：已打开本地图纸候选面板，未提交任何操作。"
+              : "TomoAI: local drawing candidate panel opened. No edit submitted.") : drawingNotice ?? (promptText
               ? `TomoAI: panel opened. Review the local plan before applying it.`
               : "TomoAI: assistant panel opened — describe CAD in words, then Run."),
           );
@@ -12483,6 +12490,33 @@ export default function App() {
     selectedLightId,selectedAnnotationId,selectedClippingSectionId]);
   const prepareAiMove = useCallback((prompt:string)=>
     prepareSelectedMove(prompt,readAiMove,patch=>commit(patch)),[commit,readAiMove]);
+  const readAiDrawing = useCallback(() => {
+    const curveIds=selectedCurveIdsRef.current;
+    if (exactRegistry.current || selectedMeshIdsRef.current.length || groupEditCtxRef.current ||
+        interactiveSessionRef.current || subObjectRef.current || nativeSubDSelectionRef.current.length ||
+        chainRef.current || subDPostSelectRef.current || blueprintFocusRef.current || selectedLightIdRef.current ||
+        selectedAnnotationIdRef.current || selectedClippingSectionIdRef.current) return null;
+    const blockedLayers=new Set(layersRef.current.filter(l=>l.layerHidden || l.layerLocked).map(l=>l.name));
+    const history=historyLinksRef.current;
+    return {
+      session:documentStore.session,revision:documentStore.revision,batch:aiCadBatch.current,curveIds,
+      sceneCurves:sceneCurvesRef.current,
+      unavailable:new Set([...hiddenCurveIdsRef.current,...lockedCurveIdsRef.current,
+        ...(curveIds.length===1 ? curveIds.filter(id=>groupsRef.current.some(g=>g.ids.includes(id)) ||
+          blockInstancesRef.current.some(b=>b.objectIds.includes(id)) ||
+          history.has(id) || [...history.values()].includes(id) ||
+          sceneCurvesRef.current.some(c=>c.id===id && (!c.layer || blockedLayers.has(c.layer)))) : [])]),
+    };
+  }, [documentStore,documentStore.revision,selectedCurveIds,selectedMeshIds,sceneCurves,layers,groups,
+    hiddenCurveIds,lockedCurveIds,groupEditCtx,subObjectSelection,nativeSubDSelection,
+    selectedLightId,selectedAnnotationId,selectedClippingSectionId]);
+  const prepareAiDrawing = useCallback((height:string)=>prepareDrawingExtrusion(height,readAiDrawing,mesh=>{
+    const id=uid("mesh");
+    const changed=commit({sceneMeshes:[...sceneMeshesRef.current,{...mesh,id}],
+      selectedMeshIds:[id],selectedCurveIds:[]});
+    if(changed) lastCreatedIdsRef.current=[id];
+    return changed;
+  }),[commit,readAiDrawing]);
   const eligibleAiBlock = useMemo(() => tomoAIOpen ? selectedMoveLabel(readAiMove()) : null,
     [tomoAIOpen,readAiMove]);
   const aiDocumentSession = documentStore.session;
@@ -14833,6 +14867,7 @@ export default function App() {
             ? selectedRender : undefined}
           eligibleBlock={eligibleAiBlock}
           prepareMove={prepareAiMove}
+          prepareDrawing={prepareAiDrawing}
           measurementCounts={{ meshes: selectedMeshIds.length, curves: selectedCurveIds.length }}
           selectedCount={selectedRender.length + selectedCurveIds.length}
         />
