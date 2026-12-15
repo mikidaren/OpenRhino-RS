@@ -293,7 +293,7 @@ export function CadImportModal({
   // Changing units may trigger a warning, never an implicit move.
   const largeCoordinates = !!parsedDoc && (unitScaleOverride === undefined
     ? parsedDoc.bounds.isGeoreferenced : largeCadCoordinates(parsedDoc.bounds, unitScaleOverride));
-  const noModel = parsedDoc?.skippedPaperSpace && parsedDoc.entityCount === 0;
+  const noModel = parsedDoc?.skippedPaperSpace && !parsedDoc.layers.some(layer => layer.entityCount > 0);
   const cannotImport = needsUnit || selectionStats.selected === 0 || !!noModel;
   const handleConfirm = () => {
     if (cannotImport) return;
@@ -750,10 +750,13 @@ export function CadImportModal({
             >
               <FileCode2 size={18} style={{ flexShrink: 0, color: "#7fb7ea", marginTop: 1 }} />
               <span style={{ fontSize: 12, lineHeight: 1.65, color: "#b8cde3" }}>
-                {isZh
-                  ? "如果已有 ASCII DXF 副本，可以导入副本并核对原图单位。"
-                  : "If you have an ASCII DXF copy, you can import it and check the drawing units. "}
-                {blockNotice}
+                {dwg.isDwg
+                  ? (isZh
+                    ? "在能打开此图的 CAD 软件中，选择「另存为」或「导出」，另存为 ASCII DXF。回到 TOMO3D 导入该副本，并核对图纸单位。"
+                    : "Open this drawing in a CAD application that can read it. Use Save As or Export to create an ASCII DXF copy, then import the copy into TOMO3D and check the drawing units.")
+                  : (isZh
+                    ? "请先用原 CAD 软件打开此图，确认格式和文件是否完整。不要只改文件后缀。"
+                    : "Open the file in its original CAD application to verify the format and whether it is intact. Do not just rename the extension.")}
               </span>
             </div>
           </div>

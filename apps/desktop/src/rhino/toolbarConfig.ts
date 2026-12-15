@@ -140,6 +140,9 @@ const cad = {
   Import: cadTool("importFile"),
   Export: cadTool("exportFile"),
   Split: cadTool("split"),
+  ClippingDrawings: cadTool("clippingDrawing"),
+  ExtractClippingSections: cadTool("clippingCurves"),
+  ExtractClippingSlices: cadTool("clippingSlices"),
   Line: cadTool("line"),
   Polyline: cadTool("polyline"),
   Rectangle: cadTool("rectangle"),
@@ -158,7 +161,8 @@ const cad = {
   ExtrudeCrv: cadTool("extrude"),
   Move: cadTool("move"),
   SelAll: cadTool("select"),
-  ChangeLayer: cadTool("layers"),
+  ChangeLayer: cadTool("moveLayer"),
+  LayerStateManager: cadTool("layerStates"),
 };
 
 /** Pure command-name → icon lookup used by ribbon buttons and flyout items. */
@@ -528,6 +532,11 @@ export function iconForCommand(name: string): LucideIcon {
     case "Knife":
     case "SlicePlane":
     case "CutPlane":
+      return Scissors;
+    case "ClippingDrawings":
+    case "ExtractClippingSections":
+    case "ExtractClippingSlices":
+      return cad[name];
     case "ClippingPlane":
       return Scissors;
     case "JoinCopy":
@@ -560,6 +569,7 @@ export function iconForCommand(name: string): LucideIcon {
     case "LockSwap":
       return Lock;
     case "LayerStateManager":
+      return cad.LayerStateManager;
     case "ChangeLayer":
       return cad.ChangeLayer;
     case "ZoomTarget":

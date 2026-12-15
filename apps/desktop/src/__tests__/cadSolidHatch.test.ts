@@ -105,3 +105,30 @@ it("rejects the whole hatch on touching, crossing, nested, exterior or excess vo
     expect(scene.curves.map(c=>c.layer)).toEqual(["AXIS"]);
   }
 });
+
+it.each([
+  [1,0,0],   // vertical: OCS XY maps to a world YZ plane
+  [0,.6,.8], // sloped: OCS elevation is not world Z
+  [0,0,-1],  // reversed normal also changes OCS X orientation
+  [0,0,0],   // invalid normal must not fall back to +Z
+])("rejects a complete solid hatch with its hole for unsupported OCS %j", (nx,ny,nz) => {
+  const record = hatch().replace("210\n0\n220\n0\n230\n1", `210\n${nx}\n220\n${ny}\n230\n${nz}`);
+  const doc = drawing(record);
+  const scene = cadDocumentToScene(doc);
+  expect(doc.warnings).toContain("Skipped 1 unsupported or invalid HATCH records.");
+  expect(scene.meshes).toEqual([]);
+  expect(scene.curves.map(c=>c.layer)).toEqual(["AXIS"]);
+  expect(scene.curves[0].points.map(p=>[p.x,p.y,p.z])).toEqual([[0,0,0],[6,0,0]]);
+});
+
+it("keeps a negative elevation for the supported +Z plane and leaves the hole open", () => {
+  const doc = drawing(hatch().replace("30\n2\n210", "30\n-7.25\n210"));
+  const [mesh] = cadDocumentToScene(doc).meshes;
+  expect(mesh.positions.every(p=>p[2]===-7.25)).toBe(true);
+  let twiceArea = 0;
+  for (let i=0;i<mesh.indices.length;i+=3) {
+    const [a,b,c] = mesh.indices.slice(i,i+3).map(j=>mesh.positions[j]);
+    twiceArea+=(b[0]-a[0])*(c[1]-a[1])-(b[1]-a[1])*(c[0]-a[0]);
+  }
+  expect(twiceArea).toBe(44);
+});

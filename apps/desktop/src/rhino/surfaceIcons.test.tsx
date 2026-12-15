@@ -35,3 +35,13 @@ it("keeps offset curves, normal offsets, inset and capping distinct from copy an
   expect(new Set(marks).size).toBe(marks.length);
   expect(shortLabelForCommand("Inset", "zh-CN")).toBe("面内缩");
 });
+
+it("separates live section drawings, extracted curves and extracted slice meshes", () => {
+  const tools = ["ClippingDrawings", "ExtractClippingSections", "ExtractClippingSlices"];
+  const marks = tools.map(name => {
+    const Icon = iconForCommand(name);
+    return renderToStaticMarkup(<Icon size={16} />);
+  });
+  expect(new Set(marks).size).toBe(tools.length);
+  marks.forEach(svg => expect(svg).toContain('aria-hidden="true"'));
+});

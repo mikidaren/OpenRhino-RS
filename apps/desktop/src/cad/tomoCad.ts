@@ -4,7 +4,7 @@ import { dimensionKind, dimensionMeasurement, dimensionNotices, dimensionTextMod
 import { circularSamples, ocsBasis } from "./dxfCircularSamples";
 import type { CurveData, TriMeshData } from "../types/blueprint";
 import { addEdge, addTri } from "../core/geometry/meshBuilders";
-import { crossPt, emptyMeshData, scalePt } from "../core/geometry/math";
+import { crossPt, emptyMeshData, scalePt, subPt } from "../core/geometry/math";
 import type { DraftingAnnotation } from "../viewport/drafting";
 
 /* ============================================================
@@ -1186,6 +1186,11 @@ export function parseDxfText(dxfText: string): CadParsedDocument {
     // Empty paths produce no curve in cadDocumentToScene, even in a referenced block.
     if ((e.kind === "POLYLINE" || e.kind === "LWPOLYLINE") && !e.vertices?.length) return;
     if (e.kind === "SPLINE" && (e.controlPoints?.length ?? 0) < 2 && !e.fitPoints?.length) return;
+    // Collinear source surfaces cannot yield a triangle after an INSERT or units transform.
+    if (e.triangles && !e.triangles.some(([a,b,c]) => {
+      const n = crossPt(subPt(b,a), subPt(c,a));
+      return n.every(Number.isFinite) && n.some(v => v !== 0);
+    })) return;
     layer.entityCount += count;
   }
 
