@@ -1,0 +1,135 @@
+name: SKP-RUST-01 targeted cloud validation
+on:
+  push:
+    branches: [astra/skp-rust-01-cloud-validation]
+permissions:
+  contents: read
+jobs:
+  red-green-and-testup:
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - name: Red then green regression
+        shell: bash
+        run: |
+          rustc --version
+          cargo --version
+          FILE=crates/tomo-skp/src/lib.rs
+          cp "$FILE" /tmp/skp-fixed.rs
+          git show 72d84f6e6ffd9d4d03706f306eec6cdef1e3e7fe:"$FILE" > "$FILE"
+          set +e
+          cargo test -p tomo-skp hidden_tag_curves_are_filtered_before_budget_and_keep_their_layer -- --nocapture 2>&1 | tee /tmp/skp-red.log
+          red=${PIPESTATUS[0]}
+          set -e
+          cp /tmp/skp-fixed.rs "$FILE"
+          echo "RED_EXIT=$red"
+          cargo test -p tomo-skp hidden_tag_curves_are_filtered_before_budget_and_keep_their_layer -- --nocapture 2>&1 | tee /tmp/skp-green.log
+          test "$red" -ne 0
+          grep -F 'test hidden_tag_curves_are_filtered_before_budget_and_keep_their_layer ... FAILED' /tmp/skp-red.log || grep -F 'test tests::hidden_tag_curves_are_filtered_before_budget_and_keep_their_layer ... FAILED' /tmp/skp-red.log
+      - name: Download pinned TestUp fixtures
+        if: always()
+        shell: bash
+        run: |
+          mkdir -p /tmp/skp-fixtures
+          ROOT='https://raw.githubusercontent.com/SketchUp/testup-2/8d9c2acdb0d4a46f5e2cddc60a2fc4a0f67a09bd/tests/SketchUp%20Ruby%20API'
+          curl -fL --retry 3 "$ROOT/TC_Sketchup_Skp/2021.skp" -o /tmp/skp-fixtures/2021.skp
+          curl -fL --retry 3 "$ROOT/TC_Sketchup_Model/2021_lc.skp" -o /tmp/skp-fixtures/2021_lc.skp
+          sha256sum /tmp/skp-fixtures/*.skp
+      - name: Native library probe (not product CLI)
+        if: always()
+        shell: bash
+        run: |
+          mkdir -p crates/tomo-skp/examples
+          cat > crates/tomo-skp/examples/cloud_validation.rs <<'RS'
+          use tomo_skp::*;
+          fn main() {
+              let layers = vec![
+                  SkpLayerInfo { name: "VisibleLines".into(), color: [1,2,3], visible: true },
+                  SkpLayerInfo { name: "HiddenLines".into(), color: [4,5,6], visible: false },
+              ];
+              let curve = |name: &str, layer: &str, x: f64, y: f64, z: f64| SkpCurveOut {
+                  id: name.into(), name: name.into(), layer: layer.into(), color: [0,0,0],
+                  points: vec![[x,y,z],[x+1.,y,z]], closed: false,
+              };
+              let bytes = export_skp_bytes(&[], &[
+                  curve("visible","VisibleLines",1.,2.,3.),
+                  curve("hidden","HiddenLines",10.,20.,30.)
+              ], &layers, &SkpExportOptions::default()).unwrap();
+              std::fs::write("/tmp/skp-fixtures/synthetic.skp", bytes).unwrap();
+              for name in ["2021", "2021_lc", "synthetic"] {
+                  let bytes = std::fs::read(format!("/tmp/skp-fixtures/{name}.skp")).unwrap();
+                  match import_skp_bytes(&bytes, &SkpImportOptions::default()) {
+                      Ok(scene) => std::fs::write(format!("/tmp/skp-fixtures/{name}.rust.json"), serde_json::to_vec(&scene).unwrap()).unwrap(),
+                      Err(e) => std::fs::write(format!("/tmp/skp-fixtures/{name}.rust.json"), serde_json::to_vec(&serde_json::json!({"error":e.to_string()})).unwrap()).unwrap(),
+                  };
+              }
+          }
+          RS
+          cargo run -p tomo-skp --example cloud_validation
+      - name: Browser backend probe
+        if: always()
+        working-directory: apps/desktop
+        shell: bash
+        run: |
+          npm ci
+          cat > src/__tests__/cloudSkpValidation.test.ts <<'TS'
+          import { it } from "vitest";
+          import { readFileSync, writeFileSync } from "node:fs";
+          import { importSkpBytes } from "../cad/skpExchange";
+          it("records actual import backend payloads", () => {
+            for (const name of ["2021", "2021_lc", "synthetic"]) {
+              for (const groups of [false, true]) {
+                const path = "/tmp/skp-fixtures/" + name;
+                try {
+                  const scene = importSkpBytes(new Uint8Array(readFileSync(path + ".skp")), { preserveComponentGroups: groups });
+                  writeFileSync(path + (groups ? ".web.json" : ".web-flat.json"), JSON.stringify(scene));
+                } catch (e) {
+                  writeFileSync(path + (groups ? ".web.json" : ".web-flat.json"), JSON.stringify({error: String(e)}));
+                }
+              }
+            }
+          });
+          TS
+          npx vitest run src/__tests__/cloudSkpValidation.test.ts
+          rm src/__tests__/cloudSkpValidation.test.ts
+      - name: Actual browser product smoke
+        if: always()
+        shell: bash
+        run: |
+          (cd apps/desktop && npm run build)
+          python -m pip install playwright
+          python -m playwright install --with-deps chromium
+          for f in /tmp/skp-fixtures/*.skp; do
+            echo "BROWSER $f"
+            python tools/cad-smoke/skp_smoke.py "$f" --dist apps/desktop/dist || echo "BROWSER SMOKE FAILED $f"
+          done
+      - name: Print comparable metrics
+        if: always()
+        shell: bash
+        run: |
+          python - <<'PY'
+          import json, pathlib, math
+          root=pathlib.Path('/tmp/skp-fixtures')
+          def metrics(s):
+              if 'error' in s: return s
+              meshes=s['meshes']; curves=s['curves']
+              p=[v for m in meshes for v in m['positions']]+[([v['x'],v['y'],v['z']] if isinstance(v,dict) else v) for c in curves for v in c['points']]
+              return dict(version=s['version'],meshes=len(meshes),curves=len(curves),triangles=sum(len(m['indices'])//3 for m in meshes),bbox=[[min(v[i] for v in p) for i in range(3)],[max(v[i] for v in p) for i in range(3)]] if p else None,curve_layers=sorted(set(c['layer'] for c in curves)),skips=len(s.get('skipped',[])),warnings=s.get('warnings',[])[:5])
+          for name in ['2021','2021_lc','synthetic']:
+              res={}
+              for backend in ['rust','web','web-flat']:
+                  file=root/(name+'.'+backend+'.json')
+                  res[backend]=metrics(json.loads(file.read_text())) if file.exists() else {'error':'missing output'}
+              for backend,m in res.items(): print('SKP_METRICS', name, backend, json.dumps(m))
+              for backend in ['web','web-flat']:
+                  a,b=res['rust'].get('bbox'),res[backend].get('bbox')
+                  if a and b:
+                      print('SKP_BBOX_DELTA_M',name,backend,max(abs(x-y) for u,v in zip(a,b) for x,y in zip(u,v)))
+          PY
