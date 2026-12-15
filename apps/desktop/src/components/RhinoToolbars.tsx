@@ -59,11 +59,13 @@ function tooltipFor(name: string, lang: AppLanguage = "en"): string {
   return `${spec.name}${aliasHint}${shortcutHint} — ${summary}`;
 }
 
-// Rhino 9 compact ribbon button: 16px icon over an 8px micro-label, all
+const rhinoToolbarIconSize = (baseline: number) => baseline * 1.25;
+
+// Rhino 9 compact ribbon button: a 20px icon over an 8px label, all
 // inside the 34px single-row icon strip. Colours come from CSS.
 const ribbonCommandBtnStyle: CSSProperties = {
   display: "flex", flexDirection: "column", alignItems: "center", justifyContent: "center",
-  gap: 0, minWidth: 36, height: 27, padding: "1px 2px",
+  gap: 0, minWidth: 36, height: 32, padding: "0 2px",
   flexShrink: 0, whiteSpace: "nowrap",
 };
 
@@ -93,7 +95,7 @@ function RibbonCommandButton({
       style={ribbonCommandBtnStyle}
     >
       <span className="rhino-ribbon-command__icon">
-        <Icon size={16} strokeWidth={1.6} />
+        <Icon size={rhinoToolbarIconSize(16)} strokeWidth={1.6} />
       </span>
       <span className="rhino-ribbon-command__label">{shortLabelForCommand(canonical, language)}</span>
     </button>
@@ -197,7 +199,7 @@ export function RhinoTopToolbar(props: RhinoTopToolbarProps): JSX.Element {
               style={{ padding: "2px 8px", fontSize: 11, flexShrink: 0, whiteSpace: "nowrap" }}
             >
               <span className="rhino-ribbon-tab__icon">
-                <Icon size={11} strokeWidth={1.7} />
+                <Icon size={rhinoToolbarIconSize(11)} strokeWidth={1.7} />
               </span>
               {tabLabel}
             </button>
@@ -217,7 +219,7 @@ export function RhinoTopToolbar(props: RhinoTopToolbarProps): JSX.Element {
             }}
             style={{ padding: "2px 7px", fontSize: 11, flexShrink: 0, whiteSpace: "nowrap" }}
           >
-            <Save size={11} />
+            <Save size={rhinoToolbarIconSize(11)} />
             {tr("topbar.save", "Save")}
           </button>
           <button
@@ -231,7 +233,7 @@ export function RhinoTopToolbar(props: RhinoTopToolbarProps): JSX.Element {
             }}
             style={{ padding: "2px 7px", fontSize: 11, flexShrink: 0, whiteSpace: "nowrap" }}
           >
-            <FolderOpen size={11} />
+            <FolderOpen size={rhinoToolbarIconSize(11)} />
             {tr("topbar.open", "Open")}
           </button>
           </>}
@@ -245,7 +247,7 @@ export function RhinoTopToolbar(props: RhinoTopToolbarProps): JSX.Element {
             }}
             style={{ padding: "2px 7px", fontSize: 11, flexShrink: 0, whiteSpace: "nowrap" }}
           >
-            <Keyboard size={11} />
+            <Keyboard size={rhinoToolbarIconSize(11)} />
             {tr("topbar.shortcuts", "Shortcuts")}
           </button>
           <button
@@ -260,7 +262,7 @@ export function RhinoTopToolbar(props: RhinoTopToolbarProps): JSX.Element {
             }}
             style={{ padding: "2px 7px", fontSize: 11, flexShrink: 0, whiteSpace: "nowrap" }}
           >
-            <Settings size={11} />
+            <Settings size={rhinoToolbarIconSize(11)} />
             {tr("topbar.options", "Options")}
           </button>
         </span>
@@ -269,7 +271,7 @@ export function RhinoTopToolbar(props: RhinoTopToolbarProps): JSX.Element {
       </div>
 
       {/* 34px single-row icon strip body (total ribbon height ~58px) */}
-      <div className="rhino-top-toolbar__body rhino-ribbon__body" style={{ padding: "3px 6px", gap: 4, overflowX: "auto" }}>
+      <div className="rhino-top-toolbar__body rhino-ribbon__body" style={{ padding: "0 6px", gap: 4, overflowX: "auto" }}>
         {activeTab === "Standard" ? <StandardRibbon lang={lang} run={onRunCommand} /> : RIBBON_GROUPS[activeTab].map((group) => (
           <div
             key={group.label}
@@ -309,7 +311,7 @@ export function RhinoTopToolbar(props: RhinoTopToolbarProps): JSX.Element {
                 padding: "2px 7px", fontSize: 10.5, whiteSpace: "nowrap",
               }}
             >
-              <ActiveModeIcon size={16} />
+              <ActiveModeIcon size={rhinoToolbarIconSize(16)} />
               {activeModeSpec.command}
               <span aria-hidden="true" style={{ fontSize: 8, opacity: 0.7 }}>▾</span>
             </button>
@@ -349,7 +351,7 @@ export function RhinoTopToolbar(props: RhinoTopToolbarProps): JSX.Element {
                         color: active ? "#fff" : "#c3cedb",
                       }}
                     >
-                      <Icon size={16} />
+                      <Icon size={rhinoToolbarIconSize(16)} />
                       {command}
                     </button>
                   );
@@ -371,7 +373,7 @@ export function RhinoTopToolbar(props: RhinoTopToolbarProps): JSX.Element {
                 }}
                 style={{ padding: "2px 6px", fontSize: 10.5 }}
               >
-                <Monitor size={11} />
+                <Monitor size={rhinoToolbarIconSize(11)} />
                 {tr("ribbon.single", "Single")}
               </button>
               <button
@@ -385,7 +387,7 @@ export function RhinoTopToolbar(props: RhinoTopToolbarProps): JSX.Element {
                 }}
                 style={{ padding: "2px 6px", fontSize: 10.5 }}
               >
-                <LayoutDashboard size={11} />
+                <LayoutDashboard size={rhinoToolbarIconSize(11)} />
                 4View
               </button>
             </div>
@@ -400,7 +402,7 @@ export function RhinoTopToolbar(props: RhinoTopToolbarProps): JSX.Element {
               }}
               style={{ padding: "2px 7px", fontSize: 10.5, flexShrink: 0, whiteSpace: "nowrap" }}
             >
-              <Axis3d size={11} />
+              <Axis3d size={rhinoToolbarIconSize(11)} />
               {tr("ribbon.gumball", "Gumball")}
             </button>
           </div>
@@ -505,10 +507,10 @@ export function RhinoLeftSidebar(props: RhinoLeftSidebarProps): JSX.Element {
   return (
     <nav aria-label={tr("sidebar.aria", "Rhino tool palette")} className="rhino-left-sidebar">
       <div className="rhino-left-sidebar__header">
-        <MousePointer2 size={11} />
+        <MousePointer2 size={rhinoToolbarIconSize(11)} />
         <span>{tr("sidebar.title", "Tools")}</span>
       </div>
-      {/* Sleek 52px 2-column palette: 22x22px crisp buttons, 2px gap. */}
+      {/* Two-column palette; cell widths leave space for the flyout cue. */}
       <div className="rhino-left-sidebar__grid">
         {SIDEBAR_SLOTS.map((slot) => {
           const Icon = slot.icon;
@@ -527,7 +529,6 @@ export function RhinoLeftSidebar(props: RhinoLeftSidebarProps): JSX.Element {
               }}
               data-slot-id={slot.id}
               className="rhino-left-sidebar__slot"
-              style={{ position: "relative", width: 22, height: 22 }}
               onContextMenu={(e) => {
                 e.preventDefault();
                 openFlyout(slot, slotRefs.current[slot.id]);
@@ -541,7 +542,6 @@ export function RhinoLeftSidebar(props: RhinoLeftSidebarProps): JSX.Element {
                 aria-haspopup="menu"
                 aria-expanded={isOpen}
                 title={tooltipFor(slot.primary, lang)}
-                style={{ width: 22, height: 22 }}
                 onPointerDown={(e) => {
                   if (e.button !== 0) return;
                   longPressFired.current = false;
@@ -565,9 +565,9 @@ export function RhinoLeftSidebar(props: RhinoLeftSidebarProps): JSX.Element {
                 }}
               >
                 <span className="rhino-sidebar-btn__icon">
-                  <Icon size={16} strokeWidth={1.6} />
+                  <Icon size={rhinoToolbarIconSize(16)} strokeWidth={1.6} />
                 </span>
-                {/* Icon-only 22px palette cells; label stays in the DOM and
+                {/* Icon-only palette cells; label stays in the DOM and
                     is the button's aria-label / tooltip above. */}
                 <span className="rhino-sidebar-btn__label">{label}</span>
               </button>
@@ -623,7 +623,7 @@ export function RhinoLeftSidebar(props: RhinoLeftSidebarProps): JSX.Element {
                   closeFlyout();
                 }}
               >
-                <X size={12} />
+                <X size={rhinoToolbarIconSize(12)} />
               </button>
             </div>
             <div
@@ -654,7 +654,7 @@ export function RhinoLeftSidebar(props: RhinoLeftSidebarProps): JSX.Element {
                     }}
                   >
                     <span className="rhino-flyout-cell__icon">
-                      <SubIcon size={15} strokeWidth={1.65} />
+                      <SubIcon size={rhinoToolbarIconSize(15)} strokeWidth={1.65} />
                     </span>
                     <span className="rhino-flyout-cell__label" style={{ fontSize: 9.5 }}>
                       {shortLabelForCommand(cmd, lang)}

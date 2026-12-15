@@ -367,34 +367,34 @@ function closestOnSegment(
   return [a[0] + abx * t, a[1] + aby * t, a[2] + abz * t];
 }
 
-/** Closest points between two segments; null when they miss or are parallel. */
-function segmentSegmentClosest(
-  a0: [number, number, number],
-  a1: [number, number, number],
-  b0: [number, number, number],
-  b1: [number, number, number],
-): { pa: [number, number, number]; pb: [number, number, number]; dist: number } | null {
-  const u = new THREE.Vector3(a1[0] - a0[0], a1[1] - a0[1], a1[2] - a0[2]);
-  const v = new THREE.Vector3(b1[0] - b0[0], b1[1] - b0[1], b1[2] - b0[2]);
-  const w = new THREE.Vector3(a0[0] - b0[0], a0[1] - b0[1], a0[2] - b0[2]);
-  const aa = u.dot(u);
-  const bb = v.dot(v);
-  const cc = u.dot(v);
-  const dd = u.dot(w);
-  const ee = v.dot(w);
-  const denom = aa * bb - cc * cc;
-  if (aa < TOL_EPS || bb < TOL_EPS) return null;
-  let sc: number;
-  let tc: number;
-  if (Math.abs(denom) < TOL_EPS) return null;
-  sc = (cc * ee - bb * dd) / denom;
-  tc = (aa * ee - cc * dd) / denom;
-  sc = Math.max(0, Math.min(1, sc));
-  tc = Math.max(0, Math.min(1, tc));
-  const pa: [number, number, number] = [a0[0] + u.x * sc, a0[1] + u.y * sc, a0[2] + u.z * sc];
-  const pb: [number, number, number] = [b0[0] + v.x * tc, b0[1] + v.y * tc, b0[2] + v.z * tc];
-  const dist = Math.hypot(pa[0] - pb[0], pa[1] - pb[1], pa[2] - pb[2]);
-  return { pa, pb, dist };
+/** A finite, non-parallel crossing in model space. Use a local origin so
+ * large survey coordinates cannot round a 3D miss into a fake intersection. */
+function trueSegmentIntersection(a:SnapSegment,b:SnapSegment): [number,number,number] | null {
+  const origin = new THREE.Vector3(...a.a);
+  const u = new THREE.Vector3(...a.b).sub(origin);
+  const v = new THREE.Vector3(...b.b).sub(new THREE.Vector3(...b.a));
+  const offset = new THREE.Vector3(...b.a).sub(origin);
+  const al = Math.hypot(u.x,u.y,u.z), bl = Math.hypot(v.x,v.y,v.z);
+  if (!(al > 0 && bl > 0 && Number.isFinite(al) && Number.isFinite(bl))) return null;
+  u.multiplyScalar(1/al);
+  v.multiplyScalar(1/bl);
+  const normal = new THREE.Vector3().crossVectors(u,v);
+  const sin2 = normal.lengthSq();
+  if (!(sin2 >= 1e-12)) return null;
+  const cross = new THREE.Vector3();
+  const s = cross.crossVectors(offset,v).dot(normal)/sin2;
+  const t = cross.crossVectors(offset,u).dot(normal)/sin2;
+  if (!Number.isFinite(s) || !Number.isFinite(t)) return null;
+  // Roundoff allowance is dimensional, not the pixel aperture or camera size.
+  const epsilon = Math.min(1e-6,Math.max(1e-9,Math.max(al,bl,Math.hypot(offset.x,offset.y,offset.z))*Number.EPSILON*32));
+  if (s < -epsilon || s > al+epsilon || t < -epsilon || t > bl+epsilon) return null;
+  const pa = u.multiplyScalar(THREE.MathUtils.clamp(s,0,al));
+  const pb = offset.addScaledVector(v,THREE.MathUtils.clamp(t,0,bl));
+  const miss = Math.hypot(pa.x-pb.x,pa.y-pb.y,pa.z-pb.z);
+  if (!(miss <= epsilon)) return null;
+  // Keep a point on the first segment, never the midpoint of a gap.
+  const hit=origin.add(pa).toArray();
+  return hit.every(Number.isFinite) ? hit : null;
 }
 
 /** Tangent points from an external point onto a circle (in the curve's plane). */
@@ -622,7 +622,6 @@ export function findOsnapHit(
       }
     }
     if (enabled("Int")) {
-      const tol = Math.max(1e-3, nearRadiusWorld);
       for (let i = 0; i < window.length; i++) {
         for (let j = i + 1; j < window.length; j++) {
           const s1 = window[i].seg;
@@ -631,14 +630,8 @@ export function findOsnapHit(
           const touch = (p: [number, number, number], q: [number, number, number]) =>
             Math.hypot(p[0] - q[0], p[1] - q[1], p[2] - q[2]) < 1e-9;
           if (touch(s1.a, s2.a) || touch(s1.a, s2.b) || touch(s1.b, s2.a) || touch(s1.b, s2.b)) continue;
-          const x = segmentSegmentClosest(s1.a, s1.b, s2.a, s2.b);
-          if (!x || x.dist > tol) continue;
-          const p: [number, number, number] = [
-            (x.pa[0] + x.pb[0]) / 2,
-            (x.pa[1] + x.pb[1]) / 2,
-            (x.pa[2] + x.pb[2]) / 2,
-          ];
-          const hit = projectHit(p);
+          const intersection = trueSegmentIntersection(s1,s2);
+          const hit = intersection && projectHit(intersection);
           if (hit) pushHit("Int", hit);
         }
       }

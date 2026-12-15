@@ -1124,7 +1124,7 @@ export default function RhinoOptionsModal({
   if (su) keyboardGroups.unshift({
     title: zh ? "SketchUp · 先单击模型视口" : "SketchUp · Click the model viewport first",
     rows: [
-      ["L / R / C", zh ? "直线 / 矩形 / 圆" : "Line / Rectangle / Circle"],
+      ["L / R / C", zh ? "SuperLine / 矩形 / 圆" : "SuperLine / Rectangle / Circle"],
       ["M / Q / S", zh ? "移动 / 旋转 / 缩放" : "Move / Rotate / Scale"],
       ["P", zh ? "未裁切单透视图中推拉盒体面或直挤出封盖" : "Push/Pull a box face or extrusion cap in unclipped single Perspective"],
       ["Space", zh ? "取消上述视口工具，空闲时不重复命令" : "Cancel these viewport tools without repeating a command"],

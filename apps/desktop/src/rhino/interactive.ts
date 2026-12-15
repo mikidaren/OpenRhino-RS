@@ -158,7 +158,9 @@ function derive(s: InteractiveSessionState): Pick<InteractiveSessionState, "step
       if (n === 1) return P(1, "Radius point or radius:");
       return P(2, "Height:", { kind: "height", basePoint: copyPt(s.pickedPoints[0] as Pt) });
     case "Plane": return n === 0 ? P(0, cen ? "Center point of plane:" : "First corner of plane:", cplane(), true) : P(1, cen ? "Other corner of plane:" : "Other corner of plane or length:");
-    case "Line": return n === 0 ? P(0, "Start point of line:") : P(1, "End point of line:");
+    case "Line": return s.sketchPencil
+      ? n === 0 ? P(0, "SuperLine: pick a start point.") : P(1, "SuperLine: pick an endpoint.")
+      : n === 0 ? P(0, "Start point of line:") : P(1, "End point of line:");
     case "Polyline": return s.facePlane
       ? P(n, n ? "OnFace · Next point (Close):" : "OnFace · Start point on selected face:", cplane(), n >= 2)
       : P(n, n === 0 ? "Start point of polyline:" : "Next point of polyline:", cplane(), n >= 2);
@@ -494,7 +496,7 @@ function commitFromPoints(s: InteractiveSessionState, pts: Pt[], layer: string):
       if (s.sketchPencil && (!Number.isFinite(length) || length <= 1e-12)) {
         return continueOut(cloneSession(s), { logMessage:"Pick a different endpoint." });
       }
-      const edge = commitOut({ newCurves: [createCurvePrimitive("line", { from: p0, to: p1 })], logMessage: `Line: L ${fmt(length)}` });
+      const edge = commitOut({ newCurves: [createCurvePrimitive("line", { from: p0, to: p1 })], logMessage: `${s.sketchPencil ? "SuperLine" : "Line"}: L ${fmt(length)}` });
       return s.sketchPencil ? {...edge,session:withDerived(cloneSession(s,[p1]))} : edge;
     }
     case "Polyline": {
@@ -675,7 +677,7 @@ export function commitDefaultPrimitive(
 export const createDefaultPrimitiveOutcome = commitDefaultPrimitive;
 
 export function finishInteractiveSession(session: InteractiveSessionState, activeLayer: string): SessionStepOutcome {
-  if (session.sketchPencil) return cancelOut("Line finished.");
+  if (session.sketchPencil) return cancelOut("SuperLine finished.");
   if (session.unitCell) return finishCell(session);
   if (session.cellPostSelect) return {status:"continue",session,acceptCellSelection:true};
   if (session.chamferPick || session.filletPick) return { status:"continue",session,logMessage:session.prompt };

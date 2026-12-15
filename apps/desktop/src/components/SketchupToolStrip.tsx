@@ -1,6 +1,7 @@
 import { ArrowUpFromLine, Layers, MousePointer2, Pencil, SlidersHorizontal, Trash2 } from "lucide-react";
 import type { LucideIcon } from "lucide-react";
 import type { AppLanguage } from "../i18n/index";
+import { SUPER_LINE } from "../rhino/sketchSuperLine";
 import { iconForCommand } from "../rhino/toolbarConfig";
 
 interface Tool { name: string; label: string; key?: string; icon: LucideIcon; run: () => void; active?: boolean }
@@ -25,7 +26,7 @@ export function SketchupToolStrip({ language, activeCommand, onRunCommand, onSel
       { name: "Delete", label: zh ? "删除选中对象" : "Delete selection", icon: Trash2, run: () => onRunCommand("Delete") },
     ] },
     { label: zh ? "绘制" : "Draw", tools: [
-      { ...model("Line", "Line", "直线", "L"), icon: Pencil }, model("Rectangle", "Rectangle", "矩形", "R"),
+      { ...model("Line", SUPER_LINE, SUPER_LINE, "L"), icon: Pencil }, model("Rectangle", "Rectangle", "矩形", "R"),
       model("Circle", "Circle", "圆", "C"), model("Arc", "Arc", "圆弧"),
     ] },
     { label: zh ? "编辑" : "Edit", tools: [

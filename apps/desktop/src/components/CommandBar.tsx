@@ -15,6 +15,7 @@ import {
   sanitizeCommandInput,
   sanitizeCommandLine,
 } from "../rhino/commandInputSanitize";
+import { suggestSketchupCommands } from "../rhino/sketchSuperLine";
 import { commandPhysicalText, isCommandImeKey } from "../rhino/commandPhysicalKeys";
 import { t } from "../i18n/index";
 import type { AppLanguage } from "../i18n/index";
@@ -238,8 +239,8 @@ export default function CommandBar({
     // Macro input (`_Box; _SelAll`, `Box Width=10`) is submitted verbatim:
     // never let autocomplete hijack the first token.
     if (value.includes(";") || /\s/.test(value.trim())) return [];
-    return suggestCommands(firstToken, 8, customAliases);
-  }, [activePrompt, hasInteractive, value, firstToken, customAliases]);
+    return (measurementMode ? suggestSketchupCommands : suggestCommands)(firstToken, 8, customAliases);
+  }, [activePrompt, hasInteractive, value, firstToken, customAliases, measurementMode]);
 
   const showSuggestions =
     !dismissed && firstToken.length > 0 && suggestions.length > 0 && !/\s/.test(value.trim());

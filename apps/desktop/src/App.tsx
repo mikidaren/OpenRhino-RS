@@ -87,6 +87,7 @@ const ViewportContextMenu = lazy(() => import("./components/ViewportContextMenu"
 const MiddleMousePopup = lazy(() => import("./components/MiddleMousePopup"));
 import { RhinoLeftSidebar, RhinoTopToolbar } from "./components/RhinoToolbars";
 import type { RibbonTabId } from "./components/RhinoToolbars";
+import { SUPER_LINE, resolveSketchCommandInput } from "./rhino/sketchSuperLine";
 import { SketchupToolStrip } from "./components/SketchupToolStrip";
 import RhinoStatusBar from "./components/RhinoStatusBar";
 import { SketchupStatus, SketchupTopToolbar } from "./components/SketchupChrome";
@@ -3439,8 +3440,8 @@ export default function App() {
     interactiveSessionRef.current=ready;
     setInteractiveSession(ready);
     log("info",rhinoOptionsRef.current.appearance.language==="zh-CN"
-      ? "直线：请选择新的起点。空格切回选择。"
-      : "Line: pick a new start point. Space returns to Select.");
+      ? "SuperLine：请选择新的起点。空格切回选择。"
+      : "SuperLine: pick a new start point. Space returns to Select.");
   },[cancelInteractiveSession,log]);
 
   const commitArray = useCallback((result:ReturnType<typeof stageLegacyArray>,label="Array")=>{
@@ -3520,12 +3521,12 @@ export default function App() {
             !layersRef.current.some(entry=>entry.name===layer && !entry.layerHidden && !entry.layerLocked)) {
           pencilDraft.current=undefined;
           outcome={status:"cancel",session:null,logMessage:zh
-            ? "直线：请选择可写图层。未添加线段。" : "Line: use a writable layer. No edge added."};
+            ? "SuperLine：请选择可写图层。未添加线段。" : "SuperLine: use a writable layer. No edge added."};
         } else if (previous && (previous.document!==documentStore.session || previous.revision!==documentStore.revision ||
             previous.marker!==documentStore.marker || previous.layer!==layer)) {
           pencilDraft.current=undefined;
           outcome={status:"continue",session:resetSketchPencilStroke(pencil),logMessage:zh
-            ? "模型或图层已变更，请重新选择直线起点。" : "The model or layer changed. Pick a new line start."};
+            ? "模型或图层已变更，请重新选择 SuperLine 起点。" : "The model or layer changed. Pick a new SuperLine start."};
         } else if (outcome.status==="continue" && outcome.session) {
           remember(outcome.session,previous?.edges===null ? null : previous?.edges ?? []);
         } else if (outcome.status==="commit" && outcome.session && outcome.newCurves?.length===1 &&
@@ -3555,7 +3556,7 @@ export default function App() {
             lastCurveRef.current=edge;
             remember(next,closure ? [] : prior && prior.length<MAX_OWNED_PENCIL_EDGES ? [...prior,edge] : null);
             log("result",closure ? (zh ? "无法建立单一平面，保留所画线段。"
-              : "No single planar face could be made. The drawn edges were kept.") : outcome.logMessage ?? "Line added.");
+              : "No single planar face could be made. The drawn edges were kept.") : outcome.logMessage ?? "SuperLine edge added.");
           }
           lastInteractiveCommitAtRef.current=performance.now();
           return;
@@ -3888,7 +3889,7 @@ export default function App() {
       setInteractiveSession(session);
       setActivePrompt(null);
       setLastCommand(session.commandName);
-      log("command", commandName);
+      log("command", session.sketchPencil ? SUPER_LINE : commandName);
       log("info", session.prompt);
       return session;
     },
@@ -11894,7 +11895,8 @@ export default function App() {
         }
         return;
       }
-      const parsed = resolveCommandInput(text, rhinoOptionsRef.current.customAliases);
+      const sketchup = viewportInteractionProfile() === "sketchup";
+      const parsed = resolveSketchCommandInput(text, sketchup, inMacro, rhinoOptionsRef.current.customAliases);
       if (!parsed) {
         const firstToken = text.split(/\s+/)[0] ?? text;
         const suggestions = suggestCommands(firstToken, 3).map((s) => s.name);
@@ -11904,7 +11906,7 @@ export default function App() {
         );
         return;
       }
-      log("command", text);
+      log("command", sketchup && !inMacro && !parsed.hasExplicitArgs && parsed.spec.name==="Line" ? SUPER_LINE : text);
       if (
         !inMacro &&
         parsed.spec.interactive &&
@@ -13937,7 +13939,7 @@ export default function App() {
         logs={logs}
         language={lang}
         activePrompt={activePrompt}
-        lastCommand={lastCommand}
+        lastCommand={interactionProfile==="sketchup" && lastCommand==="Line" ? SUPER_LINE : lastCommand}
         focusRequest={focusRequest}
         onExecuteRaw={raw => executeRaw(raw, true)}
         onUpdatePromptOption={updatePromptOption}
@@ -14550,7 +14552,9 @@ export default function App() {
 
       {/* ======================= Status bar ======================= */}
       {interactionProfile === "sketchup" ? <SketchupStatus language={lang}
-        prompt={viewportSession?.prompt ?? activePrompt?.spec.prompt}
+        prompt={viewportSession?.sketchPencil && lang==="zh-CN"
+          ? viewportSession.pickedPoints.length ? "SuperLine：请选择终点。" : "SuperLine：请选择起点。"
+          : viewportSession?.prompt ?? activePrompt?.spec.prompt}
         status={logs[logs.length - 1]?.text}
         measurement={interactivePreview?.dimensionLabel}
         modelAids={modelingStatus}
