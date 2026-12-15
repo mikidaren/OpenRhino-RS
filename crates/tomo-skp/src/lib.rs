@@ -1105,6 +1105,76 @@ mod tests {
     }
 
     #[test]
+    fn hidden_tag_curves_are_filtered_before_budget_and_keep_their_layer() {
+        let layers = vec![
+            SkpLayerInfo {
+                name: "VisibleLines".into(),
+                color: [1, 2, 3],
+                visible: true,
+            },
+            SkpLayerInfo {
+                name: "HiddenLines".into(),
+                color: [4, 5, 6],
+                visible: false,
+            },
+        ];
+        let visible = SkpCurveOut {
+            id: "visible".into(),
+            name: "Visible".into(),
+            layer: "VisibleLines".into(),
+            color: [1, 2, 3],
+            points: vec![[1.0, 2.0, 3.0], [2.0, 2.0, 3.0]],
+            closed: false,
+        };
+        let hidden = SkpCurveOut {
+            id: "hidden".into(),
+            name: "Hidden".into(),
+            layer: "HiddenLines".into(),
+            color: [4, 5, 6],
+            points: vec![[10.0, 20.0, 30.0], [11.0, 20.0, 30.0]],
+            closed: false,
+        };
+        let bytes = export_skp_bytes(
+            &[],
+            &[visible, hidden],
+            &layers,
+            &SkpExportOptions::default(),
+        )
+        .unwrap();
+        let scene = openskp::build_scene(
+            &bytes,
+            &openskp::observability::ParseOptions::default(),
+        )
+        .unwrap();
+        assert_eq!(scene.layer_hidden.get("HiddenLines"), Some(&true));
+        assert_eq!(scene.curve_sets.len(), 2);
+        assert!(scene.curve_sets.iter().any(|c| c.layer == "HiddenLines"));
+
+        let imported = import_skp_bytes(&bytes, &SkpImportOptions::default()).unwrap();
+        assert!(imported.meshes.is_empty());
+        assert_eq!(imported.curves.len(), 1);
+        assert_eq!(imported.curves[0].layer, "VisibleLines");
+        assert!(imported.curves[0].points.iter().all(|p|
+            (1.0 - 1e-5..=2.0 + 1e-5).contains(&p[0])
+                && (p[1] - 2.0).abs() < 1e-5
+                && (p[2] - 3.0).abs() < 1e-5
+        ));
+        let budget = SkpImportOptions {
+            max_vertices: 2,
+            ..Default::default()
+        };
+        assert_eq!(import_skp_bytes(&bytes, &budget).unwrap().curves.len(), 1);
+
+        let include_hidden = SkpImportOptions {
+            include_hidden_layers: true,
+            ..Default::default()
+        };
+        let all = import_skp_bytes(&bytes, &include_hidden).unwrap();
+        assert_eq!(all.curves.len(), 2);
+        assert!(all.curves.iter().any(|c| c.layer == "HiddenLines"));
+    }
+
+    #[test]
     fn t22_budget_overflow_rejected() {
         let opts = SkpImportOptions {
             max_vertices: 1,
