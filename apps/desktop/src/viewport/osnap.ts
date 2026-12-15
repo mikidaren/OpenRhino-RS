@@ -725,6 +725,11 @@ export function commandDrawingFrame(preset: CameraPreset, session: InteractiveSe
   return session.rectanglePlane ?? (usesLineCPlane(preset,session,cp) ? cp : undefined);
 }
 
+/** Shift temporarily inverts Ortho without changing the saved modeling aid. */
+export function pointerOrtho(ortho: boolean, shift: boolean) {
+  return Boolean(ortho) !== Boolean(shift);
+}
+
 export function computeInteractivePoint(
   clientX: number,
   clientY: number,
@@ -891,7 +896,7 @@ export function computeInteractivePoint(
   let orthoLockedPoint: [number, number] | null = null;
   /* Shift temporarily toggles Ortho, exactly like Rhino. Angle snap honours
      options.modelingAids.orthoAngleDeg (15/30/45/90, default 90). */
-  const orthoActive = Boolean(a.ortho) !== Boolean(shiftKey);
+  const orthoActive = pointerOrtho(a.ortho,shiftKey);
   const orthoAngleDegRaw = finiteOr(ctx.options?.modelingAids.orthoAngleDeg, 90);
   const orthoAngleDeg = orthoAngleDegRaw > 0 ? orthoAngleDegRaw : 90;
   if (orthoActive && lastPair) {

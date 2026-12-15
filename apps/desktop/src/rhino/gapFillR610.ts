@@ -3297,7 +3297,15 @@ export function executeGapFillR610Command(cmdLower: string, rawArgs: string, ctx
   // Deleting whole triangles by centroid cannot construct a circular rim
   // and could erase the entire object. Refuse before recording script history.
   if (cmd === "makehole") {
-    return done(c, "error", "MakeHole unavailable: reliable round mesh cutting is not implemented. Model unchanged.");
+    const input = c.raw.trim();
+    const round = /(?:^|\s)(?:r|radius|diameter)(?:\s*=|\s|$)/i.test(input);
+    const blind = /(?:^|\s)(?:depth|blind)(?:\s*=|\s|$)/i.test(input);
+    const reason = round && blind ? "round and blind (Depth) cuts aren't supported."
+      : round ? "round cuts aren't supported."
+      : blind ? "blind cuts (Depth) aren't supported."
+      : input ? "the rectangular preview does not accept options."
+      : "run the command by itself, not in a macro.";
+    return done(c, "error", `MakeHole unavailable: ${reason} Preselect one axis-aligned box wall and a closed rectangle inside its face, then run MakeHole without options to preview a through-opening. Model unchanged.`);
   }
   const st = gapFillR610State;
   st.commandsExecuted += 1;
