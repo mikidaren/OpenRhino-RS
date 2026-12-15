@@ -15,7 +15,7 @@ export type SketchPullHost = {
 type View = {
   owner: PointerOwner;
   host(): SketchPullHost | undefined;
-  key(): string;
+  key(starting?: boolean): string;
   ray(p: Point): Ray | undefined;
   pick(p: Point): {face: SubObjectSelection; source: TriMeshData} | undefined;
   paint(source: TriMeshData, mesh: TriMeshData, rendered: () => void): void;
@@ -123,7 +123,7 @@ export function installSketchPull(canvas: HTMLCanvasElement, view: View) {
         document.querySelector('dialog[open], [aria-modal="true"]:not([hidden])')) return false;
     const host = view.host();
     if (!host) return false;
-    tool = host.begin(!!view.key());
+    tool = host.begin(!!view.key(true));
     if (tool) {
       view.hint("Pick a Pencil or rectangle face, box face or extrusion cap · Esc cancels", "选择铅笔闭合面、矩形面、盒体表面或直挤出封盖 · Esc 取消");
       frame = requestAnimationFrame(tick);

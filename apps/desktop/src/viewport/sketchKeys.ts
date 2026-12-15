@@ -1,4 +1,5 @@
 import { isCommandImeKey } from "../rhino/commandPhysicalKeys";
+import type { InteractiveSessionState } from "../types/blueprint";
 
 type SketchKey = Pick<KeyboardEvent, "key"> & Partial<Pick<KeyboardEvent,
   "code" | "keyCode" | "isComposing" | "defaultPrevented" | "repeat" |
@@ -10,6 +11,11 @@ const tools: ReadonlyMap<string, string> = new Map([
 ] as const);
 const toolNames = new Set(tools.values());
 export const isSketchViewportTool = (name: string) => toolNames.has(name);
+
+/** An unanchored Pencil is ready, but owns no unconfirmed edge. */
+export function canSketchPullReplace(session: Pick<InteractiveSessionState,"commandName"|"sketchPencil"|"pickedPoints"> | null | undefined) {
+  return session?.commandName==="Line" && !!session.sketchPencil && session.pickedPoints.length===0;
+}
 
 // A viewport shortcut must start a picker, never apply a default dimension.
 export function sketchKey(e: SketchKey, state: "idle" | "drawing" | "busy") {

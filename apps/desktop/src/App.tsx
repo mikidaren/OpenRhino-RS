@@ -77,7 +77,7 @@ import type { SunStudyState } from "./rhino/sunStudy";
 import { flushSync } from "react-dom";
 import CommandBar from "./components/CommandBar";
 import { validAxisPreview, type SketchAxisLock } from "./viewport/sketchAxis";
-import { isSketchViewportTool, sketchKey } from "./viewport/sketchKeys";
+import { canSketchPullReplace, isSketchViewportTool, sketchKey } from "./viewport/sketchKeys";
 import { commandPhysicalText, isCommandImeKey } from "./rhino/commandPhysicalKeys";
 import type { ActivePromptState } from "./components/CommandBar";
 import { contextTargetCommands, planContextTarget, type ContextPlan } from "./viewport/contextTarget";
@@ -3547,8 +3547,8 @@ export default function App() {
             lastCreatedIdsRef.current=[mesh.id];
             lastCurveRef.current=null;
             remember(next,[]);
-            log("result",zh ? "已建立闭合平面。按空格退出铅笔，再按 P 推拉。"
-              : "Planar face created. Press Space to leave Pencil, then P to Push/Pull.");
+            log("result",zh ? "已建立闭合平面。在透视视图按 P 推拉。"
+              : "Planar face created. In Perspective, press P to Push/Pull.");
           } else {
             commit({sceneCurves:[...sceneCurvesRef.current,edge],selectedCurveIds:[edge.id],selectedMeshIds:[]});
             lastCreatedIdsRef.current=[edge.id];
@@ -12571,11 +12571,13 @@ export default function App() {
     [commit, finishCreatedMesh, handleSubObjectPushPull, log, resolveSelectedCurves],
   );
 
-  const mmbBusy = !!(interactiveSession || activePrompt || exactPreviewActive || edgeFilter.session ||
+  const mmbBusyOutsidePicker = !!(activePrompt || exactPreviewActive || edgeFilter.session ||
     revolveUI.active || knifeUI.active || loft.active || matchUI.active || subDPostSelectKind || chainRef.current);
-  const contextBusy = mmbBusy || !!(pointsOn || groupEditCtx || softCreasePreview || subObjectSelection ||
+  const mmbBusy = !!interactiveSession || mmbBusyOutsidePicker;
+  const contextBusyOutsidePicker = mmbBusyOutsidePicker || !!(pointsOn || groupEditCtx || softCreasePreview || subObjectSelection ||
     nativeSubDSelection.length || selectedAnnotationId || selectedLightId || selectedClippingSectionId ||
     layoutMode === "blueprint");
+  const contextBusy = !!interactiveSession || contextBusyOutsidePicker;
   useEffect(() => { if (contextBusy) closeViewportMenu(); }, [contextBusy, closeViewportMenu]);
 
   const surfaceExtrudeBusy=useRef(false);
@@ -13023,9 +13025,10 @@ export default function App() {
   };
 
   const sketchKeysBusy = useRef(false);
-  sketchKeysBusy.current = !!(contextBusy || cadImportModalState || viewportMenu || mmbOpen || optionsOpen || shortcutsOpen ||
+  const sketchPanelsBusy = !!(cadImportModalState || viewportMenu || mmbOpen || optionsOpen || shortcutsOpen ||
     namedViewsOpen || layoutOpen || pluginManagerOpen || rhinoAIOpen || kineticOpen || referencesOpen ||
     selectionFilterOpen || sunStudyOpen || transientMesh);
+  sketchKeysBusy.current = contextBusy || sketchPanelsBusy;
 
   const sketchPullViewport = useRef<(() => void) | null>(null);
   const bindSketchPullViewport = useCallback((start: (() => void) | null) => {
@@ -13036,7 +13039,9 @@ export default function App() {
   // P and its toolbar button share the same picker, not the Rhino command.
   const sketchPull: SketchPullHost = {
     begin(viewReady) {
-      if (sketchKeysBusy.current || interactiveSessionRef.current) return;
+      const active=interactiveSessionRef.current;
+      const pencilReady=canSketchPullReplace(active);
+      if (pencilReady ? contextBusyOutsidePicker || sketchPanelsBusy : sketchKeysBusy.current || active) return;
       if (!viewReady) {
         log("info", lang === "zh-CN" ? "推拉请切换至未裁切的单透视视图。" : "Use an unclipped single Perspective view for Push/Pull.");
         return;
@@ -13045,6 +13050,7 @@ export default function App() {
         log("info", lang === "zh-CN" ? "精确实体请使用 ExactResize。" : "Use ExactResize for an exact solid.");
         return;
       }
+      if (pencilReady) cancelInteractiveSession();
       return armSketchPushPull(() => ({
         profile: viewportInteractionProfile(), session: documentStore.session, revision: documentStore.revision,
         registry: exactRegistry.current, mode: rhinoOptionsRef.current.modelingAids.pushPullMode,
