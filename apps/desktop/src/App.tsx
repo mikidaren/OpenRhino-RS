@@ -12734,7 +12734,9 @@ export default function App() {
       }
       if (isEnter || isSpace) {
         e.preventDefault();
-        a.repeatLast();
+        // A held confirm key must not execute a second command after a mode
+        // transition. Each action needs a fresh press.
+        if (!e.repeat) a.repeatLast();
         return;
       }
       if (isDelete || isBackspace) {

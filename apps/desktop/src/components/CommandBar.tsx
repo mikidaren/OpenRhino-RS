@@ -478,13 +478,13 @@ export default function CommandBar({
 
     if (key === " " || key === "Spacebar" || e.code === "Space") {
       e.preventDefault();
-      handleSpace(e);
+      if (!e.repeat) handleSpace(e);
       return;
     }
 
     if (key === "Enter" || e.code === "NumpadEnter") {
       e.preventDefault();
-      submitCurrent();
+      if (!e.repeat) submitCurrent();
       return;
     }
 

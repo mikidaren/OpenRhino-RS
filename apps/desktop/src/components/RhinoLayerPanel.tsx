@@ -661,6 +661,12 @@ export function RhinoLayerPanel({
       >
         {filtered.map((layer) => {
           const isActive = layer.name === activeLayer;
+          const canMakeCurrent = !isActive && layer.visible && !layer.locked;
+          const makeCurrentHint = !layer.visible
+            ? (zh ? "先显示该图层" : "Show this layer first")
+            : layer.locked ? (zh ? "先解锁该图层" : "Unlock this layer first")
+            : isActive ? (zh ? "当前图层" : "Current layer")
+            : (zh ? "设为当前图层" : "Set current layer");
           const count = objectCounts[layer.name] ?? 0;
           const selectable = canSelectObjects(layer);
           const total = zh ? `${layer.name}：共 ${count} 个对象` : `${layer.name}: ${count} total`;
@@ -694,11 +700,11 @@ export function RhinoLayerPanel({
               {/* Active checkmark */}
               <button
                 type="button"
-                title={isActive ? (zh ? "当前图层" : "Current layer") : zh ? "设为当前图层" : "Set current layer"}
+                title={makeCurrentHint}
                 aria-label={`${isActive ? (zh ? "当前图层" : "Current layer") : zh ? "设为当前图层" : "Set current layer"}: ${layer.name}`}
                 aria-pressed={isActive}
+                disabled={!canMakeCurrent}
                 onClick={() => onSelectActiveLayer(layer.name)}
-                onDoubleClick={() => onSelectActiveLayer(layer.name)}
                 style={{
                   display: "inline-flex",
                   alignItems: "center",
@@ -721,14 +727,10 @@ export function RhinoLayerPanel({
               {/* Name — click / double-click sets the active layer */}
               <button
                 type="button"
-                title={
-                  isActive
-                    ? `${layer.name} — ${zh ? "当前图层" : "current layer"}`
-                    : `${layer.name} — ${zh ? "单击设为当前图层" : "click to make current"}`
-                }
+                title={`${layer.name} — ${makeCurrentHint}`}
                 aria-label={layer.name}
+                disabled={!canMakeCurrent}
                 onClick={() => onSelectActiveLayer(layer.name)}
-                onDoubleClick={() => onSelectActiveLayer(layer.name)}
                 style={{
                   display: "flex",
                   alignItems: "center",
