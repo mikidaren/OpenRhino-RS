@@ -594,7 +594,11 @@ export function findOsnapHit(
 
   /* Near/Int/Perp/Tan are solved on curve segments near the cursor. */
   const segments = ctx.snapSegments ?? [];
-  const wantSolve = enabled("Near") || enabled("Int") || (enabled("Perp") && prev !== null);
+  // Near is last in OSNAP_ORDER and does not affect the discrete slack
+  // budget. Any admitted discrete point guarantees a discrete winner,
+  // even if a subsequent segment-derived Int/Perp/Tan beats that point.
+  const solveNear = enabled("Near") && nearestDiscrete2 === Infinity;
+  const wantSolve = solveNear || enabled("Int") || (enabled("Perp") && prev !== null);
   if (wantSolve && segments.length > 0) {
     /* Cursor reference on the pane's construction plane. */
     const ndc = new THREE.Vector2(
@@ -642,7 +646,7 @@ export function findOsnapHit(
       window.splice(lo, 0, { seg, dist });
     }
 
-    if (enabled("Near")) {
+    if (solveNear) {
       for (const r of window) {
         const nearest=projectedNearSegment(r.seg,pane.camera,{x:pointerX,y:pointerY},paneRect);
         const hit=nearest && projectHit(nearest.point);
