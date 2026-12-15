@@ -83,6 +83,7 @@ const ROOT_STYLE: CSSProperties = {
 
 const TOOLBAR_STYLE: CSSProperties = {
   display: "flex",
+  flexWrap: "wrap",
   alignItems: "center",
   gap: 4,
   padding: "5px 6px",

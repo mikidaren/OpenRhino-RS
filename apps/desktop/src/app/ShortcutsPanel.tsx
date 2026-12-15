@@ -96,7 +96,9 @@ export default function ShortcutsPanel({ lang = "en" }: { lang?: AppLanguage }) 
   );
 
   const rowStyle: CSSProperties = {
-    display: "flex",
+    display: "grid",
+    gridTemplateColumns: "minmax(0, min(128px, 47%)) minmax(0, 1fr)",
+    overflowWrap: "anywhere",
     gap: 8,
     padding: "4px 2px",
     borderBottom: "1px solid var(--line)",
@@ -144,7 +146,7 @@ export default function ShortcutsPanel({ lang = "en" }: { lang?: AppLanguage }) 
           <div style={headStyle}>{zh ? "鼠标" : "Mouse"}</div>
           {mouse.map(([k, d]) => (
             <div key={k} style={rowStyle}>
-              <span style={{ fontFamily: "var(--mono)", color: "var(--amber)", flex: "none", minWidth: 128 }}>{k}</span>
+              <span style={{ fontFamily: "var(--mono)", color: "var(--amber)" }}>{k}</span>
               <span style={{ color: "var(--text-1)" }}>{d}</span>
             </div>
           ))}
@@ -155,7 +157,7 @@ export default function ShortcutsPanel({ lang = "en" }: { lang?: AppLanguage }) 
           <div style={headStyle}>Keyboard</div>
           {keys.map(([k, d]) => (
             <div key={k} style={rowStyle}>
-              <span style={{ fontFamily: "var(--mono)", color: "var(--amber)", flex: "none", minWidth: 128 }}>{k}</span>
+              <span style={{ fontFamily: "var(--mono)", color: "var(--amber)" }}>{k}</span>
               <span style={{ color: "var(--text-1)" }}>{d}</span>
             </div>
           ))}
@@ -166,7 +168,7 @@ export default function ShortcutsPanel({ lang = "en" }: { lang?: AppLanguage }) 
           <div style={headStyle}>Command Aliases ({aliases.length})</div>
           {aliases.map((s) => (
             <div key={s.name} style={rowStyle}>
-              <span style={{ fontFamily: "var(--mono)", color: "#8fe3a8", flex: "none", minWidth: 128 }}>
+              <span style={{ fontFamily: "var(--mono)", color: "#8fe3a8" }}>
                 {s.name} <span style={{ color: "var(--text-3)" }}>[{s.aliases.join("] [")}]</span>
               </span>
               <span style={{ color: "var(--text-1)" }}>{s.summary}</span>
@@ -179,7 +181,7 @@ export default function ShortcutsPanel({ lang = "en" }: { lang?: AppLanguage }) 
           <div style={headStyle}>Command Shortcuts</div>
           {specs.map((s) => (
             <div key={s.name} style={rowStyle}>
-              <span style={{ fontFamily: "var(--mono)", color: "var(--amber)", flex: "none", minWidth: 128 }}>
+              <span style={{ fontFamily: "var(--mono)", color: "var(--amber)" }}>
                 {s.shortcut}
               </span>
               <span style={{ color: "var(--text-1)" }}>

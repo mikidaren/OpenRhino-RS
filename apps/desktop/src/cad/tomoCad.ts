@@ -1234,7 +1234,11 @@ export function parseDxfText(dxfText: string): CadParsedDocument {
     "已跳过含非等比、翻转或倾斜变换的嵌套块。Skipped nested INSERT references with nonuniform, mirrored or tilted transforms.",
   );
 
-  const bounds = computeBounds(entities, insunitsToMeters(insunits));
+  // Missing references have no geometry; their nominal anchors must not
+  // skew survey warnings or opt-in origin relocation. Keep them in entities
+  // so scene conversion still reports each missing reference.
+  const bounds = computeBounds(entities.filter(e => e.kind !== "INSERT" ||
+    (e.blockName && Object.prototype.hasOwnProperty.call(blocks, e.blockName))), insunitsToMeters(insunits));
   return {
     acadVersion,
     insunits,

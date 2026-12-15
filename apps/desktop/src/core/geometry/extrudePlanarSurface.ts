@@ -72,6 +72,12 @@ function patchRim(mesh: TriMeshData, face?: SubObjectSelection | null) {
   return { points:rim.map(i=>toVec3(vertices[i])), normal:plane.z, area };
 }
 
+/** Offer the height prompt only for a source the same extrusion can use.
+ * Construction and the height/direction checks still happen on submission. */
+export function validatePlanarExtrusionSource(source: TriMeshData, face?: SubObjectSelection | null): void {
+  patchRim(source,face);
+}
+
 /** Signed height in model metres. Only an explicit vector overrides the
  * actual surface normal. Both commands share the same cap/wall builder. */
 export function extrudePlanarSurface(

@@ -1,6 +1,6 @@
 import { extractCoplanarFaceRegion } from "../../rhino/arch";
 import { emptyMeshData, type Pt } from "./math";
-import { extrudePlanarSurface } from "./extrudePlanarSurface";
+import { extrudePlanarSurface, validatePlanarExtrusionSource } from "./extrudePlanarSurface";
 import { expect, it } from "vitest";
 import { hasClosedTriangleShell } from "../meshVolumeGate";
 import { executeGapFillR67Command } from "./gapFillR67";
@@ -79,4 +79,16 @@ it("declines malformed, coincident, disjoint, folded or tangent input rather tha
   for (const source of [folded,disjoint,{...mesh,indices:[0,1,2,3,4,-1]},
       {...mesh,indices:[0,1,2,0,1,2]},{...mesh,indices:mesh.indices.slice(0,5)}])
     expect(()=>extrudePlanarSurface(source,2)).toThrow();
+});
+
+it("preflights the exact source region before requesting a distance", () => {
+  const owner={...makeBox(6,4,3,{x:0,y:0,z:1.5}),id:"box"};
+  const face=extractCoplanarFaceRegion(owner,0)!;
+  const source=plane();
+  const before=structuredClone({owner,source});
+  expect(()=>validatePlanarExtrusionSource(source)).not.toThrow();
+  expect(()=>validatePlanarExtrusionSource(owner,face)).not.toThrow();
+  expect(()=>validatePlanarExtrusionSource(owner)).toThrow(/open planar face/);
+  expect(()=>validatePlanarExtrusionSource(owner,{...face,meshId:"stale"})).toThrow();
+  expect({owner,source}).toEqual(before);
 });
