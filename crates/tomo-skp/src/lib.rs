@@ -1182,6 +1182,71 @@ mod tests {
     }
 
     #[test]
+    fn native_visibility_ancestors_and_siblings() {
+        use openskp::{DefinitionOptions, FaceOptions, GroupOptions, InstanceOptions, PolylineOptions};
+        use openskp::create_vff::{create_vff, VffCreateOptions};
+        let mut b = create_vff(VffCreateOptions::default()).unwrap();
+        let visible = b.add_layer("Visible", None, false, &[]).unwrap() as i32;
+        let off = b.add_layer("Off", None, true, &[]).unwrap() as i32;
+        let mut leaf = b.add_component_definition("Leaf", &DefinitionOptions::default()).unwrap();
+        leaf.add_face(&[[0.,0.,0.],[10.,0.,0.],[0.,10.,0.]], &FaceOptions {
+            layer: Some(visible), ..Default::default()
+        }).unwrap();
+        leaf.add_polyline(&[[0.,0.,10.],[10.,0.,10.]], &PolylineOptions {
+            layer: Some(visible), ..Default::default()
+        }).unwrap();
+        let leaf = leaf.close().unwrap();
+        // Two parent groups share the same visible leaf definition. The tag
+        // belongs to the parent placement, not to its child or definition.
+        for (x, tag, hidden) in [(100., off, false), (200., visible, true), (300., visible, false)] {
+            let mut parent = b.add_group(&GroupOptions {
+                name: Some("Parent".into()), translation: [x,0.,0.],
+                layer: Some(tag), hidden, ..Default::default()
+            }).unwrap();
+            parent.add_instance(&leaf, &InstanceOptions {
+                name: Some("Child".into()), translation: [10.,20.,30.],
+                layer: Some(visible), ..Default::default()
+            }).unwrap();
+            parent.close().unwrap();
+        }
+        b.add_instance(&leaf, &InstanceOptions {
+            name: Some("Child".into()), translation: [400.,20.,30.],
+            layer: Some(visible), ..Default::default()
+        }).unwrap();
+        // Independent root loose edge on a closed tag and an actually hidden edge.
+        b.add_polyline(&[[500.,0.,0.],[510.,0.,0.]], &PolylineOptions {
+            layer: Some(off), ..Default::default()
+        }).unwrap();
+        b.add_polyline(&[[600.,0.,0.],[610.,0.,0.]], &PolylineOptions {
+            layer: Some(visible), hidden_edges: true, ..Default::default()
+        }).unwrap();
+        let bytes = b.to_bytes().unwrap();
+        let normal = import_skp_bytes(&bytes, &SkpImportOptions::default()).unwrap();
+        let all_tags = import_skp_bytes(&bytes, &SkpImportOptions {
+            include_hidden_layers: true, ..Default::default()
+        }).unwrap();
+        fn origins(scene: &SkpImportPayload) -> (Vec<i64>,Vec<i64>) {
+            let mut meshes: Vec<_> = scene.meshes.iter().map(|m| (m.positions.iter().map(|p|p[0]).fold(f64::INFINITY,f64::min)/0.0254).round() as i64).collect();
+            let mut curves: Vec<_> = scene.curves.iter().map(|c| (c.points.iter().map(|p|p[0]).fold(f64::INFINITY,f64::min)/0.0254).round() as i64).collect();
+            meshes.sort(); curves.sort(); (meshes,curves)
+        }
+        eprintln!("VISIBILITY default={:?} all_tags={:?}", origins(&normal), origins(&all_tags));
+        assert_eq!(origins(&normal), (vec![310,400], vec![310,400]));
+        assert_eq!(origins(&all_tags), (vec![110,310,400], vec![110,310,400,500]));
+        assert!(normal.meshes.iter().all(|m| m.layer=="Visible"));
+        assert!(normal.curves.iter().all(|c| c.layer=="Visible"));
+        for m in &normal.meshes {
+            assert!(m.positions.iter().all(|p| p[1]>=20.*0.0254-1e-6 && p[1]<=30.*0.0254+1e-6 && (p[2]-30.*0.0254).abs()<1e-6));
+        }
+        let vertices = normal.meshes.iter().map(|m|m.positions.len()).sum::<usize>() +
+            normal.curves.iter().map(|c|c.points.len()).sum::<usize>();
+        let triangles = normal.meshes.iter().map(|m|m.indices.len()/3).sum();
+        let budget = SkpImportOptions { max_vertices: vertices, max_triangles: triangles, ..Default::default() };
+        assert_eq!(origins(&import_skp_bytes(&bytes,&budget).unwrap()), origins(&normal));
+        assert!(normal.warnings.iter().any(|w|w.contains("visibility")));
+    }
+
+    #[test]
     fn t22_budget_overflow_rejected() {
         let opts = SkpImportOptions {
             max_vertices: 1,
