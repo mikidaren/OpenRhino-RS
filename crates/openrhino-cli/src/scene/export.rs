@@ -4,11 +4,11 @@ use std::collections::HashMap;
 use std::path::Path;
 
 use openrhino_blueprint::{evaluate_graph, BlueprintGraph, NodeInstance, PinValue};
-use openrhino_geom::{io, mesh_volume_and_area, TriMesh, Vec3};
+use openrhino_geom::{io, mesh_volume_and_area, Curve, CurveKind, TriMesh, Vec3};
 use openrhino_nurbs::{ControlPoint, NurbsSurface};
 use serde_json::{json, Value};
 
-use super::{bbox_value, ensure_parent, extension, CliResult, SceneDoc};
+use super::{bbox_value, ensure_parent, extension, CliResult, LayerState, SceneDoc};
 
 impl SceneDoc {
     /// Export by file extension: `.step/.stp`, `.iges/.igs`, `.obj`, `.stl`
@@ -474,15 +474,110 @@ pub fn load_any_json(path: &Path) -> CliResult<SceneDoc> {
     doc_from_json_value(&value)
 }
 
+/// Read native SKP geometry with the same decoder and metre/Z-up contract as
+/// the library. Keep the report separate from the existing SceneDoc schema.
+fn load_skp_scene(path: &Path, include_hidden_layers: bool) -> CliResult<(SceneDoc, Value)> {
+    let bytes = std::fs::read(path)
+        .map_err(|e| format!("failed to read {}: {e}", path.display()))?;
+    let metadata = tomo_skp::inspect_skp_bytes(&bytes)
+        .map_err(|e| format!("failed to inspect SKP {}: {e}", path.display()))?;
+    let opts = tomo_skp::SkpImportOptions { include_hidden_layers, ..Default::default() };
+    let payload = tomo_skp::import_skp_bytes(&bytes, &opts).map_err(|e| {
+        format!("failed to import SKP {}: {e}; metadata={}", path.display(), json!(metadata))
+    })?;
+    let mut skipped = payload.skipped;
+    let mut warnings = payload.warnings;
+    let mut meshes = Vec::new();
+    let mut curves = Vec::new();
+    let mut curve_layers = Vec::new();
+    for source in payload.meshes {
+        // A primitive can survive decoding with no nondegenerate faces.
+        // Such vertices alone are not a successful mesh import.
+        if source.indices.is_empty() {
+            let reason = "no valid triangles remain in primitive".to_string();
+            warnings.push(format!("SKP mesh {}: {reason}", source.name));
+            skipped.push(tomo_skp::SkpSkippedItem {
+                kind: "emptyMesh".into(), name: source.name, reason,
+            });
+            continue;
+        }
+        let mut mesh = TriMesh::new(source.name);
+        mesh.layer = source.layer;
+        mesh.color = source.color;
+        mesh.opacity = source.opacity as f32;
+        // These positions have already passed the native Float32 guard.
+        // No recentering or second unit conversion.
+        mesh.positions = source.positions.into_iter().map(|p| p.map(|x| x as f32)).collect();
+        mesh.normals = source.normals.into_iter().map(|p| p.map(|x| x as f32)).collect();
+        mesh.indices = source.indices;
+        mesh.edges = source.edges.into_iter().map(|p| p.map(|x| x as f32)).collect();
+        meshes.push(mesh);
+    }
+    for source in payload.curves {
+        if source.points.len() < 2 || source.points.iter().all(|p| *p == source.points[0]) {
+            let reason = "curve has fewer than two distinct points".to_string();
+            warnings.push(format!("SKP curve {}: {reason}", source.name));
+            skipped.push(tomo_skp::SkpSkippedItem {
+                kind: "emptyCurve".into(), name: source.name, reason,
+            });
+            continue;
+        }
+        curve_layers.push(json!({"index": curves.len(), "layer": source.layer, "name": source.name}));
+        curves.push(Curve {
+            points: source.points.into_iter().map(|p| Vec3::new(p[0],p[1],p[2])).collect(),
+            closed: source.closed,
+            kind: CurveKind::Polyline,
+        });
+    }
+    let mut doc = SceneDoc::from_parts(meshes, curves);
+    doc.layers = payload.layers.into_iter().map(|layer| LayerState {
+        name: layer.name, visible: layer.visible, locked: false, color: Some(layer.color),
+    }).collect();
+    let report = json!({
+        "metadata": metadata,
+        "units": "metres",
+        "up_axis": "Z",
+        "include_hidden_layers": include_hidden_layers,
+        "skipped_count": skipped.len(),
+        "skipped_count_unit": "diagnostic records (not unique objects)",
+        "skipped": skipped,
+        "warnings": warnings,
+        // SceneDoc Curve has no layer field; retain source association in the CLI report.
+        "curve_layers": curve_layers,
+    });
+    if doc.meshes.is_empty() && doc.curves.is_empty() {
+        return Err(format!("SKP import rejected: no usable geometry in {}; skp={report}", path.display()));
+    }
+    Ok((doc, report))
+}
+
+fn load_any_with_skp_report(path: &Path, include_hidden_layers: bool) -> CliResult<(SceneDoc, Option<Value>)> {
+    if extension(path) == "skp" {
+        let (doc, report) = load_skp_scene(path, include_hidden_layers)?;
+        Ok((doc, Some(report)))
+    } else if include_hidden_layers {
+        Err("--include-hidden-layers applies only to SKP inputs".into())
+    } else {
+        Ok((load_any(path, None)?, None))
+    }
+}
+
 /// Load a scene from any supported input: `.json` (scene or blueprint),
 /// `.step`/`.stp`, `.obj`, `.stl`, `.off`, `.dxf`, `.gltf`/`.glb`,
-/// `.ply`, `.3dm`, `.svg` (curves), `.iges`/`.igs` (native IGES).
+/// `.ply`, `.3dm`, `.svg` (curves), `.iges`/`.igs` (native IGES), `.skp`.
 ///
 /// The `_legacy` parameter is retained for call-site arity compatibility
 /// and is ignored; all import/export here is native.
 pub fn load_any(path: &Path, _legacy: Option<&str>) -> CliResult<SceneDoc> {
     match extension(path).as_str() {
         "json" => load_any_json(path),
+        "skp" => {
+            let (doc, report) = load_skp_scene(path, false)?;
+            if report["skipped_count"] != 0 || report["warnings"].as_array().is_some_and(|a| !a.is_empty()) {
+                eprintln!("{}", json!({"skp": report}));
+            }
+            Ok(doc)
+        }
         "obj" => {
             let meshes = io::import_obj(path)
                 .map_err(|e| format!("failed to import OBJ {}: {e}", path.display()))?;
@@ -576,7 +671,7 @@ pub fn load_any(path: &Path, _legacy: Option<&str>) -> CliResult<SceneDoc> {
             Ok(SceneDoc::from_parts(Vec::new(), curves))
         }
         other => Err(format!(
-            "unsupported input format '.{other}' for {}; supported: json, step, stp, iges, igs, obj, stl, off, dxf, gltf, glb, ply, svg, 3dm",
+            "unsupported input format '.{other}' for {}; supported: json, step, stp, iges, igs, obj, stl, off, dxf, gltf, glb, ply, svg, 3dm, skp",
             path.display()
         )),
     }
@@ -603,7 +698,16 @@ pub fn inspect_with_preview(
     height: Option<f64>,
     sections: Option<&[f64]>,
 ) -> CliResult<Value> {
-    let doc = load_any(path, None)?;
+    inspect_with_skp_options(path, height, sections, false)
+}
+
+pub fn inspect_with_skp_options(
+    path: &Path,
+    height: Option<f64>,
+    sections: Option<&[f64]>,
+    include_hidden_layers: bool,
+) -> CliResult<Value> {
+    let (doc, report) = load_any_with_skp_report(path, include_hidden_layers)?;
     let mut objects: Vec<Value> = Vec::new();
     for (index, mesh) in doc.meshes.iter().enumerate() {
         let (volume, area) = mesh_volume_and_area(mesh);
@@ -640,6 +744,7 @@ pub fn inspect_with_preview(
         map.insert("path".to_string(), json!(path.display().to_string()));
         map.insert("format".to_string(), json!(extension(path)));
         map.insert("objects".to_string(), json!(objects));
+        if let Some(report) = report { map.insert("skp".into(), report); }
         if let Some(h) = height {
             let report = super::extrusion::preview(&doc.curves, h)?;
             map.insert("extrusion_preview".to_string(), report);
@@ -660,10 +765,28 @@ pub fn convert_file(
     output: &Path,
     _legacy: Option<&str>,
 ) -> CliResult<Value> {
-    let doc = load_any(input, None)?;
+    convert_file_with_skp_options(input, output, false)
+}
+
+pub fn convert_file_with_skp_options(
+    input: &Path,
+    output: &Path,
+    include_hidden_layers: bool,
+) -> CliResult<Value> {
+    let (doc, report) = load_any_with_skp_report(input, include_hidden_layers)?;
+    if let Some(ref report) = report {
+        // The existing writers for these formats receive meshes only.
+        // Do not report a conversion as successful if they would drop curves.
+        if !doc.curves.is_empty() && matches!(extension(output).as_str(),
+            "obj" | "stl" | "gltf" | "glb" | "ply" | "off" | "dae" | "x3d") {
+            return Err(format!("SKP conversion refused: output format .{} would omit {} curves; use .json to retain both meshes and curves; skp={report}",
+                extension(output), doc.curves.len()));
+        }
+    }
     doc.export_to(output)?;
     let mut value = doc.summary();
     if let Value::Object(map) = &mut value {
+        if let Some(report) = report { map.insert("skp".into(), report); }
         map.insert("input".to_string(), json!(input.display().to_string()));
         map.insert("output".to_string(), json!(output.display().to_string()));
         map.insert(
