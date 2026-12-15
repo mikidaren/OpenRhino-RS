@@ -5,6 +5,7 @@ import { inferSketchPencilAxis, pencilAxisGridPoint, PENCIL_AXIS_COLORS, visible
 import { PointerOwner } from "../viewport/pointerOwner";
 import { isFaceCopyGrip, type FaceCopyGripLease } from "../viewport/faceCopyGrip";
 import { surfaceExtrudeAxisMask, type SurfaceExtrudeAxis, type SurfaceExtrudeHost, type SurfaceExtrudeLease } from "../viewport/surfaceExtrude";
+import { canSketchPullReplace } from "../viewport/sketchKeys";
 import { installSketchPull, type SketchPullHost } from "../viewport/sketchPullInput";
 import type { ExactNormalDrag } from "../app/rhino/exactRequest";
 import type { PushPullEdit } from "../app/rhino/pushPullEdit";
@@ -3271,10 +3272,10 @@ export default function Viewport3D({
     const pull = installSketchPull(canvas, {
       owner: pointerOwner,
       host: () => sketchPullRef.current,
-      key() {
+      key(starting) {
         if (layoutRef.current !== "single" || cameraPresetRef.current !== "perspective" ||
             turntableRef.current || clippingPlaneRef.current?.enabled || clippingSectionsRef.current?.some(s=>s.enabled) ||
-            gumballNumericRef.current || sessionRef.current) return "";
+            gumballNumericRef.current || (sessionRef.current && !(starting && canSketchPullReplace(sessionRef.current)))) return "";
         const camera = panesRef.current.get("perspective")?.camera;
         const pose = pickCameraKey("perspective");
         return camera && pose ? camera.uuid + "," + pose : "";

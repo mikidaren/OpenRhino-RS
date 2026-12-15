@@ -1,5 +1,5 @@
 import { expect, it } from "vitest";
-import { sketchKey } from "./sketchKeys";
+import { canSketchPullReplace, sketchKey } from "./sketchKeys";
 
 it("starts or switches ordinary viewport tools, never acting as the Push/Pull picker", () => {
   for (const [key, name] of [["l", "Line"], ["R", "Rectangle"], ["c", "Circle"], ["m", "Move"], ["Q", "Rotate"], ["s", "Scale"]]) {
@@ -23,4 +23,12 @@ it("does not claim modified, handled or IME input", () => {
   for (const extra of [{ctrlKey:true}, {metaKey:true}, {altKey:true}, {shiftKey:true},
     {defaultPrevented:true}, {isComposing:true}, {keyCode:229}, {key:"Process", code:"KeyL"}])
     expect(sketchKey({key:"l", ...extra}, "idle")).toBeNull();
+});
+
+it("hands Push/Pull only an unanchored SketchUp Pencil", () => {
+  const ready={commandName:"Line",sketchPencil:true,pickedPoints:[]};
+  expect(canSketchPullReplace(ready)).toBe(true);
+  expect(canSketchPullReplace({...ready,pickedPoints:[[0,0,0]]})).toBe(false);
+  expect(canSketchPullReplace({...ready,sketchPencil:false})).toBe(false);
+  expect(canSketchPullReplace({...ready,commandName:"Rectangle"})).toBe(false);
 });
