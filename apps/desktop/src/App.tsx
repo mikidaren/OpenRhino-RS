@@ -1,3 +1,4 @@
+import { tomoAiCommandPrompt } from "./ai/commandPrompt";
 import { namedLayerTarget, stageCurrentLayerMove } from "./app/rhino/currentLayerMove";
 import { drawingInputNotice } from "./ai/drawingIntent";
 import { MAX_ELEVATION_MESHES } from "./ai/selectedElevation";
@@ -5368,7 +5369,8 @@ export default function App() {
 
   /* ---------------- command execution ---------------- */
   const executeParsedBody = useCallback(
-    async (parsed: ParsedCommand, pending?: PendingExplicitEdit): Promise<void> => {
+    async (parsed: ParsedCommand, pending?: PendingExplicitEdit, ownsAiSession?: () => boolean): Promise<void> => {
+      if (ownsAiSession?.() === false) return;
       const spec: RhinoCommandSpec = parsed.spec;
       const name = spec.name;
       const pendingEditCurrent = () => !pending || (!pending.cancelled && pending.session === documentStore.session);
@@ -5486,7 +5488,8 @@ export default function App() {
         }
         const valid = capturePackValidity();
         const units = rhinoOptionsRef.current.units;
-        const current = () => valid() && subObjectRef.current === face && units === rhinoOptionsRef.current.units &&
+        const current = () => ownsAiSession?.() !== false && valid() &&
+          subObjectRef.current === face && units === rhinoOptionsRef.current.units &&
           editableFaceSource(id, readFaceDocument(id)) === source && !interactiveSessionRef.current && !exactRegistry.current;
         const args = parsed.hasExplicitArgs ? surfaceExtrusionArgs(parsed.rawArgs, units) : null;
         if (parsed.hasExplicitArgs && !args) {
@@ -5720,6 +5723,7 @@ export default function App() {
         reflectSubDCage,
         subdCageToMesh,
       } = await loadSubdModule();
+      if (ownsAiSession?.() === false) return;
 
       // Route native SubD operations before generic mesh compatibility packs.
       if (name === "ToggleSubDFaceEdgeVertex") {
@@ -5946,6 +5950,7 @@ export default function App() {
         unweldMesh,
         weldMesh,
       } = await loadLazyViewportOps();
+      if (ownsAiSession?.() === false) return;
       const {
         clippingSectionPlane,
         computeAutoCPlane,
@@ -5956,7 +5961,7 @@ export default function App() {
         shrinkWrapMeshes,
         updateClippingSectionDrawing,
       } = await loadRhino8Module();
-      if (!pendingEditCurrent()) return;
+      if (!pendingEditCurrent() || ownsAiSession?.() === false) return;
 
       /* ---- Q-16B: .openrhino.json project Save / SaveAs / Open ----
          Intercepted before every gap-fill pack (R6-11B also lists SaveAs)
@@ -7846,7 +7851,7 @@ export default function App() {
       /* ---- Primitives (Box/Cylinder/Sphere/Cone/Torus/Plane) ---- */
       const primKind = PRIMITIVE_KINDS[name];
       if (primKind) {
-        if (!pendingEditCurrent()) return;
+        if (!pendingEditCurrent() || ownsAiSession?.() === false) return;
         const mesh = createPrimitiveMesh(primKind, { ...options });
         finishCreatedMesh(mesh, name, MESH_COLORS[name]);
         return;
@@ -10610,15 +10615,22 @@ export default function App() {
         };
 
         if (name === "RhinoAI") {
-          const promptText = findOptString(options, ["Prompt", "Text", "Description"]) ?? "";
+          const promptText = tomoAiCommandPrompt(parsed.rawArgs,
+            findOptString(options, ["Prompt", "Text", "Description"]) ?? "");
+          if (promptText === null) {
+            log("error", rhinoOptionsRef.current.appearance.language === "zh-CN"
+              ? "RhinoAI：请用一对引号括住完整提示词，或在面板里输入。"
+              : "RhinoAI: enclose the whole prompt in matching quotes, or enter it in the panel.");
+            return;
+          }
           rhinoAISignalSeqRef.current += 1;
-          setRhinoAISignal({ seq: rhinoAISignalSeqRef.current, prompt: promptText });
+          setRhinoAISignal({ seq: rhinoAISignalSeqRef.current, prompt: promptText, session: documentStore.session });
           setRhinoAIOpen(true);
           const drawingNotice = drawingInputNotice(promptText, rhinoOptionsRef.current.appearance.language === "zh-CN");
           log(
             drawingNotice ? "info" : "result",
             drawingNotice ?? (promptText
-              ? `RhinoAI: panel opened — script generated for “${promptText}” (press Run in the panel).`
+              ? `RhinoAI: panel opened. Review the local plan before applying it.`
               : "RhinoAI: assistant panel opened — describe CAD in words, then Run."),
           );
           return;
@@ -11384,11 +11396,12 @@ export default function App() {
 
   // Explicit primitive creation is already authorized; an interactive
   // point picker has not committed anything and does not block Save.
-  const executeParsed = useCallback(async (parsed: ParsedCommand): Promise<void> => {
-    if (!parsed.hasExplicitArgs || !PRIMITIVE_KINDS[parsed.spec.name]) return executeParsedBody(parsed);
+  const executeParsed = useCallback(async (parsed: ParsedCommand, ownsAiSession?: () => boolean): Promise<void> => {
+    if (ownsAiSession?.() === false) return;
+    if (!parsed.hasExplicitArgs || !PRIMITIVE_KINDS[parsed.spec.name]) return executeParsedBody(parsed, undefined, ownsAiSession);
     const edit = { session: documentStore.session, name: parsed.spec.name, cancelled: false };
     pendingExplicitEdits.current.add(edit);
-    try { await executeParsedBody(parsed, edit); }
+    try { await executeParsedBody(parsed, edit, ownsAiSession); }
     finally { pendingExplicitEdits.current.delete(edit); }
   }, [documentStore, executeParsedBody]);
 
@@ -11456,7 +11469,8 @@ export default function App() {
   const wallToolBusy = useRef(false);
   wallToolBusy.current = !!(revolveUI.active || loft.active || knifeUI.active || matchUI.active || softCreasePreview || activePrompt);
   const executeRawSingle = useCallback(
-    async (raw: string, inMacro = false): Promise<void> => {
+    async (raw: string, inMacro = false, ownsAiSession?: () => boolean): Promise<void> => {
+      if (ownsAiSession?.() === false) return;
       const text = raw.trim();
       if (!text) {
         repeatLast();
@@ -11669,7 +11683,7 @@ export default function App() {
         : copyOnly ? { ...parsed, hasExplicitArgs: false } : parsed;
       lastExecutedRef.current = { ...toExecute, options: { ...toExecute.options } };
       setLastCommand(parsed.spec.name);
-      await executeParsed(toExecute);
+      await executeParsed(toExecute, ownsAiSession);
     },
     [commit, dispatchExact, readExact, readWall, cancelEdgeFilter, allMeshesNow, applySunStudyCommand, executeParsed, handleLayerStateCommand, handlePluginCommand, log, repeatLast],
   );
@@ -11681,7 +11695,8 @@ export default function App() {
      submission still repeats the last command (Enter/Space repeat).
      This is the CommandBar submit handler path (onExecuteRaw). */
   const executeRaw = useCallback(
-    async (raw: string, manual = false): Promise<void> => {
+    async (raw: string, manual = false, ownsAiSession?: () => boolean): Promise<void> => {
+      if (ownsAiSession?.() === false) return;
       const segments = parseRhinoMacro(raw);
       const aliases = rhinoOptionsRef.current.customAliases;
       if (segments.length === 1) {
@@ -11761,12 +11776,12 @@ export default function App() {
         // Q-19B: inMacro = segments.length > 1 — every macro segment runs
         // with explicit (default) args so none stalls on the prompt.
         for (const segment of segments) {
-          await executeRawSingle(segment, true);
-          if (intent.stopped) return;
+          await executeRawSingle(segment, true, ownsAiSession);
+          if (intent.stopped || ownsAiSession?.() === false) return;
         }
       } else {
         for (const segment of segments) {
-          await executeRawSingle(segment);
+          await executeRawSingle(segment, false, ownsAiSession);
         }
       }
     },
@@ -12023,6 +12038,19 @@ export default function App() {
     prepareSelectedMove(prompt,readAiMove,patch=>commit(patch)),[commit,readAiMove]);
   const eligibleAiBlock = useMemo(() => rhinoAIOpen ? selectedMoveLabel(readAiMove()) : null,
     [rhinoAIOpen,readAiMove]);
+  const aiDocumentSession = documentStore.session;
+  const aiPanelGeneration = useRef({ session: aiDocumentSession, key: 0 });
+  if (aiPanelGeneration.current.session !== aiDocumentSession) {
+    aiPanelGeneration.current = { session: aiDocumentSession, key: aiPanelGeneration.current.key + 1 };
+  }
+  const aiDocumentIsCurrent = () => documentStore.session === aiDocumentSession;
+  // App owns the final write check, including the gap before React replaces
+  // an old AI panel after New/Open. A same-session Box needs no selection.
+  const runAiCommand = (cmd: string) => {
+    if (!aiDocumentIsCurrent()) return false;
+    void executeRaw(cmd, false, aiDocumentIsCurrent);
+    return true;
+  };
 
   const startBlockGumball = useCallback((ids:string[])=>{
     // Loose-object transforms resolve IDs at release. A reopened file can
@@ -14190,11 +14218,13 @@ export default function App() {
 
       <DeferredPanel open={rhinoAIOpen}>
         <RhinoAIPanel
+          key={aiPanelGeneration.current.key}
           open={rhinoAIOpen}
           onClose={() => setRhinoAIOpen(false)}
-          onRunCommand={runCommand}
+          onRunCommand={runAiCommand}
+          isCurrentProject={aiDocumentIsCurrent}
           language={lang}
-          promptSignal={rhinoAISignal}
+          promptSignal={rhinoAISignal?.session === aiDocumentSession ? rhinoAISignal : null}
           courtyardPair={courtyardPair}
           selectedOutline={rhinoAIOpen && !selectedMeshIds.length && selectedCurveIds.length === 1
             ? sceneCurves.find(c => c.id === selectedCurveIds[0]) : undefined}

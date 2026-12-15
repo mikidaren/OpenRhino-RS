@@ -1,5 +1,5 @@
 export interface PlanRequestGate {
-  begin(): number;
+  begin(ownsRequest?: () => boolean): number;
   invalidate(): void;
   isCurrent(id: number): boolean;
 }
@@ -11,16 +11,19 @@ export interface PlanRequestGate {
  */
 export function createPlanRequestGate(): PlanRequestGate {
   let current = 0;
+  let owner: (() => boolean) | undefined;
   return {
-    begin(): number {
+    begin(ownsRequest?: () => boolean): number {
       current += 1;
+      owner = ownsRequest;
       return current;
     },
     invalidate(): void {
       current += 1;
+      owner = undefined;
     },
     isCurrent(id: number): boolean {
-      return id > 0 && id === current;
+      return id > 0 && id === current && owner?.() !== false;
     },
   };
 }

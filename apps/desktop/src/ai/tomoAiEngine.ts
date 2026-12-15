@@ -1,3 +1,4 @@
+import { simpleBoxDimensionHint, simpleBoxIntent } from "./simpleBoxIntent";
 import { drawingInputNotice } from "./drawingIntent";
 import { asksToMove, moveHelpFor } from "./selectedMove";
 /**
@@ -49,6 +50,7 @@ export interface TomoAiPlan {
   notes: string[];
   usedFallback?: boolean;
   needsDrawingInput?: boolean;
+  needsBoxDimensions?: true;
 }
 
 export type TomoAiProviderMeta = {
@@ -797,6 +799,21 @@ export function planTomoAiLocal(prompt: string, skills: TomoSkill[] = []): TomoA
         notes: [],
       };
     }
+  }
+
+  const box = !customPlan && simpleBoxIntent(text);
+  if (box) {
+    const zh = /[\u4e00-\u9fff]/.test(text);
+    if (box.kind === "needs-dimensions") {
+      const notice = simpleBoxDimensionHint(zh);
+      return {providerUsed:"local",needsBoxDimensions:true,commands:[],summary:notice,notes:[]};
+    }
+    const {width,depth,height}=box.dimensions;
+    return {providerUsed:"local",
+      commands:[`Box Width=${width} Depth=${depth} Height=${height}`],
+      summary:zh ? "单个长方体（按给定尺寸）" : "One box at the stated dimensions",
+      notes:[zh ? `宽 ${width} 米 · 进深 ${depth} 米 · 高 ${height} 米`
+        : `Width ${width} m · depth ${depth} m · height ${height} m`]};
   }
 
   const lower = text.toLowerCase();
