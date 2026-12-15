@@ -1,6 +1,6 @@
 import { expect, it } from "vitest";
 import { parseDxfText, cadDocumentToScene } from "../cad/tomoCad";
-import { serializeOpenRhinoProject, deserializeOpenRhinoProject } from "../core/projectIO";
+import { serializeTomo3DProject, deserializeTomo3DProject } from "../core/projectIO";
 
 const dxf = [
   0,"SECTION",2,"HEADER",9,"$INSUNITS",70,4,0,"ENDSEC",
@@ -45,7 +45,7 @@ it("resolves case variants before the visible-layer picker, block expansion and 
   expect(picked.curves.map(c=>c.layer)).toEqual(["Axis"]);
   expect(doc.layers.find(l=>l.name==="Line_A")).toMatchObject({frozen:true,locked:true,entityCount:2});
   expect(cadDocumentToScene(doc,{includeLayers:["Line_A"]}).curves.map(c=>c.layer)).toEqual(["Line_A","Line_A"]);
-  const reopened = deserializeOpenRhinoProject(serializeOpenRhinoProject({
+  const reopened = deserializeTomo3DProject(serializeTomo3DProject({
     curves:picked.curves, layers:picked.layers.map(l=>({name:l.name,color:l.rgb})),
   }));
   expect(reopened.ok && reopened.project.curves).toMatchObject([

@@ -1,20 +1,20 @@
 import { expect, it } from "vitest";
 import { blockMemberIndex } from "../core/projectRelations";
-import { deserializeOpenRhinoProject,serializeOpenRhinoProjectStrict,type OpenRhinoProjectState } from "../core/projectIO";
+import { deserializeTomo3DProject,serializeTomo3DProjectStrict,type Tomo3DProjectState } from "../core/projectIO";
 import { makeBox } from "../core/geometry/meshBuilders";
 import { defaultArchProps } from "../rhino/arch";
 
 const mesh = {...makeBox(2,1,3,{x:0,y:0,z:0}),id:"panel"};
 const props = {...defaultArchProps(mesh),level:"L2",mark:"W01",comments:"double",customOpacity:.45};
-const state:OpenRhinoProjectState = {
+const state:Tomo3DProjectState = {
   meshes:[mesh],archPropsMap:{panel:props,preview:props},groups:[{name:"G",ids:["panel"]}],
   blocks:[{name:"Window",basePoint:[0,0,0],curves:[],meshes:[mesh]}],
   blockInstances:[{id:"i",blockName:"Window",objectIds:["panel"],insertion:[0,0,0],scale:1,angleDeg:0}],
 };
-const read = (p:unknown) => deserializeOpenRhinoProject(JSON.stringify(p));
+const read = (p:unknown) => deserializeTomo3DProject(JSON.stringify(p));
 
 it("round-trips formal properties and rebuilds membership from aliases",()=>{
-  const saved = JSON.parse(serializeOpenRhinoProjectStrict(state));
+  const saved = JSON.parse(serializeTomo3DProjectStrict(state));
   expect(saved.archPropsMap).toEqual({panel:props});
   delete saved.blockInstances[0].objectIds;
   delete saved.blockInstances[0].id;
@@ -27,18 +27,18 @@ it("round-trips formal properties and rebuilds membership from aliases",()=>{
 });
 
 it("rejects duplicate ownership, duplicate member IDs, conflicting aliases and broken references",()=>{
-  const saved = JSON.parse(serializeOpenRhinoProjectStrict(state));
+  const saved = JSON.parse(serializeTomo3DProjectStrict(state));
   const a = state.blockInstances![0];
   for (const blockInstances of [[a,{...a,id:"j"}],[{...a,objectIds:["panel","panel"]}],
     [{...a,memberIds:["other"]}],[{...a,objectIds:["missing"]}],[{...a,blockName:"missing"}]]) {
     expect(read({...saved,blockInstances}).ok).toBe(false);
-    expect(()=>serializeOpenRhinoProjectStrict({...state,blockInstances})).toThrow(/blockInstances/);
+    expect(()=>serializeTomo3DProjectStrict({...state,blockInstances})).toThrow(/blockInstances/);
   }
 });
 
 it("preserves old files lacking properties; rejects invalid authored offsets",()=>{
-  const saved = JSON.parse(serializeOpenRhinoProjectStrict(state));
+  const saved = JSON.parse(serializeTomo3DProjectStrict(state));
   delete saved.archPropsMap;
   expect(read(saved).ok).toBe(true);
-  expect(()=>serializeOpenRhinoProjectStrict({...state,archPropsMap:{panel:{...props,baseOffset:NaN}}})).toThrow(/panel.baseOffset/);
+  expect(()=>serializeTomo3DProjectStrict({...state,archPropsMap:{panel:{...props,baseOffset:NaN}}})).toThrow(/panel.baseOffset/);
 });

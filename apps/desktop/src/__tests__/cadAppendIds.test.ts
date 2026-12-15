@@ -1,7 +1,7 @@
 import { it, expect } from "vitest";
 import { allocateCadIds } from "../cad/allocateCadIds";
 import { cadDocumentToScene, parseDxfText } from "../cad/tomoCad";
-import { deserializeOpenRhinoProject, serializeOpenRhinoProjectStrict } from "../core/projectIO";
+import { deserializeTomo3DProject, serializeTomo3DProjectStrict } from "../core/projectIO";
 
 const dxf = [
   0,"SECTION",2,"BLOCKS",0,"BLOCK",2,"UNIT",10,0,20,0,30,0,
@@ -23,14 +23,14 @@ it("appends the same flattened INSERT, mesh and markers twice without aliasing o
   expect(new Set(ids).size).toBe(8);
   expect(ids).not.toContain(a.meshes[0].id + "-2");
   expect(JSON.stringify(a)).toBe(before);
-  const raw = serializeOpenRhinoProjectStrict({
+  const raw = serializeTomo3DProjectStrict({
     curves:[...a.curves,...b.curves], meshes:[...a.meshes,...b.meshes],
     annotations:[...a.annotations,...b.annotations],
     groups:[{name:"First",ids:[a.meshes[0].id]}],
     blocks:[{name:"Existing",basePoint:[0,0,0],meshes:a.meshes,curves:[]}],
     blockInstances:[{id:"owner",blockName:"Existing",insertion:[0,0,0],scale:1,angleDeg:0,objectIds:[a.meshes[0].id]}],
   });
-  const out = deserializeOpenRhinoProject(raw);
+  const out = deserializeTomo3DProject(raw);
   if (!out.ok) throw Error(out.error);
   expect(out.project.groups?.[0].ids).toEqual([a.meshes[0].id]);
   expect(out.project.curves.map(c=>c.points)).toEqual([a.curves[0].points,a.curves[0].points]);

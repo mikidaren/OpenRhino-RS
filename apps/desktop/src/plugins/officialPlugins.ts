@@ -2,12 +2,12 @@
  * Single typed catalog of the official plug-ins + idempotent lazy registration.
  * Imports are dynamic so importing this module never pulls in a plug-in engine.
  */
-import type { OpenRhinoPlugin, PluginRegistry } from "./sdk";
+import type { Tomo3DPlugin, PluginRegistry } from "./sdk";
 
 /** One official plug-in: a stable id plus a lazy module loader. */
 export interface OfficialPluginEntry {
   readonly id: string;
-  readonly load: () => Promise<OpenRhinoPlugin>;
+  readonly load: () => Promise<Tomo3DPlugin>;
 }
 
 /** The one source of truth for official plug-ins (replaces duplicate App lists). */

@@ -1,6 +1,6 @@
 import { expect, it } from "vitest";
 import { cadDocumentToScene, exportSceneToDxf, parseDxfText } from "../cad/tomoCad";
-import { deserializeOpenRhinoProject, serializeOpenRhinoProjectStrict } from "../core/projectIO";
+import { deserializeTomo3DProject, serializeTomo3DProjectStrict } from "../core/projectIO";
 
 it("composes horizontal block label angles for storage and exchange only", () => {
   const doc = parseDxfText([
@@ -14,7 +14,7 @@ it("composes horizontal block label angles for storage and exchange only", () =>
     0,"ENDSEC",0,"EOF","",
   ].join("\n"));
   const {annotations} = cadDocumentToScene(doc);
-  const saved = deserializeOpenRhinoProject(serializeOpenRhinoProjectStrict({annotations}));
+  const saved = deserializeTomo3DProject(serializeTomo3DProjectStrict({annotations}));
   if (!saved.ok) throw Error(saved.error);
   const angles = [105,125,180,15];
   expect(saved.project.annotations).toMatchObject(angles.map(rotation=>({rotation})));

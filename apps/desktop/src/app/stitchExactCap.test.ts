@@ -1,6 +1,6 @@
 import {it,expect} from "vitest";
 import {createSubDCylinderCage,subdCageToMesh} from "../core/geometry/subd";
-import {serializeOpenRhinoProjectStrict,deserializeOpenRhinoProject} from "../core/projectIO";
+import {serializeTomo3DProjectStrict,deserializeTomo3DProject} from "../core/projectIO";
 import {hasClosedSubDCage} from "./subDClosure";
 import {stitchExactCap} from "./stitchExactCap";
 import {resolveCommandInput} from "../rhino/commands";
@@ -23,7 +23,7 @@ for (const smooth of [true,false]) it("restores the original cap topology and re
   expect(cage.vertices).toEqual(original.vertices);
   expect(mesh.roughness).toBe(0.34);
   expect(mesh.positions).toEqual(subdCageToMesh(original,"Original").positions);
-  const result=deserializeOpenRhinoProject(serializeOpenRhinoProjectStrict({meshes:[mesh],subdCages:[{meshId:mesh.id,cage}]}));
+  const result=deserializeTomo3DProject(serializeTomo3DProjectStrict({meshes:[mesh],subdCages:[{meshId:mesh.id,cage}]}));
   if(!result.ok) throw Error(result.error);
   expect(result.project.subdCages).toEqual([{meshId:mesh.id,cage}]);
   expect([a,b]).toEqual(before);

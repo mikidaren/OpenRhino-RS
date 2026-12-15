@@ -1,7 +1,7 @@
 import { expect, it } from "vitest";
 import { readRetainedDxfAssets } from "./retainedDxfArchive";
 import { DocumentStore } from "../app/documentStore";
-import { deserializeOpenRhinoProject, serializeOpenRhinoProject, serializeOpenRhinoProjectStrict } from "../core/projectIO";
+import { deserializeTomo3DProject, serializeTomo3DProject, serializeTomo3DProjectStrict } from "../core/projectIO";
 
 const data=()=>[{id:"dxfref-1",name:"Floors.dxf",reference:{
   schema:"tomo.dxf-line-reference/1",unit:"m",layers:[{name:"0",color:[100,100,100],hidden:false,frozen:false,locked:false}],
@@ -14,20 +14,20 @@ const expired=()=>0, noop=()=>{};
 it("saves original coordinates, immutable occurrence IDs, and ordinary authored curves only in an explicit v6 archive",()=>{
   const cadLineReferences=readRetainedDxfAssets(data());
   const ordinary={id:"Editable",kind:"Line" as const,points:[{x:0,y:0,z:0},{x:2,y:1,z:0}],closed:false,layer:"Default"};
-  const json=serializeOpenRhinoProjectStrict({cadLineReferences,curves:[ordinary]});
+  const json=serializeTomo3DProjectStrict({cadLineReferences,curves:[ordinary]});
   const raw=JSON.parse(json);
   expect(raw.schemaVersion).toBe(6);
   expect(raw.curves.map((c:{id:string})=>c.id)).toEqual(["Editable"]);
-  const parsed=deserializeOpenRhinoProject(json);
+  const parsed=deserializeTomo3DProject(json);
   expect(parsed.ok).toBe(true);
   if (!parsed.ok) throw Error(parsed.error);
   expect(parsed.project.cadLineReferences).toEqual(cadLineReferences);
   expect(Object.isFrozen(parsed.project.cadLineReferences![0].reference.placements[0].affine)).toBe(true);
-  expect(deserializeOpenRhinoProject(JSON.stringify({...raw,schemaVersion:2})).ok).toBe(false);
-  expect(deserializeOpenRhinoProject(JSON.stringify({...raw,schemaVersion:"6"})).ok).toBe(false);
-  expect(deserializeOpenRhinoProject(JSON.stringify({...raw,cadLineReferences:undefined})).ok).toBe(false);
-  expect(deserializeOpenRhinoProject(json.replace('"sourceOrdinal": 2','"sourceOrdinal": 1, "sourceOrdinal": 2')).ok).toBe(false);
-  expect(JSON.parse(serializeOpenRhinoProjectStrict({})).schemaVersion).toBe(2);
+  expect(deserializeTomo3DProject(JSON.stringify({...raw,schemaVersion:2})).ok).toBe(false);
+  expect(deserializeTomo3DProject(JSON.stringify({...raw,schemaVersion:"6"})).ok).toBe(false);
+  expect(deserializeTomo3DProject(JSON.stringify({...raw,cadLineReferences:undefined})).ok).toBe(false);
+  expect(deserializeTomo3DProject(json.replace('"sourceOrdinal": 2','"sourceOrdinal": 1, "sourceOrdinal": 2')).ok).toBe(false);
+  expect(JSON.parse(serializeTomo3DProjectStrict({})).schemaVersion).toBe(2);
 });
 it("refuses invalid placement bindings, duplicates, non-finite geometry, unsupported range, and partial Save",()=>{
   const invalid=data();
@@ -40,7 +40,7 @@ it("refuses invalid placement bindings, duplicates, non-finite geometry, unsuppo
   const distant=data();
   distant[0].reference.placements[1].affine[4]=80000;
   expect(()=>readRetainedDxfAssets(distant)).toThrow(/spatial rebasing/);
-  expect(()=>serializeOpenRhinoProject({cadLineReferences:invalid as never})).toThrow();
+  expect(()=>serializeTomo3DProject({cadLineReferences:invalid as never})).toThrow();
 });
 it("shares the immutable asset through ordinary commits and undo; replace resets ownership",()=>{
   const store=new DocumentStore<number>();

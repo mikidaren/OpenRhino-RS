@@ -1,5 +1,5 @@
 // Authentic Rhino 8/9 command catalog, aliases, interactive options and a
-// smart `Cmd Key=Val ...` / positional-argument parser for OpenRhino-RS.
+// smart `Cmd Key=Val ...` / positional-argument parser for TOMO3D.
 
 export type RhinoCommandCategory =
   | "Curve"
@@ -1784,7 +1784,7 @@ export const RHINO_COMMAND_CATALOG: RhinoCommandSpec[] = [
     prompt: "Monochrome — crisp-white paper with alabaster clay shading",
   }),
 
-  // ---- Wave R9-1B: Rhino 9 Concept / RhinoAI / V9 commands ----
+  // ---- Wave R9-1B: Rhino 9 Concept / TomoAI / V9 commands ----
   c({
     name: "Concept", aliases: ["ConceptModel"], category: "Display",
     summary: "Switch viewport to Rhino 9 Concept mode: #dce6f0 blue-gray sky, matte clay, charcoal creases",
@@ -1825,9 +1825,9 @@ export const RHINO_COMMAND_CATALOG: RhinoCommandSpec[] = [
     options: [opt("Prefix", "string", "tomo3d"), opt("Scale", "number", "1")],
   }),
   c({
-    name: "RhinoAI", aliases: ["AI", "OpenRhinoAI", "TomoAI", "Tomo", "图谋AI"], category: "AI",
+    name: "TomoAI", aliases: ["AI", "Tomo3DAI", "RhinoAI", "Tomo", "图谋AI"], category: "AI",
     summary: "Open TOMO AI · 图谋智能 (MikiRhino BYOK + SKILL.md architectural copilot)",
-    prompt: "RhinoAI — describe CAD in words, e.g. RhinoAI Prompt=\"12m twisted glass pavilion\"",
+    prompt: "TomoAI — describe CAD in words, e.g. TomoAI Prompt=\"12m twisted glass pavilion\"",
     options: [opt("Prompt", "string", "")],
   }),
   c({
@@ -2787,7 +2787,7 @@ export const RHINO_COMMAND_CATALOG: RhinoCommandSpec[] = [
   c({ name: "DivideAlongCreases", aliases: [], category: "Edit", summary: "Split mesh vertices along crease edges (Rhino 6)", prompt: "DivideAlongCreases options - Angle or press Enter/Space (select a mesh)", options: [opt("Angle", "number", "35")] }),
   c({ name: "EditPtOn", aliases: [], category: "Edit", summary: "Show edit points on selected objects (Rhino 6)", prompt: "EditPtOn - press Enter/Space (select objects)", options: [] }),
   c({ name: "Enable", aliases: [], category: "Edit", summary: "Enable/disable subsequent operations (Rhino 6)", prompt: "Enable options - Enabled or press Enter/Space to toggle", options: [opt("Enabled", "bool", "true")] }),
-  c({ name: "ExportRUIFile", aliases: [], category: "File", summary: "Export the UI (toolbar) file (Rhino 6)", prompt: "ExportRUIFile options - File or press Enter/Space", options: [opt("File", "string", "openrhino-ui.rui")] }),
+  c({ name: "ExportRUIFile", aliases: [], category: "File", summary: "Export the UI (toolbar) file (Rhino 6)", prompt: "ExportRUIFile options - File or press Enter/Space", options: [opt("File", "string", "tomo3d-ui.rui")] }),
   c({ name: "ExtendCrvOnSrf", aliases: [], category: "Curve", summary: "Extend a curve along a surface (Rhino 6)", prompt: "ExtendCrvOnSrf options - Length or press Enter/Space (select a curve)", options: [opt("Length", "number", "3")] }),
   c({ name: "ExtendDynamic", aliases: [], category: "Curve", summary: "Dynamically extend curve ends (Rhino 6)", prompt: "ExtendDynamic options - Distance or press Enter/Space (select a curve)", options: [opt("Distance", "number", "3")] }),
   c({ name: "FileExplorer", aliases: [], category: "File", summary: "Open the file explorer panel (Rhino 6)", prompt: "FileExplorer - press Enter/Space", options: [] }),
@@ -2850,7 +2850,7 @@ export const RHINO_COMMAND_CATALOG: RhinoCommandSpec[] = [
   c({ name: "Reset", aliases: [], category: "Edit", summary: "Reset session settings to defaults (Rhino 6)", prompt: "Reset - press Enter/Space", options: [] }),
   c({ name: "Restore", aliases: [], category: "File", summary: "Restore a document from backup (Rhino 6)", prompt: "Restore options - File or press Enter/Space", options: [opt("File", "string", "backup.3dm")] }),
   c({ name: "Revert", aliases: [], category: "File", summary: "Revert to the last saved state (Rhino 6)", prompt: "Revert - press Enter/Space", options: [] }),
-  c({ name: "Save", aliases: ["SaveProject"], category: "File", summary: "Save the current TOMO3D project", prompt: "Save the project (.openrhino.json)", options: [] }),
+  c({ name: "Save", aliases: ["SaveProject"], category: "File", summary: "Save the current TOMO3D project", prompt: "Save the project (.tomo3d.json)", options: [] }),
   c({ name: "SaveACopy", aliases: [], category: "File", summary: "Save a copy of the document (Rhino 6)", prompt: "SaveACopy options - File or press Enter/Space", options: [opt("File", "string", "untitled.3dm")] }),
   c({ name: "SaveAs", aliases: [], category: "File", summary: "Save the document under a new name (Rhino 6)", prompt: "SaveAs options - File or press Enter/Space", options: [opt("File", "string", "untitled.3dm")] }),
   c({ name: "SaveAsTemplate", aliases: [], category: "File", summary: "Save the document as a template (Rhino 6)", prompt: "SaveAsTemplate options - File or press Enter/Space", options: [opt("File", "string", "untitled.3dmt")] }),
@@ -2947,8 +2947,8 @@ export const RHINO_COMMAND_CATALOG: RhinoCommandSpec[] = [
   c({ name: "Markup", aliases: [], category: "Drafting", summary: "Place a markup leader note (Rhino 9)", prompt: "Markup options - Text/Point or press Enter/Space", options: [opt("Text", "string", "Markup"), opt("Point", "vec3", "0,0,0")] }),
   c({ name: "Next", aliases: [], category: "Select", summary: "Step the selection to the next object (Rhino 9)", prompt: "Next - press Enter/Space", options: [] }),
   c({ name: "NextDetail", aliases: [], category: "View", summary: "Activate the next layout detail (Rhino 9)", prompt: "NextDetail - press Enter/Space", options: [] }),
-  c({ name: "OptionsExport", aliases: [], category: "File", summary: "Export Rhino options to a JSON file (Rhino 9)", prompt: "OptionsExport options - File or press Enter/Space", options: [opt("File", "string", "openrhino-options.json")] }),
-  c({ name: "OptionsImport", aliases: [], category: "File", summary: "Import Rhino options from a file (Rhino 9)", prompt: "OptionsImport options - File or press Enter/Space", options: [opt("File", "string", "openrhino-options.json")] }),
+  c({ name: "OptionsExport", aliases: [], category: "File", summary: "Export Rhino options to a JSON file (Rhino 9)", prompt: "OptionsExport options - File or press Enter/Space", options: [opt("File", "string", "tomo3d-options.json")] }),
+  c({ name: "OptionsImport", aliases: [], category: "File", summary: "Import Rhino options from a file (Rhino 9)", prompt: "OptionsImport options - File or press Enter/Space", options: [opt("File", "string", "tomo3d-options.json")] }),
   c({ name: "OptionsMigrate", aliases: [], category: "File", summary: "Migrate older Rhino options to the Rhino 9 profile (Rhino 9)", prompt: "OptionsMigrate options - From or press Enter/Space", options: [opt("From", "string", "Rhino8")] }),
   c({ name: "Overlap", aliases: [], category: "Analysis", summary: "Find meshes whose bounding boxes overlap (Rhino 9)", prompt: "Overlap - select meshes (or all), press Enter/Space", options: [] }),
   c({ name: "PackSubDFaces", aliases: [], category: "SubD", summary: "Pack SubD faces toward their centroids (Rhino 9)", prompt: "PackSubDFaces options - Ratio or press Enter/Space (select a SubD object)", options: [opt("Ratio", "number", "0.25")] }),
@@ -3224,7 +3224,8 @@ function findCatalogSpec(normalizedLower: string): RhinoCommandSpec | null {
       }
     }
   }
-  return builtins.get(normalizedLower) ?? null;
+  // Read legacy macros without advertising the previous product alias.
+  return builtins.get(normalizedLower === "openrhinoai" ? "tomoai" : normalizedLower) ?? null;
 }
 
 export function findCommandSpec(

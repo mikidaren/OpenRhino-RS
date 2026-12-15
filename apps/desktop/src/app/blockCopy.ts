@@ -1,4 +1,4 @@
-import type { OpenRhinoBlockInstance } from "../core/projectIO";
+import type { Tomo3DBlockInstance } from "../core/projectIO";
 import type { stageBlockMoves } from "./blockMove";
 
 type Placement = Extract<ReturnType<typeof stageBlockMoves>, {ok:true}>;
@@ -6,13 +6,13 @@ type Placement = Extract<ReturnType<typeof stageBlockMoves>, {ok:true}>;
 /** Keep original owners intact. Pair the validated translated placements
  * with bakeTransformed's actual output IDs, in editable source order. */
 export function copiedBlockPatch(
-  original: OpenRhinoBlockInstance[], placement: Placement | undefined,
+  original: Tomo3DBlockInstance[], placement: Placement | undefined,
   sources: readonly {id:string}[], bakedIds: readonly string[], newOwnerId: () => string,
 ) {
   const staged = placement?.patch.blockInstances;
   if (!staged) return {};
   const ids = new Map(sources.map((s,i)=>[s.id,bakedIds[i]]));
-  const added: OpenRhinoBlockInstance[] = [];
+  const added: Tomo3DBlockInstance[] = [];
   for (const instance of staged) {
     const source = instance.objectIds[0];
     if (!source || !placement.moved.has(source)) continue;

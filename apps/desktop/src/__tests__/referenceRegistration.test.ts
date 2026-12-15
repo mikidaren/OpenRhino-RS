@@ -1,7 +1,7 @@
 import { expect,it,vi } from "vitest";
 import { Raycaster,Scene,Texture,TextureLoader,Vector3 } from "three";
 import { calibrateReference, translateReference } from "../components/ReferenceImagesPanel";
-import { deserializeOpenRhinoProject,serializeOpenRhinoProjectStrict } from "../core/projectIO";
+import { deserializeTomo3DProject,serializeTomo3DProjectStrict } from "../core/projectIO";
 import { sanitizeReferenceImages,type ReferenceImage } from "../core/referenceImage";
 import { createReferencePlanes } from "../viewport/referencePlanes";
 
@@ -24,7 +24,7 @@ const last=[{u:.75,v:.75},{u:.7,v:.6},{u:.3,v:.8}];
 
 it("registers cropped XY/XZ/YZ sheets to a common datum, with locked actual Three planes after save",async()=>{
   const refs=sheets.map((s,i)=>calibrateReference(s,first[i]!,last[i]!,12,[0,0])!);
-  const opened=deserializeOpenRhinoProject(serializeOpenRhinoProjectStrict({referenceImages:refs}));
+  const opened=deserializeTomo3DProject(serializeTomo3DProjectStrict({referenceImages:refs}));
   if(!opened.ok) throw Error(opened.error);
   expect(opened.project.referenceImages).toEqual(refs);
   expect(opened.project.meshes).toEqual([]);

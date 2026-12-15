@@ -1,3 +1,4 @@
+import { readBrandPreference } from "./core/brandStorage";
 import { tomoAiCommandPrompt } from "./ai/commandPrompt";
 import { namedLayerTarget, stageCurrentLayerMove } from "./app/rhino/currentLayerMove";
 import { drawingInputNotice } from "./ai/drawingIntent";
@@ -108,8 +109,8 @@ import {
 import type { CPlaneState } from "./viewport/cplane";
 const NamedViewsPopover = lazy(() => import("./components/NamedViewsPopover"));
 import { DeferredPanel } from "./components/DeferredPanel";
-const RhinoAIPanel = lazy(() => import("./components/RhinoAIPanel"));
-import type { RhinoAIPromptSignal } from "./components/RhinoAIPanel";
+const TomoAIPanel = lazy(() => import("./components/TomoAIPanel"));
+import type { TomoAIPromptSignal } from "./components/TomoAIPanel";
 import type { NamedViewBookmark } from "./components/NamedViewsPopover";
 const LayoutSheetView = lazy(() => import("./components/LayoutSheetView"));
 /* Q-25B/Q-25: Make2D/Contour/Section/Silhouette engines are lazy-loaded
@@ -214,7 +215,7 @@ import { DocumentStore } from "./app/documentStore";
 import { createOpenGate, readOpenFile, type OpenProjectPayload, type OpenTicket } from "./app/projectOpen";
 /* Q-16B: type-only import (erased at build) — the runtime serializer is
    lazy-loaded via dynamic import() below so the entry chunk stays small. */
-import type { OpenRhinoCommentGroup, OpenRhinoProjectFile } from "./core/projectIO";
+import type { Tomo3DCommentGroup, Tomo3DProjectFile } from "./core/projectIO";
 import { firstVisibleReference, type ReferenceImage } from "./core/referenceImage";
 import { ReferenceImagesPanel } from "./components/ReferenceImagesPanel";
 /* Q-25B: the SubD runtime (Catmull-Clark engine + Rhino 7 suite re-exported
@@ -369,7 +370,7 @@ import { useRhinoOptions } from "./app/useRhinoOptions";
 /* NamedView camera bookmarks (Rhino 9 `NamedView`)                    */
 /* ------------------------------------------------------------------ */
 
-const NAMED_VIEWS_STORAGE_KEY = "openrhino.namedViews" + ".v1";
+const NAMED_VIEWS_STORAGE_KEY = "tomo3d.namedViews" + ".v1";
 
 type CapturedCamera = {
   position: [number, number, number];
@@ -409,11 +410,11 @@ interface BlockInstance {
   objectIds: string[];
 }
 
-const NAMED_CPLANES_STORAGE_KEY = "openrhino.namedCPlanes." + "v1";
+const NAMED_CPLANES_STORAGE_KEY = "tomo3d.namedCPlanes." + "v1";
 
 function loadNamedCPlanes(): Record<string, CPlaneState> {
   try {
-    const raw = window.localStorage.getItem(NAMED_CPLANES_STORAGE_KEY);
+    const raw = readBrandPreference(window.localStorage, NAMED_CPLANES_STORAGE_KEY);
     if (!raw) return {};
     const parsed: unknown = JSON.parse(raw);
     if (!parsed || typeof parsed !== "object") return {};
@@ -534,7 +535,7 @@ function isNamedViewBookmark(value: unknown): value is NamedViewBookmark {
 
 function loadNamedViews(): NamedViewBookmark[] {
   try {
-    const raw = window.localStorage.getItem(NAMED_VIEWS_STORAGE_KEY);
+    const raw = readBrandPreference(window.localStorage, NAMED_VIEWS_STORAGE_KEY);
     if (!raw) return [];
     const parsed: unknown = JSON.parse(raw);
     if (!Array.isArray(parsed)) return [];
@@ -826,10 +827,10 @@ export default function App() {
   const [namedViewsOpen, setNamedViewsOpen] = useState(false);
   const [restoreCameraSignal, setRestoreCameraSignal] = useState<RestoreCameraSignal | null>(null);
   const captureCameraRef = useRef<(() => CapturedCamera | null) | null>(null);
-  /* Wave R9-1B: RhinoAI assistant panel (RhinoAI / AI / OpenRhinoAI). */
-  const [rhinoAIOpen, setRhinoAIOpen] = useState(false);
-  const [rhinoAISignal, setRhinoAISignal] = useState<RhinoAIPromptSignal | null>(null);
-  const rhinoAISignalSeqRef = useRef(0);
+  /* Wave R9-1B: TomoAI assistant panel (TomoAI / AI / Tomo3DAI). */
+  const [tomoAIOpen, setTomoAIOpen] = useState(false);
+  const [tomoAISignal, setTomoAISignal] = useState<TomoAIPromptSignal | null>(null);
+  const tomoAISignalSeqRef = useRef(0);
   const namedViewSeqRef = useRef(0);
   const namedViewsOpenRef = useRef(false);
   const namedViewsRef = useRef<NamedViewBookmark[]>([]);
@@ -1007,14 +1008,14 @@ export default function App() {
   const fileInputRef = useRef<HTMLInputElement | null>(null);
   /* Q-23B: dedicated Grasshopper picker for the ImportGH command. */
   const ghFileInputRef = useRef<HTMLInputElement | null>(null);
-  /* Q-16B: .openrhino.json project Save/Open. `projectNameRef` is the
+  /* Q-16B: .tomo3d.json project Save/Open. `projectNameRef` is the
      current document name (Save filename); `pendingCommentGroupsRef`
      holds comment groups restored from a project file — BlueprintCanvas
      owns that UI state, so App cannot render them, but it preserves
      them across the next save instead of dropping them. */
   const projectFileInputRef = useRef<HTMLInputElement | null>(null);
   const projectNameRef = useRef("Untitled");
-  const pendingCommentGroupsRef = useRef<OpenRhinoCommentGroup[] | undefined>(undefined);
+  const pendingCommentGroupsRef = useRef<Tomo3DCommentGroup[] | undefined>(undefined);
 
   const actionsRef = useRef<KeyboardActions>({
     undo: () => undefined,
@@ -2752,7 +2753,7 @@ export default function App() {
           const enabledSet = new Set(enabledIds);
           let disabledIds = new Set<string>();
           try {
-            const raw = localStorage.getItem(sdk.PLUGIN_DISABLED_STORAGE_KEY);
+            const raw = readBrandPreference(localStorage, sdk.PLUGIN_DISABLED_STORAGE_KEY);
             const parsed: unknown = raw ? JSON.parse(raw) : [];
             if (Array.isArray(parsed)) {
               disabledIds = new Set(parsed.filter((id): id is string => typeof id === "string"));
@@ -4221,7 +4222,7 @@ export default function App() {
       }
       try {
         // Native exports use stable paths that external CAD links may reference.
-        const exportName = (isTauri ? "openrhino_export." : "tomo3d_export.") + kind;
+        const exportName = "tomo3d_export." + kind;
         let path: string;
         switch (kind) {
           case "step": {
@@ -4535,7 +4536,7 @@ export default function App() {
       }
       const { parsedDoc, convert, retainedSource } = cadImportModalState;
       let converted: ReturnType<typeof convert>;
-      let assets: NonNullable<OpenRhinoProjectFile["cadLineReferences"]> | undefined;
+      let assets: NonNullable<Tomo3DProjectFile["cadLineReferences"]> | undefined;
       let retainedBounds: ReturnType<typeof importArrival>["bounds"]=null;
       const zh = rhinoOptionsRef.current.appearance.language === "zh-CN";
       const restart=zh ? "工程已改变。重新选择 DXF 文件以继续。" : "The project changed. Reopen the DXF to continue.";
@@ -5089,7 +5090,7 @@ export default function App() {
       return true;
     }
     if (read.kind === "cad") return false;
-    await applyOpenRhinoProject(ticket, read.payload, file.name);
+    await applyTomo3DProject(ticket, read.payload, file.name);
     return true;
   }
 
@@ -5164,7 +5165,7 @@ export default function App() {
         log("error", `Import: failed to read ${file.name}.`);
       }
     },
-    /* Q-16B: applyOpenRhinoProject is declared below (stable useCallback) —
+    /* Q-16B: applyTomo3DProject is declared below (stable useCallback) —
        intentionally omitted here so the deps array is not evaluated before it. */
     [beginOpen, handleImportedGeometry, importGrasshopperFile, importReferenceImage, log, openCadFile, openSkpFile, tryNative3dm],
   );
@@ -5234,19 +5235,19 @@ export default function App() {
         }
       }
     },
-    /* Q-16B: applyOpenRhinoProject declared below (stable useCallback) —
+    /* Q-16B: applyTomo3DProject declared below (stable useCallback) —
        see the matching note on onImportFile. */
     [beginOpen, handleImportedGeometry, importGrasshopperFile, importReferenceImage, log, openCadFile, openSkpFile, tryNative3dm],
   );
 
-  /* ---------------- Q-16B: .openrhino.json project Save / Open ----------------
+  /* ---------------- Q-16B: .tomo3d.json project Save / Open ----------------
      The serializer/deserializer module is lazy-loaded with `import()` here
      (and in the file-picker intercepts below) so its code stays out of the
      entry chunk. Save writes the full document — scene meshes/curves
      (Blueprint results are derived from the graph on open, so they are not
      duplicated into the file), layers, graph, annotations, layout sheet,
      named views, CPlane, lights, display mode and options — as a v2
-     `.openrhino.json` download (web mode; also works in the Tauri webview). */
+     `.tomo3d.json` download (web mode; also works in the Tauri webview). */
   const refuseSaveDuringExplicitEdit = useCallback(() => {
     const edit = [...pendingExplicitEdits.current].find(job => !job.cancelled && job.session === documentStore.session);
     if (!edit) return false;
@@ -5293,12 +5294,12 @@ export default function App() {
           layerStates: savedLayerStatesRef.current,
   });
 
-  const saveOpenRhinoProject = useCallback(
+  const saveTomo3DProject = useCallback(
     async (asName?: string): Promise<boolean> => {
       if (refuseSaveDuringExplicitEdit()) return false;
       const session = documentStore.session;
       try {
-        const { serializeOpenRhinoProjectStrict, openRhinoProjectFileName } =
+        const { serializeTomo3DProjectStrict, tomo3DProjectFileName } =
           await import("./core/projectIO");
         const rectangleCodec=documentStore.session===session && documentStore.getSnapshot().sketchRectangleOwners.length
           ? await import("./core/sketchRectangleProject") : undefined;
@@ -5317,8 +5318,8 @@ export default function App() {
           throw Error("Rectangle ownership changed during Save. Try Save again.");
         const text=snapshot.sketchRectangleOwners.length
           ? rectangleCodec!.serializeSketchRectangleProject(project,snapshot.sketchRectangleOwners)
-          : serializeOpenRhinoProjectStrict(project);
-        const filename = openRhinoProjectFileName(projectName);
+          : serializeTomo3DProjectStrict(project);
+        const filename = tomo3DProjectFileName(projectName);
         try {
           const blob = new Blob([text], { type: "application/json" });
           const url = URL.createObjectURL(blob);
@@ -5363,7 +5364,7 @@ export default function App() {
     savedLayerStatesRef.current.length || clippingSectionsRef.current.length
   ), [blankLayoutSheet, documentStore, exactRegistry, sceneCurvesRef, sceneMeshesRef]);
 
-  const applyOpenRhinoProject = useCallback(
+  const applyTomo3DProject = useCallback(
     async (ticket: OpenTicket, payload: OpenProjectPayload, sourceName?: string, creating = false): Promise<boolean> => {
       let p=payload.project;
       const migrated=payload.kind==="legacy" && payload.migratedFromV1;
@@ -5625,7 +5626,7 @@ export default function App() {
         log("info", lang === "zh-CN" ? "已保留当前工程，请在空白窗口打开案例。" : "Open the example in a blank window. Your project has been kept.");
         return;
       }
-      if (!(await applyOpenRhinoProject(ticket,{kind:"legacy",project:createIceHall()})) || !ticket.current()) return;
+      if (!(await applyTomo3DProject(ticket,{kind:"legacy",project:createIceHall()})) || !ticket.current()) return;
       log("info", lang === "zh-CN"
         ? "雪汀冰场 · Full 全馆，Frame 结构，Coord + 命名视图 06 查风管碰撞。视图 04 改导向板。"
         : "Ice Hall · Full for envelope, Frame for structure. Coord + named view 06 for duct clash, view 04 for signs.");
@@ -5634,7 +5635,7 @@ export default function App() {
     } finally {
       loadingExample.current = false;
     }
-  }, [beginOpen, applyOpenRhinoProject, isTauri, lang, log]);
+  }, [beginOpen, applyTomo3DProject, isTauri, lang, log]);
 
   const initialExample = useRef(window.location.hash);
   useEffect(() => {
@@ -5645,7 +5646,7 @@ export default function App() {
 
   const triggerOpenProject = useCallback(() => {
     projectFileInputRef.current?.click();
-    log("info", "Open: choose a .openrhino.json or .blueprint.json project file.");
+    log("info", "Open: choose a .tomo3d.json or .blueprint.json project file.");
   }, [log]);
 
   const onOpenProjectFile = useCallback(
@@ -5660,7 +5661,7 @@ export default function App() {
       }
       await routeProjectFile(beginOpen(), file);
     },
-    [beginOpen, applyOpenRhinoProject, importGrasshopperFile, log],
+    [beginOpen, applyTomo3DProject, importGrasshopperFile, log],
   );
 
   const planLayerMove = useCallback((target:string, blocked = false, create = false) =>
@@ -6328,13 +6329,13 @@ export default function App() {
       } = await loadRhino8Module();
       if (!pendingEditCurrent() || ownsAiSession?.() === false) return;
 
-      /* ---- Q-16B: .openrhino.json project Save / SaveAs / Open ----
+      /* ---- Q-16B: .tomo3d.json project Save / SaveAs / Open ----
          Intercepted before every gap-fill pack (R6-11B also lists SaveAs)
          so Save/SaveAs always write the correct project schema and Open always
          opens the project picker. */
       if (name === "Save" || name === "SaveAs" || name === "SaveProject" || name === "SaveACopy") {
         const fileOpt = findOptString(options, ["File", "Filename", "Name", "Path"]);
-        await saveOpenRhinoProject(fileOpt || undefined);
+        await saveTomo3DProject(fileOpt || undefined);
         return;
       }
       if (name === "Open" || name === "OpenProject") {
@@ -11028,24 +11029,24 @@ export default function App() {
           return [sum[0] / points.length, sum[1] / points.length, sum[2] / points.length];
         };
 
-        if (name === "RhinoAI") {
+        if (name === "TomoAI") {
           const promptText = tomoAiCommandPrompt(parsed.rawArgs,
             findOptString(options, ["Prompt", "Text", "Description"]) ?? "");
           if (promptText === null) {
             log("error", rhinoOptionsRef.current.appearance.language === "zh-CN"
-              ? "RhinoAI：请用一对引号括住完整提示词，或在面板里输入。"
-              : "RhinoAI: enclose the whole prompt in matching quotes, or enter it in the panel.");
+              ? "TomoAI：请用一对引号括住完整提示词，或在面板里输入。"
+              : "TomoAI: enclose the whole prompt in matching quotes, or enter it in the panel.");
             return;
           }
-          rhinoAISignalSeqRef.current += 1;
-          setRhinoAISignal({ seq: rhinoAISignalSeqRef.current, prompt: promptText, session: documentStore.session });
-          setRhinoAIOpen(true);
+          tomoAISignalSeqRef.current += 1;
+          setTomoAISignal({ seq: tomoAISignalSeqRef.current, prompt: promptText, session: documentStore.session });
+          setTomoAIOpen(true);
           const drawingNotice = drawingInputNotice(promptText, rhinoOptionsRef.current.appearance.language === "zh-CN");
           log(
             drawingNotice ? "info" : "result",
             drawingNotice ?? (promptText
-              ? `RhinoAI: panel opened. Review the local plan before applying it.`
-              : "RhinoAI: assistant panel opened — describe CAD in words, then Run."),
+              ? `TomoAI: panel opened. Review the local plan before applying it.`
+              : "TomoAI: assistant panel opened — describe CAD in words, then Run."),
           );
           return;
         }
@@ -11932,7 +11933,7 @@ export default function App() {
           asName = quoted[1] ?? quoted[2];
         }
         log("command", text);
-        await saveOpenRhinoProject(asName || undefined);
+        await saveTomo3DProject(asName || undefined);
         return;
       }
       if (projectToken === "open" || projectToken === "openproject") {
@@ -12151,8 +12152,8 @@ export default function App() {
         cancelKnife(); cancelLoft(); cancelMatch(); cancelRevolve();
         skpAbortRef.current?.abort();
         log("command", "New");
-        await applyOpenRhinoProject(ticket,{kind:"legacy",project:{
-          schemaVersion: 2, app: "OpenRhino-RS", savedAt: "", name: "Untitled",
+        await applyTomo3DProject(ticket,{kind:"legacy",project:{
+          schemaVersion: 2, app: "TOMO3D", savedAt: "", name: "Untitled",
           meshes: [], curves: [], layers: DEFAULT_LAYERS, activeLayer: DEFAULT_LAYERS[0]!.name, blueprint: EMPTY_GRAPH,
           cplane: WORLD_TOP_CPLANE, displayMode: "shaded", layoutSheet: blankLayoutSheet,
         }},undefined,true);
@@ -12225,7 +12226,7 @@ export default function App() {
         }
       }
     },
-    [applyOpenRhinoProject, beginOpen, blankLayoutSheet, cancelKnife, cancelMatch, cancelLoft, cancelRevolve, executeRawSingle, hasProjectWork, log, refuseSaveDuringExplicitEdit, repeatLast, cancelInteractiveSession],
+    [applyTomo3DProject, beginOpen, blankLayoutSheet, cancelKnife, cancelMatch, cancelLoft, cancelRevolve, executeRawSingle, hasProjectWork, log, refuseSaveDuringExplicitEdit, repeatLast, cancelInteractiveSession],
   );
 
   const acceptPrompt = useCallback((text = "") => {
@@ -12476,8 +12477,8 @@ export default function App() {
     deletedMeshIds,groupEditCtx,subObjectSelection,nativeSubDSelection]);
   const prepareAiMove = useCallback((prompt:string)=>
     prepareSelectedMove(prompt,readAiMove,patch=>commit(patch)),[commit,readAiMove]);
-  const eligibleAiBlock = useMemo(() => rhinoAIOpen ? selectedMoveLabel(readAiMove()) : null,
-    [rhinoAIOpen,readAiMove]);
+  const eligibleAiBlock = useMemo(() => tomoAIOpen ? selectedMoveLabel(readAiMove()) : null,
+    [tomoAIOpen,readAiMove]);
   const aiDocumentSession = documentStore.session;
   const aiPanelGeneration = useRef({ session: aiDocumentSession, key: 0 });
   if (aiPanelGeneration.current.session !== aiDocumentSession) {
@@ -13215,7 +13216,7 @@ export default function App() {
 
   const sketchKeysBusy = useRef(false);
   const sketchPanelsBusy = !!(cadImportModalState || viewportMenu || mmbOpen || optionsOpen || shortcutsOpen ||
-    namedViewsOpen || layoutOpen || pluginManagerOpen || rhinoAIOpen || kineticOpen || referencesOpen ||
+    namedViewsOpen || layoutOpen || pluginManagerOpen || tomoAIOpen || kineticOpen || referencesOpen ||
     selectionFilterOpen || sunStudyOpen || transientMesh);
   sketchKeysBusy.current = contextBusy || sketchPanelsBusy;
 
@@ -13396,7 +13397,7 @@ export default function App() {
           void a.executeRaw("Build");
           return;
         }
-        /* Q-16B: Ctrl+S saves the .openrhino.json project, Ctrl+O opens the
+        /* Q-16B: Ctrl+S saves the .tomo3d.json project, Ctrl+O opens the
            project picker (plain, no Shift/Alt — Ctrl+Shift+S stays ZoomSelected). */
         if (letter === "S" && !e.shiftKey && !e.altKey) {
           e.preventDefault();
@@ -13731,13 +13732,13 @@ export default function App() {
 
   /* P-3D: Group/Block summaries for the ArchInspector cards. */
   const courtyardPair = useMemo(() => {
-    if (!rhinoAIOpen || selectedMeshIds.length || selectedCurveIds.length !== 2 ||
+    if (!tomoAIOpen || selectedMeshIds.length || selectedCurveIds.length !== 2 ||
         groupEditCtx || subObjectSelection || nativeSubDSelection.length ||
         selectedCurveIds.some(id => hiddenCurveIds.includes(id) ||
           blockInstancesRef.current.some(b => b.objectIds.includes(id)))) return;
     const pair = sceneCurves.filter(c => c.id && selectedCurveIds.includes(c.id));
     return pair.length === 2 && pair[0].id !== pair[1].id ? pair : undefined;
-  }, [rhinoAIOpen, selectedMeshIds, selectedCurveIds, groupEditCtx, subObjectSelection,
+  }, [tomoAIOpen, selectedMeshIds, selectedCurveIds, groupEditCtx, subObjectSelection,
     nativeSubDSelection, hiddenCurveIds, sceneCurves]);
 
   const selectedGroupForInspector = useMemo(() => {
@@ -14805,19 +14806,19 @@ export default function App() {
         )}
       </div>
 
-      <DeferredPanel open={rhinoAIOpen}>
-        <RhinoAIPanel
+      <DeferredPanel open={tomoAIOpen}>
+        <TomoAIPanel
           key={aiPanelGeneration.current.key}
-          open={rhinoAIOpen}
-          onClose={() => setRhinoAIOpen(false)}
+          open={tomoAIOpen}
+          onClose={() => setTomoAIOpen(false)}
           onRunCommand={runAiCommand}
           isCurrentProject={aiDocumentIsCurrent}
           language={lang}
-          promptSignal={rhinoAISignal?.session === aiDocumentSession ? rhinoAISignal : null}
+          promptSignal={tomoAISignal?.session === aiDocumentSession ? tomoAISignal : null}
           courtyardPair={courtyardPair}
-          selectedOutline={rhinoAIOpen && !selectedMeshIds.length && selectedCurveIds.length === 1
+          selectedOutline={tomoAIOpen && !selectedMeshIds.length && selectedCurveIds.length === 1
             ? sceneCurves.find(c => c.id === selectedCurveIds[0]) : undefined}
-          elevationMeshes={rhinoAIOpen && selectedMeshIds.length > 0 &&
+          elevationMeshes={tomoAIOpen && selectedMeshIds.length > 0 &&
             selectedMeshIds.length <= MAX_ELEVATION_MESHES && !selectedCurveIds.length &&
             selectedRender.length === selectedMeshIds.length && !groupEditCtx && !subObjectSelection &&
             !nativeSubDSelection.length && new Set(selectedRender.map(m => m.id)).size === selectedMeshIds.length &&
@@ -15056,7 +15057,7 @@ export default function App() {
       <input
         ref={fileInputRef}
         type="file"
-        accept=".dxf,.dwg,.ply,.obj,.stl,.gltf,.glb,.svg,.off,.3dm,.step,.stp,.iges,.json,.openrhino.json,.blueprint.json,.gh,.ghx,.jpg,.jpeg,.png,.skp"
+        accept=".dxf,.dwg,.ply,.obj,.stl,.gltf,.glb,.svg,.off,.3dm,.step,.stp,.iges,.json,.tomo3d.json,.blueprint.json,.gh,.ghx,.jpg,.jpeg,.png,.skp"
         aria-label="Import CAD file, TOMO3D project, or Grasshopper .gh/.ghx file"
         style={{ display: "none" }}
         onChange={(e) => {
@@ -15080,7 +15081,7 @@ export default function App() {
       <input
         ref={projectFileInputRef}
         type="file"
-        accept=".openrhino.json,.blueprint.json,.json"
+        accept=".tomo3d.json,.blueprint.json,.json"
         aria-label="Open TOMO3D project"
         style={{ display: "none" }}
         onChange={(e) => {

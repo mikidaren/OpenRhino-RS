@@ -1,10 +1,11 @@
+import { readBrandPreference } from "../core/brandStorage";
 import { simpleBoxDimensionHint, simpleBoxIntent } from "./simpleBoxIntent";
 import { drawingInputNotice } from "./drawingIntent";
 import { asksToMove, moveHelpFor } from "./selectedMove";
 /**
  * TOMO AI Engine (Wave P-4B) — pure TypeScript, no React, no network at import time.
  *
- * Deep `MikiRhino` adaptation for OpenRhino-RS:
+ * Deep `MikiRhino` adaptation for TOMO3D:
  *  - BYOK multi-provider config (local / DeepSeek / OpenAI / Gemini / Anthropic / Magpie)
  *  - `MikiRhino`-compatible `SKILL.md` parser + custom skill storage
  *  - 8 built-in TOMO / Miki architectural & research skills
@@ -110,8 +111,8 @@ export const TOMO_AI_PROVIDERS: Record<TomoAiProviderId, TomoAiProviderMeta> = {
   },
 };
 
-export const TOMO_AI_CONFIG_STORAGE_KEY = "openrhino.tomoAi.providerConfig";
-export const TOMO_AI_SKILLS_STORAGE_KEY = "openrhino.tomoAi.customSkills";
+export const TOMO_AI_CONFIG_STORAGE_KEY = "tomo3d.tomoAi.providerConfig";
+export const TOMO_AI_SKILLS_STORAGE_KEY = "tomo3d.tomoAi.customSkills";
 
 function safeLocalStorage(): Storage | null {
   try {
@@ -163,7 +164,8 @@ export function loadTomoAiConfig(): TomoAiProviderConfig {
   const fallback = defaultTomoAiConfig();
   if (!ls) return fallback;
   try {
-    const raw = ls.getItem(TOMO_AI_CONFIG_STORAGE_KEY);
+    const current = ls.getItem(TOMO_AI_CONFIG_STORAGE_KEY);
+    const raw = current ?? readBrandPreference(ls, TOMO_AI_CONFIG_STORAGE_KEY);
     if (!raw) return fallback;
     const parsed = JSON.parse(raw) as Partial<TomoAiProviderConfig> | null;
     if (!parsed || typeof parsed !== "object") return fallback;
@@ -172,7 +174,7 @@ export function loadTomoAiConfig(): TomoAiProviderConfig {
     if (typeof parsed.model === "string") cfg.model = parsed.model;
     const safe = preferences(cfg);
     const clean = JSON.stringify(safe);
-    if (clean !== raw) {
+    if (current !== clean) {
       try { ls.setItem(TOMO_AI_CONFIG_STORAGE_KEY,clean); }
       catch { ls.removeItem(TOMO_AI_CONFIG_STORAGE_KEY); }
     }
@@ -359,7 +361,7 @@ export function loadCustomTomoSkills(): TomoSkill[] {
   const ls = safeLocalStorage();
   if (!ls) return [];
   try {
-    const raw = ls.getItem(TOMO_AI_SKILLS_STORAGE_KEY);
+    const raw = readBrandPreference(ls, TOMO_AI_SKILLS_STORAGE_KEY);
     if (!raw) return [];
     const parsed = JSON.parse(raw) as unknown;
     if (!Array.isArray(parsed)) return [];

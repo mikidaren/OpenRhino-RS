@@ -70,7 +70,7 @@ dependencies = [
 name = "kernel-smoke"
 version = "0.0.0"
 dependencies = [
- "openrhino-nurbs",
+ "tomo-nurbs",
  "serde",
  "serde_json",
  "uuid",
@@ -90,7 +90,7 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "4566d79b1fa17cb1520b5ec00f8d8865b2121b8e2e27a6ebbac504f45d86eb36"
 
 [[package]]
-name = "openrhino-geom"
+name = "tomo-geom"
 version = "0.1.7"
 dependencies = [
  "serde",
@@ -101,10 +101,10 @@ dependencies = [
 ]
 
 [[package]]
-name = "openrhino-nurbs"
+name = "tomo-nurbs"
 version = "0.1.7"
 dependencies = [
- "openrhino-geom",
+ "tomo-geom",
  "serde",
  "serde_json",
  "thiserror",

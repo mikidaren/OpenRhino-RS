@@ -1,4 +1,4 @@
-import type { OpenRhinoProjectFile } from "../core/projectIO";
+import type { Tomo3DProjectFile } from "../core/projectIO";
 import type { SketchRectangleOwners } from "./sketchRectangleOwners";
 
 type DocumentStamp = { session: object; revision: number; graph: object };
@@ -23,8 +23,8 @@ export function createOpenGate(read: () => DocumentStamp) {
 
 export type OpenTicket = ReturnType<ReturnType<typeof createOpenGate>>;
 export type OpenProjectPayload =
-  | {kind:"legacy";project:OpenRhinoProjectFile;migratedFromV1?:boolean}
-  | {kind:"rectangle";project:OpenRhinoProjectFile;owners:SketchRectangleOwners};
+  | {kind:"legacy";project:Tomo3DProjectFile;migratedFromV1?:boolean}
+  | {kind:"rectangle";project:Tomo3DProjectFile;owners:SketchRectangleOwners};
 type OpenRead =
   | {kind:"project";payload:OpenProjectPayload}
   | {kind:"cad"}
@@ -33,11 +33,11 @@ type OpenRead =
 
 // A renamed authority-bearing document still belongs to the project reader.
 // Only inspect this when that reader has already rejected the payload.
-function claimsProject(raw: string, app: string): boolean {
+function claimsProject(raw: string, isProjectApp: (value: unknown) => boolean): boolean {
   try {
     const root = JSON.parse(raw);
     return !!root && typeof root === "object" && !Array.isArray(root) &&
-      (root.app === app || Object.prototype.hasOwnProperty.call(root, "exactBodies") ||
+      (isProjectApp(root.app) || Object.prototype.hasOwnProperty.call(root, "exactBodies") ||
         Object.prototype.hasOwnProperty.call(root, "canonicalBodies") ||
         Object.prototype.hasOwnProperty.call(root, "cadLineReferences"));
   } catch {
@@ -101,10 +101,10 @@ export async function readOpenFile(
     }
     const io = await import("../core/projectIO");
     if (!ticket.current()) return {kind:"superseded"};
-    const result = io.deserializeOpenRhinoProject(raw);
+    const result = io.deserializeTomo3DProject(raw);
     if (result.ok) return {kind:"project",payload:{kind:"legacy",project:result.project,migratedFromV1:result.migratedFromV1}};
-    if (allowCad && !io.isOpenRhinoProjectFileName(file.name) &&
-        !claimsProject(raw, io.OPENRHINO_PROJECT_APP)) return {kind:"cad"};
+    if (allowCad && !io.isTomo3DProjectFileName(file.name) &&
+        !claimsProject(raw, io.isTomo3DProjectApp)) return {kind:"cad"};
     return {kind:"error", message:result.error};
   } catch (error) {
     if (!ticket.current()) return {kind:"superseded"};

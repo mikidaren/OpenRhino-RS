@@ -231,7 +231,7 @@ describe("parseStlBytes (ASCII + binary auto-detection)", () => {
   });
 
   it("parses binary STL built from the same tetrahedron", () => {
-    const result = parseStlBytes(binaryStlBytes("OpenRhino binary STL"), "tetra.stl");
+    const result = parseStlBytes(binaryStlBytes("TOMO3D binary STL"), "tetra.stl");
     expectFiniteMeshes(result, 4);
   });
 
@@ -426,7 +426,7 @@ describe("parseOff (.off)", () => {
 /* ------------------------------------------------------------------ */
 
 describe("parse3dmBytes (.3dm)", () => {
-  it("round-trips OpenRhino 3DM mesh + curve chunks", () => {
+  it("round-trips TOMO3D 3DM mesh + curve chunks", () => {
     const bytes = meshesAndCurvesTo3dmBytes([tetraMesh()], [squareCurve(true)]);
     const result = parse3dmBytes(bytes, "scene.3dm");
     const meshes = expectFiniteMeshes(result, 4);
@@ -449,7 +449,7 @@ describe("parse3dmBytes (.3dm)", () => {
 
 describe("importCadFileBytes router robustness", () => {
   it("sniffs binary STL content behind an unknown extension", () => {
-    const result = importCadFileBytes("model.bin", binaryStlBytes("OpenRhino sniff test"));
+    const result = importCadFileBytes("model.bin", binaryStlBytes("TOMO3D sniff test"));
     expectFiniteMeshes(result, 4);
   });
 

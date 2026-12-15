@@ -1925,7 +1925,7 @@ function handleSystemInfo(c: NormCtx): boolean {
 }
 
 function handleExportRUI(c: NormCtx): boolean {
-  const file = optStr(c, ["File"]) ?? "openrhino-ui.rui";
+  const file = optStr(c, ["File"]) ?? "tomo3d-ui.rui";
   const payload = JSON.stringify({ toolbars: ["Default", "MikiRhino"], commands: GAP_FILL_R611_COMMAND_NAMES.length, exportedAt: new Date().toISOString() }, null, 2);
   const ok = c.downloadText(file, payload);
   return done(c, "result", `ExportRUIFile: exported UI file "${file}"${ok ? " (downloaded)" : ""}.`);

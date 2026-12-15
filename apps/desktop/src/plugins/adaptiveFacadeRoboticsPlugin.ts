@@ -7,7 +7,7 @@
  * no randomness anywhere. Facades lie in the XZ plane (x across, z up, sun on
  * the -y side); heatmaps are vertical grids just in front of the facade plane.
  */
-import type { OpenRhinoPlugin, PluginManifest } from "./sdk";
+import type { Tomo3DPlugin, PluginManifest } from "./sdk";
 import type { CurveData, HeatmapMetadata, TriMeshData, Vec3 } from "../types/blueprint";
 import { clampInt, emptyCurveData, emptyMeshData, finiteOr, positiveOr } from "../core/geometry/math";
 import { makeBox, mergeMeshes } from "../core/geometry/meshBuilders";
@@ -383,5 +383,5 @@ export const adaptiveFacadeRoboticsManifest: PluginManifest = {
   ],
 };
 
-export const adaptiveFacadeRoboticsPlugin: OpenRhinoPlugin = { manifest: adaptiveFacadeRoboticsManifest };
+export const adaptiveFacadeRoboticsPlugin: Tomo3DPlugin = { manifest: adaptiveFacadeRoboticsManifest };
 export default adaptiveFacadeRoboticsPlugin;

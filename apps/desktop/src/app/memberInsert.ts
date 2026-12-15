@@ -1,4 +1,4 @@
-import type { OpenRhinoBlockDef, OpenRhinoBlockInstance } from "../core/projectIO";
+import type { Tomo3DBlockDef, Tomo3DBlockInstance } from "../core/projectIO";
 import type { TriMeshData } from "../types/blueprint";
 import { stageBlockMoves } from "./blockMove";
 
@@ -7,9 +7,9 @@ const fail = (error:string) => ({ok:false as const,error});
 // The world meshes already went through blockGeometry. Keep each slot's
 // material instead of combining them, and never split existing owners.
 export function stageSeparateInsert(
-  def: OpenRhinoBlockDef,
+  def: Tomo3DBlockDef,
   world: TriMeshData[],
-  owner: OpenRhinoBlockInstance,
+  owner: Tomo3DBlockInstance,
   occupied: ReadonlySet<string>,
   layer: string,
 ) {

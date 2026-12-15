@@ -1,6 +1,6 @@
 import { expect, it } from "vitest";
 import { cadDocumentToScene, parseDxfText } from "../cad/tomoCad";
-import { deserializeOpenRhinoProject, serializeOpenRhinoProjectStrict } from "../core/projectIO";
+import { deserializeTomo3DProject, serializeTomo3DProjectStrict } from "../core/projectIO";
 
 const dxf = [
   0,"SECTION",2,"HEADER",9,"$INSUNITS",70,4,0,"ENDSEC",0,"SECTION",2,"ENTITIES",
@@ -13,8 +13,8 @@ it("saves and reopens a 3DFACE as two upward triangles without inventing a close
   const {meshes} = cadDocumentToScene(parseDxfText(dxf));
   expect(meshes).toHaveLength(1);
   const existing = {id:"axis",kind:"Line" as const,closed:false,points:[{x:0,y:0,z:0},{x:1,y:0,z:0}]};
-  const raw = serializeOpenRhinoProjectStrict({meshes,curves:[existing]});
-  const opened = deserializeOpenRhinoProject(raw);
+  const raw = serializeTomo3DProjectStrict({meshes,curves:[existing]});
+  const opened = deserializeTomo3DProject(raw);
   if (!opened.ok) throw Error(opened.error);
   expect(opened.project.curves[0].points).toEqual(existing.points);
   expect(opened.project.meshes).toEqual(meshes);

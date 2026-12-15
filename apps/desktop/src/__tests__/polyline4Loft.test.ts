@@ -2,7 +2,7 @@ import {expect,it} from "vitest";
 import {evaluateGraphLocal} from "../core/blueprint/localEval";
 import type {BlueprintGraph} from "../types/blueprint";
 // @ts-expect-error -- Vite raw fixture shared with the Rust evaluator
-import raw from "../../../../crates/openrhino-blueprint/tests/fixtures/polyline4.json?raw";
+import raw from "../../../../crates/tomo-blueprint/tests/fixtures/polyline4.json?raw";
 
 it("samples U-linear/V-cubic only when requested and keeps both seam normals",()=>{
   const graph: BlueprintGraph = JSON.parse(raw);

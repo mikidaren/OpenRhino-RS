@@ -8,7 +8,7 @@ import { hasClosedTriangleShell } from "../core/meshVolumeGate";
 import type { CurveData, NodeInstance } from "../types/blueprint";
 
 // @ts-expect-error -- Vite raw fixture shared with Rust solid.rs
-import rawSquare from "../../../../crates/openrhino-geom/tests/fixtures/survey-square.json?raw";
+import rawSquare from "../../../../crates/tomo-geom/tests/fixtures/survey-square.json?raw";
 
 const { x, y, side: d, height: rise }: Record<string, number> = JSON.parse(rawSquare);
 const square: Pt[] = [[0,0,0], [d,0,0], [d,d,0], [0,d,0]];

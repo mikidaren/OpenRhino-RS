@@ -9,7 +9,7 @@
  * Azimuths are degrees clockwise from north (+Y), +X east; `windDirDeg` is
  * the azimuth toward which the wind blows (90 deg = +X).
  */
-import type { OpenRhinoPlugin, PluginManifest } from "./sdk";
+import type { Tomo3DPlugin, PluginManifest } from "./sdk";
 import type { CurveData, TriMeshData, Vec3 } from "../types/blueprint";
 import { clampInt, emptyCurveData, emptyMeshData, finiteOr, positiveOr } from "../core/geometry/math";
 import { makeBox, mergeMeshes } from "../core/geometry/meshBuilders";
@@ -899,6 +899,6 @@ export const URBAN_MICROCLIMATE_MANIFEST: UrbanMicroclimateManifest = {
 
 export const urbanMicroclimateManifest = URBAN_MICROCLIMATE_MANIFEST;
 
-export const urbanMicroclimatePlugin: OpenRhinoPlugin = { manifest: URBAN_MICROCLIMATE_MANIFEST };
+export const urbanMicroclimatePlugin: Tomo3DPlugin = { manifest: URBAN_MICROCLIMATE_MANIFEST };
 
 export default urbanMicroclimatePlugin;

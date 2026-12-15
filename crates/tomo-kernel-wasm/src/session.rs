@@ -1,7 +1,7 @@
 //! One isolated document generation. Only canonical BrepBody values persist.
 //! Worker dispatch is FIFO; all methods are synchronous. There is at most one
 //! active candidate. Its lease and each object's handle expire on restart.
-use openrhino_nurbs::brep::{body::BrepBody, PrismError};
+use tomo_nurbs::brep::{body::BrepBody, PrismError};
 use serde_json::json;
 use std::collections::BTreeSet;
 use uuid::Uuid;

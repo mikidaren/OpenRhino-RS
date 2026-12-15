@@ -15,7 +15,7 @@
  *                    grid, scaling whole floors until the achieved FAR
  *                    matches the target; plus a gravity heatmap mesh.
  */
-import type { OpenRhinoPlugin, PluginManifest } from "./sdk";
+import type { Tomo3DPlugin, PluginManifest } from "./sdk";
 import type { TriMeshData, Vec3 } from "../types/blueprint";
 import { emptyMeshData, finiteOr, positiveOr } from "../core/geometry/math";
 import { addQuad, makeBox, mergeMeshes } from "../core/geometry/meshBuilders";
@@ -1163,6 +1163,6 @@ export const mitUnaManifest: PluginManifest = {
   homepage: "https://una.cityform.mit.edu/",
 };
 
-export const mitUnaPlugin: OpenRhinoPlugin = { manifest: mitUnaManifest };
+export const mitUnaPlugin: Tomo3DPlugin = { manifest: mitUnaManifest };
 
 export default mitUnaPlugin;

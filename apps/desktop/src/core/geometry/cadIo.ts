@@ -70,7 +70,7 @@ export function formatNumber(value: number): string {
 /* ===================================================================== */
 
 export function meshesToStl(meshes: TriMeshData[]): string {
-  const lines: string[] = ["solid OpenRhinoRS"];
+  const lines: string[] = ["solid TOMO3D"];
   meshes.forEach((mesh) => {
     meshTriangles(mesh).forEach(([a, b, c]) => {
       const pa = mesh.positions[a];
@@ -87,7 +87,7 @@ export function meshesToStl(meshes: TriMeshData[]): string {
       lines.push(" endfacet");
     });
   });
-  lines.push("endsolid OpenRhinoRS");
+  lines.push("endsolid TOMO3D");
   return `${lines.join("\n")}\n`;
 }
 

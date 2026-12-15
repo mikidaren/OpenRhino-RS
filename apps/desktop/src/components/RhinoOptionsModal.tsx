@@ -1,4 +1,4 @@
-// Authentic Rhino 8/9 "Options" dialog for OpenRhino-RS.
+// Authentic Rhino 8/9 "Options" dialog for TOMO3D.
 //
 // Left tree navigation (Document Properties / Rhino Options) + right live
 // settings pane. Every control edits the controlled `options` state through

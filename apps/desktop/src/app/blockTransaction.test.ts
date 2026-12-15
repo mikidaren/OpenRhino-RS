@@ -4,7 +4,7 @@ import { buildGumballSnapshot,buildGumballTransformDelta } from "../viewport/gum
 import { Object3D } from "three";
 import { describe,it,expect } from "vitest";
 import type { GumballTransformDelta,TriMeshData } from "../types/blueprint";
-import { deserializeOpenRhinoProject,serializeOpenRhinoProjectStrict } from "../core/projectIO";
+import { deserializeTomo3DProject,serializeTomo3DProjectStrict } from "../core/projectIO";
 import { prepareBlockEdit,restoreBlockLinks,type BlockEditContext,type BlockScene } from "./blockTransaction";
 
 const rotate:GumballTransformDelta={mode:"rotate",pivot:[0,0,0],rotateDeg:[0,0,90],translate:[0,0,0],scale:[1,1,1]};
@@ -22,7 +22,7 @@ function windowScene():BlockScene {
   };
 }
 function open(scene:BlockScene):BlockScene {
-  const r=deserializeOpenRhinoProject(serializeOpenRhinoProjectStrict({
+  const r=deserializeTomo3DProject(serializeTomo3DProjectStrict({
     blocks:scene.blocks,blockInstances:scene.blockInstances,meshes:scene.sceneMeshes,curves:scene.sceneCurves,
   }));
   if (!r.ok) throw Error(r.error);

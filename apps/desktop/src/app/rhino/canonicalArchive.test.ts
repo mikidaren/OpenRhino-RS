@@ -1,7 +1,7 @@
 import {createOpenGate,readOpenFile} from "../projectOpen";
 import {expect,it,vi} from "vitest";
 import {makeBox} from "../../core/geometry/meshBuilders";
-import {serializeOpenRhinoProject,deserializeOpenRhinoProject} from "../../core/projectIO";
+import {serializeTomo3DProject,deserializeTomo3DProject} from "../../core/projectIO";
 import type {CanonicalBody} from "../../api/canonicalKernel";
 import {restoreExact} from "./prismPilot";
 
@@ -12,7 +12,7 @@ const id="sample";
 const mesh={...makeBox(2,3,4,{x:0,y:0,z:2}),id};
 const graph={format:"tomo.brep/1",shell:{id}} as CanonicalBody;
 const state={meshes:[mesh],canonicalBodies:[graph]};
-const file=JSON.parse(serializeOpenRhinoProject(state));
+const file=JSON.parse(serializeTomo3DProject(state));
 
 it("requires one authority; never accepts canonical records on mesh or legacy schemas",()=>{
   expect(file.schemaVersion).toBe(5);
@@ -23,13 +23,13 @@ it("requires one authority; never accepts canonical records on mesh or legacy sc
     {...file,canonicalBodies:[{...graph,shell:{id:"other"}}]},
     {...file,canonicalBodies:[graph,graph],meshes:[mesh,mesh]},
   ]){
-    expect(deserializeOpenRhinoProject(JSON.stringify(invalid)).ok).toBe(false);
-    expect(()=>serializeOpenRhinoProject(invalid)).toThrow();
+    expect(deserializeTomo3DProject(JSON.stringify(invalid)).ok).toBe(false);
+    expect(()=>serializeTomo3DProject(invalid)).toThrow();
   }
-  expect(deserializeOpenRhinoProject(JSON.stringify({...file,schemaVersion:undefined})).ok).toBe(false);
+  expect(deserializeTomo3DProject(JSON.stringify({...file,schemaVersion:undefined})).ok).toBe(false);
 });
 it("refuses a schema 5 open when disabled instead of publishing display caches",()=>{
-  const decoded=deserializeOpenRhinoProject(JSON.stringify(file));
+  const decoded=deserializeTomo3DProject(JSON.stringify(file));
   if(!decoded.ok)throw Error(decoded.error);
   expect(()=>restoreExact(decoded.project,()=>true)).toThrow(/canonical B-Rep/);
 });

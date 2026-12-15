@@ -1,6 +1,6 @@
 // Fixture generator, never linked to the shipping WASM.
-use openrhino_geom::Plane;
-use openrhino_nurbs::brep::{body::BrepBody, profile::pierced::PiercedPrism, Prism};
+use tomo_geom::Plane;
+use tomo_nurbs::brep::{body::BrepBody, profile::pierced::PiercedPrism, Prism};
 
 fn main() {
     let frame = Plane::xy().try_into().unwrap();

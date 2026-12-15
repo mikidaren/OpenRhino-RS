@@ -1891,7 +1891,7 @@ function handlePasteAsBlock(c: NormCtx): boolean {
 }
 
 function handleOptionsExport(c: NormCtx): boolean {
-  const file = optStr(c, ["File"]) ?? "openrhino-options.json";
+  const file = optStr(c, ["File"]) ?? "tomo3d-options.json";
   const payload = {
     layers: c.layers(),
     activeLayer: c.activeLayer(),
@@ -1906,7 +1906,7 @@ function handleOptionsExport(c: NormCtx): boolean {
 }
 
 function handleOptionsImport(c: NormCtx): boolean {
-  const file = optStr(c, ["File"]) ?? firstPositional(c.raw) ?? "openrhino-options.json";
+  const file = optStr(c, ["File"]) ?? firstPositional(c.raw) ?? "tomo3d-options.json";
   let applied = "";
   const trimmed = c.raw.trim();
   if (trimmed.startsWith("{")) {

@@ -1,5 +1,5 @@
 import type { PrismBody, PlacedPrismBody } from "../../api/prismKernel";
-import type { OpenRhinoProjectFile } from "../../core/projectIO";
+import type { Tomo3DProjectFile } from "../../core/projectIO";
 
 export type ExactBox =
   | {version:1; unit:"m"; body: PrismBody}
@@ -37,7 +37,7 @@ export function checkExactBudget(bytes: number) {
 }
 
 // Envelope only. No body or renderer is trusted before the kernel's read.
-export function exactEnvelope(value: unknown, file: OpenRhinoProjectFile,
+export function exactEnvelope(value: unknown, file: Tomo3DProjectFile,
     source?: Record<string,unknown>): ExactBox[] {
   const schema=source ? source["schemaVersion"] : file.schemaVersion;
   if (!Array.isArray(value) || !value.length || value.length>MAX_EXACT_BODIES)
@@ -61,7 +61,7 @@ export function exactEnvelope(value: unknown, file: OpenRhinoProjectFile,
 }
 
 
-export function validateBindings(count:number,file:OpenRhinoProjectFile,source?:Record<string,unknown>){
+export function validateBindings(count:number,file:Tomo3DProjectFile,source?:Record<string,unknown>){
   // Legacy sanitation can omit malformed records, synthesize IDs or strip
   // bakeSource. Neither an omitted record nor an invented binding is valid.
   if (source) {

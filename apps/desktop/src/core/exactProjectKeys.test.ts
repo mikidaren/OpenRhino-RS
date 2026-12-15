@@ -1,6 +1,6 @@
 import { expect, it } from "vitest";
 import { makeBox } from "./geometry/meshBuilders";
-import { deserializeOpenRhinoProject as read, serializeOpenRhinoProjectStrict as save } from "./projectIO";
+import { deserializeTomo3DProject as read, serializeTomo3DProjectStrict as save } from "./projectIO";
 import type { CanonicalBody } from "../api/canonicalKernel";
 
 const mesh = (id: string) => ({ ...makeBox(1,2,3,{x:0,y:0,z:1.5}), id });

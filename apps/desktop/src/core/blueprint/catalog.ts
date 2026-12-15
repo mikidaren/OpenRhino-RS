@@ -1,6 +1,6 @@
 /*
  * Browser-preview fallback node catalog and presets — mirrors
- * `openrhino-blueprint::node_catalog()` / `preset_blueprints()`. Extracted
+ * `tomo-blueprint::node_catalog()` / `preset_blueprints()`. Extracted
  * verbatim from `apps/desktop/src/api/bridge.ts` (Sprint 6 modularization).
  */
 import type {
@@ -33,7 +33,7 @@ export const emptyCurvePin = (): PinValue => ({ kind: "Curve", value: emptyCurve
 export const emptyGeometryPin = (): PinValue => ({ kind: "Geometry", value: emptyMeshData("") });
 
 /* ===================================================================== */
-/* Browser catalog — mirrors `openrhino-blueprint::node_catalog()`       */
+/* Browser catalog — mirrors `tomo-blueprint::node_catalog()`       */
 /* ===================================================================== */
 
 function humanize(id: string): string {
@@ -314,7 +314,7 @@ export function buildCatalog(): NodeSpec[] {
     ),
     spec(
       "nurbs.fillet_corner", "NURBS Fillet Corner", "Curve", true,
-      "Pure node filleting the corner at `corner` between segments to `p0` and `p1` with an exact rational quadratic NURBS arc (openrhino_nurbs::nurbs_fillet_corner); emits a warning and an empty curve when the corner cannot be filleted at the given radius.",
+      "Pure node filleting the corner at `corner` between segments to `p0` and `p1` with an exact rational quadratic NURBS arc (tomo_nurbs::nurbs_fillet_corner); emits a warning and an empty curve when the corner cannot be filleted at the given radius.",
       [
         inp("p0", "Vec3", vecPin(4, 0, 0)),
         inp("corner", "Vec3", vecPin(0, 0, 0)),
@@ -328,7 +328,7 @@ export function buildCatalog(): NodeSpec[] {
     ),
     spec(
       "nurbs.offset_curve", "NURBS Offset Curve", "Curve", true,
-      "Pure node offsetting a curve in its XY plane by `distance` along the left-hand tangent normal (openrhino_nurbs::nurbs_offset_planar_curve), sampled back into a blueprint curve.",
+      "Pure node offsetting a curve in its XY plane by `distance` along the left-hand tangent normal (tomo_nurbs::nurbs_offset_planar_curve), sampled back into a blueprint curve.",
       [
         inp("curve", "Curve", emptyCurvePin()),
         inp("distance", "Float", fv(0.5)), inp("samples", "Int", iv(32)),
@@ -337,7 +337,7 @@ export function buildCatalog(): NodeSpec[] {
     ),
     spec(
       "nurbs.iso_curve", "NURBS Iso Curve", "Curve", true,
-      "Pure node extracting an isoparametric curve from the grid surface built over a curve list (openrhino_nurbs::nurbs_surface_iso_curve): along u at fixed v, or along v at fixed u.",
+      "Pure node extracting an isoparametric curve from the grid surface built over a curve list (tomo_nurbs::nurbs_surface_iso_curve): along u at fixed v, or along v at fixed u.",
       [
         inp("curves", "CurveList", { kind: "CurveList", value: [] }),
         inp("along_u", "Bool", bv(true)),
@@ -347,7 +347,7 @@ export function buildCatalog(): NodeSpec[] {
     ),
     spec(
       "nurbs.curvature_sample", "NURBS Curvature Sample", "Math", true,
-      "Pure node sampling point, unit normal, Gaussian curvature and mean curvature of the grid surface built over a curve list at (u, v) (openrhino_nurbs::nurbs_surface_curvature).",
+      "Pure node sampling point, unit normal, Gaussian curvature and mean curvature of the grid surface built over a curve list at (u, v) (tomo_nurbs::nurbs_surface_curvature).",
       [
         inp("curves", "CurveList", { kind: "CurveList", value: [] }),
         inp("u", "Float", fv(0.5)), inp("v", "Float", fv(0.5)),
@@ -1009,7 +1009,7 @@ export function buildCatalog(): NodeSpec[] {
     /* ---- Wave Q-10: NURBS project / pull / extract iso curve ---- */
     spec(
       "curve.project_to_srf", "Project Curve to Surface", "Curve", true,
-      "Pure node projecting a curve onto a surface along `direction` (default -Z): each resampled curve point is ray-cast onto the geometry mesh, falling back to the closest surface point when the ray misses (openrhino_nurbs::nurbs_project_curve_to_surface).",
+      "Pure node projecting a curve onto a surface along `direction` (default -Z): each resampled curve point is ray-cast onto the geometry mesh, falling back to the closest surface point when the ray misses (tomo_nurbs::nurbs_project_curve_to_surface).",
       [
         inp("curve", "Curve", emptyCurvePin()),
         inp("geometry", "Geometry", emptyGeometryPin()),
@@ -1020,7 +1020,7 @@ export function buildCatalog(): NodeSpec[] {
     ),
     spec(
       "curve.pull_to_srf", "Pull Curve to Surface", "Curve", true,
-      "Pure node pulling a curve onto a surface: every resampled curve point is replaced by its closest point on the geometry mesh (openrhino_nurbs::nurbs_pull_curve_to_surface).",
+      "Pure node pulling a curve onto a surface: every resampled curve point is replaced by its closest point on the geometry mesh (tomo_nurbs::nurbs_pull_curve_to_surface).",
       [
         inp("curve", "Curve", emptyCurvePin()),
         inp("geometry", "Geometry", emptyGeometryPin()),
@@ -1030,7 +1030,7 @@ export function buildCatalog(): NodeSpec[] {
     ),
     spec(
       "curve.extract_isocurve", "Extract Iso Curve", "Curve", true,
-      "Pure node extracting an isoparametric curve from a surface mesh: along u at fixed v when `is_u` is true, otherwise along v at fixed u, at normalized `param` (openrhino_nurbs::nurbs_extract_isocurve).",
+      "Pure node extracting an isoparametric curve from a surface mesh: along u at fixed v when `is_u` is true, otherwise along v at fixed u, at normalized `param` (tomo_nurbs::nurbs_extract_isocurve).",
       [
         inp("geometry", "Geometry", emptyGeometryPin()),
         inp("is_u", "Bool", bv(true)),
@@ -1052,7 +1052,7 @@ export function buildCatalog(): NodeSpec[] {
     ),
     spec(
       "panel.shell", "Panel Shell", "Solid", true,
-      "Pure node lofting a curve list to a NURBS surface and building a thickened offset shell (openrhino_nurbs::offset_surface_shell) of the given thickness; also emits the exact NURBS B-Rep of the shell.",
+      "Pure node lofting a curve list to a NURBS surface and building a thickened offset shell (tomo_nurbs::offset_surface_shell) of the given thickness; also emits the exact NURBS B-Rep of the shell.",
       [
         inp("curves", "CurveList", { kind: "CurveList", value: [] }),
         inp("thickness", "Float", fv(0.6)),
@@ -1064,7 +1064,7 @@ export function buildCatalog(): NodeSpec[] {
     ),
     spec(
       "panel.quad_grid", "Panel Quad Grid", "Solid", true,
-      "Pure node panelizing a lofted NURBS surface into a quad mullion grid with optional inset glass (openrhino_nurbs::panelize_quad_grid).",
+      "Pure node panelizing a lofted NURBS surface into a quad mullion grid with optional inset glass (tomo_nurbs::panelize_quad_grid).",
       [
         inp("curves", "CurveList", { kind: "CurveList", value: [] }),
         inp("u_divs", "Int", iv(12)),
@@ -1080,7 +1080,7 @@ export function buildCatalog(): NodeSpec[] {
     ),
     spec(
       "panel.diagrid", "Panel Diagrid", "Solid", true,
-      "Pure node panelizing a lofted NURBS surface into a diamond diagrid with optional inset glass (openrhino_nurbs::panelize_diagrid).",
+      "Pure node panelizing a lofted NURBS surface into a diamond diagrid with optional inset glass (tomo_nurbs::panelize_diagrid).",
       [
         inp("curves", "CurveList", { kind: "CurveList", value: [] }),
         inp("u_divs", "Int", iv(14)),
@@ -1096,7 +1096,7 @@ export function buildCatalog(): NodeSpec[] {
     ),
     spec(
       "panel.diagrid_brep", "Panel Diagrid Brep", "Solid", true,
-      "Pure node panelizing a B-Rep face (or NurbsSurface) into a diamond diagrid of exact NURBS struts and glass panes clipped to the face's UV trim loops (openrhino_nurbs::panelize_diagrid_brep); emits the exact frame/glass solids alongside their meshes.",
+      "Pure node panelizing a B-Rep face (or NurbsSurface) into a diamond diagrid of exact NURBS struts and glass panes clipped to the face's UV trim loops (tomo_nurbs::panelize_diagrid_brep); emits the exact frame/glass solids alongside their meshes.",
       [
         inp("brep", "Geometry"),
         inp("u_divs", "Int", iv(10)),
@@ -1112,7 +1112,7 @@ export function buildCatalog(): NodeSpec[] {
     ),
     spec(
       "panel.hex_grid", "Panel Hex Grid", "Solid", true,
-      "Pure node panelizing a lofted NURBS surface into a hexagonal grid with optional inset glass (openrhino_nurbs::panelize_hex_grid).",
+      "Pure node panelizing a lofted NURBS surface into a hexagonal grid with optional inset glass (tomo_nurbs::panelize_hex_grid).",
       [
         inp("curves", "CurveList", { kind: "CurveList", value: [] }),
         inp("u_divs", "Int", iv(12)),
@@ -1128,7 +1128,7 @@ export function buildCatalog(): NodeSpec[] {
     ),
     spec(
       "arch.wall_openings", "Arch Wall Openings", "Solid", true,
-      "Pure node creating a wall with rectangular door/window cutouts (openrhino_geom::make_wall_with_openings). openings_csv is semicolon-separated x,z,w,h tuples; empty means a solid wall.",
+      "Pure node creating a wall with rectangular door/window cutouts (tomo_geom::make_wall_with_openings). openings_csv is semicolon-separated x,z,w,h tuples; empty means a solid wall.",
       [
         inp("length", "Float", fv(10)),
         inp("thickness", "Float", fv(0.3)),
@@ -1140,7 +1140,7 @@ export function buildCatalog(): NodeSpec[] {
     ),
     spec(
       "arch.stair_flight", "Arch Stair Flight", "Solid", true,
-      "Pure node creating a solid stepped stair flight rising along +Y and +Z (openrhino_geom::make_stair_flight) from an origin.",
+      "Pure node creating a solid stepped stair flight rising along +Y and +Z (tomo_geom::make_stair_flight) from an origin.",
       [
         inp("width", "Float", fv(2.4)),
         inp("rise", "Float", fv(0.17)),
@@ -1152,7 +1152,7 @@ export function buildCatalog(): NodeSpec[] {
     ),
     spec(
       "arch.extrude_profile", "Arch Extrude Profile", "Solid", true,
-      "Pure node extruding a Vec3 list profile (projected to XY) along +Z (openrhino_geom::make_extruded_profile).",
+      "Pure node extruding a Vec3 list profile (projected to XY) along +Z (tomo_geom::make_extruded_profile).",
       [
         inp("points", "Vec3List", { kind: "Vec3List", value: [] }),
         inp("height", "Float", fv(3)),
@@ -1441,7 +1441,7 @@ export function buildCatalog(): NodeSpec[] {
     ),
     /* ================================================================= */
     /* Q-1B: 13 synced R6 Rust nodes (pins mirror                        */
-    /* `crates/openrhino-blueprint/src/catalog.rs`) + 32 new V9 nodes.    */
+    /* `crates/tomo-blueprint/src/catalog.rs`) + 32 new V9 nodes.    */
     /* Browser evaluators live in `./v9Eval.ts`.                          */
     /* ================================================================= */
     /* ---- R6 solid editing / primitives ---- */
@@ -2012,7 +2012,7 @@ export function buildCatalog(): NodeSpec[] {
     /* ---- Q-13A (184 nodes): NURBS surface-surface intersect / unroll / contour ---- */
     spec(
       "curve.srf_srf_intersect", "Surface-Surface Intersect", "Curve", true,
-      "Pure node computing the intersection curves between two surfaces (openrhino_nurbs::nurbs_surface_surface_intersect): triangle-triangle intersection segments chained into curves lying on both surfaces, within `tolerance`.",
+      "Pure node computing the intersection curves between two surfaces (tomo_nurbs::nurbs_surface_surface_intersect): triangle-triangle intersection segments chained into curves lying on both surfaces, within `tolerance`.",
       [
         inp("geometry_a", "Geometry", emptyGeometryPin()),
         inp("geometry_b", "Geometry", emptyGeometryPin()),
@@ -2022,7 +2022,7 @@ export function buildCatalog(): NodeSpec[] {
     ),
     spec(
       "solid.unroll_srf", "Unroll Surface", "Solid", true,
-      "Pure node unrolling a developable surface onto the z = 0 plane (openrhino_nurbs::nurbs_unroll_developable): isometric per-triangle unfolding preserving area, with a relative `distortion` measure. `samples_u`/`samples_v` accepted for parity with the exact-kernel node.",
+      "Pure node unrolling a developable surface onto the z = 0 plane (tomo_nurbs::nurbs_unroll_developable): isometric per-triangle unfolding preserving area, with a relative `distortion` measure. `samples_u`/`samples_v` accepted for parity with the exact-kernel node.",
       [
         inp("geometry", "Geometry", emptyGeometryPin()),
         inp("samples_u", "Int", iv(16)),
@@ -2032,7 +2032,7 @@ export function buildCatalog(): NodeSpec[] {
     ),
     spec(
       "curve.nurbs_contour", "NURBS Contour", "Curve", true,
-      "Pure node contouring a surface with parallel planes through `origin` along `normal` every `spacing` (openrhino_nurbs::nurbs_contour_surface), producing curves lying on the surface.",
+      "Pure node contouring a surface with parallel planes through `origin` along `normal` every `spacing` (tomo_nurbs::nurbs_contour_surface), producing curves lying on the surface.",
       [
         inp("geometry", "Geometry", emptyGeometryPin()),
         inp("origin", "Vec3", vecPin(0, 0, 0)),
@@ -2371,7 +2371,7 @@ export function buildCatalog(): NodeSpec[] {
     ),
     spec(
       "math.sun_position", "Solar Position", "Math", true,
-      "Pure node computing the astronomical solar position (openrhino_geom::compute_solar_position): declination 23.44*sin((360/365)*(dayOfYear-81)), altitude from sin(phi)sin(delta)+cos(phi)cos(delta)cos(H), azimuth clockwise from North. `sun_dir` points toward the sun (+Y=North, +X=East, +Z=Up) rotated by `north_angle`; `daylight_hours` comes from cos(H0) = -tan(phi)tan(delta).",
+      "Pure node computing the astronomical solar position (tomo_geom::compute_solar_position): declination 23.44*sin((360/365)*(dayOfYear-81)), altitude from sin(phi)sin(delta)+cos(phi)cos(delta)cos(H), azimuth clockwise from North. `sun_dir` points toward the sun (+Y=North, +X=East, +Z=Up) rotated by `north_angle`; `daylight_hours` comes from cos(H0) = -tan(phi)tan(delta).",
       [
         inp("latitude", "Float", fv(39.9)),
         inp("month", "Int", iv(6)),
@@ -2675,7 +2675,7 @@ export function buildCatalog(): NodeSpec[] {
     ),
     spec(
       "math.tregenza_sky_dome", "Tregenza Sky Dome", "Math", true,
-      "Pure node computing the 145-patch Tregenza sky dome (openrhino_geom::microclimate_v9::tregenza_sky_dome) at a latitude with ground albedo and cloud cover, emitting per-patch annual radiation plus total GHI and direct fraction. Plugin: Urban Microclimate & Solar.",
+      "Pure node computing the 145-patch Tregenza sky dome (tomo_geom::microclimate_v9::tregenza_sky_dome) at a latitude with ground albedo and cloud cover, emitting per-patch annual radiation plus total GHI and direct fraction. Plugin: Urban Microclimate & Solar.",
       [
         inp("latitude", "Float", fv(39.9)),
         inp("albedo", "Float", fv(0.2)),
@@ -2689,7 +2689,7 @@ export function buildCatalog(): NodeSpec[] {
     ),
     spec(
       "math.solar_radiation_grid", "Annual Solar Radiation", "Math", true,
-      "Pure node computing annual solar radiation (openrhino_geom::microclimate_v9::compute_solar_radiation_grid) over a width x depth grid at cols x rows against obstacle meshes, emitting per-cell kWh/m2, mean/max values, shaded ratio and a Turbo heatmap mesh. Plugin: Urban Microclimate & Solar.",
+      "Pure node computing annual solar radiation (tomo_geom::microclimate_v9::compute_solar_radiation_grid) over a width x depth grid at cols x rows against obstacle meshes, emitting per-cell kWh/m2, mean/max values, shaded ratio and a Turbo heatmap mesh. Plugin: Urban Microclimate & Solar.",
       [
         inp("width", "Float", fv(80.0)),
         inp("depth", "Float", fv(60.0)),
@@ -2708,7 +2708,7 @@ export function buildCatalog(): NodeSpec[] {
     ),
     spec(
       "math.wind_canyon", "Urban Wind Canyon", "Math", true,
-      "Pure node computing pedestrian wind speeds (openrhino_geom::microclimate_v9::compute_wind_canyon) over a width x depth grid at cols x rows for a freestream speed and direction against obstacle meshes, emitting per-cell speeds, mean/venturi peak, Lawson comfort ratio and a viridis heatmap mesh. Plugin: Urban Microclimate & Solar.",
+      "Pure node computing pedestrian wind speeds (tomo_geom::microclimate_v9::compute_wind_canyon) over a width x depth grid at cols x rows for a freestream speed and direction against obstacle meshes, emitting per-cell speeds, mean/venturi peak, Lawson comfort ratio and a viridis heatmap mesh. Plugin: Urban Microclimate & Solar.",
       [
         inp("width", "Float", fv(80.0)),
         inp("depth", "Float", fv(60.0)),
@@ -2728,7 +2728,7 @@ export function buildCatalog(): NodeSpec[] {
     ),
     spec(
       "math.utci_comfort", "UTCI Thermal Comfort", "Math", true,
-      "Pure node computing the UTCI thermal comfort index (openrhino_geom::microclimate_v9::compute_utci_comfort) from air temperature, relative humidity, per-cell wind speeds and solar radiation, emitting UTCI values, mean UTCI and the comfortable (9..26 C) ratio. Plugin: Urban Microclimate & Solar.",
+      "Pure node computing the UTCI thermal comfort index (tomo_geom::microclimate_v9::compute_utci_comfort) from air temperature, relative humidity, per-cell wind speeds and solar radiation, emitting UTCI values, mean UTCI and the comfortable (9..26 C) ratio. Plugin: Urban Microclimate & Solar.",
       [
         inp("air_temp_c", "Float", fv(28.0)),
         inp("rel_humidity", "Float", fv(55.0)),
@@ -2743,7 +2743,7 @@ export function buildCatalog(): NodeSpec[] {
     ),
     spec(
       "solid.solar_courtyard", "Solar-Optimized Courtyard Block", "Solid", true,
-      "Pure node generating a solar-optimized courtyard block (openrhino_geom::microclimate_v9::generate_solar_courtyard): a stepped 4-wing perimeter block with terraced setbacks and roof PV canopies targeting a floor-area ratio, emitting geometry, solar heatmap, achieved FAR, courtyard sun hours and PV yield. Plugin: Urban Microclimate & Solar.",
+      "Pure node generating a solar-optimized courtyard block (tomo_geom::microclimate_v9::generate_solar_courtyard): a stepped 4-wing perimeter block with terraced setbacks and roof PV canopies targeting a floor-area ratio, emitting geometry, solar heatmap, achieved FAR, courtyard sun hours and PV yield. Plugin: Urban Microclimate & Solar.",
       [
         inp("site_w", "Float", fv(100.0)),
         inp("site_d", "Float", fv(80.0)),
@@ -2761,7 +2761,7 @@ export function buildCatalog(): NodeSpec[] {
     ),
     spec(
       "solid.wind_streamlines", "Urban Wind Streamline Ribbons", "Solid", true,
-      "Pure node integrating potential-flow wind streamlines (openrhino_geom::microclimate_v9::generate_wind_streamlines) across a width x depth domain around obstacle meshes, emitting colored ribbon geometry at pedestrian height and the streamline curves. Plugin: Urban Microclimate & Solar.",
+      "Pure node integrating potential-flow wind streamlines (tomo_geom::microclimate_v9::generate_wind_streamlines) across a width x depth domain around obstacle meshes, emitting colored ribbon geometry at pedestrian height and the streamline curves. Plugin: Urban Microclimate & Solar.",
       [
         inp("width", "Float", fv(80.0)),
         inp("depth", "Float", fv(60.0)),
@@ -2777,7 +2777,7 @@ export function buildCatalog(): NodeSpec[] {
     ),
     spec(
       "math.egress_dijkstra", "Fire Egress Travel Distance", "Math", true,
-      "Pure node computing multi-source Dijkstra fire egress travel distances (openrhino_geom::building_code_v9::compute_egress_dijkstra) over a width x depth walkable grid at cols x rows against obstacle meshes, emitting per-cell distances in metres, the maximum travel distance, IBC compliance (60 m sprinklered / 30 m unsprinklered) and a depthmapX heatmap mesh. Plugin: Building Core & Fire Egress Code.",
+      "Pure node computing multi-source Dijkstra fire egress travel distances (tomo_geom::building_code_v9::compute_egress_dijkstra) over a width x depth walkable grid at cols x rows against obstacle meshes, emitting per-cell distances in metres, the maximum travel distance, IBC compliance (60 m sprinklered / 30 m unsprinklered) and a depthmapX heatmap mesh. Plugin: Building Core & Fire Egress Code.",
       [
         inp("width", "Float", fv(48.0)),
         inp("depth", "Float", fv(36.0)),
@@ -2795,7 +2795,7 @@ export function buildCatalog(): NodeSpec[] {
     ),
     spec(
       "math.daylight_depth_check", "Perimeter Daylight Zone", "Math", true,
-      "Pure node computing perimeter daylight depth (openrhino_geom::building_code_v9::compute_daylight_depth) over a width x depth grid at cols x rows against obstacle meshes, emitting per-cell depths in metres, the mean depth, the daylit ratio within 2.5 x floor height of a glazed facade (EN 17037 / LEED v4.1) and a viridis heatmap mesh. Plugin: Building Core & Fire Egress Code.",
+      "Pure node computing perimeter daylight depth (tomo_geom::building_code_v9::compute_daylight_depth) over a width x depth grid at cols x rows against obstacle meshes, emitting per-cell depths in metres, the mean depth, the daylit ratio within 2.5 x floor height of a glazed facade (EN 17037 / LEED v4.1) and a viridis heatmap mesh. Plugin: Building Core & Fire Egress Code.",
       [
         inp("width", "Float", fv(48.0)),
         inp("depth", "Float", fv(36.0)),
@@ -2813,7 +2813,7 @@ export function buildCatalog(): NodeSpec[] {
     ),
     spec(
       "solid.core_floorplan", "High-Rise Core & Leasing Floorplan", "Solid", true,
-      "Pure node generating a high-rise central-core leasing floorplan (openrhino_geom::building_code_v9::generate_core_floorplan) for a width x depth plate over the given floors, with dual egress stairs, elevator bank, corridor loop, perimeter columns and modular tenant bays, certified by egress and daylight runs. Plugin: Building Core & Fire Egress Code.",
+      "Pure node generating a high-rise central-core leasing floorplan (tomo_geom::building_code_v9::generate_core_floorplan) for a width x depth plate over the given floors, with dual egress stairs, elevator bank, corridor loop, perimeter columns and modular tenant bays, certified by egress and daylight runs. Plugin: Building Core & Fire Egress Code.",
       [
         inp("width", "Float", fv(48.0)),
         inp("depth", "Float", fv(36.0)),
@@ -2832,7 +2832,7 @@ export function buildCatalog(): NodeSpec[] {
     ),
     spec(
       "solid.parking_layout", "Automated Underground Parking Layout", "Solid", true,
-      "Pure node generating a double-loaded 90-degree underground parking layout (openrhino_geom::building_code_v9::generate_parking_layout) for a width x depth plate with the given stall and aisle dimensions, including an 8.1 m column grid, tire stops, ADA bays and aisle centreline curves. Plugin: Building Core & Fire Egress Code.",
+      "Pure node generating a double-loaded 90-degree underground parking layout (tomo_geom::building_code_v9::generate_parking_layout) for a width x depth plate with the given stall and aisle dimensions, including an 8.1 m column grid, tire stops, ADA bays and aisle centreline curves. Plugin: Building Core & Fire Egress Code.",
       [
         inp("width", "Float", fv(72.0)),
         inp("depth", "Float", fv(54.0)),
@@ -3280,7 +3280,7 @@ export function buildCatalog(): NodeSpec[] {
 }
 
 /* ===================================================================== */
-/* Browser presets — mirror `openrhino-blueprint::preset_blueprints()`   */
+/* Browser presets — mirror `tomo-blueprint::preset_blueprints()`   */
 /* ===================================================================== */
 
 function presetNode(
