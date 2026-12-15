@@ -4258,7 +4258,6 @@ export default function App() {
       }
       try {
         const existingMeshes = allMeshesNow();
-        const wasEmpty = existingMeshes.length === 0 && sceneCurvesRef.current.length === 0;
         /* allocateCadIds takes the CAD batch shape; SKP layers/annotations/
            stats are adapted to it (allocation only rekeys meshes/curves). */
         const toHex = (c: [number, number, number]) =>
@@ -4303,24 +4302,27 @@ export default function App() {
             mergedLayers.push({ name, color: skpLayer.color });
           }
         }
-        const meshIds = res.meshes.map((m) => m.id);
-        const curveIds = res.curves.map((c) => c.id).filter((id): id is string => Boolean(id));
-        pushHistory();
-        commit(
-          {
-            layers: mergedLayers,
-            sceneMeshes: [...sceneMeshesRef.current, ...res.meshes],
-            sceneCurves: [...sceneCurvesRef.current, ...res.curves],
-            selectedMeshIds: meshIds,
-            selectedCurveIds: curveIds,
-          },
-          false,
-        );
+        const arrival = importArrival(res, mergedLayers);
+        commit({
+          layers: mergedLayers,
+          sceneMeshes: [...sceneMeshesRef.current, ...res.meshes],
+          sceneCurves: [...sceneCurvesRef.current, ...res.curves],
+          selectedMeshIds: arrival.selectedMeshIds,
+          selectedCurveIds: arrival.selectedCurveIds,
+        });
         if (skpAbortRef.current === controller) skpAbortRef.current = null;
-        if (wasEmpty) setFitSignal((s) => s + 1);
+        if (selectedMeshIdsRef.current !== arrival.selectedMeshIds) return;
+        finishImport(arrival);
+        const zh = rhinoOptionsRef.current.appearance.language === "zh-CN";
+        const count = arrival.selectedMeshIds.length + arrival.selectedCurveIds.length;
+        const hint = count
+          ? zh ? `SelLast 可重选本批 ${count} 个对象。` : `SelLast: ${count} selectable objects.`
+          : zh ? "请检查隐藏或锁定的图层。" : "Check hidden or locked layers.";
         log(
           "result",
-          `ImportSKP: imported ${rawResult.stats.meshes} mesh(es), ${rawResult.stats.curves} curve(s) across ${rawResult.stats.layers} SketchUp tag(s) (${rawResult.version}).`,
+          zh
+            ? `ImportSKP：已导入 ${rawResult.stats.meshes} 个网格、${rawResult.stats.curves} 条曲线，来自 ${rawResult.stats.layers} 个 SketchUp 标签（${rawResult.version}）。${hint}`
+            : `ImportSKP: imported ${rawResult.stats.meshes} mesh(es), ${rawResult.stats.curves} curve(s) across ${rawResult.stats.layers} SketchUp tag(s) (${rawResult.version}). ${hint}`,
         );
         if (rawResult.skipped.length > 0) {
           log(
@@ -4332,7 +4334,7 @@ export default function App() {
         log("error", "ImportSKP: " + (error instanceof Error ? error.message : String(error)));
       }
     },
-    [allMeshesNow, commit, log, pushHistory],
+    [allMeshesNow, commit, documentStore, finishImport, log],
   );
 
   /* Wave SKP-4: SketchUp (.skp) export, mirroring handleExportCad's scope and
