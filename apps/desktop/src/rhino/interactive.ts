@@ -5,6 +5,7 @@ import { mirrorCurve, rotateCurve, scaleCurve, translateCurve, unsupportedScale2
 import { changeChamfer, finishChamfer, previewChamfer, type ChamferEdit } from "./chamferCommand";
 import { changeFillet, finishFillet, previewFillet, type FilletEdit } from "./filletCommand";
 import { polarCurve, polarTransforms } from "./polarCopies";
+import { rectangularArrayOffsets } from "./rectangularArray";
 import { polarInput, validPolarAngle, validPolarCount } from "./arrayPolarInput";
 // Authentic Rhino 3D point-picking interactive command state machine.
 import type { CurveData, InteractivePreview, InteractiveSessionState, PickConstraint, RhinoUnitSystem, TriMeshData, Vec3 } from "../types/blueprint";
@@ -1140,12 +1141,20 @@ export function computeInteractivePreview(
       if (!p0) break;
       const [nx, ny, nz] = arrayRectCounts(session);
       const dx = cursor[0] - p0[0]; const dy = cursor[1] - p0[1]; const dz = Math.abs(cursor[2] - p0[2]) || 4;
-      for (let i = 0; i < nx; i += 1) for (let j = 0; j < ny; j += 1) for (let k = 0; k < nz; k += 1) {
-        if (i === 0 && j === 0 && k === 0) continue;
-        for (const m of targetMeshes(session, allMeshes)) out.meshes.push(previewGhostMesh(transformMeshLocal(m, { translate: [dx * i, dy * j, dz * k] })));
+      const offsets=rectangularArrayOffsets([nx,ny,nz],[dx,dy,dz]);
+      const targets=targetMeshes(session,allMeshes);
+      const ids=new Set(session.selectedTargetIds);
+      const curves=allCurves.filter(c=>c.id && ids.has(c.id));
+      const points=targets.reduce((n,m)=>n+m.positions.length+m.edges.length,0)+curves.reduce((n,c)=>n+c.points.length,0);
+      const limit=Math.floor(Math.min(offsets?.length??0,512/Math.max(1,targets.length+curves.length),200000/Math.max(1,points)));
+      for(let i=0; offsets && i<limit;i++) {
+        const translate=offsets[Math.floor(i*offsets.length/limit)];
+        for(const m of targets) out.meshes.push(previewGhostMesh(transformMeshLocal(m,{translate})));
+        for(const c of curves) out.curves.push(translateCurve(c,translate));
       }
-      guide(p0, cursor);
-      labelAt(`Array ${nx} x ${ny} x ${nz}`, cursor);
+      guide(p0,cursor);
+      const suffix=offsets ? limit<offsets.length ? " (limited preview)" : "" : " (invalid spacing or counts)";
+      labelAt(`Array ${nx} x ${ny} x ${nz}${suffix}`,cursor);
       break;
     }
     case "Dot": case "Text": {

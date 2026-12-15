@@ -1,5 +1,6 @@
 import type { TriMeshData } from "../../types/blueprint";
 import { boxDoorDifference } from "./boxDoorDifference";
+import { MeshCsgEmptyResult } from "./meshCsgEmpty";
 
 type Vec3 = [number, number, number];
 
@@ -573,8 +574,6 @@ export function meshCsg(
   }
 
   const polygons = aNode.allPolygons();
-  if (polygons.length === 0) {
-    throw new Error("meshCsg: resulting mesh is empty");
-  }
+  if (polygons.length === 0) throw new MeshCsgEmptyResult();
   return polygonsToTriMesh(op, a, b, polygons);
 }

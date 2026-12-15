@@ -1,7 +1,10 @@
 import { expect,it } from "vitest";
 import { makeBox } from "../../core/geometry/meshBuilders";
 import { meshCsg } from "../../core/geometry/meshCsg";
-import { captureBooleanPair } from "./booleanPair";
+import { captureBooleanPair, verifiedSolidBooleanResult } from "./booleanPair";
+import { triangleMetrics } from "../../core/geometry/triangleMetrics";
+import { hasClosedTriangleShell } from "../../core/meshVolumeGate";
+import { MeshCsgEmptyResult } from "../../core/geometry/meshCsgEmpty";
 import type { MeshTargetScope } from "./meshTargets";
 const base={...makeBox(2,3,4,{x:0,y:0,z:0}),id:"z"};
 const tool={...makeBox(2,6,8,{x:1,y:0,z:0}),id:"a"};
@@ -28,4 +31,37 @@ it("protects either operand, rejects extras and revalidates the pair before publ
   for(const update of [{session:{}},{revision:2},{instances:[],selectedMeshIds:["z","keep"]},
     {blocked:new Set(["a"])},{history:new Map([["a","z"]])}])
     expect(pair.matches({...s,...update})).toBe(false);
+});
+
+it("publishes a closed box cut but never publishes its nonconforming second cut after reload",()=>{
+  const firstBox=makeBox(2,2,2,{x:1,y:1,z:1}), tool=makeBox(2,2,2,{x:2,y:2,z:2});
+  const first=verifiedSolidBooleanResult(meshCsg("Difference",firstBox,tool))!;
+  expect(hasClosedTriangleShell(first)).toBe(true);
+  expect(triangleMetrics(first.positions,first.indices).signedVolume).toBeCloseTo(7,10);
+  const reopened: typeof first=JSON.parse(JSON.stringify(first));
+  const incompatible=meshCsg("Difference",reopened,makeBox(1,1,2,{x:0,y:0,z:2}));
+  expect(triangleMetrics(incompatible.positions,incompatible.indices).signedVolume).toBeCloseTo(6.75,10);
+  expect(verifiedSolidBooleanResult(incompatible)).toBeNull();
+  expect(reopened).toEqual(first);
+});
+
+it("still publishes a positive seam-conformed box, not an inverted or incomplete shell",()=>{
+  const target=makeBox(2,3,4,{x:0,y:0,z:0}), tool=makeBox(2,3,4,{x:1,y:0,z:0});
+  const raw=meshCsg("Difference",target,tool);
+  const repaired=verifiedSolidBooleanResult(raw)!;
+  expect(triangleMetrics(repaired.positions,repaired.indices).signedVolume).toBeCloseTo(12,10);
+  expect(verifiedSolidBooleanResult({...repaired,indices:repaired.indices.slice(3)})).toBeNull();
+  const inward=repaired.indices.map((v,i,indices)=>i%3===1?indices[i+1]:i%3===2?indices[i-1]:v);
+  expect(hasClosedTriangleShell({...repaired,indices:inward})).toBe(true);
+  expect(verifiedSolidBooleanResult({...repaired,indices:inward})).toBeNull();
+});
+
+it("distinguishes genuinely empty solid operations from an invalid input with no usable faces",()=>{
+  const inside=makeBox(2,2,2,{x:0,y:0,z:0}), containing=makeBox(4,4,4,{x:0,y:0,z:0});
+  const disjoint=makeBox(2,2,2,{x:10,y:0,z:0});
+  expect(()=>meshCsg("Difference",inside,containing)).toThrow(MeshCsgEmptyResult);
+  expect(()=>meshCsg("Intersection",inside,disjoint)).toThrow(MeshCsgEmptyResult);
+  const invalid={...inside,positions:inside.positions.map(()=>[0,0,0] as [number,number,number])};
+  expect(()=>meshCsg("Difference",invalid,containing)).toThrow(/empty or invalid/);
+  expect(()=>meshCsg("Difference",invalid,containing)).not.toThrow(MeshCsgEmptyResult);
 });
