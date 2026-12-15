@@ -188,13 +188,20 @@ export default function CommandBar({
     }
   }, [focusRequest]);
 
-  // A fresh interactive prompt starts from a clean command line.
-  useEffect(() => {
-    if (activePrompt && !prevPromptRef.current) {
+  // A fresh prompt starts clean; the mouse-enabled ExtrudeSrf prompt
+  // also owns its draft until the prompt closes.
+  useLayoutEffect(() => {
+    const previous = prevPromptRef.current;
+    const closedSurfacePrompt = previous?.spec.name === "ExtrudeSrf" && activePrompt?.spec.name !== "ExtrudeSrf";
+    if ((activePrompt && !previous) || closedSurfacePrompt) {
       setValue("");
       setEditingKey(null);
       setHighlight(-1);
       setDismissed(false);
+    }
+    if (closedSurfacePrompt) {
+      setHistoryIndex(null);
+      historyDraftRef.current = "";
     }
     if (!activePrompt) setEditingKey(null);
     prevPromptRef.current = activePrompt;
