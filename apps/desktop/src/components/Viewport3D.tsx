@@ -1,3 +1,4 @@
+import { axisForKey, canLockAxis, worldAxisPoint, validAxisPreview, type WorldAxis, type SketchAxisLock } from "../viewport/sketchAxis";
 import { PointerOwner } from "../viewport/pointerOwner";
 import { installSketchPull, type SketchPullHost } from "../viewport/sketchPullInput";
 import type { ExactNormalDrag } from "../app/rhino/exactRequest";
@@ -18,7 +19,7 @@ import { ExactMeshPass } from "../viewport/exactMeshPass";
 import { MultiViewModel } from "../viewport/multiViewModel";
 import { createReferencePlanes, referenceBox } from "../viewport/referencePlanes";
 import type { ReferenceImage } from "../core/referenceImage";
-import { useEffect, useMemo, useRef, useState, type DragEvent as ReactDragEvent, type MutableRefObject } from "react";
+import { useEffect, useLayoutEffect, useMemo, useRef, useState, type DragEvent as ReactDragEvent, type MutableRefObject } from "react";
 import * as THREE from "three";
 import { ViewportTools } from "./ViewportTools";
 import { isSoftwareRenderer } from "../viewport/softwareRenderer";
@@ -218,6 +219,8 @@ export { isSupportedCadFilename } from "../viewport/studioEnv";
 export interface Viewport3DProps {
   interactionProfile?: InteractionProfile;
   sketchPull?: SketchPullHost;
+  documentRevision?: number;
+  axisLock: MutableRefObject<SketchAxisLock | null>;
   wallCut?: import("../app/rhino/wallCut").WallCut;
   result: EvaluationResult | null;
   // Exact authored array only in documents free of block, group, history and SubD owners.
@@ -406,6 +409,8 @@ export default function Viewport3D({
   language = "en",
   interactionProfile = "rhino",
   sketchPull,
+  documentRevision,
+  axisLock,
   wallCut,
   interactiveSession = null,
   interactivePreview = null,
@@ -804,6 +809,22 @@ export default function Viewport3D({
   } | null>(null);
   /* Worker-spec alias: both names point at the same cached hover pick. */
   const lastHoverPickRef = lastComputedPickRef;
+  // Segment-local: a new point, document edit or preset switch revokes the lock.
+  useLayoutEffect(() => () => { axisLock.current = null; }, [axisLock]);
+  const [axisCue, setAxisCue] = useState<WorldAxis | null>(null);
+  const [axisEndOn, setAxisEndOn] = useState(false);
+  useLayoutEffect(() => {
+    if (!axisLock.current) return;
+    axisLock.current = null;
+    setAxisCue(null);
+    setAxisEndOn(false);
+    setHoverSnap(null);
+    setHoverScreen(null);
+    clearPickMarker();
+    const points = interactiveSession?.pickedPoints;
+    if (interactiveSession && canLockAxis(interactiveSession) && points?.length)
+      callbacksRef.current.onViewportHoverPoint?.(points[points.length - 1]!, null);
+  }, [interactiveSession, interactionProfile, documentRevision]);
   const blockDrags = useRef(new WeakMap<GumballSnapshot,(delta:GumballTransformDelta)=>boolean|undefined>());
   const gumballSnapshotRef = useRef<GumballSnapshot | null>(null);
   /* Center-handle pivot relocation: custom pivot per selection, no geometry. */
@@ -1584,6 +1605,17 @@ export default function Viewport3D({
           lockedRef.current.includes(lock.source.id) || clippingPlaneRef.current?.enabled) return null;
       return pickFacePlane(lock,pane.camera,ndc,recordsRef.current.map(r => r.object).filter(o => o.visible),
         points => findOsnapHit(clientX,clientY,preset,points),session.pickedPoints,shiftKey || aidsRef.current.ortho);
+    }
+    // Explicit axis inference outranks drawing aids. A projected point is
+    // not the original object snap, so never attach a misleading snap label.
+    const lock = axisLock.current;
+    if (lock && session === lock.session) {
+      const ray = modelRayAt(clientX, clientY, preset);
+      const base = session.pickedPoints[session.pickedPoints.length - 1]!;
+      const point = ray && worldAxisPoint(base, lock.axis, ray.ray);
+      setAxisEndOn(!point);
+      if (!point) return null;
+      return { point, snap: null };
     }
     const cp = cplaneRef.current;
     const n = cplaneZAxis(cp);
@@ -4250,9 +4282,40 @@ export default function Viewport3D({
         if (preset) hoverAt(clientX,clientY,preset,shiftKey,wrap!.getBoundingClientRect());
       });
     }
+    let axisCursor: { x: number; y: number } | null = null;
+    const onAxisKey = (e: KeyboardEvent) => {
+      const axis = axisForKey(e);
+      const canvas = rendererRef.current?.domElement;
+      const session = sessionRef.current;
+      if (axis === null || !canvas || e.target !== canvas || document.activeElement !== canvas ||
+          interactionProfileRef.current !== "sketchup" || !session || !canLockAxis(session) ||
+          downInfoRef.current || pointerOwner.mode !== "idle" ||
+          document.querySelector('dialog[open], [aria-modal="true"]:not([hidden])')) return;
+      e.preventDefault();
+      e.stopPropagation();
+      const next = axisLock.current?.axis === axis ? null : axis;
+      axisLock.current = next === null ? null : { session, axis: next };
+      setAxisCue(next);
+      setAxisEndOn(false);
+      const cached = lastHoverPickRef.current;
+      const cursor = cached ? { x: cached.clientX, y: cached.clientY } : axisCursor;
+      clearPickMarker();
+      clearSmartTrackTimer();
+      smartTrackWinRef.current = null;
+      smartTrackDwellRef.current?.clearCandidate();
+      setSmartTrackHud(null);
+      renderSmartTrackOverlay(null, activePaneRef.current);
+      setHoverSnap(null);
+      const pane = cursor && paneAtClient(cursor.x, cursor.y);
+      if (cursor && pane) hoverAt(cursor.x, cursor.y, pane, false, wrap!.getBoundingClientRect());
+      else callbacksRef.current.onViewportHoverPoint?.(session.pickedPoints[session.pickedPoints.length - 1]!, null);
+    };
     function hoverAt(x:number,y:number,preset:CameraPreset,shift:boolean,rect:DOMRect) {
+      axisCursor = { x, y };
       const computed=computeInteractivePoint(x,y,preset,shift);
       if (!computed) {
+        const points = axisLock.current?.session.pickedPoints;
+        if (points?.length) callbacksRef.current.onViewportHoverPoint?.(points[points.length - 1]!, null);
         setHoverScreen(null); setHoverSnap(null); clearPickMarker(); return;
       }
       cacheHoverPick(computed,x,y,preset,shift);
@@ -4453,7 +4516,8 @@ export default function Viewport3D({
           }
           if (down.facePlane !== sessionRef.current?.facePlane) return;
           const cachedPick = lastHoverPickRef.current;
-          const canReusePick = !down.facePlane &&
+          if (axisLock.current && down.sessionAtDown !== axisLock.current.session) return;
+          const canReusePick = !axisLock.current && !down.facePlane &&
             cachedPick !== null &&
             cachedPick.pane === down.pane &&
             cachedPick.cameraKey === pickCameraKey(down.pane) &&
@@ -4465,6 +4529,11 @@ export default function Viewport3D({
               ? { point: cachedPick.point, snap: cachedPick.snap }
               : computeInteractivePoint(e.clientX, e.clientY, down.pane, e.shiftKey);
           if (computed) {
+            const lock = axisLock.current;
+            if (lock) {
+              const points = lock.session.pickedPoints;
+              if (!validAxisPreview(points[points.length - 1]!, computed.point, lock.axis)) return;
+            }
             const rect = wrap.getBoundingClientRect();
             setHoverScreen({ x: e.clientX - rect.left, y: e.clientY - rect.top });
             setHoverSnap(computed.snap);
@@ -4575,6 +4644,7 @@ export default function Viewport3D({
     const onUp = (e: PointerEvent) => endPointer(e, false);
     const onCancel = (e: PointerEvent) => endPointer(e, true);
     const onLeave = () => {
+      axisCursor = null;
       cancelAnimationFrame(refreshFrame);
       setHoverSnap(null);
       setHoverScreen(null);
@@ -4649,6 +4719,7 @@ export default function Viewport3D({
     wrap.addEventListener("contextmenu", onContextMenu);
     wrap.addEventListener("pointerleave", onLeave);
     wrap.addEventListener("mousedown", onMouseDownCapture, true);
+    wrap.addEventListener("keydown", onAxisKey);
     wrap.addEventListener("pointerdown", onDownCapture, true);
     wrap.addEventListener("pointerdown", onDown);
     wrap.addEventListener("dblclick", onDoubleClick);
@@ -4664,6 +4735,7 @@ export default function Viewport3D({
       wrap.removeEventListener("contextmenu", onContextMenu);
       wrap.removeEventListener("pointerleave", onLeave);
       wrap.removeEventListener("mousedown", onMouseDownCapture, true);
+      wrap.removeEventListener("keydown", onAxisKey);
       wrap.removeEventListener("pointerdown", onDownCapture, true);
       wrap.removeEventListener("pointerdown", onDown);
     wrap.removeEventListener("dblclick", onDoubleClick);
@@ -5804,7 +5876,12 @@ export default function Viewport3D({
       </div>
 
       <div className="vp-hud vp-hud--bottom-right">
-        <span className="vp-hint" title={navigationHint}>{navigationHint}</span>
+        {axisCue !== null ? (
+          <span className="vp-axes-legend" role="status" data-locked-axis={"XYZ"[axisCue]}>
+            <span className={["axis-x", "axis-y", "axis-z"][axisCue]}>{["→ X", "← Y", "↑ Z"][axisCue]}</span>
+            {axisEndOn ? (isZh ? "请旋转视图" : "Orbit to pick") : (isZh ? "再按解锁" : "Press again to unlock")}
+          </span>
+        ) : <span className="vp-hint" title={navigationHint}>{navigationHint}</span>}
         <span className="vp-axes-legend">
           <span className="axis-x">X</span>
           <span className="axis-y">Y</span>

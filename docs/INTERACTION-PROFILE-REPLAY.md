@@ -56,3 +56,10 @@ cap. Move to see the verified shell preview; click at the shown point or press
 Enter to commit once. Before a preview is rendered, Enter must not edit. Esc,
 an invalidated target or a changed document must leave the scene untouched.
 This is not general SketchUp face healing, group editing or exact-solid editing.
+
+Straight-segment axis lock: in SketchUp, start Line or Polyline and pick the first
+point. Right/Left/Up lock the current pointer pick to world X/Y/Z respectively
+through the last vertex. Press the same arrow to unlock. Commit a segment and
+check the lock clears; rotate an end-on axis into view before picking it. Numeric
+3D coordinates and the document construction plane are not changed by the lock.
+This does not test automatic inference or other tools.

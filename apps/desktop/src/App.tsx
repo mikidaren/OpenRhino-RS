@@ -74,6 +74,7 @@ import {
 import type { SunStudyState } from "./rhino/sunStudy";
 import { flushSync } from "react-dom";
 import CommandBar from "./components/CommandBar";
+import { validAxisPreview, type SketchAxisLock } from "./viewport/sketchAxis";
 import { isSketchViewportTool, sketchKey } from "./viewport/sketchKeys";
 import { commandPhysicalText, isCommandImeKey } from "./rhino/commandPhysicalKeys";
 import type { ActivePromptState } from "./components/CommandBar";
@@ -840,6 +841,7 @@ export default function App() {
 
   const interactiveSessionRef = useRef<InteractiveSessionState | null>(null);
   interactiveSessionRef.current = interactiveSession;
+  const sketchAxisLock = useRef<SketchAxisLock | null>(null);
   const hoverPointRef = useRef<Pt>([0, 0, 0]);
   hoverPointRef.current = hoverPoint;
   const aidsRef = useRef(aids);
@@ -1140,6 +1142,12 @@ export default function App() {
       sceneLights?: SceneLight[];
     };
     const owners = blockMemberIndex(s.blockInstances ?? []);
+    // Undo/Redo replaces the drawing's source scene. Do not leave a locked
+    // segment ready to accept a point against the restored document.
+    if (sketchAxisLock.current && sketchAxisLock.current.session === interactiveSessionRef.current) {
+      interactiveSessionRef.current = null;
+      setInteractiveSession(null);
+    }
     lastCreatedIdsRef.current = s.lastCreatedIds;
     historyLinksRef.current = new Map(s.historyLinks ?? []);
     changeGraph(s.graph);
@@ -3703,6 +3711,14 @@ export default function App() {
     (raw: string) => {
       const session = interactiveSessionRef.current;
       if (!session) return;
+      const lock = sketchAxisLock.current;
+      if (lock?.session === session && parseModelLength(raw, rhinoOptionsRef.current.units) !== null &&
+          !validAxisPreview(session.pickedPoints[session.pickedPoints.length - 1]!, hoverPointRef.current, lock.axis)) {
+        log("info", rhinoOptionsRef.current.appearance.language === "zh-CN"
+          ? "请移动鼠标或旋转视图，沿锁定轴预览后再输入长度。"
+          : "Move the pointer or orbit to preview the locked direction before typing a length.");
+        return;
+      }
       applyInteractiveOutcome(
         applyInteractiveTextInput(
           session,
@@ -3714,7 +3730,7 @@ export default function App() {
         ),
       );
     },
-    [allMeshesNow, applyInteractiveOutcome],
+    [allMeshesNow, applyInteractiveOutcome, log],
   );
 
   const handleInteractiveOptionClick = useCallback(
@@ -13155,6 +13171,8 @@ export default function App() {
             <Viewport3D
               interactionProfile={interactionProfile}
               sketchPull={sketchPull}
+              documentRevision={documentStore.revision}
+              axisLock={sketchAxisLock}
               result={result}
               exactOrigins={previewOrigins ?? renderRegistry?.origins}
               standaloneScene={!groupEditCtx && !groups.length && !blockInstancesRef.current.length &&
