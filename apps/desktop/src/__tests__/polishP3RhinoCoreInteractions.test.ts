@@ -456,7 +456,7 @@ describe("propagateBlockAddition — linked block addition sync", () => {
 
 describe("UI & app wiring (?raw source checks)", () => {
   it("rhinoGumball starts a drag in copy mode for Alt as well as Ctrl", () => {
-    expect(rawRhinoGumball).toMatch(/onDragStart\?\.\(\s*handle\s*,\s*e\.altKey\s*\|\|\s*e\.ctrlKey\s*\)/);
+    expect(rawRhinoGumball).toMatch(/onDragStart\?\.\(\s*handle\s*,\s*e\.altKey\s*\|\|\s*e\.ctrlKey\s*,\s*e\.altKey\s*\)/);
   });
 
   it("Viewport3D tracks altKeyHeldRef for Alt-drag copy", () => {

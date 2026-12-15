@@ -1,6 +1,9 @@
 import { expect, it } from "vitest";
 import { executeGapFillR610Command, type GapFillR610Ctx } from "../rhino/gapFillR610";
 import { emptyMeshData } from "../core/geometry/math";
+import { captureMeshTargets, type MeshTargetScope } from "../app/rhino/meshTargets";
+import { trimMesh, trimPlane } from "../app/rhino/trimMesh";
+import { createSubDBoxCage, subdCageToMesh } from "../core/geometry/subd";
 import type { TriMeshData } from "../types/blueprint";
 
 const body: TriMeshData = {
@@ -33,11 +36,35 @@ it("never falls back from an absent, stale, mixed or protected selection", () =>
     expect(result.errors).toHaveLength(1);
   }
 });
-it("only replaces the explicitly selected mesh once", () => {
+it("refuses to trim through the adapter even when given one selected mesh", () => {
   const {writes,errors} = trim({selectedMeshIds:["body"]});
-  expect(errors).toEqual([]);
-  expect(writes).toHaveLength(1);
-  expect(writes[0].id).toBe("body");
-  expect(writes[0].indices).toHaveLength(3);
+  expect(writes).toEqual([]);
+  expect(errors).toEqual(["Trim: safe plane clipping is unavailable in this command adapter. No objects changed."]);
   expect(body.indices).toHaveLength(6);
+});
+
+it("uses the selected authored mesh and explicit clipping plane in the document Trim path", () => {
+  const source = {...subdCageToMesh({...createSubDBoxCage(2,2,2),smooth:false},"source"),layer:"Envelope"};
+  const neighbor = {...source,id:"neighbor"};
+  const original = structuredClone(source);
+  const scope:MeshTargetScope = {
+    session:{},revision:3,sceneMeshes:[source,neighbor],selectedMeshIds:["source"],layers:[],
+    mixed:false,blocked:new Set(),groups:[],instances:[],history:new Map(),previews:[],
+  };
+  const request = captureMeshTargets(scope);
+  expect(request?.picked).toEqual([source]);
+  expect(request?.matches(scope)).toBe(true);
+  expect(request?.matches({...scope,selectedMeshIds:["neighbor"]})).toBe(false);
+  expect(request?.matches({...scope,revision:scope.revision+1})).toBe(false);
+  for(const protectedScope of [
+    {...scope,mixed:true}, {...scope,blocked:new Set(["source"])},
+    {...scope,previews:[source]}, {...scope,history:new Map([["source","child"]])},
+    {...scope,groups:[{ids:["source"]}]}, {...scope,instances:[{objectIds:["source"]}]},
+  ]) expect(captureMeshTargets(protectedScope)).toBeNull();
+  expect(() => trimPlane("","m")).toThrow();
+  const clipped = trimMesh(request!.picked[0]!,trimPlane("Axis=X Point=250,0,0 Keep=Positive","mm"));
+  expect(clipped).toMatchObject({id:"source",name:source.name,layer:"Envelope"});
+  expect(Math.min(...clipped.positions.map(([x])=>x))).toBe(.25);
+  expect(source).toEqual(original);
+  expect(neighbor.positions).toBe(source.positions);
 });

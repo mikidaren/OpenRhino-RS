@@ -371,7 +371,8 @@ describe("App wiring", () => {
 
   it("wires parseRhinoMacro into the raw command entry point", () => {
     expect(appSource).toContain("parseRhinoMacro(raw)");
-    expect(appSource).toContain("executeRawSingle(segment)");
+    expect(appSource).toMatch(/await executeRawSingle\(segment, true, ownsAiSession\);\s*if \(intent\.stopped \|\| ownsAiSession\?\.\(\) === false\) return;/);
+    expect(appSource).toMatch(/await executeRawSingle\(segment, false, ownsAiSession\)/);
   });
 
   it("passes the Filter chip props to RhinoStatusBar", () => {

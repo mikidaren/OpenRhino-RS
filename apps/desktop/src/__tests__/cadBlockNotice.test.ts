@@ -33,7 +33,13 @@ it("explains shared block expansion before import, not for unused definitions", 
   expect(render([],false)).not.toContain("independent objects");
 });
 
-it("does not promise editable blocks after DWG conversion", () => {
-  expect(render(null,true)).toContain("不保留共享块定义");
-  expect(render(null,false)).toContain("independent objects");
+it("reports header-only DWG diagnostics without claiming conversion, import, or upload", () => {
+  const zh = render(null,true);
+  const en = render(null,false);
+  expect(zh).toContain("当前版本只识别了 DWG 文件头");
+  expect(zh).toContain("未解析或导入几何，文件也没有上传");
+  expect(en).toContain("recognized only the DWG header");
+  expect(en).toContain("No geometry was decoded or imported. The file was not uploaded.");
+  expect(en).not.toContain("independent objects");
+  expect(zh).not.toContain("不保留共享块定义");
 });
