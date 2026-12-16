@@ -339,6 +339,8 @@ export interface CadEntity {
 }
 
 export interface CadBlock {
+  /** Present only when every source record in this definition is an ordinary LINE. */
+  rawLineRecordCount?: number;
   name: string;
   basePoint: P3;
   entities: CadEntity[];
@@ -831,7 +833,11 @@ function parseBlocks(blocksSection: Token[], warnings: string[]): Record<string,
   let base: P3 = [0, 0, 0];
   let members: typeof groups = [];
   const flush = () => {
-    if (curName) blocks[curName] = { name: curName, basePoint: base, entities: parseEntityGroups(members, warnings, curName) };
+    if (curName) blocks[curName] = {
+      name: curName, basePoint: base, entities: parseEntityGroups(members, warnings, curName),
+      ...(members.length > 0 && members.every(member => member.name === "LINE")
+        ? { rawLineRecordCount:members.length } : {}),
+    };
     curName = "";
     members = [];
     base = [0, 0, 0];
@@ -907,6 +913,22 @@ function composableInsert(e: CadEntity): boolean {
   return !e.nonWorldXY && x > 0 && x === y && z > 0;
 }
 
+// Narrow exception to the nested similarity path: after a world-XY unit
+// X mirror, the only allowed child is a translated LINE-only leaf. A
+// child rotation, scale, tilted OCS, or array still needs general composition.
+function isUnitXMirror(e: CadEntity): boolean {
+  const [x,y,z] = e.scale ?? [1,1,1];
+  return !e.nonWorldXY && !e.insertArray && x === -1 && y === 1 && z === 1 &&
+    Number.isFinite(e.insertRotation ?? 0) && (e.insertion ?? []).every(Number.isFinite);
+}
+
+function isTranslatedLineLeaf(e: CadEntity, blocks: Record<string,CadBlock>): boolean {
+  if (e.nonWorldXY || e.insertArray || (e.insertRotation ?? 0) !== 0 ||
+      !(e.scale ?? [1,1,1]).every(v => v === 1) || !(e.insertion ?? []).every(Number.isFinite)) return false;
+  const block = e.blockName ? blocks[e.blockName] : undefined;
+  return !!block?.rawLineRecordCount && block.rawLineRecordCount === block.entities.length;
+}
+
 const MAX_INSERT_DEPTH = 8;
 const MAX_INSERT_VISITS = 100_000;
 export const CAD_INSERT_BUDGET_ERROR = "CAD_INSERT_BUDGET_EXCEEDED";
@@ -979,7 +1001,8 @@ function expandInserts(entities: CadEntity[], blocks: Record<string, CadBlock>, 
       const transformed: CadEntity[] = [];
       for (const be of block.entities) {
         if (--budget.remaining < 0) throw Error(CAD_INSERT_BUDGET_ERROR);
-        if (be.kind === "INSERT" && (!composableInsert(e) || !composableInsert(be))) {
+        if (be.kind === "INSERT" && (!composableInsert(e) || !composableInsert(be)) &&
+            !(depth === 0 && isUnitXMirror(e) && isTranslatedLineLeaf(be, blocks))) {
           if (be.insertArray) warnMInsert(warnings);
           continue;
         }
@@ -1307,19 +1330,20 @@ export function parseDxfText(dxfText: string, auditMixed=false): CadParsedDocume
 
   // The picker filters expanded leaf layers, not INSERT names. Count references
   // per depth without building transformed geometry or visiting unused blocks.
-  type Copies = { total: number; composable: number };
+  type Copies = { total: number; composable: number; unitXMirror: number };
   type References = Map<string, Map<string, Copies>>;
   let skippedNested = false;
   let refs: References = new Map();
   function countReference(target: References, e: CadEntity, copies: number) {
     if (!e.blockName) return;
     const byLayer = target.get(e.blockName) ?? new Map<string, Copies>();
-    const count = byLayer.get(e.layer) ?? { total: 0, composable: 0 };
+    const count = byLayer.get(e.layer) ?? { total: 0, composable: 0, unitXMirror: 0 };
     const grid=mInsertGrid(e);
     if (grid === null) { warnMInsert(warnings); return; }
     if (grid) copies = Math.min(MAX_INSERT_VISITS+1, copies * grid.columns * grid.rows);
     count.total = Math.min(MAX_INSERT_VISITS+1, count.total + copies);
     if (composableInsert(e)) count.composable = Math.min(MAX_INSERT_VISITS+1, count.composable + copies);
+    if (isUnitXMirror(e)) count.unitXMirror = Math.min(MAX_INSERT_VISITS+1, count.unitXMirror + copies);
     byLayer.set(e.layer, count);
     target.set(e.blockName, byLayer);
   }
@@ -1335,7 +1359,9 @@ export function parseDxfText(dxfText: string, auditMixed=false): CadParsedDocume
         for (const member of blocks[name]?.entities ?? []) {
           const e = onInsertLayer(member, layer);
           if (e.kind === "INSERT") {
-            const supported = composableInsert(e) ? copies.composable : 0;
+            const ordinary = composableInsert(e) ? copies.composable : 0;
+            const mirror = depth === 0 && copies.unitXMirror && isTranslatedLineLeaf(e, blocks) ? copies.unitXMirror : 0;
+            const supported = Math.min(copies.total, ordinary + mirror);
             if (supported < copies.total) {
               skippedNested = true;
               if (e.insertArray) warnMInsert(warnings);
@@ -1348,7 +1374,7 @@ export function parseDxfText(dxfText: string, auditMixed=false): CadParsedDocume
     refs = next;
   }
   if (skippedNested) warnings.push(
-    "已跳过含非等比、翻转或倾斜变换的嵌套块。Skipped nested INSERT references with nonuniform, mirrored or tilted transforms.",
+    "已跳过不支持的嵌套块：X 轴单位镜像仅支持顶层参照及只平移的纯直线子块。Skipped nested INSERT references with unsupported transforms. A top-level unit X mirror only supports translated LINE-only children.",
   );
 
   // Missing references have no geometry; their nominal anchors must not
