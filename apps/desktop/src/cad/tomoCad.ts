@@ -868,6 +868,14 @@ function transformEntity(e: CadEntity, fn: (p: P3) => P3, direction: (v: P3) => 
   if (e.lwPlane) {
     const { origin, u, v } = e.lwPlane;
     out.lwPlane = { origin: fn(origin), u: direction(u), v: direction(v) };
+  } else if (e.kind === "LWPOLYLINE" && e.vertices?.some(v => v.bulge)) {
+    // A bulge describes a circular arc in block space. Reconstructing it
+    // from mapped endpoints reverses mirrored arcs and loses unequal scale.
+    out.lwPlane = {
+      origin: fn([0, 0, e.vertices[0].p[2]]),
+      u: direction([1, 0, 0]),
+      v: direction([0, 1, 0]),
+    };
   } else if (e.vertices) out.vertices = e.vertices.map((v) => ({ p: fn(v.p), bulge: v.bulge }));
   if (e.controlPoints) out.controlPoints = e.controlPoints.map(fn);
   if (e.fitPoints) out.fitPoints = e.fitPoints.map(fn);
