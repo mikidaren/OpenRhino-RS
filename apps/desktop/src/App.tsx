@@ -312,6 +312,7 @@ import { surfaceExtrusionArgs } from "./rhino/surfaceExtrusionArgs";
 import { createPushPullTextIntent, readPushPullInput } from "./app/rhino/pushPullInput";
 import { explicitExtrusionOptions } from "./rhino/extrusionDistance";
 import { whatCurveLabel } from "./rhino/circularSamples";
+import { planPropertyScope } from "./app/rhino/propertyScope";
 import { explicitDistance } from "./rhino/distanceExplicit";
 import { explicitScaleRotate, scaleRotateUsage } from "./rhino/explicitScaleRotate";
 import { insetRatio } from "./rhino/insetRatio";
@@ -10363,13 +10364,35 @@ export default function App() {
       /* ---- Analysis ---- */
       /* Stored values are metres; display in rhinoOptionsRef.current.units. */
       if (name === "What" || name === "Volume" || name === "Area" || name === "BoundingBox") {
-        const targets = resolveSelected();
-        const curves = resolveSelectedCurves();
-        const meshes = targets.length > 0 ? targets : allMeshesNow();
-        if (meshes.length === 0 && curves.length === 0) {
-          log("error", `${name}: no objects in the scene yet.`);
+        const allMeshes = allMeshesNow();
+        const allCurves = sceneCurvesRef.current;
+        const zh = rhinoOptionsRef.current.appearance.language === "zh-CN";
+        const scope = planPropertyScope(name, {
+          meshes: allMeshes,
+          curves: allCurves,
+          selectedMeshIds: selectedMeshIdsRef.current,
+          selectedCurveIds: selectedCurveIdsRef.current,
+          blockedMeshIds: [...hiddenMeshIdsRef.current, ...lockedMeshIdsRef.current, ...deletedMeshIdsRef.current],
+          blockedCurveIds: [...hiddenCurveIdsRef.current, ...lockedCurveIdsRef.current],
+        });
+        if (scope.kind === "empty" || scope.kind === "unavailable") {
+          log("info", scope.kind === "empty" ? `${name}: no objects in the scene yet.` :
+            zh ? `${name}：当前选区没有可检查的对象。` : `${name}: no available objects in the current selection.`);
           return;
         }
+        if (scope.kind === "overview") {
+          const layerCount = new Set([...allMeshes, ...allCurves].map(object => object.layer || "Default")).size;
+          log("info", `What: ${scope.meshCount} mesh(es), ${scope.curveCount} curve(s) on ${layerCount} layer(s) — select objects for per-object detail.`);
+          return;
+        }
+        if (scope.kind === "curvesUnsupported") {
+          log("info", zh ? `${name}：暂不支持测量曲线。未测量其他对象。` :
+            `${name}: curve measurement is not supported. No other objects were measured.`);
+          return;
+        }
+        const {meshes, curves, excludedCurves} = scope;
+        const curveNote = excludedCurves ? (zh ? ` 未计入 ${excludedCurves} 条选中曲线。` :
+          ` ${excludedCurves} selected curve(s) not included.`) : "";
         if (name === "What") {
           for (const c of curves) {
             let length = 0;
@@ -10388,14 +10411,6 @@ export default function App() {
           }
         }
         if (meshes.length === 0) return;
-        if (name === "What" && targets.length === 0) {
-          log(
-            "info",
-            `What: ${meshes.length} object(s), ${sceneCurvesRef.current.length} scene curve(s) ` +
-              `on ${new Set(meshes.map((m) => m.layer)).size} layer(s) — select objects for per-object detail.`,
-          );
-          return;
-        }
         let totalVolume = 0;
         let skippedVolumes = 0;
         let totalArea = 0;
@@ -10431,11 +10446,11 @@ export default function App() {
           }
         }
         if (name === "Volume") {
-          if (skippedVolumes === meshes.length) log("info", `Volume total: N/A (${skippedVolumes} open or unverified objects).`);
-          else if (skippedVolumes) log("info", `Volume total: ${formatMeasurement(totalVolume, 3, rhinoOptionsRef.current.units)} (measured only ${meshes.length-skippedVolumes}/${meshes.length}).`);
-          else log("result", `Volume total: ${formatMeasurement(totalVolume, 3, rhinoOptionsRef.current.units)} across ${meshes.length} object(s).`);
+          if (skippedVolumes === meshes.length) log("info", `Volume total: N/A (${skippedVolumes} open or unverified objects).${curveNote}`);
+          else if (skippedVolumes) log("info", `Volume total: ${formatMeasurement(totalVolume, 3, rhinoOptionsRef.current.units)} (measured only ${meshes.length-skippedVolumes}/${meshes.length}).${curveNote}`);
+          else log("result", `Volume total: ${formatMeasurement(totalVolume, 3, rhinoOptionsRef.current.units)} across ${meshes.length} object(s).${curveNote}`);
         } else if (name === "Area") {
-          log("result", `Area total: ${formatMeasurement(totalArea, 2, rhinoOptionsRef.current.units)} across ${meshes.length} object(s).`);
+          log("result", `Area total: ${formatMeasurement(totalArea, 2, rhinoOptionsRef.current.units)} across ${meshes.length} object(s).${curveNote}`);
         } else if (name === "BoundingBox") {
           const size: Pt = [
             (unionMax[0] as number) - (unionMin[0] as number),
