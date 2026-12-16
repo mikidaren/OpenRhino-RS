@@ -1,4 +1,5 @@
 import { resizeReceipt } from "./canonicalResize";
+import { translateReceipt } from "./canonicalTranslate";
 import { matchesSplit, type SplitRequest, type SplitReply } from "./canonicalSplit";
 export type { SplitIdentity, SplitReply, SplitRequest } from "./canonicalSplit";
 import { invoke } from "@tauri-apps/api/core";
@@ -63,14 +64,13 @@ function expected(req: CanonicalRequest): [string, CanonicalPlane] {
 }
 
 // Transport correlation only. Rust validates topology and generates the derived mesh.
-function matches([id,frame]: [string,CanonicalPlane], reply: Extract<CanonicalReply, { ok: true }>, delta?: Point) {
+function matches([id,frame]: [string,CanonicalPlane], reply: Extract<CanonicalReply, { ok: true }>) {
   const { body, localTopology: topo, localMesh: mesh, triangleFaceIds: ids } = reply;
   const axes = ["origin", "x_axis", "y_axis", "normal"] as const;
   const xyz = ["x","y","z"] as const;
-  if (!axes.every(k => xyz.every((v, i) => {
+  if (!axes.every(k => xyz.every(v => {
     const n = frame[k][v];
-    return Number.isFinite(n) && body.placement[k][v] ===
-      (delta && k === "origin" ? n + delta[i] : n);
+    return Number.isFinite(n) && body.placement[k][v]===n;
   }))) return false;
   if (!id || body.format !== "tomo.brep/1" || body.shell.id !== id || topo.shellId !== id ||
       mesh.id !== id || topo.topFaceId !== body.shell.topFace || !Number.isFinite(topo.volume) ||
@@ -186,7 +186,10 @@ export async function runCanonical(request: CanonicalRequest | SplitRequest | Pl
         } else if (sent.op === "resizeFace") {
           const edit = resizeReceipt(sent.body,sent.faceId,sent.distance);
           if (edit && matches([sent.body.shell.id,edit.placement],reply) && edit.matches(reply.body)) return reply;
-        } else if (matches(expected(sent), reply, sent.op === "translate" ? sent.delta : undefined) &&
+        } else if (sent.op === "translate") {
+          const edit=translateReceipt(sent.body,sent.delta);
+          if (edit && matches([sent.body.shell.id,edit.placement],reply) && edit.matches(reply.body)) return reply;
+        } else if (matches(expected(sent),reply) &&
                    (sent.op !== "openRectThrough" || matchesOpening(sent, reply))) return reply;
       }
     }

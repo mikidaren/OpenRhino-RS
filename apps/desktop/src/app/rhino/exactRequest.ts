@@ -1,3 +1,4 @@
+import {startInteractiveSession} from "../../rhino/interactive";
 import type { InteractiveSessionState } from "../../types/blueprint";
 import type { Pt } from "../types";
 import type { CPlaneState } from "../../viewport/cplane";
@@ -132,7 +133,7 @@ export type Host = {
   log:(kind:"error"|"result",message:string)=>void;
 };
 
-function prepare(text:string, op:string, host:Host) {
+function prepare(text:string, op:string, host:Host, allowMixedOwnerMove=false) {
   const start=host.read();
   const {registry,meshes,selection,curveSelection,face,pick,session,revision,mode,layers,archPropsMap}=start;
   const move=op==="exactmove", resize=op==="exactresize", extrude=op==="exactextrude";
@@ -145,7 +146,10 @@ function prepare(text:string, op:string, host:Host) {
   const usePlane=extrude && /\scplane(?:\s|$)/i.test(text);
   const cplane=usePlane ? start.cplane : undefined;
   const profiles=extrude && !rect ? start.curves.slice(0,count) : [];
-  const targets=resize ? exactResizeTarget(registry,meshes,face?.meshId)
+  // The default dispatcher remains unchanged. A mixed Move is an explicitly
+  // opted-in whole-owner preview using the same verified owner/cache binding.
+  const mixedMove=move && preview && registry?.scope==="mixed" && allowMixedOwnerMove;
+  const targets=resize || mixedMove ? exactResizeTarget(registry,meshes,resize?face?.meshId:selection[0])
     : exactTargets(registry,meshes,move ? selection[0] : undefined,rect ? start.activeLayer : undefined);
   const locked=rect ? start.locked.slice() : [];
   const owner=targets.owner ?? null;
@@ -188,10 +192,10 @@ function prepare(text:string, op:string, host:Host) {
         curve===s.curves[i] && (curve.layer ?? s.activeLayer)===layer &&
         curveSelection.includes(curve.id) && !s.hiddenCurves.includes(curve.id) && !s.lockedCurves.includes(curve.id)) &&
       curveSelection.length===count;
-    // Loose curves are not edit targets; only a picked mixed resize may leave
-    // them in the same document. A curve selection remains incompatible.
+    // Unselected loose curves are not targets of a verified mixed edit.
+    // Any curve selection, even with a whole exact owner, stays incompatible.
     const mixedResize=resize && registry?.scope==="mixed";
-    if (s.curveSelection.length || (s.curves.length && !mixedResize)) return false;
+    if (s.curveSelection.length || (s.curves.length && !mixedResize && !mixedMove)) return false;
     if (mixedResize && (s.selection.length || s.mixed)) return false;
     if (move) return !!owner && translatable(owner.archive) && selection.length===1 && selection===s.selection &&
       selection[0]===owner.shellId && !s.face && !s.mixed;
@@ -255,7 +259,8 @@ export type ExactNormalDrag=ReturnType<typeof beginExactNormal>;
 type Solver = typeof import("./prismPilot").exactCommand;
 const loadSolver = async () => (await import("./prismPilot")).exactCommand;
 
-export function createExactRequests(show:(display:Display)=>void, load:()=>Promise<Solver>=loadSolver) {
+export function createExactRequests(show:(display:Display)=>void, load:()=>Promise<Solver>=loadSolver,
+    {allowMixedOwnerMove=false}:Readonly<{allowMixedOwnerMove?:boolean}>={}) {
   const slot=previewSlot(show);
   let runtime:import("./resizeLease").ResizeRuntime|undefined;
 
@@ -289,10 +294,10 @@ export function createExactRequests(show:(display:Display)=>void, load:()=>Promi
     return beginExactNormal(host,dispatch,startLive,face,source,extrude);
   }
 
-  async function run(text:string, token:string, host:Host) {
+  async function run(text:string, token:string, host:Host, drawnMove=false) {
     const report=(error:unknown)=>host.log("error",token+": "+(error instanceof Error ? error.message : String(error)));
     let plan:ReturnType<typeof prepare>;
-    try { plan=prepare(text,token.toLowerCase(),host); }
+    try { plan=prepare(text,token.toLowerCase(),host,allowMixedOwnerMove || drawnMove); }
     catch(error) { report(error); return; }
     const {current,move,preview,extrude,layer,owner,face,profiles,cplane,targets}=plan;
     let lease:ReturnType<import("./resizeLease").ResizeRuntime["start"]>|undefined;
@@ -350,7 +355,7 @@ export function createExactRequests(show:(display:Display)=>void, load:()=>Promi
       request.ready({
         message:result.message, origins:move ? staged.exactRegistry.origins : undefined,
         ...(__NATIVE_3DM_BOX_DEV__ && result.createdBox ? {createdBox:result.createdBox} : {}),
-        patch:{...staged,selectedMeshIds:[],selectedCurveIds:[],...(extrude ? {sceneCurves:[]} : {})},
+        patch:{...staged,selectedMeshIds:drawnMove && owner?[owner.shellId]:[],selectedCurveIds:[],...(extrude ? {sceneCurves:[]} : {})},
       });
     } catch(error) {
       if (request.dismiss()) report(error);
@@ -432,6 +437,34 @@ export function createExactRequests(show:(display:Display)=>void, load:()=>Promi
     }
   }
 
+  async function beginMove(host:Host) {
+    if (slot.isSubmitting()) return;
+    const start=host.read();
+    if (start.registry?.scope!=="mixed") return;
+    const wrapped:Host={...host,read:()=>{
+      const next=host.read();
+      return next.cplane===start.cplane ? next : {...next,busy:true};
+    }};
+    let plan:ReturnType<typeof prepare>;
+    // This string declares only preview intent for preflight. It is never solved.
+    try { plan=prepare("ExactMove 1 0 0 Preview","exactmove",wrapped,true); }
+    catch { return host.log("error","Move: select one visible, unlocked whole exact solid."); }
+    if (!plan.owner) return;
+    const request=slot.start(plan.current,()=>{},"preview","Move");
+    const first=startInteractiveSession("Move",{},[plan.owner.shellId]);
+    const base=await request.point(first);
+    if (!base || !request.live()) {request.dismiss();return;}
+    const target=await request.point({...first,pickedPoints:[base]});
+    if (!target || !request.live()) {request.dismiss();return;}
+    const delta=target.map((n,i)=>n-base[i]!);
+    if (!delta.every(n=>Number.isFinite(n)&&Math.abs(n)<1e21)) {request.dismiss();return;}
+    const finite=delta.map(n=>n.toFixed(12));
+    if (finite.every(n=>Number(n)===0)) {request.dismiss();return;}
+    request.dismiss();
+    if (!plan.current()) return;
+    await run("ExactMove "+finite.join(" ")+" Preview","ExactMove",wrapped,true);
+  }
+
   function dispatch(text:string, host:Host) {
     const token=text.split(/\s+/,1)[0]!;
     // A read must never discard a preview just to obtain its selection.
@@ -446,6 +479,6 @@ export function createExactRequests(show:(display:Display)=>void, load:()=>Promi
   function wallCut(wall:WallHost,log:Host["log"]) {
     return prepareWallCut(slot,wall,log);
   }
-  return {dispatch,beginNormal,wallCut,confirm:slot.confirm,cancel:slot.cancel,isSubmitting:slot.isSubmitting,invalidate(){slot.invalidate();runtime?.invalidate();},
+  return {dispatch,beginMove,beginNormal,wallCut,confirm:slot.confirm,cancel:slot.cancel,isSubmitting:slot.isSubmitting,invalidate(){slot.invalidate();runtime?.invalidate();},
     dispose(){slot.cancel();runtime?.dispose();}};
 }

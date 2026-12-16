@@ -3014,7 +3014,7 @@ export default function App() {
   );
 
   const {panel:exactPanel,drawing:exactDrawing, origins:previewOrigins, preview:exactPreviewScene, active:exactPreviewActive,
-    wallCut:prepareCut, beginNormal:beginExactNormal, dispatch:dispatchExact, cancel:exactPreviewCancel, isSubmitting:exactEditSubmitting}=useExactPreview(lang==="zh-CN");
+    wallCut:prepareCut, beginMove:beginExactMove, beginNormal:beginExactNormal, dispatch:dispatchExact, cancel:exactPreviewCancel, isSubmitting:exactEditSubmitting}=useExactPreview(lang==="zh-CN");
   const nativeBoxBirth=useRef<BoxBirth|null>(null);
   const nativeBoxOpenIntent=useRef(0);
   const nativeBoxExactPreview=useRef(false);
@@ -6426,6 +6426,22 @@ export default function App() {
         } catch(error) {
           log("error",error instanceof Error ? error.message : "Exact Box is unavailable. No box was created.");
         }
+        return;
+      }
+      if (name==="Move" && canonicalBoxExperiment && viewportInteractionProfile()==="rhino" &&
+          exactRegistry.current?.scope==="mixed" && !parsed.hasExplicitArgs && !parsed.inMacro && !ownsAiSession) {
+        if (exactEditSubmitting() || [...pendingExplicitEdits.current].some(job=>
+            !job.cancelled && job.session===documentStore.session)) {
+          log("info","Move: wait for the pending exact edit to finish.");
+          return;
+        }
+        await beginExactMove({
+          read:()=>{
+            const scope=readExact();
+            return isCurrentViewportGesture(toolGeneration) ? scope : {...scope,busy:true};
+          },
+          log,commit,
+        });
         return;
       }
       if (!ordinaryMixedPushPull && !(name==="SelName" && faceRegistry?.scope==="mixed") && exactRegistry.current && !(canonicalBoxExperiment && name==="TomoAI") && !/^(Undo|Redo|Save|SaveAs|Open|What|Volume|Area|Top|Front|Right|CPlaneWorldFront|Perspective|ZoomExtents|Zoom|SelAll|SelNone|Lock|Unlock|UnlockAll|Hide|Show|ExportSKP)$/i.test(name)) {
@@ -12560,7 +12576,7 @@ export default function App() {
       selectedNodeId,
       handleExportCad,
       handleExportSkp,
-      dispatchExact, readExact, isTauri,
+      dispatchExact, beginExactMove, readExact, isTauri,
       doRedo,
       doUndo,
       finishCreatedCurve,
