@@ -81,16 +81,31 @@ function monitor(renderer){
   const A=fixture("Synthetic-A",825),B=fixture("Synthetic-B",231);
   const phases=[["cold-A",A],["replace-with-B",B],["replace-with-A",A]];
   const classify=new Map([A,B].flatMap(d=>[...d.meshes,...d.curves].map(m=>[m.id,d.name])));
+  // Fit once the new scene is actually renderable, not while the old
+  // camera or a lazy viewport mount still owns the view.
+  async function waitVisible(phase,name){
+    const options={phase,name};
+    const isCandidate=({phase,name})=>window.__firstFrameQA.frames.some(f=>f.phase===phase&&
+      f.ids.includes(name+"-shown-0-mesh")&&f.ids.includes(name+"-shown-0-curve"));
+    const isDrawn=({phase,name})=>window.__firstFrameQA.frames.some(f=>f.phase===phase&&f.draws.includes(name+"-shown-0-mesh"));
+    for(let n=0;n<5;n++){
+      await bar.fill("ZoomExtents");await bar.press("Enter");
+      const candidate=await p.waitForFunction(isCandidate,options,{timeout:2500}).then(()=>true,()=>false);
+      if(!candidate)continue;
+      await bar.fill("ZoomExtents");await bar.press("Enter");
+      const drawn=await p.waitForFunction(isDrawn,options,{timeout:2500}).then(()=>true,()=>false);
+      if(drawn)return;
+    }
+    const counts=await p.evaluate(phase=>window.__firstFrameQA.frames.filter(f=>f.phase===phase).map(f=>[f.ids.length,f.draws.length]),phase);
+    throw Error(phase+" did not render the expected fixture; frame [eligible,drawn] counts: "+JSON.stringify(counts.slice(-12)));
+  }
   for(const [phase,doc] of phases){
     await p.evaluate(phase=>window.__firstFrameQA.phase=phase,phase);
     await p.getByLabel("Open TOMO3D project",{exact:true}).setInputFiles({
       name:phase+".tomo3d.json",mimeType:"application/json",buffer:Buffer.from(JSON.stringify(doc))
     });
     await last.filter({hasText:new RegExp("Opened project.*"+phase)}).waitFor();
-    await bar.fill("ZoomExtents");await bar.press("Enter");
-    await p.waitForFunction(({phase,name})=>window.__firstFrameQA.frames.some(f=>f.phase===phase&&
-      f.ids.includes(name+"-shown-0-mesh")&&f.ids.includes(name+"-shown-0-curve")&&f.draws.includes(name+"-shown-0-mesh")),
-      {phase,name:doc.name});
+    await waitVisible(phase,doc.name);
   }
   // Await the real replacement confirmation; dismissing a synthetic file chooser
   // would not exercise the read→replace transaction at all.
@@ -101,10 +116,7 @@ function monitor(renderer){
   });
   for(let i=0;i<150&&cancelled===0;i++) await new Promise(resolve=>setTimeout(resolve,100));
   assert.equal(cancelled,1,"expected a replacement confirmation and dismissed it");
-  await bar.fill("ZoomExtents");await bar.press("Enter");
-  await p.waitForFunction(()=>window.__firstFrameQA.frames.some(f=>f.phase==="cancel-replacement"&&
-    f.ids.includes("Synthetic-A-shown-0-mesh")&&f.ids.includes("Synthetic-A-shown-0-curve")&&
-    f.draws.includes("Synthetic-A-shown-0-mesh")));
+  await waitVisible("cancel-replacement",A.name);
   const [saved]=await Promise.all([p.waitForEvent("download"),p.getByRole("button",{name:"Save",exact:true}).first().click()]);
   const chunks=[];for await(const c of await saved.createReadStream())chunks.push(c);
   const disk=JSON.parse(Buffer.concat(chunks).toString("utf8"));
