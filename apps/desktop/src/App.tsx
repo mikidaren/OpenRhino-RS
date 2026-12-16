@@ -328,6 +328,7 @@ import { createPushPullTextIntent, readPushPullInput } from "./app/rhino/pushPul
 import { explicitExtrusionOptions } from "./rhino/extrusionDistance";
 import { whatCurveLabel } from "./rhino/circularSamples";
 import { planPropertyScope } from "./app/rhino/propertyScope";
+import { arcDirectGuard } from "./rhino/arcDirectGuard";
 import { explicitDistance } from "./rhino/distanceExplicit";
 import { explicitScaleRotate, scaleRotateUsage } from "./rhino/explicitScaleRotate";
 import { insetRatio } from "./rhino/insetRatio";
@@ -638,6 +639,10 @@ const loadRhino8Module = makeCachedLoader(() => import("./viewport/rhino8"));
 /* App                                                                 */
 /* ------------------------------------------------------------------ */
 
+const rectangleThreePointOption = /(?:^|[\s=,"'(])[-_!]*3point(?=$|[\s=,"')])/i;
+const rectangleThreePointUnavailable = (zh: boolean) => zh
+  ? "Rectangle：暂不支持 3Point。可继续拾取两个对角点；旋转轮廓请用 Polyline 拾取四角后 Close。未创建矩形。"
+  : "Rectangle: 3Point is not available. Pick opposite corners, or use Polyline and Close for a rotated outline. No rectangle was created.";
 const exactStepIssue = "STEP export does not preserve exact solids. Use Save to preserve the B-Rep.";
 const tomo3dmLabel = "TOMO 交换格式（非 Rhino 原生 3DM） / TOMO exchange (not native Rhino 3DM)";
 
@@ -4503,6 +4508,21 @@ export default function App() {
       if (!session) return;
       if(session.commandName==="ComponentInsert"){
         log("info",lang==="zh-CN"?"请在视口拾取组件插入点，或按 Esc 取消。":"Click the insertion point in the viewport, or press Esc to cancel.");
+        return;
+      }
+      if (session.commandName === "Arc" && viewportInteractionProfile() === "rhino") {
+        const pointInput = raw.trim().replace(/^@/, "");
+        if (!pointInput.includes("=") && pointInput.includes(",") &&
+            pointInput.split(",").some(field => !field.trim())) {
+          log("error", rhinoOptionsRef.current.appearance.language === "zh-CN"
+            ? "Arc：请输入完整坐标 X,Y 或 X,Y,Z，或在视口拾点。不能留空坐标分量。"
+            : "Arc: enter a complete point as X,Y or X,Y,Z, or pick a point in the viewport. Coordinates cannot be left empty.");
+          return;
+        }
+      }
+      if (session.commandName === "Rectangle" && viewportInteractionProfile() === "rhino" &&
+          rectangleThreePointOption.test(raw)) {
+        log("error", rectangleThreePointUnavailable(rhinoOptionsRef.current.appearance.language === "zh-CN"));
         return;
       }
       const lock = sketchAxisLock.current;
@@ -8929,6 +8949,38 @@ export default function App() {
         }
       }
 
+      if (name === "Polyline" && viewportInteractionProfile() === "rhino" &&
+          /(?:^|[\s("'])(?:Points|Pts)(?=\s|=|\)|$)/i.test(parsed.rawArgs)) {
+        const raw = parsed.rawArgs.trim();
+        const named = raw.startsWith("(") && raw.endsWith(")") ? raw.slice(1,-1).trim() : raw;
+        const list = /^(?:Points|Pts)\s*=\s*(["'])([\s\S]*)\1$/i.exec(named)?.[2]?.split(";");
+        const number = /^[+-]?(?:\d+(?:\.\d*)?|\.\d+)(?:e[+-]?\d+)?$/i;
+        const points: CurveData["points"] = [];
+        for (const row of list ?? []) {
+          const fields = row.split(",").map(value => value.trim());
+          const [x, y, z] = fields.map(Number);
+          if (fields.length !== 3 || !fields.every(value => number.test(value)) ||
+              x === undefined || y === undefined || z === undefined || ![x, y, z].every(Number.isFinite)) break;
+          const previous = points[points.length - 1];
+          if (previous && previous.x === x && previous.y === y && previous.z === z) break;
+          points.push({x, y, z});
+        }
+        if (!list || points.length < 2 || points.length !== list.length) {
+          log("error", rhinoOptionsRef.current.appearance.language === "zh-CN"
+            ? 'Polyline：请提供完整点列，如 Points="1,2,3;4,2,3"。至少两点，不能有相邻重复点。未创建对象。'
+            : 'Polyline: enter a complete quoted point list, e.g. Points="1,2,3;4,2,3". At least two points, no repeated neighbors. Nothing was created.');
+          return;
+        }
+        finishCreatedCurve({ kind: "Polyline", closed: false, points }, name);
+        return;
+      }
+
+      if (name === "Rectangle" && viewportInteractionProfile() === "rhino" &&
+          rectangleThreePointOption.test(parsed.rawArgs)) {
+        log("error", rectangleThreePointUnavailable(rhinoOptionsRef.current.appearance.language === "zh-CN"));
+        return;
+      }
+
       /* ---- Interactive viewport commands (no explicit args → point-picking) ---- */
       const polarAxis = name==="ArrayPolar" ? parsePolarAxis(options,cplaneRef.current) : undefined;
       if (polarAxis?.error) { log("error",polarAxis.error); return; }
@@ -8972,12 +9024,35 @@ export default function App() {
       /* ---- Curves ---- */
       const curveKind = CURVE_KINDS[name];
       if (curveKind) {
+        const isExplicitRhinoArc = name === "Arc" && viewportInteractionProfile() === "rhino" && !!parsed.rawArgs.trim();
+        if (isExplicitRhinoArc) {
+          const checked = arcDirectGuard(parsed);
+          if (checked !== "legacy") {
+            const zh = rhinoOptionsRef.current.appearance.language === "zh-CN";
+            log("error", checked === "unsupported-mode"
+              ? (zh ? "Arc：显式参数不支持此模式。请运行裸 Arc 拾取三点，或运行 ArcCenter。未创建圆弧。"
+                : "Arc: that mode is unavailable in explicit input. Run Arc to pick three points, or run ArcCenter. No arc was created.")
+              : (zh ? "Arc：请输入有效参数，例如 Arc Radius=2 Center=1,2,3 Angle=90。半径和坐标用米，角度用度，不带单位后缀。未创建圆弧。"
+                : "Arc: enter valid arguments, e.g. Arc Radius=2 Center=1,2,3 Angle=90. Radius and coordinates are in metres, angles in degrees, without suffixes. No arc was created."));
+            return;
+          }
+        }
         const opts: Record<string, number | Pt | string> = { ...options };
         if (name === "Polyline" || name === "InterpCrv") {
           const pts = findOptString(options, ["Points", "Pts"]) ?? collectArgPoints(options);
           if (pts) opts.Points = pts;
         }
         const curve = createCurvePrimitive(curveKind, opts);
+        if (isExplicitRhinoArc) {
+          const first = curve.points[0];
+          if (!first || !curve.points.every(p => [p.x, p.y, p.z].every(Number.isFinite)) ||
+              !curve.points.some(p => p.x !== first.x || p.y !== first.y || p.z !== first.z)) {
+            log("error", rhinoOptionsRef.current.appearance.language === "zh-CN"
+              ? "Arc：参数超出可用范围，或圆弧大小已退化。未创建圆弧。"
+              : "Arc: those values exceed the supported range or collapse the arc. No arc was created.");
+            return;
+          }
+        }
         if (name === "Line") {
           const [from, to] = curve.points;
           if (!from || !to || !validRhinoLineLength(Math.hypot(to.x - from.x, to.y - from.y, to.z - from.z))) {
@@ -12972,6 +13047,14 @@ export default function App() {
       if (ownsAiSession?.() === false) return;
       const segments = parseRhinoMacro(raw);
       const aliases = rhinoOptionsRef.current.customAliases;
+      if (viewportInteractionProfile() === "rhino" && segments.some(segment => {
+        if (!rectangleThreePointOption.test(segment)) return false;
+        const command = resolveCommandInput(segment, aliases);
+        return command?.spec.name === "Rectangle" && rectangleThreePointOption.test(command.rawArgs);
+      })) {
+        log("error", rectangleThreePointUnavailable(rhinoOptionsRef.current.appearance.language === "zh-CN"));
+        return;
+      }
       if (segments.length === 1) {
         const token = segments[0]!.split(/\s+/, 1)[0]!;
         const canonical = findCommandSpec(token, aliases)?.name ?? token.replace(/^[-_!]+/, "");
