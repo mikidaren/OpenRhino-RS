@@ -9,11 +9,12 @@ import {
 } from "./sketchRectangleOwners";
 import type { TriMeshData } from "../types/blueprint";
 
-type Scene = Readonly<Required<Pick<DocSnapshot,"exactRegistry"|"sceneMeshes"|"sceneCurves"|"cadLineReferences"|"sketchRectangleOwners">>>;
+type Scene = Readonly<Required<Pick<DocSnapshot,"exactRegistry"|"sceneMeshes"|"sceneCurves"|"cadLineReferences"|"sketchRectangleOwners"|"hiddenMeshIds"|"hiddenCurveIds"|"deletedMeshIds">>>;
 type Mode = "record" | "update" | "replace";
 type Frame<E> = {scene:Scene; extra:E};
 export type SketchRectanglePromotionReceipt = Readonly<{source:TriMeshData;mesh:TriMeshData;distance:number}>;
 type Promotion = NonNullable<Parameters<typeof stageSketchRectanglePairs>[3]>;
+const NO_VISIBILITY_IDS=Object.freeze([]) as unknown as string[];
 const NO_CAD_REFERENCES=Object.freeze([]) as unknown as RetainedDxfAssets;
 
 // Exact caches are owned together with their immutable registry. Ordinary
@@ -54,13 +55,18 @@ function stage(before:Scene, patch:Partial<DocSnapshot>, mode:Mode,promotion?:Pr
         patch.blockInstances?.some(block=>ids.has(block.id) || hits(block.objectIds) || hits(block.memberIds)) ||
         patch.historyLinks?.some(link=>hits(link))) return null;
   }
-  if (exactRegistry===undefined && !sceneMeshes && !sceneCurves && !cadLineReferences && !sketchRectangleOwners) return before;
+  const {hiddenMeshIds,hiddenCurveIds,deletedMeshIds}=patch;
+  const visibilityChanged=hiddenMeshIds!==undefined || hiddenCurveIds!==undefined || deletedMeshIds!==undefined;
+  if (exactRegistry===undefined && !sceneMeshes && !sceneCurves && !cadLineReferences && !sketchRectangleOwners && !visibilityChanged) return before;
   if (exactRegistry!==undefined && !sceneMeshes) throw Error("Missing exact display meshes.");
   let next:Scene = Object.freeze({
     exactRegistry:exactRegistry===undefined ? before.exactRegistry : exactRegistry,
     sceneMeshes:sceneMeshes ?? before.sceneMeshes, sceneCurves:sceneCurves ?? before.sceneCurves,
     cadLineReferences:cadLineReferences ?? (mode==="replace" ? NO_CAD_REFERENCES : before.cadLineReferences),
     sketchRectangleOwners:rectangleOwners,
+    hiddenMeshIds:hiddenMeshIds ?? (mode==="replace" ? NO_VISIBILITY_IDS : before.hiddenMeshIds),
+    hiddenCurveIds:hiddenCurveIds ?? (mode==="replace" ? NO_VISIBILITY_IDS : before.hiddenCurveIds),
+    deletedMeshIds:deletedMeshIds ?? (mode==="replace" ? NO_VISIBILITY_IDS : before.deletedMeshIds),
   });
   if (rectangleOwners.length && (next.exactRegistry || next.cadLineReferences.length)) return null;
   const paired=stageSketchRectanglePairs(before,next,mode,promotion);
@@ -96,7 +102,9 @@ function stage(before:Scene, patch:Partial<DocSnapshot>, mode:Mode,promotion?:Pr
 }
 
 /**
- * Only committed geometry lives here. No worker leases, UI candidates or
+ * Geometry and its effective visibility are one committed snapshot. React's
+ * external-store render must never pair new geometry with old ID masks.
+ * No worker leases, UI candidates or
  * React state in the timeline. E is the host's detached legacy metadata
  * (selection, graph, layers etc.) while those tools migrate.
  */
@@ -108,7 +116,8 @@ export class DocumentStore<E> {
     session:object;revision:number;marker:number;
   };
   #scene:Scene=Object.freeze({exactRegistry:null,sceneMeshes:[],sceneCurves:[],cadLineReferences:NO_CAD_REFERENCES,
-    sketchRectangleOwners:NO_SKETCH_RECTANGLE_OWNERS});
+    sketchRectangleOwners:NO_SKETCH_RECTANGLE_OWNERS,
+    hiddenMeshIds:NO_VISIBILITY_IDS,hiddenCurveIds:NO_VISIBILITY_IDS,deletedMeshIds:NO_VISIBILITY_IDS});
 
   get session() { return this.#history.session; }
   get revision() { return this.#history.revision; }
@@ -212,6 +221,9 @@ function views(read:()=>Scene) {
   return {
     sceneMeshesRef:{get current(){return read().sceneMeshes;}},
     sceneCurvesRef:{get current(){return read().sceneCurves;}},
+    hiddenMeshIdsRef:{get current(){return read().hiddenMeshIds;}},
+    hiddenCurveIdsRef:{get current(){return read().hiddenCurveIds;}},
+    deletedMeshIdsRef:{get current(){return read().deletedMeshIds;}},
     exactRegistry:{get current(){return read().exactRegistry;}},
     cadLineReferencesRef:{get current(){return read().cadLineReferences;}},
   };

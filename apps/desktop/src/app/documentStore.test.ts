@@ -96,3 +96,25 @@ it("last delete returns to ordinary mode; undo restores authority, no transient 
   store.commit({lockedMeshIds:["a"]},read,noop);
   expect(store.redo(read,noop)).toBe(false);
 });
+
+it("publishes imported geometry with visibility in the same subscriber snapshot and restores it on history travel",()=>{
+  const store=new DocumentStore<number>();
+  const frames: unknown[]=[];
+  store.subscribe(()=>{
+    const {sceneMeshes,hiddenMeshIds,hiddenCurveIds,deletedMeshIds}=store.getSnapshot();
+    frames.push([sceneMeshes.map(m=>m.id),hiddenMeshIds,hiddenCurveIds,deletedMeshIds]);
+  });
+  store.commit({exactRegistry:null, sceneMeshes:[mesh("visible"),mesh("hidden")], sceneCurves:[],
+    hiddenMeshIds:["hidden"],hiddenCurveIds:["reference"],deletedMeshIds:["deleted"]},read,noop,"replace");
+  store.commit({hiddenMeshIds:["visible"]},read,noop);
+  store.undo(read,noop);
+  store.redo(read,noop);
+  expect(frames).toEqual([
+    [["visible","hidden"],["hidden"],["reference"],["deleted"]],
+    [["visible","hidden"],["visible"],["reference"],["deleted"]],
+    [["visible","hidden"],["hidden"],["reference"],["deleted"]],
+    [["visible","hidden"],["visible"],["reference"],["deleted"]],
+  ]);
+  store.commit({exactRegistry:null,sceneMeshes:[],sceneCurves:[]},read,noop,"replace");
+  expect(store.getSnapshot()).toMatchObject({hiddenMeshIds:[],hiddenCurveIds:[],deletedMeshIds:[]});
+});
