@@ -500,11 +500,107 @@ pub fn vec3_json(v: Vec3) -> Value {
     json!([v.x, v.y, v.z])
 }
 
+// This is a read-route classifier, not a Desktop project reader. Markers
+// take precedence even when the remaining keys look like a native scene or
+// blueprint. Never let serde defaults manufacture an empty alternate scene.
+const SCENE_DATA_FIELDS: &[&str] = &[
+    "meshes",
+    "curves",
+    "nurbs_solids",
+    "nurbs_curves",
+    "subd_meshes",
+    "subd_smooth",
+    "selection",
+    "groups",
+    "blocks",
+    "block_instances",
+    "layers",
+    "hidden",
+    "locked",
+    "cplane",
+];
+const BLUEPRINT_FIELDS: &[&str] = &["graph", "blueprint", "nodes", "wires"];
+
+fn preflight_json_envelope(value: &Value) -> CliResult<&serde_json::Map<String, Value>> {
+    let object = value
+        .as_object()
+        .ok_or_else(|| "Expected a JSON object for a CLI scene or blueprint.".to_string())?;
+    let desktop_app = object
+        .get("app")
+        .and_then(Value::as_str)
+        .is_some_and(|app| ["TOMO3D", "OpenRhino-RS", "OpenRhino"]
+            .iter()
+            .any(|tag| tag.eq_ignore_ascii_case(app)));
+    if desktop_app
+        || [
+            "schemaVersion",
+            "exactBodies",
+            "canonicalBodies",
+            "cadLineReferences",
+            "sketchRectangleOwners",
+            "ownedRectangleStyles",
+            "cadImportEvidence",
+        ]
+        .iter()
+        .any(|key| object.contains_key(*key))
+    {
+        return Err("Desktop project JSON is not a CLI SceneDoc or native blueprint. Open it in Desktop or export an explicitly supported format.".to_string());
+    }
+    // Native CLI scenes and blueprints do not use an application format tag.
+    // Reserve it and the known untagged hybrid authorities fail-closed.
+    if object.contains_key("format")
+        || object.contains_key("payload")
+        || (object.contains_key("content") && object.contains_key("owners"))
+        || (object.contains_key("document") && object.contains_key("owners"))
+    {
+        return Err("Unsupported JSON project format. Expected a native CLI SceneDoc or blueprint.".to_string());
+    }
+    let has_graph = BLUEPRINT_FIELDS.iter().any(|key| object.contains_key(*key));
+    if has_graph
+        && SCENE_DATA_FIELDS
+            .iter()
+            .any(|key| object.contains_key(*key))
+    {
+        return Err("Ambiguous JSON contains both CLI scene and blueprint fields.".to_string());
+    }
+    Ok(object)
+}
+
+fn preflight_scene_doc(value: &Value) -> CliResult<()> {
+    let object = preflight_json_envelope(value)?;
+    if BLUEPRINT_FIELDS.iter().any(|key| object.contains_key(*key)) {
+        return Err(
+            "Blueprint JSON is not a native CLI SceneDoc for this option.".to_string()
+        );
+    }
+    let version_only = object.len() == 1 && object.contains_key("version");
+    if !object.is_empty()
+        && !version_only
+        && !SCENE_DATA_FIELDS
+            .iter()
+            .any(|key| object.contains_key(*key))
+    {
+        return Err("Unrecognized CLI scene JSON fields.".to_string());
+    }
+    if object
+        .get("version")
+        .is_some_and(|version| version.as_str() != Some("1.0"))
+    {
+        return Err("Unsupported native CLI SceneDoc version; expected 1.0.".to_string());
+    }
+    Ok(())
+}
+
 pub fn load_scene_json(path: &Path) -> CliResult<SceneDoc> {
     let text = std::fs::read_to_string(path)
         .map_err(|e| format!("failed to read {}: {e}", path.display()))?;
-    serde_json::from_str(&text)
-        .map_err(|e| format!("failed to parse scene JSON {}: {e}", path.display()))
+    let invalid = |error: serde_json::Error|
+        format!("failed to parse scene JSON {}: {error}", path.display());
+    let value: Value = serde_json::from_str(&text).map_err(invalid)?;
+    preflight_scene_doc(&value)?;
+    // Keep the existing typed deserializer on raw input; known-field duplicate
+    // checks and native serde defaults still apply.
+    serde_json::from_str(&text).map_err(invalid)
 }
 
 #[cfg(test)]

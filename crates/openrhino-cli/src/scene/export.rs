@@ -8,7 +8,10 @@ use openrhino_geom::{io, mesh_volume_and_area, TriMesh, Vec3};
 use openrhino_nurbs::{ControlPoint, NurbsSurface};
 use serde_json::{json, Value};
 
-use super::{bbox_value, ensure_parent, extension, CliResult, SceneDoc};
+use super::{
+    bbox_value, ensure_parent, extension, preflight_json_envelope, preflight_scene_doc,
+    CliResult, SceneDoc,
+};
 
 impl SceneDoc {
     /// Export by file extension: `.step/.stp`, `.iges/.igs`, `.obj`, `.stl`
@@ -81,8 +84,11 @@ impl SceneDoc {
 pub fn load_blueprint(path: &Path) -> CliResult<BlueprintGraph> {
     let text = std::fs::read_to_string(path)
         .map_err(|e| format!("failed to read {}: {e}", path.display()))?;
-    serde_json::from_str(&text)
-        .map_err(|e| format!("failed to parse blueprint JSON {}: {e}", path.display()))
+    let invalid = |error: serde_json::Error|
+        format!("failed to parse blueprint JSON {}: {error}", path.display());
+    let value: Value = serde_json::from_str(&text).map_err(invalid)?;
+    preflight_json_envelope(&value)?;
+    serde_json::from_str(&text).map_err(invalid)
 }
 
 /// Evaluate a blueprint graph into a scene document; any error-severity
@@ -114,7 +120,8 @@ pub fn eval_blueprint_graph(graph: &BlueprintGraph) -> CliResult<SceneDoc> {
 /// under `graph`/`blueprint`) is evaluated, anything else is read as a
 /// [`SceneDoc`].
 pub fn doc_from_json_value(value: &Value) -> CliResult<SceneDoc> {
-    if let Value::Object(map) = value {
+    {
+        let map = preflight_json_envelope(value)?;
         if map.contains_key("nodes") {
             let graph: BlueprintGraph = serde_json::from_value(value.clone())
                 .map_err(|e| format!("failed to parse blueprint graph: {e}"))?;
@@ -126,6 +133,7 @@ pub fn doc_from_json_value(value: &Value) -> CliResult<SceneDoc> {
             }
         }
     }
+    preflight_scene_doc(value)?;
     serde_json::from_value(value.clone())
         .map_err(|e| format!("failed to parse scene JSON: {e}"))
 }
@@ -136,7 +144,8 @@ pub fn doc_from_json_value_with_params(
     value: &Value,
     params: &[(String, String)],
 ) -> CliResult<(SceneDoc, Vec<Value>)> {
-    if let Value::Object(map) = value {
+    {
+        let map = preflight_json_envelope(value)?;
         if map.contains_key("nodes") {
             let mut graph: BlueprintGraph = serde_json::from_value(value.clone())
                 .map_err(|e| format!("failed to parse blueprint graph: {e}"))?;
