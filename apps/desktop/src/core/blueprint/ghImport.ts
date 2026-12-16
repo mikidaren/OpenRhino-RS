@@ -2367,6 +2367,15 @@ function buildGraphFromRoot(
     const lists = pinListsByNodeId.get(targetNodeId);
     if (spec) {
       const inputs = spec.inputs.filter((p) => p.pin_type !== "Exec");
+      if (kind === "list.range") {
+        // Grasshopper Range inputs are Domain and Steps, not Start/End/Count.
+        // A live interval has no equivalent in the flat Blueprint pin model.
+        const keys = targetParam ? [normKey(targetParam.name), normKey(targetParam.nickName)] : [];
+        if (keys.some(key => ["domain", "interval", "range", "d", "r"].includes(key))) return undefined;
+        if (keys.some(key => ["steps", "stepcount", "number", "n", "count"].includes(key)) ||
+            (!targetParam && targetIndex === 1)) return "count";
+        return undefined;
+      }
       if (targetParam) {
         // Transform kinds remap GH ports by name first (see
         // TRANSFORM_TARGET_PINS); a null entry means "no catalog pin".
@@ -2416,6 +2425,7 @@ function buildGraphFromRoot(
     return `${side} '${id}${port ? "." + port : ""}'`;
   }
 
+  const nodeById = new Map(nodes.map(node => [node.id, node]));
   for (const candidate of candidates) {
     // Resolve source (param GUID wins, then object GUID).
     let sourceNodeId: string | undefined;
@@ -2461,6 +2471,10 @@ function buildGraphFromRoot(
       ? resolveSourcePin(sourceNodeId, sourceObj, sourceParam, candidate.sourceIndex)
       : undefined;
     const toPin = resolveTargetPin(targetNodeId, targetParam, candidate.targetIndex);
+    if (!toPin && kindByNodeId.get(targetNodeId) === "list.range") {
+      warnings.push(`Skipped Grasshopper Range input wire on '${targetNodeId}': only numeric Steps can be live; the Domain must be literal.`);
+      continue;
+    }
     if (!fromPin || !toPin) {
       const missing = !fromPin && !toPin ? "source and target" : !fromPin ? "source" : "target";
       warnings.push(
@@ -2474,6 +2488,10 @@ function buildGraphFromRoot(
     const toSpec = specByKind.get(kindByNodeId.get(targetNodeId) ?? "");
     const fromType = fromSpec?.outputs.find((p) => p.id === fromPin)?.pin_type;
     const toType = toSpec?.inputs.find((p) => p.id === toPin)?.pin_type;
+    if (toSpec?.kind === "list.range" && toPin === "count" && fromType !== "Int" && fromType !== "Float") {
+      warnings.push(`Skipped Grasshopper Range Steps wire on '${targetNodeId}': expected a single numeric source.`);
+      continue;
+    }
     // Only the geometry pin on a known curve-preserving transform may
     // bridge a single Curve. The runtime still validates the payload.
     const moveProfile =
@@ -2488,6 +2506,14 @@ function buildGraphFromRoot(
     const key = `${sourceNodeId}\0${fromPin}\0${targetNodeId}\0${toPin}`;
     if (wireKeys.has(key)) continue;
     wireKeys.add(key);
+    if (toSpec?.kind === "list.range" && toPin === "count") {
+      const range = nodeById.get(targetNodeId)!;
+      if (range.params.count_is_steps?.kind !== "Bool") {
+        const previous = range.params.count;
+        range.params.count = iv(previous?.kind === "Int" ? previous.value - 1 : 4);
+        range.params.count_is_steps = bv(true);
+      }
+    }
     wireSeq++;
     wires.push({
       id: `gh_wire_${wireSeq}`,
