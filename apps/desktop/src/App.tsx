@@ -110,6 +110,7 @@ import type { SunStudyState } from "./rhino/sunStudy";
 import { flushSync } from "react-dom";
 import CommandBar from "./components/CommandBar";
 import { validSketchLockPreview, type SketchAxisLock } from "./viewport/sketchAxis";
+import { createSketchMoveDirection, isSketchMoveDirectionStep } from "./app/rhino/sketchMoveDirection";
 import { canSketchPullReplace, isSketchViewportTool, sketchKey } from "./viewport/sketchKeys";
 import { commandPhysicalText, isCommandImeKey } from "./rhino/commandPhysicalKeys";
 import type { ActivePromptState } from "./components/CommandBar";
@@ -1011,6 +1012,7 @@ export default function App() {
   const interactiveSessionRef = useRef<InteractiveSessionState | null>(null);
   interactiveSessionRef.current = interactiveSession;
   const sketchAxisLock = useRef<SketchAxisLock | null>(null);
+  const sketchMoveDirection = useMemo(createSketchMoveDirection, []);
   const hoverPointRef = useRef<Pt>([0, 0, 0]);
   hoverPointRef.current = hoverPoint;
   const aidsRef = useRef(aids);
@@ -4477,11 +4479,19 @@ export default function App() {
     [allMeshesNow, applyInteractiveOutcome, finishLocalComponent],
   );
 
+  const getSketchMoveScope = useCallback(() => ({
+    document: documentStore.session, revision: documentStore.revision, viewport: viewportInteractionGeneration(),
+  }), [documentStore]);
+
   const handleInteractiveHover = useCallback((point: Pt) => {
     hoverPointRef.current = point;
     setHoverPoint(point);
     setCursorPos(point);
-  }, []);
+    const session = interactiveSessionRef.current;
+    if (viewportInteractionProfile() === "sketchup" && isSketchMoveDirectionStep(session)) {
+      sketchMoveDirection.preview(session, point, getSketchMoveScope());
+    }
+  }, [getSketchMoveScope, sketchMoveDirection]);
 
   const handleInteractiveText = useCallback(
     (raw: string) => {
@@ -4499,18 +4509,25 @@ export default function App() {
           : "Move the pointer or orbit to preview the locked direction before typing a length.");
         return;
       }
-      applyInteractiveOutcome(
-        applyInteractiveTextInput(
-          session,
-          raw,
-          hoverPointRef.current,
-          activeLayerRef.current,
-          allMeshesNow(),
-          rhinoOptionsRef.current.units,
-        ),
-      );
+      const units = rhinoOptionsRef.current.units;
+      const scope = viewportInteractionProfile() === "sketchup" && isSketchMoveDirectionStep(session)
+        ? getSketchMoveScope() : null;
+      let cursor = hoverPointRef.current;
+      if (scope) {
+        const direction = sketchMoveDirection.cursor(session, raw, units, scope, lock?.session === session ? cursor : undefined);
+        if (direction.kind === "need-direction") {
+          log("info", lang === "zh-CN"
+            ? "移动：先移动鼠标预览方向，再输入距离。也可输入目标坐标。"
+            : "Move: point in the intended direction before typing a distance, or enter the target coordinates.");
+          return;
+        }
+        if (direction.kind === "aimed") cursor = direction.cursor;
+      }
+      const outcome = applyInteractiveTextInput(session, raw, cursor, activeLayerRef.current, allMeshesNow(), units);
+      if (scope && outcome.status === "continue") sketchMoveDirection.continue(session, outcome.session, scope);
+      applyInteractiveOutcome(outcome);
     },
-    [allMeshesNow, applyInteractiveOutcome, lang, log],
+    [allMeshesNow, applyInteractiveOutcome, getSketchMoveScope, lang, log, sketchMoveDirection],
   );
 
   const handleInteractiveOptionClick = useCallback(
