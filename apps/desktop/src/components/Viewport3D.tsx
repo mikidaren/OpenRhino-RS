@@ -2148,7 +2148,12 @@ export default function Viewport3D({
       if (resolved.smartTrack) {
         setSmartTrackHud({ label: smartTrackHudLabel(resolved.smartTrack) });
         renderSmartTrackOverlay(resolved.smartTrack, preset);
-        return { point: resolved.point, snap: core.snap, gridAdjusted: core.gridAdjusted };
+        // A second Ctrl pick can inherit a temporary reference from a grid point.
+        const track = resolved.smartTrack;
+        const gridGuideMoved = track.snapDistance > 1e-9 &&
+          smartPointsRef.current.some(sp => sp.kind==="grid" && track.anchorIds.includes(sp.id));
+        return { point: resolved.point, snap: core.snap,
+          gridAdjusted: core.gridAdjusted || (gridGuideMoved ? true : undefined) };
       }
       setSmartTrackHud(null);
       renderSmartTrackOverlay(null, preset);
