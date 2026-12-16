@@ -1,5 +1,7 @@
 import {expect,it,vi} from "vitest";
 import {makeBox} from "../../core/geometry/meshBuilders";
+import witness from "../../api/canonicalBoxSideWitness.json";
+import {ExactDocumentRegistry} from "./exactDocument";
 import type {CanonicalBody} from "../../api/canonicalKernel";
 import type {SubObjectSelection} from "../../types/blueprint";
 import type {ExactScope,Host} from "./exactRequest";
@@ -70,4 +72,40 @@ it("drops a late worker response after a view change or a newer sample", async (
   s.changeView();
   expect(await arm.confirm(receipt!)).toBe(false);
   expect(session.confirm).not.toHaveBeenCalled();
+});
+
+function realMixedBox() {
+  const s=seed(),body=structuredClone(witness.before) as unknown as CanonicalBody;
+  const side=witness.samples[0]!;
+  const source={...s.source,id:body.shell.id};
+  const ordinary={...s.source,id:"ordinary"};
+  // Genuine Rust fixture and its stable triangle-to-face table; the display
+  // placeholder is paired by id and triangle count, not used as B-Rep authority.
+  const owner={shellId:body.shell.id,volume:144,archive:{version:"canonical" as const,body},
+    triangleFaceIds:side.reply.triangleFaceIds};
+  const registry=ExactDocumentRegistry.fromMixed([owner]);
+  const scope={...s.scope,registry,meshes:[source,ordinary]};
+  const triangles=(id:string)=>owner.triangleFaceIds.flatMap((x,i)=>x===id?[i]:[]);
+  const face={...s.face,meshId:source.id,triangleIndices:triangles(side.faceId),
+    normal:[0,1,0] as [number,number,number]};
+  return {scope,source,owner,face,side,triangles};
+}
+
+it("arms a true local X+ side with an opaque face ID and matching rotated world normal in mixed ownership",()=>{
+  const {scope,source,face,side}=realMixedBox();
+  expect(sketchExactBoxTarget(scope,face,source)?.faceId).toBe(side.faceId);
+});
+
+it("does not arm non-box loops, mixed face receipts, wrong world normals, or the local bottom",()=>{
+  const {scope,source,owner,face,triangles}=realMixedBox();
+  const bottom={...face,normal:[-1,0,0] as [number,number,number],
+    triangleIndices:triangles(owner.archive.body.shell.faces[1]!)};
+  const topTriangles=triangles(owner.archive.body.shell.topFace);
+  for(const pick of [bottom,{...face,triangleIndices:[...face.triangleIndices,...topTriangles]},
+    {...face,normal:[1,0,0] as [number,number,number]}])
+    expect(sketchExactBoxTarget(scope,pick,source)).toBeUndefined();
+  const body=structuredClone(owner.archive.body);
+  body.loops[0]!.inner=true;
+  const registry=ExactDocumentRegistry.fromMixed([{...owner,archive:{...owner.archive,body}}]);
+  expect(sketchExactBoxTarget({...scope,registry},face,source)).toBeUndefined();
 });

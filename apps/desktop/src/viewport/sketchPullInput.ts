@@ -322,6 +322,9 @@ export function installSketchPull(canvas: HTMLCanvasElement, view: View) {
     let mixedHit:ReturnType<View["pick"]>;
     if(mode==="centerPull"&&(exact||host?.registryScope?.()==="mixed")){
       const hit=view.pick(e),kind=hit&&host?.hitOwner?.(hit.source);
+      const hintExactFace=()=>host?.registryScope?.()==="mixed"
+        ? view.hint("Pick the visible, unlocked top or side of an exact box","请拾取可见且未锁定的精确盒体顶面或侧面")
+        : view.hint("Pick the visible, unlocked top of an exact box","请拾取可见且未锁定的精确盒体顶面");
       if(kind==="exact"&&hit){
         const key=view.key();
         if(!exact&&!host?.beginExact?.(!!key))return;
@@ -331,11 +334,11 @@ export function installSketchPull(canvas: HTMLCanvasElement, view: View) {
         if(distance&&lease){
           exact=true;tool?.cancel();tool=undefined;
           exactRegion=lease;target={...hit,start:e,distance,key};distanceHint();
-        }else view.hint("Pick the visible, unlocked top of an exact box","请拾取可见且未锁定的精确盒体顶面");
+        }else hintExactFace();
         return;
       }
       if(exact||kind!=="ordinary"){
-        if(exact)view.hint("Pick the visible, unlocked top of an exact box","请拾取可见且未锁定的精确盒体顶面");
+        if(exact)hintExactFace();
         else view.hint("Pick one visible, unlocked Push/Pull face","请拾取一个可见且未锁定的推拉面");
         return;
       }
