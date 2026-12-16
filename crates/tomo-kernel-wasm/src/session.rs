@@ -46,7 +46,15 @@ impl KernelSession {
 impl KernelSession {
     #[cfg_attr(target_arch = "wasm32", wasm_bindgen(constructor))]
     pub fn open(snapshot: &str) -> Result<KernelSession, String> {
-        let bodies: Vec<BrepBody> = serde_json::from_str(snapshot).map_err(|_| "invalidBody")?;
+        // Borrow one raw slice per body. Validate the same named records as
+        // body_command without materializing a second whole document tree.
+        let records: Vec<&serde_json::value::RawValue> =
+            serde_json::from_str(snapshot).map_err(|_| "invalidBody")?;
+        let bodies = records
+            .into_iter()
+            .map(|record| BrepBody::from_archive_json(record.get()))
+            .collect::<Result<Vec<_>, _>>()
+            .map_err(|_| "invalidBody")?;
         let mut seen = BTreeSet::new();
         for b in &bodies {
             if !seen.insert(b.shell_id()) {
