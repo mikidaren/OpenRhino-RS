@@ -65,7 +65,7 @@ export function TomoAIDrawingSheetPreview({lease,zh,onAcknowledge,onDismiss}:{
           ? `${view.readout.pairing.value.planIds.join("、")} → ${view.readout.pairing.value.verticalId}`
           : view.readout.pairing.kind==="conflict" ? (zh?"证据冲突":"Evidence conflicts") : (zh?"未核实":"Unverified")}
           {refs(view.readout.pairing.witnesses??[],zh)}</dd>
-        <dt>{zh?"原图标高与层高":"Source levels and storey height"}</dt>
+        <dt>{zh?"剖面楼层标高与层高":"Section storey datums and storey height"}</dt>
         <dd>{hasSheetSupport(view.readout.height) && hasSheetSupport(view.readout.pairing) &&
           view.readout.height.value.verticalId===view.readout.pairing.value.verticalId &&
           view.question!=="pairing" && view.question!=="regions" &&
@@ -74,6 +74,8 @@ export function TomoAIDrawingSheetPreview({lease,zh,onAcknowledge,onDismiss}:{
           : view.readout.height.kind==="conflict" ? (zh?"证据冲突":"Evidence conflicts") : (zh?"未核实":"Unverified")}
           {refs(view.readout.height.witnesses??[],zh)}</dd>
       </dl>
+      <p>{zh ? "楼层标高只定位楼层，不能确认单个墙、柱、洞口或板的上下边界。"
+        : "Storey datums locate floors. They do not verify the top or bottom of individual walls, columns, openings or slabs."}</p>
       {view.question ? <p role="status">{(zh?zhQuestions:enQuestions)[view.question]}</p>
         : view.acknowledged ? <p role="status">{zh?"已确认识图结果；未创建或修改模型。":"Preview acknowledged. No model was created or changed."}</p>
         : <button type="button" onClick={onAcknowledge}>{zh?"确认识图结果":"Acknowledge drawing preview"}</button>}

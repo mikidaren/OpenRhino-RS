@@ -1,4 +1,5 @@
 import { tokenUsageNote } from "../ai/tomoTokenUsage";
+import type { DrawingHeightIntent } from "../app/drawingHeightAuthority";
 import type { DrawingPreparation } from "../app/aiDrawingEvidence";
 import { simpleBoxDimensionHint } from "../ai/simpleBoxIntent";
 import { drawingInputNotice,usesLocalDrawingCandidate } from "../ai/drawingIntent";
@@ -30,6 +31,7 @@ import {
   generateTomoAiPlan,
   changeTomoAiConfig,
   loadCustomTomoSkills,
+  planCadReconstructionWorkflow,
   loadTomoAiConfig,
   parseSkillMarkdown,
   planTomoAiLocal,
@@ -61,7 +63,7 @@ type MoveReceipt = { kind:"block"|"mesh"; name:string; preview:string; cancel:()
 export interface TomoAIPanelProps {
   eligibleBlock?: string | null;
   prepareMove?: (prompt:string)=>MoveReceipt|null;
-  prepareDrawing?: (height:string)=>DrawingPreparation;
+  prepareDrawing?: (height:string,intent?:DrawingHeightIntent)=>DrawingPreparation;
   /** Optional local, live-source advisory evidence. No model authority can pass this port. */
   drawingSheetReader?: DrawingSheetReader;
   open: boolean;
@@ -786,7 +788,7 @@ export function TomoAIPanel({
   const liveSheetReader=useRef(drawingSheetReader);
   liveSheetReader.current=drawingSheetReader;
   const [,refreshSheetPreview] = useState(0);
-  useEffect(()=>{setDrawing(null);},[prepareDrawing,open,config.provider,promptSignal]);
+  useEffect(()=>{setDrawing(null);setDrawingHeight("");},[prepareDrawing,open,config.provider,promptSignal]);
   useEffect(()=>()=>{if(drawing?.kind==="ready") drawing.cancel();},[drawing]);
   // Cancel on same-count reselection, project changes, provider changes
   // and close. No script text can grant or execute this capability.
@@ -948,6 +950,15 @@ export function TomoAIPanel({
   const applySkill = (skill: TomoSkill) => {
     invalidatePendingPlan();
     setPrompt(zh ? skill.titleZh || skill.name : skill.titleEn || skill.name);
+    if(skill.source === "builtin" && skill.id === "cad-plan-elevation-section") {
+      const plan = planCadReconstructionWorkflow(skill.id, zh);
+      if(!plan) return;
+      clearPlan();
+      setPlanSummary(plan.summary);
+      setPlanNotes([...plan.notes, tokenUsageNote(plan.tokenUsage, zh)]);
+      setActiveTab("plan");
+      return;
+    }
     setScript(skill.commands);
     setPlanSummary(`${skill.titleZh} · ${skill.titleEn}`);
     setPlanNotes(skill.instructions ? [skill.instructions.slice(0, 280)] : []);
@@ -987,9 +998,20 @@ export function TomoAIPanel({
       await startDrawingSheetPreview();
       return;
     }
+    const workflow = planCadReconstructionWorkflow(prompt, zh);
     const notice = drawingInputNotice(prompt, zh);
+    if(workflow && !notice) {
+      clearPlan();
+      setPlanSummary(workflow.summary);
+      setPlanNotes([...workflow.notes, tokenUsageNote(workflow.tokenUsage, zh)]);
+      return;
+    }
     if (notice) {
       clearPlan();
+      if(workflow) {
+        setPlanSummary(workflow.summary);
+        setPlanNotes([...workflow.notes, tokenUsageNote(workflow.tokenUsage, zh)]);
+      }
       if(prepareDrawing && usesLocalDrawingCandidate(prompt)) setDrawing(prepareDrawing(""));
       else setStatus(notice);
       return;
@@ -1291,8 +1313,8 @@ export function TomoAIPanel({
               </div>
               <div style={{ fontSize: 10.5, lineHeight: 1.4, color: "#8fa6bc" }}>
                 {zh
-                  ? "8 套建筑与科研技能 + 自定义 SKILL.md"
-                  : "8 built-in architecture & research skills + custom SKILL.md"}
+                  ? `${BUILTIN_TOMO_SKILLS.length} 套建筑与科研技能 + 自定义 SKILL.md`
+                  : `${BUILTIN_TOMO_SKILLS.length} built-in architecture & research skills + custom SKILL.md`}
               </div>
 
               {/* Category filter pills: 全部 / 建筑 / 城市 / 科研分析 / 出图 */}
@@ -1365,7 +1387,7 @@ export function TomoAIPanel({
                           {description}
                         </span>
                       </span>
-                      <span style={{ flex: "none", fontSize: 10, color: "#8fa6bc" }}>{runnable} cmd</span>
+                      <span style={{ flex: "none", fontSize: 10, color: "#8fa6bc" }}>{skill.source === "builtin" && skill.id === "cad-plan-elevation-section" ? (zh ? "只读" : "Read-only") : `${runnable} cmd`}</span>
                       {skill.source === "imported" && (
                         <button
                           type="button"
@@ -1550,6 +1572,9 @@ export function TomoAIPanel({
                     {drawing.reason==="selection" ? (zh
                       ? "请选择一个闭环，或同图层、同底标高的多条分离闭合多段线。未建模。"
                       : "Select just one closed DXF contour. For a batch, select separate closed polylines on the same layer and base Z. No model created.")
+                      : drawing.reason==="component-bounds" ? (zh
+                        ? "已核实平面轮廓，但尚未从对应剖面核实所选构件的上、下边界。层高或 CAD 对象的名义高度都不能代替构件高度。未创建施工构件。"
+                        : "The plan outlines are verified. The corresponding section has not verified the top and bottom of the selected components. Neither a storey span nor a nominal CAD object height is a component height. No construction component was created.")
                       : drawing.reason==="separation" ? (zh
                         ? "请分批选择同图层、同底标高的轮廓。平面包围盒不能接触或重叠，以免误填洞口。未建模。"
                         : "Select outlines with the same layer and base Z. XY bounds must be separate to avoid filling holes. No model created.")
@@ -1560,6 +1585,10 @@ export function TomoAIPanel({
                         ? "无法核实这条轮廓的来源、单位或原点。请普通导入 DXF 后重新选择。未建模。"
                         : "Cannot verify the contour source, units or origin. Import a DXF normally and reselect it. No model created.")
                         : (zh ? "无法验证轮廓或闭合挤出候选。未建模。" : "Could not verify the contour or a closed extrusion. No model created.")}
+                    {drawing.reason==="component-bounds" && <button type="button" style={secondaryBtnStyle} onClick={()=>{
+                      setDrawingHeight("");
+                      if(prepareDrawing) setDrawing(prepareDrawing("","reference"));
+                    }}>{zh ? "手动创建参考体块" : "Create a manual reference body"}</button>}
                     {!!drawing.loopCount && <div>{zh
                       ? `找到 ${drawing.loopCount} 个线段闭环候选。请选中目标的一条边或它的全部边；不会自动挑选。`
                       : `${drawing.loopCount} closed line candidates. Select one edge or the complete boundary of the intended candidate. No automatic choice.`}</div>}
@@ -1567,8 +1596,8 @@ export function TomoAIPanel({
                     <div>{drawing.evidence.file} · {zh ? "图层" : "layer"} {drawing.evidence.layer}</div>
                     {drawing.sources ? (
                       <details>
-                        <summary>{zh ? `共 ${drawing.sources.length} 个独立挤出体，创建一个组 · 查看来源`
-                          : `${drawing.sources.length} separate extrusions in one group · Show sources`}</summary>
+                        <summary>{zh ? `共 ${drawing.sources.length} 个独立参考体块，创建一个组 · 查看来源`
+                          : `${drawing.sources.length} separate reference bodies in one group · Show sources`}</summary>
                         {drawing.sources.map(record=><div key={record.entityId}>
                           {zh ? "解析记录" : "parsed record"} #{record.sourceRecord} · {record.entityId}
                         </div>)}
@@ -1585,12 +1614,12 @@ export function TomoAIPanel({
                     <div>{drawing.evidence.metreScale} m/{zh ? "源单位" : "source unit"}
                       {" · "}{zh ? "DXF 声明" : "DXF declaration"} ({drawing.evidence.declaredUnit})</div>
                     <div>{zh ? "导入时减去的偏移" : "Offset subtracted at import"}: ({drawing.evidence.originOffsetMetres.join(", ")}) m</div>
-                    <div>{zh ? "只创建无建筑分类的闭合挤出体。高度必须由你输入，不从图纸推断。"
-                      : "Creates neutral closed extrusions. Enter a common height; no height is inferred from the drawing."}</div>
-                    <label>{zh ? "挤出高度（必填单位）" : "Extrusion height (unit required)"} <input
+                    <div>{zh ? "参考体块（非施工模型）：平面来自所选图纸轮廓，竖向尺寸由你输入，未从剖面核实。"
+                      : "Reference bodies, not construction geometry: the plan comes from the selected outlines, and the height is entered manually, not verified against a section."}</div>
+                    <label>{zh ? "参考高度（必填单位）" : "Reference height (unit required)"} <input
                       value={drawingHeight}
-                      aria-label={zh ? "挤出高度（必填单位）" : "Extrusion height (unit required)"}
-                      placeholder="3000 mm" style={inputStyle}
+                      aria-label={zh ? "参考高度（必填单位）" : "Reference height (unit required)"}
+                      placeholder={zh ? "例如 3200 mm" : "e.g. 3200 mm"} style={inputStyle}
                       onChange={e=>{
                         if(drawing.kind==="ready"){drawing.cancel();setDrawing({kind:"height",evidence:drawing.evidence,sources:drawing.sources});}
                         setDrawingHeight(e.target.value);
@@ -1598,27 +1627,27 @@ export function TomoAIPanel({
                     /></label>
                     <button type="button" style={planBtnStyle} disabled={!drawingHeight.trim()} onClick={()=>{
                       if(drawing.kind==="ready") drawing.cancel();
-                      if(prepareDrawing) setDrawing(prepareDrawing(drawingHeight));
-                    }}>{zh ? "校验并预览挤出" : "Validate and preview extrusion"}</button>
+                      if(prepareDrawing) setDrawing(prepareDrawing(drawingHeight,"reference"));
+                    }}>{zh ? "预览参考体块" : "Preview reference bodies"}</button>
                     {drawing.kind==="height" && <div>{zh ? "请输入正高度，必须带 mm、cm 或 m。"
                       : "Enter a positive height in mm, cm or m."}</div>}
                     {drawing.kind==="ready" && <>
                       <div>{zh ? "数值预览（尚未写入，不显示视口网格）" : "Numeric preview (not committed or drawn in the viewport)"}</div>
                       <div>{zh ? "用户输入" : "Operator input"}: {drawing.heightInput} = {drawing.heightMetres} m ·
                         {" "}{Number(drawing.area.toPrecision(8))} m² · {Number(drawing.volume.toPrecision(8))} m³</div>
-                      <div>{zh ? "底面 Z（保留原轮廓）" : "Base Z (retained from source contour)"}: {drawing.baseZ} m</div>
+                      <div>{zh ? "参考底面 Z（保留原轮廓）" : "Reference base Z (retained from source contour)"}: {drawing.baseZ} m</div>
                       <button type="button" style={runBtnStyle} onClick={()=>{
                         try {
                           const ok=drawing.confirm();
                           setStatus(ok ? (drawing.sources ? (zh
-                            ? `已创建 ${drawing.sources.length} 个可编辑挤出体并编组，原轮廓保留。`
-                            : `Grouped ${drawing.sources.length} editable extrusions. Source contours retained.`)
-                            : (zh ? "已创建一个可编辑挤出体，原轮廓保留。" : "Created one editable extrusion. Source contour retained."))
+                            ? `已创建 ${drawing.sources.length} 个可编辑参考体块并编组，原轮廓保留。`
+                            : `Grouped ${drawing.sources.length} editable reference bodies. Source contours retained.`)
+                            : (zh ? "已创建一个可编辑参考体块，原轮廓保留。" : "Created one editable reference body. Source contour retained."))
                             : (zh ? "候选已失效或工程拒绝提交；请重新预览。" : "Candidate is stale or was rejected. Preview again."));
                         } catch {
                           setStatus(zh ? "无法确认是否完成，请核对工程。" : "Could not verify publication. Check the document.");
                         } finally {setDrawing(null);}
-                      }}>{zh ? "确认创建挤出体" : "Confirm extrusion"}</button>
+                      }}>{zh ? "确认创建参考体块" : "Confirm reference bodies"}</button>
                     </>}
                   </>}
                   <button type="button" style={secondaryBtnStyle} onClick={clearPlan}>

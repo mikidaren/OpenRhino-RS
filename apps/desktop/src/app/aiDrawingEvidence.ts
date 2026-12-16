@@ -7,6 +7,7 @@ import { hasClosedTriangleShell } from "../core/meshVolumeGate";
 import { triangleMetrics } from "../core/geometry/triangleMetrics";
 import { createAiEditTransaction } from "./aiEditTransaction";
 import type { Pt } from "./types";
+import { CAD_REFERENCE_EXTRUSION,drawingHeightAuthority,type DrawingHeightIntent } from "./drawingHeightAuthority";
 
 const MAX_RECORDS=10_000, MAX_PROFILE=128, MAX_CANDIDATES=128, MAX_LINE_EVIDENCE=2048;
 
@@ -128,9 +129,9 @@ export function captureCadDrawingBatch(session:object,fileName:string,doc:CadPar
 }
 
 export type DrawingPreparation =
-  | {kind:"blocked";reason:"selection"|"units"|"source"|"geometry"|"separation";loopCount?:number}
+  | {kind:"blocked";reason:"selection"|"units"|"source"|"geometry"|"separation"|"component-bounds";loopCount?:number}
   | {kind:"height";evidence:DrawingEvidence;sources?:readonly DrawingEvidence[]}
-  | {kind:"ready";evidence:DrawingEvidence;sources?:readonly DrawingEvidence[];heightInput:string;heightMetres:number;baseZ:number;area:number;volume:number;
+  | {kind:"ready";extentKind:"reference-only";evidence:DrawingEvidence;sources?:readonly DrawingEvidence[];heightInput:string;heightMetres:number;baseZ:number;area:number;volume:number;
      cancel:()=>void;confirm:()=>boolean};
 
 export interface DrawingScope {
@@ -138,19 +139,10 @@ export interface DrawingScope {
   curveIds:readonly string[]; sceneCurves:CurveData[];
   unavailable:ReadonlySet<string>;
 }
-function heightValue(input:string) {
-  const entry=/^(\d+(?:\.\d+)?|\.\d+)\s*(mm|cm|m|毫米|厘米|米)$/i.exec(input.trim());
-  if(!entry) return null;
-  const unit=entry[2]!.toLowerCase();
-  const metres=Number(entry[1])/(unit==="mm"||unit==="毫米"?1000:unit==="cm"||unit==="厘米"?100:1);
-  return Number.isFinite(metres) && metres>0 ? metres : null;
-}
-
-/** The local pilot only creates a neutral closed extrusion from an explicit
- * profile and an operator-entered height. No semantics or dimensions are
- * inferred from the filename, other entities, provider text, or the viewport. */
+/** Geometry can be sourced while the physical vertical extent is unknown.
+ * Only an explicitly requested reference body can use a typed height. */
 export function prepareDrawingExtrusion(input:string,read:()=>DrawingScope|null,
-  publish:(candidates:TriMeshData[])=>boolean):DrawingPreparation {
+  publish:(candidates:TriMeshData[])=>boolean,intent:DrawingHeightIntent="component-model"):DrawingPreparation {
   const start=read();
   if(!start) return {kind:"blocked",reason:"selection"};
   const batch=start.batch?.session===start.session ? start.batch : null;
@@ -199,8 +191,10 @@ export function prepareDrawingExtrusion(input:string,read:()=>DrawingScope|null,
     if(!Number.isFinite(area) || area<=0) return {kind:"blocked",reason:"geometry"};
     areas.push(area);
   }
-  const heightMetres=heightValue(input);
-  if(heightMetres===null) return {kind:"height",evidence,...details};
+  const extent=drawingHeightAuthority(intent,{kind:"manual",text:input});
+  if(extent.kind==="needs-component-bounds") return {kind:"blocked",reason:"component-bounds"};
+  if(extent.kind==="needs-manual-height") return {kind:"height",evidence,...details};
+  const heightMetres=extent.metres;
   const area=areas.reduce((a,b)=>a+b,0);
   if(!Number.isFinite(area*heightMetres)) return {kind:"blocked",reason:"geometry"};
   const tx=createAiEditTransaction({
@@ -225,19 +219,19 @@ export function prepareDrawingExtrusion(input:string,read:()=>DrawingScope|null,
       const actual=triangleMetrics(mesh.positions,mesh.indices).signedVolume;
       if(!(expected>0) || !(actual>0) || Math.abs(actual-expected)>expected*1e-7) return null;
       volume+=actual;
-      patch.push({...mesh,layer:evidence.layer,name:"CAD profile extrusion"});
+      patch.push({...mesh,layer:evidence.layer,name:CAD_REFERENCE_EXTRUSION});
     }
     return Number.isFinite(volume) ? {preview:"closed-extrusion",patch} : null;
   });
   if(!plan?.ok) return {kind:"blocked",reason:"geometry"};
-  return {kind:"ready",evidence,...details,heightInput:input.trim(),heightMetres,baseZ,area,volume,
+  return {kind:"ready",extentKind:extent.kind,evidence,...details,heightInput:extent.text,heightMetres,baseZ,area,volume,
     cancel:tx.invalidate,confirm:()=>tx.confirm(plan.ticket).ok};
 }
 
 // SelGroup parses a single token. Keep the generated name usable from the
 // command bar even for CAD layers with whitespace, punctuation or Unicode.
 export function drawingGroupName(layer:string,existing:readonly string[]) {
-  const stem="CAD_"+layer.replace(/[^\p{L}\p{N}_-]+/gu,"_");
+  const stem="REF_CAD_"+layer.replace(/[^\p{L}\p{N}_-]+/gu,"_");
   const names=new Set(existing.map(name=>name.toLowerCase()));
   let name=stem;
   for(let n=2;names.has(name.toLowerCase());n++) name=stem+"_"+n;

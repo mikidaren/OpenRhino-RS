@@ -20,7 +20,7 @@ function fixture(options:CadImportOptions={},text=dxf()){
   const state={batch,curveIds:[result.curves[0]!.id!],unavailable:new Set<string>()};
   const read=()=>({...state,session:store.session,revision:store.revision,sceneCurves:store.getSnapshot().sceneCurves});
   const publish=vi.fn((meshes:TriMeshData[])=>store.commit({sceneMeshes:meshes.map(mesh=>({...mesh,id:"new-extrusion"}))},()=>null,()=>{}));
-  return {doc,store,state,result,read,publish,prepare:(height:string)=>prepareDrawingExtrusion(height,read,publish)};
+  return {doc,store,state,result,read,publish,prepare:(height:string)=>prepareDrawingExtrusion(height,read,publish,"reference")};
 }
 
 it("links an allocated scene ID to verified source record and clarifies missing height without writing",()=>{
@@ -47,7 +47,7 @@ it("uses an explicit operator height, produces a closed neutral candidate, publi
   expect(plan.confirm()).toBe(true);
   expect(plan.confirm()).toBe(false);
   expect(publish).toHaveBeenCalledTimes(1);
-  expect(store.getSnapshot().sceneMeshes[0]).toMatchObject({id:"new-extrusion",layer:"Plan",name:"CAD profile extrusion"});
+  expect(store.getSnapshot().sceneMeshes[0]).toMatchObject({id:"new-extrusion",layer:"Plan",name:"CAD reference extrusion - unverified height"});
   expect(store.getSnapshot().sceneCurves).toBe(result.curves);
   expect(store.undo(()=>null,()=>{})).toBe(true);
   expect(store.getSnapshot().sceneMeshes).toEqual([]);
@@ -171,7 +171,7 @@ function multiple(profiles:Footprint[],options:CadImportOptions={}) {
   f.state.curveIds=f.result.curves.map(c=>c.id!);
   const write=vi.fn((meshes:TriMeshData[])=>f.store.commit({
     sceneMeshes:meshes.map((mesh,i)=>({...mesh,id:"new-"+i}))},()=>null,()=>{}));
-  return {...f,write,plan:(s:string)=>prepareDrawingExtrusion(s,f.read,write)};
+  return {...f,write,plan:(s:string)=>prepareDrawingExtrusion(s,f.read,write,"reference")};
 }
 
 it("previews all same-level profiles, writes once and undoes everything without changing source curves",()=>{
@@ -217,6 +217,17 @@ it("never fills holes or silently publishes a subset of differently sourced outl
 
 it("makes the whole generated group selectable in the native SelGroup command",async()=>{
   const {drawingGroupName}=await import("./aiDrawingEvidence");
-  expect(drawingGroupName("L01 Columns",["cad_l01_columns","CAD_L01_Columns_2"])).toBe("CAD_L01_Columns_3");
-  expect(drawingGroupName("2F·柱 网",[])).toBe("CAD_2F_柱_网");
+  expect(drawingGroupName("L01 Columns",["ref_cad_l01_columns","REF_CAD_L01_Columns_2"])).toBe("REF_CAD_L01_Columns_3");
+  expect(drawingGroupName("2F·柱 网",[])).toBe("REF_CAD_2F_柱_网");
+});
+
+it("never promotes a height from CAD or manual entry to construction authority; prototype is explicit",()=>{
+  const {read,publish}=fixture();
+  expect(prepareDrawingExtrusion("3000 mm",read,publish)).toEqual({kind:"blocked",reason:"component-bounds"});
+  expect(publish).not.toHaveBeenCalled();
+  const p=prepareDrawingExtrusion("3000 mm",read,publish,"reference");
+  expect(p).toMatchObject({kind:"ready",extentKind:"reference-only"});
+  if(p.kind!=="ready") throw Error(p.kind);
+  expect(p.confirm()).toBe(true);
+  expect(publish.mock.calls[0]![0][0]?.name).toBe("CAD reference extrusion - unverified height");
 });

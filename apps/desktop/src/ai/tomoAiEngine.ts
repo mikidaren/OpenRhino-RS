@@ -1,7 +1,8 @@
 import { localUsage, providerUsage, type TomoTokenUsage } from "./tomoTokenUsage";
 import { readBrandPreference } from "../core/brandStorage";
 import { simpleBoxDimensionHint, simpleBoxIntent } from "./simpleBoxIntent";
-import { drawingInputNotice } from "./drawingIntent";
+import { drawingInputNotice, drawingIntent } from "./drawingIntent";
+import cadReconstructionMarkdown from "./skills/cad-plan-elevation-section/SKILL.md?raw";
 import { asksToMove, moveHelpFor } from "./selectedMove";
 /**
  * TOMO AI Engine (Wave P-4B) — pure TypeScript, no React, no network at import time.
@@ -388,7 +389,27 @@ export function saveCustomTomoSkills(skills: TomoSkill[]): void {
 // 8 built-in TOMO / Miki skills
 // ---------------------------------------------------------------------------
 
+const cadReconstructionSkill: TomoSkill = {
+  ...parseSkillMarkdown(cadReconstructionMarkdown),
+  source: "builtin",
+};
+
+export function planCadReconstructionWorkflow(prompt: string, zh = /[\u4e00-\u9fff]/.test(prompt)): (TomoAiPlan & { tokenUsage: TomoTokenUsage }) | undefined {
+  const manual = prompt.trim().toLowerCase().replace(/[。！？!?]+$/, "").replace(/\s+/g," ");
+  const explicit = [cadReconstructionSkill.id, cadReconstructionSkill.titleEn, cadReconstructionSkill.titleZh, ...cadReconstructionSkill.triggers]
+    .some(alias=>manual === alias.toLowerCase());
+  if(!explicit && drawingIntent(prompt) !== "model") return undefined;
+  const localized = cadReconstructionSkill.instructions.split(/^## English\s*$/m);
+  const notes = (localized[zh ? 0 : 1] ?? "").split(/\r?\n/).filter(line=>line.startsWith("- ")).map(line=>line.slice(2));
+  return {
+    providerUsed: "local", commands: [], skillId: cadReconstructionSkill.id, tokenUsage: localUsage,
+    summary: zh ? cadReconstructionSkill.titleZh : cadReconstructionSkill.titleEn,
+    notes, needsDrawingInput: !explicit,
+  };
+}
+
 export const BUILTIN_TOMO_SKILLS: TomoSkill[] = [
+  cadReconstructionSkill,
   {
     id: "site-tod",
     name: "site-tod",
@@ -782,6 +803,8 @@ export function planTomoAiLocal(prompt: string, skills: TomoSkill[] = []): TomoA
 
 function localPlan(prompt: string, skills: TomoSkill[]): TomoAiPlan {
   const text = (prompt ?? "").trim();
+  const workflow = planCadReconstructionWorkflow(text);
+  if(workflow) return workflow;
   const notice = drawingInputNotice(text, /[\u4e00-\u9fff]/.test(text));
   if (notice) return { providerUsed:"local", needsDrawingInput:true, commands:[], summary:notice, notes:[notice] };
   if (/[?？]/.test(text)) return clarify(text);

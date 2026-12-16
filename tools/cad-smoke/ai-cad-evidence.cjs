@@ -61,9 +61,16 @@ async function verify(){
       await command("SelLayer Layer="+layer);
       await rows.last().filter({hasText:new RegExp(layer+": "+count+" object","i")}).waitFor();
     }
+    async function enableReference(){
+      await evidence.getByText("The plan outlines are verified.",{exact:false}).waitFor();
+      assert.equal(await evidence.getByRole("button",{name:"Confirm reference bodies",exact:true}).count(),0);
+      assert.equal(await evidence.getByRole("textbox",{name:"Reference height (unit required)",exact:true}).count(),0);
+      assert.deepEqual(await save(),before,"unverified component height has no write authority");
+      await evidence.getByRole("button",{name:"Create a manual reference body",exact:true}).click();
+    }
     async function preview(){
-      await evidence.getByRole("textbox",{name:"Extrusion height (unit required)"}).fill("3000 mm");
-      await evidence.getByRole("button",{name:"Validate and preview extrusion"}).click();
+      await evidence.getByRole("textbox",{name:"Reference height (unit required)"}).fill("3000 mm");
+      await evidence.getByRole("button",{name:"Preview reference bodies"}).click();
       await evidence.getByText("Numeric preview",{exact:false}).waitFor();
       assert.match(await evidence.innerText(),/Operator input: 3000 mm = 3 m.*24 m².*72 m³/s);
     }
@@ -95,31 +102,33 @@ async function verify(){
     await ai.getByText("This planner cannot read drawings.",{exact:false}).waitFor();
     assert.equal(await evidence.count(),0,"do not silently substitute selected DXF for a PDF");
     await ask();
+    await enableReference();
     if(mode==="lines"){
       assert.match(await evidence.innerText(),/local-evidence\.dxf · layer PROFILE_ONLY/);
       await evidence.getByText("Line boundary sources (4)",{exact:true}).click();
       await evidence.getByText("parsed record #1 · cad-crv-00001",{exact:true}).waitFor();
     } else assert.match(await evidence.innerText(),/local-evidence\.dxf · parsed record #1 · cad-crv-00001 · PROFILE_ONLY/);
     assert.match(await evidence.innerText(),/0\.001 m\/source unit.*Millimeters/s);
-    assert.equal(await evidence.getByRole("button",{name:"Confirm extrusion",exact:true}).count(),0);
+    assert.equal(await evidence.getByRole("button",{name:"Confirm reference bodies",exact:true}).count(),0);
     assert.deepEqual(await save(),before,"no explicit height means no geometry");
 
     await preview();
     assert.deepEqual(await save(),before,"numeric preview does not write");
     await select("WRONG_HEIGHT");
-    await evidence.getByRole("button",{name:"Confirm extrusion",exact:true}).waitFor({state:"detached"});
+    await evidence.getByRole("button",{name:"Confirm reference bodies",exact:true}).waitFor({state:"detached"});
     assert.deepEqual(await save(),before,"stale proof does not write");
 
     await select("PROFILE_ONLY",mode==="lines" ? 4 : 1);
     await ask();
+    await enableReference();
     await preview();
-    await evidence.getByRole("button",{name:"Confirm extrusion",exact:true}).click();
-    await ai.getByText("Created one editable extrusion.",{exact:false}).waitFor();
+    await evidence.getByRole("button",{name:"Confirm reference bodies",exact:true}).click();
+    await ai.getByText("Created one editable reference body.",{exact:false}).waitFor();
     const after=await save();
     assert.deepEqual(after.curves,before.curves);
     assert.equal(after.meshes.length,1);
     const mesh=after.meshes[0];
-    assert.equal(mesh.name,"CAD profile extrusion");
+    assert.equal(mesh.name,"CAD reference extrusion - unverified height");
     assert.equal(mesh.layer,"PROFILE_ONLY");
     assert.equal(Math.min(...mesh.positions.map(p=>p[2])),0);
     assert.equal(Math.max(...mesh.positions.map(p=>p[2])),3);
@@ -138,7 +147,7 @@ async function verify(){
     await evidence.getByText("Drawing units are not verified.",{exact:false}).waitFor();
     assert.deepEqual(await save(),diagnosticOnly,"manual import scale is not building evidence");
     assert.deepEqual(external,[]);assert.deepEqual(dialogs,[]);assert.deepEqual(errors,[]);
-    console.log("PASS real UI: exact Chinese prompt, imported evidence, ambiguity/height refusal, numeric preview, stale selection, editable extrusion, Undo, zero external requests");
+    console.log("PASS real UI: exact Chinese prompt, imported evidence, ambiguity/component-height refusal, explicit manual reference, numeric preview, stale selection, editable reference body, Undo, zero external requests");
   }finally{await browser.close();}
 }
 verify().catch(e=>{console.error(e);process.exitCode=1;});

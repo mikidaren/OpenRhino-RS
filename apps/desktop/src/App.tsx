@@ -1,5 +1,6 @@
 import {certifyPackedMixedDxf,type PackedMixedDxfReceipt} from "./cad/packedMixedDxfReceipt";
 import { createPackedViewportCadLeases, packedCadProofImport } from "./viewport/packedCadViewportProof";
+import type { DrawingHeightIntent } from "./app/drawingHeightAuthority";
 import { captureCadDrawingBatch,drawingGroupName,prepareDrawingExtrusion,type CadDrawingBatch } from "./app/aiDrawingEvidence";
 import { readBrandPreference } from "./core/brandStorage";
 import type { PhysicalEdgePick } from "./viewport/marqueeSelect";
@@ -13066,7 +13067,7 @@ export default function App() {
   }, [documentStore,documentStore.revision,selectedCurveIds,selectedMeshIds,sceneCurves,layers,groups,
     hiddenCurveIds,lockedCurveIds,groupEditCtx,subObjectSelection,nativeSubDSelection,
     selectedLightId,selectedAnnotationId,selectedClippingSectionId]);
-  const prepareAiDrawing = useCallback((height:string)=>prepareDrawingExtrusion(height,readAiDrawing,candidates=>{
+  const prepareAiDrawing = useCallback((height:string,intent?:DrawingHeightIntent)=>prepareDrawingExtrusion(height,readAiDrawing,candidates=>{
     const added=candidates.map(mesh=>({...mesh,id:uid("mesh")}));
     const ids=added.map(mesh=>mesh.id);
     const occupied=new Set([...sceneMeshesRef.current,...sceneCurvesRef.current].map(item=>item.id));
@@ -13078,7 +13079,7 @@ export default function App() {
       selectedMeshIds:ids,selectedCurveIds:[]});
     if(changed) lastCreatedIdsRef.current=ids;
     return changed;
-  }),[commit,readAiDrawing]);
+  },intent),[commit,readAiDrawing]);
   const eligibleAiBlock = useMemo(() => tomoAIOpen ? selectedMoveLabel(readAiMove()) : null,
     [tomoAIOpen,readAiMove]);
   const aiDocumentSession = documentStore.session;
