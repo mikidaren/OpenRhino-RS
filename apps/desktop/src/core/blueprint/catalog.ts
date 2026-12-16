@@ -1277,11 +1277,12 @@ export function buildCatalog(): NodeSpec[] {
     /* ---- List ---- */
     spec(
       "list.range", "List Range", "List", true,
-      "Pure node generating `count` evenly spaced floats from start to end, inclusive: values[i] = start + (end - start) * i / (count - 1).",
+      "Pure node generating `count` evenly spaced floats from start to end, inclusive: values[i] = start + (end - start) * i / (count - 1). With count_is_steps, an integer number of steps adds one endpoint sample.",
       [
         inp("start", "Float", fv(0)),
         inp("end", "Float", fv(10)),
         inp("count", "Int", iv(5)),
+        inp("count_is_steps", "Bool", bv(false)),
       ],
       [outp("values", "FloatList", { kind: "FloatList", value: [] })],
     ),
