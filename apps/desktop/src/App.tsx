@@ -2894,7 +2894,7 @@ export default function App() {
   );
 
   const {panel:exactPanel,drawing:exactDrawing, origins:previewOrigins, preview:exactPreviewScene, active:exactPreviewActive,
-    wallCut:prepareCut, beginNormal:beginExactNormal, dispatch:dispatchExact, cancel:exactPreviewCancel}=useExactPreview(lang==="zh-CN");
+    wallCut:prepareCut, beginNormal:beginExactNormal, dispatch:dispatchExact, cancel:exactPreviewCancel, isSubmitting:exactEditSubmitting}=useExactPreview(lang==="zh-CN");
   const nativeBoxBirth=useRef<BoxBirth|null>(null);
   const nativeBoxOpenIntent=useRef(0);
   const nativeBoxExactPreview=useRef(false);
@@ -5674,13 +5674,19 @@ export default function App() {
      named views, CPlane, lights, display mode and options — as a v2
      `.tomo3d.json` download (web mode; also works in the Tauri webview). */
   const refuseSaveDuringExplicitEdit = useCallback(() => {
+    if (exactEditSubmitting()) {
+      log("info", rhinoOptionsRef.current.appearance.language === "zh-CN"
+        ? "保存：精确推拉正在完成，请完成后再保存。"
+        : "Save: Exact resize is still finishing. Try Save again after it completes.");
+      return true;
+    }
     const edit = [...pendingExplicitEdits.current].find(job => !job.cancelled && job.session === documentStore.session);
     if (!edit) return false;
     log("info", rhinoOptionsRef.current.appearance.language === "zh-CN"
       ? `保存：${edit.name} 正在完成，请完成后再保存。`
       : `Save: ${edit.name} is still finishing. Try Save again after it completes.`);
     return true;
-  }, [documentStore, log]);
+  }, [documentStore, exactEditSubmitting, log]);
 
   const cancelPendingExplicitEdits = useCallback(() => {
     for (const edit of pendingExplicitEdits.current)

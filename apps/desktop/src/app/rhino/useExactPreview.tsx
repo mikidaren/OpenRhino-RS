@@ -29,9 +29,9 @@ export function useExactPreview(zh:boolean) {
       {rectangle && <span>{zh?"保存不含待确认的矩形":"Save excludes the unconfirmed rectangle"}</span>}
       <button type="button" disabled={!display.candidate || display.confirming} onClick={()=>slot.confirm(display.ticket)}>
         {zh?"确认":"Confirm"}</button>
-      <button type="button" onClick={()=>slot.cancel(display.ticket)}>{zh?"取消":"Cancel"}</button>
+      <button type="button" disabled={display.confirming} onClick={()=>slot.cancel(display.ticket)}>{zh?"取消":"Cancel"}</button>
     </div>
   );
   return {panel,drawing,origins:display?.candidate?.origins,preview:display?.dragMeshes ?? display?.candidate?.patch.sceneMeshes,
-    wallCut:slot.wallCut,beginNormal:slot.beginNormal,active:!!display && !display.dragMeshes,dispatch:slot.dispatch,cancel:slot.cancel};
+    wallCut:slot.wallCut,beginNormal:slot.beginNormal,active:!!display && !display.dragMeshes,dispatch:slot.dispatch,cancel:slot.cancel,isSubmitting:slot.isSubmitting};
 }

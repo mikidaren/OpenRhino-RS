@@ -84,3 +84,33 @@ it("keeps a throwing direct publication distinguishable from a superseded reply"
   request.ready(result);
   expect(publish).toHaveBeenCalledTimes(1);
 });
+
+it("holds the save guard through worker confirmation, even when the panel is invalidated", async()=>{
+  const show=vi.fn(), slot=previewSlot(show);
+  let valid=true, finish!:()=>void;
+  const worker=new Promise<void>(resolve=>{finish=resolve;});
+  const preview=slot.start(()=>valid,vi.fn());
+  const ticket=show.mock.calls[0]![0].ticket;
+  preview.ready({message:"ready",patch:{sceneMeshes:[]},confirm:()=>worker});
+  expect(slot.isSubmitting()).toBe(false);
+  slot.confirm(ticket);
+  expect(slot.isSubmitting()).toBe(true);
+  valid=false;slot.invalidate();
+  expect(show).toHaveBeenLastCalledWith(expect.objectContaining({confirming:true}));
+  slot.cancel(ticket);
+  expect(slot.isSubmitting()).toBe(true);
+  finish();await worker;
+  expect(slot.isSubmitting()).toBe(false);
+});
+
+it("releases the save guard when the asynchronous confirmation rejects",async()=>{
+  const show=vi.fn(), slot=previewSlot(show);
+  let reject!:(e:Error)=>void;
+  const worker=new Promise<void>((_,r)=>{reject=r;});
+  const preview=slot.start(()=>true,vi.fn());
+  preview.ready({message:"ready",patch:{sceneMeshes:[]},confirm:()=>worker});
+  slot.confirm(show.mock.calls[0]![0].ticket);
+  expect(slot.isSubmitting()).toBe(true);
+  reject(Error("cancelled"));await worker.catch(()=>{});
+  expect(slot.isSubmitting()).toBe(false);
+});

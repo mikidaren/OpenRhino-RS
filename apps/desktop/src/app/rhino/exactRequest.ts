@@ -23,7 +23,7 @@ type Stage = ReturnType<ReturnType<typeof exactTargets>["stage"]> & {
   selectedMeshIds:string[]; selectedCurveIds:string[]; sceneCurves?:CurveData[];
 };
 type Candidate = {message:string; origins?:ExactDocumentRegistry["origins"]; createdBox?:CreatedBoxReceipt} & (
-  {patch:Stage; confirm?:never} | {patch:Pick<Stage,"sceneMeshes">; confirm:()=>void}
+  {patch:Stage; confirm?:never} | {patch:Pick<Stage,"sceneMeshes">; confirm:()=>Promise<void>}
 );
 type Ticket = { release?:()=>void; label:string; current: () => boolean; publish: (value: Candidate) => void };
 type Drawing={session:InteractiveSessionState;pick:(p:Pt)=>void;cancel:()=>void};
@@ -33,6 +33,8 @@ export type Display = {drawing?:Drawing;dragMeshes?:TriMeshData[];ticket: Ticket
 // its result. Never look up today's candidate in a stale button callback.
 export function previewSlot(show:(display:Display)=>void) {
   let active:Display=null;
+  // Rendering/dismissing a panel is not a document commit acknowledgement.
+  const submitting=new Set<Ticket>();
   function cancel(ticket=active?.ticket, onlyLabel?:string) {
     if(!active || ticket!==active.ticket || (onlyLabel !== undefined && ticket.label !== onlyLabel)) return false;
     active.drawing?.cancel();
@@ -42,7 +44,7 @@ export function previewSlot(show:(display:Display)=>void) {
     return true;
   }
   function invalidate() {
-    if(active && !active.ticket.current()) cancel();
+    if(active && !active.confirming && !active.ticket.current()) cancel();
   }
   // Direct commands and previews compete for the same exact document.
   // Reserve before importing the kernel, even if there is no panel to show.
@@ -94,14 +96,17 @@ export function previewSlot(show:(display:Display)=>void) {
     const result=active.candidate;
     if(result.confirm && ticket.current()) {
       active={...active,confirming:true};
+      submitting.add(ticket);
       show(active);
-      result.confirm();
+      const settle=()=>{submitting.delete(ticket);};
+      try { void result.confirm().then(settle,settle); }
+      catch (error) { settle(); throw error; }
       return;
     }
     cancel(ticket);
     if(ticket.current()) ticket.publish(result);
   }
-  return {start,cancel,confirm,invalidate,occupied:()=>active!==null};
+  return {start,cancel,confirm,invalidate,occupied:()=>active!==null,isSubmitting:()=>submitting.size>0};
 }
 
 export type ExactScope = {
@@ -263,7 +268,7 @@ export function createExactRequests(show:(display:Display)=>void, load:()=>Promi
       if(!final || !display){request.drag(display?.patch.sceneMeshes,final);return;}
       const session=lease!;
       request.ready({...display,confirm:()=>{
-        void session.confirm().then(()=>{
+        return session.confirm().then(()=>{
           request.dismiss();host.log("result",display.message);
         },fail);
       }});
@@ -298,7 +303,7 @@ export function createExactRequests(show:(display:Display)=>void, load:()=>Promi
         const session=lease=runtime.start(command,host,request.live);
         const display=await session.preview();
         request.ready({...display,confirm:()=>{
-          void session.confirm().then(()=>{
+          return session.confirm().then(()=>{
             request.dismiss();
             host.log("result",display.message);
           },error=>{if(request.dismiss()) report(error);});
@@ -432,6 +437,6 @@ export function createExactRequests(show:(display:Display)=>void, load:()=>Promi
   function wallCut(wall:WallHost,log:Host["log"]) {
     return prepareWallCut(slot,wall,log);
   }
-  return {dispatch,beginNormal,wallCut,confirm:slot.confirm,cancel:slot.cancel,invalidate(){slot.invalidate();runtime?.invalidate();},
+  return {dispatch,beginNormal,wallCut,confirm:slot.confirm,cancel:slot.cancel,isSubmitting:slot.isSubmitting,invalidate(){slot.invalidate();runtime?.invalidate();},
     dispose(){slot.cancel();runtime?.dispose();}};
 }
