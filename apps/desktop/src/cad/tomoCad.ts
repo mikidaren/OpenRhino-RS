@@ -354,6 +354,8 @@ export interface CadParsedDocument {
   blocksCount: number;
   skippedPaperSpace?: boolean;
   invalidUnitDeclaration?: boolean;
+  /** Proven explicit model note vs header contradiction; advisory. Ordinary imports still choose their own scale. */
+  explicitModelUnitConflict?: true;
   entityCount: number;
   entityBreakdown: Record<string, number>;
   /** Top-level model-space records the ordinary reader did not interpret.
@@ -1182,6 +1184,21 @@ const UNREAD_DXF_LABELS=new Set([
   "SURFACE","TABLE","TOLERANCE","TRACE","VIEWPORT","WIPEOUT","XLINE",
 ]);
 
+// A precise top-level model TEXT declaration can contradict a known header.
+// Keep this deliberately narrower than the full sheet reader: if a note has
+// an owner that requires layout resolution, it is not authority here.
+type CommonDxfUnit = "in" | "ft" | "mm" | "cm" | "m";
+const modelNoteInsunits: Record<CommonDxfUnit,number> = {in:1,ft:2,mm:4,cm:5,m:6};
+function contradictsModelUnitNote(fields: Token[], declared:number): boolean {
+  const notes=fields.filter(t=>t.code===1);
+  const match=notes.length===1 && /^MODEL COORDINATE UNITS:\s*(mm|cm|m|ft|in)$/i.exec(notes[0].value.trim());
+  if(!match || fields.some(t=>t.code===330)) return false;
+  const paper=fields.filter(t=>t.code===67),layout=fields.filter(t=>t.code===410);
+  if((paper.length!==0 && (paper.length!==1 || paper[0].value.trim()!=="0")) ||
+    (layout.length!==0 && (layout.length!==1 || layout[0].value.trim().toUpperCase()!=="MODEL"))) return false;
+  return modelNoteInsunits[match[1].toLowerCase() as CommonDxfUnit]!==declared;
+}
+
 export function parseDxfText(dxfText: string, auditMixed=false): CadParsedDocument {
   const warnings: string[] = [];
   const auditor=auditMixed&&dxfText.length<=8*1024*1024?new MixedDxfTokenAudit():undefined;
@@ -1219,8 +1236,12 @@ export function parseDxfText(dxfText: string, auditMixed=false): CadParsedDocume
   // infer from layout names (410) or filter the shared BLOCKS definitions.
   // Keep legacy POLYLINE vertices with their header; parseEntityGroups
   // ignores orphan vertices and SEQEND when the header was skipped.
-  let kept = 0;
+  let kept = 0, explicitModelUnitConflict = false;
+  const checkModelUnitNote=!invalidUnitDeclaration && Object.values(modelNoteInsunits).includes(insunits) &&
+    header.filter(t=>t.code===9 && t.value.toUpperCase()==="$INSUNITS").length===1;
   for (const group of groups) {
+    if(checkModelUnitNote && !explicitModelUnitConflict && group.name==="TEXT")
+      explicitModelUnitConflict=contradictsModelUnitNote(group.tokens,insunits);
     if (group.name !== "VERTEX" && group.name !== "SEQEND" &&
         Number(group.tokens.find(t => t.code === 67)?.value) === 1) continue;
     groups[kept++] = group;
@@ -1365,6 +1386,7 @@ export function parseDxfText(dxfText: string, auditMixed=false): CadParsedDocume
     layers: Array.from(layerMap.values()),
     blocksCount: Object.keys(blocks).length,
     ...(invalidUnitDeclaration ? { invalidUnitDeclaration } : {}),
+    ...(explicitModelUnitConflict ? { explicitModelUnitConflict: true as const } : {}),
     ...(skippedPaperSpace ? { skippedPaperSpace } : {}),
     entityCount: entities.length,
     entityBreakdown,

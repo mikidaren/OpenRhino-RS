@@ -40,7 +40,7 @@ export function captureCadDrawingBatch(session:object,fileName:string,doc:CadPar
   // A picker override makes an import possible, not a source measurement.
   // Pilot authority requires an unambiguous declared scale; calibration against
   // an explicit known length is a separate workflow.
-  if(opts.unitScaleOverride!==undefined || doc.invalidUnitDeclaration ||
+  if(opts.unitScaleOverride!==undefined || doc.invalidUnitDeclaration || doc.explicitModelUnitConflict ||
     !doc.insunits || !doc.unitLabel || doc.unitLabel==="Unitless")
     return {session,units:"unverified",profiles:new Map(),loops:[]};
   if(doc.entityBreakdown.INSERT || result.skippedMInsert ||
