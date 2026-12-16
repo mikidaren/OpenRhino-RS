@@ -56,7 +56,6 @@ import {
   isNodeInViewport,
   isWireInViewport,
   offsetMenuTitle,
-  prioritizePlanarOffset,
   parameterSummary,
   panForMinimapPoint,
   rectsIntersect,
@@ -1316,16 +1315,9 @@ export default function BlueprintCanvas(props: BlueprintCanvasProps) {
   const menuOrigin = useRef<{ x: number; y: number } | null>(null);
   const [menuSearch, setMenuSearch] = useState("");
   const [menuCategory, setMenuCategory] = useState<NodeCategory | "All">("All");
-  /* P-3.5B: Grasshopper component ribbon + double-click quick search. */
+  /* P-3.5B: Grasshopper component ribbon. */
   const [ribbonTab, setRibbonTab] = useState("Params");
   const [ribbonCollapsed, setRibbonCollapsed] = useState(false);
-  const [ghQuickSearch, setGhQuickSearch] = useState<{
-    x: number;
-    y: number;
-    wx: number;
-    wy: number;
-    query: string;
-  } | null>(null);
 
   const selectedNodeId =
     props.selectedNodeId !== undefined ? props.selectedNodeId : internalSelected;
@@ -2035,7 +2027,6 @@ export default function BlueprintCanvas(props: BlueprintCanvasProps) {
     const onKey = (e: KeyboardEvent) => {
       if (e.key === "Escape") {
         setMenu(null);
-        setGhQuickSearch(null);
         dragRef.current = null;
         setWireDrag(null);
         setHoverPin(null);
@@ -2160,7 +2151,6 @@ export default function BlueprintCanvas(props: BlueprintCanvasProps) {
     if (e.button === 2 && isEditableTarget(e)) return;
     if (menu) setMenu(null);
     if (arrangeOpen) setArrangeOpen(false);
-    if (ghQuickSearch) setGhQuickSearch(null);
     const target = e.target as HTMLElement;
     const onNode = target.closest<HTMLElement>(".bp-node");
     const onMenuEl = target.closest(".bp-menu");
@@ -2190,23 +2180,18 @@ export default function BlueprintCanvas(props: BlueprintCanvasProps) {
     e.preventDefault();
   };
 
-  /* P-3.5B: double-click empty canvas opens the Grasshopper quick search. */
+  /* Like Grasshopper, search at a double-clicked blank point. Reuse the
+     existing node menu instead of a separate search and placement path. */
   const onCanvasDoubleClick = (e: React.MouseEvent<HTMLDivElement>) => {
-    const target = e.target as HTMLElement;
-    if (
-      target.closest(".bp-node") ||
-      target.closest(".bp-menu") ||
-      target.closest(".bp-footer") ||
-      target.closest(".bp-quicksearch")
-    ) {
-      return;
-    }
-    const rect = containerRef.current?.getBoundingClientRect();
-    if (!rect) return;
-    const x = Math.min(Math.max(8, e.clientX - rect.left), Math.max(8, rect.width - 338));
-    const y = Math.min(Math.max(8, e.clientY - rect.top), Math.max(8, rect.height - 300));
-    const w = toWorld(e.clientX, e.clientY);
-    setGhQuickSearch({ x, y, wx: w.x, wy: w.y, query: "" });
+    if (e.button !== 0 || e.ctrlKey || e.metaKey || e.shiftKey || e.altKey ||
+        (e.target !== e.currentTarget && e.target !== worldRef.current)) return;
+    const rect = e.currentTarget.getBoundingClientRect();
+    const point = toWorld(e.clientX, e.clientY);
+    const pos = clampMenuPosition(e.clientX - rect.left, e.clientY - rect.top, rect.width, rect.height);
+    menuOrigin.current = { x: e.clientX, y: e.clientY };
+    setMenu({ ...pos, wx: point.x, wy: point.y });
+    setMenuSearch("");
+    setMenuCategory("All");
   };
 
   const openAddNodeMenu = () => {
@@ -2702,23 +2687,6 @@ export default function BlueprintCanvas(props: BlueprintCanvasProps) {
       .filter((g) => g.specs.length > 0);
     return { menuGroups: groups, menuCategoryCounts: counts, menuMatchTotal: searchMatches.length };
   }, [menuIndex, menuSearch, menuCategory]);
-
-  /* P-3.5B: live-filtered Grasshopper quick search (top 10 matches). */
-  const ghQuickSearchMatches = useMemo(() => {
-    const q = ghQuickSearch?.query.trim().toLowerCase() ?? "";
-    return prioritizePlanarOffset(catalog
-      .filter((spec) => {
-        if (!q) return true;
-        const readable = getReadableNodeTitle({ kind: spec.kind }, spec, language).toLowerCase();
-        return (
-          spec.kind.toLowerCase().includes(q) ||
-          spec.title.toLowerCase().includes(q) ||
-          readable.includes(q) ||
-          offsetMenuTitle(spec, "zh-CN").includes(q) ||
-          spec.category.toLowerCase().includes(q)
-        );
-      }), q).slice(0, 10);
-  }, [catalog, ghQuickSearch?.query, language]);
 
   const bgStyle: React.CSSProperties = gridBackground(pan, zoom);
 
@@ -3357,6 +3325,7 @@ export default function BlueprintCanvas(props: BlueprintCanvasProps) {
           outlineOffset: ghDragOver ? -6 : undefined,
         }}
         onPointerDown={onCanvasPointerDown}
+        onDoubleClick={onCanvasDoubleClick}
         onContextMenu={onCanvasContextMenu}
         onDragOver={(e) => {
           if ([...e.dataTransfer.types].includes("Files")) {
@@ -3692,7 +3661,7 @@ export default function BlueprintCanvas(props: BlueprintCanvasProps) {
           {graph.nodes.length === 0 && (
             <div className="bp-empty">
               <strong>Empty blueprint</strong>
-              <span>Right-click the canvas or press “+ Add Node”, then drag from a coloured output pin to an input pin to wire it.</span>
+              <span>Double-click or right-click the canvas, or press “+ Add Node”. To connect nodes, drag from a coloured output pin to an input pin to wire it.</span>
             </div>
           )}
         </div>

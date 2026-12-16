@@ -2062,11 +2062,12 @@ fn edit_and_output_nodes() -> Vec<NodeSpec> {
             "List Range",
             List,
             true,
-            "Pure node generating `count` evenly spaced floats from start to end, inclusive: values[i] = start + (end - start) * i / (count - 1).",
+            "Pure node generating `count` evenly spaced floats from start to end, inclusive: values[i] = start + (end - start) * i / (count - 1). With count_is_steps, an integer number of steps adds one endpoint sample.",
             vec![
                 input("start", Float, f(0.0)),
                 input("end", Float, f(10.0)),
                 input("count", Int, i(5)),
+                input("count_is_steps", Bool, b(false)),
             ],
             vec![output("values", FloatList, empty_float_list())],
         ),
@@ -3264,6 +3265,7 @@ mod tests {
                 ("start", PinType::Float, Some(PinValue::Float(0.0))),
                 ("end", PinType::Float, Some(PinValue::Float(10.0))),
                 ("count", PinType::Int, Some(PinValue::Int(5))),
+                ("count_is_steps", PinType::Bool, Some(PinValue::Bool(false))),
             ]
         );
         assert_eq!(range.outputs[0].pin_type, PinType::FloatList);
