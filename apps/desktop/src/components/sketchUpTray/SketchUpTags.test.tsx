@@ -5,7 +5,7 @@ import { SketchUpTags, type SketchUpTagsProps } from "./SketchUpTags";
 const nop=()=>{};
 const props:SketchUpTagsProps={
   layers:[{name:"Default",color:"#abc",visible:true,locked:false},{name:"CAD_01",color:"#def",visible:false,locked:false}],
-  activeLayer:"Default",language:"en",onSelectActiveLayer:nop,onToggleVisible:nop,onToggleLocked:nop,onAddLayer:nop,onDeleteLayer:nop,
+  activeLayer:"Default",language:"en",onSelectActiveLayer:nop,onToggleVisible:nop,onToggleLocked:nop,onChangeColor:nop,onAddLayer:nop,onDeleteLayer:nop,
 };
 
 it("shows only real tags, with accessible filtering, visibility and the current tag",()=>{

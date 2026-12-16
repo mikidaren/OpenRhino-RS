@@ -94,3 +94,14 @@
   background: var(--tomo-su-tray-title);
 }
 .tomo-su-tags__empty { padding: 6px; }
+.tomo-su-tags__color {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding-inline: 4px;
+}
+.tomo-su-tags__color input {
+  inline-size: 25px;
+  block-size: 22px;
+  padding: 1px;
+}

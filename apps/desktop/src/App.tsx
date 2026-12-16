@@ -15326,7 +15326,7 @@ export default function App() {
           <Suspense fallback={null}>
             <SketchUpWorkbenchTray language={lang} options={rhinoOptions} tags={{
                 layers:layersForInspector,activeLayer,onSelectActiveLayer:selectActiveLayer,onToggleVisible:toggleLayerVisible,
-                onToggleLocked:toggleLayerLock,onAddLayer:addLayer,onDeleteLayer:deleteLayer,
+                onToggleLocked:toggleLayerLock,onChangeColor:changeLayerColor,onAddLayer:addLayer,onDeleteLayer:deleteLayer,
                 onSelectLayerObjects:selectLayerObjects,onIsolateLayer:handleIsolateLayer,
               }}
               pinned={sketchUpTrayPinned} onPinnedChange={setSketchUpTrayPinned}
