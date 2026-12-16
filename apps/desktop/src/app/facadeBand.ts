@@ -1,3 +1,4 @@
+import { proveFacadeThroughOpening } from "./facadeThroughEvidence";
 import type { TriMeshData } from "../types/blueprint";
 import { hasClosedTriangleShell } from "../core/meshVolumeGate";
 import { addEdge,addQuad } from "../core/geometry/meshBuilders";
@@ -66,6 +67,16 @@ export function facadeBandFromDrawing<S extends Source>(sources:readonly S[],sel
       .filter(({p})=>p.every((v,i)=>near(v,ap.x[i]!)));
     if(hits.length!==1 || used.has(hits[0]!.i)) return fail("openings");
     const [left,right]=ap.x,[sill,head]=ap.y;
+    // At this point the plan and elevation already identify this opening.
+    // A matching projected width alone cannot justify cutting through the host.
+    const cover=planWindows[hits[0]!.i]!;
+    const registration={axis,reference:tag[1]!,units:"m",unitsDeclared:true} as const;
+    const proof=proveFacadeThroughOpening(
+      {...registration,wallDepth:depth,openingRun:ap.x,openingZ:ap.y},
+      {...registration,kind:"plan-void",depth:axis==="X"?cover.y:cover.x,openingRun:axis==="X"?cover.x:cover.y},
+    );
+    if(!proof.ok) return fail("openings");
+
     if(holes.some(([l,s,r,h])=>right>=l-EPS && left<=r+EPS && head>=s-EPS && sill<=h+EPS))
       return fail("openings");
     used.add(hits[0]!.i);

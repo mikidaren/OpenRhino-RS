@@ -9,8 +9,8 @@ type R = [number,number,number,number,number];
 const records: [string,R][]=[
   ["PLAN_X",[1000,0,9000,240,4200]],["ELEV",[1000,4200,9000,8400,0]],
   ["DATUM",[0,4200,300,8400,0]],
-  ["AP_PLAN",[2500,20,4000,220,4200]],["AP_ELEV",[2500,5100,4000,6600,0]],
-  ["AP_PLAN",[6000,20,7500,220,4200]],["AP_ELEV",[6000,5100,7500,6600,0]],
+  ["AP_PLAN",[2500,0,4000,240,4200]],["AP_ELEV",[2500,5100,4000,6600,0]],
+  ["AP_PLAN",[6000,0,7500,240,4200]],["AP_ELEV",[6000,5100,7500,6600,0]],
 ];
 const fixture=(rows=records,scale?:number)=>{
   const body=rows.flatMap(([role,[l,b,r,t,z]],i)=>[

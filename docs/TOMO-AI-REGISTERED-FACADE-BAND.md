@@ -24,7 +24,7 @@ naming a layer does not verify source truth.
 | `PLAN_X` or `PLAN_Y` | 1 total | Registered world XY wall footprint at lower clip Z. Suffix is the longitudinal axis. Plan footprint determines depth. |
 | `ELEV` | 1 | X = registered longitudinal coordinate; Y = observed height. At DXF Z = 0. Outline must independently cover the whole band. |
 | `DATUM` | 1 | Y minima/maxima = reviewed section clip marks on same height datum. At DXF Z = 0. X is arbitrary. Clip marks are not the whole wall's bounds. |
-| `AP_PLAN` | 1–12 | Registered XY opening footprints at lower clip Z, within the host depth. |
+| `AP_PLAN` | 1–12 | Registered XY opening footprints at lower clip Z, at both host wall faces. A smaller in-wall rectangle does not prove a through-hole. |
 | `AP_ELEV` | 1–12 | X = registered opening edges; Y = observed sill/head levels. At DXF Z = 0. |
 
 Measure the views independently, transform them to the same datum, and record
@@ -34,7 +34,11 @@ The app requires exact role counts, a unique correspondence for every opening,
 disjoint interior apertures and matching wall run and cut datums (0.01 mm
 absolute cross-view tolerance). Missing or unread entities, uncertain scale,
 mirroring that has not been registered first, unsupported curves, partially
-matched windows and recentered imports are not accepted.
+matched windows, recess-only or ambiguous depth evidence, and recentered imports
+are not accepted. The registered `DATUM` rectangle is a wall-band clip witness,
+not an opening section. This adapter uses only explicit full-depth plan voids;
+a future aperture-section adapter must independently bind the same opening,
+its depth and vertical edges before it can authorize a through-hole.
 
 ## Use the actual product path
 
