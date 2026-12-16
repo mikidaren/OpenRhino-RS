@@ -9493,6 +9493,12 @@ export default function App() {
       const boolOp = BOOLEAN_OPS[name];
       if (boolOp) {
         const zh = rhinoOptionsRef.current.appearance.language === "zh-CN";
+        if (parsed.rawArgs.trim()) {
+          log("error", zh
+            ? `${name}：普通网格布尔运算不支持参数（包括 DeleteInput），未修改模型。若要用两个选中的网格生成替换结果，请只输入命令名。`
+            : `${name}: ordinary mesh Boolean does not support arguments, including DeleteInput. Model unchanged. Run the command name alone to replace the two selected meshes with the result.`);
+          return;
+        }
         const pair = captureBooleanPair(readMeshScope());
         if (!pair) {
           log("error", zh ? `${name}：每次仅选两个独立、可见、未锁定的普通网格，不含图块、组或历史关联。`
