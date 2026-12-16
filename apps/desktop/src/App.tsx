@@ -15337,7 +15337,11 @@ export default function App() {
         {/* ======================= Right Dock ======================= */}
         {sketchUpTrayVisible && (
           <Suspense fallback={null}>
-            <SketchUpWorkbenchTray language={lang} options={rhinoOptions} layers={layerPanel}
+            <SketchUpWorkbenchTray language={lang} options={rhinoOptions} tags={{
+                layers:layersForInspector,activeLayer,onSelectActiveLayer:selectActiveLayer,onToggleVisible:toggleLayerVisible,
+                onToggleLocked:toggleLayerLock,onChangeColor:changeLayerColor,onAddLayer:addLayer,onDeleteLayer:deleteLayer,
+                onSelectLayerObjects:selectLayerObjects,onIsolateLayer:handleIsolateLayer,
+              }}
               pinned={sketchUpTrayPinned} onPinnedChange={setSketchUpTrayPinned}
               openSections={sketchUpTrayOpenSections} onOpenSectionsChange={setSketchUpTrayOpenSections}
               closedSections={sketchUpTrayClosedSections} onClosedSectionsChange={sections=>setSketchUpTrayClosedSections([...sections])}

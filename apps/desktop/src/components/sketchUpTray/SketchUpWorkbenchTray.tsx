@@ -5,9 +5,11 @@ import type { SketchEnvironmentPresetId } from "../sketchupEnvironment/SketchupE
 import { SketchUpMaterials, type SketchupMaterialsProps } from "./SketchUpMaterials";
 import { SketchUpShadows, type SketchUpShadowsProps } from "./SketchUpShadows";
 import { SketchUpTray, type SketchUpTrayProps } from "./SketchUpTray";
+import { SketchUpTags, type SketchUpTagsProps } from "./SketchUpTags";
 import "./SketchUpWorkbenchTray.css";
 
-export interface SketchUpWorkbenchTrayProps extends Omit<SketchUpTrayProps,"materials"|"environment"|"shadows"> {
+export interface SketchUpWorkbenchTrayProps extends Omit<SketchUpTrayProps,"materials"|"environment"|"shadows"|"layers"> {
+  tags:Omit<SketchUpTagsProps,"language">;
   material:Omit<SketchupMaterialsProps,"language">;
   options:RhinoOptionsState;
   onEnvironmentChange:(presetId:SketchEnvironmentPresetId,patch:ReturnType<typeof environmentRenderPatch>)=>void;
@@ -16,7 +18,7 @@ export interface SketchUpWorkbenchTrayProps extends Omit<SketchUpTrayProps,"mate
   onAutoClose?:()=>void;
 }
 export default function SketchUpWorkbenchTray({
-  material,options,onEnvironmentChange,shadow,onClose,onAutoClose,focusOnMount,pinned=true,language="en",...chrome
+  tags,material,options,onEnvironmentChange,shadow,onClose,onAutoClose,focusOnMount,pinned=true,language="en",...chrome
 }:SketchUpWorkbenchTrayProps) {
   const host=useRef<HTMLDivElement>(null);
   const hover=useRef(false);
@@ -29,6 +31,7 @@ export default function SketchUpWorkbenchTray({
     onPointerLeave={()=>{hover.current=false;if(!pinned&&!host.current?.contains(document.activeElement))onAutoClose?.();}}
     onBlur={e=>{if(!pinned&&!hover.current&&!host.current?.contains(e.relatedTarget))onAutoClose?.();}}>
     <SketchUpTray {...chrome} pinned={pinned} language={language} onClose={onClose}
+      layers={<SketchUpTags {...tags} language={language}/>}
       materials={<SketchUpMaterials {...material} language={language}/>}
       environment={<SketchupEnvironmentPanel zh={language==="zh-CN"} baseline={baseline}
         settings={environmentSettingsFromOptions(options)}
