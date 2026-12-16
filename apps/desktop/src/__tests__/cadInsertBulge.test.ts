@@ -23,3 +23,23 @@ it("maps a bulged door path from block space for reflected and stretched INSERTs
   }
   expect(doc.blocks.DOOR.entities[0].lwPlane).toBeUndefined();
 });
+
+it.each([[0,0,1], [8,0,0], [0,1,0], [16,0,0], [2,0,0]])(
+  "keeps only planar legacy bulges (flags %i, vertex dz %i)", (flags, dz, count) => {
+    const doc = parseDxfText([
+      0,"SECTION",2,"BLOCKS",0,"BLOCK",2,"BAY",
+      0,"POLYLINE",70,flags,66,1,
+      0,"VERTEX",10,0,20,0,30,2,42,1,0,"VERTEX",10,2,20,0,30,2+dz,0,"SEQEND",
+      0,"ENDBLK",0,"ENDSEC",0,"SECTION",2,"ENTITIES",
+      0,"INSERT",8,"PLAN",2,"BAY",10,10,20,3,30,1,41,-1,
+      0,"ENDSEC",0,"EOF","",
+    ].join("\n"));
+    const { curves } = cadDocumentToScene(doc, { unitScaleOverride: 1, curveSegments: 16 });
+    expect(curves).toHaveLength(count);
+    expect(doc.layers.find(l => l.name === "PLAN")?.entityCount).toBe(count);
+    if (count) {
+      const points = curves[0].points;
+      expect(points[(points.length-1)/2]).toEqual({x:9,y:2,z:3});
+    } else expect(doc.warnings.join(" ")).toMatch(/Skipped unsupported POLYLINE/);
+  },
+);
