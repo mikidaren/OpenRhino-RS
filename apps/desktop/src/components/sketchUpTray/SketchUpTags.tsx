@@ -4,9 +4,16 @@ import type { RhinoLayerPanelProps } from "../RhinoLayerPanel";
 import "./SketchUpTags.css";
 
 export type SketchUpTagsProps=Pick<RhinoLayerPanelProps,"layers"|"activeLayer"|"language"|"onSelectActiveLayer"|
-  "onToggleVisible"|"onToggleLocked"|"onAddLayer"|"onDeleteLayer"|"onSelectLayerObjects"|"onIsolateLayer">;
+  "onToggleVisible"|"onToggleLocked"|"onChangeColor"|"onAddLayer"|"onDeleteLayer"|"onSelectLayerObjects"|"onIsolateLayer">;
 
-export function SketchUpTags({layers,activeLayer,language,onSelectActiveLayer,onToggleVisible,onToggleLocked,onAddLayer,
+function tagColorHex(color:string) {
+  if(/^#[0-9a-f]{6}$/i.test(color))return color;
+  if(/^#[0-9a-f]{3}$/i.test(color))return "#"+[...color.slice(1)].map(c=>c.repeat(2)).join("");
+  const rgb=color.match(/^rgb\(\s*(\d+),\s*(\d+),\s*(\d+)\s*\)$/);
+  return rgb?"#"+rgb.slice(1).map(c=>Math.min(255,Number(c)).toString(16).padStart(2,"0")).join(""):"#aab6c2";
+}
+
+export function SketchUpTags({layers,activeLayer,language,onSelectActiveLayer,onToggleVisible,onToggleLocked,onChangeColor,onAddLayer,
   onDeleteLayer,onSelectLayerObjects,onIsolateLayer}:SketchUpTagsProps) {
   const zh=language==="zh-CN";
   const [filter,setFilter]=useState(""),[create,setCreate]=useState(false),[name,setName]=useState("");
@@ -67,6 +74,10 @@ export function SketchUpTags({layers,activeLayer,language,onSelectActiveLayer,on
             {onSelectLayerObjects&&<button type="button" onClick={()=>{onSelectLayerObjects(id);setMore(null);}}>{zh?"选择图层对象":"Select objects"}</button>}
             {onIsolateLayer&&<button type="button" onClick={()=>{onIsolateLayer(id);setMore(null);}}>{zh?"隔离图层":"Isolate"}</button>}
             <button type="button" onClick={()=>{onToggleLocked(id);setMore(null);}}>{layer.locked?(zh?"解锁":"Unlock"):(zh?"锁定":"Lock")}</button>
+            <label className="tomo-su-tags__color">{zh?"颜色":"Color"}
+              <input type="color" aria-label={zh?`${label} 颜色`:`${label} color`} value={tagColorHex(layer.color)}
+                onChange={e=>onChangeColor(id,e.target.value)}/>
+            </label>
             {id!=="Default"&&<button type="button" onClick={()=>{onDeleteLayer(id);setMore(null);}}>{zh?"删除图层":"Delete tag"}</button>}
           </div>}
         </li>;
