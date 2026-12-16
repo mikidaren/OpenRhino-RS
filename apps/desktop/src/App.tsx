@@ -232,6 +232,7 @@ import { MeshCsgEmptyResult } from "./core/geometry/meshCsgEmpty";
 import { captureMeshTargets } from "./app/rhino/meshTargets";
 import { beginFaceCopy } from "./app/rhino/faceCopyEdit";
 import { mixedSelName } from "./app/rhino/mixedSelName";
+import { runExactWorldFront } from "./app/rhino/exactWorldFront";
 import { explicitCanonicalExtrusion } from "./app/rhino/explicitCanonicalExtrusion";
 import { canonicalPushPullInput } from "./app/rhino/canonicalPushPullInput";
 import { rhinoFaceEditOwner } from "./app/rhino/faceEditOwner";
@@ -636,6 +637,13 @@ const loadRhino8Module = makeCachedLoader(() => import("./viewport/rhino8"));
 const exactStepIssue = "STEP export does not preserve exact solids. Use Save to preserve the B-Rep.";
 const tomo3dmLabel = "TOMO 交换格式（非 Rhino 原生 3DM） / TOMO exchange (not native Rhino 3DM)";
 
+function cplaneForReference(image: ReferenceImage): CPlaneState {
+  const base = image.plane === "top" ? WORLD_TOP_CPLANE : image.plane === "front" ? WORLD_FRONT_CPLANE : WORLD_RIGHT_CPLANE;
+  const origin: Pt = image.plane === "top" ? [0, 0, image.origin.z]
+    : image.plane === "front" ? [0, image.origin.y, 0] : [image.origin.x, 0, 0];
+  return { ...base, origin };
+}
+
 export default function App() {
   const [workspaceLayoutBoot] = useState(() => {
     const baseline = {mode:readLayoutPreference(),ratio:0.68};
@@ -1012,7 +1020,22 @@ export default function App() {
   annotationsRef.current = annotations;
   /* Wave R6-9A mirrors so workflowCommandsR69 can read layout/camera/display state. */
   const layoutSheetRef = useRef<LayoutSheet>(layoutSheet);
-  layoutSheetRef.current = layoutSheet;
+  const writeLayoutSheet = useCallback((next: LayoutSheet) => {
+    layoutSheetRef.current = next;
+    setLayoutSheet(next);
+  }, []);
+  const bindDocumentLayout = useCallback((session: object) => {
+    const current = () => documentStore.session === session;
+    return {
+      current,
+      write: (next: LayoutSheet | ((sheet: LayoutSheet) => LayoutSheet)) => {
+        if (!current()) return;
+        writeLayoutSheet(typeof next === "function" ? next(layoutSheetRef.current) : next);
+      },
+      show: (open: boolean) => { if (current()) setLayoutOpen(open); },
+    };
+  }, [documentStore, writeLayoutSheet]);
+  const layoutPanelActions = bindDocumentLayout(documentStore.session);
   const viewportLayoutRef = useRef(viewportLayout);
   viewportLayoutRef.current = viewportLayout;
   const cameraPresetRef = useRef(cameraPreset);
@@ -1074,7 +1097,7 @@ export default function App() {
   const lastCurveRef = useRef<CurveData | null>(null);
   /* Wave R6-3a: CPlane stack, groups, blocks, RecordHistory parent→child links */
   const cplaneRef = useRef<CPlaneState>(cplane);
-  cplaneRef.current = cplane;
+  // The view mirrors the live plane. Commands and validated replacements write the ref.
   const cplaneStackRef = useRef<{ stack: CPlaneState[]; index: number }>({ stack: [cplane], index: 0 });
   const groupsRef = useRef<ObjectGroup[]>(groups);
   groupsRef.current = groups;
@@ -1381,6 +1404,12 @@ export default function App() {
 
   const publishPatch = useCallback(
     (patch: Partial<DocSnapshot>, nextScene: ReturnType<typeof documentStore.getSnapshot>, nextOwners?: ReturnType<typeof blockMemberIndex>) => {
+      if (patch.cplane !== undefined) {
+        cplaneRef.current = patch.cplane;
+        setCplane(patch.cplane);
+      }
+      if (patch.layoutSheet !== undefined) writeLayoutSheet(patch.layoutSheet);
+      if (patch.historyLinks !== undefined) historyLinksRef.current = new Map(patch.historyLinks);
       if (patch.referenceImages !== undefined) replaceReferenceImages(patch.referenceImages);
       if (patch.layerIsolation !== undefined) layerIsolationRef.current = patch.layerIsolation;
       if (patch.annotations !== undefined) {
@@ -1454,7 +1483,7 @@ export default function App() {
         setArchPropsMap(patch.archPropsMap);
       }
     },
-    [changeGraph, replaceReferenceImages],
+    [changeGraph, replaceReferenceImages, writeLayoutSheet],
   );
 
   const commit = useCallback(
@@ -1469,6 +1498,8 @@ export default function App() {
           selectedAnnotationIdRef.current = null;
           setSelectedAnnotationId(null);
           replaceResult(null);
+          if (patch.layoutSheet !== undefined) setLayoutOpen(false);
+          if (patch.cplane !== undefined) cplaneStackRef.current = { stack: [patch.cplane], index: 0 };
         }
         publishPatch(patch, next, nextOwners);
       }, record === "replace" ? "replace" : record ? "record" : "update");
@@ -5477,13 +5508,12 @@ export default function App() {
     setReferencesOpen(true);
   }, []);
 
-  const focusReferenceInView = useCallback((image: ReferenceImage) => {
-    const base = image.plane === "top" ? WORLD_TOP_CPLANE : image.plane === "front" ? WORLD_FRONT_CPLANE : WORLD_RIGHT_CPLANE;
-    const origin: Pt = image.plane === "top" ? [0, 0, image.origin.z]
-      : image.plane === "front" ? [0, image.origin.y, 0] : [image.origin.x, 0, 0];
-    const cplane = { ...base, origin };
-    cplaneRef.current = cplane;
-    setCplane(cplane);
+  const focusReferenceInView = useCallback((image: ReferenceImage, updateCplane = true) => {
+    if (updateCplane) {
+      const cplane = cplaneForReference(image);
+      cplaneRef.current = cplane;
+      setCplane(cplane);
+    }
     setViewportLayout("single");
     setCameraPreset(image.plane);
     setFocusReference(previous => ({ seq: (previous?.seq ?? 0) + 1, image }));
@@ -5937,9 +5967,15 @@ export default function App() {
       const example = !creating && sourceName === undefined;
       const cutaway = example ? p.layerStates?.find(s => s.name === "Cutaway") : undefined;
       const off = new Set(cutaway?.layers.filter(l => !l.visible).map(l => l.name));
+      // Compute legacy reference-only alignment before publishing the new drawing.
+      const focusImage = !p.meshes.length && !p.curves.length
+        ? firstVisibleReference(p.referenceImages ?? []) : undefined;
       const patch:Partial<DocSnapshot> = {
         graph: p.blueprint,
         modelUnits: p.options?.units ?? DEFAULT_RHINO_OPTIONS.units,
+        cplane: focusImage ? cplaneForReference(focusImage) : p.cplane ?? WORLD_TOP_CPLANE,
+        layoutSheet: p.layoutSheet ?? blankLayoutSheet,
+        historyLinks: p.historyLinks ?? [],
         commentGroups: p.commentGroups ?? [],
         annotations: p.annotations ?? [],
         groups: (p.groups ?? []).map(({name,ids})=>({name,ids})),
@@ -6001,28 +6037,10 @@ export default function App() {
       const visibilityOnOpen=sourceName && !creating ? openVisibilityHint(openVisibilityCounts(
         sceneMeshesRef.current,sceneCurvesRef.current,hiddenMeshIdsRef.current,hiddenCurveIdsRef.current),
         p.layerStates?.length ?? 0,lang==="zh-CN") : null;
-      historyLinksRef.current = new Map(p.historyLinks ?? []);
       const cleanOverlays = { curvatureGraph: false, dir: false, dirFlip: false, nakedEdges: false };
       analysisOverlaysRef.current = cleanOverlays;
       setAnalysisOverlays(cleanOverlays);
-      const nextLayoutSheet: LayoutSheet = p.layoutSheet ?? {
-        paperSize: "A4",
-        project: "TOMO3D Project",
-        scale: "1:100",
-        date: new Date().toISOString().slice(0, 10),
-        drawingNo: "A-101",
-        details: [{ id: "detail-1", name: "Detail 1", view: "top", scale: 100 }],
-      };
-      setLayoutSheet(nextLayoutSheet);
-      layoutSheetRef.current = nextLayoutSheet;
-      const nextCplane = p.cplane ?? WORLD_TOP_CPLANE;
-      setCplane(nextCplane);
-      cplaneRef.current = nextCplane;
-      cplaneStackRef.current = { stack: [nextCplane], index: 0 };
-      if (!p.meshes.length && !p.curves.length && p.referenceImages?.length) {
-        const image = firstVisibleReference(p.referenceImages);
-        if (image) focusReferenceInView(image);
-      }
+      if (focusImage) focusReferenceInView(focusImage, false);
       const nextNamedViews = p.namedViews ?? [];
       setNamedViews(nextNamedViews);
       namedViewsRef.current = nextNamedViews;
@@ -6132,7 +6150,7 @@ export default function App() {
       if (ready) setStatus(visibilityOnOpen ?? `Opened project “${p.name}”.`);
       return true;
     },
-    [clearGhReport, closeCadImport, commit, compileGraph, focusReferenceInView, hasProjectWork, lang, log, replaceReferenceImages, setRhinoOptions],
+    [blankLayoutSheet, clearGhReport, closeCadImport, commit, compileGraph, focusReferenceInView, hasProjectWork, lang, log, replaceReferenceImages, setRhinoOptions],
   );
 
   // Keep open work intact. A web example opens in a new tab when needed.
@@ -6222,6 +6240,7 @@ export default function App() {
       const spec: RhinoCommandSpec = parsed.spec;
       const name = spec.name;
       const toolGeneration=viewportInteractionGeneration();
+      const commandLayout = bindDocumentLayout(documentStore.session);
       if (["Copy","Delete","Group","AddToGroup","Block","Move","Rotate","Scale","Scale1D","Scale2D","Mirror","Twist",
            "Array","ArrayLinear","ArrayPolar","ChangeLayer","ChangeToCurrentLayer","SetMaterial"].includes(name) &&
           refuseRectangleLegacyEdit(name,[...selectedMeshIdsRef.current,...(subObjectRef.current?[subObjectRef.current.meshId]:[])])) return;
@@ -6381,7 +6400,7 @@ export default function App() {
         }
         return;
       }
-      if (!ordinaryMixedPushPull && !(name==="SelName" && faceRegistry?.scope==="mixed") && exactRegistry.current && !(canonicalBoxExperiment && name==="TomoAI") && !/^(Undo|Redo|Save|SaveAs|Open|What|Volume|Area|Top|Front|Right|Perspective|ZoomExtents|Zoom|SelAll|SelNone|Lock|Unlock|UnlockAll|Hide|Show|ExportSKP)$/i.test(name)) {
+      if (!ordinaryMixedPushPull && !(name==="SelName" && faceRegistry?.scope==="mixed") && exactRegistry.current && !(canonicalBoxExperiment && name==="TomoAI") && !/^(Undo|Redo|Save|SaveAs|Open|What|Volume|Area|Top|Front|Right|CPlaneWorldFront|Perspective|ZoomExtents|Zoom|SelAll|SelNone|Lock|Unlock|UnlockAll|Hide|Show|ExportSKP)$/i.test(name)) {
         log("error", name === "ExportSTEP" ? exactStepIssue : "Exact solids: use ExactResize on a picked face; mesh commands disabled.");
         return;
       }
@@ -7434,14 +7453,11 @@ export default function App() {
             annotationsRef.current = next;
             setAnnotations(next);
           },
-          setLayoutSheet: (next) => {
-            layoutSheetRef.current = next;
-            setLayoutSheet(next);
-          },
-          setLayoutOpen: (open) => setLayoutOpen(open),
+          setLayoutSheet: commandLayout.write,
+          setLayoutOpen: commandLayout.show,
           setDisplayMode: (mode) => setDisplayMode(mode),
-          setCameraPreset: (preset) => setCameraPreset(preset),
-          setViewportLayout: (layout) => setViewportLayout(layout),
+          setCameraPreset: (preset) => { if (commandLayout.current()) setCameraPreset(preset); },
+          setViewportLayout: (layout) => { if (commandLayout.current()) setViewportLayout(layout); },
           setClippingEnabled: (enabled, patch) => {
             const next = { ...clippingPlaneRef.current, ...(patch ?? {}), enabled };
             clippingPlaneRef.current = next;
@@ -8050,11 +8066,8 @@ export default function App() {
             annotationsRef.current = next;
             setAnnotations(next);
           },
-          setLayoutSheet: (next) => {
-            layoutSheetRef.current = next;
-            setLayoutSheet(next);
-          },
-          setLayoutOpen: (open) => setLayoutOpen(open),
+          setLayoutSheet: commandLayout.write,
+          setLayoutOpen: commandLayout.show,
           setClippingPlane: (enabled, patch) => {
             const next = { ...clippingPlaneRef.current, ...(patch ?? {}), enabled };
             clippingPlaneRef.current = next;
@@ -10459,7 +10472,17 @@ export default function App() {
         return;
       }
       if (name === "CPlaneWorldFront") {
-        setCPlaneLive({ ...WORLD_FRONT_CPLANE }, "World Front");
+        const applyFront=()=>setCPlaneLive({ ...WORLD_FRONT_CPLANE }, "World Front");
+        if (!exactRegistry.current) applyFront();
+        else if (!runExactWorldFront(
+          ()=>exactEditSubmitting() || [...pendingExplicitEdits.current].some(job=>
+            !job.cancelled && job.session===documentStore.session),
+          ()=>{exactPreviewCancel();},applyFront,
+        )) {
+          log("info",rhinoOptionsRef.current.appearance.language==="zh-CN"
+            ? "CPlane：请等当前精确编辑结束后再切换工作平面。"
+            : "CPlane: wait for the pending exact edit to finish before changing the construction plane.");
+        }
         return;
       }
       if (name === "CPlaneWorldRight") {
@@ -12405,9 +12428,9 @@ export default function App() {
           // Bare Layout reopens the saved sheet; the catalog's A3 is not a user edit.
           const paper = parsed.rawArgs.trim() && findOptString(options, ["PaperSize"])?.toUpperCase();
           if (paper === "A4" || paper === "A3" || paper === "A1") {
-            setLayoutSheet((prev) => ({ ...prev, paperSize: paper }));
+            commandLayout.write((prev) => ({ ...prev, paperSize: paper }));
           }
-          setLayoutOpen(true);
+          commandLayout.show(true);
           log("result", `${name}: paper-space Layout sheet open.`);
           return;
         }
@@ -12415,14 +12438,14 @@ export default function App() {
           const rawView = (findOptString(options, ["View"]) ?? "top").toLowerCase();
           const view = rawView === "front" || rawView === "right" || rawView === "perspective" ? rawView : "top";
           const scale = Math.max(1, num(["Scale"], 100));
-          setLayoutSheet((prev) => ({
+          commandLayout.write((prev) => ({
             ...prev,
             details: [
               ...prev.details,
               { id: uid("detail"), name: `Detail ${prev.details.length + 1}`, view, scale },
             ],
           }));
-          setLayoutOpen(true);
+          commandLayout.show(true);
           log("result", `Detail: added ${view} viewport at 1:${scale}.`);
           return;
         }
@@ -12501,6 +12524,7 @@ export default function App() {
       bakeTransformed,
       commit,
       commitLinearArray,
+      bindDocumentLayout,
       compileGraph,
       cursorPos,
       doExport,
@@ -15890,8 +15914,8 @@ export default function App() {
           sheet={layoutSheet}
           meshes={layoutGeometry?.meshes ?? []}
           curves={layoutGeometry?.curves ?? []}
-          onSheetChange={setLayoutSheet}
-          onClose={() => setLayoutOpen(false)}
+          onSheetChange={layoutPanelActions.write}
+          onClose={() => layoutPanelActions.show(false)}
         />
       </DeferredPanel>
 
