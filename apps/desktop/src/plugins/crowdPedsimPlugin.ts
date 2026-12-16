@@ -1,11 +1,11 @@
 /*
  * Pedestrian crowd dynamics & evacuation plugin — pure TypeScript (Wave Q-32B-Core).
- * Deterministic 1:1 port of `crates/openrhino-geom/src/crowd_pedsim_v9.rs`:
+ * Deterministic 1:1 port of `crates/tomo-geom/src/crowd_pedsim_v9.rs`:
  * Helbing social-force crowd simulation, Fruin LOS / NFPA 130 egress audit,
  * a vaulted transit concourse hub and a stadium vomitory egress bowl.
  * No randomness anywhere — golden-ratio / Weyl seeding only.
  */
-import type { OpenRhinoPlugin, PluginManifest } from "./sdk";
+import type { Tomo3DPlugin, PluginManifest } from "./sdk";
 import type { CurveData, HeatmapMetadata, TriMeshData, Vec3 } from "../types/blueprint";
 import { clampInt, emptyCurveData, emptyMeshData, finiteOr, positiveOr } from "../core/geometry/math";
 import { makeBox, mergeMeshes } from "../core/geometry/meshBuilders";
@@ -403,5 +403,5 @@ export const crowdPedsimManifest: PluginManifest = {
   ],
 };
 
-export const crowdPedsimPlugin: OpenRhinoPlugin = { manifest: crowdPedsimManifest };
+export const crowdPedsimPlugin: Tomo3DPlugin = { manifest: crowdPedsimManifest };
 export default crowdPedsimPlugin;

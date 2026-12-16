@@ -8,10 +8,11 @@ import { computeInteractivePoint, type ComputeInteractivePointContext } from "./
 
 function pick(target: CPlanePt, {
   cp = WORLD_FRONT_CPLANE, cameraAt = [6,-12,10], cmd = "Line", last, snap = null,
-  planar = false, gridSnap = false, shift = false, fixed, far = 10000, captureRectangle = false,
+  planar = false, gridSnap = false, osnap = false, gridFilter = true, ortho = false, shift = false, fixed, far = 10000, captureRectangle = false, marker = false,
 }: {
   cp?: CPlaneState; cameraAt?: CPlanePt; cmd?: string; last?: CPlanePt; snap?: SnapHit | null;
-  planar?: boolean; gridSnap?: boolean; shift?: boolean; fixed?: number; far?: number; captureRectangle?: boolean;
+  planar?: boolean; gridSnap?: boolean; osnap?: boolean; gridFilter?: boolean; ortho?: boolean;
+  shift?: boolean; fixed?: number; far?: number; captureRectangle?: boolean; marker?: boolean;
 } = {}) {
   const camera = new PerspectiveCamera(60, 1, 0.1, far);
   camera.position.set(...cameraAt);
@@ -21,12 +22,13 @@ function pick(target: CPlanePt, {
   if (last) session.pickedPoints = [last];
   const ctx: ComputeInteractivePointContext = {
     session, cplane:cp, referenceFixedCoordinate:fixed,
-    aids: {...DEFAULT_AIDS, osnap:false, planar, gridSnap, gridSnapStep:1},
+    aids: {...DEFAULT_AIDS, osnap, osnapFilters:{grid:gridFilter}, planar, ortho, gridSnap, gridSnapStep:1},
     panes: new Map([["perspective", {camera,target:camera.position.clone().set(...target)}]]),
-    layout:"single", options:undefined, canvasWrapEl:null,
+    layout:"single", options:undefined,
+    canvasWrapEl: marker ? {getBoundingClientRect:()=>({left:0,top:0,width:400,height:400})} as HTMLDivElement : null,
     ndcForClient: () => new Vector2(), findOsnapHit: () => snap,
   };
-  return computeInteractivePoint(0,0,"perspective",shift,ctx);
+  return computeInteractivePoint(marker ? 200 : 0,marker ? 200 : 0,"perspective",shift,ctx);
 }
 
 it.each(["Line", "Polyline"])("%s respects the actual perspective drawing plane", cmd => {
@@ -92,3 +94,34 @@ it("uses the explicit Rectangle frame from the first point and holds its elevati
 it("rejects an end-on custom Rectangle pointer ray instead of falling back to XY",()=>{
   expect(pick([0,2,4],{cmd:"Rectangle",captureRectangle:true,cameraAt:[6,2,4]})).toBeNull();
 });
+
+it.each([WORLD_TOP_CPLANE, cplaneFromPoints([1,2,4],[2,2,4],[1,3,5])!])(
+  "does not quantize Rectangle in %j when Osnap's Grid filter is on but Grid Snap is off", cp => {
+    const target = cplanePointToWorld(cp,3.13,1.48);
+    const start = cplanePointToWorld(cp,0.27,0.24);
+    const setup={cmd:"Rectangle",cp,captureRectangle:true,osnap:true,gridFilter:true,marker:true};
+    for (const last of [undefined,start]) {
+      const free=pick(target,{...setup,last});
+      expect(free?.snap).toBeNull();
+      target.forEach((n,i)=>expect(free?.point[i]).toBeCloseTo(n,9));
+      const snapped=cplanePointToWorld(cp,3,1);
+      snapped.forEach((n,i)=>expect(pick(target,{...setup,last,gridSnap:true})?.point[i]).toBeCloseTo(n,9));
+    }
+    const exact=cplanePointToWorld(cp,3,1);
+    expect(pick(exact,{...setup,gridSnap:true})?.snap?.kind).toBe("Grid");
+    expect(pick(exact,{...setup,gridSnap:true,gridFilter:false})?.snap).toBeNull();
+    expect(pick(exact,{...setup,gridSnap:false})?.snap).toBeNull();
+    exact.forEach((n,i)=>expect(pick(target,{...setup,gridSnap:true,gridFilter:false})?.point[i]).toBeCloseTo(n,9));
+
+    const locked=cplanePointToWorld(cp,3.13,0.24);
+    locked.forEach((n,i)=>expect(pick(target,{...setup,last:start,ortho:true})?.point[i]).toBeCloseTo(n,9));
+    target.forEach((n,i)=>expect(pick(target,{...setup,last:start,ortho:true,shift:true})?.point[i]).toBeCloseTo(n,9));
+
+    const endpoint=cplanePointToWorld(cp,3.617,1.823);
+    for (const gridSnap of [false,true]) {
+      const object=pick(target,{...setup,last:start,gridSnap,ortho:true,snap:{kind:"End",point:endpoint}});
+      expect(object?.snap?.kind).toBe("End");
+      endpoint.forEach((n,i)=>expect(object?.point[i]).toBeCloseTo(n,9));
+    }
+  },
+);

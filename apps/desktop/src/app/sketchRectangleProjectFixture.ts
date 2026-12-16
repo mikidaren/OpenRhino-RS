@@ -1,6 +1,6 @@
 // Synthetic inputs shared by routing tests and the isolated cloud browser replay.
 import { readRetainedDxfAssets } from "../cad/retainedDxfArchive";
-import { serializeOpenRhinoProjectStrict } from "../core/projectIO";
+import { serializeTomo3DProjectStrict } from "../core/projectIO";
 import { serializeSketchRectangleProject } from "../core/sketchRectangleProject";
 import { makeBox } from "../core/geometry/meshBuilders";
 import type { Pt } from "../core/geometry/math";
@@ -24,7 +24,7 @@ export function rectangleProjectFixture(height=0) {
     layers:[{name:"Default",color:[180,180,180]},{name:"Envelope",color:[200,90,80]}]},owners);
   return {text,mesh,owners};
 }
-export const ordinaryProjectFixture=()=>serializeOpenRhinoProjectStrict({name:"Ordinary Fixture",meshes:[box()],curves:[reference]});
+export const ordinaryProjectFixture=()=>serializeTomo3DProjectStrict({name:"Ordinary Fixture",meshes:[box()],curves:[reference]});
 export function retainedProjectFixture() {
   const cadLineReferences=readRetainedDxfAssets([{id:"dxfref-fixture",name:"Retained Plan.dxf",reference:{
     schema:"tomo.dxf-line-reference/1",unit:"m",
@@ -32,5 +32,5 @@ export function retainedProjectFixture() {
     definitions:[{name:"Line",strokes:[{sourceOrdinal:0,layer:0,xy:[0,0,1,2],closed:false}],children:[]}],
     placements:[{sourceOrdinal:1,definition:0,layer:0,affine:[1,0,0,1,10,0,1,0]}],includeLayers:null,
   }}]);
-  return serializeOpenRhinoProjectStrict({name:"Legacy retained Fixture",cadLineReferences,meshes:[box()],curves:[reference]});
+  return serializeTomo3DProjectStrict({name:"Legacy retained Fixture",cadLineReferences,meshes:[box()],curves:[reference]});
 }

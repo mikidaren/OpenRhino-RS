@@ -246,6 +246,7 @@ export interface ArchObjectProps {
   phase?: ArchPhase;
   comments: string;
   materialId: ArchMaterialId;
+  customMaterialName?: string;
   customColor?: string;
   customRoughness?: number;
   customMetalness?: number;
@@ -309,6 +310,11 @@ export interface RhinoOptionsState {
     groundShadowPlane: boolean;
     exposure: number;
     envStyle: "studio" | "sky" | "overcast";
+    sketchUpEnvironmentPreset?: string;
+    sketchUpEnvironmentBackground?: string;
+    sketchUpEnvironmentLightStyle?: "studio" | "sky" | "overcast";
+    sketchUpSunForShading?: boolean;
+    sketchUpTimeOffsetMinutes?: number;
   };
   displayOverrides: {
     showEdges: boolean;
@@ -417,6 +423,8 @@ export interface InteractiveSessionState {
   sketchPencil?: boolean;
   /** Captured for a two-corner Rectangle on an explicitly set CPlane. */
   rectanglePlane?: import("../viewport/cplane").CPlaneState;
+  /** Frozen work plane for center-first arc preview, snaps, and commit. */
+  centerArcPlane?: import("../viewport/cplane").CPlaneState;
   /** SU-only: the confirmed rectangle births a face in this document/layer. */
   sketchRectangleFace?: { session: object; revision: number; layer: string };
   sketchCircleFace?: InteractiveSessionState["sketchRectangleFace"];

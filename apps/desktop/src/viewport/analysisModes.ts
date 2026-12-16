@@ -7,7 +7,7 @@
  * - CurvatureGraph / Dir / ShowEdges build Three.js overlay geometry
  *   (comb hairlines, normal arrows, magenta naked-edge segments).
  * - Weld / Unweld / ReduceMesh / FillMeshHoles / RepairMesh mirror the Rust
- *   kernels in `crates/openrhino-geom/src/mesh_ops_r6.rs` so the browser
+ *   kernels in `crates/tomo-geom/src/mesh_ops_r6.rs` so the browser
  *   preview behaves like the Tauri desktop app. Connectivity is derived
  *   from spatially coincident vertices (1e-4), matching the kernel.
  */
@@ -492,7 +492,7 @@ export function buildDirOverlay(
 }
 
 /* ===================================================================== */
-/* Local mesh editing (mirrors crates/openrhino-geom/src/mesh_ops_r6.rs)  */
+/* Local mesh editing (mirrors crates/tomo-geom/src/mesh_ops_r6.rs)  */
 /* ===================================================================== */
 
 export interface MeshEditResult {

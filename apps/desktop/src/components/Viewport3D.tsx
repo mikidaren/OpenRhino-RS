@@ -5,6 +5,8 @@ import { axisForKey, wantsSketchInferenceShift, wantsSketchReferenceKey, canLock
 import { findPencilAuthoredOccurrence, inferPencilReference, pointOnPencilReference, PENCIL_REFERENCE_COLOR, type PencilReferenceEdge } from "../viewport/sketchPencilReference";
 import { inferSketchPencilAxis, pencilAxisGridPoint, PENCIL_AXIS_COLORS, visibleSketchAxisPoint } from "../viewport/sketchPencilAxis";
 import { PointerOwner } from "../viewport/pointerOwner";
+import { isCurrentViewportGesture, subscribeViewportInteractionTransition, viewportInteractionGeneration, viewportInteractionProfile } from "../rhino/interactionPreference";
+import { createWorkspaceGroupClickSeries } from "../rhino/workspaceInteractionDraft";
 import { isFaceCopyGrip, type FaceCopyGripLease } from "../viewport/faceCopyGrip";
 import { surfaceExtrudeAxisMask, type SurfaceExtrudeAxis, type SurfaceExtrudeHost, type SurfaceExtrudeLease } from "../viewport/surfaceExtrude";
 import { canSketchPullReplace } from "../viewport/sketchKeys";
@@ -81,11 +83,18 @@ import {
   buildCurveSegments,
   buildSnapCandidates,
   computeInteractivePoint as computeInteractivePointCore, pointerOrtho, commandDrawingFrame,
-  findOsnapHit as findOsnapHitCore,
+  findOsnapHit as findOsnapHitCore,OSNAP_ORDER,osnapFilterEnabled,
   paneRectForLayout,
   projectToContainer,
 } from "../viewport/osnap";
 import { pickFacePlane } from "../viewport/pickFacePlane";
+import { createPackedCadBrowserTransport } from "../viewport/packedCadBrowserTransport";
+import {createPackedMixedCadBrowserTransport} from "../viewport/packedMixedCadBrowserTransport";
+import {PackedMixedCadHost,type MixedCadHostAuthority} from "../viewport/packedMixedCadHost";
+import type {PackedMixedDxfReceipt} from "../cad/packedMixedDxfReceipt";
+import { PackedCadSnapLifecycle,PREPARING_PACKED_CAD_SNAP,type PackedCadSnapScope } from "../viewport/packedCadSnapLifecycle";
+import type { PackedViewportCadLease } from "../viewport/packedCadViewportProof";
+import type { PackedSnapLease } from "../viewport/packedEndMidSnap";
 import type { PaneRect, SnapCandidate, SnapSegment } from "../viewport/osnap";
 import {
   applyGumballDeltaToOriginals,
@@ -107,13 +116,14 @@ import { useGumballSettings, resetGumballPivot } from "../viewport/gumballSettin
 import { objectFrame } from "../viewport/gumballFrame";
 import { extrudeCurveLocal } from "../core/geometry/localOps";
 import {
-  buildSceneCurve,
   buildSceneMesh,
   selectionUpdater,
   resolveHeatmapMeta,
   resolveVertexColors,
 } from "../viewport/materials";
 import type { CurveRecord, MeshRecord } from "../viewport/materials";
+import { CurveDisplayPrefix, type CurveDisplayInput } from "../viewport/curveDisplayPrefix";
+import { certifyIdleCurveIds, idleCurveSelectionStamp } from "../viewport/idleCurveSelection";
 import { buildSceneLightsGroup } from "../viewport/lights";
 import type { SceneLight } from "../viewport/lights";
 import type { UvMappingMode } from "../viewport/uvMapping";
@@ -149,15 +159,24 @@ import type { PaneState } from "../viewport/cameraController";
 import { isSubObjectPick, selectionMode, sketchUpSelectModifier } from "../viewport/selectionGesture";
 import { frontContextHit, type FrontHit } from "../viewport/frontContextHit";
 import { meshPickTargets, curvePickTargets } from "../viewport/objectPickTargets";
+import { admitsCadPilotGpu } from "../viewport/cadPilotGpu";
+import { loadCadPilotSlot, newCadPilotSlot, releaseCadPilotSlot, type CadPilotSlot } from "../viewport/cadPilotSlot";
 import { viewportRightAction, type ViewportContextPosition } from "../viewport/viewportContext";
 import { pickViewKey } from "../viewport/navigationPick";
 import { isOrbitDrag, opensMiddlePopup, shouldCtrlDolly, type InteractionProfile } from "../viewport/interactionProfile";
 import { orthoCurvePickRadius } from "../viewport/curvePickRadius";
+import { sketchUpTrayBackground } from "../viewport/sketchUpTrayAppearance";
 import {
   computeMarqueeCurveSelection as computeMarqueeCurveSelectionCore,
   computeMarqueeMeshSelection,
+  marqueeEdgeTest,
 } from "../viewport/marqueeSelect";
-import type { MarqueeState } from "../viewport/marqueeSelect";
+import { paintMarqueeOverlay } from "../viewport/marqueeOverlay";
+import { createMarqueeSkyClock } from "../viewport/marqueeSkyClock";
+import type { MarqueeState, PhysicalEdgePick } from "../viewport/marqueeSelect";
+import { physicalSubObjectEdges } from "../viewport/physicalSubObjectEdges";
+import { LineSegments2 } from "three/examples/jsm/lines/LineSegments2.js";
+import { LineSegmentsGeometry } from "three/examples/jsm/lines/LineSegmentsGeometry.js";
 import {
   GRIP_ACTIVE_COLOR,
   GRIP_COLOR,
@@ -231,6 +250,8 @@ export interface Viewport3DProps {
   sketchPull?: SketchPullHost;
   bindSketchPullViewport?: (start: (() => void) | null) => void;
   documentRevision?: number;
+  readPackedDxfProofLease?:()=>PackedViewportCadLease|null;
+  packedMixedDxfSource?:{receipt:PackedMixedDxfReceipt;read:()=>MixedCadHostAuthority|null};
   axisLock: MutableRefObject<SketchAxisLock | null>;
   wallCut?: import("../app/rhino/wallCut").WallCut;
   result: EvaluationResult | null;
@@ -262,6 +283,8 @@ export interface Viewport3DProps {
   onCameraPresetChange?: (preset: CameraPreset) => void;
   onViewportLayoutChange?: (layout: ViewportLayout) => void;
   onPickMixedGroup?: (id: string, mode: "replace" | "add" | "toggle" | "remove") => boolean;
+  onSampleMeshAppearance?: (id: string | null) => void;
+  paintingWholeObject?: boolean;
   onSelectMeshes?: (ids: string[], mode: "replace" | "add" | "toggle" | "remove") => void;
   onSelectCurves?: (ids: string[], mode: "replace" | "add" | "toggle" | "remove") => void;
   onRepeatLastCommand?: () => void;
@@ -290,6 +313,8 @@ export interface Viewport3DProps {
   subObjectSelection?: SubObjectSelection | null;
   subdCages?: ReadonlyMap<string, SubDCage>;
   nativeSubDSelection?: readonly SubObjectSelection[];
+  physicalEdgeSelection?: readonly PhysicalEdgePick[];
+  onSelectComponentEdges?: (physical: PhysicalEdgePick[], subd: SubObjectSelection[]) => void;
   subdSelectionMode?: SubDSelectionMode;
   subdPostSelectKind?: SubObjectKind | null;
   onSelectSubObject?: (sub: SubObjectSelection | null, subtract?: boolean, ctrl?: boolean) => void;
@@ -342,12 +367,16 @@ export interface Viewport3DProps {
   onExitGroupEdit?: () => void;
 }
 interface DownInfo {
+  appearanceSample?: (id:string|null) => void;
   interactionProfile: InteractionProfile;
+  interactionGeneration:number;
   sessionAtDown: InteractiveSessionState | null;
   button: number;
   navigationDragged: boolean;
   contextStart?: number;
   orbitRecords?: MeshRecord[];
+  /** Trusted plain Top mouse navigation; never an editing/Gumball receipt. */
+  selectedCadTopPan?: true;
   sunOrbitInterrupted?: true;
   startX: number;
   startY: number;
@@ -357,13 +386,16 @@ interface DownInfo {
   shiftKey: boolean;
   ctrlKey: boolean;
   ctrlShift: boolean;
+  edgeRecords?: MeshRecord[];
   selectionCtrlKey: boolean;
   startedOnGumball: boolean;
   startedOnMeshId: string | null;
   startedOnCurveId: string | null;
   startedOnEmpty: boolean;
   marquee: boolean;
+  domOnlyMarquee?: true;
   interactive: boolean;
+  packedProofAtDown?:PackedSnapLease;
   facePlane?: InteractiveSessionState["facePlane"];
   startedOnGrip?: boolean;
   pickedMeshDistance?: number;
@@ -386,6 +418,8 @@ interface DownInfo {
 /* Viewport3D                                                          */
 /* ================================================================== */
 const EMPTY: never[] = [];
+const CAD_DISPLAY_PILOT=import.meta.env.VITE_TOMO3D_CAD_DISPLAY_PILOT==="1";
+const cadPilotByRenderer=CAD_DISPLAY_PILOT?new WeakMap<THREE.WebGLRenderer,CadPilotSlot>():undefined;
 
 export default function Viewport3D({
   result,
@@ -414,6 +448,8 @@ export default function Viewport3D({
   onCameraPresetChange,
   onViewportLayoutChange,
   onPickMixedGroup,
+  onSampleMeshAppearance,
+  paintingWholeObject=false,
   onSelectMeshes,
   onSelectCurves,
   onRepeatLastCommand,
@@ -432,6 +468,8 @@ export default function Viewport3D({
   sketchPull,
   bindSketchPullViewport,
   documentRevision,
+  readPackedDxfProofLease,
+  packedMixedDxfSource,
   axisLock,
   wallCut,
   interactiveSession = null,
@@ -445,6 +483,8 @@ export default function Viewport3D({
   subObjectSelection = null,
   subdCages,
   nativeSubDSelection,
+  physicalEdgeSelection,
+  onSelectComponentEdges,
   subdSelectionMode = "auto",
   subdPostSelectKind = null,
   onSelectSubObject,
@@ -494,7 +534,9 @@ export default function Viewport3D({
   const sceneRef = useRef<THREE.Scene | null>(null);
   const cadRenderOwnerRef = useRef<ReturnType<typeof createCadReferenceRenderOwner> | null>(null);
   const [cadRenderState, setCadRenderState] = useState<CadReferenceRenderState>("empty");
-  const cadAssets = exactOrigins ? undefined : cadLineReferences;
+  // A retained drawing is an independent scene sibling, not an editable
+  // mesh or a preview. A changed exact origin must not remove or rebuild it.
+  const cadAssets = cadLineReferences;
   const cadClipped = !!(clippingPlane?.enabled || clippingSections?.some(section=>section.enabled));
   const cadRenderInputs = useRef({assets:cadAssets,clipped:cadClipped,authored:false,importBounds});
   cadRenderInputs.current = {assets:cadAssets,clipped:cadClipped,importBounds,
@@ -509,14 +551,29 @@ export default function Viewport3D({
   const studioEnvTextureRef = useRef<THREE.Texture | null>(null);
   const cadDragCounterRef = useRef(0);
   const [exactMeshPass]=useState(()=>new ExactMeshPass());
-  const modelRef = useRef<THREE.Group | null>(null);
+  const [curveDisplay] = useState(() => new CurveDisplayPrefix());
+  function updateCadPilotScene(slot:CadPilotSlot) {
+    if(slot.annotations!==annotations){
+      slot.annotations=annotations;
+      slot.ordinaryAnnotations=annotations.every(a=>a.kind==="text"&&!a.selected);
+    }
+    slot.allowed=!!standaloneScene&&!exactOrigins&&!result?.meshes.length&&!result?.curves.length&&
+      !extraMeshes.length&&!hiddenCurveIds.length&&!lockedCurveIds.length&&
+      !cadAssets?.length&&!referenceImages?.length&&!sceneLights?.length&&!editingGroupLabel&&
+      !mappingWidgetVisible&&!analysisOverlays.curvatureGraph&&!analysisOverlays.dir&&!analysisOverlays.nakedEdges;
+  }
+  if(CAD_DISPLAY_PILOT&&rendererRef.current){
+    const slot=cadPilotByRenderer?.get(rendererRef.current);
+    if(slot&&slot.state!=="retired")updateCadPilotScene(slot);
+  }
+  const modelRef = useRef<MultiViewModel | null>(null);
   const gridRef = useRef<THREE.Group | null>(null);
   const pivotRef = useRef<THREE.Object3D | null>(null);
   const gumballRef = useRef<RhinoGumball | null>(null);
   const panesRef = useRef<Map<CameraPreset, PaneState>>(new Map());
   const updateMeshSelection = useRef<ReturnType<typeof selectionUpdater>>(() => {});
   const updateCurveSelection = useRef<ReturnType<typeof selectionUpdater>>(() => {});
-  const idleLineScene = useRef(false);
+  const appliedIdleCurveSelection = useRef<readonly string[]>();
   const idleMeshIds = useRef<ReadonlySet<string>>();
   const recordsRef = useRef<MeshRecord[]>([]);
   const rectangleHitReceipts=useRef(createRectangleRegionPickReceipts<THREE.Mesh>());
@@ -529,12 +586,55 @@ export default function Viewport3D({
   const keyLightRef = useRef<THREE.DirectionalLight | null>(null);
   const lightsGroupRef = useRef<THREE.Group | null>(null);
   const [draftingLayer] = useState(() => new DraftingLayer());
+  // View state only: the project keeps its complete annotation list.
+  const [showText, setShowText] = useState(true);
+  const viewportAnnotations = useMemo(
+    () => showText ? annotations : annotations.filter(a => a.kind !== "text"),
+    [annotations, showText],
+  );
+  const hiddenTextSelection = !showText && selectedAnnotationId !== null &&
+    annotations.some(a => a.id === selectedAnnotationId && a.kind === "text");
+  const viewportSelectedAnnotationId = hiddenTextSelection ? null : selectedAnnotationId;
+  useEffect(() => {
+    if (hiddenTextSelection) onSelectAnnotation?.(null);
+  }, [hiddenTextSelection, onSelectAnnotation]);
   const cloudDomeRef = useRef<VolumetricCloudDome | null>(null);
   const syncSizesRef = useRef<(() => void) | null>(null);
   const previewGroupRef = useRef<THREE.Group | null>(null);
   /* Q-9B: dedicated SmartTrack overlay group (survives preview rebuilds). */
   const smartTrackGroupRef = useRef<THREE.Group | null>(null);
   const snapCandidatesRef = useRef<SnapCandidate[]>([]);
+  const packedProofHeld=useRef<PackedCadSnapLifecycle|null>(null);
+  const packedMixedHeld=useRef<PackedMixedCadHost|null>(null);
+  const packedMixedSource=useRef(packedMixedDxfSource);
+  packedMixedSource.current=packedMixedDxfSource;
+  const packedProofRead=useRef(readPackedDxfProofLease);
+  packedProofRead.current=packedMixedDxfSource?()=>{
+    const live=packedMixedSource.current?.read();
+    return live?{...live.lease,curves:live.curves}:null;
+  }:readPackedDxfProofLease;
+  const packedProofLegacy=useRef<PackedSnapLease|null>(null);
+  const [packedProofStatus,setPackedProofStatus]=useState<"preparing"|"ready"|null>(null);
+  const packedProofBoundary=!!(readPackedDxfProofLease||packedMixedDxfSource)&&interactionProfile==="rhino"&&viewportLayout==="single"&&
+    cameraPreset==="top"&&!clippingPlane?.enabled&&!clippingSections?.some(section=>section.enabled)&&!focusReference&&
+    !result?.curves?.length&&!result?.meshes?.length&&!extraMeshes.length&&!lockedCurveIds.length&&
+    (!interactiveSession||(interactiveSession.commandName==="Line"&&interactiveSession.pickConstraint.kind==="cplane"&&
+      !interactiveSession.facePlane&&!interactiveSession.rectanglePlane&&!interactiveSession.componentTransform&&
+      !interactiveSession.chamferPick&&!interactiveSession.filletPick&&interactiveSession.options.__selecting!=="Yes"));
+  const packedProofKinds=packedProofBoundary?
+    OSNAP_ORDER.filter(kind=>osnapFilterEnabled(aids.osnapFilters,kind)).join(","):"";
+  const packedProofSupports=packedProofBoundary&&!!packedProofKinds&&
+    packedProofKinds.split(",").every(kind=>kind==="End"||kind==="Mid")&&!aids.gridSnap&&
+    !osnapFilterEnabled(aids.osnapFilters,"Grid");
+  const packedProofScope=useRef<PackedCadSnapScope>({enabled:false,rhino:true,layout:"single",preset:"top",
+    knownUnclipped:true,osnapEnabled:true,filterKinds:[]});
+  packedProofScope.current={enabled:packedProofSupports,rhino:interactionProfile==="rhino",layout:viewportLayout,
+    preset:cameraPreset,knownUnclipped:packedProofBoundary,osnapEnabled:aids.osnap,
+    filterKinds:packedProofKinds?packedProofKinds.split(","):[]};
+  const packedProofDocument=packedProofRead.current?.()?.session;
+  const packedMixedReceipt=packedMixedDxfSource?.receipt;
+  useEffect(()=>()=>{packedProofHeld.current?.close();packedProofHeld.current=null;
+    packedMixedHeld.current?.cancel();packedMixedHeld.current=null;},[]);
   const snapSegmentsRef = useRef<SnapSegment[]>([]);
   const subObjectGroupRef = useRef<THREE.Group | null>(null);
   const pushPullPreviewRef = useRef<THREE.Group | null>(null);
@@ -590,7 +690,7 @@ export default function Viewport3D({
   /* Q-10B: frosted CAD drop-zone overlay visibility while dragging files. */
   const [cadDragOver, setCadDragOver] = useState(false);
   const [activePane, setActivePane] = useState<CameraPreset>(cameraPreset);
-  const [marquee, setMarquee] = useState<MarqueeState | null>(null);
+  const marqueeOverlayRef = useRef<HTMLDivElement | null>(null);
   const [cutStatus,setCutStatus] = useState<{distance:number;ready:boolean}|null>(null);
   const [cutHover,setCutHover] = useState(false);
   const [surfaceAxisHover, setSurfaceAxisHover] = useState<number | null>(null);
@@ -722,12 +822,12 @@ export default function Viewport3D({
   lockedCurveRef.current = lockedCurveIds;
   const selectedLightIdRef = useRef<string | null>(selectedLightId);
   selectedLightIdRef.current = selectedLightId;
-  const selectedAnnotationIdRef = useRef<string | null>(selectedAnnotationId);
-  selectedAnnotationIdRef.current = selectedAnnotationId;
+  const selectedAnnotationIdRef = useRef<string | null>(viewportSelectedAnnotationId);
+  selectedAnnotationIdRef.current = viewportSelectedAnnotationId;
   const sceneLightsRef = useRef<SceneLight[] | undefined>(sceneLights);
   sceneLightsRef.current = sceneLights;
-  const annotationsRef = useRef<DraftingAnnotation[]>(annotations);
-  annotationsRef.current = annotations;
+  const annotationsRef = useRef<DraftingAnnotation[]>(viewportAnnotations);
+  annotationsRef.current = viewportAnnotations;
   const selectionFilterRef = useRef<SelectionFilterState | undefined>(selectionFilter);
   selectionFilterRef.current = selectionFilter;
   /* Scene meshes are tessellated surfaces/solids, so a mesh record
@@ -770,6 +870,7 @@ export default function Viewport3D({
     onViewportLayoutChange,
     onPickMixedGroup,
     onSelectMeshes,
+    onSampleMeshAppearance,
     onSelectCurves,
     onRepeatLastCommand,
     onOpenViewportMenu,
@@ -786,6 +887,7 @@ export default function Viewport3D({
     onInteractiveFinish,
     onInteractiveCancel,
     onSelectSubObject,
+    onSelectComponentEdges,
     onBeginPushPull,
     onBeginFaceCopy,
     onSubObjectPushPullDrag,
@@ -805,6 +907,7 @@ export default function Viewport3D({
     onViewportLayoutChange,
     onPickMixedGroup,
     onSelectMeshes,
+    onSampleMeshAppearance,
     onSelectCurves,
     onRepeatLastCommand,
     onOpenViewportMenu,
@@ -821,6 +924,7 @@ export default function Viewport3D({
     onInteractiveFinish,
     onInteractiveCancel,
     onSelectSubObject,
+    onSelectComponentEdges,
     onBeginPushPull,
     onBeginFaceCopy,
     onSubObjectPushPullDrag,
@@ -838,6 +942,38 @@ export default function Viewport3D({
   const activePaneRef = useRef<CameraPreset>(cameraPreset);
   const [pointerOwner]=useState(()=>new PointerOwner());
   const downInfoRef = useRef<DownInfo | null>(null);
+
+  function canPaintOnlyMarquee(down: DownInfo) {
+    const mode = displayModeRef.current;
+    return down.button === 0 && down.startedOnEmpty && !down.interactive && !down.navigationDragged &&
+      !down.sessionAtDown && !sessionRef.current && pointerOwner.mode === "selecting" &&
+      down.interactionProfile === interactionProfileRef.current &&
+      layoutRef.current === "single" && activePaneRef.current === down.pane && cameraPresetRef.current === down.pane &&
+      (mode === "shaded" || mode === "wireframe") &&
+      !turntableRef.current && !orbitingRef.current && !ctrlDollyRef.current && !gripDragRef.current &&
+      !gumballDraggingRef.current && !gumballRef.current?.dragging &&
+      !gumballCenterDragRef.current && !gumballNumericRef.current && !gumballSnapshotRef.current &&
+      !auxDragRef.current && !subObjectRef.current && !subObjectDragRef.current.edit && !faceMask.current &&
+      !pointsOnRef.current && !selectedLightIdRef.current && !selectedAnnotationIdRef.current &&
+      !clippingPlaneRef.current?.enabled && !clippingSectionsRef.current?.some(section => section.enabled) &&
+      !previewGroupRef.current?.children.length && previewFrame.current === null;
+  }
+
+  function isPlainMarqueePointer(event: PointerEvent) {
+    return event.pointerType === "mouse" && event.isPrimary && event.buttons === 1 &&
+      !event.shiftKey && !event.ctrlKey && !event.metaKey && !event.altKey &&
+      event.target === rendererRef.current?.domElement && pointerOwner.owns("canvas", event.pointerId);
+  }
+
+  function isDomOnlyMarqueeMove(event: PointerEvent) {
+    const down = downInfoRef.current;
+    return !!down?.domOnlyMarquee && canPaintOnlyMarquee(down) && isPlainMarqueePointer(event);
+  }
+
+  function setMarquee(next: MarqueeState | null, domOnly = false) {
+    paintMarqueeOverlay(marqueeOverlayRef.current, next);
+    if (!domOnly) quadFrames.invalidate();
+  }
   const ctrlDollyRef = useRef<{ pane: CameraPreset; lastY: number } | null>(null);
   const gumballDraggingRef = useRef(false);
   const gumballCopyRef = useRef(false);
@@ -851,6 +987,8 @@ export default function Viewport3D({
   const ctrlKeyHeldRef = useRef(false);
   const altKeyHeldRef = useRef(false);
   const lastComputedPickRef = useRef<{
+    session: InteractiveSessionState | null;
+    aids: ModelingAids;
     cplane: CPlaneState;
     cameraKey: string;
     shiftKey: boolean;
@@ -1109,7 +1247,7 @@ export default function Viewport3D({
     return ray;
   }
 
-  function contextHitAt(x: number, y: number, preset: CameraPreset): FrontHit {
+  function contextHitAt(x: number, y: number, preset: CameraPreset, exactObject=false): FrontHit {
     if (paneAtClient(x, y) !== preset || clippingPlaneRef.current?.enabled ||
         gumballRef.current?.pick(x, y)) return { kind: "blocked" };
     const ray = modelRayAt(x, y, preset);
@@ -1123,7 +1261,7 @@ export default function Viewport3D({
     return frontContextHit(ray.intersectObjects(meshes, false), ray.intersectObjects(curves, false),
       (type, id) => type === "mesh"
         ? !lockedRef.current.includes(id) && passesMeshSelectionFilter(id)
-        : !lockedCurveRef.current.includes(id) && passesSelectionFilter("curve", selectionFilterRef.current));
+        : !lockedCurveRef.current.includes(id) && passesSelectionFilter("curve", selectionFilterRef.current),exactObject);
   }
 
   function pickMeshAndCurveAt(
@@ -1455,7 +1593,8 @@ export default function Viewport3D({
       if (!mesh) continue;
       const cage = nativeSubDRef.current.cages?.get(meshId);
       if (cage) return strict ? null : pickSubDControl(cage,mesh,hit,pane,ndc,preset);
-      if (nativeSubDRef.current.postSelect) return null;
+      if (nativeSubDRef.current.postSelect || nativeSubDRef.current.mode === "edge" ||
+          nativeSubDRef.current.mode === "vertex") return null;
       if (typeof hit.faceIndex !== "number") continue;
       const faceIndex = hit.faceIndex;
       let sub: SubObjectSelection | null = null;
@@ -1469,6 +1608,67 @@ export default function Viewport3D({
     }
     return null;
   }
+  function pickComponentEdges(m: MarqueeState, preset: CameraPreset) {
+    const picked: {physical: PhysicalEdgePick[]; subd: SubObjectSelection[]} = {physical: [], subd: []};
+    const pane = panesRef.current.get(preset);
+    if (!pane || pencilReferenceClipped() || !passesSelectionFilter("subObject", selectionFilterRef.current)) return picked;
+    const {w, h} = containerSize();
+    pane.camera.updateMatrixWorld();
+    const hit = marqueeEdgeTest(m, pane.camera, paneRectForPreset(preset, w, h));
+    const locked = new Set(lockedRef.current), seen = new Set<string>();
+    for (const {id, object} of recordsRef.current) {
+      if (seen.has(id) || !object.visible || locked.has(id)) continue;
+      seen.add(id);
+      const source = meshesDataRef.current.get(id);
+      if (!source) continue;
+      const cage = nativeSubDRef.current.cages?.get(id);
+      if (cage) {
+        if (!passesSelectionFilter("subd", selectionFilterRef.current)) continue;
+        for (const {edge, path} of subdPickTopology(cage).edges.values()) {
+          if (hit(path)) picked.subd.push({
+            meshId:id, kind:"edge", area:0, normal:[0,0,1], centroid:path[Math.floor(path.length / 2)]!,
+            triangleIndices:[], vertexIndices:[], controlPath:path,
+            controlComponent:{kind:"edge", vertices:[...edge]},
+          });
+        }
+      } else if (passesMeshSelectionFilter(id)) {
+        for (const edge of physicalSubObjectEdges(source)) {
+          if (hit([edge.a, edge.b])) picked.physical.push({source, ...edge});
+        }
+      }
+    }
+    return picked;
+  }
+
+  function singlePhysicalEdge(x: number, y: number, preset: CameraPreset, wrap: HTMLElement) {
+    const pane = panesRef.current.get(preset);
+    if (!pane || paneAtClient(x, y) !== preset) return;
+    const bounds = wrap.getBoundingClientRect(), px = x - bounds.left, py = y - bounds.top;
+    const picks = pickComponentEdges({startX:px + 5, curX:px - 5, startY:py - 5, curY:py + 5}, preset);
+    if (picks.physical.length !== 1 || picks.subd.length) return;
+    const candidate = picks.physical[0]!;
+    // A bounded hit is read-only; never select it through a closer surface.
+    const ndc = ndcForClient(x, y, preset);
+    if (!ndc) return;
+    const camera = pane.camera;
+    const a = new THREE.Vector3(...candidate.a).project(camera);
+    const b = new THREE.Vector3(...candidate.b).project(camera);
+    const delta = new THREE.Vector2(b.x - a.x, b.y - a.y);
+    const {w, h} = containerSize(), frame = paneRectForPreset(preset, w, h);
+    const scaled = new THREE.Vector2(delta.x * frame.width, delta.y * frame.height);
+    const offset = new THREE.Vector2((ndc.x - a.x) * frame.width, (ndc.y - a.y) * frame.height);
+    const t = scaled.lengthSq() ? THREE.MathUtils.clamp(offset.dot(scaled) / scaled.lengthSq(), 0, 1) : 0;
+    const screen = new THREE.Vector2(a.x + t * delta.x, a.y + t * delta.y);
+    const world = new THREE.Vector3(screen.x, screen.y, a.z + t * (b.z - a.z)).unproject(camera);
+    const ray = new THREE.Raycaster();
+    ray.setFromCamera(screen,camera);
+    const depth = world.sub(ray.ray.origin).dot(ray.ray.direction);
+    if (!Number.isFinite(depth) || depth <= 0) return;
+    ray.far = depth - Math.max(1e-5, depth * 1e-7);
+    if (ray.intersectObjects(recordsRef.current.filter(r => r.object.visible).map(r => r.object),false).length) return;
+    return candidate;
+  }
+
   function computeMarqueeSelection(m: MarqueeState, preset: CameraPreset): string[] {
     const pane = panesRef.current.get(preset);
     if (!pane) return [];
@@ -1585,6 +1785,8 @@ export default function Viewport3D({
         return "quad";
       case "Near":
         return "near";
+      case "Grid":
+        return "grid";
       default:
         return "point";
     }
@@ -1632,7 +1834,7 @@ export default function Viewport3D({
       smartTrackTimerRef.current = null;
       if (!smartTrackEnabledRef.current || !sessionRef.current) return;
       const last = lastHoverPickRef.current;
-      if (!last?.snap) return;
+      if (!last?.snap || last.aids !== aidsRef.current || last.session !== sessionRef.current) return;
       const lastKind = smartPointKindForSnap(last.snap.kind);
       const reg = tracker.consider(
         {
@@ -1799,6 +2001,7 @@ export default function Viewport3D({
     preset: CameraPreset,
     shiftKey: boolean,
     capturePencilEdge = false,
+    commitPackedPick = false,
   ): InteractivePoint | null {
     const session = sessionRef.current;
     if (session?.facePlane) {
@@ -1832,8 +2035,8 @@ export default function Viewport3D({
     }
     const pencil = isSketchPencilSession(session);
     const autoAxis = (fallback: InteractivePoint | null): InteractivePoint | null => {
-      // Real object snaps and explicit Ortho still win. Grid OSnap is the
-      // weak planar fallback; explicit Grid Snap spaces the inferred distance.
+      // Real object snaps and explicit Ortho still win. Grid Snap spaces the
+      // inferred distance without outranking a sketch axis.
       const aids = aidsRef.current;
       if (!session || !pencil || aids.ortho || (fallback?.snap && fallback.snap.kind !== "Grid")) return fallback;
       const donor = pencilReference.current;
@@ -1869,7 +2072,7 @@ export default function Viewport3D({
     const referenceFixedCoordinate = tracePlaneRef.current === preset && axis !== null && Math.abs(n[axis]) > 0.999999
       ? cp.origin[axis] : undefined;
     // In Pencil mode Shift holds an acquired inference, not Rhino temporary Ortho.
-    const core = computeInteractivePointCore(clientX, clientY, preset, pencil ? false : shiftKey, {
+    const context = {
       referenceFixedCoordinate, cplane: cp,
       session: sessionRef.current,
       panes: panesRef.current,
@@ -1879,8 +2082,27 @@ export default function Viewport3D({
       canvasWrapEl: canvasWrapRef.current,
       ndcForClient,
       findOsnapHit: capturePencilEdge && interactionProfileRef.current === "sketchup" && session?.commandName === "Line"
-        ? (x,y,pane)=>findOsnapHit(x,y,pane,undefined,true) : findOsnapHit,
-    });
+        ? (x:number,y:number,pane:CameraPreset)=>findOsnapHit(x,y,pane,undefined,true) : findOsnapHit,
+    };
+    let core:ReturnType<typeof computeInteractivePointCore>;
+    const packedLease=packedProofRead.current?.();
+    const packedScope=packedProofScope.current;
+    if((packedLease||packedMixedSource.current)&&packedScope.enabled&&packedScope.osnapEnabled&&preset==="top"&&
+        layoutRef.current==="single"&&interactionProfileRef.current==="rhino"&&!pencilReferenceClipped()&&
+        tracePlaneRef.current===undefined&&session?.commandName==="Line"){
+      const route=packedMixedSource.current
+        ? packedMixedHeld.current?.route("1",{...packedScope,command:"Line",gridSnap:aidsRef.current.gridSnap})
+        : packedProofHeld.current?.route(packedScope);
+      if(!packedLease||!route||route.route==="blocked"||route.route==="waiting"||
+          (packedMixedSource.current&&route.route==="legacy"))core=null;
+      else if(route.route==="packed"){
+        const proof=route.receiver.query(packedLease,context,clientX,clientY,preset,shiftKey);
+        // An indexed miss is proven; pending/expired snapshots are not
+        // allowed to turn into an ordinary free CPlane click.
+        core=proof.state!=="ready" ? null : commitPackedPick&&proof.evidence.raw
+          ? route.receiver.authorize(proof.evidence,packedLease,session) : proof.evidence.landed;
+      }else core=computeInteractivePointCore(clientX,clientY,preset,pencil?false:shiftKey,context);
+    }else core=computeInteractivePointCore(clientX,clientY,preset,pencil?false:shiftKey,context);
     if (!core) {
       smartTrackWinRef.current = null;
       setSmartTrackHud(null);
@@ -2022,6 +2244,7 @@ export default function Viewport3D({
   ) {
     const entry = {
       cameraKey: pickCameraKey(preset), shiftKey, cplane: cplaneRef.current,
+      session: sessionRef.current, aids: aidsRef.current,
       point: [computed.point[0], computed.point[1], computed.point[2]] as [number, number, number],
       snap: computed.snap,
       clientX,
@@ -2036,6 +2259,30 @@ export default function Viewport3D({
     renderPickMarker(entry.point, entry.snap, preset, pencilAxis,
       !!computed.pencilReference || axisLock.current?.source === "reference");
   }
+
+  // F9 can change Grid Snap without moving the mouse. Refresh the same
+  // interactive preview and retire Grid-derived tracks, not object guides.
+  useLayoutEffect(() => {
+    const last = lastHoverPickRef.current;
+    clearSmartTrackTimer();
+    smartTrackDwellRef.current?.reset();
+    if (!aids.gridSnap && smartPointsRef.current.some(point => point.kind === "grid")) {
+      smartPointsRef.current = smartPointsRef.current.filter(point => point.kind !== "grid");
+      smartTrackWinRef.current = null;
+      setSmartTrackHud(null);
+      renderSmartTrackOverlay(null, last?.pane ?? activePaneRef.current);
+    }
+    if (!last?.session || last.session !== sessionRef.current || downInfoRef.current ||
+        paneAtClient(last.clientX,last.clientY) !== last.pane) return;
+    const next = computeInteractivePoint(last.clientX,last.clientY,last.pane,last.shiftKey);
+    setInferredAxis(next?.pencilAxis ?? null);
+    setHoverSnap(next?.snap ?? null);
+    if (!next) { clearPickMarker(); return; }
+    cacheHoverPick(next,last.clientX,last.clientY,last.pane,last.shiftKey);
+    callbacksRef.current.onViewportHoverPoint?.(next.point,next.snap);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [aids.gridSnap, aids.gridSnapStep]);
+
   /* ---------------------------------------------------------------- */
   /* Gumball live preview + delta                                      */
   /* ---------------------------------------------------------------- */
@@ -2285,6 +2532,12 @@ export default function Viewport3D({
       return;
     }
     staticOrbitKey.current = undefined;
+    if(CAD_DISPLAY_PILOT&&pickedCurves.length&&rendererRef.current){
+      const slot=cadPilotByRenderer?.get(rendererRef.current);
+      // Preview matrices may survive the gesture; only geometry generation
+      // replacement can certify these original curve records again.
+      if(slot){slot.curveSource=undefined;slot.pilot?.curves.revoke();}
+    }
     gumballSnapshotRef.current = buildGumballSnapshot({
       mode: gumballModeForHandleKind(handle.kind),
       pivot,
@@ -2862,7 +3115,14 @@ export default function Viewport3D({
       if (state === "ready") fitReadyCad();
     });
     cadRenderOwnerRef.current = cadOwner;
-    const cadContextLost = () => cadOwner.contextLost();
+    const gl=CAD_DISPLAY_PILOT?renderer.getContext():undefined;
+    const pilotSlot=CAD_DISPLAY_PILOT&&typeof WebGL2RenderingContext!=="undefined"&&
+      gl instanceof WebGL2RenderingContext&&admitsCadPilotGpu(gl)?newCadPilotSlot():undefined;
+    if(CAD_DISPLAY_PILOT&&pilotSlot){updateCadPilotScene(pilotSlot);cadPilotByRenderer?.set(renderer,pilotSlot);}
+    const cadContextLost = CAD_DISPLAY_PILOT&&pilotSlot?()=>{
+      cadOwner.contextLost();
+      releaseCadPilotSlot(pilotSlot);
+    }:()=>cadOwner.contextLost();
     const cadContextRestored = () => cadOwner.contextRestored();
     renderer.domElement.addEventListener("webglcontextlost",cadContextLost);
     renderer.domElement.addEventListener("webglcontextrestored",cadContextRestored);
@@ -2943,7 +3203,7 @@ export default function Viewport3D({
     pushPullPreviewRef.current = pushPullGroup;
 
     const model = new MultiViewModel();
-    model.name = "OpenRhinoModel";
+    model.name = "Tomo3DModel";
     scene.add(model);
     modelRef.current = model;
 
@@ -3029,7 +3289,8 @@ export default function Viewport3D({
     panesRef.current = panes;
     syncSizesRef.current = syncCameraSizes;
     /* Wave P-4H2: DRS dips the render resolution while the camera orbits. */
-    const stopWatchingCanvas = quadFrames.listen(renderer.domElement);
+    const stopWatchingCanvas = quadFrames.listen(renderer.domElement, event =>
+      event instanceof PointerEvent && isDomOnlyMarqueeMove(event));
     const onOrbitStart = () => { orbitingRef.current = true; staticOrbitKey.current = {}; };
     const onOrbitEnd = () => { orbitingRef.current = false; };
     panes.forEach((p) => {
@@ -3103,6 +3364,8 @@ export default function Viewport3D({
     const turntableSpherical = new THREE.Spherical();
     const turntablePos = new THREE.Vector3();
     const cloudSunDir = new THREE.Vector3();
+    const marqueeSkyTime = createMarqueeSkyClock();
+    const marqueeSkyCameraSettled = createCameraSettledCheck();
     /* Per-pane gumball refresh: update() rebases scale/billboards for
        the given camera, so it must run for every rendered pane. */
     const updateGumballForCamera = (camera: THREE.PerspectiveCamera | THREE.OrthographicCamera) => {
@@ -3152,6 +3415,13 @@ export default function Viewport3D({
       }
       if (active && !gumballDraggingRef.current) active.controls.update();
 
+      const down = downInfoRef.current;
+      const domOnlyMarquee = !!down?.domOnlyMarquee && canPaintOnlyMarquee(down);
+      // Preserve the decorative sky only when the camera is independently
+      // settled. Damping/dolly, tools and other live work keep their own
+      // render signals; pausing this clock does not pause the renderer.
+      const canPauseSky = domOnlyMarquee && !lodPendingAfterOrbit && !!active &&
+        marqueeSkyCameraSettled(active.camera);
       /* Wave P-4H2: volumetric cloud dome follows the active camera. */
       const dome = cloudDomeRef.current;
       let driftingClouds = false;
@@ -3160,15 +3430,19 @@ export default function Viewport3D({
         // Zero is the slider's static sky, not a missing legacy preference.
         const speed = cloudDriftSpeed(q.cloudSpeed);
         const mode = displayModeRef.current;
-        const showClouds = q.volumetricClouds && (mode === "rendered" || mode === "concept" || mode === "shaded");
+        const trayColor = sketchUpTrayBackground(optionsRef.current,interactionProfileRef.current,mode);
+        const showClouds = !trayColor && q.volumetricClouds &&
+          (mode === "rendered" || mode === "concept" || mode === "shaded");
         dome.mesh.visible = showClouds;
-        driftingClouds = showClouds && speed > 0;
-        if (showClouds && active) {
+        const pauseSky = showClouds && speed > 0 && canPauseSky;
+        const skyTime = marqueeSkyTime(now, pauseSky);
+        driftingClouds = showClouds && speed > 0 && !pauseSky;
+        if (showClouds && active && !pauseSky) {
           const sunDir = keyLightRef.current
             ? cloudSunDir.copy(keyLightRef.current.position).normalize()
             : cloudSunDir.set(0.45, -0.35, 0.82);
           dome.update({
-            elapsedSec: (now / 1000) * speed,
+            elapsedSec: (skyTime / 1000) * speed,
             sunDirection: sunDir,
             coverage: q.cloudCoverage,
             speed,
@@ -3182,24 +3456,23 @@ export default function Viewport3D({
       // settled, unattended single view or the existing static quad composite.
       const live = driftingClouds || !!turntableRef.current ||
         orbitingRef.current || lodPendingAfterOrbit || gumballDraggingRef.current ||
-        !!gripDragRef.current || !!ctrlDollyRef.current || !!downInfoRef.current || !!sessionRef.current;
+        !!gripDragRef.current || !!ctrlDollyRef.current || (!!down && !domOnlyMarquee) || !!sessionRef.current;
       // One selected mesh among ordinary opaque Shaded meshes. orbitEdge excludes anchored,
       // preview, locked and preset-material meshes. Selection changes invalidate
       // via the React effect; canvas capture wakes hover even over a handle.
-      const settledGumball =
-        gumball.root.visible && !gumball.dragging && !gumballCenterDragRef.current &&
+      const settledHandles = !gumball.dragging && !gumballCenterDragRef.current &&
         !gumballNumericRef.current && !subObjectDragRef.current.edit && !faceMask.current;
-      const idleSelection = settledGumball && selectedRef.current.length === 1 &&
+      const idleSelection = gumball.root.visible && settledHandles && selectedRef.current.length === 1 &&
         idleMeshIds.current?.has(selectedRef.current[0]) && !curveRecordsRef.current.length;
-      // The same input, camera and React invalidations apply to one selected
-      // standalone line. Keep multi-selection and any live preview drawing.
-      const idleLine = settledGumball && idleLineScene.current && !selectedRef.current.length &&
-        selectedCurveRef.current.length === 1 && !previewGroupRef.current?.children.length &&
-        previewFrame.current === null;
+      // Curve count is not activity. Reuse a settled frame only when this
+      // exact, already-painted standalone Line/Arc selection was certified.
+      const idleCurves = settledHandles && !selectedRef.current.length &&
+        appliedIdleCurveSelection.current === selectedCurveRef.current &&
+        !previewGroupRef.current?.children.length && previewFrame.current === null;
       const frame = quadFrames.take(now, live || (layoutRef.current !== "4view" && (
         (displayModeRef.current !== "shaded" && displayModeRef.current !== "wireframe") ||
         !active || active.preset !== cameraPresetRef.current || (!!selectedRef.current.length && !idleSelection) ||
-        (!!selectedCurveRef.current.length && !idleLine) || !!selectedLightIdRef.current || !!selectedAnnotationIdRef.current ||
+        (!!selectedCurveRef.current.length && !idleCurves) || !!selectedLightIdRef.current || !!selectedAnnotationIdRef.current ||
         !!auxDragRef.current || !!gumballSnapshotRef.current || !!subObjectRef.current || !!pointsOnRef.current ||
         !cameraSettled(active.camera) // Pointer events already invalidate the preserved frame in quadFrames.listen.
       )));
@@ -3257,9 +3530,48 @@ export default function Viewport3D({
         updateGumballForCamera(pane.camera);
         renderer.setScissorTest(false);
         renderer.setViewport(0, 0, w, h);
+        const drawPilot=CAD_DISPLAY_PILOT&&pilotSlot?()=>{
+          if(pilotSlot.state!=="retired"){
+            // One certified subset of ordinary scenes. This is never the
+            // offscreen capture, four views, hit testing, or an edit pass.
+            const top=pilotSlot.allowed&&pilotSlot.ordinaryAnnotations&&pane.preset==="top"&&
+              cameraPresetRef.current==="top"&&active?.preset==="top"&&
+              (displayModeRef.current==="wireframe"||displayModeRef.current==="shaded")&&settledHandles&&
+              !selectedRef.current.length&&!gumballSnapshotRef.current&&!auxDragRef.current&&!subObjectRef.current&&
+              !pointsOnRef.current&&!selectedLightIdRef.current&&!selectedAnnotationIdRef.current&&
+              !clippingPlaneRef.current?.enabled&&!clippingSectionsRef.current?.some(section=>section.enabled)&&
+              !previewGroupRef.current?.children.length&&previewFrame.current===null;
+            // The previously verified trusted Rhino Top RMB receipt protects
+            // curves only. Text stays native for every moving-camera frame.
+            const pan=top&&down?.selectedCadTopPan&&down.navigationDragged&&down.orbitRecords===recordsRef.current&&
+              !down.sunOrbitInterrupted&&pointerOwner.mode==="orbiting"&&orbitingRef.current&&
+              interactionProfileRef.current==="rhino"&&active?.controls.enabled&&active.controls.enablePan&&
+              !down.sessionAtDown&&!sessionRef.current&&!driftingClouds&&!turntableRef.current&&
+              !ctrlDollyRef.current&&!gripDragRef.current&&!gumballDraggingRef.current&&!gumballRef.current?.dragging;
+            const still=top&&!live&&!down;
+            const curves=!!(pilotSlot.curveSource&&(still||pan)&&
+              selectedCurveRef.current.length===pilotSlot.curveSource.records.length);
+            const text=!!(still&&draftingLayer.group&&annotationsRef.current.length>=512);
+            if(!pilotSlot.pilot&&(curves||text))
+              loadCadPilotSlot(pilotSlot,()=>import("../viewport/cadDisplayPilot"),quadFrames.invalidate);
+            const pilot=pilotSlot.pilot;
+            if(pilot){
+              if(!text)pilot.text.dispose(); // avoid holding stale/source or moving-view copies
+              if(curves||text){
+                const ordinary=()=>renderer.render(scene,pane.camera);
+                const drawText=text?()=>pilot.text.render(renderer,scene,pane.camera,draftingLayer.group??undefined,
+                  true,selectedAnnotationIdRef.current,ordinary):ordinary;
+                if(curves)pilot.curves.render(scene,pane.camera,selectedCurveRef.current,drawText);
+                else drawText();
+                return true;
+              }
+            }
+          }
+          return false;
+        }:undefined;
         const draw = (key?: object) => {
           if (key) model.renderViews([pane.camera], camera => renderer.render(scene, camera), key);
-          else renderer.render(scene, pane.camera);
+          else if (!CAD_DISPLAY_PILOT||!drawPilot?.()) renderer.render(scene, pane.camera);
         };
         const down = downInfoRef.current, pass = denseOrbit.current;
         if (pass && orbitingRef.current && down?.navigationDragged && down.orbitRecords === recordsRef.current &&
@@ -3287,6 +3599,7 @@ export default function Viewport3D({
           draw(staticKey);
         }
       } else {
+        if(CAD_DISPLAY_PILOT)pilotSlot?.pilot?.text.dispose();
         sunOrbit.invalidate();
         renderer.setScissorTest(true);
         model.renderViews(FOUR_PRESETS, (preset) => {
@@ -3338,6 +3651,8 @@ export default function Viewport3D({
       gumball.dispose();
       gumballRef.current = null;
       exactMeshPass.clear();
+      curveDisplay.clear();
+      if(CAD_DISPLAY_PILOT&&pilotSlot){releaseCadPilotSlot(pilotSlot);cadPilotByRenderer?.delete(renderer);}
       disposeObject(model);
       disposeObject(previewGroup);
       disposeObject(smartTrackGroup);
@@ -3391,7 +3706,7 @@ export default function Viewport3D({
       keyLightRef.current = null;
       syncSizesRef.current = null;
       recordsRef.current = [];
-      idleLineScene.current = false;
+      appliedIdleCurveSelection.current = undefined;
       idleMeshIds.current = undefined;
       curveRecordsRef.current = [];
       pickCurvesRef.current = [];
@@ -3477,26 +3792,38 @@ export default function Viewport3D({
     const lockedCurves = new Set(lockedCurveIds);
     const dimmed = new Set(dimmedMeshIds);
 
+    const pilotSlot=CAD_DISPLAY_PILOT&&rendererRef.current?cadPilotByRenderer?.get(rendererRef.current):undefined;
+    if(CAD_DISPLAY_PILOT&&pilotSlot){pilotSlot.curveSource=undefined;pilotSlot.pilot?.curves.replace();}
     staticOrbitKey.current = {};
     const edit=subObjectDragRef.current.edit;
     const exactDrag=edit && "release" in edit && edit.isCurrent();
     const exactPass=exactOrigins && standaloneScene && !result?.meshes.length && !result?.curves.length &&
       !extraCurves.length && !faceMask.current && (!gumballDraggingRef.current || exactDrag) && !gumballSnapshotRef.current
       ? exactMeshPass.begin(model) : undefined;
-    if (!exactPass) exactMeshPass.clear();
-    while (model.children.length > 0) {
-      const child = model.children[0];
-      model.remove(child);
-      disposeObject(child);
+    const meshes: TriMeshData[] = [...(result?.meshes ?? []), ...extraMeshes];
+    const curves: CurveData[] = [...(result?.curves ?? []), ...extraCurves];
+    const visibleCurves: CurveDisplayInput[] = [];
+    curves.forEach((curve, curveIndex) => {
+      if (!curve.points || curve.points.length < 2) return;
+      const curveId = curve.id || "curve_" + curveIndex;
+      if (hiddenCurves.has(curveId)) return;
+      const isLockedCurve = lockedCurves.has(curveId);
+      visibleCurves.push({
+        standalone: !!standaloneScene && extraCurves[curveIndex - (result?.curves.length ?? 0)] === curve,
+        curve,curveIndex,isLockedCurve,
+      });
+    });
+    const curvePlan = curveDisplay.begin(model,visibleCurves,
+      !exactPass && !!standaloneScene && !meshes.length && !result?.curves.length &&
+      !faceMask.current && !gumballDraggingRef.current && !gumballSnapshotRef.current);
+    if (!exactPass) {
+      exactMeshPass.clear();
+      for (const child of model.detachRootsFrom(curvePlan.prefix)) disposeObject(child);
     }
     const records: MeshRecord[] = [];
     let idleIds: Set<string> | undefined = new Set();
     const pass = createPreviewOrbitPass();
-    const curveRecords: CurveRecord[] = [];
-    const pickCurves: THREE.Object3D[] = [];
 
-    const meshes: TriMeshData[] = [...(result?.meshes ?? []), ...extraMeshes];
-    const curves: CurveData[] = [...(result?.curves ?? []), ...extraCurves];
     meshes.forEach((mesh, meshIndex) => {
       if (hidden.has(mesh.id)) return;
       records.push(
@@ -3532,30 +3859,14 @@ export default function Viewport3D({
     denseOrbit.current = createDenseOrbitPass(records);
     previewOrbit.current = pass;
 
-    let onlyLines = !!standaloneScene && !meshes.length && !result?.curves.length && !!curves.length;
-    curves.forEach((curve, ci) => {
-      if (!curve.points || curve.points.length < 2) return;
-      const curveId = curve.id || "curve_" + ci;
-      if (hiddenCurves.has(curveId)) return;
-      const isLockedCurve = lockedCurves.has(curveId);
-      if (isLockedCurve || curve.kind !== "Line" || curve.closed || curve.bakeSource ||
-          curve.points.length !== 2 || !curve.id) onlyLines = false;
-      const record = buildSceneCurve({
-        standalone: !!standaloneScene && extraCurves[ci - (result?.curves.length ?? 0)] === curve,
-        model,
-        curve,
-        curveIndex: ci,
-        isLockedCurve,
-        isSelectedCurve: false,
-      });
-      if (!record) return;
-      curveRecords.push(record);
-      if (!isLockedCurve) pickCurves.push(record.object);
-    });
+    const curveRecords = curvePlan.build();
+    const pickCurves = curveRecords.filter(record => !lockedCurves.has(record.id)).map(record => record.object);
 
     if (faceMask.current) cancelFaceDrag();
     recordsRef.current = records;
-    idleLineScene.current = onlyLines && curveRecords.length === curves.length;
+    const idleCurveIds = standaloneScene && !meshes.length && !result?.curves.length &&
+      visibleCurves.length === curves.length && curveRecords.length === curves.length
+      ? certifyIdleCurveIds(visibleCurves) : undefined;
     idleMeshIds.current = idleIds;
     // Only the simple static model used by the orbit-edge pass is certified:
     // no authored/exact/preview mix, extra lights, anchored or edited meshes.
@@ -3564,7 +3875,20 @@ export default function Viewport3D({
     curveRecordsRef.current = curveRecords;
     pickCurvesRef.current = pickCurves;
     updateMeshSelection.current = selectionUpdater(records);
-    updateCurveSelection.current = selectionUpdater(curveRecords);
+    if(CAD_DISPLAY_PILOT&&pilotSlot&&pilotSlot.state!=="retired"&&idleCurveIds&&idleCurveIds.size>=512&&standaloneScene&&
+        !hiddenCurves.size&&!lockedCurves.size&&!exactOrigins&&!gumballDraggingRef.current&&!gumballSnapshotRef.current){
+      pilotSlot.curveSource={model,inputs:visibleCurves,records:curveRecords};
+      pilotSlot.pilot?.curves.replace(pilotSlot.curveSource);
+    }
+    const paintCurveSelection = selectionUpdater(curveRecords);
+    updateCurveSelection.current = ids => {
+      paintCurveSelection(ids);
+      if(CAD_DISPLAY_PILOT&&pilotSlot&&pilotSlot.state!=="retired"){
+        pilotSlot.selection=ids;
+        pilotSlot.pilot?.curves.applySelection(ids);
+      }
+      appliedIdleCurveSelection.current = idleCurveSelectionStamp(idleCurveIds, ids);
+    };
     updateMeshSelection.current(selectedRef.current);
     updateCurveSelection.current(selectedCurveRef.current);
     /* Fresh materials must inherit the live section cut immediately. */
@@ -3643,21 +3967,124 @@ export default function Viewport3D({
   useEffect(() => {
     const scene = sceneRef.current;
     if (!scene) return;
-    return draftingLayer.replace(scene, annotations, selectedAnnotationId, options?.units);
-  }, [annotations, selectedAnnotationId, draftingLayer, options?.units]);
+    return draftingLayer.replace(scene, viewportAnnotations, viewportSelectedAnnotationId, options?.units);
+  }, [viewportAnnotations, viewportSelectedAnnotationId, draftingLayer, options?.units]);
 
-  /* Osnap candidates: rebuilt whenever the scene geometry changes. */
+  /* Osnap candidates: ordinary scenes still use the original synchronous effect. */
   useEffect(() => {
-    const meshes: TriMeshData[] = [...(result?.meshes ?? []), ...extraMeshes];
-    const curves: CurveData[] = [...(result?.curves ?? []), ...extraCurves];
-    snapCandidatesRef.current = buildSnapCandidates(
-      meshes,
-      curves,
-      new Set(hiddenMeshIds),
-      new Set(hiddenCurveIds),
-    );
-    snapSegmentsRef.current = buildCurveSegments(curves, new Set(hiddenCurveIds));
-  }, [result, extraMeshes, extraCurves, hiddenMeshIds, hiddenCurveIds]);
+    const lease=packedProofRead.current?.()??null;
+    const sameLegacy=(active:PackedSnapLease)=>{
+      const old=packedProofLegacy.current;
+      return !!old&&old.session===active.session&&old.geometryRevision===active.geometryRevision&&
+        old.visibility===active.visibility&&old.visibilityRevision===active.visibilityRevision;
+    };
+    const buildLegacy=()=>{
+      const meshes: TriMeshData[] = [...(result?.meshes ?? []), ...extraMeshes];
+      const curves: CurveData[] = [...(result?.curves ?? []), ...extraCurves];
+      snapCandidatesRef.current = buildSnapCandidates(
+        meshes,curves,new Set(hiddenMeshIds),new Set(hiddenCurveIds),
+      );
+      snapSegmentsRef.current = buildCurveSegments(curves,new Set(hiddenCurveIds));
+      packedProofLegacy.current=lease&&lease.visibility===hiddenCurveIds&&lease.curves===extraCurves&&
+        !result?.meshes?.length&&!result?.curves?.length&&!extraMeshes.length?lease:null;
+    };
+    if(!lease||!packedProofSupports||lease.visibility!==hiddenCurveIds||lease.curves!==extraCurves){
+      if(packedMixedHeld.current){
+        packedMixedHeld.current.cancel();packedMixedHeld.current=null;setPackedProofStatus(null);
+      }
+      if(packedProofHeld.current){
+        // A new document drops authority immediately; an old eligible
+        // document/view can retain a ready cache without being queried here.
+        if(!lease){packedProofHeld.current.close();packedProofHeld.current=null;}
+        else packedProofHeld.current.route({...packedProofScope.current,enabled:false});
+        setPackedProofStatus(null);
+      }
+      buildLegacy();
+      return;
+    }
+    const mixed=packedMixedSource.current;
+    if(mixed){
+      packedProofHeld.current?.close();packedProofHeld.current=null;
+      const host=packedMixedHeld.current??(packedMixedHeld.current=new PackedMixedCadHost(
+        ()=>packedMixedSource.current?.read()??null,sameLegacy,createPackedMixedCadBrowserTransport));
+      // Keep the existing F3 semantics. Index work is independent of real
+      // object snaps being off; a pointer reads the actual aid and scope.
+      const scope={...packedProofScope.current,osnapEnabled:true,command:"Line" as const,gridSnap:false};
+      if(!host.prepare("1",scope,mixed.receipt)){
+        if(!sameLegacy(lease))buildLegacy();
+        setPackedProofStatus(null);
+        return;
+      }
+      const stop=new AbortController();
+      let timer:number|undefined;
+      const schedule=(drive:()=>void)=>{
+        const scheduler=(window as unknown as {scheduler?:{postTask?:(task:()=>void,
+          options:{priority:"background";signal:AbortSignal})=>Promise<unknown>}}).scheduler;
+        if(scheduler?.postTask&&host.workStage()!=="worker"){
+          void scheduler.postTask(drive,{priority:"background",signal:stop.signal}).catch(()=>{});
+        }else timer=window.setTimeout(drive,host.workStage()==="worker"?8:4);
+      };
+      const drive=()=>{
+        const live=packedProofRead.current?.();
+        if(stop.signal.aborted)return;
+        if(packedMixedSource.current?.receipt!==mixed.receipt||!live||
+            live.session!==lease.session||live.geometryRevision!==lease.geometryRevision||
+            live.visibility!==lease.visibility||live.visibilityRevision!==lease.visibilityRevision){
+          setPackedProofStatus(null);return;
+        }
+        const route=host.route("1",scope);
+        if(route.route==="packed"){setPackedProofStatus("ready");return;}
+        if(host.needsExactLegacy()){
+          if(!sameLegacy(lease))buildLegacy();
+          setPackedProofStatus(null);return;
+        }
+        setPackedProofStatus(route.route==="waiting"?"preparing":null);
+        host.step();
+        schedule(drive);
+      };
+      // Do not pack in React's paint/update turn.
+      setPackedProofStatus(sameLegacy(lease)?null:"preparing");
+      schedule(drive);
+      return ()=>{stop.abort();if(timer!==undefined)window.clearTimeout(timer);};
+    }
+    if(packedMixedHeld.current){packedMixedHeld.current.cancel();packedMixedHeld.current=null;}
+    const owner=packedProofHeld.current??(packedProofHeld.current=new PackedCadSnapLifecycle(
+      ()=>packedProofRead.current?.()??null,sameLegacy,createPackedCadBrowserTransport(),
+    ));
+    // Preparing a geometry index is independent of whether F3 is temporarily off.
+    // Pointer evaluation, unlike this schedule, always respects the real Osnap toggle.
+    const scope={...packedProofScope.current,osnapEnabled:true};
+    const stage=owner.start(scope,{lease,curves:extraCurves,hiddenIds:new Set(hiddenCurveIds),editableLinesOnly:true});
+    let timer:number|undefined;
+    const drive=()=>{
+      const live=packedProofRead.current?.();
+      const route=owner.route(scope);
+      // A pending timer can run between the project mutation and React's
+      // effect cleanup. Neither old geometry nor its UI may be republished.
+      if(!live||live.session!==lease.session||live.geometryRevision!==lease.geometryRevision||
+          live.visibility!==lease.visibility||live.visibilityRevision!==lease.visibilityRevision){
+        setPackedProofStatus(null);
+        return;
+      }
+      if(route.route==="packed"){
+        setPackedProofStatus("ready");
+        return;
+      }
+      if(route.route==="blocked"&&route.requestMatchingLegacy){
+        buildLegacy();setPackedProofStatus(null);return;
+      }
+      if(route.route==="blocked")setPackedProofStatus("preparing");
+      else setPackedProofStatus(null);
+      const next=owner.step(512,2);
+      if(next.stage==="legacy"&&route.route==="legacy"){setPackedProofStatus(null);return;}
+      timer=window.setTimeout(drive,4);
+    };
+    if(stage==="legacy"||stage==="stale"){
+      if(!sameLegacy(lease))buildLegacy();
+      setPackedProofStatus(null);
+    }else drive();
+    return ()=>{if(timer!==undefined)window.clearTimeout(timer);};
+  }, [result, extraMeshes, extraCurves, hiddenMeshIds, hiddenCurveIds,packedProofDocument,packedProofSupports,packedProofKinds,packedMixedReceipt]);
 
   /* Live ClippingPlane: push axis/position/flip onto every model material
      and show/hide the translucent cyan section gizmo (never clipped).
@@ -4040,6 +4467,9 @@ export default function Viewport3D({
   const exposureOpt = resolvedOptions.render?.exposure;
   const envStyleOpt = resolvedOptions.render?.envStyle;
   const bgTopOpt = resolvedOptions.appearance?.viewportBgTop;
+  const trayBackgroundOpt = resolvedOptions.render?.sketchUpEnvironmentBackground;
+  const trayLightOpt = resolvedOptions.render?.sketchUpEnvironmentLightStyle;
+  const traySunShadingOpt = resolvedOptions.render?.sketchUpSunForShading === true;
   const techBgOpt = resolvedOptions.displayOverrides?.technicalBgColor;
   const penPaperOpt = resolvedOptions.displayOverrides?.penPaperColor;
   useEffect(() => {
@@ -4051,6 +4481,8 @@ export default function Viewport3D({
     const isShadowMode =
       isRendered || isArctic || displayMode === "concept" || displayMode === "shaded";
     const shadowsEnabled = shadowsEnabledOpt ?? true;
+    const inSketchUp = interactionProfile === "sketchup";
+    const fixedShading = inSketchUp && !shadowsEnabled && !traySunShadingOpt;
     const shadowMapSz = gfxQuality.shadowMapSize;
     if (renderer) {
       renderer.shadowMap.enabled = isShadowMode;
@@ -4078,15 +4510,16 @@ export default function Viewport3D({
         /* Rhino 9 Concept: crisp soft blue-gray architectural sky */
         scene.background = parseColorSafe(CONCEPT_SKY, 0xdce6f0);
       } else {
-        scene.background = parseColorSafe(bgTopOpt || "#191c22", 0x191c22);
+        const trayColor=sketchUpTrayBackground(opts,interactionProfile,displayMode);
+        scene.background = parseColorSafe(trayColor || bgTopOpt || "#191c22", 0x191c22);
       }
     }
     const key = keyLightRef.current;
     const { cx, cy, minZ, radius } = sceneBounds;
     const half = Math.max(45, radius * 1.25);
     if (key) {
-      const el = THREE.MathUtils.degToRad(finiteOr(sunElevationDeg, 50));
-      const az = THREE.MathUtils.degToRad(finiteOr(sunAzimuthDeg, -35));
+      const el = THREE.MathUtils.degToRad(fixedShading ? 50 : finiteOr(sunElevationDeg, 50));
+      const az = THREE.MathUtils.degToRad(fixedShading ? -35 : finiteOr(sunAzimuthDeg, -35));
       const fit = sunFrustum(radius, minZ, sceneBounds.maxZ, el);
       const { r, targetZ } = fit;
       key.position.set(
@@ -4110,7 +4543,8 @@ export default function Viewport3D({
         if (key.shadow.map) { key.shadow.map.dispose(); key.shadow.map = null; }
       }
       key.shadow.camera.updateProjectionMatrix();
-      const envDim = envStyleOpt === "overcast" ? 0.55 : envStyleOpt === "sky" ? 1.15 : 1;
+      const style=(inSketchUp && trayLightOpt) || envStyleOpt;
+      const envDim=style === "overcast" ? 0.55 : style === "sky" ? 1.15 : 1;
       key.intensity = isShadowMode
         ? finiteOr(sunIntensityOpt, 3) * envDim
         : isRendered ? 3.0 : 2.4;
@@ -4155,6 +4589,10 @@ export default function Viewport3D({
     groundShadowOpt,
     exposureOpt,
     envStyleOpt,
+    interactionProfile,
+    trayBackgroundOpt,
+    trayLightOpt,
+    traySunShadingOpt,
     bgTopOpt,
     techBgOpt,
     penPaperOpt,
@@ -4226,6 +4664,22 @@ export default function Viewport3D({
       disposeObject(child);
     }
     const color = subObjectColorOpt || optionsRef.current?.appearance.subObjectColor || "#ffae00";
+    const bySource = new Map<TriMeshData, PhysicalEdgePick[]>();
+    for (const pick of physicalEdgeSelection ?? []) {
+      if (meshesDataRef.current.get(pick.source.id) !== pick.source) continue;
+      const previous = bySource.get(pick.source);
+      if (previous) previous.push(pick);
+      else bySource.set(pick.source, [pick]);
+    }
+    for (const picks of bySource.values()) {
+      // Render-relative coordinates preserve short edges at survey-scale offsets.
+      const origin = picks[0]!.a;
+      const geometry = new LineSegmentsGeometry().setPositions(picks.flatMap(({a, b}) =>
+        [a, b].flatMap(point => point.map((value, index) => value - origin[index]!))));
+      const line = new LineSegments2(geometry, new LineMaterial({color, linewidth:3, depthTest:false, depthWrite:false}));
+      line.position.set(...origin);
+      line.renderOrder=35;group.add(line);
+    }
     for (const sub of [subObjectSelection, ...(nativeSubDSelection ?? [])]) {
       if (!sub) continue;
       const mesh = meshesDataRef.current.get(sub.meshId);
@@ -4248,7 +4702,7 @@ export default function Viewport3D({
       } else buildSubObjectHighlight(group,mesh,sub,color,
         exactOrigins?.get(mesh.id));
     }
-  }, [subObjectSelection, nativeSubDSelection, result, extraMeshes, subObjectColorOpt, exactOrigins]);
+  }, [subObjectSelection, nativeSubDSelection, physicalEdgeSelection, result, extraMeshes, subObjectColorOpt, exactOrigins]);
 
   /* ================================================================== */
   /* Gumball sync: seat pivot at selection centroid, snaps + canExtrude */
@@ -4411,9 +4865,9 @@ export default function Viewport3D({
     options?.modelingAids.orthoAngleDeg,
     options?.modelingAids.gumballSize,
     selectedLightId,
-    selectedAnnotationId,
+    viewportSelectedAnnotationId,
     sceneLights,
-    annotations,
+    viewportAnnotations,
     blockAxisDeg,
     wallCut,
     surfaceExtrude,
@@ -4561,12 +5015,14 @@ export default function Viewport3D({
     const wrap = canvasWrapRef.current;
     if (!wrap) return;
 
+    const groupClicks=createWorkspaceGroupClickSeries();
     const onContextMenu = (e: Event) => e.preventDefault();
 
     /* Q-22B: double-click enters/exits group & block edit mode. The
        closer of the picked mesh/curve wins; an empty-space double-click
        reports null so App can exit the active edit context. */
     const onDoubleClick = (e: MouseEvent) => {
+      if(sessionRef.current || !groupClicks.consume(viewportInteractionGeneration()))return;
       const pane = paneAtClient(e.clientX, e.clientY) ?? activePaneRef.current;
       const picked = pickMeshAndCurveAt(e.clientX, e.clientY, pane);
       const hitId =
@@ -4589,14 +5045,23 @@ export default function Viewport3D({
        see the gesture. */
     let refreshFrame = 0;
     let capturedProfile: InteractionProfile = "rhino";
+    let capturedGeneration=-1;
     const macOS = /^Mac/.test(window.navigator.platform);
     const onDownCapture = (e: PointerEvent) => {
-      if(pointerOwner.mode!=="idle") return;
+      if (pointerOwner.mode !== "idle") {
+        if(CAD_DISPLAY_PILOT){
+          const down = downInfoRef.current;
+          if (down?.selectedCadTopPan && (!pointerOwner.owns("canvas", e.pointerId) || e.buttons !== 2))
+            down.selectedCadTopPan = undefined;
+        }
+        return;
+      }
       cancelAnimationFrame(refreshFrame);
       const pane = paneAtClient(e.clientX, e.clientY);
       if (pane) setActivePanePreset(pane);
       if (e.button === 1) e.preventDefault();
-      capturedProfile = interactionProfileRef.current;
+      capturedProfile=viewportInteractionProfile();
+      capturedGeneration=viewportInteractionGeneration();
       const canvas = rendererRef.current?.domElement;
       if (capturedProfile === "sketchup" && e.button === 0 && canvas && e.target === canvas)
         canvas.focus({ preventScroll: true });
@@ -4614,7 +5079,7 @@ export default function Viewport3D({
        OrbitControls), so a handle grab normally never reaches here;
        the dragging check below stays as a safety net. */
     const onDown = (e: PointerEvent) => {
-      if(pointerOwner.mode!=="idle") return;
+      if(pointerOwner.mode!=="idle" || !isCurrentViewportGesture(capturedGeneration)) return;
       const pane = paneAtClient(e.clientX, e.clientY) ?? activePaneRef.current;
       const rect = wrap.getBoundingClientRect();
       const interactiveAtDown =
@@ -4624,8 +5089,14 @@ export default function Viewport3D({
       let pickedId: string | null = null;
       let pickedCurveId: string | null = null;
       let startedOnGrip = false;
-      /* PointsOn grips win over regular object picking (and marquee). */
-      if (e.button === 0 && !grabbedGumball && !interactiveAtDown && pointsOnRef.current) {
+      const ctrlKey = e.ctrlKey || e.metaKey;
+      const ctrlShiftSub = e.button === 0 && !interactiveAtDown && !grabbedGumball &&
+        isSubObjectPick({ctrlKey,shiftKey:e.shiftKey},capturedProfile,!!nativeSubDRef.current.postSelect);
+      // PointsOn grips never claim an idle edge marquee chord.
+      if (e.button === 0 && !grabbedGumball && !interactiveAtDown && pointsOnRef.current &&
+          !(ctrlShiftSub && ctrlKey && e.shiftKey && !sessionRef.current &&
+            !nativeSubDRef.current.postSelect && nativeSubDRef.current.mode !== "face" &&
+            nativeSubDRef.current.mode !== "vertex" && callbacksRef.current.onSelectComponentEdges)) {
         const grip = pickGripAt(e.clientX, e.clientY, pane);
         const paneState = grip ? panesRef.current.get(pane) : undefined;
         if (grip && paneState) {
@@ -4654,17 +5125,19 @@ export default function Viewport3D({
       /* One combined pick (was pickAt + pickCurveAt = two full-scene
          mesh+curve raycasts). Kept for validated reuse at pointerup. */
       let downPick: ReturnType<typeof pickMeshAndCurveAt> | null = null;
-      if (e.button === 0 && !grabbedGumball && !interactiveAtDown && !startedOnGrip) {
+      const appearanceSample = e.button === 0 && !ctrlKey && !e.shiftKey && !e.altKey &&
+        !interactiveAtDown && !grabbedGumball && !startedOnGrip && capturedProfile === "sketchup"
+        ? callbacksRef.current.onSampleMeshAppearance : undefined;
+      if (e.button === 0 && !grabbedGumball && !interactiveAtDown && !startedOnGrip && !appearanceSample) {
         downPick = pickMeshAndCurveAt(e.clientX, e.clientY, pane);
         pickedId = downPick.meshId;
         pickedCurveId = downPick.curveId;
       }
-      const ctrlKey = e.ctrlKey || e.metaKey;
-      const ctrlShiftSub = e.button === 0 && !interactiveAtDown && !grabbedGumball &&
-        isSubObjectPick({ctrlKey,shiftKey:e.shiftKey},capturedProfile,!!nativeSubDRef.current.postSelect);
       if(!pointerOwner.begin(e.button!==0 ? "orbiting" : interactiveAtDown ? "picking" : "selecting",e.pointerId)) return;
       downInfoRef.current = {
+        appearanceSample,
         interactionProfile: capturedProfile,
+        interactionGeneration:capturedGeneration,
         sessionAtDown: sessionRef.current,
         button: e.button,
         navigationDragged: false,
@@ -4680,6 +5153,10 @@ export default function Viewport3D({
         ctrlKey,
         selectionCtrlKey: capturedProfile === "sketchup" ? sketchUpSelectModifier(e,macOS) : ctrlKey,
         ctrlShift: ctrlShiftSub,
+        edgeRecords: ctrlShiftSub && ctrlKey && e.shiftKey && !e.altKey && !!pane &&
+          !startedOnGrip && !sessionRef.current && !nativeSubDRef.current.postSelect &&
+          nativeSubDRef.current.mode !== "face" && nativeSubDRef.current.mode !== "vertex" &&
+          callbacksRef.current.onSelectComponentEdges ? recordsRef.current : undefined,
         startedOnGumball: grabbedGumball,
         startedOnMeshId: pickedId,
         startedOnCurveId: pickedCurveId,
@@ -4688,11 +5165,13 @@ export default function Viewport3D({
           !interactiveAtDown &&
           !grabbedGumball &&
           !startedOnGrip &&
+          !appearanceSample &&
           pickedId === null &&
           pickedCurveId === null &&
           !ctrlShiftSub,
         marquee: false,
         interactive: interactiveAtDown,
+        packedProofAtDown:packedProofScope.current.enabled ? packedProofRead.current?.()??undefined : undefined,
         facePlane: sessionRef.current?.facePlane,
         startedOnGrip,
         pickedMeshDistance: downPick?.meshDistance,
@@ -4709,6 +5188,11 @@ export default function Viewport3D({
             }
           : undefined,
       };
+      if(CAD_DISPLAY_PILOT&&downInfoRef.current.orbitRecords&&rendererRef.current&&
+        cadPilotByRenderer?.get(rendererRef.current)?.pilot?.curves&&pane==="top"&&capturedProfile==="rhino"&&
+        e.isTrusted&&e.pointerType==="mouse"&&e.isPrimary&&e.buttons===2&&
+        e.target===rendererRef.current.domElement&&!sessionRef.current&&!grabbedGumball&&!startedOnGrip)
+        downInfoRef.current.selectedCadTopPan=true;
     };
 
     // Refresh a stationary pointer once after navigation. This is preview-only:
@@ -4869,8 +5353,8 @@ export default function Viewport3D({
       callbacksRef.current.onViewportHoverPoint?.(computed.point,computed.snap);
     }
 
-    // Do not resume shadow reuse in a mixed gesture after releasing a key.
-    // This only retires the sun optimization; existing navigation owns input.
+    // Do not resume a display optimization in a mixed gesture after releasing
+    // a key. Existing navigation still owns input; this only retires receipts.
     const interruptSunOrbit = () => {
       const down = downInfoRef.current;
       if (down?.button === 2 && down.orbitRecords) down.sunOrbitInterrupted = true;
@@ -4891,6 +5375,8 @@ export default function Viewport3D({
       if(pointerOwner.mode!=="idle" && !pointerOwner.owns("canvas",e.pointerId))return;
       if (refreshFrame) { cancelAnimationFrame(refreshFrame); refreshFrame=0; }
       const down = downInfoRef.current;
+      if (CAD_DISPLAY_PILOT&&down?.selectedCadTopPan && (!e.isTrusted || e.pointerType !== "mouse" || !e.isPrimary))
+        down.selectedCadTopPan = undefined;
       if (down?.button === 2 && (e.buttons !== 2 || e.shiftKey || e.ctrlKey || e.metaKey || e.altKey)) {
         interruptSunOrbit();
       }
@@ -4964,11 +5450,19 @@ export default function Viewport3D({
         !down.interactive &&
         (!sessionRef.current || (sessionRef.current.cellPostSelect && sessionRef.current.options.__selecting === "Yes")) &&
         !down.startedOnGumball &&
-        !down.ctrlShift &&
-        down.startedOnEmpty
+        ((!down.ctrlShift && down.startedOnEmpty) ||
+          (down.edgeRecords && down.edgeRecords === recordsRef.current && !!callbacksRef.current.onSelectComponentEdges))
       ) {
         const dist = Math.hypot(e.clientX - down.startX, e.clientY - down.startY);
         if (dist >= 5) {
+          if (!down.marquee && canPaintOnlyMarquee(down) && isPlainMarqueePointer(e)) {
+            // The first move still invalidates. Reuse the down ray only at
+            // the same view and exclude light/annotation starts as well.
+            if (down.pickReuse?.cameraKey === pickCameraKey(down.pane)) {
+              const aux = pickLightOrAnnotationAt(down.startX, down.startY, down.pane);
+              if (!aux.lightId && !aux.annotationId) down.domOnlyMarquee = true;
+            }
+          }
           down.marquee = true;
           const rect = wrap.getBoundingClientRect();
           setMarquee({
@@ -4976,7 +5470,7 @@ export default function Viewport3D({
             startY: down.relY,
             curX: e.clientX - rect.left,
             curY: e.clientY - rect.top,
-          });
+          }, isDomOnlyMarqueeMove(e));
         }
         return;
       }
@@ -5026,7 +5520,7 @@ export default function Viewport3D({
       setMarquee(null);
       if (cancelled) finishGripDrag();
       updateControlsEnabled();
-      if (!down || cancelled) return;
+      if (!down || cancelled || !isCurrentViewportGesture(down.interactionGeneration)) return;
 
       const dist = Math.hypot(e.clientX - down.startX, e.clientY - down.startY);
       const cb = callbacksRef.current;
@@ -5035,7 +5529,6 @@ export default function Viewport3D({
         const activeSession = sessionRef.current;
         const action = viewportRightAction(down, e, dist, down.sessionAtDown === activeSession);
         if (action === "menu" && !activeSession) {
-          if (down.interactionProfile !== interactionProfileRef.current) return;
           const sketchup = down.interactionProfile === "sketchup";
           const invoker = rendererRef.current?.domElement;
           cb.onOpenViewportMenu?.({
@@ -5072,6 +5565,12 @@ export default function Viewport3D({
       if (down.interactive) {
         /* Interactive LMB click: snapped 3D point pick (no marquee / object select). */
         if (dist < 5) {
+          if(down.packedProofAtDown){
+            const old=down.packedProofAtDown,live=packedProofRead.current?.();
+            if(!live||old.session!==live.session||old.geometryRevision!==live.geometryRevision||
+                old.visibility!==live.visibility||old.visibilityRevision!==live.visibilityRevision||
+                down.sessionAtDown!==sessionRef.current)return;
+          }
           if (sessionRef.current?.chamferPick || sessionRef.current?.filletPick) {
             // A construction-plane snap cannot identify the retained ray of a crossing line.
             const hit = pickMeshAndCurveAt(e.clientX,e.clientY,down.pane);
@@ -5082,16 +5581,22 @@ export default function Viewport3D({
           }
           if (down.facePlane !== sessionRef.current?.facePlane) return;
           const cachedPick = lastHoverPickRef.current;
-          const rectanglePlane = sessionRef.current?.rectanglePlane;
-          if ((rectanglePlane || down.sessionAtDown?.rectanglePlane) && down.sessionAtDown !== sessionRef.current) return;
+          const drawingPlane = sessionRef.current?.centerArcPlane ?? sessionRef.current?.rectanglePlane;
+          if ((drawingPlane || down.sessionAtDown?.centerArcPlane || down.sessionAtDown?.rectanglePlane) &&
+              down.sessionAtDown !== sessionRef.current) return;
+          const componentPick = sessionRef.current?.commandName==="ComponentInsert" ||
+            down.sessionAtDown?.commandName==="ComponentInsert";
+          if(componentPick&&down.sessionAtDown!==sessionRef.current)return;
           if (axisLock.current && down.sessionAtDown !== axisLock.current.session) return;
           const surfacePick = sessionRef.current?.pickConstraint.kind === "surface-distance" ||
             down.sessionAtDown?.pickConstraint.kind === "surface-distance";
           if (surfacePick && down.sessionAtDown !== sessionRef.current) return;
           const pencilClick = down.interactionProfile === "sketchup" && sessionRef.current?.commandName === "Line";
-          const canReusePick = !surfacePick && !rectanglePlane && !axisLock.current && !down.facePlane &&
-            !pencilClick &&
+          const canReusePick = !surfacePick && !componentPick && !drawingPlane && !axisLock.current && !down.facePlane &&
+            !pencilClick && !packedProofScope.current.enabled &&
             cachedPick !== null &&
+            cachedPick.session === sessionRef.current &&
+            cachedPick.aids === aidsRef.current &&
             cachedPick.cplane === cplaneRef.current &&
             cachedPick.pane === down.pane &&
             cachedPick.cameraKey === pickCameraKey(down.pane) &&
@@ -5101,7 +5606,7 @@ export default function Viewport3D({
           const computed =
             canReusePick && cachedPick
               ? { point: cachedPick.point, snap: cachedPick.snap }
-              : computeInteractivePoint(e.clientX, e.clientY, down.pane, e.shiftKey, pencilClick);
+              : computeInteractivePoint(e.clientX, e.clientY, down.pane, e.shiftKey, pencilClick,true);
           const rimLookup=sketchPullRef.current?.rectangleRim;
           if(pencilClick && rimLookup && !axisLock.current && !e.shiftKey && down.pane==="perspective" &&
              layoutRef.current==="single" && !pencilReferenceClipped() && aidsRef.current.osnap) {
@@ -5141,16 +5646,31 @@ export default function Viewport3D({
       }
       if (down.startedOnGumball) return;
 
+      if (down.appearanceSample) {
+        if (dist < 5 && cb.onSampleMeshAppearance === down.appearanceSample) {
+          const pick=contextHitAt(e.clientX,e.clientY,down.pane,true);
+          down.appearanceSample(pick.kind==="picked"&&pick.type==="mesh"?pick.id:null);
+        }
+        return;
+      }
+
       const selectionKeys = {shiftKey:down.shiftKey,ctrlKey:down.selectionCtrlKey};
 
       /* Ctrl+Shift+Left-Click: Rhino sub-object face selection (exact shortcut). */
       if (((down as DownInfo).ctrlShift || nativeSubDRef.current.postSelect) && dist < 5) {
         const sub = pickSubObjectAt(e.clientX, e.clientY, down.pane);
+        if (!sub && down.edgeRecords === recordsRef.current && cb.onSelectComponentEdges &&
+            !sessionRef.current && !nativeSubDRef.current.postSelect && nativeSubDRef.current.mode === "edge") {
+          const target = singlePhysicalEdge(e.clientX, e.clientY, down.pane, wrap);
+          if (target) cb.onSelectComponentEdges([target], []);
+          return;
+        }
         cb.onSelectSubObject?.(sub, e.altKey, e.ctrlKey || e.metaKey);
         return;
       }
 
       if (dist < 5) {
+        if(!sessionRef.current)groupClicks.record(down.interactionGeneration);
         /* Left click pick: meshes AND curves; a closer curve hit wins.
            Reuse the pointerdown pick only for a stationary click at the
            exact same pixel with camera/records/locks/filter unchanged;
@@ -5222,6 +5742,19 @@ export default function Viewport3D({
         return;
       }
 
+      if (down.ctrlShift) {
+        if (down.marquee && down.edgeRecords === recordsRef.current && cb.onSelectComponentEdges &&
+            !sessionRef.current && !nativeSubDRef.current.postSelect &&
+            nativeSubDRef.current.mode !== "face" && nativeSubDRef.current.mode !== "vertex") {
+          const rect = wrap.getBoundingClientRect();
+          const hits = pickComponentEdges({
+            startX:down.relX, startY:down.relY, curX:e.clientX - rect.left, curY:e.clientY - rect.top,
+          }, down.pane);
+          if (hits.physical.length || hits.subd.length) cb.onSelectComponentEdges(hits.physical, hits.subd);
+        }
+        return;
+      }
+
       if (down.marquee && down.startedOnEmpty) {
         const rect = wrap.getBoundingClientRect();
         const ids = computeMarqueeSelection(
@@ -5280,8 +5813,20 @@ export default function Viewport3D({
     const onKeyDownGumballCopy = (e: KeyboardEvent) => {
       /* Q-9B: Esc clears temporary SmartPoints. */
       if (e.key === "Escape") {
+        if (downInfoRef.current?.edgeRecords && pointerOwner.cancel("canvas")) {
+          downInfoRef.current = null;
+          setMarquee(null);
+          updateControlsEnabled();
+        }
         if(pointerOwner.mode==="dragging") cancelHandleDrag();
         else cancelFaceDrag();
+        const down = downInfoRef.current;
+        if (down?.domOnlyMarquee && canPaintOnlyMarquee(down)) {
+          pointerOwner.cancel("canvas");
+          downInfoRef.current = null;
+          setMarquee(null);
+          updateControlsEnabled();
+        }
         if (downInfoRef.current) downInfoRef.current.orbitRecords = undefined;
         clearSmartTrackPoints();
         return;
@@ -5306,7 +5851,8 @@ export default function Viewport3D({
          (max 8, duplicates suppressed) at the current hovered pick. */
       if (smartTrackEnabledRef.current && sessionRef.current && !e.repeat) {
         const last = lastHoverPickRef.current;
-        const pt = last?.snap?.point ?? last?.point;
+        const pt = last?.aids === aidsRef.current && last.session === sessionRef.current
+          ? last.snap?.point ?? last.point : undefined;
         if (pt) {
           registerSmartPointLocal(
             [pt[0], pt[1], pt[2]],
@@ -5329,6 +5875,28 @@ export default function Viewport3D({
     };
 
     wrap.addEventListener("contextmenu", onContextMenu);
+    const stopProfileTransition=subscribeViewportInteractionTransition(()=>{
+      // Release/number entry from the previous controls must not publish a
+      // Gumball transform, even while the same group or block remains open.
+      cancelGumballNumericInput();
+      if(pointerOwner.mode==="dragging"){
+        cancelHandleDrag();
+        pointerOwner.cancel("gumball");
+      }
+      pointerOwner.cancel("canvas");
+      groupClicks.retire();
+      downInfoRef.current=null;
+      ctrlDollyRef.current=null;
+      orbitingRef.current=false;
+      finishGripDrag(); // completed move samples were already committed
+      lastHoverPickRef.current=null;
+      cancelAnimationFrame(refreshFrame);
+      setMarquee(null);
+      setHoverSnap(null);
+      setHoverScreen(null);
+      clearPickMarker();
+      updateControlsEnabled();
+    });
     wrap.addEventListener("pointerleave", onLeave);
     wrap.addEventListener("mousedown", onMouseDownCapture, true);
     wrap.addEventListener("keydown", onAxisKey);
@@ -5349,6 +5917,7 @@ export default function Viewport3D({
       cancelAnimationFrame(refreshFrame);
       wrap.removeEventListener("contextmenu", onContextMenu);
       clearPencilDwell();
+      stopProfileTransition();
       wrap.removeEventListener("pointerleave", onLeave);
       wrap.removeEventListener("mousedown", onMouseDownCapture, true);
       wrap.removeEventListener("keydown", onAxisKey);
@@ -5565,16 +6134,6 @@ export default function Viewport3D({
     </div>
   );
 
-  const marqueeRect = marquee
-    ? {
-        left: Math.min(marquee.startX, marquee.curX),
-        top: Math.min(marquee.startY, marquee.curY),
-        width: Math.abs(marquee.curX - marquee.startX),
-        height: Math.abs(marquee.curY - marquee.startY),
-        windowSelect: marquee.curX >= marquee.startX,
-      }
-    : null;
-
   const isInteractive = interactiveSession != null;
   const navigationHint = interactionProfile === "sketchup"
     ? isInteractive
@@ -5721,6 +6280,12 @@ export default function Viewport3D({
         onDragLeave={handleCadDragLeave}
         onDrop={handleCadDrop}
       />
+
+      {paintingWholeObject && <div role="status" data-whole-object-paint=""
+        style={{position:"absolute",bottom:18,left:"50%",transform:"translateX(-50%)",pointerEvents:"none",
+          background:"var(--bg-1)",color:"var(--text-1)",border:"1px solid var(--line)",padding:"6px 10px",borderRadius:4}}>
+        {language==="zh-CN"?"点击一个可编辑对象，涂整件对象。Esc 取消。":"Click one editable object to paint the whole object. Esc cancels."}
+      </div>}
 
       {/* Q-25B: scientific heatmap legend (bottom-right, dismissible) */}
       {showHeatmapLegend && heatmapMeta && (
@@ -5941,34 +6506,10 @@ export default function Viewport3D({
         })}
 
       {/* Rhino window / crossing selection marquee */}
-      {marqueeRect && (
-        <div
-          style={{
-            position: "absolute",
-            inset: 0,
-            overflow: "hidden",
-            pointerEvents: "none",
-            zIndex: 7,
-          }}
-        >
-          <div
-            style={{
-              position: "absolute",
-              left: marqueeRect.left,
-              top: marqueeRect.top,
-              width: marqueeRect.width,
-              height: marqueeRect.height,
-              border: marqueeRect.windowSelect
-                ? "1.5px solid rgba(56, 152, 255, 0.95)"
-                : "1.5px dashed rgba(64, 214, 128, 0.95)",
-              background: marqueeRect.windowSelect
-                ? "rgba(56, 152, 255, 0.12)"
-                : "rgba(64, 214, 128, 0.12)",
-              boxSizing: "border-box",
-            }}
-          />
-        </div>
-      )}
+      <div style={{ position: "absolute", inset: 0, overflow: "hidden", pointerEvents: "none", zIndex: 7 }}>
+        <div ref={marqueeOverlayRef} hidden aria-hidden="true" data-testid="viewport-marquee"
+          style={{ position: "absolute", boxSizing: "border-box" }} />
+      </div>
 
       {/* Interactive crosshair pick indicator */}
       {isInteractive && hoverScreen && (
@@ -6019,6 +6560,14 @@ export default function Viewport3D({
               background: "#fff",
             }}
           />
+        </div>
+      )}
+
+      {packedProofStatus && packedProofSupports && aids.osnap && (
+        <div className="vp-chip" role="status" data-packed-dxf-snap={packedProofStatus}
+          style={{position:"absolute",left:12,top:58,zIndex:9,pointerEvents:"none"}}>
+          {packedProofStatus==="preparing" ? (language==="zh-CN"?PREPARING_PACKED_CAD_SNAP.zh:PREPARING_PACKED_CAD_SNAP.en)
+            : (language==="zh-CN"?"对象捕捉已就绪":"Object snaps ready")}
         </div>
       )}
 
@@ -6331,8 +6880,7 @@ export default function Viewport3D({
 
       {!!cadLineReferences?.length && <div role="status" className="vp-chip"
         style={{position:"absolute",bottom:36,left:12,zIndex:7,pointerEvents:"none"}}>
-        {exactOrigins ? (isZh ? "精确模型中不显示 CAD 参照" : "CAD reference unavailable in exact mode")
-          : cadClipped ? (isZh ? "剖切时隐藏只读 CAD 参照" : "Read-only CAD reference hidden while clipping")
+        {cadClipped ? (isZh ? "剖切时隐藏只读 CAD 参照" : "Read-only CAD reference hidden while clipping")
           : cadRenderState === "failed" ? (isZh ? "CAD 参照显示失败，数据仍保留" : "CAD reference could not be displayed; data retained")
           : cadRenderState === "context-lost" ? (isZh ? "图形上下文已丢失，CAD 参照仍保留" : "Graphics context lost; CAD reference data retained")
           : cadRenderState === "ready" ? (isZh ? "只读 CAD 参照" : "Read-only CAD reference")
@@ -6389,6 +6937,10 @@ export default function Viewport3D({
         </div>
       )}
 
+      {!!physicalEdgeSelection?.length && <div role="status" className="vp-chip" data-testid="viewport-physical-edge-selection"
+        style={{position:"absolute",left:10,bottom:viewportLayout === "4view" ? 10 : 86,zIndex:6,pointerEvents:"none"}}>
+        {language === "zh-CN" ? `已选边：${physicalEdgeSelection.length}` : `Edges selected: ${physicalEdgeSelection.length}`}
+      </div>}
       {/* Active sub-object chip */}
       {subObjectSelection && pushPullSubLabel && (
         <div
@@ -6452,6 +7004,18 @@ export default function Viewport3D({
           fitAll={() => fitAllPanes(false)}
           fitSelected={fitSelectedPanes}
         />
+        <button
+          type="button"
+          className={`vp-pill vp-pill--action${showText ? " is-active" : ""}`}
+          aria-label={isZh ? "显示文字" : "Show text"}
+          aria-pressed={showText}
+          title={isZh
+            ? "切换视口文字显示；尺寸和引线保留，不修改工程"
+            : "Toggle text in this viewport; dimensions, leaders and project data are unchanged"}
+          onClick={() => setShowText(value => !value)}
+        >
+          {isZh ? (showText ? "文字" : "文字已隐藏") : (showText ? "Text" : "Text hidden")}
+        </button>
         {firstSelected && (
           <span className="vp-chip">
             <MousePointer2 size={11} /> {firstSelected.name || firstSelected.id}

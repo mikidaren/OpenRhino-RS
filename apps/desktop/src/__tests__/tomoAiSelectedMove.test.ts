@@ -1,6 +1,6 @@
 import { expect, it } from "vitest";
 import { planTomoAiLocal } from "../ai/tomoAiEngine";
-import { generateRhinoAIScript } from "../components/RhinoAIPanel";
+import { generateTomoAIScript } from "../components/TomoAIPanel";
 
 it.each([
   "移动当前选中的中间块",
@@ -12,7 +12,7 @@ it.each([
   const plan = planTomoAiLocal(prompt);
   expect(plan.commands).toEqual([]);
   expect(plan.notes.join(" ")).toContain("Move");
-  expect(generateRhinoAIScript(prompt)).toEqual([]);
+  expect(generateTomoAIScript(prompt)).toEqual([]);
 });
 
 it("does not swallow unrelated preview or visibility commands",()=>{

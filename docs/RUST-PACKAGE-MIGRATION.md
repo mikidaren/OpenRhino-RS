@@ -1,25 +1,48 @@
-# TOMO3D Rust 包名迁移计划
+# TOMO3D 命名迁移与回退
 
-**现在不用改依赖。** 产品和商业授权使用 TOMO3D。GitHub 仓库、Pages 地址、文件格式、已有项目和命令行入口不随品牌改名。下表右列是下一次主版本迁移的候选名称，不是已提供的别名或安装指令。
+本分支切换源码、可执行文件和 MCP 标识，不发布软件包，不改动 GitHub 仓库名、Pages 路径或[许可](../LICENSE)。Rhino、SketchUp、Grasshopper 等名称仍用于标明实际兼容对象。下面的命令面向从本仓库构建的版本，不代表同名软件包已在任何公共注册表发布。
 
-| 模块 | 当前 Cargo 包 | 目标包名 |
+## 构建与依赖
+
+旧的五个 Rust 包和路径使用 `openrhino-` 前缀。将 Cargo 路径、包名和 Rust 导入一起更新：
+
+| 模块 | 现在的包与路径 | Rust 导入或入口 |
 | --- | --- | --- |
-| 几何 | [`openrhino-geom`](../crates/openrhino-geom/Cargo.toml) | `tomo-geom` |
-| 曲面与实体 | [`openrhino-nurbs`](../crates/openrhino-nurbs/Cargo.toml) | `tomo-nurbs` |
-| 细分曲面 | [`openrhino-subd`](../crates/openrhino-subd/Cargo.toml) | `tomo-subd` |
-| 参数图 | [`openrhino-blueprint`](../crates/openrhino-blueprint/Cargo.toml) | `tomo-blueprint` |
-| 命令行 | [`openrhino-cli`](../crates/openrhino-cli/Cargo.toml) | `tomo-cli` |
+| 几何 | [tomo-geom](../crates/tomo-geom/Cargo.toml) | `tomo_geom` |
+| 曲面与实体 | [tomo-nurbs](../crates/tomo-nurbs/Cargo.toml) | `tomo_nurbs` |
+| 细分曲面 | [tomo-subd](../crates/tomo-subd/Cargo.toml) | `tomo_subd` |
+| 参数图 | [tomo-blueprint](../crates/tomo-blueprint/Cargo.toml) | `tomo_blueprint` |
+| 命令行 | [tomo-cli](../crates/tomo-cli/Cargo.toml) | `tomo3d` |
+| 桌面端 | [tomo-desktop](../apps/desktop/src-tauri/Cargo.toml) | `tomo_desktop_lib` |
 
-[根工作区](../Cargo.toml)的这五个包当前继承版本 `0.1.7`。工作区通过路径引用四个库，CLI 的二进制目标名为 `openrhino`。桌面包 `openrhino-desktop`、已有的 `tomo-cad` 和 `tomo-dxf-arc` 不在本次改名范围内。独立的 [WASM 包](../crates/tomo-kernel-wasm/Cargo.toml) 设置了 `publish = false`。上述五个包未显式设置该字段，这不能证明它们已发布或新名称可用。
+脚本中的旧二进制名 `openrhino` 改为 `tomo3d`，不再生成旧可执行文件。请确保 PATH 和编辑器没有指向旧构建目录。示例（在仓库根目录）：
 
-## 主版本切换
+```powershell
+cargo build -p tomo-cli --release
+.\target\release\tomo3d.exe cmd "Box 2 3 4" --json
+cargo test --workspace --exclude tomo-desktop
+```
 
-1. **先验证调用方。** 在迁移分支用 Cargo 依赖键试用新名称，例如在仓库根目录的工作区依赖中将几何库声明为 `tomo-geom = { package = "openrhino-geom", path = "crates/openrhino-geom" }`。试点成员只继承新键，源码使用 `tomo_geom`。这只改变该调用方的导入名，不会创建可下载的新包，也不会改变 `cargo -p` 所需的包名。
-2. **再切换实现。** 确认目标分发渠道的名称可用、发布权限和依赖版本后，将四个库的实现迁至新包。旧包名和旧路径保留薄兼容库，单向重导出同一份实现，逐项转发特性并验证宏和公开类型。禁止新库反向依赖旧库。已有 Git 固定提交不变，旧版本不会自动获得兼容层。
-3. **单独迁移 CLI。** 包名与可执行文件名分开处理。旧包和新包共用命令实现，保留 `openrhino` 入口和原有 MCP 配置，避免两个包安装同名二进制。待新入口验证通过，再更新快速入门并公告旧入口支持期限。
+## MCP 客户端
 
-## 验收与回退
+停止旧服务，替换客户端配置中的启动路径、服务别名和工具白名单，再重新发现工具。示例路径须替换为实际的绝对路径：
 
-- 分别构建旧、新和混合依赖的最小调用方。用 `cargo metadata` 和 `cargo tree -d` 核对实际解析结果；让旧入口创建的几何直接传给新入口，验证类型一致。核对默认及非默认特性、桌面端和 WASM 构建。
-- 对比旧脚本的退出码、JSON 输出与 MCP 握手；打开旧项目、编辑、保存并重开，核对几何、单位和拓扑标识。包名不能成为项目格式的版本号。
-- 任一项失败就保留旧包和旧入口为默认，撤回迁移分支的依赖切换并恢复已验证的版本锁定。若已发布，提供修复版本和回退指引，不覆盖已发版本。迁移不改变[开源许可](../LICENSE)或[商业授权条款](../LICENSE-COMMERCIAL.md)。
+```json
+{
+  "mcpServers": {
+    "tomo3d": {
+      "command": "C:\\TOMO3D\\target\\release\\tomo3d.exe",
+      "args": ["mcp"]
+    }
+  }
+}
+```
+
+`initialize` 返回的服务名为 `tomo3d`。将 `openrhino_*` 调用替换为 `tomo3d_catalog`、`tomo3d_eval`、`tomo3d_cmd`、`tomo3d_inspect`、`tomo3d_convert`、`tomo3d_render`、`tomo3d_animate`。工具参数不变；旧工具名不再分发。服务端不会改写客户端配置。
+
+## 文件与设置
+
+- 打开旧 `.openrhino.json`、旧工程头或独立 `.blueprint.json` 后，另存为 `.tomo3d.json`；新工程头的 `app` 为 `TOMO3D`。模式版本仍由文档内容决定。保留原件，旧客户端可能拒绝新工程头。不要靠手改后缀或版本号降级。
+- 同一浏览器来源下，视图、工作平面、图层、插件等偏好优先读新键，缺少时读旧键；保存只写新键。AI 提供方仅迁移已校验的非会话偏好。桌面应用标识改为 `dev.mikidaren.tomo3d`，不同 WebView 数据目录不会自动合并，请先导出项目并备份设置。
+- TypeScript 工程 API 使用 `Tomo3DProjectFile`、`deserializeTomo3DProject` 和 `serializeTomo3DProjectStrict`。插件类型使用 `Tomo3DPlugin`。AI 命令改为 `TomoAI`，原有命令宏仍可读取。
+- 回退时恢复旧构建、旧 MCP 配置和原件。新版本另存的编辑不会自动回写旧档。几何、单位、工程对象 ID 和底层几何协议不因产品改名而重写。

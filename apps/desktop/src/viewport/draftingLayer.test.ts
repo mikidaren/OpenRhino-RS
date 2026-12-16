@@ -39,3 +39,45 @@ it("retires each owned resource once, without touching borrowed resources or sta
     vi.unstubAllGlobals();
   }
 });
+
+it("keeps the CPU-only hit sphere raycast-equivalent along every axis", () => {
+  vi.stubGlobal("document", { createElement: () => ({ getContext: () => null }) });
+  const layer = new DraftingLayer();
+  const scene = new THREE.Scene();
+  const anchor = new THREE.Vector3(7, 12, 3);
+  try {
+    layer.replace(scene, [{
+      kind: "text", id: "placed note", value: "Match", height: 1.4,
+      insertion: { x: anchor.x, y: anchor.y, z: anchor.z },
+    }], "placed note");
+    scene.updateMatrixWorld(true);
+    const hit = layer.group!.getObjectByProperty("isMesh", true) as THREE.Mesh<THREE.SphereGeometry, THREE.MeshBasicMaterial>;
+    const sprite = layer.group!.getObjectByProperty("isSprite", true) as THREE.Sprite;
+    expect(sprite.material.visible).toBe(true);
+    expect(hit.visible).toBe(false);
+    expect(hit.material.visible).toBe(false);
+    expect(hit.geometry.parameters).toMatchObject({ radius: 0.9, widthSegments: 10, heightSegments: 8 });
+    expect(hit.position.toArray()).toEqual(anchor.toArray());
+    expect(hit.layers.mask).toBe(1);
+    expect(hit.userData).toMatchObject({ annotationId: "placed note", isHitHelper: true });
+
+    for (const offset of [
+      new THREE.Vector3(4, .21, .38), new THREE.Vector3(-.19, -4, .4), new THREE.Vector3(.33, -.4, 4),
+    ]) {
+      const view = new THREE.Raycaster(anchor.clone().add(offset), offset.clone().normalize().negate());
+      hit.visible = true; // Legacy material-only visibility.
+      const expected = view.intersectObject(hit).map(({ distance, point, faceIndex }) => ({ distance, point, faceIndex }));
+      hit.visible = false;
+      const actual = view.intersectObject(hit);
+      expect(expected.length).toBeGreaterThan(0);
+      expect(actual.map(({ distance, point, faceIndex }) => ({ distance, point, faceIndex }))).toEqual(expected);
+      expect(actual[0].object.userData.annotationId).toBe("placed note");
+    }
+    const otherLayer = new THREE.Raycaster(anchor.clone().add(new THREE.Vector3(0, 0, 4)), new THREE.Vector3(0, 0, -1));
+    otherLayer.layers.set(1);
+    expect(otherLayer.intersectObject(hit)).toEqual([]);
+  } finally {
+    layer.clear();
+    vi.unstubAllGlobals();
+  }
+});

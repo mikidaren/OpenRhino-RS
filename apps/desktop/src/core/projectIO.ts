@@ -1,3 +1,4 @@
+import { CANONICAL_PROJECT_SCHEMA_VERSION, REFERENCED_CANONICAL_PROJECT_SCHEMA_VERSION } from "./canonicalProjectSchema";
 import { checkExactProjectKeys, checkRetainedDxfProjectKeys } from "./exactProjectKeys";
 import { readRetainedDxfAssets, type RetainedDxfAssets } from "../cad/retainedDxfArchive";
 import { canonicalEnvelope } from "../app/rhino/canonicalArchive";
@@ -5,17 +6,17 @@ import type { CanonicalBody } from "../api/canonicalKernel";
 import { exactEnvelope, type ExactBox } from "../app/rhino/prismArchive";
 import { readBakeSource } from "./blueprint/bakeOwnership";
 /*
- * Q-16B: Full `.openrhino.json` v2 project save/load.
+ * Q-16B: Full `.tomo3d.json` v2 project save/load.
  *
  * A project file is a versioned, self-contained snapshot of the whole
- * OpenRhino-RS document: scene meshes/curves, layers, the Blueprint
+ * TOMO3D document: scene meshes/curves, layers, the Blueprint
  * graph, drafting annotations, the layout sheet, named views, the
  * construction plane, scene lights, display mode and Rhino options.
  *
- * `serializeOpenRhinoProject` sanitizes every number (NaN/Infinity
+ * `serializeTomo3DProject` sanitizes every number (NaN/Infinity
  * become 0) and fills defaults for ordinary v2 projects. Exact bodies
  * use v3 (one) or v4 (multiple); never fall back to an empty v2
- * file. `deserializeOpenRhinoProject` never throws: it accepts both
+ * file. `deserializeTomo3DProject` never throws: it accepts both
  * v2 project files and legacy v1 `.blueprint.json` files (a bare
  * BlueprintGraph, or a `{ schemaVersion: 1, blueprint, ... }`
  * wrapper), migrating the latter to the v2 shape, and reports
@@ -51,21 +52,23 @@ import type { ReferenceImage } from "./referenceImage";
 import { readSoftCreases } from "./geometry/subdSoftCrease";
 import type { SubDCage } from "./geometry/subd";
 
-// Keep ordinary projects readable by existing v2 clients. Older readers
+// Keep the v2 schema for ordinary projects; old clients may reject the new app tag. Older readers
 // must reject exact documents rather than editing only their display cache.
-export const OPENRHINO_PROJECT_SCHEMA_VERSION = 2;
+export const TOMO3D_PROJECT_SCHEMA_VERSION = 2;
 export const EXACT_PROJECT_SCHEMA_VERSION = 3;
 export const MULTI_EXACT_PROJECT_SCHEMA_VERSION = 4;
-export const CANONICAL_PROJECT_SCHEMA_VERSION = 5;
+export { CANONICAL_PROJECT_SCHEMA_VERSION, REFERENCED_CANONICAL_PROJECT_SCHEMA_VERSION };
 // Older readers must refuse instead of silently losing reference linework.
 export const RETAINED_DXF_PROJECT_SCHEMA_VERSION = 6;
 function exactSchema(value: unknown) {
   return value===EXACT_PROJECT_SCHEMA_VERSION || value===MULTI_EXACT_PROJECT_SCHEMA_VERSION;
 }
-export const OPENRHINO_PROJECT_APP = "OpenRhino-RS";
-export const OPENRHINO_PROJECT_EXTENSION = ".openrhino.json";
-/** TOMO3D (图谋) brand alias accepted on load; exports stay `.openrhino.json`. */
+export const TOMO3D_PROJECT_APP = "TOMO3D";
 export const TOMO3D_PROJECT_EXTENSION = ".tomo3d.json";
+/** Legacy headers are accepted on read only. Never rewrite arbitrary user data. */
+export function isTomo3DProjectApp(app: unknown): boolean {
+  return app === TOMO3D_PROJECT_APP || app === "OpenRhino-RS";
+}
 
 /* ------------------------------------------------------------------ */
 /* Structural stand-ins (identical shapes to the UI-owned types, kept */
@@ -73,7 +76,7 @@ export const TOMO3D_PROJECT_EXTENSION = ".tomo3d.json";
 /* ------------------------------------------------------------------ */
 
 /** Matches `BlueprintCommentGroup` in components/BlueprintCanvas. */
-export interface OpenRhinoCommentGroup {
+export interface Tomo3DCommentGroup {
   id: string;
   label: string;
   nodeIds: string[];
@@ -85,7 +88,7 @@ export interface OpenRhinoCommentGroup {
 }
 
 /** Matches `NamedViewBookmark` in components/NamedViewsPopover. */
-export interface OpenRhinoNamedView {
+export interface Tomo3DNamedView {
   id: string;
   name: string;
   position: [number, number, number];
@@ -94,14 +97,14 @@ export interface OpenRhinoNamedView {
 }
 
 /** Matches `ObjectGroup` in App.tsx (ids + memberIds alias for compatibility). */
-export interface OpenRhinoObjectGroup {
+export interface Tomo3DObjectGroup {
   name: string;
   ids: string[];
   memberIds?: string[];
 }
 
 /** Matches `BlockDef` in App.tsx. */
-export interface OpenRhinoBlockDef {
+export interface Tomo3DBlockDef {
   name: string;
   basePoint: [number, number, number];
   meshes: TriMeshData[];
@@ -109,7 +112,7 @@ export interface OpenRhinoBlockDef {
 }
 
 /** Matches `BlockInstance` in App.tsx (id/instanceId both written). */
-export interface OpenRhinoBlockInstance {
+export interface Tomo3DBlockInstance {
   id: string;
   instanceId?: string;
   blockName: string;
@@ -121,14 +124,14 @@ export interface OpenRhinoBlockInstance {
 }
 
 /** Saved edit cage keyed by the retained scene mesh ID. */
-export interface OpenRhinoSubDCage { meshId: string; cage: SubDCage }
+export interface Tomo3DSubDCage { meshId: string; cage: SubDCage }
 
-export interface OpenRhinoProjectFile {
+export interface Tomo3DProjectFile {
   exactBodies?: ExactBox[];
   canonicalBodies?: CanonicalBody[];
   cadLineReferences?: RetainedDxfAssets;
-  schemaVersion: 2 | 3 | 4 | 5 | 6;
-  app: "OpenRhino-RS";
+  schemaVersion: 2 | 3 | 4 | 5 | 6 | 8;
+  app: "TOMO3D";
   savedAt: string;
   name: string;
   meshes: TriMeshData[];
@@ -136,19 +139,19 @@ export interface OpenRhinoProjectFile {
   layers: LayerState[];
   activeLayer: string;
   blueprint: BlueprintGraph;
-  commentGroups?: OpenRhinoCommentGroup[];
+  commentGroups?: Tomo3DCommentGroup[];
   annotations?: DraftingAnnotation[];
   layoutSheet?: LayoutSheet;
-  namedViews?: OpenRhinoNamedView[];
+  namedViews?: Tomo3DNamedView[];
   cplane?: CPlaneState;
   lights?: SceneLight[];
   displayMode?: DisplayMode;
   options?: RhinoOptionsState;
   archPropsMap?: Record<string, ArchObjectProps>;
   historyLinks?: [string,string][];
-  groups?: OpenRhinoObjectGroup[];
-  blocks?: OpenRhinoBlockDef[];
-  blockInstances?: OpenRhinoBlockInstance[];
+  groups?: Tomo3DObjectGroup[];
+  blocks?: Tomo3DBlockDef[];
+  blockInstances?: Tomo3DBlockInstance[];
   sunStudy?: SunStudyState;
   layerStates?: SavedLayerState[];
   referenceImages?: ReferenceImage[];
@@ -156,11 +159,11 @@ export interface OpenRhinoProjectFile {
   hiddenCurveIds?: string[];
   lockedMeshIds?: string[];
   lockedCurveIds?: string[];
-  subdCages?: OpenRhinoSubDCage[];
+  subdCages?: Tomo3DSubDCage[];
 }
 
 /** Loose input accepted by the serializer (every field optional). */
-export interface OpenRhinoProjectState {
+export interface Tomo3DProjectState {
   exactBodies?: ExactBox[];
   canonicalBodies?: CanonicalBody[];
   cadLineReferences?: RetainedDxfAssets;
@@ -171,19 +174,19 @@ export interface OpenRhinoProjectState {
   layers?: LayerState[];
   activeLayer?: string;
   blueprint?: BlueprintGraph;
-  commentGroups?: OpenRhinoCommentGroup[];
+  commentGroups?: Tomo3DCommentGroup[];
   annotations?: DraftingAnnotation[];
   layoutSheet?: LayoutSheet;
-  namedViews?: OpenRhinoNamedView[];
+  namedViews?: Tomo3DNamedView[];
   cplane?: CPlaneState;
   lights?: SceneLight[];
   displayMode?: DisplayMode;
   options?: RhinoOptionsState;
   archPropsMap?: Record<string, ArchObjectProps>;
   historyLinks?: [string,string][];
-  groups?: OpenRhinoObjectGroup[];
-  blocks?: OpenRhinoBlockDef[];
-  blockInstances?: OpenRhinoBlockInstance[];
+  groups?: Tomo3DObjectGroup[];
+  blocks?: Tomo3DBlockDef[];
+  blockInstances?: Tomo3DBlockInstance[];
   sunStudy?: SunStudyState;
   layerStates?: SavedLayerState[];
   referenceImages?: ReferenceImage[];
@@ -191,11 +194,11 @@ export interface OpenRhinoProjectState {
   hiddenCurveIds?: string[];
   lockedMeshIds?: string[];
   lockedCurveIds?: string[];
-  subdCages?: OpenRhinoSubDCage[];
+  subdCages?: Tomo3DSubDCage[];
 }
 
-export type OpenRhinoDeserializeResult =
-  | { ok: true; project: OpenRhinoProjectFile; migratedFromV1: boolean }
+export type Tomo3DDeserializeResult =
+  | { ok: true; project: Tomo3DProjectFile; migratedFromV1: boolean }
   | { ok: false; error: string };
 
 /* ------------------------------------------------------------------ */
@@ -444,7 +447,7 @@ function sanitizeGraph(value: unknown, fallbackName: string): BlueprintGraph {
   };
 }
 
-function sanitizeCommentGroups(value: unknown): OpenRhinoCommentGroup[] | undefined {
+function sanitizeCommentGroups(value: unknown): Tomo3DCommentGroup[] | undefined {
   if (!Array.isArray(value)) return undefined;
   return (value as unknown[]).flatMap((entry, i) => {
     if (!isRecord(entry)) return [];
@@ -536,7 +539,7 @@ function sanitizeLayoutSheet(value: unknown): LayoutSheet | undefined {
   };
 }
 
-function sanitizeNamedViews(value: unknown): OpenRhinoNamedView[] | undefined {
+function sanitizeNamedViews(value: unknown): Tomo3DNamedView[] | undefined {
   if (!Array.isArray(value)) return undefined;
   return (value as unknown[]).flatMap((entry, i) => {
     if (!isRecord(entry)) return [];
@@ -709,9 +712,9 @@ function sanitizeStringArray(value: unknown): string[] {
   return [...new Set(value.filter((v): v is string => typeof v === "string" && v.length > 0))];
 }
 
-function sanitizeGroups(value: unknown): OpenRhinoObjectGroup[] | undefined {
+function sanitizeGroups(value: unknown): Tomo3DObjectGroup[] | undefined {
   if (!Array.isArray(value)) return undefined;
-  const out: OpenRhinoObjectGroup[] = [];
+  const out: Tomo3DObjectGroup[] = [];
   value.forEach((entry, i) => {
     if (!isRecord(entry)) return;
     const ids = sanitizeStringArray(entry["memberIds"] ?? entry["ids"]);
@@ -721,9 +724,9 @@ function sanitizeGroups(value: unknown): OpenRhinoObjectGroup[] | undefined {
   return out;
 }
 
-function sanitizeBlocks(value: unknown, fallbackLayer: string, strictColors: boolean): OpenRhinoBlockDef[] | undefined {
+function sanitizeBlocks(value: unknown, fallbackLayer: string, strictColors: boolean): Tomo3DBlockDef[] | undefined {
   if (!Array.isArray(value)) return undefined;
-  const out: OpenRhinoBlockDef[] = [];
+  const out: Tomo3DBlockDef[] = [];
   value.forEach((entry, i) => {
     if (!isRecord(entry)) return;
     const name = nonEmptyString(entry["name"]) ?? `Block ${i + 1}`;
@@ -742,9 +745,9 @@ function sanitizeBlocks(value: unknown, fallbackLayer: string, strictColors: boo
   return out;
 }
 
-function sanitizeBlockInstances(value: unknown): OpenRhinoBlockInstance[] | undefined {
+function sanitizeBlockInstances(value: unknown): Tomo3DBlockInstance[] | undefined {
   if (!Array.isArray(value)) return undefined;
-  const out: OpenRhinoBlockInstance[] = [];
+  const out: Tomo3DBlockInstance[] = [];
   value.forEach((entry, i) => {
     if (!isRecord(entry)) return;
     const id = nonEmptyString(entry["id"]) ?? nonEmptyString(entry["instanceId"]) ?? `block-${i + 1}`;
@@ -781,11 +784,11 @@ function sanitizeLayerStates(value: unknown): SavedLayerState[] | undefined {
 function sanitizeSubDCages(
   value: unknown,
   meshes: TriMeshData[],
-): OpenRhinoSubDCage[] | undefined {
+): Tomo3DSubDCage[] | undefined {
   if (!Array.isArray(value)) return undefined;
   const sceneById = new Map(meshes.map((mesh) => [mesh.id, mesh] as const));
   const seen = new Set<string>();
-  const cages: OpenRhinoSubDCage[] = [];
+  const cages: Tomo3DSubDCage[] = [];
   const asIndex = (index: unknown, vertexCount: number): index is number =>
     typeof index === "number" && Number.isInteger(index) && index >= 0 && index < vertexCount;
 
@@ -879,7 +882,7 @@ function buildProjectFrom(
   graphOverride?: unknown,
   historyMode: "save" | "open" = "open",
   strictColors = false,
-): OpenRhinoProjectFile {
+): Tomo3DProjectFile {
   const layers = sanitizeLayers(source["layers"]);
   const firstLayer = layers[0]?.name ?? "Default";
   const blueprint = sanitizeGraph(
@@ -906,9 +909,9 @@ function buildProjectFrom(
       })
     : [];
 
-  const project: OpenRhinoProjectFile = {
-    schemaVersion: OPENRHINO_PROJECT_SCHEMA_VERSION,
-    app: OPENRHINO_PROJECT_APP,
+  const project: Tomo3DProjectFile = {
+    schemaVersion: TOMO3D_PROJECT_SCHEMA_VERSION,
+    app: TOMO3D_PROJECT_APP,
     savedAt: sanitizeSavedAt(source["savedAt"]),
     name,
     meshes,
@@ -971,7 +974,22 @@ function buildProjectFrom(
   }
   project.layers = trimLayerOwners(layers, meshes, curves, project.hiddenMeshIds ?? [], project.hiddenCurveIds ?? [],
     project.lockedMeshIds ?? [], project.lockedCurveIds ?? []);
-  if (source["cadLineReferences"]!==undefined || source["schemaVersion"]===RETAINED_DXF_PROJECT_SCHEMA_VERSION) {
+  const version = source["schemaVersion"];
+  const combined = version===REFERENCED_CANONICAL_PROJECT_SCHEMA_VERSION ||
+    (version===undefined && source["canonicalBodies"]!==undefined && source["cadLineReferences"]!==undefined);
+  if (combined) {
+    if (source["exactBodies"]!==undefined) throw Error("Referenced canonical projects cannot include legacy exact bodies.");
+    const cadLineReferences = readRetainedDxfAssets(source["cadLineReferences"]);
+    if (!cadLineReferences.length) throw Error("Referenced canonical projects require retained CAD references.");
+    // Validate the canonical portion with the unchanged v5 bindings. In
+    // particular, no ordinary meshes, curves or editable CAD records join it.
+    project.canonicalBodies=canonicalEnvelope(source["canonicalBodies"],project,
+      {...source,schemaVersion:CANONICAL_PROJECT_SCHEMA_VERSION});
+    project.cadLineReferences=cadLineReferences;
+    project.schemaVersion=REFERENCED_CANONICAL_PROJECT_SCHEMA_VERSION;
+    return project;
+  }
+  if (source["cadLineReferences"]!==undefined || version===RETAINED_DXF_PROJECT_SCHEMA_VERSION) {
     const cadLineReferences=readRetainedDxfAssets(source["cadLineReferences"]);
     if (cadLineReferences.length) {
       if (source["canonicalBodies"]!==undefined || source["exactBodies"]!==undefined ||
@@ -994,9 +1012,9 @@ function buildProjectFrom(
 }
 
 /** Build a sanitized v2 project object from loose document state. */
-export function buildOpenRhinoProject(
-  state?: OpenRhinoProjectState | Partial<OpenRhinoProjectFile> | null,
-): OpenRhinoProjectFile {
+export function buildTomo3DProject(
+  state?: Tomo3DProjectState | Partial<Tomo3DProjectFile> | null,
+): Tomo3DProjectFile {
   const source: Record<string, unknown> = isRecord(state)
     ? (state as unknown as Record<string, unknown>)
     : {};
@@ -1005,7 +1023,7 @@ export function buildOpenRhinoProject(
 
 /** Formal save only. Validate before legacy normalization can replace invalid
  * coordinates, truncate indices or silently discard an authored cage. */
-export function serializeOpenRhinoProjectStrict(state: OpenRhinoProjectState): string {
+export function serializeTomo3DProjectStrict(state: Tomo3DProjectState): string {
   if (!state || typeof state !== "object" || Array.isArray(state)) throw Error("project: missing document snapshot");
   function list<T>(items: T[], path: string): T[] {
     if (!Array.isArray(items)) throw Error(path + ": expected array");
@@ -1079,7 +1097,7 @@ export function serializeOpenRhinoProjectStrict(state: OpenRhinoProjectState): s
       for (const [k,n] of list(f,field).entries()) index(n,cage.vertices.length,field+"["+k+"]");
     }
   }
-  // Do not use serializeOpenRhinoProject: its compatibility fallback is a blank project.
+  // Do not use serializeTomo3DProject: its compatibility fallback is a blank project.
   try {
     const file = buildProjectFrom(state as unknown as Record<string, unknown>, undefined, "save", true);
     if ((file.subdCages?.length ?? 0) !== subdCages.length) {
@@ -1095,23 +1113,24 @@ export function serializeOpenRhinoProjectStrict(state: OpenRhinoProjectState): s
 }
 
 /**
- * Serialize document state to a `.openrhino.json` v2 string.
+ * Serialize document state to a `.tomo3d.json` v2 string.
  * Legacy v2 sanitizes non-finite numbers. Exact projects must fail closed.
  */
-export function serializeOpenRhinoProject(
-  state?: OpenRhinoProjectState | Partial<OpenRhinoProjectFile> | null,
+export function serializeTomo3DProject(
+  state?: Tomo3DProjectState | Partial<Tomo3DProjectFile> | null,
 ): string {
   if (state && (state.cadLineReferences!==undefined || state.canonicalBodies!==undefined || state.exactBodies!==undefined ||
       ("schemaVersion" in state && (state.schemaVersion===CANONICAL_PROJECT_SCHEMA_VERSION ||
-        state.schemaVersion===RETAINED_DXF_PROJECT_SCHEMA_VERSION || exactSchema(state.schemaVersion)))))
-    return serializeOpenRhinoProjectStrict(state);
+        state.schemaVersion===RETAINED_DXF_PROJECT_SCHEMA_VERSION ||
+        state.schemaVersion===REFERENCED_CANONICAL_PROJECT_SCHEMA_VERSION || exactSchema(state.schemaVersion)))))
+    return serializeTomo3DProjectStrict(state);
   try {
-    return `${JSON.stringify(buildOpenRhinoProject(state), null, 2)}\n`;
+    return `${JSON.stringify(buildTomo3DProject(state), null, 2)}\n`;
   } catch {
     try {
       return `${JSON.stringify(buildProjectFrom({}), null, 2)}\n`;
     } catch {
-      return "{\"schemaVersion\":2,\"app\":\"OpenRhino-RS\"}\n";
+      return "{\"schemaVersion\":2,\"app\":\"TOMO3D\"}\n";
     }
   }
 }
@@ -1134,12 +1153,12 @@ function looksLikeBlueprintGraph(value: Record<string, unknown>): boolean {
 }
 
 /**
- * Parse a `.openrhino.json` v2 or exact v3 file — or migrate a legacy v1
+ * Parse a `.tomo3d.json` v2 or exact v3 file — or migrate a legacy v1
  * `.blueprint.json` file (bare BlueprintGraph, or a
  * `{ schemaVersion: 1, blueprint, ... }` wrapper) — into a v2
  * project. Never throws.
  */
-export function deserializeOpenRhinoProject(raw: string): OpenRhinoDeserializeResult {
+export function deserializeTomo3DProject(raw: string): Tomo3DDeserializeResult {
   try {
     if (typeof raw !== "string") {
       return { ok: false, error: "Project data must be a string." };
@@ -1174,27 +1193,32 @@ export function deserializeOpenRhinoProject(raw: string): OpenRhinoDeserializeRe
     // Only a missing version may use legacy graph detection. An explicit
     // malformed tag could otherwise lose unsupported data on the next Save.
     if (schemaVersion === null && Object.prototype.hasOwnProperty.call(parsed, "schemaVersion")) {
-      return { ok: false, error: "Invalid project schemaVersion (supported: 1, 2, exact 3/4/5, and CAD references 6)." };
+      return { ok: false, error: "Invalid project schemaVersion (supported: 1, 2, exact 3/4/5, CAD references 6, and referenced canonical 8)." };
     }
 
-    const canonical=parsed["schemaVersion"]===CANONICAL_PROJECT_SCHEMA_VERSION;
+    const combined=parsed["schemaVersion"]===REFERENCED_CANONICAL_PROJECT_SCHEMA_VERSION;
+    if (schemaVersion===REFERENCED_CANONICAL_PROJECT_SCHEMA_VERSION && !combined)
+      return {ok:false,error:"Referenced canonical projects require numeric schemaVersion 8."};
+    if (combined && app!==TOMO3D_PROJECT_APP)
+      return {ok:false,error:"Referenced canonical projects require the TOMO3D app tag."};
+    const canonical=combined || parsed["schemaVersion"]===CANONICAL_PROJECT_SCHEMA_VERSION;
     if (Object.prototype.hasOwnProperty.call(parsed,"canonicalBodies")!==canonical)
-      return {ok:false,error:"Numeric schemaVersion 5 requires canonicalBodies and vice versa."};
+      return {ok:false,error:"Numeric schemaVersion 5 or 8 requires canonicalBodies and vice versa."};
     const exact = exactSchema(parsed["schemaVersion"]);
     if (Object.prototype.hasOwnProperty.call(parsed,"exactBodies") !== exact) {
       return {ok:false,error:"Unsupported project: numeric schemaVersion 3/4 requires exactBodies and vice versa."};
     }
-    const retained=parsed["schemaVersion"]===RETAINED_DXF_PROJECT_SCHEMA_VERSION;
+    const retained=combined || parsed["schemaVersion"]===RETAINED_DXF_PROJECT_SCHEMA_VERSION;
     if (Object.prototype.hasOwnProperty.call(parsed,"cadLineReferences")!==retained ||
         (schemaVersion===RETAINED_DXF_PROJECT_SCHEMA_VERSION && !retained))
-      return {ok:false,error:"Numeric schemaVersion 6 requires cadLineReferences and vice versa."};
+      return {ok:false,error:"Numeric schemaVersion 6 or 8 requires cadLineReferences and vice versa."};
     if (canonical || exact) checkExactProjectKeys(raw);
     if (retained) checkRetainedDxfProjectKeys(raw);
-    if (schemaVersion === OPENRHINO_PROJECT_SCHEMA_VERSION || exact || canonical || retained) {
-      if (typeof app === "string" && app.length > 0 && app !== OPENRHINO_PROJECT_APP) {
+    if (schemaVersion === TOMO3D_PROJECT_SCHEMA_VERSION || exact || canonical || retained) {
+      if (typeof app === "string" && app.length > 0 && !isTomo3DProjectApp(app)) {
         return {
           ok: false,
-          error: `Unrecognized project app "${app}" (expected "${OPENRHINO_PROJECT_APP}").`,
+          error: `Unrecognized project app "${app}" (expected "${TOMO3D_PROJECT_APP}").`,
         };
       }
       validateBlockMembers(parsed["blockInstances"]);
@@ -1233,7 +1257,7 @@ export function deserializeOpenRhinoProject(raw: string): OpenRhinoDeserializeRe
         return {
           ok: false,
           error:
-            "Unrecognized project format: expected a v2 .openrhino.json project or a v1 .blueprint.json graph.",
+            "Unrecognized project format: expected a v2 .tomo3d.json project or a v1 .blueprint.json graph.",
         };
       }
       return {
@@ -1247,7 +1271,7 @@ export function deserializeOpenRhinoProject(raw: string): OpenRhinoDeserializeRe
       ok: false,
       error: `Unsupported TOMO3D project schemaVersion ${String(
         parsed["schemaVersion"],
-      )} (supported: 1, 2, exact 3/4/5, and CAD references 6).`,
+      )} (supported: 1, 2, exact 3/4/5, CAD references 6, and referenced canonical 8).`,
     };
   } catch (e) {
     return {
@@ -1261,20 +1285,20 @@ export function deserializeOpenRhinoProject(raw: string): OpenRhinoDeserializeRe
 /* filenames                                                           */
 /* ------------------------------------------------------------------ */
 
-/** True for `.openrhino.json` / `.tomo3d.json` / `.blueprint.json` project files. */
-export function isOpenRhinoProjectFileName(fileName: string): boolean {
-  return /\.(openrhino|tomo3d|blueprint)\.json$/i.test(fileName);
+/** True for `.tomo3d.json` / legacy `.openrhino.json` / `.blueprint.json` project files. */
+export function isTomo3DProjectFileName(fileName: string): boolean {
+  return /\.(tomo3d|openrhino|blueprint)\.json$/i.test(fileName);
 }
 
-/** Safe download filename for a project, e.g. `Tower.openrhino.json`. */
-export function openRhinoProjectFileName(name?: string | null): string {
+/** Safe download filename for a project, e.g. `Tower.tomo3d.json`. */
+export function tomo3DProjectFileName(name?: string | null): string {
   const cleaned = (typeof name === "string" ? name : "")
     .trim()
-    .replace(/\.(openrhino|tomo3d|blueprint)\.json$/i, "")
+    .replace(/\.(tomo3d|openrhino|blueprint)\.json$/i, "")
     .replace(/\.json$/i, "")
     .replace(/[\\/:*?"<>|]+/g, "-")
     .replace(/\s+/g, " ")
     .replace(/^[.\s]+|[.\s]+$/g, "")
     .trim();
-  return `${cleaned.length > 0 ? cleaned : "Untitled"}${OPENRHINO_PROJECT_EXTENSION}`;
+  return `${cleaned.length > 0 ? cleaned : "Untitled"}${TOMO3D_PROJECT_EXTENSION}`;
 }

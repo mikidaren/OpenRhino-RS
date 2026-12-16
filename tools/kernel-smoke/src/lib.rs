@@ -1,5 +1,5 @@
 // One wire contract and one Rust call path. Browser glue only transports UTF-8.
-use openrhino_nurbs::brep::{Prism, PrismError};
+use tomo_nurbs::brep::{Prism, PrismError};
 use serde::Deserialize;
 use serde_json::{json, Value};
 

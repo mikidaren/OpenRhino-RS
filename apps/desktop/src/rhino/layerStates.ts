@@ -1,3 +1,4 @@
+import { readBrandPreference } from "../core/brandStorage";
 /*
  * Rhino 9 Layer State Manager (pure TS, no React/DOM dependencies).
  *
@@ -43,7 +44,7 @@ export interface LayerStateStorage {
   setItem(key: string, value: string): void;
 }
 
-export const LAYER_STATE_STORAGE_KEY = "openrhino.layerStates.v1";
+export const LAYER_STATE_STORAGE_KEY = "tomo3d.layerStates.v1";
 export const ALL_VISIBLE_STATE_NAME = "All Visible";
 export const STRUCTURE_FOCUS_STATE_NAME = "Structure Focus";
 export const BUILT_IN_LAYER_STATE_NAMES: readonly string[] = [
@@ -363,7 +364,7 @@ function sanitizeState(value: unknown): SavedLayerState | null {
 export function loadLayerStates(storage: LayerStateStorage | null = defaultStorage()): SavedLayerState[] {
   if (!storage) return [];
   try {
-    const raw = storage.getItem(LAYER_STATE_STORAGE_KEY);
+    const raw = readBrandPreference(storage, LAYER_STATE_STORAGE_KEY);
     if (!raw) return [];
     const parsed: unknown = JSON.parse(raw);
     if (!Array.isArray(parsed)) return [];

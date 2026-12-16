@@ -1,5 +1,5 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
 fn main() {
-    openrhino_desktop_lib::run()
+    tomo_desktop_lib::run()
 }

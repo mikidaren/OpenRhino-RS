@@ -4,7 +4,7 @@
  * 3D truss stiffness FEA, thrust-network vaults, embodied-carbon LCA, funicular
  * vault shells, timber gridshells and SIMP topology optimisation.
  */
-import type { OpenRhinoPlugin, PluginManifest } from "./sdk";
+import type { Tomo3DPlugin, PluginManifest } from "./sdk";
 import type { CurveData, HeatmapMetadata, TriMeshData, Vec3 } from "../types/blueprint";
 import { clampInt, emptyCurveData, emptyMeshData, finiteOr, positiveOr } from "../core/geometry/math";
 import { makeBox, mergeMeshes } from "../core/geometry/meshBuilders";
@@ -489,5 +489,5 @@ export const structuralKarambaManifest: PluginManifest = {
   ],
 };
 
-export const structuralKarambaPlugin: OpenRhinoPlugin = { manifest: structuralKarambaManifest };
+export const structuralKarambaPlugin: Tomo3DPlugin = { manifest: structuralKarambaManifest };
 export default structuralKarambaPlugin;

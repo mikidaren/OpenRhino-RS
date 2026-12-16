@@ -1,7 +1,7 @@
 // Independently authored v2 fixtures: no app imports or captured projects.
 function project(name) {
   return {
-    schemaVersion: 2, app: "OpenRhino-RS", name,
+    schemaVersion: 2, app: "TOMO3D", name,
     blueprint: { version: "1.0", name, nodes: [], wires: [] },
     layers: [{ name: "Default", color: [166, 176, 186] }],
     activeLayer: "Default", meshes: [], curves: [],

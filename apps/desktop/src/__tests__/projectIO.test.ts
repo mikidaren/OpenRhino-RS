@@ -1,5 +1,5 @@
 /*
- * Q-16B: `.openrhino.json` v2 project serializer/deserializer.
+ * Q-16B: `.tomo3d.json` v2 project serializer/deserializer.
  *
  * Covers the v2 envelope, NaN/Infinity sanitization, round-trip of
  * the full scene (meshes, curves, layers, blueprint, annotations,
@@ -8,14 +8,14 @@
  */
 import { describe, expect, it, vi } from "vitest";
 import {
-  OPENRHINO_PROJECT_SCHEMA_VERSION,
-  buildOpenRhinoProject,
-  deserializeOpenRhinoProject,
-  isOpenRhinoProjectFileName,
-  openRhinoProjectFileName,
-  serializeOpenRhinoProject,
-  serializeOpenRhinoProjectStrict,
-  type OpenRhinoProjectState,
+  TOMO3D_PROJECT_SCHEMA_VERSION,
+  buildTomo3DProject,
+  deserializeTomo3DProject,
+  isTomo3DProjectFileName,
+  tomo3DProjectFileName,
+  serializeTomo3DProject,
+  serializeTomo3DProjectStrict,
+  type Tomo3DProjectState,
 } from "../core/projectIO";
 import type { BlueprintGraph, CurveData, TriMeshData } from "../types/blueprint";
 
@@ -80,7 +80,7 @@ function sampleGraph(): BlueprintGraph {
   };
 }
 
-function sampleState(): OpenRhinoProjectState {
+function sampleState(): Tomo3DProjectState {
   return {
     name: "Tower Project",
     savedAt: "2026-01-02T03:04:05.000Z",
@@ -140,13 +140,13 @@ function parseSerialized(text: string): Record<string, unknown> {
 
 describe("projectIO v2 envelope", () => {
   it("exports schema version 2", () => {
-    expect(OPENRHINO_PROJECT_SCHEMA_VERSION).toBe(2);
+    expect(TOMO3D_PROJECT_SCHEMA_VERSION).toBe(2);
   });
 
   it("serializes a full v2 envelope", () => {
-    const parsed = parseSerialized(serializeOpenRhinoProject(sampleState()));
+    const parsed = parseSerialized(serializeTomo3DProject(sampleState()));
     expect(parsed["schemaVersion"]).toBe(2);
-    expect(parsed["app"]).toBe("OpenRhino-RS");
+    expect(parsed["app"]).toBe("TOMO3D");
     expect(parsed["name"]).toBe("Tower Project");
     expect(typeof parsed["savedAt"]).toBe("string");
     expect(Number.isFinite(Date.parse(parsed["savedAt"] as string))).toBe(true);
@@ -159,24 +159,24 @@ describe("projectIO v2 envelope", () => {
 
   it("preserves a valid savedAt and replaces an invalid one", () => {
     const good = parseSerialized(
-      serializeOpenRhinoProject({ ...sampleState(), savedAt: "2020-05-06T07:08:09.000Z" }),
+      serializeTomo3DProject({ ...sampleState(), savedAt: "2020-05-06T07:08:09.000Z" }),
     );
     expect(good["savedAt"]).toBe("2020-05-06T07:08:09.000Z");
-    const bad = parseSerialized(serializeOpenRhinoProject({ savedAt: "not-a-date" }));
+    const bad = parseSerialized(serializeTomo3DProject({ savedAt: "not-a-date" }));
     expect(Number.isFinite(Date.parse(bad["savedAt"] as string))).toBe(true);
   });
 
   it("defaults the project name from the blueprint, then to Untitled", () => {
-    expect(parseSerialized(serializeOpenRhinoProject({ blueprint: sampleGraph() }))["name"]).toBe(
+    expect(parseSerialized(serializeTomo3DProject({ blueprint: sampleGraph() }))["name"]).toBe(
       "Tower Blueprint",
     );
-    expect(parseSerialized(serializeOpenRhinoProject({}))["name"]).toBe("Untitled");
-    expect(parseSerialized(serializeOpenRhinoProject(null))["name"]).toBe("Untitled");
-    expect(parseSerialized(serializeOpenRhinoProject(undefined))["name"]).toBe("Untitled");
+    expect(parseSerialized(serializeTomo3DProject({}))["name"]).toBe("Untitled");
+    expect(parseSerialized(serializeTomo3DProject(null))["name"]).toBe("Untitled");
+    expect(parseSerialized(serializeTomo3DProject(undefined))["name"]).toBe("Untitled");
   });
 
   it("always produces a parseable minimal project for empty state", () => {
-    const result = deserializeOpenRhinoProject(serializeOpenRhinoProject({}));
+    const result = deserializeTomo3DProject(serializeTomo3DProject({}));
     expect(result.ok).toBe(true);
     if (result.ok) {
       expect(result.migratedFromV1).toBe(false);
@@ -200,7 +200,7 @@ describe("projectIO sanitization", () => {
       [Number.NaN, Infinity, 1],
       [-Infinity, 2, 3],
     ];
-    const text = serializeOpenRhinoProject({ meshes: [mesh] });
+    const text = serializeTomo3DProject({ meshes: [mesh] });
     expect(text).not.toContain("NaN");
     expect(text).not.toContain("Infinity");
     const parsed = parseSerialized(text);
@@ -216,8 +216,8 @@ describe("projectIO sanitization", () => {
     curve.points = [{ x: Number.NaN, y: Infinity, z: -Infinity }];
     const graph = sampleGraph();
     graph.nodes[0]!.params["width"] = { kind: "Float", value: Number.NaN };
-    const result = deserializeOpenRhinoProject(
-      serializeOpenRhinoProject({ curves: [curve], blueprint: graph }),
+    const result = deserializeTomo3DProject(
+      serializeTomo3DProject({ curves: [curve], blueprint: graph }),
     );
     expect(result.ok).toBe(true);
     if (result.ok) {
@@ -233,8 +233,8 @@ describe("projectIO sanitization", () => {
     const state = {
       meshes: [{ positions: [[1, 2, 3]] }, "junk", null, { id: "", name: 42 }],
       layers: [{ name: "Default", color: [1, 2, 3] }],
-    } as unknown as OpenRhinoProjectState;
-    const result = deserializeOpenRhinoProject(serializeOpenRhinoProject(state));
+    } as unknown as Tomo3DProjectState;
+    const result = deserializeTomo3DProject(serializeTomo3DProject(state));
     expect(result.ok).toBe(true);
     if (result.ok) {
       expect(result.project.meshes).toHaveLength(2);
@@ -248,20 +248,20 @@ describe("projectIO sanitization", () => {
   it("truncates float indices and zeroes invalid indices", () => {
     const mesh = sampleMesh();
     mesh.indices = [0.9, -1.2, Number.NaN] as unknown as number[];
-    const result = deserializeOpenRhinoProject(serializeOpenRhinoProject({ meshes: [mesh] }));
+    const result = deserializeTomo3DProject(serializeTomo3DProject({ meshes: [mesh] }));
     expect(result.ok).toBe(true);
     if (result.ok) expect(result.project.meshes[0]?.indices).toEqual([0, -1, 0]);
   });
 
   it("falls back to Polyline for invalid curve kinds", () => {
     const curve = { ...sampleCurve(), kind: "BogusKind" } as unknown as CurveData;
-    const result = deserializeOpenRhinoProject(serializeOpenRhinoProject({ curves: [curve] }));
+    const result = deserializeTomo3DProject(serializeTomo3DProject({ curves: [curve] }));
     expect(result.ok).toBe(true);
     if (result.ok) expect(result.project.curves[0]?.kind).toBe("Polyline");
   });
 
   it("dedupes layers and falls back when the active layer is absent", () => {
-    const project = buildOpenRhinoProject({
+    const project = buildTomo3DProject({
       layers: [
         { name: "Default", color: [1, 2, 3] },
         { name: "Default", color: [9, 9, 9] },
@@ -275,8 +275,8 @@ describe("projectIO sanitization", () => {
   });
 
   it("omits an invalid display mode instead of inventing one", () => {
-    const state = { displayMode: "bogus" } as unknown as OpenRhinoProjectState;
-    const project = buildOpenRhinoProject(state);
+    const state = { displayMode: "bogus" } as unknown as Tomo3DProjectState;
+    const project = buildTomo3DProject(state);
     expect(project.displayMode).toBeUndefined();
     expect("displayMode" in project).toBe(false);
   });
@@ -284,8 +284,8 @@ describe("projectIO sanitization", () => {
   it("survives circular references in options", () => {
     const options: Record<string, unknown> = { units: "mm" };
     options["self"] = options;
-    const state = { options } as unknown as OpenRhinoProjectState;
-    const text = serializeOpenRhinoProject(state);
+    const state = { options } as unknown as Tomo3DProjectState;
+    const text = serializeTomo3DProject(state);
     const parsed = parseSerialized(text);
     const opts = parsed["options"] as Record<string, unknown>;
     expect(opts["units"]).toBe("mm");
@@ -293,8 +293,8 @@ describe("projectIO sanitization", () => {
   });
 
   it("normalizes a non-unit CPlane basis to orthonormal axes", () => {
-    const result = deserializeOpenRhinoProject(
-      serializeOpenRhinoProject({
+    const result = deserializeTomo3DProject(
+      serializeTomo3DProject({
         cplane: { name: "Skew", origin: [1, 2, 3], xAxis: [2, 0, 0], yAxis: [0, 5, 0] },
       }),
     );
@@ -308,7 +308,7 @@ describe("projectIO sanitization", () => {
   });
 
   it("repairs a degenerate (parallel-axis) CPlane", () => {
-    const project = buildOpenRhinoProject({
+    const project = buildTomo3DProject({
       cplane: { name: "Bad", origin: [0, 0, 0], xAxis: [1, 0, 0], yAxis: [3, 0, 0] },
     });
     expect(project.cplane).toBeDefined();
@@ -322,8 +322,8 @@ describe("projectIO sanitization", () => {
   it("sanitizes lights: invalid kind and NaN intensity fall back to defaults", () => {
     const lights = [
       { id: "l9", kind: "Laser", intensity: Number.NaN, distance: -5, angleDeg: 999 },
-    ] as unknown as OpenRhinoProjectState["lights"];
-    const project = buildOpenRhinoProject({ lights });
+    ] as unknown as Tomo3DProjectState["lights"];
+    const project = buildTomo3DProject({ lights });
     expect(project.lights).toHaveLength(1);
     expect(project.lights?.[0]?.kind).toBe("PointLight");
     expect(project.lights?.[0]?.intensity).toBe(1.2);
@@ -337,8 +337,8 @@ describe("projectIO sanitization", () => {
       { id: "bad-kind", kind: "nope" },
       { kind: "dot", position: { x: 0, y: 0, z: 0 }, radius: 1 },
       "junk",
-    ] as unknown as OpenRhinoProjectState["annotations"];
-    const result = deserializeOpenRhinoProject(serializeOpenRhinoProject({ annotations }));
+    ] as unknown as Tomo3DProjectState["annotations"];
+    const result = deserializeTomo3DProject(serializeTomo3DProject({ annotations }));
     expect(result.ok).toBe(true);
     if (result.ok) {
       expect(result.project.annotations).toHaveLength(1);
@@ -348,7 +348,7 @@ describe("projectIO sanitization", () => {
   });
 
   it("fills missing ids on named views and comment groups", () => {
-    const project = buildOpenRhinoProject({
+    const project = buildTomo3DProject({
       namedViews: [{ name: "A", position: [0, 0, 10], target: [0, 0, 0], createdAt: 7 } as never],
       commentGroups: [{ label: "G", nodeIds: ["n1"], x: 1, y: 2, width: 3, height: 4 } as never],
     });
@@ -359,8 +359,8 @@ describe("projectIO sanitization", () => {
   });
 
   it("defaults an invalid layout sheet paper size to A4 with one detail", () => {
-    const layoutSheet = { paperSize: "Tabloid", details: [] } as unknown as OpenRhinoProjectState["layoutSheet"];
-    const project = buildOpenRhinoProject({ layoutSheet });
+    const layoutSheet = { paperSize: "Tabloid", details: [] } as unknown as Tomo3DProjectState["layoutSheet"];
+    const project = buildTomo3DProject({ layoutSheet });
     expect(project.layoutSheet?.paperSize).toBe("A4");
     expect(project.layoutSheet?.details).toHaveLength(1);
     expect(project.layoutSheet?.details[0]?.view).toBe("top");
@@ -375,12 +375,12 @@ describe("projectIO v2 round-trip", () => {
   it("keeps intentionally blank drawing title fields on save and reopen", () => {
     const state = sampleState();
     const layoutSheet = { ...state.layoutSheet!, project: "", drawingNo: "", date: "", scale: "" };
-    const result = deserializeOpenRhinoProject(serializeOpenRhinoProject({ ...state, layoutSheet }));
+    const result = deserializeTomo3DProject(serializeTomo3DProject({ ...state, layoutSheet }));
     expect(result.ok && result.project.layoutSheet).toEqual(layoutSheet);
   });
   it("round-trips the full scene state", () => {
     const state = sampleState();
-    const result = deserializeOpenRhinoProject(serializeOpenRhinoProject(state));
+    const result = deserializeTomo3DProject(serializeTomo3DProject(state));
     expect(result.ok).toBe(true);
     if (!result.ok) return;
     expect(result.migratedFromV1).toBe(false);
@@ -405,7 +405,7 @@ describe("projectIO v2 round-trip", () => {
   it("keeps v2 minimal files (no optional sections) valid", () => {
     const raw = JSON.stringify({
       schemaVersion: 2,
-      app: "OpenRhino-RS",
+      app: "TOMO3D",
       savedAt: "2026-01-01T00:00:00.000Z",
       name: "Minimal",
       meshes: [],
@@ -414,7 +414,7 @@ describe("projectIO v2 round-trip", () => {
       activeLayer: "Dirty",
       blueprint: sampleGraph(),
     });
-    const result = deserializeOpenRhinoProject(raw);
+    const result = deserializeTomo3DProject(raw);
     expect(result.ok).toBe(true);
     if (result.ok) {
       expect(result.project.activeLayer).toBe("Dirty");
@@ -432,12 +432,12 @@ describe("projectIO v2 round-trip", () => {
 describe("projectIO v1 migration", () => {
   it("migrates a bare .blueprint.json graph", () => {
     const raw = JSON.stringify(sampleGraph());
-    const result = deserializeOpenRhinoProject(raw);
+    const result = deserializeTomo3DProject(raw);
     expect(result.ok).toBe(true);
     if (!result.ok) return;
     expect(result.migratedFromV1).toBe(true);
     expect(result.project.schemaVersion).toBe(2);
-    expect(result.project.app).toBe("OpenRhino-RS");
+    expect(result.project.app).toBe("TOMO3D");
     expect(result.project.name).toBe("Tower Blueprint");
     expect(result.project.blueprint).toEqual(sampleGraph());
     expect(result.project.meshes).toEqual([]);
@@ -447,7 +447,7 @@ describe("projectIO v1 migration", () => {
   it("preserves null node labels from v1 graphs", () => {
     const graph = sampleGraph();
     graph.nodes[0]!.label = null;
-    const result = deserializeOpenRhinoProject(JSON.stringify(graph));
+    const result = deserializeTomo3DProject(JSON.stringify(graph));
     expect(result.ok).toBe(true);
     if (result.ok) expect(result.project.blueprint.nodes[0]?.label).toBeNull();
   });
@@ -463,7 +463,7 @@ describe("projectIO v1 migration", () => {
       blueprint: sampleGraph(),
       displayMode: "wireframe",
     });
-    const result = deserializeOpenRhinoProject(raw);
+    const result = deserializeTomo3DProject(raw);
     expect(result.ok).toBe(true);
     if (!result.ok) return;
     expect(result.migratedFromV1).toBe(true);
@@ -480,7 +480,7 @@ describe("projectIO v1 migration", () => {
       nodes: [{ id: "n1", kind: "event.on_build" }],
       wires: [],
     });
-    const result = deserializeOpenRhinoProject(raw);
+    const result = deserializeTomo3DProject(raw);
     expect(result.ok).toBe(true);
     if (result.ok) {
       expect(result.project.blueprint.nodes[0]?.params).toEqual({});
@@ -495,32 +495,32 @@ describe("projectIO v1 migration", () => {
 
 describe("projectIO errors", () => {
   it("rejects invalid JSON", () => {
-    const result = deserializeOpenRhinoProject("{not json");
+    const result = deserializeTomo3DProject("{not json");
     expect(result.ok).toBe(false);
     if (!result.ok) expect(result.error).toMatch(/Invalid JSON/);
   });
 
   it("rejects empty and whitespace-only input", () => {
-    expect(deserializeOpenRhinoProject("").ok).toBe(false);
-    expect(deserializeOpenRhinoProject("   \n  ").ok).toBe(false);
+    expect(deserializeTomo3DProject("").ok).toBe(false);
+    expect(deserializeTomo3DProject("   \n  ").ok).toBe(false);
   });
 
   it("rejects non-object JSON documents", () => {
     for (const raw of ["[1,2,3]", "42", "\"hello\"", "null", "true"]) {
-      expect(deserializeOpenRhinoProject(raw).ok).toBe(false);
+      expect(deserializeTomo3DProject(raw).ok).toBe(false);
     }
   });
 
   it("rejects unsupported schema versions", () => {
-    const result = deserializeOpenRhinoProject(
-      JSON.stringify({ schemaVersion: 3, app: "OpenRhino-RS" }),
+    const result = deserializeTomo3DProject(
+      JSON.stringify({ schemaVersion: 3, app: "TOMO3D" }),
     );
     expect(result.ok).toBe(false);
     if (!result.ok) expect(result.error).toMatch(/Unsupported.*3/);
   });
 
   it("rejects a v2 file from a different app", () => {
-    const result = deserializeOpenRhinoProject(
+    const result = deserializeTomo3DProject(
       JSON.stringify({ schemaVersion: 2, app: "OtherApp", blueprint: sampleGraph() }),
     );
     expect(result.ok).toBe(false);
@@ -528,21 +528,21 @@ describe("projectIO errors", () => {
   });
 
   it("rejects a bare object with no graph and no project fields", () => {
-    expect(deserializeOpenRhinoProject("{}").ok).toBe(false);
-    expect(deserializeOpenRhinoProject(JSON.stringify({ hello: "world" })).ok).toBe(false);
+    expect(deserializeTomo3DProject("{}").ok).toBe(false);
+    expect(deserializeTomo3DProject(JSON.stringify({ hello: "world" })).ok).toBe(false);
   });
 
   it("never throws on hostile non-string input", () => {
     for (const junk of [undefined, null, 42, {}, []] as unknown[]) {
-      expect(() => deserializeOpenRhinoProject(junk as string)).not.toThrow();
-      expect(deserializeOpenRhinoProject(junk as string).ok).toBe(false);
+      expect(() => deserializeTomo3DProject(junk as string)).not.toThrow();
+      expect(deserializeTomo3DProject(junk as string).ok).toBe(false);
     }
   });
 
   it("repairs malformed v2 sections instead of failing", () => {
     const raw = JSON.stringify({
       schemaVersion: 2,
-      app: "OpenRhino-RS",
+      app: "TOMO3D",
       meshes: "nope",
       curves: 17,
       layers: null,
@@ -550,7 +550,7 @@ describe("projectIO errors", () => {
       displayMode: "bogus",
       cplane: { name: 5 },
     });
-    const result = deserializeOpenRhinoProject(raw);
+    const result = deserializeTomo3DProject(raw);
     expect(result.ok).toBe(true);
     if (result.ok) {
       expect(result.project.meshes).toEqual([]);
@@ -567,26 +567,26 @@ describe("projectIO errors", () => {
 /* ------------------------------------------------------------------ */
 
 describe("projectIO filenames", () => {
-  it("builds .openrhino.json names and strips existing extensions", () => {
-    expect(openRhinoProjectFileName("Tower")).toBe("Tower.openrhino.json");
-    expect(openRhinoProjectFileName("Tower.openrhino.json")).toBe("Tower.openrhino.json");
-    expect(openRhinoProjectFileName("old.blueprint.json")).toBe("old.openrhino.json");
-    expect(openRhinoProjectFileName("plain.json")).toBe("plain.openrhino.json");
+  it("builds .tomo3d.json names and strips existing extensions", () => {
+    expect(tomo3DProjectFileName("Tower")).toBe("Tower.tomo3d.json");
+    expect(tomo3DProjectFileName("Tower.tomo3d.json")).toBe("Tower.tomo3d.json");
+    expect(tomo3DProjectFileName("old.blueprint.json")).toBe("old.tomo3d.json");
+    expect(tomo3DProjectFileName("plain.json")).toBe("plain.tomo3d.json");
   });
 
   it("sanitizes illegal filename characters and falls back to Untitled", () => {
-    expect(openRhinoProjectFileName("a/b:c*d")).toBe("a-b-c-d.openrhino.json");
-    expect(openRhinoProjectFileName("")).toBe("Untitled.openrhino.json");
-    expect(openRhinoProjectFileName(null)).toBe("Untitled.openrhino.json");
-    expect(openRhinoProjectFileName(undefined)).toBe("Untitled.openrhino.json");
+    expect(tomo3DProjectFileName("a/b:c*d")).toBe("a-b-c-d.tomo3d.json");
+    expect(tomo3DProjectFileName("")).toBe("Untitled.tomo3d.json");
+    expect(tomo3DProjectFileName(null)).toBe("Untitled.tomo3d.json");
+    expect(tomo3DProjectFileName(undefined)).toBe("Untitled.tomo3d.json");
   });
 
   it("recognizes project file names", () => {
-    expect(isOpenRhinoProjectFileName("x.openrhino.json")).toBe(true);
-    expect(isOpenRhinoProjectFileName("x.blueprint.json")).toBe(true);
-    expect(isOpenRhinoProjectFileName("X.OPENRHINO.JSON")).toBe(true);
-    expect(isOpenRhinoProjectFileName("model.obj")).toBe(false);
-    expect(isOpenRhinoProjectFileName("scene.json")).toBe(false);
+    expect(isTomo3DProjectFileName("x.tomo3d.json")).toBe(true);
+    expect(isTomo3DProjectFileName("x.blueprint.json")).toBe(true);
+    expect(isTomo3DProjectFileName("X.TOMO3D.JSON")).toBe(true);
+    expect(isTomo3DProjectFileName("model.obj")).toBe(false);
+    expect(isTomo3DProjectFileName("scene.json")).toBe(false);
   });
 });
 
@@ -594,36 +594,36 @@ describe("S1 strict project save", () => {
   const windowScene = () => ({ meshes:[{...sampleMesh(),name:"Window"}], curves:[sampleCurve()] });
   it("preserves window and profile IDs, layers and geometry; permits intentional empty projects", () => {
     for (const state of [windowScene(), {meshes:[],curves:[]}]) {
-      const reopened = deserializeOpenRhinoProject(serializeOpenRhinoProjectStrict(state));
+      const reopened = deserializeTomo3DProject(serializeTomo3DProjectStrict(state));
       expect(reopened).toMatchObject({ok:true,project:state});
     }
   });
   it("pinpoints invalid coordinates before sanitization", () => {
     const state = windowScene();
     state.meshes[0].positions[2][1] = NaN;
-    expect(()=>serializeOpenRhinoProjectStrict(state)).toThrow(/mesh-1.*positions\[2\]\[1\]/);
+    expect(()=>serializeTomo3DProjectStrict(state)).toThrow(/mesh-1.*positions\[2\]\[1\]/);
     expect(state.meshes[0].positions[2][1]).toBeNaN();
     state.meshes[0].positions[2][1] = 10;
     state.curves[0].points[0].x = Infinity;
-    expect(()=>serializeOpenRhinoProjectStrict(state)).toThrow(/crv-1.*points\[0\].x/);
+    expect(()=>serializeTomo3DProjectStrict(state)).toThrow(/crv-1.*points\[0\].x/);
   });
   it("rejects invalid indices, same-kind duplicate IDs and dangling required references", () => {
     const s = windowScene();
     for (const n of [3,-1,1.5,NaN]) {
       const mesh = {...sampleMesh(),indices:[0,1,n]};
-      expect(()=>serializeOpenRhinoProjectStrict({meshes:[mesh]})).toThrow(/indices\[2\]/);
+      expect(()=>serializeTomo3DProjectStrict({meshes:[mesh]})).toThrow(/indices\[2\]/);
     }
-    expect(()=>serializeOpenRhinoProjectStrict({meshes:[...s.meshes,sampleMesh()]})).toThrow(/meshes\[1\].id/);
-    expect(()=>serializeOpenRhinoProjectStrict({curves:[...s.curves,sampleCurve()]})).toThrow(/curves\[1\].id/);
-    expect(()=>serializeOpenRhinoProjectStrict({ ...s,subdCages:[{meshId:"missing",cage:null!}] })).toThrow(/meshId/);
+    expect(()=>serializeTomo3DProjectStrict({meshes:[...s.meshes,sampleMesh()]})).toThrow(/meshes\[1\].id/);
+    expect(()=>serializeTomo3DProjectStrict({curves:[...s.curves,sampleCurve()]})).toThrow(/curves\[1\].id/);
+    expect(()=>serializeTomo3DProjectStrict({ ...s,subdCages:[{meshId:"missing",cage:null!}] })).toThrow(/meshId/);
     s.curves[0].id=s.meshes[0].id;
-    expect(()=>serializeOpenRhinoProjectStrict(s)).not.toThrow();
+    expect(()=>serializeTomo3DProjectStrict(s)).not.toThrow();
   });
   it("does not return a blank project on a serializer exception", () => {
     const state = windowScene();
     const spy = vi.spyOn(JSON,"stringify").mockImplementationOnce(()=>{throw Error("injected failure")});
     try {
-      expect(()=>serializeOpenRhinoProjectStrict(state)).toThrow(/project serialization: injected failure/);
+      expect(()=>serializeTomo3DProjectStrict(state)).toThrow(/project serialization: injected failure/);
     } finally { spy.mockRestore(); }
     expect(state).toEqual(windowScene());
   });
@@ -632,7 +632,7 @@ describe("S1 strict project save", () => {
 describe("explicit project units", () => {
   for (const schemaVersion of [1, 2]) {
     it(`v${schemaVersion} keeps supported units and rejects explicit invalid units`, () => {
-      const read = (options: unknown) => deserializeOpenRhinoProject(
+      const read = (options: unknown) => deserializeTomo3DProject(
         JSON.stringify({ schemaVersion, blueprint: { nodes: [], wires: [] }, options }),
       );
       for (const units of ["mm", "cm", "m", "ft", "in"]) {
@@ -653,7 +653,7 @@ describe("explicit schemaVersion cannot silently migrate as v1", () => {
   it("rejects malformed versions even on a valid graph or project", () => {
     for (const schemaVersion of ["2.1-d3", "", "  ", "Infinity", null, false, [1], {}]) {
       for (const payload of [graph, { blueprint: graph, meshes: [] }]) {
-        const result = deserializeOpenRhinoProject(JSON.stringify({ ...payload, schemaVersion }));
+        const result = deserializeTomo3DProject(JSON.stringify({ ...payload, schemaVersion }));
         expect(result.ok).toBe(false);
         if (!result.ok) expect(result.error).toMatch(/schemaVersion/);
       }
@@ -661,11 +661,28 @@ describe("explicit schemaVersion cannot silently migrate as v1", () => {
   });
   it("preserves unversioned graphs and valid numeric wrappers", () => {
     for (const schemaVersion of [undefined, 1, "1", 2, " 2 "]) {
-      const result = deserializeOpenRhinoProject(JSON.stringify(
+      const result = deserializeTomo3DProject(JSON.stringify(
         schemaVersion === undefined ? graph : { schemaVersion, blueprint: graph },
       ));
       expect(result.ok).toBe(true);
       if (result.ok) expect(result.migratedFromV1).toBe(Number(schemaVersion) !== 2);
     }
+  });
+});
+
+describe("TOMO3D project identity migration", () => {
+  it("reads old headers and extensions without rewriting the model's own names", () => {
+    const old = { ...sampleState(), schemaVersion: 2, app: "OpenRhino-RS", name: "OpenRhino-RS" };
+    const result = deserializeTomo3DProject(JSON.stringify(old));
+    if (!result.ok) throw Error(result.error);
+    const saved = JSON.parse(serializeTomo3DProjectStrict(result.project));
+    expect(saved).toMatchObject({ schemaVersion: 2, app: "TOMO3D", name: old.name });
+    expect(saved.meshes[0].id).toBe(old.meshes![0].id);
+    const reopened = deserializeTomo3DProject(JSON.stringify(saved));
+    expect(reopened).toMatchObject({ok: true, project: {app: "TOMO3D", name: old.name}});
+    if (reopened.ok) expect(reopened.project).toEqual(result.project);
+    expect(isTomo3DProjectFileName("Tower.OPENRHINO.JSON")).toBe(true);
+    expect(tomo3DProjectFileName("Tower.openrhino.json")).toBe("Tower.tomo3d.json");
+    expect(deserializeTomo3DProject(JSON.stringify({ ...old, app: "unrelated" })).ok).toBe(false);
   });
 });

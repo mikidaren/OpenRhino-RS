@@ -17,7 +17,7 @@
  *     central atrium and retail loop, certified with its own VGA run,
  *     plus an integration heatmap mesh.
  */
-import type { OpenRhinoPlugin, PluginManifest } from "./sdk";
+import type { Tomo3DPlugin, PluginManifest } from "./sdk";
 import type { CurveData, TriMeshData, Vec3 } from "../types/blueprint";
 import { emptyCurveData, emptyMeshData, finiteOr, positiveOr } from "../core/geometry/math";
 import { addQuad, makeBox, mergeMeshes } from "../core/geometry/meshBuilders";
@@ -1092,6 +1092,6 @@ export const uclSpaceSyntaxManifest: PluginManifest = {
   homepage: "https://www.ucl.ac.uk/bartlett/architecture/research/space-syntax",
 };
 
-export const uclSpaceSyntaxPlugin: OpenRhinoPlugin = { manifest: uclSpaceSyntaxManifest };
+export const uclSpaceSyntaxPlugin: Tomo3DPlugin = { manifest: uclSpaceSyntaxManifest };
 
 export default uclSpaceSyntaxPlugin;

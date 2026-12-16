@@ -1,8 +1,8 @@
 import type { CadParsedDocument } from "./tomoCad";
-import type { DxfReaderResponse } from "./dxfReader.worker";
+import type { DxfReaderResponse,DxfReaderRequest } from "./dxfReader.worker";
 
 // Takes ownership of the entire file buffer after the binary DWG check.
-export async function readDxf(buffer: ArrayBuffer, signal: AbortSignal): Promise<CadParsedDocument> {
+export async function readDxf(buffer: ArrayBuffer, signal: AbortSignal, auditMixed=false): Promise<CadParsedDocument> {
   signal.throwIfAborted();
   const worker = new Worker(new URL("./dxfReader.worker.ts", import.meta.url), { type: "module" });
   let timer: ReturnType<typeof setTimeout> | undefined;
@@ -17,7 +17,8 @@ export async function readDxf(buffer: ArrayBuffer, signal: AbortSignal): Promise
         if (data.ok) resolve(data.doc);
         else reject(Error(data.error));
       };
-      worker.postMessage(buffer, [buffer]);
+      const message:DxfReaderRequest=auditMixed?{buffer,auditMixed:true}:buffer;
+      worker.postMessage(message, [buffer]);
     });
     // Structured clone creates ordinary objects. Preserve safe INSERT name lookup.
     Object.setPrototypeOf(doc.blocks, null);

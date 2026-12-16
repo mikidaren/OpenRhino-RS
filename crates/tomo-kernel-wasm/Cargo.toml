@@ -12,7 +12,7 @@ publish = false
 crate-type = ["cdylib", "rlib"]
 
 [dependencies]
-openrhino-nurbs = { path = "../openrhino-nurbs" }
+tomo-nurbs = { path = "../tomo-nurbs" }
 serde_json = { version = "1", optional = true }
 uuid = { version = "1", features = ["v4"] }
 
@@ -21,12 +21,12 @@ uuid = { version = "1", features = ["js"] }
 wasm-bindgen = "=0.2.130"
 
 [features]
-planar-step-proof = ["openrhino-nurbs/planar-step-proof"]
+planar-step-proof = ["tomo-nurbs/planar-step-proof"]
 handles = ["dep:serde_json"]
 session-probe = ["handles"]
 
 [dev-dependencies]
-openrhino-geom = { path = "../openrhino-geom" }
+tomo-geom = { path = "../tomo-geom" }
 
 [[example]]
 name = "session_seed"

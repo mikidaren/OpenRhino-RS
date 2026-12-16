@@ -1,7 +1,7 @@
 import { beginBlockBatch } from "./blockBatch";
 import { describe,expect,it } from "vitest";
 import { DoubleSide,Mesh,MeshBasicMaterial,BufferGeometry,Float32BufferAttribute,Raycaster,Vector3 } from "three";
-import { serializeOpenRhinoProjectStrict,deserializeOpenRhinoProject } from "../core/projectIO";
+import { serializeTomo3DProjectStrict,deserializeTomo3DProject } from "../core/projectIO";
 import { meshesToObj } from "../core/geometry/cadIo";
 import type { TriMeshData,GumballTransformDelta } from "../types/blueprint";
 import { stageBlockPlacement } from "./blockPlacement";
@@ -34,7 +34,7 @@ describe("D2: whole mesh block on v2 placement",()=>{
       expect(r.next.blockInstances[i]).toBe(before.blockInstances[i]);
     }
     r.next.blockInstances[1]!.insertion.forEach((v,i)=>expect(v).toBeCloseTo([3,6,0][i]!,12));
-    const loaded=deserializeOpenRhinoProject(serializeOpenRhinoProjectStrict(r.next));
+    const loaded=deserializeTomo3DProject(serializeTomo3DProjectStrict(r.next));
     if(!loaded.ok) throw Error(loaded.error);
     const p=loaded.project;
     const mesh=p.meshes.find(m=>m.id==="b")!;

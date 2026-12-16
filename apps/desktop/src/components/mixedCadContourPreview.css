@@ -1,0 +1,56 @@
+.cad-contour-reading {
+  display: grid;
+  gap: .55rem;
+  min-width: 0;
+  padding: .7rem;
+  border: 1px solid #477495;
+  border-radius: 6px;
+  color: #e0ebf3;
+  background: #1b2937;
+  font-size: .84rem;
+}
+.cad-contour-reading p,
+.cad-contour-reading h3,
+.cad-contour-reading ul { margin: 0; }
+.cad-contour-reading h3 { color: #eaf7ff; font-size: 1rem; }
+.cad-contour-reading__picker,
+.cad-contour-reading__selected { display: grid; gap: .5rem; }
+.cad-contour-reading__picker select { width: 100%; }
+.cad-contour-reading__metric,
+.cad-contour-reading__tools {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: .5rem .95rem;
+}
+.cad-contour-reading__tools { gap: .35rem; }
+.cad-contour-reading__tools button,
+.cad-contour-reading__picker select {
+  color: inherit;
+  background: #23384b;
+  border: 1px solid #5d86a5;
+  border-radius: 4px;
+  padding: .23rem .5rem;
+}
+.cad-contour-reading__tools button:disabled { opacity: .53; }
+.cad-contour-reading__graphic {
+  border: 1px solid #395c7a;
+  border-radius: 4px;
+  background: #122133;
+  overflow: hidden;
+}
+.cad-contour-reading__graphic svg {
+  display: block;
+  width: 100%;
+  height: clamp(130px, 26vh, 340px);
+  pointer-events: none;
+}
+.cad-contour-reading__graphic path {
+  fill: #255b80;
+  fill-opacity: .56;
+  stroke: #8ddcff;
+  stroke-width: 1.65;
+  stroke-linejoin: round;
+  pointer-events: none;
+}
+.cad-contour-reading summary { cursor: pointer; }

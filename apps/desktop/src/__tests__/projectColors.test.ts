@@ -1,13 +1,13 @@
 import { expect, it } from "vitest";
 import { makeBox } from "../core/geometry/meshBuilders";
-import { deserializeOpenRhinoProject, serializeOpenRhinoProjectStrict } from "../core/projectIO";
+import { deserializeTomo3DProject, serializeTomo3DProjectStrict } from "../core/projectIO";
 
 const panel = {...makeBox(2,1,3,{x:0,y:0,z:0}), id:"panel", opacity:.81, roughness:.24, metalness:.21};
 const colors = panel.positions.map((_,i):[number,number,number]=>[i%256,2.5,255]);
 const legend = {title:"表面温度",unit:"℃",minValue:-30,maxValue:40,palette:"viridis"};
 const roundtrip = (fields:object) => {
-  const raw = serializeOpenRhinoProjectStrict({meshes:[{...panel,...fields}]});
-  const read = deserializeOpenRhinoProject(raw);
+  const raw = serializeTomo3DProjectStrict({meshes:[{...panel,...fields}]});
+  const read = deserializeTomo3DProject(raw);
   if (!read.ok) throw Error(read.error);
   return read.project.meshes[0];
 };
@@ -38,10 +38,10 @@ it("never silently writes corrupted formal colors",()=>{
 });
 
 it("keeps block-definition colors, rejects a broken v2 table, and still reads legacy files",()=>{
-  const raw = JSON.parse(serializeOpenRhinoProjectStrict({blocks:[{name:"B",basePoint:[0,0,0],curves:[],meshes:[{...panel,vertexColors:colors}]}]}));
+  const raw = JSON.parse(serializeTomo3DProjectStrict({blocks:[{name:"B",basePoint:[0,0,0],curves:[],meshes:[{...panel,vertexColors:colors}]}]}));
   expect(raw.blocks[0].meshes[0].vertexColors).toEqual(colors);
   raw.blocks[0].meshes[0].vertexColors.pop();
-  expect(deserializeOpenRhinoProject(JSON.stringify(raw)).ok).toBe(false);
+  expect(deserializeTomo3DProject(JSON.stringify(raw)).ok).toBe(false);
   raw.schemaVersion = 1;
-  expect(deserializeOpenRhinoProject(JSON.stringify(raw)).ok).toBe(true);
+  expect(deserializeTomo3DProject(JSON.stringify(raw)).ok).toBe(true);
 });

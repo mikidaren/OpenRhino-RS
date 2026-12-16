@@ -1,4 +1,4 @@
-import type { OpenRhinoPlugin, PluginManifest } from "./sdk";
+import type { Tomo3DPlugin, PluginManifest } from "./sdk";
 import type { CurveData, HeatmapMetadata, TriMeshData, Vec3 } from "../types/blueprint";
 import { clampInt, emptyCurveData, emptyMeshData, finiteOr, positiveOr } from "../core/geometry/math";
 import { makeBox, mergeMeshes } from "../core/geometry/meshBuilders";
@@ -548,5 +548,5 @@ export function generateAcousticCanopyArray(opts: AcousticCanopyOptions = {}): A
   return { mesh, heatmapMesh, rayCurves, coverageUniformity, meanGainDb };
 }
 
-export const acousticsOdeonPlugin: OpenRhinoPlugin = { manifest: acousticsOdeonManifest };
+export const acousticsOdeonPlugin: Tomo3DPlugin = { manifest: acousticsOdeonManifest };
 export default acousticsOdeonPlugin;

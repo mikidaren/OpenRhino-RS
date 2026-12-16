@@ -19,8 +19,8 @@ import {
 } from "../rhino/groupEdit";
 import type { GroupEditContext } from "../rhino/groupEdit";
 import {
-  deserializeOpenRhinoProject,
-  serializeOpenRhinoProject,
+  deserializeTomo3DProject,
+  serializeTomo3DProject,
 } from "../core/projectIO";
 
 const NL = String.fromCharCode(10);
@@ -489,7 +489,7 @@ describe("projectIO Q-22B fields", () => {
   };
 
   it("serializes groups/blocks/blockInstances/sunStudy/layerStates", () => {
-    const text = serializeOpenRhinoProject(state);
+    const text = serializeTomo3DProject(state);
     const parsed = JSON.parse(text) as Record<string, unknown>;
     expect(parsed["groups"]).toBeDefined();
     expect(parsed["blocks"]).toBeDefined();
@@ -499,7 +499,7 @@ describe("projectIO Q-22B fields", () => {
   });
 
   it("round-trips groups with both ids and memberIds", () => {
-    const res = deserializeOpenRhinoProject(serializeOpenRhinoProject(state));
+    const res = deserializeTomo3DProject(serializeTomo3DProject(state));
     expect(res.ok).toBe(true);
     if (!res.ok) return;
     expect(res.project.groups?.[0]?.name).toBe("G1");
@@ -508,7 +508,7 @@ describe("projectIO Q-22B fields", () => {
   });
 
   it("round-trips block instances (id/instanceId, insertion, scale, angle)", () => {
-    const res = deserializeOpenRhinoProject(serializeOpenRhinoProject(state));
+    const res = deserializeTomo3DProject(serializeTomo3DProject(state));
     expect(res.ok).toBe(true);
     if (!res.ok) return;
     const inst = res.project.blockInstances?.[0];
@@ -522,7 +522,7 @@ describe("projectIO Q-22B fields", () => {
   });
 
   it("round-trips blocks, sun study and layer states", () => {
-    const res = deserializeOpenRhinoProject(serializeOpenRhinoProject(state));
+    const res = deserializeTomo3DProject(serializeTomo3DProject(state));
     expect(res.ok).toBe(true);
     if (!res.ok) return;
     expect(res.project.blocks?.[0]?.name).toBe("Chair");
@@ -535,7 +535,7 @@ describe("projectIO Q-22B fields", () => {
   it("old v2 files without the new fields still open (fields undefined)", () => {
     const old = JSON.stringify({
       schemaVersion: 2,
-      app: "OpenRhino-RS",
+      app: "TOMO3D",
       name: "Old",
       meshes: [],
       curves: [],
@@ -543,7 +543,7 @@ describe("projectIO Q-22B fields", () => {
       activeLayer: "Default",
       blueprint: { name: "Old", nodes: [], wires: [] },
     });
-    const res = deserializeOpenRhinoProject(old);
+    const res = deserializeTomo3DProject(old);
     expect(res.ok).toBe(true);
     if (!res.ok) return;
     expect(res.project.groups).toBeUndefined();
@@ -556,7 +556,7 @@ describe("projectIO Q-22B fields", () => {
   it("accepts group memberIds and instance instanceId spellings on load", () => {
     const raw = JSON.stringify({
       schemaVersion: 2,
-      app: "OpenRhino-RS",
+      app: "TOMO3D",
       name: "Spellings",
       meshes: [],
       curves: [leg("a", 2), leg("b", 4), leg("m1")],
@@ -567,7 +567,7 @@ describe("projectIO Q-22B fields", () => {
       groups: [{ name: "GG", memberIds: ["a", 7, "a", "b"] }],
       blockInstances: [{ instanceId: "inst9", blockName: "Chair", insertion: [0, 0, 0], scale: 1, angleDeg: 0, memberIds: ["m1"] }],
     });
-    const res = deserializeOpenRhinoProject(raw);
+    const res = deserializeTomo3DProject(raw);
     expect(res.ok).toBe(true);
     if (!res.ok) return;
     expect(res.project.groups?.[0]?.ids).toEqual(["a", "b"]);
@@ -576,14 +576,14 @@ describe("projectIO Q-22B fields", () => {
   });
 
   it("still migrates a bare v1 blueprint graph", () => {
-    const res = deserializeOpenRhinoProject(JSON.stringify({ name: "V1", nodes: [], wires: [] }));
+    const res = deserializeTomo3DProject(JSON.stringify({ name: "V1", nodes: [], wires: [] }));
     expect(res.ok).toBe(true);
     if (!res.ok) return;
     expect(res.migratedFromV1).toBe(true);
     expect(res.project.groups).toBeUndefined();
   });
 
-  it("serializeOpenRhinoProject(undefined) never throws", () => {
-    expect(() => serializeOpenRhinoProject(undefined)).not.toThrow();
+  it("serializeTomo3DProject(undefined) never throws", () => {
+    expect(() => serializeTomo3DProject(undefined)).not.toThrow();
   });
 });
