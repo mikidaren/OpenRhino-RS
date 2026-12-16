@@ -13,6 +13,49 @@ const pair=()=>({exactRegistry:ExactDocumentRegistry.from([owner("a"),owner("b")
   sceneMeshes:[mesh("b"),mesh("a")],sceneCurves:[]});
 const read=()=>0, noop=()=>{};
 
+it("retains the scope from the travelled frame when Bake shares a history stack with legacy edits",()=>{
+  const store=new DocumentStore<string>();
+  let graph="at bake";
+  const capture=()=>graph;
+  const restore=vi.fn((extra:string,scope:"full"|"bake-scene")=>{
+    if(scope==="full") graph=extra;
+  });
+  const baked={sceneMeshes:[mesh("baked")],sceneCurves:[],selectedMeshIds:["baked"],selectedCurveIds:[]};
+  expect(store.commit(baked,capture,noop,"record","bake-scene")).toBe(true);
+  graph="independent edit";
+  expect(store.commit({},capture,()=>{graph="imported graph";})).toBe(true);
+  expect(store.undo(capture,restore)).toBe(true);
+  expect(graph).toBe("independent edit");
+  expect(store.undo(capture,restore)).toBe(true);
+  expect(graph).toBe("independent edit");
+  expect(store.getSnapshot().sceneMeshes).toHaveLength(0);
+  expect(store.redo(capture,restore)).toBe(true);
+  expect(graph).toBe("independent edit");
+  expect(store.getSnapshot().sceneMeshes.map(x=>x.id)).toEqual(["baked"]);
+  expect(store.redo(capture,restore)).toBe(true);
+  expect(graph).toBe("imported graph");
+  expect(restore.mock.calls.map(x=>x[1])).toEqual(["full","bake-scene","bake-scene","full"]);
+});
+
+it("does not accept wider Bake patches or consume scoped history on a failed commit or restore",()=>{
+  const store=new DocumentStore<number>();
+  const baked={sceneMeshes:[mesh("baked")],sceneCurves:[],selectedMeshIds:["baked"],selectedCurveIds:[]};
+  const reject=()=>{throw Error("publication blocked");};
+  expect(store.commit({...baked,lockedMeshIds:[]},read,noop,"record","bake-scene")).toBe(false);
+  expect(store.commit(baked,read,noop,"update","bake-scene")).toBe(false);
+  expect(()=>store.commit(baked,read,reject,"record","bake-scene")).toThrow("publication blocked");
+  expect(store.hasHistory).toBe(false);
+  expect(store.commit(baked,read,noop,"record","bake-scene")).toBe(true);
+  const {revision,marker}=store;
+  expect(()=>store.undo(read,reject)).toThrow("publication blocked");
+  expect([store.revision,store.marker]).toEqual([revision,marker]);
+  expect(store.getSnapshot().sceneMeshes.map(x=>x.id)).toEqual(["baked"]);
+  const restore=vi.fn();
+  expect(store.undo(read,restore)).toBe(true);
+  expect(store.redo(read,restore)).toBe(true);
+  expect(restore.mock.calls.map(x=>x[1])).toEqual(["bake-scene","bake-scene"]);
+});
+
 it("publishes each registry/cache pair with one revision, including synchronous history travel",()=>{
   const store=new DocumentStore<number>();
   const {sceneMeshesRef,exactRegistry}=store.refs;

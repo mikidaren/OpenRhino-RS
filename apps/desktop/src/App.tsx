@@ -259,7 +259,7 @@ import { formatCoordinateTriple, formatMeasurement, parseModelLength } from "./c
 /* Q-21B: type-only import (erased at build) — the runtime layer-state
    manager is lazy-loaded via dynamic import() below. */
 import type { LayerStateEntry, SavedLayerState } from "./rhino/layerStates";
-import { DocumentStore } from "./app/documentStore";
+import { DocumentStore, type DocumentUndoScope } from "./app/documentStore";
 import { createOpenGate, readOpenFile, type OpenProjectPayload, type OpenTicket } from "./app/projectOpen";
 /* Q-16B: type-only import (erased at build) — the runtime serializer is
    lazy-loaded via dynamic import() below so the entry chunk stays small. */
@@ -1343,7 +1343,7 @@ export default function App() {
     documentStore.checkpoint(takeSnapshot);
   }, [documentStore, takeSnapshot]);
 
-  const applySnapshot = useCallback((snap: LegacySnapshot) => {
+  const applySnapshot = useCallback((snap: LegacySnapshot, scope:DocumentUndoScope="full") => {
     const { referenceImages: savedReferences, layerIsolation, ...metadata } = snap;
     layerIsolationRef.current = layerIsolation ?? null;
     const s = clone(metadata) as LegacySnapshot & {
@@ -1361,9 +1361,11 @@ export default function App() {
     }
     lastCreatedIdsRef.current = s.lastCreatedIds;
     historyLinksRef.current = new Map(s.historyLinks ?? []);
-    changeGraph(s.graph);
-    pendingCommentGroupsRef.current = s.commentGroups;
-    setBlueprintCommentGroups(s.commentGroups ?? []);
+    if (scope === "full") {
+      changeGraph(s.graph);
+      pendingCommentGroupsRef.current = s.commentGroups;
+      setBlueprintCommentGroups(s.commentGroups ?? []);
+    }
     groupsRef.current = s.groups ?? [];
     setGroups(groupsRef.current);
     blocksRef.current = s.blocks ?? [];
@@ -1492,7 +1494,7 @@ export default function App() {
   );
 
   const commit = useCallback(
-    (patch: Partial<DocSnapshot>, record: boolean | "replace" = true) => {
+    (patch: Partial<DocSnapshot>, record: boolean | "replace" = true, scope:DocumentUndoScope="full") => {
       endColdStart();
       const changed = documentStore.commit(patch, takeSnapshot, next => {
         const nextOwners = patch.blockInstances && blockMemberIndex(patch.blockInstances);
@@ -1507,7 +1509,7 @@ export default function App() {
           if (patch.cplane !== undefined) cplaneStackRef.current = { stack: [patch.cplane], index: 0 };
         }
         publishPatch(patch, next, nextOwners);
-      }, record === "replace" ? "replace" : record ? "record" : "update");
+      }, record === "replace" ? "replace" : record ? "record" : "update", scope);
       if (!changed) log("error","Exact solids: use ExactResize on the picked face. Mesh changes are disabled.");
       return changed;
     },
@@ -1626,7 +1628,7 @@ export default function App() {
         };
       });
       const bakedCurves = sourceCurves.map((curve) => ({ ...clone(curve), id: uid("crv"), layer: activeLayerRef.current }));
-      commit(
+      if (!commit(
         {
           sceneMeshes: [...sceneMeshesRef.current, ...bakedMeshes],
           sceneCurves: [...sceneCurvesRef.current, ...bakedCurves],
@@ -1634,7 +1636,8 @@ export default function App() {
           selectedCurveIds: bakedCurves.map((c) => c.id as string),
         },
         true,
-      );
+        "bake-scene",
+      )) return;
       log(
         "result",
         `Bake: baked ${bakedMeshes.length} mesh(es) and ${bakedCurves.length} curve(s) into the 3D scene (Ctrl+Z to undo).`,
