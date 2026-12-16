@@ -57,11 +57,6 @@ const KEYBOARD_SHORTCUTS: [string, string][] = [
   ["Ctrl+Shift+E / Ctrl+Shift+S", "ZoomExtents / ZoomSelected"],
   ["Ctrl+B", "Build (evaluate the Blueprint)"],
   ["Ctrl+,", "Options (Rhino Options dialog)"],
-  ["F1", "Help / this shortcuts panel"],
-  ["F3", "Osnap toggle"],
-  ["F4", "Toggle the UE Blueprint split"],
-  ["F7 / F8 / F9", "Grid / Ortho / Grid Snap"],
-  ["F10 / F11", "PointsOn / PointsOff (control points)"],
 ];
 
 export default function ShortcutsPanel({ lang = "en" }: { lang?: AppLanguage }) {
@@ -119,6 +114,7 @@ export default function ShortcutsPanel({ lang = "en" }: { lang?: AppLanguage }) 
       <div style={{ fontSize: 12, lineHeight: 1.5, marginBottom: 8, color: "var(--text-1)" }}>
         <strong>{zh ? "视图操作习惯" : "Viewport navigation"} · {profileName}</strong>
         <div>{zh ? "切换：" : "Switch: "}{t(lang, "options.title", "Options")} → {t(lang, "options.section.modeling", "Modeling Aids")}</div>
+        <div>{zh ? "F1–F12 由浏览器或系统处理。" : "F1–F12 are reserved for your browser or system."}</div>
         {profile === "sketchup" && <div>{zh
           ? "先单击模型视口，再按单键。要输入命令或别名，请单击命令行。"
           : "Click the model viewport before using single keys. Click the command line to type commands or aliases."}</div>}

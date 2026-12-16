@@ -1950,7 +1950,7 @@ export function executeWorkflowCommandR69(cmdLower: string, rawArgs: string, ctx
       return done(
         c,
         "result",
-        `GrasshopperPlayer: ${st.grasshopperPlaying ? "playing" : "stopped"}${st.grasshopperDefinition ? ` definition “${st.grasshopperDefinition}”` : ""} (UE Blueprint canvas: press F4 / layout toggle).`,
+        `GrasshopperPlayer: ${st.grasshopperPlaying ? "playing" : "stopped"}${st.grasshopperDefinition ? ` definition “${st.grasshopperDefinition}”` : ""} (UE Blueprint canvas: use the Blueprint layout toggle).`,
       );
     }
     case "grasshopperpluginlist": {

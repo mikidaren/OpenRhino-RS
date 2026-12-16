@@ -68,9 +68,6 @@ export interface KeyboardActions {
   escape: () => void;
   deleteSmart: () => void;
   focusCommand: (seed: string) => void;
-  toggleBlueprintLayout: () => void;
-  toggleGridSnap: () => void;
-  help: () => void;
   copySelection: () => void;
   pasteClipboard: () => void;
   duplicateSelection: () => void;

@@ -188,11 +188,11 @@ export default function RhinoStatusBar(props: RhinoStatusBarProps): JSX.Element 
       title: `${tr("status.gridSnapTitle", "Toggle grid snap")}${aids.gridSnap ? ` (${tr("status.gridSnapStep", "step")} ${snapStep})` : ""}`,
       suffix: aids.gridSnap ? <span className="rhino-aid-toggle__suffix"> {snapStep.split(" ")[0]}</span> : null,
     },
-    { key: "ortho", label: tr("status.ortho", "Ortho"), active: aids.ortho, title: tr("status.orthoTitle", "Toggle Ortho (F8)") },
+    { key: "ortho", label: tr("status.ortho", "Ortho"), active: aids.ortho, title: tr("status.orthoTitle", "Toggle Ortho") },
     { key: "planar", label: tr("status.planar", "Planar"), active: aids.planar, title: tr("status.planarTitle", "Toggle Planar mode") },
-    { key: "osnap", label: tr("status.osnap", "Osnap"), active: aids.osnap, title: tr("status.osnapTitle", "Toggle object snaps (F3)") },
+    { key: "osnap", label: tr("status.osnap", "Osnap"), active: aids.osnap, title: tr("status.osnapTitle", "Toggle object snaps") },
     { key: "smartTrack", label: tr("status.smartTrack", "SmartTrack"), active: aids.smartTrack, title: tr("status.smartTrackTitle", "Toggle SmartTrack") },
-    { key: "showGrid", label: tr("status.grid", "Grid"), active: aids.showGrid, title: tr("status.gridTitle", "Toggle grid display (F7)") },
+    { key: "showGrid", label: tr("status.grid", "Grid"), active: aids.showGrid, title: tr("status.gridTitle", "Toggle grid display") },
     {
       key: "recordHistory",
       label: tr("status.recordHistory", "Record History"),
@@ -307,7 +307,7 @@ export default function RhinoStatusBar(props: RhinoStatusBarProps): JSX.Element 
             style={{ padding: "1px 5px", fontSize: 11, flexShrink: 0, whiteSpace: "nowrap" }}
             className={`rhino-aid-toggle${aids.gumball ? " is-active" : ""}`}
             aria-pressed={aids.gumball}
-            title={`${tr("status.gumballTitle", "Toggle Gumball widget (F10)")} — ${aids.gumball ? tr("status.on", "on") : tr("status.off", "off")}; ${lang === "zh-CN" ? "拖动箭头移动（运动）、圆弧旋转、手柄缩放；拖动中心移动轴心" : "Drag arrows to move (movement), arcs to rotate (rotation), handles to scale (scaling); drag center to move pivot"}`}
+            title={`${tr("status.gumballTitle", "Toggle Gumball widget")} — ${aids.gumball ? tr("status.on", "on") : tr("status.off", "off")}; ${lang === "zh-CN" ? "拖动箭头移动（运动）、圆弧旋转、手柄缩放；拖动中心移动轴心" : "Drag arrows to move (movement), arcs to rotate (rotation), handles to scale (scaling); drag center to move pivot"}`}
             onClick={() => onToggleAid("gumball")}
           >
             {tr("status.gumball", "Gumball")}
@@ -514,7 +514,7 @@ export default function RhinoStatusBar(props: RhinoStatusBarProps): JSX.Element 
           })}
         </span>
         <span style={{ flex: 1, minWidth: 8 }} />
-        <span className="rhino-status-bar__osnap-hint">{aids.osnap ? tr("status.osnapTitle", "Toggle object snaps (F3)") : tr("status.off", "off")}</span>
+        <span className="rhino-status-bar__osnap-hint">{aids.osnap ? tr("status.osnapTitle", "Toggle object snaps") : tr("status.off", "off")}</span>
       </div>
     </div>
   );

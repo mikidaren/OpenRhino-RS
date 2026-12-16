@@ -1,3 +1,4 @@
+import { isPlatformFunctionKey } from "./app/platformKeys";
 import {certifyPackedMixedDxf,type PackedMixedDxfReceipt} from "./cad/packedMixedDxfReceipt";
 import { createPackedViewportCadLeases, packedCadProofImport } from "./viewport/packedCadViewportProof";
 import { captureCadDrawingBatch,prepareDrawingExtrusion,type CadDrawingBatch } from "./app/aiDrawingEvidence";
@@ -743,7 +744,7 @@ export default function App() {
 
   const [captureSignal, setCaptureSignal] = useState(0);
   const [cursorPos, setCursorPos] = useState<[number, number, number]>([0, 0, 0]);
-  /* Wave L: PointsOn grips (F10/F11), ClippingPlane section cut, Turntable orbit */
+  /* Wave L: PointsOn grips, ClippingPlane section cut, Turntable orbit */
   const [pointsOn, setPointsOn] = useState(false);
   const [clippingPlane, setClippingPlane] = useState<ClippingPlaneConfig>({
     enabled: false,
@@ -1107,9 +1108,6 @@ export default function App() {
     escape: () => undefined,
     deleteSmart: () => undefined,
     focusCommand: () => undefined,
-    toggleBlueprintLayout: () => undefined,
-    toggleGridSnap: () => undefined,
-    help: () => undefined,
     copySelection: () => undefined,
     pasteClipboard: () => undefined,
     duplicateSelection: () => undefined,
@@ -1251,7 +1249,7 @@ export default function App() {
         const cat = await getCatalog();
         if (cancelled) return;
         setCatalog(cat);
-        if (graphRef.current === EMPTY_GRAPH && !sceneMeshesRef.current.length && !sceneCurvesRef.current.length) log("info", `Catalog loaded (${cat.length} node types). Blank workspace ready — type Help or press F1.`);
+        if (graphRef.current === EMPTY_GRAPH && !sceneMeshesRef.current.length && !sceneCurvesRef.current.length) log("info", `Catalog loaded (${cat.length} node types). Blank workspace ready — type Help.`);
       } catch (e) {
         if (!cancelled) log("error", `Backend load failed: ${e instanceof Error ? e.message : String(e)}`);
       }
@@ -10741,14 +10739,14 @@ export default function App() {
         log(
           cpCount > 0 ? "result" : "info",
           cpCount > 0
-            ? `PointsOn: ${cpCount} control point(s) visible — drag a white grip to deform live (F11 / PointsOff hides them).`
+            ? `PointsOn: ${cpCount} control point(s) visible — drag a white grip to deform live (PointsOff hides them).`
             : "PointsOn: no curve or SubD object to show control points for — create or select a curve/SubD first.",
         );
         return;
       }
       if (name === "PointsOff") {
         setPointsOn(false);
-        log("result", "PointsOff: control points hidden (F10 / PointsOn shows them again).");
+        log("result", "PointsOff: control points hidden (PointsOn shows them again).");
         return;
       }
       if (name === "ClippingPlane") {
@@ -12240,7 +12238,7 @@ export default function App() {
       }
       if (name === "Grasshopper") {
         setLayoutMode((prev) => (prev === "viewport" ? "split" : prev));
-        log("result", "Grasshopper: UE Blueprint canvas shown (F4 toggles the split).");
+        log("result", "Grasshopper: UE Blueprint canvas shown (use the Blueprint panel toggle to change layout).");
         return;
       }
 
@@ -13815,12 +13813,6 @@ export default function App() {
     escape: handleEscape,
     deleteSmart: handleDeleteSmart,
     focusCommand: focusCommandBar,
-    toggleBlueprintLayout: () =>
-      chooseLayout(layoutMode === "blueprint" ? "split" : "blueprint"),
-    toggleGridSnap: () => toggleAid("gridSnap"),
-    help: () => {
-      void executeRaw("Help");
-    },
     copySelection: copySelectionToClipboard,
     pasteClipboard,
     duplicateSelection: () => offsetCopySelection([10, 0, 0], "Duplicate"),
@@ -13911,6 +13903,7 @@ export default function App() {
   useEffect(() => {
     let cancelledWallKey = "";
     const onKey = (e: KeyboardEvent) => {
+      if (isPlatformFunctionKey(e)) return;
       if (optionsOpen) return;
       const a = actionsRef.current;
       const target = e.target as HTMLElement | null;
@@ -13933,52 +13926,6 @@ export default function App() {
       const isEscape = code === "Escape" || key === "Escape";
       const isDelete = code === "Delete" || key === "Delete";
       const isBackspace = code === "Backspace" || key === "Backspace";
-
-      /* Function keys work everywhere (matched on the physical `e.code` so
-         they fire identically with the Chinese IME active). */
-      if (!e.ctrlKey && !e.metaKey && !e.altKey) {
-        const fn = /^F\d{1,2}$/.test(code) ? code : key;
-        if (fn === "F1") {
-          e.preventDefault();
-          a.help();
-          return;
-        }
-        if (fn === "F4") {
-          e.preventDefault();
-          a.toggleBlueprintLayout();
-          return;
-        }
-        if (fn === "F7") {
-          e.preventDefault();
-          void a.executeRaw("Grid");
-          return;
-        }
-        if (fn === "F8") {
-          e.preventDefault();
-          void a.executeRaw("Ortho");
-          return;
-        }
-        if (fn === "F9") {
-          e.preventDefault();
-          a.toggleGridSnap();
-          return;
-        }
-        if (fn === "F10") {
-          e.preventDefault();
-          void a.executeRaw("PointsOn");
-          return;
-        }
-        if (fn === "F11") {
-          e.preventDefault();
-          void a.executeRaw("PointsOff");
-          return;
-        }
-        if (fn === "F3") {
-          e.preventDefault();
-          void a.executeRaw("Osnap");
-          return;
-        }
-      }
 
       if (e.ctrlKey || e.metaKey) {
         /* The CommandBar keeps focus after every command, so object clipboard
@@ -14088,7 +14035,7 @@ export default function App() {
 
       // Let native controls and focusable ARIA widgets activate or move focus.
       // Do not preventDefault: e.g. Space clicks a button on keyup. Keep
-      // viewport typing, Esc, function keys and modifier shortcuts independent.
+      // viewport typing, Esc and modifier shortcuts independent.
       const isTab = code === "Tab" || key === "Tab";
       if ((isEnter || isSpace || isTab) && target?.closest?.(
         'button, a[href], summary, [role="button"], [role="link"], [role="switch"], [role="tab"], ' +
@@ -15729,7 +15676,7 @@ export default function App() {
               <Keyboard size={15} style={{ color: "var(--amber)" }} />
               Rhino Shortcuts &amp; Command Aliases
               <span style={{ color: "var(--text-3)", fontWeight: 500, fontSize: 11 }}>
-                {RHINO_COMMAND_CATALOG.length} commands · F1 / Esc closes
+                {RHINO_COMMAND_CATALOG.length} commands · Esc closes
               </span>
               <span style={{ flex: 1 }} />
               <button
