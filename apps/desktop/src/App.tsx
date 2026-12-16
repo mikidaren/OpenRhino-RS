@@ -14,6 +14,7 @@ import { openVisibilityCounts,openVisibilityHint } from "./app/openVisibilityHin
 import { setLayerMask, trimLayerOwners } from "./app/layerMasks";
 import { selectedRenderMeshes } from "./app/selectedRender";
 import { prepareSelectedMove, selectedMoveLabel } from "./app/selectedMoveReceipt";
+import { singleExtrudeProfile } from "./app/rhino/curveExtrudeSelection";
 import { copiedBlockPatch } from "./app/blockCopy";
 import { stageSeparateInsert } from "./app/memberInsert";
 import { stageBlockAppearance } from "./app/blockAppearance";
@@ -13342,7 +13343,9 @@ export default function App() {
         handleSubObjectPushPull(sub, distance, true);
         return;
       }
-      const curve = resolveSelectedCurves()[0];
+      const curve = singleExtrudeProfile(
+        selectedCurveIdsRef.current, selectedMeshIdsRef.current, resolveSelectedCurves(),
+      );
       if (curve) {
         const cap = viewportInteractionProfile() !== "rhino";
         const mesh = extrudeCurveLocal(curve, distance, cap);
@@ -13354,9 +13357,7 @@ export default function App() {
         }
         mesh.layer = curve.layer || activeLayerRef.current;
         mesh.color = MESH_COLORS["ExtrudeCrv"] ?? mesh.color;
-        finishCreatedMesh(mesh, "ExtrudeCrv");
-        // Keep the original profile, but leave only the new mesh selected.
-        commit({ selectedCurveIds: [] }, false);
+        finishCreatedMesh(mesh, "ExtrudeCrv", undefined, undefined, "mesh-only");
         return;
       }
       log(
@@ -13364,7 +13365,7 @@ export default function App() {
         "Gumball extrude: select a curve or Ctrl+Shift+Click a face first.",
       );
     },
-    [commit, finishCreatedMesh, handleSubObjectPushPull, log, resolveSelectedCurves],
+    [finishCreatedMesh, handleSubObjectPushPull, log, resolveSelectedCurves],
   );
 
   const mmbBusyOutsidePicker = !!(activePrompt || exactPreviewActive || edgeFilter.session ||

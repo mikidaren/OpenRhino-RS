@@ -10,6 +10,7 @@ import { isCurrentViewportGesture, subscribeViewportInteractionTransition, viewp
 import { createWorkspaceGroupClickSeries } from "../rhino/workspaceInteractionDraft";
 import { isFaceCopyGrip, type FaceCopyGripLease } from "../viewport/faceCopyGrip";
 import { surfaceExtrudeAxisMask, type SurfaceExtrudeAxis, type SurfaceExtrudeHost, type SurfaceExtrudeLease } from "../viewport/surfaceExtrude";
+import { singleExtrudeProfile } from "../app/rhino/curveExtrudeSelection";
 import { canSketchPullReplace } from "../viewport/sketchKeys";
 import { createRectangleRegionPickReceipts } from "../viewport/rectangleRegionPickReceipt";
 import { pickRectanglePencilRim } from "../viewport/rectanglePencilRim";
@@ -4842,7 +4843,7 @@ export default function Viewport3D({
         pivot.quaternion.identity();
       }
       pivot.updateMatrixWorld(true);
-      canExtrude = pickedCurves.length > 0;
+      canExtrude = !!singleExtrudeProfile(selectedCurveIds, selectedMeshIds, pickedCurves);
       if (surfaceExtrude && picked.length === 1 && picked[0].id === surfaceExtrude.sourceId && !pickedCurves.length) {
         const axes: SurfaceExtrudeAxis[] = [0, 1, 2].map(i =>
           new THREE.Vector3().setComponent(i, 1).applyQuaternion(pivot.quaternion).toArray());
