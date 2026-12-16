@@ -23,6 +23,7 @@ import { stageCurveBlockMoves } from "./app/curveBlockMove";
 import { stageBlockDeletion } from "./app/blockDeletion";
 import { stageExactDelete } from "./app/rhino/exactDelete";
 import { planGlobalSelection, planLastSelection } from "./app/globalSelection";
+import { stageOrdinaryDelete } from "./app/ordinaryDeleteGuard";
 import { captureCadSelection, sameCadSelection } from "./app/captureCadSelection";
 import { blockObjectAxis } from "./viewport/blockObjectAxis";
 import { guardBlockCopy } from "./app/guardBlockCopy";
@@ -9165,10 +9166,20 @@ export default function App() {
         const selected = selectedMeshIdsRef.current;
         if (refuseRectangleLegacyEdit(name,selected)) return;
         const selectedCurves = selectedCurveIdsRef.current;
-        const occupied = new Set([...hiddenMeshIdsRef.current, ...lockedMeshIdsRef.current,
-          ...hiddenCurveIdsRef.current, ...lockedCurveIdsRef.current]);
+        const selectedIds = new Set([...selected,...selectedCurves]);
+        const availability = stageOrdinaryDelete(selectedIds,{
+          hiddenMeshIds:hiddenMeshIdsRef.current, lockedMeshIds:lockedMeshIdsRef.current,
+          hiddenCurveIds:hiddenCurveIdsRef.current, lockedCurveIds:lockedCurveIdsRef.current,
+          layers:layersRef.current,
+        });
+        if (!availability.ok) {
+          log("error", rhinoOptionsRef.current.appearance.language === "zh-CN"
+            ? "Delete：选区中有隐藏或锁定对象。未删除任何对象，请重新选择可编辑对象。"
+            : "Delete: selection contains hidden or locked objects. Nothing was deleted. Reselect editable objects.");
+          return;
+        }
         const blocksBefore = blockInstancesRef.current;
-        const deletion = stageBlockDeletion(blocksBefore, new Set([...selected,...selectedCurves]), occupied);
+        const deletion = stageBlockDeletion(blocksBefore, selectedIds, availability.unavailable);
         if (!deletion.ok) {
           log("error", rhinoOptionsRef.current.appearance.language === "zh-CN"
             ? "Delete：请选中完整且未锁定、未隐藏的图块。未删除任何对象。"
