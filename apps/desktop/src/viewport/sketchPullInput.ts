@@ -35,7 +35,8 @@ export type SketchPullHost = {
   begin(viewReady: boolean): Tool | undefined;
   select(face: SubObjectSelection, source: TriMeshData): boolean;
   allowOffset?(): boolean;
-  exactOnly?():boolean;
+  registryScope?():"exclusive"|"mixed"|undefined;
+  hitOwner?(source:TriMeshData):"ordinary"|"exact"|"denied";
   beginExact?(viewReady:boolean):boolean;
   exactTarget?(face:SubObjectSelection,source:TriMeshData,viewCurrent:()=>boolean):SketchExactPullLease|undefined;
   rectangleRegion?(source:TriMeshData,triangle:number,operation:RegionOperation):RectangleRegionPick;
@@ -228,7 +229,7 @@ export function installSketchPull(canvas: HTMLCanvasElement, view: View) {
       frame=requestAnimationFrame(tick);return true;
     }
     if (!host) return false;
-    if(host.exactOnly?.()) {
+    if(host.registryScope?.()==="exclusive") {
       if(!host.beginExact?.(!!view.key(true)))return true;
       mode="centerPull";exact=true;
       view.hint("Pick the top of an exact box · Esc cancels","拾取精确盒体的顶面 · Esc 取消");
@@ -315,16 +316,30 @@ export function installSketchPull(canvas: HTMLCanvasElement, view: View) {
       if (sampled && delta(sampled, e) < 2) confirm();
       return;
     }
-    const ray=view.ray(e);
-    if(exact){
-      const hit=view.pick(e),host=view.host(),key=view.key();
-      const distance=hit&&ray&&pullProjection(hit.face,ray,!!view.parseDistance);
-      const lease=hit&&distance&&host?.exactTarget?.(hit.face,hit.source,
-        ()=>exact&&mode==="centerPull"&&sameSketchPullView(key,view.key()));
-      if(hit&&distance&&lease){
-        exactRegion=lease;target={...hit,start:e,distance,key};distanceHint();
-      }else view.hint("Pick the visible, unlocked top of an exact box","请拾取可见且未锁定的精确盒体顶面");
-      return;
+    const ray=view.ray(e),host=view.host();
+    // Mixed documents route the same certified front hit to exactly one
+    // backend. A rejected exact cap must not fall through to a mesh edit.
+    let mixedHit:ReturnType<View["pick"]>;
+    if(mode==="centerPull"&&(exact||host?.registryScope?.()==="mixed")){
+      const hit=view.pick(e),kind=hit&&host?.hitOwner?.(hit.source);
+      if(kind==="exact"&&hit){
+        const key=view.key();
+        if(!exact&&!host?.beginExact?.(!!key))return;
+        const distance=ray&&pullProjection(hit.face,ray,!!view.parseDistance);
+        const lease=distance&&host?.exactTarget?.(hit.face,hit.source,
+          ()=>exact&&mode==="centerPull"&&sameSketchPullView(key,view.key()));
+        if(distance&&lease){
+          exact=true;tool?.cancel();tool=undefined;
+          exactRegion=lease;target={...hit,start:e,distance,key};distanceHint();
+        }else view.hint("Pick the visible, unlocked top of an exact box","请拾取可见且未锁定的精确盒体顶面");
+        return;
+      }
+      if(exact||kind!=="ordinary"){
+        if(exact)view.hint("Pick the visible, unlocked top of an exact box","请拾取可见且未锁定的精确盒体顶面");
+        else view.hint("Pick one visible, unlocked Push/Pull face","请拾取一个可见且未锁定的推拉面");
+        return;
+      }
+      mixedHit=hit;
     }
     const front=view.front?.(e);
     if(front?.kind==="denied") {
@@ -347,12 +362,11 @@ export function installSketchPull(canvas: HTMLCanvasElement, view: View) {
         mode==="offset"?"偏移需要未分区且可编辑的矩形面":"推拉请选择可编辑的偏移中心面，不是环带");
       return;
     }
-    const hit = view.pick(e);
+    const hit = mixedHit ?? view.pick(e);
     const distance = hit && ray && pullProjection(hit.face, ray, !!view.parseDistance);
-    const host = view.host();
-    if (hit && distance && host?.select(hit.face, hit.source)) {
+    if (tool && hit && distance && host?.select(hit.face, hit.source)) {
       try {
-        if (tool!.select(hit.source)) {
+        if (tool.select(hit.source)) {
           target = { ...hit, start:e, distance, key:view.key() };
           distanceHint();
           return;

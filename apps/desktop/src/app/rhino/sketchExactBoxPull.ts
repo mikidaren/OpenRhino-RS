@@ -1,15 +1,15 @@
 import type { SubObjectSelection, TriMeshData } from "../../types/blueprint";
 import type { SketchExactPullLease, RectangleRegionReceipt } from "../../viewport/sketchPullInput";
 import type { Host, ExactScope } from "./exactRequest";
-import { exactTargets } from "./exactTargets";
+import { exactResizeTarget } from "./exactTargets";
 import type { ResizeRuntime } from "./resizeLease";
 
 /** First handoff: the local +Z cap of a rectangular canonical Box only.
  * A picked tessellation identifies the face; it never supplies geometry. */
 export function sketchExactBoxTarget(s:ExactScope,face:SubObjectSelection,source:TriMeshData) {
-  const {owner,source:bound,eligible}=exactTargets(s.registry,s.meshes,face.meshId);
+  const {owner,source:bound,eligible}=exactResizeTarget(s.registry,s.meshes,face.meshId);
   if(!eligible||bound!==source||owner?.archive.version!=="canonical"||s.busy||s.mixed||s.extras||
-      s.curves.length||s.hidden.includes(source.id)||s.locked.includes(source.id)||s.deleted.includes(source.id)||
+      (s.registry?.scope!=="mixed"&&s.curves.length)||s.hidden.includes(source.id)||s.locked.includes(source.id)||s.deleted.includes(source.id)||
       !s.layers.some(l=>l.name===source.layer&&!l.layerLocked&&!l.layerHidden))return;
   const graph=owner.archive.body,faceId=graph.shell.topFace,n=graph.placement.normal;
   if(!faceId||face.kind!=="face"||face.controlComponent||!face.triangleIndices.length||
@@ -41,7 +41,11 @@ export function armSketchExactBoxPull(host:Host,face:SubObjectSelection,source:T
     const s=host.read();
     return s.session===start.session&&s.revision===start.revision&&s.registry===start.registry&&s.meshes===start.meshes&&
       s.mode===start.mode&&s.face===face&&s.pick===start.pick&&!!s.pick?.current()&&
-      !s.selection.length&&!s.curveSelection.length&&sketchExactBoxTarget(s,face,source)?.owner===target!.owner;
+      !s.selection.length&&!s.curveSelection.length&&!s.busy&&!s.mixed&&!s.extras&&s.curves===start.curves&&
+      (s.registry?.scope==="mixed"||!s.curves.length)&&
+      s.registry?.get(source.id)===target!.owner&&!s.hidden.includes(source.id)&&
+      !s.locked.includes(source.id)&&!s.deleted.includes(source.id)&&
+      s.layers.some(l=>l.name===source.layer&&!l.layerLocked&&!l.layerHidden);
   }
   function cancel() {
     closed=true;serial++;preview=painted=undefined;

@@ -241,6 +241,7 @@ import { createSketchRectangleDividerEditor } from "./app/sketchRectangleDivider
 import { captureFacePick, editableFaceSource, type PushPullEdit } from "./app/rhino/pushPullEdit";
 import { armSketchPushPull } from "./app/rhino/sketchPushPull";
 import { armSketchExactBoxPull, sketchExactBoxTarget } from "./app/rhino/sketchExactBoxPull";
+import { sketchPullOwner } from "./app/rhino/sketchPullOwner";
 import { MAX_OWNED_PENCIL_EDGES, planPencilClosure } from "./app/rhino/pencilStroke";
 import { createSuperLineAuthority, planSuperLineSplit, type SuperLineEdgeReceipt } from "./app/rhino/superLineSplit";
 import type { SketchPullHost } from "./viewport/sketchPullInput";
@@ -13921,7 +13922,8 @@ export default function App() {
   }):null;
   // P and its toolbar button share the same picker, not the Rhino command.
   const sketchPull: SketchPullHost = {
-    exactOnly:()=>!!exactRegistry.current,
+    registryScope:()=>exactRegistry.current?.scope,
+    hitOwner:source=>sketchPullOwner(exactRegistry.current,sceneMeshesRef.current,source),
     beginExact(viewReady) {
       if(!viewReady || sketchKeysBusy.current || interactiveSessionRef.current) return false;
       if(!__CANONICAL_HANDLES__ || !__CANONICAL_KERNEL__ || isTauriRuntime()) {
@@ -13962,20 +13964,19 @@ export default function App() {
         log("info", lang === "zh-CN" ? "推拉请切换至未裁切的单透视视图。" : "Use an unclipped single Perspective view for Push/Pull.");
         return;
       }
-      if (exactRegistry.current) {
-        log("info", lang === "zh-CN" ? "精确实体请使用 ExactResize。" : "Use ExactResize for an exact solid.");
-        return;
-      }
+      if (exactRegistry.current && exactRegistry.current.scope!=="mixed") return;
       if (pencilReady) cancelInteractiveSession();
       return armSketchPushPull(() => ({
         profile: viewportInteractionProfile(), session: documentStore.session, revision: documentStore.revision,
         registry: exactRegistry.current, mode: rhinoOptionsRef.current.modelingAids.pushPullMode,
+        isOrdinary:source=>sketchPullOwner(exactRegistry.current,sceneMeshesRef.current,source)==="ordinary",
         face: subObjectRef.current, pick: pickedFace.current,
         busy: !!(interactiveSessionRef.current || groupEditCtxRef.current || wallToolBusy.current),
       }), commitFaceEdit);
     },
     select(face, source) {
-      if (groupsRef.current.some(g => g.ids.includes(source.id)) ||
+      if (sketchPullOwner(exactRegistry.current,sceneMeshesRef.current,source)!=="ordinary" ||
+          groupsRef.current.some(g => g.ids.includes(source.id)) ||
           editableFaceSource(source.id, readFaceDocument(source.id)) !== source) return false;
       selectComponents([], face);
       return true;
