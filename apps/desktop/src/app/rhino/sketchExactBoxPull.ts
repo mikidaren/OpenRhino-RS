@@ -2,18 +2,27 @@ import type { SubObjectSelection, TriMeshData } from "../../types/blueprint";
 import type { SketchExactPullLease, RectangleRegionReceipt } from "../../viewport/sketchPullInput";
 import type { Host, ExactScope } from "./exactRequest";
 import { exactResizeTarget } from "./exactTargets";
+import { classifyExactFaceSupport } from "./exactFaceSupport";
+import { pickedFaceId } from "./prismPilot";
 import type { ResizeRuntime } from "./resizeLease";
 
-/** First handoff: the local +Z cap of a rectangular canonical Box only.
- * A picked tessellation identifies the face; it never supplies geometry. */
+/** Canonical Box caps are limited to +Z. Mixed documents may additionally
+ * pick a certified lateral Box support, never geometry from the tessellation. */
 export function sketchExactBoxTarget(s:ExactScope,face:SubObjectSelection,source:TriMeshData) {
   const {owner,source:bound,eligible}=exactResizeTarget(s.registry,s.meshes,face.meshId);
   if(!eligible||bound!==source||owner?.archive.version!=="canonical"||s.busy||s.mixed||s.extras||
       (s.registry?.scope!=="mixed"&&s.curves.length)||s.hidden.includes(source.id)||s.locked.includes(source.id)||s.deleted.includes(source.id)||
       !s.layers.some(l=>l.name===source.layer&&!l.layerLocked&&!l.layerHidden))return;
-  const graph=owner.archive.body,faceId=graph.shell.topFace,n=graph.placement.normal;
-  if(!faceId||face.kind!=="face"||face.controlComponent||!face.triangleIndices.length||
-      !face.triangleIndices.every(i=>owner.triangleFaceIds[i]===faceId)||graph.faces.length!==6||graph.vertices.length!==8||
+  const graph=owner.archive.body,faceId=pickedFaceId(owner,face);
+  if(!faceId)return;
+  if(faceId!==graph.shell.topFace) {
+    if(s.registry?.scope!=="mixed")return;
+    const support=classifyExactFaceSupport(owner,face);
+    if(!support||support.faceId!==faceId||support.axis===2)return;
+    return {owner,faceId};
+  }
+  const n=graph.placement.normal;
+  if(graph.faces.length!==6||graph.vertices.length!==8||
       graph.edges.length!==12||graph.loops.length!==6||graph.faces.some(f=>f.loops.length!==1)||
       graph.loops.some(l=>l.inner)||
       !(Math.hypot(face.normal[0]-n.x,face.normal[1]-n.y,face.normal[2]-n.z)<1e-6))return;

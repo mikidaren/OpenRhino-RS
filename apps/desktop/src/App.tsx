@@ -1,4 +1,6 @@
-import type { CanonicalBoxInput,CanonicalBoxPreview } from "./app/rhino/canonicalBox";
+import type { CanonicalBoxInput,createCanonicalBoxService } from "./app/rhino/canonicalBox";
+import type { CanonicalExtrusionInput } from "./app/rhino/canonicalExtrusion";
+import type { ExtrudeSelection } from "./ai/selectedExactExtrudeIntent";
 import { parseExplicitCanonicalBox } from "./app/rhino/canonicalBoxInput";
 import { isPlatformFunctionKey } from "./app/platformKeys";
 import {certifyPackedMixedDxf,type PackedMixedDxfReceipt} from "./cad/packedMixedDxfReceipt";
@@ -229,6 +231,7 @@ import { captureBooleanPair, verifiedSolidBooleanResult } from "./app/rhino/bool
 import { MeshCsgEmptyResult } from "./core/geometry/meshCsgEmpty";
 import { captureMeshTargets } from "./app/rhino/meshTargets";
 import { beginFaceCopy } from "./app/rhino/faceCopyEdit";
+import { explicitCanonicalExtrusion } from "./app/rhino/explicitCanonicalExtrusion";
 import { canonicalPushPullInput } from "./app/rhino/canonicalPushPullInput";
 import { rhinoFaceEditOwner } from "./app/rhino/faceEditOwner";
 import { joinMeshes } from "./app/rhino/joinMeshes";
@@ -1466,12 +1469,34 @@ export default function App() {
   const canonicalBoxExperiment=__TOMO_CANONICAL_BOX_OPT_IN__;
   const exactBoxCommitRef=useRef(commit);
   exactBoxCommitRef.current=commit;
-  // One live host for both hand-entered and AI Box. No kernel load or
-  // behavior change for ordinary Box in the default product build.
-  const prepareExactBox=useMemo(()=>{
-    let service:Promise<(input:CanonicalBoxInput)=>Promise<CanonicalBoxPreview>>|undefined;
-    return async (input:CanonicalBoxInput)=>{
-      if(!canonicalBoxExperiment) throw Error("Exact Box is unavailable.");
+  const readExactProfileSelection=useCallback(()=>({
+    selectedCurveIds:selectedCurveIdsRef.current,
+    selectedMeshIds:selectedMeshIdsRef.current,
+    lockedCurveIds:lockedCurveIdsRef.current,
+    layers:layersRef.current,
+    otherSelection:!!(selectedLightIdRef.current||selectedAnnotationIdRef.current||selectedClippingSectionIdRef.current||
+      subObjectRef.current||nativeSubDSelectionRef.current.length||chainRef.current||subDPostSelectRef.current||
+      groupEditCtxRef.current||interactiveSessionRef.current||blueprintFocusRef.current),
+  }),[]);
+  const readAiExactExtrudeSelection=useCallback(():ExtrudeSelection=>{
+    const selection=readExactProfileSelection(), scene=documentStore.getSnapshot();
+    const [selectedId]=selection.selectedCurveIds;
+    const matches=selectedId ? scene.sceneCurves.filter(curve=>curve.id===selectedId) : [];
+    const source=matches.length===1 ? matches[0] : undefined;
+    const sourceLayers=selection.layers.filter(row=>row.name===(source?.layer??activeLayerRef.current));
+    const writable=!!selectedId && sourceLayers.length===1&&!sourceLayers[0]!.layerHidden&&!sourceLayers[0]!.layerLocked &&
+      !selection.lockedCurveIds.includes(selectedId)&&!scene.hiddenCurveIds.includes(selectedId);
+    return {session:documentStore.session,revision:documentStore.revision,
+      ownerIds:[...selection.selectedCurveIds,...selection.selectedMeshIds,...(selection.otherSelection?["<other selection>"]:[])],
+      contour:source ? {source,writable,standalone:!blockObjectMapRef.current.has(selectedId!)&&
+        !groupsRef.current.some(group=>group.ids.includes(selectedId!))} : null};
+  },[documentStore,readExactProfileSelection]);
+  // One live host for hand-entered and AI Box/Extrude. Both use the same
+  // ticket generation and document commit; never mint a parallel owner.
+  const {prepareExactBox,prepareExactExtrusion}=useMemo(()=>{
+    let service:Promise<ReturnType<typeof createCanonicalBoxService>>|undefined;
+    const acquire=async()=>{
+      if(!canonicalBoxExperiment) throw Error("Exact creation is unavailable.");
       const session=documentStore.session,revision=documentStore.revision,layer=activeLayerRef.current;
       const prepare=await (service??=import("./app/rhino/canonicalBox").then(({createCanonicalBoxService})=>
         createCanonicalBoxService({
@@ -1481,7 +1506,7 @@ export default function App() {
               !(groupEditCtxRef.current||interactiveSessionRef.current||subObjectRef.current||
                 nativeSubDSelectionRef.current.length||chainRef.current||subDPostSelectRef.current||blueprintFocusRef.current);
             return {session:documentStore.session,revision:documentStore.revision,
-              scene:documentStore.getSnapshot(),layer,writable,
+              scene:documentStore.getSnapshot(),layer,writable,profileSelection:readExactProfileSelection(),
               relations:{blocks:blocksRef.current,blockInstances:blockInstancesRef.current,groups:groupsRef.current,
                 subdCages:[...subdCagesRef.current],historyLinks:[...historyLinksRef.current]}};
           },
@@ -1492,10 +1517,14 @@ export default function App() {
           },
         })));
       if(documentStore.session!==session||documentStore.revision!==revision||activeLayerRef.current!==layer)
-        throw Error("Exact Box preview expired.");
-      return prepare(input);
+        throw Error("Exact creation preview expired.");
+      return prepare;
     };
-  },[canonicalBoxExperiment,documentStore]);
+    return {
+      prepareExactBox:async(input:CanonicalBoxInput)=>(await acquire())(input),
+      prepareExactExtrusion:async(input:CanonicalExtrusionInput)=>(await acquire()).prepareCanonicalExtrusion(input),
+    };
+  },[canonicalBoxExperiment,documentStore,readExactProfileSelection]);
 
   // These ordinary commands cannot yet preserve owned face-region identities
   // or the V7 relationship constraints. Refuse before any legacy side effect.
@@ -6281,6 +6310,52 @@ export default function App() {
           log, commit,
         });
         return;
+      }
+      if (canonicalBoxExperiment && name==="ExtrudeCrv") {
+        const modelUnits=rhinoOptionsRef.current.units;
+        const route=explicitCanonicalExtrusion(parsed,{
+          enabled:canonicalBoxExperiment,profile:viewportInteractionProfile(),units:modelUnits,
+          selectedCurveIds:selectedCurveIdsRef.current,selectedMeshIds:selectedMeshIdsRef.current,
+          selectedHasClosedProfile:resolveSelectedCurves().some(curve=>curve.closed),
+        });
+        const zh=rhinoOptionsRef.current.appearance.language==="zh-CN";
+        if(route.kind==="reject"){
+          const reasons={
+            interactiveOnly: zh?"精确拉伸请从命令栏直接输入，不支持宏。":"Enter exact extrusion directly; macros are not supported.",
+            unsupportedOptions: zh?"精确拉伸仅支持沿世界 Z 轴的有符号高度，不支持 Direction、Both 或 CPlane。":"Exact extrusion supports signed world Z only, not Direction, Both or CPlane.",
+            explicitHeightRequired: zh?"请输入单个有符号高度，例如 Height=-150mm Solid=Yes。":"Enter one signed height, e.g. Height=-150mm Solid=Yes.",
+            invalidHeight: zh?"请输入有限且非零的有符号高度。":"Enter a finite, nonzero signed height.",
+            invalidSolid: zh?"Solid=Yes 只能指定一次。":"Specify Solid=Yes exactly once.",
+            selectOneProfile: zh?"请只选择一条轮廓，不要同时选择网格。":"Select one profile only, with no mesh selected.",
+          };
+          log("error",(zh?"精确拉伸：":"Exact extrusion: ")+reasons[route.reason]);
+          return;
+        }
+        if(route.kind==="prepare"){
+          const job:PendingExplicitEdit={session:documentStore.session,name,cancelled:false};
+          const intent=coldIntent.current;
+          const submitted=lastNonEnterCommandRef.current;
+          const current=()=>!job.cancelled && documentStore.session===job.session &&
+            coldIntent.current===intent && lastNonEnterCommandRef.current===submitted &&
+            isCurrentViewportGesture(toolGeneration) && ownsAiSession?.()!==false &&
+            rhinoOptionsRef.current.units===modelUnits;
+          pendingExplicitEdits.current.add(job);
+          try{
+            const receipt=await prepareExactExtrusion(route.input);
+            if(!current()){receipt.cancel();return;}
+            if(!receipt.confirm()){
+              log("info",zh?"精确拉伸已失效，未创建实体。":"Exact extrusion expired. No solid was created.");
+              return;
+            }
+            log("result",(zh?"已创建精确拉伸实体。":"Created canonical extrusion. ")+receipt.message+".");
+          }catch(error){
+            if(current())log("error",error instanceof Error?error.message:
+              zh?"精确拉伸失败，未创建实体。":"Exact extrusion failed. No solid was created.");
+          }finally{
+            pendingExplicitEdits.current.delete(job);
+          }
+          return;
+        }
       }
       if (canonicalBoxExperiment && name==="Box") {
         const input=parseExplicitCanonicalBox(parsed.rawArgs);
@@ -12386,7 +12461,7 @@ export default function App() {
           (suggestion ? ` Did you mean ${suggestion.name}?` : ""),
       );
     },
-    [canonicalBoxExperiment,prepareExactBox,applyLayerIsolation, beginEdgeFilter, cancelEdgeFilter, advanceEdgeFilter, interactiveSession, finishChain, liveChainCage, subDPostSelectKind, beginKnife, beginMatch, beginRevolve, cancelInteractiveSession, subDSelectionMode, syncNativeSubDSelection, stopSubDPostSelect,
+    [canonicalBoxExperiment,prepareExactBox,prepareExactExtrusion,applyLayerIsolation, beginEdgeFilter, cancelEdgeFilter, advanceEdgeFilter, interactiveSession, finishChain, liveChainCage, subDPostSelectKind, beginKnife, beginMatch, beginRevolve, cancelInteractiveSession, subDSelectionMode, syncNativeSubDSelection, stopSubDPostSelect,
       applyInteractiveOutcome, arraySources, prepareMove,
       aids,
       bakeTransformed,
@@ -13204,7 +13279,8 @@ export default function App() {
     deletedMeshIds,groupEditCtx,subObjectSelection,nativeSubDSelection,layers,groups,result,
     selectedLightId,selectedAnnotationId,selectedClippingSectionId]);
   const prepareAiMove = useCallback((prompt:string)=>
-    prepareSelectedMove(prompt,readAiMove,patch=>commit(patch)),[commit,readAiMove]);
+    prepareSelectedMove(prompt,readAiMove,patch=>commit(patch),{exactOnly:canonicalBoxExperiment}),
+    [canonicalBoxExperiment,commit,readAiMove]);
   const readAiDrawing = useCallback(() => {
     const curveIds=selectedCurveIdsRef.current;
     if (exactRegistry.current || selectedMeshIdsRef.current.length || groupEditCtxRef.current ||
@@ -13230,7 +13306,7 @@ export default function App() {
       selectedMeshIds:[id],selectedCurveIds:[]});
     if(changed) lastCreatedIdsRef.current=[id];
     return changed;
-  }),[commit,readAiDrawing]);
+  },{exactOnly:canonicalBoxExperiment}),[canonicalBoxExperiment,commit,readAiDrawing]);
   const eligibleAiBlock = useMemo(() => tomoAIOpen ? selectedMoveLabel(readAiMove()) : null,
     [tomoAIOpen,readAiMove]);
   const aiDocumentSession = documentStore.session;
@@ -15751,6 +15827,9 @@ export default function App() {
             ? selectedRender : undefined}
           eligibleBlock={eligibleAiBlock}
           prepareExactBox={canonicalBoxExperiment ? prepareExactBox : undefined}
+          readExactExtrudeSelection={canonicalBoxExperiment ? readAiExactExtrudeSelection : undefined}
+          prepareExactExtrusion={canonicalBoxExperiment ? prepareExactExtrusion : undefined}
+          exactOnlyPilot={canonicalBoxExperiment}
           prepareMove={prepareAiMove}
           prepareDrawing={prepareAiDrawing}
           drawingSheetReader={automaticSheetReadout ? drawingSheetFiles.reader : undefined}

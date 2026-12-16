@@ -4,12 +4,13 @@ const axes=[0,1,2] as const;
 const tolerance=1e-9;
 type Axis=typeof axes[number];
 type Side={axis:0|1; level:number; next:number};
+type Support={axis:Axis;upper:boolean};
 
 const bit=(corner:number,axis:Axis)=>(corner>>axis)&1;
 
 /** Recognize the six oriented rectangular supports of the returned graph
  * family. A face name, a world axis, or four arbitrary corners are not evidence. */
-export function boxSideReceipt(body:CanonicalBody,faceId:string,distance:number):Side|undefined {
+function orientedBoxSupport(body:CanonicalBody,faceId:string) {
   const {vertices,edges,coedges,loops,faces,shell}=body;
   if (vertices.length!==8 || edges.length!==12 || coedges.length!==24 || loops.length!==6 ||
       faces.length!==6 || shell.faces.length!==6 || new Set(shell.faces).size!==6 ||
@@ -34,7 +35,7 @@ export function boxSideReceipt(body:CanonicalBody,faceId:string,distance:number)
   const used=new Set<string>();
   const visitedFaces=new Set<string>();
   let supports=0;
-  let selected:{axis:Axis; upper:boolean}|undefined;
+  let selected:Support|undefined;
   for (const face of faces) {
     if (!shell.faces.includes(face.id) || visitedFaces.has(face.id) || face.loops.length!==1) return;
     visitedFaces.add(face.id);
@@ -76,10 +77,23 @@ export function boxSideReceipt(body:CanonicalBody,faceId:string,distance:number)
     supports|=slot;
     if (face.id===faceId) selected={axis,upper};
   }
-  if (!selected || selected.axis===2 || supports!==0b111111 || used.size!==24 ||
-      !Number.isFinite(distance) || Math.abs(distance)<=tolerance) return;
+  if (!selected || supports!==0b111111 || used.size!==24) return;
   const {axis,upper}=selected;
-  const sign=upper?1:-1, level=(upper?hi:lo)[axis]!, opposite=(upper?lo:hi)[axis]!;
+  return {axis,upper,level:(upper?hi:lo)[axis]!,opposite:(upper?lo:hi)[axis]!};
+}
+
+/** Read-only support lookup; both selection and resize use the same oriented rings. */
+export function boxFaceSupport(body:CanonicalBody,faceId:string):Readonly<Support>|undefined {
+  const support=orientedBoxSupport(body,faceId);
+  if (support) return {axis:support.axis,upper:support.upper};
+}
+
+export function boxSideReceipt(body:CanonicalBody,faceId:string,distance:number):Side|undefined {
+  if (!Number.isFinite(distance) || Math.abs(distance)<=tolerance) return;
+  const support=orientedBoxSupport(body,faceId);
+  if (!support || support.axis===2) return;
+  const {axis,upper,level,opposite}=support;
+  const sign=upper?1:-1;
   const next=level+sign*distance, gap=sign*(next-opposite);
   if (!Number.isFinite(next) || !Number.isFinite(gap) || gap<=tolerance ||
       Math.abs(sign*(next-level)-distance)>tolerance) return;

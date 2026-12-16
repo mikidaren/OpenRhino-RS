@@ -1,3 +1,12 @@
+import {makeBox} from "../core/geometry/meshBuilders";
+import {prepareSelectedMove,selectedMoveLabel} from "../app/selectedMoveReceipt";
+import type {MeshTargetScope} from "../app/rhino/meshTargets";
+import type {BlockScene} from "../app/blockTransaction";
+import {parseDxfText,cadDocumentToScene} from "../cad/tomoCad";
+import {allocateCadIds} from "../cad/allocateCadIds";
+import {captureCadDrawingBatch,prepareDrawingExtrusion} from "../app/aiDrawingEvidence";
+import {DocumentStore} from "../app/documentStore";
+import type {TriMeshData} from "../types/blueprint";
 import {beforeEach, expect, it, vi} from "vitest";
 import {TomoAIPanel} from "./TomoAIPanel";
 
@@ -159,5 +168,269 @@ it("binds command-line AI aliases to the same read-only proposal boundary",()=>{
   const run=findButton(preview,"Run");
   expect(run.props?.disabled).toBe(true);
   click(run);
+  expect(onRunCommand).not.toHaveBeenCalled();
+});
+
+function cadGuardFixture656(exactOnly:boolean){
+  const source=[0,"SECTION",2,"HEADER",9,"$INSUNITS",70,4,0,"ENDSEC",0,"SECTION",2,"ENTITIES",
+    0,"LWPOLYLINE",5,"S1",8,"Plan",90,4,70,1,10,0,20,0,10,6000,20,0,10,6000,20,4000,10,0,20,4000,
+    0,"ENDSEC",0,"EOF"].join("\n");
+  const doc=parseDxfText(source);
+  const imported=allocateCadIds(cadDocumentToScene(doc,{}),[]);
+  const store=new DocumentStore<null>();
+  store.commit({sceneCurves:imported.curves},()=>null,()=>{},"update");
+  const batch=captureCadDrawingBatch(store.session,"synthetic-656.dxf",doc,{},imported);
+  const curveIds=[imported.curves[0]!.id!];
+  const read=()=>({session:store.session,revision:store.revision,batch,curveIds,
+    sceneCurves:store.getSnapshot().sceneCurves,unavailable:new Set<string>()});
+  const publish=vi.fn((mesh:TriMeshData)=>store.commit({sceneMeshes:[{...mesh,id:"cad-legacy"}]},()=>null,()=>{}));
+  const prepareDrawing=vi.fn((height:string)=>prepareDrawingExtrusion(height,read,publish,{exactOnly}));
+  return {store,prepareDrawing,publish};
+}
+
+it.each(["panel","alias"] as const)("CAD guard on frozen Box: no legacy preview or commit in exact mode (%s)",async entry=>{
+  const {store,prepareDrawing,publish}=cadGuardFixture656(true), revision=store.revision;
+  const prompt="model from selected DXF contour",onRunCommand=vi.fn();
+  const props={open:true,onClose:()=>{},onRunCommand,prepareDrawing,
+    ...(entry==="alias"?{promptSignal:{seq:1,prompt,session:store.session}}:{})};
+  function render(){hooks.render();return TomoAIPanel(props);}
+  if(entry==="alias"){render();hooks.flushEffects();}
+  else{type(findByLabel(render(),"Natural-language plan prompt"),prompt);await click(findButton(render(),"Generate Plan"));}
+  const view=render();
+  expect(prepareDrawing).toHaveBeenCalledWith("");
+  expect(findByLabel(view,"Local drawing evidence")).toBeDefined();
+  // Attempt the real legacy write controls if an overlooked route exposes them.
+  const height=findByLabel(view,"Extrusion height (unit required)");
+  if(height){
+    type(height,"3 m");
+    await click(findButton(render(),"Validate and preview extrusion"));
+    click(findButton(render(),"Confirm extrusion"));
+  }
+  expect(publish).not.toHaveBeenCalled();
+  expect(height).toBeUndefined();
+  expect(findButton(view,"Validate and preview extrusion")).toBeUndefined();
+  expect(findButton(view,"Confirm extrusion")).toBeUndefined();
+  expect(prepareDrawing("3 m")).toMatchObject({kind:"read-only",evidence:{sourceRecord:1,metreScale:.001}});
+  expect(onRunCommand).not.toHaveBeenCalled();
+  expect(publish).not.toHaveBeenCalled();
+  expect(store.getSnapshot().sceneMeshes).toHaveLength(0);
+  expect(store.revision).toBe(revision);
+  expect(store.hasHistory).toBe(false);
+});
+
+it("CAD guard on frozen Box: the same default-off CAD path can still explicitly publish once",async()=>{
+  const {store,prepareDrawing,publish}=cadGuardFixture656(false),onRunCommand=vi.fn();
+  function render(){hooks.render();return TomoAIPanel({open:true,onClose:()=>{},onRunCommand,prepareDrawing});}
+  type(findByLabel(render(),"Natural-language plan prompt"),"model from selected DXF contour");
+  await click(findButton(render(),"Generate Plan"));
+  type(findByLabel(render(),"Extrusion height (unit required)"),"3 m");
+  await click(findButton(render(),"Validate and preview extrusion"));
+  expect(store.getSnapshot().sceneMeshes).toHaveLength(0);
+  const run=findButton(render(),"Confirm extrusion");click(run);click(run);
+  expect(publish).toHaveBeenCalledTimes(1);
+  expect(store.getSnapshot().sceneMeshes).toHaveLength(1);
+  expect(store.getSnapshot().sceneMeshes[0].id).toBe("cad-legacy");
+  expect(store.undo(()=>null,()=>{})).toBe(true);
+  expect(store.getSnapshot().sceneMeshes).toHaveLength(0);
+  expect(onRunCommand).not.toHaveBeenCalled();
+});
+
+function moveGuardFixture656(target:"loose"|"block",exactOnly:boolean) {
+  const id="selected-656", peerId="unselected-same-name";
+  const box=(id:string,x:number)=>({...makeBox(2,1,3,{x,y:0,z:1.5}), id,name:"Same name",layer:"Default",
+    normals:makeBox(2,1,3,{x,y:0,z:1.5}).normals.map(([a,b,c])=>[a||0,b||0,c||0] as [number,number,number])});
+  const meshes=[box(peerId,0),box(id,8)];
+  const blocks:BlockScene["blocks"]=target==="block"?[{name:"Synthetic block",basePoint:[0,0,0],
+    curves:[],meshes:[box("definition-slot",0)]}]:[];
+  let instances:BlockScene["blockInstances"]=target==="block"?
+    [{id:"owner-656",blockName:"Synthetic block",objectIds:[id],insertion:[8,0,0],scale:1,angleDeg:0}]:[];
+  let meshIds=[id];
+  const curveIds:readonly string[]=[];
+  const capture=()=>({instances:structuredClone(instances),meshIds:[...meshIds]});
+  const restore=(frame:ReturnType<typeof capture>)=>{instances=frame.instances;meshIds=frame.meshIds;};
+  const store=new DocumentStore<ReturnType<typeof capture>>();
+  store.commit({sceneMeshes:meshes},capture,()=>{},"update");
+  const read=()=>{
+    const snap=store.getSnapshot();
+    return {session:store.session,revision:store.revision,meshIds,curveIds,unavailable:new Set<string>(),
+      historyLinks:new Map<string,string>(),
+      scene:{sceneMeshes:snap.sceneMeshes,sceneCurves:snap.sceneCurves,blocks,blockInstances:instances},
+      loose:{layers:[{name:"Default",color:[50,50,50]}],groups:[],previews:[]} as Pick<MeshTargetScope,"layers"|"groups"|"previews">};
+  };
+  const publish=vi.fn((patch:Pick<BlockScene,"sceneMeshes">&Partial<Pick<BlockScene,"blockInstances">>)=>
+    store.commit(patch,capture,()=>{if(patch.blockInstances) instances=patch.blockInstances;}));
+  const readForMove=vi.fn(read);
+  const prepareMove=vi.fn((prompt:string)=>prepareSelectedMove(prompt,readForMove,publish,{exactOnly}));
+  return {id,peerId,store,read,readForMove,prepareMove,publish,capture,restore};
+}
+
+const moveDefaultPrompt="Move the selected object by 250 mm along Z";
+const moveBlockPrompt="Move the selected block by 450 mm along Z";
+const moveExactMessage="Moving objects or blocks is not supported in the exact AI pilot. No change was made.";
+
+it.each(["loose","block"] as const)("Move guard on frozen Box: exact mode cannot publish a %s via the real Panel and store",async target=>{
+  const f=moveGuardFixture656(target,true),revision=f.store.revision,before=f.read().scene;
+  const onRunCommand=vi.fn();
+  const options={open:true,onClose:()=>{},onRunCommand,prepareMove:f.prepareMove,exactOnlyPilot:true,
+    selectedCount:1,eligibleBlock:selectedMoveLabel(f.read())};
+  function render(){hooks.render();return TomoAIPanel(options);}
+  if(target==="block"){
+    const shortcut=findButton(render(),"Preview Z");
+    if(shortcut){
+      click(shortcut);
+      const confirmation=findButton(render(),"Confirm Move");
+      if(confirmation) click(confirmation);
+    }
+  }else{
+    type(findByLabel(render(),"Natural-language plan prompt"),moveDefaultPrompt);
+    await click(findButton(render(),"Generate Plan"));
+    const confirmation=findButton(render(),"Confirm Move");
+    if(confirmation) click(confirmation);
+  }
+  expect(f.publish).not.toHaveBeenCalled();
+  expect(f.prepareMove).not.toHaveBeenCalled();
+  expect(findButton(render(),"Confirm Move")).toBeUndefined();
+  if(target==="loose") expect(all(render()).some(n=>n.props?.children===moveExactMessage)).toBe(true);
+  expect(f.prepareMove(target==="block"?moveBlockPrompt:moveDefaultPrompt)).toBeNull();
+  expect(f.readForMove).not.toHaveBeenCalled();
+  expect(f.read().scene).toEqual(before);
+  expect(f.read().meshIds).toEqual([f.id]);
+  expect(f.store.revision).toBe(revision);
+  expect(f.store.hasHistory).toBe(false);
+  expect(onRunCommand).not.toHaveBeenCalled();
+});
+
+it("Move guard on frozen Box: exact-mode TomoAI alias explains refusal without staging a Move",()=>{
+  const f=moveGuardFixture656("block",true),onRunCommand=vi.fn();
+  const options={open:true,onClose:()=>{},onRunCommand,prepareMove:f.prepareMove,exactOnlyPilot:true,
+    promptSignal:{seq:1,prompt:moveBlockPrompt,session:f.store.session}};
+  function render(){hooks.render();return TomoAIPanel(options);}
+  render();hooks.flushEffects();
+  expect(all(render()).some(n=>n.props?.children===moveExactMessage)).toBe(true);
+  expect(f.prepareMove).not.toHaveBeenCalled();
+  expect(f.publish).not.toHaveBeenCalled();
+  expect(onRunCommand).not.toHaveBeenCalled();
+});
+
+it.each(["loose","block"] as const)("Move guard on frozen Box: default-off moves the original selected %s only and undoes exactly",async target=>{
+  const f=moveGuardFixture656(target,false),before=f.read().scene,rev=f.store.revision;
+  const options={open:true,onClose:()=>{},onRunCommand:vi.fn(),prepareMove:f.prepareMove,
+    selectedCount:1,eligibleBlock:selectedMoveLabel(f.read())};
+  function render(){hooks.render();return TomoAIPanel(options);}
+  if(target==="block") click(findButton(render(),"Preview Z"));
+  else{
+    type(findByLabel(render(),"Natural-language plan prompt"),moveDefaultPrompt);
+    await click(findButton(render(),"Generate Plan"));
+  }
+  expect(f.store.revision).toBe(rev);
+  expect(f.publish).not.toHaveBeenCalled();
+  const confirmation=findButton(render(),"Confirm Move");click(confirmation);click(confirmation);
+  expect(f.publish).toHaveBeenCalledTimes(1);
+  const moved=f.read().scene;
+  expect(f.read().meshIds).toEqual([f.id]);
+  expect(moved.sceneMeshes[0]).toBe(before.sceneMeshes[0]);
+  expect(moved.sceneMeshes[0]!.id).toBe(f.peerId);
+  expect(moved.sceneMeshes[1]!.id).toBe(f.id);
+  const delta=target==="block"?.45:.25;
+  expect(moved.sceneMeshes[1]!.positions[0]![2]-before.sceneMeshes[1]!.positions[0]![2]).toBeCloseTo(delta);
+  if(target==="block") expect(moved.blockInstances[0]!.insertion).toEqual([8,0,delta]);
+  expect(f.store.undo(f.capture,f.restore)).toBe(true);
+  expect(f.read().scene).toEqual(before);
+  expect(f.read().meshIds).toEqual([f.id]);
+  expect(f.store.undo(f.capture,f.restore)).toBe(false);
+});
+
+const extrusionProfile={
+  id:"profile-l",kind:"Polyline" as const,closed:true,points:
+    [[10,20],[16,20],[16,23],[13,23],[13,26],[10,26]].map(([x,y])=>({x,y,z:13.2})),
+};
+function extrudeSelection(){
+  return {session:{},revision:7,ownerIds:[extrusionProfile.id],
+    contour:{source:extrusionProfile,standalone:true,writable:true}};
+}
+const extrusionPrompt=(sign:string)=>`Extrude the selected closed profile by ${sign}0.15 m along world Z`;
+
+it.each(["+","-"])("routes a selected exact extrusion (%s) to the receipt, not the command interpreter",async sign=>{
+  const onRunCommand=vi.fn(),confirm=vi.fn(()=>true),selection=extrudeSelection();
+  const prepareExactExtrusion=vi.fn(async()=>({confirm,cancel:vi.fn()}));
+  const props={open:true,onClose:()=>{},onRunCommand,readExactExtrudeSelection:()=>selection,prepareExactExtrusion};
+  function render(){hooks.render();return TomoAIPanel(props);}
+  type(findByLabel(render(),"Natural-language plan prompt"),extrusionPrompt(sign));
+  await click(findButton(render(),"Generate Plan"));
+  expect(prepareExactExtrusion).toHaveBeenCalledWith({profileId:extrusionProfile.id,height:sign==="+"?.15:-.15});
+  const preview=render();
+  expect(findByLabel(preview,"Command script (editable)").props?.readOnly).toBe(true);
+  const run=findButton(preview,"Run");
+  click(run);
+  click(run);
+  expect(confirm).toHaveBeenCalledTimes(1);
+  expect(onRunCommand).not.toHaveBeenCalled();
+});
+it("asks for one profile and explicit signed world Z without handing the request to an ordinary macro",async()=>{
+  const onRunCommand=vi.fn(),prepareExactExtrusion=vi.fn(),selection=extrudeSelection();
+  selection.ownerIds.push("other-object");
+  const props={open:true,onClose:()=>{},onRunCommand,readExactExtrudeSelection:()=>selection,prepareExactExtrusion};
+  function render(){hooks.render();return TomoAIPanel(props);}
+  for(const prompt of [extrusionPrompt("+"),"Extrude the selected closed profile by 0.15 m"]) {
+    type(findByLabel(render(),"Natural-language plan prompt"),prompt);
+    await click(findButton(render(),"Generate Plan"));
+    const current=render();
+    expect(findButton(current,"Run").props?.disabled).toBe(true);
+    expect(findByLabel(current,"Command script (editable)").props?.value).toBe("");
+  }
+  expect(prepareExactExtrusion).not.toHaveBeenCalled();
+  expect(onRunCommand).not.toHaveBeenCalled();
+});
+it("cancels a pending exact extrusion preview if the same selected ID points to a replacement source",async()=>{
+  let selection=extrudeSelection();
+  let finish!:(r:{confirm:()=>boolean;cancel:()=>void})=>void;
+  const confirm=vi.fn(()=>true),cancel=vi.fn(),onRunCommand=vi.fn();
+  const prepareExactExtrusion=vi.fn(()=>new Promise<{confirm:()=>boolean;cancel:()=>void}>(resolve=>{finish=resolve;}));
+  const props={open:true,onClose:()=>{},onRunCommand,readExactExtrudeSelection:()=>selection,prepareExactExtrusion};
+  function render(){hooks.render();return TomoAIPanel(props);}
+  type(findByLabel(render(),"Natural-language plan prompt"),extrusionPrompt("-"));
+  await click(findButton(render(),"Generate Plan"));
+  selection={...selection,contour:{...selection.contour,source:{...selection.contour.source}}};
+  finish({confirm,cancel});
+  await Promise.resolve();
+  expect(cancel).toHaveBeenCalledTimes(1);
+  expect(confirm).not.toHaveBeenCalled();
+  expect(findButton(render(),"Run").props?.disabled).toBe(true);
+  expect(onRunCommand).not.toHaveBeenCalled();
+});
+
+it("keeps unavailable exact extrusion local without a provider key, even for a configured provider",async()=>{
+  const onRunCommand=vi.fn(),request=vi.fn(),requestConsent=vi.fn();
+  vi.stubGlobal("localStorage",{
+    getItem:(key:string)=>key==="tomo3d.tomoAi.providerConfig"
+      ? JSON.stringify({provider:"openai",baseUrl:"https://synthetic.invalid",model:"synthetic"}) : null,
+    setItem:()=>{},removeItem:()=>{},
+  });
+  vi.stubGlobal("fetch",request);
+  vi.stubGlobal("window",{confirm:requestConsent});
+  try{
+    function render(){hooks.render();return TomoAIPanel({open:true,onClose:()=>{},onRunCommand});}
+    type(findByLabel(render(),"Natural-language plan prompt"),extrusionPrompt("-"));
+    await click(findButton(render(),"Generate Plan"));
+    const view=render();
+    expect(all(view).some(n=>n.props?.children==="Exact extrusion is unavailable for this preview. No model was created.")).toBe(true);
+    expect(findButton(view,"Run").props?.disabled).toBe(true);
+    expect(findByLabel(view,"Command script (editable)").props?.value).toBe("");
+    expect(request).not.toHaveBeenCalled();
+    expect(requestConsent).not.toHaveBeenCalled();
+    expect(onRunCommand).not.toHaveBeenCalled();
+  } finally {vi.unstubAllGlobals();}
+});
+
+it("binds the typed TomoAI extrusion alias to the same local leased receipt",async()=>{
+  const selection=extrudeSelection(),confirm=vi.fn(()=>true),onRunCommand=vi.fn();
+  const prepareExactExtrusion=vi.fn(async()=>({confirm,cancel:vi.fn()}));
+  const props={open:true,onClose:()=>{},onRunCommand,readExactExtrudeSelection:()=>selection,prepareExactExtrusion,
+    promptSignal:{seq:1,prompt:extrusionPrompt("-"),session:selection.session}};
+  function render(){hooks.render();return TomoAIPanel(props);}
+  render();hooks.flushEffects();await Promise.resolve();
+  expect(prepareExactExtrusion).toHaveBeenCalledWith({profileId:extrusionProfile.id,height:-.15});
+  click(findButton(render(),"Run"));
+  expect(confirm).toHaveBeenCalledTimes(1);
   expect(onRunCommand).not.toHaveBeenCalled();
 });
