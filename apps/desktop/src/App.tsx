@@ -1458,12 +1458,20 @@ export default function App() {
       endColdStart();
       const changed = documentStore.commit(patch, takeSnapshot, next => {
         const nextOwners = patch.blockInstances && blockMemberIndex(patch.blockInstances);
+        if (record === "replace") {
+          // Only a validated replacement invalidates old drafting/preview
+          // consumers, and it does so before the Store notifies any reader.
+          cadAnnotationPick.current = null;
+          selectedAnnotationIdRef.current = null;
+          setSelectedAnnotationId(null);
+          replaceResult(null);
+        }
         publishPatch(patch, next, nextOwners);
       }, record === "replace" ? "replace" : record ? "record" : "update");
       if (!changed) log("error","Exact solids: use ExactResize on the picked face. Mesh changes are disabled.");
       return changed;
     },
-    [documentStore, takeSnapshot, publishPatch, log],
+    [documentStore, takeSnapshot, publishPatch, replaceResult, log],
   );
 
   const canonicalBoxExperiment=__TOMO_CANONICAL_BOX_OPT_IN__;
@@ -5904,8 +5912,7 @@ export default function App() {
       // aliases so future changes cannot be shadowed by an old memberIds array.
       const nextBlockInstances = (p.blockInstances ?? []).map(({id,blockName,insertion,scale,angleDeg,objectIds}) =>
         ({id,blockName,insertion,scale,angleDeg,objectIds}));
-      let owners: Map<string,string>;
-      try { owners = blockMemberIndex(nextBlockInstances); }
+      try { blockMemberIndex(nextBlockInstances); }
       catch (error) {
         log("error","Open: " + (error instanceof Error ? error.message : String(error)));
         return false;
@@ -5922,6 +5929,11 @@ export default function App() {
       const off = new Set(cutaway?.layers.filter(l => !l.visible).map(l => l.name));
       const patch:Partial<DocSnapshot> = {
         graph: p.blueprint,
+        commentGroups: p.commentGroups ?? [],
+        annotations: p.annotations ?? [],
+        groups: (p.groups ?? []).map(({name,ids})=>({name,ids})),
+        blocks: p.blocks ?? [],
+        blockInstances: nextBlockInstances,
         exactRegistry:restored,
         cadLineReferences:p.cadLineReferences,
         sketchRectangleOwners:payload.kind==="rectangle" ? payload.owners : undefined,
@@ -5982,10 +5994,6 @@ export default function App() {
       const cleanOverlays = { curvatureGraph: false, dir: false, dirFlip: false, nakedEdges: false };
       analysisOverlaysRef.current = cleanOverlays;
       setAnalysisOverlays(cleanOverlays);
-      const nextAnnotations = p.annotations ?? [];
-      setAnnotations(nextAnnotations);
-      annotationsRef.current = nextAnnotations;
-      setSelectedAnnotationId(null);
       const nextLayoutSheet: LayoutSheet = p.layoutSheet ?? {
         paperSize: "A4",
         project: "TOMO3D Project",
@@ -6038,14 +6046,6 @@ export default function App() {
       stopSketchUpMaterialPick();
       stopSketchUpObjectPaint();
       setSketchUpPickedMaterial(null);
-      const nextGroups = (p.groups ?? []).map(({name,ids})=>({name,ids}));
-      setGroups(nextGroups);
-      groupsRef.current = nextGroups;
-      const nextBlocks = p.blocks ?? [];
-      setBlocks(nextBlocks);
-      blocksRef.current = nextBlocks;
-      blockInstancesRef.current = nextBlockInstances;
-      blockObjectMapRef.current = owners;
       const canonicalSun = createSunStudyState(p.sunStudy ?? DEFAULT_SUN_STUDY_STATE);
       setSunStudyState(canonicalSun);
       sunStudyStateRef.current = canonicalSun;
@@ -6062,15 +6062,11 @@ export default function App() {
       groupEditCtxRef.current = null;
       setGroupEditCtx(null);
       clearGhReport();
-      pendingCommentGroupsRef.current = p.commentGroups ?? [];
-      /* Q-23B: restored groups now render in the editor, not just next save. */
-      setBlueprintCommentGroups(p.commentGroups ?? []);
       projectNameRef.current = p.name;
       subObjectRef.current = null;
       setSubObjectSelection(null);
       lastCurveRef.current = null;
       lastCreatedIdsRef.current = [];
-      replaceResult(null);
       setSelectedNodeId(null);
       setActivePrompt(null);
       if (creating) {
@@ -6124,7 +6120,7 @@ export default function App() {
       if (ready) setStatus(visibilityOnOpen ?? `Opened project “${p.name}”.`);
       return true;
     },
-    [clearGhReport, closeCadImport, commit, compileGraph, focusReferenceInView, hasProjectWork, lang, log, replaceReferenceImages, replaceResult, setRhinoOptions],
+    [clearGhReport, closeCadImport, commit, compileGraph, focusReferenceInView, hasProjectWork, lang, log, replaceReferenceImages, setRhinoOptions],
   );
 
   // Keep open work intact. A web example opens in a new tab when needed.
