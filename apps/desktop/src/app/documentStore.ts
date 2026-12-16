@@ -14,7 +14,9 @@ import { DEFAULT_MODEL_UNITS,isModelUnit } from "./modelUnits";
 
 type Scene = Readonly<Required<Pick<DocSnapshot,"exactRegistry"|"sceneMeshes"|"sceneCurves"|"cadLineReferences"|"sketchRectangleOwners"|"hiddenMeshIds"|"hiddenCurveIds"|"deletedMeshIds"|"modelUnits">>>;
 type Mode = "record" | "update" | "replace";
-type Frame<E> = {scene:Scene; extra:E};
+export type DocumentUndoScope = "full" | "bake-scene";
+type Frame<E> = {scene:Scene; extra:E; scope:DocumentUndoScope};
+const BAKE_SCENE_KEYS = ["sceneMeshes","sceneCurves","selectedMeshIds","selectedCurveIds"] as const;
 export type SketchRectanglePromotionReceipt = Readonly<{source:TriMeshData;mesh:TriMeshData;distance:number}>;
 type AuthoredDivision = NonNullable<Parameters<typeof stageSketchRectanglePairs>[4]>;
 export type AuthoredRectangleTicket = Readonly<{source:TriMeshData;owner:SketchRectangleOwner;session:object}>;
@@ -189,8 +191,8 @@ export class DocumentStore<E> {
   // Stable, read-only adapters for existing command callbacks.
   readonly refs = views(this.getSnapshot);
 
-  #capture(capture:()=>E):Frame<E> {
-    return {scene:detached(this.#scene),extra:capture()};
+  #capture(capture:()=>E,scope:DocumentUndoScope="full"):Frame<E> {
+    return {scene:detached(this.#scene),extra:capture(),scope};
   }
   checkpoint(capture:()=>E) {
     this.#history.checkpoint(this.#capture(capture));
@@ -202,11 +204,11 @@ export class DocumentStore<E> {
     for (const listener of this.#listeners) listener();
   }
 
-  #commit(patch:Partial<DocSnapshot>, capture:()=>E, publish:(next:Scene)=>void, mode:Mode,promotion?:Promotion,authored?:AuthoredDivision) {
+  #commit(patch:Partial<DocSnapshot>, capture:()=>E, publish:(next:Scene)=>void, mode:Mode,promotion?:Promotion,authored?:AuthoredDivision,scope:DocumentUndoScope="full") {
     const next=stage(this.#scene,patch,mode,promotion,authored);
     if (!next) return false;
     this.#rectanglePromotion=undefined;
-    this.#history.commit(()=>this.#capture(capture),()=>publish(next),mode);
+    this.#history.commit(()=>this.#capture(capture,scope),()=>publish(next),mode);
     this.#install(next);
     return true;
   }
@@ -216,8 +218,12 @@ export class DocumentStore<E> {
     return Boolean(patch.sketchRectangleOwners?.length && stage(this.#scene,patch,"replace"));
   }
 
-  commit(patch:Partial<DocSnapshot>,capture:()=>E,publish:(next:Scene)=>void,mode:Mode="record") {
-    return this.#commit(patch,capture,publish,mode);
+  commit(patch:Partial<DocSnapshot>,capture:()=>E,publish:(next:Scene)=>void,mode:Mode="record",scope:DocumentUndoScope="full") {
+    // A Bake history frame is scoped only after the caller submits its entire
+    // scene/selection patch and no graph or other document metadata.
+    if (scope==="bake-scene" && (mode!=="record" || Object.keys(patch).length!==BAKE_SCENE_KEYS.length ||
+        !BAKE_SCENE_KEYS.every(key=>Object.prototype.hasOwnProperty.call(patch,key) && Array.isArray(patch[key])))) return false;
+    return this.#commit(patch,capture,publish,mode,undefined,undefined,scope);
   }
 
   /** Trusted R authoring seam; the mesh is created here, never claimed by
@@ -310,17 +316,17 @@ export class DocumentStore<E> {
     return this.commit({sceneMeshes,sceneCurves},capture,()=>{},"update");
   }
 
-  #travel(direction:"undo"|"redo", capture:()=>E, restore:(extra:E)=>void) {
+  #travel(direction:"undo"|"redo", capture:()=>E, restore:(extra:E,scope:DocumentUndoScope)=>void) {
     let next=this.#scene;
-    const changed=this.#history[direction](()=>this.#capture(capture),frame=>{
+    const changed=this.#history[direction](target=>this.#capture(capture,target.scope),frame=>{
       next=detached(frame.scene);
-      restore(frame.extra);
+      restore(frame.extra,frame.scope);
     });
     if (changed) this.#install(next);
     return changed;
   }
-  undo(capture:()=>E,restore:(extra:E)=>void) { return this.#travel("undo",capture,restore); }
-  redo(capture:()=>E,restore:(extra:E)=>void) { return this.#travel("redo",capture,restore); }
+  undo(capture:()=>E,restore:(extra:E,scope:DocumentUndoScope)=>void) { return this.#travel("undo",capture,restore); }
+  redo(capture:()=>E,restore:(extra:E,scope:DocumentUndoScope)=>void) { return this.#travel("redo",capture,restore); }
 }
 
 function views(read:()=>Scene) {
