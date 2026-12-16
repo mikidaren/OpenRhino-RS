@@ -64,12 +64,22 @@ describe("native rectangle divider topology proposal",()=>{
      expect(twice).toBe(12);expect(region.area).toBe(6);
    }
  });
- it("refuses picked endpoint mismatches, same/adjacent edges, corners, off-plane points and imported sources",()=>{
+ it("cuts all four corners in either direction with complementary positive areas and one seam",()=>{
+   const anchors:RectangleDividerAnchor[]=[E,{edgeId:"BC",t:.5,point:[4,1.5,0]},F,{edgeId:"DA",t:.5,point:[0,1.5,0]}];
+   anchors.forEach((a,i)=>{
+     const b=anchors[(i+1)%4]!;
+     const cut=proveNativeRectangleDivider(source,a,b,ids)!;
+     expect(proveNativeRectangleDivider(source,b,a,ids)).toEqual(cut);
+     expect(cut.regions.map(r=>r.area).sort((x,y)=>x-y)).toEqual([1.5,10.5]);
+     expect(cut.regions.map(r=>r.loop.length).sort()).toEqual([3,5]);
+     expect(cut.regions.flatMap(r=>r.loop.filter(c=>c.edgeId==="EF").map(c=>c.reversed))).toEqual([true,false]);
+   });
+ });
+ it("refuses picked endpoint mismatches, same edges, corners, off-plane points and imported sources",()=>{
    for(const q of [
      {...F,point:[2,3,1e-12] as [number,number,number]},
      {...F,point:[2,3+1e-9,0] as [number,number,number]},
      {edgeId:"AB",t:.75,point:[3,0,0] as [number,number,number]},
-     {edgeId:"BC",t:.5,point:[4,1.5,0] as [number,number,number]},
      {edgeId:"foreign",t:.5,point:[2,3,0] as [number,number,number]},
      {...F,t:0,point:[4,3,0] as [number,number,number]},
      {...F,t:1-1e-9,point:[4e-9,3,0] as [number,number,number]},

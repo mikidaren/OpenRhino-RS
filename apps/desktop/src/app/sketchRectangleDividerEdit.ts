@@ -92,7 +92,7 @@ export function createSketchRectangleDividerEditor<E>(host:Host<E>) {
     if(!left||!right||left.owner!==right.owner||!current(left)||!current(right))return;
     const ids=left.owner.outer.boundary.edgeIds;
     const i=ids.indexOf(a.edgeId),j=ids.indexOf(b.edgeId);
-    if(Math.abs(i-j)!==2)return;
+    if(i<0||j<0||i===j)return;
     const id=host.allocateId, two=()=>[id(),id()] as const;
     return make(left,{anchors:i<j?[a,b]:[b,a],cornerIds:[id(),id(),id(),id()],heights:[0,0],
       ids:{newVertices:two(),splitEdges:[two(),two()],dividerEdge:id(),newRegions:two()},

@@ -93,7 +93,7 @@ it("records same-ID split and independent signed face lifts, keeps neighbor fixe
 
 it("fails closed on forged anchors, aliased topology IDs, mixed shape families, and unsupported V3 markers",()=>{
   const invalid=[
-    wire({...native,divider:{...divider,anchors:[divider.anchors[0],{edgeId:"BC",t:.5,point:[4,1.5,0]}]}}),
+    wire({...native,divider:{...divider,anchors:[divider.anchors[0],{edgeId:"BC",t:.5,point:[4,1.6,0]}]}}),
     wire({...native,divider:{...divider,anchors:[divider.anchors[0],{...divider.anchors[1],point:[2,3,1e-8]}]}}),
     wire({...native,divider:{...divider,ids:{...divider.ids,newRegions:["east","east"]}}}),
     wire({...native,divider:{...divider,step:{...divider.step,farSeamEdgeId:"EF"}}}),

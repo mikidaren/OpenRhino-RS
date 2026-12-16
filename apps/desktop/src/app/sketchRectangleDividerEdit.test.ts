@@ -85,3 +85,29 @@ it("rejects escaped, superseded, hidden/clipped, history-only stale and unsaveab
   s.clip();expect(s.editor.captureRim(s.mesh(),first)).toBeUndefined();
   expect(s.store.getSnapshot()).toBe(baseline);expect(s.published()).toBe(0);
 });
+
+it("cuts a corner into a triangle and pentagon; pulls each without duplicating the tops or wall",()=>{
+  const s=seed(), source=s.mesh();
+  const a=s.editor.captureRim(source,first)!;
+  const b=s.editor.captureRim(source,{edgeId:"BC",t:.5,point:[4,1.5,0]})!;
+  expect(s.editor.splitAtClick(b,a)).toBe(true);
+  const flat=s.mesh(), ids=s.owner().divider!.ids.newRegions;
+  expect(flat.indices).toHaveLength(12);
+  expect([0,1,2,3].map(i=>s.editor.captureRegion(flat,i)?.regionId)).toEqual([ids[0],ids[1],ids[1],ids[1]]);
+  confirm(s,s.editor.previewPull(s.editor.captureRegion(flat,0)!,2)!);
+  const one=s.mesh();
+  expect(one.indices).toHaveLength(18);
+  expect(z(one,0)).toEqual([2,2,2]);
+  for(const t of [1,2,3])expect(z(one,t)).toEqual([0,0,0]);
+  expect(s.editor.captureRegion(one,4)).toBeUndefined();
+  confirm(s,s.editor.previewPull(s.editor.captureRegion(one,3)!,-1)!);
+  expect(s.mesh().indices).toHaveLength(18);
+  expect(z(s.mesh(),0)).toEqual([2,2,2]);
+  for(const t of [1,2,3])expect(z(s.mesh(),t)).toEqual([-1,-1,-1]);
+  const cold=deserializeSketchRectangleProject(s.save());if(!cold.ok)throw Error(cold.error);
+  expect(cold.owners[0]?.divider).toEqual(s.owner().divider);
+  expect(cold.project.meshes).toEqual([s.mesh()]);
+  for(const previous of [one,flat,source]){
+    expect(s.store.undo(capture,discard)).toBe(true);expect(s.mesh()).toBe(previous);
+  }
+});

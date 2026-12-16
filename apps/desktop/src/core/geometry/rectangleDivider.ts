@@ -68,7 +68,7 @@ export function proveNativeRectangleDivider(source:RectangleDividerSource,
   const corners=rectangularCorners(source.corners.map(toVec3));
   if(!corners)return null;
   const p=certifyRectangleDividerContact(corners,source.outerEdgeIds,first),q=certifyRectangleDividerContact(corners,source.outerEdgeIds,second);
-  if(!p||!q||Math.abs(p.i-q.i)!==2)return null;
+  if(!p||!q||p.i===q.i)return null;
   const [a,b]=p.i<q.i?[p,q]:[q,p];
   const plusA=next(a.i),plusB=next(b.i);
   const left=ids.splitEdges[0],right=ids.splitEdges[1], [va,vb]=ids.newVertices;
@@ -76,22 +76,33 @@ export function proveNativeRectangleDivider(source:RectangleDividerSource,
   const full=lengthPt(axis);
   if(!(full>0&&Number.isFinite(full)))return null;
   const normal=scalePt(axis,1/full);
-  function rimArea(points:Four<Pt>) {
-    const origin=points[0];
-    const u=subPt(points[1],origin),v=subPt(points[2],origin),w=subPt(points[3],origin);
-    return dotPt(addPt(crossPt(u,v),crossPt(v,w)),normal)/2;
+  // Walk the perimeter in winding order. Adjacent cuts leave zero
+  // untouched edges on the triangle and two on the pentagon.
+  function arc(from:number,to:number) {
+    const edges:number[]=[];
+    for(let i=next(from);i!==to;i=next(i))edges.push(i);
+    return edges;
   }
-  const areaA=rimArea([a.point,corners[plusA]!,corners[b.i]!,b.point]);
-  const areaB=rimArea([b.point,corners[plusB]!,corners[a.i]!,a.point]);
+  const ab=arc(a.i,b.i),ba=arc(b.i,a.i);
+  function rimArea(points:Pt[]) {
+    const origin=points[0]!;
+    let area=0;
+    for(let i=1;i+1<points.length;i++){
+      area+=dotPt(crossPt(subPt(points[i]!,origin),subPt(points[i+1]!,origin)),normal)/2;
+    }
+    return area;
+  }
+  const areaA=rimArea([a.point,...ab.map(i=>corners[i]!),corners[b.i]!,b.point]);
+  const areaB=rimArea([b.point,...ba.map(i=>corners[i]!),corners[a.i]!,a.point]);
   const originalArea=rimArea(corners);
   if(!(areaA>originalArea*1e-6&&areaB>originalArea*1e-6&&
     Math.abs(areaA+areaB-originalArea)<=originalArea*1e-9))return null;
   const regions:Pair<AreaRegion>=[
     {id:ids.newRegions[0],area:areaA,loop:[
-      fwd(left[1]),fwd(source.outerEdgeIds[plusA]!),fwd(right[0]),{edgeId:ids.dividerEdge,reversed:true},
+      fwd(left[1]),...ab.map(i=>fwd(source.outerEdgeIds[i]!)),fwd(right[0]),{edgeId:ids.dividerEdge,reversed:true},
     ]},
     {id:ids.newRegions[1],area:areaB,loop:[
-      fwd(right[1]),fwd(source.outerEdgeIds[plusB]!),fwd(left[0]),fwd(ids.dividerEdge),
+      fwd(right[1]),...ba.map(i=>fwd(source.outerEdgeIds[i]!)),fwd(left[0]),fwd(ids.dividerEdge),
     ]},
   ];
   return {

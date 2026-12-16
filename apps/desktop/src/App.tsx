@@ -3876,7 +3876,7 @@ export default function App() {
               lastCreatedIdsRef.current=[first.source.id];lastCurveRef.current=null;
               lastInteractiveCommitAtRef.current=performance.now();
               log("result",zh?"已分成两个独立面。用 P 分别推拉，可撤销。":"Split into two surfaces. Use P to pull either face; Undo restores the rectangle.");
-            } else log("info",zh?"只能沿同一未分割矩形的对边分面，未写入。":"Pick opposite edges of one editable, unsplit rectangle. Nothing changed.");
+            } else log("info",zh?"请在同一未分割矩形的两条不同边上各取一点，避开端点。未写入。":"Pick interior points on different edges of one editable, unsplit rectangle. Nothing changed.");
             return;
           }
           const closure=prior && planPencilClosure(prior,edge,sceneCurvesRef.current);

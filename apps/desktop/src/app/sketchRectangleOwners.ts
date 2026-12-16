@@ -85,7 +85,7 @@ function readDivider(value:unknown,outer:Region,id:(v:unknown)=>string):SketchRe
   // References are existing outer-edge IDs, not a second allocation. Their
   // canonical order keeps the two semantic owners independent of pencil direction.
   const [a,b]=anchors.map(anchor=>outer.boundary.edgeIds.indexOf(anchor.edgeId));
-  if(a<0||b-a!==2)return invalid();
+  if(a<0||b<=a)return invalid();
   const ids=record(d.ids,["newVertices","splitEdges","dividerEdge","newRegions"]);
   const step=record(d.step,["regionId","farSeamEdgeId","riserEdgeIds"]);
   const height=(x:unknown)=>typeof x==="number"&&Number.isFinite(x)&&Math.abs(x)<=MAX_COORDINATE?zero(x):invalid();
