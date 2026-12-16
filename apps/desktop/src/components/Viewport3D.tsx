@@ -1,6 +1,5 @@
 import { isPlatformFunctionKey } from "../app/platformKeys";
 import type { Pt } from "../core/geometry/math";
-import { lockedFaceOccludes } from "../viewport/lockedFaceOcclusion";
 import { createCadReferenceRenderOwner, type CadReferenceRenderState } from "../viewport/cadReferenceRenderOwner";
 import type { RetainedDxfAssets } from "../cad/retainedDxfArchive";
 import { axisForKey, wantsSketchInferenceShift, wantsSketchReferenceKey, canLockAxis, worldAxisPoint, validAxisPreview, type WorldAxis, type SketchAxisLock } from "../viewport/sketchAxis";
@@ -16,6 +15,8 @@ import { canSketchPullReplace } from "../viewport/sketchKeys";
 import { createRectangleRegionPickReceipts } from "../viewport/rectangleRegionPickReceipt";
 import { pickRectanglePencilRim } from "../viewport/rectanglePencilRim";
 import { installSketchPull, type SketchPullHost } from "../viewport/sketchPullInput";
+import { sketchPullFrontHit } from "../viewport/sketchPullFrontHit";
+import { lockedRhinoFaceOccludes } from "../viewport/lockedRhinoFaceOcclusion";
 import type { ExactNormalDrag } from "../app/rhino/exactRequest";
 import type { PushPullEdit } from "../app/rhino/pushPullEdit";
 import { formatMeasurement, parseModelLength } from "../core/measurement";
@@ -1582,26 +1583,28 @@ export default function Viewport3D({
     const ndc = ndcForClient(clientX, clientY, preset);
     if (!ndc) return null;
     const locked = new Set(lockedRef.current);
-    // Include the visible locked faces in depth order so a Rhino click
-    // cannot silently choose an editable face through an opaque foreground.
-    const objects = recordsRef.current.filter(r => r.object.visible).map(r => r.object);
+    const watchLockedFaces = !strict && locked.size > 0 && !nativeSubDRef.current.postSelect &&
+      nativeSubDRef.current.mode !== "edge" && nativeSubDRef.current.mode !== "vertex";
+    // Keep locked geometry in the ordinary Rhino face ray only as a possible occluder.
+    const objects = recordsRef.current.filter((r) => strict ? r.object.visible :
+      !locked.has(r.id) || (watchLockedFaces && r.object.visible)).map((r) => r.object);
     if (objects.length === 0) return null;
     const ray = new THREE.Raycaster();
+    if (strict) pane.camera.updateMatrixWorld();
+    if (watchLockedFaces) pane.camera.updateMatrixWorld();
     ray.setFromCamera(ndc, pane.camera);
     const hits = ray.intersectObjects(objects, false);
-    if (strict) hits.length = Math.min(1, hits.length);
-    for (const hit of hits) {
+    // SketchUp P must not guess which coincident object the user meant.
+    const front = strict ? sketchPullFrontHit(hits, pane.camera) : undefined;
+    if (strict && !front) return null;
+    let lockedFaceDistance = Infinity;
+    for (const hit of front ? [front] : hits) {
       const meshId = hit.object.userData.meshId as string | undefined;
       if (!meshId) continue;
       if (locked.has(meshId)) {
-        if (!strict) {
-          const surface = (hit.object as THREE.Mesh).material;
-          const material = Array.isArray(surface) ? surface[hit.face?.materialIndex ?? 0] : surface;
-          const planes = material?.clippingPlanes;
-          const clipped = !!planes?.length && (material?.clipIntersection
-            ? planes.every(plane => plane.distanceToPoint(hit.point) < 0)
-            : planes.some(plane => plane.distanceToPoint(hit.point) < 0));
-          if (lockedFaceOccludes(displayModeRef.current, material, clipped)) return null;
+        if (watchLockedFaces && hit.distance < lockedFaceDistance &&
+            lockedRhinoFaceOccludes(hit, pane.camera, displayModeRef.current)) {
+          lockedFaceDistance = hit.distance;
         }
         continue;
       }
@@ -1620,7 +1623,7 @@ export default function Viewport3D({
         sub = null;
       }
       if (!sub && !strict) sub = extractCoplanarFaceRegionFallback(mesh, faceIndex ?? 0);
-      if (sub) return sub;
+      if (sub) return lockedFaceDistance < hit.distance ? null : sub;
     }
     return null;
   }
@@ -3872,7 +3875,9 @@ export default function Viewport3D({
           mappingWidgetVisible,
         }),
       );
-      if (sketchPullRef.current?.rectangleRegion) rectangleHitReceipts.current.bind(records[records.length-1].object,mesh);
+      // Bind render identity at construction, even before opt-in. The front probe
+      // still authorizes a click only while the feature is enabled.
+      rectangleHitReceipts.current.bind(records[records.length-1].object,mesh);
       // Classify once during rebuild, never scan the model from RAF.
       if (idleIds) {
         if (!records[records.length - 1].orbitEdge || idleIds.has(mesh.id)) idleIds = undefined;

@@ -129,7 +129,7 @@ export function captureCadDrawingBatch(session:object,fileName:string,doc:CadPar
 
 export type DrawingPreparation =
   | {kind:"blocked";reason:"selection"|"units"|"source"|"geometry";loopCount?:number}
-  | {kind:"height";evidence:DrawingEvidence}
+  | {kind:"height"|"read-only";evidence:DrawingEvidence}
   | {kind:"ready";evidence:DrawingEvidence;heightInput:string;heightMetres:number;baseZ:number;area:number;volume:number;
      cancel:()=>void;confirm:()=>boolean};
 
@@ -150,7 +150,7 @@ function heightValue(input:string) {
  * profile and an operator-entered height. No semantics or dimensions are
  * inferred from the filename, other entities, provider text, or the viewport. */
 export function prepareDrawingExtrusion(input:string,read:()=>DrawingScope|null,
-  publish:(candidate:TriMeshData)=>boolean):DrawingPreparation {
+  publish:(candidate:TriMeshData)=>boolean, options?:{exactOnly:boolean}):DrawingPreparation {
   const start=read();
   if(!start) return {kind:"blocked",reason:"selection"};
   const batch=start.batch?.session===start.session ? start.batch : null;
@@ -179,6 +179,8 @@ export function prepareDrawingExtrusion(input:string,read:()=>DrawingScope|null,
   const area=projected.points.reduce((v,p,i)=>v+turn([0,0],p,projected.points[(i+1)%ring.length]!),0)
     * projected.scale*projected.scale/2;
   if(!Number.isFinite(area) || area<=0) return {kind:"blocked",reason:"geometry"};
+  // Verify the drawing above, but do not draft or authorize a legacy mesh in the exact pilot.
+  if(options?.exactOnly) return {kind:"read-only",evidence};
   const heightMetres=heightValue(input);
   if(heightMetres===null) return {kind:"height",evidence};
   const expected=area*heightMetres;

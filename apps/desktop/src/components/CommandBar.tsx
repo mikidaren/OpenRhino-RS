@@ -338,6 +338,7 @@ export default function CommandBar({
     run(picked?.name ?? exact?.name ?? text);
   };
 
+  const pencilEscapeHeld=useRef(false);
   const handleEscape = () => {
     if (editingKey) {
       setEditingKey(null);
@@ -428,6 +429,8 @@ export default function CommandBar({
 
     if (key === "Escape") {
       e.preventDefault();
+      if (e.repeat && (pencilEscapeHeld.current || interactiveSession?.sketchPencil)) return;
+      if (!e.repeat) pencilEscapeHeld.current=!!interactiveSession?.sketchPencil;
       handleEscape();
       return;
     }

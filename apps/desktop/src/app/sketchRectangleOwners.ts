@@ -313,6 +313,7 @@ export function withoutPromotedSketchRectangle(
   return next;
 }
 
+type AuthoredDivision = Readonly<{source:TriMeshData;draft:SketchRectangleOwner;owner:SketchRectangleOwner;mesh:TriMeshData}>;
 type PromotedDisplay = Readonly<{owner:SketchRectangleOwner;source:TriMeshData;solid:TriMeshData}>;
 
 export function stageSketchRectanglePairs(
@@ -320,6 +321,7 @@ export function stageSketchRectanglePairs(
   next:Scene,
   mode:"record"|"update"|"replace",
   promotion?:PromotedDisplay,
+  authored?:AuthoredDivision,
 ): TriMeshData[] | null {
   if (!verified.has(next.sketchRectangleOwners)) return null;
   if (!before.sketchRectangleOwners.length && !next.sketchRectangleOwners.length) return next.sceneMeshes;
@@ -360,7 +362,13 @@ export function stageSketchRectanglePairs(
         const regionPull=a&&b&&sameDividerTopology(a,b)&&a.heights.filter((h,i)=>h!==b.heights[i]).length===1;
         if (!oldMesh || !sameRegion(prior.outer,owner.outer) || !(split || lift || divide || regionPull) || !sameMaterial(mesh,oldMesh))
           return null;
-      } else if (oldMesh || owner.inset || owner.lift || owner.divider) return null;
+      } else if (oldMesh || owner.inset || owner.lift || owner.divider) {
+        // Admission is only through DocumentStore's private authored ticket,
+        // never through the generic staged patch or a lookalike mesh.
+        if (!oldMesh || authored?.source!==oldMesh || authored.owner!==owner || authored.mesh!==mesh ||
+            authored.draft.meshId!==owner.meshId || !sameRegion(authored.draft.outer,owner.outer) ||
+            owner.inset || owner.lift || !owner.divider?.heights.every(h=>h===0) || !sameMaterial(mesh,oldMesh)) return null;
+      }
     }
     if (!matchesSketchRectangleDisplay(owner,mesh)) return null;
     const protectedMesh=immutableDisplay(mesh);

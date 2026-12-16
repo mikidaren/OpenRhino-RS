@@ -2645,14 +2645,43 @@ function handleUntrim(c: NormCtx): true {
   return done(c, "result", `Untrim: restored ${loops.length} trimmed opening(s) on “${m.name}” by fan-filling its boundary loops (${triList(m).length} -> ${triList(out).length} faces).`);
 }
 function handleViewCmd(c: NormCtx): true {
-  const raw = (optStr(c, ["View", "Preset", "Direction", "Camera"]) ?? firstPositional(c.raw) ?? "Perspective").toLowerCase();
   const map: Record<string, CameraPreset> = {
     perspective: "perspective", persp: "perspective", iso: "isometric", isometric: "isometric",
     top: "top", bottom: "bottom", front: "front", back: "back", right: "right", left: "left",
   };
-  const preset = map[raw] ?? (raw.includes("top") ? "top" : raw.includes("front") ? "front" : raw.includes("right") ? "right" : "perspective");
+  const refuse = () => done(c, "error", "View: choose a supported world preset (Top, Bottom, Left, Right, Front, Back, Perspective, Isometric). Camera unchanged.");
+  // Use the raw form before catalog defaults: the generic parser treats
+  // "World Top" as View=World + Arg1=Top, which isn't a preset.
+  const tokens = c.raw.trim().replace(/\s*=\s*/g, "=").split(/\s+/).filter(Boolean);
+  let raw: string | undefined;
+  let single: boolean | undefined;
+  for (let i = 0; i < tokens.length; i++) {
+    const token = tokens[i]!.replace(/^_+/, "");
+    const named = /^([a-z]+)=(.*)$/i.exec(token);
+    if (named) {
+      const key = named[1]!.toLowerCase();
+      const value = named[2]!.replace(/^["']|["']$/g, "").toLowerCase();
+      if (key === "single" && single === undefined && /^(yes|no|on|off|true|false|[01])$/.test(value)) {
+        single = /^(yes|on|true|1)$/.test(value);
+      } else if (/^(view|preset|direction|camera)$/.test(key) && raw === undefined) {
+        raw = value;
+      } else {
+        return refuse();
+      }
+    } else if (raw !== undefined) {
+      return refuse();
+    } else if (token.toLowerCase() === "world") {
+      if (!tokens[i + 1]) return refuse();
+      raw = tokens[++i]!.replace(/^_+/, "").toLowerCase();
+    } else {
+      raw = token.replace(/^["']|["']$/g, "").toLowerCase();
+    }
+  }
+  raw ??= (optStr(c, ["View", "Preset", "Direction", "Camera"]) ?? "Perspective").toLowerCase();
+  const preset = Object.prototype.hasOwnProperty.call(map, raw) ? map[raw] : undefined;
+  if (!preset) return refuse();
   setPreset(c, preset);
-  if (optBool(c, ["Single"], false)) c.setViewportLayout("single");
+  if (single === true && (preset === "perspective" || preset === "isometric")) c.setViewportLayout("single");
   return done(c, "result", `View: set the viewport to ${preset}${c.viewportLayout() ? ` (${c.viewportLayout()} layout)` : ""}.`);
 }
 function handleWeight(c: NormCtx): true {

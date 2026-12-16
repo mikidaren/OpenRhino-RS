@@ -43,17 +43,21 @@ export function createSketchRectangleDividerEditor<E>(host:Host<E>) {
   function scope(source:TriMeshData) {
     const scene=store.getSnapshot(),view=host.viewLease();
     if(!view||scene.exactRegistry||scene.cadLineReferences.length||!scene.sceneMeshes.includes(source)||!host.editable(source))return;
-    const owner=scene.sketchRectangleOwners.find(o=>o.meshId===source.id);
+    const own=scene.sketchRectangleOwners.find(o=>o.meshId===source.id);
+    const ticket=own ? undefined : store.authoredRectangle(source);
+    const owner=own ?? ticket?.owner;
     if(!owner)return;
-    return {source,owner,scene,view,epoch,session:store.session,revision:store.revision,marker:store.marker};
+    return {source,owner,ticket,scene,view,epoch,session:store.session,revision:store.revision,marker:store.marker};
   }
   type Scope=NonNullable<ReturnType<typeof scope>>;
   const current=(key:Scope)=>key.epoch===epoch&&key.scene===store.getSnapshot()&&key.view===host.viewLease()&&
-    key.session===store.session&&key.revision===store.revision&&key.marker===store.marker&&host.editable(key.source);
+    key.session===store.session&&key.revision===store.revision&&key.marker===store.marker&&host.editable(key.source)&&
+    (!key.ticket||store.authoredRectangle(key.source)===key.ticket);
   const rims=new WeakMap<SketchDividerRimPick,Scope>();
   const tops=new WeakMap<SketchDividerRegionPick,Scope>();
   let pending:{key:Scope;receipt:SketchDividerPreview;patch:Partial<DocSnapshot>;rendered:boolean}|undefined;
 
+  const authoredRim=(source:TriMeshData)=>scope(source)?.ticket?.owner.outer.boundary;
   function captureRim(source:TriMeshData,hit:RectangleDividerAnchor) {
     const key=scope(source);
     if(!key||key.owner.inset||key.owner.lift||key.owner.divider)return;
@@ -75,7 +79,9 @@ export function createSketchRectangleDividerEditor<E>(host:Host<E>) {
   function make(key:Scope,divider:SketchRectangleDivider,kind:SketchDividerPreview["kind"]) {
     try {
       if(!current(key))return;
-      const proposed=key.scene.sketchRectangleOwners.map(o=>o===key.owner?{...o,divider}:o);
+      if(key.ticket&&kind!=="split")return;
+      const proposed=key.ticket ? [...key.scene.sketchRectangleOwners,{...key.owner,divider}] :
+        key.scene.sketchRectangleOwners.map(o=>o===key.owner?{...o,divider}:o);
       const owners=decodeSketchRectangleOwners({format:sketchRectangleOwnerFormat(proposed),owners:proposed});
       const owner=owners.find(o=>o.meshId===key.owner.meshId)!;
       const mesh=freezeMesh(buildSketchRectangleMesh(owner,key.source));
@@ -121,7 +127,8 @@ export function createSketchRectangleDividerEditor<E>(host:Host<E>) {
       const checked=deserializeSketchRectangleProject(serializeSketchRectangleProject(host.project(sceneMeshes!),owners!));
       if(!checked.ok||JSON.stringify(encodeSketchRectangleOwners(checked.owners))!==JSON.stringify(encodeSketchRectangleOwners(owners!))||
         !current(s.key))return false;
-      return store.commit(s.patch,host.capture,next=>host.publish(s.patch,next),"record");
+      return s.key.ticket ? store.commitAuthoredRectangleDivider(s.key.ticket,s.key,owners!,receipt.mesh,host.capture,host.publish)
+        : store.commit(s.patch,host.capture,next=>host.publish(s.patch,next),"record");
     } catch {return false;}
   }
   // The Pencil's deliberate second rim click confirms the line's contact.
@@ -132,5 +139,5 @@ export function createSketchRectangleDividerEditor<E>(host:Host<E>) {
   }
   const confirm=(receipt:SketchDividerPreview)=>confirmCandidate(receipt,true);
   function cancel(){pending=undefined;epoch={};}
-  return {captureRim,captureRegion,previewSplit,splitAtClick,previewPull,markRendered,confirm,cancel};
+  return {authoredRim,captureRim,captureRegion,previewSplit,splitAtClick,previewPull,markRendered,confirm,cancel};
 }

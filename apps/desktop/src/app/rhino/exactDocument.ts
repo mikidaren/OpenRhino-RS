@@ -1,6 +1,6 @@
-import { canonicalEnvelope, graphId, readBytes, type DocumentOwner as ExactOwner, type DocumentRecord, type GraphRecord } from "./canonicalArchive";
+import { canonicalEnvelope, graphId, mixedCanonicalEnvelope, readBytes, type DocumentOwner as ExactOwner, type DocumentRecord, type GraphRecord } from "./canonicalArchive";
 import {
-  CANONICAL_PROJECT_SCHEMA_VERSION, REFERENCED_CANONICAL_PROJECT_SCHEMA_VERSION,
+  CANONICAL_PROJECT_SCHEMA_VERSION, MIXED_CANONICAL_PROJECT_SCHEMA_VERSION, REFERENCED_CANONICAL_PROJECT_SCHEMA_VERSION,
 } from "../../core/canonicalProjectSchema";
 import type { Tomo3DProjectFile } from "../../core/projectIO";
 import type { TriMeshData } from "../../types/blueprint";
@@ -59,15 +59,18 @@ function own(owner: ExactOwner, transfer?:"workerAck"): Entry {
   return {owner:copy,bytes,origin:archive.version===2 ? archive.body.placement.origin : undefined};
 }
 
+export type ExactDocumentScope = "exclusive" | "mixed";
+
 /** Persistent snapshot value. Neither rendered meshes nor selection live here. */
 export class ExactDocumentRegistry {
   readonly #owners: Map<string,Entry>;
   readonly origins: ReadonlyMap<string,Origin>;
 
-  private constructor(owners: Map<string,Entry>) {
+  private constructor(owners: Map<string,Entry>, readonly scope:ExactDocumentScope) {
     // Unchanged siblings share their validated archive and byte receipt.
     let bytes = 0;
     const canonical=owners.values().next().value?.owner.archive.version==="canonical";
+    if (scope==="mixed" && !canonical) throw Error("Mixed documents require canonical owners.");
     for (const entry of owners.values()) {
       if ((entry.owner.archive.version==="canonical")!==canonical) throw Error("Mixed exact authorities.");
       bytes+=entry.bytes;
@@ -79,6 +82,14 @@ export class ExactDocumentRegistry {
   }
 
   static from(owners: readonly ExactOwner[]) {
+    return ExactDocumentRegistry.create(owners,"exclusive");
+  }
+
+  static fromMixed(owners: readonly ExactOwner[]) {
+    return ExactDocumentRegistry.create(owners,"mixed");
+  }
+
+  private static create(owners: readonly ExactOwner[], scope:ExactDocumentScope) {
     if (!owners.length || owners.length>MAX_EXACT_BODIES) throw Error("Invalid exact registry size.");
     const map = new Map<string,Entry>();
     let bytes = 0;
@@ -89,7 +100,7 @@ export class ExactDocumentRegistry {
       checkExactBudget(bytes);
       map.set(owner.shellId,entry);
     }
-    return new ExactDocumentRegistry(map);
+    return new ExactDocumentRegistry(map,scope);
   }
 
   get size() { return this.#owners.size; }
@@ -107,13 +118,15 @@ export class ExactDocumentRegistry {
       if (archive.version!=="canonical") return {exactBodies:this.archives()};
       graphs.push(archive.body);
     }
-    return {canonicalBodies:graphs};
+    return this.scope==="mixed"
+      ? {canonicalBodies:graphs,canonicalDisplayIds:[...this.#owners.keys()]}
+      : {canonicalBodies:graphs};
   }
 
   withAdded(owner: ExactOwner) {
     if (this.size>=MAX_EXACT_BODIES) throw Error("Exact body limit exceeded.");
     if (this.#owners.has(owner.shellId)) throw Error("Duplicate exact shell.");
-    return new ExactDocumentRegistry(new Map(this.#owners).set(owner.shellId,own(owner)));
+    return new ExactDocumentRegistry(new Map(this.#owners).set(owner.shellId,own(owner)),this.scope);
   }
 
   without(ids: ReadonlySet<string>): ExactDocumentRegistry | null {
@@ -122,7 +135,7 @@ export class ExactDocumentRegistry {
     for (const id of ids) {
       if (!next.delete(id)) throw Error("Missing exact shell.");
     }
-    return next.size ? new ExactDocumentRegistry(next) : null;
+    return next.size ? new ExactDocumentRegistry(next,this.scope) : null;
   }
 
   /** Replace in registry order without re-owning or re-anchoring siblings. */
@@ -137,14 +150,14 @@ export class ExactDocumentRegistry {
       else for(const {archive,shellId,volume,triangleFaceIds} of [lower,upper])
         next.set(shellId,own({archive,shellId,volume,triangleFaceIds}));
     }
-    return new ExactDocumentRegistry(next);
+    return new ExactDocumentRegistry(next,this.scope);
   }
 
   withReplaced(id: string, owner: ExactOwner, transfer?:"workerAck") {
     const previous = this.get(id);
     if (!previous || id !== owner.shellId || previous.archive.version !== owner.archive.version)
       throw Error("Exact replacement must retain shell identity and version.");
-    return new ExactDocumentRegistry(new Map(this.#owners).set(id,own(owner,transfer)));
+    return new ExactDocumentRegistry(new Map(this.#owners).set(id,own(owner,transfer)),this.scope);
   }
 }
 
@@ -158,21 +171,24 @@ export async function restoreExactDocument(file: Tomo3DProjectFile, read: ReadEx
 
 export function usesCanonicalProjectArchive(file:Tomo3DProjectFile) {
   return file.schemaVersion===CANONICAL_PROJECT_SCHEMA_VERSION ||
-    file.schemaVersion===REFERENCED_CANONICAL_PROJECT_SCHEMA_VERSION;
+    file.schemaVersion===REFERENCED_CANONICAL_PROJECT_SCHEMA_VERSION ||
+    file.schemaVersion===MIXED_CANONICAL_PROJECT_SCHEMA_VERSION;
 }
 
 export function restoreCanonicalDocument(file:Tomo3DProjectFile,read:ReadExact<DocumentRecord>,current:()=>boolean) {
-  // The combined file embeds the same canonical portion as v5. Restore the
-  // full exact batch without publishing; the caller commits the CAD assets too.
-  const records:DocumentRecord[]=usesCanonicalProjectArchive(file)
-    ? canonicalEnvelope(file.canonicalBodies,{...file,schemaVersion:CANONICAL_PROJECT_SCHEMA_VERSION})
-      .map((body):GraphRecord=>({version:"canonical",body}))
-    : exactEnvelope(file.exactBodies,file);
-  return restoreBatch(file,records,read,current,true);
+  const mixed=file.schemaVersion===MIXED_CANONICAL_PROJECT_SCHEMA_VERSION;
+  const graphs=mixed
+    ? mixedCanonicalEnvelope(file.canonicalBodies,file.canonicalDisplayIds,file).canonicalBodies
+    : usesCanonicalProjectArchive(file)
+      ? canonicalEnvelope(file.canonicalBodies,{...file,schemaVersion:CANONICAL_PROJECT_SCHEMA_VERSION})
+      : undefined;
+  const records:DocumentRecord[]=graphs?.map((body):GraphRecord=>({version:"canonical",body}))
+    ?? exactEnvelope(file.exactBodies,file);
+  return restoreBatch(file,records,read,current,true,mixed);
 }
 
 async function restoreBatch<T extends DocumentRecord>(file:Tomo3DProjectFile,records:T[],read:ReadExact<T>,
-    current:()=>boolean,canonical:boolean) {
+    current:()=>boolean,canonical:boolean,mixed=false) {
   const caches = new Map(file.meshes.map(m => [m.id,m]));
   const owners: ExactOwner[] = [];
   const meshes: TriMeshData[] = [];
@@ -187,5 +203,10 @@ async function restoreBatch<T extends DocumentRecord>(file:Tomo3DProjectFile,rec
     owners.push(owner);
     meshes.push(mesh);
   }
-  return {registry: ExactDocumentRegistry.from(owners),meshes};
+  if (mixed) {
+    const authoritative=new Map(meshes.map(mesh=>[mesh.id,mesh]));
+    return {registry:ExactDocumentRegistry.fromMixed(owners),
+      meshes:file.meshes.map(mesh=>authoritative.get(mesh.id) ?? mesh)};
+  }
+  return {registry:ExactDocumentRegistry.from(owners),meshes};
 }

@@ -72,7 +72,9 @@ export function selectedMoveLabel(ctx:Context|null) {
 /** App-local only. read() must return null in edit, component or command
  * sessions. Never serialise the receipt or call a provider with it. A new
  * prompt, plan or panel close must discard the old receipt. */
-export function prepareSelectedMove(prompt:string, read:()=>Context|null, publish:(patch:Patch)=>boolean) {
+export function prepareSelectedMove(prompt:string, read:()=>Context|null, publish:(patch:Patch)=>boolean, options?:{exactOnly:boolean}) {
+  // Neither ordinary mesh nor Block moves have an exact AI receipt.
+  if(options?.exactOnly) return null;
   const intent=translationIntent(prompt);
   const start=read();
   if(!intent || !start) return null;
