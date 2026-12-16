@@ -328,6 +328,7 @@ import { createPushPullTextIntent, readPushPullInput } from "./app/rhino/pushPul
 import { explicitExtrusionOptions } from "./rhino/extrusionDistance";
 import { whatCurveLabel } from "./rhino/circularSamples";
 import { planPropertyScope } from "./app/rhino/propertyScope";
+import { rectangleBoundaryArea } from "./app/rhino/rectangleBoundaryArea";
 import { explicitDistance } from "./rhino/distanceExplicit";
 import { explicitScaleRotate, scaleRotateUsage } from "./rhino/explicitScaleRotate";
 import { insetRatio } from "./rhino/insetRatio";
@@ -10666,7 +10667,13 @@ export default function App() {
           selectedCurveIds: selectedCurveIdsRef.current,
           blockedMeshIds: [...hiddenMeshIdsRef.current, ...lockedMeshIdsRef.current, ...deletedMeshIdsRef.current],
           blockedCurveIds: [...hiddenCurveIdsRef.current, ...lockedCurveIdsRef.current],
+          requireAreaPreselection: name === "Area" && viewportInteractionProfile() === "rhino",
         });
+        if (scope.kind === "requiresPreselection") {
+          log("info", zh ? "Area：先选中可见且未锁定的网格对象，或一条闭合平面矩形边界，再运行 Area。"
+            : "Area: select visible, unlocked mesh objects or one closed planar Rectangle boundary first, then run Area.");
+          return;
+        }
         if (scope.kind === "empty" || scope.kind === "unavailable") {
           log("info", scope.kind === "empty" ? `${name}: no objects in the scene yet.` :
             zh ? `${name}：当前选区没有可检查的对象。` : `${name}: no available objects in the current selection.`);
@@ -10675,6 +10682,16 @@ export default function App() {
         if (scope.kind === "overview") {
           const layerCount = new Set([...allMeshes, ...allCurves].map(object => object.layer || "Default")).size;
           log("info", `What: ${scope.meshCount} mesh(es), ${scope.curveCount} curve(s) on ${layerCount} layer(s) — select objects for per-object detail.`);
+          return;
+        }
+        if (scope.kind === "singleAreaCurve") {
+          const area = rectangleBoundaryArea(scope.curve);
+          if (area === null) {
+            log("info", zh ? "Area：仅支持一条边线不自交的闭合平面矩形边界。未测量其他对象。"
+              : "Area: select one closed planar Rectangle boundary with four non-crossing sides. No other objects were measured.");
+          } else {
+            log("result", `Area ${scope.curve.name || "Rectangle"}: ${formatMeasurement(area, 2, rhinoOptionsRef.current.units)}`);
+          }
           return;
         }
         if (scope.kind === "curvesUnsupported") {

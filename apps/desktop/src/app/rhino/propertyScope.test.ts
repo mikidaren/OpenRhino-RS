@@ -26,6 +26,35 @@ it("preserves explicit no-selection overview and scene mesh measurements",()=>{
   expect(planPropertyScope("Volume",none)).toMatchObject({kind:"measure",meshes:[box,sphere],curves:[]});
 });
 
+it("requires actual preselection for Rhino Area only, even when no visible object is available",()=>{
+  const none={...scene,selectedCurveIds:[],blockedMeshIds:["box","sphere"],requireAreaPreselection:true};
+  expect(planPropertyScope("Area",none)).toEqual({kind:"requiresPreselection"});
+  expect(planPropertyScope("Area",{...none,meshes:[],curves:[]})).toEqual({kind:"requiresPreselection"});
+  expect(planPropertyScope("Area",{...none,requireAreaPreselection:false})).toMatchObject({
+    kind:"measure",meshes:[box,sphere],
+  });
+  expect(planPropertyScope("What",none)).toMatchObject({kind:"overview",meshCount:2,curveCount:1});
+  for(const command of ["Volume","BoundingBox"] as const) {
+    expect(planPropertyScope(command,none)).toMatchObject({kind:"measure",meshes:[box,sphere]});
+  }
+  expect(planPropertyScope("Area",{...none,selectedMeshIds:["missing"]})).toEqual({kind:"unavailable"});
+  expect(planPropertyScope("Area",{...none,selectedCurveIds:["arc"]})).toEqual({
+    kind:"singleAreaCurve",curve,
+  });
+  expect(planPropertyScope("Area",{...none,selectedCurveIds:["arc","stale"]})).toEqual({
+    kind:"curvesUnsupported",curveCount:2,
+  });
+  expect(planPropertyScope("Area",{...none,blockedCurveIds:["arc"],selectedCurveIds:["arc"]})).toEqual({
+    kind:"unavailable",
+  });
+  expect(planPropertyScope("Area",{...none,blockedMeshIds:["box"],selectedMeshIds:["sphere"],selectedCurveIds:["arc"]})).toMatchObject({
+    kind:"measure",meshes:[sphere],excludedCurves:1,
+  });
+  expect(planPropertyScope("Area",{...none,blockedMeshIds:["box"],selectedMeshIds:["sphere"]})).toMatchObject({
+    kind:"measure",meshes:[sphere],
+  });
+});
+
 it("filters actual protected objects in a mixed selection without broadening it",()=>{
   expect(planPropertyScope("What",{...scene,selectedMeshIds:["box","sphere"],blockedMeshIds:["box"],blockedCurveIds:["arc"]})).toMatchObject({
     kind:"measure",meshes:[sphere],curves:[],
