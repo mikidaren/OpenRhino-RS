@@ -941,13 +941,16 @@ export function TomoAIPanel({
     return { count, stale: false };
   };
 
+  // Bind Run to the reviewed receipt from this render. React can batch the
+  // script reset, so an old click must not reinterpret its text as a macro.
+  const reviewedBox=boxReceipt.current;
   const runScript = () => {
     if (move || sheetPreview) return;
-    const box=boxReceipt.current;
-    if (box) {
+    if (reviewedBox) {
+      if (reviewedBox!==boxReceipt.current) return;
       boxReceipt.current=null;
       clearPlan();
-      const applied=box.confirm();
+      const applied=reviewedBox.confirm();
       setStatus(applied ? (zh ? "已创建长方体，可撤销。" : "Box created. Undo is available.")
         : (zh ? "预览已失效，未创建长方体。请重新预览。" : "Preview expired. No box was created. Preview again."));
       return;
