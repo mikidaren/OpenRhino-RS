@@ -1449,8 +1449,8 @@ export const RHINO_COMMAND_CATALOG: RhinoCommandSpec[] = [
   }),
   c({
     name: "Length", aliases: ["Len"], category: "Analysis",
-    summary: "Measure the length of selected curves (Rhino 6)",
-    prompt: "Length - select curves to measure",
+    summary: "Measure one preselected straight Line (Rhino controls)",
+    prompt: "Length - select one Line first",
   }),
   c({
     name: "Angle", aliases: [], category: "Analysis",
