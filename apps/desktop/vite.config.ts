@@ -30,6 +30,8 @@ export default defineConfig(({command}) => ({
     "tomo-prism-wasm": prism ? resolve(generated, "prism.js") : resolve(__dirname, "src/api/prismDisabled.ts"),
   } },
   base: process.env.VITE_BASE_URL || "/",
+  // Worker call sites use type:"module"; preserve lazy worker chunks as ESM.
+  worker: { format: "es" },
   plugins: [react()],
   build: {
     chunkSizeWarningLimit: 700,
