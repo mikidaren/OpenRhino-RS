@@ -1,3 +1,5 @@
+import { isR611Command } from "./gapFillCommandNames";
+export { GAP_FILL_R611_COMMAND_NAMES } from "./gapFillCommandNames";
 /*
  * Wave R6-11B: Final 134 remaining Rhino 6.0 commands.
  *
@@ -64,35 +66,6 @@ export interface GapFillR611Ctx {
   log?: (kind: GapFillR611LogKind, text: string) => void;
 }
 
-export const GAP_FILL_R611_COMMAND_NAMES: string[] = [
-  "AddMissingBlockAttributeKeys", "AddNgonsToMesh", "ApplyMesh", "ApplyMeshUVN", "AttachGHSData",
-  "Bounce", "Cancel", "Containers", "ConvertTextToBlockAttribute", "CSec", "CullControlPolygon",
-  "Current", "DeleteMeshNgons", "DivideAlongCreases", "EditPtOn", "Enable", "ExportRUIFile",
-  "ExtendCrvOnSrf", "ExtendDynamic", "FileExplorer", "FilletCorners", "FitCurveToSurface",
-  "HandleCurve", "HBar", "InsertEditPoint", "InsertLineIntoCrv", "LimitReferenceModel",
-  "MakeUniformUV", "MergeAllEdges", "MergeEdge", "MeshEllipsoid", "MeshFromLines", "MeshPatch",
-  "MeshPolyline", "MeshSplit", "MeshTruncatedCone", "MoveExtractedIsocurve", "NoEcho",
-  "OffsetCrvOnSrf", "OffsetMultiple", "OffsetNormal", "Output", "Pause", "PlanarDifference",
-  "PlanarIntersection", "PlanarUnion", "PlaneThroughPt", "Plugin", "PointCloudSection",
-  "PolygonCount", "PolylineOnMesh", "PropertiesPage", "Purge", "QuadrangulateMesh", "Radius",
-  "ReadCommandFile", "RebuildCrvNonUniform", "RebuildEdges", "RebuildMesh", "RebuildMeshNormals",
-  "RebuildUV", "RedoMultiple", "ReducePointCloud", "RefitTrim", "RefreshAllTextures",
-  "RemoveAllNakedMicroEdges", "RemoveControlPoint", "RemoveGuide", "RemoveMappingChannel",
-  "RemoveMultiKnot", "RemovePerFaceColors", "Repeat", "ReplaceBlock", "ReplaceEdge",
-  "Rescue3dmFile", "Reset", "Restore", "Revert", "SaveACopy", "SaveAs", "SaveAsTemplate",
-  "SaveSmall", "SaveWindowLayout", "ScriptEditor", "SetDimensionLayer", "SetGroupName",
-  "SetLayerToObject", "SetPerFaceColorByFacePack", "SetRedrawOff", "SetRedrawOn",
-  "SetSurfaceTangent", "SetWorkingFolder", "ShortPath", "ShowEdgesOff", "ShowPanel", "ShowPt",
-  "ShowSelectedInViewport", "ShrinkTrimmedSrfToEdge", "Smash", "SolidPtOn", "SplitEdge",
-  "SplitMeshEdge", "SplitRefitSurface", "Splop", "Squish", "SquishBack", "SrfSeam", "SubCrv",
-  "SwapMeshEdge", "Symmetry", "SynchronizeRenderColors", "SystemInfo", "TextObject", "Toolbar",
-  "TriangulateMesh", "TriangulateNonPlanarQuads", "TweenSurfaces", "UndoMultiple", "UndoSelected",
-  "UngroupAll", "UnisolateLock", "UnpackTextures", "UntrimAll", "Unwrap", "Update", "UVEditor",
-  "VariableBlendSrf", "VariableChamferSrf", "VariableFilletSrf", "VariableOffsetSrf",
-  "VolumeMoments", "WindowLayout", "Worksession",
-];
-
-const R611_SET = new Set(GAP_FILL_R611_COMMAND_NAMES.map((n) => n.toLowerCase()));
 
 /* ===================================================================== */
 /* Module state                                                          */
@@ -2103,7 +2076,7 @@ function handleUnisolateLock(c: NormCtx): boolean {
 
 export function executeGapFillR611Command(cmdLower: string, rawArgs: string, ctx: GapFillR611Ctx = {}): boolean {
   const cmd = (cmdLower ?? "").trim().toLowerCase();
-  if (!R611_SET.has(cmd)) return false;
+  if (!isR611Command(cmd)) return false;
   const c = normalizeCtx(ctx, rawArgs);
   // Whole-triangle centroid filtering is not a plane cut. A sampled
   // footprint is not a Boolean region. Claim these names before even

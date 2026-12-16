@@ -1,3 +1,5 @@
+import { isR68Command } from "../../rhino/gapFillCommandNames";
+export { GAP_FILL_R68_COMMAND_NAMES } from "../../rhino/gapFillCommandNames";
 /*
  * Wave R6-8B: Rhino 6.0 Meshes, UDT & OSnap/Modeling Aids (~120 commands).
  *
@@ -1088,41 +1090,10 @@ function enableSnapFilter(c: NormCtx, key: string): void {
 /* Dispatcher                                                             */
 /* ===================================================================== */
 
-export const GAP_FILL_R68_COMMAND_NAMES: string[] = [
-  // OSnap & modeling aids
-  "endsnap", "nearsnap", "pointsnap", "midpoint", "centersnap", "intersectionsnap",
-  "perpendicular", "perpendicularfrom", "tan", "tangentfrom", "quadrantsnap", "knotsnap",
-  "vertex", "disableosnap", "nosnap", "showosnap", "projectosnap", "smarttrack",
-  "orthoangle", "snapsize", "snaptolocked", "snaptomeshobject", "gumballalignment",
-  "gumballautoreset", "gumballrelocate", "between", "from", "alongline", "alongparallel",
-  "oncurve", "onsurface", "onpolysurface", "persistentoncurve", "persistentonsurface",
-  "persistentonpolysurface", "modelingaids", "infiniteplane",
-  // UDT & arrays
-  "array", "arraycrvold", "arraycrvonsrf", "arraysrf", "boxedit", "flowalongsrf",
-  "maelstrom", "softmove", "softeditcrv", "softeditsrf", "scalepositions", "scalebyplane",
-  "remapcplane", "orientoncrv", "orientonsrf", "orientcrvtoedge", "movecrv",
-  "fixedlengthcrvedit", "releasefromcage", "extractoriginalcaptives", "selcaptives",
-  "selcontrols", "moveuvn", "moveuvnoff",
-  // Meshes & analysis
-  "meshbox", "meshsphere", "meshcylinder", "meshcone", "meshtorus", "meshplane",
-  "meshfrompoints", "meshbooleanunion", "meshbooleandifference", "meshbooleanintersection",
-  "meshbooleansplit", "meshintersect", "meshrepair", "extrudemesh", "deletefaces",
-  "mergefaces", "mergeallcoplanarfaces", "culldegeneratemeshfaces", "fillmeshhole",
-  "fillmesholes", "dupmeshholeboundary", "patchsingleface", "alignvertices", "matchmeshedge",
-  "collapsemeshedge", "collapsemeshface", "collapsemeshfacesbyarea",
-  "collapsemeshfacesbyaspectratio", "collapsemeshfacesbyedgelength", "collapsemeshvertex",
-  "extractmeshfaces", "extractmeshedges", "extractmeshpart", "extractconnectedmeshfaces",
-  "extractduplicatemeshfaces", "extractmeshfacesbyarea", "extractmeshfacesbyaspectratio",
-  "extractmeshfacesbydraftangle", "extractmeshfacesbyedgelength", "extractbadsrf",
-  "extractcontrolpolygon", "extractrendermesh", "weldedge", "weldvertices", "unweld",
-  "unweldedge", "unweldvertex", "clash", "hydrostatics", "areamoments", "audit",
-  "checknewobjects", "showends", "showendsoff", "joincopy", "joinedge", "boolean2objects",
-  "booleansplit", "flatshade",
-];
 
 export function executeGapFillR68Command(cmdLower: string, rawArgs: string, ctx: GapFillR68Ctx): boolean {
   const cmd = cmdLower.trim().replace(/^_+/, "").toLowerCase();
-  if (!GAP_FILL_R68_COMMAND_NAMES.includes(cmd)) return false;
+  if (!isR68Command(cmd)) return false;
   const c = normalizeCtx(ctx);
   const o = new Opts(c, rawArgs ?? "");
   const state = gapFillR68SnapState;
