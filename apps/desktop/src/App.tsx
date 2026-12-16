@@ -74,6 +74,7 @@ import { NO_SKETCHUP_MATERIAL_IDS, useSketchUpMaterialView } from "./app/useSket
 import type { TrayObjectBrush, TrayMaterialEdit } from "./app/sketchUpMaterial";
 import { armLocalComponent, armLocalComponentCreation, localComponentChoice, type LocalComponentCreationScope, type LocalComponentWorkspace } from "./app/localComponentPlacement";
 import type { LocalComponentMenu } from "./components/sketchUpTools/SketchupLocalComponents";
+import type { SketchUpTraySection } from "./components/sketchUpTray/SketchUpTray";
 import type { SketchUpWorkbenchTrayProps } from "./components/sketchUpTray/SketchUpWorkbenchTray";
 const SketchUpWorkbenchTray = lazy(() => import("./components/sketchUpTray/SketchUpWorkbenchTray"));
 import type { SelectionFilterState } from "./components/SelectionFilterBar";
@@ -138,7 +139,8 @@ const LayoutSheetView = lazy(() => import("./components/LayoutSheetView"));
    defaultLayoutSheet) so App never statically imports drafting. */
 import type { DraftingAnnotation, LayoutSheet, Make2DView } from "./viewport/drafting";
 
-const RhinoOptionsModal = lazy(() => import("./components/RhinoOptionsModal"));
+// Settings must remain accessible after an open tab outlives a deployment.
+import RhinoOptionsModal from "./components/RhinoOptionsModal";
 const ArchInspector = lazy(() => import("./components/ArchInspector"));
 const RhinoLayerPanel = lazy(() =>
   import("./components/RhinoLayerPanel").then((m) => ({ default: m.RhinoLayerPanel })),
@@ -909,8 +911,8 @@ export default function App() {
   const [sketchUpTrayPinned,setSketchUpTrayPinned] = useState(true);
   const [sketchUpTrayFocus,setSketchUpTrayFocus] = useState(false);
   const sketchUpTrayTrigger = useRef<HTMLButtonElement>(null);
-  const [sketchUpTrayOpenSections,setSketchUpTrayOpenSections] = useState({materials:false,environment:false,shadows:false});
-  const [sketchUpTrayClosedSections,setSketchUpTrayClosedSections] = useState<("materials"|"environment"|"shadows")[]>([]);
+  const [sketchUpTrayOpenSections,setSketchUpTrayOpenSections] = useState({layers:true,materials:false,environment:false,shadows:false});
+  const [sketchUpTrayClosedSections,setSketchUpTrayClosedSections] = useState<SketchUpTraySection[]>([]);
   const [sketchUpMaterialPicking,setSketchUpMaterialPicking] = useState(false);
   const [sketchUpPickedMaterial,setSketchUpPickedMaterial] = useState<TrayObjectBrush|null>(null);
   const [sketchUpObjectPainting,setSketchUpObjectPainting] = useState(false);
@@ -13879,6 +13881,7 @@ export default function App() {
   useEffect(() => {
     let cancelledWallKey = "";
     const onKey = (e: KeyboardEvent) => {
+      if (optionsOpen) return;
       const a = actionsRef.current;
       const target = e.target as HTMLElement | null;
       const tag = target?.tagName ?? "";
@@ -14115,7 +14118,7 @@ export default function App() {
     };
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
-  }, [exactPreviewCancel, cancelInteractiveSession]);
+  }, [exactPreviewCancel, cancelInteractiveSession, optionsOpen]);
 
   /* ---------------- derived render data ---------------- */
   const allMeshesRender = useMemo(() => {
@@ -14212,13 +14215,13 @@ export default function App() {
     setSketchUpTrayOpen(false);
     requestAnimationFrame(()=>sketchUpTrayTrigger.current?.focus());
   };
-  const showSketchUpTraySection=(section:"materials"|"environment"|"shadows")=>{
+  const showSketchUpTraySection=(section:SketchUpTraySection)=>{
     setSketchUpTrayFocus(false);
     setSketchUpTrayClosedSections(previous=>previous.filter(value=>value!==section));
     setSketchUpTrayOpenSections(previous=>({...previous,[section]:true}));
     setSketchUpTrayOpen(true);
   };
-  const openSketchUpLegacyDock=(tab:"properties"|"layers")=>{
+  const openSketchUpLegacyDock=(tab:"properties")=>{
     setSketchUpTrayOpen(false);
     setDockTab(tab);
     setRightDockOpen(true);
@@ -14765,6 +14768,32 @@ export default function App() {
       />
   );
 
+  const layerPanel = (
+    <RhinoLayerPanel
+      layers={layersForInspector}
+      activeLayer={activeLayer}
+      objectCounts={layerObjectCounts}
+      language={lang}
+      onSelectActiveLayer={selectActiveLayer}
+      onToggleVisible={toggleLayerVisible}
+      onToggleLocked={toggleLayerLock}
+      onChangeColor={changeLayerColor}
+      onAddLayer={addLayer}
+      onDeleteLayer={deleteLayer}
+      onShowAll={showAllLayers}
+      onUnlockAll={unlockAllLayers}
+      onSelectLayerObjects={selectLayerObjects}
+      prepareLayerMove={prepareLayerMove}
+      onIsolateLayer={handleIsolateLayer}
+      onImportCad={() => cadFileInputRef.current?.click()}
+      onExportCad={() => handleExportCad(false, true)}
+      layerStates={savedLayerStates}
+      onSaveLayerState={handleSaveLayerState}
+      onRestoreLayerState={handleRestoreLayerState}
+      onDeleteLayerState={handleDeleteLayerState}
+    />
+  );
+
   return (
     <div className={interactionProfile === "sketchup" ? "app app--sketchup-chrome" : "app"} style={uiScale !== 1 ? ({ "--tomo-ui-scale": uiScale } as CSSProperties) : undefined}>
       {/* ======================= Rhino 9 native top stack: Menu → Command → Ribbon ======================= */}
@@ -14933,7 +14962,7 @@ export default function App() {
               if (interactiveSessionRef.current?.sketchPencil) cancelInteractiveSession();
               else if (interactiveSession || activePrompt) handleEscape();
             }}
-            onLayers={() => openSketchUpLegacyDock("layers")}
+            onLayers={() => showSketchUpTraySection("layers")}
           />
         ) : (
           <RhinoLeftSidebar
@@ -15314,7 +15343,7 @@ export default function App() {
         {/* ======================= Right Dock ======================= */}
         {sketchUpTrayVisible && (
           <Suspense fallback={null}>
-            <SketchUpWorkbenchTray language={lang} options={rhinoOptions}
+            <SketchUpWorkbenchTray language={lang} options={rhinoOptions} layers={layerPanel}
               pinned={sketchUpTrayPinned} onPinnedChange={setSketchUpTrayPinned}
               openSections={sketchUpTrayOpenSections} onOpenSectionsChange={setSketchUpTrayOpenSections}
               closedSections={sketchUpTrayClosedSections} onClosedSectionsChange={sections=>setSketchUpTrayClosedSections([...sections])}
@@ -15435,29 +15464,7 @@ export default function App() {
 
               {dockTab === "layers" && (
                 <Suspense fallback={null}>
-                <RhinoLayerPanel
-                  layers={layersForInspector}
-                  activeLayer={activeLayer}
-                  objectCounts={layerObjectCounts}
-                  language={lang}
-                  onSelectActiveLayer={selectActiveLayer}
-                  onToggleVisible={toggleLayerVisible}
-                  onToggleLocked={toggleLayerLock}
-                  onChangeColor={changeLayerColor}
-                  onAddLayer={addLayer}
-                  onDeleteLayer={deleteLayer}
-                  onShowAll={showAllLayers}
-                  onUnlockAll={unlockAllLayers}
-                  onSelectLayerObjects={selectLayerObjects}
-                  prepareLayerMove={prepareLayerMove}
-                  onIsolateLayer={handleIsolateLayer}
-                  onImportCad={() => cadFileInputRef.current?.click()}
-                  onExportCad={() => handleExportCad(false, true)}
-                  layerStates={savedLayerStates}
-                  onSaveLayerState={handleSaveLayerState}
-                  onRestoreLayerState={handleRestoreLayerState}
-                  onDeleteLayerState={handleDeleteLayerState}
-                />
+                {layerPanel}
                 </Suspense>
               )}
 
@@ -15722,7 +15729,7 @@ export default function App() {
         </div>
       )}
 
-      <DeferredPanel open={optionsOpen}>
+      {optionsOpen && (
         <RhinoOptionsModal
           open={optionsOpen}
           initialSection={optionsSection}
@@ -15731,7 +15738,7 @@ export default function App() {
           onResetDefaults={() => setRhinoOptions(clone(DEFAULT_RHINO_OPTIONS))}
           onClose={() => setOptionsOpen(false)}
         />
-      </DeferredPanel>
+      )}
 
       {/* Wave C-1I: native CAD (.dxf/.dwg) picker + layer-picker dialog. */}
       <input
