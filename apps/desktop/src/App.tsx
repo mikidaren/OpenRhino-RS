@@ -211,7 +211,6 @@ import {
   executeGapFillR610CommandLazy,
   executeGapFillR611CommandLazy,
   executeGapFillR92CommandLazy,
-  preloadGapFillPacks,
   isGapFillPackLoaded,
 } from "./rhino/lazyGapFillLoader";
 import { isR610Command } from "./rhino/r610Names";
@@ -1117,12 +1116,9 @@ export default function App() {
 
   const isTauri = useMemo(() => isTauriRuntime(), []);
 
-  /* Q-6B: warm the lazy gap-fill dispatcher chunks during idle time so
-     command dispatch usually hits the loader's synchronous fast path. */
+  // Warm SubD for the synchronous control-point callback. Optional command
+  // packs load only when a matching command is used.
   useEffect(() => {
-    preloadGapFillPacks();
-    /* Q-25B: warm the lazy SubD engine chunk so SubD commands and the
-       synchronous control-point callback hit the cached module. */
     void loadSubdModule();
   }, []);
 

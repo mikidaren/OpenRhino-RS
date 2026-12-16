@@ -1,3 +1,6 @@
+import { recordWorkflowR69History } from "./workflowR69History";
+import { WORKFLOW_R69_COMMAND_NAMES } from "./gapFillCommandNames";
+export { WORKFLOW_R69_COMMAND_NAMES } from "./gapFillCommandNames";
 import { readBrandPreference } from "../core/brandStorage";
 /*
  * Wave R6-9A: Rhino 6.0 Workflow, Viewports, Layers, Blocks & Drafting Order.
@@ -111,43 +114,6 @@ export interface WorkflowR69Ctx {
   setStatus?: (text: string) => void;
   log?: (kind: WorkflowR69LogKind, text: string) => void;
 }
-
-/** Every command claimed by this dispatcher, in spec (PascalCase) spelling. */
-export const WORKFLOW_R69_COMMAND_NAMES: string[] = [
-  "ChangeLayer", "ChangeToCurrentLayer", "CopyToLayer", "DupLayer", "MatchLayer",
-  "OneLayerOff", "OneLayerOn", "HighlightObjectLayers", "LayerStateManager",
-  "MatchProperties", "NamedSelections", "BlockEdit", "BlockResetScale",
-  "AddObjectsToBlock", "CreateUniqueBlock", "ExportLinkedBlocks", "HistoryUpdate",
-  "HistoryPurge", "InvertPt", "HidePt", "PtOffSelected", "LockSwap", "IsolateLock",
-  "ShowSelected", "ModelBasePoint", "NextU", "PrevU", "NextV", "PrevV", "AddNextU",
-  "AddPrevU", "AddNextV", "AddPrevV", "DocumentProperties", "DocumentPropertiesPage",
-  "OptionsPage", "ClearUndo", "ClearAllMeshes", "ClearAnalysisMeshes",
-  "CommandHistory", "CommandHelp", "Commands", "AutoSave", "IncrementalSave",
-  "CopyToClipBoard", "Paste", "Cut", "ExportWithOrigin", "ExportBitmaps", "Calc",
-  "CalcRPN", "Notes", "MacroEditor", "Macros", "RunPythonScript", "EditScript",
-  "PackageManager", "GrasshopperPlayer", "GrasshopperPlugInList", "EarthAnchorPoint",
-  "Picture", "Hyperlink",
-  "MaxViewport", "CloseViewport", "NewViewport", "NewFloatingViewport",
-  "ToggleFloatingViewport", "SplitViewportHorizontal", "SplitViewportVertical",
-  "SynchronizeViews", "LockViewport", "ViewportProperties", "ViewportTabs",
-  "TabVisibility", "OneView", "Pan", "DollyZoom", "Lens", "PerspectiveAngle",
-  "PerspectiveMatch", "MoveTargetToObjects", "OrientCameraToSrf",
-  "EnableClippingPlane", "DisableClippingPlane", "PrintDisplay",
-  "SetObjectDisplayMode", "Shade", "ShadeSelected", "ViewCaptureToClipboard",
-  "BackgroundBitmap", "MPlane", "AutoAlignCPlane", "WalkAbout",
-  "ReadViewportsFromFile", "Enter",
-  "Arrowhead", "BringForward", "BringtoFront", "SendBackward", "SendToback",
-  "ClearDrawOrder", "ChangeSpace", "ConvertDots", "CopyDetailToViewport",
-  "CopyViewportToDetail", "CopyLayout", "ImportLayout", "DimCreaseAngle",
-  "DimRecenterText", "DupAnnotationStyle", "ImportAnnotationStyles",
-  "SetCurrentAnnotationStyle", "FindText", "ScaleTextHeight", "HatchBase",
-  "HideInDetail", "HideLayersInDetail", "ShowInDetail", "ShowLayersInDetail",
-  "ShowSelectedInDetail", "LineTypes", "LinetypeDisplay", "SetLineType",
-  "ExtractLineTypeSegments", "NestedClippingDrawing", "ApplyCustomMapping",
-  "ApplyOCSMapping", "BakeMapping", "MatchMapping", "PackTextures",
-  "ExtractCustomMappingObject", "EditLightByHighlight", "EditLightByLooking",
-  "DragMode", "DragStrength", "Lasso", "PointsFromUV",
-];
 
 /* ===================================================================== */
 /* Module state                                                          */
@@ -1279,11 +1245,7 @@ function evaluateRpn(raw: string): number {
 export function executeWorkflowCommandR69(cmdLower: string, rawArgs: string, ctx: WorkflowR69Ctx = {}): boolean {
   const c = normalizeCtx(ctx, rawArgs);
   const st = workflowR69State;
-  st.commandsExecuted += 1;
-  const entry = rawArgs && rawArgs.trim() ? `${cmdLower} ${rawArgs.trim()}` : cmdLower;
-  st.historyEntries.push(entry);
-  if (st.historyEntries.length > 300) st.historyEntries.splice(0, st.historyEntries.length - 300);
-  if (cmdLower !== "enter") st.lastNonEnterRaw = entry;
+  recordWorkflowR69History(st, cmdLower, rawArgs);
 
   switch (cmdLower) {
     /* ---- Layers ---- */
