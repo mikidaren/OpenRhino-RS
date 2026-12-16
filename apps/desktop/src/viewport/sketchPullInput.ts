@@ -329,5 +329,5 @@ export function installSketchPull(canvas: HTMLCanvasElement, view: View) {
     canvas.removeEventListener("blur",end);
     window.removeEventListener("blur",end);
   }
-  return {start, dispose};
+  return {start, cancel: end, dispose};
 }
