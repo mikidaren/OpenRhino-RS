@@ -188,12 +188,16 @@ function units(rows,header,modelViews){
         viewEndpoints.filter(v=>v.has(key(a))&&v.has(key(b))).length!==1)continue;
     witnesses.push({a:key(a),b:key(b),value:M[style.unit]*style.factor,ordinal:r.ordinal});
   }
-  const candidates=[...(known?[M[known]]:[]),...explicitNotes.map(x=>x.value),...witnesses.map(x=>x.value)];
-  if(candidates.some(v=>!eq(v,candidates[0])))return fail("conflicting-model-scale-evidence");
+  const candidates=[...(known?[{value:M[known],ordinal:null}]:[]),...explicitNotes,...witnesses];
+  const first=candidates[0], conflicting=first&&candidates.find(entry=>!eq(entry.value,first.value));
+  if(conflicting){
+    const evidenceOrdinals=[first.ordinal,conflicting.ordinal].filter(ordinal=>ordinal!==null);
+    return {...fail("conflicting-model-scale-evidence"),evidenceOrdinals,conflictingHeader:first.ordinal===null};
+  }
   if(known)return {status:"resolved",source:"header",unit:known,metresPerRaw:M[known],
     evidenceOrdinals:witnesses.map(x=>x.ordinal)};
   const independent=witnesses.some((a,i)=>witnesses.slice(i+1).some(b=>![a.a,a.b].includes(b.a)&&![a.a,a.b].includes(b.b)));
-  const inferred=Object.keys(M).find(x=>eq(M[x],candidates[0]));
+  const inferred=Object.keys(M).find(x=>eq(M[x],candidates[0]?.value));
   if(!independent||!inferred||!explicitNotes.length)return fail("no-independent-scale-witness");
   return {status:"resolved",source:"verified-dimstyle",unit:inferred,metresPerRaw:M[inferred],
     evidenceOrdinals:[...explicitNotes.map(x=>x.ordinal),...witnesses.map(x=>x.ordinal)]};

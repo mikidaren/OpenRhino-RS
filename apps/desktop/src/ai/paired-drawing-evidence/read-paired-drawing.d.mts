@@ -19,6 +19,8 @@ export type PairedSection=Readonly<{
 export type PairedDrawingReport=Readonly<{
   schema:"tomo-cad-wish-multiview-v1";
   units:Readonly<{status:"confirmed"|"review";source:string;unit:string|null;metresPerRawUnit:number|null}>;
+  /** The actual disagreeing source pair; no scale is certified in this case. */
+  unitConflict?:Readonly<{header:boolean;records:readonly DrawingReference[]}>;
   unitProvenance:Readonly<{kind:"dxf-header";tag:"$INSUNITS"}>|
     Readonly<{kind:"verified-dimstyle";records:readonly DrawingReference[]}>|null;
   views:readonly PairedView[];levels:readonly PairedLevel[];section?:PairedSection;

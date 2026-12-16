@@ -35,6 +35,12 @@ export function projectPairedDrawingSheet(report:PairedDrawingReport):DrawingShe
       provenance?.kind==="verified-dimstyle" ? refs(provenance.records,"模型尺寸 / Model dimensions") : [];
     if(witnesses.length) units={kind:"supported",value:{name,metresPerSourceUnit:u.metresPerRawUnit},witnesses};
   }
+  if(u.status==="review" && report.unitConflict){
+    const witness=report.unitConflict;
+    const witnesses=refs(witness.records,"模型单位依据 / Model unit evidence");
+    if(witness.header) witnesses.unshift({ref:"$INSUNITS",label:"DXF 文件头 / Header"});
+    if(witnesses.length===2) units={kind:"conflict",witnesses};
+  }
   let pairing:DrawingSheetReadout["pairing"]={kind:"missing"};
   let height:DrawingSheetReadout["height"]={kind:"missing"};
   const section=report.section;

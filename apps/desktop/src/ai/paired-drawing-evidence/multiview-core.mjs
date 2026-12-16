@@ -62,6 +62,11 @@ function examine(text,engine,{includeUnitProvenance=false}={}){
     const observed=Array.isArray(evidence.evidenceOrdinals)?evidence.evidenceOrdinals.flatMap(i=>{
       const row=by.get(i);return row?.space==="model"?[row]:[];
     }):[];
+    if(evidence.reason==="conflicting-model-scale-evidence"){
+      const header=evidence.conflictingHeader===true;
+      const records=references(observed.filter(row=>row.kind==="TEXT" || row.kind==="DIMENSION"));
+      if(records.length===(header?1:2)) base.unitConflict={header,records};
+    }
     base.unitProvenance=k&&evidence.source==="header"?{kind:"dxf-header",tag:"$INSUNITS"}:
       k&&evidence.source==="verified-dimstyle"&&observed.length?{kind:"verified-dimstyle",records:references(observed)}:null;
   }
