@@ -131,3 +131,17 @@ it("previews and shortens a verified concave native extrusion without touching i
   expect(computeMeshStats(store.getSnapshot().sceneMeshes[0]).volume).toBeCloseTo(200);
   expect(computeMeshStats(source).volume).toBeCloseTo(300);
 });
+
+it("a mixed owner read permits only the ordinary sibling and revokes a changed routing receipt",()=>{
+  const {source,state,select,arm,store}=fixture();
+  state.registry={scope:"mixed"};
+  let ordinary=true;
+  state.isOrdinary=hit=>ordinary&&hit===source;
+  const tool=arm()!;select();
+  expect(tool.select({...source,id:"canonical-neighbour"})).toBe(false);
+  expect(tool.select(source)).toBe(true);
+  const shown=tool.preview(.25);expect(shown?.kind).toBe("shell");
+  ordinary=false;
+  expect(tool.confirm(shown)).toBe(false);
+  expect(store.getSnapshot().sceneMeshes[0]).toBe(source);
+});

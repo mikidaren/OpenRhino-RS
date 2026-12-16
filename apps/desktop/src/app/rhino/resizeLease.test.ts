@@ -2,13 +2,14 @@ import {expect,it,vi} from "vitest";
 import type {CanonicalBody} from "../../api/canonicalKernel";
 import type {HandleHost} from "../../api/canonicalHandles";
 import {makeBox} from "../../core/geometry/meshBuilders";
+import {DocumentStore} from "../documentStore";
 import {ExactDocumentRegistry} from "./exactDocument";
 import type {ExactScope,Host} from "./exactRequest";
 import {ResizeRuntime} from "./resizeLease";
 
 // Transport doubles exercise the CAS boundary. The browser smoke uses
 // Worker receipts from the actual paired, migrated Rust bodies.
-function setup(sampleDistance=-.05){
+function setup(sampleDistance=-.05, base=false){
   const mesh={...makeBox(2,3,1,{x:0,y:0,z:.5}),id:"a",layer:"L"};
   const placement={origin:{x:0,y:0,z:0},x_axis:{x:1,y:0,z:0},y_axis:{x:0,y:1,z:0},normal:{x:0,y:0,z:1}};
   // Compact transport graph; real Rust/WASM verifies the complete shell.
@@ -18,10 +19,21 @@ function setup(sampleDistance=-.05){
     loops:[{id:"rim",first:"use",inner:false}],faces:[{id:"top",loops:["rim"]}],
   };
   const triangleFaceIds=Array(12).fill("top");
+  if(base) {
+    body.shell.faces.push("back");
+    body.faces.push({id:"back",loops:["back-rim"]});
+    body.loops.push({id:"back-rim",first:"use0",inner:false});
+    body.vertices.push({id:"base1",point:[1,0,0]},{id:"base2",point:[0,1,0]});
+    for(const [i,start,end] of [[0,"base","base1"],[1,"base1","base2"],[2,"base2","base"]] as const) {
+      body.edges.push({id:"edge"+i,start,end});
+      body.coedges.push({id:"use"+i,edge:"edge"+i,reversed:false,next:"use"+((i+1)%3),twin:"side"+i});
+    }
+    triangleFaceIds[0]="back";
+  }
   const registry=ExactDocumentRegistry.from([{shellId:"a",volume:6,archive:{version:"canonical",body},triangleFaceIds}]);
   const state:ExactScope={
     session:{},revision:0,mode:"extend",registry,meshes:[mesh],curves:[],selection:[],curveSelection:[],
-    face:{kind:"face",meshId:"a",triangleIndices:[0],vertexIndices:[],area:6,normal:[0,0,1],centroid:[0,0,1]},
+    face:{kind:"face",meshId:"a",triangleIndices:[0],vertexIndices:[],area:6,normal:[0,0,base?-1:1],centroid:[0,0,base?0:1]},
     pick:{current:()=>true},layers:[{name:"L",color:[0,0,0]}],activeLayer:"L",
     hidden:[],locked:[],deleted:[],hiddenCurves:[],lockedCurves:[],busy:false,mixed:false,extras:false,
   };
@@ -31,12 +43,15 @@ function setup(sampleDistance=-.05){
   const host={read:()=>state,commit,log:vi.fn()};
   let ack!:()=>void;
   const height=1+sampleDistance, nextMesh=makeBox(2,3,height,{x:0,y:0,z:height/2});
-  const display={volume:6*height,placement,triangleFaceIds,mesh:{
+  const movedPlacement=structuredClone(placement);
+  if(base) movedPlacement.origin.z=1-height;
+  const display={volume:6*height,placement:movedPlacement,triangleFaceIds,mesh:{
     positions:new Float32Array(nextMesh.positions.flat()),normals:new Float32Array(nextMesh.normals.flat()),
     edges:new Float32Array(nextMesh.edges.flat()),indices:new Uint32Array(nextMesh.indices),
   }};
   const candidate=structuredClone(body);
   candidate.vertices[1]!.point[2]=height;
+  candidate.placement=structuredClone(movedPlacement);
   const payload={...structuredClone(display),body:candidate};
   const create=vi.fn((bridge:HandleHost)=>({
     close:vi.fn(),preview:async()=>({...display,ticket:"t"}),
@@ -127,4 +142,89 @@ it("accepts a matching confirmation for the current drag sample",async()=>{
   ack();
   await pending;
   expect(commit).toHaveBeenCalledTimes(1);
+});
+
+it("accepts a base preview without publishing, then confirms the shifted graph exactly once",async()=>{
+  const {state,start,ack,commit}=setup(-.05,true);
+  const initial=state.registry;
+  const lease=start();
+  await lease.preview();
+  expect(state.registry).toBe(initial);
+  const pending=lease.confirm();
+  ack();await pending;
+  expect(commit).toHaveBeenCalledTimes(1);
+  expect(state.registry!.origins.get("a")?.[2]).toBeCloseTo(.05,12);
+});
+
+it("a shifted base preview cannot publish an archive with the old origin",async()=>{
+  const {state,start,ack,commit,payload}=setup(-.05,true);
+  const before=state.registry;
+  const lease=start();await lease.preview();
+  payload.body.placement.origin.z=0;
+  const pending=lease.confirm();
+  ack();await expect(pending).rejects.toThrow("rejected");
+  expect(commit).not.toHaveBeenCalled();
+  expect(state.registry).toBe(before);
+});
+
+function mixedSetup(){
+  const fixture=setup(),{state,commit}=fixture;
+  const canonical=state.meshes[0]!,owner=state.registry!.get(canonical.id)!;
+  const ordinary={...makeBox(2,3,1,{x:-7,y:4,z:.5}),id:"ordinary",layer:"L"};
+  const curve={id:"loose-line",kind:"Line" as const,closed:false,points:[{x:1,y:2,z:0},{x:4,y:2,z:0}]};
+  const store=new DocumentStore<null>(),capture=()=>null,publish=()=>{};
+  expect(store.commit({exactRegistry:ExactDocumentRegistry.fromMixed([owner]),sceneMeshes:[ordinary,canonical],
+    sceneCurves:[curve]},capture,publish,"replace")).toBe(true);
+  const sync=()=>{
+    const scene=store.getSnapshot();
+    Object.assign(state,{session:store.session,revision:store.revision,registry:scene.exactRegistry,
+      meshes:scene.sceneMeshes,curves:scene.sceneCurves});
+  };
+  commit.mockImplementation(patch=>{
+    expect(store.commit(patch,capture,publish)).toBe(true);
+    sync();
+  });
+  sync();
+  return {...fixture,store,ordinary,canonical,curve,capture,publish,sync};
+}
+
+it("replaces only the picked canonical cache in a mixed scene through one acknowledged commit",async()=>{
+  const {state,start,ack,store,ordinary,canonical,curve,commit,capture,publish}=mixedSetup();
+  const before=store.getSnapshot();
+  const lease=start();
+  const display=await lease.preview();
+  expect(display.patch.sceneMeshes[0]).toBe(ordinary);
+  expect(display.patch.sceneMeshes[1]).not.toBe(canonical);
+  expect(store.getSnapshot()).toBe(before);
+  const pending=lease.confirm();
+  ack();
+  await pending;
+  expect(commit).toHaveBeenCalledTimes(1);
+  expect(store.revision).toBe(2);
+  expect(store.getSnapshot().exactRegistry?.scope).toBe("mixed");
+  expect(state.meshes[0]).toBe(ordinary);
+  expect(store.getSnapshot().sceneCurves[0]).toBe(curve);
+  expect(store.undo(capture,publish)).toBe(true);
+  expect(store.getSnapshot().exactRegistry).toBe(before.exactRegistry);
+  expect(store.getSnapshot().sceneMeshes[1]).toBe(canonical);
+  expect(store.undo(capture,publish)).toBe(false);
+});
+
+it("rejects an ordinary target and late acknowledgement after an ordinary neighbour changes",async()=>{
+  const {state,start,ack,store,ordinary,commit,capture,sync}=mixedSetup();
+  const exactPick=state.face!;
+  state.face={...exactPick,meshId:ordinary.id};
+  expect(start).toThrow(/exact face/);
+  state.face=exactPick;
+  const lease=start();
+  await lease.preview();
+  const pending=lease.confirm();
+  const moved=structuredClone(ordinary);
+  moved.positions[0]![0]+=1;
+  expect(store.updateLegacy({sceneMeshes:[moved,state.meshes[1]!]},capture)).toBe(true);
+  sync();
+  ack();
+  await expect(pending).rejects.toThrow("rejected");
+  expect(commit).not.toHaveBeenCalled();
+  expect(store.getSnapshot().sceneMeshes[0]).toBe(moved);
 });

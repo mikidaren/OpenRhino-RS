@@ -4548,7 +4548,11 @@ class BrowserEvaluator {
       case "list.range": {
         const start = finiteOr(this.num(node, "start"), 0);
         const end = finiteOr(this.num(node, "end"), 10);
-        const count = clampInt(this.int(node, "count"), 0, R6_MAX_LIST_COUNT);
+        const countIsSteps = this.bool(node, "count_is_steps");
+        const steps = countIsSteps ? this.num(node, "count") : 0;
+        const valid = !countIsSteps || (Number.isSafeInteger(steps) && steps > 0 && steps < R6_MAX_LIST_COUNT);
+        if (!valid) this.diagnose(node.id, "error", "list.range: steps must be a positive integer below 100000.");
+        const count = !valid ? 0 : countIsSteps ? steps + 1 : clampInt(this.int(node, "count"), 0, R6_MAX_LIST_COUNT);
         let values: number[];
         if (count === 0) values = [];
         else if (count === 1) values = [start];

@@ -1,74 +1,17 @@
 # TOMO3D（图谋）
 
-TOMO3D 是面向建筑师的轻量化 Rust 建模与 AI 设计工作台。目标是让建筑师用它替代 Rhino，任务书、规划、建筑、景观和施工共用一套模型。
+面向建筑师的 Rust 建模与 AI 设计工作台，目标是让规划、建筑、景观和施工共用一套模型。
 
-**[在线建模](https://mikidaren.github.io/OpenRhino-RS/)** · [更新日志](CHANGELOG.md) · [当前重点](strategy/README.md) · [架构](strategy/architecture.md) · [功能索引](FEATURES.md) · [精确墙 Web 试点](docs/TOMO3D-EXACT-WALL-PILOT.md) · [CAD 导入指引](docs/CAD-IMPORT.md)
-
-工程优化从 [GitHub #4](https://github.com/mikidaren/OpenRhino-RS/issues/4) 的[任务书](https://github.com/mikidaren/OpenRhino-RS/blob/722a33f1c6de2f13e42b9566fc66687615d73b39/strategy/handoff/README.md)领卡；实施以当前主线为准，历史链接只作验收依据。[可选浏览器验收](tools/cad-smoke/README.md)使用合成模型，不替代建筑师独立操作验证。
-
-## 产品目标进度
+- **使用**：[在线建模](https://mikidaren.github.io/OpenRhino-RS/)：新建项目，保存 `.tomo3d.json`，再用「打开」继续编辑。另见 [CAD 导入](docs/CAD-IMPORT.md) · [功能索引](FEATURES.md) · [精确墙 Web 试点](docs/TOMO3D-EXACT-WALL-PILOT.md)。
+- **开发**：[运行与测试](docs/DEVELOPMENT.md) · [按任务查源码](ARCHITECTURE.md#where-to-start) · [浏览器验收](tools/cad-smoke/README.md)
+- **查进度**：[当前重点](strategy/README.md) · [GitHub 架构进度 #4](https://github.com/mikidaren/OpenRhino-RS/issues/4) · [历史更新](CHANGELOG.md)
 
 [![查看里程碑达成进度](apps/desktop/public/progress.svg)](ROADMAP.md)
 
-[逐项查看](ROADMAP.md) · 按里程碑计数，不代表工时比例。当前优先改善建模手感、AI 协同和稳定性。
-
-## 运行项目 · Quickstart
-
-### Windows · 桌面与浏览器
-
-```powershell
-# 1. Run Rust tests (excluding the desktop shell)
-cargo test --workspace --exclude tomo-desktop
-
-# 2. Install desktop / web UI dependencies
-cd apps/desktop
-npm install
-
-# 3. Browser preview (fast iteration — or just open the Live Web Demo above)
-npm run dev
-
-# 4. Full Windows Tauri desktop app (Rust backend + WebView2)
-npm run tauri dev
-```
-
-### TOMO3D CLI 与 MCP
-
-命令行入口改为 `tomo3d`，MCP 使用 `tomo3d_*` 工具名。升级脚本、编辑器配置和项目文件前请先看[迁移说明](docs/RUST-PACKAGE-MIGRATION.md)。
-
-```powershell
-# Build the CLI (from repo root)
-cargo build -p tomo-cli --release
-
-# Run a Rhino-style text command (CSG / SubD / NURBS / PBR supported)
-.\target\release\tomo3d.exe cmd "Box 10 20 30" --json
-
-# Start the stdio MCP server for AI agents / editors
-.\target\release\tomo3d.exe mcp
-```
-
-更多命令见 [CLI 与 MCP 参考](FEATURES.md#cli)。涉及生成文件的示例需先准备相应输入。
-
-## 源码导航 · Workspace
-
-| 入口 | 作用 |
-|---|---|
-| [Web 与桌面前端](apps/desktop) · [Tauri](apps/desktop/src-tauri) | React、TypeScript、Three.js 和 Windows 桌面壳 |
-| [几何](crates/tomo-geom) · [NURBS](crates/tomo-nurbs) · [SubD](crates/tomo-subd) | 几何运算、曲面与细分建模 |
-| [Blueprint](crates/tomo-blueprint) · [CLI](crates/tomo-cli) | 参数图求值、批处理、渲染与 MCP |
-| [tomo-cad](crates/tomo-cad) | 自研 CAD 文件交换 |
-
-[核心架构](strategy/architecture.md) · [模块索引](ARCHITECTURE.md) · [Grasshopper 对齐](FEATURES.md#gh)
+[里程碑](ROADMAP.md)表示已有可用路径，不是工时比例。实施以当前主线为准；[历史任务书](https://github.com/mikidaren/OpenRhino-RS/blob/722a33f1c6de2f13e42b9566fc66687615d73b39/strategy/handoff/README.md)供追溯，不是当前任务队列。合成图浏览器验收不代替建筑师独立操作验证。
 
 ## License
 
-TOMO3D 商业授权请通过 GitHub 联系 [@mikidaren](https://github.com/mikidaren)。
+核心（`crates/*` 和 `apps/desktop`）采用 [AGPL-3.0-only](LICENSE)。[商业双授权、MIT 插件 SDK 例外和 CLA](LICENSE-COMMERCIAL.md)见许可说明，商业授权联系 [@mikidaren](https://github.com/mikidaren)。
 
-**Open-Core:** the core platform is licensed under **AGPL-3.0-only**, with a **Commercial Dual License** available, and an **MIT Plugin SDK Exception** for independent plugins.
-
-- [`AGPL-3.0-only`](LICENSE) - core platform (`crates/*`, `apps/desktop`)
-- [`LICENSE-COMMERCIAL.md`](LICENSE-COMMERCIAL.md) - commercial licensing, open-core architecture, MIT plugin SDK exception and CLA
-
-**开源核心:** 核心平台采用 **AGPL-3.0-only**, 同时提供 **商业双授权**, 并对独立插件提供 **MIT 插件 SDK 例外**.
-
-- [`AGPL-3.0-only`](LICENSE) - 核心平台 (`crates/*`, `apps/desktop`)
-- [`LICENSE-COMMERCIAL.md`](LICENSE-COMMERCIAL.md) - 商业授权、开源核心架构、MIT 插件 SDK 例外与 CLA
+The core is AGPL-3.0-only, with commercial dual licensing and an MIT plugin SDK exception for independent plugins.

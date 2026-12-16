@@ -421,6 +421,8 @@ export type ComponentDelta =
   | { scalePoint: (point: ControlPoint) => ControlPoint; copy?: boolean };
 
 export interface InteractiveSessionState {
+  /** SketchUp keeps its existing dimensionless Scale input after a reference. */
+  scaleLengthMode?: "factor";
   /** SketchUp Pencil: each confirmed edge seeds the next pick. */
   sketchPencil?: boolean;
   /** Captured for a two-corner Rectangle on an explicitly set CPlane. */

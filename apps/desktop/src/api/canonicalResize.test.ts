@@ -71,3 +71,39 @@ it.each(changes)("rejects a changed %s, not just the wrong shell ID",async (_,mu
   io.worker.mockResolvedValueOnce(JSON.stringify(bad));
   expect(await runCanonical(req)).toMatchObject({ok:false,error:"invalidKernelReply"});
 });
+
+function baseFixture() {
+  const {req,reply}=fixture();
+  const graph=req.body;
+  req.faceId="bottom";
+  graph.vertices.push({id:"p",point:[1,0,0]},{id:"q",point:[0,1,0]});
+  for(const [i,start,end] of [[0,"foot","p"],[1,"p","q"],[2,"q","foot"]] as const) {
+    graph.edges.push({id:"bottom-edge-"+i,start,end});
+    graph.coedges.push({id:"bottom-use-"+i,edge:"bottom-edge-"+i,reversed:false,
+      next:"bottom-use-"+((i+1)%3),twin:"unused-side-"+i});
+  }
+  graph.loops.find(x=>x.id==="base")!.first="bottom-use-0";
+  const ok=reply();
+  ok.body.placement.origin.y -= .5-(.5+req.distance);
+  return {req,ok};
+}
+
+it.each([false,true])("accepts a base edit with its shifted frame (native = %s)",async native=>{
+  const {req,ok}=baseFixture();
+  io.isNative.mockReturnValue(native);
+  (native ? io.native : io.worker).mockResolvedValueOnce(JSON.stringify(ok));
+  expect(await runCanonical(req)).toEqual(ok);
+});
+
+it.each(["unshifted frame","moved remote cap","side picked"])("rejects a base-sized receipt with a %s",async kind=>{
+  const {req,ok}=baseFixture();
+  if (kind==="unshifted frame") ok.body.placement=structuredClone(req.body.placement);
+  if (kind==="moved remote cap") ok.body.vertices.find(v=>v.id==="corn")!.point[2]+=.05;
+  if (kind==="side picked") {
+    // Same id, but its cycle no longer lies on the base support.
+    for (const graph of [req.body,ok.body])
+      graph.edges.find(e=>e.id==="bottom-edge-0")!.end="corn";
+  }
+  io.worker.mockResolvedValueOnce(JSON.stringify(ok));
+  expect(await runCanonical(req)).toMatchObject({ok:false,error:"invalidKernelReply"});
+});

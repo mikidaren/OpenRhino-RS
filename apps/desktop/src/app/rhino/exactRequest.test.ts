@@ -124,3 +124,37 @@ it.each(["frame","hidden","locked","mixed"] as const)("drops an in-flight CPlane
   expect(host.commit).not.toHaveBeenCalled();
   expect(host.log).not.toHaveBeenCalled();
 });
+
+it("dispatches a typed mixed resize only for the picked exact owner, without deleting ordinary curves",async()=>{
+  const {state,host,result}=fixture();
+  const owner=(volume:number):import("./canonicalArchive").DocumentOwner=>({...result.owner,volume,archive:{version:"canonical",body:{
+    format:"tomo.brep/1",shell:{id:"b"},placement:{origin:{x:0,y:0,z:0}},
+  } as import("../../api/canonicalKernel").CanonicalBody}});
+  const ordinary={...makeBox(1,2,3,{x:-8,y:0,z:0}),id:"ordinary",layer:"L"};
+  const line={id:"loose-line",kind:"Line" as const,closed:false,points:[{x:0,y:0,z:0},{x:1,y:1,z:0}]};
+  state.registry=ExactDocumentRegistry.fromMixed([owner(6)]);
+  state.selection=[];
+  state.meshes=[ordinary,state.meshes[0]!];
+  state.curves=[line];
+  const pick={kind:"face" as const,meshId:"b",triangleIndices:[0],vertexIndices:[0,1,2],
+    normal:[0,0,1] as [number,number,number],centroid:[0,0,1] as [number,number,number],area:6};
+  state.face=pick;
+  state.pick={current:()=>true};
+  const output={...result,owner:owner(7)};
+  const solver=vi.fn(async()=>output);
+  const request=createExactRequests(()=>{},async()=>solver);
+  await request.dispatch("ExactResize 1",host);
+  expect(solver).toHaveBeenCalledTimes(1);
+  const patch=vi.mocked(host.commit).mock.calls[0]?.[0];
+  expect(patch?.exactRegistry.scope).toBe("mixed");
+  expect(patch?.sceneMeshes[0]).toBe(ordinary);
+  expect(patch?.sceneMeshes[1]).toBe(output.mesh);
+  expect(patch).not.toHaveProperty("sceneCurves");
+  state.face={...pick,meshId:ordinary.id};
+  await request.dispatch("ExactResize 1",host);
+  state.face=null;
+  state.selection=["b"];
+  await request.dispatch("ExactMove 1 0 0",host);
+  expect(solver).toHaveBeenCalledTimes(1);
+  expect(host.commit).toHaveBeenCalledTimes(1);
+});

@@ -1,4 +1,7 @@
-import { prepareAiBoxReceipt } from "./app/aiBoxReceipt";
+import type { CanonicalBoxInput,createCanonicalBoxService } from "./app/rhino/canonicalBox";
+import type { CanonicalExtrusionInput } from "./app/rhino/canonicalExtrusion";
+import type { ExtrudeSelection } from "./ai/selectedExactExtrudeIntent";
+import { parseExplicitCanonicalBox } from "./app/rhino/canonicalBoxInput";
 import { isPlatformFunctionKey } from "./app/platformKeys";
 import {certifyPackedMixedDxf,type PackedMixedDxfReceipt} from "./cad/packedMixedDxfReceipt";
 import { createPackedViewportCadLeases, packedCadProofImport } from "./viewport/packedCadViewportProof";
@@ -70,6 +73,8 @@ import {
 /* Q-8B: keep index-*.js < 700 kB — the 3D viewport (and its Three.js scene
    code) is its own lazy chunk instead of weighing down the entry chunk. */
 declare const __NATIVE_3DM_BOX_DEV__:boolean;
+declare const __CANONICAL_HANDLES__:boolean;
+declare const __CANONICAL_KERNEL__:boolean;
 const NativeBoxDevPanel=__NATIVE_3DM_BOX_DEV__ ?
   lazy(()=>import("./app/rhino/nativeBox/NativeBoxDevPanel")) : null;
 
@@ -105,6 +110,7 @@ import type { SunStudyState } from "./rhino/sunStudy";
 import { flushSync } from "react-dom";
 import CommandBar from "./components/CommandBar";
 import { validSketchLockPreview, type SketchAxisLock } from "./viewport/sketchAxis";
+import { createSketchMoveDirection, isSketchMoveDirectionStep } from "./app/rhino/sketchMoveDirection";
 import { canSketchPullReplace, isSketchViewportTool, sketchKey } from "./viewport/sketchKeys";
 import { commandPhysicalText, isCommandImeKey } from "./rhino/commandPhysicalKeys";
 import type { ActivePromptState } from "./components/CommandBar";
@@ -226,6 +232,11 @@ import { captureBooleanPair, verifiedSolidBooleanResult } from "./app/rhino/bool
 import { MeshCsgEmptyResult } from "./core/geometry/meshCsgEmpty";
 import { captureMeshTargets } from "./app/rhino/meshTargets";
 import { beginFaceCopy } from "./app/rhino/faceCopyEdit";
+import { mixedSelName } from "./app/rhino/mixedSelName";
+import { runExactWorldFront } from "./app/rhino/exactWorldFront";
+import { explicitCanonicalExtrusion } from "./app/rhino/explicitCanonicalExtrusion";
+import { canonicalPushPullInput } from "./app/rhino/canonicalPushPullInput";
+import { rhinoFaceEditOwner } from "./app/rhino/faceEditOwner";
 import { joinMeshes } from "./app/rhino/joinMeshes";
 import { joinOpenLines } from "./app/rhino/joinOpenLines";
 import { EMPTY_WALL_OBSTACLES, type WallScope } from "./app/rhino/wallHole";
@@ -238,9 +249,12 @@ import { createSketchRectanglePicker } from "./app/rhino/sketchRectanglePicker";
 import { createSketchRectangleDividerEditor } from "./app/sketchRectangleDividerEdit";
 import { captureFacePick, editableFaceSource, type PushPullEdit } from "./app/rhino/pushPullEdit";
 import { armSketchPushPull } from "./app/rhino/sketchPushPull";
+import { armSketchExactBoxPull, sketchExactBoxTarget } from "./app/rhino/sketchExactBoxPull";
+import { sketchPullOwner } from "./app/rhino/sketchPullOwner";
 import { MAX_OWNED_PENCIL_EDGES, planPencilClosure } from "./app/rhino/pencilStroke";
 import { createSuperLineAuthority, planSuperLineSplit, type SuperLineEdgeReceipt } from "./app/rhino/superLineSplit";
 import type { SketchPullHost } from "./viewport/sketchPullInput";
+import {isRectanglePencilRimHit} from "./viewport/rectanglePencilRim";
 import { formatCoordinateTriple, formatMeasurement, parseModelLength } from "./core/measurement";
 /* Q-21B: type-only import (erased at build) — the runtime layer-state
    manager is lazy-loaded via dynamic import() below. */
@@ -302,6 +316,7 @@ import {
   startInteractiveSession,
   resetSketchPencilStroke,
   updateInteractiveSelection,
+  validRhinoLineLength,
 } from "./rhino/interactive";
 import { parsePolarAxis, polarCenter } from "./rhino/polarAxis";
 import { polarTransforms } from "./rhino/polarCopies";
@@ -402,6 +417,7 @@ import { fillCurveSlot } from "./core/blueprint/fillCurveSlot";
 import { resolveBlueprintBake } from "./core/blueprint/bakeOwnership";
 import { useBlueprintRuntime } from "./app/useBlueprintRuntime";
 import { useRhinoOptions } from "./app/useRhinoOptions";
+import { createModelOptionsRef,optionsWithModelUnits,prepareModelOptionsUiChange } from "./app/modelUnits";
 
 /* ------------------------------------------------------------------ */
 /* NamedView camera bookmarks (Rhino 9 `NamedView`)                    */
@@ -625,6 +641,13 @@ const loadRhino8Module = makeCachedLoader(() => import("./viewport/rhino8"));
 const exactStepIssue = "STEP export does not preserve exact solids. Use Save to preserve the B-Rep.";
 const tomo3dmLabel = "TOMO 交换格式（非 Rhino 原生 3DM） / TOMO exchange (not native Rhino 3DM)";
 
+function cplaneForReference(image: ReferenceImage): CPlaneState {
+  const base = image.plane === "top" ? WORLD_TOP_CPLANE : image.plane === "front" ? WORLD_FRONT_CPLANE : WORLD_RIGHT_CPLANE;
+  const origin: Pt = image.plane === "top" ? [0, 0, image.origin.z]
+    : image.plane === "front" ? [0, image.origin.y, 0] : [image.origin.x, 0, 0];
+  return { ...base, origin };
+}
+
 export default function App() {
   const [workspaceLayoutBoot] = useState(() => {
     const baseline = {mode:readLayoutPreference(),ratio:0.68};
@@ -718,9 +741,9 @@ export default function App() {
   const sunStudyOpenRef = useRef(sunStudyOpen);
   sunStudyOpenRef.current = sunStudyOpen;
   const {
-    rhinoOptions,
+    rhinoOptions:deviceRhinoOptions,
     setRhinoOptions,
-    rhinoOptionsRef,
+    rhinoOptionsRef:deviceRhinoOptionsRef,
     optionsOpen,
     setOptionsOpen,
     optionsSection,
@@ -816,7 +839,7 @@ export default function App() {
   const [namedCplanes, setNamedCplanes] = useState<Record<string, CPlaneState>>(() => loadNamedCPlanes());
 
   type LegacySnapshot = Omit<DocSnapshot,"exactRegistry"|"sceneMeshes"|"sceneCurves"> & { lastCreatedIds: string[] };
-  const [documentStore] = useState(() => new DocumentStore<LegacySnapshot>());
+  const [documentStore] = useState(() => new DocumentStore<LegacySnapshot>(deviceRhinoOptions.units));
   // Geometry uses a synchronous external-store snapshot. Never render a cut
   // stored in the preceding project even if local view state lags a frame.
   const [clippingViewSession, setClippingViewSession] = useState(() => documentStore.session);
@@ -844,8 +867,10 @@ export default function App() {
     drawingSheetFiles.cancelPending();
     setCadImportModalState(null);
   }, [drawingSheetFiles]);
-  const {sceneMeshes, sceneCurves, hiddenMeshIds, hiddenCurveIds, deletedMeshIds, cadLineReferences, exactRegistry:renderRegistry} =
+  const {sceneMeshes, sceneCurves, hiddenMeshIds, hiddenCurveIds, deletedMeshIds, cadLineReferences, modelUnits, exactRegistry:renderRegistry} =
     useSyncExternalStore(documentStore.subscribe, documentStore.getSnapshot);
+  const rhinoOptions=useMemo(()=>optionsWithModelUnits(deviceRhinoOptions,modelUnits),[deviceRhinoOptions,modelUnits]);
+  const rhinoOptionsRef=useMemo(()=>createModelOptionsRef(documentStore,deviceRhinoOptionsRef),[documentStore,deviceRhinoOptionsRef]);
   const {sceneMeshesRef, sceneCurvesRef, hiddenMeshIdsRef, hiddenCurveIdsRef, deletedMeshIdsRef, exactRegistry} = documentStore.refs;
   const [annotations, setAnnotations] = useState<DraftingAnnotation[]>([]);
   const [selectedAnnotationId, setSelectedAnnotationId] = useState<string | null>(null);
@@ -988,6 +1013,7 @@ export default function App() {
   const interactiveSessionRef = useRef<InteractiveSessionState | null>(null);
   interactiveSessionRef.current = interactiveSession;
   const sketchAxisLock = useRef<SketchAxisLock | null>(null);
+  const sketchMoveDirection = useMemo(createSketchMoveDirection, []);
   const hoverPointRef = useRef<Pt>([0, 0, 0]);
   hoverPointRef.current = hoverPoint;
   const aidsRef = useRef(aids);
@@ -999,7 +1025,22 @@ export default function App() {
   annotationsRef.current = annotations;
   /* Wave R6-9A mirrors so workflowCommandsR69 can read layout/camera/display state. */
   const layoutSheetRef = useRef<LayoutSheet>(layoutSheet);
-  layoutSheetRef.current = layoutSheet;
+  const writeLayoutSheet = useCallback((next: LayoutSheet) => {
+    layoutSheetRef.current = next;
+    setLayoutSheet(next);
+  }, []);
+  const bindDocumentLayout = useCallback((session: object) => {
+    const current = () => documentStore.session === session;
+    return {
+      current,
+      write: (next: LayoutSheet | ((sheet: LayoutSheet) => LayoutSheet)) => {
+        if (!current()) return;
+        writeLayoutSheet(typeof next === "function" ? next(layoutSheetRef.current) : next);
+      },
+      show: (open: boolean) => { if (current()) setLayoutOpen(open); },
+    };
+  }, [documentStore, writeLayoutSheet]);
+  const layoutPanelActions = bindDocumentLayout(documentStore.session);
   const viewportLayoutRef = useRef(viewportLayout);
   viewportLayoutRef.current = viewportLayout;
   const cameraPresetRef = useRef(cameraPreset);
@@ -1061,7 +1102,7 @@ export default function App() {
   const lastCurveRef = useRef<CurveData | null>(null);
   /* Wave R6-3a: CPlane stack, groups, blocks, RecordHistory parent→child links */
   const cplaneRef = useRef<CPlaneState>(cplane);
-  cplaneRef.current = cplane;
+  // The view mirrors the live plane. Commands and validated replacements write the ref.
   const cplaneStackRef = useRef<{ stack: CPlaneState[]; index: number }>({ stack: [cplane], index: 0 });
   const groupsRef = useRef<ObjectGroup[]>(groups);
   groupsRef.current = groups;
@@ -1368,6 +1409,12 @@ export default function App() {
 
   const publishPatch = useCallback(
     (patch: Partial<DocSnapshot>, nextScene: ReturnType<typeof documentStore.getSnapshot>, nextOwners?: ReturnType<typeof blockMemberIndex>) => {
+      if (patch.cplane !== undefined) {
+        cplaneRef.current = patch.cplane;
+        setCplane(patch.cplane);
+      }
+      if (patch.layoutSheet !== undefined) writeLayoutSheet(patch.layoutSheet);
+      if (patch.historyLinks !== undefined) historyLinksRef.current = new Map(patch.historyLinks);
       if (patch.referenceImages !== undefined) replaceReferenceImages(patch.referenceImages);
       if (patch.layerIsolation !== undefined) layerIsolationRef.current = patch.layerIsolation;
       if (patch.annotations !== undefined) {
@@ -1441,7 +1488,7 @@ export default function App() {
         setArchPropsMap(patch.archPropsMap);
       }
     },
-    [changeGraph, replaceReferenceImages],
+    [changeGraph, replaceReferenceImages, writeLayoutSheet],
   );
 
   const commit = useCallback(
@@ -1449,13 +1496,89 @@ export default function App() {
       endColdStart();
       const changed = documentStore.commit(patch, takeSnapshot, next => {
         const nextOwners = patch.blockInstances && blockMemberIndex(patch.blockInstances);
+        if (record === "replace") {
+          // Only a validated replacement invalidates old drafting/preview
+          // consumers, and it does so before the Store notifies any reader.
+          cadAnnotationPick.current = null;
+          selectedAnnotationIdRef.current = null;
+          setSelectedAnnotationId(null);
+          replaceResult(null);
+          if (patch.layoutSheet !== undefined) setLayoutOpen(false);
+          if (patch.cplane !== undefined) cplaneStackRef.current = { stack: [patch.cplane], index: 0 };
+        }
         publishPatch(patch, next, nextOwners);
       }, record === "replace" ? "replace" : record ? "record" : "update");
       if (!changed) log("error","Exact solids: use ExactResize on the picked face. Mesh changes are disabled.");
       return changed;
     },
-    [documentStore, takeSnapshot, publishPatch, log],
+    [documentStore, takeSnapshot, publishPatch, replaceResult, log],
   );
+
+  const optionsDocumentSession=documentStore.session,optionsDocumentRevision=documentStore.revision;
+  const applyRhinoOptionsFromUi=useMemo(
+    ()=>prepareModelOptionsUiChange(documentStore,units=>commit({modelUnits:units}),setRhinoOptions),
+    [documentStore,optionsDocumentSession,optionsDocumentRevision,commit,setRhinoOptions],
+  );
+
+  const canonicalBoxExperiment=__TOMO_CANONICAL_BOX_OPT_IN__;
+  const exactBoxCommitRef=useRef(commit);
+  exactBoxCommitRef.current=commit;
+  const readExactProfileSelection=useCallback(()=>({
+    selectedCurveIds:selectedCurveIdsRef.current,
+    selectedMeshIds:selectedMeshIdsRef.current,
+    lockedCurveIds:lockedCurveIdsRef.current,
+    layers:layersRef.current,
+    otherSelection:!!(selectedLightIdRef.current||selectedAnnotationIdRef.current||selectedClippingSectionIdRef.current||
+      subObjectRef.current||nativeSubDSelectionRef.current.length||chainRef.current||subDPostSelectRef.current||
+      groupEditCtxRef.current||interactiveSessionRef.current||blueprintFocusRef.current),
+  }),[]);
+  const readAiExactExtrudeSelection=useCallback(():ExtrudeSelection=>{
+    const selection=readExactProfileSelection(), scene=documentStore.getSnapshot();
+    const [selectedId]=selection.selectedCurveIds;
+    const matches=selectedId ? scene.sceneCurves.filter(curve=>curve.id===selectedId) : [];
+    const source=matches.length===1 ? matches[0] : undefined;
+    const sourceLayers=selection.layers.filter(row=>row.name===(source?.layer??activeLayerRef.current));
+    const writable=!!selectedId && sourceLayers.length===1&&!sourceLayers[0]!.layerHidden&&!sourceLayers[0]!.layerLocked &&
+      !selection.lockedCurveIds.includes(selectedId)&&!scene.hiddenCurveIds.includes(selectedId);
+    return {session:documentStore.session,revision:documentStore.revision,
+      ownerIds:[...selection.selectedCurveIds,...selection.selectedMeshIds,...(selection.otherSelection?["<other selection>"]:[])],
+      contour:source ? {source,writable,standalone:!blockObjectMapRef.current.has(selectedId!)&&
+        !groupsRef.current.some(group=>group.ids.includes(selectedId!))} : null};
+  },[documentStore,readExactProfileSelection]);
+  // One live host for hand-entered and AI Box/Extrude. Both use the same
+  // ticket generation and document commit; never mint a parallel owner.
+  const {prepareExactBox,prepareExactExtrusion}=useMemo(()=>{
+    let service:Promise<ReturnType<typeof createCanonicalBoxService>>|undefined;
+    const acquire=async()=>{
+      if(!canonicalBoxExperiment) throw Error("Exact creation is unavailable.");
+      const session=documentStore.session,revision=documentStore.revision,layer=activeLayerRef.current;
+      const prepare=await (service??=import("./app/rhino/canonicalBox").then(({createCanonicalBoxService})=>
+        createCanonicalBoxService({
+          read(){
+            const layer=activeLayerRef.current;
+            const writable=layersRef.current.some(row=>row.name===layer&&!row.layerHidden&&!row.layerLocked) &&
+              !(groupEditCtxRef.current||interactiveSessionRef.current||subObjectRef.current||
+                nativeSubDSelectionRef.current.length||chainRef.current||subDPostSelectRef.current||blueprintFocusRef.current);
+            return {session:documentStore.session,revision:documentStore.revision,
+              scene:documentStore.getSnapshot(),layer,writable,profileSelection:readExactProfileSelection(),
+              relations:{blocks:blocksRef.current,blockInstances:blockInstancesRef.current,groups:groupsRef.current,
+                subdCages:[...subdCagesRef.current],historyLinks:[...historyLinksRef.current]}};
+          },
+          commit(patch){
+            const changed=exactBoxCommitRef.current(patch);
+            if(changed) lastCreatedIdsRef.current=patch.selectedMeshIds??[];
+            return changed;
+          },
+        })));
+      if(documentStore.session!==session||documentStore.revision!==revision||activeLayerRef.current!==layer)
+        throw Error("Exact creation preview expired.");
+      return prepare;
+    };
+    return {
+      prepareExactBox:async(input:CanonicalBoxInput)=>(await acquire())(input),
+      prepareExactExtrusion:async(input:CanonicalExtrusionInput)=>(await acquire()).prepareCanonicalExtrusion(input),
+    };
+  },[canonicalBoxExperiment,documentStore,readExactProfileSelection]);
 
   // These ordinary commands cannot yet preserve owned face-region identities
   // or the V7 relationship constraints. Refuse before any legacy side effect.
@@ -2895,7 +3018,7 @@ export default function App() {
   );
 
   const {panel:exactPanel,drawing:exactDrawing, origins:previewOrigins, preview:exactPreviewScene, active:exactPreviewActive,
-    wallCut:prepareCut, beginNormal:beginExactNormal, dispatch:dispatchExact, cancel:exactPreviewCancel}=useExactPreview(lang==="zh-CN");
+    wallCut:prepareCut, beginNormal:beginExactNormal, dispatch:dispatchExact, cancel:exactPreviewCancel, isSubmitting:exactEditSubmitting}=useExactPreview(lang==="zh-CN");
   const nativeBoxBirth=useRef<BoxBirth|null>(null);
   const nativeBoxOpenIntent=useRef(0);
   const nativeBoxExactPreview=useRef(false);
@@ -2960,7 +3083,12 @@ export default function App() {
 
   const startFaceEdit = useCallback((sub: SubObjectSelection, extrude: boolean, hit?: TriMeshData, normalArrow=false) => {
     try {
-      if (exactRegistry.current) {
+      const registry = exactRegistry.current;
+      // Only the typed Rhino path is opted in here. Gumball and SU keep
+      // their respective existing owner/gesture protocols.
+      const ordinaryMixed = !hit && viewportInteractionProfile() === "rhino" &&
+        registry?.scope === "mixed" && rhinoFaceEditOwner(sub, registry) === "ordinary";
+      if (registry && !ordinaryMixed) {
         if(!hit || !normalArrow) throw Error("Use ExactResize distance (m).");
         return beginExactNormal({read:readExact,log,commit},sub,hit,extrude);
       }
@@ -3208,10 +3336,11 @@ export default function App() {
       setRightDockOpen(true);
       setDockTab("properties");
       const kindLabel = sub.kind === "face" ? "Face" : sub.kind === "edge" ? "Edge" : "Vertex";
-      const archiveVersion=exactRegistry.current?.get(sub.meshId)?.archive.version;
+      const selectedOwner=exactRegistry.current?.get(sub.meshId);
+      const archiveVersion=selectedOwner?.archive.version;
       log(
         "result",
-        exactRegistry.current ? "Sub-object selected: " + kindLabel + " · ExactResize " +
+        selectedOwner ? "Sub-object selected: " + kindLabel + " · ExactResize " +
           (archiveVersion===4 || archiveVersion==="canonical" ? "+0.05" : "-1") + " Preview (m)" :
           `Sub-object selected: ${kindLabel} (Area ${fmt2(sub.area)} m²) — drag Gumball normal or run PushPull / Inset.`,
       );
@@ -3689,8 +3818,8 @@ export default function App() {
     interactiveSessionRef.current=ready;
     setInteractiveSession(ready);
     log("info",rhinoOptionsRef.current.appearance.language==="zh-CN"
-      ? "SuperLine：请选择新的起点。空格切回选择。"
-      : "SuperLine: pick a new start point. Space returns to Select.");
+      ? "SuperLine：请选择新的起点。Esc 或空格切回选择。"
+      : "SuperLine: pick a new start point. Esc or Space returns to Select.");
   },[cancelInteractiveSession,log]);
 
   useEffect(()=>{
@@ -4021,16 +4150,28 @@ export default function App() {
         log("result", outcome.logMessage!);
         return;
       }
-      if (authoredRectangle && outcome.newMeshes?.length===1 && rectangleRegionStoreRef.current) {
+      if (authoredRectangle && outcome.newMeshes?.length===1) {
         const rectangle=outcome.newMeshes[0];
         const fresh={...rectangle,id:uid("mesh"),name:uniqueMeshName(rectangle.name || "Rectangle"),layer:activeLayerRef.current};
-        if(rectangleRegionStoreRef.current.mint(authoredRectangle,fresh)) {
+        if(rectangleRegionStoreRef.current?.mint(authoredRectangle,fresh)) {
           lastCreatedIdsRef.current=[fresh.id];
           lastInteractiveCommitAtRef.current=performance.now();
           log("result",devRectangleRegions
             ? (lang==="zh-CN"?"矩形面已建立。按 F 内偏移或 P 推拉。":"Rectangle face created. Use F to offset or P to pull.")
             : (lang==="zh-CN"?"矩形面已建立。用 SuperLine 分面，或按 P 推拉。":"Rectangle face created. Use SuperLine to split, or P to pull."));
           return;
+        }
+        if(!rectangleRegionStoreRef.current) {
+          endColdStart();
+          // Leave the saved project ordinary while the feature is off. Only
+          // this actual, validated SU R authoring outcome may issue a ticket.
+          const authored=documentStore.createAuthoredRectangle(authoredRectangle,fresh,()=>uid("rect"),takeSnapshot,publishPatch);
+          if(authored) {
+            if(outcome.logMessage)log("result",outcome.logMessage);
+            lastCreatedIdsRef.current=[authored.id];
+            lastInteractiveCommitAtRef.current=performance.now();
+            return;
+          }
         }
       }
       if (outcome.logMessage) {
@@ -4238,7 +4379,7 @@ export default function App() {
         log("result", `${commandName} complete.`);
       }
     },
-    [allMeshesNow, arraySources, refuseRectangleLegacyEdit, attachAndSyncNewBlockObjects, bakeTransformed, commit, commitArray, commitLinearArray, devRectangleRegions, documentStore, log, prepareMove, pushHistory, superLines, uniqueCurveName, uniqueMeshName],
+    [allMeshesNow, arraySources, refuseRectangleLegacyEdit, attachAndSyncNewBlockObjects, bakeTransformed, commit, commitArray, commitLinearArray, devRectangleRegions, documentStore, log, prepareMove, pushHistory, publishPatch, superLines, takeSnapshot, uniqueCurveName, uniqueMeshName],
   );
 
   const beginInteractiveSession = useCallback(
@@ -4256,6 +4397,7 @@ export default function App() {
         ? cplaneRef.current : undefined;
       const session = startInteractiveSession(commandName, options, targetIds, sourceCurve ?? null, facePlane, drawingPlane,
         commandName==="Line" && viewportInteractionProfile()==="sketchup");
+      if (commandName === "Scale" && viewportInteractionProfile() === "sketchup") session.scaleLengthMode = "factor";
       if (commandName === "Rectangle" && viewportInteractionProfile() === "sketchup") {
         session.sketchRectangleFace = {session:documentStore.session, revision:documentStore.revision, layer:activeLayerRef.current};
       }
@@ -4332,17 +4474,25 @@ export default function App() {
       const pencil=session.sketchPencil ? snap as {pencilEdge?:SuperLineEdgeReceipt;pencilRim?:PencilSurfaceRimHit}|null|undefined : undefined;
       applyInteractiveOutcome(
         applyInteractivePoint(session, point, activeLayerRef.current, allMeshesNow()),
-        pencil?.pencilEdge,pencil?.pencilRim,
+        pencil?.pencilEdge,isRectanglePencilRimHit(pencil?.pencilRim)?pencil.pencilRim:undefined,
       );
     },
     [allMeshesNow, applyInteractiveOutcome, finishLocalComponent],
   );
 
+  const getSketchMoveScope = useCallback(() => ({
+    document: documentStore.session, revision: documentStore.revision, viewport: viewportInteractionGeneration(),
+  }), [documentStore]);
+
   const handleInteractiveHover = useCallback((point: Pt) => {
     hoverPointRef.current = point;
     setHoverPoint(point);
     setCursorPos(point);
-  }, []);
+    const session = interactiveSessionRef.current;
+    if (viewportInteractionProfile() === "sketchup" && isSketchMoveDirectionStep(session)) {
+      sketchMoveDirection.preview(session, point, getSketchMoveScope());
+    }
+  }, [getSketchMoveScope, sketchMoveDirection]);
 
   const handleInteractiveText = useCallback(
     (raw: string) => {
@@ -4360,18 +4510,25 @@ export default function App() {
           : "Move the pointer or orbit to preview the locked direction before typing a length.");
         return;
       }
-      applyInteractiveOutcome(
-        applyInteractiveTextInput(
-          session,
-          raw,
-          hoverPointRef.current,
-          activeLayerRef.current,
-          allMeshesNow(),
-          rhinoOptionsRef.current.units,
-        ),
-      );
+      const units = rhinoOptionsRef.current.units;
+      const scope = viewportInteractionProfile() === "sketchup" && isSketchMoveDirectionStep(session)
+        ? getSketchMoveScope() : null;
+      let cursor = hoverPointRef.current;
+      if (scope) {
+        const direction = sketchMoveDirection.cursor(session, raw, units, scope, lock?.session === session ? cursor : undefined);
+        if (direction.kind === "need-direction") {
+          log("info", lang === "zh-CN"
+            ? "移动：先移动鼠标预览方向，再输入距离。也可输入目标坐标。"
+            : "Move: point in the intended direction before typing a distance, or enter the target coordinates.");
+          return;
+        }
+        if (direction.kind === "aimed") cursor = direction.cursor;
+      }
+      const outcome = applyInteractiveTextInput(session, raw, cursor, activeLayerRef.current, allMeshesNow(), units);
+      if (scope && outcome.status === "continue") sketchMoveDirection.continue(session, outcome.session, scope);
+      applyInteractiveOutcome(outcome);
     },
-    [allMeshesNow, applyInteractiveOutcome, lang, log],
+    [allMeshesNow, applyInteractiveOutcome, getSketchMoveScope, lang, log, sketchMoveDirection],
   );
 
   const handleInteractiveOptionClick = useCallback(
@@ -5384,13 +5541,12 @@ export default function App() {
     setReferencesOpen(true);
   }, []);
 
-  const focusReferenceInView = useCallback((image: ReferenceImage) => {
-    const base = image.plane === "top" ? WORLD_TOP_CPLANE : image.plane === "front" ? WORLD_FRONT_CPLANE : WORLD_RIGHT_CPLANE;
-    const origin: Pt = image.plane === "top" ? [0, 0, image.origin.z]
-      : image.plane === "front" ? [0, image.origin.y, 0] : [image.origin.x, 0, 0];
-    const cplane = { ...base, origin };
-    cplaneRef.current = cplane;
-    setCplane(cplane);
+  const focusReferenceInView = useCallback((image: ReferenceImage, updateCplane = true) => {
+    if (updateCplane) {
+      const cplane = cplaneForReference(image);
+      cplaneRef.current = cplane;
+      setCplane(cplane);
+    }
     setViewportLayout("single");
     setCameraPreset(image.plane);
     setFocusReference(previous => ({ seq: (previous?.seq ?? 0) + 1, image }));
@@ -5675,13 +5831,19 @@ export default function App() {
      named views, CPlane, lights, display mode and options — as a v2
      `.tomo3d.json` download (web mode; also works in the Tauri webview). */
   const refuseSaveDuringExplicitEdit = useCallback(() => {
+    if (exactEditSubmitting()) {
+      log("info", rhinoOptionsRef.current.appearance.language === "zh-CN"
+        ? "保存：精确推拉正在完成，请完成后再保存。"
+        : "Save: Exact resize is still finishing. Try Save again after it completes.");
+      return true;
+    }
     const edit = [...pendingExplicitEdits.current].find(job => !job.cancelled && job.session === documentStore.session);
     if (!edit) return false;
     log("info", rhinoOptionsRef.current.appearance.language === "zh-CN"
       ? `保存：${edit.name} 正在完成，请完成后再保存。`
       : `Save: ${edit.name} is still finishing. Try Save again after it completes.`);
     return true;
-  }, [documentStore, log]);
+  }, [documentStore, exactEditSubmitting, log]);
 
   const cancelPendingExplicitEdits = useCallback(() => {
     for (const edit of pendingExplicitEdits.current)
@@ -5704,7 +5866,7 @@ export default function App() {
           cplane: cplaneRef.current,
           lights: sceneLightsRef.current,
           displayMode: displayModeRef.current,
-          options: rhinoOptionsRef.current,
+          options: optionsWithModelUnits(rhinoOptionsRef.current,snapshot.modelUnits),
           referenceImages: referenceImagesRef.current,
           subdCages: Array.from(subdCagesRef.current, ([meshId, cage]) => ({ meshId, cage })),
           hiddenMeshIds: hiddenMeshIdsRef.current,
@@ -5823,8 +5985,7 @@ export default function App() {
       // aliases so future changes cannot be shadowed by an old memberIds array.
       const nextBlockInstances = (p.blockInstances ?? []).map(({id,blockName,insertion,scale,angleDeg,objectIds}) =>
         ({id,blockName,insertion,scale,angleDeg,objectIds}));
-      let owners: Map<string,string>;
-      try { owners = blockMemberIndex(nextBlockInstances); }
+      try { blockMemberIndex(nextBlockInstances); }
       catch (error) {
         log("error","Open: " + (error instanceof Error ? error.message : String(error)));
         return false;
@@ -5839,8 +6000,20 @@ export default function App() {
       const example = !creating && sourceName === undefined;
       const cutaway = example ? p.layerStates?.find(s => s.name === "Cutaway") : undefined;
       const off = new Set(cutaway?.layers.filter(l => !l.visible).map(l => l.name));
+      // Compute legacy reference-only alignment before publishing the new drawing.
+      const focusImage = !p.meshes.length && !p.curves.length
+        ? firstVisibleReference(p.referenceImages ?? []) : undefined;
       const patch:Partial<DocSnapshot> = {
         graph: p.blueprint,
+        modelUnits: p.options?.units ?? DEFAULT_RHINO_OPTIONS.units,
+        cplane: focusImage ? cplaneForReference(focusImage) : p.cplane ?? WORLD_TOP_CPLANE,
+        layoutSheet: p.layoutSheet ?? blankLayoutSheet,
+        historyLinks: p.historyLinks ?? [],
+        commentGroups: p.commentGroups ?? [],
+        annotations: p.annotations ?? [],
+        groups: (p.groups ?? []).map(({name,ids})=>({name,ids})),
+        blocks: p.blocks ?? [],
+        blockInstances: nextBlockInstances,
         exactRegistry:restored,
         cadLineReferences:p.cadLineReferences,
         sketchRectangleOwners:payload.kind==="rectangle" ? payload.owners : undefined,
@@ -5897,32 +6070,10 @@ export default function App() {
       const visibilityOnOpen=sourceName && !creating ? openVisibilityHint(openVisibilityCounts(
         sceneMeshesRef.current,sceneCurvesRef.current,hiddenMeshIdsRef.current,hiddenCurveIdsRef.current),
         p.layerStates?.length ?? 0,lang==="zh-CN") : null;
-      historyLinksRef.current = new Map(p.historyLinks ?? []);
       const cleanOverlays = { curvatureGraph: false, dir: false, dirFlip: false, nakedEdges: false };
       analysisOverlaysRef.current = cleanOverlays;
       setAnalysisOverlays(cleanOverlays);
-      const nextAnnotations = p.annotations ?? [];
-      setAnnotations(nextAnnotations);
-      annotationsRef.current = nextAnnotations;
-      setSelectedAnnotationId(null);
-      const nextLayoutSheet: LayoutSheet = p.layoutSheet ?? {
-        paperSize: "A4",
-        project: "TOMO3D Project",
-        scale: "1:100",
-        date: new Date().toISOString().slice(0, 10),
-        drawingNo: "A-101",
-        details: [{ id: "detail-1", name: "Detail 1", view: "top", scale: 100 }],
-      };
-      setLayoutSheet(nextLayoutSheet);
-      layoutSheetRef.current = nextLayoutSheet;
-      const nextCplane = p.cplane ?? WORLD_TOP_CPLANE;
-      setCplane(nextCplane);
-      cplaneRef.current = nextCplane;
-      cplaneStackRef.current = { stack: [nextCplane], index: 0 };
-      if (!p.meshes.length && !p.curves.length && p.referenceImages?.length) {
-        const image = firstVisibleReference(p.referenceImages);
-        if (image) focusReferenceInView(image);
-      }
+      if (focusImage) focusReferenceInView(focusImage, false);
       const nextNamedViews = p.namedViews ?? [];
       setNamedViews(nextNamedViews);
       namedViewsRef.current = nextNamedViews;
@@ -5942,9 +6093,10 @@ export default function App() {
         setDisplayMode(p.displayMode);
         displayModeRef.current = p.displayMode;
       }
-      // Legacy projects without a unit use model metres, not the previous document’s unit.
+      // The loaded model unit was published by the Store. Restore other
+      // options as before without changing the device's stored unit setting.
       setRhinoOptions(prev => ({
-        ...prev, units:DEFAULT_RHINO_OPTIONS.units,...p.options,
+        ...prev,...p.options,units:prev.units,
         render:{
           ...DEFAULT_RHINO_OPTIONS.render,...(p.options?.render ?? prev.render),
           sketchUpEnvironmentPreset:p.options?.render?.sketchUpEnvironmentPreset,
@@ -5957,14 +6109,6 @@ export default function App() {
       stopSketchUpMaterialPick();
       stopSketchUpObjectPaint();
       setSketchUpPickedMaterial(null);
-      const nextGroups = (p.groups ?? []).map(({name,ids})=>({name,ids}));
-      setGroups(nextGroups);
-      groupsRef.current = nextGroups;
-      const nextBlocks = p.blocks ?? [];
-      setBlocks(nextBlocks);
-      blocksRef.current = nextBlocks;
-      blockInstancesRef.current = nextBlockInstances;
-      blockObjectMapRef.current = owners;
       const canonicalSun = createSunStudyState(p.sunStudy ?? DEFAULT_SUN_STUDY_STATE);
       setSunStudyState(canonicalSun);
       sunStudyStateRef.current = canonicalSun;
@@ -5981,15 +6125,11 @@ export default function App() {
       groupEditCtxRef.current = null;
       setGroupEditCtx(null);
       clearGhReport();
-      pendingCommentGroupsRef.current = p.commentGroups ?? [];
-      /* Q-23B: restored groups now render in the editor, not just next save. */
-      setBlueprintCommentGroups(p.commentGroups ?? []);
       projectNameRef.current = p.name;
       subObjectRef.current = null;
       setSubObjectSelection(null);
       lastCurveRef.current = null;
       lastCreatedIdsRef.current = [];
-      replaceResult(null);
       setSelectedNodeId(null);
       setActivePrompt(null);
       if (creating) {
@@ -6043,7 +6183,7 @@ export default function App() {
       if (ready) setStatus(visibilityOnOpen ?? `Opened project “${p.name}”.`);
       return true;
     },
-    [clearGhReport, closeCadImport, commit, compileGraph, focusReferenceInView, hasProjectWork, lang, log, replaceReferenceImages, replaceResult, setRhinoOptions],
+    [blankLayoutSheet, clearGhReport, closeCadImport, commit, compileGraph, focusReferenceInView, hasProjectWork, lang, log, replaceReferenceImages, setRhinoOptions],
   );
 
   // Keep open work intact. A web example opens in a new tab when needed.
@@ -6133,6 +6273,7 @@ export default function App() {
       const spec: RhinoCommandSpec = parsed.spec;
       const name = spec.name;
       const toolGeneration=viewportInteractionGeneration();
+      const commandLayout = bindDocumentLayout(documentStore.session);
       if (["Copy","Delete","Group","AddToGroup","Block","Move","Rotate","Scale","Scale1D","Scale2D","Mirror","Twist",
            "Array","ArrayLinear","ArrayPolar","ChangeLayer","ChangeToCurrentLayer","SetMaterial"].includes(name) &&
           refuseRectangleLegacyEdit(name,[...selectedMeshIdsRef.current,...(subObjectRef.current?[subObjectRef.current.meshId]:[])])) return;
@@ -6171,17 +6312,30 @@ export default function App() {
       // Exact deletions must never fall through to mesh tombstones, face
       // editing or the legacy light/annotation Delete paths.
       if (exactRegistry.current && name==="Delete") {
-        const scope=readMeshScope();
-        const patch=stageExactDelete(exactRegistry.current,{
-          ...scope,mixed:scope.mixed || !!(sceneCurvesRef.current.length || chainRef.current ||
-            subDPostSelectRef.current || (blueprintFocusRef.current && selectedNodeId)),
-        });
-        if (!patch) {
-          log("error","Delete: select visible, unlocked whole exact solids only.");
+        const registry=exactRegistry.current;
+        const blocked=()=>!pendingEditCurrent() || ownsAiSession?.()===false || exactEditSubmitting() ||
+          [...pendingExplicitEdits.current].some(job=>job!==pending&&!job.cancelled&&job.session===documentStore.session);
+        if (registry.scope==="mixed" && blocked()) {
+          log("info","Delete: wait for the pending exact edit to finish.");
           return;
         }
-        commit(patch);
-        log("result","Delete: removed "+scope.selectedMeshIds.length+" exact solid(s). Undo restores them.");
+        const scope=readMeshScope();
+        const patch=stageExactDelete(registry,{
+          ...scope,mixed:scope.mixed || !!((registry.scope!=="mixed" && sceneCurvesRef.current.length) ||
+            physicalEdgeRef.current.length || chainRef.current || subDPostSelectRef.current ||
+            (blueprintFocusRef.current && selectedNodeId)),
+        });
+        if (!patch) {
+          log("error",registry.scope==="mixed" ? "Delete: select one visible, unlocked whole exact solid only." :
+            "Delete: select visible, unlocked whole exact solids only.");
+          return;
+        }
+        if (registry.scope==="mixed") {
+          exactPreviewCancel();
+          if (blocked() || documentStore.session!==scope.session || documentStore.revision!==scope.revision ||
+              exactRegistry.current!==registry || selectedMeshIdsRef.current!==scope.selectedMeshIds) return;
+        }
+        if (commit(patch)) log("result","Delete: removed "+scope.selectedMeshIds.length+" exact solid(s). Undo restores them.");
         return;
       }
       if (name === "ExportCAD" || name === "ExportDXF") {
@@ -6196,7 +6350,105 @@ export default function App() {
         log("error", "ExportSKP: exact B-Rep solids require TessellateExact=Yes before exporting to SketchUp triangle meshes.");
         return;
       }
-      if (exactRegistry.current && !/^(Undo|Redo|Save|SaveAs|Open|What|Volume|Area|Top|Front|Right|Perspective|ZoomExtents|Zoom|SelAll|SelNone|Lock|Unlock|UnlockAll|Hide|Show|ExportSKP)$/i.test(name)) {
+      const faceRegistry = exactRegistry.current;
+      const rhinoPushPull = name === "PushPull" && viewportInteractionProfile() === "rhino";
+      const faceRoute = rhinoPushPull ? rhinoFaceEditOwner(subObjectRef.current, faceRegistry) : undefined;
+      const ordinaryMixedPushPull = faceRoute === "ordinary" && faceRegistry?.scope === "mixed";
+      if (faceRoute === "no-face" && faceRegistry?.projectBodies().canonicalBodies?.length) {
+        const zh = rhinoOptionsRef.current.appearance.language === "zh-CN";
+        log("info", zh ? "PushPull：请先用 Ctrl+Shift 选中可见、未锁定的面。" :
+          "PushPull: Ctrl+Shift-click a visible, unlocked face first.");
+        return;
+      }
+      if (faceRoute === "canonical" && __CANONICAL_HANDLES__ && !isTauri) {
+        const zh = rhinoOptionsRef.current.appearance.language === "zh-CN";
+        const input = canonicalPushPullInput(parsed, rhinoOptionsRef.current.units);
+        if (input.kind !== "preview") {
+          log("info", input.kind === "unsupportedMode"
+            ? (zh ? "PushPull：精确实体只支持移动顶面，不支持网格挤出模式。" :
+                "PushPull: exact solids support moving the top face, not mesh extrusion mode.")
+            : input.kind === "interactiveOnly"
+            ? (zh ? "PushPull：精确编辑需要在预览中手动确认。" :
+                "PushPull: exact editing requires confirmation in the preview.")
+            : (zh ? "PushPull：请输入非零有符号距离，例如 PushPull -250mm。" :
+                "PushPull: enter a nonzero signed distance, for example PushPull -250mm."));
+          return;
+        }
+        await dispatchExact(input.command, {
+          read: () => {
+            const scope = readExact();
+            // An old Rhino preview must not acquire authority after a profile switch.
+            return isCurrentViewportGesture(toolGeneration) ? scope : {...scope,busy:true};
+          },
+          log, commit,
+        });
+        return;
+      }
+      if (canonicalBoxExperiment && name==="ExtrudeCrv") {
+        const modelUnits=rhinoOptionsRef.current.units;
+        const selectedClosedProfileIds=resolveSelectedCurves().flatMap(curve=>curve.closed && curve.id ? [curve.id] : []);
+        const route=explicitCanonicalExtrusion(parsed,{
+          enabled:canonicalBoxExperiment,profile:viewportInteractionProfile(),units:modelUnits,
+          selectedCurveIds:selectedCurveIdsRef.current,selectedMeshIds:selectedMeshIdsRef.current,
+          selectedHasClosedProfile:selectedClosedProfileIds.length>0,selectedClosedProfileIds,
+        });
+        const zh=rhinoOptionsRef.current.appearance.language==="zh-CN";
+        if(route.kind==="reject"){
+          const reasons={
+            interactiveOnly: zh?"精确拉伸请从命令栏直接输入，不支持宏。":"Enter exact extrusion directly; macros are not supported.",
+            unsupportedOptions: zh?"精确拉伸仅支持沿世界 Z 轴的有符号高度，不支持 Direction、Both 或 CPlane。":"Exact extrusion supports signed world Z only, not Direction, Both or CPlane.",
+            explicitHeightRequired: zh?"请输入单个有符号高度，例如 Height=-150mm Solid=Yes。":"Enter one signed height, e.g. Height=-150mm Solid=Yes.",
+            invalidHeight: zh?"请输入有限且非零的有符号高度。":"Enter a finite, nonzero signed height.",
+            invalidSolid: zh?"Solid=Yes 只能指定一次。":"Specify Solid=Yes exactly once.",
+            selectOneProfile: zh?"请只选择一条轮廓，不要同时选择网格。":"Select one profile only, with no mesh selected.",
+            selectTwoClosedProfiles: zh?"请只选择两条不同且闭合的轮廓，不要同时选择网格。":"Select two distinct closed profiles and no mesh.",
+          };
+          log("error",(zh?"精确拉伸：":"Exact extrusion: ")+reasons[route.reason]);
+          return;
+        }
+        if(route.kind==="prepare"){
+          const job:PendingExplicitEdit={session:documentStore.session,name,cancelled:false};
+          const intent=coldIntent.current;
+          const submitted=lastNonEnterCommandRef.current;
+          const current=()=>!job.cancelled && documentStore.session===job.session &&
+            coldIntent.current===intent && lastNonEnterCommandRef.current===submitted &&
+            isCurrentViewportGesture(toolGeneration) && ownsAiSession?.()!==false &&
+            rhinoOptionsRef.current.units===modelUnits;
+          pendingExplicitEdits.current.add(job);
+          try{
+            const receipt=await prepareExactExtrusion(route.input);
+            if(!current()){receipt.cancel();return;}
+            if(!receipt.confirm()){
+              log("info",zh?"精确拉伸已失效，未创建实体。":"Exact extrusion expired. No solid was created.");
+              return;
+            }
+            log("result",(zh?"已创建精确拉伸实体。":"Created canonical extrusion. ")+receipt.message+".");
+          }catch(error){
+            if(current())log("error",error instanceof Error?error.message:
+              zh?"精确拉伸失败，未创建实体。":"Exact extrusion failed. No solid was created.");
+          }finally{
+            pendingExplicitEdits.current.delete(job);
+          }
+          return;
+        }
+      }
+      if (canonicalBoxExperiment && name==="Box") {
+        const input=parseExplicitCanonicalBox(parsed.rawArgs);
+        if(!input) {
+          log("info","Exact Box experiment: enter Box Width=4 Depth=3 Height=2 (metres). No box was created.");
+          return;
+        }
+        try {
+          const preview=await prepareExactBox(input);
+          if (!pendingEditCurrent() || ownsAiSession?.()===false) {preview.cancel();return;}
+          if(!preview.confirm()) {log("info","Exact Box preview expired. No box was created.");return;}
+          log("result","Created canonical Box. "+preview.message+".");
+        } catch(error) {
+          log("error",error instanceof Error ? error.message : "Exact Box is unavailable. No box was created.");
+        }
+        return;
+      }
+      if (!ordinaryMixedPushPull && !(name==="SelName" && faceRegistry?.scope==="mixed") && exactRegistry.current && !(canonicalBoxExperiment && name==="TomoAI") && !/^(Undo|Redo|Save|SaveAs|Open|What|Volume|Area|Top|Front|Right|CPlaneWorldFront|Perspective|ZoomExtents|Zoom|SelAll|SelNone|Lock|Unlock|UnlockAll|Hide|Show|ExportSKP)$/i.test(name)) {
         log("error", name === "ExportSTEP" ? exactStepIssue : "Exact solids: use ExactResize on a picked face; mesh commands disabled.");
         return;
       }
@@ -7249,14 +7501,11 @@ export default function App() {
             annotationsRef.current = next;
             setAnnotations(next);
           },
-          setLayoutSheet: (next) => {
-            layoutSheetRef.current = next;
-            setLayoutSheet(next);
-          },
-          setLayoutOpen: (open) => setLayoutOpen(open),
+          setLayoutSheet: commandLayout.write,
+          setLayoutOpen: commandLayout.show,
           setDisplayMode: (mode) => setDisplayMode(mode),
-          setCameraPreset: (preset) => setCameraPreset(preset),
-          setViewportLayout: (layout) => setViewportLayout(layout),
+          setCameraPreset: (preset) => { if (commandLayout.current()) setCameraPreset(preset); },
+          setViewportLayout: (layout) => { if (commandLayout.current()) setViewportLayout(layout); },
           setClippingEnabled: (enabled, patch) => {
             const next = { ...clippingPlaneRef.current, ...(patch ?? {}), enabled };
             clippingPlaneRef.current = next;
@@ -7865,11 +8114,8 @@ export default function App() {
             annotationsRef.current = next;
             setAnnotations(next);
           },
-          setLayoutSheet: (next) => {
-            layoutSheetRef.current = next;
-            setLayoutSheet(next);
-          },
-          setLayoutOpen: (open) => setLayoutOpen(open),
+          setLayoutSheet: commandLayout.write,
+          setLayoutOpen: commandLayout.show,
           setClippingPlane: (enabled, patch) => {
             const next = { ...clippingPlaneRef.current, ...(patch ?? {}), enabled };
             clippingPlaneRef.current = next;
@@ -8729,6 +8975,13 @@ export default function App() {
           if (pts) opts.Points = pts;
         }
         const curve = createCurvePrimitive(curveKind, opts);
+        if (name === "Line") {
+          const [from, to] = curve.points;
+          if (!from || !to || !validRhinoLineLength(Math.hypot(to.x - from.x, to.y - from.y, to.z - from.z))) {
+            log("error", lang === "zh-CN" ? "直线的起点与终点必须不同。" : "Line requires two distinct endpoints.");
+            return;
+          }
+        }
         finishCreatedCurve(curve, name);
         return;
       }
@@ -9606,6 +9859,32 @@ export default function App() {
         return;
       }
       if (name === "SelName") {
+        const owned=exactRegistry.current;
+        if (owned?.scope==="mixed") {
+          if (exactEditSubmitting() || interactiveSessionRef.current || groupEditCtxRef.current) return;
+          const raw=(findOptString(options, ["Name", "Pattern"]) ?? parsed.rawArgs).trim();
+          const scene=documentStore.getSnapshot();
+          const result=mixedSelName({
+            registry:owned,meshes:scene.sceneMeshes,curves:scene.sceneCurves,layers:layersRef.current,
+            blockedMeshes:new Set([...hiddenMeshIdsRef.current,...lockedMeshIdsRef.current,...deletedMeshIdsRef.current]),
+            blockedCurves:new Set([...hiddenCurveIdsRef.current,...lockedCurveIdsRef.current]),
+          },raw);
+          if (result.kind!=="picked") {
+            log("info",result.kind==="ambiguous"?"SelName: several objects share this name. Use a unique object ID.":
+              "SelName: enter the unique full name or ID of a visible, unlocked scene object.");
+            return;
+          }
+          if (!sameCadSelection(selectedMeshIdsRef.current,selectedCurveIdsRef.current,result.meshIds,result.curveIds) ||
+              subObjectRef.current || physicalEdgeRef.current.length || nativeSubDSelectionRef.current.length) {
+            rememberSelection();
+            exactPreviewCancel();
+            selectComponents([]); physicalEdgeRef.current=[]; setPhysicalEdgeSelection([]);
+            selectedMeshIdsRef.current=result.meshIds; setSelectedMeshIds(result.meshIds);
+            selectedCurveIdsRef.current=result.curveIds; setSelectedCurveIds(result.curveIds);
+          }
+          log("result",`SelName “${raw}”: 1 object(s) selected.`);
+          return;
+        }
         const pattern = (findOptString(options, ["Name", "Pattern"]) ?? parsed.rawArgs).trim().toLowerCase();
         if (!pattern) {
           const names = [
@@ -10248,7 +10527,17 @@ export default function App() {
         return;
       }
       if (name === "CPlaneWorldFront") {
-        setCPlaneLive({ ...WORLD_FRONT_CPLANE }, "World Front");
+        const applyFront=()=>setCPlaneLive({ ...WORLD_FRONT_CPLANE }, "World Front");
+        if (!exactRegistry.current) applyFront();
+        else if (!runExactWorldFront(
+          ()=>exactEditSubmitting() || [...pendingExplicitEdits.current].some(job=>
+            !job.cancelled && job.session===documentStore.session),
+          ()=>{exactPreviewCancel();},applyFront,
+        )) {
+          log("info",rhinoOptionsRef.current.appearance.language==="zh-CN"
+            ? "CPlane：请等当前精确编辑结束后再切换工作平面。"
+            : "CPlane: wait for the pending exact edit to finish before changing the construction plane.");
+        }
         return;
       }
       if (name === "CPlaneWorldRight") {
@@ -12208,9 +12497,9 @@ export default function App() {
           // Bare Layout reopens the saved sheet; the catalog's A3 is not a user edit.
           const paper = parsed.rawArgs.trim() && findOptString(options, ["PaperSize"])?.toUpperCase();
           if (paper === "A4" || paper === "A3" || paper === "A1") {
-            setLayoutSheet((prev) => ({ ...prev, paperSize: paper }));
+            commandLayout.write((prev) => ({ ...prev, paperSize: paper }));
           }
-          setLayoutOpen(true);
+          commandLayout.show(true);
           log("result", `${name}: paper-space Layout sheet open.`);
           return;
         }
@@ -12218,14 +12507,14 @@ export default function App() {
           const rawView = (findOptString(options, ["View"]) ?? "top").toLowerCase();
           const view = rawView === "front" || rawView === "right" || rawView === "perspective" ? rawView : "top";
           const scale = Math.max(1, num(["Scale"], 100));
-          setLayoutSheet((prev) => ({
+          commandLayout.write((prev) => ({
             ...prev,
             details: [
               ...prev.details,
               { id: uid("detail"), name: `Detail ${prev.details.length + 1}`, view, scale },
             ],
           }));
-          setLayoutOpen(true);
+          commandLayout.show(true);
           log("result", `Detail: added ${view} viewport at 1:${scale}.`);
           return;
         }
@@ -12298,12 +12587,13 @@ export default function App() {
           (suggestion ? ` Did you mean ${suggestion.name}?` : ""),
       );
     },
-    [applyLayerIsolation, beginEdgeFilter, cancelEdgeFilter, advanceEdgeFilter, interactiveSession, finishChain, liveChainCage, subDPostSelectKind, beginKnife, beginMatch, beginRevolve, cancelInteractiveSession, subDSelectionMode, syncNativeSubDSelection, stopSubDPostSelect,
+    [canonicalBoxExperiment,prepareExactBox,prepareExactExtrusion,exactEditSubmitting,exactPreviewCancel,selectComponents,applyLayerIsolation, beginEdgeFilter, cancelEdgeFilter, advanceEdgeFilter, interactiveSession, finishChain, liveChainCage, subDPostSelectKind, beginKnife, beginMatch, beginRevolve, cancelInteractiveSession, subDSelectionMode, syncNativeSubDSelection, stopSubDPostSelect,
       applyInteractiveOutcome, arraySources, prepareMove,
       aids,
       bakeTransformed,
       commit,
       commitLinearArray,
+      bindDocumentLayout,
       compileGraph,
       cursorPos,
       doExport,
@@ -12311,6 +12601,7 @@ export default function App() {
       selectedNodeId,
       handleExportCad,
       handleExportSkp,
+      dispatchExact, readExact, isTauri,
       doRedo,
       doUndo,
       finishCreatedCurve,
@@ -13115,21 +13406,8 @@ export default function App() {
     deletedMeshIds,groupEditCtx,subObjectSelection,nativeSubDSelection,layers,groups,result,
     selectedLightId,selectedAnnotationId,selectedClippingSectionId]);
   const prepareAiMove = useCallback((prompt:string)=>
-    prepareSelectedMove(prompt,readAiMove,patch=>commit(patch)),[commit,readAiMove]);
-  const prepareAiBox = (prompt:string) => prepareAiBoxReceipt(prompt,()=>{
-    if (exactRegistry.current || groupEditCtxRef.current || interactiveSessionRef.current ||
-        subObjectRef.current || nativeSubDSelectionRef.current.length || blueprintFocusRef.current) return null;
-    const layer=activeLayerRef.current;
-    if (!layersRef.current.some(l=>l.name===layer && !l.layerHidden && !l.layerLocked)) return null;
-    return {session:documentStore.session,revision:documentStore.revision,layer};
-  },(mesh,layer)=>{
-    const id=uid("mesh");
-    const box={...mesh,id,layer,name:uniqueMeshName("Box"),color:[...MESH_COLORS.Box] as [number,number,number]};
-    const changed=commit({sceneMeshes:[...sceneMeshesRef.current,box],selectedMeshIds:[id],
-      selectedCurveIds:[],archPropsMap:{...archPropsMapRef.current,[id]:defaultArchProps(box)}});
-    if(changed) lastCreatedIdsRef.current=[id];
-    return changed;
-  });
+    prepareSelectedMove(prompt,readAiMove,patch=>commit(patch),{exactOnly:canonicalBoxExperiment}),
+    [canonicalBoxExperiment,commit,readAiMove]);
   const readAiDrawing = useCallback(() => {
     const curveIds=selectedCurveIdsRef.current;
     if (exactRegistry.current || selectedMeshIdsRef.current.length || groupEditCtxRef.current ||
@@ -13155,7 +13433,7 @@ export default function App() {
       selectedMeshIds:[id],selectedCurveIds:[]});
     if(changed) lastCreatedIdsRef.current=[id];
     return changed;
-  }),[commit,readAiDrawing]);
+  },{exactOnly:canonicalBoxExperiment}),[canonicalBoxExperiment,commit,readAiDrawing]);
   const eligibleAiBlock = useMemo(() => tomoAIOpen ? selectedMoveLabel(readAiMove()) : null,
     [tomoAIOpen,readAiMove]);
   const aiDocumentSession = documentStore.session;
@@ -13797,6 +14075,14 @@ export default function App() {
     flushSync(() => setFocusRequest((prev) => ({ seq: (prev?.seq ?? 0) + 1, seedText: seed })));
   }, []);
 
+  const cancelInteractiveStep = useCallback(() => {
+    const interactive=interactiveSessionRef.current;
+    if (interactive?.sketchPencil && interactive.pickedPoints.length===0) {
+      cancelInteractiveSession(rhinoOptionsRef.current.appearance.language==="zh-CN"
+        ? "SuperLine：已返回选择。" : "SuperLine: returned to Select.",true);
+    } else escapeInteractiveSession();
+  },[cancelInteractiveSession,escapeInteractiveSession]);
+
   const handleEscape = useCallback(() => {
     if(sketchUpObjectPaintLease.current){stopSketchUpObjectPaint();return;}
     if (sketchUpMaterialPickLease.current) {stopSketchUpMaterialPick();return;}
@@ -13812,7 +14098,7 @@ export default function App() {
       stopSubDPostSelect();syncNativeSubDSelection([]);return;
     }
     if (interactiveSessionRef.current) {
-      escapeInteractiveSession();
+      cancelInteractiveStep();
       return;
     }
     if (activePrompt) {
@@ -13846,7 +14132,7 @@ export default function App() {
     }
     selectedMeshIdsRef.current = [];
     setSelectedMeshIds([]);
-  }, [activePrompt, cancelPendingExplicitEdits, cancelInteractiveSession, escapeInteractiveSession, cancelPrompt, closeMmb, layoutOpen, mmbOpen, namedViewsOpen, optionsOpen, shortcutsOpen, finishChain, stopSubDPostSelect, syncNativeSubDSelection, handleClearSubObject, handleExitGroupEdit, stopSketchUpMaterialPick, stopSketchUpObjectPaint]);
+  }, [activePrompt, cancelPendingExplicitEdits, cancelInteractiveSession, cancelInteractiveStep, cancelPrompt, closeMmb, layoutOpen, mmbOpen, namedViewsOpen, optionsOpen, shortcutsOpen, finishChain, stopSubDPostSelect, syncNativeSubDSelection, handleClearSubObject, handleExitGroupEdit, stopSketchUpMaterialPick, stopSketchUpObjectPaint]);
 
   const handleDeleteSmart = useCallback(() => {
     if(interactiveSessionRef.current?.commandName==="ComponentInsert"){
@@ -13933,6 +14219,23 @@ export default function App() {
   }):null;
   // P and its toolbar button share the same picker, not the Rhino command.
   const sketchPull: SketchPullHost = {
+    registryScope:()=>exactRegistry.current?.scope,
+    hitOwner:source=>sketchPullOwner(exactRegistry.current,sceneMeshesRef.current,source),
+    beginExact(viewReady) {
+      if(!viewReady || sketchKeysBusy.current || interactiveSessionRef.current) return false;
+      if(!__CANONICAL_HANDLES__ || !__CANONICAL_KERNEL__ || isTauriRuntime()) {
+        log("info",lang==="zh-CN" ? "本版本精确实体请使用 ExactResize。" : "Use ExactResize for an exact solid in this build.");
+        return false;
+      }
+      return true;
+    },
+    exactTarget(face,source,viewCurrent) {
+      if(!sketchExactBoxTarget(readExact(),face,source))return;
+      selectComponents([],face);
+      const lease=armSketchExactBoxPull({read:readExact,log,commit},face,source,viewCurrent);
+      if(!lease&&subObjectRef.current===face)handleClearSubObject();
+      return lease;
+    },
     ...(regionPilot ? {
       allowOffset:()=>Boolean(devRectangleRegions&&rectangleRegionStoreRef.current && !interactiveSessionRef.current &&
         !sketchKeysBusy.current && !exactRegistry.current && !documentStore.getSnapshot().cadLineReferences.length),
@@ -13941,7 +14244,8 @@ export default function App() {
         const scene=documentStore.getSnapshot();
         if(!scene.sceneMeshes.includes(source)||!sketchRectangleEditable(source)||scene.exactRegistry||scene.cadLineReferences.length)return;
         const owner=scene.sketchRectangleOwners.find(o=>o.meshId===source.id);
-        if(owner&&!owner.inset&&!owner.lift&&!owner.divider)return owner.outer.boundary;
+        if(owner)return !owner.inset&&!owner.lift&&!owner.divider ? owner.outer.boundary : undefined;
+        return documentStore.authoredRectangle(source)?.owner.outer.boundary;
       },
       rectangleRegion:createSketchRectanglePicker({
         supported:source=>regionsStillEnabled()&&(devRectangleRegions||!documentStore.getSnapshot().sketchRectangleOwners.find(o=>o.meshId===source.id)?.inset),
@@ -13958,20 +14262,19 @@ export default function App() {
         log("info", lang === "zh-CN" ? "推拉请切换至未裁切的单透视视图。" : "Use an unclipped single Perspective view for Push/Pull.");
         return;
       }
-      if (exactRegistry.current) {
-        log("info", lang === "zh-CN" ? "精确实体请使用 ExactResize。" : "Use ExactResize for an exact solid.");
-        return;
-      }
+      if (exactRegistry.current && exactRegistry.current.scope!=="mixed") return;
       if (pencilReady) cancelInteractiveSession();
       return armSketchPushPull(() => ({
         profile: viewportInteractionProfile(), session: documentStore.session, revision: documentStore.revision,
         registry: exactRegistry.current, mode: rhinoOptionsRef.current.modelingAids.pushPullMode,
+        isOrdinary:source=>sketchPullOwner(exactRegistry.current,sceneMeshesRef.current,source)==="ordinary",
         face: subObjectRef.current, pick: pickedFace.current,
         busy: !!(interactiveSessionRef.current || groupEditCtxRef.current || wallToolBusy.current),
       }), commitFaceEdit);
     },
     select(face, source) {
-      if (groupsRef.current.some(g => g.ids.includes(source.id)) ||
+      if (sketchPullOwner(exactRegistry.current,sceneMeshesRef.current,source)!=="ordinary" ||
+          groupsRef.current.some(g => g.ids.includes(source.id)) ||
           editableFaceSource(source.id, readFaceDocument(source.id)) !== source) return false;
       selectComponents([], face);
       return true;
@@ -13980,6 +14283,7 @@ export default function App() {
   };
 
   /* ---------------- global Rhino keyboard shortcuts + type-to-command ---------------- */
+  const pencilEscapeHeld=useRef(false);
   useEffect(() => {
     let cancelledWallKey = "";
     const onKey = (e: KeyboardEvent) => {
@@ -14146,6 +14450,9 @@ export default function App() {
       }
       if (isEscape) {
         e.preventDefault();
+        // A held Pencil Escape cannot exit the next state or clear saved picks.
+        if (e.repeat && (pencilEscapeHeld.current || interactiveSessionRef.current?.sketchPencil)) return;
+        if (!e.repeat) pencilEscapeHeld.current=!!interactiveSessionRef.current?.sketchPencil;
         a.escape();
         return;
       }
@@ -14959,7 +15266,7 @@ export default function App() {
         interactiveSession={interactiveSession}
         onInteractiveText={handleInteractiveText}
         onInteractiveOptionClick={handleInteractiveOptionClick}
-        onInteractiveCancel={revolveUI.active ? revolveUI.cancel : escapeInteractiveSession}
+        onInteractiveCancel={revolveUI.active ? revolveUI.cancel : cancelInteractiveStep}
       />
 
       {NativeBoxDevPanel && !isTauri && interactionProfile==="rhino" &&
@@ -15659,7 +15966,10 @@ export default function App() {
               !subdCagesRef.current.has(m.id) && !blockInstancesRef.current.some(b => b.objectIds.includes(m.id)))
             ? selectedRender : undefined}
           eligibleBlock={eligibleAiBlock}
-          prepareBox={prepareAiBox}
+          prepareExactBox={canonicalBoxExperiment ? prepareExactBox : undefined}
+          readExactExtrudeSelection={canonicalBoxExperiment ? readAiExactExtrudeSelection : undefined}
+          prepareExactExtrusion={canonicalBoxExperiment ? prepareExactExtrusion : undefined}
+          exactOnlyPilot={canonicalBoxExperiment}
           prepareMove={prepareAiMove}
           prepareDrawing={prepareAiDrawing}
           drawingSheetReader={automaticSheetReadout ? drawingSheetFiles.reader : undefined}
@@ -15674,8 +15984,8 @@ export default function App() {
           sheet={layoutSheet}
           meshes={layoutGeometry?.meshes ?? []}
           curves={layoutGeometry?.curves ?? []}
-          onSheetChange={setLayoutSheet}
-          onClose={() => setLayoutOpen(false)}
+          onSheetChange={layoutPanelActions.write}
+          onClose={() => layoutPanelActions.show(false)}
         />
       </DeferredPanel>
 
@@ -15799,8 +16109,8 @@ export default function App() {
           open={optionsOpen}
           initialSection={optionsSection}
           options={rhinoOptions}
-          onChange={setRhinoOptions}
-          onResetDefaults={() => setRhinoOptions(clone(DEFAULT_RHINO_OPTIONS))}
+          onChange={applyRhinoOptionsFromUi}
+          onResetDefaults={() => applyRhinoOptionsFromUi(clone(DEFAULT_RHINO_OPTIONS))}
           onClose={() => setOptionsOpen(false)}
         />
       )}

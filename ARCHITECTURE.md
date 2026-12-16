@@ -1,13 +1,24 @@
 # TOMO3D 模块索引
 
-实体内核、原生/WASM 与文档事务的迁移验收见 [内核迁移](docs/CORE-KERNEL-MIGRATION.md)。
+<a id="where-to-start"></a>
+## 按任务定位
 
-- [建模工作台](apps/desktop/src)负责选择、视口、命令和撤销。手动操作和 AI 应走同一条命令路径。
-- [浏览器 Blueprint](apps/desktop/src/core/blueprint)负责导入、编排和本地求值。[Rust Blueprint](crates/tomo-blueprint)服务桌面和 CLI。两端的节点类型、输入输出和计算结果需要分别验证。
-- [几何](crates/tomo-geom) · [曲面](crates/tomo-nurbs) · [细分](crates/tomo-subd) · [CAD 交换](crates/tomo-cad)
-- [桌面接口](apps/desktop/src-tauri) · [命令行与 MCP](crates/tomo-cli)
+先找到最窄的命令 ID、功能词或测试，再沿入口追到处理器；不用先通读 `App.tsx`、视口或整个目录。下表是入口索引，不是功能验收表。
 
-[架构决策](strategy/architecture.md) · [历史记录](https://github.com/mikidaren/OpenRhino-RS/blob/c19a0c4/ARCHITECTURE.md)
+| 改动 | 先看 |
+|---|---|
+| 命令行与别名 | [桌面命令目录与解析](apps/desktop/src/rhino/commands.ts) → [工作台分派](apps/desktop/src/App.tsx)；在分派中搜索命令 ID 或 `executeRaw`。 |
+| 选取、捕捉、相机 | [视口模块](apps/desktop/src/viewport) → [视口接线](apps/desktop/src/components/Viewport3D.tsx)。 |
+| Blueprint / Grasshopper | [求值链路](#blueprint-求值)；组件导入、目录与兼容验收见 [Grasshopper 功能索引](FEATURES.md#gh)。 |
+| 文档、撤销、精确内核 | [文档事务](apps/desktop/src/app/documentStore.ts) · [内核迁移及范围](docs/CORE-KERNEL-MIGRATION.md)。 |
+| CAD 交换 | [工作台导入路径](docs/CAD-IMPORT.md) · [Rust CAD 交换](crates/tomo-cad)。 |
+| Rust / 原生 | [几何](crates/tomo-geom) · [曲面](crates/tomo-nurbs) · [细分](crates/tomo-subd) · [Blueprint](crates/tomo-blueprint) · [CLI/MCP](crates/tomo-cli) · [Tauri](apps/desktop/src-tauri)。 |
+
+例如从根目录运行：`git grep -n -w 'SelName' -- apps/desktop/src/rhino apps/desktop/src/App.tsx`。定位后再读该段相邻代码和定向测试。历史矩阵和更新日志按需查，不作为启动清单。
+
+手动操作与 AI 应复用同一命令校验和写入路径，是否共用以具体命令验收为准。浏览器与 Rust 的 Blueprint 节点、输入输出和结果分别验收。
+
+[源码运行](docs/DEVELOPMENT.md) · [架构决策](strategy/architecture.md) · [历史记录](https://github.com/mikidaren/OpenRhino-RS/blob/c19a0c4/ARCHITECTURE.md)
 
 ## Blueprint 求值
 
