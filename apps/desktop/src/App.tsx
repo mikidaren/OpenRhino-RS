@@ -6465,16 +6465,36 @@ export default function App() {
       };
       // Capture before other asynchronous dispatchers run. A superseded cold
       // command must not edit a later selection or resume a stale macro.
-      const captureColdR610 = () => {
+      const captureColdR610 = (additionalCheck?:()=>boolean) => {
         const current = capturePackValidity();
         const intent = coldIntent.current;
         return () => {
-          if (current() && coldIntent.current === intent && lastNonEnterCommandRef.current === parsed) return true;
+          if (current() && coldIntent.current === intent && lastNonEnterCommandRef.current === parsed &&
+              (!additionalCheck || additionalCheck())) return true;
           intent.stopped = true;
           return false;
         };
       };
-      const validR610 = !isGapFillPackLoaded("r610") && isR610Command(name) ? captureColdR610() : undefined;
+      let validR610 = !isGapFillPackLoaded("r610") && isR610Command(name) ? captureColdR610() : undefined;
+      if (name === "Rebuild") {
+        const session = documentStore.session, revision = documentStore.revision;
+        const selection = selectedCurveIdsRef.current;
+        const id = selection.length === 1 ? selection[0] : undefined;
+        const target = id ? sceneCurvesRef.current.find(curve=>curve.id===id) : undefined;
+        const standalone = () => !groupEditCtxRef.current && (!id ||
+          (!groupsRef.current.some(group=>group.ids.includes(id)) &&
+           !blockInstancesRef.current.some(block=>block.objectIds.includes(id))));
+        if (!standalone()) {
+          const zh = rhinoOptionsRef.current.appearance.language === "zh-CN";
+          log("error",zh ? "Rebuild：仅支持独立、可编辑的折线。几何未改动。"
+            : "Rebuild: select a standalone editable polyline. No geometry was changed.");
+          return;
+        }
+        // Even a warm R610 dispatch may yield before reaching this command.
+        validR610 = captureColdR610(() => documentStore.session===session && documentStore.revision===revision &&
+          selectedCurveIdsRef.current===selection && (!id || (selection.length===1 && selection[0]===id &&
+          sceneCurvesRef.current.find(curve=>curve.id===id)===target)) && standalone());
+      }
       if (!/^(?:save|saveas)$/i.test(name)) softCreaseAbort.current?.abort();
       if (name.toLowerCase() !== "enter") lastNonEnterCommandRef.current = parsed;
       const pendingKind = chainRef.current?.kind ?? subDPostSelectKind;

@@ -2415,22 +2415,34 @@ function handleRailRevolve(c: NormCtx): true {
   return done(c, "result", `RailRevolve: revolved “${cv.name ?? "profile"}” ${fmt(angle)} deg around (${fmt(axis[0])}, ${fmt(axis[1])}, ${fmt(axis[2])}) in ${segments} steps.`);
 }
 function handleRebuild(c: NormCtx): true {
-  const cv = firstTargetCurve(c);
-  if (cv && curvePts(cv).length >= 2) {
-    const count = Math.max(2, Math.round(optNum(c, ["Count", "Points", "Segments"], Math.max(8, curvePts(cv).length * 2))));
-    const rebuilt = resamplePts(curvePts(cv), count, cv.closed);
-    const out = clone(cv);
-    out.points = rebuilt.map(toVec);
-    c.updateCurve(out);
-    return done(c, "result", `Rebuild: rebuilt “${cv.name ?? "curve"}” to ${rebuilt.length} points (evenly spaced).`);
-  }
-  const m = needMesh(c, "Rebuild");
-  if (!m) return true;
-  const smoothed = smoothMeshData(m, 1, 0.25);
-  smoothed.name = m.name;
-  smoothed.id = m.id;
-  c.updateMesh(smoothed);
-  return done(c, "result", `Rebuild: rebuilt mesh “${m.name}” (one relaxation pass; ${triList(m).length} triangles kept — select a curve for point-count rebuilding).`);
+  const refuse = () => done(c, "error",
+    "Rebuild: select one editable standalone polyline and enter Count=<integer>. Only equal-length polyline resampling is supported; Degree, Preview and DeleteInput are not supported. The original is replaced only on success. No geometry was changed.");
+  const raw = /^(?:Count|Points|Segments)\s*=\s*([0-9]+)$/i.exec(c.raw.trim());
+  const ids = c.selectedCurveIds(), id = ids.length===1 ? ids[0] : undefined;
+  if (!raw || !id || c.selectedMeshIds().length || c.selectedMeshes().length ||
+      c.hiddenCurveIds().includes(id) || c.lockedCurveIds().includes(id) ||
+      c.historyLinks().some(([child,parent])=>child===id || parent===id)) return refuse();
+  const matches = c.curves().filter(curve=>curve.id===id);
+  const cv = matches.length===1 ? matches[0] : undefined;
+  if (!cv || cv.kind!=="Polyline" || cv.bakeSource) return refuse();
+  const count = Number(raw[1]);
+  const min = cv.closed ? 3 : 2;
+  if (!Number.isSafeInteger(count) || count<min || count>4096) return refuse();
+  const validPath = (pts:P3[]) => pts.length>=min && pts.every((p,i)=>{
+    if (!p.every(Number.isFinite)) return false;
+    const next = pts[i+1] ?? (cv.closed ? pts[0] : undefined);
+    if (!next) return true;
+    const distance = Math.hypot(p[0]-next[0],p[1]-next[1],p[2]-next[2]);
+    return Number.isFinite(distance) && distance>1e-9;
+  });
+  const source = curvePts(cv);
+  if (!validPath(source)) return refuse();
+  const rebuilt = resamplePts(source,count,cv.closed);
+  if (rebuilt.length!==count || !validPath(rebuilt)) return refuse();
+  const out = clone(cv);
+  out.points = rebuilt.map(toVec);
+  c.updateCurve(out);
+  return done(c,"result",`Rebuild: replaced “${cv.name ?? "polyline"}” with ${rebuilt.length} evenly spaced points. This is polyline resampling, not NURBS/control-point reconstruction.`);
 }
 function handleRenderCmd(c: NormCtx): true {
   pushViewHistory(c);
