@@ -13,6 +13,7 @@ import { createCurvePrimitive, createPrimitiveMesh, extrudeCurveLocal, transform
 import { extrusionOffset } from "./extrusionDistance";
 import { arcPointOnPlane, centerArcOnPlane, readCenterArcDirection } from "./centerArc";
 import { formatMeasurement, parseModelLength } from "../core/measurement";
+import { distanceReport } from "./distanceExplicit";
 
 type Pt = [number, number, number];
 
@@ -449,7 +450,7 @@ function cancelOut(logMessage: string): SessionStepOutcome { return { status: "c
 function commitOut(partial: Omit<SessionStepOutcome, "status" | "session">): SessionStepOutcome { return { status: "commit", session: null, ...partial }; }
 function continueOut(session: InteractiveSessionState, partial: Omit<SessionStepOutcome, "status" | "session"> = {}): SessionStepOutcome { return { status: "continue", session: withDerived(session), ...partial }; }
 
-function commitFromPoints(s: InteractiveSessionState, pts: Pt[], layer: string): SessionStepOutcome {
+function commitFromPoints(s: InteractiveSessionState, pts: Pt[], layer: string, units: RhinoUnitSystem = "m"): SessionStepOutcome {
   const cmd = canonical(s.commandName); const cen = centerYes(s);
   const p0 = pts[0] as Pt; const p1 = pts[1] as Pt; const p2 = pts[2] as Pt;
   switch (cmd) {
@@ -576,7 +577,7 @@ function commitFromPoints(s: InteractiveSessionState, pts: Pt[], layer: string):
     }
     case "Distance": {
       if (!p1) break;
-      return commitOut({ logMessage: `Distance: ${fmt2(dist(p0, p1))}` });
+      return commitOut({ logMessage: distanceReport(p0, p1, dist(p0,p1), units) });
     }
     case "ExtrudeCrv": {
       if (!s.sourceCurve || s.sourceCurve.points.length === 0) return cancelOut("ExtrudeCrv cancelled: no curve selected.");
@@ -746,6 +747,7 @@ export function finishInteractiveSession(session: InteractiveSessionState, activ
 
 export function applyInteractivePoint(
   session: InteractiveSessionState, point: Pt, activeLayer: string, allMeshes: TriMeshData[],
+  units: RhinoUnitSystem = "m",
 ): SessionStepOutcome {
   void allMeshes;
   const cmd = canonical(session.commandName);
@@ -759,7 +761,7 @@ export function applyInteractivePoint(
   switch (cmd) {
     case "Rectangle": case "Plane": case "Line": case "Circle": case "Sphere": case "Torus": case "Polygon":
     case "Move": case "Mirror": case "Distance":
-      return picked.length === 1 ? continueOut(cloneSession(session, picked)) : commitFromPoints(session, picked, activeLayer);
+      return picked.length === 1 ? continueOut(cloneSession(session, picked)) : commitFromPoints(session, picked, activeLayer, units);
     case "Scale": case "Scale1D":
       if (picked.length === 2) {
         if (dist(picked[0]!, pt) < 1e-12) return continueOut(cloneSession(session), { logMessage: "Pick a reference distinct from the base point." });
@@ -864,6 +866,7 @@ function ghostPrimitive(mesh: TriMeshData, name: string): TriMeshData {
 
 export function computeInteractivePreview(
   session: InteractiveSessionState, cursorPoint: Pt, allMeshes: TriMeshData[], allCurves: CurveData[] = [],
+  units: RhinoUnitSystem = "m",
 ): InteractivePreview {
   const cmd = canonical(session.commandName);
   const cursor = copyPt(cursorPoint);
@@ -1158,7 +1161,7 @@ export function computeInteractivePreview(
     case "Distance": {
       if (!p0) break;
       guide(p0, cursor, false);
-      labelAt(`L ${fmt(dist(p0, cursor))}`, cursor);
+      labelAt(`L ${formatMeasurement(dist(p0, cursor), 1, units)}`, cursor);
       break;
     }
     case "ArrayLinear": {
@@ -1423,7 +1426,7 @@ export function applyInteractiveTextInput(
         return continueOut(cloneSession(session), {logMessage:"Rectangle: enter a world point on the rectangle plane, or type local Width Depth."});
       }
     }
-    return applyInteractivePoint(session,pt,activeLayer,allMeshes);
+    return applyInteractivePoint(session,pt,activeLayer,allMeshes,units);
   };
 
   // Relative coordinates @dx,dy[,dz]
@@ -1493,7 +1496,7 @@ export function applyInteractiveTextInput(
     const pt: Pt | null = height
       ? [cursor[0], cursor[1], height.basePoint[2] + extrusionOffset(height.basePoint[2], cursor[2], length)]
       : directDistancePoint(session, cursor, length);
-    if (pt) return applyInteractivePoint(session, pt, activeLayer, allMeshes);
+    if (pt) return applyInteractivePoint(session, pt, activeLayer, allMeshes, units);
   }
 
   // Single number: height / rotate / scale / radius / direct distance entry.
