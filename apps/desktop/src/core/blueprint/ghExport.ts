@@ -116,12 +116,6 @@ function escapeXml(value: unknown): string {
     .replace(/'/g, "&apos;");
 }
 
-function pinText(value: PinValue | undefined): string {
-  if (value === undefined || value === null) return "";
-  if (typeof value === "object") return JSON.stringify(value) ?? "";
-  return String(value);
-}
-
 function pinNumber(value: PinValue | undefined, fallback: number): number {
   const numeric = Number(value);
   return Number.isFinite(numeric) ? numeric : fallback;
