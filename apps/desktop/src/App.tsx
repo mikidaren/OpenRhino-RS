@@ -4394,12 +4394,19 @@ export default function App() {
       componentTransform?: InteractiveSessionState["componentTransform"],
       facePlane?: InteractiveSessionState["facePlane"],
       allowSketchCircleFace = false,
+      useRhinoRectanglePlaneDefault = false,
     ) => {
       const drawingPlane = commandName==="ArcCenter" ||
         (cameraPresetRef.current === "perspective" && viewportLayoutRef.current === "single")
         ? cplaneRef.current : undefined;
       const session = startInteractiveSession(commandName, options, targetIds, sourceCurve ?? null, facePlane, drawingPlane,
         commandName==="Line" && viewportInteractionProfile()==="sketchup");
+      if (useRhinoRectanglePlaneDefault && commandName === "Rectangle" && session.rectanglePlane &&
+          viewportInteractionProfile() === "rhino") {
+        // A bare picker inherited Center=0,0,0 from the catalog, not from the user.
+        session.options.Center = "No";
+        session.rhinoRectanglePlaneDefault = true;
+      }
       if (commandName === "Scale" && viewportInteractionProfile() === "sketchup") session.scaleLengthMode = "factor";
       if (commandName === "Rectangle" && viewportInteractionProfile() === "sketchup") {
         session.sketchRectangleFace = {session:documentStore.session, revision:documentStore.revision, layer:activeLayerRef.current};
@@ -8956,7 +8963,8 @@ export default function App() {
           return;
         }
         beginInteractiveSession(name, { ...options }, [], undefined, undefined, undefined,
-          name === "Circle" && !parsed.inMacro && !parsed.hasExplicitArgs);
+          name === "Circle" && !parsed.inMacro && !parsed.hasExplicitArgs,
+          name === "Rectangle" && !parsed.inMacro && !parsed.hasExplicitArgs);
         return;
       }
 

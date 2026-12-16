@@ -427,6 +427,8 @@ export interface InteractiveSessionState {
   sketchPencil?: boolean;
   /** Captured for a two-corner Rectangle on an explicitly set CPlane. */
   rectanglePlane?: import("../viewport/cplane").CPlaneState;
+  /** Bare Rhino Rectangle may default at its captured workplane, not the catalog's world origin. */
+  rhinoRectanglePlaneDefault?: true;
   /** Frozen work plane for center-first arc preview, snaps, and commit. */
   centerArcPlane?: import("../viewport/cplane").CPlaneState;
   /** SU-only: the confirmed rectangle births a face in this document/layer. */

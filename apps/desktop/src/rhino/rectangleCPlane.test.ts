@@ -41,3 +41,33 @@ it("does not silently project a typed world point outside the rectangle plane",(
   }
   expect(applyInteractiveTextInput(s,"5,2,6",[0,0,0],L,[]).status).toBe("commit");
 });
+
+it.each([
+  [8,11,2],
+  [8,13,6],
+] as const)("keeps the zero-pick default on the captured plane with Y point %s,%s,%s", (x,y,z)=>{
+  const frame=cplaneFromPoints([8,10,2],[9,10,2],[x,y,z])!;
+  // App opts into this path only for an ordinary bare Rhino Rectangle with a
+  // captured custom plane, and removes the injected (not typed) world center.
+  const start=startInteractiveSession("Rectangle",{},[],null,undefined,frame);
+  start.rhinoRectanglePlaneDefault=true;
+  const outcome=applyInteractiveTextInput(start,"",[0,0,0],L,[]);
+  expect(outcome.status).toBe("commit");
+  const actual=outcome.newCurves![0].points;
+  const expected=[[-5,-5],[5,-5],[5,5],[-5,5]].map(([u,v])=>cplanePointToWorld(frame,u!,v!));
+  actual.forEach((p,i)=>[p.x,p.y,p.z].forEach((c,j)=>expect(c).toBeCloseTo(expected[i]![j]!,10)));
+});
+
+it.each(["10,11.2,4.6","10,11.2","10x,11.2,3.6","10,11.2,3.6,0","bad"])(
+  "rejects %s without abandoning the live tilted rectangle", (raw)=>{
+  const frame=cplaneFromPoints([8,10,2],[9,10,2],[8,13,6])!;
+  const start=startInteractiveSession("Rectangle",{},[],null,undefined,frame);
+  start.rhinoRectanglePlaneDefault=true;
+  const invalid=applyInteractiveTextInput(start,"Center="+raw,[0,0,0],L,[]).session!;
+  const refused=applyInteractiveTextInput(invalid,"",[0,0,0],L,[]);
+  expect(refused.status).toBe("continue");
+  expect(refused.session).toBe(invalid);
+  expect(refused.newCurves).toBeUndefined();
+  const retry=applyInteractiveTextInput(invalid,"Center=10,11.2,3.6",[0,0,0],L,[]).session!;
+  expect(applyInteractiveTextInput(retry,"",[0,0,0],L,[]).status).toBe("commit");
+});
