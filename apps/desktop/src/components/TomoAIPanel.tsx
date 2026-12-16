@@ -1,3 +1,5 @@
+import { simpleBoxIntent } from "../ai/simpleBoxIntent";
+import type { AiBoxReceipt } from "../app/aiBoxReceipt";
 import { localUsage, tokenUsageNote } from "../ai/tomoTokenUsage";
 import type { DrawingPreparation } from "../app/aiDrawingEvidence";
 import { simpleBoxDimensionHint } from "../ai/simpleBoxIntent";
@@ -60,6 +62,7 @@ type MoveReceipt = { kind:"block"|"mesh"; name:string; preview:string; cancel:()
 
 export interface TomoAIPanelProps {
   eligibleBlock?: string | null;
+  prepareBox?: (prompt:string)=>AiBoxReceipt|null;
   prepareMove?: (prompt:string)=>MoveReceipt|null;
   prepareDrawing?: (height:string)=>DrawingPreparation;
   /** Optional local, live-source advisory evidence. No model authority can pass this port. */
@@ -756,6 +759,7 @@ export function TomoAIPanel({
   open,
   onClose,
   onRunCommand,
+  prepareBox,
   isCurrentProject,
   language = "en",
   promptSignal = null,
@@ -794,6 +798,7 @@ export function TomoAIPanel({
     setMove(null);
   }, [prepareMove,open,config.provider,promptSignal]);
   useEffect(() => () => move?.cancel(),[move]);
+  const boxReceipt=useRef<AiBoxReceipt|null>(null);
   const [script, setScript] = useState<string[]>([]);
   const [planSummary, setPlanSummary] = useState<string | null>(null);
   const [planNotes, setPlanNotes] = useState<string[]>([]);
@@ -806,7 +811,15 @@ export function TomoAIPanel({
   const planRequestGate = planRequestGateRef.current;
   /** Abandon any in-flight plan so a late provider result cannot overwrite
    *  newer user intent; clearing loading here lets a new generation start. */
+  const discardBox = () => {
+    if(!boxReceipt.current) return;
+    boxReceipt.current.cancel();
+    boxReceipt.current=null;
+    setScript([]);
+    setPlanNotes([]);
+  };
   const invalidatePendingPlan = () => {
+    discardBox();
     move?.cancel();
     setMove(null);
     if(drawing?.kind==="ready") drawing.cancel();
@@ -845,15 +858,33 @@ export function TomoAIPanel({
     if(planRequestGate.isCurrent(requestId)) setSheetPreview(preview);
   };
 
+  const previewExplicitBox = (text:string) => {
+    if (!prepareBox || simpleBoxIntent(text)?.kind!=="ready") return false;
+    const box=prepareBox(text);
+    boxReceipt.current=box;
+    const plan=planTomoAiLocal(text);
+    setScript(box ? plan.commands : []);
+    setPlanSummary(box ? plan.summary : null);
+    setPlanNotes(box ? [...plan.notes,
+      zh ? `目标图层：${box.layer}。若工程有变化，请重新预览。` : `Target layer: ${box.layer}. Preview again if the project changes.`,
+      tokenUsageNote(localUsage, zh)] : []);
+    setStatus(box ? null : zh ? "当前图层或模型状态不支持创建此长方体。" : "The current layer or model state cannot create this box.");
+    return true;
+  };
+
   /* `TomoAI Prompt="…"` (command line / aliases AI, Tomo3DAI). */
   useEffect(() => {
     if (!promptSignal || promptSignal.seq === lastSignalSeqRef.current) return;
     lastSignalSeqRef.current = promptSignal.seq;
+    discardBox();
     planRequestGate.invalidate();
     setLoadingPlan(false);
     if (promptSignal.prompt.trim() && automaticSheetPreview && isAutomaticSheetWish(promptSignal.prompt)) {
       setPrompt(promptSignal.prompt);
       void startDrawingSheetPreview();
+    } else if (promptSignal.prompt.trim() && previewExplicitBox(promptSignal.prompt)) {
+      setPrompt(promptSignal.prompt);
+      setSheetPreview(null);
     } else if (promptSignal.prompt.trim()) {
       setSheetPreview(null);
       const plan=planTomoAiLocal(promptSignal.prompt,BUILTIN_TOMO_SKILLS);
@@ -881,6 +912,7 @@ export function TomoAIPanel({
      overwrite edits made after reopening. */
   useEffect(() => {
     if (!open) {
+      discardBox();
       planRequestGate.invalidate();
       setSheetPreview(null);
       setLoadingPlan(false);
@@ -909,8 +941,20 @@ export function TomoAIPanel({
     return { count, stale: false };
   };
 
+  // Bind Run to the reviewed receipt from this render. React can batch the
+  // script reset, so an old click must not reinterpret its text as a macro.
+  const reviewedBox=boxReceipt.current;
   const runScript = () => {
     if (move || sheetPreview) return;
+    if (reviewedBox) {
+      if (reviewedBox!==boxReceipt.current) return;
+      boxReceipt.current=null;
+      clearPlan();
+      const applied=reviewedBox.confirm();
+      setStatus(applied ? (zh ? "已创建长方体，可撤销。" : "Box created. Undo is available.")
+        : (zh ? "预览已失效，未创建长方体。请重新预览。" : "Preview expired. No box was created. Preview again."));
+      return;
+    }
     invalidatePendingPlan();
     const { count, stale } = runLines(script);
     if (stale) {
@@ -999,6 +1043,7 @@ export function TomoAIPanel({
       return;
     }
     clearPlan();
+    if (previewExplicitBox(prompt)) return;
     const requestId = planRequestGate.begin(isCurrentProject);
     setLoadingPlan(true);
     setPlanNotes([]);
@@ -1642,6 +1687,7 @@ export function TomoAIPanel({
               {!move && !drawing && !sheetPreview && <>
               <textarea
                 value={script.join("\n")}
+                readOnly={!!boxReceipt.current}
                 onChange={(e) => {
                   clearPlan();
                   setScript(e.target.value.split("\n"));
