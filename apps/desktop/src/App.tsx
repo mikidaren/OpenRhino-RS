@@ -14,11 +14,13 @@ import { openVisibilityCounts,openVisibilityHint } from "./app/openVisibilityHin
 import { setLayerMask, trimLayerOwners } from "./app/layerMasks";
 import { selectedRenderMeshes } from "./app/selectedRender";
 import { prepareSelectedMove, selectedMoveLabel } from "./app/selectedMoveReceipt";
+import { singleExtrudeProfile } from "./app/rhino/curveExtrudeSelection";
 import { copiedBlockPatch } from "./app/blockCopy";
 import { stageSeparateInsert } from "./app/memberInsert";
 import { stageBlockAppearance } from "./app/blockAppearance";
 import { stageBlockMoves } from "./app/blockMove";
 import { stageCurveBlockMoves } from "./app/curveBlockMove";
+import { stageBlockDeletion } from "./app/blockDeletion";
 import { stageExactDelete } from "./app/rhino/exactDelete";
 import { planGlobalSelection, planLastSelection } from "./app/globalSelection";
 import { captureCadSelection, sameCadSelection } from "./app/captureCadSelection";
@@ -810,6 +812,10 @@ export default function App() {
 
   type LegacySnapshot = Omit<DocSnapshot,"exactRegistry"|"sceneMeshes"|"sceneCurves"> & { lastCreatedIds: string[] };
   const [documentStore] = useState(() => new DocumentStore<LegacySnapshot>());
+  // Geometry uses a synchronous external-store snapshot. Never render a cut
+  // stored in the preceding project even if local view state lags a frame.
+  const [clippingViewSession, setClippingViewSession] = useState(() => documentStore.session);
+  const clippingViewIsCurrent = clippingViewSession === documentStore.session;
   const packedDxfProofSession=useRef<object|null>(null);
   const packedDxfProofLease=useMemo(createPackedViewportCadLeases,[]);
   const packedDxfProofEnabled=import.meta.env.VITE_EXPERIMENTAL_PACKED_TOP_DXF_SNAPS==="1";
@@ -1017,12 +1023,12 @@ export default function App() {
   const lastCreatedIdsRef = useRef<string[]>([]);
   const subdCagesRef = useRef<Map<string, SubDCage>>(new Map());
   const clippingPlaneRef = useRef<ClippingPlaneConfig>(clippingPlane);
-  clippingPlaneRef.current = clippingPlane;
+  if (clippingViewIsCurrent) clippingPlaneRef.current = clippingPlane;
   /* Wave R8-1B mirrors */
   const clippingSectionsRef = useRef<ClippingSectionState[]>(clippingSections);
-  clippingSectionsRef.current = clippingSections;
+  if (clippingViewIsCurrent) clippingSectionsRef.current = clippingSections;
   const selectedClippingSectionIdRef = useRef<string | null>(selectedClippingSectionId);
-  selectedClippingSectionIdRef.current = selectedClippingSectionId;
+  if (clippingViewIsCurrent) selectedClippingSectionIdRef.current = selectedClippingSectionId;
   const turntableRef = useRef(turntable);
   turntableRef.current = turntable;
   /* Wave R6-6B1 mirrors for the command handlers */
@@ -5885,7 +5891,17 @@ export default function App() {
       setActiveReferenceId(p.referenceImages?.[0]?.id ?? null);
       setFocusReference(undefined);
       setReferencesOpen(false);
-      commit(patch,"replace");
+      if (!commit(patch,"replace")) return false;
+      // Clip tools are not serialized with a project. Reset only after a
+      // successful replacement so canceled or invalid opens preserve the cut.
+      const clip: ClippingPlaneConfig = { enabled: false, axis: "z", position: 18, flip: false };
+      clippingPlaneRef.current = clip;
+      setClippingPlane(clip);
+      clippingSectionsRef.current = [];
+      setClippingSections([]);
+      selectedClippingSectionIdRef.current = null;
+      setSelectedClippingSectionId(null);
+      setClippingViewSession(documentStore.session);
       const visibilityOnOpen=sourceName && !creating ? openVisibilityHint(openVisibilityCounts(
         sceneMeshesRef.current,sceneCurvesRef.current,hiddenMeshIdsRef.current,hiddenCurveIdsRef.current),
         p.layerStates?.length ?? 0,lang==="zh-CN") : null;
@@ -5987,12 +6003,6 @@ export default function App() {
       if (creating) {
         // New starts a fresh editing session, not a sequence of Delete commands.
         // Reset viewport-only project state that the file reader does not store.
-        const clip: ClippingPlaneConfig = { enabled: false, axis: "z", position: 18, flip: false };
-        clippingPlaneRef.current = clip;
-        setClippingPlane(clip);
-        clippingSectionsRef.current = [];
-        setClippingSections([]);
-        setSelectedClippingSectionId(null);
         setPointsOn(false);
         turntableRef.current = false;
         setTurntable(false);
@@ -9169,6 +9179,16 @@ export default function App() {
         const selected = selectedMeshIdsRef.current;
         if (refuseRectangleLegacyEdit(name,selected)) return;
         const selectedCurves = selectedCurveIdsRef.current;
+        const occupied = new Set([...hiddenMeshIdsRef.current, ...lockedMeshIdsRef.current,
+          ...hiddenCurveIdsRef.current, ...lockedCurveIdsRef.current]);
+        const blocksBefore = blockInstancesRef.current;
+        const deletion = stageBlockDeletion(blocksBefore, new Set([...selected,...selectedCurves]), occupied);
+        if (!deletion.ok) {
+          log("error", rhinoOptionsRef.current.appearance.language === "zh-CN"
+            ? "Delete：请选中完整且未锁定、未隐藏的图块。未删除任何对象。"
+            : "Delete: select a complete, unlocked and visible block. Nothing was deleted.");
+          return;
+        }
         const selectedLight = selectedLightIdRef.current;
         const selectedAnnotation = selectedAnnotationIdRef.current;
         if (selectedLight) {
@@ -9197,13 +9217,14 @@ export default function App() {
         const curveSet = new Set(selectedCurves);
         const nextScene = sceneMeshesRef.current.filter((m) => !selSet.has(m.id));
         const nextDeleted = Array.from(new Set([...deletedMeshIdsRef.current, ...selected]));
-        commit({
+        if (!commit({
           sceneMeshes: nextScene,
           sceneCurves: sceneCurvesRef.current.filter((c) => !curveSet.has(c.id ?? "")),
           deletedMeshIds: nextDeleted,
+          ...(deletion.instances !== blocksBefore ? {blockInstances:deletion.instances} : {}),
           selectedMeshIds: [],
           selectedCurveIds: [],
-        });
+        })) return;
         log("result", `Delete: removed ${selected.length + selectedCurves.length} object(s). Undo (Ctrl+Z) restores them.`);
         return;
       }
@@ -13348,7 +13369,9 @@ export default function App() {
         handleSubObjectPushPull(sub, distance, true);
         return;
       }
-      const curve = resolveSelectedCurves()[0];
+      const curve = singleExtrudeProfile(
+        selectedCurveIdsRef.current, selectedMeshIdsRef.current, resolveSelectedCurves(),
+      );
       if (curve) {
         const cap = viewportInteractionProfile() !== "rhino";
         const mesh = extrudeCurveLocal(curve, distance, cap);
@@ -13360,9 +13383,7 @@ export default function App() {
         }
         mesh.layer = curve.layer || activeLayerRef.current;
         mesh.color = MESH_COLORS["ExtrudeCrv"] ?? mesh.color;
-        finishCreatedMesh(mesh, "ExtrudeCrv");
-        // Keep the original profile, but leave only the new mesh selected.
-        commit({ selectedCurveIds: [] }, false);
+        finishCreatedMesh(mesh, "ExtrudeCrv", undefined, undefined, "mesh-only");
         return;
       }
       log(
@@ -13370,7 +13391,7 @@ export default function App() {
         "Gumball extrude: select a curve or Ctrl+Shift+Click a face first.",
       );
     },
-    [commit, finishCreatedMesh, handleSubObjectPushPull, log, resolveSelectedCurves],
+    [finishCreatedMesh, handleSubObjectPushPull, log, resolveSelectedCurves],
   );
 
   const mmbBusyOutsidePicker = !!(activePrompt || exactPreviewActive || edgeFilter.session ||
@@ -15087,9 +15108,9 @@ export default function App() {
               pointsOn={pointsOn}
               subdControlPoints={subdControlPoints}
               onMoveControlPoint={handleMoveControlPoint}
-              clippingPlane={clippingPlane}
+              clippingPlane={clippingViewIsCurrent ? clippingPlane : undefined}
               onChangeClippingPlane={setClippingPlane}
-              clippingSections={clippingSections}
+              clippingSections={clippingViewIsCurrent ? clippingSections : undefined}
               turntable={turntable}
               captureCameraRef={captureCameraRef}
               restoreCameraSignal={restoreCameraSignal}

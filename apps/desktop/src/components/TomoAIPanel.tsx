@@ -1,3 +1,4 @@
+import { localUsage, tokenUsageNote } from "../ai/tomoTokenUsage";
 import type { DrawingPreparation } from "../app/aiDrawingEvidence";
 import { simpleBoxDimensionHint } from "../ai/simpleBoxIntent";
 import { drawingInputNotice,usesLocalDrawingCandidate } from "../ai/drawingIntent";
@@ -859,7 +860,7 @@ export function TomoAIPanel({
       setPrompt(promptSignal.prompt);
       setScript(localPlanScript(promptSignal.prompt,plan));
       setPlanSummary(null);
-      setPlanNotes([]);
+      setPlanNotes([tokenUsageNote(localUsage, zh)]);
       const drawingNotice=drawingInputNotice(promptSignal.prompt,zh);
       const localCandidate=drawingNotice && prepareDrawing && usesLocalDrawingCandidate(promptSignal.prompt);
       if(localCandidate){
@@ -949,7 +950,7 @@ export function TomoAIPanel({
     setPrompt(zh ? skill.titleZh || skill.name : skill.titleEn || skill.name);
     setScript(skill.commands);
     setPlanSummary(`${skill.titleZh} · ${skill.titleEn}`);
-    setPlanNotes(skill.instructions ? [skill.instructions.slice(0, 280)] : []);
+    setPlanNotes([...(skill.instructions ? [skill.instructions.slice(0, 280)] : []), tokenUsageNote(localUsage, zh)]);
     setActiveTab("plan");
     setStatus(
       zh
@@ -1009,7 +1010,7 @@ export function TomoAIPanel({
       if (!planRequestGate.isCurrent(requestId)) return;
       setScript(plan.commands);
       setPlanSummary(plan.summary);
-      setPlanNotes(plan.notes ?? []);
+      setPlanNotes(plan.tokenUsage ? [...plan.notes, tokenUsageNote(plan.tokenUsage, zh)] : plan.notes);
       const usedMeta = TOMO_AI_PROVIDERS[plan.providerUsed] ?? providerMeta;
       const usedLabel = zh ? usedMeta.labelZh : usedMeta.labelEn;
       setStatus(
@@ -1107,7 +1108,7 @@ export function TomoAIPanel({
     }
     setScript(commands);
     setPlanSummary(null);
-    setPlanNotes([]);
+    setPlanNotes([tokenUsageNote(localUsage, zh)]);
     setStatus(zh ? "本地脚本已准备 — 点击 Run 执行。" : "Local script ready — press Run to execute.");
   };
 

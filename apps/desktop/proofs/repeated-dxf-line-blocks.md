@@ -1,6 +1,6 @@
 # Repeated DXF line block pilot
 
-This is an opt-in development-only path. Do not try it before the ordinary Block Delete transaction fix is present (#612). Start Vite with `VITE_DXF_LINE_BLOCK_PILOT=1`; production builds ignore it.
+This is an opt-in development-only path. The ordinary Block Delete transaction fix (#612) is included in its main base. Start Vite with `VITE_DXF_LINE_BLOCK_PILOT=1`; production builds ignore it.
 
 - Start with an ordinary ASCII DXF containing two or more INSERTs of the same LINE-only definition, declared layers, uniform positive XYZ scale and normal XY extrusion. Fit, Save and SelLast use the normal imported curves; a block is not an additional renderer object.
 - World curves stay unchanged. The import appends a shared local definition and a placement record with exactly those post-allocation member IDs. Whole-block Move is supported; this pilot does not extend other editing commands.
