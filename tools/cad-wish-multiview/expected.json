@@ -1,0 +1,47 @@
+{
+  "commonViews": [
+    {"id":"A:L01:plan","kind":"plan","title":"A100","outline":["A101","A102","A103","A104"]},
+    {"id":"A:L02:plan","kind":"plan","title":"A200","outline":["A201","A202","A203","A204"]},
+    {"id":"A:north:elevation","kind":"elevation","title":"B100","outline":["B101","B102","B103","B104"]},
+    {"id":"A:south:elevation","kind":"elevation","title":"B200","outline":["B201","B202","B203","B204"]}
+  ],
+  "paperDecoys":["C001","C002","C003","C004"],
+  "cases":{
+    "mm-print-decoy":{
+      "unit":"mm","scale":0.001,"viewExtentsM":[[12,8],[12,8],[12,6.4],[12,6.4]],
+      "levels":[["confirmed",0,0,["B105","B106","B205","B206"]],["confirmed",3.2,3.2,["B107","B108","B207","B208"]]]
+    },
+    "cm-local-missing":{
+      "unit":"cm","scale":0.01,"viewExtentsM":[[12,8],[12,8],[12,6.4],[12,6.4]],
+      "levels":[["confirmed",0,0,["B105","B106","B205","B206"]],["review","missing-datum",null,["B107","B108","B207"]]]
+    },
+    "m-cross-view-conflict":{
+      "unit":"m","scale":1,"viewExtentsM":[[12,8],[12,8],[12,6.4],[12,6.4]],
+      "levels":[["confirmed",0,0,["B105","B106","B205","B206"]],["review","cross-view-datum-conflict",null,["B107","B108","B207","B208"]]]
+    },
+    "ft-clean":{
+      "unit":"ft","scale":0.3048,"viewExtentsM":[[12.192,7.9248],[12.192,7.9248],[12.192,6.4008],[12.192,6.4008]],
+      "levels":[["confirmed",0,0,["B105","B106","B205","B206"]],["confirmed",3.2004,3.2004,["B107","B108","B207","B208"]]]
+    },
+    "in-clean":{
+      "unit":"in","scale":0.0254,"viewExtentsM":[[12.192,7.9248],[12.192,7.9248],[12.192,6.4008],[12.192,6.4008]],
+      "levels":[["confirmed",0,0,["B105","B106","B205","B206"]],["confirmed",3.2004,3.2004,["B107","B108","B207","B208"]]]
+    },
+    "mm-absolute-base":{
+      "unit":"mm","scale":0.001,"viewExtentsM":[[12,8],[12,8],[12,6.4],[12,6.4]],
+      "levels":[["confirmed",42,0,["B105","B106","B205","B206"]],["confirmed",45.2,3.2,["B107","B108","B207","B208"]]]
+    },
+    "m-display-dimension-conflict":{
+      "unit":"m","scale":1,"viewExtentsM":[[12,8],[12,8],[12,6.4],[12,6.4]],
+      "levels":[["confirmed",0,0,["B105","B106","B205","B206"]],["review","dimension-override-conflict",null,["B107","B108","B207","B208","B210"]]]
+    },
+    "mm-wrong-building":{
+      "unit":"mm","scale":0.001,"south":"B:south:elevation","viewExtentsM":[[12,8],[12,8],[12,6.4],[12,6.4]],
+      "levels":[["review","missing-counterpart-view",null,["B105","B106"]],["review","missing-counterpart-view",null,["B107","B108"]]]
+    },
+    "unitless-only-printed-scale":{
+      "unit":null,"scale":null,"viewExtentsM":[null,null,null,null],
+      "levels":[["review","unresolved-model-units",null,["B105","B106","B205","B206"]],["review","unresolved-model-units",null,["B107","B108","B207","B208"]]]
+    }
+  }
+}
