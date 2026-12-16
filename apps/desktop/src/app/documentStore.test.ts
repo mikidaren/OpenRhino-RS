@@ -1,6 +1,7 @@
 import {expect,it,vi} from "vitest";
 import {makeBox} from "../core/geometry/meshBuilders";
-import {DocumentStore} from "./documentStore";
+import {DocumentStore,type DocumentUndoScope} from "./documentStore";
+import {stageOrdinaryMove} from "./ordinaryMove";
 import {createOpenGate} from "./projectOpen";
 import {ExactDocumentRegistry} from "./rhino/exactDocument";
 import type {ExactOwner} from "./rhino/prismArchive";
@@ -17,7 +18,7 @@ it("retains the scope from the travelled frame when Bake shares a history stack 
   const store=new DocumentStore<string>();
   let graph="at bake";
   const capture=()=>graph;
-  const restore=vi.fn((extra:string,scope:"full"|"bake-scene")=>{
+  const restore=vi.fn((extra:string,scope:DocumentUndoScope)=>{
     if(scope==="full") graph=extra;
   });
   const baked={sceneMeshes:[mesh("baked")],sceneCurves:[],selectedMeshIds:["baked"],selectedCurveIds:[]};
@@ -234,4 +235,46 @@ it("refuses an ordinary edit replacing a canonical cache or silently demoting it
   expect(store.getSnapshot()).toBe(snapshot);
   expect([store.revision,store.marker]).toEqual([revision,marker]);
   expect(publish).not.toHaveBeenCalled();
+});
+
+it("records one bounded ordinary Move with preserved baked source and live graph across travel",()=>{
+  const store=new DocumentStore<string>();
+  let graph="before";
+  const capture=()=>graph;
+  const restore=vi.fn((extra:string,scope:DocumentUndoScope)=>{
+    if(scope==="full") graph=extra;
+  });
+  const historical={nodeId:"original",portId:"mesh",itemIndex:0,revision:412,via:{nodeId:"out",portId:"mesh"}};
+  // An ordinary mesh's serialized witness normalizes IEEE negative zero in normals.
+  const form = JSON.parse(JSON.stringify({...mesh("box"),bakeSource:historical,metalness:0.3})) as ReturnType<typeof mesh>;
+  const line={id:"line",kind:"Line" as const,closed:false,bakeSource:historical,layer:"Default",
+    points:[{x:0,y:0,z:1},{x:3,y:1,z:2}]};
+  const observedIds=["box","line"];
+  expect(store.commit({sceneMeshes:[form],sceneCurves:[line]},capture,noop,"update")).toBe(true);
+  const patch=stageOrdinaryMove([form],[line],observedIds,[2,0,0])!;
+  expect(patch.sceneMeshes[0]).toMatchObject({id:"box",bakeSource:historical,metalness:0.3});
+  expect(patch.sceneMeshes[0]!.normals).toBe(form.normals);
+  expect(patch.sceneCurves[0]).toMatchObject({id:"line",bakeSource:historical,points:[{x:2,y:0,z:1},{x:5,y:1,z:2}]});
+  expect(stageOrdinaryMove([form],[line],["box","stale"],[2,0,0])).toBeNull();
+  expect(stageOrdinaryMove([form],[line],observedIds,[0,0,0])).toBeNull();
+  let getterRuns=0;
+  const broken={...form};
+  Object.defineProperty(broken,"bakeSource",{get(){getterRuns++;return historical;}});
+  expect(stageOrdinaryMove([broken],[line],observedIds,[2,0,0])).toBeNull();
+  expect(getterRuns).toBe(0);
+  expect(store.commit({...patch,activeLayer:"other"},capture,noop,"record","model-move")).toBe(false);
+  expect(store.hasHistory).toBe(false);
+  expect(store.commit(patch,capture,noop,"record","model-move")).toBe(true);
+  graph="after first edit";
+  expect(store.undo(capture,restore)).toBe(true);
+  expect(store.getSnapshot().sceneMeshes).toEqual([form]);
+  expect(store.getSnapshot().sceneCurves).toEqual([line]);
+  expect(store.undo(capture,restore)).toBe(false);
+  expect(graph).toBe("after first edit");
+  graph="after second edit";
+  expect(store.redo(capture,restore)).toBe(true);
+  expect(graph).toBe("after second edit");
+  expect(store.getSnapshot().sceneMeshes).toEqual(patch.sceneMeshes);
+  expect(store.getSnapshot().sceneCurves).toEqual(patch.sceneCurves);
+  expect(restore.mock.calls.map(call=>call[1])).toEqual(["model-move","model-move"]);
 });

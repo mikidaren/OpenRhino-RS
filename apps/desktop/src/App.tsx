@@ -30,6 +30,7 @@ import { stageExactDelete } from "./app/rhino/exactDelete";
 import { planGlobalSelection, planLastSelection } from "./app/globalSelection";
 import { planGroupEditEntrySelection } from "./app/groupEditSelection";
 import { stageOrdinaryDelete } from "./app/ordinaryDeleteGuard";
+import { stageOrdinaryMove } from "./app/ordinaryMove";
 import { captureCadSelection, sameCadSelection } from "./app/captureCadSelection";
 import { blockObjectAxis } from "./viewport/blockObjectAxis";
 import { guardBlockCopy } from "./app/guardBlockCopy";
@@ -3883,6 +3884,59 @@ export default function App() {
       patch: curveStage.moved.size ? { blockInstances: curveStage.instances } : meshStage.patch };
   }, []);
 
+  type OrdinaryMoveTicket = Readonly<{
+    session: object; revision: number; viewport: number; ids: readonly string[];
+  }>;
+  const ordinaryMovePick = useRef<{pick: InteractiveSessionState; ticket: OrdinaryMoveTicket} | null>(null);
+  const readOrdinaryMove = useCallback((ids: readonly string[]): OrdinaryMoveTicket | "refused" | null => {
+    const scene = documentStore.getSnapshot();
+    if (!ids.length || viewportInteractionProfile() !== "rhino" || scene.exactRegistry ||
+        groupEditCtxRef.current) return null;
+    const targets = new Set(ids);
+    if (targets.size !== ids.length) return "refused";
+    const includesTarget = (id: string) => targets.has(id);
+    const ownsTargets = (owner: {ids?:readonly string[]; objectIds?:readonly string[]; memberIds?:readonly string[]}) =>
+      owner.ids?.some(includesTarget) || owner.objectIds?.some(includesTarget) || owner.memberIds?.some(includesTarget);
+    // When there are actual history links, the legacy host still owns propagation.
+    if (ids.some(id => subdCagesRef.current.has(id)) ||
+        blockInstancesRef.current.some(ownsTargets) || groupsRef.current.some(ownsTargets) ||
+        scene.sketchRectangleOwners.some(owner => includesTarget(owner.meshId)) || [...historyLinksRef.current].some(([a,b]) => targets.has(a) || targets.has(b)) ||
+        (resultRef.current?.meshes ?? []).some(mesh => targets.has(mesh.id)) ||
+        (resultRef.current?.curves ?? []).some(curve => !!curve.id && targets.has(curve.id))) return null;
+    const objects = [...scene.sceneMeshes, ...scene.sceneCurves].filter(o => !!o.id && targets.has(o.id));
+    if (objects.some(object => "kind" in object && object.kind !== "Line" && object.kind !== "Polyline")) return null;
+    const blocked = new Set([...scene.hiddenMeshIds, ...scene.hiddenCurveIds, ...scene.deletedMeshIds,
+      ...lockedMeshIdsRef.current, ...lockedCurveIdsRef.current]);
+    const writable = new Set(layersRef.current.filter(l => !l.layerHidden && !l.layerLocked).map(l => l.name));
+    if (objects.length !== targets.size || new Set(objects.map(o => o.id)).size !== targets.size ||
+        objects.some(object => blocked.has(object.id!) || !writable.has(object.layer || "Default"))) return "refused";
+    return {session:documentStore.session, revision:documentStore.revision,
+      viewport:viewportInteractionGeneration(), ids:[...ids]};
+  }, [documentStore]);
+
+  const refuseOrdinaryMove = useCallback(() => {
+    log("info", rhinoOptionsRef.current.appearance.language === "zh-CN"
+      ? "移动已取消。请检查选中的对象和图层，或重新输入有效位移。未修改模型。"
+      : "Move cancelled. Check the selected objects, their layers and the displacement. No geometry changed.");
+  }, [log]);
+
+  const finishOrdinaryMove = useCallback((ticket: OrdinaryMoveTicket, ids: readonly string[], delta: Pt) => {
+    const current = readOrdinaryMove(ticket.ids);
+    const intended = new Set(ticket.ids), selected = new Set([...selectedMeshIdsRef.current, ...selectedCurveIdsRef.current]);
+    if (!current || current === "refused" || current.session !== ticket.session || current.revision !== ticket.revision ||
+        current.viewport !== ticket.viewport || ids.length !== intended.size || new Set(ids).size !== intended.size ||
+        ids.some(id => !intended.has(id)) || selected.size !== intended.size || ticket.ids.some(id => !selected.has(id))) {
+      refuseOrdinaryMove();
+      return;
+    }
+    const {sceneMeshes, sceneCurves} = documentStore.getSnapshot();
+    const patch = stageOrdinaryMove(sceneMeshes, sceneCurves, ticket.ids, delta);
+    if (!patch || !commit(patch, true, "model-move")) { refuseOrdinaryMove(); return; }
+    lastCreatedIdsRef.current = [...patch.selectedMeshIds, ...patch.selectedCurveIds];
+    lastInteractiveCommitAtRef.current = performance.now();
+    log("result", `Move ${fmtVec(delta)}: ${ticket.ids.length} object(s) transformed.`);
+  }, [commit, documentStore, log, readOrdinaryMove, refuseOrdinaryMove]);
+
   const applyInteractiveOutcome = useCallback(
     (outcome: SessionStepOutcome, edgeReceipt?:SuperLineEdgeReceipt,rimReceipt?:PencilSurfaceRimHit) => {
       const plane = interactiveSessionRef.current?.facePlane;
@@ -4074,10 +4128,34 @@ export default function App() {
               ? (zh ? "无法建立圆形面。请检查图层，再选择圆心和半径。" : "Could not create the circle face. Check the layer and choose a center and radius again.")
               : (zh ? "无法建立矩形面。请检查图层并重新拾取两个角点。" : "Could not create the rectangle face. Check the layer and pick two corners again.")};
       }
-      const componentTransform = interactiveSessionRef.current?.componentTransform;
-      const commandName = interactiveSessionRef.current?.commandName ?? "Command";
+      const previous = interactiveSessionRef.current;
+      const componentTransform = previous?.componentTransform;
+      const commandName = previous?.commandName ?? "Command";
+      const movePick = ordinaryMovePick.current;
+      const ownsMovePick = movePick && movePick.pick === previous;
+      if (ownsMovePick) {
+        ordinaryMovePick.current = outcome.status === "continue" && outcome.session?.commandName === "Move"
+          ? {pick:outcome.session, ticket:movePick.ticket} : null;
+      } else if (previous?.commandName === "Move" && previous.options.__selecting === "Yes" &&
+          outcome.status === "continue" && outcome.session?.commandName === "Move" && !outcome.session.options.__selecting) {
+        const ticket = readOrdinaryMove(outcome.session.selectedTargetIds);
+        if (ticket === "refused") {
+          ordinaryMovePick.current = null;
+          interactiveSessionRef.current = null;
+          setInteractiveSession(null);
+          refuseOrdinaryMove();
+          return;
+        }
+        if (ticket) ordinaryMovePick.current = {pick:outcome.session, ticket};
+      }
       interactiveSessionRef.current = outcome.session;
       setInteractiveSession(outcome.session);
+      if (ownsMovePick && outcome.status === "commit") {
+        const action = outcome.transformAction;
+        if (action?.kind !== "move" || !action.translate) refuseOrdinaryMove();
+        else finishOrdinaryMove(movePick.ticket, action.targetIds, action.translate);
+        return;
+      }
       if(outcome.transformAction && refuseRectangleLegacyEdit(commandName,outcome.transformAction.targetIds)) return;
       if (componentTransform && outcome.transformAction) {
         const action = outcome.transformAction;
@@ -4382,7 +4460,7 @@ export default function App() {
         log("result", `${commandName} complete.`);
       }
     },
-    [allMeshesNow, arraySources, refuseRectangleLegacyEdit, attachAndSyncNewBlockObjects, bakeTransformed, commit, commitArray, commitLinearArray, devRectangleRegions, documentStore, log, prepareMove, pushHistory, publishPatch, superLines, takeSnapshot, uniqueCurveName, uniqueMeshName],
+    [allMeshesNow, arraySources, refuseRectangleLegacyEdit, attachAndSyncNewBlockObjects, bakeTransformed, commit, commitArray, commitLinearArray, devRectangleRegions, documentStore, finishOrdinaryMove, log, prepareMove, pushHistory, publishPatch, readOrdinaryMove, refuseOrdinaryMove, superLines, takeSnapshot, uniqueCurveName, uniqueMeshName],
   );
 
   const beginInteractiveSession = useCallback(
@@ -4408,6 +4486,10 @@ export default function App() {
         session.sketchCircleFace = {session:documentStore.session, revision:documentStore.revision, layer:activeLayerRef.current};
       }
       if (componentTransform) session.componentTransform = componentTransform;
+      const moveTicket = commandName === "Move" && !componentTransform && targetIds.length
+        ? readOrdinaryMove(targetIds) : null;
+      if (moveTicket === "refused") { refuseOrdinaryMove(); return session; }
+      ordinaryMovePick.current = moveTicket ? {pick:session, ticket:moveTicket} : null;
       if (commandName==="ArrayPolar" && options.Axis==="CPlane") session.polarNormal=parsePolarAxis({Axis:"CPlane"},cplaneRef.current).normal;
       // Never inherit the previous command's hover direction on an elevated floor.
       if (session.commandName === "ExtrudeCrv" && session.pickConstraint.kind === "height") {
@@ -4422,7 +4504,7 @@ export default function App() {
       log("info", session.prompt);
       return session;
     },
-    [log],
+    [log, readOrdinaryMove, refuseOrdinaryMove],
   );
 
   const readLocalComponentWorkspace=useCallback(():LocalComponentWorkspace=>{
@@ -9215,6 +9297,15 @@ export default function App() {
               return;
             }
             const delta = named ?? vec(["Delta", "Offset", "Vector", "Step"], [10, 0, 0]);
+            if (name === "Move" && named) {
+              const ids = [...sources.map(m => m.id), ...curveSources.flatMap(c => c.id ? [c.id] : [])];
+              const ticket = readOrdinaryMove(ids);
+              if (ticket === "refused") { refuseOrdinaryMove(); return; }
+              if (ticket) {
+                finishOrdinaryMove(ticket, ids, delta);
+                return;
+              }
+            }
             affine = { translate: delta };
             fn = (m) => transformMeshLocal(m, affine!);
             if (name === "Copy") mode = "copy";
@@ -12609,6 +12700,9 @@ export default function App() {
       doUndo,
       finishCreatedCurve,
       finishCreatedMesh,
+      finishOrdinaryMove,
+      readOrdinaryMove,
+      refuseOrdinaryMove,
       handleSubObjectInset,
       handleSubObjectPushPull,
       replaceResult,

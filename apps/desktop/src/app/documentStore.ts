@@ -14,9 +14,9 @@ import { DEFAULT_MODEL_UNITS,isModelUnit } from "./modelUnits";
 
 type Scene = Readonly<Required<Pick<DocSnapshot,"exactRegistry"|"sceneMeshes"|"sceneCurves"|"cadLineReferences"|"sketchRectangleOwners"|"hiddenMeshIds"|"hiddenCurveIds"|"deletedMeshIds"|"modelUnits">>>;
 type Mode = "record" | "update" | "replace";
-export type DocumentUndoScope = "full" | "bake-scene";
+export type DocumentUndoScope = "full" | "bake-scene" | "model-move";
 type Frame<E> = {scene:Scene; extra:E; scope:DocumentUndoScope};
-const BAKE_SCENE_KEYS = ["sceneMeshes","sceneCurves","selectedMeshIds","selectedCurveIds"] as const;
+const SCOPED_SCENE_KEYS = ["sceneMeshes","sceneCurves","selectedMeshIds","selectedCurveIds"] as const;
 export type SketchRectanglePromotionReceipt = Readonly<{source:TriMeshData;mesh:TriMeshData;distance:number}>;
 type AuthoredDivision = NonNullable<Parameters<typeof stageSketchRectanglePairs>[4]>;
 export type AuthoredRectangleTicket = Readonly<{source:TriMeshData;owner:SketchRectangleOwner;session:object}>;
@@ -219,10 +219,10 @@ export class DocumentStore<E> {
   }
 
   commit(patch:Partial<DocSnapshot>,capture:()=>E,publish:(next:Scene)=>void,mode:Mode="record",scope:DocumentUndoScope="full") {
-    // A Bake history frame is scoped only after the caller submits its entire
-    // scene/selection patch and no graph or other document metadata.
-    if (scope==="bake-scene" && (mode!=="record" || Object.keys(patch).length!==BAKE_SCENE_KEYS.length ||
-        !BAKE_SCENE_KEYS.every(key=>Object.prototype.hasOwnProperty.call(patch,key) && Array.isArray(patch[key])))) return false;
+    // A scoped history frame must publish the complete scene/selection
+    // patch, without graph or other document metadata.
+    if (scope!=="full" && (mode!=="record" || Object.keys(patch).length!==SCOPED_SCENE_KEYS.length ||
+        !SCOPED_SCENE_KEYS.every(key=>Object.prototype.hasOwnProperty.call(patch,key) && Array.isArray(patch[key])))) return false;
     return this.#commit(patch,capture,publish,mode,undefined,undefined,scope);
   }
 
