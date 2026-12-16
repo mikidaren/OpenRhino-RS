@@ -1795,7 +1795,7 @@ function handleFileCmd(c: NormCtx): true {
   gapFillR610State.fileLastAction = action;
   const manifest = JSON.stringify(
     {
-      app: "OpenRhino-RS",
+      app: "TOMO3D",
       action,
       meshes: ms.map((m) => ({ name: m.name, layer: m.layer, triangles: triList(m).length })),
       curves: c.curves().map((cv) => ({ name: cv.name ?? "", points: cv.points.length })),
@@ -1806,7 +1806,7 @@ function handleFileCmd(c: NormCtx): true {
   );
   const low = action.toLowerCase();
   if (low.includes("save") || low.includes("export")) {
-    const fn = optStr(c, ["File", "Name"]) ?? "openrhino-document.json";
+    const fn = optStr(c, ["File", "Name"]) ?? "tomo3d-document.json";
     c.downloadText(fn.endsWith(".json") ? fn : `${fn}.json`, manifest);
     return done(c, "result", `File Action=${action}: document manifest saved as “${fn}” (${ms.length} mesh(es), ${c.curves().length} curve(s)).`);
   }

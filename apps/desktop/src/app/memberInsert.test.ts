@@ -1,7 +1,7 @@
 import { expect,it } from "vitest";
 import { stageSeparateInsert } from "./memberInsert";
 import { stageBlockMoves } from "./blockMove";
-import { deserializeOpenRhinoProject,serializeOpenRhinoProjectStrict } from "../core/projectIO";
+import { deserializeTomo3DProject,serializeTomo3DProjectStrict } from "../core/projectIO";
 import { transformMeshLocal } from "../core/geometry/localOps";
 import type { TriMeshData } from "../types/blueprint";
 import { DEFAULT_RHINO_OPTIONS, defaultArchProps } from "../rhino/arch";
@@ -21,10 +21,10 @@ it("round trips new slots alongside a legacy merged owner without changing place
   const draft=stageSeparateInsert(def,world,owner,new Set(["merged","old"]),"Default");
   if(!draft.ok) throw Error(draft.error);
   const override={...defaultArchProps(merged),mark:"W12",level:"L3",customOpacity:.23};
-  const json=serializeOpenRhinoProjectStrict({meshes:[merged,...draft.meshes],
+  const json=serializeTomo3DProjectStrict({meshes:[merged,...draft.meshes],
     blockInstances:[old,draft.owner],blocks:[def],
     archPropsMap:{merged:override},options:{...DEFAULT_RHINO_OPTIONS,units:"mm"}});
-  const read=deserializeOpenRhinoProject(json);
+  const read=deserializeTomo3DProject(json);
   if(!read.ok) throw Error(read.error);
   const p=read.project;
   expect(p.options?.units).toBe("mm");

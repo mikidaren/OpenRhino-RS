@@ -1,6 +1,6 @@
 import { expect, it } from "vitest";
 import { parseDxfText, cadDocumentToScene } from "../cad/tomoCad";
-import { deserializeOpenRhinoProject, serializeOpenRhinoProjectStrict } from "../core/projectIO";
+import { deserializeTomo3DProject, serializeTomo3DProjectStrict } from "../core/projectIO";
 
 const legacyLayer = String.raw`\U+6587\U+5b57`;
 function drawing(version: string, value: string) {
@@ -21,7 +21,7 @@ it("shares one legacy table layer across literal and escaped entity names, inclu
   const doc = parseDxfText(drawing("AC1009", String.raw`\U+6c34\U+5E73 A`));
   expect(doc.layers).toMatchObject([{name:"文字",aciColor:3}]);
   const {annotations} = cadDocumentToScene(doc,{includeLayers:["文字"],unitScaleOverride:.001});
-  const opened = deserializeOpenRhinoProject(serializeOpenRhinoProjectStrict({annotations}));
+  const opened = deserializeTomo3DProject(serializeTomo3DProjectStrict({annotations}));
   if (!opened.ok) throw Error(opened.error);
   expect(opened.project.annotations).toMatchObject([
     {layer:"文字",value:"水平 A",insertion:{x:1.5,y:2,z:.45}},

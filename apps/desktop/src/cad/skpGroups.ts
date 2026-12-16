@@ -1,4 +1,4 @@
-import type { OpenRhinoObjectGroup } from "../core/projectIO";
+import type { Tomo3DObjectGroup } from "../core/projectIO";
 import type { SkpSceneImportResult } from "./skpExchange";
 
 /** Map each emitted occurrence once, after allocateCadIds. These are ordinary
@@ -6,14 +6,14 @@ import type { SkpSceneImportResult } from "./skpExchange";
 export function skpGroups(
   batch: Pick<SkpSceneImportResult, "meshes" | "curves">,
   owners: SkpSceneImportResult["owners"],
-  existing: readonly OpenRhinoObjectGroup[],
-): OpenRhinoObjectGroup[] {
+  existing: readonly Tomo3DObjectGroup[],
+): Tomo3DObjectGroup[] {
   if (!owners?.length) return [];
   const names = new Set(existing.map(g => g.name.trim().toLowerCase()));
   const suffix = new Map<string, number>();
   const paths = new Set<string>();
   const claimed = new Set<string>();
-  const groups: OpenRhinoObjectGroup[] = [];
+  const groups: Tomo3DObjectGroup[] = [];
   for (const owner of owners) {
     if (!owner.path || paths.has(owner.path)) throw Error("Duplicate or missing SKP occurrence.");
     paths.add(owner.path);

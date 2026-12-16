@@ -1,13 +1,13 @@
 import { expect, it } from "vitest";
 import { parseDxfText, cadDocumentToScene, exportSceneToDxf } from "../cad/tomoCad";
-import { deserializeOpenRhinoProject, serializeOpenRhinoProjectStrict } from "../core/projectIO";
+import { deserializeTomo3DProject, serializeTomo3DProjectStrict } from "../core/projectIO";
 
 const dxf = [0,"SECTION",2,"HEADER",9,"$INSUNITS",70,4,0,"ENDSEC",0,"SECTION",2,"ENTITIES",
   0,"CIRCLE",8,"RING",10,3000,20,2000,30,450,40,1500,0,"ENDSEC",0,"EOF",""].join("\n");
 
 it("retains the XY circle and its elevation across project save and DXF reimport", () => {
   const {curves} = cadDocumentToScene(parseDxfText(dxf));
-  const opened = deserializeOpenRhinoProject(serializeOpenRhinoProjectStrict({curves}));
+  const opened = deserializeTomo3DProject(serializeTomo3DProjectStrict({curves}));
   if (!opened.ok) throw Error(opened.error);
   expect(opened.project.curves).toEqual(curves);
   const out = exportSceneToDxf({curves:opened.project.curves,meshes:[]},{insunits:4,unitScale:1000});

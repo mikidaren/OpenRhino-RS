@@ -7,7 +7,7 @@ module.exports=async function rectangle({p,run,open,save,cmd,canvas,wait,assert}
   assert.equal(one.schemaVersion,5);
   const read=async()=>{
     const download=p.waitForEvent("download");
-    await run("Save File=proof.openrhino.json");
+    await run("Save File=proof.tomo3d.json");
     return JSON.parse(require("node:fs").readFileSync(await (await download).path()));
   };
   const original=async()=>{

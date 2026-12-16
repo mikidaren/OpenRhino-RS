@@ -1,7 +1,7 @@
 import { expect, it, vi } from "vitest";
 import { makeBox } from "../../core/geometry/meshBuilders";
-import { serializeOpenRhinoProject, serializeOpenRhinoProjectStrict, deserializeOpenRhinoProject,
-  type OpenRhinoProjectFile } from "../../core/projectIO";
+import { serializeTomo3DProject, serializeTomo3DProjectStrict, deserializeTomo3DProject,
+  type Tomo3DProjectFile } from "../../core/projectIO";
 import { DocumentHistory } from "../documentHistory";
 import { ExactDocumentRegistry, restoreExactDocument } from "./exactDocument";
 import { type ExactBox, type ExactOwner } from "./prismArchive";
@@ -16,8 +16,8 @@ function owner(shellId:string,version:ExactBox["version"]=1,volume=6): ExactOwne
   return {archive,shellId,volume,triangleFaceIds:Array(12).fill(shellId+"/face/z+")};
 }
 const mesh=(id:string,layer="Default")=>({...makeBox(1,2,3,{x:0,y:0,z:1.5}),id,name:id,layer});
-function project(...owners: ExactOwner[]): OpenRhinoProjectFile {
-  return JSON.parse(serializeOpenRhinoProjectStrict({
+function project(...owners: ExactOwner[]): Tomo3DProjectFile {
+  return JSON.parse(serializeTomo3DProjectStrict({
     meshes:owners.map(o=>mesh(o.shellId,o.shellId+"-layer")),exactBodies:owners.map(o=>o.archive)
   }));
 }
@@ -27,10 +27,10 @@ it.each([1,2,3,4] as const)("keeps body version %s under single v3, multiple v4"
   for (const [items,schema] of [[[a],3],[[a,b],4]] as const) {
     const file=project(...items);
     expect(file.schemaVersion).toBe(schema);
-    const decoded=deserializeOpenRhinoProject(JSON.stringify(file));
+    const decoded=deserializeTomo3DProject(JSON.stringify(file));
     if (!decoded.ok) throw Error(decoded.error);
     expect(decoded.project.exactBodies).toEqual(items.map(o=>o.archive));
-    expect(JSON.parse(serializeOpenRhinoProject(decoded.project)).schemaVersion).toBe(schema);
+    expect(JSON.parse(serializeTomo3DProject(decoded.project)).schemaVersion).toBe(schema);
   }
 });
 
@@ -45,8 +45,8 @@ it("rejects bad counts, aliases, duplicate IDs and stray geometry before sanitat
     {...both,meshes:[a,{...b,bakeSource:{}}]},{...both,curves:[null]},
     {...both,exactBodies:[both.exactBodies![0],{...both.exactBodies![1],placement:{}}]},
   ]) {
-    expect(deserializeOpenRhinoProject(JSON.stringify(invalid)).ok).toBe(false);
-    expect(()=>serializeOpenRhinoProject(invalid as OpenRhinoProjectFile)).toThrow();
+    expect(deserializeTomo3DProject(JSON.stringify(invalid)).ok).toBe(false);
+    expect(()=>serializeTomo3DProject(invalid as Tomo3DProjectFile)).toThrow();
   }
 });
 

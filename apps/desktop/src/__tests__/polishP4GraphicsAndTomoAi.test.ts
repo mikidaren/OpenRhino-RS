@@ -25,7 +25,7 @@ import type { TomoAiPlan, TomoSkill } from "../ai/tomoAiEngine";
 // @ts-expect-error -- Vite ?raw import
 import rawOptionsModal from "../components/RhinoOptionsModal.tsx?raw";
 // @ts-expect-error -- Vite ?raw import
-import rawAiPanel from "../components/RhinoAIPanel.tsx?raw";
+import rawAiPanel from "../components/TomoAIPanel.tsx?raw";
 
 /* ------------------------------------------------------------------ */
 /* helpers                                                             */

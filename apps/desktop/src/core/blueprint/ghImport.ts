@@ -7,7 +7,7 @@
  * tutorials; some exporters gzip instead). This module parses both
  * without any DOM dependency (own XML tokenizer, own DEFLATE/gzip
  * decoder with a `DecompressionStream` fast path), maps 40+ Grasshopper
- * components onto the OpenRhino 220-node catalog kinds, converts
+ * components onto the TOMO3D 220-node catalog kinds, converts
  * GH_NumberSlider -> input.float/int_slider, GH_Group -> comment groups,
  * resolves `Source` GUID wires, preserves unmapped plugin nodes with
  * readable labels and warnings, and auto-wires event.on_build +
@@ -72,7 +72,7 @@ export interface GhImportResult {
 }
 
 /* ------------------------------------------------------------------ */
-/* Grasshopper component -> OpenRhino kind mapping table               */
+/* Grasshopper component -> TOMO3D kind mapping table               */
 /* ------------------------------------------------------------------ */
 
 /**
@@ -1732,7 +1732,7 @@ function buildMappedParams(
     }
   }
 
-  // Kind-specific corrections (GH semantics -> OpenRhino pins).
+  // Kind-specific corrections (GH semantics -> TOMO3D pins).
   const setNum = (pinId: string, n: number | undefined, asInt = false) => {
     if (n !== undefined && Number.isFinite(n)) {
       params[pinId] = asInt ? iv(Math.round(n)) : fv(n);
@@ -3473,7 +3473,7 @@ function binChunkToXNode(chunk: BinChunk, parentTagLower: string): XNode {
 /* Public entry points                                                 */
 /* ------------------------------------------------------------------ */
 
-/** Parse a `.ghx` XML string into an OpenRhino blueprint graph. */
+/** Parse a `.ghx` XML string into an TOMO3D blueprint graph. */
 export function parseGhxString(xml: string, options?: GhImportOptions): GhImportResult {
   const trimmed = xml.replace(/^﻿/, "").trim();
   if (!trimmed) throw new Error("parseGhxString: empty Grasshopper XML");

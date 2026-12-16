@@ -1,0 +1,23 @@
+{
+  "baseOracle":"mm-print-decoy",
+  "cut":"A-A",
+  "cutEvidence":{
+    "A:L01:plan":{"centerline":"D101","arrowheads":["D102","D103"],"endNames":["D104","D105"]},
+    "A:L02:plan":{"centerline":"D201","arrowheads":["D202","D203"],"endNames":["D204","D205"]}
+  },
+  "outline":["E003","E004","E005","E006"],
+  "interior":["E007","E008","E009","E00A"],
+  "sections":{
+    "section-aa-equivalent":{
+      "status":"confirmed","building":"A","titles":{"E001":"A","E002":"A"},"question":null,
+      "levels":[
+        {"id":"A:L01","elevationM":0,"aboveBaseM":0,"witnesses":["E021","E022","B105","B106","B205","B206"]},
+        {"id":"A:L02","elevationM":3.2,"aboveBaseM":3.2,"witnesses":["E031","E032","E040","B107","B108","B207","B208"]}
+      ]
+    },
+    "section-aa-qualified-conflict":{
+      "status":"review","building":null,"titles":{"E001":"A","E002":"B"},"levels":[],
+      "question":{"code":"conflicting-qualified-section-title","scope":"section:A-A","buildings":["A","B"],"evidence":["E001","E002"]}
+    }
+  }
+}

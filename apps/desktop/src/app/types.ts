@@ -31,16 +31,16 @@ export interface LayerState {
 }
 
 export interface DocSnapshot {
-  commentGroups?: import("../core/projectIO").OpenRhinoCommentGroup[];
+  commentGroups?: import("../core/projectIO").Tomo3DCommentGroup[];
   layerIsolation?: import("../cad/layerIsolation").LayerIsolationState | null;
   annotations?: import("../viewport/drafting").DraftingAnnotation[];
   referenceImages?: import("../core/referenceImage").ReferenceImage[];
   cadLineReferences?: import("../cad/retainedDxfArchive").RetainedDxfAssets;
   sketchRectangleOwners?: import("./sketchRectangleOwners").SketchRectangleOwners;
   exactRegistry?: import("./rhino/exactDocument").ExactDocumentRegistry | null;
-  groups?: import("../core/projectIO").OpenRhinoObjectGroup[];
-  blocks?: import("../core/projectIO").OpenRhinoBlockDef[];
-  blockInstances?: import("../core/projectIO").OpenRhinoBlockInstance[];
+  groups?: import("../core/projectIO").Tomo3DObjectGroup[];
+  blocks?: import("../core/projectIO").Tomo3DBlockDef[];
+  blockInstances?: import("../core/projectIO").Tomo3DBlockInstance[];
   historyLinks?: [string,string][];
   graph: BlueprintGraph;
   sceneMeshes: TriMeshData[];

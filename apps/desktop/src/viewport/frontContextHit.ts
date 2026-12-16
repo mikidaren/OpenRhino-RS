@@ -13,6 +13,7 @@ export type FrontHit = { kind: "view" } | { kind: "blocked" }
 export function frontContextHit(
   meshes: readonly Hit[], curves: readonly Hit[],
   selectable: (type: EntityType, id: string) => boolean,
+  rejectCoincidentTargets = false,
 ): FrontHit {
   const visible = (hit: Hit) => hit.object.visible;
   const mesh = meshes.find(visible);
@@ -33,6 +34,7 @@ export function frontContextHit(
         return { kind: "blocked" };
       }
       if (result.kind !== "picked") result = { kind: "picked", type, id };
+      else if(rejectCoincidentTargets && (result.id!==id || result.type!==type))return {kind:"blocked"};
     }
   }
   return result;

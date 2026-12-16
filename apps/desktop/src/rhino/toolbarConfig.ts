@@ -378,7 +378,7 @@ export function iconForCommand(name: string): LucideIcon {
     case "Explode":
       return Scissors;
     // Rhino 9 / AI & Lab
-    case "RhinoAI":
+    case "TomoAI":
       return Sparkles;
     case "Artistic":
       return cad.Artistic;
@@ -624,7 +624,7 @@ export function iconForCommand(name: string): LucideIcon {
 
 // Crisp, non-ambiguous short labels for ribbon buttons and sidebar flyouts.
 const SHORT_LABELS_EN: Record<string, string> = {
-  RhinoAI: "AI",
+  TomoAI: "AI",
   Concept: "Concept",
   BatchRenderNamedViews: "Batch",
   Turntable: "Turntable",
@@ -646,7 +646,7 @@ const SHORT_LABELS_EN: Record<string, string> = {
 
 const SHORT_LABELS_ZH: Record<string, string> = {
   // AI & Lab
-  RhinoAI: "AI助手",
+  TomoAI: "AI助手",
   Concept: "概念模式",
   BatchRenderNamedViews: "批量渲染",
   Turntable: "转盘",
@@ -879,7 +879,7 @@ export const RIBBON_GROUPS: Record<RibbonTabId, RibbonGroup[]> = {
     { label: "Select", commands: ["SelAll", "SelNone", "SelLast", "Invert"] },
     { label: "Edit", commands: ["Undo", "Redo", "Delete", "Join"] },
     { label: "Analyze", commands: ["What", "Distance", "BoundingBox", "Volume", "Area", "Help"] },
-    { label: "File & Options", commands: ["Options", "ViewCaptureToFile", "Import", "ExportSTEP", "RhinoAI"] },
+    { label: "File & Options", commands: ["Options", "ViewCaptureToFile", "Import", "ExportSTEP", "TomoAI"] },
   ],
   Curve: [
     { label: "Draw", commands: ["Line", "Polyline", "InterpCrv", "Circle", "Arc", "Rectangle", "Polygon"] },
@@ -931,7 +931,7 @@ export const RIBBON_GROUPS: Record<RibbonTabId, RibbonGroup[]> = {
   Render: [
     { label: "Lights", commands: ["PointLight", "Spotlight", "DirectionalLight", "LinearLight", "RectangularLight", "Lights", "Sun"] },
     { label: "Material & Mapping", commands: ["SetMaterial", "ApplyBoxMapping", "ApplyPlanarMapping", "ApplyCylindricalMapping", "ApplySphericalMapping", "ApplySurfaceMapping", "ClearMapping"] },
-    { label: "Capture", commands: ["Concept", "RhinoAI", "BatchRenderNamedViews", "ViewCaptureToFile"] },
+    { label: "Capture", commands: ["Concept", "TomoAI", "BatchRenderNamedViews", "ViewCaptureToFile"] },
   ],
   Display: [
     { label: "View", commands: ["ZoomExtents", "ZoomSelected", "4View", "Top", "Front", "Right", "Perspective"] },
@@ -940,7 +940,7 @@ export const RIBBON_GROUPS: Record<RibbonTabId, RibbonGroup[]> = {
     { label: "Aids", commands: ["Grid", "Ortho", "Osnap", "Gumball"] },
   ],
   "New in V9": [
-    { label: "RhinoAI", commands: ["RhinoAI", "Concept", "BatchRenderNamedViews", "Turntable", "NamedView"] },
+    { label: "TomoAI", commands: ["TomoAI", "Concept", "BatchRenderNamedViews", "Turntable", "NamedView"] },
     { label: "Modeling", commands: ["Elmo", "InflateCrv", "StretchCrv", "FillSubD", "SoftTransformSrf", "QuadRemesh", "ShrinkWrap"] },
     { label: "Analysis & Drafting", commands: ["GlobalEdgeContinuity", "AutoCPlane", "ClippingSections", "ClippingDrawings"] },
     { label: "Research Lab", commands: ["SolarCourtyard", "TowerCorePlan", "FunicularVault", "ConcertHall", "TodMasterplan", "KineticOrigamiFacade", "TransitConcourse"] },

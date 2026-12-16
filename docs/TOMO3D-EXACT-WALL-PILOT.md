@@ -4,7 +4,7 @@
 
 ## 从空白开始：先建一段，再点两个角
 
-1. 输入 `ExactBox 4 0.25 3 Origin=2,0.125,0 Yaw=0`。等到显示 `Rust B-Rep`，执行 `Save`，用 `Open` 重开下载的 `.openrhino.json` 工程。
+1. 输入 `ExactBox 4 0.25 3 Origin=2,0.125,0 Yaw=0`。等到显示 `Rust B-Rep`，执行 `Save`，用 `Open` 重开下载的 `.tomo3d.json` 工程。
 2. 保持第一段墙在当前图层，可见、未锁定且未选中。切到单视口 `Top`，执行 `ZoomExtents`，确认工作平面是 World XY，关闭 Planar。
 3. 输入 `ExactExtrude 3 Rect Preview`。在第一段墙下方点矩形的两个对角，例如吸附到 (1, −1) 和 (3, −1.5)。两点都要在 Z=0。想用键盘精确建第二段，可改用 `ExactExtrude 3 Rect 6,0 10,0.25 Preview`，位置不同，体积相同。
 4. 拾点或预览时，`Save` 只保存第一段。按 Esc 取消，或等预览就绪点 **Confirm**。确认后 `Undo` 回到一段，`Redo` 恢复两段。再次 `Save` 并重开，输入 `Volume`，示例合计应为 **6 m³**。

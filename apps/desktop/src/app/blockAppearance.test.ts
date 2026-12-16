@@ -1,7 +1,7 @@
 import {it,expect} from "vitest";
 import {stageBlockAppearance as stage} from "./blockAppearance";
 import {stageSeparateInsert} from "./memberInsert";
-import {serializeOpenRhinoProjectStrict,deserializeOpenRhinoProject} from "../core/projectIO";
+import {serializeTomo3DProjectStrict,deserializeTomo3DProject} from "../core/projectIO";
 import type {TriMeshData} from "../types/blueprint";
 
 const target = {scope:"all-matching-slot-members",editInstanceId:"iB",selectedMemberId:"B0",definitionMeshId:"d0",expectedMaterialId:"aluminum"} as const;
@@ -32,7 +32,7 @@ it("retains placement, marks and geometry; separate insert takes reopened RGB/PB
     if(i%2) expect(m).toBe(s.meshes[i]);
     else expect(m).toEqual({...s.meshes[i],...finish});
   });
-  const reopened=deserializeOpenRhinoProject(serializeOpenRhinoProjectStrict({...s,...out.patch}));
+  const reopened=deserializeTomo3DProject(serializeTomo3DProjectStrict({...s,...out.patch}));
   if(!reopened.ok) throw Error(reopened.error);
   for (const [id,props] of Object.entries(s.archPropsMap))
     expect(reopened.project.archPropsMap?.[id]).toEqual(id.endsWith("0") ? {...props,materialId:"glass"} : props);

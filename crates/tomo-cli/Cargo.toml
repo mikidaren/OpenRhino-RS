@@ -1,0 +1,18 @@
+[package]
+name = "tomo-cli"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[[bin]]
+name = "tomo3d"
+path = "src/main.rs"
+
+[dependencies]
+serde.workspace = true
+serde_json.workspace = true
+uuid.workspace = true
+tomo-geom.workspace = true
+tomo-blueprint.workspace = true
+tomo-nurbs.workspace = true
+tomo-subd.workspace = true

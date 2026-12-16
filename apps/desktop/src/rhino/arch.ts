@@ -1,3 +1,4 @@
+import { readBrandPreference } from "../core/brandStorage";
 import { foldsEntireRim } from "../core/geometry/foldsEntireRim";
 import { incidentFaceSlideLimit } from "../core/geometry/incidentFaceSlide";
 import { preparePushPullBox } from "../core/geometry/pushPullBox";
@@ -129,7 +130,7 @@ export const DEFAULT_RHINO_OPTIONS: RhinoOptionsState = {
   customAliases: {},
 };
 
-const RHINO_OPTIONS_STORAGE_KEY = "openrhino.rhinoOptions.v1";
+const RHINO_OPTIONS_STORAGE_KEY = "tomo3d.rhinoOptions.v1";
 const UNIT_SYSTEMS: RhinoUnitSystem[] = ["mm", "cm", "m", "ft", "in"];
 
 /** Multipliers converting a model value (metres) into the display unit. */
@@ -198,7 +199,7 @@ export function loadRhinoOptions(): RhinoOptionsState {
   const defaults = cloneRhinoOptions(DEFAULT_RHINO_OPTIONS);
   try {
     if (typeof window === "undefined") return defaults;
-    const raw = window.localStorage.getItem(RHINO_OPTIONS_STORAGE_KEY);
+    const raw = readBrandPreference(window.localStorage, RHINO_OPTIONS_STORAGE_KEY);
     // First launch only. Keep saved options, project restore and Reset independent.
     if (raw === null) {
       if (/^zh(?:$|-(?:Hans|CN|SG)(?:-|$))/i.test(window.navigator.language)) {
@@ -230,15 +231,15 @@ export function saveRhinoOptions(opts: RhinoOptionsState): void {
 /* ===================================================================== */
 
 /** localStorage key for the opt-in BIM mode flag (default OFF). */
-export const BIM_MODE_STORAGE_KEY = "openrhino.bimMode.v1";
+export const BIM_MODE_STORAGE_KEY = "tomo3d.bimMode.v1";
 /** window event dispatched whenever BIM mode changes, so every panel syncs. */
-export const BIM_MODE_EVENT = "openrhino:bimModeChanged";
+export const BIM_MODE_EVENT = "tomo3d:bimModeChanged";
 
 /** Read the persisted BIM mode flag (false by default / when unavailable). */
 export function loadBimMode(): boolean {
   try {
     if (typeof window === "undefined") return false;
-    return window.localStorage.getItem(BIM_MODE_STORAGE_KEY) === "true";
+    return readBrandPreference(window.localStorage, BIM_MODE_STORAGE_KEY) === "true";
   } catch {
     return false;
   }

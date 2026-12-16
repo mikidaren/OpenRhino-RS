@@ -55,10 +55,12 @@ export function projectArchProps(raw:unknown,meshes:readonly TriMeshData[]): Rec
       if (!Number.isFinite(props[key])) throw Error(path+key+": invalid number");
     }
     const copy:ArchObjectProps = {category,level,mark,comments,materialId,baseOffset,topOffset};
-    for (const key of ["phase","customColor"] as const) {
+    for (const key of ["phase","customColor","customMaterialName"] as const) {
       const value = props[key];
       if (value === undefined) continue;
       if (typeof value !== "string") throw Error(path+key+": expected string");
+      if (key === "customMaterialName" && (!value.trim() || value.length > 100 || /[\u0000-\u001f\u007f]/.test(value)))
+        throw Error(path+key+": invalid material name");
       Object.assign(copy,{[key]:value});
     }
     for (const key of ["customOpacity","customMetalness","customRoughness"] as const) {

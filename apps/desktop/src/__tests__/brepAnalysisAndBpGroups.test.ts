@@ -11,9 +11,9 @@ import {
   NODE_WIDTH,
 } from "../components/BlueprintCanvas";
 import {
-  RHINO_AI_TEMPLATES,
-  RHINO_AI_TEMPLATE_CATEGORIES,
-} from "../components/RhinoAIPanel";
+  TOMO_AI_TEMPLATES,
+  TOMO_AI_TEMPLATE_CATEGORIES,
+} from "../components/TomoAIPanel";
 import type { NodeInstance, PinValue, TriMeshData } from "../types/blueprint";
 
 /* ------------------------------------------------------------------ */
@@ -396,34 +396,34 @@ describe("BlueprintCanvas computeFitTransform (F / Fit View)", () => {
 });
 
 /* ------------------------------------------------------------------ */
-/* RhinoAI architectural templates                                     */
+/* TomoAI architectural templates                                     */
 /* ------------------------------------------------------------------ */
 
-describe("RHINO_AI_TEMPLATES (12 Rhino 9 architectural templates)", () => {
+describe("TOMO_AI_TEMPLATES (12 Rhino 9 architectural templates)", () => {
   const runnable = (script: string[]): string[] =>
     script.map((l) => l.trim()).filter((l) => l && !l.startsWith("#"));
 
   it("ships at least 12 templates with unique ids and titles", () => {
-    expect(RHINO_AI_TEMPLATES.length).toBeGreaterThanOrEqual(12);
-    expect(new Set(RHINO_AI_TEMPLATES.map((t) => t.id)).size).toBe(RHINO_AI_TEMPLATES.length);
-    expect(new Set(RHINO_AI_TEMPLATES.map((t) => t.title)).size).toBe(RHINO_AI_TEMPLATES.length);
+    expect(TOMO_AI_TEMPLATES.length).toBeGreaterThanOrEqual(12);
+    expect(new Set(TOMO_AI_TEMPLATES.map((t) => t.id)).size).toBe(TOMO_AI_TEMPLATES.length);
+    expect(new Set(TOMO_AI_TEMPLATES.map((t) => t.title)).size).toBe(TOMO_AI_TEMPLATES.length);
   });
 
   it("covers Architecture, SubD, Drafting and Analysis with at least two templates each", () => {
-    expect(RHINO_AI_TEMPLATE_CATEGORIES).toEqual([
+    expect(TOMO_AI_TEMPLATE_CATEGORIES).toEqual([
       "Architecture",
       "SubD",
       "Drafting",
       "Analysis",
     ]);
-    for (const cat of RHINO_AI_TEMPLATE_CATEGORIES) {
-      const inCat = RHINO_AI_TEMPLATES.filter((t) => t.category === cat);
+    for (const cat of TOMO_AI_TEMPLATE_CATEGORIES) {
+      const inCat = TOMO_AI_TEMPLATES.filter((t) => t.category === cat);
       expect(inCat.length, cat).toBeGreaterThanOrEqual(2);
     }
   });
 
   it("gives every template a prompt and a rich multi-command script (>= 4 runnable lines)", () => {
-    for (const tpl of RHINO_AI_TEMPLATES) {
+    for (const tpl of TOMO_AI_TEMPLATES) {
       expect(tpl.prompt.trim().length, tpl.id).toBeGreaterThan(0);
       expect(tpl.script.length, tpl.id).toBeGreaterThanOrEqual(4);
       expect(runnable(tpl.script).length, tpl.id).toBeGreaterThanOrEqual(4);
@@ -432,13 +432,13 @@ describe("RHINO_AI_TEMPLATES (12 Rhino 9 architectural templates)", () => {
   });
 
   it("uses idiomatic commands per category (SubD primitives, Make2D, Volume/Area audits)", () => {
-    const subd = RHINO_AI_TEMPLATES.filter((t) => t.category === "SubD");
+    const subd = TOMO_AI_TEMPLATES.filter((t) => t.category === "SubD");
     expect(subd.some((t) => t.script.some((l) => l.startsWith("SubD")))).toBe(true);
-    const drafting = RHINO_AI_TEMPLATES.filter((t) => t.category === "Drafting");
+    const drafting = TOMO_AI_TEMPLATES.filter((t) => t.category === "Drafting");
     expect(drafting.every((t) => t.script.some((l) => l.startsWith("Make2D")))).toBe(true);
-    const analysis = RHINO_AI_TEMPLATES.filter((t) => t.category === "Analysis");
+    const analysis = TOMO_AI_TEMPLATES.filter((t) => t.category === "Analysis");
     expect(analysis.every((t) => t.script.some((l) => l === "Volume" || l === "Area"))).toBe(true);
-    const arch = RHINO_AI_TEMPLATES.filter((t) => t.category === "Architecture");
+    const arch = TOMO_AI_TEMPLATES.filter((t) => t.category === "Architecture");
     expect(arch.some((t) => t.script.some((l) => l.startsWith("Box")))).toBe(true);
   });
 });

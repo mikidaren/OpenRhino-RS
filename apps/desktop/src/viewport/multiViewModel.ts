@@ -8,6 +8,18 @@ export class MultiViewModel extends Group {
 
   private lastStaticFrame?: object;
 
+  /** Detach a suffix in one splice, rather than THREE.clear/remove doing
+   * indexOf + splice for each child. Keep parent pointers and events intact. */
+  detachRootsFrom(start: number) {
+    const detached = this.children.splice(start);
+    for (const object of detached) {
+      object.parent = null;
+      object.dispatchEvent({type:"removed"});
+      this.dispatchEvent({type:"childremoved",child:object});
+    }
+    return detached;
+  }
+
   /** Pass the same key only while the model and its ancestors have fixed
    * transforms. Normal renders, picking and failed batches break reuse. */
   renderViews<T>(views: readonly T[], render: (view: T) => void, staticKey?: object): void {

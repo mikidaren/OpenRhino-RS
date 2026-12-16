@@ -3,7 +3,7 @@
 > 后续收敛与旧路径退场见[精确内核收敛与旧路径退场](KERNEL-CONSOLIDATION.md)。
 ## 主线的真实起点
 
-Rust 的 `openrhino-nurbs` 已有 `BrepSolid / BrepFace / TrimLoop / BrepEdge` 和壳体校验。它不是空白，但边目前分属各面，缺少贯穿保存、编辑、选择的持久拓扑身份。工作台里的多类已验证推拉仍然提交 `TriMeshData`。它们是受限能力，不等于通用实体编辑。桌面 Tauri 有 Rust 调用路径，Web 的交互几何仍大量依赖 TypeScript，不是同一个执行内核。
+Rust 的 `tomo-nurbs` 已有 `BrepSolid / BrepFace / TrimLoop / BrepEdge` 和壳体校验。它不是空白，但边目前分属各面，缺少贯穿保存、编辑、选择的持久拓扑身份。工作台里的多类已验证推拉仍然提交 `TriMeshData`。它们是受限能力，不等于通用实体编辑。桌面 Tauri 有 Rust 调用路径，Web 的交互几何仍大量依赖 TypeScript，不是同一个执行内核。
 
 ## 目标分工
 

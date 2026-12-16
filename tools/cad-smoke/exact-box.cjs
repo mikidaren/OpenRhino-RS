@@ -18,7 +18,7 @@ const { chromium } = require("playwright-core"), fs = require('fs'), assert = re
                 const text = File.prototype.text;
                 File.prototype.text = async function() {
                     const content = await text.call(this);
-                    if (this.name === "slow-exact.openrhino.json") {
+                    if (this.name === "slow-exact.tomo3d.json") {
                         await new Promise(resolve => { window.releaseOldOpen = resolve; });
                         window.oldOpenReadFinished = true;
                     }
@@ -48,7 +48,7 @@ const { chromium } = require("playwright-core"), fs = require('fs'), assert = re
             const dims = m => [0, 1, 2].map(i => [Math.min(...m.positions.map(v => v[i])), Math.max(...m.positions.map(v => v[i]))]);
             await cmd.waitFor();
             await canvas.waitFor();
-            const open = async (d) => { await p.locator('input[aria-label="Open TOMO3D project"]').setInputFiles({ name: "probe.openrhino.json", mimeType: "application/json", buffer: Buffer.from(JSON.stringify(d)) }); await wait(1100); console.log(await logs()); };
+            const open = async (d) => { await p.locator('input[aria-label="Open TOMO3D project"]').setInputFiles({ name: "probe.tomo3d.json", mimeType: "application/json", buffer: Buffer.from(JSON.stringify(d)) }); await wait(1100); console.log(await logs()); };
             if(!disabled && process.env.SELECTION_HISTORY_ONLY==="1") {
                 await require("./selection-history.cjs")({run,save,assert});
                 assert.deepEqual(errors,[]);await p.close();return;
@@ -277,7 +277,7 @@ const { chromium } = require("playwright-core"), fs = require('fs'), assert = re
             assert.deepEqual(body(after), body(reread));
             // A superseded File.text must not replace or cancel the newer document's preview.
             await p.locator('input[aria-label="Open TOMO3D project"]').setInputFiles({
-                name: "slow-exact.openrhino.json", mimeType: "application/json",
+                name: "slow-exact.tomo3d.json", mimeType: "application/json",
                 buffer: Buffer.from(JSON.stringify(before)),
             });
             await p.waitForFunction(() => !!window.releaseOldOpen);

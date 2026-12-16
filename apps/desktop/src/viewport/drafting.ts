@@ -967,12 +967,17 @@ const DIM_COLOR = 0xf2f2f2;
 const SELECTED_COLOR = 0xffc400;
 const HATCH_COLOR = 0x7fb3d5;
 const TEXT_COLOR = "#ffffff";
+const TEXT_FONT_PX = 64;
+const TEXT_PAD_PX = 18;
+const TEXT_FONT = `600 ${TEXT_FONT_PX}px sans-serif`;
 
-function makeTextSprite(text: string, height: number, selected: boolean): THREE.Sprite {
-  const fontPx = 64;
-  const pad = 18;
-  const measure = document.createElement("canvas").getContext("2d");
-  if (measure) measure.font = `600 ${fontPx}px sans-serif`;
+type Own = (resource: THREE.Material | THREE.Texture | THREE.BufferGeometry) => void;
+type TextRaster = Readonly<{ texture: THREE.CanvasTexture; layoutWidth: number; layoutHeight: number }>;
+type GetTextRaster = (text: string, selected: boolean) => TextRaster;
+
+function rasterizeText(text: string, selected: boolean, measure: CanvasRenderingContext2D | null): TextRaster {
+  const fontPx = TEXT_FONT_PX;
+  const pad = TEXT_PAD_PX;
   const lines = text.split(/\r\n?|\n/);
   const lineStep = Math.ceil(fontPx * 1.25);
   const textW = lines.reduce((width, line) =>
@@ -987,7 +992,7 @@ function makeTextSprite(text: string, height: number, selected: boolean): THREE.
   const ctx = canvas.getContext("2d");
   if (ctx) {
     if (rasterScale < 1) ctx.scale(canvas.width / layoutWidth, canvas.height / layoutHeight);
-    ctx.font = `600 ${fontPx}px sans-serif`;
+    ctx.font = TEXT_FONT;
     ctx.textAlign = "center";
     ctx.textBaseline = "middle";
     ctx.shadowColor = "rgba(0,0,0,0.85)";
@@ -997,27 +1002,47 @@ function makeTextSprite(text: string, height: number, selected: boolean): THREE.
       if (line) ctx.fillText(line, layoutWidth / 2, pad + fontPx / 2 + i * lineStep);
     });
   }
-  const tex = new THREE.CanvasTexture(canvas);
-  tex.colorSpace = THREE.SRGBColorSpace;
-  tex.anisotropy = 4;
-  const mat = new THREE.SpriteMaterial({ map: tex, transparent: true, depthTest: false });
+  const texture = new THREE.CanvasTexture(canvas);
+  texture.colorSpace = THREE.SRGBColorSpace;
+  texture.anisotropy = 4;
+  return { texture, layoutWidth, layoutHeight };
+}
+
+// One cache per drafting layer generation. The source canvases are drawn
+// once and are never resized or repainted after becoming shared textures.
+function createTextRasters(own: Own): GetTextRaster {
+  const byColor = [new Map<string, TextRaster>(), new Map<string, TextRaster>()];
+  let measure: CanvasRenderingContext2D | null | undefined;
+  return (text, selected) => {
+    const rasters = byColor[selected ? 1 : 0];
+    const cached = rasters.get(text);
+    if (cached) return cached;
+    if (measure === undefined) measure = document.createElement("canvas").getContext("2d");
+    if (measure) measure.font = TEXT_FONT;
+    const raster = rasterizeText(text, selected, measure);
+    own(raster.texture);
+    rasters.set(text, raster);
+    return raster;
+  };
+}
+
+function makeTextSprite({ texture, layoutWidth, layoutHeight }: TextRaster, height: number): THREE.Sprite {
+  const mat = new THREE.SpriteMaterial({ map: texture, transparent: true, depthTest: false });
   const sprite = new THREE.Sprite(mat);
   const h = Math.max(0.05, height);
   // Keep each line at the original model height, including in multiline notes.
-  const unitsPerPixel = h / (fontPx + pad * 2);
+  const unitsPerPixel = h / (TEXT_FONT_PX + TEXT_PAD_PX * 2);
   sprite.scale.set(layoutWidth * unitsPerPixel, layoutHeight * unitsPerPixel, 1);
   sprite.renderOrder = 999;
   return sprite;
 }
-
-type Own = (resource: THREE.Material | THREE.Texture | THREE.BufferGeometry) => void;
 
 class DraftingBuilder {
   readonly group = new THREE.Group();
   private linePositions: number[] = [];
   private hatchPositions: number[] = [];
 
-  constructor(private readonly own: Own) {
+  constructor(private readonly own: Own, private readonly textRaster: GetTextRaster) {
     this.group.name = "drafting";
   }
 
@@ -1052,11 +1077,11 @@ class DraftingBuilder {
   }
 
   text(at: Vec3, value: string, height: number, selected: boolean): void {
-    const sprite = makeTextSprite(value, height, selected);
+    const sprite = makeTextSprite(this.textRaster(value, selected), height);
     sprite.position.set(at.x, at.y, at.z);
-    // makeTextSprite creates both; Three shares one geometry across all sprites.
+    // Own the individual material, not Three's shared Sprite geometry.
+    // The layer cache has already registered the texture on creation.
     this.own(sprite.material);
-    if (sprite.material.map) this.own(sprite.material.map);
     this.group.add(sprite);
   }
 
@@ -1170,9 +1195,10 @@ export function buildDraftingGroup(
     : Number.isFinite(n) ? n.toFixed(2) : "0.00";
   const root = new THREE.Group();
   root.name = "draftingGroup";
+  const textRaster = createTextRasters(own);
 
   for (const ann of annotations) {
-    const b = new DraftingBuilder(own);
+    const b = new DraftingBuilder(own, textRaster);
     const selected = ann.selected === true || (selectedAnnotationId != null && ann.id === selectedAnnotationId);
     const color = selected ? SELECTED_COLOR : DIM_COLOR;
     const textH = 1;
@@ -1410,12 +1436,14 @@ export function buildDraftingGroup(
 
     b.finish(selected);
 
-    /* Invisible hit-sphere at the annotation's primary anchor point. */
+    // Pick-only: hide the object before WebGL uploads its vertex buffers.
+    // Raycaster still traverses hidden objects and respects their layers.
     const [ax, ay, az] = annotationAnchorPosition(ann);
     const hitSphere = new THREE.Mesh(
       new THREE.SphereGeometry(0.9, 10, 8),
-      new THREE.MeshBasicMaterial({ transparent: true, opacity: 0, depthWrite: false }),
+      new THREE.MeshBasicMaterial({ visible: false, transparent: true, opacity: 0, depthWrite: false }),
     );
+    hitSphere.visible = false;
     hitSphere.position.set(ax, ay, az);
     hitSphere.userData.annotationId = ann.id;
     hitSphere.userData.isHitHelper = true;

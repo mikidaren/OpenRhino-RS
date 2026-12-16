@@ -71,7 +71,7 @@ export const GAP_FILL_R611_COMMAND_NAMES: string[] = [
   "ExtendCrvOnSrf", "ExtendDynamic", "FileExplorer", "FilletCorners", "FitCurveToSurface",
   "HandleCurve", "HBar", "InsertEditPoint", "InsertLineIntoCrv", "LimitReferenceModel",
   "MakeUniformUV", "MergeAllEdges", "MergeEdge", "MeshEllipsoid", "MeshFromLines", "MeshPatch",
-  "MeshPolyline", "MeshSplit", "MeshTruncatedCone", "MikiRhino", "MoveExtractedIsocurve", "NoEcho",
+  "MeshPolyline", "MeshSplit", "MeshTruncatedCone", "MoveExtractedIsocurve", "NoEcho",
   "OffsetCrvOnSrf", "OffsetMultiple", "OffsetNormal", "Output", "Pause", "PlanarDifference",
   "PlanarIntersection", "PlanarUnion", "PlaneThroughPt", "Plugin", "PointCloudSection",
   "PolygonCount", "PolylineOnMesh", "PropertiesPage", "Purge", "QuadrangulateMesh", "Radius",
@@ -152,7 +152,7 @@ function freshState(): GapFillR611State {
     fileName: "untitled.3dm",
     saveCount: 0,
     purgeCount: 0,
-    pluginNames: ["RhinoCycles", "Grasshopper"],
+    pluginNames: [],
     containers: [],
     groups: {},
     blockAttributes: {},
@@ -1914,19 +1914,19 @@ function handleSystemInfo(c: NormCtx): boolean {
   const meshes = c.meshes();
   const tris = meshes.reduce((s, m) => s + Math.floor(m.indices.length / 3), 0);
   const text = [
-    "SystemInfo — TOMO3D (Rhino 6.0 core alignment build)",
+    "SystemInfo — TOMO3D",
     `Document: ${st.fileName} | Working folder: ${st.workingFolder}`,
     `Meshes: ${meshes.length} (${tris} tris) | Curves: ${c.curves().length} | Layers: ${c.layers().length}`,
     `Selected: ${c.selectedMeshIds().length} mesh(es), ${c.selectedCurveIds().length} curve(s)`,
     `Redraw: ${st.redrawOn ? "On" : "Off"} | Echo: ${st.echoOn ? "On" : "Off"} | Commands run: ${st.commandsExecuted}`,
-    `Plugins: ${st.pluginNames.join(", ") || "none"}`,
+    `Plugins: ${st.pluginNames.join(", ") || "see PlugInManager"}`,
   ].join("\n");
   return done(c, "info", text);
 }
 
 function handleExportRUI(c: NormCtx): boolean {
-  const file = optStr(c, ["File"]) ?? "openrhino-ui.rui";
-  const payload = JSON.stringify({ toolbars: ["Default", "MikiRhino"], commands: GAP_FILL_R611_COMMAND_NAMES.length, exportedAt: new Date().toISOString() }, null, 2);
+  const file = optStr(c, ["File"]) ?? "tomo3d-ui.rui";
+  const payload = JSON.stringify({ toolbars: ["Default", "TOMO3D"], commands: GAP_FILL_R611_COMMAND_NAMES.length, exportedAt: new Date().toISOString() }, null, 2);
   const ok = c.downloadText(file, payload);
   return done(c, "result", `ExportRUIFile: exported UI file "${file}"${ok ? " (downloaded)" : ""}.`);
 }
@@ -2185,7 +2185,6 @@ export function executeGapFillR611Command(cmdLower: string, rawArgs: string, ctx
     case "meshpatch": return handleMeshPatch(c);
     case "meshpolyline": return handleMeshPolyline(c, false);
     case "meshtruncatedcone": return handleMeshTruncatedCone(c);
-    case "mikirhino": return openPanel(c, "MikiRhino", "MikiRhino");
     case "moveextractedisocurve": return handleCurveBasic(c, "MoveExtractedIsocurve");
     case "noecho": {
       st.echoOn = false;
@@ -2204,10 +2203,9 @@ export function executeGapFillR611Command(cmdLower: string, rawArgs: string, ctx
     }
     case "planethroughpt": return handlePlaneThroughPt(c);
     case "plugin": {
-      const name = optStr(c, ["Name", "Plugin"]) ?? firstPositional(c.raw) ?? "RhinoCycles";
-      if (name && !st.pluginNames.includes(name)) st.pluginNames.push(name);
-      c.openOptions("Plugins");
-      return done(c, "result", `Plugin: "${name}" loaded (plugins: ${st.pluginNames.join(", ")}).`);
+      // Open the actual manager instead of simulating a third-party install.
+      c.executeRaw("PlugInManager");
+      return done(c, "info", "Plugin: manage installed plugins in the TOMO3D Plug-in Manager.");
     }
     case "pointcloudsection": return handleCSec(c, true);
     case "polygoncount": return handlePolygonCount(c);

@@ -18,8 +18,10 @@ if (handles && !readFileSync(resolve(generated, "prism.js"), "utf8").includes("e
   throw Error("Run VITE_CANONICAL_HANDLES=1 node scripts/build-kernel.mjs before Vite");
 }
 
-export default defineConfig({
+export default defineConfig(({command}) => ({
+  // A test/developer loopback capability only, even in an opted-in build environment.
   define: {
+    __NATIVE_3DM_BOX_DEV__: JSON.stringify(command==="serve" && canonical && process.env.VITE_NATIVE_3DM_BOX_DEV==="1"),
     __EXACT_STEP__: JSON.stringify(canonical && process.env.VITE_EXACT_STEP === "1"),
     __EXACT_LIVE_DRAG__: JSON.stringify(liveDrag), __CANONICAL_HANDLES__: JSON.stringify(handles), __CANONICAL_KERNEL__: JSON.stringify(canonical), __PRISM_WASM__: JSON.stringify(prism) },
   resolve: { alias: {
@@ -62,4 +64,4 @@ export default defineConfig({
       ignored: ["**/src-tauri/**"],
     },
   },
-});
+}));
