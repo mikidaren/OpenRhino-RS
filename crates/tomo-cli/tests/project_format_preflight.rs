@@ -45,9 +45,34 @@ fn failed(result: Output) -> String {
         String::from_utf8_lossy(&result.stderr)
     )
 }
-fn succeeded(result: Output) -> Value {
-    assert!(result.status.success(), "{result:?}");
-    serde_json::from_slice(&result.stdout).unwrap()
+fn succeeded_output(args: &[&str], result: Output) -> Value {
+    assert!(result.status.success(), "tomo3d {args:?}: {result:?}");
+    serde_json::from_slice(&result.stdout)
+        .unwrap_or_else(|error| panic!("tomo3d {args:?} did not return valid JSON: {error}; {result:?}"))
+}
+
+fn succeeded(args: &[&str]) -> Value {
+    succeeded_output(args, cli(args))
+}
+
+fn cli_small_stack(args: &[&str]) -> Output {
+    let bin = env!("CARGO_BIN_EXE_tomo3d");
+    // Win64 uses its real executable default. On Linux, bound the actual
+    // child main thread to the same size rather than testing a lib call
+    // on the more generous test-runner thread.
+    let mut process = if cfg!(target_os = "linux") {
+        let mut sh = Command::new("sh");
+        sh.args([
+            "-c",
+            "set -e; ulimit -c 0; ulimit -s 1024; exec \"$@\"",
+            "tomo3d-stack-check",
+            bin,
+        ]);
+        sh
+    } else {
+        Command::new(bin)
+    };
+    process.args(args).output().expect("launch actual CLI")
 }
 
 #[test]
@@ -96,21 +121,21 @@ fn real_native_scene_and_legacy_defaults_and_blueprints_still_work() {
     let out = f.path("native.json");
     let version = f.write("version.json", &json!({"version":"1.0"}));
     for file in [&empty, &loose, &version] {
-        assert_eq!(succeeded(cli(&["inspect", text(file), "--json"]))["mesh_count"], json!(0));
+        assert_eq!(succeeded(&["inspect", text(file), "--json"])["mesh_count"], json!(0));
     }
-    succeeded(cli(&["cmd", "Box 2 3 4", "--doc", text(&empty), "--out-doc", text(&out), "--json"]));
+    succeeded(&["cmd", "Box 2 3 4", "--doc", text(&empty), "--out-doc", text(&out), "--json"]);
     let native: Value = serde_json::from_slice(&fs::read(&out).unwrap()).unwrap();
     assert_eq!(native["version"], json!("1.0"));
-    assert_eq!(succeeded(cli(&["inspect", text(&out), "--json"]))["volume"], json!(24.0));
+    assert_eq!(succeeded(&["inspect", text(&out), "--json"])["volume"], json!(24.0));
     let copied = f.path("copied.json");
-    succeeded(cli(&["convert", text(&out), text(&copied), "--json"]));
+    succeeded(&["convert", text(&out), text(&copied), "--json"]);
     assert_eq!(serde_json::from_slice::<Value>(&fs::read(copied).unwrap()).unwrap(), native);
 
     let graph = json!({"version":"1.0","name":"blank graph","description":"","nodes":[],"wires":[]});
     let bare = f.write("graph.json", &graph);
     let wrapped = f.write("wrapped.json", &json!({"blueprint":graph}));
     for file in [&bare, &wrapped] {
-        assert_eq!(succeeded(cli(&["inspect", text(file), "--json"]))["mesh_count"], json!(0));
+        assert_eq!(succeeded(&["inspect", text(file), "--json"])["mesh_count"], json!(0));
         let error = failed(cli(&["cmd", "What", "--doc", text(file), "--json"]));
         assert!(error.contains("not a native CLI SceneDoc"));
     }
@@ -145,4 +170,38 @@ fn desktop_or_lab_payload_never_yields_an_mcp_scene_or_output() {
     assert_eq!(response["result"]["isError"], json!(true));
     assert!(response.to_string().contains("Unsupported JSON project format"));
     assert_eq!(fs::read(out).unwrap(), b"prior bytes");
+}
+
+#[test]
+fn catalog_and_real_blueprint_fit_the_small_cli_main_stack() {
+    let args = ["catalog", "--json"];
+    let catalog = succeeded_output(&args, cli_small_stack(&args));
+    let nodes = catalog["nodes"].as_array().unwrap();
+    assert_eq!(catalog["total"], json!(nodes.len()));
+    assert!(nodes.len() >= 261, "complete catalog expected");
+    assert_eq!(nodes.first().unwrap()["kind"], json!("event.on_build"));
+    assert!(nodes.iter().any(|node| node["kind"] == "solid.stadium_vomitory_bowl"));
+
+    let f = Fixture::new();
+    let graph = json!({
+        "version":"1.0","name":"Small-stack Box","description":"Synthetic regression",
+        "nodes":[
+            {"id":"box","kind":"solid.box","position":[0,0],"label":null,
+             "params":{"width":{"kind":"Float","value":2.0},"depth":{"kind":"Float","value":3.0},
+                       "height":{"kind":"Float","value":4.0}}},
+            {"id":"vp","kind":"output.viewport","position":[0,0],"label":null,
+             "params":{"name":{"kind":"String","value":"Box"}}}
+        ],
+        "wires":[{"id":"w","from_node":"box","from_pin":"geometry","to_node":"vp","to_pin":"geometry"}]
+    });
+    let blueprints = [
+        f.write("bounded-native.json", &graph),
+        f.write("bounded-wrapped.json", &json!({"blueprint":graph})),
+    ];
+    for path in &blueprints {
+        let args = ["inspect", text(path), "--json"];
+        let scene = succeeded_output(&args, cli_small_stack(&args));
+        assert_eq!(scene["mesh_count"], json!(1));
+        assert_eq!(scene["volume"], json!(24.0));
+    }
 }
