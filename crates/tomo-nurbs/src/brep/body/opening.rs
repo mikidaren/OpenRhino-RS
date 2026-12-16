@@ -1,8 +1,8 @@
-//! One new opening on the named top of an unpierced straight extrusion.
+//! Up to two disjoint openings on the named top of a straight extrusion.
 //! The cut follows local -Z through the entire thickness, not world Z.
 use super::split::{classify, Entity, Span};
 use super::*;
-use crate::brep::prism::TOL;
+use crate::brep::{prism::TOL, profile::pierced::MAX_HOLES};
 
 impl BrepBody {
     /// Ordered local XY corners in metres. No fitting, snapping or side cuts.
@@ -20,7 +20,15 @@ impl BrepBody {
                 PrismError::UnknownFace
             });
         }
-        if self.0.loops.iter().any(|r| r.inner) {
+        let cap = self
+            .0
+            .faces
+            .iter()
+            .find(|face| face.id == face_id)
+            .ok_or(InvalidShell)?;
+        // The outer rim is not an opening. The existing pierced-section
+        // certificate below remains responsible for contact and containment.
+        if cap.loops.len() > MAX_HOLES {
             return Err(UnsupportedGeometry);
         }
         if ![x0, y0, x1, y1, x1 - x0, y1 - y0]

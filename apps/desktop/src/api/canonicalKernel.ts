@@ -84,8 +84,8 @@ function matches([id,frame]: [string,CanonicalPlane], reply: Extract<CanonicalRe
 }
 
 // An old read or a different same-area window can have exactly the same
-// shell, frame and top handle. Correlate the new loop by ID and local bounds,
-// independent of the kernel's face order, seam and winding.
+// shell, frame and top handle. Compare with the submitted cap to identify
+// the one new hole, independently of face order, loop seam, and winding.
 function matchesOpening(req: OpenRectThroughRequest, reply: Extract<CanonicalReply, { ok: true }>) {
   const { body, localTopology: topo, triangleFaceIds } = reply;
   const { shellId, faceId, localMin, localMax } = req;
@@ -98,11 +98,23 @@ function matchesOpening(req: OpenRectThroughRequest, reply: Extract<CanonicalRep
   if (faces.size !== req.body.shell.faces.length + 4 ||
       !req.body.shell.faces.every(id => faces.has(id)) ||
       !body.shell.faces.every(id => displayed.has(id))) return false;
-  const rings = topo.faces.find(f => f.faceId === faceId)?.loops.filter(l => l.inner);
-  if (rings?.length !== 1) return false;
-  const { loopId, corners } = rings[0];
-  if (!body.faces.find(f => f.id === faceId)?.loops.includes(loopId) ||
-      !body.loops.some(l => l.id === loopId && l.inner) || corners.length !== 4) return false;
+  const priorLoops = req.body.faces.find(f => f.id === faceId)?.loops;
+  const capLoops = body.faces.find(f => f.id === faceId)?.loops;
+  const rings = topo.faces.find(f => f.faceId === faceId)?.loops;
+  if (!priorLoops?.length || priorLoops.length > 2 || !capLoops || !rings ||
+      capLoops.length !== priorLoops.length + 1 || rings.length !== capLoops.length) return false;
+
+  const previous = new Set(priorLoops);
+  const occurrences = new Map(rings.map(r => [r.loopId,r]));
+  if (previous.size !== priorLoops.length || new Set(capLoops).size !== capLoops.length ||
+      !priorLoops.every(id => capLoops.includes(id)) || occurrences.size !== rings.length ||
+      !capLoops.every(id => occurrences.has(id))) return false;
+
+  const loopId = capLoops.find(id => !previous.has(id));
+  const newRing = loopId ? occurrences.get(loopId) : undefined;
+  if (!newRing?.inner || req.body.loops.some(l => l.id === loopId) ||
+      !body.loops.some(l => l.id === loopId && l.inner) || newRing.corners.length !== 4) return false;
+  const { corners } = newRing;
   const seen = new Set<number>();
   for (const [x,y] of corners) {
     if ((x !== localMin[0] && x !== localMax[0]) || (y !== localMin[1] && y !== localMax[1])) return false;

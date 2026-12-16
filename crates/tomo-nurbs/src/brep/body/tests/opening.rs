@@ -125,7 +125,7 @@ fn opening_preserves_opaque_handles_reopens_and_resizes_on_a_world_facade() {
 }
 
 #[test]
-fn reject_wrong_support_bad_rectangle_and_second_hole_without_mutation() {
+fn reject_wrong_support_bad_rectangle_or_contact_with_an_opening_without_mutation() {
     let wall = facade();
     let top = wall.top_face_id();
     let before = json!(wall);
@@ -155,10 +155,14 @@ fn reject_wrong_support_bad_rectangle_and_second_hole_without_mutation() {
     }
     let once = wall.open_rect_through(top, [1., 1.], [2., 2.]).unwrap();
     let snapshot = json!(once);
-    assert_eq!(
-        once.open_rect_through(top, [3., 1.], [4., 2.]).unwrap_err(),
-        UnsupportedGeometry
-    );
+    for (lo, hi) in [
+        ([2., 1.], [3., 2.]),       // touches the first window
+        ([1.5, 1.5], [2.5, 2.5]),  // overlaps the first window
+        ([1.25, 1.25], [1.75, 1.75]), // wholly inside the first window
+    ] {
+        assert!(once.open_rect_through(top, lo, hi).is_err());
+        assert_eq!(json!(once), snapshot);
+    }
     assert_eq!(json!(once), snapshot);
     assert_eq!(json!(wall), before);
 }
@@ -202,4 +206,55 @@ fn reject_concave_crossing_and_valid_exact_cut_that_collapses_on_display() {
             .unwrap_err(),
         PrecisionLoss
     );
+}
+
+#[test]
+fn a_separate_second_window_preserves_the_first_after_reopen() {
+    let body = facade();
+    let top = body.top_face_id();
+    let first = body.open_rect_through(top, [3., 1.], [4., 2.]).unwrap();
+    let mut snapshot = json!(first);
+    for table in ["vertices", "edges", "coedges", "loops", "faces"] {
+        snapshot[table].as_array_mut().unwrap().reverse();
+    }
+    let first: BrepBody = from_value(snapshot.clone()).unwrap();
+    let two = first.open_rect_through(top, [1., 1.], [2., 2.]).unwrap();
+    assert_eq!(json!(first), snapshot);
+    assert_eq!(two.top_face_id(), top);
+    assert_eq!(two.placement(), first.placement());
+    assert_eq!(two.0.faces.len(), 14);
+    assert_eq!(
+        two.0.faces.iter().filter(|face| face.loops.len() == 3).count(),
+        2
+    );
+    let next = json!(two);
+    for table in ["vertices", "edges", "coedges", "loops"] {
+        let saved = snapshot[table].as_array().unwrap();
+        assert_eq!(&next[table].as_array().unwrap()[..saved.len()], saved);
+    }
+    let ids = all_ids(&two.0);
+    assert_eq!(ids.len(), 165);
+    for (id, kind) in all_ids(&first.0) {
+        assert_eq!(ids.get(&id), Some(&kind));
+    }
+    for face in &first.0.faces {
+        let after = two.0.faces.iter().find(|f| f.id == face.id).unwrap();
+        assert!(after.loops.starts_with(&face.loops));
+    }
+    let reopened = BrepBody::from_archive_json(&next.to_string()).unwrap();
+    assert_eq!(json!(reopened), next);
+    let resized = reopened.resize_face(top, 0.05).unwrap();
+    for (solid, volume) in [(reopened, 3.56), (resized, 4.45)] {
+        let view = solid.display().unwrap();
+        assert!((view.volume - volume).abs() < 1e-12);
+        assert_eq!(all_ids(&solid.0), ids);
+        assert_eq!(hits(&view.local_mesh, 1.5, 1.5), 0);
+        assert_eq!(hits(&view.local_mesh, 3.5, 1.5), 0);
+        assert_eq!(hits(&view.local_mesh, 2.46, 1.37), 2);
+    }
+    assert_eq!(
+        two.open_rect_through(top, [4.5, 1.], [5.5, 2.]).unwrap_err(),
+        UnsupportedGeometry,
+    );
+    assert_eq!(json!(two), next);
 }

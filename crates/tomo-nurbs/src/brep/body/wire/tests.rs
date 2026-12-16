@@ -810,7 +810,17 @@ fn named_through_opening_is_an_ordinary_canonical_candidate() {
     assert!((thicker["localTopology"]["volume"].as_f64().unwrap() - 4.45).abs() < 1e-12);
     let mut again = cut;
     again["body"] = body.clone();
-    reject(send(again), "unsupportedGeometry");
+    reject(send(again), "invalidShell");
+    let two = send(json!({"op":"openRectThrough","shellId":"east","faceId":opaque,
+        "body":body,"localMin":[0.5,0.5],"localMax":[1.5,1.5]}));
+    assert_eq!(two["ok"], true, "{:?}", two["error"]);
+    assert!((two["localTopology"]["volume"].as_f64().unwrap() - 3.36).abs() < 1e-12);
+    assert_eq!(send(json!({"op":"read","body":two["body"]})), two);
+    reject(
+        send(json!({"op":"openRectThrough","shellId":"east","faceId":opaque,
+            "body":two["body"],"localMin":[4.5,1],"localMax":[5.5,2]})),
+        "unsupportedGeometry",
+    );
     assert_eq!(send(json!({"op":"read","body":base}))["body"], base);
 }
 
