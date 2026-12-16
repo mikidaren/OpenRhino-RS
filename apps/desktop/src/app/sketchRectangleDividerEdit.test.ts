@@ -111,3 +111,14 @@ it("cuts a corner into a triangle and pentagon; pulls each without duplicating t
     expect(s.store.undo(capture,discard)).toBe(true);expect(s.mesh()).toBe(previous);
   }
 });
+
+it("rejects an unknown divider topology as a whole project, without dropping its owned face",()=>{
+  const s=seed();confirm(s,s.split()!);
+  const original=s.mesh(),archive=JSON.parse(s.save());
+  const divider=archive.sketchRectangleOwners.owners[0].divider;
+  divider.anchors.push({edgeId:"BC",t:.5,point:[4,1.5,0]});
+  const opened=deserializeSketchRectangleProject(JSON.stringify(archive));
+  expect(opened.ok).toBe(false);
+  expect(opened).not.toHaveProperty("project");
+  expect(s.mesh()).toBe(original);
+});

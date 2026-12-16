@@ -1010,8 +1010,8 @@ export default function RhinoOptionsModal({
         </select>
       </Row>
       {interactionProfile==="sketchup"&&<Row label={faceSplitLabel} hint={lang==="zh-CN"
-        ? "在未裁切的单透视图中，用 SuperLine 在新矩形的两条不同边上各点一下（避开端点），再按 P 分别推拉。启用后新建的矩形可能需要用新版工程格式保存。"
-        : "In unclipped single Perspective, click interior points on different edges of a new rectangle with SuperLine, then use P on either face. New rectangles may use a newer project file format."}>
+        ? "在未裁切的单透视图中，用 SuperLine 在新矩形的两条不同边上各点一下（避开端点），再按 P 分别推拉。新版可读原有对边分面；含邻边分面的工程无法在仅支持对边的旧版打开，请另存副本。"
+        : "In unclipped single Perspective, click interior points on different edges of a new rectangle with SuperLine, then use P on either face. Existing opposite-edge cuts still open. Save a copy: builds limited to opposite edges cannot open projects with adjacent cuts."}>
         <Toggle label={faceSplitLabel} checked={faceSplit.enabled} onChange={enabled=>{
           const saved=setSuperLineFaceSplitEnabled(enabled);
           setFeedback(saved?null:(lang==="zh-CN"?"无法保存 SuperLine 分面设置。":"Cannot save the SuperLine split preference."));
