@@ -1,3 +1,4 @@
+import { prepareAiBoxReceipt } from "./app/aiBoxReceipt";
 import { isPlatformFunctionKey } from "./app/platformKeys";
 import {certifyPackedMixedDxf,type PackedMixedDxfReceipt} from "./cad/packedMixedDxfReceipt";
 import { createPackedViewportCadLeases, packedCadProofImport } from "./viewport/packedCadViewportProof";
@@ -13054,6 +13055,20 @@ export default function App() {
     selectedLightId,selectedAnnotationId,selectedClippingSectionId]);
   const prepareAiMove = useCallback((prompt:string)=>
     prepareSelectedMove(prompt,readAiMove,patch=>commit(patch)),[commit,readAiMove]);
+  const prepareAiBox = (prompt:string) => prepareAiBoxReceipt(prompt,()=>{
+    if (exactRegistry.current || groupEditCtxRef.current || interactiveSessionRef.current ||
+        subObjectRef.current || nativeSubDSelectionRef.current.length || blueprintFocusRef.current) return null;
+    const layer=activeLayerRef.current;
+    if (!layersRef.current.some(l=>l.name===layer && !l.layerHidden && !l.layerLocked)) return null;
+    return {session:documentStore.session,revision:documentStore.revision,layer};
+  },(mesh,layer)=>{
+    const id=uid("mesh");
+    const box={...mesh,id,layer,name:uniqueMeshName("Box"),color:[...MESH_COLORS.Box] as [number,number,number]};
+    const changed=commit({sceneMeshes:[...sceneMeshesRef.current,box],selectedMeshIds:[id],
+      selectedCurveIds:[],archPropsMap:{...archPropsMapRef.current,[id]:defaultArchProps(box)}});
+    if(changed) lastCreatedIdsRef.current=[id];
+    return changed;
+  });
   const readAiDrawing = useCallback(() => {
     const curveIds=selectedCurveIdsRef.current;
     if (exactRegistry.current || selectedMeshIdsRef.current.length || groupEditCtxRef.current ||
@@ -15576,6 +15591,7 @@ export default function App() {
               !subdCagesRef.current.has(m.id) && !blockInstancesRef.current.some(b => b.objectIds.includes(m.id)))
             ? selectedRender : undefined}
           eligibleBlock={eligibleAiBlock}
+          prepareBox={prepareAiBox}
           prepareMove={prepareAiMove}
           prepareDrawing={prepareAiDrawing}
           drawingSheetReader={automaticSheetReadout ? drawingSheetFiles.reader : undefined}
