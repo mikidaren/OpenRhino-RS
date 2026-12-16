@@ -4,14 +4,17 @@ import {TomoAIPanel} from "./TomoAIPanel";
 const hooks=vi.hoisted(()=>{
   let index=0;
   let slots:unknown[]=[];
+  let effects:(()=>unknown)[]=[];
   function position<T>(init:()=>T):[number,T] {
     const i=index++;
     if (!(i in slots)) slots[i]=init();
     return [i,slots[i] as T];
   }
   return {
-    restart(){index=0;slots=[];},
-    render(){index=0;},
+    restart(){index=0;slots=[];effects=[];},
+    render(){index=0;effects=[];},
+    useEffect(effect:()=>unknown){effects.push(effect);},
+    flushEffects(){for(const effect of effects)effect();},
     useRef<T>(value:T){return position(()=>({current:value}))[1];},
     useState<T>(init:T|(()=>T)){
       const [i,value]=position(()=>typeof init==="function" ? (init as ()=>T)() : init);
@@ -25,7 +28,7 @@ const hooks=vi.hoisted(()=>{
 vi.mock("react",async original=>({
   ...await original<typeof import("react")>(),
   useRef:hooks.useRef,useState:hooks.useState,
-  useMemo:(compute:()=>unknown)=>compute(),useEffect:()=>undefined,
+  useMemo:(compute:()=>unknown)=>compute(),useEffect:hooks.useEffect,
 }));
 
 type Node={type?:unknown;props?:Record<string,unknown>};
@@ -118,5 +121,43 @@ it("cancels an exact preview that resolves after the operator starts a new promp
   expect(cancel).toHaveBeenCalledTimes(1);
   expect(confirm).not.toHaveBeenCalled();
   expect(findByLabel(render(),"Command script (editable)").props?.value).toBe("");
+  expect(onRunCommand).not.toHaveBeenCalled();
+});
+
+it("keeps generated, unregistered model programs informational and never recycles them as manual scripts",async()=>{
+  const onRunCommand=vi.fn();
+  function render(){hooks.render();return TomoAIPanel({open:true,onClose:()=>{},onRunCommand});}
+  type(findByLabel(render(),"Natural-language plan prompt"),"build a six-floor twisted tower");
+  await click(findButton(render(),"Generate Plan"));
+  const proposal=render();
+  const readOnly=findByLabel(proposal,"AI model proposal (read-only)");
+  expect(readOnly.props?.readOnly).toBe(true);
+  expect(readOnly.props?.value).toMatch(/Tower|Rectangle|Extrude/i);
+  expect(findButton(proposal,"Run").props?.disabled).toBe(true);
+  type(readOnly,"Box Width=5 Depth=4 Height=3");
+  click(findButton(proposal,"Run"));
+  expect(onRunCommand).not.toHaveBeenCalled();
+  click(findButton(render(),"New manual script"));
+  expect(findByLabel(render(),"Command script (editable)").props?.value).toBe("");
+  type(findByLabel(render(),"Command script (editable)"),"ZoomExtents");
+  click(findButton(render(),"Run"));
+  expect(onRunCommand).toHaveBeenCalledTimes(1);
+  expect(onRunCommand).toHaveBeenCalledWith("ZoomExtents");
+});
+
+it("binds command-line AI aliases to the same read-only proposal boundary",()=>{
+  const onRunCommand=vi.fn();
+  const props={open:true,onClose:()=>{},onRunCommand,promptSignal:{
+    seq:1,prompt:"build a six-floor twisted tower",session:{},
+  }};
+  hooks.render();
+  TomoAIPanel(props);
+  hooks.flushEffects(); // Explicitly deliver the CLI prompt signal effect.
+  hooks.render();
+  const preview=TomoAIPanel(props);
+  expect(findByLabel(preview,"AI model proposal (read-only)").props?.value).toMatch(/Tower|Rectangle|Extrude/i);
+  const run=findButton(preview,"Run");
+  expect(run.props?.disabled).toBe(true);
+  click(run);
   expect(onRunCommand).not.toHaveBeenCalled();
 });
