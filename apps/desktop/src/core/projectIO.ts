@@ -1,7 +1,9 @@
-import { CANONICAL_PROJECT_SCHEMA_VERSION, REFERENCED_CANONICAL_PROJECT_SCHEMA_VERSION } from "./canonicalProjectSchema";
+import {
+  CANONICAL_PROJECT_SCHEMA_VERSION, MIXED_CANONICAL_PROJECT_SCHEMA_VERSION, REFERENCED_CANONICAL_PROJECT_SCHEMA_VERSION,
+} from "./canonicalProjectSchema";
 import { checkExactProjectKeys, checkRetainedDxfProjectKeys } from "./exactProjectKeys";
 import { readRetainedDxfAssets, type RetainedDxfAssets } from "../cad/retainedDxfArchive";
-import { canonicalEnvelope } from "../app/rhino/canonicalArchive";
+import { CANONICAL_CACHE_OWNER, canonicalEnvelope, mixedCanonicalEnvelope } from "../app/rhino/canonicalArchive";
 import type { CanonicalBody } from "../api/canonicalKernel";
 import { exactEnvelope, type ExactBox } from "../app/rhino/prismArchive";
 import { readBakeSource } from "./blueprint/bakeOwnership";
@@ -57,7 +59,7 @@ import type { SubDCage } from "./geometry/subd";
 export const TOMO3D_PROJECT_SCHEMA_VERSION = 2;
 export const EXACT_PROJECT_SCHEMA_VERSION = 3;
 export const MULTI_EXACT_PROJECT_SCHEMA_VERSION = 4;
-export { CANONICAL_PROJECT_SCHEMA_VERSION, REFERENCED_CANONICAL_PROJECT_SCHEMA_VERSION };
+export { CANONICAL_PROJECT_SCHEMA_VERSION, MIXED_CANONICAL_PROJECT_SCHEMA_VERSION, REFERENCED_CANONICAL_PROJECT_SCHEMA_VERSION };
 // Older readers must refuse instead of silently losing reference linework.
 export const RETAINED_DXF_PROJECT_SCHEMA_VERSION = 6;
 function exactSchema(value: unknown) {
@@ -129,8 +131,9 @@ export interface Tomo3DSubDCage { meshId: string; cage: SubDCage }
 export interface Tomo3DProjectFile {
   exactBodies?: ExactBox[];
   canonicalBodies?: CanonicalBody[];
+  canonicalDisplayIds?: string[];
   cadLineReferences?: RetainedDxfAssets;
-  schemaVersion: 2 | 3 | 4 | 5 | 6 | 8;
+  schemaVersion: 2 | 3 | 4 | 5 | 6 | 8 | 9;
   app: "TOMO3D";
   savedAt: string;
   name: string;
@@ -166,6 +169,7 @@ export interface Tomo3DProjectFile {
 export interface Tomo3DProjectState {
   exactBodies?: ExactBox[];
   canonicalBodies?: CanonicalBody[];
+  canonicalDisplayIds?: string[];
   cadLineReferences?: RetainedDxfAssets;
   name?: string;
   savedAt?: string;
@@ -878,6 +882,10 @@ function sanitizeSavedAt(value: unknown): string {
 /* build / serialize                                                   */
 /* ------------------------------------------------------------------ */
 
+function hasCanonicalCacheMarker(value:unknown) {
+  return Array.isArray(value) && value.some(mesh=>isRecord(mesh) && mesh[CANONICAL_CACHE_OWNER]!==undefined);
+}
+
 function buildProjectFrom(
   source: Record<string, unknown>,
   graphOverride?: unknown,
@@ -976,6 +984,22 @@ function buildProjectFrom(
   project.layers = trimLayerOwners(layers, meshes, curves, project.hiddenMeshIds ?? [], project.hiddenCurveIds ?? [],
     project.lockedMeshIds ?? [], project.lockedCurveIds ?? []);
   const version = source["schemaVersion"];
+  if (version===MIXED_CANONICAL_PROJECT_SCHEMA_VERSION || source["canonicalDisplayIds"]!==undefined) {
+    if (version!==undefined && version!==MIXED_CANONICAL_PROJECT_SCHEMA_VERSION)
+      throw Error("Canonical display bindings require numeric schemaVersion 9.");
+    const {canonicalBodies,canonicalDisplayIds}=mixedCanonicalEnvelope(
+      source["canonicalBodies"],source["canonicalDisplayIds"],project,{source,open:historyMode==="open"});
+    project.schemaVersion=MIXED_CANONICAL_PROJECT_SCHEMA_VERSION;
+    project.canonicalBodies=canonicalBodies;
+    project.canonicalDisplayIds=canonicalDisplayIds;
+    if (historyMode==="save") {
+      const owned=new Set(canonicalDisplayIds);
+      project.meshes=project.meshes.map(mesh=>owned.has(mesh.id)?{...mesh,[CANONICAL_CACHE_OWNER]:mesh.id}:mesh);
+    }
+    return project;
+  }
+  if (hasCanonicalCacheMarker(source["meshes"]))
+    throw Error("Canonical display ownership markers require schema 9.");
   const combined = version===REFERENCED_CANONICAL_PROJECT_SCHEMA_VERSION ||
     (version===undefined && source["canonicalBodies"]!==undefined && source["cadLineReferences"]!==undefined);
   if (combined) {
@@ -1121,8 +1145,9 @@ export function serializeTomo3DProject(
   state?: Tomo3DProjectState | Partial<Tomo3DProjectFile> | null,
 ): string {
   if (state && (state.cadLineReferences!==undefined || state.canonicalBodies!==undefined || state.exactBodies!==undefined ||
+      state.canonicalDisplayIds!==undefined || hasCanonicalCacheMarker(state.meshes) ||
       ("schemaVersion" in state && (state.schemaVersion===CANONICAL_PROJECT_SCHEMA_VERSION ||
-        state.schemaVersion===RETAINED_DXF_PROJECT_SCHEMA_VERSION ||
+        state.schemaVersion===MIXED_CANONICAL_PROJECT_SCHEMA_VERSION || state.schemaVersion===RETAINED_DXF_PROJECT_SCHEMA_VERSION ||
         state.schemaVersion===REFERENCED_CANONICAL_PROJECT_SCHEMA_VERSION || exactSchema(state.schemaVersion)))))
     return serializeTomo3DProjectStrict(state);
   try {
@@ -1194,17 +1219,22 @@ export function deserializeTomo3DProject(raw: string): Tomo3DDeserializeResult {
     // Only a missing version may use legacy graph detection. An explicit
     // malformed tag could otherwise lose unsupported data on the next Save.
     if (schemaVersion === null && Object.prototype.hasOwnProperty.call(parsed, "schemaVersion")) {
-      return { ok: false, error: "Invalid project schemaVersion (supported: 1, 2, exact 3/4/5, CAD references 6, and referenced canonical 8)." };
+      return { ok: false, error: "Invalid project schemaVersion (supported: 1, 2, exact 3/4/5, CAD references 6, referenced canonical 8, mixed canonical 9)." };
     }
 
+    const mixed=parsed["schemaVersion"]===MIXED_CANONICAL_PROJECT_SCHEMA_VERSION;
+    if (schemaVersion===MIXED_CANONICAL_PROJECT_SCHEMA_VERSION && (!mixed || app!==TOMO3D_PROJECT_APP))
+      return {ok:false,error:"Mixed canonical projects require numeric schemaVersion 9 and the TOMO3D app tag."};
+    if (Object.prototype.hasOwnProperty.call(parsed,"canonicalDisplayIds")!==mixed)
+      return {ok:false,error:"Numeric schemaVersion 9 requires canonicalDisplayIds and vice versa."};
     const combined=parsed["schemaVersion"]===REFERENCED_CANONICAL_PROJECT_SCHEMA_VERSION;
     if (schemaVersion===REFERENCED_CANONICAL_PROJECT_SCHEMA_VERSION && !combined)
       return {ok:false,error:"Referenced canonical projects require numeric schemaVersion 8."};
     if (combined && app!==TOMO3D_PROJECT_APP)
       return {ok:false,error:"Referenced canonical projects require the TOMO3D app tag."};
-    const canonical=combined || parsed["schemaVersion"]===CANONICAL_PROJECT_SCHEMA_VERSION;
+    const canonical=mixed || combined || parsed["schemaVersion"]===CANONICAL_PROJECT_SCHEMA_VERSION;
     if (Object.prototype.hasOwnProperty.call(parsed,"canonicalBodies")!==canonical)
-      return {ok:false,error:"Numeric schemaVersion 5 or 8 requires canonicalBodies and vice versa."};
+      return {ok:false,error:"Numeric schemaVersion 5, 8 or 9 requires canonicalBodies and vice versa."};
     const exact = exactSchema(parsed["schemaVersion"]);
     if (Object.prototype.hasOwnProperty.call(parsed,"exactBodies") !== exact) {
       return {ok:false,error:"Unsupported project: numeric schemaVersion 3/4 requires exactBodies and vice versa."};
@@ -1213,7 +1243,7 @@ export function deserializeTomo3DProject(raw: string): Tomo3DDeserializeResult {
     if (Object.prototype.hasOwnProperty.call(parsed,"cadLineReferences")!==retained ||
         (schemaVersion===RETAINED_DXF_PROJECT_SCHEMA_VERSION && !retained))
       return {ok:false,error:"Numeric schemaVersion 6 or 8 requires cadLineReferences and vice versa."};
-    if (canonical || exact) checkExactProjectKeys(raw);
+    if (canonical || exact) checkExactProjectKeys(raw,mixed);
     if (retained) checkRetainedDxfProjectKeys(raw);
     if (schemaVersion === TOMO3D_PROJECT_SCHEMA_VERSION || exact || canonical || retained) {
       if (typeof app === "string" && app.length > 0 && !isTomo3DProjectApp(app)) {
@@ -1272,7 +1302,7 @@ export function deserializeTomo3DProject(raw: string): Tomo3DDeserializeResult {
       ok: false,
       error: `Unsupported TOMO3D project schemaVersion ${String(
         parsed["schemaVersion"],
-      )} (supported: 1, 2, exact 3/4/5, CAD references 6, and referenced canonical 8).`,
+      )} (supported: 1, 2, exact 3/4/5, CAD references 6, referenced canonical 8, mixed canonical 9).`,
     };
   } catch (e) {
     return {

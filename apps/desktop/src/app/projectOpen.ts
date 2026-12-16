@@ -1,4 +1,5 @@
 import type { Tomo3DProjectFile } from "../core/projectIO";
+import { MIXED_CANONICAL_PROJECT_SCHEMA_VERSION } from "../core/canonicalProjectSchema";
 import type { SketchRectangleOwners } from "./sketchRectangleOwners";
 
 type DocumentStamp = { session: object; revision: number; graph: object };
@@ -39,6 +40,9 @@ function claimsProject(raw: string, isProjectApp: (value: unknown) => boolean): 
     return !!root && typeof root === "object" && !Array.isArray(root) &&
       (isProjectApp(root.app) || Object.prototype.hasOwnProperty.call(root, "exactBodies") ||
         Object.prototype.hasOwnProperty.call(root, "canonicalBodies") ||
+        Object.prototype.hasOwnProperty.call(root, "canonicalDisplayIds") ||
+        (typeof root.schemaVersion==="string" || typeof root.schemaVersion==="number") &&
+          Number(root.schemaVersion)===MIXED_CANONICAL_PROJECT_SCHEMA_VERSION ||
         Object.prototype.hasOwnProperty.call(root, "cadLineReferences"));
   } catch {
     return false;

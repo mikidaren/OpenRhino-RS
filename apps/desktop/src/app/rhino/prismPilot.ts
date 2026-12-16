@@ -59,7 +59,7 @@ async function canonical(request:CanonicalRequest,layer:string):Promise<Output>{
       request.op==="resizeFace"?" · "+request.faceId:"")};
 }
 
-function canonicalPart(result:Extract<CanonicalReply,{ok:true}>,layer:string) {
+export function canonicalPart(result:Extract<CanonicalReply,{ok:true}>,layer:string) {
   const {body,localTopology:{shellId,volume},localMesh,triangleFaceIds}=result;
   const point=({x,y,z}:{x:number;y:number;z:number}):Pt=>[x,y,z];
   const {origin,x_axis,y_axis,normal}=body.placement;

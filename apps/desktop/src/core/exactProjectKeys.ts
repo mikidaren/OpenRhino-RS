@@ -1,8 +1,9 @@
 // Call only after JSON.parse has validated syntax. Its object (and even a
 // reviver) sees only the last value of each key. Check the original spelling
 // before accepting document ownership, without rebuilding the mesh arrays.
-export function checkExactProjectKeys(raw: string): void {
-  checkAuthorityKeys(raw, new Set(["canonicalBodies","exactBodies"]), "exact");
+export function checkExactProjectKeys(raw: string, mixed = false): void {
+  checkAuthorityKeys(raw, new Set(mixed
+    ? ["canonicalBodies","canonicalDisplayIds","meshes"] : ["canonicalBodies","exactBodies"]), "exact");
 }
 
 export function checkRetainedDxfProjectKeys(raw: string): void {

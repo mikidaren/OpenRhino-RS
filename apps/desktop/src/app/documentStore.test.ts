@@ -118,3 +118,77 @@ it("publishes imported geometry with visibility in the same subscriber snapshot 
   store.commit({exactRegistry:null,sceneMeshes:[],sceneCurves:[]},read,noop,"replace");
   expect(store.getSnapshot()).toMatchObject({hiddenMeshIds:[],hiddenCurveIds:[],deletedMeshIds:[]});
 });
+
+function mixedFixture() {
+  const exactCache=mesh("precise");
+  const owner:Parameters<typeof ExactDocumentRegistry.from>[0][number]={
+    shellId:"precise",volume:6,triangleFaceIds:Array(12).fill("top"),
+    archive:{version:"canonical",body:{
+      format:"tomo.brep/1",shell:{id:"precise",topFace:"top",faces:["top"]},
+      placement:{origin:{x:0,y:0,z:0},normal:{x:0,y:0,z:1},
+        x_axis:{x:1,y:0,z:0},y_axis:{x:0,y:1,z:0}},
+      vertices:[],edges:[],coedges:[],loops:[],faces:[],
+    }},
+  };
+  const ordinary=mesh("legacy");
+  const line={id:"drawing",kind:"Line" as const,closed:false,points:[{x:1,y:2,z:0},{x:4,y:2,z:0}]};
+  const store=new DocumentStore<number>();
+  store.commit({exactRegistry:null,sceneMeshes:[ordinary],sceneCurves:[line]},read,noop,"replace");
+  const registry=ExactDocumentRegistry.fromMixed([owner]);
+  expect(store.commit({exactRegistry:registry,sceneMeshes:[ordinary,exactCache]},read,noop)).toBe(true);
+  return {store,ordinary,exactCache,line,registry};
+}
+
+it("detaches nested ordinary positions and indices in a mixed history without replacing the exact bindings",()=>{
+  const {store,ordinary,exactCache,line,registry}=mixedFixture();
+  const before=structuredClone(ordinary);
+  const next=structuredClone(ordinary);
+  next.positions[0]![0]+=1;
+  next.indices[0]=next.indices[1]!;
+  const nextExpected=structuredClone(next);
+  const editedLine=structuredClone(line);
+  editedLine.points[0]!.x+=1;
+  const session=store.session;
+  const owner=registry.get("precise");
+  const revisions=[store.revision];
+  expect(store.commit({sceneMeshes:[next,exactCache],sceneCurves:[editedLine]},read,noop)).toBe(true);
+  revisions.push(store.revision);
+  // These aliases survived from a legacy mutable tool after the history capture.
+  ordinary.positions[0]![0]+=100;
+  ordinary.indices[0]=99;
+  line.points[0]!.x+=100;
+  expect(store.undo(read,noop)).toBe(true);
+  revisions.push(store.revision);
+  const undo=store.getSnapshot();
+  expect(undo.sceneMeshes[0]!.positions).toEqual(before.positions);
+  expect(undo.sceneMeshes[0]!.indices).toEqual(before.indices);
+  expect(undo.sceneCurves[0]!.points[0]!.x).toBe(1);
+  expect(undo.sceneMeshes[1]).toBe(exactCache);
+  expect(undo.exactRegistry?.get("precise")).toBe(owner);
+  expect(Object.isFrozen(exactCache.positions[0])).toBe(true);
+
+  next.positions[0]![0]+=100;
+  next.indices[0]=77;
+  editedLine.points[0]!.x+=100;
+  expect(store.redo(read,noop)).toBe(true);
+  revisions.push(store.revision);
+  expect(store.getSnapshot().sceneMeshes[0]!.positions).toEqual(nextExpected.positions);
+  expect(store.getSnapshot().sceneMeshes[0]!.indices).toEqual(nextExpected.indices);
+  expect(store.getSnapshot().sceneCurves[0]!.points[0]!.x).toBe(2);
+  expect(store.getSnapshot().sceneMeshes[1]).toBe(exactCache);
+  expect(store.getSnapshot().exactRegistry?.get("precise")).toBe(owner);
+  expect(store.session).toBe(session);
+  expect(revisions).toEqual([2,3,4,5]);
+});
+
+it("refuses an ordinary edit replacing a canonical cache or silently demoting it",()=>{
+  const {store,ordinary,exactCache}=mixedFixture();
+  const snapshot=store.getSnapshot(), {revision,marker}=store;
+  const publish=vi.fn();
+  expect(store.commit({sceneMeshes:[mesh("precise",2),ordinary]},read,publish)).toBe(false);
+  expect(store.commit({sceneMeshes:[ordinary]},read,publish)).toBe(false);
+  expect(store.commit({exactRegistry:null,sceneMeshes:[ordinary,exactCache]},read,publish)).toBe(false);
+  expect(store.getSnapshot()).toBe(snapshot);
+  expect([store.revision,store.marker]).toEqual([revision,marker]);
+  expect(publish).not.toHaveBeenCalled();
+});
