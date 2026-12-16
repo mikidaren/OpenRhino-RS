@@ -231,6 +231,7 @@ import { captureBooleanPair, verifiedSolidBooleanResult } from "./app/rhino/bool
 import { MeshCsgEmptyResult } from "./core/geometry/meshCsgEmpty";
 import { captureMeshTargets } from "./app/rhino/meshTargets";
 import { beginFaceCopy } from "./app/rhino/faceCopyEdit";
+import { mixedSelName } from "./app/rhino/mixedSelName";
 import { explicitCanonicalExtrusion } from "./app/rhino/explicitCanonicalExtrusion";
 import { canonicalPushPullInput } from "./app/rhino/canonicalPushPullInput";
 import { rhinoFaceEditOwner } from "./app/rhino/faceEditOwner";
@@ -3764,8 +3765,8 @@ export default function App() {
     interactiveSessionRef.current=ready;
     setInteractiveSession(ready);
     log("info",rhinoOptionsRef.current.appearance.language==="zh-CN"
-      ? "SuperLine：请选择新的起点。空格切回选择。"
-      : "SuperLine: pick a new start point. Space returns to Select.");
+      ? "SuperLine：请选择新的起点。Esc 或空格切回选择。"
+      : "SuperLine: pick a new start point. Esc or Space returns to Select.");
   },[cancelInteractiveSession,log]);
 
   useEffect(()=>{
@@ -6373,7 +6374,7 @@ export default function App() {
         }
         return;
       }
-      if (!ordinaryMixedPushPull && exactRegistry.current && !(canonicalBoxExperiment && name==="TomoAI") && !/^(Undo|Redo|Save|SaveAs|Open|What|Volume|Area|Top|Front|Right|Perspective|ZoomExtents|Zoom|SelAll|SelNone|Lock|Unlock|UnlockAll|Hide|Show|ExportSKP)$/i.test(name)) {
+      if (!ordinaryMixedPushPull && !(name==="SelName" && faceRegistry?.scope==="mixed") && exactRegistry.current && !(canonicalBoxExperiment && name==="TomoAI") && !/^(Undo|Redo|Save|SaveAs|Open|What|Volume|Area|Top|Front|Right|Perspective|ZoomExtents|Zoom|SelAll|SelNone|Lock|Unlock|UnlockAll|Hide|Show|ExportSKP)$/i.test(name)) {
         log("error", name === "ExportSTEP" ? exactStepIssue : "Exact solids: use ExactResize on a picked face; mesh commands disabled.");
         return;
       }
@@ -9783,6 +9784,32 @@ export default function App() {
         return;
       }
       if (name === "SelName") {
+        const owned=exactRegistry.current;
+        if (owned?.scope==="mixed") {
+          if (exactEditSubmitting() || interactiveSessionRef.current || groupEditCtxRef.current) return;
+          const raw=(findOptString(options, ["Name", "Pattern"]) ?? parsed.rawArgs).trim();
+          const scene=documentStore.getSnapshot();
+          const result=mixedSelName({
+            registry:owned,meshes:scene.sceneMeshes,curves:scene.sceneCurves,layers:layersRef.current,
+            blockedMeshes:new Set([...hiddenMeshIdsRef.current,...lockedMeshIdsRef.current,...deletedMeshIdsRef.current]),
+            blockedCurves:new Set([...hiddenCurveIdsRef.current,...lockedCurveIdsRef.current]),
+          },raw);
+          if (result.kind!=="picked") {
+            log("info",result.kind==="ambiguous"?"SelName: several objects share this name. Use a unique object ID.":
+              "SelName: enter the unique full name or ID of a visible, unlocked scene object.");
+            return;
+          }
+          if (!sameCadSelection(selectedMeshIdsRef.current,selectedCurveIdsRef.current,result.meshIds,result.curveIds) ||
+              subObjectRef.current || physicalEdgeRef.current.length || nativeSubDSelectionRef.current.length) {
+            rememberSelection();
+            exactPreviewCancel();
+            selectComponents([]); physicalEdgeRef.current=[]; setPhysicalEdgeSelection([]);
+            selectedMeshIdsRef.current=result.meshIds; setSelectedMeshIds(result.meshIds);
+            selectedCurveIdsRef.current=result.curveIds; setSelectedCurveIds(result.curveIds);
+          }
+          log("result",`SelName “${raw}”: 1 object(s) selected.`);
+          return;
+        }
         const pattern = (findOptString(options, ["Name", "Pattern"]) ?? parsed.rawArgs).trim().toLowerCase();
         if (!pattern) {
           const names = [
@@ -12461,7 +12488,7 @@ export default function App() {
           (suggestion ? ` Did you mean ${suggestion.name}?` : ""),
       );
     },
-    [canonicalBoxExperiment,prepareExactBox,prepareExactExtrusion,applyLayerIsolation, beginEdgeFilter, cancelEdgeFilter, advanceEdgeFilter, interactiveSession, finishChain, liveChainCage, subDPostSelectKind, beginKnife, beginMatch, beginRevolve, cancelInteractiveSession, subDSelectionMode, syncNativeSubDSelection, stopSubDPostSelect,
+    [canonicalBoxExperiment,prepareExactBox,prepareExactExtrusion,exactEditSubmitting,exactPreviewCancel,selectComponents,applyLayerIsolation, beginEdgeFilter, cancelEdgeFilter, advanceEdgeFilter, interactiveSession, finishChain, liveChainCage, subDPostSelectKind, beginKnife, beginMatch, beginRevolve, cancelInteractiveSession, subDSelectionMode, syncNativeSubDSelection, stopSubDPostSelect,
       applyInteractiveOutcome, arraySources, prepareMove,
       aids,
       bakeTransformed,
@@ -13948,6 +13975,14 @@ export default function App() {
     flushSync(() => setFocusRequest((prev) => ({ seq: (prev?.seq ?? 0) + 1, seedText: seed })));
   }, []);
 
+  const cancelInteractiveStep = useCallback(() => {
+    const interactive=interactiveSessionRef.current;
+    if (interactive?.sketchPencil && interactive.pickedPoints.length===0) {
+      cancelInteractiveSession(rhinoOptionsRef.current.appearance.language==="zh-CN"
+        ? "SuperLine：已返回选择。" : "SuperLine: returned to Select.",true);
+    } else escapeInteractiveSession();
+  },[cancelInteractiveSession,escapeInteractiveSession]);
+
   const handleEscape = useCallback(() => {
     if(sketchUpObjectPaintLease.current){stopSketchUpObjectPaint();return;}
     if (sketchUpMaterialPickLease.current) {stopSketchUpMaterialPick();return;}
@@ -13963,7 +13998,7 @@ export default function App() {
       stopSubDPostSelect();syncNativeSubDSelection([]);return;
     }
     if (interactiveSessionRef.current) {
-      escapeInteractiveSession();
+      cancelInteractiveStep();
       return;
     }
     if (activePrompt) {
@@ -13997,7 +14032,7 @@ export default function App() {
     }
     selectedMeshIdsRef.current = [];
     setSelectedMeshIds([]);
-  }, [activePrompt, cancelPendingExplicitEdits, cancelInteractiveSession, escapeInteractiveSession, cancelPrompt, closeMmb, layoutOpen, mmbOpen, namedViewsOpen, optionsOpen, shortcutsOpen, finishChain, stopSubDPostSelect, syncNativeSubDSelection, handleClearSubObject, handleExitGroupEdit, stopSketchUpMaterialPick, stopSketchUpObjectPaint]);
+  }, [activePrompt, cancelPendingExplicitEdits, cancelInteractiveSession, cancelInteractiveStep, cancelPrompt, closeMmb, layoutOpen, mmbOpen, namedViewsOpen, optionsOpen, shortcutsOpen, finishChain, stopSubDPostSelect, syncNativeSubDSelection, handleClearSubObject, handleExitGroupEdit, stopSketchUpMaterialPick, stopSketchUpObjectPaint]);
 
   const handleDeleteSmart = useCallback(() => {
     if(interactiveSessionRef.current?.commandName==="ComponentInsert"){
@@ -14147,6 +14182,7 @@ export default function App() {
   };
 
   /* ---------------- global Rhino keyboard shortcuts + type-to-command ---------------- */
+  const pencilEscapeHeld=useRef(false);
   useEffect(() => {
     let cancelledWallKey = "";
     const onKey = (e: KeyboardEvent) => {
@@ -14313,6 +14349,9 @@ export default function App() {
       }
       if (isEscape) {
         e.preventDefault();
+        // A held Pencil Escape cannot exit the next state or clear saved picks.
+        if (e.repeat && (pencilEscapeHeld.current || interactiveSessionRef.current?.sketchPencil)) return;
+        if (!e.repeat) pencilEscapeHeld.current=!!interactiveSessionRef.current?.sketchPencil;
         a.escape();
         return;
       }
@@ -15126,7 +15165,7 @@ export default function App() {
         interactiveSession={interactiveSession}
         onInteractiveText={handleInteractiveText}
         onInteractiveOptionClick={handleInteractiveOptionClick}
-        onInteractiveCancel={revolveUI.active ? revolveUI.cancel : escapeInteractiveSession}
+        onInteractiveCancel={revolveUI.active ? revolveUI.cancel : cancelInteractiveStep}
       />
 
       {NativeBoxDevPanel && !isTauri && interactionProfile==="rhino" &&
