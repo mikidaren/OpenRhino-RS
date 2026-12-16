@@ -1,3 +1,5 @@
+type Members = {meshIds?:readonly string[]; curveIds?:readonly string[]};
+type LayerMask = {name:string; layerLocked?:Members; layerHidden?:Members};
 type PickInput = {
   id: string;
   mode: "replace" | "add" | "toggle" | "remove";
@@ -6,13 +8,22 @@ type PickInput = {
   edit: unknown;
   meshes: readonly {id:string; layer?:string}[];
   curves: readonly {id?:string; layer?:string}[];
-  layers: readonly {name:string; layerLocked?:unknown; layerHidden?:unknown}[];
+  layers: readonly LayerMask[];
   blocked: readonly string[];
   selectedMeshIds: readonly string[];
   selectedCurveIds: readonly string[];
 };
 
 type Selection = {blocked:true} | {blocked:false; selectedMeshIds:string[]; selectedCurveIds:string[]};
+
+/** Layer badges describe owned object marks, not a blanket layer ban.
+ * Real per-object hidden/locked IDs are also passed in blocked. A legacy
+ * malformed mask with no ownership arrays remains conservative. */
+function maskedMember(layers:readonly LayerMask[],layer:string|undefined,id:string,kind:keyof Members) {
+  const key=(layer||"Default").toLowerCase();
+  return layers.some(entry=>entry.name.toLowerCase()===key&&[entry.layerHidden,entry.layerLocked].some(mask=>
+    mask&&((!mask.meshIds&&!mask.curveIds)||mask[kind]?.includes(id))));
+}
 
 /** A single viewport click emits only its winning kind. Resolve a mixed group
  * once, before publishing either selection. A standalone replacement may also
@@ -26,14 +37,13 @@ export function mixedGroupPick(input: PickInput): Selection | null {
   const members = new Set(owners.flatMap(group => group.ids));
   const meshes: string[] = [], curves: string[] = [];
   const seen = new Set<string>();
-  const masked = new Set(input.layers.filter(l => l.layerHidden || l.layerLocked).map(l => l.name.toLowerCase()));
   const blocked = new Set(input.blocked);
-  for (const [objects, ids] of [[input.meshes, meshes], [input.curves, curves]] as const) {
+  for (const [objects, ids, kind] of [[input.meshes, meshes, "meshIds"], [input.curves, curves, "curveIds"]] as const) {
     for (const {id, layer} of objects) {
       if (!id || !members.has(id)) continue;
       if (seen.has(id)) return {blocked:true};
       seen.add(id);
-      if (masked.has((layer || "Default").toLowerCase())) blocked.add(id);
+      if (maskedMember(input.layers,layer,id,kind)) blocked.add(id);
       ids.push(id);
     }
   }
@@ -64,7 +74,6 @@ function replaceStandalone(input: PickInput): Selection | null {
   const mesh = input.meshes.filter(item => item.id === id);
   const curve = input.curves.filter(item => item.id === id);
   if (mesh.length + curve.length !== 1) return null;
-  const layer = (mesh[0]?.layer || curve[0]?.layer || "Default").toLowerCase();
-  if (input.layers.some(l => l.name.toLowerCase() === layer && (l.layerHidden || l.layerLocked))) return null;
+  if (maskedMember(input.layers,mesh[0]?.layer||curve[0]?.layer,id,mesh.length?"meshIds":"curveIds")) return null;
   return { blocked:false, selectedMeshIds:mesh.length ? [id] : [], selectedCurveIds:curve.length ? [id] : [] };
 }

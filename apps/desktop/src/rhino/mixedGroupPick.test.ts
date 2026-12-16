@@ -75,3 +75,19 @@ it("replaces the mixed-type arrival receipt after SKP import or SelLast", () => 
     blocked:false, selectedMeshIds:[], selectedCurveIds:["prior"],
   });
 });
+
+it("uses per-object tag ownership, not the layer badge, for grouped and standalone hits",()=>{
+  const layers=[
+    {name:"Parts",layerLocked:{meshIds:["other-part"],curveIds:[]}},
+    {name:"Details",layerHidden:{meshIds:[],curveIds:["other-detail"]}},
+  ];
+  expect(mixedGroupPick({...click,layers,blocked:["other-part","other-detail"]})).toEqual({
+    blocked:false,selectedMeshIds:["panel","seat"],selectedCurveIds:["rail"],
+  });
+  const meshes=click.meshes.map(m=>m.id==="old"?{...m,layer:"Parts"}:m);
+  expect(mixedGroupPick({...click,layers,id:"old",meshes})).toEqual({
+    blocked:false,selectedMeshIds:["old"],selectedCurveIds:[],
+  });
+  expect(mixedGroupPick({...click,layers,blocked:["seat"]})).toEqual({blocked:true});
+  expect(mixedGroupPick({...click,layers:[{name:"Parts",layerLocked:{meshIds:["seat"],curveIds:[]}}]})).toEqual({blocked:true});
+});
