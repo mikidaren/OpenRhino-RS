@@ -1563,7 +1563,8 @@ export function cadDocumentToScene(doc: CadParsedDocument, options?: CadImportOp
       closed,
       kind: e.kind === "LINE" ? "Line" : e.kind === "CIRCLE" ? "Circle" :
         // A deformed arc keeps its exact sampled path but must not advertise a circular center.
-        e.kind === "ARC" && isCircularArcPlane(e.arcAxes) ? "Arc" : "Polyline",
+        e.kind === "ARC" ? "Arc" : "Polyline",
+      ...(e.kind === "ARC" && !isCircularArcPlane(e.arcAxes) ? { cadNonCircularArc:true as const } : {}),
       name: id,
     });
   };
@@ -1886,7 +1887,7 @@ export function exportSceneToDxf(
       ? raw.map((p: any) => toP3(p))
       : [];
     if (pts.length < 2) continue;
-    const typed = (c.kind === "Circle" && c.closed) || (c.kind === "Arc" && !c.closed);
+    const typed = (c.kind === "Circle" && c.closed) || (c.kind === "Arc" && !c.closed && !c.cadNonCircularArc);
     const circle = typed && scale > 0 ? circularSamples(pts, !!c.closed, ep) : null;
     if (circle) {
       const [x,y,z] = circle.origin;
