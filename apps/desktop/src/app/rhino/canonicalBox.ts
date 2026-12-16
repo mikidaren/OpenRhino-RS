@@ -1,4 +1,5 @@
 import {runCanonical,type CanonicalPlane,type CanonicalReply,type CanonicalRequest} from "../../api/canonicalKernel";
+import {isCertifiedRetainedDxf} from "../../cad/retainedDxfSeal";
 import type {TriMeshData} from "../../types/blueprint";
 import type {DocumentStore} from "../documentStore";
 import {uid} from "../sceneHelpers";
@@ -27,8 +28,11 @@ export type CanonicalBoxHost=Readonly<{
 }>;
 
 function allowed({scene,layer,writable,relations}:CanonicalBoxContext) {
+  const fixedReference=scene.cadLineReferences;
+  const referenceCompatible=!fixedReference.length ||
+    (scene.exactRegistry?.scope!=="exclusive" && isCertifiedRetainedDxf(fixedReference));
   return Boolean(writable && layer && mixedCanonicalIndependent(relations) &&
-    !scene.cadLineReferences.length && !scene.sketchRectangleOwners.length &&
+    referenceCompatible && !scene.sketchRectangleOwners.length &&
     !scene.exactRegistry?.projectBodies().exactBodies);
 }
 
