@@ -219,11 +219,26 @@ fn decode<T: DeserializeOwned + Serialize>(input: &str, raw: Value) -> Result<T,
     }
     let Record { body }: Record<T> =
         serde_json::from_str(input).map_err(|_| Failure::InvalidBody)?;
+    checked_record(body, raw)
+}
+
+fn checked_record<T: Serialize>(body: T, raw: Value) -> Result<T, Failure> {
     let canonical = serde_json::to_value(&body).map_err(|_| Failure::InvalidBody)?;
     if !same_body(&raw, &canonical) {
         return Err(Failure::InvalidBody);
     }
     Ok(body)
+}
+
+impl BrepBody {
+    /// Read one named archive without a command envelope. As in `read`, parse
+    /// the original bytes first so an intermediate JSON map cannot hide duplicates.
+    pub fn from_archive_json(input: &str) -> super::Result<Self> {
+        let invalid = PrismError::InvalidShell;
+        let body: Self = serde_json::from_str(input).map_err(|_| invalid)?;
+        let raw = serde_json::from_str(input).map_err(|_| invalid)?;
+        checked_record(body, raw).map_err(|_| invalid)
+    }
 }
 
 // Omission permits a default. Explicit null must not remove a hole or pose.
