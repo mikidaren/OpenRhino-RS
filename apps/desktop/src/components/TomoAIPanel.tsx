@@ -275,7 +275,7 @@ function generateLegacyTomoAIScript(prompt: string): string[] {
  */
 function localPlanScript(prompt:string, plan:ReturnType<typeof planTomoAiLocal>):string[] {
   if (asksToMove(prompt) || plan.needsDrawingInput || plan.needsBoxDimensions) return [];
-  return plan.commands.length > 0 ? plan.commands : generateLegacyTomoAIScript(prompt);
+  return plan.commands;
 }
 export function generateTomoAIScript(prompt: string): string[] {
   return localPlanScript(prompt,planTomoAiLocal(prompt,BUILTIN_TOMO_SKILLS));
@@ -867,7 +867,7 @@ export function TomoAIPanel({
         setDrawing(prepareDrawing(""));
       }
       setStatus(localCandidate ? null : drawingNotice ??
-        (plan.needsBoxDimensions ? simpleBoxDimensionHint(zh) : null) ??
+        (!plan.commands.length ? plan.summary : null) ??
         (asksToMove(promptSignal.prompt) ? moveHelpFor(promptSignal.prompt) : zh ? "已按指令生成脚本 — 点击 Run 执行。" : "Script generated from command — press Run to execute."));
     }
     // Surface the generated preview for a new AI command invocation.
@@ -1013,7 +1013,7 @@ export function TomoAIPanel({
       const usedMeta = TOMO_AI_PROVIDERS[plan.providerUsed] ?? providerMeta;
       const usedLabel = zh ? usedMeta.labelZh : usedMeta.labelEn;
       setStatus(
-        plan.usedFallback
+        !plan.commands.length ? plan.summary : plan.usedFallback
           ? zh
             ? `「${usedLabel}」不可用，已回退到本地规划引擎。`
             : `${usedLabel} unavailable — fell back to the local planner.`
