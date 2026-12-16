@@ -19,6 +19,7 @@ import { stageSeparateInsert } from "./app/memberInsert";
 import { stageBlockAppearance } from "./app/blockAppearance";
 import { stageBlockMoves } from "./app/blockMove";
 import { stageCurveBlockMoves } from "./app/curveBlockMove";
+import { stageBlockDeletion } from "./app/blockDeletion";
 import { stageExactDelete } from "./app/rhino/exactDelete";
 import { planGlobalSelection, planLastSelection } from "./app/globalSelection";
 import { captureCadSelection, sameCadSelection } from "./app/captureCadSelection";
@@ -9155,6 +9156,16 @@ export default function App() {
         const selected = selectedMeshIdsRef.current;
         if (refuseRectangleLegacyEdit(name,selected)) return;
         const selectedCurves = selectedCurveIdsRef.current;
+        const occupied = new Set([...hiddenMeshIdsRef.current, ...lockedMeshIdsRef.current,
+          ...hiddenCurveIdsRef.current, ...lockedCurveIdsRef.current]);
+        const blocksBefore = blockInstancesRef.current;
+        const deletion = stageBlockDeletion(blocksBefore, new Set([...selected,...selectedCurves]), occupied);
+        if (!deletion.ok) {
+          log("error", rhinoOptionsRef.current.appearance.language === "zh-CN"
+            ? "Delete：请选中完整且未锁定、未隐藏的图块。未删除任何对象。"
+            : "Delete: select a complete, unlocked and visible block. Nothing was deleted.");
+          return;
+        }
         const selectedLight = selectedLightIdRef.current;
         const selectedAnnotation = selectedAnnotationIdRef.current;
         if (selectedLight) {
@@ -9183,13 +9194,14 @@ export default function App() {
         const curveSet = new Set(selectedCurves);
         const nextScene = sceneMeshesRef.current.filter((m) => !selSet.has(m.id));
         const nextDeleted = Array.from(new Set([...deletedMeshIdsRef.current, ...selected]));
-        commit({
+        if (!commit({
           sceneMeshes: nextScene,
           sceneCurves: sceneCurvesRef.current.filter((c) => !curveSet.has(c.id ?? "")),
           deletedMeshIds: nextDeleted,
+          ...(deletion.instances !== blocksBefore ? {blockInstances:deletion.instances} : {}),
           selectedMeshIds: [],
           selectedCurveIds: [],
-        });
+        })) return;
         log("result", `Delete: removed ${selected.length + selectedCurves.length} object(s). Undo (Ctrl+Z) restores them.`);
         return;
       }
