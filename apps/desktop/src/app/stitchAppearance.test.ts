@@ -4,7 +4,7 @@ import {refreshSubD} from "./rhino/refreshSubD";
 import {subdCageToMesh,type SubDCage} from "../core/geometry/subd";
 import {seamCurves} from "../core/geometry/subdSeams";
 import {defaultArchProps} from "../rhino/arch";
-import {serializeOpenRhinoProjectStrict as save,deserializeOpenRhinoProject as read} from "../core/projectIO";
+import {serializeTomo3DProjectStrict as save,deserializeTomo3DProject as read} from "../core/projectIO";
 
 function pair(){
   const cages=new Map<string,SubDCage>(["a","b"].map((id,x)=>[id,{

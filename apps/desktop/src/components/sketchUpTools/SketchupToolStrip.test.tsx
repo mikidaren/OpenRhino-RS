@@ -1,0 +1,47 @@
+import {expect,it,vi} from "vitest";
+import {renderToStaticMarkup} from "react-dom/server";
+import {findCommandSpec} from "../../rhino/commands";
+import {SketchupToolStrip} from "../SketchupToolStrip";
+import {SKETCHUP_MAIN_TOOL_GROUPS,SKETCHUP_SECONDARY_TOOL_GROUPS,SKETCHUP_TOOL_PRESETS} from "./sketchupToolCatalog";
+
+const left=SKETCHUP_MAIN_TOOL_GROUPS.flatMap(g=>g.tools);
+const right=SKETCHUP_SECONDARY_TOOL_GROUPS.flatMap(g=>g.tools);
+it("keeps the verified twenty tool pairs and uses only real command names",()=>{
+  expect(left).toHaveLength(40);
+  expect(left.slice(0,6).map(t=>t.id)).toEqual(["select","lasso","paint","eraser","component","tag"]);
+  expect(left.slice(38).map(t=>t.id)).toEqual(["look","section"]);
+  expect(right.slice(0,4).map(t=>t.id)).toEqual(["grid","dots","library","model"]);
+  const mapped=[...left,...right].flatMap(t=>"command"in t?[t.command]:[]);
+  for(const cmd of [...mapped,...Object.values(SKETCHUP_TOOL_PRESETS).flatMap(list=>list.map(({command})=>command))])expect(findCommandSpec(cmd)?.name,cmd).toBe(cmd);
+  expect(right.flatMap(t=>"command"in t?[t.command]:[])).toEqual(["BooleanIntersection","BooleanUnion"]);
+});
+it("does not arm unidentified or order-sensitive tools; materials falls back truthfully",()=>{
+  const base={language:"en" as const,activeCommand:"Rectangle",onRunCommand:vi.fn(),onSelect:vi.fn()};
+  const html=renderToStaticMarkup(<SketchupToolStrip {...base} onProperties={()=>{}}/>);
+  expect(html).toMatch(/data-sketchup-tool="rectangle"[^>]*aria-pressed="true"/);
+  expect(html).toMatch(/data-sketchup-tool="subtract"[^>]*aria-disabled="true"[^>]*disabled=""/);
+  expect(html).toMatch(/data-sketchup-tool="letters"[^>]*aria-disabled="true"/);
+  expect(html).toContain("Open the existing Properties panel; does not paint faces.");
+  const materials=renderToStaticMarkup(<SketchupToolStrip {...base} onMaterials={()=>{}} onProperties={()=>{}}/>);
+  expect(materials).toContain("Open Materials; does not paint on click.");
+  expect(materials).not.toContain("Open the existing Properties panel");
+  expect(base.onRunCommand).not.toHaveBeenCalled();
+});
+
+it("offers reversible view/work-plane choices and never writes an angle on the initial click",()=>{
+  const lookup=(id:string)=>left.find(tool=>tool.id===id);
+  expect(lookup("orbit")).toMatchObject({preset:"camera"});
+  expect(lookup("axes")).toMatchObject({preset:"cplane"});
+  expect(lookup("zoom")).toMatchObject({command:"ZoomSelected"});
+  expect(lookup("angle")).toMatchObject({command:"DimAngle"});
+  expect(findCommandSpec("DimAngle")?.interactive).toBe(true);
+  for(const id of ["lasso","pan","fov","zoomWindow","previous","walk"]) expect(lookup(id)).toHaveProperty("unavailable");
+});
+
+
+it("opens a native Components dialog rather than inserting a fallback definition",()=>{
+  const callbacks={onPrepareComponents:()=>({entries:[],canCreate:false,create:vi.fn(),choose:vi.fn()})};
+  const markup=renderToStaticMarkup(<SketchupToolStrip language="en" activeCommand="ComponentInsert" onRunCommand={vi.fn()} onSelect={vi.fn()} {...callbacks}/>);
+  expect(markup).toMatch(/data-sketchup-tool="component"[^>]*aria-label="Components"[^>]*aria-haspopup="dialog"[^>]*aria-pressed="true"/);
+  expect(markup).not.toMatch(/data-sketchup-tool="component"[^>]*data-command="(?:Block|Insert)"/);
+});

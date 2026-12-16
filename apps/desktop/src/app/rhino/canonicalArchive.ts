@@ -1,5 +1,5 @@
 import type { CanonicalBody } from "../../api/canonicalKernel";
-import type { OpenRhinoProjectFile } from "../../core/projectIO";
+import type { Tomo3DProjectFile } from "../../core/projectIO";
 import { checkExactBudget, MAX_EXACT_BODIES, validateBindings, type ExactBox, type ExactOwner } from "./prismArchive";
 
 // This internal discriminator is not a shape version. Only the raw graphs go
@@ -32,7 +32,7 @@ export function readBytes(graph:CanonicalBody) {
 }
 
 /** Validate document ownership only; Rust validates the complete graph. */
-export function canonicalEnvelope(value:unknown,file:OpenRhinoProjectFile,source?:Record<string,unknown>):CanonicalBody[] {
+export function canonicalEnvelope(value:unknown,file:Tomo3DProjectFile,source?:Record<string,unknown>):CanonicalBody[] {
   const schema=source ? source["schemaVersion"] : file.schemaVersion;
   if ((schema!==undefined && schema!==5) || source?.["exactBodies"]!==undefined || file.exactBodies!==undefined ||
       !Array.isArray(value) || !value.length || value.length>MAX_EXACT_BODIES)

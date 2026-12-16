@@ -1,5 +1,5 @@
 /*
- * OpenRhino-RS frontend <-> Rust bridge.
+ * TOMO3D frontend <-> Rust bridge.
  *
  * In the Tauri desktop app every call is forwarded to the Rust core in
  * `apps/desktop/src-tauri/src/lib.rs` via `invoke` from `@tauri-apps/api/core`.
@@ -7,7 +7,7 @@
  * In a plain browser (`vite preview` / `vite dev` without Tauri) there is no
  * Rust core, so this module provides a genuine lightweight JavaScript
  * fallback instead of stubs:
- *   - the full 41-node catalog (mirroring `openrhino-blueprint`),
+ *   - the full 41-node catalog (mirroring `tomo-blueprint`),
  *   - all three presets, including the Twisted Parametric Tower,
  *   - a lazy pure-node / exec-pin graph evaluator with live parametric
  *     box / cylinder / sphere / twisted-tower-loft / pipe / array mesh

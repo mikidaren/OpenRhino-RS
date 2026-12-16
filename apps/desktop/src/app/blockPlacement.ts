@@ -1,15 +1,15 @@
-import type { OpenRhinoBlockDef,OpenRhinoBlockInstance } from "../core/projectIO";
+import type { Tomo3DBlockDef,Tomo3DBlockInstance } from "../core/projectIO";
 import type { GumballTransformDelta,TriMeshData } from "../types/blueprint";
 import { affinePointTransform,transformMeshLocal } from "../core/geometry/localOps";
 
 type Pt=[number,number,number];
-type Scene={blocks:OpenRhinoBlockDef[];blockInstances:OpenRhinoBlockInstance[];meshes:TriMeshData[]};
+type Scene={blocks:Tomo3DBlockDef[];blockInstances:Tomo3DBlockInstance[];meshes:TriMeshData[]};
 const fail=(error:string)=>({ok:false as const,error});
 const valid=(p:Pt)=>p.length===3 && p.every(Number.isFinite);
 function same(a:Pt,b:Pt) {
   return valid(a) && valid(b) && a.every((v,i)=>Math.abs(v-b[i]!)<=1e-9+32*Number.EPSILON*Math.max(Math.abs(v),Math.abs(b[i]!)));
 }
-function localPlacement(def:OpenRhinoBlockDef,inst:OpenRhinoBlockInstance){
+function localPlacement(def:Tomo3DBlockDef,inst:Tomo3DBlockInstance){
   const s=inst.scale, p=def.basePoint;
   return affinePointTransform({pivot:p,scale:[s,s,s],rotateDeg:[0,0,inst.angleDeg],
     translate:[inst.insertion[0]-p[0],inst.insertion[1]-p[1],inst.insertion[2]-p[2]]});
@@ -17,7 +17,7 @@ function localPlacement(def:OpenRhinoBlockDef,inst:OpenRhinoBlockInstance){
 
 /** Match App.mergeMeshList order, including the index fallback for triangle soup.
  * Compare, never apply an instance transform to already-world-space file geometry. */
-function agrees(def:OpenRhinoBlockDef,inst:OpenRhinoBlockInstance,mesh:TriMeshData) {
+function agrees(def:Tomo3DBlockDef,inst:Tomo3DBlockInstance,mesh:TriMeshData) {
   if (!valid(def.basePoint) || !valid(inst.insertion) || !Number.isFinite(inst.angleDeg) ||
       !Number.isFinite(inst.scale) || inst.scale<=0) return false;
   const world=localPlacement(def,inst);

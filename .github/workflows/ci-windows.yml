@@ -21,18 +21,22 @@ jobs:
           node-version: "22"
 
       - name: Test Rust workspace crates
-        run: cargo test --workspace --exclude openrhino-desktop
+        run: cargo test --workspace --exclude tomo-desktop
 
-      # Keep each native command's exit code; a successful build must not mask failed tests.
-      - name: Install Frontend Dependencies
+      - name: Install frontend dependencies
         working-directory: apps/desktop
-        run: npm install
+        run: npm ci
 
-      - name: Test Frontend
+      - name: Check Smart Snap baseline (open cases reported)
+        working-directory: apps/desktop
+        run: node scripts/check-smart-snap-ci.mjs --baseline
+
+      # Separate steps keep a successful Vite build from masking a failed test.
+      - name: Test frontend
         working-directory: apps/desktop
         run: npm test
 
-      - name: Build Frontend
+      - name: Build frontend
         working-directory: apps/desktop
         run: npm run build
 

@@ -1,6 +1,6 @@
 import { expect, it } from "vitest";
 import { createSubDCylinderCage, subdCageToMesh } from "../core/geometry/subd";
-import { deserializeOpenRhinoProject, serializeOpenRhinoProjectStrict } from "../core/projectIO";
+import { deserializeTomo3DProject, serializeTomo3DProjectStrict } from "../core/projectIO";
 import { hasClosedSubDCage } from "./subDClosure";
 
 for (const smooth of [false, true]) {
@@ -23,7 +23,7 @@ for (const smooth of [false, true]) {
       for (const source of [old, cage]) {
         const mesh = { ...subdCageToMesh(source, "sample"), opacity:0.8, roughness:0.4, metalness:0.25 };
         const state = { meshes:[mesh], subdCages:[{meshId:mesh.id, cage:source}] };
-        const read = deserializeOpenRhinoProject(serializeOpenRhinoProjectStrict(state));
+        const read = deserializeTomo3DProject(serializeTomo3DProjectStrict(state));
         if (!read.ok) throw Error(read.error);
         // JSON normalizes signed zero in flat normals.
         expect(read.project.meshes).toEqual(JSON.parse(JSON.stringify(state.meshes)));

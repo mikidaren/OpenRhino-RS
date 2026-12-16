@@ -3,7 +3,7 @@ import {renderToStaticMarkup} from "react-dom/server";
 import {expect, it} from "vitest";
 import {CadImportModal} from "../components/CadImportModal";
 import {cadDocumentToScene, parseDxfText} from "../cad/tomoCad";
-import {deserializeOpenRhinoProject, serializeOpenRhinoProjectStrict} from "../core/projectIO";
+import {deserializeTomo3DProject, serializeTomo3DProjectStrict} from "../core/projectIO";
 
 it.each([[6,1],[4,1000]])("keeps a surveyed site in place unless explicitly moved ($INSUNITS=%i)", (units,f) => {
   const parsedDoc = parseDxfText([
@@ -22,7 +22,7 @@ it.each([[6,1],[4,1000]])("keeps a surveyed site in place unless explicitly move
   for (const centerToOrigin of [false,true]) {
     const scene = cadDocumentToScene(parsedDoc,{centerToOrigin});
     expect(scene.originOffset).toEqual(centerToOrigin ? [40000*f,-40000*f,123.25*f] : [0,0,0]);
-    const opened = deserializeOpenRhinoProject(serializeOpenRhinoProjectStrict({curves:scene.curves}));
+    const opened = deserializeTomo3DProject(serializeTomo3DProjectStrict({curves:scene.curves}));
     if (!opened.ok) throw Error(opened.error);
     expect(opened.project.curves[0].points).toEqual(centerToOrigin
       ? [{x:-6,y:0,z:0},{x:6,y:0,z:1.5}]

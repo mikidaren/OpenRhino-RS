@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { buildOpenRhinoProject, deserializeOpenRhinoProject, serializeOpenRhinoProject } from "../core/projectIO";
+import { buildTomo3DProject, deserializeTomo3DProject, serializeTomo3DProject } from "../core/projectIO";
 import { cloneSubDCage, subdCageToMesh, type SubDCage } from "../core/geometry/subd";
 
 const shape: SubDCage = {
@@ -11,8 +11,8 @@ const shape: SubDCage = {
 describe("native project SubD cage persistence", () => {
   it("reopens a live editable cage beside its baked mesh and regenerates edited geometry", () => {
     const mesh = subdCageToMesh(shape, "loft-roof");
-    const saved = serializeOpenRhinoProject({ meshes: [mesh], subdCages: [{ meshId: mesh.id, cage: shape }] });
-    const loaded = deserializeOpenRhinoProject(saved);
+    const saved = serializeTomo3DProject({ meshes: [mesh], subdCages: [{ meshId: mesh.id, cage: shape }] });
+    const loaded = deserializeTomo3DProject(saved);
     if (!loaded.ok) throw new Error(loaded.error);
     expect(loaded.project.meshes).toEqual([mesh]);
     expect(loaded.project.subdCages).toEqual([{ meshId: mesh.id, cage: shape }]);
@@ -26,7 +26,7 @@ describe("native project SubD cage persistence", () => {
 
   it("rejects invalid topology and stale IDs without dropping the persisted mesh", () => {
     const mesh = subdCageToMesh(shape, "loft-roof");
-    const project = buildOpenRhinoProject({
+    const project = buildTomo3DProject({
       meshes: [mesh],
       subdCages: [
         { meshId: "missing", cage: shape },
@@ -36,12 +36,12 @@ describe("native project SubD cage persistence", () => {
     });
     expect(project.subdCages).toEqual([]);
     expect(project.meshes).toEqual([mesh]);
-    expect(buildOpenRhinoProject({ meshes: [mesh] }).subdCages).toBeUndefined();
+    expect(buildTomo3DProject({ meshes: [mesh] }).subdCages).toBeUndefined();
   });
 
   it("restores only one cage per scene ID and uses existing scene metadata for later edits", () => {
     const mesh = { ...subdCageToMesh(shape, "loft-roof"), name: "Moved roof", layer: "Parts" };
-    const project = buildOpenRhinoProject({
+    const project = buildTomo3DProject({
       meshes: [mesh],
       subdCages: [{ meshId: mesh.id, cage: shape }, { meshId: mesh.id, cage: shape }],
     });

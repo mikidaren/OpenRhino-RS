@@ -324,7 +324,7 @@ const MENUS: MenuSpec[] = [
     en: "Tools",
     zh: "工具",
     items: [
-      { en: "RhinoAI Assistant (Rhino 9)", zh: "RhinoAI 助手 (Rhino 9)", command: "RhinoAI", shortcut: "AI" },
+      { en: "TOMO AI Assistant", zh: "TOMO AI 助手", command: "TomoAI", shortcut: "AI" },
       { en: "Gumball", zh: "Gumball 控制器", command: "Gumball", shortcut: "F10" },
       { en: "Gumball: World axes", zh: "Gumball 世界轴", action: "world" },
       { en: "Gumball: Object axes", zh: "Gumball 物体轴", action: "object" },
@@ -400,7 +400,7 @@ const MENUS: MenuSpec[] = [
       { en: "Shaded", zh: "着色", command: "Shaded" },
       { en: "Rendered", zh: "渲染", command: "Rendered" },
       { en: "Wireframe", zh: "线框图", command: "Wireframe" },
-      { en: "RhinoAI Assistant", zh: "RhinoAI 助手", command: "RhinoAI" },
+      { en: "TOMO AI Assistant", zh: "TOMO AI 助手", command: "TomoAI" },
       { en: "Arctic", zh: "Arctic", command: "Arctic", group: "display" },
       { en: "Pen", zh: "Pen", command: "Pen", group: "display" },
       { en: "Artistic", zh: "艺术模式", command: "Artistic", group: "display" },

@@ -1,0 +1,99 @@
+<!doctype html>
+<meta charset="utf-8">
+<title>TOMO3D synthetic mixed DXF Worker replay</title>
+<p>Local synthetic fixture only. This does not open or change the application.</p>
+<pre id="mixed-worker-probe-status">Running…</pre>
+<script type="module">
+import {startMixedCadWorker} from "../src/cad/mixedCadWorkerClient.ts";
+import fixture from "../src/cad/fixtures/calibration-line-arc-text.dxf?raw";
+import unsupported from "../src/cad/fixtures/calibration-line-xline.dxf?raw";
+
+const status=document.querySelector("#mixed-worker-probe-status");
+const out={checks:[]};
+const test=(name,ok)=>{if(!ok)throw Error(name);out.checks.push(name);};
+const view={page:0,width:600,height:280};
+let revision=0;
+const open=(text)=>{
+  const controller=new AbortController();
+  const bytes=new TextEncoder().encode(text).buffer;
+  const size=bytes.byteLength;
+  const session=startMixedCadWorker(bytes,{signal:controller.signal,sourceRevision:++revision,isCurrent:()=>!controller.signal.aborted});
+  test("detached transferred buffer",bytes.byteLength===0);
+  return {controller,session,size};
+};
+const rejected=async(task,name,nameOrCode)=>{
+  let caught;
+  try {await task;} catch (error){caught=error;}
+  test(name,caught && (caught.name===nameOrCode || caught.message===nameOrCode));
+};
+const timingFixture=()=>{
+  const out=[];
+  const pair=(...args)=>out.push(...args.map(String));
+  for(let i=0;i<8000;i++) pair(0,"LINE",8,"WITNESS",10,i*210,20,i%250,30,750,11,i*210+50,21,i%250,31,750);
+  for(let i=0;i<300;i++) pair(0,"ARC",8,"CURVES",10,i*220,20,-350,30,750,40,140,50,330,51,30);
+  for(let i=0;i<2800;i++) pair(0,"TEXT",8,"NOTES",10,i*220,20,500,30,750,40,250,1,"Mock "+i%16,50,-12.5);
+  return fixture.replace("0\nENDSEC\n0\nEOF",out.join("\n")+"\n0\nENDSEC\n0\nEOF");
+};
+
+try {
+  const {controller,session}=open(fixture);
+  const eligibility=await session.ready;
+  test("mixed eligible",eligibility.eligible);
+  const {counts,layers}=eligibility.summary;
+  test("anonymous summary with three kinds",counts.LINE===1&&counts.ARC===1&&counts.TEXT===1);
+  test("no text values/digest/handles in feature summary",!/(6000 mm|sha256|handle|position)/.test(JSON.stringify(eligibility)));
+  const ordinary=await session.standardDocument;
+  test("same parse available for ordinary chooser",ordinary.entityCount===3&&Object.getPrototypeOf(ordinary.blocks)===null);
+  const {segments}=await session.preview(view);
+  test("LINE-only scaled CSS preview",segments.length===1&&segments[0].a[0]===18&&segments[0].b[0]===582);
+  let endA=await session.pick(view,...segments[0].a), endB=await session.pickNamed(view,0,1);
+  const namedA=await session.pickNamed(view,0,0);
+  test("named and pointer resolve the same opaque witness",endA.ok&&endB.ok&&namedA.ok&&endA.witness===namedA.witness&&endA.end===0&&endB.end===1);
+  test("worker-confirmed CSS marker",endA.marker[0]===segments[0].a[0]&&endB.marker[0]===segments[0].b[0]);
+  test("midpoint cannot serve as evidence",!(await session.pick(view,300,262)).ok);
+  const input={witnesses:[endA.witness,endB.witness],known:{value:6,unit:"m",confirmedByUser:true,
+    basis:"verified-specification",reference:"Synthetic measured span"},layerKeys:layers.map(layer=>layer.key)};
+  const old=session.review(input);
+  session.invalidateDraft();
+  await rejected(old,"late review rejected after revision change","AbortError");
+  const approval=await session.review(input);
+  test("signed review uses real span",approval.metresPerRawUnit===.001&&approval.rawLength===6000&&approval.knownMetres===6);
+  const committed=await session.adopt(approval.receipt,result=>{
+    const arc=result.curves.find(c=>c.kind==="Arc"), label=result.annotations[0];
+    test("actual conversion keeps open Arc and unmistakable label",arc?.closed===false&&arc.points.length===33&&
+      label.kind==="text"&&label.value==="门 A-01  6000 mm"&&label.height===.25&&label.insertion.x===9);
+    controller.abort();
+    return true;
+  });
+  test("synchronous host close after commit succeeds",committed);
+  await rejected(session.adopt(approval.receipt,()=>true),"review receipt is single use","AbortError");
+
+  const declined=open(unsupported);
+  const refusal=await declined.session.ready;
+  test("trailing XLINE refuses mixed proof",!refusal.eligible&&refusal.reason==="CAD_MIXED_UNSUPPORTED_ENTITY_XLINE record 2");
+  const fallback=await declined.session.standardDocument;
+  test("unchanged ordinary fallback from same worker parse",fallback.entities.length===1&&fallback.entities[0].kind==="LINE");
+  declined.session.close();
+
+  const cancelled=open(timingFixture());
+  cancelled.controller.abort();
+  await rejected(cancelled.session.ready,"cancel actual worker during prepare","AbortError");
+  await rejected(cancelled.session.standardDocument,"cancel ordinary worker response too","AbortError");
+
+  let frames=0, raf=0;
+  const countFrame=()=>{frames++;raf=requestAnimationFrame(countFrame);};
+  raf=requestAnimationFrame(countFrame);
+  const start=performance.now(), big=open(timingFixture());
+  try {
+    const large=await big.session.ready;
+    test("sub-1MiB file chooses real worker, not a size fallback",big.size<1048576&&large.eligible&&large.summary.counts.LINE===8001&&
+      large.summary.counts.ARC===301&&large.summary.counts.TEXT===2801);
+    test("main browser paints frames during worker proof",frames>0);
+    out.large={bytes:big.size,records:11103,elapsedMs:Math.round(performance.now()-start),rafWhilePending:frames};
+  } finally {cancelAnimationFrame(raf); big.session.close();}
+  window.mixedWorkerProbe={ok:true,...out};
+} catch (error) {
+  window.mixedWorkerProbe={ok:false,...out,error:error instanceof Error ? error.message : String(error)};
+}
+status.textContent=JSON.stringify(window.mixedWorkerProbe,null,2);
+</script>

@@ -3,13 +3,13 @@ import {createSubDPlaneCage as plane,subdCageToMesh,type SubDCage} from "../core
 import {seamCurves,type SubDSeamEdge as Edge} from "../core/geometry/subdSeams";
 import {matchSubDEdges} from "../core/geometry/matchSubDEdges";
 import {boundaryCurtain} from "../core/geometry/subdBoundaryCurtain";
-import {serializeOpenRhinoProjectStrict,deserializeOpenRhinoProject} from "../core/projectIO";
+import {serializeTomo3DProjectStrict,deserializeTomo3DProject} from "../core/projectIO";
 
 function reopen(a:SubDCage,b:SubDCage){
   const subdCages=[{meshId:"shell",cage:a},{meshId:"curtain",cage:b}];
   const meshes=subdCages.map(({meshId,cage})=>subdCageToMesh(cage,meshId));
-  const json=serializeOpenRhinoProjectStrict({meshes,subdCages});
-  const loaded=deserializeOpenRhinoProject(json);
+  const json=serializeTomo3DProjectStrict({meshes,subdCages});
+  const loaded=deserializeTomo3DProject(json);
   if (!loaded.ok) throw Error(loaded.error);
   expect(loaded.project.subdCages).toHaveLength(2);
   return loaded.project.subdCages!.map(x=>x.cage);

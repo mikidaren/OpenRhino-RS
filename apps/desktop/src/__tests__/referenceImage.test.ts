@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { deserializeOpenRhinoProject, serializeOpenRhinoProject } from "../core/projectIO";
+import { deserializeTomo3DProject, serializeTomo3DProject } from "../core/projectIO";
 import {
   firstVisibleReference, inspectReferenceImageBytes, sanitizeReferenceImages, type ReferenceImage,
 } from "../core/referenceImage";
@@ -14,18 +14,18 @@ const ref: ReferenceImage = {
 
 describe("reference-image document data", () => {
   it("round-trips embedded bytes, plane center, size and presentation through project v2", () => {
-    const saved = serializeOpenRhinoProject({ name: "Reference test", referenceImages: [ref] });
-    const opened = deserializeOpenRhinoProject(saved);
+    const saved = serializeTomo3DProject({ name: "Reference test", referenceImages: [ref] });
+    const opened = deserializeTomo3DProject(saved);
     expect(opened.ok && opened.project.referenceImages).toEqual([ref]);
     expect(opened.ok && opened.project.meshes).toEqual([]);
-    const old = deserializeOpenRhinoProject(serializeOpenRhinoProject({}));
+    const old = deserializeTomo3DProject(serializeTomo3DProject({}));
     expect(old.ok && old.project.referenceImages).toBeUndefined();
   });
 
   it("retains a survey-coordinate center when saving and reopening", () => {
     const survey = { ...ref, origin: { x: 2_800_000, y: -4_500_000, z: 7 } };
-    const saved = serializeOpenRhinoProject({ referenceImages: [survey] });
-    const reopened = deserializeOpenRhinoProject(saved);
+    const saved = serializeTomo3DProject({ referenceImages: [survey] });
+    const reopened = deserializeTomo3DProject(saved);
     expect(reopened.ok && reopened.project.referenceImages).toEqual([survey]);
   });
 
@@ -53,8 +53,8 @@ describe("reference-image document data", () => {
 it("reopens on the first drawable reference rather than a transparent sheet on another plane", () => {
   const transparent = { ...ref, visible: true, opacity: 0 };
   const plan = { ...ref, id: "plan", plane: "top" as const, visible: true };
-  const saved = serializeOpenRhinoProject({ referenceImages: [transparent, plan] });
-  const opened = deserializeOpenRhinoProject(saved);
+  const saved = serializeTomo3DProject({ referenceImages: [transparent, plan] });
+  const opened = deserializeTomo3DProject(saved);
   if (!opened.ok) throw new Error("Expected a valid project");
   expect(firstVisibleReference(opened.project.referenceImages!)).toEqual(plan);
   expect(firstVisibleReference([transparent, ref])).toBeUndefined();

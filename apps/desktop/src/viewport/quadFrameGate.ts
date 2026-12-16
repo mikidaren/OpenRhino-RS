@@ -19,12 +19,15 @@ export function createQuadFrameGate() {
     lastDraw = now;
     return live ? "live" : "wake";
   }
-  function listen(canvas: EventTarget) {
+  function listen(canvas: EventTarget, isDomOnlyMove?: (event: Event) => boolean) {
     const events = ["pointerdown", "pointermove", "pointerup", "pointerleave", "pointercancel",
       "wheel", "webglcontextrestored"];
-    for (const type of events) canvas.addEventListener(type, invalidate, { capture: true, passive: true });
+    const onInput = (event: Event) => {
+      if (event.type !== "pointermove" || !isDomOnlyMove?.(event)) invalidate();
+    };
+    for (const type of events) canvas.addEventListener(type, onInput, { capture: true, passive: true });
     return () => {
-      for (const type of events) canvas.removeEventListener(type, invalidate, { capture: true });
+      for (const type of events) canvas.removeEventListener(type, onInput, { capture: true });
     };
   }
   return { invalidate, take, listen };

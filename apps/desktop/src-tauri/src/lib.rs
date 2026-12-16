@@ -1,7 +1,7 @@
-//! Tauri v2 desktop backend for OpenRhino-RS.
+//! Tauri v2 desktop backend for TOMO3D.
 //!
-//! Thin command layer over the pure-Rust crates: `openrhino-blueprint`
-//! (catalog / presets / graph evaluation), `openrhino-geom` (STEP / IGES /
+//! Thin command layer over the pure-Rust crates: `tomo-blueprint`
+//! (catalog / presets / graph evaluation), `tomo-geom` (STEP / IGES /
 //! OBJ IO) and the other native Rust CAD crates. All geometry work stays in
 //! those crates; this module only marshals arguments, resolves export paths
 //! and maps errors to strings the TypeScript bridge can display. There is
@@ -10,26 +10,26 @@
 
 use std::path::{Path, PathBuf};
 
-use openrhino_blueprint::{
+use tomo_blueprint::{
     evaluate_graph, node_catalog, preset_blueprints, BlueprintGraph, EvaluationResult, NodeSpec,
 };
-use openrhino_geom::drafting_r6::{export_make2d_svg, make_2d_projection, Make2DView};
-use openrhino_geom::{io, try_push_pull_face_region, shrink_wrap_meshes, Curve, TriMesh};
+use tomo_geom::drafting_r6::{export_make2d_svg, make_2d_projection, Make2DView};
+use tomo_geom::{io, try_push_pull_face_region, shrink_wrap_meshes, Curve, TriMesh};
 
 #[tauri::command]
 fn body_command(input: String) -> String {
-    openrhino_nurbs::brep::body_command_json(&input)
+    tomo_nurbs::brep::body_command_json(&input)
 }
 
 #[tauri::command]
 fn prism_command(input: String) -> String {
-    openrhino_nurbs::brep::prism_command_json(&input)
+    tomo_nurbs::brep::prism_command_json(&input)
 }
 
 /// Resolve an export destination requested by the frontend.
 ///
-/// * Blank paths become `openrhino_export.<default_ext>` and relative paths
-///   are placed inside `%TEMP%\openrhino_rs\exports` (preserving any
+/// * Blank paths become `tomo3d_export.<default_ext>` and relative paths
+///   are placed inside `%TEMP%\tomo3d\exports` (preserving any
 ///   sub-directories), so the default UI export names never scatter files
 ///   into the application working directory.
 /// * Absolute paths are used as-is.
@@ -41,9 +41,9 @@ fn resolve_export_path(path: &str, default_ext: &str) -> Result<PathBuf, String>
     let ext = default_ext.trim().trim_start_matches('.');
     let trimmed = path.trim();
 
-    let exports_dir = std::env::temp_dir().join("openrhino_rs").join("exports");
+    let exports_dir = std::env::temp_dir().join("tomo3d").join("exports");
     let mut resolved = if trimmed.is_empty() {
-        exports_dir.join("openrhino_export")
+        exports_dir.join("tomo3d_export")
     } else {
         let candidate = PathBuf::from(trimmed);
         if candidate.is_absolute() {
@@ -207,7 +207,7 @@ fn shrink_wrap(
 #[tauri::command]
 fn quad_remesh(mesh: TriMesh, target_quads: usize) -> Result<TriMesh, String> {
     let remeshed =
-        openrhino_subd::quad_remesh_trimesh(&mesh, target_quads, 0).map_err(|e| e.to_string())?;
+        tomo_subd::quad_remesh_trimesh(&mesh, target_quads, 0).map_err(|e| e.to_string())?;
     Ok(remeshed.to_smooth_trimesh(1))
 }
 
@@ -281,7 +281,7 @@ fn import_cad(path: String, custom_freecad_path: Option<String>) -> Result<Vec<T
         "step" | "stp" => {
             // Prefer the exact NURBS importer: it recovers B-Rep solids
             // and B-spline surfaces that the faceted reader cannot.
-            if let Ok(imported) = openrhino_nurbs::import_step_nurbs(Path::new(trimmed)) {
+            if let Ok(imported) = tomo_nurbs::import_step_nurbs(Path::new(trimmed)) {
                 if !imported.solids.is_empty() || !imported.surfaces.is_empty() {
                     let mut meshes: Vec<TriMesh> = Vec::new();
                     for solid in &imported.solids {
@@ -342,7 +342,7 @@ fn import_step_nurbs_summary(path: String) -> Result<String, String> {
         return Err("Import path is empty.".to_string());
     }
     let imported =
-        openrhino_nurbs::import_step_nurbs(Path::new(trimmed)).map_err(|e| e.to_string())?;
+        tomo_nurbs::import_step_nurbs(Path::new(trimmed)).map_err(|e| e.to_string())?;
     let summary = serde_json::json!({
         "solids": imported.solids.len(),
         "surfaces": imported.surfaces.len(),

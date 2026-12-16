@@ -3,7 +3,7 @@ import { cloneSubDCage, setSubDControlEdgeCrease, subdivideOnce, subdCageToMesh,
 import { setSubDSoftCrease } from "../core/geometry/subdSoftCrease";
 import { insertSubDEdgeRing } from "../core/geometry/subdInsertEdge";
 import { deleteSubDFaces } from "../core/geometry/subdDeleteFaces";
-import { serializeOpenRhinoProject, deserializeOpenRhinoProject, buildOpenRhinoProject } from "../core/projectIO";
+import { serializeTomo3DProject, deserializeTomo3DProject, buildTomo3DProject } from "../core/projectIO";
 
 const roof: SubDCage = {
   vertices: [[0,0,0],[1,0,0],[2,0,0],[0,1,2],[1,1,2],[2,1,2],[0,2,0],[1,2,0],[2,2,0]],
@@ -70,12 +70,12 @@ describe("finite crease weight on authored SubD edges",()=>{
     const cage=weighted([10,90]);
     const mesh=subdCageToMesh(cage,"roof");
     const data={meshes:[mesh],subdCages:[{meshId:mesh.id,cage}]};
-    const loaded=deserializeOpenRhinoProject(serializeOpenRhinoProject(data));
+    const loaded=deserializeTomo3DProject(serializeTomo3DProject(data));
     if(!loaded.ok) throw new Error(loaded.error);
     expect(loaded.project.subdCages![0]!.cage.softCreases).toEqual(cage.softCreases);
     expect(cloneSubDCage(cage).softCreases![0]).not.toBe(cage.softCreases![0]);
     for(const softCreases of [[[0,4,1,1]],[[3,4,5,0]],[[3,4,1,1],[4,3,2,2]]] as const){
-      const bad=buildOpenRhinoProject({...data,subdCages:[{meshId:mesh.id,cage:{...cage,softCreases:softCreases.map(e=>[...e])}}]});
+      const bad=buildTomo3DProject({...data,subdCages:[{meshId:mesh.id,cage:{...cage,softCreases:softCreases.map(e=>[...e])}}]});
       expect(bad.subdCages).toEqual([]);
       expect(bad.meshes).toEqual([mesh]);
     }

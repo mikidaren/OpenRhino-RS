@@ -1,11 +1,11 @@
 [package]
-name = "openrhino-desktop"
+name = "tomo-desktop"
 version.workspace = true
 edition.workspace = true
 license.workspace = true
 
 [lib]
-name = "openrhino_desktop_lib"
+name = "tomo_desktop_lib"
 crate-type = ["staticlib", "cdylib", "rlib"]
 
 [build-dependencies]
@@ -15,12 +15,12 @@ tauri-build = { version = "2", features = [] }
 tauri = { version = "2", features = [] }
 serde.workspace = true
 serde_json.workspace = true
-openrhino-geom.workspace = true
-openrhino-blueprint.workspace = true
-openrhino-subd.workspace = true
-openrhino-nurbs.workspace = true
+tomo-geom.workspace = true
+tomo-blueprint.workspace = true
+tomo-subd.workspace = true
+tomo-nurbs.workspace = true
 tomo-cad.workspace = true
 tomo-skp.workspace = true
 
 [features]
-planar-step-proof = ["openrhino-nurbs/planar-step-proof"]
+planar-step-proof = ["tomo-nurbs/planar-step-proof"]

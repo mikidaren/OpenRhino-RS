@@ -18,7 +18,7 @@ TOMO3D 是面向建筑师的轻量化 Rust 建模与 AI 设计工作台。目标
 
 ```powershell
 # 1. Run Rust tests (excluding the desktop shell)
-cargo test --workspace --exclude openrhino-desktop
+cargo test --workspace --exclude tomo-desktop
 
 # 2. Install desktop / web UI dependencies
 cd apps/desktop
@@ -33,17 +33,17 @@ npm run tauri dev
 
 ### TOMO3D CLI 与 MCP
 
-现有脚本和 MCP 配置无需改名。下方命令仍使用当前的包名和可执行文件名，详见 [Rust 包名迁移计划](docs/RUST-PACKAGE-MIGRATION.md)。
+命令行入口改为 `tomo3d`，MCP 使用 `tomo3d_*` 工具名。升级脚本、编辑器配置和项目文件前请先看[迁移说明](docs/RUST-PACKAGE-MIGRATION.md)。
 
 ```powershell
 # Build the CLI (from repo root)
-cargo build -p openrhino-cli --release
+cargo build -p tomo-cli --release
 
 # Run a Rhino-style text command (CSG / SubD / NURBS / PBR supported)
-.\target\release\openrhino.exe cmd "Box 10 20 30" --json
+.\target\release\tomo3d.exe cmd "Box 10 20 30" --json
 
 # Start the stdio MCP server for AI agents / editors
-.\target\release\openrhino.exe mcp
+.\target\release\tomo3d.exe mcp
 ```
 
 更多命令见 [CLI 与 MCP 参考](FEATURES.md#cli)。涉及生成文件的示例需先准备相应输入。
@@ -53,8 +53,8 @@ cargo build -p openrhino-cli --release
 | 入口 | 作用 |
 |---|---|
 | [Web 与桌面前端](apps/desktop) · [Tauri](apps/desktop/src-tauri) | React、TypeScript、Three.js 和 Windows 桌面壳 |
-| [几何](crates/openrhino-geom) · [NURBS](crates/openrhino-nurbs) · [SubD](crates/openrhino-subd) | 几何运算、曲面与细分建模 |
-| [Blueprint](crates/openrhino-blueprint) · [CLI](crates/openrhino-cli) | 参数图求值、批处理、渲染与 MCP |
+| [几何](crates/tomo-geom) · [NURBS](crates/tomo-nurbs) · [SubD](crates/tomo-subd) | 几何运算、曲面与细分建模 |
+| [Blueprint](crates/tomo-blueprint) · [CLI](crates/tomo-cli) | 参数图求值、批处理、渲染与 MCP |
 | [tomo-cad](crates/tomo-cad) | 自研 CAD 文件交换 |
 
 [核心架构](strategy/architecture.md) · [模块索引](ARCHITECTURE.md) · [Grasshopper 对齐](FEATURES.md#gh)

@@ -1,6 +1,6 @@
 import type { CurveData, Vec3 } from "../../types/blueprint";
 
-// Mirror openrhino-geom sweep.rs. Keep the seam and winding, allocating
+// Mirror tomo-geom sweep.rs. Keep the seam and winding, allocating
 // integer edge spans within each half-perimeter, even for thin rectangles.
 export function rectangleLoftRing(section: CurveData, ring: Vec3[], count: number): Vec3[] | null {
   if (!section.closed || section.kind !== "Rectangle" || ring.length !== 4 || count < 4) return null;

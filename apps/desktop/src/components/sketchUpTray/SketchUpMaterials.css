@@ -1,0 +1,53 @@
+.su-materials {
+  --mat-text:#293545; --mat-line:#c0cddd; --mat-focus:#346fba; --mat-control:#fafbfe;
+  min-width:0; padding:8px; background:#eef2f8; color:var(--mat-text); font-size:12px;
+  container:su-materials / inline-size;
+}
+.su-materials button,.su-materials input,.su-materials select { box-sizing:border-box; font:inherit; min-width:0; }
+.su-materials button:focus-visible,.su-materials input:focus-visible,.su-materials select:focus-visible { outline:2px solid var(--mat-focus); outline-offset:1px; }
+.su-materials button:disabled,.su-materials input:disabled { opacity:.57; cursor:not-allowed; }
+.su-materials__hero {
+  display:grid; place-items:center; min-height:92px; border:1px solid #9aaac0; border-radius:3px;
+  background:radial-gradient(ellipse at 50% 34%,#525a63,#343c46 69%,#303843);
+}
+.su-materials__hero svg { display:block; width:74px; height:70px; }
+.su-materials__hero-sample { display:none; }
+.su-materials__preview-meta { display:flex; align-items:center; gap:4px; min-height:28px; margin-top:4px; }
+.su-materials__preview-label { flex:none; }
+.su-materials__preview-name {
+  flex:1; min-width:0; padding:4px 6px; border:1px solid var(--mat-line); border-radius:3px;
+  background:var(--mat-control); color:var(--mat-text); overflow:hidden; text-overflow:ellipsis; white-space:nowrap;
+}
+.su-materials__icon { flex:none; display:grid; place-items:center; width:24px; height:23px; border:1px solid transparent; border-radius:3px; background:transparent; color:#435770; cursor:pointer; }
+.su-materials__icon:hover,.su-materials__icon[aria-pressed="true"] { border-color:#9db2ce; background:#deeafa; color:#2c5d99; }
+.su-materials__tabs { display:flex; gap:2px; margin-top:8px; border-bottom:1px solid var(--mat-line); }
+.su-materials__tabs button { min-width:62px; padding:5px 9px; border:1px solid transparent; border-radius:3px 3px 0 0; color:var(--mat-text); background:#dfe7f2; cursor:pointer; }
+.su-materials__tabs [aria-selected="true"] { border-color:var(--mat-line); background:var(--mat-control); font-weight:650; }
+.su-materials__collection { display:grid; grid-template-columns:auto minmax(0,1fr); align-items:center; gap:6px; margin:6px 0 5px; }
+.su-materials__collection select,.su-materials__editor input[type="text"] { width:100%; border:1px solid var(--mat-line); border-radius:3px; background:var(--mat-control); color:var(--mat-text); padding:4px 5px; }
+.su-materials__palette { display:grid; grid-template-columns:repeat(4,minmax(0,1fr)); align-items:start; gap:4px; max-height:187px; overflow:auto; padding:4px; border:1px solid #adbbcd; background:#fafbfd; }
+.su-materials__swatch { aspect-ratio:1.03; display:grid; place-items:center; padding:2px; background:#414345; border:1px solid #bac5d4; cursor:pointer; }
+.su-materials__swatch svg { display:block; width:min(100%,84px); height:auto; }
+.su-materials__swatch:hover,.su-materials__swatch[aria-pressed="true"] { border-color:#6ca6e4; box-shadow:inset 0 0 0 1px #6ca6e4; }
+.su-materials__palette > .su-materials__hint { grid-column:1/-1; padding:4px; }
+.su-materials__primary { width:100%; margin-top:6px; padding:5px; border:1px solid #9cb0cb; border-radius:3px; background:#dce8f6; color:#263d5a; font-weight:650; cursor:pointer; }
+.su-materials__primary:not(:disabled):hover { background:#cbdff5; }
+.su-materials__hint { margin:5px 0 0; color:#48596c; line-height:1.3; }
+.su-materials__editor { display:grid; gap:4px; margin-top:7px; }
+.su-materials__color { display:flex; align-items:center; gap:8px; }
+.su-materials__color input { width:40px; height:25px; padding:1px; border:1px solid var(--mat-line); border-radius:3px; background:var(--mat-control); }
+@container su-materials (min-width:480px) {
+  .su-materials__preview { padding:20px 15px 14px; border-bottom:3px solid #dbe1eb; }
+  .su-materials__hero { width:min(100%,448px); aspect-ratio:2/1; margin-inline:auto; background:#424242; }
+  .su-materials__hero-sample { display:block; width:50%; height:100%; }
+  .su-materials__hero svg { display:none; }
+  .su-materials__preview-meta { gap:8px; margin-top:10px; }
+  .su-materials__tabs button { min-width:68px; padding:7px 11px; }
+  .su-materials__palette { grid-template-columns:repeat(4,minmax(0,96px)); max-height:486px; justify-content:start; }
+}
+
+.su-materials__plaster { margin-top:8px; }
+.su-materials__plaster h4 {
+  margin:0; padding:5px 6px; color:var(--mat-text); background:#e0e7f2;
+  border:1px solid var(--mat-line); border-bottom:0; font-size:inherit; font-weight:600;
+}

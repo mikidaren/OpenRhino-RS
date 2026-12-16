@@ -1,7 +1,7 @@
 import { checkSketchRectangleProjectKeys } from "./exactProjectKeys";
 import {
-  OPENRHINO_PROJECT_APP, OPENRHINO_PROJECT_SCHEMA_VERSION, serializeOpenRhinoProjectStrict,
-  type OpenRhinoProjectFile, type OpenRhinoProjectState,
+  TOMO3D_PROJECT_APP, isTomo3DProjectApp, TOMO3D_PROJECT_SCHEMA_VERSION, serializeTomo3DProjectStrict,
+  type Tomo3DProjectFile, type Tomo3DProjectState,
 } from "./projectIO";
 import {
   buildSketchRectangleMesh, decodeSketchRectangleOwners, encodeSketchRectangleOwners,
@@ -13,7 +13,7 @@ import type { TriMeshData } from "../types/blueprint";
 export const SKETCH_RECTANGLE_PROJECT_VERSION = 7;
 type OwnedStyle = SketchRectangleStyle & {meshId:string;slot:number};
 type SketchRectangleProjectResult =
-  | {ok:true;project:OpenRhinoProjectFile;owners:SketchRectangleOwners}
+  | {ok:true;project:Tomo3DProjectFile;owners:SketchRectangleOwners}
   | {ok:false;error:string};
 
 function invalid(why:string):never { throw Error("Rectangle project: "+why); }
@@ -50,17 +50,17 @@ function sameJson(a:unknown,b:unknown):boolean {
   return fields.length===Object.keys(y).length && fields.every(k=>own(y,k) && sameJson(x[k],y[k]));
 }
 
-function isolatedBase(value:OpenRhinoProjectState & {schemaVersion?:number}) {
-  if ((value.schemaVersion!==undefined && value.schemaVersion!==OPENRHINO_PROJECT_SCHEMA_VERSION) ||
+function isolatedBase(value:Tomo3DProjectState & {schemaVersion?:number}) {
+  if ((value.schemaVersion!==undefined && value.schemaVersion!==TOMO3D_PROJECT_SCHEMA_VERSION) ||
       value.cadLineReferences!==undefined || value.exactBodies!==undefined || value.canonicalBodies!==undefined)
     return invalid("this rectangle format does not mix with exact documents or retained CAD references.");
 }
-function strictBase(state:OpenRhinoProjectState) {
-  const project=JSON.parse(serializeOpenRhinoProjectStrict(state)) as OpenRhinoProjectFile;
-  if (project.schemaVersion!==OPENRHINO_PROJECT_SCHEMA_VERSION) return invalid("unsupported nested project version.");
+function strictBase(state:Tomo3DProjectState) {
+  const project=JSON.parse(serializeTomo3DProjectStrict(state)) as Tomo3DProjectFile;
+  if (project.schemaVersion!==TOMO3D_PROJECT_SCHEMA_VERSION) return invalid("unsupported nested project version.");
   return project;
 }
-function confirmRelations(project:OpenRhinoProjectState,owners:SketchRectangleOwners) {
+function confirmRelations(project:Tomo3DProjectState,owners:SketchRectangleOwners) {
   const ids=new Set(owners.map(o=>o.meshId));
   const has=(values?:readonly string[])=>values?.some(id=>ids.has(id));
   const layers=project.layers && new Set(project.layers.map(l=>l.name));
@@ -94,7 +94,7 @@ function readStyle(value:unknown):OwnedStyle {
 /** V7 is only for a document that really has rectangle owners. The legacy
  * codec remains the only writer for ordinary or legacy retained-CAD projects. */
 export function serializeSketchRectangleProject(
-  state:OpenRhinoProjectState & {schemaVersion?:number},
+  state:Tomo3DProjectState & {schemaVersion?:number},
   owners:SketchRectangleOwners,
 ):string {
   isolatedBase(state);
@@ -117,7 +117,7 @@ export function serializeSketchRectangleProject(
   const ownedRectangleStyles=full.meshes.flatMap((mesh,slot)=>byId.has(mesh.id)?[styleOf(mesh,slot)]:[]);
   if (ownedRectangleStyles.length!==owners.length) return invalid("project normalization removed a rectangle display.");
   const project={...full,meshes:full.meshes.filter(mesh=>!byId.has(mesh.id))};
-  return JSON.stringify({schemaVersion:SKETCH_RECTANGLE_PROJECT_VERSION,app:OPENRHINO_PROJECT_APP,
+  return JSON.stringify({schemaVersion:SKETCH_RECTANGLE_PROJECT_VERSION,app:TOMO3D_PROJECT_APP,
     project,sketchRectangleOwners,ownedRectangleStyles},null,2)+"\n";
 }
 
@@ -128,10 +128,10 @@ export function deserializeSketchRectangleProject(raw:string):SketchRectanglePro
     const parsed:unknown=JSON.parse(raw);
     checkSketchRectangleProjectKeys(raw);
     const wire=keys(parsed,["schemaVersion","app","project","sketchRectangleOwners","ownedRectangleStyles"]);
-    if (wire.schemaVersion!==SKETCH_RECTANGLE_PROJECT_VERSION || wire.app!==OPENRHINO_PROJECT_APP)
+    if (wire.schemaVersion!==SKETCH_RECTANGLE_PROJECT_VERSION || !isTomo3DProjectApp(wire.app))
       return invalid("unsupported version or app.");
     const base=object(wire.project,"nested project");
-    if (base.schemaVersion!==OPENRHINO_PROJECT_SCHEMA_VERSION || base.app!==OPENRHINO_PROJECT_APP ||
+    if (base.schemaVersion!==TOMO3D_PROJECT_SCHEMA_VERSION || base.app!==wire.app ||
         !Array.isArray(base.meshes) || !Array.isArray(base.curves)) return invalid("unsupported nested project.");
     isolatedBase(base);
     const owners=decodeSketchRectangleOwners(wire.sketchRectangleOwners);
@@ -153,7 +153,8 @@ export function deserializeSketchRectangleProject(raw:string):SketchRectanglePro
     }
     let cursor=0;
     const meshes=Array.from({length:total},(_,i)=>slots.get(i) ?? (base.meshes as TriMeshData[])[cursor++]!);
-    const hydrated={...base,meshes};
+    // Only normalize a matched legacy header pair. All other fields still round-trip strictly.
+    const hydrated={...base,app:TOMO3D_PROJECT_APP,meshes};
     const full=strictBase(hydrated);
     confirmRelations(full,owners);
     // Optional mesh material keys absent in the file may be undefined in the

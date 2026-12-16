@@ -29,7 +29,7 @@ async function save(page) {
     page.waitForEvent("download"),
     page.getByRole("button", { name: "Save", exact: true }).first().click(),
   ]);
-  assert.match(download.suggestedFilename(), /\.openrhino\.json$/i);
+  assert.match(download.suggestedFilename(), /\.tomo3d\.json$/i);
   const chunks = [];
   for await (const chunk of await download.createReadStream()) chunks.push(chunk);
   return JSON.parse(Buffer.concat(chunks).toString("utf8"));
@@ -41,7 +41,7 @@ async function importProject(page, url, fixture) {
   console.log("  opening:", fixture.name);
   await page.locator('input[aria-label="Open TOMO3D project"]').evaluate((input, doc) => {
     const transfer = new DataTransfer();
-    transfer.items.add(new File([JSON.stringify(doc)], "probe.openrhino.json", { type: "application/json" }));
+    transfer.items.add(new File([JSON.stringify(doc)], "probe.tomo3d.json", { type: "application/json" }));
     input.files = transfer.files;
     input.dispatchEvent(new Event("change", { bubbles: true }));
   }, fixture);

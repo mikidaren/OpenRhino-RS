@@ -1,4 +1,4 @@
-﻿No,Domain,Toolbar_EN,Toolbar_ZH,Command,Label_EN,Label_ZH,Is_V9_New,Status,OpenRhino_Frontend,OpenRhino_Kernel_BP_CLI,Target_Wave,Priority
+﻿No,Domain,Toolbar_EN,Toolbar_ZH,Command,Label_EN,Label_ZH,Is_V9_New,Status,TOMO3D_Frontend,TOMO3D_Kernel_BP_CLI,Target_Wave,Priority
 1,01. 界面、文件与基础工具,Tools,工具,AddGuide,Add Guide,新增参考线,YES,✅ 已对齐,AddGuide,,W1,P0
 2,12. 图层、图块、群组与建构历史,Block,图块,AddMissingBlockAttributeKeys,Add missing block attribute keys,添加缺失的图块属性键,NO,✅ 已对齐,AddMissingBlockAttributeKeys,,W7,P1
 3,04. 选取与可见性管理,Select Points,选取点,AddNextU,Add next U,加选 U 方向的下一点,NO,✅ 已对齐,AddNextU,,W7,P1

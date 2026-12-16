@@ -5,7 +5,7 @@ import {createSketchRectangleDividerEditor} from "../sketchRectangleDividerEdit"
 import {ExactDocumentRegistry} from "./exactDocument";
 import {makeBox} from "../../core/geometry/meshBuilders";
 import {makeRectangleSurface} from "../../core/geometry/rectangleSurface";
-import {serializeOpenRhinoProjectStrict} from "../../core/projectIO";
+import {serializeTomo3DProjectStrict} from "../../core/projectIO";
 
 it("never adopts a directory of exact geometry into the experimental rectangle domain",()=>{
   const store=new DocumentStore<number>(),capture=()=>0,discard=()=>{};
@@ -24,7 +24,7 @@ it("never adopts a directory of exact geometry into the experimental rectangle d
   expect(editor.captureRegion(mesh,0)).toBeUndefined();
   expect(editor.captureRim(mesh,{edgeId:"unknown",t:.5,point:[2,0,0]})).toBeUndefined();
   expect(store.getSnapshot()).toBe(original);expect(store.hasHistory).toBe(false);
-  const saved=JSON.parse(serializeOpenRhinoProjectStrict(project(original.sceneMeshes)));
+  const saved=JSON.parse(serializeTomo3DProjectStrict(project(original.sceneMeshes)));
   expect(saved.schemaVersion).toBe(3);expect(saved.exactBodies).toEqual(registry.archives());
   expect(saved.sketchRectangleOwners).toBeUndefined();
 });

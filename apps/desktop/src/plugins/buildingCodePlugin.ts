@@ -5,7 +5,7 @@
  * floorplans, and double-loaded 90-degree parking layouts. Plan domain is
  * [0, width] x [0, depth] metres; heatmap quads lie at z = 0.08.
  */
-import type { OpenRhinoPlugin, PluginManifest } from "./sdk";
+import type { Tomo3DPlugin, PluginManifest } from "./sdk";
 import type { CurveData, TriMeshData, Vec3 } from "../types/blueprint";
 import { clampInt, emptyCurveData, emptyMeshData, finiteOr, positiveOr } from "../core/geometry/math";
 import { makeBox, mergeMeshes } from "../core/geometry/meshBuilders";
@@ -451,5 +451,5 @@ export const BUILDING_CODE_MANIFEST: BuildingCodeManifest = {
   citations: [{ label: "International Building Code (IBC) 2024 — egress travel distance and access to exits.", url: "https://codes.iccsafe.org/content/IBC2024" }],
 };
 export const buildingCodeManifest = BUILDING_CODE_MANIFEST;
-export const buildingCodePlugin: OpenRhinoPlugin = { manifest: BUILDING_CODE_MANIFEST };
+export const buildingCodePlugin: Tomo3DPlugin = { manifest: BUILDING_CODE_MANIFEST };
 export default buildingCodePlugin;
