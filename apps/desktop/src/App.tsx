@@ -112,6 +112,7 @@ const NamedViewsPopover = lazy(() => import("./components/NamedViewsPopover"));
 import { DeferredPanel } from "./components/DeferredPanel";
 const TomoAIPanel = lazy(() => import("./components/TomoAIPanel"));
 import type { TomoAIPromptSignal } from "./components/TomoAIPanel";
+import { createImportedDrawingSheetSession } from "./ai/importedDrawingSheetSession";
 import type { NamedViewBookmark } from "./components/NamedViewsPopover";
 const LayoutSheetView = lazy(() => import("./components/LayoutSheetView"));
 /* Q-25B/Q-25: Make2D/Contour/Section/Silhouette engines are lazy-loaded
@@ -728,6 +729,7 @@ export default function App() {
   // and the browser replay are both present in the same build.
   const retainedDxfReady = import.meta.env.VITE_RETAINED_DXF_LINES === "1";
   const retainedDxfEnabled = retainedDxfReady;
+  const automaticSheetReadout = import.meta.env.VITE_TOMO_AUTOMATIC_SHEET_READOUT === "1";
   const retainedCadClaim = useRef<object | null>(null);
   const [cadImportModalState, setCadImportModalState] = useState<{
     fileName: string;
@@ -739,6 +741,7 @@ export default function App() {
     mixedCalibration?: MixedCadImportLane;
     mixedCalibrationBusy?: boolean;
     mixedCalibrationUnavailable?:boolean;
+    sheetFileClaim?:object;
     retainedSource?: {file:File; current:()=>boolean};
     retainedBusy?: boolean;
     retainedProblem?: string;
@@ -749,11 +752,6 @@ export default function App() {
   const cadRead = useRef<AbortController | null>(null);
   const aiCadBatch = useRef<CadDrawingBatch|null>(null);
   useEffect(() => () => cadRead.current?.abort(), []);
-  const closeCadImport = useCallback(() => {
-    cadRead.current?.abort();
-    retainedCadClaim.current=null;
-    setCadImportModalState(null);
-  }, []);
   const cadFileInputRef = useRef<HTMLInputElement | null>(null);
   /* Wave SKP-4: SketchUp (.skp) picker + in-flight import abort handle.
      openskp stays out of the entry chunk: readSkp/skpExchange are only
@@ -774,6 +772,23 @@ export default function App() {
 
   type LegacySnapshot = Omit<DocSnapshot,"exactRegistry"|"sceneMeshes"|"sceneCurves"> & { lastCreatedIds: string[] };
   const [documentStore] = useState(() => new DocumentStore<LegacySnapshot>());
+  const [drawingSheetFiles] = useState(() => createImportedDrawingSheetSession(
+    () => ({
+      session:documentStore.session,revision:documentStore.revision,marker:documentStore.marker,graph:graphRef.current,
+    }),
+    async (bytes,signal) => (await import("./ai/readBrowserDrawingSheet")).readBrowserDrawingSheet(bytes,signal),
+  ));
+  useEffect(() => {
+    if (!automaticSheetReadout) return;
+    const stop=documentStore.subscribe(drawingSheetFiles.expireOnDocumentChange);
+    return () => { stop();drawingSheetFiles.invalidate(); };
+  },[automaticSheetReadout,documentStore,drawingSheetFiles]);
+  const closeCadImport = useCallback(() => {
+    cadRead.current?.abort();
+    retainedCadClaim.current=null;
+    drawingSheetFiles.cancelPending();
+    setCadImportModalState(null);
+  }, [drawingSheetFiles]);
   const {sceneMeshes, sceneCurves, cadLineReferences, exactRegistry:renderRegistry} =
     useSyncExternalStore(documentStore.subscribe, documentStore.getSnapshot);
   const {sceneMeshesRef, sceneCurvesRef, exactRegistry} = documentStore.refs;
@@ -4421,6 +4436,7 @@ export default function App() {
   /* ---------------- Wave C-1I: native AutoCAD DXF/DWG import/export ---------------- */
   const openCadFile = useCallback(
     async (file: File) => {
+      if(automaticSheetReadout) drawingSheetFiles.invalidate();
       aiCadBatch.current=null;
       cadRead.current?.abort();
       retainedCadClaim.current=null;
@@ -4547,7 +4563,9 @@ export default function App() {
           if (cadRead.current===reader) closeCadImport();
           return;
         }
+        const sheetFileClaim=automaticSheetReadout ? drawingSheetFiles.begin(file) : null;
         setCadImportModalState({ convert, fileName: file.name, parsedDoc, dwgInfo: null,
+          ...(sheetFileClaim ? {sheetFileClaim} : {}),
           ...(calibration ? {calibration} : {}),
           ...(mixedCalibration ? {mixedCalibration} : {}),
           ...(mixedWorker && !mixedCalibration ? {mixedCalibrationUnavailable:true} : {}),
@@ -4574,17 +4592,18 @@ export default function App() {
       }
       finally { window.removeEventListener("keydown", cancel, true); }
     },
-    [log, documentStore, closeCadImport, isTauri, lang, retainedDxfEnabled],
+    [log, documentStore, closeCadImport, isTauri, lang, retainedDxfEnabled,automaticSheetReadout,drawingSheetFiles],
   );
 
   const publishCadImport = useCallback(
     (converted:CadSceneImportResult,{
-      parsedDoc,fileName,options,retain=false,pilot=false,assets,retainedBounds=null,paperRecords=0,measure,
+      parsedDoc,fileName,options,retain=false,pilot=false,assets,retainedBounds=null,paperRecords=0,measure,sheetFileClaim,
     }:{
       parsedDoc:CadParsedDocument; fileName:string; options:CadImportOptions;
       retain?:boolean; pilot?:boolean;
       assets?:NonNullable<Tomo3DProjectFile["cadLineReferences"]>;
       retainedBounds?:ReturnType<typeof importArrival>["bounds"]; paperRecords?:number;
+      sheetFileClaim?:object;
       measure?:{kind:"line"|"mixed";rawLength:number;knownMetres:number;metresPerRawUnit:number};
     }):boolean=>{
       const zh = rhinoOptionsRef.current.appearance.language === "zh-CN";
@@ -4614,6 +4633,9 @@ export default function App() {
         }
       }
       const arrival = importArrival(res, mergedLayers);
+      // Review may bind this exact source only after this successful append.
+      // Capturing the File reference does not read or analyze it.
+      const bindSheet=!retain && !pilot ? drawingSheetFiles.prepareAdoption(sheetFileClaim) : null;
       // All newly imported geometry and annotations share one document transaction.
       if (!commit({
         ...(assets ? {cadLineReferences:assets} : {}),
@@ -4623,6 +4645,7 @@ export default function App() {
         ...(res.annotations.length ? {annotations:[...annotationsRef.current, ...res.annotations]} : {}),
         selectedMeshIds: arrival.selectedMeshIds, selectedCurveIds: arrival.selectedCurveIds,
       })) return false;
+      bindSheet?.();
       // Pass the original options, not the calibrated transform or witness:
       // an undeclared DXF still enters the ordinary AI "unverified" branch.
       aiCadBatch.current = !retain && !pilot
@@ -4662,7 +4685,7 @@ export default function App() {
       );
       return true;
     },
-    [allMeshesNow, closeCadImport, commit, documentStore, finishImport, log],
+    [allMeshesNow, closeCadImport, commit, documentStore, finishImport, log,drawingSheetFiles],
   );
 
   const handleConfirmCadImport = useCallback(
@@ -4756,7 +4779,7 @@ export default function App() {
       }
       publishCadImport(converted,{
         parsedDoc,fileName:cadImportModalState.fileName,options,retain,pilot:!!cadImportModalState.pilot,
-        assets,retainedBounds,paperRecords,
+        assets,retainedBounds,paperRecords,sheetFileClaim:cadImportModalState.sheetFileClaim,
         ...(verifiedCalibration ? {measure:{kind:"line",...verifiedCalibration.measure}} : {}),
       });
     },
@@ -4781,7 +4804,7 @@ export default function App() {
         if(!current() || result.stats.scaleApplied!==review.metresPerRawUnit || result.meshes.length ||
           result.curves.length!==review.counts.LINE+review.counts.ARC || result.annotations.length!==review.counts.TEXT)
           return false;
-        return publishCadImport(result,{parsedDoc,fileName,options,measure:{kind:"mixed",
+        return publishCadImport(result,{parsedDoc,fileName,options,sheetFileClaim:state.sheetFileClaim,measure:{kind:"mixed",
           rawLength:review.rawLength,knownMetres:review.knownMetres,metresPerRawUnit:review.metresPerRawUnit}});
       });
       if(!success && current()) throw Error("CAD_MIXED_NOT_COMMITTED");
@@ -5213,6 +5236,7 @@ export default function App() {
     return () => {
       if (interactiveSessionRef.current?.facePlane) cancelInteractiveSession();
       // An incoming file draft cannot outlive navigation or a fresh Open/New.
+      drawingSheetFiles.invalidate();
       closeCadImport();
       return start();
     };
@@ -14999,6 +15023,7 @@ export default function App() {
           eligibleBlock={eligibleAiBlock}
           prepareMove={prepareAiMove}
           prepareDrawing={prepareAiDrawing}
+          drawingSheetReader={automaticSheetReadout ? drawingSheetFiles.reader : undefined}
           measurementCounts={{ meshes: selectedMeshIds.length, curves: selectedCurveIds.length }}
           selectedCount={selectedRender.length + selectedCurveIds.length}
         />

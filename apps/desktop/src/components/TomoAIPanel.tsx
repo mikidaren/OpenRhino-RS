@@ -37,6 +37,9 @@ import {
 } from "../ai/tomoAiEngine";
 import type { TomoAiProviderConfig, TomoAiProviderId, TomoSkill } from "../ai/tomoAiEngine";
 import { createPlanRequestGate } from "../ai/planRequest";
+import { isAutomaticSheetWish, loadSheetPreview } from "../ai/drawingSheetReadout";
+import type { DrawingSheetReader, SheetPreviewLease } from "../ai/drawingSheetReadout";
+import { TomoAIDrawingSheetPreview } from "./TomoAIDrawingSheetPreview";
 
 /* ------------------------------------------------------------------ */
 /* Wave R9-1B: TOMO3D `TomoAI` natural-language CAD assistant.       */
@@ -58,6 +61,8 @@ export interface TomoAIPanelProps {
   eligibleBlock?: string | null;
   prepareMove?: (prompt:string)=>MoveReceipt|null;
   prepareDrawing?: (height:string)=>DrawingPreparation;
+  /** Optional local, live-source advisory evidence. No model authority can pass this port. */
+  drawingSheetReader?: DrawingSheetReader;
   open: boolean;
   onClose: () => void;
   onRunCommand: (cmd: string) => boolean | void;
@@ -761,8 +766,10 @@ export function TomoAIPanel({
   eligibleBlock = null,
   prepareMove,
   prepareDrawing,
+  drawingSheetReader,
 }: TomoAIPanelProps): JSX.Element | null {
   const zh = language === "zh-CN";
+  const automaticSheetPreview = !!drawingSheetReader || import.meta.env.VITE_TOMO_AUTOMATIC_SHEET_READOUT === "1";
 
   /* ---- TOMO AI · 图谋智能 state (BYOK config + MikiRhino skills) ---- */
   const [config, setConfig] = useState<TomoAiProviderConfig>(() => loadTomoAiConfig());
@@ -774,6 +781,10 @@ export function TomoAIPanel({
   const [move,setMove] = useState<MoveReceipt|null>(null);
   const [drawing,setDrawing] = useState<DrawingPreparation|null>(null);
   const [drawingHeight,setDrawingHeight] = useState("");
+  const [sheetPreview,setSheetPreview] = useState<SheetPreviewLease|"loading"|null>(null);
+  const liveSheetReader=useRef(drawingSheetReader);
+  liveSheetReader.current=drawingSheetReader;
+  const [,refreshSheetPreview] = useState(0);
   useEffect(()=>{setDrawing(null);},[prepareDrawing,open,config.provider,promptSignal]);
   useEffect(()=>()=>{if(drawing?.kind==="ready") drawing.cancel();},[drawing]);
   // Cancel on same-count reselection, project changes, provider changes
@@ -800,6 +811,7 @@ export function TomoAIPanel({
     if(drawing?.kind==="ready") drawing.cancel();
     setDrawing(null);
     setDrawingHeight("");
+    setSheetPreview(null);
     planRequestGate.invalidate();
     setLoadingPlan(false);
   };
@@ -822,13 +834,27 @@ export function TomoAIPanel({
     return filter ? filter.categories.includes(skill.category) : true;
   });
 
+  const startDrawingSheetPreview = async () => {
+    clearPlan();
+    const reader=drawingSheetReader;
+    const requestId=planRequestGate.begin(()=> liveSheetReader.current===reader && isCurrentProject?.()!==false);
+    setSheetPreview("loading");
+    // An unavailable/failed adapter is not a reason to use a hosted planner.
+    const preview=await loadSheetPreview(reader).catch(()=>loadSheetPreview());
+    if(planRequestGate.isCurrent(requestId)) setSheetPreview(preview);
+  };
+
   /* `TomoAI Prompt="…"` (command line / aliases AI, Tomo3DAI). */
   useEffect(() => {
     if (!promptSignal || promptSignal.seq === lastSignalSeqRef.current) return;
     lastSignalSeqRef.current = promptSignal.seq;
     planRequestGate.invalidate();
     setLoadingPlan(false);
-    if (promptSignal.prompt.trim()) {
+    if (promptSignal.prompt.trim() && automaticSheetPreview && isAutomaticSheetWish(promptSignal.prompt)) {
+      setPrompt(promptSignal.prompt);
+      void startDrawingSheetPreview();
+    } else if (promptSignal.prompt.trim()) {
+      setSheetPreview(null);
       const plan=planTomoAiLocal(promptSignal.prompt,BUILTIN_TOMO_SKILLS);
       setPrompt(promptSignal.prompt);
       setScript(localPlanScript(promptSignal.prompt,plan));
@@ -848,18 +874,29 @@ export function TomoAIPanel({
     setActiveTab("plan");
     setCollapsed(false);
     setSettingsOpen(false);
-  }, [promptSignal, zh, planRequestGate,prepareDrawing]);
+  }, [promptSignal, zh, planRequestGate,prepareDrawing,drawingSheetReader,automaticSheetPreview]);
 
   /* Panel close abandons in-flight work so a delayed result cannot
      overwrite edits made after reopening. */
   useEffect(() => {
     if (!open) {
       planRequestGate.invalidate();
+      setSheetPreview(null);
       setLoadingPlan(false);
     }
   }, [open, planRequestGate]);
 
   useEffect(() => () => planRequestGate.invalidate(), [planRequestGate]);
+  const sheetReaderRef=useRef(drawingSheetReader);
+  useEffect(() => {
+    if (sheetReaderRef.current === drawingSheetReader) return;
+    sheetReaderRef.current=drawingSheetReader;
+    // Do not invalidate an unrelated edit / provider plan.
+    if(sheetPreview) {
+      planRequestGate.invalidate();
+      setSheetPreview(null);
+    }
+  },[drawingSheetReader,sheetPreview,planRequestGate]);
 
   const runLines = (lines: string[]) => {
     const runnable = lines.map((l) => l.trim()).filter((l) => l && !l.startsWith("#"));
@@ -872,7 +909,7 @@ export function TomoAIPanel({
   };
 
   const runScript = () => {
-    if (move) return;
+    if (move || sheetPreview) return;
     invalidatePendingPlan();
     const { count, stale } = runLines(script);
     if (stale) {
@@ -945,6 +982,10 @@ export function TomoAIPanel({
   /** BYOK plan generation with local fallback + diagnostics. */
   const generatePlan = async () => {
     if (loadingPlan || !prompt.trim() || isCurrentProject?.() === false) return;
+    if (automaticSheetPreview && isAutomaticSheetWish(prompt)) {
+      await startDrawingSheetPreview();
+      return;
+    }
     const notice = drawingInputNotice(prompt, zh);
     if (notice) {
       clearPlan();
@@ -1495,6 +1536,12 @@ export function TomoAIPanel({
                 </div>
               )}
 
+              {sheetPreview && <TomoAIDrawingSheetPreview zh={zh} lease={sheetPreview}
+                onAcknowledge={()=>{
+                  if(sheetPreview!=="loading") sheetPreview.acknowledge();
+                  refreshSheetPreview(value=>value+1);
+                }}
+                onDismiss={clearPlan}/>}
               {drawing && (
                 <div role="group" aria-label={zh ? "本地图纸证据" : "Local drawing evidence"}
                   style={{display:"grid",gap:6,fontSize:12}}>
@@ -1591,7 +1638,7 @@ export function TomoAIPanel({
                   </button>
                 </div>
               )}
-              {!move && !drawing && <>
+              {!move && !drawing && !sheetPreview && <>
               <textarea
                 value={script.join("\n")}
                 onChange={(e) => {
@@ -1627,7 +1674,7 @@ export function TomoAIPanel({
           )}
 
           <div style={{ fontSize: 11, lineHeight: 1.45, color: "#8fa6bc" }}>
-            {move ? null : status ??
+            {move || sheetPreview ? null : status ??
               (zh
                 ? "TOMO AI · 图谋智能 — 本地引擎零密钥可用；BYOK 支持 DeepSeek / OpenAI / Gemini / Anthropic / Magpie。"
                 : "TOMO AI · Design Copilot — the local engine needs no key; BYOK supports DeepSeek / OpenAI / Gemini / Anthropic / Magpie.")}

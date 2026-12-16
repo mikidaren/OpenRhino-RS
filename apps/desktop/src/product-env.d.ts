@@ -10,6 +10,7 @@ interface ImportMetaEnv {
   readonly VITE_COMMUNITY_DWG_LINES?: string;
   readonly VITE_RETAINED_DXF_LINES?: string;
   readonly VITE_TOMO_MIXED_CONTOUR_PREVIEW?: string;
+  readonly VITE_TOMO_AUTOMATIC_SHEET_READOUT?: string;
 }
 
 interface ImportMeta {
