@@ -1,16 +1,10 @@
-import type { InteractiveSessionState } from "../types/blueprint";
-
-type Picker=Pick<InteractiveSessionState,"commandName"|"sketchPencil">;
-type Drafts={picker:Picker|null;painting:boolean;sampling:boolean};
+type Drafts={picker:object|null;painting:boolean;sampling:boolean};
 type Retire={picker:()=>void;painting:()=>void;sampling:()=>void};
 
-export const isWorkspaceProfileDraft=(picker:Picker|null)=>!!picker&&
-  (picker.sketchPencil||picker.commandName==="Arc"||picker.commandName==="ArcCenter"||picker.commandName==="ComponentInsert");
-
-/** Changing controls does not edit the current document. Only retire draft
- * tools that belong to the outgoing profile, not typed Rhino workflows. */
+/** An unfinished picker belongs to the outgoing controls, regardless of how
+ * it started. Retiring it must never publish geometry or change selection. */
 export function retireWorkspaceInteractionDraft(drafts:Drafts,retire:Retire){
-  if(isWorkspaceProfileDraft(drafts.picker))retire.picker();
+  if(drafts.picker)retire.picker();
   if(drafts.painting)retire.painting();
   if(drafts.sampling)retire.sampling();
 }
