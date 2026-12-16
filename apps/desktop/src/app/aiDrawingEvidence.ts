@@ -5,6 +5,7 @@ import { extrudeCurveMesh } from "../core/geometry/meshBuilders";
 import { projectPlanarRing,simple,turn } from "../core/geometry/planarRing";
 import { hasClosedTriangleShell } from "../core/meshVolumeGate";
 import { triangleMetrics } from "../core/geometry/triangleMetrics";
+import { facadeBandFromDrawing,facadeBandMesh,facadeLayer } from "./facadeBand";
 import { createAiEditTransaction } from "./aiEditTransaction";
 import type { Pt } from "./types";
 import { CAD_REFERENCE_EXTRUSION,drawingHeightAuthority,type DrawingHeightIntent } from "./drawingHeightAuthority";
@@ -20,6 +21,7 @@ type BoundCurve = {curve:CurveData; world:Pt[]};
 type Source = BoundCurve & {evidence:DrawingEvidence; members:readonly BoundCurve[]};
 export type CadDrawingBatch = {
   session:object; units:"declared"|"unverified"; profiles:ReadonlyMap<string,Source>; loops:readonly Source[];
+  facadeEvidenceCounts?:ReadonlyMap<string,number>;
 };
 
 function coordinates(curve:CurveData):Pt[] {
@@ -125,11 +127,20 @@ export function captureCadDrawingBatch(session:object,fileName:string,doc:CadPar
     loops.push({curve,world,members,evidence:Object.freeze({file,layer:loop.layer,
       ...lineRecords[0]!,lineRecords,declaredUnit:doc.unitLabel,metreScale,originOffsetMetres})});
   }
-  return {session,units:"declared",profiles,loops};
+  // Unknown raw records could include rejected evidence. The registered
+  // bridge is an intentionally small clean DXF; it never bypasses such loss.
+  const facadeEvidenceCounts=new Map<string,number>();
+  if(!doc.unreadModelRecords?.total) for(const e of doc.entities) {
+    const key=facadeLayer.exec(e.layer)?.[1];
+    if(key) facadeEvidenceCounts.set(key,(facadeEvidenceCounts.get(key)??0)+1);
+  }
+  return {session,units:"declared",profiles,loops,facadeEvidenceCounts};
 }
 
 export type DrawingPreparation =
-  | {kind:"blocked";reason:"selection"|"units"|"source"|"geometry"|"separation"|"component-bounds";loopCount?:number}
+  | {kind:"blocked";reason:"selection"|"units"|"source"|"geometry"|"separation"|"component-bounds"|"facade-evidence";facadeReason?:string;loopCount?:number}
+  | {kind:"facade";evidence:DrawingEvidence;sources:readonly DrawingEvidence[];span:number;thickness:number;
+      lower:number;upper:number;holes:readonly (readonly number[])[];volume:number;cancel:()=>void;confirm:()=>boolean}
   | {kind:"height";evidence:DrawingEvidence;sources?:readonly DrawingEvidence[]}
   | {kind:"ready";extentKind:"reference-only";evidence:DrawingEvidence;sources?:readonly DrawingEvidence[];heightInput:string;heightMetres:number;baseZ:number;area:number;volume:number;
      cancel:()=>void;confirm:()=>boolean};
@@ -138,6 +149,7 @@ export interface DrawingScope {
   session:object; revision:number; batch:CadDrawingBatch|null;
   curveIds:readonly string[]; sceneCurves:CurveData[];
   unavailable:ReadonlySet<string>;
+  registeredFacadeExperiment?:boolean;
 }
 /** Geometry can be sourced while the physical vertical extent is unknown.
  * Only an explicitly requested reference body can use a typed height. */
@@ -158,6 +170,40 @@ export function prepareDrawingExtrusion(input:string,read:()=>DrawingScope|null,
   const loops=batch?.loops.filter(sourceIsCurrent) ?? [];
   const reported=loops.length ? {loopCount:loops.length} : {};
   if(!selected.size || selected.size!==start.curveIds.length) return {kind:"blocked",reason:"selection",...reported};
+  if(intent==="component-model" && start.registeredFacadeExperiment===true && batch && selected.size===1) {
+    const capturedSelection=start.curveIds;
+    const target=batch.profiles.get(capturedSelection[0]!);
+    const tag=target && facadeLayer.exec(target.evidence.layer);
+    if(target && tag) {
+      const reject=(why:string)=>({kind:"blocked" as const,reason:"facade-evidence" as const,facadeReason:why});
+      const evidence=facadeBandFromDrawing([...batch.profiles.values()],target.evidence.entityId);
+      if(!evidence.ok) return reject(evidence.reason);
+      const {spec,supporting}=evidence;
+      if(batch.facadeEvidenceCounts?.get(tag[1]!)!==supporting.length) return reject("source");
+      if(!supporting.every(sourceIsCurrent)) return reject("stale");
+      const tx=createAiEditTransaction({
+        readBinding(){
+          const live=read();
+          if(!live || live.registeredFacadeExperiment!==true || live.batch!==batch || live.curveIds!==capturedSelection || live.curveIds.length!==1 ||
+            live.curveIds[0]!==target.evidence.entityId || !supporting.every(own(live))) return null;
+          return {session:live.session,revision:live.revision,targetIds:supporting.map(s=>s.evidence.entityId)};
+        },
+        readDraft:()=>spec,
+        commit:publish,
+      });
+      let volume=0;
+      const plan=tx.begin()?.prepare(draft=>{
+        const mesh=facadeBandMesh(draft,target.evidence.layer);
+        if(!mesh) return null;
+        volume=triangleMetrics(mesh.positions,mesh.indices).signedVolume;
+        return {preview:"drawing-matched-facade-band",patch:[mesh]};
+      });
+      if(!plan?.ok) return reject("geometry");
+      return {kind:"facade",evidence:target.evidence,sources:supporting.map(s=>s.evidence),
+        span:spec.u[1]-spec.u[0],thickness:spec.depth[1]-spec.depth[0],lower:spec.z[0],upper:spec.z[1],
+        holes:spec.holes.map(h=>Object.freeze([...h])),volume,cancel:tx.invalidate,confirm:()=>tx.confirm(plan.ticket).ok};
+    }
+  }
   const profiles=start.curveIds.flatMap(id=>{
     const source=batch?.profiles.get(id);
     return source && sourceIsCurrent(source) ? [source] : [];

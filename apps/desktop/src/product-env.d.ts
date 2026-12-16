@@ -14,6 +14,7 @@ interface ImportMetaEnv {
   readonly VITE_RETAINED_DXF_LINES?: string;
   readonly VITE_TOMO_MIXED_CONTOUR_PREVIEW?: string;
   readonly VITE_TOMO3D_CAD_DISPLAY_PILOT?: string;
+  readonly VITE_TOMO_REGISTERED_FACADE_EXPERIMENT?: string;
   readonly VITE_TOMO_AUTOMATIC_SHEET_READOUT?: string;
 }
 

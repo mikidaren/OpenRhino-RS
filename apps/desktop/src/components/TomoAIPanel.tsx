@@ -789,7 +789,7 @@ export function TomoAIPanel({
   liveSheetReader.current=drawingSheetReader;
   const [,refreshSheetPreview] = useState(0);
   useEffect(()=>{setDrawing(null);setDrawingHeight("");},[prepareDrawing,open,config.provider,promptSignal]);
-  useEffect(()=>()=>{if(drawing?.kind==="ready") drawing.cancel();},[drawing]);
+  useEffect(()=>()=>{if(drawing?.kind==="ready" || drawing?.kind==="facade") drawing.cancel();},[drawing]);
   // Cancel on same-count reselection, project changes, provider changes
   // and close. No script text can grant or execute this capability.
   useEffect(() => {
@@ -811,7 +811,7 @@ export function TomoAIPanel({
   const invalidatePendingPlan = () => {
     move?.cancel();
     setMove(null);
-    if(drawing?.kind==="ready") drawing.cancel();
+    if(drawing?.kind==="ready" || drawing?.kind==="facade") drawing.cancel();
     setDrawing(null);
     setDrawingHeight("");
     setSheetPreview(null);
@@ -1568,10 +1568,33 @@ export function TomoAIPanel({
               {drawing && (
                 <div role="group" aria-label={zh ? "本地图纸证据" : "Local drawing evidence"}
                   style={{display:"grid",gap:6,fontSize:12}}>
-                  {drawing.kind==="blocked" ? <div>
+                  {drawing.kind==="facade" ? <section aria-label={zh ? "局部墙带开洞预览" : "Local facade band preview"}>
+                    <strong>{zh ? "已配准 DXF 墙带试验 · 几何一致性通过" : "Experimental registered DXF band · geometry matches"}</strong>
+                    <div>{zh ? "仅检查所导入配准文件内部的几何一致性，无法鉴定这些记录是否忠实于原图。不用于施工，也不推断整墙高度、窗框或构造做法。" : "Only consistency within the prepared DXF is checked. Original drawings are not authenticated. This study is not construction geometry and does not infer full wall height, window frames or assemblies."}</div>
+                    <div>{zh ? "墙长 × 厚度" : "Span × thickness"}: {Number(drawing.span.toPrecision(8))} × {Number(drawing.thickness.toPrecision(8))} m</div>
+                    <div>{zh ? "上下截取标高" : "Clip datums"}: {drawing.lower} → {drawing.upper} m · {zh ? "通孔" : "Through-openings"}: {drawing.holes.length}</div>
+                    <ul>{drawing.holes.map((hole,i)=><li key={i}>
+                      {zh ? "窗洞" : "Opening"} {i+1}: {Number((hole[2]!-hole[0]!).toPrecision(8))} × {Number((hole[3]!-hole[1]!).toPrecision(8))} m ·
+                      {" "}{Number(hole[1]!.toPrecision(8))} → {Number(hole[3]!.toPrecision(8))} m
+                    </li>)}</ul>
+                    <div>{zh ? "扣洞体积" : "Net volume"}: {Number(drawing.volume.toPrecision(8))} m³</div>
+                    <details><summary>{zh ? "平面、立面、剖面来源" : "Plan, elevation and section witnesses"}</summary>
+                      {drawing.sources.map(src=><div key={src.entityId}>{src.file} #{src.sourceRecord} · {src.layer} · {src.entityId}</div>)}
+                    </details>
+                    <button type="button" style={runBtnStyle} onClick={()=>{
+                      try {
+                        setStatus(drawing.confirm() ? (zh ? "已创建含真实通孔的局部墙带，保留图纸轮廓。" : "Created a local wall band with through-openings. Source outlines retained.")
+                          : (zh ? "预览已过期或工程拒绝写入。请重新预览。" : "Preview expired or commit was rejected. Preview again."));
+                      } catch { setStatus(zh ? "无法确认写入结果，请核对工程。" : "Could not verify publication. Check the document."); }
+                      finally { setDrawing(null); }
+                    }}>{zh ? "确认创建局部开洞墙带" : "Confirm local wall band"}</button>
+                  </section> : drawing.kind==="blocked" ? <div>
                     {drawing.reason==="selection" ? (zh
                       ? "请选择一个闭环，或同图层、同底标高的多条分离闭合多段线。未建模。"
                       : "Select just one closed DXF contour. For a batch, select separate closed polylines on the same layer and base Z. No model created.")
+                      : drawing.reason==="facade-evidence" ? (zh
+                        ? "无法把这段墙的平面、立面、窗洞或剖面标高唯一配对，或者源图已变化。未创建墙带。"
+                        : "Could not uniquely match this wall's plan, elevation, openings or section datums, or its sources changed. No wall band was created.")
                       : drawing.reason==="component-bounds" ? (zh
                         ? "已核实平面轮廓，但尚未从对应剖面核实所选构件的上、下边界。层高或 CAD 对象的名义高度都不能代替构件高度。未创建施工构件。"
                         : "The plan outlines are verified. The corresponding section has not verified the top and bottom of the selected components. Neither a storey span nor a nominal CAD object height is a component height. No construction component was created.")

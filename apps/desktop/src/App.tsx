@@ -13058,6 +13058,7 @@ export default function App() {
     const history=historyLinksRef.current;
     return {
       session:documentStore.session,revision:documentStore.revision,batch:aiCadBatch.current,curveIds,
+      registeredFacadeExperiment:import.meta.env.VITE_TOMO_REGISTERED_FACADE_EXPERIMENT === "1",
       sceneCurves:sceneCurvesRef.current,
       unavailable:new Set([...hiddenCurveIdsRef.current,...lockedCurveIdsRef.current,
         ...groupsRef.current.flatMap(g=>g.ids),...blockInstancesRef.current.flatMap(b=>b.objectIds),
