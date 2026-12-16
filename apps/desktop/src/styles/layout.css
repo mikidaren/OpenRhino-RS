@@ -435,6 +435,16 @@ body.split-dragging { user-select: none; }
   scrollbar-width: none;
   scroll-behavior: smooth;
 }
+.app > .rhino-menu-bar:has(.rhino-menu-bar__profile) { overflow: hidden; }
+.rhino-menu-bar__rail {
+  display:flex; align-items:stretch; flex:1 1 auto; min-width:0;
+  overflow-x:auto; overflow-y:hidden; scrollbar-width:none;
+}
+.rhino-menu-bar__profile {
+  display:flex; align-items:center; flex:none; padding-inline:6px 4px;
+  border-inline-start:1px solid var(--line);
+}
+@media(max-width: 760px) { .rhino-menu-bar__profile .viewport-profile-switch > span:not([role]) { display:none; } }
 .app > .rhino-menu-bar .rhino-menu__top {
   height: 24px;
   border-radius: 0;
@@ -645,3 +655,12 @@ body.split-dragging { user-select: none; }
   zoom: var(--tomo-ui-scale, 1);
 }
 
+
+/* Reserve the lazy tray's dock before its chunk arrives. No second camera
+   resize (and therefore no target drift) on the first SketchUp pointer. */
+.su-tray-loading-slot {
+  flex: 0 0 auto;
+  inline-size: clamp(292px, 28.5vw, 550px);
+  max-inline-size: min(53vw, 100%);
+  min-inline-size: 0;
+}

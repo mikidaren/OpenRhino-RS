@@ -36,7 +36,7 @@ import {
   saveBimMode,
   saveRhinoOptions,
 } from "../rhino/arch";
-import { setViewportInteractionProfile, useViewportInteractionProfile } from "../rhino/interactionPreference";
+import { useViewportInteractionProfile } from "../rhino/interactionPreference";
 import { setWallCutEnabled, useWallCutPreference } from "../rhino/wallCutPreference";
 import { setSuperLineFaceSplitEnabled, useSuperLineFaceSplitPreference } from "../rhino/superLineFaceSplitPreference";
 import { formatRhinoAliasText, parseRhinoAliasText } from "../rhino/options";
@@ -997,17 +997,9 @@ export default function RhinoOptionsModal({
       <div style={S.cardTitle}>{tr("options.modeling.title", "Modeling Aids")}</div>
       <Row label={lang === "zh-CN" ? "视图操作习惯" : "Viewport navigation"}
         hint={lang === "zh-CN"
-          ? "透视图中，Rhino 用右键拖动旋转，SketchUp 用中键拖动旋转。按住 Shift 拖动可平移。切换立即生效，不改变模型。"
-          : "Orbit in perspective with the right button (Rhino) or middle button (SketchUp). Hold Shift to pan. Applies immediately without changing the model."}>
-        <select style={S.select} value={interactionProfile}
-          aria-label={lang === "zh-CN" ? "视图操作习惯" : "Viewport navigation"}
-          onChange={(e) => {
-            const saved = setViewportInteractionProfile(e.target.value === "sketchup" ? "sketchup" : "rhino");
-            setFeedback(saved ? null : lang === "zh-CN" ? "无法保存操作习惯，仅本次生效。" : "Navigation preference applies to this session only.");
-          }}>
-          <option value="rhino">Rhino</option>
-          <option value="sketchup">SketchUp</option>
-        </select>
+          ? "右上角可切换操作习惯。透视图中，Rhino 用右键拖动旋转，SketchUp 用中键；按住 Shift 拖动可平移。"
+          : "Switch controls in the top-right corner. Orbit in perspective with the right button (Rhino) or middle button (SketchUp). Hold Shift to pan."}>
+        <span>{interactionProfile==="sketchup" ? "SketchUp" : "Rhino"}</span>
       </Row>
       {interactionProfile==="sketchup"&&<Row label={faceSplitLabel} hint={lang==="zh-CN"
         ? "在未裁切的单透视图中，用 SuperLine 在新矩形的两条对边各点一下，再按 P 分别推拉。启用后新建的矩形可能需要用新版工程格式保存。"

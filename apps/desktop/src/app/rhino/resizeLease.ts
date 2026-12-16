@@ -1,3 +1,4 @@
+import { matchesResize } from "../../api/canonicalResize";
 import { CanonicalHandles, type HandleDisplay, type HandleDocument, type HandleHost } from "../../api/canonicalHandles";
 import type { CanonicalPlane } from "../../api/canonicalKernel";
 import type { TriMeshData } from "../../types/blueprint";
@@ -88,7 +89,7 @@ function resizeLease(command:string,host:Host,live:()=>boolean,
   const base:HandleDocument=idle?.base ?? Object.freeze({documentId:"resize",revision,schemaVersion:5,canonicalBodies:Object.freeze(graphs)});
   let closed=false, confirming=false, writing=false;
   let published:HandleDocument|undefined;
-  let receipt:Awaited<ReturnType<Client["preview"]>>|undefined;
+  let receipt:{display:Awaited<ReturnType<Client["preview"]>>;distance:number}|undefined;
   function current() {
     const s=host.read();
     return !closed && !published && live() && session===s.session && revision===s.revision &&
@@ -106,7 +107,8 @@ function resizeLease(command:string,host:Host,live:()=>boolean,
     },
     compareAndSwap(expected,id,patch) {
       if(!confirming || !receipt || expected!==base || id!==shellId || !current() ||
-          !sameDisplay(receipt,patch) || !samePlane(patch.placement,patch.body.placement) ||
+          !sameDisplay(receipt.display,patch) || !samePlane(patch.placement,patch.body.placement) ||
+          !matchesResize(graph,patch.body,faceId,receipt.distance) ||
           !patch.triangleFaceIds.every(f=>patch.body.shell.faces.includes(f))) return false;
       const staged=target.stage({mesh:projection(source,patch),owner:{archive:{version:"canonical",body:patch.body},
         shellId,volume:patch.volume,triangleFaceIds:patch.triangleFaceIds}},"workerAck");
@@ -134,14 +136,14 @@ function resizeLease(command:string,host:Host,live:()=>boolean,
       const display=await client.preview(shellId,faceId,next);
       if(!current() || !samePlane(display.placement,graph.placement) ||
           !display.triangleFaceIds.every(f=>graph.shell.faces.includes(f))) throw Error("Invalid resize display.");
-      receipt=display;
+      receipt={display,distance:next};
       return {message:"Rust B-Rep · "+display.volume+" m³ · "+faceId,
         patch:{sceneMeshes:replaceExactMesh(meshes,projection(source,display))}};
     },
     async confirm(){
       if(!receipt || confirming || !current()) throw Error("staleTicket");
       confirming=true;
-      await client.commit(receipt.ticket);
+      await client.commit(receipt.display.ticket);
       if (!published) throw Error("missingCommit");
       const cached=park({client,bridge},published,host.read);
       if(cached.valid()) keep(cached); else client.close();
