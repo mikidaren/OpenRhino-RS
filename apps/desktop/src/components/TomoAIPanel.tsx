@@ -1,5 +1,4 @@
-import { simpleBoxIntent } from "../ai/simpleBoxIntent";
-import type { AiBoxReceipt } from "../app/aiBoxReceipt";
+import { aiExactBoxInput, type AiBoxReceipt, type PrepareAiExactBox } from "../app/aiBoxReceipt";
 import { localUsage, tokenUsageNote } from "../ai/tomoTokenUsage";
 import type { DrawingPreparation } from "../app/aiDrawingEvidence";
 import { simpleBoxDimensionHint } from "../ai/simpleBoxIntent";
@@ -62,7 +61,7 @@ type MoveReceipt = { kind:"block"|"mesh"; name:string; preview:string; cancel:()
 
 export interface TomoAIPanelProps {
   eligibleBlock?: string | null;
-  prepareBox?: (prompt:string)=>AiBoxReceipt|null;
+  prepareExactBox?: PrepareAiExactBox;
   prepareMove?: (prompt:string)=>MoveReceipt|null;
   prepareDrawing?: (height:string)=>DrawingPreparation;
   /** Optional local, live-source advisory evidence. No model authority can pass this port. */
@@ -759,7 +758,7 @@ export function TomoAIPanel({
   open,
   onClose,
   onRunCommand,
-  prepareBox,
+  prepareExactBox,
   isCurrentProject,
   language = "en",
   promptSignal = null,
@@ -859,16 +858,36 @@ export function TomoAIPanel({
   };
 
   const previewExplicitBox = (text:string) => {
-    if (!prepareBox || simpleBoxIntent(text)?.kind!=="ready") return false;
-    const box=prepareBox(text);
-    boxReceipt.current=box;
-    const plan=planTomoAiLocal(text);
-    setScript(box ? plan.commands : []);
-    setPlanSummary(box ? plan.summary : null);
-    setPlanNotes(box ? [...plan.notes,
-      zh ? `目标图层：${box.layer}。若工程有变化，请重新预览。` : `Target layer: ${box.layer}. Preview again if the project changes.`,
-      tokenUsageNote(localUsage, zh)] : []);
-    setStatus(box ? null : zh ? "当前图层或模型状态不支持创建此长方体。" : "The current layer or model state cannot create this box.");
+    const intent=aiExactBoxInput(text);
+    if (!intent) return false;
+    // An explicit Box is owned by the shared exact service, even if that
+    // service is offline. Never turn its script description into a macro.
+    const id=planRequestGate.begin(isCurrentProject);
+    setLoadingPlan(true);
+    setScript([]);
+    setPlanSummary(null);
+    setPlanNotes([]);
+    setStatus(null);
+    void (async()=>{
+      let box:AiBoxReceipt|null=null;
+      try { box=await prepareExactBox?.(intent) ?? null; }
+      catch { /* The exact service could not prepare this model. */ }
+      if(!planRequestGate.isCurrent(id)) {
+        box?.cancel();
+        return;
+      }
+      boxReceipt.current=box;
+      if(box) {
+        const plan=planTomoAiLocal(text);
+        setScript(plan.commands);
+        setPlanSummary(plan.summary);
+        setPlanNotes([...plan.notes,tokenUsageNote(localUsage,zh)]);
+      } else {
+        setStatus(zh ? "当前无法预览精确长方体，未创建模型。"
+          : "Exact Box is unavailable for this preview. No model was created.");
+      }
+      setLoadingPlan(false);
+    })();
     return true;
   };
 

@@ -52,10 +52,13 @@ beforeEach(()=>hooks.restart());
 it.each([true,false])("does not fall back to raw Box when Run is replayed before state renders (confirmed=%s)",async accepted=>{
   const onRunCommand=vi.fn();
   const confirm=vi.fn(()=>accepted);
-  const prepareBox=()=>({layer:"Default",cancel:vi.fn(),confirm});
-  function render(){hooks.render();return TomoAIPanel({open:true,onClose:()=>{},onRunCommand,prepareBox});}
+  const prepareExactBox=vi.fn(async()=>({cancel:vi.fn(),confirm}));
+  function render(){hooks.render();return TomoAIPanel({open:true,onClose:()=>{},onRunCommand,prepareExactBox});}
   type(findByLabel(render(),"Natural-language plan prompt"),"Draw a box 4.125 × 2.75 × 1.9 m");
   await click(findButton(render(),"Generate Plan"));
+  expect(prepareExactBox).toHaveBeenCalledWith({
+    dims:[4.125,2.75,1.9],placement:{origin:{x:0,y:0,z:-.95},x_axis:{x:1,y:0,z:0},y_axis:{x:0,y:1,z:0},normal:{x:0,y:0,z:1}},
+  });
   const preview=render();
   expect(findByLabel(preview,"Command script (editable)").props?.readOnly).toBe(true);
   const run=findButton(preview,"Run");
@@ -74,9 +77,9 @@ it.each([true,false])("does not fall back to raw Box when Run is replayed before
 it("does not let an old Run callback consume the newer preview",async()=>{
   const onRunCommand=vi.fn();
   const confirmOld=vi.fn(()=>true),confirmNew=vi.fn(()=>true);
-  const prepareBox=vi.fn().mockReturnValueOnce({layer:"Default",cancel:vi.fn(),confirm:confirmOld})
-    .mockReturnValueOnce({layer:"Default",cancel:vi.fn(),confirm:confirmNew});
-  function render(){hooks.render();return TomoAIPanel({open:true,onClose:()=>{},onRunCommand,prepareBox});}
+  const prepareExactBox=vi.fn().mockResolvedValueOnce({cancel:vi.fn(),confirm:confirmOld})
+    .mockResolvedValueOnce({cancel:vi.fn(),confirm:confirmNew});
+  function render(){hooks.render();return TomoAIPanel({open:true,onClose:()=>{},onRunCommand,prepareExactBox});}
   const preview=async (prompt:string)=>{
     type(findByLabel(render(),"Natural-language plan prompt"),prompt);
     await click(findButton(render(),"Generate Plan"));
@@ -89,5 +92,31 @@ it("does not let an old Run callback consume the newer preview",async()=>{
   expect(confirmNew).not.toHaveBeenCalled();
   click(fresh);
   expect(confirmNew).toHaveBeenCalledTimes(1);
+  expect(onRunCommand).not.toHaveBeenCalled();
+});
+
+it.each([false,true])("fails closed instead of routing Box to a mesh macro (exact port rejects=%s)",async rejects=>{
+  const onRunCommand=vi.fn();
+  const prepareExactBox=rejects ? vi.fn(async()=>{throw Error("kernel unavailable");}) : undefined;
+  function render(){hooks.render();return TomoAIPanel({open:true,onClose:()=>{},onRunCommand,prepareExactBox});}
+  type(findByLabel(render(),"Natural-language plan prompt"),"Draw a box 4 × 3 × 2 m");
+  await click(findButton(render(),"Generate Plan"));
+  expect(findByLabel(render(),"Command script (editable)").props?.value).toBe("");
+  expect(findButton(render(),"Run").props?.disabled).toBe(true);
+  expect(onRunCommand).not.toHaveBeenCalled();
+});
+it("cancels an exact preview that resolves after the operator starts a new prompt",async()=>{
+  const cancel=vi.fn(),confirm=vi.fn(()=>true),onRunCommand=vi.fn();
+  let finish!:(receipt:{cancel:()=>void;confirm:()=>boolean})=>void;
+  const prepareExactBox=vi.fn(()=>new Promise<{cancel:()=>void;confirm:()=>boolean}>(resolve=>{finish=resolve;}));
+  function render(){hooks.render();return TomoAIPanel({open:true,onClose:()=>{},onRunCommand,prepareExactBox});}
+  type(findByLabel(render(),"Natural-language plan prompt"),"Draw a box 4 × 3 × 2 m");
+  await click(findButton(render(),"Generate Plan"));
+  type(findByLabel(render(),"Natural-language plan prompt"),"Draw a box 5 × 3 × 2 m");
+  finish({cancel,confirm});
+  await Promise.resolve();
+  expect(cancel).toHaveBeenCalledTimes(1);
+  expect(confirm).not.toHaveBeenCalled();
+  expect(findByLabel(render(),"Command script (editable)").props?.value).toBe("");
   expect(onRunCommand).not.toHaveBeenCalled();
 });

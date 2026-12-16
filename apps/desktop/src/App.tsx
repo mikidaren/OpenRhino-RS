@@ -1,4 +1,5 @@
-import { prepareAiBoxReceipt } from "./app/aiBoxReceipt";
+import type { CanonicalBoxInput,CanonicalBoxPreview } from "./app/rhino/canonicalBox";
+import { parseExplicitCanonicalBox } from "./app/rhino/canonicalBoxInput";
 import { isPlatformFunctionKey } from "./app/platformKeys";
 import {certifyPackedMixedDxf,type PackedMixedDxfReceipt} from "./cad/packedMixedDxfReceipt";
 import { createPackedViewportCadLeases, packedCadProofImport } from "./viewport/packedCadViewportProof";
@@ -1455,6 +1456,40 @@ export default function App() {
     },
     [documentStore, takeSnapshot, publishPatch, log],
   );
+
+  const canonicalBoxExperiment=__TOMO_CANONICAL_BOX_DEV__;
+  const exactBoxCommitRef=useRef(commit);
+  exactBoxCommitRef.current=commit;
+  // One live host for both hand-entered and AI Box. No kernel load or
+  // behavior change for ordinary Box in the default product build.
+  const prepareExactBox=useMemo(()=>{
+    let service:Promise<(input:CanonicalBoxInput)=>Promise<CanonicalBoxPreview>>|undefined;
+    return async (input:CanonicalBoxInput)=>{
+      if(!canonicalBoxExperiment) throw Error("Exact Box is unavailable.");
+      const session=documentStore.session,revision=documentStore.revision,layer=activeLayerRef.current;
+      const prepare=await (service??=import("./app/rhino/canonicalBox").then(({createCanonicalBoxService})=>
+        createCanonicalBoxService({
+          read(){
+            const layer=activeLayerRef.current;
+            const writable=layersRef.current.some(row=>row.name===layer&&!row.layerHidden&&!row.layerLocked) &&
+              !(groupEditCtxRef.current||interactiveSessionRef.current||subObjectRef.current||
+                nativeSubDSelectionRef.current.length||chainRef.current||subDPostSelectRef.current||blueprintFocusRef.current);
+            return {session:documentStore.session,revision:documentStore.revision,
+              scene:documentStore.getSnapshot(),layer,writable,
+              relations:{blocks:blocksRef.current,blockInstances:blockInstancesRef.current,groups:groupsRef.current,
+                subdCages:[...subdCagesRef.current],historyLinks:[...historyLinksRef.current]}};
+          },
+          commit(patch){
+            const changed=exactBoxCommitRef.current(patch);
+            if(changed) lastCreatedIdsRef.current=patch.selectedMeshIds??[];
+            return changed;
+          },
+        })));
+      if(documentStore.session!==session||documentStore.revision!==revision||activeLayerRef.current!==layer)
+        throw Error("Exact Box preview expired.");
+      return prepare(input);
+    };
+  },[canonicalBoxExperiment,documentStore]);
 
   // These ordinary commands cannot yet preserve owned face-region identities
   // or the V7 relationship constraints. Refuse before any legacy side effect.
@@ -6195,7 +6230,23 @@ export default function App() {
         log("error", "ExportSKP: exact B-Rep solids require TessellateExact=Yes before exporting to SketchUp triangle meshes.");
         return;
       }
-      if (exactRegistry.current && !/^(Undo|Redo|Save|SaveAs|Open|What|Volume|Area|Top|Front|Right|Perspective|ZoomExtents|Zoom|SelAll|SelNone|Lock|Unlock|UnlockAll|Hide|Show|ExportSKP)$/i.test(name)) {
+      if (canonicalBoxExperiment && name==="Box") {
+        const input=parseExplicitCanonicalBox(parsed.rawArgs);
+        if(!input) {
+          log("info","Exact Box experiment: enter Box Width=4 Depth=3 Height=2 (metres). No box was created.");
+          return;
+        }
+        try {
+          const preview=await prepareExactBox(input);
+          if (!pendingEditCurrent() || ownsAiSession?.()===false) {preview.cancel();return;}
+          if(!preview.confirm()) {log("info","Exact Box preview expired. No box was created.");return;}
+          log("result","Created canonical Box. "+preview.message+".");
+        } catch(error) {
+          log("error",error instanceof Error ? error.message : "Exact Box is unavailable. No box was created.");
+        }
+        return;
+      }
+      if (exactRegistry.current && !(canonicalBoxExperiment && name==="TomoAI") && !/^(Undo|Redo|Save|SaveAs|Open|What|Volume|Area|Top|Front|Right|Perspective|ZoomExtents|Zoom|SelAll|SelNone|Lock|Unlock|UnlockAll|Hide|Show|ExportSKP)$/i.test(name)) {
         log("error", name === "ExportSTEP" ? exactStepIssue : "Exact solids: use ExactResize on a picked face; mesh commands disabled.");
         return;
       }
@@ -12283,7 +12334,7 @@ export default function App() {
           (suggestion ? ` Did you mean ${suggestion.name}?` : ""),
       );
     },
-    [applyLayerIsolation, beginEdgeFilter, cancelEdgeFilter, advanceEdgeFilter, interactiveSession, finishChain, liveChainCage, subDPostSelectKind, beginKnife, beginMatch, beginRevolve, cancelInteractiveSession, subDSelectionMode, syncNativeSubDSelection, stopSubDPostSelect,
+    [canonicalBoxExperiment,prepareExactBox,applyLayerIsolation, beginEdgeFilter, cancelEdgeFilter, advanceEdgeFilter, interactiveSession, finishChain, liveChainCage, subDPostSelectKind, beginKnife, beginMatch, beginRevolve, cancelInteractiveSession, subDSelectionMode, syncNativeSubDSelection, stopSubDPostSelect,
       applyInteractiveOutcome, arraySources, prepareMove,
       aids,
       bakeTransformed,
@@ -13101,20 +13152,6 @@ export default function App() {
     selectedLightId,selectedAnnotationId,selectedClippingSectionId]);
   const prepareAiMove = useCallback((prompt:string)=>
     prepareSelectedMove(prompt,readAiMove,patch=>commit(patch)),[commit,readAiMove]);
-  const prepareAiBox = (prompt:string) => prepareAiBoxReceipt(prompt,()=>{
-    if (exactRegistry.current || groupEditCtxRef.current || interactiveSessionRef.current ||
-        subObjectRef.current || nativeSubDSelectionRef.current.length || blueprintFocusRef.current) return null;
-    const layer=activeLayerRef.current;
-    if (!layersRef.current.some(l=>l.name===layer && !l.layerHidden && !l.layerLocked)) return null;
-    return {session:documentStore.session,revision:documentStore.revision,layer};
-  },(mesh,layer)=>{
-    const id=uid("mesh");
-    const box={...mesh,id,layer,name:uniqueMeshName("Box"),color:[...MESH_COLORS.Box] as [number,number,number]};
-    const changed=commit({sceneMeshes:[...sceneMeshesRef.current,box],selectedMeshIds:[id],
-      selectedCurveIds:[],archPropsMap:{...archPropsMapRef.current,[id]:defaultArchProps(box)}});
-    if(changed) lastCreatedIdsRef.current=[id];
-    return changed;
-  });
   const readAiDrawing = useCallback(() => {
     const curveIds=selectedCurveIdsRef.current;
     if (exactRegistry.current || selectedMeshIdsRef.current.length || groupEditCtxRef.current ||
@@ -15644,7 +15681,7 @@ export default function App() {
               !subdCagesRef.current.has(m.id) && !blockInstancesRef.current.some(b => b.objectIds.includes(m.id)))
             ? selectedRender : undefined}
           eligibleBlock={eligibleAiBlock}
-          prepareBox={prepareAiBox}
+          prepareExactBox={canonicalBoxExperiment ? prepareExactBox : undefined}
           prepareMove={prepareAiMove}
           prepareDrawing={prepareAiDrawing}
           drawingSheetReader={automaticSheetReadout ? drawingSheetFiles.reader : undefined}

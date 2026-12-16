@@ -1,3 +1,4 @@
+declare const __TOMO_CANONICAL_BOX_DEV__: boolean;
 declare module "*.md?raw" {
   const content: string;
   export default content;
