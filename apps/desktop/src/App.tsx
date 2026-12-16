@@ -1,3 +1,5 @@
+import { bindNativeBoxCreation, type BoxBirth } from "./app/rhino/nativeBox/stage";
+import type { PilotScope } from "./app/rhino/nativeBox/pilot";
 import { tomoAiCommandPrompt } from "./ai/commandPrompt";
 import { namedLayerTarget, stageCurrentLayerMove } from "./app/rhino/currentLayerMove";
 import { drawingInputNotice } from "./ai/drawingIntent";
@@ -53,6 +55,10 @@ import {
 } from "lucide-react";
 /* Q-8B: keep index-*.js < 700 kB — the 3D viewport (and its Three.js scene
    code) is its own lazy chunk instead of weighing down the entry chunk. */
+declare const __NATIVE_3DM_BOX_DEV__:boolean;
+const NativeBoxDevPanel=__NATIVE_3DM_BOX_DEV__ ?
+  lazy(()=>import("./app/rhino/nativeBox/NativeBoxDevPanel")) : null;
+
 const Viewport3D = lazy(() => import("./components/Viewport3D"));
 const BlueprintCanvas = lazy(() => import("./components/BlueprintCanvas"));
 /* Q-13B: Rhino 9 floating Selection Filter dock (own lazy chunk). */
@@ -2841,6 +2847,20 @@ export default function App() {
 
   const {panel:exactPanel,drawing:exactDrawing, origins:previewOrigins, preview:exactPreviewScene, active:exactPreviewActive,
     wallCut:prepareCut, beginNormal:beginExactNormal, dispatch:dispatchExact, cancel:exactPreviewCancel}=useExactPreview(lang==="zh-CN");
+  const nativeBoxBirth=useRef<BoxBirth|null>(null);
+  const nativeBoxOpenIntent=useRef(0);
+  const nativeBoxExactPreview=useRef(false);
+  nativeBoxExactPreview.current=exactPreviewActive;
+  useLayoutEffect(()=>{
+    if(!__NATIVE_3DM_BOX_DEV__)return;
+    // Discard the mint when geometry authority changes, including Undo then
+    // Redo restoring the old registry. Mere whole-object selection is fine.
+    return documentStore.subscribe(()=>{
+      const birth=nativeBoxBirth.current;
+      if(birth && (documentStore.session!==birth.session ||
+          documentStore.getSnapshot().exactRegistry!==birth.registry))nativeBoxBirth.current=null;
+    });
+  },[documentStore]);
   const pickedFace = useRef<ReturnType<typeof captureFacePick>>();
   const readExact = useCallback(()=>({
     topSingle:cameraPresetRef.current==="top" && viewportLayoutRef.current==="single" && !aidsRef.current.planar,
@@ -5237,6 +5257,7 @@ export default function App() {
       session: documentStore.session, revision: documentStore.revision, graph: graphRef.current,
     }));
     return () => {
+      if(__NATIVE_3DM_BOX_DEV__)nativeBoxOpenIntent.current++;
       if (interactiveSessionRef.current?.facePlane) cancelInteractiveSession();
       if (import.meta.env.VITE_COMMUNITY_DWG_LINES === "1" && !isTauri) closeCadImport();
       return start();
@@ -12074,6 +12095,25 @@ export default function App() {
   /* Single-command core: `executeRaw` below owns macro splitting. */
   const wallToolBusy = useRef(false);
   wallToolBusy.current = !!(revolveUI.active || loft.active || knifeUI.active || matchUI.active || softCreasePreview || activePrompt);
+  const readNativeBoxPilot=useCallback(():PilotScope=>{
+    const live=readExact(),scene=documentStore.getSnapshot();
+    return {...live,
+      available:__NATIVE_3DM_BOX_DEV__ && !isTauri && viewportInteractionProfile()==="rhino",
+      controlsGeneration:viewportInteractionGeneration(),
+      openIntent:nativeBoxOpenIntent.current,
+      // Canonical coordinates are always metres. For this first slice also
+      // refuse any other current document display/input unit.
+      authorityUnit:rhinoOptionsRef.current.units==="m" ? "m" : "unsupported",
+      authoredBox:nativeBoxBirth.current,
+      clippingActive:clippingPlaneRef.current.enabled||clippingSectionsRef.current.some(s=>s.enabled),
+      // This baseline has no face-material store. The stage individually
+      // rejects existing Arch/PBR/vertex/override data and unresolved scope.
+      hasFaceMaterialOverrides:false,
+      busy:live.busy||wallToolBusy.current||nativeBoxExactPreview.current,
+      extras:live.extras||!!(scene.cadLineReferences.length||scene.sketchRectangleOwners.length),
+    };
+  },[documentStore,isTauri,readExact]);
+
   const executeRawSingle = useCallback(
     async (raw: string, inMacro = false, ownsAiSession?: () => boolean): Promise<void> => {
       if (ownsAiSession?.() === false) return;
@@ -12094,9 +12134,18 @@ export default function App() {
         lastExecutedRef.current = null;
         log("command", text);
       }
+      const boxControlsGeneration=__NATIVE_3DM_BOX_DEV__ ? viewportInteractionGeneration() : -1;
+      const boxOpenIntent=__NATIVE_3DM_BOX_DEV__ ? nativeBoxOpenIntent.current : -1;
       const exact = dispatchExact(text, {
         wall: wall ? {read:readWall, busy:()=>wallToolBusy.current, commit, zh:rhinoOptionsRef.current.appearance.language==="zh-CN"} : undefined,
         read:readExact, log,
+        onCommittedBox:__NATIVE_3DM_BOX_DEV__ && !isTauri ? (receipt,registry)=>{
+          if(viewportInteractionProfile()!=="rhino"||!isCurrentViewportGesture(boxControlsGeneration)||
+              nativeBoxOpenIntent.current!==boxOpenIntent)return;
+          const committed=readExact();
+          if(committed.registry===registry)
+            nativeBoxBirth.current=bindNativeBoxCreation(committed,receipt.request,receipt.reply);
+        } : undefined,
         commit(patch) {
           commit(patch);
           if (patch.sceneCurves) lastCurveRef.current=null;
@@ -14520,6 +14569,9 @@ export default function App() {
         onInteractiveOptionClick={handleInteractiveOptionClick}
         onInteractiveCancel={revolveUI.active ? revolveUI.cancel : escapeInteractiveSession}
       />
+
+      {NativeBoxDevPanel && !isTauri && interactionProfile==="rhino" &&
+        <Suspense fallback={null}><NativeBoxDevPanel read={readNativeBoxPilot} zh={lang==="zh-CN"} /></Suspense>}
 
       {/* ======================= Ribbon ======================= */}
       {interactionProfile === "sketchup" ? <SketchupTopToolbar

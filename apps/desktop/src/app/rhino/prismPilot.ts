@@ -12,6 +12,9 @@ import { restoreExactDocument, restoreCanonicalDocument } from "./exactDocument"
 import type { OpenRhinoProjectFile } from "../../core/projectIO";
 
 import type { Pt } from "../types";
+import type { CreatedBoxReceipt } from "./nativeBox/stage";
+
+declare const __NATIVE_3DM_BOX_DEV__:boolean;
 
 const base = {version:1,unit:"m"} as const;
 const help = "ExactBox 6 4 3 (empty scene, m) / Ctrl+Shift+click a face → ExactResize -1 (m)";
@@ -24,7 +27,7 @@ export function worldView(local:TriMeshData,frame:PrismPlacement):TriMeshData {
   return {...local,positions:local.positions.map(position),edges:local.edges.map(position),normals:local.normals.map(rotate)};
 }
 
-type Output={placedAddition?:boolean; mesh:TriMeshData; owner:ExactOwner; message:string};
+type Output={placedAddition?:boolean; mesh:TriMeshData; owner:ExactOwner; message:string; createdBox?:CreatedBoxReceipt};
 async function solve(request:PrismRequest|PlacedPrismRequest|ProfilePrismRequest|PiercedPrismRequest,layer:string):Promise<Output> {
   const reply=await runPrismCommand(request);
   if(!reply.ok) throw Error("Rust Prism: " + reply.error);
@@ -51,6 +54,7 @@ async function canonical(request:CanonicalRequest,layer:string):Promise<Output>{
   const {volume}=result.localTopology;
   return {...canonicalPart(result,layer),
     placedAddition:request.op==="createBox" && !!request.placement,
+    ...(__NATIVE_3DM_BOX_DEV__ && request.op==="createBox" ? {createdBox:{request,reply:result}} : {}),
     message:"Rust B-Rep · "+volume+" m³"+(request.op==="translate"?" · ExactMove Δ ("+request.delta.join(", ")+") m":
       request.op==="resizeFace"?" · "+request.faceId:"")};
 }
