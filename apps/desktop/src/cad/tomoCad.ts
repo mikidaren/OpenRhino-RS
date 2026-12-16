@@ -2,7 +2,7 @@ import { MixedDxfTokenAudit, type MixedDxfInventory } from "./mixedDxfTokenAudit
 import { readSolidHatch } from "./dxfSolidHatch";
 import { checkGbkFields, decodeGbkEvidence, requireGbkHeader, requireUtf8FormatWithAnsiTag } from "./gbkEvidence";
 import { dimensionKind, dimensionMeasurement, dimensionNotices, dimensionTextMode } from "./dimensionNotices";
-import { circularSamples, ocsBasis } from "./dxfCircularSamples";
+import { circularAxes, circularSamples, ocsBasis } from "./dxfCircularSamples";
 import type { CurveData, TriMeshData } from "../types/blueprint";
 import { addEdge, addTri } from "../core/geometry/meshBuilders";
 import { crossPt, emptyMeshData, scalePt, subPt } from "../core/geometry/math";
@@ -1387,7 +1387,9 @@ function tessellateArc(c: P3, r: number, a0: number, a1: number, segments: numbe
   if (forceFull || closed || Math.abs(sweep - TAU) < 1e-6) sweep = TAU;
   const n = Math.max(2, Math.round(segments));
   const out: P3[] = [];
-  for (let i = 0; i <= n; i++) {
+  // Closed curves already wrap from last to first. The extra 2π sample
+  // biases the fallback center snap and creates a zero-length closing edge.
+  for (let i = 0; i < n + (closed ? 0 : 1); i++) {
     const a = a0 + (sweep * i) / n;
     const u = r * Math.cos(a), v = r * Math.sin(a);
     if (axes) {
@@ -1541,7 +1543,7 @@ export function cadDocumentToScene(doc: CadParsedDocument, options?: CadImportOp
     const rgb = layerRgb(layerName, e);
     const id = `cad-crv-${pad4(++crvN)}`;
     const transformed = points.map(tp);
-    curves.push({
+    const curve: CurveData = {
       id,
       points: transformed.map(([x,y,z]) => ({ x, y, z })),
       layer: layerName,
@@ -1550,7 +1552,11 @@ export function cadDocumentToScene(doc: CadParsedDocument, options?: CadImportOp
       kind: e.kind === "LINE" ? "Line" : e.kind === "CIRCLE" ? "Circle" :
         e.kind === "ARC" ? "Arc" : "Polyline",
       name: id,
-    });
+    };
+    // A stretched full circle remains editable and closed; symmetric samples
+    // preserve its actual center without fitting a false circle.
+    if (e.kind === "CIRCLE" && !circularAxes(e.arcAxes)) curve.kind = "Polyline";
+    curves.push(curve);
   };
 
   const curvePoints = (e: CadEntity): { points: P3[]; closed: boolean } | null => {

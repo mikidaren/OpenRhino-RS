@@ -47,3 +47,16 @@ export function circularSamples(points: Pt[], closed: boolean, outputPoint: (p: 
   const origin: Pt = [dotPt(center,x),dotPt(center,y),dotPt(center,n)];
   return { origin, radius, normal:n, start:angle(u,x,y), end:angle(end,x,y) };
 }
+
+/** A transformed pair of in-plane axes represents a circle only while
+ * their norms match and they remain orthogonal. Work in normalized units. */
+export function circularAxes(axes?: [Pt, Pt]): boolean {
+  if (!axes) return true;
+  const [u,v] = axes;
+  const a = Math.hypot(...u), b = Math.hypot(...v);
+  const largest = Math.max(a,b);
+  if (!Number.isFinite(largest) || a <= 0 || b <= 0) return false;
+  const eps = 64 * Number.EPSILON;
+  const dot = (u[0]/a)*(v[0]/b) + (u[1]/a)*(v[1]/b) + (u[2]/a)*(v[2]/b);
+  return Math.abs(a-b)/largest <= eps && Math.abs(dot) <= eps;
+}
