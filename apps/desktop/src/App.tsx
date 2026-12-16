@@ -70,6 +70,8 @@ import {
 /* Q-8B: keep index-*.js < 700 kB — the 3D viewport (and its Three.js scene
    code) is its own lazy chunk instead of weighing down the entry chunk. */
 declare const __NATIVE_3DM_BOX_DEV__:boolean;
+declare const __CANONICAL_HANDLES__:boolean;
+declare const __CANONICAL_KERNEL__:boolean;
 const NativeBoxDevPanel=__NATIVE_3DM_BOX_DEV__ ?
   lazy(()=>import("./app/rhino/nativeBox/NativeBoxDevPanel")) : null;
 
@@ -238,6 +240,7 @@ import { createSketchRectanglePicker } from "./app/rhino/sketchRectanglePicker";
 import { createSketchRectangleDividerEditor } from "./app/sketchRectangleDividerEdit";
 import { captureFacePick, editableFaceSource, type PushPullEdit } from "./app/rhino/pushPullEdit";
 import { armSketchPushPull } from "./app/rhino/sketchPushPull";
+import { armSketchExactBoxPull, sketchExactBoxTarget } from "./app/rhino/sketchExactBoxPull";
 import { MAX_OWNED_PENCIL_EDGES, planPencilClosure } from "./app/rhino/pencilStroke";
 import { createSuperLineAuthority, planSuperLineSplit, type SuperLineEdgeReceipt } from "./app/rhino/superLineSplit";
 import type { SketchPullHost } from "./viewport/sketchPullInput";
@@ -13918,6 +13921,22 @@ export default function App() {
   }):null;
   // P and its toolbar button share the same picker, not the Rhino command.
   const sketchPull: SketchPullHost = {
+    exactOnly:()=>!!exactRegistry.current,
+    beginExact(viewReady) {
+      if(!viewReady || sketchKeysBusy.current || interactiveSessionRef.current) return false;
+      if(!__CANONICAL_HANDLES__ || !__CANONICAL_KERNEL__ || isTauriRuntime()) {
+        log("info",lang==="zh-CN" ? "本版本精确实体请使用 ExactResize。" : "Use ExactResize for an exact solid in this build.");
+        return false;
+      }
+      return true;
+    },
+    exactTarget(face,source,viewCurrent) {
+      if(!sketchExactBoxTarget(readExact(),face,source))return;
+      selectComponents([],face);
+      const lease=armSketchExactBoxPull({read:readExact,log,commit},face,source,viewCurrent);
+      if(!lease&&subObjectRef.current===face)handleClearSubObject();
+      return lease;
+    },
     ...(regionPilot ? {
       allowOffset:()=>Boolean(devRectangleRegions&&rectangleRegionStoreRef.current && !interactiveSessionRef.current &&
         !sketchKeysBusy.current && !exactRegistry.current && !documentStore.getSnapshot().cadLineReferences.length),
