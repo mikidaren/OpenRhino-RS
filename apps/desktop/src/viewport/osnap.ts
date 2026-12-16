@@ -214,7 +214,7 @@ export function buildSnapCandidates(
       const b = pts[(i + 1) % pts.length];
       add("Mid", midOf(a, b));
     }
-    const arcLike = !curve.closed && (curve.kind === "Arc" || curve.kind === "Circle");
+    const arcLike = !curve.closed && !curve.cadNonCircularArc && (curve.kind === "Arc" || curve.kind === "Circle");
     if ((curve.closed || arcLike) && pts.length >= 3) {
       if (curve.closed) {
         /* Circle centre = circumcenter (exact for non-uniform sampling); other closed curves use the vertex average. */
