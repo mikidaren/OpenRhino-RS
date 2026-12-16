@@ -50,18 +50,19 @@ export class DocumentHistory<T> {
     this.version++;
   }
 
-  undo(capture: () => T, restore: (snapshot: T) => void) {
+  undo(capture: (target: Readonly<T>) => T, restore: (snapshot: T) => void) {
     return this.transfer(this.past, this.future, capture, restore);
   }
 
-  redo(capture: () => T, restore: (snapshot: T) => void) {
+  redo(capture: (target: Readonly<T>) => T, restore: (snapshot: T) => void) {
     return this.transfer(this.future, this.past, capture, restore);
   }
 
-  private transfer(from: T[], to: T[], capture: () => T, restore: (snapshot: T) => void) {
+  private transfer(from: T[], to: T[], capture: (target: Readonly<T>) => T, restore: (snapshot: T) => void) {
     if (!from.length) return false;
-    const current = capture();
-    restore(from[from.length - 1]!);
+    const target = from[from.length - 1]!;
+    const current = capture(target);
+    restore(target);
     from.pop();
     append(to, current);
     this.stackVersion++;
