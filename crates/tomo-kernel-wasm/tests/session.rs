@@ -67,3 +67,37 @@ fn a_rejected_preview_with_an_old_revision_retires_the_previous_lease() {
     assert_eq!(reopened[1], seed()[1]);
     assert_eq!(parse(&session.handles())[1], handles[1]);
 }
+
+#[test]
+fn session_hydration_respects_the_same_named_schema_as_body_read() {
+    let mut extra = seed();
+    extra[1]["placement"]["origin"]["stale"] = json!(true);
+    let mut positional = seed();
+    let shell = &positional[1]["shell"];
+    positional[1]["shell"] = json!([shell["id"], shell["faces"], shell["topFace"]]);
+    for snapshot in [extra, positional] {
+        let request = json!({"protocolVersion":1,"unit":"m","op":"read","body":snapshot[1]});
+        let read = parse(&tomo_kernel_wasm::body_command(&request.to_string()));
+        assert_eq!(read["error"], "invalidBody");
+        assert_eq!(
+            KernelSession::open(&snapshot.to_string()).err().as_deref(),
+            Some("invalidBody")
+        );
+    }
+    // Validate duplicate keys from the original input, not a collapsed map.
+    let duplicate = seed()
+        .to_string()
+        .replacen(r#""id":"a""#, r#""id":"old","id":"a""#, 1);
+    assert_eq!(
+        KernelSession::open(&duplicate).err().as_deref(),
+        Some("invalidBody")
+    );
+
+    // JavaScript writes 0.0 as 0; topology row order is not identity.
+    let mut valid = seed();
+    valid[1]["placement"]["origin"]["x"] = json!(0);
+    valid[1]["vertices"].as_array_mut().unwrap().reverse();
+    let s = KernelSession::open(&valid.to_string()).unwrap();
+    valid[1]["placement"]["origin"]["x"] = json!(0.0);
+    assert_eq!(parse(&s.snapshot().unwrap()), valid);
+}
