@@ -249,15 +249,22 @@ function sectionReport({found,rows,by,views,levels,k,measure}){
   const actual=measure({group,outline,building}), known=levels.filter(l=>l.id.startsWith(building+":"));
   if(!known.length||known.some(l=>l.status!=="confirmed"))
     return {...view,question:{code:"unverified-section-datums",scope:id,buildings,evidence:references(titles.map(t=>t.row))}};
+  const missingDatum=(datum,candidate)=>({...view,question:{
+    code:"missingDatum",scope:id,datumId:datum?.id??null,buildings,
+    evidence:references(candidate?[candidate.guide,candidate.note]:titles.map(t=>t.row)),
+  }});
   const b=known.find(l=>l.aboveBaseM===0),base=b&&actual.values.get(b.id.split(":")[1]);
+  if(!base?.length) return missingDatum(b);
   const proved=[];
-  if(base?.length===1){
+  if(base.length===1){
     const baseY=base[0].guide.p10[1];
     for(const old of known){
       const candidates=actual.values.get(old.id.split(":")[1]);
-      if(candidates?.length!==1)break;
+      if(!candidates?.length) return missingDatum(old);
+      if(candidates.length!==1)break;
       const t=candidates[0],y=t.guide.p10[1], geometric=(y-baseY)*k;
-      if(t.value===null||!n(t.value,old.elevationM)||!n(geometric,old.aboveBaseM))break;
+      if(t.value===null) return missingDatum(old,t);
+      if(!n(t.value,old.elevationM)||!n(geometric,old.aboveBaseM))break;
       const dimensionRows=old.aboveBaseM===0?[]:actual.dimensions.filter(d=>
         n(Math.min(d.p13[1],d.p14[1]),baseY)&&n(Math.max(d.p13[1],d.p14[1]),y));
       if(dimensionRows.some(d=>metricLabel(d.text)!==null&&!n(metricLabel(d.text),geometric)))break;

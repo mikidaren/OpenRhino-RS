@@ -5044,11 +5044,12 @@ export default function App() {
       if(packedDxfProofEnabled)packedDxfProofSession.current=!retain&&!measure&&!pilot&&
           packedCadProofImport(fileName,parsedDoc.entityBreakdown,res)
         ? documentStore.session : null;
-      bindSheet?.();
-      // Pass the original options, not the calibrated transform or witness:
-      // an undeclared DXF still enters the ordinary AI "unverified" branch.
+      // Keep original selection/scale options as the CAD evidence input.
+      // This only links the two read-only views of the same adopted File.
       aiCadBatch.current = !retain && !pilot
-        ? captureCadDrawingBatch(documentStore.session,fileName,parsedDoc,options,res) : null;
+        ? drawingSheetFiles.captureAdoptedCadBatch(bindSheet,
+            ()=>captureCadDrawingBatch(documentStore.session,fileName,parsedDoc,options,res))
+        : null;
       closeCadImport();
       finishImport({...arrival,bounds:retainedImportBounds(retainedBounds,arrival.bounds)});
       if (measure) {
@@ -13367,9 +13368,9 @@ export default function App() {
   const prepareAiMove = useCallback((prompt:string)=>
     prepareSelectedMove(prompt,readAiMove,patch=>commit(patch),{exactOnly:canonicalBoxExperiment}),
     [canonicalBoxExperiment,commit,readAiMove]);
-  const readAiDrawing = useCallback(() => {
+  const readAiDrawingEvidence = useCallback(() => {
     const curveIds=selectedCurveIdsRef.current;
-    if (exactRegistry.current || selectedMeshIdsRef.current.length || groupEditCtxRef.current ||
+    if (selectedMeshIdsRef.current.length || groupEditCtxRef.current ||
         interactiveSessionRef.current || subObjectRef.current || nativeSubDSelectionRef.current.length ||
         chainRef.current || subDPostSelectRef.current || blueprintFocusRef.current || selectedLightIdRef.current ||
         selectedAnnotationIdRef.current || selectedClippingSectionIdRef.current) return null;
@@ -13386,6 +13387,20 @@ export default function App() {
   }, [documentStore,documentStore.revision,selectedCurveIds,selectedMeshIds,sceneCurves,layers,groups,
     hiddenCurveIds,lockedCurveIds,groupEditCtx,subObjectSelection,nativeSubDSelection,
     selectedLightId,selectedAnnotationId,selectedClippingSectionId]);
+  // Existing legacy publisher still rejects exact scenes; the experimental
+  // review can read CAD evidence there without receiving the write port.
+  const readAiDrawing=useCallback(()=>exactRegistry.current ? null : readAiDrawingEvidence(),[readAiDrawingEvidence]);
+  const loadSectionLink=useCallback(async()=>{
+    const {loadManualSectionLinkView}=await import("./ai/manualSectionLinkView");
+    return loadManualSectionLinkView(drawingSheetFiles,()=>{
+      const drawing=readAiDrawingEvidence(),selection=readAiExactExtrudeSelection();
+      // The preparation port returns a defensive owner array. For one
+      // matched curve only, use the live selection identity to reject re-pick.
+      const ownerIds=drawing && drawing.curveIds.length===1 && selection.ownerIds.length===1 &&
+        selection.ownerIds[0]===drawing.curveIds[0] ? drawing.curveIds : selection.ownerIds;
+      return {drawing,selection:{...selection,ownerIds},sessionMarker:documentStore.marker};
+    });
+  },[documentStore,drawingSheetFiles,readAiDrawingEvidence,readAiExactExtrudeSelection]);
   const prepareAiDrawing = useCallback((height:string)=>prepareDrawingExtrusion(height,readAiDrawing,mesh=>{
     const id=uid("mesh");
     const changed=commit({sceneMeshes:[...sceneMeshesRef.current,{...mesh,id}],
@@ -15932,6 +15947,7 @@ export default function App() {
           prepareMove={prepareAiMove}
           prepareDrawing={prepareAiDrawing}
           drawingSheetReader={automaticSheetReadout ? drawingSheetFiles.reader : undefined}
+          loadSectionLink={automaticSheetReadout ? loadSectionLink : undefined}
           measurementCounts={{ meshes: selectedMeshIds.length, curves: selectedCurveIds.length }}
           selectedCount={selectedRender.length + selectedCurveIds.length}
         />

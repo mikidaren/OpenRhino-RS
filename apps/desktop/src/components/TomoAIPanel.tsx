@@ -71,6 +71,7 @@ export interface TomoAIPanelProps {
   prepareDrawing?: (height:string)=>DrawingPreparation;
   /** Optional local, live-source advisory evidence. No model authority can pass this port. */
   drawingSheetReader?: DrawingSheetReader;
+  loadSectionLink?: React.ComponentProps<typeof TomoAIDrawingSheetPreview>["loadSectionLink"];
   open: boolean;
   onClose: () => void;
   onRunCommand: (cmd: string) => boolean | void;
@@ -779,6 +780,7 @@ export function TomoAIPanel({
   prepareMove,
   prepareDrawing,
   drawingSheetReader,
+  loadSectionLink,
 }: TomoAIPanelProps): JSX.Element | null {
   const zh = language === "zh-CN";
   const automaticSheetPreview = !!drawingSheetReader || import.meta.env.VITE_TOMO_AUTOMATIC_SHEET_READOUT === "1";
@@ -1678,7 +1680,7 @@ export function TomoAIPanel({
                 </div>
               )}
 
-              {sheetPreview && <TomoAIDrawingSheetPreview zh={zh} lease={sheetPreview}
+              {sheetPreview && <TomoAIDrawingSheetPreview zh={zh} lease={sheetPreview} loadSectionLink={loadSectionLink}
                 onAcknowledge={()=>{
                   if(sheetPreview!=="loading") sheetPreview.acknowledge();
                   refreshSheetPreview(value=>value+1);

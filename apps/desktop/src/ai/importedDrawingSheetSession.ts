@@ -1,3 +1,4 @@
+import type { CadDrawingBatch } from "../app/aiDrawingEvidence";
 import type { DrawingSheetReader, DrawingSheetReadout } from "./drawingSheetReadout";
 
 /** Scope supplied by the current App, not a hash reconstructed from saved geometry. */
@@ -17,6 +18,8 @@ export function createImportedDrawingSheetSession(
 ) {
   let pending:Pending|null=null;
   let active:Adopted|null=null;
+  // Volatile association only; copying or serializing a batch cannot copy authority.
+  const cadBatchScopes=new WeakMap<CadDrawingBatch,object>();
   const cancelPending=()=>{
     pending?.controller.abort();
     pending=null;
@@ -47,6 +50,21 @@ export function createImportedDrawingSheetSession(
   };
   return {
     reader,
+    /** Called once immediately after the existing successful ordinary CAD commit.
+     * Without successful sheet adoption, the prior standalone CAD readout still works. */
+    captureAdoptedCadBatch(activate:null|(()=>boolean),capture:()=>CadDrawingBatch|null):CadDrawingBatch|null {
+      const prior=readActive();
+      const adopted=activate?.()===true ? readActive() : null;
+      const batch=capture();
+      if(adopted && adopted!==prior && readActive()===adopted && batch?.session===adopted.stamp.session &&
+          batch.units==="declared" && batch.profiles.size)
+        cadBatchScopes.set(batch,adopted.scope);
+      return batch;
+    },
+    scopeForCadBatch(batch:CadDrawingBatch|null):object|null {
+      const scope=batch && cadBatchScopes.get(batch);
+      return scope && scope===readActive()?.scope ? scope : null;
+    },
     invalidate,
     cancelPending,
     /** Call on replacement selection before awaiting any read. Failure must not revive old evidence. */

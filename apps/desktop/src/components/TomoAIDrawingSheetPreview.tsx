@@ -1,3 +1,5 @@
+import {useRef,useState} from "react";
+import type {loadManualSectionLinkView} from "../ai/manualSectionLinkView";
 import { finiteHeight, hasSheetSupport, hasWitness } from "../ai/drawingSheetReadout";
 import type { SheetPreviewLease, SheetQuestion, SheetSourceWitness } from "../ai/drawingSheetReadout";
 
@@ -27,13 +29,32 @@ const refs=(items:readonly SheetSourceWitness[],zh:boolean)=>
     {items.map((item,index)=><li key={`${item.ref}:${index}`}>{item.label} <code>{item.ref}</code></li>)}
   </ul> : null;
 
-export function TomoAIDrawingSheetPreview({lease,zh,onAcknowledge,onDismiss}:{
+export function TomoAIDrawingSheetPreview({lease,zh,onAcknowledge,onDismiss,loadSectionLink}:{
   lease:SheetPreviewLease|"loading";
   zh:boolean;
   onAcknowledge:()=>void;
   onDismiss:()=>void;
+  loadSectionLink?:()=>ReturnType<typeof loadManualSectionLinkView>;
 }) {
   const view=lease==="loading" ? {kind:"loading" as const} : lease.view();
+  type ManualState={lease:typeof lease;vm?:Awaited<ReturnType<typeof loadManualSectionLinkView>>;failed?:boolean;request?:ManualState};
+  const [manual,setManual]=useState<ManualState|null>(null);
+  const pending=useRef<ManualState|null>(null);
+  const active=loadSectionLink && manual?.lease===lease ? manual : null;
+  const association=active?.vm?.view();
+  const cancelAssociation=()=>{pending.current=null;setManual(null);};
+  const startAssociation=async()=>{
+    if(!loadSectionLink || lease==="loading" || lease.view().kind!=="review") return;
+    const request:ManualState={lease};
+    pending.current=request;setManual(request);
+    try {
+      const vm=await loadSectionLink();
+      if(pending.current===request) setManual({...request,request,vm});
+    } catch {
+      if(pending.current===request) setManual({...request,request,failed:true});
+    }
+  };
+  const cancel=()=>{cancelAssociation();onDismiss();};
   const local=zh ? 0 : 1;
   return <section aria-label={zh?"图纸识别预览":"Drawing recognition preview"} style={{display:"grid",gap:6,fontSize:12}}>
     <strong>{zh?"图纸识别预览（只读）":"Drawing recognition preview (read-only)"}</strong>
@@ -75,9 +96,34 @@ export function TomoAIDrawingSheetPreview({lease,zh,onAcknowledge,onDismiss}:{
           {refs(view.readout.height.witnesses??[],zh)}</dd>
       </dl>
       {view.question ? <p role="status">{(zh?zhQuestions:enQuestions)[view.question]}</p>
-        : view.acknowledged ? <p role="status">{zh?"已确认识图结果；未创建或修改模型。":"Preview acknowledged. No model was created or changed."}</p>
+        : active ? null : view.acknowledged ? <p role="status">{zh?"已确认识图结果；未创建或修改模型。":"Preview acknowledged. No model was created or changed."}</p>
         : <button type="button" onClick={onAcknowledge}>{zh?"确认识图结果":"Acknowledge drawing preview"}</button>}
     </> : null}
-    <button type="button" onClick={onDismiss}>{zh?"关闭预览":"Dismiss preview"}</button>
+    {loadSectionLink && (active || (view.kind==="review" && view.question===null)) ? (
+      <div role="group" aria-label={zh?"剖面证据关联（只读）":"Link section evidence (read-only)"}>
+        {!active ? <button type="button" onClick={startAssociation}>
+          {zh?"关联所选轮廓（只读）":"Link selected contour (read-only)"}
+        </button> : view.kind==="expired" || association?.kind==="expired" ? <p role="status">
+          {zh?"图纸、工程或选择已变化，旧关联作废。请重新核对。":"The drawing, project, or selection changed. The link expired."}
+        </p> : active.failed || association?.kind==="unavailable" ? <p role="status">
+          {zh?"请选中一条可编辑的原图闭合轮廓，并核对同次导入的剖面和单位。":
+            "Select one editable closed source contour, then check the section and units from the same import."}
+        </p> : !association ? <p role="status">{zh?"正在核对原图依据…":"Checking local source evidence…"}</p>
+        : association.kind==="requires-selection" ? <>
+          <p>{zh?association.message:"The link is not inferred. Choose the section and its two levels for the selected contour. This does not model anything."}</p>
+          {association.options.map(option=><button key={option.sectionId} type="button" onClick={()=>{
+            if(view.kind!=="review" || lease==="loading" || lease.view().kind!=="review" || pending.current!==active.request) return;
+            active.vm?.choose({...option,profileId:association.profileId});
+            setManual({...active});
+          }}>{option.sectionId.replace(/^section:/,"")} · {option.lowerDatumId} → {option.upperDatumId}</button>)}
+        </> : association.kind==="linked-read-only" ? <>
+          <p>{association.sectionId.replace(/^section:/,"")} · {association.lowerDatumId} → {association.upperDatumId} · {fmt.format(association.sectionSpanMetres)} m</p>
+          <p role="status">{zh?association.message:"You selected the link. This is a relative section height, not a model datum. No model is created or changed."}</p>
+          {refs(association.witnesses,zh)}
+        </> : null}
+        {active ? <button type="button" onClick={cancelAssociation}>{zh?"取消关联":"Cancel link"}</button> : null}
+      </div>
+    ) : null}
+    <button type="button" onClick={cancel}>{zh?"关闭预览":"Dismiss preview"}</button>
   </section>;
 }
