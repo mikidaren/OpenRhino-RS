@@ -58,7 +58,15 @@ export function projectPairedDrawingSheet(report:PairedDrawingReport):DrawingShe
     else if(cutConfirmed && planIds.length && planIds.every(id=>regions.some(row=>row.id===id && row.kind==="plan"))) {
       pairing={kind:"supported",value:{planIds,verticalId:section.id},witnesses:refs(cuts,"剖切线、箭头和编号 / Section cut marks")};
     }
-    if(question==="section-datum-conflict") height={kind:"conflict",witnesses:questionRefs};
+    // The core can return a generic unverified section while the paired
+    // level rows retain the actual elevation/dimension conflict.
+    const conflicts=report.levels.filter(level=>planIds.includes(level.id+":plan") &&
+      level.status==="review" &&
+      (level.reason==="cross-view-datum-conflict" || level.reason==="dimension-override-conflict"));
+    if(pairing.kind==="supported" && conflicts.length) {
+      height={kind:"conflict",witnesses:refs(conflicts.flatMap(level=>level.witnesses),"标高或尺寸冲突 / Level or dimension conflict")};
+    }
+    else if(question==="section-datum-conflict") height={kind:"conflict",witnesses:questionRefs};
     else if (section.status==="confirmed" && pairing.kind==="supported" && section.levels.length===2) {
       const [base,top]=[...section.levels].sort((a,b)=>(a.elevationM??Infinity)-(b.elevationM??Infinity));
       const baseMetres=base.elevationM,topMetres=top.elevationM;
@@ -69,7 +77,12 @@ export function projectPairedDrawingSheet(report:PairedDrawingReport):DrawingShe
       if(baseMetres!==null && topMetres!==null && base.aboveBaseM===0 && top.aboveBaseM!==null && top.aboveBaseM>0 &&
         planIds.includes(basePlanId) && planIds.includes(topPlanId) && planIds.length===2 &&
         from.length && to.length && Number.isFinite(topMetres-baseMetres) && topMetres>baseMetres) {
-        height={kind:"supported",value:{verticalId:section.id,baseMetres,topMetres},witnesses:[...from,...to]};
+        const delta=topMetres-baseMetres;
+        const witnesses=[...from,...to];
+        // Match the evidence core's relative tolerance for metric comparisons.
+        height=Math.abs(delta-top.aboveBaseM)<=1e-7*Math.max(1,delta,top.aboveBaseM)
+          ? {kind:"supported",value:{verticalId:section.id,baseMetres,topMetres},witnesses}
+          : {kind:"conflict",witnesses};
       }
     }
   }
