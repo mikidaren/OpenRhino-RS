@@ -54,7 +54,7 @@ function ghComponent(name: string, nickname: string): { name: string; nickname: 
   return { name, nickname, guid: deterministicGuid(`gh-component:${name}`) };
 }
 
-export const OPENRHINO_TO_GH_COMPONENT: Readonly<Record<string, { name: string; nickname: string; guid: string }>> =
+export const TOMO3D_TO_GH_COMPONENT: Readonly<Record<string, { name: string; nickname: string; guid: string }>> =
   Object.freeze({
     "input.float_slider": ghComponent("Number Slider", "Slider"),
     "input.int_slider": ghComponent("Number Slider", "Slider"),
@@ -97,9 +97,9 @@ export const OPENRHINO_TO_GH_COMPONENT: Readonly<Record<string, { name: string; 
   });
 
 function componentFor(kind: string): { name: string; nickname: string; guid: string } {
-  const mapped = OPENRHINO_TO_GH_COMPONENT[kind];
+  const mapped = TOMO3D_TO_GH_COMPONENT[kind];
   if (mapped) return mapped;
-  // Unmapped V9 / plugin nodes degrade gracefully to a custom OpenRhino component.
+  // Unmapped V9 / plugin nodes degrade gracefully to a custom TOMO3D component.
   return { name: `TOMO3D ${kind}`, nickname: kind, guid: deterministicGuid(`gh-fallback:${kind}`) };
 }
 
@@ -207,7 +207,7 @@ export function exportBlueprintToGhx(
   const documentName = options.title || graph.name;
   const title = documentName || "tomo3d_blueprint";
   const nodeChunks = graph.nodes.map((node, index) => buildNodeChunk(node, index, graph.wires));
-  const mappedCount = graph.nodes.filter((node) => OPENRHINO_TO_GH_COMPONENT[node.kind] !== undefined).length;
+  const mappedCount = graph.nodes.filter((node) => TOMO3D_TO_GH_COMPONENT[node.kind] !== undefined).length;
 
   const documentHeader =
     `<chunk name="DocumentHeader"><items count="2">` +
@@ -268,6 +268,6 @@ export function ghxCurveNotice(graph: BlueprintGraph, zh: boolean): string | nul
   });
   if (!hasPoints) return null;
   return zh
-    ? "GHX 不包含已存的曲线坐标。请另用「保存」保留原生项目（.openrhino.json）。"
-    : "GHX omits stored curve coordinates. Use Save to keep them in the native project (.openrhino.json).";
+    ? "GHX 不包含已存的曲线坐标。请另用「保存」保留原生项目（.tomo3d.json）。"
+    : "GHX omits stored curve coordinates. Use Save to keep them in the native project (.tomo3d.json).";
 }

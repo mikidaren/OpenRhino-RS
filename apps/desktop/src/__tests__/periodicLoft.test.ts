@@ -3,7 +3,7 @@ import type {CurveData} from "../types/blueprint";
 import {loftCage,closingProfileIssue} from "../rhino/loftSubDGeometry";
 import {beginLoftSubD,reduceLoftSubD} from "../rhino/loftSubDWorkflow";
 import {subdCageToMesh} from "../core/geometry/subd";
-import {serializeOpenRhinoProjectStrict,deserializeOpenRhinoProject} from "../core/projectIO";
+import {serializeTomo3DProjectStrict,deserializeTomo3DProject} from "../core/projectIO";
 function ring(i:number):CurveData{
   const [u,v]=[[1,0],[0,1],[-1,0],[0,-1]][i];
   const points=[[3,-1],[5,-1],[5,1],[3,1]].map(([r,z])=>({x:u*r,y:v*r,z}));
@@ -20,7 +20,7 @@ it("joins exactly one last-to-first span and keeps authored rows after IO",()=>{
   expect(new Set(cage.vertices.map(p=>p.join()))).toHaveLength(16);
   expect(cage.faces).toHaveLength(16);
   expect(cage.faces[15]).toEqual([15,12,0,3]);
-  const doc=deserializeOpenRhinoProject(serializeOpenRhinoProjectStrict({meshes:[subdCageToMesh(cage,"id")],subdCages:[{meshId:"id",cage}]}));
+  const doc=deserializeTomo3DProject(serializeTomo3DProjectStrict({meshes:[subdCageToMesh(cage,"id")],subdCages:[{meshId:"id",cage}]}));
   if(!doc.ok)throw Error(doc.error);
   expect(doc.project.subdCages![0].cage).toEqual(cage);
 });
@@ -58,7 +58,7 @@ it("accepts three true stations after removing the seam-shifted copy, with stric
   expect(cage.vertices).toHaveLength(12);
   expect(cage.faces).toHaveLength(12);
   expect(cage.faces[11]).toEqual([11,8,0,3]);
-  const doc=deserializeOpenRhinoProject(serializeOpenRhinoProjectStrict({curves:trio,meshes:[subdCageToMesh(cage,"tri")],subdCages:[{meshId:"tri",cage}]}));
+  const doc=deserializeTomo3DProject(serializeTomo3DProjectStrict({curves:trio,meshes:[subdCageToMesh(cage,"tri")],subdCages:[{meshId:"tri",cage}]}));
   if(!doc.ok)throw Error(doc.error);
   expect(doc.project.subdCages![0].cage).toEqual(cage);
 });

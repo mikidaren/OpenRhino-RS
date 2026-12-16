@@ -1,7 +1,7 @@
 import {expect,it} from "vitest";
 import type {LayerState} from "./types";
 import {setLayerMask,trimLayerOwners} from "./layerMasks";
-import {deserializeOpenRhinoProject} from "../core/projectIO";
+import {deserializeTomo3DProject} from "../core/projectIO";
 
 it.each(["layerHidden","layerLocked"] as const)("round trips %s ownership without releasing independent marks",key=>{
   const layer:LayerState={name:"Roof",color:[11,22,33]};
@@ -11,7 +11,7 @@ it.each(["layerHidden","layerLocked"] as const)("round trips %s ownership withou
   expect(layer[key]?.curveIds).toEqual(["panel"]);
   const field=key==="layerHidden"?"hiddenCurveIds":"lockedCurveIds";
   const curves=["manual","panel","other"].map(id=>({id,layer:id==="other"?"Site":"Roof",kind:"Line",closed:false,points:[{x:0,y:0,z:1},{x:1,y:0,z:1}]}));
-  const read=(l:LayerState)=>deserializeOpenRhinoProject(JSON.stringify({schemaVersion:2,layers:[l,{name:"Site"}],curves,[field]:[...marks.curveIds]}));
+  const read=(l:LayerState)=>deserializeTomo3DProject(JSON.stringify({schemaVersion:2,layers:[l,{name:"Site"}],curves,[field]:[...marks.curveIds]}));
   const old=read({name:"Roof",color:layer.color});
   expect(old.ok&&old.project.layers[0][key]).toBeUndefined();
   const result=read({...layer,[key]:{meshIds:[],curveIds:["panel","other","missing"]}});

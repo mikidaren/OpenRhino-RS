@@ -1,3 +1,4 @@
+import { MixedDxfTokenAudit, type MixedDxfInventory } from "./mixedDxfTokenAudit";
 import { readSolidHatch } from "./dxfSolidHatch";
 import { checkGbkFields, decodeGbkEvidence, requireGbkHeader, requireUtf8FormatWithAnsiTag } from "./gbkEvidence";
 import { dimensionKind, dimensionMeasurement, dimensionNotices, dimensionTextMode } from "./dimensionNotices";
@@ -344,6 +345,8 @@ export interface CadBlock {
 }
 
 export interface CadParsedDocument {
+  /** Present only when explicitly audited by the normal DXF reader. */
+  mixedSnapInventory?:MixedDxfInventory;
   acadVersion: string;
   insunits: number;
   unitLabel: string;
@@ -353,6 +356,9 @@ export interface CadParsedDocument {
   invalidUnitDeclaration?: boolean;
   entityCount: number;
   entityBreakdown: Record<string, number>;
+  /** Top-level model-space records the ordinary reader did not interpret.
+   * Does not describe block contents or certify the remaining geometry. */
+  unreadModelRecords?: Readonly<{total:number; types: readonly {kind:string; count:number}[]}>;
   bounds: CadBounds;
   warnings: string[];
   skippedMInsert?: true;
@@ -388,7 +394,7 @@ export interface CadSceneImportResult {
  * 4. ASCII DXF tokenizer / parser
  * ============================================================ */
 
-function tokenizeDxf(dxfText: string, trackGbk = false): Token[] {
+function tokenizeDxf(dxfText: string, trackGbk = false, mixedAudit?:MixedDxfTokenAudit): Token[] {
   // Consume code/value pairs without materializing two strings per token
   // in a file-sized split array. A trailing newline still yields an empty line.
   const text = String(dxfText ?? "");
@@ -405,8 +411,10 @@ function tokenizeDxf(dxfText: string, trackGbk = false): Token[] {
   const tokens: Token[] = [];
   let entity = "";
   for (let valueLine = 2; cursor < text.length; valueLine += 2) {
-    const code = parseInt(readLine().trim(), 10);
-    if (cursor > text.length) break; // unpaired code at EOF
+    const codeText=readLine().trim();
+    const code = parseInt(codeText, 10);
+    if(mixedAudit&&!/^\d+$/.test(codeText))mixedAudit.invalidate();
+    if (cursor > text.length) {if(codeText)mixedAudit?.invalidate();break;} // unpaired code at EOF
     const raw = readLine();
     if (!Number.isFinite(code)) continue;
     if (code === 0) entity = raw.trim().toUpperCase();
@@ -416,6 +424,7 @@ function tokenizeDxf(dxfText: string, trackGbk = false): Token[] {
     const token: Token = { code, value: preserve ? raw : raw.trim() };
     if (trackGbk && /[^\x00-\x7f]/.test(raw)) token.gbkLine = valueLine;
     tokens.push(token);
+    mixedAudit?.token(code,token.value);
   }
   return tokens;
 }
@@ -722,14 +731,17 @@ function parseEntity(name: string, tokens: Token[]): CadEntity | null {
   }
 }
 
-function parseEntityGroups(groups: ReturnType<typeof splitByCode0>, warnings: string[], block?: string): CadEntity[] {
+function parseEntityGroups(
+  groups: ReturnType<typeof splitByCode0>, warnings: string[],
+  block?: string, onUnread?: (kind:string)=>void,
+): CadEntity[] {
   const out: CadEntity[] = [];
   let skipped = 0, surfaces = 0;
   for (let i = 0; i < groups.length; i++) {
     const g = groups[i];
     if (g.name === "HATCH") {
       const hatch = block ? null : readSolidHatch(g.tokens);
-      if (!hatch) skipped++;
+      if (!hatch) { skipped++; onUnread?.(g.name); }
       else {
         out.push({ ...baseEntity(g.name, g.tokens), hatch });
         surfaces++;
@@ -763,12 +775,13 @@ function parseEntityGroups(groups: ReturnType<typeof splitByCode0>, warnings: st
           }
         }
         out.push(poly);
-      }
+      } else onUnread?.(g.name);
       continue;
     }
     if (g.name === "VERTEX" || g.name === "SEQEND") continue;
     const e = parseEntity(g.name, g.tokens);
     if (e) out.push(e);
+    else onUnread?.(g.name);
   }
   if (skipped) warnings.push(`Skipped ${skipped} unsupported or invalid HATCH records${block ? " in block " + block : ""}.`);
   if (surfaces) warnings.push(`${surfaces} SOLID HATCH records read as open triangle surfaces, not solids or editable fills.`);
@@ -1151,9 +1164,19 @@ function drawingUnits(header: Token[]): number | null {
   return unit ?? 0;
 }
 
-export function parseDxfText(dxfText: string): CadParsedDocument {
+// Fixed labels only: a custom record discriminator can itself contain drawing
+// data. Unrecognized extensions are counted without echoing the identifier.
+const UNREAD_DXF_LABELS=new Set([
+  "3DFACE","3DSOLID","ACAD_PROXY_ENTITY","ATTDEF","ATTRIB","BODY","DIMENSION",
+  "HATCH","HELIX","IMAGE","LEADER","LIGHT","MESH","MLINE","MLEADER","OLE2FRAME",
+  "PDFUNDERLAY","POINT","POLYFACE","RAY","REGION","RTEXT","SHAPE","SOLID",
+  "SURFACE","TABLE","TOLERANCE","TRACE","VIEWPORT","WIPEOUT","XLINE",
+]);
+
+export function parseDxfText(dxfText: string, auditMixed=false): CadParsedDocument {
   const warnings: string[] = [];
-  const tokens = tokenizeDxf(dxfText);
+  const auditor=auditMixed&&dxfText.length<=8*1024*1024?new MixedDxfTokenAudit():undefined;
+  const tokens = tokenizeDxf(dxfText,false,auditor);
   const { sections, repeatedHeader } = splitSections(tokens);
   const header = sections.HEADER ?? [];
   const tables = sections.TABLES ?? [];
@@ -1195,7 +1218,15 @@ export function parseDxfText(dxfText: string): CadParsedDocument {
   }
   const skippedPaperSpace = kept < groups.length;
   groups.length = kept;
-  const entities = parseEntityGroups(groups, warnings);
+  const unreadKinds=new Map<string,number>();
+  const entities = parseEntityGroups(groups, warnings, undefined, name=>{
+    // Type labels only, never source attributes, layer names, or arbitrary text.
+    const kind=UNREAD_DXF_LABELS.has(name) ? name : "OTHER";
+    unreadKinds.set(kind,(unreadKinds.get(kind)??0)+1);
+  });
+  const unreadTotal=[...unreadKinds.values()].reduce((a,b)=>a+b,0);
+  const unreadTypes=[...unreadKinds].map(([kind,count])=>({kind,count}))
+    .sort((a,b)=>b.count-a.count || (a.kind<b.kind ? -1 : a.kind>b.kind ? 1 : 0)).slice(0,8);
   // Source evidence must not inherit a guessed/conversion unit from the scene.
   const unit = insunitsLabel(insunits);
   warnings.push(...dimensionNotices(groups, unit, legacy ? decodeLegacyDxfString : s => s));
@@ -1316,8 +1347,10 @@ export function parseDxfText(dxfText: string): CadParsedDocument {
   // so scene conversion still reports each missing reference.
   const bounds = computeBounds(entities.filter(e => e.kind !== "INSERT" ||
     (mInsertGrid(e) !== null && e.blockName && Object.prototype.hasOwnProperty.call(blocks, e.blockName))), insunitsToMeters(insunits));
+  const mixedSnapInventory=auditor?.finish(entities);
   return {
     acadVersion,
+    ...(mixedSnapInventory?{mixedSnapInventory}:{}),
     insunits,
     unitLabel: insunitsLabel(insunits),
     layers: Array.from(layerMap.values()),
@@ -1326,6 +1359,7 @@ export function parseDxfText(dxfText: string): CadParsedDocument {
     ...(skippedPaperSpace ? { skippedPaperSpace } : {}),
     entityCount: entities.length,
     entityBreakdown,
+    ...(unreadTotal ? {unreadModelRecords:{total:unreadTotal,types:unreadTypes}} : {}),
     bounds,
     warnings,
     ...(warnings.includes(SKIPPED_MINSERT) ? { skippedMInsert:true as const } : {}),

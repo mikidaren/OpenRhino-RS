@@ -1,72 +1,100 @@
-import { ArrowUpFromLine, Layers, MousePointer2, Pencil, SlidersHorizontal, Trash2 } from "lucide-react";
-import type { LucideIcon } from "lucide-react";
-import type { AppLanguage } from "../i18n/index";
-import { SUPER_LINE } from "../rhino/sketchSuperLine";
-import { iconForCommand } from "../rhino/toolbarConfig";
-
-interface Tool { name: string; label: string; key?: string; icon: LucideIcon; run: () => void; active?: boolean }
+import { useEffect, useId, useRef, useState } from "react";
+import type {AppLanguage} from "../i18n/index";
+import { SketchupLocalComponents, type LocalComponentMenu } from "./sketchUpTools/SketchupLocalComponents";
+import { SketchupToolGlyph } from "./sketchUpTools/SketchupToolGlyphs";
+import {
+  SKETCHUP_MAIN_TOOL_GROUPS, SKETCHUP_SECONDARY_TOOL_GROUPS,
+  SKETCHUP_TOOL_PRESETS, type SketchupToolAction,type SketchupToolGroup,type SketchupToolPreset,
+} from "./sketchUpTools/sketchupToolCatalog";
+import "./sketchUpTools/SketchupToolStrip.css";
 
 interface Props {
-  language: AppLanguage;
-  activeCommand?: string;
-  onRunCommand: (name: string) => void;
-  onSelect: () => void;
-  onLayers: () => void;
-  onProperties?: () => void;
-  onSketchPushPull?: () => void;
+  language:AppLanguage;
+  activeCommand?:string;
+  onRunCommand:(name:string)=>void;
+  onSelect:()=>void;
+  onLayers?:()=>void;
+  onProperties?:()=>void;
+  onMaterials?:()=>void;
+  onPrepareComponents?:()=>LocalComponentMenu|null;
+  paintingObjects?:boolean;
+  /** Reserved for future positively identified reference slots. */
+  onEnvironment?:()=>void;
+  onShadows?:()=>void;
+  onSketchPushPull?:()=>void;
 }
-export function SketchupToolStrip({ language, activeCommand, onRunCommand, onSelect, onLayers, onProperties, onSketchPushPull }: Props) {
-  const zh = language === "zh-CN";
-  const model = (name: string, en: string, cn: string, key?: string) => ({
-    name, label: zh ? cn : en, key, icon: iconForCommand(name), run: () => onRunCommand(name), active: activeCommand === name,
-  });
-  const groups: Array<{ label: string; tools: Tool[] }> = [
-    { label: zh ? "选择" : "Selection", tools: [
-      { name: "Select", label: zh ? "选择" : "Select", icon: MousePointer2, run: onSelect },
-      { name: "Delete", label: zh ? "删除选中对象" : "Delete selection", icon: Trash2, run: () => onRunCommand("Delete") },
-    ] },
-    { label: zh ? "绘制" : "Draw", tools: [
-      { ...model("Line", SUPER_LINE, SUPER_LINE, "L"), icon: Pencil }, model("Rectangle", "Rectangle", "矩形", "R"),
-      model("Circle", "Circle", "圆", "C"), model("Arc", "Arc", "圆弧"),
-    ] },
-    { label: zh ? "编辑" : "Edit", tools: [
-      ...(onSketchPushPull ? [{ name: "SketchPushPull", label: zh ? "推拉" : "Push/Pull", key: "P", icon: ArrowUpFromLine, run: onSketchPushPull }] : []),
-      model("Move", "Move", "移动", "M"), model("Rotate", "Rotate", "旋转", "Q"), model("Scale", "Scale", "缩放", "S"),
-    ] },
-    { label: zh ? "视图和量测" : "View and measure", tools: [
-      model("ZoomExtents", "Zoom extents", "缩放至全部"),
-      model("Distance", "Measure distance", "测量距离"),
-    ] },
-  ];
-  return (
-    <nav className="sketchup-tool-strip" aria-label={zh ? "SketchUp 常用工具" : "SketchUp tools"}>
-      <div className="sketchup-tool-strip__primary">
-      {groups.map(({ label, tools }) => (
-        <div role="group" aria-label={label} key={label} className="sketchup-tool-strip__group">
-          {tools.map(({ name, label, icon: Icon, run, ...state }) => (
-            <button key={name} type="button" className="sketchup-tool-strip__button"
-              title={state.key ? `${label} (${state.key})` : label} aria-label={label}
-              aria-pressed={state.active && name !== "ZoomExtents" ? true : undefined}
-              onClick={run}>
-              <Icon aria-hidden="true" size={17} strokeWidth={1.7} />
-            </button>
-          ))}
-        </div>
-      ))}
-      </div>
-      <div role="group" aria-label={zh ? "工作托盘" : "Workspace tray"} className="sketchup-tool-strip__secondary">
-        <button type="button" className="sketchup-tool-strip__button"
-          title={zh ? "打开图层" : "Open Layers"} aria-label={zh ? "打开图层" : "Open Layers"} onClick={onLayers}>
-          <Layers aria-hidden="true" size={15} strokeWidth={1.7} />
-        </button>
-        {onProperties && (
-          <button type="button" className="sketchup-tool-strip__button"
-            title={zh ? "打开属性与材质" : "Open Properties and Materials"}
-            aria-label={zh ? "打开属性与材质" : "Open Properties and Materials"} onClick={onProperties}>
-            <SlidersHorizontal aria-hidden="true" size={15} strokeWidth={1.7} />
+
+export function SketchupToolStrip({language,activeCommand,onRunCommand,onSelect,onLayers,onProperties,onMaterials,onSketchPushPull,paintingObjects,onPrepareComponents}:Props){
+  const locale=language==="zh-CN"?1:0;
+  const [preset,setPreset]=useState<SketchupToolPreset|"components"|null>(null);
+  const [componentMenu,setComponentMenu]=useState<LocalComponentMenu|null>(null);
+  const dialog=useRef<HTMLDialogElement>(null),titleId=useId();
+  useEffect(()=>{
+    if(preset && dialog.current && !dialog.current.open) dialog.current.showModal();
+  },[preset]);
+  const dismiss=()=>{
+    // Close synchronously in every path; a queued native close event must
+    // not clear a newer chooser reopened with the same toolbar button.
+    dialog.current?.close();
+    setPreset(null);
+    setComponentMenu(null);
+  };
+  const callbacks:Record<SketchupToolAction,(()=>void)|undefined>={
+    select:onSelect,pull:onSketchPushPull,layers:onLayers,materials:onMaterials??onProperties,
+    components:onPrepareComponents?()=>{
+      const menu=onPrepareComponents();
+      if(menu){setComponentMenu(menu);setPreset("components");}
+    }:undefined,
+  };
+  const active=activeCommand?.toLowerCase();
+  const group=({id,name,tools}:SketchupToolGroup)=>(
+    <div role="group" aria-label={name[locale]} key={id} className="sketchup-tool-strip__group" data-toolbar-group={id}>
+      {tools.map((tool,index)=>{
+        const title=tool.name[locale], command="command" in tool?tool.command:undefined;
+        const callback="action" in tool?callbacks[tool.action]:undefined;
+        const action=command ? ()=>onRunCommand(command)
+          : "preset" in tool ? ()=>setPreset(tool.preset) : callback;
+        const disabledReason="unavailable" in tool ? tool.unavailable[locale]
+          :"action" in tool && !callback ? tool.missing[locale] : undefined;
+        const isActive=Boolean(action) && (command ? active===command.toLowerCase()
+          : "action" in tool && (tool.action==="select" && !active && !paintingObjects || tool.action==="materials" && paintingObjects || tool.action==="components" && active==="componentinsert" || tool.action==="pull"&&(active==="pushpull"||active==="sketchpushpull")));
+        const materialFallback="action" in tool && tool.action==="materials" && !onMaterials && onProperties;
+        const detail=disabledReason ?? (materialFallback
+          ? (locale?"打开现有属性面板，不直接涂面。":"Open the existing Properties panel; does not paint faces.")
+          : tool.help?.[locale]);
+        const hint=[title+(tool.key?` (${tool.key})`:""),detail].filter(Boolean).join(" · ");
+        return <span className="su-tool-cell" title={hint} key={`${tool.id}-${index}`}>
+          <button type="button" className="sketchup-tool-strip__button" data-sketchup-tool={tool.id}
+            data-command={command} title={hint} aria-label={title}
+            aria-description={detail} aria-haspopup={"preset" in tool || "action" in tool && tool.action==="components" ? "dialog" : undefined}
+            aria-pressed={isActive||undefined} aria-disabled={!action||undefined} disabled={!action} onClick={action}>
+            <SketchupToolGlyph name={tool.id}/>
           </button>
-        )}
-      </div>
-    </nav>
+        </span>;
+      })}
+    </div>
   );
+  return <nav className="sketchup-tool-strip" data-layout="large-tool-set"
+    aria-label={locale?"SketchUp 常用工具":"SketchUp tools"}>
+    <div className="sketchup-tool-strip__primary">{SKETCHUP_MAIN_TOOL_GROUPS.map(group)}</div>
+    <div className="sketchup-tool-strip__secondary">{SKETCHUP_SECONDARY_TOOL_GROUPS.map(group)}</div>
+    <dialog className="su-tool-presets" ref={dialog}
+      onCancel={event=>{event.preventDefault();dismiss();}}
+      onKeyDown={event=>event.stopPropagation()} aria-labelledby={titleId}>
+      {preset==="components" && componentMenu && <>
+        <h2 id={titleId}>{locale?"本工程组件":"Local components"}</h2>
+        <SketchupLocalComponents language={language} menu={componentMenu} close={dismiss}/>
+      </>}
+      {preset && preset!=="components" && <>
+        <h2 id={titleId}>{preset==="camera"?(locale?"相机视图":"Camera views"):(locale?"施工平面预设":"Construction plane presets")}</h2>
+        <div className="su-tool-presets__choices">
+          {SKETCHUP_TOOL_PRESETS[preset].map(choice=>
+            <button type="button" key={choice.command} onClick={()=>{dismiss();onRunCommand(choice.command);}}>
+              {choice.name[locale]}
+            </button>)}
+        </div>
+        <button className="su-tool-presets__cancel" type="button" onClick={dismiss}>{locale?"取消":"Cancel"}</button>
+      </>}
+    </dialog>
+  </nav>;
 }

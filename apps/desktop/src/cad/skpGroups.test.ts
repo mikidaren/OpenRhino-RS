@@ -1,7 +1,7 @@
 import { expect, it } from "vitest";
 import { DocumentStore } from "../app/documentStore";
 import { makeBox } from "../core/geometry/meshBuilders";
-import { deserializeOpenRhinoProject, serializeOpenRhinoProject } from "../core/projectIO";
+import { deserializeTomo3DProject, serializeTomo3DProject } from "../core/projectIO";
 import { expandSelectionForGroupsAndBlocks } from "../rhino/groupEdit";
 import { allocateCadIds } from "./allocateCadIds";
 import { importArrival } from "./importArrival";
@@ -57,7 +57,7 @@ it("publishes one reversible import and keeps independent selections across proj
   expect(store.undo(capture, restore)).toBe(false);
   expect(store.redo(capture, restore)).toBe(true);
   const { sceneMeshes: meshes, sceneCurves: curves } = store.getSnapshot();
-  const opened = deserializeOpenRhinoProject(serializeOpenRhinoProject({ groups, meshes, curves }));
+  const opened = deserializeTomo3DProject(serializeTomo3DProject({ groups, meshes, curves }));
   if (!opened.ok) throw Error(opened.error);
   const restored = opened.project.groups ?? [];
   expect(opened.project.meshes[1]?.positions).toEqual(mesh("face", 4).positions);

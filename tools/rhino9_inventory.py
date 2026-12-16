@@ -14,7 +14,7 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parents[1]
 MATRIX = "docs/rhino9_command_matrix.csv"
 KEYS = ["No", "Domain", "Toolbar_EN", "Toolbar_ZH", "Command", "Status",
-        "OpenRhino_Frontend", "OpenRhino_Kernel_BP_CLI"]
+        "TOMO3D_Frontend", "TOMO3D_Kernel_BP_CLI"]
 LOOKUP = """
 import {findCommandSpec} from "./apps/desktop/src/rhino/commands.ts";
 import {readFileSync} from "node:fs";

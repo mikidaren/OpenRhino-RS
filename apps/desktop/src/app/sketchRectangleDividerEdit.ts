@@ -1,7 +1,7 @@
 import {certifyRectangleDividerContact,type RectangleDividerAnchor} from "../core/geometry/rectangleDivider";
 import type {SketchRectangleDivider} from "../core/geometry/rectangleDividerDisplay";
 import type {Pt} from "../core/geometry/math";
-import type {OpenRhinoProjectState} from "../core/projectIO";
+import type {Tomo3DProjectState} from "../core/projectIO";
 import {deserializeSketchRectangleProject,serializeSketchRectangleProject} from "../core/sketchRectangleProject";
 import type {TriMeshData} from "../types/blueprint";
 import type {DocumentStore} from "./documentStore";
@@ -17,7 +17,7 @@ type Host<E>=Readonly<{
   viewLease():object|undefined;
   editable(source:TriMeshData):boolean;
   allocateId():string;
-  project(sceneMeshes:TriMeshData[]):OpenRhinoProjectState;
+  project(sceneMeshes:TriMeshData[]):Tomo3DProjectState;
   capture():E;
   publish(patch:Partial<DocSnapshot>,next:Scene):void;
 }>;

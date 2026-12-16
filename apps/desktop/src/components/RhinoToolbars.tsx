@@ -211,7 +211,7 @@ export function RhinoTopToolbar(props: RhinoTopToolbarProps): JSX.Element {
           <button
             type="button"
             className="rhino-ribbon-btn rhino-ribbon-btn--save"
-            title={tr("topbar.saveTitle", "Save project (.openrhino.json)")}
+            title={tr("topbar.saveTitle", "Save project (.tomo3d.json)")}
             aria-label={tr("topbar.save", "Save")}
             onClick={(e) => {
               e.currentTarget.blur();
@@ -225,7 +225,7 @@ export function RhinoTopToolbar(props: RhinoTopToolbarProps): JSX.Element {
           <button
             type="button"
             className="rhino-ribbon-btn rhino-ribbon-btn--open"
-            title={tr("topbar.openTitle", "Open project (.openrhino.json)")}
+            title={tr("topbar.openTitle", "Open project (.tomo3d.json)")}
             aria-label={tr("topbar.open", "Open")}
             onClick={(e) => {
               e.currentTarget.blur();

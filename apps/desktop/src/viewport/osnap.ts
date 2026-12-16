@@ -17,6 +17,7 @@ import type {
   ViewportLayout,
 } from "../types/blueprint";
 import { FOUR_POS, finiteOr } from "./constants";
+import { prepareSnapPointIndex, visitSnapPointAperture } from "./snapPointIndex";
 
 
 export interface PaneRect {
@@ -86,12 +87,6 @@ export const OSNAP_DEFAULT_ENABLED: Record<OsnapKind, boolean> = {
   Quad: false,
   Grid: true,
 };
-
-export const SNAP_END_CAP = 1100;
-export const SNAP_MID_CAP = 1100;
-export const SNAP_CEN_CAP = 300;
-export const SNAP_POINT_CAP = 1100;
-export const SNAP_QUAD_CAP = 1100;
 
 export const OSNAP_ORDER: Exclude<OsnapKind, "Grid">[] = [
   "End",
@@ -178,13 +173,6 @@ export function buildSnapCandidates(
     Cen: new Set(),
     Quad: new Set(),
   };
-  const caps: Partial<Record<SnapCandidate["kind"], number>> = {
-    End: SNAP_END_CAP,
-    Point: SNAP_POINT_CAP,
-    Mid: SNAP_MID_CAP,
-    Cen: SNAP_CEN_CAP,
-    Quad: SNAP_QUAD_CAP,
-  };
   const lists: Partial<Record<SnapCandidate["kind"], SnapCandidate[]>> = {
     End: ends,
     Point: points,
@@ -198,8 +186,7 @@ export function buildSnapCandidates(
     const list = lists[kind];
     const seenSet = seen[kind];
     if (!list || !seenSet) return;
-    const cap = caps[kind] ?? 0;
-    if (list.length >= cap) return;
+    if (!Number.isFinite(p[0]) || !Number.isFinite(p[1]) || !Number.isFinite(p[2])) return;
     const key = keyOf(p);
     if (seenSet.has(key)) return;
     seenSet.add(key);
@@ -334,7 +321,11 @@ export function buildSnapCandidates(
       }
     }
   }
-  return [...ends, ...points, ...mids, ...cens, ...quads];
+  const candidates = [...ends, ...points, ...mids, ...cens, ...quads];
+  // Build on geometry changes, never in the pointer hot path. Small ad hoc
+  // candidate arrays, such as face-local points, still use a linear pass.
+  prepareSnapPointIndex(candidates);
+  return candidates;
 }
 
 export interface OsnapPaneLike {
@@ -349,6 +340,11 @@ export interface FindOsnapHitContext {
   panes: Map<CameraPreset, OsnapPaneLike>;
   canvasWrapEl: HTMLDivElement | null;
   snapCandidates: SnapCandidate[];
+  /** Private End/Mid packed prototype. Default callers still use snapCandidates. */
+  experimentalPackedDiscrete?:(
+    camera:OsnapPaneLike["camera"],pane:PaneRect,x:number,y:number,radius:number,
+    visit:(candidate:SnapCandidate)=>void,
+  )=>void;
   /** Curve segments for Near/Int/Perp/Tan; built from visible curves when omitted. */
   snapSegments?: SnapSegment[];
   /** Last picked point; enables Perp/Tan. */
@@ -552,6 +548,10 @@ export function findOsnapHit(
   const paneRect = paneRectForLayout(ctx.layout, preset, rect.width, rect.height);
   const pointerX = clientX - rect.left;
   const pointerY = clientY - rect.top;
+  // Keep the pointer and its aperture in the same pane. The candidate
+  // may be on the border, but must not be in an adjacent view.
+  if (!(pointerX >= paneRect.left && pointerX <= paneRect.left + paneRect.width &&
+        pointerY >= paneRect.top && pointerY <= paneRect.top + paneRect.height)) return null;
   const isPerspective = pane.camera instanceof THREE.PerspectiveCamera;
   const camDir = pane.camera.getWorldDirection(new THREE.Vector3());
   const v = new THREE.Vector3();
@@ -572,8 +572,7 @@ export function findOsnapHit(
     const camDepth = camDir.dot(toPoint.copy(v).sub(pane.camera.position));
     if (isPerspective && camDepth <= 0) return null;
     const p = v.project(pane.camera);
-    if (!Number.isFinite(p.x) || !Number.isFinite(p.y)) return null;
-    if (!(p.z >= -1 && p.z <= 1)) return null;
+    if (!(Math.abs(p.x) <= 1 && Math.abs(p.y) <= 1 && p.z >= -1 && p.z <= 1)) return null;
     const sx = paneRect.left + ((p.x + 1) / 2) * paneRect.width;
     const sy = paneRect.top + ((1 - p.y) / 2) * paneRect.height;
     const dx = sx - pointerX;
@@ -583,22 +582,31 @@ export function findOsnapHit(
     return { point: [point[0], point[1], point[2]], screenX: sx, screenY: sy, dist2, camDepth };
   };
   const byKind = new Map<Exclude<OsnapKind, "Grid">, OsnapCandidateHit[]>();
+  let nearestDiscrete2 = Infinity;
   const pushHit = (kind: Exclude<OsnapKind, "Grid">, hit: OsnapCandidateHit) => {
+    if (kind !== "Near") nearestDiscrete2 = Math.min(nearestDiscrete2, hit.dist2);
     const list = byKind.get(kind);
     if (list) list.push(hit);
     else byKind.set(kind, [hit]);
   };
-  for (const cand of ctx.snapCandidates) {
-    if (!enabled(cand.kind)) continue;
-    const hit = projectHit(cand.point);
-    if (hit) pushHit(cand.kind, hit);
-  }
+  const acceptDiscrete=(cand:SnapCandidate)=>{
+    if (!enabled(cand.kind)) return;
+    const hit=projectHit(cand.point);
+    if (hit) pushHit(cand.kind,hit);
+  };
+  if(ctx.experimentalPackedDiscrete)
+    ctx.experimentalPackedDiscrete(pane.camera,paneRect,pointerX,pointerY,osnapRadiusPx,acceptDiscrete);
+  else visitSnapPointAperture(ctx.snapCandidates,pane.camera,paneRect,pointerX,pointerY,osnapRadiusPx,acceptDiscrete);
 
   const prev = ctx.prevPoint ?? null;
 
   /* Near/Int/Perp/Tan are solved on curve segments near the cursor. */
   const segments = ctx.snapSegments ?? [];
-  const wantSolve = enabled("Near") || enabled("Int") || (enabled("Perp") && prev !== null);
+  // Near is last in OSNAP_ORDER and does not affect the discrete slack
+  // budget. Any admitted discrete point guarantees a discrete winner,
+  // even if a subsequent segment-derived Int/Perp/Tan beats that point.
+  const solveNear = enabled("Near") && nearestDiscrete2 === Infinity;
+  const wantSolve = solveNear || enabled("Int") || (enabled("Perp") && prev !== null);
   if (wantSolve && segments.length > 0) {
     /* Cursor reference on the pane's construction plane. */
     const ndc = new THREE.Vector2(
@@ -646,7 +654,7 @@ export function findOsnapHit(
       window.splice(lo, 0, { seg, dist });
     }
 
-    if (enabled("Near")) {
+    if (solveNear) {
       for (const r of window) {
         const nearest=projectedNearSegment(r.seg,pane.camera,{x:pointerX,y:pointerY},paneRect);
         const hit=nearest && projectHit(nearest.point);
@@ -661,9 +669,12 @@ export function findOsnapHit(
       for (const r of window.slice(0, 16)) {
         const ab = new THREE.Vector3(r.seg.b[0] - r.seg.a[0], r.seg.b[1] - r.seg.a[1], r.seg.b[2] - r.seg.a[2]);
         const len2 = ab.lengthSq();
-        if (len2 < TOL_EPS) continue;
+        if (!(len2 > 0 && Number.isFinite(len2))) continue;
         const ap = prevVec.clone().sub(new THREE.Vector3(r.seg.a[0], r.seg.a[1], r.seg.a[2]));
-        const t = THREE.MathUtils.clamp(ap.dot(ab) / len2, 0, 1);
+        const t = ap.dot(ab) / len2;
+        // A clamped endpoint is not a perpendicular foot. Let End/Near
+        // handle an out-of-segment projection under their own filters.
+        if (!(t >= 0 && t <= 1)) continue;
         const foot: [number, number, number] = [r.seg.a[0] + ab.x * t, r.seg.a[1] + ab.y * t, r.seg.a[2] + ab.z * t];
         const hit = projectHit(foot);
         if (hit) pushHit("Perp", hit);
@@ -707,38 +718,37 @@ export function findOsnapHit(
     }
   }
 
-  /* Priority follows Rhino's default order (End > Point > Mid > Int > Cen >
-     Perp > Tan > Quad > Near). Within a kind, a combined score favours
-     closest pixel distance and, as a depth tie-break, points closer to the
-     camera. The depth term is normalised across the in-radius candidates of
-     that kind, so it can overturn only a near-tie on screen (up to half the
-     snap radius). */
+  // TOMO3D policy: retain the existing kind order only within 2 CSS px
+  // of the nearest discrete snap. Near is a continuous fallback, never
+  // the reference that would suppress a preferred discrete candidate.
+  const kindSlackPx = 2;
+  const discreteLimit2 = (Math.sqrt(nearestDiscrete2) + kindSlackPx) ** 2;
+  // Within one kind, choose the nearest
+  // CSS-pixel location, then the frontmost indistinguishable detail. A
+  // remote third depth must not rescale the contest. Anchor the cluster
+  // once: a chain of half-pixel neighbours must not pull the result away.
+  const overlapPx = 0.5;
+  const screenOrder = (a: OsnapCandidateHit, b: OsnapCandidateHit) =>
+    a.dist2 - b.dist2 || a.screenX - b.screenX || a.screenY - b.screenY;
   for (const kind of OSNAP_ORDER) {
     const candidates = byKind.get(kind);
-    if (!candidates || candidates.length === 0) continue;
-    let minDepth = Infinity;
-    let maxDepth = -Infinity;
+    if (!candidates?.length) continue;
+    let anchor = candidates[0];
     for (const c of candidates) {
-      if (c.camDepth < minDepth) minDepth = c.camDepth;
-      if (c.camDepth > maxDepth) maxDepth = c.camDepth;
+      if (screenOrder(c, anchor) < 0) anchor = c;
     }
-    const depthRange = maxDepth - minDepth;
-    let bestHit: OsnapCandidateHit | null = null;
-    let bestScore = Infinity;
+    if (kind !== "Near" && anchor.dist2 > discreteLimit2) continue;
+    let best = anchor;
     for (const c of candidates) {
-      const pixelDist = Math.sqrt(c.dist2);
-      const depthNorm = depthRange > 1e-9 ? (c.camDepth - minDepth) / depthRange : 0;
-      const score = pixelDist + depthNorm * osnapRadiusPx * 0.5;
-      if (score < bestScore) {
-        bestScore = score;
-        bestHit = c;
-      }
+      if (kind !== "Near" && c.dist2 > discreteLimit2) continue;
+      const dx = c.screenX - anchor.screenX, dy = c.screenY - anchor.screenY;
+      if (dx * dx + dy * dy > overlapPx * overlapPx) continue;
+      if (c.camDepth < best.camDepth ||
+          (c.camDepth === best.camDepth && screenOrder(c, best) < 0)) best = c;
     }
-    if (bestHit) {
-      const {point,near,screenX,screenY}=bestHit;
-      const pencilEdge=near && ctx.certifyNear?.(near.segment,point,near.t);
-      return {point,kind,screenX,screenY,...(pencilEdge ? {pencilEdge} : {})};
-    }
+    const {point,near,screenX,screenY} = best;
+    const pencilEdge = near && ctx.certifyNear?.(near.segment,point,near.t);
+    return {point,kind,screenX,screenY,...(pencilEdge ? {pencilEdge} : {})};
   }
   return null;
 }
@@ -766,7 +776,7 @@ export function usesLineCPlane(preset: CameraPreset, session: InteractiveSession
 }
 
 export function commandDrawingFrame(preset: CameraPreset, session: InteractiveSessionState, cp?: CPlaneState) {
-  return session.rectanglePlane ?? (usesLineCPlane(preset,session,cp) ? cp : undefined);
+  return session.centerArcPlane ?? session.rectanglePlane ?? (usesLineCPlane(preset,session,cp) ? cp : undefined);
 }
 
 /** Shift temporarily inverts Ortho without changing the saved modeling aid. */
@@ -815,7 +825,7 @@ export function computeInteractivePoint(
     const scale = Math.hypot(...xAxis) * Math.hypot(...yAxis);
     if (!origin.every(Number.isFinite) || !Number.isFinite(area) || area < Math.max(1e-9, scale * 1e-12)) return null;
     frame = normalizeCPlane(drawingFrame);
-    const fixedPoint = session.rectanglePlane ? session.pickedPoints[0] : planarPrev;
+    const fixedPoint = session.centerArcPlane ? undefined : session.rectanglePlane ? session.pickedPoints[0] : planarPrev;
     if (fixedPoint) {
       // Move only along the normal; do not shift the local grid origin in U/V.
       const normal = new THREE.Vector3(...cplaneZAxis(frame));
@@ -974,9 +984,10 @@ export function computeInteractivePoint(
     }
   }
 
-  const filtersGrid = a.osnapFilters?.grid ?? true;
-  const gridActive = a.gridSnap || (fixedReference === undefined && a.osnap && filtersGrid);
-  if (gridActive && step > 0) {
+  // Grid Snap owns quantization; the Osnap Grid filter only controls the
+  // badge. In particular, default Osnap filters cannot re-enable Grid Snap.
+  const gridActive = a.gridSnap && step > 0;
+  if (gridActive) {
     u = Math.round(u / step) * step;
     v = Math.round(v / step) * step;
     /* Keep the Ortho-locked coordinate exact after grid snapping. */
@@ -995,7 +1006,7 @@ export function computeInteractivePoint(
   }
 
   let gridSnapHit: SnapHit | null = null;
-  if (a.osnap && filtersGrid && gridActive && step > 0) {
+  if (gridActive && a.osnap && (a.osnapFilters?.grid ?? true)) {
     const el = ctx.canvasWrapEl;
     if (el) {
       const elRect = el.getBoundingClientRect();

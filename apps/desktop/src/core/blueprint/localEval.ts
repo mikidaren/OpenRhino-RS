@@ -1,6 +1,6 @@
 /*
  * Fallback pure-TS blueprint evaluator for the browser preview — mirrors
- * `openrhino-blueprint` semantics. Extracted verbatim from
+ * `tomo-blueprint` semantics. Extracted verbatim from
  * `apps/desktop/src/api/bridge.ts` (Sprint 6 modularization); the Tauri
  * desktop app evaluates through the Rust core instead.
  */
@@ -97,7 +97,7 @@ import {
 import { V9_NODE_KINDS, evaluateV9Node } from "./v9Eval";
 
 /* ===================================================================== */
-/* Browser graph evaluator (mirrors `openrhino-blueprint` semantics)      */
+/* Browser graph evaluator (mirrors `tomo-blueprint` semantics)      */
 /* ===================================================================== */
 
 const MAX_EXEC_STEPS = 256;
@@ -147,7 +147,7 @@ function pinGeometryListLocal(value: PinValue | undefined): TriMeshData[] {
 
 /* ===================================================================== */
 /* Wave-A nodes (pow/lerp/clamp, *_plane curves, polyline/NURBS points,  */
-/* axis rotation, beam/sweep/loft) — ports of openrhino-geom semantics.  */
+/* axis rotation, beam/sweep/loft) — ports of tomo-geom semantics.  */
 /* ===================================================================== */
 
 const F64_EPSILON = 2.220446049250313e-16;
@@ -746,7 +746,7 @@ function rotateCurveAxisLocal(
 }
 
 /* ===================================================================== */
-/* Wave-O NURBS nodes: ports of openrhino-nurbs ops.rs fillet / planar   */
+/* Wave-O NURBS nodes: ports of tomo-nurbs ops.rs fillet / planar   */
 /* offset / surface iso-curve / surface curvature over a grid surface    */
 /* built from a CurveList (rows = curves across v, cols = along u).      */
 /* ===================================================================== */

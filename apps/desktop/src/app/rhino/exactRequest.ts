@@ -15,11 +15,14 @@ import { prepareWallCut } from "./wallCut";
 import { previewWallHole, type WallHost } from "./wallHole";
 import { openingUsage, prepareOpening } from "./exactOpening";
 import { exactTargets } from "./exactTargets";
+import type { CreatedBoxReceipt } from "./nativeBox/stage";
+
+declare const __NATIVE_3DM_BOX_DEV__:boolean;
 
 type Stage = ReturnType<ReturnType<typeof exactTargets>["stage"]> & {
   selectedMeshIds:string[]; selectedCurveIds:string[]; sceneCurves?:CurveData[];
 };
-type Candidate = {message:string; origins?:ExactDocumentRegistry["origins"]} & (
+type Candidate = {message:string; origins?:ExactDocumentRegistry["origins"]; createdBox?:CreatedBoxReceipt} & (
   {patch:Stage; confirm?:never} | {patch:Pick<Stage,"sceneMeshes">; confirm:()=>void}
 );
 type Ticket = { release?:()=>void; label:string; current: () => boolean; publish: (value: Candidate) => void };
@@ -116,6 +119,7 @@ export type Host = {
   wall?: WallHost;
   read:()=>ExactScope;
   commit:(patch:Stage)=>void;
+  onCommittedBox?:(receipt:CreatedBoxReceipt,registry:ExactDocumentRegistry)=>void;
   log:(kind:"error"|"result",message:string)=>void;
 };
 
@@ -281,6 +285,8 @@ export function createExactRequests(show:(display:Display)=>void, load:()=>Promi
     const request=slot.start(current, candidate=>{
       if (candidate.confirm) throw Error("A resize lease requires confirmation.");
       host.commit(candidate.patch);
+      if(__NATIVE_3DM_BOX_DEV__ && candidate.createdBox)
+        host.onCommittedBox?.(candidate.createdBox,candidate.patch.exactRegistry);
       host.log("result",candidate.message);
     },preview ? "preview" : "direct",plan.neighbours ? "ExactExtrude Rect" : move ? "ExactMove" : "ExactResize",()=>lease?.close());
     try {
@@ -329,6 +335,7 @@ export function createExactRequests(show:(display:Display)=>void, load:()=>Promi
       // The panel projects the very same patch handed to the host on Confirm.
       request.ready({
         message:result.message, origins:move ? staged.exactRegistry.origins : undefined,
+        ...(__NATIVE_3DM_BOX_DEV__ && result.createdBox ? {createdBox:result.createdBox} : {}),
         patch:{...staged,selectedMeshIds:[],selectedCurveIds:[],...(extrude ? {sceneCurves:[]} : {})},
       });
     } catch(error) {

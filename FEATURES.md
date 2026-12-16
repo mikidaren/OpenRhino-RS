@@ -24,12 +24,14 @@
 按 [README](README.md) 编译。在仓库根目录运行，输入文件路径换成自己的工程。
 
 ```powershell
-.\target\release\openrhino.exe help
-.\target\release\openrhino.exe catalog --category Curve
-.\target\release\openrhino.exe eval model.blueprint.json --json
-.\target\release\openrhino.exe cmd "Box 10 20 30" --json
-.\target\release\openrhino.exe mcp
+.\target\release\tomo3d.exe help
+.\target\release\tomo3d.exe catalog --category Curve
+.\target\release\tomo3d.exe eval model.blueprint.json --json
+.\target\release\tomo3d.exe cmd "Box 10 20 30" --json
+.\target\release\tomo3d.exe mcp
 ```
+
+CLI 的 `cmd` 和 MCP 的 `tomo3d_cmd` 执行 `BooleanSplit` 时，须明确指定两个不同网格的 ID、名称或从零开始的索引（例如 `BooleanSplit 0 1`）。仅在可验证的轴对齐盒体贯穿切割中输出两个闭合部分。无法同步的 BRep/SubD、无法保留的外观或其他未证实的切割均会拒绝，不修改工程或已有输出。
 
 Web 和桌面界面的文件能力见 [CAD 导入指引](docs/CAD-IMPORT.md)。CLI 的 `--out-3dm` 和相应读入使用 TOMO 私有交换格式，虽也用 `.3dm` 扩展名，但不能替代 Rhino 原生 3DM；CLI 也不是 DWG 导入入口。
 

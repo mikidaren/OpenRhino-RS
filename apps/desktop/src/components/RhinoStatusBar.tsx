@@ -105,7 +105,7 @@ const OSNAP_ROW: OsnapRowField[] = [
   { key: "perp", en: "Perp", zh: "垂足", filterKey: "perp", defaultOn: false, titleEn: "Snap perpendicular to curve", titleZh: "捕捉曲线垂足点" },
   { key: "tan", en: "Tan", zh: "切点", filterKey: "tan", defaultOn: false, titleEn: "Snap tangent to curve", titleZh: "捕捉曲线切点" },
   { key: "quad", en: "Quad", zh: "象限点", filterKey: "quad", defaultOn: false, titleEn: "Snap to quadrant points", titleZh: "捕捉象限点" },
-  { key: "grid", en: "Grid", zh: "网格", filterKey: "grid", defaultOn: true, titleEn: "Snap to grid points", titleZh: "捕捉网格点" },
+  { key: "grid", en: "Grid", zh: "网格", filterKey: "grid", defaultOn: true, titleEn: "Show the Grid marker when Grid Snap is on", titleZh: "网格捕捉开启时显示 Grid 提示" },
 ];
 
 const VIEWPORT_TABS: { preset: CameraPreset; en: string; zh: string; command: string }[] = [
@@ -497,7 +497,7 @@ export default function RhinoStatusBar(props: RhinoStatusBarProps): JSX.Element 
         <span role="group" aria-label={tr("status.osnapFiltersAria", "Osnap filters")} className="rhino-status-bar__osnap-filters">
           {OSNAP_ROW.map((f) => {
             const active = osnapActive(f);
-            const effectivelyOn = active && aids.osnap;
+            const effectivelyOn = active && aids.osnap && (f.key !== "grid" || aids.gridSnap);
             return (
               <button
                 key={f.key}

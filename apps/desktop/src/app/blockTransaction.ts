@@ -1,4 +1,4 @@
-import type { OpenRhinoBlockDef,OpenRhinoBlockInstance } from "../core/projectIO";
+import type { Tomo3DBlockDef,Tomo3DBlockInstance } from "../core/projectIO";
 import type { CurveData,GumballTransformDelta,TriMeshData } from "../types/blueprint";
 import { stageSeparatePlacement } from "./stageSeparatePlacement";
 import { stageBlockPlacement } from "./blockPlacement";
@@ -6,8 +6,8 @@ import { stageBlockPlacement } from "./blockPlacement";
 /** Include both arrays in the existing deep-cloned DocSnapshot; never serialize
  * session identity, draft, reverse index or history into the project file. */
 export interface BlockSnapshot {
-  blocks:OpenRhinoBlockDef[];
-  blockInstances:OpenRhinoBlockInstance[];
+  blocks:Tomo3DBlockDef[];
+  blockInstances:Tomo3DBlockInstance[];
 }
 export interface BlockScene extends BlockSnapshot {
   sceneMeshes:TriMeshData[];

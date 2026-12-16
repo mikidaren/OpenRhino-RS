@@ -1,7 +1,7 @@
 import { expect, it } from "vitest";
 import { stageRetainedDxfImport } from "./stageRetainedDxfImport";
 import { readRetainedDxfAssets } from "./retainedDxfArchive";
-import { deserializeOpenRhinoProject, serializeOpenRhinoProjectStrict } from "../core/projectIO";
+import { deserializeTomo3DProject, serializeTomo3DProjectStrict } from "../core/projectIO";
 import { retainedReferenceBounds } from "./retainedDxfLines";
 type Row=(string|number)[];
 const segment=(layer:string,x=0):Row=>[0,"LINE",8,layer,10,x,20,0,11,x+2,21,0];
@@ -34,9 +34,9 @@ it("Doors-only project contains 1,080 actual kept occurrences and no desk / seat
   expect(ref.placements[ref.placements.length-1].affine[7]).toBe(37.4);
   expect(result.editable.layers).toHaveLength(0);
   const authority=readRetainedDxfAssets([{id:"dxfref-doors",name:"Doors only",reference:ref}]);
-  const json=serializeOpenRhinoProjectStrict({cadLineReferences:authority});
+  const json=serializeTomo3DProjectStrict({cadLineReferences:authority});
   expect(json).not.toMatch(/Desks|Seats|15\.125|16\.625/);
-  const opened=deserializeOpenRhinoProject(json);
+  const opened=deserializeTomo3DProject(json);
   expect(opened.ok).toBe(true);
   if (!opened.ok) throw Error(opened.error);
   expect(opened.project.cadLineReferences?.[0].reference.placements).toHaveLength(1_080);

@@ -1,6 +1,6 @@
 import { expect, it } from "vitest";
 import { parseDxfText, cadDocumentToScene } from "../cad/tomoCad";
-import { deserializeOpenRhinoProject, serializeOpenRhinoProjectStrict } from "../core/projectIO";
+import { deserializeTomo3DProject, serializeTomo3DProjectStrict } from "../core/projectIO";
 
 const dxf = [
   0,"SECTION",2,"HEADER",9,"$INSUNITS",70,4,0,"ENDSEC",0,"SECTION",2,"ENTITIES",
@@ -13,7 +13,7 @@ const dxf = [
 
 it("persists the TEXT object-plane anchor alongside world-space POINT and MTEXT", () => {
   const {annotations} = cadDocumentToScene(parseDxfText(dxf));
-  const saved = deserializeOpenRhinoProject(serializeOpenRhinoProjectStrict({annotations}));
+  const saved = deserializeTomo3DProject(serializeTomo3DProjectStrict({annotations}));
   if (!saved.ok) throw Error(saved.error);
   const front = {x:4.5,y:1.2,z:3};
   expect(saved.project.annotations).toMatchObject([

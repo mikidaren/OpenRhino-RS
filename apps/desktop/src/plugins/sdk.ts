@@ -1,6 +1,7 @@
+import { readBrandPreference } from "../core/brandStorage";
 /* SPDX-License-Identifier: MIT — Public Plugin SDK interface layer remains MIT-licensed under the Open-Core Plugin SDK Exception; core platform is AGPL-3.0-only / Commercial Dual-Licensed (see LICENSE & LICENSE-COMMERCIAL.md). */
 /*
- * OpenRhino Plugin SDK (Wave Q-24B).
+ * TOMO3D Plugin SDK (Wave Q-24B).
  *
  * A tiny, dependency-free registry for Rhino 9-style plug-ins contributed
  * by the community or shipped as official packages. A plug-in is described
@@ -38,7 +39,7 @@ export interface PluginManifest {
   version: string;
   author?: string;
   description?: string;
-  /** `"official"` for bundled OpenRhino packages, `"custom"` for imports. */
+  /** `"official"` for bundled TOMO3D packages, `"custom"` for imports. */
   kind?: "official" | "custom";
   /** Rhino command names this plug-in contributes, e.g. `["CommercialCluster"]`. */
   commands?: string[];
@@ -51,7 +52,7 @@ export interface PluginManifest {
 }
 
 /** A registered plug-in: a manifest plus optional lifecycle hooks. */
-export interface OpenRhinoPlugin {
+export interface Tomo3DPlugin {
   manifest: PluginManifest;
   /** Called when the plug-in becomes enabled (hot, in-session). */
   onEnable?: () => void;
@@ -61,22 +62,22 @@ export interface OpenRhinoPlugin {
 
 /** Snapshot handed to registry subscribers after every change. */
 export interface PluginRegistrySnapshot {
-  plugins: OpenRhinoPlugin[];
+  plugins: Tomo3DPlugin[];
   enabledIds: string[];
 }
 
 export type PluginRegistryListener = (snapshot: PluginRegistrySnapshot) => void;
 
-export const PLUGIN_ENABLED_STORAGE_KEY = "openrhino.plugins.enabled.v1";
-export const PLUGIN_DISABLED_STORAGE_KEY = "openrhino.plugins.disabled.v1";
-export const PLUGIN_CUSTOM_STORAGE_KEY = "openrhino.plugins.custom.v1";
+export const PLUGIN_ENABLED_STORAGE_KEY = "tomo3d.plugins.enabled.v1";
+export const PLUGIN_DISABLED_STORAGE_KEY = "tomo3d.plugins.disabled.v1";
+export const PLUGIN_CUSTOM_STORAGE_KEY = "tomo3d.plugins.custom.v1";
 
 function defaultStorage(): PluginStorage | null {
   try {
     const ls = (globalThis as { localStorage?: PluginStorage }).localStorage;
     if (!ls) return null;
     // Probe: some environments expose localStorage but throw on access.
-    const probe = "__openrhino_plugins_probe__";
+    const probe = "__tomo3d_plugins_probe__";
     ls.setItem(probe, "1");
     ls.removeItem(probe);
     return ls;
@@ -142,7 +143,7 @@ export function parsePluginManifestJson(text: string): PluginManifest {
  * persistence of the enabled set plus user-imported custom manifests.
  */
 export class PluginRegistry {
-  private readonly plugins = new Map<string, OpenRhinoPlugin>();
+  private readonly plugins = new Map<string, Tomo3DPlugin>();
   private enabled = new Set<string>();
   private disabled = new Set<string>();
   private readonly listeners = new Set<PluginRegistryListener>();
@@ -154,11 +155,11 @@ export class PluginRegistry {
   }
 
   /** Register (or replace) a plug-in. New plug-ins start enabled unless persisted state says otherwise. */
-  register(plugin: OpenRhinoPlugin): OpenRhinoPlugin {
+  register(plugin: Tomo3DPlugin): Tomo3DPlugin {
     return this.registerInternal(plugin, true);
   }
 
-  private registerInternal(plugin: OpenRhinoPlugin, notifyAfter: boolean): OpenRhinoPlugin {
+  private registerInternal(plugin: Tomo3DPlugin, notifyAfter: boolean): Tomo3DPlugin {
     const manifest = normalizePluginManifest(plugin.manifest);
     const existing = this.plugins.get(manifest.id);
     if (existing?.manifest.kind === "official" && manifest.kind === "custom") {
@@ -187,25 +188,25 @@ export class PluginRegistry {
       this.persistCustom();
     }
     if (notifyAfter) this.notify();
-    return this.plugins.get(manifest.id) as OpenRhinoPlugin;
+    return this.plugins.get(manifest.id) as Tomo3DPlugin;
   }
 
   /** Convenience: register from a bare manifest object. */
-  registerManifest(manifest: PluginManifest): OpenRhinoPlugin {
+  registerManifest(manifest: PluginManifest): Tomo3DPlugin {
     return this.register({ manifest });
   }
 
   /** Import + register a custom plug-in from JSON text (a `.json` file). Persisted across sessions. */
-  importManifestJson(text: string): OpenRhinoPlugin {
+  importManifestJson(text: string): Tomo3DPlugin {
     return this.importCustomManifest(parsePluginManifestJson(text));
   }
 
   /** Import + register a custom plug-in from an already-parsed object. */
-  importManifest(raw: unknown): OpenRhinoPlugin {
+  importManifest(raw: unknown): Tomo3DPlugin {
     return this.importCustomManifest(normalizePluginManifest(raw));
   }
 
-  private importCustomManifest(manifest: PluginManifest): OpenRhinoPlugin {
+  private importCustomManifest(manifest: PluginManifest): Tomo3DPlugin {
     const existing = this.plugins.get(manifest.id);
     if (existing?.manifest.kind === "official") {
       // A custom import must never shadow a bundled official plug-in. Fail loudly instead of
@@ -240,7 +241,7 @@ export class PluginRegistry {
     return true;
   }
 
-  get(id: string): OpenRhinoPlugin | undefined {
+  get(id: string): Tomo3DPlugin | undefined {
     return this.plugins.get(id);
   }
 
@@ -249,7 +250,7 @@ export class PluginRegistry {
   }
 
   /** All registered plug-ins, in registration order. */
-  list(): OpenRhinoPlugin[] {
+  list(): Tomo3DPlugin[] {
     return [...this.plugins.values()];
   }
 
@@ -258,7 +259,7 @@ export class PluginRegistry {
     return [...this.enabled].filter((id) => this.plugins.has(id));
   }
 
-  enabledPlugins(): OpenRhinoPlugin[] {
+  enabledPlugins(): Tomo3DPlugin[] {
     return this.list().filter((p) => this.enabled.has(p.manifest.id));
   }
 
@@ -350,7 +351,7 @@ export class PluginRegistry {
   private restore(): void {
     if (!this.storage) return;
     try {
-      const enabledRaw = this.storage.getItem(PLUGIN_ENABLED_STORAGE_KEY);
+      const enabledRaw = readBrandPreference(this.storage, PLUGIN_ENABLED_STORAGE_KEY);
       if (enabledRaw) {
         const parsed: unknown = JSON.parse(enabledRaw);
         if (Array.isArray(parsed)) {
@@ -361,7 +362,7 @@ export class PluginRegistry {
       this.restoredEnabledIds = null;
     }
     try {
-      const disabledRaw = this.storage.getItem(PLUGIN_DISABLED_STORAGE_KEY);
+      const disabledRaw = readBrandPreference(this.storage, PLUGIN_DISABLED_STORAGE_KEY);
       if (disabledRaw) {
         const parsed: unknown = JSON.parse(disabledRaw);
         if (Array.isArray(parsed)) {
@@ -372,7 +373,7 @@ export class PluginRegistry {
       // Corrupt disabled list: treat every plug-in as not explicitly disabled.
     }
     try {
-      const customRaw = this.storage.getItem(PLUGIN_CUSTOM_STORAGE_KEY);
+      const customRaw = readBrandPreference(this.storage, PLUGIN_CUSTOM_STORAGE_KEY);
       if (customRaw) {
         const parsed: unknown = JSON.parse(customRaw);
         if (Array.isArray(parsed)) {

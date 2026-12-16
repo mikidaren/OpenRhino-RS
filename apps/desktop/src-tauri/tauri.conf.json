@@ -1,8 +1,8 @@
 {
   "$schema": "https://schema.tauri.app/config/2",
-  "productName": "OpenRhino-RS",
+  "productName": "TOMO3D",
   "version": "0.1.7",
-  "identifier": "dev.mikidaren.openrhino-rs",
+  "identifier": "dev.mikidaren.tomo3d",
   "build": {
     "beforeDevCommand": "npm run dev",
     "devUrl": "http://localhost:1420",
@@ -12,7 +12,7 @@
   "app": {
     "windows": [
       {
-        "title": "TOMO3D — Rust CAD & Blueprint Grasshopper",
+        "title": "TOMO3D 图谋 · AI CAD & Parametric Modeling",
         "width": 1520,
         "height": 940,
         "minWidth": 1080,

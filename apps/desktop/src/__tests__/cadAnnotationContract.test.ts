@@ -1,6 +1,6 @@
 import { expect, it } from "vitest";
 import { cadDocumentToScene, parseDxfText, exportSceneToDxf } from "../cad/tomoCad";
-import { deserializeOpenRhinoProject, serializeOpenRhinoProjectStrict } from "../core/projectIO";
+import { deserializeTomo3DProject, serializeTomo3DProjectStrict } from "../core/projectIO";
 
 const dxf = [
   0,"SECTION",2,"HEADER",9,"$INSUNITS",70,4,0,"ENDSEC",0,"SECTION",2,"ENTITIES",
@@ -12,7 +12,7 @@ const dxf = [
 
 it("keeps bilingual labels and point markers through strict Save and Open", () => {
   const {annotations} = cadDocumentToScene(parseDxfText(dxf));
-  const opened = deserializeOpenRhinoProject(serializeOpenRhinoProjectStrict({annotations}));
+  const opened = deserializeTomo3DProject(serializeTomo3DProjectStrict({annotations}));
   if (!opened.ok) throw Error(opened.error);
   expect(opened.project.annotations).toMatchObject([
     {kind:"text",layer:"标注",value:"入口 Entry",insertion:{x:.5,y:.45,z:.1},height:.25},

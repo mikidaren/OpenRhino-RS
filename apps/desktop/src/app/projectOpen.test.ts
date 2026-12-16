@@ -8,10 +8,10 @@ it("newer invalid choice still revokes a blocked earlier read and late read fail
   const begin = createOpenGate(stateOnce());
   const old = begin();
   let fail!: () => void;
-  const blocked = readOpenFile(old, {name:"old.openrhino.json", text:() =>
+  const blocked = readOpenFile(old, {name:"old.tomo3d.json", text:() =>
     new Promise<string>((_,reject) => { fail = () => reject(new Error("late failure")); })});
   const latest = begin();
-  const invalid = await readOpenFile(latest,file("bad.openrhino.json",'{"schemaVersion":999}'),true);
+  const invalid = await readOpenFile(latest,file("bad.tomo3d.json",'{"schemaVersion":999}'),true);
   expect(invalid).toMatchObject({kind:"error"});
   fail();
   expect(await blocked).toEqual({kind:"superseded"});
@@ -52,7 +52,7 @@ it("only a current shared plain JSON probe can fall back to CAD", async () => {
 it("does not route a renamed exact project to the CAD importer on decode failure", async () => {
   const begin = createOpenGate(stateOnce());
   const renamed = JSON.stringify({
-    app: "OpenRhino-RS", schemaVersion: 4, exactBodies: [], asset: { version: "2.0" },
+    app: "TOMO3D", schemaVersion: 4, exactBodies: [], asset: { version: "2.0" },
   });
   const result = await readOpenFile(begin(), file("renamed.json", renamed), true);
   expect(result).toMatchObject({ kind: "error", message: expect.stringMatching(/schemaVersion/) });
@@ -64,7 +64,7 @@ it.each([0,-2])("keeps V7 height %s tagged with its recovered owner instead of a
   const {rectangleProjectFixture}=await import("./sketchRectangleProjectFixture");
   const {text,owners}=rectangleProjectFixture(height);
   const begin=createOpenGate(stateOnce());
-  expect(await readOpenFile(begin(),file("owned.openrhino.json",text),true)).toMatchObject({
+  expect(await readOpenFile(begin(),file("owned.tomo3d.json",text),true)).toMatchObject({
     kind:"project",payload:{kind:"rectangle",owners,project:{meshes:[{id:"unrelated-box"},{id:"native-sheet"}]}},
   });
 });
@@ -106,4 +106,10 @@ it("rejects an escaped string version hidden by a later numeric V2 on an otherwi
       kind:"error",message:expect.stringMatching(/duplicate/i),
     });
   }
+});
+
+it("keeps a renamed unsupported legacy project out of the CAD fallback", async () => {
+  const ticket = createOpenGate(stateOnce())();
+  const legacy = JSON.stringify({ schemaVersion: 900, app: "OpenRhino-RS" });
+  expect(await readOpenFile(ticket, file("model.json", legacy), true)).toMatchObject({ kind: "error" });
 });

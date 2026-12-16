@@ -1,7 +1,7 @@
 # Optional planar STEP proof (Rust → independent OCCT reader)
 
 `BrepBody::planar_step_ap214()` is compiled only with the
-`openrhino-nurbs/planar-step-proof` feature. This single-body experiment
+`tomo-nurbs/planar-step-proof` feature. This single-body experiment
 does not change any existing exporter, UI command, default build or CI job.
 
 The writer recertifies a canonical straight extrusion. It uses shared
@@ -32,9 +32,9 @@ From the repository root with Rust and Python 3 plus an existing
 ```sh
 set -eu
 out=$(mktemp -d)
-cargo test -p openrhino-nurbs --features planar-step-proof --lib brep::body::step::
+cargo test -p tomo-nurbs --features planar-step-proof --lib brep::body::step::
 for n in 1 2; do
-  cargo run -q -p openrhino-nurbs --features planar-step-proof --example planar_step -- "$n" > "$out/$n.stp"
+  cargo run -q -p tomo-nurbs --features planar-step-proof --example planar_step -- "$n" > "$out/$n.stp"
 done
 python3 tools/kernel-smoke/step-proof.py "$out/1.stp" "$out/2.stp"
 ```

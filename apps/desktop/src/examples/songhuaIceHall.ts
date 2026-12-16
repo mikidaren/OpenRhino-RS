@@ -3,7 +3,7 @@
  * Each layer and assembly is native project data. No assets, renderer or
  * persistent state are loaded until the File menu requests this example.
  */
-import type { OpenRhinoProjectFile } from "../core/projectIO";
+import type { Tomo3DProjectFile } from "../core/projectIO";
 import type { CurveData, TriMeshData } from "../types/blueprint";
 
 type P = [number, number, number];
@@ -85,10 +85,10 @@ function circle(x: number, y: number, z: number, r: number, count = 36): P[] {
   });
 }
 
-export function createIceHall(): OpenRhinoProjectFile {
+export function createIceHall(): Tomo3DProjectFile {
   const meshes: Mesh[] = [], curves: CurveData[] = [];
-  const blocks: NonNullable<OpenRhinoProjectFile["blocks"]> = [];
-  const blockInstances: NonNullable<OpenRhinoProjectFile["blockInstances"]> = [];
+  const blocks: NonNullable<Tomo3DProjectFile["blocks"]> = [];
+  const blockInstances: NonNullable<Tomo3DProjectFile["blockInstances"]> = [];
   function part(layer: Layer, id: string, name: string, color = palette[layer], opacity = 1): Mesh {
     // The viewport expects linear RGB triplets on meshes. Layer swatches use sRGB.
     const linear = rgb(color).map(c => Math.round(157 * (c / 255) ** 2.2)) as P;
@@ -351,7 +351,7 @@ export function createIceHall(): OpenRhinoProjectFile {
     ["06 · 07 轴风管碰撞", [4,10,7.6], [0,18,9.1]],
   ];
   return {
-    app: "OpenRhino-RS", schemaVersion: 2, name, savedAt: date,
+    app: "TOMO3D", schemaVersion: 2, name, savedAt: date,
     layers, activeLayer: "A01 · 南门导向", meshes, curves, blocks, blockInstances,
     blueprint: { name, version: "1.0", description: "72 × 48 m · 12 跨 · 864 席 · 概念设计 · M03 为待协调样段", nodes: [], wires: [] },
     displayMode: "shaded",
