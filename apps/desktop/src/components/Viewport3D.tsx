@@ -3289,7 +3289,6 @@ export default function Viewport3D({
     const startAspect = (mount.clientWidth || 1) / Math.max(1, mount.clientHeight || 1);
     const panes = createPaneCameras(renderer.domElement, startAspect);
     panesRef.current = panes;
-    syncSizesRef.current = syncCameraSizes;
     /* Wave P-4H2: DRS dips the render resolution while the camera orbits. */
     const stopWatchingCanvas = quadFrames.listen(renderer.domElement, event =>
       event instanceof PointerEvent && isDomOnlyMarqueeMove(event));
@@ -3304,13 +3303,16 @@ export default function Viewport3D({
     syncCameraSizes();
     updateControlsEnabled();
 
+    const viewportSize=new THREE.Vector2();
     const resize = () => {
       quadFrames.invalidate();
       const w = mount.clientWidth || 1;
       const h = mount.clientHeight || 1;
-      renderer.setSize(w, h);
+      const current=renderer.getSize(viewportSize);
+      if(current.x!==w||current.y!==h) renderer.setSize(w, h);
       syncCameraSizes();
     };
+    syncSizesRef.current = resize;
     const ro = new ResizeObserver(resize);
     ro.observe(mount);
     resize();
@@ -3776,11 +3778,13 @@ export default function Viewport3D({
         setSketchHint(distance == null ? text : formatMeasurement(Number(distance.toPrecision(6)),1,options.units) + " · " + text);
       },
     });
+    const stopProfileTransition=subscribeViewportInteractionTransition(pull.cancel);
     bindSketchPullViewport?.(() => {
       canvas.focus({preventScroll:true});
       pull.start();
     });
     return () => {
+      stopProfileTransition();
       bindSketchPullViewport?.(null);
       pull.dispose();
       canvas.removeAttribute("tabindex");
@@ -4918,6 +4922,12 @@ export default function Viewport3D({
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [cameraPreset]);
 
+  useLayoutEffect(() => {
+    // A controls change can alter either dock before ResizeObserver delivers.
+    // The first pointer must use the camera aspect of the newly laid out pane.
+    syncSizesRef.current?.();
+  }, [interactionProfile]);
+
   useEffect(() => {
     syncSizesRef.current?.();
     if (viewportLayout === "single") {
@@ -5899,6 +5909,9 @@ export default function Viewport3D({
       }
       pointerOwner.cancel("canvas");
       groupClicks.retire();
+      clearPencilDwell();
+      altKeyHeldRef.current=false;
+      ctrlKeyHeldRef.current=false;
       downInfoRef.current=null;
       ctrlDollyRef.current=null;
       orbitingRef.current=false;

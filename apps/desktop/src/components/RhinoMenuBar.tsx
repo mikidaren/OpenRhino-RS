@@ -24,6 +24,7 @@ export interface RhinoMenuBarProps {
   /** Compact workspace controls rendered at the right end of the 22px menu bar
    *  (authentic Rhino 9 3-bar chrome: no separate 4th topbar row). */
   rightSlot?: ReactNode;
+  profileControl?: ReactNode;
 }
 
 type MenuAction = "world" | "object" | "angleSnap" | "options" | "shortcuts" | "blueprint" | "importCad" | "exportCad" | "exportSelectedCad" | "importSkp" | "exportSkp" | "productUpdates" | "iceHall" | "referenceImages";
@@ -496,7 +497,7 @@ function buildMenuEntries(menu: MenuSpec): MenuEntry[] {
 }
 
 export function RhinoMenuBar(props: RhinoMenuBarProps): JSX.Element {
-  const { onRunCommand, onOpenOptions, onOpenShortcuts, onImportCad, onExportCad, onImportSkp, onExportSkp, language, blueprintOpen, onToggleBlueprint, rightSlot } = props;
+  const { onRunCommand, onOpenOptions, onOpenShortcuts, onImportCad, onExportCad, onImportSkp, onExportSkp, language, blueprintOpen, onToggleBlueprint, rightSlot, profileControl } = props;
   const lang: AppLanguage = language === "zh-CN" ? "zh-CN" : "en";
   const [openId, setOpenId] = useState<string | null>(null);
   const [productUpdatesOpenRequest, setProductUpdatesOpenRequest] = useState(0);
@@ -699,6 +700,7 @@ export function RhinoMenuBar(props: RhinoMenuBarProps): JSX.Element {
       role="menubar"
       aria-label={t(lang, "menubar.aria", "Rhino menu bar")}
     >
+      <div className="rhino-menu-bar__rail">
       {MENUS.map((menu) => {
         const open = openId === menu.id;
         const label = lang === "zh-CN" ? menu.zh : menu.en;
@@ -778,6 +780,8 @@ export function RhinoMenuBar(props: RhinoMenuBarProps): JSX.Element {
       })}
       <span className="rhino-menu-bar__spacer" />
       {rightSlot ? <div className="rhino-menu-bar__right-slot">{rightSlot}</div> : null}
+      </div>
+      {profileControl && <div className="rhino-menu-bar__profile">{profileControl}</div>}
       <ProductUpdates language={lang} openRequest={productUpdatesOpenRequest} />
     </div>
   );
