@@ -12,18 +12,17 @@
  *  - First invocation of a pack starts (and caches) exactly one
  *    dynamic-import Promise; concurrent callers share it.
  *  - Once a pack has resolved, `tryExecute…Sync` dispatches
- *    synchronously with no Promise overhead (the fast path used after
- *    the idle preload, or after any earlier command already loaded it).
+ *    synchronously with no Promise overhead after the first command.
  *  - `execute…Lazy` awaits the cached Promise when needed, then calls
  *    the real dispatcher with the caller's context object unchanged.
- *  - `preloadGapFillPacks()` warms the remaining R6 packs during browser idle time
- *    (`requestIdleCallback` where available) so interactive commands
- *    normally hit the synchronous path. It is a no-op in non-DOM hosts.
+ *  - Unrelated commands do not load a pack or depend on its availability.
  *
  * Only `import type` is used for the context types, so this module
  * never pulls a dispatcher into the entry chunk at type-check or
  * runtime.
  */
+import { isR67Command, isR68Command, isR69Command, isR611Command } from "./gapFillCommandNames";
+import { createWorkflowR69History, prependWorkflowR69History, recordWorkflowR69History } from "./workflowR69History";
 import { isR610Command } from "./r610Names";
 import { isR92Command } from "./r92Names";
 import type { GapFillR67Ctx } from "../core/geometry/gapFillR67";
@@ -74,7 +73,7 @@ let promiseR610: Promise<ModuleR610> | null = null;
 let promiseR611: Promise<ModuleR611> | null = null;
 let promiseR92: Promise<ModuleR92> | null = null;
 
-let preloadScheduled = false;
+let deferredWorkflowHistory = createWorkflowR69History();
 
 /* ------------------------------------------------------------------ */
 /* Per-pack loaders (one cached Promise + one loaded-module slot each) */
@@ -106,6 +105,8 @@ export function loadWorkflowR69(): Promise<ModuleR69> {
   if (moduleR69) return Promise.resolve(moduleR69);
   if (!promiseR69) {
     promiseR69 = import("./workflowCommandsR69").then((m) => {
+      prependWorkflowR69History(m.workflowR69State, deferredWorkflowHistory);
+      deferredWorkflowHistory = createWorkflowR69History();
       moduleR69 = m;
       return m;
     });
@@ -195,7 +196,7 @@ export function isGapFillPackLoaded(id: GapFillPackId): boolean {
 export function resetLazyGapFillLoader(): void {
   moduleR67 = moduleR68 = moduleR69 = moduleR610 = moduleR611 = moduleR92 = null;
   promiseR67 = promiseR68 = promiseR69 = promiseR610 = promiseR611 = promiseR92 = null;
-  preloadScheduled = false;
+  deferredWorkflowHistory = createWorkflowR69History();
 }
 
 /* ------------------------------------------------------------------ */
@@ -259,6 +260,7 @@ export async function executeGapFillR67CommandLazy(
   rawArgs: string,
   ctx: GapFillR67Ctx,
 ): Promise<boolean> {
+  if (!isR67Command(cmdLower)) return false;
   const fast = tryExecuteGapFillR67CommandSync(cmdLower, rawArgs, ctx);
   if (fast !== null) return fast;
   const m = await loadGapFillR67();
@@ -270,6 +272,7 @@ export async function executeGapFillR68CommandLazy(
   rawArgs: string,
   ctx: GapFillR68Ctx,
 ): Promise<boolean> {
+  if (!isR68Command(cmdLower)) return false;
   const fast = tryExecuteGapFillR68CommandSync(cmdLower, rawArgs, ctx);
   if (fast !== null) return fast;
   const m = await loadGapFillR68();
@@ -281,6 +284,12 @@ export async function executeWorkflowCommandR69Lazy(
   rawArgs: string,
   ctx: WorkflowR69Ctx,
 ): Promise<boolean> {
+  if (!isR69Command(cmdLower)) {
+    // Workflow's history and Enter repeat include ordinary commands that reach
+    // this dispatcher. Track them even before the pack is requested.
+    recordWorkflowR69History(moduleR69?.workflowR69State ?? deferredWorkflowHistory, cmdLower, rawArgs);
+    return false;
+  }
   const fast = tryExecuteWorkflowR69CommandSync(cmdLower, rawArgs, ctx);
   if (fast !== null) return fast;
   const m = await loadWorkflowR69();
@@ -308,6 +317,7 @@ export async function executeGapFillR611CommandLazy(
   rawArgs: string,
   ctx: GapFillR611Ctx,
 ): Promise<boolean> {
+  if (!isR611Command(cmdLower)) return false;
   const fast = tryExecuteGapFillR611CommandSync(cmdLower, rawArgs, ctx);
   if (fast !== null) return fast;
   const m = await loadGapFillR611();
@@ -364,37 +374,3 @@ export async function dispatchLazyGapFillCommand(
   if (contexts.r92 && (await executeGapFillR92CommandLazy(cmdLower, rawArgs, contexts.r92))) return true;
   return false;
 }
-
-/* ------------------------------------------------------------------ */
-/* Idle background preload                                             */
-/* ------------------------------------------------------------------ */
-
-interface IdleWindow {
-  requestIdleCallback?: (
-    callback: () => void,
-    options?: { timeout?: number },
-  ) => number;
-}
-
-/**
- * Warm packs without name filters during idle time so the first real command can use
- * the synchronous fast path. Idempotent; safe to call from a mount
- * effect. Falls back to a macrotask timer outside browsers that lack
- * `requestIdleCallback`, and does nothing when no timer exists (SSR).
- */
-export function preloadGapFillPacks(): void {
-  if (preloadScheduled) return;
-  preloadScheduled = true;
-  const run = (): void => {
-    void Promise.all(GAP_FILL_PACK_IDS.filter(id => id !== "r92" && id !== "r610").map(loadGapFillPack)).catch(() => undefined);
-  };
-  const host = globalThis as IdleWindow & typeof globalThis;
-  if (typeof host.requestIdleCallback === "function") {
-    host.requestIdleCallback(run, { timeout: 3000 });
-  } else if (typeof host.setTimeout === "function") {
-    host.setTimeout(run, 0);
-  }
-}
-
-/** Alias kept short for call sites that read better in effects. */
-export const preloadLazyGapFillPacks = preloadGapFillPacks;
