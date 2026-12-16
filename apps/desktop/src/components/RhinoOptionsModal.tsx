@@ -1113,7 +1113,6 @@ export default function RhinoOptionsModal({
   const keyLabel = (id: string, fallback: string) => tr("options.keyboard.desc." + id, fallback);
   const keyboardGroups: { title: string; rows: [string, string][] }[] = [
     { title: "General", rows: [
-      ["F1", keyLabel("help", "Help / command reference")],
       ["Esc", keyLabel("escape", "Cancel command / clear sub-object selection")],
       [su ? "Enter" : "Enter / Space", keyLabel("enterSpace", "Accept default / repeat last command")],
       ["Ctrl+B", keyLabel("build", "Build (evaluate Blueprint graph)")],
@@ -1121,10 +1120,6 @@ export default function RhinoOptionsModal({
       ["Ctrl+S", keyLabel("save", "Save document")],
     ]},
     { title: "Modeling Aids", rows: [
-      ["F3", keyLabel("osnap", "Osnap on/off")],
-      ["F7", keyLabel("grid", "Grid on/off")],
-      ["F8", keyLabel("ortho", "Ortho on/off")],
-      ["F10 / F11", zh ? "显示 / 隐藏控制点" : "PointsOn / PointsOff"],
       ["Ctrl+Shift+Click", keyLabel("subobject", "Select a sub-object")],
       ["Delete", keyLabel("delete", "Delete selected objects")],
     ]},

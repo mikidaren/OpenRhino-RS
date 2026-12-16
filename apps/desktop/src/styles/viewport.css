@@ -566,7 +566,7 @@
 }
 
 
-/* Compact view actions. Gumball here reports state only; F10 lives in the status bar. */
+/* Compact view actions. Gumball here reports state only; toggle it in the status bar. */
 .vp-navigation { align-items: center; }
 .vp-navigation .vp-pill { padding: 3px 6px; gap: 4px; min-height: 24px; font-size: 11px; color: var(--text-0); }
 .vp-navigation .vp-pill:hover { background-color: rgba(128, 146, 170, .24); }
