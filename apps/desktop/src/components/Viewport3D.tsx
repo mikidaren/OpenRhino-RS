@@ -997,6 +997,7 @@ export default function Viewport3D({
     shiftKey: boolean;
     point: [number, number, number];
     snap: SnapHit | null;
+    gridAdjusted?: true;
     clientX: number;
     clientY: number;
     pane: CameraPreset;
@@ -1933,7 +1934,7 @@ export default function Viewport3D({
     return THREE.MathUtils.clamp(dist * 0.012, 0.25, 2.5);
   }
 
-  type InteractivePoint = {point:[number,number,number]; snap:SnapHit|null; pencilAxis?:WorldAxis;
+  type InteractivePoint = {point:[number,number,number]; snap:SnapHit|null; gridAdjusted?:true; pencilAxis?:WorldAxis;
     pencilReference?: NonNullable<ReturnType<typeof inferPencilReference>>};
   function pencilReferenceClipped() {
     // Raycaster does not apply renderer planes; named sections still cut
@@ -2147,7 +2148,7 @@ export default function Viewport3D({
       if (resolved.smartTrack) {
         setSmartTrackHud({ label: smartTrackHudLabel(resolved.smartTrack) });
         renderSmartTrackOverlay(resolved.smartTrack, preset);
-        return { point: resolved.point, snap: core.snap };
+        return { point: resolved.point, snap: core.snap, gridAdjusted: core.gridAdjusted };
       }
       setSmartTrackHud(null);
       renderSmartTrackOverlay(null, preset);
@@ -2253,6 +2254,7 @@ export default function Viewport3D({
       session: sessionRef.current, aids: aidsRef.current,
       point: [computed.point[0], computed.point[1], computed.point[2]] as [number, number, number],
       snap: computed.snap,
+      gridAdjusted: computed.gridAdjusted,
       clientX,
       clientY,
       pane: preset,
@@ -5886,7 +5888,7 @@ export default function Viewport3D({
         if (pt) {
           registerSmartPointLocal(
             [pt[0], pt[1], pt[2]],
-            last?.snap ? smartPointKindForSnap(last.snap.kind) : "point",
+            last?.snap ? smartPointKindForSnap(last.snap.kind) : last?.gridAdjusted ? "grid" : "point",
           );
           renderSmartTrackOverlay(smartTrackWinRef.current, activePaneRef.current);
         }
