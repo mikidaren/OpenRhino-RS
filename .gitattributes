@@ -1,0 +1,4 @@
+# Synthetic CAD fixtures are edited with exact LF-delimited test mutations.
+# Do not apply this checkout rule to actual DXF files or their runtime input bytes.
+apps/desktop/src/cad/fixtures/calibration-line-arc-text.dxf text eol=lf
+apps/desktop/src/cad/fixtures/calibration-line-xline.dxf text eol=lf

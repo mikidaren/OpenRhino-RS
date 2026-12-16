@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { createPendingCadCalibrationImport } from "./pendingCadCalibrationImport";
-import { prepareMixedCadCalibrationSource } from "./mixedCadCalibrationSource";
+import { prepareMixedCadCalibrationSource, readOwnedMixedCadDxf } from "./mixedCadCalibrationSource";
 import { parseDxfText } from "./tomoCad";
 import type { PreviewCalibrationRequest } from "./calibrationRawPreview";
 import fixture from "./fixtures/calibration-line-arc-text.dxf?raw";
@@ -41,6 +41,24 @@ describe("unshipped mixed CAD calibration source verifier",()=>{
     expect(prepared.stage(draftFor(prepared),["WITNESS","NOTES"]).result.stats)
       .toMatchObject({curves:1,annotations:1,layers:2});
     expect(createPendingCadCalibrationImport(new File([encode(fixture)],"fixture.dxf"),parseDxfText(fixture),()=>true)).toBeNull();
+  });
+
+  it("uses real CRLF input in the worker intake without normalizing its byte identity",async()=>{
+    expect(fixture).not.toContain("\r"); // tracked synthetic canonical LF
+    const lf=encode(fixture), crlf=encode(fixture.replace(/\n/g,"\r\n"));
+    const openedLf=await readOwnedMixedCadDxf(lf.buffer);
+    const openedCrlf=await readOwnedMixedCadDxf(crlf.buffer);
+    if(!openedLf.proof||!openedCrlf.proof)throw Error("Both original byte streams must pass the production verifier.");
+    const a=openedLf.proof,b=openedCrlf.proof;
+    expect(openedCrlf.doc).toEqual(openedLf.doc);
+    expect(b.records).toEqual(a.records);
+    const rawHash=async(buffer:ArrayBuffer)=>Array.from(new Uint8Array(await crypto.subtle.digest("SHA-256",buffer)),
+      byte=>byte.toString(16).padStart(2,"0")).join("");
+    expect(a.source.sha256).toBe(await rawHash(lf.buffer));
+    expect(b.source.sha256).toBe(await rawHash(crlf.buffer));
+    expect(a.source.sha256).not.toBe(b.source.sha256);
+    expect(b.stage(draftFor(b),layers).result).toEqual(a.stage(draftFor(a),layers).result);
+    expect(()=>b.stage(draftFor(a),layers)).toThrow("CAD_MIXED_SCOPE");
   });
 
   it("withstands caller mutation and rejects witnesses from another session or changed bytes",async()=>{
