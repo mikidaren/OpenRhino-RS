@@ -1,7 +1,6 @@
 import type { ReactNode } from "react";
 import { Box, Crosshair, FolderOpen, Grid2X2, Play, Redo2, Ruler, Save, Scan, Undo2, Workflow } from "lucide-react";
 import type { AppLanguage } from "../i18n/index";
-import { ViewportProfileSwitch } from "./ViewportProfileSwitch";
 import "./SketchupChrome.css";
 
 const groups = [
@@ -34,7 +33,6 @@ export function SketchupTopToolbar({language, onRunCommand, onToggleOsnap, osnap
         aria-pressed={kineticOpen} onClick={onToggleKinetic}><Play size={17} strokeWidth={1.8}/></button>
     </div>
     </div>
-    <ViewportProfileSwitch language={language}/>
   </div>;
 }
 

@@ -116,6 +116,7 @@ import { SketchupToolStrip } from "./components/SketchupToolStrip";
 import RhinoStatusBar from "./components/RhinoStatusBar";
 import { SketchupStatus, SketchupTopToolbar } from "./components/SketchupChrome";
 const KineticTimeline = lazy(() => import("./components/KineticTimeline"));
+import { ViewportProfileSwitch } from "./components/ViewportProfileSwitch";
 import { RhinoMenuBar } from "./components/RhinoMenuBar";
 import { SkipToStandard } from "./components/SkipToStandard";
 import { planarMeshNormal } from "./viewport/gumball";
@@ -182,7 +183,7 @@ import {
 } from "./rhino/arch";
 import { useWallCutPreference, wallCutPreference } from "./rhino/wallCutPreference";
 import { isCurrentViewportGesture, subscribeViewportInteractionTransition, useViewportInteractionProfile, viewportInteractionGeneration, viewportInteractionProfile } from "./rhino/interactionPreference";
-import { isWorkspaceProfileDraft, retireWorkspaceInteractionDraft } from "./rhino/workspaceInteractionDraft";
+import { retireWorkspaceInteractionDraft } from "./rhino/workspaceInteractionDraft";
 import { superLineFaceSplitPreference, useSuperLineFaceSplitPreference } from "./rhino/superLineFaceSplitPreference";
 import {
   computeMeshStats,
@@ -6126,7 +6127,7 @@ export default function App() {
       if (ownsAiSession?.() === false) return;
       const spec: RhinoCommandSpec = parsed.spec;
       const name = spec.name;
-      const toolGeneration=viewportInteractionGeneration(), toolProfile=viewportInteractionProfile();
+      const toolGeneration=viewportInteractionGeneration();
       if (["Copy","Delete","Group","AddToGroup","Block","Move","Rotate","Scale","Scale1D","Scale2D","Mirror","Twist",
            "Array","ArrayLinear","ArrayPolar","ChangeLayer","ChangeToCurrentLayer","SetMaterial"].includes(name) &&
           refuseRectangleLegacyEdit(name,[...selectedMeshIdsRef.current,...(subObjectRef.current?[subObjectRef.current.meshId]:[])])) return;
@@ -8687,8 +8688,7 @@ export default function App() {
       if ((!parsed.hasExplicitArgs || polarPick || centerArcPick) && isInteractiveViewportCommand(name)) {
         // Lazy command modules can load across a controls change before any
         // picker exists to retire. Typed non-interactive commands are distinct.
-        const sketchPencil=name==="Line"&&(toolProfile==="sketchup"||viewportInteractionProfile()==="sketchup");
-        if(isWorkspaceProfileDraft({commandName:name,sketchPencil})&&!isCurrentViewportGesture(toolGeneration)){
+        if(!isCurrentViewportGesture(toolGeneration)){
           log("info",rhinoOptionsRef.current.appearance.language==="zh-CN"?"操作习惯已切换，请重新启动待拾取工具。":"Controls changed. Start the picking tool again.");
           return;
         }
@@ -14239,10 +14239,13 @@ export default function App() {
       picker:()=>cancelInteractiveSession(lang==="zh-CN"?"操作习惯已切换，待拾取工具已取消。":"Controls changed. Pending tool canceled.",true),
       painting:stopSketchUpObjectPaint,sampling:stopSketchUpMaterialPick,
     });
+    if(chainRef.current) finishChain("cancel");
+    if(subDPostSelectRef.current) stopSubDPostSelect();
+    closeViewportMenu();
     // Keep existing contexts open. In particular, a child selected within an
     // edit may never become a loose selection because controls changed twice.
     if(groupEditCtxRef.current)sketchupGroupEdit.current=true;
-  }),[cancelInteractiveSession,lang,stopSketchUpMaterialPick,stopSketchUpObjectPaint]);
+  }),[cancelInteractiveSession,closeViewportMenu,finishChain,lang,stopSketchUpMaterialPick,stopSketchUpObjectPaint,stopSubDPostSelect]);
   useLayoutEffect(() => {
     // Changing navigation in Options does not end an edit or convert a
     // child pick into a top-level selection. Once a context uses SketchUp,
@@ -14809,6 +14812,7 @@ export default function App() {
         onImportSkp={() => skpFileInputRef.current?.click()}
         onExportSkp={() => void handleExportSkp({ format: "vff" })}
         language={lang}
+        profileControl={<ViewportProfileSwitch language={lang} />}
         rightSlot={
           <>
             <span
@@ -15336,7 +15340,7 @@ export default function App() {
 
         {/* ======================= Right Dock ======================= */}
         {sketchUpTrayVisible && (
-          <Suspense fallback={null}>
+          <Suspense fallback={sketchUpTrayFloating ? null : <div className="su-tray-loading-slot" aria-hidden="true" />}>
             <SketchUpWorkbenchTray language={lang} options={rhinoOptions} tags={{
                 layers:layersForInspector,activeLayer,onSelectActiveLayer:selectActiveLayer,onToggleVisible:toggleLayerVisible,
                 onToggleLocked:toggleLayerLock,onChangeColor:changeLayerColor,onAddLayer:addLayer,onDeleteLayer:deleteLayer,
