@@ -34,7 +34,7 @@ it("rejects duplicate flags and invalid or implicit height",()=>{
     expect(run("ExtrudeCrv "+text+" Solid=Yes")).toEqual({kind:"reject",reason:"invalidHeight"});
 });
 it("requires one explicit profile and no competing mesh selections",()=>{
-  for(const o of [{selectedCurveIds:[]},{selectedCurveIds:["a","b"]},{selectedCurveIds:["a","a"]},{selectedCurveIds:[""]},{selectedMeshIds:["body"]}])
+  for(const o of [{selectedCurveIds:[]},{selectedCurveIds:[""]},{selectedMeshIds:["body"]}])
     expect(run("ExtrudeCrv Height=150mm Solid=Yes",o)).toEqual({kind:"reject",reason:"selectOneProfile"});
 });
 it("will not automate the preview confirmation from a macro",()=>{
@@ -53,4 +53,17 @@ it("does not silently mesh a closed default with competing selection or directio
   expect(run("ExtrudeCrv Height=150mm",{selectedMeshIds:["peer"]})).toEqual({kind:"reject",reason:"selectOneProfile"});
   expect(run("ExtrudeCrv Height=150mm",{selectedCurveIds:["retained-l","loose-line"]})).toEqual({kind:"reject",reason:"selectOneProfile"});
   expect(run("ExtrudeCrv Height=150mm Direction=0,0,1")).toEqual({kind:"reject",reason:"unsupportedOptions"});
+});
+
+it("requires Solid=Yes for two distinct live closed curves, preserving original no-solid and sheet paths",()=>{
+  const selectedCurveIds=["slab","opening"],selectedClosedProfileIds=["opening","slab"];
+  const chosen={selectedCurveIds,selectedClosedProfileIds};
+  expect(run("ExtrudeCrv Height=250mm Solid=Yes",chosen))
+    .toEqual({kind:"prepare",input:{profileId:"slab",secondProfileId:"opening",height:.25}});
+  expect(run("ExtrudeCrv Height=-250mm Solid=YES",{...chosen,selectedCurveIds:[...selectedCurveIds].reverse()}))
+    .toEqual({kind:"prepare",input:{profileId:"opening",secondProfileId:"slab",height:-.25}});
+  expect(run("ExtrudeCrv Height=250mm",chosen)).toEqual({kind:"reject",reason:"selectOneProfile"});
+  expect(run("ExtrudeCrv Height=250mm Solid=No",chosen)).toEqual({kind:"legacy"});
+  for(const extra of [{selectedClosedProfileIds:[]},{selectedClosedProfileIds:["slab"]},{selectedCurveIds:["slab","slab"]},{selectedMeshIds:["body"]}])
+    expect(run("ExtrudeCrv Height=250mm Solid=Yes",{...chosen,...extra})).toEqual({kind:"reject",reason:"selectTwoClosedProfiles"});
 });

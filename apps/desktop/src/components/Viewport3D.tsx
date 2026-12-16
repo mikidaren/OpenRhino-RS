@@ -3862,7 +3862,9 @@ export default function Viewport3D({
           mappingWidgetVisible,
         }),
       );
-      if (sketchPullRef.current?.rectangleRegion) rectangleHitReceipts.current.bind(records[records.length-1].object,mesh);
+      // Bind render identity at construction, even before opt-in. The front probe
+      // still authorizes a click only while the feature is enabled.
+      rectangleHitReceipts.current.bind(records[records.length-1].object,mesh);
       // Classify once during rebuild, never scan the model from RAF.
       if (idleIds) {
         if (!records[records.length - 1].orbitEdge || idleIds.has(mesh.id)) idleIds = undefined;

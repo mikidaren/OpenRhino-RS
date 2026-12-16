@@ -6,15 +6,18 @@ import { mixedCanonicalIndependent } from "./rhino/canonicalArchive";
 import { clone } from "./sceneHelpers";
 import {
   NO_SKETCH_RECTANGLE_OWNERS, prepareWholeSketchRectangleSolid, stageSketchRectanglePairs, withoutPromotedSketchRectangle,
-  type SketchRectangleOwner,
+  type SketchRectangleOwner,type SketchRectangleOwners,type SketchRectangleStyle,
+  buildSketchRectangleMesh,decodeSketchRectangleOwners,matchesSketchRectangleDisplay,sketchRectangleOwnerFormat,
 } from "./sketchRectangleOwners";
-import type { RhinoUnitSystem,TriMeshData } from "../types/blueprint";
+import type { RhinoUnitSystem,TriMeshData,Vec3 } from "../types/blueprint";
 import { DEFAULT_MODEL_UNITS,isModelUnit } from "./modelUnits";
 
 type Scene = Readonly<Required<Pick<DocSnapshot,"exactRegistry"|"sceneMeshes"|"sceneCurves"|"cadLineReferences"|"sketchRectangleOwners"|"hiddenMeshIds"|"hiddenCurveIds"|"deletedMeshIds"|"modelUnits">>>;
 type Mode = "record" | "update" | "replace";
 type Frame<E> = {scene:Scene; extra:E};
 export type SketchRectanglePromotionReceipt = Readonly<{source:TriMeshData;mesh:TriMeshData;distance:number}>;
+type AuthoredDivision = NonNullable<Parameters<typeof stageSketchRectanglePairs>[4]>;
+export type AuthoredRectangleTicket = Readonly<{source:TriMeshData;owner:SketchRectangleOwner;session:object}>;
 type Promotion = NonNullable<Parameters<typeof stageSketchRectanglePairs>[3]>;
 const NO_VISIBILITY_IDS=Object.freeze([]) as unknown as string[];
 const NO_CAD_REFERENCES=Object.freeze([]) as unknown as RetainedDxfAssets;
@@ -45,7 +48,7 @@ function freezeCache(value:unknown) {
   }
 }
 
-function stage(before:Scene, patch:Partial<DocSnapshot>, mode:Mode,promotion?:Promotion):Scene | null {
+function stage(before:Scene, patch:Partial<DocSnapshot>, mode:Mode,promotion?:Promotion,authored?:AuthoredDivision):Scene | null {
   const {exactRegistry,sceneMeshes,sceneCurves,cadLineReferences,sketchRectangleOwners}=patch;
   const priorScope=before.exactRegistry?.scope;
   const scope=exactRegistry===undefined ? priorScope : exactRegistry?.scope;
@@ -88,7 +91,7 @@ function stage(before:Scene, patch:Partial<DocSnapshot>, mode:Mode,promotion?:Pr
     deletedMeshIds:deletedMeshIds ?? (mode==="replace" ? NO_VISIBILITY_IDS : before.deletedMeshIds),
   });
   if (rectangleOwners.length && (next.exactRegistry || next.cadLineReferences.length)) return null;
-  const paired=stageSketchRectanglePairs(before,next,mode,promotion);
+  const paired=stageSketchRectanglePairs(before,next,mode,promotion,authored);
   if (!paired) return null;
   if (paired!==next.sceneMeshes) next=Object.freeze({...next,sceneMeshes:paired});
   if (!Object.isFrozen(next.cadLineReferences)) throw Error("Unverified retained CAD references.");
@@ -158,6 +161,7 @@ function stage(before:Scene, patch:Partial<DocSnapshot>, mode:Mode,promotion?:Pr
 export class DocumentStore<E> {
   readonly #history=new DocumentHistory<Frame<E>>();
   readonly #listeners=new Set<()=>void>();
+  #authoredRectangles=new WeakMap<TriMeshData,AuthoredRectangleTicket>();
   #rectanglePromotion?:{
     receipt:SketchRectanglePromotionReceipt;scene:Scene;owner:SketchRectangleOwner;
     session:object;revision:number;marker:number;
@@ -198,8 +202,8 @@ export class DocumentStore<E> {
     for (const listener of this.#listeners) listener();
   }
 
-  #commit(patch:Partial<DocSnapshot>, capture:()=>E, publish:(next:Scene)=>void, mode:Mode,promotion?:Promotion) {
-    const next=stage(this.#scene,patch,mode,promotion);
+  #commit(patch:Partial<DocSnapshot>, capture:()=>E, publish:(next:Scene)=>void, mode:Mode,promotion?:Promotion,authored?:AuthoredDivision) {
+    const next=stage(this.#scene,patch,mode,promotion,authored);
     if (!next) return false;
     this.#rectanglePromotion=undefined;
     this.#history.commit(()=>this.#capture(capture),()=>publish(next),mode);
@@ -214,6 +218,56 @@ export class DocumentStore<E> {
 
   commit(patch:Partial<DocSnapshot>,capture:()=>E,publish:(next:Scene)=>void,mode:Mode="record") {
     return this.#commit(patch,capture,publish,mode);
+  }
+
+  /** Trusted R authoring seam; the mesh is created here, never claimed by
+   * inspecting an existing or opened display. Ticket is session-local. */
+  createAuthoredRectangle(corners:readonly Vec3[],style:SketchRectangleStyle & {id:string},allocate:()=>string,
+      capture:()=>E,publish:(patch:Partial<DocSnapshot>,next:Scene)=>void) {
+    const scene=this.#scene;
+    if (scene.exactRegistry || scene.cadLineReferences.length || corners.length!==4 ||
+        [...scene.sceneMeshes,...scene.sceneCurves].some(m=>m.id===style.id)) return;
+    try {
+      const owner=decodeSketchRectangleOwners({format:"tomo.sketch-rectangles/1",owners:[{
+        meshId:style.id,outer:{regionId:allocate(),boundary:{corners:corners.map(({x,y,z})=>[x,y,z]),
+          edgeIds:[allocate(),allocate(),allocate(),allocate()]}}} ]})[0]!;
+      const mesh=buildSketchRectangleMesh(owner,style), session=this.session;
+      const patch={sceneMeshes:[...scene.sceneMeshes,mesh],selectedMeshIds:[mesh.id],selectedCurveIds:[]};
+      if (!this.#commit(patch,capture,next=>publish(patch,next),"record"))return;
+      this.#authoredRectangles.set(mesh,Object.freeze({source:mesh,owner,session}));
+      return mesh;
+    } catch {return;}
+  }
+
+  authoredRectangle(source:TriMeshData) {
+    const ticket=this.#authoredRectangles.get(source),scene=this.#scene;
+    if (ticket?.session!==this.session || scene.exactRegistry || scene.cadLineReferences.length ||
+        scene.hiddenMeshIds.includes(source.id) || scene.deletedMeshIds.includes(source.id) ||
+        scene.sceneMeshes.filter(m=>m.id===source.id).length!==1 || !scene.sceneMeshes.includes(source) ||
+        scene.sketchRectangleOwners.some(o=>o.meshId===source.id) ||
+        !matchesSketchRectangleDisplay(ticket.owner,source)) return;
+    return ticket;
+  }
+
+  commitAuthoredRectangleDivider(ticket:AuthoredRectangleTicket,key:{scene:Scene;session:object;revision:number;marker:number},
+      owners:SketchRectangleOwners,mesh:TriMeshData,capture:()=>E,publish:(patch:Partial<DocSnapshot>,next:Scene)=>void) {
+    const scene=this.#scene;
+    if (scene!==key.scene || this.session!==key.session || this.revision!==key.revision || this.marker!==key.marker ||
+        this.authoredRectangle(ticket.source)!==ticket || mesh.id!==ticket.source.id) return false;
+    const proposed=owners.find(o=>o.meshId===mesh.id);
+    if (!proposed) return false;
+    let certified:SketchRectangleOwners;
+    try {
+      const onlyTarget=[...scene.sketchRectangleOwners,proposed];
+      certified=decodeSketchRectangleOwners({format:sketchRectangleOwnerFormat(onlyTarget),owners:onlyTarget});
+    } catch {return false;}
+    const owner=certified.find(o=>o.meshId===mesh.id)!;
+    const patch={sceneMeshes:scene.sceneMeshes.map(m=>m===ticket.source?mesh:m),sketchRectangleOwners:certified,
+      selectedMeshIds:[mesh.id],selectedCurveIds:[]};
+    const wrote=this.#commit(patch,capture,next=>publish(patch,next),"record",undefined,
+      {source:ticket.source,draft:ticket.owner,owner,mesh});
+    if(wrote)this.#authoredRectangles.delete(ticket.source);
+    return wrote;
   }
 
   /** Host still owns tool/profile/layer/pointer checks. The receipt binds only

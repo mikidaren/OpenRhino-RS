@@ -2,7 +2,7 @@ import {isCertifiedRetainedDxf} from "../../cad/retainedDxfSeal";
 import {runCanonical,type CanonicalPlane,type CanonicalReply,type CanonicalRequest} from "../../api/canonicalKernel";
 import {createCanonicalTransaction,type CanonicalCreateContext,type CanonicalCreateHost,type CanonicalCreatePreview}
   from "./canonicalCreateTransaction";
-import {canonicalExtrusionPlan,solveCanonicalExtrusion,type CanonicalExtrusionInput} from "./canonicalExtrusion";
+import {canonicalExtrusionPlan,sameExtrusionSelection,solveCanonicalExtrusion,type CanonicalExtrusionInput} from "./canonicalExtrusion";
 import {mixedCanonicalIndependent} from "./canonicalArchive";
 import {canonicalPart} from "./prismPilot";
 
@@ -41,24 +41,34 @@ export function createCanonicalBoxService(host:CanonicalBoxHost,
 
   const prepareCanonicalExtrusion=(input:CanonicalExtrusionInput)=>prepare("Exact extrusion",(base,shellId)=>{
     const plan=canonicalExtrusionPlan(input,base.scene.sceneCurves,base.profileSelection?.selectedCurveIds ?? [],shellId);
-    const source=plan.source;
-    const {id,kind,layer,closed}=source;
-    const original=source.points.map(({x,y,z})=>({x,y,z}));
+    const sources=plan.sources.map(source=>{
+      const {kind,layer,closed}=source;
+      return {source,id:source.id!,kind,layer,closed,points:source.points.map(({x,y,z})=>({x,y,z}))};
+    });
+    const sourceLayer=sources[0]!.layer ?? base.layer;
+    if (sources.some(s=>(s.layer ?? base.layer)!==sourceLayer))
+      throw Error("Exact extrusion needs its profiles on the same visible, unlocked layer.");
+    const ids=sources.map(s=>s.id);
     const current=(state:CanonicalCreateContext)=>{
       const selection=state.profileSelection;
-      const sourceLayers=selection?.layers.filter(l=>l.name===(layer ?? base.layer));
-      return !!id && source.id===id && !!selection && selection.otherSelection===false && !selection.selectedMeshIds.length &&
-        selection.selectedCurveIds.length===1 && selection.selectedCurveIds[0]===id &&
-        !selection.lockedCurveIds.includes(id) && !state.scene.hiddenCurveIds.includes(id) &&
+      const sourceLayers=selection?.layers.filter(l=>l.name===sourceLayer);
+      return !!selection && selection.otherSelection===false && !selection.selectedMeshIds.length &&
+        sameExtrusionSelection(ids,selection.selectedCurveIds) &&
         sourceLayers?.length===1 && !sourceLayers[0]!.layerHidden && !sourceLayers[0]!.layerLocked &&
-        state.scene.sceneCurves.filter(curve=>curve.id===id).length===1 && state.scene.sceneCurves.includes(source) &&
-        source.kind===kind && source.layer===layer && source.closed===closed && !source.bakeSource &&
-        source.points.length===original.length && source.points.every((p,i)=>{
-          const q=original[i]!;
-          return p.x===q.x && p.y===q.y && p.z===q.z;
+        sources.every(({source,id,kind,layer,closed,points})=>{
+          const matches=state.scene.sceneCurves.filter(curve=>curve.id===id);
+          return !selection.lockedCurveIds.includes(id) && !state.scene.hiddenCurveIds.includes(id) &&
+            matches.length===1 && matches[0]===source && source.kind===kind &&
+            source.layer===layer && source.closed===closed && !source.bakeSource &&
+            source.points.length===points.length && source.points.every((p,i)=>{
+              const q=points[i]!;
+              return p.x===q.x && p.y===q.y && p.z===q.z;
+            });
         });
     };
-    if (!current(base)) throw Error("Exact extrusion needs one visible, unlocked profile and no other selection.");
+    if (!current(base)) throw Error(sources.length===1
+      ? "Exact extrusion needs one visible, unlocked profile and no other selection."
+      : "Exact extrusion needs two visible, unlocked profiles and no other selection.");
     return {current,solve:()=>solveCanonicalExtrusion(plan,base.layer)};
   });
   return Object.assign(prepareExactBox,{prepareCanonicalExtrusion});

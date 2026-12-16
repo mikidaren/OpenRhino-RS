@@ -253,6 +253,7 @@ import { sketchPullOwner } from "./app/rhino/sketchPullOwner";
 import { MAX_OWNED_PENCIL_EDGES, planPencilClosure } from "./app/rhino/pencilStroke";
 import { createSuperLineAuthority, planSuperLineSplit, type SuperLineEdgeReceipt } from "./app/rhino/superLineSplit";
 import type { SketchPullHost } from "./viewport/sketchPullInput";
+import {isRectanglePencilRimHit} from "./viewport/rectanglePencilRim";
 import { formatCoordinateTriple, formatMeasurement, parseModelLength } from "./core/measurement";
 /* Q-21B: type-only import (erased at build) — the runtime layer-state
    manager is lazy-loaded via dynamic import() below. */
@@ -4145,16 +4146,28 @@ export default function App() {
         log("result", outcome.logMessage!);
         return;
       }
-      if (authoredRectangle && outcome.newMeshes?.length===1 && rectangleRegionStoreRef.current) {
+      if (authoredRectangle && outcome.newMeshes?.length===1) {
         const rectangle=outcome.newMeshes[0];
         const fresh={...rectangle,id:uid("mesh"),name:uniqueMeshName(rectangle.name || "Rectangle"),layer:activeLayerRef.current};
-        if(rectangleRegionStoreRef.current.mint(authoredRectangle,fresh)) {
+        if(rectangleRegionStoreRef.current?.mint(authoredRectangle,fresh)) {
           lastCreatedIdsRef.current=[fresh.id];
           lastInteractiveCommitAtRef.current=performance.now();
           log("result",devRectangleRegions
             ? (lang==="zh-CN"?"矩形面已建立。按 F 内偏移或 P 推拉。":"Rectangle face created. Use F to offset or P to pull.")
             : (lang==="zh-CN"?"矩形面已建立。用 SuperLine 分面，或按 P 推拉。":"Rectangle face created. Use SuperLine to split, or P to pull."));
           return;
+        }
+        if(!rectangleRegionStoreRef.current) {
+          endColdStart();
+          // Leave the saved project ordinary while the feature is off. Only
+          // this actual, validated SU R authoring outcome may issue a ticket.
+          const authored=documentStore.createAuthoredRectangle(authoredRectangle,fresh,()=>uid("rect"),takeSnapshot,publishPatch);
+          if(authored) {
+            if(outcome.logMessage)log("result",outcome.logMessage);
+            lastCreatedIdsRef.current=[authored.id];
+            lastInteractiveCommitAtRef.current=performance.now();
+            return;
+          }
         }
       }
       if (outcome.logMessage) {
@@ -4362,7 +4375,7 @@ export default function App() {
         log("result", `${commandName} complete.`);
       }
     },
-    [allMeshesNow, arraySources, refuseRectangleLegacyEdit, attachAndSyncNewBlockObjects, bakeTransformed, commit, commitArray, commitLinearArray, devRectangleRegions, documentStore, log, prepareMove, pushHistory, superLines, uniqueCurveName, uniqueMeshName],
+    [allMeshesNow, arraySources, refuseRectangleLegacyEdit, attachAndSyncNewBlockObjects, bakeTransformed, commit, commitArray, commitLinearArray, devRectangleRegions, documentStore, log, prepareMove, pushHistory, publishPatch, superLines, takeSnapshot, uniqueCurveName, uniqueMeshName],
   );
 
   const beginInteractiveSession = useCallback(
@@ -4456,7 +4469,7 @@ export default function App() {
       const pencil=session.sketchPencil ? snap as {pencilEdge?:SuperLineEdgeReceipt;pencilRim?:PencilSurfaceRimHit}|null|undefined : undefined;
       applyInteractiveOutcome(
         applyInteractivePoint(session, point, activeLayerRef.current, allMeshesNow()),
-        pencil?.pencilEdge,pencil?.pencilRim,
+        pencil?.pencilEdge,isRectanglePencilRimHit(pencil?.pencilRim)?pencil.pencilRim:undefined,
       );
     },
     [allMeshesNow, applyInteractiveOutcome, finishLocalComponent],
@@ -6279,17 +6292,30 @@ export default function App() {
       // Exact deletions must never fall through to mesh tombstones, face
       // editing or the legacy light/annotation Delete paths.
       if (exactRegistry.current && name==="Delete") {
-        const scope=readMeshScope();
-        const patch=stageExactDelete(exactRegistry.current,{
-          ...scope,mixed:scope.mixed || !!(sceneCurvesRef.current.length || chainRef.current ||
-            subDPostSelectRef.current || (blueprintFocusRef.current && selectedNodeId)),
-        });
-        if (!patch) {
-          log("error","Delete: select visible, unlocked whole exact solids only.");
+        const registry=exactRegistry.current;
+        const blocked=()=>!pendingEditCurrent() || ownsAiSession?.()===false || exactEditSubmitting() ||
+          [...pendingExplicitEdits.current].some(job=>job!==pending&&!job.cancelled&&job.session===documentStore.session);
+        if (registry.scope==="mixed" && blocked()) {
+          log("info","Delete: wait for the pending exact edit to finish.");
           return;
         }
-        commit(patch);
-        log("result","Delete: removed "+scope.selectedMeshIds.length+" exact solid(s). Undo restores them.");
+        const scope=readMeshScope();
+        const patch=stageExactDelete(registry,{
+          ...scope,mixed:scope.mixed || !!((registry.scope!=="mixed" && sceneCurvesRef.current.length) ||
+            physicalEdgeRef.current.length || chainRef.current || subDPostSelectRef.current ||
+            (blueprintFocusRef.current && selectedNodeId)),
+        });
+        if (!patch) {
+          log("error",registry.scope==="mixed" ? "Delete: select one visible, unlocked whole exact solid only." :
+            "Delete: select visible, unlocked whole exact solids only.");
+          return;
+        }
+        if (registry.scope==="mixed") {
+          exactPreviewCancel();
+          if (blocked() || documentStore.session!==scope.session || documentStore.revision!==scope.revision ||
+              exactRegistry.current!==registry || selectedMeshIdsRef.current!==scope.selectedMeshIds) return;
+        }
+        if (commit(patch)) log("result","Delete: removed "+scope.selectedMeshIds.length+" exact solid(s). Undo restores them.");
         return;
       }
       if (name === "ExportCAD" || name === "ExportDXF") {
@@ -6340,10 +6366,11 @@ export default function App() {
       }
       if (canonicalBoxExperiment && name==="ExtrudeCrv") {
         const modelUnits=rhinoOptionsRef.current.units;
+        const selectedClosedProfileIds=resolveSelectedCurves().flatMap(curve=>curve.closed && curve.id ? [curve.id] : []);
         const route=explicitCanonicalExtrusion(parsed,{
           enabled:canonicalBoxExperiment,profile:viewportInteractionProfile(),units:modelUnits,
           selectedCurveIds:selectedCurveIdsRef.current,selectedMeshIds:selectedMeshIdsRef.current,
-          selectedHasClosedProfile:resolveSelectedCurves().some(curve=>curve.closed),
+          selectedHasClosedProfile:selectedClosedProfileIds.length>0,selectedClosedProfileIds,
         });
         const zh=rhinoOptionsRef.current.appearance.language==="zh-CN";
         if(route.kind==="reject"){
@@ -6354,6 +6381,7 @@ export default function App() {
             invalidHeight: zh?"请输入有限且非零的有符号高度。":"Enter a finite, nonzero signed height.",
             invalidSolid: zh?"Solid=Yes 只能指定一次。":"Specify Solid=Yes exactly once.",
             selectOneProfile: zh?"请只选择一条轮廓，不要同时选择网格。":"Select one profile only, with no mesh selected.",
+            selectTwoClosedProfiles: zh?"请只选择两条不同且闭合的轮廓，不要同时选择网格。":"Select two distinct closed profiles and no mesh.",
           };
           log("error",(zh?"精确拉伸：":"Exact extrusion: ")+reasons[route.reason]);
           return;
@@ -14175,7 +14203,8 @@ export default function App() {
         const scene=documentStore.getSnapshot();
         if(!scene.sceneMeshes.includes(source)||!sketchRectangleEditable(source)||scene.exactRegistry||scene.cadLineReferences.length)return;
         const owner=scene.sketchRectangleOwners.find(o=>o.meshId===source.id);
-        if(owner&&!owner.inset&&!owner.lift&&!owner.divider)return owner.outer.boundary;
+        if(owner)return !owner.inset&&!owner.lift&&!owner.divider ? owner.outer.boundary : undefined;
+        return documentStore.authoredRectangle(source)?.owner.outer.boundary;
       },
       rectangleRegion:createSketchRectanglePicker({
         supported:source=>regionsStillEnabled()&&(devRectangleRegions||!documentStore.getSnapshot().sketchRectangleOwners.find(o=>o.meshId===source.id)?.inset),

@@ -2,6 +2,7 @@ import {expect,it} from "vitest";
 import {PerspectiveCamera,Vector3} from "three";
 import {makeRectangleSurface} from "../core/geometry/rectangleSurface";
 import {pickRectanglePencilRim,type RectangleRim} from "./rectanglePencilRim";
+import * as contacts from "./rectanglePencilRim";
 import type {Pt} from "../core/geometry/math";
 
 const rim:RectangleRim={corners:[[0,0,0],[4,0,0],[4,3,0],[0,3,0]],edgeIds:["AB","BC","CD","DA"]};
@@ -32,4 +33,13 @@ it("refuses edge ambiguity and verifies a one-sided silhouette ray",()=>{
   expect(pickRectanglePencilRim(context,...pixel([0,0,0]),null)).toBeUndefined();
   const silhouette={...context,probe:(x:number,y:number)=>Math.hypot(x-at[0],y-at[1])<.1?undefined:bound()};
   expect(pickRectanglePencilRim(silhouette,...at,null)?.point).toEqual([2,0,0]);
+});
+
+it("authenticates only the actual front-ray receipt, rejecting identical caller coordinates",()=>{
+  const receipt=pickRectanglePencilRim(context,...at,null)!;
+  const accept=(contacts as {isRectanglePencilRimHit?:(value:unknown)=>boolean}).isRectanglePencilRimHit;
+  expect(accept?.(receipt)).toBe(true);
+  expect(accept?.({...receipt})).toBe(false);
+  expect(accept?.({source,edgeId:"AB",t:.5,point:[2,0,0]})).toBe(false);
+  expect(Object.isFrozen(receipt.point)).toBe(true);
 });

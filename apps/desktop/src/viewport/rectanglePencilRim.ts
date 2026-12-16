@@ -13,6 +13,17 @@ type View={camera:PerspectiveCamera;frame:{left:number;top:number;width:number;h
   probe(x:number,y:number):Front;rim(source:TriMeshData):RectangleRim|undefined;
   competingCurve(point:Pt):boolean};
 
+const certifiedRimHits=new WeakSet<PencilSurfaceRimHit>();
+function certifyRenderedRim(hit:PencilSurfaceRimHit) {
+  Object.freeze(hit.point);
+  Object.freeze(hit);
+  certifiedRimHits.add(hit);
+  return hit;
+}
+export function isRectanglePencilRimHit(hit:PencilSurfaceRimHit|undefined):hit is PencilSurfaceRimHit {
+  return !!hit&&certifiedRimHits.has(hit);
+}
+
 /** Pick an actual front native rectangle rim, not a similarly placed line.
  * The mathematical segment lookup happens only after the render/scene pair
  * is authenticated. A small inward ray permits ordinary silhouette clicks. */
@@ -64,11 +75,11 @@ export function pickRectanglePencilRim(view:View,x:number,y:number,snap:SnapHit|
   if(!selected||(runnerUp&&runnerUp.d-selected.d<1)||view.competingCurve(selected.point))return;
   const {pixel,d:_d,...receipt}=selected;
   const at=probe(pixel.x,pixel.y);
-  if(at?.kind==="bound"&&at.source===source)return receipt;
+  if(at?.kind==="bound"&&at.source===source)return certifyRenderedRim(receipt);
   if(at||!center)return;
   const span=Math.hypot(center.x-pixel.x,center.y-pixel.y);
   if(!(span>=2))return;
   const step=Math.min(2/span,.2);
   const inside=probe(pixel.x+(center.x-pixel.x)*step,pixel.y+(center.y-pixel.y)*step);
-  if(inside?.kind==="bound"&&inside.source===source)return receipt;
+  if(inside?.kind==="bound"&&inside.source===source)return certifyRenderedRim(receipt);
 }

@@ -9,10 +9,13 @@ export function exactTargets(registry:ExactDocumentRegistry|null, meshes:TriMesh
   return targets(registry,meshes,resizeId,rectLayer,false);
 }
 
-/** Only a picked resize may target an explicitly mixed canonical document. */
-export function exactResizeTarget(registry:ExactDocumentRegistry|null, meshes:TriMeshData[], id?:string) {
+/** A mixed edit can bind only to one unique owner/display pair. Check the
+ * full registry pairing before handing the caller this canonical target. */
+export function exactOwnedTarget(registry:ExactDocumentRegistry|null, meshes:TriMeshData[], id?:string) {
   return targets(registry,meshes,id,undefined,!!id);
 }
+
+export const exactResizeTarget=exactOwnedTarget;
 
 function targets(registry:ExactDocumentRegistry|null,meshes:TriMeshData[],resizeId:string|undefined,
     rectLayer:string|undefined,allowMixed:boolean) {
