@@ -15,6 +15,7 @@ import { canSketchPullReplace } from "../viewport/sketchKeys";
 import { createRectangleRegionPickReceipts } from "../viewport/rectangleRegionPickReceipt";
 import { pickRectanglePencilRim } from "../viewport/rectanglePencilRim";
 import { installSketchPull, type SketchPullHost } from "../viewport/sketchPullInput";
+import { sketchPullFrontHit } from "../viewport/sketchPullFrontHit";
 import type { ExactNormalDrag } from "../app/rhino/exactRequest";
 import type { PushPullEdit } from "../app/rhino/pushPullEdit";
 import { formatMeasurement, parseModelLength } from "../core/measurement";
@@ -1585,10 +1586,13 @@ export default function Viewport3D({
     const objects = recordsRef.current.filter((r) => strict ? r.object.visible : !locked.has(r.id)).map((r) => r.object);
     if (objects.length === 0) return null;
     const ray = new THREE.Raycaster();
+    if (strict) pane.camera.updateMatrixWorld();
     ray.setFromCamera(ndc, pane.camera);
     const hits = ray.intersectObjects(objects, false);
-    if (strict) hits.length = Math.min(1, hits.length);
-    for (const hit of hits) {
+    // SketchUp P must not guess which coincident object the user meant.
+    const front = strict ? sketchPullFrontHit(hits, pane.camera) : undefined;
+    if (strict && !front) return null;
+    for (const hit of front ? [front] : hits) {
       const meshId = hit.object.userData.meshId as string | undefined;
       if (!meshId || locked.has(meshId)) continue;
       const mesh = meshesDataRef.current.get(meshId);
