@@ -1,3 +1,4 @@
+import { isPlatformFunctionKey } from "./app/platformKeys";
 import {certifyPackedMixedDxf,type PackedMixedDxfReceipt} from "./cad/packedMixedDxfReceipt";
 import { createPackedViewportCadLeases, packedCadProofImport } from "./viewport/packedCadViewportProof";
 import { captureCadDrawingBatch,prepareDrawingExtrusion,type CadDrawingBatch } from "./app/aiDrawingEvidence";
@@ -9,6 +10,7 @@ import { tomoAiCommandPrompt } from "./ai/commandPrompt";
 import { namedLayerTarget, stageCurrentLayerMove } from "./app/rhino/currentLayerMove";
 import { drawingInputNotice,usesLocalDrawingCandidate } from "./ai/drawingIntent";
 import { MAX_ELEVATION_MESHES } from "./ai/selectedElevation";
+import { openVisibilityCounts,openVisibilityHint } from "./app/openVisibilityHint";
 import { setLayerMask, trimLayerOwners } from "./app/layerMasks";
 import { selectedRenderMeshes } from "./app/selectedRender";
 import { prepareSelectedMove, selectedMoveLabel } from "./app/selectedMoveReceipt";
@@ -16,6 +18,7 @@ import { copiedBlockPatch } from "./app/blockCopy";
 import { stageSeparateInsert } from "./app/memberInsert";
 import { stageBlockAppearance } from "./app/blockAppearance";
 import { stageBlockMoves } from "./app/blockMove";
+import { stageCurveBlockMoves } from "./app/curveBlockMove";
 import { stageExactDelete } from "./app/rhino/exactDelete";
 import { planGlobalSelection, planLastSelection } from "./app/globalSelection";
 import { captureCadSelection, sameCadSelection } from "./app/captureCadSelection";
@@ -74,6 +77,7 @@ import { NO_SKETCHUP_MATERIAL_IDS, useSketchUpMaterialView } from "./app/useSket
 import type { TrayObjectBrush, TrayMaterialEdit } from "./app/sketchUpMaterial";
 import { armLocalComponent, armLocalComponentCreation, localComponentChoice, type LocalComponentCreationScope, type LocalComponentWorkspace } from "./app/localComponentPlacement";
 import type { LocalComponentMenu } from "./components/sketchUpTools/SketchupLocalComponents";
+import type { SketchUpTraySection } from "./components/sketchUpTray/SketchUpTray";
 import type { SketchUpWorkbenchTrayProps } from "./components/sketchUpTray/SketchUpWorkbenchTray";
 const SketchUpWorkbenchTray = lazy(() => import("./components/sketchUpTray/SketchUpWorkbenchTray"));
 import type { SelectionFilterState } from "./components/SelectionFilterBar";
@@ -138,7 +142,8 @@ const LayoutSheetView = lazy(() => import("./components/LayoutSheetView"));
    defaultLayoutSheet) so App never statically imports drafting. */
 import type { DraftingAnnotation, LayoutSheet, Make2DView } from "./viewport/drafting";
 
-const RhinoOptionsModal = lazy(() => import("./components/RhinoOptionsModal"));
+// Settings must remain accessible after an open tab outlives a deployment.
+import RhinoOptionsModal from "./components/RhinoOptionsModal";
 const ArchInspector = lazy(() => import("./components/ArchInspector"));
 const RhinoLayerPanel = lazy(() =>
   import("./components/RhinoLayerPanel").then((m) => ({ default: m.RhinoLayerPanel })),
@@ -207,7 +212,6 @@ import {
   executeGapFillR610CommandLazy,
   executeGapFillR611CommandLazy,
   executeGapFillR92CommandLazy,
-  preloadGapFillPacks,
   isGapFillPackLoaded,
 } from "./rhino/lazyGapFillLoader";
 import { isR610Command } from "./rhino/r610Names";
@@ -739,7 +743,7 @@ export default function App() {
 
   const [captureSignal, setCaptureSignal] = useState(0);
   const [cursorPos, setCursorPos] = useState<[number, number, number]>([0, 0, 0]);
-  /* Wave L: PointsOn grips (F10/F11), ClippingPlane section cut, Turntable orbit */
+  /* Wave L: PointsOn grips, ClippingPlane section cut, Turntable orbit */
   const [pointsOn, setPointsOn] = useState(false);
   const [clippingPlane, setClippingPlane] = useState<ClippingPlaneConfig>({
     enabled: false,
@@ -913,8 +917,8 @@ export default function App() {
   const [sketchUpTrayPinned,setSketchUpTrayPinned] = useState(true);
   const [sketchUpTrayFocus,setSketchUpTrayFocus] = useState(false);
   const sketchUpTrayTrigger = useRef<HTMLButtonElement>(null);
-  const [sketchUpTrayOpenSections,setSketchUpTrayOpenSections] = useState({materials:false,environment:false,shadows:false});
-  const [sketchUpTrayClosedSections,setSketchUpTrayClosedSections] = useState<("materials"|"environment"|"shadows")[]>([]);
+  const [sketchUpTrayOpenSections,setSketchUpTrayOpenSections] = useState({layers:true,materials:false,environment:false,shadows:false});
+  const [sketchUpTrayClosedSections,setSketchUpTrayClosedSections] = useState<SketchUpTraySection[]>([]);
   const [sketchUpMaterialPicking,setSketchUpMaterialPicking] = useState(false);
   const [sketchUpPickedMaterial,setSketchUpPickedMaterial] = useState<TrayObjectBrush|null>(null);
   const [sketchUpObjectPainting,setSketchUpObjectPainting] = useState(false);
@@ -1107,9 +1111,6 @@ export default function App() {
     escape: () => undefined,
     deleteSmart: () => undefined,
     focusCommand: () => undefined,
-    toggleBlueprintLayout: () => undefined,
-    toggleGridSnap: () => undefined,
-    help: () => undefined,
     copySelection: () => undefined,
     pasteClipboard: () => undefined,
     duplicateSelection: () => undefined,
@@ -1117,12 +1118,9 @@ export default function App() {
 
   const isTauri = useMemo(() => isTauriRuntime(), []);
 
-  /* Q-6B: warm the lazy gap-fill dispatcher chunks during idle time so
-     command dispatch usually hits the loader's synchronous fast path. */
+  // Warm SubD for the synchronous control-point callback. Optional command
+  // packs load only when a matching command is used.
   useEffect(() => {
-    preloadGapFillPacks();
-    /* Q-25B: warm the lazy SubD engine chunk so SubD commands and the
-       synchronous control-point callback hit the cached module. */
     void loadSubdModule();
   }, []);
 
@@ -1251,7 +1249,7 @@ export default function App() {
         const cat = await getCatalog();
         if (cancelled) return;
         setCatalog(cat);
-        if (graphRef.current === EMPTY_GRAPH && !sceneMeshesRef.current.length && !sceneCurvesRef.current.length) log("info", `Catalog loaded (${cat.length} node types). Blank workspace ready — type Help or press F1.`);
+        if (graphRef.current === EMPTY_GRAPH && !sceneMeshesRef.current.length && !sceneCurvesRef.current.length) log("info", `Catalog loaded (${cat.length} node types). Blank workspace ready — type Help.`);
       } catch (e) {
         if (!cancelled) log("error", `Backend load failed: ${e instanceof Error ? e.message : String(e)}`);
       }
@@ -3727,12 +3725,22 @@ export default function App() {
     commitArray(result, label);
   }, [allMeshesNow, arraySources, commitArray]);
 
-  const prepareMove = useCallback((ids: readonly string[], delta: Pt) => {
+  const prepareMove = useCallback((ids: readonly string[], delta: Pt, moveCurves = false) => {
     if (groupEditCtxRef.current || !blockInstancesRef.current.length) return;
-    return stageBlockMoves({
-      blocks: blocksRef.current, blockInstances: blockInstancesRef.current, meshes: sceneMeshesRef.current,
-    }, ids, delta, new Set([...hiddenMeshIdsRef.current, ...lockedMeshIdsRef.current,
-      ...deletedMeshIdsRef.current, ...subdCagesRef.current.keys()]));
+    const scene = { blocks: blocksRef.current, blockInstances: blockInstancesRef.current, meshes: sceneMeshesRef.current };
+    const unavailable = new Set([...hiddenMeshIdsRef.current, ...lockedMeshIdsRef.current,
+      ...deletedMeshIdsRef.current, ...subdCagesRef.current.keys()]);
+    const curves = sceneCurvesRef.current;
+    const curveIds = new Set(curves.map(c => c.id));
+    const meshStage = stageBlockMoves(scene, moveCurves ? ids.filter(id => !curveIds.has(id)) : ids, delta, unavailable);
+    if (!meshStage.ok) return meshStage;
+    if (!moveCurves) return { ...meshStage, movedCurves: new Map<string, CurveData>() };
+    const curveStage = stageCurveBlockMoves({
+      ...scene, blockInstances: meshStage.patch.blockInstances ?? scene.blockInstances, curves,
+    }, ids, delta, new Set([...unavailable, ...hiddenCurveIdsRef.current, ...lockedCurveIdsRef.current]));
+    if (!curveStage.ok) return curveStage;
+    return { ...meshStage, movedCurves: curveStage.moved,
+      patch: curveStage.moved.size ? { blockInstances: curveStage.instances } : meshStage.patch };
   }, []);
 
   const applyInteractiveOutcome = useCallback(
@@ -3984,7 +3992,7 @@ export default function App() {
       }
       const move = outcome.transformAction;
       const placement = (move?.kind === "move" || move?.kind === "copy") && move.translate
-        ? prepareMove(move.targetIds, move.translate) : undefined;
+        ? prepareMove(move.targetIds, move.translate, move.kind === "move") : undefined;
       if (placement && !placement.ok) { log("error", (move?.kind === "copy" ? "Copy: " : "Move: ") + placement.error); return; }
       const edit = outcome.fillet ?? outcome.chamfer;
       if (edit) {
@@ -4125,7 +4133,8 @@ export default function App() {
           const { affine, copy, edit } = plan;
           const editable = sources.filter(m =>
             !lockedMeshIdsRef.current.includes(m.id) && !hiddenMeshIdsRef.current.includes(m.id));
-          const curveEdit = editCurves(sceneCurvesRef.current, targetSet, edit,
+          const curveEdit = editCurves(sceneCurvesRef.current, targetSet,
+            c => placement?.movedCurves.get(c.id!) ?? edit(c),
             lockedCurveIdsRef.current, hiddenCurveIdsRef.current, copy ? () => uid("crv") : undefined);
           const baked = bakeTransformed(
             editable,
@@ -5877,6 +5886,9 @@ export default function App() {
       selectedClippingSectionIdRef.current = null;
       setSelectedClippingSectionId(null);
       setClippingViewSession(documentStore.session);
+      const visibilityOnOpen=sourceName && !creating ? openVisibilityHint(openVisibilityCounts(
+        sceneMeshesRef.current,sceneCurvesRef.current,hiddenMeshIdsRef.current,hiddenCurveIdsRef.current),
+        p.layerStates?.length ?? 0,lang==="zh-CN") : null;
       historyLinksRef.current = new Map(p.historyLinks ?? []);
       const cleanOverlays = { curvatureGraph: false, dir: false, dirFlip: false, nakedEdges: false };
       analysisOverlaysRef.current = cleanOverlays;
@@ -6017,9 +6029,10 @@ export default function App() {
       log(
         "result",
         `Opened project “${p.name}”${sourceName ? ` (${sourceName})` : ""}${migratedNote} — ` +
-          `${p.meshes.length} meshes, ${p.curves.length} curves, ${p.blueprint.nodes.length} blueprint nodes.`,
+          `${p.meshes.length} meshes, ${p.curves.length} curves, ${p.blueprint.nodes.length} blueprint nodes.` +
+          (visibilityOnOpen ? ` ${visibilityOnOpen}` : ""),
       );
-      if (ready) setStatus(`Opened project “${p.name}”.`);
+      if (ready) setStatus(visibilityOnOpen ?? `Opened project “${p.name}”.`);
       return true;
     },
     [clearGhReport, closeCadImport, commit, compileGraph, focusReferenceInView, hasProjectWork, lang, log, replaceReferenceImages, replaceResult, setRhinoOptions],
@@ -9013,13 +9026,15 @@ export default function App() {
           frontier = nextFrontier;
         }
         const placement = (name === "Move" || name === "Copy") && affine?.translate
-          ? prepareMove([...sources.map(m => m.id), ...descendantIds], affine.translate) : undefined;
+          ? prepareMove([...sources.map(m => m.id), ...descendantIds,
+              ...(name === "Move" ? curveSources.flatMap(c => c.id ? [c.id] : []) : [])],
+              affine.translate, name === "Move") : undefined;
         if (placement && !placement.ok) { log("error", name + ": " + placement.error); return; }
         const baked = bakeTransformed(sources, m => placement?.moved.get(m.id) ?? fn(m), mode);
         let nextCurves = [...sceneCurvesRef.current];
         const newCurveIds: string[] = [];
         for (const curve of curveSources) {
-          const transformed = curveTransform(curve,
+          const transformed = placement?.movedCurves.get(curve.id!) ?? curveTransform(curve,
             (name==="Move" || name==="Copy" || name==="Scale" || name==="Rotate") && affine
               ? affine : curveOptsFromCommand(name,vec));
           if (mode === "copy") {
@@ -9924,9 +9939,20 @@ export default function App() {
           return;
         }
         const ids = Array.from(new Set(targets.flatMap((g) => g.ids)));
-        const meshIds = ids.filter((id) => allMeshesNow().some((m) => m.id === id));
-        const curveIds = ids.filter((id) => sceneCurvesRef.current.some((c) => c.id === id));
-        applySelection(meshIds, curveIds, `SelGroup ${targets.map((g) => g.name).join(", ")}`);
+        // Layer masks own specific object IDs; a partially masked layer may
+        // still contain editable objects. Use the same effective masks as Move.
+        const visibleMeshIds = new Set(visibleMeshes().map((m) => m.id));
+        const visibleCurveIds = new Set(visibleCurves().map((c) => c.id));
+        const meshIds = ids.filter((id) => visibleMeshIds.has(id));
+        const curveIds = ids.filter((id) => visibleCurveIds.has(id));
+        const label = `SelGroup ${targets.map((g) => g.name).join(", ")}`;
+        if (!meshIds.length && !curveIds.length) {
+          log("info", lang === "zh-CN"
+            ? `${label}：没有可选成员。请显示并解锁相关图层或对象；原选区未变。`
+            : `${label}: no visible, unlocked group members. Show or unlock the relevant layers or objects. Existing selection unchanged.`);
+          return;
+        }
+        applySelection(meshIds, curveIds, label);
         return;
       }
 
@@ -10717,14 +10743,14 @@ export default function App() {
         log(
           cpCount > 0 ? "result" : "info",
           cpCount > 0
-            ? `PointsOn: ${cpCount} control point(s) visible — drag a white grip to deform live (F11 / PointsOff hides them).`
+            ? `PointsOn: ${cpCount} control point(s) visible — drag a white grip to deform live (PointsOff hides them).`
             : "PointsOn: no curve or SubD object to show control points for — create or select a curve/SubD first.",
         );
         return;
       }
       if (name === "PointsOff") {
         setPointsOn(false);
-        log("result", "PointsOff: control points hidden (F10 / PointsOn shows them again).");
+        log("result", "PointsOff: control points hidden (PointsOn shows them again).");
         return;
       }
       if (name === "ClippingPlane") {
@@ -12216,7 +12242,7 @@ export default function App() {
       }
       if (name === "Grasshopper") {
         setLayoutMode((prev) => (prev === "viewport" ? "split" : prev));
-        log("result", "Grasshopper: UE Blueprint canvas shown (F4 toggles the split).");
+        log("result", "Grasshopper: UE Blueprint canvas shown (use the Blueprint panel toggle to change layout).");
         return;
       }
 
@@ -13791,12 +13817,6 @@ export default function App() {
     escape: handleEscape,
     deleteSmart: handleDeleteSmart,
     focusCommand: focusCommandBar,
-    toggleBlueprintLayout: () =>
-      chooseLayout(layoutMode === "blueprint" ? "split" : "blueprint"),
-    toggleGridSnap: () => toggleAid("gridSnap"),
-    help: () => {
-      void executeRaw("Help");
-    },
     copySelection: copySelectionToClipboard,
     pasteClipboard,
     duplicateSelection: () => offsetCopySelection([10, 0, 0], "Duplicate"),
@@ -13887,6 +13907,8 @@ export default function App() {
   useEffect(() => {
     let cancelledWallKey = "";
     const onKey = (e: KeyboardEvent) => {
+      if (isPlatformFunctionKey(e)) return;
+      if (optionsOpen) return;
       const a = actionsRef.current;
       const target = e.target as HTMLElement | null;
       const tag = target?.tagName ?? "";
@@ -13908,52 +13930,6 @@ export default function App() {
       const isEscape = code === "Escape" || key === "Escape";
       const isDelete = code === "Delete" || key === "Delete";
       const isBackspace = code === "Backspace" || key === "Backspace";
-
-      /* Function keys work everywhere (matched on the physical `e.code` so
-         they fire identically with the Chinese IME active). */
-      if (!e.ctrlKey && !e.metaKey && !e.altKey) {
-        const fn = /^F\d{1,2}$/.test(code) ? code : key;
-        if (fn === "F1") {
-          e.preventDefault();
-          a.help();
-          return;
-        }
-        if (fn === "F4") {
-          e.preventDefault();
-          a.toggleBlueprintLayout();
-          return;
-        }
-        if (fn === "F7") {
-          e.preventDefault();
-          void a.executeRaw("Grid");
-          return;
-        }
-        if (fn === "F8") {
-          e.preventDefault();
-          void a.executeRaw("Ortho");
-          return;
-        }
-        if (fn === "F9") {
-          e.preventDefault();
-          a.toggleGridSnap();
-          return;
-        }
-        if (fn === "F10") {
-          e.preventDefault();
-          void a.executeRaw("PointsOn");
-          return;
-        }
-        if (fn === "F11") {
-          e.preventDefault();
-          void a.executeRaw("PointsOff");
-          return;
-        }
-        if (fn === "F3") {
-          e.preventDefault();
-          void a.executeRaw("Osnap");
-          return;
-        }
-      }
 
       if (e.ctrlKey || e.metaKey) {
         /* The CommandBar keeps focus after every command, so object clipboard
@@ -14063,7 +14039,7 @@ export default function App() {
 
       // Let native controls and focusable ARIA widgets activate or move focus.
       // Do not preventDefault: e.g. Space clicks a button on keyup. Keep
-      // viewport typing, Esc, function keys and modifier shortcuts independent.
+      // viewport typing, Esc and modifier shortcuts independent.
       const isTab = code === "Tab" || key === "Tab";
       if ((isEnter || isSpace || isTab) && target?.closest?.(
         'button, a[href], summary, [role="button"], [role="link"], [role="switch"], [role="tab"], ' +
@@ -14123,7 +14099,7 @@ export default function App() {
     };
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
-  }, [exactPreviewCancel, cancelInteractiveSession]);
+  }, [exactPreviewCancel, cancelInteractiveSession, optionsOpen]);
 
   /* ---------------- derived render data ---------------- */
   const allMeshesRender = useMemo(() => {
@@ -14220,13 +14196,13 @@ export default function App() {
     setSketchUpTrayOpen(false);
     requestAnimationFrame(()=>sketchUpTrayTrigger.current?.focus());
   };
-  const showSketchUpTraySection=(section:"materials"|"environment"|"shadows")=>{
+  const showSketchUpTraySection=(section:SketchUpTraySection)=>{
     setSketchUpTrayFocus(false);
     setSketchUpTrayClosedSections(previous=>previous.filter(value=>value!==section));
     setSketchUpTrayOpenSections(previous=>({...previous,[section]:true}));
     setSketchUpTrayOpen(true);
   };
-  const openSketchUpLegacyDock=(tab:"properties"|"layers")=>{
+  const openSketchUpLegacyDock=(tab:"properties")=>{
     setSketchUpTrayOpen(false);
     setDockTab(tab);
     setRightDockOpen(true);
@@ -14773,6 +14749,32 @@ export default function App() {
       />
   );
 
+  const layerPanel = (
+    <RhinoLayerPanel
+      layers={layersForInspector}
+      activeLayer={activeLayer}
+      objectCounts={layerObjectCounts}
+      language={lang}
+      onSelectActiveLayer={selectActiveLayer}
+      onToggleVisible={toggleLayerVisible}
+      onToggleLocked={toggleLayerLock}
+      onChangeColor={changeLayerColor}
+      onAddLayer={addLayer}
+      onDeleteLayer={deleteLayer}
+      onShowAll={showAllLayers}
+      onUnlockAll={unlockAllLayers}
+      onSelectLayerObjects={selectLayerObjects}
+      prepareLayerMove={prepareLayerMove}
+      onIsolateLayer={handleIsolateLayer}
+      onImportCad={() => cadFileInputRef.current?.click()}
+      onExportCad={() => handleExportCad(false, true)}
+      layerStates={savedLayerStates}
+      onSaveLayerState={handleSaveLayerState}
+      onRestoreLayerState={handleRestoreLayerState}
+      onDeleteLayerState={handleDeleteLayerState}
+    />
+  );
+
   return (
     <div className={interactionProfile === "sketchup" ? "app app--sketchup-chrome" : "app"} style={uiScale !== 1 ? ({ "--tomo-ui-scale": uiScale } as CSSProperties) : undefined}>
       {/* ======================= Rhino 9 native top stack: Menu → Command → Ribbon ======================= */}
@@ -14941,7 +14943,7 @@ export default function App() {
               if (interactiveSessionRef.current?.sketchPencil) cancelInteractiveSession();
               else if (interactiveSession || activePrompt) handleEscape();
             }}
-            onLayers={() => openSketchUpLegacyDock("layers")}
+            onLayers={() => showSketchUpTraySection("layers")}
           />
         ) : (
           <RhinoLeftSidebar
@@ -15322,7 +15324,7 @@ export default function App() {
         {/* ======================= Right Dock ======================= */}
         {sketchUpTrayVisible && (
           <Suspense fallback={null}>
-            <SketchUpWorkbenchTray language={lang} options={rhinoOptions}
+            <SketchUpWorkbenchTray language={lang} options={rhinoOptions} layers={layerPanel}
               pinned={sketchUpTrayPinned} onPinnedChange={setSketchUpTrayPinned}
               openSections={sketchUpTrayOpenSections} onOpenSectionsChange={setSketchUpTrayOpenSections}
               closedSections={sketchUpTrayClosedSections} onClosedSectionsChange={sections=>setSketchUpTrayClosedSections([...sections])}
@@ -15443,29 +15445,7 @@ export default function App() {
 
               {dockTab === "layers" && (
                 <Suspense fallback={null}>
-                <RhinoLayerPanel
-                  layers={layersForInspector}
-                  activeLayer={activeLayer}
-                  objectCounts={layerObjectCounts}
-                  language={lang}
-                  onSelectActiveLayer={selectActiveLayer}
-                  onToggleVisible={toggleLayerVisible}
-                  onToggleLocked={toggleLayerLock}
-                  onChangeColor={changeLayerColor}
-                  onAddLayer={addLayer}
-                  onDeleteLayer={deleteLayer}
-                  onShowAll={showAllLayers}
-                  onUnlockAll={unlockAllLayers}
-                  onSelectLayerObjects={selectLayerObjects}
-                  prepareLayerMove={prepareLayerMove}
-                  onIsolateLayer={handleIsolateLayer}
-                  onImportCad={() => cadFileInputRef.current?.click()}
-                  onExportCad={() => handleExportCad(false, true)}
-                  layerStates={savedLayerStates}
-                  onSaveLayerState={handleSaveLayerState}
-                  onRestoreLayerState={handleRestoreLayerState}
-                  onDeleteLayerState={handleDeleteLayerState}
-                />
+                {layerPanel}
                 </Suspense>
               )}
 
@@ -15700,7 +15680,7 @@ export default function App() {
               <Keyboard size={15} style={{ color: "var(--amber)" }} />
               Rhino Shortcuts &amp; Command Aliases
               <span style={{ color: "var(--text-3)", fontWeight: 500, fontSize: 11 }}>
-                {RHINO_COMMAND_CATALOG.length} commands · F1 / Esc closes
+                {RHINO_COMMAND_CATALOG.length} commands · Esc closes
               </span>
               <span style={{ flex: 1 }} />
               <button
@@ -15730,7 +15710,7 @@ export default function App() {
         </div>
       )}
 
-      <DeferredPanel open={optionsOpen}>
+      {optionsOpen && (
         <RhinoOptionsModal
           open={optionsOpen}
           initialSection={optionsSection}
@@ -15739,7 +15719,7 @@ export default function App() {
           onResetDefaults={() => setRhinoOptions(clone(DEFAULT_RHINO_OPTIONS))}
           onClose={() => setOptionsOpen(false)}
         />
-      </DeferredPanel>
+      )}
 
       {/* Wave C-1I: native CAD (.dxf/.dwg) picker + layer-picker dialog. */}
       <input

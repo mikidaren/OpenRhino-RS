@@ -1,3 +1,5 @@
+import { isR67Command } from "../../rhino/gapFillCommandNames";
+export { GAP_FILL_R67_COMMAND_NAMES } from "../../rhino/gapFillCommandNames";
 /*
  * Wave R6-7B: Rhino 6.0 Curves, Surfaces & Holes (~90 commands).
  *
@@ -1500,28 +1502,10 @@ interface LastHole {
 
 let lastHole: LastHole | null = null;
 
-export const GAP_FILL_R67_COMMAND_NAMES: string[] = [
-  "catenary", "parabola", "parabola3pt", "hyperbola", "curvethroughpt", "curvethroughpolyline",
-  "arcblend", "connect", "continuecurve", "continueinterpcrv", "fair", "fitcrv", "curveboolean",
-  "crvseam", "crvstart", "crvend", "extractpt", "pointcloud", "pointgrid", "dupborder", "dupedge",
-  "dupfaceborder", "dupmeshedge", "meshoutline", "createuvcrv", "applycrv", "insertcontrolpoint",
-  "insertkink", "removeknot", "endbulge", "converttosinglespans", "makeuniform", "makeperiodic",
-  "makenonperiodic", "matchcrvdir", "deletesubcrv", "extractsubcrv", "ribbon", "ribbonoffset",
-  "srfptgrid", "srfcontrolptgrid", "devloft", "drape", "drapept", "heightfield", "paraboloid",
-  "truncatedpyramid", "extrudesrf", "extrudesrftapered", "extrudesrftopoint", "extrudesrfalongcrv",
-  "extrudecrvalongcrv", "connectsrf", "mergesrf", "matchsrf", "fitsrf", "flattensrf", "filletsrfcrv",
-  "filletsrftorail", "blendedge", "createsolid", "cutplane", "roundhole", "placehole",
-  "arrayhole", "arrayholepolar", "movehole", "copyhole", "rotatehole", "revolvedhole", "splitface",
-  "foldface", "mergecoplanarface", "moveedge", "moveuntrimmedface", "moveuntrimmededge", "unjoinedge",
-  "untrimholes", "zebraoff", "emapoff", "curvatureanalysis", "curvatureanalysisoff", "draftangleanalysis",
-  "draftangleanalysisoff", "thicknessanalysis", "thicknessanalysisoff", "showdir", "showdiroff",
-  "curvaturegraphoff", "gcon", "evaluatept", "evaluateuvpt", "diameter", "closestpt", "intersectself",
-  "intersecttwosets", "markfoci", "linethroughpt",
-];
 
 export function executeGapFillR67Command(cmdLower: string, rawArgs: string, ctx: GapFillR67Ctx): boolean {
   const cmd = cmdLower.trim().replace(/^_+/, "").toLowerCase();
-  if (!GAP_FILL_R67_COMMAND_NAMES.includes(cmd) && cmd !== "extrudesrftopoint") return false;
+  if (!isR67Command(cmd)) return false;
   const c = normalizeCtx(ctx);
   const o = new Opts(c, rawArgs ?? "");
   const label = (s: string) => s;
