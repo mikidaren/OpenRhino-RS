@@ -252,12 +252,18 @@ function projectedPixelDiameter(
  * Mesh under `modelGroup`. Selected objects and vertex-colored heatmaps are
  * never culled. Edge overlays are found via `userData.edgeForMeshId`.
  */
+export interface LodView {
+  readonly camera: THREE.Camera;
+  readonly viewportHeightPx: number;
+}
+
 export function applySceneLodAndCulling(
   modelGroup: THREE.Group,
   camera: THREE.Camera,
   viewportHeightPx: number,
   settings: GraphicsQualitySettings,
   selectedIds?: ReadonlySet<string>,
+  additionalViews: readonly LodView[] = [],
 ): LodStats {
   const stats: LodStats = {
     totalMeshes: 0,
@@ -314,15 +320,17 @@ export function applySceneLodAndCulling(
     return stats;
   }
 
-  const frustum = new THREE.Frustum();
-  const projScreenMatrix = new THREE.Matrix4().multiplyMatrices(
-    camera.projectionMatrix,
-    camera.matrixWorldInverse,
-  );
-  frustum.setFromProjectionMatrix(projScreenMatrix);
-
-  const cameraPos = new THREE.Vector3();
-  camera.getWorldPosition(cameraPos);
+  // Mesh.visible is shared across all panes; evaluate each rendered camera
+  // against its own pixel viewport before making a global visibility change.
+  const views = [{ camera, viewportHeightPx }, ...additionalViews].map(view => {
+    view.camera.updateMatrixWorld(true);
+    const frustum = new THREE.Frustum().setFromProjectionMatrix(
+      new THREE.Matrix4().multiplyMatrices(view.camera.projectionMatrix, view.camera.matrixWorldInverse),
+    );
+    const cameraPos = new THREE.Vector3();
+    view.camera.getWorldPosition(cameraPos);
+    return { ...view, frustum, cameraPos };
+  });
   const sphere = new THREE.Sphere();
 
   for (const mesh of meshes) {
@@ -340,20 +348,19 @@ export function applySceneLodAndCulling(
     }
 
     sphere.copy(mesh.geometry.boundingSphere).applyMatrix4(mesh.matrixWorld);
-    const projPx = projectedPixelDiameter(
-      sphere.radius,
-      sphere.center,
-      camera,
-      cameraPos,
-      viewportHeightPx,
-    );
-    const outsideFrustum = !frustum.intersectsSphere(sphere);
+    let projPx = -Infinity;
+    for (const view of views) {
+      if (!view.frustum.intersectsSphere(sphere)) continue;
+      projPx = Math.max(projPx, projectedPixelDiameter(
+        sphere.radius, sphere.center, view.camera, view.cameraPos, view.viewportHeightPx,
+      ));
+    }
 
     if (protectedObject) {
       mesh.visible = true;
       restoreCastShadow(mesh);
       setEdgesVisible(id, true);
-    } else if (outsideFrustum || projPx < settings.lodSmallFeatureCullPx) {
+    } else if (projPx < settings.lodSmallFeatureCullPx) {
       mesh.visible = false;
       setEdgesVisible(id, false);
       stats.culledSmall++;
