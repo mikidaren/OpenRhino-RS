@@ -803,10 +803,19 @@ describe("Q-24B App, status-bar and lazy modal wiring", () => {
   });
 
   it("intercepts raw plug-in commands before catalog resolution", () => {
-    const tokenIdx = appSource.indexOf('pluginToken === "pluginmanager"');
-    const resolveIdx = appSource.indexOf("const parsed = resolveCommandInput(text");
-    expect(tokenIdx).toBeGreaterThan(-1);
-    expect(resolveIdx).toBeGreaterThan(tokenIdx);
+    const start=appSource.indexOf("const executeRawSingle =");
+    const end=appSource.indexOf("const executeRaw =",start+1);
+    expect(start).toBeGreaterThanOrEqual(0);
+    expect(end).toBeGreaterThan(start);
+    const body=appSource.slice(start,end);
+    const token = body.indexOf('pluginToken === "pluginmanager"');
+    const resolve = body.indexOf("const parsed = resolveSketchCommandInput(text");
+    expect(token).toBeGreaterThanOrEqual(0);
+    expect(resolve).toBeGreaterThan(token);
+    const earlyRoute=body.slice(token,resolve);
+    expect(earlyRoute).toContain('pluginToken === "unaanalyze"');
+    expect(earlyRoute).toContain('pluginToken === "spacesyntaxvga"');
+    expect(earlyRoute).toMatch(/await handlePluginCommand\(commandToken,\s*text\.slice\(commandToken\.length\)\.trim\(\)\);\s*return;/);
   });
 
   it("status bar has a compact Plugins chip with enabled count", () => {

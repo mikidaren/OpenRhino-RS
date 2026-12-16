@@ -33,7 +33,13 @@ it("explains shared block expansion before import, not for unused definitions", 
   expect(render([],false)).not.toContain("independent objects");
 });
 
-it("does not promise editable blocks after DWG conversion", () => {
-  expect(render(null,true)).toContain("不保留共享块定义");
-  expect(render(null,false)).toContain("independent objects");
+it("a header-only DWG must ask for a separate DXF and cannot claim to have decoded editable blocks", () => {
+  const zh=render(null,true), en=render(null,false);
+  expect(zh).toContain("未解析或导入几何");
+  expect(zh).toContain("另存为 ASCII DXF");
+  expect(zh).not.toContain("导入 CAD");
+  expect(en).toContain("No geometry was decoded or imported");
+  expect(en).toContain("ASCII DXF copy");
+  expect(en).not.toContain("Import CAD");
+  expect(en).not.toContain("independent objects");
 });

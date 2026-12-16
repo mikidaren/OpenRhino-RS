@@ -1,3 +1,5 @@
+import {createElement} from "react";
+import {renderToStaticMarkup} from "react-dom/server";
 import {afterEach,expect,it,vi} from "vitest";
 
 const key="tomo3d.superLineFaceSplit.v1";
@@ -24,4 +26,21 @@ it("a failed preference write cannot enable the experiment; disabling can always
   writable=true;expect(p.setSuperLineFaceSplitEnabled(true)).toBe(true);const before=p.superLineFaceSplitPreference();
   writable=false;expect(p.setSuperLineFaceSplitEnabled(false)).toBe(false);
   expect(p.superLineFaceSplitPreference().enabled).toBe(false);expect(p.superLineFaceSplitPreference()).not.toBe(before);
+});
+
+it("renders a stable disabled server snapshot without replacing the user's client opt-in",async()=>{
+  vi.resetModules();
+  let stored="1";
+  const storage={getItem:vi.fn(()=>stored),setItem:vi.fn((_key:string,value:string)=>{stored=value;})};
+  vi.stubGlobal("localStorage",storage);
+  const pref=await import("./superLineFaceSplitPreference");
+  const OnServer=()=>createElement("span",null,pref.useSuperLineFaceSplitPreference().enabled?"enabled":"disabled");
+  expect(pref.superLineFaceSplitPreference().enabled).toBe(true);
+  expect(renderToStaticMarkup(createElement(OnServer))).toBe("<span>disabled</span>");
+  expect(renderToStaticMarkup(createElement(OnServer))).toBe("<span>disabled</span>");
+  expect(storage.setItem).not.toHaveBeenCalled();
+  expect(pref.superLineFaceSplitPreference().enabled).toBe(true);
+  expect(pref.setSuperLineFaceSplitEnabled(false)).toBe(true);
+  expect(pref.superLineFaceSplitPreference().enabled).toBe(false);
+  expect(stored).toBe("0");
 });

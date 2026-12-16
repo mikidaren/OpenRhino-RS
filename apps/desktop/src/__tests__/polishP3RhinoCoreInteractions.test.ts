@@ -1,4 +1,6 @@
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
+import { Object3D, PerspectiveCamera, Scene, Vector2, Vector3 } from "three";
+import { RhinoGumball } from "../viewport/rhinoGumball";
 import {
   INTERACTIVE_VIEWPORT_COMMANDS,
   applyInteractivePoint,
@@ -19,8 +21,6 @@ import {
 import type { BlockInstanceLike, GroupEditContext, Vec3Tuple } from "../rhino/groupEdit";
 import type { CurveData, InteractiveSessionState, TriMeshData } from "../types/blueprint";
 
-// @ts-expect-error -- Vite ?raw import
-import rawRhinoGumball from "../viewport/rhinoGumball.ts?raw";
 // @ts-expect-error -- Vite ?raw import
 import rawViewport from "../components/Viewport3D.tsx?raw";
 // @ts-expect-error -- Vite ?raw import
@@ -455,8 +455,38 @@ describe("propagateBlockAddition — linked block addition sync", () => {
 /* ------------------------------------------------- UI & app wiring checks */
 
 describe("UI & app wiring (?raw source checks)", () => {
-  it("rhinoGumball starts a drag in copy mode for Alt as well as Ctrl", () => {
-    expect(rawRhinoGumball).toMatch(/onDragStart\?\.\(\s*handle\s*,\s*e\.altKey\s*\|\|\s*e\.ctrlKey\s*\)/);
+  it.each([
+    {altKey:false,ctrlKey:false,shiftKey:false,starts:true},
+    {altKey:true,ctrlKey:false,shiftKey:false,starts:true},
+    {altKey:false,ctrlKey:true,shiftKey:false,starts:true},
+    {altKey:false,ctrlKey:true,shiftKey:true,starts:false},
+  ])("dispatches the gumball drag modifiers (%j)", ({starts,...keys}) => {
+    const camera = new PerspectiveCamera(50,4/3,.1,5000);
+    camera.position.z=10;
+    camera.updateMatrixWorld(true);
+    const target=Object.assign(new EventTarget(),{style:{}}) as unknown as HTMLElement;
+    const events=new EventTarget();
+    vi.stubGlobal("window",events);
+    const onDragStart=vi.fn();
+    const handle={kind:"scale" as const,axisIndex:0,axisLocal:new Vector3(1,0,0)};
+    const tool=new RhinoGumball({scene:new Scene(),domElement:target,pivot:new Object3D(),
+      getCamera:()=>camera,toNdc:(x,y)=>new Vector2(x/400,-y/300),isCopy:()=>false,onDragStart});
+    try {
+      tool.setEnabled(true);
+      tool.update(camera);
+      vi.spyOn(tool,"pick").mockReturnValue(handle);
+      const pointer={button:0,pointerId:1,clientX:60,clientY:0,metaKey:false,...keys};
+      target.dispatchEvent(Object.assign(new Event("pointerdown",{cancelable:true}),pointer));
+      if (starts) {
+        expect(onDragStart).toHaveBeenCalledTimes(1);
+        expect(onDragStart).toHaveBeenCalledWith(handle, keys.altKey || keys.ctrlKey, keys.altKey);
+      }
+      else expect(onDragStart).not.toHaveBeenCalled();
+      events.dispatchEvent(Object.assign(new Event("pointerup",{cancelable:true}),pointer));
+    } finally {
+      tool.dispose();
+      vi.unstubAllGlobals();
+    }
   });
 
   it("Viewport3D tracks altKeyHeldRef for Alt-drag copy", () => {
