@@ -1454,8 +1454,8 @@ export const RHINO_COMMAND_CATALOG: RhinoCommandSpec[] = [
   }),
   c({
     name: "Angle", aliases: [], category: "Analysis",
-    summary: "Measure the angle between two curves/objects (Rhino 6)",
-    prompt: "Angle - select two curves or objects to measure",
+    summary: "Report the 3D angle between two lines defined by four picks (Rhino controls)",
+    prompt: "Angle - pick the start and end of each of two lines",
   }),
   c({
     name: "AreaCentroid", aliases: [], category: "Analysis",

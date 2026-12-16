@@ -18,7 +18,7 @@ type Pt = [number, number, number];
 
 export const INTERACTIVE_VIEWPORT_COMMANDS: ReadonlySet<string> = new Set([
   "Rectangle", "Box", "Circle", "Cylinder", "Sphere", "Cone", "Torus", "Plane", "Line", "Polyline",
-  "InterpCrv", "Arc", "ArcCenter", "Polygon", "Move", "Copy", "Rotate", "Scale", "Scale1D", "Scale2D", "Mirror", "ExtrudeCrv", "Distance",
+  "InterpCrv", "Arc", "ArcCenter", "Polygon", "Move", "Copy", "Rotate", "Scale", "Scale1D", "Scale2D", "Mirror", "ExtrudeCrv", "Distance", "Angle",
   "ArrayLinear", "ArrayPolar", "Array",
   "Dot", "Text", "Leader", "Dim", "DimAligned", "PointLight", "Spotlight",
 ]);
@@ -75,6 +75,17 @@ const dot = (a: Pt, b: Pt): number => a[0] * b[0] + a[1] * b[1] + a[2] * b[2];
 const fmt = (n: number): string => (Number.isFinite(n) ? n.toFixed(1) : "0.0");
 const fmt2 = (n: number): string => (Number.isFinite(n) ? n.toFixed(2) : "0.00");
 const angleDeg = (d: Pt): number => (Math.atan2(d[1], d[0]) * 180) / Math.PI;
+function angleLineDirection(from: Pt, to: Pt): Pt | null {
+  const [x, y, z] = sub(to, from);
+  const length = Math.hypot(x, y, z);
+  return validRhinoLineLength(length) ? [x / length, y / length, z / length] : null;
+}
+function angleBetweenLines(a: Pt, b: Pt, c: Pt, d: Pt): number | null {
+  const u = angleLineDirection(a, b), v = angleLineDirection(c, d);
+  if (!u || !v) return null;
+  // Normalize before multiplying, and keep the obtuse half of the 3D angle.
+  return Math.atan2(Math.hypot(...cross(u, v)), dot(u, v)) * 180 / Math.PI;
+}
 let nextId = 1;
 function newId(prefix: string): string { const id = `${prefix}-${nextId}`; nextId += 1; return id; }
 function finishMesh(mesh: TriMeshData, name: string, layer: string, preview = false): TriMeshData {
@@ -208,6 +219,11 @@ function derive(s: InteractiveSessionState): Pick<InteractiveSessionState, "step
       return P(0, "Extrusion distance or height:", { kind: "height", basePoint }, !!src && extrusionOptionMetres(s) !== null);
     }
     case "Distance": return n === 0 ? P(0, "Start point of distance:") : P(1, "End point of distance:");
+    case "Angle":
+      if (n === 0) return P(0, "Start point of first angle line:");
+      if (n === 1) return P(1, "End point of first angle line:");
+      if (n === 2) return P(2, "Start point of second angle line:");
+      return P(3, "End point of second angle line:");
     case "ArrayLinear":
       return n === 0
         ? P(0, `First reference point (array direction start) or type Items=${arrayLinearCount(s)}:`)
@@ -713,6 +729,7 @@ export function finishInteractiveSession(session: InteractiveSessionState, activ
     delete next.options.__selecting;
     return continueOut(next, { logMessage: `${cmd}: ${next.selectedTargetIds.length} object(s) locked \u2014 ${derive(next).prompt}` });
   }
+  if (cmd === "Angle") return continueOut(session, { logMessage: session.prompt });
   if (cmd === "ArrayPolar" && session.pickedPoints.length >= 1) {
     const pivot = session.pickedPoints[0] as Pt;
     const count = arrayPolarCount(session); const angle = arrayPolarAngle(session);
@@ -766,6 +783,16 @@ export function applyInteractivePoint(
         if (cmd === "Scale1D" && session.options.__scaleFactor !== undefined) return commitFromPoints(session, picked, activeLayer);
       }
       return picked.length < 3 ? continueOut(cloneSession(session, picked)) : commitFromPoints(session, picked, activeLayer);
+    case "Angle": {
+      if (!pt.every(Number.isFinite)) return continueOut(session, { logMessage: "Angle: pick a finite point." });
+      if (picked.length === 2 && !angleLineDirection(picked[0]!, pt)) {
+        return continueOut(session, { logMessage: "Angle: pick a different endpoint for the first line." });
+      }
+      if (picked.length < 4) return continueOut(cloneSession(session, picked));
+      const degrees = angleBetweenLines(picked[0]!, picked[1]!, picked[2]!, pt);
+      if (degrees === null) return continueOut(session, { logMessage: "Angle: pick a different endpoint for the second line." });
+      return commitOut({ logMessage: `Angle: ${fmt2(degrees)}°` });
+    }
     // Match the XY denominator used for the preview and commit.
     case "Scale2D":
       if (picked.length === 2 && distXY(picked[0]!,pt) <= 1e-9) {
@@ -1161,6 +1188,10 @@ export function computeInteractivePreview(
       labelAt(`L ${fmt(dist(p0, cursor))}`, cursor);
       break;
     }
+    case "Angle":
+      if (p0 && (p1 || cursor.every(Number.isFinite))) guide(p0, p1 ?? cursor, false);
+      if (picked[2] && cursor.every(Number.isFinite)) guide(picked[2], cursor, false);
+      break;
     case "ArrayLinear": {
       if (!p0) break;
       const count = arrayLinearCount(session); const step = sub(cursor, p0);
@@ -1297,6 +1328,10 @@ export function applyInteractiveTextInput(
   if (session.unitCell) return textCell(session,text,units);
   if (session.cellPostSelect && text) return {status:"continue",session,logMessage:session.prompt};
   const cursor = copyPt(cursorPoint);
+  if (canonical(session.commandName) === "Angle" && !/^(u|undo)$/i.test(text)) {
+    return text ? continueOut(session, { logMessage: "Angle: pick points in the viewport. Typed points and options are not supported." })
+      : finishInteractiveSession(session, activeLayer);
+  }
   if (!text) {
     return isYes(session.options.__selecting) || session.canFinishWithEnter || shouldCommitDefaultOnEmptyEnter(session)
       ? finishInteractiveSession(session, activeLayer)
