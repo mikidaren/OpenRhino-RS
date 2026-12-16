@@ -2,6 +2,11 @@ import type { DocSnapshot } from "./types";
 import type { RetainedDxfAssets } from "../cad/retainedDxfArchive";
 import { isCertifiedRetainedDxf } from "../cad/retainedDxfSeal";
 import { DocumentHistory } from "./documentHistory";
+import type { BlockSnapshot } from "./blockTransaction";
+import {
+  admitCurveBlockOwnership, detachCurveBlockPeers, preservesCurveBlockOwnership, stageOwnedCurveBlockMove,
+  type CurveBlockWrite,type MixedCurveBlocks,type MixedCurveBlockMove,
+} from "./mixedCurveBlockOwnership";
 import { mixedCanonicalIndependent } from "./rhino/canonicalArchive";
 import { clone } from "./sceneHelpers";
 import {
@@ -10,7 +15,7 @@ import {
 } from "./sketchRectangleOwners";
 import type { TriMeshData } from "../types/blueprint";
 
-type Scene = Readonly<Required<Pick<DocSnapshot,"exactRegistry"|"sceneMeshes"|"sceneCurves"|"cadLineReferences"|"sketchRectangleOwners"|"hiddenMeshIds"|"hiddenCurveIds"|"deletedMeshIds">>>;
+type Scene = Readonly<Required<Pick<DocSnapshot,"exactRegistry"|"sceneMeshes"|"sceneCurves"|"cadLineReferences"|"sketchRectangleOwners"|"hiddenMeshIds"|"hiddenCurveIds"|"deletedMeshIds">> & {mixedCurveBlocks?:MixedCurveBlocks}>;
 type Mode = "record" | "update" | "replace";
 type Frame<E> = {scene:Scene; extra:E};
 export type SketchRectanglePromotionReceipt = Readonly<{source:TriMeshData;mesh:TriMeshData;distance:number}>;
@@ -23,11 +28,13 @@ const NO_CAD_REFERENCES=Object.freeze([]) as unknown as RetainedDxfAssets;
 function detached(scene:Scene):Scene {
   if (scene.exactRegistry?.scope==="exclusive") return scene;
   if (scene.exactRegistry?.scope==="mixed") {
-    const {exactRegistry,sceneMeshes,cadLineReferences,sketchRectangleOwners,...ordinary}=scene;
+    const {exactRegistry,sceneMeshes,sceneCurves,cadLineReferences,sketchRectangleOwners,mixedCurveBlocks,...ordinary}=scene;
     const meshes=sceneMeshes.map(mesh=>exactRegistry.get(mesh.id)?mesh:structuredClone(mesh));
     Object.freeze(meshes);
-    return Object.freeze({...structuredClone(ordinary),sceneMeshes:meshes,exactRegistry,
-      cadLineReferences,sketchRectangleOwners});
+    const curves=mixedCurveBlocks
+      ? detachCurveBlockPeers(sceneCurves,mixedCurveBlocks) : structuredClone(sceneCurves);
+    return Object.freeze({...structuredClone(ordinary),sceneMeshes:meshes,sceneCurves:curves,exactRegistry,
+      cadLineReferences,sketchRectangleOwners,...(mixedCurveBlocks ? {mixedCurveBlocks} : {})});
   }
   const {cadLineReferences,sketchRectangleOwners,...ordinary}=scene;
   if (!sketchRectangleOwners.length) return Object.freeze({...clone(ordinary),cadLineReferences,sketchRectangleOwners});
@@ -44,13 +51,16 @@ function freezeCache(value:unknown) {
   }
 }
 
-function stage(before:Scene, patch:Partial<DocSnapshot>, mode:Mode,promotion?:Promotion):Scene | null {
+function stage(before:Scene, patch:Partial<DocSnapshot>, mode:Mode,promotion?:Promotion,curveBlockWrite?:CurveBlockWrite):Scene | null {
   const {exactRegistry,sceneMeshes,sceneCurves,cadLineReferences,sketchRectangleOwners}=patch;
   const priorScope=before.exactRegistry?.scope;
   const scope=exactRegistry===undefined ? priorScope : exactRegistry?.scope;
   const mixed=scope==="mixed";
   if (mode!=="replace" && priorScope && scope && priorScope!==scope) return null;
   if (mixed && !mixedCanonicalIndependent(patch)) return null;
+  const priorBlocks=mode==="replace" ? undefined : before.mixedCurveBlocks;
+  const mixedCurveBlocks=curveBlockWrite?.blocks ?? priorBlocks;
+  if (mixedCurveBlocks && (!mixed || patch.blocks!==undefined || patch.blockInstances!==undefined)) return null;
   if (priorScope==="exclusive" && exactRegistry===undefined &&
       (sceneMeshes || sceneCurves || patch.deletedMeshIds || patch.subdCages || patch.blockInstances || cadLineReferences || sketchRectangleOwners)) return null;
   // An exact operation can only carry the fixed certified reference already
@@ -71,17 +81,22 @@ function stage(before:Scene, patch:Partial<DocSnapshot>, mode:Mode,promotion?:Pr
   }
   const {hiddenMeshIds,hiddenCurveIds,deletedMeshIds}=patch;
   const visibilityChanged=hiddenMeshIds!==undefined || hiddenCurveIds!==undefined || deletedMeshIds!==undefined;
-  if (exactRegistry===undefined && !sceneMeshes && !sceneCurves && !cadLineReferences && !sketchRectangleOwners && !visibilityChanged) return before;
+  if (exactRegistry===undefined && !sceneMeshes && !sceneCurves && !cadLineReferences && !sketchRectangleOwners && !visibilityChanged && !curveBlockWrite) return before;
   if (exactRegistry!==undefined && !sceneMeshes) throw Error("Missing exact display meshes.");
   let next:Scene = Object.freeze({
     exactRegistry:exactRegistry===undefined ? before.exactRegistry : exactRegistry,
-    sceneMeshes:sceneMeshes ?? before.sceneMeshes, sceneCurves:sceneCurves ?? before.sceneCurves,
+    sceneMeshes:sceneMeshes ?? before.sceneMeshes,
+    sceneCurves:curveBlockWrite?.curves ?? sceneCurves ?? before.sceneCurves,
+    ...(mixedCurveBlocks ? {mixedCurveBlocks} : {}),
     cadLineReferences:cadLineReferences ?? (mode==="replace" ? NO_CAD_REFERENCES : before.cadLineReferences),
     sketchRectangleOwners:rectangleOwners,
     hiddenMeshIds:hiddenMeshIds ?? (mode==="replace" ? NO_VISIBILITY_IDS : before.hiddenMeshIds),
     hiddenCurveIds:hiddenCurveIds ?? (mode==="replace" ? NO_VISIBILITY_IDS : before.hiddenCurveIds),
     deletedMeshIds:deletedMeshIds ?? (mode==="replace" ? NO_VISIBILITY_IDS : before.deletedMeshIds),
   });
+  if (priorBlocks && !curveBlockWrite &&
+      (before.sceneMeshes!==next.sceneMeshes || before.sceneCurves!==next.sceneCurves) &&
+      !preservesCurveBlockOwnership(priorBlocks,before,next)) return null;
   if (rectangleOwners.length && (next.exactRegistry || next.cadLineReferences.length)) return null;
   const paired=stageSketchRectanglePairs(before,next,mode,promotion);
   if (!paired) return null;
@@ -109,6 +124,8 @@ function stage(before:Scene, patch:Partial<DocSnapshot>, mode:Mode,promotion?:Pr
       if (!owner && mixed) continue;
       if (!owner || mesh.bakeSource || owner.triangleFaceIds.length*3!==mesh.indices.length)
         return invalid("Invalid exact display pairing.");
+      if (mixedCurveBlocks && owner.archive.version!=="canonical")
+        return invalid("Mixed curve blocks require canonical exact bodies.");
       if (referenced && owner.archive.version!=="canonical")
         throw Error("Retained CAD references require canonical exact bodies.");
       const previous=priorOwners?.get(mesh.id);
@@ -132,6 +149,7 @@ function stage(before:Scene, patch:Partial<DocSnapshot>, mode:Mode,promotion?:Pr
       caches.forEach(freezeCache);
       // Retain the staged array identity for the resize receipt's compare-and-swap.
       Object.freeze(next.sceneMeshes);
+      if (mixedCurveBlocks) Object.freeze(next.sceneCurves);
     }
     else {
       freezeCache(next.sceneMeshes);
@@ -188,8 +206,8 @@ export class DocumentStore<E> {
     for (const listener of this.#listeners) listener();
   }
 
-  #commit(patch:Partial<DocSnapshot>, capture:()=>E, publish:(next:Scene)=>void, mode:Mode,promotion?:Promotion) {
-    const next=stage(this.#scene,patch,mode,promotion);
+  #commit(patch:Partial<DocSnapshot>, capture:()=>E, publish:(next:Scene)=>void, mode:Mode,promotion?:Promotion,curveBlockWrite?:CurveBlockWrite) {
+    const next=stage(this.#scene,patch,mode,promotion,curveBlockWrite);
     if (!next) return false;
     this.#rectanglePromotion=undefined;
     this.#history.commit(()=>this.#capture(capture),()=>publish(next),mode);
@@ -204,6 +222,36 @@ export class DocumentStore<E> {
 
   commit(patch:Partial<DocSnapshot>,capture:()=>E,publish:(next:Scene)=>void,mode:Mode="record") {
     return this.#commit(patch,capture,publish,mode);
+  }
+
+  /** Pilot only, not called by App or the project codec. The trusted host
+   * supplies its current relation snapshot; only the first canonical attach
+   * can enroll these complete curve blocks without changing ordinary geometry. */
+  admitMixedCurveBlocks(
+    {exactRegistry,sceneMeshes}:Pick<DocSnapshot,"exactRegistry"|"sceneMeshes">,
+    relations:BlockSnapshot,capture:()=>E,publish:(next:Scene)=>void,
+  ) {
+    const base=this.#scene;
+    if (base.exactRegistry || base.cadLineReferences.length ||
+        exactRegistry?.scope!=="mixed" || sceneMeshes.length!==base.sceneMeshes.length+exactRegistry.size ||
+        base.sceneMeshes.some((mesh,i)=>mesh!==sceneMeshes[i]) ||
+        sceneMeshes.slice(base.sceneMeshes.length).some(mesh=>exactRegistry.get(mesh.id)?.archive.version!=="canonical"))
+      return false;
+    const {blocks,blockInstances,...others}=relations;
+    if (!mixedCanonicalIndependent(others)) return false;
+    const enrolled=admitCurveBlockOwnership({blocks,blockInstances},{sceneMeshes,sceneCurves:base.sceneCurves});
+    return Boolean(enrolled && this.#commit({exactRegistry,sceneMeshes},capture,publish,"record",undefined,enrolled));
+  }
+
+  /** One explicit placement, no implicit target expansion. Only this
+   * transaction can write owned geometry and its insertion together. */
+  moveMixedCurveBlock(
+    input:MixedCurveBlockMove,unavailable:ReadonlySet<string>,capture:()=>E,publish:(next:Scene)=>void,
+  ) {
+    const base=this.#scene, relations=base.mixedCurveBlocks;
+    if (!relations) return false;
+    const moved=stageOwnedCurveBlockMove(relations,base,input,new Set([...unavailable,...base.hiddenCurveIds]));
+    return Boolean(moved && this.#commit({},capture,publish,"record",undefined,moved));
   }
 
   /** Host still owns tool/profile/layer/pointer checks. The receipt binds only
