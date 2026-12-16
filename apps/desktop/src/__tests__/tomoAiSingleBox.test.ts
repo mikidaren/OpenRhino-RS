@@ -29,7 +29,7 @@ it.each([
   expect(generateTomoAIScript(prompt)).toEqual([]);
 });
 
-it("doesn't relabel a multi-shape building prompt or override an existing custom trigger",()=>{
+it("keeps explicit dimensions authoritative over a substring trigger and supports exact skills",()=>{
   const plan=planTomoAiLocal("Create a box and also add a sphere");
   expect(plan.commands.filter(c=>/^Box\b/.test(c))).toEqual([]);
   expect(plan.needsBoxDimensions).toBeUndefined();
@@ -37,5 +37,6 @@ it("doesn't relabel a multi-shape building prompt or override an existing custom
   const custom={id:"special",name:"test box",titleEn:"My box workflow",titleZh:"盒子",category:"custom",
     descriptionEn:"Local template",descriptionZh:"",triggers:["simple box"],commands:["Rectangle 4 5"],instructions:"",source:"imported"} as TomoSkill;
   expect(planTomoAiLocal("Create one simple box width 4 m depth 3 m height 2 m",[custom]).commands)
-    .toEqual(["Rectangle 4 5"]);
+    .toEqual(["Box Width=4 Depth=3 Height=2"]);
+  expect(planTomoAiLocal("special",[custom]).commands).toEqual(["Rectangle 4 5"]);
 });
