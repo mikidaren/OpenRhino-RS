@@ -8,17 +8,17 @@ const dist = (a:P3, b:P3) => len(sub(a,b));
 
 // The Circle tag survives Scale1D and SVG ellipse imports. Fit the stored
 // samples in their own plane, without assuming equal angles or XY orientation.
-export function circularSamples(pts: P3[]): boolean {
-  if (pts.length < 3 || !pts.every(p => p.every(Number.isFinite))) return false;
+export function fitCircularSamples(pts: P3[]) {
+  if (pts.length < 3 || !pts.every(p => p.every(Number.isFinite))) return null;
   const a = pts[0]!;
   const b = pts.reduce((best,p) => dist(p,a) > dist(best,a) ? p : best);
   const span = dist(b,a);
-  if (!(span > 0 && Number.isFinite(span))) return false;
+  if (!(span > 0 && Number.isFinite(span))) return null;
   // Long chord + widest third point avoids ill-conditioned adjacent samples.
   const u = mul(sub(b,a),1/span);
   const width = (p: P3) => len(cross(u,sub(p,a)));
   const c = pts.reduce((best,p) => width(p) > width(best) ? p : best);
-  if (!(width(c) > span * 1e-9)) return false;
+  if (!(width(c) > span * 1e-9)) return null;
   const ac = mul(sub(c,a),1/span);
   const n = norm(cross(u,ac)), v = cross(n,u);
   const y = (dot(ac,ac) - dot(ac,u)) / (2 * dot(ac,v));
@@ -28,7 +28,12 @@ export function circularSamples(pts: P3[]): boolean {
   return Number.isFinite(radius) && pts.every(p => {
     const q = mul(sub(p,a),1/span);
     return Math.abs(dot(q,n)) <= tol && Math.abs(dist(q,center)-radius) <= tol;
-  });
+  }) ? { origin: a, scale: span, center, radius, normal: n } : null;
+}
+
+/** The historical display-only predicate keeps its original acceptance. */
+export function circularSamples(pts: P3[]): boolean {
+  return fitCircularSamples(pts) !== null;
 }
 
 /** Display only; never rewrite the source tag or fit an ellipse. */

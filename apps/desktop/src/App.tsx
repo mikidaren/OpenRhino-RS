@@ -244,6 +244,7 @@ import { useExactPreview } from "./app/rhino/useExactPreview";
 import { lockFacePlane } from "./rhino/facePlane";
 import { makeRectangleSurface } from "./core/geometry/rectangleSurface";
 import { makeCircleSurface } from "./core/geometry/circleSurface";
+import { readPreselectedCircleDiameter } from "./app/rhino/preselectedCircleDiameter";
 import { createSketchRectangleRegionStore } from "./app/rhino/sketchRectangleRegionStore";
 import { createSketchRectanglePicker } from "./app/rhino/sketchRectanglePicker";
 import { createSketchRectangleDividerEditor } from "./app/sketchRectangleDividerEdit";
@@ -6290,6 +6291,33 @@ export default function App() {
         setSubObjectSelection(null);
         pickedFace.current = undefined;
       };
+      if (name === "Diameter" && viewportInteractionProfile() === "rhino") {
+        const zh = rhinoOptionsRef.current.appearance.language === "zh-CN";
+        if (parsed.inMacro || parsed.hasExplicitArgs) {
+          log("info", zh ? "Diameter：先选中一个圆，再单独运行 Diameter；不接受参数，使用文档单位。"
+            : "Diameter: preselect one Circle and run Diameter without arguments. The result uses document units.");
+          return;
+        }
+        const otherSelection = !!(selectedMeshIdsRef.current.length || subObjectRef.current || physicalEdgeRef.current.length ||
+          nativeSubDSelectionRef.current.length || selectedAnnotationIdRef.current || selectedLightIdRef.current ||
+          selectedClippingSectionIdRef.current || groupEditCtxRef.current);
+        const diameter = readPreselectedCircleDiameter(selectedCurveIdsRef.current, otherSelection, resolveSelectedCurves);
+        if (diameter.kind === "measured") {
+          const value = formatMeasurement(diameter.metres, 1, rhinoOptionsRef.current.units);
+          log("result", zh ? `Diameter ${diameter.name}：${value}（采样拟合）`
+            : `Diameter ${diameter.name}: ${value} (sampled circle fit).`);
+        } else if (diameter.kind === "unavailable") {
+          log("info", zh ? "Diameter：所选圆已隐藏、锁定或不存在。请重新选择。"
+            : "Diameter: the selected Circle is unavailable. Select a visible, unlocked Circle again.");
+        } else if (diameter.kind === "unsupported") {
+          log("info", zh ? "Diameter：仅支持采样点构成完整圆环的闭合圆。"
+            : "Diameter: only a closed Circle whose samples form one circular loop is supported.");
+        } else {
+          log("info", zh ? "Diameter：先只选中一个可见且未锁定的圆，再运行 Diameter。"
+            : "Diameter: first select one visible, unlocked Circle on its own, then run Diameter.");
+        }
+        return;
+      }
       const selectCommandMeshes = (ids: string[]) => {
         clearCommandFace();
         selectedMeshIdsRef.current = ids;
