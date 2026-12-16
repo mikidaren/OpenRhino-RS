@@ -805,6 +805,10 @@ export default function App() {
 
   type LegacySnapshot = Omit<DocSnapshot,"exactRegistry"|"sceneMeshes"|"sceneCurves"> & { lastCreatedIds: string[] };
   const [documentStore] = useState(() => new DocumentStore<LegacySnapshot>());
+  // Geometry uses a synchronous external-store snapshot. Never render a cut
+  // stored in the preceding project even if local view state lags a frame.
+  const [clippingViewSession, setClippingViewSession] = useState(() => documentStore.session);
+  const clippingViewIsCurrent = clippingViewSession === documentStore.session;
   const packedDxfProofSession=useRef<object|null>(null);
   const packedDxfProofLease=useMemo(createPackedViewportCadLeases,[]);
   const packedDxfProofEnabled=import.meta.env.VITE_EXPERIMENTAL_PACKED_TOP_DXF_SNAPS==="1";
@@ -1012,12 +1016,12 @@ export default function App() {
   const lastCreatedIdsRef = useRef<string[]>([]);
   const subdCagesRef = useRef<Map<string, SubDCage>>(new Map());
   const clippingPlaneRef = useRef<ClippingPlaneConfig>(clippingPlane);
-  clippingPlaneRef.current = clippingPlane;
+  if (clippingViewIsCurrent) clippingPlaneRef.current = clippingPlane;
   /* Wave R8-1B mirrors */
   const clippingSectionsRef = useRef<ClippingSectionState[]>(clippingSections);
-  clippingSectionsRef.current = clippingSections;
+  if (clippingViewIsCurrent) clippingSectionsRef.current = clippingSections;
   const selectedClippingSectionIdRef = useRef<string | null>(selectedClippingSectionId);
-  selectedClippingSectionIdRef.current = selectedClippingSectionId;
+  if (clippingViewIsCurrent) selectedClippingSectionIdRef.current = selectedClippingSectionId;
   const turntableRef = useRef(turntable);
   turntableRef.current = turntable;
   /* Wave R6-6B1 mirrors for the command handlers */
@@ -5862,7 +5866,17 @@ export default function App() {
       setActiveReferenceId(p.referenceImages?.[0]?.id ?? null);
       setFocusReference(undefined);
       setReferencesOpen(false);
-      commit(patch,"replace");
+      if (!commit(patch,"replace")) return false;
+      // Clip tools are not serialized with a project. Reset only after a
+      // successful replacement so canceled or invalid opens preserve the cut.
+      const clip: ClippingPlaneConfig = { enabled: false, axis: "z", position: 18, flip: false };
+      clippingPlaneRef.current = clip;
+      setClippingPlane(clip);
+      clippingSectionsRef.current = [];
+      setClippingSections([]);
+      selectedClippingSectionIdRef.current = null;
+      setSelectedClippingSectionId(null);
+      setClippingViewSession(documentStore.session);
       historyLinksRef.current = new Map(p.historyLinks ?? []);
       const cleanOverlays = { curvatureGraph: false, dir: false, dirFlip: false, nakedEdges: false };
       analysisOverlaysRef.current = cleanOverlays;
@@ -5961,12 +5975,6 @@ export default function App() {
       if (creating) {
         // New starts a fresh editing session, not a sequence of Delete commands.
         // Reset viewport-only project state that the file reader does not store.
-        const clip: ClippingPlaneConfig = { enabled: false, axis: "z", position: 18, flip: false };
-        clippingPlaneRef.current = clip;
-        setClippingPlane(clip);
-        clippingSectionsRef.current = [];
-        setClippingSections([]);
-        setSelectedClippingSectionId(null);
         setPointsOn(false);
         turntableRef.current = false;
         setTurntable(false);
@@ -15071,9 +15079,9 @@ export default function App() {
               pointsOn={pointsOn}
               subdControlPoints={subdControlPoints}
               onMoveControlPoint={handleMoveControlPoint}
-              clippingPlane={clippingPlane}
+              clippingPlane={clippingViewIsCurrent ? clippingPlane : undefined}
               onChangeClippingPlane={setClippingPlane}
-              clippingSections={clippingSections}
+              clippingSections={clippingViewIsCurrent ? clippingSections : undefined}
               turntable={turntable}
               captureCameraRef={captureCameraRef}
               restoreCameraSignal={restoreCameraSignal}
