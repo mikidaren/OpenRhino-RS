@@ -1,4 +1,4 @@
-import { isR611Command } from "./gapFillCommandNames";
+import { GAP_FILL_R611_COMMAND_NAMES, isR611Command } from "./gapFillCommandNames";
 export { GAP_FILL_R611_COMMAND_NAMES } from "./gapFillCommandNames";
 /*
  * Wave R6-11B: Final 134 remaining Rhino 6.0 commands.
