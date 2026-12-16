@@ -312,7 +312,13 @@ export function CadImportModal({
   // ---- Non-hook helpers below this point ----
   const isZh = !!zh;
   const dwg = dwgInfo;
-  const blockNotice = isZh
+  const trialLineBlocks = import.meta.env.DEV && import.meta.env.VITE_DXF_LINE_BLOCK_PILOT === "1" &&
+    /\.dxf$/i.test(fileName);
+  const blockNotice = trialLineBlocks
+    ? isZh
+      ? "开发试点：满足条件的重复线段块可保留共享定义与实例，并可整体移动。其他图块仍按普通导入处理。"
+      : "Developer trial: eligible repeated line blocks keep their shared definition and support whole-block Move. Other blocks use the standard import."
+    : isZh
     ? "块参照会展开为独立对象，不保留共享块定义。修改一处不会同步到其他位置。"
     : "Block references become independent objects. The shared definition is not retained, so edits affect only one instance.";
 
