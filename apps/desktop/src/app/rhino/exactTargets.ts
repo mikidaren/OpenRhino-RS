@@ -4,13 +4,32 @@ import { ExactDocumentRegistry } from "./exactDocument";
 
 type Candidate = { placedAddition?:boolean|"separatedRect"; owner:ExactOwner; mesh:TriMeshData };
 
-/** No index fallback. The document may be ordinary or exact, never partially exact. */
+/** Legacy whole-scene commands keep their existing exclusive scope. */
 export function exactTargets(registry:ExactDocumentRegistry|null, meshes:TriMeshData[], resizeId?:string, rectLayer?:string) {
+  return targets(registry,meshes,resizeId,rectLayer,false);
+}
+
+/** Only a picked resize may target an explicitly mixed canonical document. */
+export function exactResizeTarget(registry:ExactDocumentRegistry|null, meshes:TriMeshData[], id?:string) {
+  return targets(registry,meshes,id,undefined,!!id);
+}
+
+function targets(registry:ExactDocumentRegistry|null,meshes:TriMeshData[],resizeId:string|undefined,
+    rectLayer:string|undefined,allowMixed:boolean) {
   const source=resizeId ? meshes.find(m=>m.id===resizeId) : undefined;
   const owner=resizeId ? registry?.get(resizeId) : undefined;
-  const consistent=(registry?.size ?? 0)===meshes.length &&
-    new Set(meshes.map(m=>m.id)).size===meshes.length &&
-    meshes.every(m=>registry?.get(m.id) && !m.bakeSource);
+  const mixed=registry?.scope==="mixed";
+  const ids=new Set<string>();
+  let paired=0;
+  const consistent=(!mixed || allowMixed) && meshes.every(m=>{
+    if (!m.id || ids.has(m.id)) return false;
+    ids.add(m.id);
+    const member=registry?.get(m.id);
+    if (!member) return mixed;
+    paired++;
+    return !m.bakeSource && (!mixed || (member.archive.version==="canonical" &&
+      member.triangleFaceIds.length*3===m.indices.length));
+  }) && paired===(registry?.size ?? 0);
   return {
     source, owner,
     eligible:consistent && (!resizeId || !!(owner && source)),

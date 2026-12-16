@@ -14,7 +14,7 @@ import type { ExactDocumentRegistry } from "./exactDocument";
 import { prepareWallCut } from "./wallCut";
 import { previewWallHole, type WallHost } from "./wallHole";
 import { openingUsage, prepareOpening } from "./exactOpening";
-import { exactTargets } from "./exactTargets";
+import { exactResizeTarget, exactTargets } from "./exactTargets";
 import type { CreatedBoxReceipt } from "./nativeBox/stage";
 
 declare const __NATIVE_3DM_BOX_DEV__:boolean;
@@ -136,8 +136,8 @@ function prepare(text:string, op:string, host:Host) {
   const usePlane=extrude && /\scplane(?:\s|$)/i.test(text);
   const cplane=usePlane ? start.cplane : undefined;
   const profiles=extrude && !rect ? start.curves.slice(0,count) : [];
-  const targets=exactTargets(registry,meshes,move ? selection[0] : resize ? face?.meshId : undefined,
-    rect ? start.activeLayer : undefined);
+  const targets=resize ? exactResizeTarget(registry,meshes,face?.meshId)
+    : exactTargets(registry,meshes,move ? selection[0] : undefined,rect ? start.activeLayer : undefined);
   const locked=rect ? start.locked.slice() : [];
   const owner=targets.owner ?? null;
   const layer=targets.source?.layer ?? profiles[0]?.layer ?? start.activeLayer;
@@ -179,7 +179,11 @@ function prepare(text:string, op:string, host:Host) {
         curve===s.curves[i] && (curve.layer ?? s.activeLayer)===layer &&
         curveSelection.includes(curve.id) && !s.hiddenCurves.includes(curve.id) && !s.lockedCurves.includes(curve.id)) &&
       curveSelection.length===count;
-    if (s.curves.length || s.curveSelection.length) return false;
+    // Loose curves are not edit targets; only a picked mixed resize may leave
+    // them in the same document. A curve selection remains incompatible.
+    const mixedResize=resize && registry?.scope==="mixed";
+    if (s.curveSelection.length || (s.curves.length && !mixedResize)) return false;
+    if (mixedResize && (s.selection.length || s.mixed)) return false;
     if (move) return !!owner && translatable(owner.archive) && selection.length===1 && selection===s.selection &&
       selection[0]===owner.shellId && !s.face && !s.mixed;
     if (resize) return !!owner && !!face && s.face===face && s.pick===pick && !!pick?.current();
@@ -212,7 +216,8 @@ function beginExactNormal(host:Host,dispatch:(text:string,host:Host)=>unknown,
   const plan=prepare("ExactResize Preview","exactresize",host);
   const owner=plan.owner;
   if(!owner || owner.archive.version!=="canonical" || plan.face!==face || plan.targets.source!==source ||
-     face.kind!=="face" || face.controlComponent || !face.triangleIndices.length || host.read().mixed)
+     face.kind!=="face" || face.controlComponent || !face.triangleIndices.length || host.read().mixed ||
+     host.read().registry?.scope==="mixed")
     throw Error("Pick one unlocked slab top face.");
   const graph=owner.archive.body;
   const top=graph.shell.topFace;
