@@ -8,9 +8,10 @@ import {
   NO_SKETCH_RECTANGLE_OWNERS, prepareWholeSketchRectangleSolid, stageSketchRectanglePairs, withoutPromotedSketchRectangle,
   type SketchRectangleOwner,
 } from "./sketchRectangleOwners";
-import type { TriMeshData } from "../types/blueprint";
+import type { RhinoUnitSystem,TriMeshData } from "../types/blueprint";
+import { DEFAULT_MODEL_UNITS,isModelUnit } from "./modelUnits";
 
-type Scene = Readonly<Required<Pick<DocSnapshot,"exactRegistry"|"sceneMeshes"|"sceneCurves"|"cadLineReferences"|"sketchRectangleOwners"|"hiddenMeshIds"|"hiddenCurveIds"|"deletedMeshIds">>>;
+type Scene = Readonly<Required<Pick<DocSnapshot,"exactRegistry"|"sceneMeshes"|"sceneCurves"|"cadLineReferences"|"sketchRectangleOwners"|"hiddenMeshIds"|"hiddenCurveIds"|"deletedMeshIds"|"modelUnits">>>;
 type Mode = "record" | "update" | "replace";
 type Frame<E> = {scene:Scene; extra:E};
 export type SketchRectanglePromotionReceipt = Readonly<{source:TriMeshData;mesh:TriMeshData;distance:number}>;
@@ -51,6 +52,8 @@ function stage(before:Scene, patch:Partial<DocSnapshot>, mode:Mode,promotion?:Pr
   const mixed=scope==="mixed";
   if (mode!=="replace" && priorScope && scope && priorScope!==scope) return null;
   if (mixed && !mixedCanonicalIndependent(patch)) return null;
+  if (patch.modelUnits!==undefined && !isModelUnit(patch.modelUnits)) return null;
+  const modelUnits=patch.modelUnits ?? (mode==="replace" ? DEFAULT_MODEL_UNITS : before.modelUnits);
   if (priorScope==="exclusive" && exactRegistry===undefined &&
       (sceneMeshes || sceneCurves || patch.deletedMeshIds || patch.subdCages || patch.blockInstances || cadLineReferences || sketchRectangleOwners)) return null;
   // An exact operation can only carry the fixed certified reference already
@@ -71,10 +74,12 @@ function stage(before:Scene, patch:Partial<DocSnapshot>, mode:Mode,promotion?:Pr
   }
   const {hiddenMeshIds,hiddenCurveIds,deletedMeshIds}=patch;
   const visibilityChanged=hiddenMeshIds!==undefined || hiddenCurveIds!==undefined || deletedMeshIds!==undefined;
-  if (exactRegistry===undefined && !sceneMeshes && !sceneCurves && !cadLineReferences && !sketchRectangleOwners && !visibilityChanged) return before;
+  if (exactRegistry===undefined && !sceneMeshes && !sceneCurves && !cadLineReferences &&
+      !sketchRectangleOwners && !visibilityChanged && modelUnits===before.modelUnits) return before;
   if (exactRegistry!==undefined && !sceneMeshes) throw Error("Missing exact display meshes.");
   let next:Scene = Object.freeze({
     exactRegistry:exactRegistry===undefined ? before.exactRegistry : exactRegistry,
+    modelUnits,
     sceneMeshes:sceneMeshes ?? before.sceneMeshes, sceneCurves:sceneCurves ?? before.sceneCurves,
     cadLineReferences:cadLineReferences ?? (mode==="replace" ? NO_CAD_REFERENCES : before.cadLineReferences),
     sketchRectangleOwners:rectangleOwners,
@@ -157,9 +162,14 @@ export class DocumentStore<E> {
     receipt:SketchRectanglePromotionReceipt;scene:Scene;owner:SketchRectangleOwner;
     session:object;revision:number;marker:number;
   };
-  #scene:Scene=Object.freeze({exactRegistry:null,sceneMeshes:[],sceneCurves:[],cadLineReferences:NO_CAD_REFERENCES,
+  #scene:Scene=Object.freeze({exactRegistry:null,modelUnits:DEFAULT_MODEL_UNITS,sceneMeshes:[],sceneCurves:[],cadLineReferences:NO_CAD_REFERENCES,
     sketchRectangleOwners:NO_SKETCH_RECTANGLE_OWNERS,
     hiddenMeshIds:NO_VISIBILITY_IDS,hiddenCurveIds:NO_VISIBILITY_IDS,deletedMeshIds:NO_VISIBILITY_IDS});
+
+  constructor(initialUnits?:RhinoUnitSystem) {
+    if (isModelUnit(initialUnits) && initialUnits!==DEFAULT_MODEL_UNITS)
+      this.#scene=Object.freeze({...this.#scene,modelUnits:initialUnits});
+  }
 
   get session() { return this.#history.session; }
   get revision() { return this.#history.revision; }

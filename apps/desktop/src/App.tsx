@@ -231,6 +231,7 @@ import { captureBooleanPair, verifiedSolidBooleanResult } from "./app/rhino/bool
 import { MeshCsgEmptyResult } from "./core/geometry/meshCsgEmpty";
 import { captureMeshTargets } from "./app/rhino/meshTargets";
 import { beginFaceCopy } from "./app/rhino/faceCopyEdit";
+import { mixedSelName } from "./app/rhino/mixedSelName";
 import { explicitCanonicalExtrusion } from "./app/rhino/explicitCanonicalExtrusion";
 import { canonicalPushPullInput } from "./app/rhino/canonicalPushPullInput";
 import { rhinoFaceEditOwner } from "./app/rhino/faceEditOwner";
@@ -411,6 +412,7 @@ import { fillCurveSlot } from "./core/blueprint/fillCurveSlot";
 import { resolveBlueprintBake } from "./core/blueprint/bakeOwnership";
 import { useBlueprintRuntime } from "./app/useBlueprintRuntime";
 import { useRhinoOptions } from "./app/useRhinoOptions";
+import { createModelOptionsRef,optionsWithModelUnits,prepareModelOptionsUiChange } from "./app/modelUnits";
 
 /* ------------------------------------------------------------------ */
 /* NamedView camera bookmarks (Rhino 9 `NamedView`)                    */
@@ -727,9 +729,9 @@ export default function App() {
   const sunStudyOpenRef = useRef(sunStudyOpen);
   sunStudyOpenRef.current = sunStudyOpen;
   const {
-    rhinoOptions,
+    rhinoOptions:deviceRhinoOptions,
     setRhinoOptions,
-    rhinoOptionsRef,
+    rhinoOptionsRef:deviceRhinoOptionsRef,
     optionsOpen,
     setOptionsOpen,
     optionsSection,
@@ -825,7 +827,7 @@ export default function App() {
   const [namedCplanes, setNamedCplanes] = useState<Record<string, CPlaneState>>(() => loadNamedCPlanes());
 
   type LegacySnapshot = Omit<DocSnapshot,"exactRegistry"|"sceneMeshes"|"sceneCurves"> & { lastCreatedIds: string[] };
-  const [documentStore] = useState(() => new DocumentStore<LegacySnapshot>());
+  const [documentStore] = useState(() => new DocumentStore<LegacySnapshot>(deviceRhinoOptions.units));
   // Geometry uses a synchronous external-store snapshot. Never render a cut
   // stored in the preceding project even if local view state lags a frame.
   const [clippingViewSession, setClippingViewSession] = useState(() => documentStore.session);
@@ -853,8 +855,10 @@ export default function App() {
     drawingSheetFiles.cancelPending();
     setCadImportModalState(null);
   }, [drawingSheetFiles]);
-  const {sceneMeshes, sceneCurves, hiddenMeshIds, hiddenCurveIds, deletedMeshIds, cadLineReferences, exactRegistry:renderRegistry} =
+  const {sceneMeshes, sceneCurves, hiddenMeshIds, hiddenCurveIds, deletedMeshIds, cadLineReferences, modelUnits, exactRegistry:renderRegistry} =
     useSyncExternalStore(documentStore.subscribe, documentStore.getSnapshot);
+  const rhinoOptions=useMemo(()=>optionsWithModelUnits(deviceRhinoOptions,modelUnits),[deviceRhinoOptions,modelUnits]);
+  const rhinoOptionsRef=useMemo(()=>createModelOptionsRef(documentStore,deviceRhinoOptionsRef),[documentStore,deviceRhinoOptionsRef]);
   const {sceneMeshesRef, sceneCurvesRef, hiddenMeshIdsRef, hiddenCurveIdsRef, deletedMeshIdsRef, exactRegistry} = documentStore.refs;
   const [annotations, setAnnotations] = useState<DraftingAnnotation[]>([]);
   const [selectedAnnotationId, setSelectedAnnotationId] = useState<string | null>(null);
@@ -1458,12 +1462,26 @@ export default function App() {
       endColdStart();
       const changed = documentStore.commit(patch, takeSnapshot, next => {
         const nextOwners = patch.blockInstances && blockMemberIndex(patch.blockInstances);
+        if (record === "replace") {
+          // Only a validated replacement invalidates old drafting/preview
+          // consumers, and it does so before the Store notifies any reader.
+          cadAnnotationPick.current = null;
+          selectedAnnotationIdRef.current = null;
+          setSelectedAnnotationId(null);
+          replaceResult(null);
+        }
         publishPatch(patch, next, nextOwners);
       }, record === "replace" ? "replace" : record ? "record" : "update");
       if (!changed) log("error","Exact solids: use ExactResize on the picked face. Mesh changes are disabled.");
       return changed;
     },
-    [documentStore, takeSnapshot, publishPatch, log],
+    [documentStore, takeSnapshot, publishPatch, replaceResult, log],
+  );
+
+  const optionsDocumentSession=documentStore.session,optionsDocumentRevision=documentStore.revision;
+  const applyRhinoOptionsFromUi=useMemo(
+    ()=>prepareModelOptionsUiChange(documentStore,units=>commit({modelUnits:units}),setRhinoOptions),
+    [documentStore,optionsDocumentSession,optionsDocumentRevision,commit,setRhinoOptions],
   );
 
   const canonicalBoxExperiment=__TOMO_CANONICAL_BOX_OPT_IN__;
@@ -3764,8 +3782,8 @@ export default function App() {
     interactiveSessionRef.current=ready;
     setInteractiveSession(ready);
     log("info",rhinoOptionsRef.current.appearance.language==="zh-CN"
-      ? "SuperLine：请选择新的起点。空格切回选择。"
-      : "SuperLine: pick a new start point. Space returns to Select.");
+      ? "SuperLine：请选择新的起点。Esc 或空格切回选择。"
+      : "SuperLine: pick a new start point. Esc or Space returns to Select.");
   },[cancelInteractiveSession,log]);
 
   useEffect(()=>{
@@ -5785,7 +5803,7 @@ export default function App() {
           cplane: cplaneRef.current,
           lights: sceneLightsRef.current,
           displayMode: displayModeRef.current,
-          options: rhinoOptionsRef.current,
+          options: optionsWithModelUnits(rhinoOptionsRef.current,snapshot.modelUnits),
           referenceImages: referenceImagesRef.current,
           subdCages: Array.from(subdCagesRef.current, ([meshId, cage]) => ({ meshId, cage })),
           hiddenMeshIds: hiddenMeshIdsRef.current,
@@ -5904,8 +5922,7 @@ export default function App() {
       // aliases so future changes cannot be shadowed by an old memberIds array.
       const nextBlockInstances = (p.blockInstances ?? []).map(({id,blockName,insertion,scale,angleDeg,objectIds}) =>
         ({id,blockName,insertion,scale,angleDeg,objectIds}));
-      let owners: Map<string,string>;
-      try { owners = blockMemberIndex(nextBlockInstances); }
+      try { blockMemberIndex(nextBlockInstances); }
       catch (error) {
         log("error","Open: " + (error instanceof Error ? error.message : String(error)));
         return false;
@@ -5922,6 +5939,12 @@ export default function App() {
       const off = new Set(cutaway?.layers.filter(l => !l.visible).map(l => l.name));
       const patch:Partial<DocSnapshot> = {
         graph: p.blueprint,
+        modelUnits: p.options?.units ?? DEFAULT_RHINO_OPTIONS.units,
+        commentGroups: p.commentGroups ?? [],
+        annotations: p.annotations ?? [],
+        groups: (p.groups ?? []).map(({name,ids})=>({name,ids})),
+        blocks: p.blocks ?? [],
+        blockInstances: nextBlockInstances,
         exactRegistry:restored,
         cadLineReferences:p.cadLineReferences,
         sketchRectangleOwners:payload.kind==="rectangle" ? payload.owners : undefined,
@@ -5982,10 +6005,6 @@ export default function App() {
       const cleanOverlays = { curvatureGraph: false, dir: false, dirFlip: false, nakedEdges: false };
       analysisOverlaysRef.current = cleanOverlays;
       setAnalysisOverlays(cleanOverlays);
-      const nextAnnotations = p.annotations ?? [];
-      setAnnotations(nextAnnotations);
-      annotationsRef.current = nextAnnotations;
-      setSelectedAnnotationId(null);
       const nextLayoutSheet: LayoutSheet = p.layoutSheet ?? {
         paperSize: "A4",
         project: "TOMO3D Project",
@@ -6023,9 +6042,10 @@ export default function App() {
         setDisplayMode(p.displayMode);
         displayModeRef.current = p.displayMode;
       }
-      // Legacy projects without a unit use model metres, not the previous document’s unit.
+      // The loaded model unit was published by the Store. Restore other
+      // options as before without changing the device's stored unit setting.
       setRhinoOptions(prev => ({
-        ...prev, units:DEFAULT_RHINO_OPTIONS.units,...p.options,
+        ...prev,...p.options,units:prev.units,
         render:{
           ...DEFAULT_RHINO_OPTIONS.render,...(p.options?.render ?? prev.render),
           sketchUpEnvironmentPreset:p.options?.render?.sketchUpEnvironmentPreset,
@@ -6038,14 +6058,6 @@ export default function App() {
       stopSketchUpMaterialPick();
       stopSketchUpObjectPaint();
       setSketchUpPickedMaterial(null);
-      const nextGroups = (p.groups ?? []).map(({name,ids})=>({name,ids}));
-      setGroups(nextGroups);
-      groupsRef.current = nextGroups;
-      const nextBlocks = p.blocks ?? [];
-      setBlocks(nextBlocks);
-      blocksRef.current = nextBlocks;
-      blockInstancesRef.current = nextBlockInstances;
-      blockObjectMapRef.current = owners;
       const canonicalSun = createSunStudyState(p.sunStudy ?? DEFAULT_SUN_STUDY_STATE);
       setSunStudyState(canonicalSun);
       sunStudyStateRef.current = canonicalSun;
@@ -6062,15 +6074,11 @@ export default function App() {
       groupEditCtxRef.current = null;
       setGroupEditCtx(null);
       clearGhReport();
-      pendingCommentGroupsRef.current = p.commentGroups ?? [];
-      /* Q-23B: restored groups now render in the editor, not just next save. */
-      setBlueprintCommentGroups(p.commentGroups ?? []);
       projectNameRef.current = p.name;
       subObjectRef.current = null;
       setSubObjectSelection(null);
       lastCurveRef.current = null;
       lastCreatedIdsRef.current = [];
-      replaceResult(null);
       setSelectedNodeId(null);
       setActivePrompt(null);
       if (creating) {
@@ -6124,7 +6132,7 @@ export default function App() {
       if (ready) setStatus(visibilityOnOpen ?? `Opened project “${p.name}”.`);
       return true;
     },
-    [clearGhReport, closeCadImport, commit, compileGraph, focusReferenceInView, hasProjectWork, lang, log, replaceReferenceImages, replaceResult, setRhinoOptions],
+    [clearGhReport, closeCadImport, commit, compileGraph, focusReferenceInView, hasProjectWork, lang, log, replaceReferenceImages, setRhinoOptions],
   );
 
   // Keep open work intact. A web example opens in a new tab when needed.
@@ -6373,7 +6381,7 @@ export default function App() {
         }
         return;
       }
-      if (!ordinaryMixedPushPull && exactRegistry.current && !(canonicalBoxExperiment && name==="TomoAI") && !/^(Undo|Redo|Save|SaveAs|Open|What|Volume|Area|Top|Front|Right|Perspective|ZoomExtents|Zoom|SelAll|SelNone|Lock|Unlock|UnlockAll|Hide|Show|ExportSKP)$/i.test(name)) {
+      if (!ordinaryMixedPushPull && !(name==="SelName" && faceRegistry?.scope==="mixed") && exactRegistry.current && !(canonicalBoxExperiment && name==="TomoAI") && !/^(Undo|Redo|Save|SaveAs|Open|What|Volume|Area|Top|Front|Right|Perspective|ZoomExtents|Zoom|SelAll|SelNone|Lock|Unlock|UnlockAll|Hide|Show|ExportSKP)$/i.test(name)) {
         log("error", name === "ExportSTEP" ? exactStepIssue : "Exact solids: use ExactResize on a picked face; mesh commands disabled.");
         return;
       }
@@ -9783,6 +9791,32 @@ export default function App() {
         return;
       }
       if (name === "SelName") {
+        const owned=exactRegistry.current;
+        if (owned?.scope==="mixed") {
+          if (exactEditSubmitting() || interactiveSessionRef.current || groupEditCtxRef.current) return;
+          const raw=(findOptString(options, ["Name", "Pattern"]) ?? parsed.rawArgs).trim();
+          const scene=documentStore.getSnapshot();
+          const result=mixedSelName({
+            registry:owned,meshes:scene.sceneMeshes,curves:scene.sceneCurves,layers:layersRef.current,
+            blockedMeshes:new Set([...hiddenMeshIdsRef.current,...lockedMeshIdsRef.current,...deletedMeshIdsRef.current]),
+            blockedCurves:new Set([...hiddenCurveIdsRef.current,...lockedCurveIdsRef.current]),
+          },raw);
+          if (result.kind!=="picked") {
+            log("info",result.kind==="ambiguous"?"SelName: several objects share this name. Use a unique object ID.":
+              "SelName: enter the unique full name or ID of a visible, unlocked scene object.");
+            return;
+          }
+          if (!sameCadSelection(selectedMeshIdsRef.current,selectedCurveIdsRef.current,result.meshIds,result.curveIds) ||
+              subObjectRef.current || physicalEdgeRef.current.length || nativeSubDSelectionRef.current.length) {
+            rememberSelection();
+            exactPreviewCancel();
+            selectComponents([]); physicalEdgeRef.current=[]; setPhysicalEdgeSelection([]);
+            selectedMeshIdsRef.current=result.meshIds; setSelectedMeshIds(result.meshIds);
+            selectedCurveIdsRef.current=result.curveIds; setSelectedCurveIds(result.curveIds);
+          }
+          log("result",`SelName “${raw}”: 1 object(s) selected.`);
+          return;
+        }
         const pattern = (findOptString(options, ["Name", "Pattern"]) ?? parsed.rawArgs).trim().toLowerCase();
         if (!pattern) {
           const names = [
@@ -12461,7 +12495,7 @@ export default function App() {
           (suggestion ? ` Did you mean ${suggestion.name}?` : ""),
       );
     },
-    [canonicalBoxExperiment,prepareExactBox,prepareExactExtrusion,applyLayerIsolation, beginEdgeFilter, cancelEdgeFilter, advanceEdgeFilter, interactiveSession, finishChain, liveChainCage, subDPostSelectKind, beginKnife, beginMatch, beginRevolve, cancelInteractiveSession, subDSelectionMode, syncNativeSubDSelection, stopSubDPostSelect,
+    [canonicalBoxExperiment,prepareExactBox,prepareExactExtrusion,exactEditSubmitting,exactPreviewCancel,selectComponents,applyLayerIsolation, beginEdgeFilter, cancelEdgeFilter, advanceEdgeFilter, interactiveSession, finishChain, liveChainCage, subDPostSelectKind, beginKnife, beginMatch, beginRevolve, cancelInteractiveSession, subDSelectionMode, syncNativeSubDSelection, stopSubDPostSelect,
       applyInteractiveOutcome, arraySources, prepareMove,
       aids,
       bakeTransformed,
@@ -13948,6 +13982,14 @@ export default function App() {
     flushSync(() => setFocusRequest((prev) => ({ seq: (prev?.seq ?? 0) + 1, seedText: seed })));
   }, []);
 
+  const cancelInteractiveStep = useCallback(() => {
+    const interactive=interactiveSessionRef.current;
+    if (interactive?.sketchPencil && interactive.pickedPoints.length===0) {
+      cancelInteractiveSession(rhinoOptionsRef.current.appearance.language==="zh-CN"
+        ? "SuperLine：已返回选择。" : "SuperLine: returned to Select.",true);
+    } else escapeInteractiveSession();
+  },[cancelInteractiveSession,escapeInteractiveSession]);
+
   const handleEscape = useCallback(() => {
     if(sketchUpObjectPaintLease.current){stopSketchUpObjectPaint();return;}
     if (sketchUpMaterialPickLease.current) {stopSketchUpMaterialPick();return;}
@@ -13963,7 +14005,7 @@ export default function App() {
       stopSubDPostSelect();syncNativeSubDSelection([]);return;
     }
     if (interactiveSessionRef.current) {
-      escapeInteractiveSession();
+      cancelInteractiveStep();
       return;
     }
     if (activePrompt) {
@@ -13997,7 +14039,7 @@ export default function App() {
     }
     selectedMeshIdsRef.current = [];
     setSelectedMeshIds([]);
-  }, [activePrompt, cancelPendingExplicitEdits, cancelInteractiveSession, escapeInteractiveSession, cancelPrompt, closeMmb, layoutOpen, mmbOpen, namedViewsOpen, optionsOpen, shortcutsOpen, finishChain, stopSubDPostSelect, syncNativeSubDSelection, handleClearSubObject, handleExitGroupEdit, stopSketchUpMaterialPick, stopSketchUpObjectPaint]);
+  }, [activePrompt, cancelPendingExplicitEdits, cancelInteractiveSession, cancelInteractiveStep, cancelPrompt, closeMmb, layoutOpen, mmbOpen, namedViewsOpen, optionsOpen, shortcutsOpen, finishChain, stopSubDPostSelect, syncNativeSubDSelection, handleClearSubObject, handleExitGroupEdit, stopSketchUpMaterialPick, stopSketchUpObjectPaint]);
 
   const handleDeleteSmart = useCallback(() => {
     if(interactiveSessionRef.current?.commandName==="ComponentInsert"){
@@ -14147,6 +14189,7 @@ export default function App() {
   };
 
   /* ---------------- global Rhino keyboard shortcuts + type-to-command ---------------- */
+  const pencilEscapeHeld=useRef(false);
   useEffect(() => {
     let cancelledWallKey = "";
     const onKey = (e: KeyboardEvent) => {
@@ -14313,6 +14356,9 @@ export default function App() {
       }
       if (isEscape) {
         e.preventDefault();
+        // A held Pencil Escape cannot exit the next state or clear saved picks.
+        if (e.repeat && (pencilEscapeHeld.current || interactiveSessionRef.current?.sketchPencil)) return;
+        if (!e.repeat) pencilEscapeHeld.current=!!interactiveSessionRef.current?.sketchPencil;
         a.escape();
         return;
       }
@@ -15126,7 +15172,7 @@ export default function App() {
         interactiveSession={interactiveSession}
         onInteractiveText={handleInteractiveText}
         onInteractiveOptionClick={handleInteractiveOptionClick}
-        onInteractiveCancel={revolveUI.active ? revolveUI.cancel : escapeInteractiveSession}
+        onInteractiveCancel={revolveUI.active ? revolveUI.cancel : cancelInteractiveStep}
       />
 
       {NativeBoxDevPanel && !isTauri && interactionProfile==="rhino" &&
@@ -15969,8 +16015,8 @@ export default function App() {
           open={optionsOpen}
           initialSection={optionsSection}
           options={rhinoOptions}
-          onChange={setRhinoOptions}
-          onResetDefaults={() => setRhinoOptions(clone(DEFAULT_RHINO_OPTIONS))}
+          onChange={applyRhinoOptionsFromUi}
+          onResetDefaults={() => applyRhinoOptionsFromUi(clone(DEFAULT_RHINO_OPTIONS))}
           onClose={() => setOptionsOpen(false)}
         />
       )}

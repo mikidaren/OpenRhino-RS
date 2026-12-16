@@ -40,8 +40,6 @@ export function createCanonicalBoxService(host:CanonicalBoxHost,
   });
 
   const prepareCanonicalExtrusion=(input:CanonicalExtrusionInput)=>prepare("Exact extrusion",(base,shellId)=>{
-    if(base.scene.cadLineReferences.length)
-      throw Error("Exact extrusion needs a document without retained CAD line references.");
     const plan=canonicalExtrusionPlan(input,base.scene.sceneCurves,base.profileSelection?.selectedCurveIds ?? [],shellId);
     const source=plan.source;
     const {id,kind,layer,closed}=source;

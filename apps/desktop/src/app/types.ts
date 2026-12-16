@@ -31,6 +31,7 @@ export interface LayerState {
 }
 
 export interface DocSnapshot {
+  modelUnits?: import("../types/blueprint").RhinoUnitSystem;
   commentGroups?: import("../core/projectIO").Tomo3DCommentGroup[];
   layerIsolation?: import("../cad/layerIsolation").LayerIsolationState | null;
   annotations?: import("../viewport/drafting").DraftingAnnotation[];
