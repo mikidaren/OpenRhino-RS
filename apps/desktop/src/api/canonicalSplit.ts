@@ -35,17 +35,73 @@ function inventory(body: CanonicalBody) {
   return result;
 }
 
-// A bijection by kind alone would accept two swapped wall successors.
-// Cross-check only explicit links; new cut entities have no source ID.
+type CoedgeTable = ReadonlyMap<string,CanonicalBody["coedges"][number]>;
+
+function loopCycle(uses:CoedgeTable, first:string) {
+  const path = new Set<string>();
+  let id = first;
+  while (!path.has(id)) {
+    const use = uses.get(id);
+    if (!use) return null;
+    path.add(id);
+    id = use.next;
+  }
+  return id === first ? path : null;
+}
+
+// Check directed graph links, not positions or row order. A terminal
+// reference missing from the identity map has been copied at this cut; it
+// cannot point at an ID already claimed by a preserved or split record.
 function links(source: CanonicalBody, part: CanonicalBody, map: Map<string,string>) {
   const faces = new Map(part.faces.map(f => [f.id,new Set(f.loops)]));
-  const coedges = new Map(part.coedges.map(c => [c.id,c.edge]));
+  const vertices = new Set(part.vertices.map(v => v.id));
+  const edges = new Map(part.edges.map(e => [e.id,e]));
+  const coedges = new Map(part.coedges.map(c => [c.id,c]));
+  const sourceUses = new Map(source.coedges.map(c => [c.id,c]));
+  const loops = new Map(part.loops.map(l => [l.id,l]));
+  const claimed = new Set(map.values());
+  const created = new Map<string,string>();
+  function ref(from:string,to:string) {
+    const target = map.get(from) ?? created.get(from);
+    if (target !== undefined) return target === to;
+    if (claimed.has(to)) return false;
+    // A created reference has no predecessor identity in the reply, but
+    // all links to the copy of a terminal record must agree in this half.
+    created.set(from,to);
+    claimed.add(to);
+    return true;
+  }
   return source.faces.every(f => {
     const target = map.get(f.id);
     if (!target) return true;
-    const loops = faces.get(target);
-    return loops?.size === f.loops.length && f.loops.every(id => loops.has(map.get(id)!));
-  }) && source.coedges.every(c => !map.has(c.id) || coedges.get(map.get(c.id)!) === map.get(c.edge));
+    const rims = faces.get(target);
+    return rims?.size === f.loops.length && f.loops.every(id => rims.has(map.get(id)!));
+  }) && source.edges.every(e => {
+    const target = map.get(e.id);
+    if (!target) return true;
+    const edge = edges.get(target);
+    return !!edge && vertices.has(edge.start) && vertices.has(edge.end) &&
+      ref(e.start,edge.start) && ref(e.end,edge.end);
+  }) && source.coedges.every(c => {
+    const target = map.get(c.id);
+    if (!target) return true;
+    const use = coedges.get(target);
+    return !!use && use.reversed === c.reversed && use.edge === map.get(c.edge) &&
+      coedges.has(use.next) && ref(c.next,use.next) && use.twin === map.get(c.twin);
+  }) && source.loops.every(l => {
+    const target = map.get(l.id);
+    if (!target) return true;
+    const loop = loops.get(target);
+    if (!loop || loop.inner !== l.inner) return false;
+    // Re-rooting a seam is fine. Moving this durable loop ID to a
+    // different cycle (e.g. the other hole on the same cap) is not.
+    const before = loopCycle(sourceUses,l.first), after = loopCycle(coedges,loop.first);
+    return !!before && !!after && before.size === after.size &&
+      [...before].every(id => {
+        const successor = map.get(id) ?? created.get(id);
+        return successor !== undefined && after.has(successor);
+      });
+  });
 }
 
 // Check exact coverage, not a naming convention: any entity may have an opaque ID.

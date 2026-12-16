@@ -1,5 +1,5 @@
 import {afterEach,expect,it,vi} from "vitest";
-import {createWorkspaceGroupClickSeries,isWorkspaceProfileDraft,retireWorkspaceInteractionDraft} from "./workspaceInteractionDraft";
+import {createWorkspaceGroupClickSeries,retireWorkspaceInteractionDraft} from "./workspaceInteractionDraft";
 import {PointerOwner} from "../viewport/pointerOwner";
 
 async function uiPreference(){
@@ -77,12 +77,13 @@ it.each(["ComponentInsert","Arc","ArcCenter","Line"])("cancels only the armed %s
   expect(document.editContext).toBe(beforeRefs[2]);
 });
 
-it("leaves ordinary typed Rhino Move/Line armed; callbacks are not reused for unarmed tools",()=>{
+it("retires even an ordinary Rhino picker, but leaves idle tools alone",()=>{
   const retire={picker:vi.fn(),painting:vi.fn(),sampling:vi.fn()};
   for(const commandName of ["Move","Line","Copy","Box","Array"]){
-    retireWorkspaceInteractionDraft({picker:{commandName,sketchPencil:false},painting:false,sampling:false},retire);
+    retireWorkspaceInteractionDraft({picker:{commandName},painting:false,sampling:false},retire);
   }
-  expect(retire.picker).not.toHaveBeenCalled();
+  retireWorkspaceInteractionDraft({picker:null,painting:false,sampling:false},retire);
+  expect(retire.picker).toHaveBeenCalledTimes(5);
   expect(retire.painting).not.toHaveBeenCalled();
   expect(retire.sampling).not.toHaveBeenCalled();
 });
@@ -111,19 +112,14 @@ it("requires a fresh pointer and two same-generation ordinary clicks to enter or
   expect(clicks.consume(live)).toBe(false);
 });
 
-it("an Arc that has not yet loaded cannot arm itself across a controls switch",async()=>{
+it("a delayed picker cannot arm across a controls switch, but a fresh command can",async()=>{
   const {controls}=await uiPreference();
   const request=controls.viewportInteractionGeneration();
-  const mayStart=(commandName:string,sketchPencil=false)=>
-    !isWorkspaceProfileDraft({commandName,sketchPencil})||controls.isCurrentViewportGesture(request);
-  expect(mayStart("ArcCenter")).toBe(true);
+  expect(controls.isCurrentViewportGesture(request)).toBe(true);
   const finishingLoad=Promise.resolve().then(()=>{
-    expect(mayStart("ArcCenter")).toBe(false);
-    expect(mayStart("Line",true)).toBe(false);
-    expect(mayStart("Move")).toBe(true);
-    expect(mayStart("Line")).toBe(true);
+    expect(controls.isCurrentViewportGesture(request)).toBe(false);
+    expect(controls.isCurrentViewportGesture(controls.viewportInteractionGeneration())).toBe(true);
   });
   controls.setViewportInteractionProfile("sketchup");
-  controls.setViewportInteractionProfile("rhino");
   await finishingLoad;
 });
