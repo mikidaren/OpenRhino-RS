@@ -17,6 +17,7 @@ import { copiedBlockPatch } from "./app/blockCopy";
 import { stageSeparateInsert } from "./app/memberInsert";
 import { stageBlockAppearance } from "./app/blockAppearance";
 import { stageBlockMoves } from "./app/blockMove";
+import { stageCurveBlockMoves } from "./app/curveBlockMove";
 import { stageExactDelete } from "./app/rhino/exactDelete";
 import { planGlobalSelection, planLastSelection } from "./app/globalSelection";
 import { captureCadSelection, sameCadSelection } from "./app/captureCadSelection";
@@ -3726,12 +3727,22 @@ export default function App() {
     commitArray(result, label);
   }, [allMeshesNow, arraySources, commitArray]);
 
-  const prepareMove = useCallback((ids: readonly string[], delta: Pt) => {
+  const prepareMove = useCallback((ids: readonly string[], delta: Pt, moveCurves = false) => {
     if (groupEditCtxRef.current || !blockInstancesRef.current.length) return;
-    return stageBlockMoves({
-      blocks: blocksRef.current, blockInstances: blockInstancesRef.current, meshes: sceneMeshesRef.current,
-    }, ids, delta, new Set([...hiddenMeshIdsRef.current, ...lockedMeshIdsRef.current,
-      ...deletedMeshIdsRef.current, ...subdCagesRef.current.keys()]));
+    const scene = { blocks: blocksRef.current, blockInstances: blockInstancesRef.current, meshes: sceneMeshesRef.current };
+    const unavailable = new Set([...hiddenMeshIdsRef.current, ...lockedMeshIdsRef.current,
+      ...deletedMeshIdsRef.current, ...subdCagesRef.current.keys()]);
+    const curves = sceneCurvesRef.current;
+    const curveIds = new Set(curves.map(c => c.id));
+    const meshStage = stageBlockMoves(scene, moveCurves ? ids.filter(id => !curveIds.has(id)) : ids, delta, unavailable);
+    if (!meshStage.ok) return meshStage;
+    if (!moveCurves) return { ...meshStage, movedCurves: new Map<string, CurveData>() };
+    const curveStage = stageCurveBlockMoves({
+      ...scene, blockInstances: meshStage.patch.blockInstances ?? scene.blockInstances, curves,
+    }, ids, delta, new Set([...unavailable, ...hiddenCurveIdsRef.current, ...lockedCurveIdsRef.current]));
+    if (!curveStage.ok) return curveStage;
+    return { ...meshStage, movedCurves: curveStage.moved,
+      patch: curveStage.moved.size ? { blockInstances: curveStage.instances } : meshStage.patch };
   }, []);
 
   const applyInteractiveOutcome = useCallback(
@@ -3983,7 +3994,7 @@ export default function App() {
       }
       const move = outcome.transformAction;
       const placement = (move?.kind === "move" || move?.kind === "copy") && move.translate
-        ? prepareMove(move.targetIds, move.translate) : undefined;
+        ? prepareMove(move.targetIds, move.translate, move.kind === "move") : undefined;
       if (placement && !placement.ok) { log("error", (move?.kind === "copy" ? "Copy: " : "Move: ") + placement.error); return; }
       const edit = outcome.fillet ?? outcome.chamfer;
       if (edit) {
@@ -4124,7 +4135,8 @@ export default function App() {
           const { affine, copy, edit } = plan;
           const editable = sources.filter(m =>
             !lockedMeshIdsRef.current.includes(m.id) && !hiddenMeshIdsRef.current.includes(m.id));
-          const curveEdit = editCurves(sceneCurvesRef.current, targetSet, edit,
+          const curveEdit = editCurves(sceneCurvesRef.current, targetSet,
+            c => placement?.movedCurves.get(c.id!) ?? edit(c),
             lockedCurveIdsRef.current, hiddenCurveIdsRef.current, copy ? () => uid("crv") : undefined);
           const baked = bakeTransformed(
             editable,
@@ -9012,13 +9024,15 @@ export default function App() {
           frontier = nextFrontier;
         }
         const placement = (name === "Move" || name === "Copy") && affine?.translate
-          ? prepareMove([...sources.map(m => m.id), ...descendantIds], affine.translate) : undefined;
+          ? prepareMove([...sources.map(m => m.id), ...descendantIds,
+              ...(name === "Move" ? curveSources.flatMap(c => c.id ? [c.id] : []) : [])],
+              affine.translate, name === "Move") : undefined;
         if (placement && !placement.ok) { log("error", name + ": " + placement.error); return; }
         const baked = bakeTransformed(sources, m => placement?.moved.get(m.id) ?? fn(m), mode);
         let nextCurves = [...sceneCurvesRef.current];
         const newCurveIds: string[] = [];
         for (const curve of curveSources) {
-          const transformed = curveTransform(curve,
+          const transformed = placement?.movedCurves.get(curve.id!) ?? curveTransform(curve,
             (name==="Move" || name==="Copy" || name==="Scale" || name==="Rotate") && affine
               ? affine : curveOptsFromCommand(name,vec));
           if (mode === "copy") {
