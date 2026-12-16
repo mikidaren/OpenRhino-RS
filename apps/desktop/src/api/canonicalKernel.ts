@@ -1,4 +1,4 @@
-import { matchesResize } from "./canonicalResize";
+import { resizeReceipt } from "./canonicalResize";
 import { matchesSplit, type SplitRequest, type SplitReply } from "./canonicalSplit";
 export type { SplitIdentity, SplitReply, SplitRequest } from "./canonicalSplit";
 import { invoke } from "@tauri-apps/api/core";
@@ -183,9 +183,11 @@ export async function runCanonical(request: CanonicalRequest | SplitRequest | Pl
         const sent: CanonicalRequest | SplitRequest = JSON.parse(input);
         if (sent.op === "splitThickness") {
           if (matchesSplit(sent,reply,matches)) return reply;
+        } else if (sent.op === "resizeFace") {
+          const edit = resizeReceipt(sent.body,sent.faceId,sent.distance);
+          if (edit && matches([sent.body.shell.id,edit.placement],reply) && edit.matches(reply.body)) return reply;
         } else if (matches(expected(sent), reply, sent.op === "translate" ? sent.delta : undefined) &&
-                   (sent.op !== "openRectThrough" || matchesOpening(sent, reply)) &&
-                   (sent.op !== "resizeFace" || matchesResize(sent.body, reply.body, sent.faceId, sent.distance))) return reply;
+                   (sent.op !== "openRectThrough" || matchesOpening(sent, reply))) return reply;
       }
     }
   } catch { /* malformed or stale endpoint */ }

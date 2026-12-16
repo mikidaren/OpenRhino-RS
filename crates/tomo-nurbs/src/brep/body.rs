@@ -11,6 +11,7 @@ use super::{
 };
 use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, BTreeSet};
+use tomo_geom::Vec3;
 use PrismError::{InvalidShell, PrecisionLoss, UnsupportedGeometry};
 
 #[cfg(test)]
@@ -272,21 +273,69 @@ impl BrepBody {
     pub fn resize_face(&self, face_id: &str, distance: f64) -> Result<Self> {
         let a = &self.0;
         let top = self.trace()?;
-        if face_id != a.shell.top_face {
-            return Err(if a.faces.iter().any(|f| f.id == face_id) {
-                UnsupportedGeometry
-            } else {
-                PrismError::UnknownFace
-            });
+        let base_edit = face_id != a.shell.top_face;
+        if base_edit {
+            use split::{Entity, Span};
+            match split::classify(a, &top.vertices).get(face_id) {
+                Some((Entity::Face, Span::Base)) => (),
+                Some((Entity::Face, _)) => return Err(UnsupportedGeometry),
+                _ => return Err(PrismError::UnknownFace),
+            }
         }
         let next = super::profile::checked_height(top.height, distance)?;
         let mut edited = a.clone();
+        if base_edit {
+            edited.placement = self.base_resize_placement(&top, next)?;
+        }
         for v in &mut edited.vertices {
             if top.vertices.contains(v.id.as_str()) {
                 v.point[2] = next;
             }
         }
         edited.try_into()
+    }
+
+    fn base_resize_placement(
+        &self,
+        top: &validate::Trace<'_>,
+        height: f64,
+    ) -> Result<RigidPlacement> {
+        let old = self.placement();
+        // Base vertices stay at local z=0. Compensate by the effective
+        // represented height change, not a second rounding of the input.
+        let shift = old.frame().normal * (top.height - height);
+        let moved = self.translated(shift)?.placement();
+        let points: BTreeMap<_, _> = self
+            .0
+            .vertices
+            .iter()
+            .map(|v| {
+                let [x, y, z] = v.point;
+                (v.id.as_str(), Vec3::new(x, y, z))
+            })
+            .collect();
+        let shortest = self.0.edges.iter().fold(height, |len, edge| {
+            len.min(points[edge.start.as_str()].distance(points[edge.end.as_str()]))
+        });
+        let budget = super::placement::corner_budget(shortest);
+        // Test the shared support both relatively and in represented world
+        // coordinates. Independent frame validation alone cannot prove it
+        // held still when the new origin was rounded.
+        let residual = (moved.frame().origin - old.frame().origin).distance(shift);
+        if !residual.is_finite() || residual > budget {
+            return Err(PrecisionLoss);
+        }
+        for id in &top.vertices {
+            let p = points[*id];
+            let before = old.world_point(p).map_err(|_| PrecisionLoss)?;
+            let after = moved
+                .world_point(Vec3::new(p.x, p.y, height))
+                .map_err(|_| PrecisionLoss)?;
+            if before.distance(after) > budget {
+                return Err(PrecisionLoss);
+            }
+        }
+        Ok(moved)
     }
 
     /// Shift in world metres without rewriting any local vertex or topology.
