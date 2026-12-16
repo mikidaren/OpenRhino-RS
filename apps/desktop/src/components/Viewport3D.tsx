@@ -1,5 +1,6 @@
 import { isPlatformFunctionKey } from "../app/platformKeys";
 import type { Pt } from "../core/geometry/math";
+import { lockedFaceOccludes } from "../viewport/lockedFaceOcclusion";
 import { createCadReferenceRenderOwner, type CadReferenceRenderState } from "../viewport/cadReferenceRenderOwner";
 import type { RetainedDxfAssets } from "../cad/retainedDxfArchive";
 import { axisForKey, wantsSketchInferenceShift, wantsSketchReferenceKey, canLockAxis, worldAxisPoint, validAxisPreview, type WorldAxis, type SketchAxisLock } from "../viewport/sketchAxis";
@@ -1581,8 +1582,9 @@ export default function Viewport3D({
     const ndc = ndcForClient(clientX, clientY, preset);
     if (!ndc) return null;
     const locked = new Set(lockedRef.current);
-    // A tool must never reach through the locked foreground to edit a face behind it.
-    const objects = recordsRef.current.filter((r) => strict ? r.object.visible : !locked.has(r.id)).map((r) => r.object);
+    // Include the visible locked faces in depth order so a Rhino click
+    // cannot silently choose an editable face through an opaque foreground.
+    const objects = recordsRef.current.filter(r => r.object.visible).map(r => r.object);
     if (objects.length === 0) return null;
     const ray = new THREE.Raycaster();
     ray.setFromCamera(ndc, pane.camera);
@@ -1590,7 +1592,19 @@ export default function Viewport3D({
     if (strict) hits.length = Math.min(1, hits.length);
     for (const hit of hits) {
       const meshId = hit.object.userData.meshId as string | undefined;
-      if (!meshId || locked.has(meshId)) continue;
+      if (!meshId) continue;
+      if (locked.has(meshId)) {
+        if (!strict) {
+          const surface = (hit.object as THREE.Mesh).material;
+          const material = Array.isArray(surface) ? surface[hit.face?.materialIndex ?? 0] : surface;
+          const planes = material?.clippingPlanes;
+          const clipped = !!planes?.length && (material?.clipIntersection
+            ? planes.every(plane => plane.distanceToPoint(hit.point) < 0)
+            : planes.some(plane => plane.distanceToPoint(hit.point) < 0));
+          if (lockedFaceOccludes(displayModeRef.current, material, clipped)) return null;
+        }
+        continue;
+      }
       const mesh = meshesDataRef.current.get(meshId);
       if (!mesh) continue;
       const cage = nativeSubDRef.current.cages?.get(meshId);
