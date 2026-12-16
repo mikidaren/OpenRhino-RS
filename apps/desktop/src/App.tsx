@@ -21,6 +21,7 @@ import { stageBlockAppearance } from "./app/blockAppearance";
 import { stageBlockMoves } from "./app/blockMove";
 import { stageCurveBlockMoves } from "./app/curveBlockMove";
 import { stageBlockDeletion } from "./app/blockDeletion";
+import { removeDeletedGroupMembers } from "./app/groupDeletion";
 import { stageExactDelete } from "./app/rhino/exactDelete";
 import { planGlobalSelection, planLastSelection } from "./app/globalSelection";
 import { captureCadSelection, sameCadSelection } from "./app/captureCadSelection";
@@ -9203,11 +9204,14 @@ export default function App() {
         const curveSet = new Set(selectedCurves);
         const nextScene = sceneMeshesRef.current.filter((m) => !selSet.has(m.id));
         const nextDeleted = Array.from(new Set([...deletedMeshIdsRef.current, ...selected]));
+        const beforeGroups = groupsRef.current;
+        const nextGroups = removeDeletedGroupMembers(beforeGroups, new Set([...selSet,...curveSet]));
         if (!commit({
           sceneMeshes: nextScene,
           sceneCurves: sceneCurvesRef.current.filter((c) => !curveSet.has(c.id ?? "")),
           deletedMeshIds: nextDeleted,
           ...(deletion.instances !== blocksBefore ? {blockInstances:deletion.instances} : {}),
+          ...(nextGroups !== beforeGroups ? {groups:nextGroups} : {}),
           selectedMeshIds: [],
           selectedCurveIds: [],
         })) return;
