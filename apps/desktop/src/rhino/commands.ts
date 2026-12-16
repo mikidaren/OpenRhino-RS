@@ -1813,13 +1813,9 @@ export const RHINO_COMMAND_CATALOG: RhinoCommandSpec[] = [
   }),
   c({
     name: "StretchCrv", aliases: ["StretchCurve"], category: "Curve",
-    summary: "Stretch a curve along an axis about a center point (Rhino 9)",
-    prompt: "StretchCrv — select a curve, enter Factor/Axis/Center or press Enter/Space to accept",
-    options: [
-      opt("Factor", "number", "1.5"),
-      opt("Axis", "vec3", "1,0,0"),
-      opt("Center", "vec3", "0,0,0"),
-    ],
+    summary: "Stretch one editable line or open polyline along an explicit axis",
+    prompt: "Select one standalone line or open polyline. StretchCrv Factor=2 Axis=1,0,0 Center=0,0,0",
+    options: [opt("Factor", "number", ""), opt("Axis", "vec3", ""), opt("Center", "vec3", "")],
   }),
   c({
     name: "BatchRenderNamedViews", aliases: ["BatchRender"], category: "Render",

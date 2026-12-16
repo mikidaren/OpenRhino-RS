@@ -330,6 +330,7 @@ import { whatCurveLabel } from "./rhino/circularSamples";
 import { planPropertyScope } from "./app/rhino/propertyScope";
 import { explicitDistance } from "./rhino/distanceExplicit";
 import { explicitScaleRotate, scaleRotateUsage } from "./rhino/explicitScaleRotate";
+import { stageStretchCrv } from "./rhino/stretchCrv";
 import { insetRatio } from "./rhino/insetRatio";
 import { explicitScale1D } from "./rhino/scale1dExplicit";
 import { t } from "./i18n";
@@ -6275,6 +6276,37 @@ export default function App() {
       if (ownsAiSession?.() === false) return;
       const spec: RhinoCommandSpec = parsed.spec;
       const name = spec.name;
+      if (name === "StretchCrv") {
+        // One explicit authoring action, before any command lazy-load yield.
+        // Never select a remembered curve or copy a Blueprint preview.
+        const plan = stageStretchCrv({
+          curves:sceneCurvesRef.current, selectedMeshes:selectedMeshIdsRef.current, selectedCurves:selectedCurveIdsRef.current,
+          hiddenCurves:hiddenCurveIdsRef.current, lockedCurves:lockedCurveIdsRef.current, layers:layersRef.current,
+          groups:groupsRef.current, blockMembers:blockObjectMapRef.current, historyLinks:historyLinksRef.current,
+          previewCurves:resultRef.current?.curves ?? [],
+          unsupportedMode:!!(exactRegistry.current || groupEditCtxRef.current || interactiveSessionRef.current ||
+            subObjectRef.current || nativeSubDSelectionRef.current.length || physicalEdgeRef.current.length ||
+            chainRef.current || selectedLightIdRef.current || selectedAnnotationIdRef.current || selectedClippingSectionIdRef.current),
+        }, parsed.rawArgs);
+        if (!plan.ok) {
+          const zh = rhinoOptionsRef.current.appearance.language === "zh-CN";
+          const usage = "StretchCrv Factor=2 Axis=1,0,0 Center=0,0,0";
+          log("info", plan.reason === "arguments"
+            ? zh ? `StretchCrv：须明确输入正比例（不能为 1）、非零轴及中心，例如 ${usage}。未修改模型。`
+              : `StretchCrv: enter a positive factor other than 1, a nonzero axis, and a center, e.g. ${usage}. No geometry changed.`
+            : plan.reason === "geometry"
+              ? zh ? "StretchCrv：没有有效的非退化结果。未修改模型。"
+                : "StretchCrv: no valid non-degenerate result. No geometry changed."
+              : zh ? "StretchCrv：请选择一根可见、未锁定的独立直线或开放折线。未修改模型。"
+                : "StretchCrv: select one visible, unlocked, standalone line or open polyline. No geometry changed.");
+          return;
+        }
+        if (!commit({sceneCurves:plan.sceneCurves})) return;
+        lastCurveRef.current = plan.changed;
+        const {factor,axis,center} = plan.args;
+        log("result", `StretchCrv: stretched ${plan.changed.name ?? "curve"} by ×${fmt2(factor)} along ${fmtVec(axis)} about ${fmtVec(center)}.`);
+        return;
+      }
       const toolGeneration=viewportInteractionGeneration();
       const commandLayout = bindDocumentLayout(documentStore.session);
       if (["Copy","Delete","Group","AddToGroup","Block","Move","Rotate","Scale","Scale1D","Scale2D","Mirror","Twist",
@@ -11981,46 +12013,6 @@ export default function App() {
           });
           lastCurveRef.current = inflated;
           log("result", `InflateCrv: inflated ${src.name ?? "curve"} outward by ${fmt2(dist)} -> ${inflated.name}.`);
-          return;
-        }
-
-        if (name === "StretchCrv") {
-          const src = resolveSelectedCurve();
-          if (!src || src.points.length === 0) {
-            log("info", "StretchCrv: select a curve first.");
-            return;
-          }
-          const factor = num(["Factor", "Scale"], 1.5);
-          const axisRaw = vec(["Axis", "Direction"], [1, 0, 0]);
-          const axisLen = Math.hypot(axisRaw[0], axisRaw[1], axisRaw[2]) || 1;
-          const axis: Pt = [axisRaw[0] / axisLen, axisRaw[1] / axisLen, axisRaw[2] / axisLen];
-          const centre = vec(["Center", "Centre", "Point", "Origin"], curveCentroid(src.points));
-          const stretched = clone(src);
-          stretched.points = src.points.map((p) => {
-            const t =
-              (p.x - centre[0]) * axis[0] + (p.y - centre[1]) * axis[1] + (p.z - centre[2]) * axis[2];
-            const k = t * (factor - 1);
-            return { x: p.x + axis[0] * k, y: p.y + axis[1] * k, z: p.z + axis[2] * k };
-          });
-          const inScene = src.id !== undefined && sceneCurvesRef.current.some((c) => c.id === src.id);
-          if (inScene) {
-            commit({
-              sceneCurves: sceneCurvesRef.current.map((c) => (c.id === src.id ? stretched : c)),
-              selectedCurveIds: [src.id as string],
-            });
-            lastCurveRef.current = stretched;
-            log("result", `StretchCrv: stretched ${src.name ?? "curve"} by ×${fmt2(factor)} along ${fmtVec(axis)} about ${fmtVec(centre)}.`);
-          } else {
-            stretched.id = uid("crv");
-            stretched.name = uniqueCurveName("StretchedCrv");
-            stretched.layer = activeLayerRef.current;
-            commit({
-              sceneCurves: [...sceneCurvesRef.current, stretched],
-              selectedCurveIds: [stretched.id],
-            });
-            lastCurveRef.current = stretched;
-            log("result", `StretchCrv: stretched copy by ×${fmt2(factor)} along ${fmtVec(axis)} -> ${stretched.name}.`);
-          }
           return;
         }
 
