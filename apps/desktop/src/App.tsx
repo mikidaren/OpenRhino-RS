@@ -828,9 +828,9 @@ export default function App() {
     drawingSheetFiles.cancelPending();
     setCadImportModalState(null);
   }, [drawingSheetFiles]);
-  const {sceneMeshes, sceneCurves, cadLineReferences, exactRegistry:renderRegistry} =
+  const {sceneMeshes, sceneCurves, hiddenMeshIds, hiddenCurveIds, deletedMeshIds, cadLineReferences, exactRegistry:renderRegistry} =
     useSyncExternalStore(documentStore.subscribe, documentStore.getSnapshot);
-  const {sceneMeshesRef, sceneCurvesRef, exactRegistry} = documentStore.refs;
+  const {sceneMeshesRef, sceneCurvesRef, hiddenMeshIdsRef, hiddenCurveIdsRef, deletedMeshIdsRef, exactRegistry} = documentStore.refs;
   const [annotations, setAnnotations] = useState<DraftingAnnotation[]>([]);
   const [selectedAnnotationId, setSelectedAnnotationId] = useState<string | null>(null);
   const [layoutOpen, setLayoutOpen] = useState(false);
@@ -845,13 +845,10 @@ export default function App() {
     details: [{ id: "detail-1", name: "Detail 1", view: "top", scale: 100 }],
   }));
   const [layoutSheet, setLayoutSheet] = useState(blankLayoutSheet);
-  const [hiddenMeshIds, setHiddenMeshIds] = useState<string[]>([]);
   const [lockedMeshIds, setLockedMeshIds] = useState<string[]>([]);
   const [selectedMeshIds, setSelectedMeshIds] = useState<string[]>([]);
   const [selectedCurveIds, setSelectedCurveIds] = useState<string[]>([]);
-  const [hiddenCurveIds, setHiddenCurveIds] = useState<string[]>([]);
   const [lockedCurveIds, setLockedCurveIds] = useState<string[]>([]);
-  const [deletedMeshIds, setDeletedMeshIds] = useState<string[]>([]);
   useEffect(() => () => softCreaseAbort.current?.abort(),
     [sceneMeshes, nativeSubDSelection, hiddenMeshIds, lockedMeshIds, deletedMeshIds]);
   const [layers, setLayers] = useState<LayerState[]>(DEFAULT_LAYERS);
@@ -957,20 +954,14 @@ export default function App() {
   const [newLayerName, setNewLayerName] = useState("");
 
   /* ---- refs mirrored for use inside command handlers ---- */
-  const hiddenMeshIdsRef = useRef(hiddenMeshIds);
-  hiddenMeshIdsRef.current = hiddenMeshIds;
   const lockedMeshIdsRef = useRef(lockedMeshIds);
   lockedMeshIdsRef.current = lockedMeshIds;
   const selectedMeshIdsRef = useRef(selectedMeshIds);
   selectedMeshIdsRef.current = selectedMeshIds;
   const selectedCurveIdsRef = useRef(selectedCurveIds);
   selectedCurveIdsRef.current = selectedCurveIds;
-  const hiddenCurveIdsRef = useRef(hiddenCurveIds);
-  hiddenCurveIdsRef.current = hiddenCurveIds;
   const lockedCurveIdsRef = useRef(lockedCurveIds);
   lockedCurveIdsRef.current = lockedCurveIds;
-  const deletedMeshIdsRef = useRef(deletedMeshIds);
-  deletedMeshIdsRef.current = deletedMeshIds;
   const layersRef = useRef(layers);
   layersRef.current = layers;
   const savedLayerStatesRef = useRef<SavedLayerState[]>([]);
@@ -1335,20 +1326,14 @@ export default function App() {
     setSubObjectSelection(null);
     syncNativeSubDSelection([]);
     stopSubDPostSelect();
-    hiddenMeshIdsRef.current = s.hiddenMeshIds;
-    setHiddenMeshIds(s.hiddenMeshIds);
     lockedMeshIdsRef.current = s.lockedMeshIds;
     setLockedMeshIds(s.lockedMeshIds);
     selectedMeshIdsRef.current = s.selectedMeshIds;
     setSelectedMeshIds(s.selectedMeshIds);
     selectedCurveIdsRef.current = s.selectedCurveIds ?? [];
     setSelectedCurveIds(s.selectedCurveIds ?? []);
-    hiddenCurveIdsRef.current = s.hiddenCurveIds ?? [];
-    setHiddenCurveIds(s.hiddenCurveIds ?? []);
     lockedCurveIdsRef.current = s.lockedCurveIds ?? [];
     setLockedCurveIds(s.lockedCurveIds ?? []);
-    deletedMeshIdsRef.current = s.deletedMeshIds;
-    setDeletedMeshIds(s.deletedMeshIds);
     layersRef.current = s.layers;
     setLayers(s.layers);
     activeLayerRef.current = s.activeLayer;
@@ -1399,10 +1384,6 @@ export default function App() {
         pendingCommentGroupsRef.current = patch.commentGroups;
         setBlueprintCommentGroups(patch.commentGroups);
       }
-      if (patch.hiddenMeshIds !== undefined) {
-        hiddenMeshIdsRef.current = patch.hiddenMeshIds;
-        setHiddenMeshIds(patch.hiddenMeshIds);
-      }
       if (patch.lockedMeshIds !== undefined) {
         lockedMeshIdsRef.current = patch.lockedMeshIds;
         setLockedMeshIds(patch.lockedMeshIds);
@@ -1424,17 +1405,9 @@ export default function App() {
         selectedCurveIdsRef.current = patch.selectedCurveIds;
         setSelectedCurveIds(patch.selectedCurveIds);
       }
-      if (patch.hiddenCurveIds !== undefined) {
-        hiddenCurveIdsRef.current = patch.hiddenCurveIds;
-        setHiddenCurveIds(patch.hiddenCurveIds);
-      }
       if (patch.lockedCurveIds !== undefined) {
         lockedCurveIdsRef.current = patch.lockedCurveIds;
         setLockedCurveIds(patch.lockedCurveIds);
-      }
-      if (patch.deletedMeshIds !== undefined) {
-        deletedMeshIdsRef.current = patch.deletedMeshIds;
-        setDeletedMeshIds(patch.deletedMeshIds);
       }
       if (patch.layers !== undefined) {
         layersRef.current = patch.layers;
@@ -1443,7 +1416,7 @@ export default function App() {
       if ((patch.sceneMeshes || patch.sceneCurves || patch.layers || patch.hiddenMeshIds || patch.hiddenCurveIds ||
            patch.lockedMeshIds || patch.lockedCurveIds) && layersRef.current.some(l=>l.layerHidden || l.layerLocked)) {
         const next = trimLayerOwners(layersRef.current, [...nextScene.sceneMeshes, ...(resultRef.current?.meshes ?? [])],
-          nextScene.sceneCurves, hiddenMeshIdsRef.current, hiddenCurveIdsRef.current, lockedMeshIdsRef.current, lockedCurveIdsRef.current);
+          nextScene.sceneCurves, nextScene.hiddenMeshIds, nextScene.hiddenCurveIds, lockedMeshIdsRef.current, lockedCurveIdsRef.current);
         if (next !== layersRef.current) {
           layersRef.current = next;
           setLayers(next);
