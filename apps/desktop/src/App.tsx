@@ -226,6 +226,7 @@ import { captureBooleanPair, verifiedSolidBooleanResult } from "./app/rhino/bool
 import { MeshCsgEmptyResult } from "./core/geometry/meshCsgEmpty";
 import { captureMeshTargets } from "./app/rhino/meshTargets";
 import { beginFaceCopy } from "./app/rhino/faceCopyEdit";
+import { canonicalPushPullInput } from "./app/rhino/canonicalPushPullInput";
 import { joinMeshes } from "./app/rhino/joinMeshes";
 import { joinOpenLines } from "./app/rhino/joinOpenLines";
 import { EMPTY_WALL_OBSTACLES, type WallScope } from "./app/rhino/wallHole";
@@ -6193,6 +6194,38 @@ export default function App() {
       if (name === "ExportSKP" && exactRegistry.current &&
           !/^(yes|true|1|on)$/i.test((findOptString(parsed.options, ["TessellateExact"]) ?? "").trim())) {
         log("error", "ExportSKP: exact B-Rep solids require TessellateExact=Yes before exporting to SketchUp triangle meshes.");
+        return;
+      }
+      if (name === "PushPull" && __CANONICAL_HANDLES__ && !isTauri &&
+          viewportInteractionProfile() === "rhino" && exactRegistry.current?.projectBodies().canonicalBodies?.length) {
+        const activeFace = subObjectRef.current;
+        const owner = activeFace && exactRegistry.current.get(activeFace.meshId);
+        const zh = rhinoOptionsRef.current.appearance.language === "zh-CN";
+        if (!owner || owner.archive.version !== "canonical") {
+          log("info", zh ? "PushPull：请先用 Ctrl+Shift 选中可见、未锁定的精确顶面。" :
+            "PushPull: Ctrl+Shift-click a visible, unlocked exact top face first.");
+          return;
+        }
+        const input = canonicalPushPullInput(parsed, rhinoOptionsRef.current.units);
+        if (input.kind !== "preview") {
+          log("info", input.kind === "unsupportedMode"
+            ? (zh ? "PushPull：精确实体只支持移动顶面，不支持网格挤出模式。" :
+                "PushPull: exact solids support moving the top face, not mesh extrusion mode.")
+            : input.kind === "interactiveOnly"
+            ? (zh ? "PushPull：精确编辑需要在预览中手动确认。" :
+                "PushPull: exact editing requires confirmation in the preview.")
+            : (zh ? "PushPull：请输入非零有符号距离，例如 PushPull -250mm。" :
+                "PushPull: enter a nonzero signed distance, for example PushPull -250mm."));
+          return;
+        }
+        await dispatchExact(input.command, {
+          read: () => {
+            const scope = readExact();
+            // An old Rhino preview must not acquire authority after a profile switch.
+            return isCurrentViewportGesture(toolGeneration) ? scope : {...scope,busy:true};
+          },
+          log, commit,
+        });
         return;
       }
       if (exactRegistry.current && !/^(Undo|Redo|Save|SaveAs|Open|What|Volume|Area|Top|Front|Right|Perspective|ZoomExtents|Zoom|SelAll|SelNone|Lock|Unlock|UnlockAll|Hide|Show|ExportSKP)$/i.test(name)) {
@@ -12296,6 +12329,7 @@ export default function App() {
       selectedNodeId,
       handleExportCad,
       handleExportSkp,
+      dispatchExact, readExact, isTauri,
       doRedo,
       doUndo,
       finishCreatedCurve,
