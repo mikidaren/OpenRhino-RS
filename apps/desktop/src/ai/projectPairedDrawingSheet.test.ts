@@ -72,3 +72,10 @@ it("does not approve a contradictory relative height even when both levels are m
   expect(firstSheetQuestion(projected)).toBe("height-conflict");
   expect(projected.height.kind).toBe("conflict");
 });
+
+it("cannot treat an infinite relative height as confirmed",()=>{
+  const levels=[section.levels[0],{...section.levels[1],aboveBaseM:Infinity}];
+  const projected=projectPairedDrawingSheet({...report,section:{...section,levels}});
+  expect(firstSheetQuestion(projected)).toBe("height");
+  expect(projected.height.kind).toBe("missing");
+});

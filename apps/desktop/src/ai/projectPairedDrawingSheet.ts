@@ -74,7 +74,7 @@ export function projectPairedDrawingSheet(report:PairedDrawingReport):DrawingShe
       const to=refs(top.witnesses,"上标高 / Top level");
       const basePlanId=base.id+":plan",topPlanId=top.id+":plan";
       // Do not choose an arbitrary storey from a sheet or accept two unrelated levels.
-      if(baseMetres!==null && topMetres!==null && base.aboveBaseM===0 && top.aboveBaseM!==null && top.aboveBaseM>0 &&
+      if(baseMetres!==null && topMetres!==null && base.aboveBaseM===0 && top.aboveBaseM!==null && Number.isFinite(top.aboveBaseM) && top.aboveBaseM>0 &&
         planIds.includes(basePlanId) && planIds.includes(topPlanId) && planIds.length===2 &&
         from.length && to.length && Number.isFinite(topMetres-baseMetres) && topMetres>baseMetres) {
         const delta=topMetres-baseMetres;
