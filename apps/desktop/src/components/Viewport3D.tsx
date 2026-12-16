@@ -8,7 +8,7 @@ import { inferSketchPencilAxis, pencilAxisGridPoint, PENCIL_AXIS_COLORS, visible
 import { PointerOwner } from "../viewport/pointerOwner";
 import { isCurrentViewportGesture, subscribeViewportInteractionTransition, viewportInteractionGeneration, viewportInteractionProfile } from "../rhino/interactionPreference";
 import { createWorkspaceGroupClickSeries } from "../rhino/workspaceInteractionDraft";
-import { isFaceCopyGrip, type FaceCopyGripLease } from "../viewport/faceCopyGrip";
+import { faceCopyOffset, isFaceCopyGrip, type FaceCopyGripLease } from "../viewport/faceCopyGrip";
 import { surfaceExtrudeAxisMask, type SurfaceExtrudeAxis, type SurfaceExtrudeHost, type SurfaceExtrudeLease } from "../viewport/surfaceExtrude";
 import { singleExtrudeProfile } from "../app/rhino/curveExtrudeSelection";
 import { canSketchPullReplace } from "../viewport/sketchKeys";
@@ -651,7 +651,7 @@ export default function Viewport3D({
     /* Extrude-dot drags feed an explicit distance (pivot stays put). */
     explicit?: boolean;
     edit?: PushPullEdit | ExactNormalDrag;
-    normalArrowFace?: SubObjectSelection;
+    moveArrowFace?: SubObjectSelection;
     /** Even a refused copy owns the gesture and cannot become PushPull on release. */
     copy?: { face: SubObjectSelection; lease: FaceCopyGripLease | null };
   }>({
@@ -2312,7 +2312,9 @@ export default function Viewport3D({
       const label = copy.lease?.isCurrent()
         ? (zh ? "复制面 · 仅距离预览" : "Copy face · distance only")
         : (zh ? "此面不能复制" : "Face copy unavailable");
-      showFaceDistanceGuide(sub, distance, normal, label);
+      const offset = pivot.position.clone().sub(dragState.startCentroid);
+      const length = offset.length();
+      showFaceDistanceGuide(sub, length, length > 0 ? offset.normalize() : normal, label);
       return;
     }
     if (!edit || previewFrame.current !== null) return;
@@ -2444,9 +2446,9 @@ export default function Viewport3D({
 
   function latchFaceCopy() {
     const drag = subObjectDragRef.current;
-    if (!drag.active || !drag.normalArrowFace) return false;
+    if (!drag.active || !drag.moveArrowFace) return false;
     if (drag.copy) return true;
-    const face = drag.normalArrowFace;
+    const face = drag.moveArrowFace;
     // Latch first, including a rejected host lease. There is no PushPull fallback.
     const copy: { face: SubObjectSelection; lease: FaceCopyGripLease | null } = { face, lease: null };
     drag.copy = copy;
@@ -2494,7 +2496,7 @@ export default function Viewport3D({
       subObjectDragRef.current = {
         edit: !(copyFace && altDown) && mesh
           ? callbacksRef.current.onBeginPushPull?.(sub0, extrude, mesh, normalArrow) : undefined,
-        normalArrowFace: copyFace ? sub0 : undefined,
+        moveArrowFace: copyFace ? sub0 : undefined,
         active: true,
         startCentroid: new THREE.Vector3(...sub0.centroid),
         distance: 0,
@@ -2614,7 +2616,8 @@ export default function Viewport3D({
     if (subObjectDragRef.current.active) {
       const sub = subObjectRef.current;
       const pivot = pivotRef.current;
-      const { distance, edit, copy } = subObjectDragRef.current;
+      const { distance, edit, copy, startCentroid } = subObjectDragRef.current;
+      const copyOffset = copy && pivot && faceCopyOffset(startCentroid.toArray() as Pt, pivot.position.toArray() as Pt);
       // The last pointer sample may still be waiting for its animation frame.
       if (previewFrame.current !== null && distance !== 0 && edit && !("release" in edit)) edit.preview(distance);
       subObjectDragRef.current = { active: false, startCentroid: new THREE.Vector3(), distance: 0 };
@@ -2636,7 +2639,7 @@ export default function Viewport3D({
       updateControlsEnabled();
       if (copy) {
         const { lease } = copy;
-        if (lease && Number.isFinite(distance) && Math.abs(distance) > 1e-4 && lease.isCurrent()) lease.commit(distance);
+        if (lease && copyOffset && lease.isCurrent()) lease.commit(copyOffset);
         else lease?.cancel();
         return;
       }
