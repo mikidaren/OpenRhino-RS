@@ -764,11 +764,12 @@ function parseEntityGroups(
           i++;
         }
         if (i + 1 < groups.length && groups[i + 1].name === "SEQEND") i++;
-        // Only straight, ordinary block paths can use the vertex transform.
+        // A bulge can use the local XY plane only at a single elevation.
         if (block) {
           const reason = flags & (16 | 64) ? "mesh" : flags & (2 | 4) ? "fit" :
             !(flags & 8) && !horizontal ? "tilted OCS" :
-            poly.vertices.some(v => v.bulge) ? "bulge" : "";
+            poly.vertices.some(v => v.bulge) &&
+            ((flags & 8) || poly.vertices.some(v => v.p[2] !== poly.vertices![0].p[2])) ? "bulge" : "";
           if (reason) {
             warnings.push(`Skipped unsupported POLYLINE ${reason} in block "${block}".`);
             continue;
@@ -868,7 +869,7 @@ function transformEntity(e: CadEntity, fn: (p: P3) => P3, direction: (v: P3) => 
   if (e.lwPlane) {
     const { origin, u, v } = e.lwPlane;
     out.lwPlane = { origin: fn(origin), u: direction(u), v: direction(v) };
-  } else if (e.kind === "LWPOLYLINE" && e.vertices?.some(v => v.bulge)) {
+  } else if ((e.kind === "LWPOLYLINE" || e.kind === "POLYLINE") && e.vertices?.some(v => v.bulge)) {
     // A bulge describes a circular arc in block space. Reconstructing it
     // from mapped endpoints reverses mirrored arcs and loses unequal scale.
     out.lwPlane = {
