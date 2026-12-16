@@ -1517,6 +1517,10 @@ export default function App() {
   );
 
   const optionsDocumentSession=documentStore.session,optionsDocumentRevision=documentStore.revision;
+  const graphHistoryOwner = useMemo(() => ({
+    get session() { return documentStore.session; },
+    get graph() { return graphRef.current; },
+  }), [documentStore, graphRef]);
   const applyRhinoOptionsFromUi=useMemo(
     ()=>prepareModelOptionsUiChange(documentStore,units=>commit({modelUnits:units}),setRhinoOptions),
     [documentStore,optionsDocumentSession,optionsDocumentRevision,commit,setRhinoOptions],
@@ -15579,6 +15583,7 @@ export default function App() {
               <Suspense fallback={null}>
               <BlueprintCanvas
                 graph={graph}
+                graphHistoryOwner={graphHistoryOwner}
                 catalog={catalog}
                 result={result}
                 selectedNodeId={selectedNodeId}

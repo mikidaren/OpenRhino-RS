@@ -3,7 +3,7 @@ import { nodeDiagnostics } from "../core/blueprint/nodeDiagnostics";
 import { isLengthField, parseLengthDraft } from "../core/blueprint/lengthDraft";
 import { isEmptyCurveSlot } from "../core/blueprint/fillCurveSlot";
 import { connectSingleInput } from "../core/blueprint/connectSingleInput";
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { flushSync } from "react-dom";
 import {
   Copy,
@@ -1215,6 +1215,8 @@ export interface BlueprintCanvasProps {
      onCommentGroupsChange; when omitted, groups stay local UI state. */
   commentGroups?: BlueprintCommentGroup[];
   onCommentGroupsChange?: (groups: BlueprintCommentGroup[]) => void;
+  /** Session and graph both read synchronously across native project replacement. */
+  graphHistoryOwner?: { readonly session: object; readonly graph: BlueprintGraph };
   /* Q-23B: a .gh/.ghx file was imported via the toolbar button or by
      dropping it on the canvas. When provided, the parent owns applying
      the result (graph + comment groups + immediate compile); otherwise
@@ -1484,14 +1486,35 @@ export default function BlueprintCanvas(props: BlueprintCanvasProps) {
   useEffect(() => cancelPendingViewportCommit, [cancelPendingViewportCommit]);
 
   /* Undo/redo history: snapshots of the graph before each change burst. */
+  const graphHistoryOwner = props.graphHistoryOwner;
+  const documentDomain = graphHistoryOwner?.session;
+  const historyDomainRef = useRef(documentDomain);
   const [history, setHistory] = useState<BlueprintHistoryState>(() => createBlueprintHistory());
   const historyRef = useRef(history);
   historyRef.current = history;
   const applyingHistoryRef = useRef(false);
   const lastGraphRef = useRef(graph);
   const lastHistoryPushAtRef = useRef(0);
+  const ownsHistory = useCallback(() =>
+    graphHistoryOwner?.session === documentDomain && historyDomainRef.current === documentDomain &&
+    (!graphHistoryOwner || graphHistoryOwner.graph === graphRef.current),
+  [documentDomain, graphHistoryOwner]);
+
+  useLayoutEffect(() => {
+    if (historyDomainRef.current === documentDomain || graphHistoryOwner?.session !== documentDomain) return;
+    historyDomainRef.current = documentDomain;
+    // The store's new session may render before React publishes the new graph.
+    lastGraphRef.current = graphHistoryOwner?.graph ?? graph;
+    lastHistoryPushAtRef.current = Number.NEGATIVE_INFINITY;
+    applyingHistoryRef.current = false;
+    const empty = createBlueprintHistory();
+    historyRef.current = empty;
+    setHistory(empty);
+    setSelected(null);
+  }, [documentDomain, graph, graphHistoryOwner, setSelected]);
 
   const undoBlueprint = useCallback(() => {
+    if (!ownsHistory()) return;
     const { history: nextHistory, graph: previous } = undoBlueprintSnapshot(
       historyRef.current,
       graphRef.current,
@@ -1502,9 +1525,10 @@ export default function BlueprintCanvas(props: BlueprintCanvasProps) {
     setHistory(nextHistory);
     onGraphChangeRef.current(cloneBlueprintGraph(previous));
     setSelected(null);
-  }, [setSelected]);
+  }, [ownsHistory, setSelected]);
 
   const redoBlueprint = useCallback(() => {
+    if (!ownsHistory()) return;
     const { history: nextHistory, graph: next } = redoBlueprintSnapshot(
       historyRef.current,
       graphRef.current,
@@ -1515,7 +1539,7 @@ export default function BlueprintCanvas(props: BlueprintCanvasProps) {
     setHistory(nextHistory);
     onGraphChangeRef.current(cloneBlueprintGraph(next));
     setSelected(null);
-  }, [setSelected]);
+  }, [ownsHistory, setSelected]);
 
   const duplicateNode = useCallback(
     (nodeId?: string | null) => {
@@ -1782,6 +1806,7 @@ export default function BlueprintCanvas(props: BlueprintCanvasProps) {
      a single Undo returns to the state before the gesture, not to an
      intermediate keystroke. Undo/redo-applied graphs are skipped. */
   useEffect(() => {
+    if (!ownsHistory() || (graphHistoryOwner && graphHistoryOwner.graph !== graph)) return;
     const previous = lastGraphRef.current;
     if (applyingHistoryRef.current) {
       applyingHistoryRef.current = false;
@@ -1794,7 +1819,7 @@ export default function BlueprintCanvas(props: BlueprintCanvasProps) {
     if (now - lastHistoryPushAtRef.current < 500) return;
     lastHistoryPushAtRef.current = now;
     setHistory((h) => pushBlueprintSnapshot(h, previous));
-  }, [graph]);
+  }, [graph, graphHistoryOwner, ownsHistory]);
 
   const updateNodeParam = useCallback((nodeId: string, pinId: string, value: PinValue, mode?: "scrub") => {
     const g = graphRef.current;
@@ -2859,7 +2884,7 @@ export default function BlueprintCanvas(props: BlueprintCanvasProps) {
           className="bp-btn"
           style={{ padding: "3px 7px", fontSize: 11 }}
           onClick={undoBlueprint}
-          disabled={history.past.length === 0}
+          disabled={!ownsHistory() || history.past.length === 0}
           title="Undo (Ctrl+Z)"
           aria-label="Undo"
         >
@@ -2870,7 +2895,7 @@ export default function BlueprintCanvas(props: BlueprintCanvasProps) {
           className="bp-btn"
           style={{ padding: "3px 7px", fontSize: 11 }}
           onClick={redoBlueprint}
-          disabled={history.future.length === 0}
+          disabled={!ownsHistory() || history.future.length === 0}
           title="Redo (Ctrl+Y)"
           aria-label="Redo"
         >
