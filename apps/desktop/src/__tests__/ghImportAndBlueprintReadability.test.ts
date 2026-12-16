@@ -1,3 +1,6 @@
+import { evaluateGraphLocal } from "../core/blueprint/localEval";
+import { resolveBlueprintBake } from "../core/blueprint/bakeOwnership";
+import { deserializeTomo3DProject, serializeTomo3DProjectStrict } from "../core/projectIO";
 import { describe, expect, it } from "vitest";
 import { buildCatalog, bv, fv, iv, sv, vecPin } from "../core/blueprint/catalog";
 import {
@@ -453,6 +456,70 @@ describe("parseGhxString component mapping and parameters", () => {
 /* ------------------------------------------------------------------ */
 
 describe("parseGhxString wire resolution", () => {
+  it("preserves live Grasshopper Range step counts through evaluation, bake preview, and cold project roundtrip", () => {
+    const range = `<Object type="Range"><Container>${itemsXml([
+      ["InstanceGuid", G_CIRCLE], ["Name", "Nums"], ["Domain", "0,5"],
+    ])}<Inputs><Param name="Domain" nickname="D"></Param>
+      <Param name="Steps" nickname="N"><Source>${G_SLIDER}</Source></Param></Inputs>
+      <Outputs><Param name="Range" nickname="R"></Param></Outputs></Container></Object>`;
+    const { graph } = parseGhxString(ghx(sliderObject(G_SLIDER, { min:0, max:10, value: 4 }) + range));
+    expect(graph.wires.find(w => w.from_node === G_SLIDER && w.to_node === G_CIRCLE)?.to_pin).toBe("count");
+    expect(graph.nodes.find(n => n.id === G_CIRCLE)?.params.count_is_steps).toEqual(bv(true));
+    graph.nodes.push(
+      {id:"square",kind:"list.eval_expr",position:[0,0],params:{expr:sv("t*t")}},
+      {id:"points",kind:"list.make_vec3",position:[0,0],params:{}},
+      {id:"curve",kind:"list.polyline_from_points",position:[0,0],params:{}},
+    );
+    graph.wires.push(
+      {id:"x",from_node:G_CIRCLE,from_pin:"values",to_node:"points",to_pin:"xs"},
+      {id:"square_t",from_node:G_CIRCLE,from_pin:"values",to_node:"square",to_pin:"values"},
+      {id:"y",from_node:"square",from_pin:"values",to_node:"points",to_pin:"ys"},
+      {id:"poly",from_node:"points",from_pin:"points",to_node:"curve",to_pin:"points"},
+    );
+    const assertPreview=(blueprint:BlueprintGraph, coords:number[])=>{
+      const result = evaluateGraphLocal(blueprint);
+      const bake = resolveBlueprintBake({ result, revision:1 }, result, { kind:"node", nodeId:"curve", revision:1 });
+      expect(bake.ok && bake.curves[0].points.map(p=>p.x)).toEqual(coords);
+    };
+    assertPreview(graph,[0,1.25,2.5,3.75,5]);
+    const reopened=deserializeTomo3DProject(serializeTomo3DProjectStrict({blueprint:graph}));
+    expect(reopened.ok).toBe(true);
+    if(!reopened.ok) throw Error(reopened.error);
+    const {blueprint}=reopened.project;
+    assertPreview(blueprint,[0,1.25,2.5,3.75,5]);
+    const slider=blueprint.nodes.find(n=>n.id===G_SLIDER)!;
+    slider.params.value=fv(2);
+    assertPreview(blueprint,[0,2.5,5]);
+    for(const invalid of [0,-2,2.25,100000]) {
+      slider.params.value=fv(invalid);
+      const result=evaluateGraphLocal(blueprint);
+      expect(result.diagnostics.some(d=>d.severity==="error"&&d.node_id===G_CIRCLE)).toBe(true);
+      expect(resolveBlueprintBake({result,revision:2},result,{kind:"all",revision:2})).toEqual({ok:false,reason:"failed"});
+    }
+  });
+
+  it("refuses to attach a wired Grasshopper Range Domain to a misleading scalar port", () => {
+    const range = `<Object type="Range"><Container>${itemsXml([
+      ["InstanceGuid", G_CIRCLE], ["Name", "Nums"], ["Domain", "0,5"],
+    ])}<Inputs><Param name="Domain" nickname="D"><Source>${G_SLIDER}</Source></Param></Inputs>
+      <Outputs><Param name="Range" nickname="R"></Param></Outputs></Container></Object>`;
+    const {graph,warnings}=parseGhxString(ghx(sliderObject(G_SLIDER,{value:4})+range));
+    expect(graph.wires.some(w=>w.to_node===G_CIRCLE)).toBe(false);
+    expect(warnings.join(" ")).toMatch(/Domain must be literal/);
+  });
+
+  it("does not reinterpret a nonnumeric upstream graph as Grasshopper Range steps", () => {
+    const range = `<Object type="Range"><Container>${itemsXml([
+      ["InstanceGuid", G_CIRCLE], ["Name", "Nums"], ["Domain", "0,5"], ["Steps", "4"],
+    ])}<Inputs><Param name="Steps" nickname="N"><Source>${G_BOX}</Source></Param></Inputs>
+      <Outputs><Param name="Range" nickname="R"></Param></Outputs></Container></Object>`;
+    const {graph,warnings}=parseGhxString(ghx(boxObject(G_BOX)+range));
+    expect(graph.wires.some(w=>w.to_node===G_CIRCLE)).toBe(false);
+    expect(graph.nodes.find(n=>n.id===G_CIRCLE)?.params.count).toEqual(iv(5));
+    expect(graph.nodes.find(n=>n.id===G_CIRCLE)?.params.count_is_steps).toBeUndefined();
+    expect(warnings.join(" ")).toMatch(/expected a single numeric source/);
+  });
+
   it("resolves a Param Source GUID (object GUID) into a Wire", () => {
     const result = parseGhxString(
       ghx(

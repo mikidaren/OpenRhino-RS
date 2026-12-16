@@ -144,7 +144,7 @@ const ALIAS_TABLE: Array<[string, string]> = [
   ["ss", "SelLast"],
   ["U", "Undo"],
   ["unls", "UnlockSelected"],
-  ["view", "ViewCaptureToFile"],
+  ["view", "View"],
   ["W", "SelWindow"],
   ["xyz", "SetPt"],
   ["Z", "Zoom"],
