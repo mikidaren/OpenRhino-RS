@@ -24,14 +24,14 @@ it("a spread config cannot forward authorization to a different target", async (
     if (JSON.stringify(req.headers).includes(placeholder)) oldAuth++;
     throw Error("synthetic");
   });
-  await generateTomoAiPlan("Box",{...a,baseUrl:"https://b.invalid/v1"},[],undefined,()=>true);
+  await generateTomoAiPlan("Create a schematic massing",{...a,baseUrl:"https://b.invalid/v1"},[],undefined,()=>true);
   expect(oldAuth).toBe(0);
 });
 
 it("binds authorization to one provider, URL and account; offline and reload never send", async () => {
   let requests = 0, oldToB = 0, authorizedA = 0, leaked = 0;
   const approve = () => true;
-  const request = (c:typeof a) => generateTomoAiPlan("Box",c,[],"private-scene",approve);
+  const request = (c:typeof a) => generateTomoAiPlan("Create a schematic massing",c,[],"private-scene",approve);
   const session = () => change(change({...a,apiKey:""},{accountId:"A"}),{apiKey:placeholder});
   vi.stubGlobal("fetch",async (url:string,opts:RequestInit)=>{
     requests++;
@@ -52,7 +52,7 @@ it("binds authorization to one provider, URL and account; offline and reload nev
     await request(next);
   }
   await request(defaultTomoAiConfig());
-  await generateTomoAiPlan("Box",session(),[],undefined,()=>false);
+  await generateTomoAiPlan("Create a schematic massing",session(),[],undefined,()=>false);
   const changed = session();changed.baseUrl="https://b.invalid";
   await request(changed);
   const data = new Map<string,string>();
@@ -68,7 +68,7 @@ it("drops late responses after account changes and keeps the local planner avail
   vi.stubGlobal("fetch", () => new Promise(resolve => {
     finish = () => resolve({ok:true,json:async()=>({choices:[{message:{content:"Sphere 999"}}]})});
   }));
-  const pending = generateTomoAiPlan("a simple house",cfg,[],undefined,()=>true);
+  const pending = generateTomoAiPlan("Create a schematic massing",cfg,[],undefined,()=>true);
   change(cfg,{accountId:"B"});
   finish();
   const plan = await pending;
@@ -83,7 +83,7 @@ it("requires per-send consent even for anonymous gateways; never sends imported 
     return {ok:true,json:async()=>({choices:[{message:{content:"Box 1 2 3"}}]})};
   });
   const cfg = {...defaultTomoAiConfig("magpie"),baseUrl:"https://b.invalid"};
-  const custom = {...BUILTIN_TOMO_SKILLS[0],triggers:["custom-match"],instructions:"private-skill"};
+  const custom = {...BUILTIN_TOMO_SKILLS[0],source:"imported" as const,triggers:["custom-match"],instructions:"private-skill"};
   await generateTomoAiPlan("custom-match",cfg,[custom],"private-scene");
   expect(requests).toBe(0);
   await generateTomoAiPlan("custom-match",cfg,[custom],"private-scene",() => true);

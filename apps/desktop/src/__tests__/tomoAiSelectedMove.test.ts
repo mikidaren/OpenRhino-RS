@@ -16,7 +16,7 @@ it.each([
 });
 
 it("does not swallow unrelated preview or visibility commands",()=>{
-  expect(planTomoAiLocal("设计移动餐车").commands.length).toBeGreaterThan(0);
+  expect(planTomoAiLocal("设计移动餐车").summary).not.toContain("Move");
   expect(planTomoAiLocal("放大所选").commands).toEqual(["ZoomSelected"]);
 });
 

@@ -289,14 +289,14 @@ describe("Wave P4G — TOMO AI (MikiRhino)", () => {
   });
 
   it("generateTomoAiPlan works offline with the local provider", async () => {
-    const plan = await generateTomoAiPlan("a simple house", defaultTomoAiConfig("local"));
+    const plan = await generateTomoAiPlan("Create a schematic massing", defaultTomoAiConfig("local"));
     expect(plan.commands.length).toBeGreaterThan(0);
   });
 
   it("generateTomoAiPlan falls back gracefully when deepseek has no API key", async () => {
     const config = defaultTomoAiConfig("deepseek");
     (config as unknown as { apiKey: string }).apiKey = "";
-    const plan = await generateTomoAiPlan("a simple house", config);
+    const plan = await generateTomoAiPlan("Create a schematic massing", config);
     expect((plan as unknown as { usedFallback?: boolean }).usedFallback).toBe(true);
   });
 });
