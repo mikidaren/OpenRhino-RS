@@ -1,3 +1,4 @@
+mod box_side;
 mod opening;
 mod split_history;
 use super::*;

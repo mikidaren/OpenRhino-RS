@@ -1,4 +1,4 @@
-import { matchesResize } from "../../api/canonicalResize";
+import { resizeReceipt, sameResizePlane } from "../../api/canonicalResize";
 import { CanonicalHandles, type HandleDisplay, type HandleDocument, type HandleHost } from "../../api/canonicalHandles";
 import type { CanonicalPlane } from "../../api/canonicalKernel";
 import type { TriMeshData } from "../../types/blueprint";
@@ -9,13 +9,8 @@ import { pickedFaceId, worldView } from "./prismPilot";
 
 type Client = Pick<CanonicalHandles,"preview"|"commit"|"close">;
 type Plane = CanonicalPlane;
-function samePlane(a:Plane,b:Plane) {
-  return (["origin","x_axis","y_axis","normal"] as const).every(k=>
-    (["x","y","z"] as const).every(c=>Number.isFinite(a[k][c]) && a[k][c]===b[k][c]));
-}
-
 function sameDisplay(a:HandleDisplay,b:HandleDisplay) {
-  return a.volume===b.volume && samePlane(a.placement,b.placement) &&
+  return a.volume===b.volume && sameResizePlane(a.placement,b.placement) &&
     a.triangleFaceIds.length===b.triangleFaceIds.length && a.triangleFaceIds.every((id,i)=>b.triangleFaceIds[i]===id) &&
     (["positions","normals","indices","edges"] as const).every(k=>{
       const x=a.mesh[k],y=b.mesh[k];
@@ -90,7 +85,7 @@ function resizeLease(command:string,host:Host,live:()=>boolean,
   const base:HandleDocument=idle?.base ?? Object.freeze({documentId:"resize",revision,schemaVersion:5,canonicalBodies:Object.freeze(graphs)});
   let closed=false, confirming=false, writing=false;
   let published:HandleDocument|undefined;
-  let receipt:{display:Awaited<ReturnType<Client["preview"]>>;distance:number}|undefined;
+  let receipt:{display:Awaited<ReturnType<Client["preview"]>>;edit:NonNullable<ReturnType<typeof resizeReceipt>>}|undefined;
   function current() {
     const s=host.read();
     return !closed && !published && live() && session===s.session && revision===s.revision &&
@@ -108,8 +103,8 @@ function resizeLease(command:string,host:Host,live:()=>boolean,
     },
     compareAndSwap(expected,id,patch) {
       if(!confirming || !receipt || expected!==base || id!==shellId || !current() ||
-          !sameDisplay(receipt.display,patch) || !samePlane(patch.placement,patch.body.placement) ||
-          !matchesResize(graph,patch.body,faceId,receipt.distance) ||
+          !sameDisplay(receipt.display,patch) || !sameResizePlane(patch.placement,patch.body.placement) ||
+          !receipt.edit.matches(patch.body) ||
           !patch.triangleFaceIds.every(f=>patch.body.shell.faces.includes(f))) return false;
       const staged=target.stage({mesh:projection(source,patch),owner:{archive:{version:"canonical",body:patch.body},
         shellId,volume:patch.volume,triangleFaceIds:patch.triangleFaceIds}},"workerAck");
@@ -135,9 +130,10 @@ function resizeLease(command:string,host:Host,live:()=>boolean,
       // committed body. Never allow confirmation while it is superseded.
       receipt=undefined;
       const display=await client.preview(shellId,faceId,next);
-      if(!current() || !samePlane(display.placement,graph.placement) ||
+      const edit=resizeReceipt(graph,faceId,next);
+      if(!current() || !edit || !sameResizePlane(display.placement,edit.placement) ||
           !display.triangleFaceIds.every(f=>graph.shell.faces.includes(f))) throw Error("Invalid resize display.");
-      receipt={display,distance:next};
+      receipt={display,edit};
       return {message:"Rust B-Rep · "+display.volume+" m³ · "+faceId,
         patch:{sceneMeshes:replaceExactMesh(meshes,projection(source,display))}};
     },

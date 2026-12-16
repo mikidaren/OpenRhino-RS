@@ -35,6 +35,19 @@ pub(super) struct Trace<'a> {
     signatures: BTreeMap<Vec<RingKey>, &'a str>,
 }
 
+impl Trace<'_> {
+    // Directed loop starts were resolved from oriented coedges by trace().
+    pub(super) fn simple_rings(&self) -> impl Iterator<Item = (&str, Option<&[Point]>)> + '_ {
+        self.faces.iter().map(|f| {
+            let corners = match f.loops.as_slice() {
+                [rim] if !rim.inner => Some(rim.corners.as_slice()),
+                _ => None,
+            };
+            (f.face_id, corners)
+        })
+    }
+}
+
 fn require(test: bool) -> Result<()> {
     test.then_some(()).ok_or(InvalidShell)
 }
