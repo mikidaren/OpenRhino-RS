@@ -227,6 +227,7 @@ import { MeshCsgEmptyResult } from "./core/geometry/meshCsgEmpty";
 import { captureMeshTargets } from "./app/rhino/meshTargets";
 import { beginFaceCopy } from "./app/rhino/faceCopyEdit";
 import { canonicalPushPullInput } from "./app/rhino/canonicalPushPullInput";
+import { rhinoFaceEditOwner } from "./app/rhino/faceEditOwner";
 import { joinMeshes } from "./app/rhino/joinMeshes";
 import { joinOpenLines } from "./app/rhino/joinOpenLines";
 import { EMPTY_WALL_OBSTACLES, type WallScope } from "./app/rhino/wallHole";
@@ -2960,7 +2961,12 @@ export default function App() {
 
   const startFaceEdit = useCallback((sub: SubObjectSelection, extrude: boolean, hit?: TriMeshData, normalArrow=false) => {
     try {
-      if (exactRegistry.current) {
+      const registry = exactRegistry.current;
+      // Only the typed Rhino path is opted in here. Gumball and SU keep
+      // their respective existing owner/gesture protocols.
+      const ordinaryMixed = !hit && viewportInteractionProfile() === "rhino" &&
+        registry?.scope === "mixed" && rhinoFaceEditOwner(sub, registry) === "ordinary";
+      if (registry && !ordinaryMixed) {
         if(!hit || !normalArrow) throw Error("Use ExactResize distance (m).");
         return beginExactNormal({read:readExact,log,commit},sub,hit,extrude);
       }
@@ -3208,10 +3214,11 @@ export default function App() {
       setRightDockOpen(true);
       setDockTab("properties");
       const kindLabel = sub.kind === "face" ? "Face" : sub.kind === "edge" ? "Edge" : "Vertex";
-      const archiveVersion=exactRegistry.current?.get(sub.meshId)?.archive.version;
+      const selectedOwner=exactRegistry.current?.get(sub.meshId);
+      const archiveVersion=selectedOwner?.archive.version;
       log(
         "result",
-        exactRegistry.current ? "Sub-object selected: " + kindLabel + " · ExactResize " +
+        selectedOwner ? "Sub-object selected: " + kindLabel + " · ExactResize " +
           (archiveVersion===4 || archiveVersion==="canonical" ? "+0.05" : "-1") + " Preview (m)" :
           `Sub-object selected: ${kindLabel} (Area ${fmt2(sub.area)} m²) — drag Gumball normal or run PushPull / Inset.`,
       );
@@ -6196,16 +6203,18 @@ export default function App() {
         log("error", "ExportSKP: exact B-Rep solids require TessellateExact=Yes before exporting to SketchUp triangle meshes.");
         return;
       }
-      if (name === "PushPull" && __CANONICAL_HANDLES__ && !isTauri &&
-          viewportInteractionProfile() === "rhino" && exactRegistry.current?.projectBodies().canonicalBodies?.length) {
-        const activeFace = subObjectRef.current;
-        const owner = activeFace && exactRegistry.current.get(activeFace.meshId);
+      const faceRegistry = exactRegistry.current;
+      const rhinoPushPull = name === "PushPull" && viewportInteractionProfile() === "rhino";
+      const faceRoute = rhinoPushPull ? rhinoFaceEditOwner(subObjectRef.current, faceRegistry) : undefined;
+      const ordinaryMixedPushPull = faceRoute === "ordinary" && faceRegistry?.scope === "mixed";
+      if (faceRoute === "no-face" && faceRegistry?.projectBodies().canonicalBodies?.length) {
         const zh = rhinoOptionsRef.current.appearance.language === "zh-CN";
-        if (!owner || owner.archive.version !== "canonical") {
-          log("info", zh ? "PushPull：请先用 Ctrl+Shift 选中可见、未锁定的精确顶面。" :
-            "PushPull: Ctrl+Shift-click a visible, unlocked exact top face first.");
-          return;
-        }
+        log("info", zh ? "PushPull：请先用 Ctrl+Shift 选中可见、未锁定的面。" :
+          "PushPull: Ctrl+Shift-click a visible, unlocked face first.");
+        return;
+      }
+      if (faceRoute === "canonical" && __CANONICAL_HANDLES__ && !isTauri) {
+        const zh = rhinoOptionsRef.current.appearance.language === "zh-CN";
         const input = canonicalPushPullInput(parsed, rhinoOptionsRef.current.units);
         if (input.kind !== "preview") {
           log("info", input.kind === "unsupportedMode"
@@ -6228,7 +6237,7 @@ export default function App() {
         });
         return;
       }
-      if (exactRegistry.current && !/^(Undo|Redo|Save|SaveAs|Open|What|Volume|Area|Top|Front|Right|Perspective|ZoomExtents|Zoom|SelAll|SelNone|Lock|Unlock|UnlockAll|Hide|Show|ExportSKP)$/i.test(name)) {
+      if (!ordinaryMixedPushPull && exactRegistry.current && !/^(Undo|Redo|Save|SaveAs|Open|What|Volume|Area|Top|Front|Right|Perspective|ZoomExtents|Zoom|SelAll|SelNone|Lock|Unlock|UnlockAll|Hide|Show|ExportSKP)$/i.test(name)) {
         log("error", name === "ExportSTEP" ? exactStepIssue : "Exact solids: use ExactResize on a picked face; mesh commands disabled.");
         return;
       }
