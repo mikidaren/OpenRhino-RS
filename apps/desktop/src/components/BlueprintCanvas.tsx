@@ -1,3 +1,4 @@
+import { canInsertGuardrailExample,createGuardrailExample } from "../core/blueprint/guardrailExample";
 import { nodeDiagnostics } from "../core/blueprint/nodeDiagnostics";
 import { isLengthField, parseLengthDraft } from "../core/blueprint/lengthDraft";
 import { isEmptyCurveSlot } from "../core/blueprint/fillCurveSlot";
@@ -2801,6 +2802,24 @@ export default function BlueprintCanvas(props: BlueprintCanvasProps) {
           </span>
           Auto-Eval {t(language, "bp.autoEval", "")}
         </button>
+
+        {canInsertGuardrailExample(graph,catalog) && commentGroups.length===0 && (
+          <button
+            type="button"
+            className="bp-btn"
+            disabled={compiling}
+            title={language === "zh-CN" ? "在空白蓝图中载入可编辑栏杆，不烘焙几何" : "Load an editable guardrail into this empty blueprint, without baking geometry"}
+            onClick={() => {
+              const example=createGuardrailExample(graphRef.current,catalog);
+              if(!example || commentGroups.length) return;
+              setSelected(null);
+              onGraphChangeRef.current(example);
+              void onCompile();
+            }}
+          >
+            {language === "zh-CN" ? "栏杆示例" : "Guardrail Example"}
+          </button>
+        )}
 
         {nextUnmapped && (
           <button

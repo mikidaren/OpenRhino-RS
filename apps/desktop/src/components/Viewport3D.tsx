@@ -1,3 +1,4 @@
+import { isPlatformFunctionKey } from "../app/platformKeys";
 import type { Pt } from "../core/geometry/math";
 import { createCadReferenceRenderOwner, type CadReferenceRenderState } from "../viewport/cadReferenceRenderOwner";
 import type { RetainedDxfAssets } from "../cad/retainedDxfArchive";
@@ -2260,7 +2261,7 @@ export default function Viewport3D({
       !!computed.pencilReference || axisLock.current?.source === "reference");
   }
 
-  // F9 can change Grid Snap without moving the mouse. Refresh the same
+  // The Grid Snap toggle can change snapping without moving the mouse. Refresh the same
   // interactive preview and retire Grid-derived tracks, not object guides.
   useLayoutEffect(() => {
     const last = lastHoverPickRef.current;
@@ -3505,16 +3506,24 @@ export default function Viewport3D({
           lodPendingAfterOrbit = false;
           lodLastMs = now;
           lodSettling = false;
-          if (takeLod(now, settledKey, active.camera, h, gfxQualityRef.current)) {
+          const quadViews = layoutRef.current === "4view" ? FOUR_PRESETS.flatMap(preset => {
+            const pane = panes.get(preset);
+            if (!pane) return [];
+            return [{ camera: pane.camera, viewportHeightPx: paneRectForPreset(preset, w, h).height }];
+          }) : [];
+          const lodCamera = quadViews[0]?.camera ?? active.camera;
+          const lodHeight = quadViews[0]?.viewportHeightPx ?? h;
+          if (takeLod(now, settledKey, lodCamera, lodHeight, gfxQualityRef.current)) {
             // LOD owns normal visibility. Preserve its latest decision behind
             // the candidate shell without ever drawing both at once.
             faceMask.current?.restore();
             applySceneLodAndCulling(
               modelRef.current,
-              active.camera,
-              h,
+              lodCamera,
+              lodHeight,
               gfxQualityRef.current,
               new Set(selectedRef.current),
+              quadViews.slice(1),
             );
             faceMask.current?.hide();
           }
@@ -4007,7 +4016,7 @@ export default function Viewport3D({
       packedProofHeld.current?.close();packedProofHeld.current=null;
       const host=packedMixedHeld.current??(packedMixedHeld.current=new PackedMixedCadHost(
         ()=>packedMixedSource.current?.read()??null,sameLegacy,createPackedMixedCadBrowserTransport));
-      // Keep the existing F3 semantics. Index work is independent of real
+      // Keep the existing object snap semantics. Index work is independent of real
       // object snaps being off; a pointer reads the actual aid and scope.
       const scope={...packedProofScope.current,osnapEnabled:true,command:"Line" as const,gridSnap:false};
       if(!host.prepare("1",scope,mixed.receipt)){
@@ -4051,7 +4060,7 @@ export default function Viewport3D({
     const owner=packedProofHeld.current??(packedProofHeld.current=new PackedCadSnapLifecycle(
       ()=>packedProofRead.current?.()??null,sameLegacy,createPackedCadBrowserTransport(),
     ));
-    // Preparing a geometry index is independent of whether F3 is temporarily off.
+    // Preparing a geometry index is independent of whether object snaps are temporarily off.
     // Pointer evaluation, unlike this schedule, always respects the real Osnap toggle.
     const scope={...packedProofScope.current,osnapEnabled:true};
     const stage=owner.start(scope,{lease,curves:extraCurves,hiddenIds:new Set(hiddenCurveIds),editableLinesOnly:true});
@@ -5360,6 +5369,10 @@ export default function Viewport3D({
       if (down?.button === 2 && down.orbitRecords) down.sunOrbitInterrupted = true;
     };
 
+    const onOrbitKey = (event: KeyboardEvent) => {
+      if (!isPlatformFunctionKey(event)) interruptSunOrbit();
+    };
+
     /* Wheel over a pane routes zoom to that pane's camera
        (its OrbitControls does the actual smooth dolly). */
     const onWheelCapture = (e: WheelEvent) => {
@@ -5907,7 +5920,7 @@ export default function Viewport3D({
     window.addEventListener("pointermove", onMove);
     window.addEventListener("pointerup", onUp);
     window.addEventListener("pointercancel", onCancel);
-    window.addEventListener("keydown", interruptSunOrbit, true);
+    window.addEventListener("keydown", onOrbitKey, true);
     window.addEventListener("keydown", onKeyDownGumballCopy);
     window.addEventListener("keyup", onKeyUpGumballCopy);
     window.addEventListener("keyup", onAxisKeyUp);
@@ -5928,7 +5941,7 @@ export default function Viewport3D({
       window.removeEventListener("pointermove", onMove);
       window.removeEventListener("pointerup", onUp);
       window.removeEventListener("pointercancel", onCancel);
-      window.removeEventListener("keydown", interruptSunOrbit, true);
+      window.removeEventListener("keydown", onOrbitKey, true);
       window.removeEventListener("keydown", onKeyDownGumballCopy);
       window.removeEventListener("keyup", onKeyUpGumballCopy);
       window.removeEventListener("keyup", onAxisKeyUp);

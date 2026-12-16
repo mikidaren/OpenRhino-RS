@@ -568,13 +568,11 @@ export const RHINO_COMMAND_CATALOG: RhinoCommandSpec[] = [
     name: "PointsOn", aliases: ["pton", "f10", "controlpoints", "POn"], category: "Edit",
     summary: "Turn on control points of selected NURBS/SubD objects",
     prompt: "PointsOn — select a curve/surface to show its control points",
-    shortcut: "F10",
   }),
   c({
     name: "PointsOff", aliases: ["ptoff", "f11", "POff"], category: "Edit",
     summary: "Turn off control points of selected objects",
     prompt: "PointsOff — hide control points",
-    shortcut: "F11",
   }),
   c({
     name: "NurbsSphere", aliases: ["NurbsSph"], category: "SubD",
@@ -1542,8 +1540,7 @@ export const RHINO_COMMAND_CATALOG: RhinoCommandSpec[] = [
   c({
     name: "Help", aliases: [], category: "Analysis",
     summary: "Show command help and shortcuts",
-    prompt: "Help — list commands, aliases and shortcuts (F1)",
-    shortcut: "F1",
+    prompt: "Help — list commands, aliases and shortcuts",
   }),
 
   // ---- View ----
@@ -1999,27 +1996,23 @@ export const RHINO_COMMAND_CATALOG: RhinoCommandSpec[] = [
   }),
   c({
     name: "Grid", aliases: [], category: "Display",
-    summary: "Toggle the construction grid (F7)",
+    summary: "Toggle the construction grid",
     prompt: "Grid — toggle grid visibility",
-    shortcut: "F7",
   }),
   c({
     name: "Ortho", aliases: ["O"], category: "Display",
-    summary: "Toggle Ortho mode (F8)",
+    summary: "Toggle Ortho mode",
     prompt: "Ortho — toggle ortho snap",
-    shortcut: "F8",
   }),
   c({
     name: "Osnap", aliases: [], category: "Display",
-    summary: "Toggle object snaps (F3)",
+    summary: "Toggle object snaps",
     prompt: "Osnap — toggle object snaps",
-    shortcut: "F3",
   }),
   c({
     name: "Gumball", aliases: [], category: "Display",
-    summary: "Toggle the Gumball manipulation widget (F10)",
+    summary: "Toggle the Gumball manipulation widget",
     prompt: "Gumball — toggle the move/rotate/scale widget",
-    shortcut: "F10",
   }),
   c({
     name: "SetMaterial", aliases: ["pbr", "material"], category: "Render",
