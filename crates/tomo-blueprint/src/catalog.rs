@@ -106,6 +106,17 @@ fn spec(
 }
 
 pub fn node_catalog() -> Vec<NodeSpec> {
+    // Construct one batch at a time. A single debug-build vec of every
+    // spec allocated more than the default Windows executable stack.
+    let mut nodes = core_nodes();
+    nodes.extend(exact_and_architectural_nodes());
+    nodes.extend(edit_and_output_nodes());
+    nodes.extend(research_nodes());
+    nodes
+}
+
+#[inline(never)]
+fn core_nodes() -> Vec<NodeSpec> {
     use NodeCategory::*;
     use PinType::Curve;
     use PinType::*;
@@ -902,6 +913,16 @@ pub fn node_catalog() -> Vec<NodeSpec> {
             ],
             vec![output("geometry", Geometry, empty_geometry())],
         ),
+    ]
+}
+
+#[inline(never)]
+fn exact_and_architectural_nodes() -> Vec<NodeSpec> {
+    use NodeCategory::*;
+    use PinType::Curve;
+    use PinType::*;
+
+    vec![
         // ---- NURBS exact surfaces/solids (pure) -------------------------
         spec(
             "nurbs.cylinder",
@@ -1648,6 +1669,16 @@ pub fn node_catalog() -> Vec<NodeSpec> {
                 output("glass", Geometry, empty_geometry()),
             ],
         ),
+    ]
+}
+
+#[inline(never)]
+fn edit_and_output_nodes() -> Vec<NodeSpec> {
+    use NodeCategory::*;
+    use PinType::Curve;
+    use PinType::*;
+
+    vec![
         // ---- SubD (pure) -------------------------------------------------
         spec(
             "subd.box",
@@ -2343,6 +2374,16 @@ pub fn node_catalog() -> Vec<NodeSpec> {
             ],
             vec![output("exec", Exec, None)],
         ),
+    ]
+}
+
+#[inline(never)]
+fn research_nodes() -> Vec<NodeSpec> {
+    use NodeCategory::*;
+    use PinType::Curve;
+    use PinType::*;
+
+    vec![
         // ---- Rhino V9 curve nodes (pure) --------------------------------
         spec("curve.catenary", "Catenary Curve", NodeCategory::Curve, true,
             "Pure node building a catenary curve between origin and end with the given arc length (tomo_nurbs::nurbs_catenary).",
