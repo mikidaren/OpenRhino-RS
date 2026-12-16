@@ -6,7 +6,7 @@
 // the viewport), `OK` persists via `saveRhinoOptions`, and Reset / Import /
 // Export handle the full defaults JSON round-trip.
 
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import type { CSSProperties, ReactNode } from "react";
 import {
   Building2,
@@ -426,6 +426,7 @@ export default function RhinoOptionsModal({
   const [newAlias, setNewAlias] = useState("");
   const [newMacro, setNewMacro] = useState("");
   const [feedback, setFeedback] = useState<string | null>(null);
+  const dialogRef = useRef<HTMLDivElement>(null);
   const fileRef = useRef<HTMLInputElement | null>(null);
   const aliasTxtFileRef = useRef<HTMLInputElement | null>(null);
   const [gfx, setGfx] = useState<GraphicsQualitySettings>(() => loadGraphicsQuality());
@@ -465,6 +466,15 @@ export default function RhinoOptionsModal({
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
   }, [open, onClose]);
+
+  useLayoutEffect(() => {
+    if (!open) return;
+    const previous = document.activeElement;
+    dialogRef.current?.focus();
+    return () => {
+      if (previous instanceof HTMLElement && previous.isConnected) previous.focus();
+    };
+  }, [open]);
 
   if (!open) return null;
 
@@ -1185,7 +1195,21 @@ export default function RhinoOptionsModal({
 
   return (
     <div style={S.overlay} onPointerDown={(e) => { if (e.target === e.currentTarget) onClose(); }}>
-      <div style={S.dialog} role="dialog" aria-modal="true" aria-label={tr("options.group.rhino", "Rhino Options")}>
+      <div ref={dialogRef} tabIndex={-1} style={S.dialog} role="dialog" aria-modal="true"
+        aria-label={tr("options.group.rhino", "Rhino Options")}
+        onKeyDown={event => {
+          if (event.key !== "Tab") return;
+          const controls = [...event.currentTarget.querySelectorAll<HTMLElement>(
+            'button:not(:disabled), input:not(:disabled), select:not(:disabled), textarea:not(:disabled), a[href], [tabindex="0"]',
+          )].filter(control => control.getClientRects().length > 0);
+          const first = controls[0], last = controls[controls.length - 1];
+          if (!first || !last || (event.shiftKey
+            ? document.activeElement === first || document.activeElement === event.currentTarget
+            : document.activeElement === last)) {
+            event.preventDefault();
+            (event.shiftKey ? last : first)?.focus();
+          }
+        }}>
         <div style={S.header}>
           <div>
             <div style={{ fontSize: "16px", fontWeight: 700 }}>{tr("options.title", "Options")}</div>
