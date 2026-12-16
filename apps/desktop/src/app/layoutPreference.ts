@@ -5,11 +5,11 @@ const key = "tomo.workbench.layout.v1";
 export function readLayoutPreference(): LayoutMode {
   try {
     const mode = localStorage.getItem(key);
-    if (mode === "viewport" || mode === "blueprint") return mode;
+    if (mode === "viewport" || mode === "blueprint" || mode === "split") return mode;
   } catch {
     // Private or sandboxed windows may deny access to storage.
   }
-  return "split";
+  return "viewport";
 }
 
 export function rememberLayoutPreference(mode: LayoutMode): void {
