@@ -25,12 +25,13 @@ it("retains the independent line block; editable ARC wraps 350°→10° and CIRC
   expect(JSON.stringify(result.reference)).not.toContain("Editable");
   const [arc,circle]=result.editable.curves;
   expect([arc.kind,arc.closed,circle.kind,circle.closed]).toEqual(["Arc",false,"Circle",true]);
-  expect([arc.points.length,circle.points.length]).toEqual([33,65]);
+  expect([arc.points.length,circle.points.length]).toEqual([33,64]);
   expect(arc.points[0].y).toBeCloseTo(50000-4*Math.sin(Math.PI/18),9);
   expect(arc.points[16].x).toBeCloseTo(40014,9);
   expect(arc.points[32].y).toBeCloseTo(50000+4*Math.sin(Math.PI/18),9);
   expect(arc.points.every(p=>p.z===3.4)).toBe(true);
-  expect(circle.points[0]).toEqual(circle.points[64]);
+  expect(circle.points[0]).not.toEqual(circle.points[63]);
+  expect(circle.points[32]).toEqual({x:40006,y:50000,z:3.4});
   expect(result.editable.originOffset).toEqual([0,0,0]);
   const round=exportSceneToDxf({curves:result.editable.curves,meshes:[]});
   const reparsed=parseDxfText(round).entities;
