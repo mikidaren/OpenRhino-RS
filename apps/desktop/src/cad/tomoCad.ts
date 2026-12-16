@@ -339,6 +339,8 @@ export interface CadEntity {
 }
 
 export interface CadBlock {
+  /** Present only when every raw definition record is an ordinary LINE. */
+  lineRecordCount?: number;
   name: string;
   basePoint: P3;
   entities: CadEntity[];
@@ -830,7 +832,10 @@ function parseBlocks(blocksSection: Token[], warnings: string[]): Record<string,
   let base: P3 = [0, 0, 0];
   let members: typeof groups = [];
   const flush = () => {
-    if (curName) blocks[curName] = { name: curName, basePoint: base, entities: parseEntityGroups(members, warnings, curName) };
+    if (curName) blocks[curName] = {
+      name: curName, basePoint: base, entities: parseEntityGroups(members, warnings, curName),
+      ...(members.length && members.every(m => m.name === "LINE") ? { lineRecordCount:members.length } : {}),
+    };
     curName = "";
     members = [];
     base = [0, 0, 0];

@@ -163,6 +163,7 @@ import { importArrival, type ImportBounds } from "./cad/importArrival";
 import { mixedGroupPick } from "./rhino/mixedGroupPick";
 import { skpGroups } from "./cad/skpGroups";
 import { allocateCadIds } from "./cad/allocateCadIds";
+import { stageDxfLineBlocks } from "./cad/stageDxfLineBlocks";
 import { releaseLayerIsolation, stageLayerIsolation, type LayerIsolationState } from "./cad/layerIsolation";
 import { readDxf } from "./cad/readDxf";
 import { decodeDxfImport, DXF_ENCODING_ERROR, dxfEncodingGuidance } from "./cad/decodeDxfImport";
@@ -4872,6 +4873,14 @@ export default function App() {
         }
       }
       const arrival = importArrival(res, mergedLayers);
+      const retainedBlocks = import.meta.env.DEV && import.meta.env.VITE_DXF_LINE_BLOCK_PILOT === "1" &&
+        !retain && !assets && !measure && !pilot && /\.dxf$/i.test(fileName)
+        ? stageDxfLineBlocks(parsedDoc,res,mergedLayers,[
+          ...meshes.map(m => m.id), ...deletedMeshIdsRef.current,
+          ...sceneCurvesRef.current.flatMap(c => c.id ? [c.id] : []), ...annotationsRef.current.map(a => a.id),
+          ...groupsRef.current.flatMap(g => [g.name,...g.ids]), ...blocksRef.current.map(b => b.name),
+          ...blockInstancesRef.current.flatMap(b => [b.id,...b.objectIds]),
+        ]) : null;
       // Certify only an ordinary audited import to an empty editable scene.
       // Calibration/retained measures cannot gain packed snap authority here.
       const mixedReceipt=mixedPackedDxfEnabled&&!retain&&!assets&&!measure&&!pilot&&
@@ -4884,6 +4893,8 @@ export default function App() {
       // All newly imported geometry and annotations share one document transaction.
       if (!commit({
         ...(assets ? {cadLineReferences:assets} : {}),
+        ...(retainedBlocks ? {blocks:[...blocksRef.current,...retainedBlocks.blocks],
+          blockInstances:[...blockInstancesRef.current,...retainedBlocks.blockInstances]} : {}),
         layers: mergedLayers,
         sceneMeshes: [...sceneMeshesRef.current, ...res.meshes],
         sceneCurves: mixedReceipt ? res.curves : [...sceneCurvesRef.current, ...res.curves],
@@ -4923,6 +4934,9 @@ export default function App() {
           ? `ImportCAD：按块展开后的全图范围减去 (${offset.join(", ")}) m。`
           : `ImportCAD: subtracted offset (${offset.join(", ")}) m using all model layers after expanding blocks.`);
       }
+      if (retainedBlocks) log("info",zh
+        ? `ImportCAD：已保留 ${retainedBlocks.blockInstances.length} 个可整体移动的重复线段块。`
+        : `ImportCAD: preserved ${retainedBlocks.blockInstances.length} repeated line block placements for whole-block Move.`);
       const pickCount = arrival.selectedMeshIds.length + arrival.selectedCurveIds.length;
       const partial = res.skippedMInsert ? zh
         ? "部分导入：已跳过不支持的阵列块。"
