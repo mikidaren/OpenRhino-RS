@@ -69,6 +69,7 @@ const vec = (p: Pt): Vec3 => ({ x: p[0], y: p[1], z: p[2] });
 const sub = (a: Pt, b: Pt): Pt => [a[0] - b[0], a[1] - b[1], a[2] - b[2]];
 const add = (a: Pt, b: Pt): Pt => [a[0] + b[0], a[1] + b[1], a[2] + b[2]];
 const dist = (a: Pt, b: Pt): number => Math.hypot(a[0] - b[0], a[1] - b[1], a[2] - b[2]);
+export const validRhinoLineLength = (length: number): boolean => Number.isFinite(length) && length > 1e-12;
 const distXY = (a: Pt, b: Pt): number => Math.hypot(a[0] - b[0], a[1] - b[1]);
 const dot = (a: Pt, b: Pt): number => a[0] * b[0] + a[1] * b[1] + a[2] * b[2];
 const fmt = (n: number): string => (Number.isFinite(n) ? n.toFixed(1) : "0.0");
@@ -96,6 +97,13 @@ function centerYes(s: InteractiveSessionState): boolean { return isYes(optVal(s.
 const centerArcDirection=(s:InteractiveSessionState)=>readCenterArcDirection(optVal(s.options,["Direction"]))??"CCW";
 const COPY_TRANSFORM_COMMANDS: readonly string[] = ["Scale1D", "Scale2D", "Scale", "Rotate", "Mirror"];
 function copyYes(s: InteractiveSessionState): boolean { return isYes(optVal(s.options, ["Copy"])); }
+
+function uniformScaleOutcome(s: InteractiveSessionState, pivot: Pt, factor: number): SessionStepOutcome {
+  return commitOut({
+    transformAction: { kind: "scale", targetIds: [...s.selectedTargetIds], scaleFactor: factor, pivot: copyPt(pivot), copy: copyYes(s) },
+    logMessage: `Scale: ×${fmt2(factor)} about (${fmt2(pivot[0])}, ${fmt2(pivot[1])}, ${fmt2(pivot[2])})`,
+  });
+}
 function scale1D(base: Pt, reference: Pt, target: Pt, factor?: string) {
   const length = dist(base, reference);
   if (length < 1e-12) return null;
@@ -183,7 +191,7 @@ function derive(s: InteractiveSessionState): Pick<InteractiveSessionState, "step
     case "Scale":
       if (n === 0) return P(0, "Base point (origin of scale):");
       if (n === 1) return P(1, "Scale factor or first reference point:");
-      return P(2, "Second reference point:");
+      return P(2, s.scaleLengthMode === "factor" ? "Second reference point:" : "Second reference point or target length:");
     case "Scale1D":
       if (n === 0) return P(0, "Base point (origin of 1D scale):");
       if (s.options.__scaleFactor !== undefined) return P(1, "Pick direction for factor ×" + s.options.__scaleFactor + ":");
@@ -506,7 +514,7 @@ function commitFromPoints(s: InteractiveSessionState, pts: Pt[], layer: string):
     case "Line": {
       if (!p1) break;
       const length = dist(p0, p1);
-      if (s.sketchPencil && (!Number.isFinite(length) || length <= 1e-12)) {
+      if (!validRhinoLineLength(length)) {
         return continueOut(cloneSession(s), { logMessage:"Pick a different endpoint." });
       }
       const edge = commitOut({ newCurves: [createCurvePrimitive("line", { from: p0, to: p1 })], logMessage: `${s.sketchPencil ? "SuperLine" : "Line"}: L ${fmt(length)}` });
@@ -547,7 +555,7 @@ function commitFromPoints(s: InteractiveSessionState, pts: Pt[], layer: string):
       if (!p1) break;
       const f = p2 ? dist(p0, p2) / Math.max(dist(p0, p1), 1e-12) : dist(p0, p1);
       if (f <= 1e-12) return cancelOut("Scale cancelled: zero scale factor.");
-      return commitOut({ transformAction: { kind: "scale", targetIds: [...s.selectedTargetIds], scaleFactor: f, pivot: copyPt(p0), copy: copyYes(s) }, logMessage: `Scale: ×${fmt2(f)} about (${fmt2(p0[0])}, ${fmt2(p0[1])}, ${fmt2(p0[2])})` });
+      return uniformScaleOutcome(s, p0, f);
     }
     case "Scale1D": {
       if (!p1) break;
@@ -974,9 +982,11 @@ export function computeInteractivePreview(
     }
     case "Line": {
       if (!p0) break;
+      const length = dist(p0, cursor);
+      if (!session.sketchPencil && !validRhinoLineLength(length)) break;
       out.curves.push(createCurvePrimitive("line", { from: p0, to: cursor }));
       guide(p0, cursor);
-      labelAt(`L ${fmt(dist(p0, cursor))} ∠ ${fmt(angleDeg(sub(cursor, p0)))}°`, cursor);
+      labelAt(`L ${fmt(length)} ∠ ${fmt(angleDeg(sub(cursor, p0)))}°`, cursor);
       break;
     }
     case "Polyline": case "InterpCrv": {
@@ -1462,6 +1472,18 @@ export function applyInteractiveTextInput(
     return applyInteractivePoint(session,point,activeLayer,allMeshes);
   }
 
+  // Once a first reference establishes an original size, a scalar is the
+  // desired length (not a multiplier). A point still follows the path above.
+  if (cmd === "Scale" && session.scaleLengthMode !== "factor" && session.pickedPoints.length === 2) {
+    const [pivot, reference] = session.pickedPoints as [Pt, Pt];
+    const originalLength = dist(pivot, reference);
+    const length = parseModelLength(text, units);
+    const factor = length === null || !(originalLength >= 1e-12) ? NaN : length / originalLength;
+    if (!(factor > 1e-12) || !Number.isFinite(Math.fround(factor)))
+      return continueOut(session, { logMessage: "Enter a positive target length (mm, cm, m, ft or in)." });
+    return uniformScaleOutcome(session, pivot, factor);
+  }
+
   // Only scalar lengths at these stages use document or explicit units.
   const moveLike = (cmd === "Move" || cmd === "Copy" || cmd === "Distance") && session.pickedPoints.length >= 1;
   const height = cmd === "ExtrudeCrv" && session.pickConstraint.kind === "height" ? session.pickConstraint : null;
@@ -1488,8 +1510,7 @@ export function applyInteractiveTextInput(
     }
     if (cmd === "Scale" && session.pickedPoints.length >= 1) {
       if (value <= 0) return continueOut(cloneSession(session), { logMessage: "Scale factor must be positive." });
-      const pivot = session.pickedPoints[0] as Pt;
-      return commitOut({ transformAction: { kind: "scale", targetIds: [...session.selectedTargetIds], scaleFactor: value, pivot: copyPt(pivot), copy: copyYes(session) }, logMessage: `Scale: ×${fmt2(value)} about (${fmt2(pivot[0])}, ${fmt2(pivot[1])}, ${fmt2(pivot[2])})` });
+      return uniformScaleOutcome(session, session.pickedPoints[0] as Pt, value);
     }
     if (cmd === "Scale2D" && session.pickedPoints.length >= 1) {
       const pivot = session.pickedPoints[0] as Pt;
