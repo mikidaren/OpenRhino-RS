@@ -19,7 +19,7 @@ function fixture(options:CadImportOptions={},text=dxf()){
   const batch=captureCadDrawingBatch(store.session,"floor.dxf",doc,options,result);
   const state={batch,curveIds:[result.curves[0]!.id!],unavailable:new Set<string>()};
   const read=()=>({...state,session:store.session,revision:store.revision,sceneCurves:store.getSnapshot().sceneCurves});
-  const publish=vi.fn((mesh:TriMeshData)=>store.commit({sceneMeshes:[{...mesh,id:"new-extrusion"}]},()=>null,()=>{}));
+  const publish=vi.fn((meshes:TriMeshData[])=>store.commit({sceneMeshes:meshes.map(mesh=>({...mesh,id:"new-extrusion"}))},()=>null,()=>{}));
   return {doc,store,state,result,read,publish,prepare:(height:string)=>prepareDrawingExtrusion(height,read,publish)};
 }
 
@@ -158,4 +158,65 @@ it("does not repair a branching loop, cross layers, or accept an unverified scal
   expect(fixture({},lineDxf(false,branch).replace("8\nLines\n10\n0\n20\n0","8\nlines\n10\n0\n20\n0")).prepare("3m"))
     .toEqual({kind:"blocked",reason:"source"});
   expect(fixture({unitScaleOverride:0.001},lineDxf(false,[],0)).prepare("3m")).toEqual({kind:"blocked",reason:"units"});
+});
+
+type Footprint={x:number;y?:number;z?:number;layer?:string;points?:number[][]};
+function multiple(profiles:Footprint[],options:CadImportOptions={}) {
+  const entities=profiles.flatMap(({x,y=0,z=3200,layer="Columns",points=rectangle},i)=>[
+    0,"LWPOLYLINE",5,(i+1).toString(16),8,layer,90,points.length,70,1,38,z,
+    ...points.flatMap(([u,v])=>[10,x+u,20,y+v])]);
+  const text=[0,"SECTION",2,"HEADER",9,"$INSUNITS",70,4,0,"ENDSEC",0,"SECTION",2,"ENTITIES",
+    ...entities,0,"ENDSEC",0,"EOF"].join("\n");
+  const f=fixture(options,text);
+  f.state.curveIds=f.result.curves.map(c=>c.id!);
+  const write=vi.fn((meshes:TriMeshData[])=>f.store.commit({
+    sceneMeshes:meshes.map((mesh,i)=>({...mesh,id:"new-"+i}))},()=>null,()=>{}));
+  return {...f,write,plan:(s:string)=>prepareDrawingExtrusion(s,f.read,write)};
+}
+
+it("previews all same-level profiles, writes once and undoes everything without changing source curves",()=>{
+  const {plan,write,store,result}=multiple([{x:0},{x:7000},{x:0,y:6000}]);
+  expect(plan("")).toMatchObject({kind:"height",sources:[{sourceRecord:1},{sourceRecord:2},{sourceRecord:3}]});
+  const p=plan("3m");
+  expect(p).toMatchObject({kind:"ready",baseZ:3.2,area:expect.closeTo(72,7),volume:expect.closeTo(216,7)});
+  if(p.kind!=="ready") throw Error(p.kind);
+  expect(write).not.toHaveBeenCalled();
+  expect(p.confirm()).toBe(true);
+  expect(p.confirm()).toBe(false);
+  expect(write).toHaveBeenCalledTimes(1);
+  expect(store.getSnapshot().sceneMeshes).toHaveLength(3);
+  expect(store.getSnapshot().sceneCurves).toBe(result.curves);
+  expect(store.undo(()=>null,()=>{})).toBe(true);
+  expect(store.getSnapshot().sceneMeshes).toHaveLength(0);
+  expect(store.getSnapshot().sceneCurves).toEqual(result.curves);
+});
+
+it.each(["lock","change","repick","cancel"])("invalidates the whole multi-profile preview on %s",reason=>{
+  const {plan,result,state,write}=multiple([{x:0},{x:7000}]);
+  const p=plan("2m");
+  if(p.kind!=="ready") throw Error(p.kind);
+  if(reason==="lock") state.unavailable.add(result.curves[1]!.id!);
+  if(reason==="change") result.curves[1]!.points[0]!.x++;
+  if(reason==="repick") state.curveIds=[...state.curveIds];
+  if(reason==="cancel") p.cancel();
+  expect(p.confirm()).toBe(false);
+  expect(write).not.toHaveBeenCalled();
+});
+
+it("never fills holes or silently publishes a subset of differently sourced outlines",()=>{
+  for(const second of [{x:7000,layer:"Other"},{x:7000,z:4200},{x:6000},{x:3000},
+    {x:500,y:500,points:[[0,0],[1000,0],[0,1000]]},
+    {x:7000,points:[[0,0],[6000,4000],[0,4000],[6000,0]]}]){
+    const {plan,write}=multiple([{x:0},second]);
+    expect(plan("3m").kind).toBe("blocked");
+    expect(write).not.toHaveBeenCalled();
+  }
+  expect(multiple([{x:0},{x:7000}],{unitScaleOverride:.001}).plan("3m"))
+    .toEqual({kind:"blocked",reason:"units"});
+});
+
+it("makes the whole generated group selectable in the native SelGroup command",async()=>{
+  const {drawingGroupName}=await import("./aiDrawingEvidence");
+  expect(drawingGroupName("L01 Columns",["cad_l01_columns","CAD_L01_Columns_2"])).toBe("CAD_L01_Columns_3");
+  expect(drawingGroupName("2F·柱 网",[])).toBe("CAD_2F_柱_网");
 });

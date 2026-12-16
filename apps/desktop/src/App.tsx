@@ -1,6 +1,6 @@
 import {certifyPackedMixedDxf,type PackedMixedDxfReceipt} from "./cad/packedMixedDxfReceipt";
 import { createPackedViewportCadLeases, packedCadProofImport } from "./viewport/packedCadViewportProof";
-import { captureCadDrawingBatch,prepareDrawingExtrusion,type CadDrawingBatch } from "./app/aiDrawingEvidence";
+import { captureCadDrawingBatch,drawingGroupName,prepareDrawingExtrusion,type CadDrawingBatch } from "./app/aiDrawingEvidence";
 import { readBrandPreference } from "./core/brandStorage";
 import type { PhysicalEdgePick } from "./viewport/marqueeSelect";
 import { bindNativeBoxCreation, type BoxBirth } from "./app/rhino/nativeBox/stage";
@@ -13066,11 +13066,17 @@ export default function App() {
   }, [documentStore,documentStore.revision,selectedCurveIds,selectedMeshIds,sceneCurves,layers,groups,
     hiddenCurveIds,lockedCurveIds,groupEditCtx,subObjectSelection,nativeSubDSelection,
     selectedLightId,selectedAnnotationId,selectedClippingSectionId]);
-  const prepareAiDrawing = useCallback((height:string)=>prepareDrawingExtrusion(height,readAiDrawing,mesh=>{
-    const id=uid("mesh");
-    const changed=commit({sceneMeshes:[...sceneMeshesRef.current,{...mesh,id}],
-      selectedMeshIds:[id],selectedCurveIds:[]});
-    if(changed) lastCreatedIdsRef.current=[id];
+  const prepareAiDrawing = useCallback((height:string)=>prepareDrawingExtrusion(height,readAiDrawing,candidates=>{
+    const added=candidates.map(mesh=>({...mesh,id:uid("mesh")}));
+    const ids=added.map(mesh=>mesh.id);
+    const occupied=new Set([...sceneMeshesRef.current,...sceneCurvesRef.current].map(item=>item.id));
+    if(!ids.length || new Set(ids).size!==ids.length || ids.some(id=>occupied.has(id))) return false;
+    const groups=groupsRef.current;
+    const name=drawingGroupName(added[0]!.layer!,groups.map(g=>g.name));
+    const changed=commit({sceneMeshes:[...sceneMeshesRef.current,...added],
+      ...(ids.length>1 ? {groups:[...groups,{name,ids:[...ids]}]} : {}),
+      selectedMeshIds:ids,selectedCurveIds:[]});
+    if(changed) lastCreatedIdsRef.current=ids;
     return changed;
   }),[commit,readAiDrawing]);
   const eligibleAiBlock = useMemo(() => tomoAIOpen ? selectedMoveLabel(readAiMove()) : null,

@@ -1,3 +1,4 @@
+import { localUsage, providerUsage, type TomoTokenUsage } from "./tomoTokenUsage";
 import { readBrandPreference } from "../core/brandStorage";
 import { simpleBoxDimensionHint, simpleBoxIntent } from "./simpleBoxIntent";
 import { drawingInputNotice } from "./drawingIntent";
@@ -44,6 +45,7 @@ export interface TomoSkill {
 }
 
 export interface TomoAiPlan {
+  tokenUsage?: TomoTokenUsage;
   summary: string;
   providerUsed: TomoAiProviderId;
   skillId?: string;
@@ -775,6 +777,10 @@ const massingExample = /^(?:create a schematic massing|创建示意体块)[。.!
  * executable command lines.
  */
 export function planTomoAiLocal(prompt: string, skills: TomoSkill[] = []): TomoAiPlan {
+  return {...localPlan(prompt, skills), tokenUsage: localUsage};
+}
+
+function localPlan(prompt: string, skills: TomoSkill[]): TomoAiPlan {
   const text = (prompt ?? "").trim();
   const notice = drawingInputNotice(text, /[\u4e00-\u9fff]/.test(text));
   if (notice) return { providerUsed:"local", needsDrawingInput:true, commands:[], summary:notice, notes:[notice] };
@@ -932,6 +938,7 @@ async function callOpenAiCompatible(
   config: TomoAiProviderConfig,
   system: string,
   user: string,
+  recordUsage: (data: unknown) => void,
 ): Promise<string> {
   const headers: Record<string, string> = { "Content-Type": "application/json" };
   if (config.apiKey) headers.Authorization = `Bearer ${config.apiKey}`;
@@ -951,12 +958,13 @@ async function callOpenAiCompatible(
   const data = (await res.json()) as {
     choices?: Array<{ message?: { content?: string | null } }>;
   };
+  recordUsage(data);
   const content = data.choices?.[0]?.message?.content ?? "";
   if (!content.trim()) throw new Error("provider returned an empty completion");
   return content;
 }
 
-async function callGemini(config: TomoAiProviderConfig, system: string, user: string): Promise<string> {
+async function callGemini(config: TomoAiProviderConfig, system: string, user: string, recordUsage: (data: unknown) => void): Promise<string> {
   const base = config.baseUrl.replace(/\/+$/, "");
   const model = config.model.replace(/^models\//, "");
   // The key travels in a header, never in the URL.
@@ -976,12 +984,13 @@ async function callGemini(config: TomoAiProviderConfig, system: string, user: st
   const data = (await res.json()) as {
     candidates?: Array<{ content?: { parts?: Array<{ text?: string }> } }>;
   };
+  recordUsage(data);
   const text = (data.candidates?.[0]?.content?.parts ?? []).map((p) => p.text ?? "").join("");
   if (!text.trim()) throw new Error("provider returned an empty completion");
   return text;
 }
 
-async function callAnthropic(config: TomoAiProviderConfig, system: string, user: string): Promise<string> {
+async function callAnthropic(config: TomoAiProviderConfig, system: string, user: string, recordUsage: (data: unknown) => void): Promise<string> {
   const res = await fetch(`${config.baseUrl.replace(/\/+$/, "")}/v1/messages`, {
     method: "POST", redirect:"error", credentials:"omit", referrerPolicy:"no-referrer",
     headers: {
@@ -999,6 +1008,7 @@ async function callAnthropic(config: TomoAiProviderConfig, system: string, user:
   });
   if (!res.ok) throw new Error("provider unavailable");
   const data = (await res.json()) as { content?: Array<{ type?: string; text?: string }> };
+  recordUsage(data);
   const text = (data.content ?? [])
     .filter((block) => block.type === "text")
     .map((block) => block.text ?? "")
@@ -1040,13 +1050,16 @@ export async function generateTomoAiPlan(
   if (!approve?.(target) || (request.apiKey && !bound(config))) return local;
   const user = "User request: " + prompt;
 
+  // Request-scoped, including a remote attempt followed by local fallback.
+  let tokenUsage = providerUsage(provider);
+  const recordUsage = (data: unknown) => { tokenUsage = providerUsage(provider, data); };
   try {
     let text: string;
-    if (provider === "gemini") text = await callGemini(request, SYSTEM_PROMPT, user);
-    else if (provider === "anthropic") text = await callAnthropic(request, SYSTEM_PROMPT, user);
-    else text = await callOpenAiCompatible(request, SYSTEM_PROMPT, user);
+    if (provider === "gemini") text = await callGemini(request, SYSTEM_PROMPT, user, recordUsage);
+    else if (provider === "anthropic") text = await callAnthropic(request, SYSTEM_PROMPT, user, recordUsage);
+    else text = await callOpenAiCompatible(request, SYSTEM_PROMPT, user, recordUsage);
 
-    if (request.apiKey && !bound(config)) return local;
+    if (request.apiKey && !bound(config)) return {...local, tokenUsage};
     const commands = extractCommands(text);
     if (!commands.length) throw new Error("no executable command lines found in the response");
     if (massingExample.test(prompt.trim())) {
@@ -1058,6 +1071,7 @@ export async function generateTomoAiPlan(
     }
     const matched = matchTriggers(prompt, allSkills);
     return {
+      tokenUsage,
       summary: `${meta.labelEn} plan for: ${prompt.trim().slice(0, 80)}`,
       providerUsed: provider,
       skillId: matched?.id,
@@ -1067,6 +1081,7 @@ export async function generateTomoAiPlan(
   } catch {
     return {
       ...local,
+      tokenUsage,
       providerUsed: provider,
       usedFallback: true,
       notes: [...local.notes, `${meta.labelZh}: request failed — fell back to the local planner.`],

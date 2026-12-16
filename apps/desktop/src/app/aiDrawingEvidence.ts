@@ -128,9 +128,9 @@ export function captureCadDrawingBatch(session:object,fileName:string,doc:CadPar
 }
 
 export type DrawingPreparation =
-  | {kind:"blocked";reason:"selection"|"units"|"source"|"geometry";loopCount?:number}
-  | {kind:"height";evidence:DrawingEvidence}
-  | {kind:"ready";evidence:DrawingEvidence;heightInput:string;heightMetres:number;baseZ:number;area:number;volume:number;
+  | {kind:"blocked";reason:"selection"|"units"|"source"|"geometry"|"separation";loopCount?:number}
+  | {kind:"height";evidence:DrawingEvidence;sources?:readonly DrawingEvidence[]}
+  | {kind:"ready";evidence:DrawingEvidence;sources?:readonly DrawingEvidence[];heightInput:string;heightMetres:number;baseZ:number;area:number;volume:number;
      cancel:()=>void;confirm:()=>boolean};
 
 export interface DrawingScope {
@@ -150,7 +150,7 @@ function heightValue(input:string) {
  * profile and an operator-entered height. No semantics or dimensions are
  * inferred from the filename, other entities, provider text, or the viewport. */
 export function prepareDrawingExtrusion(input:string,read:()=>DrawingScope|null,
-  publish:(candidate:TriMeshData)=>boolean):DrawingPreparation {
+  publish:(candidates:TriMeshData[])=>boolean):DrawingPreparation {
   const start=read();
   if(!start) return {kind:"blocked",reason:"selection"};
   const batch=start.batch?.session===start.session ? start.batch : null;
@@ -166,41 +166,80 @@ export function prepareDrawingExtrusion(input:string,read:()=>DrawingScope|null,
   const loops=batch?.loops.filter(sourceIsCurrent) ?? [];
   const reported=loops.length ? {loopCount:loops.length} : {};
   if(!selected.size || selected.size!==start.curveIds.length) return {kind:"blocked",reason:"selection",...reported};
-  const one=selected.size===1 ? batch?.profiles.get(start.curveIds[0]!) : undefined;
+  const profiles=start.curveIds.flatMap(id=>{
+    const source=batch?.profiles.get(id);
+    return source && sourceIsCurrent(source) ? [source] : [];
+  });
   const matched=loops.filter(loop=>selected.size===1
     ? loop.members.some(({curve})=>selected.has(curve.id!))
     : loop.members.length===selected.size && loop.members.every(({curve})=>selected.has(curve.id!)));
-  const source=one && sourceIsCurrent(one) ? one : matched.length===1 ? matched[0] : null;
-  if(!source) return {kind:"blocked",reason:selected.size===1 ? "source" : "selection",...reported};
-  const evidence=source.evidence;
-  const ring=source.world.slice(0,-1);
-  const projected=projectPlanarRing(ring,ring.map((_,i)=>i));
-  if(!projected.ok || !simple(projected.points)) return {kind:"blocked",reason:"geometry"};
-  const area=projected.points.reduce((v,p,i)=>v+turn([0,0],p,projected.points[(i+1)%ring.length]!),0)
-    * projected.scale*projected.scale/2;
-  if(!Number.isFinite(area) || area<=0) return {kind:"blocked",reason:"geometry"};
+  // Two independent modes: one certified LINE loop, or a selection of
+  // top-level polylines. Never silently discard an unverified member.
+  const sources=profiles.length===selected.size ? profiles : matched.length===1 ? matched : [];
+  if(!sources.length) return {kind:"blocked",reason:selected.size===1 ? "source" : "selection",...reported};
+  const evidence=sources[0]!.evidence,baseZ=sources[0]!.world[0]![2];
+  const details=sources.length>1 ? {sources:Object.freeze(sources.map(s=>s.evidence))} : {};
+  const bounds:{left:number;right:number;top:number;bottom:number}[]=[];
+  const areas:number[]=[];
+  for(const source of sources){
+    const ring=source.world.slice(0,-1);
+    if(source.evidence.layer!==evidence.layer || ring.some(p=>p[2]!==baseZ))
+      return {kind:"blocked",reason:"separation"};
+    // Conservative independence proof. Nested, touching and overlapping
+    // bounds could indicate a hole or a compound profile, not separate solids.
+    const xs=ring.map(p=>p[0]),ys=ring.map(p=>p[1]);
+    const left=Math.min(...xs),right=Math.max(...xs),top=Math.max(...ys),bottom=Math.min(...ys);
+    if(bounds.some(b=>left<=b.right && right>=b.left && bottom<=b.top && top>=b.bottom))
+      return {kind:"blocked",reason:"separation"};
+    bounds.push({left,right,top,bottom});
+    const projected=projectPlanarRing(ring,ring.map((_,i)=>i));
+    if(!projected.ok || !simple(projected.points)) return {kind:"blocked",reason:"geometry"};
+    const area=projected.points.reduce((v,p,i)=>v+turn([0,0],p,projected.points[(i+1)%ring.length]!),0)
+      * projected.scale*projected.scale/2;
+    if(!Number.isFinite(area) || area<=0) return {kind:"blocked",reason:"geometry"};
+    areas.push(area);
+  }
   const heightMetres=heightValue(input);
-  if(heightMetres===null) return {kind:"height",evidence};
-  const expected=area*heightMetres;
-  if(!Number.isFinite(expected) || expected<=0) return {kind:"blocked",reason:"geometry"};
+  if(heightMetres===null) return {kind:"height",evidence,...details};
+  const area=areas.reduce((a,b)=>a+b,0);
+  if(!Number.isFinite(area*heightMetres)) return {kind:"blocked",reason:"geometry"};
   const tx=createAiEditTransaction({
     readBinding(){
       const live=read();
-      if(!live || live.batch!==batch || live.curveIds!==start.curveIds || !own(live)(source)) return null;
-      return {session:live.session,revision:live.revision,targetIds:source.members.map(({curve})=>curve.id!)};
+      if(!live || live.batch!==batch || live.curveIds!==start.curveIds ||
+        live.curveIds.length!==selected.size || new Set(live.curveIds).size!==selected.size ||
+        !live.curveIds.every(id=>selected.has(id)) || !sources.every(own(live))) return null;
+      return {session:live.session,revision:live.revision,
+        targetIds:sources.flatMap(s=>s.members.map(({curve})=>curve.id!))};
     },
-    readDraft:()=>source.curve,
+    readDraft:()=>sources.map(s=>s.curve),
     commit:publish,
   });
   let volume=0;
-  const plan=tx.begin()?.prepare(curve=>{
-    const mesh=extrudeCurveMesh(curve,{x:0,y:0,z:heightMetres},true);
-    if(!hasClosedTriangleShell(mesh)) return null;
-    volume=triangleMetrics(mesh.positions,mesh.indices).signedVolume;
-    if(!(volume>0) || Math.abs(volume-expected)>expected*1e-7) return null;
-    return {preview:"closed-extrusion",patch:{...mesh,layer:evidence.layer,name:"CAD profile extrusion"}};
+  const plan=tx.begin()?.prepare(curves=>{
+    const patch:TriMeshData[]=[];
+    for(const [i,curve] of curves.entries()){
+      const mesh=extrudeCurveMesh(curve,{x:0,y:0,z:heightMetres},true);
+      if(!hasClosedTriangleShell(mesh)) return null;
+      const expected=areas[i]!*heightMetres;
+      const actual=triangleMetrics(mesh.positions,mesh.indices).signedVolume;
+      if(!(expected>0) || !(actual>0) || Math.abs(actual-expected)>expected*1e-7) return null;
+      volume+=actual;
+      patch.push({...mesh,layer:evidence.layer,name:"CAD profile extrusion"});
+    }
+    return Number.isFinite(volume) ? {preview:"closed-extrusion",patch} : null;
   });
   if(!plan?.ok) return {kind:"blocked",reason:"geometry"};
-  return {kind:"ready",evidence,heightInput:input.trim(),heightMetres,baseZ:ring[0]![2],area,volume,
+  return {kind:"ready",evidence,...details,heightInput:input.trim(),heightMetres,baseZ,area,volume,
     cancel:tx.invalidate,confirm:()=>tx.confirm(plan.ticket).ok};
+}
+
+// SelGroup parses a single token. Keep the generated name usable from the
+// command bar even for CAD layers with whitespace, punctuation or Unicode.
+export function drawingGroupName(layer:string,existing:readonly string[]) {
+  const stem="CAD_"+layer.replace(/[^\p{L}\p{N}_-]+/gu,"_");
+  const names=new Set(existing.map(name=>name.toLowerCase()));
+  let name=stem;
+  for(let n=2;names.has(name.toLowerCase());n++) name=stem+"_"+n;
+  return name;
 }

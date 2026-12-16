@@ -1,3 +1,4 @@
+import { tokenUsageNote } from "../ai/tomoTokenUsage";
 import type { DrawingPreparation } from "../app/aiDrawingEvidence";
 import { simpleBoxDimensionHint } from "../ai/simpleBoxIntent";
 import { drawingInputNotice,usesLocalDrawingCandidate } from "../ai/drawingIntent";
@@ -1009,7 +1010,7 @@ export function TomoAIPanel({
       if (!planRequestGate.isCurrent(requestId)) return;
       setScript(plan.commands);
       setPlanSummary(plan.summary);
-      setPlanNotes(plan.notes ?? []);
+      setPlanNotes(plan.tokenUsage ? [...plan.notes, tokenUsageNote(plan.tokenUsage, zh)] : plan.notes);
       const usedMeta = TOMO_AI_PROVIDERS[plan.providerUsed] ?? providerMeta;
       const usedLabel = zh ? usedMeta.labelZh : usedMeta.labelEn;
       setStatus(
@@ -1547,8 +1548,11 @@ export function TomoAIPanel({
                   style={{display:"grid",gap:6,fontSize:12}}>
                   {drawing.kind==="blocked" ? <div>
                     {drawing.reason==="selection" ? (zh
-                      ? "请选择一条明确的闭合 DXF 轮廓，不要混选。未建模。"
-                      : "Select just one closed DXF contour. No model created.")
+                      ? "请选择一个闭环，或同图层、同底标高的多条分离闭合多段线。未建模。"
+                      : "Select just one closed DXF contour. For a batch, select separate closed polylines on the same layer and base Z. No model created.")
+                      : drawing.reason==="separation" ? (zh
+                        ? "请分批选择同图层、同底标高的轮廓。平面包围盒不能接触或重叠，以免误填洞口。未建模。"
+                        : "Select outlines with the same layer and base Z. XY bounds must be separate to avoid filling holes. No model created.")
                       : drawing.reason==="units" ? (zh
                         ? "原图单位未核实。请确认图上一段已知长度及其单位。人工导入比例不作为建模证据。未建模。"
                         : "Drawing units are not verified. Confirm a known length and its units. A manual import scale is not modeling evidence. No model created.")
@@ -1561,7 +1565,15 @@ export function TomoAIPanel({
                       : `${drawing.loopCount} closed line candidates. Select one edge or the complete boundary of the intended candidate. No automatic choice.`}</div>}
                   </div> : <>
                     <div>{drawing.evidence.file} · {zh ? "图层" : "layer"} {drawing.evidence.layer}</div>
-                    {drawing.evidence.lineRecords ? (
+                    {drawing.sources ? (
+                      <details>
+                        <summary>{zh ? `共 ${drawing.sources.length} 个独立挤出体，创建一个组 · 查看来源`
+                          : `${drawing.sources.length} separate extrusions in one group · Show sources`}</summary>
+                        {drawing.sources.map(record=><div key={record.entityId}>
+                          {zh ? "解析记录" : "parsed record"} #{record.sourceRecord} · {record.entityId}
+                        </div>)}
+                      </details>
+                    ) : drawing.evidence.lineRecords ? (
                       <details>
                         <summary>{zh ? "线段闭环来源" : "Line boundary sources"} ({drawing.evidence.lineRecords.length})</summary>
                         {drawing.evidence.lineRecords.map(record=><div key={record.entityId}>
@@ -1574,13 +1586,13 @@ export function TomoAIPanel({
                       {" · "}{zh ? "DXF 声明" : "DXF declaration"} ({drawing.evidence.declaredUnit})</div>
                     <div>{zh ? "导入时减去的偏移" : "Offset subtracted at import"}: ({drawing.evidence.originOffsetMetres.join(", ")}) m</div>
                     <div>{zh ? "只创建无建筑分类的闭合挤出体。高度必须由你输入，不从图纸推断。"
-                      : "Creates only a neutral closed extrusion. Enter the height yourself; no height is inferred from the drawing."}</div>
+                      : "Creates neutral closed extrusions. Enter a common height; no height is inferred from the drawing."}</div>
                     <label>{zh ? "挤出高度（必填单位）" : "Extrusion height (unit required)"} <input
                       value={drawingHeight}
                       aria-label={zh ? "挤出高度（必填单位）" : "Extrusion height (unit required)"}
                       placeholder="3000 mm" style={inputStyle}
                       onChange={e=>{
-                        if(drawing.kind==="ready"){drawing.cancel();setDrawing({kind:"height",evidence:drawing.evidence});}
+                        if(drawing.kind==="ready"){drawing.cancel();setDrawing({kind:"height",evidence:drawing.evidence,sources:drawing.sources});}
                         setDrawingHeight(e.target.value);
                       }}
                     /></label>
@@ -1598,7 +1610,10 @@ export function TomoAIPanel({
                       <button type="button" style={runBtnStyle} onClick={()=>{
                         try {
                           const ok=drawing.confirm();
-                          setStatus(ok ? (zh ? "已创建一个可编辑挤出体，原轮廓保留。" : "Created one editable extrusion. Source contour retained.")
+                          setStatus(ok ? (drawing.sources ? (zh
+                            ? `已创建 ${drawing.sources.length} 个可编辑挤出体并编组，原轮廓保留。`
+                            : `Grouped ${drawing.sources.length} editable extrusions. Source contours retained.`)
+                            : (zh ? "已创建一个可编辑挤出体，原轮廓保留。" : "Created one editable extrusion. Source contour retained."))
                             : (zh ? "候选已失效或工程拒绝提交；请重新预览。" : "Candidate is stale or was rejected. Preview again."));
                         } catch {
                           setStatus(zh ? "无法确认是否完成，请核对工程。" : "Could not verify publication. Check the document.");
