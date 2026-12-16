@@ -1,8 +1,8 @@
 import { expect,it,vi } from "vitest";
 import { transformMeshLocal } from "../core/geometry/localOps";
 import { deserializeTomo3DProject,serializeTomo3DProjectStrict } from "../core/projectIO";
-import { canonicalFixture,canonicalOwner,exactCache,exactId,movedFirstPositions,secondPositions } from "./mixedOwnershipFixture.synthetic";
-import { capture,untouched,landExactOnFixedReference,twoFloorCoordinates } from "./fixedReferenceMixed.fixture";
+import { canonicalFixture,canonicalOwner,exactCache,exactId,movedFirstPositions,secondPositions,
+  capture,untouched,landExactOnFixedReference,twoFloorCoordinates } from "./fixedReferenceMixed.fixture";
 import { restoreCanonicalDocument } from "./rhino/exactDocument";
 import { DocumentStore } from "./documentStore";
 import type { CanonicalBody } from "../api/canonicalKernel";
@@ -21,7 +21,7 @@ it("keeps one fixed certified reference byte-for-byte through mixed attach, edit
   expect(refs[0].reference.placements.map(p=>p.affine)).toEqual(twoFloorCoordinates);
   const originalBytes=JSON.stringify(refs);
   const [first,sibling,exact]=base.sceneMeshes;
-  const moved=transformMeshLocal(first,{mode:"translate",translate:[7,-4,2],scale:[1,1,1],rotateDeg:[0,0,0],pivot:[0,0,0]});
+  const moved=transformMeshLocal(first,{translate:[7,-4,2],scale:[1,1,1],rotateDeg:[0,0,0],pivot:[0,0,0]});
   expect(store.commit({sceneMeshes:[{...first,...moved},sibling,exact]},capture,untouched)).toBe(true);
   const afterOrd=store.getSnapshot();
   expect(afterOrd.sceneMeshes[0].positions).toEqual(movedFirstPositions);
@@ -29,8 +29,8 @@ it("keeps one fixed certified reference byte-for-byte through mixed attach, edit
   expect(afterOrd.sceneMeshes[2]).toBe(exact);
   expect(afterOrd.cadLineReferences).toBe(refs);
 
-  const movedExact=transformMeshLocal(exact,{mode:"translate",translate:[0,0,2],scale:[1,1,1],rotateDeg:[0,0,0],pivot:[0,0,0]});
-  const authority={...canonicalFixture,placement:{origin:{x:40000,y:50000,z:2}}};
+  const movedExact=transformMeshLocal(exact,{translate:[0,0,2],scale:[1,1,1],rotateDeg:[0,0,0],pivot:[0,0,0]});
+  const authority:CanonicalBody={...canonicalFixture,placement:{...canonicalFixture.placement,origin:{x:40000,y:50000,z:2}}};
   const updated=registry.withReplaced(exactId,{...canonicalOwner(),archive:{version:"canonical",body:authority}});
   expect(store.commit({sceneMeshes:[...afterOrd.sceneMeshes.slice(0,2),{...exact,...movedExact}],exactRegistry:updated},
     capture,untouched)).toBe(true);
@@ -76,4 +76,3 @@ it("keeps one fixed certified reference byte-for-byte through mixed attach, edit
   expect(live.sceneMeshes.find(m=>m.id===ordinary[1].id)?.positions).toEqual(secondPositions);
   expect(live.exactRegistry?.projectBodies()).toMatchObject({canonicalBodies:[authority],canonicalDisplayIds:[exactId]});
 });
-

@@ -1,9 +1,8 @@
 import { expect,it,vi } from "vitest";
 import { DocumentStore } from "./documentStore";
 import { ExactDocumentRegistry } from "./rhino/exactDocument";
-import { canonicalOwner, exactCache, parsedOrdinarySiblings } from "./mixedOwnershipFixture.synthetic";
 import type { RetainedDxfAssets } from "../cad/retainedDxfArchive";
-import { capture,fixedReference,landExactOnFixedReference } from "./fixedReferenceMixed.fixture";
+import { canonicalOwner,exactCache,parsedOrdinarySiblings,capture,fixedReference,landExactOnFixedReference } from "./fixedReferenceMixed.fixture";
 
 it("refuses swap, drop or forged reference while an already-mixed exact project remains live",()=>{
   const {store,refs}=landExactOnFixedReference();
@@ -29,7 +28,7 @@ it("refuses swap, drop or forged reference while an already-mixed exact project 
   expect(store.getSnapshot()).toBe(before);
   verifyNoPublish(fixedReference(10)); // separately certified, altered coordinates
   verifyNoPublish(fixedReference()); // verified contents can't replace the in-flight asset by new identity
-  verifyNoPublish(Object.freeze([]) as RetainedDxfAssets);
+  verifyNoPublish(Object.freeze([]) as unknown as RetainedDxfAssets);
   verifyNoPublish(Object.freeze([{...refs[0],id:"dxfref-forged"}]) as unknown as RetainedDxfAssets);
 });
 
@@ -60,4 +59,3 @@ it("a frozen but unsealed reference cannot hitchhike on first attachment or repl
   expect(store.getSnapshot()).toBe(before);
   expect(store.revision).toBe(revision);
 });
-
