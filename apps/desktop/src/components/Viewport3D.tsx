@@ -3505,16 +3505,24 @@ export default function Viewport3D({
           lodPendingAfterOrbit = false;
           lodLastMs = now;
           lodSettling = false;
-          if (takeLod(now, settledKey, active.camera, h, gfxQualityRef.current)) {
+          const quadViews = layoutRef.current === "4view" ? FOUR_PRESETS.flatMap(preset => {
+            const pane = panes.get(preset);
+            if (!pane) return [];
+            return [{ camera: pane.camera, viewportHeightPx: paneRectForPreset(preset, w, h).height }];
+          }) : [];
+          const lodCamera = quadViews[0]?.camera ?? active.camera;
+          const lodHeight = quadViews[0]?.viewportHeightPx ?? h;
+          if (takeLod(now, settledKey, lodCamera, lodHeight, gfxQualityRef.current)) {
             // LOD owns normal visibility. Preserve its latest decision behind
             // the candidate shell without ever drawing both at once.
             faceMask.current?.restore();
             applySceneLodAndCulling(
               modelRef.current,
-              active.camera,
-              h,
+              lodCamera,
+              lodHeight,
               gfxQualityRef.current,
               new Set(selectedRef.current),
+              quadViews.slice(1),
             );
             faceMask.current?.hide();
           }
