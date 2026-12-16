@@ -34,7 +34,7 @@ export interface CadImportModalProps {
   fileName: string;
   parsedDoc: CadParsedDocument | null;
   dwgInfo?: DwgHeaderInfo | null;
-  pilot?: {problem?: string};
+  pilot?: {problem?: string; partial2010?: boolean};
   conversionProblem?: string | null;
   readProblem?: string;
   zh?: boolean;
@@ -419,9 +419,32 @@ export function CadImportModal({
           {header(isZh ? "导入 CAD 图层" : "Import CAD Layers", isZh ? "导入 CAD 图层" : "Import CAD Layers", fileName)}
 
           {pilot && <div role="status" style={{padding:"8px 20px",color:"#f0c675",fontSize:12}}>
-            {isZh ? "本地 DWG 线条试验 · 仅直线和无弧轻量多段线。请核对单位、图层和颜色。"
+            {pilot.partial2010 ? (isZh
+              ? "仅提取可读取的普通图元。天正等自定义墙、门窗或块内图元可能缺失，不可作为完整建筑模型。"
+              : "Partial DWG reference only. Custom walls, openings and block contents may be missing. Not a complete building model.")
+              : isZh ? "本地 DWG 线条试验 · 仅直线和无弧轻量多段线。请核对单位、图层和颜色。"
               : "Local DWG line pilot · LINE and straight LWPOLYLINE only. Check units, layers and colors."}
           </div>}
+          {parsedDoc.dwgSource && <details style={{margin:"10px 20px 0",color:"#f0c675",fontSize:12}}>
+            <summary>{isZh ? "DWG 来源与缺失项" : "DWG source and omissions"}</summary>
+            {parsedDoc.dwgSource.readIssue==="unhandled-class" && <p>{
+              isZh ? "解码器发现不支持的自定义类，部分对象可能完全未写入转换结果。"
+                : "The decoder found unsupported custom classes. Some objects may be absent from the translation entirely."
+            }</p>}
+            <p>{isZh ? "下列只是由图层名称识别的用途，未核实比例、标高、朝向或图纸配准。"
+              : "Layer-name hints only. Scale, elevations, orientation, and alignment of the views are unverified."}</p>
+            {(["plan","elevation","section"] as const).map((kind,i)=>
+              <p key={kind}>{isZh ? ["平面","立面","剖面"][i] : ["Plan","Elevation","Section"][i]}: {
+                parsedDoc.dwgSource!.viewLayerHints[kind].join(" · ") || (isZh ? "无名称线索" : "No name hints")
+              }</p>)}
+            <p>{isZh ? "转换保留的代理记录（模型空间 / 块定义），不会生成几何：" : "Proxy records in the translation (model space / block definitions), not imported as geometry:"} {
+              parsedDoc.dwgSource.proxyRecords.model} / {parsedDoc.dwgSource.proxyRecords.blocks}</p>
+            {!!parsedDoc.dwgSource.customClasses.length && <p>{
+              isZh ? "发现天正类声明（并非对象分类或数量）：" : "Tianzheng class declarations (not object classification or counts): "
+            }{parsedDoc.dwgSource.customClasses.join(" · ")}</p>}
+            <p>{isZh ? "块引用按普通导入展开。不会创建原生对象组或共享 Block。"
+              : "Standard import expands block references. It does not create native groups or shared blocks."}</p>
+          </details>}
           {/* Header summary strip */}
           <div
             style={{
@@ -909,8 +932,8 @@ export function CadImportModal({
 
             <p style={{ margin: 0, maxWidth: 520, fontSize: 13, lineHeight: 1.7, color: "#c6d0dc" }}>
               {pilot?.problem ? (isZh
-                ? "本地 DWG 线条试验："+pilot.problem+" 未导入或上传文件。"
-                : "Local DWG line pilot: "+pilot.problem+" No geometry imported. File not uploaded.")
+                ? "本地 DWG 读取："+pilot.problem+" 未导入或上传文件。"
+                : "Local DWG reader: "+pilot.problem+" No geometry imported. File not uploaded.")
                 : <>{dwg.isDwg
                 ? (isZh ? "当前版本只识别了 DWG 文件头。" : "This version recognized only the DWG header. ")
                 : (isZh ? dwg.hintZh : dwg.hintEn + " ")}

@@ -2,7 +2,7 @@ const DWG_PREFIX_BYTES = 8192;
 export const DWG_PILOT_MIN_BYTES = 128;
 export const DWG_PILOT_MAX_BYTES = 2 * 1024 * 1024;
 
-type PilotLease = { pilot: boolean; versionCode: string; current: () => boolean };
+type PilotLease = { pilot: boolean; partial2010?: boolean; versionCode: string; current: () => boolean };
 
 /** Probe once before allocating the full file: a DWG can have any suffix.
  * Ordinary DXF still gets its byte-for-byte original buffer, and tiny files
@@ -19,8 +19,9 @@ export async function readCadSource(file: Pick<File, "name" | "size" | "slice" |
   return {
     initial,
     namedDwg,
-    async readDwgPayload({pilot, versionCode, current}: PilotLease): Promise<ArrayBuffer | null> {
-      if (issued || !pilot || versionCode !== "AC1032" || file.size < DWG_PILOT_MIN_BYTES ||
+    async readDwgPayload({pilot, partial2010, versionCode, current}: PilotLease): Promise<ArrayBuffer | null> {
+      const eligible = (pilot && versionCode==="AC1032") || (partial2010 && versionCode==="AC1024");
+      if (issued || !eligible || file.size < DWG_PILOT_MIN_BYTES ||
           file.size > DWG_PILOT_MAX_BYTES || !current()) return null;
       issued = true;
       // A small probe already contains the complete file. A worker may take

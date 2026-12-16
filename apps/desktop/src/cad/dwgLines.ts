@@ -1,16 +1,18 @@
 import type { CadParsedDocument } from "./tomoCad";
 
-// No product caller. A community proof build must opt in AND supply the
+// A community proof build must opt in AND supply the
 // audited same-origin assets. Never fall back to a service or the mesh path.
 let busy = false;
-export async function previewDwgLines(buffer: ArrayBuffer, signal: AbortSignal): Promise<CadParsedDocument> {
-  if (import.meta.env.VITE_COMMUNITY_DWG_LINES !== "1") throw Error("DWG lines pilot disabled");
+export async function previewDwgLines(buffer: ArrayBuffer, signal: AbortSignal, partial2010=false): Promise<CadParsedDocument> {
+  if ((partial2010 ? import.meta.env.VITE_COMMUNITY_DWG_2010 : import.meta.env.VITE_COMMUNITY_DWG_LINES) !== "1") throw Error("DWG lines pilot disabled");
   signal.throwIfAborted();
   if (busy) throw Error("DWG reader busy");
   if (!(buffer instanceof ArrayBuffer) || buffer.byteLength < 128 || buffer.byteLength > 2 * 1024 * 1024 ||
-      new TextDecoder().decode(new Uint8Array(buffer, 0, 6)) !== "AC1032")
-    throw Error("Expected AC1032 DWG up to 2 MiB");
-  const worker = new Worker(new URL("./dwgLines.worker.ts", import.meta.url), { type: "module" });
+      new TextDecoder().decode(new Uint8Array(buffer, 0, 6)) !== (partial2010 ? "AC1024" : "AC1032"))
+    throw Error("Expected compatible DWG up to 2 MiB");
+  const worker = partial2010
+    ? new Worker(new URL("./dwg2010.worker.ts", import.meta.url), { type: "module" })
+    : new Worker(new URL("./dwgLines.worker.ts", import.meta.url), { type: "module" });
   busy = true;
   let timer: ReturnType<typeof setTimeout> | undefined;
   let abort = () => {};

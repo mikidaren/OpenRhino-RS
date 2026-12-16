@@ -344,7 +344,19 @@ export interface CadBlock {
   entities: CadEntity[];
 }
 
+export interface DwgSourceInventory {
+  readIssue: "unhandled-class" | null;
+  /** Class declarations, not a mapping from recovered objects to classes. */
+  customClasses: string[];
+  /** Proxy records present in the translation, not counts of all classes lost. */
+  proxyRecords: {model:number;blocks:number};
+  /** Candidate names only. No certified view, scale, alignment or level. */
+  viewLayerHints: {plan:string[];elevation:string[];section:string[]};
+  blockPolicy: "flatten-on-commit";
+}
+
 export interface CadParsedDocument {
+  dwgSource?:DwgSourceInventory;
   /** Present only when explicitly audited by the normal DXF reader. */
   mixedSnapInventory?:MixedDxfInventory;
   acadVersion: string;
@@ -1173,7 +1185,7 @@ const UNREAD_DXF_LABELS=new Set([
   "SURFACE","TABLE","TOLERANCE","TRACE","VIEWPORT","WIPEOUT","XLINE",
 ]);
 
-export function parseDxfText(dxfText: string, auditMixed=false): CadParsedDocument {
+export function parseDxfText(dxfText: string, auditMixed=false, dwgReadStatus?:0|4): CadParsedDocument {
   const warnings: string[] = [];
   const auditor=auditMixed&&dxfText.length<=8*1024*1024?new MixedDxfTokenAudit():undefined;
   const tokens = tokenizeDxf(dxfText,false,auditor);
@@ -1218,6 +1230,16 @@ export function parseDxfText(dxfText: string, auditMixed=false): CadParsedDocume
   }
   const skippedPaperSpace = kept < groups.length;
   groups.length = kept;
+  const dwgSource:DwgSourceInventory|undefined=dwgReadStatus===undefined ? undefined : {
+    readIssue:dwgReadStatus===4 ? "unhandled-class" : null,
+    customClasses:[...new Set(splitByCode0(sections.CLASSES??[])
+      .filter(g=>g.name==="CLASS").map(g=>firstValue(g.tokens,1))
+      .filter(name=>/^TCH_[A-Z0-9_]{1,64}$/.test(name)))].sort().slice(0,128),
+    proxyRecords:{model:groups.reduce((n,g)=>n+Number(g.name==="ACAD_PROXY_ENTITY"),0),
+      blocks:blocksSection.reduce((n,t)=>n+Number(t.code===0&&t.value.toUpperCase()==="ACAD_PROXY_ENTITY"),0)},
+    viewLayerHints:{plan:[],elevation:[],section:[]},
+    blockPolicy:"flatten-on-commit",
+  };
   const unreadKinds=new Map<string,number>();
   const entities = parseEntityGroups(groups, warnings, undefined, name=>{
     // Type labels only, never source attributes, layer names, or arbitrary text.
@@ -1348,8 +1370,22 @@ export function parseDxfText(dxfText: string, auditMixed=false): CadParsedDocume
   const bounds = computeBounds(entities.filter(e => e.kind !== "INSERT" ||
     (mInsertGrid(e) !== null && e.blockName && Object.prototype.hasOwnProperty.call(blocks, e.blockName))), insunitsToMeters(insunits));
   const mixedSnapInventory=auditor?.finish(entities);
+  if(dwgSource) for(const l of layerMap.values()) {
+    if(!l.entityCount) continue;
+    const tokens=l.name.toLowerCase().split(/[^a-z]+/);
+    const kinds=[
+      /平面/.test(l.name)||tokens.includes("plan"),
+      /立面/.test(l.name)||tokens.includes("elevation"),
+      /剖面/.test(l.name)||tokens.includes("section"),
+    ];
+    if(kinds.filter(Boolean).length!==1) continue;
+    const hints=dwgSource.viewLayerHints;
+    const target=kinds[0]?hints.plan:kinds[1]?hints.elevation:hints.section;
+    if(target.length<48) target.push(l.name);
+  }
   return {
     acadVersion,
+    ...(dwgSource?{dwgSource}:{}),
     ...(mixedSnapInventory?{mixedSnapInventory}:{}),
     insunits,
     unitLabel: insunitsLabel(insunits),

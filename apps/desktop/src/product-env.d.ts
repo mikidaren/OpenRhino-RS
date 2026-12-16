@@ -11,6 +11,7 @@ interface ImportMetaEnv {
   readonly VITE_WALL_CUT?: string;
   readonly BASE_URL: string;
   readonly VITE_COMMUNITY_DWG_LINES?: string;
+  readonly VITE_COMMUNITY_DWG_2010?: string;
   readonly VITE_RETAINED_DXF_LINES?: string;
   readonly VITE_TOMO_MIXED_CONTOUR_PREVIEW?: string;
   readonly VITE_TOMO3D_CAD_DISPLAY_PILOT?: string;
