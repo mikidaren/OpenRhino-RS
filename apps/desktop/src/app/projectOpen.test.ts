@@ -113,3 +113,31 @@ it("keeps a renamed unsupported legacy project out of the CAD fallback", async (
   const legacy = JSON.stringify({ schemaVersion: 900, app: "OpenRhino-RS" });
   expect(await readOpenFile(ticket, file("model.json", legacy), true)).toMatchObject({ kind: "error" });
 });
+
+it("keeps a truncated renamed mixed project out of both publication routes",async()=>{
+  const live=state();
+  const begin=createOpenGate(()=>live);
+  for(const raw of [
+    '{"schemaVersion":9,"meshes":[',
+    '{"\\u0073chemaVersion":9e0,"meshes":[',
+    '{"canonicalBodies":[',
+    '{"\\u0063anonicalDisplayIds":[',
+  ]){
+    const ticket=begin();
+    const result=await readOpenFile(ticket,file("renamed.json",raw),true);
+    expect(result,raw).toMatchObject({kind:"error",message:expect.stringMatching(/Invalid JSON/)});
+    expect(ticket.unchanged()).toBe(true);
+    expect(live.revision).toBe(0);
+  }
+});
+
+it("does not infer mixed project authority from nested glTF extras or text",async()=>{
+  const begin=createOpenGate(stateOnce());
+  const asset={version:"2.0",extras:{schemaVersion:9,canonicalBodies:["drawing metadata"],
+    canonicalDisplayIds:"unrelated",name:'"schemaVersion":9, "canonicalBodies"'}};
+  const gltf=JSON.stringify({asset});
+  for(const raw of [gltf,gltf.slice(0,-2),'{"schemaVersion":90,"asset":{',
+    '{"asset":[},"schemaVersion":9,','["canonicalBodies","schemaVersion"]']){
+    expect(await readOpenFile(begin(),file("drawing.json",raw),true),raw).toEqual({kind:"cad"});
+  }
+});

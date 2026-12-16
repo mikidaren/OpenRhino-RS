@@ -2,6 +2,7 @@ import type { DocSnapshot } from "./types";
 import type { RetainedDxfAssets } from "../cad/retainedDxfArchive";
 import { isCertifiedRetainedDxf } from "../cad/retainedDxfSeal";
 import { DocumentHistory } from "./documentHistory";
+import { mixedCanonicalIndependent } from "./rhino/canonicalArchive";
 import { clone } from "./sceneHelpers";
 import {
   NO_SKETCH_RECTANGLE_OWNERS, prepareWholeSketchRectangleSolid, stageSketchRectanglePairs, withoutPromotedSketchRectangle,
@@ -20,7 +21,14 @@ const NO_CAD_REFERENCES=Object.freeze([]) as unknown as RetainedDxfAssets;
 // Exact caches are owned together with their immutable registry. Ordinary
 // mesh tools still consume mutable arrays: detach those for history only.
 function detached(scene:Scene):Scene {
-  if (scene.exactRegistry) return scene;
+  if (scene.exactRegistry?.scope==="exclusive") return scene;
+  if (scene.exactRegistry?.scope==="mixed") {
+    const {exactRegistry,sceneMeshes,cadLineReferences,sketchRectangleOwners,...ordinary}=scene;
+    const meshes=sceneMeshes.map(mesh=>exactRegistry.get(mesh.id)?mesh:structuredClone(mesh));
+    Object.freeze(meshes);
+    return Object.freeze({...structuredClone(ordinary),sceneMeshes:meshes,exactRegistry,
+      cadLineReferences,sketchRectangleOwners});
+  }
   const {cadLineReferences,sketchRectangleOwners,...ordinary}=scene;
   if (!sketchRectangleOwners.length) return Object.freeze({...clone(ordinary),cadLineReferences,sketchRectangleOwners});
   const owned=new Set(sketchRectangleOwners.map(owner=>owner.meshId));
@@ -38,11 +46,17 @@ function freezeCache(value:unknown) {
 
 function stage(before:Scene, patch:Partial<DocSnapshot>, mode:Mode,promotion?:Promotion):Scene | null {
   const {exactRegistry,sceneMeshes,sceneCurves,cadLineReferences,sketchRectangleOwners}=patch;
-  if (before.exactRegistry && exactRegistry===undefined &&
+  const priorScope=before.exactRegistry?.scope;
+  const scope=exactRegistry===undefined ? priorScope : exactRegistry?.scope;
+  const mixed=scope==="mixed";
+  if (mode!=="replace" && priorScope && scope && priorScope!==scope) return null;
+  if (mixed && !mixedCanonicalIndependent(patch)) return null;
+  if (priorScope==="exclusive" && exactRegistry===undefined &&
       (sceneMeshes || sceneCurves || patch.deletedMeshIds || patch.subdCages || patch.blockInstances || cadLineReferences || sketchRectangleOwners)) return null;
-  // Only replacement may swap out assets on an already exact document.
-  // Building and editing canonical geometry carry the same immutable reference.
-  if (mode!=="replace" && before.exactRegistry && cadLineReferences!==undefined &&
+  // An exact operation can only carry the fixed certified reference already
+  // in this document, including the first ordinary-to-mixed attachment.
+  // Only an explicit replacement may open a different verified project.
+  if (mode!=="replace" && (before.exactRegistry || mixed) && cadLineReferences!==undefined &&
       cadLineReferences!==before.cadLineReferences) return null;
   if (mode==="replace" && (exactRegistry===undefined || !sceneMeshes || !sceneCurves))
     throw Error("Incomplete document replacement.");
@@ -73,29 +87,57 @@ function stage(before:Scene, patch:Partial<DocSnapshot>, mode:Mode,promotion?:Pr
   if (!paired) return null;
   if (paired!==next.sceneMeshes) next=Object.freeze({...next,sceneMeshes:paired});
   if (!Object.isFrozen(next.cadLineReferences)) throw Error("Unverified retained CAD references.");
-  if (next.exactRegistry) {
+  const priorOwners=mode==="replace" ? null : before.exactRegistry;
+  const registry=next.exactRegistry;
+  if (priorOwners?.scope==="mixed" && [...next.sceneMeshes,...next.sceneCurves].some(obj=>
+      obj.id && priorOwners.get(obj.id) && !registry?.get(obj.id))) return null;
+  if (registry) {
     const referenced=next.cadLineReferences.length>0;
-    const ids=new Set<string>();
-    if (next.sceneCurves.length || next.sceneMeshes.length!==next.exactRegistry.size)
+    if (!mixed && (next.sceneCurves.length || next.sceneMeshes.length!==registry.size))
       throw Error("Mixed or partial exact document.");
+    const invalid=(message:string) => {
+      if (mixed && mode!=="replace") return null;
+      throw Error(message);
+    };
+    const ids=new Set<string>(), caches:TriMeshData[]=[];
+    const oldIds=mixed && mode!=="replace"
+      ? new Set([...before.sceneMeshes,...before.sceneCurves].map(obj=>obj.id)) : undefined;
     for (const mesh of next.sceneMeshes) {
-      const owner=next.exactRegistry.get(mesh.id);
-      if (!owner || ids.has(mesh.id) || mesh.bakeSource || owner.triangleFaceIds.length*3!==mesh.indices.length)
-        throw Error("Invalid exact display pairing.");
+      if (!mesh.id || ids.has(mesh.id)) return invalid("Invalid exact display pairing.");
+      ids.add(mesh.id);
+      const owner=registry.get(mesh.id);
+      if (!owner && mixed) continue;
+      if (!owner || mesh.bakeSource || owner.triangleFaceIds.length*3!==mesh.indices.length)
+        return invalid("Invalid exact display pairing.");
       if (referenced && owner.archive.version!=="canonical")
         throw Error("Retained CAD references require canonical exact bodies.");
-      const previous=before.exactRegistry?.get(mesh.id);
-      if (mode!=="replace" && previous &&
-          (previous===owner)!==before.sceneMeshes.includes(mesh))
-        throw Error("Exact authority and display must change together.");
-      ids.add(mesh.id);
+      const previous=priorOwners?.get(mesh.id);
+      if ((!previous && oldIds?.has(mesh.id)) ||
+          (previous && (previous===owner)!==before.sceneMeshes.includes(mesh)))
+        return invalid("Exact authority and display must change together.");
+      caches.push(mesh);
     }
+    if (caches.length!==registry.size) return invalid("Missing exact display cache.");
+    for (const curve of next.sceneCurves) {
+      if (!curve.id) continue;
+      if (ids.has(curve.id)) return invalid("Mixed geometry IDs must be unique.");
+      ids.add(curve.id);
+    }
+    if (mixed && next.deletedMeshIds.some(id=>registry.get(id)))
+      return invalid("An exact owner cannot have a legacy mesh tombstone.");
     // Object.freeze on the array alone is not proof of a verified archive.
     if (referenced && !isCertifiedRetainedDxf(next.cadLineReferences))
       throw Error("Unverified retained CAD references.");
-    freezeCache(next.sceneMeshes);
-    freezeCache(next.sceneCurves);
-  } else if (before.exactRegistry && mode!=="replace" && (next.sceneMeshes.length || next.sceneCurves.length)) {
+    if (mixed) {
+      caches.forEach(freezeCache);
+      // Retain the staged array identity for the resize receipt's compare-and-swap.
+      Object.freeze(next.sceneMeshes);
+    }
+    else {
+      freezeCache(next.sceneMeshes);
+      freezeCache(next.sceneCurves);
+    }
+  } else if (priorOwners?.scope==="exclusive" && (next.sceneMeshes.length || next.sceneCurves.length)) {
     throw Error("Cannot demote exact objects.");
   }
   return next;
@@ -198,9 +240,9 @@ export class DocumentStore<E> {
   }
 
   // Slider / grip updates participate in revision checks without adding
-  // per-frame undo entries. They cannot write to an exact scene.
+  // per-frame undo entries. The mixed owner checks protect canonical caches.
   updateLegacy({sceneMeshes,sceneCurves}:Partial<Pick<Scene,"sceneMeshes"|"sceneCurves">>, capture:()=>E) {
-    if (this.#scene.exactRegistry || (!sceneMeshes && !sceneCurves)) return false;
+    if (this.#scene.exactRegistry?.scope==="exclusive" || (!sceneMeshes && !sceneCurves)) return false;
     return this.commit({sceneMeshes,sceneCurves},capture,()=>{},"update");
   }
 

@@ -1,4 +1,5 @@
 import type { Tomo3DProjectFile } from "../core/projectIO";
+import { MIXED_CANONICAL_PROJECT_SCHEMA_VERSION } from "../core/canonicalProjectSchema";
 import type { SketchRectangleOwners } from "./sketchRectangleOwners";
 
 type DocumentStamp = { session: object; revision: number; graph: object };
@@ -39,20 +40,63 @@ function claimsProject(raw: string, isProjectApp: (value: unknown) => boolean): 
     return !!root && typeof root === "object" && !Array.isArray(root) &&
       (isProjectApp(root.app) || Object.prototype.hasOwnProperty.call(root, "exactBodies") ||
         Object.prototype.hasOwnProperty.call(root, "canonicalBodies") ||
+        Object.prototype.hasOwnProperty.call(root, "canonicalDisplayIds") ||
+        (typeof root.schemaVersion==="string" || typeof root.schemaVersion==="number") &&
+          Number(root.schemaVersion)===MIXED_CANONICAL_PROJECT_SCHEMA_VERSION ||
         Object.prototype.hasOwnProperty.call(root, "cadLineReferences"));
+  } catch {
+    // The project decoder already reported the syntax error. A recognizable
+    // mixed header must preserve that error instead of entering CAD routing.
+    return claimsRoot(raw,(key,offset)=>
+      key==="canonicalBodies" || key==="canonicalDisplayIds" ||
+      key==="schemaVersion" && isVersionToken(versionToken(raw,offset),MIXED_CANONICAL_PROJECT_SCHEMA_VERSION));
+  }
+}
+
+function isVersionToken(token:string|undefined,version:number) {
+  if (!token) return false;
+  try {
+    const value:unknown=JSON.parse(token);
+    return (typeof value==="number" || typeof value==="string") && Number(value)===version;
   } catch {
     return false;
   }
 }
 
-function isRectangleVersionToken(token:string|undefined) {
-  if (!token) return false;
-  try {
-    const value:unknown=JSON.parse(token);
-    return (typeof value==="number" || typeof value==="string") && Number(value)===7;
-  } catch {
-    return false;
+function versionToken(raw:string,offset:number) {
+  return /^\s*("(?:[^"\\]|\\.)*"|[-+0-9.eE]+)(?=\s|[,}]|$)/.exec(raw.slice(offset))?.[1];
+}
+
+// Only claim literal keys of the initial root object, not nested JSON or
+// strings that merely quote a marker. A parseable prefix may end mid-value.
+function claimsRoot(raw:string,accept:(key:string,valueOffset:number)=>boolean) {
+  let i=raw.charCodeAt(0)===0xfeff ? 1 : 0;
+  while(raw.charCodeAt(i)<=32)i++;
+  if (raw[i]!=="{") return false;
+  const closing=["}"];
+  let previous="{";
+  for(i++;i<raw.length && closing.length;i++){
+    const ch=raw[i]!;
+    if (raw.charCodeAt(i)<=32) continue;
+    if(ch==="{" || ch==="[") closing.push(ch==="{"?"}":"]");
+    else if(ch==="}" || ch==="]"){
+      if (closing.pop()!==ch) return false;
+    } else if(ch==='"'){
+      const start=i;
+      while(++i<raw.length&&raw[i]!=='"')if(raw[i]==="\\")i++;
+      if(closing.length===1 && i<raw.length && (previous==="{" || previous===",")){
+        let colon=i+1;
+        while(raw.charCodeAt(colon)<=32)colon++;
+        if(raw[colon]===":"){
+          let key:unknown;
+          try { key=JSON.parse(raw.slice(start,i+1)); } catch { /* malformed key */ }
+          if(typeof key==="string" && accept(key,colon+1))return true;
+        }
+      }
+    }
+    previous=ch;
   }
+  return false;
 }
 
 // A cheap hint keeps ordinary V2/V6 files on their single legacy parse.
@@ -60,28 +104,9 @@ function isRectangleVersionToken(token:string|undefined) {
 function claimsRectangle(raw:string) {
   if (!raw.includes('"sketchRectangleOwners"') && !raw.includes('"ownedRectangleStyles"') &&
       !raw.includes("\\u") && !Array.from(raw.matchAll(/"schemaVersion"\s*:\s*("(?:[^"\\]|\\.)*"|[-+0-9.eE]+)/g))
-        .some(([,token])=>isRectangleVersionToken(token))) return false;
-  let depth=0;
-  for(let i=0;i<raw.length;i++){
-    const ch=raw[i];
-    if(ch==="{" || ch==="["){depth++;continue;}
-    if(ch==="}" || ch==="]"){depth--;continue;}
-    if(ch!=='"')continue;
-    const start=i;
-    while(++i<raw.length&&raw[i]!=='"')if(raw[i]==="\\")i++;
-    if(depth!==1 || i>=raw.length)continue;
-    let colon=i+1;
-    while(raw.charCodeAt(colon)<=32)colon++;
-    if(raw[colon]!==":")continue;
-    let key:unknown;
-    try { key=JSON.parse(raw.slice(start,i+1)); } catch { continue; }
-    if(key==="sketchRectangleOwners" || key==="ownedRectangleStyles")return true;
-    if(key==="schemaVersion"){
-      const token=/^\s*("(?:[^"\\]|\\.)*"|[-+0-9.eE]+)/.exec(raw.slice(colon+1))?.[1];
-      if(isRectangleVersionToken(token))return true;
-    }
-  }
-  return false;
+        .some(([,token])=>isVersionToken(token,7))) return false;
+  return claimsRoot(raw,(key,offset)=>key==="sketchRectangleOwners" || key==="ownedRectangleStyles" ||
+    key==="schemaVersion" && isVersionToken(versionToken(raw,offset),7));
 }
 
 /** The shared Import picker also accepts plain JSON that is not a project.

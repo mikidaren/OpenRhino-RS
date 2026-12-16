@@ -4,7 +4,7 @@ import type { CanonicalPlane } from "../../api/canonicalKernel";
 import type { TriMeshData } from "../../types/blueprint";
 import type { Host } from "./exactRequest";
 import type { Pt } from "../types";
-import { exactTargets, replaceExactMesh } from "./exactTargets";
+import { exactResizeTarget, replaceExactMesh } from "./exactTargets";
 import { pickedFaceId, worldView } from "./prismPilot";
 
 type Client = Pick<CanonicalHandles,"preview"|"commit"|"close">;
@@ -79,13 +79,14 @@ function resizeLease(command:string,host:Host,live:()=>boolean,
   const match=/^ExactResize\s+([+-]?(?:\d+(?:\.\d*)?|\.\d+))$/i.exec(command.trim());
   const distance=Number(match?.[1]);
   const {registry,revision,session,face,pick,meshes,mode}=host.read();
-  const target=exactTargets(registry,meshes,face?.meshId);
+  const target=exactResizeTarget(registry,meshes,face?.meshId);
   const {owner,source}=target;
   const graphs=registry?.projectBodies().canonicalBodies;
   const faceId=owner && pickedFaceId(owner,face);
   if(!graphs || !target.eligible || !source || !faceId || owner?.archive.version!=="canonical" ||
       !distance || !Number.isFinite(distance)) throw Error("Pick an exact face → ExactResize 1 Preview (m)");
   const {shellId}=owner, graph=owner.archive.body;
+  // This protocol holds the exact subset, not the storage schema or the ordinary scene.
   const base:HandleDocument=idle?.base ?? Object.freeze({documentId:"resize",revision,schemaVersion:5,canonicalBodies:Object.freeze(graphs)});
   let closed=false, confirming=false, writing=false;
   let published:HandleDocument|undefined;

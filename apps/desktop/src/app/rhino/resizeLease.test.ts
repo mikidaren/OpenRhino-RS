@@ -2,6 +2,7 @@ import {expect,it,vi} from "vitest";
 import type {CanonicalBody} from "../../api/canonicalKernel";
 import type {HandleHost} from "../../api/canonicalHandles";
 import {makeBox} from "../../core/geometry/meshBuilders";
+import {DocumentStore} from "../documentStore";
 import {ExactDocumentRegistry} from "./exactDocument";
 import type {ExactScope,Host} from "./exactRequest";
 import {ResizeRuntime} from "./resizeLease";
@@ -127,4 +128,66 @@ it("accepts a matching confirmation for the current drag sample",async()=>{
   ack();
   await pending;
   expect(commit).toHaveBeenCalledTimes(1);
+});
+
+function mixedSetup(){
+  const fixture=setup(),{state,commit}=fixture;
+  const canonical=state.meshes[0]!,owner=state.registry!.get(canonical.id)!;
+  const ordinary={...makeBox(2,3,1,{x:-7,y:4,z:.5}),id:"ordinary",layer:"L"};
+  const curve={id:"loose-line",kind:"Line" as const,closed:false,points:[{x:1,y:2,z:0},{x:4,y:2,z:0}]};
+  const store=new DocumentStore<null>(),capture=()=>null,publish=()=>{};
+  expect(store.commit({exactRegistry:ExactDocumentRegistry.fromMixed([owner]),sceneMeshes:[ordinary,canonical],
+    sceneCurves:[curve]},capture,publish,"replace")).toBe(true);
+  const sync=()=>{
+    const scene=store.getSnapshot();
+    Object.assign(state,{session:store.session,revision:store.revision,registry:scene.exactRegistry,
+      meshes:scene.sceneMeshes,curves:scene.sceneCurves});
+  };
+  commit.mockImplementation(patch=>{
+    expect(store.commit(patch,capture,publish)).toBe(true);
+    sync();
+  });
+  sync();
+  return {...fixture,store,ordinary,canonical,curve,capture,publish,sync};
+}
+
+it("replaces only the picked canonical cache in a mixed scene through one acknowledged commit",async()=>{
+  const {state,start,ack,store,ordinary,canonical,curve,commit,capture,publish}=mixedSetup();
+  const before=store.getSnapshot();
+  const lease=start();
+  const display=await lease.preview();
+  expect(display.patch.sceneMeshes[0]).toBe(ordinary);
+  expect(display.patch.sceneMeshes[1]).not.toBe(canonical);
+  expect(store.getSnapshot()).toBe(before);
+  const pending=lease.confirm();
+  ack();
+  await pending;
+  expect(commit).toHaveBeenCalledTimes(1);
+  expect(store.revision).toBe(2);
+  expect(store.getSnapshot().exactRegistry?.scope).toBe("mixed");
+  expect(state.meshes[0]).toBe(ordinary);
+  expect(store.getSnapshot().sceneCurves[0]).toBe(curve);
+  expect(store.undo(capture,publish)).toBe(true);
+  expect(store.getSnapshot().exactRegistry).toBe(before.exactRegistry);
+  expect(store.getSnapshot().sceneMeshes[1]).toBe(canonical);
+  expect(store.undo(capture,publish)).toBe(false);
+});
+
+it("rejects an ordinary target and late acknowledgement after an ordinary neighbour changes",async()=>{
+  const {state,start,ack,store,ordinary,commit,capture,sync}=mixedSetup();
+  const exactPick=state.face!;
+  state.face={...exactPick,meshId:ordinary.id};
+  expect(start).toThrow(/exact face/);
+  state.face=exactPick;
+  const lease=start();
+  await lease.preview();
+  const pending=lease.confirm();
+  const moved=structuredClone(ordinary);
+  moved.positions[0]![0]+=1;
+  expect(store.updateLegacy({sceneMeshes:[moved,state.meshes[1]!]},capture)).toBe(true);
+  sync();
+  ack();
+  await expect(pending).rejects.toThrow("rejected");
+  expect(commit).not.toHaveBeenCalled();
+  expect(store.getSnapshot().sceneMeshes[0]).toBe(moved);
 });

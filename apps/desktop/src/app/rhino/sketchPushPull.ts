@@ -7,6 +7,7 @@ export interface SketchPullScope {
   session: object;
   revision: number;
   registry: object | null;
+  isOrdinary?(source:TriMeshData):boolean;
   busy: boolean; // Other commands, previews, or incompatible object owners.
   mode: RhinoOptionsState["modelingAids"]["pushPullMode"];
   face: SubObjectSelection | null;
@@ -30,9 +31,11 @@ export function armSketchPushPull(
   const start = read();
   const { session, revision, mode } = start;
   const eligible = (s: SketchPullScope) =>
-    s.profile === "sketchup" && !s.busy && s.registry === null &&
+    s.profile === "sketchup" && !s.busy && s.registry === start.registry &&
+    (s.registry===null || !!s.isOrdinary) &&
     s.session === session && s.revision === revision && s.mode === mode;
   if (!eligible(start)) return;
+  const ordinary=(s:SketchPullScope,source:TriMeshData)=>s.isOrdinary?.(source)??s.registry===null;
 
   let target: Target | undefined;
   let closed = false;
@@ -53,7 +56,7 @@ export function armSketchPushPull(
 
   function select(hit: TriMeshData) {
     const s = current();
-    if (!s?.face || !s.pick || target || s.face.kind !== "face" || s.face.controlComponent) return false;
+    if (!s?.face || !s.pick || !ordinary(s,hit) || target || s.face.kind !== "face" || s.face.controlComponent) return false;
     const edit = s.pick(s.face, mode === "extrude", hit, true);
     if (!edit?.supportsShellPreview) {
       edit?.cancel();
@@ -74,7 +77,8 @@ export function armSketchPushPull(
   }
 
   function confirm(shown?: Preview) {
-    if (!current() || !target || !shown || target.shown !== shown) return false;
+    const s=current();
+    if (!s || !target || !shown || target.shown !== shown || !ordinary(s,target.edit.source)) return false;
     const { edit } = target;
     closed = true;
     target = undefined;

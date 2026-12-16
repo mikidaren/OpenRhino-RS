@@ -1,5 +1,4 @@
-import { simpleBoxIntent } from "../ai/simpleBoxIntent";
-import type { AiBoxReceipt } from "../app/aiBoxReceipt";
+import { aiExactBoxInput, type AiBoxReceipt, type PrepareAiExactBox } from "../app/aiBoxReceipt";
 import { localUsage, tokenUsageNote } from "../ai/tomoTokenUsage";
 import type { DrawingPreparation } from "../app/aiDrawingEvidence";
 import { simpleBoxDimensionHint } from "../ai/simpleBoxIntent";
@@ -62,7 +61,7 @@ type MoveReceipt = { kind:"block"|"mesh"; name:string; preview:string; cancel:()
 
 export interface TomoAIPanelProps {
   eligibleBlock?: string | null;
-  prepareBox?: (prompt:string)=>AiBoxReceipt|null;
+  prepareExactBox?: PrepareAiExactBox;
   prepareMove?: (prompt:string)=>MoveReceipt|null;
   prepareDrawing?: (height:string)=>DrawingPreparation;
   /** Optional local, live-source advisory evidence. No model authority can pass this port. */
@@ -759,7 +758,7 @@ export function TomoAIPanel({
   open,
   onClose,
   onRunCommand,
-  prepareBox,
+  prepareExactBox,
   isCurrentProject,
   language = "en",
   promptSignal = null,
@@ -799,7 +798,15 @@ export function TomoAIPanel({
   }, [prepareMove,open,config.provider,promptSignal]);
   useEffect(() => () => move?.cancel(),[move]);
   const boxReceipt=useRef<AiBoxReceipt|null>(null);
-  const [script, setScript] = useState<string[]>([]);
+  type ScriptDraft={lines:string[];source:"manual"|"proposal"|"navigation"};
+  const [scriptDraft,updateScript] = useState<ScriptDraft>(()=>({lines:[],source:"manual"}));
+  const liveScript=useRef(scriptDraft);
+  const script=scriptDraft.lines;
+  const setScript=(lines:string[],source:ScriptDraft["source"]="manual")=>{
+    const next={lines,source};
+    liveScript.current=next;
+    updateScript(next);
+  };
   const [planSummary, setPlanSummary] = useState<string | null>(null);
   const [planNotes, setPlanNotes] = useState<string[]>([]);
   const [loadingPlan, setLoadingPlan] = useState(false);
@@ -829,7 +836,7 @@ export function TomoAIPanel({
     planRequestGate.invalidate();
     setLoadingPlan(false);
   };
-  const hasRunnableScript = script.some((line) => {
+  const hasRunnableScript = (scriptDraft.source!=="proposal" || !!boxReceipt.current) && script.some((line) => {
     const trimmed = line.trim();
     return trimmed.length > 0 && !trimmed.startsWith("#");
   });
@@ -859,16 +866,36 @@ export function TomoAIPanel({
   };
 
   const previewExplicitBox = (text:string) => {
-    if (!prepareBox || simpleBoxIntent(text)?.kind!=="ready") return false;
-    const box=prepareBox(text);
-    boxReceipt.current=box;
-    const plan=planTomoAiLocal(text);
-    setScript(box ? plan.commands : []);
-    setPlanSummary(box ? plan.summary : null);
-    setPlanNotes(box ? [...plan.notes,
-      zh ? `目标图层：${box.layer}。若工程有变化，请重新预览。` : `Target layer: ${box.layer}. Preview again if the project changes.`,
-      tokenUsageNote(localUsage, zh)] : []);
-    setStatus(box ? null : zh ? "当前图层或模型状态不支持创建此长方体。" : "The current layer or model state cannot create this box.");
+    const intent=aiExactBoxInput(text);
+    if (!intent) return false;
+    // An explicit Box is owned by the shared exact service, even if that
+    // service is offline. Never turn its script description into a macro.
+    const id=planRequestGate.begin(isCurrentProject);
+    setLoadingPlan(true);
+    setScript([]);
+    setPlanSummary(null);
+    setPlanNotes([]);
+    setStatus(null);
+    void (async()=>{
+      let box:AiBoxReceipt|null=null;
+      try { box=await prepareExactBox?.(intent) ?? null; }
+      catch { /* The exact service could not prepare this model. */ }
+      if(!planRequestGate.isCurrent(id)) {
+        box?.cancel();
+        return;
+      }
+      boxReceipt.current=box;
+      if(box) {
+        const plan=planTomoAiLocal(text);
+        setScript(plan.commands,"proposal");
+        setPlanSummary(plan.summary);
+        setPlanNotes([...plan.notes,tokenUsageNote(localUsage,zh)]);
+      } else {
+        setStatus(zh ? "当前无法预览精确长方体，未创建模型。"
+          : "Exact Box is unavailable for this preview. No model was created.");
+      }
+      setLoadingPlan(false);
+    })();
     return true;
   };
 
@@ -889,7 +916,7 @@ export function TomoAIPanel({
       setSheetPreview(null);
       const plan=planTomoAiLocal(promptSignal.prompt,BUILTIN_TOMO_SKILLS);
       setPrompt(promptSignal.prompt);
-      setScript(localPlanScript(promptSignal.prompt,plan));
+      setScript(localPlanScript(promptSignal.prompt,plan),"proposal");
       setPlanSummary(null);
       setPlanNotes([tokenUsageNote(localUsage, zh)]);
       const drawingNotice=drawingInputNotice(promptSignal.prompt,zh);
@@ -945,7 +972,7 @@ export function TomoAIPanel({
   // script reset, so an old click must not reinterpret its text as a macro.
   const reviewedBox=boxReceipt.current;
   const runScript = () => {
-    if (move || sheetPreview) return;
+    if (move || sheetPreview || liveScript.current!==scriptDraft) return;
     if (reviewedBox) {
       if (reviewedBox!==boxReceipt.current) return;
       boxReceipt.current=null;
@@ -955,6 +982,7 @@ export function TomoAIPanel({
         : (zh ? "预览已失效，未创建长方体。请重新预览。" : "Preview expired. No box was created. Preview again."));
       return;
     }
+    if(scriptDraft.source==="proposal") return;
     invalidatePendingPlan();
     const { count, stale } = runLines(script);
     if (stale) {
@@ -992,7 +1020,7 @@ export function TomoAIPanel({
   const applySkill = (skill: TomoSkill) => {
     invalidatePendingPlan();
     setPrompt(zh ? skill.titleZh || skill.name : skill.titleEn || skill.name);
-    setScript(skill.commands);
+    setScript(skill.commands,"proposal");
     setPlanSummary(`${skill.titleZh} · ${skill.titleEn}`);
     setPlanNotes([...(skill.instructions ? [skill.instructions.slice(0, 280)] : []), tokenUsageNote(localUsage, zh)]);
     setActiveTab("plan");
@@ -1053,7 +1081,7 @@ export function TomoAIPanel({
           ? `向 ${target} 发送本次输入、模型、通用指令和生成参数，用于生成建模命令？如已填密钥，将用于验证。不会附带工程、场景或技能。取消则使用本地引擎。`
           : `Send this prompt, model, system instructions and generation settings to ${target} for command planning? Any entered key is used for authentication. No project, scene or skills are attached. Cancel to plan locally.`));
       if (!planRequestGate.isCurrent(requestId)) return;
-      setScript(plan.commands);
+      setScript(plan.commands,"proposal");
       setPlanSummary(plan.summary);
       setPlanNotes(plan.tokenUsage ? [...plan.notes, tokenUsageNote(plan.tokenUsage, zh)] : plan.notes);
       const usedMeta = TOMO_AI_PROVIDERS[plan.providerUsed] ?? providerMeta;
@@ -1151,7 +1179,7 @@ export function TomoAIPanel({
         setPrompt(zh ? text.zh : text.en);
       }
     }
-    setScript(commands);
+    setScript(commands,"navigation");
     setPlanSummary(null);
     setPlanNotes([tokenUsageNote(localUsage, zh)]);
     setStatus(zh ? "本地脚本已准备 — 点击 Run 执行。" : "Local script ready — press Run to execute.");
@@ -1685,16 +1713,22 @@ export function TomoAIPanel({
                 </div>
               )}
               {!move && !drawing && !sheetPreview && <>
+              {scriptDraft.source==="proposal" && script.length>0 && !reviewedBox &&
+                <p role="status">{zh ? "此 AI 方案只供查看，未注册精确内核操作，不能直接执行。"
+                  : "Read-only AI proposal. These operations are not registered for exact model writes."}</p>}
               <textarea
                 value={script.join("\n")}
-                readOnly={!!boxReceipt.current}
+                readOnly={scriptDraft.source==="proposal"}
                 onChange={(e) => {
+                  if(scriptDraft.source==="proposal") return;
                   clearPlan();
                   setScript(e.target.value.split("\n"));
                 }}
                 rows={script.length ? 6 : 2}
                 spellCheck={false}
-                aria-label={zh ? "命令脚本（可编辑）" : "Command script (editable)"}
+                aria-label={scriptDraft.source==="proposal" && !reviewedBox
+                  ? (zh ? "AI 建模方案（只读）" : "AI model proposal (read-only)")
+                  : (zh ? "命令脚本（可编辑）" : "Command script (editable)")}
                 style={{ ...inputStyle, fontFamily: "var(--mono, ui-monospace, Consolas, monospace)", fontSize: 11.5, lineHeight: 1.5 }}
               />
 
@@ -1712,6 +1746,10 @@ export function TomoAIPanel({
                   <Undo2 size={13} />
                   {zh ? "撤销 Undo" : "Undo"}
                 </button>
+                {scriptDraft.source==="proposal" && script.length>0 && !reviewedBox &&
+                  <button type="button" onClick={clearPlan} style={secondaryBtnStyle}>
+                    {zh ? "新建手动脚本" : "New manual script"}
+                  </button>}
                 <button type="button" onClick={clearPlan} style={clearBtnStyle}>
                   {zh ? "清空" : "Clear"}
                 </button>
