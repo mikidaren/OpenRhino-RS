@@ -24,6 +24,7 @@ import { stageBlockDeletion } from "./app/blockDeletion";
 import { removeDeletedGroupMembers } from "./app/groupDeletion";
 import { stageExactDelete } from "./app/rhino/exactDelete";
 import { planGlobalSelection, planLastSelection } from "./app/globalSelection";
+import { planGroupEditEntrySelection } from "./app/groupEditSelection";
 import { stageOrdinaryDelete } from "./app/ordinaryDeleteGuard";
 import { captureCadSelection, sameCadSelection } from "./app/captureCadSelection";
 import { blockObjectAxis } from "./viewport/blockObjectAxis";
@@ -12913,6 +12914,19 @@ export default function App() {
     setGroupEditCtx(null);
   }, [handleClearSubObject]);
 
+  const preselectGroupEditMembers = useCallback((memberIds: readonly string[]) => {
+    const next = planGroupEditEntrySelection(memberIds, {
+      meshes: allMeshesNow(), curves: sceneCurvesRef.current,
+      hiddenMeshes: hiddenMeshIdsRef.current, lockedMeshes: lockedMeshIdsRef.current,
+      deletedMeshes: deletedMeshIdsRef.current, hiddenCurves: hiddenCurveIdsRef.current,
+      lockedCurves: lockedCurveIdsRef.current,
+    });
+    selectedMeshIdsRef.current = next.selectedMeshIds;
+    selectedCurveIdsRef.current = next.selectedCurveIds;
+    setSelectedMeshIds(next.selectedMeshIds);
+    setSelectedCurveIds(next.selectedCurveIds);
+  }, [allMeshesNow]);
+
   const handleDoubleClickMesh = useCallback(
     (hitId: string | null) => {
       const next = resolveDoubleClickTarget(
@@ -12928,17 +12942,21 @@ export default function App() {
       groupEditCtxRef.current = next;
       setGroupEditCtx(next);
       if (next) {
-        const meshIds = new Set(allMeshesNow().map((m) => m.id));
-        const curveIds = new Set(sceneCurvesRef.current.map((c) => c.id ?? ""));
-        setSelectedMeshIds(next.memberIds.filter((id) => meshIds.has(id)));
-        setSelectedCurveIds(next.memberIds.filter((id) => curveIds.has(id)));
+        if (next.kind === "group") {
+          preselectGroupEditMembers(next.memberIds);
+        } else {
+          const meshIds = new Set(allMeshesNow().map((m) => m.id));
+          const curveIds = new Set(sceneCurvesRef.current.map((c) => c.id ?? ""));
+          setSelectedMeshIds(next.memberIds.filter((id) => meshIds.has(id)));
+          setSelectedCurveIds(next.memberIds.filter((id) => curveIds.has(id)));
+        }
         log(
           "result",
           `Editing ${next.kind === "group" ? next.name : next.blockName} - double-click empty space or press Esc to exit.`,
         );
       }
     },
-    [allMeshesNow, handleExitGroupEdit, log],
+    [allMeshesNow, handleExitGroupEdit, log, preselectGroupEditMembers],
   );
 
   const releaseComponentPick = useCallback(() => {
@@ -14481,8 +14499,7 @@ export default function App() {
         const next: GroupEditContext = { kind: "group", name: group.name, memberIds: [...group.ids] };
         groupEditCtxRef.current = next;
         setGroupEditCtx(next);
-        setSelectedMeshIds(group.ids.filter((id) => allMeshesRender.some((m) => m.id === id)));
-        setSelectedCurveIds(group.ids.filter((id) => sceneCurves.some((c) => c.id === id)));
+        preselectGroupEditMembers(next.memberIds);
         log("result", `Editing ${group.name} - double-click empty space or press Esc to exit.`);
         return;
       }
