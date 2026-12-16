@@ -32,3 +32,12 @@ it("keeps a sketch pull alive for idle pose roundoff but not real navigation", (
   expect(sameSketchPullView(original, frame("camera-1",61,0.32,861))).toBe(false);
   expect(sameSketchPullView(original, frame("camera-1",61,0.32,860,1.001))).toBe(false);
 });
+
+it("allows a verified end-on hit to take typed P distances without ever inferring mouse depth",()=>{
+  const down=new Ray(new Vector3(2,-1,10),new Vector3(0,0,-1));
+  const typed=pullProjection(face,down,true);
+  expect(typed).toBeDefined();
+  expect(typed!(new Ray(down.origin,new Vector3(1,1,-1).normalize()))).toBeNull();
+  expect(pullProjection(face,new Ray(down.origin,new Vector3(0,0,1)),true)).toBeUndefined();
+  expect(pullProjection({...face,normal:[0,0,0]},down,true)).toBeUndefined();
+});
