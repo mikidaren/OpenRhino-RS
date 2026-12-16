@@ -46,12 +46,17 @@ type View = {
   hint(en: string, zh: string, distance?: number): void;
 };
 
+const typedOnly=(_ray:Ray):null=>null;
+
 // Closest point of the cursor ray on the signed normal through the actual
 // hit (not the face centroid). An end-on axis has no reliable screen span.
-export function pullProjection(face: Pick<SubObjectSelection,"normal"|"centroid">, ray: Ray) {
+export function pullProjection(face: Pick<SubObjectSelection,"normal"|"centroid">, ray: Ray, canType=false) {
   const n = new Vector3(...face.normal).normalize();
   const anchor = ray.intersectPlane(new Plane().setFromNormalAndCoplanarPoint(n, new Vector3(...face.centroid)), new Vector3());
-  if (!anchor || n.lengthSq() < .99 || 1 - n.dot(ray.direction) ** 2 < .01) return;
+  if (!anchor || !anchor.toArray().every(Number.isFinite) || !(n.lengthSq() >= .99)) return;
+  // End-on picking still identifies a face. A typed length is independent
+  // of projection; never infer a drag distance for this entire gesture.
+  if (1 - n.dot(ray.direction) ** 2 < .01) return canType ? typedOnly : undefined;
   return (next: Ray) => {
     const dot = n.dot(next.direction), denom = 1 - dot * dot;
     if (denom < .01) return null;
@@ -96,6 +101,8 @@ export function installSketchPull(canvas: HTMLCanvasElement, view: View) {
   const paintLease=createSketchPullPaintLease();
   const distanceHint=()=>mode==="offset"
     ? view.hint("Move inward or type an offset · Esc cancels","沿面向内移动或输入偏移量 · Esc 取消")
+    : target?.distance===typedOnly
+    ? view.hint("Type a height · Esc cancels", "正视该面时请输入高度 · Esc 取消")
     : view.hint("Move along the normal or type a height · Esc cancels","沿法线移动鼠标，或输入高度 · Esc 取消");
 
   function end() {
@@ -270,7 +277,7 @@ export function installSketchPull(canvas: HTMLCanvasElement, view: View) {
     if(result?.kind==="editable"&&front&&ray) {
       const next=result.tool,[a]=next.corners;
       const distance=mode==="offset"?sketchRectangleOffsetProjection(next.corners,ray):
-        a&&pullProjection({normal:next.normal,centroid:[a.x,a.y,a.z]},ray);
+        a&&pullProjection({normal:next.normal,centroid:[a.x,a.y,a.z]},ray,!!view.parseDistance);
       if(distance) {
         region=next;tool?.cancel();tool=undefined;
         target={source:front.source,start:e,distance,key:view.key()};paint(null,false);return;
@@ -283,7 +290,7 @@ export function installSketchPull(canvas: HTMLCanvasElement, view: View) {
       return;
     }
     const hit = view.pick(e);
-    const distance = hit && ray && pullProjection(hit.face, ray);
+    const distance = hit && ray && pullProjection(hit.face, ray, !!view.parseDistance);
     const host = view.host();
     if (hit && distance && host?.select(hit.face, hit.source)) {
       try {
