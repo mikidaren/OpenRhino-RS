@@ -2,6 +2,7 @@ import {
   CANONICAL_PROJECT_SCHEMA_VERSION, MIXED_CANONICAL_PROJECT_SCHEMA_VERSION, REFERENCED_CANONICAL_PROJECT_SCHEMA_VERSION,
 } from "./canonicalProjectSchema";
 import { checkExactProjectKeys, checkRetainedDxfProjectKeys } from "./exactProjectKeys";
+import { isCertifiedRetainedDxf } from "../cad/retainedDxfSeal";
 import { readRetainedDxfAssets, type RetainedDxfAssets } from "../cad/retainedDxfArchive";
 import { CANONICAL_CACHE_OWNER, canonicalEnvelope, mixedCanonicalEnvelope } from "../app/rhino/canonicalArchive";
 import type { CanonicalBody } from "../api/canonicalKernel";
@@ -987,6 +988,14 @@ function buildProjectFrom(
   if (version===MIXED_CANONICAL_PROJECT_SCHEMA_VERSION || source["canonicalDisplayIds"]!==undefined) {
     if (version!==undefined && version!==MIXED_CANONICAL_PROJECT_SCHEMA_VERSION)
       throw Error("Canonical display bindings require numeric schemaVersion 9.");
+    const assets=source["cadLineReferences"];
+    if (assets!==undefined) {
+      // Open verifies the wire envelope. A live Save may only carry the
+      // already-certified, immutable references from the document.
+      if (historyMode==="save" && (!Array.isArray(assets) || !isCertifiedRetainedDxf(assets)))
+        throw Error("Mixed canonical projects require certified retained CAD references.");
+      project.cadLineReferences=readRetainedDxfAssets(assets);
+    }
     const {canonicalBodies,canonicalDisplayIds}=mixedCanonicalEnvelope(
       source["canonicalBodies"],source["canonicalDisplayIds"],project,{source,open:historyMode==="open"});
     project.schemaVersion=MIXED_CANONICAL_PROJECT_SCHEMA_VERSION;
@@ -1239,10 +1248,10 @@ export function deserializeTomo3DProject(raw: string): Tomo3DDeserializeResult {
     if (Object.prototype.hasOwnProperty.call(parsed,"exactBodies") !== exact) {
       return {ok:false,error:"Unsupported project: numeric schemaVersion 3/4 requires exactBodies and vice versa."};
     }
-    const retained=combined || parsed["schemaVersion"]===RETAINED_DXF_PROJECT_SCHEMA_VERSION;
-    if (Object.prototype.hasOwnProperty.call(parsed,"cadLineReferences")!==retained ||
-        (schemaVersion===RETAINED_DXF_PROJECT_SCHEMA_VERSION && !retained))
-      return {ok:false,error:"Numeric schemaVersion 6 or 8 requires cadLineReferences and vice versa."};
+    const hasRetained=Object.prototype.hasOwnProperty.call(parsed,"cadLineReferences");
+    const retained=combined || parsed["schemaVersion"]===RETAINED_DXF_PROJECT_SCHEMA_VERSION || (mixed && hasRetained);
+    if (hasRetained!==retained || (schemaVersion===RETAINED_DXF_PROJECT_SCHEMA_VERSION && !retained))
+      return {ok:false,error:"Numeric schemaVersion 6 or 8 requires cadLineReferences; only schema 9 may carry them optionally."};
     if (canonical || exact) checkExactProjectKeys(raw,mixed);
     if (retained) checkRetainedDxfProjectKeys(raw);
     if (schemaVersion === TOMO3D_PROJECT_SCHEMA_VERSION || exact || canonical || retained) {

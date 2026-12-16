@@ -53,9 +53,10 @@ function stage(before:Scene, patch:Partial<DocSnapshot>, mode:Mode,promotion?:Pr
   if (mixed && !mixedCanonicalIndependent(patch)) return null;
   if (priorScope==="exclusive" && exactRegistry===undefined &&
       (sceneMeshes || sceneCurves || patch.deletedMeshIds || patch.subdCages || patch.blockInstances || cadLineReferences || sketchRectangleOwners)) return null;
-  // Only replacement may swap out assets on an already exact document.
-  // Building and editing canonical geometry carry the same immutable reference.
-  if (mode!=="replace" && before.exactRegistry && cadLineReferences!==undefined &&
+  // An exact operation can only carry the fixed certified reference already
+  // in this document, including the first ordinary-to-mixed attachment.
+  // Only an explicit replacement may open a different verified project.
+  if (mode!=="replace" && (before.exactRegistry || mixed) && cadLineReferences!==undefined &&
       cadLineReferences!==before.cadLineReferences) return null;
   if (mode==="replace" && (exactRegistry===undefined || !sceneMeshes || !sceneCurves))
     throw Error("Incomplete document replacement.");
@@ -92,7 +93,6 @@ function stage(before:Scene, patch:Partial<DocSnapshot>, mode:Mode,promotion?:Pr
       obj.id && priorOwners.get(obj.id) && !registry?.get(obj.id))) return null;
   if (registry) {
     const referenced=next.cadLineReferences.length>0;
-    if (mixed && referenced) return null;
     if (!mixed && (next.sceneCurves.length || next.sceneMeshes.length!==registry.size))
       throw Error("Mixed or partial exact document.");
     const invalid=(message:string) => {

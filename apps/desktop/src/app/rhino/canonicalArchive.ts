@@ -1,5 +1,6 @@
 import type { CanonicalBody } from "../../api/canonicalKernel";
 import type { Tomo3DProjectFile } from "../../core/projectIO";
+import { isCertifiedRetainedDxf } from "../../cad/retainedDxfSeal";
 import { checkExactBudget, MAX_EXACT_BODIES, validateBindings, type ExactBox, type ExactOwner } from "./prismArchive";
 
 // This internal discriminator is not a shape version. Only the raw graphs go
@@ -51,7 +52,7 @@ export function canonicalEnvelope(value:unknown,file:Tomo3DProjectFile,source?:R
 const MIXED_INDEPENDENT = ["blocks","groups","subdCages","blockInstances","historyLinks","sketchRectangleOwners","ownedRectangleStyles"] as const;
 
 /** First mixed slice has loose ordinary objects; never discard relations
- * to put a document into scope. Retained CAD has its own existing format. */
+ * to put a document into scope. Retained references are separate, non-editable authority. */
 export function mixedCanonicalIndependent(value:object) {
   const data=value as Record<string,unknown>;
   return MIXED_INDEPENDENT.every(key=>{
@@ -70,9 +71,13 @@ export function mixedCanonicalEnvelope(
 ):{canonicalBodies:CanonicalBody[];canonicalDisplayIds:string[]} {
   const source=wire?.source;
   if (!mixedCanonicalIndependent(file) || (source && !mixedCanonicalIndependent(source)) ||
-      file.exactBodies!==undefined || file.cadLineReferences!==undefined ||
-      source?.["exactBodies"]!==undefined || source?.["cadLineReferences"]!==undefined)
-    throw Error("Mixed canonical projects require loose ordinary objects without retained CAD references or ownership links.");
+      file.exactBodies!==undefined || source?.["exactBodies"]!==undefined)
+    throw Error("Mixed canonical projects require loose ordinary objects without ownership links.");
+  const fixed=file.cadLineReferences;
+  if (fixed!==undefined && (!Array.isArray(fixed) || !fixed.length || !isCertifiedRetainedDxf(fixed)))
+    throw Error("Mixed canonical projects require certified retained CAD references.");
+  if (source && (source["cadLineReferences"]!==undefined)!==(fixed!==undefined))
+    throw Error("Mixed canonical project would lose retained CAD references.");
   if (!Array.isArray(value) || !value.length || value.length>MAX_EXACT_BODIES ||
       !Array.isArray(displayIds) || displayIds.length!==value.length)
     throw Error("Schema 9 requires canonical bodies and explicit display bindings.");
