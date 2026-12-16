@@ -116,7 +116,14 @@ function escapeXml(value: unknown): string {
     .replace(/'/g, "&apos;");
 }
 
-function pinNumber(value: PinValue | undefined, fallback: number): number {
+function pinNumber(value: PinValue | undefined, fallback: number, kind: "Float" | "Int"): number {
+  if (value?.kind === "Float" || value?.kind === "Int") {
+    const numeric = value.value;
+    if (value.kind !== kind || !Number.isFinite(numeric)) return fallback;
+    if (kind === "Int" && (!Number.isInteger(numeric) || numeric < -2147483648 || numeric > 2147483647)) return fallback;
+    return numeric;
+  }
+  // Preserve the old conversion for untagged legacy values and missing pins.
   const numeric = Number(value);
   return Number.isFinite(numeric) ? numeric : fallback;
 }
@@ -147,9 +154,10 @@ function buildSliderChunk(node: NodeInstance): string {
   const isInt = node.kind === "input.int_slider";
   const typeName = isInt ? "gh_int32" : "gh_double";
   const typeCode = isInt ? 3 : 15;
-  const value = pinNumber(node.params["value"], 0);
-  const min = pinNumber(node.params["min"], 0);
-  const max = pinNumber(node.params["max"], 1);
+  const kind = isInt ? "Int" : "Float";
+  const value = pinNumber(node.params["value"], 0, kind);
+  const min = pinNumber(node.params["min"], 0, kind);
+  const max = pinNumber(node.params["max"], 1, kind);
   const item = (name: string, amount: number): string =>
     `<item name="${name}" type_name="${typeName}" type_code="${typeCode}">${amount}</item>`;
   return `<chunk name="Slider"><items count="3">${item("Value", value)}${item("Min", min)}${item("Max", max)}</items></chunk>`;
