@@ -83,13 +83,15 @@ impl KernelSession {
     }
 
     pub fn preview(&mut self, handle: &str, face: &str, distance: f64) -> Result<Preview, String> {
+        // Every FIFO preview supersedes the last candidate, including a
+        // rejected handle. Only a successful preview can issue a new lease.
+        self.pending = None;
         let i = handle
             .split(':')
             .nth(1)
             .and_then(|id| id.parse::<usize>().ok())
             .filter(|&i| i < self.slots.len() && self.handle(i) == handle)
             .ok_or("staleHandle")?;
-        self.pending = None;
         let body = self.slots[i]
             .body
             .resize_face(face, distance)
