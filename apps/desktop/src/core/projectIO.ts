@@ -375,6 +375,7 @@ function sanitizeCurve(value: unknown): CurveData | null {
       ? (kindRaw as CurveKind)
       : "Polyline";
   const curve: CurveData = { points, closed: value["closed"] === true, kind };
+  if (kind === "Arc" && !curve.closed && value["cadNonCircularArc"] === true) curve.cadNonCircularArc = true;
   const id = nonEmptyString(value["id"]);
   if (id) curve.id = id;
   const name = nonEmptyString(value["name"]);

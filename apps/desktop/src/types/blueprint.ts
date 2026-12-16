@@ -22,6 +22,8 @@ export type CurveKind =
   | "Helix";
 
 export interface CurveData {
+  /** A DXF ARC whose affine placement no longer preserves circularity. */
+  cadNonCircularArc?: true;
   bakeSource?: import("../core/blueprint/bakeOwnership").BakeSource;
   id?: string;
   name?: string;

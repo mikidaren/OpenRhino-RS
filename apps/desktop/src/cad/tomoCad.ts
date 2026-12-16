@@ -1381,6 +1381,20 @@ export function parseDxfText(dxfText: string, auditMixed=false): CadParsedDocume
  * 4b. Tessellation helpers
  * ============================================================ */
 
+/** Equal axis lengths and a right angle are both needed to
+ * preserve a circle after affine placement. Compare the normalized basis
+ * so tiny and large INSERT scales are treated alike. */
+function isCircularArcPlane(axes: CadEntity["arcAxes"]): boolean {
+  if (!axes) return true;
+  const [u,v] = axes;
+  const a = Math.hypot(...u), b = Math.hypot(...v);
+  const largest = Math.max(a,b);
+  if (!Number.isFinite(largest) || a <= 0 || b <= 0) return false;
+  const eps = 64 * Number.EPSILON;
+  const dot = (u[0]/a)*(v[0]/b) + (u[1]/a)*(v[1]/b) + (u[2]/a)*(v[2]/b);
+  return Math.abs(a-b)/largest <= eps && Math.abs(dot) <= eps;
+}
+
 function tessellateArc(c: P3, r: number, a0: number, a1: number, segments: number, forceFull: boolean, closed: boolean, axes?: [P3, P3]): P3[] {
   let sweep = a1 - a0;
   if (sweep <= 0) sweep += TAU;
@@ -1548,7 +1562,9 @@ export function cadDocumentToScene(doc: CadParsedDocument, options?: CadImportOp
       color: rgb,
       closed,
       kind: e.kind === "LINE" ? "Line" : e.kind === "CIRCLE" ? "Circle" :
+        // A deformed arc keeps its exact sampled path but must not advertise a circular center.
         e.kind === "ARC" ? "Arc" : "Polyline",
+      ...(e.kind === "ARC" && !isCircularArcPlane(e.arcAxes) ? { cadNonCircularArc:true as const } : {}),
       name: id,
     });
   };
@@ -1871,7 +1887,7 @@ export function exportSceneToDxf(
       ? raw.map((p: any) => toP3(p))
       : [];
     if (pts.length < 2) continue;
-    const typed = (c.kind === "Circle" && c.closed) || (c.kind === "Arc" && !c.closed);
+    const typed = (c.kind === "Circle" && c.closed) || (c.kind === "Arc" && !c.closed && !c.cadNonCircularArc);
     const circle = typed && scale > 0 ? circularSamples(pts, !!c.closed, ep) : null;
     if (circle) {
       const [x,y,z] = circle.origin;
