@@ -23,7 +23,7 @@ type Stage = ReturnType<ReturnType<typeof exactTargets>["stage"]> & {
   selectedMeshIds:string[]; selectedCurveIds:string[]; sceneCurves?:CurveData[];
 };
 type Candidate = {message:string; origins?:ExactDocumentRegistry["origins"]; createdBox?:CreatedBoxReceipt} & (
-  {patch:Stage; confirm?:never} | {patch:Pick<Stage,"sceneMeshes">; confirm:()=>Promise<void>}
+  {patch:Stage; confirm?:never} | {patch:Pick<Stage,"sceneMeshes">; confirm:()=>void | Promise<void>}
 );
 type Ticket = { release?:()=>void; label:string; current: () => boolean; publish: (value: Candidate) => void };
 type Drawing={session:InteractiveSessionState;pick:(p:Pt)=>void;cancel:()=>void};
@@ -99,7 +99,11 @@ export function previewSlot(show:(display:Display)=>void) {
       submitting.add(ticket);
       show(active);
       const settle=()=>{submitting.delete(ticket);};
-      try { void result.confirm().then(settle,settle); }
+      try {
+        const pending=result.confirm();
+        if(pending) void pending.then(settle,settle);
+        else settle();
+      }
       catch (error) { settle(); throw error; }
       return;
     }
