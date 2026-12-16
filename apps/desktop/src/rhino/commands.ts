@@ -1096,7 +1096,7 @@ export const RHINO_COMMAND_CATALOG: RhinoCommandSpec[] = [
     shortcut: "Ctrl+,",
   }),
   c({
-    name: "ViewCaptureToFile", aliases: ["Capture", "Screenshot", "RenderPNG", "view"], category: "File",
+    name: "ViewCaptureToFile", aliases: ["Capture", "Screenshot", "RenderPNG"], category: "File",
     summary: "Capture current 3D viewport to a high-res PNG image",
     prompt: "ViewCaptureToFile — capture the current viewport to a PNG image",
   }),
@@ -2681,7 +2681,7 @@ export const RHINO_COMMAND_CATALOG: RhinoCommandSpec[] = [
   c({ name: "UnifyMeshNormals", aliases: [], category: "Edit", summary: "Unify mesh face winding and normals (Rhino 6)", prompt: "UnifyMeshNormals - select meshes, press Enter/Space", options: [] }),
   c({ name: "UnrollSrf", aliases: [], category: "Solid", summary: "Unroll/develop a surface onto the XY plane (Rhino 6)", prompt: "UnrollSrf - select a surface, press Enter/Space", options: [] }),
   c({ name: "Untrim", aliases: [], category: "Solid", summary: "Restore trimmed openings of a surface (Rhino 6)", prompt: "Untrim - select a trimmed surface, press Enter/Space", options: [] }),
-  c({ name: "View", aliases: [], category: "View", summary: "Set the viewport camera preset (Rhino 6)", prompt: "View options - View=Top|Front|Right|Perspective|Isometric or press Enter/Space", options: [opt("View", "string", "Perspective")] }),
+  c({ name: "View", aliases: ["SetView"], category: "View", summary: "Switch to a world camera preset; orthographic presets open a single viewport", prompt: "View Top / SetView World Top — Top, Bottom, Left, Right, Front, Back, Perspective, Isometric; CPlane not supported", options: [opt("View", "string", "Perspective")] }),
   c({ name: "Weight", aliases: [], category: "Curve", summary: "Set curve control-point weights (Rhino 6)", prompt: "Weight options - Weight or press Enter/Space (select a curve)", options: [opt("Weight", "number", "1")] }),
   // Selection suite (Sel*)
   c({ name: "SelAnnotationStyle", aliases: [], category: "Select", summary: "Select objects by annotation style (Rhino 6)", prompt: "SelAnnotationStyle options - Style or press Enter/Space", options: [opt("Style", "string", "Default")] }),
