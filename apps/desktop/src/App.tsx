@@ -1457,7 +1457,7 @@ export default function App() {
     [documentStore, takeSnapshot, publishPatch, log],
   );
 
-  const canonicalBoxExperiment=__TOMO_CANONICAL_BOX_DEV__;
+  const canonicalBoxExperiment=__TOMO_CANONICAL_BOX_OPT_IN__;
   const exactBoxCommitRef=useRef(commit);
   exactBoxCommitRef.current=commit;
   // One live host for both hand-entered and AI Box. No kernel load or
