@@ -316,6 +316,7 @@ import {
   startInteractiveSession,
   resetSketchPencilStroke,
   updateInteractiveSelection,
+  validRhinoLineLength,
 } from "./rhino/interactive";
 import { parsePolarAxis, polarCenter } from "./rhino/polarAxis";
 import { polarTransforms } from "./rhino/polarCopies";
@@ -4395,6 +4396,7 @@ export default function App() {
         ? cplaneRef.current : undefined;
       const session = startInteractiveSession(commandName, options, targetIds, sourceCurve ?? null, facePlane, drawingPlane,
         commandName==="Line" && viewportInteractionProfile()==="sketchup");
+      if (commandName === "Scale" && viewportInteractionProfile() === "sketchup") session.scaleLengthMode = "factor";
       if (commandName === "Rectangle" && viewportInteractionProfile() === "sketchup") {
         session.sketchRectangleFace = {session:documentStore.session, revision:documentStore.revision, layer:activeLayerRef.current};
       }
@@ -8972,6 +8974,13 @@ export default function App() {
           if (pts) opts.Points = pts;
         }
         const curve = createCurvePrimitive(curveKind, opts);
+        if (name === "Line") {
+          const [from, to] = curve.points;
+          if (!from || !to || !validRhinoLineLength(Math.hypot(to.x - from.x, to.y - from.y, to.z - from.z))) {
+            log("error", lang === "zh-CN" ? "直线的起点与终点必须不同。" : "Line requires two distinct endpoints.");
+            return;
+          }
+        }
         finishCreatedCurve(curve, name);
         return;
       }

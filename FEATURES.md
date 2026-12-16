@@ -21,7 +21,7 @@
 <a id="cli"></a>
 ## CLI 与 MCP
 
-按 [README](README.md) 编译。在仓库根目录运行，输入文件路径换成自己的工程。
+按[源码运行说明](docs/DEVELOPMENT.md#cli-与-mcp)编译。在仓库根目录运行，输入文件路径换成自己的工程。
 
 ```powershell
 .\target\release\tomo3d.exe help

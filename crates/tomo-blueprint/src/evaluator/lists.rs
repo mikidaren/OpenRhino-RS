@@ -66,7 +66,18 @@ impl<'a> Evaluator<'a> {
             "list.range" => {
                 let start = finite_or(self.in_f64(node, "start"), 0.0);
                 let end = finite_or(self.in_f64(node, "end"), 10.0);
-                let count = clamp_usize(self.in_i64(node, "count"), 0, MAX_LIST_COUNT as usize);
+                let count = if self.in_bool(node, "count_is_steps") {
+                    let steps = self.in_f64(node, "count");
+                    if steps.fract() == 0.0 && steps > 0.0 && steps < MAX_LIST_COUNT as f64 {
+                        steps as usize + 1
+                    } else {
+                        self.diagnose(Some(&node.id), "error",
+                            "list.range: steps must be a positive integer below 100000.".into());
+                        0
+                    }
+                } else {
+                    clamp_usize(self.in_i64(node, "count"), 0, MAX_LIST_COUNT as usize)
+                };
                 let mut values: Vec<f64> = if count == 0 {
                     Vec::new()
                 } else if count == 1 {
@@ -911,6 +922,29 @@ mod tests {
         assert_eq!(actual.len(), expected.len(), "lengths differ: {actual:?}");
         for (a, e) in actual.iter().zip(expected.iter()) {
             assert!((a - e).abs() < 1e-9, "{actual:?} != {expected:?}");
+        }
+    }
+
+    #[test]
+    fn gh_range_steps_follow_live_input_without_changing_default_count() {
+        let plan = |steps, flags| {
+            let mut params = vec![("start", PinValue::Float(0.0)), ("end", PinValue::Float(5.0))];
+            if flags {
+                params.push(("count_is_steps", PinValue::Bool(true)));
+            }
+            graph("ranges", vec![
+                node("slider", "input.float_slider", vec![("value", PinValue::Float(steps))]),
+                node("range", "list.range", params),
+            ], vec![wire("wire", "slider", "value", "range", "count")])
+        };
+        assert_list_approx(&float_list_output(&plan(4.0, true), "range", "values"), &[0.0, 1.25, 2.5, 3.75, 5.0]);
+        assert_eq!(float_list_output(&plan(4.0, false), "range", "values").len(), 4);
+        assert_list_approx(&float_list_output(&plan(2.0, true), "range", "values"), &[0.0, 2.5, 5.0]);
+        for step in [0.0, -2.0, 2.25, 100000.0] {
+            let g = plan(step, true);
+            let mut e = Evaluator::new(&g);
+            assert!(matches!(e.evaluate_output("range", "values"), PinValue::FloatList(values) if values.is_empty()));
+            assert!(e.diagnostics.iter().any(|d| d.severity == "error" && d.message.contains("steps must be")));
         }
     }
 
