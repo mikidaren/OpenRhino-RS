@@ -9,6 +9,7 @@ import { tomoAiCommandPrompt } from "./ai/commandPrompt";
 import { namedLayerTarget, stageCurrentLayerMove } from "./app/rhino/currentLayerMove";
 import { drawingInputNotice,usesLocalDrawingCandidate } from "./ai/drawingIntent";
 import { MAX_ELEVATION_MESHES } from "./ai/selectedElevation";
+import { openVisibilityCounts,openVisibilityHint } from "./app/openVisibilityHint";
 import { setLayerMask, trimLayerOwners } from "./app/layerMasks";
 import { selectedRenderMeshes } from "./app/selectedRender";
 import { prepareSelectedMove, selectedMoveLabel } from "./app/selectedMoveReceipt";
@@ -5865,6 +5866,9 @@ export default function App() {
       setFocusReference(undefined);
       setReferencesOpen(false);
       commit(patch,"replace");
+      const visibilityOnOpen=sourceName && !creating ? openVisibilityHint(openVisibilityCounts(
+        sceneMeshesRef.current,sceneCurvesRef.current,hiddenMeshIdsRef.current,hiddenCurveIdsRef.current),
+        p.layerStates?.length ?? 0,lang==="zh-CN") : null;
       historyLinksRef.current = new Map(p.historyLinks ?? []);
       const cleanOverlays = { curvatureGraph: false, dir: false, dirFlip: false, nakedEdges: false };
       analysisOverlaysRef.current = cleanOverlays;
@@ -6011,9 +6015,10 @@ export default function App() {
       log(
         "result",
         `Opened project “${p.name}”${sourceName ? ` (${sourceName})` : ""}${migratedNote} — ` +
-          `${p.meshes.length} meshes, ${p.curves.length} curves, ${p.blueprint.nodes.length} blueprint nodes.`,
+          `${p.meshes.length} meshes, ${p.curves.length} curves, ${p.blueprint.nodes.length} blueprint nodes.` +
+          (visibilityOnOpen ? ` ${visibilityOnOpen}` : ""),
       );
-      if (ready) setStatus(`Opened project “${p.name}”.`);
+      if (ready) setStatus(visibilityOnOpen ?? `Opened project “${p.name}”.`);
       return true;
     },
     [clearGhReport, closeCadImport, commit, compileGraph, focusReferenceInView, hasProjectWork, lang, log, replaceReferenceImages, replaceResult, setRhinoOptions],
@@ -9918,9 +9923,20 @@ export default function App() {
           return;
         }
         const ids = Array.from(new Set(targets.flatMap((g) => g.ids)));
-        const meshIds = ids.filter((id) => allMeshesNow().some((m) => m.id === id));
-        const curveIds = ids.filter((id) => sceneCurvesRef.current.some((c) => c.id === id));
-        applySelection(meshIds, curveIds, `SelGroup ${targets.map((g) => g.name).join(", ")}`);
+        // Layer masks own specific object IDs; a partially masked layer may
+        // still contain editable objects. Use the same effective masks as Move.
+        const visibleMeshIds = new Set(visibleMeshes().map((m) => m.id));
+        const visibleCurveIds = new Set(visibleCurves().map((c) => c.id));
+        const meshIds = ids.filter((id) => visibleMeshIds.has(id));
+        const curveIds = ids.filter((id) => visibleCurveIds.has(id));
+        const label = `SelGroup ${targets.map((g) => g.name).join(", ")}`;
+        if (!meshIds.length && !curveIds.length) {
+          log("info", lang === "zh-CN"
+            ? `${label}：没有可选成员。请显示并解锁相关图层或对象；原选区未变。`
+            : `${label}: no visible, unlocked group members. Show or unlock the relevant layers or objects. Existing selection unchanged.`);
+          return;
+        }
+        applySelection(meshIds, curveIds, label);
         return;
       }
 
