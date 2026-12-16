@@ -53,3 +53,22 @@ it("does not infer real-world units from size or ignored paper viewport evidence
   expect(firstSheetQuestion(projected)).toBe("units");
   expect(projected.units).toEqual({kind:"missing"});
 });
+
+it.each(["cross-view-datum-conflict","dimension-override-conflict"])(
+  "preserves %s with the actual conflicting references, scoped to the paired plans", reason=>{
+    const reviewed:PairedSection={...section,status:"review",levels:[],
+      question:{code:"unverified-section-datums",scope:section.id,buildings:["A"],evidence:[ref(3)]}};
+    const conflict={id:"A:L02",status:"review" as const,reason,elevationM:null,aboveBaseM:null,witnesses:[ref(26),ref(27)]};
+    const project=(id:string)=>projectPairedDrawingSheet({...report,section:reviewed,levels:[{...conflict,id}]});
+    const projected=project("A:L02");
+    expect(firstSheetQuestion(projected)).toBe("height-conflict");
+    expect(projected.height).toMatchObject({kind:"conflict",witnesses:[{ref:"#26 · 1a"},{ref:"#27 · 1b"}]});
+    expect(firstSheetQuestion(project("B:L02"))).toBe("height");
+  });
+
+it("does not approve a contradictory relative height even when both levels are marked confirmed",()=>{
+  const levels=[section.levels[0],{...section.levels[1],aboveBaseM:3.6}];
+  const projected=projectPairedDrawingSheet({...report,section:{...section,levels}});
+  expect(firstSheetQuestion(projected)).toBe("height-conflict");
+  expect(projected.height.kind).toBe("conflict");
+});
