@@ -857,6 +857,10 @@ export default function Viewport3D({
   subObjectRef.current = subObjectSelection ?? null;
   const nativeSubDRef = useRef({ cages: subdCages, mode: subdSelectionMode, postSelect: subdPostSelectKind });
   nativeSubDRef.current = { cages: subdCages, mode: subdSelectionMode, postSelect: subdPostSelectKind };
+  // An exact registry can have an empty origins map for a legacy archive.
+  // Keep the old picker in exact documents and while an exact preview is active.
+  const exactFaceContextRef = useRef(exactOrigins !== undefined);
+  exactFaceContextRef.current = exactOrigins !== undefined;
 
   // The old per-render mesh Map also invalidated a pending pointerdown
   // pick. Keep that conservative guard independent of the scene cache.
@@ -1583,7 +1587,8 @@ export default function Viewport3D({
     const ndc = ndcForClient(clientX, clientY, preset);
     if (!ndc) return null;
     const locked = new Set(lockedRef.current);
-    const watchLockedFaces = !strict && locked.size > 0 && !nativeSubDRef.current.postSelect &&
+    const watchLockedFaces = !strict && !exactFaceContextRef.current && locked.size > 0 &&
+      !nativeSubDRef.current.cages?.size && !nativeSubDRef.current.postSelect &&
       nativeSubDRef.current.mode !== "edge" && nativeSubDRef.current.mode !== "vertex";
     // Keep locked geometry in the ordinary Rhino face ray only as a possible occluder.
     const objects = recordsRef.current.filter((r) => strict ? r.object.visible :
