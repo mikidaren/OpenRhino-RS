@@ -350,6 +350,7 @@ export interface FindOsnapHitContext {
   /** Last picked point; enables Perp/Tan. */
   prevPoint?: [number, number, number] | null;
   /** Only supplied by a confirmed Pencil click. Never runs for hover or other kinds. */
+  /** Real Pencil clicks only: authenticate the winning Near or exact Mid. */
   certifyNear?: (segment:SnapSegment, point:[number,number,number], t:number) => PencilEdgeReceipt | undefined;
 }
 
@@ -747,7 +748,20 @@ export function findOsnapHit(
           (c.camDepth === best.camDepth && screenOrder(c, best) < 0)) best = c;
     }
     const {point,near,screenX,screenY} = best;
-    const pencilEdge = near && ctx.certifyNear?.(near.segment,point,near.t);
+    let pencilEdge=near&&ctx.certifyNear?.(near.segment,point,near.t);
+    // A winning discrete Mid normally bypasses the Near solver. Give the
+    // actual Pencil click the same visible-source certification, without
+    // changing snap priority or guessing between coincident owners.
+    if(kind==="Mid"&&ctx.certifyNear){
+      let owner:SnapSegment|undefined;
+      for(const segment of segments){
+        const {a,b}=segment;
+        if ((a[0]+b[0])*.5!==point[0]||(a[1]+b[1])*.5!==point[1]||(a[2]+b[2])*.5!==point[2]) continue;
+        if(owner){owner=undefined;break;}
+        owner=segment;
+      }
+      if(owner)pencilEdge=ctx.certifyNear(owner,point,.5);
+    }
     return {point,kind,screenX,screenY,...(pencilEdge ? {pencilEdge} : {})};
   }
   return null;

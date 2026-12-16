@@ -78,3 +78,24 @@ it("preserves the exact constrained height in preview and click modes", () => {
   ctx.certifyNear = () => {throw Error("must not certify a losing Near");};
   expect(pick(true)).toEqual(preview);
 });
+
+it("certifies the exact winning discrete Mid only for one same-source visible Pencil segment",()=>{
+  const ctx=scene();
+  ctx.aids.osnapFilters={...ctx.aids.osnapFilters!,end:false,near:false,mid:true};
+  ctx.snapCandidates=[{kind:"Mid",point:[0,0,4]}];
+  expect(locate(ctx)).toMatchObject({kind:"Mid",point:[0,0,4]});
+  expect(locate(ctx)?.pencilEdge).toBeUndefined();
+  const accepted={curve,point:[0,0,4] as [number,number,number],segmentIndex:0};
+  let calls=0;
+  ctx.certifyNear=(candidate,point,t)=>{
+    calls++;expect(candidate).toBe(ridge);expect(point).toEqual([0,0,4]);expect(t).toBe(.5);return accepted;
+  };
+  expect(locate(ctx)?.pencilEdge).toEqual(accepted);
+  expect(calls).toBe(1);
+  ctx.snapSegments=[ridge,{...ridge,a:[0,-1,4],b:[0,1,4]}];
+  expect(locate(ctx)?.pencilEdge).toBeUndefined();
+  expect(calls).toBe(1);
+  ctx.snapSegments=[ridge];
+  ctx.certifyNear=()=>undefined;
+  expect(locate(ctx)?.pencilEdge).toBeUndefined();
+});
