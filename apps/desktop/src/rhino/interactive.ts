@@ -198,8 +198,8 @@ function derive(s: InteractiveSessionState): Pick<InteractiveSessionState, "step
       if (n === 1) return P(1, "First reference point (point to stretch) or scale factor:");
       return P(2, "Second reference point (destination on axis) or target length:");
     case "Scale2D":
-      if (n === 0) return P(0, "Base point (origin of 2D scale):");
-      if (n === 1) return P(1, "Scale factor or first reference point:");
+      if (n === 0) return P(0, "Base point (world XY scale; Z unchanged):");
+      if (n === 1) return P(1, "Enter one scale factor or pick the first reference point:");
       return P(2, "Second reference point:");
     case "Mirror": return n === 0 ? P(0, "Mirror plane origin point:") : P(1, "Second point on mirror plane:");
     case "ExtrudeCrv": {
@@ -1396,6 +1396,20 @@ export function applyInteractiveTextInput(
   }
   const kv = text.match(/^([A-Za-z][A-Za-z0-9_-]*)\s*=\s*(.*)$/);
   if (kv) {
+    if (cmd === "Scale2D") {
+      if (kv[1]?.toLowerCase() !== "copy") {
+        return continueOut(session, { logMessage: "Scale2D: only Copy is a named option. Pick a base and enter one world XY scale factor, or pick two reference points." });
+      }
+      const value = (kv[2] ?? "").trim().replace(/^\(\s*([A-Za-z0-9]+)\s*\)$/, "$1");
+      const yes = /^(yes|true|1|on)$/i.test(value);
+      if (!yes && !/^(no|false|0|off)$/i.test(value)) {
+        return continueOut(session, { logMessage: "Scale2D: use Copy=Yes or Copy=No. The current setting is unchanged." });
+      }
+      const next = cloneSession(session);
+      const key = Object.keys(next.options).find((k) => k.toLowerCase() === "copy") ?? "Copy";
+      next.options[key] = yes ? "Yes" : "No";
+      return continueOut(next, { logMessage: "Copy=" + next.options[key] });
+    }
     const rawKey = kv[1] as string; const rawVal = (kv[2] ?? "").trim().replace(/^\(+/, "").replace(/\)+$/, "");
     const next = cloneSession(session);
     const existing = Object.keys(next.options).find((k) => k.toLowerCase() === rawKey.toLowerCase());

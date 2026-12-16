@@ -864,13 +864,9 @@ export const RHINO_COMMAND_CATALOG: RhinoCommandSpec[] = [
   }),
   c({
     name: "Scale2D", aliases: ["S2", "sc2"], category: "Transform",
-    summary: "Scale in the CPlane plane by two factors (Rhino 6)",
-    prompt: "Scale2D options - enter ScaleX/ScaleY or press Enter/Space to accept",
-    options: [
-      opt("ScaleX", "number", "2"),
-      opt("ScaleY", "number", "2"),
-      opt("Center", "vec3", "0,0,0"),
-    ],
+    summary: "Scale uniformly in world XY, leaving Z unchanged",
+    prompt: "Scale2D — pick a base, then enter one factor or pick two reference points",
+    options: [opt("Copy", "bool", "No")],
     interactive: true,
   }),
   c({
