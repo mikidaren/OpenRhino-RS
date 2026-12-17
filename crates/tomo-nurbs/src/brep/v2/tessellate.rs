@@ -166,6 +166,9 @@ pub fn tessellate(body: &BrepBodyV2, tol: f64) -> Result<BodyDisplay, BrepV2Erro
                     major_radius,
                     minor_radius,
                 } => (f, frame, Natural::Torus(major_radius, minor_radius)),
+                Surface3D::NurbsSurface { .. } if is_polar_sector(body) => {
+                    return polar_display_core(body, f, tol).map(|(display, _)| display)
+                }
                 Surface3D::NurbsSurface { .. } => return planar_display(body, tol),
                 Surface3D::Cylinder { frame, radius } => {
                     return axial_display(body, f, frame, radius, false, tol)
@@ -1060,4 +1063,465 @@ fn spline_grid_mesh(
         }
     }
     Ok(mesh)
+}
+
+/// Same discriminator as the shared strict polar validator. The public
+/// entry point has already run it; no independently inferred trim maps.
+fn is_polar_sector(b: &BrepBodyV2) -> bool {
+    b.faces.len() == 5
+        && b.faces
+            .iter()
+            .filter(|f| matches!(f.surface, Surface3D::NurbsSurface { .. }))
+            .count()
+            == 1
+        && b.coedges
+            .iter()
+            .filter(|c| matches!(c.pcurve, PCurve2D::NurbsCurve { .. }))
+            .count()
+            == 2
+}
+
+#[derive(Clone, Copy)]
+struct PolarSample {
+    key: usize,
+    xyz: [f32; 3],
+}
+fn packed_key(xyz: [f32; 3]) -> [u32; 3] {
+    xyz.map(|f| if f == 0. { 0 } else { f.to_bits() })
+}
+struct PolarDisplay {
+    mesh: TriMesh,
+    keys: Vec<usize>,
+    faces: Vec<FaceId>,
+}
+impl PolarDisplay {
+    fn push(&mut self, p: PolarSample, n: Vec3) -> u32 {
+        let i = self.mesh.positions.len() as u32;
+        self.mesh.positions.push(p.xyz);
+        self.mesh.normals.push(n.to_f32());
+        self.keys.push(p.key);
+        i
+    }
+    fn triangle(&mut self, mut tri: [u32; 3], f: &Face, swap: bool) -> Result<(), BrepV2Error> {
+        if swap {
+            tri.swap(0, 2);
+        }
+        let [a, c, d] = tri.map(|i| Vec3::from_f32(self.mesh.positions[i as usize]));
+        let n = tri
+            .into_iter()
+            .map(|i| Vec3::from_f32(self.mesh.normals[i as usize]))
+            .fold(Vec3::zero(), |s, n| s + n);
+        let area = (c - a).cross(d - a).dot(n);
+        if !area.is_finite() || area <= 0. {
+            return Err(deg("rounded polar triangle collapsed or inverted"));
+        }
+        self.mesh.indices.extend(tri);
+        self.faces.push(f.id.clone());
+        Ok(())
+    }
+    fn finish(
+        mut self,
+        b: &BrepBodyV2,
+        samples: &[Vec<PolarSample>],
+    ) -> Result<(BodyDisplay, Vec<usize>), BrepV2Error> {
+        use std::collections::{BTreeMap, BTreeSet};
+        let mut pairs = BTreeMap::new();
+        let mut completed = BTreeSet::new();
+        let mut seams = BTreeSet::new();
+        let edge = |a: usize, z: usize| (a.min(z), a.max(z));
+        for (tri, face) in self.mesh.indices.chunks_exact(3).zip(&self.faces) {
+            let [a, c, d] = std::array::from_fn(|i| self.keys[tri[i] as usize]);
+            for (a, z) in [(a, c), (c, d), (d, a)] {
+                let k = edge(a, z);
+                if a == z || completed.contains(&k) {
+                    return Err(deg("polar display has a nonmanifold semantic segment"));
+                }
+                if let Some((direct, other)) = pairs.remove(&k) {
+                    if direct == (a < z) {
+                        return Err(deg("polar seam orientation does not cancel"));
+                    }
+                    if other != face {
+                        seams.insert(k);
+                    }
+                    completed.insert(k);
+                } else {
+                    pairs.insert(k, (a < z, face));
+                }
+            }
+        }
+        if !pairs.is_empty() {
+            return Err(deg("polar display has an unmatched semantic segment"));
+        }
+        let mut ids = Vec::new();
+        let mut packed_to_key = BTreeMap::new();
+        for (e, ps) in b.edges.iter().zip(samples) {
+            for p in ps {
+                if packed_to_key
+                    .insert(packed_key(p.xyz), p.key)
+                    .is_some_and(|k| k != p.key)
+                {
+                    return Err(deg("distinct polar samples alias after f32 packing"));
+                }
+            }
+            for q in ps.windows(2) {
+                if !seams.remove(&edge(q[0].key, q[1].key)) {
+                    return Err(deg("polar display missing a canonical source seam"));
+                }
+                self.mesh.edges.extend([q[0].xyz, q[1].xyz]);
+                ids.push(e.id.clone());
+            }
+        }
+        if !seams.is_empty() {
+            return Err(deg("polar display has a synthetic face seam"));
+        }
+        Ok((
+            BodyDisplay {
+                placement: b.placement,
+                mesh: self.mesh,
+                triangle_face_ids: self.faces,
+                edge_segment_ids: ids,
+            },
+            self.keys,
+        ))
+    }
+}
+
+fn face_coedges<'a>(b: &'a BrepBodyV2, f: &Face) -> Result<Vec<&'a Coedge>, BrepV2Error> {
+    if !f.inner_loops.is_empty() {
+        return Err(unsupported(
+            "tessellate_surface",
+            "polar face has additional trims",
+        ));
+    }
+    let r = b
+        .loops
+        .iter()
+        .find(|r| Some(&r.id) == f.outer_loop.as_ref())
+        .ok_or_else(|| deg("missing polar loop"))?;
+    r.coedges
+        .iter()
+        .map(|id| {
+            b.coedges
+                .iter()
+                .find(|c| &c.id == id)
+                .ok_or_else(|| deg("missing polar coedge"))
+        })
+        .collect()
+}
+fn polar_edge_index(b: &BrepBodyV2, c: &Coedge) -> Result<usize, BrepV2Error> {
+    b.edges
+        .iter()
+        .position(|e| e.id == c.edge)
+        .ok_or_else(|| deg("missing polar edge"))
+}
+fn polar_weight_ratio(points: &[crate::ControlPoint]) -> f64 {
+    let hi = points.iter().map(|p| p.weight).fold(0., f64::max);
+    let lo = points
+        .iter()
+        .map(|p| p.weight)
+        .fold(f64::INFINITY, f64::min);
+    hi / lo
+}
+
+/// On a normalized Bernstein span, C=N/W with max ||P_i-P0|| <= R
+/// and weight ratio K. Bernstein derivative controls and W>=w_min give
+/// ||C'||<=3 p R K and ||C''||<=12 p² R K². Use a larger bound for
+/// f64 roundoff. The same uniform normalized parameters drive both rims,
+/// the natural wall U axis and the cap coedge traversal; cap pcurves are
+/// never independently resampled.
+fn polar_curve_bound(points: &[crate::ControlPoint]) -> f64 {
+    let k = polar_weight_ratio(points);
+    let r = points
+        .iter()
+        .map(|p| p.pos.distance(points[0].pos))
+        .fold(0., f64::max);
+    let d = (points.len() - 1) as f64;
+    16. * d * d * r * (1. + k * k)
+}
+fn polar_normalized_curve(e: &Edge) -> Result<Option<crate::NurbsCurve>, BrepV2Error> {
+    let Curve3D::NurbsCurve { curve } = &e.curve else {
+        if matches!(e.curve, Curve3D::Line { .. }) {
+            return Ok(None);
+        }
+        return Err(unsupported("tessellate_surface", "non-Bézier polar rim"));
+    };
+    let p = curve.degree;
+    if !(2..=8).contains(&p)
+        || curve.control_points.len() != p + 1
+        || curve.knots.len() != 2 * (p + 1)
+        || (e.domain.min, e.domain.max) != curve.domain()
+        || curve.knots[..=p].iter().any(|k| *k != e.domain.min)
+        || curve.knots[p + 1..].iter().any(|k| *k != e.domain.max)
+    {
+        return Err(unsupported(
+            "tessellate_surface",
+            "expected one compatible bounded Bézier span",
+        ));
+    }
+    let mut c = curve.clone();
+    c.knots[..=p].fill(0.);
+    c.knots[p + 1..].fill(1.);
+    let w = c.control_points.iter().map(|p| p.weight).fold(0., f64::max);
+    for p in &mut c.control_points {
+        p.weight /= w;
+    }
+    c.validate()?;
+    Ok(Some(c))
+}
+
+fn polar_display_core(
+    b: &BrepBodyV2,
+    skin: &Face,
+    t: f64,
+) -> Result<(BodyDisplay, Vec<usize>), BrepV2Error> {
+    let Surface3D::NurbsSurface { surface: s } = &skin.surface else {
+        return Err(deg("polar wall is missing"));
+    };
+    let g = 1e-9_f64.min(t / 64.);
+    super::measure::full_tensor_face(b, skin, s, "tessellate_surface")?;
+    if s.degree_v != 1
+        || s.num_v != 2
+        || !(2..=8).contains(&s.degree_u)
+        || s.num_u != s.degree_u + 1
+    {
+        return Err(unsupported(
+            "tessellate_surface",
+            "expected validated translational polar wall",
+        ));
+    }
+    let curves = b
+        .edges
+        .iter()
+        .map(polar_normalized_curve)
+        .collect::<Result<Vec<_>, _>>()?;
+    if curves.iter().flatten().count() != 2 {
+        return Err(unsupported(
+            "tessellate_surface",
+            "expected two compatible polar rim edges",
+        ));
+    }
+    let rows = [0, 1].map(|i| {
+        s.control_points
+            .chunks_exact(2)
+            .map(|p| p[i])
+            .collect::<Vec<_>>()
+    });
+    let cp = rows
+        .iter()
+        .map(|r| r.as_slice())
+        .chain(curves.iter().flatten().map(|c| c.control_points.as_slice()));
+    let mut max_bound: f64 = 0.;
+    for p in cp {
+        let k = polar_weight_ratio(p);
+        let scale = p.iter().map(|p| p.pos.length()).fold(0., f64::max);
+        let loss = 4096. * f64::EPSILON * (p.len() as f64) * k * scale;
+        if !loss.is_finite() || k > 64. || loss > t / 32. {
+            return Err(deg(
+                "polar control conditioning exceeds chord precision budget",
+            ));
+        }
+        max_bound = max_bound.max(polar_curve_bound(p));
+    }
+    // For one grid interval of length h, the two endpoint interpolation
+    // error is <=M h²/8. Allocate <=t/8 (with conservatively enlarged M).
+    let n = count(1., (t / max_bound).sqrt(), 1)?;
+    if n > 16384 {
+        return Err(deg("polar display exceeds segment budget"));
+    }
+    let vertex = |id: &VertexId| {
+        b.vertices
+            .iter()
+            .position(|v| &v.id == id)
+            .ok_or_else(|| deg("missing polar vertex"))
+    };
+    let mut anchors = b.vertices.iter().map(|v| v.position).collect::<Vec<_>>();
+    // Anchor every curved endpoint once to its untrimmed endpoint control;
+    // the validator bounded both it and each incident line to their common
+    // VertexId by g. Snap neither analytic geometry nor the caller's data.
+    let mut assigned = std::collections::BTreeSet::new();
+    for (e, c) in b.edges.iter().zip(&curves) {
+        if let Some(c) = c {
+            for (j, p) in [
+                (vertex(&e.start)?, c.control_points[0].pos),
+                (vertex(&e.end)?, c.control_points[c.degree].pos),
+            ] {
+                if !assigned.insert(j) {
+                    return Err(deg("polar rims share an unexpected endpoint"));
+                }
+                if !((p - b.vertices[j].position).length() <= g) {
+                    return Err(deg("polar canonical endpoint exceeds geometric fit budget"));
+                }
+                anchors[j] = p;
+            }
+        }
+    }
+    let endpoints = anchors
+        .into_iter()
+        .enumerate()
+        .map(|(key, p)| {
+            Ok(PolarSample {
+                key,
+                xyz: packed(p, t)?,
+            })
+        })
+        .collect::<Result<Vec<_>, BrepV2Error>>()?;
+    let mut key = endpoints.len();
+    let mut samples = Vec::with_capacity(b.edges.len());
+    for (e, c) in b.edges.iter().zip(&curves) {
+        let mut a = vec![endpoints[vertex(&e.start)?]];
+        if let Some(c) = c {
+            for i in 1..n {
+                a.push(PolarSample {
+                    key,
+                    xyz: packed(c.evaluate(i as f64 / n as f64), t)?,
+                });
+                key += 1;
+            }
+        }
+        a.push(endpoints[vertex(&e.end)?]);
+        samples.push(a);
+    }
+
+    let mut result = PolarDisplay {
+        mesh: display_mesh(&b.id),
+        keys: vec![],
+        faces: vec![],
+    };
+    // Read the actual two natural U sides. Standardized direction within
+    // this strip is increasing surface U, even when a source EdgeId has
+    // opposite direction or its cap use traverses the edge backwards.
+    let mut rim = [None; 2];
+    for c in face_coedges(b, skin)? {
+        let PCurve2D::Line { start, end, .. } = c.pcurve else {
+            return Err(deg("missing natural wall side"));
+        };
+        if start[1] == end[1] && start[0] != end[0] {
+            let j = usize::from(start[1] == skin.domain.v.max);
+            let ei = polar_edge_index(b, c)?;
+            let reverse = (c.orientation == Orientation::Forward) != (end[0] > start[0]);
+            if curves[ei].is_none() || rim[j].replace((ei, reverse)).is_some() {
+                return Err(deg("invalid canonical wall rim assignment"));
+            }
+        }
+    }
+    let [Some((l, rev_l)), Some((h, rev_h))] = rim else {
+        return Err(deg("missing canonical wall rim"));
+    };
+    let low = |i| samples[l][if rev_l { n - i } else { i }];
+    let high = |i| samples[h][if rev_h { n - i } else { i }];
+    let reverse = skin.orientation == Orientation::Reversed;
+    let d = s.control_points[1].pos - s.control_points[0].pos;
+    let c = curves[l]
+        .as_ref()
+        .ok_or_else(|| deg("missing low canonical rim curve"))?;
+    let mut strip = Vec::new();
+    for i in 0..=n {
+        let x = i as f64 / n as f64;
+        let a = c.derivative(if rev_l { 1. - x } else { x });
+        let norm = a.cross(d).normalize() * if reverse != rev_l { -1. } else { 1. };
+        let m = norm.length();
+        if !m.is_finite() || m == 0. {
+            return Err(deg("singular polar wall normal"));
+        }
+        strip.push([result.push(low(i), norm), result.push(high(i), norm)]);
+    }
+    for i in 0..n {
+        let shift = |j| Vec3::from_f32(high(j).xyz) - Vec3::from_f32(low(j).xyz);
+        // Since the true skin is affine in V, row interpolants form a
+        // bilinear quad. Its difference from the two affine triangles is
+        // at most ||D1-D0||/4, computed on the actual packed corners.
+        // Allow t/8 here. Row chord (t/8), largest whole-curve lift
+        // discrepancy (g), endpoint unification (2g), precision guard
+        // and packing (t/4) together fit strictly below t.
+        if !((shift(i + 1) - shift(i)).length() <= t / 2.) {
+            return Err(deg("rounded polar strip twist exceeds chord budget"));
+        }
+        let ([a, c], [z, d]) = (strip[i], strip[i + 1]);
+        result.triangle([a, z, d], skin, reverse)?;
+        result.triangle([a, d, c], skin, reverse)?;
+    }
+
+    for f in b.faces.iter().filter(|f| f.id != skin.id) {
+        let Surface3D::Plane { frame } = f.surface else {
+            return Err(deg("polar wall companion is not planar"));
+        };
+        let sign = if f.orientation == Orientation::Forward {
+            1.
+        } else {
+            -1.
+        };
+        let normal = frame.normal * sign;
+        let cs = face_coedges(b, f)?;
+        let asc = |co: &Coedge| co.orientation == Orientation::Forward;
+        let head = |co: &Coedge| -> Result<PolarSample, BrepV2Error> {
+            let s = &samples[polar_edge_index(b, co)?];
+            Ok(s[if asc(co) { 0 } else { s.len() - 1 }])
+        };
+        let rim = cs
+            .iter()
+            .position(|c| matches!(c.pcurve, PCurve2D::NurbsCurve { .. }));
+        if let Some(j) = rim {
+            if cs.len() != 3 {
+                return Err(deg("unexpected polar cap trim count"));
+            }
+            let a = cs[j];
+            let q = &samples[polar_edge_index(b, a)?];
+            if q.len() != n + 1 {
+                return Err(deg("cap references a noncanonical rim"));
+            }
+            let at = |i| q[if asc(a) { i } else { n - i }];
+            let apex = head(cs[(j + 2) % 3])?;
+            let v = Vec3::from_f32(apex.xyz);
+            let ray = |p: PolarSample| -> Vec3 {
+                let d = Vec3::from_f32(p.xyz) - v;
+                Vec3::new(d.dot(frame.x_axis), d.dot(frame.y_axis) * sign, 0.)
+            };
+            let old0 = ray(at(0));
+            let last = ray(at(n));
+            let axis = old0.normalize() + last.normalize();
+            let det = |a: Vec3, b: Vec3| a.cross(b).z;
+            // Require the packed disk to remain a strict monotone fan in
+            // one open half-plane. This prevents an inverted/substituted
+            // winding or fan overlap even when individual edges survive.
+            let inside = |a: Vec3| a.dot(axis) > 0.;
+            if det(old0, last) <= 0. || !inside(old0) || !inside(last) {
+                return Err(deg("rounded polar cap exceeds its certified wedge"));
+            }
+            let center = result.push(apex, normal);
+            let mut prev = result.push(at(0), normal);
+            let mut old = old0;
+            for i in 1..=n {
+                let p = at(i);
+                let v = ray(p);
+                if !inside(v) || det(old, v) <= 0. {
+                    return Err(deg("rounded polar cap no longer has monotone angles"));
+                }
+                let ix = result.push(p, normal);
+                result.triangle([center, prev, ix], f, false)?;
+                prev = ix;
+                old = v;
+            }
+        } else {
+            let [a, c, d, e] = cs.as_slice() else {
+                return Err(deg("unexpected polar planar wall trim count"));
+            };
+            let ps = [head(a)?, head(c)?, head(d)?, head(e)?];
+            let [a, c, d, e] = ps.map(|p| Vec3::from_f32(p.xyz));
+            let quad = [a, c, d, e];
+            if (0..4).any(|j| {
+                (quad[(j + 1) % 4] - quad[j])
+                    .cross(quad[(j + 2) % 4] - quad[(j + 1) % 4])
+                    .dot(normal)
+                    <= 0.
+            }) {
+                return Err(deg(
+                    "rounded polar wall no longer projects to a convex quadrilateral",
+                ));
+            }
+            let [a, c, d, e] = ps.map(|p| result.push(p, normal));
+            result.triangle([a, c, d], f, false)?;
+            result.triangle([a, d, e], f, false)?;
+        }
+    }
+    result.finish(b, &samples)
 }

@@ -384,3 +384,152 @@ fn migrated_box_maintains_legacy_face_and_wire_identity() {
     assert!(b.faces.iter().all(|f| d.triangle_face_ids.contains(&f.id)));
     assert!(b.edges.iter().all(|e| d.edge_segment_ids.contains(&e.id)));
 }
+
+#[test]
+fn polar_caps_and_wall_share_canonical_rim_keys_and_keep_face_normals() {
+    use super::super::validate::tests::polar_solid;
+    use std::collections::{BTreeMap, BTreeSet};
+    for w in [std::f64::consts::FRAC_1_SQRT_2, 0.72, 0.45] {
+        for t in [0.03, 0.008] {
+            let b = polar_solid(w);
+            let plain = tessellate(&b, t).unwrap();
+            let skin = b
+                .faces
+                .iter()
+                .find(|f| matches!(f.surface, Surface3D::NurbsSurface { .. }))
+                .unwrap();
+            let (d, keys) = polar_display_core(&b, skin, t).unwrap();
+            assert_eq!(plain.mesh, d.mesh);
+            assert_eq!(d.placement, b.placement);
+            assert_eq!(
+                d.triangle_face_ids.iter().collect::<BTreeSet<_>>(),
+                b.faces.iter().map(|f| &f.id).collect()
+            );
+            assert_eq!(
+                d.edge_segment_ids.iter().collect::<BTreeSet<_>>(),
+                b.edges.iter().map(|e| &e.id).collect()
+            );
+            let Surface3D::NurbsSurface { surface } = &skin.surface else {
+                unreachable!();
+            };
+            let wall = d
+                .triangle_face_ids
+                .iter()
+                .zip(d.mesh.indices.chunks_exact(3))
+                .filter(|(f, _)| *f == &skin.id)
+                .map(|(_, tri)| tri)
+                .collect::<Vec<_>>();
+            let n = wall.len() / 2;
+            assert_eq!(wall.len(), 2 * n);
+            let (u0, u1) = surface.domain_u();
+            let (v0, v1) = surface.domain_v();
+            for (i, tri) in wall.into_iter().enumerate() {
+                let q = tri
+                    .iter()
+                    .map(|&k| Vec3::from_f32(d.mesh.positions[k as usize]))
+                    .collect::<Vec<_>>();
+                for (a, c, z) in [(0.19, 0.47, 0.34), (0.6, 0.3, 0.1)] {
+                    let (along, vertical) = if i % 2 == 0 { (c + z, z) } else { (c, c + z) };
+                    let u = u0 + (u1 - u0) * ((i / 2) as f64 + along) / n as f64;
+                    let v = v0 + (v1 - v0) * vertical;
+                    assert!(
+                        (surface.evaluate(u, v) - (q[0] * a + q[1] * c + q[2] * z)).length() < t
+                    );
+                }
+            }
+            let mut uses = BTreeMap::<_, Vec<_>>::new();
+            let mut positions = BTreeMap::new();
+            let mut normals = BTreeMap::<_, BTreeSet<_>>::new();
+            for (&key, (&p, &n)) in keys
+                .iter()
+                .zip(d.mesh.positions.iter().zip(&d.mesh.normals))
+            {
+                if let Some(q) = positions.insert(key, p) {
+                    assert_eq!(p.map(f32::to_bits), q.map(f32::to_bits));
+                }
+                normals.entry(key).or_default().insert(packed_key(n));
+            }
+            assert!(
+                normals.values().any(|ns| ns.len() > 1),
+                "hard seam must retain separate normals"
+            );
+            for (f, tri) in d
+                .triangle_face_ids
+                .iter()
+                .zip(d.mesh.indices.chunks_exact(3))
+            {
+                let (a, c, z) = (
+                    keys[tri[0] as usize],
+                    keys[tri[1] as usize],
+                    keys[tri[2] as usize],
+                );
+                for (i, j) in [(a, c), (c, z), (z, a)] {
+                    uses.entry((i.min(j), i.max(j)))
+                        .or_default()
+                        .push((i < j, f));
+                }
+            }
+            assert!(uses.values().all(|e| e.len() == 2 && e[0].0 != e[1].0));
+            let count_seams = uses.values().filter(|e| e[0].1 != e[1].1).count();
+            assert_eq!(count_seams, d.edge_segment_ids.len());
+            for e in &b.edges {
+                let Curve3D::NurbsCurve { curve } = &e.curve else {
+                    continue;
+                };
+                let ps = d
+                    .edge_segment_ids
+                    .iter()
+                    .zip(d.mesh.edges.chunks_exact(2))
+                    .filter_map(|(id, q)| (id == &e.id).then_some(q))
+                    .collect::<Vec<_>>();
+                let (lo, hi) = curve.domain();
+                let n = ps.len();
+                assert!(n > 1);
+                assert!(ps
+                    .windows(2)
+                    .all(|q| q[0][1].map(f32::to_bits) == q[1][0].map(f32::to_bits)));
+                for (i, q) in ps.into_iter().enumerate() {
+                    for h in [0., 0.2, 0.43, 0.75, 1.] {
+                        let u = lo + (hi - lo) * (i as f64 + h) / n as f64;
+                        let exact = curve.evaluate(u);
+                        let draw = Vec3::from_f32(q[0]).lerp(Vec3::from_f32(q[1]), h);
+                        assert!(draw.distance(exact) < t);
+                        if w == std::f64::consts::FRAC_1_SQRT_2 {
+                            assert!((draw.x.hypot(draw.z) - 3.).abs() < t);
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+#[test]
+fn polar_display_refuses_same_locus_with_incompatible_parameterization_and_tiny_chord() {
+    use super::super::validate::tests::polar_solid;
+    let b = polar_solid(std::f64::consts::FRAC_1_SQRT_2);
+    assert!(matches!(
+        tessellate(&b, 1e-15),
+        Err(BrepV2Error::UnsupportedDegeneracy { .. })
+    ));
+    let mut bad = b;
+    let PCurve2D::NurbsCurve { control_points, .. } = bad
+        .coedges
+        .iter_mut()
+        .map(|c| &mut c.pcurve)
+        .find(|p| matches!(p, PCurve2D::NurbsCurve { .. }))
+        .unwrap()
+    else {
+        unreachable!()
+    };
+    // Geometric locus stays exactly the same under the Möbius map
+    // 2s/(1+s), but at any given shared parameter the trim no longer
+    // denotes the point on the spatial edge.
+    for (i, p) in control_points.iter_mut().enumerate() {
+        p.weight *= 2_f64.powi(i as i32);
+    }
+    assert!(matches!(
+        tessellate(&bad, 0.01),
+        Err(BrepV2Error::InvalidGeometry { .. })
+    ));
+}
