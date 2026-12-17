@@ -4399,7 +4399,8 @@ export default function App() {
         (cameraPresetRef.current === "perspective" && viewportLayoutRef.current === "single")
         ? cplaneRef.current : undefined;
       const session = startInteractiveSession(commandName, options, targetIds, sourceCurve ?? null, facePlane, drawingPlane,
-        commandName==="Line" && viewportInteractionProfile()==="sketchup");
+        commandName==="Line" && viewportInteractionProfile()==="sketchup",
+        commandName==="Plane" && viewportInteractionProfile()==="rhino");
       if (commandName === "Scale" && viewportInteractionProfile() === "sketchup") session.scaleLengthMode = "factor";
       if (commandName === "Rectangle" && viewportInteractionProfile() === "sketchup") {
         session.sketchRectangleFace = {session:documentStore.session, revision:documentStore.revision, layer:activeLayerRef.current};

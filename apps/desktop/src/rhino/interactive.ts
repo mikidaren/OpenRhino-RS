@@ -1,4 +1,6 @@
-import { cplaneZAxis, cplanePointToWorld, crossPt, normalizeCPlane, sameCPlane, WORLD_TOP_CPLANE, type CPlaneState } from "../viewport/cplane";
+import { cplaneZAxis, cplanePointToWorld, crossPt, normalizeCPlane, pointOnCPlane, projectToCPlane, sameCPlane, WORLD_TOP_CPLANE, type CPlaneState } from "../viewport/cplane";
+import { addEdge, addQuad } from "../core/geometry/meshBuilders";
+import { emptyMeshData } from "../core/geometry/math";
 import { scaledOrientation } from "./scale1dNormals";
 import { cellOffsets, finishCell, pickCell, textCell, type UnitCell } from "./unitCell";
 import { mirrorCurve, rotateCurve, scaleCurve, translateCurve, unsupportedScale2D } from "./translateCurves";
@@ -239,7 +241,7 @@ function derive(s: InteractiveSessionState): Pick<InteractiveSessionState, "step
 function withDerived(s: InteractiveSessionState): InteractiveSessionState { return { ...s, ...derive(s) }; }
 export function startInteractiveSession(
   commandName: string, options: Record<string, string>, selectedTargetIds: string[], sourceCurve?: CurveData | null,
-  facePlane?: InteractiveSessionState["facePlane"], rectanglePlane?: CPlaneState, sketchPencil = false,
+  facePlane?: InteractiveSessionState["facePlane"], rectanglePlane?: CPlaneState, sketchPencil = false, lockPlaneCPlane = false,
 ): InteractiveSessionState {
   const cmd = canonical(commandName);
   const merged: Record<string, string> = { ...options };
@@ -280,6 +282,20 @@ export function startInteractiveSession(
       base.rectanglePlane = normalizeCPlane(rectanglePlane);
     }
   }
+  if (cmd === "Plane" && lockPlaneCPlane && rectanglePlane) {
+    const {origin,xAxis,yAxis} = rectanglePlane;
+    const area = Math.hypot(...crossPt(xAxis,yAxis));
+    if (!origin.every(Number.isFinite) || !Number.isFinite(area) ||
+        area < Math.max(1e-9, Math.hypot(...xAxis) * Math.hypot(...yAxis) * 1e-12)) {
+      base.planeCPlane = null;
+    } else {
+      const normalized = normalizeCPlane(rectanglePlane);
+      if ((["origin","xAxis","yAxis"] as const).some(key =>
+          normalized[key].some((value,index)=> value !== WORLD_TOP_CPLANE[key][index]))) {
+        base.planeCPlane = normalized;
+      }
+    }
+  }
   if(cmd==="ArcCenter"){
     const frame=rectanglePlane??WORLD_TOP_CPLANE;
     const {origin,xAxis,yAxis}=frame;
@@ -308,6 +324,20 @@ function rectCorners(p0: Pt, p1: Pt, cen: boolean): { corners: Pt[]; w: number; 
   const z = p0[2];
   return { w: dx * 2, d: dy * 2, cx, cy, corners: [[cx - dx, cy - dy, z], [cx + dx, cy - dy, z], [cx + dx, cy + dy, z], [cx - dx, cy + dy, z]] };
 }
+function framedPlaneGeometry(frame: CPlaneState, first: Pt, second: Pt, center: boolean) {
+  if (!pointOnCPlane(frame,first) || !pointOnCPlane(frame,second)) return null;
+  const a = projectToCPlane(frame,first), b = projectToCPlane(frame,second);
+  const r = rectCorners([a.u,a.v,0], [b.u,b.v,0], center);
+  if (![r.w,r.d].every(v=>Number.isFinite(v) && v>1e-9)) return null;
+  const corners = r.corners.map(([u,v])=>cplanePointToWorld(frame,u,v));
+  if (!corners.every(point=>point.every(Number.isFinite))) return null;
+  const mesh = emptyMeshData("");
+  addQuad(mesh,corners[0]!,corners[1]!,corners[2]!,corners[3]!);
+  if (mesh.indices.length !== 6) return null;
+  for (let i=0;i<4;i++) addEdge(mesh,corners[i]!,corners[(i+1)%4]!);
+  return {mesh,w:r.w,d:r.d,outline:{kind:"Rectangle",closed:true,points:corners.map(vec)} as CurveData};
+}
+
 function rectCurve(p0: Pt, p1: Pt, cen: boolean): CurveData {
   const r = rectCorners(p0, p1, cen);
   if (r.w <= 1e-12 || r.d <= 1e-12) return { points: r.corners.map(vec), closed: true, kind: "Rectangle" };
@@ -506,6 +536,12 @@ function commitFromPoints(s: InteractiveSessionState, pts: Pt[], layer: string):
     }
     case "Plane": {
       if (!p1) break;
+      if (s.planeCPlane) {
+        const result = framedPlaneGeometry(s.planeCPlane,p0,p1,cen);
+        if (!result) return continueOut(s,{logMessage:"Plane: choose a different on-plane corner with nonzero width and depth."});
+        const mesh = finishMesh(result.mesh,"Plane",layer);
+        return commitOut({newMeshes:[mesh],logMessage:`Plane: W ${fmt(result.w)} × D ${fmt(result.d)}`});
+      }
       const r = rectCorners(p0, p1, cen);
       if (r.w <= 1e-12 || r.d <= 1e-12) return cancelOut("Plane cancelled: zero size.");
       const mesh = finishMesh(createPrimitiveMesh("plane", { width: r.w, depth: r.d, center: [r.cx, r.cy, p0[2]] }), "Plane", layer);
@@ -601,7 +637,7 @@ export function isDefaultCommitPrimitiveCommand(commandName: string): boolean {
 }
 
 export function shouldCommitDefaultOnEmptyEnter(session: InteractiveSessionState): boolean {
-  return session.pickedPoints.length === 0 && isDefaultCommitPrimitiveCommand(session.commandName);
+  return session.planeCPlane === undefined && session.pickedPoints.length === 0 && isDefaultCommitPrimitiveCommand(session.commandName);
 }
 
 function optPositiveNum(s: InteractiveSessionState, keys: string[], fallback: number): number {
@@ -730,6 +766,11 @@ export function finishInteractiveSession(session: InteractiveSessionState, activ
     }
     return cancelOut("Copy cancelled: no point to move to.");
   }
+  if (cmd === "Plane" && session.planeCPlane !== undefined && session.pickedPoints.length === 0) {
+    return continueOut(session,{logMessage:session.planeCPlane ?
+      "Plane: pick the first point on the captured construction plane." :
+      "Plane: reset the invalid construction plane and start again."});
+  }
   if (shouldCommitDefaultOnEmptyEnter(session)) {
     return commitDefaultPrimitive(session, activeLayer);
   }
@@ -754,6 +795,12 @@ export function applyInteractivePoint(
   if (session.chamferPick || session.filletPick || session.chamferCorner) return { status:"continue",session,logMessage:session.prompt };
   if (session.filletLines) return finishFillet(session);
   if (!isInteractiveViewportCommand(cmd)) return cancelOut(`${cmd} is not an interactive viewport command.`);
+  if (cmd === "Plane" && session.planeCPlane !== undefined &&
+      (!session.planeCPlane || !pointOnCPlane(session.planeCPlane,point))) {
+    return continueOut(session,{logMessage:session.planeCPlane ?
+      "Plane: pick or enter a world point on the captured construction plane." :
+      "Plane: reset the invalid construction plane and start again."});
+  }
   const pt = copyPt(point);
   const picked = [...session.pickedPoints.map(copyPt), pt];
   switch (cmd) {
@@ -906,6 +953,16 @@ export function computeInteractivePreview(
   switch (cmd) {
     case "Rectangle": case "Plane": {
       if (!p0) break;
+      if (cmd === "Plane" && session.planeCPlane) {
+        const result = framedPlaneGeometry(session.planeCPlane,p0,cursor,cen);
+        if (result) {
+          out.curves.push(result.outline);
+          out.meshes.push(ghostPrimitive(result.mesh,"Plane"));
+          guide(p0,cursor);
+          labelAt(`W ${fmt(result.w)} × D ${fmt(result.d)}`,cursor);
+        }
+        break;
+      }
       const frame = cmd === "Rectangle" ? session.rectanglePlane : undefined;
       const cur: Pt = cen && !frame ? [2 * p0[0] - cursor[0], 2 * p0[1] - cursor[1], p0[2]] : cursor;
       const framed = frame && framedRectangle(frame,p0,cur,cen);
@@ -1446,7 +1503,7 @@ export function applyInteractiveTextInput(
     // entered with a comma from a non-origin start in tests following the
     // contract's explicit "20 15" wording; space form is always W,D here.
     // For comma form, treat as W,D as the contract lists space/comma numbers.
-    const frame = session.rectanglePlane;
+    const frame = session.rectanglePlane ?? session.planeCPlane;
     const pt: Pt = frame ? cplanePointToWorld({...frame,origin:p0},nums[0],nums[1])
       : [p0[0] + (nums[0] as number), p0[1] + (nums[1] as number), p0[2]];
     return applyInteractivePoint(session, pt, activeLayer, allMeshes);

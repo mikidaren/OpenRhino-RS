@@ -1,6 +1,6 @@
 import { surfaceDistancePoint } from "./surfaceDistancePoint";
 import {
-  cplaneZAxis, cplanePointToWorld, crossPt, normalizeCPlane, projectToCPlane, sameCPlane,
+  cplaneZAxis, cplanePointToWorld, crossPt, normalizeCPlane, pointOnCPlane, projectToCPlane, sameCPlane,
   WORLD_TOP_CPLANE, type CPlanePt, type CPlaneState,
 } from "./cplane";
 import * as THREE from "three";
@@ -776,7 +776,7 @@ export function usesLineCPlane(preset: CameraPreset, session: InteractiveSession
 }
 
 export function commandDrawingFrame(preset: CameraPreset, session: InteractiveSessionState, cp?: CPlaneState) {
-  return session.centerArcPlane ?? session.rectanglePlane ?? (usesLineCPlane(preset,session,cp) ? cp : undefined);
+  return session.centerArcPlane ?? session.rectanglePlane ?? session.planeCPlane ?? (usesLineCPlane(preset,session,cp) ? cp : undefined);
 }
 
 /** Shift temporarily inverts Ortho without changing the saved modeling aid. */
@@ -793,7 +793,7 @@ export function computeInteractivePoint(
 ): { point: [number, number, number]; snap: SnapHit | null } | null {
   const session = ctx.session;
   const pane = ctx.panes.get(preset);
-  if (!session || !pane) return null;
+  if (!session || !pane || session.planeCPlane === null) return null;
   const ndc = ctx.ndcForClient(clientX, clientY, preset);
   if (!ndc) return null;
   const ray = new THREE.Raycaster();
@@ -825,7 +825,9 @@ export function computeInteractivePoint(
     const scale = Math.hypot(...xAxis) * Math.hypot(...yAxis);
     if (!origin.every(Number.isFinite) || !Number.isFinite(area) || area < Math.max(1e-9, scale * 1e-12)) return null;
     frame = normalizeCPlane(drawingFrame);
-    const fixedPoint = session.centerArcPlane ? undefined : session.rectanglePlane ? session.pickedPoints[0] : planarPrev;
+    if (session.planeCPlane && snap && !pointOnCPlane(session.planeCPlane,snap.point)) snap = null;
+    const fixedPoint = session.centerArcPlane || session.planeCPlane ? undefined
+      : session.rectanglePlane ? session.pickedPoints[0] : planarPrev;
     if (fixedPoint) {
       // Move only along the normal; do not shift the local grid origin in U/V.
       const normal = new THREE.Vector3(...cplaneZAxis(frame));

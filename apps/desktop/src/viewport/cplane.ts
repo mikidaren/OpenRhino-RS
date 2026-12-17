@@ -88,6 +88,13 @@ export function cplaneFromPoints(
   return normalizeCPlane({ name, origin, xAxis: xRaw, yAxis: yRaw });
 }
 
+/** Signed-plane check for commands with a fixed construction-plane lease. */
+export function pointOnCPlane(frame: CPlaneState, point: CPlanePt): boolean {
+  const local: CPlanePt = [point[0] - frame.origin[0], point[1] - frame.origin[1], point[2] - frame.origin[2]];
+  const scale = Math.hypot(...local);
+  return Number.isFinite(scale) && Math.abs(dotPt(local,cplaneZAxis(frame))) <= Math.max(1e-9, scale * 1e-12);
+}
+
 /** CPlane from a plane origin + normal, choosing a stable X direction. */
 export function cplaneFromNormal(
   origin: CPlanePt,
