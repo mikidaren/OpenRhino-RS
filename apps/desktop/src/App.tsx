@@ -327,7 +327,7 @@ import { surfaceExtrusionArgs } from "./rhino/surfaceExtrusionArgs";
 import { createPushPullTextIntent, readPushPullInput } from "./app/rhino/pushPullInput";
 import { whatCurveLabel } from "./rhino/circularSamples";
 import { planPropertyScope } from "./app/rhino/propertyScope";
-import { explicitDistance } from "./rhino/distanceExplicit";
+import { distanceReport, explicitDistance } from "./rhino/distanceExplicit";
 import { explicitScaleRotate, scaleRotateUsage } from "./rhino/explicitScaleRotate";
 import { insetRatio } from "./rhino/insetRatio";
 import { explicitScale1D } from "./rhino/scale1dExplicit";
@@ -3808,7 +3808,7 @@ export default function App() {
       }
       const pencil=session.sketchPencil ? snap as {pencilEdge?:SuperLineEdgeReceipt;pencilRim?:PencilSurfaceRimHit}|null|undefined : undefined;
       applyInteractiveOutcome(
-        applyInteractivePoint(session, point, activeLayerRef.current, allMeshesNow()),
+        applyInteractivePoint(session, point, activeLayerRef.current, allMeshesNow(), rhinoOptionsRef.current.units),
         pencil?.pencilEdge,isRectanglePencilRimHit(pencil?.pencilRim)?pencil.pencilRim:undefined,
       );
     },
@@ -8554,7 +8554,7 @@ export default function App() {
         }
         const {from,to,length}=measurement;
         const units=rhinoOptionsRef.current.units;
-        log("result", `Distance: ${formatMeasurement(length, 1, units)} — ${formatCoordinateTriple(from, units)} → ${formatCoordinateTriple(to, units)}`);
+        log("result", distanceReport(from,to,length,units));
         return;
       }
 
@@ -11065,7 +11065,7 @@ useEffect(() => {
         dimensionLabel:pending.lease.label,dimensionAnchor:hoverPoint};
     }
     if(surfaceDrawing?.session!==viewportSession)
-      return computeInteractivePreview(viewportSession,hoverPoint,allMeshesRender,sceneCurves);
+      return computeInteractivePreview(viewportSession,hoverPoint,allMeshesRender,sceneCurves,rhinoOptions.units);
     const constraint=viewportSession.pickConstraint;
     if(constraint.kind!=="surface-distance")return null;
     const distance=surfaceDrawing.height(hoverPoint);

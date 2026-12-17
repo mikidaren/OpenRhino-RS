@@ -1,6 +1,11 @@
-import { parseModelLength } from "../core/measurement";
+import { formatCoordinateTriple, formatMeasurement, parseModelLength } from "../core/measurement";
+import type { RhinoUnitSystem } from "../types/blueprint";
 
 type Point = [number,number,number];
+
+export function distanceReport(from: Point, to: Point, length: number, units: RhinoUnitSystem): string {
+  return `Distance: ${formatMeasurement(length, 1, units)} — ${formatCoordinateTriple(from, units)} → ${formatCoordinateTriple(to, units)}`;
+}
 
 /** Explicit XYZ use the same internal metres as command point input.
  * Unit suffixes are allowed, but all six coordinates must be present. */
