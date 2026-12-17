@@ -219,8 +219,8 @@ export const RHINO_COMMAND_CATALOG: RhinoCommandSpec[] = [
   }),
   c({
     name: "Offset", aliases: ["OffsetCrv"], category: "Curve",
-    summary: "Offset a horizontal rectangle or polyline: open, closed convex or axis-aligned L",
-    prompt: "XY rectangle or polyline: open, strictly convex closed or closed six-corner axis-aligned L. Distance=250mm left (CCW inward, CW outward); negative right. Bare distances use document units.",
+    summary: "Offset a horizontal line, rectangle or polyline: open, closed convex or axis-aligned L",
+    prompt: "XY line, rectangle or polyline: open, strictly convex closed or closed six-corner axis-aligned L. Distance=250mm left (CCW inward, CW outward); negative right. Bare distances use document units.",
     options: [opt("Distance", "string", "")],
   }),
   c({

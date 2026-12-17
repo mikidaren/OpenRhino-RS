@@ -12,7 +12,7 @@ import { isR610Command } from "./r610Names";
  * selection, curve weights, UV cell, calibration, ...) lives in module state
  * exported via getGapFillR610State().
  */
-import { planarOffset } from "./openOffset";
+import { planarOffset, type PlanarCurveOffsetLease } from "./openOffset";
 import { pullPlanar } from "./pullPlanar";
 import { projectFrame } from "./projectFrame";
 import { projectMeshPolyline } from "../core/geometry/projectMeshPolyline";
@@ -41,6 +41,7 @@ type CurveSource = CurveData[] | (() => CurveData[]);
 type StringListSource = string[] | (() => string[]);
 
 export interface GapFillR610Ctx {
+  offsetCurveLease?: PlanarCurveOffsetLease;
   getModelUnits?: () => RhinoUnitSystem | undefined;
   options?: Record<string, string>;
   meshes?: MeshSource;
@@ -3366,21 +3367,14 @@ export function executeGapFillR610Command(cmdLower: string, rawArgs: string, ctx
       return done(c, "result", "Flip: reversed curve direction in place.");
     }
     case "offset": {
-      const sources = ctx.selectedCurves ? asArray(ctx.selectedCurves) : c.selectedCurves();
-      const source = sources[0];
-      if (!source || sources.length !== 1 || c.selectedMeshes().length || c.selectedMeshIds().length ||
-          c.selectedCurveIds().some(id => id !== source.id) ||
-          c.hiddenCurveIds().includes(source.id ?? "") || c.lockedCurveIds().includes(source.id ?? "")) {
-        return done(c, "error", "Offset: preselect exactly one visible, unlocked XY rectangle or polyline (open, strictly convex closed or closed six-corner axis-aligned L).");
-      }
-      let result: ReturnType<typeof planarOffset>;
-      try {
-        result = planarOffset(source, c.raw, ctx.getModelUnits?.());
-      } catch (error) {
-        return done(c, "error", "Offset: " + (error instanceof Error ? error.message : "invalid geometry."));
-      }
-      c.addCurves([{ ...result.curve, name: (source.name ?? "Polyline") + " (offset)" }], "Offset");
-      return done(c, "result", `Offset: ${Math.abs(result.distance)} m ${result.distance>0 ? "left" : "right"} along the polyline direction${result.ring ? " (" + result.ring + ")" : ""}. Original kept.`);
+      const lease=ctx.offsetCurveLease;
+      if (!lease?.current()) return done(c,"error",
+        "Offset: select one visible, unlocked horizontal source curve and use a writable current layer.");
+      let result:ReturnType<typeof planarOffset>;
+      try { result=planarOffset(lease.source,c.raw,ctx.getModelUnits?.()); }
+      catch(error){ return done(c,"error","Offset: "+(error instanceof Error?error.message:"invalid geometry.")); }
+      if(!lease.commit(result.curve)) return done(c,"error","Offset: source or layer changed. No curve created.");
+      return done(c,"result",`Offset: ${Math.abs(result.distance)} m ${result.distance>0 ? "left" : "right"} along the curve direction${result.ring ? " (" + result.ring + ")" : ""}. Original kept.`);
     }
     case "offsetmesh": return offsetHandler(c, "OffsetMesh");
     case "offsetsrf": return offsetHandler(c, "OffsetSrf");

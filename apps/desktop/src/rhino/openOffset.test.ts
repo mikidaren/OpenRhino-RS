@@ -37,24 +37,25 @@ it("refuses collapsed, reversed and self-crossing output",()=>{
   const spiral=path([0,0],[4,0],[4,4],[0,4],[0,1],[2,1],[2,.25]);
   expect(()=>openOffset(spiral,".6m")).toThrow(/Self-intersection/);
 });
-it("requires exactly one live unlocked selected polyline; no scene fallback",()=>{
-  const added:CurveData[][]=[];
-  const ctx: GapFillR610Ctx={selectedCurves:[elbow],curves:[elbow],selectedCurveIds:["A"],addCurves: batch=>added.push(batch)};
-  for(const extra of [{hiddenCurveIds:["A"]},{lockedCurveIds:["A"]},{selectedCurves:()=>[]},
-    {selectedCurveIds:["A","stale"]},{selectedMeshIds:["other"]},{selectedCurves:[elbow,elbow]}]){
-    expect(run("offset","Distance=250mm",{...ctx,...extra})).toBe(true);
-  }
+it("uses only an explicit current curve lease, never scene lookup or the generic callback",()=>{
+  const added:CurveData[]=[];
+  let live=false;
+  const ctx:GapFillR610Ctx={selectedCurves:[elbow],curves:[elbow],selectedCurveIds:["A"],
+    addCurves:()=>{throw Error("Unsafe fallback.");}};
+  const lease={source:elbow,current:()=>live,commit:(curve:CurveData)=>{added.push(curve);return true;}};
+  expect(run("offset","Distance=250mm",ctx)).toBe(true);
+  expect(run("offset","Distance=250mm",{...ctx,offsetCurveLease:lease})).toBe(true);
   expect(added).toHaveLength(0);
-  run("offset","Distance=250mm",ctx);
+  live=true;
+  expect(run("offset","Distance=250mm",{...ctx,offsetCurveLease:lease})).toBe(true);
   expect(added).toHaveLength(1);
-  expect(added[0]).toHaveLength(1);
 });
 
-it("reads live document units on each dispatch and lets explicit suffixes override",()=>{
-  const added:CurveData[][]=[], logs:string[]=[];
+it("reads live document units on each new dispatch and lets explicit suffixes override",()=>{
+  const added:CurveData[]=[], logs:string[]=[];
   let unit:"mm"|"m"|undefined="mm";
-  const ctx: GapFillR610Ctx={selectedCurves:[elbow],getModelUnits:()=>unit,
-    addCurves: batch=>added.push(batch),log:(_,text)=>logs.push(text)};
+  const ctx:GapFillR610Ctx={getModelUnits:()=>unit,log:(_,text)=>logs.push(text),
+    offsetCurveLease:{source:elbow,current:()=>true,commit:curve=>{added.push(curve);return true;}}};
   run("offset","Distance=250",ctx);
   run("offset","-250",ctx);
   run("offset","Distance=250mm",ctx);
@@ -66,5 +67,12 @@ it("reads live document units on each dispatch and lets explicit suffixes overri
   run("offset","Distance=250",ctx);
   expect(logs[logs.length-1]).toMatch(/with units/);
   run("offset","Distance=250mm",ctx);
-  expect(added.map(batch=>batch[0]!.points[0]!.y)).toEqual([.25,-.25,.25,.25,.25]);
+  expect(added.map(curve=>curve.points[0]!.y)).toEqual([.25,-.25,.25,.25,.25]);
+});
+
+it.each(["Line","Polyline"] as const)("keeps a native two-point %s and offsets it at +.25 m",kind=>{
+  const source={...path([0,0],[6,0]),kind};
+  const {curve}=openOffset(source,"250mm");
+  expect(curve).toEqual({kind,closed:false,points:[{x:0,y:.25,z:7},{x:6,y:.25,z:7}]});
+  expect(source.points).toEqual([{x:0,y:0,z:7},{x:6,y:0,z:7}]);
 });

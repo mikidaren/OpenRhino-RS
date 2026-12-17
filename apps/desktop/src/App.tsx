@@ -1009,6 +1009,7 @@ export default function App() {
   savedLayerStatesRef.current = savedLayerStates;
   const activeLayerRef = useRef(activeLayer);
   activeLayerRef.current = activeLayer;
+  const offsetCurveLayerEpoch = useRef(0);
 
   const interactiveSessionRef = useRef<InteractiveSessionState | null>(null);
   interactiveSessionRef.current = interactiveSession;
@@ -6486,6 +6487,41 @@ export default function App() {
         if (name.toLowerCase()==="enter" && advanceEdgeFilter()) return;
         cancelEdgeFilter();
       }
+      const offsetCurveLease = name==="Offset" ? (() => {
+        const id=selectedCurveIdsRef.current[0];
+        if (!id) return;
+        const layerName=activeLayerRef.current;
+        const layerEpoch=offsetCurveLayerEpoch.current;
+        const readSource=()=>{
+          if (selectedMeshIdsRef.current.length || selectedCurveIdsRef.current.length!==1 ||
+              selectedCurveIdsRef.current[0]!==id || selectedAnnotationIdRef.current ||
+              selectedLightIdRef.current || selectedClippingSectionIdRef.current || subObjectRef.current ||
+              nativeSubDSelectionRef.current.length || exactRegistry.current) return;
+          const writable=(name:string)=>layersRef.current.some(l=>l.name===name&&!l.layerHidden&&!l.layerLocked);
+          if(!writable(layerName)) return;
+          const src=resolveSelectedCurves()[0];
+          if (!src || !writable(src.layer || "Default")) return;
+          return src;
+        };
+        const source=readSource();
+        if (!source) return;
+        const captured=capturePackValidity(), {session,revision}=documentStore, intent=coldIntent.current;
+        const units=rhinoOptionsRef.current.units, controls=viewportInteractionGeneration();
+        const current=()=>pendingEditCurrent() && ownsAiSession?.()!==false && captured() &&
+          documentStore.session===session && documentStore.revision===revision && coldIntent.current===intent &&
+          lastNonEnterCommandRef.current===parsed && activeLayerRef.current===layerName &&
+          offsetCurveLayerEpoch.current===layerEpoch && viewportInteractionGeneration()===controls &&
+          rhinoOptionsRef.current.units===units && readSource()===source;
+        return {source,current,commit:(curve:CurveData)=>{
+          if(!current()) return false;
+          const name=uniqueCurveName((source.name ?? (source.kind==="Line"?"Line":"Polyline"))+" (offset)");
+          const stored={...curve,id:uid("crv"),name,layer:layerName,
+            color:curve.color??[61,211,245] as [number,number,number]};
+          if(!commit({sceneCurves:[...sceneCurvesRef.current,stored],selectedCurveIds:[stored.id]})) return false;
+          lastCurveRef.current=stored;
+          return true;
+        }};
+      })() : undefined;
       if (name === "ExtrudeSrf") {
         const face = subObjectRef.current;
         const ids = selectedMeshIdsRef.current;
@@ -7598,6 +7634,7 @@ export default function App() {
       /* ---- Wave R6-10B: Promoted partials + Sel* suite + Animation/Render/Camera (gapFillR610.ts) ---- */
       if (
         await executeGapFillR610CommandLazy(name.toLowerCase(), parsed.rawArgs, {
+          offsetCurveLease,
           getModelUnits: () => rhinoOptionsRef.current.units,
           options,
           meshes: () => allMeshesNow(),
@@ -14930,6 +14967,7 @@ export default function App() {
     activeLayerRef.current = name;
     setActiveLayer(name);
     if (name === previous) return;
+    offsetCurveLayerEpoch.current++;
     // This panel change is not a document transaction. Retire the stroke
     // now so a second layer click cannot restore its original layer lease.
     if (interactiveSessionRef.current?.sketchPencil) escapeInteractiveSession();

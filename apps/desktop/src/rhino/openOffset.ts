@@ -3,6 +3,12 @@ import { offset2DMiterCurve } from "../core/geometry/offset2DMiter";
 import { parseModelLength } from "../core/measurement";
 import type { CurveData, RhinoUnitSystem, Vec3 } from "../types/blueprint";
 
+export interface PlanarCurveOffsetLease {
+  source: CurveData;
+  current(): boolean;
+  commit(curve:CurveData):boolean;
+}
+
 const eps = 1e-9; // metres
 const length = (a: Vec3,b: Vec3) => Math.hypot(b.x-a.x,b.y-a.y);
 const side = (a: Vec3,b: Vec3,p: Vec3) =>
@@ -98,9 +104,10 @@ export function planarOffset(curve: CurveData, raw: string, units?: RhinoUnitSys
   // A native Rectangle is four straight closed edges. Still certify its
   // plane, winding, intersections and setback using the existing ring path.
   const rectangle=curve.kind==="Rectangle" && curve.closed && pts.length===4;
-  if((curve.kind!=="Polyline" && !rectangle) || pts.length<2 || pts.length>512 ||
+  const line=curve.kind==="Line" && !curve.closed && pts.length===2;
+  if((curve.kind!=="Polyline" && !rectangle && !line) || pts.length<2 || pts.length>512 ||
      length(pts[0]!,pts[pts.length-1]!)<=eps) {
-    throw Error("Select one XY rectangle or supported polyline (open, strictly convex closed or six-corner axis-aligned L; up to 512 vertices).");
+    throw Error("Select one XY line, rectangle or supported polyline (open, strictly convex closed or six-corner axis-aligned L; up to 512 vertices).");
   }
   validate(pts);
   const x=pts.map(p=>p.x),y=pts.map(p=>p.y);
@@ -137,5 +144,5 @@ export function planarOffset(curve: CurveData, raw: string, units?: RhinoUnitSys
       if(crosses(p,q,pts[j-1]!,pts[j]!)) throw Error("Offset crosses or touches the source.");
     }
   }
-  return {curve:offset,distance,ring:""};
+  return {curve:line?{...offset,kind:"Line" as const}:offset,distance,ring:""};
 }
