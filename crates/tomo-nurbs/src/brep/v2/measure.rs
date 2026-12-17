@@ -83,7 +83,9 @@ pub fn measure(b: &BrepBodyV2) -> Result<MassProperties, BrepV2Error> {
 }
 /// Geometry-fit tolerance for checking persisted trims is separate from display tolerance.
 pub fn measure_with_tolerance(b: &BrepBodyV2, t: f64) -> Result<MassProperties, BrepV2Error> {
-    let mut m = relative_properties(b, t)?;
+    place_properties(b, relative_properties(b, t)?)
+}
+fn place_properties(b: &BrepBodyV2, mut m: MassProperties) -> Result<MassProperties, BrepV2Error> {
     let e = m.bounds.max - m.bounds.min;
     let budget = e.x.min(e.y).min(e.z).mul_add(1e-6, 0.).min(1e-6);
     let o = b.placement.frame().origin;
@@ -149,7 +151,12 @@ fn relative_properties(b: &BrepBodyV2, t: f64) -> Result<MassProperties, BrepV2E
                     major_radius,
                     minor_radius,
                 } => (frame, Natural::Torus(major_radius, minor_radius)),
-                Surface3D::NurbsSurface { .. } => return tensor_shell(b),
+                Surface3D::NurbsSurface { .. } => {
+                    return match right_quarter_sector(b) {
+                        Some(s) => s.properties(b),
+                        None => tensor_shell(b),
+                    };
+                }
                 Surface3D::ExtrudedSurface { displacement, .. } => return swept(b, displacement),
                 Surface3D::Cylinder { frame, radius } => {
                     return axial(b, frame, radius, f.domain.v.min, f.domain.v.max, false)
@@ -726,6 +733,13 @@ pub fn volume_centroid(b: &BrepBodyV2, tolerance: f64) -> Result<SolidMoments, B
             "requires a closed outward shell",
         ));
     }
+    if let Some(s) = right_quarter_sector(b) {
+        let m = place_properties(b, s.properties(b)?)?;
+        return Ok(SolidMoments {
+            volume: m.volume,
+            centroid: m.centroid,
+        });
+    }
     let org = b
         .vertices
         .first()
@@ -761,37 +775,7 @@ pub fn volume_centroid(b: &BrepBodyV2, tolerance: f64) -> Result<SolidMoments, B
                         "non-polynomial or high-degree tensor integrand",
                     ));
                 }
-                // The central validator verifies all four physical natural trims;
-                // since this integral uses the whole support, also require exact
-                // UV rectangle coverage (rather than treating a hole as filled).
-                let uv = trims(b, f)?;
-                let [ring] = &uv[..] else {
-                    return Err(unsupported(
-                        "volume_centroid",
-                        "not a single full rectangular patch",
-                    ));
-                };
-                let (ua, ub) = s.domain_u();
-                let (va, vb) = s.domain_v();
-                let corners = [[ua, va], [ub, va], [ub, vb], [ua, vb]];
-                let mut sides = std::collections::HashSet::new();
-                for edge in ring {
-                    let PCurve2D::Line { start, end, .. } = edge else {
-                        return Err(unsupported("volume_centroid", "nonrectangular trim"));
-                    };
-                    let k = (0..4)
-                        .find(|&i| {
-                            (corners[i] == *start && corners[(i + 1) % 4] == *end)
-                                || (corners[i] == *end && corners[(i + 1) % 4] == *start)
-                        })
-                        .ok_or_else(|| unsupported("volume_centroid", "partial patch trim"))?;
-                    if !sides.insert(k) {
-                        return Err(unsupported("volume_centroid", "duplicate patch trim"));
-                    }
-                }
-                if sides.len() != 4 {
-                    return Err(unsupported("volume_centroid", "incomplete patch trim"));
-                }
+                full_tensor_face(b, f, s, "volume_centroid")?;
                 let mut local = s.clone();
                 for c in &mut local.control_points {
                     c.pos = c.pos - org;
@@ -898,4 +882,1035 @@ fn gauss_legendre(n: usize) -> Result<Vec<(f64, f64)>, BrepV2Error> {
         out.push(((x + 1.) * 0.5, w));
     }
     Ok(out)
+}
+
+pub(super) fn full_tensor_face(
+    b: &BrepBodyV2,
+    f: &Face,
+    s: &crate::NurbsSurface,
+    op: &'static str,
+) -> Result<(), BrepV2Error> {
+    let (u, v) = (
+        (f.domain.u.min, f.domain.u.max),
+        (f.domain.v.min, f.domain.v.max),
+    );
+    if u != s.domain_u() || v != s.domain_v() {
+        return Err(unsupported(op, "partial NURBS domain"));
+    }
+    let rings = trims(b, f)?;
+    let [r] = &rings[..] else {
+        return Err(unsupported(op, "expected one rectangular patch loop"));
+    };
+    let corners = [[u.0, v.0], [u.1, v.0], [u.1, v.1], [u.0, v.1]];
+    let mut sides = std::collections::BTreeSet::new();
+    for c in r {
+        let PCurve2D::Line { start, end, .. } = c else {
+            return Err(unsupported(op, "nonrectangular UV trim"));
+        };
+        let (start, end) = if f.orientation == Orientation::Forward {
+            (start, end)
+        } else {
+            (end, start)
+        };
+        let side = (0..4)
+            .find(|&i| corners[i] == *start && corners[(i + 1) % 4] == *end)
+            .ok_or_else(|| unsupported(op, "incomplete UV rectangle"))?;
+        if !sides.insert(side) {
+            return Err(unsupported(op, "duplicate UV side"));
+        }
+    }
+    if sides.len() != 4 {
+        return Err(unsupported(op, "missing UV side"));
+    }
+    Ok(())
+}
+
+/// For each world axis the *true* minimum is in [min_lo,min_hi], and
+/// the true maximum is in [max_lo,max_hi]. A requested error is a bound
+/// on each interval's width, not a guessed number of display samples.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct ExtremumBounds {
+    pub min_lo: [f64; 3],
+    pub min_hi: [f64; 3],
+    pub max_lo: [f64; 3],
+    pub max_hi: [f64; 3],
+}
+
+#[derive(Clone, Copy)]
+struct Iv {
+    lo: f64,
+    hi: f64,
+}
+impl Iv {
+    fn exact(a: f64) -> Self {
+        Self { lo: a, hi: a }
+    }
+    fn plus(self, b: Self) -> Self {
+        Self {
+            lo: (self.lo + b.lo).next_down(),
+            hi: (self.hi + b.hi).next_up(),
+        }
+    }
+    fn scale(self, b: f64) -> Self {
+        if b == 0. {
+            return Self::exact(0.);
+        }
+        let a = self.lo * b;
+        let z = self.hi * b;
+        Self {
+            lo: a.min(z).next_down(),
+            hi: a.max(z).next_up(),
+        }
+    }
+    fn half(self, b: Self) -> Self {
+        self.scale(0.5).plus(b.scale(0.5))
+    }
+    fn deweight(self, w: Self) -> Result<Self, BrepV2Error> {
+        if w.lo <= 0. || !w.hi.is_finite() {
+            return Err(unsupported(
+                "spline_bounds",
+                "homogeneous interval crossed zero weight",
+            ));
+        }
+        let q = [
+            self.lo / w.lo,
+            self.lo / w.hi,
+            self.hi / w.lo,
+            self.hi / w.hi,
+        ];
+        if !q.iter().all(|x| x.is_finite()) {
+            return Err(unsupported("spline_bounds", "non-finite world interval"));
+        }
+        Ok(Self {
+            lo: q.iter().copied().fold(f64::INFINITY, f64::min).next_down(),
+            hi: q
+                .iter()
+                .copied()
+                .fold(f64::NEG_INFINITY, f64::max)
+                .next_up(),
+        })
+    }
+}
+type Hbox = [Iv; 4];
+fn vec_components(p: Vec3) -> [f64; 3] {
+    [p.x, p.y, p.z]
+}
+fn world_iv(fr: Plane, p: Vec3) -> [Iv; 3] {
+    let o = vec_components(fr.origin);
+    let x = vec_components(fr.x_axis);
+    let y = vec_components(fr.y_axis);
+    let z = vec_components(fr.normal);
+    std::array::from_fn(|i| {
+        Iv::exact(o[i])
+            .plus(Iv::exact(x[i]).scale(p.x))
+            .plus(Iv::exact(y[i]).scale(p.y))
+            .plus(Iv::exact(z[i]).scale(p.z))
+    })
+}
+fn casteljau_half(mut row: Vec<Hbox>) -> (Vec<Hbox>, Vec<Hbox>) {
+    let mut a = vec![row[0]];
+    let mut z = vec![row[row.len() - 1]];
+    while row.len() > 1 {
+        for i in 0..row.len() - 1 {
+            row[i] = std::array::from_fn(|k| row[i][k].half(row[i + 1][k]))
+        }
+        row.pop();
+        a.push(row[0]);
+        z.push(row[row.len() - 1]);
+    }
+    z.reverse();
+    (a, z)
+}
+struct Hull {
+    nu: usize,
+    nv: usize,
+    controls: Vec<Hbox>,
+}
+impl Hull {
+    fn split(&self, along_u: bool) -> (Self, Self) {
+        let mut a = self.controls.clone();
+        let mut b = a.clone();
+        let (n, m) = if along_u {
+            (self.nv, self.nu)
+        } else {
+            (self.nu, self.nv)
+        };
+        for i in 0..n {
+            let index = |j: usize| {
+                if along_u {
+                    j * self.nv + i
+                } else {
+                    i * self.nv + j
+                }
+            };
+            let (l, r) = casteljau_half((0..m).map(|j| self.controls[index(j)]).collect());
+            for j in 0..m {
+                a[index(j)] = l[j];
+                b[index(j)] = r[j];
+            }
+        }
+        (
+            Self {
+                nu: self.nu,
+                nv: self.nv,
+                controls: a,
+            },
+            Self {
+                nu: self.nu,
+                nv: self.nv,
+                controls: b,
+            },
+        )
+    }
+}
+/// Certified AABB of the face union for validated clamped rational tensor faces and planar
+/// straight-edged companions. Bounds derive from positive-weight convex
+/// hulls and true patch corners, both in outward-rounded interval arithmetic.
+/// Fail closed if given a more general trimming or the resource ceiling.
+pub fn spline_bounds(
+    b: &BrepBodyV2,
+    geometry_tol: f64,
+    extremum_error: f64,
+) -> Result<ExtremumBounds, BrepV2Error> {
+    if !extremum_error.is_finite() || extremum_error <= 0. {
+        return Err(BrepV2Error::InvalidParameter {
+            field: "extremum_error",
+            reason: "must be finite and positive".into(),
+        });
+    }
+    super::validate::validate(b, geometry_tol)?;
+    let fr = b.placement.frame();
+    let mut stack = vec![];
+    let mut result = ExtremumBounds {
+        min_lo: [f64::INFINITY; 3],
+        min_hi: [f64::INFINITY; 3],
+        max_lo: [f64::NEG_INFINITY; 3],
+        max_hi: [f64::NEG_INFINITY; 3],
+    };
+    let update_witness = |r: &mut ExtremumBounds, p: [Iv; 3]| {
+        for (j, x) in p.iter().enumerate() {
+            r.min_hi[j] = r.min_hi[j].min(x.hi);
+            r.max_lo[j] = r.max_lo[j].max(x.lo)
+        }
+    };
+    for f in &b.faces {
+        match &f.surface {
+            Surface3D::NurbsSurface { surface: s } => {
+                full_tensor_face(b, f, s, "spline_bounds")?;
+                let controls = s
+                    .control_points
+                    .iter()
+                    .map(|c| {
+                        let p = world_iv(fr, c.pos);
+                        [
+                            p[0].scale(c.weight),
+                            p[1].scale(c.weight),
+                            p[2].scale(c.weight),
+                            Iv::exact(c.weight),
+                        ]
+                    })
+                    .collect();
+                stack.extend(bezier_spans(s, controls)?.into_iter().map(|h| (h, 0)));
+            }
+            Surface3D::Plane { frame } => {
+                // UV corners, not just body vertices: validated coedge geometry
+                // may differ from a vertex within modelling tolerance.
+                for ring in uv_rings(b, f)? {
+                    for uv in ring {
+                        let local_coords = |a: f64, x: f64, y: f64| {
+                            Iv::exact(a)
+                                .plus(Iv::exact(x).scale(uv[0]))
+                                .plus(Iv::exact(y).scale(uv[1]))
+                        };
+                        let (o, x, y) = (
+                            vec_components(frame.origin),
+                            vec_components(frame.x_axis),
+                            vec_components(frame.y_axis),
+                        );
+                        let local: [Iv; 3] =
+                            std::array::from_fn(|i| local_coords(o[i], x[i], y[i]));
+                        let (o, x, y, z) = (
+                            vec_components(fr.origin),
+                            vec_components(fr.x_axis),
+                            vec_components(fr.y_axis),
+                            vec_components(fr.normal),
+                        );
+                        let q = std::array::from_fn(|i| {
+                            Iv::exact(o[i])
+                                .plus(local[0].scale(x[i]))
+                                .plus(local[1].scale(y[i]))
+                                .plus(local[2].scale(z[i]))
+                        });
+                        update_witness(&mut result, q);
+                        for j in 0..3 {
+                            result.min_lo[j] = result.min_lo[j].min(q[j].lo);
+                            result.max_hi[j] = result.max_hi[j].max(q[j].hi);
+                        }
+                    }
+                }
+            }
+            _ => {
+                return Err(unsupported(
+                    "spline_bounds",
+                    "expected full tensor or line-trimmed plane",
+                ))
+            }
+        }
+    }
+    let mut visited = 0;
+    while let Some((node, depth)) = stack.pop() {
+        visited += 1;
+        if visited > 32768 || depth > 70 {
+            return Err(unsupported(
+                "spline_bounds",
+                "extremum enclosure did not reach requested precision",
+            ));
+        }
+        let mut lo = [f64::INFINITY; 3];
+        let mut hi = [f64::NEG_INFINITY; 3];
+        for (i, p) in node.controls.iter().enumerate() {
+            let q = [
+                p[0].deweight(p[3])?,
+                p[1].deweight(p[3])?,
+                p[2].deweight(p[3])?,
+            ];
+            for j in 0..3 {
+                lo[j] = lo[j].min(q[j].lo);
+                hi[j] = hi[j].max(q[j].hi);
+            }
+            let (a, z) = (i / node.nv, i % node.nv);
+            if (a == 0 || a + 1 == node.nu) && (z == 0 || z + 1 == node.nv) {
+                update_witness(&mut result, q)
+            }
+        }
+        let ok = (0..3).all(|j| {
+            (result.min_hi[j] - lo[j]).next_up() <= extremum_error
+                && (hi[j] - result.max_lo[j]).next_up() <= extremum_error
+        });
+        if ok {
+            for j in 0..3 {
+                result.min_lo[j] = result.min_lo[j].min(lo[j]);
+                result.max_hi[j] = result.max_hi[j].max(hi[j]);
+            }
+        } else {
+            let (a, z) = node.split(depth % 2 == 0);
+            stack.push((a, depth + 1));
+            stack.push((z, depth + 1));
+        }
+    }
+    if (0..3).any(|i| {
+        !(result.min_hi[i] - result.min_lo[i]).is_finite()
+            || !(result.max_hi[i] - result.max_lo[i]).is_finite()
+            || (result.min_hi[i] - result.min_lo[i]).next_up() > extremum_error
+            || (result.max_hi[i] - result.max_lo[i]).next_up() > extremum_error
+    }) {
+        return Err(unsupported(
+            "spline_bounds",
+            "world extrema not representable within requested precision",
+        ));
+    }
+    Ok(result)
+}
+
+/// Closed interval enclosing the true surface area (model units squared).
+/// The interval reflects numerical and analytic uncertainty; it is not a
+/// mesh-area estimate or a claim that general curved area is elementary.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct AreaBounds {
+    pub lower: f64,
+    pub upper: f64,
+}
+
+impl Iv {
+    fn minus(self, b: Self) -> Self {
+        Self {
+            lo: (self.lo - b.hi).next_down(),
+            hi: (self.hi - b.lo).next_up(),
+        }
+    }
+    fn times(self, b: Self) -> Self {
+        let q = [
+            self.lo * b.lo,
+            self.lo * b.hi,
+            self.hi * b.lo,
+            self.hi * b.hi,
+        ];
+        // Overflow or NaN is rejected at the enclosure boundary.
+        if !q.iter().all(|a| a.is_finite()) {
+            return Self {
+                lo: f64::NEG_INFINITY,
+                hi: f64::INFINITY,
+            };
+        }
+        Self {
+            lo: q.iter().copied().fold(f64::INFINITY, f64::min).next_down(),
+            hi: q
+                .iter()
+                .copied()
+                .fold(f64::NEG_INFINITY, f64::max)
+                .next_up(),
+        }
+    }
+}
+fn interval_vec(p: Vec3) -> [Iv; 3] {
+    vec_components(p).map(Iv::exact)
+}
+fn interval_cross(a: [Iv; 3], b: [Iv; 3]) -> [Iv; 3] {
+    std::array::from_fn(|i| {
+        a[(i + 1) % 3]
+            .times(b[(i + 2) % 3])
+            .minus(a[(i + 2) % 3].times(b[(i + 1) % 3]))
+    })
+}
+fn interval_norm(p: [Iv; 3]) -> Iv {
+    let mut l: f64 = 0.;
+    let mut h: f64 = 0.;
+    for a in p {
+        let min = if a.lo <= 0. && a.hi >= 0. {
+            0.
+        } else {
+            a.lo.abs().min(a.hi.abs())
+        };
+        let max = a.lo.abs().max(a.hi.abs());
+        l = (l + (min * min).next_down()).next_down();
+        h = (h + (max * max).next_up()).next_up();
+    }
+    Iv {
+        lo: l.max(0.).sqrt().next_down().max(0.),
+        hi: h.sqrt().next_up(),
+    }
+}
+fn binomial(n: usize, k: usize) -> u64 {
+    let k = k.min(n - k);
+    let mut x = 1;
+    for i in 1..=k {
+        x = x * (n + 1 - i) as u64 / i as u64;
+    }
+    x
+}
+fn bezier_product_weight(p: usize, i: usize, q: usize, j: usize) -> Iv {
+    // Under degree limit all three integer coefficients convert exactly.
+    let v = (binomial(p, i) * binomial(q, j)) as f64 / binomial(p + q, i + j) as f64;
+    Iv {
+        lo: v.next_down(),
+        hi: v.next_up(),
+    }
+}
+/// Polynomial Jacobian vector C = S_u × S_v represented as a tensor
+/// Bernstein net on normalized UV. For any cell, Jensen gives the lower
+/// bound |average(C)|, and the convex basis gives upper average(|C_i|).
+/// Subdivision tightens both without tessellating the surface.
+fn jacobian_hull(h: &Hull) -> Result<Hull, BrepV2Error> {
+    let (p, q) = (h.nu - 1, h.nv - 1);
+    if !(1..=10).contains(&p) || !(1..=10).contains(&q) {
+        return Err(unsupported(
+            "spline_area",
+            "polynomial Jacobian degree exceeds budget",
+        ));
+    }
+    let cp = |i: usize, j: usize| h.controls[i * (q + 1) + j];
+    let mut data = vec![[Iv::exact(0.); 4]; 4 * p * q];
+    for i in 0..p {
+        for j in 0..=q {
+            let u = std::array::from_fn(|k| cp(i + 1, j)[k].minus(cp(i, j)[k]).scale(p as f64));
+            for l in 0..=p {
+                for h in 0..q {
+                    let v =
+                        std::array::from_fn(|k| cp(l, h + 1)[k].minus(cp(l, h)[k]).scale(q as f64));
+                    let cross = interval_cross(u, v);
+                    let w = bezier_product_weight(p - 1, i, p, l).times(bezier_product_weight(
+                        q,
+                        j,
+                        q - 1,
+                        h,
+                    ));
+                    let c = &mut data[(i + l) * (2 * q) + j + h];
+                    for k in 0..3 {
+                        c[k] = c[k].plus(cross[k].times(w));
+                    }
+                }
+            }
+        }
+    }
+    Ok(Hull {
+        nu: 2 * p,
+        nv: 2 * q,
+        controls: data,
+    })
+}
+fn jacobian_area(h: &Hull) -> Iv {
+    let mut mean = [Iv::exact(0.); 3];
+    let mut upper = Iv::exact(0.);
+    for p in &h.controls {
+        let n = [p[0], p[1], p[2]];
+        let norm = interval_norm(n);
+        upper = upper.plus(norm);
+        for i in 0..3 {
+            mean[i] = mean[i].plus(n[i])
+        }
+    }
+    let count = h.controls.len() as f64;
+    let inv = Iv {
+        lo: (1. / count).next_down(),
+        hi: (1. / count).next_up(),
+    };
+    Iv {
+        lo: interval_norm(mean.map(|i| i.times(inv))).lo,
+        hi: upper.times(inv).hi,
+    }
+}
+fn planar_area_interval(b: &BrepBodyV2, f: &Face, fr: Plane) -> Result<Iv, BrepV2Error> {
+    let rings = uv_rings(b, f)?;
+    let p = rings
+        .first()
+        .and_then(|r| r.first())
+        .ok_or_else(|| unsupported("spline_area", "empty polygon"))?;
+    let delta = |a: [f64; 2]| {
+        [
+            Iv::exact(a[0]).minus(Iv::exact(p[0])),
+            Iv::exact(a[1]).minus(Iv::exact(p[1])),
+        ]
+    };
+    let mut sum = Iv::exact(0.);
+    for r in &rings {
+        for (&a, &z) in r.iter().zip(r.iter().cycle().skip(1)) {
+            let a = delta(a);
+            let z = delta(z);
+            sum = sum.plus(a[0].times(z[1]).minus(a[1].times(z[0])));
+        }
+    }
+    let k = if f.orientation == Orientation::Reversed {
+        -0.5
+    } else {
+        0.5
+    };
+    Ok(sum.scale(k).times(interval_norm(interval_cross(
+        interval_vec(fr.x_axis),
+        interval_vec(fr.y_axis),
+    ))))
+}
+/// Enclose the area of certified polynomial tensor Bézier faces and any
+/// planar straight-trimmed companions to a caller-selected absolute error.
+/// Refuses unsupported trims, rational Jacobians and unattainable precision.
+pub fn spline_area_bounds(
+    b: &BrepBodyV2,
+    geometry_tol: f64,
+    area_error: f64,
+) -> Result<AreaBounds, BrepV2Error> {
+    if !area_error.is_finite() || area_error <= 0. {
+        return Err(BrepV2Error::InvalidParameter {
+            field: "area_error",
+            reason: "must be positive and finite".into(),
+        });
+    }
+    super::validate::validate(b, geometry_tol)?;
+    let mut total = Iv::exact(0.);
+    let mut budget = 0usize;
+    let share = 0.75 * area_error / b.faces.len() as f64;
+    for f in &b.faces {
+        match &f.surface {
+            Surface3D::Plane { frame } => {
+                total = total.plus(planar_area_interval(b, f, *frame)?);
+            }
+            Surface3D::NurbsSurface { surface: s } => {
+                full_tensor_face(b, f, s, "spline_area")?;
+                if !s
+                    .control_points
+                    .iter()
+                    .all(|p| p.weight == s.control_points[0].weight)
+                {
+                    return Err(unsupported(
+                        "spline_area",
+                        "non-polynomial rational Jacobian",
+                    ));
+                }
+                let controls = s
+                    .control_points
+                    .iter()
+                    .map(|p| {
+                        let v = interval_vec(p.pos);
+                        [v[0], v[1], v[2], Iv::exact(1.)]
+                    })
+                    .collect();
+                let spans = bezier_spans(s, controls)?;
+                let share = share / spans.len() as f64;
+                let mut stack = spans
+                    .iter()
+                    .map(|h| Ok((jacobian_hull(h)?, 0, 1.)))
+                    .collect::<Result<Vec<_>, BrepV2Error>>()?;
+                while let Some((h, depth, mult)) = stack.pop() {
+                    budget += h.controls.len();
+                    if budget > 4_000_000 || depth >= 64 {
+                        return Err(unsupported(
+                            "spline_area",
+                            "area enclosure exceeded subdivision budget",
+                        ));
+                    }
+                    let a = jacobian_area(&h);
+                    if !a.lo.is_finite() || !a.hi.is_finite() {
+                        return Err(unsupported("spline_area", "nonfinite Jacobian enclosure"));
+                    }
+                    if (a.hi - a.lo).next_up() <= share {
+                        total = total.plus(a.scale(mult));
+                    } else {
+                        let (l, r) = h.split(depth % 2 == 0);
+                        stack.push((l, depth + 1, 0.5 * mult));
+                        stack.push((r, depth + 1, 0.5 * mult));
+                    }
+                }
+            }
+            _ => {
+                return Err(unsupported(
+                    "spline_area",
+                    "expected polynomial tensor patch or planar companion",
+                ))
+            }
+        }
+    }
+    if !total.lo.is_finite()
+        || !total.hi.is_finite()
+        || total.lo <= 0.
+        || (total.hi - total.lo).next_up() > area_error
+    {
+        return Err(unsupported(
+            "spline_area",
+            "requested area precision cannot be represented",
+        ));
+    }
+    Ok(AreaBounds {
+        lower: total.lo,
+        upper: total.hi,
+    })
+}
+
+/// Boehm knot insertion with outward-rounded weights and homogeneous
+/// controls, repeated to Bezier multiplicity in each axis. No fitted
+/// samples and no change to the authoritative knot vectors.
+fn bezier_spans(s: &crate::NurbsSurface, controls: Vec<Hbox>) -> Result<Vec<Hull>, BrepV2Error> {
+    if s.num_u.checked_mul(s.num_v) != Some(controls.len())
+        || controls.is_empty()
+        || controls.len() > 16_384
+    {
+        return Err(unsupported(
+            "Bezier span extraction",
+            "invalid or excessive tensor control net",
+        ));
+    }
+    let mut net = Hull {
+        nu: s.num_u,
+        nv: s.num_v,
+        controls,
+    };
+    let mut work = 0;
+    for (along_u, p, orig) in [
+        (true, s.degree_u, &s.knots_u),
+        (false, s.degree_v, &s.knots_v),
+    ] {
+        let mut knots = orig.clone();
+        let n = if along_u { net.nu } else { net.nv };
+        if p == 0
+            || p > 24
+            || n <= p
+            || n + p + 1 != knots.len()
+            || !knots[..=p].iter().all(|v| *v == knots[0])
+            || !knots[n..].iter().all(|v| *v == knots[n])
+        {
+            return Err(unsupported(
+                "Bezier span extraction",
+                "requires clamped continuous knot axes",
+            ));
+        }
+        let mut inner = knots[p + 1..n].to_vec();
+        inner.dedup();
+        for t in inner {
+            let mut k = knots.partition_point(|a| *a <= t) - 1;
+            let mut mult = k + 1 - knots.partition_point(|a| *a < t);
+            if mult > p || t <= knots[p] || t >= knots[knots.len() - p - 1] {
+                return Err(unsupported("Bezier span extraction", "over-saturated knot"));
+            }
+            while mult < p {
+                let (nu, nv) = (
+                    net.nu + usize::from(along_u),
+                    net.nv + usize::from(!along_u),
+                );
+                work += nu * nv;
+                if nu * nv > 65536 || work > 2_000_000 {
+                    return Err(unsupported(
+                        "Bezier span extraction",
+                        "knot insertion budget",
+                    ));
+                }
+                let mut next = Vec::with_capacity(nu * nv);
+                for i in 0..nu {
+                    for j in 0..nv {
+                        let z = if along_u { i } else { j };
+                        let old = |index: usize| {
+                            net.controls[if along_u {
+                                index * net.nv + j
+                            } else {
+                                i * net.nv + index
+                            }]
+                        };
+                        let c = if z <= k - p {
+                            old(z)
+                        } else if z > k - mult {
+                            old(z - 1)
+                        } else {
+                            let a = Iv::exact(t)
+                                .minus(Iv::exact(knots[z]))
+                                .deweight(Iv::exact(knots[z + p]).minus(Iv::exact(knots[z])))?;
+                            // Relative knot weight is known to lie in [0,1].
+                            let a = Iv {
+                                lo: a.lo.max(0.),
+                                hi: a.hi.min(1.),
+                            };
+                            let b = Iv::exact(1.).minus(a);
+                            let (l, r) = (old(z - 1), old(z));
+                            std::array::from_fn(|h| {
+                                let c = l[h].times(b).plus(r[h].times(a));
+                                Iv {
+                                    lo: c.lo.max(l[h].lo.min(r[h].lo)),
+                                    hi: c.hi.min(l[h].hi.max(r[h].hi)),
+                                }
+                            })
+                        };
+                        next.push(c);
+                    }
+                }
+                net = Hull {
+                    nu,
+                    nv,
+                    controls: next,
+                };
+                knots.insert(k + 1, t);
+                k += 1;
+                mult += 1;
+            }
+        }
+    }
+    let (p, q) = (s.degree_u, s.degree_v);
+    if (net.nu - 1) % p != 0 || (net.nv - 1) % q != 0 {
+        return Err(unsupported(
+            "Bezier span extraction",
+            "incomplete span refinement",
+        ));
+    }
+    let mut spans = vec![];
+    for i in (0..net.nu - 1).step_by(p) {
+        for j in (0..net.nv - 1).step_by(q) {
+            let mut controls = Vec::with_capacity((p + 1) * (q + 1));
+            for u in i..=i + p {
+                for v in j..=j + q {
+                    controls.push(net.controls[u * net.nv + v]);
+                }
+            }
+            spans.push(Hull {
+                nu: p + 1,
+                nv: q + 1,
+                controls,
+            });
+        }
+    }
+    Ok(spans)
+}
+
+/// Nominal quarter-circle certification uses an exact, stored f64 control
+/// equivalence, not a distance fit. In each radial plane, write coordinates
+/// relative to O as P0=R e0, P1=R(e0+e1), P2=R e1 with orthogonal unit
+/// signed coordinate axes. With B_i the quadratic Bernstein polynomials,
+/// homogeneous control weights (1, sqrt(1/2), 1) give
+/// Nx²+Ny²=R²D² identically: set a=1-t, b=t, then
+/// Nx/R=a²+sqrt(2)ab, Ny/R=b²+sqrt(2)ab and
+/// D=a²+sqrt(2)ab+b². Axial weights repeat, so the net is a straight
+/// orthogonal translation of that entire circle segment, not a loft fit.
+///
+/// sqrt(1/2) is irrational. Require exactly the canonical rounded constant;
+/// do not accept any nearby coefficient via geometric tolerance. To bound
+/// encoding error, let C=(B0 P0+w B1 P1+B2 P2)/D. Then
+/// dC/dw=B1[B0(P1-P0)+B2(P1-P2)]/D². On the weight rounding interval
+/// D>=1/2, |dC/dw|<=2R and |d²C/(dt dw)|<=28R. Thus the true stored
+/// radius (a monotone polar arc) differs by at most 2R*|delta w| at any
+/// angle, and curved length by at most 28R*|delta w|, where |delta w|
+/// <=2^-54. Sector area and radial moment follow the squared/cubed
+/// radial bounds. This is a roundoff-scale representation error, not
+/// a claimed real-arithmetic identity for a dyadic approximation to sqrt(1/2).
+struct RightQuarterSector {
+    center: Vec3,
+    e0: Vec3,
+    e1: Vec3,
+    axial: Vec3,
+    radius: f64,
+    height: f64,
+}
+
+impl RightQuarterSector {
+    fn properties(&self, b: &BrepBodyV2) -> Result<MassProperties, BrepV2Error> {
+        let Self {
+            center,
+            e0,
+            e1,
+            axial,
+            radius: r,
+            height: h,
+        } = *self;
+        let o = b.placement.world_vector(center)?;
+        let x = b.placement.world_vector(e0)?;
+        let y = b.placement.world_vector(e1)?;
+        let d = b.placement.world_vector(axial)?;
+        let max = |a: f64, c: f64| {
+            if a >= 0. && c >= 0. {
+                r * a.hypot(c)
+            } else {
+                r * a.max(c).max(0.)
+            }
+        };
+        let lower = Vec3::new(-max(-x.x, -y.x), -max(-x.y, -y.y), -max(-x.z, -y.z));
+        let upper = Vec3::new(max(x.x, y.x), max(x.y, y.y), max(x.z, y.z));
+        let dlo = Vec3::new(d.x.min(0.), d.y.min(0.), d.z.min(0.));
+        let dhi = Vec3::new(d.x.max(0.), d.y.max(0.), d.z.max(0.));
+        let cap = (PI / 4.) * r * r;
+        let budget = r.min(h).mul_add(1e-6, 0.).min(1e-6);
+        checked(
+            2. * cap + h * r * (2. + FRAC_PI_2),
+            cap * h,
+            placed(o, (x + y) * (r * (4. / (3. * PI))) + d * 0.5, budget)?,
+            placed(o, lower + dlo, budget)?,
+            placed(o, upper + dhi, budget)?,
+        )
+    }
+}
+
+/// Only used after the shared manifold and orientation validator has
+/// succeeded. This narrower certificate requires exact correspondence
+/// across every cap/wall, despite the validator's usual fit tolerance.
+fn right_quarter_sector(b: &BrepBodyV2) -> Option<RightQuarterSector> {
+    use std::f64::consts::FRAC_1_SQRT_2 as W;
+    if (
+        b.shells.len(),
+        b.faces.len(),
+        b.edges.len(),
+        b.vertices.len(),
+    ) != (1, 5, 9, 6)
+        || b.shells[0].kind != ShellKind::Outer
+    {
+        return None;
+    }
+    let f = b
+        .faces
+        .iter()
+        .find(|f| matches!(f.surface, Surface3D::NurbsSurface { .. }))?;
+    let Surface3D::NurbsSurface { surface: s } = &f.surface else {
+        return None;
+    };
+    let clamped = |p: ParameterRange| [p.min, p.min, p.min, p.max, p.max, p.max];
+    let (u, v) = (f.domain.u, f.domain.v);
+    if (s.degree_u, s.degree_v, s.num_u, s.num_v) != (2, 1, 3, 2)
+        || s.knots_u.as_slice() != clamped(u)
+        || s.knots_v.as_slice() != [v.min, v.min, v.max, v.max]
+        || !s
+            .control_points
+            .iter()
+            .map(|p| p.weight)
+            .eq([1., 1., W, W, 1., 1.])
+        || full_tensor_face(b, f, s, "measure").is_err()
+    {
+        return None;
+    }
+    let cp: [Vec3; 6] = std::array::from_fn(|i| s.control_points[i].pos);
+    let (i, di) = axis_difference(cp[2], cp[0])?;
+    let (j, dj) = axis_difference(cp[2], cp[4])?;
+    let (k, dk) = axis_difference(cp[1], cp[0])?;
+    let r = di.abs();
+    let h = dk.abs();
+    if i == j || i == k || j == k || dj.abs() != r || !r.is_normal() || !h.is_normal() {
+        return None;
+    }
+    for row in [2, 4] {
+        if axis_difference(cp[row + 1], cp[row]) != Some((k, dk)) {
+            return None;
+        }
+    }
+    // cp0=P0, cp2=tangent, cp4=P2. Choose the missing corner's
+    // coordinates directly, avoiding a rounded inferred center.
+    let mut c = vec_components(cp[0]);
+    c[j] = vec_components(cp[4])[j];
+    let center = Vec3::new(c[0], c[1], c[2]);
+    c[k] = vec_components(cp[1])[k];
+    let top = Vec3::new(c[0], c[1], c[2]);
+    let corners = [center, cp[0], cp[4], top, cp[1], cp[5]];
+    let vertex = |id: &VertexId| {
+        let p = b.vertices.iter().find(|p| &p.id == id)?.position;
+        corners.iter().position(|q| *q == p)
+    };
+    // Expected edge indices: four radii, three generators, two arcs.
+    let edges = [
+        [0, 1],
+        [0, 2],
+        [3, 4],
+        [3, 5],
+        [0, 3],
+        [1, 4],
+        [2, 5],
+        [1, 2],
+        [4, 5],
+    ];
+    let mut by_kind = [None; 9];
+    for e in &b.edges {
+        let [a, z] = [vertex(&e.start)?, vertex(&e.end)?];
+        let kind = edges
+            .iter()
+            .position(|pair| *pair == [a, z] || *pair == [z, a])?;
+        if by_kind[kind].replace(e).is_some() {
+            return None;
+        }
+        match (&e.curve, kind) {
+            (Curve3D::Line { start, end }, 0..=6)
+                if *start == corners[a]
+                    && *end == corners[z]
+                    && e.domain.min == 0.
+                    && e.domain.max == 1. => {}
+            (Curve3D::NurbsCurve { curve }, 7..=8) => {
+                let tangent = cp[2 + (kind - 7)];
+                if curve.closed
+                    || curve.degree != 2
+                    || curve.knots.as_slice() != clamped(e.domain)
+                    || !curve.control_points.iter().map(|p| (p.pos, p.weight)).eq([
+                        (corners[a], 1.),
+                        (tangent, W),
+                        (corners[z], 1.),
+                    ])
+                {
+                    return None;
+                }
+            }
+            _ => return None,
+        }
+    }
+    let face_edges = [
+        [5, 6, 7, 8].as_slice(),
+        &[0, 1, 7],
+        &[2, 3, 8],
+        &[0, 2, 4, 5],
+        &[1, 3, 4, 6],
+    ];
+    let mut face_seen = [false; 5];
+    for face in &b.faces {
+        let ring = b
+            .loops
+            .iter()
+            .find(|r| Some(&r.id) == face.outer_loop.as_ref())?;
+        if !face.inner_loops.is_empty() || ring.coedges.len() > 4 {
+            return None;
+        }
+        let mut actual = Vec::with_capacity(4);
+        for id in &ring.coedges {
+            let co = b.coedges.iter().find(|co| &co.id == id)?;
+            let kind = by_kind
+                .iter()
+                .position(|e| e.is_some_and(|e| e.id == co.edge))?;
+            let e = by_kind[kind]?;
+            if face.id != f.id {
+                let Surface3D::Plane { frame } = face.surface else {
+                    return None;
+                };
+                if !planar_sector_lift(frame, co, e) {
+                    return None;
+                }
+            }
+            actual.push(kind);
+        }
+        actual.sort_unstable();
+        let kind = face_edges.iter().position(|x| *x == actual.as_slice())?;
+        if (kind == 0) != (face.id == f.id) || face_seen[kind] {
+            return None;
+        }
+        face_seen[kind] = true;
+    }
+    let axis = |i, v| {
+        let mut a = [0.; 3];
+        a[i] = v;
+        Vec3::new(a[0], a[1], a[2])
+    };
+    Some(RightQuarterSector {
+        center,
+        e0: axis(j, dj.signum()),
+        e1: axis(i, di.signum()),
+        axial: axis(k, dk),
+        radius: r,
+        height: h,
+    })
+}
+
+fn exact_sum(a: f64, b: f64) -> Option<f64> {
+    let s = a + b;
+    let lost = if a.abs() >= b.abs() {
+        (s - a) - b
+    } else {
+        (s - b) - a
+    };
+    (s.is_finite() && lost == 0.).then_some(s)
+}
+fn axis_difference(a: Vec3, b: Vec3) -> Option<(usize, f64)> {
+    let mut diff = None;
+    for (i, (a, b)) in vec_components(a)
+        .into_iter()
+        .zip(vec_components(b))
+        .enumerate()
+    {
+        if a != b && diff.replace((i, exact_sum(a, -b)?)).is_some() {
+            return None;
+        }
+    }
+    diff
+}
+
+fn planar_sector_lift(fr: Plane, co: &Coedge, e: &Edge) -> bool {
+    let basis = |v: Vec3| {
+        let (j, s) = axis_difference(v, Vec3::zero())?;
+        (s.abs() == 1.).then_some((j, s))
+    };
+    let (Some((j, s)), Some((k, t))) = (basis(fr.x_axis), basis(fr.y_axis)) else {
+        return false;
+    };
+    if j == k {
+        return false;
+    }
+    let lift = |p: [f64; 2]| {
+        let mut q = vec_components(fr.origin);
+        q[j] = exact_sum(q[j], s * p[0])?;
+        q[k] = exact_sum(q[k], t * p[1])?;
+        Some(Vec3::new(q[0], q[1], q[2]))
+    };
+    let forward = co.orientation == Orientation::Forward;
+    match (&co.pcurve, &e.curve) {
+        (PCurve2D::Line { start, end, .. }, Curve3D::Line { start: p, end: q }) => {
+            [lift(*start), lift(*end)]
+                == if forward {
+                    [Some(*p), Some(*q)]
+                } else {
+                    [Some(*q), Some(*p)]
+                }
+        }
+        (
+            PCurve2D::NurbsCurve {
+                degree,
+                knots,
+                control_points,
+                domain,
+            },
+            Curve3D::NurbsCurve { curve },
+        ) => {
+            *degree == 2
+                && knots.as_slice()
+                    == [
+                        domain.min, domain.min, domain.min, domain.max, domain.max, domain.max,
+                    ]
+                && control_points.len() == 3
+                && control_points.iter().enumerate().all(|(i, p)| {
+                    let c = &curve.control_points[if forward { i } else { 2 - i }];
+                    lift(p.position) == Some(c.pos) && p.weight == c.weight
+                })
+        }
+        _ => false,
+    }
 }

@@ -6,6 +6,14 @@ fn interval(min: f64, max: f64) -> ParameterRange {
 }
 fn fixture(open: bool) -> BrepBodyV2 {
     let xyz = [Vec3::zero(), Vec3::unit_x(), Vec3::unit_y(), Vec3::unit_z()];
+    let faces = [vec![0, 2, 1], vec![0, 1, 3], vec![1, 2, 3], vec![0, 3, 2]];
+    polyhedron(
+        &xyz[..if open { 3 } else { 4 }],
+        &faces[..if open { 1 } else { 4 }],
+        open,
+    )
+}
+fn polyhedron(xyz: &[Vec3], faces: &[Vec<usize>], open: bool) -> BrepBodyV2 {
     let mut b = BrepBodyV2 {
         schema: BrepSchemaV2::V2,
         id: BodyId("fixture".into()),
@@ -15,7 +23,7 @@ fn fixture(open: bool) -> BrepBodyV2 {
         loops: vec![],
         coedges: vec![],
         edges: vec![],
-        vertices: xyz[..if open { 3 } else { 4 }]
+        vertices: xyz
             .iter()
             .enumerate()
             .map(|(i, p)| Vertex {
@@ -26,8 +34,8 @@ fn fixture(open: bool) -> BrepBodyV2 {
     };
     let mut edge_index = BTreeMap::new();
     let mut first = BTreeMap::<usize, usize>::new();
-    let faces = &[[0, 2, 1], [0, 1, 3], [1, 2, 3], [0, 3, 2]][..if open { 1 } else { 4 }];
-    for (i, &[a, c, d]) in faces.iter().enumerate() {
+    for (i, face) in faces.iter().enumerate() {
+        let (a, c, d) = (face[0], face[1], face[2]);
         let origin = xyz[a];
         let x = (xyz[c] - origin).normalize();
         let n = x.cross(xyz[d] - origin).normalize();
@@ -44,7 +52,7 @@ fn fixture(open: bool) -> BrepBodyV2 {
         };
         let l = LoopId(i.to_string());
         let mut ring = vec![];
-        for (s, z) in [(a, c), (c, d), (d, a)] {
+        for (&s, &z) in face.iter().zip(face.iter().cycle().skip(1)) {
             let key = (s.min(z), s.max(z));
             let ei = *edge_index.entry(key).or_insert_with(|| {
                 let j = b.edges.len();
@@ -91,8 +99,8 @@ fn fixture(open: bool) -> BrepBodyV2 {
             id: FaceId(i.to_string()),
             surface: Surface3D::Plane { frame: fr },
             domain: SurfaceDomain {
-                u: interval(-2., 2.),
-                v: interval(-2., 2.),
+                u: interval(-20., 20.),
+                v: interval(-20., 20.),
             },
             orientation: Orientation::Forward,
             outer_loop: Some(l),
@@ -376,6 +384,18 @@ fn migrated_all_nurbs_box_uses_analytic_volume_without_rewriting_controls() {
     let bytes = serde_json::to_vec(&b).unwrap();
     validate(&b, T).unwrap();
     assert_eq!(bytes, serde_json::to_vec(&b).unwrap());
+    let mut ill = b.clone();
+    let Surface3D::NurbsSurface { surface } = &mut ill.faces[0].surface else {
+        unreachable!()
+    };
+    for p in &mut surface.control_points {
+        p.weight = 1e-310;
+    }
+    assert_eq!(surface.evaluate(0.5, 0.5), Vec3::zero());
+    assert!(matches!(
+        validate(&ill, T),
+        Err(BrepV2Error::UnsupportedDegeneracy { .. })
+    ));
     let mut bad = b;
     let Surface3D::NurbsSurface { surface } = &mut bad.faces[0].surface else {
         panic!("expected original rational plane")
@@ -620,6 +640,489 @@ fn actual_closed_biquadratic_roof_preserves_its_curved_interior() {
         assert!(
             validate(&bad, T).is_err(),
             "unproven roof mutation {k} was certified"
+        );
+    }
+}
+
+#[test]
+fn full_two_parameter_loft_uses_actual_four_iso_boundaries() {
+    use super::super::sweep_extrude::create_loft;
+    use crate::NurbsCurve;
+    let sections = (0..4)
+        .map(|j| {
+            let y = j as f64;
+            NurbsCurve::from_points(
+                &[
+                    Vec3::new(0., y, 0.1 * y * y),
+                    Vec3::new(1., y + 0.05, 1. + 0.2 * y * y),
+                    Vec3::new(2., y, 0.1 * y * y),
+                ],
+                2,
+                false,
+            )
+            .unwrap()
+        })
+        .collect::<Vec<_>>();
+    let body = create_loft(BodyId("full tensor".into()), &sections, T).unwrap();
+    validate(&body, T).unwrap();
+    let mut damaged = body;
+    let spline = damaged
+        .edges
+        .iter_mut()
+        .find_map(|e| match &mut e.curve {
+            Curve3D::NurbsCurve { curve } if curve.degree == 3 => Some(curve),
+            _ => None,
+        })
+        .unwrap();
+    spline.control_points[2].pos.y += 0.2;
+    assert!(validate(&damaged, T).is_err());
+}
+
+#[test]
+fn rotated_meridians_and_partial_or_full_circle_seams_are_certified() {
+    use super::super::sweep_extrude::create_revolve;
+    use crate::NurbsCurve;
+    let p = NurbsCurve::from_points(
+        &[
+            Vec3::new(1., 0., 0.),
+            Vec3::new(1.5, 0., 1.),
+            Vec3::new(2., 0., 3.),
+        ],
+        2,
+        false,
+    )
+    .unwrap();
+    for angle in [1.5, -TAU] {
+        let b = create_revolve(
+            BodyId("spindle-skin".into()),
+            &p,
+            Vec3::zero(),
+            Vec3::unit_z(),
+            angle,
+            T,
+        )
+        .unwrap();
+        validate(&b, T).unwrap();
+        let mut broken = b.clone();
+        let f = &mut broken.faces[0];
+        let Surface3D::RevolvedSurface { axis_origin, .. } = &mut f.surface else {
+            unreachable!()
+        };
+        axis_origin.x += 0.1;
+        assert!(validate(&broken, T).is_err());
+        let mut broken = b;
+        let curve = broken
+            .edges
+            .iter_mut()
+            .find_map(|e| match &mut e.curve {
+                Curve3D::NurbsCurve { curve } => Some(curve),
+                _ => None,
+            })
+            .unwrap();
+        curve.control_points[1].weight *= 0.75;
+        assert!(validate(&broken, T).is_err());
+    }
+}
+
+#[test]
+fn genuine_degree_elevated_uv_and_cartesian_lines_not_just_endpoints() {
+    use crate::{ControlPoint, NurbsCurve};
+    let mut b = fixture(true);
+    let knots = vec![2., 2., 2., 6., 6., 6.];
+    let c = b
+        .coedges
+        .iter_mut()
+        .find(|c| {
+            matches!(
+                c.pcurve,
+                PCurve2D::Line {
+                    start: [0., 0.],
+                    ..
+                }
+            )
+        })
+        .unwrap();
+    let PCurve2D::Line {
+        start: a, end: z, ..
+    } = c.pcurve
+    else {
+        unreachable!()
+    };
+    c.pcurve = PCurve2D::NurbsCurve {
+        degree: 2,
+        knots: knots.clone(),
+        control_points: [0., 0.5, 1.]
+            .map(|u| WeightedUv {
+                position: [a[0] + (z[0] - a[0]) * u, a[1] + (z[1] - a[1]) * u],
+                weight: 1.,
+            })
+            .to_vec(),
+        domain: interval(2., 6.),
+    };
+    let e = &mut b.edges[0];
+    let Curve3D::Line { start, end } = e.curve else {
+        unreachable!()
+    };
+    e.curve = Curve3D::NurbsCurve {
+        curve: NurbsCurve::new(
+            2,
+            knots,
+            [0., 0.5, 1.]
+                .map(|u| ControlPoint::unweighted(start.lerp(end, u)))
+                .to_vec(),
+            false,
+        )
+        .unwrap(),
+    };
+    e.domain = interval(2., 6.);
+    validate(&b, T).unwrap();
+    // A formal cancellation of common weights must not certify a curve
+    // for which the actual stored evaluator returns a collapsed point.
+    let mut collapsed = b.clone();
+    let Curve3D::NurbsCurve { curve } = &mut collapsed.edges[0].curve else {
+        unreachable!()
+    };
+    for p in &mut curve.control_points {
+        p.weight = 1e-310;
+    }
+    assert_eq!(curve.evaluate(6.), Vec3::zero());
+    assert!(validate(&collapsed, T).is_err());
+    let mut broken = b.clone();
+    let PCurve2D::NurbsCurve { control_points, .. } = &mut broken.coedges[0].pcurve else {
+        unreachable!()
+    };
+    control_points[1].weight = 2.;
+    assert!(validate(&broken, T).is_err());
+    let Curve3D::NurbsCurve { curve } = &mut b.edges[0].curve else {
+        unreachable!()
+    };
+    curve.control_points[1].pos.z = 0.125;
+    assert!(validate(&b, T).is_err());
+}
+
+#[test]
+fn ordinary_nonconvex_shell_accepts_real_indent_but_refuses_floor_penetration() {
+    let mk = |z: f64| {
+        let p = [
+            Vec3::zero(),
+            Vec3::new(2., 0., 0.),
+            Vec3::new(2., 2., 0.),
+            Vec3::new(0., 2., 0.),
+            Vec3::new(0., 0., 2.),
+            Vec3::new(2., 0., 2.),
+            Vec3::new(2., 2., 2.),
+            Vec3::new(0., 2., 2.),
+            Vec3::new(1., 1., z),
+        ];
+        polyhedron(
+            &p,
+            &[
+                vec![3, 2, 1, 0],
+                vec![0, 1, 5, 4],
+                vec![1, 2, 6, 5],
+                vec![2, 3, 7, 6],
+                vec![3, 0, 4, 7],
+                vec![4, 5, 8],
+                vec![5, 6, 8],
+                vec![6, 7, 8],
+                vec![7, 4, 8],
+            ],
+            false,
+        )
+    };
+    validate(&mk(1.2), T).unwrap();
+    assert!(validate(&mk(-0.2), T).is_err());
+    assert!(
+        validate(&mk(0.), T).is_err(),
+        "pinched floor contact is not an uncut solid"
+    );
+}
+#[test]
+fn folded_open_sheets_and_coplanar_shared_edges() {
+    let p = [
+        Vec3::zero(),
+        Vec3::unit_x(),
+        Vec3::unit_y(),
+        Vec3::new(1., 1., 1.),
+    ];
+    let faces = [vec![0, 1, 2], vec![2, 1, 3]];
+    validate(&polyhedron(&p, &faces, true), T).unwrap();
+    let mut q = p;
+    q[3].z = 0.;
+    validate(&polyhedron(&q, &faces, true), T).unwrap();
+    q[3] = Vec3::new(0.25, 0.25, 0.);
+    assert!(validate(&polyhedron(&q, &faces, true), T).is_err());
+}
+
+#[test]
+fn one_physical_periodic_edge_open_disk_has_no_artificial_topology_split() {
+    let mut b = fixture(true);
+    b.vertices.truncate(1);
+    b.edges.truncate(1);
+    b.coedges.truncate(1);
+    b.vertices[0].position = Vec3::unit_x();
+    b.edges[0].start = b.vertices[0].id.clone();
+    b.edges[0].end = b.vertices[0].id.clone();
+    b.edges[0].curve = Curve3D::Circle {
+        frame: Plane::xy(),
+        radius: 1.,
+    };
+    b.edges[0].domain = interval(0., TAU);
+    b.coedges[0].edge = b.edges[0].id.clone();
+    b.coedges[0].orientation = Orientation::Forward;
+    b.coedges[0].pcurve = PCurve2D::Arc {
+        center: [0., 0.],
+        radius: 1.,
+        angles: interval(0., TAU),
+        reversed: false,
+    };
+    b.faces[0].surface = Surface3D::Plane { frame: Plane::xy() };
+    b.loops[0].coedges = vec![b.coedges[0].id.clone()];
+    validate(&b, T).unwrap();
+    assert_eq!(b.edges.len(), 1);
+    let PCurve2D::Arc { radius, .. } = &mut b.coedges[0].pcurve else {
+        unreachable!()
+    };
+    *radius = 1.2;
+    assert!(validate(&b, T).is_err());
+}
+
+// Real loft surface plus explicitly authored planar trimming records. Do
+// not generate the cap pcurves in the validator or replace them with arcs.
+pub(in super::super) fn polar_solid(w: f64) -> BrepBodyV2 {
+    use super::super::sweep_extrude::create_loft;
+    use crate::{ControlPoint, NurbsCurve};
+    let section = |y| {
+        NurbsCurve::new(
+            2,
+            vec![2., 2., 2., 5., 5., 5.],
+            vec![
+                ControlPoint::new(Vec3::new(0., y, 3.), 1.),
+                ControlPoint::new(Vec3::new(3., y, 3.), w),
+                ControlPoint::new(Vec3::new(3., y, 0.), 1.),
+            ],
+            false,
+        )
+        .unwrap()
+    };
+    let mut b = create_loft(
+        BodyId("polar prism".into()),
+        &[section(0.), section(7.25)],
+        T,
+    )
+    .unwrap();
+    for (i, y) in [0., 7.25].into_iter().enumerate() {
+        b.vertices.push(Vertex {
+            id: VertexId(format!("center{i}")),
+            position: Vec3::new(0., y, 0.),
+        });
+    }
+    for (j, k) in [(0, 4), (4, 1), (3, 5), (5, 2), (4, 5)] {
+        b.edges.push(Edge {
+            id: EdgeId(format!("line{}", b.edges.len())),
+            start: b.vertices[j].id.clone(),
+            end: b.vertices[k].id.clone(),
+            curve: Curve3D::Line {
+                start: b.vertices[j].position,
+                end: b.vertices[k].position,
+            },
+            domain: interval(0., 1.),
+        });
+    }
+    let x = Vec3::unit_x();
+    let y = Vec3::unit_y();
+    let z = Vec3::unit_z();
+    let fs = [
+        (Vec3::zero(), x, z, vec![(0, false), (4, true), (5, true)]),
+        (y * 7.25, z, x, vec![(2, true), (7, false), (6, false)]),
+        (
+            z * 3.,
+            y,
+            -z,
+            vec![(3, true), (6, true), (8, false), (4, false)],
+        ),
+        (
+            Vec3::zero(),
+            y,
+            x,
+            vec![(8, true), (7, true), (1, false), (5, false)],
+        ),
+    ];
+    for (origin, x_axis, y_axis, uses) in fs {
+        let f = Plane {
+            origin,
+            x_axis,
+            y_axis,
+            normal: x_axis.cross(y_axis),
+        };
+        let lid = LoopId(format!("bound{}", b.faces.len()));
+        let fid = FaceId(format!("plane{}", b.faces.len()));
+        let mut cs = vec![];
+        for (ei, forward) in uses {
+            let e = &b.edges[ei];
+            let lob = |p| uv_on(f, p);
+            let pcurve = match &e.curve {
+                Curve3D::Line { start, end } => {
+                    let (a, z) = if forward {
+                        (*start, *end)
+                    } else {
+                        (*end, *start)
+                    };
+                    PCurve2D::Line {
+                        start: lob(a),
+                        end: lob(z),
+                        domain: interval(0., 1.),
+                    }
+                }
+                Curve3D::NurbsCurve { curve } => {
+                    let cp = if forward {
+                        curve.clone()
+                    } else {
+                        curve.reverse()
+                    };
+                    PCurve2D::NurbsCurve {
+                        degree: cp.degree,
+                        knots: cp.knots,
+                        control_points: cp
+                            .control_points
+                            .iter()
+                            .map(|p| WeightedUv {
+                                position: lob(p.pos),
+                                weight: p.weight,
+                            })
+                            .collect(),
+                        domain: e.domain,
+                    }
+                }
+                _ => unreachable!(),
+            };
+            let id = CoedgeId(format!("use{}", b.coedges.len()));
+            cs.push(id.clone());
+            b.coedges.push(Coedge {
+                id,
+                edge: e.id.clone(),
+                twin: None,
+                orientation: if forward {
+                    Orientation::Forward
+                } else {
+                    Orientation::Reversed
+                },
+                pcurve,
+            });
+        }
+        b.loops.push(Loop {
+            id: lid.clone(),
+            coedges: cs,
+        });
+        b.faces.push(Face {
+            id: fid.clone(),
+            surface: Surface3D::Plane { frame: f },
+            domain: SurfaceDomain {
+                u: interval(-8., 8.),
+                v: interval(-8., 8.),
+            },
+            orientation: Orientation::Forward,
+            outer_loop: Some(lid),
+            inner_loops: vec![],
+        });
+        b.shells[0].faces.push(fid);
+    }
+    for edge in &b.edges {
+        let uses = b
+            .coedges
+            .iter()
+            .enumerate()
+            .filter(|(_, c)| c.edge == edge.id)
+            .map(|(i, _)| i)
+            .collect::<Vec<_>>();
+        let (x, z) = (uses[0], uses[1]);
+        b.coedges[x].twin = Some(b.coedges[z].id.clone());
+        b.coedges[z].twin = Some(b.coedges[x].id.clone());
+    }
+    b.shells[0].kind = ShellKind::Outer;
+    b
+}
+#[test]
+fn genuine_closed_rational_polar_prism_is_not_an_assumed_circle() {
+    use std::f64::consts::FRAC_1_SQRT_2;
+    let b = polar_solid(FRAC_1_SQRT_2);
+    validate(&b, T).unwrap();
+    // Same endpoints, topology and control positions. The different *actual*
+    // rational skin is also regular, but does not have the circle's volume.
+    let c = polar_solid(0.45);
+    validate(&c, T).unwrap();
+    let pos = |b: &BrepBodyV2| match &b.faces[0].surface {
+        Surface3D::NurbsSurface { surface } => surface.evaluate(3.5, 0.5),
+        _ => unreachable!(),
+    };
+    assert!(pos(&b).distance(pos(&c)) > 0.1);
+    let mut flipped = b.clone();
+    let rail = &mut flipped.edges[8];
+    let Curve3D::Line { start, end } = &mut rail.curve else {
+        unreachable!()
+    };
+    std::mem::swap(start, end);
+    rail.domain = interval(1., 0.); // Still hits the correct vertices on both walls.
+    assert!(matches!(
+        validate(&flipped, T),
+        Err(BrepV2Error::InvalidGeometry { .. })
+    ));
+    for k in 0..5 {
+        let mut q = b.clone();
+        match k {
+            0 => {
+                let f = &mut q.faces[0];
+                let Surface3D::NurbsSurface { surface } = &mut f.surface else {
+                    unreachable!()
+                };
+                for j in [2, 3] {
+                    surface.control_points[j].weight = 0.45
+                }
+            }
+            1 => {
+                let cs = q
+                    .coedges
+                    .iter_mut()
+                    .find_map(|c| match &mut c.pcurve {
+                        PCurve2D::NurbsCurve { control_points, .. } => Some(control_points),
+                        _ => None,
+                    })
+                    .unwrap();
+                cs[1].position[0] -= 0.2;
+            }
+            2 => {
+                let cs = q
+                    .coedges
+                    .iter_mut()
+                    .find_map(|c| match &mut c.pcurve {
+                        PCurve2D::NurbsCurve { control_points, .. } => Some(control_points),
+                        _ => None,
+                    })
+                    .unwrap();
+                cs[1].weight = 0.45;
+            }
+            3 => {
+                let f = &mut q.faces[0];
+                let Surface3D::NurbsSurface { surface } = &mut f.surface else {
+                    unreachable!()
+                };
+                surface.control_points[3].pos.y += 0.25;
+            }
+            _ => {
+                let c = q
+                    .coedges
+                    .iter_mut()
+                    .find(|c| matches!(c.pcurve, PCurve2D::NurbsCurve { .. }))
+                    .unwrap();
+                let PCurve2D::NurbsCurve { domain, .. } = &mut c.pcurve else {
+                    unreachable!()
+                };
+                domain.max = 4.;
+            }
+        }
+        assert!(
+            validate(&q, T).is_err(),
+            "same vertices but stale or corrupted rational interior {k}"
         );
     }
 }

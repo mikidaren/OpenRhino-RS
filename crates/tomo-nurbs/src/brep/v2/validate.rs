@@ -1032,7 +1032,27 @@ fn mixed_area(b: &BrepBodyV2, a: &Links, fi: usize, frame: Plane, t: f64) -> Che
             if !tr.matches(&trace_edge(&b.edges[a.edge_of[ci]], c.orientation, t)?, t) {
                 return Err(aerr(f, "trim deviates from the analytic edge"));
             }
-            segments.push(s);
+            match s {
+                ProfileSegment::Arc {
+                    center,
+                    radius,
+                    start_angle,
+                    sweep_angle,
+                } if sweep_angle.abs() == TAU => {
+                    // A single physical periodic edge is legal. Split only
+                    // the analytical region witness into two exact halves:
+                    // topology IDs and canonical trims remain unchanged.
+                    for u in [0., 0.5] {
+                        segments.push(ProfileSegment::Arc {
+                            center,
+                            radius,
+                            start_angle: start_angle + u * sweep_angle,
+                            sweep_angle: sweep_angle * 0.5,
+                        })
+                    }
+                }
+                _ => segments.push(s),
+            }
         }
         let origin = segments[0].at(0.);
         let area = segments
@@ -1261,10 +1281,42 @@ fn translated_caps(b: &BrepBodyV2, a: &Links, areas: &[f64], t: f64) -> Check<bo
             } else {
                 Orientation::Forward
             };
-            let tr = trace_edge(&b.edges[a.edge_of[w]], b.coedges[w].orientation, t)?;
-            let moved = tr.shifted(delta.unwrap());
-            if !moved.matches(&trace_edge(&b.edges[a.edge_of[other]], rev, t)?, t) {
-                continue 'candidate;
+            let left = &b.edges[a.edge_of[w]];
+            let right = &b.edges[a.edge_of[other]];
+            if let (Curve3D::NurbsCurve { curve: l }, Curve3D::NurbsCurve { curve: r }) =
+                (&left.curve, &right.curve)
+            {
+                l.validate()?;
+                r.validate()?;
+                if (left.domain.min, left.domain.max) != l.domain()
+                    || (right.domain.min, right.domain.max) != r.domain()
+                {
+                    continue 'candidate;
+                }
+                let reversed;
+                let src = if b.coedges[w].orientation == rev {
+                    l
+                } else {
+                    reversed = l.reverse();
+                    &reversed
+                };
+                let shift = delta.unwrap();
+                if src.degree != r.degree
+                    || src.knots != r.knots
+                    || src.control_points.len() != r.control_points.len()
+                    || !src
+                        .control_points
+                        .iter()
+                        .zip(&r.control_points)
+                        .all(|(a, b)| a.weight == b.weight && fits(a.pos + shift, b.pos, t))
+                {
+                    continue 'candidate;
+                }
+            } else {
+                let tr = trace_edge(left, b.coedges[w].orientation, t)?.shifted(delta.unwrap());
+                if !tr.matches(&trace_edge(right, rev, t)?, t) {
+                    continue 'candidate;
+                }
             }
             for k in [1, 3] {
                 if !matches!(
@@ -1314,73 +1366,342 @@ fn translated_caps(b: &BrepBodyV2, a: &Links, areas: &[f64], t: f64) -> Check<bo
     }
     Ok(false)
 }
+// Boundary-plane interval tests for simple, straight-trimmed planar faces.
+// Nonconvex faces and openings are treated as oriented polygonal *regions*,
+// not triangulations. Ambiguous near-coplanar intersections fail closed.
+struct Patch {
+    frame: Plane,
+    rings: Vec<Vec<Uv>>,
+    v: BTreeSet<usize>,
+    e: BTreeSet<usize>,
+    lo: Vec3,
+    hi: Vec3,
+}
+#[derive(Clone, Copy, PartialEq)]
+enum Loc {
+    Outside,
+    Boundary,
+    Inside,
+}
+fn uv_on(f: Plane, p: Vec3) -> Uv {
+    let d = p - f.origin;
+    [d.dot(f.x_axis), d.dot(f.y_axis)]
+}
+fn near_seg(p: Vec3, a: Vec3, b: Vec3, t: f64) -> bool {
+    let d = b - a;
+    let l = d.dot(d);
+    if !l.is_finite() || l <= 0. {
+        return false;
+    }
+    let u = ((p - a).dot(d) / l).clamp(0., 1.);
+    fits(p, a + d * u, t)
+}
+fn loc(p: &Patch, world: Vec3, t: f64) -> Loc {
+    let q = uv_on(p.frame, world);
+    for r in &p.rings {
+        for (x, y) in segments(r) {
+            let dx = y[0] - x[0];
+            let dy = y[1] - x[1];
+            let l = dx * dx + dy * dy;
+            let u = (((q[0] - x[0]) * dx + (q[1] - x[1]) * dy) / l).clamp(0., 1.);
+            if dist(q, [x[0] + u * dx, x[1] + u * dy]) <= t {
+                return Loc::Boundary;
+            }
+        }
+    }
+    if inside(q, &p.rings[0]) && !p.rings[1..].iter().any(|r| inside(q, r)) {
+        Loc::Inside
+    } else {
+        Loc::Outside
+    }
+}
+fn patch(b: &BrepBodyV2, a: &Links, fi: usize) -> Check<Patch> {
+    let frame = checked_plane(&b.faces[fi])?;
+    let mut v = BTreeSet::new();
+    let mut e = BTreeSet::new();
+    let mut rings = vec![];
+    let mut lo = Vec3::new(f64::INFINITY, f64::INFINITY, f64::INFINITY);
+    let mut hi = -lo;
+    for &ri in &a.face_rings[fi] {
+        let mut r = vec![];
+        for &ci in &a.rings[ri] {
+            let j = a.directed(b, ci).0;
+            let ei = a.edge_of[ci];
+            if !matches!(b.edges[ei].curve, Curve3D::Line { .. }) {
+                return Err(unsupported(
+                    "nonlinear boundary intersection needs a separate proof",
+                ));
+            }
+            let p = b.vertices[j].position;
+            r.push(uv_on(frame, p));
+            v.insert(j);
+            e.insert(ei);
+            lo = Vec3::new(lo.x.min(p.x), lo.y.min(p.y), lo.z.min(p.z));
+            hi = Vec3::new(hi.x.max(p.x), hi.y.max(p.y), hi.z.max(p.z));
+        }
+        rings.push(r)
+    }
+    Ok(Patch {
+        frame,
+        rings,
+        v,
+        e,
+        lo,
+        hi,
+    })
+}
+fn pair_separated(b: &BrepBodyV2, a: &Links, left: &Patch, right: &Patch, t: f64) -> Check<()> {
+    if left.hi.x + t < right.lo.x
+        || right.hi.x + t < left.lo.x
+        || left.hi.y + t < right.lo.y
+        || right.hi.y + t < left.lo.y
+        || left.hi.z + t < right.lo.z
+        || right.hi.z + t < left.lo.z
+    {
+        return Ok(());
+    }
+    let pt = |v: usize| b.vertices[v].position;
+    let signed = |p: Vec3, f: Plane| (p - f.origin).dot(f.normal);
+    for (x, y) in [(left, right), (right, left)] {
+        if x.v.iter().all(|&v| signed(pt(v), y.frame) > t)
+            || x.v.iter().all(|&v| signed(pt(v), y.frame) < -t)
+        {
+            return Ok(());
+        }
+    }
+    let shared_v = left.v.intersection(&right.v).copied().collect::<Vec<_>>();
+    let shared_e = left.e.intersection(&right.e).copied().collect::<Vec<_>>();
+    let allowed = |p| {
+        shared_v.iter().any(|&v| fits(p, pt(v), t))
+            || shared_e.iter().any(|&e| {
+                let (x, y) = a.ends[e];
+                near_seg(p, pt(x), pt(y), t)
+            })
+    };
+    let intersect = || BrepV2Error::UnsupportedDegeneracy {
+        operation: "validate",
+        reason: "face regions intersect or approach without certified shared incidence".into(),
+    };
+    let d = left.frame.normal.cross(right.frame.normal);
+    let sine = d.length();
+    let span = (left.hi - left.lo)
+        .length()
+        .max((right.hi - right.lo).length());
+    if !sine.is_finite() || !span.is_finite() {
+        return Err(intersect());
+    }
+    if sine * span <= 8. * t {
+        // Find a common supporting line whose two regions lie on opposite
+        // sides. Accept its overlap interval only if it is the declared
+        // shared edge (or vertex), not an accidental tangency.
+        for p in [left, right] {
+            for &e in &p.e {
+                let (x, y) = a.ends[e];
+                let (x, y) = (pt(x), pt(y));
+                let u = (y - x).normalize();
+                let m = p.frame.normal.cross(u);
+                if m.length() < 0.5 {
+                    continue;
+                }
+                let span_side = |patch: &Patch| {
+                    let mut a = f64::INFINITY;
+                    let mut z = f64::NEG_INFINITY;
+                    let mut on = vec![];
+                    for &i in &patch.v {
+                        let q = pt(i) - x;
+                        let s = q.dot(m);
+                        a = a.min(s);
+                        z = z.max(s);
+                        if s.abs() <= t {
+                            on.push(q.dot(u))
+                        }
+                    }
+                    (a, z, on)
+                };
+                let (l, h, ls) = span_side(left);
+                let (q, r, rs) = span_side(right);
+                if h + t < q || r + t < l {
+                    return Ok(());
+                }
+                if !((h <= t && q >= -t) || (r <= t && l >= -t)) {
+                    continue;
+                }
+                if ls.is_empty() || rs.is_empty() {
+                    continue;
+                }
+                let min = |s: &[f64]| s.iter().copied().fold(f64::INFINITY, f64::min);
+                let max = |s: &[f64]| s.iter().copied().fold(f64::NEG_INFINITY, f64::max);
+                let low = min(&ls).max(min(&rs));
+                let high = max(&ls).min(max(&rs));
+                if low > high + t {
+                    return Ok(());
+                }
+                if high - low <= t
+                    && shared_v
+                        .iter()
+                        .any(|&v| fits(x + u * ((low + high) * 0.5), pt(v), 2. * t))
+                {
+                    return Ok(());
+                }
+                if shared_e.iter().any(|&k| {
+                    let (i, j) = a.ends[k];
+                    near_seg(x + u * low, pt(i), pt(j), t)
+                        && near_seg(x + u * high, pt(i), pt(j), t)
+                }) {
+                    return Ok(());
+                }
+            }
+        }
+        return Err(intersect());
+    }
+    let magnitude =
+        (left.lo.length() + left.hi.length() + right.lo.length() + right.hi.length()).max(span);
+    if 128. * f64::EPSILON * magnitude / sine > t {
+        return Err(intersect());
+    }
+    // A line of intersection amplifies off-plane residual by 1/sin(theta).
+    // If endpoint or trim fit is too loose for this pair, decline rather
+    // than certifying an overlap missed by projected edge intervals.
+    for g in [left, right] {
+        for &v in &g.v {
+            if signed(pt(v), g.frame).abs() > 0.0625 * t * sine {
+                return Err(intersect());
+            }
+        }
+    }
+    let along = d * (1. / sine);
+    let mut events = vec![];
+    for (g, h) in [(left, right), (right, left)] {
+        for &ei in &g.e {
+            let (u, v) = a.ends[ei];
+            let (p, q) = (pt(u), pt(v));
+            let x = signed(p, h.frame);
+            let y = signed(q, h.frame);
+            if !x.is_finite() || !y.is_finite() {
+                return Err(intersect());
+            }
+            if x.abs() <= t {
+                events.push(p)
+            }
+            if y.abs() <= t {
+                events.push(q)
+            }
+            // Include the exact mathematical plane crossing even when very
+            // close to an endpoint; do not discard short overlap intervals.
+            if (x < 0. && y > 0.) || (x > 0. && y < 0.) {
+                events.push(p.lerp(q, x / (x - y)))
+            }
+        }
+    }
+    if events.is_empty() {
+        return Ok(());
+    }
+    let origin = events[0];
+    events.sort_by(|a, b| ((*a - origin).dot(along)).total_cmp(&((*b - origin).dot(along))));
+    let inspect = |p| -> Check<()> {
+        if !finite(p) {
+            return Err(intersect());
+        }
+        let (x, y) = (loc(left, p, t), loc(right, p, t));
+        if x == Loc::Outside
+            || y == Loc::Outside
+            || (x == Loc::Boundary && y == Loc::Boundary && allowed(p))
+        {
+            Ok(())
+        } else {
+            Err(intersect())
+        }
+    };
+    // Membership is constant in the open intervals between consecutive
+    // boundary-plane hits. A shared endpoint alone does not certify the
+    // intervening interval (interior crossings at a diagonal, for example).
+    for &p in &events {
+        inspect(p)?
+    }
+    for w in events.windows(2) {
+        inspect(w[0].lerp(w[1], 0.5))?
+    }
+    Ok(())
+}
+fn planar_embedded(b: &BrepBodyV2, a: &Links, s: usize, areas: &[f64], t: f64) -> Check<()> {
+    let fs = &a.shell_faces[s];
+    let mut patches = vec![];
+    let mut volume3 = 0.;
+    let mut sumarea = 0.;
+    let origin = b.vertices[0].position;
+    let scale = b
+        .vertices
+        .iter()
+        .map(|v| {
+            v.position
+                .x
+                .abs()
+                .max(v.position.y.abs())
+                .max(v.position.z.abs())
+        })
+        .fold(0., f64::max);
+    if 256. * f64::EPSILON * scale > t {
+        return Err(unsupported(
+            "model coordinates exceed planar intersection tolerance",
+        ));
+    }
+    for &i in fs {
+        let p = patch(b, a, i)?;
+        volume3 += (p.frame.origin - origin).dot(p.frame.normal) * areas[i];
+        sumarea += areas[i].abs();
+        patches.push(p);
+    }
+    // Deterministic sweep-and-prune: widely separated face clusters are
+    // never sent to exact pair classification.
+    patches.sort_by(|l, r| l.lo.x.total_cmp(&r.lo.x));
+    let mut active: Vec<&Patch> = vec![];
+    for p in &patches {
+        active.retain(|q| q.hi.x + 4. * t >= p.lo.x);
+        for q in &active {
+            pair_separated(b, a, p, q, 4. * t)?
+        }
+        active.push(p);
+    }
+    if b.shells[s].kind != ShellKind::Open && (!volume3.is_finite() || volume3 <= t * sumarea) {
+        return Err(geom(
+            TopologyId::Shell(b.shells[s].id.clone()),
+            "embedded polyhedron has nonpositive or marginal signed volume",
+        ));
+    }
+    Ok(())
+}
 fn planar_shell(b: &BrepBodyV2, a: &Links, s: usize, t: f64) -> Check<()> {
     let fs = &a.shell_faces[s];
     let open = b.shells[s].kind == ShellKind::Open;
-    if open && fs.len() != 1 {
-        return Err(unsupported(
-            "intersection certificate for multiple open patches",
-        ));
-    }
-    let mut vol3 = 0.;
-    let mut area = 0.;
-    let origin = b.vertices.first().map_or(Vec3::zero(), |v| v.position);
     let areas = b
         .faces
         .iter()
         .enumerate()
         .map(|(i, _)| cap_area(b, a, i, t))
         .collect::<Check<Vec<_>>>()?;
+    if open && fs.len() == 1 {
+        return Ok(());
+    }
     if !open && translated_caps(b, a, &areas, t)? {
         return Ok(());
     }
-    for &i in fs {
-        let f = &b.faces[i];
-        let fr = checked_plane(f)?;
-        let signed = areas[i];
-        if !open {
-            if a.face_rings[i].len() != 1 {
-                return Err(unsupported(
-                    "nonconvex volume proof for pierced planar shell",
-                ));
-            }
-            let incident = a.rings[a.face_rings[i][0]]
-                .iter()
-                .map(|&c| a.directed(b, c).0)
-                .collect::<BTreeSet<_>>();
-            let n = if signed > 0. { fr.normal } else { -fr.normal };
-            // Conservatively certify strictly convex face layouts; subdivided
-            // coplanar or nonconvex shells need a face/face intersection proof.
-            for (v, vertex) in b.vertices.iter().enumerate() {
-                if !incident.contains(&v) && (vertex.position - fr.origin).dot(n) >= -t {
-                    return Err(unsupported(
-                        "not a strictly supporting plane; nonconvex or coplanar faces",
-                    ));
-                }
-            }
-            let boundary = &a.rings[a.face_rings[i][0]];
-            for j in 0..boundary.len() {
-                let p = |k| b.vertices[a.directed(b, boundary[k % boundary.len()]).0].position;
-                let (x, y, z) = (p(j), p(j + 1), p(j + 2));
-                if (y - x).cross(z - y).dot(n) < -t * (y - x).length() {
-                    return Err(unsupported("concave planar boundary"));
-                }
-            }
-            vol3 += (fr.origin - origin).dot(fr.normal) * signed;
-            area += signed.abs();
-        }
-    }
-    if !open && (!vol3.is_finite() || vol3 <= t * area) {
-        return Err(geom(
-            TopologyId::Shell(b.shells[s].id.clone()),
-            "nonpositive or sub-tolerance shell volume",
-        ));
-    }
-    Ok(())
+    planar_embedded(b, a, s, &areas, t)
 }
 
 // A rigorous finite subset of genuine NURBS: clamped, positive-weight
 // rational bilinear patches. No corner triangulation or tessellation.
+fn check_homogeneous(p: &crate::ControlPoint, f: &Face) -> Check<()> {
+    if !finite(p.pos) || !p.weight.is_finite() || p.weight <= 0. {
+        return Err(aerr(f, "nonfinite control or nonpositive weight"));
+    }
+    if !finite(p.pos * p.weight) || !(1e-250..=1e250).contains(&p.weight) {
+        return Err(BrepV2Error::UnsupportedDegeneracy {
+            operation: "validate",
+            reason: "unrepresentable homogeneous control".into(),
+        });
+    }
+    Ok(())
+}
 fn bilinear_controls<'a>(f: &Face, s: &'a crate::NurbsSurface) -> Check<&'a [crate::ControlPoint]> {
     if s.num_u.checked_mul(s.num_v) != Some(s.control_points.len()) {
         return Err(aerr(f, "invalid control net dimensions"));
@@ -1398,12 +1719,8 @@ fn bilinear_controls<'a>(f: &Face, s: &'a crate::NurbsSurface) -> Check<&'a [cra
     {
         return Err(unsupported("unclamped bilinear patch"));
     }
-    if !s
-        .control_points
-        .iter()
-        .all(|p| finite(p.pos) && p.weight.is_finite() && p.weight > 0.)
-    {
-        return Err(aerr(f, "invalid weighted control points"));
+    for p in &s.control_points {
+        check_homogeneous(p, f)?;
     }
     Ok(&s.control_points)
 }
@@ -1445,25 +1762,101 @@ fn regular_bilinear(f: &Face, cp: &[crate::ControlPoint], t: f64) -> Check<()> {
         reason: format!("no regular convex projection for bilinear face {:?}", f.id),
     })
 }
-fn rational_full_patch(b: &BrepBodyV2, a: &Links, t: f64) -> Check<()> {
-    let f = &b.faces[0];
+// Prove equality as parametrized curves over their complete interval.
+fn match_iso(
+    iso: &crate::NurbsCurve,
+    asc: bool,
+    e: &Edge,
+    c: &Coedge,
+    f: &Face,
+    t: f64,
+) -> Check<()> {
+    let (p, q) = if asc {
+        (
+            iso.control_points[0],
+            iso.control_points[iso.control_points.len() - 1],
+        )
+    } else {
+        (
+            iso.control_points[iso.control_points.len() - 1],
+            iso.control_points[0],
+        )
+    };
+    match &e.curve {
+        Curve3D::NurbsCurve { curve } => {
+            curve.validate()?;
+            let (lo, hi) = curve.domain();
+            if curve.closed
+                || e.domain.min != lo
+                || e.domain.max != hi
+                || curve.degree != iso.degree
+                || curve.control_points.len() != iso.control_points.len()
+            {
+                return Err(unsupported(
+                    "natural isoedge and 3D edge differ in parameter basis",
+                ));
+            }
+            let reversed = (c.orientation == Orientation::Forward) != asc;
+            let reverse;
+            let expected = if reversed {
+                reverse = iso.reverse();
+                &reverse
+            } else {
+                iso
+            };
+            if curve.knots != expected.knots {
+                return Err(unsupported("differing knots on edge and UV isocurve"));
+            }
+            // Equal bases and positive, shared control weights: the
+            // supremum deviation is bounded by the largest control
+            // difference on the complete parameter interval.
+            if !curve
+                .control_points
+                .iter()
+                .zip(&expected.control_points)
+                .all(|(a, b)| a.weight == b.weight && fits(a.pos, b.pos, t))
+            {
+                return Err(aerr(
+                    f,
+                    "rational edge controls or weights differ from isoparametric trim",
+                ));
+            }
+        }
+        Curve3D::Line { .. }
+            if iso.degree == 1 && iso.control_points.len() == 2 && p.weight == q.weight =>
+        {
+            if !Trace::Segment(p.pos, q.pos).matches(&trace_edge(e, c.orientation, t)?, t) {
+                return Err(aerr(f, "linear edge differs from affine isocurve"));
+            }
+        }
+        _ => {
+            return Err(unsupported(
+                "unsupported 3D and rational parameter correspondence",
+            ))
+        }
+    }
+    Ok(())
+}
+fn rational_patch(b: &BrepBodyV2, a: &Links, fi: usize, t: f64) -> Check<()> {
+    let f = &b.faces[fi];
     let Surface3D::NurbsSurface { surface: s } = &f.surface else {
         return Err(unsupported("not a NURBS surface"));
     };
     if s.num_u.checked_mul(s.num_v) != Some(s.control_points.len())
-        || s.num_v != 2
-        || s.degree_v != 1
+        || s.num_v < 2
+        || s.degree_v == 0
+        || s.degree_u == 0
         || s.num_u < 2
     {
         return Err(unsupported("requires a clamped ruled tensor-product patch"));
     }
     crate::basis::validate_knots(s.num_u, s.degree_u, &s.knots_u)?;
-    crate::basis::validate_knots(2, 1, &s.knots_v)?;
+    crate::basis::validate_knots(s.num_v, s.degree_v, &s.knots_v)?;
     let clamped = |knots: &[f64], degree: usize, num: usize| {
         knots[..=degree].iter().all(|v| *v == knots[degree])
             && knots[num..].iter().all(|v| *v == knots[num])
     };
-    if !clamped(&s.knots_u, s.degree_u, s.num_u) || !clamped(&s.knots_v, 1, 2) {
+    if !clamped(&s.knots_u, s.degree_u, s.num_u) || !clamped(&s.knots_v, s.degree_v, s.num_v) {
         return Err(unsupported("trim proof requires clamped support"));
     }
     let (umin, umax) = s.domain_u();
@@ -1478,24 +1871,18 @@ fn rational_full_patch(b: &BrepBodyV2, a: &Links, t: f64) -> Check<()> {
         return Err(aerr(f, "unrepresentable NURBS parameter spans"));
     }
     for p in &s.control_points {
-        if !finite(p.pos) || !p.weight.is_finite() || p.weight <= 0. {
-            return Err(aerr(f, "nonfinite control or nonpositive weight"));
-        }
-        if !finite(p.pos * p.weight) || p.weight < 1e-250 || p.weight > 1e250 {
-            return Err(BrepV2Error::UnsupportedDegeneracy {
-                operation: "validate",
-                reason: "unrepresentable homogeneous control".into(),
-            });
-        }
+        check_homogeneous(p, f)?;
     }
     let us = [
         crate::brep::surface_u_curve(s, 0),
-        crate::brep::surface_u_curve(s, 1),
+        crate::brep::surface_u_curve(s, s.num_v - 1),
     ];
-    if (s.degree_u, s.num_u) == (1, 2) {
+    if (s.degree_u, s.num_u, s.degree_v, s.num_v) == (1, 2, 1, 2) {
         regular_bilinear(f, bilinear_controls(f, s)?, t)?
-    } else {
+    } else if (s.degree_v, s.num_v) == (1, 2) {
         super::sweep_extrude::validate_ruled_sections(&us[0], &us[1], t)?
+    } else {
+        super::sweep_extrude::validate_loft_net(s, t)?
     }
     let vs = [
         crate::brep::surface_v_curve(s, 0),
@@ -1514,7 +1901,7 @@ fn rational_full_patch(b: &BrepBodyV2, a: &Links, t: f64) -> Check<()> {
     {
         return Err(unsupported("not the complete natural surface domain"));
     }
-    let [li] = a.face_rings[0].as_slice() else {
+    let [li] = a.face_rings[fi].as_slice() else {
         return Err(unsupported("ruled patch has additional trim loops"));
     };
     let cs = &a.rings[*li];
@@ -1564,59 +1951,7 @@ fn rational_full_patch(b: &BrepBodyV2, a: &Links, t: f64) -> Check<()> {
                 iso.control_points[0],
             )
         };
-        match &e.curve {
-            Curve3D::NurbsCurve { curve } => {
-                curve.validate()?;
-                let (lo, hi) = curve.domain();
-                if curve.closed
-                    || e.domain.min != lo
-                    || e.domain.max != hi
-                    || curve.degree != iso.degree
-                    || curve.control_points.len() != iso.control_points.len()
-                {
-                    return Err(unsupported(
-                        "natural isoedge and 3D edge differ in parameter basis",
-                    ));
-                }
-                let reversed = (c.orientation == Orientation::Forward) != asc;
-                let reverse;
-                let expected = if reversed {
-                    reverse = iso.reverse();
-                    &reverse
-                } else {
-                    iso
-                };
-                if curve.knots != expected.knots {
-                    return Err(unsupported("differing knots on edge and UV isocurve"));
-                }
-                // Equal bases and positive, shared control weights: the
-                // supremum deviation is bounded by the largest control
-                // difference on the complete parameter interval.
-                if !curve
-                    .control_points
-                    .iter()
-                    .zip(&expected.control_points)
-                    .all(|(a, b)| a.weight == b.weight && fits(a.pos, b.pos, t))
-                {
-                    return Err(aerr(
-                        f,
-                        "rational edge controls or weights differ from isoparametric trim",
-                    ));
-                }
-            }
-            Curve3D::Line { .. }
-                if iso.degree == 1 && iso.control_points.len() == 2 && p.weight == q.weight =>
-            {
-                if !Trace::Segment(p.pos, q.pos).matches(&trace_edge(e, c.orientation, t)?, t) {
-                    return Err(aerr(f, "linear edge differs from affine isocurve"));
-                }
-            }
-            _ => {
-                return Err(unsupported(
-                    "unsupported 3D and rational parameter correspondence",
-                ))
-            }
-        }
+        match_iso(iso, asc, e, c, f, t)?;
         let (vi, vj) = a.directed(b, ci);
         if !fits(p.pos, b.vertices[vi].position, t) || !fits(q.pos, b.vertices[vj].position, t) {
             return Err(aerr(f, "natural edge and vertex disagree"));
@@ -1624,6 +1959,128 @@ fn rational_full_patch(b: &BrepBodyV2, a: &Links, t: f64) -> Check<()> {
     }
     if (0..4).any(|i| labels[(i + 1) % 4] != (labels[i] + step) % 4) {
         return Err(aerr(f, "incorrect natural patch traversal"));
+    }
+    Ok(())
+}
+// Open monotone surfaces of revolution use real circular endpoint orbits.
+// The same meridian has *one* edge with two distinct UV uses at a full turn.
+fn revolution_patch(b: &BrepBodyV2, a: &Links, t: f64) -> Check<()> {
+    let f = &b.faces[0];
+    let Surface3D::RevolvedSurface {
+        profile: Curve3D::NurbsCurve { curve },
+        axis_origin,
+        axis_direction,
+    } = &f.surface
+    else {
+        return Err(unsupported("revolution needs a certified exact meridian"));
+    };
+    let n = *axis_direction;
+    let o = *axis_origin;
+    let angle = f.domain.v.max;
+    if f.domain.v.min != 0. {
+        return Err(unsupported(
+            "angular interval must begin at its reference meridian",
+        ));
+    }
+    super::sweep_extrude::validate_revolution_profile(curve, o, n, angle, t)?;
+    let (u0, u1) = curve.domain();
+    if (f.domain.u.min, f.domain.u.max) != (u0, u1) {
+        return Err(unsupported(
+            "partial profile trim on a surface of revolution",
+        ));
+    }
+    let full = angle == TAU;
+    let expected_points = if full { 2 } else { 4 };
+    if b.vertices.len() != expected_points || b.edges.len() != if full { 3 } else { 4 } {
+        return Err(aerr(f, "seam topology does not match angular domain"));
+    }
+    let rotated = curve.rotate_axis(o, n, angle.to_degrees());
+    let corners = [[u0, 0.], [u1, 0.], [u1, angle], [u0, angle]];
+    let step = if f.orientation == Orientation::Forward {
+        1
+    } else {
+        3
+    };
+    let [li] = a.face_rings[0].as_slice() else {
+        return Err(unsupported("not a single full revolution chart"));
+    };
+    let cs = &a.rings[*li];
+    if cs.len() != 4 {
+        return Err(unsupported(
+            "revolution chart must have four directed trims",
+        ));
+    }
+    let mut labels = vec![];
+    let mut seam = vec![];
+    for &ci in cs {
+        let c = &b.coedges[ci];
+        let PCurve2D::Line {
+            start: p,
+            end: q,
+            domain,
+        } = c.pcurve
+        else {
+            return Err(unsupported("non-isoparametric revolution trim"));
+        };
+        if !range(domain) {
+            return Err(aerr(f, "invalid pcurve parameter range"));
+        }
+        let k = (0..4)
+            .find(|&k| p == corners[k] && q == corners[(k + step) % 4])
+            .ok_or_else(|| aerr(f, "partial or reversed revolution trim"))?;
+        labels.push(k);
+        let e = &b.edges[a.edge_of[ci]];
+        let (x, z) = if p[1] == q[1] {
+            let meridian = if p[1] == 0. { curve } else { &rotated };
+            let asc = p[0] < q[0];
+            match_iso(meridian, asc, e, c, f, t)?;
+            seam.push(ci);
+            if asc {
+                (meridian.start_point(), meridian.end_point())
+            } else {
+                (meridian.end_point(), meridian.start_point())
+            }
+        } else {
+            let base = if p[0] == u0 {
+                curve.start_point()
+            } else {
+                curve.end_point()
+            };
+            let center = o + n * (base - o).dot(n);
+            let radial = base - center;
+            let side = n.cross(radial);
+            let h = harmonic(center, radial, side, p[1], q[1]);
+            if !h.matches(&trace_edge(e, c.orientation, t)?, t) {
+                return Err(aerr(
+                    f,
+                    "circular trim does not match actual endpoint orbit",
+                ));
+            }
+            if c.twin.is_some() || (e.start == e.end) != full {
+                return Err(aerr(
+                    f,
+                    "orbit must be a free boundary and periodic exactly at one turn",
+                ));
+            }
+            h.ends()
+        };
+        let (vi, vj) = a.directed(b, ci);
+        if !fits(x, b.vertices[vi].position, t) || !fits(z, b.vertices[vj].position, t) {
+            return Err(aerr(f, "trim and seam vertex disagree"));
+        }
+    }
+    if (0..4).any(|k| labels[(k + 1) % 4] != (labels[k] + step) % 4) || seam.len() != 2 {
+        return Err(aerr(f, "incorrect revolution traversal"));
+    }
+    let (x, y) = (&b.coedges[seam[0]], &b.coedges[seam[1]]);
+    if full
+        && (x.edge != y.edge || x.twin.as_ref() != Some(&y.id) || y.twin.as_ref() != Some(&x.id))
+        || !full && (x.edge == y.edge || x.twin.is_some() || y.twin.is_some())
+    {
+        return Err(aerr(
+            f,
+            "missing full-turn seam pairing or spurious partial seam",
+        ));
     }
     Ok(())
 }
@@ -1731,26 +2188,23 @@ fn affine_nurbs_certificate(b: &BrepBodyV2, a: &Links, t: f64) -> Check<()> {
     check_edges(&metric, a, t)?;
     planar_shell(&metric, a, 0, t)
 }
-// A genuine closed freeform family: one polynomial Bézier height graph
-// over a planar rectangular boundary, with material strictly on its inner
-// side and the interior control heights on its outward side. Bernstein
-// linear precision proves the projection is a bijection on the ENTIRE
-// domain. Positivity proves that the curved replacement cannot cross any
-// other face. Neither triangulation nor a mesh shell is used.
+// An exact freeform roof may bulge or dip and need not have coplanar
+// eaves. B-spline linear precision (Greville controls) proves the XY map
+// affine and one-to-one everywhere. A positive lower bound on all control
+// heights keeps the entire roof above the floor. Each wall is independently
+// tied to its actual top, bottom and two vertical edges.
 fn height_graph(b: &BrepBodyV2, a: &Links, i: usize, t: f64) -> Check<()> {
     let f = &b.faces[i];
     let Surface3D::NurbsSurface { surface: s } = &f.surface else {
         return Err(unsupported("not a height graph"));
     };
     if s.num_u.checked_mul(s.num_v) != Some(s.control_points.len())
-        || s.num_u < 3
-        || s.num_v < 3
-        || s.degree_u != s.num_u - 1
-        || s.degree_v != s.num_v - 1
+        || s.degree_u == 0
+        || s.degree_v == 0
+        || s.num_u < 2
+        || s.num_v < 2
     {
-        return Err(unsupported(
-            "height certificate requires polynomial tensor Bézier net",
-        ));
+        return Err(aerr(f, "invalid heightfield control net"));
     }
     if b.faces
         .iter()
@@ -1761,17 +2215,34 @@ fn height_graph(b: &BrepBodyV2, a: &Links, i: usize, t: f64) -> Check<()> {
             .any(|e| !matches!(e.curve, Curve3D::Line { .. }))
     {
         return Err(unsupported(
-            "height graph must have straight perimeter and planar neighbors",
+            "height graph requires straight perimeter and planar neighbors",
         ));
     }
-    let clamped = |knots: &[f64], n: usize| {
-        knots[..n].iter().all(|x| *x == knots[0]) && knots[n..].iter().all(|x| *x == knots[n])
-    };
-    crate::basis::validate_knots(s.num_u, s.degree_u, &s.knots_u)?;
-    crate::basis::validate_knots(s.num_v, s.degree_v, &s.knots_v)?;
-    if !clamped(&s.knots_u, s.num_u) || !clamped(&s.knots_v, s.num_v) {
-        return Err(unsupported("non-Bézier knot support"));
+    fn abscissae(knots: &[f64], num: usize, p: usize) -> Check<(Vec<f64>, Vec<f64>)> {
+        crate::basis::validate_knots(num, p, knots)?;
+        let (lo, hi) = (knots[p], knots[num]);
+        let span = hi - lo;
+        if !span.is_finite()
+            || knots[..=p].iter().any(|v| *v != lo)
+            || knots[num..].iter().any(|v| *v != hi)
+            || knots[p + 1..num].windows(p + 1).any(|w| w[0] == w[p])
+        {
+            return Err(unsupported("nonclamped or discontinuous heightfield"));
+        }
+        let scale = |v: f64| (v - lo) / span;
+        let g = (0..num)
+            .map(|i| knots[i + 1..=i + p].iter().map(|&x| scale(x)).sum::<f64>() / p as f64)
+            .collect::<Vec<_>>();
+        let weights = (0..num)
+            .map(|i| (knots[i + p + 1] - knots[i]) / ((p + 1) as f64) / span)
+            .collect::<Vec<_>>();
+        if !g.iter().all(|v| v.is_finite()) || !weights.iter().all(|v| v.is_finite() && *v > 0.) {
+            return Err(unsupported("unrepresentable Greville parameterization"));
+        }
+        Ok((g, weights))
     }
+    let (gu, wu) = abscissae(&s.knots_u, s.num_u, s.degree_u)?;
+    let (gv, wv) = abscissae(&s.knots_v, s.num_v, s.degree_v)?;
     let (u0, u1) = s.domain_u();
     let (v0, v1) = s.domain_v();
     if (u0, u1, v0, v1)
@@ -1782,65 +2253,64 @@ fn height_graph(b: &BrepBodyV2, a: &Links, i: usize, t: f64) -> Check<()> {
             f.domain.v.max,
         )
     {
-        return Err(unsupported("incomplete height-graph domain"));
+        return Err(unsupported("incomplete heightfield domain"));
     }
     let c = &s.control_points;
-    let weight = c[0].weight;
-    if !(1e-250..1e250).contains(&weight)
+    let w = c[0].weight;
+    if !(1e-250..1e250).contains(&w)
         || c.iter()
-            .any(|p| p.weight != weight || !finite(p.pos) || !finite(p.pos * weight))
+            .any(|p| p.weight != w || !finite(p.pos) || !finite(p.pos * w))
     {
         return Err(unsupported(
-            "height certificate requires regular equal control weights",
+            "heightfield requires representable equal weights",
         ));
     }
-    let origin = c[0].pos;
-    let du = c[(s.num_u - 1) * s.num_v].pos - origin;
-    let dv = c[s.num_v - 1].pos - origin;
-    let n = du.cross(dv).normalize();
-    let x = du.normalize();
-    let y = n.cross(x);
-    let frame = Plane {
-        origin,
-        x_axis: x,
-        y_axis: y,
-        normal: n,
-    };
-    RigidPlacement::try_from(frame).map_err(|_| aerr(f, "collapsed height-graph frame"))?;
-    let coord = |v: Vec3, k: usize| [v.x, v.y, v.z][k];
-    let axis = (0..3)
-        .find(|&k| coord(n, k).abs() == 1. && (0..3).all(|j| j == k || coord(n, j) == 0.))
-        .ok_or_else(|| unsupported("height projection requires an axis-parallel base plane"))?;
-    let outward = if f.orientation == Orientation::Forward {
-        n
+    let pts = [
+        c[0].pos,
+        c[(s.num_u - 1) * s.num_v].pos,
+        c[c.len() - 1].pos,
+        c[s.num_v - 1].pos,
+    ];
+    let du = pts[1] - pts[0];
+    let dv = pts[3] - pts[0];
+    let det = du.x * dv.y - du.y * dv.x;
+    let oriented = if f.orientation == Orientation::Forward {
+        det
     } else {
-        -n
+        -det
     };
-    let mut lift_sum = 0.;
-    for iu in 0..s.num_u {
-        for iv in 0..s.num_v {
+    if !oriented.is_finite() || oriented <= t * (du.x.hypot(du.y) + dv.x.hypot(dv.y)) {
+        return Err(unsupported("inward or collapsed projected roof"));
+    }
+    let mut min_h = f64::INFINITY;
+    for (iu, &u) in gu.iter().enumerate() {
+        for (iv, &v) in gv.iter().enumerate() {
             let p = c[iu * s.num_v + iv].pos;
-            let q = origin
-                + du * (iu as f64 / (s.num_u - 1) as f64)
-                + dv * (iv as f64 / (s.num_v - 1) as f64);
-            // Deliberately exact component equality: do not replace an almost
-            // affine projection or a nearly straight trim with this theorem.
-            if (0..3).any(|j| j != axis && coord(p, j) != coord(q, j)) {
+            let xy = pts[0] + du * u + dv * v;
+            if p.x != xy.x || p.y != xy.y {
                 return Err(unsupported(
-                    "control projection is not an affine parameter grid",
+                    "control projection not the exact Greville affine grid",
                 ));
             }
-            let h = (p - q).dot(outward);
-            let boundary = iu == 0 || iv == 0 || iu + 1 == s.num_u || iv + 1 == s.num_v;
-            if !h.is_finite() || h < 0. || (boundary && h != 0.) {
+            let z = if iu == 0 {
+                Some(pts[0].lerp(pts[3], v).z)
+            } else if iu + 1 == s.num_u {
+                Some(pts[1].lerp(pts[2], v).z)
+            } else if iv == 0 {
+                Some(pts[0].lerp(pts[1], u).z)
+            } else if iv + 1 == s.num_v {
+                Some(pts[3].lerp(pts[2], u).z)
+            } else {
+                None
+            };
+            if z.is_some_and(|z| z != p.z) {
                 return Err(unsupported(
-                    "height graph crosses its support plane or has curved perimeter",
+                    "boundary controls cannot certify straight eaves",
                 ));
             }
-            lift_sum += h;
+            min_h = min_h.min(p.z);
         }
     }
-    let mut reference = b.clone();
     let [li] = a.face_rings[i].as_slice() else {
         return Err(unsupported("height graph has non-natural trims"));
     };
@@ -1851,60 +2321,120 @@ fn height_graph(b: &BrepBodyV2, a: &Links, i: usize, t: f64) -> Check<()> {
             "height graph lacks its four distinct natural sides",
         ));
     }
-    let mut labels = vec![];
     let step = if f.orientation == Orientation::Forward {
         1
     } else {
         3
     };
-    let uv = |p: Uv| {
-        let d = du * ((p[0] - u0) / (u1 - u0)) + dv * ((p[1] - v0) / (v1 - v0));
-        [d.dot(x), d.dot(y)]
-    };
+    let mut labels = vec![];
+    check_edges(b, a, t)?;
     for &ci in cs {
-        let c = &mut reference.coedges[ci];
-        let PCurve2D::Line { start, end, domain } = &mut c.pcurve else {
-            return Err(unsupported("nonlinear height-graph pcurve"));
+        let u = &b.coedges[ci];
+        let PCurve2D::Line { start, end, domain } = u.pcurve else {
+            return Err(unsupported("nonlinear heightfield pcurve"));
         };
-        if !range(*domain) {
-            return Err(aerr(f, "invalid height-graph trim interval"));
+        if !range(domain) {
+            return Err(aerr(f, "invalid trim interval"));
         }
-        labels.push(
-            (0..4)
-                .find(|&k| *start == corners[k] && *end == corners[(k + step) % 4])
-                .ok_or_else(|| unsupported("trim does not cover full natural graph side"))?,
-        );
-        *start = uv(*start);
-        *end = uv(*end);
+        let k = (0..4)
+            .find(|&k| start == corners[k] && end == corners[(k + step) % 4])
+            .ok_or_else(|| unsupported("partial roof boundary"))?;
+        labels.push(k);
+        if !Trace::Segment(pts[k], pts[(k + step) % 4])
+            .matches(&trace_edge(&b.edges[a.edge_of[ci]], u.orientation, t)?, t)
+        {
+            return Err(aerr(f, "analytic boundary support disagrees with 3D eave"));
+        }
     }
     if (0..4).any(|k| labels[(k + 1) % 4] != (labels[k] + step) % 4) {
-        return Err(aerr(f, "out-of-order natural boundary"));
+        return Err(aerr(f, "out-of-order roof trims"));
     }
-    let q = corners.map(uv);
-    let limits = |k: usize| ParameterRange {
-        min: q.iter().map(|v| v[k]).fold(f64::INFINITY, f64::min),
-        max: q.iter().map(|v| v[k]).fold(f64::NEG_INFINITY, f64::max),
-    };
-    reference.faces[i].surface = Surface3D::Plane { frame };
-    reference.faces[i].domain = SurfaceDomain {
-        u: limits(0),
-        v: limits(1),
-    };
-    if b.vertices
-        .iter()
-        .any(|v| (v.position - origin).dot(outward) > 0.)
+    if b.shells[0].kind == ShellKind::Open && b.faces.len() == 1 {
+        return Ok(());
+    }
+    if (b.faces.len(), b.edges.len(), b.vertices.len()) != (6, 12, 8)
+        || b.shells[0].kind != ShellKind::Outer
     {
         return Err(unsupported(
-            "other material is not behind the freeform support plane",
+            "expected one clean roof, floor and four vertical walls",
         ));
     }
-    check_edges(&reference, a, t)?;
-    planar_shell(&reference, a, 0, t)?;
-    // Each Bernstein basis has integral 1/(degree+1) on the unit
-    // interval. This is the signed volume increment, not a mesh estimate.
-    let added = du.cross(dv).length() * (lift_sum / (s.control_points.len() as f64));
-    if !added.is_finite() || added < 0. {
-        Err(aerr(f, "unrepresentable freeform volume increment"))
+    let mut cf = vec![0; b.coedges.len()];
+    let mut floor = None;
+    for j in 0..b.faces.len() {
+        let [l] = a.face_rings[j].as_slice() else {
+            return Err(unsupported("trimmed multi-loop heightfield faces"));
+        };
+        let ring = &a.rings[*l];
+        if ring.len() != 4 {
+            return Err(unsupported("heightfield has non-quadrilateral faces"));
+        }
+        for &c in ring {
+            cf[c] = j
+        }
+        if i == j {
+            continue;
+        }
+        let fr = checked_plane(&b.faces[j])?;
+        let area = planar_area(b, a, j, fr, t)?;
+        let n = fr.normal * area.signum();
+        if n == -Vec3::unit_z() {
+            if floor.replace((j, fr.origin.z)).is_some() {
+                return Err(aerr(f, "multiple candidate floors"));
+            }
+        } else if n.z != 0. {
+            return Err(unsupported("wall is not vertical or floor is inward"));
+        }
+    }
+    let (floor, floor_z) = floor.ok_or_else(|| unsupported("no downward horizontal floor"))?;
+    if min_h - floor_z <= t {
+        return Err(unsupported("roof control hull does not clear floor"));
+    }
+    let opp = |ci: usize| {
+        let uses = &a.uses[a.edge_of[ci]];
+        if uses[0] == ci {
+            uses[1]
+        } else {
+            uses[0]
+        }
+    };
+    let mut walls = BTreeSet::new();
+    for &ci in cs {
+        let w = opp(ci);
+        let j = cf[w];
+        if j == i || j == floor || !walls.insert(j) {
+            return Err(aerr(f, "missing distinct wall for eave"));
+        }
+        let side = &a.rings[a.face_rings[j][0]];
+        let k = side
+            .iter()
+            .position(|&n| n == w)
+            .ok_or_else(|| aerr(f, "wall incidence missing"))?;
+        let lower = side[(k + 2) % 4];
+        if cf[opp(lower)] != floor {
+            return Err(aerr(f, "wall opposite edge does not belong to floor"));
+        }
+        let (x, y) = a.directed(b, w);
+        let (y0, x0) = a.directed(b, lower);
+        for (high, low) in [(x, x0), (y, y0)] {
+            let (h, l) = (b.vertices[high].position, b.vertices[low].position);
+            if h.x != l.x || h.y != l.y || (l.z - floor_z).abs() > t || h.z - l.z <= t {
+                return Err(unsupported(
+                    "rail does not certify a strictly vertical roof/floor correspondence",
+                ));
+            }
+        }
+    }
+    // Analytic tensor basis integrals, including uneven interior knots.
+    let mut mean = 0.;
+    for (i, &u) in wu.iter().enumerate() {
+        for (j, &v) in wv.iter().enumerate() {
+            mean += (c[i * s.num_v + j].pos.z - floor_z) * u * v
+        }
+    }
+    let volume = oriented * mean;
+    if !volume.is_finite() || volume <= t.powi(3) {
+        Err(aerr(f, "unrepresentable or nonpositive spline roof volume"))
     } else {
         Ok(())
     }
@@ -2047,6 +2577,335 @@ fn polyhedral_components(b: &BrepBodyV2, a: &Links, t: f64) -> Check<()> {
     }
     Ok(())
 }
+// A convex polar-sector certificate is about the *stored rational curve*,
+// not a guessed ellipse or sampled circle. One Bézier edge is bounded by
+// two straight radii, and supplies the entire cap boundary between them.
+fn rational_sector_cap(b: &BrepBodyV2, a: &Links, fi: usize, t: f64) -> Check<f64> {
+    let f = &b.faces[fi];
+    let fr = checked_plane(f)?;
+    let [li] = a.face_rings[fi].as_slice() else {
+        return Err(unsupported("sector cap needs one outer loop"));
+    };
+    let ring = &a.rings[*li];
+    if ring.len() != 3 {
+        return Err(unsupported(
+            "sector must have one polar curve and two radii",
+        ));
+    }
+    let mut spline = None;
+    for (j, &ci) in ring.iter().enumerate() {
+        let c = &b.coedges[ci];
+        let edge = &b.edges[a.edge_of[ci]];
+        let (va, vb) = a.directed(b, ci);
+        match (&c.pcurve, &edge.curve) {
+            (
+                PCurve2D::NurbsCurve {
+                    degree,
+                    knots,
+                    control_points,
+                    domain,
+                },
+                Curve3D::NurbsCurve { curve },
+            ) => {
+                if spline.replace(j).is_some() {
+                    return Err(unsupported("multiple curved sector edges"));
+                }
+                curve.validate()?;
+                let p = *degree;
+                let n = control_points.len();
+                crate::basis::validate_knots(n, p, knots)?;
+                if p < 2
+                    || n - 1 != p
+                    || curve.closed
+                    || p != curve.degree
+                    || n != curve.control_points.len()
+                    || !range(*domain)
+                    || (domain.min, domain.max) != (knots[p], knots[n])
+                    || (edge.domain.min, edge.domain.max) != curve.domain()
+                    || knots[..n].iter().any(|x| *x != domain.min)
+                    || knots[n..].iter().any(|x| *x != domain.max)
+                {
+                    return Err(unsupported(
+                        "not a complete common clamped rational Bézier span",
+                    ));
+                }
+                let flipped;
+                let e = if c.orientation == Orientation::Forward {
+                    curve
+                } else {
+                    flipped = curve.reverse();
+                    &flipped
+                };
+                if e.knots != *knots {
+                    return Err(unsupported(
+                        "different parameter basis in spatial edge and trim",
+                    ));
+                }
+                if !control_points.iter().zip(&e.control_points).all(|(q, v)| {
+                    q.weight == v.weight
+                        && q.weight > 0.
+                        && q.weight.is_finite()
+                        && finite(v.pos * q.weight)
+                        && in_d(q.position[0], f.domain.u, t)
+                        && in_d(q.position[1], f.domain.v, t)
+                        && fits(frame_p(fr, q.position), v.pos, t)
+                }) {
+                    return Err(aerr(
+                        f,
+                        "entire rational trim polygon/weights must lift onto actual 3D edge",
+                    ));
+                }
+                if !fits(b.vertices[va].position, e.control_points[0].pos, t)
+                    || !fits(b.vertices[vb].position, e.control_points[n - 1].pos, t)
+                {
+                    return Err(aerr(f, "rational edge endpoints disagree with topology"));
+                }
+            }
+            (PCurve2D::Line { start, end, domain }, Curve3D::Line { .. }) => {
+                if !range(*domain)
+                    || ![*start, *end]
+                        .iter()
+                        .all(|p| in_d(p[0], f.domain.u, t) && in_d(p[1], f.domain.v, t))
+                {
+                    return Err(aerr(f, "invalid radial trim"));
+                }
+                let (p, q) = (frame_p(fr, *start), frame_p(fr, *end));
+                if !Trace::Segment(p, q).matches(&trace_edge(edge, c.orientation, t)?, t)
+                    || !fits(p, b.vertices[va].position, t)
+                    || !fits(q, b.vertices[vb].position, t)
+                {
+                    return Err(aerr(f, "radial trim endpoints disagree"));
+                }
+            }
+            _ => {
+                return Err(unsupported(
+                    "sector rim requires lines plus a parameter-matched rational trim",
+                ))
+            }
+        }
+    }
+    let j = spline.ok_or_else(|| unsupported("sector has no rational polar edge"))?;
+    let center = uv_on(fr, b.vertices[a.directed(b, ring[(j + 1) % 3]).1].position);
+    let PCurve2D::NurbsCurve { control_points, .. } = &b.coedges[ring[j]].pcurve else {
+        unreachable!()
+    };
+    let r = control_points
+        .iter()
+        .map(|q| [q.position[0] - center[0], q.position[1] - center[1]])
+        .collect::<Vec<_>>();
+    let sign = if f.orientation == Orientation::Forward {
+        1.
+    } else {
+        -1.
+    };
+    let norm = |q: Uv| q[0].hypot(q[1]);
+    let det = |x: Uv, y: Uv| x[0] * y[1] - x[1] * y[0];
+    // For positive Bernstein weights, d(arg R)/dt has the sign of
+    // Σ_{i<j} (j-i) B_i B_j w_i w_j det(r_i,r_j) on (0,1).
+    // All these determinants must have the same strict sign, including
+    // the endpoint tangents. Distinct angles ⇒ no fold/self-intersection.
+    for i in 0..r.len() {
+        for q in &r[i + 1..] {
+            let z = sign * det(r[i], *q);
+            let budget = t * (norm(r[i]) + norm(*q)) + 64. * f64::EPSILON * norm(r[i]) * norm(*q);
+            if !z.is_finite() || !budget.is_finite() || z <= budget {
+                return Err(unsupported(
+                    "polar control directions lack a strict ordered wedge",
+                ));
+            }
+        }
+    }
+    let (x, y) = (r[0], r[r.len() - 1]);
+    let bis = [
+        x[0] / norm(x) + y[0] / norm(y),
+        x[1] / norm(x) + y[1] / norm(y),
+    ];
+    let len = norm(bis);
+    let lower = r
+        .iter()
+        .map(|q| (q[0] * bis[0] + q[1] * bis[1]) / len)
+        .fold(f64::INFINITY, f64::min);
+    let angle = det(x, y).abs().atan2(x[0] * y[0] + x[1] * y[1]);
+    // A halfspace lower bound on distance to the sector center holds for
+    // all positive rational convex combinations. Use only a positive
+    // lower bound for signed volume; never call this the exact area.
+    let area = 0.5 * angle * lower * lower;
+    if !lower.is_finite() || lower <= t || !area.is_finite() || area <= t * t {
+        return Err(aerr(f, "no strictly positive polar sector area bound"));
+    }
+    Ok(sign * area)
+}
+fn rational_sector_prism(b: &BrepBodyV2, a: &Links, t: f64) -> Check<()> {
+    if (
+        b.shells.len(),
+        b.faces.len(),
+        b.edges.len(),
+        b.vertices.len(),
+    ) != (1, 5, 9, 6)
+        || b.shells[0].kind != ShellKind::Outer
+    {
+        return Err(unsupported("unsupported rational polar sweep topology"));
+    }
+    // The center rail belongs only to flat side walls. It never enters the
+    // curved patch or cap routines; check its domain and canonical endpoints
+    // too, even if both side pcurves happen to agree with an invalid domain.
+    for (i, edge) in b.edges.iter().enumerate() {
+        if !matches!(edge.curve, Curve3D::NurbsCurve { .. }) {
+            let (p, q) = trace_edge(edge, Orientation::Forward, t)?.ends();
+            let (x, y) = a.ends[i];
+            if !fits(p, b.vertices[x].position, t) || !fits(q, b.vertices[y].position, t) {
+                return Err(geom(
+                    TopologyId::Edge(edge.id.clone()),
+                    "sector rail endpoints disagree with vertices",
+                ));
+            }
+        }
+    }
+    let mut areas = vec![0.; 5];
+    let mut curved = 0;
+    let mut caps = 0;
+    for (i, f) in b.faces.iter().enumerate() {
+        match &f.surface {
+            Surface3D::Plane { frame } => {
+                if a.face_rings[i]
+                    .iter()
+                    .flat_map(|&l| a.rings[l].iter())
+                    .any(|&c| matches!(b.coedges[c].pcurve, PCurve2D::NurbsCurve { .. }))
+                {
+                    caps += 1;
+                    areas[i] = rational_sector_cap(b, a, i, t)?;
+                } else {
+                    checked_plane(f)?;
+                    areas[i] = planar_area(b, a, i, *frame, t)?;
+                }
+            }
+            Surface3D::NurbsSurface { surface: s } => {
+                curved += 1;
+                rational_patch(b, a, i, t)?;
+                if s.degree_v != 1 || s.num_v != 2 || s.degree_u < 2 || s.num_u != s.degree_u + 1 {
+                    return Err(unsupported(
+                        "polar wall is not an affine translation of a rational Bézier section",
+                    ));
+                }
+                let d = s.control_points[1].pos - s.control_points[0].pos;
+                if !finite(d)
+                    || d.length() <= t
+                    || !s
+                        .control_points
+                        .chunks_exact(2)
+                        .all(|cp| cp[0].weight == cp[1].weight && cp[1].pos - cp[0].pos == d)
+                {
+                    return Err(unsupported(
+                        "polar wall has changing width/weights across its actual net",
+                    ));
+                }
+            }
+            _ => {
+                return Err(unsupported(
+                    "unsupported surface in rational sector extrusion",
+                ))
+            }
+        }
+    }
+    if !(caps == 2 && curved == 1 && translated_caps(b, a, &areas, t)?) {
+        return Err(unsupported(
+            "rational polar faces do not bound one oriented constant section translation",
+        ));
+    }
+    Ok(())
+}
+/// Convert only a mathematically affine spline parameterization into its
+/// exact affine trace. Merely collinear controls (wrong parameter spacing)
+/// or merely equal end points do not authorize this representation.
+fn affine_fraction(knots: &[f64], n: usize, p: usize, domain: ParameterRange) -> Check<Vec<f64>> {
+    crate::basis::validate_knots(n, p, knots)?;
+    let lo = knots[p];
+    let hi = knots[n];
+    if p == 0
+        || !range(domain)
+        || domain.min < lo
+        || domain.max > hi
+        || !(hi - lo).is_finite()
+        || knots[..=p].iter().any(|x| *x != lo)
+        || knots[n..].iter().any(|x| *x != hi)
+        || knots[p + 1..n].windows(p + 1).any(|k| k[0] == k[p])
+    {
+        return Err(unsupported("invalid or non-affine clamped spline domain"));
+    }
+    Ok((0..n)
+        .map(|i| {
+            knots[i + 1..=i + p]
+                .iter()
+                .map(|&x| (x - lo) / (hi - lo))
+                .sum::<f64>()
+                / p as f64
+        })
+        .collect())
+}
+fn affine_uv(q: &PCurve2D) -> Check<Option<PCurve2D>> {
+    let PCurve2D::NurbsCurve {
+        degree,
+        knots,
+        control_points: cp,
+        domain,
+    } = q
+    else {
+        return Ok(None);
+    };
+    let g = affine_fraction(knots, cp.len(), *degree, *domain)?;
+    let (lo, hi) = (knots[*degree], knots[cp.len()]);
+    let (a, b) = (cp[0], cp[cp.len() - 1]);
+    let at = |u: f64| {
+        [
+            a.position[0] + (b.position[0] - a.position[0]) * u,
+            a.position[1] + (b.position[1] - a.position[1]) * u,
+        ]
+    };
+    if !(1e-250..=1e250).contains(&a.weight)
+        || !cp.iter().zip(g).all(|(v, f)| {
+            v.weight == a.weight
+                && v.position
+                    .iter()
+                    .all(|x| x.is_finite() && (x * v.weight).is_finite())
+                && v.position == at(f)
+        })
+    {
+        return Err(unsupported(
+            "general rational UV trim requires interval and region proof",
+        ));
+    }
+    Ok(Some(PCurve2D::Line {
+        start: at((domain.min - lo) / (hi - lo)),
+        end: at((domain.max - lo) / (hi - lo)),
+        domain: *domain,
+    }))
+}
+fn affine_3d(e: &Edge) -> Check<Option<Curve3D>> {
+    let Curve3D::NurbsCurve { curve: c } = &e.curve else {
+        return Ok(None);
+    };
+    c.validate()?;
+    let cp = &c.control_points;
+    let (lo, hi) = c.domain();
+    let g = affine_fraction(&c.knots, cp.len(), c.degree, e.domain)?;
+    let (a, b) = (cp[0], cp[cp.len() - 1]);
+    if c.closed
+        || !(1e-250..=1e250).contains(&a.weight)
+        || cp.iter().any(|p| !finite(p.pos * p.weight))
+        || !cp
+            .iter()
+            .zip(g)
+            .all(|(v, u)| v.weight == a.weight && a.pos.lerp(b.pos, u) == v.pos)
+    {
+        return Err(unsupported(
+            "NURBS edge is not an affine parameterized line",
+        ));
+    }
+    Ok(Some(Curve3D::Line {
+        start: a.pos.lerp(b.pos, (e.domain.min - lo) / (hi - lo)),
+        end: a.pos.lerp(b.pos, (e.domain.max - lo) / (hi - lo)),
+    }))
+}
 /// Certify the supported manifold/geometry subset, in body-local metres.
 /// No points are welded, no display meshes are consulted and caller data
 /// is never repaired. Unsupported geometry is distinct from malformed data.
@@ -2057,6 +2916,62 @@ pub fn validate(b: &BrepBodyV2, tolerance: f64) -> Check<()> {
             field: "tolerance",
             reason: "expected a finite positive length".into(),
         });
+    }
+    if b.faces.len() == 5
+        && b.faces
+            .iter()
+            .filter(|f| matches!(f.surface, Surface3D::NurbsSurface { .. }))
+            .count()
+            == 1
+        && b.coedges
+            .iter()
+            .filter(|c| matches!(c.pcurve, PCurve2D::NurbsCurve { .. }))
+            .count()
+            == 2
+    {
+        let a = Links::build(b)?;
+        topo_invariants(b, &a)?;
+        for f in &b.faces {
+            if !range(f.domain.u) || !range(f.domain.v) {
+                return Err(aerr(f, "invalid face domain"));
+            }
+        }
+        return rational_sector_prism(b, &a, t);
+    }
+    // These verification-only changes of coordinates do not change a
+    // canonical record. Apply at most once: every matching variant is
+    // eliminated before recursion; failures are returned without repair.
+    let uv_splines = b
+        .coedges
+        .iter()
+        .any(|c| matches!(c.pcurve, PCurve2D::NurbsCurve { .. }));
+    let linear_traces = !b.faces.iter().any(|f| {
+        matches!(
+            f.surface,
+            Surface3D::NurbsSurface { .. } | Surface3D::RevolvedSurface { .. }
+        )
+    }) && b
+        .edges
+        .iter()
+        .any(|e| matches!(e.curve, Curve3D::NurbsCurve { .. }));
+    if uv_splines || linear_traces {
+        let mut exact = b.clone();
+        if uv_splines {
+            for c in &mut exact.coedges {
+                if let Some(line) = affine_uv(&c.pcurve)? {
+                    c.pcurve = line
+                }
+            }
+        }
+        if linear_traces {
+            for e in &mut exact.edges {
+                if let Some(line) = affine_3d(e)? {
+                    e.curve = line;
+                    e.domain = ParameterRange { min: 0., max: 1. }
+                }
+            }
+        }
+        return validate(&exact, t);
     }
     let a = Links::build(b)?;
     topo_invariants(b, &a)?;
@@ -2071,6 +2986,13 @@ pub fn validate(b: &BrepBodyV2, tolerance: f64) -> Check<()> {
             return Err(aerr(f, "invalid face domain"));
         }
     }
+    if b.shells.len() == 1
+        && b.shells[0].kind == ShellKind::Open
+        && b.faces.len() == 1
+        && matches!(b.faces[0].surface, Surface3D::RevolvedSurface { .. })
+    {
+        return revolution_patch(b, &a, t);
+    }
     if b.shells.len() > 1 {
         check_edges(b, &a, t)?;
         return polyhedral_components(b, &a, t);
@@ -2080,7 +3002,7 @@ pub fn validate(b: &BrepBodyV2, tolerance: f64) -> Check<()> {
         .any(|f| matches!(f.surface, Surface3D::NurbsSurface { .. }))
     {
         if b.faces.len() == 1 && b.shells[0].kind == ShellKind::Open {
-            match rational_full_patch(b, &a, t) {
+            match rational_patch(b, &a, 0, t) {
                 Ok(()) => return Ok(()),
                 Err(BrepV2Error::UnsupportedGeometry { .. }) => {}
                 Err(other) => return Err(other),
@@ -2124,4 +3046,4 @@ pub fn validate(b: &BrepBodyV2, tolerance: f64) -> Check<()> {
 
 #[cfg(test)]
 #[path = "validate_tests.rs"]
-mod tests;
+pub(super) mod tests;

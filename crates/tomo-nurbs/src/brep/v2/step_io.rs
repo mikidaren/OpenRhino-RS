@@ -1,6 +1,7 @@
 //! ISO 10303-21 exchange for an explicitly bounded subset of AP214/AP242.
-//! Never falls back to a mesh. The supported profile is a single certified analytic solid
-//! in one geometric context; circles, planes and quadrics remain native STEP entities.
+//! Exchange one certified shell (open or closed), optionally instanced by one rigid map,
+//! in one geometric context. Analytic supports and certified polynomial/rational spline
+//! patches use their native STEP entities; no tessellation or private geometry payload.
 //! Unsupported placements, trims, derived-curve domains, schemas or representations
 //! return errors, rather than flattening or quietly changing a body.
 use super::*;
@@ -302,6 +303,41 @@ impl Data {
         };
         Ok(RigidPlacement::try_from(f)?.frame())
     }
+    // Inspect only the syntax tree: never recursively traverse inter-entity
+    // arcs. Cycles in valid CAD ownership metadata cannot cause recursion here.
+    fn verify_references(&self, v: &Val) -> R<()> {
+        match v {
+            Val::Ref(id) => {
+                self.get(*id)?;
+            }
+            Val::List(a) | Val::Call(_, a) => {
+                for child in a {
+                    self.verify_references(child)?;
+                }
+            }
+            _ => {}
+        }
+        Ok(())
+    }
+    fn product_link(&self, expected: u64, optional: bool) -> R<()> {
+        let mut links = self
+            .0
+            .values()
+            .filter(|v| v.is("SHAPE_DEFINITION_REPRESENTATION"));
+        let Some(v) = links.next() else {
+            return check(
+                optional && !self.0.values().any(|v| v.is("PRODUCT_DEFINITION_SHAPE")),
+                "missing product shape link",
+            );
+        };
+        let a = v.args("SHAPE_DEFINITION_REPRESENTATION", 2)?;
+        check(
+            links.next().is_none() && a[1].id()? == expected,
+            "ambiguous or detached product shape link",
+        )?;
+        self.args(a[0].id()?, "PRODUCT_DEFINITION_SHAPE", 3)?;
+        Ok(())
+    }
     fn scale(&self, id: u64) -> R<f64> {
         let ctx = self.get(id)?.list()?;
         let find = |k: &str, n: usize| -> R<&[Val]> {
@@ -322,11 +358,7 @@ impl Data {
         for uid in find("GLOBAL_UNIT_ASSIGNED_CONTEXT", 1)?[0].refs()? {
             let u = self.get(uid)?.list()?;
             if u.iter().any(|v| v.is("PLANE_ANGLE_UNIT")) {
-                let si = u
-                    .iter()
-                    .find(|v| v.is("SI_UNIT"))
-                    .ok_or_else(|| err("unsupported plane angle unit"))?
-                    .args("SI_UNIT", 2)?;
+                let si = parts(u, "SI_UNIT", 2)?;
                 check(
                     si[0].atom()? == "$" && si[1].atom()? == ".RADIAN.",
                     "radian context required",
@@ -334,11 +366,7 @@ impl Data {
                 radians += 1;
             }
             if u.iter().any(|v| v.is("LENGTH_UNIT")) {
-                let si = u
-                    .iter()
-                    .find(|v| v.is("SI_UNIT"))
-                    .ok_or_else(|| err("unsupported length unit"))?
-                    .args("SI_UNIT", 2)?;
+                let si = parts(u, "SI_UNIT", 2)?;
                 check(si[1].atom()? == ".METRE.", "not an SI metre unit")?;
                 units.push(match si[0].atom()? {
                     "$" => 1.,
@@ -406,6 +434,7 @@ fn certify_single_representation(
     let Some(r) = rel.next() else {
         if mapped == 0 {
             check(plain == 0 && maps == 0, "unlinked shape representation")?;
+            d.product_link(d.unique(rep_kind)?, true)?;
             return identity();
         }
         check(
@@ -432,15 +461,7 @@ fn certify_single_representation(
                 && local[2].id()? == outer[2].id()?,
             "nonidentity or cross-context mapping source",
         )?;
-        let def = d.args(
-            d.unique("SHAPE_DEFINITION_REPRESENTATION")?,
-            "SHAPE_DEFINITION_REPRESENTATION",
-            2,
-        )?;
-        check(
-            def[1].id()? == part,
-            "mapped part is not the selected product representation",
-        )?;
+        d.product_link(part, false)?;
         let trans = d.args(m[2].id()?, "CARTESIAN_TRANSFORMATION_OPERATOR_3D", 8)?;
         check(
             trans[6].real()? == 1.,
@@ -478,15 +499,7 @@ fn certify_single_representation(
             && d.frame(items[0], scale)? == identity()?.frame(),
         "nonidentity parent shape or mismatched context",
     )?;
-    let def = d.args(
-        d.unique("SHAPE_DEFINITION_REPRESENTATION")?,
-        "SHAPE_DEFINITION_REPRESENTATION",
-        2,
-    )?;
-    check(
-        def[1].id()? == parent,
-        "shape wrapper is not the product representation",
-    )?;
+    d.product_link(parent, false)?;
     identity()
 }
 fn parse(text: &str) -> R<Data> {
@@ -526,7 +539,11 @@ fn parse(text: &str) -> R<Data> {
     p.header("END-ISO-10303-21")?;
     p.skip()?;
     check(p.at().is_none(), "trailing data")?;
-    Ok(Data(d))
+    let data = Data(d);
+    for v in data.0.values() {
+        data.verify_references(v)?;
+    }
+    Ok(data)
 }
 fn name(v: &Val, n: u64) -> R<String> {
     let s = v.string()?;
@@ -588,6 +605,48 @@ fn trim(s: &Surface3D, e: &Edge, o: Orientation, face: Orientation) -> R<PCurve2
             projected(*frame, *start)?,
             projected(*frame, *end)?,
         )),
+        (Surface3D::Plane { frame }, Curve3D::NurbsCurve { curve }) => {
+            // Affine projection commutes with homogeneous B-spline evaluation.
+            // Check every control, not merely the endpoints or samples.
+            curve.validate()?;
+            let (u0, u1) = curve.domain();
+            check(
+                !curve.closed
+                    && !curve.control_points.is_empty()
+                    && curve.knots.iter().take(curve.degree + 1).all(|v| *v == u0)
+                    && curve
+                        .knots
+                        .iter()
+                        .rev()
+                        .take(curve.degree + 1)
+                        .all(|v| *v == u1),
+                "planar spline trim must be full and clamped",
+            )?;
+            let reversed;
+            let c = if fw {
+                curve
+            } else {
+                reversed = curve.reverse();
+                reversed.validate()?;
+                &reversed
+            };
+            let control_points = c
+                .control_points
+                .iter()
+                .map(|p| {
+                    Ok(WeightedUv {
+                        position: projected(*frame, p.pos)?,
+                        weight: p.weight,
+                    })
+                })
+                .collect::<R<Vec<_>>>()?;
+            Ok(PCurve2D::NurbsCurve {
+                degree: c.degree,
+                knots: c.knots.clone(),
+                control_points,
+                domain: e.domain,
+            })
+        }
         (Surface3D::Plane { frame }, Curve3D::Circle { frame: c, radius }) => {
             let center = projected(*frame, c.origin)?;
             check(
@@ -951,6 +1010,16 @@ fn natural_surface(data: &Data, id: u64, scale: f64) -> R<crate::NurbsSurface> {
 }
 
 fn spline_entity(w: &mut Writer, s: &crate::NurbsSurface) -> R<u64> {
+    // The public Rust fields can be assembled without invoking the constructor.
+    // Validate their shape without trusting caller-provided grid arithmetic.
+    check(
+        s.num_u.checked_mul(s.num_v) == Some(s.control_points.len())
+            && s.degree_u > 0
+            && s.degree_u < s.num_u
+            && s.degree_v > 0
+            && s.degree_v < s.num_v,
+        "invalid B-spline control grid dimensions or degrees",
+    )?;
     let s = crate::NurbsSurface::new(
         s.degree_u,
         s.degree_v,
@@ -1035,7 +1104,7 @@ fn surface_entity(w: &mut Writer, s: &Surface3D) -> R<u64> {
     Ok(w.put(format!("{kind}('',#{ax}{params})")))
 }
 
-/// Read one supported metre- or millimetre/centimetre-based analytic solid. Empty STEP
+/// Read one supported metre-, millimetre- or centimetre-based shell. Empty STEP
 /// topology labels acquire their stable Part 21 instance numbers. Nonempty labels
 /// are preserved. Units are resolved from the actual representation context.
 /// Ingress certifies shell topology and geometry with a 1e-9 metre tolerance;
@@ -1280,7 +1349,30 @@ pub fn read_step(text: &str) -> R<BrepBodyV2> {
                         [center[0] - radius, center[1] - radius],
                         [center[0] + radius, center[1] + radius],
                     ),
-                    _ => return Err(err("unsupported trim range")),
+                    PCurve2D::NurbsCurve {
+                        ref control_points, ..
+                    } => {
+                        let first = control_points
+                            .first()
+                            .ok_or_else(|| err("empty spline trim"))?
+                            .position;
+                        let last = control_points
+                            .last()
+                            .ok_or_else(|| err("empty spline trim"))?
+                            .position;
+                        let min = [first[0].min(last[0]), first[1].min(last[1])];
+                        let max = [first[0].max(last[0]), first[1].max(last[1])];
+                        // Positive weights keep the full curve in its control hull.
+                        // When both coordinate extrema occur at interpolated endpoints,
+                        // these are tight physical UV bounds, not just a control box.
+                        check(
+                            control_points.iter().all(|p| {
+                                (0..2).all(|k| p.position[k] >= min[k] && p.position[k] <= max[k])
+                            }),
+                            "planar spline trim has unbounded interior extremum",
+                        )?;
+                        (min, max)
+                    }
                 };
                 for j in 0..2 {
                     lo[j] = lo[j].min(min[j]);
@@ -1513,7 +1605,8 @@ fn lookup<K: std::hash::Hash + Eq>(m: &HashMap<&K, u64>, k: &K) -> R<u64> {
 }
 /// Write an exact, single-body STEP file or refuse it. The planar profile
 /// accepts a tight UV box and straight unit-parameter edge/UV trims. Curved
-/// primitives use analytic supports, circles and exact directed periodic trims. A
+/// primitives use analytic supports, circles and exact directed periodic trims.
+/// Eligible spline patches preserve control nets, weights, knots and natural boundaries. A
 /// postcondition checks all IDs, trims, geometry, order, and twin relationships
 /// against the newly emitted entity graph before returning bytes.
 pub fn write_step(body: &BrepBodyV2, schema: StepSchema) -> R<String> {
@@ -1683,7 +1776,7 @@ fn encode_step(body: &BrepBodyV2, schema: StepSchema) -> R<String> {
     let pd = w.put(format!("PRODUCT_DEFINITION('design','',#{pdf},#{pdc})"));
     let pds = w.put(format!("PRODUCT_DEFINITION_SHAPE('','',#{pd})"));
     w.put(format!("SHAPE_DEFINITION_REPRESENTATION(#{pds},#{rep})"));
-    let mut s=format!("ISO-10303-21;\nHEADER;\nFILE_DESCRIPTION(('Analytic solid B-rep'),'2;1');\nFILE_NAME('body.step','1970-01-01T00:00:00',(''),(''),'TOMO3D','TOMO3D','');\nFILE_SCHEMA(('{}'));\nENDSEC;\nDATA;\n",schema.name());
+    let mut s=format!("ISO-10303-21;\nHEADER;\nFILE_DESCRIPTION(('Exact B-rep geometry'),'2;1');\nFILE_NAME('body.step','1970-01-01T00:00:00',(''),(''),'TOMO3D','TOMO3D','');\nFILE_SCHEMA(('{}'));\nENDSEC;\nDATA;\n",schema.name());
     use std::fmt::Write;
     for (i, v) in w.entities.iter().enumerate() {
         writeln!(s, "#{}={v};", i + 1).map_err(|_| err("cannot format STEP entity"))?;

@@ -957,41 +957,7 @@ fn spline_face(b: &BrepBodyV2, f: &Face, t: f64) -> Result<TriMesh, BrepV2Error>
     let Surface3D::NurbsSurface { surface: s } = &f.surface else {
         return Err(unsupported("tessellate_surface", "expected NURBS support"));
     };
-    let (u, v) = (
-        (f.domain.u.min, f.domain.u.max),
-        (f.domain.v.min, f.domain.v.max),
-    );
-    if u != s.domain_u() || v != s.domain_v() {
-        return Err(unsupported("tessellate_surface", "partial NURBS domain"));
-    }
-    let rings = super::measure::trims(b, f)?;
-    let [r] = &rings[..] else {
-        return Err(unsupported(
-            "tessellate_surface",
-            "expected one rectangular patch loop",
-        ));
-    };
-    let corners = [[u.0, v.0], [u.1, v.0], [u.1, v.1], [u.0, v.1]];
-    let mut sides = std::collections::BTreeSet::new();
-    for c in r {
-        let PCurve2D::Line { start, end, .. } = c else {
-            return Err(unsupported("tessellate_surface", "nonrectangular UV trim"));
-        };
-        let (start, end) = if f.orientation == Orientation::Forward {
-            (start, end)
-        } else {
-            (end, start)
-        };
-        let side = (0..4)
-            .find(|&i| corners[i] == *start && corners[(i + 1) % 4] == *end)
-            .ok_or_else(|| unsupported("tessellate_surface", "incomplete UV rectangle"))?;
-        if !sides.insert(side) {
-            return Err(deg("duplicate UV side"));
-        }
-    }
-    if sides.len() != 4 {
-        return Err(deg("missing UV side"));
-    }
+    super::measure::full_tensor_face(b, f, s, "tessellate_surface")?;
     spline_grid_mesh(s, &b.id, f.orientation, t)
 }
 fn spline_grid_mesh(

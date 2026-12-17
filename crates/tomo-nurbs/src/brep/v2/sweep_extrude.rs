@@ -399,6 +399,31 @@ pub fn validate_profile_rings(profile: &PlanarProfile, tolerance: f64) -> Result
     prepare(profile, tolerance).map(drop)
 }
 
+type Box2 = (Uv, Uv);
+
+// Broad phase only. Analytic bounds contain all in-range arc cardinal
+// extrema. Pad by two tolerances because a narrow-phase witness may be up
+// to one tolerance away from each primitive. Never decide intersection
+// or containment from a box overlap.
+fn overlap(a: Box2, b: Box2, gap: f64) -> bool {
+    (0..2).all(|d| a.0[d] <= b.1[d] + gap && b.0[d] <= a.1[d] + gap)
+}
+fn candidates(boxes: &[Box2], gap: f64, mut f: impl FnMut(usize, usize) -> R<()>) -> R<()> {
+    let mut order: Vec<_> = (0..boxes.len()).collect();
+    order.sort_unstable_by(|&a, &b| boxes[a].0[0].total_cmp(&boxes[b].0[0]).then(a.cmp(&b)));
+    for (pos, &i) in order.iter().enumerate() {
+        for &j in &order[pos + 1..] {
+            if boxes[j].0[0] > boxes[i].1[0] + gap {
+                break;
+            }
+            if overlap(boxes[i], boxes[j], gap) {
+                f(i.min(j), i.max(j))?;
+            }
+        }
+    }
+    Ok(())
+}
+
 fn prepare(p: &PlanarProfile, t: f64) -> R<Vec<Vec<ProfileSegment>>> {
     RigidPlacement::try_from(p.frame)?;
     if !(t.is_finite() && t > 0.) {
@@ -444,16 +469,19 @@ fn prepare(p: &PlanarProfile, t: f64) -> R<Vec<Vec<ProfileSegment>>> {
             if dist(s.at(1.), ring[(i + 1) % n].at(0.)) > t {
                 return Err(invalid("open loop"));
             }
-            for j in i + 1..n {
-                let near = |x: Uv| {
-                    (j == i + 1 && dist(x, s.at(1.)) <= t)
-                        || (i == 0 && j == n - 1 && dist(x, s.at(0.)) <= t)
-                };
-                if contacts(s, ring[j], t).into_iter().any(|q| !near(q)) {
-                    return Err(invalid("loop self-intersects or overlaps"));
-                }
-            }
         }
+        let boxes: Vec<_> = ring.iter().map(|s| s.bounds()).collect();
+        candidates(&boxes, 2. * t, |i, j| {
+            let seg = ring[i];
+            let shared = |x: Uv| {
+                (j == i + 1 && dist(x, seg.at(1.)) <= t)
+                    || (i == 0 && j == n - 1 && dist(x, seg.at(0.)) <= t)
+            };
+            if contacts(seg, ring[j], t).into_iter().any(|q| !shared(q)) {
+                return Err(invalid("loop self-intersects or overlaps"));
+            }
+            Ok(())
+        })?;
         let origin = ring[0].at(0.);
         let area2 = ring.iter().map(|s| s.twice_area(origin)).sum::<f64>();
         let perimeter = ring
@@ -477,23 +505,54 @@ fn prepare(p: &PlanarProfile, t: f64) -> R<Vec<Vec<ProfileSegment>>> {
             }
         }
     }
-    for i in 1..rings.len() {
-        for j in 0..i {
-            for &a in &rings[i] {
-                for &b in &rings[j] {
-                    if !contacts(a, b, t).is_empty() {
-                        return Err(invalid("loops touch, overlap, or intersect"));
-                    }
+    let gap = 2. * t;
+    let boxes: Vec<Vec<Box2>> = rings
+        .iter()
+        .map(|r| r.iter().map(|s| s.bounds()).collect())
+        .collect();
+    let hulls: Vec<Box2> = boxes
+        .iter()
+        .map(|b| {
+            let mut hull = b[0];
+            for &(lo, hi) in &b[1..] {
+                for k in 0..2 {
+                    hull.0[k] = hull.0[k].min(lo[k]);
+                    hull.1[k] = hull.1[k].max(hi[k]);
                 }
             }
-            let within = inside(&rings[j], rings[i][0].at(0.), t)?;
-            if (j == 0 && !within)
-                || (j > 0 && (within || inside(&rings[i], rings[j][0].at(0.), t)?))
-            {
-                return Err(invalid("hole outside outer loop or nested holes"));
+            hull
+        })
+        .collect();
+    let separate = |i: usize, j: usize| -> R<()> {
+        for (a, &ab) in rings[i].iter().zip(&boxes[i]) {
+            if !overlap(ab, hulls[j], gap) {
+                continue;
+            }
+            for (b, &bb) in rings[j].iter().zip(&boxes[j]) {
+                if overlap(ab, bb, gap) && !contacts(*a, *b, t).is_empty() {
+                    return Err(invalid("loops touch, overlap, or intersect"));
+                }
             }
         }
+        Ok(())
+    };
+    for i in 1..rings.len() {
+        if !overlap(hulls[0], hulls[i], gap) {
+            return Err(invalid("hole outside outer loop"));
+        }
+        separate(0, i)?;
+        if !inside(&rings[0], rings[i][0].at(0.), t)? {
+            return Err(invalid("hole outside outer loop"));
+        }
     }
+    candidates(&hulls[1..], gap, |a, b| {
+        let (i, j) = (a + 1, b + 1);
+        separate(i, j)?;
+        if inside(&rings[i], rings[j][0].at(0.), t)? || inside(&rings[j], rings[i][0].at(0.), t)? {
+            return Err(invalid("nested holes"));
+        }
+        Ok(())
+    })?;
     Ok(rings)
 }
 
@@ -951,20 +1010,6 @@ pub fn create_revolve(
     if angle == 0. || angle.abs() > TAU {
         return Err(unstable("zero or repeated turn"));
     }
-    // The seam vertex may be near zero while its circle is reconstructed
-    // as origin + rotated(point - origin). Refuse an orbit whose local
-    // arithmetic cannot resolve the requested tolerance before building it.
-    let orbit_scale = maxabs(origin)
-        + profile
-            .control_points
-            .iter()
-            .map(|cp| maxabs(cp.pos - origin))
-            .fold(0.0_f64, f64::max);
-    if !orbit_scale.is_finite() || orbit_scale * 128. * f64::EPSILON >= tol {
-        return Err(unstable(
-            "rotation axis and profile exceed the orbit precision budget",
-        ));
-    }
     let n = axis.normalize() * angle.signum();
     let a = angle.abs();
     let (u0, u1) = profile.domain();
@@ -974,60 +1019,7 @@ pub fn create_revolve(
         let d = v - origin;
         d - n * d.dot(n)
     };
-    let e = perp(p).normalize();
-    let rmin = profile
-        .control_points
-        .iter()
-        .map(|cp| perp(cp.pos).dot(e))
-        .fold(f64::INFINITY, f64::min);
-    if !rmin.is_finite() || rmin <= tol || (a < TAU && 2. * rmin * (a / 2.).sin() <= tol) {
-        return Err(unstable(
-            "revolution approaches its axis or seam below tolerance",
-        ));
-    }
-    if !strictly_monotone(profile, n, tol) && !strictly_monotone(profile, -n, tol) {
-        // If height is constant or non-monotone, strictly monotone radius
-        // still separates every orbit. Bound r(u) and the derivative control
-        // vectors of the projected polynomial spline; each r·r' then has
-        // constant sign over the entire parameter range.
-        let radials: Vec<[f64; 3]> = profile
-            .control_points
-            .iter()
-            .map(|c| {
-                let v = perp(c.pos);
-                [v.x, v.y, v.z]
-            })
-            .collect();
-        let mut lo = radials[0];
-        let mut hi = lo;
-        let mut max_r: f64 = 0.;
-        for &r in &radials {
-            max_r = max_r.max(r[0].hypot(r[1]).hypot(r[2]));
-            for k in 0..3 {
-                lo[k] = lo[k].min(r[k]);
-                hi[k] = hi[k].max(r[k]);
-            }
-        }
-        let (mut increasing, mut decreasing) = (true, true);
-        for r in radials.windows(2) {
-            let (mut lb, mut ub) = (0., 0.);
-            for k in 0..3 {
-                let d = r[1][k] - r[0][k];
-                let a = d * lo[k];
-                let b = d * hi[k];
-                lb += a.min(b);
-                ub += a.max(b);
-            }
-            increasing &= lb.is_finite() && lb > tol * max_r;
-            decreasing &= ub.is_finite() && ub < -tol * max_r;
-        }
-        if !increasing && !decreasing {
-            return Err(unsupported(
-                OP,
-                "neither radius nor height has a strict monotonicity certificate",
-            ));
-        }
-    }
+    validate_revolution_profile(profile, origin, n, a, tol)?;
     let rotated = profile.rotate_axis(origin, n, a.to_degrees());
     let corners = [p, q, rotated.end_point(), rotated.start_point()];
     let rail = |p: Vec3| -> R<EdgeSupport> {
@@ -1109,6 +1101,103 @@ pub fn create_revolve(
         [base, rail(q)?, nurbs(rotated), rail(p)?],
         tol,
     )
+}
+/// Certifies that each curve parameter has a distinct circular orbit and
+/// that the angular interval has no alias except the declared full seam.
+/// Persisted-geometry consumers must independently check edge/trim lifts.
+pub(super) fn validate_revolution_profile(
+    profile: &crate::NurbsCurve,
+    origin: Vec3,
+    n: Vec3,
+    a: f64,
+    tol: f64,
+) -> Result<(), BrepV2Error> {
+    const OP: &str = "revolve";
+    certified_spline(profile, tol, OP)?;
+    if !finite(origin)
+        || !finite(n)
+        || (n.dot(n) - 1.).abs() > 128. * f64::EPSILON
+        || !a.is_finite()
+        || a <= 0.
+        || a > TAU
+    {
+        return Err(unstable("invalid rotation axis, angle or repeated turn"));
+    }
+    // A distant axis can erase model-local metres in origin+rotated(p−origin)
+    // even though every stored seam vertex itself is small. Bound the full
+    // orbit arithmetic before emitting either the partial or the periodic
+    // chart. A tolerance below that roundoff budget is not certifiable.
+    let orbit_scale = maxabs(origin)
+        + profile
+            .control_points
+            .iter()
+            .map(|cp| maxabs(cp.pos - origin))
+            .fold(0f64, f64::max);
+    if !orbit_scale.is_finite() || orbit_scale * 128. * f64::EPSILON >= tol {
+        return Err(unstable(
+            "rotation axis and profile exceed the orbit precision budget",
+        ));
+    }
+    let p = profile.start_point();
+    let perp = |v: Vec3| {
+        let d = v - origin;
+        d - n * d.dot(n)
+    };
+    let e = perp(p).normalize();
+    let rmin = profile
+        .control_points
+        .iter()
+        .map(|cp| perp(cp.pos).dot(e))
+        .fold(f64::INFINITY, f64::min);
+    if !rmin.is_finite() || rmin <= tol || (a < TAU && 2. * rmin * (a / 2.).sin() <= tol) {
+        return Err(unstable(
+            "revolution approaches its axis or seam below tolerance",
+        ));
+    }
+    if !strictly_monotone(profile, n, tol) && !strictly_monotone(profile, -n, tol) {
+        // If height is constant or non-monotone, strictly monotone radius
+        // still separates every orbit. Bound r(u) and the derivative control
+        // vectors of the projected polynomial spline; each r·r' then has
+        // constant sign over the entire parameter range.
+        let radials: Vec<[f64; 3]> = profile
+            .control_points
+            .iter()
+            .map(|c| {
+                let v = perp(c.pos);
+                [v.x, v.y, v.z]
+            })
+            .collect();
+        let mut lo = radials[0];
+        let mut hi = lo;
+        let mut max_r: f64 = 0.;
+        for &r in &radials {
+            max_r = max_r.max(r[0].hypot(r[1]).hypot(r[2]));
+            for k in 0..3 {
+                lo[k] = lo[k].min(r[k]);
+                hi[k] = hi[k].max(r[k]);
+            }
+        }
+        let (mut increasing, mut decreasing) = (true, true);
+        for r in radials.windows(2) {
+            let (mut lb, mut ub) = (0., 0.);
+            for k in 0..3 {
+                let d = r[1][k] - r[0][k];
+                let a = d * lo[k];
+                let b = d * hi[k];
+                lb += a.min(b);
+                ub += a.max(b);
+            }
+            increasing &= lb.is_finite() && lb > tol * max_r;
+            decreasing &= ub.is_finite() && ub < -tol * max_r;
+        }
+        if !increasing && !decreasing {
+            return Err(unsupported(
+                OP,
+                "neither radius nor height has a strict monotonicity certificate",
+            ));
+        }
+    }
+    Ok(())
 }
 /// Curves remain in their native representation when supplied as a rail.
 pub enum SweepRail<'a> {
@@ -1659,12 +1748,12 @@ pub fn create_sweep2(
 }
 
 /// Closed solid between a flat rectangular floor and an exact tensor-product
-/// NURBS roof with level eaves. The supplied roof is **body-local**:
+/// NURBS roof with four straight (possibly sloping) eaves. The supplied roof is **body-local**:
 /// x=width*u, y=depth*v, floor z=0 and normalized knot domains. The caller's
 /// frame is retained as rigid placement, never baked into the control net.
-/// All boundary controls lie at the same eave height and interior controls
-/// are at or above it. Non-graph nets, sloping eaves, and rational weights
-/// lack this particular closed-shell certificate and are explicitly refused.
+/// Boundary controls reproduce the four eave lines exactly and all control
+/// heights stay strictly above the floor. Non-graph nets, curved eaves, and
+/// rational weights lack this certificate and are explicitly refused.
 pub fn create_heightfield_solid(
     id: BodyId,
     frame: Plane,
@@ -1705,14 +1794,17 @@ pub fn create_heightfield_solid(
             ));
         }
     }
-    let eave = roof.control_points[0].pos.z;
-    if !eave.is_finite() || eave <= tol {
-        return Err(unstable("roof eave meets floor within tolerance"));
-    }
+    let heights = [
+        roof.control_points[0].pos.z,
+        roof.control_points[(nu - 1) * nv].pos.z,
+        roof.control_points[nu * nv - 1].pos.z,
+        roof.control_points[nv - 1].pos.z,
+    ];
     // B-splines reproduce a linear coordinate when its controls are the
     // Greville abscissae. Nonnegative basis functions sum to one, therefore
-    // projection is the rectangle everywhere and z never falls below the
-    // eave. This proves injectivity and separation from floor and walls
+    // projection is the rectangle everywhere and z remains strictly above
+    // its minimum control height minus roundoff. Thus roof and floor cannot
+    // cross, and only the four perimeter curves can meet the walls
     // on the complete continuum, without a tessellated proxy.
     let greville =
         |k: &[f64], p: usize, i: usize| k[i + 1..=i + p].iter().sum::<f64>() / (p as f64);
@@ -1734,17 +1826,38 @@ pub fn create_heightfield_solid(
                     "control net does not reproduce the rectangular XY graph",
                 ));
             }
-            if i == 0 || j == 0 || i + 1 == nu || j + 1 == nv {
-                if z != eave {
-                    return Err(unsupported(
-                        OP,
-                        "roof boundary must be a single level rectangular eave",
-                    ));
-                }
-            } else if z < eave {
+            if z <= tol {
                 return Err(unsupported(
                     OP,
-                    "interior controls below the certified eave plane",
+                    "control height does not separate the roof from the floor",
+                ));
+            }
+            let u = greville(&roof.knots_u, roof.degree_u, i);
+            let v = greville(&roof.knots_v, roof.degree_v, j);
+            let interp = |a: f64, b: f64, f: f64| {
+                if f == 1. {
+                    b
+                } else if f == 0. || a == b {
+                    a
+                } else {
+                    a * (1. - f) + b * f
+                }
+            };
+            let boundary = if j == 0 {
+                Some(interp(heights[0], heights[1], u))
+            } else if j + 1 == nv {
+                Some(interp(heights[3], heights[2], u))
+            } else if i == 0 {
+                Some(interp(heights[0], heights[3], v))
+            } else if i + 1 == nu {
+                Some(interp(heights[1], heights[2], v))
+            } else {
+                None
+            };
+            if boundary.is_some_and(|expected| z != expected) {
+                return Err(unsupported(
+                    OP,
+                    "eave control points must reproduce straight lines",
                 ));
             }
             if maxabs(placement.world_point(cp.pos)?) * 128. * f64::EPSILON >= tol {
@@ -1752,51 +1865,112 @@ pub fn create_heightfield_solid(
             }
         }
     }
-    let uv = [[0., 0.], [width, 0.], [width, depth], [0., depth]];
-    let profile = PlanarProfile {
-        frame: Plane::xy(),
-        outer: (0..4)
-            .map(|i| ProfileSegment::Line {
-                start: uv[i],
-                end: uv[(i + 1) % 4],
-            })
-            .collect(),
-        holes: vec![],
-    };
-    // Construct the analytic walls, floor and common straight eave edges
-    // once. Only the support and UV chart of the upper face change.
-    let mut body = create_extrude_profile(id, &profile, Vec3::new(0., 0., eave), tol)?;
-    body.placement = placement;
-    let top = body
-        .faces
-        .iter_mut()
-        .find(|f| f.id.0 == "top")
-        .ok_or_else(|| invalid("missing upper closure"))?;
-    top.surface = Surface3D::NurbsSurface {
-        surface: roof.clone(),
-    };
-    top.domain = SurfaceDomain {
-        u: range(0., 1.),
-        v: range(0., 1.),
-    };
-    let ring = body
-        .loops
-        .iter()
-        .find(|l| Some(&l.id) == top.outer_loop.as_ref())
-        .ok_or_else(|| invalid("missing upper trim"))?;
-    for cid in &ring.coedges {
-        let co = body
-            .coedges
-            .iter_mut()
-            .find(|c| &c.id == cid)
-            .ok_or_else(|| invalid("missing upper coedge"))?;
-        let PCurve2D::Line { start, end, .. } = &mut co.pcurve else {
-            return Err(invalid("nonlinear eave trim"));
-        };
-        for point in [start, end] {
-            point[0] /= width;
-            point[1] /= depth;
+    let xy = [[0., 0.], [width, 0.], [width, depth], [0., depth]];
+    let uv = [[0., 0.], [1., 0.], [1., 1.], [0., 1.]];
+    let floor = xy.map(|p| Vec3::new(p[0], p[1], 0.));
+    let summit = std::array::from_fn::<_, 4, _>(|i| floor[i] + Vec3::unit_z() * heights[i]);
+    let mut b = Builder::new(id, true)?;
+    b.body.placement = placement;
+    let mut bottom = Vec::new();
+    let mut top = Vec::new();
+    for i in 0..4 {
+        let j = (i + 1) % 4;
+        let vi = vertex_id(0, i, 0);
+        let ti = vertex_id(0, i, 1);
+        b.body.vertices.extend([
+            Vertex {
+                id: vi.clone(),
+                position: floor[i],
+            },
+            Vertex {
+                id: ti.clone(),
+                position: summit[i],
+            },
+        ]);
+        let bot = edge_id(0, i, "base");
+        let cap = edge_id(0, i, "top");
+        let side = edge_id(0, i, "rail");
+        for (id, start, end, (curve, domain)) in [
+            (
+                bot.clone(),
+                vi.clone(),
+                vertex_id(0, j, 0),
+                line(floor[i], floor[j]),
+            ),
+            (
+                cap.clone(),
+                ti.clone(),
+                vertex_id(0, j, 1),
+                line(summit[i], summit[j]),
+            ),
+            (side, vi, ti, line(floor[i], summit[i])),
+        ] {
+            b.body.edges.push(Edge {
+                id,
+                start,
+                end,
+                curve,
+                domain,
+            });
         }
+        bottom.push((bot, false, uvline(xy[j], xy[i], true)));
+        top.push((cap, true, uvline(uv[i], uv[j], true)));
     }
-    Ok(body)
+    bottom.reverse();
+    b.face(
+        face_id("base"),
+        Surface3D::Plane { frame: Plane::xy() },
+        SurfaceDomain {
+            u: range(0., width),
+            v: range(0., depth),
+        },
+        false,
+        vec![bottom],
+    );
+    b.face(
+        face_id("top"),
+        Surface3D::NurbsSurface {
+            surface: roof.clone(),
+        },
+        SurfaceDomain {
+            u: range(0., 1.),
+            v: range(0., 1.),
+        },
+        true,
+        vec![top],
+    );
+    for i in 0..4 {
+        let j = (i + 1) % 4;
+        let x = (floor[j] - floor[i]).normalize();
+        let plane = Plane {
+            origin: floor[i],
+            x_axis: x,
+            y_axis: Vec3::unit_z(),
+            normal: x.cross(Vec3::unit_z()),
+        };
+        let span = if i % 2 == 0 { width } else { depth };
+        let coords = [[0., 0.], [span, 0.], [span, heights[j]], [0., heights[i]]];
+        let ids = [
+            (edge_id(0, i, "base"), true),
+            (edge_id(0, j, "rail"), true),
+            (edge_id(0, i, "top"), false),
+            (edge_id(0, i, "rail"), false),
+        ];
+        let edges = ids
+            .into_iter()
+            .enumerate()
+            .map(|(k, (id, f))| (id, f, uvline(coords[k], coords[(k + 1) % 4], true)))
+            .collect();
+        b.face(
+            FaceId(format!("side:0:{i}")),
+            Surface3D::Plane { frame: plane },
+            SurfaceDomain {
+                u: range(0., span),
+                v: range(0., heights[i].max(heights[j])),
+            },
+            true,
+            vec![edges],
+        );
+    }
+    b.finish(true)
 }

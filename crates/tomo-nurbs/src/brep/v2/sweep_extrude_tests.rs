@@ -166,6 +166,7 @@ fn full_mixed_arc_and_two_disjoint_holes() {
     let open = create_planar_srf(id(), &profile, 1e-8).unwrap();
     assert_eq!(open.faces[0].inner_loops.len(), 2);
     verify(&open, false);
+    super::super::validate::validate(&open, 1e-8).unwrap();
     for dy in [-4., 4.] {
         let b = create_extrude_profile(id(), &profile, Vec3::new(-1., dy, 2.), 1e-8).unwrap();
         assert_eq!(
@@ -541,6 +542,7 @@ fn through_four_curved_sections_rejects_folded_order_without_sampling_the_fit() 
     let sections: Vec<_> = (0..4).map(|i| section(i as f64)).collect();
     let b = create_loft(id(), &sections, 1e-8).unwrap();
     verify(&b, false);
+    super::super::validate::validate(&b, 1e-8).unwrap();
     let Surface3D::NurbsSurface { surface } = &b.faces[0].surface else {
         panic!("not an interpolating surface")
     };
@@ -667,7 +669,7 @@ fn closed_quadratic_roof_solid_preserves_true_tensor_surface_and_level_eaves() {
     verify(&recovered, true);
 }
 #[test]
-fn closed_roof_refuses_displaced_grid_sloped_eave_rational_and_inverted_cap() {
+fn closed_roof_refuses_displaced_grid_kinked_eave_rational_and_inverted_cap() {
     for case in 0..4 {
         let mut roof = golden_roof();
         match case {
@@ -682,7 +684,364 @@ fn closed_roof_refuses_displaced_grid_sloped_eave_rational_and_inverted_cap() {
         ));
     }
 }
+#[test]
+fn nonuniform_multi_span_roof_with_sloping_edges_and_valley_stays_closed() {
+    let ku = vec![0., 0., 0., 0.25, 1., 1., 1.];
+    let kv = vec![0., 0., 0., 0.75, 1., 1., 1.];
+    let mut cps = Vec::new();
+    for i in 0..4 {
+        for j in 0..4 {
+            let (u, v) = ((ku[i + 1] + ku[i + 2]) / 2., (kv[j + 1] + kv[j + 2]) / 2.);
+            // Four non-coplanar eaves, deliberately nonuniform knots and a
+            // central valley below every eave, but still entirely above floor.
+            let mut z = 2. + u + 2. * v + u * v;
+            if (i == 1 || i == 2) && (j == 1 || j == 2) {
+                z = 0.75;
+            }
+            cps.push(crate::ControlPoint::unweighted(Vec3::new(
+                8. * u,
+                4. * v,
+                z,
+            )));
+        }
+    }
+    let roof = crate::NurbsSurface::new(2, 2, ku, kv, 4, 4, cps).unwrap();
+    let b = create_heightfield_solid(id(), Plane::xy(), 8., 4., &roof, 1e-8).unwrap();
+    verify(&b, true);
+    super::super::validate::validate(&b, 1e-8).unwrap();
+    let rebuilt: BrepBodyV2 = serde_json::from_str(&serde_json::to_string(&b).unwrap()).unwrap();
+    super::super::validate::validate(&rebuilt, 1e-8).unwrap();
+    assert_eq!(b, rebuilt);
+    assert!(roof.evaluate(0.5, 0.5).z < 2.0);
+}
+#[test]
+fn hundreds_of_holes_certify_and_tangency_still_refuses() {
+    let mut p = PlanarProfile {
+        frame: Plane::xy(),
+        outer: rect(0., 0., 68., 68.),
+        holes: vec![],
+    };
+    for i in 0..16 {
+        for j in 0..16 {
+            p.holes
+                .push(rect(1. + 4. * i as f64, 1. + 4. * j as f64, 2., 2.));
+        }
+    }
+    validate_profile_rings(&p, 1e-8).unwrap();
+    p.holes[255] = rect(3., 1., 2., 2.);
+    assert!(validate_profile_rings(&p, 1e-8).is_err());
+}
+#[test]
+fn interval_sweep_enumerates_exactly_the_expanded_analytic_bounding_boxes() {
+    use std::collections::BTreeSet;
+    let mut boxes = Vec::new();
+    for k in 0..71 {
+        let x = (17 * k % 19) as f64 * 0.7;
+        let y = (7 * k % 23) as f64 * 0.3;
+        let s = ProfileSegment::Arc {
+            center: [x, y],
+            radius: 0.31 + (k % 5) as f64 / 3.,
+            start_angle: 0.13 * k as f64,
+            sweep_angle: if k % 2 == 0 { 4.1 } else { -3.7 },
+        };
+        let b = s.bounds();
+        for i in 0..41 {
+            let p = s.at(i as f64 / 40.);
+            for j in 0..2 {
+                assert!(b.0[j] - 1e-12 <= p[j] && p[j] <= b.1[j] + 1e-12);
+            }
+        }
+        boxes.push(b);
+    }
+    let gap = 0.001;
+    let mut emitted = BTreeSet::new();
+    candidates(&boxes, gap, |a, b| {
+        assert!(emitted.insert((a, b)));
+        Ok(())
+    })
+    .unwrap();
+    let mut want = BTreeSet::new();
+    for i in 0..boxes.len() {
+        for j in i + 1..boxes.len() {
+            if overlap(boxes[i], boxes[j], gap) {
+                want.insert((i, j));
+            }
+        }
+    }
+    assert_eq!(emitted, want);
+}
 
+// Deliberately exhaustive reference for the profile corpus: no interval sort,
+// broad-phase bounds, or envelope containment shortcut. Shares the analytic
+// pair/point predicates with production so a difference isolates the filter.
+fn exhaustive_region(p: &PlanarProfile, t: f64) -> bool {
+    let mut rings = vec![p.outer.as_slice()];
+    rings.extend(p.holes.iter().map(Vec::as_slice));
+    for (j, ring) in rings.iter().enumerate() {
+        let n = ring.len();
+        if n < 2 {
+            return false;
+        }
+        for (a, &s) in ring.iter().enumerate() {
+            if s.check(t).is_err() || dist(s.at(1.), ring[(a + 1) % n].at(0.)) > t {
+                return false;
+            }
+            for b in a + 1..n {
+                if contacts(s, ring[b], t).into_iter().any(|q| {
+                    !(b == a + 1 && dist(q, s.at(1.)) <= t
+                        || a == 0 && b == n - 1 && dist(q, s.at(0.)) <= t)
+                }) {
+                    return false;
+                }
+            }
+        }
+        for (i, prior) in rings[..j].iter().enumerate() {
+            if ring
+                .iter()
+                .any(|a| prior.iter().any(|b| !contacts(*a, *b, t).is_empty()))
+            {
+                return false;
+            }
+            let within = inside(prior, ring[0].at(0.), t);
+            if i == 0 {
+                if !matches!(within, Ok(true)) {
+                    return false;
+                }
+            } else if !matches!(within, Ok(false))
+                || !matches!(inside(ring, prior[0].at(0.), t), Ok(false))
+            {
+                return false;
+            }
+        }
+    }
+    true
+}
+
+// Independent Green's theorem integral ∮x dy over actual stored face trims.
+// Distinct from the constructor's ∮(x dy−y dx) and evaluated in the cap UV
+// chart; a bounding rectangle or filled-in holes cannot pass by accident.
+fn cap_area(b: &BrepBodyV2) -> f64 {
+    let cap = b.faces.iter().find(|f| f.id.0 == "top").unwrap();
+    let mut sum = 0.;
+    for lid in cap.outer_loop.iter().chain(&cap.inner_loops) {
+        let l = b.loops.iter().find(|l| l.id == *lid).unwrap();
+        for cid in &l.coedges {
+            let trim = &b.coedges.iter().find(|c| c.id == *cid).unwrap().pcurve;
+            sum += match *trim {
+                PCurve2D::Line {
+                    start: a, end: b, ..
+                } => 0.5 * (a[0] + b[0]) * (b[1] - a[1]),
+                PCurve2D::Arc {
+                    center,
+                    radius: r,
+                    angles,
+                    reversed,
+                } => {
+                    let (a, b) = (angles.min, angles.max);
+                    let area = center[0] * r * (b.sin() - a.sin())
+                        + r * r * ((b - a) / 2. + ((2. * b).sin() - (2. * a).sin()) / 4.);
+                    if reversed {
+                        -area
+                    } else {
+                        area
+                    }
+                }
+                _ => panic!("planar mixed profile lost its analytic trims"),
+            };
+        }
+    }
+    sum.abs()
+}
+
+#[test]
+fn seeded_mixed_holes_agree_with_exhaustive_contacts_and_independent_mass() {
+    let tolerance = 1e-7;
+    let mut state = 0x30b8_7150_5eedu64;
+    let mut rand = || {
+        state = state.wrapping_mul(6364136223846793005).wrapping_add(1);
+        (state >> 32) as f64 / (u32::MAX as f64)
+    };
+    let reverse = |r: &mut Vec<ProfileSegment>| {
+        r.reverse();
+        for s in r {
+            *s = s.reverse();
+        }
+    };
+    let mut accepted = 0;
+    let mut rejected = 0;
+    for seed in 0..48 {
+        let frame = match seed % 3 {
+            0 => Plane::xy(),
+            1 => Plane::xz(),
+            _ => Plane {
+                origin: Vec3::new(1e4, -2e4, 3e4),
+                ..Plane::from_origin_normal(Vec3::zero(), Vec3::new(1., 2., 3.))
+            },
+        };
+        let mut p = PlanarProfile {
+            frame,
+            outer: vec![
+                ProfileSegment::Line {
+                    start: [0., -5.],
+                    end: [18., -5.],
+                },
+                ProfileSegment::Arc {
+                    center: [18., 0.],
+                    radius: 5.,
+                    start_angle: -PI / 2.,
+                    sweep_angle: PI,
+                },
+                ProfileSegment::Line {
+                    start: [18., 5.],
+                    end: [0., 5.],
+                },
+                ProfileSegment::Line {
+                    start: [0., 5.],
+                    end: [0., -5.],
+                },
+            ],
+            holes: vec![],
+        };
+        let mut net_area = 180. + 12.5 * PI;
+        let mut analytical_areas = vec![];
+        for k in 0..8 {
+            let center = [
+                1.8 + 4.1 * (k % 4) as f64 + 0.25 * rand(),
+                -2.3 + 4.5 * (k / 4) as f64 + 0.25 * rand(),
+            ];
+            let radius = 0.3 + 0.4 * rand();
+            let (mut ring, size) = match (k + seed) % 3 {
+                0 => (
+                    rect(
+                        center[0] - radius,
+                        center[1] - radius / 2.,
+                        2. * radius,
+                        radius,
+                    ),
+                    2. * radius * radius,
+                ),
+                1 => (disk(center, radius), PI * radius * radius),
+                _ => {
+                    let a = 2. * PI * rand();
+                    let arc = ProfileSegment::Arc {
+                        center,
+                        radius,
+                        start_angle: a,
+                        sweep_angle: PI,
+                    };
+                    (
+                        vec![
+                            arc,
+                            ProfileSegment::Line {
+                                start: arc.at(1.),
+                                end: arc.at(0.),
+                            },
+                        ],
+                        PI * radius * radius / 2.,
+                    )
+                }
+            };
+            if rand() < 0.5 {
+                reverse(&mut ring);
+            }
+            let len = ring.len();
+            ring.rotate_left(seed % len);
+            p.holes.push(ring);
+            net_area -= size;
+            analytical_areas.push(size);
+        }
+        let valid = match seed % 8 {
+            0 => {
+                let d = p.holes[1][0];
+                p.holes[1].splice(1..1, [d.reverse(), d]);
+                false
+            }
+            1 => {
+                p.holes[4] = p.holes[0].clone();
+                false
+            }
+            2 | 3 | 4 => {
+                let r = 0.6;
+                let gap = match seed % 8 {
+                    2 => 0.,
+                    3 => 0.25 * tolerance,
+                    _ => 16. * tolerance,
+                };
+                let point = [2., -2.];
+                p.holes[0] = disk(point, r);
+                p.holes[1] = disk([point[0] + 2. * r + gap, point[1]], r);
+                net_area += analytical_areas[0] + analytical_areas[1] - 2. * PI * r * r;
+                seed % 8 == 4
+            }
+            _ => true,
+        };
+        if rand() < 0.5 {
+            reverse(&mut p.outer)
+        }
+        p.holes.rotate_left(seed % 8);
+        let oracle = exhaustive_region(&p, tolerance);
+        assert_eq!(oracle, valid, "exhaustive seed {seed}");
+        let dz = if seed % 2 == 0 { 3.25 } else { -3.25 };
+        let delta = frame.normal * dz + frame.x_axis * 0.75 + frame.y_axis * (-0.25);
+        let result = create_extrude_profile(id(), &p, delta, tolerance);
+        assert_eq!(result.is_ok(), oracle, "broadphase seed {seed}");
+        if let Ok(b) = result {
+            accepted += 1;
+            verify(&b, true);
+            let segs = p.outer.iter().chain(p.holes.iter().flatten());
+            let arcs = segs
+                .clone()
+                .filter(|s| matches!(s, ProfileSegment::Arc { .. }))
+                .count();
+            let n = segs.count();
+            assert_eq!(
+                (
+                    b.vertices.len(),
+                    b.edges.len(),
+                    b.faces.len(),
+                    b.coedges.len()
+                ),
+                (2 * n, 3 * n, 2 + n, 6 * n)
+            );
+            assert_eq!(
+                b.edges
+                    .iter()
+                    .filter(|e| matches!(e.curve, Curve3D::Arc { .. }))
+                    .count(),
+                2 * arcs
+            );
+            let support =
+                |name: &str| match &b.faces.iter().find(|f| f.id.0 == name).unwrap().surface {
+                    Surface3D::Plane { frame } => *frame,
+                    _ => panic!("cap not planar"),
+                };
+            let top = support("top");
+            let bottom = support("base");
+            let height = (top.origin - bottom.origin).dot(bottom.normal).abs();
+            assert!((cap_area(&b) - net_area).abs() < 1e-10);
+            assert!((cap_area(&b) * height - net_area * dz.abs()).abs() < 1e-8);
+        } else {
+            rejected += 1
+        }
+    }
+    assert_eq!((accepted, rejected), (24, 24));
+}
+#[test]
+fn unrepresentable_model_placement_must_not_lose_holes_or_merge_vertices() {
+    let p = PlanarProfile {
+        frame: Plane {
+            origin: Vec3::new(1e18, -1e18, 1e18),
+            ..Plane::xy()
+        },
+        outer: rect(0., 0., 4., 5.),
+        holes: vec![disk([2., 2.], 0.5)],
+    };
+    assert!(exhaustive_region(&p, 1e-8));
+    assert!(matches!(
+        create_extrude_profile(id(), &p, Vec3::unit_z(), 1e-8),
+        Err(BrepV2Error::UnsupportedDegeneracy { .. })
+    ));
+}
 #[test]
 fn far_axis_seam_must_fail_closed() {
     let meridian = crate::NurbsCurve::line(Vec3::new(1., 0., 0.), Vec3::new(1., 0., 2.));

@@ -407,7 +407,7 @@ fn seam_vertex_defines_full_circle_phase_not_step_circle_reference_axis() {
             "CARTESIAN_POINT('',(2.5,0.,",
             "CARTESIAN_POINT('',(-2.5,0.,",
         )
-        .replace("Analytic solid B-rep", "Analytic solid B-\nrep");
+        .replace("Exact B-rep geometry", "Exact B-rep geo\nmetry");
     assert_ne!(source, external);
     let parsed = read_step(&external).unwrap();
     let f = &parsed.faces[0];
@@ -534,8 +534,7 @@ fn polynomial_spline_edges_are_interoperable_with_existing_curve_reader() {
         "independent public NURBS simple curve parser"
     );
 }
-#[test]
-fn closed_heightfield_step_keeps_bspline_roof_eaves_volume_and_world_centroid() {
+fn golden_closed_roof() -> BrepBodyV2 {
     let unit = vec![0., 0., 0., 1., 1., 1.];
     let net = (0..3)
         .flat_map(|i| {
@@ -555,7 +554,7 @@ fn closed_heightfield_step_keeps_bspline_roof_eaves_volume_and_world_centroid() 
         y_axis: Vec3::unit_z(),
         normal: Vec3::unit_x(),
     };
-    let b = super::super::sweep_extrude::create_heightfield_solid(
+    super::super::sweep_extrude::create_heightfield_solid(
         BodyId("闭合屋顶".into()),
         frame,
         3.,
@@ -563,7 +562,11 @@ fn closed_heightfield_step_keeps_bspline_roof_eaves_volume_and_world_centroid() 
         &roof,
         1e-9,
     )
-    .unwrap();
+    .unwrap()
+}
+#[test]
+fn closed_heightfield_step_keeps_bspline_roof_eaves_volume_and_world_centroid() {
+    let b = golden_closed_roof();
     let centroid = Vec3::new(6.558, 9.5, 11.);
     for ap in [StepSchema::Ap214, StepSchema::Ap242] {
         let text = write_step(&b, ap).unwrap();
@@ -578,5 +581,267 @@ fn closed_heightfield_step_keeps_bspline_roof_eaves_volume_and_world_centroid() 
         assert!(mass.centroid.distance(centroid) < 1e-10);
         assert_eq!(back.edges.len(), 12);
         assert_eq!(back.faces.len(), 6);
+    }
+}
+#[test]
+fn sloping_multispan_roof_preserves_distinct_interior_knots() {
+    let u = vec![0., 0., 0., 0.25, 1., 1., 1.];
+    let v = vec![0., 0., 0., 0.75, 1., 1., 1.];
+    let mut net = Vec::new();
+    for i in 0..4 {
+        for j in 0..4 {
+            let (x, y) = ((u[i + 1] + u[i + 2]) / 2., (v[j + 1] + v[j + 2]) / 2.);
+            let z = if (1..=2).contains(&i) && (1..=2).contains(&j) {
+                0.75
+            } else {
+                2. + x + 2. * y + x * y
+            };
+            net.push(crate::ControlPoint::unweighted(Vec3::new(
+                8. * x,
+                4. * y,
+                z,
+            )));
+        }
+    }
+    let roof = crate::NurbsSurface::new(2, 2, u, v, 4, 4, net).unwrap();
+    let b = super::super::sweep_extrude::create_heightfield_solid(
+        BodyId("不等结点谷顶".into()),
+        Plane::xy(),
+        8.,
+        4.,
+        &roof,
+        1e-8,
+    )
+    .unwrap();
+    for ap in [StepSchema::Ap214, StepSchema::Ap242] {
+        let text = write_step(&b, ap).unwrap();
+        let back = read_step(&text).unwrap();
+        assert_eq!(back, b);
+        let m = super::super::measure::volume_centroid(&back, 1e-9).unwrap();
+        // Independent per-knot-span exact rational Newton–Cotes integral.
+        assert!((m.volume - 682. / 9.).abs() < 1e-10);
+        assert!(
+            m.centroid
+                .distance(Vec3::new(3163. / 682., 2933. / 1364., 3145257. / 2182400.))
+                < 1e-10
+        );
+    }
+}
+#[test]
+fn writer_refuses_inconsistent_public_spline_grid() {
+    let s = crate::NurbsSurface {
+        num_u: usize::MAX,
+        num_v: 2,
+        degree_u: 1,
+        degree_v: 1,
+        control_points: vec![],
+        knots_u: vec![],
+        knots_v: vec![],
+    };
+    let mut w = Writer { entities: vec![] };
+    assert!(matches!(
+        spline_entity(&mut w, &s),
+        Err(BrepV2Error::UnsupportedInterchange(_))
+    ));
+    assert!(w.entities.is_empty());
+}
+
+/// All invalid examples are small, bounded variations on an accepted file.
+#[test]
+fn rejects_ill_declared_spline_and_ambiguous_instance_contexts() {
+    fn replace_one(input: &str, old: &str, new: &str) -> String {
+        assert!(input.contains(old), "fixture does not contain {old}");
+        input.replacen(old, new, 1)
+    }
+    for ap in [StepSchema::Ap214, StepSchema::Ap242] {
+        let text = write_step(&golden_closed_roof(), ap).unwrap();
+        let root = parse(&text).unwrap();
+        let child = root.unique("ADVANCED_BREP_SHAPE_REPRESENTATION").unwrap();
+        let parent = root.unique("SHAPE_REPRESENTATION").unwrap();
+        let placed = root.unique("MAPPED_ITEM").unwrap();
+        let map = root.unique("REPRESENTATION_MAP").unwrap();
+        let da = root
+            .args(child, "ADVANCED_BREP_SHAPE_REPRESENTATION", 3)
+            .unwrap();
+        let axis = da[1].refs().unwrap()[0];
+        let ctx = da[2].id().unwrap();
+        let raw_ctx = text
+            .lines()
+            .find(|l| l.starts_with(&format!("#{ctx}=")))
+            .unwrap()
+            .split_once('=')
+            .unwrap()
+            .1;
+        let with_two_ctx = replace_one(
+            &text,
+            "ENDSEC;\nEND-ISO",
+            &format!("#10000={raw_ctx}\nENDSEC;\nEND-ISO"),
+        );
+        let shape_id = root.unique("SHAPE_DEFINITION_REPRESENTATION").unwrap();
+        let pd = root
+            .args(shape_id, "SHAPE_DEFINITION_REPRESENTATION", 2)
+            .unwrap()[0]
+            .id()
+            .unwrap();
+        let extra = |entity: &str| {
+            replace_one(
+                &text,
+                "ENDSEC;\nEND-ISO",
+                &format!("#10000={entity};\nENDSEC;\nEND-ISO"),
+            )
+        };
+        let spline = "B_SPLINE_SURFACE_WITH_KNOTS('',2,2,";
+        let pc = [
+            replace_one(&text, spline, "B_SPLINE_SURFACE_WITH_KNOTS('',-1,2,"),
+            replace_one(
+                &text,
+                spline,
+                "B_SPLINE_SURFACE_WITH_KNOTS('',999999999999,2,",
+            ),
+            replace_one(
+                &text,
+                "(3,3),(3,3),(0.,1.),(0.,1.)",
+                "(3,3),(3,0),(0.,1.),(0.,1.)",
+            ),
+            replace_one(
+                &text,
+                "(3,3),(3,3),(0.,1.),(0.,1.)",
+                "(3,3),(3,999999999999),(0.,1.),(0.,1.)",
+            ),
+            replace_one(
+                &with_two_ctx,
+                &format!("SHAPE_REPRESENTATION('',(#{placed}),#{ctx})"),
+                &format!("SHAPE_REPRESENTATION('',(#{placed}),#10000)"),
+            ),
+            replace_one(
+                &text,
+                &format!("REPRESENTATION_MAP(#{axis},#{child})"),
+                &format!("REPRESENTATION_MAP(#{axis},#{parent})"),
+            ),
+            replace_one(
+                &text,
+                &format!("MAPPED_ITEM('',#{map},"),
+                &format!("MAPPED_ITEM('',#{placed},"),
+            ),
+            extra(&format!("SHAPE_DEFINITION_REPRESENTATION(#{pd},#{child})")),
+            extra("PROPERTY_DEFINITION('orphan','',#9999)"),
+            replace_one(
+                &text,
+                "SI_UNIT($,.METRE.)",
+                "SI_UNIT($,.METRE.)SI_UNIT(.MILLI.,.METRE.)",
+            ),
+        ];
+        for input in pc {
+            assert!(matches!(
+                read_step(&input),
+                Err(BrepV2Error::UnsupportedInterchange(_))
+            ));
+        }
+        let simple = write_step(&box_body(), ap).unwrap();
+        let data = parse(&simple).unwrap();
+        let did = data.unique("SHAPE_DEFINITION_REPRESENTATION").unwrap();
+        let link = data
+            .args(did, "SHAPE_DEFINITION_REPRESENTATION", 2)
+            .unwrap();
+        let (d, r) = (link[0].id().unwrap(), link[1].id().unwrap());
+        let detached = replace_one(
+            &simple,
+            &format!("SHAPE_DEFINITION_REPRESENTATION(#{d},#{r})"),
+            &format!("SHAPE_DEFINITION_REPRESENTATION(#{d},#{d})"),
+        );
+        assert!(read_step(&detached).is_err());
+    }
+}
+#[test]
+fn planar_rational_trims_project_all_controls_and_keep_direction_and_weights() {
+    let plane = Plane::xy();
+    let c = crate::NurbsCurve::new(
+        2,
+        vec![2., 2., 2., 3., 5., 5., 5.],
+        vec![
+            (0., 0., 1.),
+            (0.5, 0.8, 0.75),
+            (2.5, 1.7, 0.9),
+            (3., 2., 1.),
+        ]
+        .into_iter()
+        .map(|(x, y, w)| crate::ControlPoint::new(Vec3::new(x, y, 0.), w))
+        .collect(),
+        false,
+    )
+    .unwrap();
+    let edge = |curve| Edge {
+        id: EdgeId("trim".into()),
+        curve: Curve3D::NurbsCurve { curve },
+        domain: ParameterRange { min: 2., max: 5. },
+        start: VertexId("a".into()),
+        end: VertexId("b".into()),
+    };
+    let s = Surface3D::Plane { frame: plane };
+    for sense in [Orientation::Forward, Orientation::Reversed] {
+        let u = trim(&s, &edge(c.clone()), sense, Orientation::Forward).unwrap();
+        let (knots, pts) = match u {
+            PCurve2D::NurbsCurve {
+                knots,
+                control_points,
+                ..
+            } => (knots, control_points),
+            _ => panic!("not an exact projected spline"),
+        };
+        let basis = if sense == Orientation::Forward {
+            c.clone()
+        } else {
+            c.reverse()
+        };
+        assert_eq!(basis.knots, knots);
+        assert_eq!(pts.len(), basis.control_points.len());
+        assert!(basis
+            .control_points
+            .iter()
+            .zip(pts)
+            .all(|(p, q)| p.weight == q.weight && q.position == [p.pos.x, p.pos.y]));
+    }
+    let mut off = c;
+    off.control_points[1].pos.z = 0.01;
+    assert!(trim(&s, &edge(off), Orientation::Forward, Orientation::Forward).is_err());
+}
+#[test]
+fn closed_rational_circular_and_noncircular_patch_twins_remain_exact() {
+    use super::super::validate::tests::polar_solid;
+    for weight in [std::f64::consts::FRAC_1_SQRT_2, 0.45] {
+        let mut b = polar_solid(weight);
+        // An unbounded STEP PLANE does not record arbitrary extra UV editing
+        // margins. Do not silently shrink them when the caller insists on
+        // lossless interchange; author this positive case with its true extent.
+        assert!(write_step(&b, StepSchema::Ap242).is_err());
+        for (f, (w, h)) in b.faces[1..]
+            .iter_mut()
+            .zip([(3., 3.), (3., 3.), (7.25, 3.), (7.25, 3.)])
+        {
+            assert!(matches!(f.surface, Surface3D::Plane { .. }));
+            f.domain = SurfaceDomain {
+                u: ParameterRange { min: 0., max: w },
+                v: ParameterRange { min: 0., max: h },
+            };
+        }
+        for ap in [StepSchema::Ap214, StepSchema::Ap242] {
+            let step = write_step(&b, ap).unwrap();
+            assert_eq!(step.matches("RATIONAL_B_SPLINE_SURFACE(").count(), 1);
+            assert_eq!(step.matches("RATIONAL_B_SPLINE_CURVE(").count(), 2);
+            assert_eq!(step.matches("=CLOSED_SHELL(").count(), 1);
+            let reopened = read_step(&step).unwrap();
+            assert_eq!(reopened, b);
+            let Surface3D::NurbsSurface { surface } = &reopened.faces[0].surface else {
+                panic!("expected rational patch")
+            };
+            let (a, z) = surface.domain_u();
+            let (c, d) = surface.domain_v();
+            let p = surface.evaluate((a + z) * 0.5, (c + d) * 0.5);
+            if weight == std::f64::consts::FRAC_1_SQRT_2 {
+                assert!((p.x * p.x + p.z * p.z - 9.).abs() < 1e-12);
+            } else {
+                assert!((p.x * p.x + p.z * p.z - 9.).abs() > 0.1);
+            }
+        }
     }
 }
