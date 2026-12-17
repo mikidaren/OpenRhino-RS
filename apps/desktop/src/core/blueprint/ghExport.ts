@@ -153,7 +153,8 @@ function stringItem(name: string, value: string): string {
 function buildSliderChunk(node: NodeInstance): string {
   const isInt = node.kind === "input.int_slider";
   const typeName = isInt ? "gh_int32" : "gh_double";
-  const typeCode = isInt ? 3 : 15;
+  // GH_IO.GH_Types.gh_double is 6 (Int remains gh_int32, code 3).
+  const typeCode = isInt ? 3 : 6;
   const kind = isInt ? "Int" : "Float";
   const value = pinNumber(node.params["value"], 0, kind);
   const min = pinNumber(node.params["min"], 0, kind);

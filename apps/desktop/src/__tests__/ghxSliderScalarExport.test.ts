@@ -17,10 +17,19 @@ describe("GHX Number Slider scalar values", () => {
   it("writes all three finite float values and reimports the same values", () => {
     const params = { value: float(7.125), min: float(-2.5), max: float(14.75) };
     const { xml } = exportBlueprintToGhx(slider("float", params));
-    expect(xml).toContain('<item name="Value" type_name="gh_double" type_code="15">7.125</item>');
-    expect(xml).toContain('<item name="Min" type_name="gh_double" type_code="15">-2.5</item>');
-    expect(xml).toContain('<item name="Max" type_name="gh_double" type_code="15">14.75</item>');
+    expect(xml).toContain('<item name="Value" type_name="gh_double" type_code="6">7.125</item>');
+    expect(xml).toContain('<item name="Min" type_name="gh_double" type_code="6">-2.5</item>');
+    expect(xml).toContain('<item name="Max" type_name="gh_double" type_code="6">14.75</item>');
     expect(parseGhxString(xml).graph.nodes.find((node) => node.kind === "input.float_slider")?.params).toEqual(params);
+  });
+
+  it("keeps reading Float Slider archives written with the old type code", () => {
+    const params = { value: float(7.125), min: float(-2.5), max: float(14.75) };
+    const currentXml = exportBlueprintToGhx(slider("float", params)).xml;
+    const legacyXml = currentXml.replace(/type_name="gh_double" type_code="6"/g, 'type_name="gh_double" type_code="15"');
+    expect(legacyXml).not.toBe(currentXml);
+    const replay = parseGhxString(legacyXml).graph.nodes.find((node) => node.kind === "input.float_slider");
+    expect(replay?.params).toEqual(params);
   });
 
   it("writes signed integer values without changing existing GHX field types", () => {
