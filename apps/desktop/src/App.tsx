@@ -259,6 +259,7 @@ import { formatCoordinateTriple, formatMeasurement, parseModelLength } from "./c
    manager is lazy-loaded via dynamic import() below. */
 import type { LayerStateEntry, SavedLayerState } from "./rhino/layerStates";
 import { DocumentStore, type DocumentUndoScope } from "./app/documentStore";
+import { stageExplodedCurves } from "./app/rhino/explodeOrdinaryCurves";
 import { createOpenGate, readOpenFile, type OpenProjectPayload, type OpenTicket } from "./app/projectOpen";
 /* Q-16B: type-only import (erased at build) — the runtime serializer is
    lazy-loaded via dynamic import() below so the entry chunk stays small. */
@@ -6826,33 +6827,35 @@ export default function App() {
           log("error", "Explode: select a polyline/rectangle/polygon curve first.");
           return;
         }
-        const segments: CurveData[] = [];
-        for (const c of curves) {
-          if (!["Polyline", "Rectangle", "Polygon"].includes(c.kind)) continue;
-          const pts = c.points;
-          const count = c.closed ? pts.length : Math.max(0, pts.length - 1);
-          for (let i = 0; i < count; i += 1) {
-            segments.push({
-              points: [{ ...(pts[i] as Vec3) }, { ...(pts[(i + 1) % pts.length] as Vec3) }],
-              closed: false,
-              kind: "Line",
-              name: uniqueCurveName("Line"),
-              layer: c.layer || activeLayerRef.current,
-              color: c.color || [61, 211, 245],
-            });
-          }
-        }
-        if (segments.length === 0) {
-          log("error", "Explode: selected curve(s) are not polyline/rectangle/polygon.");
+        const selected = new Set(selectedCurveIdsRef.current);
+        const changedSelection = selectedMeshIdsRef.current.length ||
+          selected.size !== selectedCurveIdsRef.current.length || selected.size !== curves.length ||
+          new Set(curves.map(c => c.id)).size !== selected.size;
+        const owned = groupEditCtxRef.current ||
+          groupsRef.current.some(g => g.ids.some(id => selected.has(id))) ||
+          blockInstancesRef.current.some(b => b.objectIds.some(id => selected.has(id)));
+        const zh = rhinoOptionsRef.current.appearance.language === "zh-CN";
+        if (changedSelection || owned) {
+          log("error", zh ? "Explode：请重新选择独立、可编辑的曲线，不要选择组或图块中的成员。所有原曲线均保留。"
+            : "Explode: reselect standalone editable curves outside groups and blocks. No curves were changed.");
           return;
         }
-        commit({
+        const segments = stageExplodedCurves(
+          curves, [...sceneCurvesRef.current.map(c => c.id), ...sceneMeshesRef.current.map(m => m.id)],
+          () => uid("crv"), () => uniqueCurveName("Line"), activeLayerRef.current,
+        );
+        if (!segments) {
+          log("error", zh ? "Explode：请只选有效且没有重复顶点的折线、矩形或多边形。所有原曲线均保留。"
+            : "Explode: select only valid polylines, rectangles, or polygons without repeated vertices. No curves were changed.");
+          return;
+        }
+        if (!commit({
           sceneCurves: [
-            ...sceneCurvesRef.current.filter((c) => !curves.some((s) => s.id === c.id)),
+            ...sceneCurvesRef.current.filter(c => !selected.has(c.id ?? "")),
             ...segments,
           ],
-          selectedCurveIds: segments.map((c) => c.id as string),
-        });
+          selectedCurveIds: segments.map(c => c.id),
+        })) return;
         log("result", `Explode: created ${segments.length} line segment(s).`);
         return;
       }
