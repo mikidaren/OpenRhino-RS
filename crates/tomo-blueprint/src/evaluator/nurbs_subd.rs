@@ -275,10 +275,18 @@ impl<'a> Evaluator<'a> {
                 ]
             }
             "nurbs.extrude" => {
-                let curve = self.in_curve(node, "curve");
+                let profile = match self.resolve_input(node, "curve") {
+                    // Validate the exact payload without resampling or fitting it.
+                    PinValue::NurbsCurve(curve) if curve.control_points.len() >= 2 => {
+                        NurbsCurve::new(curve.degree, curve.knots, curve.control_points, curve.closed)
+                            .ok()
+                    }
+                    PinValue::NurbsCurve(_) => None,
+                    sampled => curve_to_nurbs(&Self::curve_from_pin(sampled)),
+                };
                 let direction = self.in_vec3(node, "direction");
                 let (u_steps, v_steps) = self.steps(node);
-                match curve_to_nurbs(&curve) {
+                match profile {
                     Some(profile) => {
                         let brep = BrepSolid::extrude_capped(&profile, direction);
                         let mesh = brep.tessellate(u_steps, v_steps);
@@ -290,7 +298,7 @@ impl<'a> Evaluator<'a> {
                     None => {
                         let mesh = self.warn_empty(
                             node,
-                            "nurbs.extrude: curve must have at least two finite points."
+                            "nurbs.extrude: expected a valid NURBS curve or at least two finite sampled points."
                                 .to_string(),
                         );
                         vec![
@@ -1629,6 +1637,62 @@ mod tests {
         assert!((bbox.min.x + 1.0).abs() < 1e-6, "min.x {}", bbox.min.x);
         assert!((bbox.max.x - 1.0).abs() < 1e-6, "max.x {}", bbox.max.x);
         assert!((bbox.max.z - 3.0).abs() < 1e-6, "max.z {}", bbox.max.z);
+    }
+
+    #[test]
+    fn nurbs_extrude_preserves_a_rational_profile_from_the_graph() {
+        let centre = Vec3::new(3.0, -2.0, 5.0);
+        let radius = 2.0;
+        let height = 4.0;
+        let plane = tomo_geom::Plane::from_origin_normal(centre, Vec3::unit_z());
+        let profile = NurbsCurve::circle_on_plane(plane, radius).unwrap();
+        let mut graph = two_node_graph(
+            "e",
+            "nurbs.extrude",
+            vec![
+                ("curve", PinValue::NurbsCurve(profile.clone())),
+                ("direction", PinValue::Vec3(Vec3::new(0.0, 0.0, height))),
+            ],
+        );
+        graph.nodes.push(node("event", "event.on_build", vec![]));
+        graph.nodes.push(node("out", "output.nurbs_brep", vec![]));
+        graph.wires = [
+            ("trigger", "event", "exec", "exec"),
+            ("exact", "e", "brep", "brep"),
+        ]
+        .map(|(id, from_node, from_pin, to_pin)| Wire {
+            id: id.to_string(),
+            from_node: from_node.to_string(),
+            from_pin: from_pin.to_string(),
+            to_node: "out".to_string(),
+            to_pin: to_pin.to_string(),
+        })
+        .to_vec();
+
+        let result = no_errors(&graph);
+        assert_eq!(result.nurbs_solids.len(), 1);
+        let side = &result.nurbs_solids[0].faces[0].surface;
+        assert_eq!(side.degree_u, profile.degree);
+        assert_eq!(side.knots_u, profile.knots);
+        assert_eq!(side.num_u, profile.control_points.len());
+        assert_eq!(side.num_v, 2);
+        for (pair, original) in side
+            .control_points
+            .chunks_exact(2)
+            .zip(&profile.control_points)
+        {
+            assert_eq!(pair[0].weight, original.weight);
+            assert_eq!(pair[1].weight, original.weight);
+        }
+
+        let section_center = centre.add(Vec3::new(0.0, 0.0, height * 0.5));
+        for u in [0.031, 0.17, 0.43, 0.69, 0.94] {
+            let p = side.evaluate(u, 0.5);
+            assert!((p.z - section_center.z).abs() < 1e-12);
+            assert!((p.distance(section_center) - radius).abs() < 1e-12);
+            let side_height = side.evaluate(u, 0.0).distance(side.evaluate(u, 1.0));
+            assert!((side_height - height).abs() < 1e-12);
+        }
     }
 
     #[test]
