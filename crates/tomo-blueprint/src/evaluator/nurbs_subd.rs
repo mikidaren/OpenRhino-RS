@@ -302,12 +302,20 @@ impl<'a> Evaluator<'a> {
             }
             // ---- NURBS curve-driven surfaces ----------------------------
             "nurbs.revolve" => {
-                let curve = self.in_curve(node, "curve");
+                let profile = match self.resolve_input(node, "curve") {
+                    // Keep a validated rational meridian; do not sample/refit it.
+                    PinValue::NurbsCurve(curve) if curve.control_points.len() >= 2 => {
+                        NurbsCurve::new(curve.degree, curve.knots, curve.control_points, curve.closed)
+                            .ok()
+                    }
+                    PinValue::NurbsCurve(_) => None,
+                    sampled => curve_to_nurbs(&Self::curve_from_pin(sampled)),
+                };
                 let axis_origin = self.in_vec3(node, "axis_origin");
                 let axis_dir = self.in_vec3(node, "axis_dir");
                 let angle_deg = finite_or(self.in_f64(node, "angle_deg"), 360.0);
                 let (u_steps, v_steps) = self.steps(node);
-                let brep = match curve_to_nurbs(&curve) {
+                let brep = match profile {
                     Some(profile) => {
                         let surface =
                             NurbsSurface::revolve(&profile, axis_origin, axis_dir, angle_deg);
@@ -317,7 +325,7 @@ impl<'a> Evaluator<'a> {
                         self.diagnose(
                             Some(&node.id),
                             "warning",
-                            "nurbs.revolve: curve must have at least two finite points."
+                            "nurbs.revolve: expected a valid NURBS curve or at least two finite sampled points."
                                 .to_string(),
                         );
                         super::empty_brep()
