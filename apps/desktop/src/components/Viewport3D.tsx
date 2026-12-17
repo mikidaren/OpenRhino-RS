@@ -18,8 +18,6 @@ import { installSketchPull, type SketchPullHost } from "../viewport/sketchPullIn
 import type { ExactNormalDrag } from "../app/rhino/exactRequest";
 import type { SubDCage } from "../core/geometry/subd";
 import { formatMeasurement, parseModelLength } from "../core/measurement";
-import { Line2 } from "three/examples/jsm/lines/Line2.js";
-import { LineGeometry } from "three/examples/jsm/lines/LineGeometry.js";
 import { LineMaterial } from "three/examples/jsm/lines/LineMaterial.js";
 import type { PushPullEdit } from "../app/rhino/pushPullEdit";
 import { createDenseOrbitPass } from "../viewport/denseOrbit";
@@ -55,12 +53,12 @@ import type {
   SubDSelectionMode,
   SubObjectKind,
   TriMeshData,
-  ViewportLayout,
+  ViewportLayout
 } from "../types/blueprint";
 import { DEFAULT_RHINO_OPTIONS, extractCoplanarFaceRegion } from "../rhino/arch";
 import {
   CAMERA_PRESETS,
-  CONCEPT_SKY,
+  
   DISPLAY_MODES,
   FOUR_POS,
   FOUR_PRESETS,
@@ -68,28 +66,25 @@ import {
   PRESET_LABEL,
   disposeObject,
   finiteOr,
-  parseColorSafe,
+  parseColorSafe
 } from "../viewport/constants";
-import { sunFrustum } from "../viewport/sunFrustum";
 import { buildCPlaneGrid, buildGroundShadowCatcher, buildOriginAxes } from "../viewport/grid";
 import { WORLD_TOP_CPLANE, cplaneZAxis, sameCPlane } from "../viewport/cplane";
 import type { CPlaneState } from "../viewport/cplane";
 import {
   buildPushPullPreviewGroup,
-  buildSubObjectHighlight,
-  extractCoplanarFaceRegionFallback,
+  
+  extractCoplanarFaceRegionFallback
 } from "../viewport/subObject";
 import {
-  buildCurveSegments,
-  buildSnapCandidates,
+  
+  
   computeInteractivePoint as computeInteractivePointCore, pointerOrtho, commandDrawingFrame,
   findOsnapHit as findOsnapHitCore,OSNAP_ORDER,osnapFilterEnabled,
   paneRectForLayout,
-  projectToContainer,
+  projectToContainer
 } from "../viewport/osnap";
 import { pickFacePlane } from "../viewport/pickFacePlane";
-import { createPackedCadBrowserTransport } from "../viewport/packedCadBrowserTransport";
-import {createPackedMixedCadBrowserTransport} from "../viewport/packedMixedCadBrowserTransport";
 import {PackedMixedCadHost,type MixedCadHostAuthority} from "../viewport/packedMixedCadHost";
 import type {PackedMixedDxfReceipt} from "../cad/packedMixedDxfReceipt";
 import { PackedCadSnapLifecycle,PREPARING_PACKED_CAD_SNAP,type PackedCadSnapScope } from "../viewport/packedCadSnapLifecycle";
@@ -100,31 +95,41 @@ import {
   applyGumballDeltaToOriginals,
   buildGumballSnapshot,
   buildGumballTransformDelta,
-  gumballModeForHandleKind,
+  gumballModeForHandleKind
 } from "../viewport/gumball";
 import type { GumballSnapshot } from "../viewport/gumball";
 import {
   RhinoGumball,
   buildGumballNumericTransform,
-  parseGumballNumericExpression,
+  parseGumballNumericExpression
 } from "../viewport/rhinoGumball";
 import type {
   RhinoGumballDragResult,
-  RhinoGumballHandleInfo,
+  RhinoGumballHandleInfo
 } from "../viewport/rhinoGumball";
 import { useGumballSettings, resetGumballPivot } from "../viewport/gumballSettings";
 import { objectFrame } from "../viewport/gumballFrame";
 import { extrudeCurveLocal } from "../core/geometry/localOps";
 import {
-  buildSceneMesh,
+  
   selectionUpdater,
   resolveHeatmapMeta,
-  resolveVertexColors,
+  resolveVertexColors
 } from "../viewport/materials";
+import {
+  syncModelGeometry,
+  syncAnalysisOverlays,
+  syncSceneLights,
+  syncOsnapCandidates,
+  syncClippingOverlays,
+  syncControlPointsOverlay,
+  syncInteractivePreview,
+  syncLightingAndEnvironment,
+  syncSubObjectHighlights
+} from "../viewport/sceneSync";
 import type { CurveRecord, MeshRecord } from "../viewport/materials";
 import { CurveDisplayPrefix, type CurveDisplayInput } from "../viewport/curveDisplayPrefix";
-import { certifyIdleCurveIds, idleCurveSelectionStamp } from "../viewport/idleCurveSelection";
-import { buildSceneLightsGroup } from "../viewport/lights";
+import {  idleCurveSelectionStamp } from "../viewport/idleCurveSelection";
 import type { SceneLight } from "../viewport/lights";
 import type { UvMappingMode } from "../viewport/uvMapping";
 import { DraftingLayer } from "../viewport/draftingLayer";
@@ -134,17 +139,14 @@ import {
   applySceneLodAndCulling,
   createVolumetricCloudDome,
   loadGraphicsQuality,
-  cloudDriftSpeed,
+  cloudDriftSpeed
 } from "../viewport/graphicsQuality";
 import type {
   GraphicsQualitySettings,
-  VolumetricCloudDome,
+  VolumetricCloudDome
 } from "../viewport/graphicsQuality";
 import {
-  DEFAULT_ANALYSIS_OVERLAYS,
-  buildCurvatureGraphOverlay,
-  buildDirOverlay,
-  buildNakedEdgeOverlay,
+  DEFAULT_ANALYSIS_OVERLAYS
 } from "../viewport/analysisModes";
 import type { AnalysisOverlayState } from "../viewport/analysisModes";
 import {
@@ -153,7 +155,7 @@ import {
   createPaneCameras,
   dollyPaneByDragDelta,
   fitCameraToBounds,
-  syncPaneCameraSizes,
+  syncPaneCameraSizes
 } from "../viewport/cameraController";
 import type { PaneState } from "../viewport/cameraController";
 import {
@@ -167,7 +169,7 @@ import {
   fitPaneToBox as fitSinglePaneToBox,
   fitPanes as fitAllPanesToBox,
   fitAllPanes as fitModelPanes,
-  fitSelectedPanes as fitSelectionPanes,
+  fitSelectedPanes as fitSelectionPanes
 } from "../viewport/cameraFitting";
 import {
   modelRayAt as pickModelRayAt,
@@ -182,7 +184,7 @@ import {
   pickSubObjectAt as pickSubObject,
   pickComponentEdges as pickComponentEdgeSet,
   singlePhysicalEdge as pickSinglePhysicalEdge,
-  type ViewportPickHost,
+  type ViewportPickHost
 } from "../viewport/viewportPicking";
 import { isSubObjectPick, selectionMode, sketchUpSelectModifier } from "../viewport/selectionGesture";
 import { frontContextHit, type FrontHit } from "../viewport/frontContextHit";
@@ -197,23 +199,20 @@ import { sketchUpTrayBackground } from "../viewport/sketchUpTrayAppearance";
 import {
   computeMarqueeCurveSelection as computeMarqueeCurveSelectionCore,
   computeMarqueeMeshSelection,
-  marqueeEdgeTest,
+  marqueeEdgeTest
 } from "../viewport/marqueeSelect";
 import { paintMarqueeOverlay } from "../viewport/marqueeOverlay";
 import { createMarqueeSkyClock } from "../viewport/marqueeSkyClock";
 import type { MarqueeState, PhysicalEdgePick } from "../viewport/marqueeSelect";
 import { physicalSubObjectEdges } from "../viewport/physicalSubObjectEdges";
-import { LineSegments2 } from "three/examples/jsm/lines/LineSegments2.js";
-import { LineSegmentsGeometry } from "three/examples/jsm/lines/LineSegmentsGeometry.js";
 import {
   GRIP_ACTIVE_COLOR,
   GRIP_COLOR,
-  buildClippingPlaneGizmo,
-  buildControlPointOverlay,
-  makeThreeClippingPlane,
+  
+  
+  makeThreeClippingPlane
 } from "../viewport/controlPoints";
 import type { ClippingPlaneConfig, ControlPointHandle } from "../viewport/controlPoints";
-import { clippingSectionFrameCorners } from "../viewport/rhino8";
 import type { ClippingSectionState } from "../viewport/rhino8";
 import {
   MAX_SMART_POINTS,
@@ -225,13 +224,13 @@ import {
   resolveSmartTrackPoint,
   smartPointKeyFor,
   smartTrackGuideSegmentPositions,
-  smartTrackHudLabel,
+  smartTrackHudLabel
 } from "../viewport/smartTrack";
 import type { SmartPoint, SmartTrackSnapResult } from "../viewport/smartTrack";
 import {
   bakeProceduralStudioEnvironment,
   isSupportedCadFilename,
-  shouldUseStudioEnvironment,
+  shouldUseStudioEnvironment
 } from "../viewport/studioEnv";
 import type { SelectionFilterState } from "./SelectionFilterBar";
 
@@ -3566,121 +3565,7 @@ export default function Viewport3D({
   useEffect(() => { referencePlanesRef.current?.update(referenceImages ?? []); }, [referenceImages]);
 
   useEffect(() => {
-    const model = modelRef.current;
-    if (!model) return;
-    const hidden = new Set(hiddenMeshIds);
-    const locked = new Set(lockedMeshIds);
-    const hiddenCurves = new Set(hiddenCurveIds);
-    const lockedCurves = new Set(lockedCurveIds);
-    const dimmed = new Set(dimmedMeshIds);
-
-    const pilotSlot=CAD_DISPLAY_PILOT&&rendererRef.current?cadPilotByRenderer?.get(rendererRef.current):undefined;
-    if(CAD_DISPLAY_PILOT&&pilotSlot){pilotSlot.curveSource=undefined;pilotSlot.pilot?.curves.replace();}
-    staticOrbitKey.current = {};
-    const edit=subObjectDragRef.current.edit;
-    const exactDrag=edit && "release" in edit && edit.isCurrent();
-    const exactPass=exactOrigins && standaloneScene && !result?.meshes.length && !result?.curves.length &&
-      !extraCurves.length && !faceMask.current && (!gumballDraggingRef.current || exactDrag) && !gumballSnapshotRef.current
-      ? exactMeshPass.begin(model) : undefined;
-    const meshes: TriMeshData[] = [...(result?.meshes ?? []), ...extraMeshes];
-    const curves: CurveData[] = [...(result?.curves ?? []), ...extraCurves];
-    const visibleCurves: CurveDisplayInput[] = [];
-    curves.forEach((curve, curveIndex) => {
-      if (!curve.points || curve.points.length < 2) return;
-      const curveId = curve.id || "curve_" + curveIndex;
-      if (hiddenCurves.has(curveId)) return;
-      const isLockedCurve = lockedCurves.has(curveId);
-      visibleCurves.push({
-        standalone: !!standaloneScene && extraCurves[curveIndex - (result?.curves.length ?? 0)] === curve,
-        curve,curveIndex,isLockedCurve,
-      });
-    });
-    const curvePlan = curveDisplay.begin(model,visibleCurves,
-      !exactPass && !!standaloneScene && !meshes.length && !result?.curves.length &&
-      !faceMask.current && !gumballDraggingRef.current && !gumballSnapshotRef.current);
-    if (!exactPass) {
-      exactMeshPass.clear();
-      for (const child of model.detachRootsFrom(curvePlan.prefix)) disposeObject(child);
-    }
-    const records: MeshRecord[] = [];
-    let idleIds: Set<string> | undefined = new Set();
-    const pass = createPreviewOrbitPass();
-
-    meshes.forEach((mesh, meshIndex) => {
-      if (hidden.has(mesh.id)) return;
-      records.push(
-        (exactPass?.build ?? buildSceneMesh)({
-          // Exact owner at this index; appended temporary meshes never qualify.
-          exactOrigin: exactOrigins?.get(mesh.id),
-          standalone: standaloneScene?.[meshIndex - (result?.meshes.length ?? 0)] === mesh,
-          model,
-          mesh,
-          meshIndex,
-          displayMode,
-          isLocked: locked.has(mesh.id),
-          isSelected: false,
-          dimmed: dimmed.has(mesh.id),
-          archProps: archPropsMapRef.current?.[mesh.id],
-          displayOverrides: optionsRef.current?.displayOverrides,
-          uvMapping: uvMappings?.[mesh.id],
-          mappingWidgetVisible,
-        }),
-      );
-      // Bind render identity at construction, even before opt-in. The front probe
-      // still authorizes a click only while the feature is enabled.
-      rectangleHitReceipts.current.bind(records[records.length-1].object,mesh);
-      // Classify once during rebuild, never scan the model from RAF.
-      if (idleIds) {
-        if (!records[records.length - 1].orbitEdge || idleIds.has(mesh.id)) idleIds = undefined;
-        else idleIds.add(mesh.id);
-      }
-      if (displayMode === "shaded" && result?.meshes[meshIndex] === mesh &&
-          !locked.has(mesh.id) && !dimmed.has(mesh.id)) {
-        pass.track(mesh, records[records.length - 1].object.material, archPropsMapRef.current?.[mesh.id]);
-      }
-    });
-    exactPass?.finish();
-    denseOrbit.current = createDenseOrbitPass(records);
-    previewOrbit.current = pass;
-
-    const curveRecords = curvePlan.build();
-    const pickCurves = curveRecords.filter(record => !lockedCurves.has(record.id)).map(record => record.object);
-
-    if (faceMask.current) cancelFaceDrag();
-    recordsRef.current = records;
-    const idleCurveIds = standaloneScene && !meshes.length && !result?.curves.length &&
-      visibleCurves.length === curves.length && curveRecords.length === curves.length
-      ? certifyIdleCurveIds(visibleCurves) : undefined;
-    idleMeshIds.current = idleIds;
-    // Only the simple static model used by the orbit-edge pass is certified:
-    // no authored/exact/preview mix, extra lights, anchored or edited meshes.
-    sunOrbitModel.current = !!idleIds && !exactOrigins && !result?.meshes.length &&
-      !result?.curves.length && !extraCurves.length;
-    curveRecordsRef.current = curveRecords;
-    pickCurvesRef.current = pickCurves;
-    updateMeshSelection.current = selectionUpdater(records);
-    if(CAD_DISPLAY_PILOT&&pilotSlot&&pilotSlot.state!=="retired"&&idleCurveIds&&idleCurveIds.size>=512&&standaloneScene&&
-        !hiddenCurves.size&&!lockedCurves.size&&!exactOrigins&&!gumballDraggingRef.current&&!gumballSnapshotRef.current){
-      pilotSlot.curveSource={model,inputs:visibleCurves,records:curveRecords};
-      pilotSlot.pilot?.curves.replace(pilotSlot.curveSource);
-    }
-    const paintCurveSelection = selectionUpdater(curveRecords);
-    updateCurveSelection.current = ids => {
-      paintCurveSelection(ids);
-      if(CAD_DISPLAY_PILOT&&pilotSlot&&pilotSlot.state!=="retired"){
-        pilotSlot.selection=ids;
-        pilotSlot.pilot?.curves.applySelection(ids);
-      }
-      appliedIdleCurveSelection.current = idleCurveSelectionStamp(idleCurveIds, ids);
-    };
-    updateMeshSelection.current(selectedRef.current);
-    updateCurveSelection.current(selectedCurveRef.current);
-    /* Fresh materials must inherit the live section cut immediately. */
-    applyClippingToModel();
-
-    /* U1c Bug #3: no auto-zoom on draw/create — the camera stays where
-       the user left it; ZE / ZS / Showcase load (fitSignal) and the
-       manual Fit buttons are the only things that re-fit the panes. */
+    syncModelGeometry({ CAD_DISPLAY_PILOT, cadPilotByRenderer, applyClippingToModel, exactMeshPass, denseOrbit, previewOrbit, curveDisplay, rectangleHitReceipts, selectionUpdater, standaloneScene, sunOrbitModel, cancelFaceDrag, faceMask, modelRef, rendererRef, recordsRef, curveRecordsRef, pickCurvesRef, selectedRef, selectedCurveRef, staticOrbitKey, subObjectDragRef, gumballDraggingRef, gumballSnapshotRef, archPropsMapRef, optionsRef, idleCurveSelectionStamp, idleMeshIds, appliedIdleCurveSelection, result, extraMeshes, extraCurves, hiddenMeshIds, lockedMeshIds, hiddenCurveIds, lockedCurveIds, dimmedMeshIds, displayMode, uvMappings, mappingWidgetVisible, exactOrigins, updateCurveSelection, updateMeshSelection });
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [
     result,
@@ -3709,41 +3594,13 @@ export default function Viewport3D({
   /* Analysis overlays (CurvatureGraph / Dir / ShowEdges) live in their own
      scene group, so display-mode and model rebuilds never wipe them. */
   useEffect(() => {
-    const scene = sceneRef.current;
-    if (!scene) return;
-    if (!analysisOverlays.curvatureGraph && !analysisOverlays.dir && !analysisOverlays.nakedEdges) {
-      return;
-    }
-    const hidden = new Set(hiddenMeshIds);
-    const meshes = [...(result?.meshes ?? []), ...extraMeshes].filter((mesh) => !hidden.has(mesh.id));
-    if (meshes.length === 0) return;
-    const group = new THREE.Group();
-    group.name = "analysisOverlays";
-    if (analysisOverlays.nakedEdges) group.add(buildNakedEdgeOverlay(meshes));
-    if (analysisOverlays.curvatureGraph) group.add(buildCurvatureGraphOverlay(meshes));
-    if (analysisOverlays.dir) group.add(buildDirOverlay(meshes, { flip: analysisOverlays.dirFlip }));
-    scene.add(group);
-    analysisOverlayGroupRef.current = group;
-    return () => {
-      scene.remove(group);
-      disposeObject(group);
-      if (analysisOverlayGroupRef.current === group) analysisOverlayGroupRef.current = null;
-    };
+    return syncAnalysisOverlays({ sceneRef, analysisOverlayGroupRef, result, extraMeshes, hiddenMeshIds, analysisOverlays });
   }, [result, extraMeshes, hiddenMeshIds, analysisOverlays]);
 
   /* Rhino 6 scene lights: real Three.js lights + wireframe gizmos in their
      own scene group so model rebuilds never wipe them. */
   useEffect(() => {
-    const scene = sceneRef.current;
-    if (!scene || !sceneLights || sceneLights.length === 0) return;
-    const group = buildSceneLightsGroup(sceneLights, { selectedLightId });
-    lightsGroupRef.current = group;
-    scene.add(group);
-    return () => {
-      scene.remove(group);
-      disposeObject(group);
-      if (lightsGroupRef.current === group) lightsGroupRef.current = null;
-    };
+    return syncSceneLights({ sceneRef, lightsGroupRef, sceneLights, selectedLightId });
   }, [sceneLights, selectedLightId]);
 
   /* Drafting annotations (dimensions, leaders, text, dots, hatches, revclouds)
@@ -3756,118 +3613,7 @@ export default function Viewport3D({
 
   /* Osnap candidates: ordinary scenes still use the original synchronous effect. */
   useEffect(() => {
-    const lease=packedProofRead.current?.()??null;
-    const sameLegacy=(active:PackedSnapLease)=>{
-      const old=packedProofLegacy.current;
-      return !!old&&old.session===active.session&&old.geometryRevision===active.geometryRevision&&
-        old.visibility===active.visibility&&old.visibilityRevision===active.visibilityRevision;
-    };
-    const buildLegacy=()=>{
-      const meshes: TriMeshData[] = [...(result?.meshes ?? []), ...extraMeshes];
-      const curves: CurveData[] = [...(result?.curves ?? []), ...extraCurves];
-      snapCandidatesRef.current = buildSnapCandidates(
-        meshes,curves,new Set(hiddenMeshIds),new Set(hiddenCurveIds),
-      );
-      snapSegmentsRef.current = buildCurveSegments(curves,new Set(hiddenCurveIds));
-      packedProofLegacy.current=lease&&lease.visibility===hiddenCurveIds&&lease.curves===extraCurves&&
-        !result?.meshes?.length&&!result?.curves?.length&&!extraMeshes.length?lease:null;
-    };
-    if(!lease||!packedProofSupports||lease.visibility!==hiddenCurveIds||lease.curves!==extraCurves){
-      if(packedMixedHeld.current){
-        packedMixedHeld.current.cancel();packedMixedHeld.current=null;setPackedProofStatus(null);
-      }
-      if(packedProofHeld.current){
-        // A new document drops authority immediately; an old eligible
-        // document/view can retain a ready cache without being queried here.
-        if(!lease){packedProofHeld.current.close();packedProofHeld.current=null;}
-        else packedProofHeld.current.route({...packedProofScope.current,enabled:false});
-        setPackedProofStatus(null);
-      }
-      buildLegacy();
-      return;
-    }
-    const mixed=packedMixedSource.current;
-    if(mixed){
-      packedProofHeld.current?.close();packedProofHeld.current=null;
-      const host=packedMixedHeld.current??(packedMixedHeld.current=new PackedMixedCadHost(
-        ()=>packedMixedSource.current?.read()??null,sameLegacy,createPackedMixedCadBrowserTransport));
-      // Keep the existing object snap semantics. Index work is independent of real
-      // object snaps being off; a pointer reads the actual aid and scope.
-      const scope={...packedProofScope.current,osnapEnabled:true,command:"Line" as const,gridSnap:false};
-      if(!host.prepare("1",scope,mixed.receipt)){
-        if(!sameLegacy(lease))buildLegacy();
-        setPackedProofStatus(null);
-        return;
-      }
-      const stop=new AbortController();
-      let timer:number|undefined;
-      const schedule=(drive:()=>void)=>{
-        const scheduler=(window as unknown as {scheduler?:{postTask?:(task:()=>void,
-          options:{priority:"background";signal:AbortSignal})=>Promise<unknown>}}).scheduler;
-        if(scheduler?.postTask&&host.workStage()!=="worker"){
-          void scheduler.postTask(drive,{priority:"background",signal:stop.signal}).catch(()=>{});
-        }else timer=window.setTimeout(drive,host.workStage()==="worker"?8:4);
-      };
-      const drive=()=>{
-        const live=packedProofRead.current?.();
-        if(stop.signal.aborted)return;
-        if(packedMixedSource.current?.receipt!==mixed.receipt||!live||
-            live.session!==lease.session||live.geometryRevision!==lease.geometryRevision||
-            live.visibility!==lease.visibility||live.visibilityRevision!==lease.visibilityRevision){
-          setPackedProofStatus(null);return;
-        }
-        const route=host.route("1",scope);
-        if(route.route==="packed"){setPackedProofStatus("ready");return;}
-        if(host.needsExactLegacy()){
-          if(!sameLegacy(lease))buildLegacy();
-          setPackedProofStatus(null);return;
-        }
-        setPackedProofStatus(route.route==="waiting"?"preparing":null);
-        host.step();
-        schedule(drive);
-      };
-      // Do not pack in React's paint/update turn.
-      setPackedProofStatus(sameLegacy(lease)?null:"preparing");
-      schedule(drive);
-      return ()=>{stop.abort();if(timer!==undefined)window.clearTimeout(timer);};
-    }
-    if(packedMixedHeld.current){packedMixedHeld.current.cancel();packedMixedHeld.current=null;}
-    const owner=packedProofHeld.current??(packedProofHeld.current=new PackedCadSnapLifecycle(
-      ()=>packedProofRead.current?.()??null,sameLegacy,createPackedCadBrowserTransport(),
-    ));
-    // Preparing a geometry index is independent of whether object snaps are temporarily off.
-    // Pointer evaluation, unlike this schedule, always respects the real Osnap toggle.
-    const scope={...packedProofScope.current,osnapEnabled:true};
-    const stage=owner.start(scope,{lease,curves:extraCurves,hiddenIds:new Set(hiddenCurveIds),editableLinesOnly:true});
-    let timer:number|undefined;
-    const drive=()=>{
-      const live=packedProofRead.current?.();
-      const route=owner.route(scope);
-      // A pending timer can run between the project mutation and React's
-      // effect cleanup. Neither old geometry nor its UI may be republished.
-      if(!live||live.session!==lease.session||live.geometryRevision!==lease.geometryRevision||
-          live.visibility!==lease.visibility||live.visibilityRevision!==lease.visibilityRevision){
-        setPackedProofStatus(null);
-        return;
-      }
-      if(route.route==="packed"){
-        setPackedProofStatus("ready");
-        return;
-      }
-      if(route.route==="blocked"&&route.requestMatchingLegacy){
-        buildLegacy();setPackedProofStatus(null);return;
-      }
-      if(route.route==="blocked")setPackedProofStatus("preparing");
-      else setPackedProofStatus(null);
-      const next=owner.step(512,2);
-      if(next.stage==="legacy"&&route.route==="legacy"){setPackedProofStatus(null);return;}
-      timer=window.setTimeout(drive,4);
-    };
-    if(stage==="legacy"||stage==="stale"){
-      if(!sameLegacy(lease))buildLegacy();
-      setPackedProofStatus(null);
-    }else drive();
-    return ()=>{if(timer!==undefined)window.clearTimeout(timer);};
+    return syncOsnapCandidates({ snapCandidatesRef, snapSegmentsRef, packedMixedHeld, packedMixedSource, packedProofHeld, packedProofLegacy, packedProofRead, packedProofScope, packedProofSupports, setPackedProofStatus, result, extraMeshes, extraCurves, hiddenMeshIds, hiddenCurveIds });
   }, [result, extraMeshes, extraCurves, hiddenMeshIds, hiddenCurveIds,packedProofDocument,packedProofSupports,packedProofKinds,packedMixedReceipt]);
 
   /* Live ClippingPlane: push axis/position/flip onto every model material
@@ -3875,290 +3621,20 @@ export default function Viewport3D({
      Wave R8-1B: named ClippingSections get amber frames (+ live drawing
      curves when showDrawing) and also apply as material clipping planes. */
   useEffect(() => {
-    const scene = sceneRef.current;
-    applyClippingToModel();
-    if (clipGizmoGroupRef.current) {
-      if (scene) scene.remove(clipGizmoGroupRef.current);
-      disposeObject(clipGizmoGroupRef.current);
-      clipGizmoGroupRef.current = null;
-    }
-    if (clippingSectionsGroupRef.current) {
-      if (scene) scene.remove(clippingSectionsGroupRef.current);
-      disposeObject(clippingSectionsGroupRef.current);
-      clippingSectionsGroupRef.current = null;
-    }
-    if (!scene) return;
-    if (clippingPlane?.enabled) {
-      const gizmo = buildClippingPlaneGizmo(clippingPlane, clippingExtent());
-      scene.add(gizmo);
-      clipGizmoGroupRef.current = gizmo;
-    }
-    const visibleSections = (clippingSections ?? []).filter((s) => s.visible);
-    if (visibleSections.length > 0) {
-      const group = new THREE.Group();
-      group.name = "RhinoClippingSections";
-      const extent = clippingExtent();
-      for (const section of visibleSections) {
-        const color = section.selected ? 0xffc400 : 0xff8c42;
-        const corners = clippingSectionFrameCorners(section, extent).map(
-          (p) => new THREE.Vector3(p.x, p.y, p.z),
-        );
-        const frame = new THREE.LineLoop(
-          new THREE.BufferGeometry().setFromPoints(corners),
-          new THREE.LineBasicMaterial({
-            color,
-            transparent: true,
-            opacity: 0.95,
-            depthTest: false,
-            clippingPlanes: [],
-          }),
-        );
-        frame.name = `clipping_section_frame_${section.id}`;
-        frame.renderOrder = 26;
-        group.add(frame);
-        const origin = new THREE.Vector3(section.origin.x, section.origin.y, section.origin.z);
-        const xAxis = new THREE.Vector3(section.xAxis.x, section.xAxis.y, section.xAxis.z);
-        const yAxis = new THREE.Vector3(section.yAxis.x, section.yAxis.y, section.yAxis.z);
-        const normal = new THREE.Vector3(section.normal.x, section.normal.y, section.normal.z);
-        const basis = new THREE.Matrix4().makeBasis(xAxis, yAxis, normal);
-        const fill = new THREE.Mesh(
-          new THREE.PlaneGeometry(extent, extent),
-          new THREE.MeshBasicMaterial({
-            color,
-            transparent: true,
-            opacity: 0.08,
-            depthWrite: false,
-            side: THREE.DoubleSide,
-            depthTest: false,
-            clippingPlanes: [],
-          }),
-        );
-        fill.name = `clipping_section_fill_${section.id}`;
-        fill.applyMatrix4(basis);
-        fill.position.copy(origin);
-        fill.renderOrder = 25;
-        group.add(fill);
-        /* Live linked drawing curves (ClippingDrawings), never clipped. */
-        if (section.showDrawing) {
-          for (const curve of section.cutCurves) {
-            if (!curve.points || curve.points.length < 2) continue;
-            const pts = curve.points.map((p) => new THREE.Vector3(p.x, p.y, p.z));
-            const geo = new THREE.BufferGeometry().setFromPoints(pts);
-            const line = curve.closed
-              ? new THREE.LineLoop(
-                  geo,
-                  new THREE.LineBasicMaterial({
-                    color: 0xff5a5a,
-                    transparent: true,
-                    opacity: 0.95,
-                    depthTest: false,
-                    clippingPlanes: [],
-                  }),
-                )
-              : new THREE.Line(
-                  geo,
-                  new THREE.LineBasicMaterial({
-                    color: 0xff5a5a,
-                    transparent: true,
-                    opacity: 0.95,
-                    depthTest: false,
-                    clippingPlanes: [],
-                  }),
-                );
-            line.name = `clipping_drawing_${section.id}`;
-            line.renderOrder = 27;
-            group.add(line);
-          }
-        }
-      }
-      scene.add(group);
-      clippingSectionsGroupRef.current = group;
-    }
-    // eslint-disable-next-line react-hooks/exhaustive-deps
+    syncClippingOverlays({ applyClippingToModel, sceneRef, clipGizmoGroupRef, clippingSectionsGroupRef, clippingPlane, clippingSections, clippingExtent });
   }, [clippingPlane, clippingSections, result, extraMeshes, extraCurves]);
 
   /* PointsOn overlay: white-square grips (+ dashed control polygon) for the
      selected curves / SubDs, rebuilt on data or selection ticks. */
   useEffect(() => {
-    const scene = sceneRef.current;
-    if (pointsOnGroupRef.current) {
-      if (scene) scene.remove(pointsOnGroupRef.current);
-      disposeObject(pointsOnGroupRef.current);
-      pointsOnGroupRef.current = null;
-    }
-    gripHandlesRef.current = [];
-    hoverGripMeshRef.current = null;
-    if (!pointsOn) {
-      if (gripDragRef.current) finishGripDrag();
-      activeGripRef.current = null;
-      return;
-    }
-    if (!scene) return;
-    const hidden = new Set(hiddenCurveIds);
-    const curves = [...(result?.curves ?? []), ...extraCurves].filter(
-      (c, idx) => !hidden.has(c.id || `curve_${idx}`),
-    );
-    const { group, handles } = buildControlPointOverlay(
-      curves,
-      new Set(selectedCurveIds),
-      subdControlPoints ?? {},
-      new Set(selectedMeshIds),
-      activeGripRef.current,
-    );
-    scene.add(group);
-    pointsOnGroupRef.current = group;
-    gripHandlesRef.current = handles;
-    refreshGripColors();
-    // eslint-disable-next-line react-hooks/exhaustive-deps
+    syncControlPointsOverlay({ finishGripDrag, refreshGripColors, sceneRef, pointsOnGroupRef, gripHandlesRef, gripDragRef, activeGripRef, hoverGripMeshRef, result, extraCurves, hiddenCurveIds, selectedMeshIds, selectedCurveIds, pointsOn, subdControlPoints });
   }, [pointsOn, result, extraCurves, selectedCurveIds, selectedMeshIds, subdControlPoints, hiddenCurveIds]);
 
   /* Live rubber-band preview: curves / ghost meshes / guides / markers.
      The 3D pick-point marker (pick_point_*) survives preview rebuilds so
      the hovered landing point never flickers/disappears between moves. */
   useEffect(() => {
-    const group = previewGroupRef.current;
-    if (!group) return;
-    for (const child of [...group.children]) {
-      if (child.name.startsWith("pick_point_")) continue;
-      group.remove(child);
-      disposeObject(child);
-    }
-    if (!interactivePreview) return;
-
-    (interactivePreview.curves ?? []).forEach((curve, ci) => {
-      if (!curve.points || curve.points.length < 2) return;
-      const pts = curve.points.map((p) => new THREE.Vector3(p.x, p.y, p.z));
-      const geo = new THREE.BufferGeometry().setFromPoints(pts);
-      const mat = new THREE.LineBasicMaterial({
-        color: referenceCue ? PENCIL_REFERENCE_COLOR : pencilColorAxis === null ? 0x38bdf8 : PENCIL_AXIS_COLORS[pencilColorAxis],
-        transparent: true,
-        opacity: 0.98,
-        depthTest: false,
-      });
-      const line =
-        curve.closed && pts.length > 2 ? new THREE.LineLoop(geo, mat) : new THREE.Line(geo, mat);
-      line.name = `preview_curve_${ci}`;
-      line.renderOrder = 10;
-      group.add(line);
-    });
-
-    (interactivePreview.meshes ?? []).forEach((mesh, mi) => {
-      if (!mesh.positions || mesh.positions.length === 0) return;
-      const geo = new THREE.BufferGeometry();
-      const pos = new Float32Array(mesh.positions.length * 3);
-      mesh.positions.forEach((p, i) => {
-        pos[i * 3] = p[0];
-        pos[i * 3 + 1] = p[1];
-        pos[i * 3 + 2] = p[2];
-      });
-      geo.setAttribute("position", new THREE.BufferAttribute(pos, 3));
-      if (mesh.normals && mesh.normals.length === mesh.positions.length && mesh.normals.length > 0) {
-        const nor = new Float32Array(mesh.normals.length * 3);
-        mesh.normals.forEach((n, i) => {
-          nor[i * 3] = n[0];
-          nor[i * 3 + 1] = n[1];
-          nor[i * 3 + 2] = n[2];
-        });
-        geo.setAttribute("normal", new THREE.BufferAttribute(nor, 3));
-      } else {
-        geo.computeVertexNormals();
-      }
-      if (mesh.indices && mesh.indices.length > 0) geo.setIndex(mesh.indices.slice());
-      geo.computeBoundingBox();
-      geo.computeBoundingSphere();
-
-      const mat = new THREE.MeshStandardMaterial({
-        color: 0x38bdf8,
-        roughness: 0.38,
-        metalness: 0.06,
-        transparent: true,
-        opacity: 0.28,
-        depthWrite: false,
-        side: THREE.DoubleSide,
-      });
-      const previewMesh = new THREE.Mesh(geo, mat);
-      previewMesh.name = `preview_mesh_${mi}`;
-      previewMesh.renderOrder = 9;
-      group.add(previewMesh);
-
-      const eMat = new THREE.LineBasicMaterial({
-        color: 0x7dd3fc,
-        transparent: true,
-        opacity: 0.95,
-        depthTest: false,
-      });
-      let edgeGeo: THREE.BufferGeometry;
-      if (mesh.edges && mesh.edges.length >= 2) {
-        const ePos = new Float32Array(mesh.edges.length * 3);
-        mesh.edges.forEach((p, i) => {
-          ePos[i * 3] = p[0];
-          ePos[i * 3 + 1] = p[1];
-          ePos[i * 3 + 2] = p[2];
-        });
-        edgeGeo = new THREE.BufferGeometry();
-        edgeGeo.setAttribute("position", new THREE.BufferAttribute(ePos, 3));
-      } else {
-        edgeGeo = new THREE.EdgesGeometry(geo, 30);
-      }
-      const edges = new THREE.LineSegments(edgeGeo, eMat);
-      edges.name = `preview_mesh_${mi}__edges`;
-      edges.renderOrder = 11;
-      group.add(edges);
-    });
-
-    (interactivePreview.guideLines ?? []).forEach((guide, gi) => {
-      const from = new THREE.Vector3(guide.from[0], guide.from[1], guide.from[2]);
-      const to = new THREE.Vector3(guide.to[0], guide.to[1], guide.to[2]);
-      if (from.distanceToSquared(to) < 1e-12) return;
-      const geo = new THREE.BufferGeometry().setFromPoints([from, to]);
-      const guideColor = referenceCue ? new THREE.Color(PENCIL_REFERENCE_COLOR)
-        : pencilColorAxis === null ? new THREE.Color(guide.color ?? 0xf5b93d)
-        : new THREE.Color(PENCIL_AXIS_COLORS[pencilColorAxis]);
-      const isDashed = guide.dashed !== false;
-      let mat: THREE.Material;
-      if (isDashed) {
-        const len = from.distanceTo(to);
-        const dash = THREE.MathUtils.clamp(len / 14, 0.25, 1.6);
-        mat = new THREE.LineDashedMaterial({
-          color: guideColor,
-          transparent: true,
-          opacity: 0.92,
-          depthTest: false,
-          dashSize: dash,
-          gapSize: dash * 0.62,
-        });
-      } else {
-        mat = new THREE.LineBasicMaterial({
-          color: guideColor,
-          transparent: true,
-          opacity: 0.92,
-          depthTest: false,
-        });
-      }
-      const line = new THREE.Line(geo, mat);
-      line.name = `preview_guide_${gi}`;
-      line.renderOrder = 10;
-      if (isDashed) line.computeLineDistances();
-      group.add(line);
-    });
-
-    const markers = interactivePreview.markers ?? [];
-    if (markers.length > 0) {
-      const pts = markers.map((m) => new THREE.Vector3(m[0], m[1], m[2]));
-      const geo = new THREE.BufferGeometry().setFromPoints(pts);
-      const mat = new THREE.PointsMaterial({
-        color: 0xe0f7ff,
-        size: 7,
-        sizeAttenuation: false,
-        transparent: true,
-        opacity: 0.98,
-        depthTest: false,
-      });
-      const points = new THREE.Points(geo, mat);
-      points.name = "preview_markers";
-      points.renderOrder = 12;
-      group.add(points);
-    }
+    syncInteractivePreview({ previewGroupRef, interactivePreview, pencilColorAxis, referenceCue });
   }, [interactivePreview, pencilColorAxis, referenceCue?.kind]);
 
   /* Live RhinoOptionsState: dynamic grid rebuild from options.grid */
@@ -4257,112 +3733,7 @@ export default function Viewport3D({
   const techBgOpt = resolvedOptions.displayOverrides?.technicalBgColor;
   const penPaperOpt = resolvedOptions.displayOverrides?.penPaperColor;
   useEffect(() => {
-    const renderer = rendererRef.current;
-    const scene = sceneRef.current;
-    const opts = optionsRef.current;
-    const isRendered = displayMode === "rendered";
-    const isArctic = displayMode === "arctic";
-    const isShadowMode =
-      isRendered || isArctic || displayMode === "concept" || displayMode === "shaded";
-    const shadowsEnabled = shadowsEnabledOpt ?? true;
-    const inSketchUp = interactionProfile === "sketchup";
-    const fixedShading = inSketchUp && !shadowsEnabled && !traySunShadingOpt;
-    const shadowMapSz = gfxQuality.shadowMapSize;
-    if (renderer) {
-      renderer.shadowMap.enabled = isShadowMode;
-      renderer.shadowMap.type = THREE.PCFSoftShadowMap;
-      /* Gentle highlight roll-off for Rendered and Shaded only (analysis/vertex modes keep NoToneMapping) */
-      renderer.toneMapping = isRendered || displayMode === "shaded" ? THREE.ACESFilmicToneMapping : THREE.NoToneMapping;
-      renderer.toneMappingExposure = finiteOr(exposureOpt, 1) > 0 ? finiteOr(exposureOpt, 1) : 1;
-    }
-    if (scene) {
-      /* Q-10B: restrained, neutral PMREM balance so additive env + lights don't blow out */
-      scene.environmentIntensity = displayMode === "rendered" ? 0.7 : displayMode === "shaded" ? 0.55 : 1;
-      if (displayMode === "arctic") {
-        scene.background = parseColorSafe("#e8ecf1", 0xe8ecf1);
-      } else if (displayMode === "technical") {
-        scene.background = parseColorSafe(techBgOpt || opts?.displayOverrides?.technicalBgColor || "#f3f5f8", 0xf3f5f8);
-      } else if (displayMode === "pen") {
-        scene.background = parseColorSafe(penPaperOpt || opts?.displayOverrides?.penPaperColor || "#f6f1e6", 0xf6f1e6);
-      } else if (displayMode === "artistic") {
-        /* Warm parchment paper */
-        scene.background = parseColorSafe("#f3ead8", 0xf3ead8);
-      } else if (displayMode === "monochrome") {
-        /* Pure architectural crisp-white paper */
-        scene.background = parseColorSafe("#f8f9fb", 0xf8f9fb);
-      } else if (displayMode === "concept") {
-        /* Rhino 9 Concept: crisp soft blue-gray architectural sky */
-        scene.background = parseColorSafe(CONCEPT_SKY, 0xdce6f0);
-      } else {
-        const trayColor=sketchUpTrayBackground(opts,interactionProfile,displayMode);
-        scene.background = parseColorSafe(trayColor || bgTopOpt || "#191c22", 0x191c22);
-      }
-    }
-    const key = keyLightRef.current;
-    const { cx, cy, minZ, radius } = sceneBounds;
-    const half = Math.max(45, radius * 1.25);
-    if (key) {
-      const el = THREE.MathUtils.degToRad(fixedShading ? 50 : finiteOr(sunElevationDeg, 50));
-      const az = THREE.MathUtils.degToRad(fixedShading ? -35 : finiteOr(sunAzimuthDeg, -35));
-      const fit = sunFrustum(radius, minZ, sceneBounds.maxZ, el);
-      const { r, targetZ } = fit;
-      key.position.set(
-        cx + r * Math.cos(el) * Math.cos(az),
-        cy + r * Math.cos(el) * Math.sin(az),
-        targetZ + r * Math.sin(el),
-      );
-      key.target.position.set(cx, cy, targetZ);
-      key.target.updateMatrixWorld(true);
-      key.castShadow = isShadowMode && shadowsEnabled && shadowMapSz > 0;
-      key.shadow.camera.left = -fit.half;
-      key.shadow.camera.right = fit.half;
-      key.shadow.camera.top = fit.half;
-      key.shadow.camera.bottom = -fit.half;
-      key.shadow.camera.near = fit.near;
-      key.shadow.camera.far = fit.far;
-      key.shadow.bias = -0.0004;
-      key.shadow.normalBias = Math.max(0.03, half * 0.0009);
-      if (shadowMapSz > 0 && (key.shadow.mapSize.x !== shadowMapSz || key.shadow.mapSize.y !== shadowMapSz)) {
-        key.shadow.mapSize.set(shadowMapSz, shadowMapSz);
-        if (key.shadow.map) { key.shadow.map.dispose(); key.shadow.map = null; }
-      }
-      key.shadow.camera.updateProjectionMatrix();
-      const style=(inSketchUp && trayLightOpt) || envStyleOpt;
-      const envDim=style === "overcast" ? 0.55 : style === "sky" ? 1.15 : 1;
-      key.intensity = isShadowMode
-        ? finiteOr(sunIntensityOpt, 3) * envDim
-        : isRendered ? 3.0 : 2.4;
-    }
-    if (ambientRef.current) {
-      ambientRef.current.intensity = isShadowMode
-        ? finiteOr(ambientIntensityOpt, displayMode === "rendered" ? 0.5 : 0.35)
-        : 0.35;
-    }
-    if (hemiRef.current) {
-      hemiRef.current.intensity =
-        displayMode === "arctic"
-          ? 1.25
-          : displayMode === "concept"
-            ? 1.15
-            : displayMode === "monochrome"
-            ? 0.8
-            : displayMode === "artistic"
-              ? 0.95
-              : displayMode === "technical" || displayMode === "pen"
-                ? 0.9
-                : displayMode === "shaded"
-                  ? 0.85
-                  : 1.05;
-    }
-    if (shadowCatcherRef.current) {
-      const catcher = shadowCatcherRef.current;
-      catcher.position.set(cx, cy, Math.min(-0.01, minZ - 0.02));
-      const catcherScale = Math.max(1, (half * 4) / 600);
-      catcher.scale.set(catcherScale, catcherScale, 1);
-      (catcher.material as THREE.ShadowMaterial).opacity =
-        displayMode === "shaded" ? 0.16 : displayMode === "concept" ? 0.2 : 0.26;
-      catcher.visible = isShadowMode && shadowsEnabled && shadowMapSz > 0 && (groundShadowOpt ?? true);
-    }
+    syncLightingAndEnvironment({ ambientRef, hemiRef, keyLightRef, shadowCatcherRef, sceneRef, rendererRef, optionsRef, displayMode, gfxQuality, interactionProfile, sceneBounds, ambientIntensityOpt, bgTopOpt, envStyleOpt, exposureOpt, groundShadowOpt, penPaperOpt, shadowsEnabledOpt, sunAzimuthDeg, sunElevationDeg, sunIntensityOpt, techBgOpt, trayLightOpt, traySunShadingOpt });
   }, [
     displayMode,
     sunElevationDeg,
@@ -4440,52 +3811,7 @@ export default function Viewport3D({
   /* Sub-object highlight overlay: amber fill offset along normal, boundary, normal arrow. */
   const subObjectColorOpt = resolvedOptions.appearance?.subObjectColor;
   useEffect(() => {
-    const group = subObjectGroupRef.current;
-    if (!group) return;
-    while (group.children.length > 0) {
-      const child = group.children[0];
-      group.remove(child);
-      disposeObject(child);
-    }
-    const color = subObjectColorOpt || optionsRef.current?.appearance.subObjectColor || "#ffae00";
-    const bySource = new Map<TriMeshData, PhysicalEdgePick[]>();
-    for (const pick of physicalEdgeSelection ?? []) {
-      if (meshesDataRef.current.get(pick.source.id) !== pick.source) continue;
-      const previous = bySource.get(pick.source);
-      if (previous) previous.push(pick);
-      else bySource.set(pick.source, [pick]);
-    }
-    for (const picks of bySource.values()) {
-      // Render-relative coordinates preserve short edges at survey-scale offsets.
-      const origin = picks[0]!.a;
-      const geometry = new LineSegmentsGeometry().setPositions(picks.flatMap(({a, b}) =>
-        [a, b].flatMap(point => point.map((value, index) => value - origin[index]!))));
-      const line = new LineSegments2(geometry, new LineMaterial({color, linewidth:3, depthTest:false, depthWrite:false}));
-      line.position.set(...origin);
-      line.renderOrder=35;group.add(line);
-    }
-    for (const sub of [subObjectSelection, ...(nativeSubDSelection ?? [])]) {
-      if (!sub) continue;
-      const mesh = meshesDataRef.current.get(sub.meshId);
-      if (!mesh) continue;
-      const drag=subObjectDragRef.current.edit;
-      // Replacement triangles need not have the original indexing.
-      if(drag && "release" in drag && drag.source!==mesh) continue;
-      const points = sub.controlPath?.map(p => new THREE.Vector3(...p)) ?? [];
-      if (sub.kind === "edge" && points.length > 1) {
-        const geometry = new LineGeometry().setPositions(points.flatMap(p=>p.toArray()));
-        const line = new Line2(geometry, new LineMaterial({
-          color:sub.chainSeed ? "#00ffff" : color, linewidth:sub.chainSeed ? 5 : 3,
-          transparent:true, depthTest:false, depthWrite:false,
-        }));
-        line.renderOrder=sub.chainSeed ? 36 : 35;group.add(line);
-      } else if (sub.kind === "vertex" && points.length) {
-        const dot=new THREE.Points(new THREE.BufferGeometry().setFromPoints(points),
-          new THREE.PointsMaterial({color,size:8,sizeAttenuation:false,depthTest:false}));
-        dot.renderOrder=35;group.add(dot);
-      } else buildSubObjectHighlight(group,mesh,sub,color,
-        exactOrigins?.get(mesh.id));
-    }
+    syncSubObjectHighlights({ meshesDataRef, subObjectDragRef, subObjectGroupRef, optionsRef, subObjectSelection, nativeSubDSelection, physicalEdgeSelection, subObjectColorOpt, exactOrigins });
   }, [subObjectSelection, nativeSubDSelection, physicalEdgeSelection, result, extraMeshes, subObjectColorOpt, exactOrigins]);
 
   /* ================================================================== */
