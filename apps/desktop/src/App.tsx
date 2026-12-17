@@ -244,9 +244,9 @@ import { useExactPreview } from "./app/rhino/useExactPreview";
 import { lockFacePlane } from "./rhino/facePlane";
 import { makeRectangleSurface } from "./core/geometry/rectangleSurface";
 import { makeCircleSurface } from "./core/geometry/circleSurface";
-import type { createSketchRectangleRegionStore } from "./app/rhino/sketchRectangleRegionStore";
+import { createSketchRectangleRegionStore } from "./app/rhino/sketchRectangleRegionStore";
 import { createSketchRectanglePicker } from "./app/rhino/sketchRectanglePicker";
-import type { createSketchRectangleDividerEditor } from "./app/sketchRectangleDividerEdit";
+import { createSketchRectangleDividerEditor } from "./app/sketchRectangleDividerEdit";
 import { captureFacePick, editableFaceSource, type PushPullEdit } from "./app/rhino/pushPullEdit";
 import { armSketchPushPull } from "./app/rhino/sketchPushPull";
 import { armSketchExactBoxPull, sketchExactBoxTarget } from "./app/rhino/sketchExactBoxPull";
@@ -386,7 +386,7 @@ import {
   MESH_COLORS,
   PRIMITIVE_KINDS,
 } from "./app/constants";
-import { copyTranslationUsage, explicitCopyTranslation, namedTranslation } from "./rhino/namedTranslation";
+import { copyTranslationUsage, explicitCopyTranslation, explicitMoveTranslation, moveTranslationUsage } from "./rhino/namedTranslation";
 import {
   clone,
   collectArgPoints,
@@ -7093,13 +7093,12 @@ export default function App() {
         switch (name) {
           case "Move":
           case "Copy": {
-            const named = name==="Copy" ? explicitCopyTranslation(parsed.rawArgs) : namedTranslation(parsed.rawArgs);
-            if (named === null) {
-              log("error", name==="Copy" ? copyTranslationUsage(rhinoOptionsRef.current.appearance.language==="zh-CN")
-                : name + ": expected Delta=x,y,z (m by default; mm, cm, m, ft, in allowed).");
+            const delta = name === "Copy" ? explicitCopyTranslation(parsed.rawArgs) : explicitMoveTranslation(parsed.rawArgs);
+            if (delta === null) {
+              const zh = rhinoOptionsRef.current.appearance.language === "zh-CN";
+              log("error", name === "Copy" ? copyTranslationUsage(zh) : moveTranslationUsage(zh));
               return;
             }
-            const delta = named ?? vec(["Delta", "Offset", "Vector", "Step"], [10, 0, 0]);
             affine = { translate: delta };
             fn = (m) => transformMeshLocal(m, affine!);
             if (name === "Copy") mode = "copy";
@@ -10688,26 +10687,8 @@ export default function App() {
   const startSketchPullFromToolbar = useCallback(() => sketchPullViewport.current?.(), []);
 
   const regionPilot=devRectangleRegions||splitPreference.enabled;
-const [rectanglePilotModules, setRectanglePilotModules] = useState<{
-  createStore: typeof createSketchRectangleRegionStore;
-  createDivider: typeof createSketchRectangleDividerEditor;
-} | null>(null);
-useEffect(() => {
-  if (!regionPilot || rectanglePilotModules) return;
-  let active = true;
-  void Promise.all([
-    import("./app/rhino/sketchRectangleRegionStore"),
-    import("./app/sketchRectangleDividerEdit"),
-  ]).then(([storeMod, dividerMod]) => {
-    if (active) {
-      setRectanglePilotModules({
-        createStore: storeMod.createSketchRectangleRegionStore,
-        createDivider: dividerMod.createSketchRectangleDividerEditor,
-      });
-    }
-  });
-  return () => { active = false; };
-}, [regionPilot, rectanglePilotModules]);
+  // The same user gesture can enable the pilot and target an authored face.
+  // Keep both adapters available on the first paint, without a chunk-readiness gap.
   const regionsStillEnabled=()=>devRectangleRegions || (splitPreference.enabled&&superLineFaceSplitPreference()===splitPreference);
   const sketchRectangleEditable=(source:TriMeshData)=>{
     const layer=layersRef.current.find(l=>l.name===source.layer);
@@ -10717,12 +10698,12 @@ useEffect(() => {
   };
   const rectangleProject=(sceneMeshes:TriMeshData[])=>readCurrentSaveProject({...documentStore.getSnapshot(),sceneMeshes},
     graphRef.current.name?.trim() || projectNameRef.current || "Untitled");
-  makeDividerEditor.current=regionPilot && rectanglePilotModules ? lease=>rectanglePilotModules.createDivider({store:documentStore,
+  makeDividerEditor.current=regionPilot ? lease=>createSketchRectangleDividerEditor({store:documentStore,
     viewLease:()=>regionsStillEnabled()&&viewportInteractionProfile()==="sketchup"&&viewportLayoutRef.current==="single"&&cameraPresetRef.current==="perspective"&&
       !clippingPlaneRef.current.enabled&&!clippingSectionsRef.current.some(s=>s.enabled) ? lease() : undefined,
     editable:sketchRectangleEditable,allocateId:()=>uid("rect"),project:rectangleProject,capture:takeSnapshot,publish:publishPatch,
   }) : undefined;
-  rectangleRegionStoreRef.current=regionPilot && rectanglePilotModules ? rectanglePilotModules.createStore({
+  rectangleRegionStoreRef.current=regionPilot ? createSketchRectangleRegionStore({
     store:documentStore,enabled:()=>regionsStillEnabled()&&viewportInteractionProfile()==="sketchup",
     editable:sketchRectangleEditable,allocateId:()=>uid("rect"),
     project:rectangleProject,
