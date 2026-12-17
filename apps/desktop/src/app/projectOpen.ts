@@ -2,7 +2,12 @@ import type { Tomo3DProjectFile } from "../core/projectIO";
 import { MIXED_CANONICAL_PROJECT_SCHEMA_VERSION } from "../core/canonicalProjectSchema";
 import type { SketchRectangleOwners } from "./sketchRectangleOwners";
 
-type DocumentStamp = { session: object; revision: number; graph: object };
+type DocumentStamp = { session: object; revision: number; graph: object; rustRevision?:object; rustLocked?:boolean };
+
+/** A published zero-body revision may still contain Rust Undo/Redo history. */
+export function rustProjectProtected(view:{revision:number}|undefined,commands:{ownsHistory():boolean}|null) {
+  return (view?.revision??0)>0 || commands?.ownsHistory()===true;
+}
 
 /** Reserve intent before reading bytes. A failed newer request never revives
  * an older request. The live document can also change without another Open. */
@@ -16,7 +21,8 @@ export function createOpenGate(read: () => DocumentStamp) {
       unchanged: () => {
         const now = read();
         return owner === token && now.session === before.session &&
-          now.revision === before.revision && now.graph === before.graph;
+          now.revision === before.revision && now.graph === before.graph &&
+          now.rustRevision === before.rustRevision && now.rustLocked === before.rustLocked;
       },
     };
   };

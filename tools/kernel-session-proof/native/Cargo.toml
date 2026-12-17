@@ -1,0 +1,10 @@
+[workspace]
+
+[package]
+name = "tomo715-native-host-replay"
+version = "0.0.0"
+edition = "2021"
+publish = false
+
+[dependencies]
+tomo-nurbs = { path = "../../../crates/tomo-nurbs" }

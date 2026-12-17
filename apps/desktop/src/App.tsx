@@ -65,7 +65,7 @@ import { copiedArchProps } from "./app/copiedArchProps";
 import { stageAffineSubDCages } from "./app/affineSubDCages";
 import { useLoftSubD } from "./rhino/useLoftSubD";
 import { ChunkSuspense as Suspense, endColdStart } from "./app/chunkRecovery";
-import { startDefaultKernelRead } from "./app/defaultKernelRead";
+import { startDefaultKernelRead, type DefaultKernelCommand } from "./app/defaultKernelRead";
 import { lazy, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
 import type { ChangeEvent, CSSProperties, PointerEvent as ReactPointerEvent } from "react";
 import {
@@ -277,7 +277,7 @@ import { formatCoordinateTriple, formatMeasurement, parseModelLength } from "./c
 import type { LayerStateEntry, SavedLayerState } from "./rhino/layerStates";
 import { DocumentStore, type DocumentUndoScope } from "./app/documentStore";
 import { stageExplodedCurves } from "./app/rhino/explodeOrdinaryCurves";
-import { createOpenGate, readOpenFile, type OpenProjectPayload, type OpenTicket } from "./app/projectOpen";
+import { createOpenGate, readOpenFile, rustProjectProtected, type OpenProjectPayload, type OpenTicket } from "./app/projectOpen";
 /* Q-16B: type-only import (erased at build) — the runtime serializer is
    lazy-loaded via dynamic import() below so the entry chunk stays small. */
 import type { Tomo3DCommentGroup, Tomo3DProjectFile } from "./core/projectIO";
@@ -1052,7 +1052,9 @@ export default function App() {
 
   const kernelDocumentSession=documentStore.session;
   const kernelRead=useSyncExternalStore(documentStore.subscribe,documentStore.getKernelReadProjection);
-  useEffect(()=>startDefaultKernelRead(documentStore,message=>log("error",message)),[documentStore,kernelDocumentSession,log]);
+  const defaultKernelCommand=useRef<DefaultKernelCommand|null>(null);
+  useEffect(()=>startDefaultKernelRead(documentStore,message=>log("error",message),undefined,
+    command=>{defaultKernelCommand.current=command;}),[documentStore,kernelDocumentSession,log]);
 
   /* ---------------- Q-20B: Sun & Shadow Study sync + commands ---------------- */
   /* Panel changes sync straight into rhinoOptions.render: elevation from the
@@ -1493,6 +1495,11 @@ export default function App() {
 
   const doUndo = useCallback(() => {
     toolbarBox.invalidate();
+    const kernel=defaultKernelCommand.current;
+    if(kernel?.ownsHistory()&&!documentStore.hasHistory) {
+      void kernel.run("undo").then(ok=>{if(ok)log("result","Rust Undo complete.");});
+      return;
+    }
     if (!documentStore.undo(takeSnapshot, applySnapshot)) {
       log("info", "Undo: nothing to undo.");
       return;
@@ -1502,6 +1509,11 @@ export default function App() {
 
   const doRedo = useCallback(() => {
     toolbarBox.invalidate();
+    const kernel=defaultKernelCommand.current;
+    if(kernel?.ownsHistory()&&!documentStore.hasHistory) {
+      void kernel.run("redo").then(ok=>{if(ok)log("result","Rust Redo complete.");});
+      return;
+    }
     if (!documentStore.redo(takeSnapshot, applySnapshot)) {
       log("info", "Redo: nothing to redo.");
       return;
@@ -3103,9 +3115,12 @@ export default function App() {
         if (!eligible()) {log("info","Exact Box expired. No geometry was created.");return;}
         const current=toolbarBox.retire(job,()=>[selectedMeshIdsRef.current,selectedCurveIdsRef.current],eligible);
         pendingExplicitEdits.current.add(job);
-        void finishExactBox(outcome.exactToolbarBox,current,prepareExactBox,log,()=>{
-          lastInteractiveCommitAtRef.current=performance.now();
-        }).finally(()=>{pendingExplicitEdits.current.delete(job);toolbarBox.settled(job);});
+        const kernel=defaultKernelCommand.current;
+        const {dims,placement}=outcome.exactToolbarBox;
+        if(!kernel)log("error","Rust kernel unavailable. No Box was created.");
+        void (kernel?.run({op:"createBox",shellId:uid("shell"),dims,placement},current)??Promise.resolve(false))
+          .then(ok=>{if(ok){lastInteractiveCommitAtRef.current=performance.now();log("result","Created Rust Box.");}})
+          .finally(()=>{pendingExplicitEdits.current.delete(job);toolbarBox.settled(job);});
         return;
       }
       if (!checkOrdinaryScale.current(interactiveSessionRef.current,outcome,readOrdinaryScale)) {
@@ -3613,7 +3628,7 @@ export default function App() {
         log("result", `${commandName} complete.`);
       }
     },
-    [allMeshesNow, arraySources, refuseRectangleLegacyEdit, attachAndSyncNewBlockObjects, readOrdinaryScale, bakeTransformed, commit, commitArray, commitLinearArray, devRectangleRegions, documentStore, log, prepareExactBox, prepareMove, pushHistory, publishPatch, superLines, takeSnapshot, toolbarBox, uniqueCurveName, uniqueMeshName],
+    [allMeshesNow, arraySources, refuseRectangleLegacyEdit, attachAndSyncNewBlockObjects, readOrdinaryScale, bakeTransformed, commit, commitArray, commitLinearArray, devRectangleRegions, documentStore, log, prepareMove, pushHistory, publishPatch, superLines, takeSnapshot, toolbarBox, uniqueCurveName, uniqueMeshName],
   );
 
   const beginInteractiveSession = useCallback(
@@ -4021,9 +4036,20 @@ export default function App() {
     ));
   }, []);
 
-  const readDocumentStamp = useCallback(() => ({
-    session: documentStore.session, revision: documentStore.revision, graph: graphRef.current,
-  }), [documentStore]);
+  const rustProjectLocked=useCallback(()=>rustProjectProtected(
+    documentStore.getKernelReadProjection(),defaultKernelCommand.current),[documentStore]);
+  const refuseRustReplacement=useCallback(()=>{
+    if(!rustProjectLocked())return false;
+    log("error",rhinoOptionsRef.current.appearance.language==="zh-CN"
+      ?"当前 Rust 工程有未保存的模型、历史或待确认操作。请在新窗口打开文件；当前工程保持不变。"
+      :"This Rust project has unsaved model history or a pending edit. Open the file in a new window; this project was kept.");
+    return true;
+  },[log,rustProjectLocked]);
+  const readDocumentStamp = useCallback(() => {
+    const rust=documentStore.getKernelReadProjection();
+    return {session:documentStore.session,revision:documentStore.revision,graph:graphRef.current,
+      rustRevision:rust?.revision ? rust : undefined,rustLocked:rustProjectLocked()};
+  }, [documentStore,rustProjectLocked]);
   // Native Open/New and Grasshopper import compete for the same document.
   const [beginDocumentIntent] = useState(() => createOpenGate(readDocumentStamp));
 
@@ -5085,7 +5111,7 @@ export default function App() {
      named views, CPlane, lights, display mode and options — as a v2
      `.tomo3d.json` download (web mode; also works in the Tauri webview). */
   const refuseSaveDuringExplicitEdit = useCallback(() => {
-    if(documentStore.getKernelReadProjection()?.caches.length){
+    if(rustProjectLocked()){
       log("error",rhinoOptionsRef.current.appearance.language==="zh-CN"?"保存：此构建尚不支持 Rust 模型会话存档；未写入文件。":"Save: Rust session archives are not available in this build. No file was written.");
       return true;
     }
@@ -5101,7 +5127,7 @@ export default function App() {
       ? `保存：${edit.name} 正在完成，请完成后再保存。`
       : `Save: ${edit.name} is still finishing. Try Save again after it completes.`);
     return true;
-  }, [documentStore, exactEditSubmitting, log]);
+  }, [documentStore, exactEditSubmitting, log, rustProjectLocked]);
 
   const cancelPendingExplicitEdits = useCallback(() => {
     for (const edit of pendingExplicitEdits.current)
@@ -5201,21 +5227,21 @@ export default function App() {
   // download is not proof that the user kept the file either, so guard
   // replacement conservatively rather than claiming to detect dirty state.
   const hasProjectWork = useCallback(() => Boolean(
-    graphRef.current !== EMPTY_GRAPH || layersRef.current !== DEFAULT_LAYERS ||
+    rustProjectLocked() || graphRef.current !== EMPTY_GRAPH || layersRef.current !== DEFAULT_LAYERS ||
     documentStore.hasHistory || exactRegistry.current || documentStore.getSnapshot().cadLineReferences.length ||
     sceneMeshesRef.current.length || sceneCurvesRef.current.length || groupsRef.current.length ||
     layoutSheetRef.current !== blankLayoutSheet || annotationsRef.current.length || blocksRef.current.length || sceneLightsRef.current.length ||
     referenceImagesRef.current.length || interactiveSessionRef.current || cplaneRef.current !== WORLD_TOP_CPLANE ||
     historyLinksRef.current.size || (pendingCommentGroupsRef.current?.length ?? 0) || namedViewsRef.current.length ||
     savedLayerStatesRef.current.length || clippingSectionsRef.current.length
-  ), [blankLayoutSheet, documentStore, exactRegistry, sceneCurvesRef, sceneMeshesRef]);
+  ), [blankLayoutSheet, documentStore, exactRegistry, rustProjectLocked, sceneCurvesRef, sceneMeshesRef]);
 
   const applyTomo3DProject = useCallback(
     async (ticket: OpenTicket, payload: OpenProjectPayload, sourceName?: string, creating = false): Promise<boolean> => {
       let p=payload.project;
       const migrated=payload.kind==="legacy" && payload.migratedFromV1;
       const canReplace = () => {
-        if (!ticket.current()) return false;
+        if (!ticket.current() || refuseRustReplacement()) return false;
         if (ticket.unchanged()) return true;
         log("error", "Open: document changed during loading. Reopen the file to replace it.");
         return false;
@@ -5441,14 +5467,14 @@ export default function App() {
       if (ready) setStatus(visibilityOnOpen ?? `Opened project “${p.name}”.`);
       return true;
     },
-    [blankLayoutSheet, clearGhReport, closeCadImport, commit, compileGraph, focusReferenceInView, hasProjectWork, lang, log, replaceReferenceImages, setRhinoOptions],
+    [blankLayoutSheet, clearGhReport, closeCadImport, commit, compileGraph, focusReferenceInView, hasProjectWork, lang, log, refuseRustReplacement, replaceReferenceImages, setRhinoOptions],
   );
 
   // Keep open work intact. A web example opens in a new tab when needed.
   const loadingExample = useRef(false);
   const openIceHall = useCallback(async (allowNewTab = true) => {
     if (loadingExample.current) return;
-    const occupied = () => graphRef.current !== EMPTY_GRAPH || layersRef.current !== DEFAULT_LAYERS ||
+    const occupied = () => rustProjectLocked() || graphRef.current !== EMPTY_GRAPH || layersRef.current !== DEFAULT_LAYERS ||
       sceneMeshesRef.current.length || sceneCurvesRef.current.length || documentStore.hasHistory || annotationsRef.current.length || sceneLightsRef.current.length ||
       blocksRef.current.length || referenceImagesRef.current.length || interactiveSessionRef.current;
     if (occupied()) {
@@ -5480,7 +5506,7 @@ export default function App() {
     } finally {
       loadingExample.current = false;
     }
-  }, [beginOpen, applyTomo3DProject, isTauri, lang, log]);
+  }, [beginOpen, applyTomo3DProject, isTauri, lang, log, rustProjectLocked]);
 
   const initialExample = useRef(window.location.hash);
   useEffect(() => {
@@ -5490,9 +5516,10 @@ export default function App() {
   }, [openIceHall]);
 
   const triggerOpenProject = useCallback(() => {
+    if(refuseRustReplacement())return;
     projectFileInputRef.current?.click();
     log("info", "Open: choose a .tomo3d.json or .blueprint.json project file.");
-  }, [log]);
+  }, [log,refuseRustReplacement]);
 
   const onOpenProjectFile = useCallback(
     async (e: ChangeEvent<HTMLInputElement>) => {
@@ -9334,6 +9361,7 @@ export default function App() {
           log("error", zh ? "请单独执行 New，不带参数。" : "Run New on its own, without arguments.");
           return;
         }
+        if(refuseRustReplacement())return;
         if (hasProjectWork() && !window.confirm(zh
           ? "新建空白工程？当前工程将关闭，未保存的修改会丢失。"
           : "Start a blank project? The current project will close, and unsaved changes will be lost.")) return;
@@ -9416,7 +9444,7 @@ export default function App() {
         }
       }
     },
-    [applyTomo3DProject, beginOpen, blankLayoutSheet, cancelKnife, cancelMatch, cancelLoft, cancelRevolve, executeRawSingle, hasProjectWork, log, refuseSaveDuringExplicitEdit, repeatLast, cancelInteractiveSession, toolbarBox],
+    [applyTomo3DProject, beginOpen, blankLayoutSheet, cancelKnife, cancelMatch, cancelLoft, cancelRevolve, executeRawSingle, hasProjectWork, log, refuseRustReplacement, refuseSaveDuringExplicitEdit, repeatLast, cancelInteractiveSession, toolbarBox],
   );
 
   const acceptPrompt = useCallback((text = "") => {
@@ -9482,9 +9510,16 @@ export default function App() {
   );
 
   const runPrimaryBox=useCallback(():void=>{
-    if (!canonicalBoxExperiment) {runCommand("Box");return;}
+    if(viewportInteractionProfile()!=="rhino"){runCommand("Box");return;}
+    const kernel=defaultKernelCommand.current,scene=documentStore.getSnapshot();
+    if(!kernel?.ready()){log("error","Rust kernel unavailable or busy. No Box was created.");return;}
+    if(documentStore.hasHistory||scene.sceneMeshes.length||scene.sceneCurves.length||scene.cadLineReferences.length||
+        scene.sketchRectangleOwners.length||scene.exactRegistry||readExactGeometryExtras()||
+        activeLayerRef.current!=="Default"||!layersRef.current.some(row=>row.name==="Default"&&!row.layerHidden&&!row.layerLocked)) {
+      log("info","Rust toolbar Box currently requires a standalone model on a writable Default layer. No geometry changed.");return;
+    }
     const plane=cplaneRef.current, controls=viewportInteractionGeneration();
-    if (viewportInteractionProfile()!=="rhino" || plane.name!==WORLD_TOP_CPLANE.name || !sameCPlane(plane,WORLD_TOP_CPLANE)) {
+    if (plane.name!==WORLD_TOP_CPLANE.name || !sameCPlane(plane,WORLD_TOP_CPLANE)) {
       log("info","Exact toolbar Box currently requires Rhino World Top. No geometry was created.");return;
     }
     const session=documentStore.session,revision=documentStore.revision,layer=activeLayerRef.current;
@@ -9492,9 +9527,9 @@ export default function App() {
     const valid=()=>epoch===toolbarBox.revision() && intent===coldIntent.current && !intent.stopped &&
       isCurrentViewportGesture(controls) && cplaneRef.current===plane && sameCPlane(plane,WORLD_TOP_CPLANE) &&
       documentStore.session===session && documentStore.revision===revision && activeLayerRef.current===layer &&
-      !groupEditCtxRef.current && !exactEditSubmitting();
+      defaultKernelCommand.current===kernel && kernel.ready() && !groupEditCtxRef.current && !exactEditSubmitting();
     beginInteractiveSession("Box",{Center:"No"},[],undefined,undefined,undefined,false,false,valid);
-  },[beginInteractiveSession,canonicalBoxExperiment,documentStore,exactEditSubmitting,log,runCommand,toolbarBox]);
+  },[beginInteractiveSession,documentStore,exactEditSubmitting,log,readExactGeometryExtras,runCommand,toolbarBox]);
 
   const prepareLocalComponentMenu=useCallback(():LocalComponentMenu|null=>{
     const saved=readLocalComponentWorkspace();
@@ -11773,6 +11808,8 @@ export default function App() {
             {matchUI.panel}
             <Suspense fallback={<div style={{ flex: 1, minHeight: 0, display: "grid", placeItems: "center", color: "var(--text-2)" }}>Loading viewport…</div>}>
             <Viewport3D
+              kernelRead={kernelRead?.caches.length ? {view:kernelRead,resolve:documentStore.pickKernelDisplay.bind(documentStore),
+                picked:pick=>log("info",`${pick.kind==="face"?"Kernel face":"Kernel edge"}: ${pick.id}`)} : undefined}
               cadLineReferences={retainedDxfReady ? cadLineReferences : undefined}
               interactionProfile={interactionProfile}
               sketchPull={sketchPull}

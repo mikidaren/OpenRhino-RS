@@ -1,26 +1,60 @@
-import {createKernelSessionTransport,type KernelSessionTransport} from "../api/kernelSession";
+import {createKernelSessionTransport,type KernelSessionTransport,type KernelSessionCommand} from "../api/kernelSession";
 import type {DocumentStore} from "./documentStore";
 import {uid} from "./sceneHelpers";
 
-/** Default App startup transport, not an authoring or file migration route.
+export type DefaultKernelCommand=Readonly<{
+  ready:()=>boolean;
+  ownsHistory:()=>boolean;
+  run:(command:Extract<KernelSessionCommand,{op:"apply"}>["command"]|"undo"|"redo",current?:()=>boolean)=>Promise<boolean>;
+}>;
+
+/** Default App transport. Only the narrow App terminal passes scoped commands.
  * Every effect instance owns a different Rust document ID even under StrictMode.
  * Cleanup can close only the session that this exact instance opened. */
 export function startDefaultKernelRead<E>(store:DocumentStore<E>,failure:(message:string)=>void,
-    create:(documentId:string)=>KernelSessionTransport=createKernelSessionTransport) {
+    create:(documentId:string)=>KernelSessionTransport=createKernelSessionTransport,
+    attach?:(commands:DefaultKernelCommand|null)=>void, commandFailure=failure) {
   if(store.getSnapshot().exactRegistry)return; // prior verified exact archives retain their existing carrier
   const documentId=uid("kernel"),binding=store.bindKernelReadProjection(documentId);
   if(!binding)return;
-  let transport:KernelSessionTransport|undefined,alive=true,openedRevision:number|undefined;
+  let transport:KernelSessionTransport|undefined,alive=true,pending=false,uncertain=false,openedRevision:number|undefined;
   const report=(detail:string)=>{
     if(alive&&binding.current())failure("Rust kernel unavailable. Exact authoring is closed. "+detail);
   };
   const closeOwn=()=>{
-    const carrier=transport,revision=openedRevision;
-    if(!carrier)return;
+    const carrier=transport;
     transport=undefined;
-    if(revision===undefined){carrier.dispose();return;}
-    void carrier.request({op:"close",expectedRevision:revision}).catch(()=>{}).finally(()=>carrier.dispose());
+    if(carrier)void carrier.retire().catch(()=>carrier.dispose());
   };
+  const ready=()=>!!transport&&alive&&binding.current()&&!pending&&!uncertain&&openedRevision!==undefined;
+  attach?.(Object.freeze<DefaultKernelCommand>({
+    ready,ownsHistory:()=>alive&&binding.current()&&(pending||uncertain||(openedRevision??0)>0),
+    async run(command,current=()=>true) {
+      if(!ready()||!current()){commandFailure("Rust command unavailable or expired. Nothing was sent.");return false;}
+      const expectedRevision=openedRevision!,carrier=transport!;
+      pending=true;
+      try {
+        const reply=await carrier.request(typeof command==="string"?{op:command,expectedRevision}:
+          {op:"apply",expectedRevision,command});
+        if(!alive||!binding.current()||transport!==carrier)return false;
+        if(!reply.ok){
+          if(reply.error.code==="staleRevision")uncertain=true;
+          commandFailure("Rust refused the command: "+reply.error.message);
+          return false;
+        }
+        if(reply.revision!==expectedRevision+1||!binding.accept(reply,expectedRevision)){
+          uncertain=true;commandFailure("Rust state could not be verified. Commands are closed until a new document.");return false;
+        }
+        openedRevision=reply.revision;
+        return true;
+      } catch {
+        if(alive&&binding.current()){
+          uncertain=true;commandFailure("Rust did not acknowledge the command. Commands are closed until a new document.");
+        }
+        return false;
+      } finally {pending=false;}
+    },
+  }));
   try {
     const carrier=transport=create(documentId);
     void carrier.request({op:"open"}).then(reply=>{
@@ -36,10 +70,8 @@ export function startDefaultKernelRead<E>(store:DocumentStore<E>,failure:(messag
     report(error instanceof Error?error.message:"The default transport did not start.");
     closeOwn();
   }
-  // An outstanding native Open may complete after cleanup. In that case the
-  // old promise can close only its own unique id, without publishing anything.
+  // Retirement revokes local receipts and drains this unique carrier only.
   return ()=>{
-    alive=false;binding.dispose();
-    if(openedRevision!==undefined)closeOwn();
+    alive=false;binding.dispose();attach?.(null);closeOwn();
   };
 }

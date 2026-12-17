@@ -141,3 +141,23 @@ it("does not infer mixed project authority from nested glTF extras or text",asyn
     expect(await readOpenFile(begin(),file("drawing.json",raw),true),raw).toEqual({kind:"cad"});
   }
 });
+import { rustProjectProtected } from "./projectOpen";
+
+it("keeps a no-body Rust redo lane, unacknowledged write and stale Open intent distinct from a fresh bootstrap",()=>{
+  let doc={...state(),rustRevision:undefined as object|undefined,rustLocked:false};
+  const begin=createOpenGate(()=>doc);
+  const before=begin();
+  expect(rustProjectProtected({revision:0},null)).toBe(false);
+  expect(rustProjectProtected(undefined,{ownsHistory:()=>true})).toBe(true);
+  doc={...doc,rustLocked:true};
+  expect(before.unchanged()).toBe(false);
+  const inflight=begin();
+  const undoView={revision:2,caches:[]};
+  expect(rustProjectProtected(undoView,{ownsHistory:()=>false})).toBe(true);
+  doc={...doc,rustRevision:undoView};
+  expect(inflight.unchanged()).toBe(false);
+  const atUndo=begin();
+  doc={...doc,rustRevision:{revision:3,caches:[]}};
+  expect(atUndo.current()).toBe(true);
+  expect(atUndo.unchanged()).toBe(false);
+});

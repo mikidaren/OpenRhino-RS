@@ -17,7 +17,7 @@ export type KernelRenderCache=Readonly<{
 export type KernelReadProjection=Readonly<{
   documentId:string;revision:number;caches:readonly KernelRenderCache[];
 }>;
-export type KernelDisplayPick=Readonly<{shellId:string;kind:"face"|"edge";id:string;revision:number}>;
+export type KernelDisplayPick=Readonly<{shellId:string;kind:"face"|"edge";id:string;documentId:string;revision:number}>;
 
 const xyz=["x","y","z"] as const;
 const columnNames=["origin","x_axis","y_axis","normal"] as const;
@@ -64,5 +64,5 @@ export function projectKernelReadReply(reply:KernelReadReply,documentId:string):
 export function kernelDisplayPick(view:KernelReadProjection|undefined,cache:KernelRenderCache,kind:"face"|"edge",index:number):KernelDisplayPick|undefined {
   if(!view?.caches.includes(cache)||!Number.isSafeInteger(index)||index<0)return;
   const id=(kind==="face"?cache.triangleFaceIds:cache.edgeSegmentIds)[index];
-  return id?Object.freeze({shellId:cache.shellId,kind,id,revision:view.revision}):undefined;
+  return id?Object.freeze({shellId:cache.shellId,kind,id,documentId:view.documentId,revision:view.revision}):undefined;
 }

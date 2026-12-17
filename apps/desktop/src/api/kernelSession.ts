@@ -52,12 +52,15 @@ export type KernelSessionReply =
 
 export type KernelSessionTransport = {
   request(command: KernelSessionCommand): Promise<KernelSessionReply>;
+  /** Revoke this client now, then revision-close its Rust document before rebind. */
+  retire(): Promise<void>;
+  /** Revoke only this client, without asserting that the Rust document closed. */
   dispose(): void;
 };
 
 type Pending = { accept(output: string): void; reject(error: Error): void };
-type Failure = "invalidRequest" | "documentAlreadyBound" | "documentDisposed" |
-  "kernelUnavailable" | "kernelTimeout" | "invalidKernelReply";
+type Failure = "invalidRequest" | "documentAlreadyBound" | "documentNotOpen" | "documentDisposed" |
+  "kernelUnavailable" | "kernelTimeout" | "invalidKernelReply" | "kernelCheckpointRequired";
 const boundDocuments = new Set<string>();
 
 function fail(code: Failure): Error { return new Error(code); }
@@ -96,12 +99,13 @@ function readReply(raw: string, doc: string, op: KernelSessionCommand["op"], rev
 
 
 type WorkerService = {
-  send(input: string, accept: Pending["accept"]): void;
+  send(doc: string, input: string, accept: Pending["accept"]): () => void;
+  closed(doc: string): void;
   subscribe(client: (error: Error) => void): () => void;
-  stop(error: Error): void;
 };
 
 let browserKernel: WorkerService | undefined;
+const lostDocuments = new Set<string>();
 
 // Keep a single Web kernel service, just like the native host. Closing a
 // document keeps its revision tombstone in Rust, not in a JS cache.
@@ -110,44 +114,57 @@ function workerService(): WorkerService {
   const port = new Worker(new URL("./kernelSession.worker.ts", import.meta.url), { type: "module" });
   const clients = new Set<(error: Error) => void>();
   const waiters = new Map<number, Pending["accept"]>();
+  // A lost reply does not establish whether Rust still owns the document.
+  const possiblyOpen = new Set<string>();
   let sequence = 0;
+  function crash(error: Error) {
+    if (browserKernel !== service) return;
+    browserKernel = undefined;
+    for (const doc of possiblyOpen) lostDocuments.add(doc);
+    possiblyOpen.clear();
+    port.terminate();
+    waiters.clear();
+    const toNotify = [...clients];
+    clients.clear();
+    for (const client of toNotify) client(error);
+  }
   const service: WorkerService = {
-    send(input, accept) {
+    send(doc, input, accept) {
       const id = ++sequence;
       waiters.set(id, accept);
-      try { port.postMessage({ id, input }); }
-      catch { service.stop(fail("kernelUnavailable")); }
+      try {
+        port.postMessage({ id, input });
+        possiblyOpen.add(doc);
+      } catch { crash(fail("kernelUnavailable")); }
+      return () => { waiters.delete(id); };
     },
+    closed(doc) { possiblyOpen.delete(doc); },
     subscribe(client) {
       clients.add(client);
       return () => { clients.delete(client); };
-    },
-    stop(error) {
-      if (browserKernel !== service) return;
-      browserKernel = undefined;
-      port.terminate();
-      waiters.clear();
-      const toNotify = [...clients];
-      clients.clear();
-      for (const client of toNotify) client(error);
     },
   };
   port.onmessage = ({ data }) => {
     if (browserKernel !== service) return;
     const reply = record(data);
     const id = reply?.id;
-    const accept = typeof id === "number" ? waiters.get(id) : undefined;
-    if (!accept) return service.stop(fail("invalidKernelReply"));
+    if (typeof id !== "number" || !Number.isSafeInteger(id) || id < 1 || id > sequence) {
+      return crash(fail("invalidKernelReply"));
+    }
+    // Sequence numbers are never reused within this Worker. A reply for an
+    // already delivered or abandoned ID cannot affect any live document.
+    const accept = waiters.get(id);
+    if (!accept) return;
+    waiters.delete(id);
     if (typeof reply?.output === "string" && reply.transportError === undefined) {
-      waiters.delete(id as number);
       accept(reply.output);
     } else if (reply?.transportError === "kernelUnavailable" && reply.output === undefined) {
-      service.stop(fail("kernelUnavailable"));
+      crash(fail("kernelUnavailable"));
     } else {
-      service.stop(fail("invalidKernelReply"));
+      crash(fail("invalidKernelReply"));
     }
   };
-  port.onerror = port.onmessageerror = () => service.stop(fail("kernelUnavailable"));
+  port.onerror = port.onmessageerror = () => crash(fail("kernelUnavailable"));
   return browserKernel = service;
 }
 
@@ -162,11 +179,16 @@ export function createKernelSessionTransport(documentId: string): KernelSessionT
   let stopped: Error | undefined;
   let inFlight: Pending | undefined;
   let queue = Promise.resolve();
+  let ownedRevision: number | undefined;
+  let cleanlyClosed = false;
+  let retiring: Promise<void> | undefined;
+  const disposed = fail("documentDisposed");
+  const publications = new Set<(error: Error) => void>();
 
   function stop(error: Error) {
     if (stopped) return;
     stopped = error;
-    boundDocuments.delete(documentId);
+    if (!retiring) boundDocuments.delete(documentId);
     unsubscribe?.();
     unsubscribe = undefined;
     inFlight?.reject(error);
@@ -174,10 +196,8 @@ export function createKernelSessionTransport(documentId: string): KernelSessionT
 
   function exchange(input: string): Promise<string> {
     return new Promise((resolve, reject) => {
-      const timer = setTimeout(() => {
-        if (web) web.stop(fail("kernelTimeout"));
-        else stop(fail("kernelTimeout"));
-      }, 30_000);
+      const timer = setTimeout(() => stop(fail("kernelTimeout")), 30_000);
+      let abandon: (() => void) | undefined;
       const pending: Pending = {
         accept(output) {
           if (inFlight !== pending) return;
@@ -189,6 +209,7 @@ export function createKernelSessionTransport(documentId: string): KernelSessionT
           if (inFlight !== pending) return;
           clearTimeout(timer);
           inFlight = undefined;
+          abandon?.();
           reject(error);
         },
       };
@@ -207,9 +228,49 @@ export function createKernelSessionTransport(documentId: string): KernelSessionT
             web = workerService();
             unsubscribe = web.subscribe(stop);
           }
-          web.send(input, pending.accept);
+          abandon = web.send(documentId, input, pending.accept);
         }
       } catch { stop(fail("kernelUnavailable")); }
+    });
+  }
+
+  function retire(): Promise<void> {
+    if (retiring) return retiring;
+    if (stopped) return cleanlyClosed ? Promise.resolve() : Promise.reject(stopped);
+    // Revoke delivery now. Keep draining just the request that actually
+    // went out: Rust may commit it, so use its received revision to close.
+    retiring = queue.then(async () => {
+      if (stopped) throw stopped;
+      if (ownedRevision !== undefined) {
+        const revision = ownedRevision;
+        const raw = await exchange(JSON.stringify({
+          protocolVersion: 1, documentId, op: "close", expectedRevision: revision,
+        }));
+        if (stopped) throw stopped;
+        const reply = readReply(raw, documentId, "close", revision);
+        if (!reply.ok) throw Error(reply.error.code);
+        web?.closed(documentId);
+        ownedRevision = undefined;
+      }
+      cleanlyClosed = true;
+      stop(disposed);
+    }).catch(error => {
+      const failure = error instanceof Error ? error : fail("kernelUnavailable");
+      stop(failure);
+      throw failure;
+    }).finally(() => { boundDocuments.delete(documentId); });
+    for (const revoke of publications) revoke(disposed);
+    publications.clear();
+    return retiring;
+  }
+
+  function publish(result: Promise<KernelSessionReply>): Promise<KernelSessionReply> {
+    return new Promise((resolve, reject) => {
+      publications.add(reject);
+      void result.then(
+        reply => { publications.delete(reject); resolve(reply); },
+        error => { publications.delete(reject); reject(error); },
+      );
     });
   }
 
@@ -217,6 +278,7 @@ export function createKernelSessionTransport(documentId: string): KernelSessionT
   return {
     request(command) {
       if (stopped) return Promise.reject(stopped);
+      if (retiring) return Promise.reject(disposed);
       let input: string;
       let expected: number | undefined;
       let op: KernelSessionCommand["op"];
@@ -233,19 +295,39 @@ export function createKernelSessionTransport(documentId: string): KernelSessionT
       } catch { return Promise.reject(fail("invalidRequest")); }
       const result = queue.then(async () => {
         if (stopped) throw stopped;
+        if (retiring) throw disposed;
+        if (op !== "open" && ownedRevision === undefined) throw fail("documentNotOpen");
+        if (!native && op === "open" && lostDocuments.has(documentId)) {
+          // Inspect the bytes we will actually send. Rust validates the
+          // checkpoint and its whole history before publishing a document.
+          const checkpoint = record(record(JSON.parse(input))?.checkpoint);
+          if (checkpoint?.format !== "tomo.kernel.session/1" || checkpoint.documentId !== documentId) {
+            throw fail("kernelCheckpointRequired");
+          }
+        }
         const raw = await exchange(input);
         if (stopped) throw stopped;
         let reply: KernelSessionReply;
         try { reply = readReply(raw, documentId, op, expected); }
         catch (error) { stop(fail("invalidKernelReply")); throw error; }
-        if (op === "close" && reply.ok) stop(fail("documentDisposed"));
+        if (reply.ok) {
+          if (op === "close") {
+            web?.closed(documentId);
+            ownedRevision = undefined;
+            cleanlyClosed = true;
+            if (!retiring) stop(disposed);
+          } else {
+            if (!native && op === "open") lostDocuments.delete(documentId);
+            ownedRevision = reply.revision;
+          }
+        }
+        if (retiring) throw disposed;
         return reply;
       });
       queue = result.then(() => {}, () => {});
-      return result;
+      return publish(result);
     },
-    // Use the revision-checked close command for a clean native close. Dispose
-    // immediately invalidates this client's pending publications, not sibling documents.
-    dispose() { stop(fail("documentDisposed")); },
+    retire,
+    dispose() { if (!retiring) stop(disposed); },
   };
 }

@@ -38,6 +38,7 @@ beforeEach(async () => {
 afterEach(() => {
   clients.forEach(client => client.dispose());
   vi.unstubAllGlobals();
+  vi.useRealTimers();
 });
 
 describe("KernelSession transports", () => {
@@ -141,31 +142,202 @@ describe("KernelSession transports", () => {
   it("uses the native IPC contract and drops late replies when the client is disposed", async () => {
     vi.stubGlobal("window", { __TAURI_INTERNALS__: {} });
     let respond!: (raw: string) => void;
+    tauri.invoke.mockResolvedValueOnce(JSON.stringify(ok("native")));
     tauri.invoke.mockImplementation(() => new Promise<string>(resolve => { respond = resolve; }));
     const client = bind("native");
+    await client.request({ op: "open" });
     const requesting = client.request({ op: "apply", expectedRevision: 0,
       command: { op: "createBox", shellId: "box", dims: [6, 0.2, 4] } });
     const rejecting = expect(requesting).rejects.toThrow("documentDisposed");
     const queued = client.request({ op: "read" });
     const queuedRejecting = expect(queued).rejects.toThrow("documentDisposed");
     await Promise.resolve();
-    const [command, args] = tauri.invoke.mock.calls[0];
+    const [command, args] = tauri.invoke.mock.calls[1];
     expect(command).toBe("kernel_session_command");
     expect(JSON.parse(args.request)).toEqual({ protocolVersion: 1, documentId: "native", op: "apply",
       expectedRevision: 0, command: { op: "createBox", shellId: "box", dims: [6, 0.2, 4] } });
     client.dispose();
     respond(JSON.stringify(ok("native", 1)));
     await Promise.all([rejecting, queuedRejecting]);
-    expect(tauri.invoke).toHaveBeenCalledOnce();
+    expect(tauri.invoke).toHaveBeenCalledTimes(2);
     expect(TestWorker.workers).toHaveLength(0);
   });
 
   it("treats a revision-mismatched mutation success as a transport fault", async () => {
     vi.stubGlobal("window", { __TAURI_INTERNALS__: {} });
-    tauri.invoke.mockResolvedValueOnce(JSON.stringify(ok("doc", 7)));
+    tauri.invoke.mockResolvedValueOnce(JSON.stringify(ok("doc"))).mockResolvedValueOnce(JSON.stringify(ok("doc", 7)));
     const client = bind("doc");
+    await client.request({ op: "open" });
     await expect(client.request({ op: "redo", expectedRevision: 1 })).rejects.toThrow("invalidKernelReply");
     await expect(client.request({ op: "read" })).rejects.toThrow("invalidKernelReply");
+    expect(tauri.invoke).toHaveBeenCalledTimes(2);
+  });
+
+  it("revokes old publications, drains only the sent mutation, then closes the revision before rebinding", async () => {
+    const client = bind("reset-doc");
+    const opening = client.request({ op: "open" });
+    await Promise.resolve();
+    const port = TestWorker.workers[0];
+    port.output(0, ok("reset-doc"));
+    await opening;
+
+    const sent = client.request({ op: "apply", expectedRevision: 0,
+      command: { op: "createBox", shellId: "one", dims: [1,1,1] } });
+    const queued = client.request({ op: "apply", expectedRevision: 1,
+      command: { op: "delete", shellId: "one" } });
+    const receipts = Promise.allSettled([sent, queued]);
+    await Promise.resolve();
+    expect(port.sent).toHaveLength(2);
+
+    const retired = client.retire();
+    client.dispose();
+    expect(() => bind("reset-doc")).toThrow("documentAlreadyBound");
+    expect(await receipts).toEqual([
+      { status: "rejected", reason: Error("documentDisposed") },
+      { status: "rejected", reason: Error("documentDisposed") },
+    ]);
+    // The stale caller is gone and no queued edit was dispatched.
+    expect(port.sent).toHaveLength(2);
+    port.output(1, ok("reset-doc", 1));
+    await vi.waitFor(() => expect(port.sent).toHaveLength(3));
+    expect(JSON.parse(port.sent[2].input)).toEqual({ protocolVersion:1,
+      documentId:"reset-doc", op:"close", expectedRevision:1 });
+    expect(() => bind("reset-doc")).toThrow("documentAlreadyBound");
+    port.output(2, ok("reset-doc", 1));
+    await retired;
+
+    const reOpened = bind("reset-doc").request({ op: "open" });
+    await Promise.resolve();
+    port.output(3, ok("reset-doc", 2));
+    await expect(reOpened).resolves.toEqual(ok("reset-doc", 2));
+  });
+
+  it("never closes someone else's document when a retired in-flight open is refused", async () => {
+    vi.stubGlobal("window", { __TAURI_INTERNALS__: {} });
+    let complete!: (raw: string) => void;
+    tauri.invoke.mockImplementation(() => new Promise<string>(resolve => { complete = resolve; }));
+    const client = bind("already-owned");
+    const started = client.request({ op: "open" });
+    const rejected = expect(started).rejects.toThrow("documentDisposed");
+    await Promise.resolve();
+    const retired = client.retire();
+    complete(JSON.stringify({ protocolVersion: 1, documentId: "already-owned", ok: false,
+      error: { code: "documentAlreadyOpen", message: "Already open" } }));
+    await Promise.all([retired, rejected]);
     expect(tauri.invoke).toHaveBeenCalledOnce();
   });
+
+
+  it("fails close explicitly and does not let a replacement use the previous carrier's authority", async () => {
+    vi.stubGlobal("window", { __TAURI_INTERNALS__: {} });
+    tauri.invoke
+      .mockResolvedValueOnce(JSON.stringify(ok("uncertain")))
+      .mockResolvedValueOnce(JSON.stringify({ protocolVersion: 1, documentId: "uncertain", ok: false,
+        error: { code: "staleRevision", message: "Document revision does not match." } }));
+    const old = bind("uncertain");
+    await old.request({ op: "open" });
+    await expect(old.retire()).rejects.toThrow("staleRevision");
+    await expect(old.request({ op: "read" })).rejects.toThrow("staleRevision");
+
+    const next = bind("uncertain");
+    await expect(next.request({ op: "apply", expectedRevision: 0,
+      command: { op: "delete", shellId: "untouched" } })).rejects.toThrow("documentNotOpen");
+    expect(tauri.invoke).toHaveBeenCalledTimes(2);
+  });
+
+
+  it("isolates one document timeout, ignores late replies, and retains a live peer unchanged", async () => {
+    vi.useFakeTimers();
+    const slow = bind("slow");
+    const peer = bind("peer");
+    const opening = [slow.request({ op: "open" }), peer.request({ op: "open" })];
+    await Promise.resolve();
+    const port = TestWorker.workers[0];
+    port.output(0, ok("slow"));
+    port.output(1, ok("peer"));
+    await Promise.all(opening);
+
+    const stored = { ...ok("peer", 1), bodies: [{ body: { shell: { id: "peer-box" } },
+      display: { volume: 4.8, triangleFaceIds: ["peer-face"] } }] };
+    const filling = peer.request({ op: "apply", expectedRevision: 0,
+      command: { op: "createBox", shellId: "peer-box", dims: [6, .2, 4] } });
+    await Promise.resolve();
+    port.output(2, stored);
+    await filling;
+
+    const applying = slow.request({ op: "apply", expectedRevision: 0,
+      command: { op: "createBox", shellId: "slow-box", dims: [1, 1, 1] } });
+    const timedOut = expect(applying).rejects.toThrow("kernelTimeout");
+    await Promise.resolve();
+    const slowId = port.sent[3].id;
+    await vi.advanceTimersByTimeAsync(29_999);
+
+    const read = peer.request({ op: "read" });
+    const outcome = Promise.allSettled([read]);
+    await Promise.resolve();
+    await vi.advanceTimersByTimeAsync(1);
+    await timedOut;
+    expect(port.terminate).not.toHaveBeenCalled();
+    expect(TestWorker.workers).toHaveLength(1);
+
+    port.output(3, ok("slow", 1)); // Real call may have completed but no old receipt can publish.
+    port.onmessage?.({ data: { id: slowId, transportError: "kernelUnavailable" } }); // duplicate is stale too
+    port.output(4, stored);
+    expect(await outcome).toEqual([{ status: "fulfilled", value: stored }]);
+    await expect(slow.request({ op: "read" })).rejects.toThrow("kernelTimeout");
+    expect(port.sent).toHaveLength(5); // no replay or implicit teardown
+  });
+
+  it("requires explicit checkpoint recovery after a genuine Worker failure", async () => {
+    const original = bind("lost");
+    const opened = original.request({ op: "open" });
+    await Promise.resolve();
+    const failedWorker = TestWorker.workers[0];
+    failedWorker.output(0, ok("lost"));
+    await opened;
+
+    const close = bind("closed");
+    const openingClose = close.request({ op: "open" });
+    await Promise.resolve();
+    failedWorker.output(1, ok("closed"));
+    await openingClose;
+    const closing = close.request({ op: "close", expectedRevision: 0 });
+    await Promise.resolve();
+    failedWorker.output(2, ok("closed"));
+    await closing;
+
+    failedWorker.onerror?.();
+    await expect(original.request({ op: "read" })).rejects.toThrow("kernelUnavailable");
+    expect(failedWorker.terminate).toHaveBeenCalledOnce();
+
+    const recovery = bind("lost");
+    const blank = recovery.request({ op: "open", bodies: [] });
+    const denied = expect(blank).rejects.toThrow("kernelCheckpointRequired");
+    await Promise.resolve();
+    // If the guard is absent, demonstrate that a replacement Worker would
+    // receive an empty open and return an empty document.
+    if (TestWorker.workers.length === 2) TestWorker.workers[1].output(0, ok("lost"));
+    await denied;
+    expect(TestWorker.workers).toHaveLength(1);
+
+    const cp = { format: "tomo.kernel.session/1" as const, documentId: "lost",
+      revision: 5, bodies: [], undo: [], redo: [] };
+    await expect(recovery.request({ op: "open", checkpoint: { ...cp, documentId: "different" } }))
+      .rejects.toThrow("kernelCheckpointRequired");
+    expect(TestWorker.workers).toHaveLength(1);
+
+    const recovered = recovery.request({ op: "open", checkpoint: cp });
+    const other = bind("closed").request({ op: "open" });
+    await Promise.resolve();
+    const recoveredPort = TestWorker.workers[1];
+    expect(JSON.parse(recoveredPort.sent[0].input)).toEqual({
+      protocolVersion: 1, documentId: "lost", op: "open", checkpoint: cp,
+    });
+    recoveredPort.output(0, ok("lost", 5));
+    recoveredPort.output(1, ok("closed"));
+    await expect(recovered).resolves.toEqual(ok("lost", 5));
+    await expect(other).resolves.toEqual(ok("closed"));
+    expect(TestWorker.workers).toHaveLength(2);
+  });
+
 });
