@@ -1,5 +1,7 @@
 import { describe, expect, it } from "vitest";
 // @ts-expect-error -- Vite ?raw import
+import useSubDEdgeFilterSource from "../app/useSubDEdgeFilter.tsx?raw";
+// @ts-expect-error -- Vite ?raw import
 import appSource from "../App.tsx?raw";
 // @ts-expect-error -- Vite ?raw import
 import viewportSource from "../components/Viewport3D.tsx?raw";
@@ -54,11 +56,26 @@ describe("TOMO3D Architecture Surgery Wave 1 budgets", () => {
       "./cad/readSkp",
       "./plugins/buildingCodePlugin",
       "./core/geometry/subd",
+      "./app/subdRegionSession",
+      "./app/subdChainSession",
+      "./app/invertSubObjects",
+      "./app/rhino/sketchRectangleRegionStore",
+      "./app/sketchRectangleDividerEdit",
+      "./core/referenceImage",
+      "./core/projectIO",
+      "./core/sketchRectangleProject",
+      "./cad/tomoCad",
+      "./core/geometry/subdR7",
     ];
     for (const target of forbidden) {
       expect(imports, `App.tsx must not statically value-import ${target}`).not.toContain(target);
     }
     expect(imports.some((s) => s.startsWith("./app/commands/"))).toBe(false);
+  });
+
+  it("keeps useSubDEdgeFilter.tsx free of static value imports from subdEdgeFilter", () => {
+    const imports = staticValueImports(useSubDEdgeFilterSource);
+    expect(imports, "useSubDEdgeFilter.tsx must not statically value-import ./subdEdgeFilter").not.toContain("./subdEdgeFilter");
   });
 
   it("keeps subdKey.ts and decoupled leaf modules free of static value imports from subd.ts", () => {

@@ -2,11 +2,12 @@ import { useCallback,useEffect,useRef,useState } from "react";
 import type { SubDCage } from "../core/geometry/subd";
 import type { SubDEdgeType } from "../core/geometry/subdEdgeTypes";
 import type { SubObjectSelection } from "../types/blueprint";
-import { edgeFilterSnapshot,parseEdgeFlags } from "./subdEdgeFilter";
+type EdgeFilterModule = typeof import("./subdEdgeFilter");
+let cachedEdgeFilter: EdgeFilterModule | null = null;
 
 type Session={
   cages:Map<string,SubDCage>; flags:SubDEdgeType[]|null;
-  snapshot?:ReturnType<typeof edgeFilterSnapshot>; marks:SubObjectSelection[];
+  snapshot?:ReturnType<EdgeFilterModule["edgeFilterSnapshot"]>; marks:SubObjectSelection[];
 };
 type Live=(id:string)=>SubDCage|undefined;
 
@@ -14,14 +15,15 @@ export function useSubDEdgeFilter(live:Live,commit:(items:SubObjectSelection[])=
   log:(kind:"info",message:string)=>void,zh:boolean) {
   const [session,setSession]=useState<Session|null>(null);
   const current=useRef<Session|null>(null);
+  const beginSeq = useRef(0);
   const update=useCallback((s:Session|null)=>{current.current=s;setSession(s);},[]);
-  const cancel=useCallback(()=>{if(current.current) update(null);},[update]);
+  const cancel=useCallback(()=>{beginSeq.current += 1; if(current.current) update(null);},[update]);
   const tell=useCallback((m:string)=>log("info","SelSubDEdges: "+m),[log]);
   const advance=useCallback((s=current.current)=>{
     if (!s) return false;
     try {
       if (!s.cages.size) { tell("Select visible unlocked SubDs, then Enter."); return true; }
-      const snapshot=s.snapshot??edgeFilterSnapshot(s.cages);
+      const snapshot=s.snapshot??cachedEdgeFilter!.edgeFilterSnapshot(s.cages);
       if (!snapshot.matches(live)) throw Error("SubD changed. Select again.");
       if (!s.snapshot) tell(snapshot.counts);
       if (!s.snapshot && !s.flags) {
@@ -33,10 +35,13 @@ export function useSubDEdgeFilter(live:Live,commit:(items:SubObjectSelection[])=
     } catch(e) { cancel(); tell(String(e)); }
     return true;
   },[live,cancel,commit,tell,update]);
-  const begin=useCallback((ids:string[],raw:string)=>{
+  const begin=useCallback(async (ids:string[],raw:string)=>{
     cancel();
+    const seq = ++beginSeq.current;
     try {
-      const flags=parseEdgeFlags(raw), cages=new Map<string,SubDCage>();
+      const mod = cachedEdgeFilter ?? (cachedEdgeFilter = await import("./subdEdgeFilter"));
+      if (beginSeq.current !== seq) return;
+      const flags=mod.parseEdgeFlags(raw), cages=new Map<string,SubDCage>();
       for (const id of ids) {
         const c=live(id);
         if (!c) throw Error("Preselect only visible unlocked SubDs.");

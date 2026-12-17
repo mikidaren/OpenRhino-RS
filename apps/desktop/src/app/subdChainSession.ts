@@ -12,6 +12,7 @@ const key = (id:string, edge:ControlEdge) => JSON.stringify([id,subdivisionEdgeK
 export class SubDChainSession {
   private readonly groups = new Map<string,Pick[]>();
   private readonly snapshot: Map<string,SubDCage>;
+  readonly sessionTag = "chain" as const;
   get kind() { return this.mode==="face" ? "face" : "edge"; }
   constructor(private readonly mode:"loop"|"ring"|"face", private readonly base:readonly Pick[], cages:ReadonlyMap<string,SubDCage>) {
     this.snapshot = new Map(cages);

@@ -10,6 +10,7 @@ const stale = "SubD selection changed; pick the boundary faces again.";
 /** Additive face flood, with no changes to the selected cages or their history. */
 export class SubDRegionSession {
   readonly kind = "face";
+  readonly sessionTag = "region" as const;
   private readonly added:Pick[]=[];
   private constructor(private readonly base:readonly Pick[],private readonly cages:Map<string,SubDCage>) {}
 

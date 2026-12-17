@@ -243,9 +243,9 @@ import { useExactPreview } from "./app/rhino/useExactPreview";
 import { lockFacePlane } from "./rhino/facePlane";
 import { makeRectangleSurface } from "./core/geometry/rectangleSurface";
 import { makeCircleSurface } from "./core/geometry/circleSurface";
-import { createSketchRectangleRegionStore } from "./app/rhino/sketchRectangleRegionStore";
+import type { createSketchRectangleRegionStore } from "./app/rhino/sketchRectangleRegionStore";
 import { createSketchRectanglePicker } from "./app/rhino/sketchRectanglePicker";
-import { createSketchRectangleDividerEditor } from "./app/sketchRectangleDividerEdit";
+import type { createSketchRectangleDividerEditor } from "./app/sketchRectangleDividerEdit";
 import { captureFacePick, editableFaceSource, type PushPullEdit } from "./app/rhino/pushPullEdit";
 import { armSketchPushPull } from "./app/rhino/sketchPushPull";
 import { armSketchExactBoxPull, sketchExactBoxTarget } from "./app/rhino/sketchExactBoxPull";
@@ -263,7 +263,7 @@ import { createOpenGate, readOpenFile, type OpenProjectPayload, type OpenTicket 
 /* Q-16B: type-only import (erased at build) — the runtime serializer is
    lazy-loaded via dynamic import() below so the entry chunk stays small. */
 import type { Tomo3DCommentGroup, Tomo3DProjectFile } from "./core/projectIO";
-import { firstVisibleReference, type ReferenceImage } from "./core/referenceImage";
+import type { ReferenceImage } from "./core/referenceImage";
 const ReferenceImagesPanel = lazy(() => import("./components/ReferenceImagesPanel").then((m) => ({ default: m.ReferenceImagesPanel })));
 /* Q-25B: the SubD runtime (Catmull-Clark engine + Rhino 7 suite re-exported
    via `./core/geometry/subd`) is lazy-loaded through the cached dynamic
@@ -398,11 +398,10 @@ import {
   uid,
 } from "./app/sceneHelpers";
 import { updateMeshIds } from "./viewport/selectionGesture";
-import { SubDRegionSession } from "./app/subdRegionSession";
+import type { SubDRegionSession } from "./app/subdRegionSession";
 import { blockMemberIndex } from "./core/projectRelations";
-import { invertSubObjects } from "./app/invertSubObjects";
 import type { GuardedEdgePick } from "./app/rhino/guardedEdgePick";
-import { SubDChainSession } from "./app/subdChainSession";
+import type { SubDChainSession } from "./app/subdChainSession";
 import { dxfLayerScope } from "./app/dxfLayerScope";
 import { draftingVisibleGeometry } from "./app/draftingVisibility";
 import { gltfExportScope } from "./app/gltfExportScope";
@@ -2635,7 +2634,7 @@ export default function App() {
         }
         return;
       }
-      if (chain instanceof SubDRegionSession) {
+      if (chain && "sessionTag" in chain && chain.sessionTag === "region") {
         if (sub?.controlComponent?.kind!=="face") return;
         const error = chain.pick(sub,liveChainCage);
         if (error) { log("info",error); return; }
@@ -5344,7 +5343,7 @@ export default function App() {
       const off = new Set(cutaway?.layers.filter(l => !l.visible).map(l => l.name));
       // Compute legacy reference-only alignment before publishing the new drawing.
       const focusImage = !p.meshes.length && !p.curves.length
-        ? firstVisibleReference(p.referenceImages ?? []) : undefined;
+        ? (p.referenceImages ?? []).find((ref) => ref.visible && ref.opacity > 0) : undefined;
       const patch:Partial<DocSnapshot> = {
         graph: p.blueprint,
         modelUnits: p.options?.units ?? DEFAULT_RHINO_OPTIONS.units,
@@ -6066,6 +6065,7 @@ export default function App() {
         if (subDPostSelectRef.current || interactiveSession || subObjectRef.current) {
           log("info",name+": finish other tools and select only authored SubD components."); return;
         }
+        const { invertSubObjects } = await import("./app/invertSubObjects");
         const inverted = invertSubObjects(nativeSubDSelectionRef.current,liveChainCage);
         if (typeof inverted === "string") { log("info",name+": "+inverted); return; }
         syncNativeSubDSelection(inverted);
@@ -6076,6 +6076,7 @@ export default function App() {
         if (subDPostSelectRef.current && pendingKind!=="face") {
           log("info","Finish the current component selection first."); return;
         }
+        const { SubDRegionSession } = await import("./app/subdRegionSession");
         const region=SubDRegionSession.start(nativeSubDSelectionRef.current,liveChainCage);
         if (typeof region==="string") { log("info",name+": "+region); return; }
         chainRef.current=region;
@@ -6091,6 +6092,7 @@ export default function App() {
         if (![...subdCagesRef.current.keys()].some(liveChainCage)) {
           log("info",name + ": no visible unlocked SubD control cage."); return;
         }
+        const { SubDChainSession } = await import("./app/subdChainSession");
         chainRef.current = new SubDChainSession(mode,
           nativeSubDSelectionRef.current,subdCagesRef.current);
         setSubDPostSelectKind("edge");
@@ -10516,6 +10518,26 @@ export default function App() {
   const startSketchPullFromToolbar = useCallback(() => sketchPullViewport.current?.(), []);
 
   const regionPilot=devRectangleRegions||splitPreference.enabled;
+const [rectanglePilotModules, setRectanglePilotModules] = useState<{
+  createStore: typeof createSketchRectangleRegionStore;
+  createDivider: typeof createSketchRectangleDividerEditor;
+} | null>(null);
+useEffect(() => {
+  if (!regionPilot || rectanglePilotModules) return;
+  let active = true;
+  void Promise.all([
+    import("./app/rhino/sketchRectangleRegionStore"),
+    import("./app/sketchRectangleDividerEdit"),
+  ]).then(([storeMod, dividerMod]) => {
+    if (active) {
+      setRectanglePilotModules({
+        createStore: storeMod.createSketchRectangleRegionStore,
+        createDivider: dividerMod.createSketchRectangleDividerEditor,
+      });
+    }
+  });
+  return () => { active = false; };
+}, [regionPilot, rectanglePilotModules]);
   const regionsStillEnabled=()=>devRectangleRegions || (splitPreference.enabled&&superLineFaceSplitPreference()===splitPreference);
   const sketchRectangleEditable=(source:TriMeshData)=>{
     const layer=layersRef.current.find(l=>l.name===source.layer);
@@ -10525,12 +10547,12 @@ export default function App() {
   };
   const rectangleProject=(sceneMeshes:TriMeshData[])=>readCurrentSaveProject({...documentStore.getSnapshot(),sceneMeshes},
     graphRef.current.name?.trim() || projectNameRef.current || "Untitled");
-  makeDividerEditor.current=regionPilot ? lease=>createSketchRectangleDividerEditor({store:documentStore,
+  makeDividerEditor.current=regionPilot && rectanglePilotModules ? lease=>rectanglePilotModules.createDivider({store:documentStore,
     viewLease:()=>regionsStillEnabled()&&viewportInteractionProfile()==="sketchup"&&viewportLayoutRef.current==="single"&&cameraPresetRef.current==="perspective"&&
       !clippingPlaneRef.current.enabled&&!clippingSectionsRef.current.some(s=>s.enabled) ? lease() : undefined,
     editable:sketchRectangleEditable,allocateId:()=>uid("rect"),project:rectangleProject,capture:takeSnapshot,publish:publishPatch,
   }) : undefined;
-  rectangleRegionStoreRef.current=regionPilot ? createSketchRectangleRegionStore({
+  rectangleRegionStoreRef.current=regionPilot && rectanglePilotModules ? rectanglePilotModules.createStore({
     store:documentStore,enabled:()=>regionsStillEnabled()&&viewportInteractionProfile()==="sketchup",
     editable:sketchRectangleEditable,allocateId:()=>uid("rect"),
     project:rectangleProject,
