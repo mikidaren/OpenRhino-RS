@@ -10,7 +10,7 @@ import {createCanonicalBoxService,type CanonicalBoxInput} from "./canonicalBox";
 import {restoreCanonicalDocument} from "./exactDocument";
 import {canonicalPart,pickedFaceId,restoreExact} from "./prismPilot";
 
-vi.mock("../../api/canonicalKernel",()=>({isCanonicalKernelEnabled:()=>false,runCanonical:vi.fn()}));
+vi.mock("../../api/canonicalKernel",()=>({isCanonicalArchiveReadEnabled:()=>false,isCanonicalKernelEnabled:()=>false,runCanonical:vi.fn()}));
 
 const box:CanonicalBoxInput={dims:[4,3,2],placement:{
   origin:{x:12,y:15,z:-1},x_axis:{x:1,y:0,z:0},y_axis:{x:0,y:1,z:0},normal:{x:0,y:0,z:1},

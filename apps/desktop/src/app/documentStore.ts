@@ -2,6 +2,7 @@ import type { DocSnapshot } from "./types";
 import type { RetainedDxfAssets } from "../cad/retainedDxfArchive";
 import { isCertifiedRetainedDxf } from "../cad/retainedDxfSeal";
 import { DocumentHistory } from "./documentHistory";
+import {currentSketchRectangleBirth,type SketchRectangleBirth} from "./rhino/sketchRectanglePlaneBirth";
 import { mixedCanonicalIndependent } from "./rhino/canonicalArchive";
 import { clone } from "./sceneHelpers";
 import {
@@ -15,11 +16,11 @@ import { DEFAULT_MODEL_UNITS,isModelUnit } from "./modelUnits";
 type Scene = Readonly<Required<Pick<DocSnapshot,"exactRegistry"|"sceneMeshes"|"sceneCurves"|"cadLineReferences"|"sketchRectangleOwners"|"hiddenMeshIds"|"hiddenCurveIds"|"deletedMeshIds"|"modelUnits">>>;
 type Mode = "record" | "update" | "replace";
 export type DocumentUndoScope = "full" | "bake-scene";
-type Frame<E> = {scene:Scene; extra:E; scope:DocumentUndoScope};
+type Frame<E> = {scene:Scene; extra:E; scope:DocumentUndoScope; authoredRectangle?:AuthoredRectangleTicket};
 const BAKE_SCENE_KEYS = ["sceneMeshes","sceneCurves","selectedMeshIds","selectedCurveIds"] as const;
 export type SketchRectanglePromotionReceipt = Readonly<{source:TriMeshData;mesh:TriMeshData;distance:number}>;
 type AuthoredDivision = NonNullable<Parameters<typeof stageSketchRectanglePairs>[4]>;
-export type AuthoredRectangleTicket = Readonly<{source:TriMeshData;owner:SketchRectangleOwner;session:object}>;
+export type AuthoredRectangleTicket = Readonly<{source:TriMeshData;owner:SketchRectangleOwner;session:object;birth?:SketchRectangleBirth}>;
 type Promotion = NonNullable<Parameters<typeof stageSketchRectanglePairs>[3]>;
 const NO_VISIBILITY_IDS=Object.freeze([]) as unknown as string[];
 const NO_CAD_REFERENCES=Object.freeze([]) as unknown as RetainedDxfAssets;
@@ -163,6 +164,7 @@ function stage(before:Scene, patch:Partial<DocSnapshot>, mode:Mode,promotion?:Pr
 export class DocumentStore<E> {
   readonly #history=new DocumentHistory<Frame<E>>();
   readonly #listeners=new Set<()=>void>();
+  #mutating=false;
   #authoredRectangles=new WeakMap<TriMeshData,AuthoredRectangleTicket>();
   #rectanglePromotion?:{
     receipt:SketchRectanglePromotionReceipt;scene:Scene;owner:SketchRectangleOwner;
@@ -181,7 +183,7 @@ export class DocumentStore<E> {
   get revision() { return this.#history.revision; }
   get marker() { return this.#history.marker; }
   get hasHistory() { return this.#history.hasHistory; }
-  clear() { this.#history.clear(); }
+  clear() { this.#withMutation(undefined,()=>this.#history.clear()); }
   getSnapshot=()=>this.#scene;
   subscribe=(listener:()=>void)=>{
     this.#listeners.add(listener);
@@ -192,10 +194,28 @@ export class DocumentStore<E> {
   readonly refs = views(this.getSnapshot);
 
   #capture(capture:()=>E,scope:DocumentUndoScope="full"):Frame<E> {
-    return {scene:detached(this.#scene),extra:capture(),scope};
+    const scene=detached(this.#scene);
+    // Only the isolated flat-R slice with a sealed exact birth travels
+    // through history. Ordinary tickets keep their prior Undo behavior.
+    const [live]=this.#scene.sceneMeshes;
+    const proof=scope==="full" && live && scene.sceneMeshes.length===1 && !scene.sceneCurves.length
+      ? this.authoredRectangle(live) : undefined;
+    const authoredRectangle=proof?.birth?.session===this.session
+      ? Object.freeze({...proof,source:scene.sceneMeshes[0]!}) : undefined;
+    return {scene,extra:capture(),scope,...(authoredRectangle ? {authoredRectangle} : {})};
   }
   checkpoint(capture:()=>E) {
-    this.#history.checkpoint(this.#capture(capture));
+    this.#withMutation(undefined,()=>this.#history.checkpoint(this.#capture(capture)));
+  }
+
+  // Capture, projection and subscriber callbacks are synchronous. A
+  // nested write would stage against the live old scene and let the outer
+  // mutation later publish its now-stale candidate over the nested result.
+  #withMutation<T>(refused:T, run:()=>T):T {
+    if (this.#mutating) return refused;
+    this.#mutating=true;
+    try { return run(); }
+    finally { this.#mutating=false; }
   }
 
   #install(next:Scene) {
@@ -205,6 +225,10 @@ export class DocumentStore<E> {
   }
 
   #commit(patch:Partial<DocSnapshot>, capture:()=>E, publish:(next:Scene)=>void, mode:Mode,promotion?:Promotion,authored?:AuthoredDivision,scope:DocumentUndoScope="full") {
+    return this.#withMutation(false,()=>this.#commitInsideMutation(patch,capture,publish,mode,promotion,authored,scope));
+  }
+
+  #commitInsideMutation(patch:Partial<DocSnapshot>, capture:()=>E, publish:(next:Scene)=>void, mode:Mode,promotion?:Promotion,authored?:AuthoredDivision,scope:DocumentUndoScope="full") {
     const next=stage(this.#scene,patch,mode,promotion,authored);
     if (!next) return false;
     this.#rectanglePromotion=undefined;
@@ -229,20 +253,23 @@ export class DocumentStore<E> {
   /** Trusted R authoring seam; the mesh is created here, never claimed by
    * inspecting an existing or opened display. Ticket is session-local. */
   createAuthoredRectangle(corners:readonly Vec3[],style:SketchRectangleStyle & {id:string},allocate:()=>string,
-      capture:()=>E,publish:(patch:Partial<DocSnapshot>,next:Scene)=>void) {
-    const scene=this.#scene;
-    if (scene.exactRegistry || scene.cadLineReferences.length || corners.length!==4 ||
-        [...scene.sceneMeshes,...scene.sceneCurves].some(m=>m.id===style.id)) return;
-    try {
-      const owner=decodeSketchRectangleOwners({format:"tomo.sketch-rectangles/1",owners:[{
-        meshId:style.id,outer:{regionId:allocate(),boundary:{corners:corners.map(({x,y,z})=>[x,y,z]),
-          edgeIds:[allocate(),allocate(),allocate(),allocate()]}}} ]})[0]!;
-      const mesh=buildSketchRectangleMesh(owner,style), session=this.session;
-      const patch={sceneMeshes:[...scene.sceneMeshes,mesh],selectedMeshIds:[mesh.id],selectedCurveIds:[]};
-      if (!this.#commit(patch,capture,next=>publish(patch,next),"record"))return;
-      this.#authoredRectangles.set(mesh,Object.freeze({source:mesh,owner,session}));
-      return mesh;
-    } catch {return;}
+      capture:()=>E,publish:(patch:Partial<DocSnapshot>,next:Scene)=>void,birth?:SketchRectangleBirth) {
+    return this.#withMutation<TriMeshData|undefined>(undefined,()=>{
+      const scene=this.#scene;
+      if (scene.exactRegistry || scene.cadLineReferences.length || corners.length!==4 ||
+          [...scene.sceneMeshes,...scene.sceneCurves].some(m=>m.id===style.id)) return;
+      try {
+        const owner=decodeSketchRectangleOwners({format:"tomo.sketch-rectangles/1",owners:[{
+          meshId:style.id,outer:{regionId:allocate(),boundary:{corners:corners.map(({x,y,z})=>[x,y,z]),
+            edgeIds:[allocate(),allocate(),allocate(),allocate()]}}} ]})[0]!;
+        const mesh=buildSketchRectangleMesh(owner,style), session=this.session;
+        const patch={sceneMeshes:[...scene.sceneMeshes,mesh],selectedMeshIds:[mesh.id],selectedCurveIds:[]};
+        if (!this.#commitInsideMutation(patch,capture,next=>publish(patch,next),"record"))return;
+        this.#authoredRectangles.set(mesh,Object.freeze({source:mesh,owner,session,
+          ...(currentSketchRectangleBirth(birth,session)?{birth}:{})}));
+        return mesh;
+      } catch {return;}
+    });
   }
 
   authoredRectangle(source:TriMeshData) {
@@ -257,6 +284,7 @@ export class DocumentStore<E> {
 
   commitAuthoredRectangleDivider(ticket:AuthoredRectangleTicket,key:{scene:Scene;session:object;revision:number;marker:number},
       owners:SketchRectangleOwners,mesh:TriMeshData,capture:()=>E,publish:(patch:Partial<DocSnapshot>,next:Scene)=>void) {
+    if (this.#mutating) return false;
     const scene=this.#scene;
     if (scene!==key.scene || this.session!==key.session || this.revision!==key.revision || this.marker!==key.marker ||
         this.authoredRectangle(ticket.source)!==ticket || mesh.id!==ticket.source.id) return false;
@@ -279,6 +307,7 @@ export class DocumentStore<E> {
   /** Host still owns tool/profile/layer/pointer checks. The receipt binds only
    * the exact certified geometry, owner and document state, never a UI choice. */
   prepareSketchRectanglePromotion(source:TriMeshData,distance:number): SketchRectanglePromotionReceipt|undefined {
+    if (this.#mutating) return;
     this.#rectanglePromotion=undefined; // A missing/new sample also revokes the previous preview.
     const scene=this.#scene;
     const owner=scene.sketchRectangleOwners.find(o=>o.meshId===source.id);
@@ -291,12 +320,13 @@ export class DocumentStore<E> {
   }
 
   cancelSketchRectanglePromotion(receipt:SketchRectanglePromotionReceipt) {
-    if (this.#rectanglePromotion?.receipt===receipt) this.#rectanglePromotion=undefined;
+    if (!this.#mutating && this.#rectanglePromotion?.receipt===receipt) this.#rectanglePromotion=undefined;
   }
 
   commitSketchRectanglePromotion(
     receipt:SketchRectanglePromotionReceipt,capture:()=>E,publish:(patch:Partial<DocSnapshot>,next:Scene)=>void,
   ) {
+    if (this.#mutating) return false;
     const expected=this.#rectanglePromotion;
     if (expected?.receipt!==receipt) return false;
     this.#rectanglePromotion=undefined;
@@ -317,12 +347,25 @@ export class DocumentStore<E> {
   }
 
   #travel(direction:"undo"|"redo", capture:()=>E, restore:(extra:E,scope:DocumentUndoScope)=>void) {
+    return this.#withMutation(false,()=>this.#travelInsideMutation(direction,capture,restore));
+  }
+
+  #travelInsideMutation(direction:"undo"|"redo", capture:()=>E, restore:(extra:E,scope:DocumentUndoScope)=>void) {
     let next=this.#scene;
+    let rebound:AuthoredRectangleTicket|undefined;
     const changed=this.#history[direction](target=>this.#capture(capture,target.scope),frame=>{
       next=detached(frame.scene);
+      const proof=frame.authoredRectangle, source=next.sceneMeshes[0];
+      if (proof?.session===this.session && proof.birth?.session===this.session && proof.source===frame.scene.sceneMeshes[0] && source)
+        rebound=Object.freeze({...proof,source});
       restore(frame.extra,frame.scope);
     });
-    if (changed) this.#install(next);
+    if (changed) {
+      // Undo/Redo is the only restore route that can rebind this sealed
+      // proof. Replacement and Open never take it from their payload.
+      if (rebound?.session===this.session)this.#authoredRectangles.set(rebound.source,rebound);
+      this.#install(next);
+    }
     return changed;
   }
   undo(capture:()=>E,restore:(extra:E,scope:DocumentUndoScope)=>void) { return this.#travel("undo",capture,restore); }
