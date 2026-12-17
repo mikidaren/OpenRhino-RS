@@ -2,6 +2,7 @@
 //! Exchange one certified shell (open or closed), optionally instanced by one rigid map,
 //! in one geometric context. Analytic supports and certified polynomial/rational spline
 //! patches use their native STEP entities; no tessellation or private geometry payload.
+//! Certified explicit cylindrical side/ring coordinates use radians and metres in v2.
 //! Unsupported placements, trims, derived-curve domains, schemas or representations
 //! return errors, rather than flattening or quietly changing a body.
 use super::*;
@@ -920,6 +921,155 @@ fn write_curve(w: &mut Writer, c: &crate::NurbsCurve, uv: bool) -> R<u64> {
         w.put(format!("(BOUNDED_CURVE()B_SPLINE_CURVE({base})B_SPLINE_CURVE_WITH_KNOTS({knots})CURVE()GEOMETRIC_REPRESENTATION_ITEM()RATIONAL_B_SPLINE_CURVE(({weights}))REPRESENTATION_ITEM(''))"))
     })
 }
+// The coordinates of a native planar chart are both lengths; a cylinder
+// chart's first coordinate is an angle and its second coordinate a length.
+// Do not infer the units from face names, or from the 2D coordinate count.
+enum StepTrim2d {
+    Spline(crate::NurbsCurve),
+    CylinderLine { anchor: [f64; 2], axis: usize },
+    PlanarCircle { center: [f64; 2], radius: f64 },
+}
+fn pair(d: &Data, id: u64, kind: &str) -> R<[f64; 2]> {
+    let a = d.args(id, kind, 2)?[1].list()?;
+    let [u, v] = a else {
+        return Err(err("expected exactly two chart coordinates"));
+    };
+    Ok([u.real()?, v.real()?])
+}
+fn read_pcurve(d: &Data, id: u64, scale: f64) -> R<(u64, StepTrim2d)> {
+    let pc = d.args(id, "PCURVE", 3)?;
+    let surf = pc[1].id()?;
+    let surf_kind = d.get(surf)?;
+    check(
+        surf_kind.is("PLANE") || surf_kind.is("CYLINDRICAL_SURFACE"),
+        "unsupported explicit chart support",
+    )?;
+    let rep = d.args(pc[2].id()?, "DEFINITIONAL_REPRESENTATION", 3)?;
+    let items = rep[1].refs()?;
+    check(
+        items.len() == 1,
+        "pcurve representation requires a single 2D curve",
+    )?;
+    let ctx = d.get(rep[2].id()?)?.list()?;
+    check(
+        ctx.len() == 3,
+        "ambiguous dimensional or unit context for trim",
+    )?;
+    for a in parts(ctx, "REPRESENTATION_CONTEXT", 2)? {
+        a.string()?;
+    }
+    parts(ctx, "PARAMETRIC_REPRESENTATION_CONTEXT", 0)?;
+    check(
+        parts(ctx, "GEOMETRIC_REPRESENTATION_CONTEXT", 1)?[0].atom()? == "2",
+        "expected 2D parametric context",
+    )?;
+    let cv = d.get(items[0])?;
+    let result = if surf_kind.is("CYLINDRICAL_SURFACE") {
+        let a = cv.args("LINE", 3)?;
+        let [u, v] = pair(d, a[1].id()?, "CARTESIAN_POINT")?;
+        let vector = d.args(a[2].id()?, "VECTOR", 3)?;
+        check(
+            vector[2].real()? == 1.,
+            "cylindrical pcurve requires native positive unit parameter speed",
+        )?;
+        let q = pair(d, vector[1].id()?, "DIRECTION")?;
+        let axis = if q[0] > 0. && q[1] == 0. {
+            0
+        } else if q[1] > 0. && q[0] == 0. {
+            1
+        } else {
+            return Err(err("expected axis-aligned positive cylindrical pcurve"));
+        };
+        StepTrim2d::CylinderLine {
+            anchor: [u, v * scale],
+            axis,
+        }
+    } else if cv.is("CIRCLE") {
+        let a = cv.args("CIRCLE", 3)?;
+        let placement = d.args(a[1].id()?, "AXIS2_PLACEMENT_2D", 3)?;
+        let c = pair(d, placement[1].id()?, "CARTESIAN_POINT")?;
+        let q = pair(d, placement[2].id()?, "DIRECTION")?;
+        check(
+            q[0] > 0. && q[1] == 0.,
+            "noncanonical planar pcurve circle parameter direction",
+        )?;
+        StepTrim2d::PlanarCircle {
+            center: [c[0] * scale, c[1] * scale],
+            radius: a[2].real()? * scale,
+        }
+    } else {
+        StepTrim2d::Spline(spline_curve(d, items[0], scale, true)?)
+    };
+    Ok((surf, result))
+}
+// Permits only final-digit exchange quantization in length fields; the shared
+// validator independently checks the full geometric lift with its metre tolerance.
+fn chart_length_close(a: f64, b: f64) -> bool {
+    (a - b).abs() <= 64. * f64::EPSILON * a.abs().max(b.abs()).max(1.)
+}
+fn analytic_trim_matches(
+    actual: &StepTrim2d,
+    expected: &PCurve2D,
+    e: &Edge,
+    s: &Surface3D,
+    dir: Orientation,
+) -> bool {
+    match (actual, expected, &e.curve, s) {
+        (
+            StepTrim2d::CylinderLine { anchor, axis },
+            PCurve2D::Line { start, end, .. },
+            Curve3D::Circle { .. },
+            Surface3D::Cylinder { radius, .. },
+        ) if *axis == 0 && start[1] == end[1] => {
+            let p = if dir == Orientation::Forward {
+                start
+            } else {
+                end
+            };
+            // Bound angle both in radians and in physical units. STEP
+            // decimal rounding of a full turn is accepted, not chart shifts.
+            (anchor[0] - p[0]).abs() <= 1e-11
+                && (anchor[0] - p[0]).abs() * radius <= 1e-9
+                && chart_length_close(anchor[1], p[1])
+        }
+        (
+            StepTrim2d::CylinderLine { anchor, axis },
+            PCurve2D::Line { start, end, .. },
+            Curve3D::Line { .. },
+            Surface3D::Cylinder { radius, .. },
+        ) if *axis == 1 && start[0] == end[0] => {
+            let (p, q) = if dir == Orientation::Forward {
+                (start, end)
+            } else {
+                (end, start)
+            };
+            q[1] > p[1]
+                && (anchor[0] - p[0]).abs() <= 1e-11
+                && (anchor[0] - p[0]).abs() * radius <= 1e-9
+                && chart_length_close(anchor[1], p[1])
+                && e.domain == UNIT
+        }
+        (
+            StepTrim2d::PlanarCircle { center, radius: r },
+            PCurve2D::Arc {
+                center: c,
+                radius: r0,
+                ..
+            },
+            Curve3D::Circle { .. },
+            Surface3D::Plane { .. },
+        ) => {
+            r.is_finite()
+                && *r > 0.
+                && c.iter()
+                    .zip(center)
+                    .all(|(a, b)| chart_length_close(*a, *b))
+                && chart_length_close(*r, *r0)
+        }
+        _ => false,
+    }
+}
+
 // ISO 10303-42 surface_curve carries curves in edge-forward sense; an
 // ORIENTED_EDGE supplies the coedge sense. In the admitted planar profile,
 // sharing the same positive rational basis makes the maximum lifted control
@@ -1261,7 +1411,9 @@ pub fn read_step(text: &str) -> R<BrepBodyV2> {
             );
         }
     }
-    let mut explicit = HashMap::new();
+    let mut explicit: HashMap<(u64, u64), Vec<StepTrim2d>> = HashMap::new();
+    let mut analytic_edges = BTreeSet::new();
+    let mut seam_wrappers = BTreeSet::new();
     let mut associated_ids = BTreeSet::new();
     let mut wrappers = BTreeSet::new();
     for (&i, v) in &d.0 {
@@ -1271,44 +1423,70 @@ pub fn read_step(text: &str) -> R<BrepBodyV2> {
             let start = vertex.get(&s).ok_or_else(|| err("missing start vertex"))?;
             let end = vertex.get(&e).ok_or_else(|| err("missing end vertex"))?;
             let mut gid = a[3].id()?;
-            if d.get(gid)?.is("SURFACE_CURVE") {
-                check(wrappers.insert(gid), "shared SURFACE_CURVE unsupported")?;
-                let sc = d.args(gid, "SURFACE_CURVE", 4)?;
+            let seam = d.get(gid)?.is("SEAM_CURVE");
+            if seam || d.get(gid)?.is("SURFACE_CURVE") {
+                let (kind, seen) = if seam {
+                    ("SEAM_CURVE", &mut seam_wrappers)
+                } else {
+                    ("SURFACE_CURVE", &mut wrappers)
+                };
+                check(seen.insert(gid), "shared curve wrapper unsupported")?;
+                let sc = d.args(gid, kind, 4)?;
                 let pcs = sc[2].refs()?;
                 check(
-                    (1..=2).contains(&pcs.len()) && sc[3].atom()? == ".CURVE_3D.",
-                    "only model-master surface curves with one/two pcurves are supported",
+                    (1..=2).contains(&pcs.len()) && (!seam || pcs.len() == 2),
+                    "invalid pcurve association count",
                 )?;
+                let mut groups = BTreeSet::new();
+                let mut analytic_count = 0;
+                let mut all_cylinder = true;
+                let mut masters = Vec::new();
                 for id in pcs {
                     check(associated_ids.insert(id), "reused pcurve reference")?;
-                    let pc = d.args(id, "PCURVE", 3)?;
-                    let surf = pc[1].id()?;
-                    d.args(surf, "PLANE", 2)?;
-                    let rep = d.args(pc[2].id()?, "DEFINITIONAL_REPRESENTATION", 3)?;
-                    let items = rep[1].refs()?;
+                    let (surface, actual) = read_pcurve(&d, id, scale)?;
+                    let cylindrical = matches!(&actual, StepTrim2d::CylinderLine { .. });
+                    let analytic = !matches!(&actual, StepTrim2d::Spline(_));
+                    masters.push(cylindrical);
+                    analytic_count += usize::from(analytic);
+                    all_cylinder &= cylindrical;
+                    groups.insert(surface);
+                    explicit.entry((i, surface)).or_default().push(actual);
+                }
+                if analytic_count > 0 {
                     check(
-                        items.len() == 1,
-                        "pcurve representation requires a single 2D curve",
+                        analytic_count == 2
+                            && (if seam {
+                                groups.len() == 1 && all_cylinder
+                            } else {
+                                groups.len() == 2 && masters.iter().filter(|&&x| x).count() == 1
+                            }),
+                        "expected one cylindrical seam or exactly one axial ring/cap pair",
                     )?;
-                    let ctx = d.get(rep[2].id()?)?.list()?;
+                    analytic_edges.insert(i);
+                } else {
                     check(
-                        ctx.len() == 3,
-                        "ambiguous dimensional or unit context for planar trim",
-                    )?;
-                    parts(ctx, "REPRESENTATION_CONTEXT", 2)?[0].string()?;
-                    parts(ctx, "REPRESENTATION_CONTEXT", 2)?[1].string()?;
-                    parts(ctx, "PARAMETRIC_REPRESENTATION_CONTEXT", 0)?;
-                    check(
-                        parts(ctx, "GEOMETRIC_REPRESENTATION_CONTEXT", 1)?[0].atom()? == "2",
-                        "expected 2D parametric context",
-                    )?;
-                    let uv = spline_curve(&d, items[0], scale, true)?;
-                    check(
-                        explicit.insert((i, surf), uv).is_none(),
+                        !seam && groups.len() == masters.len(),
                         "ambiguous pcurves on same surface",
                     )?;
                 }
+                let master = sc[3].atom()?;
+                check(
+                    match master {
+                        ".CURVE_3D." => true,
+                        ".PCURVE_S1." => masters.first() == Some(&true),
+                        ".PCURVE_S2." => masters.get(1) == Some(&true),
+                        _ => false,
+                    },
+                    "unsupported pcurve master parameterization",
+                )?;
                 gid = sc[1].id()?;
+                if analytic_count > 0 {
+                    check(
+                        d.get(gid)?.is(if seam { "LINE" } else { "CIRCLE" })
+                            && a[4].sense()? == Orientation::Forward,
+                        "wrong 3D support kind or sense for analytic pcurve",
+                    )?;
+                }
             }
             let (curve, domain) = if d.get(gid)?.is("CIRCLE") {
                 let c = d.args(gid, "CIRCLE", 3)?;
@@ -1449,9 +1627,36 @@ pub fn read_step(text: &str) -> R<BrepBodyV2> {
                     (&e.end, &e.start)
                 };
                 ends.push((first, last));
-                let pc = if let Some(uv) = explicit.remove(&(ei, a[2].id()?)) {
-                    authored_trim(&uv, e, &surface, orientation)?
+                let key = (ei, a[2].id()?);
+                let pc = if let Some(pcs) = explicit.get_mut(&key) {
+                    if let [StepTrim2d::Spline(curve)] = pcs.as_slice() {
+                        let value = authored_trim(curve, e, &surface, orientation)?;
+                        explicit.remove(&key);
+                        value
+                    } else {
+                        // The full closed cylindrical patch has a unique
+                        // directed UV rectangle. Its incident cap rings fix
+                        // the top/bottom corners; the two uses of the same
+                        // generator must occupy opposite chart boundaries.
+                        // Never assign the seam by association-list order.
+                        let expected = trim(&surface, e, orientation, face_sense)?;
+                        let mut indices = pcs.iter().enumerate().filter_map(|(i, x)| {
+                            analytic_trim_matches(x, &expected, e, &surface, orientation)
+                                .then_some(i)
+                        });
+                        let j=indices.next().ok_or_else(||err("explicit chart curve disagrees with directed model edge or seam orbit"))?;
+                        check(indices.next().is_none(), "ambiguous analytic pcurve orbit")?;
+                        pcs.remove(j);
+                        if pcs.is_empty() {
+                            explicit.remove(&key);
+                        }
+                        expected
+                    }
                 } else {
+                    check(
+                        !analytic_edges.contains(&ei),
+                        "missing explicit surface association on wrapped analytic edge",
+                    )?;
                     trim(&surface, e, orientation, face_sense)?
                 };
                 let (min, max) = match pc {
@@ -1603,7 +1808,7 @@ pub fn read_step(text: &str) -> R<BrepBodyV2> {
     for (k, n) in [
         ("SURFACE_CURVE", wrappers.len()),
         ("PCURVE", associated_ids.len()),
-        ("SEAM_CURVE", 0),
+        ("SEAM_CURVE", seam_wrappers.len()),
         ("ADVANCED_FACE", faces.len()),
         ("EDGE_LOOP", loops.len()),
         ("ORIENTED_EDGE", coedge.len()),

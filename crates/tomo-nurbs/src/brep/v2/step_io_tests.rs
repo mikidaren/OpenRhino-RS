@@ -880,3 +880,158 @@ fn closed_rational_circular_and_noncircular_patch_twins_remain_exact() {
         }
     }
 }
+fn mm_model_with_two_chart_seam() -> String {
+    use super::super::primitives::create_cylinder;
+    let body = create_cylinder(
+        BodyId("millimetre fixture".into()),
+        identity().unwrap(),
+        2.,
+        10.,
+    )
+    .unwrap();
+    let mut text = write_step(&body, StepSchema::Ap214).unwrap();
+    let d = parse(&text).unwrap();
+    let cylinder = d.unique("CYLINDRICAL_SURFACE").unwrap();
+    let cap = |height| {
+        d.0.iter()
+            .find(|(_, v)| {
+                v.is("PLANE")
+                    && d.frame(v.args("PLANE", 2).unwrap()[1].id().unwrap(), 1.)
+                        .unwrap()
+                        .origin
+                        .z
+                        == height
+            })
+            .map(|(&i, _)| i)
+            .unwrap()
+    };
+    let point = |token| -> Vec3 {
+        d.triple(
+            d.args(token, "VERTEX_POINT", 2).unwrap()[1].id().unwrap(),
+            "CARTESIAN_POINT",
+        )
+        .unwrap()
+    };
+    let mut w = Writer { entities: vec![] };
+    let ctx=w.put("(GEOMETRIC_REPRESENTATION_CONTEXT(2)PARAMETRIC_REPRESENTATION_CONTEXT()REPRESENTATION_CONTEXT('','chart'))");
+    fn r(i: u64) -> String {
+        format!("#{n}", n = 2000 + i)
+    }
+    let mk_uv = |w: &mut Writer, surface, kind: &str, coordinate: &str, direction: &str| {
+        let p = r(w.put(format!("CARTESIAN_POINT('',({coordinate}))")));
+        let q = r(w.put(format!("DIRECTION('',({direction}))")));
+        let support = if kind == "LINE" {
+            let v = r(w.put(format!("VECTOR('',{q},1.)")));
+            r(w.put(format!("LINE('',{p},{v})")))
+        } else {
+            let axes = r(w.put(format!("AXIS2_PLACEMENT_2D('',{p},{q})")));
+            r(w.put(format!("CIRCLE('',{axes},2.)")))
+        };
+        let rep = r(w.put(format!(
+            "DEFINITIONAL_REPRESENTATION('',({support}),{})",
+            r(ctx)
+        )));
+        r(w.put(format!("PCURVE('',#{surface},{rep})")))
+    };
+    for (&i, item) in &d.0 {
+        if !item.is("EDGE_CURVE") {
+            continue;
+        }
+        let args = item.args("EDGE_CURVE", 5).unwrap();
+        let geom = args[3].id().unwrap();
+        let h = point(args[1].id().unwrap()).z;
+        let circle = d.get(geom).unwrap().is("CIRCLE");
+        let a = if circle {
+            mk_uv(
+                &mut w,
+                cylinder,
+                "LINE",
+                &format!("0.,{}", real(h)),
+                "1.,0.",
+            )
+        } else {
+            mk_uv(&mut w, cylinder, "LINE", "6.28318530718,0.", "0.,1.")
+        };
+        let b = if circle {
+            mk_uv(&mut w, cap(h), "CIRCLE", "0.,0.", "1.,0.")
+        } else {
+            mk_uv(&mut w, cylinder, "LINE", "0.,0.", "0.,1.")
+        };
+        let wrapper = r(w.put(format!(
+            "{}('',#{geom},({a},{b}),.PCURVE_S1.)",
+            if circle {
+                "SURFACE_CURVE"
+            } else {
+                "SEAM_CURVE"
+            }
+        )));
+        let prefix = format!("#{i}=EDGE_CURVE(");
+        let line = text
+            .lines()
+            .find(|l| l.starts_with(&prefix))
+            .unwrap()
+            .to_owned();
+        let replacement = line.replace(&format!(",#{geom},.T.)"), &format!(",{wrapper},.T.)"));
+        assert_ne!(replacement, line);
+        text = text.replace(&line, &replacement);
+    }
+    let mut addition = String::new();
+    for (i, line) in w.entities.iter().enumerate() {
+        addition.push_str(&format!("{}={line};\n", r(i as u64 + 1)));
+    }
+    text.replace("ENDSEC;\nEND-ISO", &format!("{addition}ENDSEC;\nEND-ISO"))
+        .replace("SI_UNIT($,.METRE.)", "SI_UNIT(.MILLI.,.METRE.)")
+}
+#[test]
+fn axis_trim_uses_mixed_metres_and_radians_and_requires_both_seam_sides() {
+    let s = mm_model_with_two_chart_seam();
+    let body = read_step(&s).unwrap();
+    assert_eq!(
+        (
+            body.vertices.len(),
+            body.edges.len(),
+            body.coedges.len(),
+            body.faces.len()
+        ),
+        (2, 3, 6, 3)
+    );
+    let side = body
+        .faces
+        .iter()
+        .find(|f| matches!(f.surface, Surface3D::Cylinder { .. }))
+        .unwrap();
+    assert_eq!(
+        side.domain,
+        SurfaceDomain {
+            u: ParameterRange { min: 0., max: TURN },
+            v: ParameterRange { min: 0., max: 0.01 }
+        }
+    );
+    let m = super::super::measure::volume_centroid(&body, 1e-9).unwrap();
+    assert!((m.volume - std::f64::consts::PI * 0.002f64.powi(2) * 0.01).abs() < 1e-20);
+    assert!(m.centroid.distance(Vec3::new(0., 0., 0.005)) < 1e-12);
+    for schema in [StepSchema::Ap214, StepSchema::Ap242] {
+        assert_eq!(
+            read_step(&write_step(&body, schema).unwrap()).unwrap(),
+            body
+        );
+    }
+    for (old, new) in [
+        ("(6.28318530718,0.)", "(0.,0.)"), // duplicates one orbit, leaves the other unrepresented
+        ("(6.28318530718,0.)", "(7.28318530718,0.)"), // geometric disagreement
+        ("(0.,10.)", "(0.,10000.)"),       // chart's axial length must be scaled
+        ("SI_UNIT($,.RADIAN.)", "SI_UNIT(.MILLI.,.RADIAN.)"),
+        (
+            "PARAMETRIC_REPRESENTATION_CONTEXT()",
+            "PARAMETRIC_REPRESENTATION_CONTEXT(1)",
+        ),
+        (".PCURVE_S1.", ".PCURVE_S2."), // cap circle is not an admitted side-line master
+    ] {
+        let bad = s.replace(old, new);
+        assert_ne!(bad, s, "wrong fixture: {old}");
+        assert!(
+            matches!(read_step(&bad), Err(BrepV2Error::UnsupportedInterchange(_))),
+            "must reject: {old}→{new}"
+        );
+    }
+}
