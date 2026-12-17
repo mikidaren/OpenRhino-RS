@@ -1035,3 +1035,49 @@ fn axis_trim_uses_mixed_metres_and_radians_and_requires_both_seam_sides() {
         );
     }
 }
+
+#[test]
+fn standalone_shape_does_not_flatten_product_occurrences() {
+    for ap in [StepSchema::Ap214, StepSchema::Ap242] {
+        let mut body = box_body();
+        // Entity type recognition must not reject mere matching label text.
+        body.id = BodyId("NEXT_ASSEMBLY_USAGE_OCCURRENCE".into());
+        let step = write_step(&body, ap).unwrap();
+        assert_eq!(read_step(&step).unwrap(), body);
+        let d = parse(&step).unwrap();
+        let child = d.unique("PRODUCT_DEFINITION").unwrap();
+        let app = d.unique("PRODUCT_CONTEXT").unwrap();
+        let ctx = d.unique("PRODUCT_DEFINITION_CONTEXT").unwrap();
+        let parent = "#2003";
+        let parent_rows=format!("#2001=PRODUCT('host','host','',(#{app}));\n#2002=PRODUCT_DEFINITION_FORMATION('','',#2001);\n#2003=PRODUCT_DEFINITION('design','',#2002,#{ctx});\n");
+        let cases=[
+            ("NEXT_ASSEMBLY_USAGE_OCCURRENCE",format!("NEXT_ASSEMBLY_USAGE_OCCURRENCE('1','component','',{parent},#{child},$)")),
+            ("PROMISSORY_USAGE_OCCURRENCE",format!("PROMISSORY_USAGE_OCCURRENCE('planned','pending','',{parent},#{child},$)")),
+            ("ASSEMBLY_COMPONENT_USAGE",format!("ASSEMBLY_COMPONENT_USAGE('1','component','',{parent},#{child},$)")),
+            ("NEXT_ASSEMBLY_USAGE_OCCURRENCE",format!("(ASSEMBLY_COMPONENT_USAGE($)NEXT_ASSEMBLY_USAGE_OCCURRENCE()PRODUCT_DEFINITION_RELATIONSHIP('1','component','',{parent},#{child})PRODUCT_DEFINITION_USAGE())")),
+            ("PRODUCT_DEFINITION_OCCURRENCE",format!("PRODUCT_DEFINITION_OCCURRENCE('1',$,$,#{child},$)")),
+        ];
+        for (expected, occurrence) in cases {
+            let altered = step.replace(
+                "ENDSEC;\nEND-ISO",
+                &format!("{parent_rows}#2004={occurrence};\nENDSEC;\nEND-ISO"),
+            );
+            // All refs are sound, and no assembly shape/relationship/placement
+            // was added. The explicit occurrence kind alone must refuse.
+            parse(&altered).unwrap();
+            let err = read_step(&altered).unwrap_err();
+            let BrepV2Error::UnsupportedInterchange(reason) = err else {
+                panic!("wrong error: {err}")
+            };
+            let keyword = if occurrence.starts_with('(') {
+                "ASSEMBLY_COMPONENT_USAGE"
+            } else {
+                expected
+            };
+            assert_eq!(
+                reason,
+                format!("assembly occurrence entity not supported: {keyword}")
+            );
+        }
+    }
+}

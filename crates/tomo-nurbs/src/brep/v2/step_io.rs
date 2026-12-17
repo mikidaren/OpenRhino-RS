@@ -3,6 +3,7 @@
 //! in one geometric context. Analytic supports and certified polynomial/rational spline
 //! patches use their native STEP entities; no tessellation or private geometry payload.
 //! Certified explicit cylindrical side/ring coordinates use radians and metres in v2.
+//! Product-occurrence graphs are unsupported even when only one prototype is present.
 //! Unsupported placements, trims, derived-curve domains, schemas or representations
 //! return errors, rather than flattening or quietly changing a body.
 use super::*;
@@ -407,16 +408,44 @@ fn certify_single_representation(
                         | "MANIFOLD_SURFACE_SHAPE_REPRESENTATION"
                 ))
     };
+    let guard = |k: &str, complex: bool| -> R<()> {
+        // These AP214/AP242 entities carry occurrence identity, multiplicity or
+        // product structure even when the file has only one geometric prototype
+        // and no explicit transform. Do not silently return that prototype.
+        if matches!(
+            k,
+            "ASSEMBLY_COMPONENT_USAGE"
+                | "MAKE_FROM_USAGE_OPTION_WITH_REFERENCE_DESIGNATOR"
+                | "MULTI_LEVEL_REFERENCE_DESIGNATOR"
+                | "NEXT_ASSEMBLY_USAGE_OCCURRENCE"
+                | "PROMISSORY_USAGE_OCCURRENCE"
+                | "QUANTIFIED_ASSEMBLY_COMPONENT_USAGE"
+                | "SPECIFIED_HIGHER_USAGE_OCCURRENCE"
+                | "PRODUCT_DEFINITION_OCCURRENCE"
+                | "PRODUCT_DEFINITION_OCCURRENCE_REFERENCE"
+                | "PRODUCT_DEFINITION_OCCURRENCE_REFERENCE_WITH_LOCAL_REPRESENTATION"
+                | "PRODUCT_DEFINITION_SPECIFIED_OCCURRENCE"
+        ) {
+            return Err(err(format!(
+                "assembly occurrence entity not supported: {k}"
+            )));
+        }
+        if complex {
+            check(
+                !forbidden(k) && k != "SHAPE_REPRESENTATION_RELATIONSHIP",
+                "complex representation relationships not supported",
+            )
+        } else {
+            check(!forbidden(k), "mixed or transformed representation")
+        }
+    };
     for v in d.0.values() {
         match v {
-            Val::Call(k, _) => check(!forbidden(k), "mixed or transformed representation")?,
+            Val::Call(k, _) => guard(k, false)?,
             Val::List(parts) => {
                 for p in parts {
                     if let Val::Call(k, _) = p {
-                        check(
-                            !forbidden(k) && k != "SHAPE_REPRESENTATION_RELATIONSHIP",
-                            "complex representation relationships not supported",
-                        )?
+                        guard(k, true)?;
                     }
                 }
             }
