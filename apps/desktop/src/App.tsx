@@ -6764,6 +6764,12 @@ export default function App() {
       }
 
       /* ---- Interactive viewport commands (no explicit args → point-picking) ---- */
+      if (name === "Scale2D" && parsed.hasExplicitArgs) {
+        log("error", rhinoOptionsRef.current.appearance.language === "zh-CN"
+          ? "Scale2D：请单独运行命令，拾取基点，再输入一个世界 XY 等比缩放系数或拾取两个参考点。Copy 可在拾取时设置。未修改模型。"
+          : "Scale2D: start the command without arguments, pick a base, then enter one world XY scale factor or pick two reference points. Set Copy while picking. Model unchanged.");
+        return;
+      }
       const polarAxis = name==="ArrayPolar" ? parsePolarAxis(options,cplaneRef.current) : undefined;
       if (polarAxis?.error) { log("error",polarAxis.error); return; }
       const polarPick = name==="ArrayPolar" && /^axis\s*=\s*(cplane|worldz)$/i.test(parsed.rawArgs.trim());
