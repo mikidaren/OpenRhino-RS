@@ -40,14 +40,16 @@ export function projectPairedDrawingSheet(report:PairedDrawingReport):DrawingShe
   const section=report.section;
   if(section) {
     const question=section.question?.code;
-    const cutConfirmed=section.status==="confirmed" || question==="section-datum-conflict" || question==="unverified-section-datums";
+    const cutConfirmed=section.status==="confirmed" || question==="section-datum-conflict" ||
+      question==="unverified-section-datums" || question==="missingDatum";
     const titleConflict=question==="conflicting-qualified-section-title";
     const titles=section.titles.flatMap(title=>refs([title.source],
       /^[A-Z0-9_-]{1,32}$/i.test(title.building)
         ? `剖面图名 · 建筑 ${title.building} / Building ${title.building}`
         : "剖面图名 / Section title"));
     const outlines=refs(section.outline,"原轮廓 / Original outline");
-    const questionRefs=refs(section.question?.evidence??[],"冲突依据 / Conflict evidence");
+    const questionRefs=refs(section.question?.evidence??[],question==="missingDatum"
+      ? "待核标高 / Unverified datum" : "冲突依据 / Conflict evidence");
     if (!regions.some(item=>item.id===section.id)) {
       regions.push({id:section.id,kind:"section",confidence:titleConflict?"conflict":cutConfirmed?"supported":"candidate",
         region:region(section.id,section.extentsM),witnesses:[...titles,...outlines]});
@@ -67,6 +69,9 @@ export function projectPairedDrawingSheet(report:PairedDrawingReport):DrawingShe
       height={kind:"conflict",witnesses:refs(conflicts.flatMap(level=>level.witnesses),"标高或尺寸冲突 / Level or dimension conflict")};
     }
     else if(question==="section-datum-conflict") height={kind:"conflict",witnesses:questionRefs};
+    else if(question==="missingDatum") {
+      height={kind:"missing",reason:"missingDatum",datumId:section.question?.datumId??null,witnesses:questionRefs};
+    }
     else if (section.status==="confirmed" && pairing.kind==="supported" && section.levels.length===2) {
       const [base,top]=[...section.levels].sort((a,b)=>(a.elevationM??Infinity)-(b.elevationM??Infinity));
       const baseMetres=base.elevationM,topMetres=top.elevationM;
@@ -81,7 +86,7 @@ export function projectPairedDrawingSheet(report:PairedDrawingReport):DrawingShe
         const witnesses=[...from,...to];
         // Match the evidence core's relative tolerance for metric comparisons.
         height=Math.abs(delta-top.aboveBaseM)<=1e-7*Math.max(1,delta,top.aboveBaseM)
-          ? {kind:"supported",value:{verticalId:section.id,baseMetres,topMetres},witnesses}
+          ? {kind:"supported",value:{verticalId:section.id,baseMetres,topMetres,datumIds:[base.id,top.id]},witnesses}
           : {kind:"conflict",witnesses};
       }
     }

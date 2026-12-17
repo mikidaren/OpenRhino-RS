@@ -14,7 +14,7 @@ export type PairedSection=Readonly<{
     arrowheads:readonly DrawingReference[];endNames:readonly DrawingReference[]}>[];
   outline:readonly DrawingReference[];interior:readonly DrawingReference[];extentsM:readonly [number,number]|null;
   levels:readonly Omit<PairedLevel,"status"|"reason">[];
-  question:Readonly<{code:string;scope:string;buildings:readonly string[];evidence:readonly DrawingReference[]}>|null;
+  question:Readonly<{code:string;scope:string;datumId?:string|null;buildings:readonly string[];evidence:readonly DrawingReference[]}>|null;
 }>;
 export type PairedDrawingReport=Readonly<{
   schema:"tomo-cad-wish-multiview-v1";

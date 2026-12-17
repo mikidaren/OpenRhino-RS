@@ -17,7 +17,8 @@ export type DrawingSheetReadout = Readonly<{
   regions:readonly SheetRegionReadout[];
   units:Observation<{name:string; metresPerSourceUnit:number}>;
   pairing:Observation<{planIds:readonly string[]; verticalId:string}>;
-  height:Observation<{verticalId:string; baseMetres:number; topMetres:number}>;
+  height:Observation<{verticalId:string; baseMetres:number; topMetres:number; datumIds?:readonly [lower:string,upper:string]}> |
+    Readonly<{kind:"missing";reason:"missingDatum";datumId:string|null;witnesses:readonly SheetSourceWitness[]}>;
 }>;
 export interface DrawingSheetReader {
   /** A revision identity keyed to active document, live source and local evidence.
@@ -41,7 +42,8 @@ export function isAutomaticSheetWish(prompt:string):boolean {
     /^(?:please )?(?:model|build) (?:from|using) (?:the )?(?:current )?drawing$/.test(text);
 }
 
-export function hasSheetSupport<T>(item:Observation<T>): item is Extract<Observation<T>,{kind:"supported"}> {
+export function hasSheetSupport<T>(item:Extract<Observation<T>,{kind:"supported"}> |
+    Readonly<{kind:"missing"|"conflict"}>): item is Extract<Observation<T>,{kind:"supported"}> {
   return item.kind==="supported" && hasWitness(item.witnesses);
 }
 export function hasWitness(items:readonly SheetSourceWitness[]):boolean {
