@@ -1589,10 +1589,10 @@ impl BrepSolid {
                 lateral = orient_outward(lateral, outward, point);
             }
         }
-        let mut bottom = cap_fan(curve, centre);
-        bottom = orient_outward(bottom, dir.scale(-1.0), centre);
-        let mut top = cap_fan(curve, centre.add(dir));
-        top = orient_outward(top, dir, centre.add(dir));
+        let cap = cap_fan(curve, centre);
+        // Translate the whole cap, including its rational rim, to the side's end.
+        let top = orient_outward(cap.translate(dir), dir, centre.add(dir));
+        let bottom = orient_outward(cap, dir.scale(-1.0), centre);
         Self {
             name: "Extrude".to_string(),
             faces: vec![
@@ -2052,6 +2052,54 @@ mod tests {
             "volume {volume}, expected {expected}"
         );
         assert!(volume > 0.0);
+    }
+
+    #[test]
+    fn extrude_capped_rational_circle_keeps_the_translated_top_rim() {
+        let centre = Vec3::new(3.0, -2.0, 5.0);
+        let radius = 2.0;
+        let dir = Vec3::new(1.25, -0.75, 4.0);
+        let profile = circle_curve(centre, radius, Vec3::unit_x(), Vec3::unit_y());
+        let solid = BrepSolid::extrude_capped(&profile, dir);
+        let top = &solid.faces[2];
+        let side = &solid.faces[0];
+        assert_eq!(top.surface.degree_u, profile.degree);
+        assert_eq!(top.surface.knots_u, profile.knots);
+
+        // The end cap itself must be planar, not a fan sloping from the
+        // translated center down to the original base rim.
+        let top_z = centre.z + dir.z;
+        for cp in &top.surface.control_points {
+            assert!(
+                (cp.pos.z - top_z).abs() < 1e-12,
+                "top cap control point at z={}, expected {top_z}",
+                cp.pos.z
+            );
+        }
+
+        let expected = profile.translate(dir);
+        fn rim_on<'a>(face: &'a BrepFace, expected: &NurbsCurve) -> &'a BrepEdge {
+            face.loops[0]
+                .edges
+                .iter()
+                .find(|edge| {
+                    edge.curve.degree == expected.degree
+                        && edge.curve.knots == expected.knots
+                        && edge.curve.control_points == expected.control_points
+                })
+                .expect("missing exact translated rational rim")
+        }
+        let top_rim = rim_on(top, &expected);
+        let side_rim = rim_on(side, &expected);
+        assert_ne!(top_rim.reversed, side_rim.reversed);
+
+        // Test non-knot parameters too: a polygonal substitute would not
+        // stay on the circle after the oblique translation.
+        for u in [0.031, 0.17, 0.43, 0.69, 0.94] {
+            let p = top_rim.curve.evaluate(u);
+            assert!((p.distance(centre.add(dir)) - radius).abs() < 1e-12);
+            assert!((p.z - top_z).abs() < 1e-12);
+        }
     }
 
     #[test]
