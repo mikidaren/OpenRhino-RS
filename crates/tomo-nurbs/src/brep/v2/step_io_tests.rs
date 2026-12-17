@@ -1081,3 +1081,103 @@ fn standalone_shape_does_not_flatten_product_occurrences() {
         }
     }
 }
+
+fn planar_sector(start: f64, end: f64) -> BrepBodyV2 {
+    use super::super::sweep_extrude::{create_planar_srf, PlanarProfile, ProfileSegment};
+    let center = [0., 0.];
+    let radius = 0.625;
+    let uv = |phi: f64| [radius * phi.cos(), radius * phi.sin()];
+    let p = PlanarProfile {
+        frame: Plane::xy(),
+        outer: vec![
+            ProfileSegment::Line {
+                start: center,
+                end: uv(start),
+            },
+            ProfileSegment::Arc {
+                center,
+                radius,
+                start_angle: start,
+                sweep_angle: end - start,
+            },
+            ProfileSegment::Line {
+                start: uv(end),
+                end: center,
+            },
+        ],
+        holes: vec![],
+    };
+    create_planar_srf(BodyId("finite sector".into()), &p, 1e-9).unwrap()
+}
+
+#[test]
+fn planar_finite_arc_roundtrips_directed_chart_and_exact_parameters() {
+    for (start, end) in [(0., std::f64::consts::FRAC_PI_2), (0.125, 1.125)] {
+        let b = planar_sector(start, end);
+        super::super::validate::validate(&b, 1e-9).unwrap();
+        for ap in [StepSchema::Ap214, StepSchema::Ap242] {
+            let step = write_step(&b, ap).unwrap();
+            assert_eq!(step.matches("=TRIMMED_CURVE(").count(), 2);
+            assert_eq!(step.matches("=PCURVE(").count(), 1);
+            assert_eq!(step.matches("=SURFACE_CURVE(").count(), 1);
+            assert_eq!(step.matches("=CIRCLE(").count(), 2);
+            assert_eq!(read_step(&step).unwrap(), b);
+            let test_patches = [
+                (".PARAMETER.)", ".CARTESIAN.)"),
+                (
+                    "GEOMETRIC_REPRESENTATION_CONTEXT(2)",
+                    "GEOMETRIC_REPRESENTATION_CONTEXT(3)",
+                ),
+                (
+                    "PARAMETRIC_REPRESENTATION_CONTEXT()",
+                    "PARAMETRIC_REPRESENTATION_CONTEXT(7)",
+                ),
+                (".CURVE_3D.", ".PCURVE_S2."),
+            ];
+            for (from, to) in test_patches {
+                let bad = step.replacen(from, to, 1);
+                assert_ne!(bad, step);
+                assert!(matches!(
+                    read_step(&bad),
+                    Err(BrepV2Error::UnsupportedInterchange(_))
+                ));
+            }
+            for other in [-1., 0., 3., 7.] {
+                let source = format!("(PARAMETER_VALUE({}))", real(end));
+                let bad = step.replacen(&source, &format!("(PARAMETER_VALUE({}))", real(other)), 1);
+                assert_ne!(bad, step);
+                assert!(matches!(
+                    read_step(&bad),
+                    Err(BrepV2Error::UnsupportedInterchange(_))
+                ));
+            }
+        }
+    }
+    // Preserve exact source phases; this finite profile may not silently wrap a
+    // source interval into another equivalent-angle branch.
+    let wrapped = planar_sector(-0.125, 0.875);
+    assert!(matches!(
+        write_step(&wrapped, StepSchema::Ap242),
+        Err(BrepV2Error::UnsupportedInterchange(_))
+    ));
+}
+
+#[test]
+fn planar_finite_arc_reversed_face_keeps_same_model_and_opposite_coedge() {
+    let mut b = planar_sector(0., std::f64::consts::FRAC_PI_2);
+    b.faces[0].orientation = Orientation::Reversed;
+    b.loops[0].coedges.reverse();
+    for c in &mut b.coedges {
+        c.orientation = Orientation::Reversed;
+        match &mut c.pcurve {
+            PCurve2D::Line { start, end, .. } => std::mem::swap(start, end),
+            PCurve2D::Arc { reversed, .. } => *reversed = true,
+            _ => unreachable!(),
+        };
+    }
+    super::super::validate::validate(&b, 1e-9).unwrap();
+    for ap in [StepSchema::Ap214, StepSchema::Ap242] {
+        let step = write_step(&b, ap).unwrap();
+        assert_eq!(read_step(&step).unwrap(), b);
+    }
+}

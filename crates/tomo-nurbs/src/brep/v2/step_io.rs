@@ -955,8 +955,19 @@ fn write_curve(w: &mut Writer, c: &crate::NurbsCurve, uv: bool) -> R<u64> {
 // Do not infer the units from face names, or from the 2D coordinate count.
 enum StepTrim2d {
     Spline(crate::NurbsCurve),
-    CylinderLine { anchor: [f64; 2], axis: usize },
-    PlanarCircle { center: [f64; 2], radius: f64 },
+    CylinderLine {
+        anchor: [f64; 2],
+        axis: usize,
+    },
+    PlanarCircle {
+        center: [f64; 2],
+        radius: f64,
+    },
+    FiniteArc {
+        center: [f64; 2],
+        radius: f64,
+        angles: ParameterRange,
+    },
 }
 fn pair(d: &Data, id: u64, kind: &str) -> R<[f64; 2]> {
     let a = d.args(id, kind, 2)?[1].list()?;
@@ -965,6 +976,94 @@ fn pair(d: &Data, id: u64, kind: &str) -> R<[f64; 2]> {
     };
     Ok([u.real()?, v.real()?])
 }
+fn finite_arc(range: ParameterRange) -> R<()> {
+    check(
+        range.min.is_finite()
+            && range.max.is_finite()
+            && range.min >= 0.
+            && range.max <= TURN
+            && range.max > range.min
+            && range.max - range.min < TURN,
+        "finite arc needs a finite increasing interval within one nonwrapped turn",
+    )
+}
+// The outer advanced edge is SURFACE_CURVE, not TRIMMED_CURVE. Both its
+// model curve and the explicit pcurve are bounded arcs with the same locus.
+fn trimmed_arc(d: &Data, id: u64) -> R<(u64, ParameterRange)> {
+    let t = d.args(id, "TRIMMED_CURVE", 6)?;
+    check(
+        t[4].sense()? == Orientation::Forward && t[5].atom()? == ".PARAMETER.",
+        "finite circle trim requires agreeing sense and PARAMETER master",
+    )?;
+    let param = |v: &Val| -> R<f64> {
+        let a = v.list()?;
+        let [p] = a else {
+            return Err(err("expected exactly one finite-arc trim value"));
+        };
+        p.args("PARAMETER_VALUE", 1)?[0].real()
+    };
+    let angles = ParameterRange {
+        min: param(&t[2])?,
+        max: param(&t[3])?,
+    };
+    finite_arc(angles)?;
+    Ok((t[1].id()?, angles))
+}
+fn put_trimmed_arc(w: &mut Writer, circle: u64, angles: ParameterRange) -> R<u64> {
+    finite_arc(angles)?;
+    Ok(w.put(format!(
+        "TRIMMED_CURVE('',#{circle},(PARAMETER_VALUE({})),(PARAMETER_VALUE({})),.T.,.PARAMETER.)",
+        real(angles.min),
+        real(angles.max)
+    )))
+}
+fn chart_circle(d: &Data, id: u64, scale: f64) -> R<([f64; 2], f64)> {
+    let a = d.args(id, "CIRCLE", 3)?;
+    let f = d.args(a[1].id()?, "AXIS2_PLACEMENT_2D", 3)?;
+    let p = pair(d, f[1].id()?, "CARTESIAN_POINT")?;
+    let q = pair(d, f[2].id()?, "DIRECTION")?;
+    check(
+        q[0] > 0. && q[1] == 0.,
+        "noncanonical planar pcurve circle parameter direction",
+    )?;
+    Ok(([p[0] * scale, p[1] * scale], a[2].real()? * scale))
+}
+fn use_finite_arc(
+    center: [f64; 2],
+    radius: f64,
+    angles: ParameterRange,
+    e: &Edge,
+    s: &Surface3D,
+    o: Orientation,
+) -> R<PCurve2D> {
+    let (
+        Surface3D::Plane { frame },
+        Curve3D::Arc {
+            frame: c,
+            radius: r,
+            angles: a,
+        },
+    ) = (s, &e.curve)
+    else {
+        return Err(err("finite arc pcurve requires a planar circular edge"));
+    };
+    check(
+        frame.x_axis == c.x_axis
+            && frame.y_axis == c.y_axis
+            && angles == *a
+            && angles == e.domain
+            && radius == *r
+            && center == projected(*frame, c.origin)?,
+        "finite arc chart does not agree with the directed model edge",
+    )?;
+    Ok(PCurve2D::Arc {
+        center,
+        radius,
+        angles,
+        reversed: o == Orientation::Reversed,
+    })
+}
+
 fn read_pcurve(d: &Data, id: u64, scale: f64) -> R<(u64, StepTrim2d)> {
     let pc = d.args(id, "PCURVE", 3)?;
     let surf = pc[1].id()?;
@@ -1014,17 +1113,15 @@ fn read_pcurve(d: &Data, id: u64, scale: f64) -> R<(u64, StepTrim2d)> {
             axis,
         }
     } else if cv.is("CIRCLE") {
-        let a = cv.args("CIRCLE", 3)?;
-        let placement = d.args(a[1].id()?, "AXIS2_PLACEMENT_2D", 3)?;
-        let c = pair(d, placement[1].id()?, "CARTESIAN_POINT")?;
-        let q = pair(d, placement[2].id()?, "DIRECTION")?;
-        check(
-            q[0] > 0. && q[1] == 0.,
-            "noncanonical planar pcurve circle parameter direction",
-        )?;
-        StepTrim2d::PlanarCircle {
-            center: [c[0] * scale, c[1] * scale],
-            radius: a[2].real()? * scale,
+        let (center, radius) = chart_circle(d, items[0], scale)?;
+        StepTrim2d::PlanarCircle { center, radius }
+    } else if cv.is("TRIMMED_CURVE") {
+        let (basis, angles) = trimmed_arc(d, items[0])?;
+        let (center, radius) = chart_circle(d, basis, scale)?;
+        StepTrim2d::FiniteArc {
+            center,
+            radius,
+            angles,
         }
     } else {
         StepTrim2d::Spline(spline_curve(d, items[0], scale, true)?)
@@ -1442,6 +1539,7 @@ pub fn read_step(text: &str) -> R<BrepBodyV2> {
     }
     let mut explicit: HashMap<(u64, u64), Vec<StepTrim2d>> = HashMap::new();
     let mut analytic_edges = BTreeSet::new();
+    let mut arc_edges = BTreeSet::new();
     let mut seam_wrappers = BTreeSet::new();
     let mut associated_ids = BTreeSet::new();
     let mut wrappers = BTreeSet::new();
@@ -1468,20 +1566,28 @@ pub fn read_step(text: &str) -> R<BrepBodyV2> {
                 )?;
                 let mut groups = BTreeSet::new();
                 let mut analytic_count = 0;
+                let mut finite_count = 0;
                 let mut all_cylinder = true;
                 let mut masters = Vec::new();
                 for id in pcs {
                     check(associated_ids.insert(id), "reused pcurve reference")?;
                     let (surface, actual) = read_pcurve(&d, id, scale)?;
                     let cylindrical = matches!(&actual, StepTrim2d::CylinderLine { .. });
-                    let analytic = !matches!(&actual, StepTrim2d::Spline(_));
+                    let finite = matches!(&actual, StepTrim2d::FiniteArc { .. });
+                    let analytic = !finite && !matches!(&actual, StepTrim2d::Spline(_));
+                    finite_count += usize::from(finite);
                     masters.push(cylindrical);
                     analytic_count += usize::from(analytic);
                     all_cylinder &= cylindrical;
                     groups.insert(surface);
                     explicit.entry((i, surface)).or_default().push(actual);
                 }
-                if analytic_count > 0 {
+                if finite_count > 0 {
+                    check(open && !seam && finite_count==1 && masters.len()==1
+                        && shell[1].refs()?.len()==1,
+                        "finite arc requires one model curve and one explicit planar use on a single open face")?;
+                    arc_edges.insert(i);
+                } else if analytic_count > 0 {
                     check(
                         analytic_count == 2
                             && (if seam {
@@ -1517,7 +1623,36 @@ pub fn read_step(text: &str) -> R<BrepBodyV2> {
                     )?;
                 }
             }
-            let (curve, domain) = if d.get(gid)?.is("CIRCLE") {
+            let (curve, domain) = if arc_edges.contains(&i) {
+                let (basis, angles) = trimmed_arc(&d, gid)?;
+                let circle = d.args(basis, "CIRCLE", 3)?;
+                let frame = d.frame(circle[1].id()?, scale)?;
+                let radius = circle[2].real()? * scale;
+                check(
+                    s != e
+                        && a[4].sense()? == Orientation::Forward
+                        && radius.is_finite()
+                        && radius > 0.,
+                    "invalid finite circular edge sense, endpoints or radius",
+                )?;
+                for (t, pos) in [(angles.min, start.position), (angles.max, end.position)] {
+                    check(
+                        frame
+                            .point_at(radius * t.cos(), radius * t.sin())
+                            .distance(pos)
+                            <= 1e-9,
+                        "finite circular edge disagrees with a topological vertex",
+                    )?;
+                }
+                (
+                    Curve3D::Arc {
+                        frame,
+                        radius,
+                        angles,
+                    },
+                    angles,
+                )
+            } else if d.get(gid)?.is("CIRCLE") {
                 let c = d.args(gid, "CIRCLE", 3)?;
                 let frame = d.frame(c[1].id()?, scale)?;
                 let r = c[2].real()? * scale;
@@ -1662,6 +1797,16 @@ pub fn read_step(text: &str) -> R<BrepBodyV2> {
                         let value = authored_trim(curve, e, &surface, orientation)?;
                         explicit.remove(&key);
                         value
+                    } else if let [StepTrim2d::FiniteArc {
+                        center,
+                        radius,
+                        angles,
+                    }] = pcs.as_slice()
+                    {
+                        let value =
+                            use_finite_arc(*center, *radius, *angles, e, &surface, orientation)?;
+                        explicit.remove(&key);
+                        value
                     } else {
                         // The full closed cylindrical patch has a unique
                         // directed UV rectangle. Its incident cap rings fix
@@ -1683,7 +1828,7 @@ pub fn read_step(text: &str) -> R<BrepBodyV2> {
                     }
                 } else {
                     check(
-                        !analytic_edges.contains(&ei),
+                        !analytic_edges.contains(&ei) && !arc_edges.contains(&ei),
                         "missing explicit surface association on wrapped analytic edge",
                     )?;
                     trim(&surface, e, orientation, face_sense)?
@@ -1693,6 +1838,25 @@ pub fn read_step(text: &str) -> R<BrepBodyV2> {
                         [start[0].min(end[0]), start[1].min(end[1])],
                         [start[0].max(end[0]), start[1].max(end[1])],
                     ),
+                    PCurve2D::Arc {
+                        center,
+                        radius,
+                        angles,
+                        reversed,
+                    } if arc_edges.contains(&ei) => {
+                        let (start_angle, sweep_angle) = if reversed {
+                            (angles.max, angles.min - angles.max)
+                        } else {
+                            (angles.min, angles.max - angles.min)
+                        };
+                        super::sweep_extrude::ProfileSegment::Arc {
+                            center,
+                            radius,
+                            start_angle,
+                            sweep_angle,
+                        }
+                        .bounds()
+                    }
                     PCurve2D::Arc { center, radius, .. } => (
                         [center[0] - radius, center[1] - radius],
                         [center[0] + radius, center[1] + radius],
@@ -1992,14 +2156,24 @@ fn encode_step(body: &BrepBodyV2, schema: StepSchema) -> R<String> {
     }
     let mut pre_surfaces = HashMap::new();
     let mut edge_pcs: HashMap<&EdgeId, Vec<u64>> = HashMap::new();
-    if body
-        .coedges
+    let has_arc = body
+        .edges
         .iter()
-        .any(|c| matches!(c.pcurve, PCurve2D::NurbsCurve { .. }))
+        .any(|e| matches!(e.curve, Curve3D::Arc { .. }));
+    check(
+        !has_arc || (open && body.faces.len() == 1),
+        "finite arcs only supported on a single proper planar sheet",
+    )?;
+    if has_arc
+        || body
+            .coedges
+            .iter()
+            .any(|c| matches!(c.pcurve, PCurve2D::NurbsCurve { .. }))
     {
         let ctx=w.put("(GEOMETRIC_REPRESENTATION_CONTEXT(2)PARAMETRIC_REPRESENTATION_CONTEXT()REPRESENTATION_CONTEXT('','2D'))");
         let loops: HashMap<_, _> = body.loops.iter().map(|l| (&l.id, l)).collect();
         let coedges: HashMap<_, _> = body.coedges.iter().map(|c| (&c.id, c)).collect();
+        let edges: HashMap<_, _> = body.edges.iter().map(|e| (&e.id, e)).collect();
         for f in &body.faces {
             for lid in f.outer_loop.iter().chain(&f.inner_loops) {
                 let l = loops.get(lid).ok_or_else(|| err("missing face loop"))?;
@@ -2007,7 +2181,44 @@ fn encode_step(body: &BrepBodyV2, schema: StepSchema) -> R<String> {
                     let c = coedges
                         .get(id)
                         .ok_or_else(|| err("missing coedge in loop"))?;
-                    if let PCurve2D::NurbsCurve {
+                    let e = edges
+                        .get(&c.edge)
+                        .ok_or_else(|| err("missing edge in coedge"))?;
+                    if matches!(e.curve, Curve3D::Arc { .. }) {
+                        let PCurve2D::Arc {
+                            center,
+                            radius,
+                            angles,
+                            reversed,
+                        } = c.pcurve
+                        else {
+                            return Err(err(
+                                "finite edge is missing its authored circular chart trim",
+                            ));
+                        };
+                        check(
+                            reversed == (c.orientation == Orientation::Reversed),
+                            "finite 2D curve sense not supported",
+                        )?;
+                        use_finite_arc(center, radius, angles, e, &f.surface, c.orientation)?;
+                        let support = if let Some(s) = pre_surfaces.get(&f.id) {
+                            *s
+                        } else {
+                            let s = surface_entity(&mut w, &f.surface)?;
+                            pre_surfaces.insert(&f.id, s);
+                            s
+                        };
+                        let [x, y] = center;
+                        let cp = w.put(format!("CARTESIAN_POINT('',({},{}))", real(x), real(y)));
+                        let dv = w.put("DIRECTION('',(1.,0.))");
+                        let xy = w.put(format!("AXIS2_PLACEMENT_2D('',#{cp},#{dv})"));
+                        let cv = w.put(format!("CIRCLE('',#{xy},{})", real(radius)));
+                        let trim = put_trimmed_arc(&mut w, cv, angles)?;
+                        let def =
+                            w.put(format!("DEFINITIONAL_REPRESENTATION('',(#{trim}),#{ctx})"));
+                        let pc = w.put(format!("PCURVE('',#{support},#{def})"));
+                        edge_pcs.entry(&c.edge).or_default().push(pc);
+                    } else if let PCurve2D::NurbsCurve {
                         degree,
                         knots,
                         control_points,
@@ -2069,6 +2280,22 @@ fn encode_step(body: &BrepBodyV2, schema: StepSchema) -> R<String> {
             Curve3D::Circle { frame, radius } => {
                 let ax = w.axis(frame)?;
                 w.put(format!("CIRCLE('',#{ax},{})", real(radius)))
+            }
+            Curve3D::Arc {
+                frame,
+                radius,
+                angles,
+            } => {
+                check(
+                    radius.is_finite()
+                        && radius > 0.
+                        && angles == e.domain
+                        && edge_pcs.get(&e.id).is_some_and(|p| p.len() == 1),
+                    "finite circular edge requires a valid radius and one authored cap trim",
+                )?;
+                let ax = w.axis(frame)?;
+                let circle = w.put(format!("CIRCLE('',#{ax},{})", real(radius)));
+                put_trimmed_arc(&mut w, circle, angles)?
             }
             Curve3D::NurbsCurve { ref curve } => write_curve(&mut w, curve, false)?,
             _ => return Err(err("unsupported edge curve")),
