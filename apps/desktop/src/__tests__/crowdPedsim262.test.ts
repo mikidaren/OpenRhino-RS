@@ -5,6 +5,8 @@ import rawCommandsSource from "../rhino/commands.ts?raw";
 // @ts-expect-error -- Vite ?raw import
 import rawAppSource from "../App.tsx?raw";
 // @ts-expect-error -- Vite ?raw import
+import rawPluginCommandsSource from "../app/commands/pluginCommands.ts?raw";
+// @ts-expect-error -- Vite ?raw import
 import rawModalSource from "../components/PluginManagerModal.tsx?raw";
 // @ts-expect-error -- Vite ?raw import
 import rawMenuSource from "../components/RhinoMenuBar.tsx?raw";
@@ -519,11 +521,12 @@ describe("UI and command wiring", () => {
   });
 
   it("wires the crowd-pedsim plugin into the app", () => {
-    expect(rawAppSource).toContain('"crowd-pedsim"');
+    expect(rawPluginCommandsSource).toContain('"crowd-pedsim"');
   });
 
   it("does not wire the removed showcase command into the app", () => {
     expect(rawAppSource).not.toContain('"ShowcaseTransitConcourseCrowd"');
+    expect(rawPluginCommandsSource).not.toContain('"ShowcaseTransitConcourseCrowd"');
   });
 
   it("imports the plugin into the plugin manager modal", () => {

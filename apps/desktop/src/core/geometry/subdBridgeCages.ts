@@ -1,4 +1,4 @@
-import { subdivisionEdgeKey as key, type SubDCage } from "./subd";
+import { subdivisionEdgeKey as key, type SubDCage } from "./subdKey";
 import { readSoftCreases } from "./subdSoftCrease";
 import { bridgeSubDChains } from "./subdBridge";
 import { addPt, crossPt, dotPt, scalePt, subPt } from "./math";

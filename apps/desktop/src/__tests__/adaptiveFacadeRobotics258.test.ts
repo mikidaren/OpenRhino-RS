@@ -4,6 +4,8 @@ import rawCommandsSource from "../rhino/commands.ts?raw";
 // @ts-expect-error -- Vite ?raw import
 import rawAppSource from "../App.tsx?raw";
 // @ts-expect-error -- Vite ?raw import
+import rawPluginCommandsSource from "../app/commands/pluginCommands.ts?raw";
+// @ts-expect-error -- Vite ?raw import
 import rawModalSource from "../components/PluginManagerModal.tsx?raw";
 // @ts-expect-error -- Vite ?raw import
 import rawMenuSource from "../components/RhinoMenuBar.tsx?raw";
@@ -337,7 +339,8 @@ describe("17th Showcase ShowcaseKineticFacadeTower & removed UI wiring", () => {
     expect(rawCommandsSource).not.toContain("ShowcaseKineticFacadeTower");
   });
   it("references the plugin id from the command layer", () => {
-    expect(rawAppSource).toContain("adaptive-facade-robotics");
+    expect(rawPluginCommandsSource).toContain("adaptive-facade-robotics");
+    expect(rawAppSource).toContain("pluginCommands");
   });
   it("initializes the plugin manager with OFFICIAL_PLUGIN_IDS", () => {
     expect(rawAppSource).toContain("OFFICIAL_PLUGIN_IDS");

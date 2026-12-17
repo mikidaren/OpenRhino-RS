@@ -17,6 +17,8 @@ import rawAppSource from "../App.tsx?raw";
 import rawStatusBarSource from "../components/RhinoStatusBar.tsx?raw";
 // @ts-expect-error -- Vite ?raw imports have no TS types here; Vitest resolves the raw source.
 import rawModalSource from "../components/PluginManagerModal.tsx?raw";
+// @ts-expect-error -- Vite ?raw imports have no TS types here; Vitest resolves the raw source.
+import rawPluginCommandsSource from "../app/commands/pluginCommands.ts?raw";
 import { buildCatalog, fv, iv } from "../core/blueprint/catalog";
 import { evaluateV9Node, V9_NODE_KINDS } from "../core/blueprint/v9Eval";
 import { getShowcaseBlueprint } from "./fixtures/legacyGraphs";
@@ -774,16 +776,19 @@ describe("Q-24B App, status-bar and lazy modal wiring", () => {
     expect(appSource).toContain("pluginManagerOpen");
   });
 
-  it("dynamically imports the plug-in modules from App commands", () => {
-    expect(appSource).toContain('await import("./plugins/sdk")');
-    expect(appSource).toContain('import("./plugins/officialPlugins")');
-    expect(appSource).toContain("ensureOfficialPlugins");
-    expect(appSource).toContain("sdk.pluginRegistry");
+  it("dynamically imports the plug-in modules from the plugin commands", () => {
+    expect(rawPluginCommandsSource).toContain('await import("../../plugins/sdk")');
+    expect(rawPluginCommandsSource).toContain("../../plugins/officialPlugins");
+    expect(rawPluginCommandsSource).toContain("ensureOfficialPlugins");
+    expect(rawPluginCommandsSource).toContain("sdk.pluginRegistry");
+    for (const token of ["commercialcluster", "unaanalyze", "commercialfloorplan", "spacesyntaxvga"]) {
+      expect(rawPluginCommandsSource).toContain(token);
+    }
   });
 
   it("intercepts plug-in commands BEFORE the lazy gap-fill packs", () => {
     const handlerIdx = appSource.indexOf("await handlePluginCommand(name, parsed.rawArgs");
-    const lazyIdx = appSource.indexOf("await executeGapFillR67CommandLazy(");
+    const lazyIdx = appSource.indexOf("await executeGapFillR6Command(");
     expect(handlerIdx).toBeGreaterThan(-1);
     expect(lazyIdx).toBeGreaterThan(-1);
     expect(handlerIdx).toBeLessThan(lazyIdx);

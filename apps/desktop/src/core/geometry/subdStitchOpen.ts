@@ -1,4 +1,4 @@
-import { subdivisionEdgeKey as key, type SubDCage } from "./subd";
+import { subdivisionEdgeKey as key, type SubDCage } from "./subdKey";
 
 type Edge=[number,number];
 

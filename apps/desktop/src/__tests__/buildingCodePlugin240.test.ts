@@ -15,6 +15,8 @@ import { describe, expect, it } from "vitest";
 // @ts-expect-error -- Vite ?raw imports have no TS types here (no vite/client types in tsconfig); Vitest resolves the raw App.tsx source.
 import rawAppSource from "../App.tsx?raw";
 // @ts-expect-error -- Vite ?raw imports have no TS types here; Vitest resolves the raw source.
+import rawPluginCommandsSource from "../app/commands/pluginCommands.ts?raw";
+// @ts-expect-error -- Vite ?raw imports have no TS types here; Vitest resolves the raw source.
 import rawModalSource from "../components/PluginManagerModal.tsx?raw";
 // @ts-expect-error -- Vite ?raw imports have no TS types here; Vitest resolves the raw source.
 import rawCanvasSource from "../components/BlueprintCanvas.tsx?raw";
@@ -957,27 +959,31 @@ describe("frontend wiring (commands + App + plug-in manager + canvas)", () => {
   });
 
   it("lazy-registers building-code-egress in the App command runner", () => {
-    expect(appSource).toContain('import("./plugins/officialPlugins")');
-    expect(appSource).toContain("ensureOfficialPlugins");
+    expect(rawPluginCommandsSource).toContain('import("../../plugins/officialPlugins")');
+    expect(rawPluginCommandsSource).toContain("ensureOfficialPlugins");
     // The engine must stay lazy: no static import into the entry chunk.
     expect(appSource).not.toContain('from "./plugins/buildingCodePlugin"');
+    expect(appSource).toContain("pluginCommands");
   });
 
   it("handles the building-code command tokens in App dispatch", () => {
     for (const token of ["egressanalyze", "daylightdepth", "towercoreplan", "parkinglayout"]) {
-      expect(appSource, token).toContain(`"${token}"`);
+      expect(rawPluginCommandsSource, token).toContain(`"${token}"`);
     }
-    expect(appSource).toContain("computeEgressDijkstra");
-    expect(appSource).toContain("computeDaylightDepth");
-    expect(appSource).toContain("generateCoreFloorplan");
-    expect(appSource).toContain("generateParkingLayout");
-    expect(appSource).toContain("heatmapMesh");
+    expect(rawPluginCommandsSource).toContain("computeEgressDijkstra");
+    expect(rawPluginCommandsSource).toContain("computeDaylightDepth");
+    expect(rawPluginCommandsSource).toContain("generateCoreFloorplan");
+    expect(rawPluginCommandsSource).toContain("generateParkingLayout");
+    expect(rawPluginCommandsSource).toContain("heatmapMesh");
   });
 
   it("does not route ShowcaseTowerCorePlan to the tower_core_plan showcase in App (removed)", () => {
     expect(appSource).not.toContain("ShowcaseTowerCorePlan");
     expect(appSource).not.toContain('"tower_core_plan"');
     expect(appSource).not.toContain('loadShowcase("tower_core_plan")');
+    expect(rawPluginCommandsSource).not.toContain("ShowcaseTowerCorePlan");
+    expect(rawPluginCommandsSource).not.toContain('"tower_core_plan"');
+    expect(rawPluginCommandsSource).not.toContain('loadShowcase("tower_core_plan")');
   });
 
   it("lazy-registers buildingCodePlugin in the plug-in manager modal", () => {

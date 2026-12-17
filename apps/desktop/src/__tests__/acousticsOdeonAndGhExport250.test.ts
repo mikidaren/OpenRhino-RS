@@ -4,6 +4,8 @@ import rawCommandsSource from "../rhino/commands.ts?raw";
 // @ts-expect-error -- Vite ?raw import
 import rawAppSource from "../App.tsx?raw";
 // @ts-expect-error -- Vite ?raw import
+import rawPluginCommandsSource from "../app/commands/pluginCommands.ts?raw";
+// @ts-expect-error -- Vite ?raw import
 import rawModalSource from "../components/PluginManagerModal.tsx?raw";
 // @ts-expect-error -- Vite ?raw import
 import rawCanvasSource from "../components/BlueprintCanvas.tsx?raw";
@@ -296,8 +298,8 @@ describe("Frontend Wiring via ?raw", () => {
     expect(String(rawCommandsSource)).not.toContain("ShowcaseConcertHallAcoustics");
   });
   it("App source initialises enabled-plugin state with OFFICIAL_PLUGIN_IDS", () => { expect(String(rawAppSource)).toContain("OFFICIAL_PLUGIN_IDS"); });
-  it("App source references acoustics-odeon", () => { expect(String(rawAppSource)).toContain("acoustics-odeon"); });
-  it("App source no longer references ShowcaseConcertHallAcoustics", () => { expect(String(rawAppSource)).not.toContain("ShowcaseConcertHallAcoustics"); });
+  it("App source references acoustics-odeon", () => { expect(String(rawAppSource)).toContain("pluginCommands"); expect(String(rawPluginCommandsSource)).toContain("acoustics-odeon"); });
+  it("App source no longer references ShowcaseConcertHallAcoustics", () => { expect(String(rawAppSource)).not.toContain("ShowcaseConcertHallAcoustics"); expect(String(rawPluginCommandsSource)).not.toContain("ShowcaseConcertHallAcoustics"); });
   it("App source references ExportGHX", () => { expect(String(rawAppSource)).toContain("ExportGHX"); });
   it("Plugin manager wires official plugin catalog but not the removed showcase card", () => { expect(String(rawModalSource)).toContain('import("../plugins/officialPlugins")'); expect(String(rawModalSource)).toContain("ensureOfficialPlugins"); expect(String(rawModalSource)).not.toContain("plugin-card-load-concert-hall-showcase"); });
   it("Blueprint canvas wires the .ghx export button", () => { expect(String(rawCanvasSource)).toContain("bp-export-ghx-btn"); expect(String(rawCanvasSource)).toContain("Export .ghx"); });

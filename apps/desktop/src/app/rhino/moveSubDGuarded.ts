@@ -1,5 +1,5 @@
 import {parseModelLength, type MeasurementUnit} from "../../core/measurement";
-import {subdivisionEdgeKey as key, type SubDCage} from "../../core/geometry/subd";
+import {subdivisionEdgeKey as key, type SubDCage} from "../../core/geometry/subdKey";
 import {classifySubDEdges} from "../../core/geometry/subdEdgeTypes";
 import {seamCurves} from "../../core/geometry/subdSeams";
 import type {TriMeshData} from "../../types/blueprint";

@@ -6,7 +6,9 @@
  * limit preview versus the crisp flat-shaded box cage, and
  * `subdCageToMesh` triangulates either representation into TriMeshData.
  */
-import { biasPoint, refineSoftCreases, softStep, type SoftCrease } from "./subdSoftCrease";
+import { biasPoint, refineSoftCreases, softStep } from "./subdSoftCrease";
+import { subdivisionEdgeKey as edgeKey, type SubDCage } from "./subdKey";
+export { subdivisionEdgeKey, type SubDCage } from "./subdKey";
 import type { TriMeshData } from "../../types/blueprint";
 import {
   addPt,
@@ -21,20 +23,6 @@ import {
   scalePt,
   type Pt,
 } from "./math";
-
-export interface SubDCage {
-  vertices: [number, number, number][];
-  faces: number[][];
-  smooth: boolean;
-  level: number;
-  name: string;
-  color: [number, number, number];
-  layer: string;
-  /** Rhino 7 creased edges (vertex-index pairs); honoured by `subdivideOnce`. */
-  creases?: [number, number][];
-  /** Finite endpoint sharpness on smooth interior control edges. */
-  softCreases?: SoftCrease[];
-}
 
 type Tup = [number, number, number];
 
@@ -97,12 +85,6 @@ interface EdgeInfo {
   b: number;
   faces: number[];
 }
-
-function edgeKey(a: number, b: number): string {
-  return a < b ? `${a}_${b}` : `${b}_${a}`;
-}
-
-export const subdivisionEdgeKey = edgeKey;
 
 function collectEdges(cage: SubDCage): Map<string, EdgeInfo> {
   const edges = new Map<string, EdgeInfo>();
