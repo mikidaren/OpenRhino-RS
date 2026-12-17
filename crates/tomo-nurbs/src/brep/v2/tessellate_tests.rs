@@ -280,3 +280,107 @@ fn tiny_box_preserves_physical_scale_in_ear_clipping() {
     let d = tessellate(&b, 1e-10).unwrap();
     assert_eq!(d.mesh.triangle_count(), 12);
 }
+
+#[test]
+fn spline_saddle_grid_refines_cross_derivative_not_just_isocurve_curvature() {
+    let p = |x, y, z| crate::ControlPoint::unweighted(Vec3::new(x, y, z));
+    let surface = crate::NurbsSurface::new(
+        1,
+        1,
+        vec![0., 0., 1., 1.],
+        vec![0., 0., 1., 1.],
+        2,
+        2,
+        vec![p(0., 0., 0.), p(0., 1., 0.), p(1., 0., 0.), p(1., 1., 2.)],
+    )
+    .unwrap();
+    let t = 0.015;
+    let mesh =
+        spline_grid_mesh(&surface, &BodyId("saddle".into()), Orientation::Forward, t).unwrap();
+    assert!(mesh.triangle_count() > 2);
+    for tr in mesh.indices.chunks_exact(3) {
+        let q = tr
+            .iter()
+            .map(|&i| Vec3::from_f32(mesh.positions[i as usize]))
+            .fold(Vec3::zero(), |a, b| a + b)
+            * (1. / 3.);
+        assert!((q.z - 2. * q.x * q.y).abs() <= t);
+    }
+    let mut bad = surface.clone();
+    bad.control_points[3].weight = -0.1;
+    assert!(spline_grid_mesh(&bad, &BodyId("bad".into()), Orientation::Forward, t).is_err());
+}
+
+#[test]
+fn positive_rational_quarter_cylinder_grid_bounds_radial_deviation() {
+    let w = 0.5f64.sqrt();
+    let cp = |x, y, z, w| crate::ControlPoint::new(Vec3::new(x, y, z), w);
+    let s = crate::NurbsSurface::new(
+        2,
+        1,
+        vec![0., 0., 0., 1., 1., 1.],
+        vec![0., 0., 1., 1.],
+        3,
+        2,
+        vec![
+            cp(1., 0., 0., 1.),
+            cp(1., 0., 1., 1.),
+            cp(1., 1., 0., w),
+            cp(1., 1., 1., w),
+            cp(0., 1., 0., 1.),
+            cp(0., 1., 1., 1.),
+        ],
+    )
+    .unwrap();
+    let t = 0.015;
+    let mesh = spline_grid_mesh(&s, &BodyId("quarter".into()), Orientation::Forward, t).unwrap();
+    for tri in mesh.indices.chunks_exact(3) {
+        let z = tri
+            .iter()
+            .map(|&i| Vec3::from_f32(mesh.positions[i as usize]))
+            .fold(Vec3::zero(), |a, b| a + b)
+            * (1. / 3.);
+        assert!((1. - z.x.hypot(z.y)).abs() <= t);
+    }
+}
+
+#[test]
+fn genuine_ruled_cubic_constructor_displays_only_validated_spline() {
+    use super::super::sweep_extrude::create_loft;
+    let low = crate::NurbsCurve::from_points(
+        &[
+            Vec3::zero(),
+            Vec3::new(1., 2., 0.),
+            Vec3::new(2., -1., 0.),
+            Vec3::new(3., 0., 0.),
+        ],
+        3,
+        false,
+    )
+    .unwrap();
+    let mut high = low.clone();
+    for cp in &mut high.control_points {
+        cp.pos = cp.pos + Vec3::new(0.5, 0.3, 2. + 0.5 * cp.pos.x);
+    }
+    let mut b = create_loft(BodyId("loft".into()), &[low, high], 1e-9).unwrap();
+    let d = tessellate(&b, 0.04).unwrap();
+    assert!(d.mesh.triangle_count() > 2);
+    assert!(d.triangle_face_ids.iter().all(|id| *id == b.faces[0].id));
+    assert!(b.edges.iter().all(|e| d.edge_segment_ids.contains(&e.id)));
+    if let Curve3D::NurbsCurve { curve } = &mut b.edges[0].curve {
+        curve.control_points[1].pos.z += 0.5
+    } else {
+        panic!("expected actual spline trim")
+    }
+    assert!(tessellate(&b, 0.04).is_err());
+}
+#[test]
+fn migrated_box_maintains_legacy_face_and_wire_identity() {
+    use super::super::migrate::migrate_solid;
+    let old = crate::brep::BrepSolid::box_solid(Vec3::new(1., 2., 3.), 2., 4., 8.);
+    let b = migrate_solid(BodyId("solid".into()), &old).unwrap().body;
+    let d = tessellate(&b, 0.01).unwrap();
+    assert_eq!(d.mesh.triangle_count(), 12);
+    assert!(b.faces.iter().all(|f| d.triangle_face_ids.contains(&f.id)));
+    assert!(b.edges.iter().all(|e| d.edge_segment_ids.contains(&e.id)));
+}

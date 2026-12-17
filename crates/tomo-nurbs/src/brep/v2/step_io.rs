@@ -1,0 +1,1697 @@
+//! ISO 10303-21 exchange for an explicitly bounded subset of AP214/AP242.
+//! Never falls back to a mesh. The supported profile is a single certified analytic solid
+//! in one geometric context; circles, planes and quadrics remain native STEP entities.
+//! Unsupported placements, trims, derived-curve domains, schemas or representations
+//! return errors, rather than flattening or quietly changing a body.
+use super::*;
+use std::collections::{BTreeMap, BTreeSet, HashMap};
+use tomo_geom::{Plane, Vec3};
+
+type R<T> = Result<T, BrepV2Error>;
+fn err(s: impl Into<String>) -> BrepV2Error {
+    BrepV2Error::UnsupportedInterchange(s.into())
+}
+fn check(b: bool, s: &str) -> R<()> {
+    if b {
+        Ok(())
+    } else {
+        Err(err(s))
+    }
+}
+const UNIT: ParameterRange = ParameterRange { min: 0., max: 1. };
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum StepSchema {
+    Ap214,
+    Ap242,
+}
+impl StepSchema {
+    fn name(self) -> &'static str {
+        match self {
+            Self::Ap214 => "AUTOMOTIVE_DESIGN",
+            Self::Ap242 => "AP242_MANAGED_MODEL_BASED_3D_ENGINEERING_MIM_LF",
+        }
+    }
+}
+
+#[derive(Clone, Debug)]
+enum Val {
+    Str(String),
+    Ref(u64),
+    Atom(String),
+    List(Vec<Val>),
+    Call(String, Vec<Val>),
+}
+impl Val {
+    fn args(&self, name: &str, n: usize) -> R<&[Val]> {
+        match self {
+            Val::Call(k, a) if k == name && a.len() == n => Ok(a),
+            _ => Err(err(format!("expected {name} with {n} fields"))),
+        }
+    }
+    fn list(&self) -> R<&[Val]> {
+        if let Self::List(a) = self {
+            Ok(a)
+        } else {
+            Err(err("expected list"))
+        }
+    }
+    fn id(&self) -> R<u64> {
+        if let Self::Ref(i) = self {
+            Ok(*i)
+        } else {
+            Err(err("expected entity reference"))
+        }
+    }
+    fn atom(&self) -> R<&str> {
+        if let Self::Atom(s) = self {
+            Ok(s)
+        } else {
+            Err(err("expected atom"))
+        }
+    }
+    fn string(&self) -> R<&str> {
+        if let Self::Str(s) = self {
+            Ok(s)
+        } else {
+            Err(err("expected string"))
+        }
+    }
+    fn real(&self) -> R<f64> {
+        let n = self
+            .atom()?
+            .parse::<f64>()
+            .map_err(|_| err("expected real"))?;
+        check(n.is_finite(), "nonfinite real")?;
+        Ok(n)
+    }
+    fn sense(&self) -> R<Orientation> {
+        match self.atom()? {
+            ".T." => Ok(Orientation::Forward),
+            ".F." => Ok(Orientation::Reversed),
+            _ => Err(err("invalid logical value")),
+        }
+    }
+    fn refs(&self) -> R<Vec<u64>> {
+        self.list()?.iter().map(Val::id).collect()
+    }
+    fn is(&self, k: &str) -> bool {
+        matches!(self,Self::Call(n,_) if n==k)
+    }
+}
+struct Parser<'a> {
+    b: &'a [u8],
+    i: usize,
+}
+impl<'a> Parser<'a> {
+    fn new(s: &'a str) -> Self {
+        Self {
+            b: s.as_bytes(),
+            i: 0,
+        }
+    }
+    fn at(&self) -> Option<u8> {
+        self.b.get(self.i).copied()
+    }
+    fn skip(&mut self) -> R<()> {
+        loop {
+            while self.at().is_some_and(|c| c.is_ascii_whitespace()) {
+                self.i += 1;
+            }
+            if !self.b[self.i..].starts_with(b"/*") {
+                return Ok(());
+            }
+            self.i += 2;
+            self.i += self.b[self.i..]
+                .windows(2)
+                .position(|s| s == b"*/")
+                .ok_or_else(|| err("unclosed comment"))?
+                + 2;
+        }
+    }
+    fn consume(&mut self, c: u8) -> R<bool> {
+        self.skip()?;
+        if self.at() == Some(c) {
+            self.i += 1;
+            Ok(true)
+        } else {
+            Ok(false)
+        }
+    }
+    fn require(&mut self, c: u8) -> R<()> {
+        check(self.consume(c)?, "unexpected STEP token")
+    }
+    fn word(&mut self) -> R<String> {
+        self.skip()?;
+        let s = self.i;
+        while self.at().is_some_and(|b| {
+            b.is_ascii_alphanumeric() || matches!(b, b'_' | b'.' | b'+' | b'-' | b'*' | b'$')
+        }) {
+            self.i += 1
+        }
+        check(self.i > s, "expected atom")?;
+        Ok(String::from_utf8_lossy(&self.b[s..self.i]).to_ascii_uppercase())
+    }
+    fn header(&mut self, k: &str) -> R<()> {
+        check(self.word()? == k, "unexpected section")?;
+        self.require(b';')
+    }
+    fn reference(&mut self) -> R<u64> {
+        self.require(b'#')?;
+        let w = self.word()?;
+        let n = w.parse().map_err(|_| err("invalid STEP id"))?;
+        check(n > 0, "zero entity id")?;
+        Ok(n)
+    }
+    fn val(&mut self, depth: u8) -> R<Val> {
+        check(depth < 48, "parameter nesting limit")?;
+        self.skip()?;
+        if self.consume(b'\'')? {
+            let mut s = String::new();
+            loop {
+                let b = self.at().ok_or_else(|| err("unclosed literal"))?;
+                self.i += 1;
+                if b == b'\'' {
+                    if self.at() == Some(b'\'') {
+                        self.i += 1;
+                        s.push('\'');
+                        continue;
+                    }
+                    break;
+                }
+                if b == b'\\' {
+                    if self.at() == Some(b'\\') {
+                        self.i += 1;
+                        s.push('\\');
+                        continue;
+                    }
+                    let rem = &self.b[self.i..];
+                    let w = if rem.starts_with(b"X2\\") {
+                        4
+                    } else if rem.starts_with(b"X4\\") {
+                        8
+                    } else {
+                        return Err(err("unsupported STEP string escape"));
+                    };
+                    self.i += 3;
+                    let mut chars = 0;
+                    loop {
+                        if self.b[self.i..].starts_with(b"\\X0\\") {
+                            self.i += 4;
+                            break;
+                        }
+                        let digits = self
+                            .b
+                            .get(self.i..self.i + w)
+                            .ok_or_else(|| err("truncated Unicode escape"))?;
+                        check(
+                            digits.iter().all(u8::is_ascii_hexdigit),
+                            "invalid Unicode escape",
+                        )?;
+                        let n = u32::from_str_radix(
+                            std::str::from_utf8(digits).map_err(|_| err("invalid hex"))?,
+                            16,
+                        )
+                        .map_err(|_| err("invalid code point"))?;
+                        s.push(char::from_u32(n).ok_or_else(|| err("invalid Unicode scalar"))?);
+                        self.i += w;
+                        chars += 1;
+                    }
+                    check(chars > 0, "empty Unicode escape")?;
+                    continue;
+                }
+                if matches!(b, b'\r' | b'\n') {
+                    continue;
+                } // Part 21 physical line breaks do not denote literal characters.
+                check(
+                    (32..=126).contains(&b) && b != b'\\',
+                    "unsupported STEP text encoding",
+                )?;
+                s.push(b as char);
+            }
+            return Ok(Val::Str(s));
+        }
+        if self.at() == Some(b'#') {
+            return Ok(Val::Ref(self.reference()?));
+        }
+        if self.consume(b'(')? {
+            return Ok(Val::List(self.seq(depth + 1, true)?));
+        }
+        let w = self.word()?;
+        if self.consume(b'(')? {
+            Ok(Val::Call(w, self.seq(depth + 1, false)?))
+        } else {
+            Ok(Val::Atom(w))
+        }
+    }
+    fn seq(&mut self, depth: u8, complex: bool) -> R<Vec<Val>> {
+        let mut out = Vec::new();
+        if self.consume(b')')? {
+            return Ok(out);
+        }
+        loop {
+            let v = self.val(depth)?;
+            let adjacent = complex && matches!(&v, Val::Call(..));
+            out.push(v);
+            if self.consume(b')')? {
+                break;
+            }
+            if !self.consume(b',')? {
+                check(
+                    adjacent && self.at().is_some_and(|c| c.is_ascii_alphabetic()),
+                    "missing comma",
+                )?;
+            }
+        }
+        Ok(out)
+    }
+}
+struct Data(BTreeMap<u64, Val>);
+impl Data {
+    fn get(&self, id: u64) -> R<&Val> {
+        self.0
+            .get(&id)
+            .ok_or_else(|| err(format!("dangling #{id}")))
+    }
+    fn args(&self, id: u64, k: &str, n: usize) -> R<&[Val]> {
+        self.get(id)?.args(k, n)
+    }
+    fn unique(&self, k: &str) -> R<u64> {
+        let mut a = self.0.iter().filter(|(_, x)| x.is(k));
+        let id = *a.next().ok_or_else(|| err(format!("missing {k}")))?.0;
+        check(a.next().is_none(), "multiple representations/solids")?;
+        Ok(id)
+    }
+    fn triple(&self, id: u64, k: &str) -> R<Vec3> {
+        let a = self.args(id, k, 2)?[1].list()?;
+        check(a.len() == 3, "expected three coordinates")?;
+        Ok(Vec3::new(a[0].real()?, a[1].real()?, a[2].real()?))
+    }
+    fn frame(&self, id: u64, scale: f64) -> R<Plane> {
+        let a = self.args(id, "AXIS2_PLACEMENT_3D", 4)?;
+        let o = self.triple(a[1].id()?, "CARTESIAN_POINT")? * scale;
+        let z = self.triple(a[2].id()?, "DIRECTION")?.normalize();
+        let x0 = self.triple(a[3].id()?, "DIRECTION")?.normalize();
+        let y = z.cross(x0).normalize();
+        let x = y.cross(z);
+        let f = Plane {
+            origin: o,
+            x_axis: x,
+            y_axis: y,
+            normal: z,
+        };
+        Ok(RigidPlacement::try_from(f)?.frame())
+    }
+    fn scale(&self, id: u64) -> R<f64> {
+        let ctx = self.get(id)?.list()?;
+        let find = |k: &str, n: usize| -> R<&[Val]> {
+            let mut it = ctx.iter().filter(|x| x.is(k));
+            let a = it
+                .next()
+                .ok_or_else(|| err("missing geometric context"))?
+                .args(k, n)?;
+            check(it.next().is_none(), "duplicate context")?;
+            Ok(a)
+        };
+        check(
+            find("GEOMETRIC_REPRESENTATION_CONTEXT", 1)?[0].atom()? == "3",
+            "context not 3D",
+        )?;
+        let mut units = Vec::new();
+        let mut radians = 0;
+        for uid in find("GLOBAL_UNIT_ASSIGNED_CONTEXT", 1)?[0].refs()? {
+            let u = self.get(uid)?.list()?;
+            if u.iter().any(|v| v.is("PLANE_ANGLE_UNIT")) {
+                let si = u
+                    .iter()
+                    .find(|v| v.is("SI_UNIT"))
+                    .ok_or_else(|| err("unsupported plane angle unit"))?
+                    .args("SI_UNIT", 2)?;
+                check(
+                    si[0].atom()? == "$" && si[1].atom()? == ".RADIAN.",
+                    "radian context required",
+                )?;
+                radians += 1;
+            }
+            if u.iter().any(|v| v.is("LENGTH_UNIT")) {
+                let si = u
+                    .iter()
+                    .find(|v| v.is("SI_UNIT"))
+                    .ok_or_else(|| err("unsupported length unit"))?
+                    .args("SI_UNIT", 2)?;
+                check(si[1].atom()? == ".METRE.", "not an SI metre unit")?;
+                units.push(match si[0].atom()? {
+                    "$" => 1.,
+                    ".MILLI." => 0.001,
+                    ".CENTI." => 0.01,
+                    _ => return Err(err("unsupported length prefix")),
+                })
+            }
+        }
+        check(units.len() == 1, "missing/ambiguous length unit")?;
+        check(radians == 1, "missing or duplicate radian unit")?;
+        Ok(units[0])
+    }
+}
+// Some AP214 producers give a part one identity-placement SHAPE_REPRESENTATION
+// and link it to its geometry. This is not permission to ignore assemblies
+// or transformations. Both sides must be the sole representation of their
+// type and share an exact geometric context.
+fn certify_single_representation(
+    d: &Data,
+    scale: f64,
+    rep_kind: &str,
+    open: bool,
+) -> R<RigidPlacement> {
+    let forbidden = |k: &str| {
+        (k.contains("REPRESENTATION_RELATIONSHIP") && k != "SHAPE_REPRESENTATION_RELATIONSHIP")
+            || matches!(
+                k,
+                "CONTEXT_DEPENDENT_SHAPE_REPRESENTATION" | "BREP_WITH_VOIDS" | "FACETED_BREP"
+            )
+            || (k == "SHELL_BASED_SURFACE_MODEL" && !open)
+            || (k.ends_with("SHAPE_REPRESENTATION")
+                && !matches!(
+                    k,
+                    "SHAPE_REPRESENTATION"
+                        | "ADVANCED_BREP_SHAPE_REPRESENTATION"
+                        | "MANIFOLD_SURFACE_SHAPE_REPRESENTATION"
+                ))
+    };
+    for v in d.0.values() {
+        match v {
+            Val::Call(k, _) => check(!forbidden(k), "mixed or transformed representation")?,
+            Val::List(parts) => {
+                for p in parts {
+                    if let Val::Call(k, _) = p {
+                        check(
+                            !forbidden(k) && k != "SHAPE_REPRESENTATION_RELATIONSHIP",
+                            "complex representation relationships not supported",
+                        )?
+                    }
+                }
+            }
+            _ => {}
+        }
+    }
+    let plain =
+        d.0.values()
+            .filter(|v| v.is("SHAPE_REPRESENTATION"))
+            .count();
+    let mut rel =
+        d.0.values()
+            .filter(|v| v.is("SHAPE_REPRESENTATION_RELATIONSHIP"));
+    let mapped = d.0.values().filter(|v| v.is("MAPPED_ITEM")).count();
+    let maps = d.0.values().filter(|v| v.is("REPRESENTATION_MAP")).count();
+    let Some(r) = rel.next() else {
+        if mapped == 0 {
+            check(plain == 0 && maps == 0, "unlinked shape representation")?;
+            return identity();
+        }
+        check(
+            mapped == 1 && maps == 1 && plain == 1,
+            "nested/multiple mapping instances",
+        )?;
+        let part = d.unique("SHAPE_REPRESENTATION")?;
+        let outer = d.args(part, "SHAPE_REPRESENTATION", 3)?;
+        let mapped_id = d.unique("MAPPED_ITEM")?;
+        let items = outer[1].refs()?;
+        check(
+            items == [mapped_id],
+            "only a single mapped part is supported",
+        )?;
+        let m = d.args(mapped_id, "MAPPED_ITEM", 3)?;
+        let map = d.args(m[1].id()?, "REPRESENTATION_MAP", 2)?;
+        let child = map[1].id()?;
+        check(child == d.unique(rep_kind)?, "nested or non-BREP mapping")?;
+        let local = d.args(child, rep_kind, 3)?;
+        let origin = map[0].id()?;
+        check(
+            local[1].refs()?.contains(&origin)
+                && d.frame(origin, scale)? == identity()?.frame()
+                && local[2].id()? == outer[2].id()?,
+            "nonidentity or cross-context mapping source",
+        )?;
+        let def = d.args(
+            d.unique("SHAPE_DEFINITION_REPRESENTATION")?,
+            "SHAPE_DEFINITION_REPRESENTATION",
+            2,
+        )?;
+        check(
+            def[1].id()? == part,
+            "mapped part is not the selected product representation",
+        )?;
+        let trans = d.args(m[2].id()?, "CARTESIAN_TRANSFORMATION_OPERATOR_3D", 8)?;
+        check(
+            trans[6].real()? == 1.,
+            "scaled instance is not a rigid placement",
+        )?;
+        let dir = |i: usize| -> R<Vec3> { d.triple(trans[i].id()?, "DIRECTION") };
+        return Ok(RigidPlacement::try_from(Plane {
+            origin: d.triple(trans[5].id()?, "CARTESIAN_POINT")? * scale,
+            x_axis: dir(3)?,
+            y_axis: dir(4)?,
+            normal: dir(7)?,
+        })?);
+    };
+    check(
+        mapped == 0 && maps == 0,
+        "mixed relationship and mapped placement",
+    )?;
+    check(
+        rel.next().is_none() && plain == 1,
+        "multiple shape relationships",
+    )?;
+    let r = r.args("SHAPE_REPRESENTATION_RELATIONSHIP", 4)?;
+    let parent = r[2].id()?;
+    let child = r[3].id()?;
+    check(
+        child == d.unique(rep_kind)?,
+        "unrelated shape representation",
+    )?;
+    let a = d.args(parent, "SHAPE_REPRESENTATION", 3)?;
+    let b = d.args(child, rep_kind, 3)?;
+    let items = a[1].refs()?;
+    check(
+        items.len() == 1
+            && a[2].id()? == b[2].id()?
+            && d.frame(items[0], scale)? == identity()?.frame(),
+        "nonidentity parent shape or mismatched context",
+    )?;
+    let def = d.args(
+        d.unique("SHAPE_DEFINITION_REPRESENTATION")?,
+        "SHAPE_DEFINITION_REPRESENTATION",
+        2,
+    )?;
+    check(
+        def[1].id()? == parent,
+        "shape wrapper is not the product representation",
+    )?;
+    identity()
+}
+fn parse(text: &str) -> R<Data> {
+    let mut p = Parser::new(text);
+    p.header("ISO-10303-21")?;
+    p.header("HEADER")?;
+    p.val(0)?.args("FILE_DESCRIPTION", 2)?;
+    p.require(b';')?;
+    p.val(0)?.args("FILE_NAME", 7)?;
+    p.require(b';')?;
+    let vs = p.val(0)?;
+    let schemas = vs.args("FILE_SCHEMA", 1)?[0].list()?;
+    check(schemas.len() == 1, "ambiguous FILE_SCHEMA")?;
+    let schema = schemas[0]
+        .string()?
+        .split_ascii_whitespace()
+        .next()
+        .unwrap_or("");
+    check(
+        [StepSchema::Ap214.name(), StepSchema::Ap242.name()].contains(&schema),
+        "unsupported AP schema",
+    )?;
+    p.require(b';')?;
+    p.header("ENDSEC")?;
+    p.header("DATA")?;
+    let mut d = BTreeMap::new();
+    p.skip()?;
+    while p.at() == Some(b'#') {
+        let id = p.reference()?;
+        p.require(b'=')?;
+        let v = p.val(0)?;
+        check(d.insert(id, v).is_none(), "duplicate STEP id")?;
+        p.require(b';')?;
+        p.skip()?;
+    }
+    p.header("ENDSEC")?;
+    p.header("END-ISO-10303-21")?;
+    p.skip()?;
+    check(p.at().is_none(), "trailing data")?;
+    Ok(Data(d))
+}
+fn name(v: &Val, n: u64) -> R<String> {
+    let s = v.string()?;
+    Ok(if s.is_empty() {
+        format!("#{n}")
+    } else {
+        s.to_owned()
+    })
+}
+fn identity() -> R<RigidPlacement> {
+    Ok(RigidPlacement::try_from(Plane {
+        origin: Vec3::zero(),
+        x_axis: Vec3::unit_x(),
+        y_axis: Vec3::unit_y(),
+        normal: Vec3::unit_z(),
+    })?)
+}
+fn projected(f: Plane, p: Vec3) -> R<[f64; 2]> {
+    let d = p - f.origin;
+    check(
+        d.dot(f.normal).abs() <= 128. * f64::EPSILON * d.length().max(1.),
+        "trim endpoint off supporting plane",
+    )?;
+    Ok([d.dot(f.x_axis), d.dot(f.y_axis)])
+}
+const TURN: f64 = std::f64::consts::TAU;
+fn phase(frame: Plane, v: Vec3) -> f64 {
+    let x = v.dot(frame.x_axis);
+    let y = v.dot(frame.y_axis);
+    // Do not create an extra revolution from tiny off-axis representational noise.
+    if y.abs() <= 32. * f64::EPSILON * x.abs() {
+        if x < 0. {
+            std::f64::consts::PI
+        } else {
+            0.
+        }
+    } else {
+        y.atan2(x).rem_euclid(TURN)
+    }
+}
+fn linear(a: [f64; 2], b: [f64; 2]) -> PCurve2D {
+    PCurve2D::Line {
+        start: a,
+        end: b,
+        domain: UNIT,
+    }
+}
+// In canonical periodic trims, the surface lies to the left of traversal.
+// A generatrix travelled upwards therefore occupies u=2π, not u=0.
+// The rule concerns geometry and sense, not the order or names of entities.
+fn trim(s: &Surface3D, e: &Edge, o: Orientation, face: Orientation) -> R<PCurve2D> {
+    if let Surface3D::NurbsSurface { surface } = s {
+        return natural_trim(surface, e, o);
+    }
+    let fw = o == Orientation::Forward;
+    let directed = |a, b| if fw { linear(a, b) } else { linear(b, a) };
+    match (s, &e.curve) {
+        (Surface3D::Plane { frame }, Curve3D::Line { start, end }) => Ok(directed(
+            projected(*frame, *start)?,
+            projected(*frame, *end)?,
+        )),
+        (Surface3D::Plane { frame }, Curve3D::Circle { frame: c, radius }) => {
+            let center = projected(*frame, c.origin)?;
+            check(
+                frame.x_axis == c.x_axis && frame.y_axis == c.y_axis,
+                "noncanonical circle on plane requires explicit 2D trim",
+            )?;
+            Ok(PCurve2D::Arc {
+                center,
+                radius: *radius,
+                angles: e.domain,
+                reversed: !fw,
+            })
+        }
+        (
+            Surface3D::Cylinder { frame, .. }
+            | Surface3D::Cone {
+                apex_frame: frame, ..
+            },
+            Curve3D::Line { start, end },
+        ) => {
+            let a = (*start - frame.origin).dot(frame.normal);
+            let b = (*end - frame.origin).dot(frame.normal);
+            let uphill = (b > a) == fw;
+            let radial =
+                |v: Vec3| v - frame.origin - frame.normal * ((v - frame.origin).dot(frame.normal));
+            let (r1, r2) = (radial(*start), radial(*end));
+            let phase = phase(*frame, if r1.length() > r2.length() { r1 } else { r2 });
+            let u = phase
+                + if uphill == (face == Orientation::Forward) {
+                    TURN
+                } else {
+                    0.
+                };
+            Ok(directed([u, a], [u, b]))
+        }
+        (
+            Surface3D::Cylinder { frame, .. }
+            | Surface3D::Cone {
+                apex_frame: frame, ..
+            },
+            Curve3D::Circle { frame: c, .. },
+        ) => {
+            check(
+                c.x_axis == frame.x_axis && c.y_axis == frame.y_axis,
+                "noncanonical axial ring",
+            )?;
+            let h = (c.origin - frame.origin).dot(frame.normal);
+            Ok(directed([e.domain.min, h], [e.domain.max, h]))
+        }
+        (
+            Surface3D::Sphere { frame, radius },
+            Curve3D::Circle {
+                frame: c,
+                radius: r,
+            },
+        ) => {
+            check(
+                c == frame && radius == r,
+                "sphere limited to equator trimming",
+            )?;
+            Ok(directed([0., 0.], [TURN, 0.]))
+        }
+        (
+            Surface3D::Torus {
+                frame,
+                major_radius,
+                minor_radius,
+            },
+            Curve3D::Circle {
+                frame: c,
+                radius: r,
+            },
+        ) => {
+            if c == frame && *r == major_radius + minor_radius {
+                let v = if fw == (face == Orientation::Forward) {
+                    0.
+                } else {
+                    TURN
+                };
+                return Ok(directed([0., v], [TURN, v]));
+            }
+            check(
+                c.origin == frame.origin + frame.x_axis * (*major_radius)
+                    && c.x_axis == frame.x_axis
+                    && c.y_axis == frame.normal
+                    && *r == *minor_radius,
+                "not a natural torus seam",
+            )?;
+            let u = if fw == (face == Orientation::Forward) {
+                TURN
+            } else {
+                0.
+            };
+            Ok(directed([u, 0.], [u, TURN]))
+        }
+        _ => Err(err("unsupported edge/surface trimming combination")),
+    }
+}
+fn support(d: &Data, id: u64, scale: f64) -> R<Surface3D> {
+    let v = d.get(id)?;
+    if v.is("B_SPLINE_SURFACE_WITH_KNOTS") || matches!(v, Val::List(_)) {
+        return Ok(Surface3D::NurbsSurface {
+            surface: natural_surface(d, id, scale)?,
+        });
+    }
+    let Val::Call(k, a) = v else {
+        return Err(err("unsupported complex surface"));
+    };
+    let arity = match k.as_str() {
+        "PLANE" => 2,
+        "SPHERICAL_SURFACE" | "CYLINDRICAL_SURFACE" => 3,
+        "CONICAL_SURFACE" | "TOROIDAL_SURFACE" => 4,
+        _ => return Err(err("unsupported supporting surface")),
+    };
+    check(a.len() == arity, "invalid surface fields")?;
+    let frame = d.frame(a[1].id()?, scale)?;
+    Ok(match k.as_str() {
+        "PLANE" => Surface3D::Plane { frame },
+        "SPHERICAL_SURFACE" => Surface3D::Sphere {
+            frame,
+            radius: a[2].real()? * scale,
+        },
+        "CYLINDRICAL_SURFACE" => Surface3D::Cylinder {
+            frame,
+            radius: a[2].real()? * scale,
+        },
+        "CONICAL_SURFACE" => {
+            check(a[2].real()? == 0., "cone placement not at apex")?;
+            Surface3D::Cone {
+                apex_frame: frame,
+                semi_angle: a[3].real()?,
+            }
+        }
+        _ => Surface3D::Torus {
+            frame,
+            major_radius: a[2].real()? * scale,
+            minor_radius: a[3].real()? * scale,
+        },
+    })
+}
+fn knot_lists(ks: &[f64]) -> (String, String) {
+    let mut vals = vec![];
+    let mut counts = Vec::<usize>::new();
+    for &v in ks {
+        if vals.last() == Some(&v) {
+            if let Some(n) = counts.last_mut() {
+                *n += 1
+            }
+        } else {
+            vals.push(v);
+            counts.push(1)
+        }
+    }
+    (
+        counts
+            .iter()
+            .map(usize::to_string)
+            .collect::<Vec<_>>()
+            .join(","),
+        vals.into_iter().map(real).collect::<Vec<_>>().join(","),
+    )
+}
+fn expand_knots(m: &Val, k: &Val, expect: usize) -> R<Vec<f64>> {
+    let a = m.list()?;
+    let b = k.list()?;
+    check(a.len() == b.len() && !a.is_empty(), "knot count mismatch")?;
+    let mut out = Vec::new();
+    for (i, val) in a.iter().zip(b) {
+        let n = i
+            .atom()?
+            .parse::<usize>()
+            .map_err(|_| err("invalid knot multiplicity"))?;
+        let v = val.real()?;
+        check(
+            n > 0 && n <= expect - out.len() && out.last().is_none_or(|t| *t < v),
+            "invalid knot count or order",
+        )?;
+        out.extend(std::iter::repeat_n(v, n))
+    }
+    check(out.len() == expect, "wrong expanded knot length")?;
+    Ok(out)
+}
+fn parts<'a>(p: &'a [Val], k: &str, n: usize) -> R<&'a [Val]> {
+    let mut it = p.iter().filter(|v| v.is(k));
+    let v = it.next().ok_or_else(|| err(format!("missing {k}")))?;
+    check(it.next().is_none(), "repeated complex constituent")?;
+    v.args(k, n)
+}
+fn spline_curve(d: &Data, id: u64, scale: f64) -> R<crate::NurbsCurve> {
+    let item = d.get(id)?;
+    let (base, knots, weights) = if item.is("B_SPLINE_CURVE_WITH_KNOTS") {
+        let a = item.args("B_SPLINE_CURVE_WITH_KNOTS", 9)?;
+        (&a[1..6], &a[6..], None)
+    } else {
+        let p = item.list()?;
+        check(p.len() == 7, "unsupported complex curve")?;
+        parts(p, "BOUNDED_CURVE", 0)?;
+        parts(p, "CURVE", 0)?;
+        parts(p, "GEOMETRIC_REPRESENTATION_ITEM", 0)?;
+        parts(p, "REPRESENTATION_ITEM", 1)?[0].string()?;
+        (
+            parts(p, "B_SPLINE_CURVE", 5)?,
+            parts(p, "B_SPLINE_CURVE_WITH_KNOTS", 3)?,
+            Some(parts(p, "RATIONAL_B_SPLINE_CURVE", 1)?[0].list()?),
+        )
+    };
+    let deg = base[0]
+        .atom()?
+        .parse::<usize>()
+        .map_err(|_| err("bad curve degree"))?;
+    let points = base[1].list()?;
+    check(
+        deg > 0
+            && deg < points.len()
+            && base[3].atom()? == ".F."
+            && matches!(base[4].atom()?, ".F." | ".U."),
+        "requires open B-Spline curve",
+    )?;
+    let ks = expand_knots(&knots[0], &knots[1], points.len() + deg + 1)?;
+    if let Some(w) = weights {
+        check(w.len() == points.len(), "weight count mismatch")?
+    }
+    let cp = points
+        .iter()
+        .enumerate()
+        .map(|(i, x)| {
+            Ok(crate::ControlPoint::new(
+                d.triple(x.id()?, "CARTESIAN_POINT")? * scale,
+                weights.map(|w| w[i].real()).transpose()?.unwrap_or(1.),
+            ))
+        })
+        .collect::<R<Vec<_>>>()?;
+    Ok(crate::NurbsCurve::new(deg, ks, cp, false)?)
+}
+fn write_curve(w: &mut Writer, c: &crate::NurbsCurve) -> R<u64> {
+    c.validate()?;
+    check(!c.closed, "closed spline trim requires explicit seam")?;
+    let pts = c
+        .control_points
+        .iter()
+        .map(|p| w.triple("CARTESIAN_POINT", p.pos))
+        .collect::<R<Vec<_>>>()?;
+    let (m, k) = knot_lists(&c.knots);
+    let base = format!("{},({}),.UNSPECIFIED.,.F.,.U.", c.degree, refs(&pts));
+    let knots = format!("({m}),({k}),.UNSPECIFIED.");
+    Ok(if c.control_points.iter().all(|x| x.weight == 1.) {
+        w.put(format!("B_SPLINE_CURVE_WITH_KNOTS('',{base},{knots})"))
+    } else {
+        let weights = c
+            .control_points
+            .iter()
+            .map(|x| real(x.weight))
+            .collect::<Vec<_>>()
+            .join(",");
+        w.put(format!("(BOUNDED_CURVE()B_SPLINE_CURVE({base})B_SPLINE_CURVE_WITH_KNOTS({knots})CURVE()GEOMETRIC_REPRESENTATION_ITEM()RATIONAL_B_SPLINE_CURVE(({weights}))REPRESENTATION_ITEM(''))"))
+    })
+}
+fn natural_trim(s: &crate::NurbsSurface, e: &Edge, o: Orientation) -> R<PCurve2D> {
+    let (u, v) = (s.domain_u(), s.domain_v());
+    let uv = [[u.0, v.0], [u.1, v.0], [u.1, v.1], [u.0, v.1]];
+    let (a, b) = match &e.curve {
+        Curve3D::Line { start, end } => (*start, *end),
+        Curve3D::NurbsCurve { curve } => (curve.start_point(), curve.end_point()),
+        _ => return Err(err("unsupported natural trim")),
+    };
+    let corners = [
+        s.control_points[0].pos,
+        s.control_points[(s.num_u - 1) * s.num_v].pos,
+        s.control_points[s.num_u * s.num_v - 1].pos,
+        s.control_points[s.num_v - 1].pos,
+    ];
+    let match_corner = |point: Vec3| -> R<usize> {
+        let mut matches = corners
+            .iter()
+            .enumerate()
+            .filter(|(_, c)| c.distance(point) <= 1e-9);
+        let i = matches
+            .next()
+            .ok_or_else(|| err("non-natural NURBS trim endpoint"))?
+            .0;
+        check(matches.next().is_none(), "ambiguous NURBS trim endpoints")?;
+        Ok(i)
+    };
+    let (i, j) = (match_corner(a)?, match_corner(b)?);
+    check(
+        (i + 1) % 4 == j || (j + 1) % 4 == i,
+        "edge crosses rather than bounds patch",
+    )?;
+    // This proposes the parameter-side only. Before returning a body the shared
+    // validator compares bases, knots, controls and weights across its full length.
+    Ok(if o == Orientation::Forward {
+        linear(uv[i], uv[j])
+    } else {
+        linear(uv[j], uv[i])
+    })
+}
+
+fn natural_surface(data: &Data, id: u64, scale: f64) -> R<crate::NurbsSurface> {
+    let value = data.get(id)?;
+    let (base, knots, weight) = if value.is("B_SPLINE_SURFACE_WITH_KNOTS") {
+        let a = value.args("B_SPLINE_SURFACE_WITH_KNOTS", 13)?;
+        (&a[1..8], &a[8..13], None)
+    } else {
+        let parts = value.list()?;
+        let part = |k: &str, n: usize| -> R<&[Val]> {
+            let mut it = parts.iter().filter(|v| v.is(k));
+            let v = it.next().ok_or_else(|| err(format!("missing {k}")))?;
+            check(it.next().is_none(), "repeated complex constituent")?;
+            v.args(k, n)
+        };
+        check(parts.len() == 7, "unknown complex surface subtype")?;
+        part("BOUNDED_SURFACE", 0)?;
+        part("SURFACE", 0)?;
+        part("GEOMETRIC_REPRESENTATION_ITEM", 0)?;
+        part("REPRESENTATION_ITEM", 1)?[0].string()?;
+        (
+            part("B_SPLINE_SURFACE", 7)?,
+            part("B_SPLINE_SURFACE_WITH_KNOTS", 5)?,
+            Some(&part("RATIONAL_B_SPLINE_SURFACE", 1)?[0]),
+        )
+    };
+    let count =
+        |v: &Val| -> R<usize> { v.atom()?.parse().map_err(|_| err("invalid spline count")) };
+    let du = count(&base[0])?;
+    let dv = count(&base[1])?;
+    let rows = base[2].list()?;
+    check(!rows.is_empty(), "empty surface control grid")?;
+    let nu = rows.len();
+    let nv = rows[0].list()?.len();
+    check(
+        du > 0 && dv > 0 && du < nu && dv < nv,
+        "invalid spline degree",
+    )?;
+    let ku = expand_knots(&knots[0], &knots[2], nu + du + 1)?;
+    let kv = expand_knots(&knots[1], &knots[3], nv + dv + 1)?;
+    check(
+        matches!(base[4].atom()?, ".F." | ".U.")
+            && matches!(base[5].atom()?, ".F." | ".U.")
+            && matches!(base[6].atom()?, ".F." | ".U."),
+        "closed/self-intersecting NURBS outside natural patch profile",
+    )?;
+    let weights = weight.map(Val::list).transpose()?;
+    if let Some(w) = weights {
+        check(w.len() == nu, "invalid rational surface row count")?;
+    }
+    let mut cp = Vec::new();
+    for (i, row) in rows.iter().enumerate() {
+        let pts = row.list()?;
+        check(pts.len() == nv, "ragged spline net")?;
+        let ws = weights.map(|w| w[i].list()).transpose()?;
+        if let Some(w) = ws {
+            check(w.len() == nv, "ragged weights")?
+        }
+        for (j, pt) in pts.iter().enumerate() {
+            let p = data.triple(pt.id()?, "CARTESIAN_POINT")? * scale;
+            let w = ws.map(|t| t[j].real()).transpose()?.unwrap_or(1.);
+            cp.push(crate::ControlPoint::new(p, w));
+        }
+    }
+    Ok(crate::NurbsSurface::new(du, dv, ku, kv, nu, nv, cp)?)
+}
+
+fn spline_entity(w: &mut Writer, s: &crate::NurbsSurface) -> R<u64> {
+    let s = crate::NurbsSurface::new(
+        s.degree_u,
+        s.degree_v,
+        s.knots_u.clone(),
+        s.knots_v.clone(),
+        s.num_u,
+        s.num_v,
+        s.control_points.clone(),
+    )?;
+    let rows = s
+        .control_points
+        .chunks(s.num_v)
+        .map(|r| -> R<String> {
+            let ids = r
+                .iter()
+                .map(|c| w.triple("CARTESIAN_POINT", c.pos))
+                .collect::<R<Vec<_>>>()?;
+            Ok(format!("({})", refs(&ids)))
+        })
+        .collect::<R<Vec<_>>>()?
+        .join(",");
+    let (um, uk) = knot_lists(&s.knots_u);
+    let (vm, vk) = knot_lists(&s.knots_v);
+    let base = format!(
+        "{},{},({rows}),.UNSPECIFIED.,.F.,.F.,.U.",
+        s.degree_u, s.degree_v
+    );
+    let knots = format!("({um}),({vm}),({uk}),({vk}),.UNSPECIFIED.");
+    Ok(if s.control_points.iter().all(|p| p.weight == 1.) {
+        w.put(format!("B_SPLINE_SURFACE_WITH_KNOTS('',{base},{knots})"))
+    } else {
+        let weights = s
+            .control_points
+            .chunks(s.num_v)
+            .map(|r| {
+                format!(
+                    "({})",
+                    r.iter()
+                        .map(|c| real(c.weight))
+                        .collect::<Vec<_>>()
+                        .join(",")
+                )
+            })
+            .collect::<Vec<_>>()
+            .join(",");
+        w.put(format!("(BOUNDED_SURFACE()B_SPLINE_SURFACE({base})B_SPLINE_SURFACE_WITH_KNOTS({knots})GEOMETRIC_REPRESENTATION_ITEM()RATIONAL_B_SPLINE_SURFACE(({weights}))REPRESENTATION_ITEM('')SURFACE())"))
+    })
+}
+
+fn surface_entity(w: &mut Writer, s: &Surface3D) -> R<u64> {
+    if let Surface3D::NurbsSurface { surface } = s {
+        return spline_entity(w, surface);
+    }
+    let (frame, kind, params) = match s {
+        Surface3D::Plane { frame } => (*frame, "PLANE", String::new()),
+        Surface3D::Cylinder { frame, radius } => {
+            (*frame, "CYLINDRICAL_SURFACE", format!(",{}", real(*radius)))
+        }
+        Surface3D::Cone {
+            apex_frame,
+            semi_angle,
+        } => (
+            *apex_frame,
+            "CONICAL_SURFACE",
+            format!(",0.,{}", real(*semi_angle)),
+        ),
+        Surface3D::Sphere { frame, radius } => {
+            (*frame, "SPHERICAL_SURFACE", format!(",{}", real(*radius)))
+        }
+        Surface3D::Torus {
+            frame,
+            major_radius,
+            minor_radius,
+        } => (
+            *frame,
+            "TOROIDAL_SURFACE",
+            format!(",{},{}", real(*major_radius), real(*minor_radius)),
+        ),
+        _ => return Err(err("unsupported supporting surface")),
+    };
+    let ax = w.axis(frame)?;
+    Ok(w.put(format!("{kind}('',#{ax}{params})")))
+}
+
+/// Read one supported metre- or millimetre/centimetre-based analytic solid. Empty STEP
+/// topology labels acquire their stable Part 21 instance numbers. Nonempty labels
+/// are preserved. Units are resolved from the actual representation context.
+/// Ingress certifies shell topology and geometry with a 1e-9 metre tolerance;
+/// unsupported trims or shell arrangements remain explicit errors.
+pub fn read_step(text: &str) -> R<BrepBodyV2> {
+    let d = parse(text)?;
+    let open =
+        d.0.values()
+            .any(|v| v.is("MANIFOLD_SURFACE_SHAPE_REPRESENTATION"));
+    let outer =
+        d.0.values()
+            .any(|v| v.is("ADVANCED_BREP_SHAPE_REPRESENTATION"));
+    check(
+        open != outer,
+        "requires exactly one shell representation kind",
+    )?;
+    let (rep_kind, body_kind, shell_kind) = if open {
+        (
+            "MANIFOLD_SURFACE_SHAPE_REPRESENTATION",
+            "SHELL_BASED_SURFACE_MODEL",
+            "OPEN_SHELL",
+        )
+    } else {
+        (
+            "ADVANCED_BREP_SHAPE_REPRESENTATION",
+            "MANIFOLD_SOLID_BREP",
+            "CLOSED_SHELL",
+        )
+    };
+    let repr = d.args(d.unique(rep_kind)?, rep_kind, 3)?;
+    let items = repr[1].refs()?;
+    let solid = d.unique(body_kind)?;
+    let scale = d.scale(repr[2].id()?)?;
+    for &i in &items {
+        if i != solid {
+            check(
+                d.frame(i, scale)? == identity()?.frame(),
+                "nonidentity representation placement",
+            )?
+        }
+    }
+    check(
+        items.iter().filter(|&&id| id == solid).count() == 1,
+        "solid absent or repeated in representation",
+    )?;
+    let a = d.args(solid, body_kind, 2)?;
+    let shell_id = if open {
+        let ids = a[1].refs()?;
+        check(ids.len() == 1, "one open shell required")?;
+        ids[0]
+    } else {
+        a[1].id()?
+    };
+    let shell = d.args(shell_id, shell_kind, 2)?;
+    let mut body = BrepBodyV2 {
+        schema: BrepSchemaV2::V2,
+        id: BodyId(name(&a[0], solid)?),
+        placement: identity()?,
+        shells: vec![],
+        faces: vec![],
+        loops: vec![],
+        coedges: vec![],
+        edges: vec![],
+        vertices: vec![],
+    };
+    let mut vertex = BTreeMap::new();
+    let mut edge = BTreeMap::new();
+    let mut coedge = BTreeMap::new();
+    let mut loops = BTreeMap::new();
+    let mut faces = BTreeMap::new();
+    let mut uses: HashMap<u64, Vec<u64>> = HashMap::new();
+    for (&i, v) in &d.0 {
+        if v.is("VERTEX_POINT") {
+            let a = v.args("VERTEX_POINT", 2)?;
+            let p = d.triple(a[1].id()?, "CARTESIAN_POINT")? * scale;
+            check(
+                [p.x, p.y, p.z].iter().all(|n| n.is_finite()),
+                "invalid length conversion",
+            )?;
+            vertex.insert(
+                i,
+                Vertex {
+                    id: VertexId(name(&a[0], i)?),
+                    position: p,
+                },
+            );
+        }
+    }
+    for (&i, v) in &d.0 {
+        if v.is("EDGE_CURVE") {
+            let a = v.args("EDGE_CURVE", 5)?;
+            let (s, e) = (a[1].id()?, a[2].id()?);
+            let start = vertex.get(&s).ok_or_else(|| err("missing start vertex"))?;
+            let end = vertex.get(&e).ok_or_else(|| err("missing end vertex"))?;
+            let gid = a[3].id()?;
+            let (curve, domain) = if d.get(gid)?.is("CIRCLE") {
+                let c = d.args(gid, "CIRCLE", 3)?;
+                let frame = d.frame(c[1].id()?, scale)?;
+                let r = c[2].real()? * scale;
+                let d = start.position - frame.origin;
+                check(
+                    s == e
+                        && a[4].sense()? == Orientation::Forward
+                        && r.is_finite()
+                        && r > 0.
+                        && d.dot(frame.normal).abs() <= 1e-9
+                        && (d.length() - r).abs() <= 1e-9,
+                    "circle requires one full turn at a valid seam vertex",
+                )?;
+                let phase = phase(frame, d);
+                (
+                    Curve3D::Circle { frame, radius: r },
+                    ParameterRange {
+                        min: phase,
+                        max: phase + TURN,
+                    },
+                )
+            } else if d.get(gid)?.is("B_SPLINE_CURVE_WITH_KNOTS")
+                || matches!(d.get(gid)?, Val::List(_))
+            {
+                let c = spline_curve(&d, gid, scale)?;
+                check(
+                    a[4].sense()? == Orientation::Forward,
+                    "reversed spline basis not supported",
+                )?;
+                let (lo, hi) = c.domain();
+                (
+                    Curve3D::NurbsCurve { curve: c },
+                    ParameterRange { min: lo, max: hi },
+                )
+            } else {
+                let line = d.args(a[3].id()?, "LINE", 3)?;
+                let p = d.triple(line[1].id()?, "CARTESIAN_POINT")? * scale;
+                let vector = d.args(line[2].id()?, "VECTOR", 3)?;
+                check(vector[2].real()? > 0., "invalid line magnitude")?;
+                let dir = d.triple(vector[1].id()?, "DIRECTION")?.normalize();
+                let sense = a[4].sense()?;
+                let delta = end.position - start.position;
+                check(
+                    dir.length() > 0. && delta.length() > 0. && delta.length().is_finite(),
+                    "degenerate edge",
+                )?;
+                let dist = start.position - p;
+                check(
+                    dist.cross(dir).length() <= 128. * f64::EPSILON * dist.length().max(1.),
+                    "start off supporting line",
+                )?;
+                let expected = if sense == Orientation::Forward {
+                    dir
+                } else {
+                    dir * (-1.)
+                };
+                check(
+                    delta.normalize().distance(expected) < 1e-12,
+                    "edge direction/sense mismatch",
+                )?;
+                (
+                    Curve3D::Line {
+                        start: start.position,
+                        end: end.position,
+                    },
+                    UNIT,
+                )
+            };
+            edge.insert(
+                i,
+                Edge {
+                    id: EdgeId(name(&a[0], i)?),
+                    start: start.id.clone(),
+                    end: end.id.clone(),
+                    curve,
+                    domain,
+                },
+            );
+        }
+    }
+    let mut face_ids = Vec::new();
+    for fi in shell[1].refs()? {
+        let a = d.args(fi, "ADVANCED_FACE", 4)?;
+        let surface = support(&d, a[2].id()?, scale)?;
+        let face_sense = a[3].sense()?;
+        let mut outer = None;
+        let mut inner = vec![];
+        let mut lo = [f64::INFINITY; 2];
+        let mut hi = [f64::NEG_INFINITY; 2];
+        let bounds = a[1].refs()?;
+        let one = bounds.len() == 1;
+        if !one
+            && !bounds
+                .iter()
+                .any(|id| d.get(*id).is_ok_and(|v| v.is("FACE_OUTER_BOUND")))
+        {
+            return Err(err("multiple bounds with no designated outer loop"));
+        }
+        for bi in bounds {
+            let b = d.get(bi)?;
+            let out = b.is("FACE_OUTER_BOUND");
+            let b = b.args(
+                if out {
+                    "FACE_OUTER_BOUND"
+                } else {
+                    "FACE_BOUND"
+                },
+                3,
+            )?;
+            check(
+                b[2].sense()? == Orientation::Forward,
+                "reversed FACE_BOUND not supported",
+            )?;
+            let li = b[1].id()?;
+            let l = d.args(li, "EDGE_LOOP", 2)?;
+            let lid = LoopId(name(&l[0], li)?);
+            if out || one {
+                check(outer.replace(lid.clone()).is_none(), "two outer loops")?
+            } else {
+                inner.push(lid.clone())
+            }
+            let mut ids = Vec::new();
+            let mut ends = Vec::new();
+            for oi in l[1].refs()? {
+                let o = d.args(oi, "ORIENTED_EDGE", 5)?;
+                check(
+                    o[1].atom()? == "*" && o[2].atom()? == "*",
+                    "invalid derived endpoints",
+                )?;
+                let ei = o[3].id()?;
+                let e = edge.get(&ei).ok_or_else(|| err("missing edge curve"))?;
+                let orientation = o[4].sense()?;
+                let (first, last) = if orientation == Orientation::Forward {
+                    (&e.start, &e.end)
+                } else {
+                    (&e.end, &e.start)
+                };
+                ends.push((first, last));
+                let pc = trim(&surface, e, orientation, face_sense)?;
+                let (min, max) = match pc {
+                    PCurve2D::Line { start, end, .. } => (
+                        [start[0].min(end[0]), start[1].min(end[1])],
+                        [start[0].max(end[0]), start[1].max(end[1])],
+                    ),
+                    PCurve2D::Arc { center, radius, .. } => (
+                        [center[0] - radius, center[1] - radius],
+                        [center[0] + radius, center[1] + radius],
+                    ),
+                    _ => return Err(err("unsupported trim range")),
+                };
+                for j in 0..2 {
+                    lo[j] = lo[j].min(min[j]);
+                    hi[j] = hi[j].max(max[j]);
+                }
+                if matches!(surface, Surface3D::Sphere { .. }) {
+                    let north = (orientation == Orientation::Forward)
+                        == (face_sense == Orientation::Forward);
+                    if north {
+                        hi[1] = std::f64::consts::FRAC_PI_2
+                    } else {
+                        lo[1] = -std::f64::consts::FRAC_PI_2
+                    }
+                }
+                let id = CoedgeId(name(&o[0], oi)?);
+                ids.push(id.clone());
+                uses.entry(ei).or_default().push(oi);
+                check(
+                    coedge
+                        .insert(
+                            oi,
+                            Coedge {
+                                id,
+                                edge: e.id.clone(),
+                                twin: None,
+                                orientation,
+                                pcurve: pc,
+                            },
+                        )
+                        .is_none(),
+                    "coedge used twice",
+                )?;
+            }
+            check(
+                !ends.is_empty()
+                    && ends
+                        .iter()
+                        .zip(ends.iter().cycle().skip(1))
+                        .all(|(l, r)| l.1 == r.0),
+                "boundary is not a closed polygon",
+            )?;
+            check(
+                loops
+                    .insert(
+                        li,
+                        Loop {
+                            id: lid,
+                            coedges: ids,
+                        },
+                    )
+                    .is_none(),
+                "loop belongs to multiple faces",
+            )?;
+        }
+        check(
+            outer.is_some() && hi[0] > lo[0] && hi[1] > lo[1],
+            "empty face",
+        )?;
+        let id = FaceId(name(&a[0], fi)?);
+        face_ids.push(id.clone());
+        check(
+            faces
+                .insert(
+                    fi,
+                    Face {
+                        id,
+                        surface,
+                        domain: SurfaceDomain {
+                            u: ParameterRange {
+                                min: lo[0],
+                                max: hi[0],
+                            },
+                            v: ParameterRange {
+                                min: lo[1],
+                                max: hi[1],
+                            },
+                        },
+                        orientation: a[3].sense()?,
+                        outer_loop: outer,
+                        inner_loops: inner,
+                    },
+                )
+                .is_none(),
+            "duplicate face",
+        )?;
+    }
+    check(!faces.is_empty(), "empty shell")?;
+    let vertex_use: BTreeSet<_> = edge.values().flat_map(|e| [&e.start, &e.end]).collect();
+    check(
+        vertex_use.len() == vertex.len() && edge.len() == uses.len(),
+        "unused/duplicate vertices or unused edges",
+    )?;
+    for use_list in uses.values() {
+        if open && use_list.len() == 1 {
+            continue;
+        }
+        let [x, y] = use_list[..] else {
+            return Err(err("closed shell requires two uses per edge"));
+        };
+        let (a, b) = (&coedge[&x], &coedge[&y]);
+        check(a.orientation != b.orientation, "same-sense twin edges")?;
+        let (ax, by) = (a.id.clone(), b.id.clone());
+        if let Some(a) = coedge.get_mut(&x) {
+            a.twin = Some(by)
+        }
+        if let Some(b) = coedge.get_mut(&y) {
+            b.twin = Some(ax)
+        }
+    }
+    for (k, n) in [
+        ("ADVANCED_FACE", faces.len()),
+        ("EDGE_LOOP", loops.len()),
+        ("ORIENTED_EDGE", coedge.len()),
+        ("CLOSED_SHELL", usize::from(!open)),
+        ("OPEN_SHELL", usize::from(open)),
+        ("MANIFOLD_SOLID_BREP", usize::from(!open)),
+        ("SHELL_BASED_SURFACE_MODEL", usize::from(open)),
+    ] {
+        check(
+            d.0.values().filter(|v| v.is(k)).count() == n,
+            "orphan/surplus topology",
+        )?;
+    }
+    body.placement = certify_single_representation(&d, scale, rep_kind, open)?;
+    body.shells.push(Shell {
+        id: ShellId(name(&shell[0], shell_id)?),
+        kind: if open {
+            ShellKind::Open
+        } else {
+            ShellKind::Outer
+        },
+        faces: face_ids,
+    });
+    body.vertices = vertex.into_values().collect();
+    body.edges = edge.into_values().collect();
+    body.coedges = coedge.into_values().collect();
+    body.loops = loops.into_values().collect();
+    body.faces = faces.into_values().collect();
+    macro_rules! distinct {
+        ($rows:expr) => {{
+            let mut ids = BTreeSet::new();
+            check(
+                $rows.iter().all(|v| ids.insert(&v.id)),
+                "duplicate persistent id",
+            )?;
+        }};
+    }
+    distinct!(body.vertices);
+    distinct!(body.edges);
+    distinct!(body.coedges);
+    distinct!(body.loops);
+    distinct!(body.faces);
+    // Convert all lengths to body-local metres before certifying ownership,
+    // orientation and volume. An exchange file is never a trusted solid.
+    super::validate::validate(&body, 1e-9)?;
+    Ok(body)
+}
+struct Writer {
+    entities: Vec<String>,
+}
+impl Writer {
+    fn put(&mut self, s: impl Into<String>) -> u64 {
+        self.entities.push(s.into());
+        self.entities.len() as u64
+    }
+    fn triple(&mut self, k: &str, p: Vec3) -> R<u64> {
+        check(
+            [p.x, p.y, p.z].iter().all(|v| v.is_finite()),
+            "nonfinite coordinate",
+        )?;
+        Ok(self.put(format!(
+            "{k}('',({},{},{}))",
+            real(p.x),
+            real(p.y),
+            real(p.z)
+        )))
+    }
+    fn axis(&mut self, f: Plane) -> R<u64> {
+        RigidPlacement::try_from(f)?;
+        let o = self.triple("CARTESIAN_POINT", f.origin)?;
+        let z = self.triple("DIRECTION", f.normal)?;
+        let x = self.triple("DIRECTION", f.x_axis)?;
+        Ok(self.put(format!("AXIS2_PLACEMENT_3D('',#{o},#{z},#{x})")))
+    }
+}
+fn real(x: f64) -> String {
+    let s = x.to_string().to_ascii_uppercase();
+    if s.contains('.') || s.contains('E') {
+        s
+    } else {
+        format!("{s}.")
+    }
+}
+fn label(s: &str) -> R<String> {
+    use std::fmt::Write;
+    check(!s.is_empty(), "empty persistent ID")?;
+    let mut out = String::from("'");
+    for c in s.chars() {
+        match c {
+            '\'' => out.push_str("''"),
+            '\\' => out.push_str("\\\\"),
+            ' '..='~' => out.push(c),
+            _ if c.is_control() => return Err(err("control character in persistent ID")),
+            _ if u32::from(c) <= 0xffff => write!(out, "\\X2\\{:04X}\\X0\\", u32::from(c))
+                .map_err(|_| err("cannot encode label"))?,
+            _ => write!(out, "\\X4\\{:08X}\\X0\\", u32::from(c))
+                .map_err(|_| err("cannot encode label"))?,
+        }
+    }
+    out.push('\'');
+    Ok(out)
+}
+fn sense(o: Orientation) -> &'static str {
+    if o == Orientation::Forward {
+        ".T."
+    } else {
+        ".F."
+    }
+}
+fn refs(ids: &[u64]) -> String {
+    ids.iter()
+        .map(|i| format!("#{i}"))
+        .collect::<Vec<_>>()
+        .join(",")
+}
+fn lookup<K: std::hash::Hash + Eq>(m: &HashMap<&K, u64>, k: &K) -> R<u64> {
+    m.get(k)
+        .copied()
+        .ok_or_else(|| err("missing topology reference"))
+}
+/// Write an exact, single-body STEP file or refuse it. The planar profile
+/// accepts a tight UV box and straight unit-parameter edge/UV trims. Curved
+/// primitives use analytic supports, circles and exact directed periodic trims. A
+/// postcondition checks all IDs, trims, geometry, order, and twin relationships
+/// against the newly emitted entity graph before returning bytes.
+pub fn write_step(body: &BrepBodyV2, schema: StepSchema) -> R<String> {
+    let s = encode_step(body, schema)?;
+    let rebuilt = read_step(&s)?;
+    check(&rebuilt == body,
+        "persistent IDs, curve parameters, placement or trims cannot be represented losslessly in this STEP profile")?;
+    Ok(s)
+}
+fn encode_step(body: &BrepBodyV2, schema: StepSchema) -> R<String> {
+    let [shell] = &body.shells[..] else {
+        return Err(err("exactly one outer shell required"));
+    };
+    check(shell.kind != ShellKind::Void, "void shell")?;
+    let open = shell.kind == ShellKind::Open;
+    let mut w = Writer { entities: vec![] };
+    let mut vs = HashMap::new();
+    let mut es = HashMap::new();
+    let mut cs = HashMap::new();
+    let mut ls = HashMap::new();
+    let mut fs = HashMap::new();
+    for v in &body.vertices {
+        let p = w.triple("CARTESIAN_POINT", v.position)?;
+        vs.insert(
+            &v.id,
+            w.put(format!("VERTEX_POINT({},#{p})", label(&v.id.0)?)),
+        );
+    }
+    for e in &body.edges {
+        let line = match e.curve {
+            Curve3D::Line { start, end } => {
+                let p = w.triple("CARTESIAN_POINT", start)?;
+                let delta = end - start;
+                let len = delta.length();
+                check(len.is_finite() && len > 0., "degenerate edge")?;
+                let dir = w.triple("DIRECTION", delta)?;
+                let vec = w.put(format!("VECTOR('',#{dir},{})", real(len)));
+                w.put(format!("LINE('',#{p},#{vec})"))
+            }
+            Curve3D::Circle { frame, radius } => {
+                let ax = w.axis(frame)?;
+                w.put(format!("CIRCLE('',#{ax},{})", real(radius)))
+            }
+            Curve3D::NurbsCurve { ref curve } => write_curve(&mut w, curve)?,
+            _ => return Err(err("unsupported edge curve")),
+        };
+        es.insert(
+            &e.id,
+            w.put(format!(
+                "EDGE_CURVE({},#{},#{},#{line},.T.)",
+                label(&e.id.0)?,
+                lookup(&vs, &e.start)?,
+                lookup(&vs, &e.end)?
+            )),
+        );
+    }
+    for c in &body.coedges {
+        cs.insert(
+            &c.id,
+            w.put(format!(
+                "ORIENTED_EDGE({},*,*,#{},{})",
+                label(&c.id.0)?,
+                lookup(&es, &c.edge)?,
+                sense(c.orientation)
+            )),
+        );
+    }
+    for l in &body.loops {
+        let ids = l
+            .coedges
+            .iter()
+            .map(|i| lookup(&cs, i))
+            .collect::<R<Vec<_>>>()?;
+        ls.insert(
+            &l.id,
+            w.put(format!("EDGE_LOOP({},({}))", label(&l.id.0)?, refs(&ids))),
+        );
+    }
+    for f in &body.faces {
+        let s = surface_entity(&mut w, &f.surface)?;
+        let ol = f
+            .outer_loop
+            .as_ref()
+            .ok_or_else(|| err("missing outer loop"))?;
+        let mut bounds = vec![w.put(format!("FACE_OUTER_BOUND('',#{},.T.)", lookup(&ls, ol)?))];
+        for l in &f.inner_loops {
+            bounds.push(w.put(format!("FACE_BOUND('',#{},.T.)", lookup(&ls, l)?)))
+        }
+        fs.insert(
+            &f.id,
+            w.put(format!(
+                "ADVANCED_FACE({},({}),#{s},{})",
+                label(&f.id.0)?,
+                refs(&bounds),
+                sense(f.orientation)
+            )),
+        );
+    }
+    let ids = shell
+        .faces
+        .iter()
+        .map(|f| lookup(&fs, f))
+        .collect::<R<Vec<_>>>()?;
+    let shell = w.put(format!(
+        "{}({},({}))",
+        if open { "OPEN_SHELL" } else { "CLOSED_SHELL" },
+        label(&shell.id.0)?,
+        refs(&ids)
+    ));
+    let solid = if open {
+        w.put(format!(
+            "SHELL_BASED_SURFACE_MODEL({},(#{shell}))",
+            label(&body.id.0)?
+        ))
+    } else {
+        w.put(format!(
+            "MANIFOLD_SOLID_BREP({},#{shell})",
+            label(&body.id.0)?
+        ))
+    };
+    let mu = w.put("(LENGTH_UNIT()NAMED_UNIT(*)SI_UNIT($,.METRE.))");
+    let rad = w.put("(NAMED_UNIT(*)PLANE_ANGLE_UNIT()SI_UNIT($,.RADIAN.))");
+    let ster = w.put("(NAMED_UNIT(*)SI_UNIT($,.STERADIAN.)SOLID_ANGLE_UNIT())");
+    let tol = w.put(format!(
+        "UNCERTAINTY_MEASURE_WITH_UNIT(LENGTH_MEASURE(1.E-12),#{mu},'distance_accuracy_value','')"
+    ));
+    let context=w.put(format!("(GEOMETRIC_REPRESENTATION_CONTEXT(3)GLOBAL_UNCERTAINTY_ASSIGNED_CONTEXT((#{tol}))GLOBAL_UNIT_ASSIGNED_CONTEXT((#{mu},#{rad},#{ster}))REPRESENTATION_CONTEXT('','3D'))"));
+    let ax = w.axis(identity()?.frame())?;
+    let rep = w.put(format!(
+        "{}('',(#{ax},#{solid}),#{context})",
+        if open {
+            "MANIFOLD_SURFACE_SHAPE_REPRESENTATION"
+        } else {
+            "ADVANCED_BREP_SHAPE_REPRESENTATION"
+        }
+    ));
+    let rep = if body.placement == identity()? {
+        rep
+    } else {
+        let f = body.placement.frame();
+        let o = w.triple("CARTESIAN_POINT", f.origin)?;
+        let x = w.triple("DIRECTION", f.x_axis)?;
+        let y = w.triple("DIRECTION", f.y_axis)?;
+        let z = w.triple("DIRECTION", f.normal)?;
+        let t = w.put(format!(
+            "CARTESIAN_TRANSFORMATION_OPERATOR_3D('','','',#{x},#{y},#{o},1.,#{z})"
+        ));
+        let map = w.put(format!("REPRESENTATION_MAP(#{ax},#{rep})"));
+        let inst = w.put(format!("MAPPED_ITEM('',#{map},#{t})"));
+        w.put(format!("SHAPE_REPRESENTATION('',(#{inst}),#{context})"))
+    };
+    let app = w.put("APPLICATION_CONTEXT('mechanical design')");
+    let (year, protocol) = match schema {
+        StepSchema::Ap214 => (2000, "automotive_design"),
+        StepSchema::Ap242 => (2014, "ap242_managed_model_based_3d_engineering"),
+    };
+    w.put(format!(
+        "APPLICATION_PROTOCOL_DEFINITION('international standard','{protocol}',{year},#{app})"
+    ));
+    let pc = w.put(format!("PRODUCT_CONTEXT('',#{app},'mechanical')"));
+    let name = label(&body.id.0)?;
+    let product = w.put(format!("PRODUCT({name},{name},'',(#{pc}))"));
+    let pdf = w.put(format!("PRODUCT_DEFINITION_FORMATION('1','',#{product})"));
+    let pdc = w.put(format!(
+        "PRODUCT_DEFINITION_CONTEXT('part definition',#{app},'design')"
+    ));
+    let pd = w.put(format!("PRODUCT_DEFINITION('design','',#{pdf},#{pdc})"));
+    let pds = w.put(format!("PRODUCT_DEFINITION_SHAPE('','',#{pd})"));
+    w.put(format!("SHAPE_DEFINITION_REPRESENTATION(#{pds},#{rep})"));
+    let mut s=format!("ISO-10303-21;\nHEADER;\nFILE_DESCRIPTION(('Analytic solid B-rep'),'2;1');\nFILE_NAME('body.step','1970-01-01T00:00:00',(''),(''),'TOMO3D','TOMO3D','');\nFILE_SCHEMA(('{}'));\nENDSEC;\nDATA;\n",schema.name());
+    use std::fmt::Write;
+    for (i, v) in w.entities.iter().enumerate() {
+        writeln!(s, "#{}={v};", i + 1).map_err(|_| err("cannot format STEP entity"))?;
+    }
+    s.push_str("ENDSEC;\nEND-ISO-10303-21;\n");
+    Ok(s)
+}
+
+#[cfg(test)]
+#[path = "step_io_tests.rs"]
+mod step_io_tests;

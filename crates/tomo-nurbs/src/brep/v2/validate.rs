@@ -1379,6 +1379,674 @@ fn planar_shell(b: &BrepBodyV2, a: &Links, s: usize, t: f64) -> Check<()> {
     Ok(())
 }
 
+// A rigorous finite subset of genuine NURBS: clamped, positive-weight
+// rational bilinear patches. No corner triangulation or tessellation.
+fn bilinear_controls<'a>(f: &Face, s: &'a crate::NurbsSurface) -> Check<&'a [crate::ControlPoint]> {
+    if s.num_u.checked_mul(s.num_v) != Some(s.control_points.len()) {
+        return Err(aerr(f, "invalid control net dimensions"));
+    }
+    if (s.degree_u, s.degree_v, s.num_u, s.num_v) != (1, 1, 2, 2) {
+        return Err(unsupported(
+            "NURBS patch requires a global regularity proof",
+        ));
+    }
+    crate::basis::validate_knots(2, 1, &s.knots_u)?;
+    crate::basis::validate_knots(2, 1, &s.knots_v)?;
+    if ![&s.knots_u, &s.knots_v]
+        .iter()
+        .all(|k| k[0] == k[1] && k[2] == k[3])
+    {
+        return Err(unsupported("unclamped bilinear patch"));
+    }
+    if !s
+        .control_points
+        .iter()
+        .all(|p| finite(p.pos) && p.weight.is_finite() && p.weight > 0.)
+    {
+        return Err(aerr(f, "invalid weighted control points"));
+    }
+    Ok(&s.control_points)
+}
+// On a rational bilinear patch with positive weights, the projected
+// Jacobian numerator det(H,H_u,H_v) in homogeneous coordinates is itself
+// bilinear. Its four corner values have the signs of successive oriented
+// triangles of the projected control quad. Equal strict signs certify
+// nonvanishing Jacobian everywhere. The one-to-one convex boundary and
+// this regular interior give degree one, hence no self-intersection.
+fn regular_bilinear(f: &Face, cp: &[crate::ControlPoint], t: f64) -> Check<()> {
+    let p = [cp[0].pos, cp[2].pos, cp[3].pos, cp[1].pos];
+    for projection in 0..3 {
+        let uv = p.map(|v| match projection {
+            0 => [v.x, v.y],
+            1 => [v.y, v.z],
+            _ => [v.z, v.x],
+        });
+        let side: Vec<_> = (0..4)
+            .map(|i| {
+                let (a, b, c) = (uv[i], uv[(i + 1) % 4], uv[(i + 2) % 4]);
+                let mag = dist(a, b).max(dist(b, c));
+                let margin = t * mag + 64. * f64::EPSILON * mag * mag;
+                let z = cross(a, b, c);
+                if !z.is_finite() || !margin.is_finite() || z.abs() <= margin {
+                    0
+                } else if z > 0. {
+                    1
+                } else {
+                    -1
+                }
+            })
+            .collect();
+        if side.iter().all(|s| *s == 1) || side.iter().all(|s| *s == -1) {
+            return Ok(());
+        }
+    }
+    Err(BrepV2Error::UnsupportedDegeneracy {
+        operation: "validate",
+        reason: format!("no regular convex projection for bilinear face {:?}", f.id),
+    })
+}
+fn rational_full_patch(b: &BrepBodyV2, a: &Links, t: f64) -> Check<()> {
+    let f = &b.faces[0];
+    let Surface3D::NurbsSurface { surface: s } = &f.surface else {
+        return Err(unsupported("not a NURBS surface"));
+    };
+    if s.num_u.checked_mul(s.num_v) != Some(s.control_points.len())
+        || s.num_v != 2
+        || s.degree_v != 1
+        || s.num_u < 2
+    {
+        return Err(unsupported("requires a clamped ruled tensor-product patch"));
+    }
+    crate::basis::validate_knots(s.num_u, s.degree_u, &s.knots_u)?;
+    crate::basis::validate_knots(2, 1, &s.knots_v)?;
+    let clamped = |knots: &[f64], degree: usize, num: usize| {
+        knots[..=degree].iter().all(|v| *v == knots[degree])
+            && knots[num..].iter().all(|v| *v == knots[num])
+    };
+    if !clamped(&s.knots_u, s.degree_u, s.num_u) || !clamped(&s.knots_v, 1, 2) {
+        return Err(unsupported("trim proof requires clamped support"));
+    }
+    let (umin, umax) = s.domain_u();
+    let (vmin, vmax) = s.domain_v();
+    if !range(ParameterRange {
+        min: umin,
+        max: umax,
+    }) || !range(ParameterRange {
+        min: vmin,
+        max: vmax,
+    }) {
+        return Err(aerr(f, "unrepresentable NURBS parameter spans"));
+    }
+    for p in &s.control_points {
+        if !finite(p.pos) || !p.weight.is_finite() || p.weight <= 0. {
+            return Err(aerr(f, "nonfinite control or nonpositive weight"));
+        }
+        if !finite(p.pos * p.weight) || p.weight < 1e-250 || p.weight > 1e250 {
+            return Err(BrepV2Error::UnsupportedDegeneracy {
+                operation: "validate",
+                reason: "unrepresentable homogeneous control".into(),
+            });
+        }
+    }
+    let us = [
+        crate::brep::surface_u_curve(s, 0),
+        crate::brep::surface_u_curve(s, 1),
+    ];
+    if (s.degree_u, s.num_u) == (1, 2) {
+        regular_bilinear(f, bilinear_controls(f, s)?, t)?
+    } else {
+        super::sweep_extrude::validate_ruled_sections(&us[0], &us[1], t)?
+    }
+    let vs = [
+        crate::brep::surface_v_curve(s, 0),
+        crate::brep::surface_v_curve(s, s.num_u - 1),
+    ];
+
+    let (u0, u1) = s.domain_u();
+    let (v0, v1) = s.domain_v();
+    let corners = [[u0, v0], [u1, v0], [u1, v1], [u0, v1]];
+    if (
+        f.domain.u.min,
+        f.domain.u.max,
+        f.domain.v.min,
+        f.domain.v.max,
+    ) != (u0, u1, v0, v1)
+    {
+        return Err(unsupported("not the complete natural surface domain"));
+    }
+    let [li] = a.face_rings[0].as_slice() else {
+        return Err(unsupported("ruled patch has additional trim loops"));
+    };
+    let cs = &a.rings[*li];
+    if cs.len() != 4 {
+        return Err(unsupported("ruled patch is not naturally bounded"));
+    }
+    let mut labels = Vec::new();
+
+    let step = if f.orientation == Orientation::Forward {
+        1
+    } else {
+        3
+    };
+    for &ci in cs {
+        let c = &b.coedges[ci];
+        let PCurve2D::Line {
+            start: p,
+            end: q,
+            domain,
+        } = c.pcurve
+        else {
+            return Err(unsupported("nonlinear bilinear patch pcurve"));
+        };
+        if !range(domain) {
+            return Err(aerr(f, "invalid trim domain"));
+        }
+        let k = (0..4)
+            .find(|&i| p == corners[i] && q == corners[(i + step) % 4])
+            .ok_or_else(|| unsupported("trim does not span a single oriented natural side"))?;
+        labels.push(k);
+        let change_u = p[0] != q[0];
+        let iso = if change_u {
+            &us[usize::from(p[1] == v1)]
+        } else {
+            &vs[usize::from(p[0] == u1)]
+        };
+        let asc = if change_u { q[0] > p[0] } else { q[1] > p[1] };
+        let e = &b.edges[a.edge_of[ci]];
+        let (p, q) = if asc {
+            (
+                iso.control_points[0],
+                iso.control_points[iso.control_points.len() - 1],
+            )
+        } else {
+            (
+                iso.control_points[iso.control_points.len() - 1],
+                iso.control_points[0],
+            )
+        };
+        match &e.curve {
+            Curve3D::NurbsCurve { curve } => {
+                curve.validate()?;
+                let (lo, hi) = curve.domain();
+                if curve.closed
+                    || e.domain.min != lo
+                    || e.domain.max != hi
+                    || curve.degree != iso.degree
+                    || curve.control_points.len() != iso.control_points.len()
+                {
+                    return Err(unsupported(
+                        "natural isoedge and 3D edge differ in parameter basis",
+                    ));
+                }
+                let reversed = (c.orientation == Orientation::Forward) != asc;
+                let reverse;
+                let expected = if reversed {
+                    reverse = iso.reverse();
+                    &reverse
+                } else {
+                    iso
+                };
+                if curve.knots != expected.knots {
+                    return Err(unsupported("differing knots on edge and UV isocurve"));
+                }
+                // Equal bases and positive, shared control weights: the
+                // supremum deviation is bounded by the largest control
+                // difference on the complete parameter interval.
+                if !curve
+                    .control_points
+                    .iter()
+                    .zip(&expected.control_points)
+                    .all(|(a, b)| a.weight == b.weight && fits(a.pos, b.pos, t))
+                {
+                    return Err(aerr(
+                        f,
+                        "rational edge controls or weights differ from isoparametric trim",
+                    ));
+                }
+            }
+            Curve3D::Line { .. }
+                if iso.degree == 1 && iso.control_points.len() == 2 && p.weight == q.weight =>
+            {
+                if !Trace::Segment(p.pos, q.pos).matches(&trace_edge(e, c.orientation, t)?, t) {
+                    return Err(aerr(f, "linear edge differs from affine isocurve"));
+                }
+            }
+            _ => {
+                return Err(unsupported(
+                    "unsupported 3D and rational parameter correspondence",
+                ))
+            }
+        }
+        let (vi, vj) = a.directed(b, ci);
+        if !fits(p.pos, b.vertices[vi].position, t) || !fits(q.pos, b.vertices[vj].position, t) {
+            return Err(aerr(f, "natural edge and vertex disagree"));
+        }
+    }
+    if (0..4).any(|i| labels[(i + 1) % 4] != (labels[i] + step) % 4) {
+        return Err(aerr(f, "incorrect natural patch traversal"));
+    }
+    Ok(())
+}
+fn affine_nurbs_certificate(b: &BrepBodyV2, a: &Links, t: f64) -> Check<()> {
+    // Verification-only affine change of coordinates. No canonical record,
+    // persistent ID, control net, knot or trim is ever modified or replaced.
+    let mut metric = b.clone();
+    for (i, f) in b.faces.iter().enumerate() {
+        let s = match &f.surface {
+            Surface3D::Plane { .. } => continue,
+            Surface3D::NurbsSurface { surface } => surface,
+            _ => return Err(unsupported("mixed general NURBS solid")),
+        };
+        let p = bilinear_controls(f, s)?;
+        let orig = p[0].pos;
+        let du = p[2].pos - orig;
+        let dv = p[1].pos - orig;
+        if p.iter().any(|q| q.weight != p[0].weight)
+            || p[3].pos - p[2].pos != dv
+            || p[3].pos - p[1].pos != du
+        {
+            return Err(unsupported("not an affine bilinear NURBS surface"));
+        }
+        let x = du.normalize();
+        let n = x.cross(dv).normalize();
+        let y = n.cross(x);
+        let frame = Plane {
+            origin: orig,
+            x_axis: x,
+            y_axis: y,
+            normal: n,
+        };
+        RigidPlacement::try_from(frame)
+            .map_err(|_| aerr(f, "singular or nonfinite affine NURBS support"))?;
+        let (u0, u1) = s.domain_u();
+        let (v0, v1) = s.domain_v();
+        if f.domain.u.min < u0 || f.domain.u.max > u1 || f.domain.v.min < v0 || f.domain.v.max > v1
+        {
+            return Err(aerr(f, "face domain outside NURBS support"));
+        }
+        let uv = |q: Uv| {
+            let d = du * ((q[0] - u0) / (u1 - u0)) + dv * ((q[1] - v0) / (v1 - v0));
+            [d.dot(x), d.dot(y)]
+        };
+        let corners = [
+            [f.domain.u.min, f.domain.v.min],
+            [f.domain.u.max, f.domain.v.min],
+            [f.domain.u.max, f.domain.v.max],
+            [f.domain.u.min, f.domain.v.max],
+        ]
+        .map(uv);
+        let bounds = |k: usize| ParameterRange {
+            min: corners.iter().map(|q| q[k]).fold(f64::INFINITY, f64::min),
+            max: corners
+                .iter()
+                .map(|q| q[k])
+                .fold(f64::NEG_INFINITY, f64::max),
+        };
+        metric.faces[i].domain = SurfaceDomain {
+            u: bounds(0),
+            v: bounds(1),
+        };
+        metric.faces[i].surface = Surface3D::Plane { frame };
+        for &li in &a.face_rings[i] {
+            for &ci in &a.rings[li] {
+                let PCurve2D::Line { start, end, .. } = &mut metric.coedges[ci].pcurve else {
+                    return Err(unsupported("nonlinear trim on affine NURBS support"));
+                };
+                if ![*start, *end]
+                    .iter()
+                    .all(|q| in_d(q[0], f.domain.u, 0.) && in_d(q[1], f.domain.v, 0.))
+                {
+                    return Err(aerr(f, "pcurve outside NURBS face domain"));
+                }
+                *start = uv(*start);
+                *end = uv(*end);
+            }
+        }
+    }
+    for e in &mut metric.edges {
+        if let Curve3D::NurbsCurve { curve } = &e.curve {
+            curve.validate()?;
+            let (lo, hi) = curve.domain();
+            if curve.degree != 1
+                || curve.control_points.len() != 2
+                || curve.closed
+                || curve.control_points[0].weight != curve.control_points[1].weight
+                || curve.knots[0] != lo
+                || curve.knots[3] != hi
+            {
+                return Err(unsupported("nonaffine edge parameterization"));
+            }
+            if !range(e.domain) || e.domain.min < lo || e.domain.max > hi {
+                return Err(geom(
+                    TopologyId::Edge(e.id.clone()),
+                    "invalid trimmed NURBS edge interval",
+                ));
+            }
+            let start = curve.evaluate(e.domain.min);
+            let end = curve.evaluate(e.domain.max);
+            e.curve = Curve3D::Line { start, end };
+            e.domain = ParameterRange { min: 0., max: 1. };
+        }
+    }
+    check_edges(&metric, a, t)?;
+    planar_shell(&metric, a, 0, t)
+}
+// A genuine closed freeform family: one polynomial Bézier height graph
+// over a planar rectangular boundary, with material strictly on its inner
+// side and the interior control heights on its outward side. Bernstein
+// linear precision proves the projection is a bijection on the ENTIRE
+// domain. Positivity proves that the curved replacement cannot cross any
+// other face. Neither triangulation nor a mesh shell is used.
+fn height_graph(b: &BrepBodyV2, a: &Links, i: usize, t: f64) -> Check<()> {
+    let f = &b.faces[i];
+    let Surface3D::NurbsSurface { surface: s } = &f.surface else {
+        return Err(unsupported("not a height graph"));
+    };
+    if s.num_u.checked_mul(s.num_v) != Some(s.control_points.len())
+        || s.num_u < 3
+        || s.num_v < 3
+        || s.degree_u != s.num_u - 1
+        || s.degree_v != s.num_v - 1
+    {
+        return Err(unsupported(
+            "height certificate requires polynomial tensor Bézier net",
+        ));
+    }
+    if b.faces
+        .iter()
+        .enumerate()
+        .any(|(j, g)| j != i && !matches!(g.surface, Surface3D::Plane { .. }))
+        || b.edges
+            .iter()
+            .any(|e| !matches!(e.curve, Curve3D::Line { .. }))
+    {
+        return Err(unsupported(
+            "height graph must have straight perimeter and planar neighbors",
+        ));
+    }
+    let clamped = |knots: &[f64], n: usize| {
+        knots[..n].iter().all(|x| *x == knots[0]) && knots[n..].iter().all(|x| *x == knots[n])
+    };
+    crate::basis::validate_knots(s.num_u, s.degree_u, &s.knots_u)?;
+    crate::basis::validate_knots(s.num_v, s.degree_v, &s.knots_v)?;
+    if !clamped(&s.knots_u, s.num_u) || !clamped(&s.knots_v, s.num_v) {
+        return Err(unsupported("non-Bézier knot support"));
+    }
+    let (u0, u1) = s.domain_u();
+    let (v0, v1) = s.domain_v();
+    if (u0, u1, v0, v1)
+        != (
+            f.domain.u.min,
+            f.domain.u.max,
+            f.domain.v.min,
+            f.domain.v.max,
+        )
+    {
+        return Err(unsupported("incomplete height-graph domain"));
+    }
+    let c = &s.control_points;
+    let weight = c[0].weight;
+    if !(1e-250..1e250).contains(&weight)
+        || c.iter()
+            .any(|p| p.weight != weight || !finite(p.pos) || !finite(p.pos * weight))
+    {
+        return Err(unsupported(
+            "height certificate requires regular equal control weights",
+        ));
+    }
+    let origin = c[0].pos;
+    let du = c[(s.num_u - 1) * s.num_v].pos - origin;
+    let dv = c[s.num_v - 1].pos - origin;
+    let n = du.cross(dv).normalize();
+    let x = du.normalize();
+    let y = n.cross(x);
+    let frame = Plane {
+        origin,
+        x_axis: x,
+        y_axis: y,
+        normal: n,
+    };
+    RigidPlacement::try_from(frame).map_err(|_| aerr(f, "collapsed height-graph frame"))?;
+    let coord = |v: Vec3, k: usize| [v.x, v.y, v.z][k];
+    let axis = (0..3)
+        .find(|&k| coord(n, k).abs() == 1. && (0..3).all(|j| j == k || coord(n, j) == 0.))
+        .ok_or_else(|| unsupported("height projection requires an axis-parallel base plane"))?;
+    let outward = if f.orientation == Orientation::Forward {
+        n
+    } else {
+        -n
+    };
+    let mut lift_sum = 0.;
+    for iu in 0..s.num_u {
+        for iv in 0..s.num_v {
+            let p = c[iu * s.num_v + iv].pos;
+            let q = origin
+                + du * (iu as f64 / (s.num_u - 1) as f64)
+                + dv * (iv as f64 / (s.num_v - 1) as f64);
+            // Deliberately exact component equality: do not replace an almost
+            // affine projection or a nearly straight trim with this theorem.
+            if (0..3).any(|j| j != axis && coord(p, j) != coord(q, j)) {
+                return Err(unsupported(
+                    "control projection is not an affine parameter grid",
+                ));
+            }
+            let h = (p - q).dot(outward);
+            let boundary = iu == 0 || iv == 0 || iu + 1 == s.num_u || iv + 1 == s.num_v;
+            if !h.is_finite() || h < 0. || (boundary && h != 0.) {
+                return Err(unsupported(
+                    "height graph crosses its support plane or has curved perimeter",
+                ));
+            }
+            lift_sum += h;
+        }
+    }
+    let mut reference = b.clone();
+    let [li] = a.face_rings[i].as_slice() else {
+        return Err(unsupported("height graph has non-natural trims"));
+    };
+    let corners = [[u0, v0], [u1, v0], [u1, v1], [u0, v1]];
+    let cs = &a.rings[*li];
+    if cs.len() != 4 {
+        return Err(unsupported(
+            "height graph lacks its four distinct natural sides",
+        ));
+    }
+    let mut labels = vec![];
+    let step = if f.orientation == Orientation::Forward {
+        1
+    } else {
+        3
+    };
+    let uv = |p: Uv| {
+        let d = du * ((p[0] - u0) / (u1 - u0)) + dv * ((p[1] - v0) / (v1 - v0));
+        [d.dot(x), d.dot(y)]
+    };
+    for &ci in cs {
+        let c = &mut reference.coedges[ci];
+        let PCurve2D::Line { start, end, domain } = &mut c.pcurve else {
+            return Err(unsupported("nonlinear height-graph pcurve"));
+        };
+        if !range(*domain) {
+            return Err(aerr(f, "invalid height-graph trim interval"));
+        }
+        labels.push(
+            (0..4)
+                .find(|&k| *start == corners[k] && *end == corners[(k + step) % 4])
+                .ok_or_else(|| unsupported("trim does not cover full natural graph side"))?,
+        );
+        *start = uv(*start);
+        *end = uv(*end);
+    }
+    if (0..4).any(|k| labels[(k + 1) % 4] != (labels[k] + step) % 4) {
+        return Err(aerr(f, "out-of-order natural boundary"));
+    }
+    let q = corners.map(uv);
+    let limits = |k: usize| ParameterRange {
+        min: q.iter().map(|v| v[k]).fold(f64::INFINITY, f64::min),
+        max: q.iter().map(|v| v[k]).fold(f64::NEG_INFINITY, f64::max),
+    };
+    reference.faces[i].surface = Surface3D::Plane { frame };
+    reference.faces[i].domain = SurfaceDomain {
+        u: limits(0),
+        v: limits(1),
+    };
+    if b.vertices
+        .iter()
+        .any(|v| (v.position - origin).dot(outward) > 0.)
+    {
+        return Err(unsupported(
+            "other material is not behind the freeform support plane",
+        ));
+    }
+    check_edges(&reference, a, t)?;
+    planar_shell(&reference, a, 0, t)?;
+    // Each Bernstein basis has integral 1/(degree+1) on the unit
+    // interval. This is the signed volume increment, not a mesh estimate.
+    let added = du.cross(dv).length() * (lift_sum / (s.control_points.len() as f64));
+    if !added.is_finite() || added < 0. {
+        Err(aerr(f, "unrepresentable freeform volume increment"))
+    } else {
+        Ok(())
+    }
+}
+// Multiple shells need a geometric relation certificate, not just positive
+// volume in each connected component. For convex polyhedral components,
+// exact supporting halfspaces classify containment and prove separation.
+// Cases needing edge/edge separating axes or curved support are refused.
+fn polyhedral_components(b: &BrepBodyV2, a: &Links, t: f64) -> Check<()> {
+    struct Convex {
+        planes: Vec<(Vec3, Vec3)>,
+        vertices: Vec<Vec3>,
+        area: f64,
+        volume: f64,
+        void: bool,
+    }
+    fn encloses(a: &Convex, b: &Convex, t: f64) -> bool {
+        a.planes
+            .iter()
+            .all(|(p, n)| b.vertices.iter().all(|v| (*v - *p).dot(*n) < -t))
+    }
+    fn separates(a: &Convex, b: &Convex, t: f64) -> bool {
+        a.planes
+            .iter()
+            .any(|(p, n)| b.vertices.iter().all(|v| (*v - *p).dot(*n) > t))
+    }
+    let mut sections = vec![];
+    for (si, fs) in a.shell_faces.iter().enumerate() {
+        let shell = &b.shells[si];
+        if shell.kind == ShellKind::Open {
+            return Err(unsupported("intersections across multiple open sheets"));
+        }
+        let void = shell.kind == ShellKind::Void;
+        let sense = if void { -1. } else { 1. };
+        let mut all = BTreeSet::new();
+        for &i in fs {
+            if !matches!(b.faces[i].surface, Surface3D::Plane { .. }) || a.face_rings[i].len() != 1
+            {
+                return Err(unsupported(
+                    "multi-shell certificate requires convex polyhedra",
+                ));
+            }
+            for &c in &a.rings[a.face_rings[i][0]] {
+                all.insert(a.directed(b, c).0);
+            }
+        }
+        let anchor = all
+            .first()
+            .map(|&n| b.vertices[n].position)
+            .ok_or_else(|| topo(TopologyId::Shell(shell.id.clone()), "shell has no vertices"))?;
+        let mut vol3 = 0.;
+        let mut area = 0.;
+        let mut planes = vec![];
+        for &i in fs {
+            let f = &b.faces[i];
+            let frame = checked_plane(f)?;
+            let signed = planar_area(b, a, i, frame, t)?;
+            let cs = &a.rings[a.face_rings[i][0]];
+            let vs = cs.iter().map(|&c| a.directed(b, c).0).collect::<Vec<_>>();
+            let n = frame.normal * (signed.signum() * sense);
+            let incident = vs.iter().copied().collect::<BTreeSet<_>>();
+            for &v in all.difference(&incident) {
+                let d = (b.vertices[v].position - frame.origin).dot(n);
+                if !d.is_finite() || d >= -t {
+                    return Err(unsupported(
+                        "nonconvex component or inconsistent outer/void orientation",
+                    ));
+                }
+            }
+            for j in 0..vs.len() {
+                let at = |k: usize| b.vertices[vs[k % vs.len()]].position;
+                let (x, y, z) = (at(j), at(j + 1), at(j + 2));
+                if (y - x).cross(z - y).dot(n) * sense < -t * (y - x).length() {
+                    return Err(unsupported("concave component face"));
+                }
+            }
+            planes.push((frame.origin, n));
+            area += signed.abs();
+            vol3 += (frame.origin - anchor).dot(frame.normal) * signed * sense;
+        }
+        if !vol3.is_finite() || vol3 <= t * area {
+            return Err(geom(
+                TopologyId::Shell(shell.id.clone()),
+                "wrong shell orientation or sub-tolerance volume",
+            ));
+        }
+        sections.push(Convex {
+            planes,
+            vertices: all.iter().map(|&i| b.vertices[i].position).collect(),
+            area,
+            volume: vol3 / 3.,
+            void,
+        });
+    }
+    let mut owner = vec![None; sections.len()];
+    for i in 0..sections.len() {
+        for j in i + 1..sections.len() {
+            let (x, y) = (&sections[i], &sections[j]);
+            if separates(x, y, t) || separates(y, x, t) {
+                continue;
+            }
+            let nested = if !x.void && y.void && encloses(x, y, t) {
+                Some((j, i))
+            } else if !y.void && x.void && encloses(y, x, t) {
+                Some((i, j))
+            } else {
+                None
+            };
+            if let Some((hole, solid)) = nested {
+                if owner[hole].replace(solid).is_some() {
+                    return Err(topo(
+                        TopologyId::Shell(b.shells[hole].id.clone()),
+                        "ambiguous void ownership",
+                    ));
+                }
+            } else {
+                return Err(BrepV2Error::UnsupportedDegeneracy{operation:"validate",reason:"components touch, overlap, nest improperly, or lack a strict separating face".into()});
+            }
+        }
+    }
+    let mut net: Vec<_> = sections.iter().map(|s| s.volume).collect();
+    for (i, s) in sections.iter().enumerate() {
+        if s.void {
+            let parent = owner[i].ok_or_else(|| {
+                topo(
+                    TopologyId::Shell(b.shells[i].id.clone()),
+                    "void is not strictly inside an outer shell",
+                )
+            })?;
+            net[parent] -= s.volume;
+        }
+    }
+    for (i, s) in sections.iter().enumerate() {
+        if !s.void && (!net[i].is_finite() || net[i] <= t * s.area) {
+            return Err(geom(
+                TopologyId::Shell(b.shells[i].id.clone()),
+                "nonpositive volume after subtracting voids",
+            ));
+        }
+    }
+    Ok(())
+}
 /// Certify the supported manifold/geometry subset, in body-local metres.
 /// No points are welded, no display meshes are consulted and caller data
 /// is never repaired. Unsupported geometry is distinct from malformed data.
@@ -1392,15 +2060,47 @@ pub fn validate(b: &BrepBodyV2, tolerance: f64) -> Check<()> {
     }
     let a = Links::build(b)?;
     topo_invariants(b, &a)?;
-    if b.shells.len() != 1 || b.shells[0].kind == ShellKind::Void {
-        return Err(unsupported(
-            "nested shell containment or multiple disjoint solids",
+    if b.shells.len() == 1 && b.shells[0].kind == ShellKind::Void {
+        return Err(topo(
+            TopologyId::Shell(b.shells[0].id.clone()),
+            "void shell without enclosing material",
         ));
     }
     for f in &b.faces {
         if !range(f.domain.u) || !range(f.domain.v) {
             return Err(aerr(f, "invalid face domain"));
         }
+    }
+    if b.shells.len() > 1 {
+        check_edges(b, &a, t)?;
+        return polyhedral_components(b, &a, t);
+    }
+    if b.faces
+        .iter()
+        .any(|f| matches!(f.surface, Surface3D::NurbsSurface { .. }))
+    {
+        if b.faces.len() == 1 && b.shells[0].kind == ShellKind::Open {
+            match rational_full_patch(b, &a, t) {
+                Ok(()) => return Ok(()),
+                Err(BrepV2Error::UnsupportedGeometry { .. }) => {}
+                Err(other) => return Err(other),
+            }
+        }
+        let roofs = b
+            .faces
+            .iter()
+            .enumerate()
+            .filter_map(|(i, f)| match &f.surface {
+                Surface3D::NurbsSurface { surface } if surface.num_u >= 3 && surface.num_v >= 3 => {
+                    Some(i)
+                }
+                _ => None,
+            })
+            .collect::<Vec<_>>();
+        if let [i] = roofs.as_slice() {
+            return height_graph(b, &a, *i, t);
+        }
+        return affine_nurbs_certificate(b, &a, t);
     }
     check_edges(b, &a, t)?;
     let fs = &a.shell_faces[0];

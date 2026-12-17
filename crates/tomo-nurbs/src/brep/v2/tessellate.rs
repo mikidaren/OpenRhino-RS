@@ -166,6 +166,7 @@ pub fn tessellate(body: &BrepBodyV2, tol: f64) -> Result<BodyDisplay, BrepV2Erro
                     major_radius,
                     minor_radius,
                 } => (f, frame, Natural::Torus(major_radius, minor_radius)),
+                Surface3D::NurbsSurface { .. } => return planar_display(body, tol),
                 Surface3D::Cylinder { frame, radius } => {
                     return axial_display(body, f, frame, radius, false, tol)
                 }
@@ -437,6 +438,32 @@ fn planar_display(b: &BrepBodyV2, tol: f64) -> Result<BodyDisplay, BrepV2Error> 
     let mut mesh = display_mesh(&b.id);
     let mut ids = vec![];
     for f in &b.faces {
+        if let Surface3D::NurbsSurface { surface } = &f.surface {
+            // Curved boundaries require one shared parameter grid. A shell
+            // with exact line edges (e.g. a freeform roof) does not.
+            if b.faces.len() > 1
+                && !super::measure::planar_tensor(surface)
+                && !b
+                    .edges
+                    .iter()
+                    .all(|e| matches!(e.curve, Curve3D::Line { .. }))
+            {
+                return Err(unsupported(
+                    "tessellate_surface",
+                    "curved multi-patch edge synchronization",
+                ));
+            }
+            let part = spline_face(b, f, tol)?;
+            if ids.len() + part.triangle_count() > MAX_TRIANGLES {
+                return Err(deg("combined spline display budget exceeded"));
+            }
+            ids.extend(std::iter::repeat_n(f.id.clone(), part.triangle_count()));
+            let off = mesh.positions.len() as u32;
+            mesh.positions.extend(part.positions);
+            mesh.normals.extend(part.normals);
+            mesh.indices.extend(part.indices.iter().map(|i| off + i));
+            continue;
+        }
         if let Surface3D::ExtrudedSurface {
             profile: Curve3D::Arc { frame, radius, .. },
             displacement,
@@ -763,4 +790,308 @@ fn arc_wall(
         }
     }
     Ok(())
+}
+
+/// Homogeneous derivative control polygons. Within each knot span these
+/// bound numerator/denominator derivatives since the bases are a positive
+/// partition of unity. All knot spans are meshed separately; no triangle
+/// bridges a knot. Work in normalized coordinates for the bounds only.
+#[derive(Clone, Copy)]
+struct H {
+    n: Vec3,
+    w: f64,
+}
+impl H {
+    fn diff(self, prev: Self, k: f64) -> Self {
+        Self {
+            n: (self.n - prev.n) * k,
+            w: (self.w - prev.w) * k,
+        }
+    }
+}
+struct Net {
+    p: usize,
+    q: usize,
+    u: Vec<f64>,
+    v: Vec<f64>,
+    nu: usize,
+    nv: usize,
+    data: Vec<H>,
+}
+impl Net {
+    fn derivative(&self, along_u: bool) -> Result<Option<Net>, BrepV2Error> {
+        let (deg, ks) = if along_u {
+            (self.p, &self.u)
+        } else {
+            (self.q, &self.v)
+        };
+        if deg == 0 {
+            return Ok(None);
+        }
+        let (nu, nv) = (
+            self.nu - usize::from(along_u),
+            self.nv - usize::from(!along_u),
+        );
+        let mut data = Vec::with_capacity(nu * nv);
+        for i in 0..nu {
+            for j in 0..nv {
+                let k = if along_u { i } else { j };
+                let dz = ks[k + deg + 1] - ks[k + 1];
+                // A zero-support derivative basis contributes nothing on any span.
+                let h = if dz == 0. {
+                    H {
+                        n: Vec3::zero(),
+                        w: 0.,
+                    }
+                } else {
+                    let right = if along_u {
+                        (i + 1) * self.nv + j
+                    } else {
+                        i * self.nv + j + 1
+                    };
+                    self.data[right].diff(self.data[i * self.nv + j], deg as f64 / dz)
+                };
+                if !h.n.length().is_finite() || !h.w.is_finite() {
+                    return Err(deg_error());
+                }
+                data.push(h);
+            }
+        }
+        Ok(Some(Net {
+            p: self.p - usize::from(along_u),
+            q: self.q - usize::from(!along_u),
+            u: if along_u {
+                self.u[1..self.u.len() - 1].to_vec()
+            } else {
+                self.u.clone()
+            },
+            v: if along_u {
+                self.v.clone()
+            } else {
+                self.v[1..self.v.len() - 1].to_vec()
+            },
+            nu,
+            nv,
+            data,
+        }))
+    }
+    fn bounds(&self) -> (f64, f64) {
+        self.data.iter().fold((0., 0.), |(x, w), h| {
+            (x.max(h.n.length()), w.max(h.w.abs()))
+        })
+    }
+}
+fn deg_error() -> BrepV2Error {
+    deg("surface derivative enclosure exceeds f64 precision")
+}
+fn knot_axis(knots: &[f64], n: usize, p: usize) -> Result<Vec<f64>, BrepV2Error> {
+    if p == 0
+        || p >= n
+        || p > 32
+        || knots.len() != n + p + 1
+        || !knots
+            .windows(2)
+            .all(|w| w[0].is_finite() && w[1].is_finite() && w[0] <= w[1])
+    {
+        return Err(deg("invalid NURBS knot axis"));
+    }
+    let a = knots[p];
+    let b = knots[n];
+    if a >= b
+        || !(b - a).is_finite()
+        || !knots[..=p].iter().all(|x| *x == a)
+        || !knots[n..].iter().all(|x| *x == b)
+    {
+        return Err(unsupported(
+            "tessellate_surface",
+            "only finite clamped surface domains are certified",
+        ));
+    }
+    let mut i = 0;
+    while i < knots.len() {
+        let head = i;
+        i += 1;
+        while i < knots.len() && knots[i] == knots[head] {
+            i += 1
+        }
+        if i - head
+            > if head == 0 || i == knots.len() {
+                p + 1
+            } else {
+                p
+            }
+        {
+            return Err(deg("discontinuous NURBS patch"));
+        }
+    }
+    Ok(knots.iter().map(|v| (v - a) / (b - a)).collect())
+}
+fn surface_grid(knots: &[f64], p: usize, n: usize, target: f64) -> Result<Vec<f64>, BrepV2Error> {
+    let mut grid = vec![knots[p]];
+    for k in p..n {
+        let (a, b) = (knots[k], knots[k + 1]);
+        if a == b {
+            continue;
+        }
+        let m = count(b - a, target, 1)?;
+        if grid.len() + m > MAX_SEGMENTS {
+            return Err(deg("surface edge subdivision budget exceeded"));
+        }
+        for j in 1..=m {
+            grid.push(if j == m {
+                b
+            } else {
+                a + (b - a) * j as f64 / m as f64
+            });
+        }
+    }
+    if !grid.windows(2).all(|w| w[1] > w[0]) {
+        return Err(deg("collapsed surface grid"));
+    }
+    Ok(grid)
+}
+
+/// Derive display of a validated *full rectangular* trimmed NURBS support.
+/// Solver-owned topology and the NURBS representation are never replaced.
+fn spline_face(b: &BrepBodyV2, f: &Face, t: f64) -> Result<TriMesh, BrepV2Error> {
+    let Surface3D::NurbsSurface { surface: s } = &f.surface else {
+        return Err(unsupported("tessellate_surface", "expected NURBS support"));
+    };
+    let (u, v) = (
+        (f.domain.u.min, f.domain.u.max),
+        (f.domain.v.min, f.domain.v.max),
+    );
+    if u != s.domain_u() || v != s.domain_v() {
+        return Err(unsupported("tessellate_surface", "partial NURBS domain"));
+    }
+    let rings = super::measure::trims(b, f)?;
+    let [r] = &rings[..] else {
+        return Err(unsupported(
+            "tessellate_surface",
+            "expected one rectangular patch loop",
+        ));
+    };
+    let corners = [[u.0, v.0], [u.1, v.0], [u.1, v.1], [u.0, v.1]];
+    let mut sides = std::collections::BTreeSet::new();
+    for c in r {
+        let PCurve2D::Line { start, end, .. } = c else {
+            return Err(unsupported("tessellate_surface", "nonrectangular UV trim"));
+        };
+        let (start, end) = if f.orientation == Orientation::Forward {
+            (start, end)
+        } else {
+            (end, start)
+        };
+        let side = (0..4)
+            .find(|&i| corners[i] == *start && corners[(i + 1) % 4] == *end)
+            .ok_or_else(|| unsupported("tessellate_surface", "incomplete UV rectangle"))?;
+        if !sides.insert(side) {
+            return Err(deg("duplicate UV side"));
+        }
+    }
+    if sides.len() != 4 {
+        return Err(deg("missing UV side"));
+    }
+    spline_grid_mesh(s, &b.id, f.orientation, t)
+}
+fn spline_grid_mesh(
+    s: &crate::NurbsSurface,
+    id: &BodyId,
+    orientation: Orientation,
+    t: f64,
+) -> Result<TriMesh, BrepV2Error> {
+    check_tol(t)?;
+    if s.num_u.checked_mul(s.num_v) != Some(s.control_points.len())
+        || s.control_points.is_empty()
+        || s.control_points.len() > 16384
+    {
+        return Err(deg("invalid or excessive spline control net"));
+    }
+    let u = knot_axis(&s.knots_u, s.num_u, s.degree_u)?;
+    let v = knot_axis(&s.knots_v, s.num_v, s.degree_v)?;
+    let wmax = s.control_points.iter().map(|c| c.weight).fold(0., f64::max);
+    if !wmax.is_finite() || wmax <= 0. {
+        return Err(deg("invalid spline weights"));
+    }
+    let origin = s.control_points[0].pos;
+    let mut radius: f64 = 0.;
+    let mut wmin: f64 = 1.;
+    let mut data = vec![];
+    let mut local = s.clone();
+    local.knots_u = u.clone();
+    local.knots_v = v.clone();
+    for cp in &mut local.control_points {
+        cp.pos = cp.pos - origin;
+        cp.weight /= wmax;
+        if !cp.pos.length().is_finite() || !cp.weight.is_finite() || cp.weight < 1e-250 {
+            return Err(deg("ill-conditioned spline control net"));
+        }
+        wmin = wmin.min(cp.weight);
+        radius = radius.max(cp.pos.length());
+        data.push(H {
+            n: cp.pos * cp.weight,
+            w: cp.weight,
+        });
+    }
+    let h = Net {
+        p: s.degree_u,
+        q: s.degree_v,
+        u: u.clone(),
+        v: v.clone(),
+        nu: s.num_u,
+        nv: s.num_v,
+        data,
+    };
+    let du = h.derivative(true)?.ok_or_else(deg_error)?;
+    let dv = h.derivative(false)?.ok_or_else(deg_error)?;
+    let bounds = |net: Option<Net>| net.map(|n| n.bounds()).unwrap_or((0., 0.));
+    let (uu, uw) = bounds(du.derivative(true)?);
+    let (vv, vw) = bounds(dv.derivative(false)?);
+    let (uv, ww) = bounds(du.derivative(false)?);
+    let (un, wu) = du.bounds();
+    let (vn, wv) = dv.bounds();
+    let su = (un + radius * wu) / wmin;
+    let sv = (vn + radius * wv) / wmin;
+    let muu = (uu + radius * uw + 2. * su * wu) / wmin;
+    let mvv = (vv + radius * vw + 2. * sv * wv) / wmin;
+    let muv = (uv + radius * ww + su * wv + sv * wu) / wmin;
+    if ![muu, mvv, muv].iter().all(|k| k.is_finite()) {
+        return Err(deg_error());
+    }
+    // Taylor at the barycentric UV point cancels all linear terms.
+    // 2|du dv| <= du²+dv². Allocate <=tol/2 to parametric interpolation.
+    let step = |m: f64| if m == 0. { 1. } else { (0.5 * t / m).sqrt() };
+    let us = surface_grid(&u, s.degree_u, s.num_u, step(muu + muv))?;
+    let vs = surface_grid(&v, s.degree_v, s.num_v, step(mvv + muv))?;
+    if us.len() - 1 > MAX_TRIANGLES / 2 / (vs.len() - 1) {
+        return Err(deg(
+            "NURBS surface requires too many triangles at tolerance",
+        ));
+    }
+    let mut mesh = display_mesh(id);
+    let flip = orientation == Orientation::Reversed;
+    for &a in &us {
+        for &z in &vs {
+            let (p, x, y) = local.derivatives(a, z);
+            let n = x.cross(y).normalize();
+            if n == Vec3::zero() {
+                return Err(deg(
+                    "singular NURBS normal; refusing an invented fallback normal",
+                ));
+            }
+            mesh.positions.push(packed(origin + p, t)?);
+            mesh.normals.push((if flip { -n } else { n }).to_f32());
+        }
+    }
+    for i in 0..us.len() - 1 {
+        for j in 0..vs.len() - 1 {
+            let a = (i * vs.len() + j) as u32;
+            let c = a + vs.len() as u32;
+            for [i, j, k] in [[a, c, c + 1], [a, c + 1, a + 1]] {
+                mesh.indices
+                    .extend_from_slice(&if flip { [k, j, i] } else { [i, j, k] })
+            }
+        }
+    }
+    Ok(mesh)
 }

@@ -12,8 +12,8 @@ pub enum ProfileSegment {
         start: Uv,
         end: Uv,
     },
-    /// Signed sweep in radians. Split a whole circle into at least two arcs
-    /// to give the ring distinct stable topological vertices.
+    /// Signed sweep in radians. A single whole-circle ring is split exactly
+    /// at its antipode to give the loop distinct stable vertices.
     Arc {
         center: Uv,
         radius: f64,
@@ -407,6 +407,34 @@ fn prepare(p: &PlanarProfile, t: f64) -> R<Vec<Vec<ProfileSegment>>> {
     let mut rings = vec![p.outer.clone()];
     rings.extend(p.holes.iter().cloned());
     for (k, ring) in rings.iter_mut().enumerate() {
+        // One complete angular span has no distinguished second vertex.
+        // Split its analytic trim exactly at the antipode (never approximate
+        // it by a polygon or close a merely near-full arc).
+        if let [ProfileSegment::Arc {
+            center,
+            radius,
+            start_angle,
+            sweep_angle,
+        }] = ring.as_slice()
+        {
+            let (c, r, a, h) = (*center, *radius, *start_angle, *sweep_angle * 0.5);
+            if h.abs() == PI {
+                *ring = vec![
+                    ProfileSegment::Arc {
+                        center: c,
+                        radius: r,
+                        start_angle: a,
+                        sweep_angle: h,
+                    },
+                    ProfileSegment::Arc {
+                        center: c,
+                        radius: r,
+                        start_angle: a + h,
+                        sweep_angle: h,
+                    },
+                ];
+            }
+        }
         let n = ring.len();
         if n < 2 {
             return Err(invalid("a loop needs at least two trim segments"));
@@ -820,24 +848,56 @@ fn patch(
     b.face(face_id("patch"), surface, domain, true, vec![coedges]);
     b.finish(false)
 }
-fn polynomial(c: &crate::NurbsCurve, tol: f64, op: &'static str) -> R<()> {
+fn certified_spline(c: &crate::NurbsCurve, tol: f64, op: &'static str) -> R<()> {
     tol_check(tol)?;
     c.validate()?;
     let p = c.degree;
     let n = c.control_points.len();
     let (a, b) = c.domain();
-    // Positive spans, clamped ends and unit weights let us certify derivative
-    // sign from the original control polygon, without sampling or re-fitting.
+    // On a rational Bézier span with positive weights, the projective
+    // derivative is a nonnegative combination of p_j-p_i (i<j):
+    // B_j/B_i is increasing for Bernstein basis functions j>i. Cones
+    // containing every adjacent forward difference therefore bound tangent
+    // directions on the complete span, independently of parameter speed.
+    // Multi-span general positive weights are not yet certified here.
+    let weighted = c.control_points.iter().any(|x| x.weight != 1.);
     if c.closed
         || p == 0
         || c.knots[..=p].iter().any(|x| *x != a)
         || c.knots[n..].iter().any(|x| *x != b)
-        || c.control_points.iter().any(|x| x.weight != 1.)
+        || (weighted && c.degree + 1 != n)
         || !((b - a).is_finite())
+        || c.knots
+            .windows(2)
+            .any(|k| k[1] > k[0] && k[1] - k[0] < 1e-100)
     {
         return Err(unsupported(
             op,
-            "requires an open, clamped, unit-weight B-spline",
+            "requires an open clamped B-spline or positive-weight single-span rational Bézier with resolvable knots",
+        ));
+    }
+    let wmin = c
+        .control_points
+        .iter()
+        .map(|x| x.weight)
+        .fold(f64::INFINITY, f64::min);
+    let wmax = c
+        .control_points
+        .iter()
+        .map(|x| x.weight)
+        .fold(0f64, f64::max);
+    let extent = c
+        .control_points
+        .iter()
+        .map(|x| maxabs(x.pos))
+        .fold(0f64, f64::max);
+    if wmin < 1e-100
+        || wmax > 1e100
+        || extent > 1e100
+        || (wmax / wmin) * extent * 128. * f64::EPSILON >= tol
+    {
+        return Err(unstable(
+            "rational control net exceeds numerical precision budget",
         ));
     }
     if c.knots[p + 1..n].windows(p + 1).any(|w| w[0] == w[p]) {
@@ -852,7 +912,7 @@ fn polynomial(c: &crate::NurbsCurve, tol: f64, op: &'static str) -> R<()> {
     Ok(())
 }
 fn straight(c: &crate::NurbsCurve, t: f64, op: &'static str) -> R<(Vec3, Vec3)> {
-    polynomial(c, t, op)?;
+    certified_spline(c, t, op)?;
     if c.degree != 1 || c.control_points.len() != 2 {
         return Err(unsupported(op, "requires a single straight span"));
     }
@@ -869,7 +929,7 @@ fn strictly_monotone(c: &crate::NurbsCurve, axis: Vec3, t: f64) -> bool {
 }
 /// Injective, non-degenerate portion of a revolution of a monotone profile.
 /// Distinct heights separate the circular orbits; the entire control hull
-/// must stay off-axis. A whole-turn seam or a pole needs a different topology.
+/// must stay off-axis. A whole turn shares one seam edge with opposing UV trims.
 pub fn create_revolve(
     id: BodyId,
     profile: &crate::NurbsCurve,
@@ -879,7 +939,7 @@ pub fn create_revolve(
     tol: f64,
 ) -> R<BrepBodyV2> {
     const OP: &str = "revolve";
-    polynomial(profile, tol, OP)?;
+    certified_spline(profile, tol, OP)?;
     if !finite(origin)
         || !finite(axis)
         || axis.length() == 0.
@@ -888,8 +948,8 @@ pub fn create_revolve(
     {
         return Err(invalid("nonfinite axis/angle or zero axis"));
     }
-    if angle == 0. || angle.abs() >= TAU {
-        return Err(unstable("zero, whole or repeated turn"));
+    if angle == 0. || angle.abs() > TAU {
+        return Err(unstable("zero or repeated turn"));
     }
     let n = axis.normalize() * angle.signum();
     let a = angle.abs();
@@ -906,16 +966,53 @@ pub fn create_revolve(
         .iter()
         .map(|cp| perp(cp.pos).dot(e))
         .fold(f64::INFINITY, f64::min);
-    if !rmin.is_finite() || 2. * rmin * (a / 2.).sin() <= tol {
+    if !rmin.is_finite() || rmin <= tol || (a < TAU && 2. * rmin * (a / 2.).sin() <= tol) {
         return Err(unstable(
             "revolution approaches its axis or seam below tolerance",
         ));
     }
     if !strictly_monotone(profile, n, tol) && !strictly_monotone(profile, -n, tol) {
-        return Err(unsupported(
-            OP,
-            "non-monotone height needs a separate intersection certificate",
-        ));
+        // If height is constant or non-monotone, strictly monotone radius
+        // still separates every orbit. Bound r(u) and the derivative control
+        // vectors of the projected polynomial spline; each r·r' then has
+        // constant sign over the entire parameter range.
+        let radials: Vec<[f64; 3]> = profile
+            .control_points
+            .iter()
+            .map(|c| {
+                let v = perp(c.pos);
+                [v.x, v.y, v.z]
+            })
+            .collect();
+        let mut lo = radials[0];
+        let mut hi = lo;
+        let mut max_r: f64 = 0.;
+        for &r in &radials {
+            max_r = max_r.max(r[0].hypot(r[1]).hypot(r[2]));
+            for k in 0..3 {
+                lo[k] = lo[k].min(r[k]);
+                hi[k] = hi[k].max(r[k]);
+            }
+        }
+        let (mut increasing, mut decreasing) = (true, true);
+        for r in radials.windows(2) {
+            let (mut lb, mut ub) = (0., 0.);
+            for k in 0..3 {
+                let d = r[1][k] - r[0][k];
+                let a = d * lo[k];
+                let b = d * hi[k];
+                lb += a.min(b);
+                ub += a.max(b);
+            }
+            increasing &= lb.is_finite() && lb > tol * max_r;
+            decreasing &= ub.is_finite() && ub < -tol * max_r;
+        }
+        if !increasing && !decreasing {
+            return Err(unsupported(
+                OP,
+                "neither radius nor height has a strict monotonicity certificate",
+            ));
+        }
     }
     let rotated = profile.rotate_axis(origin, n, a.to_degrees());
     let corners = [p, q, rotated.end_point(), rotated.start_point()];
@@ -929,44 +1026,148 @@ pub fn create_revolve(
         };
         RigidPlacement::try_from(frame)?;
         let angles = range(0., a);
-        Ok((
+        let radius = perp(p).length();
+        let support = if a == TAU {
+            Curve3D::Circle { frame, radius }
+        } else {
             Curve3D::Arc {
                 frame,
-                radius: perp(p).length(),
+                radius,
                 angles,
-            },
-            angles,
-        ))
+            }
+        };
+        Ok((support, angles))
     };
     let base = nurbs(profile.clone());
     let domain = SurfaceDomain {
         u: range(u0, u1),
         v: range(0., a),
     };
+    let surface = Surface3D::RevolvedSurface {
+        profile: base.0.clone(),
+        axis_origin: origin,
+        axis_direction: n,
+    };
+    if a == TAU {
+        let mut b = Builder::new(id, false)?;
+        let (left, right) = (vertex_id(0, 0, 0), vertex_id(0, 1, 0));
+        for (id, position) in [(left.clone(), p), (right.clone(), q)] {
+            if !finite(position) || maxabs(position) * 128. * f64::EPSILON >= tol {
+                return Err(unstable("belt coordinates exceed requested precision"));
+            }
+            b.body.vertices.push(Vertex { id, position });
+        }
+        let seam = EdgeId("seam".into());
+        let start = EdgeId("start-circle".into());
+        let end = EdgeId("end-circle".into());
+        for (id, (curve, interval), start, end) in [
+            (seam.clone(), base, left.clone(), right.clone()),
+            (start.clone(), rail(p)?, left.clone(), left),
+            (end.clone(), rail(q)?, right.clone(), right),
+        ] {
+            b.body.edges.push(Edge {
+                id,
+                start,
+                end,
+                curve,
+                domain: interval,
+            });
+        }
+        b.face(
+            face_id("belt"),
+            surface,
+            domain,
+            true,
+            vec![vec![
+                (seam.clone(), true, uvline([u0, 0.], [u1, 0.], true)),
+                (end, true, uvline([u1, 0.], [u1, TAU], true)),
+                (seam, false, uvline([u1, TAU], [u0, TAU], true)),
+                (start, false, uvline([u0, TAU], [u0, 0.], true)),
+            ]],
+        );
+        return b.finish(false);
+    }
     patch(
         id,
-        Surface3D::RevolvedSurface {
-            profile: base.0.clone(),
-            axis_origin: origin,
-            axis_direction: n,
-        },
+        surface,
         domain,
         corners,
         [base, rail(q)?, nurbs(rotated), rail(p)?],
         tol,
     )
 }
-/// Straight-rail translation of an open B-spline. A strictly monotone transverse
-/// coordinate proves distinct profile points generate disjoint ruling lines.
-pub fn create_sweep1(
+/// Curves remain in their native representation when supplied as a rail.
+pub enum SweepRail<'a> {
+    Nurbs(&'a crate::NurbsCurve),
+    Analytic(&'a Curve3D),
+}
+impl<'a> From<&'a crate::NurbsCurve> for SweepRail<'a> {
+    fn from(v: &'a crate::NurbsCurve) -> Self {
+        Self::Nurbs(v)
+    }
+}
+impl<'a> From<&'a Curve3D> for SweepRail<'a> {
+    fn from(v: &'a Curve3D) -> Self {
+        Self::Analytic(v)
+    }
+}
+
+/// Exact rotation-minimizing sweep of an open profile along a straight span
+/// or circular arc. The profile is positioned in body space at the start of
+/// the rail. A circular rotation's angular velocity is perpendicular to its
+/// planar rail tangent everywhere: this is parallel transport, not a sampled
+/// interpolation between moving frames.
+pub fn create_sweep1<'a>(
     id: BodyId,
-    rail: &crate::NurbsCurve,
+    rail: impl Into<SweepRail<'a>>,
     profile: &crate::NurbsCurve,
     tol: f64,
 ) -> R<BrepBodyV2> {
     const OP: &str = "sweep1";
-    let (a, b) = straight(rail, tol, OP)?;
-    polynomial(profile, tol, OP)?;
+    tol_check(tol)?;
+    let (a, b) = match rail.into() {
+        SweepRail::Nurbs(c) => straight(c, tol, OP)?,
+        SweepRail::Analytic(Curve3D::Line { start, end })
+            if finite(*start) && finite(*end) && start.distance(*end) > tol =>
+        {
+            (*start, *end)
+        }
+        SweepRail::Analytic(Curve3D::Arc {
+            frame,
+            radius,
+            angles,
+        }) => {
+            RigidPlacement::try_from(*frame)?;
+            let span = angles.max - angles.min;
+            if !radius.is_finite()
+                || *radius <= tol
+                || !angles.min.is_finite()
+                || !span.is_finite()
+                || span <= 0.
+                || span > TAU
+                || (span < TAU && !((*radius * 2. * (span / 2.).sin()) > tol))
+            {
+                return Err(unstable(
+                    "circular rail collapsed, wrapped or has an invalid angular trim",
+                ));
+            }
+            return create_revolve(id, profile, frame.origin, frame.normal, span, tol);
+        }
+        SweepRail::Analytic(Curve3D::Circle { frame, radius }) => {
+            RigidPlacement::try_from(*frame)?;
+            if !radius.is_finite() || *radius <= tol {
+                return Err(unstable("degenerate circle rail"));
+            }
+            return create_revolve(id, profile, frame.origin, frame.normal, TAU, tol);
+        }
+        _ => {
+            return Err(unsupported(
+                OP,
+                "unsupported rail type or degenerate analytic rail",
+            ))
+        }
+    };
+    certified_spline(profile, tol, OP)?;
     let delta = b - a;
     let d = delta.normalize();
     let (p, q) = (profile.start_point(), profile.end_point());
@@ -1031,21 +1232,338 @@ fn bilinear(id: BodyId, [p, q, r, s]: [Vec3; 4], tol: f64) -> R<BrepBodyV2> {
         tol,
     )
 }
-/// Two straight sections, including non-coplanar sections. Curved or
-/// multi-section lofts require a separate self-intersection certificate.
+
+/// Interpolate compatible open clamped sections: ruled for two sections,
+/// interpolating polynomial B-spline through three or more. No section is
+/// resampled; folded or uncertifiable control nets are rejected.
 pub fn create_loft(id: BodyId, sections: &[crate::NurbsCurve], tol: f64) -> R<BrepBodyV2> {
     const OP: &str = "loft";
     tol_check(tol)?;
-    let [left, right] = sections else {
-        return Err(unsupported(OP, "requires two oriented straight sections"));
-    };
-    let (p, q) = straight(left, tol, OP)?;
-    let (s, r) = straight(right, tol, OP)?;
-    bilinear(id, [p, q, r, s], tol)
+    match sections {
+        [a, b] => ruled(id, a, b, tol, OP),
+        [_, _, _, ..] => interpolating_loft(id, sections, tol),
+        _ => Err(invalid("loft requires at least two sections")),
+    }
 }
-/// A single straight section connecting the starts of two finite straight
-/// rails. The far section joins the far rail ends; both rails are respected
-/// exactly, rather than fitted by sampled frames.
+
+fn control_curve(
+    degree: usize,
+    knots: &[f64],
+    points: Vec<crate::ControlPoint>,
+) -> R<crate::NurbsCurve> {
+    Ok(crate::NurbsCurve::new(
+        degree,
+        knots.to_vec(),
+        points,
+        false,
+    )?)
+}
+
+// A square net can fold between otherwise innocent-looking section curves.
+// Certify all consecutive control differences in both parameter directions:
+// positive U progress in x, positive V progress in y, and disjoint cones
+// (slope_u * slope_v < 1). Convex combinations preserve both cones.
+// The full surface is then one-to-one: projected U- and V-displacements
+// cannot cancel unless both were zero. Restricted to non-rational nets.
+pub(super) fn validate_loft_net(s: &crate::NurbsSurface, t: f64) -> Result<(), BrepV2Error> {
+    const OP: &str = "loft";
+    tol_check(t)?;
+    if s.num_u.checked_mul(s.num_v) != Some(s.control_points.len())
+        || s.num_u < 2
+        || s.num_v < 2
+        || s.degree_u == 0
+        || s.degree_v == 0
+        || s.control_points
+            .iter()
+            .any(|cp| cp.weight != 1. || !finite(cp.pos))
+    {
+        return Err(unsupported(
+            OP,
+            "requires a finite nonrational tensor-product control net",
+        ));
+    }
+    for (n, p, knots) in [
+        (s.num_u, s.degree_u, &s.knots_u),
+        (s.num_v, s.degree_v, &s.knots_v),
+    ] {
+        crate::basis::validate_knots(n, p, knots)?;
+        let (a, b) = (knots[p], knots[n]);
+        if !((b - a).is_finite())
+            || knots[..=p].iter().any(|x| *x != a)
+            || knots[n..].iter().any(|x| *x != b)
+            || knots[p + 1..n].windows(p + 1).any(|w| w[0] == w[p])
+            || knots
+                .windows(2)
+                .any(|k| k[1] > k[0] && k[1] - k[0] < 1e-100)
+        {
+            return Err(unsupported(
+                OP,
+                "natural patch needs continuous, clamped and finite parameter domains",
+            ));
+        }
+    }
+    let at = |i: usize, j: usize| s.control_points[i * s.num_v + j].pos;
+    let a = at(0, 0);
+    let b = at(s.num_u - 1, 0);
+    let c = at(s.num_u - 1, s.num_v - 1);
+    let d = at(0, s.num_v - 1);
+    let x = ((b - a) + (c - d)).normalize();
+    let advance = (d - a) + (c - b);
+    let y = (advance - x * advance.dot(x)).normalize();
+    let (mut ku, mut kv) = (0f64, 0f64);
+    for i in 0..s.num_u {
+        for j in 0..s.num_v {
+            let p = at(i, j);
+            if !finite(p) || maxabs(p) * 128. * f64::EPSILON >= t {
+                return Err(unstable("loft control net exceeds requested precision"));
+            }
+            if i + 1 < s.num_u {
+                let du = at(i + 1, j) - p;
+                let dx = du.dot(x);
+                if !dx.is_finite() || dx <= t {
+                    return Err(unsupported(OP, "non-monotone loft U net"));
+                }
+                ku = ku.max((du.dot(y).abs() + t) / dx);
+            }
+            if j + 1 < s.num_v {
+                let dv = at(i, j + 1) - p;
+                let dy = dv.dot(y);
+                if !dy.is_finite() || dy <= t {
+                    return Err(unsupported(OP, "non-monotone loft V net"));
+                }
+                kv = kv.max((dv.dot(x).abs() + t) / dy);
+            }
+        }
+    }
+    if !ku.is_finite() || !kv.is_finite() || ku * kv >= 1. {
+        return Err(unsupported(OP, "overlapping loft tangent cones"));
+    }
+    Ok(())
+}
+
+fn interpolating_loft(id: BodyId, sections: &[crate::NurbsCurve], tol: f64) -> R<BrepBodyV2> {
+    const OP: &str = "loft";
+    let first = &sections[0];
+    for c in sections {
+        compatible_sections(first, c, tol, OP)?;
+    }
+    if first.domain() != (0., 1.) || first.control_points.iter().any(|p| p.weight != 1.) {
+        return Err(unsupported(
+            OP,
+            "multi-section certificate needs common normalized polynomial basis",
+        ));
+    }
+    let mut surf = crate::NurbsSurface::loft(sections);
+    if surf.degree_u != first.degree
+        || surf.knots_u != first.knots
+        || surf.num_u != first.control_points.len()
+        || surf.num_v != sections.len()
+        || surf
+            .control_points
+            .iter()
+            .any(|cp| !cp.weight.is_finite() || (cp.weight - 1.).abs() > 128. * f64::EPSILON)
+    {
+        return Err(unsupported(
+            OP,
+            "interpolator did not retain the expected polynomial control net",
+        ));
+    }
+    // All input weights are identically one. The interpolating weight
+    // function is therefore identically one, independent of coordinate
+    // solve rounding. Re-establish that exact identity before certification.
+    for cp in &mut surf.control_points {
+        cp.weight = 1.;
+    }
+    validate_loft_net(&surf, tol)?;
+    let mut sides = Vec::new();
+    for i in 0..surf.num_u {
+        let column = control_curve(
+            surf.degree_v,
+            &surf.knots_v,
+            surf.control_points[i * surf.num_v..(i + 1) * surf.num_v].to_vec(),
+        )?;
+        // Prove interpolation for the complete section, not selected test
+        // points: same knots, degree and all U coefficients within tolerance.
+        for (j, input) in sections.iter().enumerate() {
+            let v = j as f64 / (sections.len() - 1) as f64;
+            if !(column.evaluate(v).distance(input.control_points[i].pos) <= tol) {
+                return Err(unsupported(
+                    OP,
+                    "interpolator missed an input section coefficient",
+                ));
+            }
+        }
+        if i == 0 || i + 1 == surf.num_u {
+            sides.push(column)
+        }
+    }
+    let left = &sides[0];
+    let right = &sides[1];
+    let bottom = control_curve(
+        surf.degree_u,
+        &surf.knots_u,
+        (0..surf.num_u)
+            .map(|i| surf.control_points[i * surf.num_v])
+            .collect(),
+    )?;
+    let top = control_curve(
+        surf.degree_u,
+        &surf.knots_u,
+        (0..surf.num_u)
+            .map(|i| surf.control_points[(i + 1) * surf.num_v - 1])
+            .collect(),
+    )?;
+    let quad = [
+        bottom.start_point(),
+        bottom.end_point(),
+        top.end_point(),
+        top.start_point(),
+    ];
+    let edges = [
+        nurbs(bottom),
+        nurbs(right.clone()),
+        nurbs(top),
+        nurbs(left.clone()),
+    ];
+    patch(
+        id,
+        Surface3D::NurbsSurface { surface: surf },
+        SurfaceDomain {
+            u: range(0., 1.),
+            v: range(0., 1.),
+        },
+        quad,
+        edges,
+        tol,
+    )
+}
+fn compatible_sections(
+    a: &crate::NurbsCurve,
+    b: &crate::NurbsCurve,
+    t: f64,
+    op: &'static str,
+) -> R<()> {
+    certified_spline(a, t, op)?;
+    certified_spline(b, t, op)?;
+    if a.degree != b.degree
+        || a.knots != b.knots
+        || a.control_points
+            .iter()
+            .zip(&b.control_points)
+            .any(|(l, h)| l.weight != h.weight)
+    {
+        return Err(unsupported(
+            op,
+            "incompatible section degree, knot parametrization or corresponding weights",
+        ));
+    }
+    Ok(())
+}
+/// Sufficient certificate for a persisted (p,1) ruled surface; callers must
+/// separately prove that its actual surface coefficients and trims match.
+pub(super) fn validate_ruled_sections(
+    a: &crate::NurbsCurve,
+    b: &crate::NurbsCurve,
+    t: f64,
+) -> Result<(), BrepV2Error> {
+    let op = "ruled control net";
+    compatible_sections(a, b, t, op)?;
+    let (p, q, s, r) = (
+        a.start_point(),
+        a.end_point(),
+        b.start_point(),
+        b.end_point(),
+    );
+    let x = ((q - p) + (r - s)).normalize();
+    let normal_advance = (s - p) + (r - q);
+    let y = (normal_advance - x * normal_advance.dot(x)).normalize();
+    // For any fixed v, u-derivatives are positive combinations of adjacent
+    // B-spline control differences interpolated between the two sections.
+    // Hence ΔX>0 and |ΔY|<=k ΔX for *every* section interval. For any fixed
+    // u, increasing v gives ΔY>m Δv and |ΔX|<=M Δv from the ruling control
+    // vectors. k M < m makes these displacement cones disjoint; no two UV
+    // points can coincide. This is a sufficient global injectivity proof,
+    // not a finite grid of sampled Jacobians.
+    let mut k: f64 = 0.;
+    for c in [a, b] {
+        for cp in c.control_points.windows(2) {
+            let d = cp[1].pos - cp[0].pos;
+            let dx = d.dot(x);
+            if !dx.is_finite() || dx <= t {
+                return Err(unsupported(op, "cannot prove section monotonicity"));
+            }
+            k = k.max(d.dot(y).abs() / dx);
+        }
+    }
+    let (mut m, mut big_m) = (f64::INFINITY, 0f64);
+    for (lo, hi) in a.control_points.iter().zip(&b.control_points) {
+        let d = hi.pos - lo.pos;
+        m = m.min(d.dot(y));
+        big_m = big_m.max(d.dot(x).abs());
+    }
+    if !m.is_finite() || !k.is_finite() || !big_m.is_finite() || m <= k * big_m + t {
+        return Err(unsupported(
+            op,
+            "cannot certify a nonfolding ruled control net",
+        ));
+    }
+    Ok(())
+}
+fn ruled(
+    id: BodyId,
+    a: &crate::NurbsCurve,
+    b: &crate::NurbsCurve,
+    t: f64,
+    op: &'static str,
+) -> R<BrepBodyV2> {
+    compatible_sections(a, b, t, op)?;
+    let (p, q, s, r) = (
+        a.start_point(),
+        a.end_point(),
+        b.start_point(),
+        b.end_point(),
+    );
+    if a.degree == 1
+        && a.control_points.len() == 2
+        && a.control_points[0].weight == a.control_points[1].weight
+        && a.domain() == (0., 1.)
+    {
+        return bilinear(id, [p, q, r, s], t);
+    }
+    validate_ruled_sections(a, b, t)?;
+    let net = a
+        .control_points
+        .iter()
+        .zip(&b.control_points)
+        .flat_map(|(&lo, &hi)| [lo, hi])
+        .collect();
+    let surface = crate::NurbsSurface::new(
+        a.degree,
+        1,
+        a.knots.clone(),
+        vec![0., 0., 1., 1.],
+        a.control_points.len(),
+        2,
+        net,
+    )?;
+    let base = nurbs(a.clone());
+    let domain = SurfaceDomain {
+        u: base.1,
+        v: range(0., 1.),
+    };
+    patch(
+        id,
+        Surface3D::NurbsSurface { surface },
+        domain,
+        [p, q, r, s],
+        [base, line(q, r), nurbs(b.clone()), line(p, s)],
+        t,
+    )
+}
+/// One section joins two oriented rails. Straight rails permit an open
+/// clamped section, with chord-affine displacement. A straight section
+/// between compatible curved rails gives their exact equal-parameter ruling.
+/// The skin must pass the global nonfolding certificate in both cases.
 pub fn create_sweep2(
     id: BodyId,
     rail1: &crate::NurbsCurve,
@@ -1054,13 +1572,217 @@ pub fn create_sweep2(
     tol: f64,
 ) -> R<BrepBodyV2> {
     const OP: &str = "sweep2";
-    let (p, s) = straight(rail1, tol, OP)?;
-    let (q, r) = straight(rail2, tol, OP)?;
-    let (a, b) = straight(section, tol, OP)?;
-    if p.distance(a) > tol || q.distance(b) > tol {
+    certified_spline(rail1, tol, OP)?;
+    certified_spline(rail2, tol, OP)?;
+    certified_spline(section, tol, OP)?;
+    let (p, s) = (rail1.start_point(), rail1.end_point());
+    let (q, r) = (rail2.start_point(), rail2.end_point());
+    // No endpoint snapping: the requested rail and section delimit the same
+    // boundary, rather than a different one chosen within a UI tolerance.
+    if p != section.start_point() || q != section.end_point() {
         return Err(invalid(
-            "section must connect the rail starts in rail order",
+            "section must meet the rail starts exactly in rail order",
         ));
     }
-    bilinear(id, [p, q, r, s], tol)
+    if rail1.degree != 1
+        || rail1.control_points.len() != 2
+        || rail2.degree != 1
+        || rail2.control_points.len() != 2
+    {
+        straight(section, tol, OP)?;
+        validate_ruled_sections(rail1, rail2, tol)?;
+        let n = rail1.control_points.len();
+        let degree = rail1.degree;
+        let net = rail1
+            .control_points
+            .iter()
+            .chain(&rail2.control_points)
+            .copied()
+            .collect();
+        let surface = crate::NurbsSurface::new(
+            1,
+            degree,
+            vec![0., 0., 1., 1.],
+            rail1.knots.clone(),
+            2,
+            n,
+            net,
+        )?;
+        let left = nurbs(rail1.clone());
+        let domain = SurfaceDomain {
+            u: range(0., 1.),
+            v: left.1,
+        };
+        return patch(
+            id,
+            Surface3D::NurbsSurface { surface },
+            domain,
+            [p, q, r, s],
+            [line(p, q), nurbs(rail2.clone()), line(s, r), left],
+            tol,
+        );
+    }
+    if p.distance(s) <= tol || q.distance(r) <= tol {
+        return Err(unstable("collapsed straight rail"));
+    }
+    let width = p.distance(q);
+    if !width.is_finite() || width <= tol {
+        return Err(unstable("rail starts coincide"));
+    }
+    let axis = (q - p).normalize();
+    let first = s - p;
+    let last = r - q;
+    let mut top = section.clone();
+    for cp in &mut top.control_points {
+        let f = (cp.pos - p).dot(axis) / width;
+        cp.pos = cp.pos + first.lerp(last, f);
+    }
+    top.control_points[0].pos = s;
+    if let Some(end) = top.control_points.last_mut() {
+        end.pos = r;
+    }
+    ruled(id, section, &top, tol, OP)
+}
+
+/// Closed solid between a flat rectangular floor and an exact tensor-product
+/// NURBS roof with level eaves. The supplied roof is **body-local**:
+/// x=width*u, y=depth*v, floor z=0 and normalized knot domains. The caller's
+/// frame is retained as rigid placement, never baked into the control net.
+/// All boundary controls lie at the same eave height and interior controls
+/// are at or above it. Non-graph nets, sloping eaves, and rational weights
+/// lack this particular closed-shell certificate and are explicitly refused.
+pub fn create_heightfield_solid(
+    id: BodyId,
+    frame: Plane,
+    width: f64,
+    depth: f64,
+    roof: &crate::NurbsSurface,
+    tol: f64,
+) -> R<BrepBodyV2> {
+    const OP: &str = "rectangular heightfield solid";
+    tol_check(tol)?;
+    let placement = RigidPlacement::try_from(frame)?;
+    if !width.is_finite() || !depth.is_finite() || width <= tol || depth <= tol {
+        return Err(invalid("roof width and depth must exceed tolerance"));
+    }
+    let nu = roof.num_u;
+    let nv = roof.num_v;
+    if nu.checked_mul(nv) != Some(roof.control_points.len())
+        || nu < 2
+        || nv < 2
+        || roof.degree_u == 0
+        || roof.degree_v == 0
+    {
+        return Err(invalid("invalid tensor roof control dimensions"));
+    }
+    for (n, p, k) in [
+        (nu, roof.degree_u, &roof.knots_u),
+        (nv, roof.degree_v, &roof.knots_v),
+    ] {
+        crate::basis::validate_knots(n, p, k)?;
+        if k[..=p].iter().any(|a| *a != 0.)
+            || k[n..].iter().any(|a| *a != 1.)
+            || k[p + 1..n].windows(p + 1).any(|w| w[0] == w[p])
+            || k.windows(2).any(|w| w[1] > w[0] && w[1] - w[0] < 1e-100)
+        {
+            return Err(unsupported(
+                OP,
+                "requires clamped normalized continuous knot domains",
+            ));
+        }
+    }
+    let eave = roof.control_points[0].pos.z;
+    if !eave.is_finite() || eave <= tol {
+        return Err(unstable("roof eave meets floor within tolerance"));
+    }
+    // B-splines reproduce a linear coordinate when its controls are the
+    // Greville abscissae. Nonnegative basis functions sum to one, therefore
+    // projection is the rectangle everywhere and z never falls below the
+    // eave. This proves injectivity and separation from floor and walls
+    // on the complete continuum, without a tessellated proxy.
+    let greville =
+        |k: &[f64], p: usize, i: usize| k[i + 1..=i + p].iter().sum::<f64>() / (p as f64);
+    for i in 0..nu {
+        for j in 0..nv {
+            let cp = roof.control_points[i * nv + j];
+            let z = cp.pos.z;
+            if !finite(cp.pos) || cp.weight != 1. {
+                return Err(unsupported(
+                    OP,
+                    "requires finite unit-weight polynomial controls",
+                ));
+            }
+            if cp.pos.x != width * greville(&roof.knots_u, roof.degree_u, i)
+                || cp.pos.y != depth * greville(&roof.knots_v, roof.degree_v, j)
+            {
+                return Err(unsupported(
+                    OP,
+                    "control net does not reproduce the rectangular XY graph",
+                ));
+            }
+            if i == 0 || j == 0 || i + 1 == nu || j + 1 == nv {
+                if z != eave {
+                    return Err(unsupported(
+                        OP,
+                        "roof boundary must be a single level rectangular eave",
+                    ));
+                }
+            } else if z < eave {
+                return Err(unsupported(
+                    OP,
+                    "interior controls below the certified eave plane",
+                ));
+            }
+            if maxabs(placement.world_point(cp.pos)?) * 128. * f64::EPSILON >= tol {
+                return Err(unstable("roof placement exceeds requested precision"));
+            }
+        }
+    }
+    let uv = [[0., 0.], [width, 0.], [width, depth], [0., depth]];
+    let profile = PlanarProfile {
+        frame: Plane::xy(),
+        outer: (0..4)
+            .map(|i| ProfileSegment::Line {
+                start: uv[i],
+                end: uv[(i + 1) % 4],
+            })
+            .collect(),
+        holes: vec![],
+    };
+    // Construct the analytic walls, floor and common straight eave edges
+    // once. Only the support and UV chart of the upper face change.
+    let mut body = create_extrude_profile(id, &profile, Vec3::new(0., 0., eave), tol)?;
+    body.placement = placement;
+    let top = body
+        .faces
+        .iter_mut()
+        .find(|f| f.id.0 == "top")
+        .ok_or_else(|| invalid("missing upper closure"))?;
+    top.surface = Surface3D::NurbsSurface {
+        surface: roof.clone(),
+    };
+    top.domain = SurfaceDomain {
+        u: range(0., 1.),
+        v: range(0., 1.),
+    };
+    let ring = body
+        .loops
+        .iter()
+        .find(|l| Some(&l.id) == top.outer_loop.as_ref())
+        .ok_or_else(|| invalid("missing upper trim"))?;
+    for cid in &ring.coedges {
+        let co = body
+            .coedges
+            .iter_mut()
+            .find(|c| &c.id == cid)
+            .ok_or_else(|| invalid("missing upper coedge"))?;
+        let PCurve2D::Line { start, end, .. } = &mut co.pcurve else {
+            return Err(invalid("nonlinear eave trim"));
+        };
+        for point in [start, end] {
+            point[0] /= width;
+            point[1] /= depth;
+        }
+    }
+    Ok(body)
 }

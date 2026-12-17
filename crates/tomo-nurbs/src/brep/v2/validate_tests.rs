@@ -331,6 +331,60 @@ fn altered_curve_support_trim_or_swept_rail_is_not_certified() {
 }
 
 #[test]
+fn clamped_rational_saddle_exact_natural_sides_and_control_weights() {
+    use super::super::migrate::migrate_solid;
+    use crate::{brep::BrepSolid, NurbsSurface};
+    let mut s = NurbsSurface::plane(Plane::xy(), 5., 7.);
+    s.control_points[3].pos.z = 2.5;
+    s.control_points[3].weight = 0.375;
+    let mut old = BrepSolid::from_surface(s, "rational saddle");
+    old.faces[0].reversed = true;
+    let b = migrate_solid(BodyId("warped".into()), &old).unwrap().body;
+    validate(&b, T).unwrap();
+    let mut broken = b.clone();
+    let Curve3D::NurbsCurve { curve } = &mut broken.edges[0].curve else {
+        panic!("real NURBS trim required")
+    };
+    curve.control_points[0].weight *= 0.25;
+    assert!(
+        validate(&broken, T).is_err(),
+        "same endpoints cannot certify a rational trim"
+    );
+    let mut singular = b;
+    let Surface3D::NurbsSurface { surface } = &mut singular.faces[0].surface else {
+        panic!("real NURBS support required")
+    };
+    for p in &mut surface.control_points {
+        p.pos.y = 0.;
+        p.pos.z = 0.;
+    }
+    assert!(matches!(
+        validate(&singular, T),
+        Err(BrepV2Error::UnsupportedDegeneracy { .. })
+    ));
+}
+#[test]
+fn migrated_all_nurbs_box_uses_analytic_volume_without_rewriting_controls() {
+    use super::super::migrate::migrate_solid;
+    use crate::brep::BrepSolid;
+    let b = migrate_solid(
+        BodyId("legacy exact".into()),
+        &BrepSolid::box_solid(Vec3::new(1., 3., -2.), 2., 4., 8.),
+    )
+    .unwrap()
+    .body;
+    let bytes = serde_json::to_vec(&b).unwrap();
+    validate(&b, T).unwrap();
+    assert_eq!(bytes, serde_json::to_vec(&b).unwrap());
+    let mut bad = b;
+    let Surface3D::NurbsSurface { surface } = &mut bad.faces[0].surface else {
+        panic!("expected original rational plane")
+    };
+    surface.control_points[3].pos.z += 1.;
+    assert!(validate(&bad, T).is_err());
+}
+
+#[test]
 fn natural_sphere_and_torus_require_complete_domains_and_outward_no_orphans() {
     for torus in [false, true] {
         let mut b = fixture(true);
@@ -375,5 +429,197 @@ fn natural_sphere_and_torus_require_complete_domains_and_outward_no_orphans() {
             }
             assert!(validate(&q, T).is_err());
         }
+    }
+}
+
+#[test]
+fn genuine_cubic_ruled_loft_control_bound_not_just_corner_agreement() {
+    use super::super::sweep_extrude::create_loft;
+    use crate::NurbsCurve;
+    let p = Vec3::zero();
+    let q = Vec3::new(3., 0., 0.);
+    let low = NurbsCurve::from_points(
+        &[p, Vec3::new(1., 2., 0.), Vec3::new(2., -1., 0.), q],
+        3,
+        false,
+    )
+    .unwrap();
+    let mut high = low.clone();
+    for pt in &mut high.control_points {
+        pt.pos = pt.pos + Vec3::new(0.5, 0.3, 2. + 0.5 * pt.pos.x);
+    }
+    let b = create_loft(BodyId("curved loft".into()), &[low, high], T).unwrap();
+    validate(&b, T).unwrap();
+    let mut damaged = b;
+    let curve = damaged
+        .edges
+        .iter_mut()
+        .find_map(|e| match &mut e.curve {
+            Curve3D::NurbsCurve { curve } if curve.degree == 3 => Some(curve),
+            _ => None,
+        })
+        .unwrap();
+    curve.control_points[1].pos.z += 0.5;
+    assert!(
+        validate(&damaged, T).is_err(),
+        "wrong interior control with fixed endpoints must fail"
+    );
+}
+
+fn second_shell(b: &mut BrepBodyV2, mut s: BrepBodyV2, scale: f64, shift: Vec3, void: bool) {
+    let name = |id: &mut String| id.push_str("/2");
+    let p = |v: Vec3| v * scale + shift;
+    let flip = |o: Orientation| {
+        if o == Orientation::Forward {
+            Orientation::Reversed
+        } else {
+            Orientation::Forward
+        }
+    };
+    for v in &mut s.vertices {
+        v.position = p(v.position);
+        name(&mut v.id.0);
+    }
+    for e in &mut s.edges {
+        name(&mut e.id.0);
+        name(&mut e.start.0);
+        name(&mut e.end.0);
+        let Curve3D::Line { start, end } = &mut e.curve else {
+            unreachable!()
+        };
+        *start = p(*start);
+        *end = p(*end);
+    }
+    for c in &mut s.coedges {
+        name(&mut c.id.0);
+        name(&mut c.edge.0);
+        if let Some(tw) = &mut c.twin {
+            name(&mut tw.0)
+        }
+        let PCurve2D::Line { start, end, .. } = &mut c.pcurve else {
+            unreachable!()
+        };
+        start
+            .iter_mut()
+            .chain(end.iter_mut())
+            .for_each(|u| *u *= scale);
+        if void {
+            c.orientation = flip(c.orientation);
+            std::mem::swap(start, end)
+        }
+    }
+    for l in &mut s.loops {
+        name(&mut l.id.0);
+        for c in &mut l.coedges {
+            name(&mut c.0)
+        }
+        if void {
+            l.coedges.reverse()
+        }
+    }
+    for f in &mut s.faces {
+        name(&mut f.id.0);
+        name(&mut f.outer_loop.as_mut().unwrap().0);
+        let Surface3D::Plane { frame } = &mut f.surface else {
+            unreachable!()
+        };
+        frame.origin = p(frame.origin);
+        f.domain.u.min *= scale;
+        f.domain.u.max *= scale;
+        f.domain.v.min *= scale;
+        f.domain.v.max *= scale;
+        if void {
+            f.orientation = flip(f.orientation)
+        }
+    }
+    name(&mut s.shells[0].id.0);
+    for id in &mut s.shells[0].faces {
+        name(&mut id.0)
+    }
+    if void {
+        s.shells[0].kind = ShellKind::Void
+    }
+    b.shells.extend(s.shells);
+    b.faces.extend(s.faces);
+    b.vertices.extend(s.vertices);
+    b.loops.extend(s.loops);
+    b.coedges.extend(s.coedges);
+    b.edges.extend(s.edges);
+}
+#[test]
+fn convex_shell_nesting_requires_correct_geometry_and_signed_orientation() {
+    let base = fixture(false);
+    for (d, scale, void, valid) in [
+        (Vec3::new(0.1, 0.1, 0.1), 0.1, true, true),
+        (Vec3::new(2., 0., 0.), 1., false, true),
+        (Vec3::new(2., 0., 0.), 0.1, true, false),
+        (Vec3::new(0.1, 0.1, 0.1), 0.1, false, false),
+        (Vec3::new(0.1, 0.1, 0.1), 1., true, false),
+        (Vec3::new(1., 0., 0.), 0.1, false, false),
+    ] {
+        let mut b = base.clone();
+        second_shell(&mut b, base.clone(), scale, d, void);
+        assert_eq!(validate(&b, T).is_ok(), valid, "offset {d:?}");
+    }
+    let mut wrong = base.clone();
+    second_shell(&mut wrong, base, 0.1, Vec3::new(0.1, 0.1, 0.1), false);
+    wrong.shells[1].kind = ShellKind::Void;
+    assert!(
+        validate(&wrong, T).is_err(),
+        "inward void cannot be replaced with outward geometry"
+    );
+}
+
+#[test]
+fn actual_closed_biquadratic_roof_preserves_its_curved_interior() {
+    use super::super::primitives::create_box;
+    use crate::{ControlPoint, NurbsSurface};
+    let mut b = create_box(
+        BodyId("roofed".into()),
+        RigidPlacement::try_from(Plane::xy()).unwrap(),
+        4.,
+        4.,
+        3.,
+    )
+    .unwrap();
+    let fi = b
+        .faces
+        .iter()
+        .position(|f| matches!(f.surface,Surface3D::Plane{frame} if frame.normal==Vec3::unit_z()))
+        .unwrap();
+    let f = &mut b.faces[fi];
+    let Surface3D::Plane { frame } = f.surface else {
+        unreachable!()
+    };
+    let net = (0..3)
+        .flat_map(|u| {
+            (0..3).map(move |v| {
+                ControlPoint::unweighted(
+                    frame_p(frame, [2. * f64::from(u), 2. * f64::from(v)])
+                        + frame.normal * if u == 1 && v == 1 { 3. } else { 0. },
+                )
+            })
+        })
+        .collect();
+    let knots = vec![0., 0., 0., 4., 4., 4.];
+    let roof = NurbsSurface::new(2, 2, knots.clone(), knots, 3, 3, net).unwrap();
+    assert_eq!(roof.evaluate(2., 2.).z, 3.75);
+    f.surface = Surface3D::NurbsSurface { surface: roof };
+    validate(&b, T).unwrap();
+    for k in 0..4 {
+        let mut bad = b.clone();
+        let Surface3D::NurbsSurface { surface } = &mut bad.faces[fi].surface else {
+            unreachable!()
+        };
+        match k {
+            0 => surface.control_points[4].pos.z = -1.,
+            1 => surface.control_points[4].pos.x += 0.25,
+            2 => surface.control_points[1].pos.z += 0.1,
+            _ => surface.knots_v[2] = 2.,
+        }
+        assert!(
+            validate(&bad, T).is_err(),
+            "unproven roof mutation {k} was certified"
+        );
     }
 }

@@ -29,7 +29,9 @@ fn area(r: &[ProfileSegment]) -> f64 {
 fn sample(c: &Curve3D, t: f64) -> Vec3 {
     match c {
         Curve3D::Line { start, end } => start.lerp(*end, t),
-        Curve3D::Arc { frame, radius, .. } => frame.point_at(radius * t.cos(), radius * t.sin()),
+        Curve3D::Arc { frame, radius, .. } | Curve3D::Circle { frame, radius } => {
+            frame.point_at(radius * t.cos(), radius * t.sin())
+        }
         Curve3D::NurbsCurve { curve } => curve.evaluate(t),
         _ => panic!("unexpected edge support"),
     }
@@ -112,7 +114,7 @@ fn verify(b: &BrepBodyV2, closed: bool) {
                         "edge/trim mismatch: {cid:?}"
                     );
                 }
-                if closed {
+                if closed || c.twin.is_some() {
                     let twin = b
                         .coedges
                         .iter()
@@ -346,4 +348,337 @@ fn folded_rails_poles_and_unproven_profiles_fail_closed() {
         create_revolve(id(), &NurbsCurve::line(q, r), p, Vec3::unit_z(), PI, 1e-8),
         Err(BrepV2Error::UnsupportedGeometry { .. })
     ));
+}
+#[test]
+fn compatible_curved_loft_and_nonparallel_rail_sweep_are_exact_ruled_surfaces() {
+    use crate::NurbsCurve;
+    let p = Vec3::zero();
+    let q = Vec3::unit_x() * 3.;
+    let s = Vec3::new(-0.5, 0., 2.);
+    let r = Vec3::new(4., 0.5, 3.);
+    let base = NurbsCurve::from_points(
+        &[p, Vec3::new(1., 2., 0.), Vec3::new(2., -1., 0.), q],
+        3,
+        false,
+    )
+    .unwrap();
+    let mut top = base.clone();
+    for cp in &mut top.control_points {
+        let f = cp.pos.x / 3.;
+        cp.pos = cp.pos + (s - p).lerp(r - q, f);
+    }
+    let loft = create_loft(id(), &[base.clone(), top.clone()], 1e-8).unwrap();
+    let sweep = create_sweep2(
+        id(),
+        &NurbsCurve::line(p, s),
+        &NurbsCurve::line(q, r),
+        &base,
+        1e-8,
+    )
+    .unwrap();
+    for b in [&loft, &sweep] {
+        verify(b, false);
+        for u in [0., 0.22, 0.61, 1.] {
+            for v in [0., 0.3, 0.87, 1.] {
+                assert!(
+                    surface_at(&b.faces[0].surface, [u, v])
+                        .distance(base.evaluate(u).lerp(top.evaluate(u), v))
+                        < 1e-10
+                );
+            }
+        }
+    }
+    let rejected = create_loft(id(), &[base.clone(), top.reverse()], 1e-8);
+    assert!(matches!(
+        rejected,
+        Err(BrepV2Error::UnsupportedGeometry { .. })
+    ));
+}
+#[test]
+fn circular_rail_parallel_transport_keeps_rail_and_radial_section_exact() {
+    use crate::NurbsCurve;
+    let frame = Plane::yz();
+    let radius = 2.;
+    let start = 0.7;
+    let theta = 2.6;
+    let rail = Curve3D::Arc {
+        frame,
+        radius,
+        angles: range(start, start + theta),
+    };
+    let a = circ([0., 0.], radius, start);
+    let p = frame.point_at(a[0], a[1]);
+    // A constant-height radial section sweeps an annular sector; the rail
+    // is exactly the section's start curve, not a fit through stations.
+    let profile = NurbsCurve::line(p, p * 2.);
+    let b = create_sweep1(id(), &rail, &profile, 1e-8).unwrap();
+    verify(&b, false);
+    for u in [0., 0.23, 0.81, 1.] {
+        for f in [0., 0.27, 0.61, 1.] {
+            let l = circ([0., 0.], radius * (1. + u), start + theta * f);
+            assert!(
+                surface_at(&b.faces[0].surface, [u, theta * f])
+                    .distance(frame.point_at(l[0], l[1]))
+                    < 1e-10
+            );
+        }
+    }
+    let full = Curve3D::Circle { frame, radius };
+    let circular = create_sweep1(id(), &full, &profile, 1e-8).unwrap();
+    verify(&circular, false);
+    assert_eq!(circular.shells[0].kind, ShellKind::Open);
+    assert_eq!(
+        (
+            circular.faces.len(),
+            circular.edges.len(),
+            circular.vertices.len()
+        ),
+        (1, 3, 2)
+    );
+    assert_eq!(
+        circular.coedges.iter().filter(|c| c.twin.is_some()).count(),
+        2
+    );
+    assert_eq!(
+        circular
+            .edges
+            .iter()
+            .filter(|e| matches!(e.curve, Curve3D::Circle { .. }) && e.start == e.end)
+            .count(),
+        2
+    );
+}
+#[test]
+fn exact_full_circle_profile_outer_and_hole_do_not_require_manual_splitting() {
+    let span = |c: Uv, r: f64, a: f64, h: f64| {
+        vec![ProfileSegment::Arc {
+            center: c,
+            radius: r,
+            start_angle: a,
+            sweep_angle: h,
+        }]
+    };
+    let p = PlanarProfile {
+        frame: Plane::xy(),
+        outer: span([0., 0.], 2., 0.3, -TAU),
+        holes: vec![span([0.1, 0.1], 0.5, -0.7, TAU)],
+    };
+    let b = create_extrude_profile(id(), &p, Vec3::new(0.3, 0.4, -2.), 1e-8).unwrap();
+    verify(&b, true);
+    super::super::validate::validate(&b, 1e-8).unwrap();
+    assert_eq!(b.faces.len(), 6);
+    let mut near = p.clone();
+    near.outer = span([0., 0.], 2., 0.3, TAU - 1e-6);
+    assert!(create_planar_srf(id(), &near, 1e-8).is_err());
+}
+#[test]
+fn rational_bezier_sweep_and_loft_preserve_weights_and_reject_incompatible_net() {
+    use crate::{ControlPoint, NurbsCurve};
+    let p = Vec3::unit_x();
+    let q = Vec3::new(3., 0., 2.);
+    let d = Vec3::new(0., 2., 0.);
+    let base = NurbsCurve::new(
+        2,
+        vec![0., 0., 0., 1., 1., 1.],
+        vec![
+            ControlPoint::new(p, 1.),
+            ControlPoint::new(Vec3::new(1.3, 0.2, 1.5), 0.6),
+            ControlPoint::new(q, 1.),
+        ],
+        false,
+    )
+    .unwrap();
+    let top = base.translate(d);
+    let sweep = create_sweep1(id(), &NurbsCurve::line(p, p + d), &base, 1e-9).unwrap();
+    let loft = create_loft(id(), &[base.clone(), top.clone()], 1e-9).unwrap();
+    super::super::validate::validate(&loft, 1e-9).unwrap();
+    super::super::validate::validate(&sweep, 1e-9).unwrap();
+    let revolved = create_revolve(id(), &base, Vec3::zero(), Vec3::unit_z(), 1.3, 1e-9).unwrap();
+    verify(&revolved, false);
+    for b in [&sweep, &loft] {
+        verify(b, false);
+        let Surface3D::NurbsSurface { surface } = &b.faces[0].surface else {
+            panic!("missing NURBS surface")
+        };
+        assert_eq!((surface.degree_u, surface.degree_v), (2, 1));
+        assert_eq!(
+            surface
+                .control_points
+                .iter()
+                .map(|c| c.weight)
+                .collect::<Vec<_>>(),
+            [1., 1., 0.6, 0.6, 1., 1.]
+        );
+        for u in [0.12, 0.51, 0.77] {
+            for v in [0.17, 0.28, 0.89] {
+                assert!(surface.evaluate(u, v).distance(base.evaluate(u) + d * v) < 1e-10);
+            }
+        }
+    }
+    let mut changed = top;
+    changed.control_points[1].weight = 0.4;
+    assert!(matches!(
+        create_loft(id(), &[base, changed], 1e-9),
+        Err(BrepV2Error::UnsupportedGeometry { .. })
+    ));
+}
+
+#[test]
+fn through_four_curved_sections_rejects_folded_order_without_sampling_the_fit() {
+    use crate::NurbsCurve;
+    let section = |j: f64| {
+        NurbsCurve::from_points(
+            &[
+                Vec3::new(0., j, 0.2 * j * j),
+                Vec3::new(1., j + 0.1, 1. + 0.15 * j * j),
+                Vec3::new(2., j, 0.1 * j * j),
+            ],
+            2,
+            false,
+        )
+        .unwrap()
+    };
+    let sections: Vec<_> = (0..4).map(|i| section(i as f64)).collect();
+    let b = create_loft(id(), &sections, 1e-8).unwrap();
+    verify(&b, false);
+    let Surface3D::NurbsSurface { surface } = &b.faces[0].surface else {
+        panic!("not an interpolating surface")
+    };
+    assert_eq!((surface.degree_u, surface.degree_v), (2, 3));
+    for (i, c) in sections.iter().enumerate() {
+        for u in [0., 0.11, 0.39, 0.82, 1.] {
+            let (u0, u1) = c.domain();
+            assert!(
+                surface
+                    .evaluate(u, i as f64 / 3.)
+                    .distance(c.evaluate(u0 + (u1 - u0) * u))
+                    < 1e-10
+            );
+        }
+    }
+    let mut crossed = sections;
+    crossed.swap(1, 2);
+    assert!(matches!(
+        create_loft(id(), &crossed, 1e-8),
+        Err(BrepV2Error::UnsupportedGeometry { .. })
+    ));
+}
+#[test]
+fn two_curved_rails_are_actual_nurbs_boundaries_not_station_polylines() {
+    use crate::{ControlPoint, NurbsCurve};
+    let p = Vec3::zero();
+    let q = Vec3::new(3., 0., 0.);
+    let mk = |a, b, c| {
+        NurbsCurve::new(
+            2,
+            vec![0., 0., 0., 1., 1., 1.],
+            vec![
+                ControlPoint::new(a, 1.),
+                ControlPoint::new(b, 0.65),
+                ControlPoint::new(c, 1.),
+            ],
+            false,
+        )
+        .unwrap()
+    };
+    let left = mk(p, Vec3::new(0.15, 1., 0.8), Vec3::new(0., 2., 2.));
+    let right = mk(q, Vec3::new(3.3, 1.5, 1.2), Vec3::new(4., 3., 2.));
+    let b = create_sweep2(id(), &left, &right, &NurbsCurve::line(p, q), 1e-8).unwrap();
+    verify(&b, false);
+    for v in [0., 0.23, 0.68, 1.] {
+        for u in [0., 0.33, 0.91, 1.] {
+            assert!(
+                surface_at(&b.faces[0].surface, [u, v])
+                    .distance(left.evaluate(v).lerp(right.evaluate(v), u))
+                    < 1e-10
+            );
+        }
+    }
+    let rev = right.reverse();
+    assert!(create_sweep2(id(), &left, &rev, &NurbsCurve::line(p, q), 1e-8).is_err());
+}
+
+fn golden_roof() -> crate::NurbsSurface {
+    let mut cps = Vec::new();
+    for i in 0..3 {
+        for j in 0..3 {
+            cps.push(crate::ControlPoint::unweighted(Vec3::new(
+                i as f64 * 1.5,
+                j as f64,
+                if i == 1 && j == 1 { 2. } else { 1. },
+            )));
+        }
+    }
+    crate::NurbsSurface::new(
+        2,
+        2,
+        vec![0., 0., 0., 1., 1., 1.],
+        vec![0., 0., 0., 1., 1., 1.],
+        3,
+        3,
+        cps,
+    )
+    .unwrap()
+}
+#[test]
+fn closed_quadratic_roof_solid_preserves_true_tensor_surface_and_level_eaves() {
+    let roof = golden_roof();
+    let f = Plane {
+        origin: Vec3::new(2., 3., 4.),
+        ..Plane::xz()
+    };
+    let b = create_heightfield_solid(id(), f, 3., 2., &roof, 1e-8).unwrap();
+    super::super::validate::validate(&b, 1e-8).unwrap();
+    verify(&b, true);
+    assert_eq!(b.placement.frame(), f);
+    assert_eq!(b.shells[0].kind, ShellKind::Outer);
+    assert_eq!(
+        (
+            b.vertices.len(),
+            b.edges.len(),
+            b.faces.len(),
+            b.coedges.len()
+        ),
+        (8, 12, 6, 24)
+    );
+    assert_eq!(
+        b.faces
+            .iter()
+            .filter(|f| matches!(f.surface, Surface3D::NurbsSurface { .. }))
+            .count(),
+        1
+    );
+    let stored = b
+        .faces
+        .iter()
+        .find_map(|f| match &f.surface {
+            Surface3D::NurbsSurface { surface } => Some(surface),
+            _ => None,
+        })
+        .unwrap();
+    assert_eq!(stored, &roof);
+    for (u, v) in [(0., 0.5), (0.5, 0.5), (0.31, 0.64), (1., 0.7)] {
+        let z = 1. + 4. * u * (1. - u) * v * (1. - v);
+        assert!(stored.evaluate(u, v).distance(Vec3::new(3. * u, 2. * v, z)) < 1e-12);
+    }
+    let recovered: BrepBodyV2 = serde_json::from_str(&serde_json::to_string(&b).unwrap()).unwrap();
+    assert_eq!(b, recovered);
+    super::super::validate::validate(&recovered, 1e-8).unwrap();
+    verify(&recovered, true);
+}
+#[test]
+fn closed_roof_refuses_displaced_grid_sloped_eave_rational_and_inverted_cap() {
+    for case in 0..4 {
+        let mut roof = golden_roof();
+        match case {
+            0 => roof.control_points[4].pos.x += 0.1,
+            1 => roof.control_points[1].pos.z += 0.1,
+            2 => roof.control_points[4].weight = 0.5,
+            _ => roof.control_points[4].pos.z = 0.,
+        }
+        assert!(matches!(
+            create_heightfield_solid(id(), Plane::xy(), 3., 2., &roof, 1e-8),
+            Err(BrepV2Error::UnsupportedGeometry { .. })
+        ));
+    }
 }

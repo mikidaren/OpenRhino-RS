@@ -1,4 +1,4 @@
-//! Closed-form mass properties of full, naturally boundaryless analytic faces.
+//! Analytic mass properties for certified planar shells, primitives and translated sections.
 //! No display buffers participate in integration or bounds.
 use super::*;
 use std::f64::consts::{FRAC_PI_2, PI, TAU};
@@ -87,6 +87,14 @@ pub fn measure_with_tolerance(b: &BrepBodyV2, t: f64) -> Result<MassProperties, 
     let e = m.bounds.max - m.bounds.min;
     let budget = e.x.min(e.y).min(e.z).mul_add(1e-6, 0.).min(1e-6);
     let o = b.placement.frame().origin;
+    m.centroid = placed(o, m.centroid, budget)?;
+    m.bounds = BoundingBox::new(
+        placed(o, m.bounds.min, budget)?,
+        placed(o, m.bounds.max, budget)?,
+    );
+    Ok(m)
+}
+fn placed(o: Vec3, v: Vec3, budget: f64) -> Result<Vec3, BrepV2Error> {
     let add = |a: f64, v: f64| -> Result<f64, BrepV2Error> {
         let z = a + v;
         // FastTwoSum, larger term first: compare the actual rounding error,
@@ -101,12 +109,7 @@ pub fn measure_with_tolerance(b: &BrepBodyV2, t: f64) -> Result<MassProperties, 
         }
         Ok(z)
     };
-    let point = |v: Vec3| -> Result<Vec3, BrepV2Error> {
-        Ok(Vec3::new(add(o.x, v.x)?, add(o.y, v.y)?, add(o.z, v.z)?))
-    };
-    m.centroid = point(m.centroid)?;
-    m.bounds = BoundingBox::new(point(m.bounds.min)?, point(m.bounds.max)?);
-    Ok(m)
+    Ok(Vec3::new(add(o.x, v.x)?, add(o.y, v.y)?, add(o.z, v.z)?))
 }
 // First rotate into world axes near the local origin. Apply placement translation
 // only once to the finished properties, where lost digits can be certified.
@@ -146,6 +149,7 @@ fn relative_properties(b: &BrepBodyV2, t: f64) -> Result<MassProperties, BrepV2E
                     major_radius,
                     minor_radius,
                 } => (frame, Natural::Torus(major_radius, minor_radius)),
+                Surface3D::NurbsSurface { .. } => return tensor_shell(b),
                 Surface3D::ExtrudedSurface { displacement, .. } => return swept(b, displacement),
                 Surface3D::Cylinder { frame, radius } => {
                     return axial(b, frame, radius, f.domain.v.min, f.domain.v.max, false)
@@ -323,38 +327,10 @@ fn planar(b: &BrepBodyV2) -> Result<MassProperties, BrepV2Error> {
         bb.expand(b.placement.world_vector(v.position)?)
     }
     for f in &b.faces {
-        let Surface3D::Plane { frame } = f.surface else {
-            return Err(unsupported("measure", "nonplanar face"));
-        };
-        let rings = uv_rings(b, f)?;
-        let p = *rings
-            .first()
-            .and_then(|r| r.first())
-            .ok_or_else(|| unsupported("measure", "empty boundary"))?;
-        let mut a2 = 0.;
-        let mut x6 = 0.;
-        let mut y6 = 0.;
-        for ring in &rings {
-            for (a, z) in ring
-                .iter()
-                .zip(ring.iter().cycle().skip(1))
-                .take(ring.len())
-            {
-                let (u, v, w, h) = (a[0] - p[0], a[1] - p[1], z[0] - p[0], z[1] - p[1]);
-                let cross = u * h - w * v;
-                a2 += cross;
-                x6 += cross * (u + w);
-                y6 += cross * (v + h);
-            }
-        }
-        let ctr = (frame.origin - reference)
-            + frame.x_axis * (p[0] + x6 / (3. * a2))
-            + frame.y_axis * (p[1] + y6 / (3. * a2));
-        let d = (frame.origin - reference).dot(frame.normal);
-        let da = d * a2 / 2.;
-        area += a2.abs() / 2.;
-        v3 += da;
-        q4 = q4 + ctr * da;
+        let (a, v, q) = planar_integrals(b, f, reference)?;
+        area += a;
+        v3 += v;
+        q4 = q4 + q;
     }
     let v = v3 / 3.;
     let c = b.placement.world_vector(reference + q4 * (0.25 / v))?;
@@ -495,15 +471,7 @@ fn swept(b: &BrepBodyV2, d: Vec3) -> Result<MassProperties, BrepV2Error> {
                         + 2. * cy * r * (dt / 2. - k)
                         + r * r * (-dc + (c1.powi(3) - c0.powi(3)) / 3.))
                     / 2.;
-                // On an oblique circular sweep the lateral area involves an
-                // elliptic integral. Do not report perimeter*height for it.
-                if d.cross(fr.normal).length() > d.length() * 32. * f64::EPSILON {
-                    return Err(unsupported(
-                        "measure",
-                        "oblique circular extrusion requires an elliptic lateral-area integral",
-                    ));
-                }
-                side += r * dt.abs() * d.length();
+                side += skew_arc_area(fr, d, r, angles.min, angles.max)?;
                 let point = |t: f64| [center[0] + r * t.cos(), center[1] + r * t.sin()];
                 extend(point(t0))?;
                 extend(point(t1))?;
@@ -535,4 +503,399 @@ fn swept(b: &BrepBodyV2, d: Vec3) -> Result<MassProperties, BrepV2Error> {
         bounds.min,
         bounds.max,
     )
+}
+
+/// Legendre's elliptic integral of the second kind via Carlson RF/RD.
+/// Duplication and the symmetric form of E: NIST DLMF §§19.25, 19.26(iii),
+/// https://dlmf.nist.gov/19.25 and https://dlmf.nist.gov/19.26#iii .
+/// The remaining positive RF/RD terms are bounded by their equal-argument
+/// values at the smallest and largest duplicated arguments; no triangle or
+/// angular polyline approximation is used for the surface area.
+fn reduced_e(phi: f64, m: f64, kc: f64) -> Result<f64, BrepV2Error> {
+    if phi == 0. {
+        return Ok(0.);
+    }
+    let (s, c) = phi.sin_cos();
+    let mut x = c * c;
+    let mut y = x + (kc * s).powi(2);
+    let mut z: f64 = 1.;
+    let mut sum = 0.;
+    let mut fac = 1.;
+    for _ in 0..64 {
+        let low = x.min(y).min(z);
+        let high = x.max(y).max(z);
+        if low > 0. && high - low <= 32. * f64::EPSILON * low {
+            let a = (x + y + z) / 3.;
+            let rf = 1. / a.sqrt();
+            let rd = sum + fac * rf / a;
+            let e = s * (rf - (m * s * s / 3.) * rd);
+            return if e.is_finite() {
+                Ok(e)
+            } else {
+                Err(unsupported("measure", "ill-conditioned elliptic integral"))
+            };
+        }
+        let (sx, sy, sz) = (x.sqrt(), y.sqrt(), z.sqrt());
+        let lambda = sx * sy + sx * sz + sy * sz;
+        sum += fac * 3. / (sz * (z + lambda));
+        fac *= 0.25;
+        x = (x + lambda) * 0.25;
+        y = (y + lambda) * 0.25;
+        z = (z + lambda) * 0.25;
+    }
+    Err(unsupported(
+        "measure",
+        "elliptic duplication did not reach f64 convergence",
+    ))
+}
+fn skew_arc_area(fr: Plane, d: Vec3, r: f64, start: f64, end: f64) -> Result<f64, BrepV2Error> {
+    let length = d.length();
+    let dx = d.dot(fr.x_axis);
+    let dy = d.dot(fr.y_axis);
+    let tangent = dx.hypot(dy);
+    let span = end - start;
+    let m = (tangent / length).powi(2).min(1.);
+    let kc = (d.dot(fr.normal) / length).abs();
+    if !m.is_finite() || !kc.is_finite() || kc == 0. || span <= 0. || span > TAU {
+        return Err(unsupported("measure", "degenerate oblique swept arc"));
+    }
+    if m <= f64::EPSILON {
+        return Ok(r * length * span);
+    }
+    // Rebase to one period before extending by span: angle offsets may be
+    // many turns away; never subtract two huge elliptic antiderivatives.
+    let phase = (start.rem_euclid(PI) - dy.atan2(dx)).rem_euclid(PI);
+    let complete = reduced_e(FRAC_PI_2, m, kc)?;
+    let primitive = |u: f64| -> Result<f64, BrepV2Error> {
+        let turns = (u / PI).floor();
+        let a = u - turns * PI;
+        let e = if a <= FRAC_PI_2 {
+            reduced_e(a, m, kc)?
+        } else {
+            2. * complete - reduced_e(PI - a, m, kc)?
+        };
+        Ok(2. * turns * complete + e)
+    };
+    let value = primitive(phase + span)? - primitive(phase)?;
+    if value <= 128. * f64::EPSILON * complete || !value.is_finite() {
+        return Err(unsupported(
+            "measure",
+            "elliptic increment below f64 resolution",
+        ));
+    }
+    Ok(r * length * value)
+}
+
+/// A 2×2 degree-1 tensor with coplanar controls contains only planar
+/// geometry; positive weights may change parameters, not its straight
+/// boundaries. The manifold/injectivity certificate is still required.
+pub(super) fn planar_tensor(s: &crate::NurbsSurface) -> bool {
+    if (
+        s.degree_u,
+        s.degree_v,
+        s.num_u,
+        s.num_v,
+        s.control_points.len(),
+    ) != (1, 1, 2, 2, 4)
+    {
+        return false;
+    }
+    let p = s.control_points[0].pos;
+    let u = s.control_points[2].pos - p;
+    let v = s.control_points[1].pos - p;
+    let w = s.control_points[3].pos - p;
+    let n = u.cross(v);
+    // No tolerance-based demotion of a genuinely warped support to a
+    // plane. If the scalar triple is not exactly zero, refuse the shortcut.
+    n.length() > 0. && n.dot(w) == 0.
+}
+fn tensor_shell(b: &BrepBodyV2) -> Result<MassProperties, BrepV2Error> {
+    let mut a = 0.;
+    let mut v3 = 0.;
+    let mut q4 = Vec3::zero();
+    let mut bb = BoundingBox::empty();
+    let org = b
+        .vertices
+        .first()
+        .ok_or_else(|| unsupported("measure", "missing tensor shell vertices"))?
+        .position;
+    for f in &b.faces {
+        let Surface3D::NurbsSurface { surface: s } = &f.surface else {
+            return Err(unsupported("measure", "mixed nonplanar tensor shell"));
+        };
+        if !planar_tensor(s) || f.inner_loops.len() != 0 {
+            return Err(unsupported(
+                "measure",
+                "nonplanar tensor-shell mass integral is not implemented",
+            ));
+        }
+        let p = [0, 2, 3, 1].map(|i| s.control_points[i].pos);
+        for pt in p {
+            bb.expand(b.placement.world_vector(pt)?)
+        }
+        let n = (p[1] - p[0]).cross(p[3] - p[0]).normalize();
+        let sign = if f.orientation == Orientation::Forward {
+            1.
+        } else {
+            -1.
+        };
+        let d = (p[0] - org).dot(n) * sign;
+        for z in 1..3 {
+            // Green polygon boundary moment around p0; these are exact
+            // straight boundaries, not sampled NURBS or a display mesh.
+            let k = (p[z] - p[0]).cross(p[z + 1] - p[0]).dot(n) * 0.5;
+            let c = ((p[0] - org) + (p[z] - org) + (p[z + 1] - org)) * (1. / 3.);
+            a += k;
+            v3 += d * k;
+            q4 = q4 + c * (d * k);
+        }
+    }
+    let v = v3 / 3.;
+    checked(
+        a,
+        v,
+        b.placement.world_vector(org + q4 * (0.25 / v))?,
+        bb.min,
+        bb.max,
+    )
+}
+
+fn planar_integrals(
+    b: &BrepBodyV2,
+    f: &Face,
+    reference: Vec3,
+) -> Result<(f64, f64, Vec3), BrepV2Error> {
+    let Surface3D::Plane { frame } = f.surface else {
+        return Err(unsupported("measure", "nonplanar face"));
+    };
+    let rings = uv_rings(b, f)?;
+    let p = *rings
+        .first()
+        .and_then(|r| r.first())
+        .ok_or_else(|| unsupported("measure", "empty boundary"))?;
+    let mut a2 = 0.;
+    let mut x6 = 0.;
+    let mut y6 = 0.;
+    for ring in &rings {
+        for (a, z) in ring
+            .iter()
+            .zip(ring.iter().cycle().skip(1))
+            .take(ring.len())
+        {
+            let (u, v, w, h) = (a[0] - p[0], a[1] - p[1], z[0] - p[0], z[1] - p[1]);
+            let cross = u * h - w * v;
+            a2 += cross;
+            x6 += cross * (u + w);
+            y6 += cross * (v + h);
+        }
+    }
+    let ctr = (frame.origin - reference)
+        + frame.x_axis * (p[0] + x6 / (3. * a2))
+        + frame.y_axis * (p[1] + y6 / (3. * a2));
+    let d = (frame.origin - reference).dot(frame.normal);
+    let da = d * a2 / 2.;
+    Ok((a2.abs() / 2., da, ctr * da))
+}
+
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct SolidMoments {
+    pub volume: f64,
+    pub centroid: Vec3,
+}
+
+/// Exact-degree polynomial integration for a closed rectangular polynomial
+/// spline/plane shell. The area of a freeform roof is intentionally not
+/// returned: its surface Jacobian norm is generally not polynomial.
+/// For ordinary analytic primitives the closed-form mass path is reused.
+pub fn volume_centroid(b: &BrepBodyV2, tolerance: f64) -> Result<SolidMoments, BrepV2Error> {
+    if !b
+        .faces
+        .iter()
+        .any(|f| matches!(&f.surface,Surface3D::NurbsSurface{surface} if !planar_tensor(surface)))
+    {
+        let m = measure_with_tolerance(b, tolerance)?;
+        return Ok(SolidMoments {
+            volume: m.volume,
+            centroid: m.centroid,
+        });
+    }
+    super::validate::validate(b, tolerance)?;
+    if b.shells.len() != 1 || b.shells[0].kind != ShellKind::Outer {
+        return Err(unsupported(
+            "volume_centroid",
+            "requires a closed outward shell",
+        ));
+    }
+    let org = b
+        .vertices
+        .first()
+        .ok_or_else(|| unsupported("volume_centroid", "no local reference vertex"))?
+        .position;
+    let mut v3 = 0.;
+    let mut q4 = Vec3::zero();
+    let mut bb = BoundingBox::empty();
+    let mut npoints = 0;
+    for v in &b.vertices {
+        bb.expand(v.position)
+    }
+    for f in &b.faces {
+        match &f.surface {
+            Surface3D::Plane { .. } => {
+                let (_, v, q) = planar_integrals(b, f, org)?;
+                v3 += v;
+                q4 = q4 + q;
+            }
+            Surface3D::NurbsSurface { surface: s } => {
+                if s.degree_u == 0
+                    || s.degree_v == 0
+                    || s.degree_u > 16
+                    || s.degree_v > 16
+                    || s.control_points.is_empty()
+                    || !s
+                        .control_points
+                        .iter()
+                        .all(|p| p.weight == s.control_points[0].weight)
+                {
+                    return Err(unsupported(
+                        "volume_centroid",
+                        "non-polynomial or high-degree tensor integrand",
+                    ));
+                }
+                // The central validator verifies all four physical natural trims;
+                // since this integral uses the whole support, also require exact
+                // UV rectangle coverage (rather than treating a hole as filled).
+                let uv = trims(b, f)?;
+                let [ring] = &uv[..] else {
+                    return Err(unsupported(
+                        "volume_centroid",
+                        "not a single full rectangular patch",
+                    ));
+                };
+                let (ua, ub) = s.domain_u();
+                let (va, vb) = s.domain_v();
+                let corners = [[ua, va], [ub, va], [ub, vb], [ua, vb]];
+                let mut sides = std::collections::HashSet::new();
+                for edge in ring {
+                    let PCurve2D::Line { start, end, .. } = edge else {
+                        return Err(unsupported("volume_centroid", "nonrectangular trim"));
+                    };
+                    let k = (0..4)
+                        .find(|&i| {
+                            (corners[i] == *start && corners[(i + 1) % 4] == *end)
+                                || (corners[i] == *end && corners[(i + 1) % 4] == *start)
+                        })
+                        .ok_or_else(|| unsupported("volume_centroid", "partial patch trim"))?;
+                    if !sides.insert(k) {
+                        return Err(unsupported("volume_centroid", "duplicate patch trim"));
+                    }
+                }
+                if sides.len() != 4 {
+                    return Err(unsupported("volume_centroid", "incomplete patch trim"));
+                }
+                let mut local = s.clone();
+                for c in &mut local.control_points {
+                    c.pos = c.pos - org;
+                    c.weight = 1.;
+                }
+                let gu = gauss_legendre(2 * s.degree_u)?;
+                let gv = gauss_legendre(2 * s.degree_v)?;
+                let orient = if f.orientation == Orientation::Forward {
+                    1.
+                } else {
+                    -1.
+                };
+                // S.(Su×Sv) has degree <=(3p-1,3q-1); multiplying by S
+                // gives <=(4p-1,4q-1). A (2p,2q) Gauss rule integrates
+                // both polynomials exactly in real arithmetic on each knot span.
+                for u in local.knots_u[s.degree_u..=s.num_u]
+                    .windows(2)
+                    .filter(|w| w[0] < w[1])
+                {
+                    for v in local.knots_v[s.degree_v..=s.num_v]
+                        .windows(2)
+                        .filter(|w| w[0] < w[1])
+                    {
+                        npoints += gu.len() * gv.len();
+                        if npoints > 200000 {
+                            return Err(unsupported(
+                                "volume_centroid",
+                                "polynomial integration budget",
+                            ));
+                        }
+                        for &(a, wa) in &gu {
+                            for &(z, wz) in &gv {
+                                let (p, du, dv) = local.derivatives(
+                                    u[0] + (u[1] - u[0]) * a,
+                                    v[0] + (v[1] - v[0]) * z,
+                                );
+                                let weight = orient * wa * wz * (u[1] - u[0]) * (v[1] - v[0]);
+                                let flux = p.dot(du.cross(dv)) * weight;
+                                v3 += flux;
+                                q4 = q4 + p * flux;
+                            }
+                        }
+                    }
+                }
+            }
+            _ => {
+                return Err(unsupported(
+                    "volume_centroid",
+                    "unsupported mixed shell integrand",
+                ))
+            }
+        }
+    }
+    let volume = v3 / 3.;
+    if !volume.is_finite() || volume <= 0. {
+        return Err(unsupported("volume_centroid", "invalid integrated volume"));
+    }
+    let e = bb.max - bb.min;
+    let scale = e.x.max(e.y).max(e.z);
+    let ctr = placed(
+        b.placement.frame().origin,
+        b.placement.world_vector(org + q4 * (0.25 / volume))?,
+        (scale * 1e-6).min(1e-6),
+    )?;
+    Ok(SolidMoments {
+        volume,
+        centroid: ctr,
+    })
+}
+/// Gauss–Legendre abscissae and weights on [0,1], via the three-term
+/// Legendre recurrence and Newton correction. n=2..32 by construction.
+fn gauss_legendre(n: usize) -> Result<Vec<(f64, f64)>, BrepV2Error> {
+    let recurrence = |x: f64| {
+        let (mut a, mut b) = (1., x);
+        for k in 2..=n {
+            let c = ((2 * k - 1) as f64 * x * b - (k - 1) as f64 * a) / k as f64;
+            a = b;
+            b = c;
+        }
+        (b, n as f64 * (a - x * b) / (1. - x * x))
+    };
+    let mut out = vec![];
+    for k in 0..n {
+        let mut x = (PI * (k as f64 + 0.75) / (n as f64 + 0.5)).cos();
+        let mut done = false;
+        for _ in 0..32 {
+            let (v, d) = recurrence(x);
+            let xn = x - v / d;
+            if (x - xn).abs() <= 4. * f64::EPSILON {
+                x = xn;
+                done = true;
+                break;
+            }
+            x = xn;
+        }
+        let (_, d) = recurrence(x);
+        let w = 1. / ((1. - x * x) * d * d);
+        if !done || !w.is_finite() {
+            return Err(unsupported(
+                "volume_centroid",
+                "Gauss abscissae failed to converge",
+            ));
+        }
+        out.push(((x + 1.) * 0.5, w));
+    }
+    Ok(out)
 }
