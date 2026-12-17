@@ -642,6 +642,18 @@ function optCenterPt(s: InteractiveSessionState, fallback: Pt = [0,0,0]): Pt {
   return fallback;
 }
 
+/** This path owns only the captured single-view Rhino Rectangle plane. */
+function rectanglePlaneDefaultCenter(session: InteractiveSessionState, frame: CPlaneState): Pt | null {
+  const raw = optVal(session.options, ["Center"])?.trim();
+  if (!raw || isYes(raw) || /^no$/i.test(raw)) return frame.origin;
+  const fields = raw.includes(",") ? raw.split(",").map(v => v.trim()) : raw.split(/\s+/);
+  if (fields.length !== 3 || !fields.every(v => NUM_RE.test(v))) return null;
+  const pt = fields.map(Number) as Pt;
+  if (!pt.every(Number.isFinite)) return null;
+  const delta = sub(pt,frame.origin), off = dot(delta,cplaneZAxis(frame));
+  return Number.isFinite(off) && Math.abs(off) <= Math.max(1e-9,Math.hypot(...delta)*1e-12) ? pt : null;
+}
+
 /**
  * Commit the displayed default primitive for an empty Enter / Finish
  * at step 0 (no picked points). Defaults match rhino/commands.ts and
@@ -700,7 +712,11 @@ export function commitDefaultPrimitive(
       const width = optPositiveNum(session, ["Width", "width"], 10);
       const depth = optPositiveNum(session, ["Depth", "depth", "Height", "height"], 10);
       const frame = session.rectanglePlane;
-      const origin = frame ? optCenterPt(session, frame.origin) : center;
+      const origin = frame
+        ? (session.rhinoRectanglePlaneDefault ? rectanglePlaneDefaultCenter(session, frame) : optCenterPt(session, frame.origin))
+        : center;
+      if (!origin) return {status: "continue", session,
+        logMessage: "Rectangle: enter a complete XYZ center on the construction plane, or pick opposite corners. Nothing was created."};
       const curve: CurveData = frame ? {
         kind:"Rectangle",closed:true,points:rectCorners([0,0,0],[width/2,depth/2,0],true).corners.map(
           ([u,v])=>vec(cplanePointToWorld({...frame,origin},u,v))),
