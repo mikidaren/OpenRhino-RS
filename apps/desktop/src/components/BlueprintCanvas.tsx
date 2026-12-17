@@ -2671,17 +2671,20 @@ export default function BlueprintCanvas(props: BlueprintCanvasProps) {
   /* ---------------- menu ---------------- */
   const menuIndex = useMemo(() => buildNodeMenuSearch(catalog), [catalog]);
   const { menuGroups, menuCategoryCounts, menuMatchTotal } = useMemo(() => {
-    const searchMatches = menuIndex.find(menuSearch);
+    const { matches: searchMatches, exact } = menuIndex.query(menuSearch);
     const counts = new Map<NodeCategory, number>(CATEGORY_ORDER.map((cat) => [cat, 0]));
     searchMatches.forEach((s) => counts.set(s.category, (counts.get(s.category) ?? 0) + 1));
-    const groups = CATEGORY_ORDER.filter(
-      (cat) => menuCategory === "All" || cat === menuCategory,
+    const preferred = exact.filter(s => menuCategory === "All" || menuCategory === s.category);
+    const preferredSet = new Set(preferred);
+    const groups: { cat: NodeCategory | null; specs: NodeSpec[] }[] = CATEGORY_ORDER.filter(
+      (cat) => menuCategory === "All" || menuCategory === cat,
     )
       .map((cat) => ({
         cat,
-        specs: searchMatches.filter((s) => s.category === cat),
+        specs: searchMatches.filter((s) => s.category === cat && !preferredSet.has(s)),
       }))
       .filter((g) => g.specs.length > 0);
+    if (preferred.length) groups.unshift({ cat: null, specs: preferred });
     return { menuGroups: groups, menuCategoryCounts: counts, menuMatchTotal: searchMatches.length };
   }, [menuIndex, menuSearch, menuCategory]);
 
@@ -3848,9 +3851,11 @@ export default function BlueprintCanvas(props: BlueprintCanvasProps) {
                 </div>
               )}
               {menuGroups.map((group) => (
-                <div key={group.cat} className="bp-menu__group">
-                  <div className="bp-menu__group-title" style={{ background: CATEGORY_GRADIENTS[group.cat] }}>
-                    {group.cat}
+                <div key={group.cat ?? "exact"} className="bp-menu__group">
+                  <div className="bp-menu__group-title" style={{
+                    background: group.cat ? CATEGORY_GRADIENTS[group.cat] : "var(--bg-2)",
+                  }}>
+                    {group.cat ?? (language === "zh-CN" ? "精确匹配" : "Exact matches")}
                   </div>
                   {group.specs.map((spec) => (
                     <button
