@@ -22,10 +22,10 @@ export function reserveSketchRectangleTicket(input:{
 export function routeSketchRectangleAuthoring(input:Parameters<typeof reserveSketchRectangleTicket>[0],actions:{
   region?:()=>boolean|undefined;
   explicitRegionPilot:boolean;
-  ticket():unknown;
+  ticket(retainSplitRim:boolean):unknown;
 }):"region"|"ticket"|"ordinary"|"refused" {
   if(actions.region&&!actions.explicitRegionPilot&&reserveSketchRectangleTicket(input))
-    return actions.ticket()?"ticket":"refused";
+    return actions.ticket(true)?"ticket":"refused";
   if(actions.region)return actions.region()?"region":"ordinary";
-  return actions.ticket()?"ticket":"ordinary";
+  return actions.ticket(false)?"ticket":"ordinary";
 }

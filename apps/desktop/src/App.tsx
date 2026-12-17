@@ -1501,6 +1501,8 @@ export default function App() {
 
   const commit = useCallback(
     (patch: Partial<DocSnapshot>, record: boolean | "replace" = true, scope:DocumentUndoScope="full") => {
+      const rimIssue=documentStore.rectangleSaveAttachmentIssue(patch,record==="replace"?"replace":"record");
+      if(rimIssue){log("error",rimIssue);return false;}
       endColdStart();
       const changed = documentStore.commit(patch, takeSnapshot, next => {
         const nextOwners = patch.blockInstances && blockMemberIndex(patch.blockInstances);
@@ -3542,9 +3544,9 @@ export default function App() {
         const scope=readExact(),region=rectangleRegionStoreRef.current;
         const route=routeSketchRectangleAuthoring({scene:documentStore.getSnapshot(),session:documentStore.session,birth:rectangleFace?.birth,
           plane:cplaneRef.read(),hasExtras:scope.extras||scope.mixed||readExactGeometryExtras(),corners:authoredRectangle,layer:fresh.layer,normal:fresh.normals[0]},
-          {explicitRegionPilot:devRectangleRegions,region:region?()=>region.mint(authoredRectangle!,fresh):undefined,ticket:()=>{
+          {explicitRegionPilot:devRectangleRegions,region:region?()=>region.mint(authoredRectangle!,fresh):undefined,ticket:retainSplitRim=>{
             endColdStart();
-            return documentStore.createAuthoredRectangle(authoredRectangle!,fresh,()=>uid("rect"),takeSnapshot,publishPatch,rectangleFace?.birth);
+            return documentStore.createAuthoredRectangle(authoredRectangle!,fresh,()=>uid("rect"),takeSnapshot,publishPatch,rectangleFace?.birth,retainSplitRim);
           }});
         if(route==="refused"){log("info",lang==="zh-CN"?"无法签发精确矩形凭证，未写入。":"Exact Rectangle: could not issue the authoring ticket. Nothing changed.");return;}
         if(route==="region"||route==="ticket") {
@@ -5291,7 +5293,7 @@ export default function App() {
       try {
         const { serializeTomo3DProjectStrict, tomo3DProjectFileName } =
           await import("./core/projectIO");
-        const rectangleCodec=documentStore.session===session && documentStore.getSnapshot().sketchRectangleOwners.length
+        const rectangleCodec=documentStore.session===session && documentStore.sketchRectangleSaveOwners().length
           ? await import("./core/sketchRectangleProject") : undefined;
         if (documentStore.session !== session) {
           log("info", rhinoOptionsRef.current.appearance.language === "zh-CN"
@@ -5302,12 +5304,12 @@ export default function App() {
         if (refuseSaveDuringExplicitEdit()) return false;
         const projectName =
           asName?.trim() || graphRef.current.name?.trim() || projectNameRef.current || "Untitled";
-        const snapshot=documentStore.getSnapshot();
+        const snapshot=documentStore.getSnapshot(),owners=documentStore.sketchRectangleSaveOwners();
         const project = readCurrentSaveProject(snapshot, projectName);
-        if (snapshot.sketchRectangleOwners.length && !rectangleCodec)
+        if (owners.length && !rectangleCodec)
           throw Error("Rectangle ownership changed during Save. Try Save again.");
-        const text=snapshot.sketchRectangleOwners.length
-          ? rectangleCodec!.serializeSketchRectangleProject(project,snapshot.sketchRectangleOwners)
+        const text=owners.length
+          ? rectangleCodec!.serializeSketchRectangleProject(project,owners)
           : serializeTomo3DProjectStrict(project);
         const filename = tomo3DProjectFileName(projectName);
         try {

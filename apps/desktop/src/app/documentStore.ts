@@ -2,6 +2,7 @@ import type { DocSnapshot } from "./types";
 import type { RetainedDxfAssets } from "../cad/retainedDxfArchive";
 import { isCertifiedRetainedDxf } from "../cad/retainedDxfSeal";
 import { DocumentHistory } from "./documentHistory";
+import {describeSketchRectangleBoxShape} from "./rhino/sketchRectangleExactPullScaffold";
 import {currentSketchRectangleBirth,type SketchRectangleBirth} from "./rhino/sketchRectanglePlaneBirth";
 import { mixedCanonicalIndependent } from "./rhino/canonicalArchive";
 import { clone } from "./sceneHelpers";
@@ -16,7 +17,9 @@ import { DEFAULT_MODEL_UNITS,isModelUnit } from "./modelUnits";
 type Scene = Readonly<Required<Pick<DocSnapshot,"exactRegistry"|"sceneMeshes"|"sceneCurves"|"cadLineReferences"|"sketchRectangleOwners"|"hiddenMeshIds"|"hiddenCurveIds"|"deletedMeshIds"|"modelUnits">>>;
 type Mode = "record" | "update" | "replace";
 export type DocumentUndoScope = "full" | "bake-scene";
-type Frame<E> = {scene:Scene; extra:E; scope:DocumentUndoScope; authoredRectangle?:AuthoredRectangleTicket};
+type SaveRim=Readonly<{owner:SketchRectangleOwner;session:object}>;
+type Frame<E> = {scene:Scene; extra:E; scope:DocumentUndoScope; authoredRectangle?:AuthoredRectangleTicket;
+  saveRims:readonly (SaveRim|undefined)[]};
 const BAKE_SCENE_KEYS = ["sceneMeshes","sceneCurves","selectedMeshIds","selectedCurveIds"] as const;
 export type SketchRectanglePromotionReceipt = Readonly<{source:TriMeshData;mesh:TriMeshData;distance:number}>;
 type AuthoredDivision = NonNullable<Parameters<typeof stageSketchRectanglePairs>[4]>;
@@ -165,6 +168,7 @@ export class DocumentStore<E> {
   readonly #history=new DocumentHistory<Frame<E>>();
   readonly #listeners=new Set<()=>void>();
   #mutating=false;
+  readonly #saveRims=new WeakMap<TriMeshData,SaveRim>();
   #authoredRectangles=new WeakMap<TriMeshData,AuthoredRectangleTicket>();
   #rectanglePromotion?:{
     receipt:SketchRectanglePromotionReceipt;scene:Scene;owner:SketchRectangleOwner;
@@ -202,7 +206,8 @@ export class DocumentStore<E> {
       ? this.authoredRectangle(live) : undefined;
     const authoredRectangle=proof?.birth?.session===this.session
       ? Object.freeze({...proof,source:scene.sceneMeshes[0]!}) : undefined;
-    return {scene,extra:capture(),scope,...(authoredRectangle ? {authoredRectangle} : {})};
+    const saveRims=this.#scene.sceneMeshes.map(m=>this.#saveRims.get(m));
+    return {scene,extra:capture(),scope,saveRims,...(authoredRectangle ? {authoredRectangle} : {})};
   }
   checkpoint(capture:()=>E) {
     this.#withMutation(undefined,()=>this.#history.checkpoint(this.#capture(capture)));
@@ -229,6 +234,7 @@ export class DocumentStore<E> {
   }
 
   #commitInsideMutation(patch:Partial<DocSnapshot>, capture:()=>E, publish:(next:Scene)=>void, mode:Mode,promotion?:Promotion,authored?:AuthoredDivision,scope:DocumentUndoScope="full") {
+    if(this.rectangleSaveAttachmentIssue(patch,mode))return false;
     const next=stage(this.#scene,patch,mode,promotion,authored);
     if (!next) return false;
     this.#rectanglePromotion=undefined;
@@ -253,7 +259,7 @@ export class DocumentStore<E> {
   /** Trusted R authoring seam; the mesh is created here, never claimed by
    * inspecting an existing or opened display. Ticket is session-local. */
   createAuthoredRectangle(corners:readonly Vec3[],style:SketchRectangleStyle & {id:string},allocate:()=>string,
-      capture:()=>E,publish:(patch:Partial<DocSnapshot>,next:Scene)=>void,birth?:SketchRectangleBirth) {
+      capture:()=>E,publish:(patch:Partial<DocSnapshot>,next:Scene)=>void,birth?:SketchRectangleBirth,retainSplitRim=false) {
     return this.#withMutation<TriMeshData|undefined>(undefined,()=>{
       const scene=this.#scene;
       if (scene.exactRegistry || scene.cadLineReferences.length || corners.length!==4 ||
@@ -265,11 +271,43 @@ export class DocumentStore<E> {
         const mesh=buildSketchRectangleMesh(owner,style), session=this.session;
         const patch={sceneMeshes:[...scene.sceneMeshes,mesh],selectedMeshIds:[mesh.id],selectedCurveIds:[]};
         if (!this.#commitInsideMutation(patch,capture,next=>publish(patch,next),"record"))return;
-        this.#authoredRectangles.set(mesh,Object.freeze({source:mesh,owner,session,
-          ...(currentSketchRectangleBirth(birth,session)?{birth}:{})}));
+        const liveBirth=currentSketchRectangleBirth(birth,session);
+        this.#authoredRectangles.set(mesh,Object.freeze({source:mesh,owner,session,...(liveBirth?{birth}:{})}));
+        if(retainSplitRim&&liveBirth&&!scene.sceneMeshes.length&&!scene.sceneCurves.length&&
+            !scene.sketchRectangleOwners.length&&mesh.normals[0]?.[2]===1&&describeSketchRectangleBoxShape(owner.outer.boundary.corners))
+          this.#saveRims.set(mesh,Object.freeze({owner,session}));
         return mesh;
       } catch {return;}
     });
+  }
+
+  /** No v7/v9 or v7/CAD hybrid exists. A live reserved rim behaves like a
+   * recorded region for attachment only, never for exact P or selection. */
+  rectangleSaveAttachmentIssue(patch:Partial<DocSnapshot>,mode:Mode) {
+    const scene=this.#scene;
+    const exact=patch.exactRegistry===undefined?scene.exactRegistry:patch.exactRegistry;
+    if(mode==="replace"||(!exact&&!(patch.cadLineReferences??scene.cadLineReferences).length))return;
+    const left=new Set((patch.sceneMeshes??scene.sceneMeshes).map(m=>m.id));
+    if(scene.sceneMeshes.some(source=>this.#saveRims.get(source)?.session===this.session&&left.has(source.id)))
+      return "Cannot attach exact bodies or retained CAD while the authored rectangle still has a split rim. Finish or remove the rectangle first.";
+  }
+
+  /** Projection only. Persist split geometry, never a live authoring ticket. */
+  sketchRectangleSaveOwners() {
+    const scene=this.#scene;
+    const marked=scene.sceneMeshes.flatMap(source=>{
+      const rim=this.#saveRims.get(source);
+      return rim?.session===this.session?[{source,owner:rim.owner}]:[];
+    });
+    if(!marked.length)return scene.sketchRectangleOwners;
+    if(scene.exactRegistry||scene.cadLineReferences.length)
+      throw Error("The saved rectangle split rim cannot share a file with exact bodies or retained CAD references.");
+    if(marked.some(({source,owner})=>!matchesSketchRectangleDisplay(owner,source) ||
+        scene.sceneMeshes.filter(m=>m.id===source.id).length!==1 ||
+        scene.sketchRectangleOwners.some(o=>o.meshId===source.id)))
+      throw Error("The saved rectangle split rim no longer matches its authored source.");
+    const owners=[...scene.sketchRectangleOwners,...marked.map(r=>r.owner)];
+    return decodeSketchRectangleOwners({format:sketchRectangleOwnerFormat(owners),owners});
   }
 
   authoredRectangle(source:TriMeshData) {
@@ -352,9 +390,10 @@ export class DocumentStore<E> {
 
   #travelInsideMutation(direction:"undo"|"redo", capture:()=>E, restore:(extra:E,scope:DocumentUndoScope)=>void) {
     let next=this.#scene;
-    let rebound:AuthoredRectangleTicket|undefined;
+    let rebound:AuthoredRectangleTicket|undefined,saveRims:Frame<E>["saveRims"]=[];
     const changed=this.#history[direction](target=>this.#capture(capture,target.scope),frame=>{
       next=detached(frame.scene);
+      saveRims=frame.saveRims;
       const proof=frame.authoredRectangle, source=next.sceneMeshes[0];
       if (proof?.session===this.session && proof.birth?.session===this.session && proof.source===frame.scene.sceneMeshes[0] && source)
         rebound=Object.freeze({...proof,source});
@@ -364,6 +403,11 @@ export class DocumentStore<E> {
       // Undo/Redo is the only restore route that can rebind this sealed
       // proof. Replacement and Open never take it from their payload.
       if (rebound?.session===this.session)this.#authoredRectangles.set(rebound.source,rebound);
+      // A same-session frame may restore split geometry, never a new exact lease.
+      saveRims.forEach((rim,i)=>{
+        const source=next.sceneMeshes[i];
+        if(rim?.session===this.session&&source)this.#saveRims.set(source,rim);
+      });
       this.#install(next);
     }
     return changed;
