@@ -1,4 +1,5 @@
 import {expect,it} from "vitest";
+import {createSketchRectanglePicker} from "./rhino/sketchRectanglePicker";
 import {DocumentStore} from "./documentStore";
 import {createSketchRectangleDividerEditor} from "./sketchRectangleDividerEdit";
 import {buildSketchRectangleMesh,decodeSketchRectangleOwners} from "./sketchRectangleOwners";
@@ -84,4 +85,22 @@ it("rejects escaped, superseded, hidden/clipped, history-only stale and unsaveab
   expect(s.editor.confirm(f)).toBe(false);
   s.clip();expect(s.editor.captureRim(s.mesh(),first)).toBeUndefined();
   expect(s.store.getSnapshot()).toBe(baseline);expect(s.published()).toBe(0);
+});
+
+it("routes a first P gesture after cold Open to its saved divider region, with one undo",()=>{
+  const s=seed();confirm(s,s.split()!);
+  const archive=deserializeSketchRectangleProject(s.save());if(!archive.ok)throw Error(archive.error);
+  const next=seed(), store=next.store;
+  expect(store.commit({exactRegistry:null,sceneMeshes:archive.project.meshes,
+    sceneCurves:archive.project.curves,sketchRectangleOwners:archive.owners},capture,discard,"replace")).toBe(true);
+  const source=next.mesh();
+  const picked=createSketchRectanglePicker({store,capture,publish:discard,editable:()=>true,busy:()=>false,
+    profile:()=>"sketchup",adapter:()=>null,divider:()=>next.editor})(source,0,"centerPull");
+  if(picked.kind!=="editable")throw Error("First P must recognize the saved divided face");
+  const receipt=picked.tool.preview(2);if(!receipt)throw Error("P did not produce a receipt");
+  expect(picked.tool.markRendered(receipt)).toBe(true);
+  expect(picked.tool.confirm(receipt)).toBe(true);
+  expect(z(next.mesh(),0)).toEqual([2,2,2]);expect(z(next.mesh(),2)).toEqual([0,0,0]);
+  expect(store.undo(capture,discard)).toBe(true);expect(next.mesh()).toBe(source);
+  expect(store.undo(capture,discard)).toBe(false);
 });

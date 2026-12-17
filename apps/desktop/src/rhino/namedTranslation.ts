@@ -1,7 +1,7 @@
 import { parseModelLength } from "../core/measurement";
 
 /** Move/Copy use metres in scripts, independently of display settings.
- * Undefined delegates legacy positional syntax; null means stop, never
+ * Undefined means no named argument; null means stop, never
  * replace malformed or ambiguous named input with the catalog's 10 m. */
 export function namedTranslation(raw: string): [number,number,number] | null | undefined {
   if (!raw.includes("=")) return undefined;
@@ -25,4 +25,18 @@ function readDelta(raw:string): [number,number,number] | null {
   if (parts.length !== 3) return null;
   const [x,y,z] = parts.map(part => parseModelLength(part,"m"));
   return x == null || y == null || z == null ? null : [x,y,z];
+}
+
+/** Explicit Move supports a signed world-X distance or a complete XYZ vector. */
+export function explicitMoveTranslation(raw: string): [number, number, number] | null {
+  if (raw.includes("=")) return namedTranslation(raw) ?? null;
+  const positional = raw.trim().replace(/^\(([^()]*)\)$/, "$1");
+  if (positional.includes(",")) return readDelta(positional);
+  const distance = parseModelLength(positional, "m");
+  return distance === null ? null : [distance, 0, 0];
+}
+
+export function moveTranslationUsage(zh: boolean) {
+  return zh ? "Move：请输入距离或完整的 XYZ 位移（如 Move Delta=2,0,0），或单独运行 Move 选两点。未修改模型。"
+    : "Move: enter a distance or complete XYZ delta (e.g. Move Delta=2,0,0), or run Move on its own to pick two points. No geometry changed.";
 }
