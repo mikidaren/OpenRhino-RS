@@ -824,10 +824,45 @@ fn closed_rational_circular_and_noncircular_patch_twins_remain_exact() {
                 v: ParameterRange { min: 0., max: h },
             };
         }
+        // The projected curve and an authored, tolerance-consistent 2D curve
+        // are distinct stored data. The actual PCURVE, not reprojection, wins.
+        let original = b.clone();
+        let c = b
+            .coedges
+            .iter_mut()
+            .find(|c| matches!(c.pcurve, PCurve2D::NurbsCurve { .. }))
+            .unwrap();
+        let PCurve2D::NurbsCurve {
+            ref mut control_points,
+            ..
+        } = c.pcurve
+        else {
+            unreachable!()
+        };
+        control_points[1].position[0] = control_points[1].position[0].next_down();
+        assert_ne!(b, original);
+        super::super::validate::validate(&b, 1e-9).unwrap();
         for ap in [StepSchema::Ap214, StepSchema::Ap242] {
             let step = write_step(&b, ap).unwrap();
+            let invalid = step.replacen(
+                "PARAMETRIC_REPRESENTATION_CONTEXT()",
+                "PARAMETRIC_REPRESENTATION_CONTEXT(3)",
+                1,
+            );
+            assert!(read_step(&invalid).is_err());
+            let invalid = step.replace(".CURVE_3D.", ".PCURVE_S2.");
+            assert!(read_step(&invalid).is_err());
+            let invalid = step.replacen(
+                "CARTESIAN_POINT('',(2.9999999999999996,3.))",
+                "CARTESIAN_POINT('',(2.9,3.))",
+                1,
+            );
+            assert_ne!(step, invalid);
+            assert!(read_step(&invalid).is_err());
             assert_eq!(step.matches("RATIONAL_B_SPLINE_SURFACE(").count(), 1);
-            assert_eq!(step.matches("RATIONAL_B_SPLINE_CURVE(").count(), 2);
+            assert_eq!(step.matches("RATIONAL_B_SPLINE_CURVE(").count(), 4); // two 3D, two 2D
+            assert_eq!(step.matches("=SURFACE_CURVE(").count(), 2);
+            assert_eq!(step.matches("=PCURVE(").count(), 2);
             assert_eq!(step.matches("=CLOSED_SHELL(").count(), 1);
             let reopened = read_step(&step).unwrap();
             assert_eq!(reopened, b);

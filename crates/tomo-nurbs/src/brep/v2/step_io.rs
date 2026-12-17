@@ -835,7 +835,7 @@ fn parts<'a>(p: &'a [Val], k: &str, n: usize) -> R<&'a [Val]> {
     check(it.next().is_none(), "repeated complex constituent")?;
     v.args(k, n)
 }
-fn spline_curve(d: &Data, id: u64, scale: f64) -> R<crate::NurbsCurve> {
+fn spline_curve(d: &Data, id: u64, scale: f64, uv: bool) -> R<crate::NurbsCurve> {
     let item = d.get(id)?;
     let (base, knots, weights) = if item.is("B_SPLINE_CURVE_WITH_KNOTS") {
         let a = item.args("B_SPLINE_CURVE_WITH_KNOTS", 9)?;
@@ -874,20 +874,36 @@ fn spline_curve(d: &Data, id: u64, scale: f64) -> R<crate::NurbsCurve> {
         .enumerate()
         .map(|(i, x)| {
             Ok(crate::ControlPoint::new(
-                d.triple(x.id()?, "CARTESIAN_POINT")? * scale,
+                if uv {
+                    let r = d.args(x.id()?, "CARTESIAN_POINT", 2)?[1].list()?;
+                    check(r.len() == 2, "pcurve must have 2D controls")?;
+                    Vec3::new(r[0].real()? * scale, r[1].real()? * scale, 0.)
+                } else {
+                    d.triple(x.id()?, "CARTESIAN_POINT")? * scale
+                },
                 weights.map(|w| w[i].real()).transpose()?.unwrap_or(1.),
             ))
         })
         .collect::<R<Vec<_>>>()?;
     Ok(crate::NurbsCurve::new(deg, ks, cp, false)?)
 }
-fn write_curve(w: &mut Writer, c: &crate::NurbsCurve) -> R<u64> {
+fn write_curve(w: &mut Writer, c: &crate::NurbsCurve, uv: bool) -> R<u64> {
     c.validate()?;
     check(!c.closed, "closed spline trim requires explicit seam")?;
     let pts = c
         .control_points
         .iter()
-        .map(|p| w.triple("CARTESIAN_POINT", p.pos))
+        .map(|p| {
+            if uv {
+                Ok(w.put(format!(
+                    "CARTESIAN_POINT('',({},{}))",
+                    real(p.pos.x),
+                    real(p.pos.y)
+                )))
+            } else {
+                w.triple("CARTESIAN_POINT", p.pos)
+            }
+        })
         .collect::<R<Vec<_>>>()?;
     let (m, k) = knot_lists(&c.knots);
     let base = format!("{},({}),.UNSPECIFIED.,.F.,.U.", c.degree, refs(&pts));
@@ -902,6 +918,58 @@ fn write_curve(w: &mut Writer, c: &crate::NurbsCurve) -> R<u64> {
             .collect::<Vec<_>>()
             .join(",");
         w.put(format!("(BOUNDED_CURVE()B_SPLINE_CURVE({base})B_SPLINE_CURVE_WITH_KNOTS({knots})CURVE()GEOMETRIC_REPRESENTATION_ITEM()RATIONAL_B_SPLINE_CURVE(({weights}))REPRESENTATION_ITEM(''))"))
+    })
+}
+// ISO 10303-42 surface_curve carries curves in edge-forward sense; an
+// ORIENTED_EDGE supplies the coedge sense. In the admitted planar profile,
+// sharing the same positive rational basis makes the maximum lifted control
+// residual an upper bound on the geometric disagreement over the entire trim.
+fn authored_trim(
+    pc: &crate::NurbsCurve,
+    edge: &Edge,
+    s: &Surface3D,
+    orientation: Orientation,
+) -> R<PCurve2D> {
+    let (Surface3D::Plane { frame }, Curve3D::NurbsCurve { curve }) = (s, &edge.curve) else {
+        return Err(err("explicit pcurve on unsupported edge or support"));
+    };
+    check(
+        curve.degree == pc.degree
+            && curve.knots == pc.knots
+            && curve.control_points.len() == pc.control_points.len(),
+        "pcurve and model spline use different bases",
+    )?;
+    let (lo, hi) = pc.domain();
+    check(
+        !pc.closed
+            && pc.knots.iter().take(pc.degree + 1).all(|x| *x == lo)
+            && pc.knots.iter().rev().take(pc.degree + 1).all(|x| *x == hi),
+        "explicit pcurve requires clamped full edge domain",
+    )?;
+    for (p, q) in curve.control_points.iter().zip(&pc.control_points) {
+        check(
+            p.weight == q.weight && frame.point_at(q.pos.x, q.pos.y).distance(p.pos) <= 1e-9,
+            "pcurve does not match model spline over full control net",
+        )?;
+    }
+    let c = if orientation == Orientation::Forward {
+        pc.clone()
+    } else {
+        pc.reverse()
+    };
+    c.validate()?;
+    Ok(PCurve2D::NurbsCurve {
+        degree: c.degree,
+        knots: c.knots,
+        domain: edge.domain,
+        control_points: c
+            .control_points
+            .iter()
+            .map(|q| WeightedUv {
+                position: [q.pos.x, q.pos.y],
+                weight: q.weight,
+            })
+            .collect(),
     })
 }
 fn natural_trim(s: &crate::NurbsSurface, e: &Edge, o: Orientation) -> R<PCurve2D> {
@@ -1193,13 +1261,55 @@ pub fn read_step(text: &str) -> R<BrepBodyV2> {
             );
         }
     }
+    let mut explicit = HashMap::new();
+    let mut associated_ids = BTreeSet::new();
+    let mut wrappers = BTreeSet::new();
     for (&i, v) in &d.0 {
         if v.is("EDGE_CURVE") {
             let a = v.args("EDGE_CURVE", 5)?;
             let (s, e) = (a[1].id()?, a[2].id()?);
             let start = vertex.get(&s).ok_or_else(|| err("missing start vertex"))?;
             let end = vertex.get(&e).ok_or_else(|| err("missing end vertex"))?;
-            let gid = a[3].id()?;
+            let mut gid = a[3].id()?;
+            if d.get(gid)?.is("SURFACE_CURVE") {
+                check(wrappers.insert(gid), "shared SURFACE_CURVE unsupported")?;
+                let sc = d.args(gid, "SURFACE_CURVE", 4)?;
+                let pcs = sc[2].refs()?;
+                check(
+                    (1..=2).contains(&pcs.len()) && sc[3].atom()? == ".CURVE_3D.",
+                    "only model-master surface curves with one/two pcurves are supported",
+                )?;
+                for id in pcs {
+                    check(associated_ids.insert(id), "reused pcurve reference")?;
+                    let pc = d.args(id, "PCURVE", 3)?;
+                    let surf = pc[1].id()?;
+                    d.args(surf, "PLANE", 2)?;
+                    let rep = d.args(pc[2].id()?, "DEFINITIONAL_REPRESENTATION", 3)?;
+                    let items = rep[1].refs()?;
+                    check(
+                        items.len() == 1,
+                        "pcurve representation requires a single 2D curve",
+                    )?;
+                    let ctx = d.get(rep[2].id()?)?.list()?;
+                    check(
+                        ctx.len() == 3,
+                        "ambiguous dimensional or unit context for planar trim",
+                    )?;
+                    parts(ctx, "REPRESENTATION_CONTEXT", 2)?[0].string()?;
+                    parts(ctx, "REPRESENTATION_CONTEXT", 2)?[1].string()?;
+                    parts(ctx, "PARAMETRIC_REPRESENTATION_CONTEXT", 0)?;
+                    check(
+                        parts(ctx, "GEOMETRIC_REPRESENTATION_CONTEXT", 1)?[0].atom()? == "2",
+                        "expected 2D parametric context",
+                    )?;
+                    let uv = spline_curve(&d, items[0], scale, true)?;
+                    check(
+                        explicit.insert((i, surf), uv).is_none(),
+                        "ambiguous pcurves on same surface",
+                    )?;
+                }
+                gid = sc[1].id()?;
+            }
             let (curve, domain) = if d.get(gid)?.is("CIRCLE") {
                 let c = d.args(gid, "CIRCLE", 3)?;
                 let frame = d.frame(c[1].id()?, scale)?;
@@ -1225,7 +1335,7 @@ pub fn read_step(text: &str) -> R<BrepBodyV2> {
             } else if d.get(gid)?.is("B_SPLINE_CURVE_WITH_KNOTS")
                 || matches!(d.get(gid)?, Val::List(_))
             {
-                let c = spline_curve(&d, gid, scale)?;
+                let c = spline_curve(&d, gid, scale, false)?;
                 check(
                     a[4].sense()? == Orientation::Forward,
                     "reversed spline basis not supported",
@@ -1236,7 +1346,7 @@ pub fn read_step(text: &str) -> R<BrepBodyV2> {
                     ParameterRange { min: lo, max: hi },
                 )
             } else {
-                let line = d.args(a[3].id()?, "LINE", 3)?;
+                let line = d.args(gid, "LINE", 3)?;
                 let p = d.triple(line[1].id()?, "CARTESIAN_POINT")? * scale;
                 let vector = d.args(line[2].id()?, "VECTOR", 3)?;
                 check(vector[2].real()? > 0., "invalid line magnitude")?;
@@ -1339,7 +1449,11 @@ pub fn read_step(text: &str) -> R<BrepBodyV2> {
                     (&e.end, &e.start)
                 };
                 ends.push((first, last));
-                let pc = trim(&surface, e, orientation, face_sense)?;
+                let pc = if let Some(uv) = explicit.remove(&(ei, a[2].id()?)) {
+                    authored_trim(&uv, e, &surface, orientation)?
+                } else {
+                    trim(&surface, e, orientation, face_sense)?
+                };
                 let (min, max) = match pc {
                     PCurve2D::Line { start, end, .. } => (
                         [start[0].min(end[0]), start[1].min(end[1])],
@@ -1369,7 +1483,7 @@ pub fn read_step(text: &str) -> R<BrepBodyV2> {
                             control_points.iter().all(|p| {
                                 (0..2).all(|k| p.position[k] >= min[k] && p.position[k] <= max[k])
                             }),
-                            "planar spline trim has unbounded interior extremum",
+                            "planar spline trim extrema not proven by its endpoints",
                         )?;
                         (min, max)
                     }
@@ -1459,6 +1573,10 @@ pub fn read_step(text: &str) -> R<BrepBodyV2> {
             "duplicate face",
         )?;
     }
+    check(
+        explicit.is_empty(),
+        "explicit pcurve doesn't belong to this edge and face",
+    )?;
     check(!faces.is_empty(), "empty shell")?;
     let vertex_use: BTreeSet<_> = edge.values().flat_map(|e| [&e.start, &e.end]).collect();
     check(
@@ -1483,6 +1601,9 @@ pub fn read_step(text: &str) -> R<BrepBodyV2> {
         }
     }
     for (k, n) in [
+        ("SURFACE_CURVE", wrappers.len()),
+        ("PCURVE", associated_ids.len()),
+        ("SEAM_CURVE", 0),
         ("ADVANCED_FACE", faces.len()),
         ("EDGE_LOOP", loops.len()),
         ("ORIENTED_EDGE", coedge.len()),
@@ -1635,6 +1756,71 @@ fn encode_step(body: &BrepBodyV2, schema: StepSchema) -> R<String> {
             w.put(format!("VERTEX_POINT({},#{p})", label(&v.id.0)?)),
         );
     }
+    let mut pre_surfaces = HashMap::new();
+    let mut edge_pcs: HashMap<&EdgeId, Vec<u64>> = HashMap::new();
+    if body
+        .coedges
+        .iter()
+        .any(|c| matches!(c.pcurve, PCurve2D::NurbsCurve { .. }))
+    {
+        let ctx=w.put("(GEOMETRIC_REPRESENTATION_CONTEXT(2)PARAMETRIC_REPRESENTATION_CONTEXT()REPRESENTATION_CONTEXT('','2D'))");
+        let loops: HashMap<_, _> = body.loops.iter().map(|l| (&l.id, l)).collect();
+        let coedges: HashMap<_, _> = body.coedges.iter().map(|c| (&c.id, c)).collect();
+        for f in &body.faces {
+            for lid in f.outer_loop.iter().chain(&f.inner_loops) {
+                let l = loops.get(lid).ok_or_else(|| err("missing face loop"))?;
+                for id in &l.coedges {
+                    let c = coedges
+                        .get(id)
+                        .ok_or_else(|| err("missing coedge in loop"))?;
+                    if let PCurve2D::NurbsCurve {
+                        degree,
+                        knots,
+                        control_points,
+                        domain,
+                    } = &c.pcurve
+                    {
+                        check(
+                            matches!(f.surface, Surface3D::Plane { .. }),
+                            "explicit pcurve requires planar support",
+                        )?;
+                        let support = if let Some(s) = pre_surfaces.get(&f.id) {
+                            *s
+                        } else {
+                            let s = surface_entity(&mut w, &f.surface)?;
+                            pre_surfaces.insert(&f.id, s);
+                            s
+                        };
+                        let mut n = crate::NurbsCurve::new(
+                            *degree,
+                            knots.clone(),
+                            control_points
+                                .iter()
+                                .map(|q| {
+                                    crate::ControlPoint::new(
+                                        Vec3::new(q.position[0], q.position[1], 0.),
+                                        q.weight,
+                                    )
+                                })
+                                .collect(),
+                            false,
+                        )?;
+                        check(
+                            n.domain() == (domain.min, domain.max),
+                            "partial parameter trim unsupported",
+                        )?;
+                        if c.orientation == Orientation::Reversed {
+                            n = n.reverse();
+                        }
+                        let cv = write_curve(&mut w, &n, true)?;
+                        let def = w.put(format!("DEFINITIONAL_REPRESENTATION('',(#{cv}),#{ctx})"));
+                        let pc = w.put(format!("PCURVE('',#{support},#{def})"));
+                        edge_pcs.entry(&c.edge).or_default().push(pc);
+                    }
+                }
+            }
+        }
+    }
     for e in &body.edges {
         let line = match e.curve {
             Curve3D::Line { start, end } => {
@@ -1650,8 +1836,20 @@ fn encode_step(body: &BrepBodyV2, schema: StepSchema) -> R<String> {
                 let ax = w.axis(frame)?;
                 w.put(format!("CIRCLE('',#{ax},{})", real(radius)))
             }
-            Curve3D::NurbsCurve { ref curve } => write_curve(&mut w, curve)?,
+            Curve3D::NurbsCurve { ref curve } => write_curve(&mut w, curve, false)?,
             _ => return Err(err("unsupported edge curve")),
+        };
+        let line = if let Some(pcs) = edge_pcs.remove(&e.id) {
+            check(
+                (1..=2).contains(&pcs.len()),
+                "unsupported pcurve multiplicity",
+            )?;
+            w.put(format!(
+                "SURFACE_CURVE('',#{line},({}),.CURVE_3D.)",
+                refs(&pcs)
+            ))
+        } else {
+            line
         };
         es.insert(
             &e.id,
@@ -1686,7 +1884,11 @@ fn encode_step(body: &BrepBodyV2, schema: StepSchema) -> R<String> {
         );
     }
     for f in &body.faces {
-        let s = surface_entity(&mut w, &f.surface)?;
+        let s = if let Some(id) = pre_surfaces.get(&f.id) {
+            *id
+        } else {
+            surface_entity(&mut w, &f.surface)?
+        };
         let ol = f
             .outer_loop
             .as_ref()
