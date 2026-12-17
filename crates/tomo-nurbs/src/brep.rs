@@ -19,6 +19,7 @@ mod display;
 pub mod body;
 pub use body::body_command_json;
 pub mod placement;
+pub mod v2;
 pub mod profile;
 pub use prism_command::prism_command_json;
 pub use prism::{Prism, PrismError, PrismFace, PrismTopology};

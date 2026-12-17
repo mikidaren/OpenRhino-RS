@@ -1,0 +1,16 @@
+//! Versioned, analytic B-Rep interchange types.
+//!
+//! Geometry and topology use body-local f64 coordinates. Placement is
+//! independent of topology and of derived display geometry. Constructing
+//! or decoding a record does not certify its geometric or topological
+//! validity; validation belongs to the kernel operation that consumes it.
+
+mod error;
+mod types;
+
+pub use super::placement::RigidPlacement;
+pub use error::BrepV2Error;
+pub use types::*;
+
+#[cfg(test)]
+mod tests;
