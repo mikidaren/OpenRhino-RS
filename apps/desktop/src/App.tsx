@@ -9235,6 +9235,18 @@ export default function App() {
             break;
           }
           case "Mirror": {
+            if (viewportInteractionProfile() === "rhino") {
+              if ([...parsed.explicitOptions ?? []].some(key=>/^mode$/i.test(key))) {
+                log("error", "Mirror: Mode is not supported. Use Copy=Yes or Copy=No. Model unchanged.");
+                return;
+              }
+              const copy = [...parsed.rawArgs.matchAll(/(?:^|\s)copy\s*=\s*([^\s]*)/ig)].map((m) => m[1].toLowerCase());
+              if (copy.length > 1 || (copy.length && !/^(yes|no)$/.test(copy[0]))) {
+                log("error", "Mirror: use one Copy=Yes or Copy=No. Model unchanged.");
+                return;
+              }
+              if (copy[0] === "yes") mode = "copy";
+            }
             const pivot = vec(["Point", "Center", "Origin", "Pivot"], [0, 0, 0]);
             const normal = vec(["Normal", "PlaneNormal"], [0, 0, 1]);
             affine = { mirrorNormal: normal, pivot };
@@ -9335,6 +9347,9 @@ export default function App() {
             subdCagesRef.current, [...sources, ...childSources],
             [...baked.newIds, ...(childBaked?.newIds ?? [])], affine,
           ) : undefined,
+          ...(name === "Mirror" && mode === "copy"
+            ? { archPropsMap: copiedArchProps(archPropsMapRef.current, sources, baked.newIds) }
+            : {}),
           sceneMeshes: finalSceneMeshes,
           hiddenMeshIds: finalHiddenIds,
           selectedMeshIds: baked.newIds,
@@ -12951,7 +12966,12 @@ export default function App() {
       }
       /* Q-19B: inside a macro (`_Box; _SelAll`) no segment may stall on the
          interactive prompt — run it with explicit (default) args instead. */
-      const copyOnly = parsed.spec.name === "Scale1D" && /^copy\s*=\s*(yes|no)$/i.test(parsed.rawArgs);
+      const rhinoMirror = parsed.spec.name === "Mirror" && viewportInteractionProfile() === "rhino";
+      const copyOnly = (parsed.spec.name === "Scale1D" || rhinoMirror) && /^copy\s*=\s*(yes|no)$/i.test(parsed.rawArgs);
+      if (inMacro && rhinoMirror && copyOnly) {
+        log("error", "Mirror: specify the plane in a macro; no geometry changed.");
+        return;
+      }
       const toExecute = inMacro ? { ...parsed, hasExplicitArgs: true, inMacro:true }
         : copyOnly ? { ...parsed, hasExplicitArgs: false } : parsed;
       lastExecutedRef.current = { ...toExecute, options: { ...toExecute.options } };
