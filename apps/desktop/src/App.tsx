@@ -416,6 +416,7 @@ import { resolveBlueprintBake } from "./core/blueprint/bakeOwnership";
 import { useBlueprintRuntime } from "./app/useBlueprintRuntime";
 import { useRhinoOptions } from "./app/useRhinoOptions";
 import { createModelOptionsRef,optionsWithModelUnits,prepareModelOptionsUiChange } from "./app/modelUnits";
+import { readPreselectedLineLength } from "./app/rhino/preselectedLineLength";
 
 /* ------------------------------------------------------------------ */
 /* NamedView camera bookmarks (Rhino 9 `NamedView`)                    */
@@ -5641,6 +5642,32 @@ export default function App() {
       if (["Copy","Delete","Group","AddToGroup","Block","Move","Rotate","Scale","Scale1D","Scale2D","Mirror","Twist",
            "Array","ArrayLinear","ArrayPolar","ChangeLayer","ChangeToCurrentLayer","SetMaterial"].includes(name) &&
           refuseRectangleLegacyEdit(name,[...selectedMeshIdsRef.current,...(subObjectRef.current?[subObjectRef.current.meshId]:[])])) return;
+      if (name === "Length" && viewportInteractionProfile() === "rhino") {
+        const zh = rhinoOptionsRef.current.appearance.language === "zh-CN";
+        if (parsed.inMacro || parsed.hasExplicitArgs) {
+          log("info", zh ? "Length：先选中一条直线，再单独运行 Length；仅使用文档单位，不接受参数。"
+            : "Length: preselect one Line and run Length without arguments. The result uses document units.");
+          return;
+        }
+        const picked = selectedCurveIdsRef.current;
+        const otherSelection = !!(selectedMeshIdsRef.current.length || subObjectRef.current || physicalEdgeRef.current.length ||
+          nativeSubDSelectionRef.current.length || selectedAnnotationIdRef.current || selectedLightIdRef.current ||
+          selectedClippingSectionIdRef.current || groupEditCtxRef.current);
+        const measurement = readPreselectedLineLength(picked, otherSelection, resolveSelectedCurves);
+        if (measurement.kind === "measured") {
+          log("result", `Length ${measurement.name}: ${formatMeasurement(measurement.metres, 1, rhinoOptionsRef.current.units)}`);
+        } else if (measurement.kind === "unavailable") {
+          log("info", zh ? "Length：所选直线已隐藏、锁定或不存在。请重新选择。"
+            : "Length: the selected Line is unavailable. Select a visible, unlocked Line again.");
+        } else if (measurement.kind === "unsupported") {
+          log("info", zh ? "Length：仅支持由两个不同端点定义的开放直线。"
+            : "Length: only an open Line with two distinct, finite endpoints is supported.");
+        } else {
+          log("info", zh ? "Length：先只选中一条可见且未锁定的直线，再运行 Length。"
+            : "Length: first select one visible, unlocked Line on its own, then run Length.");
+        }
+        return;
+      }
       const pendingEditCurrent = () => !pending || (!pending.cancelled && pending.session === documentStore.session);
       // Read live document references only for commands that replace mesh inputs.
       // Selection-only compatibility commands bypass commit (no Undo).
