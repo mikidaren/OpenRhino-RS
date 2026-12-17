@@ -45,6 +45,7 @@ export interface RhinoTopToolbarProps {
 
 export interface RhinoLeftSidebarProps {
   activeCommand: string | null;
+  onRunPrimaryBox?: () => void;
   onRunCommand: (cmd: string) => void;
   language?: AppLanguage;
 }
@@ -559,6 +560,7 @@ export function RhinoLeftSidebar(props: RhinoLeftSidebarProps): JSX.Element {
                     longPressFired.current = false;
                     return;
                   }
+                  if (slot.primary === "Box" && props.onRunPrimaryBox) { closeFlyout(); props.onRunPrimaryBox(); return; }
                   runSlotCommand(slot.primary);
                 }}
               >

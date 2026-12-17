@@ -47,6 +47,7 @@ export type CanonicalReply = Envelope & (
 );
 
 export function isCanonicalKernelEnabled() { return __CANONICAL_KERNEL__; }
+export function isCanonicalArchiveReadEnabled() { return isCanonicalKernelEnabled() || __CANONICAL_ARCHIVE_READ__; }
 const call = kernelWorker(() => new Worker(new URL("./canonical.worker.ts", import.meta.url), { type: "module" }));
 
 function expected(req: CanonicalRequest): [string, CanonicalPlane] {
@@ -120,12 +121,20 @@ export async function runCanonical(request: CanonicalRequest | SplitRequest | Pl
   signal?: AbortSignal): Promise<CanonicalReply | SplitReply | PlanarStepReply> {
   const fail = (error: string): Extract<CanonicalReply, { ok: false }> => ({ protocolVersion: 1, unit: "m", ok: false, error });
   if (signal?.aborted) return fail("cancelled");
-  if (!isCanonicalKernelEnabled()) return fail("kernelUnavailable");
+  const authoring = isCanonicalKernelEnabled();
+  if (!authoring && (request.op !== "read" || !isCanonicalArchiveReadEnabled())) return fail("kernelUnavailable");
   let input: string;
+  let sentArchiveRead: Extract<CanonicalRequest,{op:"read"}> | undefined;
   let sentStep: PlanarStepRequest | undefined;
   try {
     input = JSON.stringify(request);
     if (!input || new TextEncoder().encode(input).length > 4 * 1024 * 1024) return fail("invalidRequest");
+    if (!authoring) {
+      // Gate the actual wire operation, not only the source object's property.
+      const sent = JSON.parse(input);
+      if (sent?.op !== "read") return fail("invalidRequest");
+      sentArchiveRead = sent;
+    }
     if (request.op === "exportPlanarStep") {
       const sent: PlanarStepRequest = JSON.parse(input);
       if (sent.op !== request.op || !singleStepInput(sent)) return fail("invalidRequest");
@@ -153,7 +162,7 @@ export async function runCanonical(request: CanonicalRequest | SplitRequest | Pl
       if (reply.ok === false && typeof reply.error === "string") return fail(reply.error);
       if (reply.ok === true) {
         if (sentStep) return matchesStep(sentStep, reply) ? reply : fail("invalidKernelReply");
-        const sent: CanonicalRequest | SplitRequest = JSON.parse(input);
+        const sent: CanonicalRequest | SplitRequest = sentArchiveRead ?? JSON.parse(input);
         if (sent.op === "splitThickness") {
           if (matchesSplit(sent,reply,matches)) return reply;
         } else if (sent.op === "resizeFace") {

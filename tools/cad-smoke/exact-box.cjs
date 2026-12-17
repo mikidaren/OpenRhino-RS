@@ -149,6 +149,10 @@ const { chromium } = require("playwright-core"), fs = require('fs'), assert = re
                 await require("./front-exact.cjs")({p,run,save,open,canvas,wait,cmd,assert});
                 assert.deepEqual(errors,[]);await p.close();return;
             }
+            if(!disabled && process.env.PIERCED_SIDE_ONLY==="1") {
+                await require("./pierced-side-exact.cjs")({p,run,save,open,canvas,wait,cmd,assert});
+                assert.deepEqual(errors,[]);await p.close();return;
+            }
             if(process.env.HOLES_ONLY==="1") {
                 await require("./holes-exact.cjs")({p,run,save,open,canvas,wait,cmd,assert,disabled});
                 assert.deepEqual(errors,[]);

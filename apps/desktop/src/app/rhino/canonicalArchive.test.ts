@@ -5,7 +5,7 @@ import {serializeTomo3DProject,deserializeTomo3DProject} from "../../core/projec
 import type {CanonicalBody} from "../../api/canonicalKernel";
 import {restoreExact} from "./prismPilot";
 
-vi.mock("../../api/canonicalKernel",()=>({isCanonicalKernelEnabled:()=>false,runCanonical:vi.fn()}));
+vi.mock("../../api/canonicalKernel",()=>({isCanonicalArchiveReadEnabled:()=>false,isCanonicalKernelEnabled:()=>false,runCanonical:vi.fn()}));
 
 // Only the loader boundary is under test. Browser smoke uses real Rust graphs.
 const id="sample";

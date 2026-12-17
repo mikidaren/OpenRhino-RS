@@ -80,3 +80,45 @@ desktop generated bindings with **non-handle** WASM. No dev server or App
 build is needed. Use a separate checkout if actively testing handle builds.
 Compare GATE stage times from a clean target and a repeated run; these
 exclude tool installation. This does not test Tauri, handles or UI gestures.
+
+### Production artifact cold Open (optional)
+
+This app-level gate complements (does not replace) `scripts/test-canonical.mjs`.
+It opens synthetic v5 and v9 projects in a real Chromium production artifact served at
+the same `/OpenRhino-RS/` base as Pages and Studio. Only the canonical archive reader is enabled. Expert and ordinary authoring opt-ins stay off.
+
+In an isolated checkout with the prerequisites above, use the existing build
+commands. The paths below are example absolute directory names:
+
+```sh
+export VITE_BASE_URL=/OpenRhino-RS/
+export VITE_PRISM_WASM=0 VITE_CANONICAL_KERNEL=0 VITE_CANONICAL_HANDLES=0 VITE_EXACT_LIVE_DRAG=0
+export VITE_EXACT_STEP=0 VITE_TOMO_CANONICAL_BOX_BUILD=0
+cargo build --manifest-path tools/kernel-smoke/Cargo.toml --locked --release --features app
+(cd apps/desktop && node scripts/build-kernel.mjs)
+VITE_CANONICAL_ARCHIVE_READ=0 npm --prefix apps/desktop run build -- --outDir /tmp/tomo-exact-off
+VITE_CANONICAL_ARCHIVE_READ=1 npm --prefix apps/desktop run build -- --outDir /tmp/tomo-exact-on
+```
+
+Serve those immutable dist directories at `/OpenRhino-RS/` on two loopback
+ports with JavaScript and `application/wasm` MIME types (for example, Python
+`http.server` with each dist directory symlinked as `OpenRhino-RS` beneath a
+separate static root). With those ports and the existing Chromium/Playwright
+prerequisites:
+
+```sh
+node tools/cad-smoke/exact-production-open.cjs ENABLED_PORT DEFAULT_PORT
+```
+
+The gate checks that startup, rejected expert ExactBox, ordinary Box and Save
+create no canonical Worker and fetch no canonical WASM. Cold Open loads the Rust kernel on demand, preserves the
+native-seeded exact owner and unrelated ordinary mesh, and regenerates a
+deliberately displaced display mesh rather than trusting it. The exact-disabled
+build and the exact-enabled build with its WASM fetch denied must keep the
+original project intact. This is not a deployment, Tauri UI test, general B-Rep
+coverage, or activation of ordinary exact modeling.
+
+The archive flag is a build setting, not a read-only document UI or a new user
+preference. Canonical migration, construction, resize, translation, session
+handles and STEP remain opt-in. Existing document ownership operations retain
+their own guards. A v8 file still needs its existing retained-CAD capability.

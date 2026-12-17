@@ -36,6 +36,13 @@ pub(super) struct Trace<'a> {
 }
 
 impl Trace<'_> {
+    pub(super) fn singly_pierced_cap(&self) -> Option<(&[[f64; 2]], &[[f64; 2]])> {
+        match self.top.as_slice() {
+            [outer, hole] => Some((outer, hole)),
+            _ => None,
+        }
+    }
+
     // Directed loop starts were resolved from oriented coedges by trace().
     pub(super) fn simple_rings(&self) -> impl Iterator<Item = (&str, Option<&[Point]>)> + '_ {
         self.faces.iter().map(|f| {
