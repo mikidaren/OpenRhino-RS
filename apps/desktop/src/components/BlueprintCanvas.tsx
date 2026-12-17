@@ -66,7 +66,6 @@ import {
 /* The shared browser reader lazy-loads the runtime importer on file choice. */
 import { readGrasshopperFile } from "../app/readGrasshopperFile";
 import { ghImportNotice } from "../core/blueprint/ghImportNotice";
-import type { GhImportResult } from "../core/blueprint/ghImport";
 
 /* ------------------------------------------------------------------ */
 /* Constants                                                           */
@@ -1221,7 +1220,7 @@ export interface BlueprintCanvasProps {
      dropping it on the canvas. When provided, the parent owns applying
      the result (graph + comment groups + immediate compile); otherwise
      the canvas applies it locally through onGraphChange/onCompile. */
-  onGrasshopperImported?: (result: GhImportResult) => void;
+  onImportGrasshopperFile?: (file: File) => Promise<boolean>;
 }
 
 type DragState =
@@ -2392,23 +2391,21 @@ export default function BlueprintCanvas(props: BlueprintCanvasProps) {
 
   /* Q-23B: lazy Grasshopper import — the ghImport module (gzinflate +
      mapping tables) only loads when a file is actually picked/dropped, so
-     it stays out of the entry chunk. The parent (App) owns applying the
-     result when onGrasshopperImported is supplied; otherwise apply it
-     locally and compile immediately (App's onGraphChange syncs its graph
-     ref synchronously, so onCompile sees the imported graph). */
+     it stays out of the entry chunk. Delegate the actual File so App can
+     reserve the document before the first asynchronous read. */
   const importGhFile = useCallback(
     async (file: File) => {
+      if (props.onImportGrasshopperFile) {
+        await props.onImportGrasshopperFile(file);
+        return;
+      }
       try {
         const ghResult = await readGrasshopperFile(file);
         setGhImportNote(ghImportNotice(ghResult, language === "zh-CN") ??
           `${ghResult.graph.name}: ${ghResult.mappedCount} mapped`);
-        if (props.onGrasshopperImported) {
-          props.onGrasshopperImported(ghResult);
-        } else {
-          onGraphChangeRef.current(ghResult.graph);
-          setCommentGroups(ghResult.commentGroups);
-          void onCompile();
-        }
+        onGraphChangeRef.current(ghResult.graph);
+        setCommentGroups(ghResult.commentGroups);
+        void onCompile();
       } catch (err) {
         setGhImportNote(
           `Import .gh/.ghx failed for ${file.name}: ${err instanceof Error ? err.message : String(err)}`,
@@ -2416,7 +2413,7 @@ export default function BlueprintCanvas(props: BlueprintCanvasProps) {
       }
     },
     // eslint-disable-next-line react-hooks/exhaustive-deps
-    [onCompile, setCommentGroups, language],
+    [onCompile, setCommentGroups, language, props.onImportGrasshopperFile],
   );
 
   /* Q-29B2b: lazy Grasshopper .ghx export — ghExport (mapping tables + XML
