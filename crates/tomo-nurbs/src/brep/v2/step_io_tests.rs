@@ -1181,3 +1181,72 @@ fn planar_finite_arc_reversed_face_keeps_same_model_and_opposite_coedge() {
         assert_eq!(read_step(&step).unwrap(), b);
     }
 }
+
+#[test]
+fn normal_quarter_wedge_roundtrips_bounded_sweep_charts_and_caps() {
+    use super::super::sweep_extrude::{create_extrude_profile, PlanarProfile, ProfileSegment};
+    let r = 3.;
+    let p = PlanarProfile {
+        frame: Plane::xy(),
+        outer: vec![
+            ProfileSegment::Line {
+                start: [0., 0.],
+                end: [r, 0.],
+            },
+            ProfileSegment::Arc {
+                center: [0., 0.],
+                radius: r,
+                start_angle: 0.,
+                sweep_angle: std::f64::consts::FRAC_PI_2,
+            },
+            ProfileSegment::Line {
+                start: [0., r],
+                end: [0., 0.],
+            },
+        ],
+        holes: vec![],
+    };
+    let b = create_extrude_profile(
+        BodyId("Normal quarter".into()),
+        &p,
+        Vec3::new(0., 0., 4.),
+        1e-9,
+    )
+    .unwrap();
+    let v = std::f64::consts::PI * r * r;
+    for ap in [StepSchema::Ap214, StepSchema::Ap242] {
+        let s = write_step(&b, ap).unwrap();
+        assert_eq!(s.matches("=SURFACE_OF_LINEAR_EXTRUSION(").count(), 1);
+        assert_eq!(s.matches("=PCURVE(").count(), 6);
+        assert_eq!(s.matches("=CLOSED_SHELL(").count(), 1);
+        let back = read_step(&s).unwrap();
+        assert_eq!(back, b);
+        let m = super::super::measure::measure(&back).unwrap();
+        assert!((m.volume - v).abs() < 1e-11);
+        let extension = s.replacen(
+            "PARAMETRIC_REPRESENTATION_CONTEXT()",
+            "PARAMETRIC_REPRESENTATION_CONTEXT(3)",
+            1,
+        );
+        assert!(read_step(&extension).is_err());
+        let d = parse(&s).unwrap();
+        let id = d.unique("SURFACE_OF_LINEAR_EXTRUSION").unwrap();
+        let a = d.args(id, "SURFACE_OF_LINEAR_EXTRUSION", 3).unwrap();
+        let v = a[2].id().unwrap();
+        let line = s
+            .lines()
+            .find(|l| l.starts_with(&format!("#{v}=VECTOR(")))
+            .unwrap();
+        let wrong = s.replace(line, &line.replace(",4.)", ",8.)"));
+        assert_ne!(wrong, s);
+        assert!(read_step(&wrong).is_err());
+    }
+    for delta in [Vec3::new(0.75, -0.5, 4.), Vec3::new(0., 0., -4.)] {
+        let n = create_extrude_profile(BodyId("out of scope".into()), &p, delta, 1e-9).unwrap();
+        super::super::validate::validate(&n, 1e-9).unwrap();
+        assert!(matches!(
+            write_step(&n, StepSchema::Ap242),
+            Err(BrepV2Error::UnsupportedInterchange(_))
+        ));
+    }
+}

@@ -157,7 +157,35 @@ fn relative_properties(b: &BrepBodyV2, t: f64) -> Result<MassProperties, BrepV2E
                         None => tensor_shell(b),
                     };
                 }
-                Surface3D::ExtrudedSurface { displacement, .. } => return swept(b, displacement),
+                Surface3D::ExtrudedSurface { .. } => {
+                    // A line extrusion is itself planar; a valid chart
+                    // may interchange its along-cap and axial axes. Only
+                    // a circular support witnesses the cap separation.
+                    let (wall, direction) = b
+                        .faces
+                        .iter()
+                        .find_map(|wall| match wall.surface {
+                            Surface3D::ExtrudedSurface {
+                                profile: Curve3D::Arc { .. } | Curve3D::Circle { .. },
+                                displacement,
+                            } => Some((wall, displacement)),
+                            _ => None,
+                        })
+                        .ok_or_else(|| unsupported("measure", "no circular swept wall witness"))?;
+                    // validate matches the complete v-boundaries to the
+                    // paired cap trims and proves common rail translation.
+                    // direction is dS/dv, not the cap-to-cap vector; its
+                    // sign simply selects which cap is the start section.
+                    let sweep = direction * (wall.domain.v.max - wall.domain.v.min);
+                    let length = sweep.length();
+                    if !length.is_finite() || length <= 0. {
+                        return Err(BrepV2Error::UnsupportedDegeneracy {
+                            operation: "measure",
+                            reason: "complete sweep displacement is not representable".into(),
+                        });
+                    }
+                    return swept(b, sweep);
+                }
                 Surface3D::Cylinder { frame, radius } => {
                     return axial(b, frame, radius, f.domain.v.min, f.domain.v.max, false)
                 }

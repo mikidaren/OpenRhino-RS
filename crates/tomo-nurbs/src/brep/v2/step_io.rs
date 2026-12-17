@@ -963,6 +963,10 @@ enum StepTrim2d {
         center: [f64; 2],
         radius: f64,
     },
+    SweepLine {
+        start: [f64; 2],
+        end: [f64; 2],
+    },
     FiniteArc {
         center: [f64; 2],
         radius: f64,
@@ -1064,12 +1068,160 @@ fn use_finite_arc(
     })
 }
 
+fn trimmed_line_refs(d: &Data, id: u64) -> R<([u64; 2], u64)> {
+    let a = d.args(id, "TRIMMED_CURVE", 6)?;
+    check(
+        a[4].sense()? == Orientation::Forward && a[5].atom()? == ".CARTESIAN.",
+        "swept generator requires forward CARTESIAN line trims",
+    )?;
+    let refs = |v: &Val| -> R<u64> {
+        let p = v.refs()?;
+        let [n] = p.as_slice() else {
+            return Err(err("line trim requires one Cartesian point per end"));
+        };
+        Ok(*n)
+    };
+    let basis = a[1].id()?;
+    let l = d.args(basis, "LINE", 3)?;
+    check(
+        d.args(l[2].id()?, "VECTOR", 3)?[2].real()? > 0.,
+        "nonpositive line speed",
+    )?;
+    Ok(([refs(&a[2])?, refs(&a[3])?], basis))
+}
+fn chart_line(d: &Data, id: u64) -> R<([f64; 2], [f64; 2])> {
+    let ([p, q], basis) = trimmed_line_refs(d, id)?;
+    let (start, end) = (
+        pair(d, p, "CARTESIAN_POINT")?,
+        pair(d, q, "CARTESIAN_POINT")?,
+    );
+    let l = d.args(basis, "LINE", 3)?;
+    let anchor = pair(d, l[1].id()?, "CARTESIAN_POINT")?;
+    let v = d.args(l[2].id()?, "VECTOR", 3)?;
+    let dir = pair(d, v[1].id()?, "DIRECTION")?;
+    let delta = [end[0] - start[0], end[1] - start[1]];
+    let axis = if delta[0] > 0. && delta[1] == 0. {
+        0
+    } else if delta[1] > 0. && delta[0] == 0. {
+        1
+    } else {
+        return Err(err(
+            "swept chart line must be positive horizontal or vertical",
+        ));
+    };
+    check(
+        start == anchor && dir[axis] > 0. && dir[1 - axis] == 0.,
+        "swept chart endpoints disagree with their line basis",
+    )?;
+    Ok((start, end))
+}
+fn put_trimmed_line(w: &mut Writer, basis: u64, start: u64, end: u64) -> u64 {
+    w.put(format!(
+        "TRIMMED_CURVE('',#{basis},(#{start}),(#{end}),.T.,.CARTESIAN.)"
+    ))
+}
+fn put_chart_line(w: &mut Writer, start: [f64; 2], end: [f64; 2]) -> R<u64> {
+    let du = end[0] - start[0];
+    let dv = end[1] - start[1];
+    check(
+        start.into_iter().chain(end).all(f64::is_finite)
+            && ((du > 0. && dv == 0.) || (dv > 0. && du == 0.)),
+        "unsupported swept chart segment",
+    )?;
+    let p = w.put(format!(
+        "CARTESIAN_POINT('',({},{}))",
+        real(start[0]),
+        real(start[1])
+    ));
+    let q = w.put(format!(
+        "CARTESIAN_POINT('',({},{}))",
+        real(end[0]),
+        real(end[1])
+    ));
+    let dir = w.put(if du > 0. {
+        "DIRECTION('',(1.,0.))"
+    } else {
+        "DIRECTION('',(0.,1.))"
+    });
+    let v = w.put(format!("VECTOR('',#{dir},{})", real(du.max(dv))));
+    let l = w.put(format!("LINE('',#{p},#{v})"));
+    Ok(put_trimmed_line(w, l, p, q))
+}
+fn normal_quarter(angles: ParameterRange, frame: Plane, delta: Vec3) -> R<f64> {
+    let height = delta.dot(frame.normal);
+    check(
+        angles.min == 0.
+            && angles.max == std::f64::consts::FRAC_PI_2
+            && height.is_finite()
+            && height > 0.
+            && delta == frame.normal * height,
+        "swept STEP profile admits only a nonperiodic outward normal quarter-circle",
+    )?;
+    Ok(height)
+}
+fn swept_support(
+    d: &Data,
+    id: u64,
+    scale: f64,
+    uv: impl Iterator<Item = ([f64; 2], [f64; 2])>,
+) -> R<Surface3D> {
+    let a = d.args(id, "SURFACE_OF_LINEAR_EXTRUSION", 3)?;
+    let circle = d.args(a[1].id()?, "CIRCLE", 3)?;
+    let frame = d.frame(circle[1].id()?, scale)?;
+    let radius = circle[2].real()? * scale;
+    let vec = d.args(a[2].id()?, "VECTOR", 3)?;
+    let mag = vec[2].real()? * scale;
+    check(
+        radius.is_finite() && radius > 0. && mag.is_finite() && mag > 0.,
+        "invalid extruded circle radius or magnitude",
+    )?;
+    let dir = d.triple(vec[1].id()?, "DIRECTION")?.normalize();
+    // The source vector direction and magnitude are both authoritative; no
+    // inference from the millimetre model coordinates or a cylindrical axis.
+    check(
+        dir == frame.normal,
+        "skew or reversed extrusion unsupported",
+    )?;
+    let displacement = dir * mag;
+    let angles = ParameterRange {
+        min: 0.,
+        max: std::f64::consts::FRAC_PI_2,
+    };
+    normal_quarter(angles, frame, displacement)?;
+    let mut flags = [false; 4];
+    let allowed = [
+        ([0., 0.], [angles.max, 0.]),
+        ([angles.max, 0.], [angles.max, 1.]),
+        ([0., 1.], [angles.max, 1.]),
+        ([0., 0.], [0., 1.]),
+    ];
+    for p in uv {
+        let k = allowed
+            .iter()
+            .position(|x| *x == p)
+            .ok_or_else(|| err("explicit swept chart is not the normal quarter rectangle"))?;
+        check(!flags[k], "duplicate swept chart side")?;
+        flags[k] = true;
+    }
+    check(flags.into_iter().all(|f| f), "incomplete swept chart")?;
+    Ok(Surface3D::ExtrudedSurface {
+        profile: Curve3D::Arc {
+            frame,
+            radius,
+            angles,
+        },
+        displacement,
+    })
+}
+
 fn read_pcurve(d: &Data, id: u64, scale: f64) -> R<(u64, StepTrim2d)> {
     let pc = d.args(id, "PCURVE", 3)?;
     let surf = pc[1].id()?;
     let surf_kind = d.get(surf)?;
     check(
-        surf_kind.is("PLANE") || surf_kind.is("CYLINDRICAL_SURFACE"),
+        surf_kind.is("PLANE")
+            || surf_kind.is("CYLINDRICAL_SURFACE")
+            || surf_kind.is("SURFACE_OF_LINEAR_EXTRUSION"),
         "unsupported explicit chart support",
     )?;
     let rep = d.args(pc[2].id()?, "DEFINITIONAL_REPRESENTATION", 3)?;
@@ -1112,6 +1264,10 @@ fn read_pcurve(d: &Data, id: u64, scale: f64) -> R<(u64, StepTrim2d)> {
             anchor: [u, v * scale],
             axis,
         }
+    } else if surf_kind.is("SURFACE_OF_LINEAR_EXTRUSION") {
+        // U is radians and V is a dimensionless displacement multiplier.
+        let (start, end) = chart_line(d, items[0])?;
+        StepTrim2d::SweepLine { start, end }
     } else if cv.is("CIRCLE") {
         let (center, radius) = chart_circle(d, items[0], scale)?;
         StepTrim2d::PlanarCircle { center, radius }
@@ -1417,6 +1573,32 @@ fn surface_entity(w: &mut Writer, s: &Surface3D) -> R<u64> {
     if let Surface3D::NurbsSurface { surface } = s {
         return spline_entity(w, surface);
     }
+    if let Surface3D::ExtrudedSurface {
+        profile,
+        displacement,
+    } = s
+    {
+        let Curve3D::Arc {
+            frame,
+            radius,
+            angles,
+        } = profile
+        else {
+            return Err(err("normal wedge requires actual analytic ARC profile"));
+        };
+        let height = normal_quarter(*angles, *frame, *displacement)?;
+        check(
+            radius.is_finite() && *radius > 0.,
+            "invalid swept-circle radius",
+        )?;
+        let ax = w.axis(*frame)?;
+        let circle = w.put(format!("CIRCLE('',#{ax},{})", real(*radius)));
+        let dir = w.triple("DIRECTION", frame.normal)?;
+        let vector = w.put(format!("VECTOR('',#{dir},{})", real(height)));
+        return Ok(w.put(format!(
+            "SURFACE_OF_LINEAR_EXTRUSION('',#{circle},#{vector})"
+        )));
+    }
     let (frame, kind, params) = match s {
         Surface3D::Plane { frame } => (*frame, "PLANE", String::new()),
         Surface3D::Cylinder { frame, radius } => {
@@ -1540,6 +1722,16 @@ pub fn read_step(text: &str) -> R<BrepBodyV2> {
     let mut explicit: HashMap<(u64, u64), Vec<StepTrim2d>> = HashMap::new();
     let mut analytic_edges = BTreeSet::new();
     let mut arc_edges = BTreeSet::new();
+    let mut sweep_edges = BTreeSet::new();
+    let sweep_count =
+        d.0.values()
+            .filter(|x| x.is("SURFACE_OF_LINEAR_EXTRUSION"))
+            .count();
+    let wedge = sweep_count == 1 && !open && shell[1].refs()?.len() == 5;
+    check(
+        sweep_count == 0 || wedge,
+        "swept STEP support requires one closed quarter wedge",
+    )?;
     let mut seam_wrappers = BTreeSet::new();
     let mut associated_ids = BTreeSet::new();
     let mut wrappers = BTreeSet::new();
@@ -1567,6 +1759,7 @@ pub fn read_step(text: &str) -> R<BrepBodyV2> {
                 let mut groups = BTreeSet::new();
                 let mut analytic_count = 0;
                 let mut finite_count = 0;
+                let mut sweep_trim_count = 0;
                 let mut all_cylinder = true;
                 let mut masters = Vec::new();
                 for id in pcs {
@@ -1574,7 +1767,9 @@ pub fn read_step(text: &str) -> R<BrepBodyV2> {
                     let (surface, actual) = read_pcurve(&d, id, scale)?;
                     let cylindrical = matches!(&actual, StepTrim2d::CylinderLine { .. });
                     let finite = matches!(&actual, StepTrim2d::FiniteArc { .. });
-                    let analytic = !finite && !matches!(&actual, StepTrim2d::Spline(_));
+                    let sweep = matches!(&actual, StepTrim2d::SweepLine { .. });
+                    let analytic = !finite && !sweep && !matches!(&actual, StepTrim2d::Spline(_));
+                    sweep_trim_count += usize::from(sweep);
                     finite_count += usize::from(finite);
                     masters.push(cylindrical);
                     analytic_count += usize::from(analytic);
@@ -1582,10 +1777,24 @@ pub fn read_step(text: &str) -> R<BrepBodyV2> {
                     groups.insert(surface);
                     explicit.entry((i, surface)).or_default().push(actual);
                 }
-                if finite_count > 0 {
-                    check(open && !seam && finite_count==1 && masters.len()==1
-                        && shell[1].refs()?.len()==1,
-                        "finite arc requires one model curve and one explicit planar use on a single open face")?;
+                if sweep_trim_count > 0 {
+                    check(
+                        wedge
+                            && !seam
+                            && sweep_trim_count == 1
+                            && finite_count <= 1
+                            && masters.len() == finite_count + 1
+                            && groups.len() == masters.len()
+                            && sc[3].atom()? == ".CURVE_3D.",
+                        "invalid explicit swept wedge curve associations",
+                    )?;
+                    sweep_edges.insert(i);
+                    if finite_count == 1 {
+                        arc_edges.insert(i);
+                    }
+                } else if finite_count > 0 {
+                    check(open && !seam && finite_count==1 && masters.len()==1 && shell[1].refs()?.len()==1,
+                       "finite arc requires a single proper planar sheet or a bounded normal wedge")?;
                     arc_edges.insert(i);
                 } else if analytic_count > 0 {
                     check(
@@ -1652,6 +1861,26 @@ pub fn read_step(text: &str) -> R<BrepBodyV2> {
                     },
                     angles,
                 )
+            } else if sweep_edges.contains(&i) {
+                let ([p, q], basis) = trimmed_line_refs(&d, gid)?;
+                let (p, q) = (
+                    d.triple(p, "CARTESIAN_POINT")? * scale,
+                    d.triple(q, "CARTESIAN_POINT")? * scale,
+                );
+                let l = d.args(basis, "LINE", 3)?;
+                let anchor = d.triple(l[1].id()?, "CARTESIAN_POINT")? * scale;
+                let v = d.args(l[2].id()?, "VECTOR", 3)?;
+                let dir = d.triple(v[1].id()?, "DIRECTION")?.normalize();
+                check(
+                    s != e
+                        && p == start.position
+                        && q == end.position
+                        && p == anchor
+                        && a[4].sense()? == Orientation::Forward
+                        && dir.distance((q - p).normalize()) <= 1e-12,
+                    "trimmed generator does not agree with its two topological endpoints",
+                )?;
+                (Curve3D::Line { start: p, end: q }, UNIT)
             } else if d.get(gid)?.is("CIRCLE") {
                 let c = d.args(gid, "CIRCLE", 3)?;
                 let frame = d.frame(c[1].id()?, scale)?;
@@ -1736,7 +1965,34 @@ pub fn read_step(text: &str) -> R<BrepBodyV2> {
     let mut face_ids = Vec::new();
     for fi in shell[1].refs()? {
         let a = d.args(fi, "ADVANCED_FACE", 4)?;
-        let surface = support(&d, a[2].id()?, scale)?;
+        let surface_id = a[2].id()?;
+        let is_sweep = d.get(surface_id)?.is("SURFACE_OF_LINEAR_EXTRUSION");
+        let surface = if is_sweep {
+            swept_support(
+                &d,
+                surface_id,
+                scale,
+                explicit
+                    .iter()
+                    .filter(|((_, sf), _)| *sf == surface_id)
+                    .flat_map(|(_, v)| v.iter())
+                    .filter_map(|p| match p {
+                        StepTrim2d::SweepLine { start, end } => Some((*start, *end)),
+                        _ => None,
+                    }),
+            )?
+        } else {
+            support(&d, surface_id, scale)?
+        };
+        if wedge {
+            check(
+                matches!(
+                    surface,
+                    Surface3D::Plane { .. } | Surface3D::ExtrudedSurface { .. }
+                ),
+                "mixed unsupported quarter wedge supports",
+            )?;
+        }
         let face_sense = a[3].sense()?;
         let mut outer = None;
         let mut inner = vec![];
@@ -1807,6 +2063,15 @@ pub fn read_step(text: &str) -> R<BrepBodyV2> {
                             use_finite_arc(*center, *radius, *angles, e, &surface, orientation)?;
                         explicit.remove(&key);
                         value
+                    } else if let [StepTrim2d::SweepLine { start, end }] = pcs.as_slice() {
+                        check(is_sweep, "swept chart attached to a different support")?;
+                        let value = if orientation == Orientation::Forward {
+                            linear(*start, *end)
+                        } else {
+                            linear(*end, *start)
+                        };
+                        explicit.remove(&key);
+                        value
                     } else {
                         // The full closed cylindrical patch has a unique
                         // directed UV rectangle. Its incident cap rings fix
@@ -1828,7 +2093,7 @@ pub fn read_step(text: &str) -> R<BrepBodyV2> {
                     }
                 } else {
                     check(
-                        !analytic_edges.contains(&ei) && !arc_edges.contains(&ei),
+                        !analytic_edges.contains(&ei) && !arc_edges.contains(&ei) && !is_sweep,
                         "missing explicit surface association on wrapped analytic edge",
                     )?;
                     trim(&surface, e, orientation, face_sense)?
@@ -2000,6 +2265,7 @@ pub fn read_step(text: &str) -> R<BrepBodyV2> {
     }
     for (k, n) in [
         ("SURFACE_CURVE", wrappers.len()),
+        ("SURFACE_OF_LINEAR_EXTRUSION", usize::from(wedge)),
         ("PCURVE", associated_ids.len()),
         ("SEAM_CURVE", seam_wrappers.len()),
         ("ADVANCED_FACE", faces.len()),
@@ -2160,9 +2426,18 @@ fn encode_step(body: &BrepBodyV2, schema: StepSchema) -> R<String> {
         .edges
         .iter()
         .any(|e| matches!(e.curve, Curve3D::Arc { .. }));
+    let swept = body
+        .faces
+        .iter()
+        .filter(|f| matches!(f.surface, Surface3D::ExtrudedSurface { .. }))
+        .count();
+    let wedge = !open
+        && body.faces.len() == 5
+        && swept == 1
+        && body.faces.iter().all(|f| f.inner_loops.is_empty());
     check(
-        !has_arc || (open && body.faces.len() == 1),
-        "finite arcs only supported on a single proper planar sheet",
+        (swept == 0 && (!has_arc || (open && body.faces.len() == 1))) || (wedge && has_arc),
+        "finite arcs require one proper planar sheet or a normal quarter wedge",
     )?;
     if has_arc
         || body
@@ -2184,7 +2459,31 @@ fn encode_step(body: &BrepBodyV2, schema: StepSchema) -> R<String> {
                     let e = edges
                         .get(&c.edge)
                         .ok_or_else(|| err("missing edge in coedge"))?;
-                    if matches!(e.curve, Curve3D::Arc { .. }) {
+                    if matches!(f.surface, Surface3D::ExtrudedSurface { .. }) {
+                        let PCurve2D::Line { start, end, domain } = c.pcurve else {
+                            return Err(err(
+                                "extrusion wedge requires an explicit linear chart trace",
+                            ));
+                        };
+                        check(domain == UNIT, "foreign swept chart parameter domain")?;
+                        let support = if let Some(s) = pre_surfaces.get(&f.id) {
+                            *s
+                        } else {
+                            let s = surface_entity(&mut w, &f.surface)?;
+                            pre_surfaces.insert(&f.id, s);
+                            s
+                        };
+                        let (start, end) = if c.orientation == Orientation::Forward {
+                            (start, end)
+                        } else {
+                            (end, start)
+                        };
+                        let trim = put_chart_line(&mut w, start, end)?;
+                        let def =
+                            w.put(format!("DEFINITIONAL_REPRESENTATION('',(#{trim}),#{ctx})"));
+                        let pc = w.put(format!("PCURVE('',#{support},#{def})"));
+                        edge_pcs.entry(&c.edge).or_default().push(pc);
+                    } else if matches!(e.curve, Curve3D::Arc { .. }) {
                         let PCurve2D::Arc {
                             center,
                             radius,
@@ -2275,7 +2574,13 @@ fn encode_step(body: &BrepBodyV2, schema: StepSchema) -> R<String> {
                 check(len.is_finite() && len > 0., "degenerate edge")?;
                 let dir = w.triple("DIRECTION", delta)?;
                 let vec = w.put(format!("VECTOR('',#{dir},{})", real(len)));
-                w.put(format!("LINE('',#{p},#{vec})"))
+                let line = w.put(format!("LINE('',#{p},#{vec})"));
+                if wedge && edge_pcs.contains_key(&e.id) {
+                    let q = w.triple("CARTESIAN_POINT", end)?;
+                    put_trimmed_line(&mut w, line, p, q)
+                } else {
+                    line
+                }
             }
             Curve3D::Circle { frame, radius } => {
                 let ax = w.axis(frame)?;
@@ -2290,7 +2595,9 @@ fn encode_step(body: &BrepBodyV2, schema: StepSchema) -> R<String> {
                     radius.is_finite()
                         && radius > 0.
                         && angles == e.domain
-                        && edge_pcs.get(&e.id).is_some_and(|p| p.len() == 1),
+                        && edge_pcs
+                            .get(&e.id)
+                            .is_some_and(|p| p.len() == if wedge { 2 } else { 1 }),
                     "finite circular edge requires a valid radius and one authored cap trim",
                 )?;
                 let ax = w.axis(frame)?;

@@ -978,3 +978,255 @@ mod circular_sector {
         ));
     }
 }
+
+mod extrusion_chart {
+    use super::super::super::{
+        sweep_extrude::{create_extrude_profile, PlanarProfile, ProfileSegment},
+        tessellate::tessellate,
+        validate::validate,
+    };
+    use super::*;
+
+    fn wedge(d: Vec3, many_arcs: bool) -> BrepBodyV2 {
+        let outer = vec![
+            ProfileSegment::Line {
+                start: [0., 0.],
+                end: [3., 0.],
+            },
+            ProfileSegment::Arc {
+                center: [0., 0.],
+                radius: 3.,
+                start_angle: 0.,
+                sweep_angle: FRAC_PI_2,
+            },
+            ProfileSegment::Line {
+                start: [0., 3.],
+                end: [0., 0.],
+            },
+        ];
+        let holes = if many_arcs {
+            vec![vec![ProfileSegment::Arc {
+                center: [1., 1.],
+                radius: 0.25,
+                start_angle: 0.,
+                sweep_angle: TAU,
+            }]]
+        } else {
+            vec![]
+        };
+        let profile = PlanarProfile {
+            frame: Plane::xy(),
+            outer,
+            holes,
+        };
+        create_extrude_profile(BodyId("exact chart test".into()), &profile, d, 1e-9).unwrap()
+    }
+
+    /// True affine change of coordinates v' = a + k v. Neither edges,
+    /// vertices, cap charts nor topology are rebuilt to make the test green.
+    fn charts(b: &mut BrepBodyV2, a: f64, k: f64) {
+        let mut i = 0;
+        for f in &mut b.faces {
+            let Surface3D::ExtrudedSurface {
+                profile,
+                displacement,
+            } = &mut f.surface
+            else {
+                continue;
+            };
+            let Curve3D::Arc { frame, .. } = profile else {
+                unreachable!();
+            };
+            // Use different speed/offset on different walls of the same
+            // capped body. They all still span the identical cap delta.
+            let a = a + 2. * i as f64;
+            let k = k * (1 + i % 2) as f64;
+            i += 1;
+            *displacement = *displacement * (1. / k);
+            frame.origin = frame.origin - *displacement * a;
+            let next = |v: f64| a + k * v;
+            let x = next(f.domain.v.min);
+            let y = next(f.domain.v.max);
+            f.domain.v = ParameterRange {
+                min: x.min(y),
+                max: x.max(y),
+            };
+            if k < 0. {
+                f.orientation = if f.orientation == Orientation::Forward {
+                    Orientation::Reversed
+                } else {
+                    Orientation::Forward
+                };
+            }
+            let ids = &b
+                .loops
+                .iter()
+                .find(|r| Some(&r.id) == f.outer_loop.as_ref())
+                .unwrap()
+                .coedges;
+            for c in b.coedges.iter_mut().filter(|c| ids.contains(&c.id)) {
+                let PCurve2D::Line { start, end, .. } = &mut c.pcurve else {
+                    unreachable!();
+                };
+                start[1] = next(start[1]);
+                end[1] = next(end[1]);
+            }
+        }
+    }
+
+    #[test]
+    fn affine_extrusion_chart_preserves_all_mass_properties_and_display_bounds() {
+        for d in [
+            Vec3::new(0., 0., 4.),
+            Vec3::new(0.75, -0.5, 4.),
+            Vec3::new(0.75, -0.5, -4.),
+        ] {
+            for many in [false, true] {
+                let mut original = wedge(d, many);
+                for fr in [
+                    Plane::xy(),
+                    Plane {
+                        origin: Vec3::new(17., -9., 31.),
+                        x_axis: Vec3::new(0.6, 0.8, 0.),
+                        y_axis: Vec3::new(-0.48, 0.36, 0.8),
+                        normal: Vec3::new(0.64, -0.48, 0.6),
+                    },
+                ] {
+                    original.placement = RigidPlacement::try_from(fr).unwrap();
+                    let m = measure(&original).unwrap();
+                    let disp = tessellate(&original, 0.008).unwrap();
+                    let caps = (9. * PI / 4.) - if many { PI / 16. } else { 0. };
+                    let p = Vec3::new(4. / PI, 4. / PI, 0.);
+                    let local_center = (p * (9. * PI / 4.)
+                        - Vec3::new(1., 1., 0.) * if many { PI / 16. } else { 0. })
+                        * (1. / caps)
+                        + d * 0.5;
+                    assert!((m.volume - caps * 4.).abs() < 1e-11);
+                    assert!(
+                        m.centroid
+                            .distance(original.placement.world_point(local_center).unwrap())
+                            < 1e-11
+                    );
+                    for (a, k) in [(0., 4.), (3., 2.), (-11., 8.), (2., -4.), (-3., -4.)] {
+                        let mut b = original.clone();
+                        charts(&mut b, a, k);
+                        assert_ne!(b, original);
+                        assert_eq!(b.edges, original.edges);
+                        assert_eq!(b.vertices, original.vertices);
+                        validate(&b, 1e-9).unwrap();
+                        let n = measure(&b).unwrap();
+                        let q = volume_centroid(&b, 1e-9).unwrap();
+                        assert_eq!((q.volume, q.centroid), (n.volume, n.centroid));
+                        assert!((m.area - n.area).abs() < 1e-11);
+                        assert!((m.volume - n.volume).abs() < 1e-11);
+                        assert!(m.centroid.distance(n.centroid) < 1e-11);
+                        assert!(m.bounds.min.distance(n.bounds.min) < 1e-11);
+                        assert!(m.bounds.max.distance(n.bounds.max) < 1e-11);
+
+                        let drawn = tessellate(&b, 0.008).unwrap();
+                        assert_eq!(drawn.mesh.edges, disp.mesh.edges);
+                        assert_eq!(drawn.edge_segment_ids, disp.edge_segment_ids);
+                        assert_eq!(drawn.triangle_face_ids, disp.triangle_face_ids);
+                        // Reversing chart handedness is allowed to switch
+                        // the strip diagonal; compare the real point sets
+                        // within packing precision, not triangles by index.
+                        assert_eq!(drawn.mesh.positions.len(), disp.mesh.positions.len());
+                        for p in &drawn.mesh.positions {
+                            assert!(disp
+                                .mesh
+                                .positions
+                                .iter()
+                                .any(|q| Vec3::from_f32(*p).distance(Vec3::from_f32(*q)) < 1e-7));
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn changed_parametric_extent_without_matching_support_is_still_rejected() {
+        let mut b = wedge(Vec3::new(0., 0., 4.), false);
+        charts(&mut b, -7., 4.);
+        let wall = b
+            .faces
+            .iter_mut()
+            .find(|f| matches!(f.surface, Surface3D::ExtrudedSurface { .. }))
+            .unwrap();
+        let Surface3D::ExtrudedSurface { displacement, .. } = &mut wall.surface else {
+            unreachable!();
+        };
+        *displacement = *displacement * 2.;
+        assert!(matches!(
+            measure(&b),
+            Err(BrepV2Error::InvalidGeometry { .. })
+        ));
+        assert!(matches!(
+            tessellate(&b, 0.008),
+            Err(BrepV2Error::InvalidGeometry { .. })
+        ));
+    }
+    #[test]
+    fn planar_line_chart_before_circular_wall_cannot_supply_cap_displacement() {
+        let d = Vec3::new(0.75, -0.5, 4.);
+        let mut body = wedge(d, false);
+        let original = measure(&body).unwrap();
+        let f = body
+            .faces
+            .iter_mut()
+            .find(|f| f.id.0 == "side:0:0")
+            .unwrap();
+        let Surface3D::Plane { frame } = f.surface else {
+            unreachable!();
+        };
+        f.surface = Surface3D::ExtrudedSurface {
+            profile: Curve3D::Line {
+                start: frame.origin,
+                end: frame.origin + d,
+            },
+            displacement: Vec3::new(3., 0., 0.),
+        };
+        f.orientation = Orientation::Reversed;
+        f.domain = SurfaceDomain {
+            u: ParameterRange { min: 0., max: 1. },
+            v: ParameterRange { min: 0., max: 1. },
+        };
+        let ids = &body
+            .loops
+            .iter()
+            .find(|r| Some(&r.id) == f.outer_loop.as_ref())
+            .unwrap()
+            .coedges;
+        for c in body.coedges.iter_mut().filter(|c| ids.contains(&c.id)) {
+            let PCurve2D::Line { start, end, .. } = &mut c.pcurve else {
+                unreachable!();
+            };
+            let reverse_chart = |[x, y]: [f64; 2]| {
+                let axial = y / d.dot(frame.y_axis);
+                let radial = (x - axial * d.dot(frame.x_axis)) / 3.;
+                [axial, radial]
+            };
+            *start = reverse_chart(*start);
+            *end = reverse_chart(*end);
+        }
+        let topological_first = &body
+            .faces
+            .iter()
+            .find(|f| matches!(f.surface, Surface3D::ExtrudedSurface { .. }))
+            .unwrap()
+            .surface;
+        assert!(matches!(
+            topological_first,
+            Surface3D::ExtrudedSurface {
+                profile: Curve3D::Line { .. },
+                ..
+            }
+        ));
+        validate(&body, 1e-9).unwrap();
+        assert_eq!(measure(&body).unwrap(), original);
+        assert!(matches!(
+            tessellate(&body, 0.008),
+            Err(BrepV2Error::UnsupportedGeometry { .. })
+        ));
+    }
+}
