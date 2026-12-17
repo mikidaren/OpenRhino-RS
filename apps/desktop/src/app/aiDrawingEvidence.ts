@@ -6,7 +6,8 @@ import { projectPlanarRing,simple,turn } from "../core/geometry/planarRing";
 import { hasClosedTriangleShell } from "../core/meshVolumeGate";
 import { triangleMetrics } from "../core/geometry/triangleMetrics";
 import { createAiEditTransaction } from "./aiEditTransaction";
-import type { Pt } from "./types";
+import type { ExtrudeSelection } from "../ai/selectedExactExtrudeIntent";
+import type { LayerState,Pt } from "./types";
 
 const MAX_RECORDS=10_000, MAX_PROFILE=128, MAX_CANDIDATES=128, MAX_LINE_EVIDENCE=2048;
 
@@ -138,6 +139,50 @@ export interface DrawingScope {
   curveIds:readonly string[]; sceneCurves:CurveData[];
   unavailable:ReadonlySet<string>;
 }
+type Current<T> = Readonly<{ current: T }>;
+interface CadDrawingRefs {
+  aiCadBatch: Current<CadDrawingBatch|null>;
+  selectedCurveIdsRef: Current<readonly string[]>;
+  sceneCurvesRef: Current<CurveData[]>;
+  layersRef: Current<readonly Pick<LayerState,"name"|"layerHidden"|"layerLocked">[]>;
+  groupsRef: Current<readonly {ids:readonly string[]}[]>;
+  blockInstancesRef: Current<readonly {objectIds:readonly string[]}[]>;
+  historyLinksRef: Current<ReadonlyMap<string,string>>;
+  hiddenCurveIdsRef: Current<Iterable<string>>;
+  lockedCurveIdsRef: Current<Iterable<string>>;
+}
+
+/** Read only the live drawing and exclusion set; the App retains the write gate. */
+export function readCadDrawingScope(store:Pick<DrawingScope,"session"|"revision">, refs:CadDrawingRefs,
+  competingSelections:readonly unknown[]):DrawingScope|null {
+  if(competingSelections.some(Boolean)) return null;
+  const sceneCurves=refs.sceneCurvesRef.current;
+  const blockedLayers=new Set(refs.layersRef.current.filter(l=>l.layerHidden || l.layerLocked).map(l=>l.name.toLowerCase()));
+  const history=refs.historyLinksRef.current;
+  return {
+    session:store.session,revision:store.revision,batch:refs.aiCadBatch.current,
+    curveIds:refs.selectedCurveIdsRef.current,sceneCurves,
+    unavailable:new Set([...refs.hiddenCurveIdsRef.current,...refs.lockedCurveIdsRef.current,
+      ...refs.groupsRef.current.flatMap(g=>g.ids),...refs.blockInstancesRef.current.flatMap(b=>b.objectIds),
+      ...history.keys(),...history.values(),
+      ...sceneCurves.flatMap(c=>c.id && (!c.layer || blockedLayers.has(c.layer.toLowerCase())) ? [c.id] : [])]),
+  };
+}
+
+type SectionSource=Parameters<typeof import("../ai/manualSectionLinkView").loadManualSectionLinkView>[0];
+
+/** Lazy, read-only section review. Retain the live owner identity to detect re-picks. */
+export async function loadCadSectionLink(source:SectionSource,store:Readonly<{marker:number}>,
+  readDrawing:()=>DrawingScope|null,readSelection:()=>ExtrudeSelection) {
+  const {loadManualSectionLinkView}=await import("../ai/manualSectionLinkView");
+  return loadManualSectionLinkView(source,()=>{
+    const drawing=readDrawing(),selection=readSelection();
+    const ownerIds=drawing && drawing.curveIds.length===1 && selection.ownerIds.length===1 &&
+      selection.ownerIds[0]===drawing.curveIds[0] ? drawing.curveIds : selection.ownerIds;
+    return {drawing,selection:{...selection,ownerIds},sessionMarker:store.marker};
+  });
+}
+
 function heightValue(input:string) {
   const entry=/^(\d+(?:\.\d+)?|\.\d+)\s*(mm|cm|m|毫米|厘米|米)$/i.exec(input.trim());
   if(!entry) return null;

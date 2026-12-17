@@ -3,10 +3,9 @@ import {readFileSync} from "node:fs";
 import {createImportedDrawingSheetSession} from "./importedDrawingSheetSession";
 import {projectPairedDrawingSheet} from "./projectPairedDrawingSheet";
 import {readPairedDrawing} from "./paired-drawing-evidence/read-paired-drawing.mjs";
-import {loadManualSectionLinkView} from "./manualSectionLinkView";
 import {parseDxfText,cadDocumentToScene} from "../cad/tomoCad";
 import {allocateCadIds} from "../cad/allocateCadIds";
-import {captureCadDrawingBatch} from "../app/aiDrawingEvidence";
+import {captureCadDrawingBatch,loadCadSectionLink,readCadDrawingScope} from "../app/aiDrawingEvidence";
 import {DocumentStore} from "../app/documentStore";
 
 const bytes=readFileSync(new URL("../../../../section-plus-unpaired-l.dxf",import.meta.url));
@@ -19,7 +18,7 @@ function setup(){
     reads++;
     const report=await readPairedDrawing(data,signal);
     expect(report?.effects).toEqual({documentWrites:0,historyWrites:0,editableObjects:0,commands:[]});
-    if(pause) await pause;
+    if(pause) await pause();
     return report?projectPairedDrawingSheet(report):null;
   });
   store.subscribe(gate.expireOnDocumentChange);
@@ -35,13 +34,22 @@ function setup(){
     return selection.curve;
   }
   return {store,adopt,pick,get reads(){return reads;},
-    defer(promise){pause=promise;},undo(){return store.undo(snapshot,()=>{});},
-    load(){return loadManualSectionLinkView(gate,()=>{
-      const {session,revision,marker}=store,curve=selection?.curve,ids=selection?.ids??[];
-      return {sessionMarker:marker,
-        drawing:{session,revision,batch,curveIds:ids,sceneCurves:store.getSnapshot().sceneCurves,unavailable:new Set()},
-        selection:{session,revision,ownerIds:ids,contour:curve?{source:curve,writable:true,standalone:true}:null}};
-    });},
+    defer(promise){
+      return new Promise(started=>{pause=()=>{started();return promise;};});
+    },undo(){return store.undo(snapshot,()=>{});},
+    load(){
+      const current=(value)=>({current:value});
+      return loadCadSectionLink(gate,store,()=>readCadDrawingScope(store,{
+        aiCadBatch:current(batch),selectedCurveIdsRef:current(selection?.ids??[]),
+        sceneCurvesRef:current(store.getSnapshot().sceneCurves),layersRef:current([]),
+        groupsRef:current([]),blockInstancesRef:current([]),historyLinksRef:current(new Map()),
+        hiddenCurveIdsRef:current([]),lockedCurveIdsRef:current([]),
+      },[]),()=>{
+        const {session,revision}=store,curve=selection?.curve;
+        return {session,revision,ownerIds:[...(selection?.ids??[])],
+          contour:curve?{source:curve,writable:true,standalone:true}:null};
+      });
+    },
   };
 }
 
@@ -85,8 +93,9 @@ it("invalidates an old local result on re-pick, replaced curve, and byte-identic
 it("cannot surface a late readout after the selected source changes during a local read",async()=>{
   const h=setup(),original=await h.adopt();
   let release;
-  h.defer(new Promise(done=>{release=done;}));
+  const started=h.defer(new Promise(done=>{release=done;}));
   const reading=h.load();
+  await started;
   h.pick(original);
   release();
   expect((await reading).view()).toMatchObject({kind:"expired"});

@@ -5,7 +5,7 @@ import { parseExplicitCanonicalBox } from "./app/rhino/canonicalBoxInput";
 import { isPlatformFunctionKey } from "./app/platformKeys";
 import {certifyPackedMixedDxf,type PackedMixedDxfReceipt} from "./cad/packedMixedDxfReceipt";
 import { createPackedViewportCadLeases, packedCadProofImport } from "./viewport/packedCadViewportProof";
-import { captureCadDrawingBatch,prepareDrawingExtrusion,type CadDrawingBatch } from "./app/aiDrawingEvidence";
+import { captureCadDrawingBatch,loadCadSectionLink,prepareDrawingExtrusion,readCadDrawingScope,type CadDrawingBatch } from "./app/aiDrawingEvidence";
 import { readBrandPreference } from "./core/brandStorage";
 import type { PhysicalEdgePick } from "./viewport/marqueeSelect";
 import { bindNativeBoxCreation, type BoxBirth } from "./app/rhino/nativeBox/stage";
@@ -9900,39 +9900,17 @@ export default function App() {
   const prepareAiMove = useCallback((prompt:string)=>
     prepareSelectedMove(prompt,readAiMove,patch=>commit(patch),{exactOnly:canonicalBoxExperiment}),
     [canonicalBoxExperiment,commit,readAiMove]);
-  const readAiDrawingEvidence = useCallback(() => {
-    const curveIds=selectedCurveIdsRef.current;
-    if (selectedMeshIdsRef.current.length || groupEditCtxRef.current ||
-        interactiveSessionRef.current || subObjectRef.current || nativeSubDSelectionRef.current.length ||
-        chainRef.current || subDPostSelectRef.current || blueprintFocusRef.current || selectedLightIdRef.current ||
-        selectedAnnotationIdRef.current || selectedClippingSectionIdRef.current) return null;
-    const blockedLayers=new Set(layersRef.current.filter(l=>l.layerHidden || l.layerLocked).map(l=>l.name.toLowerCase()));
-    const history=historyLinksRef.current;
-    return {
-      session:documentStore.session,revision:documentStore.revision,batch:aiCadBatch.current,curveIds,
-      sceneCurves:sceneCurvesRef.current,
-      unavailable:new Set([...hiddenCurveIdsRef.current,...lockedCurveIdsRef.current,
-        ...groupsRef.current.flatMap(g=>g.ids),...blockInstancesRef.current.flatMap(b=>b.objectIds),
-        ...history.keys(),...history.values(),
-        ...sceneCurvesRef.current.flatMap(c=>c.id && (!c.layer || blockedLayers.has(c.layer.toLowerCase())) ? [c.id] : [])]),
-    };
-  }, [documentStore,documentStore.revision,selectedCurveIds,selectedMeshIds,sceneCurves,layers,groups,
-    hiddenCurveIds,lockedCurveIds,groupEditCtx,subObjectSelection,nativeSubDSelection,
-    selectedLightId,selectedAnnotationId,selectedClippingSectionId]);
-  // Existing legacy publisher still rejects exact scenes; the experimental
-  // review can read CAD evidence there without receiving the write port.
+  const readAiDrawingEvidence=useCallback(()=>readCadDrawingScope(documentStore, {
+    aiCadBatch, selectedCurveIdsRef, sceneCurvesRef, layersRef, groupsRef, blockInstancesRef, historyLinksRef,
+    hiddenCurveIdsRef, lockedCurveIdsRef,
+  }, [selectedMeshIdsRef.current.length, groupEditCtxRef.current, interactiveSessionRef.current, subObjectRef.current,
+    nativeSubDSelectionRef.current.length, chainRef.current, subDPostSelectRef.current, blueprintFocusRef.current,
+    selectedLightIdRef.current, selectedAnnotationIdRef.current, selectedClippingSectionIdRef.current]),
+  [documentStore,documentStore.revision,selectedCurveIds,selectedMeshIds,sceneCurves,layers,groups,hiddenCurveIds,
+    lockedCurveIds,groupEditCtx,subObjectSelection,nativeSubDSelection,selectedLightId,selectedAnnotationId,selectedClippingSectionId]);
   const readAiDrawing=useCallback(()=>exactRegistry.current ? null : readAiDrawingEvidence(),[readAiDrawingEvidence]);
-  const loadSectionLink=useCallback(async()=>{
-    const {loadManualSectionLinkView}=await import("./ai/manualSectionLinkView");
-    return loadManualSectionLinkView(drawingSheetFiles,()=>{
-      const drawing=readAiDrawingEvidence(),selection=readAiExactExtrudeSelection();
-      // The preparation port returns a defensive owner array. For one
-      // matched curve only, use the live selection identity to reject re-pick.
-      const ownerIds=drawing && drawing.curveIds.length===1 && selection.ownerIds.length===1 &&
-        selection.ownerIds[0]===drawing.curveIds[0] ? drawing.curveIds : selection.ownerIds;
-      return {drawing,selection:{...selection,ownerIds},sessionMarker:documentStore.marker};
-    });
-  },[documentStore,drawingSheetFiles,readAiDrawingEvidence,readAiExactExtrudeSelection]);
+  const loadSectionLink=useCallback(()=>loadCadSectionLink(drawingSheetFiles,documentStore,readAiDrawingEvidence,
+    readAiExactExtrudeSelection),[documentStore,drawingSheetFiles,readAiDrawingEvidence,readAiExactExtrudeSelection]);
   const prepareAiDrawing = useCallback((height:string)=>prepareDrawingExtrusion(height,readAiDrawing,mesh=>{
     const id=uid("mesh");
     const changed=commit({sceneMeshes:[...sceneMeshesRef.current,{...mesh,id}],
