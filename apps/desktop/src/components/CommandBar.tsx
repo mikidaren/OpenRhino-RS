@@ -146,6 +146,7 @@ export default function CommandBar({
   const logRef = useRef<HTMLDivElement | null>(null);
   const lastFocusSeq = useRef<number | null>(null);
   const optionEditSettledRef = useRef(false);
+  const twistChipOwnerRef = useRef<ActivePromptState | null>(null);
   const prevPromptRef = useRef<ActivePromptState | null>(null);
   const prevInteractiveRef = useRef<InteractiveSessionState | null>(null);
   const historyDraftRef = useRef("");
@@ -512,8 +513,13 @@ export default function CommandBar({
     }
   };
 
+  const isRhinoTwistTextChip = (key: string) =>
+    !interactiveSession && !measurementMode && activePrompt?.spec.name === "Twist" &&
+    (key === "Angle" || key === "Center");
+
   const startEditOption = (key: string, current: string) => {
     optionEditSettledRef.current = false;
+    twistChipOwnerRef.current = isRhinoTwistTextChip(key) ? activePrompt : null;
     setEditingKey(key);
     setEditDraft(current);
   };
@@ -522,14 +528,25 @@ export default function CommandBar({
     if (!editingKey || optionEditSettledRef.current) return;
     // Focusing the main input can synchronously blur this option editor.
     optionEditSettledRef.current = true;
-    const next = editDraft.trim();
-    if (next !== "") onUpdatePromptOption(editingKey, next);
+    const owner = twistChipOwnerRef.current;
+    twistChipOwnerRef.current = null;
+    if (owner) {
+      // Hand the whole, immutable draft to the scoped parser. A changed
+      // prompt/mode must not receive text from the previous chip editor.
+      if (owner === activePrompt && isRhinoTwistTextChip(editingKey)) {
+        onUpdatePromptOption(editingKey, editDraft);
+      }
+    } else {
+      const next = editDraft.trim();
+      if (next !== "") onUpdatePromptOption(editingKey, next);
+    }
     setEditingKey(null);
     if (focusMain) inputRef.current?.focus();
   };
 
   const cancelEdit = () => {
     optionEditSettledRef.current = true;
+    twistChipOwnerRef.current = null;
     setEditingKey(null);
     inputRef.current?.focus();
   };
@@ -714,7 +731,10 @@ export default function CommandBar({
                             spellCheck={false}
                             autoComplete="off"
                             aria-label={`${tr("command.edit", "Edit")} ${option.key}`}
-                            onChange={(e) => setEditDraft(sanitizeCommandInput(e.target.value))}
+                            onChange={(e) => {
+                              const draft = e.currentTarget.value;
+                              setEditDraft(twistChipOwnerRef.current ? draft : sanitizeCommandInput(draft));
+                            }}
                             onKeyDown={(e) => {
                               if (e.nativeEvent.isComposing || e.keyCode === 229) return;
                               if (e.key === "Enter") {

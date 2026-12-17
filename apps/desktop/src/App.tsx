@@ -329,6 +329,7 @@ import { whatCurveLabel } from "./rhino/circularSamples";
 import { planPropertyScope } from "./app/rhino/propertyScope";
 import { distanceReport, explicitDistance } from "./rhino/distanceExplicit";
 import { explicitScaleRotate, scaleRotateUsage } from "./rhino/explicitScaleRotate";
+import { explicitTwist, twistUsage } from "./rhino/explicitTwist";
 import { insetRatio } from "./rhino/insetRatio";
 import { explicitScale1D } from "./rhino/scale1dExplicit";
 import { t } from "./i18n";
@@ -7079,8 +7080,14 @@ export default function App() {
             break;
           }
           case "Twist": {
-            const angle = num(["Angle", "Twist", "TwistDeg"], 90);
-            const pivot = centerVec();
+            const twist = viewportInteractionProfile() === "rhino"
+              ? explicitTwist(parsed.rawArgs, options)
+              : { angle: num(["Angle", "Twist", "TwistDeg"], 90), pivot: centerVec() };
+            if (!twist) {
+              log("error", twistUsage(rhinoOptionsRef.current.appearance.language === "zh-CN"));
+              return;
+            }
+            const { angle, pivot } = twist;
             fn = (m) => transformMeshLocal(m, { twistDeg: angle, pivot });
             verb = `Twist ${fmt2(angle)}°`;
             break;
