@@ -59,9 +59,6 @@ describe("TOMO3D Architecture Surgery Wave 1 budgets", () => {
       "./app/subdRegionSession",
       "./app/subdChainSession",
       "./app/invertSubObjects",
-      "./app/rhino/sketchRectangleRegionStore",
-      "./app/rhino/sketchRectanglePicker",
-      "./app/sketchRectangleDividerEdit",
       "./core/referenceImage",
       "./core/projectIO",
       "./core/sketchRectangleProject",
@@ -72,6 +69,13 @@ describe("TOMO3D Architecture Surgery Wave 1 budgets", () => {
       expect(imports, `App.tsx must not statically value-import ${target}`).not.toContain(target);
     }
     expect(imports.some((s) => s.startsWith("./app/commands/"))).toBe(false);
+  });
+
+  it("installs the SketchUp rectangle pilot adapters in the same render as opt-in", () => {
+    // These bindings are used immediately by SuperLine and P. A cold lazy
+    // adapter can deny a valid split or a saved divided face until it resolves.
+    expect(appSource).toMatch(/makeDividerEditor\.current=regionPilot\s*\?/);
+    expect(appSource).toMatch(/rectangleRegionStoreRef\.current=regionPilot\s*\?/);
   });
 
   it("keeps useSubDEdgeFilter.tsx free of static value imports from subdEdgeFilter", () => {

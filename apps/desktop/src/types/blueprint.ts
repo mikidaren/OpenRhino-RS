@@ -421,6 +421,8 @@ export type ComponentDelta =
   | { scalePoint: (point: ControlPoint) => ControlPoint; copy?: boolean };
 
 export interface InteractiveSessionState {
+  /** Authority for the opt-in Rhino Solid-palette Box picker; never saved. */
+  exactToolbarBox?: () => boolean;
   /** SketchUp keeps its existing dimensionless Scale input after a reference. */
   scaleLengthMode?: "factor";
   /** SketchUp Pencil: each confirmed edge seeds the next pick. */
@@ -432,7 +434,7 @@ export interface InteractiveSessionState {
   /** Frozen work plane for center-first arc preview, snaps, and commit. */
   centerArcPlane?: import("../viewport/cplane").CPlaneState;
   /** SU-only: the confirmed rectangle births a face in this document/layer. */
-  sketchRectangleFace?: { session: object; revision: number; layer: string };
+  sketchRectangleFace?: { session: object; revision: number; layer: string; birth?: import("../app/rhino/sketchRectanglePlaneBirth").SketchRectangleBirth };
   sketchCircleFace?: InteractiveSessionState["sketchRectangleFace"];
   /** Ephemeral, held only until this Polyline command ends. */
   facePlane?: import("../rhino/facePlane").FacePlane;

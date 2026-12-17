@@ -1,7 +1,7 @@
 import {cplaneProfile,cplaneHelp} from "./cplaneProfile";
 import type {CPlaneState} from "../../viewport/cplane";
 import {frontProfile,frontHelp} from "./frontProfile";
-import { isCanonicalKernelEnabled, runCanonical, type CanonicalBody, type CanonicalReply, type CanonicalRequest } from "../../api/canonicalKernel";
+import { isCanonicalArchiveReadEnabled, isCanonicalKernelEnabled, runCanonical, type CanonicalBody, type CanonicalReply, type CanonicalRequest } from "../../api/canonicalKernel";
 import { translatable, moveUsage, type DocumentOwner as ExactOwner } from "./canonicalArchive";
 import { runPrismCommand, type PrismRequest, type ProfilePrismRequest, type PiercedPrismRequest, type PlacedPrismRequest, type PrismPlacement } from "../../api/prismKernel";
 import { twoHoleRings, holesHelp, holeRings, holeRequest, checkHoleMap, holeHelp } from "./prismHole";
@@ -81,8 +81,9 @@ export async function splitThickness(body:CanonicalBody,z:number,
 export function restoreExact(file:Tomo3DProjectFile, current:()=>boolean) {
   const enabled=isCanonicalKernelEnabled();
   const canonicalFile=usesCanonicalProjectArchive(file);
-  if(canonicalFile && !enabled) throw Error("Enable the canonical B-Rep kernel to open schema "+file.schemaVersion+".");
-  if(enabled && (canonicalFile || file.schemaVersion===4 || file.schemaVersion===3)) {
+  if(canonicalFile && !isCanonicalArchiveReadEnabled())
+    throw Error("Enable the canonical B-Rep kernel to open schema "+file.schemaVersion+".");
+  if(canonicalFile || (enabled && (file.schemaVersion===4 || file.schemaVersion===3))) {
     return restoreCanonicalDocument(file,(record,layer)=>{
       if(record.version==="canonical") return canonical({...protocol,op:"read",body:record.body},layer);
       const migrate={...protocol,op:"migrate"} as const;

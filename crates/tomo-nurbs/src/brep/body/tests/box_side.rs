@@ -75,6 +75,32 @@ fn box_side_refuses_collapse_unknown_faces_and_non_box_sections() {
     let trapezoid_side = &trapezoid.0.faces.iter().find(|f| f.id.contains("/wall/")).unwrap().id;
     assert_eq!(trapezoid.resize_face(trapezoid_side, 0.25).unwrap_err(), UnsupportedGeometry);
     let pierced = slab();
-    let side = &pierced.0.faces.iter().find(|f| f.id.contains("/wall/")).unwrap().id;
+    let side = &pierced.0.faces.iter().find(|f| f.id.contains("/hole/face/wall/")).unwrap().id;
     assert_eq!(pierced.resize_face(side, 0.25).unwrap_err(), UnsupportedGeometry);
 }
+
+#[test]
+fn pierced_rect_outer_wall_resize_preserves_hole_and_every_graph_id() {
+    let original=slab();
+    let face_id = original.trace().unwrap().simple_rings().find_map(|(id, ring)|
+      ring.filter(|r|r.iter().all(|v|v[0]==6.)).map(|_|id.to_string())
+    ).unwrap();
+    let mut graph=json!(&original);
+    rename(&mut graph,&BTreeMap::from([(face_id,"opaque-exterior".into())]));
+    let base:BrepBody=from_value(graph).unwrap();
+    let before=json!(&base);
+    let mut expected=base.0.clone();
+    for v in &mut expected.vertices {
+        if v.point[0]==6. {v.point[0]=6.5;}
+    }
+    for distance in [-2., -2.125] {
+        assert_eq!(base.resize_face("opaque-exterior",distance).unwrap_err(),PrismError::WouldCollapse);
+    }
+    let wider=base.resize_face("opaque-exterior",0.5).unwrap();
+    assert_eq!(json!(&wider),json!(&expected));
+    assert!((wider.volume().unwrap()-4.8).abs()<1e-10);
+    let reopened=BrepBody::from_archive_json(&json!(&wider).to_string()).unwrap();
+    assert_eq!(json!(reopened.resize_face("opaque-exterior",-0.5).unwrap()),before);
+    assert_eq!(json!(&base),before);
+}
+
