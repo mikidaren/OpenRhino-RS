@@ -1,3 +1,4 @@
+import { matchesOpening } from "./canonicalOpening";
 import { resizeReceipt } from "./canonicalResize";
 import { translateReceipt } from "./canonicalTranslate";
 import { matchesSplit, type SplitRequest, type SplitReply } from "./canonicalSplit";
@@ -81,34 +82,6 @@ function matches([id,frame]: [string,CanonicalPlane], reply: Extract<CanonicalRe
     topo.faces.every(f => Array.isArray(f.loops) && f.loops.length &&
       f.loops.every(l => typeof l.loopId === "string" && typeof l.inner === "boolean" &&
         Array.isArray(l.edgeIds) && Array.isArray(l.corners) && l.edgeIds.length === l.corners.length));
-}
-
-// An old read or a different same-area window can have exactly the same
-// shell, frame and top handle. Correlate the new loop by ID and local bounds,
-// independent of the kernel's face order, seam and winding.
-function matchesOpening(req: OpenRectThroughRequest, reply: Extract<CanonicalReply, { ok: true }>) {
-  const { body, localTopology: topo, triangleFaceIds } = reply;
-  const { shellId, faceId, localMin, localMax } = req;
-  if (shellId !== req.body.shell.id || !faceId || faceId !== req.body.shell.topFace ||
-      faceId !== body.shell.topFace || ![localMin,localMax].every(p =>
-        Array.isArray(p) && p.length === 2 && p.every(Number.isFinite)) ||
-      localMin[0] >= localMax[0] || localMin[1] >= localMax[1]) return false;
-
-  const faces = new Set(body.shell.faces), displayed = new Set(triangleFaceIds);
-  if (faces.size !== req.body.shell.faces.length + 4 ||
-      !req.body.shell.faces.every(id => faces.has(id)) ||
-      !body.shell.faces.every(id => displayed.has(id))) return false;
-  const rings = topo.faces.find(f => f.faceId === faceId)?.loops.filter(l => l.inner);
-  if (rings?.length !== 1) return false;
-  const { loopId, corners } = rings[0];
-  if (!body.faces.find(f => f.id === faceId)?.loops.includes(loopId) ||
-      !body.loops.some(l => l.id === loopId && l.inner) || corners.length !== 4) return false;
-  const seen = new Set<number>();
-  for (const [x,y] of corners) {
-    if ((x !== localMin[0] && x !== localMax[0]) || (y !== localMin[1] && y !== localMax[1])) return false;
-    seen.add(Number(x === localMax[0]) + 2 * Number(y === localMax[1]));
-  }
-  return seen.size === 4;
 }
 
 export type PlanarStepRequest = Envelope & { op: "exportPlanarStep"; body: CanonicalBody };

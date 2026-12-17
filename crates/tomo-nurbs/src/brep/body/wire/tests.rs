@@ -810,7 +810,45 @@ fn named_through_opening_is_an_ordinary_canonical_candidate() {
     assert!((thicker["localTopology"]["volume"].as_f64().unwrap() - 4.45).abs() < 1e-12);
     let mut again = cut;
     again["body"] = body.clone();
-    reject(send(again), "unsupportedGeometry");
+    reject(send(again), "invalidProfile");
+    assert_eq!(send(json!({"op":"read","body":body})), candidate);
+
+    let second = json!({"op":"openRectThrough","shellId":"east","faceId":opaque,
+        "body":body,"localMin":[0.5,0.5],"localMax":[1.5,1.5]});
+    let two = send(second.clone());
+    assert_eq!(two["ok"], true, "second cut: {:?}", two["error"]);
+    assert!((two["localTopology"]["volume"].as_f64().unwrap() - 3.36).abs() < 1e-12);
+    assert_eq!(send(json!({"op":"read","body":two["body"]})), two);
+    let mesh: TriMesh = serde_json::from_value(two["localMesh"].clone()).unwrap();
+    let owners = two["triangleFaceIds"].as_array().unwrap();
+    assert_eq!(owners.len(), 52);
+    for cap in two["localTopology"]["faces"].as_array().unwrap().iter()
+        .filter(|f| f["loops"].as_array().unwrap().len() == 3)
+    {
+        let mut area = 0.;
+        let mut count = 0;
+        for (id, tri) in owners.iter().zip(mesh.indices.chunks_exact(3)) {
+            if *id != cap["faceId"] {
+                continue;
+            }
+            let points = std::array::from_fn(|i| mesh.positions[tri[i] as usize]);
+            for bounds in [[2., 1., 4., 2.], [0.5, 0.5, 1.5, 1.5]] {
+                assert!(outside(points, bounds));
+            }
+            let [a, b, c] = points.map(Vec3::from_f32);
+            area += (b - a).cross(c - a).z / 2.;
+            count += 1;
+        }
+        assert_eq!(count, 14);
+        let sign = if cap["faceId"] == opaque { 1. } else { -1. };
+        assert!((sign * area - 16.8).abs() < 1e-6);
+    }
+    let mut third = second;
+    third["body"] = two["body"].clone();
+    third["localMin"] = json!([4.5, 1]);
+    third["localMax"] = json!([5.5, 2]);
+    reject(send(third), "unsupportedGeometry");
+    assert_eq!(send(json!({"op":"read","body":body})), candidate);
     assert_eq!(send(json!({"op":"read","body":base}))["body"], base);
 }
 

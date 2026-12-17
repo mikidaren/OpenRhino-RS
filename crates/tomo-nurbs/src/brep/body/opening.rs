@@ -1,11 +1,23 @@
-//! One new opening on the named top of an unpierced straight extrusion.
+//! Add a rectangular opening to the named top of a straight extrusion.
 //! The cut follows local -Z through the entire thickness, not world Z.
 use super::split::{classify, Entity, Span};
 use super::*;
-use crate::brep::prism::TOL;
+use crate::brep::{prism::TOL, profile::pierced::valid_projection};
+
+// The source shell has already certified simple rings. Four nonzero
+// axis-aligned edges then identify a rectangle, independent of its seam.
+fn axis_aligned_rectangle(ring: &[[f64; 2]]) -> bool {
+    ring.len() == 4
+        && ring
+            .iter()
+            .zip(ring.iter().cycle().skip(1))
+            .all(|(a, b)| (a[0] == b[0]) != (a[1] == b[1]))
+}
 
 impl BrepBody {
     /// Ordered local XY corners in metres. No fitting, snapping or side cuts.
+    /// With one existing axis-aligned rectangular opening, allow a second
+    /// one if both have clearance. No additional openings or mixed voids.
     /// The shell, both caps and every previous boundary keep their handles.
     pub fn open_rect_through(
         &self,
@@ -20,9 +32,12 @@ impl BrepBody {
                 PrismError::UnknownFace
             });
         }
-        if self.0.loops.iter().any(|r| r.inner) {
-            return Err(UnsupportedGeometry);
-        }
+        let wall = self.trace()?;
+        let prior = match wall.top_rings() {
+            [_] => None,
+            [outer, inner] if axis_aligned_rectangle(inner) => Some((outer, inner)),
+            _ => return Err(UnsupportedGeometry),
+        };
         if ![x0, y0, x1, y1, x1 - x0, y1 - y0]
             .iter()
             .all(|v| v.is_finite())
@@ -32,12 +47,20 @@ impl BrepBody {
             return Err(PrismError::InvalidProfile);
         }
 
+        let rect = [[x0, y0], [x1, y0], [x1, y1], [x0, y1]];
+        if let Some((outer, inner)) = prior {
+            // Use the existing section predicate, which also rejects tangent
+            // or nested voids. Report a bad request, not a damaged archive.
+            if !valid_projection(&[outer.clone(), inner.clone(), rect.to_vec()]) {
+                return Err(PrismError::InvalidProfile);
+            }
+        }
+
         // A temporary certified rectangular insert supplies paired, closed
         // boundary cycles. It is never an additional document body.
-        let wall = self.trace()?;
         let plug = Self::create_profile(
             self.shell_id(),
-            &[[x0, y0], [x1, y0], [x1, y1], [x0, y1]],
+            &rect,
             None,
             wall.height,
             self.placement(),

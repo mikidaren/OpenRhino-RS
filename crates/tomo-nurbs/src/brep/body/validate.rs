@@ -46,6 +46,10 @@ impl Trace<'_> {
             (f.face_id, corners)
         })
     }
+
+    pub(super) fn top_rings(&self) -> &[Vec<[f64; 2]>] {
+        &self.top
+    }
 }
 
 fn require(test: bool) -> Result<()> {

@@ -125,7 +125,7 @@ fn opening_preserves_opaque_handles_reopens_and_resizes_on_a_world_facade() {
 }
 
 #[test]
-fn reject_wrong_support_bad_rectangle_and_second_hole_without_mutation() {
+fn reject_wrong_support_and_bad_rectangle_without_mutation() {
     let wall = facade();
     let top = wall.top_face_id();
     let before = json!(wall);
@@ -153,13 +153,6 @@ fn reject_wrong_support_bad_rectangle_and_second_hole_without_mutation() {
     ] {
         assert!(wall.open_rect_through(top, lo, hi).is_err());
     }
-    let once = wall.open_rect_through(top, [1., 1.], [2., 2.]).unwrap();
-    let snapshot = json!(once);
-    assert_eq!(
-        once.open_rect_through(top, [3., 1.], [4., 2.]).unwrap_err(),
-        UnsupportedGeometry
-    );
-    assert_eq!(json!(once), snapshot);
     assert_eq!(json!(wall), before);
 }
 
@@ -202,4 +195,155 @@ fn reject_concave_crossing_and_valid_exact_cut_that_collapses_on_display() {
             .unwrap_err(),
         PrecisionLoss
     );
+}
+
+#[test]
+fn second_through_opening_preserves_opaque_graph_after_reopen() {
+    let body = facade();
+    let first = body
+        .open_rect_through(body.top_face_id(), [3., 1.], [4.5, 2.])
+        .unwrap();
+    let top = "wall/opening/500";
+    let mut saved = json!(first);
+    rename(
+        &mut saved,
+        &[(first.top_face_id().to_owned(), top.to_owned())].into(),
+    );
+    for table in ["vertices", "edges", "coedges", "loops", "faces"] {
+        saved[table].as_array_mut().unwrap().reverse();
+    }
+    for face in saved["faces"].as_array_mut().unwrap() {
+        face["loops"].as_array_mut().unwrap().reverse();
+    }
+    saved["shell"]["faces"]
+        .as_array_mut()
+        .unwrap()
+        .rotate_left(2);
+    for rim in saved["loops"].as_array_mut().unwrap() {
+        let use_row = first
+            .0
+            .coedges
+            .iter()
+            .find(|c| c.id == rim["first"])
+            .unwrap();
+        rim["first"] = json!(use_row.next);
+    }
+
+    let first = BrepBody::from_archive_json(&saved.to_string()).unwrap();
+    let both = first.open_rect_through(top, [1., 1.], [2., 2.]).unwrap();
+    let result = json!(both);
+    assert_eq!(json!(first), saved);
+    assert_eq!(both.shell_id(), first.shell_id());
+    assert_eq!(both.top_face_id(), top);
+    assert_eq!(both.placement(), first.placement());
+    for table in ["vertices", "edges", "coedges", "loops"] {
+        let prior = saved[table].as_array().unwrap();
+        assert_eq!(&result[table].as_array().unwrap()[..prior.len()], prior);
+    }
+    assert!(both.0.shell.faces.starts_with(&first.0.shell.faces));
+    let ids = all_ids(&both.0);
+    assert_eq!(ids.len(), 165);
+    for (id, kind) in all_ids(&first.0) {
+        assert_eq!(ids.get(&id), Some(&kind));
+    }
+    assert_eq!(both.0.faces.len(), 14);
+    for (old, new) in first.0.faces.iter().zip(&both.0.faces) {
+        assert_eq!(new.id, old.id);
+        let is_cap = old.loops.len() == 2;
+        assert_eq!(new.loops.len(), old.loops.len() + usize::from(is_cap));
+        assert!(new.loops.starts_with(&old.loops));
+    }
+
+    let reopened = BrepBody::from_archive_json(&result.to_string()).unwrap();
+    assert_eq!(json!(reopened), result);
+    let thicker = reopened.resize_face(top, 0.05).unwrap();
+    for (solid, volume) in [(reopened, 3.46), (thicker, 4.325)] {
+        assert_eq!(all_ids(&solid.0), ids);
+        let view = solid.display().unwrap();
+        assert!((view.volume - volume).abs() < 1e-12);
+        assert_eq!(view.triangle_face_ids.len(), 52);
+        for (min_x, max_x) in [(1.01, 1.99), (3.01, 4.49)] {
+            for x in [min_x, (min_x + max_x) / 2., max_x] {
+                for y in [1.01, 1.5, 1.99] {
+                    assert_eq!(hits(&view.local_mesh, x, y), 0, "blocked window at {x},{y}");
+                }
+            }
+        }
+        assert_eq!(
+            hits(&view.local_mesh, 2.46, 1.37),
+            2,
+            "lost pier between the windows"
+        );
+    }
+
+    assert_eq!(
+        both.open_rect_through(top, [4.75, 1.], [5.5, 2.])
+            .unwrap_err(),
+        UnsupportedGeometry
+    );
+    assert_eq!(json!(both), result);
+}
+
+#[test]
+fn second_through_opening_rejects_touch_overlap_nesting_and_precision_loss() {
+    let outer = [[0., 0.], [6., 0.], [6., 3.3], [0., 3.3]];
+    let wall = BrepBody::create_profile("wall", &outer, None, 0.2, frame()).unwrap();
+    let top = wall.top_face_id();
+    let once = wall.open_rect_through(top, [1., 1.], [2., 2.]).unwrap();
+    let snapshot = json!(once);
+    for (lo, hi) in [
+        ([2., 1.], [3., 2.]),          // shared edge
+        ([2., 2.], [3., 3.]),          // shared corner
+        ([1.5, 1.5], [2.5, 2.5]),      // partial overlap
+        ([1.25, 1.25], [1.75, 1.75]),  // wholly inside the first opening
+        ([0.5, 0.5], [2.5, 2.5]),      // first opening wholly inside the request
+        ([2. + 0.5e-9, 1.], [3., 2.]), // positive gap below model tolerance
+    ] {
+        assert_eq!(
+            once.open_rect_through(top, lo, hi).unwrap_err(),
+            PrismError::InvalidProfile,
+            "unexpected result for {lo:?}–{hi:?}"
+        );
+        assert_eq!(json!(once), snapshot);
+    }
+    let close = 2. + 1e-8;
+    assert_eq!(close as f32, 2.0);
+    // The exact two-ring profile accepts this gap, but its displayed pier
+    // would disappear after conversion to the display representation.
+    let exact = PiercedPrism::from_rings(
+        "wall",
+        &outer,
+        &[
+            &[[1., 1.], [2., 1.], [2., 2.], [1., 2.]],
+            &[[close, 1.], [3., 1.], [3., 2.], [close, 2.]],
+        ],
+        0.2,
+    )
+    .unwrap();
+    assert!((LocalSolid::from(&exact).certify().unwrap().volume - 3.560000002).abs() < 1e-12);
+    assert_eq!(
+        once.open_rect_through(top, [close, 1.], [3., 2.])
+            .unwrap_err(),
+        PrecisionLoss
+    );
+    assert_eq!(json!(once), snapshot);
+}
+
+#[test]
+fn second_through_opening_does_not_generalize_to_an_existing_triangular_void() {
+    let wall = BrepBody::create_profile(
+        "wall",
+        &[[0., 0.], [6., 0.], [6., 3.3], [0., 3.3]],
+        Some(&[[1., 1.], [2., 1.], [2., 2.]]),
+        0.2,
+        frame(),
+    )
+    .unwrap();
+    let saved = json!(wall);
+    assert_eq!(
+        wall.open_rect_through(wall.top_face_id(), [3., 1.], [4., 2.])
+            .unwrap_err(),
+        UnsupportedGeometry
+    );
+    assert_eq!(json!(wall), saved);
 }

@@ -2,7 +2,7 @@ import type { OpenRectThroughRequest } from "../../api/canonicalKernel";
 import type { ExactScope } from "./exactRequest";
 import { exactTargets } from "./exactTargets";
 
-export const openingUsage = "Ctrl+Shift+click the top cap of an unpierced canonical solid → ExactOpenRect 1,1 2,2 Preview (ordered local XY in metres).";
+export const openingUsage = "Ctrl+Shift+click the top cap of a canonical solid → ExactOpenRect 1,1 2,2 Preview (ordered local XY in metres; up to two separate rectangular openings).";
 
 function corner(text: string): [number,number] | undefined {
   const parts=text.split(",");
