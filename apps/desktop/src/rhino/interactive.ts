@@ -13,6 +13,7 @@ import { createCurvePrimitive, createPrimitiveMesh, extrudeCurveLocal, transform
 import { extrusionOffset } from "./extrusionDistance";
 import { arcPointOnPlane, centerArcOnPlane, readCenterArcDirection } from "./centerArc";
 import { formatMeasurement, parseModelLength } from "../core/measurement";
+import { finiteRotationAngle, isUsableRotationPoint, stageFiniteRotation } from "./rotationSafety";
 
 type Pt = [number, number, number];
 
@@ -773,6 +774,9 @@ export function applyInteractivePoint(
       }
       return picked.length < 3 ? continueOut(cloneSession(session, picked)) : commitFromPoints(session, picked, activeLayer);
     case "Rotate":
+      if (!isUsableRotationPoint(pt) || (picked.length > 1 && !sub(pt,picked[0]!).every(Number.isFinite))) {
+        return continueOut(session,{logMessage:"Rotate: pick or enter a finite center or reference point. Nothing changed."});
+      }
       return picked.length < 3 ? continueOut(cloneSession(session, picked)) : commitFromPoints(session, picked, activeLayer);
     case "Box": case "Cylinder": case "Cone": case "Arc":
       return picked.length < 3 ? continueOut(cloneSession(session, picked)) : commitFromPoints(session, picked, activeLayer);
@@ -1049,7 +1053,8 @@ export function computeInteractivePreview(
       break;
     }
     case "Rotate": {
-      if (!p0) break;
+      if (!p0 || !isUsableRotationPoint(p0) || !isUsableRotationPoint(cursor) ||
+          !sub(cursor,p0).every(Number.isFinite)) break;
       if (picked.length === 1) {
         guide(p0, cursor);
         labelAt(`∠ ${fmt(angleDeg(sub(cursor, p0)))}°`, cursor);
@@ -1057,12 +1062,11 @@ export function computeInteractivePreview(
       }
       const deg = angleDeg(sub(cursor, p0)) - angleDeg(sub(p1 as Pt, p0));
       const ids = new Set(session.selectedTargetIds);
-      for (const curve of allCurves) {
-        if (curve.id && ids.has(curve.id)) out.curves.push(rotateCurve(curve,p0,deg));
-      }
-      for (const m of targetMeshes(session, allMeshes)) {
-        out.meshes.push(previewGhostMesh(transformMeshLocal(m, { rotateDeg: [0, 0, deg], pivot: p0 })));
-      }
+      const staged = stageFiniteRotation({rotateDeg:[0,0,deg],pivot:p0},c=>rotateCurve(c,p0,deg),
+        targetMeshes(session,allMeshes),allCurves.filter(c=>c.id && ids.has(c.id)));
+      if (!staged) break;
+      for (const c of staged.curves.values()) out.curves.push(c);
+      for (const m of staged.meshes.values()) out.meshes.push(previewGhostMesh(m));
       guide(p0, p1 as Pt);
       guide(p0, cursor);
       labelAt(`∠ ${fmt(deg)}°`, cursor);
@@ -1505,6 +1509,9 @@ export function applyInteractiveTextInput(
       return applyInteractivePoint(session, pt, activeLayer, allMeshes);
     }
     if (cmd === "Rotate" && session.pickedPoints.length >= 1) {
+      if (!finiteRotationAngle(value)) {
+        return continueOut(session,{logMessage:"Rotate: enter a finite angle in degrees within the supported range. Nothing changed."});
+      }
       const pivot = session.pickedPoints[0] as Pt;
       return commitOut({ transformAction: { kind: "rotate", targetIds: [...session.selectedTargetIds], rotateDegZ: value, pivot: copyPt(pivot), copy: copyYes(session) }, logMessage: `Rotate: ${fmt(value)}° about (${fmt2(pivot[0])}, ${fmt2(pivot[1])}, ${fmt2(pivot[2])})` });
     }

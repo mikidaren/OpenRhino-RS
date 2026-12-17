@@ -322,6 +322,7 @@ import { parsePolarAxis, polarCenter } from "./rhino/polarAxis";
 import { polarTransforms } from "./rhino/polarCopies";
 import type { SessionStepOutcome } from "./rhino/interactive";
 import { interactiveAffine } from "./rhino/interactiveAffine";
+import { stageFiniteRotation } from "./rhino/rotationSafety";
 import { includesCurveTargets, editCurves, unsupportedScale2D } from "./rhino/translateCurves";
 import { surfaceExtrusionArgs } from "./rhino/surfaceExtrusionArgs";
 import { createPushPullTextIntent, readPushPullInput } from "./app/rhino/pushPullInput";
@@ -3903,6 +3904,23 @@ export default function App() {
       if (transform?.kind === "scale2d" && unsupportedScale2D(sceneCurvesRef.current,new Set(transform.targetIds))) {
         outcome = {status:"cancel",session:null,logMessage:"Scale2D: only Line and Polyline curves are supported. Nothing changed."};
       }
+      let stagedRotate: ReturnType<typeof stageFiniteRotation> | undefined;
+      if (transform?.kind === "rotate") {
+        const plan=interactiveAffine(transform);
+        const targetIds=new Set(transform.targetIds);
+        const meshes=allMeshesNow().filter(m=>targetIds.has(m.id) &&
+          !lockedMeshIdsRef.current.includes(m.id) && !hiddenMeshIdsRef.current.includes(m.id));
+        const curves=sceneCurvesRef.current.filter(c=>c.id && targetIds.has(c.id) &&
+          !lockedCurveIdsRef.current.includes(c.id) && !hiddenCurveIdsRef.current.includes(c.id));
+        const candidates=plan && stageFiniteRotation(plan.affine,plan.edit,meshes,curves,
+          meshes.flatMap(m=>subdCagesRef.current.get(m.id)?.vertices ?? []));
+        if (!candidates) {
+          log("error",lang==="zh-CN" ? "Rotate：旋转结果超出可用坐标范围。未修改模型，请换角度或中心后重试。"
+            : "Rotate: that result exceeds the usable coordinate range. Nothing changed. Try another angle or center.");
+          return;
+        }
+        stagedRotate=candidates;
+      }
       const pencil=interactiveSessionRef.current;
       if (pencil?.sketchPencil) {
         const layer=activeLayerRef.current;
@@ -4286,11 +4304,11 @@ export default function App() {
           const editable = sources.filter(m =>
             !lockedMeshIdsRef.current.includes(m.id) && !hiddenMeshIdsRef.current.includes(m.id));
           const curveEdit = editCurves(sceneCurvesRef.current, targetSet,
-            c => placement?.movedCurves.get(c.id!) ?? edit(c),
+            c => stagedRotate ? stagedRotate.curves.get(c.id!)! : placement?.movedCurves.get(c.id!) ?? edit(c),
             lockedCurveIdsRef.current, hiddenCurveIdsRef.current, copy ? () => uid("crv") : undefined);
           const baked = bakeTransformed(
             editable,
-            (m) => placement?.moved.get(m.id) ?? transformMeshLocal(m, affine),
+            (m) => stagedRotate ? stagedRotate.meshes.get(m.id)! : placement?.moved.get(m.id) ?? transformMeshLocal(m, affine),
             copy ? "copy" : "replace",
           );
           commit(
@@ -9293,11 +9311,27 @@ export default function App() {
               ...(name === "Move" ? curveSources.flatMap(c => c.id ? [c.id] : []) : [])],
               affine.translate, name === "Move") : undefined;
         if (placement && !placement.ok) { log("error", name + ": " + placement.error); return; }
-        const baked = bakeTransformed(sources, m => placement?.moved.get(m.id) ?? fn(m), mode);
+        const rotateChildren = name === "Rotate" ? allMeshesNow().filter(m=>descendantIds.has(m.id) &&
+          !lockedMeshIdsRef.current.includes(m.id) && !hiddenMeshIdsRef.current.includes(m.id)) : undefined;
+        let stagedRotate: ReturnType<typeof stageFiniteRotation> | undefined;
+        if (name === "Rotate" && affine) {
+          const rotation=affine;
+          const allTargets=[...sources,...(rotateChildren ?? [])];
+          const candidates=stageFiniteRotation(rotation,c=>curveTransform(c,rotation),allTargets,curveSources,
+            allTargets.flatMap(m=>subdCagesRef.current.get(m.id)?.vertices ?? []));
+          if (!candidates) {
+            log("error",lang==="zh-CN" ? "Rotate：旋转结果超出可用坐标范围。未修改模型。"
+              : "Rotate: that result exceeds the usable coordinate range. Nothing changed.");
+            return;
+          }
+          stagedRotate=candidates;
+        }
+        const baked = bakeTransformed(sources, m => stagedRotate ? stagedRotate.meshes.get(m.id)! : placement?.moved.get(m.id) ?? fn(m), mode);
         let nextCurves = [...sceneCurvesRef.current];
         const newCurveIds: string[] = [];
         for (const curve of curveSources) {
-          const transformed = placement?.movedCurves.get(curve.id!) ?? curveTransform(curve,
+          const transformed = stagedRotate ? stagedRotate.curves.get(curve.id!)!
+            : placement?.movedCurves.get(curve.id!) ?? curveTransform(curve,
             (name==="Move" || name==="Copy" || name==="Scale" || name==="Rotate") && affine
               ? affine : curveOptsFromCommand(name,vec));
           if (mode === "copy") {
@@ -9312,10 +9346,10 @@ export default function App() {
           else nextCurves = nextCurves.map((c) => (c.id === curve.id ? transformed : c));
           newCurveIds.push(transformed.id as string);
         }
-        const childSources = allMeshesNow().filter((m) => descendantIds.has(m.id) &&
+        const childSources = rotateChildren ?? allMeshesNow().filter((m) => descendantIds.has(m.id) &&
           !lockedMeshIdsRef.current.includes(m.id) && !hiddenMeshIdsRef.current.includes(m.id));
-        const childBaked =
-          childSources.length > 0 ? bakeTransformed(childSources, m => placement?.moved.get(m.id) ?? fn(m), "replace") : null;
+        const childBaked = childSources.length > 0 ? bakeTransformed(childSources,
+          m => stagedRotate ? stagedRotate.meshes.get(m.id)! : placement?.moved.get(m.id) ?? fn(m), "replace") : null;
         let finalSceneMeshes = baked.sceneMeshes;
         let finalHiddenIds = baked.hiddenMeshIds;
         if (childBaked) {
