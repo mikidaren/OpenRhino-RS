@@ -2451,7 +2451,6 @@ export default function App() {
     if (!eligible()) return reject();
     const normalLength=Math.hypot(...face.normal);
     if (!(normalLength>0 && Number.isFinite(normalLength))) return reject();
-    const normal:Pt=[face.normal[0]/normalLength,face.normal[1]/normalLength,face.normal[2]/normalLength];
     try {
       const copy=beginFaceCopy(face,read);
       if (!copy || copy.source!==hit) return reject();
@@ -2466,10 +2465,10 @@ export default function App() {
       };
       return {
         isCurrent,cancel,
-        commit(distance:number) {
-          if (!isCurrent() || !Number.isFinite(distance) || Math.abs(distance)<=1e-9) {cancel();return;}
+        commit(offset:Pt) {
+          const distance = Math.hypot(...offset);
+          if (!isCurrent() || !Number.isFinite(distance) || distance<=1e-9) {cancel();return;}
           try {
-            const offset:Pt=[normal[0]*distance,normal[1]*distance,normal[2]*distance];
             const newId=uid("mesh");
             const mesh=copy.finish(offset,newId,uniqueMeshName(hit.name+" Face Copy"));
             if (!mesh || !authorized()) return;
