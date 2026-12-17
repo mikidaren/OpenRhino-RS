@@ -11520,6 +11520,15 @@ useEffect(() => {
     log("result", `Selected ${ids.length + curves.length} object(s) on layer “${name}”.`);
   };
 
+  // A visible preview may be retained after the graph is edited or a new build fails.
+  // Its diagnostics are current only when the live evaluator owns this result.
+  const hasCurrentBlueprintDiagnostics = result !== null && graphRef.currentEvaluation?.result === result;
+  const blueprintDiagnosticsStatus = compiling
+    ? (lang === "zh-CN" ? "正在编译…" : "Compiling…")
+    : result && !hasCurrentBlueprintDiagnostics
+      ? (lang === "zh-CN" ? "预览未更新 · 请编译" : "Preview out of date · Compile to refresh")
+      : null;
+  const showBlueprintDiagnosticDetails = hasCurrentBlueprintDiagnostics || (!result && !compiling);
   const sortedTimings = useMemo(
     () => [...(result?.timings ?? [])].sort((a, b) => b.duration_us - a.duration_us).slice(0, 7),
     [result],
@@ -12069,7 +12078,8 @@ useEffect(() => {
                   <button
                     type="button"
                     data-testid="diagnostics-toggle"
-                    aria-expanded={diagnosticsExpanded}
+                    aria-expanded={diagnosticsExpanded && showBlueprintDiagnosticDetails}
+                    disabled={!showBlueprintDiagnosticDetails}
                     onClick={() => setDiagnosticsExpanded((v) => !v)}
                     style={{
                       padding: "1px 6px",
@@ -12080,28 +12090,31 @@ useEffect(() => {
                       cursor: "pointer",
                     }}
                   >
-                    {diagnosticsExpanded ? "▾" : "▸"}
+                    {diagnosticsExpanded && showBlueprintDiagnosticDetails ? "▾" : "▸"}
                   </button>
                   <Activity size={13} /> Diagnostics / Timings
                 </span>
-                {result && result.diagnostics.length === 0 && <span className="diag-chip">✓ Clean</span>}
+                {blueprintDiagnosticsStatus && <span className="diag-chip" role="status">{blueprintDiagnosticsStatus}</span>}
+                {hasCurrentBlueprintDiagnostics && result && result.diagnostics.length === 0 && <span className="diag-chip">✓ Clean</span>}
                 {result ? (
                   <>
                     <span className="diag-chip">
-                      <Timer size={11} /> {result.total_duration_ms.toFixed(2)} ms total
+                      <Timer size={11} /> {result.total_duration_ms.toFixed(2)} ms {hasCurrentBlueprintDiagnostics
+                        ? (lang === "zh-CN" ? "总计" : "total")
+                        : (lang === "zh-CN" ? "上次编译" : "previous build")}
                     </span>
 
-                    {result.step_export_path && (
+                    {hasCurrentBlueprintDiagnostics && result.step_export_path && (
                       <span className="diag-chip diag-chip--path" title={result.step_export_path}>
                         STEP: {result.step_export_path}
                       </span>
                     )}
                   </>
-                ) : (
+                ) : !compiling && (
                   <span className="diag-chip">{blankBuildHint ?? "not compiled yet — Ctrl+B"}</span>
                 )}
               </div>
-              {diagnosticsExpanded && (
+              {diagnosticsExpanded && showBlueprintDiagnosticDetails && (
               <div className="diagnostics-bar__body">
                 <div className="diagnostics-list">
                   {!result && <p className="diag-empty">{blankBuildHint ? blankBuildHint + " · Ctrl+B" : "Press Compile (or Ctrl+B) to evaluate the blueprint."}</p>}
