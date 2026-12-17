@@ -4780,49 +4780,55 @@ export default function App() {
     ));
   }, []);
 
+  const readDocumentStamp = useCallback(() => ({
+    session: documentStore.session, revision: documentStore.revision, graph: graphRef.current,
+  }), [documentStore]);
+  // Native Open/New and Grasshopper import compete for the same document.
+  const [beginDocumentIntent] = useState(() => createOpenGate(readDocumentStamp));
+
   /* ---------------- Q-23B: Grasshopper .gh/.ghx import ----------------
      The importer module is lazy-loaded with `import()` so its gzip/MAP
      tables stay out of the entry chunk. A successful import replaces the
      blueprint graph, loads its comment groups into the editor, switches
      to the split layout and compiles immediately. */
-  const applyGhImportResult = useCallback(
-    async (
-      ghResult: Awaited<ReturnType<typeof import("./core/blueprint/ghImport").parseGhFile>>,
-    ): Promise<boolean> => {
-      clearGhReport();
-      commit({ graph: ghResult.graph, commentGroups: ghResult.commentGroups });
-      projectNameRef.current = ghResult.graph.name;
-      setSelectedNodeId(null);
-      setActivePrompt(null);
-      setLayoutMode((prev) => (prev === "viewport" ? "split" : prev));
-      replaceResult(null);
-      const build = await compileGraph();
-      if (build.state === "superseded") return true;
-      const res = build.state === "ready";
-      if (res) setFitSignal((s) => s + 1);
-      if (ghResult.warnings.length) log("error", `ImportGH warning: ${ghResult.warnings[0]}`);
-      const notice = ghImportNotice(ghResult, rhinoOptionsRef.current.appearance.language === "zh-CN");
-      log(
-        !res ? "error" : notice ? "info" : "result",
-        `ImportGH: ${notice ?? "loaded"} “${ghResult.graph.name}”` +
-          `${ghResult.sourceName ? ` (${ghResult.sourceName})` : ""} — ` +
-          `${ghResult.graph.nodes.length} nodes (${ghResult.mappedCount} mapped, ` +
-          `${ghResult.unmappedCount} unmapped preserved), ${ghResult.graph.wires.length} wires, ` +
-          `${ghResult.commentGroups.length} comment group(s).`,
-        ghResult.warnings,
-      );
-      if (res) setStatus(notice ?? `Imported Grasshopper “${ghResult.graph.name}”.`);
-      return true;
-    },
-    [clearGhReport, commit, compileGraph, log, replaceResult],
-  );
-
   const importGrasshopperFile = useCallback(
-    async (file: File): Promise<boolean> => {
+    async (file: File, ticket: OpenTicket = beginDocumentIntent()): Promise<boolean> => {
+      let expected = readDocumentStamp();
+      const ownsDocument = () => {
+        const now = readDocumentStamp();
+        return ticket.current() && now.session === expected.session &&
+          now.revision === expected.revision && now.graph === expected.graph;
+      };
       try {
         const ghResult = await readGrasshopperFile(file);
-        return await applyGhImportResult(ghResult);
+        if (!ownsDocument()) return false;
+        if (!commit({ graph: ghResult.graph, commentGroups: ghResult.commentGroups })) return false;
+        expected = readDocumentStamp();
+        clearGhReport();
+        projectNameRef.current = ghResult.graph.name;
+        setSelectedNodeId(null);
+        setActivePrompt(null);
+        setLayoutMode((prev) => (prev === "viewport" ? "split" : prev));
+        replaceResult(null);
+        const build = await compileGraph();
+        if (build.state === "superseded" || !ownsDocument()) return true;
+        const res = build.state === "ready";
+        if (res) setFitSignal((s) => s + 1);
+        if (ghResult.warnings.length) log("error", `ImportGH warning: ${ghResult.warnings[0]}`);
+        const notice = ghImportNotice(ghResult, rhinoOptionsRef.current.appearance.language === "zh-CN");
+        log(
+          !res ? "error" : notice ? "info" : "result",
+          `ImportGH: ${notice ?? "loaded"} “${ghResult.graph.name}”` +
+            `${ghResult.sourceName ? ` (${ghResult.sourceName})` : ""} — ` +
+            `${ghResult.graph.nodes.length} nodes (${ghResult.mappedCount} mapped, ` +
+            `${ghResult.unmappedCount} unmapped preserved), ${ghResult.graph.wires.length} wires, ` +
+            `${ghResult.commentGroups.length} comment group(s).`,
+          ghResult.warnings,
+        );
+        if (res) setStatus(notice ?? `Imported Grasshopper “${ghResult.graph.name}”.`);
+        return true;
       } catch (err) {
+        if (!ownsDocument()) return false;
         log(
           "error",
           `ImportGH: failed to import ${file.name} — ${err instanceof Error ? err.message : String(err)}`,
@@ -4831,7 +4837,7 @@ export default function App() {
         return false;
       }
     },
-    [applyGhImportResult, log],
+    [beginDocumentIntent, clearGhReport, commit, compileGraph, log, readDocumentStamp, replaceResult],
   );
 
   const triggerImportGh = useCallback(() => {
@@ -5652,16 +5658,13 @@ export default function App() {
   );
 
   const [beginOpen] = useState(() => {
-    const start = createOpenGate(() => ({
-      session: documentStore.session, revision: documentStore.revision, graph: graphRef.current,
-    }));
     return () => {
       if(__NATIVE_3DM_BOX_DEV__)nativeBoxOpenIntent.current++;
       if (interactiveSessionRef.current?.facePlane) cancelInteractiveSession();
       // An incoming file draft cannot outlive navigation or a fresh Open/New.
       drawingSheetFiles.invalidate();
       closeCadImport();
-      return start();
+      return beginDocumentIntent();
     };
   });
 
@@ -5762,18 +5765,25 @@ export default function App() {
       const dropped = files ?? [];
       if (dropped.length === 0) return;
       const ticket = dropped.some(file => /\.json$/i.test(file.name)) ? beginOpen() : undefined;
+      const hasGh = dropped.some(file => /\.(gh|ghx)$/i.test(file.name));
+      const batchIntent = ticket ?? (hasGh ? beginDocumentIntent() : undefined);
+      if (hasGh && dropped.length === 1) {
+        await importGrasshopperFile(dropped[0]!, batchIntent);
+        return;
+      }
       if (dropped.length === 1 && (originalCount ?? 1) === 1 &&
           /\.3dm$/i.test(dropped[0].name) && await tryNative3dm(dropped[0])) return;
       let importCadFileBytes: typeof import("./core/geometry/cadIoImport").importCadFileBytes;
       try {
         ({ importCadFileBytes } = await import("./core/geometry/cadIoImport"));
       } catch {
-        if (ticket && !ticket.current()) return;
+        if (batchIntent && !batchIntent.current()) return;
         log("error", "Import: CAD importer failed to load.");
         return;
       }
+      if (hasGh && batchIntent && !batchIntent.unchanged()) return;
       for (const file of dropped) {
-        if (ticket && !ticket.current()) return;
+        if (batchIntent && !batchIntent.current()) return;
         try {
           if (/\.(jpe?g|png)$/i.test(file.name)) {
             await importReferenceImage(file);
@@ -5781,7 +5791,7 @@ export default function App() {
           }
           /* Q-23B: dropped Grasshopper files load into the Blueprint editor. */
           if (/\.(gh|ghx)$/i.test(file.name)) {
-            await importGrasshopperFile(file);
+            await importGrasshopperFile(file, batchIntent);
             continue;
           }
           /* Wave C-1I: native CAD files open the layer picker dialog. */
@@ -5797,7 +5807,7 @@ export default function App() {
           /* Q-16B: dropped project files restore the full document. */
           if (ticket && /\.json$/i.test(file.name) && await routeProjectFile(ticket, file, true)) continue;
           const bytes = new Uint8Array(await file.arrayBuffer());
-          if (ticket && !ticket.current()) return;
+          if (batchIntent && !batchIntent.current()) return;
           const result = importCadFileBytes(file.name, bytes);
           if (result.meshes.length === 0 && result.curves.length === 0) {
             log(
@@ -5812,7 +5822,7 @@ export default function App() {
           }
           handleImportedGeometry(result, file.name);
         } catch (err) {
-          if (ticket && !ticket.current()) return;
+          if (batchIntent && !batchIntent.current()) return;
           log(
             "error",
             `Import: ${err instanceof Error ? err.message : `failed to parse dropped file ${file.name}.`}`,
@@ -5822,7 +5832,7 @@ export default function App() {
     },
     /* Q-16B: applyTomo3DProject declared below (stable useCallback) —
        see the matching note on onImportFile. */
-    [beginOpen, handleImportedGeometry, importGrasshopperFile, importReferenceImage, log, openCadFile, openSkpFile, tryNative3dm],
+    [beginDocumentIntent, beginOpen, handleImportedGeometry, importGrasshopperFile, importReferenceImage, log, openCadFile, openSkpFile, tryNative3dm],
   );
 
   /* ---------------- Q-16B: .tomo3d.json project Save / Open ----------------
@@ -15616,9 +15626,7 @@ export default function App() {
                   setBlueprintCommentGroups(groups);
                   pendingCommentGroupsRef.current = groups;
                 }}
-                onGrasshopperImported={(ghResult) => {
-                  void applyGhImportResult(ghResult);
-                }}
+                onImportGrasshopperFile={importGrasshopperFile}
               />
               </Suspense>
             </div>
