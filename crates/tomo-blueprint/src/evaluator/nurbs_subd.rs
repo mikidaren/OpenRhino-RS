@@ -12,7 +12,7 @@
 
 mod polyline4;
 
-use tomo_geom::{Curve, CurveKind, TriMesh};
+use tomo_geom::{Curve, CurveKind, TriMesh, Vec3};
 use tomo_nurbs::{BrepFace, BrepSolid, ControlPoint, NurbsCurve, NurbsSurface};
 use tomo_subd::SubDMesh;
 
@@ -53,6 +53,60 @@ pub(super) fn curve_to_nurbs(curve: &Curve) -> Option<NurbsCurve> {
                 NurbsCurve::from_control_points(&curve.points, degree, curve.closed).ok()
             })
     }
+}
+
+/// Check the native graph's extrusion preconditions, before constructing a
+/// surface or capped body. This is admission, not a curved shell certificate.
+fn checked_blueprint_extrusion(profile: &NurbsCurve, dir: Vec3) -> Result<BrepSolid, &'static str> {
+    let direction_length = dir.length();
+    if !direction_length.is_finite() || direction_length <= 1e-12 {
+        return Err("extrusion direction must be finite and longer than 1e-12 m");
+    }
+    if !profile.closed {
+        return Ok(BrepSolid::from_surface(NurbsSurface::extrude(profile, dir), "Extrude"));
+    }
+
+    // Account for roundoff in represented coordinates without projecting the
+    // profile. The exact same input control net is used by the cap builder.
+    let scale = profile
+        .control_points
+        .iter()
+        .flat_map(|cp| [cp.pos.x.abs(), cp.pos.y.abs(), cp.pos.z.abs()])
+        .fold(1.0_f64, f64::max);
+    let tol = (64.0 * f64::EPSILON * scale).clamp(1e-12, 1e-6);
+    let gap = profile.start_point().distance(profile.end_point());
+    if !gap.is_finite() || gap > tol {
+        return Err("capped extrusion requires a closed profile without an endpoint gap");
+    }
+
+    // Pick two well-separated directions in O(n).  Positive-weight NURBS
+    // stay in the affine hull of their controls; checking every control
+    // rather than only a few evaluated samples cannot miss a warped span.
+    let origin = profile.control_points[0].pos;
+    let offsets = || profile.control_points.iter().map(|cp| cp.pos.sub(origin));
+    let longest = |a: &Vec3, b: &Vec3| a.length().total_cmp(&b.length());
+    let axis = offsets().max_by(longest).unwrap_or_default();
+    let span = axis.length();
+    if !span.is_finite() || span <= tol {
+        return Err("capped extrusion requires a non-degenerate planar control net");
+    }
+    let unit_axis = axis.scale(1.0 / span);
+    let normal = offsets()
+        .map(|offset| unit_axis.cross(offset))
+        .max_by(longest)
+        .unwrap_or_default();
+    let width = normal.length();
+    if !width.is_finite() || width <= tol {
+        return Err("capped extrusion requires a non-degenerate planar control net");
+    }
+    let unit_normal = normal.scale(1.0 / width);
+    if offsets().any(|offset| offset.dot(unit_normal).abs() > tol) {
+        return Err("capped extrusion requires a planar control net");
+    }
+    if dir.dot(unit_normal).abs() <= tol {
+        return Err("extrusion direction must leave the profile plane");
+    }
+    Ok(BrepSolid::extrude_capped(profile, dir))
 }
 
 /// SubD display: smooth Catmull-Clark limit surface at `level`, or
@@ -280,7 +334,16 @@ impl<'a> Evaluator<'a> {
                 let (u_steps, v_steps) = self.steps(node);
                 match curve_to_nurbs(&curve) {
                     Some(profile) => {
-                        let brep = BrepSolid::extrude_capped(&profile, direction);
+                        let brep = match checked_blueprint_extrusion(&profile, direction) {
+                            Ok(brep) => brep,
+                            Err(reason) => {
+                                let mesh = self.warn_empty(node, format!("nurbs.extrude: {reason}."));
+                                return Some(vec![
+                                    ("geometry".to_string(), PinValue::Geometry(mesh)),
+                                    ("brep".to_string(), PinValue::Brep(super::empty_brep())),
+                                ]);
+                            }
+                        };
                         let mesh = brep.tessellate(u_steps, v_steps);
                         vec![
                             ("geometry".to_string(), PinValue::Geometry(mesh)),
