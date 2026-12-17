@@ -14,3 +14,7 @@ pub use types::*;
 
 #[cfg(test)]
 mod tests;
+
+pub mod primitives;
+pub mod sweep_extrude;
+pub mod validate;

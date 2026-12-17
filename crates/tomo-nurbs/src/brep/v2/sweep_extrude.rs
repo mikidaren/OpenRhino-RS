@@ -1,0 +1,1066 @@
+//! Exact planar regions and translated prisms. Input rings are expressed in
+//! an orthonormal construction frame; either winding is accepted. Segment
+//! endpoints must meet within the supplied absolute model tolerance.
+use super::*;
+use std::f64::consts::{PI, TAU};
+use tomo_geom::{Plane, Vec3};
+
+type Uv = [f64; 2];
+#[derive(Debug, Clone, Copy)]
+pub enum ProfileSegment {
+    Line {
+        start: Uv,
+        end: Uv,
+    },
+    /// Signed sweep in radians. Split a whole circle into at least two arcs
+    /// to give the ring distinct stable topological vertices.
+    Arc {
+        center: Uv,
+        radius: f64,
+        start_angle: f64,
+        sweep_angle: f64,
+    },
+}
+#[derive(Debug, Clone)]
+pub struct PlanarProfile {
+    pub frame: Plane,
+    pub outer: Vec<ProfileSegment>,
+    pub holes: Vec<Vec<ProfileSegment>>,
+}
+type R<T> = Result<T, BrepV2Error>;
+fn invalid(reason: &str) -> BrepV2Error {
+    BrepV2Error::InvalidParameter {
+        field: "profile",
+        reason: reason.into(),
+    }
+}
+fn unstable(reason: &str) -> BrepV2Error {
+    BrepV2Error::UnsupportedDegeneracy {
+        operation: "planar profile",
+        reason: reason.into(),
+    }
+}
+fn add(a: Uv, b: Uv) -> Uv {
+    [a[0] + b[0], a[1] + b[1]]
+}
+fn sub(a: Uv, b: Uv) -> Uv {
+    [a[0] - b[0], a[1] - b[1]]
+}
+fn mul(a: Uv, t: f64) -> Uv {
+    [a[0] * t, a[1] * t]
+}
+fn dot(a: Uv, b: Uv) -> f64 {
+    a[0] * b[0] + a[1] * b[1]
+}
+fn cross(a: Uv, b: Uv) -> f64 {
+    a[0] * b[1] - a[1] * b[0]
+}
+fn norm(a: Uv) -> f64 {
+    a[0].hypot(a[1])
+}
+fn dist(a: Uv, b: Uv) -> f64 {
+    norm(sub(a, b))
+}
+fn circ(c: Uv, r: f64, a: f64) -> Uv {
+    add(c, [r * a.cos(), r * a.sin()])
+}
+fn range(a: f64, b: f64) -> ParameterRange {
+    ParameterRange {
+        min: a.min(b),
+        max: a.max(b),
+    }
+}
+fn orient(f: bool) -> Orientation {
+    if f {
+        Orientation::Forward
+    } else {
+        Orientation::Reversed
+    }
+}
+fn finite(p: Vec3) -> bool {
+    [p.x, p.y, p.z].iter().all(|v| v.is_finite())
+}
+fn maxabs(p: Vec3) -> f64 {
+    p.x.abs().max(p.y.abs()).max(p.z.abs())
+}
+
+impl ProfileSegment {
+    pub(super) fn at(self, t: f64) -> Uv {
+        match self {
+            Self::Line { start, end } => add(start, mul(sub(end, start), t)),
+            Self::Arc {
+                center,
+                radius,
+                start_angle,
+                sweep_angle,
+            } => circ(center, radius, start_angle + sweep_angle * t),
+        }
+    }
+    fn reverse(self) -> Self {
+        match self {
+            Self::Line { start, end } => Self::Line {
+                start: end,
+                end: start,
+            },
+            Self::Arc {
+                center,
+                radius,
+                start_angle,
+                sweep_angle,
+            } => Self::Arc {
+                center,
+                radius,
+                start_angle: start_angle + sweep_angle,
+                sweep_angle: -sweep_angle,
+            },
+        }
+    }
+    pub(super) fn twice_area(self, origin: Uv) -> f64 {
+        let a = sub(self.at(0.), origin);
+        let b = sub(self.at(1.), origin);
+        match self {
+            Self::Line { .. } => cross(a, b),
+            Self::Arc {
+                radius,
+                sweep_angle,
+                ..
+            } => cross(a, b) + radius * radius * (sweep_angle - sweep_angle.sin()),
+        }
+    }
+    fn check(self, tol: f64) -> R<()> {
+        let (valid, scale) = match self {
+            Self::Line { start, end } => (
+                start.iter().chain(&end).all(|x| x.is_finite()) && dist(start, end) > tol,
+                norm(start).max(norm(end)),
+            ),
+            Self::Arc {
+                center,
+                radius,
+                start_angle,
+                sweep_angle,
+            } => {
+                if radius.is_finite() && radius > 0. && sweep_angle.abs() >= TAU - tol / radius {
+                    return Err(unstable(
+                        "full-turn or multi-turn arc: split the circle at distinct vertices",
+                    ));
+                }
+                (
+                    center.iter().all(|x| x.is_finite())
+                        && radius.is_finite()
+                        && radius > tol
+                        && start_angle.is_finite()
+                        && sweep_angle.is_finite()
+                        && dist(self.at(0.), self.at(1.)) > tol,
+                    norm(center) + radius * (1. + start_angle.abs()),
+                )
+            }
+        };
+        if !valid {
+            return Err(invalid("nonfinite or collapsed segment"));
+        }
+        if scale * 128. * f64::EPSILON >= tol {
+            return Err(unstable("model coordinates exceed requested precision"));
+        }
+        Ok(())
+    }
+    fn contains(self, p: Uv, tol: f64) -> bool {
+        match self {
+            Self::Line { start, end } => {
+                let d = sub(end, start);
+                let s = dot(sub(p, start), d) / dot(d, d);
+                dist(p, add(start, mul(d, s.clamp(0., 1.)))) <= tol
+            }
+            Self::Arc {
+                center,
+                radius,
+                start_angle,
+                sweep_angle,
+            } => {
+                let d = sub(p, center);
+                let a = d[1].atan2(d[0]);
+                let t = ((a - start_angle) * sweep_angle.signum()).rem_euclid(TAU);
+                (norm(d) - radius).abs() <= tol
+                    && (t <= sweep_angle.abs() + tol / radius || TAU - t <= tol / radius)
+            }
+        }
+    }
+    pub(super) fn bounds(self) -> (Uv, Uv) {
+        let (a, b) = (self.at(0.), self.at(1.));
+        let mut lo = [a[0].min(b[0]), a[1].min(b[1])];
+        let mut hi = [a[0].max(b[0]), a[1].max(b[1])];
+        if let Self::Arc {
+            center,
+            radius,
+            start_angle,
+            sweep_angle,
+        } = self
+        {
+            for i in 0..4 {
+                let angle = (i as f64) * PI / 2.;
+                if ((angle - start_angle) * sweep_angle.signum()).rem_euclid(TAU)
+                    <= sweep_angle.abs()
+                {
+                    let q = circ(center, radius, angle);
+                    for k in 0..2 {
+                        lo[k] = lo[k].min(q[k]);
+                        hi[k] = hi[k].max(q[k]);
+                    }
+                }
+            }
+        }
+        (lo, hi)
+    }
+    fn pcurve(self, forward: bool) -> PCurve2D {
+        match self {
+            Self::Line { start, end } => uvline(start, end, forward),
+            Self::Arc {
+                center,
+                radius,
+                start_angle,
+                sweep_angle,
+            } => PCurve2D::Arc {
+                center,
+                radius,
+                angles: range(start_angle, start_angle + sweep_angle),
+                reversed: (sweep_angle < 0.) == forward,
+            },
+        }
+    }
+    fn curve(self, f: Plane) -> (Curve3D, ParameterRange) {
+        match self {
+            Self::Line { start, end } => (
+                Curve3D::Line {
+                    start: f.point_at(start[0], start[1]),
+                    end: f.point_at(end[0], end[1]),
+                },
+                range(0., 1.),
+            ),
+            Self::Arc {
+                center,
+                radius,
+                start_angle,
+                sweep_angle,
+            } => {
+                let sign = sweep_angle.signum();
+                let frame = Plane {
+                    origin: f.point_at(center[0], center[1]),
+                    y_axis: f.y_axis * sign,
+                    normal: f.normal * sign,
+                    ..f
+                };
+                let angles = range(sign * start_angle, sign * (start_angle + sweep_angle));
+                (
+                    Curve3D::Arc {
+                        frame,
+                        radius,
+                        angles,
+                    },
+                    angles,
+                )
+            }
+        }
+    }
+}
+fn uvline(a: Uv, b: Uv, forward: bool) -> PCurve2D {
+    let (start, end) = if forward { (a, b) } else { (b, a) };
+    PCurve2D::Line {
+        start,
+        end,
+        domain: range(0., 1.),
+    }
+}
+
+// Intersections of the analytic supports, trimmed back to both segments.
+// Endpoints are always considered, including boundary tangencies and overlap.
+// For coincident circles an overlap either contains an endpoint of one arc
+// in the other's interior, or the arcs have identical endpoints and midpoint.
+fn contacts(a: ProfileSegment, b: ProfileSegment, t: f64) -> Vec<Uv> {
+    use ProfileSegment::*;
+    let mut q = vec![a.at(0.), a.at(1.), b.at(0.), b.at(1.), a.at(0.5), b.at(0.5)];
+    match (a, b) {
+        (Line { start: p, end }, Line { start: r, end: s }) => {
+            let v = sub(end, p);
+            let w = sub(s, r);
+            let den = cross(v, w);
+            if den != 0. {
+                q.push(add(p, mul(v, cross(sub(r, p), w) / den)));
+            }
+        }
+        (
+            Line { start: p, end },
+            Arc {
+                center: c,
+                radius: r,
+                ..
+            },
+        )
+        | (
+            Arc {
+                center: c,
+                radius: r,
+                ..
+            },
+            Line { start: p, end },
+        ) => {
+            let u = mul(sub(end, p), 1. / dist(p, end));
+            let d = sub(c, p);
+            let h = cross(u, d).abs();
+            if h <= r + t {
+                let foot = add(p, mul(u, dot(d, u)));
+                let x = ((r - h).max(0.) * (r + h)).sqrt();
+                q.push(add(foot, mul(u, x)));
+                q.push(sub(foot, mul(u, x)));
+            }
+        }
+        (
+            Arc {
+                center: c,
+                radius: r,
+                ..
+            },
+            Arc {
+                center: k,
+                radius: s,
+                ..
+            },
+        ) => {
+            let d = dist(c, k);
+            if d > 0. && d <= r + s + t && d + t >= (r - s).abs() {
+                let u = mul(sub(k, c), 1. / d);
+                let along = 0.5 * (d + (r - s) * (r + s) / d);
+                let base = add(c, mul(u, along));
+                let h = ((r - along.abs()).max(0.) * (r + along.abs())).sqrt();
+                let off = mul([-u[1], u[0]], h);
+                q.push(add(base, off));
+                q.push(sub(base, off));
+            }
+        }
+    }
+    q.into_iter()
+        .filter(|p| a.contains(*p, t) && b.contains(*p, t))
+        .collect()
+}
+
+// Classify by an analytic ray deliberately rotated away from all vertex
+// heights and circle tangencies. On ambiguous inputs refuse, never nudge
+// an intersection across the boundary or replace the arc by chords.
+fn inside(ring: &[ProfileSegment], p: Uv, tol: f64) -> R<bool> {
+    for trial in 0..64 {
+        let a = trial as f64 * 2.399963229728653;
+        let dir = [a.cos(), a.sin()];
+        let perp = [-dir[1], dir[0]];
+        let xy = |q: Uv| [dot(sub(q, p), dir), dot(sub(q, p), perp)];
+        let mut hits = 0;
+        let mut ok = true;
+        for &s in ring {
+            let l = xy(s.at(0.));
+            let h = xy(s.at(1.));
+            if l[1].abs() <= tol || h[1].abs() <= tol {
+                ok = false;
+                break;
+            }
+            match s {
+                ProfileSegment::Line { .. } => {
+                    if (l[1] > 0.) != (h[1] > 0.)
+                        && l[0] + (h[0] - l[0]) * (-l[1] / (h[1] - l[1])) > 0.
+                    {
+                        hits += 1;
+                    }
+                }
+                ProfileSegment::Arc { center, radius, .. } => {
+                    let c = xy(center);
+                    let d = c[1].abs();
+                    if (d - radius).abs() <= tol {
+                        ok = false;
+                        break;
+                    }
+                    if d < radius {
+                        let dx = ((radius - d) * (radius + d)).sqrt();
+                        for x in [c[0] - dx, c[0] + dx] {
+                            if x > 0. && s.contains(add(p, mul(dir, x)), tol) {
+                                hits += 1;
+                            }
+                        }
+                    }
+                }
+            }
+        }
+        if ok {
+            return Ok(hits % 2 == 1);
+        }
+    }
+    Err(unstable(
+        "could not certify hole containment at this tolerance",
+    ))
+}
+
+/// Certify closure, winding-normalizability, pairwise disjointness, and hole containment.
+pub fn validate_profile_rings(profile: &PlanarProfile, tolerance: f64) -> Result<(), BrepV2Error> {
+    prepare(profile, tolerance).map(drop)
+}
+
+fn prepare(p: &PlanarProfile, t: f64) -> R<Vec<Vec<ProfileSegment>>> {
+    RigidPlacement::try_from(p.frame)?;
+    if !(t.is_finite() && t > 0.) {
+        return Err(invalid("tolerance must be finite and positive"));
+    }
+    let mut rings = vec![p.outer.clone()];
+    rings.extend(p.holes.iter().cloned());
+    for (k, ring) in rings.iter_mut().enumerate() {
+        let n = ring.len();
+        if n < 2 {
+            return Err(invalid("a loop needs at least two trim segments"));
+        }
+        for (i, &s) in ring.iter().enumerate() {
+            s.check(t)?;
+            if dist(s.at(1.), ring[(i + 1) % n].at(0.)) > t {
+                return Err(invalid("open loop"));
+            }
+            for j in i + 1..n {
+                let near = |x: Uv| {
+                    (j == i + 1 && dist(x, s.at(1.)) <= t)
+                        || (i == 0 && j == n - 1 && dist(x, s.at(0.)) <= t)
+                };
+                if contacts(s, ring[j], t).into_iter().any(|q| !near(q)) {
+                    return Err(invalid("loop self-intersects or overlaps"));
+                }
+            }
+        }
+        let origin = ring[0].at(0.);
+        let area2 = ring.iter().map(|s| s.twice_area(origin)).sum::<f64>();
+        let perimeter = ring
+            .iter()
+            .map(|s| match s {
+                ProfileSegment::Line { start, end } => dist(*start, *end),
+                ProfileSegment::Arc {
+                    radius,
+                    sweep_angle,
+                    ..
+                } => radius * sweep_angle.abs(),
+            })
+            .sum::<f64>();
+        if !area2.is_finite() || area2.abs() <= t * perimeter {
+            return Err(unstable("loop area vanishes at this tolerance"));
+        }
+        if (area2 > 0.) != (k == 0) {
+            ring.reverse();
+            for s in ring {
+                *s = s.reverse();
+            }
+        }
+    }
+    for i in 1..rings.len() {
+        for j in 0..i {
+            for &a in &rings[i] {
+                for &b in &rings[j] {
+                    if !contacts(a, b, t).is_empty() {
+                        return Err(invalid("loops touch, overlap, or intersect"));
+                    }
+                }
+            }
+            let within = inside(&rings[j], rings[i][0].at(0.), t)?;
+            if (j == 0 && !within)
+                || (j > 0 && (within || inside(&rings[i], rings[j][0].at(0.), t)?))
+            {
+                return Err(invalid("hole outside outer loop or nested holes"));
+            }
+        }
+    }
+    Ok(rings)
+}
+
+fn face_id(s: &str) -> FaceId {
+    FaceId(s.to_owned())
+}
+fn edge_id(k: usize, i: usize, level: &str) -> EdgeId {
+    EdgeId(format!("{k}:{i}:{level}"))
+}
+fn vertex_id(k: usize, i: usize, level: usize) -> VertexId {
+    VertexId(format!("{k}:{i}:{level}"))
+}
+fn bounds(r: &[ProfileSegment]) -> SurfaceDomain {
+    let (mut lo, mut hi) = r[0].bounds();
+    for s in &r[1..] {
+        let (a, b) = s.bounds();
+        for i in 0..2 {
+            lo[i] = lo[i].min(a[i]);
+            hi[i] = hi[i].max(b[i]);
+        }
+    }
+    SurfaceDomain {
+        u: range(lo[0], hi[0]),
+        v: range(lo[1], hi[1]),
+    }
+}
+
+type Use = (EdgeId, bool, PCurve2D);
+struct Builder {
+    body: BrepBodyV2,
+    uses: std::collections::BTreeMap<EdgeId, Vec<usize>>,
+}
+impl Builder {
+    fn new(id: BodyId, closed: bool) -> R<Self> {
+        if id.0.trim().is_empty() {
+            return Err(invalid("empty body id"));
+        }
+        Ok(Self {
+            body: BrepBodyV2 {
+                schema: BrepSchemaV2::V2,
+                id,
+                placement: RigidPlacement::try_from(Plane::xy())?,
+                shells: vec![Shell {
+                    id: ShellId("shell".into()),
+                    kind: if closed {
+                        ShellKind::Outer
+                    } else {
+                        ShellKind::Open
+                    },
+                    faces: vec![],
+                }],
+                faces: vec![],
+                loops: vec![],
+                coedges: vec![],
+                edges: vec![],
+                vertices: vec![],
+            },
+            uses: Default::default(),
+        })
+    }
+    fn face(
+        &mut self,
+        id: FaceId,
+        surface: Surface3D,
+        domain: SurfaceDomain,
+        forward: bool,
+        rings: Vec<Vec<Use>>,
+    ) {
+        let mut loops = Vec::new();
+        for (k, ring) in rings.into_iter().enumerate() {
+            let lid = LoopId(format!("{}/{}", id.0, k));
+            let mut coedges = Vec::new();
+            for (i, (edge, forward, pcurve)) in ring.into_iter().enumerate() {
+                let cid = CoedgeId(format!("{}/{}", lid.0, i));
+                self.uses
+                    .entry(edge.clone())
+                    .or_default()
+                    .push(self.body.coedges.len());
+                self.body.coedges.push(Coedge {
+                    id: cid.clone(),
+                    edge,
+                    twin: None,
+                    orientation: orient(forward),
+                    pcurve,
+                });
+                coedges.push(cid);
+            }
+            loops.push(lid.clone());
+            self.body.loops.push(Loop { id: lid, coedges });
+        }
+        self.body.shells[0].faces.push(id.clone());
+        self.body.faces.push(Face {
+            id,
+            surface,
+            domain,
+            orientation: orient(forward),
+            outer_loop: loops.first().cloned(),
+            inner_loops: loops.into_iter().skip(1).collect(),
+        });
+    }
+    fn finish(mut self, closed: bool) -> R<BrepBodyV2> {
+        for ids in self.uses.values() {
+            match ids.as_slice() {
+                [a, b]
+                    if self.body.coedges[*a].orientation != self.body.coedges[*b].orientation =>
+                {
+                    self.body.coedges[*a].twin = Some(self.body.coedges[*b].id.clone());
+                    self.body.coedges[*b].twin = Some(self.body.coedges[*a].id.clone());
+                }
+                [_] if !closed => {}
+                _ => return Err(invalid("inconsistent generated edge incidence")),
+            }
+        }
+        Ok(self.body)
+    }
+}
+
+/// Open, trimmed analytic plane with ordered outer and inner boundaries.
+pub fn create_planar_srf(id: BodyId, profile: &PlanarProfile, tolerance: f64) -> R<BrepBodyV2> {
+    build(id, profile, None, tolerance)
+}
+/// Capped translation in body coordinates. Both normal signs and skew
+/// displacements are supported; a sweep parallel to the profile is refused.
+pub fn create_extrude_profile(
+    id: BodyId,
+    profile: &PlanarProfile,
+    displacement: Vec3,
+    tolerance: f64,
+) -> R<BrepBodyV2> {
+    build(id, profile, Some(displacement), tolerance)
+}
+
+fn build(id: BodyId, profile: &PlanarProfile, delta: Option<Vec3>, tol: f64) -> R<BrepBodyV2> {
+    let rings = prepare(profile, tol)?;
+    let frame = profile.frame;
+    let closed = delta.is_some();
+    let d = delta.unwrap_or_default();
+    if !finite(d) || !d.length().is_finite() {
+        return Err(invalid("nonfinite displacement"));
+    }
+    let h = d.dot(frame.normal);
+    if closed && (!h.is_finite() || h.abs() <= tol) {
+        return Err(unstable(
+            "sweep is tangent to the profile plane or below tolerance",
+        ));
+    }
+    let domain = bounds(&rings[0]);
+    let mut b = Builder::new(id, closed)?;
+    let levels = if closed { 2 } else { 1 };
+    for level in 0..levels {
+        let cap = Plane {
+            origin: frame.origin + d * (level as f64),
+            ..frame
+        };
+        let forward = !closed || ((level == 1) == (h > 0.));
+        let mut cap_loops = Vec::new();
+        for (k, ring) in rings.iter().enumerate() {
+            let n = ring.len();
+            let mut uses = Vec::new();
+            for (i, &s) in ring.iter().enumerate() {
+                let at = s.at(0.);
+                let position = cap.point_at(at[0], at[1]);
+                let end = s.at(1.);
+                if !finite(position)
+                    || maxabs(position).max(maxabs(cap.point_at(end[0], end[1])))
+                        * 128.
+                        * f64::EPSILON
+                        >= tol
+                {
+                    return Err(unstable("placement exceeds requested precision"));
+                }
+                let vi = vertex_id(k, i, level);
+                let vj = vertex_id(k, (i + 1) % n, level);
+                b.body.vertices.push(Vertex {
+                    id: vi.clone(),
+                    position,
+                });
+                let (curve, interval) = s.curve(cap);
+                let edge = edge_id(k, i, if level == 0 { "base" } else { "top" });
+                b.body.edges.push(Edge {
+                    id: edge.clone(),
+                    start: vi.clone(),
+                    end: vj,
+                    curve,
+                    domain: interval,
+                });
+                uses.push((edge, forward, s.pcurve(forward)));
+                if closed && level == 0 {
+                    b.body.edges.push(Edge {
+                        id: edge_id(k, i, "rail"),
+                        start: vi,
+                        end: vertex_id(k, i, 1),
+                        curve: Curve3D::Line {
+                            start: position,
+                            end: position + d,
+                        },
+                        domain: range(0., 1.),
+                    });
+                }
+            }
+            if !forward {
+                uses.reverse()
+            }
+            cap_loops.push(uses);
+        }
+        b.face(
+            face_id(if level == 0 { "base" } else { "top" }),
+            Surface3D::Plane { frame: cap },
+            domain,
+            forward,
+            cap_loops,
+        );
+    }
+    if closed {
+        for (k, ring) in rings.iter().enumerate() {
+            for (i, &seg) in ring.iter().enumerate() {
+                let (curve, interval) = seg.curve(frame);
+                let (surface, uv) = match curve {
+                    Curve3D::Line { start, end } => {
+                        let x = (end - start).normalize();
+                        let normal = x.cross(d).normalize();
+                        let y = normal.cross(x);
+                        let plane = Plane {
+                            origin: start,
+                            x_axis: x,
+                            y_axis: y,
+                            normal,
+                        };
+                        RigidPlacement::try_from(plane)?;
+                        let w = start.distance(end);
+                        let du = d.dot(x);
+                        let dv = d.dot(y);
+                        (
+                            Surface3D::Plane { frame: plane },
+                            [[0., 0.], [w, 0.], [w + du, dv], [du, dv]],
+                        )
+                    }
+                    profile => (
+                        Surface3D::ExtrudedSurface {
+                            profile,
+                            displacement: d,
+                        },
+                        [
+                            [interval.min, 0.],
+                            [interval.max, 0.],
+                            [interval.max, 1.],
+                            [interval.min, 1.],
+                        ],
+                    ),
+                };
+                let side_domain = SurfaceDomain {
+                    u: range(
+                        uv.iter().map(|p| p[0]).fold(f64::INFINITY, f64::min),
+                        uv.iter().map(|p| p[0]).fold(f64::NEG_INFINITY, f64::max),
+                    ),
+                    v: range(
+                        uv.iter().map(|p| p[1]).fold(f64::INFINITY, f64::min),
+                        uv.iter().map(|p| p[1]).fold(f64::NEG_INFINITY, f64::max),
+                    ),
+                };
+                let j = (i + 1) % ring.len();
+                let ids = [
+                    (edge_id(k, i, "base"), true),
+                    (edge_id(k, j, "rail"), true),
+                    (edge_id(k, i, "top"), false),
+                    (edge_id(k, i, "rail"), false),
+                ];
+                let forward = h > 0.;
+                let mut r = Vec::new();
+                for (n, (e, f)) in ids.into_iter().enumerate() {
+                    r.push((e, f == forward, uvline(uv[n], uv[(n + 1) % 4], forward)))
+                }
+                if !forward {
+                    r.reverse()
+                }
+                b.face(
+                    FaceId(format!("side:{k}:{i}")),
+                    surface,
+                    side_domain,
+                    forward,
+                    vec![r],
+                );
+            }
+        }
+    }
+    b.finish(closed)
+}
+#[cfg(test)]
+#[path = "sweep_extrude_tests.rs"]
+mod tests;
+
+type EdgeSupport = (Curve3D, ParameterRange);
+fn line(a: Vec3, b: Vec3) -> EdgeSupport {
+    (Curve3D::Line { start: a, end: b }, range(0., 1.))
+}
+fn nurbs(c: crate::NurbsCurve) -> EdgeSupport {
+    let (a, b) = c.domain();
+    (Curve3D::NurbsCurve { curve: c }, range(a, b))
+}
+fn unsupported(op: &'static str, why: &str) -> BrepV2Error {
+    BrepV2Error::UnsupportedGeometry {
+        operation: op,
+        reason: why.into(),
+    }
+}
+fn tol_check(t: f64) -> R<()> {
+    if !t.is_finite() || t <= 0. {
+        return Err(invalid("tolerance must be finite and positive"));
+    }
+    Ok(())
+}
+/// Exact patch with four natural parametric boundaries; no face triangulation
+/// or endpoint-only reconstruction of its spatial boundary curves.
+fn patch(
+    id: BodyId,
+    surface: Surface3D,
+    domain: SurfaceDomain,
+    corners: [Vec3; 4],
+    supports: [EdgeSupport; 4],
+    tol: f64,
+) -> R<BrepBodyV2> {
+    let mut b = Builder::new(id, false)?;
+    for (i, p) in corners.into_iter().enumerate() {
+        if !finite(p) || maxabs(p) * 128. * f64::EPSILON >= tol {
+            return Err(unstable("patch coordinates exceed requested precision"));
+        }
+        b.body.vertices.push(Vertex {
+            id: vertex_id(0, i, 0),
+            position: p,
+        })
+    }
+    let uv = [
+        [domain.u.min, domain.v.min],
+        [domain.u.max, domain.v.min],
+        [domain.u.max, domain.v.max],
+        [domain.u.min, domain.v.max],
+    ];
+    let mut coedges = vec![];
+    for (i, (curve, domain)) in supports.into_iter().enumerate() {
+        let j = (i + 1) % 4;
+        let (a, z) = if i < 2 { (i, j) } else { (j, i) };
+        let edge = edge_id(0, i, "border");
+        b.body.edges.push(Edge {
+            id: edge.clone(),
+            start: vertex_id(0, a, 0),
+            end: vertex_id(0, z, 0),
+            curve,
+            domain,
+        });
+        coedges.push((edge, i < 2, uvline(uv[i], uv[j], true)));
+    }
+    b.face(face_id("patch"), surface, domain, true, vec![coedges]);
+    b.finish(false)
+}
+fn polynomial(c: &crate::NurbsCurve, tol: f64, op: &'static str) -> R<()> {
+    tol_check(tol)?;
+    c.validate()?;
+    let p = c.degree;
+    let n = c.control_points.len();
+    let (a, b) = c.domain();
+    // Positive spans, clamped ends and unit weights let us certify derivative
+    // sign from the original control polygon, without sampling or re-fitting.
+    if c.closed
+        || p == 0
+        || c.knots[..=p].iter().any(|x| *x != a)
+        || c.knots[n..].iter().any(|x| *x != b)
+        || c.control_points.iter().any(|x| x.weight != 1.)
+        || !((b - a).is_finite())
+    {
+        return Err(unsupported(
+            op,
+            "requires an open, clamped, unit-weight B-spline",
+        ));
+    }
+    if c.knots[p + 1..n].windows(p + 1).any(|w| w[0] == w[p]) {
+        return Err(unsupported(op, "discontinuous interior knot"));
+    }
+    if c.control_points
+        .iter()
+        .any(|x| maxabs(x.pos) * 128. * f64::EPSILON >= tol)
+    {
+        return Err(unstable("control polygon exceeds requested precision"));
+    }
+    Ok(())
+}
+fn straight(c: &crate::NurbsCurve, t: f64, op: &'static str) -> R<(Vec3, Vec3)> {
+    polynomial(c, t, op)?;
+    if c.degree != 1 || c.control_points.len() != 2 {
+        return Err(unsupported(op, "requires a single straight span"));
+    }
+    let (a, b) = (c.control_points[0].pos, c.control_points[1].pos);
+    if a.distance(b) <= t {
+        return Err(unstable("zero-length rail or section"));
+    }
+    Ok((a, b))
+}
+fn strictly_monotone(c: &crate::NurbsCurve, axis: Vec3, t: f64) -> bool {
+    c.control_points
+        .windows(2)
+        .all(|v| (v[1].pos - v[0].pos).dot(axis) > t)
+}
+/// Injective, non-degenerate portion of a revolution of a monotone profile.
+/// Distinct heights separate the circular orbits; the entire control hull
+/// must stay off-axis. A whole-turn seam or a pole needs a different topology.
+pub fn create_revolve(
+    id: BodyId,
+    profile: &crate::NurbsCurve,
+    origin: Vec3,
+    axis: Vec3,
+    angle: f64,
+    tol: f64,
+) -> R<BrepBodyV2> {
+    const OP: &str = "revolve";
+    polynomial(profile, tol, OP)?;
+    if !finite(origin)
+        || !finite(axis)
+        || axis.length() == 0.
+        || !axis.length().is_finite()
+        || !angle.is_finite()
+    {
+        return Err(invalid("nonfinite axis/angle or zero axis"));
+    }
+    if angle == 0. || angle.abs() >= TAU {
+        return Err(unstable("zero, whole or repeated turn"));
+    }
+    let n = axis.normalize() * angle.signum();
+    let a = angle.abs();
+    let (u0, u1) = profile.domain();
+    let p = profile.start_point();
+    let q = profile.end_point();
+    let perp = |v: Vec3| {
+        let d = v - origin;
+        d - n * d.dot(n)
+    };
+    let e = perp(p).normalize();
+    let rmin = profile
+        .control_points
+        .iter()
+        .map(|cp| perp(cp.pos).dot(e))
+        .fold(f64::INFINITY, f64::min);
+    if !rmin.is_finite() || 2. * rmin * (a / 2.).sin() <= tol {
+        return Err(unstable(
+            "revolution approaches its axis or seam below tolerance",
+        ));
+    }
+    if !strictly_monotone(profile, n, tol) && !strictly_monotone(profile, -n, tol) {
+        return Err(unsupported(
+            OP,
+            "non-monotone height needs a separate intersection certificate",
+        ));
+    }
+    let rotated = profile.rotate_axis(origin, n, a.to_degrees());
+    let corners = [p, q, rotated.end_point(), rotated.start_point()];
+    let rail = |p: Vec3| -> R<EdgeSupport> {
+        let x = perp(p).normalize();
+        let frame = Plane {
+            origin: origin + n * (p - origin).dot(n),
+            x_axis: x,
+            y_axis: n.cross(x),
+            normal: n,
+        };
+        RigidPlacement::try_from(frame)?;
+        let angles = range(0., a);
+        Ok((
+            Curve3D::Arc {
+                frame,
+                radius: perp(p).length(),
+                angles,
+            },
+            angles,
+        ))
+    };
+    let base = nurbs(profile.clone());
+    let domain = SurfaceDomain {
+        u: range(u0, u1),
+        v: range(0., a),
+    };
+    patch(
+        id,
+        Surface3D::RevolvedSurface {
+            profile: base.0.clone(),
+            axis_origin: origin,
+            axis_direction: n,
+        },
+        domain,
+        corners,
+        [base, rail(q)?, nurbs(rotated), rail(p)?],
+        tol,
+    )
+}
+/// Straight-rail translation of an open B-spline. A strictly monotone transverse
+/// coordinate proves distinct profile points generate disjoint ruling lines.
+pub fn create_sweep1(
+    id: BodyId,
+    rail: &crate::NurbsCurve,
+    profile: &crate::NurbsCurve,
+    tol: f64,
+) -> R<BrepBodyV2> {
+    const OP: &str = "sweep1";
+    let (a, b) = straight(rail, tol, OP)?;
+    polynomial(profile, tol, OP)?;
+    let delta = b - a;
+    let d = delta.normalize();
+    let (p, q) = (profile.start_point(), profile.end_point());
+    let u = ((q - p) - d * (q - p).dot(d)).normalize();
+    if !strictly_monotone(profile, u, tol) {
+        return Err(unsupported(
+            OP,
+            "profile lacks certified monotonic transverse coordinate",
+        ));
+    }
+    let s = crate::NurbsSurface::extrude(profile, delta);
+    let base = nurbs(profile.clone());
+    let domain = SurfaceDomain {
+        u: base.1,
+        v: range(0., 1.),
+    };
+    patch(
+        id,
+        Surface3D::NurbsSurface { surface: s },
+        domain,
+        [p, q, q + delta, p + delta],
+        [
+            base,
+            line(q, q + delta),
+            nurbs(profile.translate(delta)),
+            line(p, p + delta),
+        ],
+        tol,
+    )
+}
+
+// For a bilinear patch the oriented projected Jacobian is affine in (u,v).
+// Strict positivity at all four corners therefore holds on the whole square.
+// Moreover S(p)-S(q)=J((p+q)/2)(p-q), so the same test proves injectivity.
+fn bilinear(id: BodyId, [p, q, r, s]: [Vec3; 4], tol: f64) -> R<BrepBodyV2> {
+    let du = [q - p, r - s];
+    let dv = [s - p, r - q];
+    let normal = (du[0] + du[1]).cross(dv[0] + dv[1]).normalize();
+    for u in du {
+        for v in dv {
+            let jac = u.cross(v).dot(normal);
+            if !jac.is_finite() || jac <= tol * (u.length() + v.length()) {
+                return Err(unstable(
+                    "bilinear section pairing folds, crosses or collapses",
+                ));
+            }
+        }
+    }
+    // Compatible two-point, degree-one clamped sections guarantee a genuinely
+    // bilinear, non-rational patch (legacy loft fallback paths cannot apply).
+    let surf =
+        crate::NurbsSurface::loft(&[crate::NurbsCurve::line(p, q), crate::NurbsCurve::line(s, r)]);
+    patch(
+        id,
+        Surface3D::NurbsSurface { surface: surf },
+        SurfaceDomain {
+            u: range(0., 1.),
+            v: range(0., 1.),
+        },
+        [p, q, r, s],
+        [line(p, q), line(q, r), line(s, r), line(p, s)],
+        tol,
+    )
+}
+/// Two straight sections, including non-coplanar sections. Curved or
+/// multi-section lofts require a separate self-intersection certificate.
+pub fn create_loft(id: BodyId, sections: &[crate::NurbsCurve], tol: f64) -> R<BrepBodyV2> {
+    const OP: &str = "loft";
+    tol_check(tol)?;
+    let [left, right] = sections else {
+        return Err(unsupported(OP, "requires two oriented straight sections"));
+    };
+    let (p, q) = straight(left, tol, OP)?;
+    let (s, r) = straight(right, tol, OP)?;
+    bilinear(id, [p, q, r, s], tol)
+}
+/// A single straight section connecting the starts of two finite straight
+/// rails. The far section joins the far rail ends; both rails are respected
+/// exactly, rather than fitted by sampled frames.
+pub fn create_sweep2(
+    id: BodyId,
+    rail1: &crate::NurbsCurve,
+    rail2: &crate::NurbsCurve,
+    section: &crate::NurbsCurve,
+    tol: f64,
+) -> R<BrepBodyV2> {
+    const OP: &str = "sweep2";
+    let (p, s) = straight(rail1, tol, OP)?;
+    let (q, r) = straight(rail2, tol, OP)?;
+    let (a, b) = straight(section, tol, OP)?;
+    if p.distance(a) > tol || q.distance(b) > tol {
+        return Err(invalid(
+            "section must connect the rail starts in rail order",
+        ));
+    }
+    bilinear(id, [p, q, r, s], tol)
+}
