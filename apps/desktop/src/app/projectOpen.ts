@@ -1,3 +1,4 @@
+import type {KernelSessionProjectArchive} from "../core/kernelSessionProject";
 import type { Tomo3DProjectFile } from "../core/projectIO";
 import { MIXED_CANONICAL_PROJECT_SCHEMA_VERSION } from "../core/canonicalProjectSchema";
 import type { SketchRectangleOwners } from "./sketchRectangleOwners";
@@ -31,7 +32,8 @@ export function createOpenGate(read: () => DocumentStamp) {
 export type OpenTicket = ReturnType<ReturnType<typeof createOpenGate>>;
 export type OpenProjectPayload =
   | {kind:"legacy";project:Tomo3DProjectFile;migratedFromV1?:boolean}
-  | {kind:"rectangle";project:Tomo3DProjectFile;owners:SketchRectangleOwners};
+  | {kind:"rectangle";project:Tomo3DProjectFile;owners:SketchRectangleOwners}
+  | {kind:"kernelSession";project:Tomo3DProjectFile;archive:KernelSessionProjectArchive};
 type OpenRead =
   | {kind:"project";payload:OpenProjectPayload}
   | {kind:"cad"}
@@ -123,6 +125,15 @@ export async function readOpenFile(
   try {
     const raw = await file.text();
     if (!ticket.current()) return {kind:"superseded"};
+    if ((raw.includes("kernelCheckpoint")||raw.includes("tomo3d.project.kernel-session/")||raw.includes("\\u"))&&
+        claimsRoot(raw,(k,offset)=>k==="kernelCheckpoint"||k==="schemaVersion"&&
+          (()=>{try{return String(JSON.parse(versionToken(raw,offset)??"null")).startsWith("tomo3d.project.kernel-session/");}catch{return false;}})())) {
+      const {decodeKernelSessionProject}=await import("../core/kernelSessionProject");
+      if(!ticket.current())return {kind:"superseded"};
+      const decoded=decodeKernelSessionProject(raw);
+      return decoded.kind==="session" ? {kind:"project",payload:{kind:"kernelSession",project:decoded.archive.projectMetadata,archive:decoded.archive}} :
+        {kind:"error",message:decoded.kind==="error"?decoded.message:"Invalid Rust project archive."};
+    }
     if (claimsRectangle(raw)) {
       const {deserializeSketchRectangleProject}=await import("../core/sketchRectangleProject");
       if (!ticket.current()) return {kind:"superseded"};

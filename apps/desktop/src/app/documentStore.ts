@@ -166,7 +166,7 @@ export class DocumentStore<E> {
   readonly #history=new DocumentHistory<Frame<E>>();
   readonly #listeners=new Set<()=>void>();
   #mutating=false;
-  #kernel?:{session:object;active:boolean;view?:KernelReadProjection};
+  #kernel?:{session:object;active:boolean;view?:KernelReadProjection;adoption?:object};
   #authoredRectangles=new WeakMap<TriMeshData,AuthoredRectangleTicket>();
   #rectanglePromotion?:{
     receipt:SketchRectanglePromotionReceipt;scene:Scene;owner:SketchRectangleOwner;
@@ -203,10 +203,14 @@ export class DocumentStore<E> {
   /** Trusted transport handoff. A previously opened binding cannot retarget
    * a later Store session and only matching, strictly newer acknowledgements
    * can replace published caches. Never call this with project file data. */
-  bindKernelReadProjection(documentId:string) {
+  bindKernelReadProjection(documentId:string,adoption?:object) {
     const previous=this.#kernel;
-    if(!documentId||this.#scene.exactRegistry||(previous?.session===this.session&&(previous.active||previous.view?.caches.length)))return;
-    const binding:{session:object;active:boolean;view?:KernelReadProjection}={session:this.session,active:true};
+    const adopting=!!adoption&&previous?.session===this.session&&previous.adoption===adoption&&previous.view?.documentId===documentId;
+    if(!documentId||this.#scene.exactRegistry||adoption&&!adopting||
+        !adopting&&previous?.session===this.session&&(previous.active||previous.view?.caches.length))return;
+    const binding=adopting?previous!:{session:this.session,active:true,view:undefined as KernelReadProjection|undefined};
+    binding.active=true;
+    if(adopting)delete previous!.adoption;
     this.#kernel=binding;
     const current=()=>binding.active&&this.#kernel===binding&&this.session===binding.session;
     return Object.freeze({
@@ -292,6 +296,28 @@ export class DocumentStore<E> {
     this.#history.commit(()=>this.#capture(capture,scope),()=>publish(next),mode);
     this.#install(next);
     return true;
+  }
+
+  /** Cold only: install detached Rust projection with the new scene, before
+   * notifying. The existing empty carrier is retired by its owning effect. */
+  replaceWithColdKernel(patch:Partial<DocSnapshot>,capture:()=>E,publish:(next:Scene)=>void,
+      reply:KernelReadReply,adoption:object,current:()=>boolean) {
+    return this.#withMutation(false,()=>{
+      const prior=this.getKernelReadProjection();
+      if(!current()||this.hasHistory||this.#scene.exactRegistry||this.#scene.sceneMeshes.length||
+          this.#scene.sceneCurves.length||this.#scene.cadLineReferences.length||
+          (prior?.revision??0)>0||prior?.documentId===reply.documentId)return false;
+      const next=stage(this.#scene,patch,"replace");
+      if(!next||next.exactRegistry||next.sceneMeshes.length||next.sceneCurves.length||next.cadLineReferences.length||
+          next.sketchRectangleOwners.length)return false;
+      const view=projectKernelReadReply(reply,reply.documentId);
+      if(!view)return false;
+      this.#rectanglePromotion=undefined;
+      this.#history.commit(()=>this.#capture(capture),()=>publish(next),"replace");
+      this.#kernel={session:this.session,active:false,view,adoption};
+      this.#install(next);
+      return true;
+    });
   }
 
   /** Check staged owner-bearing file data before clearing any live host UI. */

@@ -1,10 +1,12 @@
-import {createKernelSessionTransport,type KernelSessionTransport,type KernelSessionCommand} from "../api/kernelSession";
+import {createKernelSessionTransport,type KernelSessionTransport,type KernelSessionCommand,type KernelSessionCheckpoint} from "../api/kernelSession";
+import type {ColdKernelOpen} from "./kernelSessionProjectHost";
 import type {DocumentStore} from "./documentStore";
 import {uid} from "./sceneHelpers";
 
 export type DefaultKernelCommand=Readonly<{
   ready:()=>boolean;
   ownsHistory:()=>boolean;
+  checkpoint?:()=>Promise<KernelSessionCheckpoint>;
   run:(command:Extract<KernelSessionCommand,{op:"apply"}>["command"]|"undo"|"redo",current?:()=>boolean)=>Promise<boolean>;
 }>;
 
@@ -13,11 +15,12 @@ export type DefaultKernelCommand=Readonly<{
  * Cleanup can close only the session that this exact instance opened. */
 export function startDefaultKernelRead<E>(store:DocumentStore<E>,failure:(message:string)=>void,
     create:(documentId:string)=>KernelSessionTransport=createKernelSessionTransport,
-    attach?:(commands:DefaultKernelCommand|null)=>void, commandFailure=failure) {
+    attach?:(commands:DefaultKernelCommand|null)=>void, commandFailure=failure, prepared?:ColdKernelOpen) {
   if(store.getSnapshot().exactRegistry)return; // prior verified exact archives retain their existing carrier
-  const documentId=uid("kernel"),binding=store.bindKernelReadProjection(documentId);
+  const documentId=prepared?.reply.documentId??uid("kernel"),binding=store.bindKernelReadProjection(documentId,prepared?.token);
   if(!binding)return;
-  let transport:KernelSessionTransport|undefined,alive=true,pending=false,uncertain=false,openedRevision:number|undefined;
+  let transport=prepared?.carrier,alive=true,pending=false,uncertain=false,
+      openedRevision=prepared?.reply.revision;
   const report=(detail:string)=>{
     if(alive&&binding.current())failure("Rust kernel unavailable. Exact authoring is closed. "+detail);
   };
@@ -29,6 +32,19 @@ export function startDefaultKernelRead<E>(store:DocumentStore<E>,failure:(messag
   const ready=()=>!!transport&&alive&&binding.current()&&!pending&&!uncertain&&openedRevision!==undefined;
   attach?.(Object.freeze<DefaultKernelCommand>({
     ready,ownsHistory:()=>alive&&binding.current()&&(pending||uncertain||(openedRevision??0)>0),
+    async checkpoint() {
+      if(!ready())throw Error("Rust checkpoint is unavailable or busy.");
+      const carrier=transport!,revision=openedRevision!;
+      pending=true;
+      try {
+        const reply=await carrier.request({op:"checkpoint"});
+        if(!alive||!binding.current()||transport!==carrier||openedRevision!==revision||
+            !reply.ok||reply.documentId!==documentId||reply.revision!==revision||
+            reply.checkpoint?.documentId!==documentId||reply.checkpoint.revision!==revision)
+          throw Error("Rust checkpoint no longer matches the active project.");
+        return reply.checkpoint;
+      } finally{pending=false;}
+    },
     async run(command,current=()=>true) {
       if(!ready()||!current()){commandFailure("Rust command unavailable or expired. Nothing was sent.");return false;}
       const expectedRevision=openedRevision!,carrier=transport!;
@@ -55,7 +71,7 @@ export function startDefaultKernelRead<E>(store:DocumentStore<E>,failure:(messag
       } finally {pending=false;}
     },
   }));
-  try {
+  if(!prepared)try {
     const carrier=transport=create(documentId);
     void carrier.request({op:"open"}).then(reply=>{
       if(reply.ok)openedRevision=reply.revision;

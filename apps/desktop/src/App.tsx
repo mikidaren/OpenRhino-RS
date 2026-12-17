@@ -66,6 +66,7 @@ import { stageAffineSubDCages } from "./app/affineSubDCages";
 import { useLoftSubD } from "./rhino/useLoftSubD";
 import { ChunkSuspense as Suspense, endColdStart } from "./app/chunkRecovery";
 import { startDefaultKernelRead, type DefaultKernelCommand } from "./app/defaultKernelRead";
+import {type ColdKernelOpen, prepareKernelSessionDownload, retireColdKernel, stageColdKernel} from "./app/kernelSessionProjectHost";
 import { lazy, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
 import type { ChangeEvent, CSSProperties, PointerEvent as ReactPointerEvent } from "react";
 import {
@@ -1053,8 +1054,15 @@ export default function App() {
   const kernelDocumentSession=documentStore.session;
   const kernelRead=useSyncExternalStore(documentStore.subscribe,documentStore.getKernelReadProjection);
   const defaultKernelCommand=useRef<DefaultKernelCommand|null>(null);
-  useEffect(()=>startDefaultKernelRead(documentStore,message=>log("error",message),undefined,
-    command=>{defaultKernelCommand.current=command;}),[documentStore,kernelDocumentSession,log]);
+  const pendingColdKernel=useRef<ColdKernelOpen>();
+  useEffect(()=>{
+    const prepared=pendingColdKernel.current;
+    pendingColdKernel.current=undefined;
+    const dispose=startDefaultKernelRead(documentStore,message=>log("error",message),undefined,
+      command=>{defaultKernelCommand.current=command;},undefined,prepared);
+    if(prepared&&!dispose)retireColdKernel(prepared);
+    return dispose;
+  },[documentStore,kernelDocumentSession,log]);
 
   /* ---------------- Q-20B: Sun & Shadow Study sync + commands ---------------- */
   /* Panel changes sync straight into rhinoOptions.render: elevation from the
@@ -1350,9 +1358,10 @@ export default function App() {
   );
 
   const commit = useCallback(
-    (patch: Partial<DocSnapshot>, record: boolean | "replace" = true, scope:DocumentUndoScope="full") => {
+    (patch: Partial<DocSnapshot>, record: boolean | "replace" = true, scope:DocumentUndoScope="full",
+      cold?:{opened:ColdKernelOpen;current:()=>boolean}) => {
       endColdStart();
-      const changed = documentStore.commit(patch, takeSnapshot, next => {
+      const publish=(next:ReturnType<typeof documentStore.getSnapshot>)=>{
         const nextOwners = patch.blockInstances && blockMemberIndex(patch.blockInstances);
         if (record === "replace") {
           // Only a validated replacement invalidates old drafting/preview
@@ -1365,7 +1374,10 @@ export default function App() {
           if (patch.cplane !== undefined) cplaneStackRef.current = { stack: [patch.cplane], index: 0 };
         }
         publishPatch(patch, next, nextOwners);
-      }, record === "replace" ? "replace" : record ? "record" : "update", scope);
+      };
+      const changed=cold&&record==="replace"
+        ? documentStore.replaceWithColdKernel(patch,takeSnapshot,publish,cold.opened.reply,cold.opened.token,cold.current)
+        : documentStore.commit(patch,takeSnapshot,publish,record==="replace"?"replace":record?"record":"update",scope);
       if (!changed) log("error","Exact solids: use ExactResize on the picked face. Mesh changes are disabled.");
       return changed;
     },
@@ -5111,7 +5123,7 @@ export default function App() {
      named views, CPlane, lights, display mode and options — as a v2
      `.tomo3d.json` download (web mode; also works in the Tauri webview). */
   const refuseSaveDuringExplicitEdit = useCallback(() => {
-    if(rustProjectLocked()){
+    if(rustProjectLocked()&&(!defaultKernelCommand.current?.ready()||interactiveSessionRef.current)){
       log("error",rhinoOptionsRef.current.appearance.language==="zh-CN"?"保存：此构建尚不支持 Rust 模型会话存档；未写入文件。":"Save: Rust session archives are not available in this build. No file was written.");
       return true;
     }
@@ -5188,7 +5200,17 @@ export default function App() {
         const project = readCurrentSaveProject(snapshot, projectName);
         if (snapshot.sketchRectangleOwners.length && !rectangleCodec)
           throw Error("Rectangle ownership changed during Save. Try Save again.");
-        const text=snapshot.sketchRectangleOwners.length
+        let text:string;
+        if(rustProjectLocked()){
+          const kernel=defaultKernelCommand.current,view=documentStore.getKernelReadProjection(),revision=documentStore.revision;
+          if(!kernel?.checkpoint||!view)throw Error("Rust checkpoint is unavailable.");
+          const current=()=>session===documentStore.session&&revision===documentStore.revision&&kernel===defaultKernelCommand.current&&
+            view===documentStore.getKernelReadProjection()&&kernel.ready()&&!interactiveSessionRef.current;
+          const prepared=await prepareKernelSessionDownload(kernel.checkpoint,
+            ()=>readCurrentSaveProject(documentStore.getSnapshot(),projectName),current);
+          if(!prepared.current())throw Error("Rust project changed before the download.");
+          text=prepared.text;
+        } else text=snapshot.sketchRectangleOwners.length
           ? rectangleCodec!.serializeSketchRectangleProject(project,snapshot.sketchRectangleOwners)
           : serializeTomo3DProjectStrict(project);
         const filename = tomo3DProjectFileName(projectName);
@@ -5219,7 +5241,7 @@ export default function App() {
         return false;
       }
     },
-    [documentStore, log, refuseSaveDuringExplicitEdit],
+    [documentStore, log, refuseSaveDuringExplicitEdit, rustProjectLocked],
   );
 
   /** Restore only the latest validated file or built-in example. */
@@ -5240,6 +5262,11 @@ export default function App() {
     async (ticket: OpenTicket, payload: OpenProjectPayload, sourceName?: string, creating = false): Promise<boolean> => {
       let p=payload.project;
       const migrated=payload.kind==="legacy" && payload.migratedFromV1;
+      const coldCurrent=()=>ticket.unchanged()&&!hasProjectWork()&&!rustProjectLocked();
+      if(payload.kind==="kernelSession"&&!coldCurrent()){
+        log("error","Open: use a new blank window for a Rust checkpoint. The current project was not changed.");
+        return false;
+      }
       const canReplace = () => {
         if (!ticket.current() || refuseRustReplacement()) return false;
         if (ticket.unchanged()) return true;
@@ -5318,6 +5345,13 @@ export default function App() {
         log("error","Open: rectangle ownership does not match its display. The current project was not changed.");
         return false;
       }
+      let opened:ColdKernelOpen|undefined;
+      if(payload.kind==="kernelSession"){
+        try {opened=await stageColdKernel(payload.archive.kernelCheckpoint);}
+        catch(e){if(ticket.current())log("error","Rust Open: "+(e instanceof Error?e.message:String(e)));return false;}
+        if(!coldCurrent()){retireColdKernel(opened);log("error","Rust Open expired. The current project was not changed.");return false;}
+        pendingColdKernel.current=opened;
+      }
       // An open menu belongs to the old viewport selection, even if the user
       // opened it while the incoming project was still being read.
       setViewportMenu(null);
@@ -5340,7 +5374,10 @@ export default function App() {
       setActiveReferenceId(p.referenceImages?.[0]?.id ?? null);
       setFocusReference(undefined);
       setReferencesOpen(false);
-      if (!commit(patch,"replace")) return false;
+      if (!commit(patch,"replace","full",opened?{opened,current:()=>ticket.unchanged()&&!rustProjectLocked()}:undefined)) {
+        if(opened){pendingColdKernel.current=undefined;retireColdKernel(opened);}
+        return false;
+      }
       // Clip tools are not serialized with a project. Reset only after a
       // successful replacement so canceled or invalid opens preserve the cut.
       const clip: ClippingPlaneConfig = { enabled: false, axis: "z", position: 18, flip: false };
@@ -5467,7 +5504,7 @@ export default function App() {
       if (ready) setStatus(visibilityOnOpen ?? `Opened project “${p.name}”.`);
       return true;
     },
-    [blankLayoutSheet, clearGhReport, closeCadImport, commit, compileGraph, focusReferenceInView, hasProjectWork, lang, log, refuseRustReplacement, replaceReferenceImages, setRhinoOptions],
+    [blankLayoutSheet, clearGhReport, closeCadImport, commit, compileGraph, focusReferenceInView, hasProjectWork, lang, log, refuseRustReplacement, replaceReferenceImages, rustProjectLocked, setRhinoOptions],
   );
 
   // Keep open work intact. A web example opens in a new tab when needed.
