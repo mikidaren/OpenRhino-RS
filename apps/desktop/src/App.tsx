@@ -1139,6 +1139,7 @@ export default function App() {
   >([]);
   const nameSeqRef = useRef<Record<string, number>>({});
   const blueprintFocusRef = useRef(false);
+  const blueprintClipboardOwnerRef = useRef<{ pane: HTMLElement; session: object; active: Element | null } | null>(null);
   const fileInputRef = useRef<HTMLInputElement | null>(null);
   /* Q-23B: dedicated Grasshopper picker for the ImportGH command. */
   const ghFileInputRef = useRef<HTMLInputElement | null>(null);
@@ -10905,6 +10906,23 @@ useEffect(() => {
           void a.executeRaw("Hide");
           return;
         }
+        if (objectClipboard && (letter === "C" || letter === "V")) {
+          const pane = blueprintPaneRef.current;
+          const active = document.activeElement;
+          const keyTarget = e.target instanceof Node ? e.target : null;
+          const neutral = !keyTarget || keyTarget === document.body || keyTarget === document.documentElement;
+          const pointerOwner = blueprintClipboardOwnerRef.current;
+          const ownsRetainedFocus = pointerOwner?.pane === pane && pointerOwner?.session === documentStore.session &&
+            pointerOwner.active === active && (neutral || keyTarget === active);
+          if (pane && layoutModeRef.current !== "viewport" &&
+              (pane.contains(keyTarget) || (neutral && pane.contains(active)) || ownsRetainedFocus)) {
+            e.preventDefault();
+            if (!e.repeat) log("info", rhinoOptionsRef.current.appearance.language === "zh-CN"
+              ? "蓝图暂不支持复制粘贴节点。可用「复制此节点」复制单个节点，不带连线。"
+              : "Blueprint copy and paste aren’t available yet. “Duplicate this node” copies one node without wires.");
+            return;
+          }
+        }
         /* Copy / Paste / Duplicate act on the current viewport selection. */
         if (objectClipboard && letter === "C") {
           e.preventDefault();
@@ -10990,9 +11008,27 @@ useEffect(() => {
         a.focusCommand(typed);
       }
     };
+    const clearClipboardPointerOwner = () => { blueprintClipboardOwnerRef.current = null; };
+    const onClipboardPointer = (e: PointerEvent) => {
+      const pane = blueprintPaneRef.current;
+      blueprintClipboardOwnerRef.current = pane && e.target instanceof Node && pane.contains(e.target)
+        ? { pane, session: documentStore.session, active: document.activeElement }
+        : null;
+    };
+    // The Blueprint node header prevents pointer-down default, so the old
+    // canvas or empty command field can remain active. Use the most recent
+    // pointer only until genuine focus or another pointer supersedes it.
+    document.addEventListener("pointerdown", onClipboardPointer, true);
+    document.addEventListener("focusin", clearClipboardPointerOwner, true);
+    window.addEventListener("blur", clearClipboardPointerOwner);
     window.addEventListener("keydown", onKey);
-    return () => window.removeEventListener("keydown", onKey);
-  }, [exactPreviewCancel, cancelInteractiveSession, optionsOpen]);
+    return () => {
+      document.removeEventListener("pointerdown", onClipboardPointer, true);
+      document.removeEventListener("focusin", clearClipboardPointerOwner, true);
+      window.removeEventListener("blur", clearClipboardPointerOwner);
+      window.removeEventListener("keydown", onKey);
+    };
+  }, [exactPreviewCancel, cancelInteractiveSession, optionsOpen, documentStore, log]);
 
   /* ---------------- derived render data ---------------- */
   const allMeshesRender = useMemo(() => {
