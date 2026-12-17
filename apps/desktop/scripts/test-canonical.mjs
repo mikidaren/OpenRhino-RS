@@ -41,6 +41,7 @@ async function check(page, output, enabled, blocked) {
   });
   await page.goto(origin);
   if (!blocked) await checkWorld(page,output.find(c => c.isEntry).fileName,enabled);
+  if (enabled && !blocked) await checkPiercedSide(page,output.find(c => c.isEntry).fileName);
   const rows = await page.evaluate(async ([name, archives]) => {
     const { runCanonical } = await import("./" + name);
     const calls = [];
@@ -197,3 +198,50 @@ async function checkWorld(page,name,enabled) {
     ["invalidProfile","invalidProfile","invalidProfile","invalidRequest"]);
   console.log({worldParity:rows.length});
 }
+
+async function checkPiercedSide(page,name) {
+  const rows=await page.evaluate(async name=>{
+    const {runCanonical}=await import("./"+name);
+    const rows=[];
+    const send=async op=>{
+      const q={protocolVersion:1,unit:"m",...op};
+      const reply=await runCanonical(q);
+      rows.push([q,reply]);
+      return reply;
+    };
+    const p=(x,y,z)=>({x,y,z});
+    const seed=await send({op:"createProfile",shellId:"window-wall",
+      placement:{origin:p(100,200,5),x_axis:p(0,1,0),y_axis:p(0,0,1),normal:p(1,0,0)},
+      outer:[[0,0],[8,0],[8,6],[0,6]],inner:[[2,2],[3,2],[3,3],[2,3]],height:.25});
+    const move=await send({op:"translate",body:seed.body,delta:[2,-3,.5]});
+    const target=move.localTopology.faces.find(f=>f.loops.length===1 &&
+      f.loops[0].corners.every(q=>q[0]===8)).faceId;
+    const resize=(body,faceId,distance)=>send({op:"resizeFace",body,faceId,distance});
+    const edit=await resize(move.body,target,.5);
+    if(!edit.ok) throw Error(edit.error);
+    const reopened=await send({op:"read",body:edit.body});
+    await resize(reopened.body,reopened.localTopology.topFaceId,-.125);
+    await resize(move.body,target,-5);
+    const inner=move.localTopology.faces.find(f=>f.loops.length===1 &&
+      f.loops[0].corners.every(q=>q[0]===3)).faceId;
+    await resize(move.body,inner,.5);
+    return rows;
+  },name);
+  for(const [request,reply] of rows)
+    assert.deepEqual(reply,JSON.parse(execFileSync(cli,["--body"],{input:JSON.stringify(request)})));
+  const [seed,moved,edit,reopened,thinner,touch,inner]=rows.map(([,r])=>r);
+  assert.deepEqual(moved.localTopology,seed.localTopology);
+  assert.deepEqual(moved.body.placement.origin,{x:102,y:197,z:5.5});
+  assert.equal(seed.localTopology.volume,11.75);
+  const expected=structuredClone(moved.body);
+  assert.equal(expected.vertices.filter(v=>v.point[0]===8).length,4);
+  for(const v of expected.vertices) if(v.point[0]===8) v.point[0]=8.5;
+  assert.deepEqual(edit.body,expected);
+  assert.deepEqual(edit,reopened);
+  assert.equal(edit.localTopology.volume,12.5);
+  assert.equal(thinner.localTopology.volume,6.25);
+  assert.equal(touch.error,"wouldCollapse");
+  assert.equal(inner.error,"unsupportedGeometry");
+  console.log({piercedSideParity:rows.length});
+}
+

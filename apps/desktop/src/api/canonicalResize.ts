@@ -1,5 +1,6 @@
 import type { CanonicalBody, CanonicalPlane } from "./canonicalKernel";
 import {boxSideReceipt} from "./canonicalBoxSide";
+import {piercedSideReceipt} from "./canonicalPiercedSide";
 
 function sameRefs(before:readonly string[], after:readonly string[]) {
   if (!Array.isArray(after) || before.length !== after.length) return false;
@@ -53,7 +54,7 @@ export function resizeReceipt(before:CanonicalBody, faceId:string, distance:numb
   if (!Number.isFinite(distance) || !distance) return;
   const top = faceId===before.shell.topFace;
   const base = !top && isBaseCap(before,faceId);
-  const side = !top && !base ? boxSideReceipt(before,faceId,distance) : undefined;
+  const side = !top && !base ? (boxSideReceipt(before,faceId,distance) ?? piercedSideReceipt(before,faceId,distance)) : undefined;
   if (!top && !base && !side) return;
   const height = before.vertices.reduce((h,v)=>Math.max(h,v.point[2]),0);
   const next = height+distance;
