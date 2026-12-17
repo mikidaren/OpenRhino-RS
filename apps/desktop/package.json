@@ -7,7 +7,7 @@
   "scripts": {
     "dev": "vite",
     "prebuild": "node scripts/release.mjs check",
-    "build": "tsc && vite build",
+    "build": "node scripts/build-kernel.mjs && tsc && vite build && node scripts/build-kernel.mjs --verify-dist",
     "progress": "node scripts/release.mjs progress",
     "test": "vitest run",
     "preview": "vite preview",

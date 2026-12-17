@@ -65,6 +65,7 @@ import { copiedArchProps } from "./app/copiedArchProps";
 import { stageAffineSubDCages } from "./app/affineSubDCages";
 import { useLoftSubD } from "./rhino/useLoftSubD";
 import { ChunkSuspense as Suspense, endColdStart } from "./app/chunkRecovery";
+import { startDefaultKernelRead } from "./app/defaultKernelRead";
 import { lazy, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
 import type { ChangeEvent, CSSProperties, PointerEvent as ReactPointerEvent } from "react";
 import {
@@ -1048,6 +1049,10 @@ export default function App() {
       return [...history, entry];
     });
   }, []);
+
+  const kernelDocumentSession=documentStore.session;
+  const kernelRead=useSyncExternalStore(documentStore.subscribe,documentStore.getKernelReadProjection);
+  useEffect(()=>startDefaultKernelRead(documentStore,message=>log("error",message)),[documentStore,kernelDocumentSession,log]);
 
   /* ---------------- Q-20B: Sun & Shadow Study sync + commands ---------------- */
   /* Panel changes sync straight into rhinoOptions.render: elevation from the
@@ -5080,6 +5085,10 @@ export default function App() {
      named views, CPlane, lights, display mode and options — as a v2
      `.tomo3d.json` download (web mode; also works in the Tauri webview). */
   const refuseSaveDuringExplicitEdit = useCallback(() => {
+    if(documentStore.getKernelReadProjection()?.caches.length){
+      log("error",rhinoOptionsRef.current.appearance.language==="zh-CN"?"保存：此构建尚不支持 Rust 模型会话存档；未写入文件。":"Save: Rust session archives are not available in this build. No file was written.");
+      return true;
+    }
     if (exactEditSubmitting()) {
       log("info", rhinoOptionsRef.current.appearance.language === "zh-CN"
         ? "保存：精确推拉正在完成，请完成后再保存。"
@@ -9055,6 +9064,10 @@ export default function App() {
         return;
       }
       const commandToken = text.split(/\s+/)[0] ?? "";
+      if(documentStore.hasKernelReadBinding()&&/^exact/i.test(commandToken.replace(/^[_!-]+/,""))){
+        log("info",rhinoOptionsRef.current.appearance.language==="zh-CN"?"此构建尚未接入此 Rust 精确命令；未修改模型。":"This exact command is not connected to the Rust session. Nothing changed.");
+        return;
+      }
       if (!/^(?:save|saveas)$/i.test(commandToken.replace(/^[_!-]+/,""))) softCreaseAbort.current?.abort();
       if (!/^(?:save|saveas|enter)$/i.test(commandToken.replace(/^[_!-]+/,""))) cancelEdgeFilter();
       /* Q-16B: Save/Open are not guaranteed catalog entries on every path
@@ -11692,7 +11705,7 @@ export default function App() {
           rightSlot — Undo/Redo live in the Ribbon + Ctrl+Z/Y, Build in the
           Blueprint header + Ctrl+B. Main body follows directly. */}
       {/* ======================= Main body ======================= */}
-      <main
+      <main data-kernel-session-revision={kernelRead?.revision}
         className="workspace"
         style={{
           position:"relative",

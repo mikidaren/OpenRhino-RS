@@ -7,18 +7,29 @@ import react from "@vitejs/plugin-react";
 const prism = process.env.VITE_PRISM_WASM === "1";
 const canonical = process.env.VITE_CANONICAL_KERNEL === "1";
 const canonicalArchiveRead = process.env.VITE_CANONICAL_ARCHIVE_READ === "1";
-const canonicalInstalled = canonical || canonicalArchiveRead;
 const handles = process.env.VITE_CANONICAL_HANDLES === "1";
 const liveDrag = process.env.VITE_EXACT_LIVE_DRAG === "1";
 if (liveDrag && !handles) throw Error("VITE_EXACT_LIVE_DRAG=1 requires VITE_CANONICAL_HANDLES=1");
 if (handles && !canonical) throw Error("VITE_CANONICAL_HANDLES=1 requires VITE_CANONICAL_KERNEL=1");
 const generated = resolve(__dirname, "src/api/generated");
-if ((prism || canonicalInstalled) && !["prism.js", "prism_bg.wasm"].every(file => existsSync(resolve(generated, file)))) {
-  throw Error("Kernel opt-in needs node scripts/build-kernel.mjs before Vite");
-}
-
-if (handles && !readFileSync(resolve(generated, "prism.js"), "utf8").includes("export class KernelSession")) {
-  throw Error("Run VITE_CANONICAL_HANDLES=1 node scripts/build-kernel.mjs before Vite");
+function kernelAliases(command: "build" | "serve") {
+  // Package the real browser kernel without enabling unrelated pilots.
+  const packaged = command === "build";
+  const prismInstalled = packaged || prism;
+  const canonicalInstalled = packaged || canonical || canonicalArchiveRead;
+  const glue = resolve(generated, "prism.js");
+  const disabled = resolve(__dirname, "src/api/prismDisabled.ts");
+  if ((prismInstalled || canonicalInstalled) && ![glue, resolve(generated, "prism_bg.wasm")].every(path => existsSync(path))) {
+    throw Error("Rust kernel WASM is required. Run npm run build (or node scripts/build-kernel.mjs for opt-in development).");
+  }
+  if (handles && !readFileSync(glue, "utf8").includes("export class KernelSession")) {
+    throw Error("Run VITE_CANONICAL_HANDLES=1 node scripts/build-kernel.mjs before Vite");
+  }
+  return {
+    "tomo-handles-wasm": handles ? glue : disabled,
+    "tomo-body-wasm": canonicalInstalled ? glue : disabled,
+    "tomo-prism-wasm": prismInstalled ? glue : disabled,
+  };
 }
 
 export default defineConfig(({command}) => ({
@@ -29,11 +40,7 @@ export default defineConfig(({command}) => ({
     __EXACT_STEP__: JSON.stringify(canonical && process.env.VITE_EXACT_STEP === "1"),
     __EXACT_LIVE_DRAG__: JSON.stringify(liveDrag), __CANONICAL_HANDLES__: JSON.stringify(handles), __CANONICAL_KERNEL__: JSON.stringify(canonical),
     __CANONICAL_ARCHIVE_READ__: JSON.stringify(canonicalArchiveRead), __PRISM_WASM__: JSON.stringify(prism) },
-  resolve: { alias: {
-    "tomo-handles-wasm": handles ? resolve(generated, "prism.js") : resolve(__dirname, "src/api/prismDisabled.ts"),
-    "tomo-body-wasm": canonicalInstalled ? resolve(generated, "prism.js") : resolve(__dirname, "src/api/prismDisabled.ts"),
-    "tomo-prism-wasm": prism ? resolve(generated, "prism.js") : resolve(__dirname, "src/api/prismDisabled.ts"),
-  } },
+  resolve: { alias: kernelAliases(command) },
   base: process.env.VITE_BASE_URL || "/",
   // Worker call sites use type:"module"; preserve lazy worker chunks as ESM.
   worker: { format: "es" },

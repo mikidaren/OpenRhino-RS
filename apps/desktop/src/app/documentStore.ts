@@ -11,6 +11,7 @@ import {
   buildSketchRectangleMesh,decodeSketchRectangleOwners,matchesSketchRectangleDisplay,sketchRectangleOwnerFormat,
 } from "./sketchRectangleOwners";
 import type { RhinoUnitSystem,TriMeshData,Vec3 } from "../types/blueprint";
+import {projectKernelReadReply,kernelDisplayPick,type KernelReadReply,type KernelReadProjection,type KernelRenderCache} from "./kernelReadProjection";
 import { DEFAULT_MODEL_UNITS,isModelUnit } from "./modelUnits";
 
 type Scene = Readonly<Required<Pick<DocSnapshot,"exactRegistry"|"sceneMeshes"|"sceneCurves"|"cadLineReferences"|"sketchRectangleOwners"|"hiddenMeshIds"|"hiddenCurveIds"|"deletedMeshIds"|"modelUnits">>>;
@@ -165,6 +166,7 @@ export class DocumentStore<E> {
   readonly #history=new DocumentHistory<Frame<E>>();
   readonly #listeners=new Set<()=>void>();
   #mutating=false;
+  #kernel?:{session:object;active:boolean;view?:KernelReadProjection};
   #authoredRectangles=new WeakMap<TriMeshData,AuthoredRectangleTicket>();
   #rectanglePromotion?:{
     receipt:SketchRectanglePromotionReceipt;scene:Scene;owner:SketchRectangleOwner;
@@ -189,6 +191,60 @@ export class DocumentStore<E> {
     this.#listeners.add(listener);
     return ()=>{this.#listeners.delete(listener);};
   };
+
+  /** Separate external-store output from the live Rust session. Legacy
+   * snapshots, archive projection and Undo never own these display buffers. */
+  hasKernelReadBinding=()=>this.#kernel?.session===this.session;
+  getKernelReadProjection=()=>this.hasKernelReadBinding()?this.#kernel?.view:undefined;
+  pickKernelDisplay(cache:KernelRenderCache,kind:"face"|"edge",index:number) {
+    return this.#kernel?.active?kernelDisplayPick(this.getKernelReadProjection(),cache,kind,index):undefined;
+  }
+
+  /** Trusted transport handoff. A previously opened binding cannot retarget
+   * a later Store session and only matching, strictly newer acknowledgements
+   * can replace published caches. Never call this with project file data. */
+  bindKernelReadProjection(documentId:string) {
+    const previous=this.#kernel;
+    if(!documentId||this.#scene.exactRegistry||(previous?.session===this.session&&(previous.active||previous.view?.caches.length)))return;
+    const binding:{session:object;active:boolean;view?:KernelReadProjection}={session:this.session,active:true};
+    this.#kernel=binding;
+    const current=()=>binding.active&&this.#kernel===binding&&this.session===binding.session;
+    return Object.freeze({
+      current,
+      // Retire the transport receipt immediately without exposing its last
+      // owned IDs to legacy authoring. New/Open rotates the Store session.
+      dispose:()=>{binding.active=false;},
+      accept:(reply:KernelReadReply,expectedRevision:number|undefined)=>this.#withMutation(false,()=>{
+        if(!current()||binding.view?.revision!==expectedRevision||
+            (expectedRevision!==undefined&&reply.revision<=expectedRevision))return false;
+        let view:KernelReadProjection|undefined;
+        try {view=projectKernelReadReply(reply,documentId);} catch {return false;}
+        if(!view)return false;
+        // Exact display may not borrow an already existing legacy entity ID.
+        const legacy=new Set([...this.#scene.sceneMeshes,...this.#scene.sceneCurves].map(item=>item.id));
+        if(view.caches.some(cache=>legacy.has(cache.shellId)))return false;
+        binding.view=view;
+        for(const listener of this.#listeners)listener();
+        return true;
+      }),
+    });
+  }
+
+  #writesKernelDisplay(patch:Partial<DocSnapshot>,mode:Mode) {
+    if(this.#kernel?.session!==this.session)return false;
+    const view=this.getKernelReadProjection();
+    // An actual validated Open can replace an empty bootstrap. Never mix
+    // authored registries or re-enter old exact authoring in a bound session.
+    if(patch.exactRegistry)return mode!=="replace"||!!view?.caches.length;
+    if(!view?.caches.length)return false;
+    const owned=new Set(view.caches.map(c=>c.shellId));
+    const touches=(ids?:readonly string[])=>ids?.some(id=>owned.has(id));
+    return [...(patch.sceneMeshes??[]),...(patch.sceneCurves??[])].some(entity=>entity.id&&owned.has(entity.id))||
+      touches(patch.deletedMeshIds)||patch.subdCages?.some(([id])=>owned.has(id))||
+      patch.groups?.some(group=>touches(group.ids)||touches(group.memberIds))||
+      patch.blockInstances?.some(block=>owned.has(block.id)||touches(block.objectIds)||touches(block.memberIds))||
+      patch.historyLinks?.some(touches);
+  }
 
   // Stable, read-only adapters for existing command callbacks.
   readonly refs = views(this.getSnapshot);
@@ -229,6 +285,7 @@ export class DocumentStore<E> {
   }
 
   #commitInsideMutation(patch:Partial<DocSnapshot>, capture:()=>E, publish:(next:Scene)=>void, mode:Mode,promotion?:Promotion,authored?:AuthoredDivision,scope:DocumentUndoScope="full") {
+    if(this.#writesKernelDisplay(patch,mode))return false;
     const next=stage(this.#scene,patch,mode,promotion,authored);
     if (!next) return false;
     this.#rectanglePromotion=undefined;

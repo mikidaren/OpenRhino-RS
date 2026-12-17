@@ -26,6 +26,14 @@ jobs:
         with:
           node-version: '22'
 
+      - name: Setup Rust with browser WASM target
+        uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: wasm32-unknown-unknown
+
+      - name: Install locked wasm-bindgen CLI
+        run: cargo install wasm-bindgen-cli --version "=0.2.130" --locked
+
       - name: Install dependencies
         run: npm --prefix apps/desktop ci
 
