@@ -246,6 +246,7 @@ import { lockFacePlane } from "./rhino/facePlane";
 import { makeRectangleSurface } from "./core/geometry/rectangleSurface";
 import { makeCircleSurface } from "./core/geometry/circleSurface";
 import { createSketchRectangleRegionStore } from "./app/rhino/sketchRectangleRegionStore";
+import { routeSketchRectangleAuthoring } from "./app/rhino/sketchRectangleAuthoringRoute";
 import { createSketchRectanglePicker } from "./app/rhino/sketchRectanglePicker";
 import { createSketchRectangleDividerEditor } from "./app/sketchRectangleDividerEdit";
 import { captureFacePick, editableFaceSource, type PushPullEdit } from "./app/rhino/pushPullEdit";
@@ -3538,25 +3539,21 @@ export default function App() {
       if (authoredRectangle && outcome.newMeshes?.length===1) {
         const rectangle=outcome.newMeshes[0];
         const fresh={...rectangle,id:uid("mesh"),name:uniqueMeshName(rectangle.name || "Rectangle"),layer:activeLayerRef.current};
-        if(rectangleRegionStoreRef.current?.mint(authoredRectangle,fresh)) {
-          lastCreatedIdsRef.current=[fresh.id];
-          lastInteractiveCommitAtRef.current=performance.now();
-          log("result",devRectangleRegions
+        const scope=readExact(),region=rectangleRegionStoreRef.current;
+        const route=routeSketchRectangleAuthoring({scene:documentStore.getSnapshot(),session:documentStore.session,birth:rectangleFace?.birth,
+          plane:cplaneRef.read(),hasExtras:scope.extras||scope.mixed||readExactGeometryExtras(),corners:authoredRectangle,layer:fresh.layer,normal:fresh.normals[0]},
+          {explicitRegionPilot:devRectangleRegions,region:region?()=>region.mint(authoredRectangle!,fresh):undefined,ticket:()=>{
+            endColdStart();
+            return documentStore.createAuthoredRectangle(authoredRectangle!,fresh,()=>uid("rect"),takeSnapshot,publishPatch,rectangleFace?.birth);
+          }});
+        if(route==="refused"){log("info",lang==="zh-CN"?"无法签发精确矩形凭证，未写入。":"Exact Rectangle: could not issue the authoring ticket. Nothing changed.");return;}
+        if(route==="region"||route==="ticket") {
+          lastCreatedIdsRef.current=[fresh.id];lastInteractiveCommitAtRef.current=performance.now();
+          const message=route==="ticket"?outcome.logMessage:devRectangleRegions
             ? (lang==="zh-CN"?"矩形面已建立。按 F 内偏移或 P 推拉。":"Rectangle face created. Use F to offset or P to pull.")
-            : (lang==="zh-CN"?"矩形面已建立。用 SuperLine 分面，或按 P 推拉。":"Rectangle face created. Use SuperLine to split, or P to pull."));
+            : (lang==="zh-CN"?"矩形面已建立。用 SuperLine 分面，或按 P 推拉。":"Rectangle face created. Use SuperLine to split, or P to pull.");
+          if(message)log("result",message);
           return;
-        }
-        if(!rectangleRegionStoreRef.current) {
-          endColdStart();
-          // Leave the saved project ordinary while the feature is off. Only
-          // this actual, validated SU R authoring outcome may issue a ticket.
-          const authored=documentStore.createAuthoredRectangle(authoredRectangle,fresh,()=>uid("rect"),takeSnapshot,publishPatch,rectangleFace?.birth);
-          if(authored) {
-            if(outcome.logMessage)log("result",outcome.logMessage);
-            lastCreatedIdsRef.current=[authored.id];
-            lastInteractiveCommitAtRef.current=performance.now();
-            return;
-          }
         }
       }
       if (outcome.logMessage) {
@@ -3764,7 +3761,7 @@ export default function App() {
         log("result", `${commandName} complete.`);
       }
     },
-    [allMeshesNow, arraySources, refuseRectangleLegacyEdit, attachAndSyncNewBlockObjects, readOrdinaryScale, bakeTransformed, commit, commitArray, commitLinearArray, devRectangleRegions, documentStore, log, prepareExactBox, prepareMove, pushHistory, publishPatch, superLines, takeSnapshot, toolbarBox, uniqueCurveName, uniqueMeshName],
+    [allMeshesNow, arraySources, refuseRectangleLegacyEdit, attachAndSyncNewBlockObjects, readOrdinaryScale, bakeTransformed, commit, commitArray, commitLinearArray, devRectangleRegions, documentStore, log, prepareExactBox, prepareMove, pushHistory, publishPatch, readExact, readExactGeometryExtras, superLines, takeSnapshot, toolbarBox, uniqueCurveName, uniqueMeshName],
   );
 
   const beginInteractiveSession = useCallback(

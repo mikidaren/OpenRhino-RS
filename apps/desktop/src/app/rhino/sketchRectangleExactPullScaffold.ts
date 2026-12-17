@@ -76,7 +76,12 @@ export function describeSketchRectangleExactTarget(start:SketchRectangleExactSco
       !source.layer||source.bakeSource||scene.exactRegistry||scene.sketchRectangleOwners.length||
       scene.cadLineReferences.length||scene.sceneCurves.length||scene.sceneMeshes.length!==1||
       scene.sceneMeshes[0]!==source||scene.hiddenMeshIds.includes(source.id)||scene.deletedMeshIds.includes(source.id))return;
-  const p=ticket.owner.outer.boundary.corners,xmin=Math.min(...p.map(q=>q[0])),xmax=Math.max(...p.map(q=>q[0]));
+  return describeSketchRectangleBoxShape(ticket.owner.outer.boundary.corners);
+}
+
+export function describeSketchRectangleBoxShape(p:readonly (readonly [number,number,number])[]) {
+  if(p.length!==4)return;
+  const xmin=Math.min(...p.map(q=>q[0])),xmax=Math.max(...p.map(q=>q[0]));
   const ymin=Math.min(...p.map(q=>q[1])),ymax=Math.max(...p.map(q=>q[1]));
   const w=xmax-xmin,d=ymax-ymin,x=xmin+w/2,y=ymin+d/2;
   if(w<=1e-9||d<=1e-9||!Number.isFinite(w*d)||w*d<=0||
