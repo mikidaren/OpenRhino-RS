@@ -39,8 +39,19 @@ fn strict<T: DeserializeOwned + Serialize>(src: &str) -> Result<T> {
     Ok(decoded)
 }
 
-/// Structural, strict wire reader. Geometry certification is a separate operation.
+#[path = "strict_stream_v2.rs"]
+mod strict_stream_v2;
+
+/// Structural, strict wire reader for named v2 JSON records. Geometry
+/// certification is a separate operation. Neither v1 nor BrepSolid archives
+/// dispatch through this entry point.
 pub fn decode_v2_json(src: &str) -> Result<BrepBodyV2> {
+    strict_stream_v2::decode_stream_v2_json(src)
+}
+
+// Test oracle only. It must never retry a rejected production v2 decode.
+#[cfg(test)]
+pub(super) fn decode_v2_json_value_oracle(src: &str) -> Result<BrepBodyV2> {
     strict(src)
 }
 
