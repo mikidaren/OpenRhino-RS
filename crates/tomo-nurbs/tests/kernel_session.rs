@@ -122,5 +122,3 @@ fn closed_document_cannot_reuse_an_old_revision() {
     assert_eq!(action(&mut k, "a", "close", 0)["error"]["code"], "staleRevision");
     revision(&call(&mut k, "a", json!({"op":"read"})), 1);
 }
-
-#[test]
