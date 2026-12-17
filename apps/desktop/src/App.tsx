@@ -5617,6 +5617,18 @@ export default function App() {
       if (ownsAiSession?.() === false) return;
       const spec: RhinoCommandSpec = parsed.spec;
       const name = spec.name;
+      if (name === "Angle") {
+        const zh = rhinoOptionsRef.current.appearance.language === "zh-CN";
+        if (viewportInteractionProfile() !== "rhino") {
+          log("info", zh ? "Angle：四点测角仅在 Rhino 操作习惯下可用。" : "Angle: four-point measurement is available in Rhino controls only.");
+        } else if (parsed.inMacro || parsed.hasExplicitArgs) {
+          log("info", zh ? "Angle：单独运行 Angle，然后在视口拾取四点；暂不支持参数或 TwoObjects。"
+            : "Angle: run Angle by itself and pick four viewport points. Arguments and TwoObjects are not supported.");
+        } else {
+          beginInteractiveSession("Angle", {}, []);
+        }
+        return;
+      }
       const toolGeneration=viewportInteractionGeneration();
       const commandLayout = bindDocumentLayout(documentStore.session);
       if (["Copy","Delete","Group","AddToGroup","Block","Move","Rotate","Scale","Scale1D","Scale2D","Mirror","Twist",
