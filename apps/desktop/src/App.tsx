@@ -24,7 +24,7 @@ import { stageBlockMoves } from "./app/blockMove";
 import { stageCurveBlockMoves } from "./app/curveBlockMove";
 import { stageBlockDeletion } from "./app/blockDeletion";
 import { removeDeletedGroupMembers } from "./app/groupDeletion";
-import { stageExactDelete } from "./app/rhino/exactDelete";
+import { routeMixedOwnerCommand } from "./app/rhino/mixedOwnerCommand";
 import { planGlobalSelection, planLastSelection } from "./app/globalSelection";
 import { planGroupEditEntrySelection } from "./app/groupEditSelection";
 import { stageOrdinaryDelete } from "./app/ordinaryDeleteGuard";
@@ -5743,35 +5743,24 @@ export default function App() {
         groups:groupsRef.current, instances:blockInstancesRef.current,
         history:historyLinksRef.current, previews:resultRef.current?.meshes ?? [],
       });
-      // Exact deletions must never fall through to mesh tombstones, face
-      // editing or the legacy light/annotation Delete paths.
-      if (exactRegistry.current && name==="Delete") {
-        const registry=exactRegistry.current;
-        const blocked=()=>!pendingEditCurrent() || ownsAiSession?.()===false || exactEditSubmitting() ||
-          [...pendingExplicitEdits.current].some(job=>job!==pending&&!job.cancelled&&job.session===documentStore.session);
-        if (registry.scope==="mixed" && blocked()) {
-          log("info","Delete: wait for the pending exact edit to finish.");
-          return;
-        }
-        const scope=readMeshScope();
-        const patch=stageExactDelete(registry,{
-          ...scope,mixed:scope.mixed || !!((registry.scope!=="mixed" && sceneCurvesRef.current.length) ||
-            physicalEdgeRef.current.length || chainRef.current || subDPostSelectRef.current ||
-            (blueprintFocusRef.current && selectedNodeId)),
-        });
-        if (!patch) {
-          log("error",registry.scope==="mixed" ? "Delete: select one visible, unlocked whole exact solid only." :
-            "Delete: select visible, unlocked whole exact solids only.");
-          return;
-        }
-        if (registry.scope==="mixed") {
-          exactPreviewCancel();
-          if (blocked() || documentStore.session!==scope.session || documentStore.revision!==scope.revision ||
-              exactRegistry.current!==registry || selectedMeshIdsRef.current!==scope.selectedMeshIds) return;
-        }
-        if (commit(patch)) log("result","Delete: removed "+scope.selectedMeshIds.length+" exact solid(s). Undo restores them.");
-        return;
-      }
+      const ownerEdit=routeMixedOwnerCommand(parsed,!!ownsAiSession,{
+        registry:exactRegistry.current,zh:rhinoOptionsRef.current.appearance.language==="zh-CN",commit,log,
+        blocked:()=>!pendingEditCurrent()||ownsAiSession?.()===false||exactEditSubmitting()||
+          [...pendingExplicitEdits.current].some(job=>job!==pending&&!job.cancelled&&job.session===documentStore.session),
+        read:()=>({scene:documentStore.getSnapshot(),session:documentStore.session,revision:documentStore.revision,marker:documentStore.marker,
+          viewport:viewportInteractionGeneration(),meshIds:selectedMeshIdsRef.current,curveIds:selectedCurveIdsRef.current,component:subObjectRef.current,
+          otherSelection:!!(physicalEdgeRef.current.length||nativeSubDSelectionRef.current.length||selectedLightIdRef.current||
+            selectedAnnotationIdRef.current||selectedClippingSectionIdRef.current||chainRef.current||subDPostSelectRef.current||blueprintFocusRef.current),
+          busy:!!interactiveSessionRef.current||wallToolBusy.current,unsupportedOwnerContext:!!(groupEditCtxRef.current||
+            blocksRef.current.length||blockInstancesRef.current.length||groupsRef.current.length||subdCagesRef.current.size||historyLinksRef.current.size),
+          layers:layersRef.current,lockedIds:new Set([...lockedMeshIdsRef.current,...lockedCurveIdsRef.current]),
+          previewIds:new Set([...(resultRef.current?.meshes??[]),...(resultRef.current?.curves??[])].flatMap(o=>o.id?[o.id]:[]))}),
+        readExactDelete:()=>{const scope=readMeshScope();return {...scope,mixed:scope.mixed||
+          !!((exactRegistry.current?.scope!=="mixed"&&sceneCurvesRef.current.length)||physicalEdgeRef.current.length||chainRef.current||
+            subDPostSelectRef.current||(blueprintFocusRef.current&&selectedNodeId))};},
+        cancelExactPreview:exactPreviewCancel,exactPreviewActive:()=>exactPreviewActive,
+      });
+      if(ownerEdit==="handled")return;
       if (name === "ExportCAD" || name === "ExportDXF") {
         const issue = dxfExportIssue(!!exactRegistry.current);
         if (issue) { log("error", issue); return; }
@@ -5882,7 +5871,7 @@ export default function App() {
         }
         return;
       }
-      if (name==="Move" && canonicalBoxExperiment && viewportInteractionProfile()==="rhino" &&
+      if (ownerEdit==="exact-move" && canonicalBoxExperiment && viewportInteractionProfile()==="rhino" &&
           exactRegistry.current?.scope==="mixed" && !parsed.hasExplicitArgs && !parsed.inMacro && !ownsAiSession) {
         if (exactEditSubmitting() || [...pendingExplicitEdits.current].some(job=>
             !job.cancelled && job.session===documentStore.session)) {
@@ -9072,7 +9061,7 @@ export default function App() {
           (suggestion ? ` Did you mean ${suggestion.name}?` : ""),
       );
     },
-    [canonicalBoxExperiment,prepareExactBox,prepareExactExtrusion,exactEditSubmitting,exactPreviewCancel,selectComponents,applyLayerIsolation, beginEdgeFilter, cancelEdgeFilter, advanceEdgeFilter, interactiveSession, finishChain, liveChainCage, subDPostSelectKind, beginKnife, beginMatch, beginRevolve, cancelInteractiveSession, subDSelectionMode, syncNativeSubDSelection, stopSubDPostSelect,
+    [canonicalBoxExperiment,prepareExactBox,prepareExactExtrusion,exactEditSubmitting,exactPreviewCancel,exactPreviewActive,selectComponents,applyLayerIsolation, beginEdgeFilter, cancelEdgeFilter, advanceEdgeFilter, interactiveSession, finishChain, liveChainCage, subDPostSelectKind, beginKnife, beginMatch, beginRevolve, cancelInteractiveSession, subDSelectionMode, syncNativeSubDSelection, stopSubDPostSelect,
       applyInteractiveOutcome, arraySources, prepareMove,
       aids,
       bakeTransformed,
