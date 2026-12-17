@@ -682,3 +682,32 @@ fn closed_roof_refuses_displaced_grid_sloped_eave_rational_and_inverted_cap() {
         ));
     }
 }
+
+#[test]
+fn far_axis_seam_must_fail_closed() {
+    let meridian = crate::NurbsCurve::line(Vec3::new(1., 0., 0.), Vec3::new(1., 0., 2.));
+    // At this local orbit magnitude, (1 - 1e18) + 1e18 == 0: a metre lost.
+    for angle in [TAU, 1e-17] {
+        assert!(matches!(
+            create_revolve(
+                id(),
+                &meridian,
+                Vec3::new(1e18, 0., 0.),
+                Vec3::unit_z(),
+                angle,
+                1e-8
+            ),
+            Err(BrepV2Error::UnsupportedDegeneracy { .. })
+        ));
+    }
+    // Far *world placement* is different from a distant local axis. It
+    // cannot change the sound body-local geometry of a small circular orbit.
+    let mut local =
+        create_revolve(id(), &meridian, Vec3::zero(), Vec3::unit_z(), TAU, 1e-8).unwrap();
+    local.placement = RigidPlacement::try_from(Plane {
+        origin: Vec3::new(1e18, 0., 0.),
+        ..Plane::xy()
+    })
+    .unwrap();
+    verify(&local, false);
+}

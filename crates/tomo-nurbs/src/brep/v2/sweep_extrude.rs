@@ -951,6 +951,20 @@ pub fn create_revolve(
     if angle == 0. || angle.abs() > TAU {
         return Err(unstable("zero or repeated turn"));
     }
+    // The seam vertex may be near zero while its circle is reconstructed
+    // as origin + rotated(point - origin). Refuse an orbit whose local
+    // arithmetic cannot resolve the requested tolerance before building it.
+    let orbit_scale = maxabs(origin)
+        + profile
+            .control_points
+            .iter()
+            .map(|cp| maxabs(cp.pos - origin))
+            .fold(0.0_f64, f64::max);
+    if !orbit_scale.is_finite() || orbit_scale * 128. * f64::EPSILON >= tol {
+        return Err(unstable(
+            "rotation axis and profile exceed the orbit precision budget",
+        ));
+    }
     let n = axis.normalize() * angle.signum();
     let a = angle.abs();
     let (u0, u1) = profile.domain();
