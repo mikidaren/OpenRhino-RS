@@ -34,15 +34,23 @@ it("keeps the inner miter and ignores consecutive duplicate endpoints",()=>{
 
 it("matches the native Offset command without changing the source", async () => {
   const { executeGapFillR610Command } = await import("../../rhino/gapFillR610");
-  const points = [{x:0,y:0,z:7},{x:4,y:0,z:7},{x:4,y:3,z:7}];
+  const sourcePoints = [{x:0,y:0,z:7},{x:4,y:0,z:7},{x:4,y:3,z:7}];
+  const points = sourcePoints.map(point => Object.freeze({ ...point }));
+  Object.freeze(points);
   const curve = {id:"elbow",kind:"Polyline" as const,closed:false,points};
   const created: typeof points[] = [];
-  executeGapFillR610Command("offset","Distance=250mm",{
-    selectedCurveIds:["elbow"], curves:[curve],
-    addCurves: rows => created.push(...rows.map(row=>row.points)),
+  const handled = executeGapFillR610Command("offset","Distance=250mm",{
+    offsetCurveLease: {
+      source: curve,
+      current: () => true,
+      commit: row => { created.push(row.points); return true; },
+    },
+    addCurves: () => { throw new Error("Offset bypassed its authorized commit."); },
   });
+  expect(handled).toBe(true);
   expect(created).toEqual([offset([[0,0],[4,0],[4,3]],.25,7)]);
-  expect(points[1]).toEqual({x:4,y:0,z:7});
+  expect(created).toEqual([[{x:0,y:.25,z:7},{x:3.75,y:.25,z:7},{x:3.75,y:3,z:7}]]);
+  expect(curve.points).toEqual(sourcePoints);
 });
 
 it("keeps a graded path's interior setback equal to the XY setback at both tips", () => {
