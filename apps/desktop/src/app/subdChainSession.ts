@@ -1,7 +1,7 @@
 import { centroidPt, crossPt, normalizePt, subPt } from "../core/geometry/math";
 import { selectSubDFaceLoop } from "../core/geometry/subdFaceLoop";
 import type { SubObjectSelection as Pick } from "../types/blueprint";
-import { subdivisionEdgeKey, type SubDCage } from "../core/geometry/subd";
+import { subdivisionEdgeKey, type SubDCage } from "../core/geometry/subdKey";
 import { selectSubDEdgeChain } from "../core/geometry/subdEdgeSelection";
 import { subdPickTopology, type ControlEdge } from "../core/geometry/subdPickTopology";
 

@@ -1,5 +1,5 @@
 import { crossPt, dotPt, subPt, type Pt } from "./math";
-import { subdivisionEdgeKey as key, type SubDCage } from "./subd";
+import { subdivisionEdgeKey as key, type SubDCage } from "./subdKey";
 import { seamCurves, type SubDSeamEdge as Edge } from "./subdSeams";
 
 export type MatchSubDEdgeOptions = {

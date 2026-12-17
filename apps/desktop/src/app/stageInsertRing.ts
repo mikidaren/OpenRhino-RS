@@ -1,5 +1,5 @@
 import { parseModelLength, type MeasurementUnit } from "../core/measurement";
-import { subdivisionEdgeKey, type SubDCage } from "../core/geometry/subd";
+import { subdivisionEdgeKey, type SubDCage } from "../core/geometry/subdKey";
 import { insertSubDEdgeRing } from "../core/geometry/subdInsertEdge";
 import { subdPickTopology } from "../core/geometry/subdPickTopology";
 import type { SubObjectSelection } from "../types/blueprint";

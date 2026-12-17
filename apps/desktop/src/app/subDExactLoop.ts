@@ -1,5 +1,5 @@
 import { hasClosedSubDCage } from "./subDClosure";
-import { subdivisionEdgeKey as key, type SubDCage } from "../core/geometry/subd";
+import { subdivisionEdgeKey as key, type SubDCage } from "../core/geometry/subdKey";
 import { crossPt, dotPt, lengthPt, subPt, type Pt } from "../core/geometry/math";
 import type { TriMeshData } from "../types/blueprint";
 

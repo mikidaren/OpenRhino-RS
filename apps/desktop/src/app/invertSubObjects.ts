@@ -1,5 +1,5 @@
 import { centroidPt, crossPt, normalizePt, subPt } from "../core/geometry/math";
-import { subdivisionEdgeKey, type SubDCage } from "../core/geometry/subd";
+import { subdivisionEdgeKey, type SubDCage } from "../core/geometry/subdKey";
 import { subdPickTopology } from "../core/geometry/subdPickTopology";
 import type { SubObjectSelection as Pick } from "../types/blueprint";
 

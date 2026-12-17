@@ -1,5 +1,5 @@
 import type { Cache } from "./subdTraceCache";
-import { subdivisionEdgeKey as key, type SubDCage } from "./subd";
+import { subdivisionEdgeKey as key, type SubDCage } from "./subdKey";
 import { seamCurves, type SubDSeamEdge as Edge } from "./subdSeams";
 import { lengthPt, subPt, toPt, type Pt } from "./math";
 

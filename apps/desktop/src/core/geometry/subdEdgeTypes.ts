@@ -1,4 +1,4 @@
-import { subdivisionEdgeKey as key, type SubDCage } from "./subd";
+import { subdivisionEdgeKey as key, type SubDCage } from "./subdKey";
 import { readSoftCreases } from "./subdSoftCrease";
 
 export const subDEdgeTypes = ["Smooth","Weighted","Crease","Boundary"] as const;

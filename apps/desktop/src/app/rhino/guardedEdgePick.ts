@@ -1,5 +1,5 @@
 import type {SubObjectSelection as Pick} from "../../types/blueprint";
-import {subdivisionEdgeKey as key,type SubDCage} from "../../core/geometry/subd";
+import {subdivisionEdgeKey as key,type SubDCage} from "../../core/geometry/subdKey";
 import {classifySubDEdges} from "../../core/geometry/subdEdgeTypes";
 import type {MeasurementUnit} from "../../core/measurement";
 import {guardMotion} from "./moveSubDGuarded";

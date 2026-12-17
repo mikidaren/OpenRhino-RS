@@ -363,7 +363,7 @@ describe("App wiring", () => {
 
   it("handles SelectionFilter commands before the first lazy gap-fill delegation", () => {
     const handlerIdx = appSource.indexOf("applySelectionFilterCommand(");
-    const lazyIdx = appSource.indexOf("await executeGapFillR67CommandLazy(");
+    const lazyIdx = appSource.indexOf("await executeGapFillR6Command(");
     expect(handlerIdx).toBeGreaterThanOrEqual(0);
     expect(lazyIdx).toBeGreaterThanOrEqual(0);
     expect(handlerIdx).toBeLessThan(lazyIdx);

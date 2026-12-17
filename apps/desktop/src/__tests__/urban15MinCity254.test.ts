@@ -7,6 +7,8 @@ import rawAppSource from "../App.tsx?raw";
 import rawModalSource from "../components/PluginManagerModal.tsx?raw";
 // @ts-expect-error -- Vite ?raw import
 import rawMenuSource from "../components/RhinoMenuBar.tsx?raw";
+// @ts-expect-error -- Vite ?raw import
+import rawPluginCommandsSource from "../app/commands/pluginCommands.ts?raw";
 import { buildCatalog } from "../core/blueprint/catalog";
 import { evaluateGraphLocal } from "../core/blueprint/localEval";
 import { buildFifteenMinDistrictShowcase, getShowcaseBlueprint } from "./fixtures/legacyGraphs";
@@ -300,10 +302,12 @@ describe("16th Showcase ShowcaseFifteenMinDistrict & removed UI wiring", () => {
   it("commands source wires TransitCorridor", () => expect(String(rawCommandsSource)).toContain("TransitCorridor"));
   it("commands source does not wire removed ShowcaseFifteenMinDistrict", () => expect(String(rawCommandsSource)).not.toContain("ShowcaseFifteenMinDistrict"));
   it("App source initialises enabled-plugin count with OFFICIAL_PLUGIN_IDS", () => expect(String(rawAppSource)).toContain("OFFICIAL_PLUGIN_IDS"));
-  it("App source references urban-15min-city", () => expect(String(rawAppSource)).toContain("urban-15min-city"));
+  it("plugin commands source references urban-15min-city", () => expect(String(rawPluginCommandsSource)).toContain("urban-15min-city"));
   it("App source no longer references ShowcaseFifteenMinDistrict / fifteen_min_district (removed)", () => {
     expect(String(rawAppSource)).not.toContain("ShowcaseFifteenMinDistrict");
     expect(String(rawAppSource)).not.toContain("fifteen_min_district");
+    expect(String(rawPluginCommandsSource)).not.toContain("ShowcaseFifteenMinDistrict");
+    expect(String(rawPluginCommandsSource)).not.toContain("fifteen_min_district");
   });
   it("PluginManagerModal wires urban-15min-city but not the removed fifteen-min showcase card", () => {
     expect(String(rawModalSource)).toContain("urban-15min-city");

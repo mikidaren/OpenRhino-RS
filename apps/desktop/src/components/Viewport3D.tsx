@@ -15,16 +15,13 @@ import { canSketchPullReplace } from "../viewport/sketchKeys";
 import { createRectangleRegionPickReceipts } from "../viewport/rectangleRegionPickReceipt";
 import { pickRectanglePencilRim } from "../viewport/rectanglePencilRim";
 import { installSketchPull, type SketchPullHost } from "../viewport/sketchPullInput";
-import { sketchPullFrontHit } from "../viewport/sketchPullFrontHit";
 import type { ExactNormalDrag } from "../app/rhino/exactRequest";
-import type { PushPullEdit } from "../app/rhino/pushPullEdit";
+import type { SubDCage } from "../core/geometry/subd";
 import { formatMeasurement, parseModelLength } from "../core/measurement";
 import { Line2 } from "three/examples/jsm/lines/Line2.js";
 import { LineGeometry } from "three/examples/jsm/lines/LineGeometry.js";
 import { LineMaterial } from "three/examples/jsm/lines/LineMaterial.js";
-import { controlEdgeFraction } from "../rhino/knifeStripSession";
-import { subdPickTopology, subdPickEdge } from "../core/geometry/subdPickTopology";
-import type { SubDCage } from "../core/geometry/subd";
+import type { PushPullEdit } from "../app/rhino/pushPullEdit";
 import { createDenseOrbitPass } from "../viewport/denseOrbit";
 import { createSunOrbitReuse } from "../viewport/sunOrbit";
 import { createPreviewOrbitPass } from "../viewport/previewOrbitPass";
@@ -159,6 +156,34 @@ import {
   syncPaneCameraSizes,
 } from "../viewport/cameraController";
 import type { PaneState } from "../viewport/cameraController";
+import {
+  containerSize as fitContainerSize,
+  paneRectForPreset as fitPaneRectForPreset,
+  paneAtClient as fitPaneAtClient,
+  ndcForClient as fitNdcForClient,
+  syncCameraSizes as fitSyncCameraSizes,
+  computeModelBox as fitComputeModelBox,
+  computeSelectedBox as fitComputeSelectedBox,
+  fitPaneToBox as fitSinglePaneToBox,
+  fitPanes as fitAllPanesToBox,
+  fitAllPanes as fitModelPanes,
+  fitSelectedPanes as fitSelectionPanes,
+} from "../viewport/cameraFitting";
+import {
+  modelRayAt as pickModelRayAt,
+  contextHitAt as pickContextHitAt,
+  pickMeshAndCurveAt as pickMeshCurve,
+  pickCameraKey as getPickCameraKey,
+  pickLightOrAnnotationAt as pickLightAnnotation,
+  pickGripAt as pickControlGrip,
+  pickSubDControl as pickSubDComponent,
+  frontRectangleRegionAt as pickFrontRectangleRegion,
+  curveCoversRectangleRim as checkCurveCoversRectangleRim,
+  pickSubObjectAt as pickSubObject,
+  pickComponentEdges as pickComponentEdgeSet,
+  singlePhysicalEdge as pickSinglePhysicalEdge,
+  type ViewportPickHost,
+} from "../viewport/viewportPicking";
 import { isSubObjectPick, selectionMode, sketchUpSelectModifier } from "../viewport/selectionGesture";
 import { frontContextHit, type FrontHit } from "../viewport/frontContextHit";
 import { meshPickTargets, curvePickTargets } from "../viewport/objectPickTargets";
@@ -1062,42 +1087,31 @@ export default function Viewport3D({
   /* Pane geometry helpers                                             */
   /* ---------------------------------------------------------------- */
   function containerSize(): { w: number; h: number } {
-    const el = canvasWrapRef.current;
-    return { w: el?.clientWidth || 1, h: el?.clientHeight || 1 };
+    return fitContainerSize(canvasWrapRef.current);
   }
 
   function paneRectForPreset(preset: CameraPreset, w: number, h: number): PaneRect {
-    return paneRectForLayout(layoutRef.current, preset, w, h);
+    return fitPaneRectForPreset(layoutRef.current, preset, w, h);
   }
   function paneAtClient(clientX: number, clientY: number): CameraPreset | null {
-    const el = canvasWrapRef.current;
-    if (!el) return null;
-    const rect = el.getBoundingClientRect();
-    if (rect.width === 0 || rect.height === 0) return null;
-    const x = clientX - rect.left;
-    const y = clientY - rect.top;
-    if (x < 0 || y < 0 || x >= rect.width || y >= rect.height) return null;
-    if (layoutRef.current !== "4view") return cameraPresetRef.current;
-    const col = x < rect.width / 2 ? 0 : 1;
-    const row = y < rect.height / 2 ? 0 : 1;
-    for (const p of FOUR_PRESETS) {
-      if (FOUR_POS[p].col === col && FOUR_POS[p].row === row) return p;
-    }
-    return cameraPresetRef.current;
+    return fitPaneAtClient(
+      clientX, clientY,
+      canvasWrapRef.current?.getBoundingClientRect() ?? null,
+      layoutRef.current, cameraPresetRef.current,
+    );
   }
 
   function ndcForClient(clientX: number, clientY: number, preset: CameraPreset): THREE.Vector2 | null {
-    const el = canvasWrapRef.current;
-    if (!el) return null;
-    const rect = el.getBoundingClientRect();
-    if (rect.width === 0 || rect.height === 0) return null;
-    const pane = paneRectForPreset(preset, rect.width, rect.height);
-    return clientToPaneNdc(clientX, clientY, rect, pane);
+    return fitNdcForClient(
+      clientX, clientY,
+      canvasWrapRef.current?.getBoundingClientRect() ?? null,
+      layoutRef.current, preset,
+    );
   }
 
   function syncCameraSizes() {
     const { w, h } = containerSize();
-    syncPaneCameraSizes(panesRef.current, w, h, paneRectForPreset);
+    fitSyncCameraSizes(panesRef.current, w, h, layoutRef.current);
   }
 
   /* ---------------------------------------------------------------- */
@@ -1138,11 +1152,8 @@ export default function Viewport3D({
   /* Fitting (ZoomExtents / ZoomSelected)                              */
   /* ---------------------------------------------------------------- */
   function computeModelBox(includeReferences=false): THREE.Box3 | null {
-    const model = modelRef.current;
-    const box = model?.children.length ? new THREE.Box3().setFromObject(model) : new THREE.Box3();
-    const cadBounds = includeReferences ? cadRenderOwnerRef.current?.bounds() : null;
-    if (cadBounds) box.union(cadBounds);
-    return box.isEmpty() ? null : box;
+    const cadBounds = includeReferences ? cadRenderOwnerRef.current?.bounds() ?? null : null;
+    return fitComputeModelBox(modelRef.current, includeReferences, cadBounds);
   }
 
   function fitReadyCad() {
@@ -1176,95 +1187,93 @@ export default function Viewport3D({
   }
 
   function computeSelectedBox(): THREE.Box3 | null {
-    const selected = new Set(selectedRef.current);
-    const union = new THREE.Box3();
-    let found = false;
-    for (const rec of recordsRef.current) {
-      if (!selected.has(rec.id)) continue;
-      rec.object.updateWorldMatrix(true, false);
-      const b = rec.box.clone().applyMatrix4(rec.object.matrixWorld);
-      if (!found) union.copy(b);
-      else union.union(b);
-      found = true;
-    }
-    const selectedCurvesBox = new Set(selectedCurveRef.current);
-    for (const rec of curveRecordsRef.current) {
-      if (!selectedCurvesBox.has(rec.id)) continue;
-      rec.object.updateWorldMatrix(true, false);
-      const b = rec.box.clone().applyMatrix4(rec.object.matrixWorld);
-      if (!found) union.copy(b);
-      else union.union(b);
-      found = true;
-    }
-    return found && !union.isEmpty() ? union : null;
+    return fitComputeSelectedBox({
+      records: recordsRef.current,
+      curveRecords: curveRecordsRef.current,
+      selectedIds: selectedRef.current,
+      selectedCurveIds: selectedCurveRef.current,
+    });
+  }
+
+  function paneFitContext() {
+    const { w, h } = containerSize();
+    return {
+      panes: panesRef.current,
+      layout: layoutRef.current,
+      activePreset: cameraPresetRef.current,
+      containerW: w,
+      containerH: h,
+    };
   }
 
   function fitPaneToBox(pane: PaneState, box: THREE.Box3, usePresetDir: boolean, fit: "default" | "import" = "default") {
     const { w, h } = containerSize();
-    const rect = paneRectForPreset(pane.preset, w, h);
-    const aspect = rect.width / Math.max(1, rect.height);
-    fitCameraToBounds(pane, box, usePresetDir, aspect, fit);
+    fitSinglePaneToBox(pane, box, usePresetDir, paneRectForPreset(pane.preset, w, h), fit);
   }
 
   function fitPanes(box: THREE.Box3 | null, usePresetDir: boolean, fit: "default" | "import" = "default") {
-    if (!box) return;
-    const presets =
-      layoutRef.current === "4view" ? FOUR_PRESETS : [cameraPresetRef.current];
-    for (const preset of presets) {
-      const pane = panesRef.current.get(preset);
-      if (pane) fitPaneToBox(pane, box, usePresetDir, fit);
-    }
+    fitAllPanesToBox(paneFitContext(), box, usePresetDir, fit);
   }
 
   function fitAllPanes(usePresetDir: boolean) {
-    fitPanes(computeModelBox(true), usePresetDir);
+    fitModelPanes(
+      paneFitContext(),
+      { model: modelRef.current, cadBounds: cadRenderOwnerRef.current?.bounds() ?? null },
+      usePresetDir,
+    );
   }
 
   function fitSelectedPanes() {
-    fitPanes(computeSelectedBox() ?? computeModelBox(), false);
+    fitSelectionPanes(
+      paneFitContext(),
+      {
+        records: recordsRef.current,
+        curveRecords: curveRecordsRef.current,
+        selectedIds: selectedRef.current,
+        selectedCurveIds: selectedCurveRef.current,
+      },
+      modelRef.current,
+    );
   }
 
   /* ---------------------------------------------------------------- */
   /* Picking, marquee, cursor raycast                                  */
   /* ---------------------------------------------------------------- */
-  function modelRayAt(clientX: number, clientY: number, preset: CameraPreset) {
-    const pane = panesRef.current.get(preset);
-    if (!pane) return null;
-    const ndc = ndcForClient(clientX, clientY, preset);
-    if (!ndc) return null;
-    pane.camera.updateMatrixWorld();
-    pane.camera.updateProjectionMatrix();
-    const ray = new THREE.Raycaster();
-    const camDist = pane.camera.position.distanceTo(pane.target);
-    // Parallel views zoom by frustum size, not distance to the target.
-    // Keep depth sorting intact where multiple curves really overlap.
-    if (pane.camera instanceof THREE.OrthographicCamera) {
-      const { w, h } = containerSize();
-      const height = paneRectForPreset(preset, w, h).height;
-      ray.params.Line.threshold = orthoCurvePickRadius(pane.camera, height);
-    } else {
-      ray.params.Line.threshold = Math.max(0.3, camDist * 0.018);
-    }
-    ray.setFromCamera(ndc, pane.camera);
+  function pickHost(): ViewportPickHost {
+    const subD = nativeSubDRef.current;
+    return {
+      containerRect: () => canvasWrapRef.current?.getBoundingClientRect() ?? null,
+      layout: () => layoutRef.current,
+      activePreset: () => cameraPresetRef.current,
+      panes: panesRef.current,
+      records: recordsRef.current,
+      curveRecords: curveRecordsRef.current,
+      pickCurves: pickCurvesRef.current,
+      lightsGroup: lightsGroupRef.current,
+      draftingGroup: draftingLayer.group,
+      gripHandles: gripHandlesRef.current,
+      meshesData: meshesDataRef.current,
+      subD: { cages: subD.cages, mode: subD.mode ?? "auto", postSelect: subD.postSelect ?? undefined },
+      lockedIds: lockedRef.current,
+      lockedCurveIds: lockedCurveRef.current,
+      selectionFilter: selectionFilterRef.current,
+      passesSelectionFilter,
+      passesMeshSelectionFilter,
+      clippingEnabled: () => !!clippingPlaneRef.current?.enabled,
+      gumballHit: (x, y) => !!gumballRef.current?.pick(x, y),
+      pencilReferenceClipped: () => Boolean(pencilReferenceClipped()),
+      rectangleReceipts: rectangleHitReceipts.current,
+      sketchPullRectangleRegion: () => !!sketchPullRef.current?.rectangleRegion,
+      turntable: () => turntableRef.current,
+    };
+  }
 
-    return ray;
+  function modelRayAt(clientX: number, clientY: number, preset: CameraPreset) {
+    return pickModelRayAt(pickHost(), clientX, clientY, preset);
   }
 
   function contextHitAt(x: number, y: number, preset: CameraPreset, exactObject=false): FrontHit {
-    if (paneAtClient(x, y) !== preset || clippingPlaneRef.current?.enabled ||
-        gumballRef.current?.pick(x, y)) return { kind: "blocked" };
-    const ray = modelRayAt(x, y, preset);
-    if (!ray) return { kind: "blocked" };
-    const aux = pickLightOrAnnotationAt(x, y, preset);
-    if (aux.lightId || aux.annotationId) return { kind: "blocked" };
-    // Visible locked or filtered objects must occlude, not disappear from, this pick.
-    const empty = new Set<string>();
-    const meshes = meshPickTargets(recordsRef.current, empty, true, true, passesMeshSelectionFilter);
-    const curves = curvePickTargets(pickCurvesRef.current, empty, true);
-    return frontContextHit(ray.intersectObjects(meshes, false), ray.intersectObjects(curves, false),
-      (type, id) => type === "mesh"
-        ? !lockedRef.current.includes(id) && passesMeshSelectionFilter(id)
-        : !lockedCurveRef.current.includes(id) && passesSelectionFilter("curve", selectionFilterRef.current),exactObject);
+    return pickContextHitAt(pickHost(), x, y, preset, exactObject);
   }
 
   function pickMeshAndCurveAt(
@@ -1272,61 +1281,14 @@ export default function Viewport3D({
     clientY: number,
     preset: CameraPreset,
   ): { meshId: string | null; curveId: string | null; meshDistance: number; curveDistance: number; curvePoint?: THREE.Vector3 } {
-    const none = { meshId: null, curveId: null, meshDistance: Infinity, curveDistance: Infinity };
-    const ray = modelRayAt(clientX, clientY, preset);
-    if (!ray) return none;
-    const locked = new Set(lockedRef.current);
-    const lockedCurves = new Set(lockedCurveRef.current);
-    let meshId: string | null = null;
-    let meshDistance = Infinity;
-    const filter = selectionFilterRef.current;
-    const objects = meshPickTargets(
-      recordsRef.current, locked,
-      passesSelectionFilter("surface", filter) || passesSelectionFilter("mesh", filter),
-      passesSelectionFilter("subd", filter), passesMeshSelectionFilter,
-    );
-    if (objects.length > 0) {
-      const hits = ray.intersectObjects(objects, false);
-      for (const hit of hits) {
-        const id = hit.object.userData.meshId as string | undefined;
-        if (id && !locked.has(id) && passesMeshSelectionFilter(id)) {
-          meshId = id;
-          meshDistance = hit.distance;
-          break;
-        }
-      }
-    }
-
-    let curveId: string | null = null;
-    let curveDistance = Infinity;
-    let curvePoint: THREE.Vector3 | undefined;
-    const curves = curvePickTargets(
-      pickCurvesRef.current, lockedCurves, passesSelectionFilter("curve", filter),
-    );
-    if (curves.length > 0) {
-      const hits = ray.intersectObjects(curves, false);
-      for (const hit of hits) {
-        const id = hit.object.userData.curveId as string | undefined;
-        if (id && !lockedCurves.has(id)) {
-          curveId = id;
-          curveDistance = hit.distance;
-          curvePoint = hit.point;
-          break;
-        }
-      }
-    }
-    return { meshId, curveId, meshDistance, curveDistance, curvePoint };
+    return pickMeshCurve(pickHost(), clientX, clientY, preset);
   }
 
   /* Fingerprint of everything about the pick ray except the pixel itself
      (pane camera pose + viewport size); compared by reference/value at
      pointerup to validate reuse of the pointerdown pick. */
   function pickCameraKey(preset: CameraPreset): string {
-    const pane = panesRef.current.get(preset);
-    const rect = canvasWrapRef.current?.getBoundingClientRect();
-    if (!pane || !rect) return "";
-    const area=paneRectForPreset(preset,rect.width,rect.height);
-    return pickViewKey(pane.camera,{...area,left:rect.left+area.left,top:rect.top+area.top});
+    return getPickCameraKey(pickHost(), preset);
   }
 
   /* Wave P-4H2: pick a light / annotation gizmo (recursive raycast). */
@@ -1335,45 +1297,12 @@ export default function Viewport3D({
     clientY: number,
     preset: CameraPreset,
   ): { lightId: string | null; annotationId: string | null } {
-    const none = { lightId: null, annotationId: null };
-    const pane = panesRef.current.get(preset);
-    if (!pane) return none;
-    const ndc = ndcForClient(clientX, clientY, preset);
-    if (!ndc) return none;
-    pane.camera.updateMatrixWorld();
-    const ray = new THREE.Raycaster();
-    ray.setFromCamera(ndc, pane.camera);
-    const targets: THREE.Object3D[] = [];
-    if (lightsGroupRef.current) targets.push(lightsGroupRef.current);
-    if (draftingLayer.group) targets.push(draftingLayer.group);
-    if (targets.length === 0) return none;
-    const hits = ray.intersectObjects(targets, true);
-    for (const hit of hits) {
-      let obj: THREE.Object3D | null = hit.object;
-      while (obj) {
-        const lightId = obj.userData.lightId as string | undefined;
-        if (lightId) return { lightId, annotationId: null };
-        const annotationId = obj.userData.annotationId as string | undefined;
-        if (annotationId) return { lightId: null, annotationId };
-        obj = obj.parent;
-      }
-    }
-    return none;
+    return pickLightAnnotation(pickHost(), clientX, clientY, preset);
   }
 
   /* Wave L3: raycast PointsOn grip meshes (before regular object picking). */
   function pickGripAt(clientX: number, clientY: number, preset: CameraPreset): ControlPointHandle | null {
-    if (gripHandlesRef.current.length === 0) return null;
-    const pane = panesRef.current.get(preset);
-    if (!pane) return null;
-    const ndc = ndcForClient(clientX, clientY, preset);
-    if (!ndc) return null;
-    const ray = new THREE.Raycaster();
-    ray.setFromCamera(ndc, pane.camera);
-    const hits = ray.intersectObjects(gripHandlesRef.current.map((h) => h.mesh), false);
-    if (hits.length === 0) return null;
-    const hitMesh = hits[0].object as THREE.Mesh;
-    return gripHandlesRef.current.find((h) => h.mesh === hitMesh) ?? null;
+    return pickControlGrip(pickHost(), clientX, clientY, preset);
   }
 
   function setGripMaterialColor(mesh: THREE.Mesh, color: number) {
@@ -1475,204 +1404,29 @@ export default function Viewport3D({
   }
 
   function pickSubDControl(cage: SubDCage, mesh: TriMeshData, hit: THREE.Intersection, pane: PaneState, ndc: THREE.Vector2, preset: CameraPreset): SubObjectSelection | null {
-    const topo = subdPickTopology(cage);
-    const hitTri = hit.faceIndex;
-    if (hitTri === undefined || hitTri === null || topo.triangleFaces.length !== mesh.indices.length / 3) return null;
-    const face = topo.triangleFaces[hitTri];
-    if (face === undefined) return null;
-    const authored = cage.faces[face] ?? [];
-    const {w,h} = containerSize();
-    const view = paneRectForPreset(preset,w,h);
-    const projected = (pt: [number, number, number]) => {
-      const s = new THREE.Vector3(...pt).applyMatrix4(hit.object.matrixWorld).project(pane.camera);
-      return new THREE.Vector2((s.x-ndc.x)*view.width/2, (s.y-ndc.y)*view.height/2);
-    };
-    const mode = nativeSubDRef.current.postSelect ?? nativeSubDRef.current.mode;
-    const fallbackPoint = mesh.positions[mesh.indices[3*hitTri]!] ?? [0,0,0];
-    const normal = hit.face?.normal.toArray() as [number,number,number] | undefined;
-    const common = { meshId:mesh.id, area:0, normal:normal ?? [0,0,1] as [number,number,number],
-      centroid:fallbackPoint, triangleIndices:[], vertexIndices:[] };
-    if (mode === "auto" || mode === "vertex") {
-      let index: number | undefined, dist = 9;
-      for (const vi of authored) {
-        const p = topo.points[vi];
-        if (!p) continue;
-        const d = projected(p).length();
-        if (d < dist) { index=vi; dist=d; }
-      }
-      if (index !== undefined) {
-        const p=topo.points[index]!;
-        return {...common,kind:"vertex",centroid:p,controlPath:[p],controlComponent:{kind:"vertex",index}};
-      }
-      if (mode === "vertex") return null;
-    }
-    if (mode === "auto" || mode === "edge") {
-      let picked: {edge:readonly[number,number];path:[number,number,number][]} | undefined;
-      let dist = 8, screenT = 0;
-      for (let i=0;i<authored.length;i++) {
-        const a=authored[i]!, b=authored[(i+1)%authored.length]!;
-        const item = subdPickEdge(topo, a, b);
-        if (!item) continue;
-        for (let j=1;j<item.path.length;j++) {
-          const A=projected(item.path[j-1]!), B=projected(item.path[j]!);
-          const ab=B.clone().sub(A);
-          const divisor=ab.lengthSq();
-          const t=divisor>0 ? Math.max(0,Math.min(1,-A.dot(ab)/divisor)) : 0;
-          const d=A.addScaledVector(ab,t).length();
-          if (d<dist) { dist=d; picked=item; screenT=t; }
-        }
-      }
-      let controlEdgeParameter: number | undefined;
-      if (picked && !cage.smooth && picked.path.length===2) {
-        const clipW = (p:[number,number,number]) => new THREE.Vector4(...p,1)
-          .applyMatrix4(hit.object.matrixWorld).applyMatrix4(pane.camera.matrixWorldInverse)
-          .applyMatrix4(pane.camera.projectionMatrix).w;
-        controlEdgeParameter = controlEdgeFraction(screenT,clipW(picked.path[0]!),clipW(picked.path[1]!));
-      }
-      if(picked) return {...common,kind:"edge",controlEdgeParameter,centroid:picked.path[Math.floor(picked.path.length/2)]!,controlPath:picked.path,
-        controlComponent:{kind:"edge",vertices:[...picked.edge]}};
-      if(mode==="edge")return null;
-    }
-    const tris=topo.faceTriangles[face] ?? [];
-    return {...common,kind:"face",triangleIndices:tris,controlComponent:{kind:"face",index:face}};
+    return pickSubDComponent(pickHost(), cage, mesh, hit, pane, ndc, preset);
   }
   /** Direct pilot picks never borrow geometry by mesh ID or see through a
    * locked nearer face. Clipping is a hard stop; frustum depth and equal
    * depth of distinct residents are checked before choosing a triangle. */
   function frontRectangleRegionAt(clientX:number,clientY:number) {
-    if(!sketchPullRef.current?.rectangleRegion || layoutRef.current!=="single" || cameraPresetRef.current!=="perspective" ||
-       paneAtClient(clientX,clientY)!=="perspective" || turntableRef.current || pencilReferenceClipped() ||
-       !passesSelectionFilter("subObject",selectionFilterRef.current))return;
-    const pane=panesRef.current.get("perspective"),ndc=ndcForClient(clientX,clientY,"perspective");
-    if(!pane||!ndc||Math.abs(ndc.x)>1||Math.abs(ndc.y)>1)return;
-    const camera=pane.camera,ray=new THREE.Raycaster(),point=new THREE.Vector3();
-    camera.updateMatrixWorld(); ray.setFromCamera(ndc,camera);
-    const hits=ray.intersectObjects(recordsRef.current.filter(r=>r.object.visible).map(r=>r.object),false).filter(hit=>{
-      const depth=point.copy(hit.point).project(camera).z;
-      return Number.isFinite(depth)&&Math.abs(depth)<=1+64*Number.EPSILON;
-    });
-    const hit=hits[0];
-    if(!hit)return;
-    const eps=Math.min(1e-3,Math.max(1e-6,Math.abs(hit.distance)*1e-8));
-    if(!(hit.object instanceof THREE.Mesh)||hits.some(other=>other.object!==hit.object&&other.distance-hit.distance<=eps))
-      return {kind:"denied"} as const;
-    return rectangleHitReceipts.current.front([{object:hit.object,faceIndex:hit.faceIndex}],
-      id=>meshesDataRef.current.get(id),id=>lockedRef.current.includes(id));
+    return pickFrontRectangleRegion(pickHost(), clientX, clientY);
   }
 
   function curveCoversRectangleRim(point:Pt,camera:THREE.PerspectiveCamera,width:number,height:number) {
-    if(!curveRecordsRef.current.length)return false;
-    const world=new THREE.Vector3(...point),ndc=world.clone().project(camera);
-    const ray=new THREE.Raycaster();ray.setFromCamera(new THREE.Vector2(ndc.x,ndc.y),camera);
-    const depth=world.clone().sub(ray.ray.origin).dot(ray.ray.direction);
-    const eps=Math.min(1e-3,Math.max(1e-6,Math.abs(depth)*1e-8));
-    ray.far=depth+eps;
-    ray.params.Line.threshold=4*depth/(camera.projectionMatrix.elements[5]!*height);
-    return ray.intersectObjects(curveRecordsRef.current.map(r=>r.object).filter(o=>o.visible),false).some(hit=>{
-      const p=hit.point.clone().project(camera);
-      return Math.abs(p.z)<=1+64*Number.EPSILON&&Math.hypot((p.x-ndc.x)*width*.5,(p.y-ndc.y)*height*.5)<=2;
-    });
+    return checkCurveCoversRectangleRim(pickHost(), point, camera, width, height);
   }
 
   /* Ctrl+Shift+Click: true SubD control identity or ordinary solid face. */
   function pickSubObjectAt(clientX: number, clientY: number, preset: CameraPreset, strict = false): SubObjectSelection | null {
-    if (!nativeSubDRef.current.postSelect && !passesSelectionFilter("subObject", selectionFilterRef.current)) return null;
-    const pane = panesRef.current.get(preset);
-    if (!pane) return null;
-    const ndc = ndcForClient(clientX, clientY, preset);
-    if (!ndc) return null;
-    const locked = new Set(lockedRef.current);
-    // A tool must never reach through the locked foreground to edit a face behind it.
-    const objects = recordsRef.current.filter((r) => strict ? r.object.visible : !locked.has(r.id)).map((r) => r.object);
-    if (objects.length === 0) return null;
-    const ray = new THREE.Raycaster();
-    if (strict) pane.camera.updateMatrixWorld();
-    ray.setFromCamera(ndc, pane.camera);
-    const hits = ray.intersectObjects(objects, false);
-    // SketchUp P must not guess which coincident object the user meant.
-    const front = strict ? sketchPullFrontHit(hits, pane.camera) : undefined;
-    if (strict && !front) return null;
-    for (const hit of front ? [front] : hits) {
-      const meshId = hit.object.userData.meshId as string | undefined;
-      if (!meshId || locked.has(meshId)) continue;
-      const mesh = meshesDataRef.current.get(meshId);
-      if (!mesh) continue;
-      const cage = nativeSubDRef.current.cages?.get(meshId);
-      if (cage) return strict ? null : pickSubDControl(cage,mesh,hit,pane,ndc,preset);
-      if (nativeSubDRef.current.postSelect || nativeSubDRef.current.mode === "edge" ||
-          nativeSubDRef.current.mode === "vertex") return null;
-      if (typeof hit.faceIndex !== "number") continue;
-      const faceIndex = hit.faceIndex;
-      let sub: SubObjectSelection | null = null;
-      try {
-        sub = extractCoplanarFaceRegion(mesh, faceIndex ?? 0);
-      } catch {
-        sub = null;
-      }
-      if (!sub && !strict) sub = extractCoplanarFaceRegionFallback(mesh, faceIndex ?? 0);
-      if (sub) return sub;
-    }
-    return null;
+    return pickSubObject(pickHost(), clientX, clientY, preset, strict);
   }
   function pickComponentEdges(m: MarqueeState, preset: CameraPreset) {
-    const picked: {physical: PhysicalEdgePick[]; subd: SubObjectSelection[]} = {physical: [], subd: []};
-    const pane = panesRef.current.get(preset);
-    if (!pane || pencilReferenceClipped() || !passesSelectionFilter("subObject", selectionFilterRef.current)) return picked;
-    const {w, h} = containerSize();
-    pane.camera.updateMatrixWorld();
-    const hit = marqueeEdgeTest(m, pane.camera, paneRectForPreset(preset, w, h));
-    const locked = new Set(lockedRef.current), seen = new Set<string>();
-    for (const {id, object} of recordsRef.current) {
-      if (seen.has(id) || !object.visible || locked.has(id)) continue;
-      seen.add(id);
-      const source = meshesDataRef.current.get(id);
-      if (!source) continue;
-      const cage = nativeSubDRef.current.cages?.get(id);
-      if (cage) {
-        if (!passesSelectionFilter("subd", selectionFilterRef.current)) continue;
-        for (const {edge, path} of subdPickTopology(cage).edges.values()) {
-          if (hit(path)) picked.subd.push({
-            meshId:id, kind:"edge", area:0, normal:[0,0,1], centroid:path[Math.floor(path.length / 2)]!,
-            triangleIndices:[], vertexIndices:[], controlPath:path,
-            controlComponent:{kind:"edge", vertices:[...edge]},
-          });
-        }
-      } else if (passesMeshSelectionFilter(id)) {
-        for (const edge of physicalSubObjectEdges(source)) {
-          if (hit([edge.a, edge.b])) picked.physical.push({source, ...edge});
-        }
-      }
-    }
-    return picked;
+    return pickComponentEdgeSet(pickHost(), m, preset);
   }
 
-  function singlePhysicalEdge(x: number, y: number, preset: CameraPreset, wrap: HTMLElement) {
-    const pane = panesRef.current.get(preset);
-    if (!pane || paneAtClient(x, y) !== preset) return;
-    const bounds = wrap.getBoundingClientRect(), px = x - bounds.left, py = y - bounds.top;
-    const picks = pickComponentEdges({startX:px + 5, curX:px - 5, startY:py - 5, curY:py + 5}, preset);
-    if (picks.physical.length !== 1 || picks.subd.length) return;
-    const candidate = picks.physical[0]!;
-    // A bounded hit is read-only; never select it through a closer surface.
-    const ndc = ndcForClient(x, y, preset);
-    if (!ndc) return;
-    const camera = pane.camera;
-    const a = new THREE.Vector3(...candidate.a).project(camera);
-    const b = new THREE.Vector3(...candidate.b).project(camera);
-    const delta = new THREE.Vector2(b.x - a.x, b.y - a.y);
-    const {w, h} = containerSize(), frame = paneRectForPreset(preset, w, h);
-    const scaled = new THREE.Vector2(delta.x * frame.width, delta.y * frame.height);
-    const offset = new THREE.Vector2((ndc.x - a.x) * frame.width, (ndc.y - a.y) * frame.height);
-    const t = scaled.lengthSq() ? THREE.MathUtils.clamp(offset.dot(scaled) / scaled.lengthSq(), 0, 1) : 0;
-    const screen = new THREE.Vector2(a.x + t * delta.x, a.y + t * delta.y);
-    const world = new THREE.Vector3(screen.x, screen.y, a.z + t * (b.z - a.z)).unproject(camera);
-    const ray = new THREE.Raycaster();
-    ray.setFromCamera(screen,camera);
-    const depth = world.sub(ray.ray.origin).dot(ray.ray.direction);
-    if (!Number.isFinite(depth) || depth <= 0) return;
-    ray.far = depth - Math.max(1e-5, depth * 1e-7);
-    if (ray.intersectObjects(recordsRef.current.filter(r => r.object.visible).map(r => r.object),false).length) return;
-    return candidate;
+  function singlePhysicalEdge(x: number, y: number, preset: CameraPreset, _wrap: HTMLElement) {
+    return pickSinglePhysicalEdge(pickHost(), x, y, preset);
   }
 
   function computeMarqueeSelection(m: MarqueeState, preset: CameraPreset): string[] {
