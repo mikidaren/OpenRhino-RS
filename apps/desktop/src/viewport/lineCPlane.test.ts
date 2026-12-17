@@ -103,6 +103,7 @@ it.each([WORLD_TOP_CPLANE, cplaneFromPoints([1,2,4],[2,2,4],[1,3,5])!])(
     for (const last of [undefined,start]) {
       const free=pick(target,{...setup,last});
       expect(free?.snap).toBeNull();
+      expect(free?.gridAdjusted).toBeUndefined();
       target.forEach((n,i)=>expect(free?.point[i]).toBeCloseTo(n,9));
       const snapped=cplanePointToWorld(cp,3,1);
       snapped.forEach((n,i)=>expect(pick(target,{...setup,last,gridSnap:true})?.point[i]).toBeCloseTo(n,9));
@@ -110,8 +111,12 @@ it.each([WORLD_TOP_CPLANE, cplaneFromPoints([1,2,4],[2,2,4],[1,3,5])!])(
     const exact=cplanePointToWorld(cp,3,1);
     expect(pick(exact,{...setup,gridSnap:true})?.snap?.kind).toBe("Grid");
     expect(pick(exact,{...setup,gridSnap:true,gridFilter:false})?.snap).toBeNull();
+    expect(pick(exact,{...setup,gridSnap:true,gridFilter:false})?.gridAdjusted).toBeUndefined();
     expect(pick(exact,{...setup,gridSnap:false})?.snap).toBeNull();
-    exact.forEach((n,i)=>expect(pick(target,{...setup,gridSnap:true,gridFilter:false})?.point[i]).toBeCloseTo(n,9));
+    const withoutBadge=pick(target,{...setup,gridSnap:true,gridFilter:false});
+    expect(withoutBadge?.snap).toBeNull();
+    expect(withoutBadge?.gridAdjusted).toBe(true);
+    exact.forEach((n,i)=>expect(withoutBadge?.point[i]).toBeCloseTo(n,9));
 
     const locked=cplanePointToWorld(cp,3.13,0.24);
     locked.forEach((n,i)=>expect(pick(target,{...setup,last:start,ortho:true})?.point[i]).toBeCloseTo(n,9));
@@ -121,6 +126,7 @@ it.each([WORLD_TOP_CPLANE, cplaneFromPoints([1,2,4],[2,2,4],[1,3,5])!])(
     for (const gridSnap of [false,true]) {
       const object=pick(target,{...setup,last:start,gridSnap,ortho:true,snap:{kind:"End",point:endpoint}});
       expect(object?.snap?.kind).toBe("End");
+      expect(object?.gridAdjusted).toBeUndefined();
       endpoint.forEach((n,i)=>expect(object?.point[i]).toBeCloseTo(n,9));
     }
   },

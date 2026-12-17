@@ -790,7 +790,7 @@ export function computeInteractivePoint(
   preset: CameraPreset,
   shiftKey: boolean,
   ctx: ComputeInteractivePointContext,
-): { point: [number, number, number]; snap: SnapHit | null } | null {
+): { point: [number, number, number]; snap: SnapHit | null; gridAdjusted?: true } | null {
   const session = ctx.session;
   const pane = ctx.panes.get(preset);
   if (!session || !pane) return null;
@@ -987,6 +987,7 @@ export function computeInteractivePoint(
   // Grid Snap owns quantization; the Osnap Grid filter only controls the
   // badge. In particular, default Osnap filters cannot re-enable Grid Snap.
   const gridActive = a.gridSnap && step > 0;
+  const beforeGridU = u, beforeGridV = v;
   if (gridActive) {
     u = Math.round(u / step) * step;
     v = Math.round(v / step) * step;
@@ -995,6 +996,9 @@ export function computeInteractivePoint(
     if (lockAxis === "v" && lastPair) v = lastPair[1];
     if (orthoLockedPoint) { u = orthoLockedPoint[0]; v = orthoLockedPoint[1]; }
   }
+  const changedByGrid = (before:number, after:number) =>
+    Math.abs(before-after) > Math.max(1e-9, Number.EPSILON*16*Math.max(Math.abs(before),Math.abs(after)));
+  const gridAdjusted = gridActive && (changedByGrid(beforeGridU,u) || changedByGrid(beforeGridV,v));
 
   const point: [number, number, number] =
     frame ? cplanePointToWorld(frame, u, v) :
@@ -1027,5 +1031,6 @@ export function computeInteractivePoint(
       }
     }
   }
-  return { point, snap: gridSnapHit };
+  // Ctrl can register a SmartPoint even when the grid badge is not drawn.
+  return { point, snap: gridSnapHit, ...(gridAdjusted ? {gridAdjusted:true as const} : {}) };
 }
