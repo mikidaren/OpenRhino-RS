@@ -42,6 +42,7 @@ import { useKnifeStrip } from "./rhino/useKnifeStrip";
 import { useMatchSubD } from "./rhino/useMatchSubD";
 import { beginCell } from "./rhino/unitCell";
 import { standaloneTargets } from "./app/standaloneTargets";
+import { createOrdinaryScaleGuard, type OrdinaryScaleState } from "./app/ordinaryScaleTicket";
 import { explicitArrayComplete, rectangularArrayOffsets } from "./rhino/rectangularArray";
 import { stageArrayOffsets, stageLegacyArray } from "./app/legacyArray";
 import { canMeasureVolume } from "./core/meshVolumeGate";
@@ -3217,8 +3218,48 @@ export default function App() {
       patch: curveStage.moved.size ? { blockInstances: curveStage.instances } : meshStage.patch };
   }, []);
 
+  const checkOrdinaryScale = useRef(createOrdinaryScaleGuard());
+  const readOrdinaryScale = useCallback((ids:readonly string[]):OrdinaryScaleState => {
+    const scene = documentStore.getSnapshot();
+    if (!ids.length || viewportInteractionProfile() !== "rhino" || scene.exactRegistry || groupEditCtxRef.current ||
+        subObjectRef.current || nativeSubDSelectionRef.current.length || physicalEdgeRef.current.length ||
+        selectedLightIdRef.current || selectedAnnotationIdRef.current || selectedClippingSectionIdRef.current)
+      return {kind:"legacy"};
+
+    const target = new Set(ids);
+    const sources = [...scene.sceneMeshes,...scene.sceneCurves].flatMap(owner=>
+      owner.id && target.has(owner.id) ? [{id:owner.id,owner}] : []);
+    const preview = resultRef.current;
+    const previews = [...(preview?.meshes ?? []),...(preview?.curves ?? []).flatMap(curve=>curve.id ? [{id:curve.id}] : [])];
+    if (ids.some(id=>subdCagesRef.current.has(id)) || scene.sketchRectangleOwners.some(owner=>target.has(owner.meshId)) ||
+        !standaloneTargets(ids,ids,sources.map(source=>source.id),blockObjectMapRef.current,historyLinksRef.current,previews,groupsRef.current))
+      return {kind:"legacy"};
+
+    const selected = [...selectedMeshIdsRef.current,...selectedCurveIdsRef.current];
+    const selectedSet = new Set(selected);
+    const hidden = new Set([...scene.hiddenMeshIds,...scene.hiddenCurveIds,...scene.deletedMeshIds,
+      ...lockedMeshIdsRef.current,...lockedCurveIdsRef.current]);
+    if (selected.length !== target.size || selectedSet.size !== target.size || selected.some(id=>!target.has(id)) ||
+        sources.some(({id,owner})=>{
+          const layer = layersRef.current.find(row=>row.name === (owner.layer || "Default"));
+          return hidden.has(id) || !layer || (("kind" in owner)
+            ? layer.layerHidden?.curveIds.includes(id) || layer.layerLocked?.curveIds.includes(id)
+            : layer.layerHidden?.meshIds.includes(id) || layer.layerLocked?.meshIds.includes(id));
+        })) return {kind:"blocked"};
+    return {kind:"ready",document:documentStore.session,revision:documentStore.revision,
+      viewport:viewportInteractionGeneration(),sources};
+  }, [documentStore]);
+
   const applyInteractiveOutcome = useCallback(
     (outcome: SessionStepOutcome, edgeReceipt?:SuperLineEdgeReceipt,rimReceipt?:PencilSurfaceRimHit) => {
+      if (!checkOrdinaryScale.current(interactiveSessionRef.current,outcome,readOrdinaryScale)) {
+        interactiveSessionRef.current = null;
+        setInteractiveSession(null);
+        log("info", rhinoOptionsRef.current.appearance.language === "zh-CN"
+          ? "Scale 已取消：对象、选区或工程已改变。请重新选择对象和基点。未修改模型。"
+          : "Scale cancelled: the selection or document changed. Reselect objects and a base point. No geometry changed.");
+        return;
+      }
       const plane = interactiveSessionRef.current?.facePlane;
       if (plane && !plane.current()) {
         outcome = {status:"cancel",session:null,logMessage:"Polyline OnFace: face or layer changed. Nothing added."};
@@ -3716,7 +3757,7 @@ export default function App() {
         log("result", `${commandName} complete.`);
       }
     },
-    [allMeshesNow, arraySources, refuseRectangleLegacyEdit, attachAndSyncNewBlockObjects, bakeTransformed, commit, commitArray, commitLinearArray, devRectangleRegions, documentStore, log, prepareMove, pushHistory, publishPatch, superLines, takeSnapshot, uniqueCurveName, uniqueMeshName],
+    [allMeshesNow, arraySources, refuseRectangleLegacyEdit, attachAndSyncNewBlockObjects, readOrdinaryScale, bakeTransformed, commit, commitArray, commitLinearArray, devRectangleRegions, documentStore, log, prepareMove, pushHistory, publishPatch, superLines, takeSnapshot, uniqueCurveName, uniqueMeshName],
   );
 
   const beginInteractiveSession = useCallback(
