@@ -329,3 +329,51 @@ fn altered_curve_support_trim_or_swept_rail_is_not_certified() {
         assert!(validate(&b, T).is_err(), "mutation {i} was certified");
     }
 }
+
+#[test]
+fn natural_sphere_and_torus_require_complete_domains_and_outward_no_orphans() {
+    for torus in [false, true] {
+        let mut b = fixture(true);
+        b.vertices.clear();
+        b.edges.clear();
+        b.coedges.clear();
+        b.loops.clear();
+        b.shells[0].kind = ShellKind::Outer;
+        let f = &mut b.faces[0];
+        f.outer_loop = None;
+        f.surface = if torus {
+            Surface3D::Torus {
+                frame: Plane::xy(),
+                major_radius: 3.,
+                minor_radius: 0.5,
+            }
+        } else {
+            Surface3D::Sphere {
+                frame: Plane::xy(),
+                radius: 2.,
+            }
+        };
+        f.domain = SurfaceDomain {
+            u: interval(0., TAU),
+            v: if torus {
+                interval(0., TAU)
+            } else {
+                interval(-FRAC_PI_2, FRAC_PI_2)
+            },
+        };
+        validate(&b, T).unwrap();
+        for k in 0..4 {
+            let mut q = b.clone();
+            match k {
+                0 => q.faces[0].domain.v.max *= 0.9,
+                1 => q.faces[0].orientation = Orientation::Reversed,
+                2 => q.vertices.push(Vertex {
+                    id: VertexId("unused".into()),
+                    position: Vec3::zero(),
+                }),
+                _ => q.shells[0].kind = ShellKind::Open,
+            }
+            assert!(validate(&q, T).is_err());
+        }
+    }
+}

@@ -18,3 +18,6 @@ mod tests;
 pub mod primitives;
 pub mod sweep_extrude;
 pub mod validate;
+
+pub mod measure;
+pub mod tessellate;

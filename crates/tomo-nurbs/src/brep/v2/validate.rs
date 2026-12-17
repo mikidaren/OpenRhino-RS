@@ -835,7 +835,44 @@ fn curved_patch(b: &BrepBodyV2, a: &Links, i: usize, t: f64) -> Check<()> {
     }
     Ok(())
 }
+// Natural closed supports have no physical boundary. Do not invent a
+// seam or poles solely to make a polygonal Euler count look like a solid.
+fn natural_closed(f: &Face, t: f64) -> Check<()> {
+    if f.orientation != Orientation::Forward {
+        return Err(aerr(f, "inward boundaryless outer shell"));
+    }
+    let _ = analytic_frame(f, t)?;
+    let d = f.domain;
+    if d.u.min != 0. || d.u.max != TAU {
+        return Err(unsupported("incomplete natural longitude domain"));
+    }
+    let volume = match f.surface {
+        Surface3D::Sphere { radius, .. } if d.v.min == -FRAC_PI_2 && d.v.max == FRAC_PI_2 => {
+            4. * PI * radius.powi(3) / 3.
+        }
+        Surface3D::Torus {
+            major_radius,
+            minor_radius,
+            ..
+        } if d.v.min == 0. && d.v.max == TAU => 2. * PI * PI * major_radius * minor_radius.powi(2),
+        _ => {
+            return Err(unsupported(
+                "only full sphere or regular ring torus may omit every boundary",
+            ))
+        }
+    };
+    if volume.is_finite() && volume > t.powi(3) {
+        Ok(())
+    } else {
+        Err(aerr(f, "nonfinite or sub-tolerance volume"))
+    }
+}
 fn solid_analytic(b: &BrepBodyV2, a: &Links, fs: &[usize], t: f64) -> Check<()> {
+    if let [i] = fs {
+        if a.face_rings[*i].is_empty() {
+            return natural_closed(&b.faces[*i], t);
+        }
+    }
     let mut cylinder = vec![];
     let mut cone = vec![];
     let mut sphere = vec![];
