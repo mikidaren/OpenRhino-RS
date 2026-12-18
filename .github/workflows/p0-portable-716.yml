@@ -1,0 +1,51 @@
+name: P0 exact composed portable parity
+'on':
+  push:
+    branches: [validation/716-portable-38fa8e6749a6]
+permissions:
+  contents: read
+jobs:
+  proof:
+    if: github.repository == 'mikidaren/OpenRhino-RS' && github.ref == 'refs/heads/validation/716-portable-38fa8e6749a6'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: 38fa8e6749a68c0c4d7e9fafe117d52effb39b70
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: wasm32-unknown-unknown
+      - name: Pin source and build stock Web artifact
+        shell: bash
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = 38fa8e6749a68c0c4d7e9fafe117d52effb39b70
+          test "$(git rev-parse 'HEAD^{tree}')" = 386f604ad6e2b59dfe55f01b4f7c7a0409e6668d
+          if env | grep '^VITE_'; then exit 1; fi
+          cargo install --locked wasm-bindgen-cli --version '=0.2.130'
+          (cd apps/desktop && npm ci && npm run build)
+      - name: Replay native host and emitted Chromium Worker
+        shell: bash
+        run: |
+          set -euo pipefail
+          cargo build --locked --manifest-path tools/kernel-session-proof/native/Cargo.toml
+          npm install --prefix "$RUNNER_TEMP/tomo-proof-tools" --ignore-scripts --no-audit --no-fund playwright-core@1.56.1
+          mkdir -p "$RUNNER_TEMP/tomo-portable"
+          export TOMO_PROOF_PLAYWRIGHT="$RUNNER_TEMP/tomo-proof-tools/node_modules/playwright-core"
+          export TOMO_PROOF_CHROMIUM="$(command -v google-chrome || command -v chromium)"
+          export TOMO_PROOF_OUTPUT="$RUNNER_TEMP/tomo-portable/portable.json"
+          "$TOMO_PROOF_CHROMIUM" --version
+          node tools/kernel-session-proof/run.mjs | tee "$RUNNER_TEMP/tomo-portable/portable.log"
+          (cd "$RUNNER_TEMP/tomo-portable" && sha256sum portable.json >portable.sha256)
+          git log -1 --format='%H %T' > "$RUNNER_TEMP/tomo-portable/source.txt"
+          sha256sum apps/desktop/dist/assets/kernelSession.worker-*.js apps/desktop/dist/assets/*.wasm > "$RUNNER_TEMP/tomo-portable/assets.sha256"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: p0-exact-composed-portable-38fa8e6
+          path: ${{ runner.temp }}/tomo-portable/
+          if-no-files-found: error
