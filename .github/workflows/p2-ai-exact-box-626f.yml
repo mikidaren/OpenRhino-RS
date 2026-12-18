@@ -1,0 +1,95 @@
+name: P2 TOMO AI exact Box browser witness
+on:
+  push:
+    branches: ["validation/p2-ai-exact-box-626f"]
+permissions:
+  contents: read
+  actions: read
+jobs:
+  browser:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 22
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          path: harness
+          persist-credentials: false
+      - uses: actions/checkout@v4
+        with:
+          ref: 626f4e897ad9824f8f43b1f8384214a91e76dc40
+          path: candidate
+          persist-credentials: false
+      - uses: actions/checkout@v4
+        with:
+          ref: 3e7d7617dae2a156cbc65dd56458288a049635ca
+          path: rust-source
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+      - uses: actions/download-artifact@v4
+        with:
+          name: p2-3e7d7617-browser-witness
+          path: verified-prism
+          run-id: 50292066990
+          github-token: ${{ github.token }}
+      - name: Verify product, Rust source and the previous immutable WASM
+        shell: bash
+        run: |
+          set -euo pipefail
+          test "$(git -C candidate rev-parse HEAD)" = "626f4e897ad9824f8f43b1f8384214a91e76dc40"
+          test "$(git -C candidate rev-parse 'HEAD^{tree}')" = "946720c719285e2fd91f9cc9d75e8c44537b7527"
+          test "$(git -C rust-source rev-parse HEAD)" = "3e7d7617dae2a156cbc65dd56458288a049635ca"
+          test "$(git -C rust-source rev-parse 'HEAD^{tree}')" = "0430fea641ebc9bd7781e70b1264aec201ce7d82"
+          test -z "$(git -C candidate status --porcelain)"
+          for p in Cargo.toml Cargo.lock crates apps/desktop/scripts/build-kernel.mjs; do
+            diff -qr "candidate/$p" "rust-source/$p"
+          done
+          grep -Fx 'commit=3e7d7617dae2a156cbc65dd56458288a049635ca' verified-prism/pinned-product.txt
+          grep -Fx 'tree=0430fea641ebc9bd7781e70b1264aec201ce7d82' verified-prism/pinned-product.txt
+          (cd verified-prism && sha256sum -c retained-build.sha256)
+          printf '%s  %s\n' ba0cd3aa9a545be8a8f084f68a8aff3a42ef02a324e56a5b3897169d7f739c13 verified-prism/prism_bg.wasm | sha256sum -c
+          install -d candidate/apps/desktop/src/api/generated
+          cp verified-prism/prism.js verified-prism/prism_bg.wasm candidate/apps/desktop/src/api/generated/
+      - name: Build unchanged frontend with the same verified Rust binary
+        working-directory: candidate/apps/desktop
+        shell: bash
+        run: |
+          set -euo pipefail
+          mkdir -p "$GITHUB_WORKSPACE/p2-evidence"
+          npm ci --no-audit --no-fund
+          node scripts/release.mjs check
+          ./node_modules/.bin/tsc
+          ./node_modules/.bin/vitest run src/ai/exactAiActionV2.test.ts src/ai/exactBoxPlanV2.test.ts src/components/TomoAIPanel.boxRun.test.tsx src/__tests__/exactV2Entrypoints.test.ts src/__tests__/tomoAiSingleBox.test.ts src/__tests__/tomoAiNoGuess.test.ts | tee "$GITHUB_WORKSPACE/p2-evidence/targeted-vitest.log"
+          ./node_modules/.bin/vite build | tee "$GITHUB_WORKSPACE/p2-evidence/build.log"
+          node scripts/build-kernel.mjs --verify-dist | tee "$GITHUB_WORKSPACE/p2-evidence/stock-verifier.log"
+          printf '%s  %s\n' ba0cd3aa9a545be8a8f084f68a8aff3a42ef02a324e56a5b3897169d7f739c13 dist/assets/prism_bg-*.wasm | sha256sum -c
+          tar -czf "$GITHUB_WORKSPACE/p2-evidence/verified-web-dist.tar.gz" dist
+          (cd "$GITHUB_WORKSPACE/p2-evidence" && sha256sum verified-web-dist.tar.gz > verified-dist.sha256)
+      - name: Install the pinned Chromium witness tools
+        shell: bash
+        run: |
+          set -euo pipefail
+          npm install --no-audit --no-fund --prefix "$RUNNER_TEMP/p2-tools" playwright@1.56.1
+          "$RUNNER_TEMP/p2-tools/node_modules/.bin/playwright" install --with-deps chromium
+          echo "PLAYWRIGHT_MODULE=$RUNNER_TEMP/p2-tools/node_modules/playwright" >> "$GITHUB_ENV"
+      - name: Natural language mm Box, explicit confirmation, real Rust commit and Undo
+        shell: bash
+        env:
+          TOMO_PROOF_COMMIT: 626f4e897ad9824f8f43b1f8384214a91e76dc40
+          TOMO_EXPECTED_WASM_SHA: ba0cd3aa9a545be8a8f084f68a8aff3a42ef02a324e56a5b3897169d7f739c13
+          TOMO_BASE_URL: http://127.0.0.1:4173/
+        run: |
+          set -euo pipefail
+          evidence="$GITHUB_WORKSPACE/p2-evidence"
+          python3 -m http.server 4173 --bind 127.0.0.1 --directory "$GITHUB_WORKSPACE/candidate/apps/desktop/dist" > "$evidence/http.log" 2>&1 &
+          local_pid=$!
+          trap 'kill "$local_pid" 2>/dev/null || true' EXIT
+          curl --fail --silent --retry-connrefused --retry 4 --retry-delay 1 "$TOMO_BASE_URL" > /dev/null
+          TOMO_PROOF_OUT="$evidence/ai" node harness/.github/validation/ai-exact-box-mm.cjs
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: p2-ai-exact-box-626f
+          path: p2-evidence/
+          if-no-files-found: warn
