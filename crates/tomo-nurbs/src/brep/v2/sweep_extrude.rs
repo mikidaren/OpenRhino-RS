@@ -2131,3 +2131,7 @@ pub fn create_heightfield_solid(
 #[path = "ruled_strip.rs"]
 mod ruled_strip;
 pub use ruled_strip::create_ruled_strip;
+
+#[path = "stepped_prism.rs"]
+mod stepped_prism;
+pub use stepped_prism::create_stepped_prism;
