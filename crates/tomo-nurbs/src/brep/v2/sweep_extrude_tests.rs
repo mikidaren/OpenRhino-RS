@@ -675,7 +675,7 @@ fn closed_roof_refuses_displaced_grid_kinked_eave_rational_and_inverted_cap() {
         match case {
             0 => roof.control_points[4].pos.x += 0.1,
             1 => roof.control_points[1].pos.z += 0.1,
-            2 => roof.control_points[4].weight = 0.5,
+            2 => roof.control_points[1].weight = 2.,
             _ => roof.control_points[4].pos.z = 0.,
         }
         assert!(matches!(

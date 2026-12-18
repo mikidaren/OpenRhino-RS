@@ -2257,13 +2257,12 @@ fn height_graph(b: &BrepBodyV2, a: &Links, i: usize, t: f64) -> Check<()> {
     }
     let c = &s.control_points;
     let w = c[0].weight;
+    let rational = c.iter().any(|p| p.weight != w);
     if !(1e-250..1e250).contains(&w)
         || c.iter()
-            .any(|p| p.weight != w || !finite(p.pos) || !finite(p.pos * w))
+            .any(|p| !finite(p.pos) || !finite(p.pos * p.weight))
     {
-        return Err(unsupported(
-            "heightfield requires representable equal weights",
-        ));
+        return Err(unsupported("unrepresentable heightfield controls"));
     }
     let pts = [
         c[0].pos,
@@ -2273,6 +2272,18 @@ fn height_graph(b: &BrepBodyV2, a: &Links, i: usize, t: f64) -> Check<()> {
     ];
     let du = pts[1] - pts[0];
     let dv = pts[3] - pts[0];
+    if rational
+        && (b.shells[0].kind != ShellKind::Outer
+            || pts[0].x != 0.
+            || pts[0].y != 0.
+            || du.y != 0.
+            || dv.x != 0.
+            || super::roof_graph::bounded_rational_roof(s, du.x, dv.y, t).is_none())
+    {
+        return Err(unsupported(
+            "unequal weights require a certified bounded rational roof",
+        ));
+    }
     let det = du.x * dv.y - du.y * dv.x;
     let oriented = if f.orientation == Orientation::Forward {
         det
@@ -2387,6 +2398,11 @@ fn height_graph(b: &BrepBodyV2, a: &Links, i: usize, t: f64) -> Check<()> {
         }
     }
     let (floor, floor_z) = floor.ok_or_else(|| unsupported("no downward horizontal floor"))?;
+    if rational && floor_z != 0. {
+        return Err(unsupported(
+            "bounded rational roof requires a local z=0 floor",
+        ));
+    }
     if min_h - floor_z <= t {
         return Err(unsupported("roof control hull does not clear floor"));
     }
@@ -2424,6 +2440,20 @@ fn height_graph(b: &BrepBodyV2, a: &Links, i: usize, t: f64) -> Check<()> {
                 ));
             }
         }
+    }
+    if rational {
+        // The projected graph certificate covers the entire rectangular
+        // footprint once. Positive rational basis weights bound height from
+        // below by the minimum control height; the integral of that lower
+        // envelope proves positive volume, but is not the actual volume.
+        let area_below = oriented.next_down();
+        let clearance_below = (min_h - floor_z).next_down();
+        let volume_below = (area_below * clearance_below).next_down();
+        let threshold_above = ((t * t).next_up() * t).next_up();
+        if !volume_below.is_finite() || volume_below <= threshold_above {
+            return Err(aerr(f, "cannot certify positive rational roof volume"));
+        }
+        return Ok(());
     }
     // Analytic tensor basis integrals, including uneven interior knots.
     let mut mean = 0.;

@@ -1,0 +1,191 @@
+use super::{
+    migrate::decode_v2_json,
+    roof_graph::bounded_rational_roof,
+    step_io::{read_step, write_step, StepSchema},
+    sweep_extrude::create_heightfield_solid,
+    validate::validate,
+    BodyId, BrepBodyV2, BrepV2Error, PCurve2D, ShellKind, Surface3D,
+};
+use crate::{ControlPoint, NurbsSurface};
+use tomo_geom::{Plane, Vec3};
+
+const AP: [StepSchema; 2] = [StepSchema::Ap214, StepSchema::Ap242];
+const K: [f64; 6] = [0., 0., 0., 1., 1., 1.];
+fn net(w: f64) -> NurbsSurface {
+    NurbsSurface::new(
+        2,
+        2,
+        K.to_vec(),
+        K.to_vec(),
+        3,
+        3,
+        (0..9)
+            .map(|i| {
+                ControlPoint::new(
+                    Vec3::new(
+                        3. * (i / 3) as f64,
+                        2. * (i % 3) as f64,
+                        if i == 4 { 3.75 } else { 3. },
+                    ),
+                    if i == 4 { w } else { 1. },
+                )
+            })
+            .collect(),
+    )
+    .unwrap()
+}
+
+fn witness(b: &BrepBodyV2, w: f64) {
+    validate(b, 1e-8).unwrap();
+    assert_eq!(
+        (
+            b.vertices.len(),
+            b.edges.len(),
+            b.faces.len(),
+            b.loops.len(),
+            b.coedges.len()
+        ),
+        (8, 12, 6, 6, 24)
+    );
+    assert_eq!(b.shells.len(), 1);
+    assert_eq!(b.shells[0].kind, ShellKind::Outer);
+    assert_eq!(b.vertices.iter().filter(|v| v.position.z == 0.).count(), 4);
+    assert_eq!(b.vertices.iter().filter(|v| v.position.z == 3.).count(), 4);
+    let roofs = b
+        .faces
+        .iter()
+        .filter_map(|f| match &f.surface {
+            Surface3D::NurbsSurface { surface } => Some((f, surface)),
+            _ => None,
+        })
+        .collect::<Vec<_>>();
+    let [(cap, s)] = roofs.as_slice() else {
+        panic!("expected exactly one authored roof")
+    };
+    assert_eq!(*s, &net(w));
+    let lp = b
+        .loops
+        .iter()
+        .find(|l| Some(&l.id) == cap.outer_loop.as_ref())
+        .unwrap();
+    assert_eq!(lp.coedges.len(), 4);
+    assert!(cap.inner_loops.is_empty());
+    let mut sides = [false; 4];
+    for id in &lp.coedges {
+        let c = b.coedges.iter().find(|c| &c.id == id).unwrap();
+        let PCurve2D::Line { start, end, domain } = c.pcurve else {
+            panic!("roof trim is not affine")
+        };
+        assert_eq!((domain.min, domain.max), (0., 1.));
+        for q in [start, end] {
+            assert!(q.into_iter().all(|x| x == 0. || x == 1.));
+        }
+        let side = if start[0] == end[0] && start[1] != end[1] {
+            usize::from(start[0] == 1.)
+        } else if start[1] == end[1] && start[0] != end[0] {
+            2 + usize::from(start[1] == 1.)
+        } else {
+            panic!("not a full natural side")
+        };
+        assert!(!sides[side]);
+        sides[side] = true;
+    }
+    assert_eq!(sides, [true; 4]);
+    for (u, v) in [(0.5, 0.5), (0.25, 0.7), (0.6, 0.3)] {
+        let g = 4. * u * (1. - u) * v * (1. - v);
+        let d = 1. + (w - 1.) * g;
+        let expected = Vec3::new(
+            6. * (0.5 + (u - 0.5) / d),
+            4. * (0.5 + (v - 0.5) / d),
+            3. + 0.75 * w * g / d,
+        );
+        assert!(s.evaluate(u, v).distance(expected) < 1e-12);
+    }
+}
+
+fn own_roundtrip(b: &BrepBodyV2, w: f64) {
+    let json = serde_json::to_string(b).unwrap();
+    assert_eq!(
+        serde_json::to_string(&decode_v2_json(&json).unwrap()).unwrap(),
+        json
+    );
+    for ap in AP {
+        let step = write_step(b, ap).unwrap();
+        assert!(!step.contains("FACETED_BREP(") && !step.contains("TRIANGULATED_"));
+        if w != 1. {
+            assert_eq!(step.matches("RATIONAL_B_SPLINE_SURFACE(").count(), 1);
+        }
+        assert_eq!(&read_step(&step).unwrap(), b);
+    }
+}
+
+#[test]
+fn rational_roof_bounded_native_and_polynomial_control() {
+    let make = |w| {
+        create_heightfield_solid(
+            BodyId("6x4 weighted roof".into()),
+            Plane::xy(),
+            6.,
+            4.,
+            &net(w),
+            1e-9,
+        )
+    };
+    for w in [0.5, 1., 1.5] {
+        let b = make(w).unwrap();
+        witness(&b, w);
+        own_roundtrip(&b, w);
+    }
+    for w in [0.5_f64.next_down(), 1.5_f64.next_up()] {
+        assert!(matches!(
+            make(w),
+            Err(BrepV2Error::UnsupportedGeometry { .. })
+        ));
+    }
+}
+
+#[test]
+fn rational_roof_raw_boundary_weight_is_outside_profile() {
+    let raw = include_str!("fixtures/unequal-rational-roof-214.stp");
+    let ap214 = "FILE_SCHEMA(('AUTOMOTIVE_DESIGN'));";
+    assert_eq!(raw.matches(ap214).count(), 1);
+    let ap242 = raw.replace(
+        ap214,
+        "FILE_SCHEMA(('AP242_MANAGED_MODEL_BASED_3D_ENGINEERING_MIM_LF'));",
+    );
+    for input in [raw, &ap242] {
+        let b = read_step(input).unwrap();
+        witness(&b, 1.5);
+        own_roundtrip(&b, 1.5);
+        let w = "RATIONAL_B_SPLINE_SURFACE(((1.,1.,1.),(1.,1.5,1.),(1.,1.,1.)))";
+        assert_eq!(input.matches(w).count(), 1);
+        let edge_param = input.replace(
+            w,
+            "RATIONAL_B_SPLINE_SURFACE(((1.,2.,1.),(1.,1.5,1.),(1.,1.,1.)))",
+        );
+        assert!(matches!(
+            read_step(&edge_param),
+            Err(BrepV2Error::UnsupportedInterchange(_)
+                | BrepV2Error::UnsupportedGeometry { .. }
+                | BrepV2Error::InvalidGeometry { .. })
+        ));
+    }
+}
+
+#[test]
+fn rational_roof_cert_refuses_shifted_grid_and_unproven_boundary_parameter() {
+    let mut roof = net(1.125);
+    assert_eq!(
+        bounded_rational_roof(&roof, 6., 4., 1e-9),
+        Some((3., 3.75, 1.125))
+    );
+    roof.control_points[1].weight = 2.;
+    assert!((roof.evaluate(0., 0.25).y - 1.).abs() > 1e-3);
+    assert!(bounded_rational_roof(&roof, 6., 4., 1e-9).is_none());
+    let mut roof = net(1.125);
+    roof.control_points[4].pos.x = 3_f64.next_up();
+    assert!(bounded_rational_roof(&roof, 6., 4., 1e-9).is_none());
+    roof.control_points[4].pos.x = 3.;
+    roof.control_points[4].pos.z = 1e-9;
+    assert!(bounded_rational_roof(&roof, 6., 4., 1e-9).is_none());
+}

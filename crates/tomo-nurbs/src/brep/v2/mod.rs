@@ -47,3 +47,8 @@ mod step_rounded_void_cert;
 
 #[cfg(test)]
 mod step_rounded_void_cert_tests;
+
+mod roof_graph;
+
+#[cfg(test)]
+mod rational_roof_tests;

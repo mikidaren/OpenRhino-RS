@@ -1752,8 +1752,10 @@ pub fn create_sweep2(
 /// x=width*u, y=depth*v, floor z=0 and normalized knot domains. The caller's
 /// frame is retained as rigid placement, never baked into the control net.
 /// Boundary controls reproduce the four eave lines exactly and all control
-/// heights stay strictly above the floor. Non-graph nets, curved eaves, and
-/// rational weights lack this certificate and are explicitly refused.
+/// heights stay strictly above the floor. The bounded rational alternative
+/// has one weighted center, unit-weight straight level eaves, and a
+/// certified non-affine rectangular projection. Other rational nets and
+/// curved eaves are explicitly refused.
 pub fn create_heightfield_solid(
     id: BodyId,
     frame: Plane,
@@ -1794,12 +1796,23 @@ pub fn create_heightfield_solid(
             ));
         }
     }
-    let heights = [
-        roof.control_points[0].pos.z,
-        roof.control_points[(nu - 1) * nv].pos.z,
-        roof.control_points[nu * nv - 1].pos.z,
-        roof.control_points[nv - 1].pos.z,
-    ];
+    let rational_eave = if roof.control_points.iter().any(|cp| cp.weight != 1.) {
+        Some(super::roof_graph::bounded_rational_roof(roof, width, depth, tol)
+            .ok_or_else(|| unsupported(OP, "rational roof must have one bounded weighted center and straight level unit-weight eaves"))?.0)
+    } else {
+        None
+    };
+    let heights = rational_eave.map_or_else(
+        || {
+            [
+                roof.control_points[0].pos.z,
+                roof.control_points[(nu - 1) * nv].pos.z,
+                roof.control_points[nu * nv - 1].pos.z,
+                roof.control_points[nv - 1].pos.z,
+            ]
+        },
+        |z| [z; 4],
+    );
     // B-splines reproduce a linear coordinate when its controls are the
     // Greville abscissae. Nonnegative basis functions sum to one, therefore
     // projection is the rectangle everywhere and z remains strictly above
@@ -1811,6 +1824,13 @@ pub fn create_heightfield_solid(
     for i in 0..nu {
         for j in 0..nv {
             let cp = roof.control_points[i * nv + j];
+            if rational_eave.is_some() {
+                if maxabs(placement.world_point(cp.pos)?) * 128. * f64::EPSILON >= tol {
+                    return Err(unstable("roof placement exceeds requested precision"));
+                }
+                continue;
+            }
+
             let z = cp.pos.z;
             if !finite(cp.pos) || cp.weight != 1. {
                 return Err(unsupported(
