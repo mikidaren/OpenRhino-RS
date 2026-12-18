@@ -248,23 +248,47 @@ fn closed_ridge_writer_replays_strict_archive_and_both_independent_steps() {
 }
 
 #[test]
-fn closed_ridge_writer_does_not_admit_weighted_closed_graph_by_dispatch() {
+fn closed_ridge_writer_refuses_coherent_but_noncertified_ridge_weight() {
     let mut body = read_step(RAW[0].1).unwrap();
     for (owner, control) in [("roof:s", 3), ("roof:n", 2)] {
         let face = body.faces.iter_mut().find(|f| f.id.0 == owner).unwrap();
         let Surface3D::NurbsSurface { surface } = &mut face.surface else {
             panic!("missing roof");
         };
-        surface.control_points[control].weight = 1.5;
+        surface.control_points[control].weight = 1.5_f64.next_up();
     }
     let edge = body.edges.iter_mut().find(|e| e.id.0 == RIDGE).unwrap();
     let Curve3D::NurbsCurve { curve } = &mut edge.curve else {
         panic!("missing ridge master");
     };
-    curve.control_points[1].weight = 1.5;
+    curve.control_points[1].weight = 1.5_f64.next_up();
     for schema in [StepSchema::Ap214, StepSchema::Ap242] {
         assert!(
-            matches!(write_step(&body, schema), Err(BrepV2Error::UnsupportedGeometry { operation: "closed_ridge", reason }) if reason.contains("requires unit weights"))
+            matches!(write_step(&body, schema), Err(BrepV2Error::UnsupportedGeometry { operation: "closed_ridge", reason }) if reason.contains("only the exact certified"))
         );
+    }
+}
+
+#[test]
+fn closed_ridge_unit_writer_does_not_change_a_single_legacy_byte() {
+    let old = [
+        (
+            StepSchema::Ap214,
+            include_str!("fixtures/closed-ridge-unit-writer-baseline-214.stp"),
+        ),
+        (
+            StepSchema::Ap242,
+            include_str!("fixtures/closed-ridge-unit-writer-baseline-242.stp"),
+        ),
+    ];
+    for (input_schema, raw) in RAW {
+        let model = read_step(raw).unwrap();
+        for (output_schema, previous_writer) in old {
+            assert_eq!(
+                write_step(&model, output_schema).unwrap().as_bytes(),
+                previous_writer.as_bytes(),
+                "{input_schema:?} -> {output_schema:?}"
+            );
+        }
     }
 }

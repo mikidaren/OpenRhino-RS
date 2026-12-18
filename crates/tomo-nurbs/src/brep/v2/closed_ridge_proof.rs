@@ -110,9 +110,35 @@ fn ring_offset(b: &BrepBodyV2, a: &Links, ring: &[usize], wanted: &[usize]) -> O
     })
 }
 
+#[derive(Clone, Copy)]
+enum CenterWeights {
+    Unit,
+    ExactThreeHalves,
+}
+
+impl CenterWeights {
+    fn expected(self, _ridge_middle: bool) -> f64 {
+        match self {
+            Self::Unit => 1.,
+            Self::ExactThreeHalves if _ridge_middle => 1.5,
+            Self::ExactThreeHalves => 1.,
+        }
+    }
+}
+
 /// Given freshly built and structurally validated Links, certify geometry
 /// from the actual records. Nothing is sewn, projected or repaired.
+/// Unit-weight consumers retain the original proof path.
 pub(super) fn certify(b: &BrepBodyV2, a: &Links, t: f64) -> Check<ClosedRidgeProof> {
+    certify_with_center_weights(b, a, t, CenterWeights::Unit)
+}
+
+fn certify_with_center_weights(
+    b: &BrepBodyV2,
+    a: &Links,
+    t: f64,
+    weights: CenterWeights,
+) -> Check<ClosedRidgeProof> {
     need(
         t.is_finite() && t > 0.,
         "requires a positive finite tolerance",
@@ -149,10 +175,12 @@ pub(super) fn certify(b: &BrepBodyV2, a: &Links, t: f64) -> Check<ClosedRidgePro
         )?;
         for cp in &s.control_points {
             check_homogeneous(cp, f)?;
-            need(
-                cp.weight == 1.,
-                "the first closed ridge certificate requires unit weights",
-            )?;
+            if matches!(weights, CenterWeights::Unit) {
+                need(
+                    cp.weight == 1.,
+                    "the first closed ridge certificate requires unit weights",
+                )?;
+            }
         }
     }
     roofs.sort_by(|a, b| {
@@ -186,20 +214,22 @@ pub(super) fn certify(b: &BrepBodyV2, a: &Links, t: f64) -> Check<ClosedRidgePro
         "collapsed, nonpositive or unrepresentable ridge envelope",
     )?;
 
-    // Exact controls give x=W*u, affine y in each V band, and a convex
-    // combination of heights strictly above z=0. Bands have disjoint
-    // interiors and the only shared boundary is the common quadratic.
+    // Exact control positions fix the two band charts and straight eaves.
+    // Unit weights give an affine XY projection; the isolated rational
+    // proof below establishes its non-affine projection separately.
     for (s, ys) in [(lo, [0., split_y]), (hi, [split_y, length])] {
         for (i, x) in [0., middle_x, width].into_iter().enumerate() {
             for (j, y) in ys.into_iter().enumerate() {
-                let z = if i == 1 && y == split_y {
-                    crest
-                } else {
-                    eave_z
-                };
+                let ridge_middle = i == 1 && y == split_y;
+                let z = if ridge_middle { crest } else { eave_z };
+                let cp = s.control_points[2 * i + j];
                 need(
-                    s.control_points[2 * i + j].pos == Vec3::new(x, y, z),
+                    cp.pos == Vec3::new(x, y, z),
                     "panel controls do not prove the exact affine projection and straight eaves",
+                )?;
+                need(
+                    cp.weight == weights.expected(ridge_middle),
+                    "only the exact certified shared-middle ridge weight is permitted",
                 )?;
             }
         }
@@ -396,4 +426,67 @@ pub(super) fn certify(b: &BrepBodyV2, a: &Links, t: f64) -> Check<ClosedRidgePro
         eave_z,
         ridge_middle_control_z: crest,
     })
+}
+
+// A separate typed receipt prevents using polynomial-only algorithms
+// for the explicitly certified rational geometry.
+#[derive(Debug)]
+pub(in crate::brep::v2) struct BoundedRationalClosedRidgeProof {
+    // Reuse the exact incidence, wall and full-trim checks, without granting
+    // a rational result to consumers of the unit-only public proof hook.
+    geometry: ClosedRidgeProof,
+    #[cfg(test)]
+    projected_jacobian_lower: [f64; 2],
+}
+
+pub(super) fn certify_rational(
+    b: &BrepBodyV2,
+    a: &Links,
+    t: f64,
+) -> Check<BoundedRationalClosedRidgeProof> {
+    let geometry = certify_with_center_weights(b, a, t, CenterWeights::ExactThreeHalves)?;
+
+    // Let B=2u(1-u), s=B/2 in [0,1/4], and D=1+s*tau, with tau=v
+    // on the south panel and tau=1-v on the north. The common denominator
+    // is strictly positive. For band length H, Y_v=H(1+s)/D² >= 4H/5;
+    // for fixed u this maps the full v interval onto that physical band.
+    //
+    // Fix physical Y and let q be its normalized distance from the eave
+    // toward the ridge, so 0<=q<=1. X=W/2+W(u-1/2)F, where
+    // F=(1+s(1-q))/(1+s)>=4/5. Then
+    // X_u|Y = W*(F + q*(2u-1)^2/(2*(1+s)^2)) >= 4W/5.
+    // The x fiber therefore runs exactly 0..W once, and
+    // det(d(X,Y)/d(u,v))=Y_v*X_u|Y >= 16 W H / 25.
+    // Each roof is a global graph, the interiors of its two Y bands are
+    // disjoint, and its heights clear the floor by positivity of the
+    // weights and controls. At any exterior edge B*tau=0, so that edge
+    // is exactly the pre-existing straight planar rim. The shared ridge
+    // identity is from the unchanged complete control/master and UV checks.
+    let factor = (16.0_f64 / 25.).next_down();
+    let projected_jacobian_lower = [
+        geometry.split_y,
+        (geometry.length - geometry.split_y).next_down(),
+    ]
+    .map(|band| ((geometry.width * band).next_down() * factor).next_down());
+    need(
+        projected_jacobian_lower
+            .iter()
+            .all(|j| j.is_finite() && *j > 0.),
+        "the rational ridge projected Jacobian lower bound is not representable",
+    )?;
+    Ok(BoundedRationalClosedRidgeProof {
+        geometry,
+        #[cfg(test)]
+        projected_jacobian_lower,
+    })
+}
+
+#[cfg(test)]
+#[path = "closed_ridge_rational_tests.rs"]
+mod rational_tests;
+
+impl BoundedRationalClosedRidgeProof {
+    pub(in crate::brep::v2) fn geometry(&self) -> &ClosedRidgeProof {
+        &self.geometry
+    }
 }

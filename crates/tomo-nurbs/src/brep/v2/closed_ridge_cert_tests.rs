@@ -473,4 +473,4 @@ fn closed_ridge_public_moments_area_interval_and_extrema_use_the_exact_shell() {
 }
 
 #[path = "closed_ridge_six_eaves_tests.rs"]
-mod six_eaves_tests;
+pub(in crate::brep::v2) mod six_eaves_tests;

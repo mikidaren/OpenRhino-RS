@@ -146,6 +146,9 @@ pub fn tessellate(body: &BrepBodyV2, tol: f64) -> Result<BodyDisplay, BrepV2Erro
     check_tol(tol)?;
 
     let geometry_tol = 1e-9_f64.min(tol / 64.);
+    if let Some(proof) = super::validate::weighted_closed_ridge_certificate(body, geometry_tol) {
+        return closed_ridge_display::display_weighted(body, tol, proof?);
+    }
     if let Some(proof) =
         super::validate::closed_ridge_certificate(body, geometry_tol).transpose()?
     {

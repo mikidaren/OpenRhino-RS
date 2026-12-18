@@ -3484,7 +3484,7 @@ fn encode_step(body: &BrepBodyV2, schema: StepSchema) -> R<String> {
             "finite arcs require a supported planar sheet, normal quarter wedge, up to {MAX_ROUND_VOID_HOLES} certified circular openings, one certified rounded rectangle, or a certified mixed D slab"
         )));
     }
-    let closed_ridge = super::validate::closed_ridge_certificate(body, 1e-9).transpose()?;
+    let closed_ridge = super::validate::closed_ridge_exchange_proof(body, 1e-9).transpose()?;
     // No entities are constructed until the supported profile is established.
     let mut w = Writer {
         entities: vec![],
@@ -3516,7 +3516,12 @@ fn encode_step(body: &BrepBodyV2, schema: StepSchema) -> R<String> {
     let mut edge_pcs: HashMap<&EdgeId, Vec<u64>> = HashMap::new();
     if super::validate::ruled_strip_target(body) {
         panel_strip::write_seam(&mut w, body, &mut pre_surfaces, &mut edge_pcs)?;
-    } else if let Some(proof) = closed_ridge {
+    } else if let Some(receipt) = closed_ridge {
+        use super::validate::ClosedRidgeExchangeProof;
+        let proof = match receipt {
+            ClosedRidgeExchangeProof::Unit(proof) => proof,
+            ClosedRidgeExchangeProof::ExactThreeHalves(proof) => *proof.geometry(),
+        };
         panel_strip::write_closed_seam(&mut w, body, proof, &mut pre_surfaces, &mut edge_pcs)?;
     }
     if let [face] = body.faces.as_slice() {
@@ -4058,3 +4063,22 @@ mod apex_cone_seam_tests;
 #[cfg(test)]
 #[path = "step_closed_ridge_reader_tests.rs"]
 mod closed_ridge_reader_tests;
+
+#[cfg(test)]
+#[path = "step_closed_rational_ridge_tests.rs"]
+mod closed_rational_ridge_tests;
+
+#[cfg(test)]
+#[path = "step_closed_rational_ridge_mutations.rs"]
+mod rational_ridge_mutations;
+
+#[test]
+fn rational_ridge_public_step_admits_exact_units_but_not_inconsistent_owner_or_weight() {
+    for raw in [
+        include_str!("fixtures/closed-ridge-rational-w1p5-214-mm.stp"),
+        include_str!("fixtures/closed-ridge-rational-w1p5-242-mm.stp"),
+    ] {
+        rational_ridge_mutations::assert_millimetre_centimetre_metre_invariant(raw);
+        rational_ridge_mutations::assert_bad_ridge_bindings_refused(raw);
+    }
+}

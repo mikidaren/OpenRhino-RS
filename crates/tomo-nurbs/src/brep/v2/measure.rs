@@ -921,6 +921,9 @@ fn rational_roof_integrals(
 /// reports a roof surface area. Ordinary primitives retain their analytic
 /// mass-property path.
 pub fn volume_centroid(b: &BrepBodyV2, tolerance: f64) -> Result<SolidMoments, BrepV2Error> {
+    if let Some(proof) = super::validate::weighted_closed_ridge_certificate(b, tolerance) {
+        return closed_ridge_rational_moments::closed_ridge_rational_moments(b, proof?);
+    }
     if !b
         .faces
         .iter()
@@ -3122,3 +3125,20 @@ mod revolution_bounds;
 
 #[path = "closed_ridge_moments.rs"]
 mod closed_ridge_moments;
+
+#[path = "closed_ridge_rational_moments.rs"]
+mod closed_ridge_rational_moments;
+
+#[cfg(test)]
+#[test]
+fn exact_public_rational_ridge_moments_from_the_checked_native_body() {
+    use crate::brep::v2::validate::{
+        closed_ridge_cert_tests::fixture, experimental_rational_ridge_proof,
+    };
+    let body = fixture(1.5);
+    let proof = experimental_rational_ridge_proof(&body, 1e-9).unwrap();
+    let m = closed_ridge_rational_moments::closed_ridge_rational_moments(&body, proof).unwrap();
+    assert!((m.volume - 8.394854965300789).abs() < 1e-12);
+    assert!((m.centroid.z - 1.0507386261923538).abs() < 1e-12);
+    assert_eq!(volume_centroid(&body, 1e-9).unwrap(), m);
+}

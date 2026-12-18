@@ -3367,6 +3367,9 @@ pub fn validate(b: &BrepBodyV2, tolerance: f64) -> Check<()> {
             return affine_nurbs_certificate(b, &links, t);
         }
     }
+    if let Some(proof) = weighted_closed_ridge_certificate(b, t) {
+        return proof.map(|_| ());
+    }
     // These verification-only changes of coordinates do not change a
     // canonical record. Apply at most once: every matching variant is
     // eliminated before recursion; failures are returned without repair.
@@ -3500,7 +3503,7 @@ mod closed_ridge_proof;
 
 #[cfg(test)]
 #[path = "closed_ridge_cert_tests.rs"]
-mod closed_ridge_cert_tests;
+pub(super) mod closed_ridge_cert_tests;
 
 pub(super) use closed_ridge_proof::ClosedRidgeProof;
 
@@ -3518,4 +3521,55 @@ pub(super) fn closed_ridge_certificate(b: &BrepBodyV2, t: f64) -> Option<Check<C
         }
         closed_ridge_proof::certify(b, &links, t)
     })())
+}
+
+pub(super) use closed_ridge_proof::BoundedRationalClosedRidgeProof;
+
+#[cfg(test)]
+pub(super) fn experimental_rational_ridge_proof(
+    b: &BrepBodyV2,
+    t: f64,
+) -> Check<BoundedRationalClosedRidgeProof> {
+    let a = Links::build(b)?;
+    topo_invariants(b, &a)?;
+    closed_ridge_proof::certify_rational(b, &a, t)
+}
+
+pub(super) enum ClosedRidgeExchangeProof {
+    Unit(ClosedRidgeProof),
+    ExactThreeHalves(BoundedRationalClosedRidgeProof),
+}
+
+pub(super) fn weighted_closed_ridge_certificate(
+    b: &BrepBodyV2,
+    t: f64,
+) -> Option<Check<BoundedRationalClosedRidgeProof>> {
+    if !closed_ridge_proof::candidate(b)
+        || !b.faces.iter().any(|f| {
+            matches!(&f.surface, Surface3D::NurbsSurface { surface }
+            if surface.control_points.iter().any(|p| p.weight != 1.))
+        })
+    {
+        return None;
+    }
+    Some((|| {
+        let a = Links::build(b)?;
+        topo_invariants(b, &a)?;
+        for f in &b.faces {
+            if !range(f.domain.u) || !range(f.domain.v) {
+                return Err(aerr(f, "invalid face domain"));
+            }
+        }
+        closed_ridge_proof::certify_rational(b, &a, t)
+    })())
+}
+
+pub(super) fn closed_ridge_exchange_proof(
+    b: &BrepBodyV2,
+    t: f64,
+) -> Option<Check<ClosedRidgeExchangeProof>> {
+    if let Some(rational) = weighted_closed_ridge_certificate(b, t) {
+        return Some(rational.map(ClosedRidgeExchangeProof::ExactThreeHalves));
+    }
+    closed_ridge_certificate(b, t).map(|result| result.map(ClosedRidgeExchangeProof::Unit))
 }
