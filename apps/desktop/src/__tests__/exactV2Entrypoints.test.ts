@@ -45,8 +45,12 @@ describe("single-owner App v2 routing",()=>{
     expect(source.split(/\r?\n/).length).toBeLessThanOrEqual(12750);
   });
   it("clears exact and old transient selections reciprocally",()=>{
-    const picked=source.split('picked:(pick:KernelDisplayPickV2,')[1]!.split("log(")[0]!;
-    expect(picked).toContain("handleClearSubObject();selectedMeshIdsRef.current=[];selectedCurveIdsRef.current=[];");
+    const viewport=source.split("const viewV2=useMemo(")[1]!.split("useEffect(")[0]!;
+    const clear=viewport.split("clear=()=>{")[1]!.split("};")[0]!;
+    expect(clear).toContain("handleClearSubObject();selectedMeshIdsRef.current=[];selectedCurveIdsRef.current=[];");
+    expect(clear).toContain("setSelectedMeshIds([]);setSelectedCurveIds([]);");
+    expect(viewport.split('picked:(pick:ExactCurvePickV2)')[1]!.split("log(")[0]).toContain("clear();setCurvePickV2(pick);");
+    expect(viewport.split('picked:(pick:KernelDisplayPickV2,')[1]!.split("log(")[0]).toContain("clear();selectionV2.current={pick,intent};");
     expect(source.split("const releaseComponentPick")[1]!.split("const handleSelectMeshes")[0]).toContain("selectionV2.current ||");
     expect(source).toContain('if(locked&&name==="SelNone"){handleClearSubObject();');
   });
