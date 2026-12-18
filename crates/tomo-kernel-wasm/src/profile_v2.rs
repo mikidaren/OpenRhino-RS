@@ -3,9 +3,9 @@
 use serde::Deserialize;
 use tomo_geom::{Plane, Vec3};
 use tomo_nurbs::brep::v2::{
-    BodyId,
+    BodyId, ShellKind, BrepBodyV2,
     command::KernelCommandV2,
-    sweep_extrude::{PlanarProfile, ProfileSegment, create_extrude_profile},
+    sweep_extrude::{PlanarProfile, ProfileSegment, create_extrude_profile, create_planar_srf},
 };
 
 const MAX_INPUT_BYTES: usize = 128 * 1024;
@@ -21,6 +21,15 @@ struct ProfileInput {
     outer: Vec<SegmentInput>,
     holes: Vec<Vec<SegmentInput>>,
     displacement: [f64; 3],
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+struct PlanarSrfInput {
+    body_id: String,
+    frame: FrameInput,
+    outer: Vec<SegmentInput>,
+    holes: Vec<Vec<SegmentInput>>,
 }
 
 #[derive(Deserialize)]
@@ -53,40 +62,66 @@ fn vector([x, y, z]: [f64; 3]) -> Vec3 {
     Vec3::new(x, y, z)
 }
 
-/// Accepts only analytic UV segments, model-space metres and signed radians.
-/// Submit exactly this one command via the existing document revision-CAS.
-pub fn prepare_profile_extrusion_v2(input: &str) -> Result<KernelCommandV2, String> {
+fn bounded_input(input: &str) -> Result<(), String> {
     if input.len() > MAX_INPUT_BYTES {
-        return Err("Analytic extrusion profile exceeds the request byte limit.".into());
+        return Err("Analytic profile exceeds the request byte limit.".into());
     }
-    let input: ProfileInput = serde_json::from_str(input)
-        .map_err(|error| format!("Invalid analytic extrusion profile: {error}"))?;
-    if input.body_id.is_empty() || input.body_id.len() > 128 {
-        return Err("Missing or oversized analytic extrusion body ID.".into());
+    Ok(())
+}
+
+fn profile(
+    body_id: String, f: FrameInput, outer: Vec<SegmentInput>, holes: Vec<Vec<SegmentInput>>,
+) -> Result<(BodyId, PlanarProfile), String> {
+    if body_id.is_empty() || body_id.len() > 128 {
+        return Err("Missing or oversized analytic body ID.".into());
     }
-    if input.outer.is_empty() || input.holes.len() > MAX_HOLES
-        || input.holes.iter().any(Vec::is_empty)
-        || input.outer.len() + input.holes.iter().map(Vec::len).sum::<usize>() > MAX_SEGMENTS
+    if outer.is_empty() || holes.len() > MAX_HOLES || holes.iter().any(Vec::is_empty)
+        || outer.len() + holes.iter().map(Vec::len).sum::<usize>() > MAX_SEGMENTS
     {
-        return Err("Unsupported analytic extrusion ring or segment count.".into());
+        return Err("Unsupported analytic profile ring or segment count.".into());
     }
-    let f = input.frame;
     let to_ring = |segments: Vec<SegmentInput>| segments.into_iter().map(Into::into).collect();
-    let profile = PlanarProfile {
+    Ok((BodyId(body_id), PlanarProfile {
         frame: Plane {
             origin: vector(f.origin), x_axis: vector(f.x_axis),
             y_axis: vector(f.y_axis), normal: vector(f.normal),
         },
-        outer: to_ring(input.outer),
-        holes: input.holes.into_iter().map(to_ring).collect(),
-    };
-    let body = create_extrude_profile(
-        BodyId(input.body_id), &profile, vector(input.displacement), TOLERANCE_METRES,
-    )
-    .map_err(|error| format!("Analytic extrusion refused: {error}"))?;
+        outer: to_ring(outer),
+        holes: holes.into_iter().map(to_ring).collect(),
+    }))
+}
+
+fn exact_import(body: BrepBodyV2) -> Result<KernelCommandV2, String> {
     let archive = serde_json::to_string(&body)
-        .map_err(|error| format!("Could not encode the certified extrusion: {error}"))?;
+        .map_err(|error| format!("Could not encode the certified analytic body: {error}"))?;
     Ok(KernelCommandV2::ImportBrep { archive })
+}
+
+/// Accepts only analytic UV segments, model-space metres and signed radians.
+/// Submit exactly this one command via the existing document revision-CAS.
+pub fn prepare_profile_extrusion_v2(input: &str) -> Result<KernelCommandV2, String> {
+    bounded_input(input)?;
+    let input: ProfileInput = serde_json::from_str(input)
+        .map_err(|error| format!("Invalid analytic extrusion profile: {error}"))?;
+    let (id, profile) = profile(input.body_id, input.frame, input.outer, input.holes)?;
+    let body = create_extrude_profile(id, &profile, vector(input.displacement), TOLERANCE_METRES)
+        .map_err(|error| format!("Analytic extrusion refused: {error}"))?;
+    exact_import(body)
+}
+
+/// Create one independent open sheet from validated analytic rings. This
+/// never reads or consumes existing geometry and does not approximate curves.
+pub fn prepare_planar_srf_v2(input: &str) -> Result<KernelCommandV2, String> {
+    bounded_input(input)?;
+    let input: PlanarSrfInput = serde_json::from_str(input)
+        .map_err(|error| format!("Invalid analytic planar profile: {error}"))?;
+    let (id, profile) = profile(input.body_id, input.frame, input.outer, input.holes)?;
+    let body = create_planar_srf(id, &profile, TOLERANCE_METRES)
+        .map_err(|error| format!("Analytic planar profile refused: {error}"))?;
+    if body.shells.len() != 1 || body.shells[0].kind != ShellKind::Open || body.faces.len() != 1 {
+        return Err("PlanarSrf did not produce the expected open single sheet.".into());
+    }
+    exact_import(body)
 }
 
 #[cfg(test)]

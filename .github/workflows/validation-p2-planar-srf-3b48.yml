@@ -1,0 +1,53 @@
+name: Validation - P2 PlanarSrf 3b48
+on:
+  push:
+    branches: [validation/p2-planar-srf-3b48]
+permissions:
+  contents: read
+jobs:
+  exact_planar_srf:
+    if: github.ref == 'refs/heads/validation/p2-planar-srf-3b48'
+    runs-on: ubuntu-latest
+    timeout-minutes: 12
+    env:
+      BASE: 3b48f816e09ab3e609d60b6f8ca2ec454bfa7cc9
+      PROFILE: 02b5c77098e54b772cd8e1267a01ab339e0dd44a
+      SESSION: 7a2ba2a1fc2c900e77a7d2eba0dc14649463b657
+      PROFILE_TEST: b35d06373d95f2ec299ae921c8ec4aef4faa428c
+      CARGO_PROFILE_DEV_DEBUG: '0'
+      CARGO_INCREMENTAL: '0'
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 2
+          persist-credentials: false
+      - uses: dtolnay/rust-toolchain@stable
+      - name: Pinned Rust red, then candidate green
+        shell: bash
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD^)" = "$BASE"
+          test "$(git rev-parse 'HEAD^^{tree}')" = "cdef53895387d038020551225d639a5c44ff430d"
+          test "$(git hash-object crates/tomo-kernel-wasm/src/profile_v2.rs)" = "$PROFILE"
+          test "$(git hash-object crates/tomo-kernel-wasm/src/session_v2.rs)" = "$SESSION"
+          test "$(git hash-object crates/tomo-kernel-wasm/src/profile_v2_test.rs)" = "$PROFILE_TEST"
+          mkdir -p "$RUNNER_TEMP/planar-proof"
+          git restore --source="$BASE" --worktree -- crates/tomo-kernel-wasm/src/profile_v2.rs crates/tomo-kernel-wasm/src/session_v2.rs
+          manifest=crates/tomo-kernel-wasm/Cargo.toml
+          set +e
+          cargo test --manifest-path "$manifest" --locked --lib planar_srf --color never > "$RUNNER_TEMP/planar-proof/red.log" 2>&1
+          red=$?
+          set -e
+          cat "$RUNNER_TEMP/planar-proof/red.log"
+          test "$red" -eq 101
+          grep -F 'test result: FAILED. 0 passed; 2 failed' "$RUNNER_TEMP/planar-proof/red.log"
+          grep -F 'unknown variant `planar_srf`' "$RUNNER_TEMP/planar-proof/red.log"
+          git restore --source=HEAD --worktree -- crates/tomo-kernel-wasm/src/profile_v2.rs crates/tomo-kernel-wasm/src/session_v2.rs
+          test -z "$(git status --porcelain)"
+          printf '%s\n' "$BASE" "$PROFILE" "$SESSION" "$PROFILE_TEST" > "$RUNNER_TEMP/planar-proof/pin.txt"
+          cargo test --manifest-path "$manifest" --locked --lib --test session_v2 --color never 2>&1 | tee "$RUNNER_TEMP/planar-proof/green.log"
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: planar-srf-3b48-native-only
+          path: ${{ runner.temp }}/planar-proof
