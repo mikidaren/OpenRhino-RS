@@ -2151,13 +2151,6 @@ pub fn read_step(text: &str) -> R<BrepBodyV2> {
             .count();
     let shell_faces = shell[1].refs()?;
     let panels = panel_strip::read_supports(&d, open, &shell_faces, scale)?;
-    // Ordinary planar bodies must not silently replace a displaced STEP
-    // line by joining its nominal vertices. Require the same absolute
-    // evidence already used by named swept-shell and ruled-panel codecs.
-    let planar_line_fence = shell_faces.iter().try_fold(true, |all, &face| {
-        let sid = d.args(face, "ADVANCED_FACE", 4)?[2].id()?;
-        Ok::<_, BrepV2Error>(all && d.get(sid)?.is("PLANE"))
-    })?;
     let mut strip_seams = BTreeSet::new();
     let wedge = sweep_count == 1 && !open && shell_faces.len() == 5;
     // A count is only a dispatch hint. After geometry validation, certify
@@ -2514,7 +2507,10 @@ pub fn read_step(text: &str) -> R<BrepBodyV2> {
                     dist.cross(dir).length() <= 128. * f64::EPSILON * dist.length().max(1.),
                     "start off supporting line",
                 )?;
-                if planar_line_fence {
+                if !charted_void && panels.is_empty() {
+                    // Certify the raw 3D support even when its shell also
+                    // contains a spline or its LINE is wrapped in SEAM_CURVE.
+                    // Model-local unit conversion must not erase a real offset.
                     for id in [s, e] {
                         let v = d.args(id, "VERTEX_POINT", 2)?[1].id()?;
                         let authored = d.triple(v, "CARTESIAN_POINT")?;
@@ -2523,7 +2519,7 @@ pub fn read_step(text: &str) -> R<BrepBodyV2> {
                             "cannot certify both rail vertices on the STEP line within 1 nm",
                         )?;
                     }
-                } else if charted_void || !panels.is_empty() {
+                } else {
                     // A distant point on an infinite support is not a reason
                     // to enlarge the physical 1 nm ingress tolerance. Bound
                     // the cross-product roundoff as well as its residual;
@@ -3720,3 +3716,7 @@ mod panel_strip;
 #[cfg(test)]
 #[path = "step_planar_line_fence_tests.rs"]
 mod planar_line_fence_tests;
+
+#[cfg(test)]
+#[path = "step_mixed_line_roof_tests.rs"]
+mod mixed_line_roof_tests;

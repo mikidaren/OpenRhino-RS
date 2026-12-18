@@ -1256,3 +1256,6 @@ fn normal_quarter_wedge_roundtrips_bounded_sweep_charts_and_caps() {
         ));
     }
 }
+
+#[path = "step_mixed_line_seam_tests.rs"]
+mod mixed_line_seam_tests;
