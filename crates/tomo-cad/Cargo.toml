@@ -12,3 +12,5 @@ local-dwg = []
 serde = { workspace = true }
 thiserror = { workspace = true }
 tomo-dxf-arc.workspace = true
+tomo-geom.workspace = true
+tomo-nurbs.workspace = true
