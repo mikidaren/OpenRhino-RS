@@ -16,7 +16,8 @@ type Resolution =
       "explicitParametersRequired"|"invalidParameters"|"invalidPlacement"}
   | {kind:"ready";documentId:string;expectedRevision:number;command:
       | {type:"offset_face";target:{body:string;face:string};signed_distance:number}
-      | {type:"move_edge";target:{body:string;edge:string};local_displacement:Vector}};
+      | {type:"move_edge";target:{body:string;edge:string};local_displacement:Vector}
+      | {type:"cap";target:{body:string;edge:string};new_face:string}};
 
 const units:readonly MeasurementUnit[]=["m","mm","cm","ft","in"];
 const eps=128*Number.EPSILON;
@@ -39,7 +40,7 @@ export function bindExactSubobjectEditV2(
   viewport:Viewport, currentLease:()=>KernelReadLeaseV2|undefined,
 ) {
   const {view}=viewport;
-  const picked=new WeakMap<KernelDisplayPickV2,KernelRenderCacheV2>();
+  const picked=new WeakMap<KernelDisplayPickV2,{cache:KernelRenderCacheV2;authored:KernelDisplayPickV2}>();
   const active=()=>{
     const current=currentLease();
     return current?.documentId===view.documentId&&current.revision===view.revision?current:undefined;
@@ -52,23 +53,40 @@ export function bindExactSubobjectEditV2(
     const pick=viewport.resolve(cache,kind,index);
     if(!pick||pick.documentId!==authored.documentId||pick.revision!==authored.revision||
         pick.bodyId!==authored.bodyId||pick.kind!==authored.kind||pick.id!==authored.id)return;
-    picked.set(pick,cache);
+    picked.set(pick,{cache,authored});
     return pick;
   }
-  function prepare(name:string, raw:string, unit:MeasurementUnit, selection:Selection):Resolution {
+  function prepare(name:string, raw:string, unit:MeasurementUnit, selection:Selection, allocateCapFaceId?:()=>string):Resolution {
     const kind=name.trim().toLowerCase();
-    if(kind!=="offsetface"&&kind!=="moveedge")return {kind:"unhandled"};
+    if(kind!=="offsetface"&&kind!=="moveedge"&&kind!=="cap")return {kind:"unhandled"};
     const current=active();
     if(!current)return {kind:"rejected",reason:"staleSelection"};
     const [pick]=selection.picks;
     if(selection.intent!=="subObject"||selection.picks.length!==1||!pick)
       return {kind:"rejected",reason:"singleSubobjectRequired"};
-    const cache=picked.get(pick);
-    if(!cache||!view.caches.includes(cache)||pick.bodyId!==cache.bodyId||
-        pick.documentId!==current.documentId||pick.revision!==current.revision)
+    const proof=picked.get(pick);
+    if(!proof||!view.caches.includes(proof.cache)||pick.bodyId!==proof.cache.bodyId||
+        pick.documentId!==current.documentId||pick.revision!==current.revision||
+        pick.kind!==proof.authored.kind||pick.id!==proof.authored.id)
       return {kind:"rejected",reason:"foreignPick"};
-    if(!units.includes(unit))return {kind:"rejected",reason:"invalidParameters"};
+    const {cache}=proof;
     const expected={documentId:current.documentId,expectedRevision:current.revision};
+    if(kind==="cap"){
+      if(pick.kind!=="edge")return {kind:"rejected",reason:"targetKind"};
+      if(raw.trim()||!allocateCapFaceId)return {kind:"rejected",reason:"invalidParameters"};
+      let id:string;
+      try{id=allocateCapFaceId();}catch{return {kind:"rejected",reason:"invalidParameters"};}
+      if(!active())return {kind:"rejected",reason:"staleSelection"};
+      if(typeof id!=="string"||!id||id.trim()!==id||/[\x00-\x1f\x7f-\x9f]/.test(id)||
+          new TextEncoder().encode(id).length>128||cache.triangleFaceIds.includes(id))
+        return {kind:"rejected",reason:"invalidParameters"};
+      // A display edge is not proof of a naked cycle. Only the Rust Cap
+      // operation decides geometry eligibility and persistent ID freshness.
+      return {kind:"ready",...expected,command:{
+        type:"cap",target:{body:cache.bodyId,edge:proof.authored.id},new_face:id,
+      }};
+    }
+    if(!units.includes(unit))return {kind:"rejected",reason:"invalidParameters"};
     if(kind==="offsetface"){
       if(pick.kind!=="face")return {kind:"rejected",reason:"targetKind"};
       const argument=distanceInput(raw,"Distance");

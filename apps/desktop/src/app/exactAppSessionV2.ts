@@ -229,8 +229,8 @@ export async function executeExactAppCommandV2(
   selection:ExactV2PickSelection|undefined,projectName:string,report:Report,authorized?:()=>boolean,newBodyId?:()=>string,readSelection?:()=>ExactV2PickSelection|undefined,
 ) {
   const locked=operation.locked(),bodyMeasure=name==="Area"||name==="Volume",distanceMeasure=name==="Distance";
-  const planar=name==="PlanarSrf",analytic=(name==="ExtrudeCrv"||name==="Loft"||planar)&&/^\s*\{/.test(raw);
-  if(!(locked&&(bodyMeasure||distanceMeasure||planar||["Move","PushPull","ExportSTEP","Loft","OffsetFace","MoveEdge"].includes(name)||isExactAppTypedTransformV2(name)))&&!analytic)return false;
+  const cap=name==="Cap",planar=name==="PlanarSrf",analytic=(name==="ExtrudeCrv"||name==="Loft"||planar)&&/^\s*\{/.test(raw);
+  if(!(locked&&(cap||bodyMeasure||distanceMeasure||planar||["Move","PushPull","ExportSTEP","Loft","OffsetFace","MoveEdge"].includes(name)||isExactAppTypedTransformV2(name)))&&!analytic)return false;
   if(name==="Loft"&&!analytic){report("error","Exact Loft: enter Loft {bodyId, sections} with explicit analytic sections in metres.");return true;}
   let sheet:ExactPlanarProfileV2|undefined;
   if(planar){
@@ -244,6 +244,26 @@ export async function executeExactAppCommandV2(
   }
   const owner=operation.active()??(analytic?await operation.ensure(eligible):undefined),lease=operation.current();
   if(!owner||!lease||authorized?.()===false||(sheet&&owner!==operation.active())){report("error",name+": exact document unavailable.");return true;}
+  if(cap){
+    const rejectSelection=()=>report("error","Exact Cap: select one current exact edge and run Cap without arguments. No geometry changed.");
+    if(raw.trim()||!selection||selection.intent!=="subObject"||selection.pick.kind!=="edge"||
+        (readSelection&&readSelection()!==selection)){
+      rejectSelection();return true;
+    }
+    const prepared=view?.prepare?.("Cap",raw,units,{intent:selection.intent,picks:[selection.pick]},
+      ()=>`cap-face:${crypto.randomUUID()}`);
+    if(prepared?.kind!=="ready"||prepared.command.type!=="cap"||
+        prepared.documentId!==lease.documentId||prepared.expectedRevision!==lease.revision||
+        operation.active()!==owner||(readSelection&&readSelection()!==selection)){
+      rejectSelection();return true;
+    }
+    const result=await owner.controller.execute(lease,prepared.command);
+    if(result.kind==="published")report("result","Exact Cap: published.");
+    else if(result.kind==="rejected")report("error","Exact Cap: Rust refused the selected edge ("+result.code+"). No geometry changed.");
+    else if(result.kind==="quarantined")report("error","Exact Cap: Rust document state is unavailable. No mesh fallback was used.");
+    else report("info","Exact Cap: no edit was published.");
+    return true;
+  }
   if(sheet){
     const result=await owner.controller.planarSrf(lease,sheet);
     report(result.kind==="published"?"result":"error","Exact PlanarSrf: "+result.kind+(result.kind==="rejected"?" ("+result.code+")":"")+".");

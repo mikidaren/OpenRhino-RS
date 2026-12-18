@@ -79,3 +79,47 @@ describe("exact v2 OffsetFace and MoveEdge",()=>{
     expect(editor.prepare("MoveEdge","Delta=1,1,1","m",selected(edge))).toEqual({kind:"rejected",reason:"invalidPlacement"});
   });
 });
+
+describe("exact v2 Cap attempts",()=>{
+  it("passes only a minted single exact edge and lazily allocates the new face ID",()=>{
+    const {editor,edge,b}=setup();
+    const other=editor.resolve(b!,"edge",1)!;
+    let allocated=0;
+    const next=()=>`cap-face-${++allocated}`;
+    expect(editor.prepare("Cap","","m",selected(edge),next)).toEqual(
+      ready({type:"cap",target:{body:"body-a",edge:"0007"},new_face:"cap-face-1"}));
+    expect(editor.prepare("CAP","","mm",selected(other),next)).toEqual(
+      ready({type:"cap",target:{body:"body-b",edge:"0007"},new_face:"cap-face-2"}));
+  });
+  it("does not mint IDs from raw arguments, stale leases, face/body mode or foreign edges",()=>{
+    const a=setup(),b=setup();
+    let allocated=0;
+    const next=()=>`cap-face-${++allocated}`;
+    for(const intent of [selected(a.face),selected(b.edge),selected({...a.edge}),selected(a.edge,a.edge),
+      {intent:"body" as const,picks:[a.edge]}])
+      expect(a.editor.prepare("Cap","","m",intent,next).kind).toBe("rejected");
+    expect(a.editor.prepare("Cap","Edge=0007 Face=injected","m",selected(a.edge),next).kind).toBe("rejected");
+    a.retire();
+    expect(a.editor.prepare("Cap","","m",selected(a.edge),next)).toEqual({kind:"rejected",reason:"staleSelection"});
+    expect(allocated).toBe(0);
+  });
+  it("refuses missing, already-visible, malformed or allocator-staled face IDs",()=>{
+    const {editor,edge,retire}=setup();
+    expect(editor.prepare("Cap","","m",selected(edge)).kind).toBe("rejected");
+    for(const id of ["","f9","\u0000bad","  padded  ","x".repeat(129)])
+      expect(editor.prepare("Cap","","m",selected(edge),()=>id).kind).toBe("rejected");
+    expect(editor.prepare("Cap","","m",selected(edge),()=>{retire();return "cap-face-new";}))
+      .toEqual({kind:"rejected",reason:"staleSelection"});
+  });
+  it("rejects changed pick contents even if its original object was minted",()=>{
+    const {viewport,a}=setup();
+    const editor=bindExactSubobjectEditV2({
+      ...viewport,
+      resolve:(...args)=>{const p=viewport.resolve(...args);return p&&{...p};},
+    },()=>lease);
+    const mutable=editor.resolve(a!,"edge",1)! as {id:string};
+    mutable.id="edge-2";
+    expect(editor.prepare("Cap","","m",selected(mutable as ReturnType<typeof editor.resolve> & object),()=>"fresh"))
+      .toEqual({kind:"rejected",reason:"foreignPick"});
+  });
+});
