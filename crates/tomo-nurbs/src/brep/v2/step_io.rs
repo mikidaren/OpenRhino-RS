@@ -971,6 +971,7 @@ enum StepTrim2d {
         center: [f64; 2],
         radius: f64,
         angles: ParameterRange,
+        reverse_basis: bool,
     },
 }
 fn pair(d: &Data, id: u64, kind: &str) -> R<[f64; 2]> {
@@ -993,11 +994,12 @@ fn finite_arc(range: ParameterRange) -> R<()> {
 }
 // The outer advanced edge is SURFACE_CURVE, not TRIMMED_CURVE. Both its
 // model curve and the explicit pcurve are bounded arcs with the same locus.
-fn trimmed_arc(d: &Data, id: u64) -> R<(u64, ParameterRange)> {
+fn directed_arc(d: &Data, id: u64) -> R<(u64, ParameterRange, bool)> {
     let t = d.args(id, "TRIMMED_CURVE", 6)?;
+    let reverse = t[4].sense()? == Orientation::Reversed;
     check(
-        t[4].sense()? == Orientation::Forward && t[5].atom()? == ".PARAMETER.",
-        "finite circle trim requires agreeing sense and PARAMETER master",
+        t[5].atom()? == ".PARAMETER.",
+        "finite circle trim requires PARAMETER master",
     )?;
     let param = |v: &Val| -> R<f64> {
         let a = v.list()?;
@@ -1006,12 +1008,20 @@ fn trimmed_arc(d: &Data, id: u64) -> R<(u64, ParameterRange)> {
         };
         p.args("PARAMETER_VALUE", 1)?[0].real()
     };
-    let angles = ParameterRange {
-        min: param(&t[2])?,
-        max: param(&t[3])?,
+    let (first, last) = (param(&t[2])?, param(&t[3])?);
+    let (min, max) = if reverse {
+        (last, first)
+    } else {
+        (first, last)
     };
+    let angles = ParameterRange { min, max };
     finite_arc(angles)?;
-    Ok((t[1].id()?, angles))
+    Ok((t[1].id()?, angles, reverse))
+}
+fn trimmed_arc(d: &Data, id: u64) -> R<(u64, ParameterRange)> {
+    let (basis, angles, reverse) = directed_arc(d, id)?;
+    check(!reverse, "reversed finite model curve is unsupported")?;
+    Ok((basis, angles))
 }
 fn put_trimmed_arc(w: &mut Writer, circle: u64, angles: ParameterRange) -> R<u64> {
     finite_arc(angles)?;
@@ -1159,10 +1169,57 @@ fn normal_quarter(angles: ParameterRange, frame: Plane, delta: Vec3) -> R<f64> {
     )?;
     Ok(height)
 }
+// The swept surface inherits the principal U domain of its STEP CIRCLE.
+// A native hole wall can instead use the unique reflected signed chart.
+// The extrusion vector disambiguates the two, not names or edge order.
+fn reflected_chart(d: &Data, id: u64, scale: f64) -> R<bool> {
+    let a = d.args(id, "SURFACE_OF_LINEAR_EXTRUSION", 3)?;
+    let c = d.args(a[1].id()?, "CIRCLE", 3)?;
+    let frame = d.frame(c[1].id()?, scale)?;
+    let v = d.args(a[2].id()?, "VECTOR", 3)?;
+    let dir = d.triple(v[1].id()?, "DIRECTION")?.normalize();
+    if dir == frame.normal {
+        Ok(false)
+    } else if dir == frame.normal * -1. {
+        Ok(true)
+    } else {
+        Err(err("expected normal or reflected normal extrusion"))
+    }
+}
+fn native_chart_u(x: f64, reflected: bool) -> R<f64> {
+    // Validate the literal value BEFORE conversion. Shifting a nearby
+    // value can erase a small discrepancy or conflate opposite cut rails.
+    use std::f64::consts::PI;
+    if x == 0. {
+        Ok(if reflected { -TURN } else { 0. })
+    } else if x == PI {
+        Ok(if reflected { -PI } else { PI })
+    } else if x == TURN {
+        Ok(if reflected { -0.0 } else { TURN })
+    } else {
+        Err(err("nonprincipal or off-corner round-void wall coordinate"))
+    }
+}
+// Only these four literal chart intervals are admitted for a two-wall
+// circular hole. A guessed modulo shift would hide a cut in the UV loop.
+fn principal_half(range: ParameterRange) -> R<ParameterRange> {
+    use std::f64::consts::PI;
+    let (a, b) = (range.min, range.max);
+    if (a, b) == (-TURN, -PI) || (a, b) == (0., PI) {
+        Ok(ParameterRange { min: 0., max: PI })
+    } else if (a, b) == (-PI, 0.) || (a, b) == (PI, TURN) {
+        Ok(ParameterRange { min: PI, max: TURN })
+    } else {
+        Err(err(
+            "expected an explicit principal or mirrored semicircle chart",
+        ))
+    }
+}
 fn swept_support(
     d: &Data,
     id: u64,
     scale: f64,
+    round_void: bool,
     uv: impl Iterator<Item = ([f64; 2], [f64; 2])>,
 ) -> R<Surface3D> {
     let a = d.args(id, "SURFACE_OF_LINEAR_EXTRUSION", 3)?;
@@ -1178,28 +1235,60 @@ fn swept_support(
     let dir = d.triple(vec[1].id()?, "DIRECTION")?.normalize();
     // The source vector direction and magnitude are both authoritative; no
     // inference from the millimetre model coordinates or a cylindrical axis.
-    check(
-        dir == frame.normal,
-        "skew or reversed extrusion unsupported",
-    )?;
     let displacement = dir * mag;
-    let angles = ParameterRange {
-        min: 0.,
-        max: std::f64::consts::FRAC_PI_2,
+    let mut sides = Vec::with_capacity(4);
+    for side in uv {
+        check(sides.len() < 4, "surplus swept chart sides")?;
+        sides.push(side);
+    }
+    let angles = if round_void {
+        // The two half circles at an antipodal pair cannot be distinguished
+        // by testing their endpoints. The explicit horizontal rail gives the
+        // literal parameter interval, including the signed branch of the U chart.
+        let &(p, q) = sides
+            .iter()
+            .find(|(p, q)| p[1] == 0. && q[1] == 0.)
+            .ok_or_else(|| err("missing bottom edge of swept half-circle"))?;
+        let angles = ParameterRange {
+            min: p[0],
+            max: q[0],
+        };
+        let _ = principal_half(angles)?;
+        let expected = if angles.min < 0. {
+            frame.normal * -1.
+        } else {
+            frame.normal
+        };
+        check(
+            dir == expected,
+            "extrusion vector disagrees with signed half-circle chart",
+        )?;
+        angles
+    } else {
+        let angles = ParameterRange {
+            min: 0.,
+            max: std::f64::consts::FRAC_PI_2,
+        };
+        normal_quarter(angles, frame, displacement)?;
+        check(
+            dir == frame.normal,
+            "skew or reversed extrusion unsupported",
+        )?;
+        angles
     };
-    normal_quarter(angles, frame, displacement)?;
     let mut flags = [false; 4];
+    let (u, w) = (angles.min, angles.max);
     let allowed = [
-        ([0., 0.], [angles.max, 0.]),
-        ([angles.max, 0.], [angles.max, 1.]),
-        ([0., 1.], [angles.max, 1.]),
-        ([0., 0.], [0., 1.]),
+        ([u, 0.], [w, 0.]),
+        ([w, 0.], [w, 1.]),
+        ([u, 1.], [w, 1.]),
+        ([u, 0.], [u, 1.]),
     ];
-    for p in uv {
+    for p in sides {
         let k = allowed
             .iter()
             .position(|x| *x == p)
-            .ok_or_else(|| err("explicit swept chart is not the normal quarter rectangle"))?;
+            .ok_or_else(|| err("explicit swept chart is not a closed parameter rectangle"))?;
         check(!flags[k], "duplicate swept chart side")?;
         flags[k] = true;
     }
@@ -1272,12 +1361,13 @@ fn read_pcurve(d: &Data, id: u64, scale: f64) -> R<(u64, StepTrim2d)> {
         let (center, radius) = chart_circle(d, items[0], scale)?;
         StepTrim2d::PlanarCircle { center, radius }
     } else if cv.is("TRIMMED_CURVE") {
-        let (basis, angles) = trimmed_arc(d, items[0])?;
+        let (basis, angles, reverse_basis) = directed_arc(d, items[0])?;
         let (center, radius) = chart_circle(d, basis, scale)?;
         StepTrim2d::FiniteArc {
             center,
             radius,
             angles,
+            reverse_basis,
         }
     } else {
         StepTrim2d::Spline(spline_curve(d, items[0], scale, true)?)
@@ -1569,7 +1659,77 @@ fn spline_entity(w: &mut Writer, s: &crate::NurbsSurface) -> R<u64> {
     })
 }
 
-fn surface_entity(w: &mut Writer, s: &Surface3D) -> R<u64> {
+// Only these two complete half-turns have an unambiguous inverse to the
+// principal STEP angles on the reflected circle frame of our round hole.
+// Do not recover signed charts by unconditionally reducing modulo a turn.
+fn hole_principal(u: ParameterRange) -> Option<ParameterRange> {
+    let pi = std::f64::consts::PI;
+    if u.min == -TURN && u.max == -pi {
+        Some(ParameterRange { min: 0., max: pi })
+    } else if u.min == -pi && u.max == 0. {
+        Some(ParameterRange { min: pi, max: TURN })
+    } else {
+        None
+    }
+}
+
+// The cap's standard 2D circle frame and the 3D circle frame have opposite
+// Y axes. Native cap parameters therefore negate (and reverse) the signed
+// model interval; checking only antipodal endpoints would admit a wrong half.
+fn round_void_cap_trim(
+    center: [f64; 2],
+    radius: f64,
+    angles: ParameterRange,
+    e: &Edge,
+    s: &Surface3D,
+    o: Orientation,
+) -> R<PCurve2D> {
+    let (
+        Surface3D::Plane { frame },
+        Curve3D::Arc {
+            frame: c,
+            radius: r,
+            angles: u,
+        },
+    ) = (s, &e.curve)
+    else {
+        return Err(err(
+            "hole cap requires a planar face and finite circular edge",
+        ));
+    };
+    check(
+        hole_principal(*u).is_some()
+            && *u == e.domain
+            && angles.min == -u.max
+            && angles.max == -u.min
+            && frame.x_axis == c.x_axis
+            && frame.y_axis * -1. == c.y_axis
+            && frame.normal * -1. == c.normal
+            && radius == *r
+            && center == projected(*frame, c.origin)?,
+        "hole cap trim disagrees with lifted model arc phase or radius",
+    )?;
+    Ok(PCurve2D::Arc {
+        center,
+        radius,
+        angles,
+        reversed: o == Orientation::Forward,
+    })
+}
+
+// An AXIS2_PLACEMENT has no stored Y axis: reading it reconstructs an
+// orthonormal X/Y pair by cross products. The sign bit of a zero X component
+// can consequently change although the direction is identical. Emit one
+// spelling for zero in those direction ratios for a stable STEP document.
+fn arc_axis(w: &mut Writer, mut f: Plane, round_void: bool) -> R<u64> {
+    if round_void {
+        let zero = |v| if v == 0. { 0. } else { v };
+        f.x_axis = Vec3::new(zero(f.x_axis.x), zero(f.x_axis.y), zero(f.x_axis.z));
+    }
+    w.axis(f)
+}
+
+fn surface_entity(w: &mut Writer, s: &Surface3D, round_void: bool) -> R<u64> {
     if let Surface3D::NurbsSurface { surface } = s {
         return spline_entity(w, surface);
     }
@@ -1586,14 +1746,36 @@ fn surface_entity(w: &mut Writer, s: &Surface3D) -> R<u64> {
         else {
             return Err(err("normal wedge requires actual analytic ARC profile"));
         };
-        let height = normal_quarter(*angles, *frame, *displacement)?;
+        let reflected = round_void && hole_principal(*angles).is_some();
+        let dir = if reflected {
+            frame.normal * -1.
+        } else {
+            frame.normal
+        };
+        let height = if round_void {
+            let pi = std::f64::consts::PI;
+            check(
+                reflected
+                    || ((angles.min == 0. && angles.max == pi)
+                        || (angles.min == pi && angles.max == TURN)),
+                "unsupported through-hole sweep angle",
+            )?;
+            let h = displacement.dot(dir);
+            check(
+                h.is_finite() && h > 0. && *displacement == dir * h,
+                "hole side must be a normal extrusion",
+            )?;
+            h
+        } else {
+            normal_quarter(*angles, *frame, *displacement)?
+        };
         check(
             radius.is_finite() && *radius > 0.,
             "invalid swept-circle radius",
         )?;
-        let ax = w.axis(*frame)?;
+        let ax = arc_axis(w, *frame, round_void)?;
         let circle = w.put(format!("CIRCLE('',#{ax},{})", real(*radius)));
-        let dir = w.triple("DIRECTION", frame.normal)?;
+        let dir = w.triple("DIRECTION", dir)?;
         let vector = w.put(format!("VECTOR('',#{dir},{})", real(height)));
         return Ok(w.put(format!(
             "SURFACE_OF_LINEAR_EXTRUSION('',#{circle},#{vector})"
@@ -1728,10 +1910,23 @@ pub fn read_step(text: &str) -> R<BrepBodyV2> {
             .filter(|x| x.is("SURFACE_OF_LINEAR_EXTRUSION"))
             .count();
     let wedge = sweep_count == 1 && !open && shell[1].refs()?.len() == 5;
+    // A count is only a dispatch hint. The exact void, both inward walls,
+    // both caps and their incidence are subsequently certified on the B-rep.
+    let round_void = sweep_count == 2 && !open && shell[1].refs()?.len() == 8;
     check(
-        sweep_count == 0 || wedge,
-        "swept STEP support requires one closed quarter wedge",
+        sweep_count == 0 || wedge || round_void,
+        "unsupported swept STEP shell",
     )?;
+    let mut reflected_walls = BTreeMap::new();
+    if round_void {
+        for (&id, _) in
+            d.0.iter()
+                .filter(|(_, v)| v.is("SURFACE_OF_LINEAR_EXTRUSION"))
+        {
+            reflected_walls.insert(id, reflected_chart(&d, id, scale)?);
+        }
+    }
+    let mut signed_arc_charts = BTreeMap::new();
     let mut seam_wrappers = BTreeSet::new();
     let mut associated_ids = BTreeSet::new();
     let mut wrappers = BTreeSet::new();
@@ -1764,11 +1959,31 @@ pub fn read_step(text: &str) -> R<BrepBodyV2> {
                 let mut masters = Vec::new();
                 for id in pcs {
                     check(associated_ids.insert(id), "reused pcurve reference")?;
-                    let (surface, actual) = read_pcurve(&d, id, scale)?;
+                    let (surface, mut actual) = read_pcurve(&d, id, scale)?;
                     let cylindrical = matches!(&actual, StepTrim2d::CylinderLine { .. });
                     let finite = matches!(&actual, StepTrim2d::FiniteArc { .. });
                     let sweep = matches!(&actual, StepTrim2d::SweepLine { .. });
                     let analytic = !finite && !sweep && !matches!(&actual, StepTrim2d::Spline(_));
+                    if round_void {
+                        if let StepTrim2d::SweepLine { start, end } = &mut actual {
+                            let reflected = *reflected_walls
+                                .get(&surface)
+                                .ok_or_else(|| err("missing extrusion direction"))?;
+                            start[0] = native_chart_u(start[0], reflected)?;
+                            end[0] = native_chart_u(end[0], reflected)?;
+                            if start[1] == end[1] {
+                                let range = ParameterRange {
+                                    min: start[0],
+                                    max: end[0],
+                                };
+                                principal_half(range)?;
+                                check(
+                                    signed_arc_charts.insert(i, range).is_none(),
+                                    "arc must have a single swept-wall association",
+                                )?;
+                            }
+                        }
+                    }
                     sweep_trim_count += usize::from(sweep);
                     finite_count += usize::from(finite);
                     masters.push(cylindrical);
@@ -1779,11 +1994,15 @@ pub fn read_step(text: &str) -> R<BrepBodyV2> {
                 }
                 if sweep_trim_count > 0 {
                     check(
-                        wedge
-                            && !seam
-                            && sweep_trim_count == 1
-                            && finite_count <= 1
-                            && masters.len() == finite_count + 1
+                        !seam
+                            && (if wedge {
+                                sweep_trim_count == 1 && finite_count <= 1
+                            } else {
+                                round_void
+                                    && ((sweep_trim_count, finite_count) == (1, 1)
+                                        || (sweep_trim_count, finite_count) == (2, 0))
+                            })
+                            && masters.len() == finite_count + sweep_trim_count
                             && groups.len() == masters.len()
                             && sc[3].atom()? == ".CURVE_3D.",
                         "invalid explicit swept wedge curve associations",
@@ -1833,7 +2052,19 @@ pub fn read_step(text: &str) -> R<BrepBodyV2> {
                 }
             }
             let (curve, domain) = if arc_edges.contains(&i) {
-                let (basis, angles) = trimmed_arc(&d, gid)?;
+                let (basis, principal) = trimmed_arc(&d, gid)?;
+                let angles = if round_void {
+                    let authored = signed_arc_charts
+                        .remove(&i)
+                        .ok_or_else(|| err("missing half-circle swept chart"))?;
+                    check(
+                        principal_half(authored)? == principal,
+                        "model arc follows the opposite half of the surface trim",
+                    )?;
+                    authored
+                } else {
+                    principal
+                };
                 let circle = d.args(basis, "CIRCLE", 3)?;
                 let frame = d.frame(circle[1].id()?, scale)?;
                 let radius = circle[2].real()? * scale;
@@ -1933,6 +2164,32 @@ pub fn read_step(text: &str) -> R<BrepBodyV2> {
                     dist.cross(dir).length() <= 128. * f64::EPSILON * dist.length().max(1.),
                     "start off supporting line",
                 )?;
+                if round_void {
+                    // A distant point on an infinite support is not a reason
+                    // to enlarge the physical 1 nm ingress tolerance. Bound
+                    // the cross-product roundoff as well as its residual;
+                    // decline ill-conditioned proofs rather than silently
+                    // snapping an untrusted STEP line to its two vertices.
+                    for endpoint in [start.position, end.position] {
+                        let from_anchor = endpoint - p;
+                        // For an exactly coordinate-aligned basis the cross
+                        // product contains only zero or signed component
+                        // copies: a large along-axis parameter causes no
+                        // cancellation in the perpendicular coordinates.
+                        let axial = [dir.x, dir.y, dir.z].iter().filter(|&&x| x != 0.).count() == 1;
+                        let residual = from_anchor.cross(dir).length();
+                        let scale = if axial {
+                            residual
+                        } else {
+                            from_anchor.length()
+                        };
+                        let uncertainty = 64. * f64::EPSILON * scale;
+                        check(
+                            residual + uncertainty <= 1e-9,
+                            "cannot certify both rail vertices on the STEP line within 1 nm",
+                        )?;
+                    }
+                }
                 let expected = if sense == Orientation::Forward {
                     dir
                 } else {
@@ -1962,6 +2219,10 @@ pub fn read_step(text: &str) -> R<BrepBodyV2> {
             );
         }
     }
+    check(
+        signed_arc_charts.is_empty(),
+        "unused semicircular chart association",
+    )?;
     let mut face_ids = Vec::new();
     for fi in shell[1].refs()? {
         let a = d.args(fi, "ADVANCED_FACE", 4)?;
@@ -1972,6 +2233,7 @@ pub fn read_step(text: &str) -> R<BrepBodyV2> {
                 &d,
                 surface_id,
                 scale,
+                round_void,
                 explicit
                     .iter()
                     .filter(|((_, sf), _)| *sf == surface_id)
@@ -1984,7 +2246,7 @@ pub fn read_step(text: &str) -> R<BrepBodyV2> {
         } else {
             support(&d, surface_id, scale)?
         };
-        if wedge {
+        if wedge || round_void {
             check(
                 matches!(
                     surface,
@@ -2057,10 +2319,22 @@ pub fn read_step(text: &str) -> R<BrepBodyV2> {
                         center,
                         radius,
                         angles,
+                        reverse_basis,
                     }] = pcs.as_slice()
                     {
-                        let value =
-                            use_finite_arc(*center, *radius, *angles, e, &surface, orientation)?;
+                        let value = if *reverse_basis {
+                            check(round_void, "reversed planar arc outside a circular void")?;
+                            round_void_cap_trim(
+                                *center,
+                                *radius,
+                                *angles,
+                                e,
+                                &surface,
+                                orientation,
+                            )?
+                        } else {
+                            use_finite_arc(*center, *radius, *angles, e, &surface, orientation)?
+                        };
                         explicit.remove(&key);
                         value
                     } else if let [StepTrim2d::SweepLine { start, end }] = pcs.as_slice() {
@@ -2265,7 +2539,10 @@ pub fn read_step(text: &str) -> R<BrepBodyV2> {
     }
     for (k, n) in [
         ("SURFACE_CURVE", wrappers.len()),
-        ("SURFACE_OF_LINEAR_EXTRUSION", usize::from(wedge)),
+        (
+            "SURFACE_OF_LINEAR_EXTRUSION",
+            if round_void { 2 } else { usize::from(wedge) },
+        ),
         ("PCURVE", associated_ids.len()),
         ("SEAM_CURVE", seam_wrappers.len()),
         ("ADVANCED_FACE", faces.len()),
@@ -2313,6 +2590,12 @@ pub fn read_step(text: &str) -> R<BrepBodyV2> {
     // Convert all lengths to body-local metres before certifying ownership,
     // orientation and volume. An exchange file is never a trusted solid.
     super::validate::validate(&body, 1e-9)?;
+    if round_void {
+        check(
+            super::step_round_void_cert::round_void_profile(&body),
+            "two swept patches do not bound the same round slab void",
+        )?;
+    }
     Ok(body)
 }
 struct Writer {
@@ -2435,9 +2718,11 @@ fn encode_step(body: &BrepBodyV2, schema: StepSchema) -> R<String> {
         && body.faces.len() == 5
         && swept == 1
         && body.faces.iter().all(|f| f.inner_loops.is_empty());
+    let round_void = swept == 2 && super::step_round_void_cert::round_void_profile(body);
+    let swept_solid = wedge || round_void;
     check(
-        (swept == 0 && (!has_arc || (open && body.faces.len() == 1))) || (wedge && has_arc),
-        "finite arcs require one proper planar sheet or a normal quarter wedge",
+        (swept == 0 && (!has_arc || (open && body.faces.len() == 1))) || (swept_solid && has_arc),
+        "finite arcs require a supported planar sheet, normal quarter wedge, or certified single circular opening",
     )?;
     if has_arc
         || body
@@ -2469,7 +2754,7 @@ fn encode_step(body: &BrepBodyV2, schema: StepSchema) -> R<String> {
                         let support = if let Some(s) = pre_surfaces.get(&f.id) {
                             *s
                         } else {
-                            let s = surface_entity(&mut w, &f.surface)?;
+                            let s = surface_entity(&mut w, &f.surface, round_void)?;
                             pre_surfaces.insert(&f.id, s);
                             s
                         };
@@ -2477,6 +2762,31 @@ fn encode_step(body: &BrepBodyV2, schema: StepSchema) -> R<String> {
                             (start, end)
                         } else {
                             (end, start)
+                        };
+                        // STEP circular extrusion inherits its basis parameter
+                        // range [0,2π] (ISO 10303-42, 4.5.26 and 4.5.67).
+                        // The two signed native half-walls use the equivalent
+                        // reflected chart. Lift the complete local rectangle as
+                        // one, rails included. Never wrap individual corners:
+                        // U=0 and U=2π designate distinct sides of a chart.
+                        let (start, end) = if let Some(principal) =
+                            hole_principal(f.domain.u).filter(|_| round_void)
+                        {
+                            let lift = |[u, v]: [f64; 2]| -> R<[f64; 2]> {
+                                let angle = if u == f.domain.u.min {
+                                    principal.min
+                                } else if u == f.domain.u.max {
+                                    principal.max
+                                } else {
+                                    return Err(err(
+                                        "non-corner U on the bounded circular extrusion",
+                                    ));
+                                };
+                                Ok([angle, v])
+                            };
+                            (lift(start)?, lift(end)?)
+                        } else {
+                            (start, end)
                         };
                         let trim = put_chart_line(&mut w, start, end)?;
                         let def =
@@ -2495,15 +2805,27 @@ fn encode_step(body: &BrepBodyV2, schema: StepSchema) -> R<String> {
                                 "finite edge is missing its authored circular chart trim",
                             ));
                         };
+                        let reflected = round_void && hole_principal(e.domain).is_some();
+                        let expected = if reflected {
+                            round_void_cap_trim(
+                                center,
+                                radius,
+                                angles,
+                                e,
+                                &f.surface,
+                                c.orientation,
+                            )?
+                        } else {
+                            use_finite_arc(center, radius, angles, e, &f.surface, c.orientation)?
+                        };
                         check(
-                            reversed == (c.orientation == Orientation::Reversed),
+                            matches!(expected, PCurve2D::Arc { reversed: r, .. } if r == reversed),
                             "finite 2D curve sense not supported",
                         )?;
-                        use_finite_arc(center, radius, angles, e, &f.surface, c.orientation)?;
                         let support = if let Some(s) = pre_surfaces.get(&f.id) {
                             *s
                         } else {
-                            let s = surface_entity(&mut w, &f.surface)?;
+                            let s = surface_entity(&mut w, &f.surface, round_void)?;
                             pre_surfaces.insert(&f.id, s);
                             s
                         };
@@ -2512,7 +2834,16 @@ fn encode_step(body: &BrepBodyV2, schema: StepSchema) -> R<String> {
                         let dv = w.put("DIRECTION('',(1.,0.))");
                         let xy = w.put(format!("AXIS2_PLACEMENT_2D('',#{cp},#{dv})"));
                         let cv = w.put(format!("CIRCLE('',#{xy},{})", real(radius)));
-                        let trim = put_trimmed_arc(&mut w, cv, angles)?;
+                        let trim = if reflected {
+                            // Edge orientation follows the 3D support, hence decreases
+                            // the angle on the reflected cap support.
+                            finite_arc(angles)?;
+                            w.put(format!(
+                                "TRIMMED_CURVE('',#{cv},(PARAMETER_VALUE({})),(PARAMETER_VALUE({})),.F.,.PARAMETER.)",
+                                real(angles.max), real(angles.min)))
+                        } else {
+                            put_trimmed_arc(&mut w, cv, angles)?
+                        };
                         let def =
                             w.put(format!("DEFINITIONAL_REPRESENTATION('',(#{trim}),#{ctx})"));
                         let pc = w.put(format!("PCURVE('',#{support},#{def})"));
@@ -2531,7 +2862,7 @@ fn encode_step(body: &BrepBodyV2, schema: StepSchema) -> R<String> {
                         let support = if let Some(s) = pre_surfaces.get(&f.id) {
                             *s
                         } else {
-                            let s = surface_entity(&mut w, &f.surface)?;
+                            let s = surface_entity(&mut w, &f.surface, round_void)?;
                             pre_surfaces.insert(&f.id, s);
                             s
                         };
@@ -2575,7 +2906,7 @@ fn encode_step(body: &BrepBodyV2, schema: StepSchema) -> R<String> {
                 let dir = w.triple("DIRECTION", delta)?;
                 let vec = w.put(format!("VECTOR('',#{dir},{})", real(len)));
                 let line = w.put(format!("LINE('',#{p},#{vec})"));
-                if wedge && edge_pcs.contains_key(&e.id) {
+                if swept_solid && edge_pcs.contains_key(&e.id) {
                     let q = w.triple("CARTESIAN_POINT", end)?;
                     put_trimmed_line(&mut w, line, p, q)
                 } else {
@@ -2597,12 +2928,17 @@ fn encode_step(body: &BrepBodyV2, schema: StepSchema) -> R<String> {
                         && angles == e.domain
                         && edge_pcs
                             .get(&e.id)
-                            .is_some_and(|p| p.len() == if wedge { 2 } else { 1 }),
+                            .is_some_and(|p| p.len() == if swept_solid { 2 } else { 1 }),
                     "finite circular edge requires a valid radius and one authored cap trim",
                 )?;
-                let ax = w.axis(frame)?;
+                let ax = arc_axis(&mut w, frame, round_void)?;
                 let circle = w.put(format!("CIRCLE('',#{ax},{})", real(radius)));
-                put_trimmed_arc(&mut w, circle, angles)?
+                let step_angles = if round_void {
+                    hole_principal(angles).unwrap_or(angles)
+                } else {
+                    angles
+                };
+                put_trimmed_arc(&mut w, circle, step_angles)?
             }
             Curve3D::NurbsCurve { ref curve } => write_curve(&mut w, curve, false)?,
             _ => return Err(err("unsupported edge curve")),
@@ -2655,7 +2991,7 @@ fn encode_step(body: &BrepBodyV2, schema: StepSchema) -> R<String> {
         let s = if let Some(id) = pre_surfaces.get(&f.id) {
             *id
         } else {
-            surface_entity(&mut w, &f.surface)?
+            surface_entity(&mut w, &f.surface, round_void)?
         };
         let ol = f
             .outer_loop
