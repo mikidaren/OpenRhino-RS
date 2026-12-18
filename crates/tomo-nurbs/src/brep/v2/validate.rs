@@ -867,6 +867,67 @@ fn natural_closed(f: &Face, t: f64) -> Check<()> {
         Err(aerr(f, "nonfinite or sub-tolerance volume"))
     }
 }
+// Call after validation when used outside this module. Shape extraction
+// alone does not certify the topology, which solid_analytic checks below.
+pub(super) fn hemisphere_support(b: &BrepBodyV2) -> Option<(&Face, &Face, Plane, f64)> {
+    let ([shell], [a, b]) = (b.shells.as_slice(), b.faces.as_slice()) else {
+        return None;
+    };
+    if shell.kind != ShellKind::Outer {
+        return None;
+    }
+    let (f, cap) = if matches!(a.surface, Surface3D::Sphere { .. }) {
+        (a, b)
+    } else {
+        (b, a)
+    };
+    let Surface3D::Sphere { frame, radius } = f.surface else {
+        return None;
+    };
+    let Surface3D::Plane { frame: disk } = cap.surface else {
+        return None;
+    };
+    let periodic = ParameterRange { min: 0., max: TAU };
+    let north = ParameterRange {
+        min: 0.,
+        max: FRAC_PI_2,
+    };
+    let disk_extent = ParameterRange {
+        min: -radius,
+        max: radius,
+    };
+    (frame == disk
+        && f.orientation == Orientation::Forward
+        && cap.orientation == Orientation::Reversed
+        && f.domain.u == periodic
+        && f.domain.v == north
+        && cap.domain.u == disk_extent
+        && cap.domain.v == disk_extent)
+        .then_some((f, cap, frame, radius))
+}
+
+fn exact_equator_anchor(frame: Plane, radius: f64, point: Vec3) -> bool {
+    let v = frame.x_axis;
+    let o = frame.origin;
+    [
+        (o.x, v.x, point.x),
+        (o.y, v.y, point.y),
+        (o.z, v.z, point.z),
+    ]
+    .into_iter()
+    .all(|(base, axis, end)| {
+        let d = axis * radius;
+        let sum = base + d;
+        // Exact binary addition of the offset, plus a fused check that
+        // the radial product itself had no hidden rounding residual.
+        let bv = sum - base;
+        sum.is_finite()
+            && sum == end
+            && axis.mul_add(radius, -d) == 0.
+            && (base - (sum - bv)) + (d - bv) == 0.
+    })
+}
+
 fn solid_analytic(b: &BrepBodyV2, a: &Links, fs: &[usize], t: f64) -> Check<()> {
     if let [i] = fs {
         if a.face_rings[*i].is_empty() {
@@ -920,6 +981,48 @@ fn solid_analytic(b: &BrepBodyV2, a: &Links, fs: &[usize], t: f64) -> Check<()> 
             };
             let h = f.domain.v.max;
             PI * (h * semi_angle.tan()).powi(2) * h / 3.
+        }
+        ([], [], [i], [], 1) => {
+            let f = &b.faces[*i];
+            let (_, cap, frame, radius) = hemisphere_support(b).ok_or_else(|| {
+                aerr(
+                    f,
+                    "expected a complete north hemisphere with an outward equatorial disk",
+                )
+            })?;
+            let first = a.rings[a.face_rings[*i][0]][0];
+            let last = a.rings[a.face_rings[planes[0]][0]][0];
+            let equator = &b.edges[a.edge_of[first]];
+            let full = ParameterRange { min: 0., max: TAU };
+            if a.edge_of[first] != a.edge_of[last]
+                || equator.start != equator.end
+                || !exact_equator_anchor(
+                    frame,
+                    radius,
+                    b.vertices[a.ends[a.edge_of[first]].0].position,
+                )
+                || equator.domain != full
+                || equator.curve != (Curve3D::Circle { frame, radius })
+                || b.coedges[first].pcurve
+                    != (PCurve2D::Line {
+                        start: [0., 0.],
+                        end: [TAU, 0.],
+                        domain: ParameterRange { min: 0., max: 1. },
+                    })
+                || b.coedges[last].pcurve
+                    != (PCurve2D::Arc {
+                        center: [0., 0.],
+                        radius,
+                        angles: full,
+                        reversed: true,
+                    })
+            {
+                return Err(aerr(
+                    cap,
+                    "disk and hemisphere must use the same exact directed equator",
+                ));
+            }
+            (2. * PI / 3.) * radius * radius * radius
         }
         ([], [], [i, j], [], 0) => {
             let f = &b.faces[*i];

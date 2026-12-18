@@ -123,6 +123,26 @@ fn relative_properties(b: &BrepBodyV2, t: f64) -> Result<MassProperties, BrepV2E
         });
     }
     super::validate::validate(b, t)?;
+    if let Some((_, _, frame, r)) = super::validate::hemisphere_support(b) {
+        let o = b.placement.world_vector(frame.origin)?;
+        let n = b.placement.world_vector(frame.normal)?;
+        let x = vec_components(b.placement.world_vector(frame.x_axis)?);
+        let y = vec_components(b.placement.world_vector(frame.y_axis)?);
+        let z = vec_components(n);
+        // An axial extreme of a half-ball is either its pole along that
+        // world coordinate (if feasible), or the projected equator.
+        let extent = |j: usize| r * (x[j] * x[j] + y[j] * y[j]).sqrt();
+        let full = |j: usize| r * (x[j] * x[j] + y[j] * y[j] + z[j] * z[j]).sqrt();
+        let lo = |j| if z[j] <= 0. { full(j) } else { extent(j) };
+        let hi = |j| if z[j] >= 0. { full(j) } else { extent(j) };
+        return checked(
+            3. * PI * r * r,
+            (2. * PI / 3.) * r * r * r,
+            o + n * (3. * r / 8.),
+            o - Vec3::new(lo(0), lo(1), lo(2)),
+            o + Vec3::new(hi(0), hi(1), hi(2)),
+        );
+    }
     let (frame, g) = match natural(b, "measure") {
         Ok((_, fr, g)) => (fr, g),
         Err(err) if b.faces.iter().all(|f| f.outer_loop.is_none()) => return Err(err),

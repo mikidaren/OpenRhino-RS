@@ -146,6 +146,9 @@ pub fn tessellate(body: &BrepBodyV2, tol: f64) -> Result<BodyDisplay, BrepV2Erro
     check_tol(tol)?;
 
     super::validate::validate(body, 1e-9_f64.min(tol / 64.))?;
+    if let Some((skin, disk, frame, r)) = super::validate::hemisphere_support(body) {
+        return hemisphere_display(body, skin, disk, frame, r, tol);
+    }
     if let ([shell], [f]) = (body.shells.as_slice(), body.faces.as_slice()) {
         if shell.kind == ShellKind::Open && matches!(f.surface, Surface3D::RevolvedSurface { .. }) {
             return revolution::display(body, f, tol);
@@ -295,6 +298,82 @@ pub fn tessellate(body: &BrepBodyV2, tol: f64) -> Result<BodyDisplay, BrepV2Erro
         }
     }
     finish(body, mesh, ids, tol)
+}
+
+fn hemisphere_display(
+    body: &BrepBodyV2,
+    skin: &Face,
+    disk: &Face,
+    frame: Plane,
+    r: f64,
+    tol: f64,
+) -> Result<BodyDisplay, BrepV2Error> {
+    let max_step = 0.5 * (tol / r).sqrt();
+    let nu = count(TAU, max_step, 4)?;
+    let nv = count(FRAC_PI_2, max_step, 1)?;
+    if nu > MAX_TRIANGLES / 2 / nv {
+        return Err(deg("required hemisphere grid exceeds display budget"));
+    }
+    let mut m = display_mesh(&body.id);
+    let point = |normal: Vec3| packed(frame.origin + normal * r, tol);
+    for j in 0..nv {
+        let (sv, cv) = (FRAC_PI_2 * j as f64 / nv as f64).sin_cos();
+        for i in 0..nu {
+            let (su, cu) = (TAU * i as f64 / nu as f64).sin_cos();
+            let n = (frame.x_axis * cu + frame.y_axis * su) * cv + frame.normal * sv;
+            m.positions.push(point(n)?);
+            m.normals.push(n.to_f32());
+        }
+    }
+    let ix = |j: usize, i: usize| (j * nu + i % nu) as u32;
+    for j in 0..nv - 1 {
+        for i in 0..nu {
+            let (a, b, c, d) = (ix(j, i), ix(j, i + 1), ix(j + 1, i + 1), ix(j + 1, i));
+            m.indices.extend_from_slice(&[a, b, c, a, c, d]);
+        }
+    }
+    let top = m.positions.len() as u32;
+    m.positions.push(point(frame.normal)?);
+    m.normals.push(frame.normal.to_f32());
+    for i in 0..nu {
+        m.indices
+            .extend_from_slice(&[ix(nv - 1, i), ix(nv - 1, i + 1), top]);
+    }
+    let mut ids = vec![skin.id.clone(); m.triangle_count()];
+    let cap_ring = m.positions.len() as u32;
+    // Same boundary positions, with independent normals for the sharp seam.
+    m.positions.extend_from_within(..nu);
+    m.normals
+        .extend(std::iter::repeat_n((-frame.normal).to_f32(), nu));
+    let center = m.positions.len() as u32;
+    m.positions.push(packed(frame.origin, tol)?);
+    m.normals.push((-frame.normal).to_f32());
+    for i in 0..nu {
+        m.indices.extend_from_slice(&[
+            center,
+            cap_ring + ((i + 1) % nu) as u32,
+            cap_ring + i as u32,
+        ]);
+        ids.push(disk.id.clone());
+    }
+    check_draw_triangles(&m)?;
+    let [edge] = body.edges.as_slice() else {
+        return Err(deg("certified hemisphere has no unique equator"));
+    };
+    for i in 0..nu {
+        let p = m.positions[i];
+        let q = m.positions[(i + 1) % nu];
+        if p == q {
+            return Err(deg("f32 projection collapsed an equator segment"));
+        }
+        m.edges.extend([p, q]);
+    }
+    Ok(BodyDisplay {
+        placement: body.placement,
+        mesh: m,
+        triangle_face_ids: ids,
+        edge_segment_ids: vec![edge.id.clone(); nu],
+    })
 }
 
 #[cfg(test)]

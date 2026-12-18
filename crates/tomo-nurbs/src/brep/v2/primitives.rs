@@ -314,6 +314,28 @@ pub fn create_sphere(id: BodyId, placement: RigidPlacement, radius: f64) -> Resu
     b.finish()
 }
 
+/// A closed analytic hemisphere along local +Z, with a single shared
+/// equator and a planar disk. The pole is not a topological edge or vertex.
+pub fn create_hemisphere(id: BodyId, placement: RigidPlacement, radius: f64) -> Result<BrepBodyV2> {
+    check_length("radius", radius)?;
+    representable(
+        (2. * PI / 3.) * radius * radius * radius,
+        "create_hemisphere",
+    )?;
+    let mut b = Builder::new(id, placement)?;
+    let frame = Plane::xy();
+    let seam = b.vertex(Vec3::new(radius, 0., 0.));
+    let equator = b.circle(seam, frame, radius);
+    b.face(
+        Surface3D::Sphere { frame, radius },
+        domain(0., TAU, 0., FRAC_PI_2),
+        Forward,
+        [(equator, Forward, trim([0., 0.], [TAU, 0.]))],
+    );
+    b.cap(frame, radius, equator, Reversed);
+    b.finish()
+}
+
 // atan2 is supplied by the target's math library and may differ by an ULP
 // between native and WASM. Here the angle becomes persistent model data.
 // Reduce the acute angle twice using tan(a/2) = t/(1 + sqrt(1+t²)).
@@ -456,3 +478,7 @@ pub fn create_torus(
 #[cfg(test)]
 #[path = "primitives_tests.rs"]
 mod tests;
+
+#[cfg(test)]
+#[path = "hemisphere_tests.rs"]
+mod hemisphere_tests;
