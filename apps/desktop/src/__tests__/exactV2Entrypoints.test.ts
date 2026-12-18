@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { DocumentStore } from "../app/documentStore";
-import { createExactAppSessionV2, executeExactAppCommandV2, prepareExactAppEditV2, runExactAppPrimitiveV2 } from "../app/exactAppSessionV2";
+import { exactSaveBlockedByOwnerV2, createExactAppSessionV2, executeExactAppCommandV2, prepareExactAppEditV2, runExactAppPrimitiveV2 } from "../app/exactAppSessionV2";
 import { bindKernelViewportV2 } from "../app/kernelViewportV2";
 import { WORLD_TOP_CPLANE } from "../viewport/cplane";
 // @ts-expect-error -- Vite ?raw import
@@ -111,5 +111,27 @@ describe("single-owner App v2 routing",()=>{
     expect(step).toMatchObject({kind:"step",revision:1,text:expect.stringMatching(/^ISO-10303-21;/)});
     expect(calls.map(q=>q.op)).toEqual(["open","read","execute","read","execute"]);
     expect(store.getKernelReadProjectionV2()).toBe(before);
+  });
+});
+
+
+describe("App Save ownership",()=>{
+  it("a live v2 document can save without a legacy v1 session",async()=>{
+    const {session}=harness();
+    const owner=await session.ensure(()=>true);
+    expect(owner).toBeDefined();
+    const lease=session.current()!;
+    expect((await owner!.controller.execute(lease,{type:"box"})).kind).toBe("published");
+    expect(session.locked()).toBe(true);
+    expect(exactSaveBlockedByOwnerV2(session,true,false,false)).toBe(false);
+    expect(exactSaveBlockedByOwnerV2(session,true,false,true)).toBe(true);
+    expect(source).toContain("if(exactSaveBlockedByOwnerV2(exactV2,rustProjectLocked(),");
+  });
+  it("preserves the legacy v1 archive readiness and gesture guard",()=>{
+    const {session}=harness();
+    expect(exactSaveBlockedByOwnerV2(session,true,false,false)).toBe(true);
+    expect(exactSaveBlockedByOwnerV2(session,true,true,true)).toBe(true);
+    expect(exactSaveBlockedByOwnerV2(session,true,true,false)).toBe(false);
+    expect(exactSaveBlockedByOwnerV2(session,false,false,false)).toBe(false);
   });
 });

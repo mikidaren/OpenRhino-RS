@@ -1,5 +1,5 @@
 import { isExactPrimitiveV2,type ExactPrimitiveNameV2 } from "./app/exactPrimitiveV2";
-import { createExactAppSessionV2,runExactAppPrimitiveV2,executeExactAppCommandV2,importExactAppStepV2,importExactAppSkpV2,isExactAppTypedTransformV2 } from "./app/exactAppSessionV2";
+import { exactSaveBlockedByOwnerV2,createExactAppSessionV2,runExactAppPrimitiveV2,executeExactAppCommandV2,importExactAppStepV2,importExactAppSkpV2,isExactAppTypedTransformV2 } from "./app/exactAppSessionV2";
 import { decodeKernelSessionProjectV2,type ColdKernelOpenV2 } from "./app/kernelSessionProjectHostV2";
 import { bindKernelViewportV2 } from "./app/kernelViewportV2";
 import type { KernelDisplayPickV2 } from "./app/kernelReadProjectionV2";
@@ -5147,7 +5147,7 @@ export default function App() {
      named views, CPlane, lights, display mode and options — as a v2
      `.tomo3d.json` download (web mode; also works in the Tauri webview). */
   const refuseSaveDuringExplicitEdit = useCallback(() => {
-    if(rustProjectLocked()&&(!defaultKernelCommand.current?.ready()||interactiveSessionRef.current)){
+    if(exactSaveBlockedByOwnerV2(exactV2,rustProjectLocked(),!!defaultKernelCommand.current?.ready(),!!interactiveSessionRef.current)){
       log("error",rhinoOptionsRef.current.appearance.language==="zh-CN"?"保存：此构建尚不支持 Rust 模型会话存档；未写入文件。":"Save: Rust session archives are not available in this build. No file was written.");
       return true;
     }
@@ -5163,7 +5163,7 @@ export default function App() {
       ? `保存：${edit.name} 正在完成，请完成后再保存。`
       : `Save: ${edit.name} is still finishing. Try Save again after it completes.`);
     return true;
-  }, [documentStore, exactEditSubmitting, log, rustProjectLocked]);
+  }, [documentStore, exactEditSubmitting, exactV2, log, rustProjectLocked]);
 
   const cancelPendingExplicitEdits = useCallback(() => {
     for (const edit of pendingExplicitEdits.current)

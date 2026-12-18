@@ -131,6 +131,11 @@ export function createExactAppSessionV2(
   return {active,current,locked,ensure,adopt,dropStale,checkpoint,history};
 }
 
+export function exactSaveBlockedByOwnerV2(session: Pick<ReturnType<typeof createExactAppSessionV2>, "locked"|"active">, legacyLocked:boolean, legacyReady:boolean, interactive:boolean): boolean {
+  if (session.locked()) return interactive || session.active()?.controller.canSave() !== true;
+  return legacyLocked && (interactive || !legacyReady);
+}
+
 type PrimitivePick = {intent:ExactPrimitiveIntentV2;frame:ExactPrimitiveFrameV2};
 export async function runExactAppPrimitiveV2(ports: {
   name:ExactPrimitiveNameV2; raw:string; units:MeasurementUnit; plane:CPlaneState; argsOnly:boolean;
