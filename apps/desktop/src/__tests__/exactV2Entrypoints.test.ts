@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { DocumentStore } from "../app/documentStore";
-import { createExactAppSessionV2, prepareExactAppEditV2, runExactAppPrimitiveV2 } from "../app/exactAppSessionV2";
+import { createExactAppSessionV2, executeExactAppCommandV2, prepareExactAppEditV2, runExactAppPrimitiveV2 } from "../app/exactAppSessionV2";
 import { bindKernelViewportV2 } from "../app/kernelViewportV2";
 import { WORLD_TOP_CPLANE } from "../viewport/cplane";
 // @ts-expect-error -- Vite ?raw import
@@ -69,6 +69,39 @@ describe("single-owner App v2 routing",()=>{
       .toMatchObject({expectedRevision:1,command:{type:"push_pull",target:{body:"body-a",face:"face-a"},signed_distance:.25}});
     await owner!.controller.execute(session.current()!,{type:"move"});
     expect(prepareExactAppEditV2("PushPull","1m","m",binding,{pick,intent:"subObject"})).toBeUndefined();
+  });
+  it("executes supported Rhino transforms via the live lease and refuses unrepresentable edits without dispatch",async()=>{
+    const {session,store,calls}=harness(),owner=await session.ensure(()=>true);
+    await owner!.controller.execute(session.current()!,{type:"box"});
+    const dispatch=async(name:string,raw:string)=>{
+      const view=store.getKernelReadProjectionV2()!,binding=bindKernelViewportV2(view,session.current);
+      const pick=binding.resolve(view.caches[0],"face",0)!;
+      return executeExactAppCommandV2(session,()=>true,name,raw,"mm",binding,{pick,intent:"body"},"fixture",()=>{},undefined,()=>"copy-b");
+    };
+    for (const [name, raw, type] of [
+      ["Rotate3D","Angle=35 Center=0,0,0 Axis=1,2,3","rotate"],
+      ["Scale","Factor=2 Center=0,0,0","scale_3d"],
+      ["Scale1D","Factor=2 Center=0,0,0 Axis=0,1,0","scale_1d"],
+      ["Scale2D","Factor=2 Center=0,0,0","scale_2d"],
+      ["ScaleNU","Factors=1,2,3 Center=0,0,0","scale_3d"],
+      ["Scale3D","Factors=1,2,3 Center=0,0,0","scale_3d"],
+      ["Mirror","Point=0,0,0 Normal=0,1,0","mirror"],
+      ["Copy","Delta=0,0,0","copy"],
+    ]) {
+      const revision=session.current()!.revision, before=calls.length;
+      expect(await dispatch(name,raw)).toBe(true);
+      expect(calls[before]).toMatchObject({op:"execute",expectedRevision:revision,command:{type,body:"body-a"}});
+      expect(session.current()!.revision).toBe(revision+1);
+    }
+    const before=calls.length,revision=session.current()!.revision;
+    expect(await dispatch("Copy","Delta=10mm,0,0")).toBe(true);
+    expect(await dispatch("Mirror","Point=0,0,0 Normal=1,1,0")).toBe(true);
+    expect(await dispatch("Scale1D","")).toBe(true);
+    expect(calls).toHaveLength(before);
+    expect(session.current()!.revision).toBe(revision);
+    expect(store.getSnapshot().sceneMeshes).toHaveLength(0);
+    expect(source).toContain('isExactAppTypedTransformV2(parsed.spec.name)');
+    expect(source).toContain('Scale3D(?=\\s|$)/i,"$1ScaleNU"');
   });
   it("queries STEP at the exact lease without committing or publishing new geometry",async()=>{
     const {session,store,calls}=harness(),owner=await session.ensure(()=>true);

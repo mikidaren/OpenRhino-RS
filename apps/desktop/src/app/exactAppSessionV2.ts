@@ -1,5 +1,6 @@
 import { exactPrimitiveV2Command,parseExactPrimitiveV2,type ExactPrimitiveFrameV2,type ExactPrimitiveIntentV2,type ExactPrimitiveNameV2 } from "./exactPrimitiveV2";
 import { exactEditV2Command,type ExactEditIntentV2,type ExactEditSelectionV2 } from "./exactEditV2";
+import { exactTypedEditV2 } from "./exactTypedEditV2";
 import type { bindKernelViewportV2 } from "./kernelViewportV2";
 import type { KernelDisplayPickV2 } from "./kernelReadProjectionV2";
 import { explicitMoveTranslation } from "../rhino/namedTranslation";
@@ -165,12 +166,25 @@ export function resolveExactAppTargetV2(view:ReturnType<typeof bindKernelViewpor
     {...picked,targets:[{kind:"body",bodyId:target.bodyId}]}:picked;
   return {authority,target,targetSelection};
 }
+const typedTransforms=new Set(["Rotate","Rotate3D","Scale1D","Scale2D","Scale","ScaleNU","Scale3D","Mirror","Copy"]);
+export const isExactAppTypedTransformV2=(name:string)=>typedTransforms.has(name);
+
 export function prepareExactAppEditV2(
   name:string,raw:string,units:MeasurementUnit,view:ReturnType<typeof bindKernelViewportV2>|undefined,
-  selection:ExactV2PickSelection|undefined,
+  selection:ExactV2PickSelection|undefined, newBodyId?:string,
 ) {
   const picked=resolveExactAppTargetV2(view,selection);
   if(!picked)return;
+  if(isExactAppTypedTransformV2(name)){
+    const bodyId=picked.target.bodyId,cache=view?.view.caches.find(c=>c.bodyId===bodyId);
+    const frame=cache ? {documentId:picked.authority.documentId,revision:picked.authority.revision,bodyId,placement:cache.placement} : undefined;
+    const typed=exactTypedEditV2(name,raw,units,picked.targetSelection,picked.authority,{frame,newBodyId});
+    // Preserve the existing exact Rotate shorthand. It also goes to Rust and
+    // cannot supply any extra keywords or override a valid typed intent.
+    if(name!=="Rotate"||typed.kind==="ready")return typed.kind==="unhandled"?undefined:typed;
+    const shorthand=explicitScaleRotate("Rotate",raw);
+    if(!shorthand?.rotateDeg)return typed.kind==="unhandled"?undefined:typed;
+  }
   let intent:ExactEditIntentV2|undefined;
   const vec=([x,y,z]:readonly[number,number,number])=>({x,y,z});
   if(name==="Move"){
@@ -201,10 +215,10 @@ type Report = (level:"result"|"info"|"error",message:string)=>void;
 type ViewBinding = ReturnType<typeof bindKernelViewportV2>;
 export async function executeExactAppCommandV2(
   operation:ExactAppSession,eligible:()=>boolean,name:string,raw:string,units:MeasurementUnit,view:ViewBinding|undefined,
-  selection:ExactV2PickSelection|undefined,projectName:string,report:Report,authorized?:()=>boolean,
+  selection:ExactV2PickSelection|undefined,projectName:string,report:Report,authorized?:()=>boolean,newBodyId?:()=>string,
 ) {
   const locked=operation.locked();
-  if(!(locked&&["Move","Rotate","PushPull","ExportSTEP"].includes(name))&&!(name==="ExtrudeCrv"&&/^\s*\{/.test(raw)))return false;
+  if(!(locked&&(["Move","PushPull","ExportSTEP"].includes(name)||isExactAppTypedTransformV2(name)))&&!(name==="ExtrudeCrv"&&/^\s*\{/.test(raw)))return false;
   const owner=operation.active()??(name==="ExtrudeCrv"?await operation.ensure(eligible):undefined),lease=operation.current();
   if(!owner||!lease||authorized?.()===false){report("error",name+": exact document unavailable.");return true;}
   if(name==="ExportSTEP"){
@@ -221,8 +235,14 @@ export async function executeExactAppCommandV2(
     catch{report("error","ExtrudeCrv: invalid analytic profile.");}
     return true;
   }
-  const edit=prepareExactAppEditV2(name,raw,units,view,selection);
-  if(edit?.kind!=="ready"||edit.documentId!==lease.documentId||edit.expectedRevision!==lease.revision){report("error",name+": select an exact target and enter explicit distance or transform arguments.");return true;}
+  const edit=prepareExactAppEditV2(name,raw,units,view,selection,name==="Copy"?newBodyId?.():undefined);
+  if(edit?.kind!=="ready"||edit.documentId!==lease.documentId||edit.expectedRevision!==lease.revision){
+    const reason=edit?.kind==="rejected"?edit.reason:undefined;
+    const hint=reason==="translatedCopyUnsupported"?"only Delta=0,0,0 is supported by exact Copy"
+      :reason==="unsupportedWorldTransform"?"this world-axis transform cannot be represented on the current exact body"
+      :"select the required exact target and enter valid explicit arguments";
+    report("error",name+": "+hint+". No geometry changed.");return true;
+  }
   const result=await owner.controller.execute(lease,edit.command);
   report(result.kind==="published"?"result":"info","Exact "+name+": "+result.kind+".");
   return true;

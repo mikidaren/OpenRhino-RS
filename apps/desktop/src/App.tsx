@@ -1,5 +1,5 @@
 import { isExactPrimitiveV2,type ExactPrimitiveNameV2 } from "./app/exactPrimitiveV2";
-import { createExactAppSessionV2,runExactAppPrimitiveV2,executeExactAppCommandV2,importExactAppStepV2,importExactAppSkpV2 } from "./app/exactAppSessionV2";
+import { createExactAppSessionV2,runExactAppPrimitiveV2,executeExactAppCommandV2,importExactAppStepV2,importExactAppSkpV2,isExactAppTypedTransformV2 } from "./app/exactAppSessionV2";
 import { decodeKernelSessionProjectV2,type ColdKernelOpenV2 } from "./app/kernelSessionProjectHostV2";
 import { bindKernelViewportV2 } from "./app/kernelViewportV2";
 import type { KernelDisplayPickV2 } from "./app/kernelReadProjectionV2";
@@ -9071,7 +9071,7 @@ export default function App() {
     if (ownsAiSession?.() === false) return;
     const name=parsed.spec.name,raw=parsed.rawArgs,locked=exactV2.locked(); if(isExactPrimitiveV2(name))return runExactPrimitiveV2(name,raw,!!parsed.inMacro||!!ownsAiSession,ownsAiSession);
     if(locked&&name==="SelNone"){handleClearSubObject();selectedMeshIdsRef.current=[];selectedCurveIdsRef.current=[];setSelectedMeshIds([]);setSelectedCurveIds([]);return;}
-    if((locked||name==="ExtrudeCrv")&&await executeExactAppCommandV2(exactV2,exactEligible,name,raw,rhinoOptionsRef.current.units,viewV2,selectionV2.current,projectNameRef.current,log,ownsAiSession))return;
+    if((locked||name==="ExtrudeCrv")&&await executeExactAppCommandV2(exactV2,exactEligible,name,raw,rhinoOptionsRef.current.units,viewV2,selectionV2.current,projectNameRef.current,log,ownsAiSession,()=>uid("body")))return;
     if (!parsed.hasExplicitArgs || !PRIMITIVE_KINDS[parsed.spec.name]) return executeParsedBody(parsed, undefined, ownsAiSession);
     const edit = { session: documentStore.session, name: parsed.spec.name, cancelled: false };
     pendingExplicitEdits.current.add(edit);
@@ -9372,7 +9372,7 @@ export default function App() {
         return;
       }
       const sketchup = viewportInteractionProfile() === "sketchup";
-      const parsed = resolveSketchCommandInput(text, sketchup, inMacro, rhinoOptionsRef.current.customAliases);
+      const parsed = resolveSketchCommandInput(exactV2.locked()?text.replace(/^([_!]*)Scale3D(?=\s|$)/i,"$1ScaleNU"):text, sketchup, inMacro, rhinoOptionsRef.current.customAliases);
       if (!parsed) {
         const firstToken = text.split(/\s+/)[0] ?? text;
         const suggestions = suggestCommands(firstToken, 3).map((s) => s.name);
@@ -9384,7 +9384,7 @@ export default function App() {
       }
       log("command", sketchup && !inMacro && !parsed.hasExplicitArgs && parsed.spec.name==="Line" ? SUPER_LINE : text);
       if (
-        !inMacro &&
+        !inMacro && !(exactV2.locked()&&isExactAppTypedTransformV2(parsed.spec.name)) &&
         parsed.spec.interactive &&
         parsed.spec.name !== "PushPull" &&
         !parsed.hasExplicitArgs &&
@@ -9409,7 +9409,7 @@ export default function App() {
       setLastCommand(parsed.spec.name);
       await executeParsed(toExecute, ownsAiSession);
     },
-    [commit, dispatchExact, readExact, readWall, cancelEdgeFilter, allMeshesNow, applySunStudyCommand, executeParsed, handleLayerStateCommand, handlePluginCommand, log, repeatLast],
+    [commit, dispatchExact, readExact, readWall, cancelEdgeFilter, allMeshesNow, applySunStudyCommand, exactV2, executeParsed, handleLayerStateCommand, handlePluginCommand, log, repeatLast],
   );
 
   /* Q-18B: Rhino macro entry point. A submitted line may be a whole
