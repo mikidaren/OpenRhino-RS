@@ -123,7 +123,9 @@ fn relative_properties(b: &BrepBodyV2, t: f64) -> Result<MassProperties, BrepV2E
         });
     }
     super::validate::validate(b, t)?;
-    if super::validate::verified_orthogonal_box_void(b, t) {
+    if super::validate::verified_orthogonal_box_void(b, t)
+        || super::validate::sealed_cardinal_box_void(b, t).is_some_and(|proof| proof.is_ok())
+    {
         return planar_shell_properties(b, true);
     }
     if let Some((_, _, frame, r)) = super::validate::hemisphere_support(b) {

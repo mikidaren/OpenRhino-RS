@@ -3498,6 +3498,34 @@ pub(super) fn verified_orthogonal_box_void(b: &BrepBodyV2, t: f64) -> bool {
         && Links::build(b).is_ok_and(|a| orthogonal_box_void::certify(b, &a, t).is_ok())
 }
 
+#[path = "sealed_cardinal_box_void.rs"]
+mod sealed_cardinal_box_void;
+
+pub(super) use sealed_cardinal_box_void::SealedCardinalBoxVoidProof;
+
+/// Bounded native receipt: only two cardinal rectangular shells with exact
+/// authored edge/chart coincidence and strictly interior cavity clearance.
+pub(super) fn sealed_cardinal_box_void(
+    b: &BrepBodyV2,
+    t: f64,
+) -> Option<Check<SealedCardinalBoxVoidProof>> {
+    if !sealed_cardinal_box_void::candidate(b) {
+        return None;
+    }
+    Some((|| {
+        if !t.is_finite() || t <= 0. {
+            return Err(BrepV2Error::InvalidParameter {
+                field: "tolerance",
+                reason: "expected a finite positive length".into(),
+            });
+        }
+        let links = Links::build(b)?;
+        topo_invariants(b, &links)?;
+        check_edges(b, &links, t)?;
+        sealed_cardinal_box_void::certify(b, &links, t)
+    })())
+}
+
 #[path = "closed_ridge_proof.rs"]
 mod closed_ridge_proof;
 

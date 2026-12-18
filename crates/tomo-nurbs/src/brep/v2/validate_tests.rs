@@ -1512,3 +1512,6 @@ fn u_void_prism_rejects_double_ownership_before_geometric_certification() {
         matches!(validate(&structurally,1e-9),Err(BrepV2Error::InvalidTopology{entity:TopologyId::Face(id),reason}) if id==stolen && reason=="more than one owner or repeated child")
     );
 }
+
+#[path = "sealed_cardinal_box_void_native_tests.rs"]
+mod sealed_cardinal_box_void_native_tests;

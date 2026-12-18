@@ -16,6 +16,8 @@ mod affine_mm;
 mod affine_sheet;
 #[path = "step_revolution.rs"]
 mod revolution;
+#[path = "step_sealed_box_void_writer.rs"]
+mod sealed_box_void_writer;
 
 type R<T> = Result<T, BrepV2Error>;
 fn err(s: impl Into<String>) -> BrepV2Error {
@@ -400,6 +402,16 @@ fn certify_single_representation(
     rep_kind: &str,
     open: bool,
 ) -> R<RigidPlacement> {
+    certify_single_representation_scoped(d, scale, rep_kind, open, None)
+}
+
+fn certify_single_representation_scoped(
+    d: &Data,
+    scale: f64,
+    rep_kind: &str,
+    open: bool,
+    accepted_void_solid: Option<u64>,
+) -> R<RigidPlacement> {
     let forbidden = |k: &str| {
         (k.contains("REPRESENTATION_RELATIONSHIP") && k != "SHAPE_REPRESENTATION_RELATIONSHIP")
             || matches!(
@@ -446,8 +458,9 @@ fn certify_single_representation(
             check(!forbidden(k), "mixed or transformed representation")
         }
     };
-    for v in d.0.values() {
+    for (&id, v) in &d.0 {
         match v {
+            Val::Call(k, _) if k == "BREP_WITH_VOIDS" && Some(id) == accepted_void_solid => (),
             Val::Call(k, _) => guard(k, false)?,
             Val::List(parts) => {
                 for p in parts {
@@ -2142,6 +2155,7 @@ pub fn read_step(text: &str) -> R<BrepBodyV2> {
         open != outer,
         "requires exactly one shell representation kind",
     )?;
+    let sealed_box = !open && d.0.values().any(|v| v.is("BREP_WITH_VOIDS"));
     let (rep_kind, body_kind, shell_kind) = if open {
         (
             "MANIFOLD_SURFACE_SHAPE_REPRESENTATION",
@@ -2151,7 +2165,11 @@ pub fn read_step(text: &str) -> R<BrepBodyV2> {
     } else {
         (
             "ADVANCED_BREP_SHAPE_REPRESENTATION",
-            "MANIFOLD_SOLID_BREP",
+            if sealed_box {
+                "BREP_WITH_VOIDS"
+            } else {
+                "MANIFOLD_SOLID_BREP"
+            },
             "CLOSED_SHELL",
         )
     };
@@ -2171,7 +2189,14 @@ pub fn read_step(text: &str) -> R<BrepBodyV2> {
         items.iter().filter(|&&id| id == solid).count() == 1,
         "solid absent or repeated in representation",
     )?;
-    let a = d.args(solid, body_kind, 2)?;
+    let sealed_plan = if sealed_box {
+        let plan = sealed_box_void_plan::ownership_plan(&d, solid)?;
+        sealed_box_void_plan::certify_source_boxes(&d, &plan, scale)?;
+        Some(plan)
+    } else {
+        None
+    };
+    let a = d.args(solid, body_kind, if sealed_box { 3 } else { 2 })?;
     let shell_id = if open {
         let ids = a[1].refs()?;
         check(ids.len() == 1, "one open shell required")?;
@@ -2236,7 +2261,15 @@ pub fn read_step(text: &str) -> R<BrepBodyV2> {
         d.0.values()
             .filter(|x| x.is("SURFACE_OF_LINEAR_EXTRUSION"))
             .count();
-    let shell_faces = shell[1].refs()?;
+    let mut shell_faces = shell[1].refs()?;
+    if let Some(plan) = &sealed_plan {
+        check(
+            plan.outer.shell == shell_id,
+            "sealed box outer owner differs from its solid",
+        )?;
+        debug_assert!(d.get(plan.wrapper)?.is("ORIENTED_CLOSED_SHELL"));
+        shell_faces.extend(plan.void_element.faces.iter().copied());
+    }
     let panels = panel_strip::read_supports(&d, open, &shell_faces, scale)?;
     let closed_ridge = !open && !panels.is_empty();
     let mut closed_panel_uses: HashMap<u64, Vec<u64>> = HashMap::new();
@@ -3129,9 +3162,12 @@ pub fn read_step(text: &str) -> R<BrepBodyV2> {
         ("ADVANCED_FACE", faces.len()),
         ("EDGE_LOOP", loops.len()),
         ("ORIENTED_EDGE", coedge.len()),
-        ("CLOSED_SHELL", usize::from(!open)),
+        (
+            "CLOSED_SHELL",
+            if sealed_box { 2 } else { usize::from(!open) },
+        ),
         ("OPEN_SHELL", usize::from(open)),
-        ("MANIFOLD_SOLID_BREP", usize::from(!open)),
+        ("MANIFOLD_SOLID_BREP", usize::from(!open && !sealed_box)),
         ("SHELL_BASED_SURFACE_MODEL", usize::from(open)),
     ] {
         check(
@@ -3139,7 +3175,28 @@ pub fn read_step(text: &str) -> R<BrepBodyV2> {
             "orphan/surplus topology",
         )?;
     }
-    body.placement = certify_single_representation(&d, scale, rep_kind, open)?;
+    body.placement = certify_single_representation_scoped(
+        &d,
+        scale,
+        rep_kind,
+        open,
+        sealed_plan.as_ref().map(|p| p.solid),
+    )?;
+    let void_shell = if let Some(plan) = &sealed_plan {
+        let vi = plan.void_element.shell;
+        let raw = d.args(vi, "CLOSED_SHELL", 2)?;
+        let void_faces = face_ids.split_off(plan.outer.faces.len());
+        Some((
+            vi,
+            Shell {
+                id: ShellId(name(&raw[0], vi)?),
+                kind: ShellKind::Void,
+                faces: void_faces,
+            },
+        ))
+    } else {
+        None
+    };
     body.shells.push(Shell {
         id: ShellId(name(&shell[0], shell_id)?),
         kind: if open {
@@ -3149,6 +3206,16 @@ pub fn read_step(text: &str) -> R<BrepBodyV2> {
         },
         faces: face_ids,
     });
+    let flipped = if let Some((vi, cavity)) = void_shell {
+        let id = cavity.id.clone();
+        body.shells.push(cavity);
+        if vi < shell_id {
+            body.shells.swap(0, 1);
+        }
+        Some(id)
+    } else {
+        None
+    };
     body.vertices = vertex.into_values().collect();
     body.edges = edge.into_values().collect();
     body.coedges = coedge.into_values().collect();
@@ -3170,7 +3237,12 @@ pub fn read_step(text: &str) -> R<BrepBodyV2> {
     distinct!(body.faces);
     // Convert all lengths to body-local metres before certifying ownership,
     // orientation and volume. An exchange file is never a trusted solid.
-    super::validate::validate(&body, 1e-9)?;
+    if let Some(id) = flipped {
+        void_orientation::orient_void_shell_for_step(&mut body, &id)?;
+        sealed_box_void_writer::certify_native_box_void(&body)?;
+    } else {
+        super::validate::validate(&body, 1e-9)?;
+    }
     if round_void {
         check(
             super::step_round_void_cert::round_void_profile(&body),
@@ -3423,10 +3495,23 @@ fn write_apex_cone_charts<'a>(
 }
 
 fn encode_step(body: &BrepBodyV2, schema: StepSchema) -> R<String> {
-    let [shell] = &body.shells[..] else {
-        return Err(err("exactly one outer shell required"));
+    let void_plan = if body.shells.len() == 2 {
+        Some(sealed_box_void_writer::WriterPlan::prepare(body)?)
+    } else {
+        None
     };
-    check(shell.kind != ShellKind::Void, "void shell")?;
+    // The cavity's base CLOSED_SHELL points outward in STEP. Except for
+    // that emission view, all original body records remain untouched.
+    let body = void_plan.as_ref().map_or(body, |plan| plan.body());
+    let shell = if let Some(plan) = &void_plan {
+        plan.outer()
+    } else {
+        let [shell] = &body.shells[..] else {
+            return Err(err("exactly one outer shell required"));
+        };
+        check(shell.kind != ShellKind::Void, "void shell")?;
+        shell
+    };
     let open = shell.kind == ShellKind::Open;
     let has_arc = body
         .edges
@@ -3941,27 +4026,31 @@ fn encode_step(body: &BrepBodyV2, schema: StepSchema) -> R<String> {
             )),
         );
     }
-    let ids = shell
-        .faces
-        .iter()
-        .map(|f| lookup(&fs, f))
-        .collect::<R<Vec<_>>>()?;
-    let shell = w.put(format!(
-        "{}({},({}))",
-        if open { "OPEN_SHELL" } else { "CLOSED_SHELL" },
-        label(&shell.id.0)?,
-        refs(&ids)
-    ));
-    let solid = if open {
-        w.put(format!(
-            "SHELL_BASED_SURFACE_MODEL({},(#{shell}))",
-            label(&body.id.0)?
-        ))
+    let solid = if let Some(plan) = &void_plan {
+        plan.emit(&mut w, &fs)?
     } else {
-        w.put(format!(
-            "MANIFOLD_SOLID_BREP({},#{shell})",
-            label(&body.id.0)?
-        ))
+        let ids = shell
+            .faces
+            .iter()
+            .map(|f| lookup(&fs, f))
+            .collect::<R<Vec<_>>>()?;
+        let shell = w.put(format!(
+            "{}({},({}))",
+            if open { "OPEN_SHELL" } else { "CLOSED_SHELL" },
+            label(&shell.id.0)?,
+            refs(&ids)
+        ));
+        if open {
+            w.put(format!(
+                "SHELL_BASED_SURFACE_MODEL({},(#{shell}))",
+                label(&body.id.0)?
+            ))
+        } else {
+            w.put(format!(
+                "MANIFOLD_SOLID_BREP({},#{shell})",
+                label(&body.id.0)?
+            ))
+        }
     };
     let mu = w.put(if w.affine_mm {
         "(LENGTH_UNIT()NAMED_UNIT(*)SI_UNIT(.MILLI.,.METRE.))"
@@ -4080,5 +4169,29 @@ fn rational_ridge_public_step_admits_exact_units_but_not_inconsistent_owner_or_w
     ] {
         rational_ridge_mutations::assert_millimetre_centimetre_metre_invariant(raw);
         rational_ridge_mutations::assert_bad_ridge_bindings_refused(raw);
+    }
+}
+
+#[path = "step_sealed_box_void.rs"]
+mod sealed_box_void_plan;
+
+#[path = "step_void_orientation.rs"]
+mod void_orientation;
+
+#[cfg(test)]
+#[path = "step_sealed_box_public_ray_tests.rs"]
+mod sealed_box_public_ray_tests;
+
+#[cfg(test)]
+#[path = "step_sealed_box_void_raw_mutations.rs"]
+mod sealed_box_void_raw_mutations;
+
+#[test]
+fn sealed_box_public_step_preserves_shape_across_units_and_refuses_malformed_roles() {
+    for raw in [
+        include_str!("fixtures/sealed-box-with-void-214-mm.stp"),
+        include_str!("fixtures/sealed-box-with-void-242-mm.stp"),
+    ] {
+        sealed_box_void_raw_mutations::assert_sealed_box_candidate_mutations(raw, read_step);
     }
 }
