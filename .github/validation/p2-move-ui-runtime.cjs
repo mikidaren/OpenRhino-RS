@@ -7,6 +7,18 @@ assert.equal(args["--commit"],"1857ed2cd42695baf1f20e65a1115bf9076857ae");
 assert.ok(args["--url"]&&args["--out"],"Expected --url=… --out=… --commit=<pinned product commit>");
 const out=args["--out"];mkdirSync(out,{recursive:true});
 const rows=[];
+const dot=(a,b)=>a.reduce((s,v,i)=>s+v*b[i],0);
+const cross=(a,b)=>[a[1]*b[2]-a[2]*b[1],a[2]*b[0]-a[0]*b[2],a[0]*b[1]-a[1]*b[0]];
+const unit=a=>{const n=Math.hypot(...a);return a.map(v=>v/n);};
+// Published stock camera configured for a fresh single Perspective. No viewport internals.
+function stockProject(box,point){
+  const z=unit([1,-1,.62]),x=unit(cross([0,0,1],z)),y=cross(z,x);
+  const eye=[0,0,10].map((v,i)=>v+95*z[i]);
+  const w=point.map((v,i)=>v-eye[i]),depth=-dot(z,w);
+  const halfY=Math.tan(Math.PI/8)*depth;
+  assert.ok(halfY>0&&Number.isFinite(halfY));
+  return [0.5+dot(x,w)/(2*halfY*(box.width/box.height)),0.5-dot(y,w)/(2*halfY)];
+}
 const waitRead=(page,revision,undoDepth)=>page.waitForFunction(({revision,undoDepth})=>
   window.__moveWireV2.find(row=>row.direction==="recv"&&row.value.ok===true&&row.value.revision===revision&&row.value.result?.op==="read"&&row.value.result.undoDepth===undoDepth),{revision,undoDepth}).then(h=>h.jsonValue());
 async function main(){
@@ -31,7 +43,16 @@ async function main(){
     const prompt=page.locator(".command-bar__prompt-inline .command-bar__prompt-text");
     const exactPrompt=async text=>{await prompt.filter({hasText:new RegExp("^"+text+"$")}).waitFor({state:"visible"});};
     let bounds;
-    const click=async(x,y)=>{await page.mouse.click(bounds.x+bounds.width*x,bounds.y+bounds.height*y);rows.push({x,y});};
+    const click=async(x,y)=>{
+      const point=[bounds.x+bounds.width*x,bounds.y+bounds.height*y];
+      const target=await actualCanvas.evaluate((canvas,[px,py])=>{
+        const hit=document.elementFromPoint(px,py);
+        return {isCanvas:hit===canvas,tag:hit?.tagName,className:hit?.getAttribute("class")};
+      },point);
+      rows.push({fraction:[x,y],css:point,target});
+      assert.equal(target.isCanvas,true,"The intended model canvas was not the pointer event target");
+      await page.mouse.click(...point);
+    };
     await actualCanvas.waitFor({state:"visible"});
     const beforeBox=await actualCanvas.screenshot({animations:"disabled",path:out+"/before-box.png"});
     await cmd("Box Width=4m Depth=3m Height=2m");
@@ -43,39 +64,12 @@ async function main(){
     await page.evaluate(()=>new Promise(ok=>requestAnimationFrame(()=>requestAnimationFrame(()=>requestAnimationFrame(ok)))));
     const afterBox=await actualCanvas.screenshot({animations:"disabled",path:out+"/after-box.png"});
     bounds=await actualCanvas.boundingBox();assert.ok(bounds);
-    const islands=await page.evaluate(async({before,after})=>{
-      async function pixels(base64){
-        const img=new Image();img.src="data:image/png;base64,"+base64;await img.decode();
-        const canvas=document.createElement("canvas");canvas.width=img.width;canvas.height=img.height;
-        const ctx=canvas.getContext("2d");ctx.drawImage(img,0,0);return ctx.getImageData(0,0,img.width,img.height);
-      }
-      const a=await pixels(before),b=await pixels(after),w=a.width,h=a.height;if(w!==b.width||h!==b.height)return [];
-      const stride=w+1, sums=new Uint32Array(stride*(h+1));
-      for(let y=1;y<=h;y++)for(let x=1,val=0;x<=w;x++){
-        const i=((y-1)*w+x-1)*4;
-        if(Math.abs(a.data[i]-b.data[i])+Math.abs(a.data[i+1]-b.data[i+1])+Math.abs(a.data[i+2]-b.data[i+2])>=28)val++;
-        sums[y*stride+x]=val+sums[(y-1)*stride+x];
-      }
-      const found=[];
-      for(let y=Math.floor(h*.24);y<h*.82;y+=5)for(let x=Math.floor(w*.22);x<w*.8;x+=5) {
-        const lo=(y-8)*stride,hi=(y+9)*stride,score=sums[hi+x+9]-sums[hi+x-8]-sums[lo+x+9]+sums[lo+x-8];
-        if(score>=235)found.push({x:x/w,y:y/h,score,distance:Math.hypot(x/w-.527,y/h-.558)});
-      }
-      const picks=[];
-      for(const p of found.sort((a,b)=>b.score-a.score||a.distance-b.distance)){
-        if(picks.every(q=>Math.hypot((p.x-q.x)*w,(p.y-q.y)*h)>=20))picks.push(p);
-        if(picks.length===10)break;
-      }
-      return picks;
-    },{before:beforeBox.toString("base64"),after:afterBox.toString("base64")});
-    writeFileSync(out+"/visible-owner-pixels.json",JSON.stringify(islands,null,2));
-    assert.ok(islands.length,"No stable interior pixels added by the rendered stock Box");
-    const selected=log("Exact body selected.");
-    for(const p of islands){
-      await click(p.x,p.y);
-      try{await selected.waitFor({state:"attached",timeout:750});break;}catch{}
-    }
-    await selected.waitFor({state:"attached",timeout:2000});
+    // [0,0,0] is strictly inside the default centered Box; full stock screenshot
+    // from the prior attempt placed the true owner around CSS (726.5,586).
+    const projected=stockProject(bounds,[0,0,0]);
+    writeFileSync(out+"/owner-projection.json",JSON.stringify({bounds,world:[0,0,0],projected,physicalBase:[.27,.66],physicalTarget:[.48,.68],snapshotBytes:[beforeBox.length,afterBox.length]},null,2));
+    await click(...projected);
+    await log("Exact body selected.").waitFor({state:"attached",timeout:5000});
     assert.equal(await countMove(),0);
     await cmd("Move");
     await exactPrompt("Point to move from:");
@@ -106,6 +100,7 @@ async function main(){
     assert.equal(await countMove(),1,"undo must not replay Move");
     writeFileSync(out+"/result.json",JSON.stringify({commit:args["--commit"],pointerFractions:rows,request,base:base.value.result,after:after.value.result,undo:undo.value.result},null,2));
   }finally{
+    writeFileSync(out+"/actual-pointer-targets.json",JSON.stringify(rows,null,2));
     writeFileSync(out+"/worker.ndjson",(await page.evaluate(()=>window.__moveWireV2??[])).map(v=>JSON.stringify(v)).join("\n")+"\n");
     await page.screenshot({path:out+"/move.png"});
     await browser.close();
