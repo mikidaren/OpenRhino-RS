@@ -2084,6 +2084,177 @@ fn rational_patch(b: &BrepBodyV2, a: &Links, fi: usize, t: f64) -> Check<()> {
     }
     Ok(())
 }
+fn ruled_strip_target(b: &BrepBodyV2) -> bool {
+    b.shells.len() == 1
+        && b.shells[0].kind == ShellKind::Open
+        && b.faces.len() == 2
+        && b.faces.iter().all(|f| {
+            matches!(&f.surface, Surface3D::NurbsSurface{surface:s}
+            if (s.degree_u,s.num_u,s.degree_v,s.num_v)==(2,3,1,2))
+        })
+        && b.faces.iter().any(|f| {
+            matches!(&f.surface, Surface3D::NurbsSurface{surface:s}
+            if s.control_points.iter().any(|p|p.weight!=1.))
+        })
+}
+
+fn ruled_strip_certificate(b: &BrepBodyV2, a: &Links, t: f64) -> Check<()> {
+    let failure = |reason: &str| BrepV2Error::UnsupportedGeometry {
+        operation: "ruled_strip",
+        reason: reason.into(),
+    };
+    let bad = |fi: usize, reason: &str| aerr(&b.faces[fi], reason);
+    if (
+        b.vertices.len(),
+        b.edges.len(),
+        b.loops.len(),
+        b.coedges.len(),
+    ) != (6, 7, 2, 8)
+    {
+        return Err(failure(
+            "expected two natural panels joined by one persistent edge",
+        ));
+    }
+    let net = |i: usize| match &b.faces[i].surface {
+        Surface3D::NurbsSurface { surface } => surface,
+        _ => unreachable!("only dispatched for two rational panels"),
+    };
+    for i in 0..2 {
+        let s = net(i);
+        if s.control_points.len() != 6
+            || s.knots_u.len() != 6
+            || s.knots_v != [0., 0., 1., 1.]
+            || b.faces[i].orientation != Orientation::Forward
+        {
+            return Err(failure("expected clamped forward quadratic ruled panels"));
+        }
+        let u = s.knots_u[2];
+        let v = s.knots_u[3];
+        if s.knots_u != [u, u, u, v, v, v] || !range(ParameterRange { min: u, max: v }) {
+            return Err(failure("expected one complete clamped station span"));
+        }
+        for j in 0..2 {
+            let [a, b, c] = [
+                s.control_points[j],
+                s.control_points[j + 2],
+                s.control_points[j + 4],
+            ];
+            if ![a, b, c]
+                .iter()
+                .all(|p| finite(p.pos) && p.pos.y == a.pos.y)
+                || !(b.pos.x - a.pos.x > t && c.pos.x - b.pos.x > t)
+            {
+                return Err(failure(
+                    "station must have constant Y and strictly increasing X",
+                ));
+            }
+        }
+        if !(s.control_points[1].pos.y - s.control_points[0].pos.y > t) {
+            return Err(failure("panel folds back or has unresolved Y interval"));
+        }
+    }
+    let (lo, hi) = if net(0).control_points[0].pos.y < net(1).control_points[0].pos.y {
+        (0, 1)
+    } else {
+        (1, 0)
+    };
+    let l = net(lo);
+    let h = net(hi);
+    // With equal positive corresponding weights, each panel interpolates
+    // its two section curves affinely in V. The two open Y bands are then
+    // disjoint; at each Y, the rational X derivative has positive Bernstein
+    // numerator because all three weighted control differences are positive.
+    let common = [
+        l.control_points[1],
+        l.control_points[3],
+        l.control_points[5],
+    ];
+    if l.knots_u != h.knots_u
+        || common
+            != [
+                h.control_points[0],
+                h.control_points[2],
+                h.control_points[4],
+            ]
+    {
+        return Err(bad(
+            hi,
+            "shared ruled station has different exact poles, weights or knots",
+        ));
+    }
+    for i in 0..3 {
+        if l.control_points[2 * i].weight != common[i].weight
+            || h.control_points[2 * i + 1].weight != common[i].weight
+        {
+            return Err(failure("corresponding station weights must match exactly"));
+        }
+    }
+    let shared = a
+        .uses
+        .iter()
+        .enumerate()
+        .filter(|(_, x)| x.len() == 2)
+        .collect::<Vec<_>>();
+    let [(e, uses)] = shared.as_slice() else {
+        return Err(failure("expected one shared master edge"));
+    };
+    let edge = &b.edges[*e];
+    let Curve3D::NurbsCurve { curve } = &edge.curve else {
+        return Err(bad(
+            lo,
+            "shared ruled station must use one bounded rational master",
+        ));
+    };
+    let [u, v] = [l.knots_u[2], l.knots_u[3]];
+    if curve.degree != 2
+        || curve.closed
+        || curve.knots != l.knots_u
+        || curve.control_points != common
+        || edge.domain != (ParameterRange { min: u, max: v })
+    {
+        return Err(bad(
+            lo,
+            "shared ruled master has different exact poles, weights or knots",
+        ));
+    }
+    let (x, y) = a.ends[*e];
+    if b.vertices[x].position != common[0].pos || b.vertices[y].position != common[2].pos {
+        return Err(bad(
+            lo,
+            "shared ruled master endpoints do not match the vertex IDs",
+        ));
+    }
+    for (fi, orient, start, end) in [
+        (lo, Orientation::Reversed, [v, 1.], [u, 1.]),
+        (hi, Orientation::Forward, [u, 0.], [v, 0.]),
+    ] {
+        let Some(ci) = a.face_rings[fi]
+            .iter()
+            .flat_map(|&r| &a.rings[r])
+            .copied()
+            .find(|c| uses.contains(c))
+        else {
+            return Err(bad(fi, "natural panel is missing its owned shared edge"));
+        };
+        let c = &b.coedges[ci];
+        if c.orientation != orient
+            || c.pcurve
+                != (PCurve2D::Line {
+                    start,
+                    end,
+                    domain: ParameterRange { min: 0., max: 1. },
+                })
+        {
+            return Err(bad(
+                fi,
+                "shared edge chart does not belong to this natural panel side",
+            ));
+        }
+        rational_patch(b, a, fi, t)?;
+    }
+    Ok(())
+}
+
 // Open monotone surfaces of revolution use real circular endpoint orbits.
 // The same meridian has *one* edge with two distinct UV uses at a full turn.
 fn revolution_patch(b: &BrepBodyV2, a: &Links, t: f64) -> Check<()> {
@@ -3250,6 +3421,9 @@ pub fn validate(b: &BrepBodyV2, tolerance: f64) -> Check<()> {
         && matches!(b.faces[0].surface, Surface3D::RevolvedSurface { .. })
     {
         return revolution_patch(b, &a, t);
+    }
+    if ruled_strip_target(b) {
+        return ruled_strip_certificate(b, &a, t);
     }
     if b.shells.len() > 1 {
         check_edges(b, &a, t)?;

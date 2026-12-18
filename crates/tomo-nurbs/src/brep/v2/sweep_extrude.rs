@@ -2127,3 +2127,7 @@ pub fn create_heightfield_solid(
     }
     b.finish(true)
 }
+
+#[path = "ruled_strip.rs"]
+mod ruled_strip;
+pub use ruled_strip::create_ruled_strip;
