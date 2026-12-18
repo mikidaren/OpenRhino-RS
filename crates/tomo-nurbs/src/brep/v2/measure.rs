@@ -1644,8 +1644,163 @@ fn bounded_roof_area(
     ))
 }
 
+fn rational_canopy_panel_bound(h: &Hull, w: Iv) -> Result<Iv, BrepV2Error> {
+    const OP: &str = "spline_area";
+    let divide = |a: Iv, b: Iv| {
+        a.deweight(b)
+            .map_err(|_| unsupported(OP, "cannot enclose the canopy area denominator"))
+    };
+    let m = jacobian_area(h);
+    let baseline = divide(m, w.times(w).times(w))?;
+    let c = Iv::exact(w.lo + 0.5 * (w.hi - w.lo));
+    let d = divide(w, c)?.minus(Iv::exact(1.));
+    let r = d.lo.abs().max(d.hi.abs());
+    if r > 0.25 {
+        return Ok(baseline);
+    }
+    // Approximate the denominator as a *polynomial with a proven error*,
+    // not with point samples. Around the exact f64 center c,
+    // W^-3 = (4-3W/c)/c^3 + error, |error|<=6r^2/(c^3(1-r)^5).
+    // The polynomial stays positive for r<=1/4, so its product with N
+    // is eligible for the same Bernstein mean-norm enclosures.
+    let c3 = c.times(c).times(c);
+    let one_minus_r = Iv::exact(1.).minus(Iv::exact(r));
+    let d2 = one_minus_r.times(one_minus_r);
+    let err = divide(
+        Iv::exact(r).times(Iv::exact(r)).scale(6.),
+        c3.times(d2).times(d2).times(one_minus_r),
+    )?
+    .hi;
+    let mut p = [Iv::exact(0.); 5];
+    for (j, a) in p.iter_mut().enumerate() {
+        *a = divide(
+            Iv::exact(4.).minus(divide(h.controls[j][3], c)?.scale(3.)),
+            c3,
+        )?;
+    }
+    let mut controls = vec![[Iv::exact(0.); 4]; 18];
+    for u in 0..2 {
+        for i in 0..5 {
+            for (j, &pj) in p.iter().enumerate() {
+                let a = pj.times(bezier_product_weight(4, i, 4, j));
+                for k in 0..3 {
+                    let ik = &mut controls[u * 9 + i + j][k];
+                    *ik = ik.plus(h.controls[u * 5 + i][k].times(a));
+                }
+            }
+        }
+    }
+    let value = jacobian_area(&Hull {
+        nu: 2,
+        nv: 9,
+        controls,
+    });
+    let margin = Iv::exact(m.hi).scale(err).hi;
+    Ok(Iv {
+        lo: baseline.lo.max((value.lo - margin).next_down()),
+        hi: baseline.hi.min((value.hi + margin).next_up()),
+    })
+}
+
+fn bounded_rational_canopy_area(s: &crate::NurbsSurface, budget: f64) -> Result<Iv, BrepV2Error> {
+    const OP: &str = "spline_area";
+    let exact = Iv::exact;
+    let raw = std::array::from_fn::<_, 3, _>(|i| s.control_points[i].weight);
+    let normalizer = raw.into_iter().fold(0.0, f64::max);
+    let mut w = [exact(0.); 3];
+    for (i, value) in raw.into_iter().enumerate() {
+        if s.control_points[i + 3].weight != value {
+            return Err(unsupported(
+                OP,
+                "weighted canopy rails do not share weights",
+            ));
+        }
+        w[i] = exact(value)
+            .deweight(exact(normalizer))
+            .map_err(|_| unsupported(OP, "cannot normalize canopy weights"))?;
+    }
+    let p: [[Iv; 3]; 6] = std::array::from_fn(|i| interval_vec(s.control_points[i].pos));
+    let difference =
+        |a: usize, b: usize| std::array::from_fn::<_, 3, _>(|j| p[b][j].minus(p[a][j]));
+    let ruling = std::array::from_fn::<_, 3, _>(|i| difference(i, i + 3).map(|x| x.times(w[i])));
+    let derivative = |i| {
+        [
+            difference(i, i + 1).map(|x| x.times(w[0]).times(w[1]).scale(2.)),
+            difference(i, i + 2).map(|x| x.times(w[0]).times(w[2])),
+            difference(i + 1, i + 2).map(|x| x.times(w[1]).times(w[2]).scale(2.)),
+        ]
+    };
+    // With normalized station t, C=(A+uR)/W, where A and R are
+    // weighted quadratic point/offset polynomials and W is the common
+    // denominator. C_u × C_t = N/W^3 with N = R × ((1-u)H0+uH1),
+    // H_i=(A_i'W-A_i W') a quadratic with the three pairwise differences
+    // above. Elevate W to degree four to split it together with N, without
+    // swapping any authored U/V direction or using a sampled metric.
+    let mut controls = vec![[exact(0.); 4]; 10];
+    for side in 0..2 {
+        let h = derivative(side * 3);
+        for i in 0..3 {
+            for j in 0..3 {
+                let factor = bezier_product_weight(2, i, 2, j);
+                let c = &mut controls[side * 5 + i + j];
+                let cross = interval_cross(ruling[i], h[j]);
+                for k in 0..3 {
+                    c[k] = c[k].plus(cross[k].times(factor));
+                }
+                c[3] = c[3].plus(w[i].times(factor));
+            }
+        }
+    }
+    let initial = Hull {
+        nu: 2,
+        nv: 5,
+        controls,
+    };
+    let floor = jacobian_area(&initial).lo;
+    if !budget.is_finite() || budget < floor * (128. * f64::EPSILON) {
+        return Err(unsupported(
+            OP,
+            "requested rational canopy area precision cannot be represented",
+        ));
+    }
+    let mut stack = vec![(initial, 0, 1.)];
+    let mut area = exact(0.);
+    let mut count = 0;
+    while let Some((h, depth, factor)) = stack.pop() {
+        count += 1;
+        if count > 262_144 || depth >= 60 {
+            return Err(unsupported(
+                OP,
+                "rational canopy area exceeded subdivision budget",
+            ));
+        }
+        let den = Iv {
+            lo: h
+                .controls
+                .iter()
+                .map(|c| c[3].lo)
+                .fold(f64::INFINITY, f64::min),
+            hi: h
+                .controls
+                .iter()
+                .map(|c| c[3].hi)
+                .fold(f64::NEG_INFINITY, f64::max),
+        };
+        let v = rational_canopy_panel_bound(&h, den)?;
+        if v.lo.is_finite() && v.hi.is_finite() && (v.hi - v.lo).next_up() <= budget {
+            area = area.plus(v.scale(factor));
+        } else {
+            // W varies only in V; give the station axis twice the splits.
+            let (a, b) = h.split(depth % 3 == 2);
+            stack.push((b, depth + 1, factor * 0.5));
+            stack.push((a, depth + 1, factor * 0.5));
+        }
+    }
+    Ok(area)
+}
+
 /// Enclose the area of certified polynomial tensor faces, the bounded
-/// rational roof, and their straight-trimmed planar companions. The caller
+/// rational roof, the bounded rational ruled canopy, and planar companions. The caller
 /// sets an absolute error; unsupported shapes or precision return an error.
 pub fn spline_area_bounds(
     b: &BrepBodyV2,
@@ -1674,6 +1829,14 @@ pub fn spline_area_bounds(
                     .iter()
                     .all(|p| p.weight == s.control_points[0].weight)
                 {
+                    if (s.degree_u, s.num_u, s.degree_v, s.num_v) == (1, 2, 2, 3)
+                        && b.faces.len() == 1
+                        && b.shells.len() == 1
+                        && b.shells[0].kind == ShellKind::Open
+                    {
+                        total = total.plus(bounded_rational_canopy_area(s, share)?);
+                        continue;
+                    }
                     if b.faces.len() != 6
                         || b.faces
                             .iter()

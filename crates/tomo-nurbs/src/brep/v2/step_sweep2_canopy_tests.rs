@@ -199,3 +199,34 @@ fn sweep2_curved_canopy_independent_mm_complete_native_domain() {
         dual_step(&b, 0.75);
     }
 }
+
+#[test]
+fn sweep2_curved_canopy_certified_area_encloses_independent_references() {
+    use super::measure::spline_area_bounds;
+    let p = Vec3::zero();
+    let q = Vec3::new(3., 0., 0.);
+    let s = Vec3::new(0., 2., 2.);
+    let r = Vec3::new(4., 3., 2.);
+    let section = NurbsCurve::line(p, q);
+    for (w, ideal) in [(0.65, 10.720489755657482), (1.5, 10.57904088778384)] {
+        let a = rail([p, Vec3::new(0.15, 1., 0.8), s], w, [2., 6.]);
+        let z = rail([q, Vec3::new(3.3, 1.5, 1.2), r], w, [2., 6.]);
+        let b = create_sweep2(BodyId("weighted open area".into()), &a, &z, &section, 1e-8).unwrap();
+        let area = spline_area_bounds(&b, 1e-8, 0.03).unwrap();
+        assert!(area.lower <= ideal && ideal <= area.upper && area.upper - area.lower <= 0.03);
+        assert!(matches!(
+            spline_area_bounds(&b, 1e-8, 1e-18),
+            Err(BrepV2Error::UnsupportedGeometry {
+                operation: "spline_area",
+                ..
+            })
+        ));
+    }
+    let b = read_step(include_str!("fixtures/sweep2-canopy-214.stp")).unwrap();
+    let ideal = 21.227732236848016;
+    let coarse = spline_area_bounds(&b, 1e-8, 0.10).unwrap();
+    let tight = spline_area_bounds(&b, 1e-8, 0.030).unwrap();
+    assert!(coarse.lower <= ideal && ideal <= coarse.upper && coarse.upper - coarse.lower <= 0.10);
+    assert!(tight.lower <= ideal && ideal <= tight.upper && tight.upper - tight.lower <= 0.030);
+    assert!(tight.upper - tight.lower < coarse.upper - coarse.lower);
+}
