@@ -63,7 +63,7 @@ fn revolution_area_counts_the_complete_turn_once_not_the_knot_span() {
     let q = bounds(&item(TAU), 0.01);
     assert!(q.lower < 12. * PI && q.upper > 12. * PI && q.upper - q.lower <= 0.01);
     assert!(matches!(
-        spline_area_bounds(&item(PI), 1e-9, 0.01),
+        spline_area_bounds(&item(PI * 0.3), 1e-9, 0.01),
         Err(BrepV2Error::UnsupportedGeometry {
             operation: "spline_area",
             ..

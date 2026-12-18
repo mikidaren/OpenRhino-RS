@@ -2217,6 +2217,7 @@ fn bounded_revolution_area(
     curve: &crate::NurbsCurve,
     origin: Vec3,
     axis: Vec3,
+    angle: f64,
     budget: f64,
 ) -> Result<Iv, BrepV2Error> {
     const OP: &str = "spline_area";
@@ -2251,7 +2252,7 @@ fn bounded_revolution_area(
     };
     let h = [diff(0, 1, 2.), diff(0, 2, 1.), diff(1, 2, 2.)];
     // With normalized meridian parameter t, r=R/W and z=Z/W;
-    // the exact sheet area is 2π ∫ ||R (R′W−RW′, Z′W−ZW′)||/W³ dt.
+    // the exact sheet area is θ ∫ ||R (R′W−RW′, Z′W−ZW′)||/W³ dt.
     // The pairwise vectors above are the degree-two derivative numerator
     // coefficients. Product with the positive radius numerator has degree
     // four; elevate W to that degree as well. Normalizing the knot span
@@ -2268,9 +2269,30 @@ fn bounded_revolution_area(
             c[3] = c[3].plus(w[i].times(factor));
         }
     }
-    let turn = Iv {
+    let full = Iv {
         lo: TAU.next_down(),
         hi: TAU.next_up(),
+    };
+    // Keep the full-turn enclosure (including its bit pattern) unchanged.
+    // A partial enclosure contains both the stored binary angle and the
+    // ideal cardinal angle. The rest of the integral is unchanged.
+    let turn = if angle == TAU {
+        full
+    } else {
+        let fraction = if angle == FRAC_PI_2 {
+            0.25
+        } else if angle == PI {
+            0.5
+        } else if angle == PI + FRAC_PI_2 {
+            0.75
+        } else {
+            return Err(unsupported(OP, "unsupported revolution area interval"));
+        };
+        let ideal = full.scale(fraction);
+        Iv {
+            lo: ideal.lo.min(angle),
+            hi: ideal.hi.max(angle),
+        }
     };
     let share = (budget / turn.hi).next_down();
     let area = integrate_rational_hull(
@@ -2287,7 +2309,7 @@ fn bounded_revolution_area(
 
 /// Enclose the area of certified polynomial tensor faces, the bounded
 /// rational roof, ruled canopy, three-station loft and planar companions,
-/// plus a bounded complete revolution. Unsupported shapes or precision fail closed.
+/// plus a bounded cardinal-angle revolution. Unsupported shapes or precision fail closed.
 pub fn spline_area_bounds(
     b: &BrepBodyV2,
     geometry_tol: f64,
@@ -2320,12 +2342,13 @@ pub fn spline_area_bounds(
                 && b.shells.len() == 1
                 && b.shells[0].kind == ShellKind::Open
                 && f.domain.v.min == 0.
-                && f.domain.v.max == TAU =>
+                && [FRAC_PI_2, PI, PI + FRAC_PI_2, TAU].contains(&f.domain.v.max) =>
             {
                 total = total.plus(bounded_revolution_area(
                     curve,
                     *axis_origin,
                     *axis_direction,
+                    f.domain.v.max,
                     share,
                 )?);
             }
@@ -2885,3 +2908,7 @@ mod affine_sheet_measure_tests;
 #[cfg(test)]
 #[path = "affine_sheet_bounds_tests.rs"]
 mod affine_sheet_bounds_tests;
+
+#[cfg(test)]
+#[path = "partial_revolution_area_tests.rs"]
+mod partial_revolution_area_tests;
