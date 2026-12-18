@@ -30,7 +30,7 @@ export type KernelSessionCommand =
   | { op: "read" | "checkpoint" }
   | { op: "apply"; expectedRevision: number; command: KernelSessionMutation }
   | { op: "undo" | "redo" | "close"; expectedRevision: number }
-  | { op: "restore"; expectedRevision: number; checkpoint: KernelSessionCheckpoint };
+  | { op: "restore" | "validateRestore"; expectedRevision: number; checkpoint: KernelSessionCheckpoint };
 
 /** Display points and normals are local; the canonical body owns placement. */
 export type KernelSessionBodyDisplay = {
@@ -43,10 +43,12 @@ export type KernelSessionBodyDisplay = {
   readonly volume: number;
 };
 export type KernelSessionBody = { readonly body: CanonicalBody; readonly display: KernelSessionBodyDisplay };
+export type KernelRestoreValidation=Readonly<{checkpointRevision:number;nextRevision:number}>;
+
 export type KernelSessionReply =
   | { readonly protocolVersion: 1; readonly documentId: string; readonly ok: true;
       readonly revision: number; readonly bodies: readonly KernelSessionBody[];
-      readonly checkpoint?: KernelSessionCheckpoint }
+      readonly checkpoint?: KernelSessionCheckpoint; readonly restoreValidation?: KernelRestoreValidation }
   | { readonly protocolVersion: 1; readonly documentId?: string; readonly ok: false;
       readonly error: { readonly code: string; readonly message: string } };
 
@@ -69,7 +71,7 @@ function record(value: unknown): Record<string, unknown> | undefined {
     ? value as Record<string, unknown> : undefined;
 }
 
-function readReply(raw: string, doc: string, op: KernelSessionCommand["op"], revision?: number): KernelSessionReply {
+function readReply(raw: string, doc: string, op: KernelSessionCommand["op"], revision?: number, validation?:KernelRestoreValidation): KernelSessionReply {
   let reply: Record<string, unknown> | undefined;
   try { reply = record(JSON.parse(raw)); } catch { /* invalid kernel receipt */ }
   if (reply?.protocolVersion !== 1) throw fail("invalidKernelReply");
@@ -85,6 +87,16 @@ function readReply(raw: string, doc: string, op: KernelSessionCommand["op"], rev
       typeof reply.revision === "number" && Number.isSafeInteger(reply.revision) && reply.revision >= 0 &&
       (revision === undefined || (op === "open" ? reply.revision >= revision : reply.revision === revision)) && Array.isArray(reply.bodies) &&
       (op !== "close" || reply.bodies.length === 0)) {
+    // A sidecar is only a proof of no-write preflight, never a body edit ACK.
+    if(reply.preview!==undefined)throw fail("invalidKernelReply");
+    if(op==="validateRestore"){
+      const validated=record(reply.restoreValidation);
+      if(reply.checkpoint!==undefined||!validation||!validated||Object.keys(validated).length!==2||
+          validated.checkpointRevision!==validation.checkpointRevision||validated.nextRevision!==validation.nextRevision)
+        throw fail("invalidKernelReply");
+      return reply as KernelSessionReply;
+    }
+    if(reply.restoreValidation!==undefined)throw fail("invalidKernelReply");
     if (op !== "checkpoint") {
       if (reply.checkpoint !== undefined) throw fail("invalidKernelReply");
       return reply as KernelSessionReply;
@@ -281,6 +293,7 @@ export function createKernelSessionTransport(documentId: string): KernelSessionT
       if (retiring) return Promise.reject(disposed);
       let input: string;
       let expected: number | undefined;
+      let validation:KernelRestoreValidation|undefined;
       let op: KernelSessionCommand["op"];
       try {
         op = command.op;
@@ -289,6 +302,10 @@ export function createKernelSessionTransport(documentId: string): KernelSessionT
         if (command.op === "open") expected = command.checkpoint?.revision ?? 0;
         else if (command.op === "restore") {
           expected = Math.max(command.expectedRevision, command.checkpoint.revision) + 1;
+        } else if(command.op==="validateRestore"){
+          expected=command.expectedRevision;
+          validation={checkpointRevision:command.checkpoint.revision,nextRevision:Math.max(expected,command.checkpoint.revision)+1};
+          if(!Number.isSafeInteger(validation.nextRevision))throw fail("invalidRequest");
         } else if ("expectedRevision" in command) {
           expected = op === "close" ? command.expectedRevision : command.expectedRevision + 1;
         }
@@ -308,7 +325,7 @@ export function createKernelSessionTransport(documentId: string): KernelSessionT
         const raw = await exchange(input);
         if (stopped) throw stopped;
         let reply: KernelSessionReply;
-        try { reply = readReply(raw, documentId, op, expected); }
+        try { reply = readReply(raw, documentId, op, expected,validation); }
         catch (error) { stop(fail("invalidKernelReply")); throw error; }
         if (reply.ok) {
           if (op === "close") {
@@ -318,7 +335,7 @@ export function createKernelSessionTransport(documentId: string): KernelSessionT
             if (!retiring) stop(disposed);
           } else {
             if (!native && op === "open") lostDocuments.delete(documentId);
-            ownedRevision = reply.revision;
+            if(op!=="validateRestore")ownedRevision = reply.revision;
           }
         }
         if (retiring) throw disposed;

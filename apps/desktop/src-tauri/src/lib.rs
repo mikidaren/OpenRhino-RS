@@ -9,6 +9,7 @@
 //! native Rust importer are rejected with an error.
 
 mod kernel_session_host;
+mod legacy_kernel_dispatch;
 
 use std::path::{Path, PathBuf};
 
@@ -28,12 +29,30 @@ fn kernel_session_command(
 
 #[tauri::command]
 fn body_command(input: String) -> String {
-    tomo_nurbs::brep::body_command_json(&input)
+    legacy_kernel_dispatch::canonical(
+        &input,
+        tauri::is_dev(),
+        std::env::var("VITE_CANONICAL_KERNEL").ok().as_deref(),
+    )
+}
+
+#[tauri::command]
+fn body_archive_read(input: String) -> String {
+    tomo_nurbs::brep::body::BrepBody::archive_read_command_json(&input)
 }
 
 #[tauri::command]
 fn prism_command(input: String) -> String {
-    tomo_nurbs::brep::prism_command_json(&input)
+    legacy_kernel_dispatch::prism(
+        &input,
+        tauri::is_dev(),
+        std::env::var("VITE_PRISM_WASM").ok().as_deref(),
+    )
+}
+
+#[tauri::command]
+fn prism_archive_read(input: String) -> String {
+    tomo_nurbs::brep::prism_archive_read_json(&input)
 }
 
 /// Resolve an export destination requested by the frontend.
@@ -436,7 +455,9 @@ pub fn run() {
             get_presets,
             evaluate_blueprint,
             prism_command,
+            prism_archive_read,
             body_command,
+            body_archive_read,
             kernel_session_command,
             export_step,
             export_iges,

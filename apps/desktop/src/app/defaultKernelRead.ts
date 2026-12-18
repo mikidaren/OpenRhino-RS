@@ -1,4 +1,6 @@
 import {createKernelSessionTransport,type KernelSessionTransport,type KernelSessionCommand,type KernelSessionCheckpoint} from "../api/kernelSession";
+import type {KernelSessionProjectArchive} from "../core/kernelSessionProject";
+import {restoreSameKernelProject} from "./warmKernelProject";
 import type {ColdKernelOpen} from "./kernelSessionProjectHost";
 import type {DocumentStore} from "./documentStore";
 import {uid} from "./sceneHelpers";
@@ -7,6 +9,8 @@ export type DefaultKernelCommand=Readonly<{
   ready:()=>boolean;
   ownsHistory:()=>boolean;
   checkpoint?:()=>Promise<KernelSessionCheckpoint>;
+  warmRestore?:(archive:KernelSessionProjectArchive,current:()=>boolean,confirm:()=>boolean)=>
+    ReturnType<typeof restoreSameKernelProject>;
   run:(command:Extract<KernelSessionCommand,{op:"apply"}>["command"]|"undo"|"redo",current?:()=>boolean)=>Promise<boolean>;
 }>;
 
@@ -44,6 +48,25 @@ export function startDefaultKernelRead<E>(store:DocumentStore<E>,failure:(messag
           throw Error("Rust checkpoint no longer matches the active project.");
         return reply.checkpoint;
       } finally{pending=false;}
+    },
+    warmRestore(archive,current,confirm) {
+      return restoreSameKernelProject(archive,requested=>{
+        if(requested!==documentId||!ready()||!current())return;
+        const carrier=transport!,revision=openedRevision!;
+        pending=true;
+        return {documentId,revision,
+          current:()=>alive&&binding.current()&&transport===carrier&&openedRevision===revision&&current(),
+          preflight:(expectedRevision,checkpoint)=>carrier.request({op:"validateRestore",expectedRevision,checkpoint}),
+          restore:(expectedRevision,checkpoint)=>carrier.request({op:"restore",expectedRevision,checkpoint}),
+          publish:reply=>{
+            if(!binding.accept(reply,revision))return false;
+            openedRevision=reply.revision;
+            return true;
+          },
+          quarantine:reason=>{uncertain=true;binding.dispose();commandFailure(reason+" The previous display is read-only.");},
+          release:()=>{pending=false;},
+        };
+      },confirm);
     },
     async run(command,current=()=>true) {
       if(!ready()||!current()){commandFailure("Rust command unavailable or expired. Nothing was sent.");return false;}

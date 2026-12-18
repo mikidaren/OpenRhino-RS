@@ -8,12 +8,23 @@ export function retireColdKernel(open:ColdKernelOpen) {
   void open.carrier.retire().catch(()=>open.carrier.dispose());
 }
 export async function stageColdKernel(checkpoint:KernelSessionCheckpoint):Promise<ColdKernelOpen> {
-  const carrier=createKernelSessionTransport(checkpoint.documentId);
+  const saved=structuredClone(checkpoint);
+  const carrier=createKernelSessionTransport(saved.documentId);
   try {
-    const reply=await carrier.request({op:"open",checkpoint});
+    const reply=await carrier.request({op:"open",checkpoint:saved});
     if(!reply.ok)throw Error(reply.error.message);
-    if(reply.documentId!==checkpoint.documentId||reply.revision!==checkpoint.revision)
+    if(reply.documentId!==saved.documentId||reply.revision<saved.revision)
       throw Error("The cold Rust checkpoint receipt did not match the file.");
+    if(reply.revision>saved.revision){
+      // A retired same-ID stage leaves Rust a tombstone, not another saved
+      // model. Prove the entire persisted history survived the revision bump.
+      const current=await carrier.request({op:"checkpoint"});
+      if(!current.ok||current.documentId!==saved.documentId||current.revision!==reply.revision||
+          !sameData(current.checkpoint,{...saved,revision:reply.revision})||
+          !sameData(current.bodies,reply.bodies)||
+          !sameData(reply.bodies.map(({body})=>body),saved.bodies))
+        throw Error("The reopened Rust checkpoint did not match the file.");
+    }
     return {carrier,reply,token:{}};
   } catch(e) {
     void carrier.retire().catch(()=>carrier.dispose());
@@ -46,6 +57,12 @@ function metadataWire(input:Tomo3DProjectState) {
     if(key!=="savedAt"&&!sameData(original,(wire as unknown as Record<string,unknown>)[key]))
       throw Error("Rust session metadata cannot be preserved: "+key);
   return wire;
+}
+/** Conservative warm profile: only geometry/history changes are admitted
+ * when the complete validated, representable host metadata still matches. */
+export function matchesWarmKernelMetadata(live:Tomo3DProjectState,archived:Tomo3DProjectFile) {
+  try {return sameData(metadataWire(live),{...archived,savedAt:"2000-01-01T00:00:00.000Z"});}
+  catch {return false;}
 }
 export async function prepareKernelSessionDownload(
   checkpoint:()=>Promise<KernelSessionCheckpoint>,read:()=>Tomo3DProjectState,current:()=>boolean,

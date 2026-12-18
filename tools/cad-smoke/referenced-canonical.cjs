@@ -1,6 +1,6 @@
-// Serve a build with VITE_CANONICAL_KERNEL=1 VITE_RETAINED_DXF_LINES=1.
-// Usage: node tools/cad-smoke/referenced-canonical.cjs PORT [OFF_PORT]
-// Optional OFF_PORT checks that a build with both features disabled refuses v8.
+// Serve a dev app with VITE_CANONICAL_KERNEL=1 VITE_RETAINED_DXF_LINES=1.
+// Usage: node tools/cad-smoke/referenced-canonical.cjs PORT [DEFAULT_PORT]
+// Optional DEFAULT_PORT checks that a stock production build opens the issued v8 archive.
 const assert = require("node:assert/strict");
 const fs = require("node:fs");
 const { chromium } = require("playwright-core");
@@ -165,14 +165,17 @@ function checkDxf(project) {
     assert.deepEqual(errors,[]);
     await p.close();
     if(process.argv[3]) {
-      const off=await create(Number(process.argv[3]));
-      const before=await off.save();
-      await off.open(mixed,/cannot display retained DXF references/);
-      const after=await off.save();
-      assert.equal(after.schemaVersion,before.schemaVersion);
-      assert.deepEqual(after.meshes,before.meshes);
-      assert.deepEqual(off.errors,[]);
-      await off.p.close();
+      const stock=await create(Number(process.argv[3]));
+      await stock.open(mixed,/Opened project/);
+      await stock.p.getByRole("status").filter({hasText:/^Read-only CAD reference$/}).waitFor();
+      await stock.p.waitForFunction(()=>!!window.getDxfSibling());
+      const after=await stock.save();
+      assert.equal(after.schemaVersion,8);
+      assert.deepEqual(after.cadLineReferences,mixed.cadLineReferences);
+      assert.deepEqual(after.canonicalBodies,mixed.canonicalBodies);
+      assert.deepEqual(after.meshes,mixed.meshes);
+      assert.deepEqual(stock.errors,[]);
+      await stock.p.close();
     }
     console.log("PASS DXF import to v6 and v8, real WASM read, undo/redo of import and wall, reopen, both corrupt authorities rejected");
   } finally {

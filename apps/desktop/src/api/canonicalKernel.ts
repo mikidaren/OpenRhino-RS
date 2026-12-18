@@ -46,8 +46,28 @@ export type CanonicalReply = Envelope & (
 );
 
 export function isCanonicalKernelEnabled() { return __CANONICAL_KERNEL__; }
-export function isCanonicalArchiveReadEnabled() { return isCanonicalKernelEnabled() || __CANONICAL_ARCHIVE_READ__; }
-const call = kernelWorker(() => new Worker(new URL("./canonical.worker.ts", import.meta.url), { type: "module" }));
+// Read is admitted independently of legacy authoring. A missing Rust
+// artifact or IPC command is still an explicit transport failure.
+export function isCanonicalArchiveReadEnabled() { return true; }
+const call = kernelWorker(() => new Worker(new URL("./canonical.worker.ts", import.meta.url),
+  { type: "module", name: "tomo-canonical-authoring" }));
+const callArchiveRead = kernelWorker(() => new Worker(new URL("./canonical.worker.ts", import.meta.url),
+  { type: "module", name: "tomo-canonical-archive" }));
+
+// Check the echoed named archive, not merely its ID/frame. Accept JSON
+// property-order variation without conflating records or ordered arrays.
+function sameNamedRecord(a: unknown, b: unknown): boolean {
+  if (a === b) return true;
+  if (Array.isArray(a) || Array.isArray(b)) {
+    return Array.isArray(a) && Array.isArray(b) && a.length === b.length &&
+      a.every((v, i) => sameNamedRecord(v, b[i]));
+  }
+  if (!a || !b || typeof a !== "object" || typeof b !== "object") return false;
+  const x = a as Record<string, unknown>, y = b as Record<string, unknown>;
+  const keys = Object.keys(x);
+  return keys.length === Object.keys(y).length && keys.every(k =>
+    Object.prototype.hasOwnProperty.call(y, k) && sameNamedRecord(x[k], y[k]));
+}
 
 function expected(req: CanonicalRequest): [string, CanonicalPlane] {
   const identity: CanonicalPlane = { origin:{x:0,y:0,z:0}, x_axis:{x:1,y:0,z:0},
@@ -148,15 +168,15 @@ export async function runCanonical(request: CanonicalRequest | SplitRequest | Pl
   signal?: AbortSignal): Promise<CanonicalReply | SplitReply | PlanarStepReply> {
   const fail = (error: string): Extract<CanonicalReply, { ok: false }> => ({ protocolVersion: 1, unit: "m", ok: false, error });
   if (signal?.aborted) return fail("cancelled");
-  const authoring = isCanonicalKernelEnabled();
-  if (!authoring && (request.op !== "read" || !isCanonicalArchiveReadEnabled())) return fail("kernelUnavailable");
+  const archiveRead = request.op === "read";
+  if (!archiveRead && !isCanonicalKernelEnabled()) return fail("kernelUnavailable");
   let input: string;
   let sentArchiveRead: Extract<CanonicalRequest,{op:"read"}> | undefined;
   let sentStep: PlanarStepRequest | undefined;
   try {
     input = JSON.stringify(request);
     if (!input || new TextEncoder().encode(input).length > 4 * 1024 * 1024) return fail("invalidRequest");
-    if (!authoring) {
+    if (archiveRead) {
       // Gate the actual wire operation, not only the source object's property.
       const sent = JSON.parse(input);
       if (sent?.op !== "read") return fail("invalidRequest");
@@ -174,7 +194,9 @@ export async function runCanonical(request: CanonicalRequest | SplitRequest | Pl
   let abort: (() => void) | undefined;
   try {
     if (signal?.aborted) return fail("cancelled");
-    const pending = isTauriRuntime() ? invoke<string>("body_command", { input }) : call(input);
+    const pending = isTauriRuntime()
+      ? invoke<string>(archiveRead ? "body_archive_read" : "body_command", { input })
+      : archiveRead ? callArchiveRead(input) : call(input);
     raw = signal ? await Promise.race([pending, new Promise<undefined>(resolve => {
       abort = () => resolve(undefined);
       signal.addEventListener("abort", abort, { once: true });
@@ -189,7 +211,11 @@ export async function runCanonical(request: CanonicalRequest | SplitRequest | Pl
       if (reply.ok === false && typeof reply.error === "string") return fail(reply.error);
       if (reply.ok === true) {
         if (sentStep) return matchesStep(sentStep, reply) ? reply : fail("invalidKernelReply");
-        const sent: CanonicalRequest | SplitRequest = sentArchiveRead ?? JSON.parse(input);
+        if (sentArchiveRead) {
+          return matches(expected(sentArchiveRead), reply) && sameNamedRecord(sentArchiveRead.body, reply.body)
+            ? reply : fail("invalidKernelReply");
+        }
+        const sent: CanonicalRequest | SplitRequest = JSON.parse(input);
         if (sent.op === "splitThickness") {
           if (matchesSplit(sent,reply,matches)) return reply;
         } else if (sent.op === "resizeFace") {

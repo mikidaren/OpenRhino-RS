@@ -341,3 +341,24 @@ describe("KernelSession transports", () => {
   });
 
 });
+it("requires its own validateRestore sidecar and refuses that sidecar on a final mutation",async()=>{
+  vi.stubGlobal("window",{__TAURI_INTERNALS__:{}});
+  const client=bind("verify-live");
+  const checkpoint={format:"tomo.kernel.session/1" as const,documentId:"verify-live",revision:7,bodies:[],undo:[],redo:[]};
+  const validated={...ok("verify-live",2),restoreValidation:{checkpointRevision:7,nextRevision:8}};
+  tauri.invoke.mockResolvedValueOnce(JSON.stringify(ok("verify-live",2)))
+    .mockResolvedValueOnce(JSON.stringify(validated))
+    .mockResolvedValueOnce(JSON.stringify({...ok("verify-live",8),restoreValidation:validated.restoreValidation}));
+  await client.request({op:"open"});
+  await expect(client.request({op:"validateRestore",expectedRevision:2,checkpoint})).resolves.toEqual(validated);
+  await expect(client.request({op:"restore",expectedRevision:2,checkpoint})).rejects.toThrow("invalidKernelReply");
+});
+it("rejects preflight with a wrong outer current revision before returning a candidate",async()=>{
+  vi.stubGlobal("window",{__TAURI_INTERNALS__:{}});
+  const client=bind("stale-outer");
+  const checkpoint={format:"tomo.kernel.session/1" as const,documentId:"stale-outer",revision:2,bodies:[],undo:[],redo:[]};
+  tauri.invoke.mockResolvedValueOnce(JSON.stringify(ok("stale-outer",6)))
+    .mockResolvedValueOnce(JSON.stringify({...ok("stale-outer",7),restoreValidation:{checkpointRevision:2,nextRevision:7}}));
+  await client.request({op:"open"});
+  await expect(client.request({op:"validateRestore",expectedRevision:6,checkpoint})).rejects.toThrow("invalidKernelReply");
+});

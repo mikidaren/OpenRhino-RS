@@ -7,12 +7,22 @@ pub fn prism_command(input: &str) -> String {
     tomo_nurbs::brep::prism_command_json(input)
 }
 
+#[cfg_attr(target_arch = "wasm32", wasm_bindgen::prelude::wasm_bindgen)]
+pub fn prism_archive_read(input: &str) -> String {
+    tomo_nurbs::brep::prism_archive_read_json(input)
+}
+
 #[cfg(feature = "handles")]
 pub mod session;
 
 #[cfg_attr(target_arch = "wasm32", wasm_bindgen::prelude::wasm_bindgen)]
 pub fn body_command(input: &str) -> String {
     tomo_nurbs::brep::body_command_json(input)
+}
+
+#[cfg_attr(target_arch = "wasm32", wasm_bindgen::prelude::wasm_bindgen)]
+pub fn body_archive_read(input: &str) -> String {
+    tomo_nurbs::brep::body::BrepBody::archive_read_command_json(input)
 }
 
 // A module instance belongs to its Worker. Both desktop and Web enter

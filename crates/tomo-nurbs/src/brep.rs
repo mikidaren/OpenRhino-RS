@@ -20,7 +20,7 @@ pub mod body;
 pub use body::body_command_json;
 pub mod placement;
 pub mod profile;
-pub use prism_command::prism_command_json;
+pub use prism_command::{prism_archive_read_json, prism_command_json};
 pub use prism::{Prism, PrismError, PrismFace, PrismTopology};
 pub use shell::ShellCheck;
 

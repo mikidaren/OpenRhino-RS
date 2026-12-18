@@ -58,7 +58,8 @@ export type PlacedPrismReply = PlacedEnvelope & (
 );
 
 export function isPrismKernelEnabled(): boolean {
-  return isTauriRuntime() || __PRISM_WASM__;
+  // The legacy authoring opt-in is Vite serve-only on both carriers.
+  return __PRISM_WASM__;
 }
 
 const callWorker = kernelWorker(() => new Worker(new URL("./prism.worker.ts", import.meta.url), { type: "module" }));
@@ -90,11 +91,15 @@ export function runPrismCommand(request: PiercedPrismRequest): Promise<PiercedPr
 export function runPrismCommand(request: Request): Promise<Reply>;
 export async function runPrismCommand(request: Request): Promise<Reply> {
   const version = request.version;
+  const archiveRead = request.op === "read";
   const failure = (error: string): Reply => ({ version, unit: "m", ok: false, error });
+  if (!archiveRead && !isPrismKernelEnabled()) return failure("kernelUnavailable");
   try {
     const input = JSON.stringify(request);
-    const raw = isTauriRuntime() ? await invoke<string>("prism_command", { input })
-      : __PRISM_WASM__ ? await callWorker(input) : undefined;
+    const raw = isTauriRuntime()
+      ? await invoke<string>(archiveRead ? "prism_archive_read" : "prism_command", { input })
+      : (__PRISM_WASM__ || (__PRISM_ARCHIVE_READ__ && archiveRead))
+        ? await callWorker(input) : undefined;
     if (typeof raw !== "string") return failure("kernelUnavailable");
     const reply: Reply = JSON.parse(raw);
     if (reply?.version !== version || reply.unit !== "m") return failure("invalidKernelReply");

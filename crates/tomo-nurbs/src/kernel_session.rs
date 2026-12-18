@@ -31,9 +31,15 @@ pub enum SessionOperation {
     Read,
     Checkpoint,
     Close { expected_revision: u64 },
+    /// Detached display only. Confirm via ordinary Apply of the same
+    /// command and expected revision, never by sending the preview body.
+    Preview { expected_revision: u64, command: BodyCommand },
     Apply { expected_revision: u64, command: BodyCommand },
     Undo { expected_revision: u64 },
     Redo { expected_revision: u64 },
+    /// Read-only admission check. The caller must freeze the same checkpoint
+    /// and still hold its current document lease at the final Restore.
+    ValidateRestore { expected_revision: u64, checkpoint: SessionCheckpoint },
     Restore { expected_revision: u64, checkpoint: SessionCheckpoint },
 }
 
@@ -108,8 +114,24 @@ pub struct SessionReply {
     pub ok: bool,
     pub revision: u64,
     pub bodies: Vec<BodyView>,
+    /// Provisional single-body overlay. The outer revision and bodies
+    /// still describe live authority and cannot publish the candidate.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub preview: Option<BodyView>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub checkpoint: Option<SessionCheckpoint>,
+    /// Present only on the non-mutating ValidateRestore response. The outer
+    /// revision and bodies still describe the current, not the candidate.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub restore_validation: Option<RestoreValidation>,
+}
+
+/// A prediction, not a token or authority. Restore validates again.
+#[derive(Debug, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct RestoreValidation {
+    pub checkpoint_revision: u64,
+    pub next_revision: u64,
 }
 
 #[derive(Debug, Serialize)]
@@ -152,6 +174,8 @@ pub enum SessionError {
     UnknownBody,
     #[error("shell ID already exists in this document")]
     DuplicateBody,
+    #[error("only exact resize and translate can be previewed")]
+    UnsupportedPreview,
     #[error("no undo transaction")]
     NothingToUndo,
     #[error("no redo transaction")]
@@ -174,6 +198,7 @@ impl SessionError {
             Self::RevisionOverflow => "revisionOverflow",
             Self::UnknownBody => "unknownBody",
             Self::DuplicateBody => "duplicateBody",
+            Self::UnsupportedPreview => "unsupportedPreview",
             Self::NothingToUndo => "nothingToUndo",
             Self::NothingToRedo => "nothingToRedo",
             Self::InvalidCheckpoint => "invalidCheckpoint",
@@ -227,28 +252,39 @@ fn body_records(snapshot: &Snapshot) -> Vec<BrepBody> {
     snapshot.values().map(|body| body.as_ref().clone()).collect()
 }
 
+fn body_view(body: &BrepBody) -> Result<BodyView> {
+    let view = body.display()?;
+    let (edges, edge_segment_ids) = body.display_edges()?;
+    let mesh = view.local_mesh;
+    Ok(BodyView {
+        body: body.clone(),
+        display: BodyDisplay {
+            positions: mesh.positions,
+            normals: mesh.normals,
+            indices: mesh.indices,
+            edges,
+            triangle_face_ids: view.triangle_face_ids,
+            edge_segment_ids,
+            volume: view.volume,
+        },
+    })
+}
+
 fn body_views(snapshot: &Snapshot) -> Result<Vec<BodyView>> {
-    snapshot.values().map(|body| {
-        let view = body.display()?;
-        let (edges, edge_segment_ids) = body.display_edges()?;
-        let mesh = view.local_mesh;
-        Ok(BodyView {
-            body: body.as_ref().clone(),
-            display: BodyDisplay {
-                positions: mesh.positions,
-                normals: mesh.normals,
-                indices: mesh.indices,
-                edges,
-                triangle_face_ids: view.triangle_face_ids,
-                edge_segment_ids,
-                volume: view.volume,
-            },
-        })
-    }).collect()
+    snapshot.values().map(|body| body_view(body)).collect()
 }
 
 fn reply(id: String, revision: u64, bodies: Vec<BodyView>) -> SessionReply {
-    SessionReply { protocol_version: PROTOCOL, document_id: id, ok: true, revision, bodies, checkpoint: None }
+    SessionReply {
+        protocol_version: PROTOCOL,
+        document_id: id,
+        ok: true,
+        revision,
+        bodies,
+        preview: None,
+        checkpoint: None,
+        restore_validation: None,
+    }
 }
 
 impl Document {
@@ -273,6 +309,12 @@ impl Document {
         })
     }
 
+    fn prepare_restore(&self, id: &str, checkpoint: SessionCheckpoint) -> Result<Self> {
+        let mut candidate = Self::from_checkpoint(id, checkpoint)?;
+        candidate.revision = next_revision(self.revision.max(candidate.revision))?;
+        Ok(candidate)
+    }
+
     fn checkpoint(&self, document_id: String) -> SessionCheckpoint {
         SessionCheckpoint {
             format: CheckpointFormat::V1,
@@ -286,6 +328,19 @@ impl Document {
 
     fn check_revision(&self, expected: u64) -> Result<()> {
         if self.revision == expected { Ok(()) } else { Err(SessionError::StaleRevision) }
+    }
+
+    fn preview(&self, command: BodyCommand) -> Result<BodyView> {
+        next_revision(self.revision)?;
+        let shell_id = match &command {
+            BodyCommand::ResizeFace { shell_id, .. } | BodyCommand::Translate { shell_id, .. } => {
+                shell_id.clone()
+            }
+            _ => return Err(SessionError::UnsupportedPreview),
+        };
+        let mut candidate = self.bodies.clone();
+        command.apply(&mut candidate)?;
+        body_view(candidate.get(&shell_id).ok_or(SessionError::UnknownBody)?)
     }
 
     fn apply(&mut self, command: BodyCommand) -> Result<Vec<BodyView>> {
@@ -406,6 +461,13 @@ impl KernelSession {
                 self.closed_revisions.insert(id.clone(), revision);
                 return Ok(reply(id, revision, vec![]));
             }
+            Preview { expected_revision, command } => {
+                doc.check_revision(expected_revision)?;
+                let preview = doc.preview(command)?;
+                let mut current = reply(id, doc.revision, body_views(&doc.bodies)?);
+                current.preview = Some(preview);
+                return Ok(current);
+            }
             Apply { expected_revision, command } => {
                 doc.check_revision(expected_revision)?;
                 doc.apply(command)?
@@ -418,10 +480,20 @@ impl KernelSession {
                 doc.check_revision(expected_revision)?;
                 doc.history(true)?
             }
+            ValidateRestore { expected_revision, checkpoint } => {
+                doc.check_revision(expected_revision)?;
+                let checkpoint_revision = checkpoint.revision;
+                let candidate = doc.prepare_restore(&id, checkpoint)?;
+                let mut current = reply(id, doc.revision, body_views(&doc.bodies)?);
+                current.restore_validation = Some(RestoreValidation {
+                    checkpoint_revision,
+                    next_revision: candidate.revision,
+                });
+                return Ok(current);
+            }
             Restore { expected_revision, checkpoint } => {
                 doc.check_revision(expected_revision)?;
-                let mut candidate = Document::from_checkpoint(&id, checkpoint)?;
-                candidate.revision = next_revision(doc.revision.max(candidate.revision))?;
+                let candidate = doc.prepare_restore(&id, checkpoint)?;
                 let views = body_views(&candidate.bodies)?;
                 *doc = candidate;
                 views
