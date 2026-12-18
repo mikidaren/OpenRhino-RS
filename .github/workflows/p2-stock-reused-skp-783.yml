@@ -1,0 +1,58 @@
+name: P2 retained Windows native accepted SKP
+'on':
+  push:
+    branches: [validation/783-stock-windows-50031c1f5c51-accepted-skp]
+permissions:
+  contents: read
+  actions: read
+jobs:
+  stock-retained-skp:
+    if: github.repository == 'mikidaren/OpenRhino-RS' && github.run_attempt == 1 && github.ref == 'refs/heads/validation/783-stock-windows-50031c1f5c51-accepted-skp'
+    runs-on: windows-2025
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          path: proof
+          persist-credentials: false
+      - uses: actions/download-artifact@v4
+        with:
+          github-token: ${{ github.token }}
+          repository: mikidaren/OpenRhino-RS
+          run-id: 50301352933
+          artifact-ids: "17228433306"
+          merge-multiple: true
+          path: retained
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - name: Parse retained-stock UI script
+        # The stock executable is reused; Node runs only the offline receipt verifier.
+        shell: powershell
+        run: |
+          $tokens=$null; $errors=$null
+          $null=[System.Management.Automation.Language.Parser]::ParseFile((Resolve-Path './proof/tools/kernel-session-proof/windows-783-inputs/reused-stock-skp-uia.ps1').Path,[ref]$tokens,[ref]$errors)
+          if ($errors.Count -ne 0) { $errors | Format-List; exit 1 }
+      - name: Verify retained locked release, real ImportSKP and one Undo
+        shell: pwsh
+        run: |
+          powershell.exe -NoProfile -STA -ExecutionPolicy Bypass -File ./proof/tools/kernel-session-proof/windows-783-inputs/reused-stock-uia.ps1 -StockDirectory ./retained -FixtureManifest ./proof/tools/kernel-session-proof/windows-783-inputs/skp-vff-tetrahedron.json
+          exit $LASTEXITCODE
+      - name: Verify retained Windows SKP archive witnesses offline
+        shell: pwsh
+        run: |
+          node --check ./proof/tools/kernel-session-proof/windows-783-inputs/verify-stock-skp-archives.mjs
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          node ./proof/tools/kernel-session-proof/windows-783-inputs/verify-stock-skp-archives.mjs ./evidence/synthetic-tetrahedron.skp ./evidence/skp-before.tomo3d.json ./evidence/skp-after.tomo3d.json ./evidence/skp-undo.tomo3d.json | Tee-Object -FilePath ./evidence/skp-archive-verification.json
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          $receipt = Get-Content -Raw -LiteralPath ./evidence/stock-ui.json | ConvertFrom-Json
+          if ($receipt.status -cne 'ui-pass' -or $receipt.undoCommands -ne 1) { throw 'UI event boundary incomplete.' }
+          $receipt.status = 'pass'
+          $receipt.stage = 'complete'
+          $receipt | ConvertTo-Json -Depth 12 | Set-Content -Encoding utf8 -LiteralPath ./evidence/stock-ui.json
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: p2-stock-reused-skp-50031c1
+          path: evidence/
+          if-no-files-found: warn
