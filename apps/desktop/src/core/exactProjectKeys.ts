@@ -14,6 +14,10 @@ export function checkSketchRectangleProjectKeys(raw:string):void {
   checkAuthorityKeys(raw,new Set(["project","sketchRectangleOwners","ownedRectangleStyles"]),"rectangle");
 }
 
+export function checkKernelSessionProjectKeys(raw:string):void {
+  checkAuthorityKeys(raw,new Set(["kernelCheckpoint","projectMetadata"]),"Rust session");
+}
+
 function checkAuthorityKeys(raw:string, owned:ReadonlySet<string>, kind:string):void {
   const keys: (Set<string> | null)[] = [];
   let authority = false;

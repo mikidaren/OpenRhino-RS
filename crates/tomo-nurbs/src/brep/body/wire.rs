@@ -267,7 +267,7 @@ fn migrate(input: &str, source: u32, archive: Value) -> Result<BrepBody, Failure
     .map_err(|_| Failure::InvalidBody)
 }
 
-fn execute(input: &str) -> Result<String, Failure> {
+fn parse_request(input: &str) -> Result<Request, Failure> {
     use Failure::*;
     if input.len() > 4 * 1024 * 1024 || !input.trim_start().starts_with('{') {
         return Err(InvalidRequest);
@@ -279,6 +279,12 @@ fn execute(input: &str) -> Result<String, Failure> {
     if req.unit != UNIT {
         return Err(UnsupportedUnit);
     }
+    Ok(req)
+}
+
+fn execute(input: &str) -> Result<String, Failure> {
+    use Failure::*;
+    let req = parse_request(input)?;
     let body = match req.command {
         Command::CreateBox {
             shell_id,
@@ -408,10 +414,16 @@ fn reply(body: &BrepBody) -> Result<Reply<'_>, Failure> {
 /// A shape-independent protocol. Archive format and migration reader versions
 /// are separate from protocolVersion. Never infer a type from mesh data.
 pub fn body_command_json(input: &str) -> String {
-    execute(input).unwrap_or_else(|error| {
+    wire_reply(execute(input))
+}
+
+fn wire_reply(result: Result<String, Failure>) -> String {
+    result.unwrap_or_else(|error| {
         json!({"protocolVersion":PROTOCOL,"unit":UNIT,"ok":false,"error":error}).to_string()
     })
 }
+
+mod archive_read;
 
 #[cfg(test)]
 mod tests;

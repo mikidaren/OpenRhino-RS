@@ -7,10 +7,34 @@ pub fn prism_command(input: &str) -> String {
     tomo_nurbs::brep::prism_command_json(input)
 }
 
+#[cfg_attr(target_arch = "wasm32", wasm_bindgen::prelude::wasm_bindgen)]
+pub fn prism_archive_read(input: &str) -> String {
+    tomo_nurbs::brep::prism_archive_read_json(input)
+}
+
 #[cfg(feature = "handles")]
 pub mod session;
 
 #[cfg_attr(target_arch = "wasm32", wasm_bindgen::prelude::wasm_bindgen)]
 pub fn body_command(input: &str) -> String {
     tomo_nurbs::brep::body_command_json(input)
+}
+
+#[cfg_attr(target_arch = "wasm32", wasm_bindgen::prelude::wasm_bindgen)]
+pub fn body_archive_read(input: &str) -> String {
+    tomo_nurbs::brep::body::BrepBody::archive_read_command_json(input)
+}
+
+// A module instance belongs to its Worker. Both desktop and Web enter
+// the same session command dispatcher; legacy body reads stay stateless.
+thread_local! {
+    static LIVE_SESSION: std::cell::RefCell<tomo_nurbs::kernel_session::KernelSession> =
+        std::cell::RefCell::new(tomo_nurbs::kernel_session::KernelSession::default());
+}
+
+#[cfg_attr(target_arch = "wasm32", wasm_bindgen::prelude::wasm_bindgen)]
+pub fn session_command(input: &str) -> String {
+    LIVE_SESSION.with(|session| {
+        tomo_nurbs::kernel_session::run_session_command(&mut session.borrow_mut(), input)
+    })
 }

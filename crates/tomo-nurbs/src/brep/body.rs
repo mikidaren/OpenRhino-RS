@@ -361,6 +361,29 @@ impl BrepBody {
         self.display_and_faces().map(|(view, _)| view)
     }
 
+    /// One segment per canonical edge, unlike a render mesh's wire order.
+    pub(crate) fn display_edges(&self) -> Result<(Vec<[f32; 3]>, Vec<String>)> {
+        let vertices: BTreeMap<_, _> = self.0.vertices.iter()
+            .map(|vertex| (vertex.id.as_str(), vertex.point)).collect();
+        let mut segments = Vec::with_capacity(2 * self.0.edges.len());
+        let mut owners = Vec::with_capacity(self.0.edges.len());
+        for edge in &self.0.edges {
+            for id in [&edge.start, &edge.end] {
+                let point = vertices.get(id.as_str()).ok_or(InvalidShell)?;
+                let rendered = point.map(|coordinate| coordinate as f32);
+                if !rendered.iter().all(|coordinate| coordinate.is_finite()) {
+                    return Err(PrecisionLoss);
+                }
+                segments.push(rendered);
+            }
+            if segments[segments.len() - 2] == segments[segments.len() - 1] {
+                return Err(PrecisionLoss);
+            }
+            owners.push(edge.id.clone());
+        }
+        Ok((segments, owners))
+    }
+
     fn display_and_faces(&self) -> Result<(PlacedDisplay, Vec<validate::FaceView<'_>>)> {
         self.verify(|t, owners, faces| {
             let (local_mesh, mut triangle_face_ids) = t.tessellate()?;

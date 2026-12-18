@@ -26,6 +26,7 @@ handles = ["dep:serde_json"]
 session-probe = ["handles"]
 
 [dev-dependencies]
+serde_json = "1"
 tomo-geom = { path = "../tomo-geom" }
 
 [[example]]

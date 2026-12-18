@@ -8,6 +8,9 @@
 //! no external CAD application integration or fallback: formats without a
 //! native Rust importer are rejected with an error.
 
+mod kernel_session_host;
+mod legacy_kernel_dispatch;
+
 use std::path::{Path, PathBuf};
 
 use tomo_blueprint::{
@@ -17,13 +20,39 @@ use tomo_geom::drafting_r6::{export_make2d_svg, make_2d_projection, Make2DView};
 use tomo_geom::{io, try_push_pull_face_region, shrink_wrap_meshes, Curve, TriMesh};
 
 #[tauri::command]
+fn kernel_session_command(
+    request: String,
+    host: tauri::State<'_, kernel_session_host::NativeKernelSession>,
+) -> Result<String, String> {
+    host.dispatch(&request)
+}
+
+#[tauri::command]
 fn body_command(input: String) -> String {
-    tomo_nurbs::brep::body_command_json(&input)
+    legacy_kernel_dispatch::canonical(
+        &input,
+        tauri::is_dev(),
+        std::env::var("VITE_CANONICAL_KERNEL").ok().as_deref(),
+    )
+}
+
+#[tauri::command]
+fn body_archive_read(input: String) -> String {
+    tomo_nurbs::brep::body::BrepBody::archive_read_command_json(&input)
 }
 
 #[tauri::command]
 fn prism_command(input: String) -> String {
-    tomo_nurbs::brep::prism_command_json(&input)
+    legacy_kernel_dispatch::prism(
+        &input,
+        tauri::is_dev(),
+        std::env::var("VITE_PRISM_WASM").ok().as_deref(),
+    )
+}
+
+#[tauri::command]
+fn prism_archive_read(input: String) -> String {
+    tomo_nurbs::brep::prism_archive_read_json(&input)
 }
 
 /// Resolve an export destination requested by the frontend.
@@ -420,12 +449,16 @@ fn cad_export_skp(
 
 pub fn run() {
     tauri::Builder::default()
+        .manage(kernel_session_host::NativeKernelSession::default())
         .invoke_handler(tauri::generate_handler![
             get_catalog,
             get_presets,
             evaluate_blueprint,
             prism_command,
+            prism_archive_read,
             body_command,
+            body_archive_read,
+            kernel_session_command,
             export_step,
             export_iges,
             export_obj,

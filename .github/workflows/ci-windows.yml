@@ -12,8 +12,13 @@ jobs:
     steps:
       - uses: actions/checkout@v4
 
-      - name: Setup Rust
+      - name: Setup Rust with browser WASM target
         uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: wasm32-unknown-unknown
+
+      - name: Install locked wasm-bindgen CLI
+        run: cargo install wasm-bindgen-cli --version "=0.2.130" --locked
 
       - name: Setup Node.js
         uses: actions/setup-node@v4

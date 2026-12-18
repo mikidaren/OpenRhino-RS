@@ -13,6 +13,12 @@ mod profile;
 
 const VERSION: u32 = 1;
 const UNIT: &str = "m";
+const MAX_PRISM_INPUT: usize = 1024 * 1024;
+
+#[derive(Deserialize)]
+struct Header {
+    version: u32,
+}
 
 #[derive(Deserialize)]
 struct Request<C> {
@@ -153,15 +159,11 @@ fn execute(input: &str) -> Result<Success, Rejection> {
 /// requires a rigid placement; v3 is a local linear profile, v4 has one opening.
 /// A body must pass its version-specific certificate. No implicit upgrades.
 pub fn prism_command_json(input: &str) -> String {
-    #[derive(Deserialize)]
-    struct Header {
-        version: u32,
-    }
     let failure = |version, error: Rejection| {
         json!({"version":version,"unit":UNIT,"ok":false,"error":error}).to_string()
     };
     // A saved 128-sided profile includes two cap trims and 128 B-Rep walls.
-    if input.len() > 1024 * 1024 || !input.trim_start().starts_with('{') {
+    if input.len() > MAX_PRISM_INPUT || !input.trim_start().starts_with('{') {
         return failure(VERSION, Rejection::InvalidRequest);
     }
     let Ok(Header { version }) = serde_json::from_str(input) else {
@@ -183,6 +185,42 @@ pub fn prism_command_json(input: &str) -> String {
         Ok(Err(_)) => failure(version, PrismError::PrecisionLoss.into()),
         Err(error) => failure(version, error),
     }
+}
+
+/// Decode an issued legacy Prism body without giving the caller edit authority.
+pub fn prism_archive_read_json(input: &str) -> String {
+    #[derive(Deserialize)]
+    #[serde(rename_all = "camelCase")]
+    enum ArchiveOp {
+        Read,
+    }
+    #[derive(Deserialize)]
+    #[serde(deny_unknown_fields)]
+    struct ArchiveRead {
+        #[serde(rename = "version")]
+        _version: u32,
+        #[serde(rename = "unit")]
+        _unit: String,
+        #[serde(rename = "op")]
+        _op: ArchiveOp,
+        #[serde(rename = "body")]
+        _body: serde::de::IgnoredAny,
+    }
+
+    let failure = |version| {
+        json!({"version":version,"unit":UNIT,"ok":false,"error":Rejection::InvalidRequest})
+            .to_string()
+    };
+    if input.len() > MAX_PRISM_INPUT || !input.trim_start().starts_with('{') {
+        return failure(VERSION);
+    }
+    if serde_json::from_str::<ArchiveRead>(input).is_err() {
+        let version = serde_json::from_str::<Header>(input).map_or(VERSION, |h| h.version);
+        return failure(version);
+    }
+    // Preserve the original bytes: the version-specific decoder/certificate
+    // rejects duplicate body fields and regenerates the trusted display DTO.
+    prism_command_json(input)
 }
 
 #[cfg(test)]
