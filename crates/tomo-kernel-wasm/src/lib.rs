@@ -38,3 +38,18 @@ pub fn session_command(input: &str) -> String {
         tomo_nurbs::kernel_session::run_session_command(&mut session.borrow_mut(), input)
     })
 }
+
+mod profile_v2;
+mod session_v2_checkpoint;
+pub mod session_v2;
+thread_local! {
+    static LIVE_SESSION_V2: std::cell::RefCell<session_v2::KernelDocumentRegistryV2> =
+        std::cell::RefCell::new(session_v2::KernelDocumentRegistryV2::default());
+}
+
+#[cfg_attr(target_arch = "wasm32", wasm_bindgen::prelude::wasm_bindgen)]
+pub fn session_command_v2(input: &str) -> String {
+    LIVE_SESSION_V2.with(|session| {
+        session_v2::run_session_command_v2(&mut session.borrow_mut(), input)
+    })
+}

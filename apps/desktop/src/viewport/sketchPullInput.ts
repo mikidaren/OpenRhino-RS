@@ -7,6 +7,7 @@ import { sketchRectangleOffsetProjection } from "./sketchRectangleProjection";
 import type { Vec3 } from "../types/blueprint";
 import type { RectangleRim } from "./rectanglePencilRim";
 import type { PointerOwner } from "./pointerOwner";
+import type { KernelDisplayPickV2, KernelRenderCacheV2 } from "../app/kernelReadProjectionV2";
 
 type Tool = NonNullable<ReturnType<typeof armSketchPushPull>>;
 type Sample = ReturnType<Tool["preview"]>;
@@ -29,6 +30,15 @@ export interface SketchExactPullLease {
   confirm(receipt:RectangleRegionReceipt):Promise<boolean>;
   cancel():void;
 }
+export type SketchPullV2Receipt = Readonly<{cache:KernelRenderCacheV2;distance:number}>;
+export interface SketchPullV2Lease {
+  readonly closed: boolean;
+  preview(distance:number|null):Promise<SketchPullV2Receipt|undefined>;
+  markRendered(receipt:SketchPullV2Receipt):boolean;
+  confirm(receipt:SketchPullV2Receipt):Promise<boolean>;
+  cancel():void;
+}
+type ExactFrontV2 = {kind:"claimed"} | {kind:"face";pick:KernelDisplayPickV2;point:Vector3;normal:Vector3};
 type RectangleRegionPick = {kind:"ordinary"|"denied"} | {kind:"editable"; tool:ArmedRectangleRegion};
 
 export type SketchPullHost = {
@@ -38,6 +48,8 @@ export type SketchPullHost = {
   registryScope?():"exclusive"|"mixed"|undefined;
   hitOwner?(source:TriMeshData):"ordinary"|"exact"|"denied";
   beginExact?(viewReady:boolean):boolean;
+  beginV2?(viewReady:boolean):boolean;
+  exactV2Target?(pick:KernelDisplayPickV2,viewCurrent:()=>boolean):SketchPullV2Lease|undefined;
   exactTarget?(face:SubObjectSelection,source:TriMeshData,viewCurrent:()=>boolean):SketchExactPullLease|undefined;
   rectangleRegion?(source:TriMeshData,triangle:number,operation:RegionOperation):RectangleRegionPick;
   rectangleRim?(source:TriMeshData):RectangleRim|undefined;
@@ -49,6 +61,9 @@ type View = {
   key(starting?: boolean): string;
   ray(p: Point): Ray | undefined;
   pick(p: Point): {face: SubObjectSelection; source: TriMeshData} | undefined;
+  frameV2?():object|undefined;
+  pickV2?(p:Point):ExactFrontV2|undefined;
+  paintV2?(receipt:SketchPullV2Receipt,rendered:()=>void):void;
   front?(p: Point): {kind:"denied"} | {kind:"bound";source:TriMeshData;triangle:number} | undefined;
   region?(source:TriMeshData,triangle:number,operation:RegionOperation): RectangleRegionPick;
   paint(source: TriMeshData, mesh: TriMeshData, rendered: () => void): void;
@@ -104,9 +119,10 @@ export function sameSketchPullView(captured: string, current: string): boolean {
 // key mapping: P in the command bar still belongs to the command parser.
 export function installSketchPull(canvas: HTMLCanvasElement, view: View) {
   let exact=false, exactConfirming=false;
-  let exactRegion:SketchExactPullLease|undefined;
+  let exactRegion:SketchExactPullLease|undefined, exactV2:SketchPullV2Lease|undefined;
+  let v2Ready=false,v2Displayed:SketchPullV2Receipt|undefined,pressV2Frame:object|undefined;
   let tool: Tool | undefined, region:ArmedRectangleRegion|undefined, mode:RegionOperation|undefined, press: PointerEvent | undefined, frame = 0;
-  let target: { face?: SubObjectSelection; source: TriMeshData; start: Point; distance: (r:Ray)=>number|null; key: string } | undefined;
+  let target: { face?: SubObjectSelection; source?: TriMeshData; v2?: {bodyId:string;frame:object}; start: Point; distance: (r:Ray)=>number|null; key: string } | undefined;
   let pending: Point | undefined, sampled: Point | undefined, displayed: Sample;
   let regionDisplayed:RectangleRegionReceipt|undefined;
   let swallowDoubleClick = false, consumedEnter = false, dragged = false;
@@ -120,8 +136,9 @@ export function installSketchPull(canvas: HTMLCanvasElement, view: View) {
 
   function end() {
     if (!mode) return;
-    tool?.cancel();region?.cancel();exactRegion?.cancel();
-    exactRegion=undefined;exact=exactConfirming=false;
+    tool?.cancel();region?.cancel();exactRegion?.cancel();exactV2?.cancel();
+    exactRegion=exactV2=v2Displayed=pressV2Frame=undefined;
+    exact=exactConfirming=v2Ready=false;
     tool=region=mode=regionDisplayed=undefined;
     cancelAnimationFrame(frame);
     paintLease.invalidate();
@@ -139,7 +156,8 @@ export function installSketchPull(canvas: HTMLCanvasElement, view: View) {
   function current() {
     if (!mode) return false;
     const key = view.key();
-    if (!key || exactRegion?.closed || region?.closed || (!region && tool?.phase === "closed") || (target && !sameSketchPullView(target.key, key))) {
+    if (!key || exactRegion?.closed || exactV2?.closed || region?.closed || (!region && tool?.phase === "closed") ||
+        (target && !sameSketchPullView(target.key, key)) || (target?.v2 && target.v2.frame!==view.frameV2?.())) {
       end();
       return false;
     }
@@ -147,7 +165,16 @@ export function installSketchPull(canvas: HTMLCanvasElement, view: View) {
   }
   function confirm() {
     if (!current() || pending || numericDirty) return;
-    if(exactRegion) {
+    if(exactV2) {
+      if(!v2Displayed||exactConfirming)return;
+      const owned=exactV2;
+      exactConfirming=true;
+      void owned.confirm(v2Displayed).then(ok=>{
+        if(exactV2!==owned)return;
+        if(ok)exactV2=undefined;
+        end();
+      },()=>{if(exactV2===owned)end();});
+    } else if(exactRegion) {
       if(!regionDisplayed||exactConfirming)return;
       const owned=exactRegion;
       exactConfirming=true;
@@ -159,11 +186,33 @@ export function installSketchPull(canvas: HTMLCanvasElement, view: View) {
     } else if(displayed&&tool?.confirm(displayed))end();
   }
   function paint(distance:number|null, typed:boolean) {
-    if(!target||(!region&&!tool&&!exactRegion)||exactConfirming)return;
+    if(!target||(!region&&!tool&&!exactRegion&&!exactV2)||exactConfirming)return;
     const valid=paintLease.begin(), selectedRegion=region;
+    const selectedV2=exactV2;
+    if(selectedV2) {
+      const bodyId=target.v2?.bodyId;
+      v2Displayed=undefined;
+      view.clear();
+      void selectedV2.preview(distance).then(sample=>{
+        if(!valid()||pending||numericDirty||!current()||exactV2!==selectedV2)return;
+        if(!sample||sample.cache.bodyId!==bodyId||!Number.isFinite(sample.distance)||sample.distance!==distance) {
+          if(distance!==null)view.hint("This exact face cannot be pulled by that distance · Esc cancels",
+            "此精确面不支持该推拉距离 · Esc 取消");
+          else distanceHint();
+          return;
+        }
+        view.paintV2?.(sample,()=>{
+          if(!valid()||pending||numericDirty||!current()||exactV2!==selectedV2||!selectedV2.markRendered(sample))return;
+          v2Displayed=sample;
+          view.hint("Click or Enter to confirm · Esc cancels","单击或 Enter 确认 · Esc 取消",sample.distance);
+        });
+      },()=>{if(valid()&&exactV2===selectedV2)end();});
+      return;
+    }
     const selectedExact=exactRegion;
     if(selectedExact){
       const source=target.source;
+      if(!source)return;
       regionDisplayed=undefined;
       view.clear();
       void selectedExact.preview(distance).then(sample=>{
@@ -191,6 +240,7 @@ export function installSketchPull(canvas: HTMLCanvasElement, view: View) {
       else distanceHint();
       return;
     }
+    if(!target.source)return;
     view.paint(target.source,mesh,()=>{
       if(!valid()||pending||numericDirty||!current())return;
       if(selectedRegion) {
@@ -229,14 +279,16 @@ export function installSketchPull(canvas: HTMLCanvasElement, view: View) {
       frame=requestAnimationFrame(tick);return true;
     }
     if (!host) return false;
-    if(host.registryScope?.()==="exclusive") {
+    const ready=!!view.key(true);
+    v2Ready=!!(view.pickV2&&view.frameV2?.()&&host.beginV2?.(ready));
+    if(host.registryScope?.()==="exclusive"&&!v2Ready) {
       if(!host.beginExact?.(!!view.key(true)))return true;
       mode="centerPull";exact=true;
       view.hint("Pick the top of an exact box · Esc cancels","拾取精确盒体的顶面 · Esc 取消");
       frame=requestAnimationFrame(tick);return true;
     }
-    tool = host.begin(!!view.key(true));
-    if (tool) {
+    tool = host.begin(ready);
+    if (tool||v2Ready) {
       mode="centerPull";
       view.hint("Pick a Pencil or rectangle face, box face or extrusion cap · Esc cancels", "选择铅笔闭合面、矩形面、盒体表面或直挤出封盖 · Esc 取消");
       frame = requestAnimationFrame(tick);
@@ -247,7 +299,7 @@ export function installSketchPull(canvas: HTMLCanvasElement, view: View) {
     if (document.activeElement !== canvas || e.defaultPrevented || isCommandImeKey(e)) return;
     if (e.key === "Enter" && e.repeat && consumedEnter) { consume(e); return; }
     consumedEnter = false;
-    const owned=tool||region||exactRegion;
+    const owned=tool||region||exactRegion||exactV2;
     if(e.key==="Shift" && owned && target && view.parseDistance) return; // allow the physical + key
     const nextNumber=owned && target && view.parseDistance && !press ? sketchPullNumericKey(numeric,e.key):undefined;
     if (e.ctrlKey || e.metaKey || e.altKey || (e.shiftKey && nextNumber===undefined)) { end(); return; }
@@ -256,16 +308,17 @@ export function installSketchPull(canvas: HTMLCanvasElement, view: View) {
       if (e.key.toLowerCase() === "p" && !e.repeat && start()) consume(e);
       return;
     }
-    if(nextNumber===undefined&&!e.repeat&&(mode==="offset"||region||exact)&&/^[fp]$/i.test(e.key)) {
+    if(nextNumber===undefined&&!e.repeat&&(mode==="offset"||region||exact||exactV2)&&/^[fp]$/i.test(e.key)) {
       end();if(start(e.key.toLowerCase()==="f"?"offset":"centerPull"))consume(e);return;
     }
-    if(nextNumber===undefined&&!e.repeat&&(mode==="offset"||region||exact)&&/^[lrcmqs]$/i.test(e.key)){end();return;}
+    if(nextNumber===undefined&&!e.repeat&&(mode==="offset"||region||exact||exactV2)&&/^[lrcmqs]$/i.test(e.key)){end();return;}
     consume(e);
     if (e.repeat || (exactConfirming && e.key!=="Escape" && e.key!==" ")) return;
     if(nextNumber!==undefined) {
       numeric=nextNumber;
-      numericDirty=true;pending=sampled=displayed=regionDisplayed=undefined;
-      paintLease.invalidate();view.clear();tool?.preview(null);region?.preview(null);void exactRegion?.preview(null);
+      numericDirty=true;pending=sampled=displayed=regionDisplayed=v2Displayed=undefined;
+      paintLease.invalidate();view.clear();tool?.preview(null);region?.preview(null);
+      void exactRegion?.preview(null);void exactV2?.preview(null).catch(()=>{});
       if(numeric)view.hint(`Height: ${numeric} · updating preview`,`高度：${numeric} · 正在更新预览`);
       else distanceHint();
       return;
@@ -282,6 +335,7 @@ export function installSketchPull(canvas: HTMLCanvasElement, view: View) {
     if (!current() || !view.owner.begin("picking", e.pointerId)) return;
     dragged = false;
     press = e;
+    pressV2Frame=view.frameV2?.();
     canvas.setPointerCapture(e.pointerId);
   }
   function move(e: PointerEvent) {
@@ -291,9 +345,10 @@ export function installSketchPull(canvas: HTMLCanvasElement, view: View) {
         if (target) {
           // Dragging is not confirmation. Revoke the old receipt even
           // when the pointer returns to its starting pixel before release.
-          pending=sampled=displayed=regionDisplayed=undefined;
+          pending=sampled=displayed=regionDisplayed=v2Displayed=undefined;
           paintLease.invalidate();numericDirty=Boolean(numeric);
           tool?.preview(null);region?.preview(null);void exactRegion?.preview(null);
+          void exactV2?.preview(null).catch(()=>{});
           view.clear();
           view.hint("Move to preview again · Esc cancels", "移动鼠标重新预览 · Esc 取消");
         }
@@ -302,21 +357,39 @@ export function installSketchPull(canvas: HTMLCanvasElement, view: View) {
     }
     if (!mode || !target || numeric || exactConfirming || (sampled && !pending && delta(e,sampled) === 0)) return;
     consume(e);
-    displayed=regionDisplayed=undefined;
+    displayed=regionDisplayed=v2Displayed=undefined;
     paintLease.invalidate();pending=e;
   }
   function up(e: PointerEvent) {
     if (!press || press.pointerId !== e.pointerId) return;
     consume(e);
-    const start = press;
-    press = undefined;
+    const start = press,downV2Frame=pressV2Frame;
+    press = pressV2Frame = undefined;
     if (!view.owner.end("canvas", e.pointerId) || !current() || e.button !== 0 || dragged || delta(start,e) >= 4) return;
+    if(downV2Frame!==view.frameV2?.())return;
     swallowDoubleClick = true;
     if (target) {
       if (sampled && delta(sampled, e) < 2) confirm();
       return;
     }
     const ray=view.ray(e),host=view.host();
+    const exactHit=mode==="centerPull"?view.pickV2?.(e):undefined;
+    if(exactHit) {
+      if(v2Ready&&downV2Frame&&exactHit.kind==="face"&&ray) {
+        const key=view.key(),bodyId=exactHit.pick.bodyId;
+        const distance=pullProjection({normal:exactHit.normal.toArray(),centroid:exactHit.point.toArray()},ray,!!view.parseDistance);
+        const lease=distance&&host?.exactV2Target?.(exactHit.pick,
+          ()=>mode==="centerPull"&&downV2Frame===view.frameV2?.()&&sameSketchPullView(key,view.key()));
+        if(distance&&lease){
+          tool?.cancel();tool=undefined;exactV2=lease;
+          target={v2:{bodyId,frame:downV2Frame},start:e,distance,key};
+          distanceHint();
+          return;
+        }
+      }
+      view.hint("The front exact face is not available for Push/Pull","最前方精确面当前不可推拉");
+      return;
+    }
     // Mixed documents route the same certified front hit to exactly one
     // backend. A rejected exact cap must not fall through to a mesh edit.
     let mixedHit:ReturnType<View["pick"]>;

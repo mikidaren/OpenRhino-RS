@@ -15,6 +15,7 @@ import type { CanonicalBoxInput } from "../app/rhino/canonicalBox";
 import { arcPointOnPlane, centerArcOnPlane, readCenterArcDirection } from "./centerArc";
 import { formatMeasurement, parseModelLength } from "../core/measurement";
 import { distanceReport } from "./distanceExplicit";
+import type { ExactPrimitiveFrameV2, ExactPrimitiveIntentV2 } from "../app/exactPrimitiveV2";
 
 type Pt = [number, number, number];
 
@@ -37,6 +38,7 @@ export interface SessionStepOutcome {
   newCurves?: CurveData[];
   acceptCellSelection?: boolean;
   exactToolbarBox?: CanonicalBoxInput;
+  exactPrimitiveV2?: { intent: ExactPrimitiveIntentV2; frame: ExactPrimitiveFrameV2 };
   cellEdit?: { cell:UnitCell; offsets:Pt[] };
   fillet?: FilletEdit;
   chamfer?: ChamferEdit;
@@ -255,10 +257,15 @@ function derive(s: InteractiveSessionState): Pick<InteractiveSessionState, "step
     default: return P(0, `${cmd}:`);
   }
 }
+type PrimitivePickerSession = InteractiveSessionState & { exactPrimitiveOwner?: () => boolean };
+const exactPrimitiveOwner = (s: PrimitivePickerSession) => s.exactPrimitiveOwner;
+const exactPickerCommands = new Set(["Box", "Cylinder", "Sphere", "Cone"]);
+
 function withDerived(s: InteractiveSessionState): InteractiveSessionState { return { ...s, ...derive(s) }; }
 export function startInteractiveSession(
   commandName: string, options: Record<string, string>, selectedTargetIds: string[], sourceCurve?: CurveData | null,
   facePlane?: InteractiveSessionState["facePlane"], rectanglePlane?: CPlaneState, sketchPencil = false,
+  ownsExactPrimitive?: () => boolean,
 ): InteractiveSessionState {
   const cmd = canonical(commandName);
   const merged: Record<string, string> = { ...options };
@@ -284,11 +291,12 @@ export function startInteractiveSession(
     else if (!has("NumSides")) merged.NumSides = optVal(merged, ["Sides"]) ?? "6";
     else if (!has("Sides")) merged.Sides = optVal(merged, ["NumSides"]) ?? "6";
   }
-  const base: InteractiveSessionState = {
+  const base: PrimitivePickerSession = {
     commandName: cmd, stepIndex: 0, prompt: "", options: merged, pickedPoints: [],
     pickConstraint: { kind: "cplane" }, canFinishWithEnter: false,
     selectedTargetIds: [...selectedTargetIds], sourceCurve: sourceCurve ?? null,
   };
+  if (ownsExactPrimitive && exactPickerCommands.has(cmd)) base.exactPrimitiveOwner = ownsExactPrimitive;
   if (sketchPencil && cmd === "Line") base.sketchPencil = true;
   if (facePlane && cmd === "Polyline") base.facePlane = facePlane;
   if (cmd === "Rectangle" && rectanglePlane && !sameCPlane(rectanglePlane, WORLD_TOP_CPLANE)) {
@@ -468,7 +476,47 @@ function cancelOut(logMessage: string): SessionStepOutcome { return { status: "c
 function commitOut(partial: Omit<SessionStepOutcome, "status" | "session">): SessionStepOutcome { return { status: "commit", session: null, ...partial }; }
 function continueOut(session: InteractiveSessionState, partial: Omit<SessionStepOutcome, "status" | "session"> = {}): SessionStepOutcome { return { status: "continue", session: withDerived(session), ...partial }; }
 
+function commitExactPrimitive(
+  s: InteractiveSessionState, pts: Pt[], owned: () => boolean,
+): SessionStepOutcome {
+  const cmd = canonical(s.commandName);
+  const [p0, p1, p2] = pts;
+  const valid = (n: number) => Number.isFinite(n) && n > 1e-12;
+  const rejected = () => cancelOut(`${cmd}: invalid or stale exact placement. No geometry was created.`);
+  try { if (!owned()) return rejected(); } catch { return rejected(); }
+  if (!p0 || !p1 || !pts.every(p => p.every(Number.isFinite))) return rejected();
+  const finish = (intent: ExactPrimitiveIntentV2, origin: Pt, reverse = false) =>
+    origin.every(Number.isFinite) ? commitOut({ exactPrimitiveV2: { intent, frame: {
+      origin: vec(origin), x_axis: vec([1, 0, 0]), y_axis: vec([0, reverse ? -1 : 1, 0]),
+      normal: vec([0, 0, reverse ? -1 : 1]),
+    } } }) : rejected();
+  if (cmd === "Sphere") {
+    const radius = dist(p0, p1);
+    return valid(radius) ? finish({kind: cmd, radius}, p0) : rejected();
+  }
+  if (!p2) return rejected();
+  const signedHeight = p2[2] - p0[2];
+  const height = Math.abs(signedHeight);
+  if (!valid(height)) return rejected();
+  if (cmd === "Box") {
+    const {w: width, d: depth, cx, cy} = rectCorners(p0, p1, centerYes(s));
+    if (!(valid(width) && valid(depth)) || Math.abs(p0[2] - p1[2]) > 1e-8) return rejected();
+    return finish({kind: cmd, anchor: "bottomCenter", width, depth, height}, [cx, cy, Math.min(p0[2], p2[2])]);
+  }
+  if (cmd === "Cone" || cmd === "Cylinder") {
+    const radius = distXY(p0, p1);
+    if (!valid(radius)) return rejected();
+    // A signed Cone keeps the picked base and points its apex along the drag.
+    return cmd === "Cone"
+      ? finish({kind: cmd, radius, height}, p0, signedHeight < 0)
+      : finish({kind: cmd, radius, height}, [p0[0], p0[1], Math.min(p0[2], p2[2])]);
+  }
+  return rejected();
+}
+
 function commitFromPoints(s: InteractiveSessionState, pts: Pt[], layer: string, units: RhinoUnitSystem = "m"): SessionStepOutcome {
+  const owner = exactPrimitiveOwner(s);
+  if (owner) return commitExactPrimitive(s, pts, owner);
   const cmd = canonical(s.commandName); const cen = centerYes(s);
   const p0 = pts[0] as Pt; const p1 = pts[1] as Pt; const p2 = pts[2] as Pt;
   switch (cmd) {
@@ -628,7 +676,7 @@ export function isDefaultCommitPrimitiveCommand(commandName: string): boolean {
 }
 
 export function shouldCommitDefaultOnEmptyEnter(session: InteractiveSessionState): boolean {
-  return !session.exactToolbarBox && session.pickedPoints.length === 0 && isDefaultCommitPrimitiveCommand(session.commandName);
+  return !exactPrimitiveOwner(session) && !session.exactToolbarBox && session.pickedPoints.length === 0 && isDefaultCommitPrimitiveCommand(session.commandName);
 }
 
 function optPositiveNum(s: InteractiveSessionState, keys: string[], fallback: number): number {
@@ -676,6 +724,7 @@ export function commitDefaultPrimitive(
   session: InteractiveSessionState,
   activeLayer: string,
 ): SessionStepOutcome {
+  if (exactPrimitiveOwner(session)) return cancelOut(`${session.commandName}: pick the exact primitive dimensions first.`);
   const cmd = canonical(session.commandName);
   const center = optCenterPt(session);
   switch (cmd) {
@@ -1370,7 +1419,7 @@ export function applyInteractiveTextInput(
   if (session.filletLines || session.filletPick) return changeFillet(session, text, units);
   const lower = text.toLowerCase();
   const cmd = canonical(session.commandName);
-  if (session.exactToolbarBox && (session.pickConstraint.kind!=="height" || !NUM_RE.test(text)))
+  if (!exactPrimitiveOwner(session) && session.exactToolbarBox && (session.pickConstraint.kind!=="height" || !NUM_RE.test(text)))
     return continueOut(session,{logMessage:"Exact Box: pick two corners, then click or type a signed height in metres."});
 
   if(cmd==="ArcCenter"&&/^(?:direction\s*=|cw$|ccw$)/i.test(text)){

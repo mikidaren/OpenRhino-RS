@@ -776,7 +776,7 @@ export function usesLineCPlane(preset: CameraPreset, session: InteractiveSession
 }
 
 export function commandDrawingFrame(preset: CameraPreset, session: InteractiveSessionState, cp?: CPlaneState) {
-  return session.centerArcPlane ?? session.rectanglePlane ?? (usesLineCPlane(preset,session,cp) ? cp : undefined);
+  return session.viewportPointFrame?.plane ?? session.centerArcPlane ?? session.rectanglePlane ?? (usesLineCPlane(preset,session,cp) ? cp : undefined);
 }
 
 /** Shift temporarily inverts Ortho without changing the saved modeling aid. */

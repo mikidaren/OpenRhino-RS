@@ -1,0 +1,401 @@
+import { describe, expect, it } from "vitest";
+import { createExactAuthoringV2, type ExactAuthoringLeaseV2 } from "./exactAuthoringV2";
+import type { KernelSessionV2TransportReceipt } from "../api/kernelSessionV2";
+
+const id = "exact-incarnation";
+function setup() {
+  const sent: Record<string, unknown>[] = [];
+  let revision = 0;
+  let held = false, admitted = true, releases = 0;
+  let published: ExactAuthoringLeaseV2 | undefined;
+  let failure: "unknown" | "read" | "refused" | "projection" | "unchanged" | "unexpectedStepWrite" | "unexpectedMeasurementWrite" | "invalidMeasurement" | undefined;
+  const controller = createExactAuthoringV2({
+    documentId: id, chordTolerance: 0.001,
+    client: { send: async (input): Promise<KernelSessionV2TransportReceipt> => {
+      const r = JSON.parse(input);
+      sent.push(r);
+      const raw = (data: unknown): KernelSessionV2TransportReceipt => ({kind:"reply",output:JSON.stringify(data)});
+      const frame = () => ({protocolVersion:2,documentId:id,revision});
+      if (r.op === "execute" || r.op === "extrude_profile" || r.op === "loft_sections") {
+        if (failure === "unknown") return {kind:"transportError",code:"timedOut",uncertain:true};
+        if (failure === "refused") return raw({...frame(),ok:false,error:{code:"unsupported"}});
+        if (r.command?.type === "export_step" && failure !== "unexpectedStepWrite")
+          return raw({...frame(),ok:true,result:{op:r.op,reply:{base_revision:revision,revision,
+            output:{kind:"step",text:"ISO-10303-21;\nEND-ISO-10303-21;\n"}}}});
+        if (r.command?.type === "mass_properties" || r.command?.type === "distance") {
+          const base_revision=revision;
+          if(failure==="unexpectedMeasurementWrite")revision++;
+          const output=failure==="invalidMeasurement"?{kind:"unchanged"}:r.command.type==="distance"?{kind:"distance",metres:13}:
+            {kind:"mass_properties",value:{area:52,volume:24,centroid:{x:1,y:1.5,z:2},
+              bounds_min:{x:0,y:0,z:0},bounds_max:{x:2,y:3,z:4}}};
+          return raw({...frame(),ok:true,result:{op:r.op,reply:{base_revision,revision,output}}});
+        }
+        if (failure === "unchanged")
+          return raw({...frame(),ok:true,result:{op:r.op,reply:{base_revision:revision,revision,output:{kind:"unchanged"}}}});
+        const base_revision = revision++;
+        return raw({...frame(),ok:true,result:{op:r.op,reply:{base_revision,revision}}});
+      }
+      if (r.op === "checkpoint") {
+        if (failure === "unknown") return {kind:"transportError",code:"timedOut",uncertain:true};
+        return raw({...frame(),ok:true,result:{op:r.op,archive:"opaque-rust-archive"}});
+      }
+      if (r.op === "read" && failure === "read") return {kind:"transportError",code:"timedOut",uncertain:true};
+      return raw({...frame(),ok:true,result:{op:r.op,views:[]}});
+    } },
+    project: (_reply, lease) => failure === "projection" ? undefined : lease,
+    publish: (projection, lease) => {
+      if (projection !== lease) return false;
+      published = lease;
+      return true;
+    },
+    leaseOwner: {
+      current: () => published,
+      holdAuthoring: () => { if(!admitted)return false; held = true; return true; },
+      releaseAuthoring: () => { held = false; releases++; },
+    },
+  });
+  return {controller,sent,deny:()=>{admitted=false;},releases:()=>releases,held:()=>held,published:()=>published,setPublished:(lease:ExactAuthoringLeaseV2)=>{published=lease;revision=lease.revision;},fail:(f:typeof failure)=>{failure=f;}};
+}
+
+describe("v2 authoritative document host",()=>{
+  it("reads and publishes full committed snapshots only, under compare-and-swap",async()=>{
+    const t=setup(), c=t.controller;
+    expect(c.canSave()).toBe(false);
+    expect(await c.open()).toMatchObject({kind:"published",revision:0});
+    expect(c.canSave()).toBe(true);
+    const lease=t.published()!;
+    const writing=c.execute(lease,{type:"box"});
+    expect(c.canSave()).toBe(false);
+    expect(c.canOpenAnother()).toBe(false);
+    expect(t.held()).toBe(true);
+    expect(await c.execute(lease,{type:"sphere"})).toMatchObject({kind:"rejected",code:"busy"});
+    expect(await writing).toMatchObject({kind:"published",revision:1});
+    expect(t.held()).toBe(false);
+    expect(await c.execute(lease,{type:"box"})).toMatchObject({kind:"rejected",code:"staleRevision"});
+    expect(t.sent.map(({op,expectedRevision})=>[op,expectedRevision])).toEqual([
+      ["open",undefined],["read",0],["execute",0],["read",1],
+    ]);
+  });
+
+  it.each(["read","projection","unknown"] as const)("quarantines a %s fault after a dispatched write",async(f)=>{
+    const t=setup(), c=t.controller;
+    await c.open();
+    t.fail(f);
+    expect(await c.execute(t.published()!,{type:"box"})).toMatchObject({
+      kind:"quarantined",write:f==="unknown"?"unknown":"committed",revision:f==="unknown"?0:1,
+    });
+    expect(t.published()?.revision).toBe(0);
+    expect(c.canSave()).toBe(false);
+    expect(c.canOpenAnother()).toBe(false);
+    expect(t.held()).toBe(true);
+  });
+
+  it("does not quarantine a definitive Rust refusal on the known revision",async()=>{
+    const t=setup(), c=t.controller;
+    await c.open();
+    t.fail("refused");
+    expect(await c.execute(t.published()!,{type:"box"})).toMatchObject({kind:"rejected",code:"unsupported"});
+    expect(t.published()?.revision).toBe(0);
+    expect(t.held()).toBe(false);
+    expect(c.canSave()).toBe(true);
+  });
+
+  it("closes once without reusing the incarnation",async()=>{
+    const t=setup(), c=t.controller;
+    await c.open();
+    expect(await c.close()).toMatchObject({kind:"closed"});
+    expect(c.canSave()).toBe(false);
+    expect(c.canOpenAnother()).toBe(true);
+    expect(await c.open()).toMatchObject({kind:"rejected",code:"alreadyUsed"});
+    expect(t.sent.map(r=>r.op)).toEqual(["open","read","close"]);
+  });
+});
+
+describe("v2 recovered authority paths",()=>{
+  const detached = (current=()=>true) => {
+    let retired=0;
+    const candidate={documentId:id,revision:12,projection:{documentId:id,revision:12},
+      current,retire:async()=>{retired++;}};
+    return {candidate,retired:()=>retired};
+  };
+  it("atomically adopts a detached candidate, never issues a second Open, then edits at its revision",async()=>{
+    const t=setup(), c=t.controller, staged=detached();
+    const cold=c.stageOpen(async()=>staged.candidate,(candidate,lease)=>{
+      expect(candidate).toBe(staged.candidate);
+      t.setPublished(lease); return true;
+    });
+    expect(await c.open()).toMatchObject({kind:"rejected",code:"busy"});
+    expect(await cold).toMatchObject({kind:"published",revision:12});
+    expect(staged.retired()).toBe(0);
+    expect(t.sent).toEqual([]);
+    expect(await c.extrudeProfile(t.published()!,{bodyId:"curved-profile"})).toMatchObject({kind:"published",revision:13});
+    expect(await c.loftSections(t.published()!,{bodyId:"rational-roof"})).toMatchObject({kind:"published",revision:14});
+    expect(t.sent).toMatchObject([
+      {op:"extrude_profile",expectedRevision:12,profile:{bodyId:"curved-profile"}},
+      {op:"read",expectedRevision:13},
+      {op:"loft_sections",expectedRevision:13,loft:{bodyId:"rational-roof"}},
+      {op:"read",expectedRevision:14},
+    ]);
+  });
+  it("retires a valid rejected or stale detached candidate, never a foreign owner",async()=>{
+    for(const stillCurrent of [true,false]){
+      const t=setup(), staged=detached(()=>stillCurrent);
+      expect(await t.controller.stageOpen(async()=>staged.candidate,()=>false)).toMatchObject({kind:"rejected"});
+      expect(staged.retired()).toBe(1);
+      expect(t.published()).toBeUndefined();
+    }
+    const t=setup(),d=detached();
+    expect(await t.controller.stageOpen(async()=>({...d.candidate,documentId:"different-document"}),()=>false))
+      .toMatchObject({kind:"rejected"});
+    expect(d.retired()).toBe(0);
+  });
+  it("serializes save preparation under the exact revision without moving it",async()=>{
+    const t=setup(),c=t.controller;
+    await c.open();
+    const saved=c.checkpoint(t.published()!,async(lease,current,port)=>{
+      expect(current()).toBe(true);
+      const input=JSON.stringify({protocolVersion:2,op:"checkpoint",...lease,revision:undefined,expectedRevision:lease.revision});
+      const raw=await port(input);
+      expect(JSON.parse(raw).result.archive).toBe("opaque-rust-archive");
+      return {text:"framed project",current};
+    });
+    expect(c.canSave()).toBe(false);
+    expect(await c.execute(t.published()!,{type:"box"})).toMatchObject({kind:"rejected",code:"busy"});
+    const receipt=await saved;
+    expect(receipt).toMatchObject({kind:"checkpoint",revision:0,prepared:{text:"framed project"}});
+    if(receipt.kind!=="checkpoint")throw Error("missing checkpoint");
+    expect(receipt.prepared.current()).toBe(true);
+    await c.execute(t.published()!,{type:"box"});
+    expect(receipt.prepared.current()).toBe(false);
+  });
+  it("does not permit a save helper to smuggle a mutation; quarantines transport uncertainty",async()=>{
+    const t=setup(),c=t.controller;
+    await c.open();
+    expect(await c.checkpoint(t.published()!,async(_lease,_current,port)=>port(JSON.stringify({
+      op:"execute",documentId:id,expectedRevision:0,command:{type:"box"},
+    })))).toMatchObject({kind:"rejected"});
+    expect(t.sent.map(r=>r.op)).toEqual(["open","read"]);
+    expect(c.canSave()).toBe(true);
+    t.fail("unknown");
+    expect(await c.checkpoint(t.published()!,async(lease,_current,port)=>port(JSON.stringify({
+      protocolVersion:2,op:"checkpoint",documentId:lease.documentId,expectedRevision:lease.revision,
+    })))).toMatchObject({kind:"quarantined",write:"none",revision:0});
+    expect(t.held()).toBe(true);
+    expect(c.canSave()).toBe(false);
+  });
+});
+describe("v2 Store mutation admission and read-only receipts",()=>{
+  it("does not dispatch, release, or quarantine if Store denies mutation admission",async()=>{
+    const t=setup(), c=t.controller;
+    await c.open();
+    t.deny();
+    expect(await c.execute(t.published()!,{type:"box"})).toEqual({kind:"rejected",code:"busy"});
+    expect(await c.extrudeProfile(t.published()!,{bodyId:"test"})).toEqual({kind:"rejected",code:"busy"});
+    expect(t.sent.map(r=>r.op)).toEqual(["open","read"]);
+    expect(t.releases()).toBe(0);
+    expect(c.canSave()).toBe(true);
+  });
+  it("keeps an unchanged Rust write at the published revision without read, Store accept or quarantine",async()=>{
+    const t=setup(), c=t.controller;
+    await c.open();
+    t.fail("unchanged");
+    expect(await c.execute(t.published()!,{type:"box"})).toEqual({kind:"unchanged",revision:0});
+    expect(t.sent.map(r=>r.op)).toEqual(["open","read","execute"]);
+    expect(t.releases()).toBe(1);
+    expect(c.canSave()).toBe(true);
+  });
+  it("exports STEP from a typed read-only reply without hold, publication, or extra read",async()=>{
+    const t=setup(), c=t.controller;
+    await c.open();
+    t.deny();
+    expect(await c.queryStep(t.published()!,"exact-body","ap214")).toEqual({
+      kind:"step",revision:0,text:"ISO-10303-21;\nEND-ISO-10303-21;\n",
+    });
+    expect(t.sent).toMatchObject([{op:"open"},{op:"read"},{op:"execute",expectedRevision:0,
+      command:{type:"export_step",entity:"exact-body",schema:"ap214"}}]);
+    expect(t.releases()).toBe(0);
+    expect(c.canSave()).toBe(true);
+  });
+  it("refuses a correlated export that falsely reports a committed change instead of STEP bytes",async()=>{
+    const t=setup(), c=t.controller;
+    await c.open();
+    t.fail("unexpectedStepWrite");
+    expect(await c.queryStep(t.published()!,"exact-body")).toMatchObject({kind:"quarantined",write:"committed",revision:1});
+    expect(t.published()?.revision).toBe(0);
+    expect(c.canSave()).toBe(false);
+  });
+});
+
+
+function previewFixture(){
+  const sent:any[]=[];
+  let revision=0,generation=0,edits=0,held=false,view:ExactAuthoringLeaseV2|undefined;
+  let bodyAvailable=true,malformedLease=false,failCommit=false,abortCreate:AbortController|undefined;
+  const previewChanges={upserted:["wall"],removed:[]};
+  const controller=createExactAuthoringV2({
+    documentId:id,chordTolerance:.001,
+    client:{async send(input,signal){
+      const request=JSON.parse(input);sent.push(request);
+      const base=revision, reply=(result:unknown)=>({kind:"reply",output:JSON.stringify({ok:true,protocolVersion:2,documentId:id,revision,result})} as const);
+      const executed=(output:unknown)=>reply({op:"execute",reply:{base_revision:base,revision,output}});
+      if(request.op==="open"||request.op==="close")return reply({op:request.op});
+      if(request.op==="read")return reply({op:"read",views:request.previewLease
+        ?[{entityId:"wall",display:{kind:"body",status:bodyAvailable?"ready":"unavailable"}}]:[]});
+      if(request.command.type==="preview"){
+        const lease={owner:request.command.owner,session:"opaque-native",base_revision:revision,generation:++generation};
+        if(signal?.aborted)throw Error("preview must not abandon sent transient write");
+        abortCreate?.abort();
+        return executed({kind:"preview",change:previewChanges,lease:malformedLease?{...lease,base_revision:4}:lease});
+      }
+      if(request.command.type==="cancel_preview")return executed({kind:"preview_cancelled"});
+      if(request.command.type==="commit_preview"){
+        if(failCommit)return {kind:"transportError",code:"timedOut",uncertain:true};
+        revision++;edits++;return executed({kind:"edited",change:previewChanges});
+      }
+      throw Error("unexpected wire command");
+    }},
+    project:(data,lease)=>({lease,data}),
+    publish:(projection,lease)=>{if(projection.lease!==lease)return false;view=lease;return true;},
+    leaseOwner:{current:()=>view,holdAuthoring:()=>{held=true;return true;},releaseAuthoring:()=>{held=false;}},
+  });
+  return {controller,sent,expected:()=>view!,held:()=>held,edits:()=>edits,detach:()=>{view=undefined;},
+    unavailable:()=>{bodyAvailable=false;},malform:()=>{malformedLease=true;},
+    breakCommit:()=>{failCommit=true;},abortDuringCreate:(a:AbortController)=>{abortCreate=a;}};
+}
+const pull={type:"push_pull",target:{body:"wall",face:"f1"},signed_distance:.25};
+
+describe("v2 detached viewport previews",()=>{
+  it("holds authority and commits exactly one marked repaint, never publishing transient geometry",async()=>{
+    const t=previewFixture(),c=t.controller; await c.open();
+    const initial=t.expected(),p=await c.previewEdit(initial,"gesture","wall",pull);
+    if(p.kind!=="preview")throw Error("expected detached preview");
+    expect(t.expected()).toBe(initial);
+    expect(t.edits()).toBe(0);
+    expect(c.canSave()).toBe(false);
+    expect(t.held()).toBe(true);
+    expect(await c.execute(initial,{type:"undo"})).toMatchObject({kind:"rejected",code:"previewActive"});
+    expect(await c.commitPreview(initial,p.lease)).toMatchObject({kind:"rejected",code:"previewNotRendered"});
+    expect(c.markPreviewRendered(initial,{...p.lease})).toBe(false);
+    expect(c.markPreviewRendered(initial,p.lease)).toBe(true);
+    expect(await c.commitPreview(initial,p.lease)).toMatchObject({kind:"published",revision:1});
+    expect(t.edits()).toBe(1);
+    expect(t.held()).toBe(false);
+    expect(c.canSave()).toBe(true);
+    expect(t.sent[3]).toMatchObject({op:"read",entityId:"wall",expectedRevision:0,previewLease:{generation:1}});
+    expect(t.sent[5]).toMatchObject({op:"read",expectedRevision:1});
+    expect(t.sent[5]).not.toHaveProperty("previewLease");
+    expect((await c.commitPreview(initial,p.lease)).kind).toBe("rejected");
+  });
+  it("invalidates superseded and forged previews and cleanly cancels a known lease",async()=>{
+    const t=previewFixture(),c=t.controller;await c.open();
+    const initial=t.expected(),p1=await c.previewEdit(initial,"gesture","wall",pull);
+    if(p1.kind!=="preview")throw Error("expected first preview");
+    expect(c.markPreviewRendered(initial,p1.lease)).toBe(true);
+    expect(await c.previewEdit(initial,"other","wall",pull)).toMatchObject({kind:"rejected",code:"previewOwned"});
+    const p2=await c.previewEdit(initial,"gesture","wall",{...pull,signed_distance:.5});
+    if(p2.kind!=="preview")throw Error("expected latest preview");
+    expect(await c.commitPreview(initial,p1.lease)).toMatchObject({kind:"rejected",code:"stalePreview"});
+    expect(await c.cancelPreview(initial,{...p2.lease})).toMatchObject({kind:"rejected",code:"stalePreview"});
+    expect(await c.cancelPreview(initial,p2.lease)).toMatchObject({kind:"unchanged",revision:0});
+    expect(t.expected()).toBe(initial); expect(t.edits()).toBe(0);
+    expect(t.sent.slice(-1)[0]?.command).toMatchObject({type:"cancel_preview",lease:{generation:2}});
+    expect(c.canSave()).toBe(true);
+  });
+  it("cancels an unavailable repaint and a gesture aborted during the transient request",async()=>{
+    for(const scenario of ["unavailable","aborted"] as const){
+      const t=previewFixture(),c=t.controller;await c.open();
+      const signal=new AbortController();
+      if(scenario==="unavailable")t.unavailable();else t.abortDuringCreate(signal);
+      expect(await c.previewEdit(t.expected(),"gesture","wall",pull,signal.signal))
+        .toMatchObject({kind:"rejected",code:scenario==="aborted"?"cancelled":"invalidPreviewDisplay"});
+      expect(t.sent.slice(-1)[0]?.command).toMatchObject({type:"cancel_preview"});
+      expect(t.edits()).toBe(0); expect(t.expected().revision).toBe(0); expect(c.canSave()).toBe(true);
+    }
+  });
+  it("quarantines unauthorized preview wire receipts and uncertain commit without publishing",async()=>{
+    const a=previewFixture(),b=previewFixture();await a.controller.open();await b.controller.open();
+    a.malform();
+    expect(await a.controller.previewEdit(a.expected(),"gesture","wall",pull))
+      .toMatchObject({kind:"quarantined",write:"none",revision:0});
+    const p=await b.controller.previewEdit(b.expected(),"gesture","wall",pull);
+    if(p.kind!=="preview")throw Error("expected preview");
+    b.controller.markPreviewRendered(b.expected(),p.lease);
+    b.breakCommit();
+    expect(await b.controller.commitPreview(b.expected(),p.lease))
+      .toMatchObject({kind:"quarantined",write:"unknown",revision:0});
+    expect(b.expected().revision).toBe(0);
+  });
+  it("retires a trusted preview even after the owning Store detached",async()=>{
+    const t=previewFixture(),c=t.controller;await c.open();
+    const initial=t.expected(),p=await c.previewEdit(initial,"gesture","wall",pull);
+    if(p.kind!=="preview")throw Error("expected preview");
+    t.detach();
+    expect(c.markPreviewRendered(initial,p.lease)).toBe(false);
+    expect(await c.cancelPreview(initial,p.lease)).toMatchObject({kind:"unchanged",revision:0});
+    expect(t.sent.slice(-1)[0]?.command).toMatchObject({type:"cancel_preview"});
+    expect(t.edits()).toBe(0);
+  });
+  it("refuses a direct generic Preview command",async()=>{
+    const t=previewFixture(),c=t.controller;await c.open();
+    const count=t.sent.length;
+    expect(await c.execute(t.expected(),{type:"preview",owner:"gesture",base_revision:0,edit:pull}))
+      .toMatchObject({kind:"rejected",code:"previewApiRequired"});
+    expect(t.sent).toHaveLength(count);
+  });
+});
+
+describe("v2 exact read-only measurement authority",()=>{
+  const intent={kind:"body",metric:"area",entityId:"analytic"} as const;
+  it("queries one exact body and exact points without publishing or holding an edit lease",async()=>{
+    const t=setup(), c=t.controller;
+    await c.open();
+    const lease=t.published()!, before=t.releases();
+    const measuring=c.queryMeasurement(lease,intent);
+    expect(t.held()).toBe(false);
+    expect(c.canSave()).toBe(false);
+    expect(await c.execute(lease,{type:"box"})).toMatchObject({kind:"rejected",code:"busy"});
+    expect(await measuring).toMatchObject({kind:"measurement",revision:0,measurement:{kind:"body",metric:"area",
+      value:{areaM2:52,volumeM3:24}}});
+    expect(await c.queryMeasurement(lease,{kind:"distance",start:{x:0,y:0,z:0},end:{x:3,y:4,z:12}}))
+      .toMatchObject({kind:"measurement",revision:0,measurement:{kind:"distance",metres:13}});
+    expect(t.published()).toBe(lease);
+    expect(t.releases()).toBe(before);
+    expect(t.sent.map(({op,expectedRevision,command})=>[op,expectedRevision,command])).toEqual([
+      ["open",undefined,undefined],["read",0,undefined],
+      ["execute",0,{type:"mass_properties",entity:"analytic"}],
+      ["execute",0,{type:"distance",start:{x:0,y:0,z:0},end:{x:3,y:4,z:12}}],
+    ]);
+    expect(c.canSave()).toBe(true);
+  });
+
+  it("refuses invalid, stale, cancelled and unsupported queries without publishing",async()=>{
+    const t=setup(), c=t.controller;
+    await c.open();
+    const lease=t.published()!, abort=new AbortController();
+    abort.abort();
+    expect(await c.queryMeasurement(lease,intent,abort.signal)).toMatchObject({kind:"rejected",code:"cancelled"});
+    expect(await c.queryMeasurement({...lease,revision:1},intent)).toMatchObject({kind:"rejected",code:"staleRevision"});
+    expect(await c.queryMeasurement(lease,{...intent,entityId:""})).toMatchObject({kind:"rejected",code:"invalidRequest"});
+    expect(t.sent).toHaveLength(2);
+    t.fail("refused");
+    expect(await c.queryMeasurement(lease,intent)).toMatchObject({kind:"rejected",code:"unsupported"});
+    t.fail("invalidMeasurement");
+    expect(await c.queryMeasurement(lease,intent)).toMatchObject({kind:"rejected",code:"invalidMeasurementReply"});
+    expect(t.published()).toBe(lease);
+    expect(c.canSave()).toBe(true);
+  });
+
+  it.each(["unknown","unexpectedMeasurementWrite"] as const)("quarantines %s without substituting a display result",async(f)=>{
+    const t=setup(), c=t.controller;
+    await c.open();
+    const lease=t.published()!;
+    t.fail(f);
+    expect(await c.queryMeasurement(lease,intent)).toMatchObject({
+      kind:"quarantined",write:f==="unknown"?"none":"committed",revision:f==="unknown"?0:1,
+    });
+    expect(t.published()).toBe(lease);
+    expect(c.canSave()).toBe(false);
+    expect(t.held()).toBe(true);
+    expect(t.sent.map(r=>r.op)).toEqual(["open","read","execute"]);
+  });
+});

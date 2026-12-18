@@ -1,0 +1,437 @@
+//! Shared document transport for the exact v2 Rust kernel. The host owns one
+//! registry; creation, edits, history and previews stay in KernelSessionV2.
+//! Cold staging accepts only bounded verified Rust replay, not portable
+//! kernel snapshots or implicit legacy migration.
+use crate::profile_v2::{prepare_planar_srf_v2, prepare_profile_extrusion_v2};
+use crate::session_v2_checkpoint::{JournaledSessionV2, ReplayErrorV2, MAX_ARCHIVE_BYTES};
+use serde::Deserialize;
+use serde_json::value::RawValue;
+use serde_json::{json, Value};
+use std::collections::{BTreeMap, BTreeSet};
+use tomo_geom::Vec3;
+use tomo_nurbs::{ControlPoint, NurbsCurve};
+use tomo_nurbs::brep::v2::{
+    command::{EntityIdV2, KernelCommandV2, KernelEntityV2, PreviewLeaseV2},
+    session::KernelSessionErrorV2,
+    sweep_extrude::create_loft,
+    tessellate, BodyId, Curve3D, ShellKind,
+};
+
+const PROTOCOL: u16 = 2;
+const MAX_SAFE_REVISION: u64 = (1_u64 << 53) - 1;
+const MAX_OPEN_DOCUMENTS: usize = 64;
+const MAX_DOCUMENT_INCARNATIONS: usize = 16_384;
+
+/// A document ID identifies one incarnation, not a saved filename or model
+/// ID. Never reuse it after close or across host restarts with pending calls.
+#[derive(Default)]
+pub struct KernelDocumentRegistryV2 {
+    open: BTreeMap<String, JournaledSessionV2>,
+    retired: BTreeSet<String>,
+}
+
+#[derive(Deserialize)]
+#[serde(
+    tag = "op",
+    rename_all = "snake_case",
+    rename_all_fields = "camelCase",
+    deny_unknown_fields
+)]
+enum Request {
+    Open {
+        protocol_version: u16,
+        document_id: String,
+    },
+    StageOpen {
+        protocol_version: u16,
+        document_id: String,
+        archive: String,
+    },
+    Checkpoint {
+        protocol_version: u16,
+        document_id: String,
+        expected_revision: u64,
+    },
+    ExtrudeProfile {
+        protocol_version: u16,
+        document_id: String,
+        expected_revision: u64,
+        #[serde(rename = "profile")]
+        _profile: serde::de::IgnoredAny,
+    },
+    PlanarSrf {
+        protocol_version: u16,
+        document_id: String,
+        expected_revision: u64,
+        #[serde(rename = "profile")]
+        _profile: serde::de::IgnoredAny,
+    },
+    LoftSections {
+        protocol_version: u16,
+        document_id: String,
+        expected_revision: u64,
+        #[serde(rename = "loft")]
+        _loft: serde::de::IgnoredAny,
+    },
+    Execute {
+        protocol_version: u16,
+        document_id: String,
+        expected_revision: u64,
+        command: KernelCommandV2,
+    },
+    Read {
+        protocol_version: u16,
+        document_id: String,
+        expected_revision: u64,
+        chord_tolerance: f64,
+        entity_id: Option<EntityIdV2>,
+        preview_lease: Option<PreviewLeaseV2>,
+    },
+    Close {
+        protocol_version: u16,
+        document_id: String,
+        expected_revision: u64,
+    },
+}
+
+impl Request {
+    fn header(&self) -> (u16, &str, Option<u64>) {
+        match self {
+            Self::Open { protocol_version, document_id }
+            | Self::StageOpen { protocol_version, document_id, .. } => (*protocol_version, document_id, None),
+            Self::Execute { protocol_version, document_id, expected_revision, .. }
+            | Self::Checkpoint { protocol_version, document_id, expected_revision }
+            | Self::ExtrudeProfile { protocol_version, document_id, expected_revision, .. }
+            | Self::PlanarSrf { protocol_version, document_id, expected_revision, .. }
+            | Self::LoftSections { protocol_version, document_id, expected_revision, .. }
+            | Self::Read { protocol_version, document_id, expected_revision, .. }
+            | Self::Close { protocol_version, document_id, expected_revision } => {
+                (*protocol_version, document_id, Some(*expected_revision))
+            }
+        }
+    }
+}
+
+fn failure(document_id: Option<&str>, revision: Option<u64>, code: &str, message: &str) -> Value {
+    let mut error = json!({
+        "protocolVersion": PROTOCOL, "ok": false, "error": {"code": code, "message": message},
+    });
+    if let Some(id) = document_id {
+        error["documentId"] = json!(id);
+    }
+    if let Some(n) = revision {
+        error["revision"] = json!(n);
+    }
+    error
+}
+
+fn success(id: &str, revision: u64, result: Value) -> Value {
+    json!({
+        "protocolVersion": PROTOCOL, "documentId": id, "ok": true,
+        "revision": revision, "result": result,
+    })
+}
+
+fn kernel_failure(id: &str, revision: u64, e: &KernelSessionErrorV2) -> Value {
+    let code = match e {
+        KernelSessionErrorV2::InvalidId(_) => "invalidIdentifier",
+        KernelSessionErrorV2::DuplicateEntity(_) => "duplicateEntity",
+        KernelSessionErrorV2::RetiredTopology(_) => "retiredTopology",
+        KernelSessionErrorV2::MissingEntity(_) => "missingEntity",
+        KernelSessionErrorV2::NotABody(_) => "notABody",
+        KernelSessionErrorV2::StaleRevision { .. } => "staleRevision",
+        KernelSessionErrorV2::PreviewOwned => "previewOwned",
+        KernelSessionErrorV2::StalePreview => "stalePreview",
+        KernelSessionErrorV2::NotPreviewable => "notPreviewable",
+        KernelSessionErrorV2::PreviewUnchanged => "previewUnchanged",
+        KernelSessionErrorV2::NoUndo => "noUndo",
+        KernelSessionErrorV2::NoRedo => "noRedo",
+        KernelSessionErrorV2::CounterExhausted => "counterExhausted",
+        KernelSessionErrorV2::Geometry(_) => "geometryRejected",
+    };
+    failure(Some(id), Some(revision), code, &e.to_string())
+}
+
+#[derive(Deserialize)]
+struct AnalyticProfileBytes<'a> {
+    #[serde(borrow)]
+    profile: &'a RawValue,
+}
+
+#[derive(Deserialize)]
+struct LoftBytes<'a> {
+    #[serde(borrow)]
+    loft: &'a RawValue,
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+struct LoftInput {
+    body_id: BodyId,
+    sections: Vec<LoftSection>,
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+struct LoftSection {
+    degree: usize,
+    knots: Vec<f64>,
+    control_points: Vec<LoftControlPoint>,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct LoftControlPoint {
+    position: [f64; 3],
+    weight: f64,
+}
+
+fn prepare_loft(raw: &str) -> Result<KernelCommandV2, String> {
+    const MAX_INPUT_BYTES: usize = 64 * 1024;
+    const MAX_SECTIONS: usize = 8;
+    const MAX_POINTS: usize = 48;
+    const MAX_DEGREE: usize = 7;
+    const TOLERANCE_METRES: f64 = 1e-8;
+    if raw.len() > MAX_INPUT_BYTES {
+        return Err("Exact Loft exceeds its 64 KiB input limit.".into());
+    }
+    let LoftInput { body_id, sections } = serde_json::from_str(raw).map_err(|e| e.to_string())?;
+    if !(2..=MAX_SECTIONS).contains(&sections.len()) {
+        return Err("Exact Loft requires 2–8 explicit open sections.".into());
+    }
+    let sections = sections.into_iter().map(|section| {
+        if !(1..=MAX_DEGREE).contains(&section.degree)
+            || !(2..=MAX_POINTS).contains(&section.control_points.len())
+            || section.knots.len() != section.control_points.len() + section.degree + 1
+        {
+            return Err("Exact Loft section has invalid degree, control point count, or full knot count.".into());
+        }
+        let points = section.control_points.into_iter().map(|cp| {
+            let [x, y, z] = cp.position;
+            ControlPoint::new(Vec3::new(x, y, z), cp.weight)
+        }).collect();
+        NurbsCurve::new(section.degree, section.knots, points, false).map_err(|e| e.to_string())
+    }).collect::<Result<Vec<_>, String>>()?;
+    let body = create_loft(body_id, &sections, TOLERANCE_METRES).map_err(|e| e.to_string())?;
+    if body.shells.len() != 1 || body.shells[0].kind != ShellKind::Open {
+        return Err("Exact Loft did not produce the expected open surface shell.".into());
+    }
+    let archive = serde_json::to_string(&body).map_err(|e| e.to_string())?;
+    // Use the existing strict BRep import for one CAS mutation and the same
+    // replay record as native/worker edits. The loft never becomes a solid.
+    Ok(KernelCommandV2::ImportBrep { archive })
+}
+
+fn checkpoint_failure(doc: &str, rev: Option<u64>, err: &ReplayErrorV2) -> Value {
+    let code = match err {
+        ReplayErrorV2::UnsupportedArchive => "unsupportedCheckpoint",
+        ReplayErrorV2::InvalidArchive => "invalidCheckpoint",
+        ReplayErrorV2::IncompatibleRevision(_) => "checkpointIncompatible",
+        ReplayErrorV2::Unavailable => "checkpointUnavailable",
+    };
+    failure(Some(doc), rev, code, &err.to_string())
+}
+
+/// Transport-neutral strict JSON command entry. Commands are deserialized
+/// directly from input text to retain serde duplicate-field checks.
+pub fn run_session_command_v2(registry: &mut KernelDocumentRegistryV2, input: &str) -> String {
+    // Reject oversized wire input before serde allocates its nested archive.
+    if input.len() > 2 * MAX_ARCHIVE_BYTES + 4_096 {
+        return failure(None, None, "requestTooLarge", "Exact request exceeds the transport byte limit").to_string();
+    }
+    match serde_json::from_str::<Request>(input) {
+        Ok(request) => registry.dispatch(request, input),
+        Err(e) => failure(None, None, "invalidRequest", &e.to_string()),
+    }
+    .to_string()
+}
+
+impl KernelDocumentRegistryV2 {
+    fn dispatch(&mut self, request: Request, input: &str) -> Value {
+        let (version, id, expected) = request.header();
+        if version != PROTOCOL {
+            return failure(None, None, "unsupportedProtocol", "Expected protocolVersion 2");
+        }
+        if id.len() > 128 || id.trim().is_empty() || id.chars().any(char::is_control) {
+            return failure(None, None, "invalidDocumentId", "Invalid document incarnation ID");
+        }
+        if expected.is_some_and(|n| n > MAX_SAFE_REVISION) {
+            return failure(Some(id), None, "invalidRevision", "Revision exceeds the safe wire range");
+        }
+        if matches!(request, Request::Open { .. } | Request::StageOpen { .. }) {
+            if let Some(session) = self.open.get(id) {
+                return failure(Some(id), Some(session.session().revision()), "documentAlreadyOpen", "Document incarnation already open");
+            }
+            if self.retired.contains(id) {
+                return failure(Some(id), None, "documentRetired", "Do not reuse a retired incarnation ID");
+            }
+            if self.open.len() >= MAX_OPEN_DOCUMENTS
+                || self.open.len() + self.retired.len() >= MAX_DOCUMENT_INCARNATIONS
+            {
+                return failure(Some(id), None, "documentCapacity", "Document registry capacity reached");
+            }
+            let (session, op) = match &request {
+                Request::Open { .. } => match JournaledSessionV2::new(id) {
+                    Ok(session) => (session, "open"),
+                    Err(e) => return kernel_failure(id, 0, &e),
+                },
+                Request::StageOpen { archive, .. } => match JournaledSessionV2::restore(id, archive) {
+                    Ok(session) => (session, "stage_open"),
+                    Err(e) => return checkpoint_failure(id, None, &e),
+                },
+                _ => unreachable!("only open operations own a vacant slot"),
+            };
+            let revision = session.session().revision();
+            self.open.insert(id.to_owned(), session);
+            return success(id, revision, json!({"op": op}));
+        }
+        let Some(session) = self.open.get_mut(id) else {
+            return failure(Some(id), None, "documentNotOpen", "Document incarnation is not open");
+        };
+        let revision = session.session().revision();
+        if let Some(n) = expected.filter(|n| *n != revision) {
+            return kernel_failure(id, revision, &KernelSessionErrorV2::StaleRevision {
+                expected: n, actual: revision,
+            });
+        }
+        // Preserve the correlation ID without borrowing the moved request.
+        let id = id.to_owned();
+        match request {
+            Request::Checkpoint { .. } => match session.checkpoint() {
+                Ok(archive) => success(&id, revision, json!({"op": "checkpoint", "archive": archive})),
+                Err(e) => checkpoint_failure(&id, Some(revision), &e),
+            },
+            Request::ExtrudeProfile { expected_revision, .. } => {
+                // Internally tagged serde enums buffer fields. Recover the
+                // original bytes without Value, retaining nested duplicate keys.
+                let raw = match serde_json::from_str::<AnalyticProfileBytes>(input) {
+                    Ok(raw) => raw.profile,
+                    Err(e) => return failure(Some(&id), Some(revision), "profileRejected", &e.to_string()),
+                };
+                let command = match prepare_profile_extrusion_v2(raw.get()) {
+                    Ok(command) => command,
+                    Err(e) => return failure(Some(&id), Some(revision), "profileRejected", &e),
+                };
+                match session.execute_at(expected_revision, command) {
+                    Ok(reply) => success(&id, reply.revision, json!({"op": "extrude_profile", "reply": reply})),
+                    Err(e) => kernel_failure(&id, revision, &e),
+                }
+            }
+            Request::PlanarSrf { expected_revision, .. } => {
+                let raw = match serde_json::from_str::<AnalyticProfileBytes>(input) {
+                    Ok(raw) => raw.profile,
+                    Err(e) => return failure(Some(&id), Some(revision), "profileRejected", &e.to_string()),
+                };
+                let command = match prepare_planar_srf_v2(raw.get()) {
+                    Ok(command) => command,
+                    Err(e) => return failure(Some(&id), Some(revision), "profileRejected", &e),
+                };
+                match session.execute_at(expected_revision, command) {
+                    Ok(reply) => success(&id, reply.revision, json!({"op": "planar_srf", "reply": reply})),
+                    Err(e) => kernel_failure(&id, revision, &e),
+                }
+            }
+            Request::LoftSections { expected_revision, .. } => {
+                let raw = match serde_json::from_str::<LoftBytes>(input) {
+                    Ok(raw) => raw.loft,
+                    Err(e) => return failure(Some(&id), Some(revision), "loftRejected", &e.to_string()),
+                };
+                let command = match prepare_loft(raw.get()) {
+                    Ok(command) => command,
+                    Err(e) => return failure(Some(&id), Some(revision), "loftRejected", &e),
+                };
+                match session.execute_at(expected_revision, command) {
+                    Ok(reply) => success(&id, reply.revision, json!({"op": "loft_sections", "reply": reply})),
+                    Err(e) => kernel_failure(&id, revision, &e),
+                }
+            }
+            Request::Execute { expected_revision, command, .. } => {
+                match session.execute_at(expected_revision, command) {
+                    Ok(reply) => success(&id, reply.revision, json!({"op": "execute", "reply": reply})),
+                    Err(e) => kernel_failure(&id, revision, &e),
+                }
+            }
+            Request::Read { chord_tolerance, entity_id, preview_lease, .. } => {
+                if !chord_tolerance.is_finite() || chord_tolerance <= 0. {
+                    return failure(Some(&id), Some(revision), "invalidTolerance", "Chord tolerance must be finite and positive");
+                }
+                let session = session.session();
+                let mut views = Vec::new();
+                match (entity_id, preview_lease) {
+                    (Some(entity), Some(lease)) => match session.preview_entity(&lease, &entity) {
+                        Ok(Some(e)) => views.push(display(&entity, e, chord_tolerance)),
+                        Ok(None) => {}
+                        Err(e) => return kernel_failure(&id, revision, &e),
+                    },
+                    (Some(entity), None) => match session.entity(&entity) {
+                        Some(e) => views.push(display(&entity, e, chord_tolerance)),
+                        None => return kernel_failure(&id, revision, &KernelSessionErrorV2::MissingEntity(entity)),
+                    },
+                    (None, None) => views.extend(session.entities().map(|(id, e)| display(id, e, chord_tolerance))),
+                    (None, Some(_)) => return failure(Some(&id), Some(revision), "previewEntityRequired", "Preview read requires entityId"),
+                }
+                let (undo_depth, redo_depth) = session.history_depths();
+                success(&id, revision, json!({
+                    "op": "read", "undoDepth": undo_depth, "redoDepth": redo_depth, "views": views,
+                }))
+            }
+            Request::Close { .. } => {
+                self.open.remove(&id);
+                self.retired.insert(id.clone());
+                success(&id, revision, json!({"op": "close"}))
+            }
+            Request::Open { .. } | Request::StageOpen { .. } => unreachable!("open was handled before dispatch"),
+        }
+    }
+}
+
+/// A display error belongs to the derived view, not the committed kernel
+/// command. Never discard or emulate committed geometry to repair display.
+fn display(id: &EntityIdV2, entity: &KernelEntityV2, tolerance: f64) -> Value {
+    let data = match entity {
+        KernelEntityV2::Body { body } => match tessellate::tessellate(body, tolerance) {
+            Ok(d) => json!({
+                "kind":"body", "status":"ready", "placement":d.placement,
+                "positions":d.mesh.positions, "normals":d.mesh.normals,
+                "indices":d.mesh.indices, "edges":d.mesh.edges,
+                "triangleFaceIds":d.triangle_face_ids, "edgeSegmentIds":d.edge_segment_ids,
+            }),
+            Err(e) => json!({"kind":"body","status":"unavailable","code":"tessellationRejected","message":e.to_string()}),
+        },
+        KernelEntityV2::Curve { curve: Curve3D::Line { start, end }, .. } => {
+            // Keep world geometry in the exact session. Only the two-point
+            // display buffer is relative to the original world start.
+            let local_end = [end.x - start.x, end.y - start.y, end.z - start.z];
+            let display_end = local_end.map(|component| component as f32);
+            if [start.x, start.y, start.z].iter().any(|n| !n.is_finite())
+                || display_end.iter().any(|n| !n.is_finite())
+                || display_end.iter().all(|n| *n == 0.0)
+            {
+                json!({"kind":"curve","status":"unavailable","code":"lineDisplayUnrepresentable"})
+            } else {
+                json!({
+                    "kind":"curve", "status":"ready", "representation":"line",
+                    "placement":{
+                        "origin":start,
+                        "x_axis":{"x":1.0,"y":0.0,"z":0.0},
+                        "y_axis":{"x":0.0,"y":1.0,"z":0.0},
+                        "normal":{"x":0.0,"y":0.0,"z":1.0},
+                    },
+                    "positions":[[0.0,0.0,0.0],local_end],
+                })
+            }
+        }
+        KernelEntityV2::Curve { .. } => {
+            json!({"kind":"curve","status":"unavailable","code":"curveDisplayUnsupported"})
+        }
+    };
+    json!({"entityId": id, "display": data})
+}
+
+#[cfg(test)]
+#[path = "session_v2_loft_test.rs"]
+mod loft_tests;
+
+#[cfg(test)]
+#[path = "session_v2_line_display_test.rs"]
+mod line_display_tests;

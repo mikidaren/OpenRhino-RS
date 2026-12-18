@@ -225,6 +225,7 @@ version = "0.1.0"
 dependencies = [
  "tomo-geom",
  "tomo-nurbs",
+ "serde",
  "serde_json",
  "uuid",
  "wasm-bindgen",

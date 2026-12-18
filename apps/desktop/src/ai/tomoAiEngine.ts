@@ -1,6 +1,7 @@
 import { localUsage, providerUsage, type TomoTokenUsage } from "./tomoTokenUsage";
 import { readBrandPreference } from "../core/brandStorage";
 import { simpleBoxDimensionHint, simpleBoxIntent } from "./simpleBoxIntent";
+import { prepareAiBoxMetresV2 } from "./exactBoxPlanV2";
 import { drawingInputNotice } from "./drawingIntent";
 import { asksToMove, moveHelpFor } from "./selectedMove";
 /**
@@ -832,13 +833,14 @@ function localPlan(prompt: string, skills: TomoSkill[]): TomoAiPlan {
   const box = simpleBoxIntent(text);
   if (box) {
     const zh = /[\u4e00-\u9fff]/.test(text);
-    if (box.kind === "needs-dimensions") {
+    const exact=box.kind==="ready"?prepareAiBoxMetresV2({unit:"m",...box.dimensions}):undefined;
+    if (exact?.kind!=="ready") {
       const notice = simpleBoxDimensionHint(zh);
       return {providerUsed:"local",needsBoxDimensions:true,commands:[],summary:notice,notes:[]};
     }
-    const {width,depth,height}=box.dimensions;
+    const {width,depth,height}=exact.metres;
     return {providerUsed:"local",
-      commands:[`Box Width=${width} Depth=${depth} Height=${height}`],
+      commands:[exact.commandLine],
       summary:zh ? "单个长方体（按给定尺寸）" : "One box at the stated dimensions",
       notes:[zh ? `宽 ${width} 米 · 进深 ${depth} 米 · 高 ${height} 米`
         : `Width ${width} m · depth ${depth} m · height ${height} m`]};

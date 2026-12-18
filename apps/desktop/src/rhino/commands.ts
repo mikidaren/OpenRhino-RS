@@ -27,7 +27,12 @@ export interface CommandOptionSpec {
   label: string;
   kind: "number" | "vec3" | "bool" | "string";
   defaultValue: string;
+  /** Show the option label, but never supply a value the user did not type. */
+  explicitOnly?: boolean;
 }
+
+/** Computed from document ownership by the caller, never inferred from text. */
+export type RhinoCommandContext = Readonly<{authority:"ordinary"|"exactV2"}>;
 
 export interface RhinoCommandSpec {
   name: string;
@@ -316,6 +321,11 @@ export const RHINO_COMMAND_CATALOG: RhinoCommandSpec[] = [
       opt("Center", "vec3", "0,0,0"),
     ],
     interactive: true,
+  }),
+  c({
+    name: "ExtrudeContour", aliases: [], category: "Solid",
+    summary: "Pick one exact planar contour, add holes and extrude once",
+    prompt: "ExtrudeContour — pick lines and arcs on the active construction plane, then finish in the contour panel.",
   }),
   c({
     name: "ExtrudeCrv", aliases: ["Ext", "Extrude"], category: "Solid",
@@ -3196,6 +3206,27 @@ export const DEFAULT_MMB_COMMANDS: string[] = [
   "Show",
 ];
 
+// Keep the legacy catalog authoritative for ordinary objects. The active
+// exact document can offer commands unavailable to meshes without advertising
+// them in legacy lists or accidentally reusing defaults from a mesh command.
+const exactOffsetFace = c({
+  name: "OffsetFace", aliases: [], category: "Solid",
+  summary: "Offset one selected exact face by a signed distance",
+  prompt: "OffsetFace — select one exact face and specify Distance= (for example, Distance=-250mm).",
+  options: [{...opt("Distance","number",""),explicitOnly:true}],
+});
+const exactMoveEdge = c({
+  name: "MoveEdge", aliases: [], category: "Solid",
+  summary: "Move one selected exact edge by a world displacement",
+  prompt: "MoveEdge — select one exact edge and specify Delta=x,y,z (for example, Delta=0,0,250mm).",
+  options: [{...opt("Delta","vec3",""),explicitOnly:true}],
+});
+let exactCatalog:readonly RhinoCommandSpec[]|undefined;
+export function rhinoCommandCatalog(context?:RhinoCommandContext):readonly RhinoCommandSpec[] {
+  if(context?.authority!=="exactV2")return RHINO_COMMAND_CATALOG;
+  return exactCatalog??=[...RHINO_COMMAND_CATALOG.map(spec=>spec.name==="MoveEdge"?exactMoveEdge:spec),exactOffsetFace];
+}
+
 function normalizeToken(token: string): string {
   return token
     .trim()
@@ -3206,8 +3237,12 @@ function normalizeToken(token: string): string {
 // Static built-ins only. User aliases remain live per call in findCommandSpec.
 // Keep the original first match when names and aliases collide.
 let builtins: Map<string, RhinoCommandSpec> | undefined;
-function findCatalogSpec(normalizedLower: string): RhinoCommandSpec | null {
+function findCatalogSpec(normalizedLower: string, context?:RhinoCommandContext): RhinoCommandSpec | null {
   if (!normalizedLower) return null;
+  if (context?.authority==="exactV2") {
+    if (normalizedLower==="offsetface") return exactOffsetFace;
+    if (normalizedLower==="moveedge") return exactMoveEdge;
+  }
   if (!builtins) {
     builtins = new Map();
     for (const spec of RHINO_COMMAND_CATALOG) {
@@ -3227,6 +3262,7 @@ function findCatalogSpec(normalizedLower: string): RhinoCommandSpec | null {
 export function findCommandSpec(
   token: string,
   customAliases?: Record<string, string>,
+  context?: RhinoCommandContext,
 ): RhinoCommandSpec | null {
   const t = normalizeToken(token).toLowerCase();
   if (!t) return null;
@@ -3238,18 +3274,18 @@ export function findCommandSpec(
       if (normalizeToken(alias).toLowerCase() !== t) continue;
       const targetToken = normalizeToken(target).toLowerCase();
       if (!targetToken || targetToken === t) break;
-      const direct = findCatalogSpec(targetToken);
+      const direct = findCatalogSpec(targetToken, context);
       if (direct) return direct;
       // One hop through another custom alias, with a loop guard.
       for (const [alias2, target2] of Object.entries(customAliases)) {
         if (normalizeToken(alias2).toLowerCase() !== targetToken) continue;
-        const next = findCatalogSpec(normalizeToken(target2).toLowerCase());
+        const next = findCatalogSpec(normalizeToken(target2).toLowerCase(), context);
         if (next) return next;
       }
       break;
     }
   }
-  return findCatalogSpec(t);
+  return findCatalogSpec(t, context);
 }
 
 const VEC3_TOKEN = /^-?(?:\d+\.?\d*|\.\d+)(?:,-?(?:\d+\.?\d*|\.\d+)){2}$/;
@@ -3261,7 +3297,7 @@ function isVec3Token(token: string): boolean {
 function defaultOptions(spec: RhinoCommandSpec): Record<string, string> {
   const values: Record<string, string> = {};
   for (const option of spec.options ?? []) {
-    values[option.key] = option.defaultValue;
+    if (!option.explicitOnly) values[option.key] = option.defaultValue;
   }
   return values;
 }
@@ -3276,13 +3312,14 @@ function defaultOptions(spec: RhinoCommandSpec): Record<string, string> {
 export function resolveCommandInput(
   raw: string,
   customAliases?: Record<string, string>,
+  context?: RhinoCommandContext,
 ): ParsedCommand | null {
   const trimmed = raw.trim();
   if (!trimmed) return null;
 
   const firstSpace = trimmed.search(/\s/);
   const head = firstSpace === -1 ? trimmed : trimmed.slice(0, firstSpace);
-  const spec = findCommandSpec(head, customAliases);
+  const spec = findCommandSpec(head, customAliases, context);
   if (!spec) return null;
 
   const rawArgs = firstSpace === -1 ? "" : trimmed.slice(firstSpace).trim();
@@ -3326,7 +3363,7 @@ export function resolveCommandInput(
       }
 
       const vec3 = isVec3Token(token);
-      const specs = spec.options ?? [];
+      const specs = (spec.options ?? []).filter(option=>!option.explicitOnly);
       const target =
         specs.find(
           (option) =>
@@ -3355,44 +3392,46 @@ export function suggestCommands(
   prefix: string,
   limit = 10,
   customAliases?: Record<string, string>,
+  context?: RhinoCommandContext,
 ): RhinoCommandSpec[] {
   if (limit <= 0) return [];
   const p = prefix.trim().toLowerCase();
-  if (!p) return RHINO_COMMAND_CATALOG.slice(0, limit);
+  const catalog = rhinoCommandCatalog(context);
+  if (!p) return catalog.slice(0, limit);
   const out: RhinoCommandSpec[] = [];
   const seen = new Set<string>();
   const push = (spec: RhinoCommandSpec | null | undefined) => {
     if (spec && !seen.has(spec.name)) { seen.add(spec.name); out.push(spec); }
   };
   for (const [key, target] of Object.entries(customAliases ?? {})) {
-    if (key.trim().toLowerCase() === p) push(findCommandSpec(target, customAliases));
+    if (key.trim().toLowerCase() === p) push(findCommandSpec(target, customAliases, context));
   }
-  for (const spec of RHINO_COMMAND_CATALOG) {
+  for (const spec of catalog) {
     if (spec.name.toLowerCase() === p || spec.aliases.some((a) => a.toLowerCase() === p)) push(spec);
   }
-  for (const spec of RHINO_COMMAND_CATALOG) {
+  for (const spec of catalog) {
     if (!spec.name.toLowerCase().startsWith(p)) continue;
     const base = spec.suggestionBase?.toLowerCase();
-    if (base && p.length < base.length && base.startsWith(p)) push(findCatalogSpec(base));
+    if (base && p.length < base.length && base.startsWith(p)) push(findCatalogSpec(base, context));
     push(spec);
   }
   for (const [key, target] of Object.entries(customAliases ?? {})) {
-    if (key.trim().toLowerCase().startsWith(p)) push(findCommandSpec(target, customAliases));
+    if (key.trim().toLowerCase().startsWith(p)) push(findCommandSpec(target, customAliases, context));
   }
-  for (const spec of RHINO_COMMAND_CATALOG) {
+  for (const spec of catalog) {
     if (spec.aliases.some((a) => a.toLowerCase().startsWith(p))) push(spec);
   }
-  for (const spec of RHINO_COMMAND_CATALOG) {
+  for (const spec of catalog) {
     if (spec.name.toLowerCase().includes(p) || spec.aliases.some((a) => a.toLowerCase().includes(p))) push(spec);
   }
   for (const [key, target] of Object.entries(customAliases ?? {})) {
-    if (key.trim().toLowerCase().includes(p)) push(findCommandSpec(target, customAliases));
+    if (key.trim().toLowerCase().includes(p)) push(findCommandSpec(target, customAliases, context));
   }
   // Keep literal aliases first. Only offer a fallback for a single decorated
   // name: a dash in search does not grant a new executable command or macro.
   if (!out.length) {
     const decorated = /^(?:_+|_*-_*)([a-z][a-z0-9]*)$/.exec(p);
-    if (decorated) return suggestCommands(decorated[1], limit, customAliases);
+    if (decorated) return suggestCommands(decorated[1], limit, customAliases, context);
   }
   return out.slice(0, limit);
 }

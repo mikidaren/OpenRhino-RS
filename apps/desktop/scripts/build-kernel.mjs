@@ -14,6 +14,40 @@ const build = join(crate, "target");
 const wasm = join(build, target, "release/tomo_kernel_wasm.wasm");
 const files = ["prism.js", "prism_bg.wasm"];
 
+function verifySessionV2(glue) {
+  if (typeof glue.session_command_v2 !== "function") {
+    throw Error("Generated Rust WASM is missing the session_command_v2 export");
+  }
+  const documentId = "build-probe-session-v2";
+  const entityId = "build-probe-v2";
+  const placement = {
+    origin: { x: 0, y: 0, z: 0 },
+    x_axis: { x: 1, y: 0, z: 0 },
+    y_axis: { x: 0, y: 1, z: 0 },
+    normal: { x: 0, y: 0, z: 1 },
+  };
+  const send = request => JSON.parse(glue.session_command_v2(JSON.stringify({
+    protocolVersion: 2, documentId, ...request,
+  })));
+  const opened = send({ op: "open" });
+  const created = send({ op: "execute", expectedRevision: 0,
+    command: { type: "box", id: entityId, placement, width: 1, depth: 2, height: 3 } });
+  const read = send({ op: "read", expectedRevision: 1, chordTolerance: 0.001 });
+  const closed = send({ op: "close", expectedRevision: 1 });
+  const same = (reply, op, revision) => reply?.ok === true && reply.protocolVersion === 2 &&
+    reply.documentId === documentId && reply.result?.op === op && reply.revision === revision;
+  const view = read.result?.views?.[0];
+  if (!same(opened, "open", 0) || !same(created, "execute", 1) ||
+      !same(read, "read", 1) || !same(closed, "close", 1) ||
+      created.result.reply?.base_revision !== 0 || created.result.reply?.revision !== 1 ||
+      read.result.undoDepth !== 1 || read.result.redoDepth !== 0 || read.result.views.length !== 1 ||
+      view?.entityId !== entityId || view.display?.kind !== "body" || view.display.status !== "ready" ||
+      view.display.indices?.length !== 36 || view.display.triangleFaceIds?.length !== 12 ||
+      view.display.edgeSegmentIds?.length !== 12) {
+    throw Error("Generated Rust WASM did not retain the exact v2 Box and its topology in the session");
+  }
+}
+
 async function generatedKernel(dir, bytes) {
   const glue = await import(pathToFileURL(join(dir, files[0])).href);
   await glue.default({ module_or_path: bytes });
@@ -39,6 +73,7 @@ async function generatedKernel(dir, bytes) {
       read.bodies[0].display?.volume !== 6 || closed.revision !== 1 || closed.bodies?.length !== 0) {
     throw Error("Generated Rust WASM did not retain the exact createBox result in its session");
   }
+  verifySessionV2(glue);
   return glue;
 }
 

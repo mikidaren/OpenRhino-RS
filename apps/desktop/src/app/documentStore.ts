@@ -15,6 +15,15 @@ import {projectKernelReadReply,kernelDisplayPick,type KernelReadReply,type Kerne
 import { DEFAULT_MODEL_UNITS,isModelUnit } from "./modelUnits";
 
 type Scene = Readonly<Required<Pick<DocSnapshot,"exactRegistry"|"sceneMeshes"|"sceneCurves"|"cadLineReferences"|"sketchRectangleOwners"|"hiddenMeshIds"|"hiddenCurveIds"|"deletedMeshIds"|"modelUnits">>>;
+import type {KernelReadProjectionV2,KernelReadLeaseV2} from "./kernelReadProjectionV2";
+type Binding = {session:object;active:boolean;holdsAuthoring:boolean;adoption?:object} &
+  ({protocol:1;view?:KernelReadProjection}|{protocol:2;view?:KernelReadProjectionV2});
+function validReadV2(view:KernelReadProjectionV2,lease:KernelReadLeaseV2,id:string) {
+  return view.documentId===id&&lease.documentId===id&&lease.revision===view.revision&&
+    Number.isSafeInteger(view.revision)&&view.revision>=0&&
+    (view.revision>0||(!view.caches.length&&!view.unavailable.length&&!view.undoDepth&&!view.redoDepth));
+}
+
 type Mode = "record" | "update" | "replace";
 export type DocumentUndoScope = "full" | "bake-scene";
 type Frame<E> = {scene:Scene; extra:E; scope:DocumentUndoScope; authoredRectangle?:AuthoredRectangleTicket};
@@ -171,7 +180,7 @@ export class DocumentStore<E> {
   readonly #history=new DocumentHistory<Frame<E>>();
   readonly #listeners=new Set<()=>void>();
   #mutating=false;
-  #kernel?:{session:object;active:boolean;holdsAuthoring:boolean;view?:KernelReadProjection;adoption?:object};
+  #kernel?:Binding;
   #authoredRectangles=new WeakMap<TriMeshData,AuthoredRectangleTicket>();
   #rectanglePromotion?:{
     receipt:SketchRectanglePromotionReceipt;scene:Scene;owner:SketchRectangleOwner;
@@ -200,7 +209,9 @@ export class DocumentStore<E> {
   /** Separate external-store output from the live Rust session. Legacy
    * snapshots, archive projection and Undo never own these display buffers. */
   hasKernelReadBinding=()=>this.#kernel?.session===this.session;
-  getKernelReadProjection=()=>this.hasKernelReadBinding()?this.#kernel?.view:undefined;
+  getKernelReadProjection=()=>this.hasKernelReadBinding()&&this.#kernel?.protocol===1?this.#kernel.view:undefined;
+  hasKernelReadBindingV2=()=>this.hasKernelReadBinding()&&this.#kernel?.protocol===2;
+  getKernelReadProjectionV2=()=>this.hasKernelReadBindingV2()&&this.#kernel?.protocol===2?this.#kernel.view:undefined;
   hasKernelHistoryAuthority=()=>this.#kernel?.session===this.session&&
     (this.#kernel.holdsAuthoring||(this.#kernel.view?.revision??0)>0);
   pickKernelDisplay(cache:KernelRenderCache,kind:"face"|"edge",index:number) {
@@ -211,11 +222,13 @@ export class DocumentStore<E> {
    * a later Store session and only matching, strictly newer acknowledgements
    * can replace published caches. Never call this with project file data. */
   bindKernelReadProjection(documentId:string,adoption?:object) {
-    const previous=this.#kernel;
+    const owner=this.#kernel;
+    const previous=owner?.protocol===1?owner:undefined;
+    if(this.#mutating||owner?.protocol===2&&owner.session===this.session)return;
     const adopting=!!adoption&&previous?.session===this.session&&previous.adoption===adoption&&previous.view?.documentId===documentId;
     if(!documentId||this.#scene.exactRegistry||adoption&&!adopting||
         !adopting&&previous?.session===this.session&&(previous.active||this.hasKernelHistoryAuthority()||previous.view?.caches.length))return;
-    const binding=adopting?previous!:{session:this.session,active:true,holdsAuthoring:false,view:undefined as KernelReadProjection|undefined};
+    const binding:Extract<Binding,{protocol:1}>=adopting?previous!:{protocol:1,session:this.session,active:true,holdsAuthoring:false};
     binding.active=true;
     if(adopting)delete previous!.adoption;
     this.#kernel=binding;
@@ -229,7 +242,7 @@ export class DocumentStore<E> {
         binding.holdsAuthoring=true;
         return true;
       },
-      releaseAuthoring:()=>{binding.holdsAuthoring=false;},
+      releaseAuthoring:()=>{if(current()&&!this.#mutating)binding.holdsAuthoring=false;},
       // Retire the transport receipt immediately without exposing its last
       // owned IDs to legacy authoring. New/Open rotates the Store session.
       dispose:()=>{binding.active=false;},
@@ -249,14 +262,57 @@ export class DocumentStore<E> {
     });
   }
 
+  #isEmptyHost() {
+    const s=this.#scene;
+    return !s.exactRegistry&&!s.sceneMeshes.length&&!s.sceneCurves.length&&!s.cadLineReferences.length&&
+      !s.sketchRectangleOwners.length&&!s.hiddenMeshIds.length&&!s.hiddenCurveIds.length&&!s.deletedMeshIds.length;
+  }
+
+  /** Full committed Rust reads are display-only and never join legacy history. */
+  bindKernelReadProjectionV2(documentId:string,adoption?:object) {
+    const owner=this.#kernel;
+    const previous=owner?.protocol===2&&owner.session===this.session?owner:undefined;
+    const adopting=!!adoption&&previous?.adoption===adoption&&previous.view?.documentId===documentId;
+    if(this.#mutating||!documentId||!this.#isEmptyHost()||this.hasHistory||adoption&&!adopting||
+        !adopting&&owner?.session===this.session&&(owner.active||this.hasKernelHistoryAuthority()||owner.adoption))return;
+    const binding:Extract<Binding,{protocol:2}>=adopting?previous!:{protocol:2,session:this.session,active:false,holdsAuthoring:false};
+    binding.active=true;
+    delete binding.adoption;
+    this.#kernel=binding;
+    const current=()=>binding.active&&this.#kernel===binding&&this.session===binding.session;
+    return Object.freeze({
+      current,
+      holdAuthoring:()=>{
+        if(this.#mutating||!current()||binding.holdsAuthoring||this.hasHistory||!this.#isEmptyHost())return false;
+        binding.holdsAuthoring=true;
+        return true;
+      },
+      releaseAuthoring:()=>{if(current()&&!this.#mutating)binding.holdsAuthoring=false;},
+      dispose:()=>{binding.active=false;},
+      accept:(view:KernelReadProjectionV2,lease:KernelReadLeaseV2)=>this.#withMutation(false,()=>{
+        if(!current()||!validReadV2(view,lease,documentId)||!this.#isEmptyHost()||this.hasHistory||
+            (binding.view!==undefined&&view.revision<binding.view.revision))return false;
+        // Refresh/no-op at the current revision is allowed only for identical
+        // committed content. Leave reference identity and subscribers alone.
+        if(binding.view?.revision===view.revision)
+          return binding.view===view||JSON.stringify(binding.view)===JSON.stringify(view);
+        if(view.revision>0&&!binding.holdsAuthoring)return false;
+        binding.view=view;
+        for(const listener of this.#listeners)listener();
+        return true;
+      }),
+    });
+  }
+
   #writesKernelDisplay(patch:Partial<DocSnapshot>,mode:Mode) {
     if(this.#kernel?.session!==this.session)return false;
-    const view=this.getKernelReadProjection();
+    const view=this.#kernel.view;
     // An actual validated Open can replace an empty bootstrap. Never mix
     // authored registries or re-enter old exact authoring in a bound session.
     if(patch.exactRegistry)return mode!=="replace"||!!view?.caches.length;
     if(!view?.caches.length)return false;
-    const owned=new Set(view.caches.map(c=>c.shellId));
+    const owned=this.#kernel.protocol===1?new Set(this.#kernel.view?.caches.map(c=>c.shellId)):
+      new Set(this.#kernel.view?.caches.map(c=>c.bodyId));
     const touches=(ids?:readonly string[])=>ids?.some(id=>owned.has(id));
     return [...(patch.sceneMeshes??[]),...(patch.sceneCurves??[])].some(entity=>entity.id&&owned.has(entity.id))||
       touches(patch.deletedMeshIds)||patch.subdCages?.some(([id])=>owned.has(id))||
@@ -324,7 +380,7 @@ export class DocumentStore<E> {
   replaceWithColdKernel(patch:Partial<DocSnapshot>,capture:()=>E,publish:(next:Scene)=>void,
       reply:KernelReadReply,adoption:object,current:()=>boolean) {
     return this.#withMutation(false,()=>{
-      const prior=this.getKernelReadProjection();
+      const prior=this.getKernelReadProjection()??this.getKernelReadProjectionV2();
       if(!current()||this.hasKernelHistoryAuthority()||this.hasHistory||this.#scene.exactRegistry||this.#scene.sceneMeshes.length||
           this.#scene.sceneCurves.length||this.#scene.cadLineReferences.length||
           (prior?.revision??0)>0||prior?.documentId===reply.documentId)return false;
@@ -335,7 +391,28 @@ export class DocumentStore<E> {
       if(!view)return false;
       this.#rectanglePromotion=undefined;
       this.#history.commit(()=>this.#capture(capture),()=>publish(next),"replace");
-      this.#kernel={session:this.session,active:false,holdsAuthoring:false,view,adoption};
+      this.#kernel={protocol:1,session:this.session,active:false,holdsAuthoring:false,view,adoption};
+      this.#install(next);
+      return true;
+    });
+  }
+
+  /** Atomically install a detached, correlated stage_open projection and retire only an empty session. */
+  replaceWithColdKernelV2(patch:Partial<DocSnapshot>,capture:()=>E,publish:(next:Scene)=>void,
+      view:KernelReadProjectionV2,lease:KernelReadLeaseV2,adoption:object,current:()=>boolean) {
+    return this.#withMutation(false,()=>{
+      if(!current()||!adoption||!this.#isEmptyHost()||this.hasHistory||this.hasKernelHistoryAuthority()||
+          this.#kernel?.adoption&&this.#kernel.session===this.session||
+          (this.getKernelReadProjection()??this.getKernelReadProjectionV2())?.documentId===lease.documentId||
+          !lease.documentId||!validReadV2(view,lease,lease.documentId)||
+          Object.keys(patch).some(key=>!KERNEL_HOST_FIELDS.has(key as keyof DocSnapshot)&&
+            key!=="exactRegistry"&&key!=="sceneMeshes"&&key!=="sceneCurves"))return false;
+      const next=stage(this.#scene,patch,"replace");
+      if(!next||next.exactRegistry||next.sceneMeshes.length||next.sceneCurves.length||
+          next.cadLineReferences.length||next.sketchRectangleOwners.length||!current())return false;
+      this.#history.commit(()=>this.#capture(capture),()=>publish(next),"replace");
+      this.#rectanglePromotion=undefined;
+      this.#kernel={protocol:2,session:this.session,active:false,holdsAuthoring:false,view,adoption};
       this.#install(next);
       return true;
     });

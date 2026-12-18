@@ -420,7 +420,11 @@ export type ComponentDelta =
   | { translate: ControlPoint }
   | { scalePoint: (point: ControlPoint) => ControlPoint; copy?: boolean };
 
+export type InteractiveViewportPointFrame = Readonly<{plane:import("../viewport/cplane").CPlaneState;preset:CameraPreset}>;
+export type InteractiveViewportPointSource = Readonly<{session:InteractiveSessionState;frame:InteractiveViewportPointFrame;generation:number}>;
+
 export interface InteractiveSessionState {
+  viewportPointFrame?: InteractiveViewportPointFrame;
   /** Authority for the opt-in Rhino Solid-palette Box picker; never saved. */
   exactToolbarBox?: () => boolean;
   /** SketchUp keeps its existing dimensionless Scale input after a reference. */

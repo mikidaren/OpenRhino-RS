@@ -9,7 +9,11 @@
 //! native Rust importer are rejected with an error.
 
 mod kernel_session_host;
+mod kernel_session_v2_host;
 mod legacy_kernel_dispatch;
+mod skp_v2_exchange;
+#[cfg(test)]
+mod skp_v2_prepare_test;
 
 use std::path::{Path, PathBuf};
 
@@ -23,6 +27,14 @@ use tomo_geom::{io, try_push_pull_face_region, shrink_wrap_meshes, Curve, TriMes
 fn kernel_session_command(
     request: String,
     host: tauri::State<'_, kernel_session_host::NativeKernelSession>,
+) -> Result<String, String> {
+    host.dispatch(&request)
+}
+
+#[tauri::command]
+fn kernel_session_command_v2(
+    request: String,
+    host: tauri::State<'_, kernel_session_v2_host::NativeKernelSessionV2>,
 ) -> Result<String, String> {
     host.dispatch(&request)
 }
@@ -436,6 +448,20 @@ fn cad_import_skp(
     tomo_skp::import_skp_to_scene(&bytes, &opts).map_err(|e| e.to_string())
 }
 
+/// Read and certify one SKP body without access to the session registry.
+#[tauri::command(rename_all = "camelCase")]
+fn cad_prepare_skp_v2(
+    bytes: Vec<u8>,
+    body_id: String,
+) -> Result<tomo_nurbs::brep::v2::command::KernelCommandV2, String> {
+    if body_id.is_empty() || body_id.len() > 128 || body_id.chars().any(char::is_control) {
+        return Err("Invalid exact SKP body ID.".into());
+    }
+    // The caller executes the returned command through the existing v2 client
+    // with its captured document and revision. No geometry is published here.
+    skp_v2_exchange::prepare_skp_v2_import(&bytes, tomo_nurbs::brep::v2::BodyId(body_id))
+}
+
 #[tauri::command]
 fn cad_export_skp(
     meshes: Vec<tomo_skp::SkpMeshOut>,
@@ -450,6 +476,7 @@ fn cad_export_skp(
 pub fn run() {
     tauri::Builder::default()
         .manage(kernel_session_host::NativeKernelSession::default())
+        .manage(kernel_session_v2_host::NativeKernelSessionV2::default())
         .invoke_handler(tauri::generate_handler![
             get_catalog,
             get_presets,
@@ -459,6 +486,7 @@ pub fn run() {
             body_command,
             body_archive_read,
             kernel_session_command,
+            kernel_session_command_v2,
             export_step,
             export_iges,
             export_obj,
@@ -483,6 +511,7 @@ pub fn run() {
             cad_inspect_dwg,
             cad_inspect_skp,
             cad_import_skp,
+            cad_prepare_skp_v2,
             cad_export_skp
         ])
         .run(tauri::generate_context!())
