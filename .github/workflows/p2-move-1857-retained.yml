@@ -32,7 +32,7 @@ jobs:
           printf '%s  %s\n' 1f981e4f3695845549ae74352769d4dc67bcd08a1f960459cf0c8bfe987362a9 "$dir/source.zip" | sha256sum -c
           unzip -q "$dir/source.zip" -d "$dir/archive"
           cd "$dir/archive"
-          sha256sum -c verified-dist.sha256
+          sha256sum -c retained-build.sha256
           tar -xzf verified-web-dist.tar.gz -C "$dir"
           printf '%s  %s\n' 90ce8cc7a6fc10811172c5d2af74bf3d69be40ef9dff533f1369eb3a3d6354e5 "$dir"/dist/assets/prism_bg-*.wasm | sha256sum -c
           printf 'P2_STOCK_DIST=%s\n' "$dir/dist" >> "$GITHUB_ENV"
