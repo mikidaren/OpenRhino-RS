@@ -1,0 +1,65 @@
+name: P2 retained stock two-point Move witness
+on:
+  push:
+    branches: ["validation/p2-move-1857-retained"]
+permissions:
+  contents: read
+  actions: read
+jobs:
+  browser:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 16
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+      - name: Verify original ZIP and retained stock dist; no build
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          dir="$RUNNER_TEMP/p2-retained"
+          mkdir -p "$dir" "$GITHUB_WORKSPACE/p2-evidence"
+          curl --fail --silent --show-error --location --max-time 90 \
+            --header "Accept: application/vnd.github+json" \
+            --header "Authorization: Bearer $GH_TOKEN" \
+            "$GITHUB_API_URL/repos/$GITHUB_REPOSITORY/actions/artifacts/17233081247/zip" \
+            --output "$dir/source.zip"
+          printf '%s  %s\n' 1f981e4f3695845549ae74352769d4dc67bcd08a1f960459cf0c8bfe987362a9 "$dir/source.zip" | sha256sum -c
+          unzip -q "$dir/source.zip" -d "$dir/archive"
+          cd "$dir/archive"
+          sha256sum -c verified-dist.sha256
+          tar -xzf verified-web-dist.tar.gz -C "$dir"
+          printf '%s  %s\n' 90ce8cc7a6fc10811172c5d2af74bf3d69be40ef9dff533f1369eb3a3d6354e5 "$dir"/dist/assets/prism_bg-*.wasm | sha256sum -c
+          printf 'P2_STOCK_DIST=%s\n' "$dir/dist" >> "$GITHUB_ENV"
+          printf '%s\n' 'candidate=1857ed2cd42695baf1f20e65a1115bf9076857ae' \
+            'tree=ec46bfcda0e380d342371afb2db9db896f518785' \
+            'source_run=50309380772' 'source_artifact=17233081247' > "$GITHUB_WORKSPACE/p2-evidence/pin.txt"
+      - name: Install pinned browser tools only
+        shell: bash
+        run: |
+          set -euo pipefail
+          npm install --no-audit --no-fund --prefix "$RUNNER_TEMP/p2-tools" playwright@1.56.1
+          "$RUNNER_TEMP/p2-tools/node_modules/.bin/playwright" install --with-deps chromium
+          printf 'PLAYWRIGHT_MODULE=%s\n' "$RUNNER_TEMP/p2-tools/node_modules/playwright" >> "$GITHUB_ENV"
+      - name: Actual visible exact Box pick and two-point Move, with Escape and Undo
+        shell: bash
+        run: |
+          set -euo pipefail
+          evidence="$GITHUB_WORKSPACE/p2-evidence"
+          python3 -m http.server 4173 --bind 127.0.0.1 --directory "$P2_STOCK_DIST" > "$evidence/http.log" 2>&1 &
+          local_pid=$!
+          trap 'kill "$local_pid" 2>/dev/null || true' EXIT
+          curl --fail --silent --retry-connrefused --retry 4 --retry-delay 1 http://127.0.0.1:4173/ > /dev/null
+          NODE_PATH="$RUNNER_TEMP/p2-tools/node_modules" node .github/validation/p2-move-ui-runtime.cjs \
+            --url=http://127.0.0.1:4173/ --out="$evidence/browser" --commit=1857ed2cd42695baf1f20e65a1115bf9076857ae
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: p2-move-1857-retained
+          path: p2-evidence/
+          if-no-files-found: warn
