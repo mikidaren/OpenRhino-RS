@@ -62,44 +62,36 @@ function last(saved){
   return {command:JSON.parse(entry.command),reply,depth,bodies};
 }
 
-// Derive a click only from actual stock Top-view screenshot pixels. The
-// solid shaded top face of the known right-ish triangle provides a stable
-// silhouette. No camera, Rust buffer, or React internals are inspected.
-async function silhouette(canvas){
+// Committed standard orthographic Top fit of verified fixture's world AABB.
+// Pin the true 0:1:top projected midpoint; colors only confirm the known
+// geometry projects there, never select a pixel by theme or dominant color.
+async function projectedEdge(canvas,body){
+  assert.deepEqual(body.vertices.map(v=>v.position.x).reduce((a,x)=>[Math.min(a[0],x),Math.max(a[1],x)],[Infinity,-Infinity]),[0,4]);
+  assert.deepEqual(body.vertices.map(v=>v.position.y).reduce((a,y)=>[Math.min(a[0],y),Math.max(a[1],y)],[Infinity,-Infinity]),[0,3]);
+  assert.deepEqual(body.vertices.map(v=>v.position.z).reduce((a,z)=>[Math.min(a[0],z),Math.max(a[1],z)],[Infinity,-Infinity]),[0,2]);
+  const expected=body.edges.find(e=>e.id===expectedEdgeId);
+  assert(expected,"Expected archived analytic free edge");
+  const vertices=new Map(body.vertices.map(v=>[v.id,v.position]));
+  const endpoints=[vertices.get(expected.start),vertices.get(expected.end)];
+  assert.deepEqual(endpoints.sort((a,b)=>a.x-b.x),[{x:1,y:3,z:2},{x:4,y:0,z:2}]);
   const shot=await canvas.screenshot({path:join(out,"cap-top-before.png")});
   const box=await canvas.boundingBox();assert(box,"Canvas invisible");
-  const shape=await page.evaluate(async image=>{
+  const radius=Math.sqrt(29)/2;
+  const pixelsPerMetre=box.height/(2.16*Math.max(radius,radius/(box.width/box.height)));
+  const px=box.width/2+0.5*pixelsPerMetre,py=box.height/2;
+  const inset=1.25*Math.SQRT1_2;
+  const contrast=await page.evaluate(async ({image,px,py,w,h})=>{
     const img=await createImageBitmap(new Blob([Uint8Array.from(atob(image),x=>x.charCodeAt(0))],{type:"image/png"}));
     const bitmap=new OffscreenCanvas(img.width,img.height);
-    const ctx=bitmap.getContext("2d",{willReadFrequently:true});
-    ctx.drawImage(img,0,0);
-    const {data}=ctx.getImageData(0,0,img.width,img.height),w=img.width,h=img.height;
-    const rgb=(x,y)=>{const i=4*(y*w+x);return [data[i],data[i+1],data[i+2]];};
-    const hist=new Map();
-    for(let y=16;y<h-16;y++)for(let x=16;x<w-16;x++){
-      const [r,g,b]=rgb(x,y);
-      if(r<80||b-r<8||g-r<2||r>225)continue;
-      const key=r*65536+g*256+b;hist.set(key,(hist.get(key)||0)+1);
-    }
-    const [winner]=[...hist].sort((a,b)=>b[1]-a[1]);
-    if(!winner||winner[1]<2000)return undefined;
-    const color=[winner[0]>>16,winner[0]>>8&255,winner[0]&255];
-    const same=(x,y)=>rgb(x,y).every((v,i)=>Math.abs(v-color[i])<=2);
-    const rows=[];
-    for(let y=16;y<h-16;y++){
-      let lo=w,hi=-1,n=0;
-      for(let x=16;x<w-16;x++)if(same(x,y)){lo=Math.min(lo,x);hi=x;n++;}
-      if(n>10&&n/(hi-lo+1)>.9)rows.push({y,lo,hi});
-    }
-    if(rows.length<30)return undefined;
-    const get=q=>rows[Math.floor(q*(rows.length-1))];
-    const top=get(.18),mid=get(.52),lower=get(.82);
-    if(mid.hi-mid.lo<35||!(top.hi<mid.hi&&mid.hi<lower.hi&&top.lo>mid.lo&&mid.lo>lower.lo))return undefined;
-    return {w,h,edge:{x:mid.hi-1,y:mid.y},inside:{x:(mid.lo+mid.hi)/2,y:mid.y},samples:[top,mid,lower]};
-  },shot.toString("base64"));
-  if(!shape)throw Error("Cannot prove the visible projected triangle/free side in Top view. No click guessed. Inspect cap-top-before.png.");
-  const absolute=p=>({x:box.x+p.x*box.width/shape.w,y:box.y+p.y*box.height/shape.h});
-  return {edge:absolute(shape.edge),inside:absolute(shape.inside),raster:shape};
+    const ctx=bitmap.getContext("2d",{willReadFrequently:true});ctx.drawImage(img,0,0);
+    const sample=d=>Array.from(ctx.getImageData(Math.round((px-d*Math.SQRT1_2)*img.width/w),Math.round((py+d*Math.SQRT1_2)*img.height/h),1,1).data).slice(0,3);
+    return {outside:sample(-5),midpoint:sample(0),inside:sample(5)};
+  },{image:shot.toString("base64"),px,py,w:box.width,h:box.height});
+  const average=a=>a.reduce((a,b)=>a+b,0)/a.length;
+  assert(average(contrast.inside)-average(contrast.outside)>12,"Projected edge did not separate the visible face and background");
+  return {edge:{x:box.x+px-inset,y:box.y+py+inset},
+    inside:{x:box.x+box.width/2-0.5*pixelsPerMetre,y:box.y+py},
+    projection:{px,py,pixelsPerMetre,contrast}};
 }
 
 try{
@@ -134,7 +126,7 @@ try{
   assert.equal(await canvas.count(),1,"Run with one real modeling canvas; no hidden view selection.");
   await page.evaluate(()=>new Promise(resolve=>requestAnimationFrame(()=>requestAnimationFrame(resolve))));
   await page.screenshot({path:join(out,"cap-stock-top.png")});
-  const hit=await silhouette(canvas);
+  const hit=await projectedEdge(canvas,baseline);
   assert(await canvas.evaluate((el,p)=>el.ownerDocument.elementFromPoint(p.x,p.y)===el,hit.edge),"Expected actual active canvas under edge click");
   const edgeEvents=history.getByText("Exact edge selected.",{exact:false});
   const edgeCount=await edgeEvents.count();
