@@ -2089,7 +2089,8 @@ pub fn read_step(text: &str) -> R<BrepBodyV2> {
         && shell_faces.len() == 6 + sweep_count;
     let rounded_void = !open && sweep_count == 4 && shell_faces.len() == 14;
     let d_void = !open && sweep_count == 3 && shell_faces.len() == 12;
-    let charted_void = round_void || rounded_void || d_void;
+    let capsule = !open && sweep_count == 2 && shell_faces.len() == 6;
+    let charted_void = round_void || rounded_void || d_void || capsule;
     check(
         sweep_count == 0 || wedge || charted_void,
         "unsupported swept STEP shell",
@@ -2100,7 +2101,12 @@ pub fn read_step(text: &str) -> R<BrepBodyV2> {
             d.0.iter()
                 .filter(|(_, v)| v.is("SURFACE_OF_LINEAR_EXTRUSION"))
         {
-            reflected_walls.insert(id, reflected_chart(&d, id, scale, d_void)?);
+            let reflected = reflected_chart(&d, id, scale, d_void)?;
+            check(
+                !capsule || !reflected,
+                "capsule requires positive swept phase",
+            )?;
+            reflected_walls.insert(id, reflected);
         }
     }
     let mut signed_arc_charts = BTreeMap::new();
@@ -2194,7 +2200,7 @@ pub fn read_step(text: &str) -> R<BrepBodyV2> {
                                     // and planar wall; the latter is projected
                                     // from the same bounded 3D line.
                                     (2, 0) => (round_void || d_void) && !has_arc_trace,
-                                    (1, 0) => (rounded_void || d_void) && !has_arc_trace,
+                                    (1, 0) => (rounded_void || d_void || capsule) && !has_arc_trace,
                                     _ => false,
                                 }
                             })
@@ -2312,6 +2318,12 @@ pub fn read_step(text: &str) -> R<BrepBodyV2> {
                         && dir.distance((q - p).normalize()) <= 1e-12,
                     "trimmed generator does not agree with its two topological endpoints",
                 )?;
+                if capsule {
+                    check(
+                        dir == Vec3::unit_z(),
+                        "capsule rail requires exact authored +Z LINE direction",
+                    )?;
+                }
                 if d_void {
                     // A relative angle alone can hide a physically displaced long rail.
                     let delta = q - p;
@@ -2487,7 +2499,7 @@ pub fn read_step(text: &str) -> R<BrepBodyV2> {
                 &d,
                 surface_id,
                 scale,
-                round_void || d_void,
+                round_void || d_void || capsule,
                 rounded_void,
                 d_void,
                 explicit
@@ -2594,7 +2606,7 @@ pub fn read_step(text: &str) -> R<BrepBodyV2> {
                     {
                         let value = if *reverse_basis {
                             check(
-                                charted_void,
+                                charted_void && !capsule,
                                 "reversed planar arc outside a certified opening",
                             )?;
                             reflected_void_cap_trim(
@@ -2882,6 +2894,11 @@ pub fn read_step(text: &str) -> R<BrepBodyV2> {
             super::step_d_void_cert::d_void_profile(&body),
             "swept and planar walls do not certify independent D outline, bore and shaft rings",
         )?;
+    } else if capsule {
+        check(
+            capsule_profile::certify(&body).is_some(),
+            "STEP shell is outside the exact capsule profile",
+        )?;
     }
     Ok(body)
 }
@@ -3011,7 +3028,15 @@ fn encode_step(body: &BrepBodyV2, schema: StepSchema) -> R<String> {
         && super::step_rounded_void_cert::rounded_void_profile(body);
     let d_void = !open && swept == 3 && super::step_d_void_cert::d_void_profile(body);
     let half_void = round_void || d_void;
-    let swept_solid = wedge || half_void || rounded_void;
+    let capsule = !open && swept == 2 && body.faces.len() == 6;
+    if capsule {
+        super::validate::validate(body, 1e-9)?;
+        check(
+            capsule_profile::certify(body).is_some(),
+            "solid is outside the certified capsule profile",
+        )?;
+    }
+    let swept_solid = wedge || half_void || rounded_void || capsule;
     if !((swept == 0 && (!has_arc || (open && body.faces.len() == 1))) || (swept_solid && has_arc))
     {
         return Err(err(format!(
@@ -3112,7 +3137,7 @@ fn encode_step(body: &BrepBodyV2, schema: StepSchema) -> R<String> {
                             let s = surface_entity(
                                 &mut w,
                                 &f.surface,
-                                half_void,
+                                half_void || capsule,
                                 rounded_void,
                                 d_void,
                             )?;
@@ -3189,7 +3214,7 @@ fn encode_step(body: &BrepBodyV2, schema: StepSchema) -> R<String> {
                             let s = surface_entity(
                                 &mut w,
                                 &f.surface,
-                                half_void,
+                                half_void || capsule,
                                 rounded_void,
                                 d_void,
                             )?;
@@ -3232,7 +3257,7 @@ fn encode_step(body: &BrepBodyV2, schema: StepSchema) -> R<String> {
                             let s = surface_entity(
                                 &mut w,
                                 &f.surface,
-                                half_void,
+                                half_void || capsule,
                                 rounded_void,
                                 d_void,
                             )?;
@@ -3286,7 +3311,7 @@ fn encode_step(body: &BrepBodyV2, schema: StepSchema) -> R<String> {
                     // and a planar neighbor whose chart is determined by its
                     // own face and the physical rail; do not invent a PCURVE.
                     check(
-                        if rounded_void {
+                        if rounded_void || capsule {
                             charts.len() == 1
                         } else if round_void {
                             charts.len() == 2
@@ -3433,7 +3458,13 @@ fn encode_step(body: &BrepBodyV2, schema: StepSchema) -> R<String> {
             (*id, sense(f.orientation))
         } else {
             (
-                surface_entity(&mut w, &f.surface, half_void, rounded_void, d_void)?,
+                surface_entity(
+                    &mut w,
+                    &f.surface,
+                    half_void || capsule,
+                    rounded_void,
+                    d_void,
+                )?,
                 sense(f.orientation),
             )
         };
@@ -3547,3 +3578,6 @@ fn encode_step(body: &BrepBodyV2, schema: StepSchema) -> R<String> {
 #[cfg(test)]
 #[path = "step_io_tests.rs"]
 mod step_io_tests;
+
+#[path = "step_capsule_profile.rs"]
+mod capsule_profile;
