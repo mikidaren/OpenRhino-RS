@@ -4,5 +4,6 @@ export default prism_command;
 export const prism_archive_read = prism_command;
 export const body_command = prism_command;
 export const session_command = prism_command;
+export const session_command_v2 = prism_command;
 export const body_archive_read = prism_command;
 export class KernelSession { constructor() { prism_command(); } }

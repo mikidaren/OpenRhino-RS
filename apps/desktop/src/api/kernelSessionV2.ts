@@ -1,0 +1,130 @@
+import { invoke } from "@tauri-apps/api/core";
+
+type NativeInvoke = (command: string, args: { request: string }) => Promise<unknown>;
+type Operation = "open" | "read" | "execute" | "close";
+type Header = { documentId: string; op: Operation; expectedRevision?: number };
+type Fault = "invalidRequest" | "invalidReply" | "staleRevision" | "busy" | "cancelled" |
+  "timedOut" | "kernelUnavailable" | "documentQuarantined" | "documentNotOpen" | "documentAlreadyOpen";
+export type KernelSessionV2TransportReceipt =
+  | { kind: "reply"; output: string }
+  | { kind: "transportError"; code: Fault; uncertain: boolean };
+
+type ClientOptions = { native?: boolean; invokeNative?: NativeInvoke; makeWorker?: () => Worker; timeoutMs?: number };
+type Delivery = { finish: (output: unknown) => void; unavailable: () => void };
+const fault = (code: Fault, uncertain = false): KernelSessionV2TransportReceipt =>
+  ({ kind: "transportError", code, uncertain });
+const isRevision = (value: unknown): value is number =>
+  typeof value === "number" && Number.isSafeInteger(value) && value >= 0;
+
+function parseHeader(input: string): Header | undefined {
+  try {
+    const { protocolVersion, documentId, op, expectedRevision } = JSON.parse(input);
+    if (protocolVersion !== 2 || typeof documentId !== "string" || !documentId.trim() ||
+        !["open", "read", "execute", "close"].includes(op) ||
+        (op !== "open" && !isRevision(expectedRevision))) return;
+    return { documentId, op, expectedRevision };
+  } catch { return; }
+}
+
+export function createKernelSessionV2Client(options: ClientOptions = {}) {
+  const native = options.native ?? (typeof window !== "undefined" && "__TAURI_INTERNALS__" in window);
+  const invokeNative = options.invokeNative ?? invoke<unknown>;
+  const makeWorker = options.makeWorker ?? (() =>
+    new Worker(new URL("./kernelSessionV2.worker.ts", import.meta.url), { type: "module" }));
+  const live = new Map<string, number>();
+  const quarantined = new Set<string>();
+  const busy = new Set<string>();
+  const deliveries = new Map<number, Delivery>();
+  let worker: Worker | undefined;
+  let id = 0;
+  let stopped = false;
+
+  function loseTransport() {
+    stopped = true;
+    for (const p of deliveries.values()) p.unavailable();
+    worker?.terminate();
+  }
+
+  function webWorker() {
+    if (!worker) {
+      worker = makeWorker();
+      worker.onmessage = ({ data }) => {
+        const pending = deliveries.get(data?.id);
+        if (!pending) return;
+        if (data.transportError !== undefined) pending.unavailable();
+        else pending.finish(data.output);
+      };
+      worker.onerror = loseTransport;
+      worker.onmessageerror = loseTransport;
+    }
+    return worker;
+  }
+
+  function accept(output: unknown, h: Header) {
+    if (typeof output !== "string") return false;
+    try {
+      const r = JSON.parse(output);
+      if (r.protocolVersion !== 2 || (r.documentId !== undefined && r.documentId !== h.documentId)) return false;
+      if (r.ok === false) return typeof r.error?.code === "string";
+      if (r.ok !== true || r.documentId !== h.documentId || r.result?.op !== h.op || !isRevision(r.revision)) return false;
+      const expected = h.expectedRevision ?? 0;
+      if (h.op === "open" ? r.revision !== 0 :
+          r.revision !== expected && (h.op !== "execute" || r.revision !== expected + 1)) return false;
+      if (h.op === "execute" && (r.result.reply?.base_revision !== expected ||
+          r.result.reply?.revision !== r.revision)) return false;
+      if (h.op === "close") {
+        live.delete(h.documentId);
+        // The underlying incarnation cannot be reused after closing.
+        quarantined.add(h.documentId);
+      } else live.set(h.documentId, r.revision);
+      return true;
+    } catch { return false; }
+  }
+
+  function send(input: string, signal?: AbortSignal): Promise<KernelSessionV2TransportReceipt> {
+    const h = parseHeader(input);
+    if (!h) return Promise.resolve(fault("invalidRequest"));
+    if (signal?.aborted) return Promise.resolve(fault("cancelled"));
+    if (stopped) return Promise.resolve(fault("kernelUnavailable"));
+    if (quarantined.has(h.documentId)) return Promise.resolve(fault("documentQuarantined"));
+    if (busy.has(h.documentId)) return Promise.resolve(fault("busy"));
+    const revision = live.get(h.documentId);
+    if (h.op === "open" && revision !== undefined) return Promise.resolve(fault("documentAlreadyOpen"));
+    if (h.op !== "open" && revision === undefined) return Promise.resolve(fault("documentNotOpen"));
+    if (h.op !== "open" && h.expectedRevision !== revision) return Promise.resolve(fault("staleRevision"));
+
+    busy.add(h.documentId);
+    const requestId = ++id;
+    return new Promise(resolve => {
+      let settled = false;
+      function settle(result: KernelSessionV2TransportReceipt) {
+        if (settled) return;
+        settled = true;
+        clearTimeout(timer);
+        signal?.removeEventListener("abort", abort);
+        deliveries.delete(requestId);
+        busy.delete(h!.documentId);
+        if (result.kind === "transportError" && result.uncertain) quarantined.add(h!.documentId);
+        resolve(result);
+      }
+      const abort = () => settle(fault("cancelled", true));
+      const timer = setTimeout(() => settle(fault("timedOut", true)), options.timeoutMs ?? 30_000);
+      signal?.addEventListener("abort", abort, { once: true });
+      const delivery: Delivery = {
+        finish: output => {
+          if (settled) return;
+          if (accept(output, h)) settle({ kind: "reply", output: output as string });
+          else settle(fault("invalidReply", true));
+        },
+        unavailable: () => settle(fault("kernelUnavailable", true)),
+      };
+      deliveries.set(requestId, delivery);
+      try {
+        if (native) void invokeNative("kernel_session_command_v2", { request: input })
+          .then(delivery.finish, delivery.unavailable);
+        else webWorker().postMessage({ id: requestId, input });
+      } catch { delivery.unavailable(); }
+    });
+  }
+  return { send, dispose: loseTransport };
+}

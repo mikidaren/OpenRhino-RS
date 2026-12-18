@@ -3154,6 +3154,7 @@ dependencies = [
  "tomo-cad",
  "tomo-geom",
  "tomo-nurbs",
+ "tomo-kernel-wasm",
  "tomo-skp",
  "tomo-subd",
 ]
@@ -3171,6 +3172,17 @@ dependencies = [
  "thiserror 2.0.21",
  "tomo-dxf-arc",
  "uuid",
+]
+
+[[package]]
+name = "tomo-kernel-wasm"
+version = "0.1.0"
+dependencies = [
+ "serde",
+ "serde_json",
+ "tomo-nurbs",
+ "uuid",
+ "wasm-bindgen",
 ]
 
 [[package]]

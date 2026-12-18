@@ -21,6 +21,7 @@ tomo-subd.workspace = true
 tomo-nurbs.workspace = true
 tomo-cad.workspace = true
 tomo-skp.workspace = true
+tomo-kernel-wasm = { path = "../../../crates/tomo-kernel-wasm" }
 
 [features]
 planar-step-proof = ["tomo-nurbs/planar-step-proof"]
