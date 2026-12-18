@@ -1909,10 +1909,11 @@ pub fn read_step(text: &str) -> R<BrepBodyV2> {
         d.0.values()
             .filter(|x| x.is("SURFACE_OF_LINEAR_EXTRUSION"))
             .count();
-    let wedge = sweep_count == 1 && !open && shell[1].refs()?.len() == 5;
-    // A count is only a dispatch hint. The exact void, both inward walls,
-    // both caps and their incidence are subsequently certified on the B-rep.
-    let round_void = sweep_count == 2 && !open && shell[1].refs()?.len() == 8;
+    let shell_faces = shell[1].refs()?;
+    let wedge = sweep_count == 1 && !open && shell_faces.len() == 5;
+    // A count is only a dispatch hint. After geometry validation, certify
+    // every independently paired bore and its cap-loop/rail ownership.
+    let round_void = matches!(sweep_count, 2 | 4) && !open && shell_faces.len() == 6 + sweep_count;
     check(
         sweep_count == 0 || wedge || round_void,
         "unsupported swept STEP shell",
@@ -1998,21 +1999,27 @@ pub fn read_step(text: &str) -> R<BrepBodyV2> {
                             && (if wedge {
                                 sweep_trim_count == 1 && finite_count <= 1
                             } else {
+                                // A bounded semicircle owns a cap trace and
+                                // exactly one wall's horizontal trace. A
+                                // bounded rail owns two vertical wall traces.
                                 round_void
-                                    && ((sweep_trim_count, finite_count) == (1, 1)
-                                        || (sweep_trim_count, finite_count) == (2, 0))
+                                    && match (sweep_trim_count, finite_count) {
+                                        (1, 1) => signed_arc_charts.contains_key(&i),
+                                        (2, 0) => !signed_arc_charts.contains_key(&i),
+                                        _ => false,
+                                    }
                             })
                             && masters.len() == finite_count + sweep_trim_count
                             && groups.len() == masters.len()
                             && sc[3].atom()? == ".CURVE_3D.",
-                        "invalid explicit swept wedge curve associations",
+                        "invalid explicit swept curve associations",
                     )?;
                     sweep_edges.insert(i);
                     if finite_count == 1 {
                         arc_edges.insert(i);
                     }
                 } else if finite_count > 0 {
-                    check(open && !seam && finite_count==1 && masters.len()==1 && shell[1].refs()?.len()==1,
+                    check(open && !seam && finite_count==1 && masters.len()==1 && shell_faces.len()==1,
                        "finite arc requires a single proper planar sheet or a bounded normal wedge")?;
                     arc_edges.insert(i);
                 } else if analytic_count > 0 {
@@ -2224,11 +2231,18 @@ pub fn read_step(text: &str) -> R<BrepBodyV2> {
         "unused semicircular chart association",
     )?;
     let mut face_ids = Vec::new();
-    for fi in shell[1].refs()? {
+    let mut used_sweeps = BTreeSet::new();
+    for fi in shell_faces {
         let a = d.args(fi, "ADVANCED_FACE", 4)?;
         let surface_id = a[2].id()?;
         let is_sweep = d.get(surface_id)?.is("SURFACE_OF_LINEAR_EXTRUSION");
         let surface = if is_sweep {
+            check(
+                used_sweeps.insert(surface_id),
+                "one swept support cannot be reused by multiple faces",
+            )?;
+            // Scope each trim by both its source edge and declared supporting
+            // surface. Equal-radius walls never share a parameter association.
             swept_support(
                 &d,
                 surface_id,
@@ -2252,7 +2266,7 @@ pub fn read_step(text: &str) -> R<BrepBodyV2> {
                     surface,
                     Surface3D::Plane { .. } | Surface3D::ExtrudedSurface { .. }
                 ),
-                "mixed unsupported quarter wedge supports",
+                "unsupported support in swept STEP shell",
             )?;
         }
         let face_sense = a[3].sense()?;
@@ -2539,10 +2553,7 @@ pub fn read_step(text: &str) -> R<BrepBodyV2> {
     }
     for (k, n) in [
         ("SURFACE_CURVE", wrappers.len()),
-        (
-            "SURFACE_OF_LINEAR_EXTRUSION",
-            if round_void { 2 } else { usize::from(wedge) },
-        ),
+        ("SURFACE_OF_LINEAR_EXTRUSION", used_sweeps.len()),
         ("PCURVE", associated_ids.len()),
         ("SEAM_CURVE", seam_wrappers.len()),
         ("ADVANCED_FACE", faces.len()),
@@ -2593,7 +2604,7 @@ pub fn read_step(text: &str) -> R<BrepBodyV2> {
     if round_void {
         check(
             super::step_round_void_cert::round_void_profile(&body),
-            "two swept patches do not bound the same round slab void",
+            "swept walls do not certify independent circular slab voids",
         )?;
     }
     Ok(body)
@@ -2718,11 +2729,15 @@ fn encode_step(body: &BrepBodyV2, schema: StepSchema) -> R<String> {
         && body.faces.len() == 5
         && swept == 1
         && body.faces.iter().all(|f| f.inner_loops.is_empty());
-    let round_void = swept == 2 && super::step_round_void_cert::round_void_profile(body);
+    // The swept count only selects the candidate profile. The shared
+    // certificate pairs half-walls, their physical rails and both cap loops
+    // by topology; never accept or pair openings by counts or radii alone.
+    let round_void =
+        matches!(swept, 2 | 4) && super::step_round_void_cert::round_void_profile(body);
     let swept_solid = wedge || round_void;
     check(
         (swept == 0 && (!has_arc || (open && body.faces.len() == 1))) || (swept_solid && has_arc),
-        "finite arcs require a supported planar sheet, normal quarter wedge, or certified single circular opening",
+        "finite arcs require a supported planar sheet, normal quarter wedge, or one or two certified circular openings",
     )?;
     if has_arc
         || body
@@ -2906,7 +2921,14 @@ fn encode_step(body: &BrepBodyV2, schema: StepSchema) -> R<String> {
                 let dir = w.triple("DIRECTION", delta)?;
                 let vec = w.put(format!("VECTOR('',#{dir},{})", real(len)));
                 let line = w.put(format!("LINE('',#{p},#{vec})"));
-                if swept_solid && edge_pcs.contains_key(&e.id) {
+                if let Some(charts) = edge_pcs.get(&e.id).filter(|_| swept_solid) {
+                    // Bounded model line and both explicit wall charts refer
+                    // to this one shared EdgeId. A bore rail is never emitted
+                    // from only one chart or combined by geometric proximity.
+                    check(
+                        !round_void || charts.len() == 2,
+                        "each circular opening rail requires two wall charts",
+                    )?;
                     let q = w.triple("CARTESIAN_POINT", end)?;
                     put_trimmed_line(&mut w, line, p, q)
                 } else {

@@ -4,6 +4,9 @@ use super::*;
 use std::f64::consts::{PI, TAU};
 use tomo_geom::{Plane, Vec3};
 fn slab(d: Vec3, holes: Vec<[f64; 2]>) -> BrepBodyV2 {
+    slab_radii(d, holes.into_iter().map(|p| (p, 1.)).collect())
+}
+fn slab_radii(d: Vec3, holes: Vec<([f64; 2], f64)>) -> BrepBodyV2 {
     let p = [[0., 0.], [8., 0.], [8., 6.], [0., 6.]];
     create_extrude_profile(
         BodyId("architect-slab".into()),
@@ -17,10 +20,10 @@ fn slab(d: Vec3, holes: Vec<[f64; 2]>) -> BrepBodyV2 {
                 .collect(),
             holes: holes
                 .into_iter()
-                .map(|center| {
+                .map(|(center, radius)| {
                     vec![ProfileSegment::Arc {
                         center,
-                        radius: 1.,
+                        radius,
                         start_angle: 0.,
                         sweep_angle: TAU,
                     }]
@@ -45,7 +48,7 @@ fn positive_signed_hole() {
 fn hole_count() {
     assert!(!round_void_profile(&slab(
         Vec3::new(0., 0., 3.),
-        vec![[2., 2.], [5., 3.]]
+        vec![[2., 2.], [5., 2.], [4., 4.5]]
     )))
 }
 #[test]
@@ -189,4 +192,88 @@ fn front_basis_positive_halves() {
     }
     assert!(round_void_profile(&b));
     validate::validate(&b, 1e-9).unwrap();
+}
+
+fn two_bores(r2: f64) -> BrepBodyV2 {
+    slab_radii(Vec3::new(0., 0., 3.), vec![([2., 2.], 1.), ([6., 4.], r2)])
+}
+#[test]
+fn two_holes_same_or_different_radius_and_input_order() {
+    for r2 in [1., 0.575] {
+        let mut b = two_bores(r2);
+        validate::validate(&b, 1e-9).unwrap();
+        assert!(round_void_profile(&b));
+        b.shells[0].faces.reverse();
+        b.faces.reverse();
+        b.loops.reverse();
+        b.edges.reverse();
+        b.coedges.reverse();
+        for f in &mut b.faces {
+            f.inner_loops.reverse();
+        }
+        for l in &mut b.loops {
+            l.coedges.rotate_left(1);
+        }
+        validate::validate(&b, 1e-9).unwrap();
+        assert!(round_void_profile(&b));
+        let measured = measure::measure(&b).unwrap();
+        assert!((measured.volume - 3. * (48. - PI * (1. + r2 * r2))).abs() < 1e-10);
+    }
+}
+#[test]
+fn two_holes_crossed_rails_do_not_form_a_partner_pair() {
+    let mut b = two_bores(1.);
+    let pick = |x| {
+        b.faces.iter().find_map(|f| match f.surface {
+        Surface3D::ExtrudedSurface {profile:Curve3D::Arc{frame,angles,..},..}
+            if frame.origin.x==x && angles.min== -TAU => {
+                b.loops.iter().find(|l| Some(&l.id)==f.outer_loop.as_ref())?
+                    .coedges.iter().find_map(|id| {
+                        let i=b.coedges.iter().position(|c| c.id==*id)?;
+                        matches!(b.coedges[i].pcurve, PCurve2D::Line{start,end,..} if start[0]==end[0]).then_some(i)
+                    })
+            }
+        _=>None,
+    }).unwrap()
+    };
+    let (i, j) = (pick(2.), pick(6.));
+    let first = b.coedges[i].edge.clone();
+    b.coedges[i].edge = b.coedges[j].edge.clone();
+    b.coedges[j].edge = first;
+    assert!(!round_void_profile(&b));
+}
+#[test]
+fn two_holes_crossed_cap_arcs_do_not_own_a_complete_loop() {
+    let mut b = two_bores(1.);
+    let f = b.faces.iter().find(|f| f.inner_loops.len() == 2).unwrap();
+    let ix = |hole: &LoopId| {
+        let l = b.loops.iter().find(|l| l.id == *hole).unwrap();
+        b.coedges.iter().position(|c| c.id == l.coedges[0]).unwrap()
+    };
+    let (i, j) = (ix(&f.inner_loops[0]), ix(&f.inner_loops[1]));
+    let first = b.coedges[i].edge.clone();
+    b.coedges[i].edge = b.coedges[j].edge.clone();
+    b.coedges[j].edge = first;
+    assert!(!round_void_profile(&b));
+}
+#[test]
+fn two_equal_radii_do_not_make_same_circle_frame() {
+    let mut b = two_bores(1.);
+    let f = b
+        .faces
+        .iter_mut()
+        .find(|f| {
+            matches!(f.surface,
+        Surface3D::ExtrudedSurface { profile:Curve3D::Arc{frame,angles,..},..}
+            if frame.origin.x==2. && angles.min== -TAU)
+        })
+        .unwrap();
+    if let Surface3D::ExtrudedSurface {
+        profile: Curve3D::Arc { frame, .. },
+        ..
+    } = &mut f.surface
+    {
+        frame.origin = Vec3::new(6., 4., 0.);
+    }
+    assert!(!round_void_profile(&b));
 }
