@@ -1877,17 +1877,29 @@ fn rational_patch(b: &BrepBodyV2, a: &Links, fi: usize, t: f64) -> Check<()> {
         crate::brep::surface_u_curve(s, 0),
         crate::brep::surface_u_curve(s, s.num_v - 1),
     ];
-    if (s.degree_u, s.num_u, s.degree_v, s.num_v) == (1, 2, 1, 2) {
-        regular_bilinear(f, bilinear_controls(f, s)?, t)?
-    } else if (s.degree_v, s.num_v) == (1, 2) {
-        super::sweep_extrude::validate_ruled_sections(&us[0], &us[1], t)?
-    } else {
-        super::sweep_extrude::validate_loft_net(s, t)?
-    }
     let vs = [
         crate::brep::surface_v_curve(s, 0),
         crate::brep::surface_v_curve(s, s.num_u - 1),
     ];
+    if (s.degree_u, s.num_u, s.degree_v, s.num_v) == (1, 2, 1, 2) {
+        regular_bilinear(f, bilinear_controls(f, s)?, t)?
+    } else if (s.degree_v, s.num_v) == (1, 2) {
+        super::sweep_extrude::validate_ruled_sections(&us[0], &us[1], t)?
+    } else if (s.degree_u, s.num_u, s.degree_v, s.num_v) == (1, 2, 2, 3)
+        && b.faces.len() == 1
+        && b.shells.len() == 1
+        && b.shells[0].kind == ShellKind::Open
+        && s.control_points
+            .iter()
+            .any(|p| p.weight != s.control_points[0].weight)
+    {
+        // Two compatible curved Sweep2 rails are the V isocurves;
+        // ruling between them is affine in U because the weights match.
+        // Keep the authored axes and subsequent natural-trim proof intact.
+        super::sweep_extrude::validate_ruled_sections(&vs[0], &vs[1], t)?
+    } else {
+        super::sweep_extrude::validate_loft_net(s, t)?
+    }
 
     let (u0, u1) = s.domain_u();
     let (v0, v1) = s.domain_v();
