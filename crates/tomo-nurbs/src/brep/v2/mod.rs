@@ -70,3 +70,11 @@ mod affine_trim_tests;
 
 #[cfg(test)]
 mod step_capsule_mixed_holes_tests;
+
+pub mod transform;
+pub mod command;
+pub mod session;
+pub mod curve_2d;
+pub mod edit;
+
+pub mod boolean;

@@ -1,0 +1,986 @@
+//! Certified analytic point classification (no display geometry).
+//! A positive tolerance defines per-support bands, not signed distance to a
+//! corner. An exterior support wins; strictly inside all bands is Inside;
+//! the remaining points are Boundary.
+use std::cmp::Ordering::{self, Equal, Greater, Less};
+use std::f64::consts::TAU;
+use tomo_geom::{Plane, Vec3};
+
+use super::super::{
+    validate::validate, BrepBodyV2, BrepV2Error, Curve3D, Face, FaceId, Orientation, PCurve2D,
+    ParameterRange, RigidPlacement, ShellKind, Surface3D, TopologyId,
+};
+use Orientation::{Forward, Reversed};
+
+type R<T> = Result<T, BrepV2Error>;
+const OP: &str = "solid point classification";
+const MAX_FACES: usize = 128;
+const MAX_VERTICES: usize = 128;
+const MAX_COEDGES: usize = 768;
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum PointLocation {
+    Inside,
+    Boundary,
+    Outside,
+}
+
+fn unsupported(reason: &'static str) -> BrepV2Error {
+    BrepV2Error::UnsupportedGeometry {
+        operation: OP,
+        reason: reason.into(),
+    }
+}
+fn precision() -> BrepV2Error {
+    unresolved("exact predicate exceeds its finite dyadic arithmetic budget")
+}
+
+fn unresolved(reason: &'static str) -> BrepV2Error {
+    BrepV2Error::UnsupportedDegeneracy {
+        operation: OP,
+        reason: reason.into(),
+    }
+}
+
+// Low to high nonoverlapping f64 expansion (exact sum of its terms).
+// GrowExpansion (TwoSum) and FMA error-free product. Reject exponent loss
+// and bound the dynamic expansion; never substitute a rounded predicate.
+#[derive(Clone, Debug)]
+struct E(Vec<f64>);
+impl E {
+    fn f(x: f64) -> R<Self> {
+        if !x.is_finite() || (x != 0. && !x.is_normal()) {
+            Err(precision())
+        } else {
+            Ok(Self(if x == 0. { vec![] } else { vec![x] }))
+        }
+    }
+    fn grow(&mut self, mut q: f64) -> R<()> {
+        if q == 0. {
+            return Ok(());
+        }
+        let mut out = Vec::with_capacity(self.0.len() + 1);
+        for &p in &self.0 {
+            let sum = q + p;
+            let b = sum - q;
+            let error = (q - (sum - b)) + (p - b);
+            if !sum.is_finite() || !error.is_finite() {
+                return Err(precision());
+            }
+            if error != 0. {
+                out.push(error);
+            }
+            q = sum;
+        }
+        if q != 0. {
+            out.push(q);
+        }
+        if out.len() > 128 {
+            return Err(precision());
+        }
+        self.0 = out;
+        Ok(())
+    }
+    fn add(&self, rhs: &Self) -> R<Self> {
+        let mut out = self.clone();
+        for &p in &rhs.0 {
+            out.grow(p)?;
+        }
+        Ok(out)
+    }
+    fn sub(&self, rhs: &Self) -> R<Self> {
+        let mut out = self.clone();
+        for &p in &rhs.0 {
+            out.grow(-p)?;
+        }
+        Ok(out)
+    }
+    fn mul(&self, rhs: &Self) -> R<Self> {
+        let mut out = Self(vec![]);
+        for &a in &self.0 {
+            for &b in &rhs.0 {
+                let p = a * b;
+                // 2^-960 guard: even a bit 106 below the highest remains
+                // representable in binary64.
+                if !p.is_finite() || p.abs() < f64::from_bits(63_u64 << 52) {
+                    return Err(precision());
+                }
+                out.grow(a.mul_add(b, -p))?;
+                out.grow(p)?;
+            }
+        }
+        Ok(out)
+    }
+    fn sq(&self) -> R<Self> {
+        self.mul(self)
+    }
+    fn sign(&self) -> Ordering {
+        self.0
+            .last()
+            .map_or(Equal, |&v| if v < 0. { Less } else { Greater })
+    }
+}
+
+#[derive(Clone, Debug)]
+struct V([E; 3]);
+impl V {
+    fn f(v: Vec3) -> R<Self> {
+        Ok(Self([E::f(v.x)?, E::f(v.y)?, E::f(v.z)?]))
+    }
+    fn add(&self, b: &Self) -> R<Self> {
+        Ok(Self([
+            self.0[0].add(&b.0[0])?,
+            self.0[1].add(&b.0[1])?,
+            self.0[2].add(&b.0[2])?,
+        ]))
+    }
+    fn sub(&self, b: &Self) -> R<Self> {
+        Ok(Self([
+            self.0[0].sub(&b.0[0])?,
+            self.0[1].sub(&b.0[1])?,
+            self.0[2].sub(&b.0[2])?,
+        ]))
+    }
+    fn scale(&self, t: &E) -> R<Self> {
+        Ok(Self([
+            self.0[0].mul(t)?,
+            self.0[1].mul(t)?,
+            self.0[2].mul(t)?,
+        ]))
+    }
+    fn dot(&self, b: &Self) -> R<E> {
+        self.0[0]
+            .mul(&b.0[0])?
+            .add(&self.0[1].mul(&b.0[1])?)?
+            .add(&self.0[2].mul(&b.0[2])?)
+    }
+    fn cross(&self, b: &Self) -> R<Self> {
+        let [x, y, z] = &self.0;
+        let [u, v, w] = &b.0;
+        Ok(Self([
+            y.mul(w)?.sub(&z.mul(v)?)?,
+            z.mul(u)?.sub(&x.mul(w)?)?,
+            x.mul(v)?.sub(&y.mul(u)?)?,
+        ]))
+    }
+    fn zero(&self) -> bool {
+        self.0.iter().all(|c| c.sign() == Equal)
+    }
+}
+
+#[derive(Debug)]
+enum Support {
+    Plane {
+        origin: V,
+        outward: V,
+        band: E,
+    },
+    Cylinder {
+        origin: V,
+        axis: V,
+        radius: E,
+        tolerance: E,
+        limits: CylinderLimits,
+    },
+}
+impl Support {
+    fn plane(frame: Plane, sense: Orientation, tolerance: &E) -> R<Self> {
+        let mut outward = V::f(frame.x_axis)?.cross(&V::f(frame.y_axis)?)?;
+        if outward.dot(&V::f(frame.normal)?)?.sign() != Greater {
+            return Err(unsupported("plane chart handedness is not certified"));
+        }
+        if sense == Reversed {
+            outward = outward.scale(&E::f(-1.)?)?;
+        }
+        let band = outward.dot(&outward)?.mul(&tolerance.sq()?)?;
+        Ok(Self::Plane {
+            origin: V::f(frame.origin)?,
+            outward,
+            band,
+        })
+    }
+    // Homogeneous coordinates p/den in the local model (den > 0).
+    fn classify(&self, p: &V, den: &E) -> R<PointLocation> {
+        use PointLocation::{Boundary, Inside, Outside};
+        match self {
+            Self::Plane {
+                origin,
+                outward,
+                band,
+            } => {
+                let d = p.sub(&origin.scale(den)?)?.dot(outward)?;
+                let far = d.sq()?.sub(&band.mul(&den.sq()?)?)?.sign() == Greater;
+                Ok(match (d.sign(), far) {
+                    (Greater, true) => Outside,
+                    (Less, true) => Inside,
+                    _ => Boundary,
+                })
+            }
+            Self::Cylinder {
+                origin,
+                axis,
+                radius,
+                tolerance,
+                ..
+            } => {
+                // Certified unit axis: cross product norm is radial distance.
+                let cross = p.sub(&origin.scale(den)?)?.cross(axis)?;
+                let radial2 = cross.dot(&cross)?;
+                let outer = radius.add(tolerance)?.mul(den)?.sq()?;
+                if radial2.sub(&outer)?.sign() == Greater {
+                    return Ok(Outside);
+                }
+                let inner = radius.sub(tolerance)?;
+                if inner.sign() == Greater && radial2.sub(&inner.mul(den)?.sq()?)?.sign() == Less {
+                    return Ok(Inside);
+                }
+                Ok(Boundary)
+            }
+        }
+    }
+}
+
+#[derive(Clone, Debug)]
+struct CylinderLimits {
+    axial: ParameterRange,
+    caps: [FaceId; 2],
+}
+
+/// An exact interior constant-V cut of a certified full cylinder. This
+/// receipt alone does not fit a finite disk into an arbitrary cutter trim.
+#[derive(Clone, Debug, PartialEq)]
+pub struct PerpendicularCylinderCut {
+    axial: ParameterRange,
+    caps: [FaceId; 2],
+    cut_v: f64,
+    outward_increases_v: bool,
+}
+
+impl PerpendicularCylinderCut {
+    pub fn axial_range(&self) -> ParameterRange {
+        self.axial
+    }
+    /// Owned lower and upper cap FaceIds in increasing wall V order.
+    pub fn caps(&self) -> &[FaceId; 2] {
+        &self.caps
+    }
+    pub fn cut_v(&self) -> f64 {
+        self.cut_v
+    }
+    /// True iff axial V greater than cut_v is outside the cutter halfspace.
+    pub fn outward_increases_v(&self) -> bool {
+        self.outward_increases_v
+    }
+}
+
+/// Snapshot of one certified strict convex polytope or fully capped right
+/// circular cylinder. No IDs are generated or modified.
+#[derive(Debug)]
+pub struct CertifiedSolid {
+    supports: Vec<(FaceId, Support)>,
+    placement: RigidPlacement,
+    convex_vertices: Option<Vec<V>>,
+    tolerance: f64,
+}
+
+impl CertifiedSolid {
+    pub fn from_body(body: &BrepBodyV2, tolerance: f64) -> R<Self> {
+        if !tolerance.is_finite() || tolerance <= 0. {
+            return Err(BrepV2Error::InvalidParameter {
+                field: "tolerance",
+                reason: "expected a finite positive length".into(),
+            });
+        }
+        if !matches!(body.shells.as_slice(), [s] if s.kind == ShellKind::Outer)
+            || body.faces.len() > MAX_FACES
+            || body.vertices.len() > MAX_VERTICES
+            || body.coedges.len() > MAX_COEDGES
+            || body.edges.len() > MAX_COEDGES
+            || body.loops.len() > MAX_FACES
+            || body.shells[0].faces.len() > MAX_FACES
+            || body.loops.iter().any(|r| r.coedges.len() > MAX_COEDGES)
+            || body.faces.iter().any(|f| !f.inner_loops.is_empty())
+        {
+            return Err(unsupported(
+                "requires a bounded single outer shell, no void or open shell",
+            ));
+        }
+        let planar = body
+            .faces
+            .iter()
+            .all(|f| matches!(f.surface, Surface3D::Plane { .. }));
+        let cylinder = body.faces.len() == 3
+            && body
+                .faces
+                .iter()
+                .filter(|f| matches!(f.surface, Surface3D::Cylinder { .. }))
+                .count()
+                == 1
+            && body
+                .faces
+                .iter()
+                .filter(|f| matches!(f.surface, Surface3D::Plane { .. }))
+                .count()
+                == 2;
+        if !planar && !cylinder {
+            return Err(unsupported(
+                "requires convex line/plane boundaries or one full cylinder with exact disk caps",
+            ));
+        }
+        if body
+            .coedges
+            .iter()
+            .any(|c| matches!(c.pcurve, PCurve2D::NurbsCurve { .. }))
+            || body
+                .edges
+                .iter()
+                .any(|e| !matches!(e.curve, Curve3D::Line { .. } | Curve3D::Circle { .. }))
+        {
+            return Err(unsupported(
+                "requires authored line, circle and disk/line chart data",
+            ));
+        }
+        // Existing closed-manifold, ownership and reciprocal twin checks.
+        // The stronger exact certificates never rely on sampled agreement.
+        validate(body, tolerance)?;
+        let t = E::f(tolerance)?;
+        let (supports, convex_vertices) = if planar {
+            (
+                convex(body, &t)?,
+                Some(
+                    body.vertices
+                        .iter()
+                        .map(|v| V::f(v.position))
+                        .collect::<R<_>>()?,
+                ),
+            )
+        } else {
+            (cylinder_solid(body, &t, tolerance)?, None)
+        };
+        Ok(Self {
+            supports,
+            placement: body.placement,
+            convex_vertices,
+            tolerance,
+        })
+    }
+
+    pub fn classify_local(&self, point: Vec3) -> R<PointLocation> {
+        self.classify(&query(point)?, &E::f(1.)?)
+    }
+
+    /// Invert the actual stored placement by exact Cramer's rule. No rounded
+    /// world-local subtraction or transpose approximation enters the signs.
+    /// The tolerance remains in local model metres.
+    pub fn classify_world(&self, point: Vec3) -> R<PointLocation> {
+        let frame = self.placement.frame();
+        let a = V::f(frame.x_axis)?;
+        let b = V::f(frame.y_axis)?;
+        let c = V::f(frame.normal)?;
+        let p = query(point)?.sub(&V::f(frame.origin)?)?;
+        let bc = b.cross(&c)?;
+        let det = a.dot(&bc)?;
+        if det.sign() != Greater {
+            return Err(precision());
+        }
+        self.classify(
+            &V([p.dot(&bc)?, p.dot(&c.cross(&a)?)?, p.dot(&a.cross(&b)?)?]),
+            &det,
+        )
+    }
+
+    /// Side of the named face's oriented *untrimmed support*, not inclusion
+    /// in the bounded face patch. Inside is the material-facing side.
+    pub fn classify_face_local(&self, face: &FaceId, point: Vec3) -> R<PointLocation> {
+        self.supports
+            .iter()
+            .find(|(id, _)| id == face)
+            .ok_or_else(|| BrepV2Error::MissingReference(TopologyId::Face(face.clone())))?
+            .1
+            .classify(&query(point)?, &E::f(1.)?)
+    }
+
+    /// Proves that a consumer treating the proposed stored normal as the
+    /// plane's covector uses exactly this face's oriented supporting plane.
+    /// A same-oriented in-plane shift of the origin does not change the plane.
+    pub fn matches_outward_planar_support(&self, face: &FaceId, proposed: Plane) -> R<bool> {
+        let (_, support) = self
+            .supports
+            .iter()
+            .find(|(id, _)| id == face)
+            .ok_or_else(|| BrepV2Error::MissingReference(TopologyId::Face(face.clone())))?;
+        let Support::Plane {
+            origin, outward, ..
+        } = support
+        else {
+            return Ok(false);
+        };
+        let candidate = V::f(proposed.normal)?;
+        Ok(outward.cross(&candidate)?.zero()
+            && outward.dot(&candidate)?.sign() == Greater
+            && V::f(proposed.origin)?.sub(origin)?.dot(outward)?.sign() == Equal)
+    }
+
+    /// Verify an untrimmed oriented plane against a constant V supplied by
+    /// analytic SSI, using the actual chart's X cross Y and cap ownership.
+    /// The whole section is transversely in the wall interior beyond both
+    /// cap tolerance bands. Caller separately verifies shared local frame
+    /// and finite cutter-trim coverage.
+    pub fn certify_perpendicular_cylinder_cut(
+        &self,
+        wall: &FaceId,
+        cutter: Plane,
+        outward: Orientation,
+        ssi_v: f64,
+    ) -> R<PerpendicularCylinderCut> {
+        let support = self.support(wall)?;
+        let plane = Support::plane(cutter, outward, &E::f(1.)?)?;
+        perpendicular_cut(support, &plane, ssi_v)
+    }
+
+    /// Stronger finite-solid admission: one actual oriented face of an
+    /// equally placed convex planar cutter cuts the cylinder, while *every*
+    /// other cutter support strictly contains the full cylinder. Therefore
+    /// membership in the cutter on this cylinder is exactly membership in
+    /// the one cutter halfspace; not a vote at boundary sample points.
+    pub fn certify_cylinder_cut_by_convex(
+        &self,
+        wall: &FaceId,
+        cutter: &Self,
+        cutter_face: &FaceId,
+        ssi_v: f64,
+    ) -> R<PerpendicularCylinderCut> {
+        if self.placement != cutter.placement
+            || self.tolerance != cutter.tolerance
+            || cutter.convex_vertices.is_none()
+        {
+            return Err(unsupported(
+                "cylinder cut needs an equally placed certified convex planar cutter and a common tolerance",
+            ));
+        }
+        let cylinder = self.support(wall)?;
+        let cut = perpendicular_cut(cylinder, cutter.support(cutter_face)?, ssi_v)?;
+        for (id, support) in &cutter.supports {
+            if id != cutter_face && !contains_full_cylinder(support, cylinder)? {
+                return Err(unsupported(
+                    "another cutter face clips the cylinder or enters its clearance band",
+                ));
+            }
+        }
+        Ok(cut)
+    }
+
+    fn support(&self, face: &FaceId) -> R<&Support> {
+        self.supports
+            .iter()
+            .find(|(id, _)| id == face)
+            .map(|(_, support)| support)
+            .ok_or_else(|| BrepV2Error::MissingReference(TopologyId::Face(face.clone())))
+    }
+
+    /// Sufficient disjointness certificate, not a complete SAT. True iff
+    /// one planar support excludes every vertex of the other convex polytope
+    /// beyond this certificate's tolerance; affine extrema occur at vertices.
+    pub fn strictly_separates(&self, other: &Self) -> R<bool> {
+        if self.placement != other.placement {
+            return Err(unsupported("separation requires identical body placements"));
+        }
+        let vertices = other
+            .convex_vertices
+            .as_ref()
+            .ok_or_else(|| unsupported("separation needs a certified opposing convex polytope"))?;
+        let den = E::f(1.)?;
+        for (_, support) in &self.supports {
+            if matches!(support, Support::Plane { .. }) {
+                let mut excludes = true;
+                for p in vertices {
+                    if support.classify(p, &den)? != PointLocation::Outside {
+                        excludes = false;
+                        break;
+                    }
+                }
+                if excludes {
+                    return Ok(true);
+                }
+            }
+        }
+        Ok(false)
+    }
+
+    fn classify(&self, point: &V, den: &E) -> R<PointLocation> {
+        let mut result = PointLocation::Inside;
+        for (_, support) in &self.supports {
+            match support.classify(point, den)? {
+                PointLocation::Outside => return Ok(PointLocation::Outside),
+                PointLocation::Boundary => result = PointLocation::Boundary,
+                PointLocation::Inside => {}
+            }
+        }
+        Ok(result)
+    }
+}
+
+fn perpendicular_cut(
+    cylinder: &Support,
+    plane: &Support,
+    ssi_v: f64,
+) -> R<PerpendicularCylinderCut> {
+    let Support::Cylinder {
+        origin,
+        axis,
+        limits,
+        tolerance,
+        ..
+    } = cylinder
+    else {
+        return Err(unsupported(
+            "selected wall is not a certified full cylinder",
+        ));
+    };
+    let Support::Plane {
+        origin: cut_origin,
+        outward,
+        ..
+    } = plane
+    else {
+        return Err(unsupported("selected cutter is not planar"));
+    };
+    if !ssi_v.is_finite() {
+        return Err(BrepV2Error::InvalidParameter {
+            field: "ssi_v",
+            reason: "expected a finite constant cylinder V".into(),
+        });
+    }
+    if !axis.cross(outward)?.zero() {
+        return Err(unsupported(
+            "cutter plane is not exactly perpendicular to the cylinder axis",
+        ));
+    }
+    let direction = axis.dot(outward)?.sign();
+    if direction == Equal {
+        return Err(unsupported("cutter has no oriented planar support"));
+    }
+    let v = E::f(ssi_v)?;
+    // The cylinder frame is exactly unit, so projection requires no division.
+    if cut_origin.sub(origin)?.dot(axis)?.sub(&v)?.sign() != Equal {
+        return Err(unsupported(
+            "SSI constant V does not exactly match the cutter plane",
+        ));
+    }
+    let from_low = v.sub(&E::f(limits.axial.min)?)?;
+    let from_high = E::f(limits.axial.max)?.sub(&v)?;
+    for gap in [&from_low, &from_high] {
+        if gap.add(tolerance)?.sign() == Less {
+            return Err(unsupported(
+                "plane section does not meet the finite cylinder wall",
+            ));
+        }
+    }
+    if from_low.sub(tolerance)?.sign() != Greater || from_high.sub(tolerance)?.sign() != Greater {
+        return Err(unresolved(
+            "section hits or enters the tolerance band of a cylinder cap",
+        ));
+    }
+    Ok(PerpendicularCylinderCut {
+        axial: limits.axial,
+        caps: limits.caps.clone(),
+        cut_v: ssi_v,
+        outward_increases_v: direction == Greater,
+    })
+}
+
+fn contains_full_cylinder(plane: &Support, cylinder: &Support) -> R<bool> {
+    let Support::Plane {
+        origin: plane_origin,
+        outward,
+        band,
+    } = plane
+    else {
+        return Err(unsupported("cutter clearance needs a planar support"));
+    };
+    let Support::Cylinder {
+        origin,
+        axis,
+        radius,
+        limits,
+        ..
+    } = cylinder
+    else {
+        return Err(unsupported("cutter clearance needs a certified cylinder"));
+    };
+    let axial_slope = axis.dot(outward)?;
+    let endpoint = if axial_slope.sign() == Greater {
+        limits.axial.max
+    } else {
+        limits.axial.min
+    };
+    // The maximum affine support value on the cylinder includes the axial
+    // endpoint and radial disk extrema. Prove -d > A+B without sqrt, where
+    // d is the axial endpoint affine value, A radial support, B tolerance.
+    let d = origin
+        .sub(plane_origin)?
+        .dot(outward)?
+        .add(&axial_slope.mul(&E::f(endpoint)?)?)?;
+    if d.sign() != Less {
+        return Ok(false);
+    }
+    let radial = axis.cross(outward)?;
+    let a2 = radial.dot(&radial)?.mul(&radius.sq()?)?;
+    let c = d.sq()?.sub(&a2)?.sub(band)?;
+    if c.sign() != Greater {
+        return Ok(false);
+    }
+    Ok(c.sq()?.sub(&E::f(4.)?.mul(&a2)?.mul(band)?)?.sign() == Greater)
+}
+
+fn query(p: Vec3) -> R<V> {
+    if [p.x, p.y, p.z].iter().any(|v| !v.is_finite()) {
+        return Err(BrepV2Error::InvalidParameter {
+            field: "point",
+            reason: "expected a finite point".into(),
+        });
+    }
+    V::f(p)
+}
+fn range(min: f64, max: f64) -> ParameterRange {
+    ParameterRange { min, max }
+}
+fn lift(frame: Plane, uv: [f64; 2]) -> R<V> {
+    V::f(frame.origin)?
+        .add(&V::f(frame.x_axis)?.scale(&E::f(uv[0])?)?)?
+        .add(&V::f(frame.y_axis)?.scale(&E::f(uv[1])?)?)
+}
+fn uv_side(a: [f64; 2], b: [f64; 2], p: [f64; 2]) -> R<Ordering> {
+    let diff = |a, b| E::f(a)?.sub(&E::f(b)?);
+    diff(b[0], a[0])?
+        .mul(&diff(p[1], a[1])?)?
+        .sub(&diff(b[1], a[1])?.mul(&diff(p[0], a[0])?)?)
+        .map(|s| s.sign())
+}
+
+fn convex(body: &BrepBodyV2, tolerance: &E) -> R<Vec<(FaceId, Support)>> {
+    let error = || {
+        unsupported("planar shell must tile its strict convex hull with exact authored line/chart coincidence")
+    };
+    if body.faces.len() < 4 || body.vertices.len() < 4 {
+        return Err(error());
+    }
+    let mut supports = Vec::new();
+    for face in &body.faces {
+        let Surface3D::Plane { frame } = face.surface else {
+            return Err(error());
+        };
+        let ring = outer(body, face)?;
+        if ring.len() < 3 || ring.len() > body.vertices.len() {
+            return Err(error());
+        }
+        let mut corners = Vec::with_capacity(ring.len());
+        let mut ids = Vec::with_capacity(ring.len());
+        let mut next = Vec::with_capacity(ring.len());
+        for co in ring {
+            let edge = body
+                .edges
+                .iter()
+                .find(|e| e.id == co.edge)
+                .ok_or_else(error)?;
+            let Curve3D::Line { start: a, end: b } = edge.curve else {
+                return Err(error());
+            };
+            let PCurve2D::Line { start, end, .. } = co.pcurve else {
+                return Err(error());
+            };
+            let (i, j) = if co.orientation == Forward {
+                (&edge.start, &edge.end)
+            } else {
+                (&edge.end, &edge.start)
+            };
+            let p = body
+                .vertices
+                .iter()
+                .find(|v| &v.id == i)
+                .ok_or_else(error)?
+                .position;
+            let q = body
+                .vertices
+                .iter()
+                .find(|v| &v.id == j)
+                .ok_or_else(error)?
+                .position;
+            let (a, b) = if co.orientation == Forward {
+                (a, b)
+            } else {
+                (b, a)
+            };
+            if edge.domain != range(0., 1.)
+                || a != p
+                || b != q
+                || i == j
+                || ids.contains(&i)
+                || !lift(frame, start)?.sub(&V::f(p)?)?.zero()
+                || !lift(frame, end)?.sub(&V::f(q)?)?.zero()
+            {
+                return Err(error());
+            }
+            for [u, v] in [start, end] {
+                if !(face.domain.u.min <= u
+                    && u <= face.domain.u.max
+                    && face.domain.v.min <= v
+                    && v <= face.domain.v.max)
+                {
+                    return Err(error());
+                }
+            }
+            ids.push(i);
+            next.push((j, end));
+            corners.push(start);
+        }
+        let sense = if face.orientation == Forward {
+            Greater
+        } else {
+            Less
+        };
+        for i in 0..ids.len() {
+            let j = (i + 1) % ids.len();
+            if next[i] != (ids[j], corners[j]) {
+                return Err(error());
+            }
+            for (k, &corner) in corners.iter().enumerate() {
+                if k != i && k != j && uv_side(corners[i], corners[j], corner)? != sense {
+                    return Err(error());
+                }
+            }
+        }
+        let support = Support::plane(frame, face.orientation, tolerance)?;
+        let Support::Plane {
+            origin, outward, ..
+        } = &support
+        else {
+            return Err(error());
+        };
+        let mut other = false;
+        for v in &body.vertices {
+            let side = V::f(v.position)?.sub(origin)?.dot(outward)?.sign();
+            if ids.contains(&&v.id) {
+                if side != Equal {
+                    return Err(error());
+                }
+            } else {
+                if side != Less {
+                    return Err(error());
+                }
+                other = true;
+            }
+        }
+        if !other {
+            return Err(error());
+        }
+        supports.push((face.id.clone(), support));
+    }
+    // Each recorded face is a whole hull facet: all and only its vertices
+    // are coplanar, a strict simple convex boundary orders them, and every
+    // edge has an oppositely directed twin. Thus no hull facet can be missing.
+    Ok(supports)
+}
+
+fn outer<'a>(body: &'a BrepBodyV2, face: &Face) -> R<Vec<&'a super::super::Coedge>> {
+    let error = || unsupported("expected one authored outer trim without holes");
+    if !face.inner_loops.is_empty() {
+        return Err(error());
+    }
+    let id = face.outer_loop.as_ref().ok_or_else(error)?;
+    let ring = body.loops.iter().find(|r| &r.id == id).ok_or_else(error)?;
+    ring.coedges
+        .iter()
+        .map(|id| body.coedges.iter().find(|c| &c.id == id).ok_or_else(error))
+        .collect()
+}
+
+fn cylinder_solid(body: &BrepBodyV2, tolerance: &E, t: f64) -> R<Vec<(FaceId, Support)>> {
+    let error = || {
+        unsupported("cylinder requires exact full seam, two owned circular caps, and a right orthonormal local frame")
+    };
+    let wall = body
+        .faces
+        .iter()
+        .find(|f| matches!(f.surface, Surface3D::Cylinder { .. }))
+        .ok_or_else(error)?;
+    let Surface3D::Cylinder { frame, radius } = wall.surface else {
+        return Err(error());
+    };
+    if wall.orientation != Forward
+        || wall.domain.u != range(0., TAU)
+        || body.vertices.len() != 2
+        || body.edges.len() != 3
+        || body.coedges.len() != 6
+    {
+        return Err(error());
+    }
+    let x = V::f(frame.x_axis)?;
+    let y = V::f(frame.y_axis)?;
+    let z = V::f(frame.normal)?;
+    let o = V::f(frame.origin)?;
+    let one = E::f(1.)?;
+    let r = E::f(radius)?;
+    for v in [&x, &y, &z] {
+        if v.dot(v)?.sub(&one)?.sign() != Equal {
+            return Err(error());
+        }
+    }
+    if !x.cross(&y)?.sub(&z)?.zero() || r.sign() != Greater {
+        return Err(error());
+    }
+    let (lo, hi) = (wall.domain.v.min, wall.domain.v.max);
+    if E::f(hi)?.sub(&E::f(lo)?)?.sub(&E::f(t)?)?.sign() != Greater {
+        return Err(error());
+    }
+    let c0 = o.add(&z.scale(&E::f(lo)?)?)?;
+    let c1 = o.add(&z.scale(&E::f(hi)?)?)?;
+    let p0 = c0.add(&x.scale(&r)?)?;
+    let p1 = c1.add(&x.scale(&r)?)?;
+    let mut wall_ring = outer(body, wall)?;
+    if wall_ring.len() != 4 {
+        return Err(error());
+    }
+    let uv = [[0., lo], [TAU, lo], [TAU, hi], [0., hi]];
+    let rail_at = wall_ring.iter().position(|c| matches!(c.pcurve, PCurve2D::Line { start, end, .. } if start == uv[0] && end == uv[1])).ok_or_else(error)?;
+    wall_ring.rotate_left(rail_at);
+    for (i, c) in wall_ring.iter().enumerate() {
+        if !matches!(c.pcurve, PCurve2D::Line { start, end, .. } if start == uv[i] && end == uv[(i+1)%4])
+            || c.orientation != if i < 2 { Forward } else { Reversed }
+        {
+            return Err(error());
+        }
+    }
+    if wall_ring[1].edge != wall_ring[3].edge
+        || wall_ring[1].twin.as_ref() != Some(&wall_ring[3].id)
+        || wall_ring[0].edge == wall_ring[2].edge
+    {
+        return Err(error());
+    }
+    let seam = body
+        .edges
+        .iter()
+        .find(|e| e.id == wall_ring[1].edge)
+        .ok_or_else(error)?;
+    let Curve3D::Line { start, end } = seam.curve else {
+        return Err(error());
+    };
+    let a = body
+        .vertices
+        .iter()
+        .find(|v| v.id == seam.start)
+        .ok_or_else(error)?;
+    let b = body
+        .vertices
+        .iter()
+        .find(|v| v.id == seam.end)
+        .ok_or_else(error)?;
+    if !(0. <= seam.domain.min && seam.domain.min < seam.domain.max && seam.domain.max <= 1.)
+        || a.id == b.id
+    {
+        return Err(error());
+    }
+    // Keep the original affine master, even when its utilized interval is
+    // cropped. Prove both exact endpoints with no rounded interpolation.
+    // The two authored UV seams have increasing/decreasing axial V and
+    // opposite coedge senses; affine maps agreeing at their endpoints
+    // coincide over the whole interval after normalizing progression.
+    let master_start = V::f(start)?;
+    let delta = V::f(end)?.sub(&master_start)?;
+    let from_master = |t| master_start.add(&delta.scale(&E::f(t)?)?);
+    for (t, anchor, expected) in [
+        (seam.domain.min, a.position, p0),
+        (seam.domain.max, b.position, p1),
+    ] {
+        let anchor = V::f(anchor)?;
+        if !from_master(t)?.sub(&anchor)?.zero() || !expected.sub(&anchor)?.zero() {
+            return Err(error());
+        }
+    }
+    let mut supports = Vec::with_capacity(3);
+    for (wall_use, center, anchor, cap_sense) in [
+        (wall_ring[0], c0, &a.id, Reversed),
+        (wall_ring[2], c1, &b.id, Forward),
+    ] {
+        let rail = body
+            .edges
+            .iter()
+            .find(|e| e.id == wall_use.edge)
+            .ok_or_else(error)?;
+        let Curve3D::Circle {
+            frame: rail_frame,
+            radius: rail_radius,
+        } = rail.curve
+        else {
+            return Err(error());
+        };
+        if &rail.start != anchor
+            || &rail.end != anchor
+            || rail.domain != range(0., TAU)
+            || rail_radius != radius
+            || rail_frame.x_axis != frame.x_axis
+            || rail_frame.y_axis != frame.y_axis
+            || rail_frame.normal != frame.normal
+            || !center.sub(&V::f(rail_frame.origin)?)?.zero()
+        {
+            return Err(error());
+        }
+        let mut cap = None;
+        for face in body.faces.iter().filter(|f| f.id != wall.id) {
+            if let [co] = outer(body, face)?.as_slice() {
+                if wall_use.twin.as_ref() != Some(&co.id) {
+                    continue;
+                }
+                let Surface3D::Plane { frame: cap_frame } = face.surface else {
+                    return Err(error());
+                };
+                if co.edge != rail.id
+                    || co.orientation != cap_sense
+                    || face.orientation != cap_sense
+                    || cap_frame != rail_frame
+                    || face.domain.u != range(-radius, radius)
+                    || face.domain.v != range(-radius, radius)
+                    || co.pcurve
+                        != (PCurve2D::Arc {
+                            center: [0., 0.],
+                            radius,
+                            angles: range(0., TAU),
+                            reversed: cap_sense == Reversed,
+                        })
+                {
+                    return Err(error());
+                }
+                cap = Some((
+                    face.id.clone(),
+                    Support::plane(cap_frame, cap_sense, tolerance)?,
+                ));
+            }
+        }
+        supports.push(cap.ok_or_else(error)?);
+    }
+    let [lower, upper] = supports.as_slice() else {
+        return Err(error());
+    };
+    let caps = [lower.0.clone(), upper.0.clone()];
+    supports.insert(
+        0,
+        (
+            wall.id.clone(),
+            Support::Cylinder {
+                origin: o,
+                axis: z,
+                radius: r,
+                tolerance: tolerance.clone(),
+                limits: CylinderLimits {
+                    axial: range(lo, hi),
+                    caps,
+                },
+            },
+        ),
+    );
+    Ok(supports)
+}
+
+#[cfg(test)]
+#[path = "classify_tests.rs"]
+mod tests;
