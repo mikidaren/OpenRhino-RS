@@ -7,6 +7,7 @@ import type { bindExactSubobjectEditV2 } from "./exactSubobjectEditV2";
 import type { KernelDisplayPickV2 } from "./kernelReadProjectionV2";
 import { explicitMoveTranslation } from "../rhino/namedTranslation";
 import { exactDistanceInputV2 } from "../rhino/distanceExplicit";
+import { decodeExactJsonLiteral } from "../core/exactProjectKeys";
 import { decodeExactPlanarProfileV2,type ExactPlanarProfileV2 } from "./exactProfileV2";
 import { explicitScaleRotate } from "../rhino/explicitScaleRotate";
 import { formatMeasurement,parseModelLength,type MeasurementUnit } from "../core/measurement";
@@ -235,11 +236,11 @@ export async function executeExactAppCommandV2(
   if(planar){
     if(!analytic){report("error","Exact PlanarSrf: enter an explicit analytic profile {bodyId, frame, outer, holes} in metres and signed radians. Exact curve picking is not available.");return true;}
     if(authorized?.()===false)return true;
-    try{
-      const decoded=decodeExactPlanarProfileV2(JSON.parse(raw));
-      if(decoded.kind==="rejected"){report("error","Exact PlanarSrf: invalid analytic profile ("+decoded.code+").");return true;}
-      sheet=decoded.profile;
-    }catch{report("error","PlanarSrf: invalid analytic JSON.");return true;}
+    const literal=decodeExactJsonLiteral(raw);
+    if(literal.kind==="rejected"){report("error","Exact PlanarSrf: invalid analytic JSON ("+literal.code+").");return true;}
+    const decoded=decodeExactPlanarProfileV2(literal.value);
+    if(decoded.kind==="rejected"){report("error","Exact PlanarSrf: invalid analytic profile ("+decoded.code+").");return true;}
+    sheet=decoded.profile;
   }
   const owner=operation.active()??(analytic?await operation.ensure(eligible):undefined),lease=operation.current();
   if(!owner||!lease||authorized?.()===false||(sheet&&owner!==operation.active())){report("error",name+": exact document unavailable.");return true;}
