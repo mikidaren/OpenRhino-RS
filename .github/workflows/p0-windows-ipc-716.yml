@@ -1,53 +1,27 @@
-name: P0 Windows registered IPC proof
+name: P0 Windows WebView2 environment control
 'on':
   push:
     branches: [validation/716-windows-ipc-453544b19fa9]
 permissions:
   contents: read
 jobs:
-  windows-registered-ipc:
+  winforms-webview2-control:
     if: github.repository == 'mikidaren/OpenRhino-RS' && github.ref == 'refs/heads/validation/716-windows-ipc-453544b19fa9'
     runs-on: windows-2025
-    timeout-minutes: 40
-    env:
-      TOMO_PROOF_TREE: 165bce723f4b64af2dfba9e398111fc21516a62e
+    timeout-minutes: 12
     steps:
       - uses: actions/checkout@v4
         with:
-          ref: e844ace1511c5be7f65571ddb17384addb39ba95
-          path: candidate
           persist-credentials: false
-      - uses: actions/checkout@v4
+      - uses: actions/setup-dotnet@v4
         with:
-          path: proof
-          persist-credentials: false
-      - uses: dtolnay/rust-toolchain@stable
-        with:
-          targets: wasm32-unknown-unknown
-      - uses: actions/setup-node@v4
-        with:
-          node-version: 22
-      - name: Verify input pins and WebView2 preflight
+          dotnet-version: '8.0.x'
+      - name: Run independent WebView2 HWND and loopback CDP control
         shell: pwsh
-        run: ./proof/tools/kernel-session-proof/windows-716-inputs/preflight.ps1
-      - name: Install exact test and build tools
-        run: |
-          cargo install wasm-bindgen-cli --version '=0.2.130' --locked
-
-          exit $LASTEXITCODE
-      - name: Build production executable once
-        working-directory: candidate/apps/desktop
-        run: |
-          npm ci
-          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-          npm exec -- tauri build --no-bundle
-          exit $LASTEXITCODE
-      - name: Run both pinned WebView proofs against one executable
-        shell: pwsh
-        run: ./proof/tools/kernel-session-proof/windows-716-inputs/run.ps1
+        run: ./tools/kernel-session-proof/windows-716-inputs/webview-control/run.ps1
       - uses: actions/upload-artifact@v4
         if: always()
         with:
-          name: p0-windows-ipc-e844ace1511c
+          name: p0-windows-webview2-host-control
           path: evidence/
-          if-no-files-found: warn
+          if-no-files-found: error
