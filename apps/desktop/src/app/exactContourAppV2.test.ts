@@ -7,11 +7,11 @@ import source from "../App.tsx?raw";
 
 function harness(){
   const plane=WORLD_TOP_CPLANE,frame=contourFrameV2(plane),lease={documentId:"exact-contour-app",revision:0};
-  let live=true, preview:ExactContourDraftPreviewV2|undefined,clear=0,observe=0,reconcile:()=>void=()=>{};
+  let live=true, current=lease, preview:ExactContourDraftPreviewV2|undefined,clear=0,observe=0,reconcile:()=>void=()=>{};
   const writes:{lease:unknown;profile:unknown}[]=[];
-  const tool=armContourModeV2({plane,frame,lease,currentFrame:()=>live?frame:undefined,currentLease:()=>live?lease:undefined,
+  const tool=armContourModeV2({plane,frame,lease,currentFrame:()=>live?frame:undefined,currentLease:()=>live?current:undefined,
     observeAuthority(fn){reconcile=fn;observe++;return()=>observe--;},
-    async extrudeProfile(pinned,profile){writes.push({lease:pinned,profile});return {kind:"published",revision:1};},
+    async extrudeProfile(pinned,profile){writes.push({lease:pinned,profile});current={...lease,revision:1};return {kind:"published",revision:1};},
     showDraft(value){preview=value;},clearDraft(){preview=undefined;clear++;},
   },"contour-fixture")!;
   return {tool,lease,plane,writes,preview:()=>preview,clear:()=>clear,observe:()=>observe,revoke(){live=false;reconcile();}};
