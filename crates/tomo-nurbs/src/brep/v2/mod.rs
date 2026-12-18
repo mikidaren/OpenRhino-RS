@@ -76,3 +76,5 @@ pub mod command;
 pub mod session;
 pub mod curve_2d;
 pub mod edit;
+
+pub mod boolean;
