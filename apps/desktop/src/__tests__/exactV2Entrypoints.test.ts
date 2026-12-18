@@ -1,3 +1,4 @@
+import {prepareExactAiActionV2} from "../ai/exactAiActionV2";
 import { describe, expect, it, vi } from "vitest";
 import { DocumentStore } from "../app/documentStore";
 import { armExactSketchPullV2, exactSaveBlockedByOwnerV2, createExactAppSessionV2, executeExactAppCommandV2, prepareExactAppEditV2, runExactAppPrimitiveV2 } from "../app/exactAppSessionV2";
@@ -65,6 +66,20 @@ describe("single-owner App v2 routing",()=>{
     expect(store.getSnapshot().sceneMeshes).toHaveLength(0);
     expect(session.locked()).toBe(true);
     expect(reported).toEqual(["published"]);
+  });
+  it("publishes only one AI Box in millimetre UI, using a live revision and SI dimensions",async()=>{
+    const {session,store,calls}=harness(), revision=store.revision, document=store.session;
+    const action=prepareExactAiActionV2({unit:"m",width:4,depth:3,height:2},(raw,valid)=>
+      runExactAppPrimitiveV2({name:"Box",raw,units:"mm",plane:WORLD_TOP_CPLANE,argsOnly:true,pickAllowed:true,
+        canStart:()=>true,valid,eligible:()=>true,operation:session,id:()=>"body-a",
+        arm(){throw Error("unexpected AI picker");},report(){}}),()=>store.revision===revision,()=>store.session===document)!;
+    expect(calls).toEqual([]);
+    expect(await action.confirm()).toBe("published");
+    expect(await action.confirm()).toBe("expired");
+    expect(calls.filter(q=>q.op==="execute")).toEqual([expect.objectContaining({expectedRevision:0,
+      command:expect.objectContaining({type:"box",width:4,depth:3,height:2})})]);
+    expect(store.getSnapshot().sceneMeshes).toHaveLength(0);
+    expect(store.getKernelReadProjectionV2()?.undoDepth).toBe(1);
   });
   it("accepts body or face only from a current minted receipt and honors explicit Rotate axis",async()=>{
     const {session,store}=harness(),owner=await session.ensure(()=>true),lease=session.current()!;

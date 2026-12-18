@@ -1,3 +1,4 @@
+import {prepareExactAiActionV2,type AiExactBoxMetresV2} from "./ai/exactAiActionV2";
 import { isExactPrimitiveV2,type ExactPrimitiveNameV2 } from "./app/exactPrimitiveV2";
 import { exactSaveBlockedByOwnerV2,createExactAppSessionV2,runExactAppPrimitiveV2,executeExactAppCommandV2,importExactAppStepV2,importExactAppSkpV2,isExactAppTypedTransformV2,armExactSketchPullV2 } from "./app/exactAppSessionV2";
 import { decodeKernelSessionProjectV2,type ColdKernelOpenV2 } from "./app/kernelSessionProjectHostV2";
@@ -9070,7 +9071,7 @@ export default function App() {
   // point picker has not committed anything and does not block Save.
   const executeParsed = useCallback(async (parsed: ParsedCommand, ownsAiSession?: () => boolean): Promise<void> => {
     if (ownsAiSession?.() === false) return;
-    const name=parsed.spec.name,raw=parsed.rawArgs,locked=exactV2.locked(); if(name==="ExtrudeContour")return exactContour.start(raw,!!parsed.inMacro||!!ownsAiSession); if(isExactPrimitiveV2(name))return runExactPrimitiveV2(name,raw,!!parsed.inMacro||!!ownsAiSession,ownsAiSession);
+    const name=parsed.spec.name,raw=parsed.rawArgs,locked=exactV2.locked(); if(name==="ExtrudeContour")return exactContour.start(raw,!!parsed.inMacro||!!ownsAiSession); if(isExactPrimitiveV2(name))return runExactPrimitiveV2(name,raw,!!parsed.inMacro||!!ownsAiSession,ownsAiSession).then(()=>{});
     if(locked&&name==="SelNone"){handleClearSubObject();selectedMeshIdsRef.current=[];selectedCurveIdsRef.current=[];setSelectedMeshIds([]);setSelectedCurveIds([]);return;}
     if((locked||name==="ExtrudeCrv"||name==="Loft")&&await executeExactAppCommandV2(exactV2,exactEligible,name,raw,rhinoOptionsRef.current.units,viewV2,selectionV2.current,projectNameRef.current,log,ownsAiSession,()=>uid("body"),()=>selectionV2.current))return;
     if (!parsed.hasExplicitArgs || !PRIMITIVE_KINDS[parsed.spec.name]) return executeParsedBody(parsed, undefined, ownsAiSession);
@@ -9900,11 +9901,10 @@ export default function App() {
     aiPanelGeneration.current = { session: aiDocumentSession, key: aiPanelGeneration.current.key + 1 };
   }
   const aiDocumentIsCurrent = () => documentStore.session === aiDocumentSession;
-  // App owns the final write check, including the gap before React replaces
-  // an old AI panel after New/Open. A same-session Box needs no selection.
   const runAiCommand = (cmd: string) => {
-    if (!aiDocumentIsCurrent()) return false;
-    void executeRaw(cmd, false, aiDocumentIsCurrent);
+    const allowed=()=>aiDocumentIsCurrent()&&(!rustProjectLocked()||cmd==="Undo");
+    if (!allowed()) return false;
+    void executeRaw(cmd, false, allowed);
     return true;
   };
 
@@ -12455,7 +12455,7 @@ export default function App() {
           key={aiPanelGeneration.current.key}
           open={tomoAIOpen}
           onClose={() => setTomoAIOpen(false)}
-          onRunCommand={runAiCommand}
+          onRunCommand={runAiCommand} exactProjectLocked={rustProjectLocked} prepareExactBoxV2={(metres:AiExactBoxMetresV2)=>{const revision=documentStore.revision,plane=cplaneRef.current;return (exactV2.active()||exactEligible())?prepareExactAiActionV2(metres,(raw,allowed)=>runExactPrimitiveV2("Box",raw,true,allowed),()=>documentStore.revision===revision&&cplaneRef.current===plane,aiDocumentIsCurrent):undefined;}}
           isCurrentProject={aiDocumentIsCurrent}
           language={lang}
           promptSignal={tomoAISignal?.session === aiDocumentSession ? tomoAISignal : null}

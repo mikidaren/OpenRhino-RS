@@ -1,3 +1,5 @@
+import {planLocalAiExactBoxV2} from "../ai/exactBoxPlanV2";
+import type {AiExactActionV2,AiExactBoxMetresV2} from "../ai/exactAiActionV2";
 import { bindSelectedExtrude,readSelectedExtrudeIntent,stillCurrent,type ExtrudeSelection } from "../ai/selectedExactExtrudeIntent";
 import type { CanonicalExtrusionInput } from "../app/rhino/canonicalExtrusion";
 import { aiExactBoxInput, type AiBoxReceipt, type PrepareAiExactBox } from "../app/aiBoxReceipt";
@@ -64,6 +66,8 @@ type MoveReceipt = { kind:"block"|"mesh"; name:string; preview:string; cancel:()
 export interface TomoAIPanelProps {
   eligibleBlock?: string | null;
   prepareExactBox?: PrepareAiExactBox;
+  prepareExactBoxV2?: (metres:AiExactBoxMetresV2)=>AiExactActionV2|undefined;
+  exactProjectLocked?: ()=>boolean;
   readExactExtrudeSelection?: ()=>ExtrudeSelection;
   prepareExactExtrusion?: (input:CanonicalExtrusionInput)=>Promise<AiBoxReceipt>;
   exactOnlyPilot?: boolean;
@@ -763,7 +767,7 @@ export function TomoAIPanel({
   open,
   onClose,
   onRunCommand,
-  prepareExactBox,
+  prepareExactBox,prepareExactBoxV2,exactProjectLocked,
   readExactExtrudeSelection,
   prepareExactExtrusion,
   isCurrentProject,
@@ -805,7 +809,8 @@ export function TomoAIPanel({
     setMove(null);
   }, [prepareMove,open,config.provider,promptSignal]);
   useEffect(() => () => move?.cancel(),[move]);
-  const creationReceipt=useRef<{operation:"box"|"extrusion";lease:AiBoxReceipt}|null>(null);
+  const creationReceipt=useRef<{operation:"box"|"extrusion";lease:AiBoxReceipt}|{operation:"boxV2";lease:AiExactActionV2}|null>(null);
+  const pendingExactAction=useRef<AiExactActionV2|null>(null);
   type ScriptDraft={lines:string[];source:"manual"|"proposal"|"navigation"};
   const [scriptDraft,updateScript] = useState<ScriptDraft>(()=>({lines:[],source:"manual"}));
   const liveScript=useRef(scriptDraft);
@@ -827,6 +832,8 @@ export function TomoAIPanel({
   /** Abandon any in-flight plan so a late provider result cannot overwrite
    *  newer user intent; clearing loading here lets a new generation start. */
   const discardExactCreation = () => {
+    pendingExactAction.current?.cancel();
+    pendingExactAction.current=null;
     if(!creationReceipt.current) return;
     creationReceipt.current.lease.cancel();
     creationReceipt.current=null;
@@ -874,6 +881,22 @@ export function TomoAIPanel({
   };
 
   const previewExplicitBox = (text:string) => {
+    const exact=planLocalAiExactBoxV2(text);
+    if(exact.kind==="ready") {
+      const action=prepareExactBoxV2?.(exact.metres);
+      if(action) {
+        creationReceipt.current={operation:"boxV2",lease:action};
+        setScript([exact.commandLine],"proposal");
+        setPlanSummary(zh?"精确长方体":"Exact Box");
+        setPlanNotes([tokenUsageNote(localUsage,zh)]);
+        setStatus(null);
+        return true;
+      }
+    }
+    if(exactProjectLocked?.()&&exact.kind!=="unhandled"){
+      setStatus(zh?"请提供三个带单位的尺寸，并确认当前工程可编辑。":"Enter all three dimensions with units and check that the project is writable.");
+      return true;
+    }
     const intent=aiExactBoxInput(text);
     if (!intent) return false;
     // An explicit Box is owned by the shared exact service, even if that
@@ -1007,7 +1030,7 @@ export function TomoAIPanel({
     }
   }, [open, planRequestGate]);
 
-  useEffect(() => () => planRequestGate.invalidate(), [planRequestGate]);
+  useEffect(() => () => {pendingExactAction.current?.cancel();planRequestGate.invalidate();}, [planRequestGate]);
   const sheetReaderRef=useRef(drawingSheetReader);
   useEffect(() => {
     if (sheetReaderRef.current === drawingSheetReader) return;
@@ -1036,8 +1059,27 @@ export function TomoAIPanel({
     if (move || sheetPreview || liveScript.current!==scriptDraft) return;
     if (reviewedCreation) {
       if (reviewedCreation!==creationReceipt.current) return;
+      if(reviewedCreation.operation!=="boxV2"&&exactProjectLocked?.()){
+        clearPlan();
+        setStatus(zh?"此预览不属于当前精确工程。":"This preview does not belong to the current exact project.");
+        return;
+      }
       creationReceipt.current=null;
       clearPlan();
+      if(reviewedCreation.operation==="boxV2"){
+        const emptyDraft=liveScript.current,action=reviewedCreation.lease;
+        pendingExactAction.current=action;
+        setStatus(zh?"正在创建精确长方体…":"Creating exact Box…");
+        void action.confirm().then(result=>{
+          if(pendingExactAction.current!==action)return;
+          pendingExactAction.current=null;
+          if(liveScript.current!==emptyDraft||isCurrentProject?.()===false)return;
+          setStatus(result==="published"?(zh?"已创建精确长方体，可撤销。":"Exact Box created. Undo is available.")
+            :result==="unconfirmed"?(zh?"无法确认内核写入，请检查当前模型后再试。":"Kernel commit could not be confirmed. Check the model before retrying.")
+            :(zh?"未确认创建长方体，请重新规划。":"No Box creation confirmed. Plan again."));
+        });
+        return;
+      }
       const applied=reviewedCreation.lease.confirm();
       if(reviewedCreation.operation==="extrusion") {
         setStatus(applied ? (zh ? "已创建精确挤出体，可撤销。" : "Exact extrusion created. Undo is available.")
@@ -1049,6 +1091,10 @@ export function TomoAIPanel({
       return;
     }
     if(scriptDraft.source==="proposal") return;
+    if(exactProjectLocked?.()){
+      setStatus(zh?"精确工程不能运行手动 AI 脚本。请使用受支持的精确操作。":"Manual AI scripts are unavailable in an exact project. Use a supported exact action.");
+      return;
+    }
     invalidatePendingPlan();
     const { count, stale } = runLines(script);
     if (stale) {

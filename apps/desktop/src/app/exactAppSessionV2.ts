@@ -156,10 +156,11 @@ export async function runExactAppPrimitiveV2(ports: {
     if(!command||!valid())return refuse();
     const result=await owner.controller.execute(lease,command);
     ports.report(result.kind);
+    return result.kind;
   };
-  if(input.kind==="pick"){ports.arm(submit,valid);return;}
+  if(input.kind==="pick"){ports.arm(async pick=>{await submit(pick);},valid);return;}
   const vec=([x,y,z]:readonly[number,number,number])=>({x,y,z}),[a,b]=[plane.xAxis,plane.yAxis];
-  await submit({intent:input.intent,frame:{origin:vec(plane.origin),x_axis:vec(a),y_axis:vec(b),
+  return submit({intent:input.intent,frame:{origin:vec(plane.origin),x_axis:vec(a),y_axis:vec(b),
     normal:{x:a[1]*b[2]-a[2]*b[1],y:a[2]*b[0]-a[0]*b[2],z:a[0]*b[1]-a[1]*b[0]}}});
 }
 

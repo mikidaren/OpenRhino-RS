@@ -434,3 +434,27 @@ it("binds the typed TomoAI extrusion alias to the same local leased receipt",asy
   expect(confirm).toHaveBeenCalledTimes(1);
   expect(onRunCommand).not.toHaveBeenCalled();
 });
+
+it("awaits one typed v2 Box, and refuses manual script in a locked project",async()=>{
+  let settle!:(outcome:"published")=>void;
+  const cancel=vi.fn(),confirm=vi.fn(()=>new Promise<"published">(resolve=>settle=resolve));
+  const prepareExactBoxV2=vi.fn(()=>({cancel,confirm}));
+  const onRunCommand=vi.fn();
+  function render(){hooks.render();return TomoAIPanel({open:true,onClose:()=>{},onRunCommand,prepareExactBoxV2,exactProjectLocked:()=>true});}
+  type(findByLabel(render(),"Natural-language plan prompt"),"Draw a box 4000 × 3000 × 2000 mm");
+  await click(findButton(render(),"Generate Plan"));
+  expect(prepareExactBoxV2).toHaveBeenCalledTimes(1);
+  expect(prepareExactBoxV2).toHaveBeenCalledWith({unit:"m",width:4,depth:3,height:2});
+  const run=findButton(render(),"Run");
+  click(run);click(run);
+  const text=(tree:unknown)=>all(tree).flatMap(n=>[n.props?.children]).flat().filter(s=>typeof s==="string");
+  expect(text(render())).toContain("Creating exact Box…");
+  expect(text(render())).not.toContain("Exact Box created. Undo is available.");
+  expect(confirm).toHaveBeenCalledTimes(1);
+  settle("published");await Promise.resolve();
+  expect(text(render())).toContain("Exact Box created. Undo is available.");
+  type(findByLabel(render(),"Command script (editable)"),"Box Width=4 Depth=3 Height=2");
+  click(findButton(render(),"Run"));
+  expect(onRunCommand).not.toHaveBeenCalled();
+  expect(text(render())).toContain("Manual AI scripts are unavailable in an exact project. Use a supported exact action.");
+});

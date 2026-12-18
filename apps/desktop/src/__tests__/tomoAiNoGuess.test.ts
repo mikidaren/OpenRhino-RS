@@ -25,7 +25,7 @@ it("keeps a precise Box local and limits the schematic example to one box",async
   const fetchMock=vi.fn();
   vi.stubGlobal("fetch",fetchMock);
   try {
-    expect((await request("Create a box 4.125×2.75×1.9 m")).commands).toEqual(["Box Width=4.125 Depth=2.75 Height=1.9"]);
+    expect((await request("Create a box 4.125×2.75×1.9 m")).commands).toEqual(["Box Width=4.125m Depth=2.75m Height=1.9m"]);
     expect(approve).not.toHaveBeenCalled();
     const box="Box Width=5 Depth=4 Height=3";
     for(const content of [box+"\nSphere 9",box]){
