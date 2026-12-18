@@ -1220,6 +1220,152 @@ impl Hull {
         )
     }
 }
+// Half-open +x ray test with outward determinant signs. An indeterminate
+// boundary classification is not evidence that an exterior vertex survives.
+fn affine_vertex_outside_hole(p: [f64; 2], hole: &[&PCurve2D]) -> Option<bool> {
+    let i = Iv::exact;
+    let mut inside = false;
+    for c in hole {
+        let PCurve2D::Line {
+            start: a, end: b, ..
+        } = c
+        else {
+            return None;
+        };
+        let (xmin, xmax) = (a[0].min(b[0]), a[0].max(b[0]));
+        if p[1] < a[1].min(b[1]) || p[1] > a[1].max(b[1]) || p[0] > xmax {
+            continue;
+        }
+        if a[1] == b[1] {
+            if p[0] >= xmin {
+                return None;
+            }
+            continue;
+        }
+        let crossing = (a[1] > p[1]) != (b[1] > p[1]);
+        if p[0] < xmin {
+            inside ^= crossing;
+            continue;
+        }
+        let x = i(b[0]).minus(i(a[0]));
+        let y = i(b[1]).minus(i(a[1]));
+        let d = x
+            .times(i(p[1]).minus(i(a[1])))
+            .minus(y.times(i(p[0]).minus(i(a[0]))));
+        if !d.lo.is_finite() || !d.hi.is_finite() || (d.lo <= 0. && d.hi >= 0.) {
+            return None;
+        }
+        inside ^= crossing && ((d.lo > 0.) == (b[1] > a[1]));
+    }
+    Some(!inside)
+}
+
+fn affine_outer_bounds(
+    b: &BrepBodyV2,
+    f: &Face,
+    chart: &super::affine_trim::Chart,
+    error: f64,
+) -> Result<ExtremumBounds, BrepV2Error> {
+    const OP: &str = "spline_bounds";
+    let rings = trims(b, f)?;
+    let outer = rings
+        .first()
+        .ok_or_else(|| unsupported(OP, "missing exterior affine polygon"))?;
+    let spans = [f.domain.u, f.domain.v];
+    let r = |x: f64, k: usize| {
+        Iv::exact(x)
+            .minus(Iv::exact(spans[k].min))
+            .deweight(Iv::exact(spans[k].max).minus(Iv::exact(spans[k].min)))
+            .map_err(|_| unsupported(OP, "unrepresentable affine chart coordinate"))
+    };
+    for ring in &rings {
+        for (a, b) in ring.iter().zip(ring.iter().cycle().skip(1)) {
+            let (PCurve2D::Line { end, .. }, PCurve2D::Line { start, .. }) = (*a, *b) else {
+                return Err(unsupported(
+                    OP,
+                    "affine bounds require straight UV trim segments",
+                ));
+            };
+            if end != start {
+                return Err(unsupported(
+                    OP,
+                    "affine sheet trim is not exactly closed in UV",
+                ));
+            }
+        }
+    }
+    let pose = b.placement.frame();
+    let (w, x, y, z) = (
+        interval_vec(pose.origin),
+        interval_vec(pose.x_axis),
+        interval_vec(pose.y_axis),
+        interval_vec(pose.normal),
+    );
+    let map = |p: [Iv; 3], translation: [Iv; 3]| {
+        std::array::from_fn::<_, 3, _>(|j| {
+            translation[j]
+                .plus(x[j].times(p[0]))
+                .plus(y[j].times(p[1]))
+                .plus(z[j].times(p[2]))
+        })
+    };
+    // Add the potentially large world translation only after accumulating
+    // local projected terms, avoiding compounding rounding at the datum.
+    let origin = map(interval_vec(chart.frame.origin), [Iv::exact(0.); 3]);
+    let du = map(interval_vec(chart.du), [Iv::exact(0.); 3]);
+    let dv = map(interval_vec(chart.dv), [Iv::exact(0.); 3]);
+    let mut bounds = ExtremumBounds {
+        min_lo: [f64::INFINITY; 3],
+        min_hi: [f64::INFINITY; 3],
+        max_lo: [f64::NEG_INFINITY; 3],
+        max_hi: [f64::NEG_INFINITY; 3],
+    };
+    // Every linear functional attains its polygon extrema at exterior
+    // vertices. Strictly interior holes cannot remove those vertices.
+    for p in outer {
+        let PCurve2D::Line { start, .. } = p else {
+            return Err(unsupported(OP, "nonlinear exterior trim"));
+        };
+        if rings
+            .iter()
+            .skip(1)
+            .any(|hole| affine_vertex_outside_hole(*start, hole) != Some(true))
+        {
+            return Err(unsupported(
+                OP,
+                "could not prove an exterior vertex survives every cutout",
+            ));
+        }
+        let (u, v) = (r(start[0], 0)?, r(start[1], 1)?);
+        for j in 0..3 {
+            let q = origin[j]
+                .plus(du[j].times(u))
+                .plus(dv[j].times(v))
+                .plus(w[j]);
+            if !q.lo.is_finite() || !q.hi.is_finite() {
+                return Err(unsupported(OP, "unrepresentable affine world extremum"));
+            }
+            bounds.min_lo[j] = bounds.min_lo[j].min(q.lo);
+            bounds.min_hi[j] = bounds.min_hi[j].min(q.hi);
+            bounds.max_lo[j] = bounds.max_lo[j].max(q.lo);
+            bounds.max_hi[j] = bounds.max_hi[j].max(q.hi);
+        }
+    }
+    for j in 0..3 {
+        if !bounds.min_lo[j].is_finite()
+            || !bounds.max_hi[j].is_finite()
+            || (bounds.min_hi[j] - bounds.min_lo[j]).next_up() > error
+            || (bounds.max_hi[j] - bounds.max_lo[j]).next_up() > error
+        {
+            return Err(unsupported(
+                OP,
+                "requested trimmed affine world bounds precision cannot be represented",
+            ));
+        }
+    }
+    Ok(bounds)
+}
+
 /// Certified AABB of the face union for validated clamped rational tensor faces and planar
 /// straight-edged companions. Bounds derive from positive-weight convex
 /// hulls and true patch corners, both in outward-rounded interval arithmetic.
@@ -1236,6 +1382,12 @@ pub fn spline_bounds(
         });
     }
     super::validate::validate(b, geometry_tol)?;
+    if let [f] = b.faces.as_slice() {
+        if let Some(chart) = super::affine_trim::open_with_hole(b, f) {
+            return affine_outer_bounds(b, f, &chart, extremum_error);
+        }
+    }
+
     let fr = b.placement.frame();
     let mut stack = vec![];
     let mut result = ExtremumBounds {
@@ -2729,3 +2881,7 @@ mod revolve_area_tests;
 #[cfg(test)]
 #[path = "affine_sheet_measure_tests.rs"]
 mod affine_sheet_measure_tests;
+
+#[cfg(test)]
+#[path = "affine_sheet_bounds_tests.rs"]
+mod affine_sheet_bounds_tests;
