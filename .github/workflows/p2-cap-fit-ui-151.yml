@@ -1,0 +1,95 @@
+name: P2 exact Cap and ZoomExtents using retained verified WASM
+on:
+  push:
+    branches: ["validation/p2-cap-fit-ui-151"]
+permissions:
+  contents: read
+  actions: read
+jobs:
+  browser:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 18
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          path: harness
+          persist-credentials: false
+      - uses: actions/checkout@v4
+        with:
+          ref: 151bf2c83fe51f52d517ab5a8521dc3c9eeb84c2
+          path: candidate
+          fetch-depth: 5
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+      - name: Verify exact source and retained native-parity WASM
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          test "$(git -C candidate rev-parse HEAD)" = 151bf2c83fe51f52d517ab5a8521dc3c9eeb84c2
+          test "$(git -C candidate rev-parse 'HEAD^{tree}')" = dc57f1a26dde922fafbb8405826031a3d2c616f3
+          test "$(git -C candidate rev-parse HEAD^)" = 72055250ab1761eb1245bda5a6f125b26ca150ea
+          git -C candidate diff --exit-code 518f6a015352c61b7090718d3e57d88b6be80607 HEAD -- crates Cargo.toml Cargo.lock apps/desktop/scripts/build-kernel.mjs
+          test -z "$(git -C candidate status --porcelain)"
+          dir="$RUNNER_TEMP/p2-retained"
+          mkdir -p "$dir" "$GITHUB_WORKSPACE/p2-evidence" candidate/apps/desktop/src/api/generated
+          curl --fail --silent --show-error --location --max-time 90 \
+            --header "Accept: application/vnd.github+json" \
+            --header "Authorization: Bearer $GH_TOKEN" \
+            "$GITHUB_API_URL/repos/$GITHUB_REPOSITORY/actions/artifacts/17232196696/zip" \
+            --output "$dir/source.zip"
+          printf '%s  %s\n' a39cea25ed30ac527359aa9b2108bbfd6c79e6de60239f7dbf9010d3e0f575f2 "$dir/source.zip" | sha256sum -c
+          unzip -q "$dir/source.zip" -d "$dir/source"
+          (cd "$dir/source" && sha256sum -c generation.sha256)
+          printf '%s  %s\n' 90ce8cc7a6fc10811172c5d2af74bf3d69be40ef9dff533f1369eb3a3d6354e5 "$dir/source/prism_bg.wasm" | sha256sum -c
+          node -e 'const x=require(process.argv[1]); if(x.byteEquivalentReplies!==15||x.wasmSha256!==process.argv[2])process.exit(1)' "$dir/source/result.json" 90ce8cc7a6fc10811172c5d2af74bf3d69be40ef9dff533f1369eb3a3d6354e5
+          cp "$dir/source/prism.js" "$dir/source/prism_bg.wasm" candidate/apps/desktop/src/api/generated/
+          cp "$dir/source/result.json" "$GITHUB_WORKSPACE/p2-evidence/native-wasm-parity.json"
+      - name: Strict types and source regressions; stock frontend build only
+        shell: bash
+        working-directory: candidate/apps/desktop
+        run: |
+          set -euo pipefail
+          evidence="$GITHUB_WORKSPACE/p2-evidence"
+          npm ci --no-audit --no-fund
+          node scripts/release.mjs check
+          ./node_modules/.bin/tsc
+          ./node_modules/.bin/vitest run src/__tests__/exactAppCapV2.test.ts src/app/exactSubobjectEditV2.test.ts src/viewport/committedWorldFitBounds.test.ts src/app/exactMoveAppToolV2.test.ts src/__tests__/architectureBudget.test.ts | tee "$evidence/focused-vitest.log"
+          ./node_modules/.bin/vite build | tee "$evidence/vite-build.log"
+          node scripts/build-kernel.mjs --verify-dist | tee "$evidence/stock-verifier.log"
+          printf '%s  %s\n' 90ce8cc7a6fc10811172c5d2af74bf3d69be40ef9dff533f1369eb3a3d6354e5 dist/assets/prism_bg-*.wasm | sha256sum -c
+          tar -czf "$evidence/verified-web-dist.tar.gz" dist
+          cp src/api/generated/prism.js src/api/generated/prism_bg.wasm "$evidence/"
+          printf '%s\n' 'commit=151bf2c83fe51f52d517ab5a8521dc3c9eeb84c2' 'tree=dc57f1a26dde922fafbb8405826031a3d2c616f3' > "$evidence/pinned-product.txt"
+          (cd "$evidence" && sha256sum verified-web-dist.tar.gz prism.js prism_bg.wasm > retained-build.sha256)
+      - name: Pin browser tools
+        shell: bash
+        run: |
+          set -euo pipefail
+          npm install --no-audit --no-fund --prefix "$RUNNER_TEMP/p2-tools" playwright@1.56.1
+          "$RUNNER_TEMP/p2-tools/node_modules/.bin/playwright" install --with-deps chromium
+          echo "PLAYWRIGHT_MODULE=$RUNNER_TEMP/p2-tools/node_modules/playwright" >> "$GITHUB_ENV"
+      - name: Cold-open the exact shell, fit, pick its real free edge and Cap
+        shell: bash
+        env:
+          EXPECTED_WASM_SHA256: 90ce8cc7a6fc10811172c5d2af74bf3d69be40ef9dff533f1369eb3a3d6354e5
+        run: |
+          set -euo pipefail
+          evidence="$GITHUB_WORKSPACE/p2-evidence"
+          printf '%s  %s\n' e759322da3c81abcf4082ec77ea8ad651ee6c271577a15cb1308cff0e88465f9 harness/.github/validation/fixtures/cap-open-triangular-prism.tomo3d.json | sha256sum -c
+          node --check harness/.github/validation/p2-cap-stock.mjs
+          python3 -m http.server 4173 --bind 127.0.0.1 --directory "$GITHUB_WORKSPACE/candidate/apps/desktop/dist" > "$evidence/http.log" 2>&1 &
+          local_pid=$!
+          trap 'kill "$local_pid" 2>/dev/null || true' EXIT
+          curl --fail --silent --retry-connrefused --retry 4 --retry-delay 1 http://127.0.0.1:4173/ > /dev/null
+          PLAYWRIGHT_IMPORT="file://$RUNNER_TEMP/p2-tools/node_modules/playwright/index.mjs" node harness/.github/validation/p2-cap-stock.mjs \
+            http://127.0.0.1:4173/ harness/.github/validation/fixtures/cap-open-triangular-prism.tomo3d.json "$evidence/browser"
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: p2-cap-fit-ui-151
+          path: p2-evidence/
+          if-no-files-found: warn
