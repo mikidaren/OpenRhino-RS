@@ -1546,9 +1546,107 @@ fn planar_area_interval(b: &BrepBodyV2, f: &Face, fr: Plane) -> Result<Iv, BrepV
         interval_vec(fr.y_axis),
     ))))
 }
-/// Enclose the area of certified polynomial tensor Bézier faces and any
-/// planar straight-trimmed companions to a caller-selected absolute error.
-/// Refuses unsupported trims, rational Jacobians and unattainable precision.
+fn bounded_roof_area(
+    width: f64,
+    depth: f64,
+    eave: f64,
+    center: f64,
+    weight: f64,
+    budget: f64,
+) -> Result<Iv, BrepV2Error> {
+    const OP: &str = "spline_area";
+    let exact = Iv::exact;
+    let one = exact(1.);
+    let slope = exact(center).minus(exact(eave)).scale(weight);
+    let footprint = exact(width).times(exact(depth));
+    // Sterbenz: weight minus one is exact on the certified interval.
+    let delta = weight - 1.;
+    if !budget.is_finite() || budget < footprint.hi * (128. * f64::EPSILON) {
+        return Err(unsupported(
+            OP,
+            "requested rational area precision cannot be represented",
+        ));
+    }
+    // The norm is symmetric about both midlines. On the reflected quarter
+    // x=2|u-1/2|, y=2|v-1/2|, area's factor 4 cancels the Jacobian 1/4.
+    // With a=x²,b=y², f=(1-a)(1-b)/4, D=1+delta*f and
+    // Q=1+delta*(1+a+b-3ab)/4, the exact cross-vector (up to signs)
+    // is (depth*s*|f_u|, width*s*|f_v|, width*depth*Q)/D³.
+    // Ranges below use interval arithmetic on each whole dyadic cell, not
+    // sample quadrature. Q's bilinear extrema over a,b occur at corners.
+    let q = |a: f64, b: f64| {
+        one.plus(exact(a))
+            .plus(exact(b))
+            .minus(exact(a).times(exact(b)).scale(3.))
+            .scale(0.25 * delta)
+            .plus(one)
+    };
+    for pow in 4..=10 {
+        let n = 1_u32 << pow;
+        let inv = 1. / f64::from(n);
+        let block = inv * inv; // exact dyadic cell area
+        let cells = (0..n)
+            .map(|i| {
+                let x = Iv {
+                    lo: f64::from(i) * inv,
+                    hi: f64::from(i + 1) * inv,
+                };
+                let a = x.times(x);
+                (x, a, one.minus(a))
+            })
+            .collect::<Vec<_>>();
+        let mut result = exact(0.);
+        for &(x, a, ax) in &cells {
+            let mut row = exact(0.);
+            for &(y, b, by) in &cells {
+                let f = ax.times(by).scale(0.25);
+                let den = one.plus(f.scale(delta));
+                let den = Iv {
+                    lo: den.lo.max(0.875),
+                    hi: den.hi.min(1.125),
+                };
+                let den3 = den.times(den).times(den);
+                let corners = [q(a.lo, b.lo), q(a.lo, b.hi), q(a.hi, b.lo), q(a.hi, b.hi)];
+                let norm_factor = Iv {
+                    lo: corners
+                        .iter()
+                        .map(|c| c.lo)
+                        .fold(f64::INFINITY, f64::min)
+                        .max(0.75),
+                    hi: corners
+                        .iter()
+                        .map(|c| c.hi)
+                        .fold(f64::NEG_INFINITY, f64::max)
+                        .min(1.25),
+                };
+                let len = interval_norm([
+                    slope.times(x.times(by)).scale(depth),
+                    slope.times(y.times(ax)).scale(width),
+                    footprint.times(norm_factor),
+                ]);
+                let bound = len.deweight(den3).map_err(|_| {
+                    unsupported(OP, "rational area Jacobian interval not representable")
+                })?;
+                row = row.plus(bound.scale(block));
+            }
+            result = result.plus(row);
+        }
+        if result.lo.is_finite()
+            && result.hi.is_finite()
+            && (result.hi - result.lo).next_up() <= budget
+        {
+            return Ok(result);
+        }
+    }
+    Err(unsupported(
+        OP,
+        "rational roof area enclosure exceeded subdivision budget",
+    ))
+}
+
+/// Enclose the area of certified polynomial tensor faces, the bounded
+/// rational roof, and their straight-trimmed planar companions. The caller
+/// sets an absolute error; unsupported shapes or precision return an error.
 pub fn spline_area_bounds(
     b: &BrepBodyV2,
     geometry_tol: f64,
@@ -1576,10 +1674,31 @@ pub fn spline_area_bounds(
                     .iter()
                     .all(|p| p.weight == s.control_points[0].weight)
                 {
-                    return Err(unsupported(
-                        "spline_area",
-                        "non-polynomial rational Jacobian",
-                    ));
+                    if b.faces.len() != 6
+                        || b.faces
+                            .iter()
+                            .filter(|f| matches!(f.surface, Surface3D::Plane { .. }))
+                            .count()
+                            != 5
+                        || (s.num_u, s.num_v, s.control_points.len()) != (3, 3, 9)
+                    {
+                        return Err(unsupported("spline_area", "unsupported rational Jacobian"));
+                    }
+                    let (width, depth) = (s.control_points[6].pos.x, s.control_points[2].pos.y);
+                    let (eave, center, weight) =
+                        super::roof_graph::bounded_rational_roof(s, width, depth, geometry_tol)
+                            .ok_or_else(|| {
+                                unsupported("spline_area", "uncertified rational roof")
+                            })?;
+                    total = total.plus(bounded_roof_area(
+                        width,
+                        depth,
+                        eave,
+                        center,
+                        weight,
+                        0.75 * area_error,
+                    )?);
+                    continue;
                 }
                 let controls = s
                     .control_points

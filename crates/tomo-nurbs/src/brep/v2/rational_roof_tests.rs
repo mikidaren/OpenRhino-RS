@@ -295,3 +295,66 @@ fn rational_roof_moments_respect_negative_bump_and_rigid_placement() {
     assert!((m.volume - 72.).abs() < 2e-12);
     assert!((m.centroid.z - 1.5).abs() < 2e-13);
 }
+
+#[test]
+fn rational_roof_area_encloses_both_weight_limits() {
+    use super::measure::spline_area_bounds;
+    for (w, reference) in [(0.5, 108.03808235687812), (1.5, 108.18104031232107)] {
+        let b = create_heightfield_solid(
+            BodyId("weighted area roof".into()),
+            Plane::xy(),
+            6.,
+            4.,
+            &net(w),
+            1e-9,
+        )
+        .unwrap();
+        let coarse = spline_area_bounds(&b, 1e-8, 0.12).unwrap();
+        let tight = spline_area_bounds(&b, 1e-8, 0.025).unwrap();
+        assert!(
+            coarse.upper - coarse.lower <= 0.12
+                && coarse.lower <= reference
+                && coarse.upper >= reference
+        );
+        assert!(
+            tight.upper - tight.lower <= 0.025
+                && tight.lower <= reference
+                && tight.upper >= reference
+        );
+        assert!(tight.upper - tight.lower <= coarse.upper - coarse.lower);
+        assert!(matches!(
+            spline_area_bounds(&b, 1e-8, 1e-16),
+            Err(BrepV2Error::UnsupportedGeometry {
+                operation: "spline_area",
+                ..
+            })
+        ));
+    }
+}
+
+#[test]
+fn rational_roof_area_bounds_respect_rigid_placement() {
+    use super::measure::{spline_area_bounds, spline_bounds};
+    let frame = Plane {
+        origin: Vec3::new(2., 3., 4.),
+        ..Plane::xz()
+    };
+    let b = create_heightfield_solid(
+        BodyId("translated weighted roof".into()),
+        frame,
+        6.,
+        4.,
+        &net(1.5),
+        1e-9,
+    )
+    .unwrap();
+    let bounds = spline_bounds(&b, 1e-8, 1e-6).unwrap();
+    for (i, lo, hi) in [(0, 2., 8.), (1, -0.25, 3.), (2, 4., 8.)] {
+        assert!(bounds.min_lo[i] <= lo && lo <= bounds.min_hi[i]);
+        assert!(bounds.max_lo[i] <= hi && hi <= bounds.max_hi[i]);
+        assert!(bounds.min_hi[i] - bounds.min_lo[i] <= 1e-6);
+        assert!(bounds.max_hi[i] - bounds.max_lo[i] <= 1e-6);
+    }
+    let a = spline_area_bounds(&b, 1e-8, 0.12).unwrap();
+    assert!(a.lower <= 108.18104031232107 && a.upper >= 108.18104031232107);
+}
