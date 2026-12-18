@@ -1,14 +1,16 @@
-name: P0 Windows WebView2 environment control
+name: P0 Windows packaged launch diagnostics
 'on':
   push:
     branches: [validation/716-windows-ipc-453544b19fa9]
 permissions:
   contents: read
 jobs:
-  winforms-webview2-control:
+  winforms-and-tauri-launch:
     if: github.repository == 'mikidaren/OpenRhino-RS' && github.ref == 'refs/heads/validation/716-windows-ipc-453544b19fa9'
     runs-on: windows-2025
-    timeout-minutes: 12
+    timeout-minutes: 35
+    env:
+      TOMO_PROOF_TREE: 165bce723f4b64af2dfba9e398111fc21516a62e
     steps:
       - uses: actions/checkout@v4
         with:
@@ -16,12 +18,37 @@ jobs:
       - uses: actions/setup-dotnet@v4
         with:
           dotnet-version: '8.0.x'
-      - name: Run independent WebView2 HWND and loopback CDP control
+      - name: Establish same-VM WebView2 control
         shell: pwsh
         run: ./tools/kernel-session-proof/windows-716-inputs/webview-control/run.ps1
+      - uses: actions/checkout@v4
+        with:
+          ref: e844ace1511c5be7f65571ddb17384addb39ba95
+          path: candidate
+          persist-credentials: false
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: wasm32-unknown-unknown
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - name: Verify candidate and WebView2 preflight
+        run: ./tools/kernel-session-proof/windows-716-inputs/preflight.ps1
+      - name: Install locked wasm-bindgen
+        run: cargo install wasm-bindgen-cli --version '=0.2.130' --locked
+      - name: Build production executable once
+        working-directory: candidate/apps/desktop
+        run: |
+          npm ci
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          npm exec -- tauri build --no-bundle
+          exit $LASTEXITCODE
+      - name: Diagnose only packaged app launch
+        shell: pwsh
+        run: ./tools/kernel-session-proof/windows-716-inputs/tauri-launch-observe.ps1
       - uses: actions/upload-artifact@v4
         if: always()
         with:
-          name: p0-windows-webview2-host-control
+          name: p0-windows-e844ace-observed-launch
           path: evidence/
           if-no-files-found: error
