@@ -1803,12 +1803,16 @@ fn integrate_rational_hull(initial: Hull, weight_v: bool, budget: f64) -> Result
         if v.lo.is_finite() && v.hi.is_finite() && (v.hi - v.lo).next_up() <= budget {
             area = area.plus(v.scale(factor));
         } else {
-            // W varies only in V; give the station axis twice the splits.
-            let (a, b) = h.split(if weight_v {
-                depth % 3 == 2
-            } else {
-                depth % 2 == 0
-            });
+            // A revolution reduces to one parameter. Tensor patches keep
+            // the existing split sequence, favoring a V-varying weight axis.
+            let (a, b) = h.split(
+                h.nv == 1
+                    || if weight_v {
+                        depth % 3 == 2
+                    } else {
+                        depth % 2 == 0
+                    },
+            );
             stack.push((b, depth + 1, factor * 0.5));
             stack.push((a, depth + 1, factor * 0.5));
         }
@@ -1884,9 +1888,81 @@ fn rational_loft_area(s: &crate::NurbsSurface, budget: f64) -> Result<Iv, BrepV2
     )
 }
 
+fn bounded_revolution_area(
+    curve: &crate::NurbsCurve,
+    origin: Vec3,
+    axis: Vec3,
+    budget: f64,
+) -> Result<Iv, BrepV2Error> {
+    const OP: &str = "spline_area";
+    let p = &curve.control_points;
+    if curve.degree != 2
+        || p.len() != 3
+        || axis != Vec3::unit_z()
+        || p.iter().any(|q| q.pos.x <= origin.x || q.pos.y != origin.y)
+        || p.windows(2).any(|q| q[1].pos.z <= q[0].pos.z)
+    {
+        return Err(unsupported(
+            OP,
+            "expected a complete off-axis quadratic revolved sheet",
+        ));
+    }
+    let exact = Iv::exact;
+    let max = p.iter().map(|q| q.weight).fold(0.0, f64::max);
+    let mut w = [exact(0.); 3];
+    for i in 0..3 {
+        w[i] = exact(p[i].weight)
+            .deweight(exact(max))
+            .map_err(|_| unsupported(OP, "cannot normalize revolve weights"))?;
+    }
+    let radial =
+        std::array::from_fn::<_, 3, _>(|i| exact(p[i].pos.x).minus(exact(origin.x)).times(w[i]));
+    let diff = |i: usize, j: usize, k: f64| {
+        let factor = w[i].times(w[j]).scale(k);
+        [
+            exact(p[j].pos.x).minus(exact(p[i].pos.x)).times(factor),
+            exact(p[j].pos.z).minus(exact(p[i].pos.z)).times(factor),
+        ]
+    };
+    let h = [diff(0, 1, 2.), diff(0, 2, 1.), diff(1, 2, 2.)];
+    // With normalized meridian parameter t, r=R/W and z=Z/W;
+    // the exact sheet area is 2π ∫ ||R (R′W−RW′, Z′W−ZW′)||/W³ dt.
+    // The pairwise vectors above are the degree-two derivative numerator
+    // coefficients. Product with the positive radius numerator has degree
+    // four; elevate W to that degree as well. Normalizing the knot span
+    // changes derivative and integration measure by reciprocal factors.
+    let mut controls = vec![[exact(0.); 4]; 5];
+    for i in 0..3 {
+        for j in 0..3 {
+            let factor = bezier_product_weight(2, i, 2, j);
+            let c = &mut controls[i + j];
+            let a = radial[i].times(factor);
+            for k in 0..2 {
+                c[k] = c[k].plus(a.times(h[j][k]));
+            }
+            c[3] = c[3].plus(w[i].times(factor));
+        }
+    }
+    let turn = Iv {
+        lo: TAU.next_down(),
+        hi: TAU.next_up(),
+    };
+    let share = (budget / turn.hi).next_down();
+    let area = integrate_rational_hull(
+        Hull {
+            nu: 5,
+            nv: 1,
+            controls,
+        },
+        false,
+        share,
+    )?;
+    Ok(area.times(turn))
+}
+
 /// Enclose the area of certified polynomial tensor faces, the bounded
-/// rational roof, ruled canopy, three-station loft and planar companions. The caller
-/// sets an absolute error; unsupported shapes or precision return an error.
+/// rational roof, ruled canopy, three-station loft and planar companions,
+/// plus a bounded complete revolution. Unsupported shapes or precision fail closed.
 pub fn spline_area_bounds(
     b: &BrepBodyV2,
     geometry_tol: f64,
@@ -1906,6 +1982,23 @@ pub fn spline_area_bounds(
         match &f.surface {
             Surface3D::Plane { frame } => {
                 total = total.plus(planar_area_interval(b, f, *frame)?);
+            }
+            Surface3D::RevolvedSurface {
+                profile: Curve3D::NurbsCurve { curve },
+                axis_origin,
+                axis_direction,
+            } if b.faces.len() == 1
+                && b.shells.len() == 1
+                && b.shells[0].kind == ShellKind::Open
+                && f.domain.v.min == 0.
+                && f.domain.v.max == TAU =>
+            {
+                total = total.plus(bounded_revolution_area(
+                    curve,
+                    *axis_origin,
+                    *axis_direction,
+                    share,
+                )?);
             }
             Surface3D::NurbsSurface { surface: s } => {
                 full_tensor_face(b, f, s, "spline_area")?;
@@ -2006,6 +2099,7 @@ pub fn spline_area_bounds(
     if !total.lo.is_finite()
         || !total.hi.is_finite()
         || total.lo <= 0.
+        || total.hi < total.lo
         || (total.hi - total.lo).next_up() > area_error
     {
         return Err(unsupported(
@@ -2450,3 +2544,7 @@ fn planar_sector_lift(fr: Plane, co: &Coedge, e: &Edge) -> bool {
         _ => false,
     }
 }
+
+#[cfg(test)]
+#[path = "revolve_area_tests.rs"]
+mod revolve_area_tests;
