@@ -10,6 +10,8 @@ use super::*;
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 use tomo_geom::{Plane, Vec3};
 
+#[path = "step_affine_mm.rs"]
+mod affine_mm;
 #[path = "step_affine_sheet.rs"]
 mod affine_sheet;
 #[path = "step_revolution.rs"]
@@ -897,6 +899,17 @@ fn parts<'a>(p: &'a [Val], k: &str, n: usize) -> R<&'a [Val]> {
     v.args(k, n)
 }
 fn spline_curve(d: &Data, id: u64, scale: f64, uv: bool) -> R<crate::NurbsCurve> {
+    spline_curve_xyz(d, id, scale, uv, |p| {
+        Ok(d.triple(p, "CARTESIAN_POINT")? * scale)
+    })
+}
+fn spline_curve_xyz(
+    d: &Data,
+    id: u64,
+    scale: f64,
+    uv: bool,
+    xyz: impl Fn(u64) -> R<Vec3>,
+) -> R<crate::NurbsCurve> {
     let item = d.get(id)?;
     let (base, knots, weights) = if item.is("B_SPLINE_CURVE_WITH_KNOTS") {
         let a = item.args("B_SPLINE_CURVE_WITH_KNOTS", 9)?;
@@ -940,7 +953,7 @@ fn spline_curve(d: &Data, id: u64, scale: f64, uv: bool) -> R<crate::NurbsCurve>
                     check(r.len() == 2, "pcurve must have 2D controls")?;
                     Vec3::new(r[0].real()? * scale, r[1].real()? * scale, 0.)
                 } else {
-                    d.triple(x.id()?, "CARTESIAN_POINT")? * scale
+                    xyz(x.id()?)?
                 },
                 weights.map(|w| w[i].real()).transpose()?.unwrap_or(1.),
             ))
@@ -1630,6 +1643,13 @@ fn natural_trim(s: &crate::NurbsSurface, e: &Edge, o: Orientation) -> R<PCurve2D
 }
 
 fn natural_surface(data: &Data, id: u64, scale: f64) -> R<crate::NurbsSurface> {
+    natural_surface_xyz(data, id, |p| Ok(data.triple(p, "CARTESIAN_POINT")? * scale))
+}
+fn natural_surface_xyz(
+    data: &Data,
+    id: u64,
+    xyz: impl Fn(u64) -> R<Vec3>,
+) -> R<crate::NurbsSurface> {
     let value = data.get(id)?;
     let (base, knots, weight) = if value.is("B_SPLINE_SURFACE_WITH_KNOTS") {
         let a = value.args("B_SPLINE_SURFACE_WITH_KNOTS", 13)?;
@@ -1686,7 +1706,7 @@ fn natural_surface(data: &Data, id: u64, scale: f64) -> R<crate::NurbsSurface> {
             check(w.len() == nv, "ragged weights")?
         }
         for (j, pt) in pts.iter().enumerate() {
-            let p = data.triple(pt.id()?, "CARTESIAN_POINT")? * scale;
+            let p = xyz(pt.id()?)?;
             let w = ws.map(|t| t[j].real()).transpose()?.unwrap_or(1.);
             cp.push(crate::ControlPoint::new(p, w));
         }
@@ -2867,6 +2887,7 @@ pub fn read_step(text: &str) -> R<BrepBodyV2> {
 }
 struct Writer {
     entities: Vec<String>,
+    affine_mm: bool,
 }
 impl Writer {
     fn put(&mut self, s: impl Into<String>) -> u64 {
@@ -2878,6 +2899,12 @@ impl Writer {
             [p.x, p.y, p.z].iter().all(|v| v.is_finite()),
             "nonfinite coordinate",
         )?;
+        if self.affine_mm && k == "CARTESIAN_POINT" {
+            let [x, y, z] = affine_mm::recovered_mm(p)
+                .ok_or_else(|| err("cannot recover exact affine millimetre coordinate"))?
+                .map(affine_mm::mm_literal);
+            return Ok(self.put(format!("{k}('',({x},{y},{z}))")));
+        }
         Ok(self.put(format!(
             "{k}('',({},{},{}))",
             real(p.x),
@@ -2992,7 +3019,10 @@ fn encode_step(body: &BrepBodyV2, schema: StepSchema) -> R<String> {
         )));
     }
     // No entities are constructed until the supported profile is established.
-    let mut w = Writer { entities: vec![] };
+    let mut w = Writer {
+        entities: vec![],
+        affine_mm: affine_sheet::emit_mm(body)?,
+    };
     let revolution = if body
         .faces
         .iter()
@@ -3443,11 +3473,16 @@ fn encode_step(body: &BrepBodyV2, schema: StepSchema) -> R<String> {
             label(&body.id.0)?
         ))
     };
-    let mu = w.put("(LENGTH_UNIT()NAMED_UNIT(*)SI_UNIT($,.METRE.))");
+    let mu = w.put(if w.affine_mm {
+        "(LENGTH_UNIT()NAMED_UNIT(*)SI_UNIT(.MILLI.,.METRE.))"
+    } else {
+        "(LENGTH_UNIT()NAMED_UNIT(*)SI_UNIT($,.METRE.))"
+    });
     let rad = w.put("(NAMED_UNIT(*)PLANE_ANGLE_UNIT()SI_UNIT($,.RADIAN.))");
     let ster = w.put("(NAMED_UNIT(*)SI_UNIT($,.STERADIAN.)SOLID_ANGLE_UNIT())");
+    let accuracy = if w.affine_mm { "1.E-9" } else { "1.E-12" };
     let tol = w.put(format!(
-        "UNCERTAINTY_MEASURE_WITH_UNIT(LENGTH_MEASURE(1.E-12),#{mu},'distance_accuracy_value','')"
+        "UNCERTAINTY_MEASURE_WITH_UNIT(LENGTH_MEASURE({accuracy}),#{mu},'distance_accuracy_value','')"
     ));
     let context=w.put(format!("(GEOMETRIC_REPRESENTATION_CONTEXT(3)GLOBAL_UNCERTAINTY_ASSIGNED_CONTEXT((#{tol}))GLOBAL_UNIT_ASSIGNED_CONTEXT((#{mu},#{rad},#{ster}))REPRESENTATION_CONTEXT('','3D'))"));
     let ax = w.axis(identity()?.frame())?;

@@ -1,4 +1,5 @@
 use super::super::affine_trim::{quadratic, Chart};
+use super::affine_mm as mm;
 use super::*;
 
 const MAX_EDGES: usize = 256;
@@ -36,6 +37,74 @@ fn same_lift(chart: &Chart, s: UV, z: UV, c: &crate::NurbsCurve, a: Vec3, b: Vec
         "affine STEP pcurve does not exactly lift to its authored edge and vertices",
     )
 }
+fn native_grid(f: &Face) -> Option<mm::Grid> {
+    let Surface3D::NurbsSurface { surface: s } = &f.surface else {
+        return None;
+    };
+    let cp = s
+        .control_points
+        .iter()
+        .map(|p| mm::recovered_mm(p.pos))
+        .collect::<Option<Vec<_>>>()?;
+    let cp = cp.try_into().ok()?;
+    let lo = mm::recovered_uv([f.domain.u.min, f.domain.v.min])?;
+    let hi = mm::recovered_uv([f.domain.u.max, f.domain.v.max])?;
+    mm::Grid::new(cp, lo, hi).ok()
+}
+fn recover_lift(grid: &mm::Grid, start: UV, end: UV, curve: &crate::NurbsCurve) -> Option<bool> {
+    let a = mm::recovered_uv(start)?;
+    let b = mm::recovered_uv(end)?;
+    let p = mm::recovered_mm(curve.control_points[0].pos)?;
+    let q = mm::recovered_mm(curve.control_points[1].pos)?;
+    Some(grid.lift_matches(a, p) && grid.lift_matches(b, q))
+}
+pub(super) fn emit_mm(b: &BrepBodyV2) -> R<bool> {
+    let [f] = b.faces.as_slice() else {
+        return Ok(false);
+    };
+    let Some(chart) = super::super::affine_trim::open_with_hole(b, f) else {
+        return Ok(false);
+    };
+    if b.placement != identity()? || f.inner_loops.len() != 1 || b.edges.len() > MAX_EDGES {
+        return Ok(false);
+    }
+    let Some(grid) = native_grid(f) else {
+        return Ok(false);
+    };
+    let mut needed = false;
+    for c in &b.coedges {
+        let Some(e) = b.edges.iter().find(|e| e.id == c.edge) else {
+            return Ok(false);
+        };
+        let Curve3D::NurbsCurve { curve } = &e.curve else {
+            return Ok(false);
+        };
+        let PCurve2D::Line {
+            mut start,
+            mut end,
+            domain,
+        } = c.pcurve
+        else {
+            return Ok(false);
+        };
+        if linear(curve)? != e.domain
+            || domain != e.domain
+            || mm::recovered_uv([domain.min, domain.max]).is_none()
+        {
+            return Ok(false);
+        }
+        if c.orientation == Orientation::Reversed {
+            std::mem::swap(&mut start, &mut end);
+        }
+        if !recover_lift(&grid, start, end, curve).unwrap_or(false) {
+            return Ok(false);
+        }
+        needed |= chart.exact_lift(start) != Some(curve.control_points[0].pos)
+            || chart.exact_lift(end) != Some(curve.control_points[1].pos);
+    }
+    Ok(needed)
+}
+
 pub(super) fn writer<'a>(
     w: &mut Writer,
     b: &'a BrepBodyV2,
@@ -59,6 +128,14 @@ pub(super) fn writer<'a>(
         "affine STEP edge budget or free-edge count invalid",
     )?;
     super::super::validate::validate(b, TOL)?;
+    let source_grid = if w.affine_mm {
+        Some(
+            native_grid(f)
+                .ok_or_else(|| err("cannot reconstruct exact millimetre STEP control grid"))?,
+        )
+    } else {
+        None
+    };
     let mut records = Vec::new();
     let mut seen = BTreeSet::new();
     for c in &b.coedges {
@@ -98,14 +175,17 @@ pub(super) fn writer<'a>(
             linear(curve)? == e.domain && domain == e.domain,
             "affine STEP pcurve and edge must retain the same complete parameter interval",
         )?;
-        same_lift(
-            &chart,
-            start,
-            end,
-            curve,
-            vertex(&e.start)?,
-            vertex(&e.end)?,
-        )?;
+        let (a, z) = (vertex(&e.start)?, vertex(&e.end)?);
+        if let Some(grid) = &source_grid {
+            check(
+                recover_lift(grid, start, end, curve) == Some(true)
+                    && a == curve.control_points[0].pos
+                    && z == curve.control_points[1].pos,
+                "cannot reconstruct exact millimetre STEP trim or vertices",
+            )?;
+        } else {
+            same_lift(&chart, start, end, curve, a, z)?;
+        }
         let uv = crate::NurbsCurve::new(
             1,
             curve.knots.clone(),
@@ -164,11 +244,41 @@ pub(super) fn read(
         d.0.values().filter(|x| spline_support(x)).count() == 1,
         "affine STEP requires only one original surface support",
     )?;
-    let surface = natural_surface(d, support, scale)?;
+    // Only the single affine mm source/identity-pose lane uses exact
+    // decimal proof. Other STEP shapes and the established pose read path
+    // still use their existing codec.
+    let source_mm = scale == 0.001 && placement == identity()?;
+    if source_mm {
+        mm::exact_identity_origins(d)?;
+    }
+    let xyz = |p| {
+        if source_mm {
+            Ok(mm::metres(mm::mm_xyz(d, p)?))
+        } else {
+            Ok(d.triple(p, "CARTESIAN_POINT")? * scale)
+        }
+    };
+    let surface = natural_surface_xyz(d, support, xyz)?;
     let chart = quadratic(&surface)
         .ok_or_else(|| err("trimmed STEP spline is not a certified affine quadratic sheet"))?;
     let (u0, u1) = surface.domain_u();
     let (v0, v1) = surface.domain_v();
+    let source_grid = if source_mm {
+        let net = mm::surface_points(d, support)?
+            .into_iter()
+            .map(|p| mm::mm_xyz(d, p))
+            .collect::<R<Vec<_>>>()?
+            .try_into()
+            .map_err(|_| err("source surface needs nine control points"))?;
+        let lo = mm::recovered_uv([u0, v0])
+            .ok_or_else(|| err("source chart minimum is not exact on UV grid"))?;
+        let hi = mm::recovered_uv([u1, v1])
+            .ok_or_else(|| err("source chart maximum is not exact on UV grid"))?;
+        Some(mm::Grid::new(net, lo, hi)?)
+    } else {
+        None
+    };
+
     let orientation = f[3].sense()?;
     let mut vertex = BTreeMap::new();
     for (&id, v) in &d.0 {
@@ -178,7 +288,7 @@ pub(super) fn read(
                 id,
                 Vertex {
                     id: VertexId(name(&a[0], id)?),
-                    position: d.triple(a[1].id()?, "CARTESIAN_POINT")? * scale,
+                    position: xyz(a[1].id()?)?,
                 },
             );
         }
@@ -229,7 +339,7 @@ pub(super) fn read(
             definitions.insert(def) && curve_entities.insert(e_id) && curve_entities.insert(uv_id),
             "reused affine STEP curve or parametric definition",
         )?;
-        let e = spline_curve(d, e_id, scale, false)?;
+        let e = spline_curve_xyz(d, e_id, scale, false, xyz)?;
         let uv = spline_curve(d, uv_id, 1., true)?;
         let domain = linear(&e)?;
         check(linear(&uv)?==domain && uv.control_points[0].weight==1.,
@@ -238,7 +348,26 @@ pub(super) fn read(
             let p = uv.control_points[i].pos;
             [p.x, p.y]
         };
-        same_lift(&chart, q(0), q(1), &e, s.position, z.position)?;
+        if let Some(grid) = &source_grid {
+            let e_xyz = mm::curve_points(d, e_id, false)?;
+            let e_uv = mm::curve_points(d, uv_id, true)?;
+            let ([a_xyz, z_xyz], [a_uv, z_uv]) = (e_xyz.as_slice(), e_uv.as_slice()) else {
+                return Err(err("source affine trim must have two control points"));
+            };
+            let source_a = mm::mm_xyz(d, *a_xyz)?;
+            let source_z = mm::mm_xyz(d, *z_xyz)?;
+            let source_vertex =
+                |v: &Val| mm::mm_xyz(d, d.args(v.id()?, "VERTEX_POINT", 2)?[1].id()?);
+            check(
+                source_a == source_vertex(&a[1])?
+                    && source_z == source_vertex(&a[2])?
+                    && grid.lift_matches(mm::exact_uv(d, *a_uv)?, source_a)
+                    && grid.lift_matches(mm::exact_uv(d, *z_uv)?, source_z),
+                "source millimetre affine pcurve does not exactly lift to the edge and vertices",
+            )?;
+        } else {
+            same_lift(&chart, q(0), q(1), &e, s.position, z.position)?;
+        }
         trims.insert(id, (q(0), q(1)));
         edges.insert(
             id,

@@ -146,6 +146,10 @@ fn affine_step_preserves_inclined_cutout_and_native_edge_domains() {
             observe(target);
             for schema in [StepSchema::Ap214, StepSchema::Ap242] {
                 let data = write_step(target, schema).unwrap();
+                assert!(
+                    data.contains("SI_UNIT($,.METRE.)")
+                        && !data.contains("SI_UNIT(.MILLI.,.METRE.)")
+                );
                 assert_eq!(data.matches("PCURVE(").count(), 8);
                 assert_eq!(data.matches("FACE_BOUND(").count(), 1);
                 assert!(!data.contains("FACETED_BREP"));
@@ -202,5 +206,122 @@ fn affine_step_rejects_wrong_use_outer_owner_original_domain_and_hidden_warp() {
         assert!(
             matches!(read_step(&collapsed),Err(BrepV2Error::UnsupportedInterchange(s)) if s.contains("same complete parameter"))
         );
+    }
+}
+
+#[test]
+fn affine_step_authoritative_mm_grid_bypasses_double_rounding_without_snap() {
+    let raw = include_str!("fixtures/affine_quad_8100mm.stp");
+    let a242 = raw.replace(StepSchema::Ap214.name(), StepSchema::Ap242.name());
+    for source in [raw, a242.as_str()] {
+        let body = read_step(source).unwrap();
+        let key = body.vertices.iter().find(|v| v.id.0 == "r1v2").unwrap();
+        assert_eq!(key.position.x.to_bits(), 0x40184ccccccccccd);
+        assert_eq!((8.1_f64 * 0.75).to_bits(), 0x40184ccccccccccc);
+        let encoded = serde_json::to_string(&body).unwrap();
+        assert_eq!(migrate::decode_v2_json(&encoded).unwrap(), body);
+        for schema in [StepSchema::Ap214, StepSchema::Ap242] {
+            let s = write_step(&body, schema).unwrap();
+            assert!(s.contains("SI_UNIT(.MILLI.,.METRE.)") && s.contains("6075.0000"));
+            let b = read_step(&s).unwrap();
+            assert_eq!(b, body);
+            assert_eq!(write_step(&b, schema).unwrap(), s);
+        }
+        let z = source.replace(",500.))", ",1001.))");
+        assert_ne!(z, source);
+        let b = read_step(&z).unwrap();
+        assert!(b
+            .vertices
+            .iter()
+            .all(|v| v.position.z.to_bits() == 0x3ff004189374bc6a));
+        let export = write_step(&b, StepSchema::Ap242).unwrap();
+        assert_eq!(read_step(&export).unwrap(), b);
+        for bad in [
+            "6074.9999999999996",
+            "6075.0000000000004",
+            "6075.000000000001",
+        ] {
+            let mutant = source.replace(
+                "#51=CARTESIAN_POINT('',(6075.,",
+                &format!("#51=CARTESIAN_POINT('',({bad},"),
+            );
+            assert_ne!(mutant, source);
+            assert!(
+                matches!(read_step(&mutant),Err(BrepV2Error::UnsupportedInterchange(s)) if s.contains("certified affine STEP grid"))
+            );
+        }
+        let lexical = source.replace(
+            "#51=CARTESIAN_POINT('',(6075.,",
+            "#51=CARTESIAN_POINT('',(6.075E+3,",
+        );
+        assert_ne!(source, lexical);
+        assert_eq!(read_step(&lexical).unwrap(), body);
+
+        let distinct_alias = |coordinate: &str| {
+            source.replace("#55=VERTEX_POINT('r1v2',#51);",
+            &format!("#900=CARTESIAN_POINT('',({coordinate},4500.,500.));\n#55=VERTEX_POINT('r1v2',#900);"))
+        };
+        assert_eq!(read_step(&distinct_alias("6075.")).unwrap(), body);
+        assert!(matches!(read_step(&distinct_alias("6075.0001")),
+            Err(BrepV2Error::UnsupportedInterchange(s)) if s.contains("source millimetre affine pcurve does not exactly lift")));
+
+        let old = source
+            .lines()
+            .find(|line| line.starts_with("#16="))
+            .unwrap();
+        let new="#16=(BOUNDED_SURFACE()B_SPLINE_SURFACE(2,2,((#7,#8,#9),(#10,#11,#12),(#13,#14,#15)),.UNSPECIFIED.,.F.,.F.,.F.)B_SPLINE_SURFACE_WITH_KNOTS((3,3),(3,3),(2.,6.),(-3.,5.),.PIECEWISE_BEZIER_KNOTS.)GEOMETRIC_REPRESENTATION_ITEM()RATIONAL_B_SPLINE_SURFACE(((1.,1.,1.),(1.,1.00000000000000001,1.),(1.,1.,1.)))REPRESENTATION_ITEM('affine source')SURFACE());";
+        let altered = source.replace(old, new);
+        assert!(matches!(read_step(&altered),
+            Err(BrepV2Error::UnsupportedInterchange(s)) if s.contains("weights differ before rounding")));
+
+        let axis="#900=CARTESIAN_POINT('',(1.E-323,0.,0.));\n#901=DIRECTION('',(0.,0.,1.));\n#902=DIRECTION('',(1.,0.,0.));\n#903=AXIS2_PLACEMENT_3D('',#900,#901,#902);";
+        let altered = source.replace(
+            "#104=MANIFOLD_SURFACE_SHAPE_REPRESENTATION('',(#103),#6);",
+            &format!("{axis}\n#104=MANIFOLD_SURFACE_SHAPE_REPRESENTATION('',(#903,#103),#6);"),
+        );
+        assert!(
+            matches!(read_step(&altered),Err(BrepV2Error::UnsupportedInterchange(s)) if s.contains("certified affine STEP grid") || s.contains("identity axis origin"))
+        );
+        let mut shifted = body.clone();
+        let id = key.id.clone();
+        let v = shifted.vertices.iter_mut().find(|v| v.id == id).unwrap();
+        v.position.x = v.position.x.next_up();
+        for e in &mut shifted.edges {
+            let Curve3D::NurbsCurve { curve } = &mut e.curve else {
+                unreachable!()
+            };
+            if e.start == id {
+                curve.control_points[0].pos.x = v.position.x;
+            }
+            if e.end == id {
+                curve.control_points[1].pos.x = v.position.x;
+            }
+        }
+        super::super::super::validate::validate(&shifted, 1e-9).unwrap();
+        assert!(matches!(
+            write_step(&shifted, StepSchema::Ap214),
+            Err(BrepV2Error::UnsupportedInterchange(_))
+        ));
+    }
+}
+
+#[test]
+fn affine_step_mm_preserves_prior_valid_nondimensional_edge_knots() {
+    let old = RAW
+        .lines()
+        .filter(|line| line.starts_with("#29=") || line.starts_with("#32="))
+        .fold(RAW.to_string(), |src, line| {
+            src.replace(line, &line.replace("(3.,7.)", "(3.0009765625,7.)"))
+        });
+    assert_ne!(old, RAW);
+    let b = read_step(&old).unwrap();
+    assert!(b
+        .edges
+        .iter()
+        .any(|e| e.domain.min == 3.0009765625 && e.domain.max == 7.));
+    for schema in [StepSchema::Ap214, StepSchema::Ap242] {
+        let s = write_step(&b, schema).unwrap();
+        assert!(s.contains("SI_UNIT($,.METRE.)"));
+        assert_eq!(read_step(&s).unwrap(), b);
     }
 }
