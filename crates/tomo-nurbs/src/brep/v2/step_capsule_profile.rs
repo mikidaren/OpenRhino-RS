@@ -22,7 +22,8 @@ fn exact_sum(a: f64, b: f64) -> Option<f64> {
     (err == 0.).then_some(s)
 }
 
-fn cap<'a>(face: &Face, frame: Plane, uses: &Uses<'a>) -> Option<Cap<'a>> {
+fn cap<'a>(face: &Face, frame: Plane, uses: &[(&'a Coedge, &'a Edge)]) -> Option<Cap<'a>> {
+    need(uses.len() == 4)?;
     // The canonical support frame is independent of the face's winding.
     need(
         frame.x_axis == Vec3::unit_x()
@@ -186,6 +187,39 @@ pub(super) fn certify(b: &BrepBodyV2) -> Option<()> {
     let [Some(lo), Some(hi)] = caps else {
         return None;
     };
+    certify_caps(lo, hi, &walls, &vertices)
+}
+
+pub(in crate::brep::v2) struct CapsuleCap<'a, 'w> {
+    pub face: &'a Face,
+    pub frame: Plane,
+    pub uses: &'w [(&'a Coedge, &'a Edge)],
+}
+
+pub(in crate::brep::v2) fn certify_outer<'a>(
+    base: CapsuleCap<'a, '_>,
+    top: CapsuleCap<'a, '_>,
+    walls: &[(&'a Face, Uses<'a>)],
+    vertices: &HashMap<&'a VertexId, Vec3>,
+) -> Option<()> {
+    need(
+        base.face.orientation == Orientation::Reversed
+            && top.face.orientation == Orientation::Forward,
+    )?;
+    certify_caps(
+        cap(base.face, base.frame, base.uses)?,
+        cap(top.face, top.frame, top.uses)?,
+        walls,
+        vertices,
+    )
+}
+
+fn certify_caps<'a>(
+    lo: Cap<'a>,
+    hi: Cap<'a>,
+    walls: &[(&'a Face, Uses<'a>)],
+    vertices: &HashMap<&'a VertexId, Vec3>,
+) -> Option<()> {
     let d = Vec3::new(0., 0., exact_sum(hi.3.origin.z, -lo.3.origin.z)?);
     need(lo.0 == hi.0 && d.z > 0. && walls.len() == 4)?;
     for e in lo.1.iter().chain(&hi.1) {
@@ -200,7 +234,8 @@ pub(super) fn certify(b: &BrepBodyV2) -> Option<()> {
     let mut seen = [false; 4];
     let mut rails = [None; 4];
     let mut rail_counts = [0; 4];
-    for (f, u) in walls {
+    for &(f, ref u) in walls {
+        need(u.len() == 4)?;
         let mut level = [None; 2];
         let mut rs = Vec::with_capacity(2);
         for (j, &(c, e)) in u.iter().enumerate() {
@@ -226,7 +261,7 @@ pub(super) fn certify(b: &BrepBodyV2) -> Option<()> {
         let next = (i + 1) % 4;
         need(rs.len() == 2 && rs.iter().any(|r| r.0 == i) && rs.iter().any(|r| r.0 == next))?;
         if i % 2 == 0 {
-            swept_chart(f, &u, lo.3, d, lo.0[i / 2])?;
+            swept_chart(f, u, lo.3, d, lo.0[i / 2])?;
             let a = lo.0[i / 2].u;
             let check = |c: &Coedge, start: [f64; 2], end: [f64; 2]| {
                 let (start, end) = if c.orientation == Orientation::Forward {

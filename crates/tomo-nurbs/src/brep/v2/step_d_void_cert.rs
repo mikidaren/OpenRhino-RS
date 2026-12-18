@@ -129,7 +129,13 @@ fn same_segment(a: &Edge, b: &Edge, d: Vec3) -> bool {
     (p + d == r && q + d == s) || (p + d == s && q + d == r)
 }
 
-fn certify(b: &BrepBodyV2) -> Option<()> {
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum MixedOutline {
+    D,
+    Capsule,
+}
+
+fn certify(b: &BrepBodyV2, variant: MixedOutline) -> Option<()> {
     let [shell] = &b.shells[..] else { return None };
     need(
         shell.kind == ShellKind::Outer
@@ -186,11 +192,21 @@ fn certify(b: &BrepBodyV2) -> Option<()> {
             && d.x.abs() + d.y.abs() <= 0.75 * d.z
             && base.domain == top.domain,
     )?;
+    let capsule = variant == MixedOutline::Capsule;
+    need(!capsule || (d.x == 0. && d.y == 0.))?;
     let mut cap_data = None;
+    let mut outer_caps = Vec::new();
+    let mut outer_walls = Vec::new();
     let mut edge_side = HashMap::with_capacity(20);
     for (level, f) in [base, top].into_iter().enumerate() {
         let outline = uses(f.outer_loop.as_ref()?)?;
-        let arch = outline_cap(&outline, f)?;
+        let arch = if capsule {
+            let f_plane = plane(f)?;
+            outer_caps.push((f, f_plane, outline.clone()));
+            None
+        } else {
+            Some(outline_cap(&outline, f)?)
+        };
         let [id_a, id_b] = &f.inner_loops[..] else {
             return None;
         };
@@ -273,9 +289,12 @@ fn certify(b: &BrepBodyV2) -> Option<()> {
                 .or_default()
                 .push((a.ring, a.curve.is_some()));
         }
+        if capsule && a.ring == Ring::Outline {
+            outer_walls.push((f, u.clone()));
+        }
         if let Some(c) = a.curve {
             need(a.ring != Ring::Shaft)?;
-            if a.ring == Ring::Outline {
+            if a.ring == Ring::Outline && !capsule {
                 let Surface3D::ExtrudedSurface {
                     profile: Curve3D::Arc { angles, .. },
                     ..
@@ -305,16 +324,48 @@ fn certify(b: &BrepBodyV2) -> Option<()> {
         need(a.0 == b.0)?;
         let n = usize::from(a.1) + usize::from(b.1);
         need(match a.0 {
-            Ring::Outline => n <= 1,
+            Ring::Outline => {
+                if capsule {
+                    n == 1
+                } else {
+                    n <= 1
+                }
+            }
             Ring::Bore => n == 2,
             Ring::Shaft => n == 0,
         })?;
         chart_counts[n] += 1;
     }
-    need(chart_counts == [6, 2, 2])?;
+    need(chart_counts == if capsule { [4, 4, 2] } else { [6, 2, 2] })?;
+    if capsule {
+        use super::step_io::capsule_profile::{certify_outer, CapsuleCap};
+        let [(base, base_plane, base_uses), (top, top_plane, top_uses)] = outer_caps.as_slice()
+        else {
+            return None;
+        };
+        let vertices = b.vertices.iter().map(|v| (&v.id, v.position)).collect();
+        certify_outer(
+            CapsuleCap {
+                face: base,
+                frame: *base_plane,
+                uses: base_uses,
+            },
+            CapsuleCap {
+                face: top,
+                frame: *top_plane,
+                uses: top_uses,
+            },
+            &outer_walls,
+            &vertices,
+        )?;
+    }
     Some(())
 }
 
 pub(super) fn d_void_profile(b: &BrepBodyV2) -> bool {
-    certify(b).is_some()
+    certify(b, MixedOutline::D).is_some()
+}
+
+pub(super) fn capsule_mixed_profile(b: &BrepBodyV2) -> bool {
+    certify(b, MixedOutline::Capsule).is_some()
 }

@@ -685,6 +685,50 @@ pub fn create_extrude_profile(
     build(id, profile, Some(displacement), tolerance)
 }
 
+fn exact_line_to_arc_join(previous: ProfileSegment, next: ProfileSegment) -> Option<Uv> {
+    let ProfileSegment::Line { end, .. } = previous else {
+        return None;
+    };
+    let ProfileSegment::Arc {
+        center,
+        radius,
+        start_angle,
+        sweep_angle,
+    } = next
+    else {
+        return None;
+    };
+    // Limit this repair to semicircle transitions. Existing finite quarter
+    // arcs and adjacent lines may deliberately keep distinct IEEE endpoints.
+    if !radius.is_finite() || radius <= 0. || sweep_angle.abs() != PI {
+        return None;
+    }
+    // Cardinal phases of the canonical arc are analytic identities
+    // (not a tolerance test on a nearby arbitrary angle). Keep a line's
+    // independently authored endpoint only when it proves the same point.
+    let half_pi = std::f64::consts::FRAC_PI_2;
+    let (axis, amount) = if start_angle == 0. || start_angle.abs() == TAU {
+        (0, radius)
+    } else if start_angle.abs() == PI {
+        (0, -radius)
+    } else if start_angle == half_pi || start_angle == -3. * half_pi {
+        (1, radius)
+    } else if start_angle == -half_pi || start_angle == 3. * half_pi {
+        (1, -radius)
+    } else {
+        return None;
+    };
+    let mut point = center;
+    let sum = center[axis] + amount;
+    let from_amount = sum - center[axis];
+    let residual = (center[axis] - (sum - from_amount)) + (amount - from_amount);
+    if !sum.is_finite() || residual != 0. {
+        return None;
+    }
+    point[axis] = sum;
+    (point == end).then_some(end)
+}
+
 fn build(id: BodyId, profile: &PlanarProfile, delta: Option<Vec3>, tol: f64) -> R<BrepBodyV2> {
     let rings = prepare(profile, tol)?;
     let frame = profile.frame;
@@ -713,7 +757,8 @@ fn build(id: BodyId, profile: &PlanarProfile, delta: Option<Vec3>, tol: f64) -> 
             let n = ring.len();
             let mut uses = Vec::new();
             for (i, &s) in ring.iter().enumerate() {
-                let at = s.at(0.);
+                let at =
+                    exact_line_to_arc_join(ring[(i + n - 1) % n], s).unwrap_or_else(|| s.at(0.));
                 let position = cap.point_at(at[0], at[1]);
                 let end = s.at(1.);
                 if !finite(position)
@@ -2138,3 +2183,7 @@ pub use stepped_prism::{
     create_stepped_prism, create_stepped_prism_with_blind_well, create_stepped_prism_with_shafts,
     BlindWell,
 };
+
+#[cfg(test)]
+#[path = "exact_line_to_arc_join_tests.rs"]
+mod exact_line_to_arc_join_tests;

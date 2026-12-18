@@ -2163,7 +2163,11 @@ pub fn read_step(text: &str) -> R<BrepBodyV2> {
     let rounded_void = !open && sweep_count == 4 && shell_faces.len() == 14;
     let d_void = !open && sweep_count == 3 && shell_faces.len() == 12;
     let capsule = !open && sweep_count == 2 && shell_faces.len() == 6;
-    let charted_void = round_void || rounded_void || d_void || capsule;
+    // Four swept walls in this twelve-face shell are a dispatch hint only.
+    // Actual outer/circular/rectangular ring ownership is certified below.
+    let capsule_mixed = !open && sweep_count == 4 && shell_faces.len() == 12;
+    let charted_void = round_void || rounded_void || d_void || capsule || capsule_mixed;
+    let raw_positive_z = |v: Vec3| v.x == 0. && v.y == 0. && v.z.is_finite() && v.z > 0.;
     check(
         sweep_count == 0 || wedge || charted_void,
         "unsupported swept STEP shell",
@@ -2174,6 +2178,14 @@ pub fn read_step(text: &str) -> R<BrepBodyV2> {
             d.0.iter()
                 .filter(|(_, v)| v.is("SURFACE_OF_LINEAR_EXTRUSION"))
         {
+            if capsule_mixed {
+                let sweep = d.args(id, "SURFACE_OF_LINEAR_EXTRUSION", 3)?;
+                let v = d.args(sweep[2].id()?, "VECTOR", 3)?;
+                check(
+                    raw_positive_z(d.triple(v[1].id()?, "DIRECTION")?),
+                    "mixed capsule sweep requires exact authored +Z direction",
+                )?;
+            }
             let reflected = reflected_chart(&d, id, scale, d_void)?;
             check(
                 !capsule || !reflected,
@@ -2281,8 +2293,13 @@ pub fn read_step(text: &str) -> R<BrepBodyV2> {
                                     // walls. A rounded-rect rail joins a swept
                                     // and planar wall; the latter is projected
                                     // from the same bounded 3D line.
-                                    (2, 0) => (round_void || d_void) && !has_arc_trace,
-                                    (1, 0) => (rounded_void || d_void || capsule) && !has_arc_trace,
+                                    (2, 0) => {
+                                        (round_void || d_void || capsule_mixed) && !has_arc_trace
+                                    }
+                                    (1, 0) => {
+                                        (rounded_void || d_void || capsule || capsule_mixed)
+                                            && !has_arc_trace
+                                    }
                                     _ => false,
                                 }
                             })
@@ -2383,14 +2400,38 @@ pub fn read_step(text: &str) -> R<BrepBodyV2> {
                 )
             } else if sweep_edges.contains(&i) {
                 let ([p, q], basis) = trimmed_line_refs(&d, gid)?;
-                let (p, q) = (
-                    d.triple(p, "CARTESIAN_POINT")? * scale,
-                    d.triple(q, "CARTESIAN_POINT")? * scale,
+                let (p_raw, q_raw) = (
+                    d.triple(p, "CARTESIAN_POINT")?,
+                    d.triple(q, "CARTESIAN_POINT")?,
                 );
+                let (p, q) = (p_raw * scale, q_raw * scale);
                 let l = d.args(basis, "LINE", 3)?;
-                let anchor = d.triple(l[1].id()?, "CARTESIAN_POINT")? * scale;
+                let anchor_raw = d.triple(l[1].id()?, "CARTESIAN_POINT")?;
+                let anchor = anchor_raw * scale;
                 let v = d.args(l[2].id()?, "VECTOR", 3)?;
-                let dir = d.triple(v[1].id()?, "DIRECTION")?.normalize();
+                let dir_raw = d.triple(v[1].id()?, "DIRECTION")?;
+                let dir = dir_raw.normalize();
+                if capsule_mixed {
+                    // Check authored ratios before normalization and endpoints
+                    // before metre conversion can round distinct values together.
+                    check(
+                        raw_positive_z(dir_raw),
+                        "mixed capsule rail requires exact authored +Z LINE direction",
+                    )?;
+                    let vertex_raw = |id| {
+                        let a = d.args(id, "VERTEX_POINT", 2)?;
+                        d.triple(a[1].id()?, "CARTESIAN_POINT")
+                    };
+                    check(
+                        anchor_raw == p_raw
+                            && vertex_raw(s)? == p_raw
+                            && vertex_raw(e)? == q_raw
+                            && p_raw.x == q_raw.x
+                            && p_raw.y == q_raw.y
+                            && p_raw.z < q_raw.z,
+                        "mixed capsule rail endpoints disagree with the authored +Z LINE",
+                    )?;
+                }
                 check(
                     s != e
                         && p == start.position
@@ -2595,7 +2636,7 @@ pub fn read_step(text: &str) -> R<BrepBodyV2> {
                 &d,
                 surface_id,
                 scale,
-                round_void || d_void || capsule,
+                round_void || d_void || capsule || capsule_mixed,
                 rounded_void,
                 d_void,
                 explicit
@@ -3024,6 +3065,11 @@ pub fn read_step(text: &str) -> R<BrepBodyV2> {
             capsule_profile::certify(&body).is_some(),
             "STEP shell is outside the exact capsule profile",
         )?;
+    } else if capsule_mixed {
+        check(
+            super::step_d_void_cert::capsule_mixed_profile(&body),
+            "STEP shell is outside the exact capsule/mixed-hole ownership profile",
+        )?;
     }
     Ok(body)
 }
@@ -3152,7 +3198,21 @@ fn encode_step(body: &BrepBodyV2, schema: StepSchema) -> R<String> {
         && swept == 4
         && super::step_rounded_void_cert::rounded_void_profile(body);
     let d_void = !open && swept == 3 && super::step_d_void_cert::d_void_profile(body);
-    let half_void = round_void || d_void;
+    // Counts are only a dispatch hint. The same mixed-section certificate
+    // used on ingress must prove the capsule perimeter and both hole rings.
+    let capsule_mixed =
+        !open && !round_void && !rounded_void && swept == 4 && body.faces.len() == 12;
+    if capsule_mixed {
+        super::validate::validate(body, 1e-9)?;
+        check(
+            super::step_d_void_cert::capsule_mixed_profile(body),
+            "solid is outside the certified capsule mixed-hole profile",
+        )?;
+    }
+    // In a mixed capsule, only the bore uses reflected principal charts;
+    // look up the signed interval per face/edge rather than reflecting all
+    // half-turns in the same shell. The outer capsule remains positive.
+    let half_turn = round_void || d_void || capsule_mixed;
     let capsule = !open && swept == 2 && body.faces.len() == 6;
     if capsule {
         super::validate::validate(body, 1e-9)?;
@@ -3161,7 +3221,7 @@ fn encode_step(body: &BrepBodyV2, schema: StepSchema) -> R<String> {
             "solid is outside the certified capsule profile",
         )?;
     }
-    let swept_solid = wedge || half_void || rounded_void || capsule;
+    let swept_solid = wedge || half_turn || rounded_void || capsule;
     if !((swept == 0 && (!has_arc || (open && body.faces.len() == 1))) || (swept_solid && has_arc))
     {
         return Err(err(format!(
@@ -3232,7 +3292,7 @@ fn encode_step(body: &BrepBodyV2, schema: StepSchema) -> R<String> {
             let swept_face = matches!(f.surface, Surface3D::ExtrudedSurface { .. });
             let reflected_chart = if rounded_void && swept_face && f.domain.u.min < 0. {
                 Some(principal_quarter(f.domain.u)?)
-            } else if half_void && swept_face {
+            } else if half_turn && swept_face {
                 hole_principal(f.domain.u)
             } else {
                 None
@@ -3265,7 +3325,7 @@ fn encode_step(body: &BrepBodyV2, schema: StepSchema) -> R<String> {
                             let s = surface_entity(
                                 &mut w,
                                 &f.surface,
-                                half_void || capsule,
+                                half_turn || capsule,
                                 rounded_void,
                                 d_void,
                             )?;
@@ -3317,7 +3377,7 @@ fn encode_step(body: &BrepBodyV2, schema: StepSchema) -> R<String> {
                                 "finite edge is missing its authored circular chart trim",
                             ));
                         };
-                        let reflected = (half_void && hole_principal(e.domain).is_some())
+                        let reflected = (half_turn && hole_principal(e.domain).is_some())
                             || (rounded_void && e.domain.min < 0.);
                         let expected = if reflected {
                             reflected_void_cap_trim(
@@ -3342,7 +3402,7 @@ fn encode_step(body: &BrepBodyV2, schema: StepSchema) -> R<String> {
                             let s = surface_entity(
                                 &mut w,
                                 &f.surface,
-                                half_void || capsule,
+                                half_turn || capsule,
                                 rounded_void,
                                 d_void,
                             )?;
@@ -3385,7 +3445,7 @@ fn encode_step(body: &BrepBodyV2, schema: StepSchema) -> R<String> {
                             let s = surface_entity(
                                 &mut w,
                                 &f.surface,
-                                half_void || capsule,
+                                half_turn || capsule,
                                 rounded_void,
                                 d_void,
                             )?;
@@ -3443,7 +3503,7 @@ fn encode_step(body: &BrepBodyV2, schema: StepSchema) -> R<String> {
                             charts.len() == 1
                         } else if round_void {
                             charts.len() == 2
-                        } else if d_void {
+                        } else if d_void || capsule_mixed {
                             // The topology certificate locks one chart to
                             // each outer swept/planar rail and two to each
                             // shared curved bore rail. Only actual face
@@ -3503,11 +3563,11 @@ fn encode_step(body: &BrepBodyV2, schema: StepSchema) -> R<String> {
                                 .is_some_and(|p| p.len() == if swept_solid { 2 } else { 1 })),
                     "finite circular edge requires a valid radius and one authored cap trim",
                 )?;
-                let ax = arc_axis(&mut w, frame, half_void || rounded_void)?;
+                let ax = arc_axis(&mut w, frame, half_turn || rounded_void)?;
                 let circle = w.put(format!("CIRCLE('',#{ax},{})", real(radius)));
                 let step_angles = if rounded_void {
                     principal_quarter(angles)?
-                } else if half_void {
+                } else if half_turn {
                     hole_principal(angles).unwrap_or(angles)
                 } else {
                     angles
@@ -3589,7 +3649,7 @@ fn encode_step(body: &BrepBodyV2, schema: StepSchema) -> R<String> {
                 surface_entity(
                     &mut w,
                     &f.surface,
-                    half_void || capsule,
+                    half_turn || capsule,
                     rounded_void,
                     d_void,
                 )?,
@@ -3708,7 +3768,7 @@ fn encode_step(body: &BrepBodyV2, schema: StepSchema) -> R<String> {
 mod step_io_tests;
 
 #[path = "step_capsule_profile.rs"]
-mod capsule_profile;
+pub(super) mod capsule_profile;
 
 #[path = "step_ruled_strip.rs"]
 mod panel_strip;
@@ -3720,3 +3780,7 @@ mod planar_line_fence_tests;
 #[cfg(test)]
 #[path = "step_mixed_line_roof_tests.rs"]
 mod mixed_line_roof_tests;
+
+#[cfg(test)]
+#[path = "step_capsule_mixed_reader_tests.rs"]
+mod capsule_mixed_reader_tests;

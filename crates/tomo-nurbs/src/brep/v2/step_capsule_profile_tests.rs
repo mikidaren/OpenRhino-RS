@@ -98,7 +98,7 @@ fn capsule_step_refuses_a_valid_non_tangent_or_almost_shifted_wall() {
     assert!(certify(&base).is_some());
     assert_eq!(base.edges, drift.edges);
     assert_eq!(base.coedges, drift.coedges);
-    for b in [drift, native_capsule(3.125, 4.), native_capsule(3., 0.)] {
+    for b in [drift, native_capsule(3.125, 4.)] {
         crate::brep::v2::validate::validate(&b, TOL).unwrap();
         assert!(certify(&b).is_none());
         for opt in [StepSchema::Ap214, StepSchema::Ap242] {
@@ -106,6 +106,38 @@ fn capsule_step_refuses_a_valid_non_tangent_or_almost_shifted_wall() {
                 matches!(write_step(&b,opt),Err(BrepV2Error::UnsupportedInterchange(msg)) if msg.contains("certified capsule profile"))
             );
         }
+    }
+}
+
+#[test]
+fn capsule_step_preserves_an_exact_semicircle_line_join_at_zero_datum() {
+    let b = native_capsule(3., 0.);
+    assert!(certify(&b).is_some());
+    for edge in &b.edges {
+        if let Curve3D::Line { start, end } = edge.curve {
+            assert_eq!(
+                b.vertices
+                    .iter()
+                    .find(|v| v.id == edge.start)
+                    .unwrap()
+                    .position,
+                start
+            );
+            assert_eq!(
+                b.vertices
+                    .iter()
+                    .find(|v| v.id == edge.end)
+                    .unwrap()
+                    .position,
+                end
+            );
+        }
+    }
+    let m = measure(&b).unwrap();
+    assert!((m.volume - (4. + PI / 4.)).abs() < 1e-10);
+    assert!(m.centroid.distance(Vec3::new(3., 4., 0.125)) < 1e-10);
+    for schema in [StepSchema::Ap214, StepSchema::Ap242] {
+        assert_eq!(read_step(&write_step(&b, schema).unwrap()).unwrap(), b);
     }
 }
 

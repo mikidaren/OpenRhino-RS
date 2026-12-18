@@ -67,3 +67,6 @@ mod rational_loft_tests;
 
 #[cfg(test)]
 mod affine_trim_tests;
+
+#[cfg(test)]
+mod step_capsule_mixed_holes_tests;
