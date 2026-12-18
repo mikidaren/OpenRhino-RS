@@ -323,6 +323,11 @@ export const RHINO_COMMAND_CATALOG: RhinoCommandSpec[] = [
     interactive: true,
   }),
   c({
+    name: "ExtrudeContour", aliases: [], category: "Solid",
+    summary: "Pick one exact planar contour, add holes and extrude once",
+    prompt: "ExtrudeContour — pick lines and arcs on the active construction plane, then finish in the contour panel.",
+  }),
+  c({
     name: "ExtrudeCrv", aliases: ["Ext", "Extrude"], category: "Solid",
     summary: "Extrude one selected curve along Z; closed planar profiles can form solids",
     prompt: "ExtrudeCrv: select one visible, unlocked curve; pick a height or enter Height=150mm with optional Solid=Yes or Solid=No",
