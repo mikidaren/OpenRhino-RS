@@ -36,11 +36,22 @@ fn stage(
     z0: f64,
     z1: f64,
 ) -> R<(Vec<Vec<Use>>, Vec<Vec<Use>>)> {
+    stage_by_height(b, rings, stage, z0, |_| z1)
+}
+
+fn stage_by_height(
+    b: &mut Builder,
+    rings: &[Vec<ProfileSegment>],
+    stage: &str,
+    z0: f64,
+    end_level: impl Fn(usize) -> f64,
+) -> R<(Vec<Vec<Use>>, Vec<Vec<Use>>)> {
     let mut bottom = Vec::new();
     let mut top = Vec::new();
-    let h = z1 - z0;
     let point = |u: Uv, z| Vec3::new(u[0], u[1], z);
     for (k, r) in rings.iter().enumerate() {
+        let z1 = end_level(k);
+        let h = z1 - z0;
         let v = |i, upper| VertexId(format!("{stage}:{k}:{i}:{upper}"));
         let e = |i, role| EdgeId(format!("{stage}:{k}:{i}:{role}"));
         let mut low = Vec::new();
@@ -128,19 +139,13 @@ fn stage(
     Ok((bottom, top))
 }
 
-/// Create a single closed body from a line-only lower profile and a strictly
-/// contained rectangular upper plateau. The footprint has no lower-tier
-/// opening inside or touching the plateau. At the joint there is one ledge
-/// with an inner trim shared with the upper walls, not two overlapping caps.
-/// The profile is on the local XY plane, with heights in model metres.
-pub fn create_stepped_prism(
-    id: BodyId,
+fn prepare_step(
     profile: &PlanarProfile,
     upper: [[f64; 2]; 2],
     lower_height: f64,
     upper_height: f64,
     tol: f64,
-) -> R<BrepBodyV2> {
+) -> R<(f64, Vec<ProfileSegment>)> {
     tol_check(tol)?;
     if profile.frame != Plane::xy() {
         return Err(unsupported(OP, "requires a body-local XY profile"));
@@ -180,6 +185,23 @@ pub fn create_stepped_prism(
             end: q[(i + 1) % 4],
         })
         .collect();
+    Ok((top, footprint))
+}
+
+/// Create a single closed body from a line-only lower profile and a strictly
+/// contained rectangular upper plateau. The footprint has no lower-tier
+/// opening inside or touching the plateau. At the joint there is one ledge
+/// with an inner trim shared with the upper walls, not two overlapping caps.
+/// The profile is on the local XY plane, with heights in model metres.
+pub fn create_stepped_prism(
+    id: BodyId,
+    profile: &PlanarProfile,
+    upper: [[f64; 2]; 2],
+    lower_height: f64,
+    upper_height: f64,
+    tol: f64,
+) -> R<BrepBodyV2> {
+    let (top, footprint) = prepare_step(profile, upper, lower_height, upper_height, tol)?;
     let lower = prepare(profile, tol)?;
     let mut check = PlanarProfile {
         frame: profile.frame,
@@ -231,6 +253,119 @@ pub fn create_stepped_prism(
     super::super::validate::validate(&body, tol)?;
     Ok(body)
 }
+
+/// Like [create_stepped_prism], but a hole strictly inside the upper
+/// footprint is a full-height shaft. A hole strictly outside it is a
+/// lower-height shaft that opens onto the ledge. Crossing or touching the
+/// step boundary is outside this bounded profile. A tall shaft uses the
+/// actual full-height walls, with no artificial horizontal cut at the ledge.
+pub fn create_stepped_prism_with_shafts(
+    id: BodyId,
+    profile: &PlanarProfile,
+    upper: [[f64; 2]; 2],
+    lower_height: f64,
+    upper_height: f64,
+    tol: f64,
+) -> R<BrepBodyV2> {
+    let (top, footprint) = prepare_step(profile, upper, lower_height, upper_height, tol)?;
+    let sections = prepare(profile, tol)?;
+    let mut short = Vec::new();
+    let mut tall = Vec::new();
+    let mut high = vec![false];
+    for r in &sections[1..] {
+        // This selects only a candidate class. Rechecking the whole closed
+        // ring below proves its relation to the plateau and all neighbors.
+        let through = inside(&footprint, r[0].at(0.), tol)?;
+        high.push(through);
+        if through {
+            tall.push(r.clone());
+        } else {
+            short.push(r.clone());
+        }
+    }
+    if tall.is_empty() {
+        return create_stepped_prism(id, profile, upper, lower_height, upper_height, tol);
+    }
+    let mut outside = short.clone();
+    outside.push(footprint.clone());
+    prepare(
+        &PlanarProfile {
+            frame: profile.frame,
+            outer: sections[0].clone(),
+            holes: outside,
+        },
+        tol,
+    )?;
+    prepare(
+        &PlanarProfile {
+            frame: profile.frame,
+            outer: footprint.clone(),
+            holes: tall.clone(),
+        },
+        tol,
+    )?;
+
+    let mut b = Builder::new(id, true)?;
+    // One source ring keeps its stable lower:k identity regardless of
+    // which horizontal boundary owns the far end of that same shaft.
+    let (base, far) = stage_by_height(&mut b, &sections, "lower", 0., |i| {
+        if high[i] {
+            top
+        } else {
+            lower_height
+        }
+    })?;
+    let (mut foot, mut roof) = stage(
+        &mut b,
+        std::slice::from_ref(&footprint),
+        "upper",
+        lower_height,
+        top,
+    )?;
+    let mut ledge = Vec::new();
+    for (is_tall, ring) in high.into_iter().zip(far) {
+        if is_tall {
+            roof.push(ring);
+        } else {
+            ledge.push(ring);
+        }
+    }
+    ledge
+        .push(reverse(foot.pop().ok_or_else(|| {
+            unsupported(OP, "missing generated upper rim")
+        })?));
+    let outer = bounds(&sections[0]);
+    b.face(
+        face_id("floor"),
+        Surface3D::Plane { frame: cap(0.) },
+        outer,
+        false,
+        base.into_iter().map(reverse).collect(),
+    );
+    b.face(
+        face_id("ledge"),
+        Surface3D::Plane {
+            frame: cap(lower_height),
+        },
+        outer,
+        true,
+        ledge,
+    );
+    b.face(
+        face_id("top"),
+        Surface3D::Plane { frame: cap(top) },
+        bounds(&footprint),
+        true,
+        roof,
+    );
+    let body = b.finish(true)?;
+    super::super::validate::validate(&body, tol)?;
+    Ok(body)
+}
+
+#[cfg(test)]
+#[path = "stepped_prism_shaft_tests.rs"]
+mod shaft_tests;
 
 #[cfg(test)]
 #[path = "stepped_prism_tests.rs"]
