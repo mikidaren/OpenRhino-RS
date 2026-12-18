@@ -1,0 +1,68 @@
+name: P2 retained stock TOMO AI Box witness
+on:
+  push:
+    branches: ["validation/p2-ai-box-626f-retained"]
+permissions:
+  contents: read
+  actions: read
+jobs:
+  browser:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 16
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+      - name: Verify original ZIP and retained stock dist; no build
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          dir="$RUNNER_TEMP/p2-retained"
+          mkdir -p "$dir" "$GITHUB_WORKSPACE/p2-evidence"
+          curl --fail --silent --show-error --location --max-time 90 \
+            --header "Accept: application/vnd.github+json" \
+            --header "Authorization: Bearer $GH_TOKEN" \
+            "$GITHUB_API_URL/repos/$GITHUB_REPOSITORY/actions/artifacts/17229807137/zip" \
+            --output "$dir/source.zip"
+          printf '%s  %s\n' 59580878f7e8751048f41a9dceee490be4086f9e2114eb02def75ff5339d33cb "$dir/source.zip" | sha256sum -c
+          unzip -q "$dir/source.zip" -d "$dir/archive"
+          cd "$dir/archive"
+          sha256sum -c verified-dist.sha256
+          tar -xzf verified-web-dist.tar.gz -C "$dir"
+          printf '%s  %s\n' ba0cd3aa9a545be8a8f084f68a8aff3a42ef02a324e56a5b3897169d7f739c13 "$dir"/dist/assets/prism_bg-*.wasm | sha256sum -c
+          printf 'P2_STOCK_DIST=%s\n' "$dir/dist" >> "$GITHUB_ENV"
+          printf '%s\n' 'candidate=626f4e897ad9824f8f43b1f8384214a91e76dc40' \
+            'tree=946720c719285e2fd91f9cc9d75e8c44537b7527' \
+            'source_run=50303161372' 'source_artifact=17229807137' > "$GITHUB_WORKSPACE/p2-evidence/pin.txt"
+      - name: Install pinned browser tools only
+        shell: bash
+        run: |
+          set -euo pipefail
+          npm install --no-audit --no-fund --prefix "$RUNNER_TEMP/p2-tools" playwright@1.56.1
+          "$RUNNER_TEMP/p2-tools/node_modules/.bin/playwright" install --with-deps chromium
+          printf 'PLAYWRIGHT_MODULE=%s\n' "$RUNNER_TEMP/p2-tools/node_modules/playwright" >> "$GITHUB_ENV"
+      - name: Browser only; confirmed Chinese AI Box, exact save and real Undo
+        shell: bash
+        env:
+          TOMO_PROOF_COMMIT: 626f4e897ad9824f8f43b1f8384214a91e76dc40
+          TOMO_EXPECTED_WASM_SHA: ba0cd3aa9a545be8a8f084f68a8aff3a42ef02a324e56a5b3897169d7f739c13
+          TOMO_BASE_URL: http://127.0.0.1:4173/
+        run: |
+          set -euo pipefail
+          evidence="$GITHUB_WORKSPACE/p2-evidence"
+          python3 -m http.server 4173 --bind 127.0.0.1 --directory "$P2_STOCK_DIST" > "$evidence/http.log" 2>&1 &
+          local_pid=$!
+          trap 'kill "$local_pid" 2>/dev/null || true' EXIT
+          curl --fail --silent --retry-connrefused --retry 4 --retry-delay 1 "$TOMO_BASE_URL" > /dev/null
+          TOMO_PROOF_OUT="$evidence/ai" node .github/validation/ai-exact-box-mm.cjs
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: p2-ai-box-626f-retained
+          path: p2-evidence/
+          if-no-files-found: warn
