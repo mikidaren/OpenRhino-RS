@@ -1,0 +1,69 @@
+name: P2 retained stock Cap and ZoomExtents witness
+on:
+  push:
+    branches: ["validation/p2-cap-151-retained"]
+permissions:
+  contents: read
+  actions: read
+jobs:
+  browser:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 16
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+      - name: Verify original ZIP and retained stock dist; no build
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          dir="$RUNNER_TEMP/p2-retained"
+          mkdir -p "$dir" "$GITHUB_WORKSPACE/p2-evidence"
+          curl --fail --silent --show-error --location --max-time 90 \
+            --header "Accept: application/vnd.github+json" \
+            --header "Authorization: Bearer $GH_TOKEN" \
+            "$GITHUB_API_URL/repos/$GITHUB_REPOSITORY/actions/artifacts/17233589174/zip" \
+            --output "$dir/source.zip"
+          printf '%s  %s\n' a5ddf42ebb3b036e7b2e86c090d83a51a7ac6e9fe085777f4698535a7ac27b79 "$dir/source.zip" | sha256sum -c
+          unzip -q "$dir/source.zip" -d "$dir/archive"
+          cd "$dir/archive"
+          sha256sum -c retained-build.sha256
+          tar -xzf verified-web-dist.tar.gz -C "$dir"
+          printf '%s  %s\n' 90ce8cc7a6fc10811172c5d2af74bf3d69be40ef9dff533f1369eb3a3d6354e5 "$dir"/dist/assets/prism_bg-*.wasm | sha256sum -c
+          printf 'P2_STOCK_DIST=%s\n' "$dir/dist" >> "$GITHUB_ENV"
+          printf '%s\n' 'candidate=151bf2c83fe51f52d517ab5a8521dc3c9eeb84c2' \
+            'tree=dc57f1a26dde922fafbb8405826031a3d2c616f3' \
+            'source_run=50314454511' 'source_artifact=17233589174' > "$GITHUB_WORKSPACE/p2-evidence/pin.txt"
+      - name: Install pinned browser tools only
+        shell: bash
+        run: |
+          set -euo pipefail
+          npm install --no-audit --no-fund --prefix "$RUNNER_TEMP/p2-tools" playwright@1.56.1
+          "$RUNNER_TEMP/p2-tools/node_modules/.bin/playwright" install --with-deps chromium
+          printf 'PLAYWRIGHT_MODULE=%s\n' "$RUNNER_TEMP/p2-tools/node_modules/playwright" >> "$GITHUB_ENV"
+      - name: Cold-open the exact shell, fit, pick its real free edge and Cap
+        shell: bash
+        env:
+          EXPECTED_WASM_SHA256: 90ce8cc7a6fc10811172c5d2af74bf3d69be40ef9dff533f1369eb3a3d6354e5
+        run: |
+          set -euo pipefail
+          evidence="$GITHUB_WORKSPACE/p2-evidence"
+          printf '%s  %s\n' e759322da3c81abcf4082ec77ea8ad651ee6c271577a15cb1308cff0e88465f9 .github/validation/fixtures/cap-open-triangular-prism.tomo3d.json | sha256sum -c
+          node --check .github/validation/p2-cap-stock.mjs
+          python3 -m http.server 4173 --bind 127.0.0.1 --directory "$P2_STOCK_DIST" > "$evidence/http.log" 2>&1 &
+          local_pid=$!
+          trap 'kill "$local_pid" 2>/dev/null || true' EXIT
+          curl --fail --silent --retry-connrefused --retry 4 --retry-delay 1 http://127.0.0.1:4173/ > /dev/null
+          PLAYWRIGHT_IMPORT="file://$RUNNER_TEMP/p2-tools/node_modules/playwright/index.mjs" node .github/validation/p2-cap-stock.mjs \
+            http://127.0.0.1:4173/ .github/validation/fixtures/cap-open-triangular-prism.tomo3d.json "$evidence/browser"
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: p2-cap-151-retained
+          path: p2-evidence/
+          if-no-files-found: warn
