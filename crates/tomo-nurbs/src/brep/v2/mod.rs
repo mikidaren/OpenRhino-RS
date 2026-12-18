@@ -48,6 +48,7 @@ mod step_rounded_void_cert;
 #[cfg(test)]
 mod step_rounded_void_cert_tests;
 
+mod affine_trim;
 mod roof_graph;
 
 #[cfg(test)]
@@ -63,3 +64,6 @@ mod step_sweep2_canopy_tests;
 
 #[cfg(test)]
 mod rational_loft_tests;
+
+#[cfg(test)]
+mod affine_trim_tests;

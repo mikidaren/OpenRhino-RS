@@ -365,7 +365,10 @@ fn affine_plane(s: &NurbsSurface) -> bool {
 /// In the legacy format exact boundary curves and sampled UV witnesses can
 /// coexist. Never promote the samples to p-curves. Certify an exact natural
 /// isocurve, or an affine planar polygon edge; otherwise explicitly refuse.
-fn face_uses(face: &BrepFace) -> Result<Vec<Vec<UseSpec<'_>>>> {
+fn face_uses<'a>(
+    face: &'a BrepFace,
+    certified_quadratic: Option<&super::affine_trim::Chart>,
+) -> Result<Vec<Vec<UseSpec<'a>>>> {
     let s = &face.surface;
     validate_surface(s)?;
     if !clamped(&s.knots_u, s.degree_u) || !clamped(&s.knots_v, s.degree_v) {
@@ -435,7 +438,7 @@ fn face_uses(face: &BrepFace) -> Result<Vec<Vec<UseSpec<'_>>>> {
     if face.loops.len() != face.uv_loops.len() {
         return Err(invalid("legacy 3D and UV loop counts differ"));
     }
-    if !affine_plane(s) {
+    if !affine_plane(s) && certified_quadratic.is_none() {
         return Err(unsupported(
             "non-affine explicit UV trim needs exact pullback",
         ));
@@ -458,13 +461,17 @@ fn face_uses(face: &BrepFace) -> Result<Vec<Vec<UseSpec<'_>>>> {
                             return Err(invalid("trim corner outside surface domain"));
                         }
                     }
+                    let lift = |q: Uv| match certified_quadratic {
+                        Some(chart) => chart.exact_lift(q),
+                        None => Some(s.evaluate(q[0], q[1])),
+                    };
                     let cp = &e.curve.control_points;
                     if e.curve.degree != 1
                         || cp.len() != 2
                         || cp[0].weight != cp[1].weight
                         || !clamped(&e.curve.knots, 1)
-                        || e.start() != s.evaluate(a[0], a[1])
-                        || e.end() != s.evaluate(b[0], b[1])
+                        || Some(e.start()) != lift(a)
+                        || Some(e.end()) != lift(b)
                     {
                         return Err(unsupported(
                             "legacy 3D trim and planar UV segment are not the same exact curve",
@@ -577,9 +584,15 @@ pub fn migrate_solid(id: BodyId, old: &BrepSolid) -> Result<MigratedSolid> {
     };
     let mut pts = vec![];
     let mut uses = vec![];
+    let certified_quadratic =
+        if !old.closed && old.faces.len() == 1 && old.faces[0].uv_loops.len() > 1 {
+            super::affine_trim::quadratic(&old.faces[0].surface)
+        } else {
+            None
+        };
     for (fi, f) in old.faces.iter().enumerate() {
         let s = &f.surface;
-        let all = face_uses(f)?;
+        let all = face_uses(f, certified_quadratic.as_ref())?;
         let mut lids = vec![];
         for mut seq in all {
             if f.reversed {
@@ -786,6 +799,9 @@ pub fn migrate_solid(id: BodyId, old: &BrepSolid) -> Result<MigratedSolid> {
         },
         faces,
     });
+    if certified_quadratic.is_some() {
+        super::validate::validate(&out, 1e-9)?;
+    }
     Ok(MigratedSolid {
         name: old.name.clone(),
         seam_deviation_bound,

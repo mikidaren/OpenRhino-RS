@@ -441,31 +441,34 @@ fn planar_display(b: &BrepBodyV2, tol: f64) -> Result<BodyDisplay, BrepV2Error> 
     let mut mesh = display_mesh(&b.id);
     let mut ids = vec![];
     for f in &b.faces {
-        if let Surface3D::NurbsSurface { surface } = &f.surface {
-            // Curved boundaries require one shared parameter grid. A shell
-            // with exact line edges (e.g. a freeform roof) does not.
-            if b.faces.len() > 1
-                && !super::measure::planar_tensor(surface)
-                && !b
-                    .edges
-                    .iter()
-                    .all(|e| matches!(e.curve, Curve3D::Line { .. }))
-            {
-                return Err(unsupported(
-                    "tessellate_surface",
-                    "curved multi-patch edge synchronization",
-                ));
+        let affine = super::affine_trim::open_with_hole(b, f);
+        if affine.is_none() {
+            if let Surface3D::NurbsSurface { surface } = &f.surface {
+                // Curved boundaries require one shared parameter grid. A shell
+                // with exact line edges (e.g. a freeform roof) does not.
+                if b.faces.len() > 1
+                    && !super::measure::planar_tensor(surface)
+                    && !b
+                        .edges
+                        .iter()
+                        .all(|e| matches!(e.curve, Curve3D::Line { .. }))
+                {
+                    return Err(unsupported(
+                        "tessellate_surface",
+                        "curved multi-patch edge synchronization",
+                    ));
+                }
+                let part = spline_face(b, f, tol)?;
+                if ids.len() + part.triangle_count() > MAX_TRIANGLES {
+                    return Err(deg("combined spline display budget exceeded"));
+                }
+                ids.extend(std::iter::repeat_n(f.id.clone(), part.triangle_count()));
+                let off = mesh.positions.len() as u32;
+                mesh.positions.extend(part.positions);
+                mesh.normals.extend(part.normals);
+                mesh.indices.extend(part.indices.iter().map(|i| off + i));
+                continue;
             }
-            let part = spline_face(b, f, tol)?;
-            if ids.len() + part.triangle_count() > MAX_TRIANGLES {
-                return Err(deg("combined spline display budget exceeded"));
-            }
-            ids.extend(std::iter::repeat_n(f.id.clone(), part.triangle_count()));
-            let off = mesh.positions.len() as u32;
-            mesh.positions.extend(part.positions);
-            mesh.normals.extend(part.normals);
-            mesh.indices.extend(part.indices.iter().map(|i| off + i));
-            continue;
         }
         if let Surface3D::ExtrudedSurface {
             profile: Curve3D::Arc { frame, radius, .. },
@@ -475,10 +478,17 @@ fn planar_display(b: &BrepBodyV2, tol: f64) -> Result<BodyDisplay, BrepV2Error> 
             arc_wall(&mut mesh, &mut ids, f, *frame, *radius, *displacement, tol)?;
             continue;
         }
-        let Surface3D::Plane { frame } = f.surface else {
+        let mut rings = display_rings(b, f, tol)?;
+        let frame = if let Some(chart) = affine {
+            for p in rings.iter_mut().flatten() {
+                *p = chart.local(*p);
+            }
+            chart.frame
+        } else if let Surface3D::Plane { frame } = f.surface {
+            frame
+        } else {
             return Err(unsupported("tessellate", "unsupported extrusion side"));
         };
-        let mut rings = display_rings(b, f, tol)?;
         check_drawn_region(&rings, frame, tol)?;
         if rings.is_empty() {
             return Err(deg("empty face"));

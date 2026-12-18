@@ -2113,16 +2113,21 @@ fn affine_nurbs_certificate(b: &BrepBodyV2, a: &Links, t: f64) -> Check<()> {
             Surface3D::NurbsSurface { surface } => surface,
             _ => return Err(unsupported("mixed general NURBS solid")),
         };
-        let p = bilinear_controls(f, s)?;
-        let orig = p[0].pos;
-        let du = p[2].pos - orig;
-        let dv = p[1].pos - orig;
-        if p.iter().any(|q| q.weight != p[0].weight)
-            || p[3].pos - p[2].pos != dv
-            || p[3].pos - p[1].pos != du
-        {
-            return Err(unsupported("not an affine bilinear NURBS surface"));
-        }
+        let (orig, du, dv) = if let Some(chart) = super::affine_trim::open_with_hole(b, f) {
+            (chart.frame.origin, chart.du, chart.dv)
+        } else {
+            let p = bilinear_controls(f, s)?;
+            let orig = p[0].pos;
+            let du = p[2].pos - orig;
+            let dv = p[1].pos - orig;
+            if p.iter().any(|q| q.weight != p[0].weight)
+                || p[3].pos - p[2].pos != dv
+                || p[3].pos - p[1].pos != du
+            {
+                return Err(unsupported("not an affine bilinear NURBS surface"));
+            }
+            (orig, du, dv)
+        };
         let x = du.normalize();
         let n = x.cross(dv).normalize();
         let y = n.cross(x);
@@ -3071,6 +3076,22 @@ pub fn validate(b: &BrepBodyV2, tolerance: f64) -> Check<()> {
             }
         }
         return rational_sector_prism(b, &a, t);
+    }
+    if let ([shell], [f]) = (b.shells.as_slice(), b.faces.as_slice()) {
+        if shell.kind == ShellKind::Open
+            && !f.inner_loops.is_empty()
+            && matches!(&f.surface, Surface3D::NurbsSurface { surface: s }
+                if (s.degree_u, s.num_u, s.degree_v, s.num_v) == (2, 3, 2, 3))
+        {
+            if super::affine_trim::open_with_hole(b, f).is_none() {
+                return Err(unsupported(
+                    "trimmed quadratic sheet needs an exactly affine chart and linear UV trims",
+                ));
+            }
+            let links = Links::build(b)?;
+            topo_invariants(b, &links)?;
+            return affine_nurbs_certificate(b, &links, t);
+        }
     }
     // These verification-only changes of coordinates do not change a
     // canonical record. Apply at most once: every matching variant is
