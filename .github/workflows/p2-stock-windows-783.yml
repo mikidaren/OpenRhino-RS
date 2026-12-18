@@ -1,0 +1,119 @@
+name: P2 exact Box stock Windows proof #783
+'on':
+  push:
+    branches: [validation/783-stock-windows-50031c1f5c51-witness2]
+permissions:
+  contents: read
+jobs:
+  stock-packaged-ui:
+    if: github.repository == 'mikidaren/OpenRhino-RS' && github.ref == 'refs/heads/validation/783-stock-windows-50031c1f5c51-witness2'
+    runs-on: windows-2025
+    timeout-minutes: 35
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: 50031c1f5c51475e831fe4032b36214ffbeed6ec
+          path: candidate
+          persist-credentials: false
+      - uses: actions/checkout@v4
+        with:
+          path: proof
+          persist-credentials: false
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: wasm32-unknown-unknown
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - name: Preflight the root native Cargo lock before compiling
+        working-directory: candidate
+        shell: pwsh
+        run: |
+          $null = cargo metadata --locked --format-version 1 --manifest-path apps/desktop/src-tauri/Cargo.toml --filter-platform x86_64-pc-windows-msvc
+          exit $LASTEXITCODE
+      - name: Install locked wasm-bindgen CLI
+        run: cargo install wasm-bindgen-cli --version '=0.2.130' --locked
+      - name: Build the unmodified stock candidate once
+        working-directory: candidate/apps/desktop
+        run: |
+          npm ci
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          & .\node_modules\.bin\tauri.cmd build --no-bundle -- --locked
+          exit $LASTEXITCODE
+      - name: Seal reusable stock release EXE
+        shell: pwsh
+        run: |
+          $root = Join-Path $env:GITHUB_WORKSPACE 'candidate'
+          $out = New-Item -ItemType Directory -Path (Join-Path $env:GITHUB_WORKSPACE 'stock-package') -Force
+          $exe = (Resolve-Path (Join-Path $root 'target/release/tomo-desktop.exe')).Path
+          $productSha = (git -C $root rev-parse HEAD)
+          $tree = (git -C $root rev-parse 'HEAD^{tree}')
+          if ($productSha -ne '50031c1f5c51475e831fe4032b36214ffbeed6ec' -or $tree -ne '864efb255216b92057707b6d6a666a1a9f8117aa') { throw 'Unexpected package pin.' }
+          git -C $root diff --quiet HEAD --
+          $trackedBuildClean = $LASTEXITCODE -eq 0
+          $sig = Get-AuthenticodeSignature -LiteralPath $exe
+          $tauri = Join-Path $root 'apps/desktop/node_modules/.bin/tauri.cmd'
+          $manifest = [ordered]@{ productSha=$productSha; productTree=$tree; proofSha=$env:GITHUB_SHA
+            repo=$env:GITHUB_REPOSITORY; runId=$env:GITHUB_RUN_ID; runAttempt=$env:GITHUB_RUN_ATTEMPT
+            runnerOs=$env:RUNNER_OS; runnerArch=$env:RUNNER_ARCH; runnerEnvironment=$env:RUNNER_ENVIRONMENT
+            executable='tomo-desktop.exe'; byteLength=(Get-Item -LiteralPath $exe).Length
+            exeSha256=(Get-FileHash -LiteralPath $exe -Algorithm SHA256).Hash.ToLowerInvariant(); trackedBuildClean=$trackedBuildClean
+            rootCargoLockGitBlob=(git -C $root rev-parse 'HEAD:Cargo.lock')
+            wasmCargoLockGitBlob=(git -C $root rev-parse 'HEAD:crates/tomo-kernel-wasm/Cargo.lock')
+            authenticode=[string]$sig.Status; authenticodeThumbprint=$sig.SignerCertificate.Thumbprint
+            rustc=(rustc --version); cargo=(cargo --version); tauri=(& $tauri --version)
+            command='tauri build --no-bundle -- --locked'; stockBuildNoDebugFlags=$true }
+          Copy-Item -LiteralPath $exe -Destination (Join-Path $out.FullName 'tomo-desktop.exe')
+          $manifest | ConvertTo-Json -Depth 8 | Set-Content -Encoding UTF8 -LiteralPath (Join-Path $out.FullName 'stock-build-manifest.json')
+      - name: Retain reusable stock EXE before UI validation
+        uses: actions/upload-artifact@v4
+        with:
+          name: p2-stock-exe-50031c1
+          path: stock-package/
+          if-no-files-found: error
+          retention-days: 14
+      - name: Verify build left candidate tracked source unchanged
+        working-directory: candidate
+        run: |
+          git diff --quiet HEAD --
+          exit $LASTEXITCODE
+      - name: Parse stock UI script before sending input
+        shell: powershell
+        run: |
+          $tok=$null; $errors=$null
+          $null=[System.Management.Automation.Language.Parser]::ParseFile((Resolve-Path './proof/tools/kernel-session-proof/windows-783-inputs/stock-uia.ps1').Path,[ref]$tok,[ref]$errors)
+          if ($errors.Count -ne 0) { $errors | Format-List; exit 1 }
+      - name: Verify exact Box and cold Save/Open/Save in stock Windows UI
+        shell: pwsh
+        run: |
+          powershell.exe -NoProfile -STA -ExecutionPolicy Bypass -File ./proof/tools/kernel-session-proof/windows-783-inputs/stock-uia.ps1 -Candidate ./candidate
+          exit $LASTEXITCODE
+      - name: Preserve bounded checkout and Cargo.lock diagnostics
+        if: always()
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $out = New-Item -ItemType Directory -Force (Join-Path $env:GITHUB_WORKSPACE 'evidence')
+          $report = Join-Path $out.FullName 'build-integrity.txt'
+          $candidate = Join-Path $env:GITHUB_WORKSPACE 'candidate'
+          if (-not (Test-Path -LiteralPath (Join-Path $candidate '.git'))) {
+            'No candidate checkout available.' | Set-Content -Encoding UTF8 -LiteralPath $report
+            exit 0
+          }
+          Push-Location $candidate
+          try {
+            @('checkout sha and tree:', (git rev-parse HEAD 'HEAD^{tree}'),
+              'status porcelain:', (git status --porcelain=v1 --untracked-files=normal),
+              'tracked name-status:', (git diff --name-status HEAD --),
+              'bounded Cargo.lock diff (root and nested; first 220 lines):',
+              (git diff --no-ext-diff --text --unified=1 HEAD -- Cargo.lock ':(glob)**/Cargo.lock' | Select-Object -First 220)
+            ) | Set-Content -Encoding UTF8 -LiteralPath $report
+          } finally {
+            Pop-Location
+          }
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: p2-stock-windows-uia-50031c1
+          path: evidence/
+          if-no-files-found: error
