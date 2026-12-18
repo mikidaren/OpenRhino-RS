@@ -39,6 +39,8 @@ pub fn session_command(input: &str) -> String {
     })
 }
 
+mod profile_v2;
+mod session_v2_checkpoint;
 pub mod session_v2;
 thread_local! {
     static LIVE_SESSION_V2: std::cell::RefCell<session_v2::KernelDocumentRegistryV2> =

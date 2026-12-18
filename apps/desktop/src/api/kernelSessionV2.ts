@@ -1,7 +1,10 @@
 import { invoke } from "@tauri-apps/api/core";
 
 type NativeInvoke = (command: string, args: { request: string }) => Promise<unknown>;
-type Operation = "open" | "read" | "execute" | "close";
+const operations = ["open", "stage_open", "read", "execute", "extrude_profile", "checkpoint", "close"] as const;
+type Operation = typeof operations[number];
+const opensDocument = (op: Operation) => op === "open" || op === "stage_open";
+const executesCommand = (op: Operation) => op === "execute" || op === "extrude_profile";
 type Header = { documentId: string; op: Operation; expectedRevision?: number };
 type Fault = "invalidRequest" | "invalidReply" | "staleRevision" | "busy" | "cancelled" |
   "timedOut" | "kernelUnavailable" | "documentQuarantined" | "documentNotOpen" | "documentAlreadyOpen";
@@ -18,10 +21,11 @@ const isRevision = (value: unknown): value is number =>
 
 function parseHeader(input: string): Header | undefined {
   try {
-    const { protocolVersion, documentId, op, expectedRevision } = JSON.parse(input);
+    const { protocolVersion, documentId, op, expectedRevision, archive } = JSON.parse(input);
     if (protocolVersion !== 2 || typeof documentId !== "string" || !documentId.trim() ||
-        !["open", "read", "execute", "close"].includes(op) ||
-        (op !== "open" && !isRevision(expectedRevision))) return;
+        !operations.includes(op) ||
+        (opensDocument(op) ? expectedRevision !== undefined : !isRevision(expectedRevision)) ||
+        (op === "stage_open" && (typeof archive !== "string" || archive.length === 0))) return;
     return { documentId, op, expectedRevision };
   } catch { return; }
 }
@@ -68,10 +72,14 @@ export function createKernelSessionV2Client(options: ClientOptions = {}) {
       if (r.ok === false) return typeof r.error?.code === "string";
       if (r.ok !== true || r.documentId !== h.documentId || r.result?.op !== h.op || !isRevision(r.revision)) return false;
       const expected = h.expectedRevision ?? 0;
-      if (h.op === "open" ? r.revision !== 0 :
-          r.revision !== expected && (h.op !== "execute" || r.revision !== expected + 1)) return false;
-      if (h.op === "execute" && (r.result.reply?.base_revision !== expected ||
+      if (h.op === "open" && r.revision !== 0) return false;
+      // The staged incarnation restores the revision from Rust, not from the caller.
+      if (!opensDocument(h.op) && r.revision !== expected &&
+          (!executesCommand(h.op) || r.revision !== expected + 1)) return false;
+      if (executesCommand(h.op) && (r.result.reply?.base_revision !== expected ||
           r.result.reply?.revision !== r.revision)) return false;
+      if (h.op === "checkpoint" && (typeof r.result.archive !== "string" || r.result.archive.length === 0))
+        return false;
       if (h.op === "close") {
         live.delete(h.documentId);
         // The underlying incarnation cannot be reused after closing.
@@ -89,9 +97,12 @@ export function createKernelSessionV2Client(options: ClientOptions = {}) {
     if (quarantined.has(h.documentId)) return Promise.resolve(fault("documentQuarantined"));
     if (busy.has(h.documentId)) return Promise.resolve(fault("busy"));
     const revision = live.get(h.documentId);
-    if (h.op === "open" && revision !== undefined) return Promise.resolve(fault("documentAlreadyOpen"));
-    if (h.op !== "open" && revision === undefined) return Promise.resolve(fault("documentNotOpen"));
-    if (h.op !== "open" && h.expectedRevision !== revision) return Promise.resolve(fault("staleRevision"));
+    if (opensDocument(h.op)) {
+      if (revision !== undefined) return Promise.resolve(fault("documentAlreadyOpen"));
+    } else {
+      if (revision === undefined) return Promise.resolve(fault("documentNotOpen"));
+      if (h.expectedRevision !== revision) return Promise.resolve(fault("staleRevision"));
+    }
 
     busy.add(h.documentId);
     const requestId = ++id;

@@ -13,8 +13,9 @@ crate-type = ["cdylib", "rlib"]
 
 [dependencies]
 tomo-nurbs = { path = "../tomo-nurbs" }
+tomo-geom = { path = "../tomo-geom" }
 serde = { version = "1", features = ["derive"] }
-serde_json = { version = "1", features = ["raw_value"] }
+serde_json = { version = "1", features = ["raw_value", "float_roundtrip"] }
 uuid = { version = "1", features = ["v4"] }
 
 [target.'cfg(target_arch = "wasm32")'.dependencies]
@@ -28,7 +29,6 @@ session-probe = ["handles"]
 
 [dev-dependencies]
 serde_json = "1"
-tomo-geom = { path = "../tomo-geom" }
 
 [[example]]
 name = "session_seed"

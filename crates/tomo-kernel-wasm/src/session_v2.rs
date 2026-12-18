@@ -1,12 +1,16 @@
 //! Shared document transport for the exact v2 Rust kernel. The host owns one
 //! registry; creation, edits, history and previews stay in KernelSessionV2.
-//! This is an in-memory contract. It deliberately accepts no saved checkpoint.
+//! Cold staging accepts only bounded verified Rust replay, not portable
+//! kernel snapshots or implicit legacy migration.
+use crate::profile_v2::prepare_profile_extrusion_v2;
+use crate::session_v2_checkpoint::{JournaledSessionV2, ReplayErrorV2, MAX_ARCHIVE_BYTES};
 use serde::Deserialize;
+use serde_json::value::RawValue;
 use serde_json::{json, Value};
 use std::collections::{BTreeMap, BTreeSet};
 use tomo_nurbs::brep::v2::{
     command::{EntityIdV2, KernelCommandV2, KernelEntityV2, PreviewLeaseV2},
-    session::{KernelSessionErrorV2, KernelSessionV2},
+    session::KernelSessionErrorV2,
     tessellate,
 };
 
@@ -19,7 +23,7 @@ const MAX_DOCUMENT_INCARNATIONS: usize = 16_384;
 /// ID. Never reuse it after close or across host restarts with pending calls.
 #[derive(Default)]
 pub struct KernelDocumentRegistryV2 {
-    open: BTreeMap<String, KernelSessionV2>,
+    open: BTreeMap<String, JournaledSessionV2>,
     retired: BTreeSet<String>,
 }
 
@@ -34,6 +38,23 @@ enum Request {
     Open {
         protocol_version: u16,
         document_id: String,
+    },
+    StageOpen {
+        protocol_version: u16,
+        document_id: String,
+        archive: String,
+    },
+    Checkpoint {
+        protocol_version: u16,
+        document_id: String,
+        expected_revision: u64,
+    },
+    ExtrudeProfile {
+        protocol_version: u16,
+        document_id: String,
+        expected_revision: u64,
+        #[serde(rename = "profile")]
+        _profile: serde::de::IgnoredAny,
     },
     Execute {
         protocol_version: u16,
@@ -59,8 +80,11 @@ enum Request {
 impl Request {
     fn header(&self) -> (u16, &str, Option<u64>) {
         match self {
-            Self::Open { protocol_version, document_id } => (*protocol_version, document_id, None),
+            Self::Open { protocol_version, document_id }
+            | Self::StageOpen { protocol_version, document_id, .. } => (*protocol_version, document_id, None),
             Self::Execute { protocol_version, document_id, expected_revision, .. }
+            | Self::Checkpoint { protocol_version, document_id, expected_revision }
+            | Self::ExtrudeProfile { protocol_version, document_id, expected_revision, .. }
             | Self::Read { protocol_version, document_id, expected_revision, .. }
             | Self::Close { protocol_version, document_id, expected_revision } => {
                 (*protocol_version, document_id, Some(*expected_revision))
@@ -109,18 +133,38 @@ fn kernel_failure(id: &str, revision: u64, e: &KernelSessionErrorV2) -> Value {
     failure(Some(id), Some(revision), code, &e.to_string())
 }
 
+#[derive(Deserialize)]
+struct ExtrudeProfileBytes<'a> {
+    #[serde(borrow)]
+    profile: &'a RawValue,
+}
+
+fn checkpoint_failure(doc: &str, rev: Option<u64>, err: &ReplayErrorV2) -> Value {
+    let code = match err {
+        ReplayErrorV2::UnsupportedArchive => "unsupportedCheckpoint",
+        ReplayErrorV2::InvalidArchive => "invalidCheckpoint",
+        ReplayErrorV2::IncompatibleRevision(_) => "checkpointIncompatible",
+        ReplayErrorV2::Unavailable => "checkpointUnavailable",
+    };
+    failure(Some(doc), rev, code, &err.to_string())
+}
+
 /// Transport-neutral strict JSON command entry. Commands are deserialized
 /// directly from input text to retain serde duplicate-field checks.
 pub fn run_session_command_v2(registry: &mut KernelDocumentRegistryV2, input: &str) -> String {
+    // Reject oversized wire input before serde allocates its nested archive.
+    if input.len() > 2 * MAX_ARCHIVE_BYTES + 4_096 {
+        return failure(None, None, "requestTooLarge", "Exact request exceeds the transport byte limit").to_string();
+    }
     match serde_json::from_str::<Request>(input) {
-        Ok(request) => registry.dispatch(request),
+        Ok(request) => registry.dispatch(request, input),
         Err(e) => failure(None, None, "invalidRequest", &e.to_string()),
     }
     .to_string()
 }
 
 impl KernelDocumentRegistryV2 {
-    fn dispatch(&mut self, request: Request) -> Value {
+    fn dispatch(&mut self, request: Request, input: &str) -> Value {
         let (version, id, expected) = request.header();
         if version != PROTOCOL {
             return failure(None, None, "unsupportedProtocol", "Expected protocolVersion 2");
@@ -131,9 +175,9 @@ impl KernelDocumentRegistryV2 {
         if expected.is_some_and(|n| n > MAX_SAFE_REVISION) {
             return failure(Some(id), None, "invalidRevision", "Revision exceeds the safe wire range");
         }
-        if matches!(request, Request::Open { .. }) {
+        if matches!(request, Request::Open { .. } | Request::StageOpen { .. }) {
             if let Some(session) = self.open.get(id) {
-                return failure(Some(id), Some(session.revision()), "documentAlreadyOpen", "Document incarnation already open");
+                return failure(Some(id), Some(session.session().revision()), "documentAlreadyOpen", "Document incarnation already open");
             }
             if self.retired.contains(id) {
                 return failure(Some(id), None, "documentRetired", "Do not reuse a retired incarnation ID");
@@ -143,18 +187,25 @@ impl KernelDocumentRegistryV2 {
             {
                 return failure(Some(id), None, "documentCapacity", "Document registry capacity reached");
             }
-            return match KernelSessionV2::new(id) {
-                Ok(session) => {
-                    self.open.insert(id.to_owned(), session);
-                    success(id, 0, json!({"op": "open"}))
-                }
-                Err(e) => kernel_failure(id, 0, &e),
+            let (session, op) = match &request {
+                Request::Open { .. } => match JournaledSessionV2::new(id) {
+                    Ok(session) => (session, "open"),
+                    Err(e) => return kernel_failure(id, 0, &e),
+                },
+                Request::StageOpen { archive, .. } => match JournaledSessionV2::restore(id, archive) {
+                    Ok(session) => (session, "stage_open"),
+                    Err(e) => return checkpoint_failure(id, None, &e),
+                },
+                _ => unreachable!("only open operations own a vacant slot"),
             };
+            let revision = session.session().revision();
+            self.open.insert(id.to_owned(), session);
+            return success(id, revision, json!({"op": op}));
         }
         let Some(session) = self.open.get_mut(id) else {
             return failure(Some(id), None, "documentNotOpen", "Document incarnation is not open");
         };
-        let revision = session.revision();
+        let revision = session.session().revision();
         if let Some(n) = expected.filter(|n| *n != revision) {
             return kernel_failure(id, revision, &KernelSessionErrorV2::StaleRevision {
                 expected: n, actual: revision,
@@ -163,6 +214,26 @@ impl KernelDocumentRegistryV2 {
         // Preserve the correlation ID without borrowing the moved request.
         let id = id.to_owned();
         match request {
+            Request::Checkpoint { .. } => match session.checkpoint() {
+                Ok(archive) => success(&id, revision, json!({"op": "checkpoint", "archive": archive})),
+                Err(e) => checkpoint_failure(&id, Some(revision), &e),
+            },
+            Request::ExtrudeProfile { expected_revision, .. } => {
+                // Internally tagged serde enums buffer fields. Recover the
+                // original bytes without Value, retaining nested duplicate keys.
+                let raw = match serde_json::from_str::<ExtrudeProfileBytes>(input) {
+                    Ok(raw) => raw.profile,
+                    Err(e) => return failure(Some(&id), Some(revision), "profileRejected", &e.to_string()),
+                };
+                let command = match prepare_profile_extrusion_v2(raw.get()) {
+                    Ok(command) => command,
+                    Err(e) => return failure(Some(&id), Some(revision), "profileRejected", &e),
+                };
+                match session.execute_at(expected_revision, command) {
+                    Ok(reply) => success(&id, reply.revision, json!({"op": "extrude_profile", "reply": reply})),
+                    Err(e) => kernel_failure(&id, revision, &e),
+                }
+            }
             Request::Execute { expected_revision, command, .. } => {
                 match session.execute_at(expected_revision, command) {
                     Ok(reply) => success(&id, reply.revision, json!({"op": "execute", "reply": reply})),
@@ -173,6 +244,7 @@ impl KernelDocumentRegistryV2 {
                 if !chord_tolerance.is_finite() || chord_tolerance <= 0. {
                     return failure(Some(&id), Some(revision), "invalidTolerance", "Chord tolerance must be finite and positive");
                 }
+                let session = session.session();
                 let mut views = Vec::new();
                 match (entity_id, preview_lease) {
                     (Some(entity), Some(lease)) => match session.preview_entity(&lease, &entity) {
@@ -197,7 +269,7 @@ impl KernelDocumentRegistryV2 {
                 self.retired.insert(id.clone());
                 success(&id, revision, json!({"op": "close"}))
             }
-            Request::Open { .. } => unreachable!("open was handled before dispatch"),
+            Request::Open { .. } | Request::StageOpen { .. } => unreachable!("open was handled before dispatch"),
         }
     }
 }

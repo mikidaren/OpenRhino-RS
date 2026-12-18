@@ -90,3 +90,60 @@ describe("v2 client", () => {
     } finally { vi.useRealTimers(); }
   });
 });
+describe("v2 checkpoint and analytic authoring transport", () => {
+  const stage = (documentId: string, archive = "opaque-checkpoint") =>
+    JSON.stringify({protocolVersion: 2, documentId, op: "stage_open", archive});
+  const profile = (expectedRevision: number) => JSON.stringify({
+    protocolVersion: 2, documentId: "restored", op: "extrude_profile", expectedRevision,
+    profile: {bodyId:"analytic-rim", outer:[{type:"arc", sweepAngle: 6.28}]},
+  });
+  it("keeps a staged document isolated and correlates the restored Rust revision", async () => {
+    const {client,respond,worker}=web();
+    const source=client.send(raw("source","open"));
+    respond(1,reply("source","open",0));
+    expect((await source).kind).toBe("reply");
+    const opening=client.send(stage("restored"));
+    respond(2,reply("restored","stage_open",7));
+    expect((await opening).kind).toBe("reply");
+    expect(await client.send(raw("restored","read",0))).toMatchObject({code:"staleRevision"});
+    expect(await client.send(stage("source"))).toMatchObject({code:"documentAlreadyOpen"});
+    const saving=client.send(raw("restored","checkpoint",7));
+    const original=JSON.stringify({protocolVersion:2,ok:true,documentId:"restored",revision:7,
+      result:{op:"checkpoint",archive:'{"model":"角","entries":[]}'}})+"  ";
+    respond(3,original);
+    expect(await saving).toEqual({kind:"reply",output:original});
+    const read=client.send(raw("source","read",0));
+    respond(4,reply("source","read",0));
+    expect((await read).kind).toBe("reply");
+    expect(worker.postMessage).toHaveBeenCalledTimes(4);
+  });
+  it("advances an analytic profile only on the matching nested Rust CAS receipt",async()=>{
+    const {client,respond}=web();
+    const opening=client.send(stage("restored"));
+    respond(1,reply("restored","stage_open",4));
+    expect((await opening).kind).toBe("reply");
+    const first=client.send(profile(4));
+    const edited=(base_revision:number,revision:number)=>JSON.stringify({
+      protocolVersion:2,documentId:"restored",ok:true,revision,
+      result:{op:"extrude_profile",reply:{base_revision,revision}},
+    });
+    respond(2,edited(4,5));
+    expect(await first).toEqual({kind:"reply",output:edited(4,5)});
+    expect(await client.send(profile(4))).toMatchObject({code:"staleRevision",uncertain:false});
+    const broken=client.send(profile(5));
+    respond(3,edited(4,6));
+    expect(await broken).toMatchObject({code:"invalidReply",uncertain:true});
+    expect(await client.send(raw("restored","read",5))).toMatchObject({code:"documentQuarantined"});
+  });
+  it("rejects blank archives locally and fails closed on malformed checkpoint replies",async()=>{
+    const {client,respond,worker}=web();
+    expect(await client.send(stage("restored",""))).toMatchObject({code:"invalidRequest",uncertain:false});
+    expect(worker.postMessage).not.toHaveBeenCalled();
+    const opening=client.send(stage("restored"));
+    respond(1,reply("restored","stage_open",2));
+    expect((await opening).kind).toBe("reply");
+    const saving=client.send(raw("restored","checkpoint",2));
+    respond(2,reply("restored","checkpoint",2));
+    expect(await saving).toMatchObject({code:"invalidReply",uncertain:true});
+  });
+});
