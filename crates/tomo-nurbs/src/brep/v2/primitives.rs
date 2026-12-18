@@ -482,3 +482,7 @@ mod tests;
 #[cfg(test)]
 #[path = "hemisphere_tests.rs"]
 mod hemisphere_tests;
+
+#[path = "orthogonal_box_composition.rs"]
+mod orthogonal_box_composition;
+pub use orthogonal_box_composition::compose_box_cavity;
