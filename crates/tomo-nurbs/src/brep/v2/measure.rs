@@ -1888,6 +1888,179 @@ fn rational_loft_area(s: &crate::NurbsSurface, budget: f64) -> Result<Iv, BrepV2
     )
 }
 
+/// Certified area and world area-centroid of an exact trimmed affine sheet.
+/// The centroid is for the remaining surface, not for a closed solid.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct AffineSheetBounds {
+    pub area: AreaBounds,
+    pub centroid_lower: [f64; 3],
+    pub centroid_upper: [f64; 3],
+}
+
+// Normalize only numerical integration coordinates. Do not modify
+// authoritative UVs, edge directions, support control net or placement.
+fn affine_sheet_integrals(
+    b: &BrepBodyV2,
+    f: &Face,
+    chart: &super::affine_trim::Chart,
+) -> Result<(Iv, [Iv; 2], Iv), BrepV2Error> {
+    const OP: &str = "affine_sheet";
+    let i = Iv::exact;
+    let spans = [f.domain.u, f.domain.v];
+    let chart_uv = |p: [f64; 2]| -> Result<[Iv; 2], BrepV2Error> {
+        let component = |k: usize| {
+            let d = i(spans[k].max).minus(i(spans[k].min));
+            i(p[k])
+                .minus(i(spans[k].min))
+                .deweight(d)
+                .map_err(|_| unsupported(OP, "unrepresentable spline parameter interval"))
+        };
+        Ok([component(0)?, component(1)?])
+    };
+    let mut twice = i(0.);
+    let mut n = [i(0.); 2];
+    let sign = if f.orientation == Orientation::Forward {
+        1.
+    } else {
+        -1.
+    };
+    for (j, ring) in trims(b, f)?.into_iter().enumerate() {
+        let mut d_ring = i(0.);
+        // Geometry validation permits a tolerance between adjacent UV
+        // witnesses. Exact integration must not silently bridge that gap.
+        for (c, next) in ring.iter().zip(ring.iter().cycle().skip(1)) {
+            let (
+                PCurve2D::Line { start, end, .. },
+                PCurve2D::Line {
+                    start: next_start, ..
+                },
+            ) = (*c, *next)
+            else {
+                return Err(unsupported(
+                    OP,
+                    "affine sheet integrals require straight UV trim segments",
+                ));
+            };
+            if end != next_start {
+                return Err(unsupported(
+                    OP,
+                    "affine sheet trim is not exactly closed in UV",
+                ));
+            }
+            let (u, v) = (chart_uv(*start)?, chart_uv(*end)?);
+            let c = u[0].times(v[1]).minus(v[0].times(u[1])).scale(sign);
+            d_ring = d_ring.plus(c);
+            for j in 0..2 {
+                n[j] = n[j].plus(u[j].plus(v[j]).times(c));
+            }
+        }
+        if if j == 0 {
+            d_ring.lo <= 0.
+        } else {
+            d_ring.hi >= 0.
+        } {
+            return Err(unsupported(
+                OP,
+                "affine sheet exterior or cutout winding could not be certified",
+            ));
+        }
+        twice = twice.plus(d_ring);
+    }
+    if !twice.lo.is_finite() || !twice.hi.is_finite() || twice.lo <= 0. {
+        return Err(unsupported(
+            OP,
+            "net trimmed area cannot be proved positive",
+        ));
+    }
+    let j = interval_norm(interval_cross(
+        interval_vec(chart.du),
+        interval_vec(chart.dv),
+    ));
+    let area = twice.scale(0.5).times(j);
+    Ok((area, n, twice))
+}
+
+/// Absolute error budgets bound the area interval in m² and each world coordinate in m.
+/// Unsupported shapes, extremely narrow annuli and world-coordinate
+/// precision loss fail closed rather than returning a sampled centroid.
+pub fn affine_sheet_bounds(
+    b: &BrepBodyV2,
+    geometry_tol: f64,
+    area_error: f64,
+    centroid_error: f64,
+) -> Result<AffineSheetBounds, BrepV2Error> {
+    const OP: &str = "affine_sheet";
+    for (v, field) in [
+        (area_error, "area_error"),
+        (centroid_error, "centroid_error"),
+    ] {
+        if !v.is_finite() || v <= 0. {
+            return Err(BrepV2Error::InvalidParameter {
+                field,
+                reason: "must be finite and positive".into(),
+            });
+        }
+    }
+    super::validate::validate(b, geometry_tol)?;
+    let [f] = b.faces.as_slice() else {
+        return Err(unsupported(OP, "requires one affine trimmed sheet"));
+    };
+    let chart = super::affine_trim::open_with_hole(b, f).ok_or_else(|| {
+        unsupported(
+            OP,
+            "requires exactly affine quadratic support with polygonal holes",
+        )
+    })?;
+    let (area, n, twice) = affine_sheet_integrals(b, f, &chart)?;
+    let denom = twice.scale(3.);
+    let a = n[0]
+        .deweight(denom)
+        .map_err(|_| unsupported(OP, "unrepresentable chart centroid"))?;
+    let c = n[1]
+        .deweight(denom)
+        .map_err(|_| unsupported(OP, "unrepresentable chart centroid"))?;
+    let (o, u, v) = (
+        interval_vec(chart.frame.origin),
+        interval_vec(chart.du),
+        interval_vec(chart.dv),
+    );
+    let local = std::array::from_fn::<_, 3, _>(|j| o[j].plus(u[j].times(a)).plus(v[j].times(c)));
+    let f = b.placement.frame();
+    let (o, x, y, z) = (
+        interval_vec(f.origin),
+        interval_vec(f.x_axis),
+        interval_vec(f.y_axis),
+        interval_vec(f.normal),
+    );
+    let world = std::array::from_fn::<_, 3, _>(|j| {
+        o[j].plus(x[j].times(local[0]))
+            .plus(y[j].times(local[1]))
+            .plus(z[j].times(local[2]))
+    });
+    let width = |q: Iv| (q.hi - q.lo).next_up();
+    if !area.lo.is_finite()
+        || !area.hi.is_finite()
+        || area.lo <= 0.
+        || width(area) > area_error
+        || world
+            .iter()
+            .any(|q| !q.lo.is_finite() || !q.hi.is_finite() || width(*q) > centroid_error)
+    {
+        return Err(unsupported(
+            OP,
+            "requested affine sheet measurement precision cannot be represented",
+        ));
+    }
+    Ok(AffineSheetBounds {
+        area: AreaBounds {
+            lower: area.lo,
+            upper: area.hi,
+        },
+        centroid_lower: world.map(|q| q.lo),
+        centroid_upper: world.map(|q| q.hi),
+    })
+}
+
 fn bounded_revolution_area(
     curve: &crate::NurbsCurve,
     origin: Vec3,
@@ -1979,6 +2152,10 @@ pub fn spline_area_bounds(
     let mut budget = 0usize;
     let share = 0.75 * area_error / b.faces.len() as f64;
     for f in &b.faces {
+        if let Some(chart) = super::affine_trim::open_with_hole(b, f) {
+            total = total.plus(affine_sheet_integrals(b, f, &chart)?.0);
+            continue;
+        }
         match &f.surface {
             Surface3D::Plane { frame } => {
                 total = total.plus(planar_area_interval(b, f, *frame)?);
@@ -2548,3 +2725,7 @@ fn planar_sector_lift(fr: Plane, co: &Coedge, e: &Edge) -> bool {
 #[cfg(test)]
 #[path = "revolve_area_tests.rs"]
 mod revolve_area_tests;
+
+#[cfg(test)]
+#[path = "affine_sheet_measure_tests.rs"]
+mod affine_sheet_measure_tests;
