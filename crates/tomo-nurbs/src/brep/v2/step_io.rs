@@ -1,6 +1,7 @@
 //! ISO 10303-21 exchange for an explicitly bounded subset of AP214/AP242.
-//! Exchange one certified shell (open or closed), optionally instanced by one rigid map,
-//! in one geometric context. Analytic supports and certified polynomial/rational spline
+//! Exchange a certified open/closed shell or a bounded sealed-cavity solid,
+//! optionally instanced by one rigid map in one geometric context.
+//! Analytic supports and certified polynomial/rational spline
 //! patches use their native STEP entities; no tessellation or private geometry payload.
 //! Certified explicit cylindrical side/ring coordinates use radians and metres in v2.
 //! Product-occurrence graphs are unsupported even when only one prototype is present.
@@ -18,6 +19,8 @@ mod affine_sheet;
 mod revolution;
 #[path = "step_sealed_box_void_writer.rs"]
 mod sealed_box_void_writer;
+#[path = "step_sealed_u_void_writer.rs"]
+mod sealed_u_void_writer;
 
 type R<T> = Result<T, BrepV2Error>;
 fn err(s: impl Into<String>) -> BrepV2Error {
@@ -450,6 +453,29 @@ fn certify_single_representation_scoped(
             )));
         }
         if complex {
+            // Sealed ownership certifies only ordinary topology instances.
+            // A partial in a complex row would evade those exact censuses;
+            // complex units and geometric contexts remain supported.
+            check(
+                accepted_void_solid.is_none()
+                    || !matches!(
+                        k,
+                        "TOPOLOGICAL_REPRESENTATION_ITEM"
+                            | "CLOSED_SHELL"
+                            | "ORIENTED_CLOSED_SHELL"
+                            | "OPEN_SHELL"
+                            | "MANIFOLD_SOLID_BREP"
+                            | "ADVANCED_FACE"
+                            | "FACE_OUTER_BOUND"
+                            | "FACE_BOUND"
+                            | "EDGE_LOOP"
+                            | "ORIENTED_EDGE"
+                            | "SEAM_EDGE"
+                            | "EDGE_CURVE"
+                            | "VERTEX_POINT"
+                    ),
+                "complex topology is not supported for sealed STEP solids",
+            )?;
             check(
                 !forbidden(k) && k != "SHAPE_REPRESENTATION_RELATIONSHIP",
                 "complex representation relationships not supported",
@@ -2138,7 +2164,7 @@ fn surface_entity(
     Ok(w.put(format!("{kind}('',#{ax}{params})")))
 }
 
-/// Read one supported metre-, millimetre- or centimetre-based shell. Empty STEP
+/// Read one supported metre-, millimetre- or centimetre-based body. Empty STEP
 /// topology labels acquire their stable Part 21 instance numbers. Nonempty labels
 /// are preserved. Units are resolved from the actual representation context.
 /// Ingress certifies shell topology and geometry with a 1e-9 metre tolerance;
@@ -2190,9 +2216,7 @@ pub fn read_step(text: &str) -> R<BrepBodyV2> {
         "solid absent or repeated in representation",
     )?;
     let sealed_plan = if sealed_box {
-        let plan = sealed_box_void_plan::ownership_plan(&d, solid)?;
-        sealed_box_void_plan::certify_source_boxes(&d, &plan, scale)?;
-        Some(plan)
+        Some(sealed_box_void_plan::certify_source_plan(&d, solid, scale)?)
     } else {
         None
     };
@@ -3188,6 +3212,7 @@ pub fn read_step(text: &str) -> R<BrepBodyV2> {
         let void_faces = face_ids.split_off(plan.outer.faces.len());
         Some((
             vi,
+            plan.profile,
             Shell {
                 id: ShellId(name(&raw[0], vi)?),
                 kind: ShellKind::Void,
@@ -3206,13 +3231,13 @@ pub fn read_step(text: &str) -> R<BrepBodyV2> {
         },
         faces: face_ids,
     });
-    let flipped = if let Some((vi, cavity)) = void_shell {
+    let flipped = if let Some((vi, profile, cavity)) = void_shell {
         let id = cavity.id.clone();
         body.shells.push(cavity);
         if vi < shell_id {
             body.shells.swap(0, 1);
         }
-        Some(id)
+        Some((id, profile))
     } else {
         None
     };
@@ -3237,9 +3262,16 @@ pub fn read_step(text: &str) -> R<BrepBodyV2> {
     distinct!(body.faces);
     // Convert all lengths to body-local metres before certifying ownership,
     // orientation and volume. An exchange file is never a trusted solid.
-    if let Some(id) = flipped {
+    if let Some((id, profile)) = flipped {
         void_orientation::orient_void_shell_for_step(&mut body, &id)?;
-        sealed_box_void_writer::certify_native_box_void(&body)?;
+        match profile {
+            sealed_box_void_plan::SealedVoidProfile::Rectangular => {
+                sealed_box_void_writer::certify_native_box_void(&body)?;
+            }
+            sealed_box_void_plan::SealedVoidProfile::OrthogonalU => {
+                sealed_u_void_writer::certify_native_u_void(&body)?;
+            }
+        }
     } else {
         super::validate::validate(&body, 1e-9)?;
     }
@@ -3495,7 +3527,9 @@ fn write_apex_cone_charts<'a>(
 }
 
 fn encode_step(body: &BrepBodyV2, schema: StepSchema) -> R<String> {
-    let void_plan = if body.shells.len() == 2 {
+    let void_plan = if sealed_u_void_writer::candidate(body) {
+        Some(sealed_u_void_writer::prepare(body)?)
+    } else if body.shells.len() == 2 {
         Some(sealed_box_void_writer::WriterPlan::prepare(body)?)
     } else {
         None
@@ -4195,3 +4229,11 @@ fn sealed_box_public_step_preserves_shape_across_units_and_refuses_malformed_rol
         sealed_box_void_raw_mutations::assert_sealed_box_candidate_mutations(raw, read_step);
     }
 }
+
+#[cfg(test)]
+#[path = "step_sealed_u_source_regression.rs"]
+mod sealed_u_source_regression;
+
+#[cfg(test)]
+#[path = "step_sealed_u_public_role_tests.rs"]
+mod sealed_u_public_role_tests;

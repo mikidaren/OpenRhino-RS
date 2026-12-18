@@ -1,5 +1,6 @@
-//! Raw topology ownership for a future two-rectangular-shell STEP profile.
-//! This plan cannot admit geometry or change the public representation guard.
+//! Source ownership and geometry for the two bounded sealed STEP profiles.
+//! A raw receipt is not admission: ingress must still preserve representation
+//! context, apply the void wrapper once and certify the resulting native solid.
 use super::*;
 
 #[derive(Debug)]
@@ -13,22 +14,36 @@ pub(super) struct RawBoxShell {
     pub vertices: BTreeSet<u64>,
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) enum SealedVoidProfile {
+    Rectangular,
+    OrthogonalU,
+}
+
 #[derive(Debug)]
 pub(super) struct SealedVoidPlan {
+    pub profile: SealedVoidProfile,
     pub solid: u64,
     pub wrapper: u64,
     pub outer: RawBoxShell,
     pub void_element: RawBoxShell,
 }
 
-fn box_shell(d: &Data, shell: u64) -> R<RawBoxShell> {
+fn box_shell(d: &Data, shell: u64, u_outer: bool) -> R<RawBoxShell> {
     let a = d.args(shell, "CLOSED_SHELL", 2)?;
     a[0].string()?;
     let faces = a[1].refs()?;
+    let face_count = if u_outer { 10 } else { 6 };
     check(
-        faces.len() == 6 && faces.iter().copied().collect::<BTreeSet<_>>().len() == 6,
-        "sealed box shell requires six distinct faces",
+        faces.len() == face_count
+            && faces.iter().copied().collect::<BTreeSet<_>>().len() == face_count,
+        if u_outer {
+            "sealed U shell requires ten distinct faces"
+        } else {
+            "sealed box shell requires six distinct faces"
+        },
     )?;
+    let mut long_rings = 0;
     let mut plan = RawBoxShell {
         shell,
         faces,
@@ -55,11 +70,17 @@ fn box_shell(d: &Data, shell: u64) -> R<RawBoxShell> {
         let lid = bound[1].id()?;
         check(plan.loops.insert(lid), "sealed box face loop is reused")?;
         let ring = d.args(lid, "EDGE_LOOP", 2)?[1].refs()?;
+        let n = ring.len();
         check(
-            ring.len() == 4,
-            "sealed box face requires four directed uses",
+            n == 4 || (u_outer && n == 8),
+            if u_outer {
+                "sealed U face requires four directed uses or an eight-use cap"
+            } else {
+                "sealed box face requires four directed uses"
+            },
         )?;
-        let mut directed = Vec::with_capacity(4);
+        long_rings += usize::from(n == 8);
+        let mut directed = Vec::with_capacity(n);
         for o in ring {
             check(plan.coedges.insert(o), "sealed box coedge is reused")?;
             let use_ = d.args(o, "ORIENTED_EDGE", 5)?;
@@ -86,10 +107,14 @@ fn box_shell(d: &Data, shell: u64) -> R<RawBoxShell> {
             });
         }
         check(
-            (0..4).all(|i| directed[i].1 == directed[(i + 1) % 4].0),
+            (0..n).all(|i| directed[i].1 == directed[(i + 1) % n].0),
             "sealed box face loop is not closed by its owned vertex references",
         )?;
     }
+    check(
+        !u_outer || long_rings == 2,
+        "sealed U source requires precisely two eight-use caps",
+    )?;
     Ok(plan)
 }
 
@@ -108,9 +133,9 @@ fn exact_census(d: &Data, kind: &str, a: BTreeSet<u64>, b: BTreeSet<u64>) -> R<(
 
 /// This only resolves the raw STEP topology graph. Callers must separately
 /// verify the sole advanced shape representation, context and product link,
-/// certify raw LINE support in source units, apply .F. exactly once, and
-/// prove native box geometry, shell signs and strict interior containment.
-pub(super) fn ownership_plan(d: &Data, solid: u64) -> R<SealedVoidPlan> {
+/// certify raw support and containment, apply .F. exactly once, and prove
+/// native geometry, shell signs and strict interior containment.
+fn ownership_plan(d: &Data, solid: u64) -> R<SealedVoidPlan> {
     check(
         census(d, "BREP_WITH_VOIDS") == BTreeSet::from([solid])
             && census(d, "MANIFOLD_SOLID_BREP").is_empty()
@@ -142,8 +167,21 @@ pub(super) fn ownership_plan(d: &Data, solid: u64) -> R<SealedVoidPlan> {
             && census(d, "ORIENTED_CLOSED_SHELL") == BTreeSet::from([*wrapper]),
         "sealed box requires two actual closed shells and one void wrapper",
     )?;
-    let outer = box_shell(d, outer_id)?;
-    let void_element = box_shell(d, inner_id)?;
+    // Only actual shell-role owners, never the total ADVANCED_FACE census,
+    // may select the U branch. Counts merely choose which proof must pass.
+    let shell_face_count_is = |id, count| {
+        d.args(id, "CLOSED_SHELL", 2)
+            .and_then(|a| a[1].refs())
+            .is_ok_and(|faces| faces.len() == count)
+    };
+    let u_outer = shell_face_count_is(outer_id, 10) && shell_face_count_is(inner_id, 6);
+    let profile = if u_outer {
+        SealedVoidProfile::OrthogonalU
+    } else {
+        SealedVoidProfile::Rectangular
+    };
+    let outer = box_shell(d, outer_id, u_outer)?;
+    let void_element = box_shell(d, inner_id, false)?;
     let oa = outer.faces.iter().copied().collect::<BTreeSet<_>>();
     let va = void_element.faces.iter().copied().collect::<BTreeSet<_>>();
     check(oa.is_disjoint(&va), "face owned by both sealed box shells")?;
@@ -160,16 +198,21 @@ pub(super) fn ownership_plan(d: &Data, solid: u64) -> R<SealedVoidPlan> {
         outer.vertices.is_disjoint(&void_element.vertices),
         "vertex owned by both sealed box shells",
     )?;
-    for shell in [&outer, &void_element] {
+    for (shell, expected) in [
+        (&outer, if u_outer { (16, 24, 48) } else { (8, 12, 24) }),
+        (&void_element, (8, 12, 24)),
+    ] {
         check(
-            shell.vertices.len() == 8
-                && shell.edges.len() == 12
-                && shell.coedges.len() == 24
+            (shell.vertices.len(), shell.edges.len(), shell.coedges.len()) == expected
                 && shell
                     .edges
                     .values()
                     .all(|u| matches!(u.as_slice(), [a, b] if a != b)),
-            "sealed box shell requires eight vertices and twelve opposite edge pairs",
+            if u_outer {
+                "sealed U and box shells require their exact opposite edge pairs"
+            } else {
+                "sealed box shell requires eight vertices and twelve opposite edge pairs"
+            },
         )?;
     }
     exact_census(d, "ADVANCED_FACE", oa, va)?;
@@ -203,6 +246,7 @@ pub(super) fn ownership_plan(d: &Data, solid: u64) -> R<SealedVoidPlan> {
         "sealed box profile has no inner face bounds",
     )?;
     Ok(SealedVoidPlan {
+        profile,
         solid,
         wrapper: *wrapper,
         outer,
@@ -331,6 +375,66 @@ fn exact_binary64_sum(a: f64, b: f64, want: f64) -> bool {
     s.is_finite() && s == want && (a - (s - bv)) + (b - bv) == 0.
 }
 
+fn certify_source_rails(d: &Data, shell: &RawBoxShell, points: &BTreeMap<u64, [f64; 3]>) -> R<()> {
+    for &ei in shell.edges.keys() {
+        let edge = d.args(ei, "EDGE_CURVE", 5)?;
+        let [p, q] = [points[&edge[1].id()?], points[&edge[2].id()?]];
+        let line = d.args(edge[3].id()?, "LINE", 3)?;
+        let anchor = source_xyz(d.triple(line[1].id()?, "CARTESIAN_POINT")?);
+        let vector = d.args(line[2].id()?, "VECTOR", 3)?;
+        let (axis, sign) = source_axis(d.triple(vector[1].id()?, "DIRECTION")?)
+            .ok_or_else(|| err("sealed box rail direction is not a raw cardinal axis"))?;
+        let curve_sign = if edge[4].sense()? == Orientation::Forward {
+            sign
+        } else {
+            -sign
+        };
+        check(
+            vector[2].real()? > 0.
+                && q[axis] != p[axis]
+                && (q[axis] - p[axis]).signum() == curve_sign
+                && (0..3).all(|i| i == axis || (p[i] == q[i] && p[i] == anchor[i])),
+            "sealed box edge endpoints are not on the exact authored cardinal LINE",
+        )?;
+    }
+    Ok(())
+}
+
+fn certify_source_face_lift(
+    d: &Data,
+    aid: u64,
+    scale: f64,
+    points: &BTreeMap<u64, [f64; 3]>,
+    vertices: impl Iterator<Item = u64>,
+) -> R<()> {
+    // The generic planar chart is obtained by projection in metres.
+    // Require its lift to be exact, rejecting a distant tangent chart
+    // origin that would erase a transverse low bit during projection.
+    let frame = d.frame(aid, scale)?;
+    let x = source_xyz(frame.x_axis);
+    let y = source_xyz(frame.y_axis);
+    let origin = source_xyz(frame.origin);
+    for v in vertices {
+        let [a, b, c] = points[&v];
+        let p = Vec3::new(a * scale, b * scale, c * scale);
+        let offset = p - frame.origin;
+        let uv = [offset.dot(frame.x_axis), offset.dot(frame.y_axis)];
+        let target = source_xyz(p);
+        check(
+            (0..3).all(|i| {
+                let step = if x[i] != 0. {
+                    x[i] * uv[0]
+                } else {
+                    y[i] * uv[1]
+                };
+                exact_binary64_sum(origin[i], step, target[i])
+            }),
+            "sealed box chart cannot reproduce its exact vertex after metre conversion",
+        )?;
+    }
+    Ok(())
+}
+
 fn shell_source_bounds(d: &Data, shell: &RawBoxShell, scale: f64) -> R<[[f64; 3]; 2]> {
     let points = shell
         .vertices
@@ -370,27 +474,7 @@ fn shell_source_bounds(d: &Data, shell: &RawBoxShell, scale: f64) -> R<[[f64; 3]
         "sealed box source does not enumerate all corners",
     )?;
 
-    for &ei in shell.edges.keys() {
-        let edge = d.args(ei, "EDGE_CURVE", 5)?;
-        let [p, q] = [points[&edge[1].id()?], points[&edge[2].id()?]];
-        let line = d.args(edge[3].id()?, "LINE", 3)?;
-        let anchor = source_xyz(d.triple(line[1].id()?, "CARTESIAN_POINT")?);
-        let vector = d.args(line[2].id()?, "VECTOR", 3)?;
-        let (axis, sign) = source_axis(d.triple(vector[1].id()?, "DIRECTION")?)
-            .ok_or_else(|| err("sealed box rail direction is not a raw cardinal axis"))?;
-        let curve_sign = if edge[4].sense()? == Orientation::Forward {
-            sign
-        } else {
-            -sign
-        };
-        check(
-            vector[2].real()? > 0.
-                && q[axis] != p[axis]
-                && (q[axis] - p[axis]).signum() == curve_sign
-                && (0..3).all(|i| i == axis || (p[i] == q[i] && p[i] == anchor[i])),
-            "sealed box edge endpoints are not on the exact authored cardinal LINE",
-        )?;
-    }
+    certify_source_rails(d, shell, &points)?;
 
     let mut sides = BTreeSet::new();
     for &fi in &shell.faces {
@@ -432,31 +516,7 @@ fn shell_source_bounds(d: &Data, shell: &RawBoxShell, scale: f64) -> R<[[f64; 3]
             "sealed box underlying CLOSED_SHELL must be outward before void orientation",
         )?;
 
-        // The generic planar chart is obtained by projection in metres.
-        // Require its lift to be exact, rejecting a distant tangent chart
-        // origin that would erase a transverse low bit during projection.
-        let frame = d.frame(aid, scale)?;
-        let x = source_xyz(frame.x_axis);
-        let y = source_xyz(frame.y_axis);
-        let origin = source_xyz(frame.origin);
-        for v in vertices {
-            let [a, b, c] = points[&v];
-            let p = Vec3::new(a * scale, b * scale, c * scale);
-            let offset = p - frame.origin;
-            let uv = [offset.dot(frame.x_axis), offset.dot(frame.y_axis)];
-            let target = source_xyz(p);
-            check(
-                (0..3).all(|i| {
-                    let step = if x[i] != 0. {
-                        x[i] * uv[0]
-                    } else {
-                        y[i] * uv[1]
-                    };
-                    exact_binary64_sum(origin[i], step, target[i])
-                }),
-                "sealed box chart cannot reproduce its exact vertex after metre conversion",
-            )?;
-        }
+        certify_source_face_lift(d, aid, scale, &points, vertices.into_iter())?;
     }
     check(
         sides.len() == 6,
@@ -467,7 +527,7 @@ fn shell_source_bounds(d: &Data, shell: &RawBoxShell, scale: f64) -> R<[[f64; 3]
 
 /// Source coordinates, converted chart and strict box containment all have
 /// independent evidence before interpreting the single .F. wrapper.
-pub(super) fn certify_source_boxes(d: &Data, plan: &SealedVoidPlan, scale: f64) -> R<()> {
+fn certify_source_boxes(d: &Data, plan: &SealedVoidPlan, scale: f64) -> R<()> {
     let outer = shell_source_bounds(d, &plan.outer, scale)?;
     let inner = shell_source_bounds(d, &plan.void_element, scale)?;
     // The exact affine source requires strict separation. Reserve the same
@@ -481,4 +541,204 @@ pub(super) fn certify_source_boxes(d: &Data, plan: &SealedVoidPlan, scale: f64) 
         (0..3).all(|i| gap(inner[0][i], outer[0][i]) && gap(outer[1][i], inner[1][i])),
         "sealed cavity is not strictly contained in the authored outer box",
     )
+}
+
+fn source_cycle(actual: &[[f64; 3]], expected: &[[f64; 3]]) -> bool {
+    actual.len() == expected.len()
+        && (0..expected.len()).any(|s| {
+            actual
+                .iter()
+                .enumerate()
+                .all(|(i, p)| p == &expected[(i + s) % expected.len()])
+        })
+}
+
+fn directed_source_ring(d: &Data, face: &[Val]) -> R<Vec<u64>> {
+    let bound = d.args(face[1].refs()?[0], "FACE_OUTER_BOUND", 3)?;
+    let raw = d.args(bound[1].id()?, "EDGE_LOOP", 2)?[1].refs()?;
+    raw.into_iter()
+        .map(|oi| {
+            let use_ = d.args(oi, "ORIENTED_EDGE", 5)?;
+            let edge = d.args(use_[3].id()?, "EDGE_CURVE", 5)?;
+            edge[if use_[4].sense()? == Orientation::Forward {
+                1
+            } else {
+                2
+            }]
+            .id()
+        })
+        .collect()
+}
+
+fn u_source_bounds(d: &Data, outer: &RawBoxShell, scale: f64) -> R<([[f64; 3]; 2], [f64; 3])> {
+    let points = outer
+        .vertices
+        .iter()
+        .map(|&id| Ok((id, source_point(d, id)?)))
+        .collect::<R<BTreeMap<_, _>>>()?;
+    let levels = |axis: usize, n: usize| -> R<Vec<f64>> {
+        let mut v: Vec<_> = points.values().map(|p| p[axis]).collect();
+        v.sort_by(f64::total_cmp);
+        v.dedup();
+        check(
+            v.len() == n
+                && v.iter().all(|x| (x * scale).is_finite())
+                && v.windows(2).all(|p| p[0] * scale < p[1] * scale),
+            "sealed U source levels are missing or were lost in metre conversion",
+        )?;
+        Ok(v)
+    };
+    let x = levels(0, 4)?;
+    let y = levels(1, 3)?;
+    let z = levels(2, 2)?;
+    let xy = [
+        [x[0], y[0]],
+        [x[3], y[0]],
+        [x[3], y[2]],
+        [x[2], y[2]],
+        [x[2], y[1]],
+        [x[1], y[1]],
+        [x[1], y[2]],
+        [x[0], y[2]],
+    ];
+    let lift = |[x, y]: [f64; 2], z: f64| [x, y, z];
+    let wanted: Vec<_> = z.iter().flat_map(|&z| xy.map(|p| lift(p, z))).collect();
+    check(
+        points.len() == wanted.len()
+            && wanted
+                .iter()
+                .all(|p| points.values().filter(|q| *q == p).count() == 1),
+        "sealed U source does not own the sixteen exact two-section corners",
+    )?;
+    certify_source_rails(d, outer, &points)?;
+
+    let mut rings: Vec<(Vec<[f64; 3]>, usize, f64)> = vec![
+        (xy.iter().rev().map(|&p| lift(p, z[0])).collect(), 2, -1.),
+        (xy.iter().map(|&p| lift(p, z[1])).collect(), 2, 1.),
+    ];
+    for i in 0..8 {
+        let (p, q) = (xy[i], xy[(i + 1) % 8]);
+        let (axis, sign) = if p[0] == q[0] {
+            (0, (q[1] - p[1]).signum())
+        } else {
+            (1, (p[0] - q[0]).signum())
+        };
+        rings.push((
+            vec![lift(p, z[0]), lift(q, z[0]), lift(q, z[1]), lift(p, z[1])],
+            axis,
+            sign,
+        ));
+    }
+
+    let mut seen = BTreeSet::new();
+    for &fi in &outer.faces {
+        let face = d.args(fi, "ADVANCED_FACE", 4)?;
+        let ids = directed_source_ring(d, face)?;
+        let source: Vec<_> = ids.iter().map(|id| points[id]).collect();
+        let slot = rings
+            .iter()
+            .position(|(want, _, _)| source_cycle(&source, want))
+            .ok_or_else(|| {
+                err("sealed U source bound is not an owned directed cap or notch side")
+            })?;
+        check(
+            seen.insert(slot),
+            "sealed U source repeats an owned cap or notch side",
+        )?;
+        let (_, normal_axis, sign) = &rings[slot];
+        let aid = d.args(face[2].id()?, "PLANE", 2)?[1].id()?;
+        let axis = d.args(aid, "AXIS2_PLACEMENT_3D", 4)?;
+        let raw_origin = source_xyz(d.triple(axis[1].id()?, "CARTESIAN_POINT")?);
+        let (k, direction_sign) = source_axis(d.triple(axis[2].id()?, "DIRECTION")?)
+            .ok_or_else(|| err("sealed U face normal is not a raw cardinal axis"))?;
+        let (u, _) = source_axis(d.triple(axis[3].id()?, "DIRECTION")?)
+            .ok_or_else(|| err("sealed U face chart is not a raw cardinal axis"))?;
+        let effective = if face[3].sense()? == Orientation::Forward {
+            direction_sign
+        } else {
+            -direction_sign
+        };
+        check(
+            k != u
+                && k == *normal_axis
+                && effective == *sign
+                && source.iter().all(|p| p[k] == raw_origin[k]),
+            "sealed U cap or notch side disagrees with its exact authored outward PLANE",
+        )?;
+        certify_source_face_lift(d, aid, scale, &points, ids.into_iter())?;
+    }
+    check(
+        seen.len() == 10,
+        "sealed U source is missing an exact cap or notch side",
+    )?;
+    Ok(([[x[0], y[0], z[0]], [x[3], y[2], z[1]]], [x[1], x[2], y[1]]))
+}
+
+fn certify_source_u(d: &Data, plan: &SealedVoidPlan, scale: f64) -> R<()> {
+    let (outer, [left, right, notch]) = u_source_bounds(d, &plan.outer, scale)?;
+    let inner = shell_source_bounds(d, &plan.void_element, scale)?;
+    let margin = (5.0e-9_f64).next_up();
+    let gap = |hi: f64, lo: f64| {
+        ((hi - lo).next_down() * scale).next_down() > margin
+            && (hi * scale - lo * scale).next_down() > margin
+    };
+    check(
+        (0..3).all(|i| gap(inner[0][i], outer[0][i]) && gap(outer[1][i], inner[1][i]))
+            && (gap(left, inner[1][0]) || gap(inner[0][0], right) || gap(notch, inner[1][1])),
+        "sealed U box cavity crosses or touches an authored notch side or outer boundary",
+    )
+}
+
+/// Certify ownership and the actual source-unit rails, planes and cavity
+/// margin before generic STEP rebasing can discard source distinctions.
+pub(super) fn certify_source_plan(d: &Data, solid: u64, scale: f64) -> R<SealedVoidPlan> {
+    let plan = ownership_plan(d, solid)?;
+    match plan.profile {
+        SealedVoidProfile::Rectangular => certify_source_boxes(d, &plan, scale)?,
+        SealedVoidProfile::OrthogonalU => certify_source_u(d, &plan, scale)?,
+    }
+    Ok(plan)
+}
+
+#[cfg(test)]
+mod u_source_tests {
+    use super::*;
+
+    #[test]
+    fn sealed_u_source_plan_proves_both_raw_shells_and_notch_independently() {
+        for (positive, crossing) in [
+            (
+                include_str!("fixtures/u-prism-void-nominal-214-mm.stp"),
+                include_str!("fixtures/u-prism-void-crossing-notched-material-214-mm.stp"),
+            ),
+            (
+                include_str!("fixtures/u-prism-void-nominal-242-mm.stp"),
+                include_str!("fixtures/u-prism-void-crossing-notched-material-242-mm.stp"),
+            ),
+        ] {
+            let raw = parse(positive).unwrap();
+            let solid = raw.unique("BREP_WITH_VOIDS").unwrap();
+            let plan = certify_source_plan(&raw, solid, 0.001).unwrap();
+            assert_eq!(plan.profile, SealedVoidProfile::OrthogonalU);
+            assert_eq!(
+                (plan.outer.shell, plan.void_element.shell, plan.wrapper),
+                (252, 383, 384)
+            );
+            assert_eq!(
+                (plan.outer.faces.len(), plan.void_element.faces.len()),
+                (10, 6)
+            );
+
+            let raw = parse(crossing).unwrap();
+            let solid = raw.unique("BREP_WITH_VOIDS").unwrap();
+            assert_eq!(
+                ownership_plan(&raw, solid).unwrap().profile,
+                SealedVoidProfile::OrthogonalU,
+                "topologically intact"
+            );
+            assert!(matches!(certify_source_plan(&raw, solid, 0.001),
+                    Err(BrepV2Error::UnsupportedInterchange(reason))
+                    if reason == "sealed U box cavity crosses or touches an authored notch side or outer boundary"));
+        }
+    }
 }

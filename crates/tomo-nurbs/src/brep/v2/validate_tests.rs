@@ -1283,7 +1283,11 @@ fn genuine_closed_rational_polar_prism_is_not_an_assumed_circle() {
     }
 }
 
-fn u_void_prism_fixture(dim: Vec3, shift: Vec3, inward: bool) -> BrepBodyV2 {
+pub(in crate::brep::v2) fn u_void_prism_fixture(
+    dim: Vec3,
+    shift: Vec3,
+    inward: bool,
+) -> BrepBodyV2 {
     use crate::brep::v2::{
         primitives::create_box,
         sweep_extrude::{create_extrude_profile, PlanarProfile, ProfileSegment},
@@ -1356,10 +1360,11 @@ fn u_void_prism_certifies_true_sealed_cavity_and_signed_material_moments() {
         (m.bounds.min, m.bounds.max),
         (Vec3::zero(), Vec3::new(8., 8., 4.))
     );
-    assert!(matches!(
-        crate::brep::v2::step_io::write_step(&b, crate::brep::v2::step_io::StepSchema::Ap242),
-        Err(BrepV2Error::UnsupportedInterchange(_))
-    ));
+    use crate::brep::v2::step_io::{read_step, write_step, StepSchema};
+    for schema in [StepSchema::Ap214, StepSchema::Ap242] {
+        let bytes = write_step(&b, schema).unwrap();
+        assert_eq!(read_step(&bytes).unwrap(), b);
+    }
 }
 
 #[test]

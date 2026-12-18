@@ -23,6 +23,11 @@ impl WriterPlan {
     /// Complete the scope and orientation plan before creating STEP entities.
     pub(super) fn prepare(body: &BrepBodyV2) -> R<Self> {
         let roles = certify_native_box_void(body)?;
+        Self::from_certified_body(body, roles)
+    }
+
+    /// Shared outward emission view; the caller must prove the native profile.
+    pub(super) fn from_certified_body(body: &BrepBodyV2, roles: (usize, usize)) -> R<Self> {
         let mut outward = body.clone();
         void_orientation::orient_void_shell_for_step(&mut outward, &body.shells[roles.1].id)?;
         Ok(Self {
