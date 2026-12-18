@@ -123,6 +123,9 @@ fn relative_properties(b: &BrepBodyV2, t: f64) -> Result<MassProperties, BrepV2E
         });
     }
     super::validate::validate(b, t)?;
+    if super::validate::verified_orthogonal_box_void(b, t) {
+        return planar_shell_properties(b, true);
+    }
     if let Some((_, _, frame, r)) = super::validate::hemisphere_support(b) {
         let o = b.placement.world_vector(frame.origin)?;
         let n = b.placement.world_vector(frame.normal)?;
@@ -366,6 +369,13 @@ pub(super) fn uv_rings<'a>(b: &'a BrepBodyV2, f: &Face) -> Result<Vec<Vec<[f64; 
 }
 
 fn planar(b: &BrepBodyV2) -> Result<MassProperties, BrepV2Error> {
+    planar_shell_properties(b, false)
+}
+
+fn planar_shell_properties(
+    b: &BrepBodyV2,
+    lift_anchor: bool,
+) -> Result<MassProperties, BrepV2Error> {
     // Divergence theorem: V=Σ(d A)/3; Q=Σ(d A Cface)/4 where d is
     // signed plane offset from a nearby reference. The planar boundary
     // area/first moments are exact Green integrals, including signed holes.
@@ -382,7 +392,7 @@ fn planar(b: &BrepBodyV2) -> Result<MassProperties, BrepV2Error> {
         bb.expand(b.placement.world_vector(v.position)?)
     }
     for f in &b.faces {
-        let (a, v, q) = planar_integrals(b, f, reference)?;
+        let (a, v, q) = planar_integrals_relative(b, f, reference, lift_anchor)?;
         area += a;
         v3 += v;
         q4 = q4 + q;
@@ -720,6 +730,15 @@ fn planar_integrals(
     f: &Face,
     reference: Vec3,
 ) -> Result<(f64, f64, Vec3), BrepV2Error> {
+    planar_integrals_relative(b, f, reference, false)
+}
+
+fn planar_integrals_relative(
+    b: &BrepBodyV2,
+    f: &Face,
+    reference: Vec3,
+    lift_anchor: bool,
+) -> Result<(f64, f64, Vec3), BrepV2Error> {
     let Surface3D::Plane { frame } = f.surface else {
         return Err(unsupported("measure", "nonplanar face"));
     };
@@ -744,10 +763,23 @@ fn planar_integrals(
             y6 += cross * (v + h);
         }
     }
-    let ctr = (frame.origin - reference)
-        + frame.x_axis * (p[0] + x6 / (3. * a2))
-        + frame.y_axis * (p[1] + y6 / (3. * a2));
-    let d = (frame.origin - reference).dot(frame.normal);
+    let (anchor, ctr) = if lift_anchor {
+        // The orthogonal shell certificate proves p lifts exactly to
+        // its persistent vertex. Never add a small centroid offset to
+        // a very large, arbitrary in-plane UV origin before cancellation.
+        let q = frame.point_at(p[0], p[1]) - reference;
+        (
+            q,
+            q + frame.x_axis * (x6 / (3. * a2)) + frame.y_axis * (y6 / (3. * a2)),
+        )
+    } else {
+        let q = frame.origin - reference;
+        (
+            q,
+            q + frame.x_axis * (p[0] + x6 / (3. * a2)) + frame.y_axis * (p[1] + y6 / (3. * a2)),
+        )
+    };
+    let d = anchor.dot(frame.normal);
     let da = d * a2 / 2.;
     Ok((a2.abs() / 2., da, ctr * da))
 }

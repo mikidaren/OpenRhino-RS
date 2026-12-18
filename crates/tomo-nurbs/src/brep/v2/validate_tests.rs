@@ -1282,3 +1282,233 @@ fn genuine_closed_rational_polar_prism_is_not_an_assumed_circle() {
         );
     }
 }
+
+fn u_void_prism_fixture(dim: Vec3, shift: Vec3, inward: bool) -> BrepBodyV2 {
+    use crate::brep::v2::{
+        primitives::create_box,
+        sweep_extrude::{create_extrude_profile, PlanarProfile, ProfileSegment},
+    };
+    let outline = [
+        [0., 0.],
+        [8., 0.],
+        [8., 8.],
+        [5., 8.],
+        [5., 2.],
+        [3., 2.],
+        [3., 8.],
+        [0., 8.],
+    ];
+    let mut b = create_extrude_profile(
+        BodyId("U host".into()),
+        &PlanarProfile {
+            frame: Plane::xy(),
+            outer: (0..8)
+                .map(|i| ProfileSegment::Line {
+                    start: outline[i],
+                    end: outline[(i + 1) % 8],
+                })
+                .collect(),
+            holes: vec![],
+        },
+        Vec3::new(0., 0., 4.),
+        1e-9,
+    )
+    .unwrap();
+    validate(&b, 1e-9).unwrap();
+    let c = create_box(
+        BodyId("separate box".into()),
+        RigidPlacement::try_from(Plane::xy()).unwrap(),
+        dim.x,
+        dim.y,
+        dim.z,
+    )
+    .unwrap();
+    validate(&c, 1e-9).unwrap();
+    second_shell(&mut b, c, 1., shift, inward);
+    b
+}
+
+#[test]
+fn u_void_prism_certifies_true_sealed_cavity_and_signed_material_moments() {
+    let b = u_void_prism_fixture(Vec3::new(1., 2., 2.), Vec3::new(1., 4., 1.), true);
+    validate(&b, 1e-9).unwrap();
+    assert!(verified_orthogonal_box_void(&b, 1e-9));
+    let wire = serde_json::to_string(&b).unwrap();
+    let restored = crate::brep::v2::migrate::decode_v2_json(&wire).unwrap();
+    assert_eq!(restored, b);
+    assert_eq!(
+        (
+            restored.shells.len(),
+            restored.faces.len(),
+            restored.edges.len(),
+            restored.vertices.len()
+        ),
+        (2, 16, 36, 24)
+    );
+    validate(&restored, 1e-9).unwrap();
+    let m = crate::brep::v2::measure::measure(&restored).unwrap();
+    assert!(
+        (m.volume - 204.).abs() < 1e-10 && (m.area - 296.).abs() < 1e-10,
+        "{m:?}"
+    );
+    assert!(m.centroid.distance(Vec3::new(413. / 102., 191. / 51., 2.)) < 1e-10);
+    assert_eq!(
+        (m.bounds.min, m.bounds.max),
+        (Vec3::zero(), Vec3::new(8., 8., 4.))
+    );
+    assert!(matches!(
+        crate::brep::v2::step_io::write_step(&b, crate::brep::v2::step_io::StepSchema::Ap242),
+        Err(BrepV2Error::UnsupportedInterchange(_))
+    ));
+}
+
+#[test]
+fn u_void_prism_rejects_notch_intersection_despite_legal_corners_and_center() {
+    for (dim, shift) in [
+        (Vec3::new(4.75, 1., 1.), Vec3::new(0.5, 4., 1.)), // Center x=2.875; both end x slabs also in material.
+        (Vec3::new(2., 1., 1.), Vec3::new(1., 4., 1.)),    // Meets the notch wall x=3.
+        (Vec3::new(1., 1., 1.), Vec3::new(3.5, 4., 1.)),   // Box is outside material entirely.
+        (Vec3::new(1., 1., 1.), Vec3::new(1., 1., 0.)),    // Touches the external underside.
+    ] {
+        let b = u_void_prism_fixture(dim, shift, true);
+        let persisted =
+            crate::brep::v2::migrate::decode_v2_json(&serde_json::to_string(&b).unwrap()).unwrap();
+        assert_eq!(persisted, b); // Structural wire decoding does not certify containment.
+        assert!(
+            matches!(validate(&persisted,1e-9),Err(BrepV2Error::InvalidGeometry{entity:TopologyId::Shell(_),reason}) if reason.contains("crosses or touches"))
+        );
+        assert!(crate::brep::v2::measure::measure(&persisted).is_err());
+    }
+    let mut reversed = u_void_prism_fixture(Vec3::new(1., 2., 2.), Vec3::new(1., 4., 1.), false);
+    reversed.shells[1].kind = ShellKind::Void;
+    assert!(
+        matches!(validate(&reversed,1e-9),Err(BrepV2Error::UnsupportedGeometry{operation:"orthogonal_box_void",reason}) if reason.contains("inward"))
+    );
+}
+
+#[test]
+fn u_void_prism_rigid_placement_and_bilateral_clearance() {
+    let mut b = u_void_prism_fixture(Vec3::new(1., 2., 2.), Vec3::new(1., 4., 1.), true);
+    b.placement = RigidPlacement::try_from(Plane {
+        origin: Vec3::new(10., -2., 3.),
+        x_axis: Vec3::unit_y(),
+        y_axis: Vec3::unit_z(),
+        normal: Vec3::unit_x(),
+    })
+    .unwrap();
+    b.shells.reverse();
+    validate(&b, 1e-9).unwrap();
+    let m = crate::brep::v2::measure::measure(&b).unwrap();
+    assert!((m.volume - 204.).abs() < 1e-10 && (m.area - 296.).abs() < 1e-10);
+    assert!(m.centroid.distance(Vec3::new(12., 209. / 102., 344. / 51.)) < 1e-10);
+    assert_eq!(
+        (m.bounds.min, m.bounds.max),
+        (Vec3::new(10., -2., 3.), Vec3::new(14., 6., 11.))
+    );
+    for (x, good) in [(5., false), (5. + 4e-9, false), (5. + 6e-9, true)] {
+        let q = u_void_prism_fixture(Vec3::new(1., 1., 1.), Vec3::new(x, 4., 1.), true);
+        if good {
+            validate(&q, 1e-9).unwrap();
+        } else {
+            assert!(
+                matches!(validate(&q,1e-9),Err(BrepV2Error::InvalidGeometry{entity:TopologyId::Shell(_),reason}) if reason.contains("crosses or touches"))
+            );
+        }
+    }
+}
+
+#[test]
+fn u_void_prism_rejects_roundoff_disguising_rail_trim_displacement() {
+    let mut b = u_void_prism_fixture(Vec3::new(1., 2., 2.), Vec3::new(1., 4., 1.), true);
+    let f = b.faces.iter().find(|f| f.id.0 == "side:0:2").unwrap();
+    let Surface3D::Plane { frame } = f.surface else {
+        panic!("expected cardinal frame");
+    };
+    let ids = b
+        .loops
+        .iter()
+        .find(|l| Some(&l.id) == f.outer_loop.as_ref())
+        .unwrap()
+        .coedges
+        .clone();
+    let mut changed = 0;
+    for c in &mut b.coedges {
+        if ids.contains(&c.id) {
+            let PCurve2D::Line { start, end, .. } = &mut c.pcurve else {
+                panic!("expected linear chart");
+            };
+            for p in [start, end] {
+                if p[0] == 3. {
+                    let new = p[0].next_up();
+                    assert_eq!(frame.point_at(p[0], p[1]), frame.point_at(new, p[1]));
+                    p[0] = new;
+                    changed += 1;
+                }
+            }
+        }
+    }
+    assert_eq!(changed, 4);
+    assert!(matches!(
+        validate(&b, 1e-9),
+        Err(BrepV2Error::UnsupportedGeometry {
+            operation: "orthogonal_box_void",
+            ..
+        })
+    ));
+}
+
+#[test]
+fn u_void_prism_tangential_uv_origin_does_not_change_material_centroid() {
+    use crate::brep::v2::measure::measure;
+    let b = u_void_prism_fixture(Vec3::new(1., 2., 2.), Vec3::new(1., 4., 1.), true);
+    let reference = measure(&b).unwrap();
+    let mut shifted = b;
+    let fi = shifted
+        .faces
+        .iter()
+        .position(|f| {
+            matches!(f.surface,Surface3D::Plane{frame} if f.orientation==Orientation::Forward
+            && frame.origin.z==4. && frame.normal==Vec3::unit_z())
+        })
+        .unwrap();
+    let f = &mut shifted.faces[fi];
+    let Surface3D::Plane { frame } = &mut f.surface else {
+        panic!("expected cap");
+    };
+    let delta = (1_u64 << 52) as f64;
+    frame.origin = frame.origin + frame.y_axis * delta;
+    f.domain.v.min -= delta;
+    f.domain.v.max -= delta;
+    let ids = shifted
+        .loops
+        .iter()
+        .find(|l| Some(&l.id) == f.outer_loop.as_ref())
+        .unwrap()
+        .coedges
+        .clone();
+    for c in &mut shifted.coedges {
+        if ids.contains(&c.id) {
+            let PCurve2D::Line { start, end, .. } = &mut c.pcurve else {
+                panic!("expected linear cap chart");
+            };
+            start[1] -= delta;
+            end[1] -= delta;
+        }
+    }
+    validate(&shifted, 1e-9).unwrap();
+    assert_eq!(measure(&shifted).unwrap(), reference);
+    assert!((reference.centroid.y - 191. / 51.).abs() < 1e-12);
+}
+
+#[test]
+fn u_void_prism_rejects_double_ownership_before_geometric_certification() {
+    let mut b = u_void_prism_fixture(Vec3::new(1., 2., 2.), Vec3::new(1., 4., 1.), true);
+    let stolen = b.shells[0].faces[0].clone();
+    b.shells[1].faces[0] = stolen.clone();
+    let wire = serde_json::to_string(&b).unwrap();
+    let structurally = crate::brep::v2::migrate::decode_v2_json(&wire).unwrap();
+    assert_eq!(b, structurally);
+    assert!(
+        matches!(validate(&structurally,1e-9),Err(BrepV2Error::InvalidTopology{entity:TopologyId::Face(id),reason}) if id==stolen && reason=="more than one owner or repeated child")
+    );
+}

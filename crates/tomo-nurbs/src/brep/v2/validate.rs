@@ -3427,7 +3427,11 @@ pub fn validate(b: &BrepBodyV2, tolerance: f64) -> Check<()> {
     }
     if b.shells.len() > 1 {
         check_edges(b, &a, t)?;
-        return polyhedral_components(b, &a, t);
+        match polyhedral_components(b, &a, t) {
+            Ok(()) => return Ok(()),
+            Err(e) if !orthogonal_box_void::candidate(b) => return Err(e),
+            Err(_) => return orthogonal_box_void::certify(b, &a, t),
+        }
     }
     if b.faces
         .iter()
@@ -3479,3 +3483,11 @@ pub fn validate(b: &BrepBodyV2, tolerance: f64) -> Check<()> {
 #[cfg(test)]
 #[path = "validate_tests.rs"]
 pub(super) mod tests;
+
+#[path = "orthogonal_box_void.rs"]
+mod orthogonal_box_void;
+
+pub(super) fn verified_orthogonal_box_void(b: &BrepBodyV2, t: f64) -> bool {
+    orthogonal_box_void::candidate(b)
+        && Links::build(b).is_ok_and(|a| orthogonal_box_void::certify(b, &a, t).is_ok())
+}
