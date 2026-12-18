@@ -1,0 +1,101 @@
+name: P2 PlanarSrf native-WASM and browser Distance witness
+on:
+  push:
+    branches: [validation/p2-planar-distance-ui-207]
+permissions:
+  contents: read
+jobs:
+  wire:
+    if: github.ref == 'refs/heads/validation/p2-planar-distance-ui-207'
+    runs-on: ubuntu-latest
+    timeout-minutes: 32
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          path: tools-only
+          persist-credentials: false
+      - uses: actions/checkout@v4
+        with:
+          ref: 2073072b64d3b173d6bafd2a096c78e160f273fb
+          path: candidate
+          persist-credentials: false
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: wasm32-unknown-unknown
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+      - name: Install the pinned wasm-bindgen CLI
+        run: cargo install wasm-bindgen-cli --version "=0.2.130" --locked
+      - name: Verify pin, build once per target, exercise paired wire
+        shell: bash
+        run: |
+          set -euo pipefail
+          candidate="$PWD/candidate"
+          witness="$PWD/tools-only/.github/validation/p2-planar-wasm-373"
+          evidence="$GITHUB_WORKSPACE/p2-evidence"
+          mkdir -p "$evidence"
+          cd "$candidate"
+          test "$(git rev-parse HEAD)" = 2073072b64d3b173d6bafd2a096c78e160f273fb
+          test "$(git rev-parse 'HEAD^{tree}')" = 0861e80a512caef8a99da505c5fefe12a118111f
+          test -z "$(git status --porcelain)"
+          test "$(git hash-object crates/tomo-kernel-wasm/src/profile_v2.rs)" = 02b5c77098e54b772cd8e1267a01ab339e0dd44a
+          test "$(git hash-object crates/tomo-kernel-wasm/src/session_v2.rs)" = 7a2ba2a1fc2c900e77a7d2eba0dc14649463b657
+          test "$(git hash-object crates/tomo-kernel-wasm/src/profile_v2_test.rs)" = b35d06373d95f2ec299ae921c8ec4aef4faa428c
+          test "$(git hash-object "$witness/planar-wasm-parity.mjs")" = 427bae68bd8b3cf0e41f2328ada98a7f4d1ffb76
+          test "$(git hash-object "$witness/planar_wire_native.rs")" = 62db499653385bbbdd9d11edd6b2bffa0a348240
+          node --check "$witness/planar-wasm-parity.mjs"
+          cp "$witness/planar_wire_native.rs" crates/tomo-kernel-wasm/examples/planar_wire_native.rs
+          # Build the shipped browser glue once. Follow-on frontend validation
+          # may reuse this pair directly with tsc, Vite, and --verify-dist.
+          node apps/desktop/scripts/build-kernel.mjs 2>&1 | tee "$evidence/wasm-build.log"
+          cargo build --manifest-path crates/tomo-kernel-wasm/Cargo.toml --locked --release \
+            --example planar_wire_native 2>&1 | tee "$evidence/native-build.log"
+          bin="$candidate/crates/tomo-kernel-wasm/target/release/examples/planar_wire_native"
+          assets="$candidate/apps/desktop/src/api/generated"
+          cp "$assets/prism.js" "$assets/prism_bg.wasm" "$bin" "$evidence/"
+          (cd "$evidence" && sha256sum prism.js prism_bg.wasm planar_wire_native > generation.sha256)
+          node "$witness/planar-wasm-parity.mjs" "$assets/prism.js" "$assets/prism_bg.wasm" "$bin" \
+            | tee "$evidence/result.json"
+      - name: Build and typecheck stock frontend with the just-verified WASM
+        working-directory: candidate/apps/desktop
+        shell: bash
+        run: |
+          set -euo pipefail
+          evidence="$GITHUB_WORKSPACE/p2-evidence"
+          assets=src/api/generated
+          wasm="$(sha256sum "$assets/prism_bg.wasm" | cut -d' ' -f1)"
+          echo "EXPECTED_WASM_SHA256=$wasm" >> "$GITHUB_ENV"
+          npm ci --no-audit --no-fund
+          node scripts/release.mjs check
+          ./node_modules/.bin/tsc
+          ./node_modules/.bin/vitest run src/core/exactJsonLiteral.test.ts src/__tests__/exactAppPlanarSrfV2.test.ts src/__tests__/exactDistanceAppV2.test.ts src/__tests__/exactPlanarSrfWireV2.test.ts src/__tests__/architectureBudget.test.ts | tee "$evidence/focused-vitest.log"
+          ./node_modules/.bin/vite build | tee "$evidence/vite-build.log"
+          node scripts/build-kernel.mjs --verify-dist | tee "$evidence/stock-verifier.log"
+          printf '%s  %s\n' "$wasm" dist/assets/prism_bg-*.wasm | sha256sum -c
+          tar -czf "$evidence/verified-web-dist.tar.gz" dist
+          cp "$assets/prism.js" "$assets/prism_bg.wasm" "$evidence/"
+          printf '%s\n' 'commit=2073072b64d3b173d6bafd2a096c78e160f273fb' 'tree=0861e80a512caef8a99da505c5fefe12a118111f' > "$evidence/pinned-product.txt"
+          (cd "$evidence" && sha256sum verified-web-dist.tar.gz prism.js prism_bg.wasm > retained-build.sha256)
+      - name: Install pinned browser tools only
+        shell: bash
+        run: |
+          set -euo pipefail
+          npm install --no-audit --no-fund --prefix "$RUNNER_TEMP/p2-tools" playwright@1.56.1
+          "$RUNNER_TEMP/p2-tools/node_modules/.bin/playwright" install --with-deps chromium
+          echo "PLAYWRIGHT_MODULE=$RUNNER_TEMP/p2-tools/node_modules/playwright" >> "$GITHUB_ENV"
+      - name: Actual PlanarSrf with two analytical holes and read-only Distance
+        shell: bash
+        env:
+          EXPECTED_PRODUCT_SHA: 2073072b64d3b173d6bafd2a096c78e160f273fb
+          EXPECTED_PRODUCT_TREE: 0861e80a512caef8a99da505c5fefe12a118111f
+          PROVE_PLANAR_DUPLICATE_JSON: '1'
+        run: |
+          set -euo pipefail
+          node tools-only/.github/validation/p2-planar-distance-ui-runtime.cjs "$GITHUB_WORKSPACE/candidate/apps/desktop/dist" "$GITHUB_WORKSPACE/p2-evidence/browser"
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: p2-planar-distance-ui-207
+          path: p2-evidence/
+          if-no-files-found: warn
