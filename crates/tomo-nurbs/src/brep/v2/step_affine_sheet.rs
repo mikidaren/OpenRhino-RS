@@ -3,8 +3,26 @@ use super::affine_mm as mm;
 use super::*;
 
 const MAX_EDGES: usize = 256;
+const MAX_HOLES: usize = 16;
 const TOL: f64 = 1e-9;
 type UV = [f64; 2];
+
+// ISO FACE.bounds is a set, while native face.inner_loops is ordered.
+// Pick one total order over persistent IDs, not over circle area, source
+// STEP instance numbers, or an author's physical record arrangement.
+fn loop_order(a: &LoopId, b: &LoopId) -> std::cmp::Ordering {
+    use std::cmp::Ordering::{Greater, Less};
+    let (a, b) = (a.0.as_bytes(), b.0.as_bytes());
+    let numeric = |s: &[u8]| {
+        !s.is_empty() && (s.len() == 1 || s[0] != b'0') && s.iter().all(u8::is_ascii_digit)
+    };
+    match (numeric(a), numeric(b)) {
+        (true, true) => a.len().cmp(&b.len()).then_with(|| a.cmp(b)),
+        (true, false) => Less,
+        (false, true) => Greater,
+        (false, false) => a.cmp(b),
+    }
+}
 
 fn one(v: &Val) -> R<u64> {
     let ids = v.refs()?;
@@ -65,7 +83,10 @@ pub(super) fn emit_mm(b: &BrepBodyV2) -> R<bool> {
     let Some(chart) = super::super::affine_trim::open_with_hole(b, f) else {
         return Ok(false);
     };
-    if b.placement != identity()? || f.inner_loops.len() != 1 || b.edges.len() > MAX_EDGES {
+    if b.placement != identity()?
+        || !(1..=MAX_HOLES).contains(&f.inner_loops.len())
+        || b.edges.len() > MAX_EDGES
+    {
         return Ok(false);
     }
     let Some(grid) = native_grid(f) else {
@@ -118,8 +139,14 @@ pub(super) fn writer<'a>(
         ));
     };
     check(
-        f.inner_loops.len() == 1,
-        "bounded affine STEP requires exactly one polygonal cutout",
+        (1..=MAX_HOLES).contains(&f.inner_loops.len()),
+        "affine STEP polygonal cutout count exceeds bounded profile",
+    )?;
+    check(
+        f.inner_loops
+            .windows(2)
+            .all(|x| loop_order(&x[0], &x[1]).is_lt()),
+        "affine STEP inner loops must have canonical persistent-ID order",
     )?;
     let chart = super::super::affine_trim::open_with_hole(b, f)
         .ok_or_else(|| err("trimmed spline is not a certified affine open sheet"))?;
@@ -236,9 +263,11 @@ pub(super) fn read(
     let face_id = one(&shell[1])?;
     let f = d.args(face_id, "ADVANCED_FACE", 4)?;
     let support = f[2].id()?;
+    let bounds = f[1].refs()?;
     check(
-        f[1].refs()?.len() == 2,
-        "bounded affine STEP requires exactly one polygonal cutout",
+        (2..=1 + MAX_HOLES).contains(&bounds.len())
+            && bounds.iter().collect::<BTreeSet<_>>().len() == bounds.len(),
+        "affine STEP polygonal cutout count or bound ownership invalid",
     )?;
     check(
         d.0.values().filter(|x| spline_support(x)).count() == 1,
@@ -385,9 +414,10 @@ pub(super) fn read(
     let mut coedges = BTreeMap::new();
     let mut inner = Vec::new();
     let mut outer = None;
+    let mut loop_ids = BTreeSet::new();
     let mut associated_edges = BTreeSet::new();
     let mut associated_vertices = BTreeSet::new();
-    for id in f[1].refs()? {
+    for id in bounds {
         let outside = d.get(id)?.is("FACE_OUTER_BOUND");
         let a = d.args(
             id,
@@ -405,6 +435,10 @@ pub(super) fn read(
         let raw_loop = a[1].id()?;
         let l = d.args(raw_loop, "EDGE_LOOP", 2)?;
         let lid = LoopId(name(&l[0], raw_loop)?);
+        check(
+            loop_ids.insert(lid.clone()),
+            "duplicate persistent affine STEP loop id",
+        )?;
         let mut uses = Vec::new();
         let oriented = l[1].refs()?;
         check(
@@ -521,6 +555,7 @@ pub(super) fn read(
             "orphan or surplus affine STEP topology",
         )?;
     }
+    inner.sort_by(loop_order);
     let face_id = FaceId(name(&f[0], face_id)?);
     let b = BrepBodyV2 {
         schema: BrepSchemaV2::V2,

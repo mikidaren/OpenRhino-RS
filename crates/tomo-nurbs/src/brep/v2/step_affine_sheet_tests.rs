@@ -325,3 +325,128 @@ fn affine_step_mm_preserves_prior_valid_nondimensional_edge_knots() {
         assert_eq!(read_step(&s).unwrap(), b);
     }
 }
+
+#[test]
+fn affine_step_multiple_holes_sort_only_the_unordered_bound_set() {
+    let raw = include_str!("fixtures/affine_quad_two_cutouts_mm.stp");
+    let touch = include_str!("fixtures/affine_quad_touching_cutouts_mm.stp");
+    let wrap = |s: &str, ap: StepSchema| s.replace(StepSchema::Ap214.name(), ap.name());
+    for ap in [StepSchema::Ap214, StepSchema::Ap242] {
+        let raw = wrap(raw, ap);
+        let expected = read_step(&raw).unwrap();
+        assert_eq!(
+            expected.faces[0]
+                .inner_loops
+                .iter()
+                .map(|x| x.0.as_str())
+                .collect::<Vec<_>>(),
+            ["alpha-R", "zeta-L"]
+        );
+        assert_eq!(
+            expected
+                .loops
+                .iter()
+                .map(|x| x.id.0.as_str())
+                .collect::<Vec<_>>(),
+            ["outer-rim", "zeta-L", "alpha-R"]
+        );
+        assert_eq!(
+            (
+                expected.vertices.len(),
+                expected.edges.len(),
+                expected.coedges.len()
+            ),
+            (10, 10, 10)
+        );
+        let a = super::super::super::measure::spline_area_bounds(&expected, 1e-9, 1e-8).unwrap();
+        assert!(a.lower <= 45.1875 && a.upper >= 45.1875);
+        for order in [
+            "(#100,#111,#122)",
+            "(#100,#122,#111)",
+            "(#111,#100,#122)",
+            "(#111,#122,#100)",
+            "(#122,#100,#111)",
+            "(#122,#111,#100)",
+        ] {
+            let permuted = raw.replace("(#100,#111,#122)", order);
+            assert_eq!(read_step(&permuted).unwrap(), expected);
+        }
+        let canonical = write_step(&expected, ap).unwrap();
+        assert_eq!(read_step(&canonical).unwrap(), expected);
+        assert_eq!(
+            write_step(&read_step(&canonical).unwrap(), ap).unwrap(),
+            canonical
+        );
+        let mut native_other_order = expected.clone();
+        native_other_order.faces[0].inner_loops.reverse();
+        super::super::super::validate::validate(&native_other_order, 1e-9).unwrap();
+        assert!(matches!(write_step(&native_other_order,ap),
+            Err(BrepV2Error::UnsupportedInterchange(s)) if s.contains("canonical persistent-ID order")));
+        let duplicate = raw.replace("EDGE_LOOP('zeta-L'", "EDGE_LOOP('alpha-R'");
+        assert!(
+            matches!(read_step(&duplicate),Err(BrepV2Error::UnsupportedInterchange(s))
+            if s.contains("duplicate persistent affine STEP loop id"))
+        );
+        assert!(
+            matches!(read_step(&wrap(touch,ap)),Err(BrepV2Error::InvalidGeometry {
+            entity:TopologyId::Face(_), reason}) if reason.contains("invalid region"))
+        );
+    }
+}
+
+#[test]
+fn affine_step_preserves_numeric_migration_order_and_bounds_multi_hole_work() {
+    let create = |holes: usize| {
+        let base = native();
+        let Surface3D::NurbsSurface { surface: s } = base.faces[0].surface.clone() else {
+            unreachable!()
+        };
+        let mut loops = vec![vec![[2., -3.], [6., -3.], [6., 5.], [2., 5.]]];
+        for i in 0..holes {
+            let x = 2.25 + 0.75 * (i % 4) as f64;
+            let y = -2.5 + 1.25 * (i / 4) as f64;
+            loops.push(vec![
+                [x, y],
+                [x, y + 0.25],
+                [x + 0.25, y + 0.25],
+                [x + 0.25, y],
+            ]);
+        }
+        let f = BrepFace::from_uv_loops(s, loops, false).unwrap();
+        migrate::migrate_solid(
+            BodyId(format!("numeric-{holes}")),
+            &BrepSolid {
+                name: "array of true cutouts".into(),
+                faces: vec![f],
+                closed: false,
+            },
+        )
+        .unwrap()
+        .body
+    };
+    for holes in [10, 16] {
+        let b = create(holes);
+        assert_eq!(
+            b.faces[0]
+                .inner_loops
+                .iter()
+                .map(|x| x.0.clone())
+                .collect::<Vec<_>>(),
+            (1..=holes).map(|x| x.to_string()).collect::<Vec<_>>()
+        );
+        for schema in [StepSchema::Ap214, StepSchema::Ap242] {
+            let s = write_step(&b, schema).unwrap();
+            assert_eq!(read_step(&s).unwrap(), b);
+        }
+    }
+    let b = create(17);
+    assert!(matches!(write_step(&b,StepSchema::Ap242),
+        Err(BrepV2Error::UnsupportedInterchange(s)) if s.contains("count exceeds")));
+    let mut ids =
+        ["2", "10", "1A", "01", "0", "42949672960000000000000000000"].map(|s| LoopId(s.into()));
+    ids.sort_by(loop_order);
+    assert_eq!(
+        ids.map(|id| id.0),
+        ["0", "2", "10", "42949672960000000000000000000", "01", "1A"]
+    );
+}
