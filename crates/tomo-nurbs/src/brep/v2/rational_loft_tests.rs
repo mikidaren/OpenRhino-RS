@@ -169,3 +169,27 @@ fn rational_loft_independent_step_preserves_all_three_sections() {
         ));
     }
 }
+
+#[test]
+fn rational_loft_area_has_certified_interval_without_mesh() {
+    use super::measure::spline_area_bounds;
+    let expected = 18.811947632472745;
+    let analytic = make(&stations()).unwrap();
+    let raw = read_step(include_str!("fixtures/rational-loft-214.stp")).unwrap();
+    for b in [&analytic, &raw] {
+        let coarse = spline_area_bounds(b, 1e-8, 0.12).unwrap();
+        let tight = spline_area_bounds(b, 1e-8, 0.025).unwrap();
+        assert!(tight.lower <= expected && tight.upper >= expected);
+        assert!(
+            tight.upper - tight.lower <= 0.025
+                && tight.upper - tight.lower < coarse.upper - coarse.lower
+        );
+        assert!(matches!(
+            spline_area_bounds(b, 1e-8, 1e-18),
+            Err(BrepV2Error::UnsupportedGeometry {
+                operation: "spline_area",
+                ..
+            })
+        ));
+    }
+}

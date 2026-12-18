@@ -1644,7 +1644,7 @@ fn bounded_roof_area(
     ))
 }
 
-fn rational_canopy_panel_bound(h: &Hull, w: Iv) -> Result<Iv, BrepV2Error> {
+fn rational_panel_bound(h: &Hull, w: Iv, weight_v: bool) -> Result<Iv, BrepV2Error> {
     const OP: &str = "spline_area";
     let divide = |a: Iv, b: Iv| {
         a.deweight(b)
@@ -1674,27 +1674,32 @@ fn rational_canopy_panel_bound(h: &Hull, w: Iv) -> Result<Iv, BrepV2Error> {
     let mut p = [Iv::exact(0.); 5];
     for (j, a) in p.iter_mut().enumerate() {
         *a = divide(
-            Iv::exact(4.).minus(divide(h.controls[j][3], c)?.scale(3.)),
+            Iv::exact(4.)
+                .minus(divide(h.controls[if weight_v { j } else { j * h.nv }][3], c)?.scale(3.)),
             c3,
         )?;
     }
-    let mut controls = vec![[Iv::exact(0.); 4]; 18];
-    for u in 0..2 {
-        for i in 0..5 {
+    let nu = h.nu + if weight_v { 0 } else { 4 };
+    let nv = h.nv + if weight_v { 4 } else { 0 };
+    let mut controls = vec![[Iv::exact(0.); 4]; nu * nv];
+    for u in 0..h.nu {
+        for v in 0..h.nv {
+            let index = if weight_v { v } else { u };
             for (j, &pj) in p.iter().enumerate() {
-                let a = pj.times(bezier_product_weight(4, i, 4, j));
+                let factor = pj.times(bezier_product_weight(4, index, 4, j));
+                let dest = if weight_v {
+                    u * nv + v + j
+                } else {
+                    (u + j) * nv + v
+                };
+                let n = &h.controls[u * h.nv + v];
                 for k in 0..3 {
-                    let ik = &mut controls[u * 9 + i + j][k];
-                    *ik = ik.plus(h.controls[u * 5 + i][k].times(a));
+                    controls[dest][k] = controls[dest][k].plus(n[k].times(factor));
                 }
             }
         }
     }
-    let value = jacobian_area(&Hull {
-        nu: 2,
-        nv: 9,
-        controls,
-    });
+    let value = jacobian_area(&Hull { nu, nv, controls });
     let margin = Iv::exact(m.hi).scale(err).hi;
     Ok(Iv {
         lo: baseline.lo.max((value.lo - margin).next_down()),
@@ -1751,27 +1756,35 @@ fn bounded_rational_canopy_area(s: &crate::NurbsSurface, budget: f64) -> Result<
             }
         }
     }
-    let initial = Hull {
-        nu: 2,
-        nv: 5,
-        controls,
-    };
+    integrate_rational_hull(
+        Hull {
+            nu: 2,
+            nv: 5,
+            controls,
+        },
+        true,
+        budget,
+    )
+}
+
+fn integrate_rational_hull(initial: Hull, weight_v: bool, budget: f64) -> Result<Iv, BrepV2Error> {
+    const OP: &str = "spline_area";
     let floor = jacobian_area(&initial).lo;
     if !budget.is_finite() || budget < floor * (128. * f64::EPSILON) {
         return Err(unsupported(
             OP,
-            "requested rational canopy area precision cannot be represented",
+            "requested rational patch area precision cannot be represented",
         ));
     }
     let mut stack = vec![(initial, 0, 1.)];
-    let mut area = exact(0.);
+    let mut area = Iv::exact(0.);
     let mut count = 0;
     while let Some((h, depth, factor)) = stack.pop() {
         count += 1;
         if count > 262_144 || depth >= 60 {
             return Err(unsupported(
                 OP,
-                "rational canopy area exceeded subdivision budget",
+                "rational patch area exceeded subdivision budget",
             ));
         }
         let den = Iv {
@@ -1786,12 +1799,16 @@ fn bounded_rational_canopy_area(s: &crate::NurbsSurface, budget: f64) -> Result<
                 .map(|c| c[3].hi)
                 .fold(f64::NEG_INFINITY, f64::max),
         };
-        let v = rational_canopy_panel_bound(&h, den)?;
+        let v = rational_panel_bound(&h, den, weight_v)?;
         if v.lo.is_finite() && v.hi.is_finite() && (v.hi - v.lo).next_up() <= budget {
             area = area.plus(v.scale(factor));
         } else {
             // W varies only in V; give the station axis twice the splits.
-            let (a, b) = h.split(depth % 3 == 2);
+            let (a, b) = h.split(if weight_v {
+                depth % 3 == 2
+            } else {
+                depth % 2 == 0
+            });
             stack.push((b, depth + 1, factor * 0.5));
             stack.push((a, depth + 1, factor * 0.5));
         }
@@ -1799,8 +1816,76 @@ fn bounded_rational_canopy_area(s: &crate::NurbsSurface, budget: f64) -> Result<
     Ok(area)
 }
 
+fn rational_loft_area(s: &crate::NurbsSurface, budget: f64) -> Result<Iv, BrepV2Error> {
+    const OP: &str = "spline_area";
+    let exact = Iv::exact;
+    let raw = [
+        s.control_points[0].weight,
+        s.control_points[3].weight,
+        s.control_points[6].weight,
+    ];
+    let max = raw.into_iter().fold(0.0, f64::max);
+    let mut w = [exact(0.); 3];
+    for i in 0..3 {
+        w[i] = exact(raw[i])
+            .deweight(exact(max))
+            .map_err(|_| unsupported(OP, "cannot normalize loft weights"))?;
+    }
+    let p = std::array::from_fn::<_, 9, _>(|i| interval_vec(s.control_points[i].pos));
+    let d = |a: usize, b: usize| std::array::from_fn::<_, 3, _>(|j| p[b][j].minus(p[a][j]));
+    let hu = |i, j| match i {
+        0 => d(j, 3 + j).map(|x| x.times(w[0]).times(w[1]).scale(2.)),
+        1 => d(j, 6 + j).map(|x| x.times(w[0]).times(w[2])),
+        _ => d(3 + j, 6 + j).map(|x| x.times(w[1]).times(w[2]).scale(2.)),
+    };
+    let av = |i, j| d(3 * i + j, 3 * i + j + 1).map(|x| x.times(w[i]).scale(2.));
+    // W(U) is independent of V. Q=(A_u W-A W_u)×A_v is bidegree
+    // (4,3); the U-derivative numerator is only quadratic because the
+    // cubic terms cancel. The analytic cross-product is Q/W³.
+    let mut controls = vec![[exact(0.); 4]; 20];
+    for i in 0..3 {
+        for k in 0..3 {
+            let u = bezier_product_weight(2, i, 2, k);
+            for j in 0..3 {
+                let h = hu(i, j);
+                for l in 0..2 {
+                    let a = av(k, l);
+                    let uv = u.times(bezier_product_weight(2, j, 1, l));
+                    let c = &mut controls[(i + k) * 4 + j + l];
+                    let n = interval_cross(h, a);
+                    for x in 0..3 {
+                        c[x] = c[x].plus(n[x].times(uv));
+                    }
+                }
+            }
+        }
+    }
+    // Elevate W from degree two to four by multiplying by the Bernstein
+    // constant one, and copy it across V so the same split tracks W and Q.
+    let mut w4 = [exact(0.); 5];
+    for i in 0..3 {
+        for j in 0..3 {
+            w4[i + j] = w4[i + j].plus(w[i].times(bezier_product_weight(2, i, 2, j)));
+        }
+    }
+    for (i, w) in w4.into_iter().enumerate() {
+        for j in 0..4 {
+            controls[i * 4 + j][3] = w;
+        }
+    }
+    integrate_rational_hull(
+        Hull {
+            nu: 5,
+            nv: 4,
+            controls,
+        },
+        false,
+        budget,
+    )
+}
+
 /// Enclose the area of certified polynomial tensor faces, the bounded
-/// rational roof, the bounded rational ruled canopy, and planar companions. The caller
+/// rational roof, ruled canopy, three-station loft and planar companions. The caller
 /// sets an absolute error; unsupported shapes or precision return an error.
 pub fn spline_area_bounds(
     b: &BrepBodyV2,
@@ -1835,6 +1920,18 @@ pub fn spline_area_bounds(
                         && b.shells[0].kind == ShellKind::Open
                     {
                         total = total.plus(bounded_rational_canopy_area(s, share)?);
+                        continue;
+                    }
+                    if (s.degree_u, s.num_u, s.degree_v, s.num_v) == (2, 3, 2, 3)
+                        && b.faces.len() == 1
+                        && b.shells.len() == 1
+                        && b.shells[0].kind == ShellKind::Open
+                    {
+                        super::sweep_extrude::validate_three_station_rational_loft(
+                            s,
+                            geometry_tol,
+                        )?;
+                        total = total.plus(rational_loft_area(s, share)?);
                         continue;
                     }
                     if b.faces.len() != 6
