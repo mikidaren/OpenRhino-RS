@@ -591,6 +591,162 @@ fn convex_shell_nesting_requires_correct_geometry_and_signed_orientation() {
 }
 
 #[test]
+fn convex_cross_edge_axis_certifies_skew_beams_without_admitting_touch() {
+    use super::super::migrate::decode_v2_json;
+    use super::super::primitives::create_box;
+    let base = create_box(
+        BodyId("skew beams".into()),
+        RigidPlacement::try_from(Plane::xy()).unwrap(),
+        8.,
+        0.5,
+        0.5,
+    )
+    .unwrap();
+    let origin = Vec3::new(-4., -0.25, -0.25);
+    let ex = Vec3::new(1., 8., -4.) * (1. / 9.);
+    let ey = Vec3::new(8., 1., 4.) * (1. / 9.);
+    let ez = Vec3::new(4., -4., -7.) * (1. / 9.);
+    let rotation = |v: Vec3| ex * v.x + ey * v.y + ez * v.z;
+    let transform = |b: &mut BrepBodyV2, center: Vec3, is_rotated: bool| {
+        let r = |v| if is_rotated { rotation(v) } else { v };
+        let local = |v| r(v + origin) + center;
+        for v in &mut b.vertices {
+            v.position = local(v.position);
+        }
+        for e in &mut b.edges {
+            let Curve3D::Line { start, end } = &mut e.curve else {
+                unreachable!()
+            };
+            *start = local(*start);
+            *end = local(*end);
+        }
+        for f in &mut b.faces {
+            let Surface3D::Plane { frame } = &mut f.surface else {
+                unreachable!()
+            };
+            frame.origin = local(frame.origin);
+            frame.x_axis = r(frame.x_axis);
+            frame.y_axis = r(frame.y_axis);
+            frame.normal = r(frame.normal);
+        }
+    };
+    // All face-axis intervals overlap. Along the cross axis (0,1,2),
+    // A projects to [-.75,.75] and the first B to [4.25,5.75].
+    // For shift (.3,.6) in y/z the closest physical edges meet.
+    for (center, ok) in [
+        (Vec3::new(0., 1., 2.), true),
+        (Vec3::new(0., 0.5, 0.5), false),
+        (Vec3::new(0., 0.3, 0.6), false),
+        (Vec3::new(0., 0.3 + 1e-10, 0.6 + 2e-10), false),
+        (Vec3::new(0., 0.3 + 2. * T, 0.6 + 4. * T), false),
+        (Vec3::new(0., 0.3 + 4. * T, 0.6 + 8. * T), true),
+        (Vec3::zero(), false),
+    ] {
+        let mut a = base.clone();
+        let mut b = base.clone();
+        transform(&mut a, Vec3::zero(), false);
+        transform(&mut b, center, true);
+        for beam in [&a, &b] {
+            let v = super::super::measure::volume_centroid(beam, T)
+                .unwrap()
+                .volume;
+            assert!((v - 2.).abs() < T);
+        }
+        if ok {
+            for axis in [Vec3::unit_x(), Vec3::unit_y(), Vec3::unit_z(), ex, ey, ez] {
+                let limits = |body: &BrepBodyV2| {
+                    body.vertices
+                        .iter()
+                        .map(|v| v.position.dot(axis))
+                        .fold((f64::INFINITY, f64::NEG_INFINITY), |(lo, hi), q| {
+                            (lo.min(q), hi.max(q))
+                        })
+                };
+                let (alo, ahi) = limits(&a);
+                let (blo, bhi) = limits(&b);
+                assert!(alo < bhi && blo < ahi, "face axis unexpectedly separates");
+            }
+        }
+        second_shell(&mut a, b, 1., Vec3::zero(), false);
+        assert_eq!(
+            (
+                a.shells.len(),
+                a.vertices.len(),
+                a.edges.len(),
+                a.faces.len(),
+                a.loops.len(),
+                a.coedges.len()
+            ),
+            (2, 16, 24, 12, 12, 48)
+        );
+        let encoded = serde_json::to_string(&a).unwrap();
+        let reopened = decode_v2_json(&encoded).unwrap();
+        assert_eq!(a, reopened);
+        let check = validate(&reopened, T);
+        if ok {
+            check.unwrap();
+            let area = super::super::measure::spline_area_bounds(&reopened, T, 1e-5).unwrap();
+            assert!(area.lower <= 33. && 33. <= area.upper);
+        } else {
+            assert!(
+                matches!(check, Err(BrepV2Error::UnsupportedDegeneracy { operation: "validate", reason }) if reason.contains("strict separating axis"))
+            );
+        }
+    }
+}
+
+#[test]
+fn convex_face_and_void_certificates_reserve_edge_trim_uncertainty() {
+    use super::super::primitives::create_box;
+    let t = 2.0f64.powi(-30);
+    let outer = create_box(
+        BodyId("dyadic near-contact".into()),
+        RigidPlacement::try_from(Plane::xy()).unwrap(),
+        8.,
+        0.5,
+        0.5,
+    )
+    .unwrap();
+    let perturb = |b: &mut BrepBodyV2, split: usize, signed: f64| {
+        for v in &mut b.vertices[split..] {
+            v.position.y += 1.5 * t * signed;
+        }
+        for e in &mut b.edges[12..] {
+            let Curve3D::Line { start, end } = &mut e.curve else {
+                unreachable!()
+            };
+            start.y += 0.75 * t * signed;
+            end.y += 0.75 * t * signed;
+        }
+    };
+    let mut overlap = outer.clone();
+    second_shell(
+        &mut overlap,
+        outer.clone(),
+        1.,
+        Vec3::new(0., 0.5 - 0.25 * t, 0.),
+        false,
+    );
+    // The lifted trim surfaces intersect, though stored vertex boxes no
+    // longer do. Both per-link errors individually fit the tolerance.
+    perturb(&mut overlap, 8, 1.);
+    let mut protruding_void = outer.clone();
+    second_shell(
+        &mut protruding_void,
+        outer.clone(),
+        0.25,
+        Vec3::new(2., 0.375 + 0.25 * t, 0.125),
+        true,
+    );
+    perturb(&mut protruding_void, 8, -1.);
+    for b in [overlap, protruding_void] {
+        assert!(
+            matches!(validate(&b, t), Err(BrepV2Error::UnsupportedDegeneracy { operation: "validate", reason }) if reason.contains("strict separating axis"))
+        );
+    }
+}
+
+#[test]
 fn actual_closed_biquadratic_roof_preserves_its_curved_interior() {
     use super::super::primitives::create_box;
     use crate::{ControlPoint, NurbsSurface};
