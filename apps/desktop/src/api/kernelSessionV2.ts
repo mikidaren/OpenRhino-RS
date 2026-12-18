@@ -1,10 +1,10 @@
 import { invoke } from "@tauri-apps/api/core";
 
 type NativeInvoke = (command: string, args: { request: string }) => Promise<unknown>;
-const operations = ["open", "stage_open", "read", "execute", "extrude_profile", "checkpoint", "close"] as const;
+const operations = ["open", "stage_open", "read", "execute", "extrude_profile", "loft_sections", "checkpoint", "close"] as const;
 type Operation = typeof operations[number];
 const opensDocument = (op: Operation) => op === "open" || op === "stage_open";
-const executesCommand = (op: Operation) => op === "execute" || op === "extrude_profile";
+const executesCommand = (op: Operation) => op === "execute" || op === "extrude_profile" || op === "loft_sections";
 type Header = { documentId: string; op: Operation; expectedRevision?: number };
 type Fault = "invalidRequest" | "invalidReply" | "staleRevision" | "busy" | "cancelled" |
   "timedOut" | "kernelUnavailable" | "documentQuarantined" | "documentNotOpen" | "documentAlreadyOpen";

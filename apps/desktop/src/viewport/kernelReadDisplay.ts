@@ -16,6 +16,7 @@ export type KernelViewportV2Binding=ReturnType<typeof bindKernelViewportV2> & Re
 type Resident={surface:THREE.Mesh;wire:THREE.LineSegments;dispose:()=>void}
   & ({version:1;cache:KernelRenderCache}|{version:2;cache:KernelRenderCacheV2});
 type PickResult<T> = Readonly<{claimed:true;pick?:T}>;
+type PickResultV2 = PickResult<KernelDisplayPickV2> & Readonly<{point?:THREE.Vector3;normal?:THREE.Vector3}>;
 const claim=Object.freeze({claimed:true as const});
 const positions=(rows:KernelRenderCache["positions"])=>new THREE.Float32BufferAttribute(rows.flatMap(p=>[...p]),3);
 const visible=(o:THREE.Object3D):boolean=>o.visible&&(!o.parent||visible(o.parent));
@@ -81,13 +82,28 @@ export class KernelReadDisplay {
   }
 
   pickV2(binding:KernelViewportV2Binding,ray:THREE.Raycaster,camera:THREE.Camera,
-         ordinary:THREE.Object3D[],allow:boolean,edgeRadius:number):PickResult<KernelDisplayPickV2>|undefined {
+         ordinary:THREE.Object3D[],allow:boolean,edgeRadius:number):PickResultV2|undefined {
     const hit=this.#hit(ray,camera,ordinary,edgeRadius,r=>allow&&r.version===2&&this.#frameV2===binding.view);
     if(!hit||!("resident" in hit))return hit;
     const {resident,kind,index}=hit;
     if(resident.version!==2)return claim;
     const pick=binding.resolve(resident.cache,kind,index);
-    return pick?{claimed:true,pick}:claim;
+    if(!pick)return claim;
+    const point=hit.hit.point;
+    // A display normal is for pointer projection, never the authored face's edit authority.
+    const normal=hit.hit.face?.normal.clone().applyNormalMatrix(new THREE.Matrix3().getNormalMatrix(resident.surface.matrixWorld));
+    return {claimed:true,pick,point,normal};
+  }
+
+  maskV2(view:KernelReadProjectionV2,bodyId:string) {
+    if(this.#frameV2!==view)return;
+    const row=this.#residents.find(r=>r.version===2&&r.cache.bodyId===bodyId&&objectVisible(r.surface));
+    if(!row)return;
+    const {surface,wire}=row, surfaceVisible=surface.visible, wireVisible=wire.visible;
+    return {
+      hide(){surface.visible=false;wire.visible=false;},
+      restore(){surface.visible=surfaceVisible;wire.visible=wireVisible;},
+    };
   }
 
   #hit(ray:THREE.Raycaster,camera:THREE.Camera,ordinary:THREE.Object3D[],
@@ -121,7 +137,7 @@ export class KernelReadDisplay {
     } finally {
       ray.params.Line.threshold=rayEdgeThreshold;
     }
-    return {resident:item,kind,index};
+    return {resident:item,kind,index,hit};
   }
 
   #clear() {

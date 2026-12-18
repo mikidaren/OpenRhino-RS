@@ -1,5 +1,5 @@
 import { isExactPrimitiveV2,type ExactPrimitiveNameV2 } from "./app/exactPrimitiveV2";
-import { exactSaveBlockedByOwnerV2,createExactAppSessionV2,runExactAppPrimitiveV2,executeExactAppCommandV2,importExactAppStepV2,importExactAppSkpV2,isExactAppTypedTransformV2 } from "./app/exactAppSessionV2";
+import { exactSaveBlockedByOwnerV2,createExactAppSessionV2,runExactAppPrimitiveV2,executeExactAppCommandV2,importExactAppStepV2,importExactAppSkpV2,isExactAppTypedTransformV2,armExactSketchPullV2 } from "./app/exactAppSessionV2";
 import { decodeKernelSessionProjectV2,type ColdKernelOpenV2 } from "./app/kernelSessionProjectHostV2";
 import { bindKernelViewportV2 } from "./app/kernelViewportV2";
 import type { KernelDisplayPickV2 } from "./app/kernelReadProjectionV2";
@@ -5029,7 +5029,7 @@ export default function App() {
           if (/\.(step|stp|iges|igs)$/i.test(file.name)) {
             log(
               "error",
-              `Import: could not parse ${file.name} in the browser preview. STEP/IGES import needs the Tauri desktop app.`,
+              `Import: could not parse ${file.name} in the browser preview. For STEP, import a single file into a writable exact project. IGES needs the desktop app.`,
             );
           } else {
             log(
@@ -5042,7 +5042,7 @@ export default function App() {
         if (result.meshes.length === 0 && result.curves.length === 0) {
           log(
             "error",
-            `Import: no geometry found in ${file.name}. Supported browser formats: .obj/.stl/.ply/.dxf/.gltf/.glb/.svg/.off/.3dm [Rhino: Line, Polyline, Mesh only / 直线、折线、网格；${tomo3dmLabel}] (STEP/IGES needs the Tauri desktop app).`,
+            `Import: no geometry found in ${file.name}. Supported browser formats: .obj/.stl/.ply/.dxf/.gltf/.glb/.svg/.off/.3dm [Rhino: Line, Polyline, Mesh only / 直线、折线、网格；${tomo3dmLabel}] (STEP uses the exact kernel; IGES needs the desktop app).`,
           );
           return;
         }
@@ -7425,7 +7425,7 @@ export default function App() {
             ? "ImportDXF: choose a .dxf file."
             : name === "ImportPLY"
               ? "ImportPLY: choose a .ply file."
-              : "Import: choose geometry, a JPG/PNG tracing reference, or a Grasshopper .gh/.ghx file (STEP/IGES needs the desktop app).",
+              : "Import: choose geometry, a JPG/PNG tracing reference, or a Grasshopper .gh/.ghx file (STEP uses the exact kernel; IGES needs the desktop app).",
         );
         return;
       }
@@ -9071,7 +9071,7 @@ export default function App() {
     if (ownsAiSession?.() === false) return;
     const name=parsed.spec.name,raw=parsed.rawArgs,locked=exactV2.locked(); if(isExactPrimitiveV2(name))return runExactPrimitiveV2(name,raw,!!parsed.inMacro||!!ownsAiSession,ownsAiSession);
     if(locked&&name==="SelNone"){handleClearSubObject();selectedMeshIdsRef.current=[];selectedCurveIdsRef.current=[];setSelectedMeshIds([]);setSelectedCurveIds([]);return;}
-    if((locked||name==="ExtrudeCrv")&&await executeExactAppCommandV2(exactV2,exactEligible,name,raw,rhinoOptionsRef.current.units,viewV2,selectionV2.current,projectNameRef.current,log,ownsAiSession,()=>uid("body")))return;
+    if((locked||name==="ExtrudeCrv"||name==="Loft")&&await executeExactAppCommandV2(exactV2,exactEligible,name,raw,rhinoOptionsRef.current.units,viewV2,selectionV2.current,projectNameRef.current,log,ownsAiSession,()=>uid("body")))return;
     if (!parsed.hasExplicitArgs || !PRIMITIVE_KINDS[parsed.spec.name]) return executeParsedBody(parsed, undefined, ownsAiSession);
     const edit = { session: documentStore.session, name: parsed.spec.name, cancelled: false };
     pendingExplicitEdits.current.add(edit);
@@ -9384,7 +9384,7 @@ export default function App() {
       }
       log("command", sketchup && !inMacro && !parsed.hasExplicitArgs && parsed.spec.name==="Line" ? SUPER_LINE : text);
       if (
-        !inMacro && !(exactV2.locked()&&isExactAppTypedTransformV2(parsed.spec.name)) &&
+        !inMacro && !(exactV2.locked()&&(isExactAppTypedTransformV2(parsed.spec.name)||parsed.spec.name==="Loft")) &&
         parsed.spec.interactive &&
         parsed.spec.name !== "PushPull" &&
         !parsed.hasExplicitArgs &&
@@ -9421,7 +9421,7 @@ export default function App() {
   const executeRaw = useCallback(
     async (raw: string, manual = false, ownsAiSession?: () => boolean): Promise<void> => {
       if (ownsAiSession?.() === false) return;
-      const segments = parseRhinoMacro(raw);
+      const segments = /^\s*[!_]*(?:Loft|ExtrudeCrv)\s+\{/i.test(raw)?[raw.trim().replace(/^[!_]+/,"")]:parseRhinoMacro(raw);
       const aliases = rhinoOptionsRef.current.customAliases;
       if (segments.length === 1) {
         const token = segments[0]!.split(/\s+/, 1)[0]!;
@@ -10686,8 +10686,8 @@ export default function App() {
     select:face=>selectComponents([],face),clear:face=>{if(subObjectRef.current===face)handleClearSubObject();},allocate:()=>uid("body"),
     authored:id=>{lastCreatedIdsRef.current=[id];lastCurveRef.current=null;}});
   const sketchPull: SketchPullHost = {
-    registryScope:()=>exactRegistry.current?.scope,
-    hitOwner:source=>sketchPullOwner(exactRegistry.current,sceneMeshesRef.current,source),
+    registryScope:()=>exactV2.locked()?"exclusive":exactRegistry.current?.scope, beginV2:ready=>ready&&!!readV2?.caches.length&&viewportInteractionProfile()==="sketchup"&&!sketchKeysBusy.current&&!interactiveSessionRef.current&&!groupEditCtxRef.current&&!!exactV2.active()?.controller.canSave(),
+    hitOwner:source=>sketchPullOwner(exactRegistry.current,sceneMeshesRef.current,source), exactV2Target:(pick,current)=>armExactSketchPullV2(exactV2,viewV2,pick,current,uid("pull"),log),
     ...sketchExact.resize,
     ...(regionPilot ? {
       allowOffset:()=>Boolean(devRectangleRegions&&rectangleRegionStoreRef.current && !interactiveSessionRef.current &&
@@ -11708,8 +11708,8 @@ export default function App() {
             <button
               type="button"
               className="menu-right-btn"
-              onClick={() => void doExport("step")}
-              title="Export current geometry as STEP AP214"
+              onClick={() => exactV2.locked()?runCommand("ExportSTEP"):void doExport("step")}
+              title={exactV2.locked()?"Export selected exact body as STEP AP242":"Export current geometry as STEP AP214"}
             >
               <Download size={12} /> STEP
             </button>

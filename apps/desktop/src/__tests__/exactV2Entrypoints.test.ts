@@ -1,25 +1,28 @@
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import { DocumentStore } from "../app/documentStore";
-import { exactSaveBlockedByOwnerV2, createExactAppSessionV2, executeExactAppCommandV2, prepareExactAppEditV2, runExactAppPrimitiveV2 } from "../app/exactAppSessionV2";
+import { armExactSketchPullV2, exactSaveBlockedByOwnerV2, createExactAppSessionV2, executeExactAppCommandV2, prepareExactAppEditV2, runExactAppPrimitiveV2 } from "../app/exactAppSessionV2";
 import { bindKernelViewportV2 } from "../app/kernelViewportV2";
 import { WORLD_TOP_CPLANE } from "../viewport/cplane";
 // @ts-expect-error -- Vite ?raw import
 import source from "../App.tsx?raw";
 
 const placement={origin:{x:0,y:0,z:0},x_axis:{x:1,y:0,z:0},y_axis:{x:0,y:1,z:0},normal:{x:0,y:0,z:1}};
-function harness(){
+function harness(beforePreview?:()=>Promise<void>){
   const store=new DocumentStore<null>("m"), calls:{op:string;command?:unknown;expectedRevision?:number}[]=[];
-  let revision=0,disposed=false;
+  let revision=0,disposed=false,generation=0;
   const session=createExactAppSessionV2(store,false,()=>({async send(input){
     const q=JSON.parse(input); calls.push(q);
     const start=revision;
-    if(q.op==="execute"&&q.command?.type!=="export_step")revision++;
+    if(q.op==="loft_sections"||q.op==="execute"&&!["export_step","preview","cancel_preview"].includes(q.command?.type))revision++;
+    if(q.command?.type==="preview")await beforePreview?.();
     const views=revision ? [{entityId:"body-a",display:{kind:"body",status:"ready",placement,
       positions:[[0,0,0],[1,0,0],[0,1,0]],normals:[[0,0,1],[0,0,1],[0,0,1]],indices:[0,1,2],
       edges:[[0,0,0],[1,0,0]],triangleFaceIds:["face-a"],edgeSegmentIds:["edge-a"]}}] : [];
-    const result=q.op==="read"?{op:q.op,undoDepth:revision,redoDepth:0,views}:q.op==="execute"
+    const result=q.op==="read"?{op:q.op,undoDepth:revision,redoDepth:0,views}:(q.op==="execute"||q.op==="loft_sections")
       ?{op:q.op,reply:{base_revision:start,revision,output:q.command?.type==="export_step"
-        ?{kind:"step",text:"ISO-10303-21;\nEND-ISO-10303-21;"}:{kind:"edited"}}}:{op:q.op};
+        ?{kind:"step",text:"ISO-10303-21;\nEND-ISO-10303-21;"}
+        :q.command?.type==="preview"?{kind:"preview",lease:{session:"test-wire",owner:q.command.owner,base_revision:revision,generation:++generation},change:{upserted:["body-a"],removed:[]}}
+        :q.command?.type==="cancel_preview"?{kind:"preview_cancelled"}:{kind:"edited"}}}:{op:q.op};
     return {kind:"reply",output:JSON.stringify({protocolVersion:2,ok:true,documentId:q.documentId,revision,result})};
   },dispose(){disposed=true;}}),()=>"app-doc");
   return {session,store,calls,disposed:()=>disposed};
@@ -133,5 +136,98 @@ describe("App Save ownership",()=>{
     expect(exactSaveBlockedByOwnerV2(session,true,true,true)).toBe(true);
     expect(exactSaveBlockedByOwnerV2(session,true,true,false)).toBe(false);
     expect(exactSaveBlockedByOwnerV2(session,false,false,false)).toBe(false);
+  });
+});
+
+
+async function sketchPullHarness(beforePreview?:()=>Promise<void>){
+  const h=harness(beforePreview),owned=await h.session.ensure(()=>true);
+  await owned!.controller.execute(h.session.current()!,{type:"box"});
+  const original=h.store.getKernelReadProjectionV2()!,view=bindKernelViewportV2(original,h.session.current);
+  const pick=view.resolve(original.caches[0],"face",0)!, messages:string[]=[];
+  let current=true;
+  const arm=()=>armExactSketchPullV2(h.session,view,pick,()=>current,"p-gesture",(_kind,message)=>messages.push(message))!;
+  return {...h,original,view,pick,messages,arm,stale:()=>{current=false;}};
+}
+describe("SketchUp P exact app lease",()=>{
+  it("wires the true viewport and publishes only after the last painted receipt is confirmed",async()=>{
+    const h=await sketchPullHarness(),gesture=h.arm(),receipt=(await gesture.preview(.25))!;
+    expect(h.store.getKernelReadProjectionV2()).toBe(h.original);
+    expect(h.session.active()?.controller.canSave()).toBe(false);
+    expect(await gesture.confirm(receipt)).toBe(false);
+    expect(gesture.markRendered({...receipt})).toBe(false);
+    expect(gesture.markRendered(receipt)).toBe(true);
+    expect(await gesture.confirm(receipt)).toBe(true);
+    expect(gesture.closed).toBe(true);
+    expect(await gesture.confirm(receipt)).toBe(false);
+    expect(h.session.current()?.revision).toBe(2);
+    expect(h.store.getSnapshot().sceneMeshes).toHaveLength(0);
+    expect(h.messages).toEqual(["Exact Push/Pull complete."]);
+    expect(h.calls.filter(record=>record.command).slice(1)).toMatchObject([
+      {expectedRevision:1,command:{type:"preview",edit:{type:"push_pull",target:{body:"body-a",face:"face-a"},signed_distance:.25}}},
+      {expectedRevision:1,command:{type:"commit_preview"}},
+    ]);
+    expect(source).toContain('registryScope:()=>exactV2.locked()?"exclusive":exactRegistry.current?.scope');
+    expect(source).toContain("exactV2Target:(pick,current)=>armExactSketchPullV2");
+    expect(source).toContain("if(exactSaveBlockedByOwnerV2(");
+  });
+  it("coalesces pending pointer samples and cleans up the newest draft on numeric invalidation",async()=>{
+    let release!:()=>void,launched!:()=>void;
+    const gate=new Promise<void>(resolve=>{release=resolve;}), entered=new Promise<void>(resolve=>{launched=resolve;});
+    const h=await sketchPullHarness(()=>{launched();return gate;}),gesture=h.arm();
+    const first=gesture.preview(.25);await entered;
+    const stale=gesture.preview(.5),latest=gesture.preview(.75);release();
+    expect(await first).toBeUndefined();expect(await stale).toBeUndefined();
+    expect((await latest)?.distance).toBe(.75);
+    const authored=h.calls.map(q=>q.command).filter(Boolean) as {type:string;edit?:{signed_distance:number}}[];
+    expect(authored.filter(q=>q.type==="preview").map(q=>q.edit!.signed_distance)).toEqual([.25,.75]);
+    await gesture.preview(null);
+    expect(h.calls.slice(-1)[0]?.command).toMatchObject({type:"cancel_preview"});
+    expect(h.store.getKernelReadProjectionV2()).toBe(h.original);
+    expect(h.session.active()?.controller.canSave()).toBe(true);
+  });
+  it("quits and retires an unpainted preview; no forged or stale face can arm",async()=>{
+    vi.useFakeTimers();
+    try {
+      const h=await sketchPullHarness();
+      expect(armExactSketchPullV2(h.session,h.view,{...h.pick},()=>true,"forged",()=>{})).toBeUndefined();
+      const gesture=h.arm(),receipt=(await gesture.preview(.25))!;
+      h.stale();
+      expect(gesture.markRendered(receipt)).toBe(false);
+      await vi.advanceTimersByTimeAsync(3001);
+      expect(gesture.closed).toBe(true);
+      expect(h.calls.slice(-1)[0]?.command).toMatchObject({type:"cancel_preview"});
+      expect(h.store.getKernelReadProjectionV2()).toBe(h.original);
+    } finally {vi.useRealTimers();}
+  });
+});
+
+
+describe("analytic Loft and exact STEP entrypoints",()=>{
+  it("keeps explicit analytic Loft on the Rust lease, preserves multiline payload, and refuses bare exact Loft",async()=>{
+    const {session,calls,store}=harness(),messages:string[]=[];
+    const control=(z:number)=>({degree:1,knots:[0,0,1,1],controlPoints:[
+      {position:[0,0,z],weight:1},{position:[2,0,z],weight:1},
+    ]});
+    const request={bodyId:"loft-1",sections:[control(0),control(4)]};
+    const run=(raw:string)=>executeExactAppCommandV2(session,()=>true,"Loft",raw,"mm",undefined,undefined,"fixture",(_level,text)=>messages.push(text));
+    expect(await run(JSON.stringify(request,null,2))).toBe(true);
+    expect(calls[2]).toMatchObject({op:"loft_sections",expectedRevision:0,loft:request});
+    expect(session.current()?.revision).toBe(1);
+    expect(store.getSnapshot().sceneMeshes).toHaveLength(0);
+    const before=calls.length;
+    expect(await run("")).toBe(true);
+    expect(await run("{broken")).toBe(true);
+    expect(calls).toHaveLength(before);
+    expect(messages).toContain("Exact Loft: published.");
+    expect(source).toContain('(?:Loft|ExtrudeCrv)\\s+\\{');
+    const ordinary=harness();
+    expect(await executeExactAppCommandV2(ordinary.session,()=>true,"Loft","","m",undefined,undefined,"fixture",()=>{})).toBe(false);
+    expect(ordinary.calls).toEqual([]);
+  });
+  it("routes exact STEP toolbar to the command and leaves ordinary AP214 export in place",()=>{
+    expect(source).toContain('exactV2.locked()?runCommand("ExportSTEP"):void doExport("step")');
+    expect(source).toContain('Export selected exact body as STEP AP242');
+    expect(source).not.toContain('STEP/IGES needs the desktop app');
   });
 });

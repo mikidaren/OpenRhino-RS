@@ -1,3 +1,4 @@
+import type { SketchPullV2Lease,SketchPullV2Receipt } from "../viewport/sketchPullInput";
 import { exactPrimitiveV2Command,parseExactPrimitiveV2,type ExactPrimitiveFrameV2,type ExactPrimitiveIntentV2,type ExactPrimitiveNameV2 } from "./exactPrimitiveV2";
 import { exactEditV2Command,type ExactEditIntentV2,type ExactEditSelectionV2 } from "./exactEditV2";
 import { exactTypedEditV2 } from "./exactTypedEditV2";
@@ -8,7 +9,7 @@ import { explicitScaleRotate } from "../rhino/explicitScaleRotate";
 import { parseModelLength,type MeasurementUnit } from "../core/measurement";
 import type { CPlaneState } from "../viewport/cplane";
 import { createKernelSessionV2Client } from "../api/kernelSessionV2";
-import { createExactAuthoringV2, type ExactAuthoringLeaseV2 } from "./exactAuthoringV2";
+import { createExactAuthoringV2, type ExactAuthoringLeaseV2, type ExactPreviewLeaseV2 } from "./exactAuthoringV2";
 import { projectKernelReadReplyV2, type KernelReadProjectionV2 } from "./kernelReadProjectionV2";
 import { prepareKernelSessionDownloadV2,stageColdKernelV2,type ColdKernelOpenV2 } from "./kernelSessionProjectHostV2";
 import type { Tomo3DProjectState } from "../core/projectIO";
@@ -223,8 +224,10 @@ export async function executeExactAppCommandV2(
   selection:ExactV2PickSelection|undefined,projectName:string,report:Report,authorized?:()=>boolean,newBodyId?:()=>string,
 ) {
   const locked=operation.locked();
-  if(!(locked&&(["Move","PushPull","ExportSTEP"].includes(name)||isExactAppTypedTransformV2(name)))&&!(name==="ExtrudeCrv"&&/^\s*\{/.test(raw)))return false;
-  const owner=operation.active()??(name==="ExtrudeCrv"?await operation.ensure(eligible):undefined),lease=operation.current();
+  const analytic=(name==="ExtrudeCrv"||name==="Loft")&&/^\s*\{/.test(raw);
+  if(!(locked&&(["Move","PushPull","ExportSTEP","Loft"].includes(name)||isExactAppTypedTransformV2(name)))&&!analytic)return false;
+  if(name==="Loft"&&!analytic){report("error","Exact Loft: enter Loft {bodyId, sections} with explicit analytic sections in metres.");return true;}
+  const owner=operation.active()??(analytic?await operation.ensure(eligible):undefined),lease=operation.current();
   if(!owner||!lease||authorized?.()===false){report("error",name+": exact document unavailable.");return true;}
   if(name==="ExportSTEP"){
     const target=resolveExactAppTargetV2(view,selection);
@@ -234,10 +237,12 @@ export async function executeExactAppCommandV2(
     else report("error","ExportSTEP: select a supported exact body.");
     return true;
   }
-  if(name==="ExtrudeCrv"){
-    try{const result=await owner.controller.extrudeProfile(lease,JSON.parse(raw));
-      report(result.kind==="published"?"result":"error","Exact ExtrudeCrv: "+result.kind+".");}
-    catch{report("error","ExtrudeCrv: invalid analytic profile.");}
+  if(analytic){
+    try{
+      const request:unknown=JSON.parse(raw),result=name==="Loft"
+        ? await owner.controller.loftSections(lease,request) : await owner.controller.extrudeProfile(lease,request);
+      report(result.kind==="published"?"result":"error","Exact "+name+": "+result.kind+".");
+    }catch{report("error",name+": invalid analytic JSON.");}
     return true;
   }
   const edit=prepareExactAppEditV2(name,raw,units,view,selection,name==="Copy"?newBodyId?.():undefined);
@@ -276,4 +281,84 @@ export async function importExactAppSkpV2(operation:ExactAppSession,file:File,id
     report(result.kind==="published"?"result":"error","Exact SKP import: "+result.kind+".");
   }catch(e){if(!signal.aborted)report("error","Exact SKP: "+String(e));}
   return true;
+}
+
+
+/** The viewport owns canvas/pointer validity. This host serializes Rust lease
+ * ownership and permits confirmation only of the exact receipt it painted. */
+export function armExactSketchPullV2(
+  operation:ExactAppSession,view:ViewBinding|undefined,pick:KernelDisplayPickV2,viewCurrent:()=>boolean,
+  gesture:string,report:Report,
+):SketchPullV2Lease|undefined {
+  const owner=operation.active(),expected=operation.current(),picked=resolveExactAppTargetV2(view,{pick,intent:"subObject"});
+  if(!owner||!expected||!owner.controller.canSave()||!picked||!viewCurrent()||
+     picked.authority.documentId!==expected.documentId||picked.authority.revision!==expected.revision)return;
+  const {bodyId,faceId}=picked.target,controller=owner.controller;
+  let closed=false,committing=false,version=0,queue:Promise<void>=Promise.resolve(),pending:AbortController|undefined;
+  let draft:{lease:ExactPreviewLeaseV2;receipt:SketchPullV2Receipt;version:number;painted:boolean}|undefined;
+  let repaint:ReturnType<typeof setTimeout>|undefined;
+  const valid=()=>!closed&&viewCurrent()&&operation.active()===owner&&operation.current()?.documentId===expected.documentId&&
+    operation.current()?.revision===expected.revision;
+  const clearWatch=()=>{if(repaint!==undefined){clearTimeout(repaint);repaint=undefined;}};
+  function serial<T>(task:()=>Promise<T>):Promise<T> {
+    const next=queue.then(task);
+    queue=next.then(()=>{},()=>{});
+    return next;
+  }
+  async function retire(){
+    clearWatch();
+    const previous=draft;draft=undefined;
+    if(previous)await controller.cancelPreview(expected!,previous.lease);
+  }
+  function close(){
+    if(closed)return;
+    closed=true;version++;clearWatch();pending?.abort();
+    void serial(retire).catch(()=>{});
+  }
+  return {
+    get closed(){return closed;},
+    preview(distance){
+      if(closed||committing)return Promise.resolve(undefined);
+      const requested=++version;
+      clearWatch();pending?.abort();
+      return serial(async()=>{
+        if(requested!==version)return undefined;
+        if(!valid()||distance===null||!Number.isFinite(distance)||distance===0){
+          await retire();return undefined;
+        }
+        const signal=new AbortController();pending=signal;
+        const result=await controller.previewEdit(expected,gesture,bodyId,
+          {type:"push_pull",target:{body:bodyId,face:faceId},signed_distance:distance},signal.signal);
+        if(pending===signal)pending=undefined;
+        if(result.kind!=="preview"){await retire();return undefined;}
+        const cache=result.projection.caches.find(c=>c.bodyId===bodyId);
+        if(requested!==version||!valid()||!cache){
+          // The new native generation superseded the previous local draft.
+          draft=undefined;await controller.cancelPreview(expected,result.lease);return undefined;
+        }
+        const receipt=Object.freeze({cache,distance});
+        draft={lease:result.lease,receipt,version:requested,painted:false};
+        repaint=setTimeout(()=>{if(draft?.receipt===receipt&&!draft.painted&&requested===version)close();},3000);
+        return receipt;
+      });
+    },
+    markRendered(receipt){
+      if(!valid()||committing||!draft||draft.receipt!==receipt||draft.version!==version||
+         !controller.markPreviewRendered(expected,draft.lease))return false;
+      clearWatch();draft.painted=true;return true;
+    },
+    confirm(receipt){
+      if(!valid()||committing||!draft?.painted||draft.receipt!==receipt||draft.version!==version)return Promise.resolve(false);
+      const ready=draft;committing=true;
+      return serial(async()=>{
+        if(!valid()||draft!==ready){await retire();return false;}
+        const result=await controller.commitPreview(expected,ready.lease);
+        if(result.kind!=="published"){await retire();return false;}
+        draft=undefined;closed=true;clearWatch();
+        report("result","Exact Push/Pull complete.");
+        return true;
+      });
+    },
+    cancel:close,
+  };
 }

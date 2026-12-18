@@ -16,7 +16,7 @@ function setup() {
       sent.push(r);
       const raw = (data: unknown): KernelSessionV2TransportReceipt => ({kind:"reply",output:JSON.stringify(data)});
       const frame = () => ({protocolVersion:2,documentId:id,revision});
-      if (r.op === "execute" || r.op === "extrude_profile") {
+      if (r.op === "execute" || r.op === "extrude_profile" || r.op === "loft_sections") {
         if (failure === "unknown") return {kind:"transportError",code:"timedOut",uncertain:true};
         if (failure === "refused") return raw({...frame(),ok:false,error:{code:"unsupported"}});
         if (r.command?.type === "export_step" && failure !== "unexpectedStepWrite")
@@ -121,9 +121,12 @@ describe("v2 recovered authority paths",()=>{
     expect(staged.retired()).toBe(0);
     expect(t.sent).toEqual([]);
     expect(await c.extrudeProfile(t.published()!,{bodyId:"curved-profile"})).toMatchObject({kind:"published",revision:13});
+    expect(await c.loftSections(t.published()!,{bodyId:"rational-roof"})).toMatchObject({kind:"published",revision:14});
     expect(t.sent).toMatchObject([
       {op:"extrude_profile",expectedRevision:12,profile:{bodyId:"curved-profile"}},
       {op:"read",expectedRevision:13},
+      {op:"loft_sections",expectedRevision:13,loft:{bodyId:"rational-roof"}},
+      {op:"read",expectedRevision:14},
     ]);
   });
   it("retires a valid rejected or stale detached candidate, never a foreign owner",async()=>{
@@ -212,5 +215,123 @@ describe("v2 Store mutation admission and read-only receipts",()=>{
     expect(await c.queryStep(t.published()!,"exact-body")).toMatchObject({kind:"quarantined",write:"committed",revision:1});
     expect(t.published()?.revision).toBe(0);
     expect(c.canSave()).toBe(false);
+  });
+});
+
+
+function previewFixture(){
+  const sent:any[]=[];
+  let revision=0,generation=0,edits=0,held=false,view:ExactAuthoringLeaseV2|undefined;
+  let bodyAvailable=true,malformedLease=false,failCommit=false,abortCreate:AbortController|undefined;
+  const previewChanges={upserted:["wall"],removed:[]};
+  const controller=createExactAuthoringV2({
+    documentId:id,chordTolerance:.001,
+    client:{async send(input,signal){
+      const request=JSON.parse(input);sent.push(request);
+      const base=revision, reply=(result:unknown)=>({kind:"reply",output:JSON.stringify({ok:true,protocolVersion:2,documentId:id,revision,result})} as const);
+      const executed=(output:unknown)=>reply({op:"execute",reply:{base_revision:base,revision,output}});
+      if(request.op==="open"||request.op==="close")return reply({op:request.op});
+      if(request.op==="read")return reply({op:"read",views:request.previewLease
+        ?[{entityId:"wall",display:{kind:"body",status:bodyAvailable?"ready":"unavailable"}}]:[]});
+      if(request.command.type==="preview"){
+        const lease={owner:request.command.owner,session:"opaque-native",base_revision:revision,generation:++generation};
+        if(signal?.aborted)throw Error("preview must not abandon sent transient write");
+        abortCreate?.abort();
+        return executed({kind:"preview",change:previewChanges,lease:malformedLease?{...lease,base_revision:4}:lease});
+      }
+      if(request.command.type==="cancel_preview")return executed({kind:"preview_cancelled"});
+      if(request.command.type==="commit_preview"){
+        if(failCommit)return {kind:"transportError",code:"timedOut",uncertain:true};
+        revision++;edits++;return executed({kind:"edited",change:previewChanges});
+      }
+      throw Error("unexpected wire command");
+    }},
+    project:(data,lease)=>({lease,data}),
+    publish:(projection,lease)=>{if(projection.lease!==lease)return false;view=lease;return true;},
+    leaseOwner:{current:()=>view,holdAuthoring:()=>{held=true;return true;},releaseAuthoring:()=>{held=false;}},
+  });
+  return {controller,sent,expected:()=>view!,held:()=>held,edits:()=>edits,detach:()=>{view=undefined;},
+    unavailable:()=>{bodyAvailable=false;},malform:()=>{malformedLease=true;},
+    breakCommit:()=>{failCommit=true;},abortDuringCreate:(a:AbortController)=>{abortCreate=a;}};
+}
+const pull={type:"push_pull",target:{body:"wall",face:"f1"},signed_distance:.25};
+
+describe("v2 detached viewport previews",()=>{
+  it("holds authority and commits exactly one marked repaint, never publishing transient geometry",async()=>{
+    const t=previewFixture(),c=t.controller; await c.open();
+    const initial=t.expected(),p=await c.previewEdit(initial,"gesture","wall",pull);
+    if(p.kind!=="preview")throw Error("expected detached preview");
+    expect(t.expected()).toBe(initial);
+    expect(t.edits()).toBe(0);
+    expect(c.canSave()).toBe(false);
+    expect(t.held()).toBe(true);
+    expect(await c.execute(initial,{type:"undo"})).toMatchObject({kind:"rejected",code:"previewActive"});
+    expect(await c.commitPreview(initial,p.lease)).toMatchObject({kind:"rejected",code:"previewNotRendered"});
+    expect(c.markPreviewRendered(initial,{...p.lease})).toBe(false);
+    expect(c.markPreviewRendered(initial,p.lease)).toBe(true);
+    expect(await c.commitPreview(initial,p.lease)).toMatchObject({kind:"published",revision:1});
+    expect(t.edits()).toBe(1);
+    expect(t.held()).toBe(false);
+    expect(c.canSave()).toBe(true);
+    expect(t.sent[3]).toMatchObject({op:"read",entityId:"wall",expectedRevision:0,previewLease:{generation:1}});
+    expect(t.sent[5]).toMatchObject({op:"read",expectedRevision:1});
+    expect(t.sent[5]).not.toHaveProperty("previewLease");
+    expect((await c.commitPreview(initial,p.lease)).kind).toBe("rejected");
+  });
+  it("invalidates superseded and forged previews and cleanly cancels a known lease",async()=>{
+    const t=previewFixture(),c=t.controller;await c.open();
+    const initial=t.expected(),p1=await c.previewEdit(initial,"gesture","wall",pull);
+    if(p1.kind!=="preview")throw Error("expected first preview");
+    expect(c.markPreviewRendered(initial,p1.lease)).toBe(true);
+    expect(await c.previewEdit(initial,"other","wall",pull)).toMatchObject({kind:"rejected",code:"previewOwned"});
+    const p2=await c.previewEdit(initial,"gesture","wall",{...pull,signed_distance:.5});
+    if(p2.kind!=="preview")throw Error("expected latest preview");
+    expect(await c.commitPreview(initial,p1.lease)).toMatchObject({kind:"rejected",code:"stalePreview"});
+    expect(await c.cancelPreview(initial,{...p2.lease})).toMatchObject({kind:"rejected",code:"stalePreview"});
+    expect(await c.cancelPreview(initial,p2.lease)).toMatchObject({kind:"unchanged",revision:0});
+    expect(t.expected()).toBe(initial); expect(t.edits()).toBe(0);
+    expect(t.sent.slice(-1)[0]?.command).toMatchObject({type:"cancel_preview",lease:{generation:2}});
+    expect(c.canSave()).toBe(true);
+  });
+  it("cancels an unavailable repaint and a gesture aborted during the transient request",async()=>{
+    for(const scenario of ["unavailable","aborted"] as const){
+      const t=previewFixture(),c=t.controller;await c.open();
+      const signal=new AbortController();
+      if(scenario==="unavailable")t.unavailable();else t.abortDuringCreate(signal);
+      expect(await c.previewEdit(t.expected(),"gesture","wall",pull,signal.signal))
+        .toMatchObject({kind:"rejected",code:scenario==="aborted"?"cancelled":"invalidPreviewDisplay"});
+      expect(t.sent.slice(-1)[0]?.command).toMatchObject({type:"cancel_preview"});
+      expect(t.edits()).toBe(0); expect(t.expected().revision).toBe(0); expect(c.canSave()).toBe(true);
+    }
+  });
+  it("quarantines unauthorized preview wire receipts and uncertain commit without publishing",async()=>{
+    const a=previewFixture(),b=previewFixture();await a.controller.open();await b.controller.open();
+    a.malform();
+    expect(await a.controller.previewEdit(a.expected(),"gesture","wall",pull))
+      .toMatchObject({kind:"quarantined",write:"none",revision:0});
+    const p=await b.controller.previewEdit(b.expected(),"gesture","wall",pull);
+    if(p.kind!=="preview")throw Error("expected preview");
+    b.controller.markPreviewRendered(b.expected(),p.lease);
+    b.breakCommit();
+    expect(await b.controller.commitPreview(b.expected(),p.lease))
+      .toMatchObject({kind:"quarantined",write:"unknown",revision:0});
+    expect(b.expected().revision).toBe(0);
+  });
+  it("retires a trusted preview even after the owning Store detached",async()=>{
+    const t=previewFixture(),c=t.controller;await c.open();
+    const initial=t.expected(),p=await c.previewEdit(initial,"gesture","wall",pull);
+    if(p.kind!=="preview")throw Error("expected preview");
+    t.detach();
+    expect(c.markPreviewRendered(initial,p.lease)).toBe(false);
+    expect(await c.cancelPreview(initial,p.lease)).toMatchObject({kind:"unchanged",revision:0});
+    expect(t.sent.slice(-1)[0]?.command).toMatchObject({type:"cancel_preview"});
+    expect(t.edits()).toBe(0);
+  });
+  it("refuses a direct generic Preview command",async()=>{
+    const t=previewFixture(),c=t.controller;await c.open();
+    const count=t.sent.length;
+    expect(await c.execute(t.expected(),{type:"preview",owner:"gesture",base_revision:0,edit:pull}))
+      .toMatchObject({kind:"rejected",code:"previewApiRequired"});
+    expect(t.sent).toHaveLength(count);
   });
 });

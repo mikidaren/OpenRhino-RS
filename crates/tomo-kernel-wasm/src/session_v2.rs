@@ -8,10 +8,13 @@ use serde::Deserialize;
 use serde_json::value::RawValue;
 use serde_json::{json, Value};
 use std::collections::{BTreeMap, BTreeSet};
+use tomo_geom::Vec3;
+use tomo_nurbs::{ControlPoint, NurbsCurve};
 use tomo_nurbs::brep::v2::{
     command::{EntityIdV2, KernelCommandV2, KernelEntityV2, PreviewLeaseV2},
     session::KernelSessionErrorV2,
-    tessellate,
+    sweep_extrude::create_loft,
+    tessellate, BodyId, ShellKind,
 };
 
 const PROTOCOL: u16 = 2;
@@ -56,6 +59,13 @@ enum Request {
         #[serde(rename = "profile")]
         _profile: serde::de::IgnoredAny,
     },
+    LoftSections {
+        protocol_version: u16,
+        document_id: String,
+        expected_revision: u64,
+        #[serde(rename = "loft")]
+        _loft: serde::de::IgnoredAny,
+    },
     Execute {
         protocol_version: u16,
         document_id: String,
@@ -85,6 +95,7 @@ impl Request {
             Self::Execute { protocol_version, document_id, expected_revision, .. }
             | Self::Checkpoint { protocol_version, document_id, expected_revision }
             | Self::ExtrudeProfile { protocol_version, document_id, expected_revision, .. }
+            | Self::LoftSections { protocol_version, document_id, expected_revision, .. }
             | Self::Read { protocol_version, document_id, expected_revision, .. }
             | Self::Close { protocol_version, document_id, expected_revision } => {
                 (*protocol_version, document_id, Some(*expected_revision))
@@ -137,6 +148,70 @@ fn kernel_failure(id: &str, revision: u64, e: &KernelSessionErrorV2) -> Value {
 struct ExtrudeProfileBytes<'a> {
     #[serde(borrow)]
     profile: &'a RawValue,
+}
+
+#[derive(Deserialize)]
+struct LoftBytes<'a> {
+    #[serde(borrow)]
+    loft: &'a RawValue,
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+struct LoftInput {
+    body_id: BodyId,
+    sections: Vec<LoftSection>,
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+struct LoftSection {
+    degree: usize,
+    knots: Vec<f64>,
+    control_points: Vec<LoftControlPoint>,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct LoftControlPoint {
+    position: [f64; 3],
+    weight: f64,
+}
+
+fn prepare_loft(raw: &str) -> Result<KernelCommandV2, String> {
+    const MAX_INPUT_BYTES: usize = 64 * 1024;
+    const MAX_SECTIONS: usize = 8;
+    const MAX_POINTS: usize = 48;
+    const MAX_DEGREE: usize = 7;
+    const TOLERANCE_METRES: f64 = 1e-8;
+    if raw.len() > MAX_INPUT_BYTES {
+        return Err("Exact Loft exceeds its 64 KiB input limit.".into());
+    }
+    let LoftInput { body_id, sections } = serde_json::from_str(raw).map_err(|e| e.to_string())?;
+    if !(2..=MAX_SECTIONS).contains(&sections.len()) {
+        return Err("Exact Loft requires 2–8 explicit open sections.".into());
+    }
+    let sections = sections.into_iter().map(|section| {
+        if !(1..=MAX_DEGREE).contains(&section.degree)
+            || !(2..=MAX_POINTS).contains(&section.control_points.len())
+            || section.knots.len() != section.control_points.len() + section.degree + 1
+        {
+            return Err("Exact Loft section has invalid degree, control point count, or full knot count.".into());
+        }
+        let points = section.control_points.into_iter().map(|cp| {
+            let [x, y, z] = cp.position;
+            ControlPoint::new(Vec3::new(x, y, z), cp.weight)
+        }).collect();
+        NurbsCurve::new(section.degree, section.knots, points, false).map_err(|e| e.to_string())
+    }).collect::<Result<Vec<_>, String>>()?;
+    let body = create_loft(body_id, &sections, TOLERANCE_METRES).map_err(|e| e.to_string())?;
+    if body.shells.len() != 1 || body.shells[0].kind != ShellKind::Open {
+        return Err("Exact Loft did not produce the expected open surface shell.".into());
+    }
+    let archive = serde_json::to_string(&body).map_err(|e| e.to_string())?;
+    // Use the existing strict BRep import for one CAS mutation and the same
+    // replay record as native/worker edits. The loft never becomes a solid.
+    Ok(KernelCommandV2::ImportBrep { archive })
 }
 
 fn checkpoint_failure(doc: &str, rev: Option<u64>, err: &ReplayErrorV2) -> Value {
@@ -234,6 +309,20 @@ impl KernelDocumentRegistryV2 {
                     Err(e) => kernel_failure(&id, revision, &e),
                 }
             }
+            Request::LoftSections { expected_revision, .. } => {
+                let raw = match serde_json::from_str::<LoftBytes>(input) {
+                    Ok(raw) => raw.loft,
+                    Err(e) => return failure(Some(&id), Some(revision), "loftRejected", &e.to_string()),
+                };
+                let command = match prepare_loft(raw.get()) {
+                    Ok(command) => command,
+                    Err(e) => return failure(Some(&id), Some(revision), "loftRejected", &e),
+                };
+                match session.execute_at(expected_revision, command) {
+                    Ok(reply) => success(&id, reply.revision, json!({"op": "loft_sections", "reply": reply})),
+                    Err(e) => kernel_failure(&id, revision, &e),
+                }
+            }
             Request::Execute { expected_revision, command, .. } => {
                 match session.execute_at(expected_revision, command) {
                     Ok(reply) => success(&id, reply.revision, json!({"op": "execute", "reply": reply})),
@@ -293,3 +382,7 @@ fn display(id: &EntityIdV2, entity: &KernelEntityV2, tolerance: f64) -> Value {
     };
     json!({"entityId": id, "display": data})
 }
+
+#[cfg(test)]
+#[path = "session_v2_loft_test.rs"]
+mod loft_tests;

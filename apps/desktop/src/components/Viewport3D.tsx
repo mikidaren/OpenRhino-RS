@@ -1,4 +1,5 @@
 import { KernelReadDisplay, type KernelViewportBinding, type KernelViewportV2Binding } from "../viewport/kernelReadDisplay";
+import { buildKernelViewportResidentV2 } from "../app/kernelViewportV2";
 import { isPlatformFunctionKey } from "../app/platformKeys";
 import type { Pt } from "../core/geometry/math";
 import { createCadReferenceRenderOwner, type CadReferenceRenderState } from "../viewport/cadReferenceRenderOwner";
@@ -3531,6 +3532,36 @@ export default function Viewport3D({
         const caster = new THREE.Raycaster();
         caster.setFromCamera(ndc,pane.camera);
         return caster.ray;
+      },
+      frameV2:()=>exactBinding.current?.view,
+      pickV2({clientX,clientY}) {
+        const binding=exactBinding.current,pane=panesRef.current.get("perspective");
+        if(!binding?.view.caches.length||!pane)return;
+        const ray=modelRayAt(clientX,clientY,"perspective");
+        if(!ray)return;
+        const hit=kernelDisplayRef.current?.pickV2(binding,ray,pane.camera,
+          [...recordsRef.current.map(r=>r.object),...pickCurvesRef.current],
+          passesSelectionFilter("subObject",selectionFilterRef.current),0);
+        if(!hit)return;
+        const {pick,point,normal}=hit;
+        if(!pick||!point||!normal||lockedRef.current.includes(pick.bodyId))return {kind:"claimed"};
+        return {kind:"face",pick,point,normal};
+      },
+      paintV2({cache},rendered) {
+        const group=pushPullPreviewRef.current, binding=exactBinding.current;
+        const mask=binding&&kernelDisplayRef.current?.maskV2(binding.view,cache.bodyId);
+        if(!group||!mask)return;
+        const surface=new THREE.MeshStandardMaterial({color:0xffae00,roughness:0.75});
+        const wire=new THREE.LineBasicMaterial({color:0x663900});
+        const resident=buildKernelViewportResidentV2(cache,surface,wire);
+        if(!resident){surface.dispose();wire.dispose();return;}
+        group.add(resident.root); faceMask.current=mask; mask.hide();
+        resident.surface.onAfterRender=(renderer,_scene,camera)=>{
+          if(camera!==panesRef.current.get("perspective")?.camera||renderer.getRenderTarget())return;
+          resident.surface.onAfterRender=()=>{};
+          rendered();
+        };
+        quadFrames.invalidate();
       },
       front({clientX,clientY}) {return frontRectangleRegionAt(clientX,clientY);},
       region(source,triangle,operation) {

@@ -93,9 +93,12 @@ describe("v2 client", () => {
 describe("v2 checkpoint and analytic authoring transport", () => {
   const stage = (documentId: string, archive = "opaque-checkpoint") =>
     JSON.stringify({protocolVersion: 2, documentId, op: "stage_open", archive});
-  const profile = (expectedRevision: number) => JSON.stringify({
-    protocolVersion: 2, documentId: "restored", op: "extrude_profile", expectedRevision,
-    profile: {bodyId:"analytic-rim", outer:[{type:"arc", sweepAngle: 6.28}]},
+  const analytic = (op: "extrude_profile" | "loft_sections", expectedRevision: number) => JSON.stringify({
+    protocolVersion: 2, documentId: "restored", op, expectedRevision,
+    ...(op === "extrude_profile"
+      ? {profile: {bodyId:"analytic-rim", outer:[{type:"arc", sweepAngle: 6.28}]}}
+      : {loft: {bodyId:"analytic-roof", sections:[0,1].map(y=>({degree:1,knots:[0,0,1,1],
+        controlPoints:[{position:[0,y,0],weight:1},{position:[1,y,0],weight:1}]}))}}),
   });
   it("keeps a staged document isolated and correlates the restored Rust revision", async () => {
     const {client,respond,worker}=web();
@@ -117,20 +120,20 @@ describe("v2 checkpoint and analytic authoring transport", () => {
     expect((await read).kind).toBe("reply");
     expect(worker.postMessage).toHaveBeenCalledTimes(4);
   });
-  it("advances an analytic profile only on the matching nested Rust CAS receipt",async()=>{
+  it.each(["extrude_profile","loft_sections"] as const)("advances %s only on the matching nested Rust CAS receipt",async(op)=>{
     const {client,respond}=web();
     const opening=client.send(stage("restored"));
     respond(1,reply("restored","stage_open",4));
     expect((await opening).kind).toBe("reply");
-    const first=client.send(profile(4));
+    const first=client.send(analytic(op,4));
     const edited=(base_revision:number,revision:number)=>JSON.stringify({
       protocolVersion:2,documentId:"restored",ok:true,revision,
-      result:{op:"extrude_profile",reply:{base_revision,revision}},
+      result:{op,reply:{base_revision,revision}},
     });
     respond(2,edited(4,5));
     expect(await first).toEqual({kind:"reply",output:edited(4,5)});
-    expect(await client.send(profile(4))).toMatchObject({code:"staleRevision",uncertain:false});
-    const broken=client.send(profile(5));
+    expect(await client.send(analytic(op,4))).toMatchObject({code:"staleRevision",uncertain:false});
+    const broken=client.send(analytic(op,5));
     respond(3,edited(4,6));
     expect(await broken).toMatchObject({code:"invalidReply",uncertain:true});
     expect(await client.send(raw("restored","read",5))).toMatchObject({code:"documentQuarantined"});
