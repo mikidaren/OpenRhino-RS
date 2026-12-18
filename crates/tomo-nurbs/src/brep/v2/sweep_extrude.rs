@@ -1450,7 +1450,10 @@ fn interpolating_loft(id: BodyId, sections: &[crate::NurbsCurve], tol: f64) -> R
     for c in sections {
         compatible_sections(first, c, tol, OP)?;
     }
-    if first.domain() != (0., 1.) || first.control_points.iter().any(|p| p.weight != 1.) {
+    if first.control_points.iter().any(|p| p.weight != 1.) {
+        return weighted_interpolating_loft(id, sections, tol);
+    }
+    if first.domain() != (0., 1.) {
         return Err(unsupported(
             OP,
             "multi-section certificate needs common normalized polynomial basis",
@@ -1540,6 +1543,136 @@ fn interpolating_loft(id: BodyId, sections: &[crate::NurbsCurve], tol: f64) -> R
         tol,
     )
 }
+fn exact_mid(a: f64, b: f64) -> Option<f64> {
+    if a * 0.5 * 2. != a || b * 0.5 * 2. != b {
+        return None;
+    }
+    exact_add(a * 0.5, b * 0.5)
+}
+
+fn exact_add(a: f64, b: f64) -> Option<f64> {
+    // TwoSum preserves the residual of the real addition, including
+    // cancellation; reject an unrepresentable control rather than fit it.
+    let s = a + b;
+    let bv = s - a;
+    let residual = (a - (s - bv)) + (b - bv);
+    (s.is_finite() && residual == 0.).then_some(s)
+}
+
+const LOFT_QUADRATIC: [f64; 6] = [0., 0., 0., 1., 1., 1.];
+
+pub(super) fn validate_three_station_rational_loft(s: &crate::NurbsSurface, t: f64) -> R<()> {
+    const OP: &str = "loft";
+    tol_check(t)?;
+    let fail = || unsupported(OP, "requires a regular 3-station rational graph");
+    if (
+        s.degree_u,
+        s.num_u,
+        s.degree_v,
+        s.num_v,
+        s.control_points.len(),
+    ) != (2, 3, 2, 3, 9)
+        || s.knots_u.as_slice() != LOFT_QUADRATIC
+        || s.knots_v.as_slice() != LOFT_QUADRATIC
+    {
+        return Err(fail());
+    }
+    let mut station = [0.; 3];
+    for (j, y) in station.iter_mut().enumerate() {
+        *y = s.control_points[j].pos.y;
+    }
+    if exact_mid(station[0], station[2]) != Some(station[1])
+        || station.windows(2).any(|a| a[1] - a[0] <= t)
+    {
+        return Err(fail());
+    }
+    let cp = |i: usize, j: usize| s.control_points[i * 3 + j];
+    for i in 0..3 {
+        let w = cp(i, 0).weight;
+        if !(0.5..=1.5).contains(&w) {
+            return Err(fail());
+        }
+        for (j, y) in station.into_iter().enumerate() {
+            let p = cp(i, j);
+            if p.weight != w
+                || p.pos.y != y
+                || !finite(p.pos)
+                || maxabs(p.pos) * 128. * f64::EPSILON >= t
+                || (i < 2 && cp(i + 1, j).pos.x - p.pos.x <= t)
+            {
+                return Err(fail());
+            }
+        }
+    }
+    // Weights depend only on U. Y is the same affine V function across
+    // the width, and the positive rational U derivative is a combination
+    // of strictly forward control differences for each fixed V.
+    // Therefore Y selects one V and X selects one U on the entire patch.
+    Ok(())
+}
+
+fn weighted_interpolating_loft(
+    id: BodyId,
+    sections: &[crate::NurbsCurve],
+    t: f64,
+) -> R<BrepBodyV2> {
+    const OP: &str = "loft";
+    let fail = || {
+        unsupported(
+            OP,
+            "weighted loft needs three exactly representable quadratic stations",
+        )
+    };
+    let [a, m, z] = sections else {
+        return Err(fail());
+    };
+    if a.degree != 2 || a.control_points.len() != 3 || a.knots.as_slice() != LOFT_QUADRATIC {
+        return Err(fail());
+    }
+    let mid_component = |a: f64, m: f64, z: f64| {
+        exact_mid(a, z)
+            .and_then(|h| exact_add(2. * m, -h))
+            .ok_or_else(fail)
+    };
+    let mut net = Vec::with_capacity(9);
+    for i in 0..3 {
+        let [l, c, r] = [a, m, z].map(|s| s.control_points[i]);
+        let p = Vec3::new(
+            mid_component(l.pos.x, c.pos.x, r.pos.x)?,
+            mid_component(l.pos.y, c.pos.y, r.pos.y)?,
+            mid_component(l.pos.z, c.pos.z, r.pos.z)?,
+        );
+        net.extend([l, crate::ControlPoint::new(p, l.weight), r]);
+    }
+    let surface =
+        crate::NurbsSurface::new(2, 2, a.knots.clone(), LOFT_QUADRATIC.to_vec(), 3, 3, net)?;
+    validate_three_station_rational_loft(&surface, t)?;
+    let left = crate::brep::surface_v_curve(&surface, 0);
+    let right = crate::brep::surface_v_curve(&surface, 2);
+    let bounds = [
+        a.start_point(),
+        a.end_point(),
+        z.end_point(),
+        z.start_point(),
+    ];
+    patch(
+        id,
+        Surface3D::NurbsSurface { surface },
+        SurfaceDomain {
+            u: range(0., 1.),
+            v: range(0., 1.),
+        },
+        bounds,
+        [
+            nurbs(a.clone()),
+            nurbs(right),
+            nurbs(z.clone()),
+            nurbs(left),
+        ],
+        t,
+    )
+}
+
 fn compatible_sections(
     a: &crate::NurbsCurve,
     b: &crate::NurbsCurve,

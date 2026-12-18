@@ -60,3 +60,6 @@ mod step_d_void_tests;
 
 #[cfg(test)]
 mod step_sweep2_canopy_tests;
+
+#[cfg(test)]
+mod rational_loft_tests;

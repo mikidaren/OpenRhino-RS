@@ -1897,6 +1897,13 @@ fn rational_patch(b: &BrepBodyV2, a: &Links, fi: usize, t: f64) -> Check<()> {
         // ruling between them is affine in U because the weights match.
         // Keep the authored axes and subsequent natural-trim proof intact.
         super::sweep_extrude::validate_ruled_sections(&vs[0], &vs[1], t)?
+    } else if (s.degree_u, s.num_u, s.degree_v, s.num_v) == (2, 3, 2, 3)
+        && b.faces.len() == 1
+        && b.shells.len() == 1
+        && b.shells[0].kind == ShellKind::Open
+        && s.control_points.iter().any(|p| p.weight != 1.)
+    {
+        super::sweep_extrude::validate_three_station_rational_loft(s, t)?
     } else {
         super::sweep_extrude::validate_loft_net(s, t)?
     }
