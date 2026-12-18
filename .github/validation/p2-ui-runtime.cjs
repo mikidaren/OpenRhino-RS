@@ -1,0 +1,159 @@
+const assert=require("node:assert/strict");
+const {createHash}=require("node:crypto");
+const {createServer}=require("node:http");
+const fs=require("node:fs/promises");
+const path=require("node:path");
+const {chromium}=require(process.env.P2_PLAYWRIGHT_MODULE||"playwright");
+const [dist,out]=process.argv.slice(2).map(item=>path.resolve(item));
+const sha=bytes=>createHash("sha256").update(bytes).digest("hex");
+const mime={".html":"text/html",".js":"text/javascript",".css":"text/css",".wasm":"application/wasm",
+  ".json":"application/json",".svg":"image/svg+xml"};
+
+async function main(){
+  await fs.mkdir(out,{recursive:true});
+  const assets=(await fs.readdir(path.join(dist,"assets"))).filter(name=>/^prism_bg-.*\.wasm$/.test(name));
+  assert.equal(assets.length,1,"stock bundle includes one Rust WASM asset");
+  const wasmSha=sha(await fs.readFile(path.join(dist,"assets",assets[0])));
+  const server=createServer(async(req,res)=>{
+    const pathname=decodeURIComponent(new URL(req.url,"http://localhost").pathname);
+    const file=path.resolve(dist,"."+(pathname==="/"?"/index.html":pathname));
+    if(!file.startsWith(dist+path.sep)){res.writeHead(403).end();return;}
+    try{const bytes=await fs.readFile(file);res.writeHead(200,{"Content-Type":mime[path.extname(file)]||"application/octet-stream",
+      "Cache-Control":"no-store"}).end(bytes);}
+    catch{res.writeHead(404).end();}
+  });
+  await new Promise(resolve=>server.listen(0,"127.0.0.1",resolve));
+  const origin="http://127.0.0.1:"+server.address().port;
+  let browser;
+  const contexts=[];
+  function dump(label,tape){return fs.writeFile(path.join(out,label+".ndjson"),tape.map(v=>JSON.stringify(v)).join("\n")+"\n");}
+  async function start(label){
+    const context=await browser.newContext({viewport:{width:1400,height:1100},locale:"en-US",
+      serviceWorkers:"block",acceptDownloads:true,storageState:{cookies:[],origins:[]}});
+    const page=await context.newPage(),errors=[],wasm=[];
+    const record={label,context,page,errors,wasm};
+    contexts.push(record);
+    page.on("pageerror",e=>errors.push(String(e)));
+    page.on("response",r=>{
+      if(new URL(r.url()).pathname.endsWith(".wasm")) wasm.push(r.body().then(sha).catch(e=>String(e)));
+    });
+    await page.route("**/*",r=>r.request().url().startsWith(origin+"/")?r.continue():r.abort());
+    await page.addInitScript(()=>{
+      const NativeWorker=window.Worker;window.p2Tape=[];
+      // Passive wrapper, no writeable app refs, no synthetic geometry or Worker responses.
+      window.Worker=class extends NativeWorker{
+        constructor(url,options){
+          super(url,options);
+          this.route=String(url).includes("kernelSessionV2.worker")?"v2":
+            String(url).includes("kernelSession.worker")?"v1":undefined;
+          if(this.route)this.addEventListener("message",e=>{
+            if(typeof e.data?.output==="string")window.p2Tape.push({d:"in",route:this.route,value:JSON.parse(e.data.output)});
+          });
+        }
+        postMessage(message,...rest){
+          if(this.route&&typeof message?.input==="string")window.p2Tape.push({d:"out",route:this.route,value:JSON.parse(message.input)});
+          return super.postMessage(message,...rest);
+        }
+      };
+    });
+    await page.goto(origin,{waitUntil:"domcontentloaded"});
+    const canvas=page.locator("canvas[data-model-viewport]");
+    const input=page.getByRole("textbox",{name:"Rhino command input"});
+    await canvas.waitFor({timeout:30000});await input.waitFor();
+    const enter=async cmd=>{await input.fill(cmd);await input.press("Enter");};
+    const tape=()=>page.evaluate(()=>window.p2Tape);
+    const receive=async(op,revision,doc)=>{
+      const handle=await page.waitForFunction(({op,revision,doc})=>window.p2Tape.find(e=>e.d==="in"&&
+        e.route==="v2"&&e.value.ok&&e.value.result?.op===op&&e.value.revision===revision&&
+        (!doc||e.value.documentId===doc))?.value,{op,revision,doc},{timeout:18000});
+      return handle.jsonValue();
+    };
+    return {...record,canvas,enter,tape,receive};
+  }
+  try{
+    browser=await chromium.launch({executablePath:process.env.P2_CHROMIUM||undefined,
+      args:["--no-sandbox","--use-angle=swiftshader","--enable-unsafe-swiftshader"]});
+    const a=await start("author");
+    const wants=[["Box Width=12m Depth=12m Height=12m","box"],["Cylinder Radius=0.5m Height=1m","cylinder"],
+      ["Sphere Radius=0.75m","sphere"],["Cone Radius=0.5m Height=1.5m","cone"]];
+    let authorId,boxId,authored;
+    for(const [index,[typed,type]] of wants.entries()){
+      await a.enter(typed);
+      const reply=await a.receive("read",index+1,authorId);
+      authorId??=reply.documentId;
+      const writes=(await a.tape()).filter(e=>e.d==="out"&&e.route==="v2"&&e.value.op==="execute"&&e.value.expectedRevision===index);
+      assert.equal(writes.length,1);
+      const {command,documentId}=writes[0].value;
+      assert.equal(documentId,authorId);assert.equal(command.type,type);
+      if(index===0)boxId=command.id;
+      authored=reply.result.views;
+      assert.equal(authored.length,index+1);
+      const created=authored.find(v=>v.entityId===command.id)?.display;
+      assert.equal(created?.kind,"body");assert.equal(created.status,"ready");
+      assert.ok(created.triangleFaceIds.length);
+      console.log(JSON.stringify({phase:"authored",type,documentId,revision:index+1,bodyId:command.id}));
+    }
+    const download=a.page.waitForEvent("download",{timeout:14000});
+    await a.enter("Save");
+    const bytes=await fs.readFile(await (await download).path());
+    await fs.writeFile(path.join(out,"exact-v2.tomo3d.json"),bytes);
+    const saved=JSON.parse(bytes);
+    assert.equal(saved.schemaVersion,"tomo3d.project.kernel-session/2");
+    assert.equal(saved.kernelRevision,4);assert.equal(typeof saved.kernelCheckpoint,"string");
+    assert.deepEqual(saved.projectMetadata.meshes,[]);assert.deepEqual(saved.projectMetadata.curves,[]);
+    assert.equal((await a.receive("checkpoint",4,authorId)).result.archive,saved.kernelCheckpoint);
+    const authorTape=await a.tape();await dump("author",authorTape);
+    await a.canvas.screenshot({path:path.join(out,"author.png"),timeout:12000});
+    assert.deepEqual([...new Set(await Promise.all(a.wasm))],[wasmSha]);
+    await a.context.close();
+    console.log(JSON.stringify({phase:"saved",documentId:authorId,revision:4,sha256:sha(bytes)}));
+
+    const b=await start("cold");
+    await b.page.locator('input[aria-label="Open TOMO3D project"]').setInputFiles({
+      name:"exact-v2.tomo3d.json",mimeType:"application/json",buffer:bytes});
+    const stage=await b.receive("stage_open",4),adopted=stage.documentId;
+    assert.notEqual(adopted,authorId,"cold Open stages a fresh incarnation");
+    const request=(await b.tape()).find(e=>e.d==="out"&&e.route==="v2"&&e.value.op==="stage_open");
+    assert.equal(request.value.archive,saved.kernelCheckpoint);
+    const cold=(await b.receive("read",4,adopted)).result.views;
+    assert.deepEqual(cold,authored);
+    await b.canvas.screenshot({path:path.join(out,"cold.png"),timeout:12000});
+    console.log(JSON.stringify({phase:"reopened",authorId,documentId:adopted,revision:4,bodyCount:4}));
+
+    // The centered 12m Box encloses the small analytic bodies; its surface is nearest at screen center.
+    const rect=await b.canvas.boundingBox();
+    await b.page.mouse.click(rect.x+rect.width*.5,rect.y+rect.height*.5);
+    await b.page.getByText("Exact body selected.",{exact:true}).last().waitFor({timeout:8500});
+    await b.enter("Move Delta=0.25,0,0");
+    const moved=(await b.receive("read",5,adopted)).result.views;
+    const find=(views,id)=>views.find(v=>v.entityId===id).display;
+    const before=find(cold,boxId),after=find(moved,boxId);
+    assert.equal(after.placement.origin.x,before.placement.origin.x+.25);
+    assert.deepEqual({...after,placement:before.placement},before);
+    for(const item of cold.filter(e=>e.entityId!==boxId))assert.deepEqual(find(moved,item.entityId),item.display);
+    await b.enter("Undo");assert.deepEqual((await b.receive("read",6,adopted)).result.views,cold);
+    await b.enter("Redo");assert.deepEqual((await b.receive("read",7,adopted)).result.views,moved);
+    const tape=await b.tape();await dump("cold",tape);
+    const writes=tape.filter(e=>e.d==="out"&&e.route==="v2"&&e.value.op==="execute").map(e=>e.value);
+    assert.deepEqual(writes.map(o=>[o.documentId,o.expectedRevision,o.command.type]),
+      [[adopted,4,"move"],[adopted,5,"undo"],[adopted,6,"redo"]]);
+    assert.equal(writes[0].command.body,boxId);
+    assert.deepEqual([...authorTape,...tape].filter(e=>e.d==="out"&&e.route==="v1"&&
+      ["apply","undo","redo"].includes(e.value.op)),[]);
+    assert.deepEqual([...new Set(await Promise.all(b.wasm))],[wasmSha]);
+    assert.deepEqual(contexts.flatMap(c=>c.errors),[]);
+    console.log(JSON.stringify({phase:"complete",documentId:adopted,bodyId:boxId,revisions:[4,5,6,7],actualPick:true,wasmSha}));
+  }catch(error){
+    for(const {label,page,errors} of contexts){
+      if(page.isClosed())continue;
+      try{
+        await dump(label+"-failure",await page.evaluate(()=>window.p2Tape));
+        const text=(await page.locator("body").innerText({timeout:4000})).split("\n").slice(-90).join("\n");
+        await fs.writeFile(path.join(out,label+"-failure.txt"),[...errors,text].join("\n"));
+        await page.screenshot({path:path.join(out,label+"-failure.png"),timeout:5000});
+      }catch{}
+    }
+    throw error;
+  }finally{await browser?.close();await new Promise(resolve=>server.close(resolve));}
+}
+main().catch(e=>{console.error(e);process.exitCode=1;});

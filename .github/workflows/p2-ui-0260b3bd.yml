@@ -1,0 +1,68 @@
+name: P2 exact browser witness 0260b3bd
+
+on:
+  push:
+    branches: ["validation/p2-ui-0260b3bd"]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  exact-browser-witness:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 35
+    env:
+      CARGO_BUILD_JOBS: 2
+    steps:
+      - name: Validation-only harness
+        uses: actions/checkout@v4
+        with:
+          path: harness
+      - name: Checkout the immutable product candidate
+        uses: actions/checkout@v4
+        with:
+          ref: 0260b3bd7c1ce343aaa48e227838e7fee42fa6e6
+          path: candidate
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+      - name: Verify commit and checkout tree
+        working-directory: candidate
+        run: |
+          test "$(git rev-parse HEAD)" = "0260b3bd7c1ce343aaa48e227838e7fee42fa6e6"
+          test "$(git rev-parse 'HEAD^{tree}')" = "f7324d68c0861bf5c740a91da27860f8a773fa63"
+          test -z "$(git status --porcelain)"
+      - name: Isolated browser and stock WASM dependencies
+        shell: bash
+        run: |
+          rustup toolchain install 1.100.1 --profile minimal --target wasm32-unknown-unknown
+          echo "RUSTUP_TOOLCHAIN=1.100.1" >> "$GITHUB_ENV"
+          cargo +1.100.1 install wasm-bindgen-cli --version 0.2.130 --locked
+          wasm-bindgen --version
+          npm install --no-audit --no-fund --prefix "$RUNNER_TEMP/p2-browser-tools" playwright@1.56.1
+          "$RUNNER_TEMP/p2-browser-tools/node_modules/.bin/playwright" install --with-deps chromium
+          echo "P2_PLAYWRIGHT_MODULE=$RUNNER_TEMP/p2-browser-tools/node_modules/playwright" >> "$GITHUB_ENV"
+      - name: Build and verify the unchanged production candidate
+        working-directory: candidate/apps/desktop
+        shell: bash
+        run: |
+          set -o pipefail
+          mkdir -p "$GITHUB_WORKSPACE/p2-evidence"
+          npm ci --no-audit --no-fund
+          npm run build | tee "$GITHUB_WORKSPACE/p2-evidence/build.log"
+          node scripts/build-kernel.mjs --verify-dist | tee "$GITHUB_WORKSPACE/p2-evidence/stock-verifier.log"
+          sha256sum src/api/generated/prism_bg.wasm dist/assets/prism_bg-*.wasm | tee "$GITHUB_WORKSPACE/p2-evidence/wasm.sha256"
+      - name: Stock Chromium user flow through the real Worker
+        shell: bash
+        run: |
+          set -o pipefail
+          node --check harness/.github/validation/p2-ui-runtime.cjs
+          node harness/.github/validation/p2-ui-runtime.cjs "$GITHUB_WORKSPACE/candidate/apps/desktop/dist" "$GITHUB_WORKSPACE/p2-evidence" | tee "$GITHUB_WORKSPACE/p2-evidence/runtime.log"
+      - name: Retain read-only evidence and failure snapshot
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: p2-0260b3bd-browser-witness
+          path: p2-evidence
+          if-no-files-found: warn
