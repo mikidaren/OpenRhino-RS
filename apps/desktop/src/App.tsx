@@ -2,7 +2,7 @@ import {prepareExactAiActionV2,type AiExactBoxMetresV2} from "./ai/exactAiAction
 import { isExactPrimitiveV2,type ExactPrimitiveNameV2 } from "./app/exactPrimitiveV2";
 import { exactSaveBlockedByOwnerV2,createExactAppSessionV2,runExactAppPrimitiveV2,executeExactAppCommandV2,importExactAppStepV2,importExactAppSkpV2,isExactAppTypedTransformV2,armExactSketchPullV2 } from "./app/exactAppSessionV2";
 import { decodeKernelSessionProjectV2,type ColdKernelOpenV2 } from "./app/kernelSessionProjectHostV2";
-import { bindKernelViewportV2 } from "./app/kernelViewportV2"; import { bindExactSubobjectEditV2 } from "./app/exactSubobjectEditV2"; import { useExactContourV2 } from "./app/exactContourAppV2";
+import { bindKernelViewportV2 } from "./app/kernelViewportV2"; import { bindExactSubobjectEditV2 } from "./app/exactSubobjectEditV2"; import { useExactContourV2 } from "./app/exactContourAppV2"; import {useExactMoveAppToolV2} from "./app/exactMoveAppToolV2";
 import type { KernelDisplayPickV2 } from "./app/kernelReadProjectionV2";
 import type { ExtrudeSelection } from "./ai/selectedExactExtrudeIntent";
 import { lazyCanonicalAuthoring } from "./app/rhino/lazyCanonicalAuthoring";
@@ -3009,8 +3009,8 @@ export default function App() {
   }>();
   const cancelInteractiveSession = useCallback(
     (message = "Command canceled.", preserveSelection=false) => {
-      submitExactPick.current=null; exactContourCancel.current?.(); if (!interactiveSessionRef.current) return;
-      if (interactiveSessionRef.current.cellPostSelect && !preserveSelection) {
+      const previous=interactiveSessionRef.current; submitExactPick.current=null; exactContourCancel.current?.(); exactMoveCancel.current?.(); if(!previous)return;
+      if (previous.cellPostSelect && !preserveSelection) {
         selectedMeshIdsRef.current = []; setSelectedMeshIds([]);
         selectedCurveIdsRef.current = []; setSelectedCurveIds([]);
       }
@@ -3126,7 +3126,7 @@ export default function App() {
       viewport:viewportInteractionGeneration(),sources};
   }, [documentStore]);
 
-  const submitExactPick=useRef<((p:NonNullable<SessionStepOutcome["exactPrimitiveV2"]>)=>Promise<void>) | null>(null),exactContourCancel=useRef<()=>void>();
+  const submitExactPick=useRef<((p:NonNullable<SessionStepOutcome["exactPrimitiveV2"]>)=>Promise<void>) | null>(null),exactContourCancel=useRef<()=>void>(),exactMoveCancel=useRef<()=>void>();
   const applyInteractiveOutcome = useCallback(
     (outcome: SessionStepOutcome, edgeReceipt?:SuperLineEdgeReceipt,rimReceipt?:PencilSurfaceRimHit) => {
       if (outcome.exactPrimitiveV2) {
@@ -3747,11 +3747,12 @@ export default function App() {
       `Placed local component “${placement.lease.label}”. One Undo restores the previous model.`);
   },[allMeshesNow,commit,documentStore,lang,log,readLocalComponentWorkspace]);
 
+  const exactMove=useExactMoveAppToolV2({read:()=>{const owner=exactV2.active(),lease=exactV2.current(),selection=selectionV2.current;return owner&&lease&&selection&&viewV2&&viewportInteractionProfile()==="rhino"&&layoutModeRef.current!=="blueprint"&&viewportLayoutRef.current==="single"&&cameraPresetRef.current==="perspective"&&!clippingPlaneRef.current.enabled&&!clippingSectionsRef.current.some(s=>s.enabled)&&!groupEditCtxRef.current?{binding:viewV2,selection,frame:{...lease,owner,cplane:cplaneRef.current,viewportGeneration:viewportInteractionGeneration()},units:rhinoOptionsRef.current.units}:undefined;},readSession:()=>interactiveSessionRef.current,setSession:next=>{interactiveSessionRef.current=next;setInteractiveSession(next);if(next)setLastCommand(next.commandName);},observe:fn=>documentStore.subscribe(fn),execute:(lease,command)=>exactV2.active()?.controller.execute(lease,command)??Promise.resolve({kind:"rejected",code:"ownerUnavailable"}),report:log}); exactMoveCancel.current=exactMove.cancel;
   const handleInteractivePoint = useCallback(
-    (point: Pt, snap?:unknown, curveId?:string) => {
+    (point: Pt, snap?:unknown, curveId?:string,source?:import("./types/blueprint").InteractiveViewportPointSource) => {
       const session = interactiveSessionRef.current;
       if (!session) return;
-      if(session.commandName==="ExtrudeContour"){exactContour.pick(point,snap as {point:Pt}|null|undefined);return;} if(session.commandName==="ComponentInsert"){finishLocalComponent(session,point);return;}
+      if(session.viewportPointFrame){void exactMove.point(point,source);return;} if(session.commandName==="ExtrudeContour"){exactContour.pick(point,snap as {point:Pt}|null|undefined);return;} if(session.commandName==="ComponentInsert"){finishLocalComponent(session,point);return;}
       if (session.chamferPick || session.filletPick) {
         const line = sceneCurvesRef.current.find(c=>c.id===curveId);
         const pick = session.chamferPick ? pickChamferLine : pickFilletLine;
@@ -3764,9 +3765,8 @@ export default function App() {
         pencil?.pencilEdge,isRectanglePencilRimHit(pencil?.pencilRim)?pencil.pencilRim:undefined,
       );
     },
-    [allMeshesNow, applyInteractiveOutcome, exactContour.pick, finishLocalComponent],
+    [allMeshesNow, applyInteractiveOutcome, exactContour.pick, exactMove, finishLocalComponent],
   );
-
   const getSketchMoveScope = useCallback(() => ({
     document: documentStore.session, revision: documentStore.revision, viewport: viewportInteractionGeneration(),
   }), [documentStore]);
@@ -3785,7 +3785,7 @@ export default function App() {
     (raw: string) => {
       const session = interactiveSessionRef.current;
       if (!session) return;
-      if(session.commandName==="ExtrudeContour"){log("info","ExtrudeContour: use the contour controls to set height and finish.");return;} if(session.commandName==="ComponentInsert"){
+      if(session.viewportPointFrame){log("info","Move: pick two points in the viewport, or press Esc.");return;} if(session.commandName==="ExtrudeContour"){log("info","ExtrudeContour: use the contour controls to set height and finish.");return;} if(session.commandName==="ComponentInsert"){
         log("info",lang==="zh-CN"?"请在视口拾取组件插入点，或按 Esc 取消。":"Click the insertion point in the viewport, or press Esc to cancel.");
         return;
       }
@@ -3821,7 +3821,7 @@ export default function App() {
   const handleInteractiveOptionClick = useCallback(
     (key: string) => {
       const session = interactiveSessionRef.current;
-      if (!session) return;
+      if (!session||session.viewportPointFrame) return;
       const actualKey =
         Object.keys(session.options).find((k) => k.toLowerCase() === key.toLowerCase()) ?? key;
       const current = session.options[actualKey];
@@ -3849,7 +3849,7 @@ export default function App() {
 
   const finishInteractive = useCallback(() => {
     const session = interactiveSessionRef.current;
-    if (!session||session.commandName==="ExtrudeContour")return;
+    if (!session||session.viewportPointFrame||session.commandName==="ExtrudeContour")return;
     applyInteractiveOutcome(finishInteractiveSession(session, activeLayerRef.current));
   }, [applyInteractiveOutcome]);
 
@@ -9071,7 +9071,7 @@ export default function App() {
   // point picker has not committed anything and does not block Save.
   const executeParsed = useCallback(async (parsed: ParsedCommand, ownsAiSession?: () => boolean): Promise<void> => {
     if (ownsAiSession?.() === false) return;
-    const name=parsed.spec.name,raw=parsed.rawArgs,locked=exactV2.locked(); if(name==="ExtrudeContour")return exactContour.start(raw,!!parsed.inMacro||!!ownsAiSession); if(isExactPrimitiveV2(name))return runExactPrimitiveV2(name,raw,!!parsed.inMacro||!!ownsAiSession,ownsAiSession).then(()=>{});
+    const name=parsed.spec.name,raw=parsed.rawArgs,locked=exactV2.locked(); if(locked&&name==="Move"&&!raw.trim()&&!parsed.inMacro&&!ownsAiSession&&viewportInteractionProfile()==="rhino")return exactMove.start(); if(name==="ExtrudeContour")return exactContour.start(raw,!!parsed.inMacro||!!ownsAiSession); if(isExactPrimitiveV2(name))return runExactPrimitiveV2(name,raw,!!parsed.inMacro||!!ownsAiSession,ownsAiSession).then(()=>{});
     if(locked&&name==="SelNone"){handleClearSubObject();selectedMeshIdsRef.current=[];selectedCurveIdsRef.current=[];setSelectedMeshIds([]);setSelectedCurveIds([]);return;}
     if((locked||isExactJsonCommandDraft(name+" "+raw))&&await executeExactAppCommandV2(exactV2,exactEligible,name,raw,rhinoOptionsRef.current.units,viewV2,selectionV2.current,projectNameRef.current,log,ownsAiSession,()=>uid("body"),()=>selectionV2.current))return;
     if (!parsed.hasExplicitArgs || !PRIMITIVE_KINDS[parsed.spec.name]) return executeParsedBody(parsed, undefined, ownsAiSession);
@@ -9079,7 +9079,7 @@ export default function App() {
     pendingExplicitEdits.current.add(edit);
     try { await executeParsedBody(parsed, edit, ownsAiSession); }
     finally { pendingExplicitEdits.current.delete(edit); }
-  }, [documentStore, exactContour.start, exactEligible, exactV2, executeParsedBody, handleClearSubObject, log, runExactPrimitiveV2, viewV2]);
+  }, [documentStore, exactContour.start, exactMove, exactEligible, exactV2, executeParsedBody, handleClearSubObject, log, runExactPrimitiveV2, viewV2]);
 
   /* Aid toggles need a stable definition before executeParsed's closure above
      re-renders; function declaration via const below is assigned each render

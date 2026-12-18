@@ -48,7 +48,7 @@ import type {
   GumballTransformDelta,
   HeatmapMetadata,
   InteractivePreview,
-  InteractiveSessionState,
+  InteractiveSessionState, InteractiveViewportPointSource,
   ModelingAids,
   RhinoOptionsState,
   SnapHit,
@@ -335,7 +335,7 @@ export interface Viewport3DProps {
   language?: "en" | "zh-CN";
   interactiveSession?: InteractiveSessionState | null;
   interactivePreview?: InteractivePreview | null;
-  onViewportPickPoint?: (point: [number, number, number], snap: SnapHit | null, curveId?: string) => void;
+  onViewportPickPoint?: (point: [number, number, number], snap: SnapHit | null, curveId?: string, source?:InteractiveViewportPointSource) => void;
   onViewportHoverPoint?: (point: [number, number, number], snap: SnapHit | null) => void;
   onInteractiveFinish?: () => void;
   onInteractiveCancel?: () => void;
@@ -4779,7 +4779,9 @@ export default function Viewport3D({
           }
           if (down.facePlane !== sessionRef.current?.facePlane) return;
           const cachedPick = lastHoverPickRef.current;
-          const drawingPlane = sessionRef.current?.centerArcPlane ?? sessionRef.current?.rectanglePlane;
+          const currentPointSession=sessionRef.current, pointFrame=currentPointSession?.viewportPointFrame;
+          if((pointFrame||down.sessionAtDown?.viewportPointFrame)&&(!pointFrame||down.sessionAtDown!==currentPointSession||down.pane!==pointFrame.preset||paneAtClient(e.clientX,e.clientY)!==down.pane||layoutRef.current!=="single"||cplaneRef.current!==pointFrame.plane))return;
+          const drawingPlane = pointFrame?.plane ?? currentPointSession?.centerArcPlane ?? currentPointSession?.rectanglePlane;
           if ((drawingPlane || down.sessionAtDown?.centerArcPlane || down.sessionAtDown?.rectanglePlane) &&
               down.sessionAtDown !== sessionRef.current) return;
           const componentPick = sessionRef.current?.commandName==="ComponentInsert" ||
@@ -4837,7 +4839,7 @@ export default function Viewport3D({
             // point elsewhere; that no longer authorizes a topological split.
             const receiptMatches=snap?.pencilEdge?.point.every((n,i)=>n===computed.point[i]);
             cb.onViewportPickPoint?.(computed.point,snap?.pencilEdge && !receiptMatches
-              ? {...snap,pencilEdge:undefined} : snap);
+              ? {...snap,pencilEdge:undefined} : snap,undefined,pointFrame&&currentPointSession?{session:currentPointSession,frame:pointFrame,generation:down.interactionGeneration}:undefined);
           }
         }
         return;
