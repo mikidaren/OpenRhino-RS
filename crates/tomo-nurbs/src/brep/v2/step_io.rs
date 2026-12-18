@@ -1068,6 +1068,10 @@ enum StepTrim2d {
         anchor: [f64; 2],
         axis: usize,
     },
+    ConeLine {
+        anchor: [f64; 2],
+        axis: usize,
+    },
     PlanarCircle {
         center: [f64; 2],
         radius: f64,
@@ -1504,33 +1508,67 @@ fn read_pcurve(d: &Data, id: u64, scale: f64, panels: &BTreeSet<u64>) -> R<(u64,
         ));
     }
     let surf_kind = d.get(surf)?;
+    let conical = surf_kind.is("CONICAL_SURFACE");
     check(
         surf_kind.is("PLANE")
             || surf_kind.is("CYLINDRICAL_SURFACE")
+            || conical
             || surf_kind.is("SURFACE_OF_LINEAR_EXTRUSION"),
         "unsupported explicit chart support",
     )?;
     let item = parametric_item(d, pc[2].id()?)?;
     let cv = d.get(item)?;
-    let result = if surf_kind.is("CYLINDRICAL_SURFACE") {
+    let result = if surf_kind.is("CYLINDRICAL_SURFACE") || conical {
+        if conical {
+            let support = d.args(surf, "CONICAL_SURFACE", 4)?;
+            let slope = support[3].real()?;
+            check(
+                support[2].real()? == 0. && slope > 0. && slope < std::f64::consts::FRAC_PI_2,
+                "conical pcurve requires an apex-based cone with a finite positive semi-angle",
+            )?;
+        }
         let a = cv.args("LINE", 3)?;
         let [u, v] = pair(d, a[1].id()?, "CARTESIAN_POINT")?;
         let vector = d.args(a[2].id()?, "VECTOR", 3)?;
-        check(
-            vector[2].real()? == 1.,
-            "cylindrical pcurve requires native positive unit parameter speed",
-        )?;
+        let speed = vector[2].real()?;
+        if conical {
+            // The only conical use is .CURVE_3D. with an unbounded UV
+            // support line. A positive speed fixes sense, not its locus.
+            check(
+                speed.is_finite() && speed > 0.,
+                "conical pcurve needs finite positive speed",
+            )?;
+        } else {
+            check(
+                speed == 1.,
+                "cylindrical pcurve requires native positive unit parameter speed",
+            )?;
+        }
         let q = pair(d, vector[1].id()?, "DIRECTION")?;
         let axis = if q[0] > 0. && q[1] == 0. {
             0
         } else if q[1] > 0. && q[0] == 0. {
             1
         } else {
-            return Err(err("expected axis-aligned positive cylindrical pcurve"));
+            return Err(err(if conical {
+                "expected axis-aligned positive conical pcurve"
+            } else {
+                "expected axis-aligned positive cylindrical pcurve"
+            }));
         };
-        StepTrim2d::CylinderLine {
-            anchor: [u, v * scale],
-            axis,
+        if conical {
+            // ISO 10303-42 V is axial length: P = C + V*n +
+            // V*tan(semi_angle)*(cos(U)*x + sin(U)*y) at the apex.
+            // Do not substitute length along the inclined generatrix.
+            StepTrim2d::ConeLine {
+                anchor: [u, v * scale],
+                axis,
+            }
+        } else {
+            StepTrim2d::CylinderLine {
+                anchor: [u, v * scale],
+                axis,
+            }
         }
     } else if surf_kind.is("SURFACE_OF_LINEAR_EXTRUSION") {
         // U is radians and V is a dimensionless displacement multiplier.
@@ -1595,6 +1633,55 @@ fn analytic_trim_matches(
                 (end, start)
             };
             q[1] > p[1]
+                && (anchor[0] - p[0]).abs() <= 1e-11
+                && (anchor[0] - p[0]).abs() * radius <= 1e-9
+                && chart_length_close(anchor[1], p[1])
+                && e.domain == UNIT
+        }
+        (
+            StepTrim2d::ConeLine { anchor, axis },
+            PCurve2D::Line { start, end, .. },
+            Curve3D::Circle { .. },
+            Surface3D::Cone { semi_angle, .. },
+        ) if *axis == 0 && start[1] == end[1] => {
+            let p = if dir == Orientation::Forward {
+                start
+            } else {
+                end
+            };
+            let slope = semi_angle.tan();
+            let radius = p[1] * slope;
+            let du = (anchor[0] - p[0]).abs().next_up();
+            let dv = (anchor[1] - p[1]).abs().next_up();
+            // A constant V change shifts both the axial position and radius.
+            // The sum of the separate distance bounds must fit the budget;
+            // a shallow cone can amplify a final-digit axial discrepancy.
+            let angular = (du * radius.next_up()).next_up();
+            let slanted = (dv * (1. + slope.abs().next_up()).next_up()).next_up();
+            radius.is_finite()
+                && radius > 0.
+                && (anchor[0] - p[0]).abs() <= 1e-11
+                && (angular + slanted).next_up() <= 1e-9
+                && chart_length_close(anchor[1], p[1])
+        }
+        (
+            StepTrim2d::ConeLine { anchor, axis },
+            PCurve2D::Line { start, end, .. },
+            Curve3D::Line { .. },
+            Surface3D::Cone { semi_angle, .. },
+        ) if *axis == 1 && start[0] == end[0] => {
+            let (p, q) = if dir == Orientation::Forward {
+                (start, end)
+            } else {
+                (end, start)
+            };
+            // U agreement must hold at the largest radius, not just
+            // at the coincident apex where every meridian meets.
+            let radius = q[1] * semi_angle.tan();
+            p[1] == 0.
+                && q[1] > p[1]
+                && radius.is_finite()
+                && radius > 0.
                 && (anchor[0] - p[0]).abs() <= 1e-11
                 && (anchor[0] - p[0]).abs() * radius <= 1e-9
                 && chart_length_close(anchor[1], p[1])
@@ -2226,14 +2313,17 @@ pub fn read_step(text: &str) -> R<BrepBodyV2> {
                 let mut finite_count = 0;
                 let mut sweep_trim_count = 0;
                 let mut strip_count = 0;
-                let mut all_cylinder = true;
+                let mut all_axial = true;
+                let mut has_cone = false;
                 let mut masters = Vec::new();
                 for id in pcs {
                     check(associated_ids.insert(id), "reused pcurve reference")?;
                     let (surface, mut actual) = read_pcurve(&d, id, scale, &panels)?;
                     let strip = matches!(&actual, StepTrim2d::RuledIso { .. });
                     strip_count += usize::from(strip);
-                    let cylindrical = matches!(&actual, StepTrim2d::CylinderLine { .. });
+                    let conical = matches!(&actual, StepTrim2d::ConeLine { .. });
+                    let axial = conical || matches!(&actual, StepTrim2d::CylinderLine { .. });
+                    has_cone |= conical;
                     let finite = matches!(&actual, StepTrim2d::FiniteArc { .. });
                     let sweep = matches!(&actual, StepTrim2d::SweepLine { .. });
                     let analytic =
@@ -2269,9 +2359,9 @@ pub fn read_step(text: &str) -> R<BrepBodyV2> {
                     }
                     sweep_trim_count += usize::from(sweep);
                     finite_count += usize::from(finite);
-                    masters.push(cylindrical);
+                    masters.push(axial);
                     analytic_count += usize::from(analytic);
-                    all_cylinder &= cylindrical;
+                    all_axial &= axial;
                     groups.insert(surface);
                     explicit.entry((i, surface)).or_default().push(actual);
                 }
@@ -2320,11 +2410,11 @@ pub fn read_step(text: &str) -> R<BrepBodyV2> {
                     check(
                         analytic_count == 2
                             && (if seam {
-                                groups.len() == 1 && all_cylinder
+                                groups.len() == 1 && all_axial
                             } else {
                                 groups.len() == 2 && masters.iter().filter(|&&x| x).count() == 1
                             }),
-                        "expected one cylindrical seam or exactly one axial ring/cap pair",
+                        "expected one cylindrical/conical seam or exactly one axial ring/cap pair",
                     )?;
                     analytic_edges.insert(i);
                 } else {
@@ -2337,8 +2427,8 @@ pub fn read_step(text: &str) -> R<BrepBodyV2> {
                 check(
                     match master {
                         ".CURVE_3D." => true,
-                        ".PCURVE_S1." => masters.first() == Some(&true),
-                        ".PCURVE_S2." => masters.get(1) == Some(&true),
+                        ".PCURVE_S1." => !has_cone && masters.first() == Some(&true),
+                        ".PCURVE_S2." => !has_cone && masters.get(1) == Some(&true),
                         _ => false,
                     },
                     "unsupported pcurve master parameterization",
@@ -2786,9 +2876,9 @@ pub fn read_step(text: &str) -> R<BrepBodyV2> {
                         explicit.remove(&key);
                         value
                     } else {
-                        // The full closed cylindrical patch has a unique
-                        // directed UV rectangle. Its incident cap rings fix
-                        // the top/bottom corners; the two uses of the same
+                        // A closed cylindrical or apex-conical patch has
+                        // a unique directed UV rectangle. Its axial limits
+                        // fix the corners; the two uses of the same
                         // generator must occupy opposite chart boundaries.
                         // Never assign the seam by association-list order.
                         let expected = trim(&surface, e, orientation, face_sense)?;
@@ -3166,6 +3256,136 @@ pub fn write_step(body: &BrepBodyV2, schema: StepSchema) -> R<String> {
         "persistent IDs, curve parameters, placement or trims cannot be represented losslessly in this STEP profile")?;
     Ok(s)
 }
+// The validated apex cone's collapsed v=0 side has no model edge. Persist
+// two axial charts on its one actual generator, and conical/planar charts
+// on its one actual circular rim. No chart is created from face order.
+fn write_apex_cone_charts<'a>(
+    w: &mut Writer,
+    body: &'a BrepBodyV2,
+    surfaces: &mut HashMap<&'a FaceId, u64>,
+    edge_pcs: &mut HashMap<&'a EdgeId, Vec<u64>>,
+) -> R<Option<EdgeId>> {
+    let ([shell], [a, b]) = (body.shells.as_slice(), body.faces.as_slice()) else {
+        return Ok(None);
+    };
+    let (skin, cap) = match (&a.surface, &b.surface) {
+        (Surface3D::Cone { .. }, Surface3D::Plane { .. }) => (a, b),
+        (Surface3D::Plane { .. }, Surface3D::Cone { .. }) => (b, a),
+        _ => return Ok(None),
+    };
+    if shell.kind != ShellKind::Outer
+        || (
+            body.vertices.len(),
+            body.edges.len(),
+            body.loops.len(),
+            body.coedges.len(),
+        ) != (2, 2, 2, 4)
+        || skin.domain.u.min != 0.
+        || skin.domain.u.max != TURN
+        || skin.domain.v.min != 0.
+    {
+        return Ok(None);
+    }
+    super::validate::validate(body, 1e-9)?;
+    let ctx = w.put("(GEOMETRIC_REPRESENTATION_CONTEXT(2)PARAMETRIC_REPRESENTATION_CONTEXT()REPRESENTATION_CONTEXT('','2D'))");
+    let mut seam: Option<&EdgeId> = None;
+    let mut rim: Option<&EdgeId> = None;
+    for f in [skin, cap] {
+        let on_cone = f.id == skin.id;
+        let support = surface_entity(w, &f.surface, false, false, false)?;
+        surfaces.insert(&f.id, support);
+        let l = body
+            .loops
+            .iter()
+            .find(|l| Some(&l.id) == f.outer_loop.as_ref())
+            .ok_or_else(|| err("missing cone face loop"))?;
+        for id in &l.coedges {
+            let c = body
+                .coedges
+                .iter()
+                .find(|c| &c.id == id)
+                .ok_or_else(|| err("missing cone coedge"))?;
+            let e = body
+                .edges
+                .iter()
+                .find(|e| e.id == c.edge)
+                .ok_or_else(|| err("missing cone edge"))?;
+            check(
+                trim(&f.surface, e, c.orientation, f.orientation)? == c.pcurve,
+                "cone chart cannot be represented without changing the native trim",
+            )?;
+            let item = match (&c.pcurve, &e.curve, on_cone) {
+                (PCurve2D::Line { start, end, domain }, edge, true) => {
+                    check(*domain == UNIT, "foreign conical chart parameter domain")?;
+                    let (p, q) = if c.orientation == Orientation::Forward {
+                        (*start, *end)
+                    } else {
+                        (*end, *start)
+                    };
+                    let (axis, expected) = match edge {
+                        Curve3D::Line { .. } => {
+                            check(
+                                p[0] == q[0] && p[1] == 0. && q[1] == skin.domain.v.max,
+                                "invalid conical seam chart",
+                            )?;
+                            ("0.,1.", &mut seam)
+                        }
+                        Curve3D::Circle { .. } => {
+                            check(
+                                p[0] == 0. && q[0] == TURN && p[1] == q[1],
+                                "invalid conical rim chart",
+                            )?;
+                            ("1.,0.", &mut rim)
+                        }
+                        _ => return Err(err("unsupported cone boundary support")),
+                    };
+                    check(
+                        (*expected).is_none_or(|id| id == &e.id),
+                        "inconsistent cone edge ownership",
+                    )?;
+                    *expected = Some(&e.id);
+                    // V is axial length in the writer's metre context. The
+                    // 2D parameter curve is an unbounded positive unit LINE;
+                    // the actual 3D edge and cap determine its finite domain.
+                    let pt = w.put(format!(
+                        "CARTESIAN_POINT('',({},{}))",
+                        real(p[0]),
+                        real(p[1])
+                    ));
+                    let direction = w.put(format!("DIRECTION('',({axis}))"));
+                    let vector = w.put(format!("VECTOR('',#{direction},1.)"));
+                    w.put(format!("LINE('',#{pt},#{vector})"))
+                }
+                (PCurve2D::Arc { center, radius, .. }, Curve3D::Circle { .. }, false) => {
+                    check(rim == Some(&e.id), "cone cap does not own the conical rim")?;
+                    let pt = w.put(format!(
+                        "CARTESIAN_POINT('',({},{}))",
+                        real(center[0]),
+                        real(center[1])
+                    ));
+                    let direction = w.put("DIRECTION('',(1.,0.))");
+                    let frame = w.put(format!("AXIS2_PLACEMENT_2D('',#{pt},#{direction})"));
+                    w.put(format!("CIRCLE('',#{frame},{})", real(*radius)))
+                }
+                _ => return Err(err("unsupported cone chart ownership")),
+            };
+            let def = w.put(format!("DEFINITIONAL_REPRESENTATION('',(#{item}),#{ctx})"));
+            let chart = w.put(format!("PCURVE('',#{support},#{def})"));
+            edge_pcs.entry(&e.id).or_default().push(chart);
+        }
+    }
+    let seam = seam.ok_or_else(|| err("missing conical seam"))?;
+    let rim = rim.ok_or_else(|| err("missing conical rim"))?;
+    check(
+        seam != rim
+            && [seam, rim]
+                .into_iter()
+                .all(|id| edge_pcs.get(id).is_some_and(|p| p.len() == 2)),
+        "cone seam and rim each require two actual chart uses",
+    )?;
+    Ok(Some((*seam).clone()))
+}
+
 fn encode_step(body: &BrepBodyV2, schema: StepSchema) -> R<String> {
     let [shell] = &body.shells[..] else {
         return Err(err("exactly one outer shell required"));
@@ -3275,6 +3495,7 @@ fn encode_step(body: &BrepBodyV2, schema: StepSchema) -> R<String> {
     } else {
         HashMap::new()
     };
+    let cone_seam = write_apex_cone_charts(&mut w, body, &mut pre_surfaces, &mut edge_pcs)?;
     let mut rounded_cap_lines = BTreeSet::new();
     if (has_arc && revolution.is_none())
         || body
@@ -3599,10 +3820,12 @@ fn encode_step(body: &BrepBodyV2, schema: StepSchema) -> R<String> {
                 (1..=2).contains(&pcs.len()),
                 "unsupported pcurve multiplicity",
             )?;
-            w.put(format!(
-                "SURFACE_CURVE('',#{line},({}),.CURVE_3D.)",
-                refs(&pcs)
-            ))
+            let kind = if cone_seam.as_ref() == Some(&e.id) {
+                "SEAM_CURVE"
+            } else {
+                "SURFACE_CURVE"
+            };
+            w.put(format!("{kind}('',#{line},({}),.CURVE_3D.)", refs(&pcs)))
         } else {
             line
         };
@@ -3788,3 +4011,7 @@ mod capsule_mixed_reader_tests;
 #[cfg(test)]
 #[path = "step_blind_well_mapped_tests.rs"]
 mod blind_well_mapped_tests;
+
+#[cfg(test)]
+#[path = "step_apex_cone_seam_tests.rs"]
+mod apex_cone_seam_tests;
