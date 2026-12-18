@@ -10,6 +10,9 @@ use super::*;
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 use tomo_geom::{Plane, Vec3};
 
+#[path = "step_revolution.rs"]
+mod revolution;
+
 type R<T> = Result<T, BrepV2Error>;
 fn err(s: impl Into<String>) -> BrepV2Error {
     BrepV2Error::UnsupportedInterchange(s.into())
@@ -1388,17 +1391,8 @@ fn swept_support(
     })
 }
 
-fn read_pcurve(d: &Data, id: u64, scale: f64) -> R<(u64, StepTrim2d)> {
-    let pc = d.args(id, "PCURVE", 3)?;
-    let surf = pc[1].id()?;
-    let surf_kind = d.get(surf)?;
-    check(
-        surf_kind.is("PLANE")
-            || surf_kind.is("CYLINDRICAL_SURFACE")
-            || surf_kind.is("SURFACE_OF_LINEAR_EXTRUSION"),
-        "unsupported explicit chart support",
-    )?;
-    let rep = d.args(pc[2].id()?, "DEFINITIONAL_REPRESENTATION", 3)?;
+fn parametric_item(d: &Data, id: u64) -> R<u64> {
+    let rep = d.args(id, "DEFINITIONAL_REPRESENTATION", 3)?;
     let items = rep[1].refs()?;
     check(
         items.len() == 1,
@@ -1417,7 +1411,21 @@ fn read_pcurve(d: &Data, id: u64, scale: f64) -> R<(u64, StepTrim2d)> {
         parts(ctx, "GEOMETRIC_REPRESENTATION_CONTEXT", 1)?[0].atom()? == "2",
         "expected 2D parametric context",
     )?;
-    let cv = d.get(items[0])?;
+    Ok(items[0])
+}
+
+fn read_pcurve(d: &Data, id: u64, scale: f64) -> R<(u64, StepTrim2d)> {
+    let pc = d.args(id, "PCURVE", 3)?;
+    let surf = pc[1].id()?;
+    let surf_kind = d.get(surf)?;
+    check(
+        surf_kind.is("PLANE")
+            || surf_kind.is("CYLINDRICAL_SURFACE")
+            || surf_kind.is("SURFACE_OF_LINEAR_EXTRUSION"),
+        "unsupported explicit chart support",
+    )?;
+    let item = parametric_item(d, pc[2].id()?)?;
+    let cv = d.get(item)?;
     let result = if surf_kind.is("CYLINDRICAL_SURFACE") {
         let a = cv.args("LINE", 3)?;
         let [u, v] = pair(d, a[1].id()?, "CARTESIAN_POINT")?;
@@ -1440,13 +1448,13 @@ fn read_pcurve(d: &Data, id: u64, scale: f64) -> R<(u64, StepTrim2d)> {
         }
     } else if surf_kind.is("SURFACE_OF_LINEAR_EXTRUSION") {
         // U is radians and V is a dimensionless displacement multiplier.
-        let (start, end) = chart_line(d, items[0])?;
+        let (start, end) = chart_line(d, item)?;
         StepTrim2d::SweepLine { start, end }
     } else if cv.is("CIRCLE") {
-        let (center, radius) = chart_circle(d, items[0], scale)?;
+        let (center, radius) = chart_circle(d, item, scale)?;
         StepTrim2d::PlanarCircle { center, radius }
     } else if cv.is("TRIMMED_CURVE") {
-        let (basis, angles, reverse_basis) = directed_arc(d, items[0])?;
+        let (basis, angles, reverse_basis) = directed_arc(d, item)?;
         let (center, radius) = chart_circle(d, basis, scale)?;
         StepTrim2d::FiniteArc {
             center,
@@ -1455,7 +1463,7 @@ fn read_pcurve(d: &Data, id: u64, scale: f64) -> R<(u64, StepTrim2d)> {
             reverse_basis,
         }
     } else {
-        StepTrim2d::Spline(spline_curve(d, items[0], scale, true)?)
+        StepTrim2d::Spline(spline_curve(d, item, scale, true)?)
     };
     Ok((surf, result))
 }
@@ -1992,6 +2000,16 @@ pub fn read_step(text: &str) -> R<BrepBodyV2> {
         a[1].id()?
     };
     let shell = d.args(shell_id, shell_kind, 2)?;
+    if d.0.values().any(|v| v.is("SURFACE_OF_REVOLUTION")) {
+        check(open, "revolved STEP support requires an open shell")?;
+        let placement = certify_single_representation(&d, scale, rep_kind, open)?;
+        return revolution::read(&d, scale, shell_id, BodyId(name(&a[0], solid)?), placement);
+    }
+    check(
+        !d.0.values().any(|v| v.is("SEAM_EDGE")),
+        "SEAM_EDGE requires the supported revolution profile",
+    )?;
+
     let mut body = BrepBodyV2 {
         schema: BrepSchemaV2::V2,
         id: BodyId(name(&a[0], solid)?),
@@ -2969,6 +2987,16 @@ fn encode_step(body: &BrepBodyV2, schema: StepSchema) -> R<String> {
     }
     // No entities are constructed until the supported profile is established.
     let mut w = Writer { entities: vec![] };
+    let revolution = if body
+        .faces
+        .iter()
+        .any(|f| matches!(f.surface, Surface3D::RevolvedSurface { .. }))
+    {
+        Some(revolution::prepare(&mut w, body)?)
+    } else {
+        None
+    };
+
     let mut vs = HashMap::new();
     let mut es = HashMap::new();
     let mut cs = HashMap::new();
@@ -3283,10 +3311,27 @@ fn encode_step(body: &BrepBodyV2, schema: StepSchema) -> R<String> {
                 };
                 put_trimmed_arc(&mut w, circle, step_angles)?
             }
-            Curve3D::NurbsCurve { ref curve } => write_curve(&mut w, curve, false)?,
+            Curve3D::NurbsCurve { ref curve } => {
+                if let Some(plan) = revolution.as_ref().filter(|p| p.seam == &e.id) {
+                    plan.meridian
+                } else {
+                    write_curve(&mut w, curve, false)?
+                }
+            }
             _ => return Err(err("unsupported edge curve")),
         };
-        let line = if let Some(pcs) = edge_pcs.remove(&e.id) {
+        let line = if let Some(plan) = &revolution {
+            let pcs = plan
+                .edge_pcs
+                .get(&e.id)
+                .ok_or_else(|| err("missing revolution chart"))?;
+            let kind = if plan.seam == &e.id {
+                "SEAM_CURVE"
+            } else {
+                "SURFACE_CURVE"
+            };
+            w.put(format!("{kind}('',#{line},({}),.CURVE_3D.)", refs(pcs)))
+        } else if let Some(pcs) = edge_pcs.remove(&e.id) {
             check(
                 (1..=2).contains(&pcs.len()),
                 "unsupported pcurve multiplicity",
@@ -3309,15 +3354,15 @@ fn encode_step(body: &BrepBodyV2, schema: StepSchema) -> R<String> {
         );
     }
     for c in &body.coedges {
-        cs.insert(
-            &c.id,
-            w.put(format!(
-                "ORIENTED_EDGE({},*,*,#{},{})",
-                label(&c.id.0)?,
-                lookup(&es, &c.edge)?,
-                sense(c.orientation)
-            )),
-        );
+        let name = label(&c.id.0)?;
+        let edge = lookup(&es, &c.edge)?;
+        let orientation = sense(c.orientation);
+        let e = if let Some(pc) = revolution.as_ref().and_then(|p| p.seam_pcs.get(&c.id)) {
+            format!("SEAM_EDGE({name},*,*,#{edge},{orientation},#{pc})")
+        } else {
+            format!("ORIENTED_EDGE({name},*,*,#{edge},{orientation})")
+        };
+        cs.insert(&c.id, w.put(e));
     }
     for l in &body.loops {
         let ids = l
@@ -3331,10 +3376,16 @@ fn encode_step(body: &BrepBodyV2, schema: StepSchema) -> R<String> {
         );
     }
     for f in &body.faces {
-        let s = if let Some(id) = pre_surfaces.get(&f.id) {
-            *id
+        let (s, face_sense) = if let Some(plan) = revolution.as_ref().filter(|p| p.face == &f.id) {
+            // ISO 10303-42: order (angle, meridian), not the native (meridian, angle).
+            (plan.support, sense(Orientation::Reversed))
+        } else if let Some(id) = pre_surfaces.get(&f.id) {
+            (*id, sense(f.orientation))
         } else {
-            surface_entity(&mut w, &f.surface, half_void, rounded_void, d_void)?
+            (
+                surface_entity(&mut w, &f.surface, half_void, rounded_void, d_void)?,
+                sense(f.orientation),
+            )
         };
         let ol = f
             .outer_loop
@@ -3350,7 +3401,7 @@ fn encode_step(body: &BrepBodyV2, schema: StepSchema) -> R<String> {
                 "ADVANCED_FACE({},({}),#{s},{})",
                 label(&f.id.0)?,
                 refs(&bounds),
-                sense(f.orientation)
+                face_sense
             )),
         );
     }
