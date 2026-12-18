@@ -16,6 +16,9 @@ fn d_product() -> BrepBodyV2 {
     d_product_height(0.25)
 }
 fn d_product_height(height: f64) -> BrepBodyV2 {
+    d_product_displaced(Vec3::new(0., 0., height))
+}
+fn d_product_displaced(displacement: Vec3) -> BrepBodyV2 {
     create_extrude_profile(
         BodyId("north D with circular and square services".into()),
         &PlanarProfile {
@@ -46,7 +49,7 @@ fn d_product_height(height: f64) -> BrepBodyV2 {
                 ],
             ],
         },
-        Vec3::new(0., 0., height),
+        displacement,
         1e-8,
     )
     .unwrap()
@@ -259,5 +262,92 @@ fn step_d_product_rejects_long_off_locus_bounded_rail() {
         assert!(
             matches!(read_step(&bad),Err(BrepV2Error::UnsupportedInterchange(reason)) if reason.contains("authored LINE"))
         );
+    }
+}
+
+#[test]
+fn step_d_product_oblique_vector_preserves_shape_and_shear() {
+    let d = Vec3::new(0.1875, 0., 0.25);
+    let b = d_product_displaced(d);
+    validate(&b, 1e-8).unwrap();
+    let m = measure(&b).unwrap();
+    let normal = measure(&d_product()).unwrap();
+    assert!((m.volume - normal.volume).abs() < 1e-10);
+    assert!((m.area - 120.75119673829406).abs() < 1e-8);
+    assert!(
+        m.centroid
+            .distance(normal.centroid + d * 0.5 - Vec3::unit_z() * 0.125)
+            < 1e-10
+    );
+    assert!(m.bounds.max.distance(Vec3::new(8.1875, 12., 0.25)) < 1e-10);
+    assert!(super::step_d_void_cert::d_void_profile(&b));
+    for ap in [StepSchema::Ap214, StepSchema::Ap242] {
+        let s = write_step(&b, ap).unwrap();
+        let restored = read_step(&s).unwrap();
+        assert_eq!(b, restored);
+        assert_eq!(s, write_step(&restored, ap).unwrap());
+        assert!(s.contains("(0.6,0.,0.8)"));
+    }
+}
+
+#[test]
+fn step_d_product_oblique_raw_rejects_same_length_wrong_shear() {
+    let raw = include_str!("fixtures/oblique-d-slab-214.stp");
+    let decl = "FILE_SCHEMA(('AUTOMOTIVE_DESIGN'));";
+    assert_eq!(raw.matches(decl).count(), 1);
+    let ap242 = raw.replace(
+        decl,
+        "FILE_SCHEMA(('AP242_MANAGED_MODEL_BASED_3D_ENGINEERING_MIM_LF'));",
+    );
+    for input in [raw, &ap242] {
+        let b = read_step(input).unwrap();
+        assert_eq!(
+            (
+                b.vertices.len(),
+                b.edges.len(),
+                b.faces.len(),
+                b.loops.len(),
+                b.coedges.len()
+            ),
+            (20, 30, 12, 16, 60)
+        );
+        let m = measure(&b).unwrap();
+        assert!((m.volume - 13.836835766330225).abs() < 1e-10);
+        assert!((m.area - 120.75119673829406).abs() < 1e-8);
+        assert!(
+            m.centroid
+                .distance(Vec3::new(4.09502912782934, 7.688105407586318, 0.125))
+                < 1e-10
+        );
+        for ap in [StepSchema::Ap214, StepSchema::Ap242] {
+            let s = write_step(&b, ap).unwrap();
+            let back = read_step(&s).unwrap();
+            assert_eq!(back, b);
+            assert_eq!(s, write_step(&back, ap).unwrap());
+        }
+        let get = |id: &str| {
+            input
+                .lines()
+                .find(|l| l.starts_with(&format!("{id}=")))
+                .unwrap()
+        };
+        let arch = input
+            .lines()
+            .find(|l| l.contains("=SURFACE_OF_LINEAR_EXTRUSION("))
+            .unwrap();
+        let v = get(arch.rsplit(',').next().unwrap().trim_end_matches(");"));
+        let dir = v.split(',').nth(1).unwrap();
+        let authored = format!("{dir}=DIRECTION('',(0.6,0.,0.8));");
+        assert_eq!(get(dir), authored);
+        // Change the exterior sweep's referenced vector only, keeping its
+        // magnitude and every authored cap and rail coordinate unchanged.
+        let bad = input.replace(&authored, &format!("{dir}=DIRECTION('',(-0.6,0.,0.8));"));
+        assert_ne!(bad, input);
+        assert!(matches!(
+            read_step(&bad),
+            Err(BrepV2Error::UnsupportedInterchange(_)
+                | BrepV2Error::InvalidTopology { .. }
+                | BrepV2Error::InvalidGeometry { .. })
+        ));
     }
 }

@@ -775,6 +775,32 @@ fn trim(s: &Surface3D, e: &Edge, o: Orientation, face: Orientation) -> R<PCurve2
         _ => Err(err("unsupported edge/surface trimming combination")),
     }
 }
+fn d_plane_support(d: &Data, id: u64, scale: f64) -> R<Surface3D> {
+    let a = d.args(id, "PLANE", 2)?;
+    let ax = a[1].id()?;
+    let mut frame = d.frame(ax, scale)?;
+    let axis = d.args(ax, "AXIS2_PLACEMENT_3D", 4)?;
+    let x_raw = d.triple(axis[3].id()?, "DIRECTION")?;
+    let z_raw = d.triple(axis[2].id()?, "DIRECTION")?;
+    let x = x_raw.normalize();
+    // STEP projects the reference direction onto the normal plane. An
+    // exactly orthogonal signed cardinal unit direction is already that
+    // projection; two cross products can change it by one ULP on a skew wall.
+    let signed_axis = [Vec3::unit_x(), Vec3::unit_y(), Vec3::unit_z()]
+        .into_iter()
+        .any(|u| x == u || x == u * -1.);
+    let authored_cardinal = [x_raw.x, x_raw.y, x_raw.z]
+        .iter()
+        .filter(|&&v| v != 0.)
+        .count()
+        == 1;
+    if signed_axis && authored_cardinal && x.dot(z_raw) == 0. {
+        frame.x_axis = x;
+    }
+    Ok(Surface3D::Plane {
+        frame: RigidPlacement::try_from(frame)?.frame(),
+    })
+}
 fn support(d: &Data, id: u64, scale: f64) -> R<Surface3D> {
     let v = d.get(id)?;
     if v.is("B_SPLINE_SURFACE_WITH_KNOTS") || matches!(v, Val::List(_)) {
@@ -1172,13 +1198,20 @@ fn normal_quarter(angles: ParameterRange, frame: Plane, delta: Vec3) -> R<f64> {
 // The swept surface inherits the principal U domain of its STEP CIRCLE.
 // A native hole wall can instead use the unique reflected signed chart.
 // The extrusion vector disambiguates the two, not names or edge order.
-fn reflected_chart(d: &Data, id: u64, scale: f64) -> R<bool> {
+fn reflected_chart(d: &Data, id: u64, scale: f64, d_void: bool) -> R<bool> {
     let a = d.args(id, "SURFACE_OF_LINEAR_EXTRUSION", 3)?;
     let c = d.args(a[1].id()?, "CIRCLE", 3)?;
     let frame = d.frame(c[1].id()?, scale)?;
     let v = d.args(a[2].id()?, "VECTOR", 3)?;
     let dir = d.triple(v[1].id()?, "DIRECTION")?.normalize();
-    if dir == frame.normal {
+    if d_void {
+        let normal_height = dir.dot(frame.normal) * (v[2].real()? * scale);
+        check(
+            normal_height.is_finite() && normal_height.abs() > 1e-9,
+            "D slab extrusion does not separate the caps",
+        )?;
+        Ok(normal_height < 0.)
+    } else if dir == frame.normal {
         Ok(false)
     } else if dir == frame.normal * -1. {
         Ok(true)
@@ -1263,6 +1296,7 @@ fn swept_support(
     scale: f64,
     round_void: bool,
     rounded_void: bool,
+    d_void: bool,
     uv: impl Iterator<Item = ([f64; 2], [f64; 2])>,
 ) -> R<Surface3D> {
     let a = d.args(id, "SURFACE_OF_LINEAR_EXTRUSION", 3)?;
@@ -1307,7 +1341,11 @@ fn swept_support(
             frame.normal
         };
         check(
-            dir == expected,
+            if d_void {
+                displacement.dot(expected) > 1e-9
+            } else {
+                dir == expected
+            },
             "extrusion vector disagrees with signed circular arc chart",
         )?;
         angles
@@ -1787,7 +1825,13 @@ fn arc_axis(w: &mut Writer, mut f: Plane, round_void: bool) -> R<u64> {
     w.axis(f)
 }
 
-fn surface_entity(w: &mut Writer, s: &Surface3D, round_void: bool, rounded_void: bool) -> R<u64> {
+fn surface_entity(
+    w: &mut Writer,
+    s: &Surface3D,
+    round_void: bool,
+    rounded_void: bool,
+    d_void: bool,
+) -> R<u64> {
     if let Surface3D::NurbsSurface { surface } = s {
         return spline_entity(w, surface);
     }
@@ -1811,7 +1855,25 @@ fn surface_entity(w: &mut Writer, s: &Surface3D, round_void: bool, rounded_void:
         } else {
             frame.normal
         };
-        let height = if round_void || rounded_void {
+        let (direction, magnitude) = if d_void && *displacement != dir * displacement.dot(dir) {
+            principal_half(*angles)?;
+            let h = displacement.dot(dir);
+            let mag = displacement.length();
+            check(
+                h.is_finite() && h > 1e-9 && mag.is_finite() && mag > 0.,
+                "D slab displacement cannot be represented by a finite swept vector",
+            )?;
+            let ratios = Vec3::new(
+                displacement.x / mag,
+                displacement.y / mag,
+                displacement.z / mag,
+            );
+            check(
+                ratios.normalize() * mag == *displacement,
+                "STEP D slab swept vector would change its authored displacement",
+            )?;
+            (ratios, mag)
+        } else if round_void || rounded_void {
             if rounded_void {
                 principal_quarter(*angles)?;
             } else {
@@ -1828,9 +1890,9 @@ fn surface_entity(w: &mut Writer, s: &Surface3D, round_void: bool, rounded_void:
                 h.is_finite() && h > 0. && *displacement == dir * h,
                 "hole side must be a normal extrusion",
             )?;
-            h
+            (dir, h)
         } else {
-            normal_quarter(*angles, *frame, *displacement)?
+            (dir, normal_quarter(*angles, *frame, *displacement)?)
         };
         check(
             radius.is_finite() && *radius > 0.,
@@ -1838,8 +1900,8 @@ fn surface_entity(w: &mut Writer, s: &Surface3D, round_void: bool, rounded_void:
         )?;
         let ax = arc_axis(w, *frame, round_void || rounded_void)?;
         let circle = w.put(format!("CIRCLE('',#{ax},{})", real(*radius)));
-        let dir = w.triple("DIRECTION", dir)?;
-        let vector = w.put(format!("VECTOR('',#{dir},{})", real(height)));
+        let dir = w.triple("DIRECTION", direction)?;
+        let vector = w.put(format!("VECTOR('',#{dir},{})", real(magnitude)));
         return Ok(w.put(format!(
             "SURFACE_OF_LINEAR_EXTRUSION('',#{circle},#{vector})"
         )));
@@ -1994,7 +2056,7 @@ pub fn read_step(text: &str) -> R<BrepBodyV2> {
             d.0.iter()
                 .filter(|(_, v)| v.is("SURFACE_OF_LINEAR_EXTRUSION"))
         {
-            reflected_walls.insert(id, reflected_chart(&d, id, scale)?);
+            reflected_walls.insert(id, reflected_chart(&d, id, scale, d_void)?);
         }
     }
     let mut signed_arc_charts = BTreeMap::new();
@@ -2383,6 +2445,7 @@ pub fn read_step(text: &str) -> R<BrepBodyV2> {
                 scale,
                 round_void || d_void,
                 rounded_void,
+                d_void,
                 explicit
                     .iter()
                     .filter(|((_, sf), _)| *sf == surface_id)
@@ -2392,6 +2455,8 @@ pub fn read_step(text: &str) -> R<BrepBodyV2> {
                         _ => None,
                     }),
             )?
+        } else if d_void && d.get(surface_id)?.is("PLANE") {
+            d_plane_support(&d, surface_id, scale)?
         } else {
             support(&d, surface_id, scale)?
         };
@@ -2970,7 +3035,13 @@ fn encode_step(body: &BrepBodyV2, schema: StepSchema) -> R<String> {
                         let support = if let Some(s) = pre_surfaces.get(&f.id) {
                             *s
                         } else {
-                            let s = surface_entity(&mut w, &f.surface, half_void, rounded_void)?;
+                            let s = surface_entity(
+                                &mut w,
+                                &f.surface,
+                                half_void,
+                                rounded_void,
+                                d_void,
+                            )?;
                             pre_surfaces.insert(&f.id, s);
                             s
                         };
@@ -3041,7 +3112,13 @@ fn encode_step(body: &BrepBodyV2, schema: StepSchema) -> R<String> {
                         let support = if let Some(s) = pre_surfaces.get(&f.id) {
                             *s
                         } else {
-                            let s = surface_entity(&mut w, &f.surface, half_void, rounded_void)?;
+                            let s = surface_entity(
+                                &mut w,
+                                &f.surface,
+                                half_void,
+                                rounded_void,
+                                d_void,
+                            )?;
                             pre_surfaces.insert(&f.id, s);
                             s
                         };
@@ -3078,7 +3155,13 @@ fn encode_step(body: &BrepBodyV2, schema: StepSchema) -> R<String> {
                         let support = if let Some(s) = pre_surfaces.get(&f.id) {
                             *s
                         } else {
-                            let s = surface_entity(&mut w, &f.surface, half_void, rounded_void)?;
+                            let s = surface_entity(
+                                &mut w,
+                                &f.surface,
+                                half_void,
+                                rounded_void,
+                                d_void,
+                            )?;
                             pre_surfaces.insert(&f.id, s);
                             s
                         };
@@ -3251,7 +3334,7 @@ fn encode_step(body: &BrepBodyV2, schema: StepSchema) -> R<String> {
         let s = if let Some(id) = pre_surfaces.get(&f.id) {
             *id
         } else {
-            surface_entity(&mut w, &f.surface, half_void, rounded_void)?
+            surface_entity(&mut w, &f.surface, half_void, rounded_void, d_void)?
         };
         let ol = f
             .outer_loop

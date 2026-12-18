@@ -181,8 +181,9 @@ fn certify(b: &BrepBodyV2) -> Option<()> {
             && frame.x_axis == upper.x_axis
             && frame.y_axis == upper.y_axis
             && frame.normal == upper.normal
-            && d == Vec3::unit_z() * d.z
-            && d.z > 0.
+            && local(d)
+            && d.z > 1e-9
+            && d.x.abs() + d.y.abs() <= 0.75 * d.z
             && base.domain == top.domain,
     )?;
     let mut cap_data = None;
