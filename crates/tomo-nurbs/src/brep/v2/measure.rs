@@ -1094,21 +1094,21 @@ pub struct ExtremumBounds {
 }
 
 #[derive(Clone, Copy)]
-struct Iv {
-    lo: f64,
-    hi: f64,
+pub(super) struct Iv {
+    pub(super) lo: f64,
+    pub(super) hi: f64,
 }
 impl Iv {
-    fn exact(a: f64) -> Self {
+    pub(super) fn exact(a: f64) -> Self {
         Self { lo: a, hi: a }
     }
-    fn plus(self, b: Self) -> Self {
+    pub(super) fn plus(self, b: Self) -> Self {
         Self {
             lo: (self.lo + b.lo).next_down(),
             hi: (self.hi + b.hi).next_up(),
         }
     }
-    fn scale(self, b: f64) -> Self {
+    pub(super) fn scale(self, b: f64) -> Self {
         if b == 0. {
             return Self::exact(0.);
         }
@@ -1122,7 +1122,7 @@ impl Iv {
     fn half(self, b: Self) -> Self {
         self.scale(0.5).plus(b.scale(0.5))
     }
-    fn deweight(self, w: Self) -> Result<Self, BrepV2Error> {
+    pub(super) fn deweight(self, w: Self) -> Result<Self, BrepV2Error> {
         if w.lo <= 0. || !w.hi.is_finite() {
             return Err(unsupported(
                 "spline_bounds",
@@ -1148,7 +1148,7 @@ impl Iv {
         })
     }
 }
-type Hbox = [Iv; 4];
+pub(super) type Hbox = [Iv; 4];
 fn vec_components(p: Vec3) -> [f64; 3] {
     [p.x, p.y, p.z]
 }
@@ -1164,7 +1164,7 @@ fn world_iv(fr: Plane, p: Vec3) -> [Iv; 3] {
             .plus(Iv::exact(z[i]).scale(p.z))
     })
 }
-fn casteljau_half(mut row: Vec<Hbox>) -> (Vec<Hbox>, Vec<Hbox>) {
+pub(super) fn casteljau_half(mut row: Vec<Hbox>) -> (Vec<Hbox>, Vec<Hbox>) {
     let mut a = vec![row[0]];
     let mut z = vec![row[row.len() - 1]];
     while row.len() > 1 {
@@ -1379,13 +1379,13 @@ pub struct AreaBounds {
 }
 
 impl Iv {
-    fn minus(self, b: Self) -> Self {
+    pub(super) fn minus(self, b: Self) -> Self {
         Self {
             lo: (self.lo - b.hi).next_down(),
             hi: (self.hi - b.lo).next_up(),
         }
     }
-    fn times(self, b: Self) -> Self {
+    pub(super) fn times(self, b: Self) -> Self {
         let q = [
             self.lo * b.lo,
             self.lo * b.hi,
@@ -1419,7 +1419,7 @@ fn interval_cross(a: [Iv; 3], b: [Iv; 3]) -> [Iv; 3] {
             .minus(a[(i + 2) % 3].times(b[(i + 1) % 3]))
     })
 }
-fn interval_norm(p: [Iv; 3]) -> Iv {
+pub(super) fn interval_norm(p: [Iv; 3]) -> Iv {
     let mut l: f64 = 0.;
     let mut h: f64 = 0.;
     for a in p {

@@ -6,6 +6,9 @@ use super::{
 use std::f64::consts::{FRAC_PI_2, PI, TAU};
 use tomo_geom::{Plane, TriMesh, Vec3};
 
+#[path = "tessellate_revolution.rs"]
+mod revolution;
+
 const MAX_SEGMENTS: usize = 262144;
 const MAX_TRIANGLES: usize = 524288;
 
@@ -143,6 +146,11 @@ pub fn tessellate(body: &BrepBodyV2, tol: f64) -> Result<BodyDisplay, BrepV2Erro
     check_tol(tol)?;
 
     super::validate::validate(body, 1e-9_f64.min(tol / 64.))?;
+    if let ([shell], [f]) = (body.shells.as_slice(), body.faces.as_slice()) {
+        if shell.kind == ShellKind::Open && matches!(f.surface, Surface3D::RevolvedSurface { .. }) {
+            return revolution::display(body, f, tol);
+        }
+    }
     let (f, frame, g) = match natural(body, "tessellate") {
         Ok(n) => n,
         Err(err) if body.faces.iter().all(|f| f.outer_loop.is_none()) => return Err(err),
@@ -324,12 +332,7 @@ pub fn tessellate_wires(
     Ok((pairs, ids))
 }
 
-fn finish(
-    b: &BrepBodyV2,
-    mut mesh: TriMesh,
-    triangle_face_ids: Vec<FaceId>,
-    tol: f64,
-) -> Result<BodyDisplay, BrepV2Error> {
+fn check_draw_triangles(mesh: &TriMesh) -> Result<(), BrepV2Error> {
     for q in mesh.indices.chunks_exact(3) {
         let a = Vec3::from_f32(mesh.positions[q[0] as usize]);
         let v = Vec3::from_f32(mesh.positions[q[1] as usize]) - a;
@@ -342,6 +345,16 @@ fn finish(
             return Err(deg("f32 projection collapsed or inverted a triangle"));
         }
     }
+    Ok(())
+}
+
+fn finish(
+    b: &BrepBodyV2,
+    mut mesh: TriMesh,
+    triangle_face_ids: Vec<FaceId>,
+    tol: f64,
+) -> Result<BodyDisplay, BrepV2Error> {
+    check_draw_triangles(&mesh)?;
     let (pairs, edge_segment_ids) = tessellate_wires(&b.edges, tol)?;
     mesh.edges = pairs;
     Ok(BodyDisplay {
