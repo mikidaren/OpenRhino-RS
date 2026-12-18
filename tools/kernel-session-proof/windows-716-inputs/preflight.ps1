@@ -71,8 +71,39 @@ try {
   $reported = (& $path --version | Out-String).Trim()
   $diag.driver = $reported
   if ($LASTEXITCODE -ne 0 -or $reported -notmatch '(\d+\.\d+\.\d+)\.\d+') { throw "Unknown EdgeDriver version: $reported" }
-  if (-not $versions[0].StartsWith($Matches[1]+'.')) { throw "EdgeDriver/WebView2 mismatch: $reported vs $versions" }
-  Split-Path $path | Out-File -Append -FilePath $env:GITHUB_PATH -Encoding utf8
+  if (-not $versions[0].StartsWith($Matches[1]+'.')) {
+    if ($versions[0] -ne '158.0.4370.61') { throw "Unreviewed EdgeDriver/WebView2 mismatch: $reported vs $versions" }
+    if ($env:GITHUB_ACTIONS -ne 'true' -or $env:RUNNER_OS -ne 'Windows' -or $env:RUNNER_ENVIRONMENT -ne 'github-hosted' -or $env:GITHUB_REF -ne 'refs/heads/validation/716-windows-ipc-453544b19fa9') { throw 'Driver download is restricted to the isolated hosted Windows validation branch' }
+    $driverDir = Join-Path $env:RUNNER_TEMP ('tomo-edgedriver-' + [guid]::NewGuid().ToString('N'))
+    New-Item -ItemType Directory -Path $driverDir | Out-Null
+    $zip = Join-Path $driverDir 'edgedriver_win64.zip'
+    $driverUri = 'https://msedgedriver.microsoft.com/158.0.4370.61/edgedriver_win64.zip'
+    Invoke-WebRequest -Uri $driverUri -OutFile $zip -TimeoutSec 90
+    $diag.fallbackDriver = [ordered]@{ uri=$driverUri; zipSha256=(Get-FileHash -Algorithm SHA256 $zip).Hash.ToLowerInvariant() }
+    Assert-Sha $zip '97ef03912a1308fe860711490bf71a03cb0c03e3aefc51c59f938f9b74677ed2'
+    $archive = [IO.Compression.ZipFile]::OpenRead($zip)
+    $path = Join-Path $driverDir 'msedgedriver.exe'
+    try {
+      $entries = @($archive.Entries | Where-Object FullName -CEQ 'msedgedriver.exe')
+      if ($entries.Count -ne 1 -or $entries[0].Length -ne 25269632) { throw 'Pinned driver archive does not contain its exact executable entry' }
+      $source = $entries[0].Open()
+      try {
+        $dest = [IO.File]::Open($path,[IO.FileMode]::CreateNew)
+        try { $source.CopyTo($dest) } finally { $dest.Dispose() }
+      } finally { $source.Dispose() }
+    } finally { $archive.Dispose() }
+    Assert-Sha $path '09cd6c6d566746efbe2b32413d22a499c9811095b687e71010f37a993fbaf60b'
+    $signature = Get-AuthenticodeSignature -LiteralPath $path
+    $signer = $signature.SignerCertificate
+    $diag.fallbackDriver.signatureStatus = [string]$signature.Status
+    $diag.fallbackDriver.signer = [string]$signer.Subject
+    if ($signature.Status -ne 'Valid' -or -not $signer -or $signer.Subject -notmatch '(^|,\s*)O=Microsoft Corporation(,|$)') { throw 'Pinned EdgeDriver does not have a valid Microsoft Authenticode signature' }
+    $actual = (& $path --version | Out-String).Trim()
+    $diag.fallbackDriver.version = $actual
+    if ($LASTEXITCODE -ne 0 -or $actual -notmatch '^Microsoft Edge WebDriver 158\.0\.4370\.61(?:\s|$)') { throw "Pinned EdgeDriver version unavailable: $actual" }
+    $diag.driver = $actual
+  }
+  "TOMO_NATIVE_DRIVER=$path" | Out-File -Append -FilePath $env:GITHUB_ENV -Encoding utf8
 } finally {
   Save-Diag
 }

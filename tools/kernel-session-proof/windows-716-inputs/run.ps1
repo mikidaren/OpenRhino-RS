@@ -4,7 +4,8 @@ $bins = @(foreach ($d in $dirs) { foreach ($n in @('tomo-desktop.exe','TOMO3D.ex
 if (@($bins).Count -ne 1) { throw "Expected one release exe: $bins" }
 $exe = @($bins)[0]
 Get-FileHash -Algorithm SHA256 $exe | ConvertTo-Json | Set-Content evidence/executable.json
-$driver = Start-Process 'tauri-driver' -ArgumentList @('--port','4444') -RedirectStandardOutput evidence/driver.out -RedirectStandardError evidence/driver.err -PassThru
+if (-not $env:TOMO_NATIVE_DRIVER -or -not (Test-Path -LiteralPath $env:TOMO_NATIVE_DRIVER -PathType Leaf)) { throw 'Verified EdgeDriver path is missing' }
+$driver = Start-Process 'tauri-driver' -ArgumentList @('--port','4444','--native-driver',('"' + $env:TOMO_NATIVE_DRIVER + '"')) -RedirectStandardOutput evidence/driver.out -RedirectStandardError evidence/driver.err -PassThru
 try {
   $ready = $false
   for ($i=0; $i -lt 40; $i++) {
