@@ -52,3 +52,8 @@ mod roof_graph;
 
 #[cfg(test)]
 mod rational_roof_tests;
+
+mod step_d_void_cert;
+
+#[cfg(test)]
+mod step_d_void_tests;

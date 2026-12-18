@@ -14,7 +14,7 @@ fn need(condition: bool) -> Option<()> {
     condition.then_some(())
 }
 
-fn local(p: Vec3) -> bool {
+pub(super) fn local(p: Vec3) -> bool {
     [p.x, p.y, p.z].into_iter().all(|x| {
         let x = x.abs();
         x.is_finite() && x.next_up() - x <= 1e-9
@@ -30,7 +30,7 @@ fn same_uv(a: Uv, b: Uv) -> bool {
     })
 }
 
-fn line(c: &Coedge, e: &Edge) -> Option<(Uv, Uv)> {
+pub(super) fn line(c: &Coedge, e: &Edge) -> Option<(Uv, Uv)> {
     if let PCurve2D::Line { start, end, domain } = c.pcurve {
         need(domain == UNIT && e.domain == UNIT && matches!(e.curve, Curve3D::Line { .. }))?;
         Some((start, end))
@@ -39,7 +39,7 @@ fn line(c: &Coedge, e: &Edge) -> Option<(Uv, Uv)> {
     }
 }
 
-fn outer_rectangle(uses: &Uses<'_>, domain: SurfaceDomain) -> Option<()> {
+pub(super) fn outer_rectangle(uses: &Uses<'_>, domain: SurfaceDomain) -> Option<()> {
     let [a, b, c, d] = &uses[..] else { return None };
     let u = domain.u;
     let v = domain.v;
@@ -68,10 +68,10 @@ fn outer_rectangle(uses: &Uses<'_>, domain: SurfaceDomain) -> Option<()> {
 }
 
 #[derive(Clone, Copy, PartialEq)]
-struct Corner {
-    center: Uv,
-    radius: f64,
-    u: ParameterRange,
+pub(super) struct Corner {
+    pub(super) center: Uv,
+    pub(super) radius: f64,
+    pub(super) u: ParameterRange,
 }
 
 fn cap_opening(l: &Uses<'_>, cap: &Face) -> Option<[Corner; 4]> {
@@ -171,7 +171,13 @@ struct Wall<'a> {
     rails: [&'a EdgeId; 2],
 }
 
-fn swept_chart(f: &Face, uses: &Uses<'_>, frame: Plane, d: Vec3, expected: Corner) -> Option<()> {
+pub(super) fn swept_chart(
+    f: &Face,
+    uses: &Uses<'_>,
+    frame: Plane,
+    d: Vec3,
+    expected: Corner,
+) -> Option<()> {
     let Surface3D::ExtrudedSurface {
         profile:
             Curve3D::Arc {
