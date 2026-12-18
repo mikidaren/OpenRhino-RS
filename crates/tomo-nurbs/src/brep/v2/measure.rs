@@ -2524,6 +2524,9 @@ pub fn spline_area_bounds(
             reason: "must be positive and finite".into(),
         });
     }
+    if let Some(proof) = super::validate::weighted_closed_ridge_certificate(b, geometry_tol) {
+        return closed_ridge_rational_area::closed_ridge_rational_area_bounds(proof?, area_error);
+    }
     super::validate::validate(b, geometry_tol)?;
     let mut total = Iv::exact(0.);
     let mut budget = 0usize;
@@ -3141,4 +3144,34 @@ fn exact_public_rational_ridge_moments_from_the_checked_native_body() {
     assert!((m.volume - 8.394854965300789).abs() < 1e-12);
     assert!((m.centroid.z - 1.0507386261923538).abs() < 1e-12);
     assert_eq!(volume_centroid(&body, 1e-9).unwrap(), m);
+}
+
+#[path = "closed_ridge_rational_area.rs"]
+mod closed_ridge_rational_area;
+
+#[cfg(test)]
+#[test]
+fn rational_closed_ridge_area_receive_exact_native_proof_without_a_mesh() {
+    use crate::brep::v2::validate::{
+        closed_ridge_cert_tests::fixture, weighted_closed_ridge_certificate,
+    };
+    let b = fixture(1.5);
+    let proof = weighted_closed_ridge_certificate(&b, 1e-9)
+        .unwrap()
+        .unwrap();
+    let area = closed_ridge_rational_area::closed_ridge_rational_area_bounds(proof, 0.02).unwrap();
+    assert!(area.lower <= 24.163697654372555 && area.upper >= 24.163697654372555);
+    assert!(area.upper - area.lower <= 0.02, "{area:?}");
+    let public = spline_area_bounds(&b, 1e-9, 0.02).unwrap();
+    assert_eq!(
+        [public.lower.to_bits(), public.upper.to_bits()],
+        [area.lower.to_bits(), area.upper.to_bits()]
+    );
+    assert!(matches!(
+        spline_area_bounds(&b, 1e-9, 1e-16),
+        Err(BrepV2Error::UnsupportedGeometry {
+            operation: "spline_area",
+            ..
+        })
+    ));
 }
