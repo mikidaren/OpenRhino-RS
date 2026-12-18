@@ -2084,7 +2084,7 @@ fn rational_patch(b: &BrepBodyV2, a: &Links, fi: usize, t: f64) -> Check<()> {
     }
     Ok(())
 }
-fn ruled_strip_target(b: &BrepBodyV2) -> bool {
+pub(super) fn ruled_strip_target(b: &BrepBodyV2) -> bool {
     b.shells.len() == 1
         && b.shells[0].kind == ShellKind::Open
         && b.faces.len() == 2

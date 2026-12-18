@@ -999,6 +999,11 @@ fn write_curve(w: &mut Writer, c: &crate::NurbsCurve, uv: bool) -> R<u64> {
 // Do not infer the units from face names, or from the 2D coordinate count.
 enum StepTrim2d {
     Spline(crate::NurbsCurve),
+    RuledIso {
+        start: [f64; 2],
+        end: [f64; 2],
+        domain: ParameterRange,
+    },
     CylinderLine {
         anchor: [f64; 2],
         axis: usize,
@@ -1429,9 +1434,15 @@ fn parametric_item(d: &Data, id: u64) -> R<u64> {
     Ok(items[0])
 }
 
-fn read_pcurve(d: &Data, id: u64, scale: f64) -> R<(u64, StepTrim2d)> {
+fn read_pcurve(d: &Data, id: u64, scale: f64, panels: &BTreeSet<u64>) -> R<(u64, StepTrim2d)> {
     let pc = d.args(id, "PCURVE", 3)?;
     let surf = pc[1].id()?;
+    if panels.contains(&surf) {
+        return Ok((
+            surf,
+            panel_strip::read_iso(d, parametric_item(d, pc[2].id()?)?)?,
+        ));
+    }
     let surf_kind = d.get(surf)?;
     check(
         surf_kind.is("PLANE")
@@ -2079,6 +2090,8 @@ pub fn read_step(text: &str) -> R<BrepBodyV2> {
             .filter(|x| x.is("SURFACE_OF_LINEAR_EXTRUSION"))
             .count();
     let shell_faces = shell[1].refs()?;
+    let panels = panel_strip::read_supports(&d, open, &shell_faces, scale)?;
+    let mut strip_seams = BTreeSet::new();
     let wedge = sweep_count == 1 && !open && shell_faces.len() == 5;
     // A count is only a dispatch hint. After geometry validation, certify
     // every independently paired bore and its cap-loop/rail ownership.
@@ -2140,15 +2153,19 @@ pub fn read_step(text: &str) -> R<BrepBodyV2> {
                 let mut analytic_count = 0;
                 let mut finite_count = 0;
                 let mut sweep_trim_count = 0;
+                let mut strip_count = 0;
                 let mut all_cylinder = true;
                 let mut masters = Vec::new();
                 for id in pcs {
                     check(associated_ids.insert(id), "reused pcurve reference")?;
-                    let (surface, mut actual) = read_pcurve(&d, id, scale)?;
+                    let (surface, mut actual) = read_pcurve(&d, id, scale, &panels)?;
+                    let strip = matches!(&actual, StepTrim2d::RuledIso { .. });
+                    strip_count += usize::from(strip);
                     let cylindrical = matches!(&actual, StepTrim2d::CylinderLine { .. });
                     let finite = matches!(&actual, StepTrim2d::FiniteArc { .. });
                     let sweep = matches!(&actual, StepTrim2d::SweepLine { .. });
-                    let analytic = !finite && !sweep && !matches!(&actual, StepTrim2d::Spline(_));
+                    let analytic =
+                        !finite && !sweep && !strip && !matches!(&actual, StepTrim2d::Spline(_));
                     if charted_void {
                         if let StepTrim2d::SweepLine { start, end } = &mut actual {
                             let reflected = *reflected_walls
@@ -2186,7 +2203,12 @@ pub fn read_step(text: &str) -> R<BrepBodyV2> {
                     groups.insert(surface);
                     explicit.entry((i, surface)).or_default().push(actual);
                 }
-                if sweep_trim_count > 0 {
+                if strip_count > 0 {
+                    check(!seam && strip_count==2 && masters.len()==2 && groups==panels
+                        && sc[3].atom()?==".CURVE_3D." && a[4].sense()?==Orientation::Forward,
+                        "ruled ridge requires two distinct actual surface owners and a forward 3D master")?;
+                    strip_seams.insert(i);
+                } else if sweep_trim_count > 0 {
                     check(
                         !seam
                             && (if wedge {
@@ -2423,7 +2445,7 @@ pub fn read_step(text: &str) -> R<BrepBodyV2> {
                     dist.cross(dir).length() <= 128. * f64::EPSILON * dist.length().max(1.),
                     "start off supporting line",
                 )?;
-                if charted_void {
+                if charted_void || !panels.is_empty() {
                     // A distant point on an infinite support is not a reason
                     // to enlarge the physical 1 nm ingress tolerance. Bound
                     // the cross-product roundoff as well as its residual;
@@ -2593,7 +2615,23 @@ pub fn read_step(text: &str) -> R<BrepBodyV2> {
                 ends.push((first, last));
                 let key = (ei, a[2].id()?);
                 let pc = if let Some(pcs) = explicit.get_mut(&key) {
-                    if let [StepTrim2d::Spline(curve)] = pcs.as_slice() {
+                    if let [StepTrim2d::RuledIso { start, end, domain }] = pcs.as_slice() {
+                        let expected = trim(&surface, e, orientation, face_sense)?;
+                        let value = if orientation == Orientation::Forward {
+                            linear(*start, *end)
+                        } else {
+                            linear(*end, *start)
+                        };
+                        check(
+                            strip_seams.contains(&ei)
+                                && matches!(e.curve, Curve3D::NurbsCurve { .. })
+                                && *domain == e.domain
+                                && value == expected,
+                            "ruled ridge chart has wrong owned side or master parameter domain",
+                        )?;
+                        explicit.remove(&key);
+                        value
+                    } else if let [StepTrim2d::Spline(curve)] = pcs.as_slice() {
                         let value = authored_trim(curve, e, &surface, orientation)?;
                         explicit.remove(&key);
                         value
@@ -2653,7 +2691,10 @@ pub fn read_step(text: &str) -> R<BrepBodyV2> {
                     }
                 } else {
                     check(
-                        !analytic_edges.contains(&ei) && !arc_edges.contains(&ei) && !is_sweep,
+                        !analytic_edges.contains(&ei)
+                            && !arc_edges.contains(&ei)
+                            && !is_sweep
+                            && !strip_seams.contains(&ei),
                         "missing explicit surface association on wrapped analytic edge",
                     )?;
                     trim(&surface, e, orientation, face_sense)?
@@ -2800,6 +2841,16 @@ pub fn read_step(text: &str) -> R<BrepBodyV2> {
         explicit.is_empty(),
         "explicit pcurve doesn't belong to this edge and face",
     )?;
+    if !panels.is_empty() {
+        let shared = uses
+            .iter()
+            .filter_map(|(&edge, uses)| (uses.len() == 2).then_some(edge))
+            .collect::<BTreeSet<_>>();
+        check(
+            shared.len() == 1 && strip_seams == shared,
+            "ruled strip requires one actual shared edge with both explicit charts",
+        )?;
+    }
     // The rounded-opening certificate subsequently proves that the single
     // plane-wall use and the cap-inner use belong to the same opening cycle.
     check(
@@ -3072,6 +3123,9 @@ fn encode_step(body: &BrepBodyV2, schema: StepSchema) -> R<String> {
     }
     let mut pre_surfaces = HashMap::new();
     let mut edge_pcs: HashMap<&EdgeId, Vec<u64>> = HashMap::new();
+    if super::validate::ruled_strip_target(body) {
+        panel_strip::write_seam(&mut w, body, &mut pre_surfaces, &mut edge_pcs)?;
+    }
     if let [face] = body.faces.as_slice() {
         if open
             && !face.inner_loops.is_empty()
@@ -3581,3 +3635,6 @@ mod step_io_tests;
 
 #[path = "step_capsule_profile.rs"]
 mod capsule_profile;
+
+#[path = "step_ruled_strip.rs"]
+mod panel_strip;
