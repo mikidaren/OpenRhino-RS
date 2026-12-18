@@ -1,3 +1,4 @@
+import {makeLocalCdp} from './local-webview-cdp.mjs';
 import assert from 'node:assert/strict';
 import { readFile, writeFile } from 'node:fs/promises';
 import { createHash } from 'node:crypto';
@@ -38,18 +39,7 @@ assert(Array.isArray(portable.nativeRows) && Array.isArray(portable.workerRows),
 const expected = compare(portable.nativeRows, portable.workerRows);
 assert.equal(expected.requests, 20);
 
-async function wd(method, path, data) {
-  const response = await fetch(new URL(path, origin), {
-    method,
-    headers: { 'content-type': 'application/json' },
-    body: data === undefined ? undefined : JSON.stringify(data),
-    signal: AbortSignal.timeout(40000),
-  });
-  const text = await response.text();
-  const result = text ? JSON.parse(text) : { value: null };
-  assert(response.ok && !result.value?.error, JSON.stringify(result));
-  return result.value;
-}
+const wd = makeLocalCdp('session');
 
 let session;
 const webviewReceipts = [];
@@ -102,7 +92,7 @@ try {
   assert.deepEqual(parity, expected);
   await end();
   await writeFile(outputPath, JSON.stringify({
-    status: 'pass', exeSha256, replaySha256, portableProofSha256: sha(portableBytes),
+    status: 'pass', boundary: 'windows-webview-registered-ipc-via-cdp', exeSha256, replaySha256, portableProofSha256: sha(portableBytes),
     webviewReceipts, parity, receipts,
   }, null, 2) + '\n', { flag: 'wx' });
   console.log(`Windows Tauri WebView IPC: ${parity.exactlyEqualReceipts} byte-identical receipts across two sessions`);

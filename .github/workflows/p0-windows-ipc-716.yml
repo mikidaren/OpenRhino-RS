@@ -10,11 +10,11 @@ jobs:
     runs-on: windows-2025
     timeout-minutes: 40
     env:
-      TOMO_PROOF_TREE: 1e3f3d5856e54b7ef5c56992ca6c9b8bab9002a1
+      TOMO_PROOF_TREE: 165bce723f4b64af2dfba9e398111fc21516a62e
     steps:
       - uses: actions/checkout@v4
         with:
-          ref: 453544b19fa99fd0a8f95cdadb1e3efdf9791f7b
+          ref: e844ace1511c5be7f65571ddb17384addb39ba95
           path: candidate
           persist-credentials: false
       - uses: actions/checkout@v4
@@ -33,8 +33,7 @@ jobs:
       - name: Install exact test and build tools
         run: |
           cargo install wasm-bindgen-cli --version '=0.2.130' --locked
-          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-          cargo install tauri-driver --version '=2.0.4' --locked
+
           exit $LASTEXITCODE
       - name: Build production executable once
         working-directory: candidate/apps/desktop
@@ -49,6 +48,6 @@ jobs:
       - uses: actions/upload-artifact@v4
         if: always()
         with:
-          name: p0-windows-ipc-453544b19fa9
+          name: p0-windows-ipc-e844ace1511c
           path: evidence/
           if-no-files-found: warn

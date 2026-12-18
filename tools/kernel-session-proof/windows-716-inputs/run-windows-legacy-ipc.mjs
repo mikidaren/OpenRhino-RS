@@ -1,3 +1,4 @@
+import {makeLocalCdp} from './local-webview-cdp.mjs';
 import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
@@ -102,14 +103,7 @@ let session, webview, replies;
 const origin = new URL(process.env.TAURI_DRIVER_URL || 'http://127.0.0.1:4444');
 assert(origin.protocol === 'http:' && ['127.0.0.1', 'localhost', '[::1]'].includes(origin.hostname) &&
   origin.pathname === '/' && !origin.username && !origin.password && !origin.search && !origin.hash, 'local driver only');
-async function wd(method, path, data) {
-  const response = await fetch(new URL(path, origin), { method, headers: { 'content-type': 'application/json' },
-    body: data === undefined ? undefined : JSON.stringify(data), signal: AbortSignal.timeout(40000) });
-  const text = await response.text();
-  const result = text ? JSON.parse(text) : { value: null };
-  assert(response.ok && !result.value?.error, JSON.stringify(result));
-  return result.value;
-}
+const wd = host ? null : makeLocalCdp('archive');
 if (host) {
   const lines = jobs.map(({ command, input }) => JSON.stringify({ command, input })).join('\n') + '\n';
   replies = execFileSync(executable, { input: lines, encoding: 'utf8', timeout: 30000,
@@ -154,7 +148,7 @@ const receipts = jobs.map(({ command, name, input, check }, i) => {
   catch (cause) { throw Error(`archive proof failed: ${name}`, { cause }); }
   return { command, name, input, replyRaw: replies[i] };
 });
-const evidence = { status: 'pass', boundary: host ? 'native-host-functions-only' : 'windows-webview-registered-ipc',
+const evidence = { status: 'pass', boundary: host ? 'native-host-functions-only'  : 'windows-webview-registered-ipc-via-cdp',
   tree, exeSha256, fixturesSha256: pins, requestCount: receipts.length, webview, receipts };
 await writeFile(output, JSON.stringify(evidence, null, 2) + '\n', { flag: 'wx' });
 console.log(JSON.stringify({ status: evidence.status, boundary: evidence.boundary, requestCount: evidence.requestCount }));
