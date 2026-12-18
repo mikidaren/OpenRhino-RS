@@ -1,0 +1,90 @@
+name: P2 PlanarSrf and Distance using retained verified WASM
+on:
+  push:
+    branches: ["validation/p2-planar-distance-518-retained"]
+permissions:
+  contents: read
+  actions: read
+jobs:
+  browser:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 18
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          path: harness
+          persist-credentials: false
+      - uses: actions/checkout@v4
+        with:
+          ref: 518f6a015352c61b7090718d3e57d88b6be80607
+          path: candidate
+          fetch-depth: 2
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+      - name: Verify exact source and retained native-parity WASM
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          test "$(git -C candidate rev-parse HEAD)" = 518f6a015352c61b7090718d3e57d88b6be80607
+          test "$(git -C candidate rev-parse 'HEAD^{tree}')" = 49133c62978ef61f81b2f90fb0fdbc0e5c6937a7
+          test "$(git -C candidate rev-parse HEAD^)" = 2073072b64d3b173d6bafd2a096c78e160f273fb
+          git -C candidate diff --exit-code HEAD^ HEAD -- crates Cargo.toml Cargo.lock apps/desktop/scripts/build-kernel.mjs
+          test -z "$(git -C candidate status --porcelain)"
+          dir="$RUNNER_TEMP/p2-retained"
+          mkdir -p "$dir" "$GITHUB_WORKSPACE/p2-evidence" candidate/apps/desktop/src/api/generated
+          curl --fail --silent --show-error --location --max-time 90 \
+            --header "Accept: application/vnd.github+json" \
+            --header "Authorization: Bearer $GH_TOKEN" \
+            "$GITHUB_API_URL/repos/$GITHUB_REPOSITORY/actions/artifacts/17232196696/zip" \
+            --output "$dir/source.zip"
+          printf '%s  %s\n' a39cea25ed30ac527359aa9b2108bbfd6c79e6de60239f7dbf9010d3e0f575f2 "$dir/source.zip" | sha256sum -c
+          unzip -q "$dir/source.zip" -d "$dir/source"
+          (cd "$dir/source" && sha256sum -c generation.sha256)
+          printf '%s  %s\n' 90ce8cc7a6fc10811172c5d2af74bf3d69be40ef9dff533f1369eb3a3d6354e5 "$dir/source/prism_bg.wasm" | sha256sum -c
+          node -e 'const x=require(process.argv[1]); if(x.byteEquivalentReplies!==15||x.wasmSha256!==process.argv[2])process.exit(1)' "$dir/source/result.json" 90ce8cc7a6fc10811172c5d2af74bf3d69be40ef9dff533f1369eb3a3d6354e5
+          cp "$dir/source/prism.js" "$dir/source/prism_bg.wasm" candidate/apps/desktop/src/api/generated/
+          cp "$dir/source/result.json" "$GITHUB_WORKSPACE/p2-evidence/native-wasm-parity.json"
+      - name: Strict types and source regressions; stock frontend build only
+        shell: bash
+        working-directory: candidate/apps/desktop
+        run: |
+          set -euo pipefail
+          evidence="$GITHUB_WORKSPACE/p2-evidence"
+          npm ci --no-audit --no-fund
+          node scripts/release.mjs check
+          ./node_modules/.bin/tsc
+          ./node_modules/.bin/vitest run src/core/exactJsonLiteral.test.ts src/__tests__/exactAppPlanarSrfV2.test.ts src/__tests__/exactDistanceAppV2.test.ts src/__tests__/exactPlanarSrfWireV2.test.ts src/__tests__/exactV2Entrypoints.test.ts src/__tests__/architectureBudget.test.ts | tee "$evidence/focused-vitest.log"
+          ./node_modules/.bin/vite build | tee "$evidence/vite-build.log"
+          node scripts/build-kernel.mjs --verify-dist | tee "$evidence/stock-verifier.log"
+          printf '%s  %s\n' 90ce8cc7a6fc10811172c5d2af74bf3d69be40ef9dff533f1369eb3a3d6354e5 dist/assets/prism_bg-*.wasm | sha256sum -c
+          tar -czf "$evidence/verified-web-dist.tar.gz" dist
+          cp src/api/generated/prism.js src/api/generated/prism_bg.wasm "$evidence/"
+          printf '%s\n' 'commit=518f6a015352c61b7090718d3e57d88b6be80607' 'tree=49133c62978ef61f81b2f90fb0fdbc0e5c6937a7' > "$evidence/pinned-product.txt"
+          (cd "$evidence" && sha256sum verified-web-dist.tar.gz prism.js prism_bg.wasm > retained-build.sha256)
+      - name: Pin browser tools
+        shell: bash
+        run: |
+          set -euo pipefail
+          npm install --no-audit --no-fund --prefix "$RUNNER_TEMP/p2-tools" playwright@1.56.1
+          "$RUNNER_TEMP/p2-tools/node_modules/.bin/playwright" install --with-deps chromium
+          echo "PLAYWRIGHT_MODULE=$RUNNER_TEMP/p2-tools/node_modules/playwright" >> "$GITHUB_ENV"
+      - name: Actually create and reopen the exact sheet, refuse duplicate JSON and read Distance
+        shell: bash
+        env:
+          EXPECTED_PRODUCT_SHA: 518f6a015352c61b7090718d3e57d88b6be80607
+          EXPECTED_PRODUCT_TREE: 49133c62978ef61f81b2f90fb0fdbc0e5c6937a7
+          EXPECTED_WASM_SHA256: 90ce8cc7a6fc10811172c5d2af74bf3d69be40ef9dff533f1369eb3a3d6354e5
+          PROVE_PLANAR_DUPLICATE_JSON: '1'
+        run: |
+          set -euo pipefail
+          node harness/.github/validation/p2-planar-distance-ui-runtime.cjs "$GITHUB_WORKSPACE/candidate/apps/desktop/dist" "$GITHUB_WORKSPACE/p2-evidence/browser"
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: p2-planar-distance-518-retained
+          path: p2-evidence/
+          if-no-files-found: warn
