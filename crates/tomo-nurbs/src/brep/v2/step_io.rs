@@ -3063,7 +3063,7 @@ fn encode_step(body: &BrepBodyV2, schema: StepSchema) -> R<String> {
         HashMap::new()
     };
     let mut rounded_cap_lines = BTreeSet::new();
-    if has_arc
+    if (has_arc && revolution.is_none())
         || body
             .coedges
             .iter()
@@ -3337,13 +3337,17 @@ fn encode_step(body: &BrepBodyV2, schema: StepSchema) -> R<String> {
                 radius,
                 angles,
             } => {
+                let planned = revolution.as_ref().is_some_and(|r| {
+                    !r.full && r.edge_pcs.get(&e.id).is_some_and(|p| p.len() == 1)
+                });
                 check(
                     radius.is_finite()
                         && radius > 0.
                         && angles == e.domain
-                        && edge_pcs
-                            .get(&e.id)
-                            .is_some_and(|p| p.len() == if swept_solid { 2 } else { 1 }),
+                        && (planned
+                            || edge_pcs
+                                .get(&e.id)
+                                .is_some_and(|p| p.len() == if swept_solid { 2 } else { 1 })),
                     "finite circular edge requires a valid radius and one authored cap trim",
                 )?;
                 let ax = arc_axis(&mut w, frame, half_void || rounded_void)?;
@@ -3371,7 +3375,7 @@ fn encode_step(body: &BrepBodyV2, schema: StepSchema) -> R<String> {
                 .edge_pcs
                 .get(&e.id)
                 .ok_or_else(|| err("missing revolution chart"))?;
-            let kind = if plan.seam == &e.id {
+            let kind = if plan.full && plan.seam == &e.id {
                 "SEAM_CURVE"
             } else {
                 "SURFACE_CURVE"
@@ -3480,7 +3484,11 @@ fn encode_step(body: &BrepBodyV2, schema: StepSchema) -> R<String> {
     });
     let rad = w.put("(NAMED_UNIT(*)PLANE_ANGLE_UNIT()SI_UNIT($,.RADIAN.))");
     let ster = w.put("(NAMED_UNIT(*)SI_UNIT($,.STERADIAN.)SOLID_ANGLE_UNIT())");
-    let accuracy = if w.affine_mm { "1.E-9" } else { "1.E-12" };
+    let accuracy = if w.affine_mm || revolution.as_ref().is_some_and(|p| !p.full) {
+        "1.E-9"
+    } else {
+        "1.E-12"
+    };
     let tol = w.put(format!(
         "UNCERTAINTY_MEASURE_WITH_UNIT(LENGTH_MEASURE({accuracy}),#{mu},'distance_accuracy_value','')"
     ));

@@ -110,7 +110,7 @@ pub(super) fn recovered_uv(u: [f64; 2]) -> Option<UV> {
     Some([recover(u[0])?, recover(u[1])?])
 }
 
-fn normalized_positive(v: &Val) -> R<(String, i32)> {
+pub(super) fn normalized_positive(v: &Val) -> R<(String, i32)> {
     let val = v.atom()?;
     let mut token = val.split(['E', 'e']);
     let literal = token.next().unwrap_or_default();

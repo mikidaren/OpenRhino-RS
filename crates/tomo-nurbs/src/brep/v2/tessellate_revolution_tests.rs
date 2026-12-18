@@ -306,10 +306,8 @@ fn partial_revolution_display_leaves_each_cardinal_wedge_open_and_pickable() {
         );
         assert!(b.coedges.iter().all(|c| c.twin.is_none()));
         for schema in [StepSchema::Ap214, StepSchema::Ap242] {
-            assert!(
-                matches!(write_step(&b,schema),Err(BrepV2Error::UnsupportedInterchange(s))
-                if s.contains("only a full forward native revolved sheet"))
-            );
+            let data = write_step(&b, schema).unwrap();
+            assert_eq!(super::super::super::step_io::read_step(&data).unwrap(), b);
         }
         let a = tessellate(&b, tol).unwrap();
         let dirs = [[2., 1.], [-2., 1.], [-2., -1.], [2., -1.]];

@@ -120,7 +120,7 @@ fn revolved_step_preserves_rational_meridian_topology_and_distinct_seam_charts()
         &c,
         Vec3::zero(),
         Vec3::unit_z(),
-        PI,
+        PI * 0.3,
         TOL,
     )
     .unwrap();
