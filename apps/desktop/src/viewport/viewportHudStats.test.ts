@@ -37,3 +37,10 @@ describe("viewport HUD uses committed scene authority",()=>{
     expect(viewportHudStats([],[],undefined,cleared,[{visible:true}])).toMatchObject({objectCount:0,showEmpty:false});
   });
 });
+
+it("counts a standalone exact line as one curve, zero triangles, and no start-modeling overlay",()=>{
+  expect(viewportHudStats([],[],undefined,{caches:[],unavailable:[],
+    curveCaches:[{entityId:"line",positions:{length:2}}]})).toEqual({
+    objectCount:1,triangleCount:0,vertexCount:2,showEmpty:false,
+  });
+});

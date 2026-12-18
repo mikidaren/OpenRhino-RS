@@ -1166,7 +1166,7 @@ export default function Viewport3D({
   function exactCommittedFitBox(): THREE.Box3|null {
     const view=exactBinding.current?.view;
     if(!view)return null;
-    if(exactFitRef.current?.view!==view)exactFitRef.current={view,box:committedWorldFitBounds(view.caches)};
+    if(exactFitRef.current?.view!==view)exactFitRef.current={view,box:committedWorldFitBounds([...view.caches,...(view.curveCaches??[])])};
     return exactFitRef.current.box;
   }
   function computeModelBox(includeReferences=false): THREE.Box3 | null {
@@ -3621,6 +3621,7 @@ export default function Viewport3D({
     kernelBinding.current=kernelRead;
     exactBinding.current=kernelViewportV2;
     kernelDisplayRef.current?.sync(kernelRead?.view,kernelViewportV2?.view);
+    kernelDisplayRef.current?.setExactCurveHighlightV2(kernelViewportV2?.view,kernelViewportV2?.curve?.readLease,kernelViewportV2?.curve?.selected);
     quadFrames.invalidate();
   }, [kernelRead,kernelViewportV2,quadFrames]);
 
@@ -4696,16 +4697,25 @@ export default function Viewport3D({
       const exact=exactBinding.current;
       const legacy=intent==="subObject"&&down.interactionProfile==="rhino"?kernelBinding.current:undefined;
       const pane=panesRef.current.get(down.pane),display=kernelDisplayRef.current;
-      if((!exact?.view.caches.length&&!legacy?.view.caches.length)||!pane||!display||
+      if((!exact?.view.caches.length&&!exact?.view.curveCaches?.length&&!legacy?.view.caches.length)||!pane||!display||
           e.target!==rendererRef.current?.domElement||sessionRef.current||down.sessionAtDown||
           nativeSubDRef.current.postSelect||e.altKey)return false;
       const ray=modelRayAt(e.clientX,e.clientY,down.pane);
       if(!ray)return false;
       const {camera,target}=pane,ordinary=[...recordsRef.current.map(r=>r.object),...pickCurvesRef.current];
       const h=wrap.getBoundingClientRect().height/(layoutRef.current==="4view"?2:1);
-      const radius=intent==="body"?0:4*(camera instanceof THREE.OrthographicCamera
+      const pixelWorld=camera instanceof THREE.OrthographicCamera
         ? (camera.top-camera.bottom)/camera.zoom/h
-        : 2*camera.position.distanceTo(target)*Math.tan(camera.fov*Math.PI/360)/camera.zoom/h);
+        : 2*camera.position.distanceTo(target)*Math.tan(camera.fov*Math.PI/360)/camera.zoom/h;
+      const radius=intent==="body"?0:4*pixelWorld;
+      const curve=exact?.curve;
+      if(intent==="body"&&exact?.view.curveCaches?.length&&curve&&!down.ctrlKey&&!down.shiftKey&&!e.ctrlKey&&!e.metaKey&&!e.shiftKey&&
+          !previewGroupRef.current?.children.length&&paneAtClient(e.clientX,e.clientY)===down.pane&&
+          down.pickReuse?.cameraKey===pickCameraKey(down.pane)&&passesSelectionFilter("curve",selectionFilterRef.current)){
+        const hit=display.pickExactCurveV2(exact.view,curve.readLease,ray,camera,ordinary,down.exactViewAtDown===exact.view,5*pixelWorld);
+        if(hit?.pick&&!lockedCurveRef.current.includes(hit.pick.entityId)&&display.ownsExactCurvePickV2(exact.view,curve.readLease,hit.pick))curve.picked(hit.pick);
+        if(hit)return true;
+      }
       const allowed=passesSelectionFilter(intent==="body"?"solid":"subObject",selectionFilterRef.current);
       const hit=exact&&display.pickV2(exact,ray,camera,ordinary,allowed&&down.exactViewAtDown===exact.view,radius);
       if(hit?.pick) {

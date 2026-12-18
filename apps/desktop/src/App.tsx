@@ -3,7 +3,7 @@ import { isExactPrimitiveV2,type ExactPrimitiveNameV2 } from "./app/exactPrimiti
 import { exactSaveBlockedByOwnerV2,createExactAppSessionV2,runExactAppPrimitiveV2,executeExactAppCommandV2,importExactAppStepV2,importExactAppSkpV2,isExactAppTypedTransformV2,armExactSketchPullV2 } from "./app/exactAppSessionV2";
 import { decodeKernelSessionProjectV2,type ColdKernelOpenV2 } from "./app/kernelSessionProjectHostV2";
 import { bindKernelViewportV2 } from "./app/kernelViewportV2"; import { bindExactSubobjectEditV2 } from "./app/exactSubobjectEditV2"; import { useExactContourV2 } from "./app/exactContourAppV2"; import {useExactMoveAppToolV2} from "./app/exactMoveAppToolV2";
-import type { KernelDisplayPickV2 } from "./app/kernelReadProjectionV2";
+import type { KernelDisplayPickV2 } from "./app/kernelReadProjectionV2"; import type { ExactCurvePickV2 } from "./viewport/kernelReadDisplay";
 import type { ExtrudeSelection } from "./ai/selectedExactExtrudeIntent";
 import { lazyCanonicalAuthoring } from "./app/rhino/lazyCanonicalAuthoring";
 import { isPlatformFunctionKey } from "./app/platformKeys";
@@ -1051,9 +1051,9 @@ export default function App() {
   const kernelRead=useSyncExternalStore(documentStore.subscribe,documentStore.getKernelReadProjection);
   const exactV2=useMemo(()=>createExactAppSessionV2(documentStore,isTauri),[documentStore,isTauri]);
   const readV2=useSyncExternalStore(documentStore.subscribe,documentStore.getKernelReadProjectionV2);
-  const selectionV2=useRef<{pick:KernelDisplayPickV2;intent:"body"|"subObject"}>();
-  const viewV2=useMemo(()=>{if(!readV2)return;const binding=bindKernelViewportV2(readV2,exactV2.current);return {...binding,...bindExactSubobjectEditV2(binding,exactV2.current),
-    picked:(pick:KernelDisplayPickV2,intent:"body"|"subObject")=>{handleClearSubObject();selectedMeshIdsRef.current=[];selectedCurveIdsRef.current=[];setSelectedMeshIds([]);setSelectedCurveIds([]);selectionV2.current={pick,intent};log("info",intent==="body"?"Exact body selected.":pick.kind==="face"?"Exact face selected.":"Exact edge selected.");}};},[exactV2,log,readV2]);
+  const selectionV2=useRef<{pick:KernelDisplayPickV2;intent:"body"|"subObject"}>(); const [curvePickV2,setCurvePickV2]=useState<ExactCurvePickV2>();
+  const viewV2=useMemo(()=>{if(!readV2)return;const binding=bindKernelViewportV2(readV2,exactV2.current),clear=()=>{handleClearSubObject();selectedMeshIdsRef.current=[];selectedCurveIdsRef.current=[];setSelectedMeshIds([]);setSelectedCurveIds([]);};return {...binding,...bindExactSubobjectEditV2(binding,exactV2.current),curve:{readLease:exactV2.current,selected:curvePickV2,picked:(pick:ExactCurvePickV2)=>{clear();setCurvePickV2(pick);log("info","Exact curve selected.");}},
+    picked:(pick:KernelDisplayPickV2,intent:"body"|"subObject")=>{clear();selectionV2.current={pick,intent};log("info",intent==="body"?"Exact body selected.":pick.kind==="face"?"Exact face selected.":"Exact edge selected.");}};},[curvePickV2,exactV2,log,readV2]);
   useEffect(()=>{exactV2.dropStale();},[exactV2,kernelDocumentSession]); const defaultKernelCommand=useRef<DefaultKernelCommand|null>(null);
   const pendingColdKernel=useRef<ColdKernelOpen>();
   useEffect(()=>{
@@ -2421,7 +2421,7 @@ export default function App() {
   }, [applySubObjectTransform, log]);
 
   const handleClearSubObject = useCallback(() => {
-    selectionV2.current=undefined; subObjectRef.current = null;
+    selectionV2.current=undefined; setCurvePickV2(undefined); subObjectRef.current = null;
     setSubObjectSelection(null);
     syncNativeSubDSelection([]);
   }, [syncNativeSubDSelection]);
@@ -9563,12 +9563,12 @@ export default function App() {
       stopSubDPostSelect();syncNativeSubDSelection([]);return;
     }
     if (!activePrompt) {
-      if (selectionV2.current || subObjectRef.current || nativeSubDSelectionRef.current.length || physicalEdgeRef.current.length) handleClearSubObject();
+      if (curvePickV2 || selectionV2.current || subObjectRef.current || nativeSubDSelectionRef.current.length || physicalEdgeRef.current.length) handleClearSubObject();
       return;
     }
     log("info", `${activePrompt.spec.name}: cancelled.`);
     setActivePrompt(null);
-  }, [activePrompt, cancelPendingExplicitEdits, log, finishChain, stopSubDPostSelect, syncNativeSubDSelection, handleClearSubObject]);
+  }, [activePrompt, cancelPendingExplicitEdits, curvePickV2, log, finishChain, stopSubDPostSelect, syncNativeSubDSelection, handleClearSubObject]);
 
   const updatePromptOption = useCallback(
     (key: string, value: string) => {
@@ -9727,8 +9727,8 @@ export default function App() {
 
   const releaseComponentPick = useCallback(() => {
     if (!chainRef.current && !subDPostSelectRef.current &&
-        (selectionV2.current || subObjectRef.current || nativeSubDSelectionRef.current.length || physicalEdgeRef.current.length)) handleClearSubObject();
-  }, [handleClearSubObject]);
+        (curvePickV2 || selectionV2.current || subObjectRef.current || nativeSubDSelectionRef.current.length || physicalEdgeRef.current.length)) handleClearSubObject();
+  }, [curvePickV2,handleClearSubObject]);
 
   const handleSelectMeshes = useCallback(
     (ids: string[], mode: "replace" | "add" | "toggle" | "remove") => {
@@ -10581,7 +10581,7 @@ export default function App() {
       return;
     }
 
-    if (subObjectRef.current || physicalEdgeRef.current.length) {
+    if (curvePickV2 || subObjectRef.current || physicalEdgeRef.current.length) {
       handleClearSubObject();
       return;
     }
@@ -10591,7 +10591,7 @@ export default function App() {
     }
     selectedMeshIdsRef.current = [];
     setSelectedMeshIds([]);
-  }, [activePrompt, cancelPendingExplicitEdits, cancelInteractiveSession, cancelInteractiveStep, cancelPrompt, closeMmb, layoutOpen, mmbOpen, namedViewsOpen, optionsOpen, shortcutsOpen, finishChain, stopSubDPostSelect, syncNativeSubDSelection, handleClearSubObject, handleExitGroupEdit, stopSketchUpMaterialPick, stopSketchUpObjectPaint]);
+  }, [activePrompt, cancelPendingExplicitEdits, cancelInteractiveSession, cancelInteractiveStep, cancelPrompt, closeMmb, curvePickV2, layoutOpen, mmbOpen, namedViewsOpen, optionsOpen, shortcutsOpen, finishChain, stopSubDPostSelect, syncNativeSubDSelection, handleClearSubObject, handleExitGroupEdit, stopSketchUpMaterialPick, stopSketchUpObjectPaint]);
 
   const handleDeleteSmart = useCallback(() => {
     if(interactiveSessionRef.current?.commandName==="ComponentInsert"){

@@ -1,5 +1,5 @@
 import {describe, expect, it} from "vitest";
-import {kernelDisplayPickV2, projectKernelReadReplyV2} from "./kernelReadProjectionV2";
+import {kernelDisplayPickV2, projectKernelReadReplyV2,type KernelRenderCacheV2} from "./kernelReadProjectionV2";
 
 const lease = {documentId: "cold-project/incarnation-5", revision: 13};
 const first = "9007199254740992";
@@ -111,5 +111,58 @@ describe("v2 exact display projection", () => {
     expect(projectKernelReadReplyV2({...reply(), ...overflow}, overflow)).toBeUndefined();
     const fractional = {...lease, revision:13.125};
     expect(projectKernelReadReplyV2({...reply(), ...fractional}, fractional)).toBeUndefined();
+  });
+});
+
+const readyLine = () => ({
+  kind:"curve", status:"ready", representation:"line",
+  placement:{origin:{x:40_000_000,y:-5_000_000,z:3},
+    x_axis:{x:1,y:0,z:0},y_axis:{x:0,y:1,z:0},normal:{x:0,y:0,z:1}},
+  positions:[[0,0,0],[0.125,0.25,-0.0625]],
+});
+
+describe("v2 exact line read projection (render-only)",()=>{
+  it("keeps the durable Rust curve ID and local endpoints, separate from body-pick ordinals",()=>{
+    const line=readyLine();
+    const view=projectKernelReadReplyV2(reply(entry(first),entry(second,line),
+      entry("future-arc",{kind:"curve",status:"unavailable",code:"curveDisplayUnsupported"})),lease);
+    expect(view?.caches.map(x=>x.bodyId)).toEqual([first]);
+    expect(view?.curveCaches).toEqual([{entityId:second,representation:"line",placement:line.placement,positions:line.positions}]);
+    expect(view?.unavailable).toEqual([{entityId:"future-arc",kind:"curve",code:"curveDisplayUnsupported"}]);
+    const projected=view!.curveCaches![0];
+    line.placement.origin.x=0;
+    line.positions[1][0]=45;
+    expect(projected.placement.origin.x).toBe(40_000_000);
+    expect(projected.positions[1]).toEqual([0.125,0.25,-0.0625]);
+    expect(Object.isFrozen(projected.positions[1])).toBe(true);
+    expect(Object.isFrozen(view!.curveCaches)).toBe(true);
+    expect(Object.isFrozen(projected)).toBe(true);
+    expect(kernelDisplayPickV2(view,projected as unknown as KernelRenderCacheV2,"edge",0,lease)).toBeUndefined();
+    expect(kernelDisplayPickV2(view,view!.caches[0],"face",0,lease)?.id).toBe(face);
+  });
+
+  it("keeps existing body-only projections unchanged and rejects duplicate owners across kinds",()=>{
+    expect(projectKernelReadReplyV2(reply(entry(first)),lease)).not.toHaveProperty("curveCaches");
+    expect(projectKernelReadReplyV2(reply(entry(first),entry(first,readyLine())),lease)).toBeUndefined();
+    expect(projectKernelReadReplyV2(reply(entry(first,readyLine()),entry(first,{kind:"curve",status:"unavailable",
+      code:"curveDisplayUnsupported"})),lease)).toBeUndefined();
+  });
+
+  it.each([
+    ["wrong representation",{...readyLine(),representation:"polyline"}],
+    ["fake face IDs",{...readyLine(),triangleFaceIds:["fabricated"]}],
+    ["unknown render payload field",{...readyLine(),points:[[0,0,0],[1,0,0]]}],
+    ["unanchored local start",{...readyLine(),positions:[[40_000_000,0,0],[40_000_000.125,0,0]]}],
+    ["rotated line basis",{...readyLine(),placement}],
+    ["nonfinite anchor",{...readyLine(),placement:{...readyLine().placement,origin:{x:Infinity,y:0,z:0}}}],
+    ["unexpected nested coordinates",{...readyLine(),placement:{...readyLine().placement,origin:{x:1,y:0,z:0,w:2}}}],
+    ["nonfinite local point",{...readyLine(),positions:[[0,0,0],[0,NaN,0]]}],
+    ["single local point",{...readyLine(),positions:[[0,0,0]]}],
+    ["polyline masquerading as line",{...readyLine(),positions:[[0,0,0],[1,0,0],[1,1,0]]}],
+    ["collapsed line",{...readyLine(),positions:[[0,0,0],[0,0,0]]}],
+    ["overflows Float32",{...readyLine(),positions:[[0,0,0],[1e100,0,0]]}],
+    ["collapses in Float32",{...readyLine(),positions:[[0,0,0],[Number.MIN_VALUE,0,0]]}],
+  ])("rejects a malformed ready curve (%s) without publishing a partial frame",(_case,display)=>{
+    expect(projectKernelReadReplyV2(reply(entry(first),entry(second,display)),lease)).toBeUndefined();
   });
 });

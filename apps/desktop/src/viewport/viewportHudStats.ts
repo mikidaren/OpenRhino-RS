@@ -6,6 +6,7 @@ type LegacyRead = Readonly<{caches:readonly (Tessellation&Readonly<{shellId:stri
 type ExactRead = Readonly<{
   caches:readonly (Tessellation&Readonly<{bodyId:string}>)[];
   unavailable:readonly Readonly<{entityId:string}>[];
+  curveCaches?:readonly (Tessellation&Readonly<{entityId:string}>)[];
 }>;
 
 /** Presentation only. Read the same committed snapshots as the viewport;
@@ -28,6 +29,7 @@ export function viewportHudStats(
   // If a handoff briefly exposes both projections, prefer the v2 display
   // for overlapping IDs. A diagnostic is an entity, not a tessellation.
   for(const body of exact?.caches??[])resident(body.bodyId,body);
+  for(const curve of exact?.curveCaches??[])resident(curve.entityId,curve);
   for(const body of legacy?.caches??[])resident(body.shellId,body);
   for(const item of exact?.unavailable??[])owned.add(item.entityId);
   let objectCount=owned.size;

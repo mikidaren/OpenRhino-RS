@@ -13,6 +13,13 @@ export type KernelRenderCacheV2 = Readonly<{
   triangleFaceIds: readonly string[];
   edgeSegmentIds: readonly string[];
 }>;
+/** A committed line's presentation only; never an authoring or body-pick target. */
+export type KernelLineRenderCacheV2 = Readonly<{
+  entityId: string;
+  representation: "line";
+  placement: KernelDisplayPlacementV2;
+  positions: readonly [Tuple, Tuple];
+}>;
 export type KernelUnavailableDisplayV2 = Readonly<{
   entityId: string;
   kind: "body" | "curve";
@@ -21,6 +28,7 @@ export type KernelUnavailableDisplayV2 = Readonly<{
 }>;
 export type KernelReadProjectionV2 = KernelReadLeaseV2 & Readonly<{
   caches: readonly KernelRenderCacheV2[];
+  curveCaches?: readonly KernelLineRenderCacheV2[];
   unavailable: readonly KernelUnavailableDisplayV2[];
   undoDepth: number;
   redoDepth: number;
@@ -86,6 +94,28 @@ function readyBody(bodyId: string, display: Record<string, unknown>): KernelRend
   return Object.freeze({bodyId, placement, positions, normals, indices, edges, triangleFaceIds, edgeSegmentIds});
 }
 
+function exactFields(value: unknown, keys: readonly string[]): value is Record<string, unknown> {
+  return record(value) && Object.keys(value).length === keys.length &&
+    keys.every(key => Object.prototype.hasOwnProperty.call(value,key));
+}
+
+function readyLine(entityId: string, display: Record<string, unknown>): KernelLineRenderCacheV2 | undefined {
+  if (!exactFields(display,["kind","status","representation","placement","positions"]) ||
+      display.representation !== "line" || !Array.isArray(display.positions) || display.positions.length !== 2) return;
+  const raw=display.placement, axes=["origin","x_axis","y_axis","normal"] as const;
+  if (!exactFields(raw,axes) || !axes.every(axis=>exactFields(raw[axis],["x","y","z"]))) return;
+  const placement=clonePlacement(raw), positions=cloneTuples(display.positions);
+  if (!placement || !positions) return;
+  const {x_axis:x,y_axis:y,normal:z}=placement, [start,end]=positions;
+  // Rust anchors at the exact world start and uses world-aligned axes. Keep
+  // the local Float64 offset; check (but do not publish) the Float32 cast.
+  if (x.x!==1 || x.y!==0 || x.z!==0 || y.x!==0 || y.y!==1 || y.z!==0 ||
+      z.x!==0 || z.y!==0 || z.z!==1 || start.some(n=>n!==0)) return;
+  const renderEnd=end.map(n=>Math.fround(n));
+  if (renderEnd.some(n=>!Number.isFinite(n)) || renderEnd.every(n=>n===0)) return;
+  return Object.freeze({entityId,representation:"line",placement,positions:Object.freeze([start,end] as const)});
+}
+
 /** For a correlated, full committed read only: do not pass targeted or preview reads,
  * which Rust v2 does not distinguish on the reply envelope. Coordinates stay body-local
  * and the renderer applies placement once. This snapshot owns no authoring geometry. */
@@ -97,6 +127,7 @@ export function projectKernelReadReplyV2(reply: unknown, current: KernelReadLeas
   if (!record(result) || result.op !== "read" || !Array.isArray(result.views) ||
       !counter(result.undoDepth) || !counter(result.redoDepth)) return;
   const caches: KernelRenderCacheV2[] = [];
+  const curveCaches: KernelLineRenderCacheV2[] = [];
   const unavailable: KernelUnavailableDisplayV2[] = [];
   const seen = new Set<string>();
   for (const view of result.views) {
@@ -107,6 +138,10 @@ export function projectKernelReadReplyV2(reply: unknown, current: KernelReadLeas
       const cache = readyBody(entityId, display);
       if (!cache) return;
       caches.push(cache);
+    } else if (display.kind === "curve" && display.status === "ready") {
+      const cache = readyLine(entityId, display);
+      if (!cache) return;
+      curveCaches.push(cache);
     } else if ((display.kind === "body" || display.kind === "curve") && display.status === "unavailable" &&
         identity(display.code) && (display.message === undefined || typeof display.message === "string")) {
       const {kind, code, message} = display;
@@ -116,7 +151,8 @@ export function projectKernelReadReplyV2(reply: unknown, current: KernelReadLeas
     }
   }
   return Object.freeze({documentId, revision, undoDepth: result.undoDepth, redoDepth: result.redoDepth,
-    caches: Object.freeze(caches), unavailable: Object.freeze(unavailable)});
+    caches: Object.freeze(caches), unavailable: Object.freeze(unavailable),
+    ...(curveCaches.length ? {curveCaches:Object.freeze(curveCaches)} : {})});
 }
 
 /** A renderer may pick only an ordinal of a cache from the current committed snapshot. */

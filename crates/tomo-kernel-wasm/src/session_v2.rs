@@ -14,7 +14,7 @@ use tomo_nurbs::brep::v2::{
     command::{EntityIdV2, KernelCommandV2, KernelEntityV2, PreviewLeaseV2},
     session::KernelSessionErrorV2,
     sweep_extrude::create_loft,
-    tessellate, BodyId, ShellKind,
+    tessellate, BodyId, Curve3D, ShellKind,
 };
 
 const PROTOCOL: u16 = 2;
@@ -398,6 +398,29 @@ fn display(id: &EntityIdV2, entity: &KernelEntityV2, tolerance: f64) -> Value {
             }),
             Err(e) => json!({"kind":"body","status":"unavailable","code":"tessellationRejected","message":e.to_string()}),
         },
+        KernelEntityV2::Curve { curve: Curve3D::Line { start, end }, .. } => {
+            // Keep world geometry in the exact session. Only the two-point
+            // display buffer is relative to the original world start.
+            let local_end = [end.x - start.x, end.y - start.y, end.z - start.z];
+            let display_end = local_end.map(|component| component as f32);
+            if [start.x, start.y, start.z].iter().any(|n| !n.is_finite())
+                || display_end.iter().any(|n| !n.is_finite())
+                || display_end.iter().all(|n| *n == 0.0)
+            {
+                json!({"kind":"curve","status":"unavailable","code":"lineDisplayUnrepresentable"})
+            } else {
+                json!({
+                    "kind":"curve", "status":"ready", "representation":"line",
+                    "placement":{
+                        "origin":start,
+                        "x_axis":{"x":1.0,"y":0.0,"z":0.0},
+                        "y_axis":{"x":0.0,"y":1.0,"z":0.0},
+                        "normal":{"x":0.0,"y":0.0,"z":1.0},
+                    },
+                    "positions":[[0.0,0.0,0.0],local_end],
+                })
+            }
+        }
         KernelEntityV2::Curve { .. } => {
             json!({"kind":"curve","status":"unavailable","code":"curveDisplayUnsupported"})
         }
@@ -408,3 +431,7 @@ fn display(id: &EntityIdV2, entity: &KernelEntityV2, tolerance: f64) -> Value {
 #[cfg(test)]
 #[path = "session_v2_loft_test.rs"]
 mod loft_tests;
+
+#[cfg(test)]
+#[path = "session_v2_line_display_test.rs"]
+mod line_display_tests;
