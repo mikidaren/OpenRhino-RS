@@ -933,6 +933,9 @@ pub fn volume_centroid(b: &BrepBodyV2, tolerance: f64) -> Result<SolidMoments, B
         });
     }
     super::validate::validate(b, tolerance)?;
+    if let Some(proof) = super::validate::closed_ridge_certificate(b, tolerance) {
+        return closed_ridge_moments::closed_ridge_moments(b, proof?);
+    }
     if b.shells.len() != 1 || b.shells[0].kind != ShellKind::Outer {
         return Err(unsupported(
             "volume_centroid",
@@ -3116,3 +3119,6 @@ mod partial_revolution_area_tests;
 
 #[path = "revolution_bounds.rs"]
 mod revolution_bounds;
+
+#[path = "closed_ridge_moments.rs"]
+mod closed_ridge_moments;

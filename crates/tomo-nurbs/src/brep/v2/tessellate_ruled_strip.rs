@@ -142,7 +142,11 @@ pub(super) fn display(b: &BrepBodyV2, t: f64) -> Result<BodyDisplay, BrepV2Error
 // The validated shell is a graph over separate adjacent Y bands.
 // f32 packing must preserve that injective projected grid, not merely
 // the sign against each individual panel normal.
-fn check_packed_projection(mesh: &TriMesh, nu: usize, nv: usize) -> Result<(), BrepV2Error> {
+pub(super) fn check_packed_projection(
+    mesh: &TriMesh,
+    nu: usize,
+    nv: usize,
+) -> Result<(), BrepV2Error> {
     let row = |i, j| mesh.positions[i * nv + j];
     for j in 0..nv {
         let y = row(0, j)[1];

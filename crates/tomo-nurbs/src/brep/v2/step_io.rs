@@ -2238,6 +2238,8 @@ pub fn read_step(text: &str) -> R<BrepBodyV2> {
             .count();
     let shell_faces = shell[1].refs()?;
     let panels = panel_strip::read_supports(&d, open, &shell_faces, scale)?;
+    let closed_ridge = !open && !panels.is_empty();
+    let mut closed_panel_uses: HashMap<u64, Vec<u64>> = HashMap::new();
     let mut strip_seams = BTreeSet::new();
     let wedge = sweep_count == 1 && !open && shell_faces.len() == 5;
     // A count is only a dispatch hint. After geometry validation, certify
@@ -2638,7 +2640,7 @@ pub fn read_step(text: &str) -> R<BrepBodyV2> {
                     dist.cross(dir).length() <= 128. * f64::EPSILON * dist.length().max(1.),
                     "start off supporting line",
                 )?;
-                if !charted_void && panels.is_empty() {
+                if !charted_void && (panels.is_empty() || closed_ridge) {
                     // Certify the raw 3D support even when its shell also
                     // contains a spline or its LINE is wrapped in SEAM_CURVE.
                     // Model-local unit conversion must not erase a real offset.
@@ -2973,6 +2975,11 @@ pub fn read_step(text: &str) -> R<BrepBodyV2> {
                 let id = CoedgeId(name(&o[0], oi)?);
                 ids.push(id.clone());
                 uses.entry(ei).or_default().push(oi);
+                if closed_ridge && panels.contains(&surface_id) {
+                    // Record only traversed face-loop uses, never wrapper
+                    // declarations. The latter must agree with these owners.
+                    closed_panel_uses.entry(ei).or_default().push(surface_id);
+                }
                 check(
                     coedge
                         .insert(
@@ -3046,7 +3053,36 @@ pub fn read_step(text: &str) -> R<BrepBodyV2> {
         explicit.is_empty(),
         "explicit pcurve doesn't belong to this edge and face",
     )?;
-    if !panels.is_empty() {
+    if closed_ridge {
+        check(
+            (
+                vertex.len(),
+                edge.len(),
+                faces.len(),
+                loops.len(),
+                coedge.len(),
+            ) == (10, 15, 7, 7, 30)
+                && closed_panel_uses.len() == 7
+                && closed_panel_uses
+                    .keys()
+                    .all(|id| uses.get(id).is_some_and(|u| u.len() == 2)),
+            "closed ruled ridge requires the bounded two-panel shell incidence",
+        )?;
+        let mut shared = BTreeSet::new();
+        for (&id, actual) in &closed_panel_uses {
+            match actual.as_slice() {
+                [_] => (), // A roof-to-wall edge, not the roof-to-roof ridge.
+                [a, b] if a != b && panels.contains(a) && panels.contains(b) => {
+                    shared.insert(id);
+                }
+                _ => return Err(err("invalid actual closed ruled ridge owners")),
+            }
+        }
+        check(
+            shared.len() == 1 && shared == strip_seams,
+            "closed ruled ridge requires one actual shared roof edge with both explicit charts",
+        )?;
+    } else if !panels.is_empty() {
         let shared = uses
             .iter()
             .filter_map(|(&edge, uses)| (uses.len() == 2).then_some(edge))
@@ -3448,6 +3484,7 @@ fn encode_step(body: &BrepBodyV2, schema: StepSchema) -> R<String> {
             "finite arcs require a supported planar sheet, normal quarter wedge, up to {MAX_ROUND_VOID_HOLES} certified circular openings, one certified rounded rectangle, or a certified mixed D slab"
         )));
     }
+    let closed_ridge = super::validate::closed_ridge_certificate(body, 1e-9).transpose()?;
     // No entities are constructed until the supported profile is established.
     let mut w = Writer {
         entities: vec![],
@@ -3479,6 +3516,8 @@ fn encode_step(body: &BrepBodyV2, schema: StepSchema) -> R<String> {
     let mut edge_pcs: HashMap<&EdgeId, Vec<u64>> = HashMap::new();
     if super::validate::ruled_strip_target(body) {
         panel_strip::write_seam(&mut w, body, &mut pre_surfaces, &mut edge_pcs)?;
+    } else if let Some(proof) = closed_ridge {
+        panel_strip::write_closed_seam(&mut w, body, proof, &mut pre_surfaces, &mut edge_pcs)?;
     }
     if let [face] = body.faces.as_slice() {
         if open
@@ -4015,3 +4054,7 @@ mod blind_well_mapped_tests;
 #[cfg(test)]
 #[path = "step_apex_cone_seam_tests.rs"]
 mod apex_cone_seam_tests;
+
+#[cfg(test)]
+#[path = "step_closed_ridge_reader_tests.rs"]
+mod closed_ridge_reader_tests;

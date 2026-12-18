@@ -3425,6 +3425,9 @@ pub fn validate(b: &BrepBodyV2, tolerance: f64) -> Check<()> {
     if ruled_strip_target(b) {
         return ruled_strip_certificate(b, &a, t);
     }
+    if closed_ridge_proof::candidate(b) {
+        return closed_ridge_proof::certify(b, &a, t).map(|_| ());
+    }
     if b.shells.len() > 1 {
         check_edges(b, &a, t)?;
         match polyhedral_components(b, &a, t) {
@@ -3490,4 +3493,29 @@ mod orthogonal_box_void;
 pub(super) fn verified_orthogonal_box_void(b: &BrepBodyV2, t: f64) -> bool {
     orthogonal_box_void::candidate(b)
         && Links::build(b).is_ok_and(|a| orthogonal_box_void::certify(b, &a, t).is_ok())
+}
+
+#[path = "closed_ridge_proof.rs"]
+mod closed_ridge_proof;
+
+#[cfg(test)]
+#[path = "closed_ridge_cert_tests.rs"]
+mod closed_ridge_cert_tests;
+
+pub(super) use closed_ridge_proof::ClosedRidgeProof;
+
+pub(super) fn closed_ridge_certificate(b: &BrepBodyV2, t: f64) -> Option<Check<ClosedRidgeProof>> {
+    if !closed_ridge_proof::candidate(b) {
+        return None;
+    }
+    Some((|| {
+        let links = Links::build(b)?;
+        topo_invariants(b, &links)?;
+        for f in &b.faces {
+            if !range(f.domain.u) || !range(f.domain.v) {
+                return Err(aerr(f, "invalid face domain"));
+            }
+        }
+        closed_ridge_proof::certify(b, &links, t)
+    })())
 }

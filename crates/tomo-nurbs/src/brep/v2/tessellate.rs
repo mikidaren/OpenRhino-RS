@@ -145,7 +145,13 @@ fn display_mesh(id: &BodyId) -> TriMesh {
 pub fn tessellate(body: &BrepBodyV2, tol: f64) -> Result<BodyDisplay, BrepV2Error> {
     check_tol(tol)?;
 
-    super::validate::validate(body, 1e-9_f64.min(tol / 64.))?;
+    let geometry_tol = 1e-9_f64.min(tol / 64.);
+    if let Some(proof) =
+        super::validate::closed_ridge_certificate(body, geometry_tol).transpose()?
+    {
+        return closed_ridge_display::display(body, tol, proof);
+    }
+    super::validate::validate(body, geometry_tol)?;
     if super::validate::ruled_strip_target(body) {
         return ruled_strip_display::display(body, tol);
     }
@@ -1688,3 +1694,6 @@ fn polar_display_core(
 
 #[path = "tessellate_ruled_strip.rs"]
 mod ruled_strip_display;
+
+#[path = "tessellate_closed_ridge.rs"]
+mod closed_ridge_display;
