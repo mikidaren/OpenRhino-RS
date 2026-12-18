@@ -4,8 +4,9 @@ export type ExactAuthoringLeaseV2 = Readonly<{ documentId: string; revision: num
 type Phase = "new" | "ready" | "closed" | "pending" | "quarantined";
 type Operation = "open" | "read" | "execute" | "extrude_profile" | "close";
 type Write = "none" | "unknown" | "committed";
+export type ExactStepSchemaV2 = "ap214" | "ap242";
 type Outcome =
-  | { kind: "published" | "closed"; revision: number }
+  | { kind: "published" | "unchanged" | "closed"; revision: number }
   | { kind: "rejected"; code: string }
   | { kind: "quarantined"; write: Write; revision: number };
 type Reply =
@@ -29,7 +30,7 @@ export interface ExactAuthoringPortsV2<T> {
   publish(projection: T, current: ExactAuthoringLeaseV2): boolean;
   leaseOwner?: {
     current(): ExactAuthoringLeaseV2 | undefined | null;
-    holdAuthoring(): void;
+    holdAuthoring(): boolean;
     releaseAuthoring(): void;
   };
 }
@@ -49,8 +50,11 @@ export function createExactAuthoringV2<T>({ documentId, chordTolerance, client, 
   const matches = (expected: ExactAuthoringLeaseV2 | undefined | null) =>
     expected?.documentId === documentId && expected.revision === revision;
   const bindingMatches = () => !leaseOwner || matches(leaseOwner.current());
-  function hold() {
-    if (!held && leaseOwner) { leaseOwner.holdAuthoring(); held = true; }
+  function hold(): boolean {
+    if (held || !leaseOwner) return true;
+    if (!leaseOwner.holdAuthoring()) return false;
+    held = true;
+    return true;
   }
   function settle(next: Phase) {
     if (held && leaseOwner) { leaseOwner.releaseAuthoring(); held = false; }
@@ -120,9 +124,20 @@ export function createExactAuthoringV2<T>({ documentId, chordTolerance, client, 
   async function refresh(expected: ExactAuthoringLeaseV2, signal?: AbortSignal): Promise<Outcome> {
     const error = readyError(expected);
     if (error) return rejected(error);
+    if (signal?.aborted) return rejected("cancelled");
     begin();
-    hold();
-    return readAndPublish("none",signal);
+    const r = await request("read",signal);
+    if (!r.ok) {
+      if (lost(r)) return quarantine("none");
+      settle("ready");
+      return rejected(r.code);
+    }
+    try {
+      if (project(r.data,lease()) === undefined || !bindingMatches()) return quarantine("none");
+    } catch { return quarantine("none"); }
+    // This Store already owns the committed revision; it admits only advances.
+    settle("ready");
+    return {kind:"unchanged",revision};
   }
   async function dispatchWrite(
     expected: ExactAuthoringLeaseV2, op: "execute" | "extrude_profile", value: unknown, signal?: AbortSignal,
@@ -131,18 +146,22 @@ export function createExactAuthoringV2<T>({ documentId, chordTolerance, client, 
     if (error) return rejected(error);
     if (!value || typeof value !== "object" || Array.isArray(value)) return rejected("invalidRequest");
     if (signal?.aborted) return rejected("cancelled");
+    if (!hold()) return rejected("busy");
     begin();
-    hold();
     const r = await request(op,signal,op === "execute" ? {command:value} : {profile:value});
     if (!r.ok) {
       if (lost(r)) return quarantine("unknown");
       settle("ready");
       return rejected(r.code);
     }
-    const write = r.revision === revision ? "none" : "committed";
+    if (r.revision === revision) {
+      if (!bindingMatches()) return quarantine("none");
+      settle("ready");
+      return {kind:"unchanged",revision};
+    }
     revision = r.revision;
     // No projection means we cannot publish or pretend Rust rolled back.
-    return readAndPublish(write,signal);
+    return readAndPublish("committed",signal);
   }
   const execute = (expected: ExactAuthoringLeaseV2, command: unknown, signal?: AbortSignal) =>
     dispatchWrite(expected,"execute",command,signal);
@@ -195,7 +214,6 @@ export function createExactAuthoringV2<T>({ documentId, chordTolerance, client, 
     if (error) return rejected(error);
     if (signal?.aborted) return rejected("cancelled");
     const token = begin(), pinned = lease();
-    hold();
     let requested = false, acknowledged = false, uncertain = false;
     const current = () => !signal?.aborted && token === operation && matches(pinned) && bindingMatches() &&
       (phase === "ready" || phase === "pending");
@@ -240,11 +258,36 @@ export function createExactAuthoringV2<T>({ documentId, chordTolerance, client, 
       return rejected("checkpointRejected");
     }
   }
+  async function queryStep(
+    expected: ExactAuthoringLeaseV2, entity: string, schema: ExactStepSchemaV2 = "ap242", signal?: AbortSignal,
+  ): Promise<Outcome | {kind:"step";revision:number;text:string}> {
+    const error = readyError(expected);
+    if (error) return rejected(error);
+    if (!entity.trim() || (schema !== "ap214" && schema !== "ap242")) return rejected("invalidRequest");
+    if (signal?.aborted) return rejected("cancelled");
+    begin();
+    const r = await request("execute",signal,{command:{type:"export_step",entity,schema}});
+    if (!r.ok) {
+      if (lost(r)) return quarantine("none");
+      settle("ready");
+      return rejected(r.code);
+    }
+    if (r.revision !== revision) {
+      revision = r.revision;
+      return quarantine("committed");
+    }
+    if (!bindingMatches()) return quarantine("none");
+    const output = (r.data as {result:{reply:{output?:{kind?:unknown;text?:unknown}}}}).result.reply.output;
+    settle("ready");
+    if (output?.kind !== "step" || typeof output.text !== "string" ||
+        !output.text.startsWith("ISO-10303-21;") || !output.text.trimEnd().endsWith("END-ISO-10303-21;"))
+      return rejected("invalidStepReply");
+    return {kind:"step",revision,text:output.text};
+  }
   async function close(signal?: AbortSignal): Promise<Outcome> {
     const error = readyError(lease());
     if (error) return rejected(error);
     begin();
-    hold();
     const r = await request("close",signal);
     if (!r.ok) {
       if (lost(r)) return quarantine("none");
@@ -254,5 +297,5 @@ export function createExactAuthoringV2<T>({ documentId, chordTolerance, client, 
     settle("closed");
     return {kind:"closed",revision};
   }
-  return {open,stageOpen,refresh,execute,extrudeProfile,checkpoint,close,canSave,canOpenAnother,state:()=>({phase,revision})};
+  return {open,stageOpen,refresh,execute,extrudeProfile,checkpoint,queryStep,close,canSave,canOpenAnother,state:()=>({phase,revision})};
 }

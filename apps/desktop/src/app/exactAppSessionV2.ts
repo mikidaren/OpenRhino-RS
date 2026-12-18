@@ -1,0 +1,254 @@
+import { exactPrimitiveV2Command,parseExactPrimitiveV2,type ExactPrimitiveFrameV2,type ExactPrimitiveIntentV2,type ExactPrimitiveNameV2 } from "./exactPrimitiveV2";
+import { exactEditV2Command,type ExactEditIntentV2,type ExactEditSelectionV2 } from "./exactEditV2";
+import type { bindKernelViewportV2 } from "./kernelViewportV2";
+import type { KernelDisplayPickV2 } from "./kernelReadProjectionV2";
+import { explicitMoveTranslation } from "../rhino/namedTranslation";
+import { explicitScaleRotate } from "../rhino/explicitScaleRotate";
+import { parseModelLength,type MeasurementUnit } from "../core/measurement";
+import type { CPlaneState } from "../viewport/cplane";
+import { createKernelSessionV2Client } from "../api/kernelSessionV2";
+import { createExactAuthoringV2, type ExactAuthoringLeaseV2 } from "./exactAuthoringV2";
+import { projectKernelReadReplyV2, type KernelReadProjectionV2 } from "./kernelReadProjectionV2";
+import { prepareKernelSessionDownloadV2,stageColdKernelV2,type ColdKernelOpenV2 } from "./kernelSessionProjectHostV2";
+import type { Tomo3DProjectState } from "../core/projectIO";
+
+const CHORD_TOLERANCE = 0.001;
+type Client = ReturnType<typeof createKernelSessionV2Client>;
+type Binding = {
+  current(): ExactAuthoringLeaseV2 | undefined | null;
+  holdAuthoring(): boolean;
+  releaseAuthoring(): void;
+  accept(view: KernelReadProjectionV2, lease: ExactAuthoringLeaseV2): boolean;
+  dispose(): void;
+};
+type RawBinding = Omit<Binding,"current"> & {current():boolean};
+type Store = {
+  readonly session: object;
+  getKernelReadProjectionV2(): KernelReadProjectionV2 | undefined;
+  bindKernelReadProjectionV2(id: string, adoption?: object): RawBinding | undefined;
+};
+type Owner = {
+  documentId: string;
+  session: object;
+  controller: ReturnType<typeof createExactAuthoringV2<KernelReadProjectionV2>>;
+  binding: Binding;
+  client: Client;
+};
+
+export function createExactAppSessionV2(
+  store: Store, native: boolean,
+  makeClient = () => createKernelSessionV2Client({native}),
+  makeId:()=>string = () => crypto.randomUUID(),
+) {
+  let owner: Owner | undefined;
+  const active = () => owner?.session === store.session ? owner : undefined;
+  const current = () => active()?.binding.current() ?? undefined;
+  const locked = () => {
+    const scope = active();
+    return !!scope && (!scope.controller.canSave() || (scope.binding.current()?.revision ?? 0) > 0);
+  };
+  function retire(previous: Owner) {
+    const {phase,revision}=previous.controller.state();
+    previous.binding.dispose();
+    if (phase !== "ready") {previous.client.dispose();return;}
+    void previous.client.send(JSON.stringify({protocolVersion:2,op:"close",documentId:previous.documentId,
+      expectedRevision:revision})).finally(previous.client.dispose);
+  }
+  function dropStale() {
+    if (owner && owner.session !== store.session) {const stale=owner;owner=undefined;retire(stale);}
+  }
+  function bind(id:string, adoption?:object): Binding | undefined {
+    const raw=store.bindKernelReadProjectionV2(id,adoption);
+    return raw && {...raw,current:()=>{const view=store.getKernelReadProjectionV2();
+      return raw.current()&&view?.documentId===id ? {documentId:id,revision:view.revision} : undefined;
+    }};
+  }
+  function prepare(id:string, client:Client, getBinding:()=>Binding|undefined) {
+    return createExactAuthoringV2({documentId:id,chordTolerance:CHORD_TOLERANCE,client,project:projectKernelReadReplyV2,
+      publish:(projection,lease)=>getBinding()?.accept(projection,lease) ?? false,
+      leaseOwner:{
+        current:()=>getBinding()?.current(),
+        holdAuthoring:()=>getBinding()?.holdAuthoring() ?? false,
+        releaseAuthoring:()=>getBinding()?.releaseAuthoring(),
+      }});
+  }
+  async function ensure(eligible:()=>boolean) {
+    dropStale();
+    const previous = active();
+    if (previous) return eligible() && previous.controller.canSave() ? previous : undefined;
+    if (!eligible()) return;
+    const documentId=makeId(),session=store.session,binding=bind(documentId);
+    if(!binding)return;
+    if(!binding.holdAuthoring()){binding.dispose();return;}
+    const client=makeClient();
+    const controller=prepare(documentId,client,()=>binding), next={documentId,session,client,binding,controller};
+    owner=next;
+    const opened=await controller.open();
+    if(opened.kind!=="quarantined")binding.releaseAuthoring();
+    if (opened.kind==="published" && active()===next && eligible()) return next;
+    if (opened.kind==="rejected" && active()===next) {owner=undefined;retire(next);}
+  }
+  async function adopt(
+    text:string, stillCurrent:()=>boolean, install:(candidate:ColdKernelOpenV2, lease:ExactAuthoringLeaseV2)=>boolean,
+  ) {
+    const id=makeId(),client=makeClient(),previous=active();
+    let binding:Binding|undefined;
+    const controller=prepare(id,client,()=>binding);
+    const port=async (input:string) => {
+      const result=await client.send(input);
+      if (result.kind!=="reply") throw Error(result.code);
+      return result.output;
+    };
+    const result=await controller.stageOpen(
+      ()=>stageColdKernelV2(text,port,{documentId:id,chordTolerance:CHORD_TOLERANCE,current:stillCurrent}),
+      (candidate,lease)=>{
+        if(!stillCurrent() || !install(candidate,lease))return false;
+        binding=bind(id,candidate.token);
+        if(!binding)throw Error("Could not adopt installed exact document");
+        owner={documentId:id,session:store.session,client,binding,controller};
+        if(previous)retire(previous);
+        return true;
+      },
+    );
+    if(result.kind!=="published")client.dispose();
+    return result.kind==="published";
+  }
+  async function checkpoint(readMetadata:()=>Tomo3DProjectState) {
+    const owner=active(),lease=current();
+    if(!owner||!lease)throw Error("Exact project is unavailable or pending.");
+    const result=await owner.controller.checkpoint(lease,(pinned,stillCurrent,port)=>
+      prepareKernelSessionDownloadV2(port,pinned,readMetadata,stillCurrent));
+    if(result.kind!=="checkpoint"||!result.prepared.current())throw Error("Exact checkpoint was not prepared.");
+    return result.prepared.text;
+  }
+  function history(type:"undo"|"redo"){
+    if(!locked())return false;
+    const owner=active(),lease=current();
+    if(owner&&lease)void owner.controller.execute(lease,{type});
+    return true;
+  }
+  return {active,current,locked,ensure,adopt,dropStale,checkpoint,history};
+}
+
+type PrimitivePick = {intent:ExactPrimitiveIntentV2;frame:ExactPrimitiveFrameV2};
+export async function runExactAppPrimitiveV2(ports: {
+  name:ExactPrimitiveNameV2; raw:string; units:MeasurementUnit; plane:CPlaneState; argsOnly:boolean;
+  pickAllowed:boolean; canStart():boolean; valid():boolean; eligible():boolean;
+  operation:ReturnType<typeof createExactAppSessionV2>; id():string;
+  arm(submit:(pick:PrimitivePick)=>Promise<void>,valid:()=>boolean):void; report(result:string):void;
+}) {
+  const {name,raw,units,plane,operation}=ports, input=parseExactPrimitiveV2(name,raw,units);
+  const refuse=()=>ports.report("invalid exact placement or unavailable isolated project");
+  if(!ports.canStart()||!ports.valid()||input.kind==="unsupported"||(input.kind==="pick"&&(ports.argsOnly||!ports.pickAllowed)))return refuse();
+  const owner=await operation.ensure(ports.eligible),lease=operation.current();
+  if(!owner||!lease||!ports.valid())return refuse();
+  const valid=()=>owner===operation.active()&&operation.current()?.revision===lease.revision&&owner.controller.canSave()&&ports.valid();
+  const submit=async ({intent,frame}:PrimitivePick)=>{
+    const command=exactPrimitiveV2Command(intent,ports.id(),frame);
+    if(!command||!valid())return refuse();
+    const result=await owner.controller.execute(lease,command);
+    ports.report(result.kind);
+  };
+  if(input.kind==="pick"){ports.arm(submit,valid);return;}
+  const vec=([x,y,z]:readonly[number,number,number])=>({x,y,z}),[a,b]=[plane.xAxis,plane.yAxis];
+  await submit({intent:input.intent,frame:{origin:vec(plane.origin),x_axis:vec(a),y_axis:vec(b),
+    normal:{x:a[1]*b[2]-a[2]*b[1],y:a[2]*b[0]-a[0]*b[2],z:a[0]*b[1]-a[1]*b[0]}}});
+}
+
+export type ExactV2PickSelection = Readonly<{pick:KernelDisplayPickV2;intent:"body"|"subObject"}>;
+export function resolveExactAppTargetV2(view:ReturnType<typeof bindKernelViewportV2>|undefined, selection:ExactV2PickSelection|undefined) {
+  if(!selection)return;
+  const picked=view?.faceEditSelection([selection.pick]);
+  const authority=view?.editAuthority(),target=picked?.targets[0];
+  if(!authority||!picked||target?.kind!=="face")return;
+  const targetSelection:ExactEditSelectionV2=selection.intent==="body"?
+    {...picked,targets:[{kind:"body",bodyId:target.bodyId}]}:picked;
+  return {authority,target,targetSelection};
+}
+export function prepareExactAppEditV2(
+  name:string,raw:string,units:MeasurementUnit,view:ReturnType<typeof bindKernelViewportV2>|undefined,
+  selection:ExactV2PickSelection|undefined,
+) {
+  const picked=resolveExactAppTargetV2(view,selection);
+  if(!picked)return;
+  let intent:ExactEditIntentV2|undefined;
+  const vec=([x,y,z]:readonly[number,number,number])=>({x,y,z});
+  if(name==="Move"){
+    const delta=explicitMoveTranslation(raw);
+    if(delta)intent={kind:"move",worldDisplacement:vec(delta)};
+  } else if(name==="Rotate"){
+    const args=explicitScaleRotate("Rotate",raw);
+    if(args?.rotateDeg){
+      const [x,y,z]=args.rotateDeg;
+      intent={kind:"rotate",worldPivot:vec(args.pivot),
+        worldAxis:args.value===0?{x:0,y:0,z:1}:{x:x/args.value,y:y/args.value,z:z/args.value},radians:args.value*Math.PI/180};
+    }
+  } else if(name==="PushPull"){
+    const value=parseModelLength(raw,units);
+    if(value!==null)intent={kind:"pushPull",signedDistance:value};
+  }
+  if(intent)return exactEditV2Command(intent,picked.targetSelection,picked.authority);
+}
+
+export function downloadExactAppStepV2(text:string,name:string) {
+  const url=URL.createObjectURL(new Blob([text],{type:"application/step"}));
+  try {const anchor=document.createElement("a");anchor.href=url;anchor.download=name+".step";anchor.click();}
+  finally {setTimeout(()=>URL.revokeObjectURL(url),0);}
+}
+
+type ExactAppSession = ReturnType<typeof createExactAppSessionV2>;
+type Report = (level:"result"|"info"|"error",message:string)=>void;
+type ViewBinding = ReturnType<typeof bindKernelViewportV2>;
+export async function executeExactAppCommandV2(
+  operation:ExactAppSession,eligible:()=>boolean,name:string,raw:string,units:MeasurementUnit,view:ViewBinding|undefined,
+  selection:ExactV2PickSelection|undefined,projectName:string,report:Report,authorized?:()=>boolean,
+) {
+  const locked=operation.locked();
+  if(!(locked&&["Move","Rotate","PushPull","ExportSTEP"].includes(name))&&!(name==="ExtrudeCrv"&&/^\s*\{/.test(raw)))return false;
+  const owner=operation.active()??(name==="ExtrudeCrv"?await operation.ensure(eligible):undefined),lease=operation.current();
+  if(!owner||!lease||authorized?.()===false){report("error",name+": exact document unavailable.");return true;}
+  if(name==="ExportSTEP"){
+    const target=resolveExactAppTargetV2(view,selection);
+    const result=target?.targetSelection.targets[0]?.kind==="body"
+      ? await owner.controller.queryStep(lease,target.target.bodyId) : undefined;
+    if(result?.kind==="step"&&owner===operation.active()&&operation.current()?.revision===lease.revision)downloadExactAppStepV2(result.text,projectName);
+    else report("error","ExportSTEP: select a supported exact body.");
+    return true;
+  }
+  if(name==="ExtrudeCrv"){
+    try{const result=await owner.controller.extrudeProfile(lease,JSON.parse(raw));
+      report(result.kind==="published"?"result":"error","Exact ExtrudeCrv: "+result.kind+".");}
+    catch{report("error","ExtrudeCrv: invalid analytic profile.");}
+    return true;
+  }
+  const edit=prepareExactAppEditV2(name,raw,units,view,selection);
+  if(edit?.kind!=="ready"||edit.documentId!==lease.documentId||edit.expectedRevision!==lease.revision){report("error",name+": select an exact target and enter explicit distance or transform arguments.");return true;}
+  const result=await owner.controller.execute(lease,edit.command);
+  report(result.kind==="published"?"result":"info","Exact "+name+": "+result.kind+".");
+  return true;
+}
+export async function importExactAppStepV2(operation:ExactAppSession,eligible:()=>boolean,file:File,report:Report) {
+  if(file.size>32*1024*1024){report("error","STEP: file exceeds 32 MiB.");return;}
+  const owner=await operation.ensure(eligible),lease=operation.current();
+  if(!owner||!lease){report("error","STEP: import into a writable exact project.");return;}
+  try{
+    const text=await file.text();
+    if(operation.active()!==owner||operation.current()?.revision!==lease.revision)return;
+    const result=await owner.controller.execute(lease,{type:"import_step",text});
+    report(result.kind==="published"?"result":"error","Exact STEP import: "+result.kind+".");
+  }catch{report("error","STEP: couldn't read the file.");}
+}
+export async function importExactAppSkpV2(operation:ExactAppSession,file:File,id:string,signal:AbortSignal,report:Report) {
+  const owner=operation.active(),lease=operation.current();
+  if(!owner||!lease||lease.revision===0)return false;
+  if(file.size<1||file.size>32*1024*1024){report("error","Exact SKP: file must be 1 byte to 32 MiB.");return true;}
+  try{
+    const {invoke}=await import("@tauri-apps/api/core"),bytes=Array.from(new Uint8Array(await file.arrayBuffer()));
+    const command=await invoke<{type?:string;archive?:string}>("cad_prepare_skp_v2",{bytes,bodyId:id});
+    if(signal.aborted||owner!==operation.active()||lease.revision!==operation.current()?.revision)return true;
+    if(command?.type!=="import_brep"||typeof command.archive!=="string"||!command.archive)throw Error("invalid exact import");
+    const result=await owner.controller.execute(lease,{type:"import_brep",archive:command.archive},signal);
+    report(result.kind==="published"?"result":"error","Exact SKP import: "+result.kind+".");
+  }catch(e){if(!signal.aborted)report("error","Exact SKP: "+String(e));}
+  return true;
+}

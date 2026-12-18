@@ -12,6 +12,8 @@ mod kernel_session_host;
 mod kernel_session_v2_host;
 mod legacy_kernel_dispatch;
 mod skp_v2_exchange;
+#[cfg(test)]
+mod skp_v2_prepare_test;
 
 use std::path::{Path, PathBuf};
 
@@ -446,30 +448,18 @@ fn cad_import_skp(
     tomo_skp::import_skp_to_scene(&bytes, &opts).map_err(|e| e.to_string())
 }
 
+/// Read and certify one SKP body without access to the session registry.
 #[tauri::command(rename_all = "camelCase")]
-fn cad_import_skp_v2(
+fn cad_prepare_skp_v2(
     bytes: Vec<u8>,
-    document_id: String,
-    expected_revision: u64,
     body_id: String,
-    host: tauri::State<'_, kernel_session_v2_host::NativeKernelSessionV2>,
-) -> Result<String, String> {
+) -> Result<tomo_nurbs::brep::v2::command::KernelCommandV2, String> {
     if body_id.is_empty() || body_id.len() > 128 || body_id.chars().any(char::is_control) {
         return Err("Invalid exact SKP body ID.".into());
     }
-    let command = skp_v2_exchange::prepare_skp_v2_import(
-        &bytes, tomo_nurbs::brep::v2::BodyId(body_id),
-    )?;
-    // Decode and certify before touching the registry; submit exactly one
-    // command to the same desktop v2 session, with the caller's revision CAS.
-    let request = serde_json::json!({
-        "protocolVersion": 2,
-        "op": "execute",
-        "documentId": document_id,
-        "expectedRevision": expected_revision,
-        "command": command,
-    });
-    host.dispatch(&request.to_string())
+    // The caller executes the returned command through the existing v2 client
+    // with its captured document and revision. No geometry is published here.
+    skp_v2_exchange::prepare_skp_v2_import(&bytes, tomo_nurbs::brep::v2::BodyId(body_id))
 }
 
 #[tauri::command]
@@ -521,7 +511,7 @@ pub fn run() {
             cad_inspect_dwg,
             cad_inspect_skp,
             cad_import_skp,
-            cad_import_skp_v2,
+            cad_prepare_skp_v2,
             cad_export_skp
         ])
         .run(tauri::generate_context!())

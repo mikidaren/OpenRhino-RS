@@ -6,9 +6,9 @@ const id = "exact-incarnation";
 function setup() {
   const sent: Record<string, unknown>[] = [];
   let revision = 0;
-  let held = false;
+  let held = false, admitted = true, releases = 0;
   let published: ExactAuthoringLeaseV2 | undefined;
-  let failure: "unknown" | "read" | "refused" | "projection" | undefined;
+  let failure: "unknown" | "read" | "refused" | "projection" | "unchanged" | "unexpectedStepWrite" | undefined;
   const controller = createExactAuthoringV2({
     documentId: id, chordTolerance: 0.001,
     client: { send: async (input): Promise<KernelSessionV2TransportReceipt> => {
@@ -19,6 +19,11 @@ function setup() {
       if (r.op === "execute" || r.op === "extrude_profile") {
         if (failure === "unknown") return {kind:"transportError",code:"timedOut",uncertain:true};
         if (failure === "refused") return raw({...frame(),ok:false,error:{code:"unsupported"}});
+        if (r.command?.type === "export_step" && failure !== "unexpectedStepWrite")
+          return raw({...frame(),ok:true,result:{op:r.op,reply:{base_revision:revision,revision,
+            output:{kind:"step",text:"ISO-10303-21;\nEND-ISO-10303-21;\n"}}}});
+        if (failure === "unchanged")
+          return raw({...frame(),ok:true,result:{op:r.op,reply:{base_revision:revision,revision,output:{kind:"unchanged"}}}});
         const base_revision = revision++;
         return raw({...frame(),ok:true,result:{op:r.op,reply:{base_revision,revision}}});
       }
@@ -37,11 +42,11 @@ function setup() {
     },
     leaseOwner: {
       current: () => published,
-      holdAuthoring: () => { held = true; },
-      releaseAuthoring: () => { held = false; },
+      holdAuthoring: () => { if(!admitted)return false; held = true; return true; },
+      releaseAuthoring: () => { held = false; releases++; },
     },
   });
-  return {controller,sent,held:()=>held,published:()=>published,setPublished:(lease:ExactAuthoringLeaseV2)=>{published=lease;revision=lease.revision;},fail:(f:typeof failure)=>{failure=f;}};
+  return {controller,sent,deny:()=>{admitted=false;},releases:()=>releases,held:()=>held,published:()=>published,setPublished:(lease:ExactAuthoringLeaseV2)=>{published=lease;revision=lease.revision;},fail:(f:typeof failure)=>{failure=f;}};
 }
 
 describe("v2 authoritative document host",()=>{
@@ -165,6 +170,47 @@ describe("v2 recovered authority paths",()=>{
       protocolVersion:2,op:"checkpoint",documentId:lease.documentId,expectedRevision:lease.revision,
     })))).toMatchObject({kind:"quarantined",write:"none",revision:0});
     expect(t.held()).toBe(true);
+    expect(c.canSave()).toBe(false);
+  });
+});
+describe("v2 Store mutation admission and read-only receipts",()=>{
+  it("does not dispatch, release, or quarantine if Store denies mutation admission",async()=>{
+    const t=setup(), c=t.controller;
+    await c.open();
+    t.deny();
+    expect(await c.execute(t.published()!,{type:"box"})).toEqual({kind:"rejected",code:"busy"});
+    expect(await c.extrudeProfile(t.published()!,{bodyId:"test"})).toEqual({kind:"rejected",code:"busy"});
+    expect(t.sent.map(r=>r.op)).toEqual(["open","read"]);
+    expect(t.releases()).toBe(0);
+    expect(c.canSave()).toBe(true);
+  });
+  it("keeps an unchanged Rust write at the published revision without read, Store accept or quarantine",async()=>{
+    const t=setup(), c=t.controller;
+    await c.open();
+    t.fail("unchanged");
+    expect(await c.execute(t.published()!,{type:"box"})).toEqual({kind:"unchanged",revision:0});
+    expect(t.sent.map(r=>r.op)).toEqual(["open","read","execute"]);
+    expect(t.releases()).toBe(1);
+    expect(c.canSave()).toBe(true);
+  });
+  it("exports STEP from a typed read-only reply without hold, publication, or extra read",async()=>{
+    const t=setup(), c=t.controller;
+    await c.open();
+    t.deny();
+    expect(await c.queryStep(t.published()!,"exact-body","ap214")).toEqual({
+      kind:"step",revision:0,text:"ISO-10303-21;\nEND-ISO-10303-21;\n",
+    });
+    expect(t.sent).toMatchObject([{op:"open"},{op:"read"},{op:"execute",expectedRevision:0,
+      command:{type:"export_step",entity:"exact-body",schema:"ap214"}}]);
+    expect(t.releases()).toBe(0);
+    expect(c.canSave()).toBe(true);
+  });
+  it("refuses a correlated export that falsely reports a committed change instead of STEP bytes",async()=>{
+    const t=setup(), c=t.controller;
+    await c.open();
+    t.fail("unexpectedStepWrite");
+    expect(await c.queryStep(t.published()!,"exact-body")).toMatchObject({kind:"quarantined",write:"committed",revision:1});
+    expect(t.published()?.revision).toBe(0);
     expect(c.canSave()).toBe(false);
   });
 });

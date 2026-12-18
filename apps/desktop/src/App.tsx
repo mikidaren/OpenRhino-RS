@@ -1,7 +1,9 @@
+import { isExactPrimitiveV2,type ExactPrimitiveNameV2 } from "./app/exactPrimitiveV2";
+import { createExactAppSessionV2,runExactAppPrimitiveV2,executeExactAppCommandV2,importExactAppStepV2,importExactAppSkpV2 } from "./app/exactAppSessionV2";
+import { decodeKernelSessionProjectV2,type ColdKernelOpenV2 } from "./app/kernelSessionProjectHostV2";
+import { bindKernelViewportV2 } from "./app/kernelViewportV2";
+import type { KernelDisplayPickV2 } from "./app/kernelReadProjectionV2";
 import type { ExtrudeSelection } from "./ai/selectedExactExtrudeIntent";
-import type { CanonicalBoxInput } from "./app/rhino/canonicalBox";
-import { parseSessionBoxInput } from "./app/rhino/sessionBoxInput";
-import { createToolbarBoxInteraction } from "./app/rhino/exactToolbarBox";
 import { lazyCanonicalAuthoring } from "./app/rhino/lazyCanonicalAuthoring";
 import { isPlatformFunctionKey } from "./app/platformKeys";
 import {certifyPackedMixedDxf,type PackedMixedDxfReceipt} from "./cad/packedMixedDxfReceipt";
@@ -909,7 +911,6 @@ export default function App() {
   const lastExecutedRef = useRef<ParsedCommand | null>(null);
   const coldIntent = useRef({ stopped: false });
   const pendingExplicitEdits = useRef(new Set<PendingExplicitEdit>());
-  const [toolbarBox]=useState(()=>createToolbarBoxInteraction(lastExecutedRef));
   const lastNonEnterCommandRef = useRef<ParsedCommand | null>(null);
   const lastCreatedIdsRef = useRef<string[]>([]);
   const subdCagesRef = useRef<Map<string, SubDCage>>(new Map());
@@ -1047,11 +1048,17 @@ export default function App() {
 
   const kernelDocumentSession=documentStore.session;
   const kernelRead=useSyncExternalStore(documentStore.subscribe,documentStore.getKernelReadProjection);
-  const defaultKernelCommand=useRef<DefaultKernelCommand|null>(null);
+  const exactV2=useMemo(()=>createExactAppSessionV2(documentStore,isTauri),[documentStore,isTauri]);
+  const readV2=useSyncExternalStore(documentStore.subscribe,documentStore.getKernelReadProjectionV2);
+  const selectionV2=useRef<{pick:KernelDisplayPickV2;intent:"body"|"subObject"}>();
+  const viewV2=useMemo(()=>readV2?{...bindKernelViewportV2(readV2,exactV2.current),
+    picked:(pick:KernelDisplayPickV2,intent:"body"|"subObject")=>{handleClearSubObject();selectedMeshIdsRef.current=[];selectedCurveIdsRef.current=[];setSelectedMeshIds([]);setSelectedCurveIds([]);selectionV2.current={pick,intent};log("info",intent==="body"?"Exact body selected.":pick.kind==="face"?"Exact face selected.":"Exact edge selected.");}}:undefined,[exactV2,log,readV2]);
+  useEffect(()=>{exactV2.dropStale();},[exactV2,kernelDocumentSession]); const defaultKernelCommand=useRef<DefaultKernelCommand|null>(null);
   const pendingColdKernel=useRef<ColdKernelOpen>();
   useEffect(()=>{
     const prepared=pendingColdKernel.current;
     pendingColdKernel.current=undefined;
+    if(!prepared)return;
     const dispose=startDefaultKernelRead(documentStore,message=>log("error",message),undefined,
       command=>{defaultKernelCommand.current=command;},undefined,prepared);
     if(prepared&&!dispose)retireColdKernel(prepared);
@@ -1353,7 +1360,7 @@ export default function App() {
 
   const commit = useCallback(
     (patch: Partial<DocSnapshot>, record: boolean | "replace" = true, scope:DocumentUndoScope="full",
-      cold?:{opened:ColdKernelOpen;current:()=>boolean}) => {
+      cold?:{opened:ColdKernelOpen|ColdKernelOpenV2;current:()=>boolean}) => {
       endColdStart();
       const publish=(next:ReturnType<typeof documentStore.getSnapshot>)=>{
         const nextOwners = patch.blockInstances && blockMemberIndex(patch.blockInstances);
@@ -1370,7 +1377,9 @@ export default function App() {
         publishPatch(patch, next, nextOwners);
       };
       const changed=cold&&record==="replace"
-        ? documentStore.replaceWithColdKernel(patch,takeSnapshot,publish,cold.opened.reply,cold.opened.token,cold.current)
+        ? ("projection" in cold.opened
+          ? documentStore.replaceWithColdKernelV2(patch,takeSnapshot,publish,cold.opened.projection,cold.opened,cold.opened.token,cold.current)
+          : documentStore.replaceWithColdKernel(patch,takeSnapshot,publish,cold.opened.reply,cold.opened.token,cold.current))
         : documentStore.commit(patch,takeSnapshot,publish,record==="replace"?"replace":record?"record":"update",scope);
       if(!changed) {
         if(documentStore.hasKernelHistoryAuthority()) {
@@ -1507,7 +1516,7 @@ export default function App() {
 
 
   const doUndo = useCallback(() => {
-    toolbarBox.invalidate();
+    if(exactV2.history("undo"))return;
     const kernel=defaultKernelCommand.current;
     if(kernel?.ownsHistory()) {
       void kernel.run("undo").then(ok=>{if(ok)log("result","Rust Undo complete.");});
@@ -1518,10 +1527,10 @@ export default function App() {
       return;
     }
     log("result", "Undo — reverted the last change (Ctrl+Z).");
-  }, [applySnapshot, documentStore, log, takeSnapshot, toolbarBox]);
+  }, [applySnapshot, documentStore, exactV2, log, takeSnapshot]);
 
   const doRedo = useCallback(() => {
-    toolbarBox.invalidate();
+    if(exactV2.history("redo"))return;
     const kernel=defaultKernelCommand.current;
     if(kernel?.ownsHistory()) {
       void kernel.run("redo").then(ok=>{if(ok)log("result","Rust Redo complete.");});
@@ -1532,7 +1541,7 @@ export default function App() {
       return;
     }
     log("result", "Redo — reapplied the undone change (Ctrl+Y).");
-  }, [applySnapshot, documentStore, log, takeSnapshot, toolbarBox]);
+  }, [applySnapshot, documentStore, exactV2, log, takeSnapshot]);
 
   /* ---------------- kinetic timeline ---------------- */
   const handleKineticSliderUpdate = useCallback(
@@ -2411,7 +2420,7 @@ export default function App() {
   }, [applySubObjectTransform, log]);
 
   const handleClearSubObject = useCallback(() => {
-    subObjectRef.current = null;
+    selectionV2.current=undefined; subObjectRef.current = null;
     setSubObjectSelection(null);
     syncNativeSubDSelection([]);
   }, [syncNativeSubDSelection]);
@@ -2999,7 +3008,7 @@ export default function App() {
   }>();
   const cancelInteractiveSession = useCallback(
     (message = "Command canceled.", preserveSelection=false) => {
-      if (!interactiveSessionRef.current) return;
+      submitExactPick.current=null; if (!interactiveSessionRef.current) return;
       if (interactiveSessionRef.current.cellPostSelect && !preserveSelection) {
         selectedMeshIdsRef.current = []; setSelectedMeshIds([]);
         selectedCurveIdsRef.current = []; setSelectedCurveIds([]);
@@ -3115,29 +3124,14 @@ export default function App() {
     return {kind:"ready",document:documentStore.session,revision:documentStore.revision,
       viewport:viewportInteractionGeneration(),sources};
   }, [documentStore]);
-  const submitSessionBox=useCallback(async (input:CanonicalBoxInput, valid:()=>boolean)=>{
-    const job={name:"Exact Box",session:documentStore.session,cancelled:false};
-    const eligible=()=>!job.cancelled&&!interactiveSessionRef.current&&valid();
-    if(!eligible()){log("info","Exact Box expired. No geometry was created.");return;}
-    const current=toolbarBox.retire(job,()=>[selectedMeshIdsRef.current,selectedCurveIdsRef.current],eligible);
-    pendingExplicitEdits.current.add(job);
-    try {
-      const kernel=defaultKernelCommand.current;
-      if(!kernel){log("error","Rust kernel unavailable. No Box was created.");return;}
-      if(await kernel.run({op:"createBox",shellId:uid("shell"),...input},current)){
-        lastInteractiveCommitAtRef.current=performance.now();log("result","Created Rust Box.");
-      }
-    } finally {pendingExplicitEdits.current.delete(job);toolbarBox.settled(job);}
-  },[documentStore,log,toolbarBox]);
 
+  const submitExactPick=useRef<((p:NonNullable<SessionStepOutcome["exactPrimitiveV2"]>)=>Promise<void>) | null>(null);
   const applyInteractiveOutcome = useCallback(
     (outcome: SessionStepOutcome, edgeReceipt?:SuperLineEdgeReceipt,rimReceipt?:PencilSurfaceRimHit) => {
-      if (outcome.exactToolbarBox) {
-        const valid=interactiveSessionRef.current?.exactToolbarBox;
-        if(!valid)return;
+      if (outcome.exactPrimitiveV2) {
+        const submit=submitExactPick.current;submitExactPick.current=null;
         interactiveSessionRef.current=null;setInteractiveSession(null);
-        void submitSessionBox(outcome.exactToolbarBox,valid);
-        return;
+        if(submit)void submit(outcome.exactPrimitiveV2);return;
       }
       if (!checkOrdinaryScale.current(interactiveSessionRef.current,outcome,readOrdinaryScale)) {
         interactiveSessionRef.current = null;
@@ -3644,7 +3638,7 @@ export default function App() {
         log("result", `${commandName} complete.`);
       }
     },
-    [allMeshesNow, arraySources, refuseRectangleLegacyEdit, attachAndSyncNewBlockObjects, readOrdinaryScale, bakeTransformed, commit, commitArray, commitLinearArray, devRectangleRegions, documentStore, log, prepareMove, pushHistory, publishPatch, submitSessionBox, superLines, takeSnapshot, uniqueCurveName, uniqueMeshName],
+    [allMeshesNow, arraySources, refuseRectangleLegacyEdit, attachAndSyncNewBlockObjects, readOrdinaryScale, bakeTransformed, commit, commitArray, commitLinearArray, devRectangleRegions, documentStore, log, prepareMove, pushHistory, publishPatch, superLines, takeSnapshot, uniqueCurveName, uniqueMeshName],
   );
 
   const beginInteractiveSession = useCallback(
@@ -3657,15 +3651,14 @@ export default function App() {
       facePlane?: InteractiveSessionState["facePlane"],
       allowSketchCircleFace = false,
       useRhinoRectanglePlaneDefault = false,
-      exactToolbarBox?:()=>boolean,
+      ownsExactPrimitive?:()=>boolean,
     ) => {
-      if (!exactToolbarBox) toolbarBox.invalidate();
-      const drawingPlane = commandName==="ArcCenter" ||
+      if (!ownsExactPrimitive) submitExactPick.current=null;
+      const drawingPlane = ownsExactPrimitive || commandName==="ArcCenter" ||
         (cameraPresetRef.current === "perspective" && viewportLayoutRef.current === "single")
         ? cplaneRef.current : undefined;
       const session = startInteractiveSession(commandName, options, targetIds, sourceCurve ?? null, facePlane, drawingPlane,
-        commandName==="Line" && viewportInteractionProfile()==="sketchup");
-      if (exactToolbarBox) session.exactToolbarBox=exactToolbarBox;
+        commandName==="Line" && viewportInteractionProfile()==="sketchup",ownsExactPrimitive);
       if (useRhinoRectanglePlaneDefault && commandName === "Rectangle" && session.rectanglePlane &&
           viewportInteractionProfile() === "rhino") {
         // A bare picker inherited Center=0,0,0 from the catalog, not from the user.
@@ -3694,40 +3687,26 @@ export default function App() {
       log("info", session.prompt);
       return session;
     },
-    [log,toolbarBox],
+    [log],
   );
 
-  const runSessionBox=useCallback(async (raw:string, unsupportedContext=false)=>{
-    const units=rhinoOptionsRef.current.units,input=parseSessionBoxInput(raw,units);
-    if(unsupportedContext||input.kind==="unsupported"){
-      log("info","Box supports only Width, Depth and Height, or a bare standalone command for picking. Nothing changed.");return;
-    }
-    if(viewportInteractionProfile()!=="rhino"){
-      log("info","Rust Box currently requires Rhino controls. Nothing changed.");return;
-    }
-    const kernel=defaultKernelCommand.current,scene=documentStore.getSnapshot();
-    if(!kernel?.ready()||interactiveSessionRef.current){log("error","Rust kernel unavailable or busy. No Box was created.");return;}
-    if(documentStore.hasHistory||scene.sceneMeshes.length||scene.sceneCurves.length||scene.cadLineReferences.length||
-        scene.sketchRectangleOwners.length||scene.exactRegistry||readExactGeometryExtras()||
-        activeLayerRef.current!=="Default"||!layersRef.current.some(row=>row.name==="Default"&&!row.layerHidden&&!row.layerLocked)){
-      log("info","Rust Box currently requires a standalone model on a writable Default layer. No geometry changed.");return;
-    }
-    const plane=cplaneRef.current,controls=viewportInteractionGeneration();
-    if(plane.name!==WORLD_TOP_CPLANE.name||!sameCPlane(plane,WORLD_TOP_CPLANE)){
-      log("info","Rust Box currently requires World Top. No geometry was created.");return;
-    }
-    const session=documentStore.session,revision=documentStore.revision,layer=activeLayerRef.current;
-    const epoch=toolbarBox.begin(resolveCommandInput("Box")!,()=>{void runSessionBox(raw);});
-    const intent=coldIntent.current={stopped:false};
-    const valid=()=>epoch===toolbarBox.revision()&&intent===coldIntent.current&&!intent.stopped&&
-      isCurrentViewportGesture(controls)&&cplaneRef.current===plane&&sameCPlane(plane,WORLD_TOP_CPLANE)&&
-      documentStore.session===session&&documentStore.revision===revision&&activeLayerRef.current===layer&&
-      rhinoOptionsRef.current.units===units&&defaultKernelCommand.current===kernel&&kernel.ready()&&
-      !groupEditCtxRef.current&&!exactEditSubmitting();
-    if(input.kind==="pick")beginInteractiveSession("Box",{Center:"No"},[],undefined,undefined,undefined,false,false,valid);
-    else await submitSessionBox(input.box,valid);
-  },[beginInteractiveSession,documentStore,exactEditSubmitting,log,readExactGeometryExtras,submitSessionBox,toolbarBox]);
 
+  const exactEligible=useCallback(()=>{
+    const d=documentStore.getSnapshot();
+    return !documentStore.hasHistory&&!documentStore.getKernelReadProjection()&&!defaultKernelCommand.current&&
+      !d.sceneMeshes.length&&!d.sceneCurves.length&&!d.cadLineReferences.length&&!d.sketchRectangleOwners.length&&!d.exactRegistry&&!readExactGeometryExtras();
+  },[documentStore,readExactGeometryExtras]);
+  const runExactPrimitiveV2=useCallback((name:ExactPrimitiveNameV2,raw:string,argsOnly:boolean,authorized?:()=>boolean)=>{
+    const units=rhinoOptionsRef.current.units,plane=cplaneRef.current,mode=viewportInteractionGeneration(),session=documentStore.session,revision=documentStore.revision;
+    return runExactAppPrimitiveV2({name,raw,units,plane,argsOnly,pickAllowed:sameCPlane(plane,WORLD_TOP_CPLANE),operation:exactV2,
+      eligible:exactEligible,id:()=>uid("body"),canStart:()=>!interactiveSessionRef.current&&!exactEditSubmitting(),
+      valid:()=>authorized?.()!==false&&documentStore.session===session&&documentStore.revision===revision&&activeLayerRef.current==="Default"&&
+        layersRef.current.some(row=>row.name==="Default"&&!row.layerHidden&&!row.layerLocked)&&cplaneRef.current===plane&&
+        isCurrentViewportGesture(mode)&&rhinoOptionsRef.current.units===units&&!groupEditCtxRef.current,
+      arm(submit,valid){submitExactPick.current=submit;beginInteractiveSession(name,{},[],undefined,undefined,undefined,false,false,valid);},
+      report(result){if(result==="published"){lastInteractiveCommitAtRef.current=performance.now();log("result","Created exact "+name+".");}
+        else log("error",name+": "+result+".");}});
+  },[beginInteractiveSession,documentStore,exactEditSubmitting,exactEligible,exactV2,log]);
   const readLocalComponentWorkspace=useCallback(():LocalComponentWorkspace=>{
     const layer=activeLayerRef.current;
     const eligible=viewportInteractionProfile()==="sketchup" &&
@@ -4083,8 +4062,8 @@ export default function App() {
     ));
   }, []);
 
-  const rustProjectLocked=useCallback(()=>rustProjectProtected(
-    documentStore.getKernelReadProjection(),defaultKernelCommand.current),[documentStore]);
+  const rustProjectLocked=useCallback(()=>exactV2.locked()||rustProjectProtected(
+    documentStore.getKernelReadProjection(),defaultKernelCommand.current),[documentStore,exactV2]);
   const refuseRustReplacement=useCallback(()=>{
     if(!rustProjectLocked())return false;
     log("error",rhinoOptionsRef.current.appearance.language==="zh-CN"
@@ -4653,6 +4632,7 @@ export default function App() {
       skpAbortRef.current = controller;
       const docSession = documentStore.session;
       const docMarker = documentStore.marker;
+      if(isTauri&&await importExactAppSkpV2(exactV2,file,uid("body"),controller.signal,log))return;
       let rawResult: Awaited<ReturnType<typeof import("./cad/readSkp").readSkp>>;
       try {
         const buffer = await file.arrayBuffer();
@@ -4749,7 +4729,7 @@ export default function App() {
         log("error", "ImportSKP: " + (error instanceof Error ? error.message : String(error)));
       }
     },
-    [allMeshesNow, commit, documentStore, finishImport, log],
+    [allMeshesNow, commit, documentStore, exactV2, finishImport, isTauri, log],
   );
 
   /* Wave SKP-4: SketchUp (.skp) export, mirroring handleExportCad's scope and
@@ -4984,6 +4964,14 @@ export default function App() {
 
   // Return false only for plain non-project JSON in the shared importer.
   async function routeProjectFile(ticket: OpenTicket, file: File, allowCad = false) {
+    if (/\.json$/i.test(file.name) && file.size<=64*1024*1024) {
+      const body=await file.text().catch(()=>""),decoded=decodeKernelSessionProjectV2(body); if(!ticket.current())return true;
+      if(decoded.kind==="error"){log("error","Open: "+decoded.message);return true;}
+      if(decoded.kind==="session") {
+        await applyTomo3DProject(ticket,{kind:"legacy",project:decoded.archive.projectMetadata},file.name,false,body);
+        return true;
+      }
+    }
     const read = await readOpenFile(ticket, file, allowCad);
     if (!ticket.current() || read.kind === "superseded") return true;
     if (read.kind === "error") {
@@ -5016,6 +5004,7 @@ export default function App() {
          that is not a project (e.g. glTF) falls through to CAD import. */
       const ticket = /\.json$/i.test(file.name) ? beginOpen() : undefined;
       if (ticket && await routeProjectFile(ticket, file, true)) return;
+      if (/\.(step|stp)$/i.test(file.name)){await importExactAppStepV2(exactV2,exactEligible,file,log);return;}
       /* Wave C-1I: native CAD files open the layer picker dialog. */
       if (/\.(dxf|dwg)$/i.test(file.name)) {
         await openCadFile(file);
@@ -5069,7 +5058,7 @@ export default function App() {
     },
     /* Q-16B: applyTomo3DProject is declared below (stable useCallback) —
        intentionally omitted here so the deps array is not evaluated before it. */
-    [beginOpen, handleImportedGeometry, importGrasshopperFile, importReferenceImage, log, openCadFile, openSkpFile, tryNative3dm],
+    [beginOpen, documentStore, exactEligible, exactV2, handleImportedGeometry, importGrasshopperFile, importReferenceImage, log, openCadFile, openSkpFile, tryNative3dm],
   );
 
   /* Q-10B: CAD files dropped onto the 3D viewport — routed through the same
@@ -5077,7 +5066,7 @@ export default function App() {
   const onImportDroppedFiles = useCallback(
     async (files: File[], originalCount?: number) => {
       const dropped = files ?? [];
-      if (dropped.length === 0) return;
+      if (dropped.length === 0) return; if(dropped.length===1&&/\.(step|stp)$/i.test(dropped[0].name)){await importExactAppStepV2(exactV2,exactEligible,dropped[0],log);return;}
       const ticket = dropped.some(file => /\.json$/i.test(file.name)) ? beginOpen() : undefined;
       const hasGh = dropped.some(file => /\.(gh|ghx)$/i.test(file.name));
       const batchIntent = ticket ?? (hasGh ? beginDocumentIntent() : undefined);
@@ -5146,7 +5135,7 @@ export default function App() {
     },
     /* Q-16B: applyTomo3DProject declared below (stable useCallback) —
        see the matching note on onImportFile. */
-    [beginDocumentIntent, beginOpen, handleImportedGeometry, importGrasshopperFile, importReferenceImage, log, openCadFile, openSkpFile, tryNative3dm],
+    [beginDocumentIntent, beginOpen, exactEligible, exactV2, handleImportedGeometry, importGrasshopperFile, importReferenceImage, log, openCadFile, openSkpFile, tryNative3dm],
   );
 
   /* ---------------- Q-16B: .tomo3d.json project Save / Open ----------------
@@ -5236,7 +5225,9 @@ export default function App() {
         if (snapshot.sketchRectangleOwners.length && !rectangleCodec)
           throw Error("Rectangle ownership changed during Save. Try Save again.");
         let text:string;
-        if(rustProjectLocked()){
+        if(exactV2.locked()){
+          text=await exactV2.checkpoint(()=>readCurrentSaveProject(documentStore.getSnapshot(),projectName));
+        } else if(rustProjectLocked()){
           const kernel=defaultKernelCommand.current,view=documentStore.getKernelReadProjection(),revision=documentStore.revision;
           if(!kernel?.checkpoint||!view)throw Error("Rust checkpoint is unavailable.");
           const current=()=>session===documentStore.session&&revision===documentStore.revision&&kernel===defaultKernelCommand.current&&
@@ -5276,7 +5267,7 @@ export default function App() {
         return false;
       }
     },
-    [documentStore, log, refuseSaveDuringExplicitEdit, rustProjectLocked],
+    [documentStore, exactV2, log, refuseSaveDuringExplicitEdit, rustProjectLocked],
   );
 
   /** Restore only the latest validated file or built-in example. */
@@ -5294,7 +5285,7 @@ export default function App() {
   ), [blankLayoutSheet, documentStore, exactRegistry, rustProjectLocked, sceneCurvesRef, sceneMeshesRef]);
 
   const applyTomo3DProject = useCallback(
-    async (ticket: OpenTicket, payload: OpenProjectPayload, sourceName?: string, creating = false): Promise<boolean> => {
+    async (ticket: OpenTicket, payload: OpenProjectPayload, sourceName?: string, creating = false, v2Archive?:string): Promise<boolean> => {
       let p=payload.project;
       const migrated=payload.kind==="legacy" && payload.migratedFromV1;
       if(payload.kind==="kernelSession"&&rustProjectLocked()){
@@ -5315,7 +5306,7 @@ export default function App() {
         return false;
       }
       const coldCurrent=()=>ticket.unchanged()&&!hasProjectWork()&&!rustProjectLocked();
-      if(payload.kind==="kernelSession"&&!coldCurrent()){
+      if((v2Archive||payload.kind==="kernelSession")&&!coldCurrent()){
         log("error","Open: use a new blank window for a Rust checkpoint. The current project was not changed.");
         return false;
       }
@@ -5400,6 +5391,14 @@ export default function App() {
         if(!coldCurrent()){retireColdKernel(opened);log("error","Rust Open expired. The current project was not changed.");return false;}
         pendingColdKernel.current=opened;
       }
+      if(v2Archive){
+        const {graph,modelUnits,cplane,layoutSheet,commentGroups,annotations,layers,activeLayer,selectedMeshIds,selectedCurveIds}=patch;
+        const exactPatch={graph,modelUnits,cplane,layoutSheet,commentGroups,annotations,layers,activeLayer,selectedMeshIds,selectedCurveIds,
+          exactRegistry:null,sceneMeshes:[],sceneCurves:[],referenceImages:p.referenceImages??[]};
+        if(!await exactV2.adopt(v2Archive,coldCurrent,(candidate)=>commit(exactPatch,"replace","full",{opened:candidate,current:coldCurrent}))){
+          log("error","Exact Open rejected. The current project was kept.");return false;
+        }
+      }
       // An open menu belongs to the old viewport selection, even if the user
       // opened it while the incoming project was still being read.
       setViewportMenu(null);
@@ -5422,7 +5421,7 @@ export default function App() {
       setActiveReferenceId(p.referenceImages?.[0]?.id ?? null);
       setFocusReference(undefined);
       setReferencesOpen(false);
-      if (!commit(patch,"replace","full",opened?{opened,current:()=>ticket.unchanged()&&!rustProjectLocked()}:undefined)) {
+      if (!v2Archive && !commit(patch,"replace","full",opened?{opened,current:()=>ticket.unchanged()&&!rustProjectLocked()}:undefined)) {
         if(opened){pendingColdKernel.current=undefined;retireColdKernel(opened);}
         return false;
       }
@@ -5552,7 +5551,7 @@ export default function App() {
       if (ready) setStatus(visibilityOnOpen ?? `Opened project “${p.name}”.`);
       return true;
     },
-    [blankLayoutSheet, clearGhReport, closeCadImport, commit, compileGraph, focusReferenceInView, hasProjectWork, lang, log, refuseRustReplacement, replaceReferenceImages, rustProjectLocked, setRhinoOptions],
+    [blankLayoutSheet, clearGhReport, closeCadImport, commit, compileGraph, exactV2, focusReferenceInView, hasProjectWork, lang, log, refuseRustReplacement, replaceReferenceImages, rustProjectLocked, setRhinoOptions],
   );
 
   // Keep open work intact. A web example opens in a new tab when needed.
@@ -9070,13 +9069,15 @@ export default function App() {
   // point picker has not committed anything and does not block Save.
   const executeParsed = useCallback(async (parsed: ParsedCommand, ownsAiSession?: () => boolean): Promise<void> => {
     if (ownsAiSession?.() === false) return;
-    if(parsed.spec.name==="Box")return runSessionBox(parsed.rawArgs,!!parsed.inMacro||!!ownsAiSession);
+    const name=parsed.spec.name,raw=parsed.rawArgs,locked=exactV2.locked(); if(isExactPrimitiveV2(name))return runExactPrimitiveV2(name,raw,!!parsed.inMacro||!!ownsAiSession,ownsAiSession);
+    if(locked&&name==="SelNone"){handleClearSubObject();selectedMeshIdsRef.current=[];selectedCurveIdsRef.current=[];setSelectedMeshIds([]);setSelectedCurveIds([]);return;}
+    if((locked||name==="ExtrudeCrv")&&await executeExactAppCommandV2(exactV2,exactEligible,name,raw,rhinoOptionsRef.current.units,viewV2,selectionV2.current,projectNameRef.current,log,ownsAiSession))return;
     if (!parsed.hasExplicitArgs || !PRIMITIVE_KINDS[parsed.spec.name]) return executeParsedBody(parsed, undefined, ownsAiSession);
     const edit = { session: documentStore.session, name: parsed.spec.name, cancelled: false };
     pendingExplicitEdits.current.add(edit);
     try { await executeParsedBody(parsed, edit, ownsAiSession); }
     finally { pendingExplicitEdits.current.delete(edit); }
-  }, [documentStore, executeParsedBody, runSessionBox]);
+  }, [documentStore, exactEligible, exactV2, executeParsedBody, handleClearSubObject, log, runExactPrimitiveV2, viewV2]);
 
   /* Aid toggles need a stable definition before executeParsed's closure above
      re-renders; function declaration via const below is assigned each render
@@ -9105,7 +9106,6 @@ export default function App() {
   }
 
   const repeatLast = useCallback(() => {
-    if (toolbarBox.isPending()) return;
     if (softCreaseAbort.current && !softCreaseAbort.current.signal.aborted) return;
     if (advanceEdgeFilter() || finishChain("accept")) return;
     const pending = subDPostSelectRef.current;
@@ -9118,7 +9118,6 @@ export default function App() {
       // handled by acceptPrompt through actionsRef below
       return;
     }
-    if (toolbarBox.repeatIfCurrent()) return;
     const last = lastExecutedRef.current;
     if (!last) {
       log("info", "Nothing to repeat yet — run a command first.");
@@ -9129,7 +9128,7 @@ export default function App() {
     void executeParsed({ ...last, options: { ...last.options } }).finally(() => {
       repeatingRef.current = false;
     });
-  }, [advanceEdgeFilter, activePrompt, executeParsed, finishChain, finishInteractive, interactiveSession, log, toolbarBox]);
+  }, [advanceEdgeFilter, activePrompt, executeParsed, finishChain, finishInteractive, interactiveSession, log]);
 
   /* RMB-click repeat is deliberately deaf for 400 ms after an interactive
      command committed — the finishing right-click must never relaunch it
@@ -9422,7 +9421,6 @@ export default function App() {
   const executeRaw = useCallback(
     async (raw: string, manual = false, ownsAiSession?: () => boolean): Promise<void> => {
       if (ownsAiSession?.() === false) return;
-      if (!raw.trim() && toolbarBox.isPending()) return;
       const segments = parseRhinoMacro(raw);
       const aliases = rhinoOptionsRef.current.customAliases;
       if (segments.length === 1) {
@@ -9524,7 +9522,7 @@ export default function App() {
         }
       }
     },
-    [applyTomo3DProject, beginOpen, blankLayoutSheet, cancelKnife, cancelMatch, cancelLoft, cancelRevolve, executeRawSingle, hasProjectWork, log, refuseRustReplacement, refuseSaveDuringExplicitEdit, repeatLast, cancelInteractiveSession, toolbarBox],
+    [applyTomo3DProject, beginOpen, blankLayoutSheet, cancelKnife, cancelMatch, cancelLoft, cancelRevolve, executeRawSingle, hasProjectWork, log, refuseRustReplacement, refuseSaveDuringExplicitEdit, repeatLast, cancelInteractiveSession],
   );
 
   const acceptPrompt = useCallback((text = "") => {
@@ -9563,7 +9561,7 @@ export default function App() {
       stopSubDPostSelect();syncNativeSubDSelection([]);return;
     }
     if (!activePrompt) {
-      if (subObjectRef.current || nativeSubDSelectionRef.current.length || physicalEdgeRef.current.length) handleClearSubObject();
+      if (selectionV2.current || subObjectRef.current || nativeSubDSelectionRef.current.length || physicalEdgeRef.current.length) handleClearSubObject();
       return;
     }
     log("info", `${activePrompt.spec.name}: cancelled.`);
@@ -9589,7 +9587,7 @@ export default function App() {
     [executeRaw],
   );
 
-  const runPrimaryBox=useCallback(()=>{void runSessionBox("");},[runSessionBox]);
+  const runPrimaryBox=useCallback(()=>{void runCommand("Box");},[runCommand]);
 
   const prepareLocalComponentMenu=useCallback(():LocalComponentMenu|null=>{
     const saved=readLocalComponentWorkspace();
@@ -9727,7 +9725,7 @@ export default function App() {
 
   const releaseComponentPick = useCallback(() => {
     if (!chainRef.current && !subDPostSelectRef.current &&
-        (subObjectRef.current || nativeSubDSelectionRef.current.length || physicalEdgeRef.current.length)) handleClearSubObject();
+        (selectionV2.current || subObjectRef.current || nativeSubDSelectionRef.current.length || physicalEdgeRef.current.length)) handleClearSubObject();
   }, [handleClearSubObject]);
 
   const handleSelectMeshes = useCallback(
@@ -10953,7 +10951,7 @@ export default function App() {
       }
     };
     const clearClipboardPointerOwner = () => { blueprintClipboardOwnerRef.current = null; };
-    const onWindowBlur=()=>{clearClipboardPointerOwner();toolbarBox.invalidate();};
+    const onWindowBlur=()=>{clearClipboardPointerOwner();};
     const onClipboardPointer = (e: PointerEvent) => {
       const pane = blueprintPaneRef.current;
       blueprintClipboardOwnerRef.current = pane && e.target instanceof Node && pane.contains(e.target)
@@ -10973,7 +10971,7 @@ export default function App() {
       window.removeEventListener("blur", onWindowBlur);
       window.removeEventListener("keydown", onKey);
     };
-  }, [exactPreviewCancel, cancelInteractiveSession, optionsOpen, documentStore, log, toolbarBox]);
+  }, [exactPreviewCancel, cancelInteractiveSession, optionsOpen, documentStore, log]);
 
   /* ---------------- derived render data ---------------- */
   const allMeshesRender = useMemo(() => {
@@ -11866,6 +11864,7 @@ export default function App() {
             {matchUI.panel}
             <Suspense fallback={<div style={{ flex: 1, minHeight: 0, display: "grid", placeItems: "center", color: "var(--text-2)" }}>Loading viewport…</div>}>
             <Viewport3D
+              kernelViewportV2={viewV2}
               kernelRead={kernelRead?.caches.length ? {view:kernelRead,resolve:documentStore.pickKernelDisplay.bind(documentStore),
                 picked:pick=>log("info",`${pick.kind==="face"?"Kernel face":"Kernel edge"}: ${pick.id}`)} : undefined}
               cadLineReferences={cadLineReferences.length ? cadLineReferences : undefined}

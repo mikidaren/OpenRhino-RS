@@ -1,5 +1,7 @@
 import * as THREE from "three";
 import type {KernelDisplayPick,KernelReadProjection,KernelRenderCache} from "../app/kernelReadProjection";
+import type {KernelDisplayPickV2,KernelReadProjectionV2,KernelRenderCacheV2} from "../app/kernelReadProjectionV2";
+import {bindKernelViewportV2,buildKernelViewportResidentV2} from "../app/kernelViewportV2";
 
 export type KernelViewportBinding=Readonly<{
   view:KernelReadProjection;
@@ -7,9 +9,14 @@ export type KernelViewportBinding=Readonly<{
   picked:(pick:KernelDisplayPick)=>void;
 }>;
 
-type Resident={cache:KernelRenderCache;surface:THREE.Mesh;wire:THREE.LineSegments};
-type PickResult=Readonly<{claimed:true;pick?:KernelDisplayPick}>;
-const claim:PickResult=Object.freeze({claimed:true});
+export type KernelViewportV2Binding=ReturnType<typeof bindKernelViewportV2> & Readonly<{
+  picked:(pick:KernelDisplayPickV2,intent:"body"|"subObject")=>void;
+}>;
+
+type Resident={surface:THREE.Mesh;wire:THREE.LineSegments;dispose:()=>void}
+  & ({version:1;cache:KernelRenderCache}|{version:2;cache:KernelRenderCacheV2});
+type PickResult<T> = Readonly<{claimed:true;pick?:T}>;
+const claim=Object.freeze({claimed:true as const});
 const positions=(rows:KernelRenderCache["positions"])=>new THREE.Float32BufferAttribute(rows.flatMap(p=>[...p]),3);
 const visible=(o:THREE.Object3D):boolean=>o.visible&&(!o.parent||visible(o.parent));
 const objectVisible=(o:THREE.Object3D)=>{
@@ -25,14 +32,16 @@ function withinClip(camera:THREE.Camera,point:THREE.Vector3) {
 export class KernelReadDisplay {
   readonly group=new THREE.Group();
   #frame?:KernelReadProjection;
+  #frameV2?:KernelReadProjectionV2;
   #residents:Resident[]=[];
   #surface=new THREE.MeshStandardMaterial({color:0xbbc7da,roughness:0.75});
   #wire=new THREE.LineBasicMaterial({color:0x3a4658});
 
-  sync(view:KernelReadProjection|undefined) {
-    if(this.#frame===view)return;
+  sync(view:KernelReadProjection|undefined,viewV2?:KernelReadProjectionV2) {
+    if(this.#frame===view&&this.#frameV2===viewV2)return;
     this.#clear();
     this.#frame=view;
+    this.#frameV2=viewV2;
     for(const cache of view?.caches??[]) {
       const faces=new THREE.BufferGeometry();
       faces.setAttribute("position",positions(cache.positions));
@@ -42,7 +51,16 @@ export class KernelReadDisplay {
       edges.setAttribute("position",positions(cache.edges)); // preserve Rust segment ordinal
       const surface=new THREE.Mesh(faces,this.#surface),wire=new THREE.LineSegments(edges,this.#wire);
       this.group.add(surface,wire);
-      this.#residents.push({cache,surface,wire});
+      this.#residents.push({version:1,cache,surface,wire,dispose:()=>{
+        this.group.remove(surface,wire);
+        faces.dispose();edges.dispose();
+      }});
+    }
+    for(const cache of viewV2?.caches??[]) {
+      const item=buildKernelViewportResidentV2(cache,this.#surface,this.#wire);
+      if(!item)continue;
+      this.group.add(item.root);
+      this.#residents.push({version:2,...item});
     }
     this.group.updateMatrixWorld(true);
   }
@@ -53,7 +71,27 @@ export class KernelReadDisplay {
   }
 
   pick(binding:KernelViewportBinding,ray:THREE.Raycaster,camera:THREE.Camera,
-       ordinary:THREE.Object3D[],allow:boolean,edgeRadius:number):PickResult|undefined {
+       ordinary:THREE.Object3D[],allow:boolean,edgeRadius:number):PickResult<KernelDisplayPick>|undefined {
+    const hit=this.#hit(ray,camera,ordinary,edgeRadius,r=>allow&&r.version===1&&this.#frame===binding.view);
+    if(!hit||!("resident" in hit))return hit;
+    const {resident,kind,index}=hit;
+    if(resident.version!==1)return claim;
+    const pick=binding.resolve(resident.cache,kind,index);
+    return pick?.documentId===binding.view.documentId&&pick.revision===binding.view.revision?{claimed:true,pick}:claim;
+  }
+
+  pickV2(binding:KernelViewportV2Binding,ray:THREE.Raycaster,camera:THREE.Camera,
+         ordinary:THREE.Object3D[],allow:boolean,edgeRadius:number):PickResult<KernelDisplayPickV2>|undefined {
+    const hit=this.#hit(ray,camera,ordinary,edgeRadius,r=>allow&&r.version===2&&this.#frameV2===binding.view);
+    if(!hit||!("resident" in hit))return hit;
+    const {resident,kind,index}=hit;
+    if(resident.version!==2)return claim;
+    const pick=binding.resolve(resident.cache,kind,index);
+    return pick?{claimed:true,pick}:claim;
+  }
+
+  #hit(ray:THREE.Raycaster,camera:THREE.Camera,ordinary:THREE.Object3D[],
+       edgeRadius:number,allow:(resident:Resident)=>boolean) {
     if(!this.#residents.length)return;
     const residents=this.#residents,owned=residents.map(r=>r.surface).filter(objectVisible);
     const hit=ray.intersectObjects(owned,false).find(h=>withinClip(camera,h.point));
@@ -62,9 +100,9 @@ export class KernelReadDisplay {
     const obstruction=ray.intersectObjects(ordinary.filter(objectVisible),false)
       .find(h=>withinClip(camera,h.point)&&h.distance<=hit.distance+epsilon);
     if(obstruction)return obstruction.distance<hit.distance-epsilon?undefined:claim;
-    if(!allow||this.#frame!==binding.view||this.#surface.clippingPlanes?.length)return claim;
+    if(this.#surface.clippingPlanes?.length)return claim;
     const item=residents.find(r=>r.surface===hit.object);
-    if(!item||hit.faceIndex==null)return claim;
+    if(!item||!allow(item)||hit.faceIndex==null)return claim;
     // A clipped, coincident or ambiguous front never authorizes an exact ID.
     if(ray.intersectObjects(owned.filter(o=>o!==hit.object),false)
         .some(h=>withinClip(camera,h.point)&&Math.abs(h.distance-hit.distance)<=epsilon))return claim;
@@ -83,15 +121,11 @@ export class KernelReadDisplay {
     } finally {
       ray.params.Line.threshold=rayEdgeThreshold;
     }
-    const pick=binding.resolve(item.cache,kind,index);
-    return pick?.documentId===binding.view.documentId&&pick.revision===binding.view.revision?{claimed:true,pick}:claim;
+    return {resident:item,kind,index};
   }
 
   #clear() {
-    for(const {surface,wire} of this.#residents) {
-      this.group.remove(surface,wire);
-      surface.geometry.dispose();wire.geometry.dispose();
-    }
+    for(const resident of this.#residents)resident.dispose();
     this.#residents=[];
   }
 

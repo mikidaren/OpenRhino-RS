@@ -1,4 +1,4 @@
-import { KernelReadDisplay, type KernelViewportBinding } from "../viewport/kernelReadDisplay";
+import { KernelReadDisplay, type KernelViewportBinding, type KernelViewportV2Binding } from "../viewport/kernelReadDisplay";
 import { isPlatformFunctionKey } from "../app/platformKeys";
 import type { Pt } from "../core/geometry/math";
 import { createCadReferenceRenderOwner, type CadReferenceRenderState } from "../viewport/cadReferenceRenderOwner";
@@ -275,6 +275,7 @@ export { isSupportedCadFilename } from "../viewport/studioEnv";
 /* ------------------------------------------------------------------ */
 export interface Viewport3DProps {
   kernelRead?:KernelViewportBinding;
+  kernelViewportV2?:KernelViewportV2Binding;
   interactionProfile?: InteractionProfile;
   sketchPull?: SketchPullHost;
   bindSketchPullViewport?: (start: (() => void) | null) => void;
@@ -397,6 +398,7 @@ export interface Viewport3DProps {
 }
 interface DownInfo {
   kernelViewAtDown?:KernelViewportBinding["view"];
+  exactViewAtDown?:KernelViewportV2Binding["view"];
   appearanceSample?: (id:string|null) => void;
   interactionProfile: InteractionProfile;
   interactionGeneration:number;
@@ -452,7 +454,7 @@ const CAD_DISPLAY_PILOT=import.meta.env.VITE_TOMO3D_CAD_DISPLAY_PILOT==="1";
 const cadPilotByRenderer=CAD_DISPLAY_PILOT?new WeakMap<THREE.WebGLRenderer,CadPilotSlot>():undefined;
 
 export default function Viewport3D({
-  kernelRead,
+  kernelRead, kernelViewportV2,
   result,
   standaloneScene,
   exactOrigins,
@@ -559,7 +561,7 @@ export default function Viewport3D({
   const canvasWrapRef = useRef<HTMLDivElement | null>(null);
   const rendererRef = useRef<THREE.WebGLRenderer | null>(null);
   const kernelDisplayRef=useRef<KernelReadDisplay|null>(null);
-  const kernelBinding=useRef(kernelRead);
+  const kernelBinding=useRef(kernelRead),exactBinding=useRef(kernelViewportV2);
   const [softwareRenderer, setSoftwareRenderer] = useState(false);
   const [quadFrames] = useState(createQuadFrameGate);
   // Any React commit may change model materials, overlays, or camera/layout.
@@ -3577,9 +3579,10 @@ export default function Viewport3D({
   useEffect(() => { referencePlanesRef.current?.update(referenceImages ?? []); }, [referenceImages]);
   useEffect(() => {
     kernelBinding.current=kernelRead;
-    kernelDisplayRef.current?.sync(kernelRead?.view);
+    exactBinding.current=kernelViewportV2;
+    kernelDisplayRef.current?.sync(kernelRead?.view,kernelViewportV2?.view);
     quadFrames.invalidate();
-  }, [kernelRead,quadFrames]);
+  }, [kernelRead,kernelViewportV2,quadFrames]);
 
   useEffect(() => {
     syncModelGeometry({ CAD_DISPLAY_PILOT, cadPilotByRenderer, applyClippingToModel, exactMeshPass, denseOrbit, previewOrbit, curveDisplay, rectangleHitReceipts, selectionUpdater, standaloneScene, sunOrbitModel, cancelFaceDrag, faceMask, modelRef, rendererRef, recordsRef, curveRecordsRef, pickCurvesRef, selectedRef, selectedCurveRef, staticOrbitKey, subObjectDragRef, gumballDraggingRef, gumballSnapshotRef, archPropsMapRef, optionsRef, idleCurveSelectionStamp, idleMeshIds, appliedIdleCurveSelection, result, extraMeshes, extraCurves, hiddenMeshIds, lockedMeshIds, hiddenCurveIds, lockedCurveIds, dimmedMeshIds, displayMode, uvMappings, mappingWidgetVisible, exactOrigins, updateCurveSelection, updateMeshSelection });
@@ -4268,7 +4271,7 @@ export default function Viewport3D({
       }
       if(!pointerOwner.begin(e.button!==0 ? "orbiting" : interactiveAtDown ? "picking" : "selecting",e.pointerId)) return;
       downInfoRef.current = {
-        kernelViewAtDown:kernelBinding.current?.view,
+        kernelViewAtDown:kernelBinding.current?.view, exactViewAtDown:exactBinding.current?.view,
         appearanceSample,
         interactionProfile: capturedProfile,
         interactionGeneration:capturedGeneration,
@@ -4649,6 +4652,31 @@ export default function Viewport3D({
       }
     };
 
+    const pickKernelAt=(e:PointerEvent,down:DownInfo,intent:"body"|"subObject")=>{
+      const exact=exactBinding.current;
+      const legacy=intent==="subObject"&&down.interactionProfile==="rhino"?kernelBinding.current:undefined;
+      const pane=panesRef.current.get(down.pane),display=kernelDisplayRef.current;
+      if((!exact?.view.caches.length&&!legacy?.view.caches.length)||!pane||!display||
+          e.target!==rendererRef.current?.domElement||sessionRef.current||down.sessionAtDown||
+          nativeSubDRef.current.postSelect||e.altKey)return false;
+      const ray=modelRayAt(e.clientX,e.clientY,down.pane);
+      if(!ray)return false;
+      const {camera,target}=pane,ordinary=[...recordsRef.current.map(r=>r.object),...pickCurvesRef.current];
+      const h=wrap.getBoundingClientRect().height/(layoutRef.current==="4view"?2:1);
+      const radius=intent==="body"?0:4*(camera instanceof THREE.OrthographicCamera
+        ? (camera.top-camera.bottom)/camera.zoom/h
+        : 2*camera.position.distanceTo(target)*Math.tan(camera.fov*Math.PI/360)/camera.zoom/h);
+      const allowed=passesSelectionFilter(intent==="body"?"solid":"subObject",selectionFilterRef.current);
+      const hit=exact&&display.pickV2(exact,ray,camera,ordinary,allowed&&down.exactViewAtDown===exact.view,radius);
+      if(hit?.pick) {
+        if(!lockedRef.current.includes(hit.pick.bodyId))exact?.picked(hit.pick,intent);
+        return true;
+      }
+      const oldHit=legacy&&display.pick(legacy,ray,camera,ordinary,allowed&&down.kernelViewAtDown===legacy.view,radius);
+      if(oldHit?.pick)legacy?.picked(oldHit.pick);
+      return !!(hit||oldHit);
+    };
+
     const endPointer = (e: PointerEvent, cancelled: boolean) => {
       if(!pointerOwner.end("canvas",e.pointerId)) return;
       const down = downInfoRef.current;
@@ -4796,27 +4824,7 @@ export default function Viewport3D({
 
       /* Ctrl+Shift+Left-Click: Rhino sub-object face selection (exact shortcut). */
       if (((down as DownInfo).ctrlShift || nativeSubDRef.current.postSelect) && dist < 5) {
-        const binding=kernelBinding.current;
-        const camera=panesRef.current.get(down.pane)?.camera;
-        if(binding?.view.caches.length&&camera&&e.target===rendererRef.current?.domElement&&
-            !sessionRef.current&&!nativeSubDRef.current.postSelect&&down.interactionProfile==="rhino"&&!e.altKey) {
-          const ray=modelRayAt(e.clientX,e.clientY,down.pane);
-          if(ray) {
-            const rect=wrap.getBoundingClientRect();
-            const h=layoutRef.current==="4view"?rect.height/2:rect.height;
-            const px=camera instanceof THREE.OrthographicCamera
-              ? (camera.top-camera.bottom)/camera.zoom/h
-              : 2*camera.position.distanceTo(panesRef.current.get(down.pane)!.target)*
-                Math.tan(camera.fov*Math.PI/360)/camera.zoom/h;
-            const result=kernelDisplayRef.current?.pick(binding,ray,camera,[
-              ...recordsRef.current.map(r=>r.object),...pickCurvesRef.current,
-            ],down.kernelViewAtDown===binding.view&&passesSelectionFilter("subObject",selectionFilterRef.current),4*px);
-            if(result) {
-              if(result.pick) binding.picked(result.pick);
-              return;
-            }
-          }
-        }
+        if(pickKernelAt(e,down,"subObject"))return;
         const sub = pickSubObjectAt(e.clientX, e.clientY, down.pane);
         if (!sub && down.edgeRecords === recordsRef.current && cb.onSelectComponentEdges &&
             !sessionRef.current && !nativeSubDRef.current.postSelect && nativeSubDRef.current.mode === "edge") {
@@ -4829,6 +4837,7 @@ export default function Viewport3D({
       }
 
       if (dist < 5) {
+        if(pickKernelAt(e,down,"body"))return;
         if(!sessionRef.current)groupClicks.record(down.interactionGeneration);
         /* Left click pick: meshes AND curves; a closer curve hit wins.
            Reuse the pointerdown pick only for a stationary click at the
