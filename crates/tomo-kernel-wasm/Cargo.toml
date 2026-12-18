@@ -13,7 +13,8 @@ crate-type = ["cdylib", "rlib"]
 
 [dependencies]
 tomo-nurbs = { path = "../tomo-nurbs" }
-serde_json = { version = "1", optional = true, features = ["raw_value"] }
+serde = { version = "1", features = ["derive"] }
+serde_json = { version = "1", features = ["raw_value"] }
 uuid = { version = "1", features = ["v4"] }
 
 [target.'cfg(target_arch = "wasm32")'.dependencies]
@@ -22,7 +23,7 @@ wasm-bindgen = "=0.2.130"
 
 [features]
 planar-step-proof = ["tomo-nurbs/planar-step-proof"]
-handles = ["dep:serde_json"]
+handles = []
 session-probe = ["handles"]
 
 [dev-dependencies]
