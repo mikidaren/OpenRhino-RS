@@ -2134,4 +2134,7 @@ pub use ruled_strip::create_ruled_strip;
 
 #[path = "stepped_prism.rs"]
 mod stepped_prism;
-pub use stepped_prism::{create_stepped_prism, create_stepped_prism_with_shafts};
+pub use stepped_prism::{
+    create_stepped_prism, create_stepped_prism_with_blind_well, create_stepped_prism_with_shafts,
+    BlindWell,
+};

@@ -370,3 +370,7 @@ mod shaft_tests;
 #[cfg(test)]
 #[path = "stepped_prism_tests.rs"]
 mod tests;
+
+#[path = "stepped_prism_blind_well.rs"]
+mod blind_well;
+pub use blind_well::{create_stepped_prism_with_blind_well, BlindWell};
