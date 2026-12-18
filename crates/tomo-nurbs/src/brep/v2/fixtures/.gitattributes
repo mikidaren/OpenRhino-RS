@@ -1,0 +1,2 @@
+# Byte-golden writer fixtures use canonical STEP LF regardless of checkout settings.
+closed-ridge-unit-writer-baseline-*.stp text eol=lf
