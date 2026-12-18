@@ -1,0 +1,33 @@
+# AGENTS.md — TOMO3D (OpenRhino-RS)
+
+> **Authority & Context Pointers**
+> - **Active roadmap & acceptance gates**: GitHub Issue **#715 (`26.12.18 当前任务要求`)** is the single authoritative task spec through **P4**. It explicitly supersedes earlier pilot restrictions in `docs/CORE-KERNEL-MIGRATION.md` and `docs/KERNEL-CONSOLIDATION.md` (default-off WASM, planar-only straight-extrusion pilot, leaving TS mesh authoring as default).
+> - **Dot / multi-subagent / scheduled runs**: read [`docs/DOT-PLAYBOOK.md`](docs/DOT-PLAYBOOK.md) before dispatching subagents, opening PRs, or advancing waves.
+
+## Core Architecture Rules (Pure Rust Through P4)
+
+1. **100% pure Rust in-house kernel**: evolve all exact modeling inside `crates/tomo-nurbs`, `crates/tomo-geom`, `crates/tomo-subd`, `crates/tomo-blueprint`, and `crates/tomo-kernel-wasm`. Keep Web WASM lightweight and AGPL-3.0 / Open-Core licensing sovereign — zero OpenCASCADE, C++, or external heavy geometry kernel dependencies.
+2. **Single source of geometry truth**: Rust `KernelSession` owns B-Rep entities (`tomo.brep/2`), durable topology IDs, and Undo/Redo state. Three.js / frontend consumes read-only derived display buffers and returns `entityId` / `faceId` / `edgeId` picks.
+3. **Default-on native + WASM parity**: route new exact modeling commands directly through `KernelSession` with identical native and WASM results. Keep TS fake-CAD modeling (`apps/desktop/src/core/geometry/localOps.ts`, `meshBuilders.ts`, `meshCsg.ts`, `gapFillR67.ts`, `gapFillR68.ts`, `core/blueprint/localEval.ts`) frozen as legacy fallback only; never add new hidden `VITE_*` opt-in gates or expand `apps/desktop/src/app/rhino/` mixed-mode arbitration glue.
+4. **General over bespoke**: implement reusable primitives, curves, transforms, face/edge edits, and general 3D Booleans instead of one-off single-shape constructors.
+5. **Honest failure, zero fake precision**: return explicit `Err(...)` with negative tests for unsupported or degenerate geometry. Never fall back to triangle-mesh BSP (`crates/tomo-geom/src/boolean.rs`) or tessellated re-wrapping to simulate B-Rep precision.
+
+## External Format Boundaries (Preserve Across P0–P4)
+
+- **`.skp` (SketchUp)**: keep `apps/desktop/src/cad/skpExchange.ts` (`openskp`) intact across P4; wire `crates/tomo-skp` into Tauri in P2.
+- **`.dxf` / `.dwg` (CAD)**: preserve the fast pure-Rust `crates/tomo-cad` DXF pipeline feeding exact curves into `tomo.brep/2`. `.dwg` uses a compliant local converter bridge short-term and an independent pure-Rust 2D parser long-term.
+- **`.3dm` (Rhino)**: map native NURBS curves/surfaces, B-Rep, materials, groups, and blocks into `tomo.brep/2` in P2, retiring the temporary blanket rejections in `apps/desktop/src/core/geometry/nativeExchange.ts`.
+
+## Verification Gates & Repo Gotchas
+
+- **Rust workspace gate** (always exclude `tomo-desktop`, renamed from `openrhino-desktop`; including it crashes Tauri build scripts on Windows):
+  ```powershell
+  cargo test --workspace --exclude tomo-desktop
+  ```
+- **Frontend architecture budget gate**: `apps/desktop/src/__tests__/architectureBudget.test.ts` enforces strict line ceilings (`App.tsx <= 12750`, `Viewport3D.tsx <= 6500`) and forbidden static value imports (`?raw` imports require `// @ts-expect-error -- Vite ?raw import`). Extract helpers before crossing a budget — never push a PR that exceeds a ceiling even by 2 lines.
+- **Frontend verification gates** (run inside `apps/desktop` after the final edit):
+  - `node node_modules/typescript/bin/tsc --noEmit -p tsconfig.json`
+  - `npm run build`
+  - `npm test`
+- **Windows PowerShell 5.1 hygiene**: chain commands with `;` (never `&&`/`||`); write UTF-8 (no BOM) files via Node.js instead of PowerShell `>` or `Set-Content`; remove `.opencode/` scratch files before committing; work in a clean clone rather than dirty working trees.
+- **PR contract**: prefix titles `[P0]`/`[P1]`/`[P2]`/`[P3]`/`[P4]`, link `#715`, verify native + WASM parity for kernel commands, and report only directly executed test results.
