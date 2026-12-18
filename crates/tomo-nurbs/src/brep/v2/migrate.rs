@@ -119,6 +119,46 @@ pub struct MigratedV1 {
     pub top_face_id: FaceId,
 }
 
+/// Read a persisted migration envelope without losing the legacy top-face
+/// handle. The body uses the same streaming schema as `decode_v2_json`.
+/// The handle must name a unique face in the one outer shell; this does
+/// not infer a top from geometry or substitute for geometric validation.
+pub fn decode_migrated_v1_json(src: &str) -> Result<MigratedV1> {
+    let m = strict_stream_v2::decode_stream_migrated_v1_json(src)?;
+    let handle = &m.top_face_id;
+    let entity = || TopologyId::Face(handle.clone());
+    let body_failure = || BrepV2Error::InvalidTopology {
+        entity: TopologyId::Body(m.body.id.clone()),
+        reason: "migrated v1 envelope requires exactly one outer shell".into(),
+    };
+    let [shell] = m.body.shells.as_slice() else {
+        return Err(body_failure());
+    };
+    if shell.kind != ShellKind::Outer {
+        return Err(body_failure());
+    }
+    if handle.0.trim().is_empty() {
+        return Err(BrepV2Error::InvalidTopology {
+            entity: entity(),
+            reason: "empty legacy top-face handle".into(),
+        });
+    }
+    let mut selected = m.body.faces.iter().filter(|f| &f.id == handle);
+    if selected.next().is_none() {
+        return Err(BrepV2Error::MissingReference(entity()));
+    }
+    if selected.next().is_some() {
+        return Err(BrepV2Error::DuplicateId(entity()));
+    }
+    if shell.faces.iter().filter(|f| *f == handle).count() != 1 {
+        return Err(BrepV2Error::InvalidTopology {
+            entity: entity(),
+            reason: "legacy top face must be owned once by the outer shell".into(),
+        });
+    }
+    Ok(m)
+}
+
 pub fn migrate_v1_json(body_id: BodyId, src: &str) -> Result<MigratedV1> {
     let old = BrepBody::from_archive_json(src)
         .map_err(|e| invalid(format!("invalid v1 archive: {e}")))?;
@@ -808,3 +848,7 @@ pub fn migrate_solid(id: BodyId, old: &BrepSolid) -> Result<MigratedSolid> {
         body: out,
     })
 }
+
+#[cfg(test)]
+#[path = "migrate_envelope_tests.rs"]
+mod envelope_tests;

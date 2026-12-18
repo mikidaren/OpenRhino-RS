@@ -395,6 +395,28 @@ pub(super) fn decode_stream_v2_json(input: &str) -> Result<BrepBodyV2, BrepV2Err
         .map_err(Into::into)
 }
 
+#[derive(Deserialize)]
+#[serde(remote = "super::MigratedV1", deny_unknown_fields)]
+struct MigratedV1Wire {
+    #[serde(deserialize_with = "body_record")]
+    body: BrepBodyV2,
+    top_face_id: FaceId,
+}
+
+readers!(migrated_v1_record:MigratedV1Wire=>super::MigratedV1);
+
+#[derive(Deserialize)]
+#[serde(transparent)]
+struct V1Envelope(#[serde(deserialize_with = "migrated_v1_record")] super::MigratedV1);
+
+pub(super) fn decode_stream_migrated_v1_json(
+    input: &str,
+) -> Result<super::MigratedV1, BrepV2Error> {
+    serde_json::from_str::<V1Envelope>(input)
+        .map(|x| x.0)
+        .map_err(Into::into)
+}
+
 #[cfg(test)]
 #[path = "strict_stream_v2_tests.rs"]
 mod tests;
