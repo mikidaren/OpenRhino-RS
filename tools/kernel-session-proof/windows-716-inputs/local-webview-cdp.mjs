@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import { spawn, spawnSync } from 'node:child_process';
 import { mkdtemp, appendFile } from 'node:fs/promises';
 import { createServer } from 'node:net';
-import { join } from 'node:path';
+import { dirname, join } from 'node:path';
 import { randomUUID } from 'node:crypto';
 import { setTimeout as sleep } from 'node:timers/promises';
 
@@ -35,8 +35,10 @@ export function makeLocalCdp(name) {
     }
   }
   async function availablePort() {
+    const fixed = Number(process.env.TOMO_PROOF_CDP_PORT);
+    assert.equal(fixed,49231,'must use the port declared in the validation-only Tauri config');
     const server = createServer();
-    await new Promise((res, rej) => server.once('error',rej).listen(0,'127.0.0.1',res));
+    await new Promise((res, rej) => server.once('error',rej).listen(fixed,'127.0.0.1',res));
     const {port} = server.address();
     await new Promise((res,rej) => server.close(e => e ? rej(e) : res()));
     return port;
@@ -50,10 +52,9 @@ export function makeLocalCdp(name) {
     assert(!current);
     const port = await availablePort();
     const folder = await mkdtemp(join(process.env.RUNNER_TEMP, 'tomo-cdp-'));
-    const child = spawn(exe, [], { cwd: folder, env: { ...process.env,
-      WEBVIEW2_USER_DATA_FOLDER: folder,
-      WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS: '--remote-debugging-address=127.0.0.1 --remote-debugging-port=' + port
-    }, stdio: ['ignore','pipe','pipe'], windowsHide: false });
+    const launchEnv = { ...process.env, WEBVIEW2_USER_DATA_FOLDER: folder };
+    delete launchEnv.WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS;
+    const child = spawn(exe, [], { cwd: dirname(exe), env: launchEnv, stdio: ['ignore','pipe','pipe'], windowsHide: false });
     const s = current = { child, session: randomUUID(), exited: new Promise(res=>child.once('exit',res)) };
     const tails={stdout:'',stderr:''};
     child.stdout.on('data', b=>{ tails.stdout=(tails.stdout+b).slice(-12000); });
@@ -73,7 +74,7 @@ export function makeLocalCdp(name) {
           const pages=targets.filter(t=>t.type==='page'&&isApp(t.url));
           assert(pages.length<=1,'ambiguous Tauri app page');
           if(pages.length===1){target=pages[0];break;}
-        } catch(error) { lastDiscovery ??= String(error); }
+        } catch(error) { lastDiscovery = { error:String(error), cause:String(error.cause??'') }; }
         await sleep(250);
       }
       await note({event:'discovery',pid:child.pid,port,lastDiscovery,browser});
@@ -111,7 +112,7 @@ export function makeLocalCdp(name) {
       };
       await note({event:'app-page',pid:child.pid,session:s.session,targetId:target.id,location:target.url});
       return {sessionId:s.session,capabilities:{boundary:'windows-webview-registered-ipc-via-cdp',
-        pid:child.pid,targetId:target.id,browser:browser.Browser,location:target.url}};
+        pid:child.pid,targetId:target.id,browser:browser.Browser,location:target.url,configMode:'validation-only-window-browser-args'}};
     } catch(error) {
       await note({event:'launch-failed',pid:child.pid,port,diagnostic:String(error),exit:child.exitCode,...tails});
       await finish();

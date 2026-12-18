@@ -8,7 +8,7 @@ if ($LASTEXITCODE -ne 0 -or $tree -ne $env:TOMO_PROOF_TREE) { throw "Unexpected 
 function Assert-Sha($path,$sha) { if ((Get-FileHash -Algorithm SHA256 $path).Hash.ToLowerInvariant() -ne $sha) { throw "Invalid SHA: $path" } }
 $dir = $PSScriptRoot
 Assert-Sha "$dir/run-windows-ipc.mjs" '752c5b9f551615e3b43858e04c7dd09e88b104c3bd538916efad6393f9fd7c50'
-Assert-Sha "$dir/local-webview-cdp.mjs" 'ac59a666a56d7b618be6b985bbf72398495ab7083bc31c619e04cf4ae6f08850'
+Assert-Sha "$dir/local-webview-cdp.mjs" 'e56b45136fc54e81a7ab49cba3f8a63ead95e92a206814ad23529ceb8f9689e1'
 Assert-Sha "$dir/replay.mjs" '90896817516475e0d394d5d8a86c8df223af5e0bd1f95f44ebc44caa9cda815f'
 Assert-Sha "$dir/run-windows-legacy-ipc.mjs" '35c7b142931e33a96559cdcff042372ef818a2b9caba9644aa2e90e7599ebbaf'
 Assert-Sha "$dir/archive-cases.json" '8dc72bc32578e8c2ca7ef578065a2f9f699f81a0ac674afe2cd3d58eac95a3e8'
