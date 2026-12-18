@@ -1,4 +1,5 @@
 import { KernelReadDisplay, type KernelViewportBinding, type KernelViewportV2Binding } from "../viewport/kernelReadDisplay";
+import { viewportHudStats } from "../viewport/viewportHudStats";
 import { buildKernelViewportResidentV2 } from "../app/kernelViewportV2";
 import { isPlatformFunctionKey } from "../app/platformKeys";
 import type { Pt } from "../core/geometry/math";
@@ -5171,16 +5172,10 @@ export default function Viewport3D({
   /* ================================================================== */
   /* Readout data                                                      */
   /* ================================================================== */
-  const { triangleCount, vertexCount } = useMemo(() => {
-    let triangleCount = 0;
-    let vertexCount = 0;
-    for (const m of allMeshes) {
-      triangleCount += Math.floor((m.indices?.length ?? 0) / 3);
-      vertexCount += m.positions?.length ?? 0;
-    }
-    return { triangleCount, vertexCount };
-  }, [allMeshes]);
-  const objectCount = allMeshes.length + allCurves.length;
+  const { objectCount, triangleCount, vertexCount, showEmpty } = useMemo(
+    () => viewportHudStats(allMeshes, allCurves, kernelRead?.view, kernelViewportV2?.view, referenceImages),
+    [allMeshes, allCurves, kernelRead?.view, kernelViewportV2?.view, referenceImages],
+  );
   const firstSelected = useMemo(() => {
     if (!selectedMeshIds.length) return null;
     const ids = new Set(selectedMeshIds);
@@ -6321,7 +6316,7 @@ export default function Viewport3D({
         </span>
       </div>
 
-      {objectCount === 0 && !referenceImages?.some(image => image.visible) && (
+      {showEmpty && (
         <div className="vp-empty">
           <strong>{isZh ? "开始建模" : "Start modeling"}</strong>
           <span>{isZh

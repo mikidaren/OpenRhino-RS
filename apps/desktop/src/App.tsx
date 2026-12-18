@@ -1,7 +1,7 @@
 import { isExactPrimitiveV2,type ExactPrimitiveNameV2 } from "./app/exactPrimitiveV2";
 import { exactSaveBlockedByOwnerV2,createExactAppSessionV2,runExactAppPrimitiveV2,executeExactAppCommandV2,importExactAppStepV2,importExactAppSkpV2,isExactAppTypedTransformV2,armExactSketchPullV2 } from "./app/exactAppSessionV2";
 import { decodeKernelSessionProjectV2,type ColdKernelOpenV2 } from "./app/kernelSessionProjectHostV2";
-import { bindKernelViewportV2 } from "./app/kernelViewportV2";
+import { bindKernelViewportV2 } from "./app/kernelViewportV2"; import { bindExactSubobjectEditV2 } from "./app/exactSubobjectEditV2";
 import type { KernelDisplayPickV2 } from "./app/kernelReadProjectionV2";
 import type { ExtrudeSelection } from "./ai/selectedExactExtrudeIntent";
 import { lazyCanonicalAuthoring } from "./app/rhino/lazyCanonicalAuthoring";
@@ -1051,8 +1051,8 @@ export default function App() {
   const exactV2=useMemo(()=>createExactAppSessionV2(documentStore,isTauri),[documentStore,isTauri]);
   const readV2=useSyncExternalStore(documentStore.subscribe,documentStore.getKernelReadProjectionV2);
   const selectionV2=useRef<{pick:KernelDisplayPickV2;intent:"body"|"subObject"}>();
-  const viewV2=useMemo(()=>readV2?{...bindKernelViewportV2(readV2,exactV2.current),
-    picked:(pick:KernelDisplayPickV2,intent:"body"|"subObject")=>{handleClearSubObject();selectedMeshIdsRef.current=[];selectedCurveIdsRef.current=[];setSelectedMeshIds([]);setSelectedCurveIds([]);selectionV2.current={pick,intent};log("info",intent==="body"?"Exact body selected.":pick.kind==="face"?"Exact face selected.":"Exact edge selected.");}}:undefined,[exactV2,log,readV2]);
+  const viewV2=useMemo(()=>{if(!readV2)return;const binding=bindKernelViewportV2(readV2,exactV2.current);return {...binding,...bindExactSubobjectEditV2(binding,exactV2.current),
+    picked:(pick:KernelDisplayPickV2,intent:"body"|"subObject")=>{handleClearSubObject();selectedMeshIdsRef.current=[];selectedCurveIdsRef.current=[];setSelectedMeshIds([]);setSelectedCurveIds([]);selectionV2.current={pick,intent};log("info",intent==="body"?"Exact body selected.":pick.kind==="face"?"Exact face selected.":"Exact edge selected.");}};},[exactV2,log,readV2]);
   useEffect(()=>{exactV2.dropStale();},[exactV2,kernelDocumentSession]); const defaultKernelCommand=useRef<DefaultKernelCommand|null>(null);
   const pendingColdKernel=useRef<ColdKernelOpen>();
   useEffect(()=>{
@@ -9372,10 +9372,10 @@ export default function App() {
         return;
       }
       const sketchup = viewportInteractionProfile() === "sketchup";
-      const parsed = resolveSketchCommandInput(exactV2.locked()?text.replace(/^([_!]*)Scale3D(?=\s|$)/i,"$1ScaleNU"):text, sketchup, inMacro, rhinoOptionsRef.current.customAliases);
+      const catalog=exactV2.locked()?{authority:"exactV2"} as const:undefined, parsed=resolveSketchCommandInput(catalog?text.replace(/^([_!]*)Scale3D(?=\s|$)/i,"$1ScaleNU"):text,sketchup,inMacro,rhinoOptionsRef.current.customAliases,catalog);
       if (!parsed) {
         const firstToken = text.split(/\s+/)[0] ?? text;
-        const suggestions = suggestCommands(firstToken, 3).map((s) => s.name);
+        const suggestions = suggestCommands(firstToken,3,rhinoOptionsRef.current.customAliases,catalog).map(s=>s.name);
         log(
           "error",
           `Unknown command “${firstToken}”.${suggestions.length ? ` Did you mean: ${suggestions.join(", ")}?` : " Type Help for the command list."}`,
@@ -9384,7 +9384,7 @@ export default function App() {
       }
       log("command", sketchup && !inMacro && !parsed.hasExplicitArgs && parsed.spec.name==="Line" ? SUPER_LINE : text);
       if (
-        !inMacro && !(exactV2.locked()&&(isExactAppTypedTransformV2(parsed.spec.name)||parsed.spec.name==="Loft")) &&
+        !inMacro && !(exactV2.locked()&&(isExactAppTypedTransformV2(parsed.spec.name)||parsed.spec.name==="Loft"||parsed.spec.name==="OffsetFace"||parsed.spec.name==="MoveEdge")) &&
         parsed.spec.interactive &&
         parsed.spec.name !== "PushPull" &&
         !parsed.hasExplicitArgs &&
@@ -11745,7 +11745,7 @@ export default function App() {
 
       {/* ======================= Command line ======================= */}
       <CommandBar
-        measurementMode={interactionProfile === "sketchup"}
+        measurementMode={interactionProfile === "sketchup"} exactAuthority={exactV2.locked()}
         logs={logs}
         language={lang}
         activePrompt={activePrompt}

@@ -1,10 +1,13 @@
 import { describe, expect, it, vi } from "vitest";
 import { DocumentStore } from "../app/documentStore";
 import { armExactSketchPullV2, exactSaveBlockedByOwnerV2, createExactAppSessionV2, executeExactAppCommandV2, prepareExactAppEditV2, runExactAppPrimitiveV2 } from "../app/exactAppSessionV2";
+import { bindExactSubobjectEditV2 } from "../app/exactSubobjectEditV2";
 import { bindKernelViewportV2 } from "../app/kernelViewportV2";
 import { WORLD_TOP_CPLANE } from "../viewport/cplane";
 // @ts-expect-error -- Vite ?raw import
 import source from "../App.tsx?raw";
+// @ts-expect-error -- Vite ?raw import
+import commandBarSource from "../components/CommandBar.tsx?raw";
 
 const placement={origin:{x:0,y:0,z:0},x_axis:{x:1,y:0,z:0},y_axis:{x:0,y:1,z:0},normal:{x:0,y:0,z:1}};
 function harness(beforePreview?:()=>Promise<void>){
@@ -229,5 +232,41 @@ describe("analytic Loft and exact STEP entrypoints",()=>{
     expect(source).toContain('exactV2.locked()?runCommand("ExportSTEP"):void doExport("step")');
     expect(source).toContain('Export selected exact body as STEP AP242');
     expect(source).not.toContain('STEP/IGES needs the desktop app');
+  });
+});
+
+
+describe("minted exact subobject commands in App",()=>{
+  it("dispatches only the selected exact face or edge under the live CAS; valid commands never touch meshes",async()=>{
+    const {session,store,calls}=harness(),owner=await session.ensure(()=>true);
+    await owner!.controller.execute(session.current()!,{type:"box"});
+    const live=()=>{
+      const view=store.getKernelReadProjectionV2()!,viewport=bindKernelViewportV2(view,session.current);
+      return {...viewport,...bindExactSubobjectEditV2(viewport,session.current)};
+    };
+    const run=(name:string,raw:string,view:ReturnType<typeof live>,kind:"face"|"edge",minted=true,intent:"body"|"subObject"="subObject")=>{
+      const pick=view.resolve(view.view.caches[0],kind,0)!;
+      return executeExactAppCommandV2(session,()=>true,name,raw,"mm",view,{intent,pick:minted?pick:{...pick}},"fixture",()=>{});
+    };
+    const base=calls.length,first=live();
+    expect(await run("MoveEdge","Delta=0,0,250mm",first,"face")).toBe(true);
+    expect(await run("OffsetFace","Distance=250mm",first,"edge")).toBe(true);
+    expect(await run("MoveEdge","Delta=0,0,250mm",first,"edge",false)).toBe(true);
+    expect(await run("MoveEdge","Delta=0,0,250mm",first,"edge",true,"body")).toBe(true);
+    expect(await run("MoveEdge","",first,"edge")).toBe(true);
+    expect(calls).toHaveLength(base);
+    expect(await run("OffsetFace","Distance=-250mm",first,"face")).toBe(true);
+    expect(calls[base]).toMatchObject({expectedRevision:1,command:{type:"offset_face",target:{body:"body-a",face:"face-a"},signed_distance:-.25}});
+    const fresh=live();
+    expect(await run("MoveEdge","Delta=0,0,250mm",fresh,"edge")).toBe(true);
+    expect(calls[base+2]).toMatchObject({expectedRevision:2,command:{type:"move_edge",target:{body:"body-a",edge:"edge-a"},local_displacement:{x:0,y:0,z:.25}}});
+    expect(store.getSnapshot().sceneMeshes).toHaveLength(0);
+    expect(await executeExactAppCommandV2(harness().session,()=>true,"MoveEdge","","m",undefined,undefined,"ordinary",()=>{})).toBe(false);
+  });
+  it("mints picks at the bound display resolver and forwards the owner-specific catalog to the command bar",()=>{
+    expect(source).toContain("...binding,...bindExactSubobjectEditV2(binding,exactV2.current)");
+    expect(source).toContain("exactAuthority={exactV2.locked()}");
+    expect(source).toContain('customAliases,catalog);');
+    expect(commandBarSource).toContain("customAliases, catalog)");
   });
 });

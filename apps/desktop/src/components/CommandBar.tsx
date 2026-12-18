@@ -8,7 +8,7 @@ import {
   formatCommandOptions,
   suggestCommands,
 } from "../rhino/commands";
-import type { RhinoCommandSpec } from "../rhino/commands";
+import type { RhinoCommandContext, RhinoCommandSpec } from "../rhino/commands";
 import {
   isInsideUnclosedQuote,
   normalizePastedCommandText,
@@ -30,6 +30,7 @@ export interface ActivePromptState {
 
 export interface CommandBarProps {
   measurementMode?: boolean;
+  exactAuthority?: boolean;
   language?: AppLanguage;
   logs: CommandLogEntry[];
   activePrompt: ActivePromptState | null;
@@ -104,12 +105,15 @@ const usesWindowsCommandKeys = () =>
   typeof navigator !== "undefined" &&
   (/^Win/i.test(navigator.platform) || /Windows NT/i.test(navigator.userAgent));
 
+const EXACT_V2_CATALOG:RhinoCommandContext={authority:"exactV2"};
+
 const INTERACTIVE_HINT =
   "Click in 3D viewport · Type value or x,y · Enter to confirm · Esc to cancel";
 
 export default function CommandBar({
   language,
   measurementMode = false,
+  exactAuthority = false,
   logs,
   activePrompt,
   lastCommand,
@@ -128,6 +132,7 @@ export default function CommandBar({
   onInteractiveOptionClick,
   onInteractiveCancel,
 }: CommandBarProps) {
+  const catalog=exactAuthority?EXACT_V2_CATALOG:undefined;
   const lang: AppLanguage = language === "zh-CN" ? "zh-CN" : "en";
   const tr = (key: string, fallback?: string): string => t(lang, key, fallback);
 
@@ -240,8 +245,8 @@ export default function CommandBar({
     // Macro input (`_Box; _SelAll`, `Box Width=10`) is submitted verbatim:
     // never let autocomplete hijack the first token.
     if (value.includes(";") || /\s/.test(value.trim())) return [];
-    return (measurementMode ? suggestSketchupCommands : suggestCommands)(firstToken, 8, customAliases);
-  }, [activePrompt, hasInteractive, value, firstToken, customAliases, measurementMode]);
+    return (measurementMode ? suggestSketchupCommands : suggestCommands)(firstToken, 8, customAliases, catalog);
+  }, [activePrompt, hasInteractive, value, firstToken, customAliases, measurementMode, catalog]);
 
   const showSuggestions =
     !dismissed && firstToken.length > 0 && suggestions.length > 0 && !/\s/.test(value.trim());
@@ -335,7 +340,7 @@ export default function CommandBar({
     // A ghost completion is not a selection. Only arrow navigation
     // overrides the typed command; exact aliases still run canonically.
     const picked = showSuggestions && safeHighlight >= 0 ? suggestions[safeHighlight] : undefined;
-    const exact = showSuggestions ? findCommandSpec(text, customAliases) : null;
+    const exact = showSuggestions ? findCommandSpec(text, customAliases, catalog) : null;
     run(picked?.name ?? exact?.name ?? text);
   };
 

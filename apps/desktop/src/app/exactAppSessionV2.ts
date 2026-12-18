@@ -3,6 +3,7 @@ import { exactPrimitiveV2Command,parseExactPrimitiveV2,type ExactPrimitiveFrameV
 import { exactEditV2Command,type ExactEditIntentV2,type ExactEditSelectionV2 } from "./exactEditV2";
 import { exactTypedEditV2 } from "./exactTypedEditV2";
 import type { bindKernelViewportV2 } from "./kernelViewportV2";
+import type { bindExactSubobjectEditV2 } from "./exactSubobjectEditV2";
 import type { KernelDisplayPickV2 } from "./kernelReadProjectionV2";
 import { explicitMoveTranslation } from "../rhino/namedTranslation";
 import { explicitScaleRotate } from "../rhino/explicitScaleRotate";
@@ -218,14 +219,14 @@ export function downloadExactAppStepV2(text:string,name:string) {
 
 type ExactAppSession = ReturnType<typeof createExactAppSessionV2>;
 type Report = (level:"result"|"info"|"error",message:string)=>void;
-type ViewBinding = ReturnType<typeof bindKernelViewportV2>;
+type ViewBinding = ReturnType<typeof bindKernelViewportV2> & Partial<ReturnType<typeof bindExactSubobjectEditV2>>;
 export async function executeExactAppCommandV2(
   operation:ExactAppSession,eligible:()=>boolean,name:string,raw:string,units:MeasurementUnit,view:ViewBinding|undefined,
   selection:ExactV2PickSelection|undefined,projectName:string,report:Report,authorized?:()=>boolean,newBodyId?:()=>string,
 ) {
   const locked=operation.locked();
   const analytic=(name==="ExtrudeCrv"||name==="Loft")&&/^\s*\{/.test(raw);
-  if(!(locked&&(["Move","PushPull","ExportSTEP","Loft"].includes(name)||isExactAppTypedTransformV2(name)))&&!analytic)return false;
+  if(!(locked&&(["Move","PushPull","ExportSTEP","Loft","OffsetFace","MoveEdge"].includes(name)||isExactAppTypedTransformV2(name)))&&!analytic)return false;
   if(name==="Loft"&&!analytic){report("error","Exact Loft: enter Loft {bodyId, sections} with explicit analytic sections in metres.");return true;}
   const owner=operation.active()??(analytic?await operation.ensure(eligible):undefined),lease=operation.current();
   if(!owner||!lease||authorized?.()===false){report("error",name+": exact document unavailable.");return true;}
@@ -245,11 +246,15 @@ export async function executeExactAppCommandV2(
     }catch{report("error",name+": invalid analytic JSON.");}
     return true;
   }
-  const edit=prepareExactAppEditV2(name,raw,units,view,selection,name==="Copy"?newBodyId?.():undefined);
+  const edgeOrFace=name==="MoveEdge"||name==="OffsetFace";
+  const edit=edgeOrFace ? selection&&view?.prepare?.(name,raw,units,{intent:selection.intent,picks:[selection.pick]})
+    : prepareExactAppEditV2(name,raw,units,view,selection,name==="Copy"?newBodyId?.():undefined);
   if(edit?.kind!=="ready"||edit.documentId!==lease.documentId||edit.expectedRevision!==lease.revision){
     const reason=edit?.kind==="rejected"?edit.reason:undefined;
     const hint=reason==="translatedCopyUnsupported"?"only Delta=0,0,0 is supported by exact Copy"
       :reason==="unsupportedWorldTransform"?"this world-axis transform cannot be represented on the current exact body"
+      :name==="MoveEdge"?"select one exact edge and enter Delta=x,y,z"
+      :name==="OffsetFace"?"select one exact face and enter Distance="
       :"select the required exact target and enter valid explicit arguments";
     report("error",name+": "+hint+". No geometry changed.");return true;
   }
