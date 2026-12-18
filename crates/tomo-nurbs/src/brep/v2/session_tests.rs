@@ -1,0 +1,1080 @@
+use super::*;
+use crate::brep::v2::command::KernelStepSchemaV2;
+use serde_json::json;
+use tomo_geom::Plane;
+
+fn id(s: &str) -> EntityIdV2 {
+    EntityIdV2(s.into())
+}
+fn placement(x: f64) -> RigidPlacement {
+    RigidPlacement::try_from(Plane {
+        origin: Vec3::new(x, 0., 0.),
+        ..Plane::xy()
+    })
+    .unwrap()
+}
+fn box_cmd(name: &str, height: f64) -> KernelCommandV2 {
+    KernelCommandV2::Box {
+        id: BodyId(name.into()),
+        placement: placement(0.),
+        width: 3.,
+        depth: 2.,
+        height,
+    }
+}
+fn set_placement(body: &str, x: f64) -> KernelCommandV2 {
+    KernelCommandV2::SetPlacement {
+        entity: id(body),
+        placement: placement(x),
+    }
+}
+fn snapshot(s: &KernelSessionV2) -> (u64, (usize, usize), Option<PreviewLeaseV2>, Vec<u8>) {
+    (
+        s.revision(),
+        s.history_depths(),
+        s.active_preview().cloned(),
+        serde_json::to_vec(&s.entities().collect::<Vec<_>>()).unwrap(),
+    )
+}
+fn preview(s: &mut KernelSessionV2, owner: &str, cmd: KernelCommandV2) -> Result<PreviewLeaseV2> {
+    let r = s.execute(KernelCommandV2::Preview {
+        owner: owner.into(),
+        base_revision: s.revision(),
+        edit: Box::new(cmd),
+    })?;
+    let KernelOutputV2::Preview { lease, .. } = r.output else {
+        panic!("expected preview")
+    };
+    assert_eq!(r.base_revision, r.revision);
+    Ok(lease)
+}
+
+#[test]
+fn wave2_session_strict_wire_undo_redo_stable_ids_and_real_step() {
+    let mut s = KernelSessionV2::new("doc/open1").unwrap();
+    let cmd = box_cmd("host", 4.);
+    let wire = serde_json::to_value(&cmd).unwrap();
+    assert_eq!(wire["type"], "box");
+    s.execute(serde_json::from_value(wire.clone()).unwrap())
+        .unwrap();
+    let mut unknown = wire;
+    unknown["mesh"] = json!([]);
+    assert!(serde_json::from_value::<KernelCommandV2>(unknown).is_err());
+    let original = s.body(&id("host")).unwrap().clone();
+    let pick = TopologyRef {
+        body: original.id.clone(),
+        entity: TopologyId::Edge(original.edges[0].id.clone()),
+    };
+    assert!(s.contains_topology(&pick));
+    let wrong_body = TopologyRef {
+        body: BodyId("other".into()),
+        ..pick.clone()
+    };
+    assert!(!s.contains_topology(&wrong_body));
+
+    for schema in [KernelStepSchemaV2::Ap214, KernelStepSchemaV2::Ap242] {
+        let r = s
+            .execute(KernelCommandV2::ExportStep {
+                entity: id("host"),
+                schema,
+            })
+            .unwrap();
+        assert_eq!((r.base_revision, r.revision), (1, 1));
+        let KernelOutputV2::Step { text } = r.output else {
+            panic!("expected STEP")
+        };
+        assert!(text.contains("MANIFOLD_SOLID_BREP("));
+        assert_eq!(step_io::read_step(&text).unwrap(), original);
+    }
+    let m = s
+        .execute(KernelCommandV2::MassProperties { entity: id("host") })
+        .unwrap();
+    let KernelOutputV2::MassProperties { value } = m.output else {
+        panic!("expected mass properties")
+    };
+    assert_eq!(value.volume, 24.);
+    assert_eq!(s.history_depths(), (1, 0));
+
+    let r = s.execute(set_placement("host", 10.)).unwrap();
+    let KernelOutputV2::Edited { change } = r.output else {
+        panic!("expected edit")
+    };
+    assert_eq!((r.base_revision, r.revision), (1, 2));
+    assert!(change
+        .topology
+        .preserved
+        .iter()
+        .any(|p| p.from == pick && p.to == pick));
+    let placed = s.body(&id("host")).unwrap().clone();
+    assert_eq!(placed.placement, placement(10.));
+    assert!(s.contains_topology(&pick));
+
+    s.execute(KernelCommandV2::Undo {}).unwrap();
+    assert_eq!(s.body(&id("host")).unwrap(), &original);
+    let before = snapshot(&s);
+    assert!(s.execute(box_cmd("bad", -5.)).is_err());
+    assert!(s.execute(box_cmd("host", 4.)).is_err());
+    assert!(s
+        .execute(KernelCommandV2::ImportBrep {
+            archive: "{".into()
+        })
+        .is_err());
+    assert!(s.execute_at(2, KernelCommandV2::Redo {}).is_err());
+    assert_eq!(snapshot(&s), before);
+    assert_eq!(s.history_depths(), (1, 1));
+    s.execute(KernelCommandV2::Redo {}).unwrap();
+    assert_eq!(s.body(&id("host")).unwrap(), &placed);
+
+    let held = s.body(&id("host")).unwrap().clone();
+    s.execute(KernelCommandV2::Remove { entity: id("host") })
+        .unwrap();
+    assert!(!s.contains_topology(&pick));
+    let before = snapshot(&s);
+    assert!(matches!(
+        s.execute(box_cmd("host", 4.)),
+        Err(KernelSessionErrorV2::DuplicateEntity(_))
+    ));
+    assert_eq!(snapshot(&s), before);
+    s.execute(KernelCommandV2::Undo {}).unwrap();
+    assert_eq!(s.body(&id("host")).unwrap(), &held);
+    assert!(s.contains_topology(&pick));
+}
+
+#[test]
+fn wave2_session_preview_ownership_and_revisions_are_atomic() {
+    let mut s = KernelSessionV2::new("doc/incarnation-one").unwrap();
+    s.execute(box_cmd("host", 4.)).unwrap();
+    let lease = preview(&mut s, "move drag", set_placement("host", 10.)).unwrap();
+    assert_eq!(s.body(&id("host")).unwrap().placement, placement(0.));
+    assert_eq!(
+        s.preview_entity(&lease, &id("host"))
+            .unwrap()
+            .unwrap()
+            .body()
+            .unwrap()
+            .placement,
+        placement(10.)
+    );
+    let before = snapshot(&s);
+    assert!(matches!(
+        preview(&mut s, "async palette", set_placement("host", 20.)),
+        Err(KernelSessionErrorV2::PreviewOwned)
+    ));
+    assert!(preview(&mut s, "move drag", box_cmd("bad", -1.)).is_err());
+    assert!(preview(&mut s, "move drag", set_placement("host", 0.)).is_err());
+    let mut forged = lease.clone();
+    forged.session = "doc/incarnation-two".into();
+    assert!(s
+        .execute(KernelCommandV2::CommitPreview { lease: forged })
+        .is_err());
+    assert_eq!(snapshot(&s), before);
+
+    let newest = preview(&mut s, "move drag", set_placement("host", 12.)).unwrap();
+    assert_eq!(newest.generation, lease.generation + 1);
+    assert!(s.execute(KernelCommandV2::CancelPreview { lease }).is_err());
+    let before = snapshot(&s);
+    assert!(preview(&mut s, "move drag", KernelCommandV2::Undo {}).is_err());
+    assert_eq!(snapshot(&s), before);
+    let draft = s
+        .preview_entity(&newest, &id("host"))
+        .unwrap()
+        .unwrap()
+        .clone();
+    let r = s
+        .execute(KernelCommandV2::CommitPreview {
+            lease: newest.clone(),
+        })
+        .unwrap();
+    assert_eq!((r.base_revision, r.revision), (1, 2));
+    assert_eq!(s.entity(&id("host")), Some(&draft));
+    assert_eq!(s.history_depths(), (2, 0));
+    assert!(s
+        .execute(KernelCommandV2::CommitPreview { lease: newest })
+        .is_err());
+
+    let stale = preview(&mut s, "move drag", set_placement("host", 99.)).unwrap();
+    s.execute(KernelCommandV2::Undo {}).unwrap();
+    assert_eq!(s.revision(), 3);
+    assert!(s.active_preview().is_none());
+    assert!(s
+        .execute(KernelCommandV2::CommitPreview { lease: stale })
+        .is_err());
+    assert_eq!(s.history_depths(), (1, 1));
+    let latest = preview(&mut s, "move drag", set_placement("host", 20.)).unwrap();
+    s.execute(KernelCommandV2::CancelPreview { lease: latest })
+        .unwrap();
+    assert_eq!((s.revision(), s.history_depths()), (3, (1, 1)));
+    s.execute(KernelCommandV2::Redo {}).unwrap();
+    assert_eq!(s.body(&id("host")).unwrap().placement, placement(12.));
+}
+
+#[test]
+fn wave2_session_share_curve_body_table_and_never_retarget_a_removed_id() {
+    let mut s = KernelSessionV2::new("doc/open1").unwrap();
+    let line = KernelCommandV2::Line {
+        id: id("arc-run"),
+        start: Vec3::zero(),
+        end: Vec3::unit_x(),
+    };
+    s.execute(line.clone()).unwrap();
+    assert!(matches!(
+        s.entity(&id("arc-run")),
+        Some(KernelEntityV2::Curve { .. })
+    ));
+    assert!(matches!(
+        s.execute(box_cmd("arc-run", 4.)),
+        Err(KernelSessionErrorV2::DuplicateEntity(_))
+    ));
+    assert!(matches!(
+        s.body(&id("arc-run")),
+        Err(KernelSessionErrorV2::NotABody(_))
+    ));
+    s.execute(KernelCommandV2::Undo {}).unwrap();
+    assert!(s.entity(&id("arc-run")).is_none());
+    let before = snapshot(&s);
+    assert!(matches!(
+        s.execute(line),
+        Err(KernelSessionErrorV2::DuplicateEntity(_))
+    ));
+    assert_eq!(snapshot(&s), before);
+    s.execute(KernelCommandV2::Redo {}).unwrap();
+    assert!(matches!(
+        s.entity(&id("arc-run")),
+        Some(KernelEntityV2::Curve { .. })
+    ));
+}
+
+fn changed(reply: KernelReplyV2) -> KernelChangeV2 {
+    let KernelOutputV2::Edited { change } = reply.output else {
+        panic!("expected geometry change: {reply:?}");
+    };
+    change
+}
+
+#[test]
+fn wave2_session_transform_copy_lineage_survives_exact_preview_undo_and_redo() {
+    let mut s = KernelSessionV2::new("transform/copy").unwrap();
+    s.execute(box_cmd("host", 4.)).unwrap();
+    s.execute(KernelCommandV2::Sphere {
+        id: BodyId("sphere".into()),
+        placement: placement(0.),
+        radius: 1.,
+    })
+    .unwrap();
+    let original = s.body(&id("host")).unwrap().clone();
+    let copy = KernelCommandV2::Copy {
+        body: BodyId("host".into()),
+        new_body: BodyId("copy".into()),
+    };
+    assert_eq!(serde_json::to_value(&copy).unwrap()["type"], "copy");
+    let lease = preview(&mut s, "copy tool", copy.clone()).unwrap();
+    let held = s
+        .preview_entity(&lease, &id("copy"))
+        .unwrap()
+        .unwrap()
+        .clone();
+    assert!(s.entity(&id("copy")).is_none());
+
+    let before = snapshot(&s);
+    assert!(matches!(
+        s.execute(KernelCommandV2::Scale3d {
+            body: BodyId("sphere".into()),
+            local_pivot: Vec3::zero(),
+            factors: Vec3::new(2., 3., 4.),
+        }),
+        Err(KernelSessionErrorV2::Geometry(
+            BrepV2Error::UnsupportedGeometry { .. }
+        )),
+    ));
+    assert!(matches!(
+        s.execute_at(1, copy.clone()),
+        Err(KernelSessionErrorV2::StaleRevision {
+            expected: 1,
+            actual: 2
+        })
+    ));
+    assert_eq!(snapshot(&s), before);
+    let forward = changed(s.execute(KernelCommandV2::CommitPreview { lease }).unwrap());
+    assert_eq!(s.entity(&id("copy")), Some(&held));
+    assert_eq!(s.body(&id("host")).unwrap(), &original);
+    assert_eq!(forward.upserted, [id("copy")]);
+    assert!(forward.removed.is_empty() && forward.topology.created.is_empty());
+    let map = &forward.topology.preserved;
+    assert_eq!(map.len(), topology_refs(&original).len());
+    assert!(map.iter().all(|m| m.from.body.0 == "host"
+        && m.to.body.0 == "copy"
+        && m.from.entity != m.to.entity
+        && s.contains_topology(&m.from)
+        && s.contains_topology(&m.to)));
+    assert!(map
+        .iter()
+        .any(|m| matches!(m.from.entity, TopologyId::Face(_))
+            && matches!(m.to.entity, TopologyId::Face(_))));
+    assert!(map
+        .iter()
+        .any(|m| matches!(m.from.entity, TopologyId::Edge(_))
+            && matches!(m.to.entity, TopologyId::Edge(_))));
+
+    let inverse = changed(s.execute(KernelCommandV2::Undo {}).unwrap());
+    assert!(s.entity(&id("copy")).is_none());
+    assert_eq!(inverse.removed, [id("copy")]);
+    assert_eq!(inverse.topology, invert_evolution(&forward.topology));
+    assert_eq!(s.body(&id("host")).unwrap(), &original);
+    let before = snapshot(&s);
+    assert!(matches!(
+        s.execute(copy),
+        Err(KernelSessionErrorV2::DuplicateEntity(_))
+    ));
+    assert_eq!(snapshot(&s), before);
+    let redo = changed(s.execute(KernelCommandV2::Redo {}).unwrap());
+    assert_eq!(redo, forward);
+    assert_eq!(s.entity(&id("copy")), Some(&held));
+}
+
+#[test]
+fn wave2_session_transform_routes_rigid_local_scale_and_mirror_without_new_ids() {
+    use crate::brep::v2::command::KernelTransformAxisV2 as Axis;
+    let mut s = KernelSessionV2::new("transform/all").unwrap();
+    let host = || BodyId("host".into());
+    s.execute(box_cmd("host", 4.)).unwrap();
+    let original = s.body(&id("host")).unwrap().clone();
+    let topologies = topology_refs(&original);
+    let cmds = [
+        (
+            KernelCommandV2::Move {
+                body: host(),
+                world_displacement: Vec3::new(5., 0., 0.),
+            },
+            24.,
+        ),
+        (
+            KernelCommandV2::Rotate {
+                body: host(),
+                world_pivot: Vec3::zero(),
+                world_axis: Vec3::unit_z(),
+                radians: std::f64::consts::FRAC_PI_2,
+            },
+            24.,
+        ),
+        (
+            KernelCommandV2::Scale1d {
+                body: host(),
+                local_pivot: Vec3::zero(),
+                axis: Axis::X,
+                factor: 2.,
+            },
+            48.,
+        ),
+        (
+            KernelCommandV2::Scale2d {
+                body: host(),
+                local_pivot: Vec3::zero(),
+                axes: [Axis::Y, Axis::Z],
+                factors: [3., 0.5],
+            },
+            72.,
+        ),
+        (
+            KernelCommandV2::Scale3d {
+                body: host(),
+                local_pivot: Vec3::zero(),
+                factors: Vec3::new(1., 0.5, 2.),
+            },
+            72.,
+        ),
+        (
+            KernelCommandV2::Mirror {
+                body: host(),
+                local_axis: Axis::X,
+                local_plane_coordinate: 0.,
+            },
+            72.,
+        ),
+    ];
+    for (i, (command, expected_volume)) in cmds.into_iter().enumerate() {
+        let json = serde_json::to_vec(&command).unwrap();
+        let parsed = serde_json::from_slice(&json).unwrap();
+        let r = s.execute(parsed).unwrap();
+        assert_eq!((r.base_revision, r.revision), (1 + i as u64, 2 + i as u64));
+        let c = changed(r);
+        assert_eq!(c.topology.preserved.len(), topologies.len());
+        assert!(c.topology.preserved.iter().all(|m| m.from == m.to));
+        let b = s.body(&id("host")).unwrap();
+        assert_eq!(topology_refs(b), topologies);
+        assert_eq!(measure::measure(b).unwrap().volume, expected_volume);
+        if i < 2 {
+            assert_eq!(b.vertices, original.vertices);
+        }
+        if i == 1 {
+            assert_eq!(b.placement.frame().origin, Vec3::new(0., 5., 0.));
+        }
+    }
+    assert!(s
+        .body(&id("host"))
+        .unwrap()
+        .vertices
+        .iter()
+        .all(|v| v.position.x <= 0.));
+    let held = s.body(&id("host")).unwrap().clone();
+    let before = snapshot(&s);
+    let r = s
+        .execute(KernelCommandV2::Move {
+            body: host(),
+            world_displacement: Vec3::zero(),
+        })
+        .unwrap();
+    assert!(matches!(r.output, KernelOutputV2::Unchanged));
+    assert_eq!(snapshot(&s), before);
+    for _ in 0..6 {
+        s.execute(KernelCommandV2::Undo {}).unwrap();
+    }
+    assert_eq!(s.body(&id("host")).unwrap(), &original);
+    for _ in 0..6 {
+        s.execute(KernelCommandV2::Redo {}).unwrap();
+    }
+    assert_eq!(s.body(&id("host")).unwrap(), &held);
+}
+
+#[test]
+fn wave2_session_support_edits_bind_body_and_topology_id_in_one_revision() {
+    use crate::brep::v2::command::{EdgeTargetV2, FaceTargetV2};
+    use crate::brep::v2::{FaceId, Surface3D};
+    let mut s = KernelSessionV2::new("edit/support").unwrap();
+    s.execute(box_cmd("host", 4.)).unwrap();
+    let host = BodyId("host".into());
+    let b = s.body(&id("host")).unwrap();
+    let top = b
+        .faces
+        .iter()
+        .find_map(|f| match f.surface {
+            Surface3D::Plane { frame } if frame.normal == Vec3::unit_z() => Some(f.id.clone()),
+            _ => None,
+        })
+        .unwrap();
+    let target = FaceTargetV2 {
+        body: host.clone(),
+        face: top.clone(),
+    };
+    let lease = preview(
+        &mut s,
+        "offset gesture",
+        KernelCommandV2::OffsetFace {
+            target: target.clone(),
+            signed_distance: 1.,
+        },
+    )
+    .unwrap();
+    let before = snapshot(&s);
+    assert!(s
+        .execute(KernelCommandV2::PushPull {
+            target: FaceTargetV2 {
+                body: host.clone(),
+                face: FaceId("missing".into())
+            },
+            signed_distance: 1.,
+        })
+        .is_err());
+    assert!(s
+        .execute_at(
+            0,
+            KernelCommandV2::PushPull {
+                target: target.clone(),
+                signed_distance: 1.
+            }
+        )
+        .is_err());
+    assert_eq!(snapshot(&s), before);
+    let change = changed(s.execute(KernelCommandV2::CommitPreview { lease }).unwrap());
+    assert!(change
+        .topology
+        .preserved
+        .iter()
+        .any(|p| p.from.entity == TopologyId::Face(top.clone()) && p.from == p.to));
+    assert_eq!(
+        measure::measure(s.body(&id("host")).unwrap())
+            .unwrap()
+            .volume,
+        30.
+    );
+
+    s.execute(KernelCommandV2::PushPull {
+        target,
+        signed_distance: 1.,
+    })
+    .unwrap();
+    let previous = s.body(&id("host")).unwrap().clone();
+    assert_eq!(measure::measure(&previous).unwrap().volume, 36.);
+    let edge = previous
+        .edges
+        .iter()
+        .find_map(|e| match e.curve {
+            Curve3D::Line { start, end }
+                if start.x == 3.
+                    && end.x == 3.
+                    && start.z == 6.
+                    && end.z == 6.
+                    && start.y != end.y =>
+            {
+                Some(e.id.clone())
+            }
+            _ => None,
+        })
+        .unwrap();
+    let pick = TopologyRef {
+        body: host.clone(),
+        entity: TopologyId::Edge(edge.clone()),
+    };
+    let changed_edge = changed(
+        s.execute(KernelCommandV2::MoveEdge {
+            target: EdgeTargetV2 { body: host, edge },
+            local_displacement: Vec3::new(1., 0., 1.),
+        })
+        .unwrap(),
+    );
+    assert!(changed_edge
+        .topology
+        .preserved
+        .iter()
+        .any(|p| p.from == pick && p.from == p.to));
+    assert_eq!(
+        measure::measure(s.body(&id("host")).unwrap())
+            .unwrap()
+            .volume,
+        56.
+    );
+    s.execute(KernelCommandV2::Undo {}).unwrap();
+    assert_eq!(s.body(&id("host")).unwrap(), &previous);
+    assert!(s.contains_topology(&pick));
+}
+
+#[test]
+fn wave2_session_cap_commit_undo_and_stale_leases_keep_exact_owned_edges() {
+    use crate::brep::v2::command::EdgeTargetV2;
+    use crate::brep::v2::{FaceId, ShellKind, Surface3D};
+
+    // Known actual open topology: remove the upper analytic box face and its
+    // directed uses, not its shared master edges or persistent vertices.
+    let session_body = BodyId("open-room".into());
+    let mut open = primitives::create_box(session_body.clone(), placement(0.), 3., 2., 4.).unwrap();
+    let missing_face = open
+        .faces
+        .iter()
+        .find(|f| {
+            matches!(
+                f.surface, Surface3D::Plane { frame } if frame.normal == Vec3::unit_z()
+            )
+        })
+        .unwrap()
+        .clone();
+    let missing_loop = missing_face.outer_loop.unwrap();
+    let missing_uses = open
+        .loops
+        .iter()
+        .find(|l| l.id == missing_loop)
+        .unwrap()
+        .coedges
+        .clone();
+    open.faces.retain(|f| f.id != missing_face.id);
+    open.loops.retain(|l| l.id != missing_loop);
+    open.coedges.retain(|c| !missing_uses.contains(&c.id));
+    for c in &mut open.coedges {
+        if c.twin.as_ref().is_some_and(|t| missing_uses.contains(t)) {
+            c.twin = None;
+        }
+    }
+    open.shells[0].faces.retain(|id| *id != missing_face.id);
+    open.shells[0].kind = ShellKind::Open;
+    validate::validate(&open, GEOMETRY_TOLERANCE).unwrap();
+    let edge = open
+        .coedges
+        .iter()
+        .find(|c| c.twin.is_none())
+        .unwrap()
+        .edge
+        .clone();
+
+    let mut s = KernelSessionV2::new("session/cap").unwrap();
+    s.execute(KernelCommandV2::ImportBrep {
+        archive: serde_json::to_string(&open).unwrap(),
+    })
+    .unwrap();
+    let cap = |name: &str| KernelCommandV2::Cap {
+        target: EdgeTargetV2 {
+            body: session_body.clone(),
+            edge: edge.clone(),
+        },
+        new_face: FaceId(name.into()),
+    };
+    let stale = preview(&mut s, "cap tool", cap("cancelled-cap")).unwrap();
+    let held = preview(&mut s, "cap tool", cap("actual-cap")).unwrap();
+    let unchanged = snapshot(&s);
+    assert!(s
+        .execute(KernelCommandV2::CommitPreview { lease: stale })
+        .is_err());
+    assert_eq!(snapshot(&s), unchanged);
+    assert_eq!(s.body(&id("open-room")).unwrap(), &open);
+    let draft = s
+        .preview_entity(&held, &id("open-room"))
+        .unwrap()
+        .unwrap()
+        .body()
+        .unwrap()
+        .clone();
+    assert_eq!(draft.shells[0].kind, ShellKind::Outer);
+    assert_eq!(
+        (draft.edges.as_slice(), draft.vertices.as_slice()),
+        (open.edges.as_slice(), open.vertices.as_slice())
+    );
+    assert_eq!(measure::measure(&draft).unwrap().volume, 24.);
+
+    let r = s
+        .execute(KernelCommandV2::CommitPreview {
+            lease: held.clone(),
+        })
+        .unwrap();
+    assert_eq!((r.base_revision, r.revision), (1, 2));
+    let committed = changed(r);
+    assert_eq!(committed.topology.created.len(), 6);
+    assert!(committed
+        .topology
+        .created
+        .iter()
+        .all(|c| c.body == session_body && s.contains_topology(c)));
+    assert_eq!(s.body(&id("open-room")).unwrap(), &draft);
+    let undone = changed(s.execute(KernelCommandV2::Undo {}).unwrap());
+    assert_eq!(undone.topology.deleted, committed.topology.created);
+    assert_eq!(s.body(&id("open-room")).unwrap(), &open);
+    assert!(committed
+        .topology
+        .created
+        .iter()
+        .all(|c| !s.contains_topology(c)));
+
+    let unchanged = snapshot(&s);
+    assert!(s
+        .execute(KernelCommandV2::CommitPreview { lease: held })
+        .is_err());
+    assert!(matches!(
+        s.execute(cap("actual-cap")),
+        Err(KernelSessionErrorV2::RetiredTopology(_))
+    ));
+    assert_eq!(snapshot(&s), unchanged);
+    // A never-committed preview must not reserve its candidate FaceId.
+    let fresh = preview(&mut s, "cap tool", cap("cancelled-cap")).unwrap();
+    s.execute(KernelCommandV2::CancelPreview { lease: fresh })
+        .unwrap();
+    assert_eq!(s.history_depths(), (1, 1));
+    let redone = changed(s.execute(KernelCommandV2::Redo {}).unwrap());
+    assert_eq!(redone, committed);
+    assert_eq!(s.body(&id("open-room")).unwrap(), &draft);
+}
+
+fn split_fixture() -> BrepBodyV2 {
+    use crate::brep::v2::sweep_extrude::{create_extrude_profile, PlanarProfile, ProfileSegment};
+    let bottom = [[0., 0.], [4., 0.], [1., 3.]];
+    let mut body = create_extrude_profile(
+        BodyId("split-source".into()),
+        &PlanarProfile {
+            frame: Plane::xy(),
+            outer: (0..3)
+                .map(|i| ProfileSegment::Line {
+                    start: bottom[i],
+                    end: bottom[(i + 1) % 3],
+                })
+                .collect(),
+            holes: vec![],
+        },
+        Vec3::new(0., 0., 2.),
+        GEOMETRY_TOLERANCE,
+    )
+    .unwrap();
+    body.placement = RigidPlacement::try_from(Plane {
+        origin: Vec3::new(32., -8., 4.),
+        x_axis: Vec3::unit_y(),
+        y_axis: Vec3::unit_z(),
+        normal: Vec3::unit_x(),
+    })
+    .unwrap();
+    body
+}
+
+fn split_cmd(x: f64, negative: &str, positive: &str) -> KernelCommandV2 {
+    use crate::brep::v2::{command::KernelLocalPlaneV2, FaceId};
+    let q = 0.5_f64.sqrt();
+    KernelCommandV2::SplitPlane {
+        body: BodyId("split-source".into()),
+        local_plane: KernelLocalPlaneV2 {
+            origin: Vec3::new(x, 0., 0.),
+            x_axis: Vec3::new(q, 0., -q),
+            y_axis: Vec3::unit_y(),
+            normal: Vec3::new(q, 0., q),
+        },
+        negative_body: BodyId(negative.into()),
+        positive_body: BodyId(positive.into()),
+        section_face: FaceId("split-section".into()),
+    }
+}
+
+fn import_fixture(s: &mut KernelSessionV2, body: &BrepBodyV2) {
+    s.execute(KernelCommandV2::ImportBrep {
+        archive: serde_json::to_string(body).unwrap(),
+    })
+    .unwrap();
+}
+
+#[test]
+fn wave2_session_split_two_fresh_outputs_are_one_exact_history_item() {
+    use crate::brep::v2::FaceId;
+    let mut s = KernelSessionV2::new("session/split/new").unwrap();
+    let source = split_fixture();
+    import_fixture(&mut s, &source);
+    let line = |name| KernelCommandV2::Line {
+        id: id(name),
+        start: Vec3::zero(),
+        end: Vec3::unit_x(),
+    };
+    s.execute(line("live-collision")).unwrap();
+    s.execute(line("retired-collision")).unwrap();
+    s.execute(KernelCommandV2::Undo {}).unwrap();
+    assert_eq!((s.revision(), s.history_depths()), (4, (2, 1)));
+
+    let source_id = id("split-source");
+    let (negative, positive) = (id("negative"), id("positive"));
+    let command = split_cmd(2.5, &negative.0, &positive.0);
+    let mut raw = serde_json::to_value(&command).unwrap();
+    assert_eq!(raw["type"], "split_plane");
+    assert_eq!(
+        serde_json::from_value::<KernelCommandV2>(raw.clone()).unwrap(),
+        command
+    );
+    raw["local_plane"]["invented"] = json!(42);
+    assert!(serde_json::from_value::<KernelCommandV2>(raw).is_err());
+
+    let older = preview(&mut s, "split tool", command.clone()).unwrap();
+    let live = preview(&mut s, "split tool", command.clone()).unwrap();
+    let before = snapshot(&s);
+    assert!(s.preview_entity(&live, &source_id).unwrap().is_none());
+    assert_eq!(s.body(&source_id).unwrap(), &source);
+    assert!(s.entity(&negative).is_none() && s.entity(&positive).is_none());
+    let halves = [&negative, &positive].map(|id| {
+        s.preview_entity(&live, id)
+            .unwrap()
+            .unwrap()
+            .body()
+            .unwrap()
+            .clone()
+    });
+    assert!((measure::measure(&halves[0]).unwrap().volume - 5.5).abs() < 1e-10);
+    assert!((measure::measure(&halves[1]).unwrap().volume - 6.5).abs() < 1e-10);
+    assert!((measure::measure(&source).unwrap().volume - 12.).abs() < 1e-10);
+
+    for name in ["live-collision", "retired-collision"] {
+        assert!(matches!(
+            s.execute(split_cmd(2.5, "otherwise-free", name)),
+            Err(KernelSessionErrorV2::DuplicateEntity(e)) if e == id(name),
+        ));
+    }
+    assert!(matches!(
+        s.execute(split_cmd(2.5, "duplicate", "duplicate")),
+        Err(KernelSessionErrorV2::DuplicateEntity(_))
+    ));
+    assert!(matches!(
+        preview(
+            &mut s,
+            "split tool",
+            split_cmd(20., "otherwise-free", "other-free")
+        ),
+        Err(KernelSessionErrorV2::Geometry(
+            BrepV2Error::UnsupportedGeometry { .. }
+        ))
+    ));
+    assert!(matches!(
+        s.execute_at(3, command.clone()),
+        Err(KernelSessionErrorV2::StaleRevision {
+            expected: 3,
+            actual: 4
+        })
+    ));
+    assert!(s
+        .execute(KernelCommandV2::CommitPreview { lease: older })
+        .is_err());
+    assert_eq!(snapshot(&s), before);
+
+    let r = s
+        .execute(KernelCommandV2::CommitPreview { lease: live })
+        .unwrap();
+    assert_eq!(
+        (r.base_revision, r.revision, s.history_depths()),
+        (4, 5, (3, 0))
+    );
+    let f = changed(r);
+    assert_eq!(f.upserted, [negative.clone(), positive.clone()]);
+    assert_eq!(f.removed, [source_id.clone()]);
+    assert!(s.entity(&source_id).is_none());
+    for (id, expected) in [&negative, &positive].into_iter().zip(&halves) {
+        assert_eq!(s.body(id).unwrap(), expected);
+        assert_eq!(s.body(id).unwrap().placement, source.placement);
+    }
+    let body_map = f
+        .topology
+        .split
+        .iter()
+        .find(|v| v.from.entity == TopologyId::Body(source.id.clone()))
+        .unwrap();
+    assert_eq!(body_map.from.body, source.id);
+    assert_eq!(
+        body_map
+            .into
+            .iter()
+            .map(|r| r.body.0.as_str())
+            .collect::<Vec<_>>(),
+        ["negative", "positive"]
+    );
+    assert!(body_map.into.iter().all(|h| s.contains_topology(h)));
+    assert_eq!(
+        f.topology
+            .split
+            .iter()
+            .filter(|r| matches!(r.from.entity, TopologyId::Edge(_)))
+            .count(),
+        5
+    );
+    let sections: Vec<_> = f
+        .topology
+        .created
+        .iter()
+        .filter(|r| r.entity == TopologyId::Face(FaceId("split-section".into())))
+        .collect();
+    assert_eq!(sections.len(), 2);
+    assert!(sections.iter().all(|r| s.contains_topology(r)));
+
+    let u = changed(s.execute(KernelCommandV2::Undo {}).unwrap());
+    assert_eq!(u.upserted, [source_id.clone()]);
+    assert_eq!(u.removed, [negative.clone(), positive.clone()]);
+    assert!(u
+        .topology
+        .merged
+        .iter()
+        .any(|m| m.from == body_map.into && m.into == body_map.from));
+    assert!(u
+        .topology
+        .deleted
+        .iter()
+        .any(|r| r.entity == TopologyId::Face(FaceId("split-section".into()))));
+    assert_eq!(s.body(&source_id).unwrap(), &source);
+    let before = snapshot(&s);
+    assert!(matches!(
+        s.execute(command),
+        Err(KernelSessionErrorV2::DuplicateEntity(_))
+    ));
+    assert_eq!(snapshot(&s), before);
+    assert_eq!(changed(s.execute(KernelCommandV2::Redo {}).unwrap()), f);
+    assert_eq!(s.body(&negative).unwrap(), &halves[0]);
+    assert_eq!(s.body(&positive).unwrap(), &halves[1]);
+
+    let copy = KernelCommandV2::Copy {
+        body: BodyId(negative.0.clone()),
+        new_body: BodyId("child-copy".into()),
+    };
+    let k = changed(s.execute(copy.clone()).unwrap());
+    assert!(k
+        .topology
+        .preserved
+        .iter()
+        .all(|m| m.from.body.0 == negative.0 && m.to.body.0 == "child-copy"));
+    s.execute(KernelCommandV2::Undo {}).unwrap();
+    let before = snapshot(&s);
+    assert!(matches!(
+        s.execute(copy),
+        Err(KernelSessionErrorV2::DuplicateEntity(_))
+    ));
+    assert_eq!(snapshot(&s), before);
+    assert_eq!(s.body(&positive).unwrap(), &halves[1]);
+}
+
+#[test]
+fn wave2_session_split_keeps_a_requested_source_id_and_cannot_reuse_its_section() {
+    let mut s = KernelSessionV2::new("session/split/retain").unwrap();
+    let source = split_fixture();
+    import_fixture(&mut s, &source);
+    let source_id = id("split-source");
+    let command = split_cmd(2.5, "negative", "split-source");
+    let lease = preview(&mut s, "split tool", command).unwrap();
+    let retained = s
+        .preview_entity(&lease, &source_id)
+        .unwrap()
+        .unwrap()
+        .body()
+        .unwrap()
+        .clone();
+    assert_eq!(s.body(&source_id).unwrap(), &source);
+    assert!((measure::measure(&retained).unwrap().volume - 6.5).abs() < 1e-10);
+    let f = changed(s.execute(KernelCommandV2::CommitPreview { lease }).unwrap());
+    assert_eq!(f.upserted, [id("negative"), source_id.clone()]);
+    assert!(f.removed.is_empty());
+    assert_eq!(s.body(&source_id).unwrap(), &retained);
+    let u = changed(s.execute(KernelCommandV2::Undo {}).unwrap());
+    assert_eq!(u.upserted, [source_id.clone()]);
+    assert_eq!(u.removed, [id("negative")]);
+    assert_eq!(s.body(&source_id).unwrap(), &source);
+    let before = snapshot(&s);
+    assert!(matches!(
+        s.execute(split_cmd(2.5, "fresh-alternative", "split-source")),
+        Err(KernelSessionErrorV2::RetiredTopology(ref r)) if r.body == source.id
+            && matches!(r.entity, TopologyId::Face(ref f) if f.0 == "split-section")
+    ));
+    assert_eq!(snapshot(&s), before);
+    assert_eq!(changed(s.execute(KernelCommandV2::Redo {}).unwrap()), f);
+    assert_eq!(s.body(&source_id).unwrap(), &retained);
+}
+
+#[test]
+fn wave2_session_undo_redo_wire_rejects_extras_but_keeps_valid_shape() {
+    for (kind, cmd) in [
+        ("undo", KernelCommandV2::Undo {}),
+        ("redo", KernelCommandV2::Redo {}),
+    ] {
+        assert_eq!(serde_json::to_value(&cmd).unwrap(), json!({"type": kind}));
+        assert_eq!(
+            serde_json::from_value::<KernelCommandV2>(json!({"type": kind})).unwrap(),
+            cmd
+        );
+        assert!(
+            serde_json::from_value::<KernelCommandV2>(json!({"type": kind, "extra": true}))
+                .is_err()
+        );
+        let bad_text = format!(r#"{{"type":"{kind}","extra":true}}"#);
+        assert!(serde_json::from_str::<KernelCommandV2>(&bad_text).is_err());
+    }
+}
+
+#[test]
+fn wave2_session_planar_query_exact_wire_has_no_scene_history_or_lease_effect() {
+    use crate::brep::v2::{
+        command::KernelPlanarQueryV2 as Query, PCurve2D, ParameterRange, WeightedUv,
+    };
+
+    let mut s = KernelSessionV2::new("session/planar-query").unwrap();
+    s.execute(box_cmd("host", 4.)).unwrap();
+    s.execute(box_cmd("second", 3.)).unwrap();
+    s.execute(KernelCommandV2::Undo {}).unwrap();
+    let lease = preview(&mut s, "move drag", set_placement("host", 10.)).unwrap();
+    let before = snapshot(&s);
+    let generation = s.preview_generation;
+    let allocation = (s.allocated.clone(), s.allocated_topology.clone());
+    let line = |start, end| PCurve2D::Line {
+        start,
+        end,
+        domain: ParameterRange { min: 0., max: 1. },
+    };
+    let weighted = |position| WeightedUv {
+        position,
+        weight: 1.,
+    };
+    let nurbs = PCurve2D::NurbsCurve {
+        degree: 2,
+        knots: vec![2., 2., 2., 6., 6., 6.],
+        control_points: vec![weighted([0., 0.]), weighted([2., 4.]), weighted([4., 0.])],
+        domain: ParameterRange { min: 2., max: 6. },
+    };
+    let clipped = PCurve2D::NurbsCurve {
+        degree: 2,
+        knots: vec![3., 3., 3., 5., 5., 5.],
+        control_points: vec![
+            weighted([1., 1.5]),
+            weighted([2., 2.5]),
+            weighted([3., 1.5]),
+        ],
+        domain: ParameterRange { min: 3., max: 5. },
+    };
+    let chain = vec![
+        line([-1., -1.], [0., 0.]),
+        nurbs.clone(),
+        line([4., 0.], [-1., -1.]),
+    ];
+    for (rhs, expected) in [
+        (
+            Query::Offset {
+                curve: line([0., 0.], [4., 0.]),
+                distance: 1.,
+            },
+            vec![line([0., 1.], [4., 1.])],
+        ),
+        (
+            Query::Trim {
+                curve: nurbs.clone(),
+                from: 3.,
+                to: 5.,
+            },
+            vec![clipped],
+        ),
+        (
+            Query::Join {
+                curves: chain.clone(),
+                closed: true,
+            },
+            chain.clone(),
+        ),
+    ] {
+        let wire = serde_json::to_value(KernelCommandV2::PlanarQuery { query: rhs }).unwrap();
+        assert_eq!(wire["type"], "planar_query");
+        let result = s
+            .execute(serde_json::from_value(wire.clone()).unwrap())
+            .unwrap();
+        assert_eq!((result.base_revision, result.revision), (3, 3));
+        assert_eq!(
+            result.output,
+            KernelOutputV2::PlanarCurves { curves: expected }
+        );
+        let mut bad = wire;
+        bad["query"]["sample_mesh"] = json!(true);
+        assert!(serde_json::from_value::<KernelCommandV2>(bad).is_err());
+        assert_eq!(snapshot(&s), before);
+    }
+
+    let unsupported = KernelCommandV2::PlanarQuery {
+        query: Query::Offset {
+            curve: nurbs,
+            distance: 1.,
+        },
+    };
+    assert!(matches!(
+        s.execute(unsupported.clone()),
+        Err(KernelSessionErrorV2::Geometry(
+            BrepV2Error::UnsupportedGeometry {
+                operation: "offset_curve_2d",
+                ..
+            }
+        ))
+    ));
+    assert!(matches!(
+        preview(&mut s, "move drag", unsupported),
+        Err(KernelSessionErrorV2::NotPreviewable)
+    ));
+    let mut disconnected = chain;
+    disconnected[2] = line([4_f64.next_up(), 0.], [-1., -1.]);
+    assert!(matches!(
+        s.execute(KernelCommandV2::PlanarQuery {
+            query: Query::Join {
+                curves: disconnected,
+                closed: true
+            },
+        }),
+        Err(KernelSessionErrorV2::Geometry(
+            BrepV2Error::UnsupportedGeometry {
+                operation: "join_curves_2d",
+                ..
+            }
+        ))
+    ));
+    assert_eq!(snapshot(&s), before);
+    assert_eq!(s.preview_generation, generation);
+    assert_eq!(
+        (s.allocated.clone(), s.allocated_topology.clone()),
+        allocation
+    );
+    assert_eq!(s.active_preview(), Some(&lease));
+    s.execute(KernelCommandV2::CancelPreview { lease }).unwrap();
+    s.execute(KernelCommandV2::Redo {}).unwrap();
+    assert!(s.body(&id("second")).is_ok());
+}

@@ -10,6 +10,7 @@ pub mod dwg;
 pub mod local_dwg;
 pub mod dxf_export;
 pub mod dxf_import;
+pub mod exact_curves;
 pub mod model;
 
 pub use aci::*;
