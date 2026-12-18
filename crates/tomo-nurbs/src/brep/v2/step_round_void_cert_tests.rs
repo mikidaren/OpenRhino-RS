@@ -1,4 +1,4 @@
-use super::step_round_void_cert::round_void_profile;
+use super::step_round_void_cert::{round_void_profile, MAX_ROUND_VOID_HOLES};
 use super::sweep_extrude::{create_extrude_profile, PlanarProfile, ProfileSegment};
 use super::*;
 use std::f64::consts::{PI, TAU};
@@ -43,13 +43,6 @@ fn positive_signed_hole() {
     let b = model();
     validate::validate(&b, 1e-9).unwrap();
     assert!(round_void_profile(&b))
-}
-#[test]
-fn hole_count() {
-    assert!(!round_void_profile(&slab(
-        Vec3::new(0., 0., 3.),
-        vec![[2., 2.], [5., 2.], [4., 4.5]]
-    )))
 }
 #[test]
 fn skew() {
@@ -275,5 +268,75 @@ fn two_equal_radii_do_not_make_same_circle_frame() {
     {
         frame.origin = Vec3::new(6., 4., 0.);
     }
+    assert!(!round_void_profile(&b));
+}
+
+fn perforated_slab(count: usize) -> BrepBodyV2 {
+    let holes = (0..count)
+        .map(|i| {
+            (
+                [0.8 + 1.5 * (i % 5) as f64, 0.75 + 1.5 * (i / 5) as f64],
+                0.2 + 0.05 * (i % 3) as f64,
+            )
+        })
+        .collect();
+    slab_radii(Vec3::new(0., 0., 3.), holes)
+}
+#[test]
+fn exact_three_to_sixteen_bores_even_with_reordered_components() {
+    for n in [3, 8, MAX_ROUND_VOID_HOLES] {
+        let mut b = perforated_slab(n);
+        validate::validate(&b, 1e-9).unwrap();
+        assert!(round_void_profile(&b));
+        let r2 = (0..n)
+            .map(|i| (0.2 + 0.05 * (i % 3) as f64).powi(2))
+            .sum::<f64>();
+        let measured = measure::measure(&b).unwrap();
+        assert!((measured.volume - 3. * (48. - PI * r2)).abs() < 1e-10);
+        // Same body with independent stable ID table and cap loop order.
+        for f in &mut b.faces {
+            f.inner_loops.reverse();
+        }
+        b.faces.rotate_left(3);
+        b.loops.reverse();
+        b.coedges.rotate_right(7);
+        b.edges.reverse();
+        b.vertices.rotate_left(2);
+        assert!(round_void_profile(&b));
+    }
+}
+#[test]
+fn seventeen_native_bores_are_outside_only_the_step_profile() {
+    let b = perforated_slab(MAX_ROUND_VOID_HOLES + 1);
+    validate::validate(&b, 1e-9).unwrap();
+    assert!(!round_void_profile(&b));
+}
+#[test]
+fn last_of_sixteen_bores_has_to_own_its_equal_radius_support() {
+    let mut b = perforated_slab(MAX_ROUND_VOID_HOLES);
+    let f = b.faces.last_mut().unwrap();
+    let Surface3D::ExtrudedSurface {
+        profile: Curve3D::Arc { frame, .. },
+        ..
+    } = &mut f.surface
+    else {
+        panic!("last face must be circular")
+    };
+    assert_eq!(frame.origin, Vec3::new(0.8, 5.25, 0.));
+    frame.origin.y = 0.75; // first hole has the identical radius but entirely separate rails
+    assert!(!round_void_profile(&b));
+}
+#[test]
+fn otherwise_identical_bore_cannot_substitute_a_periodic_surface() {
+    let mut b = perforated_slab(MAX_ROUND_VOID_HOLES);
+    let f = b.faces.last_mut().unwrap();
+    let Surface3D::ExtrudedSurface {
+        profile: Curve3D::Arc { frame, radius, .. },
+        ..
+    } = f.surface
+    else {
+        panic!("last face must be circular")
+    };
+    f.surface = Surface3D::Cylinder { frame, radius };
     assert!(!round_void_profile(&b));
 }

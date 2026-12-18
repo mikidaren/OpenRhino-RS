@@ -1913,7 +1913,11 @@ pub fn read_step(text: &str) -> R<BrepBodyV2> {
     let wedge = sweep_count == 1 && !open && shell_faces.len() == 5;
     // A count is only a dispatch hint. After geometry validation, certify
     // every independently paired bore and its cap-loop/rail ownership.
-    let round_void = matches!(sweep_count, 2 | 4) && !open && shell_faces.len() == 6 + sweep_count;
+    let max_sweep_faces = 2 * super::step_round_void_cert::MAX_ROUND_VOID_HOLES;
+    let round_void = !open
+        && (2..=max_sweep_faces).contains(&sweep_count)
+        && sweep_count.is_multiple_of(2)
+        && shell_faces.len() == 6 + sweep_count;
     check(
         sweep_count == 0 || wedge || round_void,
         "unsupported swept STEP shell",
@@ -2701,6 +2705,33 @@ fn encode_step(body: &BrepBodyV2, schema: StepSchema) -> R<String> {
     };
     check(shell.kind != ShellKind::Void, "void shell")?;
     let open = shell.kind == ShellKind::Open;
+    let has_arc = body
+        .edges
+        .iter()
+        .any(|e| matches!(e.curve, Curve3D::Arc { .. }));
+    let swept = body
+        .faces
+        .iter()
+        .filter(|f| matches!(f.surface, Surface3D::ExtrudedSurface { .. }))
+        .count();
+    let wedge = !open
+        && body.faces.len() == 5
+        && swept == 1
+        && body.faces.iter().all(|f| f.inner_loops.is_empty());
+    // Count is only a bounded candidate check. The indexed topology
+    // certificate pairs each bore's half-walls, shared rails and cap loops.
+    use super::step_round_void_cert::{round_void_profile, MAX_ROUND_VOID_HOLES};
+    let round_void = (2..=2 * MAX_ROUND_VOID_HOLES).contains(&swept)
+        && swept % 2 == 0
+        && round_void_profile(body);
+    let swept_solid = wedge || round_void;
+    if !((swept == 0 && (!has_arc || (open && body.faces.len() == 1))) || (swept_solid && has_arc))
+    {
+        return Err(err(format!(
+            "finite arcs require a supported planar sheet, normal quarter wedge, or up to {MAX_ROUND_VOID_HOLES} certified circular openings"
+        )));
+    }
+    // No entities are constructed until the supported profile is established.
     let mut w = Writer { entities: vec![] };
     let mut vs = HashMap::new();
     let mut es = HashMap::new();
@@ -2716,29 +2747,6 @@ fn encode_step(body: &BrepBodyV2, schema: StepSchema) -> R<String> {
     }
     let mut pre_surfaces = HashMap::new();
     let mut edge_pcs: HashMap<&EdgeId, Vec<u64>> = HashMap::new();
-    let has_arc = body
-        .edges
-        .iter()
-        .any(|e| matches!(e.curve, Curve3D::Arc { .. }));
-    let swept = body
-        .faces
-        .iter()
-        .filter(|f| matches!(f.surface, Surface3D::ExtrudedSurface { .. }))
-        .count();
-    let wedge = !open
-        && body.faces.len() == 5
-        && swept == 1
-        && body.faces.iter().all(|f| f.inner_loops.is_empty());
-    // The swept count only selects the candidate profile. The shared
-    // certificate pairs half-walls, their physical rails and both cap loops
-    // by topology; never accept or pair openings by counts or radii alone.
-    let round_void =
-        matches!(swept, 2 | 4) && super::step_round_void_cert::round_void_profile(body);
-    let swept_solid = wedge || round_void;
-    check(
-        (swept == 0 && (!has_arc || (open && body.faces.len() == 1))) || (swept_solid && has_arc),
-        "finite arcs require a supported planar sheet, normal quarter wedge, or one or two certified circular openings",
-    )?;
     if has_arc
         || body
             .coedges
@@ -2749,7 +2757,15 @@ fn encode_step(body: &BrepBodyV2, schema: StepSchema) -> R<String> {
         let loops: HashMap<_, _> = body.loops.iter().map(|l| (&l.id, l)).collect();
         let coedges: HashMap<_, _> = body.coedges.iter().map(|c| (&c.id, c)).collect();
         let edges: HashMap<_, _> = body.edges.iter().map(|e| (&e.id, e)).collect();
+        // Follow face loops once. Resolve each referenced trim through the
+        // indexes above and attach its STEP PCURVE to this exact EdgeId.
         for f in &body.faces {
+            let swept_face = matches!(f.surface, Surface3D::ExtrudedSurface { .. });
+            let reflected_chart = if round_void && swept_face {
+                hole_principal(f.domain.u)
+            } else {
+                None
+            };
             for lid in f.outer_loop.iter().chain(&f.inner_loops) {
                 let l = loops.get(lid).ok_or_else(|| err("missing face loop"))?;
                 for id in &l.coedges {
@@ -2759,7 +2775,7 @@ fn encode_step(body: &BrepBodyV2, schema: StepSchema) -> R<String> {
                     let e = edges
                         .get(&c.edge)
                         .ok_or_else(|| err("missing edge in coedge"))?;
-                    if matches!(f.surface, Surface3D::ExtrudedSurface { .. }) {
+                    if swept_face {
                         let PCurve2D::Line { start, end, domain } = c.pcurve else {
                             return Err(err(
                                 "extrusion wedge requires an explicit linear chart trace",
@@ -2784,9 +2800,7 @@ fn encode_step(body: &BrepBodyV2, schema: StepSchema) -> R<String> {
                         // reflected chart. Lift the complete local rectangle as
                         // one, rails included. Never wrap individual corners:
                         // U=0 and U=2π designate distinct sides of a chart.
-                        let (start, end) = if let Some(principal) =
-                            hole_principal(f.domain.u).filter(|_| round_void)
-                        {
+                        let (start, end) = if let Some(principal) = reflected_chart {
                             let lift = |[u, v]: [f64; 2]| -> R<[f64; 2]> {
                                 let angle = if u == f.domain.u.min {
                                     principal.min

@@ -1,9 +1,12 @@
-//! Structural admission for one or two normal circular through-holes.
+//! Structural admission for bounded normal circular through-holes.
 //! This is an interchange profile, not a replacement for the shell validator.
 use super::*;
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::{hash_map::Entry, HashMap, HashSet};
 use std::f64::consts::{PI, TAU};
 use tomo_geom::{Plane, Vec3};
+
+/// Bound the initial analytic STEP profile, not the native modelling kernel.
+pub(super) const MAX_ROUND_VOID_HOLES: usize = 16;
 
 const UNIT: ParameterRange = ParameterRange { min: 0., max: 1. };
 
@@ -108,11 +111,9 @@ pub(super) fn round_void_profile(b: &BrepBodyV2) -> bool {
 
 fn certified_profile(b: &BrepBodyV2) -> Option<()> {
     let [shell] = &b.shells[..] else { return None };
-    let holes = match b.faces.len() {
-        8 => 1,
-        10 => 2,
-        _ => return None,
-    };
+    let walls_count = b.faces.len().checked_sub(6)?;
+    let holes = walls_count / 2;
+    require(walls_count % 2 == 0 && (1..=MAX_ROUND_VOID_HOLES).contains(&holes))?;
     require(shell.kind == ShellKind::Outer && shell.faces.len() == b.faces.len())?;
     require(
         (
@@ -129,9 +130,9 @@ fn certified_profile(b: &BrepBodyV2) -> Option<()> {
     )?;
     require(b.vertices.iter().all(|v| locally_resolvable(v.position)))?;
 
-    let loops: BTreeMap<_, _> = b.loops.iter().map(|l| (&l.id, l)).collect();
-    let coedges: BTreeMap<_, _> = b.coedges.iter().map(|c| (&c.id, c)).collect();
-    let edges: BTreeMap<_, _> = b.edges.iter().map(|e| (&e.id, e)).collect();
+    let loops: HashMap<_, _> = b.loops.iter().map(|l| (&l.id, l)).collect();
+    let coedges: HashMap<_, _> = b.coedges.iter().map(|c| (&c.id, c)).collect();
+    let edges: HashMap<_, _> = b.edges.iter().map(|e| (&e.id, e)).collect();
     require(
         loops.len() == b.loops.len()
             && coedges.len() == b.coedges.len()
@@ -142,8 +143,8 @@ fn certified_profile(b: &BrepBodyV2) -> Option<()> {
         Some((c, *edges.get(&c.edge)?))
     };
 
-    let mut caps = BTreeSet::new();
-    let mut cap_holes = BTreeMap::new();
+    let mut caps = HashSet::new();
+    let mut cap_holes = HashMap::new();
     let mut walls = Vec::with_capacity(2 * holes);
     for f in &b.faces {
         let outer = loops.get(f.outer_loop.as_ref()?)?;
@@ -192,19 +193,36 @@ fn certified_profile(b: &BrepBodyV2) -> Option<()> {
     require(caps.len() == 2 && cap_holes.len() == 4 * holes && walls.len() == 2 * holes)?;
     // A pair of true hole walls owns the same two rail EdgeIds. A degree-two
     // graph alone would also admit a four-cycle linking distinct bores.
-    let mut owners: BTreeMap<_, Vec<usize>> = BTreeMap::new();
+    // These maps are lookup-only (no iteration controls output/order)
+    // so chart certification is expected linear in the input entities.
+    let mut owners = HashMap::with_capacity(2 * holes);
     for (i, w) in walls.iter().enumerate() {
         for rail in w.rails {
-            owners.entry(rail).or_default().push(i);
+            match owners.entry(rail) {
+                Entry::Vacant(e) => {
+                    e.insert((i, None));
+                }
+                Entry::Occupied(mut e) => {
+                    let (first, second) = e.get_mut();
+                    require(*first != i && second.replace(i).is_none())?;
+                }
+            }
         }
     }
     require(owners.len() == 2 * holes)?;
-    let neighbor = |i, rail| match owners.get(rail)?.as_slice() {
-        [a, b] if *a == i && *b != i => Some(*b),
-        [a, b] if *b == i && *a != i => Some(*a),
-        _ => None,
+    let neighbor = |i, rail| {
+        let &(a, Some(b)) = owners.get(rail)? else {
+            return None;
+        };
+        if a == i {
+            Some(b)
+        } else if b == i {
+            Some(a)
+        } else {
+            None
+        }
     };
-    let mut consumed = BTreeSet::new();
+    let mut consumed = HashSet::new();
     let mut cap_levels = None;
     let mut common_displacement = None;
     for (i, w) in walls.iter().enumerate() {

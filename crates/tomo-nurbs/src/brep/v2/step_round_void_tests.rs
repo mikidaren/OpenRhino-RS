@@ -152,15 +152,16 @@ fn round_void_rejects_nonreciprocal_twin() {
 }
 
 #[test]
-fn round_void_refuses_three_round_holes_outside_certified_scope() {
+fn round_void_keeps_three_independent_round_holes() {
     let b = slab_with_holes(&[[2., 2.], [6., 4.], [6., 1.5]]);
     validate(&b, 1e-8).unwrap();
-    assert!((measure(&b).unwrap().volume - 3. * (48. - 3. * PI)).abs() < 1e-10);
+    let mass = measure(&b).unwrap();
+    assert!((mass.volume - 3. * (48. - 3. * PI)).abs() < 1e-10);
     for ap in [StepSchema::Ap214, StepSchema::Ap242] {
-        assert!(matches!(
-            write_step(&b, ap),
-            Err(BrepV2Error::UnsupportedInterchange(_))
-        ));
+        let disk = write_step(&b, ap).unwrap();
+        let restored = read_step(&disk).unwrap();
+        assert_eq!(restored, b);
+        assert_eq!(write_step(&restored, ap).unwrap(), disk);
     }
 }
 
