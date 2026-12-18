@@ -146,6 +146,9 @@ pub fn tessellate(body: &BrepBodyV2, tol: f64) -> Result<BodyDisplay, BrepV2Erro
     check_tol(tol)?;
 
     super::validate::validate(body, 1e-9_f64.min(tol / 64.))?;
+    if super::validate::ruled_strip_target(body) {
+        return ruled_strip_display::display(body, tol);
+    }
     if let Some((skin, disk, frame, r)) = super::validate::hemisphere_support(body) {
         return hemisphere_display(body, skin, disk, frame, r, tol);
     }
@@ -1071,6 +1074,14 @@ fn spline_grid_mesh(
     orientation: Orientation,
     t: f64,
 ) -> Result<TriMesh, BrepV2Error> {
+    let (local, origin, us, vs) = spline_grid_plan(s, t)?;
+    draw_spline_grid(&local, origin, id, orientation, t, &us, &vs, None)
+}
+
+fn spline_grid_plan(
+    s: &crate::NurbsSurface,
+    t: f64,
+) -> Result<(crate::NurbsSurface, Vec3, Vec<f64>, Vec<f64>), BrepV2Error> {
     check_tol(t)?;
     if s.num_u.checked_mul(s.num_v) != Some(s.control_points.len())
         || s.control_points.is_empty()
@@ -1134,6 +1145,19 @@ fn spline_grid_mesh(
     let step = |m: f64| if m == 0. { 1. } else { (0.5 * t / m).sqrt() };
     let us = surface_grid(&u, s.degree_u, s.num_u, step(muu + muv))?;
     let vs = surface_grid(&v, s.degree_v, s.num_v, step(mvv + muv))?;
+    Ok((local, origin, us, vs))
+}
+
+fn draw_spline_grid(
+    local: &crate::NurbsSurface,
+    origin: Vec3,
+    id: &BodyId,
+    orientation: Orientation,
+    t: f64,
+    us: &[f64],
+    vs: &[f64],
+    canonical_side: Option<(usize, &[[f32; 3]])>,
+) -> Result<TriMesh, BrepV2Error> {
     if us.len() - 1 > MAX_TRIANGLES / 2 / (vs.len() - 1) {
         return Err(deg(
             "NURBS surface requires too many triangles at tolerance",
@@ -1141,8 +1165,8 @@ fn spline_grid_mesh(
     }
     let mut mesh = display_mesh(id);
     let flip = orientation == Orientation::Reversed;
-    for &a in &us {
-        for &z in &vs {
+    for (i, &a) in us.iter().enumerate() {
+        for (j, &z) in vs.iter().enumerate() {
             let (p, x, y) = local.derivatives(a, z);
             let n = x.cross(y).normalize();
             if n == Vec3::zero() {
@@ -1150,7 +1174,19 @@ fn spline_grid_mesh(
                     "singular NURBS normal; refusing an invented fallback normal",
                 ));
             }
-            mesh.positions.push(packed(origin + p, t)?);
+            let source = origin + p;
+            let position = if let Some((_, common)) = canonical_side.filter(|(side, _)| *side == j)
+            {
+                let q = common[i];
+                let gap = Vec3::from_f32(q).distance(source);
+                if !gap.is_finite() || gap > t * 0.25 {
+                    return Err(deg("shared ridge display rounding exceeds tolerance"));
+                }
+                q
+            } else {
+                packed(source, t)?
+            };
+            mesh.positions.push(position);
             mesh.normals.push((if flip { -n } else { n }).to_f32());
         }
     }
@@ -1627,3 +1663,6 @@ fn polar_display_core(
     }
     result.finish(b, &samples)
 }
+
+#[path = "tessellate_ruled_strip.rs"]
+mod ruled_strip_display;

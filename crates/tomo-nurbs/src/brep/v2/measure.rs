@@ -1942,6 +1942,15 @@ fn bounded_rational_canopy_area(s: &crate::NurbsSurface, budget: f64) -> Result<
     )
 }
 
+fn ruled_strip_panel_area(s: &crate::NurbsSurface, budget: f64) -> Result<Iv, BrepV2Error> {
+    // Integrate the same complete rectangle after exchanging chart axes;
+    // the Jacobian norm and exact positive weights are unchanged.
+    let p = [0, 2, 4, 1, 3, 5].map(|i| s.control_points[i]);
+    let evaluation_order =
+        crate::NurbsSurface::new(1, 2, s.knots_v.clone(), s.knots_u.clone(), 2, 3, p.to_vec())?;
+    bounded_rational_canopy_area(&evaluation_order, budget)
+}
+
 fn integrate_rational_hull(initial: Hull, weight_v: bool, budget: f64) -> Result<Iv, BrepV2Error> {
     const OP: &str = "spline_area";
     let floor = jacobian_area(&initial).lo;
@@ -2376,6 +2385,10 @@ pub fn spline_area_bounds(
                 )?);
             }
             Surface3D::NurbsSurface { surface: s } => {
+                if super::validate::ruled_strip_target(b) {
+                    total = total.plus(ruled_strip_panel_area(s, share)?);
+                    continue;
+                }
                 full_tensor_face(b, f, s, "spline_area")?;
                 if !s
                     .control_points
