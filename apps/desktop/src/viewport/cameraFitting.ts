@@ -106,9 +106,14 @@ export function computeModelBox(
   model: THREE.Object3D | null,
   includeReferences = false,
   cadBounds: THREE.Box3 | null = null,
+  exactBounds: THREE.Box3 | null = null,
 ): THREE.Box3 | null {
   const box = model?.children.length ? new THREE.Box3().setFromObject(model) : new THREE.Box3();
   if (includeReferences && cadBounds) box.union(cadBounds);
+  if (exactBounds && !exactBounds.isEmpty() &&
+      [exactBounds.min.x, exactBounds.min.y, exactBounds.min.z, exactBounds.max.x, exactBounds.max.y, exactBounds.max.z].every(Number.isFinite)) {
+    box.union(exactBounds);
+  }
   return box.isEmpty() ? null : box;
 }
 
@@ -185,11 +190,13 @@ export interface ModelFitSources {
   model: THREE.Object3D | null;
   /** Bounds of the CAD reference owner, unioned into the model box. */
   cadBounds?: THREE.Box3 | null;
+  /** World bounds of the committed exact read, not of any preview. */
+  exactBounds?: THREE.Box3 | null;
 }
 
 /** ZoomExtents: fit all panes to the model (references included). */
 export function fitAllPanes(ctx: PaneFitContext, sources: ModelFitSources, usePresetDir: boolean): void {
-  fitPanes(ctx, computeModelBox(sources.model, true, sources.cadBounds ?? null), usePresetDir);
+  fitPanes(ctx, computeModelBox(sources.model, true, sources.cadBounds ?? null, sources.exactBounds ?? null), usePresetDir);
 }
 
 /** ZoomSelected: fit all panes to the selection, falling back to the model. */

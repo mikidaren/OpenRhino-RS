@@ -1,5 +1,6 @@
 import { KernelReadDisplay, type KernelViewportBinding, type KernelViewportV2Binding } from "../viewport/kernelReadDisplay";
 import { viewportHudStats } from "../viewport/viewportHudStats";
+import { committedWorldFitBounds } from "../viewport/committedWorldFitBounds";
 import { buildKernelViewportResidentV2 } from "../app/kernelViewportV2";
 import { isPlatformFunctionKey } from "../app/platformKeys";
 import type { Pt } from "../core/geometry/math";
@@ -564,6 +565,7 @@ export default function Viewport3D({
   const rendererRef = useRef<THREE.WebGLRenderer | null>(null);
   const kernelDisplayRef=useRef<KernelReadDisplay|null>(null);
   const kernelBinding=useRef(kernelRead),exactBinding=useRef(kernelViewportV2);
+  const exactFitRef=useRef<{view:KernelViewportV2Binding["view"];box:THREE.Box3|null}>();
   const [softwareRenderer, setSoftwareRenderer] = useState(false);
   const [quadFrames] = useState(createQuadFrameGate);
   // Any React commit may change model materials, overlays, or camera/layout.
@@ -1161,9 +1163,15 @@ export default function Viewport3D({
   /* ---------------------------------------------------------------- */
   /* Fitting (ZoomExtents / ZoomSelected)                              */
   /* ---------------------------------------------------------------- */
+  function exactCommittedFitBox(): THREE.Box3|null {
+    const view=exactBinding.current?.view;
+    if(!view)return null;
+    if(exactFitRef.current?.view!==view)exactFitRef.current={view,box:committedWorldFitBounds(view.caches)};
+    return exactFitRef.current.box;
+  }
   function computeModelBox(includeReferences=false): THREE.Box3 | null {
     const cadBounds = includeReferences ? cadRenderOwnerRef.current?.bounds() ?? null : null;
-    return fitComputeModelBox(modelRef.current, includeReferences, cadBounds);
+    return fitComputeModelBox(modelRef.current, includeReferences, cadBounds, exactCommittedFitBox());
   }
 
   function fitReadyCad() {
@@ -1228,7 +1236,7 @@ export default function Viewport3D({
   function fitAllPanes(usePresetDir: boolean) {
     fitModelPanes(
       paneFitContext(),
-      { model: modelRef.current, cadBounds: cadRenderOwnerRef.current?.bounds() ?? null },
+      { model: modelRef.current, cadBounds: cadRenderOwnerRef.current?.bounds() ?? null, exactBounds: exactCommittedFitBox() },
       usePresetDir,
     );
   }
