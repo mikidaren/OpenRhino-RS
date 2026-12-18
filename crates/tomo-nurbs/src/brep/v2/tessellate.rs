@@ -1078,6 +1078,23 @@ fn spline_grid_mesh(
     draw_spline_grid(&local, origin, id, orientation, t, &us, &vs, None)
 }
 
+// TwoSum recovers the exact residual of an IEEE binary64 addition.
+fn raster_rebase(a: Vec3, b: Vec3, t: f64) -> Option<Vec3> {
+    let exact_budget = t * 0.03125;
+    let add = |x: f64, y: f64| {
+        let sum = x + y;
+        let y_part = sum - x;
+        let residual = (x - (sum - y_part)) + (y - y_part);
+        (sum.is_finite() && residual.is_finite() && residual.abs() <= exact_budget).then_some(sum)
+    };
+    // Per-axis budget bounds the whole vector by <=3t/32 (<t/8).
+    Some(Vec3::new(add(a.x, b.x)?, add(a.y, b.y)?, add(a.z, b.z)?))
+}
+
+#[cfg(test)]
+#[path = "tessellate_spline_rebase_tests.rs"]
+mod spline_rebase_tests;
+
 fn spline_grid_plan(
     s: &crate::NurbsSurface,
     t: f64,
@@ -1103,7 +1120,11 @@ fn spline_grid_plan(
     local.knots_u = u.clone();
     local.knots_v = v.clone();
     for cp in &mut local.control_points {
-        cp.pos = cp.pos - origin;
+        // Positive rational basis coefficients form a partition of unity:
+        // perturbing each re-based control by <t/8 bounds position drift
+        // at every (u,v), rather than only at the stored corner samples.
+        cp.pos = raster_rebase(cp.pos, origin * -1., t)
+            .ok_or_else(|| deg("spline control rebasing exceeds chord tolerance budget"))?;
         cp.weight /= wmax;
         if !cp.pos.length().is_finite() || !cp.weight.is_finite() || cp.weight < 1e-250 {
             return Err(deg("ill-conditioned spline control net"));
@@ -1174,7 +1195,8 @@ fn draw_spline_grid(
                     "singular NURBS normal; refusing an invented fallback normal",
                 ));
             }
-            let source = origin + p;
+            let source = raster_rebase(origin, p, t)
+                .ok_or_else(|| deg("spline position restoration exceeds chord tolerance budget"))?;
             let position = if let Some((_, common)) = canonical_side.filter(|(side, _)| *side == j)
             {
                 let q = common[i];
