@@ -1,30 +1,18 @@
-name: P0 Windows registered IPC proof with validation-only CDP
+name: P0 stock Windows user proof
 'on':
   push:
     branches: [validation/716-windows-ipc-453544b19fa9]
 permissions:
   contents: read
 jobs:
-  windows-registered-ipc:
+  stock-packaged-ui:
     if: github.repository == 'mikidaren/OpenRhino-RS' && github.ref == 'refs/heads/validation/716-windows-ipc-453544b19fa9'
     runs-on: windows-2025
-    timeout-minutes: 40
-    env:
-      TOMO_PROOF_CDP_PORT: '49231'
-      TOMO_PROOF_TREE: 165bce723f4b64af2dfba9e398111fc21516a62e
+    timeout-minutes: 35
     steps:
       - uses: actions/checkout@v4
         with:
-          persist-credentials: false
-      - uses: actions/setup-dotnet@v4
-        with:
-          dotnet-version: '8.0.x'
-      - name: Establish same-VM WebView2 control
-        shell: pwsh
-        run: ./tools/kernel-session-proof/windows-716-inputs/webview-control/run.ps1
-      - uses: actions/checkout@v4
-        with:
-          ref: e844ace1511c5be7f65571ddb17384addb39ba95
+          ref: 38fa8e6749a68c0c4d7e9fafe117d52effb39b70
           path: candidate
           persist-credentials: false
       - uses: actions/checkout@v4
@@ -37,32 +25,23 @@ jobs:
       - uses: actions/setup-node@v4
         with:
           node-version: 22
-      - name: Verify input pins and WebView2 preflight
-        shell: pwsh
-        run: ./proof/tools/kernel-session-proof/windows-716-inputs/preflight.ps1
-      - name: Install exact test and build tools
-        run: |
-          cargo install wasm-bindgen-cli --version '=0.2.130' --locked
-
-          exit $LASTEXITCODE
-      - name: Build production executable once
+      - name: Install locked wasm-bindgen CLI
+        run: cargo install wasm-bindgen-cli --version '=0.2.130' --locked
+      - name: Build the unmodified stock candidate once
         working-directory: candidate/apps/desktop
         run: |
           npm ci
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-          $overlay = (Resolve-Path "$env:GITHUB_WORKSPACE/proof/tools/kernel-session-proof/windows-716-inputs/make-cdp-window-config.ps1").Path
-          & $overlay
-          if (-not (Test-Path "$env:RUNNER_TEMP/tomo-validation-config.json")) { throw 'Missing isolated Tauri override' }
-          npm exec -- tauri build --no-bundle --config "$env:RUNNER_TEMP/tomo-validation-config.json"
+          npm exec -- tauri build --no-bundle
           exit $LASTEXITCODE
-      - name: Run both pinned WebView proofs against one executable
+      - name: Verify real command entry and exact Rust archive in stock Windows UI
         shell: pwsh
-        run: ./proof/tools/kernel-session-proof/windows-716-inputs/run.ps1
+        run: |
+          powershell.exe -NoProfile -STA -ExecutionPolicy Bypass -File ./proof/tools/kernel-session-proof/windows-716-inputs/stock-uia.ps1 -Candidate ./candidate
+          exit $LASTEXITCODE
       - uses: actions/upload-artifact@v4
         if: always()
         with:
-          name: p0-windows-ipc-e844ace-explicit-cdp-config
-          path: |
-            evidence/
-            candidate/evidence/
+          name: p0-stock-windows-uia-38fa8e6
+          path: evidence/
           if-no-files-found: warn
