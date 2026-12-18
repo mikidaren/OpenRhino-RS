@@ -1,0 +1,84 @@
+name: P2-A exact Line real selection
+on:
+  push:
+    branches: ["validation/p2-a-line-selection-7a16390"]
+permissions:
+  contents: read
+jobs:
+  browser:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 24
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          path: harness
+          persist-credentials: false
+      - uses: actions/checkout@v4
+        with:
+          path: candidate
+          ref: 7a16390ecaa3d197689cb460ee4be3eac44ecf17
+          persist-credentials: false
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: wasm32-unknown-unknown
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+      - name: Verify pin and install the locked wasm-bindgen CLI
+        shell: bash
+        run: |
+          set -euo pipefail
+          test "$(git -C candidate rev-parse HEAD)" = 7a16390ecaa3d197689cb460ee4be3eac44ecf17
+          test "$(git -C candidate rev-parse 'HEAD^{tree}')" = e3df34d6f8de732bebcb0eb04b8af3d51b7d4ae4
+          test -z "$(git -C candidate status --porcelain)"
+          cargo install wasm-bindgen-cli --version "=0.2.130" --locked
+      - name: One official Rust WASM generation and stock frontend build
+        shell: bash
+        working-directory: candidate/apps/desktop
+        run: |
+          set -euo pipefail
+          evidence="$GITHUB_WORKSPACE/p2-evidence"
+          assets=src/api/generated
+          mkdir -p "$evidence/seed"
+          npm ci --no-audit --no-fund
+          node scripts/release.mjs check
+          ./node_modules/.bin/tsc
+          ./node_modules/.bin/vitest run src/viewport/kernelReadDisplay.test.ts src/app/kernelReadProjectionV2.test.ts src/viewport/viewportHudStats.test.ts src/__tests__/exactLineSelectionWiringV2.test.ts src/__tests__/architectureBudget.test.ts | tee "$evidence/focused-vitest.log"
+          node scripts/build-kernel.mjs |& tee "$evidence/wasm-build.log"
+          sha="$(sha256sum "$assets/prism_bg.wasm" | cut -d' ' -f1)"
+          printf 'EXPECTED_WASM_SHA256=%s\n' "$sha" >> "$GITHUB_ENV"
+          cp "$assets/prism.js" "$assets/prism_bg.wasm" "$evidence/"
+          node "$GITHUB_WORKSPACE/harness/.github/validation/p2-line-seed.mjs" "$assets/prism.js" "$assets/prism_bg.wasm" \
+            "$GITHUB_WORKSPACE/harness/.github/validation/fixtures/cap-open-triangular-prism.tomo3d.json" "$evidence/seed" "$sha" ready
+          ./node_modules/.bin/vite build | tee "$evidence/vite-build.log"
+          node scripts/build-kernel.mjs --verify-dist | tee "$evidence/stock-verifier.log"
+          printf '%s  %s\n' "$sha" dist/assets/prism_bg-*.wasm | sha256sum -c
+          tar -czf "$evidence/verified-web-dist.tar.gz" dist
+          printf '%s\n' 'commit=7a16390ecaa3d197689cb460ee4be3eac44ecf17' 'tree=e3df34d6f8de732bebcb0eb04b8af3d51b7d4ae4' > "$evidence/pinned-product.txt"
+          (cd "$evidence" && sha256sum verified-web-dist.tar.gz prism.js prism_bg.wasm > retained-build.sha256)
+      - name: Install pinned browser tools
+        shell: bash
+        run: |
+          set -euo pipefail
+          python3 -m venv "$RUNNER_TEMP/p2-image-tools"
+          "$RUNNER_TEMP/p2-image-tools/bin/python3" -m pip install --disable-pip-version-check Pillow==11.3.0
+          echo "$RUNNER_TEMP/p2-image-tools/bin" >> "$GITHUB_PATH"
+          npm install --no-audit --no-fund --prefix "$RUNNER_TEMP/p2-tools" playwright@1.56.1
+          "$RUNNER_TEMP/p2-tools/node_modules/.bin/playwright" install --with-deps chromium
+          echo "PLAYWRIGHT_MODULE=$RUNNER_TEMP/p2-tools/node_modules/playwright" >> "$GITHUB_ENV"
+      - name: Cold-open, physically select, clear, and Save the exact Line
+        shell: bash
+        env:
+          EXPECTED_PRODUCT_SHA: 7a16390ecaa3d197689cb460ee4be3eac44ecf17
+          EXPECTED_PRODUCT_TREE: e3df34d6f8de732bebcb0eb04b8af3d51b7d4ae4
+        run: |
+          set -euo pipefail
+          evidence="$GITHUB_WORKSPACE/p2-evidence"
+          node --check "harness/.github/validation/p2-exact-line-selection-ui.cjs"
+          node "harness/.github/validation/p2-exact-line-selection-ui.cjs" "$GITHUB_WORKSPACE/candidate/apps/desktop/dist" "$evidence/seed/exact-line-fixture.tomo3d.json" "$evidence/browser"
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: p2-a-exact-line-7a16390
+          path: p2-evidence/
+          if-no-files-found: warn
