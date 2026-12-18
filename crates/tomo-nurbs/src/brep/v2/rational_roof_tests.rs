@@ -189,3 +189,109 @@ fn rational_roof_cert_refuses_shifted_grid_and_unproven_boundary_parameter() {
     roof.control_points[4].pos.z = 1e-9;
     assert!(bounded_rational_roof(&roof, 6., 4., 1e-9).is_none());
 }
+
+#[test]
+fn rational_roof_moments_measure_weight_limits_without_claiming_area() {
+    use super::measure::{measure, volume_centroid};
+    for (w, volume, z) in [
+        (0.5, 73.18872926471848, 1.5249327429701492),
+        (1.5, 74.58396315308225, 1.5546854147026855),
+    ] {
+        let b = create_heightfield_solid(
+            BodyId("measured weighted roof".into()),
+            Plane::xy(),
+            6.,
+            4.,
+            &net(w),
+            1e-9,
+        )
+        .unwrap();
+        let m = volume_centroid(&b, 1e-8).unwrap();
+        assert!((m.volume - volume).abs() <= 2e-12);
+        assert_eq!(m.centroid.x, 3.);
+        assert_eq!(m.centroid.y, 2.);
+        assert!((m.centroid.z - z).abs() <= 2e-13);
+        assert!(
+            matches!(
+                measure(&b),
+                Err(BrepV2Error::UnsupportedGeometry {
+                    operation: "measure",
+                    ..
+                })
+            ),
+            "no certified rational surface area"
+        );
+        let mut outside = b.clone();
+        let roof = outside
+            .faces
+            .iter_mut()
+            .find_map(|f| match &mut f.surface {
+                Surface3D::NurbsSurface { surface } => Some(surface),
+                _ => None,
+            })
+            .unwrap();
+        roof.control_points[4].weight = if w < 1. {
+            0.5_f64.next_down()
+        } else {
+            1.5_f64.next_up()
+        };
+        assert!(matches!(
+            volume_centroid(&outside, 1e-8),
+            Err(BrepV2Error::UnsupportedGeometry {
+                operation: "validate",
+                ..
+            })
+        ));
+    }
+}
+
+#[test]
+fn rational_roof_moments_respect_negative_bump_and_rigid_placement() {
+    use super::measure::volume_centroid;
+    let mut s = net(1.5);
+    let frame = Plane {
+        origin: Vec3::new(100., 200., 10.),
+        x_axis: Vec3::unit_y(),
+        y_axis: -Vec3::unit_x(),
+        normal: Vec3::unit_z(),
+    };
+    let local = volume_centroid(
+        &create_heightfield_solid(
+            BodyId("roof dip".into()),
+            Plane::xy(),
+            6.,
+            4.,
+            &{
+                s.control_points[4].pos.z = 2.25;
+                s.clone()
+            },
+            1e-9,
+        )
+        .unwrap(),
+        1e-8,
+    )
+    .unwrap();
+    let world = volume_centroid(
+        &create_heightfield_solid(BodyId("roof dip".into()), frame, 6., 4., &s, 1e-9).unwrap(),
+        1e-8,
+    )
+    .unwrap();
+    assert!((local.volume - (144. - 74.58396315308225)).abs() < 2e-12);
+    assert_eq!(world.volume, local.volume);
+    assert_eq!(world.centroid.x, 98.);
+    assert_eq!(world.centroid.y, 203.);
+    assert!((world.centroid.z - (10. + local.centroid.z)).abs() < 2e-13);
+    s.control_points[4].pos.z = 3.;
+    let flat = create_heightfield_solid(
+        BodyId("flat rational roof".into()),
+        Plane::xy(),
+        6.,
+        4.,
+        &s,
+        1e-9,
+    )
+    .unwrap();
+    let m = volume_centroid(&flat, 1e-8).unwrap();
+    assert!((m.volume - 72.).abs() < 2e-12);
+    assert!((m.centroid.z - 1.5).abs() < 2e-13);
+}

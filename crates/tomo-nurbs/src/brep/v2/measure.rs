@@ -738,10 +738,136 @@ pub struct SolidMoments {
     pub centroid: Vec3,
 }
 
-/// Exact-degree polynomial integration for a closed rectangular polynomial
-/// spline/plane shell. The area of a freeform roof is intentionally not
-/// returned: its surface Jacobian norm is generally not polynomial.
-/// For ordinary analytic primitives the closed-form mass path is reused.
+fn bounded_roof_moments(b: &BrepBodyV2, tol: f64) -> Option<Result<SolidMoments, BrepV2Error>> {
+    if (
+        b.faces.len(),
+        b.edges.len(),
+        b.vertices.len(),
+        b.loops.len(),
+        b.coedges.len(),
+    ) != (6, 12, 8, 6, 24)
+    {
+        return None;
+    }
+    let mut roofs = b.faces.iter().filter_map(|f| match &f.surface {
+        Surface3D::NurbsSurface { surface } => Some((f, surface)),
+        _ => None,
+    });
+    let (face, s) = roofs.next()?;
+    if roofs.next().is_some()
+        || face.orientation != Orientation::Forward
+        || b.faces
+            .iter()
+            .filter(|f| matches!(f.surface, Surface3D::Plane { .. }))
+            .count()
+            != 5
+        || (s.num_u, s.num_v, s.control_points.len()) != (3, 3, 9)
+    {
+        return None;
+    }
+    let (width, depth) = (s.control_points[6].pos.x, s.control_points[2].pos.y);
+    let (eave, center, weight) = super::roof_graph::bounded_rational_roof(s, width, depth, tol)?;
+    Some((|| {
+        const OP: &str = "volume_centroid";
+        full_tensor_face(b, face, s, OP)?;
+        let (volume, height) = rational_roof_integrals(width, depth, eave, center, weight)?;
+        let local = Vec3::new(width * 0.5, depth * 0.5, height);
+        let budget = (width.min(depth).min(eave.min(center)) * 1e-6).min(1e-6);
+        let centroid = placed(
+            b.placement.frame().origin,
+            b.placement.world_vector(local)?,
+            budget,
+        )?;
+        Ok(SolidMoments { volume, centroid })
+    })())
+}
+
+fn rational_roof_integrals(
+    width: f64,
+    depth: f64,
+    eave: f64,
+    center: f64,
+    weight: f64,
+) -> Result<(f64, f64), BrepV2Error> {
+    const OP: &str = "volume_centroid";
+    let exact = Iv::exact;
+    let div = |a: Iv, d: Iv| {
+        a.deweight(d)
+            .map_err(|_| unsupported(OP, "rational roof moment denominator is not certified"))
+    };
+    // For g=4u(1-u)v(1-v), D=1+(weight-1)g, and physical XY
+    // Jacobian J, integrate g^m J / D^m by its convergent power series.
+    // Integrating (p-c)·grad(g) times g^k by parts gives
+    // -2*integral(g^(k+1))/(k+1); boundary terms vanish since g=0
+    // on the eaves. After collecting terms, the recurrence factors given
+    // below are exact rational ratios between successive coefficients.
+    // Sterbenz's lemma makes 1-weight exact on the admitted weight interval.
+    let delta = 1. - weight;
+    let series = |second: bool| -> Result<Iv, BrepV2Error> {
+        let mut term = if second {
+            div(exact(4.), exact(225.))?
+        } else {
+            div(exact(1.), exact(9.))?
+        };
+        let mut sum = exact(0.);
+        for n in 0_u32..24 {
+            sum = sum.plus(term);
+            let (num, den) = if second {
+                (
+                    (n + 2) * (n + 3) * (n + 5),
+                    (n + 1) * (2 * n + 7) * (2 * n + 7),
+                )
+            } else {
+                ((n + 2) * (n + 4), (2 * n + 5) * (2 * n + 5))
+            };
+            term = term
+                .times(div(exact(f64::from(num)), exact(f64::from(den)))?)
+                .scale(delta);
+        }
+        // term is now the first omitted term. Each successive-term ratio
+        // is bounded by 1/4 (first moment) or 5/12
+        // (second), so doubling its outward magnitude bounds either tail.
+        let tail = (2. * term.lo.abs().max(term.hi.abs())).next_up();
+        Ok(sum.plus(Iv {
+            lo: -tail,
+            hi: tail,
+        }))
+    };
+    let j1 = series(false)?;
+    let j2 = series(true)?;
+    // Normalize height to prevent an avoidable squared-height overflow.
+    let scale = exact(eave.max(center));
+    let e = div(exact(eave), scale)?;
+    let k = div(exact(center).minus(exact(eave)), scale)?.scale(weight);
+    let height_mean = e.plus(k.times(j1));
+    let vertical_moment = e
+        .times(e)
+        .scale(0.5)
+        .plus(e.times(k).times(j1))
+        .plus(k.times(k).times(j2).scale(0.5));
+    let volume = exact(width)
+        .times(exact(depth))
+        .times(scale.times(height_mean));
+    let center_z = scale.times(div(vertical_moment, height_mean)?);
+    let midpoint = |iv: Iv| {
+        if !iv.lo.is_finite() || !iv.hi.is_finite() || iv.lo <= 0. || iv.hi - iv.lo > iv.lo * 2e-12
+        {
+            return Err(unsupported(
+                OP,
+                "rational roof moment interval is not sufficiently tight",
+            ));
+        }
+        Ok(iv.lo + (iv.hi - iv.lo) * 0.5)
+    };
+    Ok((midpoint(volume)?, midpoint(center_z)?))
+}
+
+/// Volume and centroid of a supported closed shell.
+///
+/// Polynomial roofs use exact-degree integration; the bounded rational roof
+/// uses directed moment enclosures with a proved series tail. Neither path
+/// reports a roof surface area. Ordinary primitives retain their analytic
+/// mass-property path.
 pub fn volume_centroid(b: &BrepBodyV2, tolerance: f64) -> Result<SolidMoments, BrepV2Error> {
     if !b
         .faces
@@ -767,6 +893,9 @@ pub fn volume_centroid(b: &BrepBodyV2, tolerance: f64) -> Result<SolidMoments, B
             volume: m.volume,
             centroid: m.centroid,
         });
+    }
+    if let Some(moments) = bounded_roof_moments(b, tolerance) {
+        return moments;
     }
     let org = b
         .vertices
