@@ -1443,7 +1443,140 @@ pub fn spline_bounds(
         }
     }
 
-    let fr = b.placement.frame();
+    let frame = b.placement.frame();
+    let first = spline_bounds_in_frame(b, frame, extremum_error);
+    let Err(BrepV2Error::UnsupportedGeometry {
+        operation: "spline_bounds",
+        reason,
+    }) = &first
+    else {
+        return first;
+    };
+    if !matches!(
+        reason.as_str(),
+        "extremum enclosure did not reach requested precision"
+            | "world extrema not representable within requested precision"
+    ) || frame.origin == Vec3::new(0., 0., 0.)
+        || !closed_survey_roof(b, geometry_tol)
+    {
+        return first;
+    }
+
+    // Project each true surface into the world axes before bounding it, but
+    // apply the large world translation only once, to each final enclosure.
+    // Rotating a precomputed local AABB would be conservative but not tight.
+    let local_frame = Plane {
+        origin: Vec3::new(0., 0., 0.),
+        ..frame
+    };
+    let mut bounds = spline_bounds_in_frame(b, local_frame, extremum_error * 0.5)?;
+    for (j, o) in vec_components(frame.origin).into_iter().enumerate() {
+        (bounds.min_lo[j], bounds.min_hi[j]) =
+            translated_extremum(bounds.min_lo[j], bounds.min_hi[j], o, extremum_error)?;
+        (bounds.max_lo[j], bounds.max_hi[j]) =
+            translated_extremum(bounds.max_lo[j], bounds.max_hi[j], o, extremum_error)?;
+    }
+    Ok(bounds)
+}
+
+fn closed_survey_roof(b: &BrepBodyV2, tol: f64) -> bool {
+    let [shell] = b.shells.as_slice() else {
+        return false;
+    };
+    if shell.kind != ShellKind::Outer || b.faces.len() != 6 || shell.faces.len() != 6 {
+        return false;
+    }
+    let mut curved = b
+        .faces
+        .iter()
+        .filter(|f| !matches!(f.surface, Surface3D::Plane { .. }));
+    let Some(Face {
+        surface: Surface3D::NurbsSurface { surface: s },
+        ..
+    }) = curved.next()
+    else {
+        return false;
+    };
+    // The generic planar bounds use each segment start as the corner.
+    // Require exact UV closure in this stricter retry: tolerance-admitted
+    // gaps must not make an authored line endpoint disappear.
+    curved.next().is_none()
+        && b.faces
+            .iter()
+            .filter(|f| matches!(f.surface, Surface3D::Plane { .. }))
+            .all(|f| {
+                f.outer_loop.iter().chain(&f.inner_loops).all(|id| {
+                    let Some(l) = b.loops.iter().find(|l| &l.id == id) else {
+                        return false;
+                    };
+                    let lines: Option<Vec<_>> = l
+                        .coedges
+                        .iter()
+                        .map(|id| match &b.coedges.iter().find(|c| &c.id == id)?.pcurve {
+                            PCurve2D::Line { start, end, .. } => Some((*start, *end)),
+                            _ => None,
+                        })
+                        .collect();
+                    lines.is_some_and(|lines| {
+                        !lines.is_empty()
+                            && lines
+                                .iter()
+                                .zip(lines.iter().cycle().skip(1))
+                                .all(|((_, end), (start, _))| end == start)
+                    })
+                })
+            })
+        && (s.num_u, s.num_v, s.control_points.len()) == (3, 3, 9)
+        && super::roof_graph::bounded_rational_roof(
+            s,
+            s.control_points[6].pos.x,
+            s.control_points[2].pos.y,
+            tol,
+        )
+        .is_some()
+}
+
+fn sum_residual(a: f64, b: f64) -> (f64, f64) {
+    // FastTwoSum: sorting makes the residual exact with IEEE-754 gradual underflow.
+    let (large, small) = if a.abs() >= b.abs() { (a, b) } else { (b, a) };
+    let rounded = large + small;
+    (rounded, small - (rounded - large))
+}
+
+fn translated_extremum(
+    lo: f64,
+    hi: f64,
+    origin: f64,
+    error: f64,
+) -> Result<(f64, f64), BrepV2Error> {
+    let (a, ra) = sum_residual(lo, origin);
+    let (z, rz) = sum_residual(hi, origin);
+    let lower = if ra < 0. { a.next_down() } else { a };
+    let upper = if rz > 0. { z.next_up() } else { z };
+    let (width, rem) = sum_residual(upper, -lower);
+    if lo > hi
+        || !lower.is_finite()
+        || !upper.is_finite()
+        || lower > upper
+        || !(width < error || (width == error && rem <= 0.))
+    {
+        return Err(unsupported(
+            "spline_bounds",
+            "world extrema not representable within requested precision",
+        ));
+    }
+    Ok((lower, upper))
+}
+
+#[cfg(test)]
+#[path = "measure_survey_roof_tests.rs"]
+mod survey_roof_tests;
+
+fn spline_bounds_in_frame(
+    b: &BrepBodyV2,
+    fr: Plane,
+    extremum_error: f64,
+) -> Result<ExtremumBounds, BrepV2Error> {
     let mut stack = vec![];
     let mut result = ExtremumBounds {
         min_lo: [f64::INFINITY; 3],

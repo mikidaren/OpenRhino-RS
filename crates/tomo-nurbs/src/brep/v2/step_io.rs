@@ -3784,3 +3784,7 @@ mod mixed_line_roof_tests;
 #[cfg(test)]
 #[path = "step_capsule_mixed_reader_tests.rs"]
 mod capsule_mixed_reader_tests;
+
+#[cfg(test)]
+#[path = "step_blind_well_mapped_tests.rs"]
+mod blind_well_mapped_tests;
