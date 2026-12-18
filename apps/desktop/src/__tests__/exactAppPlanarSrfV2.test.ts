@@ -1,4 +1,5 @@
-import {readFileSync} from "node:fs";
+// @ts-expect-error -- Vite ?raw import
+import source from "../App.tsx?raw";
 import {describe,expect,it} from "vitest";
 import {DocumentStore} from "../app/documentStore";
 import {createExactAppSessionV2,executeExactAppCommandV2} from "../app/exactAppSessionV2";
@@ -76,6 +77,14 @@ describe("PlanarSrf exact App routing",()=>{
     expect(h.notes[h.notes.length-1]?.[0]).toBe("error");
   });
 
+  it("rejects duplicate raw body IDs before opening a Rust owner",async()=>{
+    const h=rig();
+    const raw=JSON.stringify(sheet).replace('"bodyId":"planar-sheet"','"bodyId":"first","bodyId":"last"');
+    expect(await h.run("PlanarSrf",raw)).toBe(true);
+    expect(h.requests).toEqual([]);
+    expect(h.notes).toEqual([["error","Exact PlanarSrf: invalid analytic JSON (duplicate-key)."]]);
+  });
+
   it.each([["Loft","loft_sections"],["ExtrudeCrv","extrude_profile"]])("preserves existing %s analytic routing",async(name,op)=>{
     const h=rig();
     expect(await h.run(name,'{"bodyId":"existing"}')).toBe(true);
@@ -84,7 +93,6 @@ describe("PlanarSrf exact App routing",()=>{
   });
 
   it("uses the shared literal check at App macro ingress while retaining ordinary macro parsing",()=>{
-    const source=readFileSync(new URL("../App.tsx",import.meta.url),"utf8");
     expect(source.includes("isExactJsonCommandDraft(raw)?")).toBe(true);
     expect(source.includes(":parseRhinoMacro(raw);")).toBe(true);
     expect(source.includes('locked||isExactJsonCommandDraft(name+" "+raw)')).toBe(true);

@@ -1,5 +1,4 @@
-import assert from "node:assert/strict";
-import {it} from "vitest";
+import {assert,it} from "vitest";
 import {checkExactProjectKeys,decodeExactJsonLiteral} from "./exactProjectKeys";
 
 it("rejects top-level duplicate keys instead of selecting the last body",()=>{

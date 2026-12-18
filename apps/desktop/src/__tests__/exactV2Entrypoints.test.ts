@@ -241,7 +241,8 @@ describe("analytic Loft and exact STEP entrypoints",()=>{
     expect(await run("{broken")).toBe(true);
     expect(calls).toHaveLength(before);
     expect(messages).toContain("Exact Loft: published.");
-    expect(source).toContain('(?:Loft|ExtrudeCrv)\\s+\\{');
+    expect(source).toContain("isExactJsonCommandDraft(raw)?");
+    expect(source).toContain(":parseRhinoMacro(raw);");
     const ordinary=harness();
     expect(await executeExactAppCommandV2(ordinary.session,()=>true,"Loft","","m",undefined,undefined,"fixture",()=>{})).toBe(false);
     expect(ordinary.calls).toEqual([]);
