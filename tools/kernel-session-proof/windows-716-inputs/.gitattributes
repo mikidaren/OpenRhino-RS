@@ -1,0 +1,5 @@
+# Validation inputs are checked byte-for-byte before invoking Windows IPC.
+*.mjs text eol=lf
+*.ps1 text eol=lf
+*.json -text
+*.b64 -text
