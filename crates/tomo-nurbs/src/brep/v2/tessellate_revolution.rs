@@ -118,8 +118,23 @@ pub(super) fn display(b: &BrepBodyV2, f: &Face, tol: f64) -> Result<BodyDisplay,
         ));
     };
     let p = &curve.control_points;
+    let angle = f.domain.v.max;
+    let quadrants = if angle == FRAC_PI_2 {
+        1
+    } else if angle == PI {
+        2
+    } else if angle == PI + FRAC_PI_2 {
+        3
+    } else if angle == TAU {
+        4
+    } else {
+        return Err(unsupported(
+            "tessellate",
+            "supported revolution sweeps are 90, 180, 270 and 360 degrees",
+        ));
+    };
+    let closed_grid = quadrants == 4;
     if f.domain.v.min != 0.
-        || f.domain.v.max != TAU
         || *axis_direction != Vec3::unit_z()
         || curve.degree != 2
         || p.len() != 3
@@ -129,7 +144,7 @@ pub(super) fn display(b: &BrepBodyV2, f: &Face, tol: f64) -> Result<BodyDisplay,
     {
         return Err(unsupported(
             "tessellate",
-            "only a complete rising off-axis quadratic revolution is displayable",
+            "only a rising off-axis quadratic revolution is displayable",
         ));
     }
     let i = Iv::exact;
@@ -142,6 +157,18 @@ pub(super) fn display(b: &BrepBodyV2, f: &Face, tol: f64) -> Result<BodyDisplay,
         radius = radius.max(r.hi);
         nodes[j] = [r.times(w), i(p[j].pos.z).times(w), i(0.), w];
     }
+    if !closed_grid {
+        let ideal = Iv {
+            lo: TAU.next_down(),
+            hi: TAU.next_up(),
+        }
+        .scale(quadrants as f64 / 4.);
+        if i(radius).times(i(abs_hi(ideal.minus(i(angle))))).hi > tol * 0.125 {
+            return Err(deg(
+                "rounded revolution angle exceeds the partial display budget",
+            ));
+        }
+    }
     let rows = meridian(nodes, tol * 0.25)?;
     let dr = rows
         .windows(2)
@@ -149,7 +176,8 @@ pub(super) fn display(b: &BrepBodyV2, f: &Face, tol: f64) -> Result<BodyDisplay,
         .fold(0f64, f64::max);
     let mut n = 4_usize;
     let sectors = loop {
-        let faces = (rows.len() - 1).saturating_mul(n).saturating_mul(2);
+        let m = n / 4 * quadrants;
+        let faces = (rows.len() - 1).saturating_mul(m).saturating_mul(2);
         if faces > MAX_TRIANGLES || n > MAX_SEGMENTS {
             return Err(deg("revolution display exceeds triangle budget"));
         }
@@ -157,14 +185,16 @@ pub(super) fn display(b: &BrepBodyV2, f: &Face, tol: f64) -> Result<BodyDisplay,
         let sag = i(radius).times(d).times(d).scale(0.125);
         let diagonal = i(dr).times(d).scale(0.25);
         if sag.hi <= tol * 0.125 && diagonal.hi <= tol * 0.125 {
-            break n;
+            break m;
         }
         n *= 2;
     };
-    let dirs = angular(sectors)?;
+    let columns = sectors + usize::from(!closed_grid);
+    let mut dirs = angular(n)?;
+    dirs.truncate(columns);
     let flip = f.orientation == Orientation::Reversed;
     let mut mesh = display_mesh(&b.id);
-    let index = |r: usize, c: usize| r * sectors + c % sectors;
+    let index = |r: usize, c: usize| r * columns + if closed_grid { c % columns } else { c };
     for (r, &[radius, z]) in rows.iter().enumerate() {
         let lo = rows[r.saturating_sub(1)];
         let hi = rows[(r + 1).min(rows.len() - 1)];
@@ -191,6 +221,18 @@ pub(super) fn display(b: &BrepBodyV2, f: &Face, tol: f64) -> Result<BodyDisplay,
                 .plus(i(point[1] as f64).minus(i(axis_origin.y)).times(v));
             if !dot.lo.is_finite() || dot.lo <= 0. {
                 return Err(deg("packed revolution longitude lost its phase"));
+            }
+            if !closed_grid && (c == 0 || c == sectors) {
+                // These two free boundaries must remain in disjoint end
+                // wedges even at 270°. Local positive angular order by
+                // itself only prevents reversal, not an extra winding.
+                let turn = i(point[1] as f64)
+                    .minus(i(axis_origin.y))
+                    .times(u)
+                    .minus(i(point[0] as f64).minus(i(axis_origin.x)).times(v));
+                if abs_hi(turn) >= dot.lo {
+                    return Err(deg("packed partial revolution lips lost disjoint phases"));
+                }
             }
             if r > 0 && point[2] <= mesh.positions[index(r - 1, c)][2] {
                 return Err(deg("f32 display collapsed revolution layers"));
@@ -253,21 +295,88 @@ pub(super) fn display(b: &BrepBodyV2, f: &Face, tol: f64) -> Result<BodyDisplay,
             ids.push(e.id.clone());
             Ok(())
         };
-        match e.curve {
-            Curve3D::NurbsCurve { curve: ref seam } => {
-                if seam != curve || e.domain != f.domain.u {
+        match &e.curve {
+            Curve3D::NurbsCurve { curve: seam } => {
+                let (column, forward) = if closed_grid {
+                    (0, true)
+                } else {
+                    b.coedges
+                        .iter()
+                        .find_map(|use_| {
+                            if use_.edge != e.id {
+                                return None;
+                            }
+                            match use_.pcurve {
+                                PCurve2D::Line { start, end, .. } if start[1] == end[1] => {
+                                    let column = if start[1] == 0. {
+                                        0
+                                    } else if start[1] == angle {
+                                        sectors
+                                    } else {
+                                        return None;
+                                    };
+                                    Some((
+                                        column,
+                                        (start[0] < end[0])
+                                            == (use_.orientation == Orientation::Forward),
+                                    ))
+                                }
+                                _ => None,
+                            }
+                        })
+                        .ok_or_else(|| {
+                            deg("partial revolution meridian has no associated chart boundary")
+                        })?
+                };
+                if !forward {
+                    return Err(deg(
+                        "partial revolution edge parameters oppose its displayed meridian",
+                    ));
+                }
+                if e.domain != f.domain.u || (column == 0 && seam != curve) {
                     return Err(deg("revolution seam is not the exact displayed meridian"));
+                }
+                if column != 0 {
+                    if seam.degree != curve.degree
+                        || seam.knots != curve.knots
+                        || seam.closed != curve.closed
+                        || seam.control_points.len() != curve.control_points.len()
+                    {
+                        return Err(deg("partial end meridian basis differs from the generator"));
+                    }
+                    let [u, v] = dirs[column];
+                    for (p, z) in curve.control_points.iter().zip(&seam.control_points) {
+                        let r = i(p.pos.x).minus(i(axis_origin.x));
+                        let x = i(axis_origin.x).plus(r.times(u)).minus(i(z.pos.x));
+                        let y = i(axis_origin.y).plus(r.times(v)).minus(i(z.pos.y));
+                        let height = i(p.pos.z).minus(i(z.pos.z));
+                        let e = i(abs_hi(x)).plus(i(abs_hi(y))).plus(i(abs_hi(height)));
+                        if p.weight != z.weight || !e.hi.is_finite() || e.hi > tol * 0.125 {
+                            return Err(deg(
+                                "partial end meridian differs from its cardinal display limit",
+                            ));
+                        }
+                    }
                 }
                 for r in 0..rows.len() - 1 {
                     add(
                         &mut mesh,
                         &mut edge_segment_ids,
-                        index(r, 0),
-                        index(r + 1, 0),
+                        index(r, column),
+                        index(r + 1, column),
                     )?;
                 }
             }
-            Curve3D::Circle { frame, radius } => {
+            _ => {
+                let (frame, radius) = match &e.curve {
+                    Curve3D::Circle { frame, radius } if closed_grid => (frame, *radius),
+                    Curve3D::Arc {
+                        frame,
+                        radius,
+                        angles,
+                    } if !closed_grid && angles == &e.domain => (frame, *radius),
+                    _ => return Err(deg("foreign revolution display edge")),
+                };
                 let row = b
                     .coedges
                     .iter()
@@ -289,19 +398,19 @@ pub(super) fn display(b: &BrepBodyV2, f: &Face, tol: f64) -> Result<BodyDisplay,
                         }
                     })
                     .ok_or_else(|| deg("revolution rim has no certified row"))?;
-                let end = if row == 0 {
+                let p = if row == 0 {
                     curve.start_point()
                 } else {
                     curve.end_point()
                 };
-                let center = Vec3::new(axis_origin.x, axis_origin.y, end.z);
+                let center = Vec3::new(axis_origin.x, axis_origin.y, p.z);
                 if frame.origin != center
                     || frame.normal != Vec3::unit_z()
                     || frame.x_axis != Vec3::unit_x()
                     || frame.y_axis != Vec3::unit_y()
                     || e.domain.min != 0.
-                    || e.domain.max != TAU
-                    || radius != end.x - axis_origin.x
+                    || e.domain.max != angle
+                    || radius != p.x - axis_origin.x
                 {
                     return Err(deg("revolution rim is not the exact displayed orbit"));
                 }
@@ -314,7 +423,6 @@ pub(super) fn display(b: &BrepBodyV2, f: &Face, tol: f64) -> Result<BodyDisplay,
                     )?;
                 }
             }
-            _ => return Err(deg("foreign revolution display edge")),
         }
     }
     let triangle_face_ids = vec![f.id.clone(); mesh.triangle_count()];
