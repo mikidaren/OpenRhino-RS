@@ -598,6 +598,66 @@ fn identity() -> R<RigidPlacement> {
         normal: Vec3::unit_z(),
     })?)
 }
+// The STEP real fields are decoded to binary64. Subtract source
+// coordinates before scaling lengths, so independent metre rounding cannot
+// hide a difference that is present in the decoded source coordinates.
+fn planar_source_vertex_on_line(
+    vertex: Vec3,
+    anchor: Vec3,
+    ratios: Vec3,
+    dir: Vec3,
+    scale: f64,
+) -> bool {
+    let shift = vertex - anchor;
+    let exact_difference = |(a, b, c): (f64, f64, f64)| {
+        let e = c - a;
+        c.is_finite() && (a - (c - e)) + (-b - e) == 0.
+    };
+    let exact_product = |a: f64, b: f64| {
+        if a == 0. || b == 0. {
+            return Some((0., 0.));
+        }
+        let p = a * b;
+        // In this exponent range even the low term of TwoProduct is
+        // representable, so equality cannot be a subnormal underflow alias.
+        (p.is_finite() && p.abs() >= f64::MIN_POSITIVE * 9_007_199_254_740_992.)
+            .then(|| (p, a.mul_add(b, -p)))
+    };
+    if [
+        (vertex.x, anchor.x, shift.x),
+        (vertex.y, anchor.y, shift.y),
+        (vertex.z, anchor.z, shift.z),
+    ]
+    .into_iter()
+    .all(exact_difference)
+        && [
+            (shift.x, ratios.y, shift.y, ratios.x),
+            (shift.y, ratios.z, shift.z, ratios.y),
+            (shift.z, ratios.x, shift.x, ratios.z),
+        ]
+        .into_iter()
+        .all(|(a, b, c, d)| {
+            exact_product(a, b)
+                .zip(exact_product(c, d))
+                .is_some_and(|(p, q)| p == q)
+        })
+    {
+        // Far but exactly collinear non-cardinal anchors do not lose their
+        // proof to cancellation in an approximate normalized cross product.
+        return true;
+    }
+    let relative = shift * scale;
+    let axial = [dir.x, dir.y, dir.z]
+        .into_iter()
+        .filter(|&x| x != 0.)
+        .count()
+        == 1;
+    let residual = relative.cross(dir).length();
+    let magnitude = if axial { residual } else { relative.length() };
+    let uncertainty = 64. * f64::EPSILON * magnitude;
+    (residual + uncertainty).next_up() <= 1e-9
+}
+
 fn projected(f: Plane, p: Vec3) -> R<[f64; 2]> {
     let d = p - f.origin;
     check(
@@ -2091,6 +2151,13 @@ pub fn read_step(text: &str) -> R<BrepBodyV2> {
             .count();
     let shell_faces = shell[1].refs()?;
     let panels = panel_strip::read_supports(&d, open, &shell_faces, scale)?;
+    // Ordinary planar bodies must not silently replace a displaced STEP
+    // line by joining its nominal vertices. Require the same absolute
+    // evidence already used by named swept-shell and ruled-panel codecs.
+    let planar_line_fence = shell_faces.iter().try_fold(true, |all, &face| {
+        let sid = d.args(face, "ADVANCED_FACE", 4)?[2].id()?;
+        Ok::<_, BrepV2Error>(all && d.get(sid)?.is("PLANE"))
+    })?;
     let mut strip_seams = BTreeSet::new();
     let wedge = sweep_count == 1 && !open && shell_faces.len() == 5;
     // A count is only a dispatch hint. After geometry validation, certify
@@ -2430,10 +2497,12 @@ pub fn read_step(text: &str) -> R<BrepBodyV2> {
                 )
             } else {
                 let line = d.args(gid, "LINE", 3)?;
-                let p = d.triple(line[1].id()?, "CARTESIAN_POINT")? * scale;
+                let anchor = d.triple(line[1].id()?, "CARTESIAN_POINT")?;
+                let p = anchor * scale;
                 let vector = d.args(line[2].id()?, "VECTOR", 3)?;
                 check(vector[2].real()? > 0., "invalid line magnitude")?;
-                let dir = d.triple(vector[1].id()?, "DIRECTION")?.normalize();
+                let ratios = d.triple(vector[1].id()?, "DIRECTION")?;
+                let dir = ratios.normalize();
                 let sense = a[4].sense()?;
                 let delta = end.position - start.position;
                 check(
@@ -2445,7 +2514,16 @@ pub fn read_step(text: &str) -> R<BrepBodyV2> {
                     dist.cross(dir).length() <= 128. * f64::EPSILON * dist.length().max(1.),
                     "start off supporting line",
                 )?;
-                if charted_void || !panels.is_empty() {
+                if planar_line_fence {
+                    for id in [s, e] {
+                        let v = d.args(id, "VERTEX_POINT", 2)?[1].id()?;
+                        let authored = d.triple(v, "CARTESIAN_POINT")?;
+                        check(
+                            planar_source_vertex_on_line(authored, anchor, ratios, dir, scale),
+                            "cannot certify both rail vertices on the STEP line within 1 nm",
+                        )?;
+                    }
+                } else if charted_void || !panels.is_empty() {
                     // A distant point on an infinite support is not a reason
                     // to enlarge the physical 1 nm ingress tolerance. Bound
                     // the cross-product roundoff as well as its residual;
@@ -3638,3 +3716,7 @@ mod capsule_profile;
 
 #[path = "step_ruled_strip.rs"]
 mod panel_strip;
+
+#[cfg(test)]
+#[path = "step_planar_line_fence_tests.rs"]
+mod planar_line_fence_tests;
