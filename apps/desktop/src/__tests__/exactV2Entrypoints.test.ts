@@ -10,14 +10,15 @@ import source from "../App.tsx?raw";
 import commandBarSource from "../components/CommandBar.tsx?raw";
 
 const placement={origin:{x:0,y:0,z:0},x_axis:{x:1,y:0,z:0},y_axis:{x:0,y:1,z:0},normal:{x:0,y:0,z:1}};
-function harness(beforePreview?:()=>Promise<void>){
+function harness(beforePreview?:()=>Promise<void>,beforeMeasure?:()=>Promise<void>){
   const store=new DocumentStore<null>("m"), calls:{op:string;command?:unknown;expectedRevision?:number}[]=[];
   let revision=0,disposed=false,generation=0;
   const session=createExactAppSessionV2(store,false,()=>({async send(input){
     const q=JSON.parse(input); calls.push(q);
     const start=revision;
-    if(q.op==="loft_sections"||q.op==="execute"&&!["export_step","preview","cancel_preview"].includes(q.command?.type))revision++;
+    if(q.op==="loft_sections"||q.op==="execute"&&!["export_step","preview","cancel_preview","mass_properties"].includes(q.command?.type))revision++;
     if(q.command?.type==="preview")await beforePreview?.();
+    if(q.command?.type==="mass_properties")await beforeMeasure?.();
     const views=revision ? [{entityId:"body-a",display:{kind:"body",status:"ready",placement,
       positions:[[0,0,0],[1,0,0],[0,1,0]],normals:[[0,0,1],[0,0,1],[0,0,1]],indices:[0,1,2],
       edges:[[0,0,0],[1,0,0]],triangleFaceIds:["face-a"],edgeSegmentIds:["edge-a"]}}] : [];
@@ -25,7 +26,9 @@ function harness(beforePreview?:()=>Promise<void>){
       ?{op:q.op,reply:{base_revision:start,revision,output:q.command?.type==="export_step"
         ?{kind:"step",text:"ISO-10303-21;\nEND-ISO-10303-21;"}
         :q.command?.type==="preview"?{kind:"preview",lease:{session:"test-wire",owner:q.command.owner,base_revision:revision,generation:++generation},change:{upserted:["body-a"],removed:[]}}
-        :q.command?.type==="cancel_preview"?{kind:"preview_cancelled"}:{kind:"edited"}}}:{op:q.op};
+        :q.command?.type==="cancel_preview"?{kind:"preview_cancelled"}
+        :q.command?.type==="mass_properties"?{kind:"mass_properties",value:{area:52,volume:24,centroid:{x:1,y:1,z:1},bounds_min:{x:0,y:0,z:0},bounds_max:{x:2,y:3,z:4}}}
+        :{kind:"edited"}}}:{op:q.op};
     return {kind:"reply",output:JSON.stringify({protocolVersion:2,ok:true,documentId:q.documentId,revision,result})};
   },dispose(){disposed=true;}}),()=>"app-doc");
   return {session,store,calls,disposed:()=>disposed};
@@ -268,5 +271,49 @@ describe("minted exact subobject commands in App",()=>{
     expect(source).toContain("exactAuthority={exactV2.locked()}");
     expect(source).toContain('customAliases,catalog);');
     expect(commandBarSource).toContain("customAliases, catalog)");
+  });
+});
+
+
+describe("read-only exact App body measurements",()=>{
+  it("queries Rust for a selected whole body, keeps revision/history and refuses face or forged picks",async()=>{
+    const {session,calls,store}=harness(),owner=await session.ensure(()=>true);
+    await owner!.controller.execute(session.current()!,{type:"box"});
+    const projection=store.getKernelReadProjectionV2()!,view=bindKernelViewportV2(projection,session.current);
+    const pick=view.resolve(projection.caches[0],"face",0)!,body={pick,intent:"body" as const};
+    const notes:string[]=[], before=calls.length;
+    const dispatch=(name:string,selection:typeof body|{pick:typeof pick;intent:"subObject"})=>
+      executeExactAppCommandV2(session,()=>true,name,"","m",view,selection,"fixture",(_level,text)=>notes.push(text),undefined,undefined,()=>selection);
+    expect(await dispatch("Area",body)).toBe(true);
+    expect(await dispatch("Volume",body)).toBe(true);
+    expect(await dispatch("Area",{pick,intent:"subObject"})).toBe(true);
+    expect(await dispatch("Volume",{pick:{...pick},intent:"body"})).toBe(true);
+    expect(notes).toContain("Exact Area: 52 m².");
+    expect(notes).toContain("Exact Volume: 24 m³.");
+    expect(calls.slice(before)).toMatchObject([
+      {op:"execute",expectedRevision:1,command:{type:"mass_properties",entity:"body-a"}},
+      {op:"execute",expectedRevision:1,command:{type:"mass_properties",entity:"body-a"}},
+    ]);
+    expect(calls).toHaveLength(before+2);
+    expect(store.getKernelReadProjectionV2()).toBe(projection);
+    expect(session.current()?.revision).toBe(1);
+    expect(store.getSnapshot().sceneMeshes).toHaveLength(0);
+    expect(source).toContain("()=>selectionV2.current))return;");
+  });
+  it("discards a delayed read if the user changes selection at the very same revision",async()=>{
+    let release!:()=>void,launched!:()=>void;
+    const entered=new Promise<void>(resolve=>{launched=resolve;}), gate=new Promise<void>(resolve=>{release=resolve;});
+    const {session,store}=harness(undefined,()=>{launched();return gate;}),owner=await session.ensure(()=>true);
+    await owner!.controller.execute(session.current()!,{type:"box"});
+    const projection=store.getKernelReadProjectionV2()!,view=bindKernelViewportV2(projection,session.current);
+    const pick=view.resolve(projection.caches[0],"face",0)!;
+    const body={pick,intent:"body" as const}, notes:string[]=[];
+    let live:typeof body|undefined=body;
+    const reading=executeExactAppCommandV2(session,()=>true,"Area","","m",view,body,"fixture",(_level,text)=>notes.push(text),undefined,undefined,()=>live);
+    await entered;live=undefined;release();
+    expect(await reading).toBe(true);
+    expect(notes).toEqual(["Area: selection or document changed; measure again."]);
+    expect(store.getKernelReadProjectionV2()).toBe(projection);
+    expect(session.current()?.revision).toBe(1);
   });
 });

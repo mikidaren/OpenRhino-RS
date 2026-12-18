@@ -7,7 +7,7 @@ import type { bindExactSubobjectEditV2 } from "./exactSubobjectEditV2";
 import type { KernelDisplayPickV2 } from "./kernelReadProjectionV2";
 import { explicitMoveTranslation } from "../rhino/namedTranslation";
 import { explicitScaleRotate } from "../rhino/explicitScaleRotate";
-import { parseModelLength,type MeasurementUnit } from "../core/measurement";
+import { formatMeasurement,parseModelLength,type MeasurementUnit } from "../core/measurement";
 import type { CPlaneState } from "../viewport/cplane";
 import { createKernelSessionV2Client } from "../api/kernelSessionV2";
 import { createExactAuthoringV2, type ExactAuthoringLeaseV2, type ExactPreviewLeaseV2 } from "./exactAuthoringV2";
@@ -222,14 +222,32 @@ type Report = (level:"result"|"info"|"error",message:string)=>void;
 type ViewBinding = ReturnType<typeof bindKernelViewportV2> & Partial<ReturnType<typeof bindExactSubobjectEditV2>>;
 export async function executeExactAppCommandV2(
   operation:ExactAppSession,eligible:()=>boolean,name:string,raw:string,units:MeasurementUnit,view:ViewBinding|undefined,
-  selection:ExactV2PickSelection|undefined,projectName:string,report:Report,authorized?:()=>boolean,newBodyId?:()=>string,
+  selection:ExactV2PickSelection|undefined,projectName:string,report:Report,authorized?:()=>boolean,newBodyId?:()=>string,readSelection?:()=>ExactV2PickSelection|undefined,
 ) {
-  const locked=operation.locked();
+  const locked=operation.locked(),bodyMeasure=name==="Area"||name==="Volume";
   const analytic=(name==="ExtrudeCrv"||name==="Loft")&&/^\s*\{/.test(raw);
-  if(!(locked&&(["Move","PushPull","ExportSTEP","Loft","OffsetFace","MoveEdge"].includes(name)||isExactAppTypedTransformV2(name)))&&!analytic)return false;
+  if(!(locked&&(bodyMeasure||["Move","PushPull","ExportSTEP","Loft","OffsetFace","MoveEdge"].includes(name)||isExactAppTypedTransformV2(name)))&&!analytic)return false;
   if(name==="Loft"&&!analytic){report("error","Exact Loft: enter Loft {bodyId, sections} with explicit analytic sections in metres.");return true;}
   const owner=operation.active()??(analytic?await operation.ensure(eligible):undefined),lease=operation.current();
   if(!owner||!lease||authorized?.()===false){report("error",name+": exact document unavailable.");return true;}
+  if(bodyMeasure){
+    const target=resolveExactAppTargetV2(view,selection),metric=name==="Area"?"area":"volume";
+    if(raw.trim()||target?.targetSelection.targets[0]?.kind!=="body"){
+      report("error",name+": select one whole exact body, not a face or edge.");return true;
+    }
+    const result=await owner.controller.queryMeasurement(lease,{kind:"body",metric,entityId:target.target.bodyId});
+    const current=operation.current();
+    if(authorized?.()===false||owner!==operation.active()||current?.documentId!==lease.documentId||
+       current.revision!==lease.revision||(readSelection&&readSelection()!==selection)){
+      report("info",name+": selection or document changed; measure again.");return true;
+    }
+    if(result.kind!=="measurement"||result.measurement.kind!=="body"||result.measurement.metric!==metric){
+      report("error",name+": Rust could not certify the selected body.");return true;
+    }
+    const p=result.measurement.value;
+    report("result","Exact "+name+": "+(metric==="area"?formatMeasurement(p.areaM2,2,units):formatMeasurement(p.volumeM3,3,units))+".");
+    return true;
+  }
   if(name==="ExportSTEP"){
     const target=resolveExactAppTargetV2(view,selection);
     const result=target?.targetSelection.targets[0]?.kind==="body"

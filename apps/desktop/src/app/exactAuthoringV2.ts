@@ -1,4 +1,5 @@
 import type { KernelSessionV2TransportReceipt } from "../api/kernelSessionV2";
+import {decodeExactMeasurementV2,prepareExactMeasurementV2} from "./exactMeasurementV2";
 
 export type ExactAuthoringLeaseV2 = Readonly<{ documentId: string; revision: number }>;
 export type ExactPreviewLeaseV2 = Readonly<ExactAuthoringLeaseV2 & {bodyId:string;owner:string;generation:number}>;
@@ -73,10 +74,11 @@ export function createExactAuthoringV2<T>({ documentId, chordTolerance, client, 
   }
   async function request(
     op: Operation, signal?: AbortSignal, payload?: {command:unknown} | {profile:unknown} | {loft:unknown} | {entityId:string;previewLease:WirePreviewLeaseV2},
+    preparedInput?:string,
   ): Promise<Reply> {
     let input: string;
     try {
-      input = JSON.stringify({
+      input = preparedInput ?? JSON.stringify({
         protocolVersion:2,documentId,op,
         ...(op === "open" ? {} : {expectedRevision:revision}),
         ...(op === "read" ? {chordTolerance} : {}),
@@ -389,6 +391,32 @@ export function createExactAuthoringV2<T>({ documentId, chordTolerance, client, 
       return rejected("invalidStepReply");
     return {kind:"step",revision,text:output.text};
   }
+  /** An exact numerical query shares the document lease and pending phase,
+   * but never acquires an edit lease, refreshes the view, or records history. */
+  async function queryMeasurement(
+    expected:ExactAuthoringLeaseV2, intent:Parameters<typeof prepareExactMeasurementV2>[1], signal?:AbortSignal,
+  ) {
+    const error=readyError(expected);
+    if(error)return rejected(error);
+    const plan=prepareExactMeasurementV2(expected,intent);
+    if(!plan)return rejected("invalidRequest");
+    if(signal?.aborted)return rejected("cancelled");
+    begin();
+    const r=await request("execute",signal,undefined,plan.request);
+    if(!r.ok){
+      if(lost(r))return quarantine("none");
+      settle("ready");
+      return rejected(r.code);
+    }
+    if(r.revision!==revision){
+      revision=r.revision;
+      return quarantine("committed");
+    }
+    if(!bindingMatches())return quarantine("none");
+    const measurement=decodeExactMeasurementV2(plan,r.data,lease());
+    settle("ready");
+    return measurement?{kind:"measurement" as const,revision,measurement}:rejected("invalidMeasurementReply");
+  }
   async function close(signal?: AbortSignal): Promise<Outcome> {
     const error = readyError(lease());
     if (error) return rejected(error);
@@ -402,5 +430,5 @@ export function createExactAuthoringV2<T>({ documentId, chordTolerance, client, 
     settle("closed");
     return {kind:"closed",revision};
   }
-  return {open,stageOpen,refresh,execute,extrudeProfile,loftSections,checkpoint,queryStep,previewEdit,markPreviewRendered,cancelPreview,commitPreview,close,canSave,canOpenAnother,state:()=>({phase,revision})};
+  return {open,stageOpen,refresh,execute,extrudeProfile,loftSections,checkpoint,queryStep,queryMeasurement,previewEdit,markPreviewRendered,cancelPreview,commitPreview,close,canSave,canOpenAnother,state:()=>({phase,revision})};
 }

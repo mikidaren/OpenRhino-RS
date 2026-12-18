@@ -8,7 +8,7 @@ function setup() {
   let revision = 0;
   let held = false, admitted = true, releases = 0;
   let published: ExactAuthoringLeaseV2 | undefined;
-  let failure: "unknown" | "read" | "refused" | "projection" | "unchanged" | "unexpectedStepWrite" | undefined;
+  let failure: "unknown" | "read" | "refused" | "projection" | "unchanged" | "unexpectedStepWrite" | "unexpectedMeasurementWrite" | "invalidMeasurement" | undefined;
   const controller = createExactAuthoringV2({
     documentId: id, chordTolerance: 0.001,
     client: { send: async (input): Promise<KernelSessionV2TransportReceipt> => {
@@ -22,6 +22,14 @@ function setup() {
         if (r.command?.type === "export_step" && failure !== "unexpectedStepWrite")
           return raw({...frame(),ok:true,result:{op:r.op,reply:{base_revision:revision,revision,
             output:{kind:"step",text:"ISO-10303-21;\nEND-ISO-10303-21;\n"}}}});
+        if (r.command?.type === "mass_properties" || r.command?.type === "distance") {
+          const base_revision=revision;
+          if(failure==="unexpectedMeasurementWrite")revision++;
+          const output=failure==="invalidMeasurement"?{kind:"unchanged"}:r.command.type==="distance"?{kind:"distance",metres:13}:
+            {kind:"mass_properties",value:{area:52,volume:24,centroid:{x:1,y:1.5,z:2},
+              bounds_min:{x:0,y:0,z:0},bounds_max:{x:2,y:3,z:4}}};
+          return raw({...frame(),ok:true,result:{op:r.op,reply:{base_revision,revision,output}}});
+        }
         if (failure === "unchanged")
           return raw({...frame(),ok:true,result:{op:r.op,reply:{base_revision:revision,revision,output:{kind:"unchanged"}}}});
         const base_revision = revision++;
@@ -333,5 +341,61 @@ describe("v2 detached viewport previews",()=>{
     expect(await c.execute(t.expected(),{type:"preview",owner:"gesture",base_revision:0,edit:pull}))
       .toMatchObject({kind:"rejected",code:"previewApiRequired"});
     expect(t.sent).toHaveLength(count);
+  });
+});
+
+describe("v2 exact read-only measurement authority",()=>{
+  const intent={kind:"body",metric:"area",entityId:"analytic"} as const;
+  it("queries one exact body and exact points without publishing or holding an edit lease",async()=>{
+    const t=setup(), c=t.controller;
+    await c.open();
+    const lease=t.published()!, before=t.releases();
+    const measuring=c.queryMeasurement(lease,intent);
+    expect(t.held()).toBe(false);
+    expect(c.canSave()).toBe(false);
+    expect(await c.execute(lease,{type:"box"})).toMatchObject({kind:"rejected",code:"busy"});
+    expect(await measuring).toMatchObject({kind:"measurement",revision:0,measurement:{kind:"body",metric:"area",
+      value:{areaM2:52,volumeM3:24}}});
+    expect(await c.queryMeasurement(lease,{kind:"distance",start:{x:0,y:0,z:0},end:{x:3,y:4,z:12}}))
+      .toMatchObject({kind:"measurement",revision:0,measurement:{kind:"distance",metres:13}});
+    expect(t.published()).toBe(lease);
+    expect(t.releases()).toBe(before);
+    expect(t.sent.map(({op,expectedRevision,command})=>[op,expectedRevision,command])).toEqual([
+      ["open",undefined,undefined],["read",0,undefined],
+      ["execute",0,{type:"mass_properties",entity:"analytic"}],
+      ["execute",0,{type:"distance",start:{x:0,y:0,z:0},end:{x:3,y:4,z:12}}],
+    ]);
+    expect(c.canSave()).toBe(true);
+  });
+
+  it("refuses invalid, stale, cancelled and unsupported queries without publishing",async()=>{
+    const t=setup(), c=t.controller;
+    await c.open();
+    const lease=t.published()!, abort=new AbortController();
+    abort.abort();
+    expect(await c.queryMeasurement(lease,intent,abort.signal)).toMatchObject({kind:"rejected",code:"cancelled"});
+    expect(await c.queryMeasurement({...lease,revision:1},intent)).toMatchObject({kind:"rejected",code:"staleRevision"});
+    expect(await c.queryMeasurement(lease,{...intent,entityId:""})).toMatchObject({kind:"rejected",code:"invalidRequest"});
+    expect(t.sent).toHaveLength(2);
+    t.fail("refused");
+    expect(await c.queryMeasurement(lease,intent)).toMatchObject({kind:"rejected",code:"unsupported"});
+    t.fail("invalidMeasurement");
+    expect(await c.queryMeasurement(lease,intent)).toMatchObject({kind:"rejected",code:"invalidMeasurementReply"});
+    expect(t.published()).toBe(lease);
+    expect(c.canSave()).toBe(true);
+  });
+
+  it.each(["unknown","unexpectedMeasurementWrite"] as const)("quarantines %s without substituting a display result",async(f)=>{
+    const t=setup(), c=t.controller;
+    await c.open();
+    const lease=t.published()!;
+    t.fail(f);
+    expect(await c.queryMeasurement(lease,intent)).toMatchObject({
+      kind:"quarantined",write:f==="unknown"?"none":"committed",revision:f==="unknown"?0:1,
+    });
+    expect(t.published()).toBe(lease);
+    expect(c.canSave()).toBe(false);
+    expect(t.held()).toBe(true);
+    expect(t.sent.map(r=>r.op)).toEqual(["open","read","execute"]);
   });
 });
