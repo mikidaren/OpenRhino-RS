@@ -1,0 +1,53 @@
+name: P2 exact Box stock Windows proof #783
+'on':
+  push:
+    branches: [validation/783-stock-windows-0260b3bd7c1c]
+permissions:
+  contents: read
+jobs:
+  stock-packaged-ui:
+    if: github.repository == 'mikidaren/OpenRhino-RS' && github.ref == 'refs/heads/validation/783-stock-windows-0260b3bd7c1c'
+    runs-on: windows-2025
+    timeout-minutes: 35
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: 0260b3bd7c1ce343aaa48e227838e7fee42fa6e6
+          path: candidate
+          persist-credentials: false
+      - uses: actions/checkout@v4
+        with:
+          path: proof
+          persist-credentials: false
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: wasm32-unknown-unknown
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - name: Install locked wasm-bindgen CLI
+        run: cargo install wasm-bindgen-cli --version '=0.2.130' --locked
+      - name: Build the unmodified stock candidate once
+        working-directory: candidate/apps/desktop
+        run: |
+          npm ci
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          npm exec -- tauri build --no-bundle
+          exit $LASTEXITCODE
+      - name: Parse stock UI script before sending input
+        shell: powershell
+        run: |
+          $tok=$null; $errors=$null
+          $null=[System.Management.Automation.Language.Parser]::ParseFile((Resolve-Path './proof/tools/kernel-session-proof/windows-783-inputs/stock-uia.ps1').Path,[ref]$tok,[ref]$errors)
+          if ($errors.Count -ne 0) { $errors | Format-List; exit 1 }
+      - name: Verify exact Box and cold Save/Open/Save in stock Windows UI
+        shell: pwsh
+        run: |
+          powershell.exe -NoProfile -STA -ExecutionPolicy Bypass -File ./proof/tools/kernel-session-proof/windows-783-inputs/stock-uia.ps1 -Candidate ./candidate
+          exit $LASTEXITCODE
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: p2-stock-windows-uia-0260b3b
+          path: evidence/
+          if-no-files-found: warn
