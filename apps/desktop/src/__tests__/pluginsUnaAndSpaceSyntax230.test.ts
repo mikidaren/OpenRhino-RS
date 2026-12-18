@@ -814,7 +814,7 @@ describe("Q-24B App, status-bar and lazy modal wiring", () => {
     expect(end).toBeGreaterThan(start);
     const body=appSource.slice(start,end);
     const token = body.indexOf('pluginToken === "pluginmanager"');
-    const resolve = body.indexOf("const parsed = resolveSketchCommandInput(text");
+    const resolve = body.search(/\bparsed\s*=\s*resolveSketchCommandInput\s*\(/);
     expect(token).toBeGreaterThanOrEqual(0);
     expect(resolve).toBeGreaterThan(token);
     const earlyRoute=body.slice(token,resolve);
