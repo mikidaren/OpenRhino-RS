@@ -49,9 +49,10 @@ it("refuses out-of-order results, wrong document, malformed pick map, and old ca
   expect(binding.accept(reply(2),1)).toBe(true);
   expect(store.pickKernelDisplay(cache,"face",0)).toBeUndefined();
   expect(store.getKernelReadProjection()?.revision).toBe(2);
-  expect(store.commit({sceneMeshes:[],sceneCurves:[],exactRegistry:null},quiet,quiet,"replace")).toBe(true);
-  expect(binding.current()).toBe(false);expect(binding.accept(reply(3),2)).toBe(false);
-  expect(store.getKernelReadProjection()).toBeUndefined();
+  expect(store.commit({sceneMeshes:[],sceneCurves:[],exactRegistry:null},quiet,quiet,"replace")).toBe(false);
+  expect(binding.current()).toBe(true);
+  expect(store.getKernelReadProjection()?.revision).toBe(2);
+  binding.dispose();expect(binding.current()).toBe(false);expect(binding.accept(reply(3),2)).toBe(false);
 });
 it("generic Store cannot mutate or shadow a Rust-owned ID; normal SKP/DXF-style ordinary commits remain independent",()=>{
   const store=new DocumentStore<null>(),binding=store.bindKernelReadProjection("rust-doc")!;
@@ -87,4 +88,19 @@ it("opens no legacy exact route during startup or after transport disposal",()=>
   expect(store.pickKernelDisplay(cache,"face",0)).toBeUndefined();
   expect(store.bindKernelReadProjection("another-worker")).toBeUndefined();
   expect(store.commit({sceneMeshes:[legacy.mesh]},quiet,quiet)).toBe(false);
+});
+
+
+it("keeps a visible Rust body and its face ID unchanged when a distinct ordinary import is refused",()=>{
+  const store=new DocumentStore<null>(),binding=store.bindKernelReadProjection("rust-doc")!;
+  expect(binding.accept(reply(1),undefined)).toBe(true);
+  const frame=store.getKernelReadProjection()!,cache=frame.caches[0]!;
+  const ordinary={...structuredClone(witness.localMesh),id:"unrelated-obj"};
+  const publish=vi.fn();
+  expect(store.commit({sceneMeshes:[ordinary as never]},quiet,publish)).toBe(false);
+  expect(publish).not.toHaveBeenCalled();
+  expect(store.getKernelReadProjection()).toBe(frame);
+  expect(store.pickKernelDisplay(cache,"face",0)).toMatchObject({id:cache.triangleFaceIds[0],revision:1});
+  binding.dispose();
+  expect(store.bindKernelReadProjection("another-worker")).toBeUndefined();
 });

@@ -51,7 +51,7 @@ export function startDefaultKernelRead<E>(store:DocumentStore<E>,failure:(messag
     },
     warmRestore(archive,current,confirm) {
       return restoreSameKernelProject(archive,requested=>{
-        if(requested!==documentId||!ready()||!current())return;
+        if(requested!==documentId||!ready()||!current()||!binding.holdAuthoring())return;
         const carrier=transport!,revision=openedRevision!;
         pending=true;
         return {documentId,revision,
@@ -64,12 +64,12 @@ export function startDefaultKernelRead<E>(store:DocumentStore<E>,failure:(messag
             return true;
           },
           quarantine:reason=>{uncertain=true;binding.dispose();commandFailure(reason+" The previous display is read-only.");},
-          release:()=>{pending=false;},
+          release:()=>{if(!uncertain)binding.releaseAuthoring();pending=false;},
         };
       },confirm);
     },
     async run(command,current=()=>true) {
-      if(!ready()||!current()){commandFailure("Rust command unavailable or expired. Nothing was sent.");return false;}
+      if(!ready()||!current()||!binding.holdAuthoring()){commandFailure("Rust command unavailable or expired. Nothing was sent.");return false;}
       const expectedRevision=openedRevision!,carrier=transport!;
       pending=true;
       try {
@@ -91,7 +91,7 @@ export function startDefaultKernelRead<E>(store:DocumentStore<E>,failure:(messag
           uncertain=true;commandFailure("Rust did not acknowledge the command. Commands are closed until a new document.");
         }
         return false;
-      } finally {pending=false;}
+      } finally {if(!uncertain)binding.releaseAuthoring();pending=false;}
     },
   }));
   if(!prepared)try {

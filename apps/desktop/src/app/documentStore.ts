@@ -19,6 +19,11 @@ type Mode = "record" | "update" | "replace";
 export type DocumentUndoScope = "full" | "bake-scene";
 type Frame<E> = {scene:Scene; extra:E; scope:DocumentUndoScope; authoredRectangle?:AuthoredRectangleTicket};
 const BAKE_SCENE_KEYS = ["sceneMeshes","sceneCurves","selectedMeshIds","selectedCurveIds"] as const;
+const SELECTION_FIELDS=new Set<keyof DocSnapshot>(["selectedMeshIds","selectedCurveIds"]);
+// These host fields are written by the standalone checkpoint codec. They
+// may change without starting a competing legacy geometry Undo journal.
+const KERNEL_HOST_FIELDS=new Set<keyof DocSnapshot>([...SELECTION_FIELDS,"modelUnits","cplane",
+  "layoutSheet","commentGroups","annotations","referenceImages","graph","layers","activeLayer"]);
 export type SketchRectanglePromotionReceipt = Readonly<{source:TriMeshData;mesh:TriMeshData;distance:number}>;
 type AuthoredDivision = NonNullable<Parameters<typeof stageSketchRectanglePairs>[4]>;
 export type AuthoredRectangleTicket = Readonly<{source:TriMeshData;owner:SketchRectangleOwner;session:object;birth?:SketchRectangleBirth}>;
@@ -166,7 +171,7 @@ export class DocumentStore<E> {
   readonly #history=new DocumentHistory<Frame<E>>();
   readonly #listeners=new Set<()=>void>();
   #mutating=false;
-  #kernel?:{session:object;active:boolean;view?:KernelReadProjection;adoption?:object};
+  #kernel?:{session:object;active:boolean;holdsAuthoring:boolean;view?:KernelReadProjection;adoption?:object};
   #authoredRectangles=new WeakMap<TriMeshData,AuthoredRectangleTicket>();
   #rectanglePromotion?:{
     receipt:SketchRectanglePromotionReceipt;scene:Scene;owner:SketchRectangleOwner;
@@ -185,7 +190,7 @@ export class DocumentStore<E> {
   get revision() { return this.#history.revision; }
   get marker() { return this.#history.marker; }
   get hasHistory() { return this.#history.hasHistory; }
-  clear() { this.#withMutation(undefined,()=>this.#history.clear()); }
+  clear() { this.#withMutation(undefined,()=>{if(!this.hasKernelHistoryAuthority())this.#history.clear();}); }
   getSnapshot=()=>this.#scene;
   subscribe=(listener:()=>void)=>{
     this.#listeners.add(listener);
@@ -196,6 +201,8 @@ export class DocumentStore<E> {
    * snapshots, archive projection and Undo never own these display buffers. */
   hasKernelReadBinding=()=>this.#kernel?.session===this.session;
   getKernelReadProjection=()=>this.hasKernelReadBinding()?this.#kernel?.view:undefined;
+  hasKernelHistoryAuthority=()=>this.#kernel?.session===this.session&&
+    (this.#kernel.holdsAuthoring||(this.#kernel.view?.revision??0)>0);
   pickKernelDisplay(cache:KernelRenderCache,kind:"face"|"edge",index:number) {
     return this.#kernel?.active?kernelDisplayPick(this.getKernelReadProjection(),cache,kind,index):undefined;
   }
@@ -207,14 +214,22 @@ export class DocumentStore<E> {
     const previous=this.#kernel;
     const adopting=!!adoption&&previous?.session===this.session&&previous.adoption===adoption&&previous.view?.documentId===documentId;
     if(!documentId||this.#scene.exactRegistry||adoption&&!adopting||
-        !adopting&&previous?.session===this.session&&(previous.active||previous.view?.caches.length))return;
-    const binding=adopting?previous!:{session:this.session,active:true,view:undefined as KernelReadProjection|undefined};
+        !adopting&&previous?.session===this.session&&(previous.active||this.hasKernelHistoryAuthority()||previous.view?.caches.length))return;
+    const binding=adopting?previous!:{session:this.session,active:true,holdsAuthoring:false,view:undefined as KernelReadProjection|undefined};
     binding.active=true;
     if(adopting)delete previous!.adoption;
     this.#kernel=binding;
     const current=()=>binding.active&&this.#kernel===binding&&this.session===binding.session;
     return Object.freeze({
       current,
+      holdAuthoring:()=>{
+        if(this.#mutating||!current()||binding.holdsAuthoring||this.hasHistory||this.#scene.exactRegistry||
+            this.#scene.sceneMeshes.length||this.#scene.sceneCurves.length||
+            this.#scene.cadLineReferences.length||this.#scene.sketchRectangleOwners.length)return false;
+        binding.holdsAuthoring=true;
+        return true;
+      },
+      releaseAuthoring:()=>{binding.holdsAuthoring=false;},
       // Retire the transport receipt immediately without exposing its last
       // owned IDs to legacy authoring. New/Open rotates the Store session.
       dispose:()=>{binding.active=false;},
@@ -265,7 +280,7 @@ export class DocumentStore<E> {
     return {scene,extra:capture(),scope,...(authoredRectangle ? {authoredRectangle} : {})};
   }
   checkpoint(capture:()=>E) {
-    this.#withMutation(undefined,()=>this.#history.checkpoint(this.#capture(capture)));
+    this.#withMutation(undefined,()=>{if(!this.hasKernelHistoryAuthority())this.#history.checkpoint(this.#capture(capture));});
   }
 
   // Capture, projection and subscriber callbacks are synchronous. A
@@ -289,11 +304,17 @@ export class DocumentStore<E> {
   }
 
   #commitInsideMutation(patch:Partial<DocSnapshot>, capture:()=>E, publish:(next:Scene)=>void, mode:Mode,promotion?:Promotion,authored?:AuthoredDivision,scope:DocumentUndoScope="full") {
+    const authority=this.hasKernelHistoryAuthority();
+    const fields=Object.keys(patch) as (keyof DocSnapshot)[];
+    const selectionOnly=fields.length>0&&fields.every(key=>SELECTION_FIELDS.has(key));
+    if(authority&&(mode==="replace"||!fields.length||fields.some(key=>!KERNEL_HOST_FIELDS.has(key))||
+        this.#kernel?.holdsAuthoring&&!selectionOnly))return false;
     if(this.#writesKernelDisplay(patch,mode))return false;
     const next=stage(this.#scene,patch,mode,promotion,authored);
     if (!next) return false;
     this.#rectanglePromotion=undefined;
-    this.#history.commit(()=>this.#capture(capture,scope),()=>publish(next),mode);
+    if(authority&&selectionOnly) publish(next);
+    else this.#history.commit(()=>this.#capture(capture,scope),()=>publish(next),authority?"update":mode);
     this.#install(next);
     return true;
   }
@@ -304,7 +325,7 @@ export class DocumentStore<E> {
       reply:KernelReadReply,adoption:object,current:()=>boolean) {
     return this.#withMutation(false,()=>{
       const prior=this.getKernelReadProjection();
-      if(!current()||this.hasHistory||this.#scene.exactRegistry||this.#scene.sceneMeshes.length||
+      if(!current()||this.hasKernelHistoryAuthority()||this.hasHistory||this.#scene.exactRegistry||this.#scene.sceneMeshes.length||
           this.#scene.sceneCurves.length||this.#scene.cadLineReferences.length||
           (prior?.revision??0)>0||prior?.documentId===reply.documentId)return false;
       const next=stage(this.#scene,patch,"replace");
@@ -314,7 +335,7 @@ export class DocumentStore<E> {
       if(!view)return false;
       this.#rectanglePromotion=undefined;
       this.#history.commit(()=>this.#capture(capture),()=>publish(next),"replace");
-      this.#kernel={session:this.session,active:false,view,adoption};
+      this.#kernel={session:this.session,active:false,holdsAuthoring:false,view,adoption};
       this.#install(next);
       return true;
     });
@@ -434,6 +455,7 @@ export class DocumentStore<E> {
   }
 
   #travelInsideMutation(direction:"undo"|"redo", capture:()=>E, restore:(extra:E,scope:DocumentUndoScope)=>void) {
+    if(this.hasKernelHistoryAuthority())return false;
     let next=this.#scene;
     let rebound:AuthoredRectangleTicket|undefined;
     const changed=this.#history[direction](target=>this.#capture(capture,target.scope),frame=>{

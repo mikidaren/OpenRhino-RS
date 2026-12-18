@@ -442,7 +442,6 @@ import { readPreselectedLineLength } from "./app/rhino/preselectedLineLength";
 /* NamedView camera bookmarks (Rhino 9 `NamedView`)                    */
 /* ------------------------------------------------------------------ */
 
-
 type CapturedCamera = {
   position: [number, number, number];
   target: [number, number, number];
@@ -459,7 +458,6 @@ type RestoreCameraSignal = {
 /* ------------------------------------------------------------------ */
 /* Rhino 6 groups / block instances / history / named CPlanes          */
 /* ------------------------------------------------------------------ */
-
 
 /* ------------------------------------------------------------------ */
 /* Q-25B: cached lazy loader for the SubD engine chunk. The module is
@@ -496,7 +494,6 @@ const loadRhino8Module = makeCachedLoader(() => import("./viewport/rhino8"));
 
 const exactStepIssue = "STEP export does not preserve exact solids. Use Save to preserve the B-Rep.";
 const tomo3dmLabel = "TOMO 交换格式（非 Rhino 原生 3DM） / TOMO exchange (not native Rhino 3DM)";
-
 
 export default function App() {
   const [workspaceLayoutBoot] = useState(() => {
@@ -764,7 +761,6 @@ export default function App() {
   const [lastCommand, setLastCommand] = useState<string | null>(null);
   const [focusRequest, setFocusRequest] = useState<{ seq: number; seedText?: string } | undefined>(undefined);
 
-
   const [viewportMenu, setViewportMenu] = useState<(ViewportContextPosition & {
     context?: { plan: ContextPlan; session: object; revision: number };
   }) | null>(null);
@@ -785,7 +781,6 @@ export default function App() {
   const namedViewSeqRef = useRef(0);
   const namedViewsOpenRef = useRef(false);
   const namedViewsRef = useRef<NamedViewBookmark[]>([]);
-
 
   const [shortcutsOpen, setShortcutsOpen] = useState(false);
   const [diagnosticsExpanded, setDiagnosticsExpanded] = useState(false);
@@ -1034,7 +1029,6 @@ export default function App() {
         : { ...prev, showGrid, gridSnapStep },
     );
   }, [rhinoOptions.grid.showGrid, rhinoOptions.modelingAids.gridSnapStep]);
-
 
   /* ---------------- logging ---------------- */
   const log = useCallback((kind: CommandLogEntry["kind"], text: string, warnings?: readonly string[]) => {
@@ -1378,7 +1372,14 @@ export default function App() {
       const changed=cold&&record==="replace"
         ? documentStore.replaceWithColdKernel(patch,takeSnapshot,publish,cold.opened.reply,cold.opened.token,cold.current)
         : documentStore.commit(patch,takeSnapshot,publish,record==="replace"?"replace":record?"record":"update",scope);
-      if (!changed) log("error","Exact solids: use ExactResize on the picked face. Mesh changes are disabled.");
+      if(!changed) {
+        if(documentStore.hasKernelHistoryAuthority()) {
+          const chinese=rhinoOptionsRef.current.appearance.language==="zh-CN";
+          log("error",chinese
+            ?"这项操作未写入精确工程。可在当前窗口保存精确模型；如需导入普通几何，请使用另一个空白工程。"
+            :"This operation did not change the exact project. Save the exact model here; to import ordinary geometry, use a separate blank project.");
+        } else log("error","Exact solids: use ExactResize on the picked face. Mesh changes are disabled.");
+      }
       return changed;
     },
     [documentStore, takeSnapshot, publishPatch, replaceResult, log],
@@ -1508,7 +1509,7 @@ export default function App() {
   const doUndo = useCallback(() => {
     toolbarBox.invalidate();
     const kernel=defaultKernelCommand.current;
-    if(kernel?.ownsHistory()&&!documentStore.hasHistory) {
+    if(kernel?.ownsHistory()) {
       void kernel.run("undo").then(ok=>{if(ok)log("result","Rust Undo complete.");});
       return;
     }
@@ -1522,7 +1523,7 @@ export default function App() {
   const doRedo = useCallback(() => {
     toolbarBox.invalidate();
     const kernel=defaultKernelCommand.current;
-    if(kernel?.ownsHistory()&&!documentStore.hasHistory) {
+    if(kernel?.ownsHistory()) {
       void kernel.run("redo").then(ok=>{if(ok)log("result","Rust Redo complete.");});
       return;
     }
@@ -3114,7 +3115,6 @@ export default function App() {
     return {kind:"ready",document:documentStore.session,revision:documentStore.revision,
       viewport:viewportInteractionGeneration(),sources};
   }, [documentStore]);
-
   const submitSessionBox=useCallback(async (input:CanonicalBoxInput, valid:()=>boolean)=>{
     const job={name:"Exact Box",session:documentStore.session,cancelled:false};
     const eligible=()=>!job.cancelled&&!interactiveSessionRef.current&&valid();
@@ -11115,7 +11115,6 @@ export default function App() {
     else if (interactionProfile === "sketchup") sketchupGroupEdit.current = true;
   }, [groupEditCtx, interactionProfile]);
 
-
   const contextSelection = () => ({ meshIds: selectedMeshIdsRef.current, curveIds: selectedCurveIdsRef.current });
   function openViewportMenu(position: ViewportContextPosition, hit?: FrontHit) {
     if (contextBusy || interactiveSessionRef.current || chainRef.current || subDPostSelectRef.current) return;
@@ -11597,7 +11596,6 @@ export default function App() {
     fontSize: 11.5,
     fontWeight: dockTab === tab ? 800 : 600,
   });
-
 
   const modelingStatus = (
     <RhinoStatusBar
