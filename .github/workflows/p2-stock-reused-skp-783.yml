@@ -36,7 +36,7 @@ jobs:
       - name: Verify retained locked release, real ImportSKP and one Undo
         shell: pwsh
         run: |
-          powershell.exe -NoProfile -STA -ExecutionPolicy Bypass -File ./proof/tools/kernel-session-proof/windows-783-inputs/reused-stock-uia.ps1 -StockDirectory ./retained -FixtureManifest ./proof/tools/kernel-session-proof/windows-783-inputs/skp-vff-tetrahedron.json
+          powershell.exe -NoProfile -STA -ExecutionPolicy Bypass -File ./proof/tools/kernel-session-proof/windows-783-inputs/reused-stock-skp-uia.ps1 -StockDirectory ./retained -FixtureManifest ./proof/tools/kernel-session-proof/windows-783-inputs/skp-vff-tetrahedron.json
           exit $LASTEXITCODE
       - name: Verify retained Windows SKP archive witnesses offline
         shell: pwsh
