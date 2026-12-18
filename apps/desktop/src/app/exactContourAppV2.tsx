@@ -1,6 +1,6 @@
 import {useEffect,useMemo,useRef,useState} from "react";
 import {parseModelLength,type MeasurementUnit} from "../core/measurement";
-import type {InteractiveSessionState} from "../types/blueprint";
+import type {InteractivePreview,InteractiveSessionState} from "../types/blueprint";
 import {cplanePointToWorld,cplaneZAxis,type CPlaneState,type CPlanePt} from "../viewport/cplane";
 import {startInteractiveSession} from "../rhino/interactive";
 import {createExactContourPickerV2,type ExactContourDraftPreviewV2,type ExactContourPickerPortsV2} from "./exactContourPickerV2";
@@ -35,10 +35,11 @@ type ToolPorts=Omit<ExactContourPickerPortsV2,"showDraft"|"currentFrame"> & {
 
 export function armContourModeV2(ports:ToolPorts,bodyId:string) {
   let preview:ExactContourDraftPreviewV2|undefined,tool:Tool="line",direction:Direction="CCW";
-  const picker=createExactContourPickerV2({...ports,
+  const armed=createExactContourPickerV2({...ports,
     showDraft(next){preview=next;ports.showDraft(next,tool,direction);},
   },{bodyId});
-  if(!picker)return;
+  if(!armed)return;
+  const picker=armed;
   const live=()=>preview?.rings[preview.rings.length-1];
   const pickUV=(uv:UV)=>picker.pick({lease:ports.lease,frame:ports.frame,uv});
   function select(next:Tool,way:Direction="CCW"){
@@ -76,7 +77,7 @@ export function armContourModeV2(ports:ToolPorts,bodyId:string) {
   };
 }
 
-export function contourGuidesV2(preview:ExactContourDraftPreviewV2,plane:CPlaneState) {
+export function contourGuidesV2(preview:ExactContourDraftPreviewV2,plane:CPlaneState):InteractivePreview {
   const toWorld=(uv:UV)=>cplanePointToWorld(plane,...uv);
   const guideLines=preview.rings.flatMap(ring=>ring.segments.flatMap(segment=>{
     if(segment.type==="line")return [{from:toWorld(segment.start),to:toWorld(segment.end)}];

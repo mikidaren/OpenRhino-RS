@@ -11,6 +11,7 @@ import {
 import type { RhinoCommandContext, RhinoCommandSpec } from "../rhino/commands";
 import {
   isInsideUnclosedQuote,
+  isExactJsonCommandDraft,
   normalizePastedCommandText,
   sanitizeCommandInput,
   sanitizeCommandLine,
@@ -370,7 +371,7 @@ export default function CommandBar({
     const caretPos =
       e.currentTarget?.selectionStart ?? inputRef.current?.selectionStart ?? value.length;
     if (
-      compoundExtrudePrompt || isInsideUnclosedQuote(value, caretPos ?? undefined) ||
+      compoundExtrudePrompt || isExactJsonCommandDraft(value) || isInsideUnclosedQuote(value, caretPos ?? undefined) ||
       value.trimEnd().endsWith(";")
     ) {
       const el = e.currentTarget;
@@ -508,11 +509,10 @@ export default function CommandBar({
     }
 
     if (windowsCommandKeys) {
-      const text = commandPhysicalText(e.nativeEvent);
+      const el = e.currentTarget, start = el.selectionStart ?? value.length;
+      const text = commandPhysicalText(e.nativeEvent, el.value.slice(0, start));
       if (text) {
         e.preventDefault();
-        const el = e.currentTarget;
-        const start = el.selectionStart ?? value.length;
         replaceCommandRange(el, start, el.selectionEnd ?? start, text);
       }
     }

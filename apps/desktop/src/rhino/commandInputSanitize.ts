@@ -9,9 +9,36 @@ export function sanitizeCommandInput(raw: string): string {
   return raw.replace(COMMAND_INPUT_FILTER, "");
 }
 
+/** These kernel commands take one literal JSON object, not Rhino macro syntax. */
+export function isExactJsonCommandDraft(text: string): boolean {
+  return /^\s*[!_]*(?:Loft|ExtrudeCrv)\s+\{/i.test(text);
+}
+
+/** Keep JSON syntax unmodified. Layout whitespace outside strings can fit on
+ * the command line; a raw newline/tab inside a string is invalid JSON. */
+function singleLineJsonDraft(raw: string, prefix: string): string {
+  let inString = false, escaped = false, result = "";
+  const consume = (text: string, write: boolean) => {
+    for (const ch of text) {
+      if (ch === "\r" || ch === "\n" || ch === "\t") {
+        if (inString) return false;
+        if (write) result += " ";
+        continue;
+      }
+      if (write) result += ch;
+      if (escaped) escaped = false;
+      else if (inString && ch === "\\") escaped = true;
+      else if (ch === '"') inString = !inString;
+    }
+    return true;
+  };
+  return consume(prefix, false) && consume(raw, true) ? result : "";
+}
+
 /** Filter committed text, not live IME events. The preceding caret context
  * matters when pasting only the value after e.g. "SelName Name=". */
 export function sanitizeCommandLine(raw: string, prefix = ""): string {
+  if (isExactJsonCommandDraft(prefix + raw)) return singleLineJsonDraft(raw, prefix);
   if (!/[^\x00-\x7f]/.test(raw)) return sanitizeCommandInput(raw);
   let started = false, args = false, escaped = false, quote = "", result = "";
   const consume = (text: string, emit: boolean) => {
@@ -45,6 +72,7 @@ export function sanitizeCommandLine(raw: string, prefix = ""): string {
  * dangling separator.
  */
 export function normalizePastedCommandText(raw: string, prefix = ""): string {
+  if (isExactJsonCommandDraft(prefix + raw)) return singleLineJsonDraft(raw, prefix);
   const lines = raw.split(/\r\n|\r|\n/).filter((line) => line.trim().length > 0);
   const joined = sanitizeCommandLine(lines.join("; "), prefix);
   const collapsed = joined.replace(/(\s*;\s*)+/g, "; ").trim();
