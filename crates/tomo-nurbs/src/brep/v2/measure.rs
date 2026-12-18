@@ -1386,6 +1386,9 @@ pub fn spline_bounds(
         if let Some(chart) = super::affine_trim::open_with_hole(b, f) {
             return affine_outer_bounds(b, f, &chart, extremum_error);
         }
+        if matches!(f.surface, Surface3D::RevolvedSurface { .. }) {
+            return revolution_bounds::certify(b, f, extremum_error);
+        }
     }
 
     let fr = b.placement.frame();
@@ -2912,3 +2915,6 @@ mod affine_sheet_bounds_tests;
 #[cfg(test)]
 #[path = "partial_revolution_area_tests.rs"]
 mod partial_revolution_area_tests;
+
+#[path = "revolution_bounds.rs"]
+mod revolution_bounds;
