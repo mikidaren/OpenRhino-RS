@@ -7,9 +7,9 @@ export function distanceReport(from: Point, to: Point, length: number, units: Rh
   return `Distance: ${formatMeasurement(length, 1, units)} — ${formatCoordinateTriple(from, units)} → ${formatCoordinateTriple(to, units)}`;
 }
 
-/** Explicit XYZ use the same internal metres as command point input.
- * Unit suffixes are allowed, but all six coordinates must be present. */
-export function explicitDistance(raw:string):{from:Point;to:Point;length:number}|null {
+/** Named Distance endpoints are absolute world XYZ. Bare coordinates retain
+ * this command's existing metres convention, independent of display units. */
+function explicitWorldEndpoints(raw:string):{from:Point;to:Point}|null {
   const tokens=raw.trim().replace(/\s*([=,])\s*/g,"$1").split(/\s+/);
   if(tokens.length!==2) return null;
   const points=new Map<string,Point>();
@@ -21,7 +21,22 @@ export function explicitDistance(raw:string):{from:Point;to:Point;length:number}
     points.set(key,xyz as Point);
   }
   const from=points.get("from"), to=points.get("to");
-  if(!from || !to) return null;
+  return from&&to?{from,to}:null;
+}
+
+/** Exact documents forward authored points to the current Rust session.
+ * Not a CPlane mapper, viewport pick interpreter, or distance calculation. */
+export function exactDistanceInputV2(raw:string) {
+  const points=explicitWorldEndpoints(raw);
+  if(!points)return null;
+  const world=([x,y,z]:Point)=>Object.freeze({x,y,z});
+  return Object.freeze({kind:"distance" as const,start:world(points.from),end:world(points.to)});
+}
+
+export function explicitDistance(raw:string):{from:Point;to:Point;length:number}|null {
+  const points=explicitWorldEndpoints(raw);
+  if(!points)return null;
+  const {from,to}=points;
   const length=Math.hypot(to[0]-from[0],to[1]-from[1],to[2]-from[2]);
   return Number.isFinite(length)?{from,to,length}:null;
 }

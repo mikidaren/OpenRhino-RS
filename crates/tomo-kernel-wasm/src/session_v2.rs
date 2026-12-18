@@ -2,7 +2,7 @@
 //! registry; creation, edits, history and previews stay in KernelSessionV2.
 //! Cold staging accepts only bounded verified Rust replay, not portable
 //! kernel snapshots or implicit legacy migration.
-use crate::profile_v2::prepare_profile_extrusion_v2;
+use crate::profile_v2::{prepare_planar_srf_v2, prepare_profile_extrusion_v2};
 use crate::session_v2_checkpoint::{JournaledSessionV2, ReplayErrorV2, MAX_ARCHIVE_BYTES};
 use serde::Deserialize;
 use serde_json::value::RawValue;
@@ -59,6 +59,13 @@ enum Request {
         #[serde(rename = "profile")]
         _profile: serde::de::IgnoredAny,
     },
+    PlanarSrf {
+        protocol_version: u16,
+        document_id: String,
+        expected_revision: u64,
+        #[serde(rename = "profile")]
+        _profile: serde::de::IgnoredAny,
+    },
     LoftSections {
         protocol_version: u16,
         document_id: String,
@@ -95,6 +102,7 @@ impl Request {
             Self::Execute { protocol_version, document_id, expected_revision, .. }
             | Self::Checkpoint { protocol_version, document_id, expected_revision }
             | Self::ExtrudeProfile { protocol_version, document_id, expected_revision, .. }
+            | Self::PlanarSrf { protocol_version, document_id, expected_revision, .. }
             | Self::LoftSections { protocol_version, document_id, expected_revision, .. }
             | Self::Read { protocol_version, document_id, expected_revision, .. }
             | Self::Close { protocol_version, document_id, expected_revision } => {
@@ -145,7 +153,7 @@ fn kernel_failure(id: &str, revision: u64, e: &KernelSessionErrorV2) -> Value {
 }
 
 #[derive(Deserialize)]
-struct ExtrudeProfileBytes<'a> {
+struct AnalyticProfileBytes<'a> {
     #[serde(borrow)]
     profile: &'a RawValue,
 }
@@ -296,7 +304,7 @@ impl KernelDocumentRegistryV2 {
             Request::ExtrudeProfile { expected_revision, .. } => {
                 // Internally tagged serde enums buffer fields. Recover the
                 // original bytes without Value, retaining nested duplicate keys.
-                let raw = match serde_json::from_str::<ExtrudeProfileBytes>(input) {
+                let raw = match serde_json::from_str::<AnalyticProfileBytes>(input) {
                     Ok(raw) => raw.profile,
                     Err(e) => return failure(Some(&id), Some(revision), "profileRejected", &e.to_string()),
                 };
@@ -306,6 +314,20 @@ impl KernelDocumentRegistryV2 {
                 };
                 match session.execute_at(expected_revision, command) {
                     Ok(reply) => success(&id, reply.revision, json!({"op": "extrude_profile", "reply": reply})),
+                    Err(e) => kernel_failure(&id, revision, &e),
+                }
+            }
+            Request::PlanarSrf { expected_revision, .. } => {
+                let raw = match serde_json::from_str::<AnalyticProfileBytes>(input) {
+                    Ok(raw) => raw.profile,
+                    Err(e) => return failure(Some(&id), Some(revision), "profileRejected", &e.to_string()),
+                };
+                let command = match prepare_planar_srf_v2(raw.get()) {
+                    Ok(command) => command,
+                    Err(e) => return failure(Some(&id), Some(revision), "profileRejected", &e),
+                };
+                match session.execute_at(expected_revision, command) {
+                    Ok(reply) => success(&id, reply.revision, json!({"op": "planar_srf", "reply": reply})),
                     Err(e) => kernel_failure(&id, revision, &e),
                 }
             }

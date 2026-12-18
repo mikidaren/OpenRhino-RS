@@ -11,7 +11,7 @@ export function sanitizeCommandInput(raw: string): string {
 
 /** These kernel commands take one literal JSON object, not Rhino macro syntax. */
 export function isExactJsonCommandDraft(text: string): boolean {
-  return /^\s*[!_]*(?:Loft|ExtrudeCrv)\s+\{/i.test(text);
+  return /^\s*[!_]*(?:Loft|ExtrudeCrv|PlanarSrf)\s+\{/i.test(text);
 }
 
 /** Keep JSON syntax unmodified. Layout whitespace outside strings can fit on

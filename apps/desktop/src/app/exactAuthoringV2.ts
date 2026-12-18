@@ -1,4 +1,5 @@
 import type { KernelSessionV2TransportReceipt } from "../api/kernelSessionV2";
+import {decodeExactPlanarProfileV2} from "./exactProfileV2";
 import {decodeExactMeasurementV2,prepareExactMeasurementV2} from "./exactMeasurementV2";
 
 export type ExactAuthoringLeaseV2 = Readonly<{ documentId: string; revision: number }>;
@@ -8,7 +9,10 @@ type ActivePreviewV2 = {lease:ExactPreviewLeaseV2;wire:WirePreviewLeaseV2;render
 export type ExactPreviewOutcomeV2<T> = Outcome |
   {kind:"preview";revision:number;lease:ExactPreviewLeaseV2;projection:T};
 type Phase = "new" | "ready" | "closed" | "pending" | "quarantined";
-type Operation = "open" | "read" | "execute" | "extrude_profile" | "loft_sections" | "close";
+const writePayload = {execute:"command",extrude_profile:"profile",loft_sections:"loft",planar_srf:"profile"} as const;
+type WriteOperation = keyof typeof writePayload;
+type Operation = "open" | "read" | WriteOperation | "close";
+type WritePayload = Partial<Record<typeof writePayload[WriteOperation],unknown>>;
 type Write = "none" | "unknown" | "committed";
 export type ExactStepSchemaV2 = "ap214" | "ap242";
 type Outcome =
@@ -42,7 +46,7 @@ export interface ExactAuthoringPortsV2<T> {
 }
 const rejected = (code: string): Outcome => ({kind:"rejected",code});
 const invalid = {ok:false,code:"invalidReply",uncertain:true} as const;
-const mutates = (op: Operation) => op === "execute" || op === "extrude_profile" || op === "loft_sections";
+const mutates = (op: Operation): op is WriteOperation => Object.prototype.hasOwnProperty.call(writePayload,op);
 const lost = (r: Extract<Reply,{ok:false}>) =>
   r.uncertain || ["documentQuarantined","documentNotOpen","staleRevision","documentAlreadyOpen"].includes(r.code);
 
@@ -73,7 +77,7 @@ export function createExactAuthoringV2<T>({ documentId, chordTolerance, client, 
     return {kind:"quarantined",write,revision};
   }
   async function request(
-    op: Operation, signal?: AbortSignal, payload?: {command:unknown} | {profile:unknown} | {loft:unknown} | {entityId:string;previewLease:WirePreviewLeaseV2},
+    op: Operation, signal?: AbortSignal, payload?: WritePayload | {entityId:string;previewLease:WirePreviewLeaseV2},
     preparedInput?:string,
   ): Promise<Reply> {
     let input: string;
@@ -98,6 +102,7 @@ export function createExactAuthoringV2<T>({ documentId, chordTolerance, client, 
       const rev = data.revision;
       if (data.ok !== true || data.result?.op !== op || data.documentId !== documentId ||
           !Number.isSafeInteger(rev) || !(rev === revision || (mutates(op) && rev === revision + 1)) ||
+          (op === "planar_srf" && rev !== revision + 1) ||
           (mutates(op) && (data.result.reply?.revision !== rev || data.result.reply?.base_revision !== revision)))
         return invalid;
       return {ok:true,revision:rev,data};
@@ -148,17 +153,22 @@ export function createExactAuthoringV2<T>({ documentId, chordTolerance, client, 
     return {kind:"unchanged",revision};
   }
   async function dispatchWrite(
-    expected: ExactAuthoringLeaseV2, op: "execute" | "extrude_profile" | "loft_sections", value: unknown, signal?: AbortSignal,
+    expected: ExactAuthoringLeaseV2, op: WriteOperation, value: unknown, signal?: AbortSignal,
   ): Promise<Outcome> {
     const error = readyError(expected);
     if (error) return rejected(error);
     if (!value || typeof value !== "object" || Array.isArray(value)) return rejected("invalidRequest");
+    if(op==="planar_srf"){
+      const decoded=decodeExactPlanarProfileV2(value);
+      if(decoded.kind==="rejected")return rejected(decoded.code);
+      value=decoded.profile;
+    }
     if(op==="execute"&&["preview","commit_preview","cancel_preview"].includes((value as {type?:string}).type??""))
       return rejected("previewApiRequired");
     if (signal?.aborted) return rejected("cancelled");
     if (!hold()) return rejected("busy");
     begin();
-    const r = await request(op,signal,op === "execute" ? {command:value} : op === "extrude_profile" ? {profile:value} : {loft:value});
+    const r = await request(op,signal,{[writePayload[op]]:value});
     if (!r.ok) {
       if (lost(r)) return quarantine("unknown");
       settle("ready");
@@ -179,6 +189,8 @@ export function createExactAuthoringV2<T>({ documentId, chordTolerance, client, 
     dispatchWrite(expected,"extrude_profile",profile,signal);
   const loftSections = (expected: ExactAuthoringLeaseV2, loft: unknown, signal?: AbortSignal) =>
     dispatchWrite(expected,"loft_sections",loft,signal);
+  const planarSrf = (expected: ExactAuthoringLeaseV2, literalProfile: unknown, signal?: AbortSignal) =>
+    dispatchWrite(expected,"planar_srf",literalProfile,signal);
 
   /** Open is staged by project IO against this controller's fresh incarnation.
    * Adoption synchronously accepts the validated projection AND metadata, or
@@ -430,5 +442,5 @@ export function createExactAuthoringV2<T>({ documentId, chordTolerance, client, 
     settle("closed");
     return {kind:"closed",revision};
   }
-  return {open,stageOpen,refresh,execute,extrudeProfile,loftSections,checkpoint,queryStep,queryMeasurement,previewEdit,markPreviewRendered,cancelPreview,commitPreview,close,canSave,canOpenAnother,state:()=>({phase,revision})};
+  return {open,stageOpen,refresh,execute,extrudeProfile,loftSections,planarSrf,checkpoint,queryStep,queryMeasurement,previewEdit,markPreviewRendered,cancelPreview,commitPreview,close,canSave,canOpenAnother,state:()=>({phase,revision})};
 }

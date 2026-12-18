@@ -1,5 +1,5 @@
 import {describe, expect, it} from "vitest";
-import {buildExactProfileV2} from "./exactProfileV2";
+import {buildExactPlanarProfileV2, buildExactProfileV2} from "./exactProfileV2";
 
 const frame = {origin:[10,20,30],xAxis:[0,1,0],yAxis:[0,0,1],normal:[1,0,0]};
 const picker = (value: unknown) => ({source:"analytic-picker",value});
@@ -89,5 +89,59 @@ describe("buildExactProfileV2", () => {
     expect(buildExactProfileV2(tooManyHoles)).toEqual({kind:"rejected",code:"profile-limit"});
     expect(buildExactProfileV2(tooManySegments)).toEqual({kind:"rejected",code:"profile-limit"});
     expect(buildExactProfileV2({...input,bodyId:"弧".repeat(43)})).toEqual({kind:"rejected",code:"invalid-request"});
+  });
+});
+
+describe("buildExactPlanarProfileV2", () => {
+  const planar = () => {
+    const {displacement, ...capture} = fixture();
+    return capture;
+  };
+
+  it("emits the exact planar_srf profile and preserves signed analytic holes without displacement", () => {
+    const capture=planar();
+    const result=buildExactPlanarProfileV2(capture);
+    expect(result).toMatchObject({kind:"ready",profile:{bodyId:"signed-arc-rim",frame,
+      outer:[{type:"line",start:[0,0],end:[8,0]}, {type:"line",start:[8,0],end:[8,6]},
+        {type:"line",start:[8,6],end:[0,6]}, {type:"line",start:[0,6],end:[0,0]}],
+      holes:[
+        [{type:"arc",center:[2,2],radius:0.5,startAngle:0,sweepAngle:-2*Math.PI}],
+        [{type:"arc",center:[6,4],radius:0.5,startAngle:2*Math.PI,sweepAngle:-2*Math.PI}],
+      ],
+    }});
+    if (result.kind !== "ready") throw Error("expected planar profile");
+    const request=JSON.parse(JSON.stringify({op:"planar_srf",profile:result.profile}));
+    expect(Object.keys(request.profile).sort()).toEqual(["bodyId","frame","holes","outer"]);
+    expect(result.profile.frame.origin).not.toBe(capture.outer.frame.origin);
+  });
+
+  it("does not accept an extrusion-shaped request, even with a zero displacement", () => {
+    expect(buildExactPlanarProfileV2({...planar(),displacement:[0,0,0]}))
+      .toEqual({kind:"rejected",code:"invalid-request"});
+    expect(buildExactPlanarProfileV2({...planar(),displacement:undefined}))
+      .toEqual({kind:"rejected",code:"invalid-request"});
+    expect(buildExactProfileV2(planar())).toEqual({kind:"rejected",code:"invalid-request"});
+  });
+
+  it("refuses cross-chart loops and render samples but leaves geometry validation to Rust", () => {
+    const capture=planar();
+    const mixed={...capture,holes:[{...capture.holes[0],frame:{...frame,origin:[10,20,31]}}]};
+    expect(buildExactPlanarProfileV2(mixed)).toEqual({kind:"rejected",code:"mixed-frame"});
+    const sampled={...capture,outer:{frame,segments:[{kind:"Polyline",points:[[0,0],[1,1]]}]}};
+    expect(buildExactPlanarProfileV2(sampled)).toEqual({kind:"rejected",code:"invalid-segment"});
+    const open={...capture,holes:[],outer:{frame,segments:[picker({type:"line",start:[0,0],end:[2,1]})]}};
+    expect(buildExactPlanarProfileV2(open)).toMatchObject({kind:"ready",profile:{
+      outer:[{type:"line",start:[0,0],end:[2,1]}],
+    }});
+  });
+
+  it("applies the same profile caps even without an extrusion vector", () => {
+    const capture=planar();
+    expect(buildExactPlanarProfileV2({...capture,holes:Array.from({length:33},()=>capture.holes[0])}))
+      .toEqual({kind:"rejected",code:"profile-limit"});
+    expect(buildExactPlanarProfileV2({...capture,holes:[],outer:{frame,segments:Array.from({length:257},()=>capture.outer.segments[0])}}))
+      .toEqual({kind:"rejected",code:"profile-limit"});
+    expect(buildExactPlanarProfileV2({...capture,bodyId:"面".repeat(43)}))
+      .toEqual({kind:"rejected",code:"invalid-request"});
   });
 });

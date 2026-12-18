@@ -6,6 +6,8 @@ import type { bindKernelViewportV2 } from "./kernelViewportV2";
 import type { bindExactSubobjectEditV2 } from "./exactSubobjectEditV2";
 import type { KernelDisplayPickV2 } from "./kernelReadProjectionV2";
 import { explicitMoveTranslation } from "../rhino/namedTranslation";
+import { exactDistanceInputV2 } from "../rhino/distanceExplicit";
+import { decodeExactPlanarProfileV2,type ExactPlanarProfileV2 } from "./exactProfileV2";
 import { explicitScaleRotate } from "../rhino/explicitScaleRotate";
 import { formatMeasurement,parseModelLength,type MeasurementUnit } from "../core/measurement";
 import type { CPlaneState } from "../viewport/cplane";
@@ -225,12 +227,45 @@ export async function executeExactAppCommandV2(
   operation:ExactAppSession,eligible:()=>boolean,name:string,raw:string,units:MeasurementUnit,view:ViewBinding|undefined,
   selection:ExactV2PickSelection|undefined,projectName:string,report:Report,authorized?:()=>boolean,newBodyId?:()=>string,readSelection?:()=>ExactV2PickSelection|undefined,
 ) {
-  const locked=operation.locked(),bodyMeasure=name==="Area"||name==="Volume";
-  const analytic=(name==="ExtrudeCrv"||name==="Loft")&&/^\s*\{/.test(raw);
-  if(!(locked&&(bodyMeasure||["Move","PushPull","ExportSTEP","Loft","OffsetFace","MoveEdge"].includes(name)||isExactAppTypedTransformV2(name)))&&!analytic)return false;
+  const locked=operation.locked(),bodyMeasure=name==="Area"||name==="Volume",distanceMeasure=name==="Distance";
+  const planar=name==="PlanarSrf",analytic=(name==="ExtrudeCrv"||name==="Loft"||planar)&&/^\s*\{/.test(raw);
+  if(!(locked&&(bodyMeasure||distanceMeasure||planar||["Move","PushPull","ExportSTEP","Loft","OffsetFace","MoveEdge"].includes(name)||isExactAppTypedTransformV2(name)))&&!analytic)return false;
   if(name==="Loft"&&!analytic){report("error","Exact Loft: enter Loft {bodyId, sections} with explicit analytic sections in metres.");return true;}
+  let sheet:ExactPlanarProfileV2|undefined;
+  if(planar){
+    if(!analytic){report("error","Exact PlanarSrf: enter an explicit analytic profile {bodyId, frame, outer, holes} in metres and signed radians. Exact curve picking is not available.");return true;}
+    if(authorized?.()===false)return true;
+    try{
+      const decoded=decodeExactPlanarProfileV2(JSON.parse(raw));
+      if(decoded.kind==="rejected"){report("error","Exact PlanarSrf: invalid analytic profile ("+decoded.code+").");return true;}
+      sheet=decoded.profile;
+    }catch{report("error","PlanarSrf: invalid analytic JSON.");return true;}
+  }
   const owner=operation.active()??(analytic?await operation.ensure(eligible):undefined),lease=operation.current();
-  if(!owner||!lease||authorized?.()===false){report("error",name+": exact document unavailable.");return true;}
+  if(!owner||!lease||authorized?.()===false||(sheet&&owner!==operation.active())){report("error",name+": exact document unavailable.");return true;}
+  if(sheet){
+    const result=await owner.controller.planarSrf(lease,sheet);
+    report(result.kind==="published"?"result":"error","Exact PlanarSrf: "+result.kind+(result.kind==="rejected"?" ("+result.code+")":"")+".");
+    return true;
+  }
+  if(distanceMeasure){
+    const query=exactDistanceInputV2(raw);
+    if(!query){
+      report("error","Exact Distance: enter From=x,y,z To=x,y,z in world coordinates (bare values are metres). Exact point picking is not available.");
+      return true;
+    }
+    const result=await owner.controller.queryMeasurement(lease,query);
+    const current=operation.current();
+    if(authorized?.()===false||owner!==operation.active()||current?.documentId!==lease.documentId||
+       current.revision!==lease.revision){
+      report("info","Distance: document changed; measure again.");return true;
+    }
+    if(result.kind!=="measurement"||result.measurement.kind!=="distance"){
+      report("error","Distance: Rust could not measure the supplied points.");return true;
+    }
+    report("result","Exact Distance: "+formatMeasurement(result.measurement.metres,1,units)+".");
+    return true;
+  }
   if(bodyMeasure){
     const target=resolveExactAppTargetV2(view,selection),metric=name==="Area"?"area":"volume";
     if(raw.trim()||target?.targetSelection.targets[0]?.kind!=="body"){
