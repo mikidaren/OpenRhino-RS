@@ -1,0 +1,54 @@
+name: P0 Windows registered IPC proof
+'on':
+  push:
+    branches: [validation/716-windows-ipc-453544b19fa9]
+permissions:
+  contents: read
+jobs:
+  windows-registered-ipc:
+    if: github.repository == 'mikidaren/OpenRhino-RS' && github.ref == 'refs/heads/validation/716-windows-ipc-453544b19fa9'
+    runs-on: windows-2025
+    timeout-minutes: 40
+    env:
+      TOMO_PROOF_TREE: 1e3f3d5856e54b7ef5c56992ca6c9b8bab9002a1
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: 453544b19fa99fd0a8f95cdadb1e3efdf9791f7b
+          path: candidate
+          persist-credentials: false
+      - uses: actions/checkout@v4
+        with:
+          path: proof
+          persist-credentials: false
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: wasm32-unknown-unknown
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - name: Verify input pins and WebView2 preflight
+        shell: pwsh
+        run: ./proof/tools/kernel-session-proof/windows-716-inputs/preflight.ps1
+      - name: Install exact test and build tools
+        run: |
+          cargo install wasm-bindgen-cli --version '=0.2.130' --locked
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          cargo install tauri-driver --version '=2.0.4' --locked
+          exit $LASTEXITCODE
+      - name: Build production executable once
+        working-directory: candidate/apps/desktop
+        run: |
+          npm ci
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          npm exec -- tauri build --no-bundle
+          exit $LASTEXITCODE
+      - name: Run both pinned WebView proofs against one executable
+        shell: pwsh
+        run: ./proof/tools/kernel-session-proof/windows-716-inputs/run.ps1
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: p0-windows-ipc-453544b19fa9
+          path: evidence/
+          if-no-files-found: warn
