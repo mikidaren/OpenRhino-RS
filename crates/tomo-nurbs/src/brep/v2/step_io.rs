@@ -10,6 +10,8 @@ use super::*;
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 use tomo_geom::{Plane, Vec3};
 
+#[path = "step_affine_sheet.rs"]
+mod affine_sheet;
 #[path = "step_revolution.rs"]
 mod revolution;
 
@@ -2010,6 +2012,10 @@ pub fn read_step(text: &str) -> R<BrepBodyV2> {
         "SEAM_EDGE requires the supported revolution profile",
     )?;
 
+    if open && affine_sheet::candidate(&d, shell)? {
+        let placement = certify_single_representation(&d, scale, rep_kind, open)?;
+        return affine_sheet::read(&d, scale, shell_id, BodyId(name(&a[0], solid)?), placement);
+    }
     let mut body = BrepBodyV2 {
         schema: BrepSchemaV2::V2,
         id: BodyId(name(&a[0], solid)?),
@@ -3011,6 +3017,16 @@ fn encode_step(body: &BrepBodyV2, schema: StepSchema) -> R<String> {
     }
     let mut pre_surfaces = HashMap::new();
     let mut edge_pcs: HashMap<&EdgeId, Vec<u64>> = HashMap::new();
+    if let [face] = body.faces.as_slice() {
+        if open
+            && !face.inner_loops.is_empty()
+            && matches!(&face.surface,Surface3D::NurbsSurface{surface:s}
+                if (s.degree_u,s.num_u,s.degree_v,s.num_v)==(2,3,2,3))
+        {
+            affine_sheet::writer(&mut w, body, face, &mut pre_surfaces, &mut edge_pcs)?;
+        }
+    }
+
     let rounded_vertices: HashMap<_, _> = if rounded_void {
         body.vertices.iter().map(|v| (&v.id, v.position)).collect()
     } else {

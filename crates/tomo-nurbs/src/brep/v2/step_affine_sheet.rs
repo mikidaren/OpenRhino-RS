@@ -1,0 +1,427 @@
+use super::super::affine_trim::{quadratic, Chart};
+use super::*;
+
+const MAX_EDGES: usize = 256;
+const TOL: f64 = 1e-9;
+type UV = [f64; 2];
+
+fn one(v: &Val) -> R<u64> {
+    let ids = v.refs()?;
+    let [id] = ids.as_slice() else {
+        return Err(err("one affine STEP item required"));
+    };
+    Ok(*id)
+}
+fn linear(c: &crate::NurbsCurve) -> R<ParameterRange> {
+    c.validate()?;
+    let (min, max) = c.domain();
+    let p = &c.control_points;
+    check(
+        !c.closed
+            && c.degree == 1
+            && p.len() == 2
+            && p[0].weight == p[1].weight
+            && (1e-250..=1e250).contains(&p[0].weight)
+            && c.knots == [min, min, max, max],
+        "affine STEP edge must retain a complete degree-one constant-weight spline",
+    )?;
+    Ok(ParameterRange { min, max })
+}
+fn same_lift(chart: &Chart, s: UV, z: UV, c: &crate::NurbsCurve, a: Vec3, b: Vec3) -> R<()> {
+    check(
+        chart.exact_lift(s) == Some(c.control_points[0].pos)
+            && chart.exact_lift(z) == Some(c.control_points[1].pos)
+            && c.control_points[0].pos == a
+            && c.control_points[1].pos == b,
+        "affine STEP pcurve does not exactly lift to its authored edge and vertices",
+    )
+}
+pub(super) fn writer<'a>(
+    w: &mut Writer,
+    b: &'a BrepBodyV2,
+    f: &'a Face,
+    surfaces: &mut HashMap<&'a FaceId, u64>,
+    edge_pcs: &mut HashMap<&'a EdgeId, Vec<u64>>,
+) -> R<()> {
+    let Surface3D::NurbsSurface { surface: s } = &f.surface else {
+        return Err(err(
+            "affine STEP polygon requires the original spline surface",
+        ));
+    };
+    check(
+        f.inner_loops.len() == 1,
+        "bounded affine STEP requires exactly one polygonal cutout",
+    )?;
+    let chart = super::super::affine_trim::open_with_hole(b, f)
+        .ok_or_else(|| err("trimmed spline is not a certified affine open sheet"))?;
+    check(
+        !b.edges.is_empty() && b.edges.len() <= MAX_EDGES && b.edges.len() == b.coedges.len(),
+        "affine STEP edge budget or free-edge count invalid",
+    )?;
+    super::super::validate::validate(b, TOL)?;
+    let mut records = Vec::new();
+    let mut seen = BTreeSet::new();
+    for c in &b.coedges {
+        check(
+            c.twin.is_none() && seen.insert(&c.edge),
+            "affine STEP edge requires one free coedge",
+        )?;
+        let e = b
+            .edges
+            .iter()
+            .find(|e| e.id == c.edge)
+            .ok_or_else(|| err("missing affine STEP edge"))?;
+        let Curve3D::NurbsCurve { curve } = &e.curve else {
+            return Err(err(
+                "affine STEP must retain the original degree-one edge spline",
+            ));
+        };
+        let PCurve2D::Line {
+            mut start,
+            mut end,
+            domain,
+        } = c.pcurve
+        else {
+            return Err(err("affine STEP requires explicit linear pcurve"));
+        };
+        if c.orientation == Orientation::Reversed {
+            std::mem::swap(&mut start, &mut end);
+        }
+        let vertex = |id: &VertexId| {
+            b.vertices
+                .iter()
+                .find(|v| v.id == *id)
+                .map(|v| v.position)
+                .ok_or_else(|| err("missing affine STEP vertex"))
+        };
+        check(
+            linear(curve)? == e.domain && domain == e.domain,
+            "affine STEP pcurve and edge must retain the same complete parameter interval",
+        )?;
+        same_lift(
+            &chart,
+            start,
+            end,
+            curve,
+            vertex(&e.start)?,
+            vertex(&e.end)?,
+        )?;
+        let uv = crate::NurbsCurve::new(
+            1,
+            curve.knots.clone(),
+            [start, end]
+                .map(|q| crate::ControlPoint::new(Vec3::new(q[0], q[1], 0.), 1.))
+                .to_vec(),
+            false,
+        )?;
+        records.push((&e.id, uv));
+    }
+    let support = spline_entity(w, s)?;
+    let ctx = w.put("(GEOMETRIC_REPRESENTATION_CONTEXT(2)PARAMETRIC_REPRESENTATION_CONTEXT()REPRESENTATION_CONTEXT('','2D'))");
+    surfaces.insert(&f.id, support);
+    for (edge, uv) in records {
+        let curve = write_curve(w, &uv, true)?;
+        let rep = w.put(format!("DEFINITIONAL_REPRESENTATION('',(#{curve}),#{ctx})"));
+        let pc = w.put(format!("PCURVE('',#{support},#{rep})"));
+        edge_pcs.insert(edge, vec![pc]);
+    }
+    Ok(())
+}
+
+fn spline_curve_entity(v: &Val) -> bool {
+    v.is("B_SPLINE_CURVE_WITH_KNOTS")
+        || matches!(v,Val::List(parts) if parts.iter().any(|x|x.is("B_SPLINE_CURVE")))
+}
+fn spline_support(v: &Val) -> bool {
+    v.is("B_SPLINE_SURFACE_WITH_KNOTS")
+        || matches!(v, Val::List(parts) if parts.iter().any(|x| x.is("B_SPLINE_SURFACE")))
+}
+pub(super) fn candidate(d: &Data, shell: &[Val]) -> R<bool> {
+    let faces = shell[1].refs()?;
+    let [id] = faces.as_slice() else {
+        return Ok(false);
+    };
+    let f = d.args(*id, "ADVANCED_FACE", 4)?;
+    Ok(f[1].refs()?.len() > 1 && spline_support(d.get(f[2].id()?)?))
+}
+
+pub(super) fn read(
+    d: &Data,
+    scale: f64,
+    shell_id: u64,
+    body_id: BodyId,
+    placement: RigidPlacement,
+) -> R<BrepBodyV2> {
+    let shell = d.args(shell_id, "OPEN_SHELL", 2)?;
+    let face_id = one(&shell[1])?;
+    let f = d.args(face_id, "ADVANCED_FACE", 4)?;
+    let support = f[2].id()?;
+    check(
+        f[1].refs()?.len() == 2,
+        "bounded affine STEP requires exactly one polygonal cutout",
+    )?;
+    check(
+        d.0.values().filter(|x| spline_support(x)).count() == 1,
+        "affine STEP requires only one original surface support",
+    )?;
+    let surface = natural_surface(d, support, scale)?;
+    let chart = quadratic(&surface)
+        .ok_or_else(|| err("trimmed STEP spline is not a certified affine quadratic sheet"))?;
+    let (u0, u1) = surface.domain_u();
+    let (v0, v1) = surface.domain_v();
+    let orientation = f[3].sense()?;
+    let mut vertex = BTreeMap::new();
+    for (&id, v) in &d.0 {
+        if v.is("VERTEX_POINT") {
+            let a = v.args("VERTEX_POINT", 2)?;
+            vertex.insert(
+                id,
+                Vertex {
+                    id: VertexId(name(&a[0], id)?),
+                    position: d.triple(a[1].id()?, "CARTESIAN_POINT")? * scale,
+                },
+            );
+        }
+    }
+    check(
+        (6..=MAX_EDGES).contains(&vertex.len()),
+        "affine STEP edge budget invalid",
+    )?;
+    let mut edges = BTreeMap::new();
+    let mut trims = BTreeMap::<u64, (UV, UV)>::new();
+    let mut pcs = BTreeSet::new();
+    let mut definitions = BTreeSet::new();
+    let mut curve_entities = BTreeSet::new();
+    let mut wrappers = BTreeSet::new();
+    for (&id, v) in &d.0 {
+        if !v.is("EDGE_CURVE") {
+            continue;
+        }
+        let a = v.args("EDGE_CURVE", 5)?;
+        check(
+            a[4].sense()? == Orientation::Forward,
+            "affine STEP edge support must be forward",
+        )?;
+        let s = vertex
+            .get(&a[1].id()?)
+            .ok_or_else(|| err("missing affine STEP edge start"))?;
+        let z = vertex
+            .get(&a[2].id()?)
+            .ok_or_else(|| err("missing affine STEP edge end"))?;
+        let wire = a[3].id()?;
+        check(wrappers.insert(wire), "reused affine STEP edge wrapper")?;
+        let wrapper = d.args(wire, "SURFACE_CURVE", 4)?;
+        check(
+            wrapper[3].atom()? == ".CURVE_3D.",
+            "unsupported affine STEP master representation",
+        )?;
+        let pc = one(&wrapper[2])?;
+        check(pcs.insert(pc), "reused affine STEP pcurve")?;
+        let p = d.args(pc, "PCURVE", 3)?;
+        check(
+            p[1].id()? == support,
+            "affine STEP pcurve belongs to a foreign support",
+        )?;
+        let e_id = wrapper[1].id()?;
+        let def = p[2].id()?;
+        let uv_id = parametric_item(d, def)?;
+        check(
+            definitions.insert(def) && curve_entities.insert(e_id) && curve_entities.insert(uv_id),
+            "reused affine STEP curve or parametric definition",
+        )?;
+        let e = spline_curve(d, e_id, scale, false)?;
+        let uv = spline_curve(d, uv_id, 1., true)?;
+        let domain = linear(&e)?;
+        check(linear(&uv)?==domain && uv.control_points[0].weight==1.,
+            "affine STEP pcurve and edge must retain the same complete parameter interval with canonical UV weight")?;
+        let q = |i: usize| {
+            let p = uv.control_points[i].pos;
+            [p.x, p.y]
+        };
+        same_lift(&chart, q(0), q(1), &e, s.position, z.position)?;
+        trims.insert(id, (q(0), q(1)));
+        edges.insert(
+            id,
+            Edge {
+                id: EdgeId(name(&a[0], id)?),
+                start: s.id.clone(),
+                end: z.id.clone(),
+                curve: Curve3D::NurbsCurve { curve: e },
+                domain,
+            },
+        );
+        check(edges.len() <= MAX_EDGES, "affine STEP edge budget exceeded")?;
+    }
+    let mut loop_rows = BTreeMap::new();
+    let mut coedges = BTreeMap::new();
+    let mut inner = Vec::new();
+    let mut outer = None;
+    let mut associated_edges = BTreeSet::new();
+    let mut associated_vertices = BTreeSet::new();
+    for id in f[1].refs()? {
+        let outside = d.get(id)?.is("FACE_OUTER_BOUND");
+        let a = d.args(
+            id,
+            if outside {
+                "FACE_OUTER_BOUND"
+            } else {
+                "FACE_BOUND"
+            },
+            3,
+        )?;
+        check(
+            a[2].sense()? == Orientation::Forward,
+            "reversed affine STEP bound unsupported",
+        )?;
+        let raw_loop = a[1].id()?;
+        let l = d.args(raw_loop, "EDGE_LOOP", 2)?;
+        let lid = LoopId(name(&l[0], raw_loop)?);
+        let mut uses = Vec::new();
+        let oriented = l[1].refs()?;
+        check(
+            (3..=MAX_EDGES).contains(&oriented.len()),
+            "invalid affine STEP ring size",
+        )?;
+        for id in oriented {
+            let e = d.args(id, "ORIENTED_EDGE", 5)?;
+            check(
+                e[1].atom()? == "*" && e[2].atom()? == "*",
+                "expected derived affine STEP edge vertices",
+            )?;
+            let raw_edge = e[3].id()?;
+            check(
+                associated_edges.insert(raw_edge),
+                "open affine STEP edge must belong to only one loop use",
+            )?;
+            let edge = edges
+                .get(&raw_edge)
+                .ok_or_else(|| err("missing affine STEP edge"))?;
+            let (s, z) = *trims
+                .get(&raw_edge)
+                .ok_or_else(|| err("missing affine STEP trim"))?;
+            associated_vertices.insert(&edge.start);
+            associated_vertices.insert(&edge.end);
+            let orientation = e[4].sense()?;
+            let (start, end) = if orientation == Orientation::Forward {
+                (s, z)
+            } else {
+                (z, s)
+            };
+            let cid = CoedgeId(name(&e[0], id)?);
+            let c = Coedge {
+                id: cid.clone(),
+                edge: edge.id.clone(),
+                twin: None,
+                orientation,
+                pcurve: PCurve2D::Line {
+                    start,
+                    end,
+                    domain: edge.domain,
+                },
+            };
+            check(
+                coedges.insert(id, c).is_none(),
+                "reused affine STEP oriented edge",
+            )?;
+            uses.push(cid);
+        }
+        check(
+            loop_rows
+                .insert(
+                    raw_loop,
+                    Loop {
+                        id: lid.clone(),
+                        coedges: uses,
+                    },
+                )
+                .is_none(),
+            "reused affine STEP loop",
+        )?;
+        if outside {
+            check(
+                outer.replace(lid).is_none(),
+                "multiple affine STEP outer bounds",
+            )?;
+        } else {
+            inner.push(lid);
+        }
+    }
+    let n = edges.len();
+    check(
+        d.0.values().filter(|v| spline_curve_entity(v)).count() == curve_entities.len(),
+        "orphan affine STEP spline curve",
+    )?;
+
+    check(
+        associated_edges.len() == n && associated_vertices.len() == vertex.len(),
+        "unowned affine STEP edges or vertices",
+    )?;
+    let l = loop_rows.len();
+    check(
+        l > 1 && !inner.is_empty(),
+        "affine STEP sheet needs a closed outer and an inner loop",
+    )?;
+    for (k, count) in [
+        ("SURFACE_OF_LINEAR_EXTRUSION", 0),
+        ("SURFACE_OF_REVOLUTION", 0),
+        ("PLANE", 0),
+        ("CYLINDRICAL_SURFACE", 0),
+        ("CONICAL_SURFACE", 0),
+        ("TOROIDAL_SURFACE", 0),
+        ("SPHERICAL_SURFACE", 0),
+        ("GEOMETRIC_CURVE_SET", 0),
+        ("TRIMMED_CURVE", 0),
+        ("LINE", 0),
+        ("DEFINITIONAL_REPRESENTATION", definitions.len()),
+        ("SEAM_EDGE", 0),
+        ("SEAM_CURVE", 0),
+        ("CLOSED_SHELL", 0),
+        ("MANIFOLD_SOLID_BREP", 0),
+        ("OPEN_SHELL", 1),
+        ("SHELL_BASED_SURFACE_MODEL", 1),
+        ("ADVANCED_FACE", 1),
+        ("FACE_OUTER_BOUND", 1),
+        ("FACE_BOUND", l - 1),
+        ("EDGE_LOOP", l),
+        ("ORIENTED_EDGE", n),
+        ("SURFACE_CURVE", n),
+        ("PCURVE", n),
+    ] {
+        check(
+            d.0.values().filter(|v| v.is(k)).count() == count,
+            "orphan or surplus affine STEP topology",
+        )?;
+    }
+    let face_id = FaceId(name(&f[0], face_id)?);
+    let b = BrepBodyV2 {
+        schema: BrepSchemaV2::V2,
+        id: body_id,
+        placement,
+        shells: vec![Shell {
+            id: ShellId(name(&shell[0], shell_id)?),
+            kind: ShellKind::Open,
+            faces: vec![face_id.clone()],
+        }],
+        faces: vec![Face {
+            id: face_id,
+            surface: Surface3D::NurbsSurface { surface },
+            domain: SurfaceDomain {
+                u: ParameterRange { min: u0, max: u1 },
+                v: ParameterRange { min: v0, max: v1 },
+            },
+            orientation,
+            outer_loop: Some(outer.ok_or_else(|| err("missing affine STEP outer bound"))?),
+            inner_loops: inner,
+        }],
+        loops: loop_rows.into_values().collect(),
+        coedges: coedges.into_values().collect(),
+        edges: edges.into_values().collect(),
+        vertices: vertex.into_values().collect(),
+    };
+    super::super::validate::validate(&b, TOL)?;
+    Ok(b)
+}
+
+#[cfg(test)]
+#[path = "step_affine_sheet_tests.rs"]
+mod tests;
