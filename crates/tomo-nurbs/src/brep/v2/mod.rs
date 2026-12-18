@@ -1,0 +1,72 @@
+//! Versioned, analytic B-Rep interchange types.
+//!
+//! Geometry and topology use body-local f64 coordinates. Placement is
+//! independent of topology and of derived display geometry. Constructing
+//! or decoding a record does not certify its geometric or topological
+//! validity; validation belongs to the kernel operation that consumes it.
+
+mod error;
+mod types;
+
+pub use super::placement::RigidPlacement;
+pub use error::BrepV2Error;
+pub use types::*;
+
+#[cfg(test)]
+mod tests;
+
+pub mod primitives;
+pub mod sweep_extrude;
+pub mod validate;
+
+pub mod measure;
+pub mod tessellate;
+
+pub mod migrate;
+
+pub mod step_io;
+
+mod step_round_void_cert;
+
+#[cfg(test)]
+mod step_round_void_tests;
+
+#[cfg(test)]
+mod step_round_void_cert_tests;
+
+#[cfg(test)]
+mod step_two_round_void_tests;
+
+#[cfg(test)]
+mod step_many_round_void_tests;
+
+#[cfg(test)]
+mod step_rounded_rect_tests;
+
+mod step_rounded_void_cert;
+
+#[cfg(test)]
+mod step_rounded_void_cert_tests;
+
+mod affine_trim;
+mod roof_graph;
+
+#[cfg(test)]
+mod rational_roof_tests;
+
+mod step_d_void_cert;
+
+#[cfg(test)]
+mod step_d_void_tests;
+
+#[cfg(test)]
+mod step_sweep2_canopy_tests;
+
+#[cfg(test)]
+mod rational_loft_tests;
+
+#[cfg(test)]
+mod affine_trim_tests;
+
+#[cfg(test)]
+mod step_capsule_mixed_holes_tests;
