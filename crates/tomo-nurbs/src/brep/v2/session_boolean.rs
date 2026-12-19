@@ -116,6 +116,7 @@ impl KernelSessionV2 {
         Ok(Some(EntityEdit {
             records,
             authored_evolution: Some(result.evolution),
+            document: None,
         }))
     }
 

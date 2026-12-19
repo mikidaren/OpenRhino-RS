@@ -40,7 +40,7 @@ fn strict<T: DeserializeOwned + Serialize>(src: &str) -> Result<T> {
 }
 
 #[path = "strict_stream_v2.rs"]
-mod strict_stream_v2;
+pub(super) mod strict_stream_v2;
 
 /// Structural, strict wire reader for named v2 JSON records. Geometry
 /// certification is a separate operation. Neither v1 nor BrepSolid archives

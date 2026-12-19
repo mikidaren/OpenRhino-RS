@@ -1167,7 +1167,7 @@ export default function Viewport3D({
     const view=exactBinding.current?.view;
     if(!view)return null;
     if(exactFitRef.current?.view!==view)exactFitRef.current={view,box:committedWorldFitBounds([...view.caches,...(view.curveCaches??[])])};
-    return exactFitRef.current.box;
+    const model=exactFitRef.current.box,blocks=kernelDisplayRef.current?.nativeBounds(view);return model&&blocks?model.clone().union(blocks):model??blocks??null;
   }
   function computeModelBox(includeReferences=false): THREE.Box3 | null {
     const cadBounds = includeReferences ? cadRenderOwnerRef.current?.bounds() ?? null : null;

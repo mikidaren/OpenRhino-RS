@@ -6,7 +6,7 @@ const ordinary = { authority: "ordinary" } as const;
 
 describe("Space in exact command argument drafts", () => {
   it.each([
-    "Line", "l From=0,0,0", "Split Point=1m,0,0", "Rotate Angle=90",
+    "Line", "Rectangle", "Circle Radius=5", "NurbsCurve", "Offset2D Distance=5mm", "l From=0,0,0", "Split Point=1m,0,0", "Rotate Angle=90",
     "_Rotate3D", "Scale Factor=2", "Scale1D Center=0,0,0", "Scale2D", "Scale3D Factors=1,2,3",
     "ScaleNU", "Mirror Point=0,0,0", "PushPull", "OffsetFace", "MoveEdge", "Copy",
     "CutOpening", "CutOpening Angle=.3,.8", "ExportSTEP",
@@ -24,7 +24,7 @@ describe("Space in exact command argument drafts", () => {
     expect(shouldSeparateExactArgumentDraft("Rotate", exact, { Rotate: "Move" })).toBe(false);
   });
 
-  it.each(["", "Move", "Box", "Rectangle", "Undo", "BooleanUnion", "Loft {}", "_Move; _Scale", "Scale Factor=2; Undo"])(
+  it.each(["", "Move", "Box", "Undo", "BooleanUnion", "Loft {}", "_Move; _Scale", "Scale Factor=2; Undo"])(
     "leaves existing command/interactive/macro handling in charge of %s",
     draft => expect(shouldSeparateExactArgumentDraft(draft, exact)).toBe(false),
   );

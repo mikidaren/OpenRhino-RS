@@ -167,10 +167,10 @@ describe("v2 exact line read projection (render-only)",()=>{
   });
 });
 
-it("projects a bounded rational curve as a read-only polyline without narrowing it to a Line",()=>{
-  const source={...readyLine(),representation:"nurbs_polyline",positions:[[0,0,0],[0.15625,0.4,0],[0.5,0.7,0],[1,1,0]]};
+it.each(["nurbs_polyline","conic_polyline"] as const)("projects a bounded %s as a read-only polyline without narrowing it to a Line",(kind)=>{
+  const source={...readyLine(),representation:kind,positions:[[0,0,0],[0.15625,0.4,0],[0.5,0.7,0],[1,1,0]]};
   const view=projectKernelReadReplyV2(reply(entry("spline",source)),lease);
-  expect(view?.curveCaches?.[0]).toEqual({entityId:"spline",representation:"nurbs_polyline",
+  expect(view?.curveCaches?.[0]).toEqual({entityId:"spline",representation:kind,
     placement:source.placement,positions:source.positions});
   expect(view?.caches).toEqual([]);
   source.positions[1][0]=77;

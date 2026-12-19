@@ -1,17 +1,12 @@
 //! Prepare exact public sweep/revolve constructions from live curve entities.
-//! The kernel's existing ImportBrep preview/execute path remains the writer.
+//! Canonical typed commands do the geometry and own preview/execute/history.
 use serde::Deserialize;
-use std::borrow::Cow;
-use tomo_geom::Vec3;
+use tomo_geom::{Plane,Vec3};
 use tomo_nurbs::brep::v2::{
     command::{EntityIdV2, KernelCommandV2, KernelEntityV2},
     session::KernelSessionV2,
-    sweep_extrude::{create_revolve, create_sweep1, create_sweep2},
-    BodyId, Curve3D,
+    BodyId, Curve3D, RigidPlacement,
 };
-use tomo_nurbs::NurbsCurve;
-
-const TOLERANCE: f64 = 1e-8;
 
 #[derive(Deserialize)]
 #[serde(tag = "type", rename_all = "snake_case", rename_all_fields = "camelCase", deny_unknown_fields)]
@@ -26,14 +21,6 @@ fn curve<'a>(session:&'a KernelSessionV2, id:&EntityIdV2) -> Result<&'a Curve3D,
         _ => Err("Pick a live exact curve in this document.".into()),
     }
 }
-fn nurbs(curve:&Curve3D) -> Result<Cow<'_,NurbsCurve>,String> {
-    match curve {
-        Curve3D::Line { start,end } => Ok(Cow::Owned(NurbsCurve::line(*start,*end))),
-        Curve3D::NurbsCurve { curve } => Ok(Cow::Borrowed(curve)),
-        _ => Err("The selected curve is not a supported exact spline profile or rail.".into()),
-    }
-}
-
 pub(crate) fn prepare_surface_feature(session:&KernelSessionV2, raw:&str) -> Result<KernelCommandV2,String> {
     let feature:Feature=serde_json::from_str(raw).map_err(|e|e.to_string())?;
     let body_id=match &feature {
@@ -44,23 +31,22 @@ pub(crate) fn prepare_surface_feature(session:&KernelSessionV2, raw:&str) -> Res
     {
         return Err("A fresh exact body ID is required.".into());
     }
-    let body=match feature {
-        Feature::Revolve { body_id,profile,origin,axis,radians } => {
-            let profile=nurbs(curve(session,&profile)?)?;
-            create_revolve(body_id,&profile,origin,axis,radians,TOLERANCE)
-        }
-        Feature::Sweep1 { body_id,profile,rail }=>{
-            let profile=nurbs(curve(session,&profile)?)?;
-            create_sweep1(body_id,curve(session,&rail)?,&profile,TOLERANCE)
-        }
-        Feature::Sweep2 { body_id,profile,rail_a,rail_b }=>{
+    // Session curve entities and requested axes already use world SI
+    // coordinates. Identity placement leaves the authored basis unchanged.
+    let placement=RigidPlacement::try_from(Plane::xy()).map_err(|e|e.to_string())?;
+    Ok(match feature {
+        Feature::Revolve { body_id,profile,origin,axis,radians } => KernelCommandV2::Revolve {
+            id:body_id,placement,profile:curve(session,&profile)?.clone(),
+            local_axis_origin:origin,local_axis_direction:axis,radians,
+        },
+        Feature::Sweep1 { body_id,profile,rail } => KernelCommandV2::Sweep1 {
+            id:body_id,placement,rail:curve(session,&rail)?.clone(),profile:curve(session,&profile)?.clone(),
+        },
+        Feature::Sweep2 { body_id,profile,rail_a,rail_b } => {
             if rail_a==rail_b { return Err("Pick two distinct ordered exact rails.".into()); }
-            let profile=nurbs(curve(session,&profile)?)?;
-            let a=nurbs(curve(session,&rail_a)?)?;
-            let b=nurbs(curve(session,&rail_b)?)?;
-            create_sweep2(body_id,&a,&b,&profile,TOLERANCE)
+            KernelCommandV2::Sweep2 { id:body_id,placement,
+                rail1:curve(session,&rail_a)?.clone(),rail2:curve(session,&rail_b)?.clone(),
+                section:curve(session,&profile)?.clone() }
         }
-    }.map_err(|e|e.to_string())?;
-    let archive=serde_json::to_string(&body).map_err(|e|e.to_string())?;
-    Ok(KernelCommandV2::ImportBrep { archive })
+    })
 }

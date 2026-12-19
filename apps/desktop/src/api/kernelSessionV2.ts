@@ -79,8 +79,8 @@ export function createKernelSessionV2Client(options: ClientOptions = {}) {
       if (h.op === "planar_srf" && r.revision !== expected + 1) return false;
       if (executesCommand(h.op) && (r.result.reply?.base_revision !== expected ||
           r.result.reply?.revision !== r.revision)) return false;
-      if (h.op === "prepare_surface_feature" && (r.result.command?.type !== "import_brep" ||
-          typeof r.result.command.archive !== "string" || r.result.command.archive.length === 0)) return false;
+      if (h.op === "prepare_surface_feature" && (!["revolve","sweep1","sweep2"].includes(r.result.command?.type) ||
+          typeof r.result.command.id !== "string" || !r.result.command.id.trim())) return false;
       if (h.op === "checkpoint" && (typeof r.result.archive !== "string" || r.result.archive.length === 0))
         return false;
       if (h.op === "close") {

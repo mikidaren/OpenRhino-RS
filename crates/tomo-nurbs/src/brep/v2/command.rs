@@ -5,6 +5,7 @@ use super::{
     measure, BodyId, BrepBodyV2, BrepV2Error, Curve3D, EdgeId, FaceId, PCurve2D, RigidPlacement,
     TopologyEvolution,
 };
+pub use super::session::{KernelCurveBooleanOpV2, KernelCurveEditV2, KernelCurveRegionIdsV2};
 use serde::{Deserialize, Serialize};
 use tomo_geom::{Plane, Vec3};
 
@@ -189,8 +190,44 @@ pub(super) fn decode_brep_batch(
         .collect()
 }
 
+// The owned Rust command and its JSON transport share this limit.
+pub(super) const MAX_NATIVE_DOCUMENT_BYTES: usize = 64 * 1024 * 1024;
+
+fn read_native_document_bytes<'de, D>(d: D) -> Result<Vec<u8>, D::Error>
+where
+    D: serde::Deserializer<'de>,
+{
+    struct BoundedBytes;
+    impl<'de> serde::de::Visitor<'de> for BoundedBytes {
+        type Value = Vec<u8>;
+
+        fn expecting(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+            f.write_str("an array of native document bytes, at most 64 MiB")
+        }
+
+        fn visit_seq<A>(self, mut a: A) -> Result<Vec<u8>, A::Error>
+        where
+            A: serde::de::SeqAccess<'de>,
+        {
+            use serde::de::Error;
+            if a.size_hint().is_some_and(|n| n > MAX_NATIVE_DOCUMENT_BYTES) {
+                return Err(A::Error::custom("native document exceeds 64 MiB"));
+            }
+            let mut bytes = Vec::with_capacity(a.size_hint().unwrap_or(0).min(65536));
+            while let Some(byte) = a.next_element::<u8>()? {
+                if bytes.len() == MAX_NATIVE_DOCUMENT_BYTES {
+                    return Err(A::Error::custom("native document exceeds 64 MiB"));
+                }
+                bytes.push(byte);
+            }
+            Ok(bytes)
+        }
+    }
+    d.deserialize_seq(BoundedBytes)
+}
+
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
-#[serde(tag = "type", rename_all = "snake_case", deny_unknown_fields)]
+#[serde(remote = "Self", tag = "type", rename_all = "snake_case", deny_unknown_fields)]
 pub enum KernelCommandV2 {
     Box {
         id: BodyId,
@@ -216,10 +253,83 @@ pub enum KernelCommandV2 {
         radius: f64,
         height: f64,
     },
+    /// Open exact surface around an authored body-local axis; radians are signed.
+    Revolve {
+        id: BodyId,
+        #[serde(deserialize_with = "super::migrate::strict_stream_v2::placement")]
+        placement: RigidPlacement,
+        #[serde(deserialize_with = "super::migrate::strict_stream_v2::curve3")]
+        profile: Curve3D,
+        #[serde(deserialize_with = "super::migrate::strict_stream_v2::point")]
+        local_axis_origin: Vec3,
+        #[serde(deserialize_with = "super::migrate::strict_stream_v2::point")]
+        local_axis_direction: Vec3,
+        radians: f64,
+    },
+    /// Open rotation-minimizing sweep; profile is supplied at the rail start.
+    /// Rail radii, angles and all profile control points remain body-local.
+    Sweep1 {
+        id: BodyId,
+        #[serde(deserialize_with = "super::migrate::strict_stream_v2::placement")]
+        placement: RigidPlacement,
+        #[serde(deserialize_with = "super::migrate::strict_stream_v2::curve3")]
+        rail: Curve3D,
+        #[serde(deserialize_with = "super::migrate::strict_stream_v2::curve3")]
+        profile: Curve3D,
+    },
+    /// Open two-rail skin; section must meet the two local rail starts in order.
+    Sweep2 {
+        id: BodyId,
+        #[serde(deserialize_with = "super::migrate::strict_stream_v2::placement")]
+        placement: RigidPlacement,
+        #[serde(deserialize_with = "super::migrate::strict_stream_v2::curve3")]
+        rail1: Curve3D,
+        #[serde(deserialize_with = "super::migrate::strict_stream_v2::curve3")]
+        rail2: Curve3D,
+        #[serde(deserialize_with = "super::migrate::strict_stream_v2::curve3")]
+        section: Curve3D,
+    },
     Line {
         id: EntityIdV2,
         start: Vec3,
         end: Vec3,
+    },
+    /// Authored straight segments encoded as one exact degree-one curve.
+    Polyline {
+        id: EntityIdV2,
+        #[serde(deserialize_with = "super::migrate::strict_stream_v2::curve_points")]
+        points: Vec<Vec3>,
+        closed: bool,
+    },
+    /// Rectangle from the local datum along its +X and +Y axes.
+    Rectangle {
+        id: EntityIdV2,
+        #[serde(deserialize_with = "super::migrate::strict_stream_v2::placement")]
+        placement: RigidPlacement,
+        width: f64,
+        height: f64,
+    },
+    Circle {
+        id: EntityIdV2,
+        #[serde(deserialize_with = "super::migrate::strict_stream_v2::placement")]
+        placement: RigidPlacement,
+        radius: f64,
+    },
+    Arc {
+        id: EntityIdV2,
+        #[serde(deserialize_with = "super::migrate::strict_stream_v2::placement")]
+        placement: RigidPlacement,
+        radius: f64,
+        #[serde(deserialize_with = "super::migrate::strict_stream_v2::parameter_range")]
+        angles: super::ParameterRange,
+    },
+    /// Authored rational basis; controls are [x,y,z,weight].
+    NurbsCurve {
+        id: EntityIdV2,
+        degree: usize,
+        knots: Vec<f64>,
+        controls: Vec<[f64; 4]>,
+        closed: bool,
     },
     /// Use the strict V2 decoder, never a legacy or permissive serde path.
     ImportBrep {
@@ -232,6 +342,17 @@ pub enum KernelCommandV2 {
     },
     ImportStep {
         text: String,
+    },
+    /// An ordered all-or-nothing transaction of exact planar curve operations.
+    CurveEdit {
+        #[serde(deserialize_with = "super::session::read_curve_edits")]
+        edits: Vec<KernelCurveEditV2>,
+    },
+    /// Atomically admits native geometry and its document structure.
+    #[serde(rename = "import_3dm_document")]
+    Import3dmDocument {
+        #[serde(deserialize_with = "read_native_document_bytes")]
+        bytes: Vec<u8>,
     },
     Remove {
         entity: EntityIdV2,
@@ -382,6 +503,40 @@ pub enum KernelCommandV2 {
     },
 }
 
+impl Serialize for KernelCommandV2 {
+    fn serialize<S>(&self, serializer: S) -> Result<S::Ok, S::Error>
+    where
+        S: serde::Serializer,
+    {
+        KernelCommandV2::serialize(self, serializer)
+    }
+}
+
+impl<'de> Deserialize<'de> for KernelCommandV2 {
+    fn deserialize<D>(deserializer: D) -> Result<Self, D::Error>
+    where
+        D: serde::Deserializer<'de>,
+    {
+        use serde::de::{value::MapAccessDeserializer, MapAccess, Visitor};
+        struct NamedCommand;
+        impl<'de> Visitor<'de> for NamedCommand {
+            type Value = KernelCommandV2;
+
+            fn expecting(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+                f.write_str("a named kernel command object")
+            }
+
+            fn visit_map<M: MapAccess<'de>>(self, map: M) -> Result<Self::Value, M::Error> {
+                KernelCommandV2::deserialize(MapAccessDeserializer::new(map))
+            }
+        }
+
+        // Internally tagged enums accept arrays in some serde formats. Exact
+        // session commands use named records, including nested Preview.edit.
+        deserializer.deserialize_map(NamedCommand)
+    }
+}
+
 impl KernelCommandV2 {
     /// Whether this command directly edits the document or its history.
     /// This does not promise a change: an operation may be a no-op.
@@ -392,7 +547,9 @@ impl KernelCommandV2 {
         use KernelCommandV2::*;
         match self {
             Box { .. } | Cylinder { .. } | Sphere { .. } | Cone { .. } | Line { .. }
-            | ImportBrep { .. } | ImportBrepBatch { .. } | ImportStep { .. }
+            | Revolve { .. } | Sweep1 { .. } | Sweep2 { .. }
+            | Polyline { .. } | Rectangle { .. } | Circle { .. } | Arc { .. } | NurbsCurve { .. }
+            | ImportBrep { .. } | ImportBrepBatch { .. } | ImportStep { .. } | Import3dmDocument { .. } | CurveEdit { .. }
             | Remove { .. } | SetPlacement { .. } | Move { .. } | Rotate { .. }
             | Scale1d { .. } | Scale2d { .. } | Scale3d { .. } | Mirror { .. }
             | Copy { .. } | OffsetFace { .. } | PushPull { .. } | MoveEdge { .. }
@@ -410,6 +567,26 @@ impl KernelCommandV2 {
 mod command_mutation_tests {
     use super::KernelCommandV2;
     use serde_json::json;
+
+    #[test]
+    fn wave_a_native_document_wire_is_named_bounded_typed_and_mutating() {
+        let wire = json!({"type":"import_3dm_document","bytes":[0,42,255]});
+        let command: KernelCommandV2 = serde_json::from_value(wire.clone()).unwrap();
+        assert!(command.is_mutating());
+        assert_eq!(serde_json::to_value(command).unwrap(), wire);
+        for malformed in [
+            json!({"type":"import_3dm_document","bytes":[256]}),
+            json!({"type":"import_3dm_document","bytes":[-1]}),
+            json!({"type":"import_3dm_document","bytes":"not a byte list"}),
+            json!({"type":"import_3dm_document","bytes":[],"format":"unknown"}),
+            json!({"type":"import_3dm_document"}),
+        ] {
+            assert!(serde_json::from_value::<KernelCommandV2>(malformed).is_err());
+        }
+        assert!(serde_json::from_str::<KernelCommandV2>(
+            r#"{"type":"import_3dm_document","bytes":[0],"bytes":[1]}"#,
+        ).is_err());
+    }
 
     #[test]
     fn p2b_command_mutation_policy_tracks_new_edits_but_not_queries_or_preview_leases() {

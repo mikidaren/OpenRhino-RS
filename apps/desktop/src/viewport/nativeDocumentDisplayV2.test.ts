@@ -1,0 +1,43 @@
+import {expect,it} from "vitest";
+import * as THREE from "three";
+import {nativeDocumentDisplayV2,type DisplayGraphV2} from "./nativeDocumentDisplayV2";
+const owner={kind:"definition" as const,id:"unit"};
+const model={kind:"model" as const};
+const style={mode:"normal" as const,layer:"normal",material:null,material_source:"layer" as const};
+const m=(x:number)=>[[1,0,0,x],[0,1,0,0],[0,0,1,0],[0,0,0,1]];
+const mesh={
+  bodyId:"native-member",placement:{origin:{x:0,y:0,z:0},x_axis:{x:1,y:0,z:0},y_axis:{x:0,y:1,z:0},normal:{x:0,y:0,z:1}},
+  positions:[[0,0,0],[1,0,0],[0,1,0]] as const,normals:[[0,0,1],[0,0,1],[0,0,1]] as const,
+  indices:[0,1,2],edges:[],triangleFaceIds:["f"],edgeSegmentIds:[],
+};
+it("renders reusable native block members under metre transforms but no loose member",()=>{
+  const graph:DisplayGraphV2={
+    layers:[{id:"normal",visible:true,locked:false,parent:null,material:null,color:[37,67,97,0]}],
+    materials:[],definitions:[{id:"unit",members:["member"]}],
+    objects:[{...style,id:"member",owner,entityId:"native-member"}],
+    instances:[
+      {...style,id:"near",owner:model,definition:"unit",metre_transform:m(7)},
+      {...style,id:"far",owner:model,definition:"unit",metre_transform:m(12)},
+    ],
+    definitionViews:[{objectId:"member",cache:mesh}],
+  };
+  const d=nativeDocumentDisplayV2(graph,new THREE.MeshStandardMaterial(),new THREE.LineBasicMaterial());
+  expect(d.occluders).toHaveLength(2);
+  expect(d.occluders[0].geometry).toBe(d.occluders[1].geometry);
+  d.root.updateMatrixWorld(true);
+  expect(d.occluders.map(o=>o.getWorldPosition(new THREE.Vector3()).x)).toEqual([7,12]);
+  expect(d.modelStyle("native-member")).toBeUndefined();
+  d.dispose();
+});
+it("honors inherited visibility and locks from the native layer tree",()=>{
+  const graph:DisplayGraphV2={layers:[
+      {id:"parent",visible:false,locked:true,parent:null,material:null,color:[0,0,0,0]},
+      {id:"normal",visible:true,locked:false,parent:"parent",material:null,color:[1,2,3,0]},
+    ],materials:[],definitions:[],
+    objects:[{...style,id:"body",owner:model,entityId:"locked-body"}],instances:[],definitionViews:[],
+  };
+  const d=nativeDocumentDisplayV2(graph,new THREE.MeshStandardMaterial(),new THREE.LineBasicMaterial());
+  expect(d.modelStyle("locked-body")).toMatchObject({hidden:true,locked:true});
+  expect(d.occluders).toHaveLength(0);
+  d.dispose();
+});

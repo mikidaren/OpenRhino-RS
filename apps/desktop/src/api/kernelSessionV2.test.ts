@@ -159,7 +159,7 @@ it("forwards a correlated read-only surface preparation and refuses a changed-re
   const request=JSON.stringify({protocolVersion:2,documentId:doc,op,expectedRevision:0,
     feature:{type:"sweep1",bodyId:"canopy",rail:"rail",profile:"section"}});
   const response=(revision:number)=>JSON.stringify({protocolVersion:2,documentId:doc,ok:true,revision,
-    result:{op,command:{type:"import_brep",archive:"opaque-exact-body"}}});
+    result:{op,command:{type:"sweep1",id:"canopy"}}});
   const prepared=client.send(request);
   respond(2,response(0));
   expect(await prepared).toEqual({kind:"reply",output:response(0)});

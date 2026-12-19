@@ -1,6 +1,6 @@
 use serde_json::{json,Value};
 use tomo_kernel_wasm::session_v2::{run_session_command_v2,KernelDocumentRegistryV2};
-use tomo_nurbs::brep::v2::{BrepBodyV2,ShellKind,Surface3D};
+use tomo_nurbs::brep::v2::ShellKind;
 fn rpc(registry:&mut KernelDocumentRegistryV2, id:&str, op:&str, fields:Value)->Value {
     let mut row=json!({"protocolVersion":2,"documentId":id,"op":op});
     row.as_object_mut().unwrap().extend(fields.as_object().unwrap().clone());
@@ -28,8 +28,8 @@ fn exact_surface_features_prepare_from_live_curve_ids_without_writing_history(){
     let mut rev=4;
     for (feature,id,kind) in [
         (json!({"type":"revolve","bodyId":"revolved","profile":"profile","origin":{"x":0,"y":0,"z":0},"axis":{"x":0,"y":0,"z":1},"radians":std::f64::consts::FRAC_PI_2}),"revolved","revolve"),
-        (json!({"type":"sweep1","bodyId":"swept","profile":"profile","rail":"rail_a"}),"swept","sweep"),
-        (json!({"type":"sweep2","bodyId":"ribbon","profile":"profile","railA":"rail_a","railB":"rail_b"}),"ribbon","sweep"),
+        (json!({"type":"sweep1","bodyId":"swept","profile":"profile","rail":"rail_a"}),"swept","sweep1"),
+        (json!({"type":"sweep2","bodyId":"ribbon","profile":"profile","railA":"rail_a","railB":"rail_b"}),"ribbon","sweep2"),
     ]{
         let before=snapshot(&mut r,rev);
         assert_eq!(rpc(&mut r,"scene","prepare_surface_feature",json!({"expectedRevision":rev-1,"feature":feature}))["error"]["code"],"staleRevision");
@@ -38,12 +38,18 @@ fn exact_surface_features_prepare_from_live_curve_ids_without_writing_history(){
         assert_eq!(prepared["revision"],rev);
         assert_eq!(snapshot(&mut r,rev),before);
         let cmd=prepared["result"]["command"].clone();
-        assert_eq!(cmd["type"],"import_brep");
-        let body:BrepBodyV2=serde_json::from_str(cmd["archive"].as_str().unwrap()).unwrap();
-        assert_eq!(&body.id.0,id);
-        assert_eq!(body.shells[0].kind,ShellKind::Open);
-        if kind=="revolve" { assert!(matches!(body.faces[0].surface,Surface3D::RevolvedSurface{..})); }
-        assert_eq!(rpc(&mut r,"scene","execute",json!({"expectedRevision":rev,"command":cmd}))["revision"],rev+1);
+        assert_eq!(cmd["type"],kind);
+        assert_eq!(cmd["id"],id);
+        assert!(cmd.get("archive").is_none());
+        let staged=rpc(&mut r,"scene","execute",json!({"expectedRevision":rev,"command":{
+            "type":"preview","owner":"real-surface-preview","base_revision":rev,"edit":cmd
+        }}));
+        assert_eq!(staged["revision"],rev,"{staged}");
+        let lease=staged["result"]["reply"]["output"]["lease"].clone();
+        assert!(lease.is_object(),"{staged}");
+        assert_eq!(snapshot(&mut r,rev),before);
+        assert_eq!(rpc(&mut r,"scene","execute",json!({"expectedRevision":rev,"command":{
+            "type":"commit_preview","lease":lease}}))["revision"],rev+1);
         rev+=1;
         for schema in ["ap214","ap242"] {
             let step=rpc(&mut r,"scene","execute",json!({"expectedRevision":rev,"command":{
@@ -60,7 +66,9 @@ fn exact_surface_features_prepare_from_live_curve_ids_without_writing_history(){
     let changed=snapshot(&mut r,rev);
     let gap=rpc(&mut r,"scene","prepare_surface_feature",json!({"expectedRevision":rev,
         "feature":{"type":"sweep2","bodyId":"never-created","profile":"profile","railA":"rail_a","railB":"rail_bad"}}));
-    assert_eq!(gap["error"]["code"],"surfaceFeatureRejected","{gap}");
+    assert_eq!(gap["ok"],true,"{gap}");
+    let refused=rpc(&mut r,"scene","execute",json!({"expectedRevision":rev,"command":gap["result"]["command"]}));
+    assert_eq!(refused["error"]["code"],"geometryRejected","{refused}");
     assert_eq!(snapshot(&mut r,rev),changed);
     assert_ne!(changed,before);
     for _ in 0..3 {
@@ -97,6 +105,7 @@ fn rational_revolve_preserves_meridian_and_dual_step_from_cold_source() {
         "origin":{"x":0,"y":0,"z":0},"axis":{"x":0,"y":0,"z":1},
     }}));
     assert_eq!(p["ok"],true,"{p}");
+    assert_eq!(p["result"]["command"]["type"],"revolve");
     assert_eq!(rpc(&mut r,"cold-meridian","execute",json!({"expectedRevision":1,"command":p["result"]["command"]}))["revision"],2);
     for schema in ["ap214","ap242"] {
         let step=rpc(&mut r,"cold-meridian","execute",json!({"expectedRevision":2,

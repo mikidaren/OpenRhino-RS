@@ -17,6 +17,9 @@ use tomo_nurbs::brep::v2::{
     tessellate, BodyId, Curve3D, ShellKind,
 };
 
+#[path = "session_v2_document_graph.rs"]
+mod document_graph;
+
 const PROTOCOL: u16 = 2;
 const MAX_SAFE_REVISION: u64 = (1_u64 << 53) - 1;
 const MAX_OPEN_DOCUMENTS: usize = 64;
@@ -381,6 +384,7 @@ impl KernelDocumentRegistryV2 {
                 }
                 let session = session.session();
                 let mut views = Vec::new();
+                let full = entity_id.is_none() && preview_lease.is_none();
                 match (entity_id, preview_lease) {
                     (Some(entity), Some(lease)) => match session.preview_entity(&lease, &entity) {
                         Ok(Some(e)) => views.push(display(&entity, e, chord_tolerance)),
@@ -395,9 +399,13 @@ impl KernelDocumentRegistryV2 {
                     (None, Some(_)) => return failure(Some(&id), Some(revision), "previewEntityRequired", "Preview read requires entityId"),
                 }
                 let (undo_depth, redo_depth) = session.history_depths();
-                success(&id, revision, json!({
+                let mut result=json!({
                     "op": "read", "undoDepth": undo_depth, "redoDepth": redo_depth, "views": views,
-                }))
+                });
+                if let Some(graph) = session.document_graph().filter(|_| full) {
+                    result["documentGraph"]=document_graph::document_graph_display(graph,chord_tolerance);
+                }
+                success(&id, revision, result)
             }
             Request::Close { .. } => {
                 self.open.remove(&id);
@@ -453,6 +461,49 @@ fn display_rational_curve(curve: &NurbsCurve, tolerance: f64) -> Option<Value> {
     }))
 }
 
+/// Sample only the derived view using the standard Rust tessellator.
+/// Move the analytic frame before tessellation so distant survey origins
+/// never pass through Float32. Keep an exact-world start and local offsets.
+fn display_conic_curve(
+    mut frame: tomo_geom::Plane, radius: f64, domain: tomo_nurbs::brep::v2::ParameterRange,
+    circle: bool, tolerance: f64,
+) -> Option<Value> {
+    use tomo_nurbs::brep::v2::{Edge, EdgeId, VertexId};
+    let center = frame.origin;
+    frame.origin = Vec3::new(0.,0.,0.);
+    let curve = if circle { Curve3D::Circle { frame, radius } }
+        else { Curve3D::Arc { frame, radius, angles: domain } };
+    let edge = Edge { id: EdgeId("curve-display".into()), start: VertexId("start".into()),
+        end: VertexId("end".into()), curve, domain };
+    let points = tessellate::tessellate_edge(&edge, tolerance).ok()?;
+    if !(2..=32_769).contains(&points.len()) { return None; }
+    let start = *points.first()?;
+    let origin = center + start;
+    let mut positions = Vec::with_capacity(points.len());
+    let mut previous = None;
+    for p in points {
+        let offset = p - start;
+        let world = center + p;
+        let roundtrip_error = (origin + offset).distance(world);
+        let shift_error = (world - center).distance(p);
+        let packed = offset.to_f32();
+        if !roundtrip_error.is_finite() || roundtrip_error > tolerance * 0.125
+            || !shift_error.is_finite() || shift_error > tolerance * 0.125
+            || packed.iter().any(|v| !v.is_finite()) || previous == Some(packed)
+        { return None; }
+        previous = Some(packed);
+        positions.push([offset.x,offset.y,offset.z]);
+    }
+    Some(json!({
+        "kind":"curve","status":"ready","representation":"conic_polyline",
+        "placement":{"origin":origin,
+            "x_axis":{"x":1.0,"y":0.0,"z":0.0},
+            "y_axis":{"x":0.0,"y":1.0,"z":0.0},
+            "normal":{"x":0.0,"y":0.0,"z":1.0}},
+        "positions":positions,
+    }))
+}
+
 /// A display error belongs to the derived view, not the committed kernel
 /// command. Never discard or emulate committed geometry to repair display.
 fn display(id: &EntityIdV2, entity: &KernelEntityV2, tolerance: f64) -> Value {
@@ -492,6 +543,15 @@ fn display(id: &EntityIdV2, entity: &KernelEntityV2, tolerance: f64) -> Value {
         KernelEntityV2::Curve { curve: Curve3D::NurbsCurve { curve }, .. } => {
             display_rational_curve(curve,tolerance).unwrap_or_else(||
                 json!({"kind":"curve","status":"unavailable","code":"nurbsDisplayUnrepresentable"}))
+        }
+        KernelEntityV2::Curve { curve: Curve3D::Circle { frame, radius }, .. } => {
+            display_conic_curve(*frame,*radius,tomo_nurbs::brep::v2::ParameterRange{
+                min:0.,max:std::f64::consts::TAU},true,tolerance).unwrap_or_else(||
+                json!({"kind":"curve","status":"unavailable","code":"conicDisplayUnrepresentable"}))
+        }
+        KernelEntityV2::Curve { curve: Curve3D::Arc { frame, radius, angles }, .. } => {
+            display_conic_curve(*frame,*radius,*angles,false,tolerance).unwrap_or_else(||
+                json!({"kind":"curve","status":"unavailable","code":"conicDisplayUnrepresentable"}))
         }
         KernelEntityV2::Curve { .. } => {
             json!({"kind":"curve","status":"unavailable","code":"curveDisplayUnsupported"})

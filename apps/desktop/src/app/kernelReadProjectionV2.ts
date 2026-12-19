@@ -1,3 +1,4 @@
+import {readKernelDocumentGraphV2,type KernelDocumentGraphDisplayV2} from "./kernelDocumentGraphV2";
 type Tuple = readonly [number, number, number];
 type Xyz = Readonly<{x: number; y: number; z: number}>;
 
@@ -23,7 +24,7 @@ export type KernelLineRenderCacheV2 = Readonly<{
 /** Rust-derived tessellation of one rational curve, never its control net. */
 export type KernelCurveRenderCacheV2 = KernelLineRenderCacheV2 | Readonly<{
   entityId: string;
-  representation: "nurbs_polyline";
+  representation: "nurbs_polyline" | "conic_polyline";
   placement: KernelDisplayPlacementV2;
   positions: readonly Tuple[];
 }>;
@@ -33,9 +34,15 @@ export type KernelUnavailableDisplayV2 = Readonly<{
   code: string;
   message?: string;
 }>;
+type NativeReadyGraph = Extract<KernelDocumentGraphDisplayV2,{status:"ready"}>;
+type ProjectedNativeGraphV2 = Extract<KernelDocumentGraphDisplayV2,{status:"unavailable"}> |
+  (Omit<NativeReadyGraph,"definitionViews"> & Readonly<{
+    definitionViews:readonly Readonly<{objectId:string;cache:KernelRenderCacheV2|KernelCurveRenderCacheV2}>[];
+  }>);
 export type KernelReadProjectionV2 = KernelReadLeaseV2 & Readonly<{
   caches: readonly KernelRenderCacheV2[];
   curveCaches?: readonly KernelCurveRenderCacheV2[];
+  documentGraph?: ProjectedNativeGraphV2;
   unavailable: readonly KernelUnavailableDisplayV2[];
   undoDepth: number;
   redoDepth: number;
@@ -109,7 +116,7 @@ function exactFields(value: unknown, keys: readonly string[]): value is Record<s
 function readyCurve(entityId: string, display: Record<string, unknown>): KernelCurveRenderCacheV2 | undefined {
   const representation=display.representation;
   if (!exactFields(display,["kind","status","representation","placement","positions"]) ||
-      (representation!=="line"&&representation!=="nurbs_polyline") || !Array.isArray(display.positions)) return;
+      (representation!=="line"&&representation!=="nurbs_polyline"&&representation!=="conic_polyline") || !Array.isArray(display.positions)) return;
   if (representation==="line" ? display.positions.length!==2 :
       display.positions.length<2 || display.positions.length>32769) return;
   const raw=display.placement, axes=["origin","x_axis","y_axis","normal"] as const;
@@ -132,6 +139,20 @@ function readyCurve(entityId: string, display: Record<string, unknown>): KernelC
     : Object.freeze({entityId,representation,placement,positions});
 }
 
+function projectNativeDocumentGraphV2(raw:unknown):ProjectedNativeGraphV2|undefined {
+  const graph=readKernelDocumentGraphV2(raw);
+  if(graph?.status!=="ready")return graph;
+  const views: Array<{objectId:string;cache:KernelRenderCacheV2|KernelCurveRenderCacheV2}>=[];
+  for(const {objectId,view} of graph.definitionViews){
+    if(!record(view)||!identity(view.entityId)||!record(view.display))return Object.freeze({status:"unavailable",code:"invalidDocumentGraphDisplay"});
+    const d=view.display;
+    if(d.status==="unavailable")continue;
+    const cache=d.status==="ready"&&(d.kind==="body"?readyBody(view.entityId,d):d.kind==="curve"?readyCurve(view.entityId,d):undefined);
+    if(!cache)return Object.freeze({status:"unavailable",code:"invalidDocumentGraphDisplay"});
+    views.push(Object.freeze({objectId,cache}));
+  }
+  return Object.freeze({...graph,definitionViews:Object.freeze(views)});
+}
 /** For a correlated, full committed read only: do not pass targeted or preview reads,
  * which Rust v2 does not distinguish on the reply envelope. Coordinates stay body-local
  * and the renderer applies placement once. This snapshot owns no authoring geometry. */
@@ -166,7 +187,9 @@ export function projectKernelReadReplyV2(reply: unknown, current: KernelReadLeas
       return;
     }
   }
+  const documentGraph=projectNativeDocumentGraphV2(result.documentGraph);
   return Object.freeze({documentId, revision, undoDepth: result.undoDepth, redoDepth: result.redoDepth,
+    ...(documentGraph?{documentGraph}:{}),
     caches: Object.freeze(caches), unavailable: Object.freeze(unavailable),
     ...(curveCaches.length ? {curveCaches:Object.freeze(curveCaches)} : {})});
 }

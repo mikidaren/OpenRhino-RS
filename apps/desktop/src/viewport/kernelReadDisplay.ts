@@ -1,4 +1,5 @@
 import * as THREE from "three";
+import {nativeDocumentDisplayV2} from "./nativeDocumentDisplayV2";
 import type {KernelDisplayPick,KernelReadProjection,KernelRenderCache} from "../app/kernelReadProjection";
 import type {KernelDisplayPickV2,KernelCurveRenderCacheV2,KernelReadLeaseV2,KernelReadProjectionV2,KernelRenderCacheV2} from "../app/kernelReadProjectionV2";
 import {bindKernelViewportV2,buildKernelViewportResidentV2} from "../app/kernelViewportV2";
@@ -20,7 +21,7 @@ type Resident={surface:THREE.Mesh;wire:THREE.LineSegments;dispose:()=>void}
 /** An exact standalone curve address, never a B-Rep body or a shell edge. */
 export type ExactCurvePickV2 = KernelReadLeaseV2&Readonly<{kind:"curve";entityId:string}>;
 type ReadCurveLease = ()=>KernelReadLeaseV2|undefined;
-type CurveResident = {cache:KernelCurveRenderCacheV2;wire:THREE.Line};
+type CurveResident = {cache:KernelCurveRenderCacheV2;wire:THREE.Line;resting:THREE.Material;locked:boolean};
 type CurvePickProof = {view:KernelReadProjectionV2;resident:CurveResident;clipEpoch:number};
 type PickResult<T> = Readonly<{claimed:true;pick?:T}>;
 type PickResultV2 = PickResult<KernelDisplayPickV2> & Readonly<{point?:THREE.Vector3;normal?:THREE.Vector3}>;
@@ -41,6 +42,7 @@ export class KernelReadDisplay {
   readonly group=new THREE.Group();
   #frame?:KernelReadProjection;
   #frameV2?:KernelReadProjectionV2;
+  #native?:ReturnType<typeof nativeDocumentDisplayV2>;
   #residents:Resident[]=[];
   #curveWires:CurveResident[]=[];
   #curvePickProofs=new WeakMap<ExactCurvePickV2,CurvePickProof>();
@@ -54,6 +56,10 @@ export class KernelReadDisplay {
     this.#clear();
     this.#frame=view;
     this.#frameV2=viewV2;
+    if(viewV2?.documentGraph?.status==="ready"){
+      this.#native=nativeDocumentDisplayV2(viewV2.documentGraph,this.#surface,this.#wire);
+      this.group.add(this.#native.root);
+    }
     for(const cache of view?.caches??[]) {
       const faces=new THREE.BufferGeometry();
       faces.setAttribute("position",positions(cache.positions));
@@ -68,21 +74,27 @@ export class KernelReadDisplay {
         faces.dispose();edges.dispose();
       }});
     }
-    for(const cache of viewV2?.caches??[]) {
-      const item=buildKernelViewportResidentV2(cache,this.#surface,this.#wire);
+    const exactVisible=viewV2?.documentGraph?.status==="unavailable"?undefined:viewV2;
+    for(const cache of exactVisible?.caches??[]) {
+      const style=this.#native?.modelStyle(cache.bodyId);
+      const item=buildKernelViewportResidentV2(cache,style?this.#native!.material(style,true):this.#surface,
+        style?this.#native!.material(style,false):this.#wire);
       if(!item)continue;
+      if(style?.hidden)item.root.visible=false;
       this.group.add(item.root);
       this.#residents.push({version:2,...item});
     }
-    for(const cache of viewV2?.curveCaches??[]) {
+    for(const cache of exactVisible?.curveCaches??[]) {
       const geometry=new THREE.BufferGeometry().setAttribute("position",positions(cache.positions));
+      const style=this.#native?.modelStyle(cache.entityId),resting=style?this.#native!.material(style,false):this.#wire;
       const wire=cache.representation==="line"
-        ? new THREE.LineSegments(geometry,this.#wire)
-        : new THREE.Line(geometry,this.#wire); // One connected chain; closure is explicit.
+        ? new THREE.LineSegments(geometry,resting)
+        : new THREE.Line(geometry,resting); // One connected chain; closure is explicit.
       const {x,y,z}=cache.placement.origin; // The curve projector certifies identity basis.
       wire.position.set(x,y,z);
+      if(style?.hidden)wire.visible=false;
       this.group.add(wire);
-      this.#curveWires.push({cache,wire});
+      this.#curveWires.push({cache,wire,resting,locked:!!style?.locked});
     }
     this.group.updateMatrixWorld(true);
   }
@@ -92,6 +104,7 @@ export class KernelReadDisplay {
     this.#surface.clippingPlanes=planes;
     this.#wire.clippingPlanes=planes;
     this.#selectedCurveWire.clippingPlanes=planes;
+    this.#native?.setClipping(planes);
     if(planes.length)this.setExactCurveHighlightV2();
   }
 
@@ -107,7 +120,7 @@ export class KernelReadDisplay {
 
   pickV2(binding:KernelViewportV2Binding,ray:THREE.Raycaster,camera:THREE.Camera,
          ordinary:THREE.Object3D[],allow:boolean,edgeRadius:number):PickResultV2|undefined {
-    const hit=this.#hit(ray,camera,ordinary,edgeRadius,r=>allow&&r.version===2&&this.#frameV2===binding.view);
+    const hit=this.#hit(ray,camera,ordinary,edgeRadius,r=>allow&&r.version===2&&!this.#native?.modelStyle(r.cache.bodyId)?.locked&&this.#frameV2===binding.view);
     if(!hit||!("resident" in hit))return hit;
     const {resident,kind,index}=hit;
     if(resident.version!==2)return claim;
@@ -134,7 +147,7 @@ export class KernelReadDisplay {
       const [hit]=hits;
       if(!hit)return;
       const epsilon=Math.max(1e-6,hit.distance*1e-7);
-      const occluders=[...this.#residents.map(({surface})=>surface),...ordinary].filter(objectVisible);
+      const occluders=[...this.#residents.map(({surface})=>surface),...(this.#native?.occluders??[]),...ordinary].filter(objectVisible);
       const firstBlock=(probe:THREE.Raycaster)=>probe.intersectObjects(occluders,false).find(h=>withinClip(camera,h.point));
       const block=firstBlock(ray);
       if(block&&block.distance<hit.distance-epsilon)return;
@@ -154,7 +167,7 @@ export class KernelReadDisplay {
       if(cover&&cover.distance<=actual.ray.origin.distanceTo(hit.point)+epsilon)return claim;
 
       const resident=candidates.find(({wire})=>wire===hit.object);
-      if(!resident||!view.curveCaches?.includes(resident.cache)||!this.#currentCurveView(view,readLease))return claim;
+      if(!resident||resident.locked||!view.curveCaches?.includes(resident.cache)||!this.#currentCurveView(view,readLease))return claim;
       const pick=Object.freeze({kind:"curve" as const,entityId:resident.cache.entityId,documentId:view.documentId,revision:view.revision});
       this.#curvePickProofs.set(pick,{view,resident,clipEpoch:this.#curveClipEpoch});
       return {claimed:true,pick};
@@ -171,7 +184,7 @@ export class KernelReadDisplay {
   setExactCurveHighlightV2(view?:KernelReadProjectionV2,readLease?:ReadCurveLease,pick?:unknown) {
     const selected=view&&readLease&&this.ownsExactCurvePickV2(view,readLease,pick)
       ? this.#curvePickProofs.get(pick)?.resident : undefined;
-    for(const resident of this.#curveWires)resident.wire.material=resident===selected?this.#selectedCurveWire:this.#wire;
+    for(const resident of this.#curveWires)resident.wire.material=resident===selected?this.#selectedCurveWire:resident.resting;
   }
 
   #currentCurveView(view:KernelReadProjectionV2,readLease:ReadCurveLease) {
@@ -197,7 +210,7 @@ export class KernelReadDisplay {
     const hit=ray.intersectObjects(owned,false).find(h=>withinClip(camera,h.point));
     if(!hit)return;
     const epsilon=Math.max(1e-6,hit.distance*1e-7);
-    const obstruction=ray.intersectObjects(ordinary.filter(objectVisible),false)
+    const obstruction=ray.intersectObjects([...ordinary,...(this.#native?.occluders??[])].filter(objectVisible),false)
       .find(h=>withinClip(camera,h.point)&&h.distance<=hit.distance+epsilon);
     if(obstruction)return obstruction.distance<hit.distance-epsilon?undefined:claim;
     if(this.#surface.clippingPlanes?.length)return claim;
@@ -224,6 +237,12 @@ export class KernelReadDisplay {
     return {resident:item,kind,index,hit};
   }
 
+  nativeBounds(view:KernelReadProjectionV2):THREE.Box3|null {
+    if(this.#frameV2!==view||!this.#native)return null;
+    const box=new THREE.Box3().setFromObject(this.#native.root);
+    return box.isEmpty()?null:box;
+  }
+
   #clear() {
     for(const resident of this.#residents)resident.dispose();
     this.#residents=[];
@@ -232,6 +251,7 @@ export class KernelReadDisplay {
       wire.geometry.dispose();
     }
     this.#curveWires=[];
+    this.#native?.dispose();this.#native=undefined;
   }
 
   dispose() {
