@@ -747,3 +747,638 @@ pub fn split_convex_planar_fragment(
 #[cfg(test)]
 #[path = "trim_split_tests.rs"]
 mod tests;
+
+/// Exact freeform trim transfer over certified NURBS sections, independent of
+/// the straight-line convex polygon partitioner above.
+pub mod nurbs {
+    use super::super::ssi_nurbs::{
+        intersect_graph_patches, intersect_ruled_patches, NurbsSection, PatchBoundary,
+        SplitPatchChart,
+    };
+    use super::{two_sum, unsupported, DirectedInterval, RailKey, SectionKey};
+    use crate::brep::v2::*;
+    use crate::{NurbsCurve, NurbsSurface};
+    use std::collections::{BTreeMap, BTreeSet};
+    type Result<T> = std::result::Result<T, BrepV2Error>;
+    const UNIT: ParameterRange = ParameterRange { min: 0., max: 1. };
+    fn complement(x: f64) -> Result<f64> {
+        let [y, rem] = two_sum(1., -x);
+        if y.is_finite() && rem == 0. {
+            Ok(y)
+        } else {
+            Err(unsupported("inexact reversed trim interval"))
+        }
+    }
+    /// A use qualified by source body. Its absolute parameter interval follows
+    /// the authored edge (not local UV or loop order).
+    #[derive(Debug, Clone, PartialEq)]
+    pub struct OwnedCutUse {
+        pub rail: RailKey,
+        pub authored_coedge: Option<TopologyRef>,
+        pub interval: DirectedInterval,
+    }
+    #[derive(Debug, Clone, PartialEq)]
+    pub struct OwnedNurbsSection {
+        pub key: SectionKey,
+        pub placement: RigidPlacement,
+        pub geometry: NurbsSection,
+        /// [operand][lower/upper UV region][ordered use]. The pcurves are in
+        /// geometry.charts at the same indices; both sides share the master.
+        pub uses: [[[OwnedCutUse; 4]; 2]; 2],
+    }
+
+    const CORNERS: [[f64; 2]; 4] = [[0., 0.], [1., 0.], [1., 1.], [0., 1.]];
+    struct Bound {
+        coedge: CoedgeId,
+        edge: EdgeId,
+        along_increasing: bool,
+    }
+    struct Sheet<'a> {
+        surface: &'a NurbsSurface,
+        bounds: [Bound; 4],
+    }
+    fn qualify(id: &BodyId, entity: TopologyId) -> TopologyRef {
+        TopologyRef {
+            body: id.clone(),
+            entity,
+        }
+    }
+    fn one<'a, T>(v: &'a [T], pred: impl Fn(&T) -> bool) -> Result<&'a T> {
+        let mut iter = v.iter().filter(|e| pred(e));
+        let r = iter
+            .next()
+            .ok_or_else(|| unsupported("missing natural patch topology reference"))?;
+        if iter.next().is_some() {
+            return Err(unsupported("duplicate natural patch topology reference"));
+        }
+        Ok(r)
+    }
+    // Match session identity admission before emitting body-qualified lineage.
+    fn invalid_id(id: &str) -> bool {
+        id.trim().is_empty() || id.chars().any(char::is_control)
+    }
+    fn sheet<'a>(b: &'a BrepBodyV2, id: &FaceId) -> Result<Sheet<'a>> {
+        if invalid_id(&b.id.0)
+            || b.shells.iter().any(|x| invalid_id(&x.id.0))
+            || b.faces.iter().any(|x| invalid_id(&x.id.0))
+            || b.loops.iter().any(|x| invalid_id(&x.id.0))
+            || b.vertices.iter().any(|x| invalid_id(&x.id.0))
+            || b.edges.iter().any(|x| invalid_id(&x.id.0))
+            || b.coedges.iter().any(|x| invalid_id(&x.id.0))
+            || b.shells.len() != 1
+            || b.shells[0].kind != ShellKind::Open
+            || b.shells[0].faces.as_slice() != [id.clone()]
+            || b.faces.len() != 1
+            || b.loops.len() != 1
+            || b.edges.len() != 4
+            || b.vertices.len() != 4
+            || b.coedges.len() != 4
+        {
+            return Err(unsupported(
+                "requires an isolated open single-face natural patch",
+            ));
+        }
+        let f = &b.faces[0];
+        let lp = &b.loops[0];
+        if &f.id != id
+            || !f.inner_loops.is_empty()
+            || f.outer_loop.as_ref() != Some(&lp.id)
+            || lp.coedges.len() != 4
+            || f.domain.u != UNIT
+            || f.domain.v != UNIT
+            || f.orientation != Orientation::Forward
+        {
+            return Err(unsupported(
+                "face is not a forward unit rectangle without holes",
+            ));
+        }
+        let Surface3D::NurbsSurface { surface: s } = &f.surface else {
+            return Err(unsupported("expected a NURBS patch"));
+        };
+        // Validate indexing before consulting any untrusted control net. The SSI
+        // core subsequently certifies the complete knot/weight/rail conditions.
+        if s.num_u < 2
+            || s.num_v < 2
+            || s.num_u.checked_mul(s.num_v) != Some(s.control_points.len())
+        {
+            return Err(unsupported("inconsistent natural patch control net"));
+        }
+        let mut edges = BTreeSet::new();
+        let mut vertices = BTreeSet::new();
+        let mut joins = Vec::new();
+        let mut bounds: [Option<Bound>; 4] = std::array::from_fn(|_| None);
+        let corners = [
+            s.control_points[0].pos,
+            s.control_points[(s.num_u - 1) * s.num_v].pos,
+            s.control_points[s.control_points.len() - 1].pos,
+            s.control_points[s.num_v - 1].pos,
+        ];
+        for id in &lp.coedges {
+            let c = one(&b.coedges, |x| &x.id == id)?;
+            let e = one(&b.edges, |x| x.id == c.edge)?;
+            if c.twin.is_some() || !edges.insert(&e.id) || e.domain != UNIT {
+                return Err(unsupported(
+                    "free boundary must use four distinct full unit master edges",
+                ));
+            }
+            let PCurve2D::Line { start, end, domain } = &c.pcurve else {
+                return Err(unsupported("authored boundary is not a natural UV segment"));
+            };
+            let k = (0..4)
+                .find(|&k| CORNERS[k] == *start && CORNERS[(k + 1) % 4] == *end)
+                .ok_or_else(|| unsupported("unexpected natural UV boundary"))?;
+            if *domain != UNIT || bounds[k].is_some() {
+                return Err(unsupported("duplicate/incomplete boundary domain"));
+            }
+            let forward = c.orientation == Orientation::Forward;
+            let (lo, hi) = if forward {
+                (&e.start, &e.end)
+            } else {
+                (&e.end, &e.start)
+            };
+            let a = one(&b.vertices, |v| &v.id == lo)?;
+            let z = one(&b.vertices, |v| &v.id == hi)?;
+            if a.position != corners[k]
+                || z.position != corners[(k + 1) % 4]
+                || !vertices.insert(lo)
+            {
+                return Err(unsupported("natural boundary endpoint ownership mismatch"));
+            }
+            joins.push((lo, hi, k));
+            let increasing = forward == (k < 2);
+            let mut iso = match k {
+                0 => crate::brep::surface_u_curve(s, 0),
+                1 => crate::brep::surface_v_curve(s, s.num_u - 1),
+                2 => crate::brep::surface_u_curve(s, s.num_v - 1),
+                _ => crate::brep::surface_v_curve(s, 0),
+            };
+            if !increasing {
+                iso.control_points.reverse();
+                iso.knots = iso
+                    .knots
+                    .iter()
+                    .rev()
+                    .map(|&t| complement(t))
+                    .collect::<Result<_>>()?;
+            }
+            let agrees = match &e.curve {
+                Curve3D::NurbsCurve { curve } => *curve == iso,
+                Curve3D::Line { start, end } => matches!(&iso.control_points[..],[p,q] if
+                    iso.degree==1 && iso.knots==[0.,0.,1.,1.] && p.weight==q.weight && *start==p.pos && *end==q.pos),
+                _ => false,
+            };
+            if !agrees {
+                return Err(unsupported(
+                    "authored 3D edge poles or line disagree with the full natural boundary",
+                ));
+            }
+            bounds[k] = Some(Bound {
+                coedge: c.id.clone(),
+                edge: e.id.clone(),
+                along_increasing: increasing,
+            });
+        }
+        if !(0..4).all(|k| {
+            joins[k].1 == joins[(k + 1) % 4].0 && (joins[k].2 + 1) % 4 == joins[(k + 1) % 4].2
+        }) {
+            return Err(unsupported(
+                "natural boundary loop is not closed in traversal order",
+            ));
+        }
+        // Four unique slots in a four-use ring proven above, without unchecked unwrap.
+        let [Some(a), Some(c), Some(d), Some(e)] = bounds else {
+            return Err(unsupported("incomplete UV rectangle"));
+        };
+        Ok(Sheet {
+            surface: s,
+            bounds: [a, c, d, e],
+        })
+    }
+    fn uses(
+        b: &BodyId,
+        s: &Sheet<'_>,
+        key: &SectionKey,
+        chart: &SplitPatchChart,
+    ) -> Result<[[OwnedCutUse; 4]; 2]> {
+        let one_use = |edge: &PatchBoundary| -> Result<OwnedCutUse> {
+            match edge {
+                PatchBoundary::Section(o) => {
+                    let (start, end) = if *o == Orientation::Forward {
+                        (0., 1.)
+                    } else {
+                        (1., 0.)
+                    };
+                    Ok(OwnedCutUse {
+                        rail: RailKey::Section(key.clone()),
+                        authored_coedge: None,
+                        interval: DirectedInterval { start, end },
+                    })
+                }
+                PatchBoundary::UvLine { start, end } => {
+                    let (k, axis) = if start[1] == 0. && end[1] == 0. {
+                        (0, 0)
+                    } else if start[0] == 1. && end[0] == 1. {
+                        (1, 1)
+                    } else if start[1] == 1. && end[1] == 1. {
+                        (2, 0)
+                    } else if start[0] == 0. && end[0] == 0. {
+                        (3, 1)
+                    } else {
+                        return Err(unsupported("split boundary lost its natural edge"));
+                    };
+                    let owner = &s.bounds[k];
+                    let source_uv = PCurve2D::Line {
+                        start: CORNERS[k],
+                        end: CORNERS[(k + 1) % 4],
+                        domain: UNIT,
+                    };
+                    let chart_parameter = |v: f64| if k < 2 { Ok(v) } else { complement(v) };
+                    let uv_interval = DirectedInterval {
+                        start: chart_parameter(start[axis])?,
+                        end: chart_parameter(end[axis])?,
+                    };
+                    let recovered =
+                        crate::brep::v2::boolean::trim_split::restrict_authored_parameter_trim(
+                            &source_uv,
+                            uv_interval,
+                        )?;
+                    if !matches!(recovered,PCurve2D::Line{start:a,end:b,..} if a==*start && b==*end)
+                    {
+                        return Err(unsupported(
+                            "cut UV differs from the authored edge restriction",
+                        ));
+                    }
+
+                    let value = |uv: [f64; 2]| {
+                        if owner.along_increasing {
+                            Ok(uv[axis])
+                        } else {
+                            complement(uv[axis])
+                        }
+                    };
+                    Ok(OwnedCutUse {
+                        rail: RailKey::Authored(qualify(b, TopologyId::Edge(owner.edge.clone()))),
+                        authored_coedge: Some(qualify(b, TopologyId::Coedge(owner.coedge.clone()))),
+                        interval: DirectedInterval {
+                            start: value(*start)?,
+                            end: value(*end)?,
+                        },
+                    })
+                }
+            }
+        };
+        let lp = |i: usize| -> Result<[OwnedCutUse; 4]> {
+            let [a, b, c, d] = &chart.loops[i];
+            Ok([one_use(a)?, one_use(b)?, one_use(c)?, one_use(d)?])
+        };
+        Ok([lp(0)?, lp(1)?])
+    }
+
+    /// Topology-owned intersection and UV face subdivision for two natural sheets
+    /// in the same rigid frame. Preserve authored edge/coedge IDs and intervals
+    /// using the Wave 3 trim-split provenance types. Returns four trim fragments,
+    /// not a stitched solid; partial existing trims are explicitly refused.
+    pub fn split_ruled_faces(
+        a: &BrepBodyV2,
+        af: &FaceId,
+        b: &BrepBodyV2,
+        bf: &FaceId,
+    ) -> Result<Option<OwnedNurbsSection>> {
+        if a.id == b.id || a.placement != b.placement {
+            return Err(unsupported(
+                "requires distinct source bodies in the same rigid frame",
+            ));
+        }
+        let (sa, sb) = (sheet(a, af)?, sheet(b, bf)?);
+        let Some(geometry) = intersect_ruled_patches(sa.surface, sb.surface)? else {
+            return Ok(None);
+        };
+        owned_section([a, b], [af, bf], [&sa, &sb], geometry).map(Some)
+    }
+    fn owned_section(
+        [a, b]: [&BrepBodyV2; 2],
+        [af, bf]: [&FaceId; 2],
+        [sa, sb]: [&Sheet<'_>; 2],
+        geometry: NurbsSection,
+    ) -> Result<OwnedNurbsSection> {
+        let key = SectionKey {
+            first: qualify(&a.id, TopologyId::Face(af.clone())),
+            second: qualify(&b.id, TopologyId::Face(bf.clone())),
+            branch: 0,
+        };
+        let uses = [
+            uses(&a.id, sa, &key, &geometry.charts[0])?,
+            uses(&b.id, sb, &key, &geometry.charts[1])?,
+        ];
+        Ok(OwnedNurbsSection {
+            key,
+            placement: a.placement,
+            geometry,
+            uses,
+        })
+    }
+
+    /// Materialized split sheets. The edge IDs are qualified by each result
+    /// body's ID and indexed as receipt.uses[operand][region][boundary].
+    #[derive(Debug, Clone, PartialEq)]
+    pub struct SplitSheetBodies {
+        pub receipt: OwnedNurbsSection,
+        pub sheets: [[BrepBodyV2; 2]; 2],
+        pub edge_ids: [[[EdgeId; 4]; 2]; 2],
+        /// Complete body-qualified ancestry for the operation which replaces both
+        /// input sheets by the four outputs. Coincident seams in distinct sheets
+        /// are deliberately distinct topology. Not a Boolean solid classification.
+        pub evolution: TopologyEvolution,
+    }
+
+    /// Materialize the two sides of each certified split as four editable open
+    /// B-Rep sheets. On the lower side S(t,w) = A(t)+w*(M(t)-A(t)); on the
+    /// upper side S(t,w) = M(t)+w*(B(t)-M(t)). The two rails and M(t) share
+    /// their knots/weights, so each is exactly a degree-(p,1) tensor product.
+    /// This changes the interior UV map, not the 3D surface or the split curve.
+    /// No stitching, volume classification or claim of a closed Boolean.
+    pub fn split_ruled_face_bodies(
+        a: &BrepBodyV2,
+        af: &FaceId,
+        b: &BrepBodyV2,
+        bf: &FaceId,
+        ids: [[BodyId; 2]; 2],
+        tolerance: f64,
+    ) -> Result<Option<SplitSheetBodies>> {
+        check_outputs(a, b, &ids, tolerance)?;
+        let Some(receipt) = split_ruled_faces(a, af, b, bf)? else {
+            return Ok(None);
+        };
+        let Curve3D::NurbsCurve { curve: master } = &receipt.geometry.master else {
+            return Err(unsupported("section has no NURBS master"));
+        };
+        let one_piece = |surface: &NurbsSurface, side: usize, id: BodyId| -> Result<BrepBodyV2> {
+            let rail = NurbsCurve::new(
+                surface.degree_u,
+                surface.knots_u.clone(),
+                surface
+                    .control_points
+                    .chunks_exact(2)
+                    .map(|row| row[side])
+                    .collect(),
+                false,
+            )?;
+            let profiles = if side == 0 {
+                [rail, master.clone()]
+            } else {
+                [master.clone(), rail]
+            };
+            let mut piece = crate::brep::v2::sweep_extrude::create_loft(id, &profiles, tolerance)?;
+            piece.placement = receipt.placement;
+            crate::brep::v2::validate::validate(&piece, tolerance)?;
+            Ok(piece)
+        };
+        let two = |body: &BrepBodyV2, ids: [BodyId; 2]| -> Result<[BrepBodyV2; 2]> {
+            let Surface3D::NurbsSurface { surface: s } = &body.faces[0].surface else {
+                return Err(unsupported("source surface changed"));
+            };
+            let [x, y] = ids;
+            Ok([one_piece(s, 0, x)?, one_piece(s, 1, y)?])
+        };
+        let [ia, ib] = ids;
+        let sheets = [two(a, ia)?, two(b, ib)?];
+        finish(a, b, receipt, sheets).map(Some)
+    }
+    fn check_outputs(
+        a: &BrepBodyV2,
+        b: &BrepBodyV2,
+        ids: &[[BodyId; 2]; 2],
+        tolerance: f64,
+    ) -> Result<()> {
+        let mut unique = BTreeSet::from([&a.id, &b.id]);
+        if !tolerance.is_finite() || tolerance <= 0. {
+            return Err(BrepV2Error::InvalidParameter {
+                field: "tolerance",
+                reason: "expected a positive finite length".into(),
+            });
+        }
+        if ids
+            .iter()
+            .flatten()
+            .any(|id| invalid_id(&id.0) || !unique.insert(id))
+        {
+            return Err(BrepV2Error::InvalidParameter {
+                field: "result body ids",
+                reason: "four nonempty new distinct IDs required".into(),
+            });
+        }
+        Ok(())
+    }
+    fn finish(
+        a: &BrepBodyV2,
+        b: &BrepBodyV2,
+        receipt: OwnedNurbsSection,
+        sheets: [[BrepBodyV2; 2]; 2],
+    ) -> Result<SplitSheetBodies> {
+        let edge_list = |piece: &BrepBodyV2| -> Result<[EdgeId; 4]> {
+            let at = |i: usize| -> Result<EdgeId> {
+                let c = one(&piece.coedges, |c| {
+                    matches!(
+            &c.pcurve,PCurve2D::Line{start,end,domain} if *start==CORNERS[i] && *end==CORNERS[(i+1)%4] && *domain==UNIT)
+                })?;
+                Ok(c.edge.clone())
+            };
+            Ok([at(0)?, at(1)?, at(2)?, at(3)?])
+        };
+        let edge_ids = [
+            [edge_list(&sheets[0][0])?, edge_list(&sheets[0][1])?],
+            [edge_list(&sheets[1][0])?, edge_list(&sheets[1][1])?],
+        ];
+        // All four copies of the section must be restrictions of exactly
+        // the same master curve in the same parameterization. Endpoint or
+        // sample agreement cannot establish ownership of an interior trim.
+        for (op, pair) in sheets.iter().enumerate() {
+            for (side, sheet) in pair.iter().enumerate() {
+                let slot = if side == 0 { 2 } else { 0 };
+                let cut_edge = one(&sheet.edges, |e| e.id == edge_ids[op][side][slot])?;
+                if cut_edge.curve != receipt.geometry.master || cut_edge.domain != UNIT {
+                    return Err(unsupported(
+                        "materialized trim changed the certified section master",
+                    ));
+                }
+            }
+        }
+        let evolution = split_ancestry([a, b], &sheets, &receipt, &edge_ids)?;
+        Ok(SplitSheetBodies {
+            evolution,
+            receipt,
+            sheets,
+            edge_ids,
+        })
+    }
+
+    /// Split two natural freeform graph faces along the certified common
+    /// iso-parameter. Unlike a ruled loft, the exact tensor-product restriction
+    /// preserves any admitted V curvature. Outputs are four *open faces*.
+    pub fn split_graph_face_bodies(
+        a: &BrepBodyV2,
+        af: &FaceId,
+        b: &BrepBodyV2,
+        bf: &FaceId,
+        ids: [[BodyId; 2]; 2],
+        tolerance: f64,
+    ) -> Result<Option<SplitSheetBodies>> {
+        check_outputs(a, b, &ids, tolerance)?;
+        if a.id == b.id || a.placement != b.placement {
+            return Err(unsupported(
+                "requires distinct graph sheets in the same rigid frame",
+            ));
+        }
+        let (sa, sb) = (sheet(a, af)?, sheet(b, bf)?);
+        let Some(cut) = intersect_graph_patches(sa.surface, sb.surface)? else {
+            return Ok(None);
+        };
+        let receipt = owned_section([a, b], [af, bf], [&sa, &sb], cut.geometry)?;
+        let [[al, au], [bl, bu]] = cut.pieces;
+        let [[ali, aui], [bli, bui]] = ids;
+        let piece = |id, s| -> Result<BrepBodyV2> {
+            let mut out = graph_patch_body(id, s, tolerance)?;
+            out.placement = receipt.placement;
+            Ok(out)
+        };
+        let sheets = [
+            [piece(ali, al)?, piece(aui, au)?],
+            [piece(bli, bl)?, piece(bui, bu)?],
+        ];
+        finish(a, b, receipt, sheets).map(Some)
+    }
+
+    fn graph_patch_body(id: BodyId, s: NurbsSurface, t: f64) -> Result<BrepBodyV2> {
+        // Never index malformed control nets before verifying their shape.
+        if s.num_u < 2
+            || s.num_v < 2
+            || s.num_u.checked_mul(s.num_v) != Some(s.control_points.len())
+        {
+            return Err(unsupported("invalid graph control net"));
+        }
+        use crate::brep::{surface_u_curve as u, surface_v_curve as v};
+        let edges = [u(&s, 0), v(&s, s.num_u - 1), u(&s, s.num_v - 1), v(&s, 0)];
+        let corners = [
+            0,
+            (s.num_u - 1) * s.num_v,
+            s.control_points.len() - 1,
+            s.num_v - 1,
+        ]
+        .map(|i| s.control_points[i].pos);
+        let supports = edges.map(|curve| (Curve3D::NurbsCurve { curve }, UNIT));
+        let body = crate::brep::v2::sweep_extrude::patch(
+            id,
+            Surface3D::NurbsSurface { surface: s },
+            SurfaceDomain { u: UNIT, v: UNIT },
+            corners,
+            supports,
+            t,
+        )?;
+        crate::brep::v2::validate::validate(&body, t)?;
+        Ok(body)
+    }
+
+    /// All lineage is matched by the retained authored-use interval. No point
+    /// proximity or coincident XYZ coordinates are used to infer topology.
+    fn split_ancestry(
+        sources: [&BrepBodyV2; 2],
+        outputs: &[[BrepBodyV2; 2]; 2],
+        cut: &OwnedNurbsSection,
+        rims: &[[[EdgeId; 4]; 2]; 2],
+    ) -> Result<TopologyEvolution> {
+        use TopologyId as T;
+        let mut evo = TopologyEvolution::default();
+        for (op, src) in sources.into_iter().enumerate() {
+            let mut descendants = BTreeMap::<TopologyId, BTreeSet<(BodyId, TopologyId)>>::new();
+            for (side, dst) in outputs[op].iter().enumerate() {
+                let mut attributed = BTreeSet::new();
+                let mut link = |old: TopologyId, new: TopologyId| {
+                    attributed.insert(new.clone());
+                    descendants
+                        .entry(old)
+                        .or_default()
+                        .insert((dst.id.clone(), new));
+                };
+                link(T::Body(src.id.clone()), T::Body(dst.id.clone()));
+                link(
+                    T::Shell(src.shells[0].id.clone()),
+                    T::Shell(dst.shells[0].id.clone()),
+                );
+                link(
+                    T::Face(src.faces[0].id.clone()),
+                    T::Face(dst.faces[0].id.clone()),
+                );
+                link(
+                    T::Loop(src.loops[0].id.clone()),
+                    T::Loop(dst.loops[0].id.clone()),
+                );
+                for (i, u) in cut.uses[op][side].iter().enumerate() {
+                    let RailKey::Authored(ref edge_ref) = u.rail else {
+                        continue;
+                    };
+                    let T::Edge(old_id) = &edge_ref.entity else {
+                        return Err(unsupported("missing authored edge lineage"));
+                    };
+                    let old = one(&src.edges, |e| &e.id == old_id)?;
+                    let new = one(&dst.edges, |e| e.id == rims[op][side][i])?;
+                    let co = one(&dst.coedges, |c| c.edge == new.id)?;
+                    let old_co = u
+                        .authored_coedge
+                        .as_ref()
+                        .ok_or_else(|| unsupported("missing authored use"))?;
+                    link(T::Edge(old.id.clone()), T::Edge(new.id.clone()));
+                    link(old_co.entity.clone(), T::Coedge(co.id.clone()));
+                    let (first, last) = if co.orientation == Orientation::Forward {
+                        (&new.start, &new.end)
+                    } else {
+                        (&new.end, &new.start)
+                    };
+                    for (t, v) in [(u.interval.start, first), (u.interval.end, last)] {
+                        let before = if t == 0. {
+                            &old.start
+                        } else if t == 1. {
+                            &old.end
+                        } else {
+                            continue;
+                        };
+                        link(T::Vertex(before.clone()), T::Vertex(v.clone()));
+                    }
+                }
+                // Entities with no antecedent: the actual intersection master,
+                // its directed use, and its two endpoints on this output sheet.
+                for t in dst
+                    .edges
+                    .iter()
+                    .map(|x| T::Edge(x.id.clone()))
+                    .chain(dst.coedges.iter().map(|x| T::Coedge(x.id.clone())))
+                    .chain(dst.vertices.iter().map(|x| T::Vertex(x.id.clone())))
+                {
+                    if !attributed.contains(&t) {
+                        evo.created.push(qualify(&dst.id, t));
+                    }
+                }
+            }
+            for (old, children) in descendants {
+                let from = qualify(&src.id, old);
+                let mut children = children
+                    .into_iter()
+                    .map(|(body, entity)| TopologyRef { body, entity });
+                if children.len() == 1 {
+                    let to = children
+                        .next()
+                        .ok_or_else(|| unsupported("empty trim lineage"))?;
+                    evo.preserved.push(PreservedTopology { from, to });
+                } else {
+                    evo.split.push(SplitTopology {
+                        from,
+                        into: children.collect(),
+                    });
+                }
+            }
+        }
+        Ok(evo)
+    }
+}
+#[cfg(test)]
+#[path = "trim_nurbs_owned_tests.rs"]
+mod trim_nurbs_owned_tests;

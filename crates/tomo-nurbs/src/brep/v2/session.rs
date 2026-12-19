@@ -14,6 +14,46 @@ use std::{
 };
 use tomo_geom::Vec3;
 
+fn checked_import_curve(curve: &Curve3D) -> Result<()> {
+    let invalid = |reason: &str| BrepV2Error::InvalidParameter {
+        field: "standalone import curve",
+        reason: reason.into(),
+    };
+    match curve {
+        Curve3D::Line { start, end } if distance(*start, *end)? > GEOMETRY_TOLERANCE => Ok(()),
+        Curve3D::Line { .. } => Err(invalid("collapsed or sub-tolerance line").into()),
+        Curve3D::NurbsCurve { curve } => {
+            if !(1..=32).contains(&curve.degree) || curve.control_points.len() > 65_536 {
+                return Err(invalid("unsupported degree or excessive control count").into());
+            }
+            curve.validate().map_err(|err| invalid(&err.to_string()))?;
+            if !(curve.knots[curve.knots.len() - 1] - curve.knots[0]).is_finite() {
+                return Err(invalid("non-finite knot span").into());
+            }
+            let origin = curve.control_points[0].pos;
+            let mut spans_distance = false;
+            for p in &curve.control_points {
+                spans_distance |= distance(origin, p.pos)? > GEOMETRY_TOLERANCE;
+                for coordinate in [p.pos.x, p.pos.y, p.pos.z] {
+                    let weighted = coordinate * p.weight;
+                    if !weighted.is_finite() || (coordinate != 0.0 && weighted == 0.0) {
+                        return Err(invalid("unrepresentable homogeneous coordinate").into());
+                    }
+                }
+            }
+            if !spans_distance {
+                return Err(invalid("collapsed or sub-tolerance control polygon").into());
+            }
+            Ok(())
+        }
+        _ => Err(BrepV2Error::UnsupportedGeometry {
+            operation: "standalone session import",
+            reason: "standalone session import currently supports lines and NURBS curves".into(),
+        }
+        .into()),
+    }
+}
+
 #[path = "session_boolean.rs"]
 mod session_boolean;
 
@@ -355,28 +395,58 @@ impl KernelSessionV2 {
         })
     }
 
+    /// Import verified exact bodies and standalone line/NURBS records in
+    /// one revision. Unsupported entity forms are rejected before any ID,
+    /// history row or preview state is changed.
+    pub fn import_entities_atomic_at(
+        &mut self,
+        expected_revision: u64,
+        entities: Vec<KernelEntityV2>,
+    ) -> Result<KernelReplyV2> {
+        self.check_revision(expected_revision)?;
+        let edit = self.prepare_entity_batch(entities.into_iter())?;
+        let revision = advance(self.revision)?;
+        let output = self.commit(edit, revision);
+        Ok(KernelReplyV2 {
+            base_revision: expected_revision,
+            revision,
+            output,
+        })
+    }
+
     fn prepare_body_batch(&self, bodies: Vec<BrepBodyV2>) -> Result<EntityEdit> {
-        if !(1..=MAX_IMPORT_BATCH_BODIES).contains(&bodies.len()) {
+        self.prepare_entity_batch(bodies.into_iter().map(|body| KernelEntityV2::Body { body }))
+    }
+
+    fn prepare_entity_batch(
+        &self,
+        entities: impl ExactSizeIterator<Item = KernelEntityV2>,
+    ) -> Result<EntityEdit> {
+        if !(1..=MAX_IMPORT_BATCH_BODIES).contains(&entities.len()) {
             return Err(BrepV2Error::InvalidParameter {
                 field: "batch",
-                reason: format!("expected 1 to {MAX_IMPORT_BATCH_BODIES} bodies"),
+                reason: format!("expected 1 to {MAX_IMPORT_BATCH_BODIES} entities"),
             }
             .into());
         }
-        let mut records = Vec::with_capacity(bodies.len());
+        let mut records = Vec::with_capacity(entities.len());
         let mut seen = BTreeSet::new();
-        for body in bodies {
-            let id = EntityIdV2::from(&body.id);
+        for entity in entities {
+            let id = entity.id();
             if !seen.insert(id.clone()) {
                 return Err(KernelSessionErrorV2::DuplicateEntity(id));
             }
-            // body_insert certifies the whole exact body and all retained IDs.
-            let edit = self
-                .body_insert(body)?
-                .ok_or_else(|| BrepV2Error::InvalidParameter {
-                    field: "batch",
-                    reason: "body does not create an entity".into(),
-                })?;
+            let edit = match entity {
+                KernelEntityV2::Body { body } => self.body_insert(body)?,
+                KernelEntityV2::Curve { ref curve, .. } => {
+                    checked_import_curve(curve)?;
+                    self.insert(entity)?
+                }
+            }
+            .ok_or_else(|| BrepV2Error::InvalidParameter {
+                field: "batch",
+                reason: "item does not create an entity".into(),
+            })?;
             records.extend(edit.records);
         }
         Ok(EntityEdit {
@@ -974,6 +1044,7 @@ mod history_checkpoint {
     };
 
     const SCHEMA: &str = "tomo.session-history/1";
+    const CURVE_SCHEMA: &str = "tomo.session-history/2";
 
     /// Struct derives also accept positional arrays. Check the format at each
     /// map boundary instead of round-tripping the archive through JSON Values.
@@ -1036,6 +1107,13 @@ mod history_checkpoint {
             id: EntityIdV2,
             start: [f64; 3],
             end: [f64; 3],
+        },
+        NurbsCurve {
+            id: EntityIdV2,
+            degree: usize,
+            knots: Vec<f64>,
+            controls: Vec<[f64; 4]>,
+            closed: bool,
         },
     }
 
@@ -1188,8 +1266,20 @@ mod history_checkpoint {
                     start: xyz(start),
                     end: xyz(end),
                 }),
-                // No other standalone curve can be created by this session
-                // version. A future producer must extend the archive explicitly.
+                KernelEntityV2::Curve {
+                    id,
+                    curve: Curve3D::NurbsCurve { curve },
+                } => Ok(Self::NurbsCurve {
+                    id: id.clone(),
+                    degree: curve.degree,
+                    knots: curve.knots.clone(),
+                    controls: curve
+                        .control_points
+                        .iter()
+                        .map(|p| [p.pos.x, p.pos.y, p.pos.z, p.weight])
+                        .collect(),
+                    closed: curve.closed,
+                }),
                 KernelEntityV2::Curve { .. } => Err(invalid("unsupported standalone curve")),
             }
         }
@@ -1215,6 +1305,28 @@ mod history_checkpoint {
                         id,
                         curve: Curve3D::Line { start, end },
                     }
+                }
+                Self::NurbsCurve {
+                    id,
+                    degree,
+                    knots,
+                    controls,
+                    closed,
+                } => {
+                    let curve = crate::curve::NurbsCurve::unchecked(
+                        degree,
+                        knots,
+                        controls
+                            .into_iter()
+                            .map(|[x, y, z, w]| {
+                                crate::curve::ControlPoint::new(Vec3::new(x, y, z), w)
+                            })
+                            .collect(),
+                        closed,
+                    );
+                    let curve = Curve3D::NurbsCurve { curve };
+                    checked_import_curve(&curve)?;
+                    KernelEntityV2::Curve { id, curve }
                 }
             };
             valid_id(&entity.id().0, "snapshot entity")?;
@@ -1259,7 +1371,15 @@ mod history_checkpoint {
                 .map(&mut intern)
                 .collect::<Result<_>>()?;
             serde_json::to_string(&Archive {
-                schema: SCHEMA.into(),
+                schema: if snapshots
+                    .iter()
+                    .any(|s| matches!(s.0, Snapshot::NurbsCurve { .. }))
+                {
+                    CURVE_SCHEMA
+                } else {
+                    SCHEMA
+                }
+                .into(),
                 revision: self.revision,
                 cursor: self.undo.len(),
                 snapshots,
@@ -1279,7 +1399,18 @@ mod history_checkpoint {
             let mut session = Self::new(new_session)?;
             let Named(archive): Named<Archive> =
                 serde_json::from_str(src).map_err(BrepV2Error::from)?;
-            check(archive.schema == SCHEMA, "unsupported schema")?;
+            check(
+                archive.schema == SCHEMA || archive.schema == CURVE_SCHEMA,
+                "unsupported schema",
+            )?;
+            check(
+                (archive.schema == CURVE_SCHEMA)
+                    == archive
+                        .snapshots
+                        .iter()
+                        .any(|s| matches!(s.0, Snapshot::NurbsCurve { .. })),
+                "standalone NURBS checkpoint schema mismatch",
+            )?;
             let count = archive.edits.len();
             check(archive.cursor <= count, "cursor out of bounds")?;
             let min_revision = (count as u64)
