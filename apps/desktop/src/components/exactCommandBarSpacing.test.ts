@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { shouldSeparateExactArgumentDraft } from "./CommandBar";
+import { exactArgumentDraftHint, shouldSeparateExactArgumentDraft } from "./CommandBar";
 
 const exact = { authority: "exactV2" } as const;
 const ordinary = { authority: "ordinary" } as const;
@@ -28,4 +28,17 @@ describe("Space in exact command argument drafts", () => {
     "leaves existing command/interactive/macro handling in charge of %s",
     draft => expect(shouldSeparateExactArgumentDraft(draft, exact)).toBe(false),
   );
+});
+
+
+describe("exact toolbar drafts show parameter instructions before submission", () => {
+  it.each([
+    ["Polyline", "Points=x,y,z|x,y,z"], ["Rectangle", "Width= Height="],
+    ["Circle", "Radius="], ["Arc", "Start=degrees"], ["NurbsCurve", "Controls=x,y,z,w"],
+  ])("shows the exact %s grammar only on the exact draft route", (name, grammar) => {
+    expect(exactArgumentDraftHint(name+" ",exact)).toContain(grammar);
+    expect(exactArgumentDraftHint(name+" ",ordinary)).toBeUndefined();
+    expect(exactArgumentDraftHint(name+" ",exact,undefined,true)).toBeUndefined();
+    expect(exactArgumentDraftHint(name,exact)).toBeUndefined();
+  });
 });

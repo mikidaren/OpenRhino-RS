@@ -300,7 +300,9 @@ describe("minted exact subobject commands in App",()=>{
   });
   it("mints picks at the bound display resolver and forwards the owner-specific catalog to the command bar",()=>{
     expect(source).toContain("...binding,...bindExactSubobjectEditV2(binding,exactV2.current)");
-    expect(source.match(/exactAuthority=\{exactV2\.locked\(\)\|\|exactEligible\(\)\}/g)).toHaveLength(2);
+    expect(source.match(/exactAuthority=\{exactV2\.locked\(\)\|\|interactionProfile===\"rhino\"&&exactEligible\(\)\}/g)).toHaveLength(2);
+    expect(source).toContain('isExactCurveV2(name)&&(locked||viewportInteractionProfile()==="rhino"&&exactEligible())');
+    expect(source).toContain('exactV2.locked()||!sketchup&&exactEligible()');
     expect(source).toContain('customAliases,catalog);');
     expect(commandBarSource).toContain("customAliases, catalog)");
   });
