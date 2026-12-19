@@ -10,14 +10,14 @@ fn reverse(sense: Orientation) -> Orientation {
     }
 }
 
-/// Reverse the actual directed boundary of one selected six-face box shell.
+/// Reverse the actual directed boundary of one selected closed planar shell.
 ///
 /// Native V2 faces point into the cavity. A STEP ORIENTED_CLOSED_SHELL with
 /// orientation FALSE instead references an ordinary (outward) CLOSED_SHELL.
 /// The same involution translates each way; the caller resolves the void
 /// role and checks all geometry, and keeps this outward view out of public V2.
 /// There is no rotation of loop starts, parameter remapping, or arithmetic.
-pub(super) fn orient_void_shell_for_step(body: &mut BrepBodyV2, void: &ShellId) -> R<()> {
+pub(super) fn orient_planar_void(body: &mut BrepBodyV2, void: &ShellId, convex: bool) -> R<()> {
     use super::ShellKind;
 
     // Prepare the whole edit first. In particular, stale/duplicated
@@ -26,7 +26,14 @@ pub(super) fn orient_void_shell_for_step(body: &mut BrepBodyV2, void: &ShellId) 
         let invalid = || err("invalid planar box cavity ownership for STEP orientation");
         let mut owners = body.shells.iter().filter(|shell| &shell.id == void);
         let shell = owners.next().ok_or_else(invalid)?;
-        if owners.next().is_some() || shell.kind != ShellKind::Void || shell.faces.len() != 6 {
+        if owners.next().is_some()
+            || shell.kind != ShellKind::Void
+            || (if convex {
+                !(4..=64).contains(&shell.faces.len())
+            } else {
+                shell.faces.len() != 6
+            })
+        {
             return Err(invalid());
         }
         macro_rules! index {
@@ -63,7 +70,13 @@ pub(super) fn orient_void_shell_for_step(body: &mut BrepBodyV2, void: &ShellId) 
             let lid = face.outer_loop.as_ref().ok_or_else(invalid)?;
             let l = *loop_index.get(lid).ok_or_else(invalid)?;
             let ring = &body.loops[l];
-            if !loops.insert(l) || ring.coedges.len() != 4 {
+            if !loops.insert(l)
+                || (if convex {
+                    !(3..=64).contains(&ring.coedges.len())
+                } else {
+                    ring.coedges.len() != 4
+                })
+            {
                 return Err(invalid());
             }
             for id in &ring.coedges {
@@ -122,7 +135,7 @@ pub(super) fn orient_void_shell_for_step(body: &mut BrepBodyV2, void: &ShellId) 
             return Err(invalid());
         }
 
-        if edges.len() != 12 {
+        if (!convex && edges.len() != 12) || edges.len() * 2 != changes.len() {
             return Err(invalid());
         }
         for &i in changes.keys() {
@@ -192,7 +205,7 @@ mod tests {
         let fixture_bits = serde_json::to_vec(&body).unwrap();
         let id = body.shells[0].id.clone();
 
-        orient_void_shell_for_step(&mut body, &id).unwrap();
+        orient_planar_void(&mut body, &id, false).unwrap();
         assert_eq!(body.shells, originally_outward.shells);
         assert_eq!(body.edges, originally_outward.edges);
         assert_eq!(body.vertices, originally_outward.vertices);
@@ -277,7 +290,7 @@ mod tests {
             assert_eq!(first_start, previous_end);
         }
 
-        orient_void_shell_for_step(&mut body, &id).unwrap();
+        orient_planar_void(&mut body, &id, false).unwrap();
         assert_eq!(body, originally_outward);
         assert_eq!(serde_json::to_vec(&body).unwrap(), fixture_bits);
     }
@@ -308,7 +321,7 @@ mod tests {
             }
             let before = serde_json::to_vec(&body).unwrap();
             assert!(matches!(
-                orient_void_shell_for_step(&mut body, &id),
+                orient_planar_void(&mut body, &id, false),
                 Err(crate::brep::v2::BrepV2Error::UnsupportedInterchange(_)),
             ));
             assert_eq!(serde_json::to_vec(&body).unwrap(), before);

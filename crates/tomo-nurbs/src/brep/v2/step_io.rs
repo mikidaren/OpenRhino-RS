@@ -15,6 +15,8 @@ use tomo_geom::{Plane, Vec3};
 mod affine_mm;
 #[path = "step_affine_sheet.rs"]
 mod affine_sheet;
+#[path = "step_convex_shell.rs"]
+mod convex_void;
 #[path = "step_revolution.rs"]
 mod revolution;
 #[path = "step_sealed_box_void_writer.rs"]
@@ -828,12 +830,20 @@ fn trim(s: &Surface3D, e: &Edge, o: Orientation, face: Orientation) -> R<PCurve2
             },
             Curve3D::Circle { frame: c, .. },
         ) => {
-            check(
-                c.x_axis == frame.x_axis && c.y_axis == frame.y_axis,
-                "noncanonical axial ring",
-            )?;
             let h = (c.origin - frame.origin).dot(frame.normal);
-            Ok(directed([e.domain.min, h], [e.domain.max, h]))
+            if c.x_axis == frame.x_axis && c.y_axis == frame.y_axis {
+                Ok(directed([e.domain.min, h], [e.domain.max, h]))
+            } else if matches!(s, Surface3D::Cone { .. })
+                && c.x_axis == frame.x_axis
+                && c.y_axis == -frame.y_axis
+                && c.normal == -frame.normal
+                && e.domain.min == 0.
+                && e.domain.max == TURN
+            {
+                Ok(directed([TURN, h], [0., h]))
+            } else {
+                Err(err("noncanonical axial ring"))
+            }
         }
         (
             Surface3D::Sphere { frame, radius },
@@ -2306,7 +2316,16 @@ pub fn read_step(text: &str) -> R<BrepBodyV2> {
     let closed_ridge = !open && !panels.is_empty();
     let mut closed_panel_uses: HashMap<u64, Vec<u64>> = HashMap::new();
     let mut strip_seams = BTreeSet::new();
-    let wedge = sweep_count == 1 && !open && shell_faces.len() == 5;
+    // A single swept patch is only a dispatch hint; non-legacy shells
+    // must prove complete tangent/rail ownership after decoding.
+    let edge_round = sweep_count == 1
+        && !open
+        && shell_faces.len() > 5
+        && shell_faces.iter().all(|&fi| {
+            d.args(fi, "ADVANCED_FACE", 4)
+                .is_ok_and(|f| f[1].refs().is_ok_and(|bounds| bounds.len() == 1))
+        });
+    let wedge = sweep_count == 1 && !open && (shell_faces.len() == 5 || edge_round);
     // A count is only a dispatch hint. After geometry validation, certify
     // every independently paired bore and its cap-loop/rail ownership.
     let max_sweep_faces = 2 * super::step_round_void_cert::MAX_ROUND_VOID_HOLES;
@@ -2914,7 +2933,17 @@ pub fn read_step(text: &str) -> R<BrepBodyV2> {
                         reverse_basis,
                     }] = pcs.as_slice()
                     {
-                        let value = if *reverse_basis {
+                        let value = if edge_round {
+                            let (pc, reflection) = super::fillet::step_fillet_cert::end_chart(
+                                e,
+                                &surface,
+                                orientation,
+                            )
+                            .ok_or_else(|| err("incompatible planar chart for a bounded round"))?;
+                            check(matches!(&pc,PCurve2D::Arc{center:k,radius:r,angles:a,..} if k==center && r==radius && a==angles) && reflection==*reverse_basis,
+                                  "round pcurve center, radius, phase or directed basis disagrees with the master")?;
+                            pc
+                        } else if *reverse_basis {
                             check(
                                 charted_void && !capsule,
                                 "reversed planar arc outside a certified opening",
@@ -3271,8 +3300,12 @@ pub fn read_step(text: &str) -> R<BrepBodyV2> {
     // Convert all lengths to body-local metres before certifying ownership,
     // orientation and volume. An exchange file is never a trusted solid.
     if let Some((id, profile)) = flipped {
-        void_orientation::orient_void_shell_for_step(&mut body, &id)?;
+        let convex = matches!(profile, sealed_box_void_plan::SealedVoidProfile::Convex);
+        void_orientation::orient_planar_void(&mut body, &id, convex)?;
         match profile {
+            sealed_box_void_plan::SealedVoidProfile::Convex => {
+                convex_void::certify_native(&body)?;
+            }
             sealed_box_void_plan::SealedVoidProfile::Rectangular => {
                 sealed_box_void_writer::certify_native_box_void(&body)?;
             }
@@ -3282,6 +3315,12 @@ pub fn read_step(text: &str) -> R<BrepBodyV2> {
         }
     } else {
         super::validate::validate(&body, 1e-9)?;
+    }
+    if edge_round {
+        check(
+            super::fillet::step_fillet_cert::certified_normal_round(&body),
+            "invalid round tangency, rail or cap ownership",
+        )?;
     }
     if round_void {
         check(
@@ -3539,7 +3578,14 @@ fn encode_step(body: &BrepBodyV2, schema: StepSchema) -> R<String> {
         return charted_solid::write(body, schema);
     }
 
-    let void_plan = if sealed_u_void_writer::candidate(body) {
+    let void_plan = if convex_void::candidate(body) {
+        // Oblique convex solids can have the same topology counts as a legacy
+        // cardinal profile. Select the support-based route before that gate.
+        Some(sealed_box_void_writer::WriterPlan::from_certified_body(
+            body,
+            convex_void::certify_native(body)?,
+        )?)
+    } else if sealed_u_void_writer::candidate(body) {
         Some(sealed_u_void_writer::prepare(body)?)
     } else if body.shells.len() == 2 {
         Some(sealed_box_void_writer::WriterPlan::prepare(body)?)
@@ -3608,7 +3654,11 @@ fn encode_step(body: &BrepBodyV2, schema: StepSchema) -> R<String> {
             "solid is outside the certified capsule profile",
         )?;
     }
-    let swept_solid = wedge || half_turn || rounded_void || capsule;
+    let edge_round = !open
+        && swept == 1
+        && body.faces.len() > 5
+        && super::fillet::step_fillet_cert::certified_normal_round(body);
+    let swept_solid = wedge || edge_round || half_turn || rounded_void || capsule;
     if !((swept == 0 && (!has_arc || (open && body.faces.len() == 1))) || (swept_solid && has_arc))
     {
         return Err(err(format!(
@@ -3773,9 +3823,30 @@ fn encode_step(body: &BrepBodyV2, schema: StepSchema) -> R<String> {
                                 "finite edge is missing its authored circular chart trim",
                             ));
                         };
-                        let reflected = (half_turn && hole_principal(e.domain).is_some())
+                        let chart = if edge_round {
+                            Some(
+                                super::fillet::step_fillet_cert::end_chart(
+                                    e,
+                                    &f.surface,
+                                    c.orientation,
+                                )
+                                .ok_or_else(|| {
+                                    err("round planar pcurve has no certified directed lift")
+                                })?,
+                            )
+                        } else {
+                            None
+                        };
+                        let reflected = chart.as_ref().is_some_and(|(_, r)| *r)
+                            || (half_turn && hole_principal(e.domain).is_some())
                             || (rounded_void && e.domain.min < 0.);
-                        let expected = if reflected {
+                        let expected = if let Some((pc, _)) = chart {
+                            check(
+                                matches!(&pc,PCurve2D::Arc{center:k,radius:r,angles:a,..} if *k==center && *r==radius && *a==angles),
+                                "round chart differs from its master arc",
+                            )?;
+                            pc
+                        } else if reflected {
                             reflected_void_cap_trim(
                                 center,
                                 radius,

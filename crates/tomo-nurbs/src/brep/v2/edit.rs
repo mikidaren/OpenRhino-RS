@@ -22,19 +22,19 @@ pub struct EditedBody {
     pub evolution: TopologyEvolution,
 }
 
-fn unsupported(operation: &'static str, reason: &str) -> BrepV2Error {
+pub(super) fn unsupported(operation: &'static str, reason: &str) -> BrepV2Error {
     BrepV2Error::UnsupportedGeometry {
         operation,
         reason: reason.into(),
     }
 }
-fn unstable(operation: &'static str, reason: &str) -> BrepV2Error {
+pub(super) fn unstable(operation: &'static str, reason: &str) -> BrepV2Error {
     BrepV2Error::UnsupportedDegeneracy {
         operation,
         reason: reason.into(),
     }
 }
-fn parameter(field: &'static str, reason: &str) -> BrepV2Error {
+pub(super) fn parameter(field: &'static str, reason: &str) -> BrepV2Error {
     BrepV2Error::InvalidParameter {
         field,
         reason: reason.into(),
@@ -70,13 +70,13 @@ fn dot_matches(a: Vec3, b: Vec3, want: f64, t: f64) -> bool {
         (residual.next_up() + (16. * f64::EPSILON * scale + f64::MIN_POSITIVE).next_up()).next_up();
     bound.is_finite() && bound <= t
 }
-fn frame(face: &Face, op: &'static str) -> R<Plane> {
+pub(super) fn frame(face: &Face, op: &'static str) -> R<Plane> {
     match face.surface {
         Surface3D::Plane { frame } => Ok(frame),
         _ => Err(unsupported(op, "requires planar face supports")),
     }
 }
-fn normal(face: &Face, op: &'static str) -> R<Vec3> {
+pub(super) fn normal(face: &Face, op: &'static str) -> R<Vec3> {
     let n = frame(face, op)?.normal;
     Ok(if face.orientation == Orientation::Forward {
         n
@@ -84,7 +84,7 @@ fn normal(face: &Face, op: &'static str) -> R<Vec3> {
         -n
     })
 }
-fn check_distance(distance: f64, tolerance: f64) -> R<()> {
+pub(super) fn check_distance(distance: f64, tolerance: f64) -> R<()> {
     if !distance.is_finite() || distance.abs() <= tolerance {
         return Err(parameter(
             "distance",
@@ -94,18 +94,18 @@ fn check_distance(distance: f64, tolerance: f64) -> R<()> {
     Ok(())
 }
 
-struct Graph {
+pub(super) struct Graph {
     faces: BTreeMap<FaceId, usize>,
     edges: BTreeMap<EdgeId, usize>,
     loops: BTreeMap<LoopId, usize>,
     coedges: BTreeMap<CoedgeId, usize>,
     vertices: BTreeMap<VertexId, usize>,
-    vertex_faces: BTreeMap<VertexId, BTreeSet<FaceId>>,
+    pub(super) vertex_faces: BTreeMap<VertexId, BTreeSet<FaceId>>,
     edge_faces: BTreeMap<EdgeId, BTreeSet<FaceId>>,
 }
 
 impl Graph {
-    fn build(body: &BrepBodyV2, tolerance: f64) -> R<Self> {
+    pub(super) fn build(body: &BrepBodyV2, tolerance: f64) -> R<Self> {
         super::validate::validate(body, tolerance)?;
         macro_rules! indices {
             ($field:ident) => {
@@ -162,7 +162,7 @@ impl Graph {
             .ok_or_else(|| BrepV2Error::MissingReference(TopologyId::Edge(id.clone())))
     }
 
-    fn require_planar_closed(&self, body: &BrepBodyV2, op: &'static str) -> R<()> {
+    pub(super) fn require_planar_closed(&self, body: &BrepBodyV2, op: &'static str) -> R<()> {
         if !matches!(body.shells.as_slice(), [s] if s.kind == ShellKind::Outer)
             || body
                 .faces
@@ -186,7 +186,7 @@ impl Graph {
     }
 }
 
-fn same_ids(body: &BrepBodyV2) -> TopologyEvolution {
+pub(super) fn same_ids(body: &BrepBodyV2) -> TopologyEvolution {
     let mut ids = vec![TopologyId::Body(body.id.clone())];
     macro_rules! add {
         ($field:ident, $kind:ident) => {
@@ -263,7 +263,7 @@ fn projected(frame: Plane, p: Vec3, tolerance: f64, op: &'static str) -> R<[f64;
     Ok(uv)
 }
 
-fn displaced_supports(
+pub(super) fn displaced_supports(
     original: &BrepBodyV2,
     graph: &Graph,
     shifts: &BTreeMap<FaceId, f64>,
