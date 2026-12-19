@@ -18,6 +18,7 @@
  */
 import type { EvaluationBackend } from "../core/blueprint/evaluationRuntime";
 import { workerBackend } from "../core/blueprint/workerBackend";
+import {createExactBlueprintEvaluatorV2} from "../core/blueprint/exactBlueprintBackendV2";
 import { invoke } from "@tauri-apps/api/core";
 import type {
   BlueprintGraph,
@@ -49,21 +50,6 @@ function loadCadIoR6(): Promise<typeof import("../core/geometry/cadIoR6")> {
   }
   return cadIoR6Promise;
 }
-/*
- * Q-6B: `localEval` (the pure-TS blueprint evaluator) is large and pulls
- * `v9Eval` → `gapFillR67/R68` with it, so it must not sit in the entry
- * chunk. `evaluateBlueprint` is already async, so the evaluator module
- * is loaded on first browser-side evaluation and cached thereafter.
- */
-let localEvalPromise: Promise<typeof import("../core/blueprint/localEval")> | null = null;
-
-function loadLocalEval(): Promise<typeof import("../core/blueprint/localEval")> {
-  if (!localEvalPromise) {
-    localEvalPromise = import("../core/blueprint/localEval");
-  }
-  return localEvalPromise;
-}
-
 /*
  * Q-6B follow-up: the blueprint catalog is only needed for browser-fallback
  * work (the Tauri runtime answers via Rust), so it is dynamic-imported on
@@ -117,18 +103,25 @@ export async function getPresets(): Promise<BlueprintGraph[]> {
   return buildPresets();
 }
 
+const nativeBlueprintEvaluator = createExactBlueprintEvaluatorV2({
+  catalog:()=>invoke<string>("exact_blueprint_body_ports_v2"),
+  evaluate:request=>invoke<string>("evaluate_exact_blueprint_v2",{request}),
+});
+let blueprintWasm:Promise<typeof import("tomo-body-wasm")>|undefined;
+const openBlueprintWasm=()=>blueprintWasm??=import("tomo-body-wasm").then(async wasm=>{await wasm.default();return wasm;});
+const webBlueprintEvaluator = createExactBlueprintEvaluatorV2({
+  async catalog(){return (await openBlueprintWasm()).exact_blueprint_body_ports_v2();},
+  async evaluate(request){return (await openBlueprintWasm()).evaluate_exact_blueprint_v2(request);},
+});
+
 export async function evaluateBlueprint(graph: BlueprintGraph): Promise<EvaluationResult> {
-  if (isTauriRuntime()) {
-    return invoke<EvaluationResult>("evaluate_blueprint", { graph });
-  }
-  const { evaluateGraphLocal } = await loadLocalEval();
-  return evaluateGraphLocal(graph);
+  return isTauriRuntime()?nativeBlueprintEvaluator(graph):webBlueprintEvaluator(graph);
 }
 
-/** App builds use an isolated browser worker. Tauri keeps its native IPC path. */
+/** Web worker transport retries the same exact Rust evaluator on worker failure. */
 export function createEvaluationBackend(): EvaluationBackend {
-  if (isTauriRuntime()) return { evaluate: evaluateBlueprint, dispose() {} };
-  return workerBackend(evaluateBlueprint);
+  if (isTauriRuntime()) return { evaluate: nativeBlueprintEvaluator, dispose() {} };
+  return workerBackend(webBlueprintEvaluator);
 }
 
 export async function exportStep(

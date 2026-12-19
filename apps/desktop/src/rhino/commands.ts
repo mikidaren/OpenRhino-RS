@@ -3219,6 +3219,14 @@ const distance = exactOption("Distance", "number");
 const turn = [exactOption("Angle", "number"), center, axis];
 type ExactCommandDetails = Pick<RhinoCommandSpec, "summary" | "prompt" | "options"> & { extraAliases?: string[] };
 const exactDetails: ReadonlyMap<string, ExactCommandDetails> = new Map<string, ExactCommandDetails>([
+  ["FilletEdge",{summary:"Round one selected exact edge",prompt:"FilletEdge — select an exact edge and enter Radius=.",options:[exactOption("Radius","number")]}],
+  ["ChamferEdge",{summary:"Bevel one selected exact edge",prompt:"ChamferEdge — select an exact edge and enter Distance=.",options:[exactOption("Distance","number")]}],
+  ["Shell",{summary:"Shell a selected exact body or open selected exact faces",prompt:"Shell — select a body or face, enter Thickness= [Boundary=Closed|Open].",options:[exactOption("Thickness","number"),exactOption("Boundary","string")]}],
+  ["Angle",{summary:"Measure two world directions in the exact Rust session",
+    prompt:"Angle — From1=x,y,z To1=x,y,z From2=x,y,z To2=x,y,z (world metres).",
+    options:["From1","To1","From2","To2"].map(key=>exactOption(key,"vec3"))}],
+  ["Length",{summary:"Measure a selected supported exact curve in Rust",
+    prompt:"Length — select one supported standalone exact curve. No sampled approximation.",options:[]}],
   ["Polyline",{summary:'Author an exact planar or spatial polyline',prompt:"Polyline — Points=x,y,z|x,y,z [Closed=true|false].",options:[exactOption("Points","string"),exactOption("Closed","bool")]}],
   ["Rectangle",{summary:'Create an exact rectangle on the construction plane',prompt:"Rectangle — Width= Height= [Origin=x,y,z].",options:[exactOption("Width","number"),exactOption("Height","number"),exactOption("Origin","vec3")]}],
   ["Circle",{summary:'Create an exact analytic circle',prompt:"Circle — Radius= [Center=x,y,z].",options:[exactOption("Radius","number"),exactOption("Center","vec3")]}],
@@ -3301,6 +3309,14 @@ const exactCutOpening = c({
   prompt:"CutOpening — Ctrl+Shift pick the outer and inner faces in order. Enter Angle=min,max (radians) Sweep=min,max (normalized).",
   options:[exactOption("Angle","string"),exactOption("Sweep","string")],
 });
+const exactOffsetSolid=c({name:"OffsetSolid",aliases:[],category:"Solid",
+  summary:"Offset one selected exact solid",prompt:"OffsetSolid — select a body and enter signed Distance=.",
+  options:[exactOption("Distance","number")]});
+const exactMassProperties = c({
+  name:"MassProperties", aliases:[], category:"Analysis",
+  summary:"Read the Rust-certified area, volume, centroid and bounds of one exact body",
+  prompt:"MassProperties — select one whole exact body, then run without arguments.",
+});
 const exactCurveCommands = [
   c({name:"NurbsCurve",aliases:[],category:"Curve",summary:"Create an exact weighted spline",prompt:"NurbsCurve — Degree= Knots=… Controls=x,y,z,w|… [Closed=true|false].",options:[exactOption("Degree","number"),exactOption("Knots","string"),exactOption("Controls","string"),exactOption("Closed","bool")]}),
   c({name:"Offset2D",aliases:[],category:"Curve",summary:"Offset one exact planar curve",prompt:"Offset2D — Distance= (signed), then click the curve.",options:[exactOption("Distance","number")]}),
@@ -3318,7 +3334,7 @@ export function rhinoCommandCatalog(context?: RhinoCommandContext): readonly Rhi
     const { extraAliases, ...copy } = details;
     return { ...spec, ...copy, options: details.options, interactive: undefined,
       aliases: extraAliases ? [...spec.aliases, ...extraAliases] : spec.aliases };
-  }), exactOffsetFace, exactCutOpening, ...exactCurveCommands];
+  }), exactOffsetFace, exactCutOpening, exactMassProperties, exactOffsetSolid, ...exactCurveCommands];
 }
 
 function normalizeToken(token: string): string {

@@ -1,10 +1,10 @@
 import { invoke } from "@tauri-apps/api/core";
 
 type NativeInvoke = (command: string, args: { request: string }) => Promise<unknown>;
-const operations = ["open", "stage_open", "read", "execute", "extrude_profile", "loft_sections", "planar_srf", "prepare_surface_feature", "checkpoint", "close"] as const;
+const operations = ["open", "stage_open", "read", "execute", "extrude_profile", "loft_sections", "planar_srf", "prepare_surface_feature", "measure_angle", "measure_curve_length", "bake_blueprint_exact", "checkpoint", "close"] as const;
 type Operation = typeof operations[number];
 const opensDocument = (op: Operation) => op === "open" || op === "stage_open";
-const executesCommand = (op: Operation) => op === "execute" || op === "extrude_profile" || op === "loft_sections" || op === "planar_srf";
+const executesCommand = (op: Operation) => op === "execute" || op === "extrude_profile" || op === "loft_sections" || op === "planar_srf" || op === "bake_blueprint_exact";
 type Header = { documentId: string; op: Operation; expectedRevision?: number };
 type Fault = "invalidRequest" | "invalidReply" | "staleRevision" | "busy" | "cancelled" |
   "timedOut" | "kernelUnavailable" | "documentQuarantined" | "documentNotOpen" | "documentAlreadyOpen";
@@ -76,7 +76,7 @@ export function createKernelSessionV2Client(options: ClientOptions = {}) {
       // The staged incarnation restores the revision from Rust, not from the caller.
       if (!opensDocument(h.op) && r.revision !== expected &&
           (!executesCommand(h.op) || r.revision !== expected + 1)) return false;
-      if (h.op === "planar_srf" && r.revision !== expected + 1) return false;
+      if ((h.op === "planar_srf" || h.op === "bake_blueprint_exact") && r.revision !== expected + 1) return false;
       if (executesCommand(h.op) && (r.result.reply?.base_revision !== expected ||
           r.result.reply?.revision !== r.revision)) return false;
       if (h.op === "prepare_surface_feature" && (!["revolve","sweep1","sweep2"].includes(r.result.command?.type) ||

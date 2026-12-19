@@ -114,5 +114,11 @@ export function bindExactSubobjectEditV2(
       type:"move_edge",target:{body:cache.bodyId,edge:pick.id},local_displacement:local,
     }};
   }
-  return {resolve,prepare};
+  const owns=(pick:KernelDisplayPickV2)=>{
+    const proof=picked.get(pick),live=active();
+    return !!proof&&!!live&&view.caches.includes(proof.cache)&&pick.bodyId===proof.cache.bodyId&&
+      pick.documentId===live.documentId&&pick.revision===live.revision&&
+      pick.kind===proof.authored.kind&&pick.id===proof.authored.id;
+  };
+  return {resolve,prepare,owns};
 }

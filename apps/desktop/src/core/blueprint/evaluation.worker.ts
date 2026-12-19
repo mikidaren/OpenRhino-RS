@@ -1,12 +1,20 @@
+import init,{evaluate_exact_blueprint_v2,exact_blueprint_body_ports_v2} from "tomo-body-wasm";
 import type { BlueprintGraph } from "../../types/blueprint";
-import { evaluateGraphLocal } from "./localEval";
 import type { EvaluationReply } from "./workerBackend";
+import {createExactBlueprintEvaluatorV2} from "./exactBlueprintBackendV2";
 
-// Dedicated worker, one graph per message. No renderer or project state.
-self.onmessage = ({ data }: MessageEvent<BlueprintGraph>) => {
+let ready:Promise<unknown>|undefined;
+const start=()=>ready??=init();
+const evaluate=createExactBlueprintEvaluatorV2({
+  async catalog(){await start();return exact_blueprint_body_ports_v2();},
+  async evaluate(input){await start();return evaluate_exact_blueprint_v2(input);},
+});
+
+// Stateless Rust evaluation in an isolated Worker: no renderer or project state.
+self.onmessage = async ({ data }: MessageEvent<BlueprintGraph>) => {
   let reply: EvaluationReply;
   try {
-    reply = { result: evaluateGraphLocal(data) };
+    reply = { result: await evaluate(data) };
   } catch (error) {
     reply = { error: error instanceof Error ? error.message : String(error) };
   }

@@ -1,5 +1,5 @@
 import {describe,expect,it} from "vitest";
-import {decodeExactMeasurementV2,prepareExactMeasurementV2} from "./exactMeasurementV2";
+import {decodeExactMeasurementV2,exactAngleInputV2,prepareExactMeasurementV2} from "./exactMeasurementV2";
 
 const lease={documentId:"measure",revision:7};
 const body={kind:"body",entityId:"box",metric:"volume"} as const;
@@ -40,4 +40,31 @@ describe("exact measurement v2 read contract",()=>{
     expect(prepareExactMeasurementV2(lease,{kind:"distance",start:vec(Infinity,0,0),end:vec(1,0,0)})).toBeUndefined();
     expect(prepareExactMeasurementV2(lease,{...body,entityId:"bad\u0000name"})).toBeUndefined();
   });
+});
+
+describe("native curve length and four-point angle are read-only wire operations",()=>{
+  const wire=(op:string, fields:object)=>({ok:true,protocolVersion:2,documentId:"measure",revision:7,result:{op,...fields}});
+  it("pins the curve ID and rejects wrong, stale, and invalid length receipts",()=>{
+    const q=prepareExactMeasurementV2(lease,{kind:"length",entityId:"picked"})!;
+    expect(JSON.parse(q.request)).toEqual({protocolVersion:2,documentId:"measure",expectedRevision:7,op:"measure_curve_length",entityId:"picked"});
+    expect(decodeExactMeasurementV2(q,wire("measure_curve_length",{entityId:"picked",metres:5}),lease)).toEqual({kind:"length",metres:5});
+    expect(decodeExactMeasurementV2(q,wire("measure_curve_length",{entityId:"other",metres:5}),lease)).toBeUndefined();
+    expect(decodeExactMeasurementV2(q,wire("measure_curve_length",{entityId:"picked",metres:0}),lease)).toBeUndefined();
+    expect(decodeExactMeasurementV2(q,wire("measure_curve_length",{entityId:"picked",metres:5}),{...lease,revision:8})).toBeUndefined();
+  });
+  it("represents an angle using only four authored SI points and validates returned radians",()=>{
+    const points={from1:vec(0,0,0),to1:vec(1,0,0),from2:vec(1,2,3),to2:vec(1,3,3)};
+    const q=prepareExactMeasurementV2(lease,{kind:"angle",...points})!;
+    expect(JSON.parse(q.request)).toEqual({protocolVersion:2,documentId:"measure",expectedRevision:7,op:"measure_angle",...points});
+    expect(decodeExactMeasurementV2(q,wire("measure_angle",{radians:Math.PI/2,degrees:90}),lease)).toEqual({kind:"angle",radians:Math.PI/2,degrees:90});
+    expect(decodeExactMeasurementV2(q,wire("measure_angle",{radians:Math.PI/2,degrees:120}),lease)).toBeUndefined();
+    expect(prepareExactMeasurementV2(lease,{kind:"angle",...points,to1:vec(0,Infinity,0)})).toBeUndefined();
+  });
+});
+
+it("accepts four distinct world-angle fields and never calculates in the parser",()=>{
+  expect(exactAngleInputV2("To1=1000mm,0,0 from2=0,0,0 to2=0,3,0 from1=0,0,0")).toEqual(
+    {kind:"angle",from1:vec(0,0,0),to1:vec(1,0,0),from2:vec(0,0,0),to2:vec(0,3,0)});
+  expect(exactAngleInputV2("From1=0,0,0 To1=1,0,0 From2=0,0,0 From1=0,1,0")).toBeUndefined();
+  expect(exactAngleInputV2("From1=0,0,0 To1=1,0,0 From2=0,0,0 To2=0,1,0 Extra=7")).toBeUndefined();
 });

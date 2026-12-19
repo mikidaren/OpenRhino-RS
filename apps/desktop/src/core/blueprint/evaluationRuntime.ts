@@ -41,7 +41,7 @@ export function sameEvaluationInputs(a: BlueprintGraph, b: BlueprintGraph): bool
  */
 export class EvaluationRuntime {
   private revision = 0;
-  private published?: import("./bakeOwnership").CurrentEvaluation;
+  private published?: import("./bakeOwnership").CurrentEvaluation & {graph:BlueprintGraph};
   get currentEvaluation() { return this.published ?? null; }
 
   private active?: Job;
@@ -166,7 +166,7 @@ export class EvaluationRuntime {
       if (outcome.state === "ready" && sameEvaluationInputs(job.graph,this.graph)) {
         // A successful sample of the final inputs already satisfies the idle build.
         if (job.sample) this.clearTimer();
-        this.published = {result:outcome.result,revision:++this.revision};
+        this.published = {result:outcome.result,revision:++this.revision,graph:job.graph};
       }
       job.finish(outcome);
       this.publish(outcome, job.graph);

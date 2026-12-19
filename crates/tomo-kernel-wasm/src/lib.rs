@@ -54,3 +54,30 @@ pub fn session_command_v2(input: &str) -> String {
         session_v2::run_session_command_v2(&mut session.borrow_mut(), input)
     })
 }
+
+
+mod blueprint_exact_v2;
+
+/// Stateless exact Blueprint display projection. Both product hosts call the
+/// same Rust evaluator; this endpoint has no document write capability.
+#[cfg_attr(target_arch = "wasm32", wasm_bindgen::prelude::wasm_bindgen)]
+pub fn evaluate_exact_blueprint_v2(request: &str) -> String {
+    session_v2::evaluate_blueprint_display_v2(request)
+}
+
+/// Declared body output pins from the same catalogue on both hosts.
+#[cfg_attr(target_arch = "wasm32", wasm_bindgen::prelude::wasm_bindgen)]
+pub fn exact_blueprint_body_ports_v2() -> String {
+    use tomo_blueprint::PinType;
+    let ports: std::collections::BTreeMap<_, Vec<_>> = tomo_blueprint::node_catalog()
+        .into_iter()
+        .filter_map(|spec| {
+            let out: Vec<_> = spec.outputs.into_iter()
+                .filter(|p| matches!(p.pin_type, PinType::Geometry | PinType::Brep))
+                .map(|p| p.id)
+                .collect();
+            (!out.is_empty()).then_some((spec.kind,out))
+        })
+        .collect();
+    serde_json::to_string(&ports).expect("catalogue strings serialize")
+}

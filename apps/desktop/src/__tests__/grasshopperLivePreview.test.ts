@@ -237,9 +237,13 @@ describe("App.tsx Grasshopper preview + bake wiring", () => {
     expect(rawAppSource).toContain("[46, 213, 115]");
   });
 
-  it("bakes preview geometry into the scene with undo and clay color restore", () => {
-    expect(rawAppSource).toContain("handleBakeBlueprintToScene");
-    expect(rawAppSource).toContain('uid("mesh")');
-    expect(rawAppSource).toContain("[186, 198, 212]");
+  it("bakes exact Rust output once without promoting rendered preview meshes", () => {
+    const [, after] = rawAppSource.split("const handleBakeBlueprintToScene=");
+    expect(after).toBeDefined();
+    const handler = after!.split("const exactContour=")[0];
+    expect(handler).toContain("graphRef.currentEvaluation!==published");
+    expect(handler).toContain("prepareExactBlueprintBakeV2");
+    expect(handler.match(/controller\.bakeBlueprint\(/g)).toHaveLength(1);
+    expect(handler).not.toMatch(/sceneMeshes:|uid\("mesh"\)|clone\(mesh/);
   });
 });

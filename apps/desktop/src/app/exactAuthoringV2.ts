@@ -10,9 +10,9 @@ type ActivePreviewV2 = {lease:ExactPreviewLeaseV2;wire:WirePreviewLeaseV2;render
 export type ExactPreviewOutcomeV2<T> = Outcome |
   {kind:"preview";revision:number;lease:ExactPreviewLeaseV2;projection:T};
 type Phase = "new" | "ready" | "closed" | "pending" | "quarantined";
-const writePayload = {execute:"command",extrude_profile:"profile",loft_sections:"loft",planar_srf:"profile"} as const;
+const writePayload = {execute:"command",extrude_profile:"profile",loft_sections:"loft",planar_srf:"profile",bake_blueprint_exact:"blueprint"} as const;
 type WriteOperation = keyof typeof writePayload;
-type Operation = "open" | "read" | "prepare_surface_feature" | WriteOperation | "close";
+type Operation = "open" | "read" | "prepare_surface_feature" | "measure_angle" | "measure_curve_length" | WriteOperation | "close";
 type WritePayload = Partial<Record<typeof writePayload[WriteOperation],unknown>>;
 type Write = "none" | "unknown" | "committed";
 export type ExactStepSchemaV2 = "ap214" | "ap242";
@@ -103,7 +103,7 @@ export function createExactAuthoringV2<T>({ documentId, chordTolerance, client, 
       const rev = data.revision;
       if (data.ok !== true || data.result?.op !== op || data.documentId !== documentId ||
           !Number.isSafeInteger(rev) || !(rev === revision || (mutates(op) && rev === revision + 1)) ||
-          (op === "planar_srf" && rev !== revision + 1) ||
+          ((op === "planar_srf" || op === "bake_blueprint_exact") && rev !== revision + 1) ||
           (mutates(op) && (data.result.reply?.revision !== rev || data.result.reply?.base_revision !== revision)))
         return invalid;
       return {ok:true,revision:rev,data};
@@ -211,6 +211,8 @@ export function createExactAuthoringV2<T>({ documentId, chordTolerance, client, 
     dispatchWrite(expected,"loft_sections",loft,signal);
   const planarSrf = (expected: ExactAuthoringLeaseV2, literalProfile: unknown, signal?: AbortSignal) =>
     dispatchWrite(expected,"planar_srf",literalProfile,signal);
+  const bakeBlueprint = (expected: ExactAuthoringLeaseV2, blueprint: unknown, signal?: AbortSignal) =>
+    dispatchWrite(expected,"bake_blueprint_exact",blueprint,signal);
 
   /** Open is staged by project IO against this controller's fresh incarnation.
    * Adoption synchronously accepts the validated projection AND metadata, or
@@ -434,7 +436,7 @@ export function createExactAuthoringV2<T>({ documentId, chordTolerance, client, 
     if(!plan)return rejected("invalidRequest");
     if(signal?.aborted)return rejected("cancelled");
     begin();
-    const r=await request("execute",signal,undefined,plan.request);
+    const r=await request(plan.op,signal,undefined,plan.request);
     if(!r.ok){
       if(lost(r))return quarantine("none");
       settle("ready");
@@ -462,5 +464,5 @@ export function createExactAuthoringV2<T>({ documentId, chordTolerance, client, 
     settle("closed");
     return {kind:"closed",revision};
   }
-  return {open,stageOpen,refresh,prepareSurfaceFeature,execute,extrudeProfile,loftSections,planarSrf,checkpoint,queryStep,queryMeasurement,previewEdit,markPreviewRendered,cancelPreview,commitPreview,close,canSave,canOpenAnother,state:()=>({phase,revision})};
+  return {open,stageOpen,refresh,prepareSurfaceFeature,execute,extrudeProfile,loftSections,planarSrf,bakeBlueprint,checkpoint,queryStep,queryMeasurement,previewEdit,markPreviewRendered,cancelPreview,commitPreview,close,canSave,canOpenAnother,state:()=>({phase,revision})};
 }

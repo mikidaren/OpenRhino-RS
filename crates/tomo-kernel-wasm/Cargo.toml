@@ -12,6 +12,7 @@ publish = false
 crate-type = ["cdylib", "rlib"]
 
 [dependencies]
+tomo-blueprint = { path = "../tomo-blueprint" }
 tomo-nurbs = { path = "../tomo-nurbs" }
 tomo-geom = { path = "../tomo-geom" }
 serde = { version = "1", features = ["derive"] }
