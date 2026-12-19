@@ -5,18 +5,25 @@
 use super::*;
 
 pub(super) fn body_candidate(b: &BrepBodyV2) -> bool {
-    b.faces.iter().any(|f| {
-        !f.inner_loops.is_empty() && matches!(f.surface, Surface3D::ExtrudedSurface { .. })
-    })
+    super::super::fillet::round_band::support(b).is_some()
+        || b.faces.iter().any(|f| {
+            !f.inner_loops.is_empty() && matches!(f.surface, Surface3D::ExtrudedSurface { .. })
+        })
 }
 pub(super) fn source_candidate(d: &Data, shell: &[Val]) -> R<bool> {
+    let mut cylinder = false;
+    let mut torus = false;
     for id in shell[1].refs()? {
+        let face = d.args(id, "ADVANCED_FACE", 4)?;
+        let surf = d.get(face[2].id()?)?;
+        cylinder |= surf.is("CYLINDRICAL_SURFACE");
+        torus |= surf.is("TOROIDAL_SURFACE");
         let f = d.args(id, "ADVANCED_FACE", 4)?;
         if f[1].refs()?.len() > 1 && d.get(f[2].id()?)?.is("SURFACE_OF_LINEAR_EXTRUSION") {
             return Ok(true);
         }
     }
-    Ok(false)
+    Ok(cylinder && torus)
 }
 fn circ(w: &mut Writer, fr: Plane, r: f64) -> R<u64> {
     let ax = w.axis(fr)?;
@@ -38,6 +45,9 @@ fn support_out(w: &mut Writer, s: &Surface3D) -> R<u64> {
             let ratios = w.triple("DIRECTION", *displacement)?;
             let axis = w.put(format!("VECTOR('',#{ratios},{})", real(mag)));
             Ok(w.put(format!("SURFACE_OF_LINEAR_EXTRUSION('',#{circle},#{axis})")))
+        }
+        Surface3D::Torus { .. } | Surface3D::Cylinder { .. } => {
+            surface_entity(w, s, false, false, false)
         }
         _ => Err(err("unrepresentable analytic explicitly charted support")),
     }
@@ -102,7 +112,11 @@ fn emit_uv(w: &mut Writer, p: PCurve2D) -> R<u64> {
             let x = w.put("DIRECTION('',(1.,0.))");
             let f = w.put(format!("AXIS2_PLACEMENT_2D('',#{o},#{x})"));
             let c = w.put(format!("CIRCLE('',#{f},{})", real(radius)));
-            signed_arc(w, c, angles, reversed)
+            if angles == (ParameterRange { min: 0., max: TURN }) && !reversed {
+                Ok(c)
+            } else {
+                signed_arc(w, c, angles, reversed)
+            }
         }
         _ => Err(err("only explicit finite line/arc charts are certified")),
     }
@@ -126,7 +140,12 @@ fn master(w: &mut Writer, e: &Edge) -> R<u64> {
             let c = circ(w, *frame, *radius)?;
             signed_arc(w, c, *angles, false)
         }
-        _ => Err(err("only finite LINE or ARC masters accepted")),
+        Curve3D::Circle { frame, radius }
+            if e.domain == (ParameterRange { min: 0., max: TURN }) && e.start == e.end =>
+        {
+            circ(w, *frame, *radius)
+        }
+        _ => Err(err("unsupported charted LINE, ARC or CIRCLE master")),
     }
 }
 pub(super) fn write(body: &BrepBodyV2, schema: StepSchema) -> R<String> {
@@ -142,7 +161,7 @@ pub(super) fn write(body: &BrepBodyV2, schema: StepSchema) -> R<String> {
     let ctx=w.put("(GEOMETRIC_REPRESENTATION_CONTEXT(2)PARAMETRIC_REPRESENTATION_CONTEXT()REPRESENTATION_CONTEXT('','2D'))");
     let mut vs = HashMap::new();
     let mut fs = HashMap::new();
-    let mut ps = BTreeMap::<EdgeId, Vec<u64>>::new();
+    let mut ps = BTreeMap::<EdgeId, Vec<(u64, u64)>>::new();
     for v in &body.vertices {
         let p = w.triple("CARTESIAN_POINT", v.position)?;
         vs.insert(
@@ -179,7 +198,7 @@ pub(super) fn write(body: &BrepBodyV2, schema: StepSchema) -> R<String> {
                 let uv = emit_uv(&mut w, curve)?;
                 let rep = w.put(format!("DEFINITIONAL_REPRESENTATION('',(#{uv}),#{ctx})"));
                 let chart = w.put(format!("PCURVE('',#{surface},#{rep})"));
-                ps.entry(c.edge.clone()).or_default().push(chart);
+                ps.entry(c.edge.clone()).or_default().push((chart, surface));
             }
         }
     }
@@ -188,7 +207,15 @@ pub(super) fn write(body: &BrepBodyV2, schema: StepSchema) -> R<String> {
         let m = master(&mut w, e)?;
         let pc = ps.remove(&e.id).ok_or_else(|| err("detached curve"))?;
         check(pc.len() == 2, "closed edge needs two face-owned charts")?;
-        let sc = w.put(format!("SURFACE_CURVE('',#{m},({}),.CURVE_3D.)", refs(&pc)));
+        let kind = if pc[0].1 == pc[1].1 {
+            "SEAM_CURVE"
+        } else {
+            "SURFACE_CURVE"
+        };
+        let sc = w.put(format!(
+            "{kind}('',#{m},({}),.CURVE_3D.)",
+            refs(&[pc[0].0, pc[1].0])
+        ));
         es.insert(
             &e.id,
             w.put(format!(
@@ -311,6 +338,13 @@ fn read_circle(d: &Data, id: u64, scale: f64) -> R<(Plane, f64)> {
     Ok((read_frame(d, c[1].id()?, scale)?, r))
 }
 fn read_master(d: &Data, id: u64, scale: f64) -> R<(Curve3D, ParameterRange)> {
+    if d.get(id)?.is("CIRCLE") {
+        let (frame, radius) = read_circle(d, id, scale)?;
+        return Ok((
+            Curve3D::Circle { frame, radius },
+            ParameterRange { min: 0., max: TURN },
+        ));
+    }
     let a = d.args(id, "TRIMMED_CURVE", 6)?;
     let base = a[1].id()?;
     if d.get(base)?.is("CIRCLE") {
@@ -357,6 +391,19 @@ fn read_uv(d: &Data, id: u64, surface: u64, scale: f64) -> R<PCurve2D> {
     } else {
         1.
     };
+    if d.get(item)?.is("CIRCLE") {
+        check(
+            d.get(surface)?.is("PLANE"),
+            "disk pcurve outside plane chart",
+        )?;
+        let (center, radius) = chart_circle(d, item, factor)?;
+        return Ok(PCurve2D::Arc {
+            center,
+            radius,
+            angles: ParameterRange { min: 0., max: TURN },
+            reversed: false,
+        });
+    }
     if d.get(item)?.is("TRIMMED_CURVE") {
         check(
             d.get(surface)?.is("PLANE"),
@@ -395,7 +442,17 @@ fn read_uv(d: &Data, id: u64, surface: u64, scale: f64) -> R<PCurve2D> {
         .refs()?
         .try_into()
         .map_err(|_| err("not one linear UV span"))?;
-    let uv = |id| -> R<[f64; 2]> { Ok(pair(d, id, "CARTESIAN_POINT")?.map(|x| x * factor)) };
+    let uv = |id| -> R<[f64; 2]> {
+        let [u, v] = pair(d, id, "CARTESIAN_POINT")?;
+        Ok([
+            u * factor,
+            v * if d.get(surface)?.is("CYLINDRICAL_SURFACE") {
+                scale
+            } else {
+                factor
+            },
+        ])
+    };
     Ok(PCurve2D::Line {
         start: uv(p)?,
         end: uv(q)?,
@@ -408,6 +465,9 @@ fn support_in(d: &Data, id: u64, scale: f64, domain: SurfaceDomain) -> R<Surface
         return Ok(Surface3D::Plane {
             frame: read_frame(d, d.args(id, "PLANE", 2)?[1].id()?, scale)?,
         });
+    }
+    if s.is("TOROIDAL_SURFACE") || s.is("CYLINDRICAL_SURFACE") {
+        return support(d, id, scale);
     }
     let s = d.args(id, "SURFACE_OF_LINEAR_EXTRUSION", 3)?;
     let (frame, radius) = read_circle(d, s[1].id()?, scale)?;
@@ -488,7 +548,11 @@ pub(super) fn read(
     let mut outer_bounds = 0usize;
     let mut surfaces = BTreeSet::new();
     let mut plane_count = 0usize;
-    let mut assoc = BTreeMap::new();
+    let mut assoc = BTreeMap::<(u64, u64), Vec<u64>>::new();
+    let mut used_seams = 0;
+    let mut extrusion_count = 0;
+    let mut torus_count = 0;
+    let mut cylinder_count = 0;
     let mut charts = BTreeSet::new();
     let mut wrappers = BTreeSet::new();
     for (&i, v) in &d.0 {
@@ -507,7 +571,9 @@ pub(super) fn read(
         if v.is("EDGE_CURVE") {
             let a = v.args("EDGE_CURVE", 5)?;
             let scid = a[3].id()?;
-            let sc = d.args(scid, "SURFACE_CURVE", 4)?;
+            let seam = d.get(scid)?.is("SEAM_CURVE");
+            used_seams += usize::from(seam);
+            let sc = d.args(scid, if seam { "SEAM_CURVE" } else { "SURFACE_CURVE" }, 4)?;
             check(
                 wrappers.insert(scid)
                     && a[4].sense()? == Orientation::Forward
@@ -534,12 +600,16 @@ pub(super) fn read(
             );
             let p = sc[2].refs()?;
             check(p.len() == 2, "expected two face-owned charts")?;
+            let sid0 = d.args(p[0], "PCURVE", 3)?[1].id()?;
+            let sid1 = d.args(p[1], "PCURVE", 3)?[1].id()?;
+            check(
+                seam == (sid0 == sid1),
+                "periodic seam needs two charts on the same support",
+            )?;
             for pi in p {
                 let sid = d.args(pi, "PCURVE", 3)?[1].id()?;
-                check(
-                    charts.insert(pi) && assoc.insert((i, sid), pi).is_none(),
-                    "repeated chart or unsupported periodic seam",
-                )?;
+                check(charts.insert(pi), "repeated chart identity")?;
+                assoc.entry((i, sid)).or_default().push(pi);
             }
         }
     }
@@ -556,6 +626,10 @@ pub(super) fn read(
         if d.get(surf)?.is("PLANE") {
             plane_count += 1;
         }
+        let s = d.get(surf)?;
+        extrusion_count += usize::from(s.is("SURFACE_OF_LINEAR_EXTRUSION"));
+        torus_count += usize::from(s.is("TOROIDAL_SURFACE"));
+        cylinder_count += usize::from(s.is("CYLINDRICAL_SURFACE"));
         let mut outer = None;
         let mut inner = vec![];
         let mut owned = vec![];
@@ -596,9 +670,25 @@ pub(super) fn read(
                 let ei = c[3].id()?;
                 let e = edges.get(&ei).ok_or_else(|| err("missing edge of trim"))?;
                 let sense = c[4].sense()?;
-                let pi = assoc
-                    .remove(&(ei, surf))
-                    .ok_or_else(|| err("chart not owned by actual edge / incident face"))?;
+                let pcs = assoc
+                    .get_mut(&(ei, surf))
+                    .ok_or_else(|| err("chart not owned by incident face"))?;
+                let pos = if pcs.len() == 2 {
+                    // A seam's two directed use charts differ by one period,
+                    // independent of the order in associated_geometry.
+                    let phase = if sense == Orientation::Forward {
+                        TURN
+                    } else {
+                        0.
+                    };
+                    pcs.iter().position(|&k| matches!(read_uv(d,k,surf,scale),Ok(PCurve2D::Line{start,end,..}) if start[0]==phase && end[0]==phase)).ok_or_else(||err("missing directed periodic seam chart"))?
+                } else {
+                    0
+                };
+                let pi = pcs.remove(pos);
+                if pcs.is_empty() {
+                    assoc.remove(&(ei, surf));
+                }
                 let mut pc = read_uv(d, pi, surf, scale)?;
                 if sense == Orientation::Reversed {
                     pc = reverse(pc)?;
@@ -671,7 +761,9 @@ pub(super) fn read(
         ("CLOSED_SHELL", 1),
         ("MANIFOLD_SOLID_BREP", 1),
         ("PLANE", plane_count),
-        ("SURFACE_OF_LINEAR_EXTRUSION", surfaces.len() - plane_count),
+        ("SURFACE_OF_LINEAR_EXTRUSION", extrusion_count),
+        ("TOROIDAL_SURFACE", torus_count),
+        ("CYLINDRICAL_SURFACE", cylinder_count),
         ("FACE_OUTER_BOUND", outer_bounds),
         ("FACE_BOUND", scoped_bounds.len() - outer_bounds),
         ("ADVANCED_FACE", faces.len()),
@@ -680,7 +772,8 @@ pub(super) fn read(
         ("EDGE_CURVE", edges.len()),
         ("VERTEX_POINT", vertices.len()),
         ("PCURVE", charts.len()),
-        ("SURFACE_CURVE", wrappers.len()),
+        ("SURFACE_CURVE", wrappers.len() - used_seams),
+        ("SEAM_CURVE", used_seams),
     ] {
         check(
             d.0.values().filter(|v| v.is(k)).count() == n,

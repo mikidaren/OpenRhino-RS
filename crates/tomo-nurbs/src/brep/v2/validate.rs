@@ -743,12 +743,17 @@ fn curved_patch(b: &BrepBodyV2, a: &Links, i: usize, t: f64) -> Check<()> {
             }
         }
         Surface3D::Cone { .. } => {
-            if v0 != 0. || v1 <= t {
+            if v0 < 0. || v1 - v0 <= t {
                 return Err(unsupported("noncanonical cone trim or degenerate height"));
             }
-            expected = vec![1, 2, 3]
+            if v0 == 0. {
+                expected = vec![1, 2, 3]
+            }
         }
-        Surface3D::Torus { .. } if !angle_eq(v1 - v0, TAU) => {
+        Surface3D::Torus { .. }
+            if !angle_eq(v1 - v0, TAU)
+                && !((v0 == 0. && v1 == FRAC_PI_2) || (v0 == -FRAC_PI_2 && v1 == 0.)) =>
+        {
             return Err(unsupported("incomplete toroidal revolution"))
         }
         _ => {}
@@ -958,6 +963,15 @@ fn solid_analytic(b: &BrepBodyV2, a: &Links, fs: &[usize], t: f64) -> Check<()> 
         };
         curved_patch(b, a, i, t)?;
     }
+    if super::fillet::edge_chamfer::has_frustum(b) {
+        let profile = super::fillet::edge_chamfer::axial_profile(b, t)?;
+        let v = profile.properties(b)?.volume;
+        return if v > t.powi(3) {
+            Ok(())
+        } else {
+            Err(unsupported("sub-tolerance frustum chain"))
+        };
+    }
     // For these connected, manifold templates the curved trims exhaust the
     // physical boundaries; the checked planar disks are exactly their caps.
     let volume = match (
@@ -1051,7 +1065,12 @@ fn solid_analytic(b: &BrepBodyV2, a: &Links, fs: &[usize], t: f64) -> Check<()> 
             }
             4. * PI * radius.powi(3) / 3.
         }
-        ([], [], [], [i], 0) => {
+        ([_], [], [], [_] | [_, _], 2) => super::fillet::round_band::support(b)
+            .ok_or_else(|| unsupported("unproven tangent rolling band"))?
+            .volume(),
+        ([], [], [], [i], 0)
+            if angle_eq(b.faces[*i].domain.v.max - b.faces[*i].domain.v.min, TAU) =>
+        {
             let Surface3D::Torus {
                 major_radius,
                 minor_radius,

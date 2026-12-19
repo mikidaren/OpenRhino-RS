@@ -123,6 +123,12 @@ fn relative_properties(b: &BrepBodyV2, t: f64) -> Result<MassProperties, BrepV2E
         });
     }
     super::validate::validate(b, t)?;
+    if let Some(band) = super::fillet::round_band::support(b) {
+        return band.measure(b);
+    }
+    if super::fillet::edge_chamfer::has_frustum(b) {
+        return super::fillet::edge_chamfer::axial_profile(b, t)?.properties(b);
+    }
     if super::boolean::curved_opening::candidate(b) {
         return super::boolean::curved_opening::relative_mass(b, t, relative_properties);
     }
@@ -130,6 +136,29 @@ fn relative_properties(b: &BrepBodyV2, t: f64) -> Result<MassProperties, BrepV2E
         || super::validate::sealed_cardinal_box_void(b, t).is_some_and(|proof| proof.is_ok())
     {
         return planar_shell_properties(b, true);
+    }
+    // The generic multi-shell validator has already proved the two convex
+    // polyhedra, inward/outward signs, and strict containment. Summing the
+    // actual oriented Green integrals thus subtracts the void, instead of
+    // measuring each shell as positive material. Vertex bounds suffice for
+    // purely linear boundaries; do not infer bounds of a curved trim.
+    if b.shells.len() == 2
+        && b.shells.iter().any(|s| s.kind == ShellKind::Outer)
+        && b.shells.iter().any(|s| s.kind == ShellKind::Void)
+        && b.faces
+            .iter()
+            .all(|f| matches!(f.surface, Surface3D::Plane { .. }) && f.inner_loops.is_empty())
+        && b.edges
+            .iter()
+            .all(|e| matches!(e.curve, Curve3D::Line { .. }))
+        && b.coedges
+            .iter()
+            .all(|c| matches!(c.pcurve, PCurve2D::Line { .. }))
+    {
+        for f in &b.faces {
+            certify_tight_linear_uv(b, f)?;
+        }
+        return planar_shell_properties(b, false);
     }
     if let Some((_, _, frame, r)) = super::validate::hemisphere_support(b) {
         let o = b.placement.world_vector(frame.origin)?;
@@ -288,7 +317,13 @@ fn relative_properties(b: &BrepBodyV2, t: f64) -> Result<MassProperties, BrepV2E
 #[path = "measure_tests.rs"]
 mod tests;
 
-fn checked(a: f64, v: f64, c: Vec3, lo: Vec3, hi: Vec3) -> Result<MassProperties, BrepV2Error> {
+pub(super) fn checked(
+    a: f64,
+    v: f64,
+    c: Vec3,
+    lo: Vec3,
+    hi: Vec3,
+) -> Result<MassProperties, BrepV2Error> {
     if [a, v, c.x, c.y, c.z, lo.x, lo.y, lo.z, hi.x, hi.y, hi.z]
         .iter()
         .any(|p| !p.is_finite())
@@ -342,6 +377,49 @@ fn axial(
         .placement
         .world_vector(fr.origin + fr.normal * (v0 + h * if cone { 0.75 } else { 0.5 }))?;
     checked(a, v, center, bb.min, bb.max)
+}
+
+// Native validation deliberately permits tolerance-level UV slack. The
+// exact multi-shell integral must not use this as an interchange/measurement
+// certificate: prove each directed linear ring closes in its actual chart,
+// and that its affine endpoints bound the entire recorded surface domain.
+fn certify_tight_linear_uv(b: &BrepBodyV2, f: &Face) -> Result<(), BrepV2Error> {
+    let rings = trims(b, f)?;
+    let invalid = || {
+        unsupported(
+            "measure",
+            "nested convex shell requires exactly bounded closed linear face charts",
+        )
+    };
+    let [ring] = rings.as_slice() else {
+        return Err(invalid());
+    };
+    let mut lo = [f64::INFINITY; 2];
+    let mut hi = [f64::NEG_INFINITY; 2];
+    for (&c, &next) in ring.iter().zip(ring.iter().cycle().skip(1)) {
+        let (
+            PCurve2D::Line { start, end, .. },
+            PCurve2D::Line {
+                start: next_start, ..
+            },
+        ) = (c, next)
+        else {
+            return Err(invalid());
+        };
+        if end != next_start {
+            return Err(invalid());
+        }
+        for p in [start, end] {
+            for k in 0..2 {
+                lo[k] = lo[k].min(p[k]);
+                hi[k] = hi[k].max(p[k]);
+            }
+        }
+    }
+    if lo != [f.domain.u.min, f.domain.v.min] || hi != [f.domain.u.max, f.domain.v.max] {
+        return Err(invalid());
+    }
+    Ok(())
 }
 
 /// Read a face's directed UV polygons *after* the validator checks ownership,

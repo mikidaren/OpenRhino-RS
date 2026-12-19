@@ -1,0 +1,12 @@
+//! Exact analytic edge and shell editing on persistent B-Rep V2 topology.
+pub mod edge_chamfer;
+pub mod edge_fillet;
+pub mod shell_offset;
+pub mod shell_open_faces;
+
+#[cfg(test)]
+mod stage1_golden_tests;
+
+mod ring_trim;
+pub(super) mod round_band;
+pub(super) mod step_fillet_cert;

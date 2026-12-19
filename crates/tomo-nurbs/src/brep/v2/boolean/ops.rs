@@ -333,7 +333,13 @@ fn invert(o: Orientation) -> Orientation {
 /// invert their boundary orientation, not their geometry. The left master
 /// supports and IDs are unchanged; RHS IDs are copied into a collision-free
 /// namespace within the surviving left body.
-fn void_difference(left: &BrepBodyV2, right: &BrepBodyV2, tolerance: f64) -> R<BooleanResultV2> {
+/// Caller must separately prove common placement, convex closed components
+/// and strict geometric containment. This only assembles the certified result.
+pub(in crate::brep::v2) fn void_difference(
+    left: &BrepBodyV2,
+    right: &BrepBodyV2,
+    tolerance: f64,
+) -> R<BooleanResultV2> {
     let prefix = unused_prefix(left, "void", &right.id.0);
     let mut output = left.clone();
     let mut opposite = right.clone();

@@ -774,6 +774,47 @@ impl KernelSessionV2 {
             Cap { target, new_face } => self.edit_body(target.body, |b| {
                 edit::cap(b, &target.edge, new_face, GEOMETRY_TOLERANCE)
             }),
+            FilletEdge { target, radius, new_face } => {
+                valid_id(&new_face.0, "fillet face")?;
+                self.edit_body(target.body, |b| {
+                    super::fillet::edge_fillet::fillet_edge(
+                        b, &target.edge, radius, new_face, GEOMETRY_TOLERANCE,
+                    )
+                })
+            }
+            ChamferEdge { target, distance, new_face } => {
+                valid_id(&new_face.0, "chamfer face")?;
+                self.edit_body(target.body, |b| {
+                    super::fillet::edge_chamfer::chamfer_edge(
+                        b, &target.edge, distance, new_face, GEOMETRY_TOLERANCE,
+                    )
+                })
+            }
+            ShellSolid { body, inward_thickness, boundary } => {
+                use super::command::ShellBoundaryV2;
+                match boundary {
+                    ShellBoundaryV2::Sealed { void_shell } => {
+                        valid_id(&void_shell.0, "void shell")?;
+                        self.edit_body(body, |b| super::fillet::shell_offset::shell_solid(
+                            b, void_shell, inward_thickness, GEOMETRY_TOLERANCE,
+                        ))
+                    }
+                    ShellBoundaryV2::Open { opening_faces } => {
+                        if opening_faces.is_empty() {
+                            return Err(BrepV2Error::InvalidParameter {
+                                field: "opening_faces",
+                                reason: "open shelling requires at least one face".into(),
+                            }.into());
+                        }
+                        self.edit_body(body, |b| super::fillet::shell_open_faces::shell_open_faces(
+                            b, &opening_faces, inward_thickness, GEOMETRY_TOLERANCE,
+                        ))
+                    }
+                }
+            }
+            OffsetSolid { body, signed_distance } => self.edit_body(body, |b| {
+                super::fillet::shell_offset::offset_solid(b, signed_distance, GEOMETRY_TOLERANCE)
+            }),
             SplitPlane {
                 body,
                 local_plane,
@@ -1490,3 +1531,7 @@ mod history_checkpoint {
 #[cfg(test)]
 #[path = "session_checkpoint_tests.rs"]
 mod checkpoint_tests;
+
+#[cfg(test)]
+#[path = "session_fillet_tests.rs"]
+mod fillet_command_tests;
