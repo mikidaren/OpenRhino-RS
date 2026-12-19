@@ -1,0 +1,260 @@
+import type { Tomo3DProjectState, Tomo3DProjectFile } from "../core/projectIO";
+import type { ReferenceImage } from "../core/referenceImage";
+import type { DocSnapshot } from "./types";
+import type { DefaultKernelCommand } from "./defaultKernelRead";
+import type { DocumentStore } from "./documentStore";
+import type { ColdKernelOpenV2 } from "./kernelSessionProjectHostV2";
+import type { OpenTicket } from "./projectOpen";
+import type { ApplyProject } from "./projectIngress";
+import { blockMemberIndex } from "../core/projectRelations";
+import { DEFAULT_RHINO_OPTIONS } from "../rhino/arch";
+import { WORLD_TOP_CPLANE } from "../viewport/cplane";
+import { cplaneForReference } from "./appHelpers";
+import { retireColdKernel, type ColdKernelOpen } from "./coldKernelOpen";
+
+export type FileNotice = (kind:"info"|"result"|"error",text:string)=>void;
+type Snapshot = ReturnType<DocumentStore<unknown>["getSnapshot"]>;
+type ReadProject = (snapshot:Snapshot,name:string)=>Tomo3DProjectState;
+type SavePort = {
+  store:Pick<DocumentStore<unknown>,"session"|"revision"|"getSnapshot"|"getKernelReadProjection">;
+  refuseSaveDuringExplicitEdit:()=>boolean; readCurrentSaveProject:ReadProject;
+  getName:(requested?:string)=>string; didDownload:(projectName:string,filename:string)=>void;
+  activeV2:()=>boolean; checkpointV2:(read:()=>Tomo3DProjectState)=>Promise<string>;
+  rustProjectLocked:()=>boolean; legacyKernel:()=>DefaultKernelCommand|null;
+  interactive:()=>boolean; chinese:()=>boolean; log:FileNotice;
+  download:(text:string,filename:string)=>void;
+};
+
+export function downloadProject(text:string,filename:string) {
+          const blob = new Blob([text], { type: "application/json" });
+          const url = URL.createObjectURL(blob);
+          const anchor = document.createElement("a");
+          anchor.href = url;
+          anchor.download = filename;
+          document.body.appendChild(anchor);
+          anchor.click();
+          anchor.remove();
+          URL.revokeObjectURL(url);
+}
+export function createProjectSave({
+  store,refuseSaveDuringExplicitEdit,readCurrentSaveProject,getName,didDownload,activeV2,
+  checkpointV2,rustProjectLocked,legacyKernel,interactive,chinese,log,download,
+}:SavePort) {
+  return async function saveTomo3DProject(asName?:string):Promise<boolean> {
+      if (refuseSaveDuringExplicitEdit()) return false;
+      const session = store.session;
+      try {
+        const { serializeTomo3DProjectStrict, tomo3DProjectFileName } =
+          await import("../core/projectIO");
+        const rectangleCodec=store.session===session && store.getSnapshot().sketchRectangleOwners.length
+          ? await import("../core/sketchRectangleProject") : undefined;
+        if (store.session !== session) {
+          log("info", chinese()
+            ? "保存：工程已切换。请在当前工程重新执行保存。"
+            : "Save: the project changed. Save again from the current project.");
+          return false;
+        }
+        if (refuseSaveDuringExplicitEdit()) return false;
+        const projectName = getName(asName);
+        const snapshot=store.getSnapshot();
+        const project = readCurrentSaveProject(snapshot, projectName);
+        if (snapshot.sketchRectangleOwners.length && !rectangleCodec)
+          throw Error("Rectangle ownership changed during Save. Try Save again.");
+        let text:string;
+        if(activeV2()){
+          text=await checkpointV2(()=>readCurrentSaveProject(store.getSnapshot(),projectName));
+        } else if(rustProjectLocked()){
+          const kernel=legacyKernel(),view=store.getKernelReadProjection(),revision=store.revision;
+          if(!kernel?.checkpoint||!view)throw Error("Rust checkpoint is unavailable.");
+          const current=()=>session===store.session&&revision===store.revision&&kernel===legacyKernel()&&
+            view===store.getKernelReadProjection()&&kernel.ready()&&!interactive();
+          const {prepareKernelSessionDownload}=await import("./kernelSessionProjectHost");
+          if(!current()||refuseSaveDuringExplicitEdit())throw Error("Rust project changed before the checkpoint.");
+          const prepared=await prepareKernelSessionDownload(kernel.checkpoint,
+            ()=>readCurrentSaveProject(store.getSnapshot(),projectName),current);
+          if(!prepared.current())throw Error("Rust project changed before the download.");
+          text=prepared.text;
+        } else text=snapshot.sketchRectangleOwners.length
+          ? rectangleCodec!.serializeSketchRectangleProject(project,snapshot.sketchRectangleOwners)
+          : serializeTomo3DProjectStrict(project);
+        if (store.session !== session) throw Error("Project changed before the download.");
+        const filename = tomo3DProjectFileName(projectName);
+        try {
+          download(text,filename);
+        } catch {
+          log("error", `Save: browser download failed for ${filename}.`);
+          return false;
+        }
+        didDownload(projectName,filename);
+        return true;
+      } catch (e) {
+        log("error", `Save: ${e instanceof Error ? e.message : String(e)}`);
+        return false;
+      }
+  };
+}
+
+type OpenPort = {
+  store:Pick<DocumentStore<unknown>,"getSnapshot"|"getKernelReadProjection"|"hasHistory"|"canReplaceWithSketchRectangles">;
+  legacyKernel:()=>DefaultKernelCommand|null; interactive:()=>boolean;
+  currentProjectName:()=>string; readCurrentSaveProject:ReadProject;
+  rustProjectLocked:()=>boolean; refuseRustReplacement:()=>boolean; hasProjectWork:()=>boolean;
+  blankLayoutSheet:DocSnapshot["layoutSheet"];
+  confirm:(message:string)=>boolean; lang:string; log:FileNotice; setStatus:(status:string)=>void;
+  publish:(patch:Partial<DocSnapshot>,cold?:{opened:ColdKernelOpen|ColdKernelOpenV2;current:()=>boolean})=>boolean;
+  adoptV2:(raw:string,current:()=>boolean,publish:(candidate:ColdKernelOpenV2)=>boolean)=>Promise<boolean>;
+  setPendingCold:(opened:ColdKernelOpen|undefined)=>void;
+  resetBeforeLegacyPublish:(p:Tomo3DProjectFile)=>void;
+  afterPublish:(p:Tomo3DProjectFile,ctx:{ticket:OpenTicket;creating:boolean;example:boolean;sourceName?:string;focusImage?:ReferenceImage})=>
+    Promise<{ready:boolean;superseded?:boolean;visibilityOnOpen:string|null}>;
+};
+export function createProjectReplace({
+  store,legacyKernel,interactive,currentProjectName,readCurrentSaveProject,rustProjectLocked,
+  refuseRustReplacement,hasProjectWork,blankLayoutSheet,confirm,lang,log,setStatus,publish,adoptV2,
+  setPendingCold,resetBeforeLegacyPublish,afterPublish,
+}:OpenPort):ApplyProject {
+  return async function applyTomo3DProject(ticket,payload,sourceName,creating=false,v2Archive) {
+      let p=payload.project;
+      const migrated=payload.kind==="legacy" && payload.migratedFromV1;
+      if(payload.kind==="kernelSession"&&rustProjectLocked()){
+        let matchesWarmKernelMetadata:typeof import("./kernelSessionProjectHost").matchesWarmKernelMetadata;
+        try {({matchesWarmKernelMetadata}=await import("./kernelSessionProjectHost"));}
+        catch(error){if(ticket.current())log("error","Rust Open: "+(error instanceof Error?error.message:String(error)));return false;}
+        if (!ticket.unchanged()) return false;
+        const kernel=legacyKernel(),view=store.getKernelReadProjection();
+        const current=()=>ticket.unchanged()&&view===store.getKernelReadProjection()&&kernel===legacyKernel()&&
+          !store.hasHistory&&!interactive()&&
+          matchesWarmKernelMetadata(readCurrentSaveProject(store.getSnapshot(),currentProjectName()),payload.project);
+        if(!kernel?.warmRestore||!kernel.ready()||view?.documentId!==payload.archive.kernelCheckpoint.documentId||!current()){
+          log("error","Rust Open: different document, changed metadata, or busy workspace. The current project was kept.");
+          return false;
+        }
+        const result=await kernel.warmRestore(payload.archive,current,()=>confirm(lang==="zh-CN"
+          ?"恢复此 Rust 检查点？当前模型和撤销记录将被替换。"
+          :"Restore this Rust checkpoint? This replaces the current model and its Undo history."));
+        if(result.kind==="restored"){log("result","Restored Rust checkpoint.");return true;}
+        if(result.kind==="refused")log("error","Rust Open: "+result.reason);
+        else if(result.kind==="stale")log("info","Rust Open expired. The current project was kept.");
+        return false;
+      }
+      const coldCurrent=()=>ticket.unchanged()&&!hasProjectWork()&&!rustProjectLocked();
+      if((v2Archive||payload.kind==="kernelSession")&&!coldCurrent()){
+        log("error","Open: use a new blank window for a Rust checkpoint. The current project was not changed.");
+        return false;
+      }
+      const canReplace = () => {
+        if (!ticket.current() || refuseRustReplacement()) return false;
+        if (ticket.unchanged()) return true;
+        log("error", "Open: document changed during loading. Reopen the file to replace it.");
+        return false;
+      };
+      if (!canReplace()) return false;
+      let restored:DocSnapshot["exactRegistry"] = null;
+      if (p.exactBodies || p.canonicalBodies) {
+        try {
+          const { restoreExact } = await import("./rhino/prismPilot");
+          if (!canReplace()) return false;
+          const loaded = await restoreExact(p,()=>ticket.current() && ticket.unchanged());
+          if (!canReplace()) return false;
+          restored=loaded.registry;
+          p={...p,meshes:loaded.meshes};
+        } catch (error) {
+          if (ticket.current()) log("error","Open: "+(error instanceof Error ? error.message : String(error)));
+          return false;
+        }
+      }
+      // Validate and rebuild before touching the live document. Strip file-only
+      // aliases so future changes cannot be shadowed by an old memberIds array.
+      const nextBlockInstances = (p.blockInstances ?? []).map(({id,blockName,insertion,scale,angleDeg,objectIds}) =>
+        ({id,blockName,insertion,scale,angleDeg,objectIds}));
+      try { blockMemberIndex(nextBlockInstances); }
+      catch (error) {
+        log("error","Open: " + (error instanceof Error ? error.message : String(error)));
+        return false;
+      }
+      // Only a complete, still-current user file may ask to replace work.
+      // Internal examples and New have their own entry-point policies.
+      if (!canReplace()) return false;
+      if (!creating && sourceName !== undefined && hasProjectWork() && !confirm(lang === "zh-CN"
+        ? "替换当前工程？任何未保存的修改都会丢失。"
+        : "Replace the current project? Any unsaved changes will be lost.")) return false;
+      if (!canReplace()) return false;
+      const example = !creating && sourceName === undefined;
+      const cutaway = example ? p.layerStates?.find(s => s.name === "Cutaway") : undefined;
+      const off = new Set(cutaway?.layers.filter(l => !l.visible).map(l => l.name));
+      // Compute legacy reference-only alignment before publishing the new drawing.
+      const focusImage = !p.meshes.length && !p.curves.length
+        ? (p.referenceImages ?? []).find((ref) => ref.visible && ref.opacity > 0) : undefined;
+      const patch:Partial<DocSnapshot> = {
+        graph: p.blueprint,
+        modelUnits: p.options?.units ?? DEFAULT_RHINO_OPTIONS.units,
+        cplane: focusImage ? cplaneForReference(focusImage) : p.cplane ?? WORLD_TOP_CPLANE,
+        layoutSheet: p.layoutSheet ?? blankLayoutSheet,
+        historyLinks: p.historyLinks ?? [],
+        commentGroups: p.commentGroups ?? [],
+        annotations: p.annotations ?? [],
+        groups: (p.groups ?? []).map(({name,ids})=>({name,ids})),
+        blocks: p.blocks ?? [],
+        blockInstances: nextBlockInstances,
+        exactRegistry:restored,
+        cadLineReferences:p.cadLineReferences,
+        sketchRectangleOwners:payload.kind==="rectangle" ? payload.owners : undefined,
+        sceneMeshes: p.meshes,
+        sceneCurves: p.curves,
+        layers: p.layers,
+        activeLayer: p.activeLayer,
+        hiddenMeshIds: cutaway ? p.meshes.filter(m => off.has(m.layer)).map(m => m.id) : (p.hiddenMeshIds ?? []),
+        lockedMeshIds: p.lockedMeshIds ?? [],
+        selectedMeshIds: [],
+        selectedCurveIds: [],
+        hiddenCurveIds: cutaway ? p.curves.flatMap(c => c.id && off.has(c.layer ?? "") ? [c.id] : []) : (p.hiddenCurveIds ?? []),
+        lockedCurveIds: p.lockedCurveIds ?? [],
+        deletedMeshIds: [],
+        archPropsMap: p.archPropsMap ?? {},
+      };
+      if (payload.kind==="rectangle" && !store.canReplaceWithSketchRectangles(patch)) {
+        log("error","Open: rectangle ownership does not match its display. The current project was not changed.");
+        return false;
+      }
+      let opened:ColdKernelOpen|undefined;
+      if(payload.kind==="kernelSession"){
+        try {
+          const {stageColdKernel}=await import("./kernelSessionProjectHost");
+          if(!coldCurrent()) return false;
+          opened=await stageColdKernel(payload.archive.kernelCheckpoint);
+        }
+        catch(e){if(ticket.current())log("error","Rust Open: "+(e instanceof Error?e.message:String(e)));return false;}
+        if(!coldCurrent()){retireColdKernel(opened);log("error","Rust Open expired. The current project was not changed.");return false;}
+        setPendingCold(opened);
+      }
+      if(v2Archive){
+        const {graph,modelUnits,cplane,layoutSheet,commentGroups,annotations,layers,activeLayer,selectedMeshIds,selectedCurveIds}=patch;
+        const exactPatch={graph,modelUnits,cplane,layoutSheet,commentGroups,annotations,layers,activeLayer,selectedMeshIds,selectedCurveIds,
+          exactRegistry:null,sceneMeshes:[],sceneCurves:[],referenceImages:p.referenceImages??[]};
+        if(!await adoptV2(v2Archive,coldCurrent,(candidate)=>publish(exactPatch,{opened:candidate,current:coldCurrent}))){
+          log("error","Exact Open rejected. The current project was kept.");return false;
+        }
+      }
+      resetBeforeLegacyPublish(p);
+      if (!v2Archive && !publish(patch,opened?{opened,current:()=>ticket.unchanged()&&!rustProjectLocked()}:undefined)) {
+        if(opened){setPendingCold(undefined);retireColdKernel(opened);}
+        return false;
+      }
+      const {ready,superseded,visibilityOnOpen}=await afterPublish(p,{ticket,creating,example,sourceName,focusImage});
+      if(superseded || !ticket.current())return true;
+      if (creating) {
+        log("result", lang === "zh-CN" ? "已新建空白工程。" : "New: started a blank project.");
+        if (ready) setStatus(lang === "zh-CN" ? "空白工程已就绪。" : "Blank project ready.");
+        return true;
+      }
+      const migratedNote = migrated ? " (migrated from v1 .blueprint.json)" : "";
+      log(
+        "result",
+        `Opened project “${p.name}”${sourceName ? ` (${sourceName})` : ""}${migratedNote} — ` +
+          `${p.meshes.length} meshes, ${p.curves.length} curves, ${p.blueprint.nodes.length} blueprint nodes.` +
+          (visibilityOnOpen ? ` ${visibilityOnOpen}` : ""),
+      );
+      if (ready) setStatus(visibilityOnOpen ?? `Opened project “${p.name}”.`);
+      return true;
+  };
+}

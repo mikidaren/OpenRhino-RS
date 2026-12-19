@@ -1,3 +1,4 @@
+import {preloadSketchRectangleProjectCodec} from "../app/sketchRectangleProjectCodec";
 // Authentic Rhino 8/9 "Options" dialog for TOMO3D.
 //
 // Left tree navigation (Document Properties / Rhino Options) + right live
@@ -1004,7 +1005,9 @@ export default function RhinoOptionsModal({
       {interactionProfile==="sketchup"&&<Row label={faceSplitLabel} hint={lang==="zh-CN"
         ? "在未裁切的单透视图中，用 SuperLine 在新矩形的两条对边各点一下，再按 P 分别推拉。启用后新建的矩形可能需要用新版工程格式保存。"
         : "In unclipped single Perspective, click opposite edges of a new rectangle with SuperLine, then use P on either face. New rectangles may use a newer project file format."}>
-        <Toggle label={faceSplitLabel} checked={faceSplit.enabled} onChange={enabled=>{
+        <Toggle label={faceSplitLabel} checked={faceSplit.enabled} onChange={async enabled=>{
+          try {if(enabled)await preloadSketchRectangleProjectCodec();}
+          catch {setFeedback(lang==="zh-CN"?"无法加载 SuperLine 分面工具。":"Could not load the SuperLine split tools.");return;}
           const saved=setSuperLineFaceSplitEnabled(enabled);
           setFeedback(saved?null:(lang==="zh-CN"?"无法保存 SuperLine 分面设置。":"Cannot save the SuperLine split preference."));
         }}/>

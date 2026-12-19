@@ -1,0 +1,96 @@
+import * as THREE from "three";
+import { expect, it, vi } from "vitest";
+import { bindKernelViewportV2 } from "../app/kernelViewportV2";
+import { projectKernelReadReplyV2 } from "../app/kernelReadProjectionV2";
+import { KernelReadDisplay } from "./kernelReadDisplay";
+import { pickKernelAt, publishMarqueeSelection, type KernelPickHost, type KernelPickPress } from "./viewportPickController";
+
+const placement={origin:{x:0,y:0,z:0},x_axis:{x:1,y:0,z:0},y_axis:{x:0,y:1,z:0},normal:{x:0,y:0,z:1}};
+function fixture(curves=false) {
+  const lease={documentId:"test-owner",revision:7};
+  const body={...lease,undoDepth:1,redoDepth:0,unavailable:[],caches:[{
+    bodyId:"body",placement,positions:[[0,0,0],[1,0,0],[0,1,0]] as [number,number,number][],
+    normals:[[0,0,1],[0,0,1],[0,0,1]] as [number,number,number][],
+    indices:[0,1,2],edges:[[0,0,0],[1,0,0]] as [number,number,number][],
+    triangleFaceIds:["face"],edgeSegmentIds:["edge"],
+  }]};
+  const view=curves?projectKernelReadReplyV2({protocolVersion:2,ok:true,...lease,result:{
+    op:"read",undoDepth:1,redoDepth:0,views:[{entityId:"line",display:{
+      kind:"curve",status:"ready",representation:"line",placement,positions:[[0,0,0],[1,0,0]],
+    }}],
+  }},lease)!:body;
+  const display=new KernelReadDisplay(),camera=new THREE.OrthographicCamera(-1,1,1,-1,.1,20);
+  camera.position.z=8;camera.updateProjectionMatrix();camera.updateMatrixWorld();display.sync(undefined,view);
+  const readLease=()=>lease, picked=vi.fn(), blocked=vi.fn(), pickedCurve=vi.fn();
+  const exact={...bindKernelViewportV2(view,readLease),picked,blocked,curve:{readLease,picked:pickedCurve}};
+  const host:KernelPickHost={exact,display,pane:{camera,target:new THREE.Vector3()},canvas:new EventTarget(),interactive:false,
+    hasPreview:false,subDPostSelect:false,lockedCurves:[],lockedBodies:[],ordinary:()=>[],paneHeight:()=>1000,
+    paneAtClient:()=>"top",pickCameraKey:()=>"top-camera",allows:()=>true,
+    modelRayAt:(x,y)=>{const ray=new THREE.Raycaster();ray.setFromCamera(new THREE.Vector2(x,y),camera);return ray;},
+  };
+  const down:KernelPickPress={pane:"top",interactionProfile:"rhino",sessionAtDown:null,ctrlKey:false,shiftKey:false,
+    exactViewAtDown:view,pickReuse:{cameraKey:"top-camera"}};
+  const pointer={target:host.canvas!,clientX:.25,clientY:.25,altKey:false,ctrlKey:false,metaKey:false,shiftKey:false};
+  return {view,host,down,pointer,display,picked,blocked,pickedCurve,readLease};
+}
+
+it("hands off the actual minted face and edge and consumes a blocked exact hit",()=>{
+  const h=fixture();
+  expect(pickKernelAt(h.host,h.pointer,h.down,"body")).toBe(true);
+  const [face,intent,extend]=h.picked.mock.calls[0]!;
+  expect([face.kind,face.bodyId,face.id,intent,extend]).toEqual(["face","body","face","body",false]);
+  expect(h.host.exact!.faceEditSelection([face])?.targets).toEqual([{kind:"face",bodyId:"body",faceId:"face"}]);
+  expect(pickKernelAt(h.host,{...h.pointer,clientY:.001},h.down,"subObject")).toBe(true);
+  expect(h.picked.mock.calls[1]?.[0]).toMatchObject({kind:"edge",bodyId:"body",id:"edge"});
+  expect(pickKernelAt(h.host,h.pointer,{...h.down,exactViewAtDown:{...h.view}},"body")).toBe(true);
+  expect(pickKernelAt({...h.host,lockedBodies:["body"]},h.pointer,h.down,"body")).toBe(true);
+  expect(h.picked).toHaveBeenCalledTimes(2);
+  expect(h.blocked).toHaveBeenCalledTimes(2);
+  h.display.dispose();
+});
+
+it("yields only to the actual ordinary foreground, not an equal-depth mesh",()=>{
+  const h=fixture(), geometry=new THREE.PlaneGeometry(1,1), material=new THREE.MeshBasicMaterial();
+  const mesh=new THREE.Mesh(geometry,material);
+  h.host.ordinary=()=>[mesh];
+  mesh.position.z=1; mesh.updateMatrixWorld();
+  expect(pickKernelAt(h.host,h.pointer,h.down,"body")).toBe(false);
+  mesh.position.z=0; mesh.updateMatrixWorld();
+  expect(pickKernelAt(h.host,h.pointer,h.down,"body")).toBe(true);
+  expect(h.picked).not.toHaveBeenCalled();
+  h.display.dispose();geometry.dispose();material.dispose();
+});
+
+it("publishes an exact curve receipt only once under the same pane and live owner",()=>{
+  const h=fixture(true), pointer={...h.pointer,clientY:0};
+  expect(pickKernelAt(h.host,pointer,h.down,"body")).toBe(true);
+  expect(h.pickedCurve).toHaveBeenCalledTimes(1);
+  const receipt=h.pickedCurve.mock.calls[0]?.[0];
+  expect(h.display.ownsExactCurvePickV2(h.view,h.readLease,receipt)).toBe(true);
+  expect(h.display.ownsExactCurvePickV2(h.view,h.readLease,{...receipt})).toBe(false);
+  expect(pickKernelAt({...h.host,paneAtClient:()=>"front"},pointer,h.down,"body")).toBe(false);
+  expect(pickKernelAt(h.host,pointer,{...h.down,exactViewAtDown:{...h.view}},"body")).toBe(true);
+  expect(h.pickedCurve).toHaveBeenCalledTimes(1);
+  expect(h.picked).not.toHaveBeenCalled();
+  h.display.dispose();
+});
+
+it("halts stale component marquee without ever delivering whole-object events",()=>{
+  const records={}, down={pane:"front" as const,interactionProfile:"rhino" as const,shiftKey:false,selectionCtrlKey:false,
+    ctrlShift:true,marquee:true,startedOnEmpty:true,relX:2,relY:3,edgeRecords:records};
+  const host={rect:()=>({left:10,top:20}),currentEdgeRecords:{},componentEligible:true,
+    pickComponentEdges:vi.fn(()=>({physical:["edge"],subd:["subd"]})),
+    computeMarqueeSelection:vi.fn(()=>["mesh"]),computeMarqueeCurveSelection:vi.fn(()=>["curve"]),
+    onEdges:vi.fn(),onMeshes:vi.fn(),onCurves:vi.fn()};
+  const pointer={clientX:32,clientY:43};
+  publishMarqueeSelection(down,pointer,host);
+  expect(host.pickComponentEdges).not.toHaveBeenCalled();
+  expect(host.computeMarqueeSelection).not.toHaveBeenCalled();
+  publishMarqueeSelection(down,pointer,{...host,currentEdgeRecords:records});
+  expect(host.pickComponentEdges).toHaveBeenCalledWith({startX:2,startY:3,curX:22,curY:23},"front");
+  expect(host.onEdges).toHaveBeenCalledWith(["edge"],["subd"]);
+  expect(host.onMeshes).not.toHaveBeenCalled();
+  publishMarqueeSelection({...down,ctrlShift:false},pointer,host);
+  expect(host.onMeshes).toHaveBeenCalledWith(["mesh"],"replace");
+  expect(host.onCurves).toHaveBeenCalledWith(["curve"],"replace");
+});

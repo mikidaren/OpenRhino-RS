@@ -1,4 +1,4 @@
-import { retainedReferenceBounds, type DxfLineReference } from "./retainedDxfLines";
+import { retainedReferenceBounds, type DxfLineReference } from "./retainedDxfLineGraph";
 
 type Placement = DxfLineReference["placements"][number];
 type Frame = Placement["affine"];

@@ -1,3 +1,6 @@
+import { num, insunitsToMeters, insunitsLabel, largeCadCoordinates } from "./cadUnits";
+export { insunitsToMeters, insunitsLabel, largeCadCoordinates, type CadUnitCode } from "./cadUnits";
+export { inspectDwgBytes, isBinaryDwg, type DwgHeaderInfo } from "./dwgHeader";
 import { MixedDxfTokenAudit, type MixedDxfInventory } from "./mixedDxfTokenAudit";
 import { readSolidHatch } from "./dxfSolidHatch";
 import { checkGbkFields, decodeGbkEvidence, requireGbkHeader, requireUtf8FormatWithAnsiTag } from "./gbkEvidence";
@@ -61,11 +64,6 @@ function toP3(v: any, zDefault = 0): P3 {
     return [x, y, z];
   }
   return [0, 0, zDefault];
-}
-
-function num(v: any, def = 0): number {
-  const n = typeof v === "number" ? v : parseFloat(String(v ?? ""));
-  return Number.isFinite(n) ? n : def;
 }
 
 function pad4(n: number): string {
@@ -158,130 +156,8 @@ function colorToAciAndTrue(color: string | Rgb | number[] | undefined): { aci: n
 }
 
 /* ============================================================
- * 2. DWG header inspector
+ * 3. CAD public types
  * ============================================================ */
-
-export interface DwgHeaderInfo {
-  isDwg: boolean;
-  versionCode: string;
-  releaseName: string;
-  hintEn: string;
-  hintZh: string;
-}
-
-interface DwgRelease {
-  name: string;
-  en: string;
-  zh: string;
-}
-
-const DWG_VERSIONS: Record<string, DwgRelease> = {
-  AC1006: { name: "AutoCAD R10", en: "AutoCAD Release 10 (1988)", zh: "AutoCAD R10（1988）" },
-  AC1009: { name: "AutoCAD R12", en: "AutoCAD Release 12 (1992)", zh: "AutoCAD R12（1992）" },
-  AC1012: { name: "AutoCAD R13", en: "AutoCAD Release 13 (1994)", zh: "AutoCAD R13（1994）" },
-  AC1014: { name: "AutoCAD R14", en: "AutoCAD Release 14 (1997)", zh: "AutoCAD R14（1997）" },
-  AC1015: { name: "AutoCAD 2000", en: "AutoCAD 2000 / 2000i / 2002", zh: "AutoCAD 2000 / 2000i / 2002" },
-  AC1018: { name: "AutoCAD 2004", en: "AutoCAD 2004 / 2005 / 2006", zh: "AutoCAD 2004 / 2005 / 2006" },
-  AC1021: { name: "AutoCAD 2007", en: "AutoCAD 2007 / 2008 / 2009", zh: "AutoCAD 2007 / 2008 / 2009" },
-  AC1024: { name: "AutoCAD 2010", en: "AutoCAD 2010 / 2011 / 2012", zh: "AutoCAD 2010 / 2011 / 2012" },
-  AC1027: { name: "AutoCAD 2013", en: "AutoCAD 2013 / 2014 / 2015 / 2016", zh: "AutoCAD 2013 / 2014 / 2015 / 2016" },
-  AC1032: { name: "AutoCAD 2018", en: "AutoCAD 2018 / 2019 / 2020 / 2021 / 2022 / 2023 / 2024 / 2025 / 2026", zh: "AutoCAD 2018–2026" },
-};
-
-function dwgSignature(bytes: Uint8Array | ArrayBuffer | number[]): string {
-  const arr: Uint8Array | number[] = bytes instanceof Uint8Array ? bytes : bytes instanceof ArrayBuffer ? new Uint8Array(bytes) : bytes;
-  let s = "";
-  for (let i = 0; i < Math.min(6, arr.length); i++) s += String.fromCharCode(arr[i] & 0xff);
-  return s;
-}
-
-export function inspectDwgBytes(bytes: Uint8Array): DwgHeaderInfo {
-  const sig = dwgSignature(bytes).toUpperCase();
-  const versionCode = DWG_VERSIONS[sig] ? sig : "";
-  const release = versionCode ? DWG_VERSIONS[versionCode] : undefined;
-  return {
-    isDwg: !!versionCode,
-    versionCode,
-    releaseName: release ? release.name : "Unknown DWG",
-    hintEn: release ? release.en : "Unrecognized or non-DWG file signature.",
-    hintZh: release ? release.zh : "无法识别的 DWG 签名或非 DWG 文件。",
-  };
-}
-
-export function isBinaryDwg(bytes: Uint8Array): boolean {
-  return inspectDwgBytes(bytes).isDwg;
-}
-
-/* ============================================================
- * 3. CAD units & public types
- * ============================================================ */
-
-export type CadUnitCode = 0 | 1 | 2 | 3 | 4 | 5 | 6 | 7;
-
-const US_SURVEY_FOOT_METERS = 1200 / 3937;
-
-const INSUNITS_METERS: Record<number, number> = {
-  0: 1, // unitless -> treat as meters (default)
-  1: 0.0254, // inches
-  2: 0.3048, // feet
-  3: 1609.344, // miles
-  4: 0.001, // millimeters
-  5: 0.01, // centimeters
-  6: 1, // meters
-  7: 1000, // kilometers
-  8: 2.54e-8, // microinches
-  9: 2.54e-5, // mils
-  10: 0.9144, // yards
-  11: 1e-10, // angstroms
-  12: 1e-9, // nanometers
-  13: 1e-6, // microns
-  14: 0.1, // decimeters
-  15: 10, // decameters
-  16: 100, // hectometers
-  17: 1e9, // gigameters
-  18: 149597870700, // astronomical units
-  19: 9.4607304725808e15, // light years
-  20: 3.085677581491367e16, // parsecs
-  21: US_SURVEY_FOOT_METERS,
-  22: US_SURVEY_FOOT_METERS / 12,
-  23: US_SURVEY_FOOT_METERS * 3,
-  24: US_SURVEY_FOOT_METERS * 5280,
-};
-
-export function insunitsToMeters(code: number): number {
-  return INSUNITS_METERS[Math.round(num(code))] ?? 1;
-}
-
-export function insunitsLabel(code: number): string {
-  const labels: Record<number, string> = {
-    0: "Unitless",
-    1: "Inches",
-    2: "Feet",
-    3: "Miles",
-    4: "Millimeters",
-    5: "Centimeters",
-    6: "Meters",
-    7: "Kilometers",
-    8: "Microinches",
-    9: "Mils",
-    10: "Yards",
-    11: "Angstroms",
-    12: "Nanometers",
-    13: "Microns",
-    14: "Decimeters",
-    15: "Decameters",
-    16: "Hectometers",
-    17: "Gigameters",
-    18: "Astronomical units",
-    19: "Light years",
-    20: "Parsecs",
-    21: "US survey feet",
-    22: "US survey inches",
-    23: "US survey yards",
-    24: "US survey miles",
-  };
-  return labels[Math.round(num(code))] ?? "Unitless";
-}
 
 export interface CadLayerSummary {
   name: string;
@@ -1072,15 +948,6 @@ function entityPoints(e: CadEntity): P3[] {
   if (e.hatch) pts.push(...e.hatch.positions);
   if (e.triangles) for (const tri of e.triangles) pts.push(...tri);
   return pts;
-}
-
-// Source bounds and originOffset stay in drawing units. Only the picker
-// heuristic compares their XY centre with a physical distance in metres.
-export function largeCadCoordinates({min, max, valid}: Omit<CadBounds, "isGeoreferenced">, metresPerUnit: number) {
-  if (!valid) return false;
-  const cx = (min[0] + max[0]) / 2;
-  const cy = (min[1] + max[1]) / 2;
-  return Math.max(Math.abs(cx), Math.abs(cy)) * metresPerUnit > 10_000;
 }
 
 function computeBounds(entities: CadEntity[], metresPerUnit: number): CadBounds {

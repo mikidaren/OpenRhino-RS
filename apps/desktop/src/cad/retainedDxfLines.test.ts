@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
-import { planRetainedDxfLines, retainedReferenceBounds, selectRetainedLinePlacement } from "./retainedDxfLines";
+import { planRetainedDxfLines } from "./retainedDxfLines";
+import { retainedReferenceBounds, selectRetainedLinePlacement } from "./retainedDxfLineGraph";
 import { cadDocumentToScene, parseDxfText } from "./tomoCad";
 type Row=(string|number)[];
 const line=(x:number,y:number,u:number,v:number,z=0,layer="0"):Row =>

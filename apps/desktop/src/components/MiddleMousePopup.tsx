@@ -30,6 +30,7 @@ import { cadTool } from "./CadIcon";
 import { iconForCommand as ribbonIcon } from "../rhino/toolbarConfig";
 import { canFavoriteCommand, MAX_POPUP_FAVORITES, setPopupFavorites, usePopupFavorites } from "../rhino/popupFavorites";
 import { popupCommands } from "../rhino/popupCommands";
+import { formatRhinoCommandTooltip,useRhinoCommandCopy } from "./commandCopyPresentation";
 import type { CommandLogEntry } from "../types/blueprint";
 import { t } from "../i18n";
 import type { AppLanguage } from "../i18n";
@@ -211,6 +212,7 @@ export default function MiddleMousePopup({
 
   const groups = useMemo(() => popupCommands(commands, logs, aliases, language, filter, favorites),
     [commands, logs, aliases, language, filter, favorites]);
+  useRhinoCommandCopy(open && groups.length > 0);
   const zh = language === "zh-CN";
   const focusResult = (delta:number) => {
     const buttons = Array.from(rootRef.current?.querySelectorAll<HTMLButtonElement>("button[data-popup-command]:enabled") ?? []);
@@ -428,16 +430,13 @@ export default function MiddleMousePopup({
                   const favoriteLabel = saved
                     ? (zh ? `取消收藏：${label}` : `Remove ${label} from favorites`)
                     : (zh ? `收藏：${label}` : `Add ${label} to favorites`);
-                  const aliasHint =
-                    spec.aliases.length > 0 ? ` [${spec.aliases.join("] [")}]` : "";
-                  const shortcutHint = spec.shortcut ? ` (${spec.shortcut})` : "";
                   return (
                     <div key={name} style={{ display: "flex", alignItems: "center", minWidth: 0 }}>
                     <button
                       data-popup-command={name}
                       disabled={busy}
                       type="button"
-                      title={`${name}${aliasHint}${shortcutHint} — ${spec.summary}`}
+                      title={formatRhinoCommandTooltip(spec)}
                       onClick={(e) => {
                         /* Blur so a following Space/Enter never re-fires this
                            button, and stop the click reaching the viewport. */

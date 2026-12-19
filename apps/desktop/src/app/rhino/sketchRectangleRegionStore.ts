@@ -1,6 +1,6 @@
 import type {TriMeshData,Vec3} from "../../types/blueprint";
 import type {Tomo3DProjectState} from "../../core/projectIO";
-import {deserializeSketchRectangleProject,serializeSketchRectangleProject} from "../../core/sketchRectangleProject";
+import {readySketchRectangleProjectCodec} from "../sketchRectangleProjectCodec";
 import {partitionRectangleInset} from "../../core/geometry/rectangleInset";
 import {rectangleInsetGeometry} from "../../core/geometry/rectangleInsetPull";
 import type {DocumentStore} from "../documentStore";
@@ -78,8 +78,10 @@ export function createSketchRectangleRegionStore<E>(host:Host<E>) {
       if(!owner)return false;
       const mesh=buildSketchRectangleMesh(owner,source);
       const sceneMeshes=mint?[...old.scene.sceneMeshes,mesh]:old.scene.sceneMeshes.map(m=>m===source?mesh:m);
-      const wire=serializeSketchRectangleProject(host.project(sceneMeshes),owners);
-      const opened=deserializeSketchRectangleProject(wire);
+      const codec=readySketchRectangleProjectCodec();
+      if(!codec)return false;
+      const wire=codec.serializeSketchRectangleProject(host.project(sceneMeshes),owners);
+      const opened=codec.deserializeSketchRectangleProject(wire);
       if(!opened.ok||JSON.stringify(encodeSketchRectangleOwners(opened.owners))!==
         JSON.stringify(encodeSketchRectangleOwners(owners))||!unchanged(old))return false;
       patch={sceneMeshes,sketchRectangleOwners:owners,selectedMeshIds:[source.id],selectedCurveIds:[]};

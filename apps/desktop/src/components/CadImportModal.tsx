@@ -8,7 +8,7 @@ import type { CalibrationImportConfirmation, PendingCadCalibrationImport } from 
 import type { PreviewCalibrationRequest } from "../cad/calibrationRawPreview";
 import { hatchNotice } from "../cad/hatchNotices";
 import type { CadImportOptions, CadParsedDocument, DwgHeaderInfo } from "../cad/tomoCad";
-import { insunitsToMeters, largeCadCoordinates } from "../cad/tomoCad";
+import { insunitsToMeters, largeCadCoordinates } from "../cad/cadUnits";
 
 /*
  * Wave C-1D — Bilingual CAD Import & Layer Picker Modal.

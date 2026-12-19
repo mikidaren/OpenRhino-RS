@@ -1,6 +1,7 @@
 import { useState } from "react";
 import type { AppLanguage } from "../i18n";
-import { MAX_REFERENCE_ORIGIN_M, MIN_REFERENCE_SIZE_M, MAX_REFERENCE_SIZE_M, type ReferenceImage, type ReferenceImagePlane } from "../core/referenceImage";
+import { MAX_REFERENCE_ORIGIN_M, MIN_REFERENCE_SIZE_M, MAX_REFERENCE_SIZE_M } from "../core/referenceImageLimits";
+import type { ReferenceImage, ReferenceImagePlane } from "../core/referenceImage";
 import "./ReferenceImagesPanel.css";
 
 type Pixel = { u: number; v: number };

@@ -1,9 +1,11 @@
+import {readRetainedDxfAssets, type RetainedDxfAsset, type RetainedDxfAssets} from "./retainedDxfArchive";
 import { cadDocumentToScene, type CadEntity, type CadImportOptions, type CadSceneImportResult } from "./tomoCad";
 import type { CurveData } from "../types/blueprint";
 import { circularSamples } from "./dxfCircularSamples";
 import { measureRetainedDxfLinePreview } from "./retainedDxfLineLayout";
 import { pruneRetainedDxfReference } from "./retainedDxfPrune";
-import { planRetainedDxfLines, retainedReferenceBounds, type DxfLineReference } from "./retainedDxfLines";
+import { planRetainedDxfLines } from "./retainedDxfLines";
+import { retainedReferenceBounds, type DxfLineReference } from "./retainedDxfLineGraph";
 
 type StagedReference =
   | {kind:"ready"; reference:DxfLineReference; editable:CadSceneImportResult;
@@ -85,4 +87,9 @@ export function stageRetainedDxfImport(source:string, options:CadImportOptions={
     return {kind:"unsupported",
       reason:/rebas|overflow/i.test(detail)?"coordinates":/limit|budget/i.test(detail)?"limit":"invalid-source",detail};
   }
+}
+
+/** Validate the complete proposed reference list before the host commits it. */
+export function appendRetainedDxfAsset(current: RetainedDxfAssets, added: RetainedDxfAsset) {
+  return readRetainedDxfAssets([...current, added]);
 }

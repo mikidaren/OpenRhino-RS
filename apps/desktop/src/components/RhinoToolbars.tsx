@@ -1,6 +1,7 @@
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import type { CSSProperties } from "react";
 import { StandardRibbon } from "./StandardRibbon";
+import { commandCopyTooltipEvents,formatRhinoCommandTooltip,useRhinoCommandCopy } from "./commandCopyPresentation";
 import { createPortal } from "react-dom";
 import {
   Axis3d,
@@ -67,10 +68,8 @@ function tooltipFor(name: string, lang: AppLanguage = "en", exactAuthority = fal
   const ordinarySpec = findCommandSpec(name);
   const spec = exactAuthority ? findCommandSpec(name, undefined, EXACT_RIBBON_CONTEXT) : ordinarySpec;
   if (!spec) return name;
-  const aliasHint = spec.aliases.length > 0 ? ` [${spec.aliases.join("] [")}]` : "";
-  const shortcutHint = spec.shortcut ? ` (${spec.shortcut})` : "";
   const summary = spec !== ordinarySpec ? spec.summary : t(lang, `cmd.${spec.name}`, spec.summary);
-  return `${spec.name}${aliasHint}${shortcutHint} — ${summary}`;
+  return formatRhinoCommandTooltip(spec,summary);
 }
 
 const rhinoToolbarIconSize = (baseline: number) => baseline * 1.25;
@@ -101,6 +100,7 @@ function RibbonCommandButton({
     <button
       type="button"
       className="rhino-ribbon-command"
+      {...commandCopyTooltipEvents}
       title={tooltipFor(name, language, exactAuthority)}
       aria-label={canonical}
       onClick={(e) => {
@@ -133,6 +133,7 @@ export function RhinoTopToolbar(props: RhinoTopToolbarProps): JSX.Element {
     onOpenOptions,
     language,
   } = props;
+  useRhinoCommandCopy();
   const lang: AppLanguage = language === "zh-CN" ? "zh-CN" : "en";
   const tr = (key: string, fallback?: string): string => t(lang, key, fallback);
 
@@ -271,6 +272,7 @@ export function RhinoTopToolbar(props: RhinoTopToolbarProps): JSX.Element {
           <button
             type="button"
             className="rhino-ribbon-btn rhino-ribbon-btn--options"
+            {...commandCopyTooltipEvents}
             title={tooltipFor("Options", lang)}
             aria-label={tr("topbar.optionsAria", "Rhino Options (Ctrl+,)")}
             onClick={(e) => {
@@ -321,6 +323,7 @@ export function RhinoTopToolbar(props: RhinoTopToolbarProps): JSX.Element {
               aria-haspopup="menu"
               aria-expanded={modeMenuOpen}
               aria-label={tr("ribbon.displayModeAria", "Display mode")}
+              {...commandCopyTooltipEvents}
               title={tooltipFor(activeModeSpec.command, lang)}
               onClick={(e) => {
                 e.currentTarget.blur();
@@ -357,6 +360,7 @@ export function RhinoTopToolbar(props: RhinoTopToolbarProps): JSX.Element {
                       type="button"
                       role="menuitemradio"
                       aria-checked={active}
+                      {...commandCopyTooltipEvents}
                       title={tooltipFor(command, lang)}
                       onClick={(e) => {
                         e.currentTarget.blur();
@@ -400,6 +404,7 @@ export function RhinoTopToolbar(props: RhinoTopToolbarProps): JSX.Element {
                 type="button"
                 className={`rhino-seg__btn rhino-ribbon-seg__btn${viewportLayout === "4view" ? " is-active" : ""}`}
                 aria-pressed={viewportLayout === "4view"}
+                {...commandCopyTooltipEvents}
                 title={tooltipFor("4View", lang)}
                 onClick={(e) => {
                   e.currentTarget.blur();
@@ -415,6 +420,7 @@ export function RhinoTopToolbar(props: RhinoTopToolbarProps): JSX.Element {
               type="button"
               className={`rhino-gumball-toggle${gumballEnabled ? " is-on" : ""}`}
               aria-pressed={gumballEnabled}
+              {...commandCopyTooltipEvents}
               title={`${tooltipFor("Gumball", lang)} — ${gumballEnabled ? tr("ribbon.currentlyOn", "currently on") : tr("ribbon.currentlyOff", "currently off")}`}
               onClick={(e) => {
                 e.currentTarget.blur();
@@ -445,6 +451,7 @@ function flyoutColumns(count: number): number {
 
 export function RhinoLeftSidebar(props: RhinoLeftSidebarProps): JSX.Element {
   const { activeCommand, onRunCommand, language } = props;
+  useRhinoCommandCopy();
   const lang: AppLanguage = language === "zh-CN" ? "zh-CN" : "en";
   const tr = (key: string, fallback?: string): string => t(lang, key, fallback);
   const activeSpec = activeCommand ? findCommandSpec(activeCommand) : null;
@@ -561,6 +568,7 @@ export function RhinoLeftSidebar(props: RhinoLeftSidebarProps): JSX.Element {
                 aria-label={label}
                 aria-haspopup="menu"
                 aria-expanded={isOpen}
+                {...commandCopyTooltipEvents}
                 title={tooltipFor(slot.primary, lang)}
                 onPointerDown={(e) => {
                   if (e.button !== 0) return;
@@ -668,6 +676,7 @@ export function RhinoLeftSidebar(props: RhinoLeftSidebarProps): JSX.Element {
                     type="button"
                     role="menuitem"
                     className={`rhino-flyout-cell${isActive ? " is-active" : ""}`}
+                    {...commandCopyTooltipEvents}
                     title={tooltipFor(canonical, lang)}
                     onClick={(e) => {
                       e.currentTarget.blur();

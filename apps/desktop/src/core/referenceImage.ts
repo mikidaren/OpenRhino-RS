@@ -1,3 +1,6 @@
+import { MAX_REFERENCE_ORIGIN_M, MAX_REFERENCE_SIZE_M, MIN_REFERENCE_SIZE_M } from "./referenceImageLimits";
+export { MAX_REFERENCE_ORIGIN_M, MAX_REFERENCE_SIZE_M, MIN_REFERENCE_SIZE_M } from "./referenceImageLimits";
+
 /** Document-owned local PNG/JPEG underlays, independent of model geometry. */
 export type ReferenceImagePlane = "top" | "front" | "right";
 export type ReferenceImageMime = "image/png" | "image/jpeg";
@@ -21,9 +24,6 @@ export interface ReferenceImage {
 }
 
 export const MAX_REFERENCE_IMAGES = 8;
-export const MAX_REFERENCE_ORIGIN_M = 1e9;
-export const MIN_REFERENCE_SIZE_M = 1e-8;
-export const MAX_REFERENCE_SIZE_M = 1e7;
 export const MAX_REFERENCE_IMAGE_BYTES = 8 * 1024 * 1024;
 export const MAX_REFERENCE_TOTAL_BYTES = 24 * 1024 * 1024;
 const MAX_SIDE = 8192;

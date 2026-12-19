@@ -6,7 +6,7 @@
  * limit preview versus the crisp flat-shaded box cage, and
  * `subdCageToMesh` triangulates either representation into TriMeshData.
  */
-import { biasPoint, refineSoftCreases, softStep } from "./subdSoftCrease";
+import { biasPoint, refineSoftCreases, softStep } from "./subdSoftCreaseSubdivision";
 import { subdivisionEdgeKey as edgeKey, type SubDCage } from "./subdKey";
 export { subdivisionEdgeKey, type SubDCage } from "./subdKey";
 import type { TriMeshData } from "../../types/blueprint";

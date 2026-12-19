@@ -1,6 +1,6 @@
 import { Box3, Vector3, type Group, type Scene } from "three";
 import type { RetainedDxfAssets } from "../cad/retainedDxfArchive";
-import type { DxfLineReference } from "../cad/retainedDxfLines";
+import { retainedReferenceBounds, type DxfLineReference } from "../cad/retainedDxfLineGraph";
 
 type Prepared = { group:Group; dispose:()=>void };
 type Support = { build:(ref:DxfLineReference)=>Prepared;
@@ -8,10 +8,8 @@ type Support = { build:(ref:DxfLineReference)=>Prepared;
 export type CadReferenceRenderState = "empty"|"loading"|"ready"|"failed"|"context-lost";
 
 async function loadSupport():Promise<Support> {
-  const [render,data]=await Promise.all([
-    import("../cad/retainedDxfLinePreview"), import("../cad/retainedDxfLines"),
-  ]);
-  return {build:render.buildRetainedDxfLinePreview,bounds:data.retainedReferenceBounds};
+  const render=await import("../cad/retainedDxfLinePreview");
+  return {build:render.buildRetainedDxfLinePreview,bounds:retainedReferenceBounds};
 }
 
 /** Read-only scene sibling. No model edit/selection records, no visible

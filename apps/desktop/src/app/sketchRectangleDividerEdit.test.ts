@@ -1,4 +1,5 @@
-import {expect,it} from "vitest";
+import {preloadSketchRectangleProjectCodec} from "./sketchRectangleProjectCodec";
+import {beforeAll,expect,it} from "vitest";
 import {createSketchRectanglePicker} from "./rhino/sketchRectanglePicker";
 import {DocumentStore} from "./documentStore";
 import {createSketchRectangleDividerEditor} from "./sketchRectangleDividerEdit";
@@ -104,3 +105,5 @@ it("routes a first P gesture after cold Open to its saved divider region, with o
   expect(store.undo(capture,discard)).toBe(true);expect(next.mesh()).toBe(source);
   expect(store.undo(capture,discard)).toBe(false);
 });
+
+beforeAll(async()=>{await preloadSketchRectangleProjectCodec();});

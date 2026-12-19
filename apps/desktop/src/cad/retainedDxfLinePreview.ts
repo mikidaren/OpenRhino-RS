@@ -3,7 +3,7 @@ import {
   InstancedBufferGeometry, LineSegments, ShaderMaterial, SRGBColorSpace,
 } from "three";
 import { referenceStrokeContrast } from "./referenceStrokeContrast";
-import type { DxfLineReference } from "./retainedDxfLines";
+import type { DxfLineReference } from "./retainedDxfLineGraph";
 import { inspectRetainedDxfLinePreview, type LeafBatch } from "./retainedDxfLineLayout";
 
 const vertexShader=`

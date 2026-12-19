@@ -17,6 +17,7 @@
  */
 import type { CurveData, Plane, TriMeshData, Vec3 } from "../types/blueprint";
 import type { CPlaneState } from "./cplane";
+import type { ClippingSectionState } from "./clippingSectionFrame";
 import { computeSectionCurves } from "./drafting";
 
 type Pt = [number, number, number];
@@ -427,31 +428,6 @@ export function shrinkWrapMeshes(meshes: TriMeshData[], edgeLen?: number, offset
 
 /* --------------------------------------------------- ClippingSection state */
 
-export interface ClippingSectionState {
-  id: string;
-  name: string;
-  /** Point on the section plane. */
-  origin: Vec3;
-  /** Unit plane normal (the side the section "looks" toward). */
-  normal: Vec3;
-  xAxis: Vec3;
-  yAxis: Vec3;
-  /** Whether the plane currently cuts the model. */
-  enabled: boolean;
-  /** Whether the plane frame is shown in the viewport. */
-  visible: boolean;
-  /** Whether the linked drawing (cut curves) is shown live. */
-  showDrawing: boolean;
-  flip: boolean;
-  selected?: boolean;
-  cutCurves: CurveData[];
-  svg: string;
-  /** Scene-curve ids created by ExtractClippingSections for this section. */
-  extractedCurveIds: string[];
-  meshIds: string[];
-  createdAt: number;
-}
-
 export interface ClippingSectionDrawing {
   cutCurves: CurveData[];
   svg: string;
@@ -511,20 +487,6 @@ export function clippingSectionPlane(state: ClippingSectionState): Plane {
     y_axis: { ...state.yAxis },
     normal: { ...state.normal },
   };
-}
-
-/** Four frame corners (CCW) of a `size` x `size` square centred on the section. */
-export function clippingSectionFrameCorners(state: ClippingSectionState, size: number): Vec3[] {
-  const half = (Number.isFinite(size) && size > 0 ? size : 60) / 2;
-  const corners: [number, number][] = [
-    [-half, -half],
-    [half, -half],
-    [half, half],
-    [-half, half],
-  ];
-  return corners.map(([u, v]) =>
-    add(state.origin, add(mul(state.xAxis, u), mul(state.yAxis, v))),
-  );
 }
 
 function svgFromCutCurves(curves: CurveData[], origin: Vec3, xAxis: Vec3, yAxis: Vec3): string {
@@ -740,3 +702,5 @@ export function planeToCPlaneState(plane: Plane, name = "AutoCPlane"): CPlaneSta
     yAxis: toPt(yAxis),
   };
 }
+
+export type { ClippingSectionState } from "./clippingSectionFrame";

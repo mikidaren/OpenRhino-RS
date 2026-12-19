@@ -1,4 +1,5 @@
 import {useSyncExternalStore} from "react";
+import {preloadSketchRectangleProjectCodec,readySketchRectangleProjectCodec} from "../app/sketchRectangleProjectCodec";
 
 // A local editing preference, never trusted from an opened project or an
 // imported options file. No build environment is needed for the user switch.
@@ -15,13 +16,19 @@ function update(enabled:boolean){
   current=Object.freeze({enabled});
   listeners.forEach(notify=>notify());
 }
+function syncStoredPreference() {
+  if(!read()){update(false);return;}
+  if(readySketchRectangleProjectCodec()){update(true);return;}
+  // Do not grant pointer ownership to this tab while its opt-in codec is cold.
+  void preloadSketchRectangleProjectCodec().then(()=>update(read()),()=>update(false));
+}
 function onStorage(event:StorageEvent){
   if(event.key!==key&&event.key!==null)return;
   if(event.newValue!=="1")update(false); // Revoke even if another tab has already switched back on.
-  update(read());
+  syncStoredPreference();
 }
 function subscribe(notify:()=>void){
-  listeners.add(notify);window.addEventListener("storage",onStorage);update(read());
+  listeners.add(notify);window.addEventListener("storage",onStorage);syncStoredPreference();
   return()=>{listeners.delete(notify);if(!listeners.size)window.removeEventListener("storage",onStorage);};
 }
 export function setSuperLineFaceSplitEnabled(enabled:boolean){

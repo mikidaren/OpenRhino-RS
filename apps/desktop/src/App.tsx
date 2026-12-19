@@ -1,3 +1,7 @@
+import {createExchangeExport} from "./app/projectExchangeExport";
+import { collectWorkspaceLayers, createLayerPanelActions, inspectWorkspaceLayers } from "./app/workspaceLayers";
+import {createProjectIngress} from "./app/projectIngress";
+import {createProjectReplace,createProjectSave,downloadProject} from "./app/projectPersistence";
 import {useExactSolidPreviewV2} from "./app/useExactSolidPreviewV2";
 import {isExactSolidFeatureV2,prepareExactSolidFeatureV2} from "./app/exactSolidFeatureV2";
 import type {ExactSolidOperationV2} from "./app/exactSolidPreviewToolV2";
@@ -6,10 +10,10 @@ import {Native3dmGraphPanelV2} from "./components/Native3dmGraphPanelV2";
 import {prepareExactAiActionV2,type AiExactBoxMetresV2} from "./ai/exactAiActionV2";
 import { isExactPrimitiveV2,type ExactPrimitiveNameV2 } from "./app/exactPrimitiveV2";
 import { exactSaveBlockedByOwnerV2,createExactAppSessionV2,runExactAppPrimitiveV2,executeExactAppCurveV2,exactFrameFromCPlaneV2,executeExactAppCommandV2,importExactAppStepV2,importExactAppSkpV2,confirmExactSkpConversionV2,isExactToolbarArgumentCommandV2,armExactSketchPullV2 } from "./app/exactAppSessionV2"; import {isExplicitExactLineV2} from "./app/exactLineV2"; import {createExactLineStartGateV2,useExactLineAppToolV2} from "./app/exactLineAppToolV2"; import {createExactSurfacePickToolV2,isExactSurfaceFeatureV2} from "./app/exactSurfacePickToolV2"; import {isExactCurveV2} from "./app/exactCurveV2"; import {importExactNative3dmV2} from "./app/exactNative3dmImportV2"; import {createExactCurveEditPickToolV2} from "./app/exactCurveEditPickToolV2"; import {isExactCurveEditV2} from "./app/exactCurveEditV2";
-import { decodeKernelSessionProjectV2,type ColdKernelOpenV2 } from "./app/kernelSessionProjectHostV2";
+import { type ColdKernelOpenV2 } from "./app/kernelSessionProjectHostV2";
 import { bindKernelViewportV2 } from "./app/kernelViewportV2"; import { bindExactSubobjectEditV2 } from "./app/exactSubobjectEditV2"; import { useExactContourV2 } from "./app/exactContourAppV2"; import {useExactMoveAppToolV2} from "./app/exactMoveAppToolV2";
 import type { KernelDisplayPickV2 } from "./app/kernelReadProjectionV2"; import type { ExactCurvePickV2 } from "./viewport/kernelReadDisplay";
-import { isPlatformFunctionKey } from "./app/platformKeys";
+import { useGlobalKeyboard } from "./app/useGlobalKeyboard";
 import {certifyPackedMixedDxf,type PackedMixedDxfReceipt} from "./cad/packedMixedDxfReceipt";
 import { createPackedViewportCadLeases, packedCadProofImport } from "./viewport/packedCadViewportProof";
 import { captureCadDrawingBatch,prepareDrawingExtrusion,type CadDrawingBatch } from "./app/aiDrawingEvidence";
@@ -70,7 +74,9 @@ import { stageAffineSubDCages } from "./app/affineSubDCages";
 import { useLoftSubD } from "./rhino/useLoftSubD";
 import { ChunkSuspense as Suspense, endColdStart } from "./app/chunkRecovery";
 import { startDefaultKernelRead, type DefaultKernelCommand } from "./app/defaultKernelRead";
-import {type ColdKernelOpen, matchesWarmKernelMetadata, prepareKernelSessionDownload, retireColdKernel, stageColdKernel} from "./app/kernelSessionProjectHost";
+import { prepareWaveLAndR8Route } from "./app/waveLAndR8Route";
+import { workspaceMetadataCommand } from "./app/workspaceMetadataGate";
+import {type ColdKernelOpen, retireColdKernel} from "./app/coldKernelOpen";
 import { lazy, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
 import type { ChangeEvent, CSSProperties, PointerEvent as ReactPointerEvent } from "react";
 import {
@@ -79,15 +85,12 @@ import {
   CheckCircle2,
   ChevronLeft,
   ChevronRight,
-  Download,
   GripVertical,
   Keyboard,
   Layers,
 
   SlidersHorizontal,
-  Sun,
   Timer,
-  X,
 } from "lucide-react";
 /* Q-8B: keep index-*.js < 700 kB — the 3D viewport (and its Three.js scene
    code) is its own lazy chunk instead of weighing down the entry chunk. */
@@ -127,8 +130,7 @@ import { flushSync } from "react-dom";
 import CommandBar from "./components/CommandBar";
 import { validSketchLockPreview, type SketchAxisLock } from "./viewport/sketchAxis";
 import { createSketchMoveDirection, isSketchMoveDirectionStep } from "./app/rhino/sketchMoveDirection";
-import { canSketchPullReplace, isSketchViewportTool, sketchKey } from "./viewport/sketchKeys";
-import { commandPhysicalText, isCommandImeKey } from "./rhino/commandPhysicalKeys";
+import { canSketchPullReplace } from "./viewport/sketchKeys";
 import type { ActivePromptState } from "./components/CommandBar";
 import { contextTargetCommands, planContextTarget, type ContextPlan } from "./viewport/contextTarget";
 import type { FrontHit } from "./viewport/frontContextHit";
@@ -143,8 +145,7 @@ import RhinoStatusBar from "./components/RhinoStatusBar";
 const SketchupTopToolbar = lazy(() => import("./components/SketchupChrome").then((m) => ({ default: m.SketchupTopToolbar })));
 const SketchupStatus = lazy(() => import("./components/SketchupChrome").then((m) => ({ default: m.SketchupStatus })));
 const KineticTimeline = lazy(() => import("./components/KineticTimeline"));
-import { ViewportProfileSwitch } from "./components/ViewportProfileSwitch";
-import { RhinoMenuBar } from "./components/RhinoMenuBar";
+import { WorkspaceMenu } from "./app/WorkspaceMenu";
 import { SkipToStandard } from "./components/SkipToStandard";
 import { planarMeshNormal } from "./viewport/gumball";
 import type { SurfaceExtrudeHost } from "./viewport/surfaceExtrude";
@@ -216,17 +217,6 @@ import {
   computeMeshStats,
   createCurvePrimitive,
   createPrimitiveMesh,
-  export3dm,
-  exportDxf,
-  exportGlb,
-  exportGltf,
-  exportIges,
-  exportObj,
-  exportPdf,
-  exportPly,
-  exportStep,
-  exportStl,
-  exportSvg,
   extrudeCurveLocal,
   getCatalog,
   isTauriRuntime,
@@ -268,7 +258,7 @@ import { formatCoordinateTriple, formatMeasurement, parseModelLength } from "./c
    manager is lazy-loaded via dynamic import() below. */
 import type { LayerStateEntry, SavedLayerState } from "./rhino/layerStates";
 import { DocumentStore, type DocumentUndoScope } from "./app/documentStore";
-import { createOpenGate, readOpenFile, rustProjectProtected, type OpenProjectPayload, type OpenTicket } from "./app/projectOpen";
+import { createOpenGate, rustProjectProtected, type OpenTicket } from "./app/projectOpen";
 /* Q-16B: type-only import (erased at build) — the runtime serializer is
    lazy-loaded via dynamic import() below so the entry chunk stays small. */
 import type { Tomo3DCommentGroup, Tomo3DProjectFile } from "./core/projectIO";
@@ -414,10 +404,10 @@ import type { GuardedEdgePick } from "./app/rhino/moveSubDGuarded";
 import type { SubDChainSession } from "./app/subdChainSession";
 import { dxfLayerScope } from "./app/dxfLayerScope";
 import { draftingVisibleGeometry } from "./app/draftingVisibility";
-import { gltfExportScope } from "./app/gltfExportScope";
 import { dxfExportIssue, dxfScope, selectedOption } from "./app/dxfScope";
 import { hasNativeFillOptions, isNativeSubDEdit, isSoftCreaseEdit, stageNativeSubDEdit } from "./app/nativeSubDEdit";
 const ShortcutsPanel = lazy(() => import("./app/ShortcutsPanel"));
+const WorkspaceShortcutsDialog = lazy(() => import("./app/WorkspaceShortcutsDialog"));
 import { readGrasshopperFile } from "./app/readGrasshopperFile";
 import { ghImportNotice } from "./core/blueprint/ghImportNotice";
 import { fillCurveSlot } from "./core/blueprint/fillCurveSlot";
@@ -970,7 +960,6 @@ export default function App() {
   >([]);
   const nameSeqRef = useRef<Record<string, number>>({});
   const blueprintFocusRef = useRef(false);
-  const blueprintClipboardOwnerRef = useRef<{ pane: HTMLElement; session: object; active: Element | null } | null>(null);
   const fileInputRef = useRef<HTMLInputElement | null>(null);
   /* Q-23B: dedicated Grasshopper picker for the ImportGH command. */
   const ghFileInputRef = useRef<HTMLInputElement | null>(null);
@@ -3768,148 +3757,18 @@ export default function App() {
     });
   }, []);
 
-  /* ---------------- exports ---------------- */
-  const doExport = useCallback(
-    async (
-      kind:
-        | "step"
-        | "iges"
-        | "obj"
-        | "stl"
-        | "dxf"
-        | "gltf"
-        | "glb"
-        | "ply"
-        | "svg"
-        | "pdf"
-        | "3dm",
-      dxfMode: "auto"|"selected"|"all" = "auto",
-      sheetView: import("./core/geometry/cadIoR6").SheetView = "top",
-    ) => {
-      if (documentStore.getSnapshot().cadLineReferences.length) {
-        log("error", retainedExportNotice(rhinoOptionsRef.current.appearance.language === "zh-CN"));
-        return;
-      }
-      // The STEP toolbar calls this directly, bypassing command dispatch.
-      if (exactRegistry.current) {
-        log("error", kind === "step" ? exactStepIssue : "Mesh export disabled. Use Save to preserve the B-Rep.");
-        return;
-      }
-      // Mesh-only writers must never fall back from a curve/preview selection
-      // to the entire scene. Keep all DXF handling below unchanged.
-      const triangleScope = kind === "obj" || kind === "stl"
-        ? dxfScope(sceneMeshesRef.current, [], deletedMeshIdsRef.current,
-            selectedMeshIdsRef.current, selectedCurveIdsRef.current, dxfMode,
-            hiddenMeshIdsRef.current, [...hiddenMeshIdsRef.current, ...lockedMeshIdsRef.current])
-        : undefined;
-      if (triangleScope === null || (triangleScope && !triangleScope.meshes.length)) {
-        log("error", `Export${kind.toUpperCase()}: no matching document mesh. Select a mesh or bake previews first.`);
-        return;
-      }
-      // Sheets show the whole visible document regardless of selection. Pass
-      // no selection or locks so the visibility filter includes locked objects.
-      const sheet = kind === "svg" || kind === "pdf";
-      const scope = sheet ? dxfScope(sceneMeshesRef.current, sceneCurvesRef.current,
-        deletedMeshIdsRef.current, [], [], "auto", hiddenMeshIdsRef.current, [], [], hiddenCurveIdsRef.current)
-        : kind === "dxf" ? dxfScope(sceneMeshesRef.current, sceneCurvesRef.current,
-        deletedMeshIdsRef.current, selectedMeshIdsRef.current, selectedCurveIdsRef.current,
-        dxfMode, hiddenMeshIdsRef.current, lockedMeshIdsRef.current,
-        [...hiddenCurveIdsRef.current, ...lockedCurveIdsRef.current], hiddenCurveIdsRef.current) : triangleScope;
-      if (sheet && (!scope || (!scope.meshes.length && !scope.curves.length))) {
-        log("error", `Export${kind.toUpperCase()}: no visible document geometry. Show objects or bake previews first.`);
-        return;
-      }
-      if (scope === null) { log("error", "ExportDXF: no selected document geometry. Bake previews first."); return; }
-      if (scope && !scope.meshes.length && !scope.curves.length) {
-        log("error", "ExportDXF: no document geometry. Bake previews first."); return;
-      }
-      const all = scope ? [] : allMeshesNow();
-      const hidden = new Set(hiddenMeshIdsRef.current);
-      const visible = all.filter((m) => !hidden.has(m.id));
-      const gltf = kind === "gltf" || kind === "glb";
-      const selected = scope || gltf ? [] : resolveSelected();
-      const meshes = scope?.meshes ?? (gltf
-        ? gltfExportScope(all, hiddenMeshIdsRef.current, selectedMeshIdsRef.current,
-            selectedCurveIdsRef.current.length > 0, lockedMeshIdsRef.current)
-        : (selected.length > 0 ? selected : visible.length > 0 ? visible : all));
-      const curves = gltf ? [] : scope?.curves ?? [...(resultRef.current?.curves ?? []), ...sceneCurvesRef.current];
-      if (gltf && !meshes.length) {
-        const zh = rhinoOptionsRef.current.appearance.language === "zh-CN";
-        log("error", zh ? `Export${kind.toUpperCase()}：没有可导出的可见网格。请显示并选择网格，或清除选择以导出全部可见网格。`
-          : `Export${kind.toUpperCase()}: no visible mesh to export. Show and select meshes, or clear selection to export all visible meshes.`);
-        return;
-      }
-      if (meshes.length === 0 && curves.length === 0) {
-        log("error", `Export${kind.toUpperCase()}: no geometry yet — create objects or compile the blueprint first.`);
-        return;
-      }
-      try {
-        // Native exports use stable paths that external CAD links may reference.
-        const exportName = "tomo3d_export." + kind;
-        let path: string;
-        switch (kind) {
-          case "step": {
-            const {session, revision} = documentStore;
-            path = await exportStep(meshes, curves, exportName, () => {
-              if (exactRegistry.current) throw new Error(exactStepIssue);
-              if (session !== documentStore.session || revision !== documentStore.revision)
-                throw new Error("Document changed. Retry the export.");
-            });
-            break;
-          }
-          case "iges":
-            path = await exportIges(meshes, curves, exportName);
-            break;
-          case "stl":
-            path = await exportStl(meshes, exportName);
-            break;
-          case "dxf": {
-            const {session, revision} = documentStore;
-            path = await exportDxf(meshes, curves, exportName, () => {
-              const issue = dxfExportIssue(!!exactRegistry.current,
-                session !== documentStore.session || revision !== documentStore.revision);
-              if (issue) throw new Error(issue);
-            });
-            break;
-          }
-          case "gltf":
-            path = await exportGltf(meshes, exportName);
-            break;
-          case "glb":
-            path = await exportGlb(meshes, exportName);
-            break;
-          case "ply":
-            path = await exportPly(meshes, exportName);
-            break;
-          case "svg":
-            path = await exportSvg(meshes, curves, exportName, sheetView);
-            break;
-          case "pdf":
-            path = await exportPdf(meshes, curves, exportName, sheetView);
-            break;
-          case "3dm":
-            path = await export3dm(meshes, curves, exportName);
-            break;
-          default:
-            path = await exportObj(meshes, exportName);
-            break;
-        }
-        if (triangleScope) {
-          const range = triangleScope.selectedOnly ? "selected document meshes" : "all visible document meshes";
-          log("result", `Exported ${kind.toUpperCase()} → ${path} (${range}: ${meshes.length}, no previews).`);
-          return;
-        }
-        log(
-          "result",
-          `Exported ${kind === "3dm" ? tomo3dmLabel : kind.toUpperCase()} → ${path} (${meshes.length} mesh(es), ${curves.length} curve(s)` +
-            `${sheet ? ", all visible document geometry including locked objects, no previews" : scope ? (scope.selectedOnly ? ", document selection only" : ", document only, no previews") : selected.length > 0 ? ", selection only" : ""}).`,
-        );
-      } catch (e) {
-        log("error", `Export ${kind === "3dm" ? tomo3dmLabel : kind.toUpperCase()} failed: ${e instanceof Error ? e.message : String(e)}`);
-      }
-    },
-    [allMeshesNow, isTauri, log, resolveSelected],
-  );
+  const doExport=useMemo(()=>createExchangeExport({
+    read:()=>({
+      hasReferences:documentStore.getSnapshot().cadLineReferences.length>0,hasArchivedOwners:!!exactRegistry.current,
+      zh:rhinoOptionsRef.current.appearance.language==="zh-CN",
+      meshes:sceneMeshesRef.current,curves:sceneCurvesRef.current,previewCurves:resultRef.current?.curves,
+      deletedMeshes:deletedMeshIdsRef.current,hiddenMeshes:hiddenMeshIdsRef.current,lockedMeshes:lockedMeshIdsRef.current,
+      selectedMeshes:selectedMeshIdsRef.current,selectedCurves:selectedCurveIdsRef.current,
+      hiddenCurves:hiddenCurveIdsRef.current,lockedCurves:lockedCurveIdsRef.current,
+    }),
+    stamp:()=>({session:documentStore.session,revision:documentStore.revision}),
+    hasArchivedOwners:()=>!!exactRegistry.current,exactStepIssue,tomo3dmLabel,allMeshesNow,resolveSelected,log,
+  }),[documentStore,allMeshesNow,resolveSelected,log]);
 
   /* ---------------- imports ---------------- */
   /** Commit browser-imported meshes + curves (fresh ids/names). */
@@ -4372,15 +4231,15 @@ export default function App() {
         setCadImportModalState(prev => prev?.retainedSource===retainedSource
           ? {...prev,retainedBusy:true,retainedProblem:undefined} : prev);
         try {
-          const [{stageRetainedDxfImport},{readRetainedDxfAssets},bytes]=await Promise.all([
-            import("./cad/stageRetainedDxfImport"),import("./cad/retainedDxfArchive"),retainedSource.file.arrayBuffer(),
+          const [{stageRetainedDxfImport,appendRetainedDxfAsset},bytes]=await Promise.all([
+            import("./cad/stageRetainedDxfImport"),retainedSource.file.arrayBuffer(),
           ]);
           if (!current()) return;
           const stage=stageRetainedDxfImport(decodeDxfImport(new Uint8Array(bytes)),{...options,centerToOrigin:false});
           if (stage.kind!=="ready") throw Error(stage.reason);
-          assets=readRetainedDxfAssets([...documentStore.getSnapshot().cadLineReferences,{
+          assets=appendRetainedDxfAsset(documentStore.getSnapshot().cadLineReferences,{
             id:"dxfref-"+crypto.randomUUID(),name:retainedSource.file.name,reference:stage.reference,
-          }]);
+          });
           retainedBounds=stage.bounds;
           paperRecords=stage.report.paperRecords;
           converted=stage.editable;
@@ -4792,20 +4651,6 @@ export default function App() {
     }
   }, [cameraPreset, commit, focusReferenceInView, lang, log, openReferenceImages]);
 
-  // Only a recognized native header claims the file. TOMO stays on its original route.
-  const tryNative3dm = useCallback(async (file:File):Promise<boolean>=>{
-    if(!/\.3dm$/i.test(file.name))return false;
-    const session=documentStore.session,revision=documentStore.revision;
-    const current=()=>documentStore.session===session&&documentStore.revision===revision&&!interactiveSessionRef.current&&!groupEditCtxRef.current;
-    try{
-      const prefix=await file.slice(0,40).arrayBuffer();
-      const header=new TextDecoder().decode(prefix.slice(0,32));
-      if(!header.startsWith("3D Geometry File Format")||(header==="3D Geometry File Format       60"&&prefix.byteLength>=40&&new DataView(prefix).getUint32(32,true)===6))return false;
-      if(current())await importExactNative3dmV2(exactV2,file,exactEligible,current,log);
-    }catch{if(current())log("error",`Import: failed to read ${file.name}.`);}
-    return true;
-  },[exactV2,exactEligible,log,documentStore]);
-
   const [beginOpen] = useState(() => {
     return () => {
       if (interactiveSessionRef.current?.facePlane) cancelInteractiveSession();
@@ -4816,191 +4661,6 @@ export default function App() {
     };
   });
 
-  // Return false only for plain non-project JSON in the shared importer.
-  async function routeProjectFile(ticket: OpenTicket, file: File, allowCad = false) {
-    if (/\.json$/i.test(file.name) && file.size<=64*1024*1024) {
-      const body=await file.text().catch(()=>""),decoded=decodeKernelSessionProjectV2(body); if(!ticket.current())return true;
-      if(decoded.kind==="error"){log("error","Open: "+decoded.message);return true;}
-      if(decoded.kind==="session") {
-        await applyTomo3DProject(ticket,{kind:"legacy",project:decoded.archive.projectMetadata},file.name,false,body);
-        return true;
-      }
-    }
-    const read = await readOpenFile(ticket, file, allowCad);
-    if (!ticket.current() || read.kind === "superseded") return true;
-    if (read.kind === "error") {
-      log("error", `Open: ${read.message}`);
-      setStatus(`Open failed: ${read.message}`);
-      return true;
-    }
-    if (read.kind === "cad") return false;
-    await applyTomo3DProject(ticket, read.payload, file.name);
-    return true;
-  }
-
-  const onImportFile = useCallback(
-    async (e: ChangeEvent<HTMLInputElement>) => {
-      const file = e.target.files?.[0];
-      e.target.value = "";
-      if (!file) return;
-      if (/\.(jpe?g|png)$/i.test(file.name)) {
-        await importReferenceImage(file);
-        return;
-      }
-      /* Q-23B: Grasshopper files picked through the shared Import picker
-         load into the Blueprint editor instead of the CAD importer. */
-      if (/\.(gh|ghx)$/i.test(file.name)) {
-        await importGrasshopperFile(file);
-        return;
-      }
-      /* Q-16B: a project file picked through the shared Import picker
-         (File > Open routes here) restores the full document. Plain .json
-         that is not a project (e.g. glTF) falls through to CAD import. */
-      const ticket = /\.json$/i.test(file.name) ? beginOpen() : undefined;
-      if (ticket && await routeProjectFile(ticket, file, true)) return;
-      if (/\.(step|stp)$/i.test(file.name)){await importExactAppStepV2(exactV2,exactEligible,file,log);return;}
-      /* Wave C-1I: native CAD files open the layer picker dialog. */
-      if (/\.(dxf|dwg)$/i.test(file.name)) {
-        await openCadFile(file);
-        return;
-      }
-      /* Wave SKP-4: SketchUp files import straight into the scene. */
-      if (/\.skp$/i.test(file.name)) {
-        await openSkpFile(file);
-        return;
-      }
-      try {
-        if (/\.3dm$/i.test(file.name) && await tryNative3dm(file)) return;
-        const bytes = new Uint8Array(await file.arrayBuffer());
-        if (ticket && !ticket.unchanged()) return;
-        let result: { meshes: TriMeshData[]; curves: CurveData[] };
-        try {
-          const { importCadFileBytes } = await import("./core/geometry/cadIoImport");
-          if (ticket && !ticket.unchanged()) return;
-          result = importCadFileBytes(file.name, bytes);
-        } catch (err) {
-          if (ticket && !ticket.current()) return;
-          if (/\.(step|stp|iges|igs)$/i.test(file.name)) {
-            log(
-              "error",
-              `Import: could not parse ${file.name} in the browser preview. For STEP, import a single file into a writable exact project. IGES needs the desktop app.`,
-            );
-          } else {
-            log(
-              "error",
-              `Import: ${err instanceof Error ? err.message : `failed to parse ${file.name}.`}`,
-            );
-          }
-          return;
-        }
-        if (result.meshes.length === 0 && result.curves.length === 0) {
-          log(
-            "error",
-            `Import: no geometry found in ${file.name}. Supported browser formats: .obj/.stl/.ply/.dxf/.gltf/.glb/.svg/.off/.3dm [Rhino: Line, Polyline, Mesh only / 直线、折线、网格；${tomo3dmLabel}] (STEP uses the exact kernel; IGES needs the desktop app).`,
-          );
-          return;
-        }
-        const stem = file.name.replace(/\.[^.]*$/, "");
-        for (const mesh of result.meshes) {
-          if (!mesh.name) mesh.name = stem || "imported";
-        }
-        handleImportedGeometry(result, file.name);
-      } catch {
-        if (ticket && !ticket.current()) return;
-        log("error", `Import: failed to read ${file.name}.`);
-      }
-    },
-    /* Q-16B: applyTomo3DProject is declared below (stable useCallback) —
-       intentionally omitted here so the deps array is not evaluated before it. */
-    [beginOpen, documentStore, exactEligible, exactV2, handleImportedGeometry, importGrasshopperFile, importReferenceImage, log, openCadFile, openSkpFile, tryNative3dm],
-  );
-
-  /* Q-10B: CAD files dropped onto the 3D viewport — routed through the same
-     lazy cadIoImport parser as the file-upload handler above. */
-  const onImportDroppedFiles = useCallback(
-    async (files: File[], originalCount?: number) => {
-      const dropped = files ?? [];
-      if (dropped.length === 0) return; if(dropped.length===1&&/\.(step|stp)$/i.test(dropped[0].name)){await importExactAppStepV2(exactV2,exactEligible,dropped[0],log);return;}
-      const ticket = dropped.some(file => /\.json$/i.test(file.name)) ? beginOpen() : undefined;
-      const hasGh = dropped.some(file => /\.(gh|ghx)$/i.test(file.name));
-      const batchIntent = ticket ?? (hasGh ? beginDocumentIntent() : undefined);
-      if (hasGh && dropped.length === 1) {
-        await importGrasshopperFile(dropped[0]!, batchIntent);
-        return;
-      }
-      if (dropped.length === 1 && (originalCount ?? 1) === 1 &&
-          /\.3dm$/i.test(dropped[0].name) && await tryNative3dm(dropped[0])) return;
-      let importCadFileBytes: typeof import("./core/geometry/cadIoImport").importCadFileBytes;
-      try {
-        ({ importCadFileBytes } = await import("./core/geometry/cadIoImport"));
-      } catch {
-        if (batchIntent && !batchIntent.current()) return;
-        log("error", "Import: CAD importer failed to load.");
-        return;
-      }
-      if (hasGh && batchIntent && !batchIntent.unchanged()) return;
-      for (const file of dropped) {
-        if (batchIntent && !batchIntent.current()) return;
-        try {
-          if (/\.3dm$/i.test(file.name) && await tryNative3dm(file)) continue;
-          if (/\.(jpe?g|png)$/i.test(file.name)) {
-            await importReferenceImage(file);
-            continue;
-          }
-          /* Q-23B: dropped Grasshopper files load into the Blueprint editor. */
-          if (/\.(gh|ghx)$/i.test(file.name)) {
-            await importGrasshopperFile(file, batchIntent);
-            continue;
-          }
-          /* Wave C-1I: native CAD files open the layer picker dialog. */
-          if (/\.(dxf|dwg)$/i.test(file.name)) {
-            await openCadFile(file);
-            continue;
-          }
-          /* Wave SKP-4: dropped SketchUp files import straight into the scene. */
-          if (/\.skp$/i.test(file.name)) {
-            await openSkpFile(file);
-            continue;
-          }
-          /* Q-16B: dropped project files restore the full document. */
-          if (ticket && /\.json$/i.test(file.name) && await routeProjectFile(ticket, file, true)) continue;
-          const bytes = new Uint8Array(await file.arrayBuffer());
-          if (batchIntent && !batchIntent.current()) return;
-          const result = importCadFileBytes(file.name, bytes);
-          if (result.meshes.length === 0 && result.curves.length === 0) {
-            log(
-              "error",
-              `Import: no geometry found in dropped file ${file.name}. Supported formats: .obj/.stl/.ply/.dxf/.gltf/.glb/.svg/.off/.3dm [${tomo3dmLabel}].`,
-            );
-            continue;
-          }
-          const stem = file.name.replace(/\.[^.]*$/, "");
-          for (const mesh of result.meshes) {
-            if (!mesh.name) mesh.name = stem || "imported";
-          }
-          handleImportedGeometry(result, file.name);
-        } catch (err) {
-          if (batchIntent && !batchIntent.current()) return;
-          log(
-            "error",
-            `Import: ${err instanceof Error ? err.message : `failed to parse dropped file ${file.name}.`}`,
-          );
-        }
-      }
-    },
-    /* Q-16B: applyTomo3DProject declared below (stable useCallback) —
-       see the matching note on onImportFile. */
-    [beginDocumentIntent, beginOpen, exactEligible, exactV2, handleImportedGeometry, importGrasshopperFile, importReferenceImage, log, openCadFile, openSkpFile, tryNative3dm],
-  );
-
-  /* ---------------- Q-16B: .tomo3d.json project Save / Open ----------------
-     The serializer/deserializer module is lazy-loaded with `import()` here
-     (and in the file-picker intercepts below) so its code stays out of the
-     entry chunk. Save writes the full document — scene meshes/curves
-     (Blueprint results are derived from the graph on open, so they are not
-     duplicated into the file), layers, graph, annotations, layout sheet,
-     named views, CPlane, lights, display mode and options — as a v2
-     `.tomo3d.json` download (web mode; also works in the Tauri webview). */
   const refuseSaveDuringExplicitEdit = useCallback(() => {
     if(exactSaveBlockedByOwnerV2(exactV2,rustProjectLocked(),!!defaultKernelCommand.current?.ready(),!!interactiveSessionRef.current)){
       log("error",rhinoOptionsRef.current.appearance.language==="zh-CN"?"保存：此构建尚不支持 Rust 模型会话存档；未写入文件。":"Save: Rust session archives are not available in this build. No file was written.");
@@ -5057,58 +4717,13 @@ export default function App() {
           layerStates: savedLayerStatesRef.current,
   });
 
-  const saveTomo3DProject = useCallback(
-    async (asName?: string): Promise<boolean> => {
-      if (refuseSaveDuringExplicitEdit()) return false;
-      const session = documentStore.session;
-      try {
-        const { serializeTomo3DProjectStrict, tomo3DProjectFileName } =
-          await import("./core/projectIO");
-        const rectangleCodec=documentStore.session===session && documentStore.getSnapshot().sketchRectangleOwners.length
-          ? await import("./core/sketchRectangleProject") : undefined;
-        if (documentStore.session !== session) {
-          log("info", rhinoOptionsRef.current.appearance.language === "zh-CN"
-            ? "保存：工程已切换。请在当前工程重新执行保存。"
-            : "Save: the project changed. Save again from the current project.");
-          return false;
-        }
-        if (refuseSaveDuringExplicitEdit()) return false;
-        const projectName =
-          asName?.trim() || graphRef.current.name?.trim() || projectNameRef.current || "Untitled";
-        const snapshot=documentStore.getSnapshot();
-        const project = readCurrentSaveProject(snapshot, projectName);
-        if (snapshot.sketchRectangleOwners.length && !rectangleCodec)
-          throw Error("Rectangle ownership changed during Save. Try Save again.");
-        let text:string;
-        if(exactV2.locked()){
-          text=await exactV2.checkpoint(()=>readCurrentSaveProject(documentStore.getSnapshot(),projectName));
-        } else if(rustProjectLocked()){
-          const kernel=defaultKernelCommand.current,view=documentStore.getKernelReadProjection(),revision=documentStore.revision;
-          if(!kernel?.checkpoint||!view)throw Error("Rust checkpoint is unavailable.");
-          const current=()=>session===documentStore.session&&revision===documentStore.revision&&kernel===defaultKernelCommand.current&&
-            view===documentStore.getKernelReadProjection()&&kernel.ready()&&!interactiveSessionRef.current;
-          const prepared=await prepareKernelSessionDownload(kernel.checkpoint,
-            ()=>readCurrentSaveProject(documentStore.getSnapshot(),projectName),current);
-          if(!prepared.current())throw Error("Rust project changed before the download.");
-          text=prepared.text;
-        } else text=snapshot.sketchRectangleOwners.length
-          ? rectangleCodec!.serializeSketchRectangleProject(project,snapshot.sketchRectangleOwners)
-          : serializeTomo3DProjectStrict(project);
-        const filename = tomo3DProjectFileName(projectName);
-        try {
-          const blob = new Blob([text], { type: "application/json" });
-          const url = URL.createObjectURL(blob);
-          const anchor = document.createElement("a");
-          anchor.href = url;
-          anchor.download = filename;
-          document.body.appendChild(anchor);
-          anchor.click();
-          anchor.remove();
-          URL.revokeObjectURL(url);
-        } catch {
-          log("error", `Save: browser download failed for ${filename}.`);
-          return false;
-        }
+  const saveTomo3DProject=useMemo(()=>createProjectSave({
+    store:documentStore,refuseSaveDuringExplicitEdit,readCurrentSaveProject,rustProjectLocked,log,
+    activeV2:exactV2.locked,checkpointV2:exactV2.checkpoint,legacyKernel:()=>defaultKernelCommand.current,
+    interactive:()=>!!interactiveSessionRef.current,chinese:()=>rhinoOptionsRef.current.appearance.language==="zh-CN",
+    getName:asName=>asName?.trim() || graphRef.current.name?.trim() || projectNameRef.current || "Untitled",
+    download:downloadProject,
+    didDownload(projectName,filename) {
         projectNameRef.current = projectName;
         log(
           "result",
@@ -5116,14 +4731,8 @@ export default function App() {
             `${sceneCurvesRef.current.length} curves, ${graphRef.current.nodes.length} blueprint nodes.`,
         );
         setStatus(`Download started for “${projectName}” (${filename}).`);
-        return true;
-      } catch (e) {
-        log("error", `Save: ${e instanceof Error ? e.message : String(e)}`);
-        return false;
-      }
     },
-    [documentStore, exactV2, log, refuseSaveDuringExplicitEdit, rustProjectLocked],
-  );
+  }),[documentStore, exactV2, log, refuseSaveDuringExplicitEdit, rustProjectLocked]);
 
   /** Restore only the latest validated file or built-in example. */
   // Some durable project metadata does not create an undo entry. A browser
@@ -5139,121 +4748,13 @@ export default function App() {
     savedLayerStatesRef.current.length || clippingSectionsRef.current.length
   ), [blankLayoutSheet, documentStore, exactRegistry, rustProjectLocked, sceneCurvesRef, sceneMeshesRef]);
 
-  const applyTomo3DProject = useCallback(
-    async (ticket: OpenTicket, payload: OpenProjectPayload, sourceName?: string, creating = false, v2Archive?:string): Promise<boolean> => {
-      let p=payload.project;
-      const migrated=payload.kind==="legacy" && payload.migratedFromV1;
-      if(payload.kind==="kernelSession"&&rustProjectLocked()){
-        const kernel=defaultKernelCommand.current,view=documentStore.getKernelReadProjection();
-        const current=()=>ticket.unchanged()&&view===documentStore.getKernelReadProjection()&&kernel===defaultKernelCommand.current&&
-          !documentStore.hasHistory&&!interactiveSessionRef.current&&
-          matchesWarmKernelMetadata(readCurrentSaveProject(documentStore.getSnapshot(),projectNameRef.current),payload.project);
-        if(!kernel?.warmRestore||!kernel.ready()||view?.documentId!==payload.archive.kernelCheckpoint.documentId||!current()){
-          log("error","Rust Open: different document, changed metadata, or busy workspace. The current project was kept.");
-          return false;
-        }
-        const result=await kernel.warmRestore(payload.archive,current,()=>window.confirm(lang==="zh-CN"
-          ?"恢复此 Rust 检查点？当前模型和撤销记录将被替换。"
-          :"Restore this Rust checkpoint? This replaces the current model and its Undo history."));
-        if(result.kind==="restored"){log("result","Restored Rust checkpoint.");return true;}
-        if(result.kind==="refused")log("error","Rust Open: "+result.reason);
-        else if(result.kind==="stale")log("info","Rust Open expired. The current project was kept.");
-        return false;
-      }
-      const coldCurrent=()=>ticket.unchanged()&&!hasProjectWork()&&!rustProjectLocked();
-      if((v2Archive||payload.kind==="kernelSession")&&!coldCurrent()){
-        log("error","Open: use a new blank window for a Rust checkpoint. The current project was not changed.");
-        return false;
-      }
-      const canReplace = () => {
-        if (!ticket.current() || refuseRustReplacement()) return false;
-        if (ticket.unchanged()) return true;
-        log("error", "Open: document changed during loading. Reopen the file to replace it.");
-        return false;
-      };
-      if (!canReplace()) return false;
-      let restored: typeof exactRegistry.current = null;
-      if (p.exactBodies || p.canonicalBodies) {
-        try {
-          const { restoreExact } = await import("./app/rhino/prismPilot");
-          if (!canReplace()) return false;
-          const loaded = await restoreExact(p,()=>ticket.current() && ticket.unchanged());
-          if (!canReplace()) return false;
-          restored=loaded.registry;
-          p={...p,meshes:loaded.meshes};
-        } catch (error) {
-          if (ticket.current()) log("error","Open: "+(error instanceof Error ? error.message : String(error)));
-          return false;
-        }
-      }
-      // Validate and rebuild before touching the live document. Strip file-only
-      // aliases so future changes cannot be shadowed by an old memberIds array.
-      const nextBlockInstances = (p.blockInstances ?? []).map(({id,blockName,insertion,scale,angleDeg,objectIds}) =>
-        ({id,blockName,insertion,scale,angleDeg,objectIds}));
-      try { blockMemberIndex(nextBlockInstances); }
-      catch (error) {
-        log("error","Open: " + (error instanceof Error ? error.message : String(error)));
-        return false;
-      }
-      // Only a complete, still-current user file may ask to replace work.
-      // Internal examples and New have their own entry-point policies.
-      if (!canReplace()) return false;
-      if (!creating && sourceName !== undefined && hasProjectWork() && !window.confirm(lang === "zh-CN"
-        ? "替换当前工程？任何未保存的修改都会丢失。"
-        : "Replace the current project? Any unsaved changes will be lost.")) return false;
-      if (!canReplace()) return false;
-      const example = !creating && sourceName === undefined;
-      const cutaway = example ? p.layerStates?.find(s => s.name === "Cutaway") : undefined;
-      const off = new Set(cutaway?.layers.filter(l => !l.visible).map(l => l.name));
-      // Compute legacy reference-only alignment before publishing the new drawing.
-      const focusImage = !p.meshes.length && !p.curves.length
-        ? (p.referenceImages ?? []).find((ref) => ref.visible && ref.opacity > 0) : undefined;
-      const patch:Partial<DocSnapshot> = {
-        graph: p.blueprint,
-        modelUnits: p.options?.units ?? DEFAULT_RHINO_OPTIONS.units,
-        cplane: focusImage ? cplaneForReference(focusImage) : p.cplane ?? WORLD_TOP_CPLANE,
-        layoutSheet: p.layoutSheet ?? blankLayoutSheet,
-        historyLinks: p.historyLinks ?? [],
-        commentGroups: p.commentGroups ?? [],
-        annotations: p.annotations ?? [],
-        groups: (p.groups ?? []).map(({name,ids})=>({name,ids})),
-        blocks: p.blocks ?? [],
-        blockInstances: nextBlockInstances,
-        exactRegistry:restored,
-        cadLineReferences:p.cadLineReferences,
-        sketchRectangleOwners:payload.kind==="rectangle" ? payload.owners : undefined,
-        sceneMeshes: p.meshes,
-        sceneCurves: p.curves,
-        layers: p.layers,
-        activeLayer: p.activeLayer,
-        hiddenMeshIds: cutaway ? p.meshes.filter(m => off.has(m.layer)).map(m => m.id) : (p.hiddenMeshIds ?? []),
-        lockedMeshIds: p.lockedMeshIds ?? [],
-        selectedMeshIds: [],
-        selectedCurveIds: [],
-        hiddenCurveIds: cutaway ? p.curves.flatMap(c => c.id && off.has(c.layer ?? "") ? [c.id] : []) : (p.hiddenCurveIds ?? []),
-        lockedCurveIds: p.lockedCurveIds ?? [],
-        deletedMeshIds: [],
-        archPropsMap: p.archPropsMap ?? {},
-      };
-      if (payload.kind==="rectangle" && !documentStore.canReplaceWithSketchRectangles(patch)) {
-        log("error","Open: rectangle ownership does not match its display. The current project was not changed.");
-        return false;
-      }
-      let opened:ColdKernelOpen|undefined;
-      if(payload.kind==="kernelSession"){
-        try {opened=await stageColdKernel(payload.archive.kernelCheckpoint);}
-        catch(e){if(ticket.current())log("error","Rust Open: "+(e instanceof Error?e.message:String(e)));return false;}
-        if(!coldCurrent()){retireColdKernel(opened);log("error","Rust Open expired. The current project was not changed.");return false;}
-        pendingColdKernel.current=opened;
-      }
-      if(v2Archive){
-        const {graph,modelUnits,cplane,layoutSheet,commentGroups,annotations,layers,activeLayer,selectedMeshIds,selectedCurveIds}=patch;
-        const exactPatch={graph,modelUnits,cplane,layoutSheet,commentGroups,annotations,layers,activeLayer,selectedMeshIds,selectedCurveIds,
-          exactRegistry:null,sceneMeshes:[],sceneCurves:[],referenceImages:p.referenceImages??[]};
-        if(!await exactV2.adopt(v2Archive,coldCurrent,(candidate)=>commit(exactPatch,"replace","full",{opened:candidate,current:coldCurrent}))){
-          log("error","Exact Open rejected. The current project was kept.");return false;
-        }
-      }
+  const applyTomo3DProject=useMemo(()=>createProjectReplace({
+    store:documentStore,legacyKernel:()=>defaultKernelCommand.current,interactive:()=>!!interactiveSessionRef.current,
+    currentProjectName:()=>projectNameRef.current,readCurrentSaveProject,rustProjectLocked,refuseRustReplacement,hasProjectWork,
+    blankLayoutSheet,confirm:message=>window.confirm(message),lang,log,setStatus,
+    publish:(patch,cold)=>commit(patch,"replace","full",cold),adoptV2:exactV2.adopt,
+    setPendingCold:opened=>{pendingColdKernel.current=opened;},
+    resetBeforeLegacyPublish(p) {
       // An open menu belongs to the old viewport selection, even if the user
       // opened it while the incoming project was still being read.
       setViewportMenu(null);
@@ -5276,10 +4777,8 @@ export default function App() {
       setActiveReferenceId(p.referenceImages?.[0]?.id ?? null);
       setFocusReference(undefined);
       setReferencesOpen(false);
-      if (!v2Archive && !commit(patch,"replace","full",opened?{opened,current:()=>ticket.unchanged()&&!rustProjectLocked()}:undefined)) {
-        if(opened){pendingColdKernel.current=undefined;retireColdKernel(opened);}
-        return false;
-      }
+    },
+    async afterPublish(p,{ticket,creating,example,sourceName,focusImage}) {
       // Clip tools are not serialized with a project. Reset only after a
       // successful replacement so canceled or invalid opens preserve the cut.
       const clip: ClippingPlaneConfig = { enabled: false, axis: "z", position: 18, flip: false };
@@ -5387,27 +4886,13 @@ export default function App() {
         setDockTab("layers");
       } else {
         const compileRes = await compileGraph();
-        if (!ticket.current() || compileRes.state === "superseded") return true;
+        if (!ticket.current() || compileRes.state === "superseded") return {ready:false,superseded:true,visibilityOnOpen};
         ready = compileRes.state === "ready";
         if (ready) setFitSignal((s) => s + 1);
       }
-      if (creating) {
-        log("result", lang === "zh-CN" ? "已新建空白工程。" : "New: started a blank project.");
-        if (ready) setStatus(lang === "zh-CN" ? "空白工程已就绪。" : "Blank project ready.");
-        return true;
-      }
-      const migratedNote = migrated ? " (migrated from v1 .blueprint.json)" : "";
-      log(
-        "result",
-        `Opened project “${p.name}”${sourceName ? ` (${sourceName})` : ""}${migratedNote} — ` +
-          `${p.meshes.length} meshes, ${p.curves.length} curves, ${p.blueprint.nodes.length} blueprint nodes.` +
-          (visibilityOnOpen ? ` ${visibilityOnOpen}` : ""),
-      );
-      if (ready) setStatus(visibilityOnOpen ?? `Opened project “${p.name}”.`);
-      return true;
+      return {ready,visibilityOnOpen};
     },
-    [blankLayoutSheet, clearGhReport, closeCadImport, commit, compileGraph, exactV2, focusReferenceInView, hasProjectWork, lang, log, refuseRustReplacement, replaceReferenceImages, rustProjectLocked, setRhinoOptions],
-  );
+  }),[blankLayoutSheet, clearGhReport, closeCadImport, commit, compileGraph, exactV2, focusReferenceInView, hasProjectWork, lang, log, refuseRustReplacement, replaceReferenceImages, rustProjectLocked, setRhinoOptions]);
 
   // Keep open work intact. A web example opens in a new tab when needed.
   const loadingExample = useRef(false);
@@ -5460,20 +4945,14 @@ export default function App() {
     log("info", "Open: choose a .tomo3d.json or .blueprint.json project file.");
   }, [log,refuseRustReplacement,rustProjectLocked]);
 
-  const onOpenProjectFile = useCallback(
-    async (e: ChangeEvent<HTMLInputElement>) => {
-      const file = e.target.files?.[0];
-      e.target.value = "";
-      if (!file) return;
-      /* Q-23B: a Grasshopper file picked here loads into the Blueprint editor. */
-      if (/\.(gh|ghx)$/i.test(file.name)) {
-        await importGrasshopperFile(file);
-        return;
-      }
-      await routeProjectFile(beginOpen(), file);
-    },
-    [beginOpen, applyTomo3DProject, importGrasshopperFile, log],
-  );
+  const {onImportFile,onImportDroppedFiles,onOpenProjectFile}=useMemo(()=>createProjectIngress({
+    beginOpen,beginDocumentIntent,applyTomo3DProject,importGrasshopperFile,importReferenceImage,openCadFile,openSkpFile,
+    handleImportedGeometry,tomo3dmLabel,log,setStatus,
+    importStep:file=>importExactAppStepV2(exactV2,exactEligible,file,log),
+    importNativeRhino:(file,current)=>importExactNative3dmV2(exactV2,file,exactEligible,current,log),
+    captureNativeRhino:()=>{const {session,revision}=documentStore; return ()=>documentStore.session===session&&
+        documentStore.revision===revision&&!interactiveSessionRef.current&&!groupEditCtxRef.current;},
+  }),[beginDocumentIntent, beginOpen, applyTomo3DProject, documentStore, exactEligible, exactV2, handleImportedGeometry, importGrasshopperFile, importReferenceImage, log, openCadFile, openSkpFile]);
 
   const planLayerMove = useCallback((target:string, blocked = false, create = false) =>
     stageCurrentLayerMove({
@@ -6218,16 +5697,6 @@ export default function App() {
         weldMesh,
       } = await loadLazyViewportOps();
       if (ownsAiSession?.() === false) return;
-      const {
-        clippingSectionPlane,
-        computeAutoCPlane,
-        createClippingSection,
-        createClippingSectionFromAxis,
-        extractClippingSliceMeshes,
-        planeToCPlaneState,
-        shrinkWrapMeshes,
-        updateClippingSectionDrawing,
-      } = await loadRhino8Module();
       if (!pendingEditCurrent() || ownsAiSession?.() === false) return;
 
       /* ---- Q-16B: .tomo3d.json project Save / SaveAs / Open ----
@@ -7528,319 +6997,28 @@ export default function App() {
         return;
       }
 
-      /* ---- Visibility ---- */
-      if (name === "Hide") {
-        const selected = selectedMeshIdsRef.current;
-        const selectedCurves = selectedCurveIdsRef.current;
-        if (layersRef.current.some(l => l.layerHidden?.meshIds.some(id => selected.includes(id)) ||
-            l.layerHidden?.curveIds.some(id => selectedCurves.includes(id)))) {
-          log("error", "Hide: selection already hidden by a layer. Release the layer first.");
-          return;
-        }
-        if (selected.length === 0 && selectedCurves.length === 0) {
-          log("error", "Hide: nothing selected.");
-          return;
-        }
-        const owner = layerIsolationRef.current;
-        // An explicit Hide promotes these temporary hides to independent
-        // hides, so leaving the isolation cannot reveal them again.
-        const layerIsolation = owner?.session === documentStore.session
-          ? {...owner,...releaseLayerIsolation(owner,{meshIds:selected,curveIds:selectedCurves})}
-          : undefined;
-        commit({
-          layerIsolation,
-          hiddenMeshIds: Array.from(new Set([...hiddenMeshIdsRef.current, ...selected])),
-          hiddenCurveIds: Array.from(new Set([...hiddenCurveIdsRef.current, ...selectedCurves])),
-          selectedMeshIds: [],
-          selectedCurveIds: [],
-        });
-        log("result", `Hide: ${selected.length + selectedCurves.length} object(s) hidden. Run Show to bring them back.`);
-        return;
-      }
-      if (name === "Show") {
-        const hidden = new Set(hiddenMeshIdsRef.current);
-        const hiddenCurves = new Set(hiddenCurveIdsRef.current);
-        const selectedHidden = selectedMeshIdsRef.current.filter((id) => hidden.has(id));
-        const selectedHiddenCurves = selectedCurveIdsRef.current.filter((id) => hiddenCurves.has(id));
-        if (selectedHidden.length > 0 || selectedHiddenCurves.length > 0) {
-          commit({
-            hiddenMeshIds: hiddenMeshIdsRef.current.filter((id) => !selectedHidden.includes(id)),
-            hiddenCurveIds: hiddenCurveIdsRef.current.filter((id) => !selectedHiddenCurves.includes(id)),
+      const metadata = workspaceMetadataCommand(name);
+      if (metadata) {
+        const {session, revision} = documentStore;
+        const meshSelection = selectedMeshIdsRef.current, curveSelection = selectedCurveIdsRef.current;
+        const mod = await import("./app/commands/workspaceMetadataCommands");
+        if (session !== documentStore.session || revision !== documentStore.revision ||
+            meshSelection !== selectedMeshIdsRef.current || curveSelection !== selectedCurveIdsRef.current ||
+            !pendingEditCurrent() || ownsAiSession?.() === false) return;
+        if (metadata === "visibility") {
+          mod.applyVisibilityCommand(name, {
+            snapshot: () => ({session, lang: rhinoOptionsRef.current.appearance.language,
+              selectedMeshIds: meshSelection, selectedCurveIds: curveSelection, layers: layersRef.current,
+              hiddenMeshIds: hiddenMeshIdsRef.current, hiddenCurveIds: hiddenCurveIdsRef.current,
+              lockedMeshIds: lockedMeshIdsRef.current, lockedCurveIds: lockedCurveIdsRef.current,
+              layerIsolation: layerIsolationRef.current}),
+            isolateRestore: isolateRestoreRef, meshes: allMeshesNow, curves: () => sceneCurvesRef.current, commit, log,
           });
-          log("result", `Show: ${selectedHidden.length + selectedHiddenCurves.length} selected object(s) shown.`);
         } else {
-          commit({ hiddenMeshIds: [], hiddenCurveIds: [] });
-          log("result", "Show: all hidden objects shown.");
+          mod.applyGroupCommand(name, options, {groups: groupsRef.current, meshSelection, curveSelection,
+            lang, visibleMeshes, visibleCurves, applySelection, refuseRectangleLegacyEdit, log,
+            setGroupsLive: next => {pushHistory(); groupsRef.current = next; setGroups(next);}});
         }
-        return;
-      }
-      if (name === "Isolate") {
-        if (layerIsolationRef.current?.session === documentStore.session) {
-          log("info", rhinoOptionsRef.current.appearance.language === "zh-CN"
-            ? "请先用 LayUniso 退出图层隔离。" : "Exit layer isolation with LayUniso first.");
-          return;
-        }
-        const selected = new Set([...selectedMeshIdsRef.current, ...selectedCurveIdsRef.current]);
-        if (selected.size === 0) {
-          log("error", "Isolate: select the object(s) to keep visible first.");
-          return;
-        }
-        const ids = allMeshesNow()
-          .filter((m) => !selected.has(m.id))
-          .map((m) => m.id);
-        const curveIds = sceneCurvesRef.current
-          .filter((c) => !selected.has(c.id ?? ""))
-          .map((c) => c.id as string);
-        isolateRestoreRef.current = {
-          hiddenMeshes: [...hiddenMeshIdsRef.current],
-          hiddenCurves: [...hiddenCurveIdsRef.current],
-        };
-        commit({
-          hiddenMeshIds: Array.from(new Set([...hiddenMeshIdsRef.current, ...ids])),
-          hiddenCurveIds: Array.from(new Set([...hiddenCurveIdsRef.current, ...curveIds])),
-        });
-        log("result", `Isolate: ${selected.size} object(s) kept, ${ids.length + curveIds.length} hidden.`);
-        return;
-      }
-      if (name === "Lock") {
-        const selected = selectedMeshIdsRef.current;
-        const selectedCurves = selectedCurveIdsRef.current;
-        if (layersRef.current.some(l => l.layerLocked?.meshIds.some(id => selected.includes(id)) ||
-            l.layerLocked?.curveIds.some(id => selectedCurves.includes(id)))) {
-          log("error", "Lock: selection already locked by a layer. Release the layer first.");
-          return;
-        }
-        if (selected.length === 0 && selectedCurves.length === 0) {
-          log("error", "Lock: nothing selected.");
-          return;
-        }
-        const selSet = new Set(selected);
-        const curveSet = new Set(selectedCurves);
-        commit({
-          lockedMeshIds: Array.from(new Set([...lockedMeshIdsRef.current, ...selected])),
-          lockedCurveIds: Array.from(new Set([...lockedCurveIdsRef.current, ...selectedCurves])),
-          selectedMeshIds: selectedMeshIdsRef.current.filter((id) => !selSet.has(id)),
-          selectedCurveIds: selectedCurveIdsRef.current.filter((id) => !curveSet.has(id)),
-        });
-        log("result", `Lock: ${selected.length + selectedCurves.length} object(s) locked (excluded from picking/editing).`);
-        return;
-      }
-      if (name === "Unlock") {
-        const locked = new Set(lockedMeshIdsRef.current);
-        const lockedCurves = new Set(lockedCurveIdsRef.current);
-        const selectedLocked = selectedMeshIdsRef.current.filter((id) => locked.has(id));
-        const selectedLockedCurves = selectedCurveIdsRef.current.filter((id) => lockedCurves.has(id));
-        if (selectedLocked.length > 0 || selectedLockedCurves.length > 0) {
-          commit({
-            lockedMeshIds: lockedMeshIdsRef.current.filter((id) => !selectedLocked.includes(id)),
-            lockedCurveIds: lockedCurveIdsRef.current.filter((id) => !selectedLockedCurves.includes(id)),
-          });
-          log("result", `Unlock: ${selectedLocked.length + selectedLockedCurves.length} object(s) unlocked.`);
-        } else {
-          const count = lockedMeshIdsRef.current.length + lockedCurveIdsRef.current.length;
-          commit({ lockedMeshIds: [], lockedCurveIds: [] });
-          log("result", `Unlock: all objects unlocked (${count}).`);
-        }
-        return;
-      }
-      if (name === "ShowSelected") {
-        const hidden = new Set(hiddenMeshIdsRef.current);
-        const hiddenCurves = new Set(hiddenCurveIdsRef.current);
-        const meshSel = selectedMeshIdsRef.current.filter((id) => hidden.has(id));
-        const curveSel = selectedCurveIdsRef.current.filter((id) => hiddenCurves.has(id));
-        if (meshSel.length + curveSel.length === 0) {
-          log("info", "ShowSelected: select hidden objects first (Show unhides everything).");
-          return;
-        }
-        commit({
-          hiddenMeshIds: hiddenMeshIdsRef.current.filter((id) => !meshSel.includes(id)),
-          hiddenCurveIds: hiddenCurveIdsRef.current.filter((id) => !curveSel.includes(id)),
-        });
-        log("result", `ShowSelected: ${meshSel.length + curveSel.length} object(s) shown.`);
-        return;
-      }
-      if (name === "Unisolate") {
-        if (layerIsolationRef.current?.session === documentStore.session) {
-          log("info", rhinoOptionsRef.current.appearance.language === "zh-CN"
-            ? "请先用 LayUniso 退出图层隔离。" : "Exit layer isolation with LayUniso first.");
-          return;
-        }
-        const restore = isolateRestoreRef.current;
-        if (!restore) {
-          log("info", rhinoOptionsRef.current.appearance.language === "zh-CN"
-            ? "没有可解除的对象隔离，现有隐藏状态不变。若要显示全部隐藏对象，请使用 Show。"
-            : "No object isolation to restore. Existing visibility is unchanged. Use Show to reveal all hidden objects.");
-          return;
-        }
-        isolateRestoreRef.current = null;
-        commit({ hiddenMeshIds: restore.hiddenMeshes, hiddenCurveIds: restore.hiddenCurves });
-        log("result", "Unisolate: restored the pre-Isolate visibility.");
-        return;
-      }
-      if (name === "UnlockSelected") {
-        const locked = new Set(lockedMeshIdsRef.current);
-        const lockedCurves = new Set(lockedCurveIdsRef.current);
-        const meshSel = selectedMeshIdsRef.current.filter((id) => locked.has(id));
-        const curveSel = selectedCurveIdsRef.current.filter((id) => lockedCurves.has(id));
-        if (meshSel.length + curveSel.length === 0) {
-          log("info", "UnlockSelected: select locked objects first.");
-          return;
-        }
-        commit({
-          lockedMeshIds: lockedMeshIdsRef.current.filter((id) => !meshSel.includes(id)),
-          lockedCurveIds: lockedCurveIdsRef.current.filter((id) => !curveSel.includes(id)),
-        });
-        log("result", `UnlockSelected: ${meshSel.length + curveSel.length} object(s) unlocked.`);
-        return;
-      }
-      if (name === "HideSwap" || name === "LockSwap") {
-        const allMeshIds = allMeshesNow().map((m) => m.id);
-        const allCurveIds = sceneCurvesRef.current
-          .map((c) => c.id)
-          .filter((id): id is string => !!id);
-        if (name === "HideSwap") {
-          const hidden = new Set(hiddenMeshIdsRef.current);
-          const hiddenCurves = new Set(hiddenCurveIdsRef.current);
-          const nextHidden = allMeshIds.filter((id) => !hidden.has(id));
-          const nextHiddenCurves = allCurveIds.filter((id) => !hiddenCurves.has(id));
-          commit({
-            hiddenMeshIds: nextHidden,
-            hiddenCurveIds: nextHiddenCurves,
-            selectedMeshIds: [],
-            selectedCurveIds: [],
-          });
-          log(
-            "result",
-            `HideSwap: ${hidden.size + hiddenCurves.size} shown, ${nextHidden.length + nextHiddenCurves.length} hidden.`,
-          );
-        } else {
-          const locked = new Set(lockedMeshIdsRef.current);
-          const lockedCurves = new Set(lockedCurveIdsRef.current);
-          const nextLocked = allMeshIds.filter((id) => !locked.has(id));
-          const nextLockedCurves = allCurveIds.filter((id) => !lockedCurves.has(id));
-          commit({
-            lockedMeshIds: nextLocked,
-            lockedCurveIds: nextLockedCurves,
-            selectedMeshIds: [],
-            selectedCurveIds: [],
-          });
-          log(
-            "result",
-            `LockSwap: ${locked.size + lockedCurves.size} unlocked, ${nextLocked.length + nextLockedCurves.length} locked.`,
-          );
-        }
-        return;
-      }
-
-      /* ---- Rhino 6 groups ---- */
-      const setGroupsLive = (next: ObjectGroup[]) => {
-        pushHistory();
-        groupsRef.current = next;
-        setGroups(next);
-      };
-      if (name === "Group") {
-        const selected = [...selectedMeshIdsRef.current, ...selectedCurveIdsRef.current];
-        if (refuseRectangleLegacyEdit(name,selected)) return;
-        if (selected.length === 0) {
-          log("error", "Group: nothing selected.");
-          return;
-        }
-        const requested = (findOptString(options, ["Name", "Group"]) ?? "").trim();
-        let gname = requested;
-        if (!gname) {
-          let n = groupsRef.current.length + 1;
-          while (groupsRef.current.some((g) => g.name === `Group ${String(n).padStart(2, "0")}`)) n += 1;
-          gname = `Group ${String(n).padStart(2, "0")}`;
-        }
-        const existing = groupsRef.current.find((g) => g.name.toLowerCase() === gname.toLowerCase());
-        const next = existing
-          ? groupsRef.current.map((g) =>
-              g === existing ? { ...g, ids: Array.from(new Set([...g.ids, ...selected])) } : g,
-            )
-          : [...groupsRef.current, { name: gname, ids: selected }];
-        setGroupsLive(next);
-        log("result", `Group: ${selected.length} object(s) in “${gname}”${existing ? " (merged)" : ""}.`);
-        return;
-      }
-      if (name === "Ungroup") {
-        const selected = new Set([...selectedMeshIdsRef.current, ...selectedCurveIdsRef.current]);
-        if (selected.size === 0) {
-          log("error", "Ungroup: nothing selected.");
-          return;
-        }
-        const before = groupsRef.current.length;
-        const next = groupsRef.current
-          .map((g) => ({ ...g, ids: g.ids.filter((id) => !selected.has(id)) }))
-          .filter((g) => g.ids.length > 0);
-        setGroupsLive(next);
-        log("result", `Ungroup: removed the selection from groups (${before - next.length} empty group(s) dissolved).`);
-        return;
-      }
-      if (name === "AddToGroup" || name === "RemoveFromGroup") {
-        const selected = [...selectedMeshIdsRef.current, ...selectedCurveIdsRef.current];
-        if (name==="AddToGroup" && refuseRectangleLegacyEdit(name,selected)) return;
-        if (selected.length === 0) {
-          log("error", `${name}: nothing selected.`);
-          return;
-        }
-        const requested = (findOptString(options, ["Name", "Group"]) ?? "").trim();
-        if (!requested) {
-          log(
-            "error",
-            `${name}: enter Name=GroupName (${groupsRef.current.map((g) => g.name).join(", ") || "no groups yet"}).`,
-          );
-          return;
-        }
-        const group = groupsRef.current.find((g) => g.name.toLowerCase() === requested.toLowerCase());
-        if (!group) {
-          log("error", `${name}: group “${requested}” not found.`);
-          return;
-        }
-        const selectedSet = new Set(selected);
-        const next = groupsRef.current
-          .map((g) =>
-            g.name !== group.name
-              ? g
-              : name === "AddToGroup"
-                ? { ...g, ids: Array.from(new Set([...g.ids, ...selected])) }
-                : { ...g, ids: g.ids.filter((id) => !selectedSet.has(id)) },
-          )
-          .filter((g) => g.ids.length > 0 || g.name !== group.name);
-        setGroupsLive(next);
-        log(
-          "result",
-          `${name}: ${selected.length} object(s) ${name === "AddToGroup" ? "added to" : "removed from"} “${group.name}”.`,
-        );
-        return;
-      }
-      if (name === "SelGroup") {
-        const requested = (findOptString(options, ["Name", "Group"]) ?? "").trim();
-        const selected = new Set([...selectedMeshIdsRef.current, ...selectedCurveIdsRef.current]);
-        const targets = requested
-          ? groupsRef.current.filter((g) => g.name.toLowerCase() === requested.toLowerCase())
-          : groupsRef.current.filter((g) => g.ids.some((id) => selected.has(id)));
-        if (targets.length === 0) {
-          log(
-            "info",
-            `SelGroup: no matching group${requested ? ` “${requested}”` : " for the selection"} (${groupsRef.current.length} group(s) exist).`,
-          );
-          return;
-        }
-        const ids = Array.from(new Set(targets.flatMap((g) => g.ids)));
-        // Layer masks own specific object IDs; a partially masked layer may
-        // still contain editable objects. Use the same effective masks as Move.
-        const visibleMeshIds = new Set(visibleMeshes().map((m) => m.id));
-        const visibleCurveIds = new Set(visibleCurves().map((c) => c.id));
-        const meshIds = ids.filter((id) => visibleMeshIds.has(id));
-        const curveIds = ids.filter((id) => visibleCurveIds.has(id));
-        const label = `SelGroup ${targets.map((g) => g.name).join(", ")}`;
-        if (!meshIds.length && !curveIds.length) {
-          log("info", lang === "zh-CN"
-            ? `${label}：没有可选成员。请显示并解锁相关图层或对象；原选区未变。`
-            : `${label}: no visible, unlocked group members. Show or unlock the relevant layers or objects. Existing selection unchanged.`);
-          return;
-        }
-        applySelection(meshIds, curveIds, label);
         return;
       }
 
@@ -8587,20 +7765,23 @@ export default function App() {
 
       /* ---- Wave L & Rhino 8 suite (extracted to ./app/commands/waveLAndR8Commands) ---- */
       {
-        const { executeWaveLAndR8Command } = await import("./app/commands/waveLAndR8Commands");
+        const current = () => pendingEditCurrent() && ownsAiSession?.() !== false;
+        const route = prepareWaveLAndR8Route(name, current,
+          () => import("./app/commands/waveLAndR8Commands"), loadRhino8Module);
+        const loaded = route && await route;
+        if (route && (!loaded || !current())) return;
         if (
-          await executeWaveLAndR8Command(
+          loaded && await loaded.commands.executeWaveLAndR8Command(
             {
-              activeLayerRef, allMeshesNow, archPropsMapRef, boundsOfPoints, clippingPlaneRef,
-              clippingSectionPlane, clippingSectionsRef, commit, computeAutoCPlane, createClippingSection,
-              createClippingSectionFromAxis, extractClippingSliceMeshes, finishCreatedMesh, hiddenCurveIdsRef,
+              ...loaded.engine, activeLayerRef, allMeshesNow, archPropsMapRef, boundsOfPoints, clippingPlaneRef,
+              clippingSectionsRef, commit, finishCreatedMesh, hiddenCurveIdsRef,
               log, NAMED_VIEWS_STORAGE_KEY, namedCplanesRef, namedViewSeqRef, namedViewsRef, num,
-              planeToCPlaneState, refuseRectangleLegacyEdit, replaceResult, resolveSelected, resultRef,
+              refuseRectangleLegacyEdit, replaceResult, resolveSelected, resultRef,
               saveNamedCPlanes, sceneCurvesRef, sceneMeshesRef, selectedClippingSectionIdRef,
               selectedCurveIdsRef, selectedMeshIdsRef, setClippingPlane, setClippingSections, setCPlaneLive,
               setNamedCplanes, setNamedViews, setPointsOn, setRestoreCameraSignal,
               setSelectedClippingSectionId, setSelectedCurveIds, setSelectedMeshIds, setTurntable,
-              shrinkWrapMeshes, subdCagesRef, subObjectRef, turntableRef, updateClippingSectionDrawing, vec,
+              subdCagesRef, subObjectRef, turntableRef, vec,
             },
             name,
             parsed.rawArgs,
@@ -10412,243 +9593,12 @@ export default function App() {
     clear(face) { if (subObjectRef.current === face) handleClearSubObject(); },
   };
 
-  /* ---------------- global Rhino keyboard shortcuts + type-to-command ---------------- */
-  const pencilEscapeHeld=useRef(false);
-  useEffect(() => {
-    let cancelledWallKey = "";
-    const onKey = (e: KeyboardEvent) => {
-      if (isPlatformFunctionKey(e)) return;
-      if (optionsOpen) return;
-      const a = actionsRef.current;
-      const target = e.target as HTMLElement | null;
-      const tag = target?.tagName ?? "";
-      const inField =
-        tag === "INPUT" || tag === "TEXTAREA" || tag === "SELECT" || target?.isContentEditable === true;
-      const key = e.key;
-
-      // A focused field owns its composition. In particular, never re-seed
-      // the command bar after it already handled a physical IME keystroke.
-      if (e.defaultPrevented || (inField && isCommandImeKey(e))) return;
-
-      const code = e.code || "";
-      const keyUpper = key.length === 1 ? key.toUpperCase() : key;
-      const codeLetter = /^Key([A-Z])$/.exec(code)?.[1] ?? "";
-      const letter = codeLetter || (/^[A-Z]$/.test(keyUpper) ? keyUpper : "");
-      const isComma = code === "Comma" || key === ",";
-      const isSpace = code === "Space" || key === " " || key === "Spacebar";
-      const isEnter = code === "Enter" || code === "NumpadEnter" || key === "Enter";
-      const isEscape = code === "Escape" || key === "Escape";
-      const isDelete = code === "Delete" || key === "Delete";
-      const isBackspace = code === "Backspace" || key === "Backspace";
-
-      if (e.ctrlKey || e.metaKey) {
-        /* The CommandBar keeps focus after every command, so object clipboard
-           shortcuts must still work from its (usually empty) input line —
-           only a real text selection/text makes Ctrl+C/V native. */
-        const isCommandInput = (target as HTMLElement | null)?.classList?.contains("command-bar__input") === true;
-        const inputEl = isCommandInput ? (target as HTMLInputElement) : null;
-        const hasTextSelection =
-          !!inputEl &&
-          typeof inputEl.selectionStart === "number" &&
-          typeof inputEl.selectionEnd === "number" &&
-          inputEl.selectionEnd > inputEl.selectionStart;
-        const commandLineEmpty = !inputEl || inputEl.value.trim() === "";
-        const objectClipboard = !inField || (isCommandInput && commandLineEmpty && !hasTextSelection);
-        // Text edits own Undo/Redo. Only an empty command line delegates to the model.
-        if (!objectClipboard && (letter === "Z" || letter === "Y")) return;
-        if (letter === "Z" && !e.shiftKey) {
-          e.preventDefault();
-          a.undo();
-          return;
-        }
-        if (letter === "Y" || (letter === "Z" && e.shiftKey)) {
-          e.preventDefault();
-          a.redo();
-          return;
-        }
-        if (letter === "B") {
-          e.preventDefault();
-          void a.executeRaw("Build");
-          return;
-        }
-        /* Q-16B: Ctrl+S saves the .tomo3d.json project, Ctrl+O opens the
-           project picker (plain, no Shift/Alt — Ctrl+Shift+S stays ZoomSelected). */
-        if (letter === "S" && !e.shiftKey && !e.altKey) {
-          e.preventDefault();
-          void a.executeRaw("Save");
-          return;
-        }
-        if (letter === "O" && !e.shiftKey && !e.altKey) {
-          e.preventDefault();
-          void a.executeRaw("Open");
-          return;
-        }
-        if (isComma) {
-          e.preventDefault();
-          void a.executeRaw("Options");
-          return;
-        }
-        if (e.shiftKey && letter === "E") {
-          e.preventDefault();
-          void a.executeRaw("ZoomExtents");
-          return;
-        }
-        if (e.shiftKey && letter === "S") {
-          e.preventDefault();
-          void a.executeRaw("ZoomSelected");
-          return;
-        }
-        if (letter === "A") {
-          const activeElement = document.activeElement as HTMLElement | null;
-          const activeIsEditable =
-            document.activeElement instanceof HTMLInputElement ||
-            document.activeElement instanceof HTMLTextAreaElement ||
-            activeElement?.isContentEditable === true;
-          if (activeIsEditable || inField) {
-            /* Focus is in a text field: let the browser select its text
-               (native Ctrl+A) instead of intercepting it as SelAll. */
-            return;
-          }
-        }
-        if (objectClipboard && letter === "A") {
-          e.preventDefault();
-          void a.executeRaw("SelAll");
-          return;
-        }
-        if (objectClipboard && e.altKey && letter === "H") {
-          e.preventDefault();
-          void a.executeRaw("Show");
-          return;
-        }
-        if (objectClipboard && letter === "H") {
-          e.preventDefault();
-          void a.executeRaw("Hide");
-          return;
-        }
-        if (objectClipboard && (letter === "C" || letter === "V")) {
-          const pane = blueprintPaneRef.current;
-          const active = document.activeElement;
-          const keyTarget = e.target instanceof Node ? e.target : null;
-          const neutral = !keyTarget || keyTarget === document.body || keyTarget === document.documentElement;
-          const pointerOwner = blueprintClipboardOwnerRef.current;
-          const ownsRetainedFocus = pointerOwner?.pane === pane && pointerOwner?.session === documentStore.session &&
-            pointerOwner.active === active && (neutral || keyTarget === active);
-          if (pane && layoutModeRef.current !== "viewport" &&
-              (pane.contains(keyTarget) || (neutral && pane.contains(active)) || ownsRetainedFocus)) {
-            e.preventDefault();
-            if (!e.repeat) log("info", rhinoOptionsRef.current.appearance.language === "zh-CN"
-              ? "蓝图暂不支持复制粘贴节点。可用「复制此节点」复制单个节点，不带连线。"
-              : "Blueprint copy and paste aren’t available yet. “Duplicate this node” copies one node without wires.");
-            return;
-          }
-        }
-        /* Copy / Paste / Duplicate act on the current viewport selection. */
-        if (objectClipboard && letter === "C") {
-          e.preventDefault();
-          a.copySelection();
-          return;
-        }
-        if (objectClipboard && letter === "V" &&
-            (!isCommandInput || clipboardRef.current.meshes.length > 0 || clipboardRef.current.curves.length > 0)) {
-          e.preventDefault();
-          a.pasteClipboard();
-          return;
-        }
-        if (objectClipboard && letter === "D") {
-          e.preventDefault();
-          a.duplicateSelection();
-          return;
-        }
-        return;
-      }
-
-      if (inField || e.altKey) return;
-
-      // Let native controls and focusable ARIA widgets activate or move focus.
-      // Do not preventDefault: e.g. Space clicks a button on keyup. Keep
-      // viewport typing, Esc and modifier shortcuts independent.
-      const isTab = code === "Tab" || key === "Tab";
-      if ((isEnter || isSpace || isTab) && target?.closest?.(
-        'button, a[href], summary, [role="button"], [role="link"], [role="switch"], [role="tab"], ' +
-        '[role="checkbox"], [role="radio"], [role="option"], [role="slider"], [role="combobox"], ' +
-        '[role="menuitem"], [role="menuitemcheckbox"], [role="menuitemradio"]'
-      )) return;
-
-      if (target instanceof HTMLCanvasElement && target.dataset.modelViewport === "true" &&
-          target === document.activeElement && viewportInteractionProfile() === "sketchup" &&
-          !document.querySelector('dialog[open], [aria-modal="true"]:not([hidden])')) {
-        const session = interactiveSessionRef.current;
-        const drawing = session && !session.componentTransform && !session.facePlane && isSketchViewportTool(session.commandName);
-        const action = sketchKey(e, drawing ? "drawing" : sketchKeysBusy.current || session ? "busy" : "idle");
-        if (action) {
-          e.preventDefault();
-          if (action === "cancelDrawing") cancelInteractiveSession();
-          else if (action !== "consume" && action !== session?.commandName) {
-            if (drawing) cancelInteractiveSession();
-            void a.executeRaw(action);
-          }
-          return;
-        }
-      }
-      if (isTab && subdCagesRef.current.size > 0) {
-        e.preventDefault();
-        void a.executeRaw("SubDTab");
-        return;
-      }
-      if (isEscape) {
-        e.preventDefault();
-        // A held Pencil Escape cannot exit the next state or clear saved picks.
-        if (e.repeat && (pencilEscapeHeld.current || interactiveSessionRef.current?.sketchPencil)) return;
-        if (!e.repeat) pencilEscapeHeld.current=!!interactiveSessionRef.current?.sketchPencil;
-        a.escape();
-        return;
-      }
-      if (isEnter || isSpace) {
-        e.preventDefault();
-        // A held confirm key must not execute a second command after a mode
-        // transition. Each action needs a fresh press.
-        if (!e.repeat) a.repeatLast();
-        return;
-      }
-      if (isDelete || isBackspace) {
-        e.preventDefault();
-        // A held key that dismissed the preview must not delete the sources
-        // on auto-repeat. A fresh Delete still uses ordinary selection rules.
-        const physical = isDelete ? "Delete" : "Backspace";
-        if (e.repeat && cancelledWallKey === physical) return;
-        cancelledWallKey = exactPreviewCancel(undefined, "MakeHole") ? physical : "";
-        if (!cancelledWallKey) a.deleteSmart();
-        return;
-      }
-      /* Forward one physical key to the command bar from the viewport. */
-      const typed = commandPhysicalText(e);
-      if (/^[A-Za-z0-9_!-]$/.test(typed) || (typed && interactiveSessionRef.current)) {
-        e.preventDefault();
-        a.focusCommand(typed);
-      }
-    };
-    const clearClipboardPointerOwner = () => { blueprintClipboardOwnerRef.current = null; };
-    const onWindowBlur=()=>{clearClipboardPointerOwner();};
-    const onClipboardPointer = (e: PointerEvent) => {
-      const pane = blueprintPaneRef.current;
-      blueprintClipboardOwnerRef.current = pane && e.target instanceof Node && pane.contains(e.target)
-        ? { pane, session: documentStore.session, active: document.activeElement }
-        : null;
-    };
-    // The Blueprint node header prevents pointer-down default, so the old
-    // canvas or empty command field can remain active. Use the most recent
-    // pointer only until genuine focus or another pointer supersedes it.
-    document.addEventListener("pointerdown", onClipboardPointer, true);
-    document.addEventListener("focusin", clearClipboardPointerOwner, true);
-    window.addEventListener("blur", onWindowBlur);
-    window.addEventListener("keydown", onKey);
-    return () => {
-      document.removeEventListener("pointerdown", onClipboardPointer, true);
-      document.removeEventListener("focusin", clearClipboardPointerOwner, true);
-      window.removeEventListener("blur", onWindowBlur);
-      window.removeEventListener("keydown", onKey);
-    };
-  }, [exactPreviewCancel, cancelInteractiveSession, optionsOpen, documentStore, log]);
+  const keyboardBlueprintPane=useCallback(()=>blueprintPaneRef.current,[]);
+  useGlobalKeyboard({
+    actionsRef, optionsOpen, blueprintPane:keyboardBlueprintPane, documentStore, layoutModeRef, rhinoOptionsRef, clipboardRef,
+    subdCagesRef, sketchKeysBusy, interactiveSessionRef, viewportProfile:viewportInteractionProfile,
+    cancelInteractiveSession, exactPreviewCancel, log,
+  });
 
   /* ---------------- derived render data ---------------- */
   const allMeshesRender = useMemo(() => {
@@ -11029,26 +9979,8 @@ export default function App() {
     [hiddenMeshIds, deletedMeshIds],
   );
 
-  const layerInfos = useMemo(() => {
-    const map = new Map<string, LayerState & { meshIds: string[]; curveIds: string[] }>();
-    for (const l of layers) map.set(l.name, { ...l, meshIds: [], curveIds: [] });
-    for (const m of allMeshesRender) {
-      const name = m.layer || "Default";
-      let info = map.get(name);
-      if (!info) {
-        info = { name, color: m.color, meshIds: [], curveIds: [] };
-        map.set(name, info);
-      }
-      info.meshIds.push(m.id);
-    }
-    for (const c of sceneCurves) {
-      if (!c.id) continue;
-      const name = c.layer || "Default";
-      if (!map.has(name)) map.set(name,{name,color:c.color ?? [170,182,194],meshIds:[],curveIds:[]});
-      map.get(name)!.curveIds.push(c.id);
-    }
-    return Array.from(map.values());
-  }, [layers, allMeshesRender, sceneCurves]);
+  const layerInfos = useMemo(() => collectWorkspaceLayers(layers, allMeshesRender, sceneCurves),
+    [layers, allMeshesRender, sceneCurves]);
 
   const archPropsMapComplete = useMemo(() => {
     const next: Record<string, ArchObjectProps> = { ...archPropsMap };
@@ -11058,29 +9990,17 @@ export default function App() {
     return next;
   }, [archPropsMap, allMeshesRender]);
 
-  const layersForInspector = useMemo(
-    () => layerInfos.map(info => ({
-      name: info.name, color: rgbCss(info.color), visible: !info.layerHidden, locked: !!info.layerLocked,
-    })), [layerInfos],
+  const layersForInspector = useMemo(() => inspectWorkspaceLayers(layerInfos), [layerInfos]);
+  const { toggleLayerVisible, toggleLayerLock, changeLayerColor, addLayer, deleteLayer,
+    showAllLayers, unlockAllLayers, selectLayerObjects } = createLayerPanelActions(
+    { layers, activeLayer, sceneMeshes, sceneCurves, hiddenMeshIds, lockedMeshIds, hiddenCurveIds, lockedCurveIds },
+    layerInfos, layersForInspector, lang,
+    { commit, applyMasks: applyLayerStateEntries, log,
+      refuseLayerDeletion: name => refuseRectangleLegacyEdit("Delete layer",
+        sceneMeshesRef.current.filter(mesh => mesh.layer === name).map(mesh => mesh.id)),
+      onLayerAdded: () => setNewLayerName("") },
+    newLayerName,
   );
-
-  const toggleLayerMask = (name: string, only: "visibility" | "lock") => {
-    const entry = layersForInspector.find(l => l.name === name);
-    if (!entry) return;
-    const hide = only === "visibility";
-    const members = layerInfos.find(l => l.name === name)!;
-    if ((hide ? entry.visible : !entry.locked) &&
-        members.meshIds.every(id => (hide ? hiddenMeshIds : lockedMeshIds).includes(id)) &&
-        members.curveIds.every(id => (hide ? hiddenCurveIds : lockedCurveIds).includes(id))) {
-      log("info", `Layer ${name}: no current members to change. Individual hides and locks are preserved.`);
-      return;
-    }
-    applyLayerStateEntries([{ ...entry, visible: !entry.visible, locked: !entry.locked }], only);
-    const action = hide ? (entry.visible ? "hidden" : "shown") : (entry.locked ? "unlocked" : "locked");
-    log("result", `Layer ${name}: ${action} for current members only. Individual hides and locks are preserved.`);
-  };
-  const toggleLayerVisible = (name: string) => toggleLayerMask(name, "visibility");
-  const toggleLayerLock = (name: string) => toggleLayerMask(name, "lock");
 
   const layerObjectCounts = useMemo<Record<string, number>>(
     () => Object.fromEntries(layerInfos.map((info) => [info.name, info.meshIds.length + info.curveIds.length])),
@@ -11101,67 +10021,6 @@ export default function App() {
         ? "Polyline OnFace：当前图层已切换，未添加轮廓。请重新选中墙面再开始。"
         : "Polyline OnFace: current layer changed. No outline added. Reselect the wall face to restart.");
     }
-  };
-
-  const parseHexColor = (hex: string): [number, number, number] | null => {
-    const m = hex.trim().match(/^#([0-9a-f]{6})$/i);
-    if (!m) return null;
-    const n = Number.parseInt(m[1], 16);
-    return [(n >> 16) & 255, (n >> 8) & 255, n & 255];
-  };
-
-  const changeLayerColor = (name: string, hex: string) => {
-    const color = parseHexColor(hex);
-    if (!color) return;
-    commit({
-      layers: layers.some((l) => l.name === name)
-        ? layers.map((l) => (l.name === name ? { ...l, color } : l))
-        : [...layers, { name, color }],
-    });
-  };
-
-  const addLayer = (requestedName?: string) => {
-    const taken = new Set(layerInfos.map((l) => l.name));
-    let name = (requestedName ?? newLayerName).trim();
-    if (!name) {
-      let n = 1;
-      while (taken.has(`Layer ${n}`)) n += 1;
-      name = `Layer ${n}`;
-    }
-    if (taken.has(name)) {
-      log("error", `Layer “${name}” already exists.`);
-      return;
-    }
-    const color = LAYER_PALETTE[layers.length % LAYER_PALETTE.length] as [number, number, number];
-    commit({ layers: [...layers, { name, color }], activeLayer: name });
-    setNewLayerName("");
-    log("result", `Created layer “${name}” and made it current. New objects will land on it.`);
-  };
-
-  const deleteLayer = (name: string) => {
-    if (name === "Default" || layers.length <= 1 || !layers.some((l) => l.name === name)) return;
-    if(refuseRectangleLegacyEdit("Delete layer",sceneMeshesRef.current.filter(mesh=>mesh.layer===name).map(mesh=>mesh.id))) return;
-    const hasDefault = layers.some((l) => l.name === "Default");
-    const fallbackColor: [number, number, number] = [150, 160, 175];
-    const nextLayers = layers.filter((l) => l.name !== name);
-    if (!hasDefault) nextLayers.unshift({ name: "Default", color: fallbackColor });
-    commit({
-      layers: nextLayers,
-      activeLayer: activeLayer === name ? "Default" : activeLayer,
-      sceneMeshes: sceneMeshes.map((m) => (m.layer === name ? { ...m, layer: "Default" } : m)),
-      sceneCurves: sceneCurves.map((c) => (c.layer === name ? { ...c, layer: "Default" } : c)),
-    });
-    log("result", `Deleted layer “${name}”. Its objects moved to “Default”.`);
-  };
-
-  const showAllLayers = () => {
-    applyLayerStateEntries(layersForInspector.map(l=>({...l,visible:true})), "visibility");
-    log("result", "All layers shown. Individual hides preserved.");
-  };
-
-  const unlockAllLayers = () => {
-    applyLayerStateEntries(layersForInspector.map(l=>({...l,locked:false})), "lock");
-    log("result", "All layers unlocked. Individual locks preserved.");
   };
 
   /* Q-21B: RhinoLayerPanel layer-state callbacks (dynamic import keeps
@@ -11226,21 +10085,6 @@ export default function App() {
     };
   }, [layerMoveBusy,documentStore,documentStore.session,documentStore.revision,
       selectedMeshIds,selectedCurveIds,planLayerMove,commit,log,lang]);
-
-  const selectLayerObjects = (name: string) => {
-    const info = layerInfos.find((l) => l.name === name);
-    if (!info) return;
-    const ids = info.meshIds.filter(id => !hiddenMeshIds.includes(id) && !lockedMeshIds.includes(id));
-    const curves = info.curveIds.filter(id => !hiddenCurveIds.includes(id) && !lockedCurveIds.includes(id));
-    if (!ids.length && !curves.length) {
-      log("info", lang === "zh-CN"
-        ? `图层“${name}”没有可见且未锁定的对象，已保留原选择。`
-        : `No visible, unlocked objects on layer “${name}”. Selection unchanged.`);
-      return;
-    }
-    commit({ selectedMeshIds: ids, selectedCurveIds: curves });
-    log("result", `Selected ${ids.length + curves.length} object(s) on layer “${name}”.`);
-  };
 
   // A visible preview may be retained after the graph is edited or a new build fails.
   // Its diagnostics are current only when the live evaluator owns this result.
@@ -11337,8 +10181,7 @@ export default function App() {
     <div className={interactionProfile === "sketchup" ? "app app--sketchup-chrome" : "app"} style={uiScale !== 1 ? ({ "--tomo-ui-scale": uiScale } as CSSProperties) : undefined}>
       {/* ======================= Rhino 9 native top stack: Menu → Command → Ribbon ======================= */}
       {interactionProfile !== "sketchup" && ribbonTab === "Standard" && !interactiveSession && !activePrompt && <SkipToStandard lang={lang} />}
-      <RhinoMenuBar
-        blueprintOpen={layoutMode !== "viewport"}
+      <WorkspaceMenu
         onToggleBlueprint={() => chooseLayout(layoutMode === "viewport" ? "split" : "viewport")}
         onOpenOptions={() => {
           setOptionsSection(undefined);
@@ -11354,70 +10197,16 @@ export default function App() {
         onImportSkp={() => skpFileInputRef.current?.click()}
         onExportSkp={() => void handleExportSkp({ format: "vff" })}
         language={lang}
-        profileControl={<ViewportProfileSwitch language={lang} />}
-        rightSlot={
-          <>
-            <span
-              className={`runtime-badge runtime-badge--mini${isTauri ? " is-tauri" : " is-browser"}`}
-              title={`${isTauri ? "Desktop — commands run in the Rust core via Tauri v2" : "Web — browser preview: lightweight JS evaluator bridge"} · ${status}`}
-            >
-              <span className="runtime-badge__dot" />
-              {isTauri ? "Desktop" : "Web"}
-            </span>
-            <div className="layout-seg layout-seg--mini" role="group" aria-label="Layout mode">
-              {(
-                [
-                  { id: "split", label: t(lang, "layout.split", "Split") },
-                  { id: "viewport", label: "3D" },
-                  { id: "blueprint", label: t(lang, "layout.blueprint", "Blueprint") },
-                ] as { id: LayoutMode; label: string }[]
-              ).map((m) => (
-                <button
-                  key={m.id}
-                  type="button"
-                  className={layoutMode === m.id ? "is-active" : ""}
-                  onClick={() => chooseWorkspaceLayoutButton(m.id)}
-                >
-                  {m.label}
-                </button>
-              ))}
-            </div>
-            <button
-              type="button"
-              className="menu-right-btn"
-              onClick={() => exactV2.locked()?runCommand("ExportSTEP"):void doExport("step")}
-              title={exactV2.locked()?"Export selected exact body as STEP AP242":"Export current geometry as STEP AP214"}
-            >
-              <Download size={12} /> STEP
-            </button>
-
-            {(displayMode === "rendered" || displayMode === "arctic") && (
-              <label
-                className="sun-quick-slider sun-quick-slider--mini"
-                title={`Sun elevation ${Math.round(rhinoOptions.render.sunElevationDeg)}° — scrub daylight shadows live (full Sun settings: Options → Render & Sun)`}
-              >
-                <Sun size={12} />
-                <span>Sun {Math.round(rhinoOptions.render.sunElevationDeg)}°</span>
-                <input
-                  type="range"
-                  min={2}
-                  max={85}
-                  step={1}
-                  value={rhinoOptions.render.sunElevationDeg}
-                  aria-label="Sun elevation degrees"
-                  onChange={(e) => {
-                    const elevation = Number(e.target.value);
-                    setRhinoOptions((prev) =>
-                      prev.render.sunElevationDeg === elevation
-                        ? prev
-                        : { ...prev, render: { ...prev.render, sunElevationDeg: elevation } },
-                    );
-                  }}
-                />
-              </label>
-            )}
-          </>
-        }
+        layoutMode={layoutMode}
+        runtime={{isTauri, status}}
+        chooseWorkspaceLayout={chooseWorkspaceLayoutButton}
+        stepExport={{exact: exactV2.locked(), run: () => exactV2.locked()
+          ? runCommand("ExportSTEP") : void doExport("step")}}
+        sunlight={displayMode === "rendered" || displayMode === "arctic" ? {
+          elevation: rhinoOptions.render.sunElevationDeg,
+          change: elevation => setRhinoOptions(prev => prev.render.sunElevationDeg === elevation
+            ? prev : {...prev, render: {...prev.render, sunElevationDeg: elevation}}),
+        } : undefined}
       />
 
       {/* ======================= Command line ======================= */}
@@ -12211,78 +11000,10 @@ export default function App() {
       )}
 
       {shortcutsOpen && (
-        <div
-          role="dialog"
-          aria-label="Rhino shortcuts and aliases"
-          onMouseDown={(e) => {
-            if (e.target === e.currentTarget) setShortcutsOpen(false);
-          }}
-          style={{
-            position: "fixed",
-            inset: 0,
-            background: "rgba(4,6,9,0.62)",
-            display: "grid",
-            placeItems: "center",
-            zIndex: 90,
-            padding: 18,
-          }}
-        >
-          <div
-            style={{
-              width: "min(680px, 96vw)",
-              maxHeight: "92dvh",
-              display: "flex",
-              flexDirection: "column",
-              borderRadius: 12,
-              border: "1px solid var(--line-strong)",
-              background: "linear-gradient(180deg, var(--bg-3), var(--bg-2))",
-              boxShadow: "0 26px 70px rgba(0,0,0,0.7)",
-              overflow: "hidden",
-            }}
-          >
-            <div
-              style={{
-                flex: "none",
-                display: "flex",
-                alignItems: "center",
-                gap: 8,
-                padding: "10px 12px",
-                borderBottom: "1px solid var(--line)",
-                fontWeight: 800,
-                fontSize: 13,
-              }}
-            >
-              <Keyboard size={15} style={{ color: "var(--amber)" }} />
-              Rhino Shortcuts &amp; Command Aliases
-              <span style={{ color: "var(--text-3)", fontWeight: 500, fontSize: 11 }}>
-                {RHINO_COMMAND_CATALOG.length} commands · Esc closes
-              </span>
-              <span style={{ flex: 1 }} />
-              <button
-                type="button"
-                title="Close (Esc)"
-                onClick={() => setShortcutsOpen(false)}
-                style={{
-                  display: "grid",
-                  placeItems: "center",
-                  width: 26,
-                  height: 26,
-                  borderRadius: 6,
-                  border: "1px solid transparent",
-                  background: "transparent",
-                  color: "var(--text-2)",
-                }}
-              >
-                <X size={15} />
-              </button>
-            </div>
-            <div style={{ overflowY: "auto", padding: "12px 14px 16px" }}>
-              <Suspense fallback={null}>
-                <ShortcutsPanel lang={lang} />
-              </Suspense>
-            </div>
-          </div>
-        </div>
+        <Suspense fallback={null}>
+          <WorkspaceShortcutsDialog lang={lang} commandCount={RHINO_COMMAND_CATALOG.length}
+            close={() => setShortcutsOpen(false)} />
+        </Suspense>
       )}
 
       {optionsOpen && (

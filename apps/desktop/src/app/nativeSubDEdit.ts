@@ -235,7 +235,7 @@ export async function stageNativeSubDEdit(
       nextCages.set(id,result.cage);
       changed += result.changed;
     } else if (soft && weight !== null) {
-      const { setSubDSoftCrease } = await import("../core/geometry/subdSoftCrease");
+      const { setSubDSoftCrease } = await import("../core/geometry/subdSoftCreaseEdit");
       const result = setSubDSoftCrease(cage, edges, weight);
       if (!result.ok) throw Error(result.error);
       nextCages.set(id,result.cage);

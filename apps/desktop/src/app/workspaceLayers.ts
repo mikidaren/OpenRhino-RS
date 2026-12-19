@@ -1,0 +1,153 @@
+import type { CurveData, TriMeshData } from "../types/blueprint";
+import type { LayerStateEntry } from "../rhino/layerStates";
+import type { DocSnapshot, LayerState } from "./types";
+import { LAYER_PALETTE } from "./constants";
+import { rgbCss } from "./sceneHelpers";
+
+export function inspectWorkspaceLayers(info: readonly LayerInfo[]): LayerStateEntry[] {
+  return info.map(layer => ({
+    name: layer.name, color: rgbCss(layer.color), visible: !layer.layerHidden, locked: !!layer.layerLocked,
+  }));
+}
+
+type LayerInfo = LayerState & { meshIds: string[]; curveIds: string[] };
+type LayerScene = Pick<DocSnapshot,
+  "layers" | "activeLayer" | "sceneMeshes" | "sceneCurves" |
+  "hiddenMeshIds" | "lockedMeshIds" | "hiddenCurveIds" | "lockedCurveIds"
+>;
+interface LayerPorts {
+  commit: (patch: Partial<DocSnapshot>) => void;
+  applyMasks: (entries: LayerStateEntry[], only: "visibility" | "lock") => void;
+  refuseLayerDeletion: (name: string) => boolean;
+  log: (kind: "info" | "error" | "result", text: string) => void;
+  onLayerAdded?: () => void;
+}
+
+export function collectWorkspaceLayers(layers: readonly LayerState[], allMeshesRender: readonly TriMeshData[], sceneCurves: readonly CurveData[]) {
+    const map = new Map<string, LayerState & { meshIds: string[]; curveIds: string[] }>();
+    for (const l of layers) map.set(l.name, { ...l, meshIds: [], curveIds: [] });
+    for (const m of allMeshesRender) {
+      const name = m.layer || "Default";
+      let info = map.get(name);
+      if (!info) {
+        info = { name, color: m.color, meshIds: [], curveIds: [] };
+        map.set(name, info);
+      }
+      info.meshIds.push(m.id);
+    }
+    for (const c of sceneCurves) {
+      if (!c.id) continue;
+      const name = c.layer || "Default";
+      if (!map.has(name)) map.set(name,{name,color:c.color ?? [170,182,194],meshIds:[],curveIds:[]});
+      map.get(name)!.curveIds.push(c.id);
+    }
+    return Array.from(map.values());
+}
+
+export function createLayerPanelActions(
+  scene: LayerScene,
+  layerInfos: readonly LayerInfo[],
+  layersForInspector: readonly LayerStateEntry[],
+  lang: string,
+  ports: LayerPorts,
+  newLayerName = "",
+) {
+  const { layers, activeLayer, sceneMeshes, sceneCurves, hiddenMeshIds, lockedMeshIds, hiddenCurveIds, lockedCurveIds } = scene;
+  const { commit, applyMasks: applyLayerStateEntries, refuseLayerDeletion, log } = ports;
+  const toggleLayerMask = (name: string, only: "visibility" | "lock") => {
+    const entry = layersForInspector.find(l => l.name === name);
+    if (!entry) return;
+    const hide = only === "visibility";
+    const members = layerInfos.find(l => l.name === name)!;
+    if ((hide ? entry.visible : !entry.locked) &&
+        members.meshIds.every(id => (hide ? hiddenMeshIds : lockedMeshIds).includes(id)) &&
+        members.curveIds.every(id => (hide ? hiddenCurveIds : lockedCurveIds).includes(id))) {
+      log("info", `Layer ${name}: no current members to change. Individual hides and locks are preserved.`);
+      return;
+    }
+    applyLayerStateEntries([{ ...entry, visible: !entry.visible, locked: !entry.locked }], only);
+    const action = hide ? (entry.visible ? "hidden" : "shown") : (entry.locked ? "unlocked" : "locked");
+    log("result", `Layer ${name}: ${action} for current members only. Individual hides and locks are preserved.`);
+  };
+  const toggleLayerVisible = (name: string) => toggleLayerMask(name, "visibility");
+  const toggleLayerLock = (name: string) => toggleLayerMask(name, "lock");
+
+  const parseHexColor = (hex: string): [number, number, number] | null => {
+    const m = hex.trim().match(/^#([0-9a-f]{6})$/i);
+    if (!m) return null;
+    const n = Number.parseInt(m[1], 16);
+    return [(n >> 16) & 255, (n >> 8) & 255, n & 255];
+  };
+
+  const changeLayerColor = (name: string, hex: string) => {
+    const color = parseHexColor(hex);
+    if (!color) return;
+    commit({
+      layers: layers.some((l) => l.name === name)
+        ? layers.map((l) => (l.name === name ? { ...l, color } : l))
+        : [...layers, { name, color }],
+    });
+  };
+
+  const addLayer = (requestedName?: string) => {
+    const taken = new Set(layerInfos.map((l) => l.name));
+    let name = (requestedName ?? newLayerName).trim();
+    if (!name) {
+      let n = 1;
+      while (taken.has(`Layer ${n}`)) n += 1;
+      name = `Layer ${n}`;
+    }
+    if (taken.has(name)) {
+      log("error", `Layer “${name}” already exists.`);
+      return;
+    }
+    const color = LAYER_PALETTE[layers.length % LAYER_PALETTE.length] as [number, number, number];
+    commit({ layers: [...layers, { name, color }], activeLayer: name });
+    ports.onLayerAdded?.();
+    log("result", `Created layer “${name}” and made it current. New objects will land on it.`);
+  };
+
+  const deleteLayer = (name: string) => {
+    if (name === "Default" || layers.length <= 1 || !layers.some((l) => l.name === name)) return;
+    if(refuseLayerDeletion(name)) return;
+    const hasDefault = layers.some((l) => l.name === "Default");
+    const fallbackColor: [number, number, number] = [150, 160, 175];
+    const nextLayers = layers.filter((l) => l.name !== name);
+    if (!hasDefault) nextLayers.unshift({ name: "Default", color: fallbackColor });
+    commit({
+      layers: nextLayers,
+      activeLayer: activeLayer === name ? "Default" : activeLayer,
+      sceneMeshes: sceneMeshes.map((m) => (m.layer === name ? { ...m, layer: "Default" } : m)),
+      sceneCurves: sceneCurves.map((c) => (c.layer === name ? { ...c, layer: "Default" } : c)),
+    });
+    log("result", `Deleted layer “${name}”. Its objects moved to “Default”.`);
+  };
+
+  const showAllLayers = () => {
+    applyLayerStateEntries(layersForInspector.map(l=>({...l,visible:true})), "visibility");
+    log("result", "All layers shown. Individual hides preserved.");
+  };
+
+  const unlockAllLayers = () => {
+    applyLayerStateEntries(layersForInspector.map(l=>({...l,locked:false})), "lock");
+    log("result", "All layers unlocked. Individual locks preserved.");
+  };
+
+  const selectLayerObjects = (name: string) => {
+    const info = layerInfos.find((l) => l.name === name);
+    if (!info) return;
+    const ids = info.meshIds.filter(id => !hiddenMeshIds.includes(id) && !lockedMeshIds.includes(id));
+    const curves = info.curveIds.filter(id => !hiddenCurveIds.includes(id) && !lockedCurveIds.includes(id));
+    if (!ids.length && !curves.length) {
+      log("info", lang === "zh-CN"
+        ? `图层“${name}”没有可见且未锁定的对象，已保留原选择。`
+        : `No visible, unlocked objects on layer “${name}”. Selection unchanged.`);
+      return;
+    }
+    commit({ selectedMeshIds: ids, selectedCurveIds: curves });
+    log("result", `Selected ${ids.length + curves.length} object(s) on layer “${name}”.`);
+  };
+
+  return { toggleLayerVisible, toggleLayerLock, changeLayerColor, addLayer, deleteLayer,
+    showAllLayers, unlockAllLayers, selectLayerObjects };
+}
