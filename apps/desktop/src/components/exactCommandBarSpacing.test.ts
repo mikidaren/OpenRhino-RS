@@ -1,0 +1,30 @@
+import { describe, expect, it } from "vitest";
+import { shouldSeparateExactArgumentDraft } from "./CommandBar";
+
+const exact = { authority: "exactV2" } as const;
+const ordinary = { authority: "ordinary" } as const;
+
+describe("Space in exact command argument drafts", () => {
+  it.each([
+    "Line", "l From=0,0,0", "Split Point=1m,0,0", "Rotate Angle=90",
+    "_Rotate3D", "Scale Factor=2", "Scale1D Center=0,0,0", "Scale2D", "Scale3D Factors=1,2,3",
+    "ScaleNU", "Mirror Point=0,0,0", "PushPull", "OffsetFace", "MoveEdge", "Copy",
+  ])("adds a separator for %s only while the exact owner handles input", draft => {
+    expect(shouldSeparateExactArgumentDraft(draft, exact)).toBe(true);
+    expect(shouldSeparateExactArgumentDraft(draft, ordinary)).toBe(false);
+    expect(shouldSeparateExactArgumentDraft(draft)).toBe(false);
+    expect(shouldSeparateExactArgumentDraft(draft, exact, undefined, true)).toBe(false);
+  });
+
+  it("honors built-in and custom aliases, including a leading macro escape", () => {
+    expect(shouldSeparateExactArgumentDraft("!_RO Angle=90", exact)).toBe(true);
+    expect(shouldSeparateExactArgumentDraft("RQ Angle=90", exact, { RQ: "RotAlias", RotAlias: "Rotate3D" })).toBe(true);
+    expect(shouldSeparateExactArgumentDraft("RQ Angle=90", exact, { RQ: "Move" })).toBe(false);
+    expect(shouldSeparateExactArgumentDraft("Rotate", exact, { Rotate: "Move" })).toBe(false);
+  });
+
+  it.each(["", "Move", "Box", "Rectangle", "Undo", "BooleanUnion", "Loft {}", "_Move; _Scale", "Scale Factor=2; Undo"])(
+    "leaves existing command/interactive/macro handling in charge of %s",
+    draft => expect(shouldSeparateExactArgumentDraft(draft, exact)).toBe(false),
+  );
+});

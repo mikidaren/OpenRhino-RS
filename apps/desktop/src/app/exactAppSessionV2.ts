@@ -2,6 +2,8 @@ import type { SketchPullV2Lease,SketchPullV2Receipt } from "../viewport/sketchPu
 import { exactPrimitiveV2Command,parseExactPrimitiveV2,type ExactPrimitiveFrameV2,type ExactPrimitiveIntentV2,type ExactPrimitiveNameV2 } from "./exactPrimitiveV2";
 import { exactEditV2Command,type ExactEditIntentV2,type ExactEditSelectionV2 } from "./exactEditV2";
 import { exactTypedEditV2 } from "./exactTypedEditV2";
+import {isExplicitExactLineV2,prepareExactLineV2} from "./exactLineV2";
+import {prepareExactSplitV2} from "./exactSplitV2";
 import type { bindKernelViewportV2 } from "./kernelViewportV2";
 import type { bindExactSubobjectEditV2 } from "./exactSubobjectEditV2";
 import type { KernelDisplayPickV2 } from "./kernelReadProjectionV2";
@@ -179,6 +181,8 @@ export function resolveExactAppTargetV2(view:ReturnType<typeof bindKernelViewpor
 }
 const typedTransforms=new Set(["Rotate","Rotate3D","Scale1D","Scale2D","Scale","ScaleNU","Scale3D","Mirror","Copy"]);
 export const isExactAppTypedTransformV2=(name:string)=>typedTransforms.has(name);
+export const isExactToolbarArgumentCommandV2=(name:string)=>typedTransforms.has(name)||
+  ["Line","Split","PushPull","OffsetFace","MoveEdge"].includes(name);
 
 export function prepareExactAppEditV2(
   name:string,raw:string,units:MeasurementUnit,view:ReturnType<typeof bindKernelViewportV2>|undefined,
@@ -223,6 +227,12 @@ export function downloadExactAppStepV2(text:string,name:string) {
 
 type ExactAppSession = ReturnType<typeof createExactAppSessionV2>;
 type Report = (level:"result"|"info"|"error",message:string)=>void;
+function reportExactEditResultV2(name:string,result:{kind:string;code?:string},report:Report){
+  if(result.kind==="published")report("result","Exact "+name+": published.");
+  else if(result.kind==="rejected")report("error","Exact "+name+": Rust refused the command ("+result.code+"). No geometry changed.");
+  else if(result.kind==="quarantined"||result.kind==="unconfirmed")report("error","Exact "+name+": could not verify the commit. No mesh fallback was used.");
+  else report("info","Exact "+name+": no edit published.");
+}
 type ViewBinding = ReturnType<typeof bindKernelViewportV2> & Partial<ReturnType<typeof bindExactSubobjectEditV2>>;
 export async function executeExactAppCommandV2(
   operation:ExactAppSession,eligible:()=>boolean,name:string,raw:string,units:MeasurementUnit,view:ViewBinding|undefined,
@@ -230,7 +240,24 @@ export async function executeExactAppCommandV2(
 ) {
   const locked=operation.locked(),bodyMeasure=name==="Area"||name==="Volume",distanceMeasure=name==="Distance";
   const cap=name==="Cap",planar=name==="PlanarSrf",analytic=(name==="ExtrudeCrv"||name==="Loft"||planar)&&/^\s*\{/.test(raw);
-  if(!(locked&&(cap||bodyMeasure||distanceMeasure||planar||["Move","PushPull","ExportSTEP","Loft","OffsetFace","MoveEdge"].includes(name)||isExactAppTypedTransformV2(name)))&&!analytic)return false;
+  if(locked&&["BooleanUnion","BooleanDifference","BooleanIntersection","BooleanSplit"].includes(name)){
+    report("info","Exact "+name+" is not available in the Rust session yet. No geometry changed.");
+    return true;
+  }
+  const line=name==="Line"&&(locked||isExplicitExactLineV2(name,raw)),split=locked&&name==="Split";
+  if(!(locked&&(cap||bodyMeasure||distanceMeasure||planar||["Move","PushPull","ExportSTEP","Loft","OffsetFace","MoveEdge"].includes(name)||isExactAppTypedTransformV2(name)))&&!analytic&&!line&&!split)return false;
+  if(line){
+    if(authorized?.()===false)return true;
+    const command=prepareExactLineV2(raw,units,newBodyId?.()??crypto.randomUUID());
+    if(!command){report("info","Exact Line: enter From=x,y,z To=x,y,z in world coordinates. No geometry changed.");return true;}
+    const owner=operation.active()??await operation.ensure(eligible),lease=operation.current();
+    if(!owner||!lease||owner!==operation.active()||authorized?.()===false){
+      report("error","Exact Line: the document cannot accept an exact curve. No geometry changed.");return true;
+    }
+    const result=await owner.controller.execute(lease,command);
+    reportExactEditResultV2("Line",result,report);
+    return true;
+  }
   if(name==="Loft"&&!analytic){report("error","Exact Loft: enter Loft {bodyId, sections} with explicit analytic sections in metres.");return true;}
   let sheet:ExactPlanarProfileV2|undefined;
   if(planar){
@@ -244,6 +271,21 @@ export async function executeExactAppCommandV2(
   }
   const owner=operation.active()??(analytic?await operation.ensure(eligible):undefined),lease=operation.current();
   if(!owner||!lease||authorized?.()===false||(sheet&&owner!==operation.active())){report("error",name+": exact document unavailable.");return true;}
+  if(split){
+    const target=resolveExactAppTargetV2(view,selection);
+    const cache=view?.view.caches.find(c=>c.bodyId===target?.target.bodyId);
+    const frame=target&&cache?{...target.authority,bodyId:cache.bodyId,placement:cache.placement}:undefined;
+    const prepared=target&&prepareExactSplitV2(raw,units,target.targetSelection,target.authority,frame,
+      newBodyId??(()=>crypto.randomUUID()));
+    if(prepared?.kind!=="ready"||prepared.documentId!==lease.documentId||prepared.expectedRevision!==lease.revision||
+       (readSelection&&readSelection()!==selection)){
+      report("info","Exact Split: select one whole exact body, then enter Point=x,y,z Normal=x,y,z. No geometry changed.");
+      return true;
+    }
+    const result=await owner.controller.execute(lease,prepared.command);
+    reportExactEditResultV2("Split",result,report);
+    return true;
+  }
   if(cap){
     const rejectSelection=()=>report("error","Exact Cap: select one current exact edge and run Cap without arguments. No geometry changed.");
     if(raw.trim()||!selection||selection.intent!=="subObject"||selection.pick.kind!=="edge"||
