@@ -18,6 +18,7 @@ pub(super) struct RawBoxShell {
 pub(super) enum SealedVoidProfile {
     Rectangular,
     OrthogonalU,
+    Convex,
 }
 
 #[derive(Debug)]
@@ -29,14 +30,17 @@ pub(super) struct SealedVoidPlan {
     pub void_element: RawBoxShell,
 }
 
-fn box_shell(d: &Data, shell: u64, u_outer: bool) -> R<RawBoxShell> {
+fn box_shell(d: &Data, shell: u64, u_outer: bool, convex: bool) -> R<RawBoxShell> {
     let a = d.args(shell, "CLOSED_SHELL", 2)?;
     a[0].string()?;
     let faces = a[1].refs()?;
     let face_count = if u_outer { 10 } else { 6 };
     check(
-        faces.len() == face_count
-            && faces.iter().copied().collect::<BTreeSet<_>>().len() == face_count,
+        (if convex {
+            (4..=64).contains(&faces.len())
+        } else {
+            faces.len() == face_count
+        }) && faces.iter().copied().collect::<BTreeSet<_>>().len() == faces.len(),
         if u_outer {
             "sealed U shell requires ten distinct faces"
         } else {
@@ -72,7 +76,11 @@ fn box_shell(d: &Data, shell: u64, u_outer: bool) -> R<RawBoxShell> {
         let ring = d.args(lid, "EDGE_LOOP", 2)?[1].refs()?;
         let n = ring.len();
         check(
-            n == 4 || (u_outer && n == 8),
+            if convex {
+                (3..=64).contains(&n)
+            } else {
+                n == 4 || (u_outer && n == 8)
+            },
             if u_outer {
                 "sealed U face requires four directed uses or an eight-use cap"
             } else {
@@ -174,14 +182,21 @@ fn ownership_plan(d: &Data, solid: u64) -> R<SealedVoidPlan> {
             .and_then(|a| a[1].refs())
             .is_ok_and(|faces| faces.len() == count)
     };
-    let u_outer = shell_face_count_is(outer_id, 10) && shell_face_count_is(inner_id, 6);
-    let profile = if u_outer {
+    let has_oblique = super::convex_void::has_oblique_support(d, outer_id)?
+        || super::convex_void::has_oblique_support(d, inner_id)?;
+    let u_outer =
+        !has_oblique && shell_face_count_is(outer_id, 10) && shell_face_count_is(inner_id, 6);
+    let convex = has_oblique
+        || (!u_outer && !(shell_face_count_is(outer_id, 6) && shell_face_count_is(inner_id, 6)));
+    let profile = if convex {
+        SealedVoidProfile::Convex
+    } else if u_outer {
         SealedVoidProfile::OrthogonalU
     } else {
         SealedVoidProfile::Rectangular
     };
-    let outer = box_shell(d, outer_id, u_outer)?;
-    let void_element = box_shell(d, inner_id, false)?;
+    let outer = box_shell(d, outer_id, u_outer, convex)?;
+    let void_element = box_shell(d, inner_id, false, convex)?;
     let oa = outer.faces.iter().copied().collect::<BTreeSet<_>>();
     let va = void_element.faces.iter().copied().collect::<BTreeSet<_>>();
     check(oa.is_disjoint(&va), "face owned by both sealed box shells")?;
@@ -203,11 +218,16 @@ fn ownership_plan(d: &Data, solid: u64) -> R<SealedVoidPlan> {
         (&void_element, (8, 12, 24)),
     ] {
         check(
-            (shell.vertices.len(), shell.edges.len(), shell.coedges.len()) == expected
-                && shell
-                    .edges
-                    .values()
-                    .all(|u| matches!(u.as_slice(), [a, b] if a != b)),
+            (if convex {
+                shell.vertices.len() <= 128
+                    && shell.vertices.len() + shell.faces.len() == shell.edges.len() + 2
+                    && shell.coedges.len() == 2 * shell.edges.len()
+            } else {
+                (shell.vertices.len(), shell.edges.len(), shell.coedges.len()) == expected
+            }) && shell
+                .edges
+                .values()
+                .all(|u| matches!(u.as_slice(), [a, b] if a != b)),
             if u_outer {
                 "sealed U and box shells require their exact opposite edge pairs"
             } else {
@@ -694,6 +714,7 @@ fn certify_source_u(d: &Data, plan: &SealedVoidPlan, scale: f64) -> R<()> {
 pub(super) fn certify_source_plan(d: &Data, solid: u64, scale: f64) -> R<SealedVoidPlan> {
     let plan = ownership_plan(d, solid)?;
     match plan.profile {
+        SealedVoidProfile::Convex => super::convex_void::certify_raw(d, &plan, scale)?,
         SealedVoidProfile::Rectangular => certify_source_boxes(d, &plan, scale)?,
         SealedVoidProfile::OrthogonalU => certify_source_u(d, &plan, scale)?,
     }

@@ -26,6 +26,15 @@ pub struct EdgeTargetV2 {
     pub edge: EdgeId,
 }
 
+/// A sealed shell needs a fresh nested shell ID. Open-face shelling instead
+/// joins the exterior and interior at the rims; there is no nested void shell.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(tag = "kind", rename_all = "snake_case", deny_unknown_fields)]
+pub enum ShellBoundaryV2 {
+    Sealed { void_shell: super::ShellId },
+    Open { opening_faces: Vec<FaceId> },
+}
+
 impl From<&BodyId> for EntityIdV2 {
     fn from(id: &BodyId) -> Self {
         Self(id.0.clone())
@@ -286,6 +295,31 @@ pub enum KernelCommandV2 {
         target: EdgeTargetV2,
         new_face: FaceId,
     },
+    /// Round a selected analytic edge. Radius is in model metres; the caller
+    /// supplies a fresh face ID; Redo restores exactly that ID.
+    FilletEdge {
+        target: EdgeTargetV2,
+        radius: f64,
+        new_face: FaceId,
+    },
+    /// Equal setback in metres on the two incident faces, not bevel width.
+    ChamferEdge {
+        target: EdgeTargetV2,
+        distance: f64,
+        new_face: FaceId,
+    },
+    /// Inward shell thickness in metres. The face list, when supplied, names
+    /// openings on this body, not faces of a second cutter solid.
+    ShellSolid {
+        body: BodyId,
+        inward_thickness: f64,
+        boundary: ShellBoundaryV2,
+    },
+    /// Positive distances grow the solid; negative distances shrink it.
+    OffsetSolid {
+        body: BodyId,
+        signed_distance: f64,
+    },
     /// Consume the two operands and replace them with the certified result set.
     /// Strictly disjoint union is a no-op; an empty intersection removes both.
     Boolean {
@@ -349,8 +383,8 @@ pub enum KernelCommandV2 {
 }
 
 impl KernelCommandV2 {
-    /// Whether this command is itself a standalone document or
-    /// history. This does not promise a change: an operation may be a no-op.
+    /// Whether this command directly edits the document or its history.
+    /// This does not promise a change: an operation may be a no-op.
     ///
     /// Preview controls are not standalone journal entries. On commit, the
     /// session adapter records the original staged command instead.
@@ -363,6 +397,7 @@ impl KernelCommandV2 {
             | Scale1d { .. } | Scale2d { .. } | Scale3d { .. } | Mirror { .. }
             | Copy { .. } | OffsetFace { .. } | PushPull { .. } | MoveEdge { .. }
             | Cap { .. } | Boolean { .. } | SplitSolid { .. } | CutOpening { .. }
+            | FilletEdge { .. } | ChamferEdge { .. } | ShellSolid { .. } | OffsetSolid { .. }
             | SplitPlane { .. } | Undo {} | Redo {} => true,
             Preview { .. } | CommitPreview { .. } | CancelPreview { .. }
             | ExportStep { .. } | MassProperties { .. } | PlanarQuery { .. }

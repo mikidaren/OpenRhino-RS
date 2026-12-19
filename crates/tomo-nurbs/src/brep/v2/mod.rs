@@ -78,3 +78,5 @@ pub mod curve_2d;
 pub mod edit;
 
 pub mod boolean;
+
+pub mod fillet;

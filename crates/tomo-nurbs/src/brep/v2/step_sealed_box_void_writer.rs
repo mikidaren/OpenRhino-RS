@@ -29,7 +29,11 @@ impl WriterPlan {
     /// Shared outward emission view; the caller must prove the native profile.
     pub(super) fn from_certified_body(body: &BrepBodyV2, roles: (usize, usize)) -> R<Self> {
         let mut outward = body.clone();
-        void_orientation::orient_void_shell_for_step(&mut outward, &body.shells[roles.1].id)?;
+        void_orientation::orient_planar_void(
+            &mut outward,
+            &body.shells[roles.1].id,
+            convex_void::candidate(body),
+        )?;
         Ok(Self {
             outward,
             outer: roles.0,

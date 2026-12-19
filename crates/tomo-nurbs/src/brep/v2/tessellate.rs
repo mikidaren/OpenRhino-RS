@@ -9,6 +9,9 @@ use tomo_geom::{Plane, TriMesh, Vec3};
 #[path = "tessellate_revolution.rs"]
 mod revolution;
 
+#[path = "tessellate_round_band.rs"]
+mod round_band;
+
 const MAX_SEGMENTS: usize = 262144;
 const MAX_TRIANGLES: usize = 524288;
 
@@ -155,6 +158,13 @@ pub fn tessellate(body: &BrepBodyV2, tol: f64) -> Result<BodyDisplay, BrepV2Erro
         return closed_ridge_display::display(body, tol, proof);
     }
     super::validate::validate(body, geometry_tol)?;
+    if round_band::candidate(body) {
+        return round_band::display(body, tol);
+    }
+    if super::fillet::edge_chamfer::has_frustum(body) {
+        let profile = super::fillet::edge_chamfer::axial_profile(body, geometry_tol)?;
+        return profile_display(body, &profile, tol);
+    }
     if super::validate::ruled_strip_target(body) {
         return ruled_strip_display::display(body, tol);
     }
@@ -1708,3 +1718,101 @@ mod ruled_strip_display;
 
 #[path = "tessellate_closed_ridge.rs"]
 mod closed_ridge_display;
+
+// A common angular grid for every cross section avoids cracks at frustum
+// joins. Mesh faces are derived display data; the exact profile remains in B-Rep.
+fn profile_display(
+    b: &BrepBodyV2,
+    p: &super::fillet::edge_chamfer::AxialProfile<'_>,
+    tol: f64,
+) -> Result<BodyDisplay, BrepV2Error> {
+    let r = p.bands.iter().map(|q| q.r0.max(q.r1)).fold(0., f64::max);
+    let n = count(TAU, (4. * tol / r).sqrt().min(FRAC_PI_2), 4)?;
+    if p.bands.len() >= MAX_TRIANGLES / 2 || n > MAX_TRIANGLES / (2 * (p.bands.len() + 1)) {
+        return Err(deg("axial band display exceeds mesh budget"));
+    }
+    let frame = p.frame;
+    let mut mesh = display_mesh(&b.id);
+    let mut ids = Vec::new();
+    let mut add = |vs: [Vec3; 3], ns: [Vec3; 3], id: &FaceId| -> Result<(), BrepV2Error> {
+        let start = mesh.positions.len() as u32;
+        for (v, n) in vs.into_iter().zip(ns) {
+            mesh.positions.push(packed(v, tol)?);
+            mesh.normals.push(n.to_f32());
+        }
+        mesh.indices.extend([start, start + 1, start + 2]);
+        ids.push(id.clone());
+        Ok(())
+    };
+    let dir = |i: usize| {
+        let (s, c) = (TAU * (i % n) as f64 / n as f64).sin_cos();
+        frame.x_axis * c + frame.y_axis * s
+    };
+    for i in 0..n {
+        let a = dir(i);
+        let z = dir(i + 1);
+        for q in &p.bands {
+            let low = frame.origin + frame.normal * q.lo;
+            let high = frame.origin + frame.normal * q.hi;
+            let normal = |d: Vec3| (d * (q.hi - q.lo) - frame.normal * (q.r1 - q.r0)).normalize();
+            let (u, v, w, x) = (
+                low + a * q.r0,
+                low + z * q.r0,
+                high + z * q.r1,
+                high + a * q.r1,
+            );
+            add([u, v, w], [normal(a), normal(z), normal(z)], &q.face.id)?;
+            add([u, w, x], [normal(a), normal(z), normal(a)], &q.face.id)?;
+        }
+        let lo = &p.bands[0];
+        let hi = p.bands.last().unwrap();
+        let low = frame.origin + frame.normal * lo.lo;
+        let high = frame.origin + frame.normal * hi.hi;
+        add(
+            [low, low + z * lo.r0, low + a * lo.r0],
+            [-frame.normal; 3],
+            &p.caps[0].id,
+        )?;
+        add(
+            [high, high + a * hi.r1, high + z * hi.r1],
+            [frame.normal; 3],
+            &p.caps[1].id,
+        )?;
+    }
+    // Reuse the very same angular samples for the physical rim wires. The
+    // smaller ring otherwise gets fewer segments, no longer matching its faces.
+    check_draw_triangles(&mesh)?;
+    let mut edge_segment_ids = Vec::new();
+    for edge in &b.edges {
+        if let Curve3D::Circle { frame: c, radius } = edge.curve {
+            let orientation = if c.normal == frame.normal { 1 } else { -1 };
+            let pt = |i: usize| {
+                let k = if orientation == 1 {
+                    i % n
+                } else {
+                    (n - i % n) % n
+                };
+                packed(c.origin + dir(k) * radius, tol)
+            };
+            for i in 0..n {
+                let a = pt(i)?;
+                let z = pt(i + 1)?;
+                if a == z {
+                    return Err(deg("f32 projection collapsed an axial ring segment"));
+                }
+                mesh.edges.extend([a, z]);
+                edge_segment_ids.push(edge.id.clone());
+            }
+        } else {
+            let (points, owners) = tessellate_wires(std::slice::from_ref(edge), tol)?;
+            mesh.edges.extend(points);
+            edge_segment_ids.extend(owners);
+        }
+    }
+    Ok(BodyDisplay {
+        placement: b.placement,
+        mesh,
+        triangle_face_ids: ids,
+        edge_segment_ids,
+    })
+}
