@@ -1,6 +1,6 @@
 //! Shared document transport for the exact v2 Rust kernel. The host owns one
 //! registry; creation, edits, history and previews stay in KernelSessionV2.
-//! Cold staging accepts only bounded verified Rust replay, not portable
+//! Cold staging accepts native Rust history checkpoints and bounded legacy replay, not portable
 //! kernel snapshots or implicit legacy migration.
 use crate::profile_v2::{prepare_planar_srf_v2, prepare_profile_extrusion_v2};
 use crate::session_v2_checkpoint::{JournaledSessionV2, ReplayErrorV2, MAX_ARCHIVE_BYTES};

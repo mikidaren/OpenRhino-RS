@@ -50,7 +50,9 @@ describe("single-owner App v2 routing",()=>{
     expect(clear).toContain("handleClearSubObject();selectedMeshIdsRef.current=[];selectedCurveIdsRef.current=[];");
     expect(clear).toContain("setSelectedMeshIds([]);setSelectedCurveIds([]);");
     expect(viewport.split('picked:(pick:ExactCurvePickV2)')[1]!.split("log(")[0]).toContain("clear();setCurvePickV2(pick);");
-    expect(viewport.split('picked:(pick:KernelDisplayPickV2,')[1]!.split("log(")[0]).toContain("clear();selectionV2.current={pick,intent};");
+    const exactPick=viewport.split('picked:(pick:KernelDisplayPickV2,')[1]!.split("log(")[0]!;
+    expect(exactPick).toContain("const prior=selectionV2.current;clear();selectionV2.current={pick,intent,");
+    expect(exactPick).toContain("previous:extend&&prior?.intent===intent?prior.pick:undefined");
     expect(source.split("const releaseComponentPick")[1]!.split("const handleSelectMeshes")[0]).toContain("selectionV2.current ||");
     expect(source).toContain('if(locked&&name==="SelNone"){handleClearSubObject();');
   });

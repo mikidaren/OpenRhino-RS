@@ -4719,7 +4719,7 @@ export default function Viewport3D({
       const allowed=passesSelectionFilter(intent==="body"?"solid":"subObject",selectionFilterRef.current);
       const hit=exact&&display.pickV2(exact,ray,camera,ordinary,allowed&&down.exactViewAtDown===exact.view,radius);
       if(hit?.pick) {
-        if(!lockedRef.current.includes(hit.pick.bodyId))exact?.picked(hit.pick,intent);
+        if(!lockedRef.current.includes(hit.pick.bodyId))exact?.picked(hit.pick,intent,intent==="subObject"||down.shiftKey);
         return true;
       }
       const oldHit=legacy&&display.pick(legacy,ray,camera,ordinary,allowed&&down.kernelViewAtDown===legacy.view,radius);

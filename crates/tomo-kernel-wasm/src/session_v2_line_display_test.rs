@@ -40,8 +40,13 @@ fn exact_line_display_keeps_rust_owner_and_anchored_offset_across_replay() {
     let saved=rpc(&mut registry,json!({"protocolVersion":2,"documentId":"line-author","op":"checkpoint","expectedRevision":1}));
     let archive=saved["result"]["archive"].as_str().unwrap();
     let journal:Value=serde_json::from_str(archive).unwrap();
-    assert_eq!(journal["entries"].as_array().unwrap().len(),1);
-    assert_eq!(serde_json::from_str::<Value>(journal["entries"][0]["command"].as_str().unwrap()).unwrap(),command);
+    assert_eq!(journal["edits"].as_array().unwrap().len(),1);
+    let line=&journal["snapshots"][0];
+    assert_eq!(line["kind"],"line");
+    assert_eq!(line["id"],command["id"]);
+    for point in ["start","end"] {
+        assert_eq!(line[point],json!([command[point]["x"],command[point]["y"],command[point]["z"]]));
+    }
     let mut cold=KernelDocumentRegistryV2::default();
     let opened=rpc(&mut cold,json!({"protocolVersion":2,"documentId":"line-cold","op":"stage_open","archive":archive}));
     assert_eq!(opened["revision"],1);
@@ -63,10 +68,11 @@ fn exact_line_display_failure_does_not_drop_authority_or_activate_other_curves()
         "kind":"curve","status":"unavailable","code":"lineDisplayUnrepresentable"}}]));
     let saved=rpc(&mut registry,json!({"protocolVersion":2,"documentId":"huge","op":"checkpoint","expectedRevision":1}));
     let archive=saved["result"]["archive"].as_str().unwrap();
-    let entry:Value=serde_json::from_str::<Value>(archive).unwrap()["entries"][0].clone();
-    let persisted:Value=serde_json::from_str(entry["command"].as_str().unwrap()).unwrap();
+    let snapshot:Value=serde_json::from_str(archive).unwrap();
+    let persisted=&snapshot["snapshots"][0];
+    assert_eq!(persisted["kind"],"line");
     assert_eq!(persisted["id"],"too-wide-for-display");
-    assert_eq!(persisted["end"]["x"].as_f64(),Some(1.0e50));
+    assert_eq!(persisted["end"][0].as_f64(),Some(1.0e50));
 
     let id=EntityIdV2("unsupported-circle".into());
     let entity=KernelEntityV2::Curve {id:id.clone(),curve:Curve3D::Circle{frame:Plane::xy(),radius:1.0}};

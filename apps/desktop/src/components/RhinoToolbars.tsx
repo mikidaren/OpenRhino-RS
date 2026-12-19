@@ -56,8 +56,9 @@ const EXACT_RIBBON_CONTEXT = { authority: "exactV2" } as const;
 const EXACT_SUBOBJECT_LABELS_ZH: Readonly<Record<string, string>> = {
   OffsetFace: "偏移面",
   MoveEdge: "移动边",
+  CutOpening: "曲墙开窗",
 };
-const EXACT_SUBOBJECT_COMMANDS = ["OffsetFace", "MoveEdge"] as const;
+const EXACT_SUBOBJECT_COMMANDS = ["OffsetFace", "MoveEdge", "CutOpening"] as const;
 
 function tooltipFor(name: string, lang: AppLanguage = "en", exactAuthority = false): string {
   const ordinarySpec = findCommandSpec(name);

@@ -33,6 +33,11 @@ describe("exact Rust v2 Rhino ribbon", () => {
     expect(render("Solid", false)).toContain('aria-label="PushPull"');
   });
 
+  it("exposes curve-wall CutOpening only on the exact Solid ribbon", () => {
+    expect(render("Solid", true).match(/aria-label="CutOpening"/g) ?? []).toHaveLength(1);
+    expect(render("Solid", false)).not.toContain('aria-label="CutOpening"');
+  });
+
   it("keeps the existing exact transform, Line and Split entries discoverable", () => {
     const transform = render("Transform", true);
     for (const command of ["Rotate", "Rotate3D", "Scale", "Scale1D", "Scale2D", "ScaleNU", "Mirror", "Split"]) {

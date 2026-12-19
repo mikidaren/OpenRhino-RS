@@ -31,10 +31,10 @@ fn loft_rational_open_shell_preserves_certified_sections_and_cold_undo() {
     assert_eq!(checkpoint["ok"], true, "{checkpoint}");
     let archive = checkpoint["result"]["archive"].as_str().unwrap();
     let journal: Value = serde_json::from_str(archive).unwrap();
-    assert_eq!(journal["entries"].as_array().unwrap().len(), 1);
-    let command = serde_json::from_str::<KernelCommandV2>(journal["entries"][0]["command"].as_str().unwrap()).unwrap();
-    let KernelCommandV2::ImportBrep { archive: body } = command else { panic!("not one BRep edit"); };
-    let body = decode_v2_json(&body).unwrap();
+    assert_eq!(journal["edits"].as_array().unwrap().len(), 1);
+    let snapshot = &journal["snapshots"][0];
+    assert_eq!(snapshot["kind"], "body");
+    let body = decode_v2_json(snapshot["archive"].as_str().unwrap()).unwrap();
     assert_eq!(body.shells.len(), 1);
     assert_eq!(body.shells[0].kind, ShellKind::Open);
     let Surface3D::NurbsSurface { surface } = &body.faces[0].surface else { panic!("not NURBS"); };

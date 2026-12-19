@@ -74,9 +74,10 @@ fn planar_srf_keeps_signed_arc_holes_and_independent_curve_across_cold_undo() {
     assert_eq!(saved["ok"],true,"{saved}");
     let archive=saved["result"]["archive"].as_str().unwrap();
     let journal:Value=serde_json::from_str(archive).unwrap();
-    let edit:KernelCommandV2=serde_json::from_str(journal["entries"][1]["command"].as_str().unwrap()).unwrap();
-    let KernelCommandV2::ImportBrep{archive:exact}=edit else {panic!("expected one canonical import")};
-    let sheet=decode_v2_json(&exact).unwrap();
+    assert_eq!(journal["edits"].as_array().unwrap().len(),2);
+    let saved_body=journal["snapshots"].as_array().unwrap().iter()
+        .find(|row| row["kind"]=="body").unwrap();
+    let sheet=decode_v2_json(saved_body["archive"].as_str().unwrap()).unwrap();
     assert_eq!((sheet.shells.len(),sheet.faces.len(),sheet.loops.len()),(1,1,3));
     assert_eq!(sheet.shells[0].kind,tomo_nurbs::brep::v2::ShellKind::Open);
     assert_eq!(sheet.faces[0].inner_loops.len(),2);

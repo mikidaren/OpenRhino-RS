@@ -520,6 +520,7 @@ export function iconForCommand(name: string): LucideIcon {
     case "MergeAllCoplanarFaces":
     case "MergeFaces":
       return Layers;
+    case "CutOpening":
     case "RoundHole":
     case "MakeHole":
       return CircleDot;

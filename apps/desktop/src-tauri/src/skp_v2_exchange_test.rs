@@ -1,5 +1,5 @@
 use super::*;
-use tomo_skp::{SkpDirectedEdge, SkpExactDefinition, SkpExactEdge, SkpExactFace, SkpExactInstance};
+use tomo_skp::{SkpDirectedEdge, SkpExactDefinition, SkpExactEdge, SkpExactFace, SkpExactImport};
 
 fn box_graph() -> SkpExactImport {
     let mut root = SkpExactDefinition {
@@ -30,34 +30,30 @@ fn box_graph() -> SkpExactImport {
 }
 
 #[test]
-fn authored_watertight_box_yields_one_strict_command() {
-    let cmd = prepare_graph(box_graph(), BodyId("box-1".into())).unwrap();
-    let KernelCommandV2::ImportBrep { archive } = cmd else { panic!("not one atomic import"); };
-    let body = tomo_nurbs::brep::v2::migrate::decode_v2_json(&archive).unwrap();
-    assert_eq!(body.id, BodyId("box-1".into()));
-    let mut session=tomo_nurbs::brep::v2::session::KernelSessionV2::new("skp-test").unwrap();
-    assert!(session.execute_at(0,KernelCommandV2::ImportBrep{archive:archive.clone()}).is_ok());
-    assert!(session.execute_at(0,KernelCommandV2::ImportBrep{archive}).is_err());
-    assert_eq!(session.revision(),1);
+fn two_certified_bodies_commit_once_and_undo_together() {
+    use tomo_nurbs::brep::v2::{BodyId, session::KernelSessionV2};
+    let graph = box_graph();
+    let solid = |id: &str| tomo_skp::promote_skp_exact_box(&graph.root, BodyId(id.into()), 1e-9).unwrap().body;
+    let cmd = encode_batch(&[solid("first"), solid("second")]).unwrap();
+    let KernelCommandV2::ImportBrepBatch { ref archives } = cmd else { panic!("expected one batch"); };
+    assert_eq!(archives.len(), 2);
+    for (archive,id) in archives.iter().zip(["first","second"]) {
+        assert_eq!(tomo_nurbs::brep::v2::migrate::decode_v2_json(archive).unwrap().id, BodyId(id.into()));
+    }
+    let mut session = KernelSessionV2::new("skp-test").unwrap();
+    session.execute_at(0,cmd.clone()).unwrap();
+    assert!(session.execute_at(0,cmd).is_err());
+    assert_eq!((session.entities().count(),session.history_depths()), (2,(1,0)));
+    session.execute(KernelCommandV2::Undo {}).unwrap();
+    assert_eq!((session.entities().count(),session.history_depths()), (0,(0,1)));
+    session.execute(KernelCommandV2::Redo {}).unwrap();
+    assert_eq!((session.entities().count(),session.history_depths()), (2,(1,0)));
 }
+
 #[test]
-fn incomplete_source_and_invalid_input_are_not_guessed() {
-    let mut graph=box_graph();
-    graph.root.complete_source_geometry=false;
-    assert!(prepare_graph(graph,BodyId("bad".into())).is_err());
-    assert!(prepare_skp_v2_import(b"not SKP",BodyId("bad".into())).is_err());
-    assert!(prepare_skp_v2_import(&[],BodyId("bad".into())).is_err());
-}
-#[test]
-fn one_certified_occurrence_is_atomic_but_two_are_rejected() {
-    let mut graph=box_graph();
-    graph.definitions.insert(500,graph.root.clone());
-    graph.root.vertices_m.clear(); graph.root.vertices_in.clear(); graph.root.edges.clear(); graph.root.faces.clear();
-    let occurrence=SkpExactInstance{source_index:0,source_id:Some(501),name:"placed".into(),definition:500,matrix_z_up_m:None,matrix_z_up_in:None,layer:"Layer0".into(),hidden:false,is_group:false};
-    graph.root.instances.push(occurrence.clone());
-    assert!(prepare_graph(graph.clone(),BodyId("one".into())).is_ok());
-    graph.root.instances.push(occurrence);
-    assert!(prepare_graph(graph,BodyId("two".into())).is_err());
+fn malformed_skp_never_yields_an_import_command() {
+    assert!(prepare_skp_v2_import(b"not SKP", "malformed").is_err());
+    assert!(prepare_skp_v2_import(&[], "empty").is_err());
 }
 
 #[test]
@@ -69,6 +65,6 @@ fn real_sketch_up_triangle_bytes_do_not_become_an_exact_body() {
         normals: vec![], indices: vec![0, 1, 2], edges: vec![],
     };
     let bytes = tomo_skp::export_skp_bytes(&[triangle], &[], &[], &Default::default()).unwrap();
-    let failure = prepare_skp_v2_import(&bytes, BodyId("not-a-solid".into())).unwrap_err();
+    let failure = prepare_skp_v2_import(&bytes, "not-a-solid").unwrap_err();
     assert!(!failure.contains("source decode failed"), "{failure}");
 }

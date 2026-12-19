@@ -448,18 +448,18 @@ fn cad_import_skp(
     tomo_skp::import_skp_to_scene(&bytes, &opts).map_err(|e| e.to_string())
 }
 
-/// Read and certify one SKP body without access to the session registry.
+/// Read and certify one complete SKP batch without access to the session registry.
 #[tauri::command(rename_all = "camelCase")]
 fn cad_prepare_skp_v2(
     bytes: Vec<u8>,
     body_id: String,
 ) -> Result<tomo_nurbs::brep::v2::command::KernelCommandV2, String> {
     if body_id.is_empty() || body_id.len() > 128 || body_id.chars().any(char::is_control) {
-        return Err("Invalid exact SKP body ID.".into());
+        return Err("Invalid exact SKP import namespace.".into());
     }
     // The caller executes the returned command through the existing v2 client
     // with its captured document and revision. No geometry is published here.
-    skp_v2_exchange::prepare_skp_v2_import(&bytes, tomo_nurbs::brep::v2::BodyId(body_id))
+    skp_v2_exchange::prepare_skp_v2_import(&bytes, &body_id)
 }
 
 #[tauri::command]
