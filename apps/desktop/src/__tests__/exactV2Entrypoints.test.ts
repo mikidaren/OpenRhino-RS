@@ -12,6 +12,10 @@ import source from "../App.tsx?raw";
 import commandBarSource from "../components/CommandBar.tsx?raw";
 // @ts-expect-error -- Vite ?raw import
 import viewportSource from "../components/Viewport3D.tsx?raw";
+// @ts-expect-error -- Vite ?raw import
+import viewportPickSource from "../viewport/viewportPickController.ts?raw";
+// @ts-expect-error -- Vite ?raw import
+import workspaceMenuSource from "../app/WorkspaceMenu.tsx?raw";
 
 const placement={origin:{x:0,y:0,z:0},x_axis:{x:1,y:0,z:0},y_axis:{x:0,y:1,z:0},normal:{x:0,y:0,z:1}};
 function harness(beforePreview?:()=>Promise<void>,beforeMeasure?:()=>Promise<void>){
@@ -52,8 +56,9 @@ describe("single-owner App v2 routing",()=>{
     expect(blocked).toContain("selectionV2.current=undefined;");
     expect(blocked).toContain("solidCancelRef.current?.();");
     expect(blocked).toContain("exactSurface.cancel(false);exactCurveEdit.cancel(false);");
-    expect(viewportSource).toContain("else exact?.blocked?.();");
-    expect(viewportSource).toContain("if(hit)exact?.blocked?.();");
+    expect(viewportSource).toContain("pickKernelAt({");
+    expect(viewportPickSource).toContain("else exact?.blocked?.();");
+    expect(viewportPickSource).toContain("if(hit)exact?.blocked?.();");
   });
   it("clears exact and old transient selections reciprocally",()=>{
     const viewport=source.split("const viewV2=useMemo(")[1]!.split("useEffect(")[0]!;
@@ -266,8 +271,10 @@ describe("analytic Loft and exact STEP entrypoints",()=>{
     expect(ordinary.calls).toEqual([]);
   });
   it("routes exact STEP toolbar to the command and leaves ordinary AP214 export in place",()=>{
-    expect(source).toContain('exactV2.locked()?runCommand("ExportSTEP"):void doExport("step")');
-    expect(source).toContain('Export selected exact body as STEP AP242');
+    expect(source).toMatch(/stepExport=\{\{exact: exactV2\.locked\(\), run: \(\) => exactV2\.locked\(\)\s*\? runCommand\("ExportSTEP"\) : void doExport\("step"\)/);
+    expect(workspaceMenuSource).toContain("onClick={stepExport.run}");
+    expect(workspaceMenuSource).toContain("Export selected exact body as STEP AP242");
+    expect(workspaceMenuSource).toContain("Export current geometry as STEP AP214");
     expect(source).not.toContain('STEP/IGES needs the desktop app');
   });
 });
