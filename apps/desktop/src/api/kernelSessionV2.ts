@@ -1,7 +1,7 @@
 import { invoke } from "@tauri-apps/api/core";
 
 type NativeInvoke = (command: string, args: { request: string }) => Promise<unknown>;
-const operations = ["open", "stage_open", "read", "execute", "extrude_profile", "loft_sections", "planar_srf", "checkpoint", "close"] as const;
+const operations = ["open", "stage_open", "read", "execute", "extrude_profile", "loft_sections", "planar_srf", "prepare_surface_feature", "checkpoint", "close"] as const;
 type Operation = typeof operations[number];
 const opensDocument = (op: Operation) => op === "open" || op === "stage_open";
 const executesCommand = (op: Operation) => op === "execute" || op === "extrude_profile" || op === "loft_sections" || op === "planar_srf";
@@ -79,6 +79,8 @@ export function createKernelSessionV2Client(options: ClientOptions = {}) {
       if (h.op === "planar_srf" && r.revision !== expected + 1) return false;
       if (executesCommand(h.op) && (r.result.reply?.base_revision !== expected ||
           r.result.reply?.revision !== r.revision)) return false;
+      if (h.op === "prepare_surface_feature" && (r.result.command?.type !== "import_brep" ||
+          typeof r.result.command.archive !== "string" || r.result.command.archive.length === 0)) return false;
       if (h.op === "checkpoint" && (typeof r.result.archive !== "string" || r.result.archive.length === 0))
         return false;
       if (h.op === "close") {

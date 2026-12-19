@@ -150,3 +150,20 @@ describe("v2 checkpoint and analytic authoring transport", () => {
     expect(await saving).toMatchObject({code:"invalidReply",uncertain:true});
   });
 });
+
+it("forwards a correlated read-only surface preparation and refuses a changed-revision receipt",async()=>{
+  const {client,respond}=web(), doc="surface-scene", op="prepare_surface_feature";
+  const opened=client.send(raw(doc,"open"));
+  respond(1,reply(doc,"open",0));
+  await opened;
+  const request=JSON.stringify({protocolVersion:2,documentId:doc,op,expectedRevision:0,
+    feature:{type:"sweep1",bodyId:"canopy",rail:"rail",profile:"section"}});
+  const response=(revision:number)=>JSON.stringify({protocolVersion:2,documentId:doc,ok:true,revision,
+    result:{op,command:{type:"import_brep",archive:"opaque-exact-body"}}});
+  const prepared=client.send(request);
+  respond(2,response(0));
+  expect(await prepared).toEqual({kind:"reply",output:response(0)});
+  const invalid=client.send(request);
+  respond(3,response(1));
+  expect(await invalid).toMatchObject({kind:"transportError",code:"invalidReply",uncertain:true});
+});

@@ -79,3 +79,57 @@ fn exact_line_display_failure_does_not_drop_authority_or_activate_other_curves()
     assert_eq!(display(&id,&entity,0.001),json!({"entityId":"unsupported-circle","display":{
         "kind":"curve","status":"unavailable","code":"curveDisplayUnsupported"}}));
 }
+
+#[test]
+fn rational_curve_display_is_adaptive_local_and_read_only() {
+    use tomo_nurbs::{ControlPoint,NurbsCurve};
+    let x=40_000_000.;
+    let id=EntityIdV2("survey-arc".into());
+    let curve=NurbsCurve::new(2,vec![0.,0.,0.,1.,1.,1.],vec![
+        ControlPoint::new(Vec3::new(x+1.,0.,0.),1.),
+        ControlPoint::new(Vec3::new(x+1.,1.,0.),0.5_f64.sqrt()),
+        ControlPoint::new(Vec3::new(x,1.,0.),1.),
+    ],false).unwrap();
+    let entity=KernelEntityV2::Curve{id:id.clone(),curve:Curve3D::NurbsCurve{curve}};
+    let original=entity.clone();
+    let shown=display(&id,&entity,0.001);
+    assert_eq!(shown["entityId"],"survey-arc");
+    let d=&shown["display"];
+    assert_eq!(d["status"],"ready","{d}");
+    assert_eq!(d["representation"],"nurbs_polyline");
+    assert_eq!(d["placement"]["origin"],json!({"x":x+1.,"y":0.,"z":0.}));
+    let points=d["positions"].as_array().unwrap();
+    assert!(points.len()>4);
+    assert_eq!(points[0],json!([0.,0.,0.]));
+    assert_eq!(points[points.len()-1],json!([-1.,1.,0.]));
+    for p in points {
+        let q=[p[0].as_f64().unwrap()+1.,p[1].as_f64().unwrap()];
+        assert!((q[0].hypot(q[1])-1.).abs() < 1e-10);
+    }
+    assert_eq!(entity,original);
+}
+
+#[test]
+fn native_rational_cold_open_is_validated_before_wire_document_is_published() {
+    use tomo_nurbs::brep::v2::session::KernelSessionV2;
+    use tomo_nurbs::io_3dm_v2::import_native_3dm_geometry_at;
+    let data=include_bytes!("../../tomo-nurbs/src/brep/v2/testdata/stage2_editable_mm.3dm");
+    let mut source=KernelSessionV2::new("archived-source").unwrap();
+    import_native_3dm_geometry_at(data,&mut source,0).unwrap();
+    source.execute_at(1,KernelCommandV2::Undo{}).unwrap();
+    let archive=source.export_checkpoint_json().unwrap();
+    let mut registry=KernelDocumentRegistryV2::default();
+    let cold_request=|archive:String| json!({"protocolVersion":2,"documentId":"fresh-file",
+        "op":"stage_open","archive":archive});
+    let poisoned=archive.replace("tomo.session-history/2","tomo.session-history/1");
+    assert_ne!(archive,poisoned);
+    assert_eq!(rpc(&mut registry,cold_request(poisoned))["ok"],false);
+    assert_eq!(rpc(&mut registry,cold_request(archive))["revision"],2);
+    assert!(read(&mut registry,"fresh-file",2).as_array().unwrap().is_empty());
+    assert_eq!(execute(&mut registry,"fresh-file",2,json!({"type":"redo"}))["revision"],3);
+    let views=read(&mut registry,"fresh-file",3);
+    assert_eq!(views.as_array().unwrap().len(),3);
+    assert_eq!(views.as_array().unwrap().iter().filter(
+        |v|v["display"]["representation"]=="nurbs_polyline"&&v["display"]["status"]=="ready"
+    ).count(),1);
+}

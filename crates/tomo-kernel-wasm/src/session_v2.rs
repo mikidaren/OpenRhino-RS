@@ -73,6 +73,13 @@ enum Request {
         #[serde(rename = "loft")]
         _loft: serde::de::IgnoredAny,
     },
+    PrepareSurfaceFeature {
+        protocol_version: u16,
+        document_id: String,
+        expected_revision: u64,
+        #[serde(rename = "feature")]
+        _feature: serde::de::IgnoredAny,
+    },
     Execute {
         protocol_version: u16,
         document_id: String,
@@ -104,6 +111,7 @@ impl Request {
             | Self::ExtrudeProfile { protocol_version, document_id, expected_revision, .. }
             | Self::PlanarSrf { protocol_version, document_id, expected_revision, .. }
             | Self::LoftSections { protocol_version, document_id, expected_revision, .. }
+            | Self::PrepareSurfaceFeature { protocol_version, document_id, expected_revision, .. }
             | Self::Read { protocol_version, document_id, expected_revision, .. }
             | Self::Close { protocol_version, document_id, expected_revision } => {
                 (*protocol_version, document_id, Some(*expected_revision))
@@ -156,6 +164,12 @@ fn kernel_failure(id: &str, revision: u64, e: &KernelSessionErrorV2) -> Value {
 struct AnalyticProfileBytes<'a> {
     #[serde(borrow)]
     profile: &'a RawValue,
+}
+
+#[derive(Deserialize)]
+struct SurfaceFeatureBytes<'a> {
+    #[serde(borrow)]
+    feature: &'a RawValue,
 }
 
 #[derive(Deserialize)]
@@ -345,6 +359,16 @@ impl KernelDocumentRegistryV2 {
                     Err(e) => kernel_failure(&id, revision, &e),
                 }
             }
+            Request::PrepareSurfaceFeature { .. } => {
+                let raw = match serde_json::from_str::<SurfaceFeatureBytes>(input) {
+                    Ok(raw) if raw.feature.get().len() <= 4096 => raw.feature,
+                    _ => return failure(Some(&id), Some(revision), "surfaceFeatureRejected", "Invalid exact surface feature input"),
+                };
+                match crate::surface_feature_v2::prepare_surface_feature(session.session(), raw.get()) {
+                    Ok(command) => success(&id, revision, json!({"op": "prepare_surface_feature", "command": command})),
+                    Err(e) => failure(Some(&id), Some(revision), "surfaceFeatureRejected", &e),
+                }
+            }
             Request::Execute { expected_revision, command, .. } => {
                 match session.execute_at(expected_revision, command) {
                     Ok(reply) => success(&id, reply.revision, json!({"op": "execute", "reply": reply})),
@@ -385,6 +409,50 @@ impl KernelDocumentRegistryV2 {
     }
 }
 
+// Apply a display-only world offset before using the kernel's certified
+// rational subdivision. The authored control net and entity ID never change.
+fn display_rational_curve(curve: &NurbsCurve, tolerance: f64) -> Option<Value> {
+    use tomo_nurbs::brep::v2::{Edge, EdgeId, ParameterRange, VertexId};
+    const MAX_RENDER_POINTS: usize = 32_769;
+    curve.validate().ok()?;
+    let origin = curve.control_points.first()?.pos;
+    let mut local = curve.clone();
+    for p in &mut local.control_points {
+        let world = p.pos;
+        p.pos = world - origin;
+        let shift_error = (p.pos + origin).distance(world);
+        if !shift_error.is_finite() || shift_error > tolerance * 0.125 {
+            return None;
+        }
+    }
+    let (min,max) = local.domain();
+    // This ephemeral edge adapts the kernel display API; its IDs are never
+    // allocated in the authoritative session or exposed in the read reply.
+    let edge = Edge {
+        id: EdgeId("curve-display".into()),
+        start: VertexId("start".into()),
+        end: VertexId("end".into()),
+        curve: Curve3D::NurbsCurve { curve: local },
+        domain: ParameterRange { min, max },
+    };
+    let points = tessellate::tessellate_edge(&edge, tolerance).ok()?;
+    if !(2..=MAX_RENDER_POINTS).contains(&points.len())
+        || points.first().copied() != Some(Vec3::new(0.,0.,0.))
+        || points.windows(2).any(|ab| ab[0].to_f32() == ab[1].to_f32())
+    {
+        return None;
+    }
+    let positions: Vec<_> = points.into_iter().map(|p| [p.x,p.y,p.z]).collect();
+    Some(json!({
+        "kind":"curve","status":"ready","representation":"nurbs_polyline",
+        "placement":{"origin":origin,
+            "x_axis":{"x":1.0,"y":0.0,"z":0.0},
+            "y_axis":{"x":0.0,"y":1.0,"z":0.0},
+            "normal":{"x":0.0,"y":0.0,"z":1.0}},
+        "positions":positions,
+    }))
+}
+
 /// A display error belongs to the derived view, not the committed kernel
 /// command. Never discard or emulate committed geometry to repair display.
 fn display(id: &EntityIdV2, entity: &KernelEntityV2, tolerance: f64) -> Value {
@@ -420,6 +488,10 @@ fn display(id: &EntityIdV2, entity: &KernelEntityV2, tolerance: f64) -> Value {
                     "positions":[[0.0,0.0,0.0],local_end],
                 })
             }
+        }
+        KernelEntityV2::Curve { curve: Curve3D::NurbsCurve { curve }, .. } => {
+            display_rational_curve(curve,tolerance).unwrap_or_else(||
+                json!({"kind":"curve","status":"unavailable","code":"nurbsDisplayUnrepresentable"}))
         }
         KernelEntityV2::Curve { .. } => {
             json!({"kind":"curve","status":"unavailable","code":"curveDisplayUnsupported"})

@@ -20,6 +20,13 @@ export type KernelLineRenderCacheV2 = Readonly<{
   placement: KernelDisplayPlacementV2;
   positions: readonly [Tuple, Tuple];
 }>;
+/** Rust-derived tessellation of one rational curve, never its control net. */
+export type KernelCurveRenderCacheV2 = KernelLineRenderCacheV2 | Readonly<{
+  entityId: string;
+  representation: "nurbs_polyline";
+  placement: KernelDisplayPlacementV2;
+  positions: readonly Tuple[];
+}>;
 export type KernelUnavailableDisplayV2 = Readonly<{
   entityId: string;
   kind: "body" | "curve";
@@ -28,7 +35,7 @@ export type KernelUnavailableDisplayV2 = Readonly<{
 }>;
 export type KernelReadProjectionV2 = KernelReadLeaseV2 & Readonly<{
   caches: readonly KernelRenderCacheV2[];
-  curveCaches?: readonly KernelLineRenderCacheV2[];
+  curveCaches?: readonly KernelCurveRenderCacheV2[];
   unavailable: readonly KernelUnavailableDisplayV2[];
   undoDepth: number;
   redoDepth: number;
@@ -99,9 +106,12 @@ function exactFields(value: unknown, keys: readonly string[]): value is Record<s
     keys.every(key => Object.prototype.hasOwnProperty.call(value,key));
 }
 
-function readyLine(entityId: string, display: Record<string, unknown>): KernelLineRenderCacheV2 | undefined {
+function readyCurve(entityId: string, display: Record<string, unknown>): KernelCurveRenderCacheV2 | undefined {
+  const representation=display.representation;
   if (!exactFields(display,["kind","status","representation","placement","positions"]) ||
-      display.representation !== "line" || !Array.isArray(display.positions) || display.positions.length !== 2) return;
+      (representation!=="line"&&representation!=="nurbs_polyline") || !Array.isArray(display.positions)) return;
+  if (representation==="line" ? display.positions.length!==2 :
+      display.positions.length<2 || display.positions.length>32769) return;
   const raw=display.placement, axes=["origin","x_axis","y_axis","normal"] as const;
   if (!exactFields(raw,axes) || !axes.every(axis=>exactFields(raw[axis],["x","y","z"]))) return;
   const placement=clonePlacement(raw), positions=cloneTuples(display.positions);
@@ -111,9 +121,15 @@ function readyLine(entityId: string, display: Record<string, unknown>): KernelLi
   // the local Float64 offset; check (but do not publish) the Float32 cast.
   if (x.x!==1 || x.y!==0 || x.z!==0 || y.x!==0 || y.y!==1 || y.z!==0 ||
       z.x!==0 || z.y!==0 || z.z!==1 || start.some(n=>n!==0)) return;
-  const renderEnd=end.map(n=>Math.fround(n));
-  if (renderEnd.some(n=>!Number.isFinite(n)) || renderEnd.every(n=>n===0)) return;
-  return Object.freeze({entityId,representation:"line",placement,positions:Object.freeze([start,end] as const)});
+  let previous=start;
+  for (const point of positions.slice(1)) {
+    const packed=point.map(Math.fround);
+    if (packed.some(n=>!Number.isFinite(n)) || packed.every((n,i)=>n===Math.fround(previous[i]))) return;
+    previous=point;
+  }
+  return representation==="line"
+    ? Object.freeze({entityId,representation,placement,positions:Object.freeze([start,end] as const)})
+    : Object.freeze({entityId,representation,placement,positions});
 }
 
 /** For a correlated, full committed read only: do not pass targeted or preview reads,
@@ -127,7 +143,7 @@ export function projectKernelReadReplyV2(reply: unknown, current: KernelReadLeas
   if (!record(result) || result.op !== "read" || !Array.isArray(result.views) ||
       !counter(result.undoDepth) || !counter(result.redoDepth)) return;
   const caches: KernelRenderCacheV2[] = [];
-  const curveCaches: KernelLineRenderCacheV2[] = [];
+  const curveCaches: KernelCurveRenderCacheV2[] = [];
   const unavailable: KernelUnavailableDisplayV2[] = [];
   const seen = new Set<string>();
   for (const view of result.views) {
@@ -139,7 +155,7 @@ export function projectKernelReadReplyV2(reply: unknown, current: KernelReadLeas
       if (!cache) return;
       caches.push(cache);
     } else if (display.kind === "curve" && display.status === "ready") {
-      const cache = readyLine(entityId, display);
+      const cache = readyCurve(entityId, display);
       if (!cache) return;
       curveCaches.push(cache);
     } else if ((display.kind === "body" || display.kind === "curve") && display.status === "unavailable" &&

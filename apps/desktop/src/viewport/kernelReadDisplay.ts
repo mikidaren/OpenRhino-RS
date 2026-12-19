@@ -1,6 +1,6 @@
 import * as THREE from "three";
 import type {KernelDisplayPick,KernelReadProjection,KernelRenderCache} from "../app/kernelReadProjection";
-import type {KernelDisplayPickV2,KernelLineRenderCacheV2,KernelReadLeaseV2,KernelReadProjectionV2,KernelRenderCacheV2} from "../app/kernelReadProjectionV2";
+import type {KernelDisplayPickV2,KernelCurveRenderCacheV2,KernelReadLeaseV2,KernelReadProjectionV2,KernelRenderCacheV2} from "../app/kernelReadProjectionV2";
 import {bindKernelViewportV2,buildKernelViewportResidentV2} from "../app/kernelViewportV2";
 
 export type KernelViewportBinding=Readonly<{
@@ -20,7 +20,7 @@ type Resident={surface:THREE.Mesh;wire:THREE.LineSegments;dispose:()=>void}
 /** An exact standalone curve address, never a B-Rep body or a shell edge. */
 export type ExactCurvePickV2 = KernelReadLeaseV2&Readonly<{kind:"curve";entityId:string}>;
 type ReadCurveLease = ()=>KernelReadLeaseV2|undefined;
-type CurveResident = {cache:KernelLineRenderCacheV2;wire:THREE.LineSegments};
+type CurveResident = {cache:KernelCurveRenderCacheV2;wire:THREE.Line};
 type CurvePickProof = {view:KernelReadProjectionV2;resident:CurveResident;clipEpoch:number};
 type PickResult<T> = Readonly<{claimed:true;pick?:T}>;
 type PickResultV2 = PickResult<KernelDisplayPickV2> & Readonly<{point?:THREE.Vector3;normal?:THREE.Vector3}>;
@@ -76,8 +76,10 @@ export class KernelReadDisplay {
     }
     for(const cache of viewV2?.curveCaches??[]) {
       const geometry=new THREE.BufferGeometry().setAttribute("position",positions(cache.positions));
-      const wire=new THREE.LineSegments(geometry,this.#wire);
-      const {x,y,z}=cache.placement.origin; // The line projector certifies identity basis.
+      const wire=cache.representation==="line"
+        ? new THREE.LineSegments(geometry,this.#wire)
+        : new THREE.Line(geometry,this.#wire); // One connected chain; closure is explicit.
+      const {x,y,z}=cache.placement.origin; // The curve projector certifies identity basis.
       wire.position.set(x,y,z);
       this.group.add(wire);
       this.#curveWires.push({cache,wire});
@@ -128,7 +130,7 @@ export class KernelReadDisplay {
     ray.params.Line.threshold=radius;
     try {
       const hits=ray.intersectObjects(candidates.map(({wire})=>wire),false)
-        .filter(h=>h.index===0&&withinClip(camera,h.point));
+        .filter(h=>h.index!==undefined&&withinClip(camera,h.point));
       const [hit]=hits;
       if(!hit)return;
       const epsilon=Math.max(1e-6,hit.distance*1e-7);
@@ -136,7 +138,7 @@ export class KernelReadDisplay {
       const firstBlock=(probe:THREE.Raycaster)=>probe.intersectObjects(occluders,false).find(h=>withinClip(camera,h.point));
       const block=firstBlock(ray);
       if(block&&block.distance<hit.distance-epsilon)return;
-      if((block&&block.distance<=hit.distance+epsilon)||hits.slice(1).some(h=>h.distance<=hit.distance+epsilon))return claim;
+      if((block&&block.distance<=hit.distance+epsilon)||hits.slice(1).some(h=>h.object!==hit.object&&h.distance<=hit.distance+epsilon))return claim;
       if(!allow||this.#wire.clippingPlanes?.length||!this.#currentCurveView(view,readLease))return claim;
 
       // A near miss still lands on the actual rendered line. Test visibility

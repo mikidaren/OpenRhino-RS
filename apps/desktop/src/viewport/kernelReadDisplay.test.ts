@@ -274,3 +274,23 @@ it("tints only the minted curve and restores its resting material when selection
   expect(wire.material).toBe(resting);
   h.renderer.dispose();
 });
+
+it("picks a later rational-curve segment, including its shared endpoint, as one exact entity",()=>{
+  const h=curvePicker();
+  const display={
+    kind:"curve",status:"ready",representation:"nurbs_polyline",
+    placement:{origin:{x:-.4,y:0,z:0},
+      x_axis:{x:1,y:0,z:0},y_axis:{x:0,y:1,z:0},normal:{x:0,y:0,z:1}},
+    positions:[[0,0,0],[.4,0,0],[.4,.4,0],[.8,.4,0]],
+  };
+  const view=projectKernelReadReplyV2({protocolVersion:2,ok:true,...lineLease,result:{
+    op:"read",undoDepth:1,redoDepth:0,views:[{entityId:"rational",display}],
+  }},lineLease);
+  expect(view).toBeDefined();
+  h.renderer.sync(undefined,view);
+  expect(h.pick(.3,.4,[],true,view)?.pick?.entityId).toBe("rational");
+  expect(h.pick(0,.4,[],true,view)?.pick?.entityId).toBe("rational");
+  // Connecting only disjoint vertex pairs would miss this middle segment.
+  expect(h.pick(0,.2,[],true,view)?.pick?.entityId).toBe("rational");
+  h.renderer.dispose();
+});
