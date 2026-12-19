@@ -47,7 +47,9 @@ describe("single-owner App v2 routing",()=>{
     expect(source.split(/\r?\n/).length).toBeLessThanOrEqual(12750);
   });
   it("invalidates staged solid operands on a blocked exact hit",()=>{
-    expect(source).toContain("blocked:()=>{selectionV2.current=undefined;}");
+    const blocked=source.split("blocked:()=>{")[1]!.split("},picked:")[0]!;
+    expect(blocked).toContain("selectionV2.current=undefined;");
+    expect(blocked).toContain("exactSurface.cancel(false);exactCurveEdit.cancel(false);");
     expect(viewportSource).toContain("else exact?.blocked?.();");
     expect(viewportSource).toContain("if(hit)exact?.blocked?.();");
   });
@@ -58,7 +60,8 @@ describe("single-owner App v2 routing",()=>{
     expect(clear).toContain("setSelectedMeshIds([]);setSelectedCurveIds([]);");
     expect(viewport.split('picked:(pick:ExactCurvePickV2)')[1]!.split("log(")[0]).toContain("clear();setCurvePickV2(pick);");
     const exactPick=viewport.split('picked:(pick:KernelDisplayPickV2,')[1]!.split("log(")[0]!;
-    expect(exactPick).toContain("const prior=selectionV2.current;clear();selectionV2.current={pick,intent,");
+    expect(exactPick).toContain("const prior=selectionV2.current;");
+    expect(exactPick).toContain("exactSurface.cancel(false);exactCurveEdit.cancel(false);clear();selectionV2.current={pick,intent,");
     expect(exactPick).toContain("previous:extend&&prior?.intent===intent?prior.pick:undefined");
     expect(source.split("const releaseComponentPick")[1]!.split("const handleSelectMeshes")[0]).toContain("selectionV2.current ||");
     expect(source).toContain('if(locked&&name==="SelNone"){handleClearSubObject();');
@@ -297,7 +300,7 @@ describe("minted exact subobject commands in App",()=>{
   });
   it("mints picks at the bound display resolver and forwards the owner-specific catalog to the command bar",()=>{
     expect(source).toContain("...binding,...bindExactSubobjectEditV2(binding,exactV2.current)");
-    expect(source).toContain("exactAuthority={exactV2.locked()}");
+    expect(source.match(/exactAuthority=\{exactV2\.locked\(\)\|\|exactEligible\(\)\}/g)).toHaveLength(2);
     expect(source).toContain('customAliases,catalog);');
     expect(commandBarSource).toContain("customAliases, catalog)");
   });
