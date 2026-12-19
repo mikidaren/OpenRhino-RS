@@ -427,8 +427,6 @@ export type InteractiveViewportPointSource = Readonly<{session:InteractiveSessio
 
 export interface InteractiveSessionState {
   viewportPointFrame?: InteractiveViewportPointFrame;
-  /** Authority for the opt-in Rhino Solid-palette Box picker; never saved. */
-  exactToolbarBox?: () => boolean;
   /** SketchUp keeps its existing dimensionless Scale input after a reference. */
   scaleLengthMode?: "factor";
   /** SketchUp Pencil: each confirmed edge seeds the next pick. */

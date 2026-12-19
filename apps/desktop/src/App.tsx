@@ -24,7 +24,6 @@ import {
   meshSignature,
   boundsOfPoints,
   mergeMeshList,
-  nativeMeshBoolean,
   loadNamedViews,
   makeCachedLoader,
   cplaneForReference,
@@ -253,8 +252,6 @@ import {
   isGapFillPackLoaded,
 } from "./rhino/lazyGapFillLoader";
 import { isR610Command } from "./rhino/r610Names";
-import { captureBooleanPair, verifiedSolidBooleanResult } from "./app/rhino/booleanPair";
-import { MeshCsgEmptyResult } from "./core/geometry/meshCsgEmpty";
 import { captureMeshTargets } from "./app/rhino/meshTargets";
 import { beginFaceCopy } from "./app/rhino/faceCopyEdit";
 import { mixedSelName } from "./app/rhino/mixedSelName";
@@ -262,7 +259,6 @@ import { runExactWorldFront } from "./app/rhino/exactWorldFront";
 import { explicitCanonicalExtrusion } from "./app/rhino/explicitCanonicalExtrusion";
 import { canonicalPushPullInput } from "./app/rhino/canonicalPushPullInput";
 import { rhinoFaceEditOwner } from "./app/rhino/faceEditOwner";
-import { joinMeshes } from "./app/rhino/joinMeshes";
 import { joinOpenLines } from "./app/rhino/joinOpenLines";
 import { EMPTY_WALL_OBSTACLES, type WallScope } from "./app/rhino/wallHole";
 import { useExactPreview } from "./app/rhino/useExactPreview";
@@ -4097,7 +4093,10 @@ export default function App() {
         replaceResult(null);
         const build = await compileGraph();
         if (build.state === "superseded" || !ownsDocument()) return true;
-        const res = build.state === "ready";
+        const previewError=build.state==="ready"
+          ? build.result.diagnostics.find(d=>/error/i.test(d.severity))?.message
+          : build.state==="failed"?String(build.error):undefined;
+        const res = build.state === "ready" && !previewError;
         if (res) setFitSignal((s) => s + 1);
         if (ghResult.warnings.length) log("error", `ImportGH warning: ${ghResult.warnings[0]}`);
         const notice = ghImportNotice(ghResult, rhinoOptionsRef.current.appearance.language === "zh-CN");
@@ -4110,7 +4109,10 @@ export default function App() {
             `${ghResult.commentGroups.length} comment group(s).`,
           ghResult.warnings,
         );
-        if (res) setStatus(notice ?? `Imported Grasshopper “${ghResult.graph.name}”.`);
+        if (previewError) {
+          log("error", "ImportGH preview: " + previewError);
+          setStatus(`Imported Grasshopper graph “${ghResult.graph.name}”; exact preview unavailable.`);
+        } else if (res) setStatus(notice ?? `Imported Grasshopper “${ghResult.graph.name}”.`);
         return true;
       } catch (err) {
         if (!ownsDocument()) return false;
@@ -6465,6 +6467,14 @@ export default function App() {
         return;
       }
 
+      // Exact Boolean commands are handled before this legacy dispatcher.
+      if (BOOLEAN_OPS[name] || name === "BooleanSplit") {
+        log("info", rhinoOptionsRef.current.appearance.language === "zh-CN"
+          ? `${name}：请选择两个 Rust 精确实体。普通网格未修改。`
+          : `${name} requires two exact Rust solids. Meshes were not changed.`);
+        return;
+      }
+
       /* ---- Wave R6-7B..R6-10B (extracted to ./app/commands/gapFillR6Commands) ---- */
       {
         const { executeGapFillR6Command } = await import("./app/commands/gapFillR6Commands");
@@ -7179,20 +7189,8 @@ export default function App() {
           return;
         }
         if (selectedMeshIdsRef.current.length) {
-          try {
-            const result = await joinMeshes(readMeshScope, (a,b)=>nativeMeshBoolean("Union",a,b), ()=>uid("mesh"), commit);
-            if (result.status==="ok") {
-              lastCreatedIdsRef.current = [result.id];
-              log("result", `Join: merged ${result.count} objects into ${result.name}.`);
-            } else if (result.status==="stale") {
-              log("error", zh ? "Join：文档或选择已改变，请重新选择。" : "Join: document or selection changed. Select again.");
-            } else {
-              log("error", zh ? "Join：请选择至少两个独立、可见、未锁定的普通网格，不含图块、组或历史关联。"
-                : "Join: select at least two independent visible, unlocked meshes without block, group or history links.");
-            }
-          } catch (e) {
-            log("error", `Join failed: ${e instanceof Error ? e.message : String(e)}`);
-          }
+          log("info", zh ? "Join 仅连接曲线。实体合并请对精确实体使用 BooleanUnion。普通网格未修改。"
+            : "Join connects curves only. Use BooleanUnion for exact solids. Meshes were not changed.");
           return;
         }
         const curves = resolveSelectedCurves();
@@ -7281,63 +7279,6 @@ export default function App() {
           selectedCurveIds: [],
         })) return;
         log("result", `Delete: removed ${selected.length + selectedCurves.length} object(s). Undo (Ctrl+Z) restores them.`);
-        return;
-      }
-
-      /* ---- Booleans (native TS mesh boolean; errors instead of fake merges) ---- */
-      const boolOp = BOOLEAN_OPS[name];
-      if (boolOp) {
-        const zh = rhinoOptionsRef.current.appearance.language === "zh-CN";
-        if (parsed.rawArgs.trim()) {
-          log("error", zh
-            ? `${name}：普通网格布尔运算不支持参数（包括 DeleteInput），未修改模型。若要用两个选中的网格生成替换结果，请只输入命令名。`
-            : `${name}: ordinary mesh Boolean does not support arguments, including DeleteInput. Model unchanged. Run the command name alone to replace the two selected meshes with the result.`);
-          return;
-        }
-        const pair = captureBooleanPair(readMeshScope());
-        if (!pair) {
-          log("error", zh ? `${name}：每次仅选两个独立、可见、未锁定的普通网格，不含图块、组或历史关联。`
-            : `${name}: select exactly two independent visible, unlocked meshes without block, group or history links.`);
-          return;
-        }
-        const {a,b} = pair;
-        const current = () => {
-          if (pair.matches(readMeshScope())) return true;
-          log("error", zh ? `${name}：文档或选择已改变，请重新选择。`
-            : `${name}: document or selection changed. Select again.`);
-          return false;
-        };
-        try {
-          const raw = await nativeMeshBoolean(boolOp, clone(a), clone(b));
-          if (!current()) return;
-          const resultMesh = verifiedSolidBooleanResult(raw);
-          if (!resultMesh) {
-            log("error", zh ? `${name}：结果未形成单个闭合实体，已保留两个原对象。`
-              : `${name}: could not verify one closed solid result. Both originals kept.`);
-            return;
-          }
-          resultMesh.id = uid("mesh");
-          resultMesh.name = `${a.name} ${boolOp}`;
-          resultMesh.layer = a.layer || activeLayerRef.current;
-          const sourceIds = new Set([a.id, b.id]);
-          const nextScene = sceneMeshesRef.current.filter((m) => !sourceIds.has(m.id));
-          commit({
-            sceneMeshes: [...nextScene, resultMesh],
-            selectedMeshIds: [resultMesh.id],
-          });
-          lastCreatedIdsRef.current = [resultMesh.id];
-          log("result", `${name}: created ${resultMesh.name} from ${a.name} and ${b.name}.`);
-        } catch (e) {
-          if (!current()) return;
-          if (e instanceof MeshCsgEmptyResult && boolOp !== "Union") {
-            const message = boolOp === "Difference"
-              ? (zh ? "没有剩余实体，已保留两个原对象。" : "No solid remains. Both originals kept.")
-              : (zh ? "没有交集实体，已保留两个原对象。" : "No solid intersection. Both originals kept.");
-            log("info", `${name}: ${message}`);
-          } else {
-            log("error", `${name} failed: ${e instanceof Error ? e.message : String(e)}`);
-          }
-        }
         return;
       }
 
