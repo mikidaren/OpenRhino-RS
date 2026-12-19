@@ -1,8 +1,9 @@
 import { describe, expect, it } from "vitest";
+import type { BlueprintGraph } from "../types/blueprint";
+import { makeBox } from "../core/geometry/meshBuilders";
+import { computeSectionCurves } from "../viewport/drafting";
+import { createExactBlueprintEvaluatorV2 } from "../core/blueprint/exactBlueprintBackendV2";
 import { buildCatalog, bv, fv, iv, vecPin } from "../core/blueprint/catalog";
-import { evaluateV9Node } from "../core/blueprint/v9Eval";
-import { gridSurfaceMesh } from "../core/geometry/gapFillR67";
-import type { Pt } from "../core/geometry/math";
 import {
   DEFAULT_SELECTION_FILTER,
   SELECTION_FILTER_CATEGORIES,
@@ -17,118 +18,10 @@ import {
   redoBlueprintSnapshot,
   undoBlueprintSnapshot,
 } from "../components/BlueprintCanvas";
-import type { BlueprintGraph, CurveData, PinValue, TriMeshData, Vec3 } from "../types/blueprint";
 
 /* ------------------------------------------------------------------ */
 /* Helpers                                                             */
 /* ------------------------------------------------------------------ */
-
-function planeMeshZ0(): TriMeshData {
-  const rows: Pt[][] = [];
-  for (let r = 0; r < 5; r += 1) {
-    const row: Pt[] = [];
-    for (let c = 0; c < 5; c += 1) row.push([c * 2.5, r * 2.5, 0]);
-    rows.push(row);
-  }
-  return gridSurfaceMesh(rows, "PlaneZ0");
-}
-
-function verticalPlaneMesh(y: number, zMin: number): TriMeshData {
-  const rows: Pt[][] = [];
-  for (let r = 0; r < 5; r += 1) {
-    const row: Pt[] = [];
-    for (let c = 0; c < 5; c += 1) row.push([c * 2.5, y, zMin + r * 2.5]);
-    rows.push(row);
-  }
-  return gridSurfaceMesh(rows, "VerticalPlane");
-}
-
-function horizontalPlaneMesh(z: number, half = 10): TriMeshData {
-  const rows: Pt[][] = [];
-  for (let r = 0; r < 5; r += 1) {
-    const row: Pt[] = [];
-    for (let c = 0; c < 5; c += 1) row.push([-half + c * (half / 2), -half + r * (half / 2), z]);
-    rows.push(row);
-  }
-  return gridSurfaceMesh(rows, "HorizontalPlane");
-}
-
-/** Open cylinder side (seam duplicated so the ring closes). */
-function cylinderSideMesh(radius: number, z0: number, z1: number, cols = 24, rowsN = 6): TriMeshData {
-  const rows: Pt[][] = [];
-  for (let r = 0; r <= rowsN; r += 1) {
-    const z = z0 + ((z1 - z0) * r) / rowsN;
-    const row: Pt[] = [];
-    for (let c = 0; c <= cols; c += 1) {
-      const a = (c / cols) * Math.PI * 2;
-      row.push([radius * Math.cos(a), radius * Math.sin(a), z]);
-    }
-    rows.push(row);
-  }
-  return gridSurfaceMesh(rows, "CylinderSide");
-}
-
-/** Open cone frustum side (seam duplicated). */
-function coneSideMesh(rBottom: number, rTop: number, z0: number, z1: number, cols = 24, rowsN = 6): TriMeshData {
-  const rows: Pt[][] = [];
-  for (let r = 0; r <= rowsN; r += 1) {
-    const t = r / rowsN;
-    const radius = rBottom + (rTop - rBottom) * t;
-    const z = z0 + (z1 - z0) * t;
-    const row: Pt[] = [];
-    for (let c = 0; c <= cols; c += 1) {
-      const a = (c / cols) * Math.PI * 2;
-      row.push([radius * Math.cos(a), radius * Math.sin(a), z]);
-    }
-    rows.push(row);
-  }
-  return gridSurfaceMesh(rows, "ConeSide");
-}
-
-function emptyMesh(): TriMeshData {
-  return { id: "", name: "", layer: "Default", color: [0, 0, 0], positions: [], normals: [], indices: [], edges: [] };
-}
-
-function geomPin(mesh: TriMeshData): PinValue {
-  return { kind: "Geometry", value: mesh };
-}
-
-function curvesOf(out: Record<string, PinValue> | null): CurveData[] {
-  const v = out?.["curves"];
-  expect(v?.kind).toBe("CurveList");
-  if (!v || v.kind !== "CurveList") throw new Error("expected CurveList pin");
-  return v.value;
-}
-
-function geometryOf(out: Record<string, PinValue> | null): TriMeshData {
-  const v = out?.["geometry"];
-  expect(v?.kind).toBe("Geometry");
-  if (!v || v.kind !== "Geometry") throw new Error("expected Geometry pin");
-  return v.value;
-}
-
-function floatOf(out: Record<string, PinValue> | null, pin: string): number {
-  const v = out?.[pin];
-  expect(v?.kind).toBe("Float");
-  if (!v || v.kind !== "Float") throw new Error(`expected Float pin ${pin}`);
-  return v.value;
-}
-
-function meshArea(mesh: TriMeshData): number {
-  let total = 0;
-  for (let i = 0; i + 2 < mesh.indices.length; i += 3) {
-    const a = mesh.positions[mesh.indices[i] as number] as Pt;
-    const b = mesh.positions[mesh.indices[i + 1] as number] as Pt;
-    const c = mesh.positions[mesh.indices[i + 2] as number] as Pt;
-    const ux = b[0] - a[0]; const uy = b[1] - a[1]; const uz = b[2] - a[2];
-    const vx = c[0] - a[0]; const vy = c[1] - a[1]; const vz = c[2] - a[2];
-    const cx = uy * vz - uz * vy;
-    const cy = uz * vx - ux * vz;
-    const cz = ux * vy - uy * vx;
-    total += 0.5 * Math.hypot(cx, cy, cz);
-  }
-  return total;
-}
 
 function graphNamed(name: string): BlueprintGraph {
   return { version: "1.0", name, description: "", nodes: [], wires: [] };
@@ -189,192 +82,44 @@ describe("184-node blueprint catalog parity", () => {
     expect(spec?.outputs.map((p) => [p.id, p.pin_type])).toEqual([["curves", "CurveList"]]);
   });
 
-  it("dispatches all 3 new nodes through the TS evaluator", () => {
-    for (const kind of ["curve.srf_srf_intersect", "solid.unroll_srf", "curve.nurbs_contour"]) {
-      expect(evaluateV9Node(kind, {}), kind).not.toBeNull();
-    }
-    expect(evaluateV9Node("curve.srf_srf_intersect ", {})).toBeNull();
-  });
 });
 
 /* ------------------------------------------------------------------ */
 /* curve.srf_srf_intersect evaluation                                  */
 /* ------------------------------------------------------------------ */
 
-describe("curve.srf_srf_intersect", () => {
-  it("intersects two crossing planes along their shared line", () => {
-    const out = evaluateV9Node("curve.srf_srf_intersect", {
-      geometry_a: geomPin(planeMeshZ0()),
-      geometry_b: geomPin(verticalPlaneMesh(5, -5)),
-      tolerance: fv(0.01),
+describe("direct section numbers and retained surface analysis documents", () => {
+  it("keeps the supported external-mesh section numerical contract separate from freeform SSI", () => {
+    const mesh=makeBox(10,8,4,{x:1,y:2,z:3});
+    const normal={x:0,y:0,z:1};
+    const curves=computeSectionCurves([mesh],{x:0,y:0,z:3},normal);
+    const points=curves.flatMap(c=>c.points);
+    expect(points.length).toBeGreaterThanOrEqual(4);
+    expect(points.every(p=>Math.abs(p.z-3)<1e-9)).toBe(true);
+    expect(Math.max(...points.map(p=>p.x))-Math.min(...points.map(p=>p.x))).toBeCloseTo(10,8);
+    expect(Math.max(...points.map(p=>p.y))-Math.min(...points.map(p=>p.y))).toBeCloseTo(8,8);
+    expect(computeSectionCurves([mesh],{x:0,y:0,z:30},normal)).toEqual([]);
+  });
+  it.each(["curve.srf_srf_intersect","curve.nurbs_contour","solid.unroll_srf"])("%s is retained as a replayable graph, not a mesh approximation",kind=>{
+    const graph:BlueprintGraph={...graphNamed(kind),nodes:[{id:"src",kind,position:[0,0],params:{}}]};
+    expect(JSON.parse(JSON.stringify(graph))).toEqual(graph);
+    expect(buildCatalog().some(spec=>spec.kind===kind)).toBe(true);
+  });
+  it("reports the captured Rust exact unroll refusal without a preview payload",async()=>{
+    const kind="solid.unroll_srf";
+    const graph:BlueprintGraph={...graphNamed(kind),nodes:[{id:"src",kind,position:[0,0],params:{}}]};
+    const message="Blueprint node src: unsupported exact solid node "+kind;
+    const evaluator=createExactBlueprintEvaluatorV2({
+      catalog:async()=>JSON.stringify({[kind]:["geometry"]}),
+      evaluate:async(input)=>{
+        expect(JSON.parse(input)).toMatchObject({graph,outputs:[{node:"src",port:"geometry"}]});
+        return JSON.stringify({ok:false,error:{code:"blueprintRejected",message}});
+      },
     });
-    const curves = curvesOf(out);
-    expect(curves.length).toBeGreaterThanOrEqual(1);
-    const pts = curves.flatMap((c) => c.points);
-    expect(pts.length).toBeGreaterThanOrEqual(2);
-    for (const p of pts) {
-      expect(Math.abs(p.y - 5)).toBeLessThan(1e-3);
-      expect(Math.abs(p.z)).toBeLessThan(1e-3);
-    }
-    expect(Math.max(...pts.map((p) => p.x)) - Math.min(...pts.map((p) => p.x))).toBeGreaterThan(9);
-  });
-
-  it("intersects a cylinder with a horizontal plane in a circle at z = plane", () => {
-    const out = evaluateV9Node("curve.srf_srf_intersect", {
-      geometry_a: geomPin(cylinderSideMesh(5, 0, 10)),
-      geometry_b: geomPin(horizontalPlaneMesh(5)),
-      tolerance: fv(0.01),
-    });
-    const curves = curvesOf(out);
-    expect(curves.length).toBeGreaterThanOrEqual(1);
-    const pts = curves.flatMap((c) => c.points);
-    expect(pts.length).toBeGreaterThanOrEqual(8);
-    for (const p of pts) {
-      expect(Math.abs(p.z - 5)).toBeLessThan(1e-3);
-      expect(Math.abs(Math.hypot(p.x, p.y) - 5)).toBeLessThan(0.05);
-    }
-  });
-
-  it("returns an empty CurveList for disjoint surfaces", () => {
-    const curves = curvesOf(evaluateV9Node("curve.srf_srf_intersect", {
-      geometry_a: geomPin(planeMeshZ0()),
-      geometry_b: geomPin(verticalPlaneMesh(5, 20)),
-      tolerance: fv(0.01),
-    }));
-    expect(curves).toEqual([]);
-  });
-
-  it("returns an empty CurveList for empty inputs", () => {
-    expect(curvesOf(evaluateV9Node("curve.srf_srf_intersect", {
-      geometry_a: geomPin(emptyMesh()),
-      geometry_b: geomPin(planeMeshZ0()),
-    }))).toEqual([]);
-    expect(curvesOf(evaluateV9Node("curve.srf_srf_intersect", {}))).toEqual([]);
+    expect(await evaluator(graph)).toMatchObject({meshes:[],curves:[],exactBlueprint:{complete:false,pins:[]},
+      diagnostics:[{severity:"error",message}]});
   });
 });
-
-/* ------------------------------------------------------------------ */
-/* solid.unroll_srf evaluation                                         */
-/* ------------------------------------------------------------------ */
-
-describe("solid.unroll_srf", () => {
-  it("unrolls a cylinder onto z = 0 preserving area (distortion < 1%)", () => {
-    const input = cylinderSideMesh(3, 0, 6);
-    const out = evaluateV9Node("solid.unroll_srf", {
-      geometry: geomPin(input),
-      samples_u: iv(16),
-      samples_v: iv(8),
-    });
-    const geometry = geometryOf(out);
-    expect(geometry.positions.length).toBeGreaterThan(0);
-    for (const p of geometry.positions) expect(Math.abs(p[2])).toBeLessThan(1e-9);
-    const areaIn = meshArea(input);
-    const areaOut = meshArea(geometry);
-    expect(Math.abs(areaOut - areaIn) / areaIn).toBeLessThan(0.01);
-    expect(floatOf(out, "distortion")).toBeLessThan(0.01);
-    expect(floatOf(out, "distortion")).toBeGreaterThanOrEqual(0);
-  });
-
-  it("unrolls a cone frustum onto z = 0 preserving area (distortion < 1%)", () => {
-    const input = coneSideMesh(4, 2, 0, 6);
-    const out = evaluateV9Node("solid.unroll_srf", {
-      geometry: geomPin(input),
-      samples_u: iv(16),
-      samples_v: iv(8),
-    });
-    const geometry = geometryOf(out);
-    expect(geometry.positions.length).toBeGreaterThan(0);
-    for (const p of geometry.positions) expect(Math.abs(p[2])).toBeLessThan(1e-9);
-    const areaIn = meshArea(input);
-    expect(Math.abs(meshArea(geometry) - areaIn) / areaIn).toBeLessThan(0.01);
-    expect(floatOf(out, "distortion")).toBeLessThan(0.01);
-  });
-
-  it("unrolls a plane without changing its area or extent", () => {
-    const input = planeMeshZ0();
-    const out = evaluateV9Node("solid.unroll_srf", { geometry: geomPin(input) });
-    const geometry = geometryOf(out);
-    expect(Math.abs(meshArea(geometry) - meshArea(input)) / meshArea(input)).toBeLessThan(0.01);
-    const xs = geometry.positions.map((p) => p[0] as number);
-    const ys = geometry.positions.map((p) => p[1] as number);
-    expect(Math.max(...xs) - Math.min(...xs)).toBeCloseTo(10, 2);
-    expect(Math.max(...ys) - Math.min(...ys)).toBeCloseTo(10, 2);
-  });
-
-  it("returns empty geometry and zero distortion for an empty input", () => {
-    const out = evaluateV9Node("solid.unroll_srf", { geometry: geomPin(emptyMesh()) });
-    expect(geometryOf(out).positions).toEqual([]);
-    expect(floatOf(out, "distortion")).toBe(0);
-  });
-});
-
-/* ------------------------------------------------------------------ */
-/* curve.nurbs_contour evaluation                                      */
-/* ------------------------------------------------------------------ */
-
-describe("curve.nurbs_contour", () => {
-  it("contours a sphere into parallel planar curves on the surface", () => {
-    const sphere = geometryOf(evaluateV9Node("solid.ellipsoid", {
-      center: vecPin(0, 0, 0),
-      rx: fv(5), ry: fv(5), rz: fv(5),
-      u_steps: iv(32), v_steps: iv(24),
-    }));
-    const curves = curvesOf(evaluateV9Node("curve.nurbs_contour", {
-      geometry: geomPin(sphere),
-      origin: vecPin(0, 0, 0),
-      normal: vecPin(0, 0, 1),
-      spacing: fv(1),
-    }));
-    expect(curves.length).toBeGreaterThanOrEqual(5);
-    for (const curve of curves) {
-      const zs = curve.points.map((p: Vec3) => p.z);
-      for (const z of zs) expect(Math.abs(z - zs[0])).toBeLessThan(1e-3);
-      expect(Math.abs((zs[0] as number) - Math.round(zs[0] as number))).toBeLessThan(1e-3);
-      for (const p of curve.points) {
-        const r = Math.hypot(p.x, p.y, p.z);
-        expect(r).toBeLessThan(5.05);
-        expect(r).toBeGreaterThan(2.4);
-      }
-    }
-  });
-
-  it("honours the origin phase when spacing levels along the normal", () => {
-    const curves = curvesOf(evaluateV9Node("curve.nurbs_contour", {
-      geometry: geomPin(cylinderSideMesh(4, 0, 8)),
-      origin: vecPin(0, 0, 1),
-      normal: vecPin(0, 0, 1),
-      spacing: fv(2),
-    }));
-    expect(curves.length).toBeGreaterThanOrEqual(3);
-    for (const curve of curves) {
-      for (const p of curve.points) {
-        expect([1, 3, 5, 7].some((z) => Math.abs(p.z - z) < 1e-3)).toBe(true);
-        expect(Math.abs(Math.hypot(p.x, p.y) - 4)).toBeLessThan(0.1);
-      }
-    }
-  });
-
-  it("falls back to spacing 1 for a non-positive spacing", () => {
-    const curves = curvesOf(evaluateV9Node("curve.nurbs_contour", {
-      geometry: geomPin(cylinderSideMesh(4, 0, 4)),
-      origin: vecPin(0, 0, 0),
-      normal: vecPin(0, 0, 1),
-      spacing: fv(0),
-    }));
-    expect(curves.length).toBeGreaterThanOrEqual(2);
-  });
-
-  it("returns an empty CurveList for an empty geometry", () => {
-    expect(curvesOf(evaluateV9Node("curve.nurbs_contour", {
-      geometry: geomPin(emptyMesh()),
-      spacing: fv(1),
-    }))).toEqual([]);
-  });
-});
-
-/* ------------------------------------------------------------------ */
-/* SelectionFilter                                                     */
-/* ------------------------------------------------------------------ */
 
 describe("SelectionFilter", () => {
   const enabled = (patch: Partial<SelectionFilterState>): SelectionFilterState => ({

@@ -8,7 +8,6 @@ const a = {...makeBox(2,2,2,{x:0,y:0,z:0}), id:"a", name:"A"};
 const b = {...makeBox(2,2,2,{x:1,y:.4,z:.3}), id:"b", name:"B"};
 
 describe.each([
-  ["BooleanSplit","",{}],
   ["MeshBooleanSplit","",{}],
   ["Boolean2Objects","",{}],
   ["Boolean2Objects","Operation=Union",{Operation:"Union"}],
@@ -38,6 +37,14 @@ describe.each([
     },
   );
 });
+
+it.each(["BooleanSplit","Array","ExtractControlPolygon"])(
+  "%s is no longer claimed by the shadowed R68 dispatcher or allowed to read the document",
+  command=>{
+    const unreachable=()=>{throw Error("a retired dispatcher must not read the scene");};
+    expect(executeGapFillR68Command(command,"",{meshes:unreachable,selectedMeshes:unreachable,addMesh:unreachable})).toBe(false);
+  }
+);
 
 it.each(["BooleanSplit","MeshBooleanSplit","Boolean2Objects"])(
   "%s stays discoverable but does not offer unavailable options or start a selection prompt",

@@ -1,5 +1,5 @@
 import { polarMatrix } from "./polarAxis";
-import { affinePointTransform } from "../core/geometry/localOps";
+import { affinePointTransform } from "../core/geometry/meshPlacement";
 import { cloneCurve, toPt, toVec3, type Pt } from "../core/geometry/math";
 import type { CurveData } from "../types/blueprint";
 import { polarCopyAngles } from "./arrayPolarInput";

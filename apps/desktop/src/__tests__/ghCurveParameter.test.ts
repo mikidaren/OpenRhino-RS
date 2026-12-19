@@ -1,6 +1,7 @@
 import {expect,it} from "vitest";
 import {parseGhxString} from "../core/blueprint/ghImport";
-import {evaluateGraphLocal} from "../core/blueprint/localEval";
+import {bv,sv,vecPin} from "../core/blueprint/catalog";
+import {exactBlueprintPreviewRequestV2} from "../core/blueprint/exactBlueprintPreviewV2";
 
 const id=(n:number)=>String(n).repeat(8)+"-2222-3333-4444-555555555555";
 const item=(k:string,v:string)=>`<Item name="${k}">${v}</Item>`;
@@ -16,9 +17,12 @@ function fixture(body:string, viaMove=false){
 it("keeps missing Curve parameters empty instead of substituting a sample profile",()=>{
   for (const data of ["",item("ReferenceID",id(9))]){
     const {graph,warnings}=fixture(obj(1,"Curve",data));
-    const result=evaluateGraphLocal(graph);
-    expect(result.meshes.some(m=>m.positions.length)).toBe(false);
-    expect(result.curves.some(c=>c.points.length)).toBe(false);
+    const profile=graph.nodes.find(n=>n.id===id(1));
+    expect(profile?.kind).toBe("curve.polyline");
+    expect(profile?.params.points_json).toEqual(sv("[]"));
+    expect(graph.wires).toEqual(expect.arrayContaining([expect.objectContaining({
+      from_node:id(1),from_pin:"curve",to_node:id(3),to_pin:"curve",
+    })]));
     expect(warnings.some(w=>w.includes(id(1))&&w.includes("Rhino"))).toBe(true);
   }
 });
@@ -26,13 +30,21 @@ it("keeps missing Curve parameters empty instead of substituting a sample profil
 it("keeps explicit 3D points and both real Curve → Move → Extrude wires",()=>{
   const points="[[0,0,7],[4,0,7],[4,2,7],[0,2,7]]";
   const {graph,warnings}=fixture(obj(1,"Curve",item("points_json",points)+item("Closed","true")),true);
-  const result=evaluateGraphLocal(graph);
   expect(warnings.some(w=>w.includes("incompatible pin types"))).toBe(false);
-  expect(graph.wires.some(w=>w.from_pin==="curve"&&w.to_pin==="geometry")).toBe(true);
-  expect(graph.wires.some(w=>w.from_pin==="geometry"&&w.to_pin==="curve")).toBe(true);
-  const mesh=result.meshes.find(m=>m.positions.length)!;
-  expect(Math.min(...mesh.positions.map(p=>p[2]))).toBe(7);
-  expect(Math.max(...mesh.positions.map(p=>p[2]))).toBe(10);
+  expect(graph.wires).toEqual(expect.arrayContaining([
+    expect.objectContaining({from_node:id(1),from_pin:"curve",to_node:id(2),to_pin:"geometry"}),
+    expect.objectContaining({from_node:id(2),from_pin:"geometry",to_node:id(3),to_pin:"curve"}),
+  ]));
+  const curve=graph.nodes.find(n=>n.id===id(1))!;
+  expect(curve.params.points_json).toEqual(sv(points));
+  expect(curve.params.closed).toEqual(bv(true));
+  expect(graph.nodes.find(n=>n.id===id(3))?.params.direction).toEqual(vecPin(0,0,3));
+  // Retain the exact three-node replay fixture. The host, not this planner,
+  // decides if a curve-valued Move can satisfy the Extrude profile input.
+  const plan=exactBlueprintPreviewRequestV2(graph,kind=>kind==="solid.extrude"?["geometry"]:[],.001,kind=>kind==="output.viewport");
+  expect(plan).toMatchObject({ok:true,value:{outputs:[{node:id(3),port:"geometry"}]}});
+  if(!plan.ok) throw Error(plan.error.message);
+  expect(plan.value.graph).toBe(graph);
 });
 
 it("does not admit a generic solid as an Extrude profile",()=>{

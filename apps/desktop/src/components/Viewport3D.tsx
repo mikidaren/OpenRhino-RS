@@ -14,12 +14,11 @@ import { isCurrentViewportGesture, subscribeViewportInteractionTransition, viewp
 import { createWorkspaceGroupClickSeries } from "../rhino/workspaceInteractionDraft";
 import { faceCopyOffset, isFaceCopyGrip, type FaceCopyGripLease } from "../viewport/faceCopyGrip";
 import { surfaceExtrudeAxisMask, type SurfaceExtrudeAxis, type SurfaceExtrudeHost, type SurfaceExtrudeLease } from "../viewport/surfaceExtrude";
-import { singleExtrudeProfile } from "../app/rhino/curveExtrudeSelection";
+import { singleExtrudeProfile } from "../app/rhino/ordinaryCurveEdits";
 import { canSketchPullReplace } from "../viewport/sketchKeys";
 import { createRectangleRegionPickReceipts } from "../viewport/rectangleRegionPickReceipt";
 import { pickRectanglePencilRim } from "../viewport/rectanglePencilRim";
 import { installSketchPull, type SketchPullHost } from "../viewport/sketchPullInput";
-import type { ExactNormalDrag } from "../app/rhino/exactRequest";
 import type { SubDCage } from "../core/geometry/subd";
 import { formatMeasurement, parseModelLength } from "../core/measurement";
 import { LineMaterial } from "three/examples/jsm/lines/LineMaterial.js";
@@ -287,7 +286,7 @@ export interface Viewport3DProps {
   readPackedDxfProofLease?:()=>PackedViewportCadLease|null;
   packedMixedDxfSource?:{receipt:PackedMixedDxfReceipt;read:()=>MixedCadHostAuthority|null};
   axisLock: MutableRefObject<SketchAxisLock | null>;
-  wallCut?: import("../app/rhino/wallCut").WallCut;
+  wallCut?: import("../app/rhino/wallHole").WallCut;
   result: EvaluationResult | null;
   // Exact authored array only in documents free of block, group, history and SubD owners.
   exactOrigins?: ReadonlyMap<string,[number,number,number]>;
@@ -352,7 +351,7 @@ export interface Viewport3DProps {
   subdSelectionMode?: SubDSelectionMode;
   subdPostSelectKind?: SubObjectKind | null;
   onSelectSubObject?: (sub: SubObjectSelection | null, subtract?: boolean, ctrl?: boolean) => void;
-  onBeginPushPull?: (sub: SubObjectSelection, extrude: boolean, hit: TriMeshData, normalArrow:boolean) => PushPullEdit | ExactNormalDrag | undefined;
+  onBeginPushPull?: (sub: SubObjectSelection, extrude: boolean, hit: TriMeshData) => PushPullEdit | undefined;
   onBeginFaceCopy?: (face: SubObjectSelection, source: TriMeshData) => FaceCopyGripLease | null;
   onSubObjectPushPullDrag?: (edit: PushPullEdit, distance: number, extrudeWalls: boolean) => void;
   captureSignal?: number;
@@ -688,7 +687,7 @@ export default function Viewport3D({
     distance: number;
     /* Extrude-dot drags feed an explicit distance (pivot stays put). */
     explicit?: boolean;
-    edit?: PushPullEdit | ExactNormalDrag;
+    edit?: PushPullEdit;
     moveArrowFace?: SubObjectSelection;
     /** Even a refused copy owns the gesture and cannot become PushPull on release. */
     copy?: { face: SubObjectSelection; lease: FaceCopyGripLease | null };
@@ -2104,12 +2103,7 @@ export default function Viewport3D({
     if (!edit || previewFrame.current !== null) return;
     previewFrame.current = requestAnimationFrame(() => {
       previewFrame.current = null;
-      if ("release" in edit) {
-        if(edit.isCurrent()) {
-          edit.sample(dragState.distance);
-          setPushPullUi({distance:dragState.distance,x:24,y:24,label:"ExactResize"});
-        }
-      } else showFaceCandidate(edit, dragState.distance, normal);
+      showFaceCandidate(edit, dragState.distance, normal);
     });
   }
 
@@ -2274,12 +2268,11 @@ export default function Viewport3D({
     if (sub0 && aidsRef.current.gumball && translateClass) {
       const mesh = meshesDataRef.current.get(sub0.meshId);
       const extrude = optionsRef.current.modelingAids.pushPullMode !== "extend";
-      const normalArrow = handle.kind === "move" && handle.axisIndex === 2;
       const copyFace = isFaceCopyGrip(handle.kind, handle.axisIndex, sub0.kind,
         interactionProfileRef.current === "sketchup");
       subObjectDragRef.current = {
         edit: !(copyFace && altDown) && mesh
-          ? callbacksRef.current.onBeginPushPull?.(sub0, extrude, mesh, normalArrow) : undefined,
+          ? callbacksRef.current.onBeginPushPull?.(sub0, extrude, mesh) : undefined,
         moveArrowFace: copyFace ? sub0 : undefined,
         active: true,
         startCentroid: new THREE.Vector3(...sub0.centroid),
@@ -2383,8 +2376,7 @@ export default function Viewport3D({
       return;
     }
     if (active && edit && (!edit.isCurrent() || edit.face !== subObjectSelection ||
-        edit.source !== ("release" in edit ? standaloneScene?.find(m=>m.id===edit.source.id) :
-          meshesDataRef.current.get(edit.source.id)) ||
+        edit.source !== meshesDataRef.current.get(edit.source.id) ||
         lockedMeshIds.includes(edit.source.id) || hiddenMeshIds.includes(edit.source.id) ||
         edit.extrude !== (resolvedOptions.modelingAids.pushPullMode !== "extend"))) cancelFaceDrag();
   }); // Check active gesture even on selection-only and document revision changes.
@@ -2403,7 +2395,7 @@ export default function Viewport3D({
       const { distance, edit, copy, startCentroid } = subObjectDragRef.current;
       const copyOffset = copy && pivot && faceCopyOffset(startCentroid.toArray() as Pt, pivot.position.toArray() as Pt);
       // The last pointer sample may still be waiting for its animation frame.
-      if (previewFrame.current !== null && distance !== 0 && edit && !("release" in edit)) edit.preview(distance);
+      if (previewFrame.current !== null && distance !== 0 && edit) edit.preview(distance);
       subObjectDragRef.current = { active: false, startCentroid: new THREE.Vector3(), distance: 0 };
       gumballDraggingRef.current = false;
       setGumballCopy(false);
@@ -2427,8 +2419,7 @@ export default function Viewport3D({
         else lease?.cancel();
         return;
       }
-      if (edit && "release" in edit) edit.release(distance);
-      else if (edit && distance !== 0) {
+      if (edit && distance !== 0) {
         const extrudeWalls = (optionsRef.current?.modelingAids.pushPullMode ?? "extrude") === "extrude";
         callbacksRef.current.onSubObjectPushPullDrag?.(edit, distance, extrudeWalls);
       }
@@ -2558,8 +2549,6 @@ export default function Viewport3D({
       pivot.scale.copy(snap.startScale);
     }
     if (subObjectDragRef.current.active) {
-      const edit=subObjectDragRef.current.edit;
-      if(edit && "release" in edit) edit.cancel();
       subObjectDragRef.current = { active: false, startCentroid: new THREE.Vector3(), distance: 0 };
     }
     gumballSnapshotRef.current = null;
@@ -2605,7 +2594,7 @@ export default function Viewport3D({
         applySubObjectPushPullPreview();
       }
       const state = subObjectDragRef.current;
-      if(state.edit && !("release" in state.edit)) state.edit.preview(state.distance);
+      if(state.edit) state.edit.preview(state.distance);
       clearGumballExtrudeGhost();
       finishGumballDrag();
       return;

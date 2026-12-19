@@ -1,5 +1,5 @@
 import type { SubDCage } from "../core/geometry/subd";
-import { affinePointTransform, type TransformMeshLocalOptions } from "../core/geometry/localOps";
+import { affinePointTransform, type MeshPlacementOptions } from "../core/geometry/meshPlacement";
 import { clone } from "./sceneHelpers";
 
 /** Stage edits in bake order; commit only after the previous snapshot has been saved. */
@@ -7,7 +7,7 @@ export function stageAffineSubDCages(
   cages: ReadonlyMap<string, SubDCage>,
   sources: readonly { id: string }[],
   targets: readonly string[],
-  options: Omit<TransformMeshLocalOptions, "twistDeg">,
+  options: MeshPlacementOptions,
 ): [string, SubDCage][] | undefined {
   if (!cages.size) return;
   const transform = affinePointTransform(options);

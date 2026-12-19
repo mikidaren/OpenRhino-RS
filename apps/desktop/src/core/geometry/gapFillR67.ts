@@ -34,7 +34,6 @@ import {
 } from "./math";
 import type { Pt } from "./math";
 import { hasClosedTriangleShell } from "../meshVolumeGate";
-import { extrudePlanarSurface } from "./extrudePlanarSurface";
 import { addEdge, addQuad, addTri, meshTriangles, pipeCurveMesh } from "./meshBuilders";
 
 /* ===================================================================== */
@@ -1393,11 +1392,6 @@ function targetMeshOr(ctx: NormCtx, label: string): TriMeshData | null {
   return m;
 }
 
-function describeCurve(curve: CurveData): string {
-  const pts = curvePts(curve);
-  return `${curve.name ?? "Curve"} (${pts.length} pts, len ${fmt(polylineLength(pts, curve.closed))})`;
-}
-
 function pointMarkersMesh(points: Pt[], size = 0.35, color: [number, number, number] = [255, 90, 90]): TriMeshData | null {
   if (points.length === 0) return null;
   const mesh = emptyMeshData("Markers");
@@ -2384,26 +2378,6 @@ export function executeGapFillR67Command(cmdLower: string, rawArgs: string, ctx:
       }
       c.addMesh(mesh2, label("TruncatedPyramid"));
       c.log("result", `TruncatedPyramid: base ${fmt(width)}×${fmt(depth)} → top ${fmt(topW)}×${fmt(topD)}, height ${fmt(height)}.`);
-      return true;
-    }
-    case "extrudesrf": {
-      const selected = c.selectedMeshes();
-      if (selected.length !== 1 || c.selectedCurves().length) {
-        c.log("error", "ExtrudeSrf: select exactly one planar surface.");
-        return true;
-      }
-      try {
-        const height = Number(o.str(["Height", "Distance"], ""));
-        const raw = o.str(["Direction", "Axis"], "");
-        const direction = o.has("Direction") || o.has("Axis") || (raw && raw !== "0,0,1")
-          ? raw.split(",").map(v => v.trim() ? Number(v) : NaN) : undefined;
-        if (direction && direction.length !== 3) throw Error("Direction needs three coordinates.");
-        const solid = extrudePlanarSurface(selected[0], height, direction as Pt | undefined);
-        c.addMesh(solid, "ExtrudeSrf");
-        c.log("result", "ExtrudeSrf: created a closed solid.");
-      } catch (error) {
-        c.log("error", "ExtrudeSrf: " + (error instanceof Error ? error.message : String(error)));
-      }
       return true;
     }
     case "extrudesrftapered":

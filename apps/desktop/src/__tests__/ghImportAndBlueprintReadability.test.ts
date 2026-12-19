@@ -1,5 +1,5 @@
-import { evaluateGraphLocal } from "../core/blueprint/localEval";
-import { resolveBlueprintBake } from "../core/blueprint/bakeOwnership";
+import { createExactBlueprintEvaluatorV2 } from "../core/blueprint/exactBlueprintBackendV2";
+import { prepareExactBlueprintBakeV2 } from "../core/blueprint/exactBlueprintBakeV2";
 import { deserializeTomo3DProject, serializeTomo3DProjectStrict } from "../core/projectIO";
 import { describe, expect, it } from "vitest";
 import { buildCatalog, bv, fv, iv, sv, vecPin } from "../core/blueprint/catalog";
@@ -456,7 +456,7 @@ describe("parseGhxString component mapping and parameters", () => {
 /* ------------------------------------------------------------------ */
 
 describe("parseGhxString wire resolution", () => {
-  it("preserves live Grasshopper Range step counts through evaluation, bake preview, and cold project roundtrip", () => {
+  it("preserves Grasshopper Range relationships through cold reopen and does not fake an exact bake", async () => {
     const range = `<Object type="Range"><Container>${itemsXml([
       ["InstanceGuid", G_CIRCLE], ["Name", "Nums"], ["Domain", "0,5"],
     ])}<Inputs><Param name="Domain" nickname="D"></Param>
@@ -476,26 +476,37 @@ describe("parseGhxString wire resolution", () => {
       {id:"y",from_node:"square",from_pin:"values",to_node:"points",to_pin:"ys"},
       {id:"poly",from_node:"points",from_pin:"points",to_node:"curve",to_pin:"points"},
     );
-    const assertPreview=(blueprint:BlueprintGraph, coords:number[])=>{
-      const result = evaluateGraphLocal(blueprint);
-      const bake = resolveBlueprintBake({ result, revision:1 }, result, { kind:"node", nodeId:"curve", revision:1 });
-      expect(bake.ok && bake.curves[0].points.map(p=>p.x)).toEqual(coords);
-    };
-    assertPreview(graph,[0,1.25,2.5,3.75,5]);
     const reopened=deserializeTomo3DProject(serializeTomo3DProjectStrict({blueprint:graph}));
     expect(reopened.ok).toBe(true);
     if(!reopened.ok) throw Error(reopened.error);
     const {blueprint}=reopened.project;
-    assertPreview(blueprint,[0,1.25,2.5,3.75,5]);
+    expect(blueprint.wires).toEqual(graph.wires);
+    expect(blueprint.nodes.find(n=>n.id===G_CIRCLE)?.params).toEqual(graph.nodes.find(n=>n.id===G_CIRCLE)?.params);
+    expect(blueprint.nodes.find(n=>n.id==="square")?.params.expr).toEqual(sv("t*t"));
+    expect(blueprint.nodes.find(n=>n.id==="curve")?.kind).toBe("list.polyline_from_points");
     const slider=blueprint.nodes.find(n=>n.id===G_SLIDER)!;
+    expect(slider.params.value).toEqual(fv(4));
     slider.params.value=fv(2);
-    assertPreview(blueprint,[0,2.5,5]);
-    for(const invalid of [0,-2,2.25,100000]) {
-      slider.params.value=fv(invalid);
-      const result=evaluateGraphLocal(blueprint);
-      expect(result.diagnostics.some(d=>d.severity==="error"&&d.node_id===G_CIRCLE)).toBe(true);
-      expect(resolveBlueprintBake({result,revision:2},result,{kind:"all",revision:2})).toEqual({ok:false,reason:"failed"});
+    expect(blueprint.wires.find(w=>w.from_node===G_SLIDER&&w.to_node===G_CIRCLE)?.to_pin).toBe("count");
+    expect(blueprint.nodes.find(n=>n.id===G_CIRCLE)?.params.count_is_steps).toEqual(bv(true));
+
+    // This authored chain ends in a curve, not a declared Rust body output.
+    // Chart math belongs to Rust; the preview/bake gateway must not synthesize it.
+    let requests=0;
+    const preview=createExactBlueprintEvaluatorV2({
+      catalog:async()=>JSON.stringify({"solid.box":["geometry"]}),
+      evaluate:async()=>{requests++;throw Error("unexpected exact geometry evaluation request");},
+    });
+    for(const steps of [4,2,0,-2,2.25,100000]) {
+      slider.params.value=fv(steps);
+      const result=await preview(blueprint);
+      expect(result).toMatchObject({meshes:[],curves:[],diagnostics:[{severity:"error",message:expect.stringMatching(/No visible exact Blueprint body outputs/)}],
+        exactBlueprint:{complete:false,pins:[]}});
+      const published={graph:blueprint,evaluationRevision:2,...result.exactBlueprint!};
+      expect(prepareExactBlueprintBakeV2(published,published,{kind:"all"},{documentId:"doc",revision:3},()=>{throw Error("unexpected mint");}))
+        .toEqual({kind:"rejected",reason:"unavailable"});
     }
+    expect(requests).toBe(0);
   });
 
   it("refuses to attach a wired Grasshopper Range Domain to a misleading scalar port", () => {

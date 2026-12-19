@@ -442,20 +442,6 @@ export function installSketchPull(canvas: HTMLCanvasElement, view: View) {
     const distance = hit && ray && pullProjection(hit.face, ray, !!view.parseDistance);
     if (tool && hit && distance && host?.select(hit.face, hit.source)) {
       try {
-        const key=view.key();
-        const claim=tool.offerRectangleExact?.(hit.source,()=>mode==="centerPull"&&sameSketchPullView(key,view.key()));
-        if(claim?.kind==="exact"){
-          exactRegion=claim.lease;
-          tool=undefined;
-          target={...hit,start:e,distance,key};
-          distanceHint();
-          return;
-        }
-        if(claim?.kind==="blocked"){
-          host.clear(hit.face);
-          view.hint("This exact rectangle is no longer editable; redraw it or restore its authoring context.","该精确矩形的绘制凭证已失效，请重绘或恢复绘制环境。");
-          return;
-        }
         if (tool.select(hit.source)) {
           target = { ...hit, start:e, distance, key:view.key() };
           distanceHint();

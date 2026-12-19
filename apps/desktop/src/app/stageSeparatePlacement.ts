@@ -1,4 +1,4 @@
-import { affinePointTransform } from "../core/geometry/localOps";
+import { affinePointTransform } from "../core/geometry/meshPlacement";
 import type { GumballTransformDelta } from "../types/blueprint";
 import { stageBlockMoves } from "./blockMove";
 

@@ -16,8 +16,6 @@ import {
   dotPt,
   emptyMeshData,
   normalizePt,
-  rotateZPt,
-  rotateZVector,
   scalePt,
   subPt,
   toPt,
@@ -550,32 +548,6 @@ export function extrudeCurveMesh(curve: CurveData, direction: Vec3, cap: boolean
   return mesh;
 }
 
-export function revolveCurveMesh(curve: CurveData, angleDeg: number, segments: number): TriMeshData {
-  const mesh = emptyMeshData("");
-  const profile = curve.points.map(toPt);
-  if (profile.length < 2) return mesh;
-  const seg = Math.max(3, segments);
-  const fullTurn = angleDeg >= 360 - 1e-9;
-  const ringCount = fullTurn ? seg : seg + 1;
-  const rings: Pt[][] = [];
-  for (let i = 0; i < ringCount; i += 1) {
-    const angle = ((i / seg) * angleDeg * Math.PI) / 180;
-    rings.push(profile.map((p) => rotateZPt(p, [0, 0, p[2]], angle)));
-  }
-  addGridSurface(mesh, rings, fullTurn, false, (_r, c) => [
-    0, 0, (profile[c][2] + profile[c + 1][2]) / 2,
-  ]);
-  for (let i = 0; i < rings.length; i += 1) {
-    const nextIndex = fullTurn ? (i + 1) % seg : i + 1;
-    if (!fullTurn && nextIndex >= rings.length) break;
-    for (let j = 0; j + 1 < profile.length; j += 1) {
-      addEdge(mesh, rings[i][j], rings[i][j + 1]);
-      addEdge(mesh, rings[i][j], rings[nextIndex][j]);
-    }
-  }
-  return mesh;
-}
-
 export function pipeCurveMesh(curve: CurveData, radius: number, radialSegments: number): TriMeshData {
   const mesh = emptyMeshData("");
   const pts = curve.points.map(toPt);
@@ -617,56 +589,6 @@ export function pipeCurveMesh(curve: CurveData, radius: number, radialSegments: 
     addEdge(mesh, rings[last][k], rings[last][next]);
   }
   return mesh;
-}
-
-export function loftTower(
-  radius: number, sides: number, height: number, floors: number, twistDeg: number, taper: number,
-): { mesh: TriMeshData; curves: CurveData[] } {
-  const mesh = emptyMeshData("");
-  const curves: CurveData[] = [];
-  const levels: Pt[][] = [];
-  for (let level = 0; level <= floors; level += 1) {
-    const t = floors === 0 ? 0 : level / floors;
-    const levelRadius = Math.max(0.001, radius * (1 + (taper - 1) * t));
-    const angleOffset = (twistDeg * t * Math.PI) / 180;
-    const ring: Pt[] = [];
-    const points: Vec3[] = [];
-    for (let s = 0; s < sides; s += 1) {
-      const angle = angleOffset + (s / sides) * Math.PI * 2;
-      const point: Pt = [
-        levelRadius * Math.cos(angle),
-        levelRadius * Math.sin(angle),
-        height * t,
-      ];
-      ring.push(point);
-      points.push(toVec3(point));
-    }
-    levels.push(ring);
-    curves.push({ points, closed: true, kind: "Polygon" });
-  }
-  const materialCenter: Pt = [0, 0, height / 2];
-  addGridSurface(mesh, levels, false, true, (r) => [
-    0, 0, (levels[r][0][2] + levels[r + 1][0][2]) / 2,
-  ]);
-  for (let level = 0; level + 1 < levels.length; level += 1) {
-    for (let s = 0; s < sides; s += 1) {
-      const next = (s + 1) % sides;
-      addEdge(mesh, levels[level][s], levels[level][next]);
-      addEdge(mesh, levels[level][s], levels[level + 1][s]);
-    }
-  }
-  if (levels.length > 0) {
-    const bottomCenter: Pt = [0, 0, 0];
-    const topCenter: Pt = [0, 0, height];
-    const lastLevel = levels[levels.length - 1];
-    for (let s = 0; s < sides; s += 1) {
-      const next = (s + 1) % sides;
-      addTriOriented(mesh, bottomCenter, levels[0][s], levels[0][next], materialCenter);
-      addTriOriented(mesh, topCenter, lastLevel[s], lastLevel[next], materialCenter);
-      addEdge(mesh, lastLevel[s], lastLevel[next]);
-    }
-  }
-  return { mesh, curves };
 }
 
 /* ---------- curve generators ---------- */
@@ -733,16 +655,6 @@ export function translateMesh(mesh: TriMeshData, offset: Vec3): TriMeshData {
   return result;
 }
 
-export function rotateZMesh(mesh: TriMeshData, angleDeg: number, center: Vec3): TriMeshData {
-  const result = cloneMesh(mesh);
-  const angle = (angleDeg * Math.PI) / 180;
-  const c = toPt(center);
-  result.positions = result.positions.map((p) => rotateZPt(p, c, angle));
-  result.normals = result.normals.map((p) => rotateZVector(p, angle));
-  result.edges = result.edges.map((p) => rotateZPt(p, c, angle));
-  return result;
-}
-
 export function scaleMesh(mesh: TriMeshData, factor: Vec3, center: Vec3): TriMeshData {
   const result = cloneMesh(mesh);
   const c = toPt(center);
@@ -768,50 +680,4 @@ export function scaleMesh(mesh: TriMeshData, factor: Vec3, center: Vec3): TriMes
     c[2] + (p[2] - c[2]) * f[2],
   ]);
   return result;
-}
-
-export function twistMesh(mesh: TriMeshData, totalAngleDeg: number): TriMeshData {
-  const result = cloneMesh(mesh);
-  if (result.positions.length === 0) return result;
-  let zMin = Infinity;
-  let zMax = -Infinity;
-  result.positions.forEach((p) => {
-    zMin = Math.min(zMin, p[2]);
-    zMax = Math.max(zMax, p[2]);
-  });
-  const range = zMax - zMin;
-  if (range < 1e-12 || !Number.isFinite(range)) return result;
-  const angles = result.positions.map(
-    (p) => ((p[2] - zMin) / range) * totalAngleDeg * (Math.PI / 180),
-  );
-  result.positions = result.positions.map((p, i) => rotateZPt(p, [0, 0, p[2]], angles[i]));
-  result.normals = result.normals.map((n, i) => rotateZVector(n, angles[i] ?? 0));
-  result.edges = result.edges.map((p) => {
-    const t = (p[2] - zMin) / range;
-    return rotateZPt(p, [0, 0, p[2]], t * totalAngleDeg * (Math.PI / 180));
-  });
-  return result;
-}
-
-export function linearArrayMesh(mesh: TriMeshData, count: number, step: Vec3): TriMeshData {
-  const copies: TriMeshData[] = [];
-  for (let i = 0; i < count; i += 1) {
-    copies.push(
-      translateMesh(mesh, { x: step.x * i, y: step.y * i, z: step.z * i }),
-    );
-  }
-  return mergeMeshes(copies, mesh.name || undefined);
-}
-
-export function polarArrayMesh(
-  mesh: TriMeshData, count: number, center: Vec3, totalAngleDeg: number,
-): TriMeshData {
-  if (count <= 1) return cloneMesh(mesh);
-  const fullTurn = Math.abs(totalAngleDeg - 360) < 1e-9;
-  const divisor = fullTurn ? count : Math.max(1, count - 1);
-  const copies: TriMeshData[] = [];
-  for (let i = 0; i < count; i += 1) {
-    copies.push(rotateZMesh(mesh, (totalAngleDeg / divisor) * i, center));
-  }
-  return mergeMeshes(copies, mesh.name || undefined);
 }

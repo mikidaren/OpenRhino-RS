@@ -1,3 +1,5 @@
+import {exactBlueprintOutputInputPin} from "./exactBlueprintOutputPins";
+
 type Pin=Readonly<{node:string;port:string;body:string}>;
 type Graph=Readonly<{
   nodes:readonly Readonly<{id:string;kind:string;preview?:boolean}>[];
@@ -16,7 +18,7 @@ const key=(node:string,port:string)=>JSON.stringify([node,port]);
  * refer to the actual wired *source* address; the sink never authors a body. */
 export function exactBlueprintPreviewRequestV2<G extends Graph>(
   graph:G,declaredBodyPorts:(kind:string)=>readonly string[],chordTolerance:number,
-  isExplicitSink:(kind:string)=>boolean=()=>false,
+  isExplicitSink:(kind:string)=>boolean=()=>true,
 ):Outcome<Request<G>>{
   if(!Number.isFinite(chordTolerance)||chordTolerance<=0)return fail("invalidTolerance","Invalid Blueprint preview tolerance.");
   const nodes=new Map(graph.nodes.map(node=>[node.id,node]));
@@ -28,7 +30,8 @@ export function exactBlueprintPreviewRequestV2<G extends Graph>(
     if(!to||!from)return fail("invalidGraph","Blueprint has a dangling wire.");
     const address=key(wire.from_node,wire.from_pin);
     connected.add(address);
-    if(to.preview!==false&&isExplicitSink(to.kind))exposed.add(address);
+    const sinkPin=exactBlueprintOutputInputPin(to.kind);
+    if(sinkPin&&to.preview!==false&&isExplicitSink(to.kind)&&wire.to_pin===sinkPin)exposed.add(address);
   }
   const outputs:Pin[]=[];
   for(const node of graph.nodes){

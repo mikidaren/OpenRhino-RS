@@ -1,6 +1,6 @@
 import { createAiEditTransaction } from "./aiEditTransaction";
 import { captureMeshTargets, type MeshTargetScope } from "./rhino/meshTargets";
-import { affinePointTransform } from "../core/geometry/localOps";
+import { affinePointTransform } from "../core/geometry/meshPlacement";
 import { formatCoordinateTriple } from "../core/measurement";
 import type { Pt } from "./types";
 

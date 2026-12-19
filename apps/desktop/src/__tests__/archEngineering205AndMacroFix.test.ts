@@ -1,6 +1,8 @@
 import { describe, expect, it } from "vitest";
 import { buildCatalog, sv, vecPin } from "../core/blueprint/catalog";
-import { evaluateV9Node } from "../core/blueprint/v9Eval";
+import { createExactBlueprintEvaluatorV2 } from "../core/blueprint/exactBlueprintBackendV2";
+import { exactBlueprintPreviewRequestV2 } from "../core/blueprint/exactBlueprintPreviewV2";
+import { offset2DMiterCurve } from "../core/geometry/offset2DMiter";
 import { makeBox } from "../core/geometry/meshBuilders";
 import { parseRhinoMacro } from "../rhino/macroRunner";
 import {
@@ -11,80 +13,22 @@ import {
   sanitizeCommandInput,
 } from "../rhino/commandInputSanitize";
 import { computeQuantityTakeoff, downloadTakeoffCsv, formatTakeoffCsv } from "../core/takeoffCsv";
-import type { ArchObjectProps, CurveData, PinValue, TriMeshData, Vec3 } from "../types/blueprint";
+import type { ArchObjectProps, BlueprintGraph, CurveData, PinValue, TriMeshData, Vec3 } from "../types/blueprint";
 
 /* ------------------------------------------------------------------ */
 /* helpers                                                             */
 /* ------------------------------------------------------------------ */
 
-function curvePin(points: Vec3[], closed = true): PinValue {
-  const value: CurveData = { points, closed, kind: "Polyline" };
-  return { kind: "Curve", value };
+function curvePin(points:Vec3[],closed=true):CurveData {return {points,closed,kind:"Polyline"};}
+function curveValue(value:CurveData):PinValue{return {kind:"Curve",value};}
+function rect(x0:number,y0:number,x1:number,y1:number,z=0):CurveData {
+  return curvePin([{x:x0,y:y0,z},{x:x1,y:y0,z},{x:x1,y:y1,z},{x:x0,y:y1,z}]);
 }
-
-function rect(x0: number, y0: number, x1: number, y1: number, z = 0): PinValue {
-  return curvePin([
-    { x: x0, y: y0, z }, { x: x1, y: y0, z },
-    { x: x1, y: y1, z }, { x: x0, y: y1, z },
-  ]);
-}
-
-function curvesOf(out: Record<string, PinValue> | null, id = "curves"): CurveData[] {
-  const v = out?.[id];
-  if (!v || v.kind !== "CurveList") throw new Error(`expected CurveList ${id}, got ${JSON.stringify(v)}`);
-  return v.value;
-}
-
-function curveOf(out: Record<string, PinValue> | null, id = "curve"): CurveData {
-  const v = out?.[id];
-  if (!v || v.kind !== "Curve") throw new Error(`expected Curve ${id}, got ${JSON.stringify(v)}`);
-  return v.value;
-}
-
-function fnum(out: Record<string, PinValue> | null, id: string): number {
-  const v = out?.[id];
-  if (!v || v.kind !== "Float") throw new Error(`expected Float ${id}, got ${JSON.stringify(v)}`);
-  return v.value;
-}
-
-function bval(out: Record<string, PinValue> | null, id: string): boolean {
-  const v = out?.[id];
-  if (!v || v.kind !== "Bool") throw new Error(`expected Bool ${id}, got ${JSON.stringify(v)}`);
-  return v.value;
-}
-
-function vecOf(out: Record<string, PinValue> | null, id: string): Vec3 {
-  const v = out?.[id];
-  if (!v || v.kind !== "Vec3") throw new Error(`expected Vec3 ${id}, got ${JSON.stringify(v)}`);
-  return v.value;
-}
-
-function geomOf(out: Record<string, PinValue> | null, id = "geometry"): TriMeshData {
-  const v = out?.[id];
-  if (!v || v.kind !== "Geometry") throw new Error(`expected Geometry ${id}, got ${JSON.stringify(v)}`);
-  return v.value;
-}
-
-function polygonArea(points: Vec3[]): number {
-  let total = 0;
-  for (let i = 0; i < points.length; i += 1) {
-    const a = points[i] as Vec3;
-    const b = points[(i + 1) % points.length] as Vec3;
-    total += a.x * b.y - b.x * a.y;
-  }
-  return Math.abs(total / 2);
-}
-
-function meshBounds(mesh: TriMeshData): { min: [number, number, number]; max: [number, number, number] } {
-  const min: [number, number, number] = [Infinity, Infinity, Infinity];
-  const max: [number, number, number] = [-Infinity, -Infinity, -Infinity];
-  for (const p of mesh.positions) {
-    for (let i = 0; i < 3; i += 1) {
-      if ((p[i] as number) < min[i]) min[i] = p[i] as number;
-      if ((p[i] as number) > max[i]) max[i] = p[i] as number;
-    }
-  }
-  return { min, max };
+function polygonArea(points:Vec3[]):number {
+  return Math.abs(points.reduce((sum,p,i)=>{
+    const q=points[(i+1)%points.length]!;
+    return sum+p.x*q.y-q.x*p.y;
+  },0))/2;
 }
 
 const NEW_KINDS = [
@@ -128,12 +72,6 @@ describe("Q-19B catalog parity (205 nodes)", () => {
     }
   });
 
-  it("dispatches all 5 new kinds through evaluateV9Node (and rejects unknown kinds)", () => {
-    for (const kind of NEW_KINDS) {
-      expect(evaluateV9Node(kind, {}), kind).not.toBeNull();
-    }
-    expect(evaluateV9Node("no.such_node", {})).toBeNull();
-  });
 
   it("registers curve.boolean_2d pins with the union default", () => {
     const spec = byKind.get("curve.boolean_2d");
@@ -179,87 +117,51 @@ describe("Q-19B catalog parity (205 nodes)", () => {
   });
 });
 
-/* ------------------------------------------------------------------ */
-/* curve.boolean_2d                                                    */
-/* ------------------------------------------------------------------ */
+const sections=[
+  ["curve.boolean_2d",{curve_a:curveValue(rect(0,0,4,3)),curve_b:curveValue(rect(2,1,6,4)),operation:sv("union")}],
+  ["curve.boolean_2d",{curve_a:curveValue(rect(0,0,2,2)),curve_b:curveValue(rect(5,5,7,7)),operation:sv("intersection")}],
+  ["curve.offset_2d_miter",{curve:curveValue(rect(0,0,4,4)),distance:{kind:"Float",value:.5},miter_limit:{kind:"Float",value:1}}],
+  ["math.section_props_2d",{curve:curveValue(rect(1e8,1e8,1e8+2,1e8+1,7))}],
+  ["curve.shadow_footprint",{geometry:{kind:"Geometry",value:makeBox(2,2,2,{x:0,y:0,z:1})},sun_dir:vecPin(1,0,1),ground_z:{kind:"Float",value:.5}}],
+  ["solid.code_stair_run",{width:{kind:"Float",value:1.2},rise:{kind:"Float",value:.17},tread:{kind:"Float",value:.29},steps:{kind:"Int",value:12},landing_depth:{kind:"Float",value:1.5}}],
+] satisfies [typeof NEW_KINDS[number],Record<string,PinValue>][];
 
-describe("curve.boolean_2d", () => {
-  const a = rect(0, 0, 4, 3);
-  const b = rect(2, 1, 6, 4);
-
-  it("unions overlapping rectangles into one loop of area 20", () => {
-    const curves = curvesOf(evaluateV9Node("curve.boolean_2d", {
-      curve_a: a, curve_b: b, operation: sv("union"),
-    }));
-    expect(curves).toHaveLength(1);
-    expect(curves[0]?.closed).toBe(true);
-    expect(polygonArea(curves[0]?.points ?? [])).toBeCloseTo(20, 6);
+// These are replayable inputs for not-yet-owned Blueprint operations. Test
+// graph publication and fail-closed routing, not the retired numerical output.
+it.each(sections)("retains the authored %s graph and never publishes a substitute",async(kind,params)=>{
+  const graph:BlueprintGraph={version:"1",name:kind,description:"",
+    nodes:[{id:"source",kind,position:[0,0],params}],wires:[]};
+  const copy=JSON.parse(JSON.stringify(graph)) as BlueprintGraph;
+  const before=JSON.stringify(copy);
+  const outputs=buildCatalog().find(x=>x.kind===kind)?.outputs.filter(x=>x.pin_type==="Geometry").map(x=>x.id)??[];
+  const planner=exactBlueprintPreviewRequestV2(copy,k=>k===kind?outputs:[],.001);
+  if(outputs.length){
+    expect(planner).toMatchObject({ok:true,value:{graph:copy,outputs:outputs.map(port=>({node:"source",port}))}});
+  }else{
+    expect(planner).toMatchObject({ok:false,error:{code:"noExactOutputs"}});
+  }
+  let attempts=0;
+  const refusal="Exact body operation is unsupported on this transport.";
+  const preview=createExactBlueprintEvaluatorV2({
+    catalog:async()=>JSON.stringify({[kind]:outputs}),
+    evaluate:async q=>{
+      attempts++;
+      expect(JSON.parse(q).graph).toEqual(copy);
+      return JSON.stringify({ok:false,error:{code:"unsupported",message:refusal}});
+    },
   });
-
-  it("intersects overlapping rectangles into one loop of area 4", () => {
-    const curves = curvesOf(evaluateV9Node("curve.boolean_2d", {
-      curve_a: a, curve_b: b, operation: sv("intersection"),
-    }));
-    expect(curves).toHaveLength(1);
-    expect(polygonArea(curves[0]?.points ?? [])).toBeCloseTo(4, 6);
-  });
-
-  it("subtracts b from a (difference) leaving area 8", () => {
-    const curves = curvesOf(evaluateV9Node("curve.boolean_2d", {
-      curve_a: a, curve_b: b, operation: sv("difference"),
-    }));
-    expect(curves).toHaveLength(1);
-    expect(polygonArea(curves[0]?.points ?? [])).toBeCloseTo(8, 6);
-    const xs = (curves[0]?.points ?? []).map((p) => p.x);
-    expect(Math.max(...xs)).toBeLessThanOrEqual(4);
-  });
-
-  it("unions disjoint rectangles into two loops", () => {
-    const curves = curvesOf(evaluateV9Node("curve.boolean_2d", {
-      curve_a: rect(0, 0, 2, 2), curve_b: rect(5, 5, 7, 7), operation: sv("union"),
-    }));
-    expect(curves).toHaveLength(2);
-    expect(curves.reduce((s, c) => s + polygonArea(c.points), 0)).toBeCloseTo(8, 6);
-  });
-
-  it("returns no curves when an operand is empty", () => {
-    const curves = curvesOf(evaluateV9Node("curve.boolean_2d", {
-      curve_a: a,
-      curve_b: curvePin([], false),
-      operation: sv("union"),
-    }));
-    expect(curves).toHaveLength(0);
-  });
-
-  it("handles containment: inner rectangle union/intersection", () => {
-    const outer = rect(0, 0, 10, 10);
-    const inner = rect(2, 2, 4, 4);
-    const union = curvesOf(evaluateV9Node("curve.boolean_2d", {
-      curve_a: outer, curve_b: inner, operation: sv("union"),
-    }));
-    expect(union).toHaveLength(1);
-    expect(polygonArea(union[0]?.points ?? [])).toBeCloseTo(100, 6);
-    const inter = curvesOf(evaluateV9Node("curve.boolean_2d", {
-      curve_a: outer, curve_b: inner, operation: sv("intersection"),
-    }));
-    expect(inter).toHaveLength(1);
-    expect(polygonArea(inter[0]?.points ?? [])).toBeCloseTo(4, 6);
-  });
+  const result=await preview(copy);
+  expect(result).toMatchObject({meshes:[],curves:[],exactBlueprint:{complete:false,pins:[]}});
+  expect(result.diagnostics).toEqual([{severity:"error",message:outputs.length?refusal:expect.stringContaining("No visible exact Blueprint body outputs")}]);
+  expect(attempts).toBe(outputs.length?1:0);
+  expect(JSON.stringify(copy)).toBe(before);
 });
 
-/* ------------------------------------------------------------------ */
-/* curve.offset_2d_miter                                               */
-/* ------------------------------------------------------------------ */
-
-describe("curve.offset_2d_miter", () => {
+describe("direct offset2DMiterCurve geometry helper", () => {
   const square = rect(0, 0, 4, 4);
 
   it("expands a closed square outward by the distance with sharp miters", () => {
-    const curve = curveOf(evaluateV9Node("curve.offset_2d_miter", {
-      curve: square,
-      distance: { kind: "Float", value: 0.5 },
-      miter_limit: { kind: "Float", value: 4.0 },
-    }));
+    const curve = offset2DMiterCurve(square, 0.5, 4.0);
     expect(curve.closed).toBe(true);
     expect(curve.points).toHaveLength(4);
     expect(polygonArea(curve.points)).toBeCloseTo(25, 6);
@@ -267,20 +169,12 @@ describe("curve.offset_2d_miter", () => {
   });
 
   it("shrinks a closed square inward for a negative distance", () => {
-    const curve = curveOf(evaluateV9Node("curve.offset_2d_miter", {
-      curve: square,
-      distance: { kind: "Float", value: -0.5 },
-      miter_limit: { kind: "Float", value: 4.0 },
-    }));
+    const curve = offset2DMiterCurve(square, -0.5, 4.0);
     expect(polygonArea(curve.points)).toBeCloseTo(9, 6);
   });
 
   it("bevels corners whose miter exceeds miter_limit", () => {
-    const curve = curveOf(evaluateV9Node("curve.offset_2d_miter", {
-      curve: square,
-      distance: { kind: "Float", value: 0.5 },
-      miter_limit: { kind: "Float", value: 1.0 },
-    }));
+    const curve = offset2DMiterCurve(square, 0.5, 1.0);
     expect(curve.points.length).toBeGreaterThan(4);
     // Bevel points sit on the edge-offset lines, not at the miter diagonal.
     expect(curve.points.some((p) => Math.abs(p.x + 0.5) < 1e-9 && Math.abs(p.y) < 1e-9)).toBe(true);
@@ -289,22 +183,14 @@ describe("curve.offset_2d_miter", () => {
 
   it("offsets an open eastward polyline to its left (north)", () => {
     const line = curvePin([{ x: 0, y: 0, z: 0 }, { x: 10, y: 0, z: 0 }], false);
-    const curve = curveOf(evaluateV9Node("curve.offset_2d_miter", {
-      curve: line,
-      distance: { kind: "Float", value: 0.5 },
-      miter_limit: { kind: "Float", value: 4.0 },
-    }));
+    const curve = offset2DMiterCurve(line, 0.5, 4.0);
     expect(curve.closed).toBe(false);
     expect(curve.points).toHaveLength(2);
     for (const p of curve.points) expect(p.y).toBeCloseTo(0.5, 9);
   });
 
   it("is the identity for zero distance", () => {
-    const curve = curveOf(evaluateV9Node("curve.offset_2d_miter", {
-      curve: square,
-      distance: { kind: "Float", value: 0 },
-      miter_limit: { kind: "Float", value: 4.0 },
-    }));
+    const curve = offset2DMiterCurve(square, 0, 4.0);
     expect(curve.points).toHaveLength(4);
     expect(polygonArea(curve.points)).toBeCloseTo(16, 6);
   });
@@ -313,172 +199,6 @@ describe("curve.offset_2d_miter", () => {
 /* ------------------------------------------------------------------ */
 /* math.section_props_2d                                               */
 /* ------------------------------------------------------------------ */
-
-describe("math.section_props_2d", () => {
-  it("computes exact properties of a centred 10x4 rectangle", () => {
-    const out = evaluateV9Node("math.section_props_2d", { curve: rect(-5, -2, 5, 2) });
-    expect(fnum(out, "area")).toBeCloseTo(40, 6);
-    expect(fnum(out, "perimeter")).toBeCloseTo(28, 6);
-    const centroid = vecOf(out, "centroid");
-    expect(centroid.x).toBeCloseTo(0, 9);
-    expect(centroid.y).toBeCloseTo(0, 9);
-    expect(fnum(out, "ixx")).toBeCloseTo((10 * 4 ** 3) / 12, 6);
-    expect(fnum(out, "iyy")).toBeCloseTo((4 * 10 ** 3) / 12, 6);
-    expect(fnum(out, "section_modulus_x")).toBeCloseTo((10 * 4 ** 3) / 12 / 2, 6);
-    expect(fnum(out, "section_modulus_y")).toBeCloseTo((4 * 10 ** 3) / 12 / 5, 6);
-  });
-
-  it("reports the centroid of a shifted rectangle and centroidal moments", () => {
-    const out = evaluateV9Node("math.section_props_2d", { curve: rect(10, 0, 20, 4) });
-    const centroid = vecOf(out, "centroid");
-    expect(centroid.x).toBeCloseTo(15, 9);
-    expect(centroid.y).toBeCloseTo(2, 9);
-    expect(fnum(out, "area")).toBeCloseTo(40, 6);
-    expect(fnum(out, "ixx")).toBeCloseTo((10 * 4 ** 3) / 12, 6);
-    expect(fnum(out, "iyy")).toBeCloseTo((4 * 10 ** 3) / 12, 6);
-  });
-
-  it("computes area, perimeter and centroid of a right triangle", () => {
-    const tri = curvePin([
-      { x: 0, y: 0, z: 0 }, { x: 6, y: 0, z: 0 }, { x: 0, y: 3, z: 0 },
-    ]);
-    const out = evaluateV9Node("math.section_props_2d", { curve: tri });
-    expect(fnum(out, "area")).toBeCloseTo(9, 6);
-    expect(fnum(out, "perimeter")).toBeCloseTo(9 + Math.sqrt(45), 6);
-    const centroid = vecOf(out, "centroid");
-    expect(centroid.x).toBeCloseTo(2, 9);
-    expect(centroid.y).toBeCloseTo(1, 9);
-  });
-
-  it("preserves section moments at survey coordinates", () => {
-    const x = 500000, y = 4500000;
-    const out = evaluateV9Node("math.section_props_2d", { curve: rect(x, y, x + 2, y + 1, 7) });
-    expect(fnum(out, "ixx")).toBeCloseTo(1 / 6, 10);
-    expect(fnum(out, "iyy")).toBeCloseTo(2 / 3, 10);
-    expect(fnum(out, "section_modulus_x")).toBeCloseTo(1 / 3, 10);
-    expect(vecOf(out, "centroid")).toEqual({ x: x + 1, y: y + 0.5, z: 7 });
-  });
-
-  it("returns zeroes for an empty curve", () => {
-    const out = evaluateV9Node("math.section_props_2d", { curve: curvePin([], false) });
-    expect(fnum(out, "area")).toBe(0);
-    expect(fnum(out, "perimeter")).toBe(0);
-    expect(fnum(out, "ixx")).toBe(0);
-    expect(fnum(out, "iyy")).toBe(0);
-    expect(fnum(out, "section_modulus_x")).toBe(0);
-    expect(fnum(out, "section_modulus_y")).toBe(0);
-  });
-});
-
-/* ------------------------------------------------------------------ */
-/* curve.shadow_footprint                                              */
-/* ------------------------------------------------------------------ */
-
-describe("curve.shadow_footprint", () => {
-  const box = (): PinValue => ({ kind: "Geometry", value: makeBox(2, 2, 2, { x: 0, y: 0, z: 1 }) });
-
-  it("projects a box straight down to a 2x2 footprint at ground level", () => {
-    const out = evaluateV9Node("curve.shadow_footprint", {
-      geometry: box(),
-      sun_dir: vecPin(0, 0, 1),
-      ground_z: { kind: "Float", value: 0 },
-    });
-    const curves = curvesOf(out);
-    expect(fnum(out, "area")).toBeCloseTo(4, 6);
-    expect(curves).toHaveLength(1);
-    expect(curves[0]?.closed).toBe(true);
-    for (const p of curves[0]?.points ?? []) expect(p.z).toBe(0);
-  });
-
-  it("shears the footprint along -sun_dir for a slanted sun (area 8)", () => {
-    const out = evaluateV9Node("curve.shadow_footprint", {
-      geometry: box(),
-      sun_dir: vecPin(0.5, -0.5, 1),
-      ground_z: { kind: "Float", value: 0 },
-    });
-    expect(fnum(out, "area")).toBeCloseTo(8, 6);
-    const curves = curvesOf(out);
-    expect(curves).toHaveLength(1);
-    const xs = (curves[0]?.points ?? []).map((p) => p.x);
-    expect(Math.min(...xs)).toBeCloseTo(-2, 9);
-  });
-
-  it("preserves shadow area and placement when the same sun vector is scaled down", () => {
-    const out = evaluateV9Node("curve.shadow_footprint", {
-      geometry: box(),
-      sun_dir: vecPin(5e-14, -5e-14, 1e-13),
-    });
-    expect(fnum(out, "area")).toBeCloseTo(8, 6);
-    expect(Math.min(...(curvesOf(out)[0]?.points ?? []).map(p => p.x))).toBeCloseTo(-2, 9);
-  });
-
-  it("lands on a raised ground plane when ground_z is set", () => {
-    const out = evaluateV9Node("curve.shadow_footprint", {
-      geometry: box(),
-      sun_dir: vecPin(0, 0, 1),
-      ground_z: { kind: "Float", value: 1 },
-    });
-    expect(fnum(out, "area")).toBeCloseTo(4, 6);
-    for (const p of curvesOf(out)[0]?.points ?? []) expect(p.z).toBe(1);
-  });
-
-  it("returns no curves and zero area for empty geometry", () => {
-    const out = evaluateV9Node("curve.shadow_footprint", {});
-    expect(curvesOf(out)).toHaveLength(0);
-    expect(fnum(out, "area")).toBe(0);
-  });
-});
-
-/* ------------------------------------------------------------------ */
-/* solid.code_stair_run                                                */
-/* ------------------------------------------------------------------ */
-
-describe("solid.code_stair_run", () => {
-  const run = (extra: Record<string, PinValue>): Record<string, PinValue> | null =>
-    evaluateV9Node("solid.code_stair_run", extra);
-
-  it("the defaults are code compliant with Blondel 0.63", () => {
-    const out = run({});
-    expect(fnum(out, "blondel")).toBeCloseTo(0.63, 9);
-    expect(bval(out, "compliant")).toBe(true);
-  });
-
-  it("builds a run spanning steps*tread + landing, width and total rise", () => {
-    const mesh = geomOf(run({}));
-    expect(mesh.indices.length).toBeGreaterThan(0);
-    for (const p of mesh.positions) {
-      expect(Number.isFinite(p[0]) && Number.isFinite(p[1]) && Number.isFinite(p[2])).toBe(true);
-    }
-    const b = meshBounds(mesh);
-    expect(b.max[0] - b.min[0]).toBeCloseTo(12 * 0.29 + 1.5, 6);
-    expect(b.max[1] - b.min[1]).toBeCloseTo(1.2, 6);
-    expect(b.max[2] - b.min[2]).toBeCloseTo(12 * 0.17, 6);
-  });
-
-  it("flags a steep, short-tread run non-compliant", () => {
-    const out = run({
-      rise: { kind: "Float", value: 0.3 },
-      tread: { kind: "Float", value: 0.2 },
-    });
-    expect(fnum(out, "blondel")).toBeCloseTo(0.8, 9);
-    expect(bval(out, "compliant")).toBe(false);
-  });
-
-  it("flags an excessively narrow run non-compliant", () => {
-    const out = run({ width: { kind: "Float", value: 0.5 } });
-    expect(bval(out, "compliant")).toBe(false);
-  });
-
-  it("omits the landing block when landing_depth is zero", () => {
-    const mesh = geomOf(run({
-      steps: { kind: "Int", value: 3 },
-      landing_depth: { kind: "Float", value: 0 },
-    }));
-    const b = meshBounds(mesh);
-    expect(b.max[0] - b.min[0]).toBeCloseTo(3 * 0.29, 6);
-    expect(b.max[2] - b.min[2]).toBeCloseTo(3 * 0.17, 6);
-  });
-});
 
 /* ------------------------------------------------------------------ */
 /* commandInputSanitize + macro preservation                           */

@@ -1,7 +1,10 @@
 import { expect, it } from "vitest";
 import { pinsCompatibleForWire } from "../components/BlueprintCanvas";
-import { evaluateGraphLocal } from "../core/blueprint/localEval";
-import type { BlueprintGraph, NodeInstance, PinValue } from "../types/blueprint";
+import { createExactBlueprintEvaluatorV2 } from "../core/blueprint/exactBlueprintBackendV2";
+import { deserializeTomo3DProject, serializeTomo3DProjectStrict } from "../core/projectIO";
+import { scaleCurve, unsupportedScale2D } from "../rhino/translateCurves";
+import { transformCurveLocal } from "../rhino/arch";
+import type { BlueprintGraph, CurveData, NodeInstance, PinValue } from "../types/blueprint";
 
 const vec = (x:number,y:number,z:number):PinValue => ({kind:"Vec3",value:{x,y,z}});
 function profile(factor:PinValue,kind="transform.scale"):BlueprintGraph {
@@ -33,48 +36,59 @@ it("bridges single Curve only at Scale.geometry; Twist remains mesh-only",()=>{
   expect(pinsCompatibleForWire({...scale,nodeKind:"transform.twist"},curve)).toBe(false);
 });
 
-it("scales about the actual center and keeps the closed profile for extrusion",()=>{
-  for (const factor of [vec(2,2,2),{kind:"Float",value:2} as const]) {
-    const result=evaluateGraphLocal(profile(factor));
-    expect(result.diagnostics).toEqual([]);
-    expect(result.curves.some(c=>c.kind==="Rectangle" && c.closed && c.points[0].x===-5 && c.points[0].y===-4)).toBe(true);
-    const mesh=result.meshes.find(m=>m.name==="Result")!;
-    expect([0,1,2].map(i=>Math.min(...mesh.positions.map(p=>p[i])))).toEqual([-5,-4,0]);
-    expect([0,1,2].map(i=>Math.max(...mesh.positions.map(p=>p[i])))).toEqual([3,0,3]);
-  }
+const points=[{x:-2,y:-1,z:7},{x:2,y:-1,z:7},{x:2,y:1,z:7},{x:-2,y:1,z:7}];
+it("the standalone ordinary scale preserves a closed curve and uses its authored pivot",()=>{
+  const source:CurveData={id:"rect",kind:"Rectangle",closed:true,points:structuredClone(points)};
+  const result=scaleCurve(source,[1,2,7],2);
+  expect(result).toMatchObject({id:"rect",kind:"Rectangle",closed:true});
+  expect(result.points).toEqual([{x:-5,y:-4,z:7},{x:3,y:-4,z:7},{x:3,y:0,z:7},{x:-5,y:0,z:7}]);
+  expect(source.points).toEqual(points);
 });
 
-it("refuses non-uniform, collapsed and twisted profiles without fabricating geometry",()=>{
-  for (const g of [profile(vec(2,2,1)),profile(vec(0,0,0)),profile(vec(1,1,1),"transform.twist")]) {
-    const result=evaluateGraphLocal(g);
-    expect(result.diagnostics.some(d=>d.node_id==="s" && /uniform|Extrude first/.test(d.message))).toBe(true);
-    expect(result.meshes.some(m=>m.name==="Result" && m.positions.length>0)).toBe(false);
-  }
+it("the standalone per-axis point transform retains elevation and the ordinary 2D gate excludes a Circle",()=>{
+  const source:CurveData={id:"polyline",kind:"Polyline",closed:true,points:structuredClone(points)};
+  const result=transformCurveLocal(source,{pivot:[1,2,0],scale:[2,3,1]});
+  expect(result.points).toEqual([{x:-5,y:-7,z:7},{x:3,y:-7,z:7},{x:3,y:-1,z:7},{x:-5,y:-1,z:7}]);
+  expect(unsupportedScale2D([source],new Set(["polyline"]))).toBe(false);
+  expect(unsupportedScale2D([{...source,kind:"Circle"}],new Set(["polyline"]))).toBe(true);
 });
 
-it("scales an elevated CAD polyline per axis without flattening the profile",()=>{
-  const g = profile(vec(2,3,1));
-  g.nodes[1].kind = "curve.polyline";
-  g.nodes[1].params = {
-    points_json:{kind:"String",value:"[[-2,-1,7],[2,-1,7],[2,1,7],[-2,1,7]]"},
-    closed:{kind:"Bool",value:true},
-  };
-  const r = evaluateGraphLocal(g);
-  expect(r.diagnostics).toEqual([]);
-  expect(r.curves.some(c=>c.kind==="Polyline" && c.closed && c.points[0].x===-5 && c.points[0].y===-7)).toBe(true);
-  const mesh = r.meshes.find(m=>m.name==="Result")!;
-  expect([0,1,2].map(i=>Math.min(...mesh.positions.map(p=>p[i])))).toEqual([-5,-7,7]);
-  expect([0,1,2].map(i=>Math.max(...mesh.positions.map(p=>p[i])))).toEqual([3,-1,10]);
-  g.nodes[2].params.factor = vec(2,0,1);
-  expect(evaluateGraphLocal(g).diagnostics.some(d=>d.node_id==="s")).toBe(true);
-});
+const elevated=profile(vec(2,3,1));
+elevated.nodes[1].kind="curve.polyline";
+elevated.nodes[1].params={
+  points_json:{kind:"String",value:"[[-2,-1,7],[2,-1,7],[2,1,7],[-2,1,7]]"},
+  closed:{kind:"Bool",value:true},
+};
+const circle=profile(vec(2,3,1));
+circle.nodes[1].kind="curve.circle";
+circle.nodes[1].params={radius:{kind:"Float",value:2}};
 
-it("does not report a non-uniformly scaled circle as a Circle",()=>{
-  const g = profile(vec(2,3,1));
-  g.nodes[1].kind = "curve.circle";
-  g.nodes[1].params = {radius:{kind:"Float",value:2}};
-  const r = evaluateGraphLocal(g);
-  expect(r.diagnostics.some(d=>d.node_id==="s" && d.message.includes("non-uniform"))).toBe(true);
-  expect(r.meshes.some(m=>m.name==="Result" && m.positions.length)).toBe(false);
-  expect(r.curves.some(c=>c.kind==="Circle" && c.points.length)).toBe(false);
+it.each([
+  {mode:"uniform vector",graph:profile(vec(2,2,2))},
+  {mode:"uniform scalar",graph:profile({kind:"Float",value:2})},
+  {mode:"non-uniform rectangle",graph:profile(vec(2,2,1))},
+  {mode:"collapsed",graph:profile(vec(0,0,0))},
+  {mode:"twisted",graph:profile(vec(1,1,1),"transform.twist")},
+  {mode:"elevated polyline",graph:elevated},
+  {mode:"collapsed elevated polyline",graph:{...elevated,nodes:elevated.nodes.map(n=>n.id==="s"?
+      {...n,params:{...n.params,factor:vec(2,0,1)}}:n)}},
+  {mode:"non-uniform circle",graph:circle},
+])("keeps the saved $mode fixture but fails closed at the curve-to-extrusion edge",async({graph})=>{
+  const saved=deserializeTomo3DProject(serializeTomo3DProjectStrict({name:graph.name,blueprint:graph}));
+  if(!saved.ok)throw Error("Curve fixture did not reopen");
+  expect(saved.project.blueprint).toEqual(graph);
+  // Recorded product Rust refusal; standalone coordinate math is not a graph solver.
+  const message="Blueprint node wall: curve expects the curve output";
+  const evaluate=createExactBlueprintEvaluatorV2({
+    catalog:async()=>JSON.stringify({"solid.extrude":["geometry"],"transform.scale":["geometry"],"transform.twist":["geometry"]}),
+    evaluate:async raw=>{
+      const request=JSON.parse(raw);
+      expect(request.graph).toEqual(graph);
+      expect(request.outputs).toEqual([{node:"wall",port:"geometry",body:"blueprint-preview:1"}]);
+      return JSON.stringify({ok:false,error:{code:"blueprintRejected",message}});
+    },
+  });
+  expect(await evaluate(saved.project.blueprint)).toMatchObject({
+    meshes:[],curves:[],exactBlueprint:{complete:false,pins:[]},diagnostics:[{severity:"error",message}],
+  });
 });

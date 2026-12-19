@@ -1,6 +1,6 @@
 import type { Tomo3DBlockDef,Tomo3DBlockInstance } from "../core/projectIO";
 import type { GumballTransformDelta,TriMeshData } from "../types/blueprint";
-import { affinePointTransform,transformMeshLocal } from "../core/geometry/localOps";
+import { affinePointTransform,placeMeshBuffers as transformMeshLocal } from "../core/geometry/meshPlacement";
 
 type Pt=[number,number,number];
 type Scene={blocks:Tomo3DBlockDef[];blockInstances:Tomo3DBlockInstance[];meshes:TriMeshData[]};

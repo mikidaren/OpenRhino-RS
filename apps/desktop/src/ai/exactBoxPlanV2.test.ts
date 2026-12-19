@@ -28,6 +28,12 @@ describe("unit-safe local TOMO AI Box plan",()=>{
       intent:{width:.001,depth:.00075,height:.00035},
     });
   });
+  it("checks explicit named mixed-unit dimensions without accepting raw command syntax",()=>{
+    expect(planLocalAiExactBoxV2("Create one box: width 4.125 m, depth 2750 mm, height 190 cm."))
+      .toMatchObject({kind:"ready",metres:{unit:"m",width:4.125,depth:2.75,height:1.9}});
+    for(const text of ["Box Width=4 Depth=3 Height=2","Make a box 4 × 3 × 2","Draw a box"])
+      expect(planLocalAiExactBoxV2(text).kind).not.toBe("ready");
+  });
   it("does not use document defaults or a guessed third side",()=>{
     expect(planLocalAiExactBoxV2("build a single box 4 x 3 x 2")).toEqual({kind:"needsDimensions"});
     expect(planLocalAiExactBoxV2("长方体宽1米，进深2米")).toEqual({kind:"needsDimensions"});

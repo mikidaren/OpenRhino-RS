@@ -1,29 +1,8 @@
-/**
- * transform.move preserves its input's runtime payload kind: a solid fed
- * through Move comes out as mesh Geometry, a Curve comes out as a Curve.
- * The wire editor permits Move -> Extrude for both, so solid.extrude must
- * guard the actual PinValue kind it receives:
- *  - Geometry/GeometryList (mesh) -> explicit error diagnostic, no geometry
- *    (previously pinCurve silently coerced it to an empty curve and Extrude
- *    emitted a silently-empty shape).
- *  - CurveList -> warning that it is unsupported, instead of silently
- *    extruding the first curve in the list.
- *  - a genuine Curve (e.g. Rectangle -> Move -> Extrude) still extrudes.
- */
 import { describe, expect, it } from "vitest";
 import { bv, fv, vecPin } from "../core/blueprint/catalog";
-import { evaluateGraphLocal } from "../core/blueprint/localEval";
-import type {
-  BlueprintGraph,
-  CurveData,
-  NodeInstance,
-  PinValue,
-  Wire,
-} from "../types/blueprint";
-
-/* ------------------------------------------------------------------ */
-/* Mini-graph helpers (same shape as grasshopperLivePreview.test.ts)   */
-/* ------------------------------------------------------------------ */
+import { createExactBlueprintEvaluatorV2 } from "../core/blueprint/exactBlueprintBackendV2";
+import { prepareExactBlueprintBakeV2 } from "../core/blueprint/exactBlueprintBakeV2";
+import type { BlueprintGraph,CurveData,NodeInstance,PinValue,Wire } from "../types/blueprint";
 
 let wireSeq = 0;
 function node(
@@ -58,91 +37,37 @@ function rectangleCurve(width: number, depth: number): CurveData {
 
 const extrudeParams = { direction: vecPin(0, 0, 3), cap: bv(true) };
 
-describe("solid.extrude input kind guard (Move -> Extrude)", () => {
-  it("errors and produces no geometry when Move outputs mesh Geometry (solid -> Move -> Extrude)", () => {
-    const graph = makeGraph(
-      [
-        node("box", "solid.box", { width: fv(2), depth: fv(2), height: fv(2) }),
-        node("move", "transform.move", { offset: vecPin(5, 0, 0) }),
-        node("extrude", "solid.extrude", { ...extrudeParams }),
-      ],
-      [
-        wire("box", "geometry", "move", "geometry"),
-        wire("move", "geometry", "extrude", "curve"),
-      ],
-    );
 
-    const res = evaluateGraphLocal(graph);
 
-    // The upstream solid/Move still preview normally ...
-    expect(res.meshes.some((m) => m.id.startsWith("gh-preview::move::"))).toBe(true);
+function throughMove(source:NodeInstance) {
+  return makeGraph([source,node("move","transform.move",{offset:vecPin(1,2,0)}),node("extrude","solid.extrude",extrudeParams)],
+   [wire(source.id,source.kind==="solid.box"?"geometry":"curve","move","geometry"),wire("move","geometry","extrude","curve")]);
+}
+const badCases=[
+ ["solid routed through Move",throughMove(node("box","solid.box",{width:fv(2),depth:fv(2),height:fv(2)})),"curve expects the curve output"],
+ ["curve routed through Move",throughMove(node("rect","curve.rectangle",{width:fv(4),depth:fv(3)})),"curve expects the curve output"],
+ ["literal CurveList",makeGraph([node("extrude","solid.extrude",{...extrudeParams,
+   curve:{kind:"CurveList",value:[rectangleCurve(4,3),rectangleCurve(2,2)]}})]),"unproven literal geometry on curve"],
+] as const;
 
-    // ... but Extrude must reject the mesh Geometry with an explicit error.
-    const errors = res.diagnostics.filter(
-      (d) => d.node_id === "extrude" && d.severity === "error",
-    );
-    expect(errors.length).toBeGreaterThanOrEqual(1);
-    expect(errors[0]?.message).toMatch(/solid\.extrude/);
-    expect(errors[0]?.message).toMatch(/Geometry/);
-    expect(errors[0]?.message).toMatch(/Curve/);
-
-    // No (invalid or silently empty) shape is emitted for the Extrude node.
-    expect(res.meshes.some((m) => m.id.startsWith("gh-preview::extrude::"))).toBe(false);
-  });
-
-  it("still extrudes a genuine Curve passed through Move (Rectangle -> Move -> Extrude)", () => {
-    const graph = makeGraph(
-      [
-        node("rect", "curve.rectangle", { width: fv(4), depth: fv(3) }),
-        node("move", "transform.move", { offset: vecPin(1, 2, 0) }),
-        node("extrude", "solid.extrude", { ...extrudeParams }),
-      ],
-      [
-        wire("rect", "curve", "move", "geometry"),
-        wire("move", "geometry", "extrude", "curve"),
-      ],
-    );
-
-    const res = evaluateGraphLocal(graph);
-
-    expect(res.diagnostics.filter((d) => d.severity === "error")).toHaveLength(0);
-    expect(
-      res.diagnostics.some((d) => d.node_id === "extrude"),
-    ).toBe(false);
-
-    const extruded = res.meshes.find((m) => m.id.startsWith("gh-preview::extrude::"));
-    expect(extruded).toBeDefined();
-    expect(extruded?.positions.length).toBeGreaterThan(0);
-    expect(extruded?.indices.length).toBeGreaterThan(0);
-    expect(extruded?.positions.every((p) => p.every(Number.isFinite))).toBe(true);
-    const zs = extruded?.positions.map((p) => p[2]) ?? [];
-    expect(Math.max(...zs) - Math.min(...zs)).toBeCloseTo(3, 5);
-  });
-
-  it("warns that CurveList is unsupported instead of silently extruding the first curve", () => {
-    const graph = makeGraph([
-      node("extrude", "solid.extrude", {
-        curve: {
-          kind: "CurveList",
-          value: [rectangleCurve(4, 3), rectangleCurve(2, 2)],
-        } satisfies PinValue,
-        ...extrudeParams,
-      }),
-    ]);
-
-    const res = evaluateGraphLocal(graph);
-
-    const warnings = res.diagnostics.filter(
-      (d) => d.node_id === "extrude" && d.severity === "warning",
-    );
-    expect(warnings.length).toBeGreaterThanOrEqual(1);
-    expect(warnings[0]?.message).toMatch(/CurveList/);
-    expect(warnings[0]?.message).toMatch(/not supported/);
-
-    // A warning, not an error — and the first curve is not silently extruded.
-    expect(
-      res.diagnostics.some((d) => d.node_id === "extrude" && d.severity === "error"),
-    ).toBe(false);
-    expect(res.meshes.some((m) => m.id.startsWith("gh-preview::extrude::"))).toBe(false);
-  });
+describe("exact Blueprint Extrude transport refusals",()=>{
+ it.each(badCases)("does not publish fake geometry or a bake for %s",async(_,graph,diagnostic)=>{
+   let attempts=0;
+   const before=JSON.stringify(graph);
+   const evaluate=createExactBlueprintEvaluatorV2({
+     catalog:async()=>JSON.stringify({"solid.box":["geometry"],"transform.move":["geometry"],"solid.extrude":["geometry"]}),
+     evaluate:async q=>{
+       attempts++;
+       expect(JSON.parse(q)).toMatchObject({graph,outputs:[{node:"extrude",port:"geometry"}]});
+       return JSON.stringify({ok:false,error:{code:"unsupported",message:diagnostic}});
+     },
+   });
+   const r=await evaluate(graph);
+   expect(r).toMatchObject({meshes:[],curves:[],exactBlueprint:{complete:false,pins:[]},diagnostics:[{severity:"error",message:diagnostic}]});
+   const publication={graph,evaluationRevision:1,...r.exactBlueprint!};
+   expect(prepareExactBlueprintBakeV2(publication,publication,{kind:"all"},{documentId:"doc",revision:1},()=>{throw Error("must not mint");}))
+     .toEqual({kind:"rejected",reason:"unavailable"});
+   expect(attempts).toBe(1);
+   expect(JSON.stringify(graph)).toBe(before);
+ });
 });

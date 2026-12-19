@@ -1,4 +1,9 @@
-import type { CanonicalExtrusionInput } from "../app/rhino/canonicalExtrusion";
+/** Source-selection contract used by the panel independently of a geometry owner. */
+export type CanonicalExtrusionInput=Readonly<{
+  profileId:string;
+  secondProfileId?:string;
+  height:number;
+}>;
 import type { CurveData } from "../types/blueprint";
 
 /** Research adapter; never solves, calls a provider, or authorizes geometry.

@@ -3,7 +3,9 @@ import { exportBlueprintToGhx, ghxCurveNotice } from "../core/blueprint/ghExport
 import { parseDxfText, cadDocumentToScene } from "../cad/tomoCad";
 import { parseGhxString } from "../core/blueprint/ghImport";
 import { fillCurveSlot } from "../core/blueprint/fillCurveSlot";
-import { evaluateGraphLocal } from "../core/blueprint/localEval";
+import { bv,sv,vecPin } from "../core/blueprint/catalog";
+import { exactBlueprintPreviewRequestV2 } from "../core/blueprint/exactBlueprintPreviewV2";
+import { deserializeTomo3DProject,serializeTomo3DProjectStrict } from "../core/projectIO";
 import type { CurveData } from "../types/blueprint";
 
 function sample() {
@@ -34,9 +36,21 @@ it("copies the selected imported CAD profile once in scene coordinates, through 
   expect(current.params.closed).toEqual({kind:"Bool",value:true});
   expect(fillCurveSlot(next,current,curves)).toBeNull();
   curves[0].points.length=0;
-  const out = evaluateGraphLocal(JSON.parse(JSON.stringify(next)));
-  const mesh = out.meshes.find(m=>m.positions.length)!;
-  expect([0,1,2].map(i=>Math.max(...mesh.positions.map(p=>p[i])))).toEqual([4,2,3]);
+  const saved=deserializeTomo3DProject(serializeTomo3DProjectStrict({blueprint:next}));
+  expect(saved.ok).toBe(true);
+  if(!saved.ok) throw Error(saved.error);
+  const reopened=saved.project.blueprint;
+  const extrude=reopened.nodes.find(n=>n.kind==="solid.extrude")!;
+  expect(reopened.nodes.find(n=>n.id===slot.id)?.params).toMatchObject({
+    points_json:sv("[[0,0,0],[4,0,0],[4,2,0],[0,2,0],[0,0,0]]"),closed:bv(true),
+  });
+  expect(extrude.params.direction).toEqual(vecPin(0,0,3));
+  expect(reopened.wires).toEqual(next.wires);
+  expect(reopened.wires).toEqual(expect.arrayContaining([expect.objectContaining({
+    from_node:slot.id,from_pin:"curve",to_node:extrude.id,to_pin:"curve",
+  })]));
+  const replay=exactBlueprintPreviewRequestV2(reopened,kind=>kind==="solid.extrude"?["geometry"]:[],.001,kind=>kind==="output.viewport");
+  expect(replay).toMatchObject({ok:true,value:{graph:reopened,outputs:[{node:extrude.id,port:"geometry"}]}});
 });
 
 it("preserves 3D vertices and leaves open lines open",()=>{
@@ -64,8 +78,17 @@ it("warns about lost stored curve data without logging coordinates or changing G
   expect(ghxCurveNotice(graph, false)).toBeNull();
   const filled = fillCurveSlot(graph, slot, curves)!;
   const { xml } = exportBlueprintToGhx(filled);
-  expect(evaluateGraphLocal(filled).meshes.some(m => m.positions.length)).toBe(true);
-  expect(evaluateGraphLocal(parseGhxString(xml).graph).meshes.some(m => m.positions.length)).toBe(false);
+  const retained=filled.nodes.find(n=>n.id===slot.id)!;
+  expect(retained.params.points_json).not.toEqual(sv("[]"));
+  const reimported=parseGhxString(xml);
+  // GHX carries a PolyLine component and wire, but not the private stored point list.
+  const lost=reimported.graph.nodes.find(n=>n.kind==="list.polyline_from_points");
+  expect(lost).toBeDefined();
+  expect(lost?.params.points_json).toBeUndefined();
+  expect(lost?.params.points).toBeUndefined();
+  expect(reimported.graph.wires).toEqual(expect.arrayContaining([expect.objectContaining({
+    from_node:lost?.id,from_pin:"curve",to_pin:"curve",
+  })]));
   for (const zh of [true, false]) {
     const notice = ghxCurveNotice(filled, zh);
     expect(notice).toContain(".tomo3d.json");

@@ -27,7 +27,7 @@ import { getGumballSettings } from "./gumballSettings";
 /*    commits. Ctrl-drag copy is preserved (read live at commit).     */
 /* ================================================================== */
 
-import type { WallCut } from "../app/rhino/wallCut";
+import type { WallCut } from "../app/rhino/wallHole";
 export type RhinoGumballHandleKind = "cut" | "move" | "rotate" | "scale" | "plane" | "center" | "extrude";
 
 export interface RhinoGumballHandleInfo {

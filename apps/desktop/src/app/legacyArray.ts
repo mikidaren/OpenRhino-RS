@@ -2,7 +2,7 @@ import type { ArchObjectProps, CurveData, TriMeshData } from "../types/blueprint
 import type { SubDCage } from "../core/geometry/subd";
 import { cloneCurve, type Pt } from "../core/geometry/math";
 import { polarCurve, type PolarTransform } from "../rhino/polarCopies";
-import { affinePointTransform, transformMeshLocal } from "../core/geometry/localOps";
+import { affinePointTransform, placeMeshBuffers as transformMeshLocal } from "../core/geometry/meshPlacement";
 import { translateCurve } from "../rhino/translateCurves";
 import { clone, uid } from "./sceneHelpers";
 

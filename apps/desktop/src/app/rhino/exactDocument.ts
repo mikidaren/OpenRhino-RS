@@ -4,7 +4,7 @@ import {
 } from "../../core/canonicalProjectSchema";
 import type { Tomo3DProjectFile } from "../../core/projectIO";
 import type { TriMeshData } from "../../types/blueprint";
-import { checkExactBudget, exactEnvelope, exactReadBytes, exactShellId, MAX_EXACT_BODIES, type ExactBox } from "./prismArchive";
+import { checkExactBudget, exactEnvelope, exactReadBytes, exactShellId, MAX_EXACT_BODIES, type ExactBox } from "./canonicalArchive";
 
 type Entry = {owner: ExactOwner; bytes: number; origin?: Origin};
 type Origin = [number,number,number];

@@ -6,11 +6,11 @@
  * localStorage persistence), the pure-TS MIT UNA engine (Dijkstra / Reach /
  * Gravity / Betweenness / Closeness-Straightness / Huff + commercial
  * cluster + heatmap), the pure-TS UCL Space Syntax engine (VGA / axial /
- * vision agents + mall floorplan + heatmap), catalog<->v9Eval parity at
+ * vision agents + mall floorplan + heatmap), catalog metadata at
  * exactly 230 nodes, the two new showcases, and the App / status-bar /
  * lazy-modal wiring (source-level guards like the Q-21B suite).
  */
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 // @ts-expect-error -- Vite ?raw imports have no TS types here (no vite/client types in tsconfig); Vitest resolves the raw App.tsx source.
 import rawAppSource from "../App.tsx?raw";
 // @ts-expect-error -- Vite ?raw imports have no TS types here; Vitest resolves the raw source.
@@ -19,11 +19,11 @@ import rawStatusBarSource from "../components/RhinoStatusBar.tsx?raw";
 import rawModalSource from "../components/PluginManagerModal.tsx?raw";
 // @ts-expect-error -- Vite ?raw imports have no TS types here; Vitest resolves the raw source.
 import rawPluginCommandsSource from "../app/commands/pluginCommands.ts?raw";
-import { buildCatalog, fv, iv } from "../core/blueprint/catalog";
-import { evaluateV9Node, V9_NODE_KINDS } from "../core/blueprint/v9Eval";
+import { buildCatalog, fv } from "../core/blueprint/catalog";
+import { createExactBlueprintEvaluatorV2 } from "../core/blueprint/exactBlueprintBackendV2";
 import { getShowcaseBlueprint } from "./fixtures/legacyGraphs";
-import { evaluateGraphLocal } from "../core/blueprint/localEval";
-import type { CurveData, PinValue, TriMeshData } from "../types/blueprint";
+import { deserializeTomo3DProject } from "../core/projectIO";
+import type { CurveData, TriMeshData } from "../types/blueprint";
 import {
   PluginRegistry,
   normalizePluginManifest,
@@ -525,10 +525,10 @@ describe("UCL Space Syntax pure-TS engine", () => {
 });
 
 /* ===================================================================== */
-/* Catalog / v9Eval 230-node parity                                       */
+/* Catalog / exact body boundary                                       */
 /* ===================================================================== */
 
-describe("Q-24B 230-node catalog <-> v9Eval parity", () => {
+describe("Q-24B plugin catalog declarations", () => {
   const catalog = buildCatalog();
   const byKind = new Map(catalog.map((s) => [s.kind, s]));
 
@@ -545,137 +545,6 @@ describe("Q-24B 230-node catalog <-> v9Eval parity", () => {
       expect((spec?.description.length ?? 0)).toBeGreaterThan(40);
       expect((spec?.inputs.length ?? 0)).toBeGreaterThan(0);
       expect((spec?.outputs.length ?? 0)).toBeGreaterThan(0);
-    }
-  });
-
-  it("registers all 10 new kinds in V9_NODE_KINDS", () => {
-    for (const kind of NEW_PLUGIN_KINDS) expect(V9_NODE_KINDS.has(kind)).toBe(true);
-    expect(evaluateV9Node("math.does_not_exist", {})).toBeNull();
-  });
-
-  it("evaluates math.una_reach_gravity on the default grid", () => {
-    const out = evaluateV9Node("math.una_reach_gravity", {});
-    expect(out).not.toBeNull();
-    const reach = out?.reach;
-    const gravity = out?.gravity;
-    expect(reach?.kind).toBe("FloatList");
-    expect(gravity?.kind).toBe("FloatList");
-    if (reach?.kind === "FloatList") expect(reach.value.length).toBe(72);
-    if (gravity?.kind === "FloatList") {
-      expect(gravity.value.length).toBe(72);
-      for (const v of gravity.value) expect(Number.isFinite(v)).toBe(true);
-    }
-    expect(out?.max_gravity_index.kind).toBe("Int");
-  });
-
-  it("evaluates math.una_betweenness within [0,1]", () => {
-    const out = evaluateV9Node("math.una_betweenness", { radius: fv(0) });
-    const values = out?.values;
-    expect(values?.kind).toBe("FloatList");
-    if (values?.kind === "FloatList") {
-      expect(values.value.length).toBe(72);
-      for (const v of values.value) {
-        expect(v).toBeGreaterThanOrEqual(0);
-        expect(v).toBeLessThanOrEqual(1);
-      }
-      expect(Math.max(...values.value)).toBeGreaterThan(0);
-    }
-  });
-
-  it("evaluates math.una_closeness_straightness with finite lists", () => {
-    const out = evaluateV9Node("math.una_closeness_straightness", {});
-    const closeness = out?.closeness;
-    const straightness = out?.straightness;
-    expect(closeness?.kind).toBe("FloatList");
-    expect(straightness?.kind).toBe("FloatList");
-    if (straightness?.kind === "FloatList") {
-      expect(straightness.value.length).toBe(72);
-      for (const v of straightness.value) {
-        expect(v).toBeGreaterThanOrEqual(0);
-        expect(v).toBeLessThanOrEqual(1 + 1e-9);
-      }
-    }
-  });
-
-  it("evaluates math.una_huff_patronage with probabilities summing to 1", () => {
-    const out = evaluateV9Node("math.una_huff_patronage", {});
-    const probabilities = out?.probabilities;
-    expect(probabilities?.kind).toBe("FloatList");
-    if (probabilities?.kind === "FloatList") {
-      expect(probabilities.value.length).toBe(71);
-      expect(probabilities.value.reduce((s, v) => s + v, 0)).toBeCloseTo(1, 6);
-    }
-    expect(out?.best_facility.kind).toBe("Int");
-  });
-
-  it("evaluates solid.commercial_cluster with geometry + heatmap", () => {
-    const out = evaluateV9Node("solid.commercial_cluster", {});
-    expect(out?.geometry.kind).toBe("Geometry");
-    expect(out?.heatmap.kind).toBe("Geometry");
-    if (out?.geometry.kind === "Geometry") expectFiniteMesh(out.geometry.value, 100);
-    if (out?.heatmap.kind === "Geometry") expectFiniteMesh(out.heatmap.value, 10);
-    expect(out?.anchor_count).toEqual({ kind: "Int", value: 4 });
-    expect(out?.building_count).toEqual({ kind: "Int", value: 56 });
-    if (out?.achieved_far.kind === "Float") expect(out.achieved_far.value).toBeGreaterThan(0);
-  });
-
-  it("evaluates math.vga_analysis on the default plan", () => {
-    const out = evaluateV9Node("math.vga_analysis", {});
-    expect(out?.free_cells).toEqual({ kind: "Int", value: 24 * 18 });
-    if (out?.mean_integration.kind === "Float") expect(Number.isFinite(out.mean_integration.value)).toBe(true);
-    const integration = out?.integration;
-    expect(integration?.kind).toBe("FloatList");
-    if (integration?.kind === "FloatList") expect(integration.value.length).toBe(24 * 18);
-  });
-
-  it("evaluates math.axial_analysis from curve lines", () => {
-    const lines: CurveData[] = [
-      { points: [{ x: 0, y: 0, z: 0 }, { x: 10, y: 0, z: 0 }], closed: false, kind: "Polyline" },
-      { points: [{ x: 5, y: -5, z: 0 }, { x: 5, y: 5, z: 0 }], closed: false, kind: "Polyline" },
-      { points: [{ x: 0, y: 10, z: 0 }, { x: 10, y: 10, z: 0 }], closed: false, kind: "Polyline" },
-    ];
-    const out = evaluateV9Node("math.axial_analysis", { lines: { kind: "CurveList", value: lines } });
-    expect(out?.line_count).toEqual({ kind: "Int", value: 3 });
-    const connectivity = out?.connectivity;
-    expect(connectivity?.kind).toBe("FloatList");
-    if (connectivity?.kind === "FloatList") expect(connectivity.value).toEqual([1, 1, 0]);
-  });
-
-  it("evaluates curve.syntax_agents with seeded deterministic walks", () => {
-    const out = evaluateV9Node("curve.syntax_agents", {});
-    expect(out?.agent_count).toEqual({ kind: "Int", value: 24 });
-    const curves = out?.curves;
-    expect(curves?.kind).toBe("CurveList");
-    if (curves?.kind === "CurveList") {
-      expect(curves.value.length).toBeGreaterThan(0);
-      for (const curve of curves.value) expect(curve.points.length).toBeGreaterThanOrEqual(2);
-    }
-    const visits = out?.visits;
-    expect(visits?.kind).toBe("FloatList");
-    if (visits?.kind === "FloatList") expect(visits.value.length).toBe(24 * 18);
-  });
-
-  it("evaluates solid.commercial_floorplan with walls and VGA stats", () => {
-    const out = evaluateV9Node("solid.commercial_floorplan", {});
-    expect(out?.geometry.kind).toBe("Geometry");
-    if (out?.geometry.kind === "Geometry") expectFiniteMesh(out.geometry.value, 100);
-    expect(out?.shop_count).toEqual({ kind: "Int", value: 24 });
-    if (out?.atrium_ratio.kind === "Float") expect(out.atrium_ratio.value).toBeCloseTo(0.18, 2);
-    const walls = out?.wall_curves;
-    expect(walls?.kind).toBe("CurveList");
-    if (walls?.kind === "CurveList") expect(walls.value.length).toBeGreaterThanOrEqual(2);
-  });
-
-  it("evaluates solid.heatmap_grid from values (peaked surface)", () => {
-    const values = new Array<number>(72).fill(0);
-    values[36] = 10;
-    const inputs: Record<string, PinValue> = { values: { kind: "FloatList", value: values } };
-    const out = evaluateV9Node("solid.heatmap_grid", inputs);
-    expect(out?.geometry.kind).toBe("Geometry");
-    if (out?.geometry.kind === "Geometry") {
-      expectFiniteMesh(out.geometry.value, 10);
-      const zs = out.geometry.value.positions.map((p) => p[2]);
-      expect(Math.max(...zs) - Math.min(...zs)).toBeGreaterThan(1);
     }
   });
 
@@ -747,16 +616,31 @@ describe("ShowcaseCommercialCluster & ShowcaseCommercialFloorplan", () => {
     expectWiresValid(graph);
   });
 
-  it("commercial cluster showcase evaluates to finite meshes", () => {
-    const res = evaluateGraphLocal(getShowcaseBlueprint("commercial_cluster"));
-    expect(res.meshes.length).toBeGreaterThanOrEqual(3);
-    for (const mesh of res.meshes) expectFiniteMesh(mesh, 1);
-  });
-
-  it("commercial floorplan showcase evaluates to finite meshes", () => {
-    const res = evaluateGraphLocal(getShowcaseBlueprint("commercial_floorplan"));
-    expect(res.meshes.length).toBeGreaterThanOrEqual(3);
-    for (const mesh of res.meshes) expectFiniteMesh(mesh, 1);
+  it.each(["commercial_cluster","commercial_floorplan"] as const)("%s loads and refuses uncertified procedural preview",async name=>{
+    const graph=getShowcaseBlueprint(name), loaded=deserializeTomo3DProject(JSON.stringify(graph));
+    expect(loaded.ok).toBe(true);
+    if(!loaded.ok)throw Error(loaded.error);
+    expect(loaded.project.blueprint.wires).toEqual(graph.wires);
+    expect(loaded.project.blueprint.nodes.map(n=>[n.id,n.kind,n.params])).toEqual(graph.nodes.map(n=>[n.id,n.kind,n.params]));
+    // Scoped catalogue rows and refusal were captured by invoking the
+    // production Rust WASM with this actual deserialized graph.
+    const cluster=name==="commercial_cluster", producer=cluster?"cluster":"plan";
+    const failedPin=cluster?"plazas":"floor";
+    const message="Blueprint node "+producer+": no declared exact geometry output "+failedPin;
+    const evaluate=vi.fn(async (_request:string)=>JSON.stringify({ok:false,error:{code:"blueprintRejected",message}}));
+    const catalog={"solid.box":["geometry"],"transform.set_color":["geometry"],"material.pbr":["geometry"],
+      ...(cluster?{"solid.commercial_cluster":["geometry","plazas"]}:
+        {"solid.commercial_floorplan":["geometry","floor"],"solid.heatmap_grid":["geometry"]})};
+    const run=createExactBlueprintEvaluatorV2({catalog:async()=>JSON.stringify(catalog),evaluate});
+    const result=await run(loaded.project.blueprint);
+    expect(result).toMatchObject({exactBlueprint:{complete:false,pins:[]},meshes:[],curves:[],
+      diagnostics:[{severity:"error",message}]});
+    expect(evaluate).toHaveBeenCalledTimes(1);
+    const [request]=evaluate.mock.calls[0]!;
+    expect(JSON.parse(request)).toMatchObject({graph:loaded.project.blueprint,outputs:expect.arrayContaining([
+      {node:"slab",port:"geometry",body:"blueprint-preview:1"},
+      {node:producer,port:failedPin,body:"blueprint-preview:2"},
+    ])});
   });
 });
 

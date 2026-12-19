@@ -6,7 +6,7 @@ import { isCertifiedRetainedDxf } from "../cad/retainedDxfSeal";
 import { readRetainedDxfAssets, type RetainedDxfAssets } from "../cad/retainedDxfArchive";
 import { CANONICAL_CACHE_OWNER, canonicalEnvelope, mixedCanonicalEnvelope } from "../app/rhino/canonicalArchive";
 import type { CanonicalBody } from "../api/canonicalKernel";
-import { exactEnvelope, type ExactBox } from "../app/rhino/prismArchive";
+import { exactEnvelope, type ExactBox } from "../app/rhino/canonicalArchive";
 import { readBakeSource } from "./blueprint/bakeOwnership";
 /*
  * Q-16B: Full `.tomo3d.json` v2 project save/load.

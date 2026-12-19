@@ -2,7 +2,7 @@ import { expect, it } from "vitest";
 import { executeGapFillR610Command, type GapFillR610Ctx } from "../rhino/gapFillR610";
 import { emptyMeshData } from "../core/geometry/math";
 import { captureMeshTargets, type MeshTargetScope } from "../app/rhino/meshTargets";
-import { trimMesh, trimPlane } from "../app/rhino/trimMesh";
+import { trimMesh, trimPlane } from "../app/rhino/splitMesh";
 import { createSubDBoxCage, subdCageToMesh } from "../core/geometry/subd";
 import type { TriMeshData } from "../types/blueprint";
 import { DocumentStore } from "../app/documentStore";

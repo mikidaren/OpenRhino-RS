@@ -7,7 +7,7 @@
  * BUILDING_CODE_MANIFEST / PluginRegistry wiring alongside mit-una,
  * ucl-space-syntax and urban-microclimate (4 official plug-ins), exact
  * 240-node catalog parity, evaluation of all four new nodes through
- * evaluateGraphLocal, the ShowcaseTowerCorePlan graph, frontend wiring
+ * the ShowcaseTowerCorePlan graph, frontend wiring
  * (Rhino commands, App dispatch, plug-in manager card, minimap defaults)
  * and heatmap preservation through cloneMesh and the local evaluator.
  */
@@ -21,9 +21,8 @@ import rawModalSource from "../components/PluginManagerModal.tsx?raw";
 // @ts-expect-error -- Vite ?raw imports have no TS types here; Vitest resolves the raw source.
 import rawCanvasSource from "../components/BlueprintCanvas.tsx?raw";
 import { buildCatalog, bv, fv, iv } from "../core/blueprint/catalog";
-import { evaluateV9Node, V9_NODE_KINDS } from "../core/blueprint/v9Eval";
 import { buildTowerCorePlanShowcase, getShowcaseBlueprint } from "./fixtures/legacyGraphs";
-import { evaluateGraphLocal } from "../core/blueprint/localEval";
+import { createExactBlueprintEvaluatorV2 } from "../core/blueprint/exactBlueprintBackendV2";
 import { cloneMesh } from "../core/geometry/math";
 import { makeBox } from "../core/geometry/meshBuilders";
 import { RHINO_COMMAND_CATALOG } from "../rhino/commands";
@@ -92,12 +91,6 @@ function expectHeatmap(mesh: TriMeshData, palette: string): void {
   expect(Number.isFinite(mesh.heatmapMeta?.minValue)).toBe(true);
   expect(Number.isFinite(mesh.heatmapMeta?.maxValue)).toBe(true);
   expect((mesh.heatmapMeta?.maxValue ?? 0)).toBeGreaterThanOrEqual(mesh.heatmapMeta?.minValue ?? 0);
-}
-
-function heatmapMeshes(meshes: readonly TriMeshData[]): TriMeshData[] {
-  return meshes.filter(
-    (m) => (m.vertexColors?.length ?? 0) > 0 && m.heatmapMeta !== undefined,
-  );
 }
 
 /* ===================================================================== */
@@ -565,7 +558,7 @@ describe("BUILDING_CODE_MANIFEST & plugin identity", () => {
 /* 240-node catalog parity + v9Eval evaluation                           */
 /* ===================================================================== */
 
-describe("Q-27B2 240-node catalog <-> v9Eval parity", () => {
+describe("Q-27B2 240-node catalog and manifests", () => {
   const catalog = buildCatalog();
   const byKind = new Map(catalog.map((s) => [s.kind, s]));
 
@@ -588,10 +581,6 @@ describe("Q-27B2 240-node catalog <-> v9Eval parity", () => {
     }
   });
 
-  it("registers all four kinds in V9_NODE_KINDS and rejects unknown kinds", () => {
-    for (const kind of BC_KINDS) expect(V9_NODE_KINDS.has(kind), kind).toBe(true);
-    expect(evaluateV9Node("math.does_not_exist", {})).toBeNull();
-  });
 
   it("keeps catalog pin defaults complete (non-null) for the four nodes", () => {
     for (const kind of BC_KINDS) {
@@ -612,103 +601,9 @@ describe("Q-27B2 240-node catalog <-> v9Eval parity", () => {
     for (const kind of all) expect(byKind.has(kind), kind).toBe(true);
   });
 
-  it("evaluates math.egress_dijkstra with distances and a depthmapX heatmap", () => {
-    const out = evaluateV9Node("math.egress_dijkstra", {});
-    expect(out).not.toBeNull();
-    const distances = out?.distances_m;
-    expect(distances?.kind).toBe("FloatList");
-    if (distances?.kind === "FloatList") expect(distances.value.length).toBe(192);
-    const heatmap = out?.heatmap;
-    expect(heatmap?.kind).toBe("Geometry");
-    if (heatmap?.kind === "Geometry") expectHeatmap(heatmap.value, "depthmapx");
-    expect(out?.max_travel_m?.kind).toBe("Float");
-    if (out?.max_travel_m?.kind === "Float") expect(out.max_travel_m.value).toBeGreaterThan(0);
-    expect(out?.ibc_compliant?.kind).toBe("Bool");
-  });
-
-  it("evaluates math.egress_dijkstra unsprinklered via a Bool input", () => {
-    const out = evaluateV9Node("math.egress_dijkstra", {
-      width: fv(90), depth: fv(70), cols: iv(18), rows: iv(14), sprinklered: bv(false),
-    });
-    expect(out?.ibc_compliant).toEqual(bv(false));
-    if (out?.max_travel_m?.kind === "Float") expect(out.max_travel_m.value).toBeGreaterThan(30);
-  });
-
-  it("evaluates math.daylight_depth_check with depths and a Viridis heatmap", () => {
-    const out = evaluateV9Node("math.daylight_depth_check", {});
-    expect(out).not.toBeNull();
-    const depths = out?.depths_m;
-    expect(depths?.kind).toBe("FloatList");
-    if (depths?.kind === "FloatList") expect(depths.value.length).toBe(192);
-    const heatmap = out?.heatmap;
-    expect(heatmap?.kind).toBe("Geometry");
-    if (heatmap?.kind === "Geometry") expectHeatmap(heatmap.value, "viridis");
-    if (out?.mean_depth_m?.kind === "Float") expect(out.mean_depth_m.value).toBeGreaterThan(0);
-    if (out?.daylit_ratio?.kind === "Float") {
-      expect(out.daylit_ratio.value).toBeGreaterThanOrEqual(0);
-      expect(out.daylit_ratio.value).toBeLessThanOrEqual(1);
-    }
-  });
-
-  it("evaluates solid.core_floorplan with geometry, heatmap and corridors", () => {
-    const out = evaluateV9Node("solid.core_floorplan", {});
-    expect(out).not.toBeNull();
-    const geometry = out?.geometry;
-    const heatmap = out?.heatmap;
-    expect(geometry?.kind).toBe("Geometry");
-    expect(heatmap?.kind).toBe("Geometry");
-    if (geometry?.kind === "Geometry") expectFiniteMesh(geometry.value, 100);
-    if (heatmap?.kind === "Geometry") expectHeatmap(heatmap.value, "depthmapx");
-    const corridors = out?.corridors;
-    expect(corridors?.kind).toBe("CurveList");
-    if (corridors?.kind === "CurveList") {
-      expect(corridors.value.length).toBeGreaterThanOrEqual(1);
-      expect(corridors.value[0]?.points.length).toBeGreaterThanOrEqual(4);
-    }
-    if (out?.core_efficiency?.kind === "Float") {
-      expect(out.core_efficiency.value).toBeGreaterThanOrEqual(0.65);
-      expect(out.core_efficiency.value).toBeLessThanOrEqual(0.9);
-    }
-    if (out?.max_egress_m?.kind === "Float") expect(out.max_egress_m.value).toBeGreaterThan(0);
-    if (out?.daylit_ratio?.kind === "Float") {
-      expect(out.daylit_ratio.value).toBeGreaterThanOrEqual(0);
-      expect(out.daylit_ratio.value).toBeLessThanOrEqual(1);
-    }
-  });
-
-  it("evaluates solid.parking_layout with geometry, aisles and stall counts", () => {
-    const out = evaluateV9Node("solid.parking_layout", {});
-    expect(out).not.toBeNull();
-    const geometry = out?.geometry;
-    expect(geometry?.kind).toBe("Geometry");
-    if (geometry?.kind === "Geometry") expectFiniteMesh(geometry.value, 100);
-    const aisles = out?.aisles;
-    expect(aisles?.kind).toBe("CurveList");
-    if (aisles?.kind === "CurveList") expect(aisles.value.length).toBeGreaterThanOrEqual(3);
-    expect(out?.stall_count).toEqual(iv(144));
-    if (out?.area_per_stall?.kind === "Float") expect(out.area_per_stall.value).toBeGreaterThan(0);
-  });
-
-  it("evaluates all four nodes cleanly from their catalog default inputs", () => {
-    for (const kind of BC_KINDS) {
-      const spec = byKind.get(kind);
-      const inputs: Record<string, PinValue> = {};
-      for (const pin of spec?.inputs ?? []) inputs[pin.id] = pin.default_value as PinValue;
-      const out = evaluateV9Node(kind, inputs);
-      expect(out, kind).not.toBeNull();
-      for (const pin of spec?.outputs ?? []) {
-        expect(out?.[pin.id], `${kind}.${pin.id}`).toBeDefined();
-      }
-    }
-  });
 });
 
-/* ===================================================================== */
-/* evaluateGraphLocal on minimal single-node graphs                      */
-/* (the same local evaluator the showcases run through)                  */
-/* ===================================================================== */
-
-describe("building-code nodes through evaluateGraphLocal", () => {
+describe("building-code replayable authored workflows and exact refusals", () => {
   const catalog = buildCatalog();
   const byKind = new Map(catalog.map((s) => [s.kind, s]));
 
@@ -749,55 +644,30 @@ describe("building-code nodes through evaluateGraphLocal", () => {
     };
   }
 
-  it("math.egress_dijkstra emits its depthmapX heatmap as a viewport mesh", () => {
-    const graph = graphWithViewport(
-      "egress", "math.egress_dijkstra",
-      { width: fv(24), depth: fv(18), cols: iv(6), rows: iv(5) }, "heatmap",
-    );
-    const res = evaluateGraphLocal(graph);
-    expect(res.meshes.length).toBeGreaterThanOrEqual(1);
-    const heats = heatmapMeshes(res.meshes);
-    expect(heats.length).toBeGreaterThanOrEqual(1);
-    expect(heats[0]?.heatmapMeta?.palette).toBe("depthmapx");
-    for (const mesh of res.meshes) expectFiniteMesh(mesh, 1);
-  });
-
-  it("math.daylight_depth_check emits its Viridis heatmap as a viewport mesh", () => {
-    const graph = graphWithViewport(
-      "daylight", "math.daylight_depth_check",
-      { width: fv(24), depth: fv(18), cols: iv(6), rows: iv(5) }, "heatmap",
-    );
-    const res = evaluateGraphLocal(graph);
-    const heats = heatmapMeshes(res.meshes);
-    expect(heats.length).toBeGreaterThanOrEqual(1);
-    expect(heats[0]?.heatmapMeta?.palette).toBe("viridis");
-  });
-
-  it("solid.core_floorplan emits geometry and its depthmapX heatmap", () => {
-    const graph = graphWithViewport(
-      "core", "solid.core_floorplan", defaultsFor("solid.core_floorplan"), "heatmap",
-    );
-    const res = evaluateGraphLocal(graph);
-    expect(res.meshes.length).toBeGreaterThanOrEqual(1);
-    const heats = heatmapMeshes(res.meshes);
-    expect(heats.length).toBeGreaterThanOrEqual(1);
-    expect(heats[0]?.heatmapMeta?.palette).toBe("depthmapx");
-    expect(heats[0]?.vertexColors?.length).toBe(heats[0]?.positions.length);
-  });
-
-  it("solid.parking_layout emits finite geometry as a viewport mesh", () => {
-    const graph = graphWithViewport(
-      "parking", "solid.parking_layout", defaultsFor("solid.parking_layout"), "geometry",
-    );
-    const res = evaluateGraphLocal(graph);
-    expect(res.meshes.length).toBeGreaterThanOrEqual(1);
-    for (const mesh of res.meshes) expectFiniteMesh(mesh, 1);
+  // Replies captured from the C1 production Rust WASM adapter; the port
+  // injection here checks the consumer contract without needing WASM in Vitest.
+  it.each([
+    ["math.egress_dijkstra","heatmap",{width:fv(24),depth:fv(18),cols:iv(6),rows:iv(5),sprinklered:bv(false)},"Blueprint node src: no declared exact geometry output heatmap"],
+    ["math.daylight_depth_check","heatmap",{width:fv(24),depth:fv(18),cols:iv(6),rows:iv(5)},"Blueprint node src: no declared exact geometry output heatmap"],
+    ["solid.core_floorplan","geometry",defaultsFor("solid.core_floorplan"),"Blueprint node src: unsupported exact solid node solid.core_floorplan"],
+    ["solid.parking_layout","geometry",defaultsFor("solid.parking_layout"),"Blueprint node src: unsupported exact solid node solid.parking_layout"]
+  ] as readonly (readonly [string,string,Record<string,PinValue>,string])[])("%s persists its graph and reports exact refusal", async (kind, port, params, message) => {
+    const graph = graphWithViewport(kind,kind,params,port);
+    const replay = JSON.parse(JSON.stringify(graph)) as BlueprintGraph;
+    expect(replay).toEqual(graph);
+    expect(replay.nodes[0]?.params).toEqual(params);
+    expect(replay.wires[2]).toMatchObject({from_node:"src",from_pin:port,to_node:"vp",to_pin:"geometry"});
+    const evaluate = createExactBlueprintEvaluatorV2({
+      catalog: async () => JSON.stringify({[kind]:[port]}),
+      evaluate: async (input) => {
+        expect(JSON.parse(input)).toMatchObject({graph:replay,outputs:[{node:"src",port}]});
+        return JSON.stringify({ok:false,error:{code:"blueprintRejected",message}});
+      },
+    });
+    expect(await evaluate(replay)).toMatchObject({meshes:[],curves:[],exactBlueprint:{complete:false,pins:[]},
+      diagnostics:[{severity:"error",message}]});
   });
 });
-
-/* ===================================================================== */
-/* cloneMesh heatmap preservation                                        */
-/* ===================================================================== */
 
 describe("cloneMesh heatmap preservation", () => {
   it("preserves depthmapX vertex colours and heatmap metadata", () => {
@@ -828,7 +698,7 @@ describe("cloneMesh heatmap preservation", () => {
 /* ShowcaseTowerCorePlan full-graph evaluation                           */
 /* ===================================================================== */
 
-describe("ShowcaseTowerCorePlan heatmap preservation (regression)", () => {
+describe("ShowcaseTowerCorePlan graph replay and pin compatibility", () => {
   const catalog = buildCatalog();
   const byKind = new Map(catalog.map((s) => [s.kind, s]));
 
@@ -873,42 +743,8 @@ describe("ShowcaseTowerCorePlan heatmap preservation (regression)", () => {
     expectWiresValid(graph);
   });
 
-  it("evaluates cleanly to finite meshes and corridor curves via evaluateGraphLocal", () => {
-    const res = evaluateGraphLocal(getShowcaseBlueprint("tower_core_plan"));
-    expect(res.meshes.length).toBeGreaterThanOrEqual(2);
-    for (const mesh of res.meshes) expectFiniteMesh(mesh, 1);
-    expect(res.curves.length).toBeGreaterThanOrEqual(1);
-    const loop = res.curves.find((c) => (c.points?.length ?? 0) >= 4);
-    expect(loop).toBeDefined();
-    for (const curve of res.curves) {
-      for (const p of curve.points ?? []) {
-        expect(Number.isFinite(p.x)).toBe(true);
-        expect(Number.isFinite(p.y)).toBe(true);
-        expect(Number.isFinite(p.z)).toBe(true);
-      }
-    }
-  });
 
-  it("emits a depthmapX egress heatmap mesh with colours and metadata", () => {
-    const res = evaluateGraphLocal(getShowcaseBlueprint("tower_core_plan"));
-    const heats = heatmapMeshes(res.meshes);
-    expect(heats.length).toBeGreaterThanOrEqual(1);
-    const depthmapx = heats.filter((m) => m.heatmapMeta?.palette === "depthmapx");
-    expect(depthmapx.length).toBeGreaterThanOrEqual(1);
-    for (const mesh of heats) {
-      expect(mesh.vertexColors?.length).toBe(mesh.positions.length);
-      expect((mesh.heatmapMeta?.maxValue ?? 0)).toBeGreaterThan(mesh.heatmapMeta?.minValue ?? 0);
-    }
-  });
 
-  it("keeps those colours intact through cloneMesh", () => {
-    const res = evaluateGraphLocal(getShowcaseBlueprint("tower_core_plan"));
-    const heats = heatmapMeshes(res.meshes);
-    expect(heats.length).toBeGreaterThanOrEqual(1);
-    const cloned = cloneMesh(heats[0] as TriMeshData);
-    expect(cloned.vertexColors).toEqual(heats[0]?.vertexColors);
-    expect(cloned.heatmapMeta).toEqual(heats[0]?.heatmapMeta);
-  });
 
   it("buildTowerCorePlanShowcase matches the getShowcaseBlueprint route", () => {
     const direct = buildTowerCorePlanShowcase();

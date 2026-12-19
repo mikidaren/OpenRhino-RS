@@ -1,9 +1,7 @@
 import { describe, expect, it } from "vitest";
 import * as THREE from "three";
+import { createExactBlueprintEvaluatorV2 } from "../core/blueprint/exactBlueprintBackendV2";
 import { buildCatalog, bv, fv, iv, vecPin } from "../core/blueprint/catalog";
-import { evaluateV9Node } from "../core/blueprint/v9Eval";
-import { gridSurfaceMesh } from "../core/geometry/gapFillR67";
-import type { Pt } from "../core/geometry/math";
 import {
   DROPPED_CAD_EXTENSIONS,
   bakeProceduralStudioEnvironment,
@@ -12,49 +10,6 @@ import {
   isSupportedCadFilename,
   shouldUseStudioEnvironment,
 } from "../viewport/studioEnv";
-import type { CurveData, PinValue, TriMeshData, Vec3 } from "../types/blueprint";
-
-/* ------------------------------------------------------------------ */
-/* Helpers                                                             */
-/* ------------------------------------------------------------------ */
-
-/** 10x10 planar grid surface in Z=0 (5x5 vertices, x/y in [0, 10]). */
-function planeMesh(): TriMeshData {
-  const rows: Pt[][] = [];
-  for (let r = 0; r < 5; r += 1) {
-    const row: Pt[] = [];
-    for (let c = 0; c < 5; c += 1) row.push([c * 2.5, r * 2.5, 0]);
-    rows.push(row);
-  }
-  return gridSurfaceMesh(rows, "Plane10");
-}
-
-function curvePin(points: Vec3[]): PinValue {
-  const value: CurveData = { points, closed: false, kind: "Polyline" };
-  return { kind: "Curve", value };
-}
-
-function geomPin(mesh: TriMeshData): PinValue {
-  return { kind: "Geometry", value: mesh };
-}
-
-function pointsOf(out: Record<string, PinValue> | null, pin = "curve"): Vec3[] {
-  const v = out?.[pin];
-  if (!v) throw new Error(`missing output pin ${pin}`);
-  expect(v.kind).toBe("Curve");
-  if (v.kind !== "Curve") throw new Error("unreachable");
-  return v.value.points;
-}
-
-const FLOATING_LINE: Vec3[] = [
-  { x: 1, y: 1, z: 5 },
-  { x: 5, y: 5, z: 5 },
-  { x: 9, y: 9, z: 5 },
-];
-
-/* ------------------------------------------------------------------ */
-/* 181-node catalog parity (Wave Q-10)                                 */
-/* ------------------------------------------------------------------ */
 
 describe("181-node blueprint catalog parity", () => {
   const catalog = buildCatalog();
@@ -89,124 +44,24 @@ describe("181-node blueprint catalog parity", () => {
     expect(iso?.outputs.map((p) => [p.id, p.pin_type])).toEqual([["curve", "Curve"]]);
   });
 
-  it("dispatches all 3 new nodes through the TS evaluator", () => {
-    for (const kind of ["curve.project_to_srf", "curve.pull_to_srf", "curve.extract_isocurve"]) {
-      expect(evaluateV9Node(kind, {}), kind).not.toBeNull();
-    }
-  });
+  it.each(["curve.project_to_srf", "curve.pull_to_srf", "curve.extract_isocurve"])(
+    "preserves %s as an authored node without inventing a mesh on a host with no exact pins",
+    async kind => {
+      const graph = {version:"1", name:"Legacy surface curve", description:"",
+        nodes:[{id:"curve", kind, position:[0,0] as [number,number], params:{}}], wires:[]};
+      let called = false;
+      const preview = createExactBlueprintEvaluatorV2({
+        catalog: async () => "{}",
+        evaluate: async () => { called = true; throw Error("No exact body plan was expected."); },
+      });
+      expect(await preview(JSON.parse(JSON.stringify(graph)))).toMatchObject({
+        meshes:[], curves:[], exactBlueprint:{complete:false,pins:[]},
+        diagnostics:[{severity:"error", message:expect.stringContaining("No visible exact Blueprint body outputs")}],
+      });
+      expect(called).toBe(false);
+    },
+  );
 });
-
-/* ------------------------------------------------------------------ */
-/* curve.pull_to_srf / curve.project_to_srf evaluation                 */
-/* ------------------------------------------------------------------ */
-
-describe("curve.pull_to_srf", () => {
-  it("pulls a floating curve onto the closest surface points (z = 0 plane)", () => {
-    const out = evaluateV9Node("curve.pull_to_srf", {
-      curve: curvePin(FLOATING_LINE),
-      geometry: geomPin(planeMesh()),
-      samples: iv(9),
-    });
-    const pts = pointsOf(out);
-    expect(pts.length).toBeGreaterThanOrEqual(9);
-    for (const p of pts) {
-      expect(Math.abs(p.z)).toBeLessThan(1e-6);
-      expect(p.x).toBeGreaterThanOrEqual(0);
-      expect(p.x).toBeLessThanOrEqual(10);
-      expect(p.y).toBeGreaterThanOrEqual(0);
-      expect(p.y).toBeLessThanOrEqual(10);
-    }
-    expect(Math.min(...pts.map((p) => p.x))).toBeCloseTo(1, 3);
-    expect(Math.max(...pts.map((p) => p.x))).toBeCloseTo(9, 3);
-  });
-
-  it("returns an empty curve for an empty surface", () => {
-    const out = evaluateV9Node("curve.pull_to_srf", {
-      curve: curvePin(FLOATING_LINE),
-      geometry: geomPin({ id: "", name: "", layer: "Default", color: [0, 0, 0], positions: [], normals: [], indices: [], edges: [] }),
-      samples: iv(8),
-    });
-    expect(pointsOf(out)).toEqual([]);
-  });
-});
-
-describe("curve.project_to_srf", () => {
-  it("projects a curve along -Z onto the surface as a CurveList", () => {
-    const out = evaluateV9Node("curve.project_to_srf", {
-      curve: curvePin(FLOATING_LINE),
-      geometry: geomPin(planeMesh()),
-      direction: vecPin(0, 0, -1),
-      samples: iv(9),
-    });
-    const curvesPin = out?.["curves"];
-    expect(curvesPin?.kind).toBe("CurveList");
-    if (!curvesPin || curvesPin.kind !== "CurveList") throw new Error("expected CurveList");
-    expect(curvesPin.value).toHaveLength(1);
-    const pts = (curvesPin.value[0] as CurveData).points;
-    expect(pts.length).toBeGreaterThanOrEqual(9);
-    for (const p of pts) expect(Math.abs(p.z)).toBeLessThan(1e-6);
-    expect(Math.min(...pts.map((p) => p.x))).toBeCloseTo(1, 3);
-    expect(Math.max(...pts.map((p) => p.x))).toBeCloseTo(9, 3);
-  });
-
-  it("defaults to -Z projection when direction is omitted", () => {
-    const out = evaluateV9Node("curve.project_to_srf", {
-      curve: curvePin(FLOATING_LINE),
-      geometry: geomPin(planeMesh()),
-      samples: iv(7),
-    });
-    const curvesPin = out?.["curves"];
-    if (!curvesPin || curvesPin.kind !== "CurveList") throw new Error("expected CurveList");
-    const pts = (curvesPin.value[0] as CurveData).points;
-    expect(pts.length).toBeGreaterThanOrEqual(2);
-    for (const p of pts) expect(Math.abs(p.z)).toBeLessThan(1e-6);
-  });
-});
-
-/* ------------------------------------------------------------------ */
-/* curve.extract_isocurve evaluation                                   */
-/* ------------------------------------------------------------------ */
-
-describe("curve.extract_isocurve", () => {
-  it("extracts a u-direction iso curve at v = param on a plane grid", () => {
-    const out = evaluateV9Node("curve.extract_isocurve", {
-      geometry: geomPin(planeMesh()),
-      is_u: bv(true),
-      param: fv(0.5),
-    });
-    const pts = pointsOf(out);
-    expect(pts.length).toBeGreaterThanOrEqual(2);
-    for (const p of pts) expect(Math.abs(p.y - 5)).toBeLessThan(1e-6);
-    expect(Math.min(...pts.map((p) => p.x))).toBeCloseTo(0, 3);
-    expect(Math.max(...pts.map((p) => p.x))).toBeCloseTo(10, 3);
-  });
-
-  it("extracts a v-direction iso curve at u = param on a plane grid", () => {
-    const out = evaluateV9Node("curve.extract_isocurve", {
-      geometry: geomPin(planeMesh()),
-      is_u: bv(false),
-      param: fv(0.25),
-    });
-    const pts = pointsOf(out);
-    expect(pts.length).toBeGreaterThanOrEqual(2);
-    for (const p of pts) expect(Math.abs(p.x - 2.5)).toBeLessThan(1e-6);
-    expect(Math.min(...pts.map((p) => p.y))).toBeCloseTo(0, 3);
-    expect(Math.max(...pts.map((p) => p.y))).toBeCloseTo(10, 3);
-  });
-
-  it("returns an empty curve for an empty geometry", () => {
-    const out = evaluateV9Node("curve.extract_isocurve", {
-      geometry: geomPin({ id: "", name: "", layer: "Default", color: [0, 0, 0], positions: [], normals: [], indices: [], edges: [] }),
-      is_u: bv(true),
-      param: fv(0.5),
-    });
-    expect(pointsOf(out)).toEqual([]);
-  });
-});
-
-/* ------------------------------------------------------------------ */
-/* Procedural Studio environment                                       */
-/* ------------------------------------------------------------------ */
 
 describe("procedural Studio environment", () => {
   it("builds a named light-panel studio scene with HDR panel colors", () => {

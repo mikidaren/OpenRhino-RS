@@ -14,9 +14,9 @@ import rawMenuSource from "../components/RhinoMenuBar.tsx?raw";
 import { buildCatalog } from "../core/blueprint/catalog";
 import { downloadBlueprintGhx, exportBlueprintToGhx, TOMO3D_TO_GH_COMPONENT } from "../core/blueprint/ghExport";
 import { parseGhxString } from "../core/blueprint/ghImport";
-import { evaluateGraphLocal } from "../core/blueprint/localEval";
+import { createExactBlueprintEvaluatorV2 } from "../core/blueprint/exactBlueprintBackendV2";
+import { deserializeTomo3DProject, serializeTomo3DProjectStrict } from "../core/projectIO";
 import { buildConcertHallAcousticsShowcase, getShowcaseBlueprint } from "./fixtures/legacyGraphs";
-import { evaluateV9Node, V9_NODE_KINDS } from "../core/blueprint/v9Eval";
 import {
   ACOUSTICS_ODEON_COMMANDS, ACOUSTICS_ODEON_NODE_KINDS, ACOUSTICS_ODEON_PLUGIN_ID,
   acousticsOdeonManifest, acousticsOdeonPlugin, computeAuditoriumRaytrace, computeSabineEyringRt60,
@@ -87,66 +87,7 @@ function threeNodeGraph(): any {
     ],
   };
 }
-function outs(r: any): any { if (r == null) return r; if (r.outputs !== undefined) return r.outputs; if (r.output !== undefined) return r.output; if (r.result !== undefined) return r.result; return r; }
-function evalKind(kind: string, params: any = {}): any {
-  const f: any = evaluateV9Node as any;
-  const tries = [() => f(kind, params), () => f(kind, params, {}), () => f({ kind, params }), () => f({ kind, params: {}, inputs: {} }), () => f(kind)];
-  for (const t of tries) { try { const r = t(); const o = outs(r); if (o != null && (typeof o !== "object" || Object.keys(o).length > 0)) return r; } catch { /* try next */ } }
-  return null;
-}
-function evalLocal(g: any): any { try { return (evaluateGraphLocal as any)(g); } catch { return null; } }
-function localErrors(r: any): any[] { if (Array.isArray(r?.errors)) return r.errors; if (Array.isArray(r?.error)) return r.error; return []; }
-function outputForNode(graph: any, node: any): any {
-  const local: any = evalLocal(graph);
-  if (local) {
-    const found: any[] = [];
-    for (const b of [local.outputs, local.results, local.nodes, local.values, local.data]) {
-      if (!b) continue;
-      if (b instanceof Map) found.push(b.get(node.id));
-      else if (Array.isArray(b)) found.push(b.find((e: any) => e?.id === node.id || e?.nodeId === node.id));
-      else found.push(b[node.id]);
-    }
-    for (const f of found) if (f != null) return outs(f);
-  }
-  const v: any = evalKind(node.kind, node.params ?? {});
-  if (v != null) return outs(v);
-  try { const r: any = (evaluateV9Node as any)(node); if (r != null) return outs(r); } catch { /* ignore */ }
-  return {};
-}
-function findMesh(o: any, seen: Set<any> = new Set()): any {
-  if (!o || typeof o !== "object" || seen.has(o)) return null;
-  seen.add(o);
-  if (Array.isArray(o.positions) && o.positions.length) return o;
-  if (Array.isArray(o.vertices) && o.vertices.length) return o;
-  const entries = Array.isArray(o) ? o.map((v: any) => [null, v]) : Object.entries(o);
-  for (const [k, v] of entries) { if (typeof k === "string" && /ray|curve|line/i.test(k)) continue; const r = findMesh(v, seen); if (r) return r; }
-  return null;
-}
-function isCurveArr(a: any): boolean { return Array.isArray(a) && a.length > 0 && (Array.isArray(a[0]) || !!a[0]?.points || !!a[0]?.positions || !!a[0]?.coords); }
-function findCurves(o: any, seen: Set<any> = new Set()): any[] {
-  if (!o || typeof o !== "object" || seen.has(o)) return [];
-  seen.add(o);
-  if (Array.isArray(o)) { if (isCurveArr(o)) return o; for (const v of o) { const r = findCurves(v, seen); if (r.length) return r; } return []; }
-  for (const k of ["rayCurves", "curves", "rays", "lines", "paths"]) if (Array.isArray(o[k]) && o[k].length) return o[k];
-  for (const v of Object.values(o)) { const r = findCurves(v, seen); if (r.length) return r; }
-  return [];
-}
-function findNode(graph: any, subs: string[]): any { return (graph?.nodes ?? []).find((n: any) => subs.some((s) => normKind(n.kind).includes(s))); }
 function mapCount(m: any): number { if (!m) return 0; if (m instanceof Map || m instanceof Set) return m.size; if (Array.isArray(m)) return m.length; return Object.keys(m).length; }
-function includesKind(coll: any, k: string): boolean {
-  if (!coll) return false;
-  if (coll instanceof Set) return coll.has(k);
-  if (Array.isArray(coll)) return coll.some((e: any) => (typeof e === "string" ? e : kindOf(e)) === k);
-  if (typeof coll === "object") return k in coll || Object.values(coll).some((e: any) => (typeof e === "string" ? e : kindOf(e)) === k);
-  return false;
-}
-function v9List(): string[] {
-  const v: any = V9_NODE_KINDS as any;
-  if (Array.isArray(v)) return v.map((e: any) => (typeof e === "string" ? e : kindOf(e))).filter(Boolean);
-  if (v instanceof Set) return [...v.values()].map((e: any) => (typeof e === "string" ? e : kindOf(e))).filter(Boolean);
-  if (v && typeof v === "object") return Object.keys(v);
-  return [];
-}
 const OFFICIAL: any[] = [acousticsOdeonPlugin, buildingCodePlugin, structuralKarambaPlugin, urbanMicroclimatePlugin, uclSpaceSyntaxPlugin, mitUnaPlugin];
 function pluginId(p: any): string { if (typeof p === "string") return p; return String(p?.manifest?.id ?? p?.manifest?.pluginId ?? p?.id ?? p?.pluginId ?? p?.name ?? ""); }
 function entryEnabled(e: any): boolean { if (typeof e === "string") return true; const v = e?.enabled ?? e?.isEnabled ?? e?.active ?? e?.isActive; return v === undefined ? true : !!v; }
@@ -269,26 +210,47 @@ describe("6 Official Plugins & PluginRegistry", () => {
   it("returning-user upgrade keeps acoustics-odeon enabled", () => { const r1 = freshRegistry(); const mit = pluginId(mitUnaPlugin); if (mit) setEnabledIn(r1, mit, false); try { (r1 as any).save?.() ?? (r1 as any).persist?.(); } catch { /* simulated upgrade below */ } const r2 = freshRegistry(); try { (r2 as any).load?.() ?? (r2 as any).restore?.(); } catch { /* ignore */ } expect(isEnabledIn(r2, ACOUSTICS_ODEON_PLUGIN_ID)).toBe(true); expect(ACOUSTICS_ODEON_PLUGIN_ID).toBe("acoustics-odeon"); });
 });
 
-describe("261==261 Catalog Parity & evaluateV9Node / evaluateGraphLocal", () => {
+describe("261-node catalogue parity", () => {
   it("catalog has exactly 261 entries", () => { expect((buildCatalog() as any).length).toBe(261); });
   it("catalog kinds are unique (261 unique)", () => { expect(new Set(catalogKinds()).size).toBe(261); });
   it("does not include the removed freecad.sync node", () => { expect(catalogKinds()).not.toContain("freecad.sync"); });
   it("all acoustics-odeon node kinds are in the catalog", () => { const cat = new Set(catalogKinds()); [...ACOUSTICS_ODEON_NODE_KINDS].forEach((k) => expect(cat.has(String(k))).toBe(true)); });
-  it("all acoustics-odeon node kinds are in V9_NODE_KINDS", () => { [...ACOUSTICS_ODEON_NODE_KINDS].forEach((k) => expect(includesKind(V9_NODE_KINDS, String(k))).toBe(true)); });
   it("acoustics-odeon plugin defines exactly 4 node kinds", () => { expect((ACOUSTICS_ODEON_NODE_KINDS as any).length).toBe(4); });
-  it("evaluateV9Node returns non-null outputs for an acoustics kind", () => { const k = String([...ACOUSTICS_ODEON_NODE_KINDS][0]); const r = evalKind(k, {}); expect(r).not.toBeNull(); const o = outs(r); expect(o).not.toBeNull(); expect(typeof o).toBe("object"); });
-  it("evaluateV9Node returns non-null outputs for a V9 kind", () => { const list = v9List(); const k = list.find((x) => normKind(x).includes("slider")) ?? String([...ACOUSTICS_ODEON_NODE_KINDS][0] ?? list[0] ?? ""); const r = evalKind(k, {}); expect(r).not.toBeNull(); expect(outs(r)).not.toBeNull(); });
-  it("evaluateGraphLocal on the showcase graph reports 0 errors", () => { const g: any = unwrapGraph(getShowcaseBlueprint("concert_hall_acoustics")); const r = evalLocal(g); expect(r).not.toBeNull(); expect(localErrors(r)).toHaveLength(0); });
 });
 
 describe("15th Showcase ShowcaseConcertHallAcoustics", () => {
   const show = () => unwrapGraph(getShowcaseBlueprint("concert_hall_acoustics"));
   it("getShowcaseBlueprint returns the named showcase graph", () => { const g: any = show(); expect(g.name).toBe("showcase_v9_concert_hall_acoustics"); expect(g.nodes.length).toBeGreaterThan(0); });
   it("showcase builder graph uses acoustics-odeon kinds", () => { const g: any = unwrapGraph(buildConcertHallAcousticsShowcase()); const kinds = new Set((g.nodes ?? []).map((n: any) => normKind(n.kind))); const hit = [...ACOUSTICS_ODEON_NODE_KINDS].some((k) => kinds.has(normKind(k))); expect(hit).toBe(true); expect(g.nodes.length).toBeGreaterThan(0); });
-  it("showcase graph evaluates cleanly with 0 errors", () => { const r = evalLocal(show()); expect(r).not.toBeNull(); expect(localErrors(r)).toHaveLength(0); });
-  it("ConcertHallShell node produces a mesh", () => { const g: any = show(); const node = findNode(g, ["concerthallshell", "concerthall", "shell"]); expect(node).toBeTruthy(); const out = outputForNode(g, node); const mesh = findMesh(out?.mesh ?? out); expect(mesh).toBeTruthy(); expect(meshPos(mesh).length).toBeGreaterThan(0); });
-  it("ConcertHallC80Heatmap preserves vertexColors and viridis palette", () => { const res = evaluateGraphLocal(show()); const hm = res.meshes.find((m) => m.name === "ConcertHallC80Heatmap"); expect(hm).toBeTruthy(); expect(hm!.positions.length).toBeGreaterThan(0); expect(hm!.vertexColors?.length).toBe(hm!.positions.length); expect(hm!.heatmapMeta?.palette).toBe("viridis"); });
-  it("AcousticRays node produces ray curves", () => { const res = evaluateGraphLocal(show()); expect(res.curves.length).toBeGreaterThanOrEqual(4); });
+  it("reopens the authored showcase and reports the recorded exact gateway refusal without fake geometry", async () => {
+    const graph = getShowcaseBlueprint("concert_hall_acoustics");
+    const saved = deserializeTomo3DProject(serializeTomo3DProjectStrict({name:graph.name,blueprint:graph}));
+    if (!saved.ok) throw Error("Showcase graph did not reopen");
+    expect(saved.project.blueprint).toEqual(graph);
+    expect(saved.project.blueprint.nodes.find(n=>n.id==="hall")?.kind).toBe("solid.concert_hall_shell");
+    expect(saved.project.blueprint.wires).toEqual(expect.arrayContaining([
+      expect.objectContaining({from_node:"hall",from_pin:"geometry",to_node:"hall_color",to_pin:"geometry"}),
+      expect.objectContaining({from_node:"hall",from_pin:"heatmap",to_node:"hall_heatmap_color",to_pin:"geometry"}),
+      expect.objectContaining({from_node:"hall",from_pin:"rays",to_pin:"curve"}),
+    ]));
+    // Replay the relevant catalogue rows and refusal observed at the #794 Rust
+    // WASM endpoint. This verifies the frontend contract, not exact solver support.
+    const message = "Blueprint node hall_pbr: unsupported exact solid node material.pbr";
+    const evaluate = createExactBlueprintEvaluatorV2({
+      catalog: async () => JSON.stringify({"solid.concert_hall_shell":["geometry","heatmap"],
+        "transform.set_color":["geometry"],"material.pbr":["geometry"]}),
+      evaluate: async (raw) => {
+        const request = JSON.parse(raw);
+        expect(request.graph).toEqual(saved.project.blueprint);
+        expect(request.outputs.map((p:{node:string;port:string})=>[p.node,p.port]))
+          .toEqual([["hall_pbr","geometry"],["hall_heatmap_pbr","geometry"]]);
+        return JSON.stringify({ok:false,error:{code:"blueprintRejected",message}});
+      },
+    });
+    expect(await evaluate(saved.project.blueprint)).toMatchObject({
+      meshes:[],curves:[],diagnostics:[{severity:"error",message}],exactBlueprint:{complete:false,pins:[]},
+    });
+  });
 });
 
 describe("Frontend Wiring via ?raw", () => {

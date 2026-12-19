@@ -1,8 +1,7 @@
 import { describe, expect, it } from "vitest";
-import { evaluateGraphLocal } from "../core/blueprint/localEval";
-import { dotPt, lengthPt, subPt, toVec3, type Pt } from "../core/geometry/math";
+import { dotPt, lengthPt, type Pt } from "../core/geometry/math";
 import { smoothSectionLoft } from "../core/geometry/smoothSectionLoft";
-import type { PinValue } from "../types/blueprint";
+import { persistedCurveGraph } from "./fixtures/curveBlueprintContracts";
 
 function rings(count = 72) {
   return [7,13,8,12].map((r,i) => Array.from({length:count}, (_,j): Pt => {
@@ -12,20 +11,8 @@ function rings(count = 72) {
 }
 
 describe("Blueprint #1: four closed profiles", () => {
-  it("compares the actual ruled evaluator against one indexed, non-linear display loft", () => {
+  it("keeps the independently testable indexed non-linear display loft", () => {
     const rows = rings();
-    const params: Record<string,PinValue> = {cap:{kind:"Bool",value:false}};
-    rows.forEach((row,i) => {
-      params["abcd"[i]]={kind:"Curve",value:{kind:"Polyline",closed:true,points:row.map(toVec3)}};
-    });
-    const {meshes} = evaluateGraphLocal({name:"four rings",description:"",version:"1.0",wires:[],
-      nodes:[{id:"L",kind:"solid.loft_sections",position:[0,0],params}]});
-    const ruled = meshes[0];
-    expect(ruled.positions).toHaveLength(72*3*6);
-    expect(new Set(ruled.positions.map(p=>p.join(","))).size).toBe(288);
-    const normals = ruled.normals.filter((_,i)=>lengthPt(subPt(ruled.positions[i],rows[1][0]))<1e-9);
-    const jump = Math.acos(Math.min(...normals.flatMap(a=>normals.map(b=>dotPt(a,b)))))*180/Math.PI;
-    expect(jump).toBeGreaterThan(30);
     const surface = smoothSectionLoft(rows);
     const mesh = surface.mesh(2,8);
     expect(mesh.positions).toHaveLength(144*25);
@@ -33,8 +20,7 @@ describe("Blueprint #1: four closed profiles", () => {
     expect(mesh.indices).toHaveLength(144*24*6);
     expect(mesh.positions[8*144]).toEqual(rows[1][0]);
     expect(mesh.positions[4*144][0]).not.toBeCloseTo((rows[0][0][0]+rows[1][0][0])/2,3);
-    console.log({ruledVertices:ruled.positions.length, normalsAtJoint:normals.length, jumpDegrees:jump,
-      smoothVertices:mesh.positions.length, smoothTriangles:mesh.indices.length/3});
+
   });
   it("shares UV points and analytic normals across seam and height spans at both resolutions",()=>{
     const s=smoothSectionLoft(rings());
@@ -65,19 +51,17 @@ describe("Blueprint #1: four closed profiles", () => {
   });
 });
 
-describe("Web Loft Sections opt-in",()=>{
-  function run(rows:Pt[][],options:Record<string,PinValue>={}, viewport=true) {
-    const params:Record<string,PinValue>={smooth:{kind:"Bool",value:true},...options};
-    rows.forEach((r,i)=>{params["abcd"[i]]={kind:"Curve",value:{kind:"Polyline",closed:true,points:r.map(toVec3)}};});
-    const source={version:"1.0",name:"web",description:"",
-      wires:viewport?[{id:"out",from_node:"source",from_pin:"geometry",to_node:"vp",to_pin:"geometry"}]:[],
-      nodes:[{id:"source",kind:"solid.loft_sections",params,position:[0,0]},
-        ...(viewport?[{id:"vp",kind:"output.viewport",params:{},position:[360,0]}]:[])]};
-    return evaluateGraphLocal(JSON.parse(JSON.stringify(source)));
-  }
+describe("Stand-alone Hermite mesh helper (not a Rust Blueprint output)",()=>{
+  it("retains the original four closed graph sections and Smooth opt-in",()=>{
+    const graph=persistedCurveGraph("smoothLoft"),p=graph.nodes[0].params;
+    expect(graph.wires[0]).toMatchObject({from_node:"source",from_pin:"geometry",to_node:"vp"});
+    expect(p.smooth).toEqual({kind:"Bool",value:true});
+    expect(p.cap).toEqual({kind:"Bool",value:true});
+    for(const key of ["a","b","c","d"])expect(p[key]).toMatchObject({kind:"Curve",value:{closed:true}});
+  });
   it("rebuilds the same four rings as a capped, edge-paired mesh with hard rims",()=>{
     const rows=rings();
-    const m=run(rows).meshes[0];
+    const m=smoothSectionLoft(rows).mesh(2,8,true);
     expect(m.positions).toHaveLength(3600+2*145);
     expect(m.normals).toHaveLength(m.positions.length);
     expect(m.normals[3600][2]).toBeCloseTo(-1);
@@ -94,19 +78,18 @@ describe("Web Loft Sections opt-in",()=>{
     }
     expect([...edges.values()].every(v=>v.length===2 && v[0]+v[1]===0)).toBe(true);
     rows[1][0][0]+=1;
-    const updated=run(rows,{cap:{kind:"Bool",value:false},span_steps:{kind:"Int",value:4}}).meshes[0];
+    const updated=smoothSectionLoft(rows).mesh(2,4,false);
     expect(updated.positions).toHaveLength(144*13);
     expect(updated.positions[144*4]).toEqual(rows[1][0]);
     expect(updated.positions[144*4][0]-m.positions[144*8][0]).toBe(1);
   });
   it("exposes intentional crease columns and rejects misaligned profiles without a ruled fallback",()=>{
     const rows=rings(4);
-    const m=run(rows,{crease_columns:{kind:"String",value:"0,1, 2，3"},cap:{kind:"Bool",value:false}}).meshes[0];
+    const markedColumns="0,1, 2，3".split(/[,，]/).map(Number);
+    const m=smoothSectionLoft(rows,markedColumns).mesh(2,8,false);
     expect(m.positions[8]).toEqual(m.positions[0]);
     expect(dotPt(m.normals[8],m.normals[0])).toBeLessThan(0.5);
     rows[1].pop();
-    const result=run(rows,{},false);
-    expect(result.meshes).toHaveLength(0);
-    expect(JSON.stringify(result.diagnostics)).toMatch(/aligned/);
+    expect(()=>smoothSectionLoft(rows,markedColumns)).toThrow(/aligned/);
   });
 });

@@ -1,4 +1,5 @@
 import {expect,it} from "vitest";
+import {BOOLEAN_OPS} from "../app/constants";
 // @ts-expect-error -- Vite ?raw import
 import app from "../App.tsx?raw";
 // @ts-expect-error -- Vite ?raw import
@@ -14,6 +15,8 @@ it("does not publish triangle boolean/Join results from the application command 
  expect(app.slice(guard,legacy)).toContain("requires two exact Rust solids");
 });
 it("keeps curve Join and exact-session routing, including the stable selection readback",()=>{
+ expect(BOOLEAN_OPS.BooleanUnion).toBe("Union");
+ expect(BOOLEAN_OPS.MeshBooleanUnion).toBeUndefined();
  expect(app).toContain("joinOpenLines(sceneCurvesRef.current, curves, ids)");
  expect(app).toContain("await executeExactAppCommandV2(exactV2,exactEligible,name,raw");
  expect(app).toContain("()=>selectionV2.current");
