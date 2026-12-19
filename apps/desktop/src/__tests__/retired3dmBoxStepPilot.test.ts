@@ -4,7 +4,7 @@ import app from "../App.tsx?raw";
 // @ts-expect-error -- Vite ?raw import
 import exactApp from "../app/exactAppSessionV2.ts?raw";
 // @ts-expect-error -- Vite ?raw import
-import legacyRequest from "../app/rhino/exactRequest.ts?raw";
+import legacyRequest from "../app/rhino/useWallPreview.tsx?raw";
 
 describe("retired native Box and STEP dev pilots", () => {
   it("keeps the canonical product entries and no longer dispatches the native Box / ExactExportSTEP experiments", () => {

@@ -1,34 +1,46 @@
-import { expect, it, vi } from "vitest";
+import { describe, expect, it, vi } from "vitest";
+import { createElement } from "react";
+import { renderToStaticMarkup } from "react-dom/server";
+import { ExactDocumentRegistry } from "./exactDocument";
 import { makeBox } from "../../core/geometry/meshBuilders";
 import { addPt, rotateZPt, toPt, toVec3, type Pt } from "../../core/geometry/math";
 import { hasClosedTriangleShell } from "../../core/meshVolumeGate";
 import { triangleMetrics } from "../../core/geometry/triangleMetrics";
-import { createExactRequests, type Display, type ExactScope } from "./exactRequest";
+import { createWallPreviewRequests, legacyExactAuthoringNotice, previewSlot, renderWallPreviewPanel, type Display, type ExactScope } from "./useWallPreview";
 
-function fixture() {
-  const box = { ...makeBox(.2, 6, 3.3, {x:.1,y:0,z:1.65}), layer:"L", id:"wall" };
-  const state: ExactScope = {
-    session:{}, revision:1, registry:null, mode:"extend", face:null,
-    meshes:[box, { ...box, id:"other", positions:box.positions.map(([x,y,z]) => [x+10,y,z]) }],
-    curves:[{ id:"window", layer:"L", kind:"Polyline", closed:true,
-      points:[[1,.9],[2,.9],[2,2.1],[1,2.1]].map(([y,z]) => ({x:.2,y,z})) }],
-    selection:["wall"], curveSelection:["window"], layers:[{name:"L",color:[0,0,0]}], activeLayer:"L",
-    hidden:[], locked:[], deleted:[], hiddenCurves:[], lockedCurves:[], busy:false, mixed:false, extras:false,
+/** Keep the same authored wall/opening and owner lifecycle in both
+ * ordinary-neighbour and independent-layer scenarios. Each test gets a
+ * fresh scope, slot, inside/preview ownership and mutable layer records. */
+function fixture(options:{crossLayer?:boolean; cut?:boolean}={}){
+  const {crossLayer=false,cut=false}=options;
+  const layer=crossLayer?"Architecture":"L", curveLayer=crossLayer?"Default":"L";
+  const box={...makeBox(.2,6,3.3,{x:.1,y:0,z:1.65}),layer,id:"wall"};
+  const state:ExactScope={
+    session:{},revision:1,registry:null,mode:"extend",face:null,
+    meshes:crossLayer?[box]:[box,{...box,id:"other",positions:box.positions.map(([x,y,z])=>[x+10,y,z])}],
+    curves:[{id:"window",layer:curveLayer,kind:"Polyline",closed:true,
+      points:[[1,.9],[2,.9],[2,2.1],[1,2.1]].map(([y,z])=>({x:.2,y,z}))}],
+    selection:cut?[]:["wall"],curveSelection:["window"],
+    layers:(crossLayer?["Default","Architecture"]:["L"]).map(name=>({name,color:[0,0,0]})),
+    activeLayer:curveLayer,hidden:[],locked:[],deleted:[],hiddenCurves:[],lockedCurves:[],
+    busy:false,mixed:false,extras:false,
   };
-  const lease = { marker:0, previewMeshes: [] as ExactScope["meshes"], protectedIds:new Set<string>() };
-  const wall = { read:()=>({...state, ...lease, isStandalone:(id:string)=>!lease.protectedIds.has(id)}), busy:vi.fn(()=>false), zh:false, commit:vi.fn() };
-  const host = { read:()=>state, commit:vi.fn(), log:vi.fn(), wall };
-  let panel: Display = null;
-  const slot = createExactRequests(d => { panel=d; });
-  return { state, host, wall, slot, lease, screen:()=>panel };
+  const lease={marker:0,previewMeshes:[] as ExactScope["meshes"],protectedIds:new Set<string>()};
+  const wall={read:()=>({...state,...lease,isStandalone:(id:string)=>!lease.protectedIds.has(id)}),busy:vi.fn(()=>false),zh:false,commit:vi.fn()};
+  const host={read:()=>state,commit:vi.fn(),log:vi.fn(),wall};
+  let panel:Display=null;
+  const slot=createWallPreviewRequests(d=>{panel=d;});
+  const render=()=>renderToStaticMarkup(createElement("div",null,renderWallPreviewPanel(panel,slot,false)));
+  return {state,host,wall,slot,lease,screen:()=>panel,render};
 }
 
 it("previews a wall patch only, without staging a registry, replacing neighbours or consuming the curve", () => {
-  const {slot, state, host, wall, screen} = fixture();
+  const {slot, state, host, wall, screen, render} = fixture();
   const before = structuredClone(state);
   slot.dispatch("_MakeHole",host);
   const {ticket, candidate} = screen()!;
   expect(ticket.label).toBe("MakeHole");
+  expect(render()).toContain('data-exact-preview="ready"');
   const meshes = candidate!.patch.sceneMeshes;
   expect(meshes[0]).toMatchObject({id:"wall", indices:expect.any(Array)});
   expect(meshes[0].indices).toHaveLength(96);
@@ -39,6 +51,7 @@ it("previews a wall patch only, without staging a registry, replacing neighbours
   slot.confirm(ticket);
   slot.confirm(ticket);
   expect(screen()).toBeNull();
+  expect(render()).not.toContain("MakeHole");
   expect(wall.commit).toHaveBeenCalledTimes(1);
   expect(wall.commit.mock.calls[0][0]).toEqual({sceneMeshes:meshes,selectedMeshIds:["wall"],selectedCurveIds:[]});
   expect(wall.commit.mock.calls[0][0].sceneMeshes).toBe(meshes);
@@ -329,3 +342,225 @@ it.each(["off-face","skewed-loop","bow-tie","touches-perimeter","sheared-box","t
     expect(wall.commit).not.toHaveBeenCalled();
   },
 );
+
+describe('ordinary wall and profile layer ownership',()=>{
+  function layerFixture(cut:boolean){
+    const f=fixture({crossLayer:true,cut});
+    const preview=()=>{
+      if(cut)f.slot.wallCut(f.wall,f.host.log)?.begin()?.release(-.21);
+      else f.slot.dispatch("MakeHole",f.host);
+      return f.screen();
+    };
+    return {...f,preview};
+  }
+
+  for (const cut of [false,true]) {
+    const tool = cut ? "Cut" : "MakeHole";
+    it(tool+" preserves both original layers and IDs", () => {
+      const {state,wall,slot,preview} = layerFixture(cut);
+      const before = structuredClone(state);
+      const ready = preview()!;
+      expect(wall.commit).not.toHaveBeenCalled();
+      slot.confirm(ready.ticket);
+      expect(wall.commit).toHaveBeenCalledTimes(1);
+      const patch = wall.commit.mock.calls[0][0];
+      expect(patch.sceneMeshes[0]).toMatchObject({id:"wall",layer:"Architecture"});
+      expect(patch.sceneMeshes[0].indices).toHaveLength(96);
+      expect(patch).not.toHaveProperty("sceneCurves");
+      expect(patch).not.toHaveProperty("layers");
+      expect(state).toEqual(before);
+    });
+
+    it(tool+" rechecks either layer on Confirm even if the mask changes in place", () => {
+      for (const k of [0,1]) for (const reason of ["missing","duplicate","layerLocked","layerHidden"] as const) {
+        const {state,wall,slot,preview} = layerFixture(cut);
+        const ready = preview()!;
+        if (reason === "missing") state.layers.splice(k,1);
+        else if (reason === "duplicate") state.layers.push({...state.layers[k]});
+        else state.layers[k][reason] = {meshIds:[],curveIds:[]};
+        slot.confirm(ready.ticket);
+        expect(preview()).toBeNull();
+        expect(wall.commit).not.toHaveBeenCalled();
+      }
+    });
+  }
+});
+
+
+describe("retired aliases against an archived exact owner",()=>{
+  function legacyArchiveFixture() {
+    const mesh = {...makeBox(1,2,3,{x:0,y:0,z:0}),id:"b",layer:"L"};
+    const registry = ExactDocumentRegistry.from([{
+      shellId:"b",volume:6,triangleFaceIds:Array(12).fill("b/face/z+"),
+      archive:{version:2,unit:"m",body:{local:{shellId:"b",solid:{}},
+        placement:{origin:[0,0,0],xAxis:[1,0,0],yAxis:[0,1,0],zAxis:[0,0,1]}}},
+    }]);
+    const state:ExactScope={session:{},revision:0,mode:"extend",registry,meshes:[mesh],curves:[],
+      selection:["b"],curveSelection:[],face:null,layers:[{name:"L",color:[0,0,0]}],activeLayer:"L",
+      hidden:[],locked:[],deleted:[],hiddenCurves:[],lockedCurves:[],busy:false,mixed:false,extras:false};
+    const host={read:vi.fn(()=>state),commit:vi.fn(),log:vi.fn()};
+    const show=vi.fn<(d:Display)=>void>();
+    return {host,show,request:createWallPreviewRequests(show),state,mesh,registry};
+  }
+
+  it.each([
+    ["ExactBox 4 3 2 Origin=15,0,0 Yaw=90","Use Box"],
+    ["_ExactMove 1 2 3 Preview","Use Move"],
+    ["-ExactExtrude 0.2 Front Hole","ExtrudeContour"],
+    ["ExactExtrude 0.2 CPlane","ExtrudeContour"],
+    ["ExactExtrude 0.2 Pair","ExtrudeContour"],
+    ["!ExactResize 1 Preview","OffsetFace"],
+    ["_ExactOpenRect","CutOpening"],
+    ["ExactSplitThickness","use Split"],
+  ])("refuses retired %s without consulting or mutating a loaded legacy owner",async(command,hint)=>{
+    const {host,show,request,state,mesh,registry}=legacyArchiveFixture();
+    await request.dispatch(command,host);
+    expect(host.log).toHaveBeenCalledTimes(1);
+    expect(host.log).toHaveBeenCalledWith("error",expect.stringContaining(hint));
+    expect(host.read).not.toHaveBeenCalled();
+    expect(host.commit).not.toHaveBeenCalled();
+    expect(show).not.toHaveBeenCalled();
+    expect(state.registry).toBe(registry);
+    expect(state.meshes[0]).toBe(mesh);
+  });
+
+  it.each(["Box","Move","ExtrudeContour","PushPull","Cap","MakeHole","Undo","Save"])(
+    "does not intercept supported tool %s as a retired alias",command=>{
+      expect(legacyExactAuthoringNotice(command)).toBeUndefined();
+    },
+  );
+});
+
+describe("wall preview lease and React projection",()=>{
+  it("consumes the same opaque result exactly once; revoked buttons cannot commit newer work",()=>{
+    const publish=vi.fn(), show=vi.fn();
+    const slot=previewSlot(show);
+    const result={} as Parameters<ReturnType<typeof slot.start>["ready"]>[0];
+    const old=slot.start(()=>true,publish), oldTicket=show.mock.calls[0]![0].ticket;
+    const replacement=slot.start(()=>true,publish), ticket=show.mock.calls[1]![0].ticket;
+    old.ready(result);
+    expect(old.dismiss()).toBe(false);
+    replacement.ready(result);
+    slot.confirm(oldTicket);
+    expect(publish).not.toHaveBeenCalled();
+    slot.confirm(ticket);
+    slot.confirm(ticket);
+    expect(publish).toHaveBeenCalledTimes(1);
+    expect(publish.mock.calls[0]![0]).toBe(result);
+  });
+
+  it("rejects late work, invalidated preview and changed owner at confirmation",()=>{
+    const publish=vi.fn(),show=vi.fn(),slot=previewSlot(show);
+    const result={} as Parameters<ReturnType<typeof slot.start>["ready"]>[0];
+    let current=true;
+    const pending=slot.start(()=>current,publish);
+    slot.cancel();
+    pending.ready(result);
+    expect(show).toHaveBeenLastCalledWith(null);
+    for(const invalidate of [true,false]){
+      current=true;
+      slot.start(()=>current,publish).ready(result);
+      const ticket=show.mock.calls[show.mock.calls.length-1]![0].ticket;
+      current=false;
+      if(invalidate)slot.invalidate();
+      slot.confirm(ticket);
+      expect(show).toHaveBeenLastCalledWith(null);
+      expect(publish).not.toHaveBeenCalled();
+    }
+  });
+
+  it("grants only the newest direct request one publication, in either response order",()=>{
+    for(const newerFirst of [false,true]){
+      const publish=vi.fn(),show=vi.fn(),slot=previewSlot(show);
+      const a=slot.start(()=>true,publish,"direct"), b=slot.start(()=>true,publish,"direct");
+      const old={} as Parameters<typeof a.ready>[0], next={} as typeof old;
+      if(newerFirst) b.ready(next);
+      a.ready(old);
+      expect(a.dismiss()).toBe(false);
+      b.ready(next);
+      b.ready(next);
+      expect(publish).toHaveBeenCalledTimes(1);
+      expect(publish.mock.calls[0]![0]).toBe(next);
+      expect(show.mock.calls.every(([value])=>value===null)).toBe(true);
+      expect(slot.cancel()).toBe(false);
+    }
+  });
+
+  it("revokes direct work on Esc, stale selection, or a newer preview and vice versa",()=>{
+    const publish=vi.fn(),show=vi.fn(),slot=previewSlot(show);
+    const result={} as Parameters<ReturnType<typeof slot.start>["ready"]>[0];
+    const cancelled=slot.start(()=>true,publish,"direct");
+    slot.cancel(); cancelled.ready(result);
+    let valid=true;
+    const stale=slot.start(()=>valid,publish,"direct");
+    valid=false; stale.ready(result);
+    const direct=slot.start(()=>true,publish,"direct");
+    const preview=slot.start(()=>true,publish,"preview");
+    direct.ready(result); preview.ready(result);
+    const ticket=show.mock.calls[show.mock.calls.length-1]![0].ticket;
+    const replacement=slot.start(()=>true,publish,"direct");
+    slot.confirm(ticket);
+    expect(publish).not.toHaveBeenCalled();
+    replacement.ready(result);
+    expect(publish).toHaveBeenCalledTimes(1);
+  });
+
+  it("keeps a throwing direct publication distinguishable from a superseded reply",()=>{
+    const slot=previewSlot(vi.fn());
+    const publish=vi.fn(()=>{throw Error("commit failed");});
+    const request=slot.start(()=>true,publish,"direct");
+    const result={} as Parameters<typeof request.ready>[0];
+    expect(()=>request.ready(result)).toThrow("commit failed");
+    expect(request.dismiss()).toBe(true);
+    request.ready(result);
+    expect(publish).toHaveBeenCalledTimes(1);
+  });
+
+  it("holds the save guard through worker confirmation, even when the panel is invalidated", async()=>{
+    const show=vi.fn(), slot=previewSlot(show);
+    let valid=true, finish!:()=>void;
+    const worker=new Promise<void>(resolve=>{finish=resolve;});
+    const preview=slot.start(()=>valid,vi.fn());
+    const ticket=show.mock.calls[0]![0].ticket;
+    preview.ready({message:"ready",patch:{sceneMeshes:[]},confirm:()=>worker});
+    expect(slot.isSubmitting()).toBe(false);
+    slot.confirm(ticket);
+    expect(slot.isSubmitting()).toBe(true);
+    valid=false;slot.invalidate();
+    expect(show).toHaveBeenLastCalledWith(expect.objectContaining({confirming:true}));
+    slot.cancel(ticket);
+    expect(slot.isSubmitting()).toBe(true);
+    finish();await worker;
+    expect(slot.isSubmitting()).toBe(false);
+  });
+
+  it("releases the save guard when the asynchronous confirmation rejects",async()=>{
+    const show=vi.fn(), slot=previewSlot(show);
+    let reject!:(e:Error)=>void;
+    const worker=new Promise<void>((_,r)=>{reject=r;});
+    const preview=slot.start(()=>true,vi.fn());
+    preview.ready({message:"ready",patch:{sceneMeshes:[]},confirm:()=>worker});
+    slot.confirm(show.mock.calls[0]![0].ticket);
+    expect(slot.isSubmitting()).toBe(true);
+    reject(Error("cancelled"));await worker.catch(()=>{});
+    expect(slot.isSubmitting()).toBe(false);
+  });
+
+
+  it("projects lease pending, readiness and drag/cancel state to the React panel",()=>{
+    let visible:Display=null;
+    const slot=previewSlot(d=>{visible=d;});
+    const render=()=>renderToStaticMarkup(createElement("div",null,renderWallPreviewPanel(visible,slot,false)));
+    const request=slot.start(()=>true,vi.fn(),"preview","MakeHole");
+    expect(render()).toContain('data-exact-preview="pending"');
+    expect(render()).toContain('disabled=""');
+    request.ready({message:"Opening preview",patch:{sceneMeshes:[]}});
+    expect(render()).toContain('data-exact-preview="ready"');
+    expect(render()).toContain('Opening preview');
+    expect(slot.cancel(undefined,"MakeHole")).toBe(true);
+    expect(render()).not.toContain('MakeHole');
+    const drag=slot.start(()=>true,vi.fn(),"drag","MakeHole");
+    drag.drag([]);
+    expect(render()).not.toContain('MakeHole');
+  });
+});

@@ -6,13 +6,24 @@ import { findOptString } from "../sceneHelpers";
 const aliases=["Dist","D","Value","Distance"];
 const distanceKeys=new Set(aliases.map(s=>s.toLowerCase()));
 
-export function readPushPullInput(command:ParsedCommand,units:RhinoUnitSystem,defaultExtrude:boolean) {
+/** Parse the authored mode and distance once, before applying the two owner
+ * policies. A catalog placeholder only sets a default, never a write intent. */
+function readAuthoredPushPull(command:ParsedCommand,units:RhinoUnitSystem) {
   const supplied=command.explicitOptions ?? resolveCommandInput("PushPull "+command.rawArgs)?.explicitOptions;
-  const hasDistance=supplied && [...supplied].some(key=>distanceKeys.has(key.toLowerCase()));
-  const mode=findOptString(command.options,["Mode"]);
-  const extrude=mode && /(?:^|[\s(])mode\s*=/i.test(command.rawArgs) ? !/(extend|move)/i.test(mode) : defaultExtrude;
+  const hasDistance=!!supplied && [...supplied].some(key=>distanceKeys.has(key.toLowerCase()));
+  const hasMode=/(?:^|[\s(])mode\s*=/i.test(command.rawArgs);
+  return {
+    hasDistance,
+    distance:hasDistance ? parseModelLength(findOptString(command.options,aliases) ?? "",units) : null,
+    hasMode,
+    mode:hasMode ? findOptString(command.options,["Mode"]) : undefined,
+  };
+}
+
+export function readPushPullInput(command:ParsedCommand,units:RhinoUnitSystem,defaultExtrude:boolean) {
+  const {hasDistance,distance,mode}=readAuthoredPushPull(command,units);
+  const extrude=mode ? !/(extend|move)/i.test(mode) : defaultExtrude;
   if (!hasDistance) return {kind:"prompt" as const,extrude};
-  const distance=parseModelLength(findOptString(command.options,aliases) ?? "",units);
   return distance ? {kind:"ready" as const,distance,extrude} : {kind:"invalid" as const};
 }
 

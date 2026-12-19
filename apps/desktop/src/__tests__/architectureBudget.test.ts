@@ -12,8 +12,6 @@ import subdKeySource from "../core/geometry/subdKey.ts?raw";
 // @ts-expect-error -- Vite ?raw import
 import invertSubObjectsSource from "../app/invertSubObjects.ts?raw";
 // @ts-expect-error -- Vite ?raw import
-import guardedEdgePickSource from "../app/rhino/guardedEdgePick.ts?raw";
-// @ts-expect-error -- Vite ?raw import
 import moveSubDGuardedSource from "../app/rhino/moveSubDGuarded.ts?raw";
 // @ts-expect-error -- Vite ?raw import
 import stageInsertRingSource from "../app/stageInsertRing.ts?raw";
@@ -63,6 +61,39 @@ describe("TOMO3D Architecture Surgery Wave 1 budgets", () => {
       "app/rhino/lazyCanonicalAuthoring.ts",
       "app/rhino/sketchRectangleExactPullScaffold.ts",
       "app/rhino/sketchRectanglePullEnrollment.ts",
+      "app/rhino/exactOpening.ts",
+      "app/rhino/exactPair.ts",
+      "app/rhino/exactRect.ts",
+      "app/rhino/exactSplit.ts",
+      "app/rhino/canonicalPushPullInput.ts",
+      "app/rhino/capStraightEnds.ts",
+      "app/rhino/capWithTranslatedFallback.ts",
+      "app/rhino/wallCut.ts",
+      "app/rhino/trimMesh.ts",
+      "app/rhino/prismHole.ts",
+      "app/rhino/joinOpenLines.ts",
+      "app/rhino/explodeOrdinaryCurves.ts",
+      "app/rhino/resizeLease.ts",
+      "app/rhino/latestDrag.ts",
+      "app/rhino/sketchExactBoxPull.ts",
+      "app/rhino/sketchPullExactBindings.ts",
+      "app/rhino/curveExtrudeSelection.ts",
+      "app/rhino/preselectedLineLength.ts",
+      "app/rhino/cplaneProfile.ts",
+      "app/rhino/frontProfile.ts",
+      "app/rhino/prismProfile.ts",
+      "app/rhino/sketchRectanglePlaneBirth.ts",
+      "app/rhino/sketchPullOwner.ts",
+      "app/rhino/guardedEdgePick.ts",
+      "app/rhino/capTranslatedShell.ts",
+      "app/rhino/prismArchive.ts",
+      "app/rhino/faceCopyEdit.ts",
+      "app/rhino/canonicalBoxInput.ts",
+      "app/rhino/selectedCurveInput.ts",
+      "app/rhino/useExactPreview.tsx",
+      "app/rhino/exactRequest.ts",
+      "app/rhino/exactTargets.ts",
+      "app/rhino/sketchRectangleRegionTool.ts",
       "core/blueprint/localEval.ts",
       "core/blueprint/v9Eval.ts",
       "core/geometry/meshCsg.ts",
@@ -77,10 +108,10 @@ describe("TOMO3D Architecture Surgery Wave 1 budgets", () => {
     }
   });
 
-  it("ratchets the remaining Rhino module count toward the P4 ceiling", () => {
+  it("locks the P4 Rhino folder ceiling", () => {
     const prefix = decodeURIComponent(new URL("../app/rhino/", import.meta.url).pathname)
       .replace(/^\/(?=[a-z]:\/)/i, "");
-    expect(ts.sys.readDirectory(prefix).length).toBeLessThanOrEqual(114);
+    expect(ts.sys.readDirectory(prefix).length).toBeLessThanOrEqual(40);
   });
 
   it("keeps App.tsx and Viewport3D.tsx within line ceilings", () => {
@@ -104,6 +135,7 @@ describe("TOMO3D Architecture Surgery Wave 1 budgets", () => {
       "./app/subdRegionSession",
       "./app/subdChainSession",
       "./app/invertSubObjects",
+      "./app/rhino/moveSubDGuarded",
       "./core/referenceImage",
       "./core/projectIO",
       "./core/sketchRectangleProject",
@@ -132,7 +164,6 @@ describe("TOMO3D Architecture Surgery Wave 1 budgets", () => {
     const leaves: Array<[string, string]> = [
       ["core/geometry/subdKey.ts", subdKeySource],
       ["app/invertSubObjects.ts", invertSubObjectsSource],
-      ["app/rhino/guardedEdgePick.ts", guardedEdgePickSource],
       ["app/rhino/moveSubDGuarded.ts", moveSubDGuardedSource],
       ["app/stageInsertRing.ts", stageInsertRingSource],
       ["app/subDExactLoop.ts", subDExactLoopSource],

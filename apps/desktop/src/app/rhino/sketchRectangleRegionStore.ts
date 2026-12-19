@@ -9,7 +9,19 @@ import {
   buildSketchRectangleMesh,decodeSketchRectangleOwners,encodeSketchRectangleOwners,sketchRectangleRegionAt,
   type SketchRectangleOwner,sketchRectangleOwnerFormat,
 } from "../sketchRectangleOwners";
-import type {RectangleRegionTarget,RectangleRegionToolHost} from "./sketchRectangleRegionTool";
+export interface RectangleRegionTarget<Owner> {
+  /** Immutable current authority object, not a newly built adapter record. */
+  owner: Owner;
+  meshId: string;
+  corners: readonly Vec3[];
+  inset?: number;
+  height?: number;
+  sourceRegionId: string;
+  centerRegionId?: string;
+  /** Set by the host from the same current mesh, layer and document revision. */
+  editable: boolean;
+}
+export type RectangleRegionEdit<Owner> = { operation: "offset" | "centerPull"; owner: Owner; meshId: string; inset: number; height: number; geometry: NonNullable<ReturnType<typeof rectangleInsetGeometry>> };
 
 type Scene=ReturnType<DocumentStore<unknown>["getSnapshot"]>;
 interface Host<E> {
@@ -83,7 +95,7 @@ export function createSketchRectangleRegionStore<E>(host:Host<E>) {
       corners:[pt(a),pt(b),pt(c),pt(d)],edgeIds:four(),
     }}},source,true);
   }
-  const commit:RectangleRegionToolHost<SketchRectangleOwner>["commit"]=edit=>{
+  const commit=(edit:RectangleRegionEdit<SketchRectangleOwner>)=>{
     const old=key(),p=pair(old.scene,edit.meshId);
     if(!p||p.owner!==edit.owner||!host.editable(p.mesh))return false;
     const points=p.owner.outer.boundary.corners.map(([x,y,z])=>({x,y,z}));

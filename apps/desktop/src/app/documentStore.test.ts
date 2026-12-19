@@ -3,7 +3,7 @@ import {makeBox} from "../core/geometry/meshBuilders";
 import {DocumentStore} from "./documentStore";
 import {createOpenGate} from "./projectOpen";
 import {ExactDocumentRegistry} from "./rhino/exactDocument";
-import type {ExactOwner} from "./rhino/prismArchive";
+import type {ExactOwner} from "./rhino/canonicalArchive";
 
 // Identity fixtures only. The production smoke exercises Rust geometry.
 const mesh=(id:string,z=1)=>({...makeBox(2,3,z,{x:0,y:0,z:z/2}),id,layer:"Default"});

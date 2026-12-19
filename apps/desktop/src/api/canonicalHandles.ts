@@ -1,5 +1,5 @@
 import type { CanonicalBody, CanonicalPlane } from "./canonicalKernel";
-import { checkExactBudget, MAX_EXACT_BODIES } from "../app/rhino/prismArchive";
+import { checkExactBudget, MAX_EXACT_BODIES } from "../app/rhino/canonicalArchive";
 import { graphId, readBytes } from "../app/rhino/canonicalArchive";
 
 export type HandleDocument = {

@@ -34,7 +34,7 @@ import { openVisibilityCounts,openVisibilityHint } from "./app/openVisibilityHin
 import { setLayerMask, trimLayerOwners } from "./app/layerMasks";
 import { selectedRenderMeshes } from "./app/selectedRender";
 import { prepareSelectedMove, selectedMoveLabel } from "./app/selectedMoveReceipt";
-import { singleExtrudeProfile } from "./app/rhino/curveExtrudeSelection";
+import { joinOpenLines, readPreselectedLineLength, singleExtrudeProfile, stageExplodedCurves } from "./app/rhino/ordinaryCurveEdits";
 import { copiedBlockPatch } from "./app/blockCopy";
 import { stageSeparateInsert } from "./app/memberInsert";
 import { stageBlockAppearance } from "./app/blockAppearance";
@@ -91,7 +91,6 @@ import {
 } from "lucide-react";
 /* Q-8B: keep index-*.js < 700 kB — the 3D viewport (and its Three.js scene
    code) is its own lazy chunk instead of weighing down the entry chunk. */
-declare const __CANONICAL_HANDLES__:boolean;
 declare const __CANONICAL_KERNEL__:boolean;
 
 
@@ -247,25 +246,19 @@ import {
 } from "./rhino/lazyGapFillLoader";
 import { isR610Command } from "./rhino/r610Names";
 import { captureMeshTargets } from "./app/rhino/meshTargets";
-import { beginFaceCopy } from "./app/rhino/faceCopyEdit";
 import { mixedSelName } from "./app/rhino/mixedSelName";
 import { runExactWorldFront } from "./app/rhino/exactWorldFront";
-import { canonicalPushPullInput } from "./app/rhino/canonicalPushPullInput";
-import { rhinoFaceEditOwner } from "./app/rhino/faceEditOwner";
-import { joinOpenLines } from "./app/rhino/joinOpenLines";
+import { rhinoFaceEditOwner, sketchPullOwner } from "./app/rhino/faceEditOwner";
 import { EMPTY_WALL_OBSTACLES, type WallScope } from "./app/rhino/wallHole";
-import { useExactPreview } from "./app/rhino/useExactPreview";
+import { legacyExactAuthoringNotice, useWallPreview } from "./app/rhino/useWallPreview";
 import { lockFacePlane } from "./rhino/facePlane";
 import { makeRectangleSurface } from "./core/geometry/rectangleSurface";
 import { makeCircleSurface } from "./core/geometry/circleSurface";
 import { createSketchRectangleRegionStore } from "./app/rhino/sketchRectangleRegionStore";
 import { createSketchRectanglePicker } from "./app/rhino/sketchRectanglePicker";
 import { createSketchRectangleDividerEditor } from "./app/sketchRectangleDividerEdit";
-import { captureFacePick, editableFaceSource, type PushPullEdit } from "./app/rhino/pushPullEdit";
+import { beginFaceCopy, captureFacePick, editableFaceSource, type PushPullEdit } from "./app/rhino/pushPullEdit";
 import { armSketchPushPull } from "./app/rhino/sketchPushPull";
-import { createSketchPullExactBindings } from "./app/rhino/sketchPullExactBindings";
-import { createSketchRectangleCPlaneRef } from "./app/rhino/sketchRectanglePlaneBirth";
-import { sketchPullOwner } from "./app/rhino/sketchPullOwner";
 import { MAX_OWNED_PENCIL_EDGES, planPencilClosure } from "./app/rhino/pencilStroke";
 import { createSuperLineAuthority, planSuperLineSplit, type SuperLineEdgeReceipt } from "./app/rhino/superLineSplit";
 import type { SketchPullHost } from "./viewport/sketchPullInput";
@@ -275,7 +268,6 @@ import { formatCoordinateTriple, formatMeasurement, parseModelLength } from "./c
    manager is lazy-loaded via dynamic import() below. */
 import type { LayerStateEntry, SavedLayerState } from "./rhino/layerStates";
 import { DocumentStore, type DocumentUndoScope } from "./app/documentStore";
-import { stageExplodedCurves } from "./app/rhino/explodeOrdinaryCurves";
 import { createOpenGate, readOpenFile, rustProjectProtected, type OpenProjectPayload, type OpenTicket } from "./app/projectOpen";
 /* Q-16B: type-only import (erased at build) — the runtime serializer is
    lazy-loaded via dynamic import() below so the entry chunk stays small. */
@@ -418,7 +410,7 @@ import {
 import { updateMeshIds } from "./viewport/selectionGesture";
 import type { SubDRegionSession } from "./app/subdRegionSession";
 import { blockMemberIndex } from "./core/projectRelations";
-import type { GuardedEdgePick } from "./app/rhino/guardedEdgePick";
+import type { GuardedEdgePick } from "./app/rhino/moveSubDGuarded";
 import type { SubDChainSession } from "./app/subdChainSession";
 import { dxfLayerScope } from "./app/dxfLayerScope";
 import { draftingVisibleGeometry } from "./app/draftingVisibility";
@@ -433,7 +425,6 @@ import {prepareExactBlueprintBakeV2,resolveExactBlueprintBakeTargetV2} from "./c
 import { useBlueprintRuntime } from "./app/useBlueprintRuntime";
 import { useRhinoOptions } from "./app/useRhinoOptions";
 import { createModelOptionsRef,optionsWithModelUnits,prepareModelOptionsUiChange } from "./app/modelUnits";
-import { readPreselectedLineLength } from "./app/rhino/preselectedLineLength";
 
 /* ------------------------------------------------------------------ */
 /* NamedView camera bookmarks (Rhino 9 `NamedView`)                    */
@@ -942,7 +933,7 @@ export default function App() {
   const lightNameSeqRef = useRef(0);
   const lastCurveRef = useRef<CurveData | null>(null);
   /* Wave R6-3a: CPlane stack, groups, blocks, RecordHistory parent→child links */
-  const cplaneRef = useMemo(()=>createSketchRectangleCPlaneRef(cplane),[]);
+  const cplaneRef = useRef(cplane);
   // The view mirrors the live plane. Commands and validated replacements write the ref.
   const cplaneStackRef = useRef<{ stack: CPlaneState[]; index: number }>({ stack: [cplane], index: 0 });
   const groupsRef = useRef<ObjectGroup[]>(groups);
@@ -1399,7 +1390,7 @@ export default function App() {
           log("error",chinese
             ?"这项操作未写入精确工程。可在当前窗口保存精确模型；如需导入普通几何，请使用另一个空白工程。"
             :"This operation did not change the exact project. Save the exact model here; to import ordinary geometry, use a separate blank project.");
-        } else log("error","Exact solids: use ExactResize on the picked face. Mesh changes are disabled.");
+        } else log("error","Exact solids: legacy exact solids are read-only. Mesh changes are disabled.");
       }
       return changed;
     },
@@ -2116,7 +2107,7 @@ export default function App() {
   }, []);
   const applySubObjectTransform = useCallback(
     (sub: SubObjectSelection, transform: (m: TriMeshData) => TriMeshData, label: string): boolean => {
-      if (exactRegistry.current) { log("error",label+": use ExactResize on the picked face."); return false; }
+      if (exactRegistry.current) { log("error",label+": legacy exact solids are read-only."); return false; }
       const source = allMeshesNow().find((m) => m.id === sub.meshId);
       if (!source) {
         log("error", `${label}: sub-object mesh “${sub.meshId}” no longer exists.`);
@@ -2142,8 +2133,8 @@ export default function App() {
     [allMeshesNow, bakeTransformed, commit, log],
   );
 
-  const {panel:exactPanel,drawing:exactDrawing, origins:previewOrigins, preview:exactPreviewScene, active:exactPreviewActive,
-    wallCut:prepareCut, beginNormal:beginExactNormal, dispatch:dispatchExact, cancel:exactPreviewCancel, isSubmitting:exactEditSubmitting}=useExactPreview(lang==="zh-CN");
+  const {panel:exactPanel,preview:exactPreviewScene, active:exactPreviewActive,
+    wallCut:prepareCut, dispatch:dispatchExact, cancel:exactPreviewCancel, isSubmitting:exactEditSubmitting}=useWallPreview(lang==="zh-CN");
   const pickedFace = useRef<ReturnType<typeof captureFacePick>>();
   const readExactGeometryExtras=useCallback(()=>!!(blocksRef.current.length||blockInstancesRef.current.length||
     groupsRef.current.length||subdCagesRef.current.size||historyLinksRef.current.size||(!resultRef.current?.exactBlueprint&&resultRef.current?.meshes.length)),[]);
@@ -2192,17 +2183,14 @@ export default function App() {
       !!resultRef.current?.meshes.some(m => m.id === id),
   }), []);
 
-  const startFaceEdit = useCallback((sub: SubObjectSelection, extrude: boolean, hit?: TriMeshData, normalArrow=false) => {
+  const startFaceEdit = useCallback((sub: SubObjectSelection, extrude: boolean, hit?: TriMeshData) => {
     try {
       const registry = exactRegistry.current;
       // Only the typed Rhino path is opted in here. Gumball and SU keep
       // their respective existing owner/gesture protocols.
       const ordinaryMixed = !hit && viewportInteractionProfile() === "rhino" &&
         registry?.scope === "mixed" && rhinoFaceEditOwner(sub, registry) === "ordinary";
-      if (registry && !ordinaryMixed) {
-        if(!hit || !normalArrow) throw Error("Use ExactResize distance (m).");
-        return beginExactNormal({read:readExact,log,commit},sub,hit,extrude);
-      }
+      if (registry && !ordinaryMixed) throw Error("Legacy exact solids are read-only. Use PushPull in a v2 exact document.");
       const edit = pickedFace.current?.(sub, extrude, hit);
       if (!edit)
         throw new Error("Select one visible, unlocked independent mesh face again.");
@@ -2210,7 +2198,7 @@ export default function App() {
     } catch (error) {
       log("error", "PushPull: " + (error instanceof Error ? error.message : String(error)));
     }
-  }, [log,commit,readExact,beginExactNormal]);
+  }, [log]);
 
   const faceCopyTicket=useRef<object | null>(null);
   const beginSubObjectFaceCopy=useCallback((face:SubObjectSelection, hit:TriMeshData) => {
@@ -3321,7 +3309,7 @@ export default function App() {
           endColdStart();
           // Leave the saved project ordinary while the feature is off. Only
           // this actual, validated SU R authoring outcome may issue a ticket.
-          const authored=documentStore.createAuthoredRectangle(authoredRectangle,fresh,()=>uid("rect"),takeSnapshot,publishPatch,rectangleFace?.birth);
+          const authored=documentStore.createAuthoredRectangle(authoredRectangle,fresh,()=>uid("rect"),takeSnapshot,publishPatch);
           if(authored) {
             if(outcome.logMessage)log("result",outcome.logMessage);
             lastCreatedIdsRef.current=[authored.id];
@@ -5634,28 +5622,8 @@ export default function App() {
           "PushPull: Ctrl+Shift-click a visible, unlocked face first.");
         return;
       }
-      if (faceRoute === "canonical" && __CANONICAL_HANDLES__ && !isTauri) {
-        const zh = rhinoOptionsRef.current.appearance.language === "zh-CN";
-        const input = canonicalPushPullInput(parsed, rhinoOptionsRef.current.units);
-        if (input.kind !== "preview") {
-          log("info", input.kind === "unsupportedMode"
-            ? (zh ? "PushPull：精确实体只支持移动顶面，不支持网格挤出模式。" :
-                "PushPull: exact solids support moving the top face, not mesh extrusion mode.")
-            : input.kind === "interactiveOnly"
-            ? (zh ? "PushPull：精确编辑需要在预览中手动确认。" :
-                "PushPull: exact editing requires confirmation in the preview.")
-            : (zh ? "PushPull：请输入非零有符号距离，例如 PushPull -250mm。" :
-                "PushPull: enter a nonzero signed distance, for example PushPull -250mm."));
-          return;
-        }
-        await dispatchExact(input.command, {
-          read: () => {
-            const scope = readExact();
-            // An old Rhino preview must not acquire authority after a profile switch.
-            return isCurrentViewportGesture(toolGeneration) ? scope : {...scope,busy:true};
-          },
-          log, commit,
-        });
+      if (faceRoute === "canonical") {
+        log("info", "Legacy exact solids are read-only. Use PushPull in a v2 exact document.");
         return;
       }
       if (!ordinaryMixedPushPull && !(name==="SelName" && faceRegistry?.scope==="mixed") && exactRegistry.current && !/^(Undo|Redo|Save|SaveAs|Open|What|Volume|Area|Top|Front|Right|CPlaneWorldFront|Perspective|ZoomExtents|Zoom|SelAll|SelNone|Lock|Unlock|UnlockAll|Hide|Show|ExportSKP)$/i.test(name)) {
@@ -5828,10 +5796,7 @@ export default function App() {
         }
         try {
           const picking=!/\b(?:edge|protect)\s*=/i.test(parsed.rawArgs);
-          const [{moveSubDGuarded},picker]=await Promise.all([
-            import("./app/rhino/moveSubDGuarded"),
-            picking ? import("./app/rhino/guardedEdgePick") : undefined,
-          ]);
+          const {moveSubDGuarded,GuardedEdgePick}=await import("./app/rhino/moveSubDGuarded");
           const apply=(raw:string)=>{
             if (!request.matches(readMeshScope()) || cage!==liveChainCage(source.id) || units!==rhinoOptionsRef.current.units)
               throw Error(zh ? "场景或选择已改变，请重新选择。" : "Document or selection changed. Select again.");
@@ -5847,12 +5812,12 @@ export default function App() {
               ? `。保护边 ${samples} 个显示样点，最大偏差 ${d}，容差 ${limit}。原幕墙和分缝为独立快照，不自动更新。`
               : `. ${samples} display samples, max drift ${d}, tolerance ${limit}. Existing curtain and seam snapshots do not update.`));
           };
-          if (!picker) apply(parsed.rawArgs);
+          if (!picking) apply(parsed.rawArgs);
           else {
             if (chainRef.current || subDPostSelectRef.current || !request.matches(readMeshScope()) ||
                 cage!==liveChainCage(source.id) || units!==rhinoOptionsRef.current.units)
               throw Error(zh?"场景或选择已改变，请重新选择。":"Document or selection changed. Select again.");
-            const session=new picker.GuardedEdgePick(source.id,cage,parsed.rawArgs,units,zh,apply);
+            const session=new GuardedEdgePick(source.id,cage,parsed.rawArgs,units,zh,apply);
             chainRef.current=session;
             syncNativeSubDSelection(session.items);
             setSubDPostSelectKind("edge");
@@ -5872,7 +5837,7 @@ export default function App() {
           return;
         }
         try {
-          const {stageCapWithTranslatedFallback}=await import("./app/rhino/capWithTranslatedFallback");
+          const {stageCapWithTranslatedFallback}=await import("./app/rhino/capAxis");
           const live=readMeshScope();
           if (!request.matches(live)) throw Error("Document changed. Select again.");
           const source=request.picked[0];
@@ -5902,7 +5867,7 @@ export default function App() {
         const intent=coldIntent.current;
         try {
           const units=rhinoOptionsRef.current.units;
-          const {trimMesh,trimPlane}=await import("./app/rhino/trimMesh");
+          const {trimMesh,trimPlane}=await import("./app/rhino/splitMesh");
           if (coldIntent.current!==intent || intent.stopped) return;
           const plane=trimPlane(parsed.rawArgs,units);
           const live=readMeshScope();
@@ -8900,6 +8865,8 @@ export default function App() {
         return;
       }
       const commandToken = text.split(/\s+/)[0] ?? "";
+      const retiredExact=legacyExactAuthoringNotice(commandToken);
+      if(retiredExact){log("info",retiredExact);return;}
       if(documentStore.hasKernelReadBinding()&&/^exact/i.test(commandToken.replace(/^[_!-]+/,""))){
         log("info",rhinoOptionsRef.current.appearance.language==="zh-CN"?"此构建尚未接入此 Rust 精确命令；未修改模型。":"This exact command is not connected to the Rust session. Nothing changed.");
         return;
@@ -8917,11 +8884,7 @@ export default function App() {
       }
       const exact = dispatchExact(text, {
         wall: wall ? {read:readWall, busy:()=>wallToolBusy.current, commit, zh:rhinoOptionsRef.current.appearance.language==="zh-CN"} : undefined,
-        read:readExact, log,
-        commit(patch) {
-          commit(patch);
-          if (patch.sceneCurves) lastCurveRef.current=null;
-        },
+        log,
       });
       if (exact) return exact;
       if (
@@ -9680,7 +9643,7 @@ export default function App() {
 
   const applyGumballTransform = useCallback(
     (ids: string[], delta: GumballTransformDelta) => {
-      if (exactRegistry.current) { log("error","Use ExactResize distance (m)."); return; }
+      if (exactRegistry.current) { log("error","Legacy exact solids are read-only. Use PushPull in a v2 exact document."); return; }
       const locked = new Set(lockedMeshIdsRef.current);
       const lockedCurves = new Set(lockedCurveIdsRef.current);
       const hiddenCurves = new Set(hiddenCurveIdsRef.current);
@@ -10396,15 +10359,13 @@ export default function App() {
     capture:takeSnapshot,publish:publishPatch,
   }):null;
   // P and its toolbar button share one viewport picker.
-  const sketchExact=createSketchPullExactBindings({read:readExact,commit,log,
-    resizeEnabled:__CANONICAL_HANDLES__&&__CANONICAL_KERNEL__&&!isTauri,zh:lang==="zh-CN",
-    busy:()=>sketchKeysBusy.current||!!interactiveSessionRef.current,
-    select:face=>selectComponents([],face),clear:face=>{if(subObjectRef.current===face)handleClearSubObject();},
-  });
   const sketchPull: SketchPullHost = {
     registryScope:()=>exactV2.locked()?"exclusive":exactRegistry.current?.scope, beginV2:ready=>ready&&!!readV2?.caches.length&&viewportInteractionProfile()==="sketchup"&&!sketchKeysBusy.current&&!interactiveSessionRef.current&&!groupEditCtxRef.current&&!!exactV2.active()?.controller.canSave(),
     hitOwner:source=>sketchPullOwner(exactRegistry.current,sceneMeshesRef.current,source), exactV2Target:(pick,current)=>armExactSketchPullV2(exactV2,viewV2,pick,current,uid("pull"),log),
-    ...sketchExact.resize,
+    beginExact() {
+      log("info",lang==="zh-CN"?"旧版精确实体只读。请在 v2 精确文档使用推拉。":"Legacy exact solids are read-only. Use Push/Pull in a v2 exact document.");
+      return false;
+    },
     ...(regionPilot ? {
       allowOffset:()=>Boolean(devRectangleRegions&&rectangleRegionStoreRef.current && !interactiveSessionRef.current &&
         !sketchKeysBusy.current && !exactRegistry.current && !documentStore.getSnapshot().cadLineReferences.length),
@@ -10876,7 +10837,7 @@ export default function App() {
   /* Live rubber-band preview for the active interactive session. */
   const rawSurfaceDrawing=activePrompt?.surfaceDrawing;
   const surfaceDrawing=rawSurfaceDrawing?.current()?rawSurfaceDrawing:undefined;
-  const viewportSession=exactDrawing?.session??interactiveSession??surfaceDrawing?.session;
+  const viewportSession=interactiveSession??surfaceDrawing?.session;
   const interactivePreview=useMemo(()=>{
     if(!viewportSession)return null; if(viewportSession.commandName==="ExtrudeContour")return exactContour.preview;
     if(viewportSession.commandName==="ComponentInsert"){
@@ -11611,7 +11572,7 @@ export default function App() {
               }:undefined}
               axisLock={sketchAxisLock}
               result={result}
-              exactOrigins={previewOrigins ?? renderRegistry?.origins}
+              exactOrigins={renderRegistry?.origins}
               standaloneScene={!groupEditCtx && !groups.length && !blockInstancesRef.current.length &&
                 !blockObjectMapRef.current.size && !historyLinksRef.current.size && !subdCagesRef.current.size
                 ? sceneMeshes : undefined}
@@ -11664,10 +11625,10 @@ export default function App() {
                 markers: revolveUI.session.pickedPoints, curves: [], meshes: [],
                 guideLines: revolveUI.session.pickedPoints.map(from => ({ from, to: hoverPoint, dashed: true })),
               } : interactivePreview}
-              onViewportPickPoint={revolveUI.session ? revolveUI.pick : exactDrawing?.pick ?? surfaceDrawing?.pick ?? handleInteractivePoint}
+              onViewportPickPoint={revolveUI.session ? revolveUI.pick : surfaceDrawing?.pick ?? handleInteractivePoint}
               onViewportHoverPoint={handleInteractiveHover}
-              onInteractiveFinish={revolveUI.active ? revolveUI.advance : exactDrawing ? () => exactPreviewCancel() : finishInteractive}
-              onInteractiveCancel={revolveUI.active ? revolveUI.cancel : exactDrawing ? () => exactPreviewCancel() : surfaceDrawing ? cancelPrompt : () => cancelInteractiveSession()}
+              onInteractiveFinish={revolveUI.active ? revolveUI.advance : finishInteractive}
+              onInteractiveCancel={revolveUI.active ? revolveUI.cancel : surfaceDrawing ? cancelPrompt : () => cancelInteractiveSession()}
               archPropsMap={archPropsMapComplete}
               options={rhinoOptions}
               subObjectSelection={exactPreviewActive ? null : subObjectSelection}

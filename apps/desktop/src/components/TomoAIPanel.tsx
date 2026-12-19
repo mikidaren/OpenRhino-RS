@@ -2,10 +2,8 @@ import {planLocalAiExactBoxV2} from "../ai/exactBoxPlanV2";
 import type {AiExactActionV2,AiExactBoxMetresV2} from "../ai/exactAiActionV2";
 import { bindSelectedExtrude,readSelectedExtrudeIntent,stillCurrent,type ExtrudeSelection } from "../ai/selectedExactExtrudeIntent";
 import type { CanonicalExtrusionInput } from "../ai/selectedExactExtrudeIntent";
-import { aiExactBoxInput, type AiBoxReceipt, type PrepareAiExactBox } from "../app/aiBoxReceipt";
 import { localUsage, tokenUsageNote } from "../ai/tomoTokenUsage";
 import type { DrawingPreparation } from "../app/aiDrawingEvidence";
-import { simpleBoxDimensionHint } from "../ai/simpleBoxIntent";
 import { drawingInputNotice,usesLocalDrawingCandidate } from "../ai/drawingIntent";
 import { reviewLines, reviewSources } from "../ai/reviewReading";
 import { measurementHint, selectionElevation } from "../ai/selectedElevation";
@@ -63,13 +61,14 @@ export interface TomoAIPromptSignal {
 
 type MoveReceipt = { kind:"block"|"mesh"; name:string; preview:string; cancel:()=>void; confirm:()=>boolean };
 
+type AiExtrusionReceipt={confirm():boolean;cancel():void};
+
 export interface TomoAIPanelProps {
   eligibleBlock?: string | null;
-  prepareExactBox?: PrepareAiExactBox;
   prepareExactBoxV2?: (metres:AiExactBoxMetresV2)=>AiExactActionV2|undefined;
   exactProjectLocked?: ()=>boolean;
   readExactExtrudeSelection?: ()=>ExtrudeSelection;
-  prepareExactExtrusion?: (input:CanonicalExtrusionInput)=>Promise<AiBoxReceipt>;
+  prepareExactExtrusion?: (input:CanonicalExtrusionInput)=>Promise<AiExtrusionReceipt>;
   exactOnlyPilot?: boolean;
   prepareMove?: (prompt:string)=>MoveReceipt|null;
   prepareDrawing?: (height:string)=>DrawingPreparation;
@@ -767,7 +766,7 @@ export function TomoAIPanel({
   open,
   onClose,
   onRunCommand,
-  prepareExactBox,prepareExactBoxV2,exactProjectLocked,
+  prepareExactBoxV2,exactProjectLocked,
   readExactExtrudeSelection,
   prepareExactExtrusion,
   isCurrentProject,
@@ -809,7 +808,7 @@ export function TomoAIPanel({
     setMove(null);
   }, [prepareMove,open,config.provider,promptSignal]);
   useEffect(() => () => move?.cancel(),[move]);
-  const creationReceipt=useRef<{operation:"box"|"extrusion";lease:AiBoxReceipt}|{operation:"boxV2";lease:AiExactActionV2}|null>(null);
+  const creationReceipt=useRef<{operation:"extrusion";lease:AiExtrusionReceipt}|{operation:"boxV2";lease:AiExactActionV2}|null>(null);
   const pendingExactAction=useRef<AiExactActionV2|null>(null);
   type ScriptDraft={lines:string[];source:"manual"|"proposal"|"navigation"};
   const [scriptDraft,updateScript] = useState<ScriptDraft>(()=>({lines:[],source:"manual"}));
@@ -882,51 +881,21 @@ export function TomoAIPanel({
 
   const previewExplicitBox = (text:string) => {
     const exact=planLocalAiExactBoxV2(text);
-    if(exact.kind==="ready") {
-      const action=prepareExactBoxV2?.(exact.metres);
-      if(action) {
-        creationReceipt.current={operation:"boxV2",lease:action};
-        setScript([exact.commandLine],"proposal");
-        setPlanSummary(zh?"精确长方体":"Exact Box");
-        setPlanNotes([tokenUsageNote(localUsage,zh)]);
-        setStatus(null);
-        return true;
-      }
-    }
-    if(exactProjectLocked?.()&&exact.kind!=="unhandled"){
-      setStatus(zh?"请提供三个带单位的尺寸，并确认当前工程可编辑。":"Enter all three dimensions with units and check that the project is writable.");
+    if(exact.kind==="unhandled") return false;
+    if(exact.kind!=="ready") {
+      setStatus(zh?"请提供三个带单位的尺寸。":"Enter all three dimensions with units.");
       return true;
     }
-    const intent=aiExactBoxInput(text);
-    if (!intent) return false;
-    // An explicit Box is owned by the shared exact service, even if that
-    // service is offline. Never turn its script description into a macro.
-    const id=planRequestGate.begin(isCurrentProject);
-    setLoadingPlan(true);
-    setScript([]);
-    setPlanSummary(null);
-    setPlanNotes([]);
+    const action=prepareExactBoxV2?.(exact.metres);
+    if(!action) {
+      setStatus(zh?"当前无法预览精确长方体，未创建模型。":"Exact Box is unavailable for this preview. No model was created.");
+      return true;
+    }
+    creationReceipt.current={operation:"boxV2",lease:action};
+    setScript([exact.commandLine],"proposal");
+    setPlanSummary(zh?"精确长方体":"Exact Box");
+    setPlanNotes([tokenUsageNote(localUsage,zh)]);
     setStatus(null);
-    void (async()=>{
-      let box:AiBoxReceipt|null=null;
-      try { box=await prepareExactBox?.(intent) ?? null; }
-      catch { /* The exact service could not prepare this model. */ }
-      if(!planRequestGate.isCurrent(id)) {
-        box?.cancel();
-        return;
-      }
-      creationReceipt.current=box ? {operation:"box",lease:box} : null;
-      if(box) {
-        const plan=planTomoAiLocal(text);
-        setScript(plan.commands,"proposal");
-        setPlanSummary(plan.summary);
-        setPlanNotes([...plan.notes,tokenUsageNote(localUsage,zh)]);
-      } else {
-        setStatus(zh ? "当前无法预览精确长方体，未创建模型。"
-          : "Exact Box is unavailable for this preview. No model was created.");
-      }
-      setLoadingPlan(false);
-    })();
     return true;
   };
 
@@ -953,7 +922,7 @@ export function TomoAIPanel({
     const id=planRequestGate.begin(isCurrentProject);
     setLoadingPlan(true);
     void (async()=>{
-      let lease:AiBoxReceipt|null=null;
+      let lease:AiExtrusionReceipt|null=null;
       try { lease=await prepareExactExtrusion(bound.request); }
       catch { /* Rust or the live document rejected the candidate. */ }
       if(!planRequestGate.isCurrent(id)) {lease?.cancel();return;}
@@ -1081,13 +1050,8 @@ export function TomoAIPanel({
         return;
       }
       const applied=reviewedCreation.lease.confirm();
-      if(reviewedCreation.operation==="extrusion") {
-        setStatus(applied ? (zh ? "已创建精确挤出体，可撤销。" : "Exact extrusion created. Undo is available.")
-          : (zh ? "挤出预览已失效，未创建实体。" : "Extrusion preview expired. No solid was created."));
-      } else {
-        setStatus(applied ? (zh ? "已创建长方体，可撤销。" : "Box created. Undo is available.")
-          : (zh ? "预览已失效，未创建长方体。请重新预览。" : "Preview expired. No box was created. Preview again."));
-      }
+      setStatus(applied ? (zh ? "已创建精确挤出体，可撤销。" : "Exact extrusion created. Undo is available.")
+        : (zh ? "挤出预览已失效，未创建实体。" : "Extrusion preview expired. No solid was created."));
       return;
     }
     if(scriptDraft.source==="proposal") return;
@@ -1127,6 +1091,15 @@ export function TomoAIPanel({
     setPlanNotes([]);
     setStatus(null);
   };
+
+  useEffect(() => {
+    if (!open || typeof window === "undefined" || typeof window.addEventListener !== "function") return;
+    const cancelBox = (event:KeyboardEvent) => {
+      if (event.key==="Escape" && (creationReceipt.current?.operation==="boxV2" || pendingExactAction.current)) clearPlan();
+    };
+    window.addEventListener("keydown",cancelBox,true);
+    return () => window.removeEventListener("keydown",cancelBox,true);
+  }, [open]);
 
   /** Click a skill card → instantly populate the preview plan + script. */
   const applySkill = (skill: TomoSkill) => {

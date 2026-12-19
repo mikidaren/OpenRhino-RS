@@ -1,3 +1,4 @@
+import {prepareExactAiActionV2,type AiExactBoxMetresV2} from "../ai/exactAiActionV2";
 import {makeBox} from "../core/geometry/meshBuilders";
 import {prepareSelectedMove,selectedMoveLabel} from "../app/selectedMoveReceipt";
 import type {MeshTargetScope} from "../app/rhino/meshTargets";
@@ -61,37 +62,13 @@ function click(node:Node){return (node.props!.onClick as ()=>void|Promise<void>)
 function type(node:Node,value:string){(node.props!.onChange as (e:{target:{value:string}})=>void)({target:{value}});}
 
 beforeEach(()=>hooks.restart());
-it.each([true,false])("does not fall back to raw Box when Run is replayed before state renders (confirmed=%s)",async accepted=>{
+it("does not let an old V2 Run callback consume a newer preview",async()=>{
   const onRunCommand=vi.fn();
-  const confirm=vi.fn(()=>accepted);
-  const prepareExactBox=vi.fn(async()=>({cancel:vi.fn(),confirm}));
-  function render(){hooks.render();return TomoAIPanel({open:true,onClose:()=>{},onRunCommand,prepareExactBox});}
-  type(findByLabel(render(),"Natural-language plan prompt"),"Draw a box 4.125 × 2.75 × 1.9 m");
-  await click(findButton(render(),"Generate Plan"));
-  expect(prepareExactBox).toHaveBeenCalledWith({
-    dims:[4.125,2.75,1.9],placement:{origin:{x:0,y:0,z:-.95},x_axis:{x:1,y:0,z:0},y_axis:{x:0,y:1,z:0},normal:{x:0,y:0,z:1}},
-  });
-  const preview=render();
-  expect(findByLabel(preview,"Command script (editable)").props?.readOnly).toBe(true);
-  const run=findButton(preview,"Run");
-  click(run);
-  click(run); // Two synchronous callbacks from exactly the same committed render.
-  expect(confirm).toHaveBeenCalledTimes(1);
-  expect(onRunCommand).not.toHaveBeenCalled();
-
-  // A deliberately typed ordinary command belongs to a new render.
-  type(findByLabel(render(),"Command script (editable)"),"ZoomExtents");
-  click(findButton(render(),"Run"));
-  expect(onRunCommand).toHaveBeenCalledTimes(1);
-  expect(onRunCommand).toHaveBeenCalledWith("ZoomExtents");
-});
-
-it("does not let an old Run callback consume the newer preview",async()=>{
-  const onRunCommand=vi.fn();
-  const confirmOld=vi.fn(()=>true),confirmNew=vi.fn(()=>true);
-  const prepareExactBox=vi.fn().mockResolvedValueOnce({cancel:vi.fn(),confirm:confirmOld})
-    .mockResolvedValueOnce({cancel:vi.fn(),confirm:confirmNew});
-  function render(){hooks.render();return TomoAIPanel({open:true,onClose:()=>{},onRunCommand,prepareExactBox});}
+  const confirmOld=vi.fn(async()=>"published" as const),confirmNew=vi.fn(async()=>"published" as const);
+  const cancelOld=vi.fn();
+  const prepareExactBoxV2=vi.fn().mockReturnValueOnce({cancel:cancelOld,confirm:confirmOld})
+    .mockReturnValueOnce({cancel:vi.fn(),confirm:confirmNew});
+  function render(){hooks.render();return TomoAIPanel({open:true,onClose:()=>{},onRunCommand,prepareExactBoxV2});}
   const preview=async (prompt:string)=>{
     type(findByLabel(render(),"Natural-language plan prompt"),prompt);
     await click(findButton(render(),"Generate Plan"));
@@ -100,37 +77,59 @@ it("does not let an old Run callback consume the newer preview",async()=>{
   const old=await preview("Draw a box 4 × 3 × 2 m");
   const fresh=await preview("Draw a box 5 × 3 × 2 m");
   click(old);
+  expect(cancelOld).toHaveBeenCalledOnce();
   expect(confirmOld).not.toHaveBeenCalled();
   expect(confirmNew).not.toHaveBeenCalled();
   click(fresh);
-  expect(confirmNew).toHaveBeenCalledTimes(1);
+  expect(confirmNew).toHaveBeenCalledOnce();
   expect(onRunCommand).not.toHaveBeenCalled();
 });
 
-it.each([false,true])("fails closed instead of routing Box to a mesh macro (exact port rejects=%s)",async rejects=>{
+const panelText=(tree:unknown)=>all(tree).flatMap(n=>[n.props?.children]).flat().filter(s=>typeof s==="string");
+
+it.each([false,true])("fails closed with an unavailable V2 Box regardless of project lock (%s)",async locked=>{
   const onRunCommand=vi.fn();
-  const prepareExactBox=rejects ? vi.fn(async()=>{throw Error("kernel unavailable");}) : undefined;
-  function render(){hooks.render();return TomoAIPanel({open:true,onClose:()=>{},onRunCommand,prepareExactBox});}
+  const prepareExactBoxV2=vi.fn(()=>undefined);
+  function render(){hooks.render();return TomoAIPanel({open:true,onClose:()=>{},onRunCommand,prepareExactBoxV2,exactProjectLocked:()=>locked});}
   type(findByLabel(render(),"Natural-language plan prompt"),"Draw a box 4 × 3 × 2 m");
   await click(findButton(render(),"Generate Plan"));
+  expect(prepareExactBoxV2).toHaveBeenCalledWith({unit:"m",width:4,depth:3,height:2});
+  expect(panelText(render())).toContain("Exact Box is unavailable for this preview. No model was created.");
   expect(findByLabel(render(),"Command script (editable)").props?.value).toBe("");
   expect(findButton(render(),"Run").props?.disabled).toBe(true);
+  click(findButton(render(),"Run"));
   expect(onRunCommand).not.toHaveBeenCalled();
 });
-it("cancels an exact preview that resolves after the operator starts a new prompt",async()=>{
-  const cancel=vi.fn(),confirm=vi.fn(()=>true),onRunCommand=vi.fn();
-  let finish!:(receipt:{cancel:()=>void;confirm:()=>boolean})=>void;
-  const prepareExactBox=vi.fn(()=>new Promise<{cancel:()=>void;confirm:()=>boolean}>(resolve=>{finish=resolve;}));
-  function render(){hooks.render();return TomoAIPanel({open:true,onClose:()=>{},onRunCommand,prepareExactBox});}
-  type(findByLabel(render(),"Natural-language plan prompt"),"Draw a box 4 × 3 × 2 m");
-  await click(findButton(render(),"Generate Plan"));
-  type(findByLabel(render(),"Natural-language plan prompt"),"Draw a box 5 × 3 × 2 m");
-  finish({cancel,confirm});
-  await Promise.resolve();
-  expect(cancel).toHaveBeenCalledTimes(1);
-  expect(confirm).not.toHaveBeenCalled();
-  expect(findByLabel(render(),"Command script (editable)").props?.value).toBe("");
-  expect(onRunCommand).not.toHaveBeenCalled();
+
+it.each(["text","Escape"])("cancels a pending real V2 lease on %s without reporting a late success",async mode=>{
+  const target=new EventTarget();
+  vi.stubGlobal("window",target);
+  try {
+    let settle!:()=>void;
+    const execute=vi.fn(async (_raw:string, authorized:()=>boolean)=>{
+      await new Promise<void>(resolve=>settle=resolve);
+      return authorized()?"published":undefined;
+    });
+    const prepareExactBoxV2=vi.fn((metres:AiExactBoxMetresV2)=>prepareExactAiActionV2(metres,execute,()=>true,()=>true));
+    const onRunCommand=vi.fn();
+    function render(){hooks.render();return TomoAIPanel({open:true,onClose:()=>{},onRunCommand,prepareExactBoxV2});}
+    type(findByLabel(render(),"Natural-language plan prompt"),"Draw a box 4 × 3 × 2 m");
+    await click(findButton(render(),"Generate Plan"));
+    const run=findButton(render(),"Run");
+    hooks.flushEffects();
+    click(run);click(run);
+    expect(execute).toHaveBeenCalledOnce();
+    const authorized=execute.mock.calls[0][1];
+    expect(authorized()).toBe(true);
+    if(mode==="text") type(findByLabel(render(),"Natural-language plan prompt"),"Draw a box 5 × 3 × 2 m");
+    else target.dispatchEvent(Object.assign(new Event("keydown"),{key:"Escape"}));
+    expect(authorized()).toBe(false);
+    settle();
+    await Promise.resolve();await Promise.resolve();
+    expect(panelText(render())).not.toContain("Exact Box created. Undo is available.");
+    expect(panelText(render())).not.toContain("Creating exact Box…");
+    expect(onRunCommand).not.toHaveBeenCalled();
+  } finally {vi.unstubAllGlobals();}
 });
 
 it("keeps generated, unregistered model programs informational and never recycles them as manual scripts",async()=>{
