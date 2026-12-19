@@ -1,6 +1,6 @@
 import {prepareExactAiActionV2,type AiExactBoxMetresV2} from "./ai/exactAiActionV2";
 import { isExactPrimitiveV2,type ExactPrimitiveNameV2 } from "./app/exactPrimitiveV2";
-import { exactSaveBlockedByOwnerV2,createExactAppSessionV2,runExactAppPrimitiveV2,executeExactAppCommandV2,importExactAppStepV2,importExactAppSkpV2,isExactToolbarArgumentCommandV2,armExactSketchPullV2 } from "./app/exactAppSessionV2"; import {isExplicitExactLineV2} from "./app/exactLineV2"; import {useExactLineAppToolV2} from "./app/exactLineAppToolV2";
+import { exactSaveBlockedByOwnerV2,createExactAppSessionV2,runExactAppPrimitiveV2,executeExactAppCommandV2,importExactAppStepV2,importExactAppSkpV2,isExactToolbarArgumentCommandV2,armExactSketchPullV2 } from "./app/exactAppSessionV2"; import {isExplicitExactLineV2} from "./app/exactLineV2"; import {createExactLineStartGateV2,useExactLineAppToolV2} from "./app/exactLineAppToolV2";
 import { decodeKernelSessionProjectV2,type ColdKernelOpenV2 } from "./app/kernelSessionProjectHostV2";
 import { bindKernelViewportV2 } from "./app/kernelViewportV2"; import { bindExactSubobjectEditV2 } from "./app/exactSubobjectEditV2"; import { useExactContourV2 } from "./app/exactContourAppV2"; import {useExactMoveAppToolV2} from "./app/exactMoveAppToolV2";
 import type { KernelDisplayPickV2 } from "./app/kernelReadProjectionV2"; import type { ExactCurvePickV2 } from "./viewport/kernelReadDisplay";
@@ -1046,14 +1046,13 @@ export default function App() {
       return [...history, entry];
     });
   }, []);
-
   const kernelDocumentSession=documentStore.session;
   const kernelRead=useSyncExternalStore(documentStore.subscribe,documentStore.getKernelReadProjection);
   const exactV2=useMemo(()=>createExactAppSessionV2(documentStore,isTauri),[documentStore,isTauri]);
-  const readV2=useSyncExternalStore(documentStore.subscribe,documentStore.getKernelReadProjectionV2);
+  const readV2=useSyncExternalStore(documentStore.subscribe,documentStore.getKernelReadProjectionV2); const bodyBindingV2=useMemo(()=>readV2?bindKernelViewportV2(readV2,exactV2.current):undefined,[readV2,exactV2]); const lineStartGate=useMemo(createExactLineStartGateV2,[]);
   const selectionV2=useRef<{pick:KernelDisplayPickV2;intent:"body"|"subObject"}>(); const [curvePickV2,setCurvePickV2]=useState<ExactCurvePickV2>();
-  const viewV2=useMemo(()=>{if(!readV2)return;const binding=bindKernelViewportV2(readV2,exactV2.current),clear=()=>{handleClearSubObject();selectedMeshIdsRef.current=[];selectedCurveIdsRef.current=[];setSelectedMeshIds([]);setSelectedCurveIds([]);};return {...binding,...bindExactSubobjectEditV2(binding,exactV2.current),curve:{readLease:exactV2.current,selected:curvePickV2,picked:(pick:ExactCurvePickV2)=>{clear();setCurvePickV2(pick);log("info","Exact curve selected.");}},
-    picked:(pick:KernelDisplayPickV2,intent:"body"|"subObject")=>{clear();selectionV2.current={pick,intent};log("info",intent==="body"?"Exact body selected.":pick.kind==="face"?"Exact face selected.":"Exact edge selected.");}};},[curvePickV2,exactV2,log,readV2]);
+  const viewV2=useMemo(()=>{if(!bodyBindingV2)return;const binding=bodyBindingV2,clear=()=>{handleClearSubObject();selectedMeshIdsRef.current=[];selectedCurveIdsRef.current=[];setSelectedMeshIds([]);setSelectedCurveIds([]);};return {...binding,...bindExactSubobjectEditV2(binding,exactV2.current),curve:{readLease:exactV2.current,selected:curvePickV2,picked:(pick:ExactCurvePickV2)=>{clear();setCurvePickV2(pick);log("info","Exact curve selected.");}},
+    picked:(pick:KernelDisplayPickV2,intent:"body"|"subObject")=>{clear();selectionV2.current={pick,intent};log("info",intent==="body"?"Exact body selected.":pick.kind==="face"?"Exact face selected.":"Exact edge selected.");}};},[bodyBindingV2,curvePickV2,exactV2,log]);
   useEffect(()=>{exactV2.dropStale();},[exactV2,kernelDocumentSession]); const defaultKernelCommand=useRef<DefaultKernelCommand|null>(null);
   const pendingColdKernel=useRef<ColdKernelOpen>();
   useEffect(()=>{
@@ -3009,7 +3008,7 @@ export default function App() {
   }>();
   const cancelInteractiveSession = useCallback(
     (message = "Command canceled.", preserveSelection=false) => {
-      const previous=interactiveSessionRef.current; submitExactPick.current=null; exactContourCancel.current?.(); exactMoveCancel.current?.(); if(!previous)return;
+      const previous=interactiveSessionRef.current; lineStartGate.reset(); submitExactPick.current=null; exactContourCancel.current?.(); exactMoveCancel.current?.(); if(!previous)return;
       if (previous.cellPostSelect && !preserveSelection) {
         selectedMeshIdsRef.current = []; setSelectedMeshIds([]);
         selectedCurveIdsRef.current = []; setSelectedCurveIds([]);
@@ -3021,7 +3020,7 @@ export default function App() {
       setInteractiveSession(null);
       log("info", message);
     },
-    [log],
+    [lineStartGate,log],
   );
 
   const escapeInteractiveSession = useCallback(() => {
@@ -5168,10 +5167,10 @@ export default function App() {
     return true;
   }, [documentStore, exactEditSubmitting, exactV2, log, rustProjectLocked]);
 
-  const cancelPendingExplicitEdits = useCallback(() => {
+  const cancelPendingExplicitEdits = useCallback(() => { lineStartGate.reset();
     for (const edit of pendingExplicitEdits.current)
       if (edit.session === documentStore.session) edit.cancelled = true;
-  }, [documentStore]);
+  }, [documentStore,lineStartGate]);
 
   const readCurrentSaveProject = (snapshot:ReturnType<typeof documentStore.getSnapshot>, projectName:string) => ({
           ...snapshot.exactRegistry?.projectBodies(),
@@ -9074,16 +9073,18 @@ export default function App() {
     if (ownsAiSession?.() === false) return;
     const name=parsed.spec.name,raw=parsed.rawArgs,locked=exactV2.locked(); if(locked&&name==="Move"&&!raw.trim()&&!parsed.inMacro&&!ownsAiSession&&viewportInteractionProfile()==="rhino")return exactMove.start(); if(name==="ExtrudeContour")return exactContour.start(raw,!!parsed.inMacro||!!ownsAiSession); if(isExactPrimitiveV2(name))return runExactPrimitiveV2(name,raw,!!parsed.inMacro||!!ownsAiSession,ownsAiSession).then(()=>{});
     if(locked&&name==="SelNone"){handleClearSubObject();selectedMeshIdsRef.current=[];selectedCurveIdsRef.current=[];setSelectedMeshIds([]);setSelectedCurveIds([]);return;}
-    const exactLineArgs=isExplicitExactLineV2(name,raw)&&exactEligible(),bareLine=name==="Line"&&!raw.trim()&&!parsed.inMacro&&!ownsAiSession&&viewportInteractionProfile()==="rhino"&&(locked||exactEligible()); if(name==="Line"&&(locked||exactLineArgs||bareLine)&&!lineLayerReady()){log("info","Exact Line requires the writable Default layer. No geometry changed.");return;} if(bareLine){const doc=documentStore.session,epoch=viewportInteractionGeneration(),revision=documentStore.revision,units=rhinoOptionsRef.current.units;const owner=exactV2.active()??await exactV2.ensure(exactEligible);if(owner&&owner===exactV2.active()&&doc===documentStore.session&&isCurrentViewportGesture(epoch)&&revision===documentStore.revision&&units===rhinoOptionsRef.current.units)exactLine.start();return;} if((locked||isExactJsonCommandDraft(name+" "+raw)||exactLineArgs)&&await executeExactAppCommandV2(exactV2,exactEligible,name,raw,rhinoOptionsRef.current.units,viewV2,selectionV2.current,projectNameRef.current,log,ownsAiSession,()=>uid("body"),()=>selectionV2.current))return;
+    const exactLineArgs=isExplicitExactLineV2(name,raw)&&exactEligible(),bareLine=name==="Line"&&!raw.trim()&&!parsed.inMacro&&!ownsAiSession&&viewportInteractionProfile()==="rhino"&&(locked||exactEligible());
+    let exactAuthorized=ownsAiSession; if(name==="Line"&&(locked||exactLineArgs||bareLine)){if(!lineLayerReady()){log("info","Exact Line requires the writable Default layer. No geometry changed.");return;} const ticket=lineStartGate.request(),doc=documentStore.session,epoch=viewportInteractionGeneration(),revision=documentStore.revision,units=rhinoOptionsRef.current.units;
+      exactAuthorized=()=>ticket()&&ownsAiSession?.()!==false&&doc===documentStore.session&&isCurrentViewportGesture(epoch)&&revision===documentStore.revision&&units===rhinoOptionsRef.current.units&&lineLayerReady();
+      if(bareLine){const owner=exactV2.active()??await exactV2.ensure(()=>exactAuthorized?.()===true&&exactEligible());if(owner&&owner===exactV2.active()&&exactAuthorized())exactLine.start();return;}}
+    if((locked||isExactJsonCommandDraft(name+" "+raw)||exactLineArgs)&&await executeExactAppCommandV2(exactV2,exactEligible,name,raw,rhinoOptionsRef.current.units,viewV2,selectionV2.current,projectNameRef.current,log,exactAuthorized,()=>uid(name==="Line"?"curve":"body"),()=>selectionV2.current))return;
     if (!parsed.hasExplicitArgs || !PRIMITIVE_KINDS[parsed.spec.name]) return executeParsedBody(parsed, undefined, ownsAiSession);
     const edit = { session: documentStore.session, name: parsed.spec.name, cancelled: false };
     pendingExplicitEdits.current.add(edit);
     try { await executeParsedBody(parsed, edit, ownsAiSession); }
     finally { pendingExplicitEdits.current.delete(edit); }
-  }, [documentStore, exactContour.start, exactLine, exactMove, exactEligible, exactV2, executeParsedBody, handleClearSubObject, lineLayerReady, log, runExactPrimitiveV2, viewV2]);
-  /* Aid toggles need a stable definition before executeParsed's closure above
-     re-renders; function declaration via const below is assigned each render
-     through the closure variable hoisting trick — instead define directly. */
+  }, [documentStore, exactContour.start, exactLine, exactMove, exactEligible, exactV2, executeParsedBody, handleClearSubObject, lineLayerReady, lineStartGate, log, runExactPrimitiveV2, viewV2]);
+  /* Function declaration keeps aid toggles available to earlier command closures. */
   function toggleAid(key: AidKey): void {
     setAids((prev) => {
       switch (key) {
@@ -9422,7 +9423,7 @@ export default function App() {
      This is the CommandBar submit handler path (onExecuteRaw). */
   const executeRaw = useCallback(
     async (raw: string, manual = false, ownsAiSession?: () => boolean): Promise<void> => {
-      if (ownsAiSession?.() === false) return;
+      if (ownsAiSession?.() === false) return; lineStartGate.reset();
       const segments = isExactJsonCommandDraft(raw)?[raw.trim().replace(/^[!_]+/,"")]:parseRhinoMacro(raw);
       const aliases = rhinoOptionsRef.current.customAliases; if(interactiveSessionRef.current?.commandName==="ExtrudeContour"){log("info","Finish or cancel the active exact contour first.");return;}
       if (segments.length === 1) {
@@ -9524,9 +9525,8 @@ export default function App() {
         }
       }
     },
-    [applyTomo3DProject, beginOpen, blankLayoutSheet, cancelKnife, cancelMatch, cancelLoft, cancelRevolve, executeRawSingle, hasProjectWork, log, refuseRustReplacement, refuseSaveDuringExplicitEdit, repeatLast, cancelInteractiveSession],
+    [applyTomo3DProject, beginOpen, blankLayoutSheet, cancelKnife, cancelMatch, cancelLoft, cancelRevolve, executeRawSingle, hasProjectWork, lineStartGate, log, refuseRustReplacement, refuseSaveDuringExplicitEdit, repeatLast, cancelInteractiveSession],
   );
-
   const acceptPrompt = useCallback((text = "") => {
     if (!activePrompt) return;
     if (activePrompt.isCurrent && !activePrompt.isCurrent()) {
@@ -10529,11 +10529,10 @@ export default function App() {
     );
   }, [commit, curveTransform, log, uniqueCurveName, uniqueMeshName, pushHistory]);
 
-  const focusCommandBar = useCallback((seed: string) => {
+  const focusCommandBar = useCallback((seed: string) => { lineStartGate.reset();
     // Complete the first-key handoff before the next physical key arrives.
     flushSync(() => setFocusRequest((prev) => ({ seq: (prev?.seq ?? 0) + 1, seedText: seed })));
-  }, []);
-
+  }, [lineStartGate]);
   const cancelInteractiveStep = useCallback(() => {
     const interactive=interactiveSessionRef.current;
     if (interactive?.sketchPencil && interactive.pickedPoints.length===0) {
@@ -10542,7 +10541,7 @@ export default function App() {
     } else escapeInteractiveSession();
   },[cancelInteractiveSession,escapeInteractiveSession]);
 
-  const handleEscape = useCallback(() => {
+  const handleEscape = useCallback(() => { lineStartGate.reset();
     if(sketchUpObjectPaintLease.current){stopSketchUpObjectPaint();return;}
     if (sketchUpMaterialPickLease.current) {stopSketchUpMaterialPick();return;}
     cancelPendingExplicitEdits();
@@ -10591,7 +10590,7 @@ export default function App() {
     }
     selectedMeshIdsRef.current = [];
     setSelectedMeshIds([]);
-  }, [activePrompt, cancelPendingExplicitEdits, cancelInteractiveSession, cancelInteractiveStep, cancelPrompt, closeMmb, curvePickV2, layoutOpen, mmbOpen, namedViewsOpen, optionsOpen, shortcutsOpen, finishChain, stopSubDPostSelect, syncNativeSubDSelection, handleClearSubObject, handleExitGroupEdit, stopSketchUpMaterialPick, stopSketchUpObjectPaint]);
+  }, [activePrompt, cancelPendingExplicitEdits, cancelInteractiveSession, cancelInteractiveStep, cancelPrompt, closeMmb, curvePickV2, lineStartGate, layoutOpen, mmbOpen, namedViewsOpen, optionsOpen, shortcutsOpen, finishChain, stopSubDPostSelect, syncNativeSubDSelection, handleClearSubObject, handleExitGroupEdit, stopSketchUpMaterialPick, stopSketchUpObjectPaint]);
 
   const handleDeleteSmart = useCallback(() => {
     if(interactiveSessionRef.current?.commandName==="ComponentInsert"){

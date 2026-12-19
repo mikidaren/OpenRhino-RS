@@ -2,7 +2,7 @@ import {describe,expect,it,vi} from "vitest";
 import type {InteractiveSessionState} from "../types/blueprint";
 import type {MeasurementUnit} from "../core/measurement";
 import {WORLD_TOP_CPLANE} from "../viewport/cplane";
-import {createExactLineAppToolV2,type ExactLineToolPortsV2} from "./exactLineAppToolV2";
+import {createExactLineAppToolV2,createExactLineStartGateV2,type ExactLineToolPortsV2} from "./exactLineAppToolV2";
 
 function fixture(submit:ExactLineToolPortsV2["execute"]=async()=>({kind:"published",revision:6})){
   let session:InteractiveSessionState|null=null,owner={},documentId="exact-doc",
@@ -68,5 +68,20 @@ describe("exact Line viewport points",()=>{
     expect(f.execute).toHaveBeenCalledTimes(1);
     expect(f.report).toHaveBeenLastCalledWith("error","Line: kernel result could not be confirmed.");
     expect(f.session).toBeNull();
+  });
+});
+
+
+describe("exact Line bootstrap cancellation",()=>{
+  it("Escape or a later request revokes a delayed start without suppressing the replacement",async()=>{
+    const gate=createExactLineStartGateV2(),arm=vi.fn();
+    let release!:()=>void;
+    const ready=new Promise<void>(resolve=>{release=resolve;});
+    const pending=(current:()=>boolean,name:string)=>ready.then(()=>{if(current())arm(name);});
+    const escaped=pending(gate.request(),"escaped");gate.reset();
+    const replaced=pending(gate.request(),"old");
+    const live=pending(gate.request(),"new");
+    release();await Promise.all([escaped,replaced,live]);
+    expect(arm.mock.calls).toEqual([["new"]]);
   });
 });

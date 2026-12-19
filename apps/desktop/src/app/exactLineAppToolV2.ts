@@ -6,6 +6,15 @@ import type {createExactAuthoringV2,ExactAuthoringLeaseV2} from "./exactAuthorin
 import {exactLineFromWorldPointsV2,type ExactLineCommandV2} from "./exactLineV2";
 import type {ExactMoveFrameV2} from "./exactTwoPointMoveV2";
 
+/** Exit or a later command revokes a pending asynchronous session bootstrap. */
+export function createExactLineStartGateV2(){
+  let current:object|undefined;
+  return {
+    request(){const ticket={};current=ticket;return ()=>current===ticket;},
+    reset(){current=undefined;},
+  };
+}
+
 type Report=(level:"info"|"error"|"result",message:string)=>void;
 type KernelOutcome=Awaited<ReturnType<ReturnType<typeof createExactAuthoringV2>["execute"]>>;
 type Context=Readonly<{frame:ExactMoveFrameV2;units:MeasurementUnit}>;
