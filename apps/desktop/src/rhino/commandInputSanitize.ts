@@ -2,7 +2,7 @@
 // text has a separate, context-aware path so literal object names survive.
 /** Characters REMOVED from command input: anything that is not printable
  *  English ASCII needed by Rhino commands/macros. */
-export const COMMAND_INPUT_FILTER = /[^A-Za-z0-9_.,=@:\-+/*?();!"'#\\ ]/g;
+export const COMMAND_INPUT_FILTER = /[^A-Za-z0-9_.,=@:\-+/*?();!|"'#\\ ]/g;
 
 /** Strip every character outside the English-printable macro set. */
 export function sanitizeCommandInput(raw: string): string {
