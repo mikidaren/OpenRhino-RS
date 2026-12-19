@@ -36,7 +36,25 @@ describe("v2 project host", () => {
   it("keeps ordinary and v1 archives outside v2; unknown v2-like framing fails closed", () => {
     expect(decodeKernelSessionProjectV2('{"app":"TOMO3D","schemaVersion":2}')).toEqual({kind:"legacy"});
     expect(decodeKernelSessionProjectV2('{"app":"TOMO3D","schemaVersion":"tomo3d.project.kernel-session/1","kernelCheckpoint":{}}')).toEqual({kind:"legacy"});
-    expect(decodeKernelSessionProjectV2('{"app":"TOMO3D","schemaVersion":"tomo3d.project.kernel-session/3","kernelCheckpoint":"{}"}')).toMatchObject({kind:"error"});
+    expect(decodeKernelSessionProjectV2('{"app":"TOMO3D","schemaVersion":"tomo3d.project.kernel-session/3"}')).toMatchObject({kind:"error"});
+  });
+
+  it("keeps the native-history checkpoint opaque on Save and cold Open", async () => {
+    // Synthetic transport witness, not a substitute for Rust validation.
+    const coreHistory = '{"schema":"tomo.session-history/1","revision":7,"cursor":4,"allocated":["retired-曲線"]}\n';
+    const dispatch=vi.fn(async(raw:string)=>{
+      switch(JSON.parse(raw).op){
+        case "checkpoint": return ok(active,{op:"checkpoint",archive:coreHistory});
+        case "stage_open": return stage();
+        default: return read();
+      }
+    });
+    const download=await prepareKernelSessionDownloadV2(dispatch,active,metadata,current);
+    const candidate=await stageColdKernelV2(download.text,dispatch,options);
+    expect(JSON.parse(dispatch.mock.calls[1][0])).toEqual({
+      protocolVersion:2,op:"stage_open",documentId:staged.documentId,archive:coreHistory,
+    });
+    expect(candidate.projection).toMatchObject({undoDepth:4,redoDepth:1});
   });
 
   it("rejects duplicate keys, unsafe revisions and smuggled mesh ownership", async () => {

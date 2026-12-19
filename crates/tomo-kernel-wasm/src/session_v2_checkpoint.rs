@@ -1,9 +1,8 @@
-//! Bounded replay of exact analytic Rust revisions. This is deliberately not
-//! a portable kernel snapshot: incompatible evaluators must refuse cold-open.
+//! Native Rust history checkpoints; legacy replay is read-only compatibility.
 use serde::{Deserialize, Serialize};
 use std::{fmt, io};
 use tomo_nurbs::brep::v2::{
-    command::{KernelCommandV2, KernelOutputV2, KernelReplyV2, PreviewLeaseV2},
+    command::{KernelCommandV2, KernelOutputV2, KernelReplyV2},
     session::{KernelSessionErrorV2, KernelSessionV2},
 };
 
@@ -11,7 +10,6 @@ const SCHEMA: &str = "tomo.session-replay/1";
 const MAX_ENTRIES: usize = 4_096;
 pub(crate) const MAX_ARCHIVE_BYTES: usize = 64 * 1024 * 1024;
 const MAX_RECORD_BYTES: usize = 8 * 1024 * 1024;
-const OUTER_ALLOWANCE: usize = 256;
 
 #[derive(Debug)]
 pub(crate) enum ReplayErrorV2 {
@@ -31,12 +29,6 @@ impl fmt::Display for ReplayErrorV2 {
     }
 }
 
-#[derive(Serialize)]
-struct ArchiveRef<'a> {
-    schema: &'a str,
-    revision: u64,
-    entries: &'a [Entry],
-}
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 struct Archive {
@@ -75,71 +67,49 @@ fn bounded_entries<'de, D: serde::Deserializer<'de>>(d: D) -> Result<Vec<Entry>,
     }
     d.deserialize_seq(Entries)
 }
-#[derive(Default)]
-struct Journal {
-    entries: Vec<Entry>,
-    bytes: usize,
-}
-
 pub(crate) struct JournaledSessionV2 {
     session: KernelSessionV2,
-    journal: Option<Journal>,
-    staged: Option<(PreviewLeaseV2, KernelCommandV2)>,
 }
 
 impl JournaledSessionV2 {
     pub(crate) fn new(namespace: &str) -> Result<Self, KernelSessionErrorV2> {
-        Ok(Self { session: KernelSessionV2::new(namespace)?, journal: Some(Journal::default()), staged: None })
+        Ok(Self { session: KernelSessionV2::new(namespace)? })
     }
     pub(crate) fn session(&self) -> &KernelSessionV2 { &self.session }
 
     pub(crate) fn execute_at(
         &mut self, expected: u64, command: KernelCommandV2,
     ) -> Result<KernelReplyV2, KernelSessionErrorV2> {
-        let mut tracked = if self.journal.is_some() {
-            match &command {
-                KernelCommandV2::Preview { edit, .. } => Some(edit.as_ref().clone()),
-                KernelCommandV2::CommitPreview { lease } => self.staged.as_ref()
-                    .filter(|(current, _)| current == lease).map(|(_, edit)| edit.clone()),
-                other if replayable(other) => Some(other.clone()),
-                _ => None,
-            }
-        } else { None };
-        let reply = self.session.execute_at(expected, command)?;
-        if let KernelOutputV2::Preview { lease, .. } = &reply.output {
-            self.staged = tracked.take().map(|edit| (lease.clone(), edit));
-        } else if self.session.active_preview().is_none() {
-            self.staged = None;
-        }
-        if reply.revision != reply.base_revision {
-            if let Some(mut journal) = self.journal.take() {
-                // Never publish a partial file if normalization or limits fail.
-                if tracked.and_then(|c| self.record(&reply, &c)).is_some_and(|e| journal.push(e)) {
-                    self.journal = Some(journal);
-                }
-            }
-        }
-        Ok(reply)
+        self.session.execute_at(expected, command)
     }
 
     pub(crate) fn checkpoint(&self) -> Result<String, ReplayErrorV2> {
-        let j = self.journal.as_ref().ok_or(ReplayErrorV2::Unavailable)?;
-        let revision = self.session.revision();
-        if j.entries.len() as u64 != revision { return Err(ReplayErrorV2::Unavailable); }
-        bounded_json(&ArchiveRef { schema: SCHEMA, revision, entries: &j.entries }, MAX_ARCHIVE_BYTES)
-            .ok_or(ReplayErrorV2::Unavailable)
+        let archive = self.session.export_checkpoint_json().map_err(|_| ReplayErrorV2::Unavailable)?;
+        if archive.len() > MAX_ARCHIVE_BYTES { return Err(ReplayErrorV2::Unavailable); }
+        Ok(archive)
     }
 
     /// The caller reserves a fresh namespace only after complete validation.
     pub(crate) fn restore(namespace: &str, input: &str) -> Result<Self, ReplayErrorV2> {
         if input.len() > MAX_ARCHIVE_BYTES { return Err(ReplayErrorV2::Unavailable); }
+        #[derive(Deserialize)]
+        struct Header { schema: String }
+        let header: Header = serde_json::from_str(input).map_err(|_| ReplayErrorV2::InvalidArchive)?;
+        match header.schema.as_str() {
+            "tomo.session-history/1" => {
+                let session = KernelSessionV2::import_checkpoint_json(namespace, input)
+                    .map_err(|_| ReplayErrorV2::InvalidArchive)?;
+                return Ok(Self { session });
+            }
+            SCHEMA => {},
+            _ => return Err(ReplayErrorV2::UnsupportedArchive),
+        }
         let archive: Archive = serde_json::from_str(input).map_err(|_| ReplayErrorV2::InvalidArchive)?;
         if archive.schema != SCHEMA { return Err(ReplayErrorV2::UnsupportedArchive); }
         if archive.entries.len() > MAX_ENTRIES || archive.revision != archive.entries.len() as u64 {
             return Err(ReplayErrorV2::InvalidArchive);
         }
         let mut doc = Self::new(namespace).map_err(|_| ReplayErrorV2::InvalidArchive)?;
-        let mut journal = Journal::default();
         for entry in archive.entries {
             let r = doc.session.revision() + 1;
             if entry.command.len() > MAX_RECORD_BYTES || entry.witness.len() > MAX_RECORD_BYTES {
@@ -153,19 +123,10 @@ impl JournaledSessionV2 {
             if reply.revision != r || doc.witness(&reply).as_deref() != Some(&entry.witness) {
                 return Err(ReplayErrorV2::IncompatibleRevision(r));
             }
-            if !journal.push(entry) { return Err(ReplayErrorV2::Unavailable); }
         }
-        doc.journal = Some(journal);
         Ok(doc)
     }
 
-    fn record(&self, reply: &KernelReplyV2, command: &KernelCommandV2) -> Option<Entry> {
-        if !replayable(command) { return None; }
-        let command = bounded_json(command, MAX_RECORD_BYTES)?;
-        let decoded: KernelCommandV2 = serde_json::from_str(&command).ok()?;
-        if bounded_json(&decoded, MAX_RECORD_BYTES).as_deref() != Some(&command) { return None; }
-        Some(Entry { command, witness: self.witness(reply)? })
-    }
     fn witness(&self, reply: &KernelReplyV2) -> Option<String> {
         let KernelOutputV2::Edited { change } = &reply.output else { return None };
         let records = change.upserted.iter().map(|id| self.session.entity(id).map(|e| (id, e)))
@@ -176,17 +137,6 @@ impl JournaledSessionV2 {
     }
 }
 
-impl Journal {
-    fn push(&mut self, entry: Entry) -> bool {
-        if self.entries.len() >= MAX_ENTRIES { return false; }
-        let Some(encoded) = bounded_json(&entry, MAX_RECORD_BYTES) else { return false };
-        let bytes = self.bytes + encoded.len() + 1;
-        if bytes + OUTER_ALLOWANCE > MAX_ARCHIVE_BYTES { return false; }
-        self.bytes = bytes;
-        self.entries.push(entry);
-        true
-    }
-}
 fn replayable(command: &KernelCommandV2) -> bool {
     command.is_mutating()
 }
@@ -205,4 +155,44 @@ fn bounded_json(value: &impl Serialize, limit: usize) -> Option<String> {
     let mut out = Sink(Vec::new(), limit);
     serde_json::to_writer(&mut out, value).ok()?;
     String::from_utf8(out.0).ok()
+}
+
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use tomo_nurbs::brep::v2::command::EntityIdV2;
+    use tomo_geom::Vec3;
+
+    #[test]
+    fn full_history_checkpoint_reopens_both_stacks_and_retired_identity() {
+        let mut doc = JournaledSessionV2::new("before").unwrap();
+        let line = || KernelCommandV2::Line {
+            id: EntityIdV2("a".into()), start: Vec3::new(0., 0., 0.), end: Vec3::new(1., 0., 0.),
+        };
+        doc.execute_at(0, line()).unwrap();
+        doc.execute_at(1, KernelCommandV2::Remove { entity: EntityIdV2("a".into()) }).unwrap();
+        doc.execute_at(2, KernelCommandV2::Undo {}).unwrap();
+
+        let archive = doc.checkpoint().unwrap();
+        assert!(archive.contains("tomo.session-history/1"), "{archive}");
+        let mut opened = JournaledSessionV2::restore("after", &archive).unwrap();
+        assert_eq!(opened.session().revision(), 3);
+        assert_eq!(opened.session().history_depths(), (1, 1));
+        assert!(opened.session().active_preview().is_none());
+        assert!(opened.session().entity(&EntityIdV2("a".into())).is_some());
+        opened.execute_at(3, KernelCommandV2::Redo {}).unwrap();
+        assert!(opened.session().entity(&EntityIdV2("a".into())).is_none());
+        assert!(opened.execute_at(4, line()).is_err());
+        assert_eq!(opened.session().revision(), 4);
+    }
+
+    #[test]
+    fn accepts_legacy_replay_and_rejects_malformed_native_archive() {
+        let previous = r#"{"schema":"tomo.session-replay/1","revision":0,"entries":[]}"#;
+        let doc = JournaledSessionV2::restore("new", previous).unwrap();
+        assert!(doc.checkpoint().unwrap().contains("tomo.session-history/1"));
+        let bad = r#"{"schema":"tomo.session-history/1","revision":1}"#;
+        assert!(JournaledSessionV2::restore("other", bad).is_err());
+    }
 }

@@ -1,6 +1,6 @@
 import {prepareExactAiActionV2,type AiExactBoxMetresV2} from "./ai/exactAiActionV2";
 import { isExactPrimitiveV2,type ExactPrimitiveNameV2 } from "./app/exactPrimitiveV2";
-import { exactSaveBlockedByOwnerV2,createExactAppSessionV2,runExactAppPrimitiveV2,executeExactAppCommandV2,importExactAppStepV2,importExactAppSkpV2,isExactToolbarArgumentCommandV2,armExactSketchPullV2 } from "./app/exactAppSessionV2"; import {isExplicitExactLineV2} from "./app/exactLineV2"; import {createExactLineStartGateV2,useExactLineAppToolV2} from "./app/exactLineAppToolV2";
+import { exactSaveBlockedByOwnerV2,createExactAppSessionV2,runExactAppPrimitiveV2,executeExactAppCommandV2,importExactAppStepV2,importExactAppSkpV2,confirmExactSkpConversionV2,isExactToolbarArgumentCommandV2,armExactSketchPullV2 } from "./app/exactAppSessionV2"; import {isExplicitExactLineV2} from "./app/exactLineV2"; import {createExactLineStartGateV2,useExactLineAppToolV2} from "./app/exactLineAppToolV2";
 import { decodeKernelSessionProjectV2,type ColdKernelOpenV2 } from "./app/kernelSessionProjectHostV2";
 import { bindKernelViewportV2 } from "./app/kernelViewportV2"; import { bindExactSubobjectEditV2 } from "./app/exactSubobjectEditV2"; import { useExactContourV2 } from "./app/exactContourAppV2"; import {useExactMoveAppToolV2} from "./app/exactMoveAppToolV2";
 import type { KernelDisplayPickV2 } from "./app/kernelReadProjectionV2"; import type { ExactCurvePickV2 } from "./viewport/kernelReadDisplay";
@@ -1050,9 +1050,9 @@ export default function App() {
   const kernelRead=useSyncExternalStore(documentStore.subscribe,documentStore.getKernelReadProjection);
   const exactV2=useMemo(()=>createExactAppSessionV2(documentStore,isTauri),[documentStore,isTauri]);
   const readV2=useSyncExternalStore(documentStore.subscribe,documentStore.getKernelReadProjectionV2); const bodyBindingV2=useMemo(()=>readV2?bindKernelViewportV2(readV2,exactV2.current):undefined,[readV2,exactV2]); const lineStartGate=useMemo(createExactLineStartGateV2,[]);
-  const selectionV2=useRef<{pick:KernelDisplayPickV2;intent:"body"|"subObject"}>(); const [curvePickV2,setCurvePickV2]=useState<ExactCurvePickV2>();
+  const selectionV2=useRef<import("./app/exactAppSessionV2").ExactV2PickSelection>(); const [curvePickV2,setCurvePickV2]=useState<ExactCurvePickV2>();
   const viewV2=useMemo(()=>{if(!bodyBindingV2)return;const binding=bodyBindingV2,clear=()=>{handleClearSubObject();selectedMeshIdsRef.current=[];selectedCurveIdsRef.current=[];setSelectedMeshIds([]);setSelectedCurveIds([]);};return {...binding,...bindExactSubobjectEditV2(binding,exactV2.current),curve:{readLease:exactV2.current,selected:curvePickV2,picked:(pick:ExactCurvePickV2)=>{clear();setCurvePickV2(pick);log("info","Exact curve selected.");}},
-    picked:(pick:KernelDisplayPickV2,intent:"body"|"subObject")=>{clear();selectionV2.current={pick,intent};log("info",intent==="body"?"Exact body selected.":pick.kind==="face"?"Exact face selected.":"Exact edge selected.");}};},[bodyBindingV2,curvePickV2,exactV2,log]);
+    blocked:()=>{selectionV2.current=undefined;},picked:(pick:KernelDisplayPickV2,intent:"body"|"subObject",extend=false)=>{const prior=selectionV2.current;clear();selectionV2.current={pick,intent,previous:extend&&prior?.intent===intent?prior.pick:undefined};log("info",intent==="body"?"Exact body selected.":pick.kind==="face"?"Exact face selected.":"Exact edge selected.");}};},[bodyBindingV2,curvePickV2,exactV2,log]);
   useEffect(()=>{exactV2.dropStale();},[exactV2,kernelDocumentSession]); const defaultKernelCommand=useRef<DefaultKernelCommand|null>(null);
   const pendingColdKernel=useRef<ColdKernelOpen>();
   useEffect(()=>{
@@ -4634,7 +4634,7 @@ export default function App() {
       skpAbortRef.current = controller;
       const docSession = documentStore.session;
       const docMarker = documentStore.marker;
-      if(isTauri&&await importExactAppSkpV2(exactV2,file,uid("body"),controller.signal,log))return;
+      if(isTauri&&await importExactAppSkpV2(exactV2,file,uid("body"),controller.signal,log,exactEligible,()=>documentStore.session===docSession&&documentStore.marker===docMarker,(count,mesh)=>confirmExactSkpConversionV2(count,mesh,rhinoOptionsRef.current.appearance.language==="zh-CN")))return;
       let rawResult: Awaited<ReturnType<typeof import("./cad/readSkp").readSkp>>;
       try {
         const buffer = await file.arrayBuffer();
@@ -4731,7 +4731,7 @@ export default function App() {
         log("error", "ImportSKP: " + (error instanceof Error ? error.message : String(error)));
       }
     },
-    [allMeshesNow, commit, documentStore, exactV2, finishImport, isTauri, log],
+    [allMeshesNow, commit, documentStore, exactEligible, exactV2, finishImport, isTauri, log],
   );
 
   /* Wave SKP-4: SketchUp (.skp) export, mirroring handleExportCad's scope and

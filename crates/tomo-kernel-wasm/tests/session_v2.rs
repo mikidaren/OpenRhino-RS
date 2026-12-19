@@ -144,8 +144,9 @@ fn exact_profile_and_cold_replay_preserve_analytic_model_history_and_scalar() {
     let legacy = json!({"schema":"tomo.brep/1","revision":0,"entries":[]}).to_string();
     assert_eq!(invoke("fresh","stage_open",json!({"archive":legacy}))["error"]["code"],"unsupportedCheckpoint");
     let mut broken: Value = serde_json::from_str(archive).unwrap();
-    broken["entries"][1]["command"] = json!(r#"{"type":"move","body":"profile-body","world_displacement":{"x":2.0,"y":0.0,"z":0.0}}"#);
-    assert_eq!(invoke("fresh","stage_open",json!({"archive":broken.to_string()}))["error"]["code"],"checkpointIncompatible");
+    assert_eq!(broken["schema"], "tomo.session-history/1");
+    broken["cursor"] = json!(999_999);
+    assert_eq!(invoke("fresh","stage_open",json!({"archive":broken.to_string()}))["error"]["code"],"invalidCheckpoint");
     assert_eq!(invoke("fresh","read",inspect(3))["error"]["code"],"documentNotOpen");
 
     assert_eq!(invoke("fresh","stage_open",json!({"archive":archive}))["revision"],3);

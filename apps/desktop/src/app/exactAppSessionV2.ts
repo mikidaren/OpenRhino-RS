@@ -1,6 +1,8 @@
+import {exactStepSchemaV2} from "./exactStepSchemaV2";
+import {prepareExactBooleanV2} from "./exactBooleanV2";
 import type { SketchPullV2Lease,SketchPullV2Receipt } from "../viewport/sketchPullInput";
 import { exactPrimitiveV2Command,parseExactPrimitiveV2,type ExactPrimitiveFrameV2,type ExactPrimitiveIntentV2,type ExactPrimitiveNameV2 } from "./exactPrimitiveV2";
-import { exactEditV2Command,type ExactEditIntentV2,type ExactEditSelectionV2 } from "./exactEditV2";
+import { exactEditV2Command,type ExactEditIntentV2,type ExactEditSelectionV2,type ExactEditTargetV2 } from "./exactEditV2";
 import { exactTypedEditV2 } from "./exactTypedEditV2";
 import {isExplicitExactLineV2,prepareExactLineV2} from "./exactLineV2";
 import {prepareExactSplitV2} from "./exactSplitV2";
@@ -169,7 +171,7 @@ export async function runExactAppPrimitiveV2(ports: {
     normal:{x:a[1]*b[2]-a[2]*b[1],y:a[2]*b[0]-a[0]*b[2],z:a[0]*b[1]-a[1]*b[0]}}});
 }
 
-export type ExactV2PickSelection = Readonly<{pick:KernelDisplayPickV2;intent:"body"|"subObject"}>;
+export type ExactV2PickSelection = Readonly<{pick:KernelDisplayPickV2;intent:"body"|"subObject";previous?:KernelDisplayPickV2}>;
 export function resolveExactAppTargetV2(view:ReturnType<typeof bindKernelViewportV2>|undefined, selection:ExactV2PickSelection|undefined) {
   if(!selection)return;
   const picked=view?.faceEditSelection([selection.pick]);
@@ -182,7 +184,7 @@ export function resolveExactAppTargetV2(view:ReturnType<typeof bindKernelViewpor
 const typedTransforms=new Set(["Rotate","Rotate3D","Scale1D","Scale2D","Scale","ScaleNU","Scale3D","Mirror","Copy"]);
 export const isExactAppTypedTransformV2=(name:string)=>typedTransforms.has(name);
 export const isExactToolbarArgumentCommandV2=(name:string)=>typedTransforms.has(name)||
-  ["Line","Split","PushPull","OffsetFace","MoveEdge"].includes(name);
+  ["Line","Split","PushPull","OffsetFace","MoveEdge","CutOpening"].includes(name);
 
 export function prepareExactAppEditV2(
   name:string,raw:string,units:MeasurementUnit,view:ReturnType<typeof bindKernelViewportV2>|undefined,
@@ -240,8 +242,22 @@ export async function executeExactAppCommandV2(
 ) {
   const locked=operation.locked(),bodyMeasure=name==="Area"||name==="Volume",distanceMeasure=name==="Distance";
   const cap=name==="Cap",planar=name==="PlanarSrf",analytic=(name==="ExtrudeCrv"||name==="Loft"||planar)&&/^\s*\{/.test(raw);
-  if(locked&&["BooleanUnion","BooleanDifference","BooleanIntersection","BooleanSplit"].includes(name)){
-    report("info","Exact "+name+" is not available in the Rust session yet. No geometry changed.");
+  if(locked&&(["BooleanUnion","BooleanDifference","BooleanIntersection","BooleanSplit","CutOpening"].includes(name)||
+      (name==="Split"&&!raw.trim()&&selection?.intent==="body"&&selection.previous))){
+    const owner=operation.active(), lease=operation.current(), authority=view?.editAuthority();
+    const operands=selection?.previous&&view?[selection.previous,selection.pick].map(p=>view.faceEditSelection([p])?.targets[0]):[];
+    const targets=operands.flatMap<ExactEditTargetV2>((target)=>target?.kind==="face"?
+      selection?.intent==="body"?[{kind:"body" as const,bodyId:target.bodyId}]:[target]:[]);
+    const ordered=authority&&targets.length===2?{...authority,targets}:undefined;
+    const prepared=prepareExactBooleanV2(name,raw,ordered,authority,newBodyId??(()=>crypto.randomUUID()));
+    if(prepared.kind!=="ready"||!owner||!lease||prepared.documentId!==lease.documentId||
+      prepared.expectedRevision!==lease.revision||authorized?.()===false||(readSelection&&readSelection()!==selection)){
+      report("info",name==="CutOpening"?
+        "Exact CutOpening: Ctrl+Shift pick outer then inner face; enter Angle=min,max Sweep=min,max (radians / normalized height).":
+        "Exact "+name+": click the first solid, then Shift-click the second. No geometry changed.");
+      return true;
+    }
+    reportExactEditResultV2(name,await owner.controller.execute(lease,prepared.command),report);
     return true;
   }
   const line=name==="Line"&&(locked||isExplicitExactLineV2(name,raw)),split=locked&&name==="Split";
@@ -348,9 +364,11 @@ export async function executeExactAppCommandV2(
     return true;
   }
   if(name==="ExportSTEP"){
+    const schema=exactStepSchemaV2(raw);
+    if(!schema){report("error","ExportSTEP: choose Schema=AP214 or Schema=AP242.");return true;}
     const target=resolveExactAppTargetV2(view,selection);
     const result=target?.targetSelection.targets[0]?.kind==="body"
-      ? await owner.controller.queryStep(lease,target.target.bodyId) : undefined;
+      ? await owner.controller.queryStep(lease,target.target.bodyId,schema) : undefined;
     if(result?.kind==="step"&&owner===operation.active()&&operation.current()?.revision===lease.revision)downloadExactAppStepV2(result.text,projectName);
     else report("error","ExportSTEP: select a supported exact body.");
     return true;
@@ -390,21 +408,51 @@ export async function importExactAppStepV2(operation:ExactAppSession,eligible:()
     report(result.kind==="published"?"result":"error","Exact STEP import: "+result.kind+".");
   }catch{report("error","STEP: couldn't read the file.");}
 }
-export async function importExactAppSkpV2(operation:ExactAppSession,file:File,id:string,signal:AbortSignal,report:Report) {
-  const owner=operation.active(),lease=operation.current();
-  if(!owner||!lease||lease.revision===0)return false;
-  if(file.size<1||file.size>32*1024*1024){report("error","Exact SKP: file must be 1 byte to 32 MiB.");return true;}
-  try{
-    const {invoke}=await import("@tauri-apps/api/core"),bytes=Array.from(new Uint8Array(await file.arrayBuffer()));
-    const command=await invoke<{type?:string;archive?:string}>("cad_prepare_skp_v2",{bytes,bodyId:id});
-    if(signal.aborted||owner!==operation.active()||lease.revision!==operation.current()?.revision)return true;
-    if(command?.type!=="import_brep"||typeof command.archive!=="string"||!command.archive)throw Error("invalid exact import");
-    const result=await owner.controller.execute(lease,{type:"import_brep",archive:command.archive},signal);
-    report(result.kind==="published"?"result":"error","Exact SKP import: "+result.kind+".");
-  }catch(e){if(!signal.aborted)report("error","Exact SKP: "+String(e));}
-  return true;
+export function confirmExactSkpConversionV2(count:number,canFallback:boolean,zh:boolean) {
+  return window.confirm(zh
+    ? `转换为 ${count} 个精确实体？此方式不保留可复用组件、分组或材质。`+
+      (canFallback?"选择「取消」可改用常规 SKP 网格导入。":"选择「取消」不会导入。")
+    : `Convert to ${count} exact solids? Reusable components, groups, and materials are not carried into this exact project. `+
+      (canFallback?"Cancel uses the regular SKP mesh importer.":"Cancel leaves the project unchanged."));
 }
 
+export async function importExactAppSkpV2(operation:ExactAppSession,file:File,id:string,signal:AbortSignal,report:Report,
+  eligible:()=>boolean,current:()=>boolean,chooseExact:(count:number,canFallback:boolean)=>boolean) {
+  const before=operation.active(),expected=operation.current();
+  if(!before&&!eligible())return false;
+  const locked=operation.locked();
+  if(file.size<1||file.size>32*1024*1024){
+    if(!locked)return false;
+    report("error","Exact SKP: file must be 1 byte to 32 MiB.");return true;
+  }
+  const live=()=>!signal.aborted&&current()&&operation.active()===before&&operation.current()?.revision===expected?.revision;
+  let command:unknown;
+  try{
+    const {invoke}=await import("@tauri-apps/api/core"),bytes=Array.from(new Uint8Array(await file.arrayBuffer()));
+    if(!live())return true;
+    command=await invoke("cad_prepare_skp_v2",{bytes,bodyId:id});
+  }catch(e){
+    if(!live())return true;
+    // The mesh format remains available in an ordinary document but cannot
+    // silently acquire ownership of an existing or opening Rust document.
+    if(!locked&&(e instanceof Error?e.message:String(e)).startsWith("Exact SKP import refused:"))return false;
+    report("error","Exact SKP: "+String(e));return true;
+  }
+  if(!live())return true;
+  const batch=command as {type?:unknown;archives?:unknown}|undefined;
+  if(batch?.type!=="import_brep_batch"||!Array.isArray(batch.archives)||!batch.archives.length||
+      batch.archives.length>4096||batch.archives.some(x=>typeof x!=="string"||!x)){
+    report("error","Exact SKP: invalid certified import batch.");return true;
+  }
+  const approved=chooseExact(batch.archives.length,!locked);
+  if(!live())return true;
+  if(!approved)return locked;
+  const owner=before??await operation.ensure(()=>!signal.aborted&&current()&&eligible()),lease=operation.current();
+  if(!owner||!lease||signal.aborted||!current()||owner!==operation.active()||expected&&lease.revision!==expected.revision)return true;
+  const result=await owner.controller.execute(lease,{type:"import_brep_batch",archives:batch.archives},signal);
+  report(result.kind==="published"?"result":"error","Exact SKP "+batch.archives.length+" bodies: "+result.kind+".");
+  return true;
+}
 
 /** The viewport owns canvas/pointer validity. This host serializes Rust lease
  * ownership and permits confirmation only of the exact receipt it painted. */

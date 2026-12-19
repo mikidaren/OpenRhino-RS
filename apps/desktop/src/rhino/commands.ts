@@ -3224,6 +3224,15 @@ const exactDetails: ReadonlyMap<string, ExactCommandDetails> = new Map<string, E
     prompt: "Line — specify both endpoints, for example Line From=0,0,0 To=1000mm,0,0.",
     options: [exactOption("From", "vec3"), exactOption("To", "vec3")],
   }],
+  ...(["BooleanUnion","BooleanDifference","BooleanIntersection","BooleanSplit"] as const).map(name => [name, {
+    summary: name==="BooleanSplit" ? "Split one solid and retain the cutter" : "Replace selected operands with the exact Boolean result",
+    prompt: name+" — click the first solid, Shift-click the second, then run the command.",
+  }] as const),
+  ["ExportSTEP", {
+    summary: "Export the selected exact body or sheet in AP242 or AP214",
+    prompt: "ExportSTEP — select one exact body or sheet. Default AP242; optionally enter Schema=AP214.",
+    options: [exactOption("Schema","string")],
+  }],
   ["Split", {
     summary: "Split one selected exact solid using a world plane",
     prompt: "Split — select one exact body and specify Point= and Normal=, for example Split Point=1000mm,0,0 Normal=1,0,0.",
@@ -3281,6 +3290,12 @@ const exactOffsetFace = c({
   prompt: "OffsetFace — select one exact face and specify Distance= (for example, Distance=-250mm).",
   options: [distance],
 });
+const exactCutOpening = c({
+  name:"CutOpening", aliases:[], category:"Solid",
+  summary:"Cut one exact local opening through the selected curved wall",
+  prompt:"CutOpening — Ctrl+Shift pick the outer and inner faces in order. Enter Angle=min,max (radians) Sweep=min,max (normalized).",
+  options:[exactOption("Angle","string"),exactOption("Sweep","string")],
+});
 let exactCatalog: readonly RhinoCommandSpec[] | undefined;
 export function rhinoCommandCatalog(context?: RhinoCommandContext): readonly RhinoCommandSpec[] {
   if (context?.authority !== "exactV2") return RHINO_COMMAND_CATALOG;
@@ -3290,7 +3305,7 @@ export function rhinoCommandCatalog(context?: RhinoCommandContext): readonly Rhi
     const { extraAliases, ...copy } = details;
     return { ...spec, ...copy, options: details.options, interactive: undefined,
       aliases: extraAliases ? [...spec.aliases, ...extraAliases] : spec.aliases };
-  }), exactOffsetFace];
+  }), exactOffsetFace, exactCutOpening];
 }
 
 function normalizeToken(token: string): string {

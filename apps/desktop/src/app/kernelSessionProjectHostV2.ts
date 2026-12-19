@@ -95,13 +95,17 @@ function captureMetadata(state:Tomo3DProjectState):Tomo3DProjectFile {
   }
 }
 
-/** Only framing is parsed. The checkpoint is opaque until Rust accepts replay under a new incarnation. */
+/** Only framing is parsed. The checkpoint is opaque until Rust accepts it under a new incarnation. */
 export function decodeKernelSessionProjectV2(text:string):Decoded {
   try {
     if (!bounded(text)) throw Error("Rust project file exceeds 64 MiB.");
     const raw:unknown=JSON.parse(text);
-    if (!record(raw) || (raw.schemaVersion !== KERNEL_SESSION_PROJECT_VERSION_V2 &&
-        typeof raw.kernelCheckpoint !== "string" && !own(raw,"kernelRevision"))) return {kind:"legacy"};
+    if (!record(raw)) return {kind:"legacy"};
+    const v2Family = typeof raw.schemaVersion === "string" &&
+      raw.schemaVersion.startsWith("tomo3d.project.kernel-session/") &&
+      raw.schemaVersion !== "tomo3d.project.kernel-session/1";
+    if (!v2Family && typeof raw.kernelCheckpoint !== "string" && !own(raw,"kernelRevision"))
+      return {kind:"legacy"};
     checkKernelSessionProjectKeys(text);
     if (Object.keys(raw).length !== envelopeKeys.length || !envelopeKeys.every(k=>own(raw,k)) ||
         raw.app !== "TOMO3D" || raw.schemaVersion !== KERNEL_SESSION_PROJECT_VERSION_V2 ||
@@ -172,7 +176,7 @@ export async function stageColdKernelV2(text:string,port:Port,options:ColdOpenOp
   const stillCurrent=()=>!retirement && current();
   try {
     if (!stillCurrent()) throw Error("Rust project open was superseded.");
-    if (revision !== archive.kernelRevision) throw Error("Rust replay does not match the saved revision.");
+    if (revision !== archive.kernelRevision) throw Error("Rust checkpoint does not match the saved revision.");
     const snapshot=await request(port,{op:"read",documentId,expectedRevision:revision,chordTolerance});
     if (!stillCurrent()) throw Error("Rust project open was superseded.");
     const projection=projectKernelReadReplyV2(snapshot.raw,lease);

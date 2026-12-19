@@ -9,6 +9,8 @@ import { WORLD_TOP_CPLANE } from "../viewport/cplane";
 import source from "../App.tsx?raw";
 // @ts-expect-error -- Vite ?raw import
 import commandBarSource from "../components/CommandBar.tsx?raw";
+// @ts-expect-error -- Vite ?raw import
+import viewportSource from "../components/Viewport3D.tsx?raw";
 
 const placement={origin:{x:0,y:0,z:0},x_axis:{x:1,y:0,z:0},y_axis:{x:0,y:1,z:0},normal:{x:0,y:0,z:1}};
 function harness(beforePreview?:()=>Promise<void>,beforeMeasure?:()=>Promise<void>){
@@ -44,13 +46,20 @@ describe("single-owner App v2 routing",()=>{
     expect(source).toContain("kernelViewportV2={viewV2}");
     expect(source.split(/\r?\n/).length).toBeLessThanOrEqual(12750);
   });
+  it("invalidates staged solid operands on a blocked exact hit",()=>{
+    expect(source).toContain("blocked:()=>{selectionV2.current=undefined;}");
+    expect(viewportSource).toContain("else exact?.blocked?.();");
+    expect(viewportSource).toContain("if(hit)exact?.blocked?.();");
+  });
   it("clears exact and old transient selections reciprocally",()=>{
     const viewport=source.split("const viewV2=useMemo(")[1]!.split("useEffect(")[0]!;
     const clear=viewport.split("clear=()=>{")[1]!.split("};")[0]!;
     expect(clear).toContain("handleClearSubObject();selectedMeshIdsRef.current=[];selectedCurveIdsRef.current=[];");
     expect(clear).toContain("setSelectedMeshIds([]);setSelectedCurveIds([]);");
     expect(viewport.split('picked:(pick:ExactCurvePickV2)')[1]!.split("log(")[0]).toContain("clear();setCurvePickV2(pick);");
-    expect(viewport.split('picked:(pick:KernelDisplayPickV2,')[1]!.split("log(")[0]).toContain("clear();selectionV2.current={pick,intent};");
+    const exactPick=viewport.split('picked:(pick:KernelDisplayPickV2,')[1]!.split("log(")[0]!;
+    expect(exactPick).toContain("const prior=selectionV2.current;clear();selectionV2.current={pick,intent,");
+    expect(exactPick).toContain("previous:extend&&prior?.intent===intent?prior.pick:undefined");
     expect(source.split("const releaseComponentPick")[1]!.split("const handleSelectMeshes")[0]).toContain("selectionV2.current ||");
     expect(source).toContain('if(locked&&name==="SelNone"){handleClearSubObject();');
   });

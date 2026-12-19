@@ -9,6 +9,7 @@ describe("Space in exact command argument drafts", () => {
     "Line", "l From=0,0,0", "Split Point=1m,0,0", "Rotate Angle=90",
     "_Rotate3D", "Scale Factor=2", "Scale1D Center=0,0,0", "Scale2D", "Scale3D Factors=1,2,3",
     "ScaleNU", "Mirror Point=0,0,0", "PushPull", "OffsetFace", "MoveEdge", "Copy",
+    "CutOpening", "CutOpening Angle=.3,.8", "ExportSTEP",
   ])("adds a separator for %s only while the exact owner handles input", draft => {
     expect(shouldSeparateExactArgumentDraft(draft, exact)).toBe(true);
     expect(shouldSeparateExactArgumentDraft(draft, ordinary)).toBe(false);
