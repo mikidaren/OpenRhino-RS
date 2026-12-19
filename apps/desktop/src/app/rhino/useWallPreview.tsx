@@ -127,7 +127,7 @@ export function createWallPreviewRequests(show:(display:Display)=>void) {
       return Promise.resolve();
     }
   }
-  function wallCut(wall:WallHost,log:Host["log"]) {
+  function wallCut(wall:WallHost,log:PreviewHost["log"]) {
     return prepareWallCut(slot,wall,log);
   }
   return {dispatch,wallCut,confirm:slot.confirm,cancel:slot.cancel,isSubmitting:slot.isSubmitting,invalidate(){slot.invalidate();},
