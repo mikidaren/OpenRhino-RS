@@ -391,3 +391,98 @@ fn p2b_checkpoint_requires_named_records_and_explicit_nullable_fields() {
     assert!(KernelSessionV2::import_checkpoint_json("fresh", &dup).is_err());
     assert_eq!(open(&good).unwrap().export_checkpoint_json().unwrap(), text);
 }
+
+fn mixed_non_metre_curve(name: &str) -> KernelEntityV2 {
+    use crate::curve::{ControlPoint, NurbsCurve};
+    // Exact metres after conversion from fixture dimensions expressed in mm.
+    let curve = NurbsCurve::new(
+        2,
+        vec![2., 2., 2., 5., 5., 5.],
+        vec![
+            ControlPoint::new(Vec3::new(0., 0., 0.), 1.),
+            ControlPoint::new(Vec3::new(0.125, 0.25, 0.), 0.75),
+            ControlPoint::new(Vec3::new(0.5, 0., 0.), 1.),
+        ],
+        false,
+    )
+    .unwrap();
+    KernelEntityV2::Curve {
+        id: id(name),
+        curve: Curve3D::NurbsCurve { curve },
+    }
+}
+
+#[test]
+fn p3_mixed_checkpoint_atomic_rational_curve_body_cold_open_preserves_both_history_directions() {
+    let mut session = KernelSessionV2::new("mixed").unwrap();
+    let curve = mixed_non_metre_curve("sample-curve");
+    let canonical_body = body("mixed-body");
+    let imported = session
+        .import_entities_atomic_at(
+            0,
+            vec![
+                KernelEntityV2::Body {
+                    body: canonical_body.clone(),
+                },
+                curve.clone(),
+            ],
+        )
+        .unwrap();
+    assert_eq!(imported.revision, 1);
+    assert_eq!(session.history_depths(), (1, 0));
+    assert_eq!(session.entity(&id("sample-curve")), Some(&curve));
+    session.execute(KernelCommandV2::Undo {}).unwrap();
+    assert_eq!(session.entities().count(), 0);
+    let archived = session.export_checkpoint_json().unwrap();
+    let mut cold = KernelSessionV2::import_checkpoint_json("cold", &archived).unwrap();
+    assert_eq!(cold.export_checkpoint_json().unwrap(), archived);
+    assert_eq!(cold.history_depths(), (0, 1));
+    cold.execute(KernelCommandV2::Redo {}).unwrap();
+    assert_eq!(cold.entity(&id("sample-curve")), Some(&curve));
+    assert_eq!(cold.body(&id("mixed-body")).unwrap(), &canonical_body);
+    cold.execute(KernelCommandV2::Undo {}).unwrap();
+    assert_eq!(cold.entities().count(), 0);
+}
+
+#[test]
+fn p3_mixed_checkpoint_rejects_invalid_late_member_stale_revision_and_mislabeled_schema() {
+    let mut session = KernelSessionV2::new("mixed").unwrap();
+    session.execute(line("existing")).unwrap();
+    let old = session.export_checkpoint_json().unwrap();
+    let make_body = || KernelEntityV2::Body {
+        body: body("saved-only-after-success"),
+    };
+    let mut invalid = mixed_non_metre_curve("rational");
+    if let KernelEntityV2::Curve {
+        curve: Curve3D::NurbsCurve { curve },
+        ..
+    } = &mut invalid
+    {
+        curve.control_points[1].weight = 0.;
+    }
+    assert!(session
+        .import_entities_atomic_at(1, vec![make_body(), invalid])
+        .is_err());
+    assert!(matches!(
+        session.import_entities_atomic_at(0, vec![make_body(), mixed_non_metre_curve("rational")]),
+        Err(KernelSessionErrorV2::StaleRevision { .. })
+    ));
+    assert_eq!(session.export_checkpoint_json().unwrap(), old);
+    assert_eq!(checkpoint(&session)["schema"], "tomo.session-history/1");
+    session
+        .import_entities_atomic_at(1, vec![make_body(), mixed_non_metre_curve("rational")])
+        .unwrap();
+    let mut archived = checkpoint(&session);
+    assert_eq!(archived["schema"], "tomo.session-history/2");
+    let mut corrupt = archived.clone();
+    let snap = corrupt["snapshots"]
+        .as_array_mut()
+        .unwrap()
+        .iter_mut()
+        .find(|row| row["kind"] == "nurbs_curve")
+        .unwrap();
+    snap["controls"][1][3] = json!(0.);
+    assert!(open(&corrupt).is_err());
+    archived["schema"] = json!("tomo.session-history/1");
+    assert!(open(&archived).is_err());
+}

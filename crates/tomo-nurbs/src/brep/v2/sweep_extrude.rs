@@ -911,7 +911,7 @@ fn tol_check(t: f64) -> R<()> {
 }
 /// Exact patch with four natural parametric boundaries; no face triangulation
 /// or endpoint-only reconstruction of its spatial boundary curves.
-fn patch(
+pub(crate) fn patch(
     id: BodyId,
     surface: Surface3D,
     domain: SurfaceDomain,
