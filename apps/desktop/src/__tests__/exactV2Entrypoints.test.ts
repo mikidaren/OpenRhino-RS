@@ -9,6 +9,8 @@ import { WORLD_TOP_CPLANE } from "../viewport/cplane";
 import source from "../App.tsx?raw";
 // @ts-expect-error -- Vite ?raw import
 import commandBarSource from "../components/CommandBar.tsx?raw";
+// @ts-expect-error -- Vite ?raw import
+import viewportSource from "../components/Viewport3D.tsx?raw";
 
 const placement={origin:{x:0,y:0,z:0},x_axis:{x:1,y:0,z:0},y_axis:{x:0,y:1,z:0},normal:{x:0,y:0,z:1}};
 function harness(beforePreview?:()=>Promise<void>,beforeMeasure?:()=>Promise<void>){
@@ -43,6 +45,11 @@ describe("single-owner App v2 routing",()=>{
     expect(source.indexOf("if (outcome.exactPrimitiveV2)")).toBeLessThan(source.indexOf("if (outcome.acceptCellSelection"));
     expect(source).toContain("kernelViewportV2={viewV2}");
     expect(source.split(/\r?\n/).length).toBeLessThanOrEqual(12750);
+  });
+  it("invalidates staged solid operands on a blocked exact hit",()=>{
+    expect(source).toContain("blocked:()=>{selectionV2.current=undefined;}");
+    expect(viewportSource).toContain("else exact?.blocked?.();");
+    expect(viewportSource).toContain("if(hit)exact?.blocked?.();");
   });
   it("clears exact and old transient selections reciprocally",()=>{
     const viewport=source.split("const viewV2=useMemo(")[1]!.split("useEffect(")[0]!;

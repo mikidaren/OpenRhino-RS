@@ -408,8 +408,16 @@ export async function importExactAppStepV2(operation:ExactAppSession,eligible:()
     report(result.kind==="published"?"result":"error","Exact STEP import: "+result.kind+".");
   }catch{report("error","STEP: couldn't read the file.");}
 }
+export function confirmExactSkpConversionV2(count:number,canFallback:boolean,zh:boolean) {
+  return window.confirm(zh
+    ? `转换为 ${count} 个精确实体？此方式不保留可复用组件、分组或材质。`+
+      (canFallback?"选择「取消」可改用常规 SKP 网格导入。":"选择「取消」不会导入。")
+    : `Convert to ${count} exact solids? Reusable components, groups, and materials are not carried into this exact project. `+
+      (canFallback?"Cancel uses the regular SKP mesh importer.":"Cancel leaves the project unchanged."));
+}
+
 export async function importExactAppSkpV2(operation:ExactAppSession,file:File,id:string,signal:AbortSignal,report:Report,
-  eligible:()=>boolean,current:()=>boolean) {
+  eligible:()=>boolean,current:()=>boolean,chooseExact:(count:number,canFallback:boolean)=>boolean) {
   const before=operation.active(),expected=operation.current();
   if(!before&&!eligible())return false;
   const locked=operation.locked();
@@ -436,6 +444,9 @@ export async function importExactAppSkpV2(operation:ExactAppSession,file:File,id
       batch.archives.length>4096||batch.archives.some(x=>typeof x!=="string"||!x)){
     report("error","Exact SKP: invalid certified import batch.");return true;
   }
+  const approved=chooseExact(batch.archives.length,!locked);
+  if(!live())return true;
+  if(!approved)return locked;
   const owner=before??await operation.ensure(()=>!signal.aborted&&current()&&eligible()),lease=operation.current();
   if(!owner||!lease||signal.aborted||!current()||owner!==operation.active()||expected&&lease.revision!==expected.revision)return true;
   const result=await owner.controller.execute(lease,{type:"import_brep_batch",archives:batch.archives},signal);

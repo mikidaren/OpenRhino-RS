@@ -21,7 +21,7 @@ function fixture(withOwner=false, locked=withOwner) {
     }),
   } as unknown as Parameters<typeof importExactAppSkpV2>[0];
   const report=vi.fn(),signal=new AbortController();
-  const run=(current=()=>true)=>importExactAppSkpV2(operation,file(),"namespace",signal.signal,report,()=>true,current);
+  const run=(current=()=>true,choose=()=>true)=>importExactAppSkpV2(operation,file(),"namespace",signal.signal,report,()=>true,current,choose);
   return {operation,lease,execute,run,signal,report};
 }
 beforeEach(()=>{invoke.mockReset();});
@@ -56,5 +56,22 @@ it("preserves the ordinary SKP mesh entry on explicit certification refusal",asy
   invoke.mockRejectedValue("Exact SKP import refused: unsupported");
   const f=fixture();
   await expect(f.run()).resolves.toBe(false);
+  expect(f.execute).not.toHaveBeenCalled();
+});
+
+it("leaves reusable SKP groups on the ordinary importer when exact conversion is not chosen",async()=>{
+  invoke.mockResolvedValue(prepared);
+  const f=fixture(), choose=vi.fn(()=>false);
+  await expect(f.run(()=>true,choose)).resolves.toBe(false);
+  expect(choose).toHaveBeenCalledWith(2,true);
+  expect(f.operation.ensure).not.toHaveBeenCalled();
+  expect(f.execute).not.toHaveBeenCalled();
+});
+
+it("does not fall back to a mesh import when an exact-owned project declines conversion",async()=>{
+  invoke.mockResolvedValue(prepared);
+  const f=fixture(true), choose=vi.fn(()=>false);
+  await expect(f.run(()=>true,choose)).resolves.toBe(true);
+  expect(choose).toHaveBeenCalledWith(2,false);
   expect(f.execute).not.toHaveBeenCalled();
 });

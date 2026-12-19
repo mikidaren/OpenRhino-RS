@@ -11,6 +11,7 @@ export type KernelViewportBinding=Readonly<{
 
 export type KernelViewportV2Binding=ReturnType<typeof bindKernelViewportV2> & Readonly<{
   picked:(pick:KernelDisplayPickV2,intent:"body"|"subObject",extend?:boolean)=>void;
+  blocked?:()=>void;
   curve?: Readonly<{readLease:ReadCurveLease;selected?:ExactCurvePickV2;picked:(pick:ExactCurvePickV2)=>void}>;
 }>;
 
