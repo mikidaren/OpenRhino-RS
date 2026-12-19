@@ -486,3 +486,57 @@ fn p3_mixed_checkpoint_rejects_invalid_late_member_stale_revision_and_mislabeled
     archived["schema"] = json!("tomo.session-history/1");
     assert!(open(&archived).is_err());
 }
+
+#[test]
+fn wave_a_archive_keeps_true_circle_arc_and_knots_through_cold_redo() {
+    use crate::brep::v2::ParameterRange;
+    let mut root = KernelSessionV2::new("wave-a-original").unwrap();
+    root.execute(KernelCommandV2::Circle {
+        id: id("analytic-circle"),
+        placement: placement(),
+        radius: 2.5,
+    }).unwrap();
+    root.execute(KernelCommandV2::Arc {
+        id: id("analytic-arc"),
+        placement: placement(),
+        radius: 3.,
+        angles: ParameterRange { min: 5.5, max: 7.0 },
+    }).unwrap();
+    root.import_entities_atomic_at(2, vec![mixed_non_metre_curve("original-nurbs")]).unwrap();
+    let entities: Vec<_> = root.entities().map(|(_, entity)| entity.clone()).collect();
+    root.execute(KernelCommandV2::Undo {}).unwrap();
+    root.execute(KernelCommandV2::Undo {}).unwrap();
+    let archived = checkpoint(&root);
+    assert_eq!(archived["schema"], "tomo.session-history/3");
+    for (snapshot_kind, assertion) in [("circle", "frame"), ("arc", "angles"), ("nurbs_curve", "knots")] {
+        assert!(archived["snapshots"].as_array().unwrap().iter()
+            .any(|s| s["kind"] == snapshot_kind && s.get(assertion).is_some()));
+    }
+    let mut cold = open(&archived).unwrap();
+    assert_eq!(cold.history_depths(), (1, 2));
+    assert_eq!(checkpoint(&cold), archived);
+    cold.execute(KernelCommandV2::Redo {}).unwrap();
+    cold.execute(KernelCommandV2::Redo {}).unwrap();
+    assert_eq!(cold.entities().map(|(_, entity)| entity.clone()).collect::<Vec<_>>(), entities);
+    assert!(matches!(cold.entity(&id("analytic-circle")),
+        Some(KernelEntityV2::Curve { curve: Curve3D::Circle { .. }, .. })));
+    assert!(matches!(cold.entity(&id("analytic-arc")),
+        Some(KernelEntityV2::Curve { curve: Curve3D::Arc { .. }, .. })));
+
+    let mut downgrade = archived.clone();
+    downgrade["schema"] = json!("tomo.session-history/2");
+    assert!(open(&downgrade).is_err());
+
+    let mut wrong_arc = archived.clone();
+    let arc = wrong_arc["snapshots"].as_array_mut().unwrap().iter_mut()
+        .find(|s| s["kind"] == "arc").unwrap();
+    arc["angles"] = json!([6., 5.]);
+    assert!(open(&wrong_arc).is_err());
+
+    let mut inverted_frame = archived.clone();
+    let circle = inverted_frame["snapshots"].as_array_mut().unwrap().iter_mut()
+        .find(|s| s["kind"] == "circle").unwrap();
+    circle["frame"][3] = json!([0., 0., -1.]);
+    assert!(open(&inverted_frame).is_err());
+    assert_eq!(checkpoint(&root), archived);
+}

@@ -74,9 +74,14 @@ mod step_capsule_mixed_holes_tests;
 pub mod transform;
 pub mod command;
 pub mod session;
+mod session_curve_create;
+pub use session::session_document;
 pub mod curve_2d;
 pub mod edit;
 
 pub mod boolean;
 
 pub mod fillet;
+
+#[cfg(test)]
+mod session_wave_a_integration_tests;

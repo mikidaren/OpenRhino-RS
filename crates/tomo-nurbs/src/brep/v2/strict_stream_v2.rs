@@ -24,8 +24,8 @@ impl<'de, D: Deserializer<'de>> Deserializer<'de> for Object<D> {
     option unit unit_struct newtype_struct seq tuple tuple_struct map struct enum identifier ignored_any}
 }
 macro_rules! readers {
-    ($($name:ident:$wire:ident=>$ty:ty),+ $(,)?)=>{$(
-        fn $name<'de,D:Deserializer<'de>>(input:D)->Result<$ty,D::Error>{
+    ($($vis:vis $name:ident:$wire:ident=>$ty:ty),+ $(,)?)=>{$(
+        $vis fn $name<'de,D:Deserializer<'de>>(input:D)->Result<$ty,D::Error>{
             $wire::deserialize(Object(input))
         }
     )+}
@@ -49,8 +49,44 @@ fn required_option<'de, D: Deserializer<'de>, T: Deserialize<'de>>(
 ) -> Result<Option<T>, D::Error> {
     Option::deserialize(d)
 }
-fn placement<'de, D: Deserializer<'de>>(d: D) -> Result<RigidPlacement, D::Error> {
+pub(in crate::brep::v2) fn placement<'de, D: Deserializer<'de>>(
+    d: D,
+) -> Result<RigidPlacement, D::Error> {
     RigidPlacement::try_from(frame(d)?).map_err(de::Error::custom)
+}
+
+pub(in crate::brep::v2) fn curve_points<'de, D: Deserializer<'de>>(
+    input: D,
+) -> Result<Vec<Vec3>, D::Error> {
+    const MAX_POINTS: usize = 65_536;
+
+    #[derive(Deserialize)]
+    #[serde(transparent)]
+    struct NamedPoint(#[serde(deserialize_with = "point")] Vec3);
+
+    struct Points;
+    impl<'de> Visitor<'de> for Points {
+        type Value = Vec<Vec3>;
+
+        fn expecting(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+            f.write_str("at most 65536 named three-dimensional points")
+        }
+
+        fn visit_seq<S: SeqAccess<'de>>(self, mut seq: S) -> Result<Self::Value, S::Error> {
+            if seq.size_hint().is_some_and(|n| n > MAX_POINTS) {
+                return Err(de::Error::custom("too many polyline points"));
+            }
+            let mut points = Vec::with_capacity(seq.size_hint().unwrap_or(0).min(1024));
+            while let Some(NamedPoint(point)) = seq.next_element()? {
+                if points.len() == MAX_POINTS {
+                    return Err(de::Error::custom("too many polyline points"));
+                }
+                points.push(point);
+            }
+            Ok(points)
+        }
+    }
+    input.deserialize_seq(Points)
 }
 
 macro_rules! vectors{
@@ -365,14 +401,14 @@ struct BodyWire {
 }
 
 readers!(
-    point:PointWire=>Vec3,
+    pub(in crate::brep::v2) point:PointWire=>Vec3,
     frame:FrameWire=>Plane,
     control_point:ControlWire=>ControlPoint,
     nurbs_curve:NurbsCurveWire=>NurbsCurve,
     nurbs_surface:NurbsSurfaceWire=>NurbsSurface,
-    parameter_range:RangeWire=>ParameterRange,
+    pub(in crate::brep::v2) parameter_range:RangeWire=>ParameterRange,
     surface_domain:SurfaceDomainWire=>SurfaceDomain,
-    curve3:Curve3DWire=>Curve3D,
+    pub(in crate::brep::v2) curve3:Curve3DWire=>Curve3D,
     surface3:Surface3DWire=>Surface3D,
     weighted_uv:WeightedUvWire=>WeightedUv,
     pcurve2:PCurve2DWire=>PCurve2D,
