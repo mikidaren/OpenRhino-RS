@@ -1,0 +1,711 @@
+//! Generic single-shell exchange for explicitly charted circular-sweep faces
+//! with holes. All curve/face associations live in standard STEP entities.
+//! The reader checks incident owners, sense, context, finite trims, complete
+//! traversal, analytic validation and rejects geometry outside this profile.
+use super::*;
+
+pub(super) fn body_candidate(b: &BrepBodyV2) -> bool {
+    b.faces.iter().any(|f| {
+        !f.inner_loops.is_empty() && matches!(f.surface, Surface3D::ExtrudedSurface { .. })
+    })
+}
+pub(super) fn source_candidate(d: &Data, shell: &[Val]) -> R<bool> {
+    for id in shell[1].refs()? {
+        let f = d.args(id, "ADVANCED_FACE", 4)?;
+        if f[1].refs()?.len() > 1 && d.get(f[2].id()?)?.is("SURFACE_OF_LINEAR_EXTRUSION") {
+            return Ok(true);
+        }
+    }
+    Ok(false)
+}
+fn circ(w: &mut Writer, fr: Plane, r: f64) -> R<u64> {
+    let ax = w.axis(fr)?;
+    Ok(w.put(format!("CIRCLE('',#{ax},{})", real(r))))
+}
+fn support_out(w: &mut Writer, s: &Surface3D) -> R<u64> {
+    match s {
+        Surface3D::Plane { frame } => {
+            let ax = w.axis(*frame)?;
+            Ok(w.put(format!("PLANE('',#{ax})")))
+        }
+        Surface3D::ExtrudedSurface {
+            profile: Curve3D::Arc { frame, radius, .. },
+            displacement,
+        } => {
+            let circle = circ(w, *frame, *radius)?;
+            let mag = displacement.length();
+            check(mag > 0. && mag.is_finite(), "zero or nonfinite extrusion")?;
+            let ratios = w.triple("DIRECTION", *displacement)?;
+            let axis = w.put(format!("VECTOR('',#{ratios},{})", real(mag)));
+            Ok(w.put(format!("SURFACE_OF_LINEAR_EXTRUSION('',#{circle},#{axis})")))
+        }
+        _ => Err(err("unrepresentable analytic explicitly charted support")),
+    }
+}
+fn put_pair(w: &mut Writer, p: [f64; 2]) -> u64 {
+    w.put(format!(
+        "CARTESIAN_POINT('',({},{}))",
+        real(p[0]),
+        real(p[1])
+    ))
+}
+fn signed_arc(w: &mut Writer, base: u64, a: ParameterRange, rev: bool) -> R<u64> {
+    check(
+        a.min.is_finite() && a.max.is_finite() && a.max > a.min && a.max - a.min < TURN,
+        "nonfinite or wrapping chart arc",
+    )?;
+    let (p, q) = if rev { (a.max, a.min) } else { (a.min, a.max) };
+    Ok(w.put(format!(
+        "TRIMMED_CURVE('',#{base},(PARAMETER_VALUE({})),(PARAMETER_VALUE({})),{},.PARAMETER.)",
+        real(p),
+        real(q),
+        if rev { ".F." } else { ".T." }
+    )))
+}
+fn reverse(p: PCurve2D) -> R<PCurve2D> {
+    Ok(match p {
+        PCurve2D::Line { start, end, domain } => PCurve2D::Line {
+            start: end,
+            end: start,
+            domain,
+        },
+        PCurve2D::Arc {
+            center,
+            radius,
+            angles,
+            reversed,
+        } => PCurve2D::Arc {
+            center,
+            radius,
+            angles,
+            reversed: !reversed,
+        },
+        _ => return Err(err("unsupported directed 2D trim")),
+    })
+}
+fn emit_uv(w: &mut Writer, p: PCurve2D) -> R<u64> {
+    match p {
+        PCurve2D::Line { start, end, domain } if domain == UNIT && start != end => {
+            // A degree-1 clamped spline with two controls is exactly the directed
+            // LINE on [0,1], including both authored endpoints at binary precision.
+            let a = put_pair(w, start);
+            let b = put_pair(w, end);
+            Ok(w.put(format!("B_SPLINE_CURVE_WITH_KNOTS('',1,(#{a},#{b}),.UNSPECIFIED.,.F.,.F.,(2,2),(0.,1.),.UNSPECIFIED.)")))
+        }
+        PCurve2D::Arc {
+            center,
+            radius,
+            angles,
+            reversed,
+        } => {
+            let o = put_pair(w, center);
+            let x = w.put("DIRECTION('',(1.,0.))");
+            let f = w.put(format!("AXIS2_PLACEMENT_2D('',#{o},#{x})"));
+            let c = w.put(format!("CIRCLE('',#{f},{})", real(radius)));
+            signed_arc(w, c, angles, reversed)
+        }
+        _ => Err(err("only explicit finite line/arc charts are certified")),
+    }
+}
+fn master(w: &mut Writer, e: &Edge) -> R<u64> {
+    match &e.curve {
+        Curve3D::Line { start, end } if e.domain == UNIT => {
+            let a = w.triple("CARTESIAN_POINT", *start)?;
+            let b = w.triple("CARTESIAN_POINT", *end)?;
+            let delta = *end - *start;
+            let d = w.triple("DIRECTION", delta)?;
+            let v = w.put(format!("VECTOR('',#{d},{})", real(delta.length())));
+            let l = w.put(format!("LINE('',#{a},#{v})"));
+            Ok(put_trimmed_line(w, l, a, b))
+        }
+        Curve3D::Arc {
+            frame,
+            radius,
+            angles,
+        } if *angles == e.domain => {
+            let c = circ(w, *frame, *radius)?;
+            signed_arc(w, c, *angles, false)
+        }
+        _ => Err(err("only finite LINE or ARC masters accepted")),
+    }
+}
+pub(super) fn write(body: &BrepBodyV2, schema: StepSchema) -> R<String> {
+    validate::validate(body, 1e-9)?;
+    check(
+        body.shells.len() == 1 && body.shells[0].kind == ShellKind::Outer,
+        "requires one closed material component",
+    )?;
+    let mut w = Writer {
+        entities: vec![],
+        affine_mm: false,
+    };
+    let ctx=w.put("(GEOMETRIC_REPRESENTATION_CONTEXT(2)PARAMETRIC_REPRESENTATION_CONTEXT()REPRESENTATION_CONTEXT('','2D'))");
+    let mut vs = HashMap::new();
+    let mut fs = HashMap::new();
+    let mut ps = BTreeMap::<EdgeId, Vec<u64>>::new();
+    for v in &body.vertices {
+        let p = w.triple("CARTESIAN_POINT", v.position)?;
+        vs.insert(
+            &v.id,
+            w.put(format!("VERTEX_POINT({},#{p})", label(&v.id.0)?)),
+        );
+    }
+    let loops = body
+        .loops
+        .iter()
+        .map(|l| (&l.id, l))
+        .collect::<BTreeMap<_, _>>();
+    let co = body
+        .coedges
+        .iter()
+        .map(|c| (&c.id, c))
+        .collect::<BTreeMap<_, _>>();
+    let mut surfaces = HashMap::new();
+    for f in &body.faces {
+        let surface = support_out(&mut w, &f.surface)?;
+        surfaces.insert(&f.id, surface);
+        for id in f.outer_loop.iter().chain(&f.inner_loops) {
+            for cid in &loops
+                .get(id)
+                .ok_or_else(|| err("missing chart loop"))?
+                .coedges
+            {
+                let c = co.get(cid).ok_or_else(|| err("missing chart use"))?;
+                let curve = if c.orientation == Orientation::Forward {
+                    c.pcurve.clone()
+                } else {
+                    reverse(c.pcurve.clone())?
+                };
+                let uv = emit_uv(&mut w, curve)?;
+                let rep = w.put(format!("DEFINITIONAL_REPRESENTATION('',(#{uv}),#{ctx})"));
+                let chart = w.put(format!("PCURVE('',#{surface},#{rep})"));
+                ps.entry(c.edge.clone()).or_default().push(chart);
+            }
+        }
+    }
+    let mut es = HashMap::new();
+    for e in &body.edges {
+        let m = master(&mut w, e)?;
+        let pc = ps.remove(&e.id).ok_or_else(|| err("detached curve"))?;
+        check(pc.len() == 2, "closed edge needs two face-owned charts")?;
+        let sc = w.put(format!("SURFACE_CURVE('',#{m},({}),.CURVE_3D.)", refs(&pc)));
+        es.insert(
+            &e.id,
+            w.put(format!(
+                "EDGE_CURVE({},#{},#{},#{sc},.T.)",
+                label(&e.id.0)?,
+                lookup(&vs, &e.start)?,
+                lookup(&vs, &e.end)?
+            )),
+        );
+    }
+    let mut cs = HashMap::new();
+    for c in &body.coedges {
+        cs.insert(
+            &c.id,
+            w.put(format!(
+                "ORIENTED_EDGE({},*,*,#{},{})",
+                label(&c.id.0)?,
+                lookup(&es, &c.edge)?,
+                sense(c.orientation)
+            )),
+        );
+    }
+    let mut ls = HashMap::new();
+    for l in &body.loops {
+        let ci = l
+            .coedges
+            .iter()
+            .map(|i| lookup(&cs, i))
+            .collect::<R<Vec<_>>>()?;
+        ls.insert(
+            &l.id,
+            w.put(format!("EDGE_LOOP({},({}))", label(&l.id.0)?, refs(&ci))),
+        );
+    }
+    for f in &body.faces {
+        let ol = f
+            .outer_loop
+            .as_ref()
+            .ok_or_else(|| err("missing outer loop"))?;
+        let mut bounds = vec![w.put(format!("FACE_OUTER_BOUND('',#{},.T.)", lookup(&ls, ol)?))];
+        for l in &f.inner_loops {
+            bounds.push(w.put(format!("FACE_BOUND('',#{},.T.)", lookup(&ls, l)?)))
+        }
+        fs.insert(
+            &f.id,
+            w.put(format!(
+                "ADVANCED_FACE({},({}),#{},{})",
+                label(&f.id.0)?,
+                refs(&bounds),
+                lookup(&surfaces, &f.id)?,
+                sense(f.orientation)
+            )),
+        );
+    }
+    let shell = &body.shells[0];
+    let face_ids = shell
+        .faces
+        .iter()
+        .map(|id| lookup(&fs, id))
+        .collect::<R<Vec<_>>>()?;
+    let sh = w.put(format!(
+        "CLOSED_SHELL({},({}))",
+        label(&shell.id.0)?,
+        refs(&face_ids)
+    ));
+    let solid = w.put(format!("MANIFOLD_SOLID_BREP({},#{sh})", label(&body.id.0)?));
+    finish_file(body, schema, w, solid, false, false)
+}
+fn arc_trim(d: &Data, id: u64) -> R<(u64, ParameterRange, bool)> {
+    let a = d.args(id, "TRIMMED_CURVE", 6)?;
+    check(a[5].atom()? == ".PARAMETER.", "arc has no PARAMETER master")?;
+    let param = |v: &Val| -> R<f64> {
+        let [u] = v.list()? else {
+            return Err(err("ambiguous arc trim"));
+        };
+        u.args("PARAMETER_VALUE", 1)?[0].real()
+    };
+    let p = param(&a[2])?;
+    let q = param(&a[3])?;
+    let reverse = a[4].sense()? == Orientation::Reversed;
+    let r = if reverse {
+        ParameterRange { min: q, max: p }
+    } else {
+        ParameterRange { min: p, max: q }
+    };
+    check(
+        r.max > r.min && r.max - r.min < TURN && r.min >= -TURN && r.max <= TURN,
+        "out-of-range or wrapped arc",
+    )?;
+    Ok((a[1].id()?, r, reverse))
+}
+fn read_frame(d: &Data, id: u64, scale: f64) -> R<Plane> {
+    let a = d.args(id, "AXIS2_PLACEMENT_3D", 4)?;
+    let o = d.triple(a[1].id()?, "CARTESIAN_POINT")? * scale;
+    let z = d.triple(a[2].id()?, "DIRECTION")?;
+    let x = d.triple(a[3].id()?, "DIRECTION")?;
+    // Reuse authored directions without introducing a second unnecessary
+    // normalization when they already form a certified orthonormal frame.
+    // Otherwise use STEP's authoritative projected orthonormal basis.
+    if x.dot(z) == 0.
+        && (x.dot(x) - 1.).abs() <= 4. * f64::EPSILON
+        && (z.dot(z) - 1.).abs() <= 4. * f64::EPSILON
+    {
+        let f = Plane {
+            origin: o,
+            x_axis: x,
+            y_axis: z.cross(x).normalize(),
+            normal: z,
+        };
+        return RigidPlacement::try_from(f)
+            .map(|p| p.frame())
+            .map_err(Into::into);
+    }
+    d.frame(id, scale)
+}
+fn read_circle(d: &Data, id: u64, scale: f64) -> R<(Plane, f64)> {
+    let c = d.args(id, "CIRCLE", 3)?;
+    let r = c[2].real()? * scale;
+    check(r > 0. && r.is_finite(), "invalid circle radius")?;
+    Ok((read_frame(d, c[1].id()?, scale)?, r))
+}
+fn read_master(d: &Data, id: u64, scale: f64) -> R<(Curve3D, ParameterRange)> {
+    let a = d.args(id, "TRIMMED_CURVE", 6)?;
+    let base = a[1].id()?;
+    if d.get(base)?.is("CIRCLE") {
+        let (_, r, rev) = arc_trim(d, id)?;
+        check(!rev, "reversed model curve not supported")?;
+        let (frame, radius) = read_circle(d, base, scale)?;
+        return Ok((
+            Curve3D::Arc {
+                frame,
+                radius,
+                angles: r,
+            },
+            r,
+        ));
+    }
+    let ([p, q], l) = trimmed_line_refs(d, id)?;
+    let line = d.args(l, "LINE", 3)?;
+    let anchor = d.triple(line[1].id()?, "CARTESIAN_POINT")?;
+    let s = d.triple(p, "CARTESIAN_POINT")?;
+    let e = d.triple(q, "CARTESIAN_POINT")?;
+    let v = d.args(line[2].id()?, "VECTOR", 3)?;
+    let dir = d.triple(v[1].id()?, "DIRECTION")?;
+    check(
+        s == anchor && dir == e - s && v[2].real()? == (e - s).length(),
+        "finite line does not have its authored unit-domain orientation and speed",
+    )?;
+    Ok((
+        Curve3D::Line {
+            start: s * scale,
+            end: e * scale,
+        },
+        UNIT,
+    ))
+}
+fn read_uv(d: &Data, id: u64, surface: u64, scale: f64) -> R<PCurve2D> {
+    let p = d.args(id, "PCURVE", 3)?;
+    check(
+        p[1].id()? == surface,
+        "pcurve belongs to wrong analytic surface",
+    )?;
+    let item = parametric_item(d, p[2].id()?)?;
+    let factor = if d.get(surface)?.is("PLANE") {
+        scale
+    } else {
+        1.
+    };
+    if d.get(item)?.is("TRIMMED_CURVE") {
+        check(
+            d.get(surface)?.is("PLANE"),
+            "circular trim on a nonplanar chart",
+        )?;
+        let (c, a, rev) = arc_trim(d, item)?;
+        let (center, radius) = chart_circle(d, c, factor)?;
+        return Ok(PCurve2D::Arc {
+            center,
+            radius,
+            angles: a,
+            reversed: rev,
+        });
+    }
+    let a = d.args(item, "B_SPLINE_CURVE_WITH_KNOTS", 9)?;
+    check(
+        a[1].atom()? == "1"
+            && a[3].atom()? == ".UNSPECIFIED."
+            && a[4].atom()? == ".F."
+            && a[5].atom()? == ".F."
+            && a[8].atom()? == ".UNSPECIFIED.",
+        "only exact open degree-1 UV spans",
+    )?;
+    let m = a[6].list()?;
+    let k = a[7].list()?;
+    check(
+        m.len() == 2
+            && m[0].atom()? == "2"
+            && m[1].atom()? == "2"
+            && k.len() == 2
+            && k[0].real()? == 0.
+            && k[1].real()? == 1.,
+        "unexpected UV knots",
+    )?;
+    let [p, q]: [u64; 2] = a[2]
+        .refs()?
+        .try_into()
+        .map_err(|_| err("not one linear UV span"))?;
+    let uv = |id| -> R<[f64; 2]> { Ok(pair(d, id, "CARTESIAN_POINT")?.map(|x| x * factor)) };
+    Ok(PCurve2D::Line {
+        start: uv(p)?,
+        end: uv(q)?,
+        domain: UNIT,
+    })
+}
+fn support_in(d: &Data, id: u64, scale: f64, domain: SurfaceDomain) -> R<Surface3D> {
+    let s = d.get(id)?;
+    if s.is("PLANE") {
+        return Ok(Surface3D::Plane {
+            frame: read_frame(d, d.args(id, "PLANE", 2)?[1].id()?, scale)?,
+        });
+    }
+    let s = d.args(id, "SURFACE_OF_LINEAR_EXTRUSION", 3)?;
+    let (frame, radius) = read_circle(d, s[1].id()?, scale)?;
+    let v = d.args(s[2].id()?, "VECTOR", 3)?;
+    let dir = d.triple(v[1].id()?, "DIRECTION")?;
+    let mag = v[2].real()?;
+    check(
+        mag.is_finite() && mag > 0. && dir.length() > 0.,
+        "invalid swept vector",
+    )?;
+    let displacement = if dir.length() == mag {
+        dir * scale
+    } else {
+        dir.normalize() * (mag * scale)
+    };
+    Ok(Surface3D::ExtrudedSurface {
+        profile: Curve3D::Arc {
+            frame,
+            radius,
+            angles: domain.u,
+        },
+        displacement,
+    })
+}
+fn limits<'a>(pcs: impl Iterator<Item = &'a PCurve2D>) -> R<SurfaceDomain> {
+    let (mut lo, mut hi) = ([f64::INFINITY; 2], [f64::NEG_INFINITY; 2]);
+    for p in pcs {
+        let (l, h) = match p {
+            PCurve2D::Line { start, end, .. } => (
+                [start[0].min(end[0]), start[1].min(end[1])],
+                [start[0].max(end[0]), start[1].max(end[1])],
+            ),
+            PCurve2D::Arc {
+                center,
+                radius,
+                angles,
+                ..
+            } => sweep_extrude::ProfileSegment::Arc {
+                center: *center,
+                radius: *radius,
+                start_angle: angles.min,
+                sweep_angle: angles.max - angles.min,
+            }
+            .bounds(),
+            _ => return Err(err("unsupported trim bound")),
+        };
+        for i in 0..2 {
+            lo[i] = lo[i].min(l[i]);
+            hi[i] = hi[i].max(h[i]);
+        }
+    }
+    check(lo[0] < hi[0] && lo[1] < hi[1], "empty UV face domain")?;
+    Ok(SurfaceDomain {
+        u: ParameterRange {
+            min: lo[0],
+            max: hi[0],
+        },
+        v: ParameterRange {
+            min: lo[1],
+            max: hi[1],
+        },
+    })
+}
+pub(super) fn read(
+    d: &Data,
+    scale: f64,
+    sh: u64,
+    id: BodyId,
+    placement: RigidPlacement,
+) -> R<BrepBodyV2> {
+    let mut vertices = BTreeMap::new();
+    let mut edges = BTreeMap::new();
+    let mut cs = BTreeMap::<u64, Coedge>::new();
+    let mut loops = BTreeMap::new();
+    let mut faces = BTreeMap::new();
+    let mut uses: BTreeMap<u64, Vec<u64>> = BTreeMap::new();
+    let mut scoped_bounds = BTreeSet::new();
+    let mut outer_bounds = 0usize;
+    let mut surfaces = BTreeSet::new();
+    let mut plane_count = 0usize;
+    let mut assoc = BTreeMap::new();
+    let mut charts = BTreeSet::new();
+    let mut wrappers = BTreeSet::new();
+    for (&i, v) in &d.0 {
+        if v.is("VERTEX_POINT") {
+            let a = v.args("VERTEX_POINT", 2)?;
+            vertices.insert(
+                i,
+                Vertex {
+                    id: VertexId(name(&a[0], i)?),
+                    position: d.triple(a[1].id()?, "CARTESIAN_POINT")? * scale,
+                },
+            );
+        }
+    }
+    for (&i, v) in &d.0 {
+        if v.is("EDGE_CURVE") {
+            let a = v.args("EDGE_CURVE", 5)?;
+            let scid = a[3].id()?;
+            let sc = d.args(scid, "SURFACE_CURVE", 4)?;
+            check(
+                wrappers.insert(scid)
+                    && a[4].sense()? == Orientation::Forward
+                    && sc[3].atom()? == ".CURVE_3D.",
+                "shared wrapper or non-forward model master",
+            )?;
+            let (curve, domain) = read_master(d, sc[1].id()?, scale)?;
+            let get = |j: &Val| -> R<VertexId> {
+                Ok(vertices
+                    .get(&j.id()?)
+                    .ok_or_else(|| err("edge has no vertex"))?
+                    .id
+                    .clone())
+            };
+            edges.insert(
+                i,
+                Edge {
+                    id: EdgeId(name(&a[0], i)?),
+                    start: get(&a[1])?,
+                    end: get(&a[2])?,
+                    curve,
+                    domain,
+                },
+            );
+            let p = sc[2].refs()?;
+            check(p.len() == 2, "expected two face-owned charts")?;
+            for pi in p {
+                let sid = d.args(pi, "PCURVE", 3)?[1].id()?;
+                check(
+                    charts.insert(pi) && assoc.insert((i, sid), pi).is_none(),
+                    "repeated chart or unsupported periodic seam",
+                )?;
+            }
+        }
+    }
+    let shell = d.args(sh, "CLOSED_SHELL", 2)?;
+    let mut order = vec![];
+    for fi in shell[1].refs()? {
+        let f = d.args(fi, "ADVANCED_FACE", 4)?;
+        let surf = f[2].id()?;
+        let fid = FaceId(name(&f[0], fi)?);
+        check(
+            surfaces.insert(surf),
+            "surface shared between distinct faces is not certified",
+        )?;
+        if d.get(surf)?.is("PLANE") {
+            plane_count += 1;
+        }
+        let mut outer = None;
+        let mut inner = vec![];
+        let mut owned = vec![];
+        for bound in f[1].refs()? {
+            let bb = d.get(bound)?;
+            let is_outer = bb.is("FACE_OUTER_BOUND");
+            check(scoped_bounds.insert(bound), "bound shared between faces")?;
+            if is_outer {
+                outer_bounds += 1;
+            }
+            let b = bb.args(
+                if is_outer {
+                    "FACE_OUTER_BOUND"
+                } else {
+                    "FACE_BOUND"
+                },
+                3,
+            )?;
+            check(
+                b[2].sense()? == Orientation::Forward,
+                "reversed bound not certified",
+            )?;
+            let li = b[1].id()?;
+            let l = d.args(li, "EDGE_LOOP", 2)?;
+            let lid = LoopId(name(&l[0], li)?);
+            if is_outer {
+                check(outer.replace(lid.clone()).is_none(), "repeated outer ring")?
+            } else {
+                inner.push(lid.clone())
+            }
+            let mut ring = vec![];
+            for ci in l[1].refs()? {
+                let c = d.args(ci, "ORIENTED_EDGE", 5)?;
+                check(
+                    c[1].atom()? == "*" && c[2].atom()? == "*",
+                    "overridden edge bounds",
+                )?;
+                let ei = c[3].id()?;
+                let e = edges.get(&ei).ok_or_else(|| err("missing edge of trim"))?;
+                let sense = c[4].sense()?;
+                let pi = assoc
+                    .remove(&(ei, surf))
+                    .ok_or_else(|| err("chart not owned by actual edge / incident face"))?;
+                let mut pc = read_uv(d, pi, surf, scale)?;
+                if sense == Orientation::Reversed {
+                    pc = reverse(pc)?;
+                }
+                let cid = CoedgeId(name(&c[0], ci)?);
+                ring.push(cid.clone());
+                owned.push(ci);
+                uses.entry(ei).or_default().push(ci);
+                check(
+                    cs.insert(
+                        ci,
+                        Coedge {
+                            id: cid,
+                            edge: e.id.clone(),
+                            orientation: sense,
+                            twin: None,
+                            pcurve: pc,
+                        },
+                    )
+                    .is_none(),
+                    "reused oriented edge",
+                )?;
+            }
+            check(
+                loops
+                    .insert(
+                        li,
+                        Loop {
+                            id: lid,
+                            coedges: ring,
+                        },
+                    )
+                    .is_none(),
+                "reused face loop",
+            )?;
+        }
+        check(outer.is_some(), "missing outside trim")?;
+        let domain = limits(owned.iter().map(|i| &cs[i].pcurve))?;
+        let surface = support_in(d, surf, scale, domain)?;
+        order.push(fid.clone());
+        check(
+            faces
+                .insert(
+                    fi,
+                    Face {
+                        id: fid,
+                        orientation: f[3].sense()?,
+                        outer_loop: outer,
+                        inner_loops: inner,
+                        domain,
+                        surface,
+                    },
+                )
+                .is_none(),
+            "reused face",
+        )?;
+    }
+    for (_, ids) in uses {
+        let [a, b]: [u64; 2] = ids
+            .try_into()
+            .map_err(|_| err("edge not in exactly two loops"))?;
+        let x = cs[&a].id.clone();
+        let y = cs[&b].id.clone();
+        cs.get_mut(&a).ok_or_else(|| err("missing edge use"))?.twin = Some(y);
+        cs.get_mut(&b).ok_or_else(|| err("missing twin"))?.twin = Some(x);
+    }
+    check(assoc.is_empty(), "unconsumed edge to surface association")?;
+    // Orphan topology cannot be silently discarded when reading one solid.
+    for (k, n) in [
+        ("CLOSED_SHELL", 1),
+        ("MANIFOLD_SOLID_BREP", 1),
+        ("PLANE", plane_count),
+        ("SURFACE_OF_LINEAR_EXTRUSION", surfaces.len() - plane_count),
+        ("FACE_OUTER_BOUND", outer_bounds),
+        ("FACE_BOUND", scoped_bounds.len() - outer_bounds),
+        ("ADVANCED_FACE", faces.len()),
+        ("EDGE_LOOP", loops.len()),
+        ("ORIENTED_EDGE", cs.len()),
+        ("EDGE_CURVE", edges.len()),
+        ("VERTEX_POINT", vertices.len()),
+        ("PCURVE", charts.len()),
+        ("SURFACE_CURVE", wrappers.len()),
+    ] {
+        check(
+            d.0.values().filter(|v| v.is(k)).count() == n,
+            "orphan topology or pcurve",
+        )?;
+    }
+    let b = BrepBodyV2 {
+        schema: BrepSchemaV2::V2,
+        id,
+        placement,
+        shells: vec![Shell {
+            id: ShellId(name(&shell[0], sh)?),
+            kind: ShellKind::Outer,
+            faces: order,
+        }],
+        faces: faces.into_values().collect(),
+        loops: loops.into_values().collect(),
+        coedges: cs.into_values().collect(),
+        edges: edges.into_values().collect(),
+        vertices: vertices.into_values().collect(),
+    };
+    validate::validate(&b, 1e-9)?;
+    Ok(b)
+}
+
+#[cfg(test)]
+#[path = "step_charted_solid_tests.rs"]
+mod tests;

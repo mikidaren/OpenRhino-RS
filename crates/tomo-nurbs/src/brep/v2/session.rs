@@ -14,7 +14,11 @@ use std::{
 };
 use tomo_geom::Vec3;
 
+#[path = "session_boolean.rs"]
+mod session_boolean;
+
 const GEOMETRY_TOLERANCE: f64 = 1e-9;
+const MAX_IMPORT_BATCH_BODIES: usize = 4096;
 // Transport often crosses a JavaScript host. Never emit a ticket/counter
 // numeric value that this host could round to a different capability.
 const MAX_WIRE_COUNTER: u64 = (1 << 53) - 1;
@@ -333,6 +337,54 @@ impl KernelSessionV2 {
         })
     }
 
+    /// Install a whole imported component batch as a single undoable edit.
+    /// Validation, freshness and duplicate checks finish before publication.
+    pub fn import_bodies_atomic_at(
+        &mut self,
+        expected_revision: u64,
+        bodies: Vec<BrepBodyV2>,
+    ) -> Result<KernelReplyV2> {
+        self.check_revision(expected_revision)?;
+        let edit = self.prepare_body_batch(bodies)?;
+        let revision = advance(self.revision)?;
+        let output = self.commit(edit, revision);
+        Ok(KernelReplyV2 {
+            base_revision: expected_revision,
+            revision,
+            output,
+        })
+    }
+
+    fn prepare_body_batch(&self, bodies: Vec<BrepBodyV2>) -> Result<EntityEdit> {
+        if !(1..=MAX_IMPORT_BATCH_BODIES).contains(&bodies.len()) {
+            return Err(BrepV2Error::InvalidParameter {
+                field: "batch",
+                reason: format!("expected 1 to {MAX_IMPORT_BATCH_BODIES} bodies"),
+            }
+            .into());
+        }
+        let mut records = Vec::with_capacity(bodies.len());
+        let mut seen = BTreeSet::new();
+        for body in bodies {
+            let id = EntityIdV2::from(&body.id);
+            if !seen.insert(id.clone()) {
+                return Err(KernelSessionErrorV2::DuplicateEntity(id));
+            }
+            // body_insert certifies the whole exact body and all retained IDs.
+            let edit = self
+                .body_insert(body)?
+                .ok_or_else(|| BrepV2Error::InvalidParameter {
+                    field: "batch",
+                    reason: "body does not create an entity".into(),
+                })?;
+            records.extend(edit.records);
+        }
+        Ok(EntityEdit {
+            records,
+            authored_evolution: None,
+        })
+    }
+
     pub fn execute_at(
         &mut self,
         expected_revision: u64,
@@ -534,6 +586,10 @@ impl KernelSessionV2 {
     fn prepare(&self, command: KernelCommandV2) -> Result<Option<EntityEdit>> {
         use KernelCommandV2::*;
         match command {
+            cmd @ (Boolean { .. } | SplitSolid { .. } | CutOpening { .. }) => {
+                self.prepare_boolean_command(cmd)
+            }
+            ImportBrepBatch { archives } => self.prepare_body_batch(super::command::decode_brep_batch(archives, MAX_IMPORT_BATCH_BODIES)?).map(Some),
             Box {
                 id,
                 placement,
@@ -866,3 +922,571 @@ impl KernelSessionV2 {
 #[cfg(test)]
 #[path = "session_tests.rs"]
 mod tests;
+
+/// On-disk document history, not a UI interaction lease. Snapshot indices
+/// share immutable geometry between adjacent edits and the current scene.
+mod history_checkpoint {
+    use super::*;
+    use serde::{
+        de::{value::MapAccessDeserializer, MapAccess, Visitor},
+        Deserialize, Deserializer, Serialize,
+    };
+
+    const SCHEMA: &str = "tomo.session-history/1";
+
+    /// Struct derives also accept positional arrays. Check the format at each
+    /// map boundary instead of round-tripping the archive through JSON Values.
+    #[derive(Serialize)]
+    #[serde(transparent)]
+    struct Named<T>(T);
+
+    impl<'de, T: Deserialize<'de>> Deserialize<'de> for Named<T> {
+        fn deserialize<D: Deserializer<'de>>(d: D) -> std::result::Result<Self, D::Error> {
+            struct NamedVisitor<T>(std::marker::PhantomData<T>);
+
+            impl<'de, T: Deserialize<'de>> Visitor<'de> for NamedVisitor<T> {
+                type Value = Named<T>;
+
+                fn expecting(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+                    f.write_str("a named checkpoint record")
+                }
+
+                fn visit_map<M: MapAccess<'de>>(
+                    self,
+                    map: M,
+                ) -> std::result::Result<Self::Value, M::Error> {
+                    T::deserialize(MapAccessDeserializer::new(map)).map(Named)
+                }
+            }
+
+            d.deserialize_map(NamedVisitor(std::marker::PhantomData))
+        }
+    }
+
+    // Unlike the implicit Option rule, this field must exist, even when null.
+    fn nullable<'de, D: Deserializer<'de>, T: Deserialize<'de>>(
+        d: D,
+    ) -> std::result::Result<Option<T>, D::Error> {
+        Option::deserialize(d)
+    }
+
+    #[derive(Serialize, Deserialize)]
+    #[serde(deny_unknown_fields)]
+    struct Archive {
+        schema: String,
+        revision: u64,
+        /// Chronological edit count applied to produce the current scene.
+        cursor: usize,
+        snapshots: Vec<Named<Snapshot>>,
+        edits: Vec<Named<Edit>>,
+        current: Vec<usize>,
+        allocated: Vec<EntityIdV2>,
+        #[serde(deserialize_with = "read_refs")]
+        allocated_topology: Vec<TopologyRef>,
+    }
+
+    #[derive(Serialize, Deserialize)]
+    #[serde(tag = "kind", rename_all = "snake_case", deny_unknown_fields)]
+    enum Snapshot {
+        /// Original wire bytes go through the same strict streaming reader
+        /// as ImportBrep; never erase duplicate/missing nested body fields.
+        Body { archive: String },
+        Line {
+            id: EntityIdV2,
+            start: [f64; 3],
+            end: [f64; 3],
+        },
+    }
+
+    #[derive(Serialize, Deserialize)]
+    #[serde(deny_unknown_fields)]
+    struct Edit {
+        records: Vec<Named<Delta>>,
+        #[serde(deserialize_with = "read_evolution")]
+        evolution: Option<TopologyEvolution>,
+    }
+
+    #[derive(Serialize, Deserialize)]
+    #[serde(deny_unknown_fields)]
+    struct Delta {
+        id: EntityIdV2,
+        #[serde(deserialize_with = "nullable")]
+        before: Option<usize>,
+        #[serde(deserialize_with = "nullable")]
+        after: Option<usize>,
+    }
+
+    #[derive(Deserialize)]
+    #[serde(deny_unknown_fields)]
+    struct ReadRef {
+        body: BodyId,
+        entity: Named<TopologyId>,
+    }
+
+    impl From<Named<ReadRef>> for TopologyRef {
+        fn from(Named(r): Named<ReadRef>) -> Self {
+            Self {
+                body: r.body,
+                entity: r.entity.0,
+            }
+        }
+    }
+
+    fn read_ref<'de, D: Deserializer<'de>>(d: D) -> std::result::Result<TopologyRef, D::Error> {
+        Named::<ReadRef>::deserialize(d).map(Into::into)
+    }
+
+    fn read_refs<'de, D: Deserializer<'de>>(
+        d: D,
+    ) -> std::result::Result<Vec<TopologyRef>, D::Error> {
+        Vec::<Named<ReadRef>>::deserialize(d).map(|rows| rows.into_iter().map(Into::into).collect())
+    }
+
+    #[derive(Deserialize)]
+    #[serde(deny_unknown_fields)]
+    struct ReadPreserved {
+        #[serde(deserialize_with = "read_ref")]
+        from: TopologyRef,
+        #[serde(deserialize_with = "read_ref")]
+        to: TopologyRef,
+    }
+
+    #[derive(Deserialize)]
+    #[serde(deny_unknown_fields)]
+    struct ReadSplit {
+        #[serde(deserialize_with = "read_ref")]
+        from: TopologyRef,
+        #[serde(deserialize_with = "read_refs")]
+        into: Vec<TopologyRef>,
+    }
+
+    #[derive(Deserialize)]
+    #[serde(deny_unknown_fields)]
+    struct ReadMerged {
+        #[serde(deserialize_with = "read_refs")]
+        from: Vec<TopologyRef>,
+        #[serde(deserialize_with = "read_ref")]
+        into: TopologyRef,
+    }
+
+    #[derive(Deserialize)]
+    #[serde(deny_unknown_fields)]
+    struct ReadEvolution {
+        preserved: Vec<Named<ReadPreserved>>,
+        split: Vec<Named<ReadSplit>>,
+        merged: Vec<Named<ReadMerged>>,
+        #[serde(deserialize_with = "read_refs")]
+        created: Vec<TopologyRef>,
+        #[serde(deserialize_with = "read_refs")]
+        deleted: Vec<TopologyRef>,
+    }
+
+    fn read_evolution<'de, D: Deserializer<'de>>(
+        d: D,
+    ) -> std::result::Result<Option<TopologyEvolution>, D::Error> {
+        nullable::<D, Named<ReadEvolution>>(d).map(|e| {
+            e.map(|Named(e)| TopologyEvolution {
+                preserved: e
+                    .preserved
+                    .into_iter()
+                    .map(|Named(p)| PreservedTopology {
+                        from: p.from,
+                        to: p.to,
+                    })
+                    .collect(),
+                split: e
+                    .split
+                    .into_iter()
+                    .map(|Named(p)| SplitTopology {
+                        from: p.from,
+                        into: p.into,
+                    })
+                    .collect(),
+                merged: e
+                    .merged
+                    .into_iter()
+                    .map(|Named(p)| MergedTopology {
+                        from: p.from,
+                        into: p.into,
+                    })
+                    .collect(),
+                created: e.created,
+                deleted: e.deleted,
+            })
+        })
+    }
+
+    fn invalid(reason: &str) -> KernelSessionErrorV2 {
+        BrepV2Error::InvalidParameter {
+            field: "history checkpoint",
+            reason: reason.into(),
+        }
+        .into()
+    }
+
+    fn check(condition: bool, reason: &str) -> Result<()> {
+        if condition {
+            Ok(())
+        } else {
+            Err(invalid(reason))
+        }
+    }
+
+    impl Snapshot {
+        fn encode(entity: &KernelEntityV2) -> Result<Self> {
+            let xyz = |p: &Vec3| [p.x, p.y, p.z];
+            match entity {
+                KernelEntityV2::Body { body } => Ok(Self::Body {
+                    archive: serde_json::to_string(body).map_err(BrepV2Error::from)?,
+                }),
+                KernelEntityV2::Curve {
+                    id,
+                    curve: Curve3D::Line { start, end },
+                } => Ok(Self::Line {
+                    id: id.clone(),
+                    start: xyz(start),
+                    end: xyz(end),
+                }),
+                // No other standalone curve can be created by this session
+                // version. A future producer must extend the archive explicitly.
+                KernelEntityV2::Curve { .. } => Err(invalid("unsupported standalone curve")),
+            }
+        }
+        fn decode(self) -> Result<StoredEntity> {
+            let entity = match self {
+                Self::Body { archive } => {
+                    let body = migrate::decode_v2_json(&archive)?;
+                    checked_placement(body.placement)?;
+                    validate::validate(&body, GEOMETRY_TOLERANCE)?;
+                    KernelEntityV2::Body { body }
+                }
+                Self::Line {
+                    id,
+                    start: [x, y, z],
+                    end: [u, v, w],
+                } => {
+                    let (start, end) = (Vec3::new(x, y, z), Vec3::new(u, v, w));
+                    check(
+                        distance(start, end)? > GEOMETRY_TOLERANCE,
+                        "collapsed line snapshot",
+                    )?;
+                    KernelEntityV2::Curve {
+                        id,
+                        curve: Curve3D::Line { start, end },
+                    }
+                }
+            };
+            valid_id(&entity.id().0, "snapshot entity")?;
+            Ok(Arc::new(entity))
+        }
+    }
+
+    impl KernelSessionV2 {
+        /// Serializes committed entities, both history directions, the revision,
+        /// and lifetime ID reservations, including discarded redo branches.
+        /// An uncommitted preview is deliberately not saved.
+        pub fn export_checkpoint_json(&self) -> Result<String> {
+            let mut snapshots = Vec::new();
+            let mut indices = BTreeMap::new();
+            let mut intern = |entity: &StoredEntity| -> Result<usize> {
+                if let Some(&i) = indices.get(&Arc::as_ptr(entity)) {
+                    return Ok(i);
+                }
+                let i = snapshots.len();
+                snapshots.push(Named(Snapshot::encode(entity.as_ref())?));
+                indices.insert(Arc::as_ptr(entity), i);
+                Ok(i)
+            };
+            let mut edits = Vec::new();
+            for edit in self.undo.iter().chain(self.redo.iter().rev()) {
+                let mut records = Vec::new();
+                for row in &edit.records {
+                    records.push(Named(Delta {
+                        id: row.id.clone(),
+                        before: row.before.as_ref().map(&mut intern).transpose()?,
+                        after: row.after.as_ref().map(&mut intern).transpose()?,
+                    }));
+                }
+                edits.push(Named(Edit {
+                    records,
+                    evolution: edit.authored_evolution.clone(),
+                }));
+            }
+            let current = self
+                .entities
+                .values()
+                .map(&mut intern)
+                .collect::<Result<_>>()?;
+            serde_json::to_string(&Archive {
+                schema: SCHEMA.into(),
+                revision: self.revision,
+                cursor: self.undo.len(),
+                snapshots,
+                edits,
+                current,
+                allocated: self.allocated.iter().cloned().collect(),
+                allocated_topology: self.allocated_topology.iter().map(topology_ref).collect(),
+            })
+            .map_err(|e| BrepV2Error::from(e).into())
+        }
+
+        /// Validate every snapshot and replay the retained timeline before
+        /// returning a new document. Errors leave the caller's session alone.
+        /// The host must supply a fresh incarnation, as for `new`; preview
+        /// leases are neither serialized nor accepted from the old document.
+        pub fn import_checkpoint_json(new_session: impl Into<String>, src: &str) -> Result<Self> {
+            let mut session = Self::new(new_session)?;
+            let Named(archive): Named<Archive> =
+                serde_json::from_str(src).map_err(BrepV2Error::from)?;
+            check(archive.schema == SCHEMA, "unsupported schema")?;
+            let count = archive.edits.len();
+            check(archive.cursor <= count, "cursor out of bounds")?;
+            let min_revision = (count as u64)
+                .checked_add((count - archive.cursor) as u64)
+                .ok_or_else(|| invalid("history count overflow"))?;
+            check(
+                (min_revision..=MAX_WIRE_COUNTER).contains(&archive.revision)
+                    && archive.revision % 2 == archive.cursor as u64 % 2
+                    && (count != 0 || archive.revision == 0),
+                "revision inconsistent with history",
+            )?;
+            for id in archive.allocated {
+                valid_id(&id.0, "allocated entity")?;
+                check(session.allocated.insert(id), "duplicate allocated entity")?;
+            }
+            for TopologyRef { body, entity } in archive.allocated_topology {
+                let name = match &entity {
+                    TopologyId::Body(id) => {
+                        check(id == &body, "body reservation owner mismatch")?;
+                        &id.0
+                    }
+                    TopologyId::Shell(id) => &id.0,
+                    TopologyId::Face(id) => &id.0,
+                    TopologyId::Loop(id) => &id.0,
+                    TopologyId::Coedge(id) => &id.0,
+                    TopologyId::Edge(id) => &id.0,
+                    TopologyId::Vertex(id) => &id.0,
+                };
+                // Topology names come from authored bodies. Match the exact
+                // B-Rep validator's rules rather than narrowing valid documents.
+                check(!name.trim().is_empty(), "empty topology identifier")?;
+                check(
+                    session.allocated.contains(&EntityIdV2::from(&body)),
+                    "unreserved topology owner",
+                )?;
+                check(
+                    session.allocated_topology.insert((body, entity)),
+                    "duplicate topology reservation",
+                )?;
+            }
+            for (owner, _) in &session.allocated_topology {
+                check(
+                    session
+                        .allocated_topology
+                        .contains(&(owner.clone(), TopologyId::Body(owner.clone()))),
+                    "missing owner body reservation",
+                )?;
+            }
+            let pool: Vec<_> = archive
+                .snapshots
+                .into_iter()
+                .map(|Named(snapshot)| snapshot.decode())
+                .collect::<Result<_>>()?;
+            let topo: Vec<_> = pool
+                .iter()
+                .map(|e| e.body().map(topology_refs).unwrap_or_default())
+                .collect();
+            let mut used = vec![false; pool.len()];
+            let mut live: BTreeMap<EntityIdV2, usize> = BTreeMap::new();
+            let mut seen = BTreeSet::new();
+            let mut seen_topo = BTreeSet::new();
+            let mut timeline = Vec::new();
+            let mut at_cursor = BTreeMap::new();
+            for (idx, Named(edit)) in archive.edits.into_iter().enumerate() {
+                check(!edit.records.is_empty(), "empty transaction")?;
+                let mut ids = BTreeSet::new();
+                let mut records = Vec::new();
+                for Named(row) in &edit.records {
+                    check(ids.insert(&row.id), "duplicate entity in transaction")?;
+                    check(
+                        live.get(&row.id).copied() == row.before,
+                        "broken history chain",
+                    )?;
+                    check(
+                        session.allocated.contains(&row.id),
+                        "unreserved history entity",
+                    )?;
+                    check(row.before.is_some() || row.after.is_some(), "empty record")?;
+                    if row.before.is_none() {
+                        check(seen.insert(row.id.clone()), "reused retired entity")?;
+                    }
+                    for slot in [row.before, row.after].into_iter().flatten() {
+                        let entity = pool
+                            .get(slot)
+                            .ok_or_else(|| invalid("dangling snapshot index"))?;
+                        check(entity.id() == row.id, "record identity mismatch")?;
+                        used[slot] = true;
+                    }
+                    if let Some(after) = row.after {
+                        if let Some(before) = row.before {
+                            check(
+                                pool[before].body().is_some() == pool[after].body().is_some(),
+                                "changed entity kind",
+                            )?;
+                        }
+                        for key in &topo[after] {
+                            check(
+                                session.allocated_topology.contains(key),
+                                "unreserved topology",
+                            )?;
+                            if !row.before.is_some_and(|before| topo[before].contains(key)) {
+                                check(seen_topo.insert(key.clone()), "reused retired topology")?;
+                            }
+                        }
+                    }
+                    records.push(RecordDelta {
+                        id: row.id.clone(),
+                        before: row.before.map(|i| pool[i].clone()),
+                        after: row.after.map(|i| pool[i].clone()),
+                    });
+                }
+                // Multi-operand edits may retain an unchanged participant for
+                // ancestry, but a whole no-op must not advance the revision.
+                check(
+                    records.iter().any(|r| r.before != r.after),
+                    "no-op transaction",
+                )?;
+                if let Some(e) = &edit.evolution {
+                    let same_kind = |a: &TopologyRef, b: &TopologyRef| {
+                        std::mem::discriminant(&a.entity) == std::mem::discriminant(&b.entity)
+                    };
+                    check(
+                        e.preserved.iter().all(|v| same_kind(&v.from, &v.to))
+                            && e.split.iter().all(|v| {
+                                v.into.len() >= 2 && v.into.iter().all(|to| same_kind(&v.from, to))
+                            })
+                            && e.merged.iter().all(|v| {
+                                v.from.len() >= 2
+                                    && v.from.iter().all(|from| same_kind(from, &v.into))
+                            }),
+                        "invalid topology evolution kinds or cardinality",
+                    )?;
+                    let before: BTreeSet<_> = edit
+                        .records
+                        .iter()
+                        .filter_map(|Named(r)| r.before)
+                        .flat_map(|i| topo[i].iter().cloned())
+                        .collect();
+                    let mut from = BTreeSet::new();
+                    for r in e
+                        .preserved
+                        .iter()
+                        .map(|p| &p.from)
+                        .chain(e.split.iter().map(|p| &p.from))
+                        .chain(e.merged.iter().flat_map(|p| &p.from))
+                        .chain(&e.deleted)
+                    {
+                        let key = (r.body.clone(), r.entity.clone());
+                        check(
+                            live.get(&EntityIdV2::from(&r.body))
+                                .is_some_and(|i| topo[*i].contains(&key))
+                                && from.insert(key),
+                            "unknown or duplicate source in topology evolution",
+                        )?;
+                    }
+                    if from != before {
+                        // Copy is the one existing authored operation that
+                        // names a read-only participant. Prove the relationship
+                        // instead of trusting extra references in the archive.
+                        let [Named(r)] = edit.records.as_slice() else {
+                            return Err(invalid("foreign source in topology evolution"));
+                        };
+                        let source = e
+                            .preserved
+                            .first()
+                            .and_then(|v| live.get(&EntityIdV2::from(&v.from.body)))
+                            .and_then(|i| pool[*i].body());
+                        let Some((old, new)) = source.zip(r.after.and_then(|i| pool[i].body()))
+                        else {
+                            return Err(invalid("missing source topology in evolution"));
+                        };
+                        check(r.before.is_none(), "foreign source in topology evolution")?;
+                        let copy = transform::copy_body(old, new.id.clone(), GEOMETRY_TOLERANCE)?;
+                        check(
+                            &copy.body == new && &copy.evolution == e,
+                            "invalid copy topology evolution",
+                        )?;
+                    }
+                }
+                for Named(row) in &edit.records {
+                    if let Some(i) = row.after {
+                        live.insert(row.id.clone(), i);
+                    } else {
+                        live.remove(&row.id);
+                    }
+                }
+                if let Some(e) = &edit.evolution {
+                    let after: BTreeSet<_> = edit
+                        .records
+                        .iter()
+                        .filter_map(|Named(r)| r.after)
+                        .flat_map(|i| topo[i].iter().cloned())
+                        .collect();
+                    let mut to = BTreeSet::new();
+                    for r in e
+                        .preserved
+                        .iter()
+                        .map(|p| &p.to)
+                        .chain(e.split.iter().flat_map(|p| &p.into))
+                        .chain(e.merged.iter().map(|p| &p.into))
+                        .chain(&e.created)
+                    {
+                        let key = (r.body.clone(), r.entity.clone());
+                        check(to.insert(key), "duplicate result in topology evolution")?;
+                    }
+                    check(
+                        to == after,
+                        "unexpected or missing result in topology evolution",
+                    )?;
+                }
+                if idx + 1 == archive.cursor {
+                    at_cursor = live.clone();
+                }
+                timeline.push(EntityEdit {
+                    records,
+                    authored_evolution: edit.evolution,
+                });
+            }
+            check(used.iter().all(|used| *used), "unreferenced snapshot")?;
+            // With no extra undo/redo transitions there cannot have been
+            // a discarded branch with additional reserved handles.
+            if archive.revision == min_revision {
+                check(
+                    seen == session.allocated && seen_topo == session.allocated_topology,
+                    "orphan allocation without a discarded branch",
+                )?;
+            }
+            check(
+                archive
+                    .current
+                    .iter()
+                    .copied()
+                    .eq(at_cursor.values().copied()),
+                "current scene disagrees with history cursor",
+            )?;
+            session.entities = at_cursor
+                .into_iter()
+                .map(|(k, i)| (k, pool[i].clone()))
+                .collect();
+            session.redo = timeline.split_off(archive.cursor);
+            session.redo.reverse();
+            session.undo = timeline;
+            session.revision = archive.revision;
+            Ok(session)
+        }
+    }
+}
+
+#[cfg(test)]
+#[path = "session_checkpoint_tests.rs"]
+mod checkpoint_tests;

@@ -796,29 +796,7 @@ impl SkpExactImport {
             .ok_or(E::MissingDefinition)?;
         let placement = instance.proper_cardinal_placement()?;
         let mut solid = promote_skp_exact_box(def, id, geometry_tol)?;
-        let local = solid.body.placement.frame();
-        let shift = placement.frame().origin;
-        let rebase = placement
-            .world_vector(local.origin)
-            .map_err(|_| E::TranslationPrecision)?;
-        let center = Vec3::new(
-            exact_translation_sum(shift.x, rebase.x).ok_or(E::TranslationPrecision)?,
-            exact_translation_sum(shift.y, rebase.y).ok_or(E::TranslationPrecision)?,
-            exact_translation_sum(shift.z, rebase.z).ok_or(E::TranslationPrecision)?,
-        );
-        let axes = [local.x_axis, local.y_axis, local.normal].map(|axis| {
-            placement
-                .world_vector(axis)
-                .map_err(|_| E::InvalidTransform)
-        });
-        let [x_axis, y_axis, normal] = axes;
-        solid.body.placement = RigidPlacement::try_from(Plane {
-            origin: center,
-            x_axis: x_axis?,
-            y_axis: y_axis?,
-            normal: normal?,
-        })
-        .map_err(|_| E::InvalidTransform)?;
+        solid.body.placement = compose_frames(placement, solid.body.placement)?;
         validate(&solid.body, geometry_tol)
             .map_err(|e| SkpBoxPromotionError::Kernel(e.to_string()))?;
         Ok(solid)
@@ -828,3 +806,323 @@ impl SkpExactImport {
 #[path = "exact_convex_polyhedron.rs"]
 mod convex_polyhedron;
 pub use convex_polyhedron::*;
+
+use tomo_nurbs::brep::v2::{
+    command::KernelReplyV2,
+    session::{KernelSessionErrorV2, KernelSessionV2},
+};
+
+/// The occurrence address uses an authored ID when available, otherwise its
+/// original sibling index. Definition IDs alone cannot distinguish instances.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct SkpBatchOccurrence {
+    pub definition: SkpSourceId,
+    pub source_id: Option<SkpSourceId>,
+    pub source_index: usize,
+    pub name: String,
+    pub is_group: bool,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct SkpBatchBodySource {
+    pub body: BodyId,
+    /// Empty for loose geometry owned by the root, otherwise root to leaf.
+    pub path: Vec<SkpBatchOccurrence>,
+    pub vertices: BTreeMap<SkpSourceId, VertexId>,
+    pub edges: BTreeMap<SkpSourceId, EdgeId>,
+    pub faces: BTreeMap<SkpSourceId, FaceId>,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct SkpBatchReceipt {
+    pub change: KernelReplyV2,
+    pub sources: Vec<SkpBatchBodySource>,
+}
+
+#[derive(Debug, thiserror::Error)]
+pub enum SkpBatchImportError {
+    #[error(transparent)]
+    Decode(#[from] SkpError),
+    #[error("SKP exact batch refused {address}: {reason}")]
+    Unsupported { address: String, reason: String },
+    #[error(transparent)]
+    Session(#[from] KernelSessionErrorV2),
+}
+
+fn batch_error(address: &str, reason: impl ToString) -> SkpBatchImportError {
+    SkpBatchImportError::Unsupported {
+        address: address.to_owned(),
+        reason: reason.to_string(),
+    }
+}
+
+// Each admitted A is an exact signed permutation. Reject loss of the
+// translation residual while composing a hierarchy; never flatten into f32.
+fn compose_frames(
+    parent: RigidPlacement,
+    child: RigidPlacement,
+) -> Result<RigidPlacement, SkpOccurrencePromotionError> {
+    use SkpOccurrencePromotionError::{InvalidTransform, TranslationPrecision};
+    let frame = child.frame();
+    let direction = |v| parent.world_vector(v).map_err(|_| InvalidTransform);
+    let local = direction(frame.origin)?;
+    let base = parent.frame().origin;
+    RigidPlacement::try_from(Plane {
+        origin: Vec3::new(
+            exact_translation_sum(base.x, local.x).ok_or(TranslationPrecision)?,
+            exact_translation_sum(base.y, local.y).ok_or(TranslationPrecision)?,
+            exact_translation_sum(base.z, local.z).ok_or(TranslationPrecision)?,
+        ),
+        x_axis: direction(frame.x_axis)?,
+        y_axis: direction(frame.y_axis)?,
+        normal: direction(frame.normal)?,
+    })
+    .map_err(|_| InvalidTransform)
+}
+
+struct BatchPlan<'a> {
+    doc: &'a SkpExactImport,
+    opts: &'a SkpImportOptions,
+    vertices: usize,
+    faces: usize,
+    work: usize,
+    bodies: Vec<BrepBodyV2>,
+    sources: Vec<SkpBatchBodySource>,
+}
+
+impl BatchPlan<'_> {
+    fn visit(
+        &mut self,
+        definition: &SkpExactDefinition,
+        address: &str,
+        pose: RigidPlacement,
+        path: &mut Vec<SkpBatchOccurrence>,
+    ) -> Result<(), SkpBatchImportError> {
+        if path.len() > 64 {
+            return Err(batch_error(address, "instance hierarchy exceeds 64 levels"));
+        }
+        charge(&mut self.work, 1, MAX_GRAPH_ITEMS, "expanded graph size")?;
+        if !definition.complete_source_geometry {
+            return Err(batch_error(
+                address,
+                "source geometry was filtered or incomplete",
+            ));
+        }
+        let has_geometry = !definition.vertices_m.is_empty()
+            || !definition.edges.is_empty()
+            || !definition.faces.is_empty();
+        if has_geometry {
+            if self.bodies.len() >= 4096 {
+                return Err(batch_error(address, "more than 4096 bodies in one import"));
+            }
+            charge(
+                &mut self.vertices,
+                definition.vertices_m.len(),
+                self.opts.max_vertices,
+                "placed vertices",
+            )?;
+            charge(
+                &mut self.faces,
+                definition.faces.len(),
+                self.opts.max_triangles,
+                "placed faces",
+            )?;
+            charge(
+                &mut self.work,
+                definition.edges.len(),
+                MAX_GRAPH_ITEMS,
+                "placed edges",
+            )?;
+            for face in definition.faces.values() {
+                for row in &face.loops {
+                    charge(&mut self.work, row.len(), MAX_GRAPH_ITEMS, "placed coedges")?;
+                }
+            }
+            // Bound cloning by expanded topology budgets. Nested instances
+            // are visited separately; no sibling or parent transform is baked.
+            let local;
+            let solid_def = if definition.instances.is_empty() {
+                definition
+            } else {
+                local = SkpExactDefinition {
+                    instances: Vec::new(),
+                    name: String::new(),
+                    guid: String::new(),
+                    is_group: definition.is_group,
+                    complete_source_geometry: true,
+                    vertices_in: definition.vertices_in.clone(),
+                    vertices_m: definition.vertices_m.clone(),
+                    edges: definition.edges.clone(),
+                    faces: definition.faces.clone(),
+                };
+                &local
+            };
+            let id = BodyId(address.to_owned());
+            let (mut body, vertices, edges, faces) =
+                match promote_skp_exact_convex_planar(solid_def, id.clone(), 1e-9) {
+                    Ok(s) => (s.body, s.vertices, s.edges, s.faces),
+                    Err(convex) => {
+                        let s = promote_skp_exact_box(solid_def, id.clone(), 1e-9)
+                            .map_err(|e| batch_error(address, format!("{convex}; {e}")))?;
+                        (s.body, s.vertices, s.edges, s.faces)
+                    }
+                };
+            body.placement =
+                compose_frames(pose, body.placement).map_err(|e| batch_error(address, e))?;
+            // Exact source placement must not collapse distinct local vertices
+            // or lose more than the kernel tolerance at survey-scale offsets.
+            let mut world_keys = BTreeSet::new();
+            let origin = body.placement.frame().origin;
+            for v in &body.vertices {
+                let d = body
+                    .placement
+                    .world_vector(v.position)
+                    .map_err(|e| batch_error(address, e))?;
+                let mut key = [0u64; 3];
+                for (i, (a, b)) in [(origin.x, d.x), (origin.y, d.y), (origin.z, d.z)]
+                    .into_iter()
+                    .enumerate()
+                {
+                    let (large, small) = if a.abs() >= b.abs() { (a, b) } else { (b, a) };
+                    let sum = large + small;
+                    if !sum.is_finite() || (small - (sum - large)).abs() > 1e-9 {
+                        return Err(batch_error(
+                            address,
+                            "placed vertex coordinate loses precision",
+                        ));
+                    }
+                    key[i] = if sum == 0. { 0 } else { sum.to_bits() };
+                }
+                if !world_keys.insert(key) {
+                    return Err(batch_error(address, "placed source vertices alias"));
+                }
+            }
+            validate(&body, 1e-9).map_err(|e| batch_error(address, e))?;
+            self.sources.push(SkpBatchBodySource {
+                body: id,
+                path: path.clone(),
+                vertices,
+                edges,
+                faces,
+            });
+            self.bodies.push(body);
+        } else if definition.instances.is_empty() {
+            return Err(batch_error(address, "empty reachable component"));
+        }
+        let mut siblings = BTreeSet::new();
+        for inst in &definition.instances {
+            let key = match inst.source_id {
+                Some(id) => format!("i{id}"),
+                None => format!("s{}", inst.source_index),
+            };
+            if !siblings.insert(key.clone()) {
+                return Err(batch_error(
+                    address,
+                    "ambiguous duplicate sibling occurrence ID",
+                ));
+            }
+            let child = format!("{address}/{key}");
+            let def = self
+                .doc
+                .definitions
+                .get(&inst.definition)
+                .ok_or_else(|| batch_error(&child, "missing definition"))?;
+            let relative = inst
+                .proper_cardinal_placement()
+                .map_err(|e| batch_error(&child, e))?;
+            let world = compose_frames(pose, relative).map_err(|e| batch_error(&child, e))?;
+            path.push(SkpBatchOccurrence {
+                definition: inst.definition,
+                source_id: inst.source_id,
+                source_index: inst.source_index,
+                name: inst.name.clone(),
+                is_group: inst.is_group,
+            });
+            self.visit(def, &child, world, path)?;
+            path.pop();
+        }
+        Ok(())
+    }
+}
+
+/// A stateless, ordered import plan for a host that decodes files in a
+/// different process from the kernel session. Each source row refers to
+/// the body at the same index. No IDs, revision or history have been allocated.
+#[derive(Debug, Clone, PartialEq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct SkpPreparedBatch {
+    pub bodies: Vec<BrepBodyV2>,
+    pub sources: Vec<SkpBatchBodySource>,
+}
+
+/// Prepare exact component bodies without any session, process-global state
+/// or scene mutation. A split host can encode each body in Rust as strict
+/// v2 JSON, then send all archives to the owning session in one batch.
+pub fn prepare_skp_exact_batch(
+    namespace: &str,
+    bytes: &[u8],
+    opts: &SkpImportOptions,
+) -> Result<SkpPreparedBatch, SkpBatchImportError> {
+    if namespace.len() > 256
+        || namespace.trim().is_empty()
+        || namespace.chars().any(char::is_control)
+    {
+        return Err(batch_error("root", "invalid or oversized import namespace"));
+    }
+    let doc = import_skp_exact_bytes(bytes, opts)?;
+    let mut plan = BatchPlan {
+        doc: &doc,
+        opts,
+        vertices: 0,
+        faces: 0,
+        work: 0,
+        bodies: vec![],
+        sources: vec![],
+    };
+    let identity = RigidPlacement::try_from(Plane::xy()).map_err(|e| batch_error("root", e))?;
+    // Length-prefix the namespace so slashes/ID-like names cannot alias a path.
+    plan.visit(
+        &doc.root,
+        &format!("skp:{}:{namespace}", namespace.len()),
+        identity,
+        &mut Vec::new(),
+    )?;
+    Ok(SkpPreparedBatch {
+        bodies: plan.bodies,
+        sources: plan.sources,
+    })
+}
+
+/// Import all reachable exact solids into one revision and one Undo item.
+/// Callers supply a stable, document-unique namespace per import. Unplaced
+/// definitions are not scene entities. A filtered/open/unsupported component,
+/// ambiguous source address, stale revision or previously allocated ID
+/// rejects the entire batch; no temporary entities are inserted.
+pub fn import_skp_exact_batch_at(
+    session: &mut KernelSessionV2,
+    expected_revision: u64,
+    namespace: &str,
+    bytes: &[u8],
+    opts: &SkpImportOptions,
+) -> Result<SkpBatchReceipt, SkpBatchImportError> {
+    if expected_revision != session.revision() {
+        return Err(KernelSessionErrorV2::StaleRevision {
+            expected: expected_revision,
+            actual: session.revision(),
+        }
+        .into());
+    }
+    let plan = prepare_skp_exact_batch(namespace, bytes, opts)?;
+    let change = session.import_bodies_atomic_at(expected_revision, plan.bodies)?;
+    Ok(SkpBatchReceipt {
+        change,
+        sources: plan.sources,
+    })
+}
+
+#[cfg(test)]
+#[path = "exact_batch_tests.rs"]
+mod batch_tests;

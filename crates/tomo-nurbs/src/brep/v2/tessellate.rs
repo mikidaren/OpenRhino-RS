@@ -579,7 +579,15 @@ fn planar_display(b: &BrepBodyV2, tol: f64) -> Result<BodyDisplay, BrepV2Error> 
             displacement,
         } = &f.surface
         {
-            arc_wall(&mut mesh, &mut ids, f, *frame, *radius, *displacement, tol)?;
+            if !f.inner_loops.is_empty() {
+                for domain in super::boolean::curved_opening::display_cells(b, f)? {
+                    let mut strip = f.clone();
+                    strip.domain = domain;
+                    arc_wall(&mut mesh, &mut ids, &strip, *frame, *radius, *displacement, tol)?;
+                }
+            } else {
+                arc_wall(&mut mesh, &mut ids, f, *frame, *radius, *displacement, tol)?;
+            }
             continue;
         }
         let mut rings = display_rings(b, f, tol)?;

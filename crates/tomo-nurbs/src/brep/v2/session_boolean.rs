@@ -1,0 +1,362 @@
+//! Transactional exact solid operations. No session mutation takes place
+//! until every output, its stable identity and the complete delta are known.
+use super::*;
+use crate::brep::v2::boolean::ops::{boolean_op, BooleanOpV2, BooleanResultV2};
+
+fn invalid(field: &'static str, reason: &str) -> KernelSessionErrorV2 {
+    BrepV2Error::InvalidParameter {
+        field,
+        reason: reason.into(),
+    }
+    .into()
+}
+
+impl KernelSessionV2 {
+    pub(super) fn prepare_boolean_command(
+        &self,
+        command: KernelCommandV2,
+    ) -> Result<Option<EntityEdit>> {
+        match command {
+            KernelCommandV2::Boolean {
+                left,
+                right,
+                operation,
+            } => {
+                let a = EntityIdV2::from(&left);
+                let b = EntityIdV2::from(&right);
+                let result = placed_boolean(self.body(&a)?, self.body(&b)?, operation)?;
+                self.replace_boolean_inputs(&[a, b], result)
+            }
+            KernelCommandV2::SplitSolid {
+                body,
+                cutter,
+                inside_body,
+            } => self.prepare_solid_split(body, cutter, inside_body),
+            KernelCommandV2::CutOpening {
+                body,
+                outer_face,
+                inner_face,
+                angle_range,
+                sweep_range,
+            } => {
+                let id = EntityIdV2::from(&body);
+                let input = self.body(&id)?;
+                let out = crate::brep::v2::boolean::curved_opening::cut_radial_opening(
+                    input,
+                    &outer_face,
+                    &inner_face,
+                    angle_range,
+                    sweep_range,
+                    GEOMETRY_TOLERANCE,
+                )?;
+                if !matches!(out.bodies.as_slice(), [solid] if solid.id == body && solid != input) {
+                    return Err(invalid(
+                        "cut_opening",
+                        "operation must return one modified target with the original entity ID",
+                    ));
+                }
+                self.replace_boolean_inputs(&[id], out)
+            }
+            _ => Err(KernelSessionErrorV2::NotPreviewable),
+        }
+    }
+
+    /// Build one edit for the entire result, including a legitimately empty
+    /// set. Unmentioned scene records cannot be replaced or resurrected.
+    fn replace_boolean_inputs(
+        &self,
+        inputs: &[EntityIdV2],
+        result: BooleanResultV2,
+    ) -> Result<Option<EntityEdit>> {
+        let mut output = BTreeMap::new();
+        for body in result.bodies {
+            let id = EntityIdV2::from(&body.id);
+            valid_id(&id.0, "entity")?;
+            if !inputs.contains(&id) && self.allocated.contains(&id) {
+                return Err(KernelSessionErrorV2::DuplicateEntity(id));
+            }
+            if !body
+                .shells
+                .iter()
+                .any(|s| s.kind == crate::brep::v2::ShellKind::Outer)
+                || body
+                    .shells
+                    .iter()
+                    .any(|s| s.kind == crate::brep::v2::ShellKind::Open)
+            {
+                return Err(invalid("boolean_result", "expected closed solid output"));
+            }
+            validate::validate(&body, GEOMETRY_TOLERANCE)?;
+            if inputs.contains(&id) {
+                self.check_new_topology(self.body(&id)?, &body)?;
+            }
+            if output
+                .insert(id.clone(), Arc::new(KernelEntityV2::Body { body }))
+                .is_some()
+            {
+                return Err(KernelSessionErrorV2::DuplicateEntity(id));
+            }
+        }
+        let keys: BTreeSet<_> = inputs.iter().chain(output.keys()).collect();
+        let mut records = Vec::new();
+        for id in keys {
+            let before = self.entities.get(id);
+            let after = output.get(id);
+            // Keep unchanged participants when peers changed: the evolution
+            // refers to both input bodies, including preserved operands.
+            records.push(RecordDelta {
+                id: id.clone(),
+                before: before.cloned(),
+                after: after.cloned(),
+            });
+        }
+        if records.iter().all(|d| d.before == d.after) {
+            return Ok(None);
+        }
+        Ok(Some(EntityEdit {
+            records,
+            authored_evolution: Some(result.evolution),
+        }))
+    }
+
+    fn prepare_solid_split(
+        &self,
+        body: BodyId,
+        cutter: BodyId,
+        inside_body: BodyId,
+    ) -> Result<Option<EntityEdit>> {
+        let source = EntityIdV2::from(&body);
+        let inside_id = EntityIdV2::from(&inside_body);
+        valid_id(&inside_id.0, "inside_body")?;
+        if self.allocated.contains(&inside_id) {
+            return Err(KernelSessionErrorV2::DuplicateEntity(inside_id));
+        }
+        let a = self.body(&source)?;
+        let b = self.body(&EntityIdV2::from(&cutter))?;
+        let outside = placed_boolean(a, b, BooleanOpV2::Difference)?;
+        let inside = placed_boolean(a, b, BooleanOpV2::Intersection)?;
+        let result = split_outputs(a, outside, inside, inside_body)?;
+        self.replace_boolean_inputs(&[source], result)
+    }
+}
+
+/// The certified Boolean library works in a common frame. Account for actual
+/// moved scene objects, not just geometry initially authored in that frame.
+/// For signed-permutation axes this changes coordinates without rotation
+/// error. Error-free addition rejects translations that erase authored bits.
+fn placed_boolean(
+    a: &BrepBodyV2,
+    b: &BrepBodyV2,
+    op: BooleanOpV2,
+) -> std::result::Result<BooleanResultV2, BrepV2Error> {
+    if a.placement == b.placement {
+        return boolean_op(a, b, op, GEOMETRY_TOLERANCE);
+    }
+    let rebased = reframe(b, a.placement)?;
+    let mut out = boolean_op(a, &rebased, op, GEOMETRY_TOLERANCE)?;
+    for part in &mut out.bodies {
+        if part == &rebased {
+            *part = b.clone();
+        } else if part.id == b.id {
+            // A surviving operand keeps its authored pivot and frame even when trimmed.
+            *part = reframe(part, b.placement)?;
+        }
+    }
+    Ok(out)
+}
+
+fn reframe(
+    b: &BrepBodyV2,
+    destination: RigidPlacement,
+) -> std::result::Result<BrepBodyV2, BrepV2Error> {
+    use crate::brep::v2::Surface3D;
+    let refused = || BrepV2Error::UnsupportedGeometry {
+        operation: "boolean_frame",
+        reason: "no exact common signed-permutation placement, displacement, or supported geometry"
+            .into(),
+    };
+    let left = destination.frame();
+    let right = b.placement.frame();
+    let axes = |p: tomo_geom::Plane| [p.x_axis, p.y_axis, p.normal];
+    let cardinal = |axis: Vec3| {
+        [axis.x, axis.y, axis.z]
+            .iter()
+            .all(|&v| v == 0. || v.abs() == 1.)
+            && axis.dot(axis) == 1.
+    };
+    if !axes(left).into_iter().chain(axes(right)).all(cardinal) {
+        return Err(refused());
+    }
+    let plus = |a: f64, b: f64| {
+        let s = a + b;
+        let z = s - a;
+        let residual = (a - (s - z)) + (b - z);
+        if s.is_finite() && residual == 0. {
+            Ok(s)
+        } else {
+            Err(refused())
+        }
+    };
+    let delta = Vec3::new(
+        plus(right.origin.x, -left.origin.x)?,
+        plus(right.origin.y, -left.origin.y)?,
+        plus(right.origin.z, -left.origin.z)?,
+    );
+    let to_left = |d: Vec3| Vec3::new(d.dot(left.x_axis), d.dot(left.y_axis), d.dot(left.normal));
+    let shift = to_left(delta);
+    let dir = |p: Vec3| to_left(right.x_axis * p.x + right.y_axis * p.y + right.normal * p.z);
+    let pos = |p: Vec3| {
+        let d = dir(p);
+        Ok::<_, BrepV2Error>(Vec3::new(
+            plus(d.x, shift.x)?,
+            plus(d.y, shift.y)?,
+            plus(d.z, shift.z)?,
+        ))
+    };
+    let frame = |p: &mut tomo_geom::Plane| {
+        p.origin = pos(p.origin)?;
+        p.x_axis = dir(p.x_axis);
+        p.y_axis = dir(p.y_axis);
+        p.normal = dir(p.normal);
+        Ok::<_, BrepV2Error>(())
+    };
+    let mut rebased = b.clone();
+    rebased.placement = destination;
+    for v in &mut rebased.vertices {
+        v.position = pos(v.position)?;
+    }
+    for e in &mut rebased.edges {
+        match &mut e.curve {
+            Curve3D::Line { start, end } => {
+                *start = pos(*start)?;
+                *end = pos(*end)?;
+            }
+            Curve3D::Arc { frame: f, .. }
+            | Curve3D::Circle { frame: f, .. }
+            | Curve3D::Ellipse { frame: f, .. } => frame(f)?,
+            _ => return Err(refused()),
+        }
+    }
+    for face in &mut rebased.faces {
+        match &mut face.surface {
+            Surface3D::Plane { frame: f } | Surface3D::Cylinder { frame: f, .. } => frame(f)?,
+            _ => return Err(refused()),
+        }
+    }
+    Ok(rebased)
+}
+
+type Key = (BodyId, TopologyId);
+fn key(r: &TopologyRef) -> Key {
+    (r.body.clone(), r.entity.clone())
+}
+fn body_key(id: &BodyId) -> Key {
+    (id.clone(), TopologyId::Body(id.clone()))
+}
+
+/// TopologyEvolution is a partial bipartite matching with explicit 1:N/N:1
+/// relations. Project the two exact library lineages onto only the modified
+/// source; the cutter remains an independent unchanged scene entity.
+fn split_outputs(
+    source: &BrepBodyV2,
+    outside: BooleanResultV2,
+    inside: BooleanResultV2,
+    inside_id: BodyId,
+) -> Result<BooleanResultV2> {
+    let mut pairs = BTreeSet::<(Key, Key)>::new();
+    let mut bodies = Vec::with_capacity(2);
+    for (slice, dest) in [(outside, &source.id), (inside, &inside_id)] {
+        let [mut part]: [_; 1] = slice.bodies.try_into().map_err(|_| {
+            invalid(
+                "split_solid",
+                "the cutter must produce two nonempty single-solid pieces",
+            )
+        })?;
+        let old = part.id.clone();
+        part.id = dest.clone();
+        let mut link = |from: &TopologyRef, to: &TopologyRef| -> Result<()> {
+            if from.body != source.id || matches!(from.entity, TopologyId::Body(_)) {
+                return Ok(());
+            }
+            if to.body != old || matches!(to.entity, TopologyId::Body(_)) {
+                return Err(invalid(
+                    "split_solid",
+                    "invalid result ownership in source lineage",
+                ));
+            }
+            pairs.insert((key(from), (dest.clone(), to.entity.clone())));
+            Ok(())
+        };
+        for p in &slice.evolution.preserved {
+            link(&p.from, &p.to)?;
+        }
+        for p in &slice.evolution.split {
+            for t in &p.into {
+                link(&p.from, t)?;
+            }
+        }
+        for p in &slice.evolution.merged {
+            for f in &p.from {
+                link(f, &p.into)?;
+            }
+        }
+        pairs.insert((body_key(&source.id), body_key(dest)));
+        bodies.push(part);
+    }
+    let before = topology_refs(source);
+    let after: BTreeSet<_> = bodies.iter().flat_map(topology_refs).collect();
+    let mut by_source = BTreeMap::<Key, BTreeSet<Key>>::new();
+    let mut by_target = BTreeMap::<Key, BTreeSet<Key>>::new();
+    for (f, t) in pairs {
+        if !before.contains(&f) || !after.contains(&t) {
+            return Err(invalid(
+                "split_solid",
+                "invalid exact source or result handle",
+            ));
+        }
+        by_source.entry(f.clone()).or_default().insert(t.clone());
+        by_target.entry(t).or_default().insert(f);
+    }
+    let mut evolution = TopologyEvolution::default();
+    for f in &before {
+        let Some(ts) = by_source.get(f) else {
+            evolution.deleted.push(topology_ref(f));
+            continue;
+        };
+        if ts.len() > 1 {
+            if ts.iter().any(|t| by_target[t].len() > 1) {
+                return Err(BrepV2Error::UnsupportedGeometry {
+                    operation: "split_solid",
+                    reason: "many-to-many topology lineage is not representable".into(),
+                }
+                .into());
+            }
+            evolution.split.push(SplitTopology {
+                from: topology_ref(f),
+                into: ts.iter().map(topology_ref).collect(),
+            });
+        } else if let Some(t) = ts.first() {
+            if by_target[t].len() == 1 {
+                evolution.preserved.push(PreservedTopology {
+                    from: topology_ref(f),
+                    to: topology_ref(t),
+                });
+            }
+        }
+    }
+    for t in &after {
+        match by_target.get(t) {
+            None => evolution.created.push(topology_ref(t)),
+            Some(fs) if fs.len() > 1 => evolution.merged.push(MergedTopology {
+                from: fs.iter().map(topology_ref).collect(),
+                into: topology_ref(t),
+            }),
+            _ => {}
+        }
+    }
+    Ok(BooleanResultV2 { bodies, evolution })
+}
+
+#[cfg(test)]
+#[path = "session_boolean_tests.rs"]
+mod tests;

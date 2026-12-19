@@ -153,6 +153,33 @@ impl KernelPlanarQueryV2 {
     }
 }
 
+const MAX_BREP_BATCH_BYTES: usize = 64 * 1024 * 1024;
+
+/// Validate the transport envelope before allocating any model geometry.
+pub(super) fn decode_brep_batch(
+    archives: Vec<String>,
+    max_count: usize,
+) -> Result<Vec<BrepBodyV2>, BrepV2Error> {
+    let invalid = |reason: &str| BrepV2Error::InvalidParameter {
+        field: "batch",
+        reason: reason.into(),
+    };
+    if archives.is_empty() || archives.len() > max_count {
+        return Err(invalid(
+            "batch has no bodies or exceeds the document body limit",
+        ));
+    }
+    archives.iter().try_fold(0usize, |n, a| {
+        n.checked_add(a.len())
+            .filter(|&v| v <= MAX_BREP_BATCH_BYTES)
+            .ok_or_else(|| invalid("batch archives exceed 64 MiB"))
+    })?;
+    archives
+        .into_iter()
+        .map(|a| super::migrate::decode_v2_json(&a))
+        .collect()
+}
+
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(tag = "type", rename_all = "snake_case", deny_unknown_fields)]
 pub enum KernelCommandV2 {
@@ -188,6 +215,11 @@ pub enum KernelCommandV2 {
     /// Use the strict V2 decoder, never a legacy or permissive serde path.
     ImportBrep {
         archive: String,
+    },
+    /// Ordered native-import handoff. The session validates every body before
+    /// publishing one revision; partial imports are never visible.
+    ImportBrepBatch {
+        archives: Vec<String>,
     },
     ImportStep {
         text: String,
@@ -253,6 +285,30 @@ pub enum KernelCommandV2 {
     Cap {
         target: EdgeTargetV2,
         new_face: FaceId,
+    },
+    /// Consume the two operands and replace them with the certified result set.
+    /// Strictly disjoint union is a no-op; an empty intersection removes both.
+    Boolean {
+        operation: super::boolean::ops::BooleanOpV2,
+        left: BodyId,
+        right: BodyId,
+    },
+    /// Split a bounded solid by a second solid. The cutter is retained;
+    /// the outside piece keeps `body`, the inside piece uses a fresh ID.
+    SplitSolid {
+        body: BodyId,
+        cutter: BodyId,
+        inside_body: BodyId,
+    },
+    /// Cut a bounded radial opening between coincident-axis curved faces.
+    /// Angles are radians in the outer face chart. The sweep interval is
+    /// normalized from 0 to 1, independent of the body's rigid placement.
+    CutOpening {
+        body: BodyId,
+        outer_face: FaceId,
+        inner_face: FaceId,
+        angle_range: super::ParameterRange,
+        sweep_range: super::ParameterRange,
     },
     SplitPlane {
         body: BodyId,

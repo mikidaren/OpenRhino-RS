@@ -3467,6 +3467,9 @@ pub fn validate(b: &BrepBodyV2, tolerance: f64) -> Check<()> {
         return affine_nurbs_certificate(b, &a, t);
     }
     check_edges(b, &a, t)?;
+    if super::boolean::curved_opening::candidate(b) {
+        return super::boolean::curved_opening::certify(b, t);
+    }
     let fs = &a.shell_faces[0];
     if fs
         .iter()

@@ -10,3 +10,4 @@ pub mod stitch_adapter;
 mod golden_tests;
 
 pub mod arrangement;
+pub mod curved_opening;
