@@ -1,4 +1,5 @@
 import { describe, expect, it } from "vitest";
+import { retiredBlueprintTree } from "./retiredBlueprintImports";
 // @ts-expect-error -- Vite ?raw import
 import useSubDEdgeFilterSource from "../app/useSubDEdgeFilter.tsx?raw";
 // @ts-expect-error -- Vite ?raw import
@@ -38,6 +39,11 @@ function staticValueImports(source: string): string[] {
 }
 
 describe("TOMO3D Architecture Surgery Wave 1 budgets", () => {
+  it("keeps frozen Blueprint evaluators out of production source, including workers and lazy paths", () => {
+    expect(retiredBlueprintTree(new URL("../", import.meta.url)),
+      "Production Blueprint evaluation must use the shared Rust kernel").toEqual([]);
+  });
+
   it("keeps App.tsx and Viewport3D.tsx within line ceilings", () => {
     const appLines = appSource.split(/\r?\n/).length;
     const vpLines = viewportSource.split(/\r?\n/).length;

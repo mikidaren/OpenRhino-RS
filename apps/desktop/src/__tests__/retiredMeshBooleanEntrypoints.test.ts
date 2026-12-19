@@ -1,0 +1,28 @@
+import {expect,it} from "vitest";
+// @ts-expect-error -- Vite ?raw import
+import app from "../App.tsx?raw";
+// @ts-expect-error -- Vite ?raw import
+import helper from "../app/appHelpers.ts?raw";
+
+it("does not publish triangle boolean/Join results from the application command paths",()=>{
+ expect(app.match(/nativeMeshBoolean|MeshCsgEmptyResult|captureBooleanPair|joinMeshes\(/)?.[0]).toBeUndefined();
+ expect(helper).not.toContain('import("../core/geometry/meshCsg")');
+ const legacy=app.indexOf('const { executeGapFillR6Command }');
+ const guard=app.indexOf('if (BOOLEAN_OPS[name] || name === "BooleanSplit")');
+ expect(guard).toBeGreaterThan(-1);
+ expect(legacy).toBeGreaterThan(guard);
+ expect(app.slice(guard,legacy)).toContain("requires two exact Rust solids");
+});
+it("keeps curve Join and exact-session routing, including the stable selection readback",()=>{
+ expect(app).toContain("joinOpenLines(sceneCurvesRef.current, curves, ids)");
+ expect(app).toContain("await executeExactAppCommandV2(exactV2,exactEligible,name,raw");
+ expect(app).toContain("()=>selectionV2.current");
+});
+it("keeps independent user paths for open, drop, export and both SketchUp and CAD",()=>{
+ expect(app.match(/importCadFileBytes\(file\.name, bytes\)/g)).toHaveLength(2);
+ for(const required of ["readSkp(buffer", "exportSceneToSkpLazy(", "handleImportedGeometry(result, file.name)",
+  "exportObj(meshes,", "exportStl(meshes,", "exportPly(meshes,", "decodeDxfImport(", "openCadFile("]){
+  expect(app).toContain(required);
+ }
+});
+

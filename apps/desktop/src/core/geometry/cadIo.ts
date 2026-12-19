@@ -28,7 +28,7 @@ export {
   sceneToPdf2DBytes,
   sceneToSvg2D,
 } from "./cadIoR6";
-import { meshTriangles } from "./meshBuilders";
+import { meshTriangles } from "./meshBufferIo";
 export { meshTriangles };
 
 export function ensureExtension(name: string, ext: string): string {

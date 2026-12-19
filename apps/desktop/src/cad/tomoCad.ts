@@ -4,7 +4,7 @@ import { checkGbkFields, decodeGbkEvidence, requireGbkHeader, requireUtf8FormatW
 import { dimensionKind, dimensionMeasurement, dimensionNotices, dimensionTextMode } from "./dimensionNotices";
 import { circularAxes, circularSamples, ocsBasis } from "./dxfCircularSamples";
 import type { CurveData, TriMeshData } from "../types/blueprint";
-import { addEdge, addTri } from "../core/geometry/meshBuilders";
+import { addEdge, addTri } from "../core/geometry/meshBufferIo";
 import { crossPt, emptyMeshData, scalePt, subPt } from "../core/geometry/math";
 import type { DraftingAnnotation } from "../viewport/drafting";
 

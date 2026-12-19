@@ -31,6 +31,15 @@ describe("default exact v2 primitive command intent",()=>{
     });
   });
 
+  it("accepts a document-unit height with explicit width and depth units",()=>{
+    const parsed=parseExactPrimitiveV2("Box","Height=2000 Width=4m Depth=300cm","mm");
+    expect(parsed.kind).toBe("ready");
+    if(parsed.kind!=="ready")return;
+    expect(exactPrimitiveV2Command(parsed.intent,"unit-box",world)).toMatchObject({
+      type:"box",width:4,depth:3,height:2,
+    });
+  });
+
   it("maps the picked Box bottom center to the v2 corner, not a geometric center",()=>{
     expect(exactPrimitiveV2Command({kind:"Box",width:4,depth:3,height:2,anchor:"bottomCenter"},"picked-box",tilted)).toEqual({
       type:"box",id:"picked-box",width:4,depth:3,height:2,
@@ -58,6 +67,10 @@ describe("default exact v2 primitive command intent",()=>{
       ["Box","Width=1 Depth=2 Height=3 width=4"],
       ["Box","Width=1 Depth=2 Height=3 Center=0,0,0"],
       ["Box","1 2 3"],
+      ["Box","Width=4 Depth=3 Height=0"],
+      ["Box","Width=4 Depth=3 Height=-2"],
+      ["Box","Width=4 Depth=3 Height=Infinity"],
+      ["Box","Width=4 Depth=3 Height=2 Base=0,0,0"],
       ["Cylinder","Radius=1 Height=-2"],
       ["Cylinder","Radius=1 Height=2 Axis=Z"],
       ["Cone","Radius=0 Height=2"],

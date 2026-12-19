@@ -121,15 +121,6 @@ export function mergeMeshList(meshes: TriMeshData[], name: string): TriMeshData 
   return out;
 }
 
-export async function nativeMeshBoolean(
-  op: "Union" | "Difference" | "Intersection",
-  a: TriMeshData,
-  b: TriMeshData,
-): Promise<TriMeshData> {
-  const { meshCsg } = await import("../core/geometry/meshCsg");
-  return meshCsg(op, a, b);
-}
-
 export function isFiniteVec3(value: unknown): value is [number, number, number] {
   return (
     Array.isArray(value) &&

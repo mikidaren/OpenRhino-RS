@@ -11,7 +11,6 @@ import { polarInput, validPolarAngle, validPolarCount } from "./arrayPolarInput"
 import type { CurveData, InteractivePreview, InteractiveSessionState, PickConstraint, RhinoUnitSystem, TriMeshData, Vec3 } from "../types/blueprint";
 import { createCurvePrimitive, createPrimitiveMesh, extrudeCurveLocal, transformMeshLocal } from "../api/bridge";
 import { extrusionOffset } from "./extrusionDistance";
-import type { CanonicalBoxInput } from "../app/rhino/canonicalBox";
 import { arcPointOnPlane, centerArcOnPlane, readCenterArcDirection } from "./centerArc";
 import { formatMeasurement, parseModelLength } from "../core/measurement";
 import { distanceReport } from "./distanceExplicit";
@@ -37,7 +36,6 @@ export interface SessionStepOutcome {
   newMeshes?: TriMeshData[];
   newCurves?: CurveData[];
   acceptCellSelection?: boolean;
-  exactToolbarBox?: CanonicalBoxInput;
   exactPrimitiveV2?: { intent: ExactPrimitiveIntentV2; frame: ExactPrimitiveFrameV2 };
   cellEdit?: { cell:UnitCell; offsets:Pt[] };
   fillet?: FilletEdit;
@@ -535,14 +533,6 @@ function commitFromPoints(s: InteractiveSessionState, pts: Pt[], layer: string, 
       if (!p1 || !p2) break;
       const r = rectCorners(p0, p1, cen);
       const h = Math.abs(p2[2] - p0[2]);
-      if (s.exactToolbarBox) {
-        const dims:[number,number,number]=[r.w,r.d,h];
-        if (!s.exactToolbarBox() || cen || ![...p0,...p1,...p2,r.cx,r.cy].every(Number.isFinite) ||
-            Math.abs(p0[2]-p1[2])>1e-8 || !dims.every(v=>Number.isFinite(v)&&v>1e-12))
-          return cancelOut("Exact Box rejected: invalid corners, height or command context. No geometry was created.");
-        return commitOut({exactToolbarBox:{dims,placement:{origin:{x:r.cx,y:r.cy,z:Math.min(p0[2],p2[2])},
-          x_axis:{x:1,y:0,z:0},y_axis:{x:0,y:1,z:0},normal:{x:0,y:0,z:1}}}});
-      }
       if (r.w <= 1e-12 || r.d <= 1e-12 || h <= 1e-12) return cancelOut("Box cancelled: zero size.");
       const mesh = finishMesh(createPrimitiveMesh("box", { width: r.w, depth: r.d, height: h, center: [r.cx, r.cy, (p0[2] + p2[2]) / 2] }), "Box", layer);
       return commitOut({ newMeshes: [mesh], logMessage: `Box: W ${fmt(r.w)} × D ${fmt(r.d)} × H ${fmt(h)}` });
@@ -676,7 +666,7 @@ export function isDefaultCommitPrimitiveCommand(commandName: string): boolean {
 }
 
 export function shouldCommitDefaultOnEmptyEnter(session: InteractiveSessionState): boolean {
-  return !exactPrimitiveOwner(session) && !session.exactToolbarBox && session.pickedPoints.length === 0 && isDefaultCommitPrimitiveCommand(session.commandName);
+  return !exactPrimitiveOwner(session) && session.pickedPoints.length === 0 && isDefaultCommitPrimitiveCommand(session.commandName);
 }
 
 function optPositiveNum(s: InteractiveSessionState, keys: string[], fallback: number): number {
@@ -1419,8 +1409,6 @@ export function applyInteractiveTextInput(
   if (session.filletLines || session.filletPick) return changeFillet(session, text, units);
   const lower = text.toLowerCase();
   const cmd = canonical(session.commandName);
-  if (!exactPrimitiveOwner(session) && session.exactToolbarBox && (session.pickConstraint.kind!=="height" || !NUM_RE.test(text)))
-    return continueOut(session,{logMessage:"Exact Box: pick two corners, then click or type a signed height in metres."});
 
   if(cmd==="ArcCenter"&&/^(?:direction\s*=|cw$|ccw$)/i.test(text)){
     const direction=readCenterArcDirection(text.replace(/^direction\s*=\s*/i,""));
