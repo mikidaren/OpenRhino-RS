@@ -123,6 +123,9 @@ fn relative_properties(b: &BrepBodyV2, t: f64) -> Result<MassProperties, BrepV2E
         });
     }
     super::validate::validate(b, t)?;
+    if super::boolean::curved_opening::candidate(b) {
+        return super::boolean::curved_opening::relative_mass(b, t, relative_properties);
+    }
     if super::validate::verified_orthogonal_box_void(b, t)
         || super::validate::sealed_cardinal_box_void(b, t).is_some_and(|proof| proof.is_ok())
     {

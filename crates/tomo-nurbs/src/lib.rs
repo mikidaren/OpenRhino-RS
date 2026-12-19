@@ -20,6 +20,7 @@ pub mod project_pull;
 pub mod rhino9_ops;
 pub mod solid_ops_r6;
 pub mod ssi_unroll;
+pub mod io_3dm_v2;
 pub mod step_nurbs;
 pub mod surface;
 pub mod surface_ops_r6;

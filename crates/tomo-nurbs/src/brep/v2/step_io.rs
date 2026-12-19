@@ -22,6 +22,9 @@ mod sealed_box_void_writer;
 #[path = "step_sealed_u_void_writer.rs"]
 mod sealed_u_void_writer;
 
+#[path = "step_charted_solid.rs"]
+mod charted_solid;
+
 type R<T> = Result<T, BrepV2Error>;
 fn err(s: impl Into<String>) -> BrepV2Error {
     BrepV2Error::UnsupportedInterchange(s.into())
@@ -2229,6 +2232,11 @@ pub fn read_step(text: &str) -> R<BrepBodyV2> {
         a[1].id()?
     };
     let shell = d.args(shell_id, shell_kind, 2)?;
+    if !open && !sealed_box && charted_solid::source_candidate(&d, shell)? {
+        let placement = certify_single_representation(&d, scale, rep_kind, false)?;
+        return charted_solid::read(&d, scale, shell_id, BodyId(name(&a[0], solid)?), placement);
+    }
+
     if d.0.values().any(|v| v.is("SURFACE_OF_REVOLUTION")) {
         check(open, "revolved STEP support requires an open shell")?;
         let placement = certify_single_representation(&d, scale, rep_kind, open)?;
@@ -3527,6 +3535,10 @@ fn write_apex_cone_charts<'a>(
 }
 
 fn encode_step(body: &BrepBodyV2, schema: StepSchema) -> R<String> {
+    if charted_solid::body_candidate(body) {
+        return charted_solid::write(body, schema);
+    }
+
     let void_plan = if sealed_u_void_writer::candidate(body) {
         Some(sealed_u_void_writer::prepare(body)?)
     } else if body.shells.len() == 2 {
@@ -4086,6 +4098,17 @@ fn encode_step(body: &BrepBodyV2, schema: StepSchema) -> R<String> {
             ))
         }
     };
+    let fine = revolution.as_ref().is_some_and(|p| !p.full);
+    finish_file(body, schema, w, solid, open, fine)
+}
+fn finish_file(
+    body: &BrepBodyV2,
+    schema: StepSchema,
+    mut w: Writer,
+    solid: u64,
+    open: bool,
+    fine: bool,
+) -> R<String> {
     let mu = w.put(if w.affine_mm {
         "(LENGTH_UNIT()NAMED_UNIT(*)SI_UNIT(.MILLI.,.METRE.))"
     } else {
@@ -4093,7 +4116,7 @@ fn encode_step(body: &BrepBodyV2, schema: StepSchema) -> R<String> {
     });
     let rad = w.put("(NAMED_UNIT(*)PLANE_ANGLE_UNIT()SI_UNIT($,.RADIAN.))");
     let ster = w.put("(NAMED_UNIT(*)SI_UNIT($,.STERADIAN.)SOLID_ANGLE_UNIT())");
-    let accuracy = if w.affine_mm || revolution.as_ref().is_some_and(|p| !p.full) {
+    let accuracy = if w.affine_mm || fine {
         "1.E-9"
     } else {
         "1.E-12"
