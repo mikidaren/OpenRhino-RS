@@ -1,7 +1,7 @@
 import { crossPt, subPt, type Pt } from "../../core/geometry/math";
 import { capStraightEnds } from "./capStraightEnds";
 import { axisBox } from "../../core/geometry/axisBox";
-import { computeMeshStats } from "../../core/geometry/localOps";
+import { computeMeshStats } from "../../core/geometry/meshReadMetrics";
 import { canMeasureVolume } from "../../core/meshVolumeGate";
 import type { TriMeshData } from "../../types/blueprint";
 

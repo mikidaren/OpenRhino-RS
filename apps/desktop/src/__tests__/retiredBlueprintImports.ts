@@ -1,8 +1,7 @@
 import ts from "typescript";
 
-/** Frozen until the behavior fixtures migrate; not authorised for runtime use. */
-const retired = /(?:^|\/)(?:localEval|v9Eval)(?:\.[cm]?[jt]sx?)?$/;
-const knownLegacyEdge = "src/core/blueprint/localEval.ts";
+/** These removed geometry engines must not be revived by a lazy import. */
+const retired = /(?:^|\/)(?:localEval|v9Eval|meshCsg|meshCsgEmpty|boxDoorDifference|conformBoxShell)(?:\.[cm]?[jt]sx?)?$/;
 function literal(node: ts.Node | undefined): string | undefined {
   if (node && ts.isStringLiteralLike(node)) return node.text;
   if (node && ts.isParenthesizedExpression(node)) return literal(node.expression);
@@ -19,7 +18,6 @@ export function retiredBlueprintImports(path: string, source: string): { line: n
     const specifier = literal(arg);
     const target = specifier?.replace(/\\/g, "/").split(/[?#]/, 1)[0];
     if (specifier === undefined || !target || !retired.test(target)) return;
-    if (path === knownLegacyEdge && specifier === "./v9Eval") return;
     const line = ast.getLineAndCharacterOfPosition(arg!.getStart(ast)).line + 1;
     violations.push({ line, specifier });
   };

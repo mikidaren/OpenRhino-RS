@@ -26,7 +26,6 @@ beforeEach(()=>{
   vi.stubGlobal("__CANONICAL_ARCHIVE_READ__",false);
   io.isTauri.mockReturnValue(false);
   vi.stubGlobal("__PRISM_WASM__",false);
-  vi.stubGlobal("__NATIVE_3DM_BOX_DEV__",false);
   io.worker.mockResolvedValue(JSON.stringify(reply));
 });
 afterEach(()=>vi.unstubAllGlobals());

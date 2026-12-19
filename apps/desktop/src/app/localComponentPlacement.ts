@@ -1,5 +1,5 @@
 import type { Tomo3DBlockDef, Tomo3DBlockInstance } from "../core/projectIO";
-import { transformMeshLocal } from "../core/geometry/localOps";
+import { placeMeshBuffers as transformMeshLocal } from "../core/geometry/meshPlacement";
 import { subPt, type Pt } from "../core/geometry/math";
 import type { TriMeshData } from "../types/blueprint";
 import { stageBlockMoves } from "./blockMove";

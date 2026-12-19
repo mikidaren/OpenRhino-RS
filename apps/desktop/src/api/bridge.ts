@@ -50,14 +50,7 @@ function loadCadIoR6(): Promise<typeof import("../core/geometry/cadIoR6")> {
   }
   return cadIoR6Promise;
 }
-/*
- * Q-6B follow-up: the blueprint catalog is only needed for browser-fallback
- * work (the Tauri runtime answers via Rust), so it is dynamic-imported on
- * first use instead of weighing down `index-*.js`. The cadIo / cadIoR6
- * serializers are likewise dynamic-only (above), so no module is both
- * statically and dynamically imported — keeping Vite free of the
- * "dynamically imported by bridge.ts but also statically imported" warning.
- */
+// Lazy editor metadata is separate from the exact host's body-port catalogue.
 let catalogPromise: Promise<typeof import("../core/blueprint/catalog")> | null = null;
 
 function loadCatalog(): Promise<typeof import("../core/blueprint/catalog")> {
@@ -68,9 +61,6 @@ function loadCatalog(): Promise<typeof import("../core/blueprint/catalog")> {
 }
 
 export {
-  arrayMeshLinearLocal,
-  arrayMeshPolarLocal,
-  computeMeshStats,
   createCurvePrimitive,
   createPrimitiveMesh,
   extrudeCurveLocal,
@@ -78,6 +68,7 @@ export {
   transformMeshLocal,
 } from "../core/geometry/localOps";
 export type { TransformMeshLocalOptions } from "../core/geometry/localOps";
+export { computeMeshStats } from "../core/geometry/meshReadMetrics";
 
 /* ===================================================================== */
 /* Public API                                                             */

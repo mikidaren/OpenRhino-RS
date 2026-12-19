@@ -1,8 +1,9 @@
 import { expect, it } from "vitest";
-import { evaluateGraphLocal } from "../core/blueprint/localEval";
 import { buildCatalog } from "../core/blueprint/catalog";
-import { ALIGN_REFUSAL, alignRectangleCorners } from "../core/blueprint/loftCornerHint";
-import type { BlueprintGraph, CurveData, PinValue } from "../types/blueprint";
+import { ALIGN_REFUSAL, alignRectangleCorners, mismatchedRectangleOrder } from "../core/blueprint/loftCornerHint";
+import type { CurveData } from "../types/blueprint";
+
+import { persistedCurveGraph } from "./fixtures/curveBlueprintContracts";
 
 const square = (z: number): CurveData => ({
   kind: "Polyline", closed: true,
@@ -19,22 +20,16 @@ it("matches cyclic and reversed starts without changing either source", () => {
   }
 });
 
-it("defaults off, and refuses unsupported opt-ins instead of falling back", () => {
-  const pin = buildCatalog().find(s => s.kind === "solid.loft_sections")!.inputs.find(p => p.id === "align_corners")!;
+it("defaults off in the graph and the helper rejects unsupported corner matches", () => {
+  const pin=buildCatalog().find(s=>s.kind==="solid.loft_sections")!.inputs.find(p=>p.id==="align_corners")!;
   expect(pin.default_value).toEqual({kind:"Bool",value:false});
-  const curve = (z: number): PinValue => ({kind:"Curve",value:square(z)});
-  const yes: PinValue = {kind:"Bool",value:true};
-  const run = (params: Record<string,PinValue>) => {
-    const g: BlueprintGraph = {name:"Loft",version:"1.0",description:"",wires:[],
-      nodes:[{id:"L",kind:"solid.loft_sections",position:[0,0],params}]};
-    return evaluateGraphLocal(g);
-  };
-  const input = { a:curve(7), b:curve(11) };
-  expect(run(input).meshes.length).toBe(1);
-  expect(run({...input,align_corners:yes}).meshes.length).toBe(1);
-  for (const extra of [{smooth:yes},{c:curve(13)},{b:curve(7)}] as Record<string,PinValue>[]) {
-    const out = run({...input,align_corners:yes,...extra});
-    expect(out.meshes).toHaveLength(0);
-    expect(out.diagnostics[0]?.message).toBe(ALIGN_REFUSAL);
-  }
+  const graph=persistedCurveGraph("legacyAlign");
+  expect(graph.nodes[0].params.align_corners).toEqual({kind:"Bool",value:true});
+  expect(alignRectangleCorners([square(7),square(11),square(13)])).toBeNull();
+  expect(alignRectangleCorners([square(7),square(7)])).toBeNull();
+  const altered=square(11);altered.points[1].x+=1;
+  expect(alignRectangleCorners([square(7),altered])).toBeNull();
+  const rotated=square(11);rotated.points.push(rotated.points.shift()!);
+  expect(mismatchedRectangleOrder([square(7),rotated])).toBe(true);
+  expect(ALIGN_REFUSAL).toMatch(/Smooth off/);
 });

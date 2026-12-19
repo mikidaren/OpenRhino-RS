@@ -7,7 +7,7 @@ export const GAP_FILL_R67_COMMAND_NAMES: string[] = [
   "insertkink", "removeknot", "endbulge", "converttosinglespans", "makeuniform", "makeperiodic",
   "makenonperiodic", "matchcrvdir", "deletesubcrv", "extractsubcrv", "ribbon", "ribbonoffset",
   "srfptgrid", "srfcontrolptgrid", "devloft", "drape", "drapept", "heightfield", "paraboloid",
-  "truncatedpyramid", "extrudesrf", "extrudesrftapered", "extrudesrftopoint", "extrudesrfalongcrv",
+  "truncatedpyramid", "extrudesrftapered", "extrudesrftopoint", "extrudesrfalongcrv",
   "extrudecrvalongcrv", "connectsrf", "mergesrf", "matchsrf", "fitsrf", "flattensrf", "filletsrfcrv",
   "filletsrftorail", "blendedge", "createsolid", "cutplane", "roundhole", "placehole",
   "arrayhole", "arrayholepolar", "movehole", "copyhole", "rotatehole", "revolvedhole", "splitface",
@@ -28,7 +28,7 @@ export const GAP_FILL_R68_COMMAND_NAMES: string[] = [
   "oncurve", "onsurface", "onpolysurface", "persistentoncurve", "persistentonsurface",
   "persistentonpolysurface", "modelingaids", "infiniteplane",
   // UDT & arrays
-  "array", "arraycrvold", "arraycrvonsrf", "arraysrf", "boxedit", "flowalongsrf",
+  "arraycrvold", "arraycrvonsrf", "arraysrf", "boxedit", "flowalongsrf",
   "maelstrom", "softmove", "softeditcrv", "softeditsrf", "scalepositions", "scalebyplane",
   "remapcplane", "orientoncrv", "orientonsrf", "orientcrvtoedge", "movecrv",
   "fixedlengthcrvedit", "releasefromcage", "extractoriginalcaptives", "selcaptives",
@@ -44,10 +44,10 @@ export const GAP_FILL_R68_COMMAND_NAMES: string[] = [
   "extractmeshfaces", "extractmeshedges", "extractmeshpart", "extractconnectedmeshfaces",
   "extractduplicatemeshfaces", "extractmeshfacesbyarea", "extractmeshfacesbyaspectratio",
   "extractmeshfacesbydraftangle", "extractmeshfacesbyedgelength", "extractbadsrf",
-  "extractcontrolpolygon", "extractrendermesh", "weldedge", "weldvertices", "unweld",
+  "extractrendermesh", "weldedge", "weldvertices", "unweld",
   "unweldedge", "unweldvertex", "clash", "hydrostatics", "areamoments", "audit",
   "checknewobjects", "showends", "showendsoff", "joincopy", "joinedge", "boolean2objects",
-  "booleansplit", "flatshade",
+  "flatshade",
 ];
 
 export const WORKFLOW_R69_COMMAND_NAMES: string[] = [

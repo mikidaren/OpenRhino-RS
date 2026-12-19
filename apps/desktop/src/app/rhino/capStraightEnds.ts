@@ -1,6 +1,6 @@
 import { canMeasureVolume } from "../../core/meshVolumeGate";
 import { crossPt, dotPt, subPt, type Pt } from "../../core/geometry/math";
-import { computeMeshStats } from "../../core/geometry/localOps";
+import { computeMeshStats } from "../../core/geometry/meshReadMetrics";
 import { EPS, PLANE_EPS, projectPlanarRing, simple, triangulate } from "../../core/geometry/planarRing";
 import type { TriMeshData } from "../../types/blueprint";
 

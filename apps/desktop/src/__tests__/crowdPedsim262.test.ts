@@ -11,9 +11,9 @@ import rawModalSource from "../components/PluginManagerModal.tsx?raw";
 // @ts-expect-error -- Vite ?raw import
 import rawMenuSource from "../components/RhinoMenuBar.tsx?raw";
 import { buildCatalog } from "../core/blueprint/catalog";
-import { evaluateGraphLocal } from "../core/blueprint/localEval";
+import { createExactBlueprintEvaluatorV2 } from "../core/blueprint/exactBlueprintBackendV2";
+import { deserializeTomo3DProject, serializeTomo3DProjectStrict } from "../core/projectIO";
 import { buildTransitConcourseCrowdShowcase, getShowcaseBlueprint } from "./fixtures/legacyGraphs";
-import { evaluateV9Node, V9_NODE_KINDS } from "../core/blueprint/v9Eval";
 import { acousticsOdeonPlugin } from "../plugins/acousticsOdeonPlugin";
 import { adaptiveFacadeRoboticsPlugin } from "../plugins/adaptiveFacadeRoboticsPlugin";
 import { buildingCodePlugin } from "../plugins/buildingCodePlugin";
@@ -31,54 +31,11 @@ import { urbanMicroclimatePlugin } from "../plugins/urbanMicroclimatePlugin";
 import type { DisplayMode, RhinoOptionsState, TriMeshData } from "../types/blueprint";
 import { buildSceneMesh } from "../viewport/materials";
 
-type MeshLike = {
-  positions?: [number, number, number][];
-  vertexColors?: unknown[];
-  heatmapMeta?: { palette?: string };
-  [key: string]: unknown;
-};
-
 const finitePositions = (positions: [number, number, number][]): boolean =>
   positions.length > 0 && positions.every((point) => point.every(Number.isFinite));
 
 const minZ = (positions: [number, number, number][]): number =>
   positions.reduce((min, point) => Math.min(min, point[2]), Number.POSITIVE_INFINITY);
-
-const collectMeshes = (value: unknown, out: MeshLike[] = [], seen = new WeakSet<object>()): MeshLike[] => {
-  if (value === null || typeof value !== "object") return out;
-  if (seen.has(value)) return out;
-  seen.add(value);
-  if (Array.isArray(value)) {
-    for (const item of value) collectMeshes(item, out, seen);
-    return out;
-  }
-  const record = value as Record<string, unknown>;
-  if (Array.isArray(record.positions)) {
-    out.push(record as unknown as MeshLike);
-    return out;
-  }
-  for (const item of Object.values(record)) collectMeshes(item, out, seen);
-  return out;
-};
-
-const metadataText = (value: unknown): string => {
-  try {
-    return JSON.stringify(value, (key, item) => {
-      if (key === "positions" || key === "indices" || key === "vertexColors" || key === "normals" || key === "uvs") {
-        return undefined;
-      }
-      if (typeof item === "number" && !Number.isFinite(item)) return undefined;
-      return item;
-    }) ?? "";
-  } catch {
-    return "";
-  }
-};
-
-const mentions = (value: unknown, needle: string): boolean => {
-  const normalize = (text: string) => text.toLowerCase().replace(/[^a-z0-9]/g, "");
-  return normalize(metadataText(value)).includes(normalize(needle));
-};
 
 const blueprintName = (entry: unknown): string | undefined => {
   const record = entry as { name?: string; blueprint?: { name?: string } };
@@ -133,25 +90,6 @@ const togglePlugin = (registry: RegistryLike, id: string): void => {
   registry.setEnabled?.(id, !registry.isEnabled(id));
 };
 
-const evalNode = (kind: string): unknown => {
-  const evaluate = evaluateV9Node as unknown as (...args: unknown[]) => unknown;
-  const attempts: Array<() => unknown> = [
-    () => evaluate(kind),
-    () => evaluate({ kind }),
-    () => evaluate({ kind, params: {} }),
-    () => evaluate({ kind, inputs: {} }),
-  ];
-  for (const attempt of attempts) {
-    try {
-      const output = attempt();
-      if (output !== null && output !== undefined) return output;
-    } catch {
-      // try the next call shape
-    }
-  }
-  return null;
-};
-
 const catalogEntries = buildCatalog() as unknown[];
 const catalogKinds = catalogEntries.map((entry) => {
   if (typeof entry === "string") return entry;
@@ -159,7 +97,6 @@ const catalogKinds = catalogEntries.map((entry) => {
   return record.kind ?? record.id ?? record.type ?? record.name ?? "";
 });
 const crowdKinds = [...CROWD_PEDSIM_NODE_KINDS];
-const v9Kinds = [...V9_NODE_KINDS];
 
 describe("computeSocialForceCrowd", () => {
   const crowd = computeSocialForceCrowd();
@@ -427,7 +364,7 @@ describe("official plugins and PluginRegistry", () => {
   });
 });
 
-describe("261-node catalog parity and V9 evaluation", () => {
+describe("261-node catalogue parity", () => {
   it("keeps the 261-node catalog parity", () => {
     expect(catalogEntries.length).toBe(261);
   });
@@ -444,25 +381,10 @@ describe("261-node catalog parity and V9 evaluation", () => {
     for (const kind of crowdKinds) expect(catalogKinds).toContain(kind);
   });
 
-  it("registers all four crowd-pedsim kinds in V9_NODE_KINDS", () => {
-    for (const kind of crowdKinds) expect(v9Kinds).toContain(kind);
-  });
-
-  for (const kind of crowdKinds) {
-    it(`evaluates ${kind} through evaluateV9Node`, () => {
-      expect(evalNode(kind)).not.toBeNull();
-    });
-  }
-
-  it("evaluates the transit concourse crowd showcase without errors", () => {
-    const result = evaluateGraphLocal(buildTransitConcourseCrowdShowcase());
-    expect(result.diagnostics.filter((diagnostic) => diagnostic.severity === "error")).toHaveLength(0);
-  });
 });
 
 describe("eighteenth showcase: transit concourse crowd", () => {
   const blueprint = getShowcaseBlueprint("transit_concourse_crowd");
-  const result = evaluateGraphLocal(buildTransitConcourseCrowdShowcase());
 
   it("is registered", () => {
     expect(blueprint).toBeDefined();
@@ -472,26 +394,34 @@ describe("eighteenth showcase: transit concourse crowd", () => {
     expect(blueprintName(blueprint)).toBe("showcase_v9_transit_concourse_crowd");
   });
 
-  it("evaluates without error diagnostics", () => {
-    expect(result.diagnostics.filter((diagnostic) => diagnostic.severity === "error")).toHaveLength(0);
-  });
-
-  it("emits the TransitConcourseHub mesh", () => {
-    expect(mentions(result.meshes, "TransitConcourseHub")).toBe(true);
-  });
-
-  it("emits the ConcourseCrowdHeatmap mesh", () => {
-    expect(mentions(result.meshes, "ConcourseCrowdHeatmap")).toBe(true);
-  });
-
-  it("paints a Turbo heatmap with matching vertex colors", () => {
-    const heatmap = collectMeshes(result.meshes).find((mesh) => mesh.heatmapMeta?.palette === "turbo");
-    expect(heatmap).toBeDefined();
-    expect(heatmap?.vertexColors?.length).toBe(heatmap?.positions?.length);
-  });
-
-  it("draws at least four flow curves", () => {
-    expect(result.curves.length).toBeGreaterThanOrEqual(4);
+  it("reopens the authored showcase and reports the recorded exact gateway refusal without fake geometry", async () => {
+    const graph = buildTransitConcourseCrowdShowcase();
+    const saved = deserializeTomo3DProject(serializeTomo3DProjectStrict({name:graph.name,blueprint:graph}));
+    if (!saved.ok) throw Error("Showcase graph did not reopen");
+    expect(saved.project.blueprint).toEqual(graph);
+    expect(saved.project.blueprint.nodes.find(n=>n.id==="concourse")?.kind).toBe("solid.transit_concourse_hub");
+    expect(saved.project.blueprint.wires).toEqual(expect.arrayContaining([
+      expect.objectContaining({from_node:"concourse",from_pin:"geometry",to_node:"concourse_color",to_pin:"geometry"}),
+      expect.objectContaining({from_node:"concourse",from_pin:"heatmap",to_node:"concourse_heatmap_color",to_pin:"geometry"}),
+      expect.objectContaining({from_node:"concourse",from_pin:"trajectories",to_pin:"curve"}),
+    ]));
+    // Replay the relevant catalogue rows and refusal observed at the #794 Rust
+    // WASM endpoint. This verifies the frontend contract, not exact solver support.
+    const message = "Blueprint node concourse_pbr: unsupported exact solid node material.pbr";
+    const evaluate = createExactBlueprintEvaluatorV2({
+      catalog: async () => JSON.stringify({"solid.transit_concourse_hub":["geometry","heatmap"],
+        "transform.set_color":["geometry"],"material.pbr":["geometry"]}),
+      evaluate: async (raw) => {
+        const request = JSON.parse(raw);
+        expect(request.graph).toEqual(saved.project.blueprint);
+        expect(request.outputs.map((p:{node:string;port:string})=>[p.node,p.port]))
+          .toEqual([["concourse_pbr","geometry"],["concourse_heatmap_pbr","geometry"]]);
+        return JSON.stringify({ok:false,error:{code:"blueprintRejected",message}});
+      },
+    });
+    expect(await evaluate(saved.project.blueprint)).toMatchObject({
+      meshes:[],curves:[],diagnostics:[{severity:"error",message}],exactBlueprint:{complete:false,pins:[]},
+    });
   });
 });
 

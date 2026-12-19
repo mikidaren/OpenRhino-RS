@@ -9,8 +9,6 @@ import { exactSaveBlockedByOwnerV2,createExactAppSessionV2,runExactAppPrimitiveV
 import { decodeKernelSessionProjectV2,type ColdKernelOpenV2 } from "./app/kernelSessionProjectHostV2";
 import { bindKernelViewportV2 } from "./app/kernelViewportV2"; import { bindExactSubobjectEditV2 } from "./app/exactSubobjectEditV2"; import { useExactContourV2 } from "./app/exactContourAppV2"; import {useExactMoveAppToolV2} from "./app/exactMoveAppToolV2";
 import type { KernelDisplayPickV2 } from "./app/kernelReadProjectionV2"; import type { ExactCurvePickV2 } from "./viewport/kernelReadDisplay";
-import type { ExtrudeSelection } from "./ai/selectedExactExtrudeIntent";
-import { lazyCanonicalAuthoring } from "./app/rhino/lazyCanonicalAuthoring";
 import { isPlatformFunctionKey } from "./app/platformKeys";
 import {certifyPackedMixedDxf,type PackedMixedDxfReceipt} from "./cad/packedMixedDxfReceipt";
 import { createPackedViewportCadLeases, packedCadProofImport } from "./viewport/packedCadViewportProof";
@@ -30,8 +28,6 @@ import {
 } from "./app/appHelpers";
 import type { BlockDef, BlockInstance, ObjectGroup } from "./app/appHelpers";
 import type { PhysicalEdgePick } from "./viewport/marqueeSelect";
-import { bindNativeBoxCreation, type BoxBirth } from "./app/rhino/nativeBox/stage";
-import type { PilotScope } from "./app/rhino/nativeBox/pilot";
 import { stageCurrentLayerMove } from "./app/rhino/currentLayerMove";
 import { MAX_ELEVATION_MESHES } from "./ai/selectedElevation";
 import { openVisibilityCounts,openVisibilityHint } from "./app/openVisibilityHint";
@@ -95,11 +91,9 @@ import {
 } from "lucide-react";
 /* Q-8B: keep index-*.js < 700 kB — the 3D viewport (and its Three.js scene
    code) is its own lazy chunk instead of weighing down the entry chunk. */
-declare const __NATIVE_3DM_BOX_DEV__:boolean;
 declare const __CANONICAL_HANDLES__:boolean;
 declare const __CANONICAL_KERNEL__:boolean;
-const NativeBoxDevPanel=__NATIVE_3DM_BOX_DEV__ ?
-  lazy(()=>import("./app/rhino/nativeBox/NativeBoxDevPanel")) : null;
+
 
 const Viewport3D = lazy(() => import("./components/Viewport3D"));
 const BlueprintCanvas = lazy(() => import("./components/BlueprintCanvas"));
@@ -256,7 +250,6 @@ import { captureMeshTargets } from "./app/rhino/meshTargets";
 import { beginFaceCopy } from "./app/rhino/faceCopyEdit";
 import { mixedSelName } from "./app/rhino/mixedSelName";
 import { runExactWorldFront } from "./app/rhino/exactWorldFront";
-import { explicitCanonicalExtrusion } from "./app/rhino/explicitCanonicalExtrusion";
 import { canonicalPushPullInput } from "./app/rhino/canonicalPushPullInput";
 import { rhinoFaceEditOwner } from "./app/rhino/faceEditOwner";
 import { joinOpenLines } from "./app/rhino/joinOpenLines";
@@ -1423,52 +1416,6 @@ export default function App() {
     [documentStore,optionsDocumentSession,optionsDocumentRevision,commit,setRhinoOptions],
   );
 
-  const canonicalBoxExperiment=__TOMO_CANONICAL_BOX_OPT_IN__;
-  const exactBoxCommitRef=useRef(commit);
-  exactBoxCommitRef.current=commit;
-  const readExactProfileSelection=useCallback(()=>({
-    selectedCurveIds:selectedCurveIdsRef.current,
-    selectedMeshIds:selectedMeshIdsRef.current,
-    lockedCurveIds:lockedCurveIdsRef.current,
-    layers:layersRef.current,
-    otherSelection:!!(selectedLightIdRef.current||selectedAnnotationIdRef.current||selectedClippingSectionIdRef.current||
-      subObjectRef.current||nativeSubDSelectionRef.current.length||chainRef.current||subDPostSelectRef.current||
-      groupEditCtxRef.current||interactiveSessionRef.current||blueprintFocusRef.current),
-  }),[]);
-  const readAiExactExtrudeSelection=useCallback(():ExtrudeSelection=>{
-    const selection=readExactProfileSelection(), scene=documentStore.getSnapshot();
-    const [selectedId]=selection.selectedCurveIds;
-    const matches=selectedId ? scene.sceneCurves.filter(curve=>curve.id===selectedId) : [];
-    const source=matches.length===1 ? matches[0] : undefined;
-    const sourceLayers=selection.layers.filter(row=>row.name===(source?.layer??activeLayerRef.current));
-    const writable=!!selectedId && sourceLayers.length===1&&!sourceLayers[0]!.layerHidden&&!sourceLayers[0]!.layerLocked &&
-      !selection.lockedCurveIds.includes(selectedId)&&!scene.hiddenCurveIds.includes(selectedId);
-    return {session:documentStore.session,revision:documentStore.revision,
-      ownerIds:[...selection.selectedCurveIds,...selection.selectedMeshIds,...(selection.otherSelection?["<other selection>"]:[])],
-      contour:source ? {source,writable,standalone:!blockObjectMapRef.current.has(selectedId!)&&
-        !groupsRef.current.some(group=>group.ids.includes(selectedId!))} : null};
-  },[documentStore,readExactProfileSelection]);
-  // One live host for hand-entered and AI Box/Extrude. Both use the same
-  // ticket generation and document commit; never mint a parallel owner.
-  const {prepareExactBox,prepareExactExtrusion}=useMemo(()=>lazyCanonicalAuthoring(canonicalBoxExperiment,
-    ()=>[documentStore.session,documentStore.revision,activeLayerRef.current], {
-      read(){
-        const layer=activeLayerRef.current;
-        const writable=layersRef.current.some(row=>row.name===layer&&!row.layerHidden&&!row.layerLocked) &&
-          !(groupEditCtxRef.current||interactiveSessionRef.current||subObjectRef.current||
-            nativeSubDSelectionRef.current.length||chainRef.current||subDPostSelectRef.current||blueprintFocusRef.current);
-        return {session:documentStore.session,revision:documentStore.revision,
-          scene:documentStore.getSnapshot(),layer,writable,profileSelection:readExactProfileSelection(),
-          relations:{blocks:blocksRef.current,blockInstances:blockInstancesRef.current,groups:groupsRef.current,
-            subdCages:[...subdCagesRef.current],historyLinks:[...historyLinksRef.current]}};
-      },
-      commit(patch){
-        const changed=exactBoxCommitRef.current(patch);
-        if(changed) lastCreatedIdsRef.current=patch.selectedMeshIds??[];
-        return changed;
-      },
-    }),[canonicalBoxExperiment,documentStore,readExactProfileSelection]);
-
   // These ordinary commands cannot yet preserve owned face-region identities
   // or the V7 relationship constraints. Refuse before any legacy side effect.
   const refuseRectangleLegacyEdit=useCallback((command:string,ids:readonly string[])=>{
@@ -2196,21 +2143,7 @@ export default function App() {
   );
 
   const {panel:exactPanel,drawing:exactDrawing, origins:previewOrigins, preview:exactPreviewScene, active:exactPreviewActive,
-    wallCut:prepareCut, beginMove:beginExactMove, beginNormal:beginExactNormal, dispatch:dispatchExact, cancel:exactPreviewCancel, isSubmitting:exactEditSubmitting}=useExactPreview(lang==="zh-CN");
-  const nativeBoxBirth=useRef<BoxBirth|null>(null);
-  const nativeBoxOpenIntent=useRef(0);
-  const nativeBoxExactPreview=useRef(false);
-  nativeBoxExactPreview.current=exactPreviewActive;
-  useLayoutEffect(()=>{
-    if(!__NATIVE_3DM_BOX_DEV__)return;
-    // Discard the mint when geometry authority changes, including Undo then
-    // Redo restoring the old registry. Mere whole-object selection is fine.
-    return documentStore.subscribe(()=>{
-      const birth=nativeBoxBirth.current;
-      if(birth && (documentStore.session!==birth.session ||
-          documentStore.getSnapshot().exactRegistry!==birth.registry))nativeBoxBirth.current=null;
-    });
-  },[documentStore]);
+    wallCut:prepareCut, beginNormal:beginExactNormal, dispatch:dispatchExact, cancel:exactPreviewCancel, isSubmitting:exactEditSubmitting}=useExactPreview(lang==="zh-CN");
   const pickedFace = useRef<ReturnType<typeof captureFacePick>>();
   const readExactGeometryExtras=useCallback(()=>!!(blocksRef.current.length||blockInstancesRef.current.length||
     groupsRef.current.length||subdCagesRef.current.size||historyLinksRef.current.size||(!resultRef.current?.exactBlueprint&&resultRef.current?.meshes.length)),[]);
@@ -3630,7 +3563,7 @@ export default function App() {
       }
       if (commandName === "Scale" && viewportInteractionProfile() === "sketchup") session.scaleLengthMode = "factor";
       if (commandName === "Rectangle" && viewportInteractionProfile() === "sketchup") {
-        session.sketchRectangleFace = {session:documentStore.session, revision:documentStore.revision, layer:activeLayerRef.current, birth:__TOMO_CANONICAL_BOX_OPT_IN__&&__CANONICAL_KERNEL__&&!isTauriRuntime() ? cplaneRef.begin(documentStore.session,drawingPlane) : undefined};
+        session.sketchRectangleFace = {session:documentStore.session, revision:documentStore.revision, layer:activeLayerRef.current};
       }
       if (allowSketchCircleFace && commandName === "Circle" && viewportInteractionProfile() === "sketchup") {
         session.sketchCircleFace = {session:documentStore.session, revision:documentStore.revision, layer:activeLayerRef.current};
@@ -4887,7 +4820,6 @@ export default function App() {
 
   const [beginOpen] = useState(() => {
     return () => {
-      if(__NATIVE_3DM_BOX_DEV__)nativeBoxOpenIntent.current++;
       if (interactiveSessionRef.current?.facePlane) cancelInteractiveSession();
       // An incoming file draft cannot outlive navigation or a fresh Open/New.
       drawingSheetFiles.invalidate();
@@ -5726,71 +5658,7 @@ export default function App() {
         });
         return;
       }
-      if (canonicalBoxExperiment && name==="ExtrudeCrv") {
-        const modelUnits=rhinoOptionsRef.current.units;
-        const selectedClosedProfileIds=resolveSelectedCurves().flatMap(curve=>curve.closed && curve.id ? [curve.id] : []);
-        const route=explicitCanonicalExtrusion(parsed,{
-          enabled:canonicalBoxExperiment,profile:viewportInteractionProfile(),units:modelUnits,
-          selectedCurveIds:selectedCurveIdsRef.current,selectedMeshIds:selectedMeshIdsRef.current,
-          selectedHasClosedProfile:selectedClosedProfileIds.length>0,selectedClosedProfileIds,
-        });
-        const zh=rhinoOptionsRef.current.appearance.language==="zh-CN";
-        if(route.kind==="reject"){
-          const reasons={
-            interactiveOnly: zh?"精确拉伸请从命令栏直接输入，不支持宏。":"Enter exact extrusion directly; macros are not supported.",
-            unsupportedOptions: zh?"精确拉伸仅支持沿世界 Z 轴的有符号高度，不支持 Direction、Both 或 CPlane。":"Exact extrusion supports signed world Z only, not Direction, Both or CPlane.",
-            explicitHeightRequired: zh?"请输入单个有符号高度，例如 Height=-150mm Solid=Yes。":"Enter one signed height, e.g. Height=-150mm Solid=Yes.",
-            invalidHeight: zh?"请输入有限且非零的有符号高度。":"Enter a finite, nonzero signed height.",
-            invalidSolid: zh?"Solid=Yes 只能指定一次。":"Specify Solid=Yes exactly once.",
-            selectOneProfile: zh?"请只选择一条轮廓，不要同时选择网格。":"Select one profile only, with no mesh selected.",
-            selectTwoClosedProfiles: zh?"请只选择两条不同且闭合的轮廓，不要同时选择网格。":"Select two distinct closed profiles and no mesh.",
-          };
-          log("error",(zh?"精确拉伸：":"Exact extrusion: ")+reasons[route.reason]);
-          return;
-        }
-        if(route.kind==="prepare"){
-          const job:PendingExplicitEdit={session:documentStore.session,name,cancelled:false};
-          const intent=coldIntent.current;
-          const submitted=lastNonEnterCommandRef.current;
-          const current=()=>!job.cancelled && documentStore.session===job.session &&
-            coldIntent.current===intent && lastNonEnterCommandRef.current===submitted &&
-            isCurrentViewportGesture(toolGeneration) && ownsAiSession?.()!==false &&
-            rhinoOptionsRef.current.units===modelUnits;
-          pendingExplicitEdits.current.add(job);
-          try{
-            const receipt=await prepareExactExtrusion(route.input);
-            if(!current()){receipt.cancel();return;}
-            if(!receipt.confirm()){
-              log("info",zh?"精确拉伸已失效，未创建实体。":"Exact extrusion expired. No solid was created.");
-              return;
-            }
-            log("result",(zh?"已创建精确拉伸实体。":"Created canonical extrusion. ")+receipt.message+".");
-          }catch(error){
-            if(current())log("error",error instanceof Error?error.message:
-              zh?"精确拉伸失败，未创建实体。":"Exact extrusion failed. No solid was created.");
-          }finally{
-            pendingExplicitEdits.current.delete(job);
-          }
-          return;
-        }
-      }
-      if (name==="Move" && canonicalBoxExperiment && viewportInteractionProfile()==="rhino" &&
-          exactRegistry.current?.scope==="mixed" && !parsed.hasExplicitArgs && !parsed.inMacro && !ownsAiSession) {
-        if (exactEditSubmitting() || [...pendingExplicitEdits.current].some(job=>
-            !job.cancelled && job.session===documentStore.session)) {
-          log("info","Move: wait for the pending exact edit to finish.");
-          return;
-        }
-        await beginExactMove({
-          read:()=>{
-            const scope=readExact();
-            return isCurrentViewportGesture(toolGeneration) ? scope : {...scope,busy:true};
-          },
-          log,commit,
-        });
-        return;
-      }
-      if (!ordinaryMixedPushPull && !(name==="SelName" && faceRegistry?.scope==="mixed") && exactRegistry.current && !(canonicalBoxExperiment && name==="TomoAI") && !/^(Undo|Redo|Save|SaveAs|Open|What|Volume|Area|Top|Front|Right|CPlaneWorldFront|Perspective|ZoomExtents|Zoom|SelAll|SelNone|Lock|Unlock|UnlockAll|Hide|Show|ExportSKP)$/i.test(name)) {
+      if (!ordinaryMixedPushPull && !(name==="SelName" && faceRegistry?.scope==="mixed") && exactRegistry.current && !/^(Undo|Redo|Save|SaveAs|Open|What|Volume|Area|Top|Front|Right|CPlaneWorldFront|Perspective|ZoomExtents|Zoom|SelAll|SelNone|Lock|Unlock|UnlockAll|Hide|Show|ExportSKP)$/i.test(name)) {
         log("error", name === "ExportSTEP" ? exactStepIssue : "Exact solids: use ExactResize on a picked face; mesh commands disabled.");
         return;
       }
@@ -8903,7 +8771,7 @@ export default function App() {
           (suggestion ? ` Did you mean ${suggestion.name}?` : ""),
       );
     },
-    [canonicalBoxExperiment,prepareExactBox,prepareExactExtrusion,exactEditSubmitting,exactPreviewCancel,selectComponents,applyLayerIsolation, beginEdgeFilter, cancelEdgeFilter, advanceEdgeFilter, interactiveSession, finishChain, liveChainCage, subDPostSelectKind, beginKnife, beginMatch, beginRevolve, cancelInteractiveSession, subDSelectionMode, syncNativeSubDSelection, stopSubDPostSelect,
+    [exactEditSubmitting,exactPreviewCancel,selectComponents,applyLayerIsolation, beginEdgeFilter, cancelEdgeFilter, advanceEdgeFilter, interactiveSession, finishChain, liveChainCage, subDPostSelectKind, beginKnife, beginMatch, beginRevolve, cancelInteractiveSession, subDSelectionMode, syncNativeSubDSelection, stopSubDPostSelect,
       applyInteractiveOutcome, arraySources, prepareMove,
       aids,
       bakeTransformed,
@@ -8917,7 +8785,7 @@ export default function App() {
       selectedNodeId,
       handleExportCad,
       handleExportSkp,
-      dispatchExact, beginExactMove, readExact, isTauri,
+      dispatchExact, readExact, isTauri,
       doRedo,
       doUndo,
       finishCreatedCurve,
@@ -9023,25 +8891,6 @@ export default function App() {
   /* Single-command core: `executeRaw` below owns macro splitting. */
   const wallToolBusy = useRef(false);
   wallToolBusy.current = !!(revolveUI.active || loft.active || knifeUI.active || matchUI.active || softCreasePreview || activePrompt);
-  const readNativeBoxPilot=useCallback(():PilotScope=>{
-    const live=readExact(),scene=documentStore.getSnapshot();
-    return {...live,
-      available:__NATIVE_3DM_BOX_DEV__ && !isTauri && viewportInteractionProfile()==="rhino",
-      controlsGeneration:viewportInteractionGeneration(),
-      openIntent:nativeBoxOpenIntent.current,
-      // Canonical coordinates are always metres. For this first slice also
-      // refuse any other current document display/input unit.
-      authorityUnit:rhinoOptionsRef.current.units==="m" ? "m" : "unsupported",
-      authoredBox:nativeBoxBirth.current,
-      clippingActive:clippingPlaneRef.current.enabled||clippingSectionsRef.current.some(s=>s.enabled),
-      // This baseline has no face-material store. The stage individually
-      // rejects existing Arch/PBR/vertex/override data and unresolved scope.
-      hasFaceMaterialOverrides:false,
-      busy:live.busy||wallToolBusy.current||nativeBoxExactPreview.current,
-      extras:live.extras||!!(scene.cadLineReferences.length||scene.sketchRectangleOwners.length),
-    };
-  },[documentStore,isTauri,readExact]);
-
   const executeRawSingle = useCallback(
     async (raw: string, inMacro = false, ownsAiSession?: () => boolean): Promise<void> => {
       if (ownsAiSession?.() === false) return;
@@ -9066,18 +8915,9 @@ export default function App() {
         lastExecutedRef.current = null;
         log("command", text);
       }
-      const boxControlsGeneration=__NATIVE_3DM_BOX_DEV__ ? viewportInteractionGeneration() : -1;
-      const boxOpenIntent=__NATIVE_3DM_BOX_DEV__ ? nativeBoxOpenIntent.current : -1;
       const exact = dispatchExact(text, {
         wall: wall ? {read:readWall, busy:()=>wallToolBusy.current, commit, zh:rhinoOptionsRef.current.appearance.language==="zh-CN"} : undefined,
         read:readExact, log,
-        onCommittedBox:__NATIVE_3DM_BOX_DEV__ && !isTauri ? (receipt,registry)=>{
-          if(viewportInteractionProfile()!=="rhino"||!isCurrentViewportGesture(boxControlsGeneration)||
-              nativeBoxOpenIntent.current!==boxOpenIntent)return;
-          const committed=readExact();
-          if(committed.registry===registry)
-            nativeBoxBirth.current=bindNativeBoxCreation(committed,receipt.request,receipt.reply);
-        } : undefined,
         commit(patch) {
           commit(patch);
           if (patch.sceneCurves) lastCurveRef.current=null;
@@ -9743,8 +9583,8 @@ export default function App() {
     deletedMeshIds,groupEditCtx,subObjectSelection,nativeSubDSelection,layers,groups,result,
     selectedLightId,selectedAnnotationId,selectedClippingSectionId]);
   const prepareAiMove = useCallback((prompt:string)=>
-    prepareSelectedMove(prompt,readAiMove,patch=>commit(patch),{exactOnly:canonicalBoxExperiment}),
-    [canonicalBoxExperiment,commit,readAiMove]);
+    prepareSelectedMove(prompt,readAiMove,patch=>commit(patch)),
+    [commit,readAiMove]);
   const readAiDrawing = useCallback(() => {
     const curveIds=selectedCurveIdsRef.current;
     if (exactRegistry.current || selectedMeshIdsRef.current.length || groupEditCtxRef.current ||
@@ -9770,7 +9610,7 @@ export default function App() {
       selectedMeshIds:[id],selectedCurveIds:[]});
     if(changed) lastCreatedIdsRef.current=[id];
     return changed;
-  },{exactOnly:canonicalBoxExperiment}),[canonicalBoxExperiment,commit,readAiDrawing]);
+  }),[commit,readAiDrawing]);
   const eligibleAiBlock = useMemo(() => tomoAIOpen ? selectedMoveLabel(readAiMove()) : null,
     [tomoAIOpen,readAiMove]);
   const aiDocumentSession = documentStore.session;
@@ -10520,12 +10360,11 @@ export default function App() {
     duplicateSelection: () => offsetCopySelection([10, 0, 0], "Duplicate"),
   };
 
-  const sketchKeysBusy = useRef(false), sketchExactAuthorBusy=useRef(false);
+  const sketchKeysBusy = useRef(false);
   const sketchPanelsBusy = !!(cadImportModalState || viewportMenu || mmbOpen || optionsOpen || shortcutsOpen ||
     namedViewsOpen || layoutOpen || pluginManagerOpen || tomoAIOpen || kineticOpen || referencesOpen ||
     selectionFilterOpen || sunStudyOpen || transientMesh);
   sketchKeysBusy.current = contextBusy || sketchPanelsBusy;
-  sketchExactAuthorBusy.current=contextBusyOutsideSketchFace||!!interactiveSession||sketchPanelsBusy;
 
   const sketchPullViewport = useRef<(() => void) | null>(null);
   const bindSketchPullViewport = useCallback((start: (() => void) | null) => {
@@ -10557,12 +10396,11 @@ export default function App() {
     capture:takeSnapshot,publish:publishPatch,
   }):null;
   // P and its toolbar button share one viewport picker.
-  const sketchExact=createSketchPullExactBindings({read:readExact,commit,log,store:documentStore,plane:cplaneRef,
-    authorEnabled:canonicalBoxExperiment&&__CANONICAL_KERNEL__&&!isTauri,resizeEnabled:__CANONICAL_HANDLES__&&__CANONICAL_KERNEL__&&!isTauri,zh:lang==="zh-CN",
-    busy:()=>sketchKeysBusy.current||!!interactiveSessionRef.current,authorBusy:()=>sketchExactAuthorBusy.current||!!interactiveSessionRef.current,editable:sketchRectangleEditable,
-    geometryExtras:readExactGeometryExtras,
-    select:face=>selectComponents([],face),clear:face=>{if(subObjectRef.current===face)handleClearSubObject();},allocate:()=>uid("body"),
-    authored:id=>{lastCreatedIdsRef.current=[id];lastCurveRef.current=null;}});
+  const sketchExact=createSketchPullExactBindings({read:readExact,commit,log,
+    resizeEnabled:__CANONICAL_HANDLES__&&__CANONICAL_KERNEL__&&!isTauri,zh:lang==="zh-CN",
+    busy:()=>sketchKeysBusy.current||!!interactiveSessionRef.current,
+    select:face=>selectComponents([],face),clear:face=>{if(subObjectRef.current===face)handleClearSubObject();},
+  });
   const sketchPull: SketchPullHost = {
     registryScope:()=>exactV2.locked()?"exclusive":exactRegistry.current?.scope, beginV2:ready=>ready&&!!readV2?.caches.length&&viewportInteractionProfile()==="sketchup"&&!sketchKeysBusy.current&&!interactiveSessionRef.current&&!groupEditCtxRef.current&&!!exactV2.active()?.controller.canSave(),
     hitOwner:source=>sketchPullOwner(exactRegistry.current,sceneMeshesRef.current,source), exactV2Target:(pick,current)=>armExactSketchPullV2(exactV2,viewV2,pick,current,uid("pull"),log),
@@ -10601,7 +10439,7 @@ export default function App() {
         isOrdinary:source=>sketchPullOwner(exactRegistry.current,sceneMeshesRef.current,source)==="ordinary",
         face: subObjectRef.current, pick: pickedFace.current,
         busy: !!(interactiveSessionRef.current || groupEditCtxRef.current || wallToolBusy.current),
-      }), commitFaceEdit,sketchExact.enroll);
+      }), commitFaceEdit);
     },
     select(face, source) {
       if (sketchPullOwner(exactRegistry.current,sceneMeshesRef.current,source)!=="ordinary" ||
@@ -11643,8 +11481,6 @@ export default function App() {
         onInteractiveCancel={revolveUI.active ? revolveUI.cancel : cancelInteractiveStep}
       />
 
-      {NativeBoxDevPanel && !isTauri && interactionProfile==="rhino" &&
-        <Suspense fallback={null}><NativeBoxDevPanel read={readNativeBoxPilot} zh={lang==="zh-CN"} /></Suspense>}
 
       {solidTool.panel&&<div role="group" aria-label="Exact solid preview" className="command-bar__row">
         <span role="status">{solidTool.panel.name}: {solidTool.panel.painted?"preview ready":"building preview…"}</span>
@@ -12354,10 +12190,6 @@ export default function App() {
               !subdCagesRef.current.has(m.id) && !blockInstancesRef.current.some(b => b.objectIds.includes(m.id)))
             ? selectedRender : undefined}
           eligibleBlock={eligibleAiBlock}
-          prepareExactBox={canonicalBoxExperiment ? prepareExactBox : undefined}
-          readExactExtrudeSelection={canonicalBoxExperiment ? readAiExactExtrudeSelection : undefined}
-          prepareExactExtrusion={canonicalBoxExperiment ? prepareExactExtrusion : undefined}
-          exactOnlyPilot={canonicalBoxExperiment}
           prepareMove={prepareAiMove}
           prepareDrawing={prepareAiDrawing}
           drawingSheetReader={automaticSheetReadout ? drawingSheetFiles.reader : undefined}

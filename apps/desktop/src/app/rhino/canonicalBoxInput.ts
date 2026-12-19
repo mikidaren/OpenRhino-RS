@@ -1,4 +1,7 @@
-import type { CanonicalBoxInput } from "./canonicalBox";
+import type { CanonicalPlane,CanonicalRequest } from "../../api/canonicalKernel";
+type CreateBoxRequest=Extract<CanonicalRequest,{op:"createBox"}>;
+/** Metres; local frame origin is at the bottom face centre. */
+export type CanonicalBoxInput=Readonly<{dims:CreateBoxRequest["dims"];placement:CanonicalPlane}>;
 
 export function centeredCanonicalBox(dims:CanonicalBoxInput["dims"],center:[number,number,number]=[0,0,0]):CanonicalBoxInput {
   const [x,y,z]=center;

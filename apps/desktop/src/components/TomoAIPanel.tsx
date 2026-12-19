@@ -1,7 +1,7 @@
 import {planLocalAiExactBoxV2} from "../ai/exactBoxPlanV2";
 import type {AiExactActionV2,AiExactBoxMetresV2} from "../ai/exactAiActionV2";
 import { bindSelectedExtrude,readSelectedExtrudeIntent,stillCurrent,type ExtrudeSelection } from "../ai/selectedExactExtrudeIntent";
-import type { CanonicalExtrusionInput } from "../app/rhino/canonicalExtrusion";
+import type { CanonicalExtrusionInput } from "../ai/selectedExactExtrudeIntent";
 import { aiExactBoxInput, type AiBoxReceipt, type PrepareAiExactBox } from "../app/aiBoxReceipt";
 import { localUsage, tokenUsageNote } from "../ai/tomoTokenUsage";
 import type { DrawingPreparation } from "../app/aiDrawingEvidence";

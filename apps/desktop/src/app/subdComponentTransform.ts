@@ -1,4 +1,4 @@
-import { affinePointTransform } from "../core/geometry/localOps";
+import { affinePointTransform } from "../core/geometry/meshPlacement";
 import { subdivisionEdgeKey, type SubDCage } from "../core/geometry/subdKey";
 import type { GumballTransformDelta, SubObjectSelection } from "../types/blueprint";
 import { clone } from "./sceneHelpers";

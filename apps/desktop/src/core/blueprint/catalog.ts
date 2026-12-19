@@ -678,25 +678,25 @@ export function buildCatalog(): NodeSpec[] {
     ),
     spec(
       "solid.boolean_union", "Boolean Union", "Solid", true,
-      "Pure node fusing two solids into one geometry (browser fallback merges the meshes, preserving the first operand's color and PBR).",
+      "Combines two solids through exact Rust Boolean Union. Unsupported operands are reported without a mesh fallback.",
       [inp("a", "Geometry", emptyGeometryPin()), inp("b", "Geometry", emptyGeometryPin())],
       [outp("geometry", "Geometry", emptyGeometryPin())],
     ),
     spec(
       "solid.boolean_difference", "Boolean Difference", "Solid", true,
-      "Pure node subtracting the second solid from the first (browser fallback keeps first-operand triangles outside the second operand's bounding box, preserving its PBR).",
+      "Subtracts the second solid from the first with exact Rust Boolean Difference. Unsupported operands are reported without a mesh fallback.",
       [inp("a", "Geometry", emptyGeometryPin()), inp("b", "Geometry", emptyGeometryPin())],
       [outp("geometry", "Geometry", emptyGeometryPin())],
     ),
     spec(
       "solid.boolean_intersection", "Boolean Intersection", "Solid", true,
-      "Pure node intersecting two solids (browser fallback keeps triangles of each operand inside the other's bounding box, preserving the first operand's PBR).",
+      "Keeps the common volume of two solids through exact Rust Boolean Intersection. Unsupported operands are reported without a mesh fallback.",
       [inp("a", "Geometry", emptyGeometryPin()), inp("b", "Geometry", emptyGeometryPin())],
       [outp("geometry", "Geometry", emptyGeometryPin())],
     ),
     spec(
       "solid.slice_plane", "Slice by Plane", "Solid", true,
-      "Pure node clipping a geometry's triangles by a plane (origin + normal) into front and back meshes, with an optional planar cap fill.",
+      "Splits a supported solid into front and back at a plane. Exact Rust preview requires a representable, capped split.",
       [
         inp("geometry", "Geometry", emptyGeometryPin()),
         inp("origin", "Vec3", vecPin(0, 0, 0)), inp("normal", "Vec3", vecPin(0, 0, 1)),
@@ -1443,12 +1443,12 @@ export function buildCatalog(): NodeSpec[] {
     /* ================================================================= */
     /* Q-1B: 13 synced R6 Rust nodes (pins mirror                        */
     /* `crates/tomo-blueprint/src/catalog.rs`) + 32 new V9 nodes.    */
-    /* Browser evaluators live in `./v9Eval.ts`.                          */
+    /* Editing metadata is not a promise of exact preview support.     */
     /* ================================================================= */
     /* ---- R6 solid editing / primitives ---- */
     spec(
       "solid.fillet_edge", "Fillet Edge", "Solid", true,
-      "Pure node rounding every sharp manifold edge of a solid with a circular fillet of `radius`, split into `segments` strips (0 clamps to 1, values above 16 clamp to 16). Browser fallback rounds welded vertices toward their neighbour centroids; a non-positive radius returns the input unchanged.",
+      "Describes circular edge fillets of the specified radius. This saved node is not yet available for exact Blueprint preview.",
       [
         inp("geometry", "Geometry", emptyGeometryPin()),
         inp("radius", "Float", fv(0.1)),
@@ -1458,7 +1458,7 @@ export function buildCatalog(): NodeSpec[] {
     ),
     spec(
       "solid.chamfer_edge", "Chamfer Edge", "Solid", true,
-      "Pure node chamfering every sharp manifold edge of a solid by `distance`. Browser fallback cuts welded vertices toward their neighbour centroids in one pass; a non-positive distance returns the input unchanged.",
+      "Describes chamfering sharp edges by the specified distance. This saved node is not yet available for exact Blueprint preview.",
       [
         inp("geometry", "Geometry", emptyGeometryPin()),
         inp("distance", "Float", fv(0.1)),
@@ -1467,7 +1467,7 @@ export function buildCatalog(): NodeSpec[] {
     ),
     spec(
       "solid.shell", "Shell", "Solid", true,
-      "Pure node hollowing a solid to the given wall `thickness` (clamped to 49% of the smallest bounding-box dimension): outer surface plus an inward-offset inner surface with reversed winding. A non-positive thickness returns the input unchanged.",
+      "Hollows a supported solid to the specified wall thickness. Exact Rust preview rejects invalid or unsupported offsets.",
       [
         inp("geometry", "Geometry", emptyGeometryPin()),
         inp("thickness", "Float", fv(0.1)),

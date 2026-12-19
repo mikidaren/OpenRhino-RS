@@ -1,42 +1,24 @@
-import { expect, it } from "vitest";
-import { evaluateGraphLocal } from "../core/blueprint/localEval";
-import type { BlueprintGraph, NodeInstance } from "../types/blueprint";
+import {expect,it} from "vitest";
+import {buildCatalog} from "../core/blueprint/catalog";
+import {exactBlueprintPreviewRequestV2} from "../core/blueprint/exactBlueprintPreviewV2";
+import {persistedCurveGraph} from "./fixtures/curveBlueprintContracts";
 
-function run(target: "a" | "c" | "curves", one = false) {
-  const node = (id: string, kind: string, params: NodeInstance["params"] = {}): NodeInstance =>
-    ({ id, kind, params, position: [0, 0] });
-  const g: BlueprintGraph = {
-    version: "1.0", name: "Loft sections", description: "",
-    nodes: [
-      node("bottom", "curve.rectangle"),
-      node("top", "curve.rectangle", { center: { kind: "Vec3", value: { x: 0, y: 0, z: 5 } } }),
-      node("collect", "list.collect_curves"),
-      node("wall", target === "curves" ? "list.loft_curve_list" : "solid.loft_sections"),
-      node("vp", "output.viewport", { name: { kind: "String", value: "Result" } }),
-      node("begin", "event.on_build"),
-    ],
-    wires: [
-      ["bottom", "curve", "collect", "c0"],
-      ...(!one ? [["top", "curve", "collect", "c1"]] : []),
-      ...(target === "c" ? [["bottom", "curve", "wall", "a"]] : []),
-      ...(target !== "curves" ? [["top", "curve", "wall", "b"]] : []),
-      ["collect", "curves", "wall", target],
-      ["wall", "geometry", "vp", "geometry"],
-      ["begin", "exec", "vp", "exec"],
-    ].map(([from_node, from_pin, to_node, to_pin]) =>
-      ({ id: to_node + "-" + to_pin, from_node, from_pin, to_node, to_pin })),
-  };
-  return evaluateGraphLocal(g);
-}
-
-it.each(["a", "c"] as const)("never silently takes the first item on Loft %s", pin => {
-  const out = run(pin);
-  expect(out.meshes.some(m => m.name === "Result" && m.positions.length)).toBe(false);
-  expect(out.diagnostics[0].message).toContain(`Wire wall-${pin}: collect.curves → wall.${pin}`);
-  expect(out.diagnostics[0].message).toContain("list.loft_curve_list");
-});
-
-it("lofts the complete list and diagnoses a lone section", () => {
-  expect(run("curves").meshes.some(m => m.name === "Result" && m.indices.length)).toBe(true);
-  expect(run("curves", true).diagnostics[0].message).toContain("at least two");
+it.each([["loftListOnA","a"],["loftListOnC","c"]] as const)(
+  "preserves legacy list wire %s verbatim without coercing its target pin", (key,pin)=>{
+    const original=persistedCurveGraph(key),catalog=buildCatalog();
+    expect(catalog.find(n=>n.kind==="list.collect_curves")?.outputs.find(p=>p.id==="curves")?.pin_type).toBe("CurveList");
+    expect(catalog.find(n=>n.kind==="solid.loft_sections")?.inputs.find(p=>p.id===pin)?.pin_type).toBe("Curve");
+    const expected={id:"wall-"+pin,from_node:"collect",from_pin:"curves",to_node:"wall",to_pin:pin};
+    expect(original.wires).toContainEqual(expected);
+    const plan=exactBlueprintPreviewRequestV2(original,kind=>kind==="solid.loft_sections"?["geometry"]:[],.001,kind=>kind==="output.viewport");
+    expect(plan).toMatchObject({ok:true,value:{graph:original,outputs:[{node:"wall",port:"geometry"}]}});
+    // This client boundary keeps the graph. The Rust adapter regression checks refusal.
+  },
+);
+it("preserves both complete and lone section inputs for the separate list loft node",()=>{
+  const full=persistedCurveGraph("loftWholeList"), lone=persistedCurveGraph("loftOne");
+  expect(full.nodes.find(n=>n.id==="wall")?.kind).toBe("list.loft_curve_list");
+  expect(full.wires.filter(w=>w.to_node==="collect").map(w=>w.from_node)).toEqual(["bottom","top"]);
+  expect(lone.wires.filter(w=>w.to_node==="collect").map(w=>w.from_node)).toEqual(["bottom"]);
+  expect(lone.wires.find(w=>w.to_node==="wall")?.to_pin).toBe("curves");
 });

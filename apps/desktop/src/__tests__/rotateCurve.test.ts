@@ -1,8 +1,9 @@
 import { expect, it } from "vitest";
 import { pinsCompatibleForWire } from "../components/BlueprintCanvas";
-import { resolveBlueprintBake } from "../core/blueprint/bakeOwnership";
-import { evaluateGraphLocal } from "../core/blueprint/localEval";
-import type { BlueprintGraph, NodeInstance, PinValue } from "../types/blueprint";
+import { createExactBlueprintEvaluatorV2 } from "../core/blueprint/exactBlueprintBackendV2";
+import { deserializeTomo3DProject, serializeTomo3DProjectStrict } from "../core/projectIO";
+import { rotateCurve } from "../rhino/translateCurves";
+import type { BlueprintGraph, CurveData, NodeInstance, PinValue } from "../types/blueprint";
 
 const geometry = {nodeKind:"transform.rotate_axis",pinType:"Geometry",pinId:"geometry"} as const;
 const vec = (x:number,y:number,z:number):PinValue => ({kind:"Vec3",value:{x,y,z}});
@@ -37,32 +38,18 @@ it("admits only the supported single Curve ↔ Rotate Axis geometry pin",()=>{
   }
 });
 
-it("rotates the closed profile around a non-origin axis and extrudes its actual points",()=>{
-  const result = evaluateGraphLocal(profile());
-  expect(result.diagnostics).toEqual([]);
-  const baked = resolveBlueprintBake({result, revision:1}, result, {kind:"all",revision:1});
-  if (!baked.ok) throw new Error(baked.reason);
-  const curve = baked.curves.find(c=>c.bakeSource.nodeId==="rot")!;
-  expect(curve.kind).toBe("Rectangle");
-  expect(curve.closed).toBe(true);
-  expect(curve.points[0].x).toBeCloseTo(4);
-  expect(curve.points[0].y).toBeCloseTo(-1);
-  const mesh = baked.meshes.find(m=>m.name==="Result")!;
-  expect(mesh.bakeSource?.nodeId).toBe("wall");
-  for (const [i,min,max] of [[0,2,4],[1,-1,3],[2,0,3]]) {
-    const values = mesh.positions.map(p=>p[i]);
-    expect(Math.min(...values)).toBeCloseTo(min);
-    expect(Math.max(...values)).toBeCloseTo(max);
+it("native ordinary Rotate preserves closed curve metadata and uses the authored non-origin pivot",()=>{
+  const source:CurveData={id:"legacy",kind:"Rectangle",closed:true,
+    points:[{x:-2,y:-1,z:7},{x:2,y:-1,z:7},{x:2,y:1,z:7},{x:-2,y:1,z:7}]};
+  const before=structuredClone(source);
+  const rotated=rotateCurve(source,[1,2,0],90);
+  expect(rotated).toMatchObject({id:"legacy",kind:"Rectangle",closed:true});
+  for(const [index,[x,y]] of [[4,-1],[4,3],[2,3],[2,-1]].entries()){
+    expect(rotated.points[index].x).toBeCloseTo(x,12);
+    expect(rotated.points[index].y).toBeCloseTo(y,12);
+    expect(rotated.points[index].z).toBe(7);
   }
-});
-
-it("does not reinterpret a rotated mesh as a curve",()=>{
-  const g = profile();
-  g.nodes[1].kind = "solid.box";
-  g.wires[2].from_pin = "geometry";
-  const result = evaluateGraphLocal(g);
-  expect(result.meshes.some(m=>m.name==="Result" && m.positions.length>0)).toBe(false);
-  expect(result.diagnostics.some(d=>d.node_id==="wall" && d.message.includes("rot.geometry"))).toBe(true);
+  expect(source).toEqual(before);
 });
 
 it("admits a single Curve through Rotate Z about its own center pin, never a mesh as Curve",()=>{
@@ -72,15 +59,28 @@ it("admits a single Curve through Rotate Z about its own center pin, never a mes
   expect(pinsCompatibleForWire(z,{...curve,nodeKind:"solid.extrude"})).toBe(true);
   expect(pinsCompatibleForWire({...curve,pinType:"CurveList"},z)).toBe(false);
   expect(pinsCompatibleForWire({...z,pinId:"center"},curve)).toBe(false);
-  const g = profile();
-  g.nodes[2] = node("rot",z.nodeKind,{center:vec(1,2,0),angle_deg:{kind:"Float",value:90}});
-  const actual = evaluateGraphLocal(g);
-  const reference = evaluateGraphLocal(profile());
-  expect(actual.diagnostics).toEqual([]);
-  expect(actual.curves[0]).toMatchObject({kind:"Rectangle",closed:true});
-  expect(actual.curves[0].points).toEqual(reference.curves[0].points);
-  expect(actual.meshes.find(m=>m.name==="Result")?.positions).toEqual(reference.meshes.find(m=>m.name==="Result")!.positions);
-  g.nodes[1].kind = "solid.box";
-  g.wires[2].from_pin = "geometry";
-  expect(evaluateGraphLocal(g).diagnostics.some(d=>d.node_id==="wall" && d.message.includes("rot.geometry"))).toBe(true);
+});
+
+it.each(["axis","z","mesh"] as const)("keeps the saved Rotate %s graph but does not reinterpret geometry as a curve",async(mode)=>{
+  const graph=profile();
+  if(mode==="z")graph.nodes[2]=node("rot","transform.rotate_z",{center:vec(1,2,0),angle_deg:{kind:"Float",value:90}});
+  if(mode==="mesh"){graph.nodes[1].kind="solid.box";graph.wires[2].from_pin="geometry";}
+  const saved=deserializeTomo3DProject(serializeTomo3DProjectStrict({name:graph.name,blueprint:graph}));
+  if(!saved.ok)throw Error("Curve fixture did not reopen");
+  expect(saved.project.blueprint).toEqual(graph);
+  // Recorded on the actual exact Rust WASM endpoint for all three fixture modes.
+  const message="Blueprint node wall: curve expects the curve output";
+  const evaluate=createExactBlueprintEvaluatorV2({
+    catalog:async()=>JSON.stringify({"solid.box":["geometry"],"solid.extrude":["geometry"],
+      "transform.rotate_axis":["geometry"],"transform.rotate_z":["geometry"]}),
+    evaluate:async raw=>{
+      const request=JSON.parse(raw);
+      expect(request.graph).toEqual(graph);
+      expect(request.outputs).toEqual([{node:"wall",port:"geometry",body:"blueprint-preview:1"}]);
+      return JSON.stringify({ok:false,error:{code:"blueprintRejected",message}});
+    },
+  });
+  expect(await evaluate(saved.project.blueprint)).toMatchObject({
+    meshes:[],curves:[],exactBlueprint:{complete:false,pins:[]},diagnostics:[{severity:"error",message}],
+  });
 });

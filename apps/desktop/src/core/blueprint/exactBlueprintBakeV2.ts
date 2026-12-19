@@ -1,3 +1,5 @@
+import {exactBlueprintOutputInputPin} from "./exactBlueprintOutputPins";
+
 // The transport adapter normalizes its Rust reply into these routing fields.
 // Geometry buffers, labels and scalar results never decide bake ownership.
 type Pin=Readonly<{node:string;port:string;status:"ready"|"failed"}>;
@@ -52,13 +54,15 @@ export function prepareExactBlueprintBakeV2<Graph>(
 /** Route an output node only through its actual unique authored source pin. */
 export function resolveExactBlueprintBakeTargetV2(
   graph:Readonly<{nodes:readonly Readonly<{id:string;kind:string}>[];
-    wires:readonly Readonly<{to_node:string;from_node:string;from_pin:string}>[]}>,
+    wires:readonly Readonly<{to_node:string;to_pin:string;from_node:string;from_pin:string}>[]}>,
   pins:readonly Pin[], node:string,
 ):Target|undefined{
   if(pins.some(p=>p.node===node))return {kind:"node",node};
   const kind=graph.nodes.find(n=>n.id===node)?.kind;
-  if(kind!=="output.viewport"&&kind!=="output.step"&&kind!=="output.nurbs_brep")return;
-  const placed=graph.wires.filter(w=>w.to_node===node&&pins.some(p=>p.node===w.from_node&&p.port===w.from_pin));
+  const input=exactBlueprintOutputInputPin(kind);
+  if(!input)return;
+  const placed=graph.wires.filter(w=>w.to_node===node&&w.to_pin===input&&
+    pins.some(p=>p.node===w.from_node&&p.port===w.from_pin));
   const distinct=new Map(placed.map(w=>[key({node:w.from_node,port:w.from_pin}),w]));
   if(distinct.size!==1)return;
   const wire=distinct.values().next().value;

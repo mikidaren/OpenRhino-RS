@@ -10,9 +10,9 @@ import rawModalSource from "../components/PluginManagerModal.tsx?raw";
 // @ts-expect-error -- Vite ?raw import
 import rawMenuSource from "../components/RhinoMenuBar.tsx?raw";
 import { buildCatalog } from "../core/blueprint/catalog";
-import { evaluateGraphLocal } from "../core/blueprint/localEval";
+import { createExactBlueprintEvaluatorV2 } from "../core/blueprint/exactBlueprintBackendV2";
+import { deserializeTomo3DProject, serializeTomo3DProjectStrict } from "../core/projectIO";
 import { buildKineticFacadeTowerShowcase, getShowcaseBlueprint } from "./fixtures/legacyGraphs";
-import { evaluateV9Node, V9_NODE_KINDS } from "../core/blueprint/v9Eval";
 import { acousticsOdeonPlugin } from "../plugins/acousticsOdeonPlugin";
 import {
   ADAPTIVE_FACADE_COMMANDS, ADAPTIVE_FACADE_NODE_KINDS, ADAPTIVE_FACADE_PLUGIN_ID,
@@ -28,7 +28,6 @@ import { generateTodDistrictMasterplan, urban15MinPlugin } from "../plugins/urba
 import { urbanMicroclimatePlugin } from "../plugins/urbanMicroclimatePlugin";
 
 const NODE_KINDS = [...ADAPTIVE_FACADE_NODE_KINDS];
-const V9_KINDS = [...V9_NODE_KINDS];
 const OFFICIAL_PLUGINS = [
   adaptiveFacadeRoboticsPlugin, acousticsOdeonPlugin, buildingCodePlugin, mitUnaPlugin,
   structuralKarambaPlugin, uclSpaceSyntaxPlugin, urban15MinPlugin, urbanMicroclimatePlugin,
@@ -50,21 +49,12 @@ const zValues = (mesh: any): number[] => {
   const positions: [number, number, number][] = mesh?.positions ?? [];
   return positions.map((p) => p[2]);
 };
-const meshFor = (res: any, kind: string): any => {
-  for (const entry of res?.meshes ?? []) {
-    const label = entry?.kind ?? entry?.label ?? entry?.nodeKind ?? entry?.name;
-    if (label === kind) return entry?.mesh ?? entry;
-  }
-  return null;
-};
-
 const solar = lazy(() => computeAdaptiveShadingSolar(SOLAR_PARAMS));
 const timber = lazy(() => computeRoboticTimberToolpath(TIMBER_PARAMS));
 const origami = lazy(() => generateKineticOrigamiFacade(ORIGAMI_PARAMS));
 const pavilion = lazy(() => generateRoboticTimberPavilion(PAVILION_PARAMS));
 const tod = lazy(() => generateTodDistrictMasterplan());
 const towerBp = lazy(() => getShowcaseBlueprint("kinetic_facade_tower"));
-const towerRes = lazy(() => evaluateGraphLocal(towerBp()));
 const catalog = lazy(() => buildCatalog());
 
 describe("computeAdaptiveShadingSolar", () => {
@@ -263,7 +253,7 @@ describe("8 Official Plugins & PluginRegistry", () => {
   });
 });
 
-describe("261 == 261 Catalog Parity & evaluateV9Node / evaluateGraphLocal", () => {
+describe("261-node catalogue parity", () => {
   it("builds a catalog of exactly 261 entries", () => {
     expect(catalog().length).toBe(261);
   });
@@ -275,25 +265,6 @@ describe("261 == 261 Catalog Parity & evaluateV9Node / evaluateGraphLocal", () =
   });
   it("includes all four adaptive facade kinds in the catalog", () => {
     expect(NODE_KINDS.every((kind) => catalog().some((entry: any) => entry.kind === kind))).toBe(true);
-  });
-  it("includes all four adaptive facade kinds in V9_NODE_KINDS", () => {
-    expect(NODE_KINDS.every((kind) => V9_KINDS.includes(kind))).toBe(true);
-  });
-  it("evaluates the 1st adaptive facade node to a non-null output", () => {
-    expect(evaluateV9Node(NODE_KINDS[0], {} as any)).not.toBeNull();
-  });
-  it("evaluates the 2nd adaptive facade node to a non-null output", () => {
-    expect(evaluateV9Node(NODE_KINDS[1], {} as any)).not.toBeNull();
-  });
-  it("evaluates the 3rd adaptive facade node to a non-null output", () => {
-    expect(evaluateV9Node(NODE_KINDS[2], {} as any)).not.toBeNull();
-  });
-  it("evaluates the 4th adaptive facade node to a non-null output", () => {
-    expect(evaluateV9Node(NODE_KINDS[3], {} as any)).not.toBeNull();
-  });
-  it("evaluates the kinetic facade tower showcase without graph errors", () => {
-    const res = evaluateGraphLocal(buildKineticFacadeTowerShowcase());
-    expect(res.diagnostics.filter((d) => d.severity === "error").length).toBe(0);
   });
 });
 
@@ -307,21 +278,34 @@ describe("17th Showcase ShowcaseKineticFacadeTower & removed UI wiring", () => {
   it("builds the same showcase from buildKineticFacadeTowerShowcase", () => {
     expect(buildKineticFacadeTowerShowcase().name).toBe(towerBp().name);
   });
-  it("evaluates the showcase without graph errors", () => {
-    expect(towerRes().diagnostics.filter((d) => d.severity === "error").length).toBe(0);
-  });
-  it("emits the KineticOrigamiFacade mesh", () => {
-    expect(meshFor(towerRes(), "KineticOrigamiFacade")).not.toBeNull();
-  });
-  it("gives the FacadeSolarLoadHeatmap one color per vertex", () => {
-    const heatmap = meshFor(towerRes(), "FacadeSolarLoadHeatmap");
-    expect(heatmap?.vertexColors?.length).toBe(heatmap?.positions?.length);
-  });
-  it("paints the FacadeSolarLoadHeatmap with the turbo palette", () => {
-    expect(meshFor(towerRes(), "FacadeSolarLoadHeatmap")?.heatmapMeta?.palette).toBe("turbo");
-  });
-  it("returns at least two curves", () => {
-    expect(towerRes().curves.length).toBeGreaterThanOrEqual(2);
+  it("reopens the authored showcase and reports the recorded exact gateway refusal without fake geometry", async () => {
+    const graph = towerBp();
+    const saved = deserializeTomo3DProject(serializeTomo3DProjectStrict({name:graph.name,blueprint:graph}));
+    if (!saved.ok) throw Error("Showcase graph did not reopen");
+    expect(saved.project.blueprint).toEqual(graph);
+    expect(saved.project.blueprint.nodes.find(n=>n.id==="facade")?.kind).toBe("solid.kinetic_origami_facade");
+    expect(saved.project.blueprint.wires).toEqual(expect.arrayContaining([
+      expect.objectContaining({from_node:"facade",from_pin:"geometry",to_node:"facade_color",to_pin:"geometry"}),
+      expect.objectContaining({from_node:"facade",from_pin:"heatmap",to_node:"facade_heatmap_color",to_pin:"geometry"}),
+      expect.objectContaining({from_node:"facade",from_pin:"sun_rays",to_pin:"curve"}),
+    ]));
+    // Replay the relevant catalogue rows and refusal observed at the #794 Rust
+    // WASM endpoint. This verifies the frontend contract, not exact solver support.
+    const message = "Blueprint node facade_pbr: unsupported exact solid node material.pbr";
+    const evaluate = createExactBlueprintEvaluatorV2({
+      catalog: async () => JSON.stringify({"solid.kinetic_origami_facade":["geometry","heatmap"],
+        "transform.set_color":["geometry"],"material.pbr":["geometry"]}),
+      evaluate: async (raw) => {
+        const request = JSON.parse(raw);
+        expect(request.graph).toEqual(saved.project.blueprint);
+        expect(request.outputs.map((p:{node:string;port:string})=>[p.node,p.port]))
+          .toEqual([["facade_pbr","geometry"],["facade_heatmap_pbr","geometry"]]);
+        return JSON.stringify({ok:false,error:{code:"blueprintRejected",message}});
+      },
+    });
+    expect(await evaluate(saved.project.blueprint)).toMatchObject({
+      meshes:[],curves:[],diagnostics:[{severity:"error",message}],exactBlueprint:{complete:false,pins:[]},
+    });
   });
   it("wires the AdaptiveShading command", () => {
     expect(rawCommandsSource).toContain("AdaptiveShading");

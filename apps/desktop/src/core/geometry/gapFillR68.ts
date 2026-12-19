@@ -44,10 +44,8 @@ import {
 import type { Pt } from "./math";
 import {
   addEdge,
-  addQuad,
   addTri,
   extrudeCurveMesh,
-  linearArrayMesh,
   makeBox,
   makeCone,
   makeCylinder,
@@ -56,7 +54,6 @@ import {
   makeTorus,
   mergeMeshes,
   scaleMesh,
-  translateMesh,
 } from "./meshBuilders";
 import {
   boundarySegments,
@@ -810,10 +807,6 @@ export const gapFillR68SnapState: GapFillR68SnapState = {
   fromPoint: null,
 };
 
-export function getGapFillR68SnapState(): GapFillR68SnapState {
-  return { ...gapFillR68SnapState, filters: { ...gapFillR68SnapState.filters }, gumballOrigin: [...gapFillR68SnapState.gumballOrigin] as Pt };
-}
-
 let knownMeshIds = new Set<string>();
 let knownMeshSeen = false;
 
@@ -1237,12 +1230,10 @@ export function executeGapFillR68Command(cmdLower: string, rawArgs: string, ctx:
       c.log("error", `${cmd}: 暂不支持精确网格布尔运算，未修改模型。Mesh Boolean unavailable; no geometry changed.`);
       return true;
     case "meshbooleansplit":
-    case "booleansplit":
     case "boolean2objects": {
       // These legacy operations have no verified closed-result transaction.
       // Do not infer operands or persist centroid-classified triangle fragments.
-      const name = cmd === "meshbooleansplit" ? "MeshBooleanSplit" :
-        cmd === "booleansplit" ? "BooleanSplit" : "Boolean2Objects";
+      const name = cmd === "meshbooleansplit" ? "MeshBooleanSplit" : "Boolean2Objects";
       c.log("error", `${name}: 当前无法生成经验证的闭合布尔结果，未修改模型。No verified closed Boolean result is available; no geometry changed.`);
       return true;
     }
@@ -1946,39 +1937,6 @@ export function executeGapFillR68Command(cmdLower: string, rawArgs: string, ctx:
       rememberMeshes();
       return true;
     }
-    case "extractcontrolpolygon": {
-      const src = primaryMesh(c, "ExtractControlPolygon");
-      if (!src) return true;
-      const chains = chainSegments(boundarySegments(meshTriPts(src)));
-      const longest = [...chains].sort((a, b) => b.length - a.length)[0];
-      let pts: Pt[];
-      let closed = false;
-      if (longest && longest.length >= 3) {
-        closed = isClosedChain(longest);
-        pts = closed ? longest.slice(0, -1) : longest;
-      } else {
-        // Control polygon = unique vertices ordered angularly about centroid.
-        const uniq: Pt[] = [];
-        for (const p of src.positions) {
-          const pp = [...p] as Pt;
-          if (!uniq.some((q) => samePoint(q, pp, 1e-6))) uniq.push(pp);
-        }
-        if (uniq.length < 3) {
-          c.log("info", `ExtractControlPolygon: ${src.name} has fewer than 3 vertices.`);
-          return true;
-        }
-        const cen = scalePt(uniq.reduce<Pt>((acc, p) => addPt(acc, p), [0, 0, 0]), 1 / uniq.length);
-        const b = meshBounds(src);
-        const axes: [number, number] = !b || b.size[2] <= b.size[0] && b.size[2] <= b.size[1] ? [0, 1] : b.size[0] <= b.size[1] ? [1, 2] : [0, 2];
-        pts = [...uniq].sort((p1, p2) =>
-          Math.atan2(p1[axes[1]] - cen[axes[1]], p1[axes[0]] - cen[axes[0]]) -
-          Math.atan2(p2[axes[1]] - cen[axes[1]], p2[axes[0]] - cen[axes[0]]));
-        closed = true;
-      }
-      c.addCurve(makeCurve(pts, `${src.name}_ControlPolygon`, "Polygon", closed), "ExtractControlPolygon");
-      c.log("result", `ExtractControlPolygon: ${pts.length}-point control polygon of ${src.name} extracted as a ${closed ? "closed" : "open"} curve.`);
-      return true;
-    }
     case "extractrendermesh": {
       const src = primaryMesh(c, "ExtractRenderMesh");
       if (!src) return true;
@@ -2222,41 +2180,6 @@ export function executeGapFillR68Command(cmdLower: string, rawArgs: string, ctx:
     }
 
     /* ================= UDT & arrays ================= */
-    case "array": {
-      const count = clampInt(o.num(["Count", "Copies"], 3), 1, 1000);
-      const step = o.vec(["Step", "Space", "Delta"], [10, 0, 0]);
-      const selMeshes = c.selectedMeshes();
-      const selCurves = c.selectedCurves();
-      let did = false;
-      for (const src of selMeshes) {
-        const mesh = linearArrayMesh(src, count, toVec3(step));
-        mesh.name = `${src.name}_Array`;
-        c.addMesh(mesh, "Array");
-        did = true;
-      }
-      if (selCurves.length > 0) {
-        const copies: CurveData[] = [];
-        for (const src of selCurves) {
-          for (let i = 1; i < count; i += 1) {
-            copies.push(mapCurvePoints(src, (p) => addPt(p, scalePt(step, i))));
-          }
-        }
-        if (copies.length > 0) c.addCurves(copies, "Array");
-        did = true;
-      }
-      if (!did) {
-        const src = primaryMesh(c, "Array");
-        if (src) {
-          const mesh = linearArrayMesh(src, count, toVec3(step));
-          mesh.name = `${src.name}_Array`;
-          c.addMesh(mesh, "Array");
-          did = true;
-        }
-      }
-      if (did) c.log("result", `Array: ${count} copies at step ${fmtP(step)} (UDT linear array).`);
-      rememberMeshes();
-      return true;
-    }
     case "arraycrvold":
     case "arraycrvonsrf":
     case "arraysrf": {

@@ -1,212 +1,133 @@
-/**
- * Wave P-3.5C: Grasshopper live auto-preview + App wiring.
- *
- * Covers the pure-GRASSHOPPER workflow (no `event.on_build`, no
- * `output.viewport`, no Exec wires): every renderable battery previews live
- * with `gh-preview::` ids, per-node `preview: false` mutes it, curves preview
- * too, and the 18 existing showcases stay backward compatible.
- */
-import { describe, expect, it } from "vitest";
-import { fv, vecPin } from "../core/blueprint/catalog";
-import { evaluateGraphLocal } from "../core/blueprint/localEval";
-import {
-  buildFifteenMinDistrictShowcase,
-  buildTransitConcourseCrowdShowcase,
-} from "./fixtures/legacyGraphs";
-import type {
-  BlueprintGraph,
-  EvaluationResult,
-  NodeInstance,
-  PinValue,
-  TriMeshData,
-  Wire,
-} from "../types/blueprint";
+/** Grasshopper data graphs at the exact-preview boundary. Positive
+ * display packets are byte-replayable receipts captured from the already
+ * built production Rust WASM; this suite does not run a second modeller. */
+import { describe, expect, it, vi } from "vitest";
+import { createExactBlueprintEvaluatorV2 } from "../core/blueprint/exactBlueprintBackendV2";
+import { exactBlueprintPreviewRequestV2 } from "../core/blueprint/exactBlueprintPreviewV2";
+import { importGhxString } from "../core/blueprint/ghImport";
+import { exportBlueprintToGhx } from "../core/blueprint/ghExport";
+import { deserializeTomo3DProject } from "../core/projectIO";
+import { buildFifteenMinDistrictShowcase,buildTransitConcourseCrowdShowcase } from "./fixtures/legacyGraphs";
+import receipts from "./fixtures/grasshopperExactPreviewRustReceipts.json";
+import type { BlueprintGraph,NodeInstance,PinValue } from "../types/blueprint";
 // @ts-expect-error -- Vite ?raw import
 import rawAppSource from "../App.tsx?raw";
 // @ts-expect-error -- Vite ?raw import
 import rawBlueprintCanvasSource from "../components/BlueprintCanvas.tsx?raw";
 
-/* ------------------------------------------------------------------ */
-/* Mini-graph helpers                                                  */
-/* ------------------------------------------------------------------ */
-
-let wireSeq = 0;
-function node(
-  id: string,
-  kind: string,
-  params: Record<string, PinValue> = {},
-): NodeInstance {
-  return { id, kind, position: [0, 0], params, label: null };
+const ports:Readonly<Record<string,readonly string[]>>=receipts.catalogue;
+function source(key: string): BlueprintGraph {
+  const row = receipts.rows.find(candidate => candidate.key === key);
+  if (!row) throw Error("Missing captured graph: " + key);
+  const graph = structuredClone(row.request.graph);
+  return { ...graph, nodes: graph.nodes.map(node => {
+    if (node.position.length !== 2) throw Error("Invalid captured graph node position.");
+    const position: [number, number] = [node.position[0]!, node.position[1]!];
+    const params: Record<string, PinValue> = {};
+    for (const [pin, value] of Object.entries(node.params)) {
+      if (value?.kind === "Float" && typeof value.value === "number") {
+        params[pin] = {kind:"Float", value:value.value};
+      } else if (value?.kind === "Vec3" && typeof value.value === "object" && value.value) {
+        params[pin] = {kind:"Vec3", value:value.value};
+      } else {
+        throw Error("Unexpected captured pin: " + pin);
+      }
+    }
+    return {...node, position, params};
+  }) };
 }
-function wire(fromNode: string, fromPin: string, toNode: string, toPin: string): Wire {
-  wireSeq += 1;
-  return { id: `w${wireSeq}`, from_node: fromNode, from_pin: fromPin, to_node: toNode, to_pin: toPin };
+const bodyPorts=(kind:string)=>ports[kind]??[];
+const node=(kind:string, preview=true):NodeInstance=>({id:"node",kind,position:[0,0],params:{},preview});
+const empty=():BlueprintGraph=>({version:"1.0",name:"empty",description:"",nodes:[],wires:[]});
+function gate(){
+  const evaluate=vi.fn(async (input:string)=>{
+    const request:unknown=JSON.parse(input);
+    const packet=receipts.rows.find(row=>JSON.stringify(row.request)===JSON.stringify(request));
+    if(!packet)throw Error("No captured Rust receipt for this exact graph and output address");
+    return JSON.stringify(packet.reply);
+  });
+  const catalog=vi.fn(async()=>JSON.stringify(ports));
+  return {run:createExactBlueprintEvaluatorV2({catalog,evaluate}),evaluate,catalog};
 }
-function makeGraph(nodes: NodeInstance[], wires: Wire[] = []): BlueprintGraph {
-  return { version: "1.0", name: "grasshopper-live-preview", description: "", nodes, wires };
+function previewEnds(xs:number[]){
+  expect(xs.length).toBeGreaterThanOrEqual(8);
+  expect(xs.every(Number.isFinite)).toBe(true);
+  return [Math.min(...xs),Math.max(...xs)];
 }
 
-function errorsOf(res: EvaluationResult) {
-  return res.diagnostics.filter((d) => d.severity === "error");
-}
-function xSpan(mesh: TriMeshData): number {
-  const xs = mesh.positions.map((p) => p[0]);
-  return Math.max(...xs) - Math.min(...xs);
-}
-function allPositionsFinite(mesh: TriMeshData): boolean {
-  return mesh.positions.every((p) => p.every((v) => Number.isFinite(v)));
-}
-
-/* ------------------------------------------------------------------ */
-/* 1. Pure Grasshopper box graph (slider -> width)                      */
-/* ------------------------------------------------------------------ */
-
-describe("pure Grasshopper box graph previews live with zero Exec wires", () => {
-  const graph = makeGraph(
-    [node("slider", "input.float_slider", { value: fv(16) }), node("box", "solid.box")],
-    [wire("slider", "value", "box", "width")],
-  );
-  const res = evaluateGraphLocal(graph);
-
-  it("contains no event.on_build, no output.viewport and no Exec wires", () => {
-    expect(graph.nodes.some((n) => n.kind === "event.on_build")).toBe(false);
-    expect(graph.nodes.some((n) => n.kind === "output.viewport")).toBe(false);
-    expect(graph.wires.every((w) => w.to_pin !== "exec")).toBe(true);
-  });
-
-  it("emits exactly one live preview mesh", () => {
-    expect(res.meshes).toHaveLength(1);
-  });
-
-  it("emits finite vertex positions", () => {
-    expect(allPositionsFinite(res.meshes[0])).toBe(true);
-  });
-
-  it("spans 16 units along X (slider drives box width)", () => {
-    expect(xSpan(res.meshes[0])).toBeCloseTo(16, 5);
-  });
-
-  it("tags the preview mesh with the gh-preview:: node id prefix", () => {
-    expect(res.meshes[0].id.startsWith("gh-preview::")).toBe(true);
-    expect(res.meshes[0].id.startsWith("gh-preview::box::")).toBe(true);
-  });
-
-  it("reports zero error diagnostics", () => {
-    expect(errorsOf(res)).toHaveLength(0);
-  });
-
-  it("does not warn about a missing 'event.on_build'", () => {
-    expect(res.diagnostics.some((d) => d.message.includes("No 'event.on_build'"))).toBe(false);
-  });
+it.each([
+  ["box","box",[-8,8]],
+  ["move16","move",[-3,13]],
+  ["move10","move",[0,10]],
+] as const)("replays actual production Rust display receipt %s for only the terminal body",async(key,id,limits)=>{
+  const graph=source(key);
+  expect(graph.nodes.every(n=>!["event.on_build","output.viewport"].includes(n.kind))).toBe(true);
+  expect(graph.wires.every(w=>w.to_pin!=="exec")).toBe(true);
+  const runtime=gate(),r=await runtime.run(graph);
+  expect(runtime.evaluate).toHaveBeenCalledTimes(1);
+  expect(runtime.evaluate).toHaveBeenCalledWith(JSON.stringify(receipts.rows.find(row=>row.key===key)!.request));
+  expect(r.diagnostics).toEqual([]);
+  expect(r.exactBlueprint).toEqual({complete:true,pins:[{node:id,port:"geometry",status:"ready"}]});
+  expect(r.meshes).toHaveLength(1);
+  expect(r.meshes[0]!.id.startsWith("gh-preview::"+id+"::")).toBe(true);
+  expect(r.meshes[0]!.bakeSource).toBeUndefined();
+  expect(previewEnds(r.meshes[0]!.positions.map(p=>p[0]))).toEqual(limits);
 });
 
-/* ------------------------------------------------------------------ */
-/* 2. Per-node preview:false mutes the preview                          */
-/* ------------------------------------------------------------------ */
-
-describe("per-node Grasshopper preview toggle", () => {
-  const graph = makeGraph(
-    [{ ...node("box", "solid.box", { width: fv(8) }), preview: false }],
-  );
-  const res = evaluateGraphLocal(graph);
-
-  it("suppresses the preview mesh when preview is false", () => {
-    expect(res.meshes).toHaveLength(0);
-  });
-
-  it("emits no gh-preview mesh for the muted node", () => {
-    expect(res.meshes.some((m) => m.id.startsWith("gh-preview::box::"))).toBe(false);
-  });
+it("loads a GHX archive with a real GH slider/box/move graph and authored wiring",()=>{
+  const document=source("move16");
+  document.nodes[0]!.params.max={kind:"Float",value:20};
+  const archive=exportBlueprintToGhx(document);
+  expect(archive.mappedCount).toBe(3);
+  const {graph}=importGhxString(archive.xml);
+  const slider=graph.nodes.find(n=>n.kind==="input.float_slider")!;
+  const box=graph.nodes.find(n=>n.kind==="solid.box")!;
+  const move=graph.nodes.find(n=>n.kind==="transform.move")!;
+  expect(slider.params.value).toEqual({kind:"Float",value:16});
+  expect(graph.wires).toEqual(expect.arrayContaining([
+    expect.objectContaining({from_node:slider.id,to_node:box.id,to_pin:"width"}),
+    expect.objectContaining({from_node:box.id,to_node:move.id,to_pin:"geometry"}),
+  ]));
 });
 
-/* ------------------------------------------------------------------ */
-/* 3. Pure Grasshopper curve graph                                     */
-/* ------------------------------------------------------------------ */
-
-describe("pure Grasshopper curve graph previews live curves", () => {
-  const res = evaluateGraphLocal(
-    makeGraph([node("circle", "curve.circle", { radius: fv(6) })]),
-  );
-
-  it("emits at least one live preview curve", () => {
-    expect(res.curves.length).toBeGreaterThanOrEqual(1);
-  });
-
-  it("tags the preview curve with the gh-preview-crv:: node id prefix", () => {
-    expect(res.curves[0].id?.startsWith("gh-preview-crv::")).toBe(true);
-    expect(res.curves[0].id?.startsWith("gh-preview-crv::circle::")).toBe(true);
-  });
-
-  it("reports zero error diagnostics", () => {
-    expect(errorsOf(res)).toHaveLength(0);
-  });
+it("explicit viewport output refers to the wired exact source, not a fabricated viewport solid",()=>{
+  const graph=source("move16");
+  graph.nodes.push({...node("output.viewport"),id:"view"});
+  graph.wires.push({id:"out",from_node:"move",from_pin:"geometry",to_node:"view",to_pin:"geometry"});
+  const request=exactBlueprintPreviewRequestV2(graph,bodyPorts,.001,kind=>kind==="output.viewport");
+  expect(request).toMatchObject({ok:true,value:{outputs:[{node:"move",port:"geometry",body:"blueprint-preview:1"}]}});
 });
 
-/* ------------------------------------------------------------------ */
-/* 4. Pure Grasshopper chain (slider -> box -> move)                    */
-/* ------------------------------------------------------------------ */
-
-describe("pure Grasshopper chain evaluates cleanly with live preview", () => {
-  const graph = makeGraph(
-    [
-      node("slider", "input.float_slider", { value: fv(10) }),
-      node("box", "solid.box"),
-      node("move", "transform.move", { offset: vecPin(5, 0, 0) }),
-    ],
-    [
-      wire("slider", "value", "box", "width"),
-      wire("box", "geometry", "move", "geometry"),
-    ],
-  );
-  const res = evaluateGraphLocal(graph);
-
-  it("evaluates without error diagnostics", () => {
-    expect(errorsOf(res)).toHaveLength(0);
-  });
-
-  it("emits live preview meshes for the chain", () => {
-    expect(res.meshes.length).toBeGreaterThanOrEqual(1);
-  });
-
-  it("keeps every preview position finite", () => {
-    expect(res.meshes.every(allPositionsFinite)).toBe(true);
-  });
+it("keeps an empty new graph empty without loading the catalogue or evaluator",async()=>{
+  const runtime=gate();
+  expect(await runtime.run(empty())).toMatchObject({exactBlueprint:{complete:true,pins:[]},diagnostics:[],meshes:[],curves:[]});
+  expect(runtime.catalog).not.toHaveBeenCalled();
+  expect(runtime.evaluate).not.toHaveBeenCalled();
 });
 
-/* ------------------------------------------------------------------ */
-/* 5. Backward compatibility with the existing showcases               */
-/* ------------------------------------------------------------------ */
-
-const SHOWCASES: Array<[string, () => BlueprintGraph]> = [
-  ["buildFifteenMinDistrictShowcase", buildFifteenMinDistrictShowcase],
-  ["buildTransitConcourseCrowdShowcase", buildTransitConcourseCrowdShowcase],
-];
-
-describe("existing showcases stay 100% backward compatible", () => {
-  for (const [label, build] of SHOWCASES) {
-    it(`${label} still emits its explicit (non-preview) meshes`, () => {
-      const explicit = evaluateGraphLocal(build()).meshes.filter(
-        (m) => !m.id.startsWith("gh-preview::"),
-      );
-      expect(explicit.length).toBeGreaterThan(0);
-    });
-
-    it(`${label} emits no duplicate gh-preview:: meshes`, () => {
-      const previews = evaluateGraphLocal(build())
-        .meshes.filter((m) => m.id.startsWith("gh-preview::"))
-        .map((m) => m.id);
-      expect(new Set(previews).size).toBe(previews.length);
-    });
-
-    it(`${label} reports zero error diagnostics`, () => {
-      expect(errorsOf(evaluateGraphLocal(build()))).toHaveLength(0);
-    });
-  }
+it.each([
+  ["muted exact Box",node("solid.box",false)],
+  ["unsupported standalone circle",node("curve.circle")],
+  ["scalar-only slider",node("input.float_slider")],
+  ["unknown plugin battery",node("gh.unmapped.synthetic")],
+] as const)("%s refuses legacy guessing and never invokes geometry evaluation",async(_,item)=>{
+  const runtime=gate(),result=await runtime.run({...empty(),nodes:[item]});
+  expect(result).toMatchObject({exactBlueprint:{complete:false,pins:[]},meshes:[],curves:[],
+    diagnostics:[{severity:"error",message:expect.stringMatching(/No visible exact Blueprint body outputs/)}]});
+  expect(runtime.evaluate).not.toHaveBeenCalled();
 });
 
-/* ------------------------------------------------------------------ */
-/* 6. Raw source wiring                                               */
-/* ------------------------------------------------------------------ */
+it.each([buildFifteenMinDistrictShowcase,buildTransitConcourseCrowdShowcase])(
+  "retains established graph assets at the project loader without claiming unsupported outputs",
+  build=>{
+    const graph=build(),loaded=deserializeTomo3DProject(JSON.stringify(graph));
+    expect(loaded.ok).toBe(true);
+    if(!loaded.ok)throw Error(loaded.error);
+    expect(loaded.project.blueprint.nodes.map(n=>[n.id,n.kind])).toEqual(graph.nodes.map(n=>[n.id,n.kind]));
+    expect(loaded.project.blueprint.wires).toEqual(graph.wires);
+    expect(loaded.project.meshes).toEqual([]);
+  },
+);
 
 describe("BlueprintCanvas Grasshopper-native UI wiring", () => {
   it("renders the gh-component-ribbon", () => {

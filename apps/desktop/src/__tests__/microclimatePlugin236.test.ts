@@ -12,9 +12,8 @@
  */
 import { describe, expect, it } from "vitest";
 import { buildCatalog, fv, iv } from "../core/blueprint/catalog";
-import { evaluateV9Node, V9_NODE_KINDS } from "../core/blueprint/v9Eval";
 import { buildSolarCourtyardShowcase, getShowcaseBlueprint } from "./fixtures/legacyGraphs";
-import { evaluateGraphLocal } from "../core/blueprint/localEval";
+import { createExactBlueprintEvaluatorV2 } from "../core/blueprint/exactBlueprintBackendV2";
 import { cloneMesh } from "../core/geometry/math";
 import { makeBox } from "../core/geometry/meshBuilders";
 import type { BlueprintGraph, PinValue, TriMeshData } from "../types/blueprint";
@@ -83,12 +82,6 @@ function expectHeatmap(mesh: TriMeshData, palette: string): void {
   expect(Number.isFinite(mesh.heatmapMeta?.minValue)).toBe(true);
   expect(Number.isFinite(mesh.heatmapMeta?.maxValue)).toBe(true);
   expect((mesh.heatmapMeta?.maxValue ?? 0)).toBeGreaterThanOrEqual(mesh.heatmapMeta?.minValue ?? 0);
-}
-
-function heatmapMeshes(meshes: readonly TriMeshData[]): TriMeshData[] {
-  return meshes.filter(
-    (m) => (m.vertexColors?.length ?? 0) > 0 && m.heatmapMeta !== undefined,
-  );
 }
 
 const cellIndex = (col: number, row: number, cols: number): number => row * cols + col;
@@ -702,7 +695,7 @@ describe("URBAN_MICROCLIMATE_MANIFEST & plugin identity", () => {
 /* 236-node catalog parity + v9Eval evaluation                          */
 /* ===================================================================== */
 
-describe("Q-26B 236-node catalog <-> v9Eval parity", () => {
+describe("Q-26B 236-node catalog and manifests", () => {
   const catalog = buildCatalog();
   const byKind = new Map(catalog.map((s) => [s.kind, s]));
 
@@ -723,10 +716,6 @@ describe("Q-26B 236-node catalog <-> v9Eval parity", () => {
     }
   });
 
-  it("registers all six kinds in V9_NODE_KINDS and rejects unknown kinds", () => {
-    for (const kind of MICRO_KINDS) expect(V9_NODE_KINDS.has(kind)).toBe(true);
-    expect(evaluateV9Node("math.does_not_exist", {})).toBeNull();
-  });
 
   it("keeps catalog pin defaults complete (non-null) for the six nodes", () => {
     for (const kind of MICRO_KINDS) {
@@ -743,106 +732,9 @@ describe("Q-26B 236-node catalog <-> v9Eval parity", () => {
     for (const kind of URBAN_MICROCLIMATE_MANIFEST.nodes ?? []) expect(byKind.has(kind), kind).toBe(true);
   });
 
-  it("evaluates math.tregenza_sky_dome with 145 patch values", () => {
-    const out = evaluateV9Node("math.tregenza_sky_dome", {});
-    expect(out).not.toBeNull();
-    expect(out?.patch_radiation.kind).toBe("FloatList");
-    if (out?.patch_radiation.kind === "FloatList") {
-      expect(out.patch_radiation.value.length).toBe(145);
-      for (const v of out.patch_radiation.value) expect(v).toBeGreaterThanOrEqual(0);
-    }
-    if (out?.annual_ghi.kind === "Float") expect(out.annual_ghi.value).toBeGreaterThan(0);
-    if (out?.direct_fraction.kind === "Float") {
-      expect(out.direct_fraction.value).toBeGreaterThanOrEqual(0);
-      expect(out.direct_fraction.value).toBeLessThanOrEqual(1);
-    }
-  });
-
-  it("evaluates math.solar_radiation_grid with a Turbo heatmap", () => {
-    const out = evaluateV9Node("math.solar_radiation_grid", {});
-    expect(out?.radiation_kwh.kind).toBe("FloatList");
-    if (out?.radiation_kwh.kind === "FloatList") expect(out.radiation_kwh.value.length).toBe(120);
-    expect(out?.heatmap.kind).toBe("Geometry");
-    if (out?.heatmap.kind === "Geometry") expectHeatmap(out.heatmap.value, "turbo");
-    if (out?.shaded_ratio.kind === "Float") expect(out.shaded_ratio.value).toBe(0);
-  });
-
-  it("evaluates math.wind_canyon with a Viridis heatmap", () => {
-    const out = evaluateV9Node("math.wind_canyon", {});
-    expect(out?.wind_speeds.kind).toBe("FloatList");
-    if (out?.wind_speeds.kind === "FloatList") expect(out.wind_speeds.value.length).toBe(120);
-    expect(out?.heatmap.kind).toBe("Geometry");
-    if (out?.heatmap.kind === "Geometry") expectHeatmap(out.heatmap.value, "viridis");
-    if (out?.venturi_peak.kind === "Float") expect(out.venturi_peak.value).toBeGreaterThan(0);
-    if (out?.comfort_ratio.kind === "Float") {
-      expect(out.comfort_ratio.value).toBeGreaterThanOrEqual(0);
-      expect(out.comfort_ratio.value).toBeLessThanOrEqual(1);
-    }
-  });
-
-  it("evaluates math.utci_comfort from wind/radiation lists", () => {
-    const inputs: Record<string, PinValue> = {
-      air_temp_c: fv(28),
-      wind_speeds: { kind: "FloatList", value: [1, 3, 6] },
-      radiation_kwh: { kind: "FloatList", value: [0, 500, 1200] },
-    };
-    const out = evaluateV9Node("math.utci_comfort", inputs);
-    expect(out?.utci_values.kind).toBe("FloatList");
-    if (out?.utci_values.kind === "FloatList") {
-      expect(out.utci_values.value.length).toBe(3);
-      expect(out.utci_values.value[2] as number).toBeGreaterThan(out.utci_values.value[1] as number);
-    }
-    if (out?.comfortable_ratio.kind === "Float") {
-      expect(out.comfortable_ratio.value).toBeGreaterThanOrEqual(0);
-      expect(out.comfortable_ratio.value).toBeLessThanOrEqual(1);
-    }
-  });
-
-  it("evaluates solid.solar_courtyard with geometry + Turbo heatmap", () => {
-    const out = evaluateV9Node("solid.solar_courtyard", {});
-    expect(out?.geometry.kind).toBe("Geometry");
-    expect(out?.heatmap.kind).toBe("Geometry");
-    if (out?.geometry.kind === "Geometry") expectFiniteMesh(out.geometry.value, 100);
-    if (out?.heatmap.kind === "Geometry") expectHeatmap(out.heatmap.value, "turbo");
-    if (out?.achieved_far.kind === "Float") expect(out.achieved_far.value).toBeGreaterThan(0);
-    if (out?.courtyard_sun_hours.kind === "Float") expect(out.courtyard_sun_hours.value).toBeGreaterThan(0);
-    if (out?.pv_yield_mwh.kind === "Float") expect(out.pv_yield_mwh.value).toBeGreaterThan(0);
-  });
-
-  it("evaluates solid.wind_streamlines with Viridis ribbons + curves", () => {
-    const out = evaluateV9Node("solid.wind_streamlines", { ribbon_count: iv(5) });
-    expect(out?.geometry.kind).toBe("Geometry");
-    if (out?.geometry.kind === "Geometry") expectHeatmap(out.geometry.value, "viridis");
-    const curves = out?.curves;
-    expect(curves?.kind).toBe("CurveList");
-    if (curves?.kind === "CurveList") {
-      expect(curves.value.length).toBeGreaterThanOrEqual(3);
-      for (const curve of curves.value) expect(curve.points.length).toBeGreaterThanOrEqual(2);
-    }
-  });
-
-  it("evaluates all six nodes cleanly from their catalog default inputs", () => {
-    // localEval delegates node execution to evaluateV9Node; feeding each
-    // spec's own defaults must never throw or return null.
-    for (const kind of MICRO_KINDS) {
-      const spec = byKind.get(kind);
-      const inputs: Record<string, PinValue> = {};
-      for (const pin of spec?.inputs ?? []) inputs[pin.id] = pin.default_value as PinValue;
-      const out = evaluateV9Node(kind, inputs);
-      expect(out, kind).not.toBeNull();
-      for (const pin of spec?.outputs ?? []) {
-        expect(out?.[pin.id], `${kind}.${pin.id}`).toBeDefined();
-      }
-    }
-  });
 });
 
-/* ===================================================================== */
-/* evaluateGraphLocal on minimal single-node graphs                      */
-/* (the same local evaluator the showcases run through)                  */
-/* ===================================================================== */
-
-describe("microclimate nodes through evaluateGraphLocal", () => {
+describe("microclimate replayable authored workflows and exact refusals", () => {
   const catalog = buildCatalog();
   const byKind = new Map(catalog.map((s) => [s.kind, s]));
 
@@ -883,53 +775,30 @@ describe("microclimate nodes through evaluateGraphLocal", () => {
     };
   }
 
-  it("math.solar_radiation_grid emits its Turbo heatmap as a viewport mesh", () => {
-    const graph = graphWithViewport("solar", "math.solar_radiation_grid", { cols: iv(6), rows: iv(5) }, "heatmap");
-    const res = evaluateGraphLocal(graph);
-    expect(res.meshes.length).toBeGreaterThanOrEqual(1);
-    const heats = heatmapMeshes(res.meshes);
-    expect(heats.length).toBeGreaterThanOrEqual(1);
-    expect(heats[0]?.heatmapMeta?.palette).toBe("turbo");
-    for (const mesh of res.meshes) expectFiniteMesh(mesh, 1);
-  });
-
-  it("math.wind_canyon emits its Viridis heatmap as a viewport mesh", () => {
-    const graph = graphWithViewport("wind", "math.wind_canyon", { cols: iv(6), rows: iv(5) }, "heatmap");
-    const res = evaluateGraphLocal(graph);
-    const heats = heatmapMeshes(res.meshes);
-    expect(heats.length).toBeGreaterThanOrEqual(1);
-    expect(heats[0]?.heatmapMeta?.palette).toBe("viridis");
-  });
-
-  it("solid.solar_courtyard emits geometry and its Turbo heatmap", () => {
-    const graph = graphWithViewport("courtyard", "solid.solar_courtyard", defaultsFor("solid.solar_courtyard"), "heatmap");
-    const res = evaluateGraphLocal(graph);
-    expect(res.meshes.length).toBeGreaterThanOrEqual(1);
-    const heats = heatmapMeshes(res.meshes);
-    expect(heats.length).toBeGreaterThanOrEqual(1);
-    expect(heats[0]?.heatmapMeta?.palette).toBe("turbo");
-  });
-
-  it("solid.wind_streamlines emits Viridis ribbons as a viewport mesh", () => {
-    // Curves need an output.curve_preview node; that path is covered by the
-    // solar-courtyard showcase below (ribbon curves length >= 3 there).
-    const graph = graphWithViewport(
-      "streamlines",
-      "solid.wind_streamlines",
-      { ribbon_count: iv(5) },
-      "geometry",
-    );
-    const res = evaluateGraphLocal(graph);
-    const heats = heatmapMeshes(res.meshes);
-    expect(heats.length).toBeGreaterThanOrEqual(1);
-    expect(heats[0]?.heatmapMeta?.palette).toBe("viridis");
-    expect(heats[0]?.vertexColors?.length).toBe(heats[0]?.positions.length);
+  // Replies captured from the C1 production Rust WASM adapter; the port
+  // injection here checks the consumer contract without needing WASM in Vitest.
+  it.each([
+    ["math.solar_radiation_grid","heatmap",{cols:iv(6),rows:iv(5)},"Blueprint node src: no declared exact geometry output heatmap"],
+    ["math.wind_canyon","heatmap",{cols:iv(6),rows:iv(5)},"Blueprint node src: no declared exact geometry output heatmap"],
+    ["solid.solar_courtyard","geometry",defaultsFor("solid.solar_courtyard"),"Blueprint node src: unsupported exact solid node solid.solar_courtyard"],
+    ["solid.wind_streamlines","geometry",{ribbon_count:iv(5)},"Blueprint node src: unsupported exact solid node solid.wind_streamlines"]
+  ] as readonly (readonly [string,string,Record<string,PinValue>,string])[])("%s persists its graph and reports exact refusal", async (kind, port, params, message) => {
+    const graph = graphWithViewport(kind,kind,params,port);
+    const replay = JSON.parse(JSON.stringify(graph)) as BlueprintGraph;
+    expect(replay).toEqual(graph);
+    expect(replay.nodes[0]?.params).toEqual(params);
+    expect(replay.wires[2]).toMatchObject({from_node:"src",from_pin:port,to_node:"vp",to_pin:"geometry"});
+    const evaluate = createExactBlueprintEvaluatorV2({
+      catalog: async () => JSON.stringify({[kind]:[port]}),
+      evaluate: async (input) => {
+        expect(JSON.parse(input)).toMatchObject({graph:replay,outputs:[{node:"src",port}]});
+        return JSON.stringify({ok:false,error:{code:"blueprintRejected",message}});
+      },
+    });
+    expect(await evaluate(replay)).toMatchObject({meshes:[],curves:[],exactBlueprint:{complete:false,pins:[]},
+      diagnostics:[{severity:"error",message}]});
   });
 });
-
-/* ===================================================================== */
-/* cloneMesh heatmap preservation                                        */
-/* ===================================================================== */
 
 describe("cloneMesh heatmap preservation", () => {
   it("preserves vertexColors and heatmapMeta from a solar heatmap", () => {
@@ -966,7 +835,7 @@ describe("cloneMesh heatmap preservation", () => {
 /* Showcase regression: CommercialFloorplan + SolarCourtyard             */
 /* ===================================================================== */
 
-describe("ShowcaseCommercialFloorplan heatmap preservation (regression)", () => {
+describe("ShowcaseCommercialFloorplan graph replay and pin compatibility", () => {
   const catalog = buildCatalog();
   const byKind = new Map(catalog.map((s) => [s.kind, s]));
 
@@ -999,36 +868,11 @@ describe("ShowcaseCommercialFloorplan heatmap preservation (regression)", () => 
     expectWiresValid(graph);
   });
 
-  it("evaluates cleanly to finite meshes via evaluateGraphLocal", () => {
-    const res = evaluateGraphLocal(getShowcaseBlueprint("commercial_floorplan"));
-    expect(res.meshes.length).toBeGreaterThanOrEqual(3);
-    for (const mesh of res.meshes) expectFiniteMesh(mesh, 1);
-  });
 
-  it("emits at least one mesh carrying vertexColors AND heatmapMeta", () => {
-    const res = evaluateGraphLocal(getShowcaseBlueprint("commercial_floorplan"));
-    const heats = heatmapMeshes(res.meshes);
-    expect(heats.length).toBeGreaterThanOrEqual(1);
-    for (const mesh of heats) {
-      expect(mesh.vertexColors?.length).toBe(mesh.positions.length);
-      expect(typeof mesh.heatmapMeta?.title).toBe("string");
-      expect(typeof mesh.heatmapMeta?.unit).toBe("string");
-      expect(Number.isFinite(mesh.heatmapMeta?.minValue)).toBe(true);
-      expect(Number.isFinite(mesh.heatmapMeta?.maxValue)).toBe(true);
-    }
-  });
 
-  it("keeps those colours intact through cloneMesh", () => {
-    const res = evaluateGraphLocal(getShowcaseBlueprint("commercial_floorplan"));
-    const heats = heatmapMeshes(res.meshes);
-    expect(heats.length).toBeGreaterThanOrEqual(1);
-    const cloned = cloneMesh(heats[0] as TriMeshData);
-    expect(cloned.vertexColors).toEqual(heats[0]?.vertexColors);
-    expect(cloned.heatmapMeta).toEqual(heats[0]?.heatmapMeta);
-  });
 });
 
-describe("ShowcaseSolarCourtyard heatmap preservation (regression)", () => {
+describe("ShowcaseSolarCourtyard graph replay and pin compatibility", () => {
   const catalog = buildCatalog();
   const byKind = new Map(catalog.map((s) => [s.kind, s]));
 
@@ -1063,41 +907,9 @@ describe("ShowcaseSolarCourtyard heatmap preservation (regression)", () => {
     expectWiresValid(graph);
   });
 
-  it("evaluates cleanly to finite meshes and curves via evaluateGraphLocal", () => {
-    const res = evaluateGraphLocal(getShowcaseBlueprint("solar_courtyard"));
-    expect(res.meshes.length).toBeGreaterThanOrEqual(3);
-    for (const mesh of res.meshes) expectFiniteMesh(mesh, 1);
-    expect(res.curves.length).toBeGreaterThanOrEqual(3);
-  });
 
-  it("emits at least one mesh carrying vertexColors AND heatmapMeta (Turbo solar)", () => {
-    const res = evaluateGraphLocal(getShowcaseBlueprint("solar_courtyard"));
-    const heats = heatmapMeshes(res.meshes);
-    expect(heats.length).toBeGreaterThanOrEqual(1);
-    const turbo = heats.filter((m) => m.heatmapMeta?.palette === "turbo");
-    expect(turbo.length).toBeGreaterThanOrEqual(1);
-    for (const mesh of turbo) {
-      expect(mesh.vertexColors?.length).toBe(mesh.positions.length);
-      expect(mesh.heatmapMeta?.maxValue).toBeGreaterThan(mesh.heatmapMeta?.minValue ?? -Infinity);
-    }
-  });
 
-  it("also preserves the Viridis wind-streamline ribbons", () => {
-    const res = evaluateGraphLocal(getShowcaseBlueprint("solar_courtyard"));
-    const heats = heatmapMeshes(res.meshes);
-    const viridis = heats.filter((m) => m.heatmapMeta?.palette === "viridis");
-    expect(viridis.length).toBeGreaterThanOrEqual(1);
-    for (const mesh of viridis) expect(mesh.vertexColors?.length).toBe(mesh.positions.length);
-  });
 
-  it("keeps those colours intact through cloneMesh", () => {
-    const res = evaluateGraphLocal(getShowcaseBlueprint("solar_courtyard"));
-    const heats = heatmapMeshes(res.meshes);
-    expect(heats.length).toBeGreaterThanOrEqual(1);
-    const cloned = cloneMesh(heats[0] as TriMeshData);
-    expect(cloned.vertexColors).toEqual(heats[0]?.vertexColors);
-    expect(cloned.heatmapMeta).toEqual(heats[0]?.heatmapMeta);
-  });
 
   it("buildSolarCourtyardShowcase matches the getShowcaseBlueprint route", () => {
     const direct = buildSolarCourtyardShowcase();

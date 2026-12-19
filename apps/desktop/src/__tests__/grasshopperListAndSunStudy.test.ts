@@ -2,20 +2,9 @@ import { createElement } from "react";
 // @ts-expect-error -- Vite ?raw imports have no TS types here (no vite/client types in tsconfig); Vitest resolves the raw App.tsx source.
 import rawAppSource from "../App.tsx?raw";
 import { renderToStaticMarkup } from "react-dom/server";
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import { buildCatalog, bv, fv, iv, sv } from "../core/blueprint/catalog";
-import {
-  cullByPattern,
-  dispatchByPattern,
-  evaluateV9Node,
-  jitterIndices,
-  jitterList,
-  parseBoolPattern,
-  parseWeavePattern,
-  shiftList,
-  subList,
-  weaveLists,
-} from "../core/blueprint/v9Eval";
+import { createExactBlueprintEvaluatorV2 } from "../core/blueprint/exactBlueprintBackendV2";
 import {
   DEFAULT_SUN_STUDY_STATE,
   SUN_SITE_PRESETS,
@@ -30,38 +19,10 @@ import {
 import SunStudyPanel from "../components/SunStudyPanel";
 import RhinoStatusBar, { type RhinoStatusBarProps } from "../components/RhinoStatusBar";
 import { DEFAULT_AIDS } from "../app/constants";
-import type { PinValue, Vec3 } from "../types/blueprint";
 
 /* ------------------------------------------------------------------ */
 /* Helpers                                                             */
 /* ------------------------------------------------------------------ */
-
-function points(count: number): Vec3[] {
-  return Array.from({ length: count }, (_, i) => ({ x: i, y: i * 10, z: -i }));
-}
-function vec3ListPin(values: Vec3[]): PinValue {
-  return { kind: "Vec3List", value: values };
-}
-function floatListPin(values: number[]): PinValue {
-  return { kind: "FloatList", value: values };
-}
-function unwrap(out: Record<string, PinValue> | null): Record<string, PinValue> {
-  if (!out) throw new Error("expected evaluator output, got null");
-  return out;
-}
-function vec3sOf(out: Record<string, PinValue>, id: string): Vec3[] {
-  const v = out[id];
-  if (!v || v.kind !== "Vec3List") throw new Error(`expected Vec3List ${id}`);
-  return v.value;
-}
-function floatsOf(out: Record<string, PinValue>, id: string): number[] {
-  const v = out[id];
-  if (!v || v.kind !== "FloatList") throw new Error(`expected FloatList ${id}`);
-  return v.value;
-}
-function xs(values: Vec3[]): number[] {
-  return values.map((p) => p.x);
-}
 
 const NEW_KINDS = [
   "list.cull_pattern",
@@ -93,9 +54,7 @@ describe("Q-20B catalog parity (212 nodes)", () => {
       const spec = byKind.get(kind);
       expect(spec?.is_pure, kind).toBe(true);
       expect(spec?.category, kind).toBe(kind.startsWith("math.") ? "Math" : "List");
-      expect(evaluateV9Node(kind, {}), kind).not.toBeNull();
     }
-    expect(evaluateV9Node("list.unknown_new", {})).toBeNull();
   });
 
   it("pins list.cull_pattern exactly as Spec A (points/values/pattern -> points/values/count)", () => {
@@ -152,219 +111,17 @@ describe("Q-20B catalog parity (212 nodes)", () => {
   });
 });
 
-/* ------------------------------------------------------------------ */
-/* Pattern parsing helpers                                             */
-/* ------------------------------------------------------------------ */
-
-describe("pattern parsing", () => {
-  it("parses comma-separated 1/0 patterns", () => {
-    expect(parseBoolPattern("1,0,1")).toEqual([true, false, true]);
-  });
-
-  it("parses true/false and T/F words with any separators", () => {
-    expect(parseBoolPattern("true,false")).toEqual([true, false]);
-    expect(parseBoolPattern("T F")).toEqual([true, false]);
-    expect(parseBoolPattern("1;0\t1")).toEqual([true, false, true]);
-  });
-
-  it("reads a bare numeric run as one non-zero token (Rust parity)", () => {
-    expect(parseBoolPattern("101")).toEqual([true]);
-    expect(parseBoolPattern("bogus,1,x,0")).toEqual([true, false]);
-  });
-
-  it("defaults an empty pattern to [true]", () => {
-    expect(parseBoolPattern("")).toEqual([true]);
-    expect(parseBoolPattern("  , ; ")).toEqual([true]);
-    expect(parseBoolPattern(null)).toEqual([true]);
-  });
-
-  it("parses weave patterns and defaults to [0, 1]", () => {
-    expect(parseWeavePattern("0,1")).toEqual([0, 1]);
-    expect(parseWeavePattern("0,0,1")).toEqual([0, 0, 1]);
-    expect(parseWeavePattern("")).toEqual([0, 1]);
-    expect(parseWeavePattern("010")).toEqual([1]);
-  });
-});
-
-/* ------------------------------------------------------------------ */
-/* List operator evaluators                                            */
-/* ------------------------------------------------------------------ */
-
-describe("list.cull_pattern evaluation", () => {
-  it("keeps alternating points and parallel values with the count", () => {
-    const out = unwrap(evaluateV9Node("list.cull_pattern", {
-      points: vec3ListPin(points(6)),
-      values: floatListPin([10, 11, 12, 13, 14, 15]),
-      pattern: sv("1,0"),
-    }));
-    expect(xs(vec3sOf(out, "points"))).toEqual([0, 2, 4]);
-    expect(floatsOf(out, "values")).toEqual([10, 12, 14]);
-    expect(out["count"]).toEqual(iv(3));
-  });
-
-  it("repeats the pattern and defaults empty input to the 1,0 spec default", () => {
-    const out = unwrap(evaluateV9Node("list.cull_pattern", { points: vec3ListPin(points(4)) }));
-    expect(xs(vec3sOf(out, "points"))).toEqual([0, 2]);
-    const kept = cullByPattern([1, 2, 3, 4, 5], [true]);
-    expect(kept).toEqual([1, 2, 3, 4, 5]);
-  });
-
-  it("pairs values to point indices exactly like Rust (truncates extra values)", () => {
-    const out = unwrap(evaluateV9Node("list.cull_pattern", {
-      points: vec3ListPin(points(3)),
-      values: floatListPin([10, 11, 12, 13, 14]),
-      pattern: sv("1"),
-    }));
-    expect(floatsOf(out, "values")).toEqual([10, 11, 12]);
-    expect(out["count"]).toEqual(iv(3));
-  });
-});
-
-describe("list.dispatch evaluation", () => {
-  it("splits points into list_a (true) and list_b (false) preserving order", () => {
-    const out = unwrap(evaluateV9Node("list.dispatch", {
-      points: vec3ListPin(points(6)),
-      pattern: sv("1,0"),
-    }));
-    expect(xs(vec3sOf(out, "list_a"))).toEqual([0, 2, 4]);
-    expect(xs(vec3sOf(out, "list_b"))).toEqual([1, 3, 5]);
-    const [a, b] = dispatchByPattern(["a", "b", "c"], [false, true]);
-    expect(a).toEqual(["b"]);
-    expect(b).toEqual(["a", "c"]);
-  });
-
-  it("returns empty lists for empty points", () => {
-    const out = unwrap(evaluateV9Node("list.dispatch", {}));
-    expect(vec3sOf(out, "list_a")).toEqual([]);
-    expect(vec3sOf(out, "list_b")).toEqual([]);
-  });
-});
-
-describe("list.shift evaluation", () => {
-  it("rotates left by a positive offset when wrapping", () => {
-    const out = unwrap(evaluateV9Node("list.shift", {
-      points: vec3ListPin(points(4)),
-      offset: iv(1),
-      wrap: bv(true),
-    }));
-    expect(xs(vec3sOf(out, "points"))).toEqual([1, 2, 3, 0]);
-    expect(shiftList([0, 1, 2, 3], -1, true)).toEqual([3, 0, 1, 2]);
-    expect(shiftList([0, 1, 2, 3], 6, true)).toEqual([2, 3, 0, 1]);
-  });
-
-  it("drops shifted-out items when wrap is false", () => {
-    expect(shiftList([0, 1, 2, 3], 1, false)).toEqual([1, 2, 3]);
-    expect(shiftList([0, 1, 2, 3], -2, false)).toEqual([0, 1]);
-    expect(shiftList([0, 1], 5, false)).toEqual([]);
-    expect(shiftList([], 3, true)).toEqual([]);
-  });
-});
-
-describe("list.weave evaluation", () => {
-  it("alternates list_a/list_b on the default 0,1 pattern", () => {
-    const out = unwrap(evaluateV9Node("list.weave", {
-      list_a: vec3ListPin(points(3)),
-      list_b: vec3ListPin(points(3).map((p) => ({ ...p, x: p.x + 100 }))),
-      pattern: sv("0,1"),
-    }));
-    expect(xs(vec3sOf(out, "points"))).toEqual([0, 100, 1, 101, 2, 102]);
-  });
-
-  it("matches the Rust weave example for pattern 0,0,1", () => {
-    expect(weaveLists([1, 3, 5], [2, 4, 6], [0, 0, 1])).toEqual([1, 3, 2, 5, 4, 6]);
-  });
-
-  it("honours uneven patterns and skips exhausted lists", () => {
-    expect(weaveLists(["a0", "a1", "a2"], ["b0"], [0, 0, 1])).toEqual(["a0", "a1", "b0", "a2"]);
-    expect(weaveLists([], ["b0", "b1"], [0, 1])).toEqual(["b0", "b1"]);
-    expect(weaveLists(["a0"], [], [0, 1])).toEqual(["a0"]);
-    expect(weaveLists([], [], [0, 1])).toEqual([]);
-  });
-});
-
-describe("list.jitter evaluation", () => {
-  it("keeps the identity order at strength 0 for points and values together", () => {
-    const out = unwrap(evaluateV9Node("list.jitter", {
-      points: vec3ListPin(points(5)),
-      values: floatListPin([10, 11, 12, 13, 14]),
-      strength: fv(0),
-      seed: iv(42),
-    }));
-    expect(xs(vec3sOf(out, "points"))).toEqual([0, 1, 2, 3, 4]);
-    expect(floatsOf(out, "values")).toEqual([10, 11, 12, 13, 14]);
-  });
-
-  it("is deterministic for a seed and always a permutation", () => {
-    const first = jitterList([0, 1, 2, 3, 4, 5, 6, 7], 0.5, 42);
-    const second = jitterList([0, 1, 2, 3, 4, 5, 6, 7], 0.5, 42);
-    expect(first).toEqual(second);
-    expect([...first].sort((a, b) => a - b)).toEqual([0, 1, 2, 3, 4, 5, 6, 7]);
-    expect(jitterIndices(8, 0, 7)).toEqual([0, 1, 2, 3, 4, 5, 6, 7]);
-  });
-
-  it("never degenerates at seed 0 and jitters values alone when points are empty", () => {
-    const zeroSeed = jitterIndices(12, 2, 0);
-    expect([...zeroSeed].sort((a, b) => a - b)).toEqual([0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11]);
-    const out = unwrap(evaluateV9Node("list.jitter", {
-      values: floatListPin([10, 11, 12, 13]),
-      strength: fv(0.5),
-      seed: iv(42),
-    }));
-    expect(vec3sOf(out, "points")).toEqual([]);
-    expect([...floatsOf(out, "values")].sort((a, b) => a - b)).toEqual([10, 11, 12, 13]);
-  });
-});
-
-describe("list.sub_list evaluation", () => {
-  it("takes the half-open [start, end) slice with its count", () => {
-    const out = unwrap(evaluateV9Node("list.sub_list", {
-      points: vec3ListPin(points(6)),
-      start: iv(1),
-      end: iv(4),
-      reverse: bv(false),
-    }));
-    expect(xs(vec3sOf(out, "points"))).toEqual([1, 2, 3]);
-    expect(out["count"]).toEqual(iv(3));
-    expect(subList([0, 1, 2, 3], 0, 4, false)).toEqual([0, 1, 2, 3]);
-  });
-
-  it("reverses when asked and clamps out-of-range indices cleanly", () => {
-    const out = unwrap(evaluateV9Node("list.sub_list", {
-      points: vec3ListPin(points(6)),
-      start: iv(-5),
-      end: iv(99),
-      reverse: bv(true),
-    }));
-    expect(xs(vec3sOf(out, "points"))).toEqual([5, 4, 3, 2, 1, 0]);
-    expect(subList([0, 1], 5, 2, false)).toEqual([]);
-    expect(subList([], 0, 4, true)).toEqual([]);
-  });
-});
-
-/* ------------------------------------------------------------------ */
-/* math.sun_position node                                              */
-/* ------------------------------------------------------------------ */
-
-describe("math.sun_position evaluation", () => {
-  it("matches computeSolarPosition for the spec defaults (Beijing Jun 21 noon)", () => {
-    const out = unwrap(evaluateV9Node("math.sun_position", {}));
-    const dir = out["sun_dir"];
-    if (!dir || dir.kind !== "Vec3") throw new Error("expected Vec3 sun_dir");
-    const altitude = out["altitude"];
-    const azimuth = out["azimuth"];
-    const daylight = out["daylight_hours"];
-    if (!altitude || altitude.kind !== "Float") throw new Error("expected Float altitude");
-    if (!azimuth || azimuth.kind !== "Float") throw new Error("expected Float azimuth");
-    if (!daylight || daylight.kind !== "Float") throw new Error("expected Float daylight_hours");
-    const expected = computeSolarPosition(39.9, 6, 21, 12, 0);
-    expect(altitude.value).toBeCloseTo(expected.altitudeDeg, 9);
-    expect(azimuth.value).toBeCloseTo(expected.azimuthDeg, 9);
-    expect(daylight.value).toBeCloseTo(expected.daylightHours, 9);
-    expect(dir.value.x).toBeCloseTo(expected.sunDir.x, 9);
-    expect(dir.value.y).toBeCloseTo(expected.sunDir.y, 9);
-    expect(dir.value.z).toBeCloseTo(expected.sunDir.z, 9);
-    expect(Math.hypot(dir.value.x, dir.value.y, dir.value.z)).toBeCloseTo(1, 9);
-  });
+// List calculations are covered in the Rust q20a tests; the body
+// gateway must not claim their standalone data outputs as solids.
+it.each(NEW_KINDS)("%s retains typed inputs but cannot alone publish an exact body",async kind=>{
+  const spec=buildCatalog().find(x=>x.kind===kind)!;
+  const params=Object.fromEntries(spec.inputs.map(p=>[p.id,p.default_value!]));
+  const evaluate=vi.fn();
+    const run=createExactBlueprintEvaluatorV2({catalog:async()=>JSON.stringify({"solid.box":["geometry"]}),evaluate});
+    const result=await run({version:"1",name:"typed non-body node",description:"",nodes:[{id:"work",kind,params,position:[0,0]}],wires:[]});
+    expect(result).toMatchObject({exactBlueprint:{complete:false,pins:[]},meshes:[],curves:[],
+      diagnostics:[{severity:"error",message:expect.stringMatching(/No visible exact Blueprint body outputs/)}]});
+    expect(evaluate).not.toHaveBeenCalled();
 });
 
 /* ------------------------------------------------------------------ */

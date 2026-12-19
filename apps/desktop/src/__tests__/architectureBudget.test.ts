@@ -1,4 +1,5 @@
 import { describe, expect, it } from "vitest";
+import ts from "typescript";
 import { retiredBlueprintTree } from "./retiredBlueprintImports";
 // @ts-expect-error -- Vite ?raw import
 import useSubDEdgeFilterSource from "../app/useSubDEdgeFilter.tsx?raw";
@@ -39,9 +40,47 @@ function staticValueImports(source: string): string[] {
 }
 
 describe("TOMO3D Architecture Surgery Wave 1 budgets", () => {
-  it("keeps frozen Blueprint evaluators out of production source, including workers and lazy paths", () => {
+  it("keeps retired evaluators and mesh booleans out of runtime imports", () => {
     expect(retiredBlueprintTree(new URL("../", import.meta.url)),
-      "Production Blueprint evaluation must use the shared Rust kernel").toEqual([]);
+      "Solid authoring and Blueprint evaluation must use the shared Rust kernel").toEqual([]);
+  });
+
+  it("does not resurrect retired geometry engines or experimental export pilots", () => {
+    const retiredFiles = [
+      "app/rhino/booleanPair.ts",
+      "app/rhino/joinMeshes.ts",
+      "app/rhino/exactStep.ts",
+      "app/rhino/nativeBox/NativeBoxDevPanel.tsx",
+      "app/rhino/nativeBox/codec.ts",
+      "app/rhino/nativeBox/codecLoader.ts",
+      "app/rhino/nativeBox/pilot.ts",
+      "app/rhino/nativeBox/stage.ts",
+      "app/rhino/canonicalBox.ts",
+      "app/rhino/canonicalCreateTransaction.ts",
+      "app/rhino/canonicalExtrusion.ts",
+      "app/rhino/canonicalPiercedExtrusion.ts",
+      "app/rhino/explicitCanonicalExtrusion.ts",
+      "app/rhino/lazyCanonicalAuthoring.ts",
+      "app/rhino/sketchRectangleExactPullScaffold.ts",
+      "app/rhino/sketchRectanglePullEnrollment.ts",
+      "core/blueprint/localEval.ts",
+      "core/blueprint/v9Eval.ts",
+      "core/geometry/meshCsg.ts",
+      "core/geometry/meshCsgEmpty.ts",
+      "core/geometry/boxDoorDifference.ts",
+      "core/geometry/conformBoxShell.ts",
+    ];
+    for (const relative of retiredFiles) {
+      const path = decodeURIComponent(new URL("../" + relative, import.meta.url).pathname)
+        .replace(/^\/(?=[a-z]:\/)/i, "");
+      expect(ts.sys.fileExists(path), `${relative} was retired; use the product Rust session`).toBe(false);
+    }
+  });
+
+  it("ratchets the remaining Rhino module count toward the P4 ceiling", () => {
+    const prefix = decodeURIComponent(new URL("../app/rhino/", import.meta.url).pathname)
+      .replace(/^\/(?=[a-z]:\/)/i, "");
+    expect(ts.sys.readDirectory(prefix).length).toBeLessThanOrEqual(114);
   });
 
   it("keeps App.tsx and Viewport3D.tsx within line ceilings", () => {

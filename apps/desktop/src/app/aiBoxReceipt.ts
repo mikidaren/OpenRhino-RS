@@ -1,8 +1,8 @@
 import { simpleBoxIntent } from "../ai/simpleBoxIntent";
-import type { CanonicalBoxInput,CanonicalBoxPreview } from "./rhino/canonicalBox";
+import type { CanonicalBoxInput } from "./rhino/canonicalBoxInput";
 import { centeredCanonicalBox } from "./rhino/canonicalBoxInput";
 
-export type AiBoxReceipt=Pick<CanonicalBoxPreview,"confirm"|"cancel">;
+export type AiBoxReceipt={confirm():boolean;cancel():void};
 export type PrepareAiExactBox=(input:CanonicalBoxInput)=>Promise<AiBoxReceipt>;
 
 export function aiExactBoxInput(prompt:string):CanonicalBoxInput|null {

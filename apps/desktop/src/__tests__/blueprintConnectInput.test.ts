@@ -1,6 +1,6 @@
 import { expect, it } from "vitest";
 import { fv, iv } from "../core/blueprint/catalog";
-import { evaluateGraphLocal } from "../core/blueprint/localEval";
+import { deserializeTomo3DProject, serializeTomo3DProjectStrict } from "../core/projectIO";
 import { connectSingleInput } from "../core/blueprint/connectSingleInput";
 import type { BlueprintGraph, NodeInstance, Wire } from "../types/blueprint";
 
@@ -18,30 +18,30 @@ const graph = (wires: Wire[]): BlueprintGraph => ({
     node("box","solid.box"),
   ],
 });
-function boxWidth(project: BlueprintGraph) {
-  const output = evaluateGraphLocal(project);
-  const x = output.meshes.find(m=>m.id.startsWith("gh-preview::box::"))!.positions.map(p=>p[0]);
-  return Math.max(...x)-Math.min(...x);
+function reopen(project: BlueprintGraph) {
+  const decoded = deserializeTomo3DProject(serializeTomo3DProjectStrict({ name: "B1 reconnect", blueprint: project }));
+  expect(decoded.ok).toBe(true);
+  if (!decoded.ok) throw Error("Saved Blueprint did not reopen");
+  return decoded.project.blueprint;
 }
 
-it("new FloatList connection takes effect after save/reopen instead of leaving a shadowed wire", () => {
+it("replaces a FloatList input and preserves the authored field assignment after save/reopen", () => {
   const old = graph([a,width]);
-  expect(boxWidth(old)).toBe(2);
   const next = connectSingleInput(old,b);
-  expect(boxWidth(JSON.parse(JSON.stringify(next)))).toBe(1);
+  expect(reopen(next).wires).toEqual([width,b]);
+  expect(reopen(next).nodes.find(n=>n.id==="B")?.params).toEqual(old.nodes[1].params);
   expect(next.wires.filter(w=>w.to_node==="length")).toEqual([b]);
   expect(old.wires).toEqual([a,width]);
   expect(next.nodes).toBe(old.nodes);
 });
 
 it("a deliberate reconnect promotes a shadowed legacy edge and preserves its ID, not unrelated duplicates", () => {
-  const legacy = graph([a,width,b,{...width,id:"other"}]);
+  const legacy = reopen(graph([a,width,b,{...width,id:"other"}]));
   const saved = JSON.stringify(legacy);
-  expect(boxWidth(legacy)).toBe(2);
+  expect(legacy.wires).toEqual([a,width,b,{...width,id:"other"}]);
   expect(connectSingleInput(legacy,{...a,id:"unused"})).toBe(legacy);
   const next = connectSingleInput(legacy,{...b,id:"unused"});
-  expect(next.wires.map(w=>w.id)).toEqual(["width","second","other"]);
-  expect(boxWidth(next)).toBe(1);
+  expect(reopen(next).wires.map(w=>w.id)).toEqual(["width","second","other"]);
   expect(JSON.stringify(legacy)).toBe(saved);
 });
 

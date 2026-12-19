@@ -6,33 +6,23 @@ import { hasClosedTriangleShell } from "../meshVolumeGate";
 import { executeGapFillR67Command } from "./gapFillR67";
 import { makeBox, makePlaneSurface, addTri } from "./meshBuilders";
 import { triangleMetrics } from "./triangleMetrics";
-import type { TriMeshData } from "../../types/blueprint";
 
 const plane = () => ({ ...makePlaneSurface(6,4,{x:0,y:0,z:0}), id:"plane", layer:"L1" });
-function run(selected: TriMeshData[]) {
-  const out: TriMeshData[] = [];
-  executeGapFillR67Command("extrudesrf","Height=2", {
-    selectedMeshes:selected, meshes:[plane()], options:{Height:"2",Direction:"0,0,1",Steps:"4"},
-    addMesh:m=>out.push(m),
-  });
-  return out;
-}
-
 it("builds an outward closed 48 m³ prism from a 6 × 4 plane rather than cancelling one cap", () => {
-  const [mesh] = run([plane()]);
+  const mesh = extrudePlanarSurface(plane(),2);
   expect(triangleMetrics(mesh.positions,mesh.indices).signedVolume).toBeCloseTo(48);
   expect(hasClosedTriangleShell(mesh)).toBe(true);
 });
 it("uses the vertical surface normal rather than an injected world-Z catalog default", () => {
   const source = plane();
   source.positions = source.positions.map(([x,y,z])=>[z,x,y]);
-  const [mesh] = run([source]);
+  const mesh = extrudePlanarSurface(source,2);
   expect(triangleMetrics(mesh.positions,mesh.indices).signedVolume).toBeCloseTo(48);
   expect(Math.max(...mesh.positions.map(p=>p[0]))).toBe(2);
 });
-it("never extrudes the last scene object or an arbitrary first selection", () => {
-  expect(run([])).toHaveLength(0);
-  expect(run([plane(),plane()])).toHaveLength(0);
+it("leaves the retired duplicate ExtrudeSrf dispatcher unclaimed without reading selection", () => {
+  const unreachable = () => { throw Error("a retired dispatcher must not read the scene"); };
+  expect(executeGapFillR67Command("extrudesrf","Height=2",{meshes:unreachable,selectedMeshes:unreachable,addMesh:unreachable})).toBe(false);
 });
 
 it("uses only the picked side of a solid and preserves its owner", () => {

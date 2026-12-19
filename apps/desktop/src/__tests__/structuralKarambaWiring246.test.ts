@@ -10,19 +10,20 @@ import rawModalSource from "../components/PluginManagerModal.tsx?raw";
 // @ts-expect-error -- Vite ?raw imports have no TS types here; Vitest resolves the raw source.
 import rawMenuSource from "../components/RhinoMenuBar.tsx?raw";
 import { buildCatalog } from "../core/blueprint/catalog";
-import { evaluateGraphLocal } from "../core/blueprint/localEval";
+import { createExactBlueprintEvaluatorV2 } from "../core/blueprint/exactBlueprintBackendV2";
+import { deserializeTomo3DProject, serializeTomo3DProjectStrict } from "../core/projectIO";
 import { getShowcaseBlueprint } from "./fixtures/legacyGraphs";
-import { evaluateV9Node, V9_NODE_KINDS } from "../core/blueprint/v9Eval";
 import { buildingCodePlugin } from "../plugins/buildingCodePlugin";
 import { mitUnaPlugin } from "../plugins/mitUnaPlugin";
 import { PluginRegistry } from "../plugins/sdk";
 import {
   STRUCTURAL_KARAMBA_COMMANDS, STRUCTURAL_KARAMBA_NODE_KINDS, STRUCTURAL_KARAMBA_PLUGIN_ID,
-  structuralKarambaManifest, structuralKarambaPlugin,
+  structuralKarambaManifest, structuralKarambaPlugin, generateFunicularVaultShell,
+  computeTrussFea3d, computeThrustNetworkVault, computeEmbodiedCarbonLca, generateTimberGridshell, generateTopoOptCantilever,
 } from "../plugins/structuralKarambaPlugin";
 import { uclSpaceSyntaxPlugin } from "../plugins/uclSpaceSyntaxPlugin";
 import { urbanMicroclimatePlugin } from "../plugins/urbanMicroclimatePlugin";
-import type { BlueprintGraph, PinValue } from "../types/blueprint";
+import type { BlueprintGraph } from "../types/blueprint";
 
 type AnyRecord = Record<string, unknown>;
 
@@ -87,46 +88,6 @@ const setPluginEnabled = (registry: PluginRegistry, id: string, enabled: boolean
   else api.disable?.(id);
 };
 
-const makeGraph = (kind: string): BlueprintGraph => ({
-  version: "1.0",
-  name: "t",
-  description: "",
-  nodes: [{ id: "n1", kind, position: [0, 0], params: {} }],
-  wires: [],
-});
-
-const isNonZero = (value: unknown): boolean => {
-  if (value === null || value === undefined) return false;
-  if (typeof value === "number") return Number.isFinite(value) && value !== 0;
-  if (typeof value === "string") return value.length > 0;
-  if (typeof value === "boolean") return value;
-  if (Array.isArray(value)) return value.length > 0;
-  if (ArrayBuffer.isView(value)) return (value as unknown as ArrayLike<number>).length > 0;
-  if (typeof value === "object") {
-    const record = value as AnyRecord;
-    for (const key of ["positions", "vertices", "points", "path", "values", "data", "value"]) {
-      if (key in record) return isNonZero(record[key] as PinValue);
-    }
-    return Object.keys(record).length > 0;
-  }
-  return true;
-};
-
-const errorDiagnostics = (result: ReturnType<typeof evaluateGraphLocal>) =>
-  result.diagnostics.filter((diagnostic) => {
-    const record = diagnostic as unknown as AnyRecord;
-    return String(record.severity ?? record.level ?? "") === "error";
-  });
-
-const expectSingleNodeEvaluates = (kind: string): void => {
-  const outputs = evaluateV9Node(kind, {});
-  expect(outputs).not.toBeNull();
-  expect(Object.values(outputs!).length).toBeGreaterThan(0);
-  expect(Object.values(outputs!).some((value) => isNonZero(value))).toBe(true);
-  const result = evaluateGraphLocal(makeGraph(kind));
-  expect(errorDiagnostics(result)).toHaveLength(0);
-};
-
 describe("structural-karamba plugin manifest and registry", () => {
   it("uses the structural-karamba plugin id", () => {
     expect(STRUCTURAL_KARAMBA_PLUGIN_ID).toBe("structural-karamba");
@@ -181,7 +142,7 @@ describe("structural-karamba plugin manifest and registry", () => {
   });
 });
 
-describe("261-node catalog parity and local evaluation", () => {
+describe("261-node catalogue parity", () => {
   const catalogKinds = (): string[] =>
     buildCatalog().map((entry) => {
       if (typeof entry === "string") return entry;
@@ -206,27 +167,34 @@ describe("261-node catalog parity and local evaluation", () => {
     for (const kind of STRUCTURAL_KINDS) expect(kinds.has(kind)).toBe(true);
   });
 
-  it("contains all six structural kinds in V9_NODE_KINDS", () => {
-    for (const kind of STRUCTURAL_KINDS) expect(includesKind(V9_NODE_KINDS, kind)).toBe(true);
-  });
+});
 
-  it("evaluates math.truss_fea_3d", () => expectSingleNodeEvaluates("math.truss_fea_3d"));
-  it("evaluates math.thrust_network_vault", () => expectSingleNodeEvaluates("math.thrust_network_vault"));
-  it("evaluates math.embodied_carbon_lca", () => expectSingleNodeEvaluates("math.embodied_carbon_lca"));
-  it("evaluates solid.funicular_vault_shell", () => expectSingleNodeEvaluates("solid.funicular_vault_shell"));
-  it("evaluates solid.timber_gridshell", () => expectSingleNodeEvaluates("solid.timber_gridshell"));
-  it("evaluates solid.topo_opt_cantilever", () => expectSingleNodeEvaluates("solid.topo_opt_cantilever"));
+it("direct truss and thrust-network commands retain finite structural outputs", () => {
+  const truss=computeTrussFea3d({bays:4});
+  expect(truss.memberForcesKn.length).toBeGreaterThan(0);
+  expect(truss.memberForcesKn.every(Number.isFinite)).toBe(true);
+  expect(truss.totalMassKg).toBeGreaterThan(0);
+  const vault=computeThrustNetworkVault({nx:8,ny:6});
+  expect(vault.heightsM.length).toBeGreaterThan(0);
+  expect(vault.heightsM.every(Number.isFinite)).toBe(true);
+  expect(vault.shellVolumeM3).toBeGreaterThan(0);
+});
+
+it("direct LCA, timber gridshell and topology commands preserve their output contracts", () => {
+  const carbon=computeEmbodiedCarbonLca();
+  expect(carbon.totalCo2eTonnes).toBeGreaterThan(0);
+  expect(carbon.comparisonKgM2.every(Number.isFinite)).toBe(true);
+  const grid=generateTimberGridshell({gridU:6,gridV:5});
+  expect(grid.timberVolumeM3).toBeGreaterThan(0);
+  expect(grid.lamellaCurves.length).toBeGreaterThan(0);
+  const topo=generateTopoOptCantilever({nx:12,ny:10});
+  expect(topo.mesh.positions.length).toBeGreaterThan(0);
+  expect(topo.achievedVolumeFraction).toBeGreaterThan(0);
+  expect(topo.achievedVolumeFraction).toBeLessThan(1);
 });
 
 describe("showcase funicular vault blueprint", () => {
   const vaultBlueprint = (): BlueprintGraph => getShowcaseBlueprint("funicular_vault") as BlueprintGraph;
-  const vaultResult = () => evaluateGraphLocal(vaultBlueprint());
-  const meshName = (mesh: unknown): string => {
-    const record = mesh as AnyRecord;
-    const meta = record.meta as AnyRecord | undefined;
-    return String(record.name ?? meta?.name ?? record.label ?? record.id ?? "");
-  };
-
   it("returns the funicular vault showcase", () => {
     expect(getShowcaseBlueprint("funicular_vault")).toBeTruthy();
   });
@@ -239,29 +207,43 @@ describe("showcase funicular vault blueprint", () => {
     expect(vaultBlueprint().nodes.some((node) => node.kind === "solid.funicular_vault_shell")).toBe(true);
   });
 
-  it("evaluates without error diagnostics", () => {
-    expect(errorDiagnostics(vaultResult())).toHaveLength(0);
+  it("the direct structural command still produces a finite vault and turbo thrust display", () => {
+    const result=generateFunicularVaultShell({spanX:24,spanY:18,nx:8,ny:6});
+    expect(result.shellVolumeM3).toBeGreaterThan(0);
+    expect(result.ribCurves.length).toBeGreaterThanOrEqual(4);
+    expect(result.mesh.positions.every(p=>p.every(Number.isFinite))).toBe(true);
+    expect(result.heatmapMesh.positions.length).toBeGreaterThan(0);
+    expect(result.heatmapMesh.vertexColors).toHaveLength(result.heatmapMesh.positions.length);
+    expect(result.heatmapMesh.heatmapMeta?.palette).toBe("turbo");
   });
-
-  it("produces at least two meshes", () => {
-    expect(vaultResult().meshes.length).toBeGreaterThanOrEqual(2);
-  });
-
-  it("produces at least four curves", () => {
-    expect(vaultResult().curves.length).toBeGreaterThanOrEqual(4);
-  });
-
-  it("includes the FunicularVault mesh", () => {
-    expect(vaultResult().meshes.some((mesh) => /FunicularVault/i.test(meshName(mesh)))).toBe(true);
-  });
-
-  it("includes the VaultThrustHeatmap mesh with turbo vertex colors", () => {
-    const heatmap = vaultResult().meshes.find((mesh) => /VaultThrustHeatmap/i.test(meshName(mesh))) as unknown as AnyRecord | undefined;
-    expect(heatmap).toBeTruthy();
-    const positions = heatmap!.positions as ArrayLike<number>;
-    const vertexColors = heatmap!.vertexColors as ArrayLike<number>;
-    expect(vertexColors.length).toBe(positions.length);
-    expect((heatmap!.heatmapMeta as AnyRecord | undefined)?.palette).toBe("turbo");
+  it("reopens the authored showcase and reports the recorded exact gateway refusal without fake geometry", async () => {
+    const graph = vaultBlueprint();
+    const saved = deserializeTomo3DProject(serializeTomo3DProjectStrict({name:graph.name,blueprint:graph}));
+    if (!saved.ok) throw Error("Showcase graph did not reopen");
+    expect(saved.project.blueprint).toEqual(graph);
+    expect(saved.project.blueprint.nodes.find(n=>n.id==="vault")?.kind).toBe("solid.funicular_vault_shell");
+    expect(saved.project.blueprint.wires).toEqual(expect.arrayContaining([
+      expect.objectContaining({from_node:"vault",from_pin:"geometry",to_node:"vault_color",to_pin:"geometry"}),
+      expect.objectContaining({from_node:"vault",from_pin:"heatmap",to_node:"vault_heatmap_color",to_pin:"geometry"}),
+      expect.objectContaining({from_node:"vault",from_pin:"ribs",to_pin:"curve"}),
+    ]));
+    // Replay the relevant catalogue rows and refusal observed at the #794 Rust
+    // WASM endpoint. This verifies the frontend contract, not exact solver support.
+    const message = "Blueprint node vault_pbr: unsupported exact solid node material.pbr";
+    const evaluate = createExactBlueprintEvaluatorV2({
+      catalog: async () => JSON.stringify({"solid.funicular_vault_shell":["geometry","heatmap"],
+        "transform.set_color":["geometry"],"material.pbr":["geometry"]}),
+      evaluate: async (raw) => {
+        const request = JSON.parse(raw);
+        expect(request.graph).toEqual(saved.project.blueprint);
+        expect(request.outputs.map((p:{node:string;port:string})=>[p.node,p.port]))
+          .toEqual([["vault_pbr","geometry"],["vault_heatmap_pbr","geometry"]]);
+        return JSON.stringify({ok:false,error:{code:"blueprintRejected",message}});
+      },
+    });
+    expect(await evaluate(saved.project.blueprint)).toMatchObject({
+      meshes:[],curves:[],diagnostics:[{severity:"error",message}],exactBlueprint:{complete:false,pins:[]},
+    });
   });
 });
 

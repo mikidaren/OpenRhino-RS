@@ -1,4 +1,4 @@
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 // @ts-expect-error -- Vite ?raw import
 import rawCommandsSource from "../rhino/commands.ts?raw";
 // @ts-expect-error -- Vite ?raw import
@@ -10,9 +10,9 @@ import rawMenuSource from "../components/RhinoMenuBar.tsx?raw";
 // @ts-expect-error -- Vite ?raw import
 import rawPluginCommandsSource from "../app/commands/pluginCommands.ts?raw";
 import { buildCatalog } from "../core/blueprint/catalog";
-import { evaluateGraphLocal } from "../core/blueprint/localEval";
+import { createExactBlueprintEvaluatorV2 } from "../core/blueprint/exactBlueprintBackendV2";
 import { buildFifteenMinDistrictShowcase, getShowcaseBlueprint } from "./fixtures/legacyGraphs";
-import { evaluateV9Node, V9_NODE_KINDS } from "../core/blueprint/v9Eval";
+import { deserializeTomo3DProject } from "../core/projectIO";
 import { acousticsOdeonPlugin, generateConcertHallShell } from "../plugins/acousticsOdeonPlugin";
 import { buildingCodePlugin } from "../plugins/buildingCodePlugin";
 import { mitUnaPlugin } from "../plugins/mitUnaPlugin";
@@ -229,7 +229,7 @@ describe("7 Official Plugins & PluginRegistry", () => {
   });
 });
 
-describe("261 == 261 Catalog Parity & evaluateV9Node / evaluateGraphLocal", () => {
+describe("261 unique catalog kinds and urban node output contracts", () => {
   it("buildCatalog().length === 261", () => expect(buildCatalog().length).toBe(261));
   it("unique catalog kinds === 261", () => expect(new Set(buildCatalog().map((s) => s.kind)).size).toBe(261));
   it("does not include the removed freecad.sync node", () => expect(buildCatalog().map((s) => s.kind)).not.toContain("freecad.sync"));
@@ -237,30 +237,19 @@ describe("261 == 261 Catalog Parity & evaluateV9Node / evaluateGraphLocal", () =
     const kinds = new Set(buildCatalog().map((s) => s.kind));
     for (const k of KINDS) expect(kinds.has(k), k).toBe(true);
   });
-  it("all 4 kinds are in V9_NODE_KINDS", () => {
-    for (const k of KINDS) expect(V9_NODE_KINDS.has(k), k).toBe(true);
-  });
-  it("evaluating all 4 nodes via evaluateV9Node returns non-null outputs", () => {
-    for (const k of KINDS) {
-      const out = evaluateV9Node(k, {});
-      expect(out, k).not.toBeNull();
-      expect(Object.keys(out ?? {}).length).toBeGreaterThan(0);
-    }
-  });
-  it("isochrone node emits a Geometry heatmap output", () => {
-    const out = evaluateV9Node("math.isochrone_walkshed", {});
-    expect(out?.heatmap?.kind).toBe("Geometry");
-    expect(out?.contours?.kind).toBe("CurveList");
-  });
-  it("TOD node emits Geometry geometry and heatmap outputs", () => {
-    const out = evaluateV9Node("solid.tod_district_masterplan", {});
-    expect(out?.geometry?.kind).toBe("Geometry");
-    expect(out?.heatmap?.kind).toBe("Geometry");
-    expect(out?.greenways?.kind).toBe("CurveList");
-  });
-  it("evaluateGraphLocal on buildFifteenMinDistrictShowcase() produces 0 error diagnostics", () => {
-    const res = evaluateGraphLocal(buildFifteenMinDistrictShowcase());
-    expect(res.diagnostics.filter((d) => d.severity === "error")).toHaveLength(0);
+  it("retains explicit isochrone and TOD output pin types",()=>{
+    const specs=buildCatalog();
+    const isochrone=specs.find(x=>x.kind==="math.isochrone_walkshed")!;
+    const tod=specs.find(x=>x.kind==="solid.tod_district_masterplan")!;
+    expect(isochrone.outputs).toEqual(expect.arrayContaining([
+      expect.objectContaining({id:"heatmap",pin_type:"Geometry"}),
+      expect.objectContaining({id:"contours",pin_type:"CurveList"}),
+    ]));
+    expect(tod.outputs).toEqual(expect.arrayContaining([
+      expect.objectContaining({id:"geometry",pin_type:"Geometry"}),
+      expect.objectContaining({id:"heatmap",pin_type:"Geometry"}),
+      expect.objectContaining({id:"greenways",pin_type:"CurveList"}),
+    ]));
   });
 });
 
@@ -272,30 +261,29 @@ describe("16th Showcase ShowcaseFifteenMinDistrict & removed UI wiring", () => {
     expect(direct.name).toBe(routed.name);
     expect(direct.nodes.map((n) => n.kind)).toContain("solid.tod_district_masterplan");
   });
-  it("evaluates via evaluateGraphLocal to at least 2 meshes", () => expect(evaluateGraphLocal(getShowcaseBlueprint("fifteen_min_district")).meshes.length).toBeGreaterThanOrEqual(2));
-  it("emits a TodDistrictMassing mesh", () => {
-    const res = evaluateGraphLocal(getShowcaseBlueprint("fifteen_min_district"));
-    const m = res.meshes.find((x) => x.name === "TodDistrictMassing") ?? res.meshes[0];
-    expect(m).toBeDefined();
-    expect(m?.positions.length).toBeGreaterThan(0);
+  it("opens the archived district graph without inventing exact procedural solids",async()=>{
+    const graph=getShowcaseBlueprint("fifteen_min_district"),loaded=deserializeTomo3DProject(JSON.stringify(graph));
+    expect(loaded.ok).toBe(true);
+    if(!loaded.ok)throw Error(loaded.error);
+    expect(loaded.project.blueprint.wires).toEqual(graph.wires);
+    expect(loaded.project.blueprint.nodes.map(n=>[n.id,n.kind,n.params])).toEqual(graph.nodes.map(n=>[n.id,n.kind,n.params]));
+    // Actual stateless Rust WASM refused this complete graph; don't keep
+    // valid-looking prefixes or create fake heatmap bodies on the frontend.
+    const message="Blueprint node tod_pbr: unsupported exact solid node material.pbr";
+    const evaluate=vi.fn(async (_request:string)=>JSON.stringify({ok:false,error:{code:"blueprintRejected",message}}));
+    const run=createExactBlueprintEvaluatorV2({catalog:async()=>JSON.stringify({
+      "solid.tod_district_masterplan":["geometry","heatmap"],"transform.set_color":["geometry"],"material.pbr":["geometry"],
+    }),evaluate});
+    const result=await run(loaded.project.blueprint);
+    expect(result).toMatchObject({exactBlueprint:{complete:false,pins:[]},meshes:[],curves:[],
+      diagnostics:[{severity:"error",message}]});
+    expect(evaluate).toHaveBeenCalledTimes(1);
+    const [request]=evaluate.mock.calls[0]!;
+    expect(JSON.parse(request)).toMatchObject({graph:loaded.project.blueprint,outputs:[
+      {node:"tod_pbr",port:"geometry",body:"blueprint-preview:1"},
+      {node:"tod_heatmap_pbr",port:"geometry",body:"blueprint-preview:2"},
+    ]});
   });
-  it("emits a WalkshedIsochroneHeatmap mesh", () => {
-    const res = evaluateGraphLocal(getShowcaseBlueprint("fifteen_min_district"));
-    const m = res.meshes.find((x) => x.name === "WalkshedIsochroneHeatmap") ?? res.meshes.find((x) => x.heatmapMeta?.palette === "viridis");
-    expect(m).toBeDefined();
-    expect(m?.positions.length).toBeGreaterThan(0);
-  });
-  it("WalkshedIsochroneHeatmap vertexColors?.length === positions.length", () => {
-    const res = evaluateGraphLocal(getShowcaseBlueprint("fifteen_min_district"));
-    const m = res.meshes.find((x) => x.name === "WalkshedIsochroneHeatmap") ?? res.meshes.find((x) => x.heatmapMeta?.palette === "viridis");
-    expect(m?.vertexColors?.length).toBe(m?.positions.length);
-  });
-  it("WalkshedIsochroneHeatmap heatmapMeta?.palette === viridis", () => {
-    const res = evaluateGraphLocal(getShowcaseBlueprint("fifteen_min_district"));
-    const m = res.meshes.find((x) => x.name === "WalkshedIsochroneHeatmap") ?? res.meshes.find((x) => x.heatmapMeta?.palette === "viridis");
-    expect(m?.heatmapMeta?.palette).toBe("viridis");
-  });
-  it("res.curves.length >= 2 from the greenway preview", () => expect(evaluateGraphLocal(getShowcaseBlueprint("fifteen_min_district")).curves.length).toBeGreaterThanOrEqual(2));
   it("commands source wires WalkshedIsochrone", () => expect(String(rawCommandsSource)).toContain("WalkshedIsochrone"));
   it("commands source wires LandUseEntropy", () => expect(String(rawCommandsSource)).toContain("LandUseEntropy"));
   it("commands source wires TodMasterplan", () => expect(String(rawCommandsSource)).toContain("TodMasterplan"));

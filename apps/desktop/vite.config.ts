@@ -1,4 +1,3 @@
-import { canonicalBoxOptIn } from "./scripts/canonical-box-opt-in";
 import { existsSync, readFileSync } from "node:fs";
 import { resolve } from "node:path";
 import { defineConfig } from "vite";
@@ -36,11 +35,8 @@ function kernelAliases(command: "build" | "serve") {
 export default defineConfig(({command}) => ({
   // A test/developer loopback capability only, even in an opted-in build environment.
   define: {
-    __TOMO_CANONICAL_BOX_OPT_IN__: JSON.stringify(canonicalBoxOptIn(command,process.env)),
-    __NATIVE_3DM_BOX_DEV__: JSON.stringify(command==="serve" && canonical && process.env.VITE_NATIVE_3DM_BOX_DEV==="1"),
     // A packaged build has Session + validated archive readers, never the
     // older stateless authoring or Handles preview capability.
-    __EXACT_STEP__: JSON.stringify(command === "serve" && canonical && process.env.VITE_EXACT_STEP === "1"),
     __EXACT_LIVE_DRAG__: JSON.stringify(command === "serve" && liveDrag),
     __CANONICAL_HANDLES__: JSON.stringify(command === "serve" && handles),
     __CANONICAL_KERNEL__: JSON.stringify(command === "serve" && canonical),

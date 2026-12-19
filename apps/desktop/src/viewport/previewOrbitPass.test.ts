@@ -1,13 +1,18 @@
 import { expect, it } from "vitest";
 import { DoubleSide, MeshStandardMaterial } from "three";
 import { defaultArchProps } from "../rhino/arch";
-import { evaluateGraphLocal } from "../core/blueprint/localEval";
-import { resolveBlueprintBake } from "../core/blueprint/bakeOwnership";
+import type { EvaluationResult } from "../types/blueprint";
+import { resolveBlueprintBake, withPreviewSource } from "../core/blueprint/bakeOwnership";
 import { createPreviewOrbitPass } from "./previewOrbitPass";
 
-const result = structuredClone(evaluateGraphLocal({version:"1",name:"scope",description:"",
-  nodes:[{id:"A",kind:"solid.box",position:[0,0],params:{}}],wires:[]}));
-const mesh = result.meshes[0];
+// This tests the render policy and ownership, not any geometry evaluator.
+const mesh = withPreviewSource({
+  id:"orbit-preview",name:"preview",layer:"Default",color:[214,92,92],
+  positions:[[0,0,0],[1,0,0],[0,1,0]],indices:[0,1,2],edges:[],normals:[[0,0,1],[0,0,1],[0,0,1]],
+  opacity:0.84,roughness:0.55,metalness:0.05,
+}, {nodeId:"A",portId:"geometry",itemIndex:0,automaticCoral:true});
+const result:EvaluationResult = {meshes:[mesh],curves:[],timings:[],diagnostics:[],
+  total_duration_ms:0,freecad_sync_requested:false};
 function material() {
   return new MeshStandardMaterial({transparent:true,opacity:0.84,side:DoubleSide});
 }

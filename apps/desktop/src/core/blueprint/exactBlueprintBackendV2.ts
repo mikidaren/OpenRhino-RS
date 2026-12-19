@@ -40,8 +40,7 @@ export function createExactBlueprintEvaluatorV2(ports:Ports){
     if(graph.nodes.length===0)return blank(start,[],true);
     try{
       const map=await(catalogue??=readCatalogue().catch(e=>{catalogue=undefined;throw e;}));
-      const planned=exactBlueprintPreviewRequestV2(graph,kind=>map.get(kind)??[],0.001,kind=>
-        kind==="output.viewport"||kind==="output.step"||kind==="output.nurbs_brep");
+      const planned=exactBlueprintPreviewRequestV2(graph,kind=>map.get(kind)??[],0.001);
       if(!planned.ok)return blank(start,[{severity:"error",message:planned.error.message}]);
       const result=readExactBlueprintPreviewV2(await ports.evaluate(JSON.stringify(planned.value)),planned.value,projectKernelBodyDisplayV2);
       if(!result.ok)return blank(start,[{severity:"error",message:result.error.message}]);

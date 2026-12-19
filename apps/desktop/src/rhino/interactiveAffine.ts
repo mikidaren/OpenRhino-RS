@@ -1,12 +1,12 @@
 import type { CurveData } from "../types/blueprint";
-import type { TransformMeshLocalOptions } from "../core/geometry/localOps";
+import type { MeshPlacementOptions } from "../core/geometry/meshPlacement";
 import type { SessionStepOutcome } from "./interactive";
 import { mirrorCurve, rotateCurve, scaleCurve, translateCurve } from "./translateCurves";
 
 type Action = NonNullable<SessionStepOutcome["transformAction"]>;
 interface Plan {
   copy: boolean;
-  affine: Omit<TransformMeshLocalOptions, "twistDeg">;
+  affine: MeshPlacementOptions;
   edit: (curve: CurveData) => CurveData;
 }
 

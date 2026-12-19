@@ -1,5 +1,5 @@
 import type { Tomo3DBlockDef, Tomo3DBlockInstance } from "../core/projectIO";
-import { affinePointTransform } from "../core/geometry/localOps";
+import { affinePointTransform } from "../core/geometry/meshPlacement";
 import type { CurveData, TriMeshData } from "../types/blueprint";
 
 type Point = [number, number, number];
