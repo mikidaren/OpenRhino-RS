@@ -2,7 +2,10 @@ import { renderToStaticMarkup } from "react-dom/server";
 import { expect, it, vi } from "vitest";
 import ShortcutsPanel from "./ShortcutsPanel";
 
-vi.mock("../rhino/commands", () => ({ RHINO_COMMAND_CATALOG: [] }));
+vi.mock("../rhino/commands", async importOriginal => ({
+  ...await importOriginal<typeof import("../rhino/commands")>(),
+  RHINO_COMMAND_CATALOG: [],
+}));
 const state = vi.hoisted(() => ({ profile: "rhino" }));
 vi.mock("../rhino/interactionPreference", () => ({ useViewportInteractionProfile: () => state.profile }));
 
