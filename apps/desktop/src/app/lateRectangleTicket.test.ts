@@ -1,4 +1,5 @@
-import {expect,it} from "vitest";
+import {preloadSketchRectangleProjectCodec} from "./sketchRectangleProjectCodec";
+import {beforeAll,expect,it} from "vitest";
 import {DocumentStore} from "./documentStore";
 import {createSketchRectangleDividerEditor} from "./sketchRectangleDividerEdit";
 import {makeRectangleSurface} from "../core/geometry/rectangleSurface";
@@ -88,3 +89,5 @@ it("Open clears authority even for identical mesh identity; a generic valid owne
   expect(store.getSnapshot().sceneMeshes[0]).toBe(source);
   expect(store.getSnapshot().sketchRectangleOwners).toEqual([]);
 });
+
+beforeAll(async()=>{await preloadSketchRectangleProjectCodec();});

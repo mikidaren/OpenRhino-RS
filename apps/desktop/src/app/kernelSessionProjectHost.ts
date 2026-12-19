@@ -1,12 +1,10 @@
-import {createKernelSessionTransport,type KernelSessionCheckpoint,type KernelSessionTransport} from "../api/kernelSession";
+import {createKernelSessionTransport,type KernelSessionCheckpoint} from "../api/kernelSession";
 import {encodeKernelSessionProject} from "../core/kernelSessionProject";
 import {serializeTomo3DProjectStrict,type Tomo3DProjectState,type Tomo3DProjectFile} from "../core/projectIO";
-import type {KernelReadReply} from "./kernelReadProjection";
 
-export type ColdKernelOpen=Readonly<{carrier:KernelSessionTransport;reply:KernelReadReply;token:object}>;
-export function retireColdKernel(open:ColdKernelOpen) {
-  void open.carrier.retire().catch(()=>open.carrier.dispose());
-}
+export { retireColdKernel, type ColdKernelOpen } from "./coldKernelOpen";
+import type { ColdKernelOpen } from "./coldKernelOpen";
+
 export async function stageColdKernel(checkpoint:KernelSessionCheckpoint):Promise<ColdKernelOpen> {
   const saved=structuredClone(checkpoint);
   const carrier=createKernelSessionTransport(saved.documentId);

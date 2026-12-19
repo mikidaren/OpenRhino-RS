@@ -1,6 +1,6 @@
-import { useState } from "react";
+import { useEffect, useState, useSyncExternalStore } from "react";
 import type { CSSProperties } from "react";
-import { RHINO_COMMAND_CATALOG } from "../rhino/commands";
+import { loadRhinoCommandCopy, rhinoCommandCopyReady, RHINO_COMMAND_CATALOG, subscribeRhinoCommandCopy } from "../rhino/commands";
 
 import { t, type AppLanguage } from "../i18n/index";
 import { useViewportInteractionProfile } from "../rhino/interactionPreference";
@@ -60,6 +60,8 @@ const KEYBOARD_SHORTCUTS: [string, string][] = [
 ];
 
 export default function ShortcutsPanel({ lang = "en" }: { lang?: AppLanguage }) {
+  useSyncExternalStore(subscribeRhinoCommandCopy, rhinoCommandCopyReady, () => false);
+  useEffect(() => { void loadRhinoCommandCopy().catch(() => {}); }, []);
   const profile = useViewportInteractionProfile();
   const zh = lang === "zh-CN";
   const profileName = profile === "sketchup" ? "SketchUp" : "Rhino";

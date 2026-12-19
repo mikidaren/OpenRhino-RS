@@ -23,7 +23,7 @@ import type { CPlaneState } from "../viewport/cplane";
 import { createKernelSessionV2Client } from "../api/kernelSessionV2";
 import { createExactAuthoringV2, type ExactAuthoringLeaseV2, type ExactPreviewLeaseV2 } from "./exactAuthoringV2";
 import { projectKernelReadReplyV2, type KernelReadProjectionV2 } from "./kernelReadProjectionV2";
-import { prepareKernelSessionDownloadV2,stageColdKernelV2,type ColdKernelOpenV2 } from "./kernelSessionProjectHostV2";
+import type { ColdKernelOpenV2 } from "./kernelSessionProjectHostV2";
 import type { Tomo3DProjectState } from "../core/projectIO";
 
 const CHORD_TOLERANCE = 0.001;
@@ -114,7 +114,10 @@ export function createExactAppSessionV2(
       return result.output;
     };
     const result=await controller.stageOpen(
-      ()=>stageColdKernelV2(text,port,{documentId:id,chordTolerance:CHORD_TOLERANCE,current:stillCurrent}),
+      async ()=>{
+        const {stageColdKernelV2}=await import("./kernelSessionProjectHostV2");
+        return stageColdKernelV2(text,port,{documentId:id,chordTolerance:CHORD_TOLERANCE,current:stillCurrent});
+      },
       (candidate,lease)=>{
         if(!stillCurrent() || !install(candidate,lease))return false;
         binding=bind(id,candidate.token);
@@ -130,8 +133,10 @@ export function createExactAppSessionV2(
   async function checkpoint(readMetadata:()=>Tomo3DProjectState) {
     const owner=active(),lease=current();
     if(!owner||!lease)throw Error("Exact project is unavailable or pending.");
-    const result=await owner.controller.checkpoint(lease,(pinned,stillCurrent,port)=>
-      prepareKernelSessionDownloadV2(port,pinned,readMetadata,stillCurrent));
+    const result=await owner.controller.checkpoint(lease,async(pinned,stillCurrent,port)=>{
+      const {prepareKernelSessionDownloadV2}=await import("./kernelSessionProjectHostV2");
+      return prepareKernelSessionDownloadV2(port,pinned,readMetadata,stillCurrent);
+    });
     if(result.kind!=="checkpoint"||!result.prepared.current())throw Error("Exact checkpoint was not prepared.");
     return result.prepared.text;
   }
@@ -477,9 +482,10 @@ export async function importExactAppSkpV2(operation:ExactAppSession,file:File,id
   const live=()=>!signal.aborted&&current()&&operation.active()===before&&operation.current()?.revision===expected?.revision;
   let command:unknown;
   try{
-    const {invoke}=await import("@tauri-apps/api/core"),bytes=Array.from(new Uint8Array(await file.arrayBuffer()));
+    const {prepareNativeSkpV2}=await import("../api/nativeSkpV2");
+    const bytes=Array.from(new Uint8Array(await file.arrayBuffer()));
     if(!live())return true;
-    command=await invoke("cad_prepare_skp_v2",{bytes,bodyId:id});
+    command=await prepareNativeSkpV2(bytes,id);
   }catch(e){
     if(!live())return true;
     // The mesh format remains available in an ordinary document but cannot

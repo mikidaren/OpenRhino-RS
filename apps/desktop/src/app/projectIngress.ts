@@ -1,0 +1,225 @@
+import type { ChangeEvent } from "react";
+import type { CurveData, TriMeshData } from "../types/blueprint";
+import { readOpenFile, type OpenProjectPayload, type OpenTicket } from "./projectOpen";
+import type { FileNotice } from "./projectPersistence";
+
+export type ApplyProject = (ticket:OpenTicket,payload:OpenProjectPayload,sourceName?:string,creating?:boolean,v2Archive?:string)=>Promise<boolean>;
+type CadGeometry = {meshes:TriMeshData[];curves:CurveData[]};
+type ProjectIngress = {
+  beginOpen:()=>OpenTicket; beginDocumentIntent:()=>OpenTicket; applyTomo3DProject:ApplyProject;
+  importGrasshopperFile:(file:File,ticket?:OpenTicket)=>Promise<boolean>;
+  importReferenceImage:(file:File)=>Promise<void>;
+  importStep:(file:File)=>Promise<unknown>; importNativeRhino:(file:File,current:()=>boolean)=>Promise<unknown>;
+  captureNativeRhino:()=>()=>boolean;
+  openCadFile:(file:File)=>Promise<void>; openSkpFile:(file:File)=>Promise<void>;
+  handleImportedGeometry:(result:CadGeometry,name:string)=>void;
+  tomo3dmLabel:string; log:FileNotice; setStatus:(status:string)=>void;
+};
+export function createProjectIngress({
+  beginOpen,beginDocumentIntent,applyTomo3DProject,importGrasshopperFile,importReferenceImage,
+  importStep,importNativeRhino,captureNativeRhino,openCadFile,openSkpFile,handleImportedGeometry,tomo3dmLabel,log,setStatus,
+}:ProjectIngress) {
+  // Only a recognized native header claims the file. TOMO stays on its original route.
+  async function tryNative3dm(file:File):Promise<boolean>{
+    if(!/\.3dm$/i.test(file.name))return false;
+    const current=captureNativeRhino();
+    try{
+      const prefix=await file.slice(0,40).arrayBuffer();
+      const header=new TextDecoder().decode(prefix.slice(0,32));
+      if(!header.startsWith("3D Geometry File Format")||(header==="3D Geometry File Format       60"&&prefix.byteLength>=40&&new DataView(prefix).getUint32(32,true)===6))return false;
+      if(current())await importNativeRhino(file,current);
+    }catch{if(current())log("error",`Import: failed to read ${file.name}.`);}
+    return true;
+  }
+
+  // Return false only for plain non-project JSON in the shared importer.
+  async function routeProjectFile(ticket: OpenTicket, file: File, allowCad = false) {
+    if (/\.json$/i.test(file.name) && file.size<=64*1024*1024) {
+      const body=await file.text().catch(()=>"");
+      if(!ticket.current())return true;
+      let decode:typeof import("./kernelSessionProjectHostV2").decodeKernelSessionProjectV2;
+      try {
+        ({decodeKernelSessionProjectV2:decode}=await import("./kernelSessionProjectHostV2"));
+      } catch {
+        if(ticket.current())log("error","Open: the Rust project decoder could not load.");
+        return true;
+      }
+      if(!ticket.current())return true;
+      const decoded=decode(body);
+      if(decoded.kind==="error"){log("error","Open: "+decoded.message);return true;}
+      if(decoded.kind==="session") {
+        await applyTomo3DProject(ticket,{kind:"legacy",project:decoded.archive.projectMetadata},file.name,false,body);
+        return true;
+      }
+    }
+    const read = await readOpenFile(ticket, file, allowCad);
+    if (!ticket.current() || read.kind === "superseded") return true;
+    if (read.kind === "error") {
+      log("error", `Open: ${read.message}`);
+      setStatus(`Open failed: ${read.message}`);
+      return true;
+    }
+    if (read.kind === "cad") return false;
+    await applyTomo3DProject(ticket, read.payload, file.name);
+    return true;
+  }
+
+  async function onImportFile(e: ChangeEvent<HTMLInputElement>) {
+      const file = e.target.files?.[0];
+      e.target.value = "";
+      if (!file) return;
+      if (/\.(jpe?g|png)$/i.test(file.name)) {
+        await importReferenceImage(file);
+        return;
+      }
+      /* Q-23B: Grasshopper files picked through the shared Import picker
+         load into the Blueprint editor instead of the CAD importer. */
+      if (/\.(gh|ghx)$/i.test(file.name)) {
+        await importGrasshopperFile(file);
+        return;
+      }
+      /* Q-16B: a project file picked through the shared Import picker
+         (File > Open routes here) restores the full document. Plain .json
+         that is not a project (e.g. glTF) falls through to CAD import. */
+      const ticket = /\.json$/i.test(file.name) ? beginOpen() : undefined;
+      if (ticket && await routeProjectFile(ticket, file, true)) return;
+      if (/\.(step|stp)$/i.test(file.name)){await importStep(file);return;}
+      /* Wave C-1I: native CAD files open the layer picker dialog. */
+      if (/\.(dxf|dwg)$/i.test(file.name)) {
+        await openCadFile(file);
+        return;
+      }
+      /* Wave SKP-4: SketchUp files import straight into the scene. */
+      if (/\.skp$/i.test(file.name)) {
+        await openSkpFile(file);
+        return;
+      }
+      try {
+        if (/\.3dm$/i.test(file.name) && await tryNative3dm(file)) return;
+        const bytes = new Uint8Array(await file.arrayBuffer());
+        if (ticket && !ticket.unchanged()) return;
+        let result: { meshes: TriMeshData[]; curves: CurveData[] };
+        try {
+          const { importCadFileBytes } = await import("../core/geometry/cadIoImport");
+          if (ticket && !ticket.unchanged()) return;
+          result = importCadFileBytes(file.name, bytes);
+        } catch (err) {
+          if (ticket && !ticket.current()) return;
+          if (/\.(step|stp|iges|igs)$/i.test(file.name)) {
+            log(
+              "error",
+              `Import: could not parse ${file.name} in the browser preview. For STEP, import a single file into a writable exact project. IGES needs the desktop app.`,
+            );
+          } else {
+            log(
+              "error",
+              `Import: ${err instanceof Error ? err.message : `failed to parse ${file.name}.`}`,
+            );
+          }
+          return;
+        }
+        if (result.meshes.length === 0 && result.curves.length === 0) {
+          log(
+            "error",
+            `Import: no geometry found in ${file.name}. Supported browser formats: .obj/.stl/.ply/.dxf/.gltf/.glb/.svg/.off/.3dm [Rhino: Line, Polyline, Mesh only / 直线、折线、网格；${tomo3dmLabel}] (STEP uses the exact kernel; IGES needs the desktop app).`,
+          );
+          return;
+        }
+        const stem = file.name.replace(/\.[^.]*$/, "");
+        for (const mesh of result.meshes) {
+          if (!mesh.name) mesh.name = stem || "imported";
+        }
+        handleImportedGeometry(result, file.name);
+      } catch {
+        if (ticket && !ticket.current()) return;
+        log("error", `Import: failed to read ${file.name}.`);
+      }
+  }
+
+  /* Q-10B: CAD files dropped onto the 3D viewport — routed through the same
+     lazy cadIoImport parser as the file-upload handler above. */
+  async function onImportDroppedFiles(files: File[], originalCount?: number) {
+      const dropped = files ?? [];
+      if (dropped.length === 0) return; if(dropped.length===1&&/\.(step|stp)$/i.test(dropped[0].name)){await importStep(dropped[0]);return;}
+      const ticket = dropped.some(file => /\.json$/i.test(file.name)) ? beginOpen() : undefined;
+      const hasGh = dropped.some(file => /\.(gh|ghx)$/i.test(file.name));
+      const batchIntent = ticket ?? (hasGh ? beginDocumentIntent() : undefined);
+      if (hasGh && dropped.length === 1) {
+        await importGrasshopperFile(dropped[0]!, batchIntent);
+        return;
+      }
+      if (dropped.length === 1 && (originalCount ?? 1) === 1 &&
+          /\.3dm$/i.test(dropped[0].name) && await tryNative3dm(dropped[0])) return;
+      let importCadFileBytes: typeof import("../core/geometry/cadIoImport").importCadFileBytes;
+      try {
+        ({ importCadFileBytes } = await import("../core/geometry/cadIoImport"));
+      } catch {
+        if (batchIntent && !batchIntent.current()) return;
+        log("error", "Import: CAD importer failed to load.");
+        return;
+      }
+      if (hasGh && batchIntent && !batchIntent.unchanged()) return;
+      for (const file of dropped) {
+        if (batchIntent && !batchIntent.current()) return;
+        try {
+          if (/\.3dm$/i.test(file.name) && await tryNative3dm(file)) continue;
+          if (/\.(jpe?g|png)$/i.test(file.name)) {
+            await importReferenceImage(file);
+            continue;
+          }
+          /* Q-23B: dropped Grasshopper files load into the Blueprint editor. */
+          if (/\.(gh|ghx)$/i.test(file.name)) {
+            await importGrasshopperFile(file, batchIntent);
+            continue;
+          }
+          /* Wave C-1I: native CAD files open the layer picker dialog. */
+          if (/\.(dxf|dwg)$/i.test(file.name)) {
+            await openCadFile(file);
+            continue;
+          }
+          /* Wave SKP-4: dropped SketchUp files import straight into the scene. */
+          if (/\.skp$/i.test(file.name)) {
+            await openSkpFile(file);
+            continue;
+          }
+          /* Q-16B: dropped project files restore the full document. */
+          if (ticket && /\.json$/i.test(file.name) && await routeProjectFile(ticket, file, true)) continue;
+          const bytes = new Uint8Array(await file.arrayBuffer());
+          if (batchIntent && !batchIntent.current()) return;
+          const result = importCadFileBytes(file.name, bytes);
+          if (result.meshes.length === 0 && result.curves.length === 0) {
+            log(
+              "error",
+              `Import: no geometry found in dropped file ${file.name}. Supported formats: .obj/.stl/.ply/.dxf/.gltf/.glb/.svg/.off/.3dm [${tomo3dmLabel}].`,
+            );
+            continue;
+          }
+          const stem = file.name.replace(/\.[^.]*$/, "");
+          for (const mesh of result.meshes) {
+            if (!mesh.name) mesh.name = stem || "imported";
+          }
+          handleImportedGeometry(result, file.name);
+        } catch (err) {
+          if (batchIntent && !batchIntent.current()) return;
+          log(
+            "error",
+            `Import: ${err instanceof Error ? err.message : `failed to parse dropped file ${file.name}.`}`,
+          );
+        }
+      }
+  }
+
+  async function onOpenProjectFile(e:ChangeEvent<HTMLInputElement>) {
+      const file = e.target.files?.[0];
+      e.target.value = "";
+      if (!file) return;
+      /* Q-23B: a Grasshopper file picked here loads into the Blueprint editor. */
+      if (/\.(gh|ghx)$/i.test(file.name)) {
+        await importGrasshopperFile(file);
+        return;
+      }
+      await routeProjectFile(beginOpen(), file);
+  }
+
+  return {onImportFile,onImportDroppedFiles,onOpenProjectFile};
+}

@@ -1,3 +1,7 @@
+// @ts-expect-error -- Vite ?raw import
+import softCreaseArchiveSource from "../core/geometry/subdSoftCrease.ts?raw";
+// @ts-expect-error -- Vite ?raw import
+import nativeSubDEditSource from "../app/nativeSubDEdit.ts?raw";
 import { describe, expect, it } from "vitest";
 import ts from "typescript";
 import { retiredBlueprintTree } from "./retiredBlueprintImports";
@@ -158,6 +162,13 @@ describe("TOMO3D Architecture Surgery Wave 1 budgets", () => {
   it("keeps useSubDEdgeFilter.tsx free of static value imports from subdEdgeFilter", () => {
     const imports = staticValueImports(useSubDEdgeFilterSource);
     expect(imports, "useSubDEdgeFilter.tsx must not statically value-import ./subdEdgeFilter").not.toContain("./subdEdgeFilter");
+  });
+
+  it("keeps SoftCrease authoring cold and archive validation dependency-free", () => {
+    expect(staticValueImports(softCreaseArchiveSource)).toEqual([]);
+    expect(softCreaseArchiveSource).not.toMatch(/setSubDSoftCrease|softStep|refineSoftCreases/);
+    expect(staticValueImports(nativeSubDEditSource)).not.toContain("../core/geometry/subdSoftCreaseEdit");
+    expect(nativeSubDEditSource).toContain('await import("../core/geometry/subdSoftCreaseEdit")');
   });
 
   it("keeps subdKey.ts and decoupled leaf modules free of static value imports from subd.ts", () => {

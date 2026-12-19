@@ -2,6 +2,7 @@ import { useEffect, useId, useLayoutEffect, useMemo, useRef, useState } from "re
 import type { CSSProperties, ReactNode } from "react";
 import { Check, ChevronDown, ChevronUp, History, Terminal, Trash2, X } from "lucide-react";
 import { ImportWarnings } from "./ImportWarnings";
+import { useRhinoCommandCopy } from "./commandCopyPresentation";
 import type { CommandLogEntry, InteractiveSessionState } from "../types/blueprint";
 import {
   findCommandSpec,
@@ -275,6 +276,7 @@ export default function CommandBar({
 
   const showSuggestions =
     !dismissed && firstToken.length > 0 && suggestions.length > 0 && !/\s/.test(value.trim());
+  useRhinoCommandCopy(showSuggestions || Boolean(activePrompt));
   const safeHighlight =
     highlight >= suggestions.length ? suggestions.length - 1 : highlight;
 

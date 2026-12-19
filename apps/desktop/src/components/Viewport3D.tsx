@@ -1,5 +1,18 @@
 import { KernelReadDisplay, type KernelViewportBinding, type KernelViewportV2Binding } from "../viewport/kernelReadDisplay";
-import { viewportHudStats } from "../viewport/viewportHudStats";
+import { buildGumballExtrudeGhost, clearExtrudeGhost, gumballSelectionKey, mountViewportGumball, syncGumballGeometry } from "../viewport/viewportGumballController";
+import { pickKernelAt, publishMarqueeSelection } from "../viewport/viewportPickController";
+import { ViewportHeatmapLegend } from "./ViewportHeatmapLegend";
+import { ViewportWholeObjectPaintCue } from "./ViewportWholeObjectPaintCue";
+import { ViewportGroupEditCue } from "./ViewportGroupEditCue";
+import { ViewportCadReferenceCue } from "./ViewportCadReferenceCue";
+import { ViewportPaneTabs } from "./ViewportPaneTabs";
+import { ViewportPointHud } from "./ViewportPointHud";
+import { ViewportGumballNumericHud } from "./ViewportGumballNumericHud";
+import { ViewportGumballFeedback } from "./ViewportGumballFeedback";
+import { ViewportClippingHud } from "./ViewportClippingHud";
+import { ViewportChrome } from "./ViewportChrome";
+import { ViewportDropOverlay } from "./ViewportDropOverlay";
+import { useViewportFileDrop } from "./useViewportFileDrop";
 import { committedWorldFitBounds } from "../viewport/committedWorldFitBounds";
 import { buildKernelViewportResidentV2 } from "../app/kernelViewportV2";
 import { isPlatformFunctionKey } from "../app/platformKeys";
@@ -13,8 +26,7 @@ import { PointerOwner } from "../viewport/pointerOwner";
 import { isCurrentViewportGesture, subscribeViewportInteractionTransition, viewportInteractionGeneration, viewportInteractionProfile } from "../rhino/interactionPreference";
 import { createWorkspaceGroupClickSeries } from "../rhino/workspaceInteractionDraft";
 import { faceCopyOffset, isFaceCopyGrip, type FaceCopyGripLease } from "../viewport/faceCopyGrip";
-import { surfaceExtrudeAxisMask, type SurfaceExtrudeAxis, type SurfaceExtrudeHost, type SurfaceExtrudeLease } from "../viewport/surfaceExtrude";
-import { singleExtrudeProfile } from "../app/rhino/ordinaryCurveEdits";
+import { type SurfaceExtrudeHost, type SurfaceExtrudeLease } from "../viewport/surfaceExtrude";
 import { canSketchPullReplace } from "../viewport/sketchKeys";
 import { createRectangleRegionPickReceipts } from "../viewport/rectangleRegionPickReceipt";
 import { pickRectanglePencilRim } from "../viewport/rectanglePencilRim";
@@ -33,11 +45,9 @@ import { ExactMeshPass } from "../viewport/exactMeshPass";
 import { MultiViewModel } from "../viewport/multiViewModel";
 import { createReferencePlanes, referenceBox } from "../viewport/referencePlanes";
 import type { ReferenceImage } from "../core/referenceImage";
-import { useEffect, useLayoutEffect, useMemo, useRef, useState, type DragEvent as ReactDragEvent, type MutableRefObject } from "react";
+import { useEffect, useLayoutEffect, useMemo, useRef, useState, type MutableRefObject } from "react";
 import * as THREE from "three";
-import { ViewportTools } from "./ViewportTools";
 import { isSoftwareRenderer } from "../viewport/softwareRenderer";
-import { ChevronDown, FileUp, MousePointer2 } from "lucide-react";
 import type {
   ArchObjectProps,
   CameraPreset,
@@ -46,7 +56,6 @@ import type {
   EvaluationResult,
   GumballMode,
   GumballTransformDelta,
-  HeatmapMetadata,
   InteractivePreview,
   InteractiveSessionState, InteractiveViewportPointSource,
   ModelingAids,
@@ -62,11 +71,8 @@ import { DEFAULT_RHINO_OPTIONS, extractCoplanarFaceRegion } from "../rhino/arch"
 import {
   CAMERA_PRESETS,
   
-  DISPLAY_MODES,
-  FOUR_POS,
   FOUR_PRESETS,
   LIGHT_BACKDROP_MODES,
-  PRESET_LABEL,
   disposeObject,
   finiteOr,
   parseColorSafe
@@ -82,15 +88,15 @@ import {
 import {
   
   
-  computeInteractivePoint as computeInteractivePointCore, pointerOrtho, commandDrawingFrame,
-  findOsnapHit as findOsnapHitCore,OSNAP_ORDER,osnapFilterEnabled,
+  computeInteractivePoint as computeInteractivePointCore, pointerOrtho,
+  OSNAP_ORDER,osnapFilterEnabled,
   paneRectForLayout,
   projectToContainer
 } from "../viewport/osnap";
 import { pickFacePlane } from "../viewport/pickFacePlane";
 import {PackedMixedCadHost,type MixedCadHostAuthority} from "../viewport/packedMixedCadHost";
 import type {PackedMixedDxfReceipt} from "../cad/packedMixedDxfReceipt";
-import { PackedCadSnapLifecycle,PREPARING_PACKED_CAD_SNAP,type PackedCadSnapScope } from "../viewport/packedCadSnapLifecycle";
+import { PackedCadSnapLifecycle,type PackedCadSnapScope } from "../viewport/packedCadSnapLifecycle";
 import type { PackedViewportCadLease } from "../viewport/packedCadViewportProof";
 import type { PackedSnapLease } from "../viewport/packedEndMidSnap";
 import type { PaneRect, SnapCandidate, SnapSegment } from "../viewport/osnap";
@@ -102,22 +108,17 @@ import {
 } from "../viewport/gumball";
 import type { GumballSnapshot } from "../viewport/gumball";
 import {
-  RhinoGumball,
   buildGumballNumericTransform,
   parseGumballNumericExpression
 } from "../viewport/rhinoGumball";
 import type {
-  RhinoGumballDragResult,
+  RhinoGumball, RhinoGumballDragResult,
   RhinoGumballHandleInfo
 } from "../viewport/rhinoGumball";
 import { useGumballSettings, resetGumballPivot } from "../viewport/gumballSettings";
-import { objectFrame } from "../viewport/gumballFrame";
-import { extrudeCurveLocal } from "../core/geometry/localOps";
 import {
   
   selectionUpdater,
-  resolveHeatmapMeta,
-  resolveVertexColors
 } from "../viewport/materials";
 import {
   syncModelGeometry,
@@ -217,22 +218,10 @@ import {
 } from "../viewport/controlPoints";
 import type { ClippingPlaneConfig, ControlPointHandle } from "../viewport/controlPoints";
 import type { ClippingSectionState } from "../viewport/rhino8";
-import {
-  MAX_SMART_POINTS,
-  SMART_TRACK_CYAN_HEX,
-  SMART_TRACK_DWELL_MS,
-  SMART_TRACK_WHITE_HEX,
-  SmartPointDwellTracker,
-  registerSmartPoint,
-  resolveSmartTrackPoint,
-  smartPointKeyFor,
-  smartTrackGuideSegmentPositions,
-  smartTrackHudLabel
-} from "../viewport/smartTrack";
-import type { SmartPoint, SmartTrackSnapResult } from "../viewport/smartTrack";
+import { createViewportSmartTrack } from "../viewport/viewportSmartTrack";
+import { queryViewportOsnap } from "../viewport/viewportOsnapQuery";
 import {
   bakeProceduralStudioEnvironment,
-  isSupportedCadFilename,
   shouldUseStudioEnvironment
 } from "../viewport/studioEnv";
 import type { SelectionFilterState } from "./SelectionFilterBar";
@@ -588,7 +577,6 @@ export default function Viewport3D({
   const referencePlanesRef = useRef<ReturnType<typeof createReferencePlanes> | null>(null);
   /* Q-10B: baked procedural Studio PMREM texture (disposed on unmount). */
   const studioEnvTextureRef = useRef<THREE.Texture | null>(null);
-  const cadDragCounterRef = useRef(0);
   const [exactMeshPass]=useState(()=>new ExactMeshPass());
   const [curveDisplay] = useState(() => new CurveDisplayPrefix());
   function updateCadPilotScene(slot:CadPilotSlot) {
@@ -727,7 +715,6 @@ export default function Viewport3D({
   clippingSectionsRef.current = clippingSections;
 
   /* Q-10B: frosted CAD drop-zone overlay visibility while dragging files. */
-  const [cadDragOver, setCadDragOver] = useState(false);
   const [activePane, setActivePane] = useState<CameraPreset>(cameraPreset);
   const marqueeOverlayRef = useRef<HTMLDivElement | null>(null);
   const [cutStatus,setCutStatus] = useState<{distance:number;ready:boolean}|null>(null);
@@ -751,8 +738,6 @@ export default function Viewport3D({
     ? null
     : requestedInteractivePreview;
   const [pushPullUi, setPushPullUi] = useState<{ distance: number; x: number; y: number; label?: string } | null>(null);
-  /* Q-25B: heatmap legend dismissed per current heatmap title. */
-  const [dismissedHeatmapTitle, setDismissedHeatmapTitle] = useState<string | null>(null);
   /* Q-11B: Rhino 9 Gumball click-to-type inline numeric input popover,
      opened by a <4px click on a move/rotate/scale/extrude handle. */
   const [gumballNumeric, setGumballNumeric] = useState<{
@@ -777,37 +762,14 @@ export default function Viewport3D({
       el.select();
     }
   }, [gumballNumeric]);
-  /* Rhino 9 viewport title dropdown: anchored at the top-left title pill
-     ("title") or above the bottom-left active-mode badge ("badge"). */
-  const [titleMenuAnchor, setTitleMenuAnchor] = useState<"title" | "badge" | null>(null);
-  const titleMenuRef = useRef<HTMLDivElement | null>(null);
-  const badgeMenuRef = useRef<HTMLDivElement | null>(null);
-  useEffect(() => {
-    if (!titleMenuAnchor) return;
-    const onPointerDown = (event: PointerEvent) => {
-      const target = event.target as Node | null;
-      if (!target) return;
-      if (titleMenuRef.current?.contains(target) || badgeMenuRef.current?.contains(target)) return;
-      setTitleMenuAnchor(null);
-    };
-    const onKeyDown = (event: KeyboardEvent) => {
-      if (event.key === "Escape") setTitleMenuAnchor(null);
-    };
-    document.addEventListener("pointerdown", onPointerDown);
-    document.addEventListener("keydown", onKeyDown);
-    return () => {
-      document.removeEventListener("pointerdown", onPointerDown);
-      document.removeEventListener("keydown", onKeyDown);
-    };
-  }, [titleMenuAnchor]);
 
   /* Q-9B: toggling SmartTrack off or ending the command clears points. */
   useEffect(() => {
-    if (!smartTrackOn) clearSmartTrackPoints();
+    if (!smartTrackOn) smartTrack.clearPoints();
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [smartTrackOn]);
   useEffect(() => {
-    if (!interactiveSession) clearSmartTrackPoints();
+    if (!interactiveSession) smartTrack.clearPoints();
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [interactiveSession]);
 
@@ -1079,17 +1041,22 @@ export default function Viewport3D({
     setGumballCopyUi(value);
   }
   const lastCursorRef = useRef<{ time: number; key: string }>({ time: 0, key: "" });
-  /* Q-9B: live SmartTrack state (points, dwell tracker, dwell timer). */
   const smartTrackEnabledRef = useRef(smartTrackOn);
   smartTrackEnabledRef.current = smartTrackOn;
-  const smartPointsRef = useRef<SmartPoint[]>([]);
-  const smartTrackDwellRef = useRef<SmartPointDwellTracker | null>(null);
-  if (smartTrackDwellRef.current === null) {
-    smartTrackDwellRef.current = new SmartPointDwellTracker(SMART_TRACK_DWELL_MS);
-  }
-  const smartTrackTimerRef = useRef<number | null>(null);
-  const smartTrackWinRef = useRef<SmartTrackSnapResult | null>(null);
-  const smartTrackSeqRef = useRef(0);
+  const smartTrackRef = useRef<ReturnType<typeof createViewportSmartTrack> | null>(null);
+  const smartTrack = smartTrackRef.current ??= createViewportSmartTrack({
+    enabled: () => smartTrackEnabledRef.current,
+    session: () => sessionRef.current,
+    aids: () => aidsRef.current,
+    lastHover: () => lastHoverPickRef.current,
+    activePane: () => activePaneRef.current,
+    pane: preset => panesRef.current.get(preset),
+    overlay: () => smartTrackGroupRef.current,
+    showHud: setSmartTrackHud,
+    now: () => performance.now(),
+    schedule: (work, delay) => window.setTimeout(work, delay),
+    cancelScheduled: timer => window.clearTimeout(timer),
+  });
   const prevFitSignalRef = useRef(0);
   const prevFitSelectedSignalRef = useRef(0);
   /* Wave P: last applied NamedView restore seq (-1 = none applied yet). */
@@ -1507,203 +1474,13 @@ export default function Viewport3D({
   /* Interactive Osnap + Ortho + height picking (solvers: viewport/osnap) */
   /* ---------------------------------------------------------------- */
   function findOsnapHit(clientX: number, clientY: number, preset: CameraPreset,
-    facePoints?: SnapCandidate[], certify=false): SnapHit | null {
-    const picked = sessionRef.current?.pickedPoints;
-    const prevPoint =
-      picked && picked.length > 0 ? picked[picked.length - 1] : null;
-    return findOsnapHitCore(clientX, clientY, preset, {
-      aids: aidsRef.current,
-      options: optionsRef.current,
-      layout: layoutRef.current,
-      panes: panesRef.current,
-      canvasWrapEl: canvasWrapRef.current,
-      snapCandidates: facePoints ?? snapCandidatesRef.current,
-      snapSegments: facePoints ? [] : snapSegmentsRef.current,
-      certifyNear: certify && !facePoints
-        ? (segment,point,t)=>certifyPencilEdge(segment,point,t,preset) : undefined,
-      prevPoint,
-    });
-  }
-
-  /* ---------------------------------------------------------------- */
-  /* Q-9B: live SmartTrack points, dwell/Ctrl registration, 3D guides  */
-  /* ---------------------------------------------------------------- */
-  function clearSmartTrackTimer() {
-    if (smartTrackTimerRef.current !== null) {
-      window.clearTimeout(smartTrackTimerRef.current);
-      smartTrackTimerRef.current = null;
-    }
-  }
-
-  /* Esc / command end / toggle-off: drop every SmartPoint + overlay. */
-  function clearSmartTrackPoints() {
-    clearSmartTrackTimer();
-    smartTrackDwellRef.current?.reset();
-    smartPointsRef.current = [];
-    smartTrackWinRef.current = null;
-    const group = smartTrackGroupRef.current;
-    if (group) {
-      while (group.children.length > 0) {
-        const child = group.children[0];
-        group.remove(child);
-        disposeObject(child);
-      }
-    }
-    setSmartTrackHud(null);
-  }
-
-  function smartPointKindForSnap(kind: SnapHit["kind"]): SmartPoint["kind"] {
-    switch (kind) {
-      case "End":
-        return "end";
-      case "Mid":
-        return "mid";
-      case "Cen":
-        return "center";
-      case "Quad":
-        return "quad";
-      case "Near":
-        return "near";
-      case "Grid":
-        return "grid";
-      default:
-        return "point";
-    }
-  }
-
-  function registerSmartPointLocal(
-    point: [number, number, number],
-    kind?: SmartPoint["kind"],
-  ): SmartPoint[] {
-    smartTrackSeqRef.current += 1;
-    const sp: SmartPoint = {
-      id: `st-${smartPointKeyFor(point)}-${kind ?? "point"}`,
-      point: [point[0], point[1], point[2]],
-      kind,
-    };
-    smartPointsRef.current = registerSmartPoint(smartPointsRef.current, sp, MAX_SMART_POINTS);
-    return smartPointsRef.current;
-  }
-
-  /* Hovered OSnap candidate: register after ~350ms of continuous dwell.
-     The timer re-checks the cached hover pick so a stationary cursor
-     registers even when no further pointermove events arrive. */
-  function noteSmartTrackCandidate(snap: SnapHit) {
-    const tracker = smartTrackDwellRef.current;
-    if (!tracker) return;
-    const kind = smartPointKindForSnap(snap.kind);
-    const candidate: SmartPoint = {
-      id: `st-${smartPointKeyFor(snap.point)}-${kind}`,
-      point: [snap.point[0], snap.point[1], snap.point[2]],
-      kind,
-    };
-    const now = performance.now();
-    const registered = tracker.consider(candidate, now);
-    if (registered) {
-      clearSmartTrackTimer();
-      registerSmartPointLocal([registered.point[0], registered.point[1], registered.point[2]], registered.kind);
-      renderSmartTrackOverlay(smartTrackWinRef.current, activePaneRef.current);
-      return;
-    }
-    clearSmartTrackTimer();
-    const since = tracker.pendingSince;
-    if (since === null) return;
-    const delay = Math.max(0, SMART_TRACK_DWELL_MS - (now - since)) + 1;
-    smartTrackTimerRef.current = window.setTimeout(() => {
-      smartTrackTimerRef.current = null;
-      if (!smartTrackEnabledRef.current || !sessionRef.current) return;
-      const last = lastHoverPickRef.current;
-      if (!last?.snap || last.aids !== aidsRef.current || last.session !== sessionRef.current) return;
-      const lastKind = smartPointKindForSnap(last.snap.kind);
-      const reg = tracker.consider(
-        {
-          id: `st-${smartPointKeyFor(last.snap.point)}-${lastKind}`,
-          point: [last.snap.point[0], last.snap.point[1], last.snap.point[2]],
-          kind: lastKind,
-        },
-        performance.now(),
-      );
-      if (reg) {
-        registerSmartPointLocal([reg.point[0], reg.point[1], reg.point[2]], reg.kind);
-        renderSmartTrackOverlay(smartTrackWinRef.current, activePaneRef.current);
-      }
-    }, delay);
-  }
-
-  function renderSmartTrackOverlay(win: SmartTrackSnapResult | null, preset: CameraPreset) {
-    const group = smartTrackGroupRef.current;
-    if (!group) return;
-    while (group.children.length > 0) {
-      const child = group.children[0];
-      group.remove(child);
-      disposeObject(child);
-    }
-    if (!smartTrackEnabledRef.current) return;
-    const points = smartPointsRef.current;
-    if (points.length === 0 && !win?.snapped) return;
-    const pane = panesRef.current.get(preset);
-    const camPos = pane?.camera.position ?? null;
-    /* Glowing white/cyan ring markers at the active SmartPoints. */
-    points.forEach((sp, idx) => {
-      const center = new THREE.Vector3(sp.point[0], sp.point[1], sp.point[2]);
-      const dist = camPos ? camPos.distanceTo(center) : 100;
-      const radius = THREE.MathUtils.clamp(dist * 0.02, 0.15, 2.5);
-      const ring = new THREE.Mesh(
-        new THREE.RingGeometry(radius * 0.72, radius, 40),
-        new THREE.MeshBasicMaterial({
-          color: idx % 2 === 0 ? SMART_TRACK_CYAN_HEX : SMART_TRACK_WHITE_HEX,
-          transparent: true,
-          opacity: 0.95,
-          depthTest: false,
-          side: THREE.DoubleSide,
-        }),
-      );
-      ring.name = `smarttrack_ring_${idx}`;
-      ring.position.copy(center);
-      if (camPos) ring.lookAt(camPos);
-      ring.renderOrder = 999;
-      group.add(ring);
-      const dot = new THREE.Mesh(
-        new THREE.SphereGeometry(radius * 0.2, 14, 10),
-        new THREE.MeshBasicMaterial({ color: SMART_TRACK_WHITE_HEX, transparent: true, opacity: 0.98, depthTest: false }),
-      );
-      dot.name = `smarttrack_dot_${idx}`;
-      dot.position.copy(center);
-      dot.renderOrder = 999;
-      group.add(dot);
-    });
-    /* Crisp dashed guide rays for the winning snap (cyan + white). */
-    const guides = win?.snapped ? win.guides : [];
-    guides.forEach((guide, gi) => {
-      const positions = smartTrackGuideSegmentPositions([guide]);
-      if (positions.length < 6) return;
-      const geo = new THREE.BufferGeometry();
-      geo.setAttribute("position", new THREE.BufferAttribute(new Float32Array(positions), 3));
-      const sampleDist = camPos ? camPos.distanceTo(new THREE.Vector3(guide.start[0], guide.start[1], guide.start[2])) : 100;
-      const dash = THREE.MathUtils.clamp(sampleDist * 0.03, 0.25, 2);
-      const line = new THREE.LineSegments(
-        geo,
-        new THREE.LineDashedMaterial({
-          color: gi === 0 ? SMART_TRACK_CYAN_HEX : SMART_TRACK_WHITE_HEX,
-          dashSize: dash,
-          gapSize: dash * 0.62,
-          transparent: true,
-          opacity: 0.95,
-          depthTest: false,
-        }),
-      );
-      line.name = `smarttrack_guide_${gi}`;
-      line.renderOrder = 999;
-      line.computeLineDistances();
-      group.add(line);
-    });
-  }
-
-  function smartTrackToleranceFor(preset: CameraPreset, point: [number, number, number]): number {
-    const pane = panesRef.current.get(preset);
-    if (!pane) return 1;
-    const dist = pane.camera.position.distanceTo(new THREE.Vector3(point[0], point[1], point[2]));
-    return THREE.MathUtils.clamp(dist * 0.012, 0.25, 2.5);
+    facePoints?: SnapCandidate[], certify = false): SnapHit | null {
+    return queryViewportOsnap(clientX, clientY, preset, {
+      aids: aidsRef.current, options: optionsRef.current, layout: layoutRef.current,
+      panes: panesRef.current, canvasWrapEl: canvasWrapRef.current,
+      candidates: snapCandidatesRef.current, segments: snapSegmentsRef.current,
+      pickedPoints: sessionRef.current?.pickedPoints,
+    }, facePoints, certify ? (segment, point, t) => certifyPencilEdge(segment, point, t, preset) : undefined);
   }
 
   type InteractivePoint = {point:[number,number,number]; snap:SnapHit|null; gridAdjusted?:true; pencilAxis?:WorldAxis;
@@ -1840,8 +1617,7 @@ export default function Viewport3D({
       const point = aids.gridSnap ? pencilAxisGridPoint(anchor,candidate.axis,candidate.point,aids.gridSnapStep)
         : candidate.point;
       if (fallback?.snap?.kind === "Grid") {
-        smartTrackDwellRef.current?.clearCandidate();
-        clearSmartTrackTimer();
+        smartTrack.clearCandidate();
       }
       return point && visibleSketchAxisPoint(point,pane.camera) ? {point,snap:null,pencilAxis:candidate.axis} : null;
     };
@@ -1883,57 +1659,10 @@ export default function Viewport3D({
       }else core=computeInteractivePointCore(clientX,clientY,preset,pencil?false:shiftKey,context);
     }else core=computeInteractivePointCore(clientX,clientY,preset,pencil?false:shiftKey,context);
     if (!core) {
-      smartTrackWinRef.current = null;
-      setSmartTrackHud(null);
-      smartTrackDwellRef.current?.clearCandidate();
-      clearSmartTrackTimer();
-      renderSmartTrackOverlay(null, preset);
+      smartTrack.clearTracking(preset);
       return autoAxis(null);
     }
-    if (smartTrackEnabledRef.current && sessionRef.current) {
-      if (core.snap) noteSmartTrackCandidate(core.snap);
-      else {
-        smartTrackDwellRef.current?.clearCandidate();
-        clearSmartTrackTimer();
-      }
-      const drawingFrame = commandDrawingFrame(preset, sessionRef.current, cp);
-      const n = cplaneZAxis(drawingFrame ?? cplaneRef.current);
-      const resolved = resolveSmartTrackPoint({
-        cursor: core.point,
-        osnapPoint: core.snap?.point ?? null,
-        smartPoints: smartPointsRef.current,
-        enabled: true,
-        language,
-        snapTolerance: smartTrackToleranceFor(preset, core.point),
-        planeNormal: [n[0], n[1], n[2]],
-      });
-      // Guides from an earlier, off-plane snap cannot drag a free point
-      // back onto that guide's plane. True object snaps already win above.
-      if (resolved.smartTrack && drawingFrame &&
-          Math.abs(resolved.point.reduce((d, value, i) => d + n[i]! * (value - core.point[i]!), 0)) > 1e-8) {
-        smartTrackWinRef.current = null;
-        setSmartTrackHud(null);
-        renderSmartTrackOverlay(null, preset);
-        return autoAxis(core);
-      }
-      smartTrackWinRef.current = resolved.smartTrack;
-      if (resolved.smartTrack) {
-        setSmartTrackHud({ label: smartTrackHudLabel(resolved.smartTrack) });
-        renderSmartTrackOverlay(resolved.smartTrack, preset);
-        // A second Ctrl pick can inherit a temporary reference from a grid point.
-        const track = resolved.smartTrack;
-        const gridGuideMoved = track.snapDistance > 1e-9 &&
-          smartPointsRef.current.some(sp => sp.kind==="grid" && track.anchorIds.includes(sp.id));
-        return { point: resolved.point, snap: core.snap,
-          gridAdjusted: core.gridAdjusted || (gridGuideMoved ? true : undefined) };
-      }
-      setSmartTrackHud(null);
-      renderSmartTrackOverlay(null, preset);
-    } else {
-      smartTrackWinRef.current = null;
-      setSmartTrackHud(null);
-    }
-    return autoAxis(core);
+    return smartTrack.guide(core, preset, cp, cplaneRef.current, language) ?? autoAxis(core);
   }
   /* ---------------------------------------------------------------- */
   /* 3D pick-point marker (dot + drop-line to z = 0) + zero-drift cache */
@@ -2049,14 +1778,7 @@ export default function Viewport3D({
   // interactive preview and retire Grid-derived tracks, not object guides.
   useLayoutEffect(() => {
     const last = lastHoverPickRef.current;
-    clearSmartTrackTimer();
-    smartTrackDwellRef.current?.reset();
-    if (!aids.gridSnap && smartPointsRef.current.some(point => point.kind === "grid")) {
-      smartPointsRef.current = smartPointsRef.current.filter(point => point.kind !== "grid");
-      smartTrackWinRef.current = null;
-      setSmartTrackHud(null);
-      renderSmartTrackOverlay(null, last?.pane ?? activePaneRef.current);
-    }
+    smartTrack.resetGrid(aids.gridSnap, last?.pane ?? activePaneRef.current);
     if (!last?.session || last.session !== sessionRef.current || downInfoRef.current ||
         paneAtClient(last.clientX,last.clientY) !== last.pane) return;
     const next = computeInteractivePoint(last.clientX,last.clientY,last.pane,last.shiftKey);
@@ -2181,15 +1903,6 @@ export default function Viewport3D({
       (r) => selectedCurves.has(r.id) && !lockedCurves.has(r.id),
     );
     return { picked, pickedCurves };
-  }
-  function gumballSelectionKey(
-    picked: readonly { id: string }[],
-    pickedCurves: readonly { id: string }[],
-  ): string {
-    return [
-      ...picked.map((r) => `m:${r.id}`),
-      ...pickedCurves.map((r) => `c:${r.id}`),
-    ].join("|");
   }
   function resetCustomGumballPivot() {
     gumballCenterDragRef.current = null;
@@ -2651,16 +2364,7 @@ export default function Viewport3D({
   /* ---------------------------------------------------------------- */
   /* Rhino Gumball extrude-dot drag: live ghost + commit               */
   /* ---------------------------------------------------------------- */
-  function clearGumballExtrudeGhost() {
-    const group = previewGroupRef.current;
-    if (!group) return;
-    for (const child of [...group.children]) {
-      if (child.name.startsWith("gumball_extrude")) {
-        group.remove(child);
-        disposeObject(child);
-      }
-    }
-  }
+  const clearGumballExtrudeGhost=()=>clearExtrudeGhost(previewGroupRef.current);
 
   function previewGumballExtrude(distance: number, axisWorld: THREE.Vector3, active: boolean) {
     if (active && surfaceExtrudeLease.current && !surfaceExtrudeLease.current.isCurrent()) {
@@ -2679,126 +2383,14 @@ export default function Viewport3D({
       setPushPullUi(null);
       return;
     }
-    buildGumballExtrudeGhost(distance, axisWorld);
-  }
-
-  function buildGumballExtrudeGhost(distance: number, axisWorld: THREE.Vector3) {
-    const group = previewGroupRef.current;
-    if (!group || Math.abs(distance) <= 1e-4) return;
-    const pivot = pivotRef.current;
-    /* Dashed amber guide from the gumball along the extrude axis. */
-    if (pivot) {
-      pivot.updateMatrixWorld(true);
-      const from = new THREE.Vector3().setFromMatrixPosition(pivot.matrixWorld);
-      const to = from.clone().addScaledVector(axisWorld, distance);
-      const dash = THREE.MathUtils.clamp(Math.abs(distance) / 12, 0.25, 2);
-      const guide = new THREE.Line(
-        new THREE.BufferGeometry().setFromPoints([from, to]),
-        new THREE.LineDashedMaterial({
-          color: 0xffd84d,
-          transparent: true,
-          opacity: 0.95,
-          depthTest: false,
-          dashSize: dash,
-          gapSize: dash * 0.6,
-        }),
-      );
-      guide.name = "gumball_extrude_guide";
-      guide.renderOrder = 998;
-      guide.computeLineDistances();
-      group.add(guide);
-    }
-    // Match the curve commit: Rhino Gumball previews open sidewalls.
-    const curveIds = new Set(selectedCurveRef.current);
-    const curve = curveIds.size ? curvesDataRef.current.find((c, idx) => curveIds.has(c.id ?? `curve_${idx}`)) : undefined;
-    if (curve && Math.abs(axisWorld.z) > 0.999 && curve.points.length > 1) {
-      try {
-        const cap = interactionProfileRef.current !== "rhino";
-        const ghostData = extrudeCurveLocal(curve, distance, cap);
-        const geo = new THREE.BufferGeometry();
-        const pos = new Float32Array(ghostData.positions.length * 3);
-        ghostData.positions.forEach((p, i) => {
-          pos[i * 3] = p[0];
-          pos[i * 3 + 1] = p[1];
-          pos[i * 3 + 2] = p[2];
-        });
-        geo.setAttribute("position", new THREE.BufferAttribute(pos, 3));
-        if (ghostData.indices && ghostData.indices.length > 0) geo.setIndex(ghostData.indices.slice());
-        geo.computeVertexNormals();
-        geo.computeBoundingSphere();
-        const ghostMesh = new THREE.Mesh(
-          geo,
-          new THREE.MeshStandardMaterial({
-            color: 0xffd84d,
-            roughness: 0.4,
-            metalness: 0.05,
-            transparent: true,
-            opacity: 0.24,
-            depthWrite: false,
-            side: THREE.DoubleSide,
-          }),
-        );
-        ghostMesh.name = "gumball_extrude_ghost";
-        ghostMesh.renderOrder = 997;
-        group.add(ghostMesh);
-        const edges = new THREE.LineSegments(
-          new THREE.EdgesGeometry(geo, 30),
-          new THREE.LineBasicMaterial({
-            color: 0xffe9a1,
-            transparent: true,
-            opacity: 0.95,
-            depthTest: false,
-          }),
-        );
-        edges.name = "gumball_extrude_ghost_edges";
-        edges.renderOrder = 998;
-        group.add(edges);
-      } catch {
-        /* ghost extrusion unavailable — guide line + pill still show */
-      }
-    } else {
-      /* Planar surface: shifted wireframe ghost along the extrude axis. */
-      // Read the current selection on each sample. Multi-picks keep scene order.
-      const ids = selectedRef.current;
-      const meshes = meshesDataRef.current;
-      let meshData = ids.length === 1 ? meshes.get(ids[0]) : undefined;
-      if (ids.length > 1) {
-        const selected = new Set(ids);
-        for (const mesh of meshes.values()) {
-          if (selected.has(mesh.id)) { meshData = mesh; break; }
-        }
-      }
-      if (meshData && meshData.edges.length > 0 && meshData.edges.length <= 4000) {
-        const pts: THREE.Vector3[] = [];
-        for (const p of meshData.edges) {
-          pts.push(new THREE.Vector3(p[0], p[1], p[2]).addScaledVector(axisWorld, distance));
-        }
-        const wire = new THREE.LineSegments(
-          new THREE.BufferGeometry().setFromPoints(pts),
-          new THREE.LineBasicMaterial({
-            color: 0xffd84d,
-            transparent: true,
-            opacity: 0.8,
-            depthTest: false,
-          }),
-        );
-        wire.name = "gumball_extrude_wire";
-        wire.renderOrder = 998;
-        group.add(wire);
-      }
-    }
-    /* Floating distance pill at the extrude tip. */
-    const pane = panesRef.current.get(activePaneRef.current);
-    const wrapEl = canvasWrapRef.current;
-    if (pane && wrapEl && pivot) {
-      pivot.updateMatrixWorld(true);
-      const anchor = new THREE.Vector3()
-        .setFromMatrixPosition(pivot.matrixWorld)
-        .addScaledVector(axisWorld, distance);
-      const rect = paneRectForPreset(activePaneRef.current, wrapEl.clientWidth || 1, wrapEl.clientHeight || 1);
-      const screen = projectToContainer(anchor, pane.camera, rect);
-      setPushPullUi({ distance, x: screen?.x ?? 24, y: screen?.y ?? 24, label: "Extrude" });
-    }
+    const pane=panesRef.current.get(activePaneRef.current), wrap=canvasWrapRef.current;
+    const projection=pane&&wrap?{camera:pane.camera,rect:paneRectForPreset(activePaneRef.current,wrap.clientWidth||1,wrap.clientHeight||1)}:undefined;
+    const ui=buildGumballExtrudeGhost({
+      group:previewGroupRef.current,pivot:pivotRef.current,curveIds:selectedCurveRef.current,
+      curves:curvesDataRef.current,profile:interactionProfileRef.current,meshIds:selectedRef.current,
+      meshes:meshesDataRef.current,projection,
+    },distance,axisWorld);
+    if(ui)setPushPullUi(ui);
   }
 
   function commitRhinoGumballDrag(result: RhinoGumballDragResult) {
@@ -3001,22 +2593,8 @@ export default function Viewport3D({
     scene.add(smartTrackGroup);
     smartTrackGroupRef.current = smartTrackGroup;
 
-    /* Gumball pivot: the Rhino Gumball manipulates this identity object. */
-    const pivot = new THREE.Object3D();
-    pivot.name = "RhinoGumballPivot";
-    scene.add(pivot);
-    pivotRef.current = pivot;
-
-    /* --- Rhino 9 Gumball (all-in-one move/rotate/scale/planar/extrude) ---
-       Constructed BEFORE the pane cameras so its pointerdown listener on
-       the canvas registers ahead of OrbitControls: a grabbed handle then
-       stopImmediatePropagation()'s the event so neither orbit nor object
-       picking ever sees the gesture. */
-    const gumball = new RhinoGumball({
-      owner:pointerOwner,
-      scene,
-      domElement: renderer.domElement,
-      pivot,
+    const {pivot,gumball}=mountViewportGumball({
+      scene,domElement:renderer.domElement,owner:pointerOwner,
       toNdc: (cx, cy) => ndcForClient(cx, cy, activePaneRef.current),
       getCamera: () => panesRef.current.get(activePaneRef.current)?.camera ?? null,
       isCopy: () => gumballCopyRef.current,
@@ -3041,28 +2619,17 @@ export default function Viewport3D({
         setCutStatus(state);
       },
       onDragStart: startGumballDrag,
-      onPreview: (handle) => {
-        if (handle.kind === "extrude") return;
-        if (handle.kind === "center" && gumballCenterDragRef.current) return;
-        applyGumballPreview();
-      },
+      centerDragging:()=>!!gumballCenterDragRef.current,
+      onPreview:applyGumballPreview,
       onCommit: (res) => commitRhinoGumballDrag(res),
       onCancel: cancelHandleDrag,
-      onClick: (handle, axisWorld, clientX, clientY) => {
-        if (handle.kind === "center") {
-          if (!gumballCenterDragRef.current) {
-            cancelFaceDrag();
-            auxDragRef.current = null;
-            resetCustomGumballPivot();
-          }
-          return;
-        }
-        openGumballNumericInput(handle, axisWorld, clientX, clientY);
-      },
+      resetCenter:()=>{cancelFaceDrag();auxDragRef.current=null;resetCustomGumballPivot();},
+      onClick:openGumballNumericInput,
       onExtrudePreview: (distance, axisWorld, active) =>
         previewGumballExtrude(distance, axisWorld, active),
     });
-    gumballRef.current = gumball;
+    pivotRef.current=pivot;
+    gumballRef.current=gumball;
 
     /* --- one camera + OrbitControls per preset --- */
     const startAspect = (mount.clientWidth || 1) / Math.max(1, mount.clientHeight || 1);
@@ -3890,143 +3457,18 @@ export default function Viewport3D({
   /* Gumball sync: seat pivot at selection centroid, snaps + canExtrude */
   /* ================================================================== */
   useEffect(() => {
-    const g = gumballRef.current;
-    const pivot = pivotRef.current;
-    if (!g || !pivot) return;
-    const gumballSizeOpt = finiteOr(optionsRef.current?.modelingAids.gumballSize, 0);
-    g.setSize(gumballSizeOpt > 0 ? THREE.MathUtils.clamp(gumballSizeOpt, 0.4, 1.8) : 1);
-    g.setTranslateSnap(aids.gridSnap && aids.gridSnapStep > 0 ? aids.gridSnapStep : null);
-    const rotSnapDeg = finiteOr(optionsRef.current?.modelingAids.orthoAngleDeg, 15);
-    g.setRotateSnap(aids.ortho ? THREE.MathUtils.degToRad(rotSnapDeg > 0 ? rotSnapDeg : 15) : null);
-
-    if (interactiveSession) {
-      g.setEnabled(false);
-      return;
-    }
-    if (!aids.gumball) {
-      g.setEnabled(false);
-      return;
-    }
-    if (g.dragging || gumballDraggingRef.current) return;
-    g.setCut(undefined);
-
-    if (gumballResetVersionRef.current !== gumballSettings.resetVersion) {
-      gumballResetVersionRef.current = gumballSettings.resetVersion;
-      customGumballPivotRef.current = null;
-    }
-
-    /* Sub-object Gumball: seat at the face centroid, Z along the face
-       normal — the extrude dot extrudes the face along that normal. */
-    const sub = subObjectSelection ?? null;
-    let canExtrude = false;
-    let surfaceAxes: number | undefined;
-    if (sub) {
-      canExtrude = true;
-      pivot.position.set(sub.centroid[0], sub.centroid[1], sub.centroid[2]);
-      pivot.quaternion.identity();
-      const nrm = new THREE.Vector3(...sub.normal);
-      if (nrm.lengthSq() > 1e-14) {
-        nrm.normalize();
-        pivot.quaternion.setFromUnitVectors(new THREE.Vector3(0, 0, 1), nrm);
-      }
-      pivot.scale.set(1, 1, 1);
-      pivot.updateMatrixWorld(true);
-    } else {
-      const selected = new Set(selectedMeshIds);
-      const locked = new Set(lockedMeshIds);
-      const picked = recordsRef.current.filter((r) => selected.has(r.id) && !locked.has(r.id));
-      const selectedCurves = new Set(selectedCurveIds);
-      const lockedCurves = new Set(lockedCurveIds);
-      const pickedCurves = curveRecordsRef.current.filter(
-        (r) => selectedCurves.has(r.id) && !lockedCurves.has(r.id),
-      );
-      if (picked.length === 0 && pickedCurves.length === 0) {
-        customGumballPivotRef.current = null;
-        /* Wave P-4H2: seat the gumball on a selected light or annotation. */
-        const selLightId = selectedLightIdRef.current;
-        const selLight = selLightId
-          ? (sceneLightsRef.current ?? []).find((l) => l.id === selLightId)
-          : undefined;
-        if (selLight) {
-          pivot.position.set(selLight.position[0], selLight.position[1], selLight.position[2]);
-          pivot.quaternion.identity();
-          pivot.scale.set(1, 1, 1);
-          pivot.updateMatrixWorld(true);
-          g.setCanExtrude(false);
-          g.setEnabled(true);
-          return;
-        }
-        const selAnnId = selectedAnnotationIdRef.current;
-        const selAnn = selAnnId
-          ? (annotationsRef.current ?? []).find((a) => a.id === selAnnId)
-          : undefined;
-        if (selAnn) {
-          const p = annotationAnchorPosition(selAnn);
-          pivot.position.set(p[0], p[1], p[2]);
-          pivot.quaternion.identity();
-          pivot.scale.set(1, 1, 1);
-          pivot.updateMatrixWorld(true);
-          g.setCanExtrude(false);
-          g.setEnabled(true);
-          return;
-        }
-        g.setEnabled(false);
-        return;
-      }
-      const union = new THREE.Box3();
-      let first = true;
-      for (const rec of picked) {
-        rec.object.updateWorldMatrix(true, false);
-        const b = rec.box.clone().applyMatrix4(rec.object.matrixWorld);
-        if (first) union.copy(b);
-        else union.union(b);
-        first = false;
-      }
-      for (const rec of pickedCurves) {
-        rec.object.updateWorldMatrix(true, false);
-        const b = rec.box.clone().applyMatrix4(rec.object.matrixWorld);
-        if (first) union.copy(b);
-        else union.union(b);
-        first = false;
-      }
-      const center = union.getCenter(new THREE.Vector3());
-      /* Custom center-relocated pivot lasts only for the same selection. */
-      const selectionKey = gumballSelectionKey(picked, pickedCurves);
-      const customPivot = customGumballPivotRef.current;
-      if (customPivot && customPivot.ids === selectionKey) {
-        pivot.position.copy(customPivot.position);
-      } else {
-        if (customPivot) customGumballPivotRef.current = null;
-        pivot.position.copy(center);
-      }
-      pivot.scale.set(1, 1, 1);
-      // Preserve the transform frame; the standalone extrusion dots follow
-      // the actual arrows within that frame, not a substitute normal.
-      if (gumballSettings.space === "object") {
-        pivot.quaternion.identity();
-        const firstRec = picked[0] ?? pickedCurves[0];
-        if (blockAxisDeg !== undefined) {
-          pivot.quaternion.setFromAxisAngle(new THREE.Vector3(0, 0, 1), THREE.MathUtils.degToRad(blockAxisDeg));
-        } else if (firstRec) {
-          firstRec.object.updateWorldMatrix(true, false);
-          pivot.quaternion.copy(objectFrame(firstRec.object));
-        }
-      } else {
-        pivot.quaternion.identity();
-      }
-      pivot.updateMatrixWorld(true);
-      canExtrude = !!singleExtrudeProfile(selectedCurveIds, selectedMeshIds, pickedCurves);
-      if (surfaceExtrude && picked.length === 1 && picked[0].id === surfaceExtrude.sourceId && !pickedCurves.length) {
-        const axes: SurfaceExtrudeAxis[] = [0, 1, 2].map(i =>
-          new THREE.Vector3().setComponent(i, 1).applyQuaternion(pivot.quaternion).toArray());
-        surfaceAxes = surfaceExtrudeAxisMask(surfaceExtrude.normal, axes);
-      }
-      if (wallCut && !customGumballPivotRef.current && gumballSettings.space === "world" &&
-          !picked.length && pickedCurves.length === 1 && pickedCurves[0].id === wallCut.id) g.setCut(wallCut);
-    }
-    if (surfaceAxes !== undefined) g.setSurfaceExtrudeAxes(surfaceAxes);
-    else g.setCanExtrude(canExtrude);
-    g.setEnabled(true);
+    syncGumballGeometry({
+      g:gumballRef.current,pivot:pivotRef.current,options:optionsRef.current,aids,interactiveSession,
+      dragging:gumballDraggingRef.current,resetVersion:gumballResetVersionRef,customPivot:customGumballPivotRef,
+      settings:gumballSettings,subObjectSelection,selectedMeshIds,lockedMeshIds,selectedCurveIds,lockedCurveIds,
+      records:recordsRef.current,curves:curveRecordsRef.current,blockAxisDeg,surfaceExtrude,wallCut,
+      auxiliary:()=>{
+        const light=(sceneLightsRef.current??[]).find(l=>l.id===selectedLightIdRef.current);
+        if(light)return light.position;
+        const annotation=(annotationsRef.current??[]).find(a=>a.id===selectedAnnotationIdRef.current);
+        return annotation?annotationAnchorPosition(annotation):undefined;
+      },
+    });
   }, [
     selectedMeshIds,
     lockedMeshIds,
@@ -4437,11 +3879,7 @@ export default function Viewport3D({
     function refreshAxisCursor(session: InteractiveSessionState, refresh = true) {
       const cursor = axisCursor;
       clearPickMarker();
-      clearSmartTrackTimer();
-      smartTrackWinRef.current = null;
-      smartTrackDwellRef.current?.clearCandidate();
-      setSmartTrackHud(null);
-      renderSmartTrackOverlay(null, activePaneRef.current);
+      smartTrack.clearTracking(activePaneRef.current);
       setHoverSnap(null);
       const pane = cursor && paneAtClient(cursor.x, cursor.y);
       if (refresh && cursor && pane) hoverAt(cursor.x, cursor.y, pane, false, wrap!.getBoundingClientRect());
@@ -4698,47 +4136,23 @@ export default function Viewport3D({
         } else if (sessionRef.current) {
           setHoverScreen(null);
           setHoverSnap(null);
-          setSmartTrackHud(null);
+          smartTrack.hideHud();
           clearPickMarker();
         }
       }
     };
 
-    const pickKernelAt=(e:PointerEvent,down:DownInfo,intent:"body"|"subObject")=>{
-      const exact=exactBinding.current;
-      const legacy=intent==="subObject"&&down.interactionProfile==="rhino"?kernelBinding.current:undefined;
-      const pane=panesRef.current.get(down.pane),display=kernelDisplayRef.current;
-      if((!exact?.view.caches.length&&!exact?.view.curveCaches?.length&&!legacy?.view.caches.length)||!pane||!display||
-          e.target!==rendererRef.current?.domElement||sessionRef.current||down.sessionAtDown||
-          nativeSubDRef.current.postSelect||e.altKey)return false;
-      const ray=modelRayAt(e.clientX,e.clientY,down.pane);
-      if(!ray)return false;
-      const {camera,target}=pane,ordinary=[...recordsRef.current.map(r=>r.object),...pickCurvesRef.current];
-      const h=wrap.getBoundingClientRect().height/(layoutRef.current==="4view"?2:1);
-      const pixelWorld=camera instanceof THREE.OrthographicCamera
-        ? (camera.top-camera.bottom)/camera.zoom/h
-        : 2*camera.position.distanceTo(target)*Math.tan(camera.fov*Math.PI/360)/camera.zoom/h;
-      const radius=intent==="body"?0:4*pixelWorld;
-      const curve=exact?.curve;
-      if(intent==="body"&&exact?.view.curveCaches?.length&&curve&&!down.ctrlKey&&!down.shiftKey&&!e.ctrlKey&&!e.metaKey&&!e.shiftKey&&
-          !previewGroupRef.current?.children.length&&paneAtClient(e.clientX,e.clientY)===down.pane&&
-          down.pickReuse?.cameraKey===pickCameraKey(down.pane)&&passesSelectionFilter("curve",selectionFilterRef.current)){
-        const hit=display.pickExactCurveV2(exact.view,curve.readLease,ray,camera,ordinary,down.exactViewAtDown===exact.view,5*pixelWorld);
-        if(hit?.pick&&!lockedCurveRef.current.includes(hit.pick.entityId)&&display.ownsExactCurvePickV2(exact.view,curve.readLease,hit.pick))curve.picked(hit.pick);
-        if(hit)return true;
-      }
-      const allowed=passesSelectionFilter(intent==="body"?"solid":"subObject",selectionFilterRef.current);
-      const hit=exact&&display.pickV2(exact,ray,camera,ordinary,allowed&&down.exactViewAtDown===exact.view,radius);
-      if(hit?.pick) {
-        if(!lockedRef.current.includes(hit.pick.bodyId))exact?.picked(hit.pick,intent,intent==="subObject"||down.shiftKey);
-        else exact?.blocked?.();
-        return true;
-      }
-      if(hit)exact?.blocked?.();
-      const oldHit=legacy&&display.pick(legacy,ray,camera,ordinary,allowed&&down.kernelViewAtDown===legacy.view,radius);
-      if(oldHit?.pick)legacy?.picked(oldHit.pick);
-      return !!(hit||oldHit);
-    };
+    const pickOwnedGeometry=(e:PointerEvent,down:DownInfo,intent:"body"|"subObject")=>
+      pickKernelAt({
+        exact:exactBinding.current,legacy:kernelBinding.current,pane:panesRef.current.get(down.pane),
+        display:kernelDisplayRef.current,canvas:rendererRef.current?.domElement,
+        interactive:sessionRef.current,subDPostSelect:nativeSubDRef.current.postSelect,
+        hasPreview:!!previewGroupRef.current?.children.length,
+        lockedCurves:lockedCurveRef.current,lockedBodies:lockedRef.current,modelRayAt,
+        ordinary:()=>[...recordsRef.current.map(r=>r.object),...pickCurvesRef.current],
+        paneHeight:()=>wrap.getBoundingClientRect().height/(layoutRef.current==="4view"?2:1),
+        paneAtClient,pickCameraKey,allows:kind=>passesSelectionFilter(kind,selectionFilterRef.current),
+      },e,down,intent);
 
     const endPointer = (e: PointerEvent, cancelled: boolean) => {
       if(!pointerOwner.end("canvas",e.pointerId)) return;
@@ -4889,7 +4303,7 @@ export default function Viewport3D({
 
       /* Ctrl+Shift+Left-Click: Rhino sub-object face selection (exact shortcut). */
       if (((down as DownInfo).ctrlShift || nativeSubDRef.current.postSelect) && dist < 5) {
-        if(pickKernelAt(e,down,"subObject"))return;
+        if(pickOwnedGeometry(e,down,"subObject"))return;
         const sub = pickSubObjectAt(e.clientX, e.clientY, down.pane);
         if (!sub && down.edgeRecords === recordsRef.current && cb.onSelectComponentEdges &&
             !sessionRef.current && !nativeSubDRef.current.postSelect && nativeSubDRef.current.mode === "edge") {
@@ -4902,7 +4316,7 @@ export default function Viewport3D({
       }
 
       if (dist < 5) {
-        if(pickKernelAt(e,down,"body"))return;
+        if(pickOwnedGeometry(e,down,"body"))return;
         if(!sessionRef.current)groupClicks.record(down.interactionGeneration);
         /* Left click pick: meshes AND curves; a closer curve hit wins.
            Reuse the pointerdown pick only for a stationary click at the
@@ -4975,44 +4389,13 @@ export default function Viewport3D({
         return;
       }
 
-      if (down.ctrlShift) {
-        if (down.marquee && down.edgeRecords === recordsRef.current && cb.onSelectComponentEdges &&
-            !sessionRef.current && !nativeSubDRef.current.postSelect &&
-            nativeSubDRef.current.mode !== "face" && nativeSubDRef.current.mode !== "vertex") {
-          const rect = wrap.getBoundingClientRect();
-          const hits = pickComponentEdges({
-            startX:down.relX, startY:down.relY, curX:e.clientX - rect.left, curY:e.clientY - rect.top,
-          }, down.pane);
-          if (hits.physical.length || hits.subd.length) cb.onSelectComponentEdges(hits.physical, hits.subd);
-        }
-        return;
-      }
-
-      if (down.marquee && down.startedOnEmpty) {
-        const rect = wrap.getBoundingClientRect();
-        const ids = computeMarqueeSelection(
-          {
-            startX: down.relX,
-            startY: down.relY,
-            curX: e.clientX - rect.left,
-            curY: e.clientY - rect.top,
-          },
-          down.pane,
-        );
-        const curveIds = computeMarqueeCurveSelection(
-          {
-            startX: down.relX,
-            startY: down.relY,
-            curX: e.clientX - rect.left,
-            curY: e.clientY - rect.top,
-          },
-          down.pane,
-        );
-        const mode = selectionMode(selectionKeys,ids.length+curveIds.length>0,down.interactionProfile);
-        if (!mode) return;
-        cb.onSelectMeshes?.(ids, mode);
-        cb.onSelectCurves?.(curveIds, mode);
-      }
+      publishMarqueeSelection(down,e,{
+        rect:()=>wrap.getBoundingClientRect(), currentEdgeRecords:recordsRef.current,
+        componentEligible:!sessionRef.current&&!nativeSubDRef.current.postSelect&&
+          nativeSubDRef.current.mode!=="face"&&nativeSubDRef.current.mode!=="vertex",
+        pickComponentEdges, computeMarqueeSelection, computeMarqueeCurveSelection,
+        onEdges:cb.onSelectComponentEdges,onMeshes:cb.onSelectMeshes,onCurves:cb.onSelectCurves,
+      });
     };
 
     const onUp = (e: PointerEvent) => endPointer(e, false);
@@ -5025,11 +4408,7 @@ export default function Viewport3D({
       cancelAnimationFrame(refreshFrame);
       setHoverSnap(null);
       setHoverScreen(null);
-      setSmartTrackHud(null);
-      smartTrackWinRef.current = null;
-      smartTrackDwellRef.current?.clearCandidate();
-      clearSmartTrackTimer();
-      renderSmartTrackOverlay(null, activePaneRef.current);
+      smartTrack.clearTracking(activePaneRef.current);
       clearPickMarker();
       if (hoverGripMeshRef.current) {
         hoverGripMeshRef.current = null;
@@ -5061,7 +4440,7 @@ export default function Viewport3D({
           updateControlsEnabled();
         }
         if (downInfoRef.current) downInfoRef.current.orbitRecords = undefined;
-        clearSmartTrackPoints();
+        smartTrack.clearPoints();
         return;
       }
       const isAlt = e.key === "Alt" || e.code === "AltLeft" || e.code === "AltRight";
@@ -5080,20 +4459,7 @@ export default function Viewport3D({
       }
       if (e.key !== "Control" && e.code !== "ControlLeft" && e.code !== "ControlRight") return;
       ctrlKeyHeldRef.current = true;
-      /* Q-9B: pressing Ctrl registers a temporary SmartPoint immediately
-         (max 8, duplicates suppressed) at the current hovered pick. */
-      if (smartTrackEnabledRef.current && sessionRef.current && !e.repeat) {
-        const last = lastHoverPickRef.current;
-        const pt = last?.aids === aidsRef.current && last.session === sessionRef.current
-          ? last.snap?.point ?? last.point : undefined;
-        if (pt) {
-          registerSmartPointLocal(
-            [pt[0], pt[1], pt[2]],
-            last?.snap ? smartPointKindForSnap(last.snap.kind) : last?.gridAdjusted ? "grid" : "point",
-          );
-          renderSmartTrackOverlay(smartTrackWinRef.current, activePaneRef.current);
-        }
-      }
+      if (!e.repeat) smartTrack.registerHovered();
       if (gumballDraggingRef.current && !e.repeat && !subObjectDragRef.current.copy) {
         setGumballCopy(!gumballCopyRef.current);
       }
@@ -5178,13 +4544,6 @@ export default function Viewport3D({
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
-  /* ================================================================== */
-  /* HUD / tabs handlers                                               */
-  /* ================================================================== */
-  function handleTabClick(preset: CameraPreset) {
-    setActivePanePreset(preset);
-  }
-
   function handleTabDoubleClick(preset: CameraPreset) {
     const cb = callbacksRef.current;
     if (layoutRef.current === "4view") {
@@ -5201,181 +4560,9 @@ export default function Viewport3D({
       callbacksRef.current.onViewportLayoutChange?.("4view");
     }
   }
-
-  /* ================================================================== */
-  /* Readout data                                                      */
-  /* ================================================================== */
-  const { objectCount, triangleCount, vertexCount, showEmpty } = useMemo(
-    () => viewportHudStats(allMeshes, allCurves, kernelRead?.view, kernelViewportV2?.view, referenceImages),
-    [allMeshes, allCurves, kernelRead?.view, kernelViewportV2?.view, referenceImages],
-  );
-  const firstSelected = useMemo(() => {
-    if (!selectedMeshIds.length) return null;
-    const ids = new Set(selectedMeshIds);
-    return allMeshes.find((m) => ids.has(m.id)) ?? null;
-  }, [allMeshes, selectedMeshIds]);
-  const firstSelectedCurve = useMemo(() => {
-    if (!selectedCurveIds.length) return null;
-    const ids = new Set(selectedCurveIds);
-    return allCurves.find((c, idx) => ids.has(c.id || "curve_" + idx)) ?? null;
-  }, [allCurves, selectedCurveIds]);
-  const gumballActive =
-    aids.gumball &&
-    !interactiveSession &&
-    (selectedMeshIds.length > 0 || selectedCurveIds.length > 0 || !!subObjectSelection);
   const isLightBackdrop = LIGHT_BACKDROP_MODES.has(displayMode);
-  const pushPullSubLabel = subObjectSelection
-    ? `Face ${subObjectSelection.triangleIndices.length} tris · ${(subObjectSelection.area ?? 0).toFixed(2)}`
-    : null;
-
-  /* Rhino 9 `Perspective ▾` title dropdown data (bilingual when zh-CN). */
   const isZh = language === "zh-CN";
-  const activeDisplayMode =
-    DISPLAY_MODES.find((m) => m.id === displayMode) ?? { id: "shaded" as DisplayMode, label: "Shaded" };
-  const DISPLAY_MODE_ZH: Partial<Record<DisplayMode, string>> = {
-    wireframe: "线框",
-    shaded: "着色",
-    ghosted: "幽灵",
-    xray: "X光",
-    rendered: "渲染",
-    arctic: "北极",
-    technical: "技术",
-    pen: "钢笔",
-    zebra: "斑马线",
-    emap: "环境贴图",
-    draftangle: "拔模角",
-    artistic: "艺术模式",
-    monochrome: "单色模式",
-    concept: "概念模式",
-  };
-  const VIEW_ZH: Partial<Record<CameraPreset, string>> = {
-    perspective: "透视",
-    top: "顶视",
-    front: "前视",
-    right: "右视",
-    bottom: "底视",
-    back: "后视",
-    left: "左视",
-    isometric: "等轴测",
-  };
-  const activeTitlePreset = viewportLayout === "4view" ? activePane : cameraPreset;
-  const applyTitleMenuPreset = (preset: CameraPreset) => {
-    onCameraPresetChange?.(preset);
-    setActivePanePreset(preset);
-    if (viewportLayout === "4view") onViewportLayoutChange?.("single");
-    setTitleMenuAnchor(null);
-  };
-  const renderTitleMenu = () => (
-    <div
-      className={`vp-title-menu${titleMenuAnchor === "badge" ? " vp-title-menu--above" : ""}`}
-      role="menu"
-      aria-label={isZh ? "视图与显示模式" : "Viewport menu"}
-    >
-      <div className="vp-title-menu__heading">
-        {isZh ? "显示模式 · Display Modes" : "Display Modes"}
-      </div>
-      {DISPLAY_MODES.map((m) => {
-        const isActiveMode = displayMode === m.id;
-        const zhLabel = DISPLAY_MODE_ZH[m.id];
-        return (
-          <button
-            key={m.id}
-            type="button"
-            role="menuitemradio"
-            aria-checked={isActiveMode}
-            className={`vp-title-menu__item${isActiveMode ? " is-active" : ""}`}
-            onClick={() => {
-              onDisplayModeChange?.(m.id);
-              setTitleMenuAnchor(null);
-            }}
-            title={zhLabel ? `${m.label} · ${zhLabel}` : m.label}
-          >
-            <span className="vp-title-menu__check">{isActiveMode ? "✓" : ""}</span>
-            <span>{isZh && zhLabel ? zhLabel : m.label}</span>
-            {isZh && zhLabel ? <span className="vp-title-menu__dim">{m.label}</span> : null}
-          </button>
-        );
-      })}
-      <div className="vp-title-menu__divider" role="separator" />
-      <div className="vp-title-menu__heading">{isZh ? "设置视图 · Set View" : "Set View"}</div>
-      {CAMERA_PRESETS.map((p) => {
-        const isActiveView = activeTitlePreset === p.id;
-        const zhLabel = VIEW_ZH[p.id];
-        return (
-          <button
-            key={p.id}
-            type="button"
-            role="menuitemradio"
-            aria-checked={isActiveView}
-            className={`vp-title-menu__item${isActiveView ? " is-active" : ""}`}
-            onClick={() => applyTitleMenuPreset(p.id)}
-            title={zhLabel ? `${p.label} · ${zhLabel}` : p.label}
-          >
-            <span className="vp-title-menu__check">{isActiveView ? "✓" : ""}</span>
-            <span>{isZh && zhLabel ? zhLabel : p.label}</span>
-            {isZh && zhLabel ? <span className="vp-title-menu__dim">{p.label}</span> : null}
-          </button>
-        );
-      })}
-      <button
-        type="button"
-        role="menuitemcheckbox"
-        aria-checked={viewportLayout === "4view"}
-        className={`vp-title-menu__item${viewportLayout === "4view" ? " is-active" : ""}`}
-        onClick={() => {
-          onViewportLayoutChange?.(viewportLayout === "4view" ? "single" : "4view");
-          setTitleMenuAnchor(null);
-        }}
-        title={isZh ? "4View 四视图布局" : "Toggle Rhino 4View layout"}
-      >
-        <span className="vp-title-menu__check">{viewportLayout === "4view" ? "✓" : ""}</span>
-        <span>4View</span>
-        {isZh ? <span className="vp-title-menu__dim">四视图</span> : null}
-      </button>
-      <div className="vp-title-menu__divider" role="separator" />
-      <button
-        type="button"
-        role="menuitem"
-        className="vp-title-menu__item"
-        onClick={() => {
-          fitAllPanes(false);
-          setTitleMenuAnchor(null);
-        }}
-        title={isZh ? "缩放以显示全部对象 (ZE)" : "Zoom Extents (ZE) — fit all objects"}
-      >
-        <span className="vp-title-menu__check" />
-        <span>{isZh ? "缩放至全部" : "Zoom Extents"}</span>
-        <span className="vp-title-menu__shortcut">ZE</span>
-      </button>
-      <button
-        type="button"
-        role="menuitem"
-        className="vp-title-menu__item"
-        onClick={() => {
-          fitSelectedPanes();
-          setTitleMenuAnchor(null);
-        }}
-        title={isZh ? "缩放以显示选中对象 (ZS)" : "Zoom Selected (ZS) — fit selected objects"}
-      >
-        <span className="vp-title-menu__check" />
-        <span>{isZh ? "缩放至选中" : "Zoom Selected"}</span>
-        <span className="vp-title-menu__shortcut">ZS</span>
-      </button>
-    </div>
-  );
-
   const isInteractive = interactiveSession != null;
-  const navigationHint = interactionProfile === "sketchup"
-    ? isInteractive
-      ? (isZh ? "单击取点 · 中键拖动旋转 · Shift+中键平移 · Enter 确认 · Esc 取消"
-        : "Click to pick · MMB orbit · Shift+MMB pan · Enter confirm · Esc cancel")
-      : (isZh ? "中键拖动旋转 · Shift+中键平移 · 滚轮缩放 · 右键菜单 · Ctrl+Shift+单击选面"
-        : "MMB orbit · Shift+MMB pan · Wheel zoom · RMB menu · Ctrl+Shift+Click face")
-    : isInteractive
-    ? (isZh ? "单击取点 · 右键完成或取消 · 拖动右键旋转 · 输入数值或 x,y · Esc 取消"
-      : "Click viewport to pick · RMB click finish/cancel · RMB drag orbit · type value or x,y · Esc cancel")
-    : (isZh ? "右键拖动旋转或平移 · Shift+右键切换平移或旋转 · Ctrl+右键或滚轮缩放 · 右键单击重复 · 中键打开菜单 · Ctrl+Shift+单击选面 · 空白处拖动框选或交叉选择 · 拖动 Gumball 时按 Ctrl 复制"
-      : "RMB orbit / pan · Shift+RMB pan / orbit · Ctrl+RMB & wheel zoom · RMB click repeat · MMB popup · Ctrl+Shift+Click face: sub-object · drag empty: blue window / green crossing · Ctrl tap/hold while dragging Gumball: copy");
   const dimensionScreen = ((): { x: number; y: number } | null => {
     if (!interactivePreview?.dimensionLabel) return null;
     const anchor = interactivePreview.dimensionAnchor;
@@ -5397,107 +4584,7 @@ export default function Viewport3D({
     }
     return hoverScreen;
   })();
-  /* Q-9B: SmartTrack snaps take the cyan (#22d3ee) HUD accent. */
-  const osnapBadgeColor = smartTrackHud
-    ? "#22d3ee"
-    : hoverSnap?.kind === "End"
-      ? "#f5b93d"
-      : hoverSnap?.kind === "Mid"
-        ? "#38bdf8"
-        : hoverSnap?.kind === "Cen"
-          ? "#34d399"
-          : "#e2e8f0";
-  const osnapBadgePos =
-    hoverSnap?.screenX != null && hoverSnap?.screenY != null
-      ? { x: hoverSnap.screenX, y: hoverSnap.screenY }
-      : hoverScreen;
-
-  /* Clipping Plane HUD: slider bounded to the live model bbox on the cut
-     axis (fallback -20..80), always expanded to include the cut position. */
-  const clipCfg = clippingPlane?.enabled ? clippingPlane : null;
-  const clipRange = ((): { min: number; max: number } => {
-    if (!clipCfg) return { min: -20, max: 80 };
-    const box = computeModelBox();
-    let min = -20;
-    let max = 80;
-    if (box) {
-      const idx = clipCfg.axis === "x" ? 0 : clipCfg.axis === "y" ? 1 : 2;
-      const lo = box.min.getComponent(idx);
-      const hi = box.max.getComponent(idx);
-      if (Number.isFinite(lo) && Number.isFinite(hi) && hi - lo > 1e-6) {
-        min = lo;
-        max = hi;
-      }
-    }
-    if (Number.isFinite(clipCfg.position)) {
-      min = Math.min(min, clipCfg.position);
-      max = Math.max(max, clipCfg.position);
-    }
-    return { min, max };
-  })();
-
-  /* Q-10B: 9-format CAD drag-and-drop onto the viewport canvas container. */
-  function handleCadDragEnter(event: ReactDragEvent<HTMLDivElement>) {
-    if (!event.dataTransfer || !Array.from(event.dataTransfer.types).includes("Files")) return;
-    event.preventDefault();
-    cadDragCounterRef.current += 1;
-    setCadDragOver(true);
-  }
-  function handleCadDragOver(event: ReactDragEvent<HTMLDivElement>) {
-    if (!event.dataTransfer || !Array.from(event.dataTransfer.types).includes("Files")) return;
-    event.preventDefault();
-    event.dataTransfer.dropEffect = "copy";
-    if (!cadDragOver) setCadDragOver(true);
-  }
-  function handleCadDragLeave(event: ReactDragEvent<HTMLDivElement>) {
-    event.preventDefault();
-    cadDragCounterRef.current = Math.max(0, cadDragCounterRef.current - 1);
-    if (cadDragCounterRef.current === 0) setCadDragOver(false);
-  }
-  function handleCadDrop(event: ReactDragEvent<HTMLDivElement>) {
-    event.preventDefault();
-    cadDragCounterRef.current = 0;
-    setCadDragOver(false);
-    const files = Array.from(event.dataTransfer?.files ?? []).filter(file => isSupportedCadFilename(file.name) || /\.(jpe?g|png)$/i.test(file.name));
-    if (files.length === 0 || !onImportDroppedFiles) return;
-    const maybe = onImportDroppedFiles(files, event.dataTransfer.files.length);
-    if (maybe && typeof (maybe as Promise<void>).catch === "function") {
-      void (maybe as Promise<void>).catch(() => undefined);
-    }
-  }
-
-  /* Q-25B: scientific heatmap legend meta from the first visible mesh that
-     carries heatmap metadata; fallback for vertex-colored meshes without
-     meta (title from the mesh name, 0..1 range, depthmapX palette). */
-  const heatmapMeta = useMemo((): HeatmapMetadata | null => {
-    const hidden = new Set(hiddenMeshIds);
-    const visible = allMeshes.filter(
-      (m) => m && !hidden.has(m.id),
-    );
-    for (const m of visible) {
-      const meta = resolveHeatmapMeta(m);
-      if (meta) return meta;
-    }
-    const colored = visible.find((m) => resolveVertexColors(m) !== null);
-    if (colored) {
-      return {
-        title: colored.name || "Heatmap",
-        unit: "",
-        minValue: 0,
-        maxValue: 1,
-        palette: "depthmapx",
-      };
-    }
-    return null;
-  }, [allMeshes, hiddenMeshIds]);
-  const heatmapGradient =
-    heatmapMeta?.palette === "turbo"
-      ? "linear-gradient(90deg, #30123b 0%, #28bceb 25%, #a4fc3c 50%, #fb7e21 75%, #7a0403 100%)"
-      : heatmapMeta?.palette === "viridis"
-        ? "linear-gradient(90deg, #440154 0%, #3b528b 25%, #21918c 50%, #5ec962 75%, #fde725 100%)"
-        : "linear-gradient(90deg, #1d4ed8 0%, #06b6d4 25%, #22c55e 50%, #eab308 75%, #dc2626 100%)";
-  const showHeatmapLegend =
-    heatmapMeta !== null && dismissedHeatmapTitle !== heatmapMeta.title;
+  const { cadDragOver, handleCadDragEnter, handleCadDragOver, handleCadDragLeave, handleCadDrop } = useViewportFileDrop(onImportDroppedFiles);
 
   return (
     <div className={`viewport3d${isLightBackdrop ? " is-light-mode" : ""}`} ref={mountRef}>
@@ -5511,852 +4598,124 @@ export default function Viewport3D({
         onDrop={handleCadDrop}
       />
 
-      {paintingWholeObject && <div role="status" data-whole-object-paint=""
-        style={{position:"absolute",bottom:18,left:"50%",transform:"translateX(-50%)",pointerEvents:"none",
-          background:"var(--bg-1)",color:"var(--text-1)",border:"1px solid var(--line)",padding:"6px 10px",borderRadius:4}}>
-        {language==="zh-CN"?"点击一个可编辑对象，涂整件对象。Esc 取消。":"Click one editable object to paint the whole object. Esc cancels."}
-      </div>}
-
-      {/* Q-25B: scientific heatmap legend (bottom-right, dismissible) */}
-      {showHeatmapLegend && heatmapMeta && (
-        <div
-          data-testid="viewport-heatmap-legend"
-          style={{
-            position: "absolute",
-            right: 12,
-            bottom: 12,
-            zIndex: 36,
-            width: 220,
-            padding: "8px 10px 9px",
-            borderRadius: 10,
-            background: "rgba(8, 15, 26, 0.78)",
-            border: "1px solid rgba(148, 163, 184, 0.35)",
-            color: "#e2e8f0",
-            pointerEvents: "auto",
-            backdropFilter: "blur(6px)",
-            WebkitBackdropFilter: "blur(6px)",
-            boxShadow: "0 2px 12px rgba(0, 0, 0, 0.35)",
-            fontSize: 11,
-          }}
-        >
-          <div style={{ display: "flex", alignItems: "center", gap: 6, marginBottom: 6 }}>
-            <span style={{ flex: 1, fontWeight: 600, whiteSpace: "nowrap", overflow: "hidden", textOverflow: "ellipsis" }}>
-              {heatmapMeta.title}
-            </span>
-            {heatmapMeta.unit && (
-              <span
-                style={{
-                  padding: "0 6px",
-                  borderRadius: 999,
-                  background: "rgba(148, 163, 184, 0.18)",
-                  border: "1px solid rgba(148, 163, 184, 0.5)",
-                  fontSize: 10,
-                  lineHeight: "16px",
-                }}
-              >
-                {heatmapMeta.unit}
-              </span>
-            )}
-            <button
-              type="button"
-              aria-label="Dismiss heatmap legend"
-              onClick={() => setDismissedHeatmapTitle(heatmapMeta.title)}
-              style={{
-                border: "none",
-                background: "transparent",
-                color: "#94a3b8",
-                fontSize: 13,
-                lineHeight: 1,
-                padding: "1px 3px",
-                cursor: "pointer",
-              }}
-            >
-              ×
-            </button>
-          </div>
-          <div
-            style={{
-              height: 10,
-              borderRadius: 5,
-              background: heatmapGradient,
-              border: "1px solid rgba(255, 255, 255, 0.25)",
-            }}
-          />
-          <div
-            style={{
-              display: "flex",
-              justifyContent: "space-between",
-              marginTop: 4,
-              color: "#cbd5e1",
-              fontVariantNumeric: "tabular-nums",
-            }}
-          >
-            <span>{heatmapMeta.minValue.toFixed(2)}</span>
-            <span>{((heatmapMeta.minValue + heatmapMeta.maxValue) / 2).toFixed(2)}</span>
-            <span>{heatmapMeta.maxValue.toFixed(2)}</span>
-          </div>
-        </div>
-      )}
-
-      {/* Q-22B: group/block edit-mode pill */}
-      {editingGroupLabel && (
-        <div
-          style={{
-            position: "absolute",
-            top: 10,
-            left: "50%",
-            transform: "translateX(-50%)",
-            zIndex: 35,
-            display: "flex",
-            alignItems: "center",
-            gap: 8,
-            padding: "4px 6px 4px 12px",
-            borderRadius: 999,
-            background: "rgba(8, 15, 26, 0.78)",
-            color: "#e2e8f0",
-            fontSize: 12,
-            whiteSpace: "nowrap",
-            backdropFilter: "blur(6px)",
-            WebkitBackdropFilter: "blur(6px)",
-            boxShadow: "0 2px 12px rgba(0, 0, 0, 0.35)",
-          }}
-        >
-          <span>
-            Editing {editingGroupLabel} — Double-click empty space or press Esc to exit
-          </span>
-          <button
-            type="button"
-            onClick={() => {
-              if (onExitGroupEdit) onExitGroupEdit();
-              else onDoubleClickMesh?.(null);
-            }}
-            style={{
-              border: "1px solid rgba(148, 163, 184, 0.5)",
-              borderRadius: 999,
-              background: "rgba(148, 163, 184, 0.18)",
-              color: "#e2e8f0",
-              fontSize: 11,
-              padding: "2px 9px",
-              cursor: "pointer",
-            }}
-          >
-            Exit
-          </button>
-        </div>
-      )}
-
-      {/* Q-10B: frosted drop-zone overlay while a CAD file hovers the viewport */}
-      {cadDragOver && (
-        <div
-          aria-hidden="true"
-          style={{
-            position: "absolute",
-            inset: 12,
-            zIndex: 40,
-            pointerEvents: "none",
-            display: "grid",
-            placeItems: "center",
-            borderRadius: 16,
-            border: "2px dashed rgba(125, 211, 252, 0.92)",
-            background: "rgba(8, 15, 26, 0.38)",
-            backdropFilter: "blur(6px) saturate(140%)",
-            WebkitBackdropFilter: "blur(6px) saturate(140%)",
-            boxShadow: "inset 0 0 0 1px rgba(255, 255, 255, 0.14), 0 18px 50px rgba(0, 0, 0, 0.35)",
-          }}
-        >
-          <div
-            style={{
-              display: "flex",
-              flexDirection: "column",
-              alignItems: "center",
-              gap: 8,
-              color: "#e0f2fe",
-              textAlign: "center",
-              padding: 16,
-            }}
-          >
-            <FileUp size={34} strokeWidth={1.75} />
-            <div style={{ fontSize: 16, fontWeight: 700 }}>
-              {isZh ? "拖放模型文件或图片底图" : "Drop models or reference images"}
-            </div>
-            <div style={{ fontSize: 12, opacity: 0.85 }}>
-              OBJ · STL · PLY · DXF · glTF / GLB · 3DM · SVG · OFF · JPG · PNG
-            </div>
-          </div>
-        </div>
-      )}
-
-      {/* 4View viewport title tabs */}
-      {viewportLayout === "4view" &&
-        FOUR_PRESETS.map((preset) => {
-          const pos = FOUR_POS[preset];
-          const isActive = activePane === preset;
-          return (
-            <div
-              key={preset}
-              role="tab"
-              aria-selected={isActive}
-              title={`${PRESET_LABEL[preset]} view — double-click to maximize`}
-              onClick={() => handleTabClick(preset)}
-              onDoubleClick={() => handleTabDoubleClick(preset)}
-              onPointerEnter={() => {
-                if (!downInfoRef.current) setActivePanePreset(preset);
-              }}
-              style={{
-                position: "absolute",
-                left: pos.col === 0 ? 0 : "50%",
-                top: pos.row === 0 ? 0 : "50%",
-                zIndex: 6,
-                padding: "4px 12px 5px",
-                background: isActive ? "rgba(47, 111, 179, 0.95)" : "rgba(13, 17, 23, 0.85)",
-                color: "#fff",
-                border: "1px solid rgba(255, 255, 255, 0.22)",
-                borderTop: pos.row === 0 ? "none" : undefined,
-                borderLeft: pos.col === 0 ? "none" : undefined,
-                borderRadius:
-                  pos.col === 0 && pos.row === 0
-                    ? "0 0 8px 0"
-                    : pos.col === 1 && pos.row === 0
-                      ? "0 0 0 8px"
-                      : pos.col === 0
-                        ? "0 8px 0 0"
-                        : "8px 0 0 0",
-                fontSize: 11,
-                fontWeight: 700,
-                letterSpacing: 0.2,
-                cursor: "pointer",
-                userSelect: "none",
-                pointerEvents: "auto",
-                boxShadow: isActive ? "0 2px 10px rgba(47, 111, 179, 0.55)" : undefined,
-              }}
-            >
-              {PRESET_LABEL[preset]} ▾
-            </div>
-          );
-        })}
-
+      <ViewportWholeObjectPaintCue
+        paintingWholeObject={paintingWholeObject}
+        isZh={isZh}
+      />
+      <ViewportHeatmapLegend
+        allMeshes={allMeshes}
+        hiddenMeshIds={hiddenMeshIds}
+      />
+      <ViewportGroupEditCue
+        isZh={isZh}
+        editingGroupLabel={editingGroupLabel}
+        onExitGroupEdit={onExitGroupEdit}
+        onDoubleClickMesh={onDoubleClickMesh}
+      />
+      <ViewportDropOverlay
+        cadDragOver={cadDragOver}
+        isZh={isZh}
+      />
+      <ViewportPaneTabs
+        viewportLayout={viewportLayout}
+        activePane={activePane}
+        onActivatePane={setActivePanePreset}
+        onMaximizePane={handleTabDoubleClick}
+        onHoverPane={preset => { if (!downInfoRef.current) setActivePanePreset(preset); }}
+      />
       {/* Rhino window / crossing selection marquee */}
       <div style={{ position: "absolute", inset: 0, overflow: "hidden", pointerEvents: "none", zIndex: 7 }}>
         <div ref={marqueeOverlayRef} hidden aria-hidden="true" data-testid="viewport-marquee"
           style={{ position: "absolute", boxSizing: "border-box" }} />
       </div>
 
-      {/* Interactive crosshair pick indicator */}
-      {isInteractive && hoverScreen && (
-        <div
-          aria-hidden
-          style={{
-            position: "absolute",
-            left: hoverScreen.x,
-            top: hoverScreen.y,
-            width: 18,
-            height: 18,
-            transform: "translate(-50%, -50%)",
-            pointerEvents: "none",
-            zIndex: 8,
-          }}
-        >
-          <div
-            style={{
-              position: "absolute",
-              left: 0,
-              right: 0,
-              top: "50%",
-              height: 1,
-              marginTop: -0.5,
-              background: "rgba(255,255,255,0.75)",
-            }}
-          />
-          <div
-            style={{
-              position: "absolute",
-              top: 0,
-              bottom: 0,
-              left: "50%",
-              width: 1,
-              marginLeft: -0.5,
-              background: "rgba(255,255,255,0.75)",
-            }}
-          />
-          <div
-            style={{
-              position: "absolute",
-              left: "50%",
-              top: "50%",
-              width: 3,
-              height: 3,
-              transform: "translate(-50%, -50%)",
-              borderRadius: "50%",
-              background: "#fff",
-            }}
-          />
-        </div>
-      )}
-
-      {packedProofStatus && packedProofSupports && aids.osnap && (
-        <div className="vp-chip" role="status" data-packed-dxf-snap={packedProofStatus}
-          style={{position:"absolute",left:12,top:58,zIndex:9,pointerEvents:"none"}}>
-          {packedProofStatus==="preparing" ? (language==="zh-CN"?PREPARING_PACKED_CAD_SNAP.zh:PREPARING_PACKED_CAD_SNAP.en)
-            : (language==="zh-CN"?"对象捕捉已就绪":"Object snaps ready")}
-        </div>
-      )}
-
-      {/* Osnap marker: crisp hollow square + End/Mid/Cen/Grid tag.
-          Q-9B: a winning SmartTrack snap reuses this badge with the cyan
-          accent and its SmartTrack Ortho/Polar/Ext/Int label. */}
-      {isInteractive && osnapBadgePos && (hoverSnap || smartTrackHud) && (
-        <div
-          aria-hidden
-          style={{
-            position: "absolute",
-            left: osnapBadgePos.x,
-            top: osnapBadgePos.y,
-            transform: "translate(-50%, -50%)",
-            zIndex: 9,
-            pointerEvents: "none",
-          }}
-        >
-          <div
-            style={{
-              width: 10,
-              height: 10,
-              boxSizing: "border-box",
-              border: `2px solid ${osnapBadgeColor}`,
-              background: "rgba(0,0,0,0.25)",
-            }}
-          />
-          <span
-            style={{
-              position: "absolute",
-              left: 14,
-              top: -7,
-              color: osnapBadgeColor,
-              border: `1px solid ${osnapBadgeColor}`,
-              background: "rgba(10,14,20,0.88)",
-              padding: "1px 5px",
-              borderRadius: 4,
-              fontSize: 10,
-              fontFamily: "ui-monospace, SFMono-Regular, Menlo, monospace",
-              fontWeight: 700,
-              lineHeight: "14px",
-              whiteSpace: "nowrap",
-            }}
-          >
-            {smartTrackHud?.label ?? hoverSnap?.kind}
-          </span>
-        </div>
-      )}
-
-      {/* Floating dimension readout pill */}
-      {isInteractive && interactivePreview?.dimensionLabel && dimensionScreen && (
-        <div
-          aria-hidden
-          style={{
-            position: "absolute",
-            left: dimensionScreen.x,
-            top: dimensionScreen.y,
-            transform: "translate(14px, 14px)",
-            zIndex: 9,
-            pointerEvents: "none",
-            background: "rgba(10, 14, 20, 0.85)",
-            border: "1px solid rgba(94, 234, 212, 0.45)",
-            color: "#e6fff8",
-            padding: "4px 9px",
-            borderRadius: 999,
-            fontSize: 11,
-            fontFamily: "ui-monospace, SFMono-Regular, Menlo, monospace",
-            fontVariantNumeric: "tabular-nums",
-            whiteSpace: "nowrap",
-            boxShadow: "0 4px 14px rgba(0,0,0,0.35)",
-          }}
-        >
-          {interactivePreview.dimensionLabel}
-        </div>
-      )}
-
-      {sketchHint && <div role="status" data-sketch-pull=""
-        style={{ position:"absolute", zIndex:20, top:42, left:"50%", transform:"translateX(-50%)",
-          background:"var(--surface, #fff)", color:"var(--text, #172030)", border:"1px solid #8896a4",
-          borderRadius:6, padding:"6px 12px", fontSize:12, width:"max-content", maxWidth:"90%", pointerEvents:"none" }}>
-        {sketchHint}
-      </div>}
-
-      {/* Floating PushPull distance pill while dragging the sub-object Gumball */}
-      {pushPullUi && (
-        <div
-          aria-hidden
-          style={{
-            position: "absolute",
-            left: pushPullUi.x,
-            top: pushPullUi.y,
-            transform: "translate(14px, -28px)",
-            zIndex: 10,
-            pointerEvents: "none",
-            background: "rgba(43, 30, 4, 0.88)",
-            border: "1px solid rgba(255, 174, 0, 0.65)",
-            color: "#ffe1a1",
-            padding: "4px 10px",
-            borderRadius: 999,
-            fontSize: 11,
-            fontFamily: "ui-monospace, SFMono-Regular, Menlo, monospace",
-            fontVariantNumeric: "tabular-nums",
-            fontWeight: 700,
-            whiteSpace: "nowrap",
-            boxShadow: "0 4px 14px rgba(0,0,0,0.35)",
-          }}
-        >
-          {pushPullUi.label ?? "PushPull"} {pushPullUi.distance >= 0 ? "+" : ""}
-          {formatMeasurement(Number(pushPullUi.distance.toPrecision(6)), 1, optionsRef.current.units)}
-        </div>
-      )}
-
-      {/* Q-11B: Rhino 9 Gumball click-to-type numeric input (Enter applies
-          the exact transform + undo, Escape/blur closes cleanly) */}
-      {gumballNumeric && (
-        <div
-          role="group"
-          aria-label="Gumball numeric input"
-          onPointerDown={(e) => e.stopPropagation()}
-          style={{
-            position: "absolute",
-            left: gumballNumeric.x,
-            top: gumballNumeric.y,
-            transform: "translate(12px, -50%)",
-            zIndex: 30,
-            display: "flex",
-            alignItems: "center",
-            gap: 5,
-            background: "rgba(10, 14, 20, 0.92)",
-            border: "1px solid rgba(94, 234, 212, 0.55)",
-            borderRadius: 6,
-            padding: "3px 7px",
-            color: "#e6fff8",
-            boxShadow: "0 4px 14px rgba(0,0,0,0.35)",
-          }}
-        >
-          <span
-            style={{
-              fontSize: 10,
-              fontWeight: 700,
-              letterSpacing: 0.2,
-              color: "#5eead4",
-              fontFamily: "ui-monospace, SFMono-Regular, Menlo, monospace",
-              whiteSpace: "nowrap",
-            }}
-          >
-            {gumballNumeric.handle.kind === "rotate"
-              ? "Rotate"
-              : gumballNumeric.handle.kind === "scale"
-                ? "Scale"
-                : gumballNumeric.handle.kind === "extrude"
-                  ? "Extrude"
-                  : "Move"}
-            {gumballNumeric.handle.axisIndex >= 0
-              ? ` ${["X", "Y", "Z"][gumballNumeric.handle.axisIndex] ?? ""}`
-              : ""}
-          </span>
-          <input
-            ref={gumballNumericInputRef}
-            value={gumballNumericText}
-            aria-label="Gumball numeric value"
-            autoComplete="off"
-            onChange={(e) => setGumballNumericText(e.target.value)}
-            onKeyDown={(e) => {
-              if (e.key === "Enter") {
-                e.preventDefault();
-                applyGumballNumericInput();
-              } else if (e.key === "Escape") {
-                e.preventDefault();
-                e.stopPropagation();
-                cancelGumballNumericInput();
-              }
-            }}
-            onBlur={() => cancelGumballNumericInput()}
-            style={{
-              width: 72,
-              background: "transparent",
-              border: "none",
-              outline: "none",
-              color: "#e6fff8",
-              fontSize: 12,
-              fontFamily: "ui-monospace, SFMono-Regular, Menlo, monospace",
-              fontVariantNumeric: "tabular-nums",
-            }}
-          />
-          <span style={{ fontSize: 10, color: "#5eead4" }}>
-            {gumballNumeric.handle.kind === "rotate" ? "°" : gumballNumeric.handle.kind === "scale" ? "×" : ""}
-          </span>
-        </div>
-      )}
-
-      {/* Floating Clipping Plane section-cut pill (Rhino 9 dark HUD) */}
-      {clipCfg && (
-        <div
-          role="group"
-          aria-label={isZh ? "剖切平面控制" : "Clipping Plane controls"}
-          onPointerDown={(e) => e.stopPropagation()}
-          style={{
-            position: "absolute",
-            right: 12,
-            bottom: 64,
-            zIndex: 15,
-            display: "flex",
-            alignItems: "center",
-            flexWrap: "nowrap",
-            whiteSpace: "nowrap",
-            width: "auto",
-            gap: 6,
-            background: "rgba(10, 14, 20, 0.88)",
-            border: "1px solid rgba(34, 211, 238, 0.55)",
-            borderRadius: 999,
-            padding: "4px 8px",
-            color: "#cffafe",
-            fontSize: 11,
-            fontWeight: 600,
-            boxShadow: "0 4px 16px rgba(0,0,0,0.45)",
-          }}
-        >
-          <span style={{ whiteSpace: "nowrap", letterSpacing: 0.2 }}>
-            {isZh ? "剖切平面" : "Clipping Plane"}
-          </span>
-          {(["z", "x", "y"] as const).map((axis) => {
-            const isActive = clipCfg.axis === axis;
-            return (
-              <button
-                key={axis}
-                type="button"
-                aria-pressed={isActive}
-                title={`${isZh ? "剖切轴" : "Cut axis"} ${axis.toUpperCase()}`}
-                onClick={() => onChangeClippingPlane?.({ ...clipCfg, axis })}
-                style={{
-                  padding: "2px 8px",
-                  borderRadius: 999,
-                  border: `1px solid ${isActive ? "rgba(34,211,238,0.9)" : "rgba(255,255,255,0.22)"}`,
-                  background: isActive ? "rgba(34,211,238,0.28)" : "rgba(255,255,255,0.06)",
-                  color: isActive ? "#a5f3fc" : "#e2e8f0",
-                  fontSize: 11,
-                  fontWeight: 700,
-                  cursor: "pointer",
-                }}
-              >
-                {axis.toUpperCase()}
-              </button>
-            );
-          })}
-          <input
-            type="range"
-            aria-label={isZh ? "剖切位置" : "Clipping plane position"}
-            title={`${clipCfg.axis.toUpperCase()} = ${Number.isFinite(clipCfg.position) ? clipCfg.position.toFixed(2) : "0.00"}`}
-            min={clipRange.min}
-            max={clipRange.max}
-            step={(clipRange.max - clipRange.min) / 200 || 0.1}
-            value={Number.isFinite(clipCfg.position) ? clipCfg.position : clipRange.min}
-            onChange={(e) =>
-              onChangeClippingPlane?.({ ...clipCfg, position: Number(e.target.value) })
-            }
-            style={{ width: 88, accentColor: "#22d3ee", cursor: "pointer" }}
-          />
-          <span
-            style={{
-              fontVariantNumeric: "tabular-nums",
-              color: "#a5f3fc",
-              minWidth: 42,
-              textAlign: "right",
-            }}
-          >
-            {Number.isFinite(clipCfg.position) ? clipCfg.position.toFixed(2) : "0.00"}
-          </span>
-          <button
-            type="button"
-            aria-pressed={!!clipCfg.flip}
-            title={isZh ? "翻转剖切方向" : "Flip cut direction"}
-            onClick={() => onChangeClippingPlane?.({ ...clipCfg, flip: !clipCfg.flip })}
-            style={{
-              padding: "2px 9px",
-              borderRadius: 999,
-              border: `1px solid ${clipCfg.flip ? "rgba(34,211,238,0.9)" : "rgba(255,255,255,0.22)"}`,
-              background: clipCfg.flip ? "rgba(34,211,238,0.28)" : "rgba(255,255,255,0.06)",
-              color: clipCfg.flip ? "#a5f3fc" : "#e2e8f0",
-              fontSize: 11,
-              fontWeight: 700,
-              cursor: "pointer",
-            }}
-          >
-            Flip
-          </button>
-          <button
-            type="button"
-            aria-label={isZh ? "关闭剖切平面" : "Close Clipping Plane"}
-            title={isZh ? "关闭剖切平面" : "Close Clipping Plane"}
-            onClick={() => onChangeClippingPlane?.({ ...clipCfg, enabled: false })}
-            style={{
-              width: 22,
-              height: 22,
-              padding: 0,
-              borderRadius: 999,
-              border: "1px solid rgba(255,255,255,0.22)",
-              background: "rgba(255,255,255,0.06)",
-              color: "#e2e8f0",
-              fontSize: 12,
-              lineHeight: "20px",
-              fontWeight: 700,
-              cursor: "pointer",
-            }}
-          >
-            ×
-          </button>
-        </div>
-      )}
-
-      {!!cadLineReferences?.length && <div role="status" className="vp-chip"
-        style={{position:"absolute",bottom:36,left:12,zIndex:7,pointerEvents:"none"}}>
-        {cadClipped ? (isZh ? "剖切时隐藏只读 CAD 参照" : "Read-only CAD reference hidden while clipping")
-          : cadRenderState === "failed" ? (isZh ? "CAD 参照显示失败，数据仍保留" : "CAD reference could not be displayed; data retained")
-          : cadRenderState === "context-lost" ? (isZh ? "图形上下文已丢失，CAD 参照仍保留" : "Graphics context lost; CAD reference data retained")
-          : cadRenderState === "ready" ? (isZh ? "只读 CAD 参照" : "Read-only CAD reference")
-          : (isZh ? "正在准备只读 CAD 参照…" : "Preparing read-only CAD reference…")}
-      </div>}
-
-      {wallCut && (cutHover || cutStatus) && <div className="vp-chip" style={{position:"absolute",top:56,left:12,zIndex:7,pointerEvents:"none"}}>
-        {(() => {
-          const format = (m: number) => m < .01 ? `${+(m * 1000).toPrecision(3)} mm` : `${+m.toPrecision(4)} m`;
-          const target = format(wallCut.thickness);
-          if (!cutStatus) return isZh ? `切割 · 向墙内拖过 ${target}` : `Cut · drag inward through ${target}`;
-          const inward = wallCut.inwardDistance(cutStatus.distance);
-          if (cutStatus.ready) return isZh ? "已拖穿 · 松开预览" : "Through wall · release to review";
-          if (inward < 0) return isZh ? "正在向外拖 · 请反向" : "Dragging outward · reverse direction";
-          if (inward >= wallCut.thickness || !Number.isFinite(inward)) {
-            return isZh ? "当前拖拽路径不可切割" : "Cut unavailable along this drag path";
-          }
-          const progress = format(inward);
-          return isZh ? `向内拖 · ${progress} / ${target}` : `Drag inward · ${progress} / ${target}`;
-        })()}
-      </div>}
-
-      {surfaceExtrude && aids.gumball && !interactiveSession && !subObjectSelection && !gumballDraggingUi && !gumballNumeric && (
-        <div className="vp-chip" role="status" style={{position:"absolute",top:56,left:12,zIndex:7,pointerEvents:"none"}}>
-          {surfaceAxisHover !== null
-            ? (isZh ? `沿 ${"XYZ"[surfaceAxisHover]} 轴拉伸 · 拖动或点击输入距离` : `Extrude along ${"XYZ"[surfaceAxisHover]} · drag or click to enter a distance`)
-            : (isZh ? "金色圆点可拉伸；平行的轴不可拉伸" : "Gold dots extrude; axes parallel to the surface are unavailable")}
-        </div>
-      )}
-
-      {/* Alt/Ctrl tap/hold Copy while dragging the Gumball */}
-      {gumballCopyUi && (
-        <div
-          aria-hidden
-          style={{
-            position: "absolute",
-            top: viewportLayout === "4view" ? 44 : 14,
-            left: "50%",
-            transform: "translateX(-50%)",
-            zIndex: 10,
-            pointerEvents: "none",
-            background: "rgba(6, 78, 59, 0.92)",
-            border: "1px solid rgba(52, 211, 153, 0.85)",
-            color: "#d1fae5",
-            padding: "4px 12px",
-            borderRadius: 999,
-            fontSize: 11,
-            fontWeight: 700,
-            whiteSpace: "nowrap",
-            boxShadow: "0 4px 14px rgba(0,0,0,0.4)",
-          }}
-        >
-          {language === "zh-CN" ? "+ 复制 (Alt)" : "+ Copy (Alt)"}
-        </div>
-      )}
-
-      {!!physicalEdgeSelection?.length && <div role="status" className="vp-chip" data-testid="viewport-physical-edge-selection"
-        style={{position:"absolute",left:10,bottom:viewportLayout === "4view" ? 10 : 86,zIndex:6,pointerEvents:"none"}}>
-        {language === "zh-CN" ? `已选边：${physicalEdgeSelection.length}` : `Edges selected: ${physicalEdgeSelection.length}`}
-      </div>}
-      {/* Active sub-object chip */}
-      {subObjectSelection && pushPullSubLabel && (
-        <div
-          style={{
-            position: "absolute",
-            left: 10,
-            bottom: viewportLayout === "4view" ? 10 : 86,
-            zIndex: 6,
-            pointerEvents: "none",
-          }}
-        >
-          <span className="vp-chip" title="Ctrl+Shift+Click a face to change sub-object">
-            Sub-object · {pushPullSubLabel}
-            <span className="vp-chip__dim">
-              · n ({subObjectSelection.normal[0].toFixed(2)}, {subObjectSelection.normal[1].toFixed(2)},{" "}
-              {subObjectSelection.normal[2].toFixed(2)})
-            </span>
-          </span>
-        </div>
-      )}
-
-      {/* Top-left Rhino 9 title pill: `Perspective ▾` dropdown (single view;
-          in 4View the per-pane tabs replace it). Double-click toggles 4View. */}
-      {viewportLayout === "single" && (
-        <div className="vp-hud vp-hud--top-left">
-          <div className="vp-title-wrap" ref={titleMenuRef}>
-            <button
-              type="button"
-              className="vp-title-pill"
-              aria-haspopup="menu"
-              aria-expanded={titleMenuAnchor === "title"}
-              onClick={() => setTitleMenuAnchor((prev) => (prev === "title" ? null : "title"))}
-              onDoubleClick={() => {
-                handlePresetPillDoubleClick(cameraPreset);
-                setTitleMenuAnchor(null);
-              }}
-              title={
-                isZh
-                  ? "视图与显示模式 — 双击切换 4View"
-                  : "View & display modes — double-click toggles 4View"
-              }
-            >
-              {PRESET_LABEL[cameraPreset]}
-              <ChevronDown size={12} />
-            </button>
-            {titleMenuAnchor === "title" && renderTitleMenu()}
-          </div>
-        </div>
-      )}
-
-      {/* Top-right: layout toggle, ZE / ZS, selection chip */}
-      <div
-        className="vp-hud vp-hud--top-right"
-        style={viewportLayout === "4view" ? { top: 38 } : undefined}
-      >
-        <ViewportTools
-          zh={isZh}
-          four={viewportLayout === "4view"}
-          gumball={aids.gumball && !isInteractive}
-          toggleLayout={() => onViewportLayoutChange?.(viewportLayout === "4view" ? "single" : "4view")}
-          fitAll={() => fitAllPanes(false)}
-          fitSelected={fitSelectedPanes}
-        />
-        <button
-          type="button"
-          className={`vp-pill vp-pill--action${showText ? " is-active" : ""}`}
-          aria-label={isZh ? "显示文字" : "Show text"}
-          aria-pressed={showText}
-          title={isZh
-            ? "切换视口文字显示；尺寸和引线保留，不修改工程"
-            : "Toggle text in this viewport; dimensions, leaders and project data are unchanged"}
-          onClick={() => setShowText(value => !value)}
-        >
-          {isZh ? (showText ? "文字" : "文字已隐藏") : (showText ? "Text" : "Text hidden")}
-        </button>
-        {firstSelected && (
-          <span className="vp-chip">
-            <MousePointer2 size={11} /> {firstSelected.name || firstSelected.id}
-            <span className="vp-chip__dim">
-              · {firstSelected.layer}
-              {selectedMeshIds.length > 1 ? ` · +${selectedMeshIds.length - 1}` : ""}
-            </span>
-          </span>
-        )}
-        {!firstSelected && firstSelectedCurve && (
-          <span className="vp-chip">
-            <MousePointer2 size={11} /> {firstSelectedCurve.name || firstSelectedCurve.id || "curve"}
-            <span className="vp-chip__dim">
-              · curve
-              {selectedCurveIds.length > 1 ? ` · +${selectedCurveIds.length - 1}` : ""}
-            </span>
-          </span>
-        )}
-      </div>
-
-      {/* Bottom-left stats + display mode HUD */}
-      <div className="vp-hud vp-hud--bottom-left">
-        <div className="vp-stats">
-          <span>
-            <strong>{objectCount}</strong> objects
-          </span>
-          <span>
-            <strong>{triangleCount.toLocaleString()}</strong> triangles
-          </span>
-          <span>
-            <strong>{vertexCount.toLocaleString()}</strong> verts
-          </span>
-          <span>
-            eval <strong>{result ? `${result.total_duration_ms.toFixed(1)} ms` : "—"}</strong>
-          </span>
-          {softwareRenderer && (
-            <span className="vp-stats__sync" title={isZh
-              ? "浏览器正在用软件渲染。请在浏览器系统设置打开图形加速并重启；可在 chrome://gpu 或 edge://gpu 检查 WebGL。"
-              : "The browser is rendering in software. Enable graphics acceleration in browser settings, restart, and check WebGL in chrome://gpu or edge://gpu."}>
-              {isZh ? "软件渲染" : "Software rendering"}
-            </span>
-          )}
-          {gumballActive && (
-            <span style={gumballDraggingUi ? { color: "#ffd84d" } : undefined}>
-              Gumball
-              {gumballDraggingUi ? " · dragging" : ""}
-            </span>
-          )}
-        </div>
-        {/* Tiny active-mode badge — the full Display Modes list lives in the
-            Rhino 9 `Perspective ▾` dropdown (also opened from here). */}
-        <div className="vp-title-wrap" ref={badgeMenuRef}>
-          <button
-            type="button"
-            className="vp-pill vp-pill--action vp-display-badge"
-            aria-haspopup="menu"
-            aria-expanded={titleMenuAnchor === "badge"}
-            onClick={() => setTitleMenuAnchor((prev) => (prev === "badge" ? null : "badge"))}
-            title={
-              isZh
-                ? `${DISPLAY_MODE_ZH[displayMode] ?? activeDisplayMode.label} 显示模式 — 打开视图菜单`
-                : `${activeDisplayMode.label} display — open viewport menu`
-            }
-          >
-            {isZh ? (DISPLAY_MODE_ZH[displayMode] ?? activeDisplayMode.label) : activeDisplayMode.label}
-            <ChevronDown size={11} />
-          </button>
-          {titleMenuAnchor === "badge" && renderTitleMenu()}
-        </div>
-      </div>
-
-      <div className="vp-hud vp-hud--bottom-right">
-        {referenceCue ? (
-          <span className="vp-axes-legend" role="status" data-reference-inference={referenceCue.kind}
-                data-reference-locked={referenceCue.locked}>
-            <span style={{color:"#d946ef"}}>{referenceCue.kind === "parallel"
-              ? (isZh ? "平行于参考边" : "Parallel to Edge")
-              : (isZh ? "垂直于参考边" : "Perpendicular to Edge")}</span>
-            {axisEndOn ? (isZh ? "请移动鼠标" : "Move to preview")
-              : referenceCue.locked ? (isZh ? "已锁定" : "Locked") : (isZh ? "按 ↓ 锁定" : "↓ to lock")}
-          </span>
-        ) : axisCue !== null ? (
-          <span className="vp-axes-legend" role="status" data-locked-axis={"XYZ"[axisCue]}>
-            <span className={["axis-x", "axis-y", "axis-z"][axisCue]}>{["→ X", "← Y", "↑ Z"][axisCue]}</span>
-            {axisEndOn ? (isZh ? "请旋转视图" : "Orbit to pick")
-              : axisLock.current?.source === "shift" ? (isZh ? "松开 Shift 解锁" : "Release Shift to unlock")
-              : (isZh ? "再按解锁" : "Press again to unlock")}
-          </span>
-        ) : inferredAxis !== null ? (
-          <span className="vp-axes-legend" role="status" data-inferred-axis={"XYZ"[inferredAxis]}>
-            <span className={["axis-x","axis-y","axis-z"][inferredAxis]}>
-              {(isZh ? ["沿红轴","沿绿轴","沿蓝轴"] : ["On Red Axis","On Green Axis","On Blue Axis"])[inferredAxis]}
-            </span>
-            {isZh ? "按住 Shift 锁定" : "Hold Shift to lock"}
-          </span>
-        ) : <span className="vp-hint" title={navigationHint}>{navigationHint}</span>}
-        <span className="vp-axes-legend">
-          <span className="axis-x">X</span>
-          <span className="axis-y">Y</span>
-          <span className="axis-z">Z-up</span>
-        </span>
-      </div>
-
-      {showEmpty && (
-        <div className="vp-empty">
-          <strong>{isZh ? "开始建模" : "Start modeling"}</strong>
-          <span>{isZh
-            ? "拖入 DXF 或底图，输入 Polyline 画线，或 Ctrl+B 编译蓝图"
-            : "Drop a DXF or image, type Polyline or build (Ctrl+B)"}</span>
-        </div>
-      )}
+      <ViewportPointHud
+        isInteractive={isInteractive}
+        hoverScreen={hoverScreen}
+        packedProofStatus={packedProofStatus}
+        packedProofSupports={packedProofSupports}
+        osnapEnabled={aids.osnap}
+        language={language}
+        hoverSnap={hoverSnap}
+        smartTrackHud={smartTrackHud}
+        interactivePreview={interactivePreview}
+        dimensionScreen={dimensionScreen}
+        sketchHint={sketchHint}
+      />
+      <ViewportGumballNumericHud
+        pushPullUi={pushPullUi}
+        units={optionsRef.current.units}
+        gumballNumeric={gumballNumeric}
+        gumballNumericInputRef={gumballNumericInputRef}
+        gumballNumericText={gumballNumericText}
+        setGumballNumericText={setGumballNumericText}
+        applyGumballNumericInput={applyGumballNumericInput}
+        cancelGumballNumericInput={cancelGumballNumericInput}
+      />
+      <ViewportClippingHud
+        clippingPlane={clippingPlane}
+        computeModelBox={computeModelBox}
+        isZh={isZh}
+        onChangeClippingPlane={onChangeClippingPlane}
+      />
+      <ViewportCadReferenceCue
+        hasCadReferences={!!cadLineReferences?.length}
+        cadClipped={cadClipped}
+        isZh={isZh}
+        cadRenderState={cadRenderState}
+      />
+      <ViewportGumballFeedback
+        wallCut={wallCut}
+        cutHover={cutHover}
+        cutStatus={cutStatus}
+        isZh={isZh}
+        surfaceExtrude={surfaceExtrude}
+        gumballEnabled={aids.gumball}
+        isInteractive={isInteractive}
+        subObjectSelection={subObjectSelection}
+        gumballDraggingUi={gumballDraggingUi}
+        hasNumericInput={!!gumballNumeric}
+        surfaceAxisHover={surfaceAxisHover}
+        gumballCopyUi={gumballCopyUi}
+        viewportLayout={viewportLayout}
+        physicalEdgeSelection={physicalEdgeSelection}
+      />
+      <ViewportChrome
+        allMeshes={allMeshes}
+        allCurves={allCurves}
+        legacyView={kernelRead?.view}
+        exactView={kernelViewportV2?.view}
+        referenceImages={referenceImages}
+        selectedMeshIds={selectedMeshIds}
+        selectedCurveIds={selectedCurveIds}
+        aids={aids}
+        interactiveSession={interactiveSession}
+        subObjectSelection={subObjectSelection}
+        displayMode={displayMode}
+        viewportLayout={viewportLayout}
+        activePane={activePane}
+        cameraPreset={cameraPreset}
+        onCameraPresetChange={onCameraPresetChange}
+        setActivePanePreset={setActivePanePreset}
+        onViewportLayoutChange={onViewportLayoutChange}
+        isZh={isZh}
+        isInteractive={isInteractive}
+        onDisplayModeChange={onDisplayModeChange}
+        fitAllPanes={fitAllPanes}
+        fitSelectedPanes={fitSelectedPanes}
+        interactionProfile={interactionProfile}
+        handlePresetPillDoubleClick={handlePresetPillDoubleClick}
+        showText={showText}
+        setShowText={setShowText}
+        result={result}
+        softwareRenderer={softwareRenderer}
+        gumballDraggingUi={gumballDraggingUi}
+        referenceCue={referenceCue}
+        axisEndOn={axisEndOn}
+        axisCue={axisCue}
+        axisLock={axisLock}
+        inferredAxis={inferredAxis}
+      />
     </div>
   );
 }

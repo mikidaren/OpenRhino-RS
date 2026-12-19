@@ -1,7 +1,7 @@
 import { expect, it } from "vitest";
 import { Group, InstancedBufferGeometry, LineSegments, Raycaster } from "three";
 import { buildRetainedDxfLinePreview } from "./retainedDxfLinePreview";
-import type { DxfLineReference } from "./retainedDxfLines";
+import type { DxfLineReference } from "./retainedDxfLineGraph";
 
 const layer=(name:string,color:[number,number,number],hidden=false)=>({name,color,hidden,frozen:false,locked:false});
 const ref:DxfLineReference={

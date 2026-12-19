@@ -27,7 +27,7 @@ import { buildCurvatureGraphOverlay, buildDirOverlay, buildNakedEdgeOverlay } fr
 import { sketchUpTrayBackground } from "./sketchUpTrayAppearance";
 import type { PhysicalEdgePick } from "./marqueeSelect";
 import { buildClippingPlaneGizmo, buildControlPointOverlay } from "./controlPoints";
-import { clippingSectionFrameCorners } from "./rhino8";
+import { clippingSectionFrameCorners } from "./clippingSectionFrame";
 import { createDenseOrbitPass } from "./denseOrbit";
 import { createPreviewOrbitPass } from "./previewOrbitPass";
 export type ViewportSceneSyncContext = Record<string, any>;

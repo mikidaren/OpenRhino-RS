@@ -1,5 +1,5 @@
 import { isCertifiedRetainedDxf, sealRetainedDxf } from "./retainedDxfSeal";
-import type { DxfLineReference } from "./retainedDxfLines";
+import type { DxfLineReference } from "./retainedDxfLineGraph";
 import { measureRetainedDxfLinePreview } from "./retainedDxfLineLayout";
 
 export interface RetainedDxfAsset {

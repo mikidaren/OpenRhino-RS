@@ -1,4 +1,5 @@
-import {describe,expect,it} from "vitest";
+import {preloadSketchRectangleProjectCodec} from "../sketchRectangleProjectCodec";
+import {beforeAll,describe,expect,it} from "vitest";
 import {DocumentStore} from "../documentStore";
 import {buildSketchRectangleMesh,decodeSketchRectangleOwners} from "../sketchRectangleOwners";
 import {createSketchRectanglePicker,armSketchRectangleRegionTool,type RectangleRegionToolHost} from "./sketchRectanglePicker";
@@ -303,3 +304,5 @@ describe("V3 exact project fence",()=>{
     expect(saved.sketchRectangleOwners).toBeUndefined();
   });
 });
+
+beforeAll(async()=>{await preloadSketchRectangleProjectCodec();});

@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { cloneSubDCage, setSubDControlEdgeCrease, subdivideOnce, subdCageToMesh, type SubDCage } from "../core/geometry/subd";
-import { setSubDSoftCrease } from "../core/geometry/subdSoftCrease";
+import { setSubDSoftCrease } from "../core/geometry/subdSoftCreaseEdit";
 import { insertSubDEdgeRing } from "../core/geometry/subdInsertEdge";
 import { deleteSubDFaces } from "../core/geometry/subdDeleteFaces";
 import { serializeTomo3DProject, deserializeTomo3DProject, buildTomo3DProject } from "../core/projectIO";

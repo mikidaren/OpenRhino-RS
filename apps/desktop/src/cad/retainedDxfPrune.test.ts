@@ -2,7 +2,7 @@ import { expect, it } from "vitest";
 import { stageRetainedDxfImport } from "./stageRetainedDxfImport";
 import { readRetainedDxfAssets } from "./retainedDxfArchive";
 import { deserializeTomo3DProject, serializeTomo3DProjectStrict } from "../core/projectIO";
-import { retainedReferenceBounds } from "./retainedDxfLines";
+import { retainedReferenceBounds } from "./retainedDxfLineGraph";
 type Row=(string|number)[];
 const segment=(layer:string,x=0):Row=>[0,"LINE",8,layer,10,x,20,0,11,x+2,21,0];
 const layer=(name:string,flags=0,aci=7):Row=>[0,"LAYER",2,name,70,flags,62,aci,6,"CONTINUOUS"];

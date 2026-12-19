@@ -1,4 +1,4 @@
-import type { DxfLineReference } from "./retainedDxfLines";
+import type { DxfLineReference } from "./retainedDxfLineGraph";
 type Definition = DxfLineReference["definitions"][number];
 type Placement = DxfLineReference["placements"][number];
 type Stroke = Definition["strokes"][number];

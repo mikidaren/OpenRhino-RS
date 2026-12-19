@@ -2,7 +2,7 @@ import {certifyRectangleDividerContact,type RectangleDividerAnchor} from "../cor
 import type {SketchRectangleDivider} from "../core/geometry/rectangleDividerDisplay";
 import type {Pt} from "../core/geometry/math";
 import type {Tomo3DProjectState} from "../core/projectIO";
-import {deserializeSketchRectangleProject,serializeSketchRectangleProject} from "../core/sketchRectangleProject";
+import {readySketchRectangleProjectCodec} from "./sketchRectangleProjectCodec";
 import type {TriMeshData} from "../types/blueprint";
 import type {DocumentStore} from "./documentStore";
 import {buildSketchRectangleMesh,decodeSketchRectangleOwners,encodeSketchRectangleOwners,sketchRectangleOwnerFormat,
@@ -124,7 +124,9 @@ export function createSketchRectangleDividerEditor<E>(host:Host<E>) {
     try {
       const {sceneMeshes,sketchRectangleOwners:owners}=s.patch;
       // Use the host's full Save state before any authority or history is changed.
-      const checked=deserializeSketchRectangleProject(serializeSketchRectangleProject(host.project(sceneMeshes!),owners!));
+      const codec=readySketchRectangleProjectCodec();
+      if(!codec)return false;
+      const checked=codec.deserializeSketchRectangleProject(codec.serializeSketchRectangleProject(host.project(sceneMeshes!),owners!));
       if(!checked.ok||JSON.stringify(encodeSketchRectangleOwners(checked.owners))!==JSON.stringify(encodeSketchRectangleOwners(owners!))||
         !current(s.key))return false;
       return s.key.ticket ? store.commitAuthoredRectangleDivider(s.key.ticket,s.key,owners!,receipt.mesh,host.capture,host.publish)

@@ -12,7 +12,7 @@ export async function readCadSource(file: Pick<File, "name" | "size" | "slice" |
   const probe = await (file.size > DWG_PREFIX_BYTES ? file.slice(0,DWG_PREFIX_BYTES) : file).arrayBuffer();
   let initial = probe;
   if (!namedDwg && probe.byteLength < file.size) {
-    const { inspectDwgBytes } = await import("./tomoCad");
+    const { inspectDwgBytes } = await import("./dwgHeader");
     if (!inspectDwgBytes(new Uint8Array(probe, 0, 6)).isDwg) initial = await file.arrayBuffer();
   }
   let issued = false;

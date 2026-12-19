@@ -1,7 +1,7 @@
 import { Group, Scene } from "three";
 import { expect, it, vi } from "vitest";
 import type { RetainedDxfAssets } from "../cad/retainedDxfArchive";
-import type { DxfLineReference } from "../cad/retainedDxfLines";
+import type { DxfLineReference } from "../cad/retainedDxfLineGraph";
 import { createCadReferenceRenderOwner } from "./cadReferenceRenderOwner";
 
 const reference={schema:"tomo.dxf-line-reference/1",unit:"m",layers:[],placements:[],definitions:[],includeLayers:null} as const;
