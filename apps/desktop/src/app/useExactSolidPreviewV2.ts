@@ -4,6 +4,19 @@ import {createExactSolidPreviewToolV2,type ExactSolidOperationV2,type ExactSolid
 type Gesture=NonNullable<ReturnType<ReturnType<typeof createExactSolidPreviewToolV2>["arm"]>>;
 type Panel=Readonly<{name:ExactSolidOperationV2;gesture:Gesture;receipt?:ExactSolidPreviewReceiptV2;painted:boolean;committing:boolean}>;
 
+/** Do not consume Enter destined for a command draft, another input, or a
+ * button (its native Apply/Cancel action owns the key). An auto-repeat from a
+ * key pressed before the renderer acknowledged the preview cannot commit it. */
+export function acceptsExactSolidPreviewEnterV2(
+  target:EventTarget|null, keys:Partial<Pick<KeyboardEvent,"repeat"|"ctrlKey"|"altKey"|"metaKey"|"shiftKey"|"isComposing">>={},
+){
+  if(keys.repeat||keys.ctrlKey||keys.altKey||keys.metaKey||keys.shiftKey||keys.isComposing)return false;
+  const element=target as Partial<Pick<HTMLInputElement,"tagName"|"value"|"matches">>|null;
+  if(element?.tagName==="INPUT")return element.matches?.("input.command-bar__input")===true&&
+    typeof element.value==="string"&&!element.value.trim();
+  return element?.tagName==="CANVAS"||element?.tagName==="BODY"||element?.tagName==="HTML";
+}
+
 /** Keeps an ephemeral visual receipt separate from the authoritative resident. */
 export function useExactSolidPreviewV2(ports:ExactSolidPreviewPortsV2,report:(kind:"info"|"error"|"result",message:string)=>void){
   const live=useRef({ports,report});live.current={ports,report};
@@ -51,7 +64,7 @@ export function useExactSolidPreviewV2(ports:ExactSolidPreviewPortsV2,report:(ki
   useEffect(()=>{
     if(!panel||panel.committing)return;
     const key=(e:KeyboardEvent)=>{
-      if(e.key!=="Escape"&&e.key!=="Enter")return;
+      if(e.key!=="Escape"&&!(e.key==="Enter"&&acceptsExactSolidPreviewEnterV2(e.target,e)))return;
       e.preventDefault();e.stopImmediatePropagation();
       if(e.key==="Escape")cancel();else void confirm();
     };

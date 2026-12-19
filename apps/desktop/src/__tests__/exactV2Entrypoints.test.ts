@@ -50,6 +50,7 @@ describe("single-owner App v2 routing",()=>{
   it("invalidates staged solid operands on a blocked exact hit",()=>{
     const blocked=source.split("blocked:()=>{")[1]!.split("},picked:")[0]!;
     expect(blocked).toContain("selectionV2.current=undefined;");
+    expect(blocked).toContain("solidCancelRef.current?.();");
     expect(blocked).toContain("exactSurface.cancel(false);exactCurveEdit.cancel(false);");
     expect(viewportSource).toContain("else exact?.blocked?.();");
     expect(viewportSource).toContain("if(hit)exact?.blocked?.();");
