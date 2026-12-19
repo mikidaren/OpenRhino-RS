@@ -348,6 +348,55 @@ pub enum KernelCommandV2 {
     },
 }
 
+impl KernelCommandV2 {
+    /// Whether this command is itself a standalone document or
+    /// history. This does not promise a change: an operation may be a no-op.
+    ///
+    /// Preview controls are not standalone journal entries. On commit, the
+    /// session adapter records the original staged command instead.
+    pub fn is_mutating(&self) -> bool {
+        use KernelCommandV2::*;
+        match self {
+            Box { .. } | Cylinder { .. } | Sphere { .. } | Cone { .. } | Line { .. }
+            | ImportBrep { .. } | ImportBrepBatch { .. } | ImportStep { .. }
+            | Remove { .. } | SetPlacement { .. } | Move { .. } | Rotate { .. }
+            | Scale1d { .. } | Scale2d { .. } | Scale3d { .. } | Mirror { .. }
+            | Copy { .. } | OffsetFace { .. } | PushPull { .. } | MoveEdge { .. }
+            | Cap { .. } | Boolean { .. } | SplitSolid { .. } | CutOpening { .. }
+            | SplitPlane { .. } | Undo {} | Redo {} => true,
+            Preview { .. } | CommitPreview { .. } | CancelPreview { .. }
+            | ExportStep { .. } | MassProperties { .. } | PlanarQuery { .. }
+            | Distance { .. } => false,
+        }
+    }
+}
+
+#[cfg(test)]
+mod command_mutation_tests {
+    use super::KernelCommandV2;
+    use serde_json::json;
+
+    #[test]
+    fn p2b_command_mutation_policy_tracks_new_edits_but_not_queries_or_preview_leases() {
+        let cases = [
+            (json!({"type":"import_brep_batch","archives":[]}), true),
+            (json!({"type":"boolean","operation":"difference","left":"wall","right":"tool"}), true),
+            (json!({"type":"split_solid","body":"wall","cutter":"tool","inside_body":"inside"}), true),
+            (json!({"type":"cut_opening","body":"wall","outer_face":"outer","inner_face":"inner",
+                    "angle_range":{"min":0.3,"max":0.8},"sweep_range":{"min":0.25,"max":0.75}}), true),
+            (json!({"type":"undo"}), true),
+            (json!({"type":"redo"}), true),
+            (json!({"type":"mass_properties","entity":"wall"}), false),
+            (json!({"type":"preview","owner":"drag","base_revision":0,"edit":{"type":"undo"}}), false),
+        ];
+        for (wire, expected) in cases {
+            let kind = wire["type"].clone();
+            let command: KernelCommandV2 = serde_json::from_value(wire).unwrap();
+            assert_eq!(command.is_mutating(), expected, "{kind}");
+        }
+    }
+}
+
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct KernelMassPropertiesV2 {

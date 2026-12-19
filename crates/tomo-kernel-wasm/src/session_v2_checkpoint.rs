@@ -188,16 +188,7 @@ impl Journal {
     }
 }
 fn replayable(command: &KernelCommandV2) -> bool {
-    use KernelCommandV2::*;
-    match command {
-        Box { .. } | Cylinder { .. } | Sphere { .. } | Cone { .. } | Line { .. }
-        | ImportBrep { .. } | ImportStep { .. } | Remove { .. } | SetPlacement { .. }
-        | Move { .. } | Rotate { .. } | Scale1d { .. } | Scale2d { .. } | Scale3d { .. }
-        | Mirror { .. } | Copy { .. } | OffsetFace { .. } | PushPull { .. } | MoveEdge { .. }
-        | Cap { .. } | SplitPlane { .. } | Undo {} | Redo {} => true,
-        Preview { .. } | CommitPreview { .. } | CancelPreview { .. } | ExportStep { .. }
-        | MassProperties { .. } | PlanarQuery { .. } | Distance { .. } => false,
-    }
+    command.is_mutating()
 }
 fn bounded_json(value: &impl Serialize, limit: usize) -> Option<String> {
     struct Sink(Vec<u8>, usize);
