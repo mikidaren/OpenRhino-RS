@@ -3,7 +3,7 @@
 //! not display labels, graph-local node IDs, or random IDs.
 use super::Evaluator;
 use crate::{BlueprintGraph, NodeInstance, PinType, PinValue};
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 use tomo_geom::{Plane, Vec3};
 use tomo_nurbs::brep::v2::{
     command::{KernelCommandV2, KernelReplyV2},
@@ -46,8 +46,16 @@ fn number(value: &PinValue) -> Option<f64> {
 fn valid(value: &PinValue, ty: PinType) -> bool {
     match ty {
         PinType::Float => number(value).is_some(),
+        PinType::String => matches!(value, PinValue::String(s) if s.len()<=16384),
         PinType::Bool => matches!(value, PinValue::Bool(_)),
         PinType::Int => matches!(value, PinValue::Int(_)),
+        PinType::FloatList => {
+            matches!(value,PinValue::FloatList(x) if x.len()<=4096 && x.iter().all(|v|v.is_finite()))
+                || number(value).is_some()
+        }
+        PinType::Vec3List => {
+            matches!(value, PinValue::Vec3List(p) if p.len() <= 4096 && p.iter().all(|v| finite_point(*v)))
+        }
         PinType::Vec3 => matches!(value, PinValue::Vec3(v) if finite_point(*v)),
         _ => false,
     }
@@ -55,6 +63,9 @@ fn valid(value: &PinValue, ty: PinType) -> bool {
 
 struct Resolution<'g> {
     engine: Evaluator<'g>,
+    geometry_path: HashSet<String>,
+    operands: HashMap<(String, String), BrepBodyV2>,
+    calls: usize,
     visiting: HashSet<String>,
     ambiguous: HashSet<(String, String)>,
 }
@@ -121,7 +132,7 @@ impl<'g> Resolution<'g> {
                 }
             }
             "input.vec3" | "math.make_vec3" | "math.break_vec3" | "math.add" | "math.sub"
-            | "math.mul" | "math.div" | "math.lerp" => {
+            | "math.mul" | "math.div" | "math.lerp" | "list.make_vec3" => {
                 for pin in &spec.inputs {
                     self.input(&n, &pin.id, pin.pin_type)?;
                 }
@@ -134,10 +145,12 @@ impl<'g> Resolution<'g> {
             }
         }
         let before = self.engine.diagnostics.len();
-        let outputs = self
-            .engine
-            .compute_math_node(&n)
-            .ok_or_else(|| bad(id, "missing numeric evaluator"))?;
+        let outputs = (if n.kind == "list.make_vec3" {
+            self.engine.compute_list_node(&n)
+        } else {
+            self.engine.compute_math_node(&n)
+        })
+        .ok_or_else(|| bad(id, "missing numeric evaluator"))?;
         if let Some(d) = self.engine.diagnostics.get(before) {
             return Err(bad(id, &d.message));
         }
@@ -157,6 +170,52 @@ impl<'g> Resolution<'g> {
         Ok(())
     }
     fn profile(&mut self, source: &NodeInstance) -> Result<(Vec3, PlanarProfile)> {
+        if source.kind == "curve.polyline" {
+            if self.input(source, "closed", PinType::Bool)?.as_bool() != Some(true) {
+                return Err(bad(
+                    &source.id,
+                    "extrusion needs an explicitly closed profile",
+                ));
+            }
+            let mut p = self.shape_points(source)?;
+            if p.first() == p.last() {
+                p.pop();
+            }
+            let z = p[0].z;
+            if p.len() < 3 || p.iter().any(|v| v.z != z) {
+                return Err(bad(
+                    &source.id,
+                    "expected a horizontal polygon with at least three vertices",
+                ));
+            }
+            let anchor = p[0];
+            for v in &mut p {
+                let local = *v - anchor;
+                if !finite_point(local) || local + anchor != *v || *v - local != anchor {
+                    return Err(bad(
+                        &source.id,
+                        "polygon local coordinates would lose an authored corner",
+                    ));
+                }
+                *v = local;
+            }
+            let outer = p
+                .iter()
+                .zip(p.iter().cycle().skip(1))
+                .map(|(a, b)| ProfileSegment::Line {
+                    start: [a.x, a.y],
+                    end: [b.x, b.y],
+                })
+                .collect();
+            return Ok((
+                anchor,
+                PlanarProfile {
+                    frame: Plane::xy(),
+                    outer,
+                    holes: vec![],
+                },
+            ));
+        }
         let center = self.point(source, "center")?;
         let outer = match source.kind.as_str() {
             "solid.plane" | "curve.rectangle" => {
@@ -193,30 +252,17 @@ impl<'g> Resolution<'g> {
         ))
     }
     fn extrude(&mut self, n: &NodeInstance, body_id: BodyId) -> Result<BrepBodyV2> {
-        let key = (n.id.clone(), "curve".into());
-        if self.ambiguous.contains(&key) {
-            return Err(bad(&n.id, "multiple wires on profile"));
-        }
-        let w = self.engine.incoming.get(&key).copied().ok_or_else(|| {
-            bad(
-                &n.id,
-                "missing exact profile wire; sampled or untyped profiles are not promoted",
-            )
-        })?;
-        if w.from_pin != "curve" {
-            return Err(bad(&n.id, "not a curve output"));
-        }
         let source = self
-            .engine
-            .node_clone(&w.from_node)
-            .ok_or_else(|| bad(&n.id, "unknown profile source"))?;
-        if !matches!(source.kind.as_str(), "curve.rectangle" | "curve.circle") {
-            return Err(bad(
-                &n.id,
-                "only exact rectangle and circle source profiles are supported",
-            ));
+            .shape_source(n, "curve", "curve")?
+            .ok_or_else(|| bad(&n.id, "missing exact profile wire"))?;
+        if !matches!(
+            source.kind.as_str(),
+            "curve.rectangle" | "curve.circle" | "curve.polyline"
+        ) {
+            return Err(bad(&n.id, "unsupported exact profile source"));
         }
-        if self.input(n, "cap", PinType::Bool)?.as_bool() != Some(true) {
+        if n.kind == "solid.extrude" && self.input(n, "cap", PinType::Bool)?.as_bool() != Some(true)
+        {
             return Err(BrepV2Error::UnsupportedGeometry {
                 operation: "blueprint_extrude",
                 reason: "open extrusions are not certified".into(),
@@ -228,6 +274,407 @@ impl<'g> Resolution<'g> {
         let mut body = sweep_extrude::create_extrude_profile(body_id, &profile, direction, 1e-9)?;
         body.placement = translation(center)?;
         validate::validate(&body, 1e-9)?;
+        Ok(body)
+    }
+    // Geometry inputs resolve their authoring nodes directly. Never ask the
+    // display evaluator for a sampled Curve and then promote its vertices.
+    fn shape_source(
+        &self,
+        n: &NodeInstance,
+        pin: &str,
+        output: &str,
+    ) -> Result<Option<NodeInstance>> {
+        let key = (n.id.clone(), pin.to_owned());
+        if self.ambiguous.contains(&key) {
+            return Err(bad(&n.id, format!("multiple wires on {pin}")));
+        }
+        if let Some(w) = self.engine.incoming.get(&key) {
+            if w.from_pin != output {
+                return Err(bad(&n.id, format!("{pin} expects the {output} output")));
+            }
+            return self
+                .engine
+                .node_clone(&w.from_node)
+                .map(Some)
+                .ok_or_else(|| bad(&n.id, "missing geometry source"));
+        }
+        match n.params.get(pin) {
+            None => Ok(None),
+            Some(PinValue::Curve(c)) if output == "curve" && c.points.is_empty() => Ok(None),
+            Some(PinValue::CurveList(cs)) if output == "curves" && cs.is_empty() => Ok(None),
+            _ => Err(bad(&n.id, format!("unproven literal geometry on {pin}"))),
+        }
+    }
+
+    fn shape_text(&mut self, n: &NodeInstance, pin: &str) -> Result<String> {
+        // Direct string parameters only. In particular a sampled curve wired
+        // into a JSON socket is not an exact control polygon.
+        if self
+            .engine
+            .incoming
+            .contains_key(&(n.id.clone(), pin.into()))
+        {
+            return Err(bad(&n.id, format!("unsupported source on {pin}")));
+        }
+        match self.engine.resolve_input(n, pin) {
+            PinValue::String(s) if s.len() <= 1_048_576 => Ok(s),
+            _ => Err(bad(&n.id, format!("invalid or oversized {pin}"))),
+        }
+    }
+
+    fn shape_points(&mut self, n: &NodeInstance) -> Result<Vec<Vec3>> {
+        let s = self.shape_text(n, "points_json")?;
+        let p = super::curves::parse_points_json(&s).map_err(|e| bad(&n.id, e))?;
+        if !(2..=4096).contains(&p.len()) {
+            return Err(bad(&n.id, "expected 2 to 4096 authored points"));
+        }
+        Ok(p)
+    }
+
+    fn shape_curve(&mut self, n: &NodeInstance) -> Result<tomo_nurbs::NurbsCurve> {
+        use tomo_nurbs::NurbsCurve;
+        match n.kind.as_str() {
+            "curve.line" => {
+                let (a, b) = (self.point(n, "start")?, self.point(n, "end")?);
+                if a == b {
+                    return Err(bad(&n.id, "zero-length line"));
+                }
+                Ok(NurbsCurve::line(a, b))
+            }
+            "curve.polyline" | "nurbs.curve_high_degree" => {
+                if self.input(n, "closed", PinType::Bool)?.as_bool() == Some(true) {
+                    return Err(bad(&n.id, "this operation requires an open section"));
+                }
+                let p = self.shape_points(n)?;
+                if n.kind == "curve.polyline" {
+                    if p.windows(2).any(|v| v[0] == v[1]) || p.first() == p.last() {
+                        return Err(bad(&n.id, "duplicate endpoint in open polyline"));
+                    }
+                    return NurbsCurve::polyline(&p, false).map_err(|e| bad(&n.id, e.to_string()));
+                }
+                let degree = self.input(n, "degree", PinType::Int)?.as_i64().unwrap_or(0);
+                if !(1..=7).contains(&degree) || degree as usize >= p.len() {
+                    return Err(bad(
+                        &n.id,
+                        "degree is incompatible with the authored control count",
+                    ));
+                }
+                let w = self.shape_text(n, "weights_json")?;
+                let weights: Vec<f64> = if w.trim().is_empty() {
+                    vec![1.; p.len()]
+                } else {
+                    serde_json::from_str(&w).map_err(|_| bad(&n.id, "invalid weights_json"))?
+                };
+                NurbsCurve::from_weighted_points(&p, &weights, degree as usize, false)
+                    .map_err(|e| bad(&n.id, e.to_string()))
+            }
+            _ => Err(bad(
+                &n.id,
+                format!("unsupported exact section source {}", n.kind),
+            )),
+        }
+    }
+
+    fn required_curve(&mut self, n: &NodeInstance, pin: &str) -> Result<tomo_nurbs::NurbsCurve> {
+        let c = self
+            .shape_source(n, pin, "curve")?
+            .ok_or_else(|| bad(&n.id, format!("missing exact curve on {pin}")))?;
+        self.shape_curve(&c)
+    }
+
+    fn shape_sections(
+        &mut self,
+        n: &NodeInstance,
+        pin: &str,
+    ) -> Result<Vec<tomo_nurbs::NurbsCurve>> {
+        // Iteratively traverse list_a, list_b and c0..c11 in catalog order.
+        // Bound expansion even for diamonds of empty or repeated collectors.
+        enum Item {
+            List(NodeInstance),
+            Curve(NodeInstance),
+            Leave(String),
+        }
+        let list = self
+            .shape_source(n, pin, "curves")?
+            .ok_or_else(|| bad(&n.id, format!("missing {pin}")))?;
+        let mut stack = vec![Item::List(list)];
+        let mut path = HashSet::new();
+        let mut sections = Vec::new();
+        let mut visits = 0;
+        while let Some(item) = stack.pop() {
+            visits += 1;
+            if visits > 1024 {
+                return Err(bad(&n.id, "exact section graph exceeds expansion budget"));
+            }
+            match item {
+                Item::Leave(id) => {
+                    path.remove(&id);
+                }
+                Item::Curve(c) => {
+                    if sections.len() >= 64 {
+                        return Err(bad(&n.id, "too many exact sections"));
+                    }
+                    sections.push(self.shape_curve(&c)?);
+                }
+                Item::List(l) => {
+                    if l.kind != "list.collect_curves" || !path.insert(l.id.clone()) {
+                        return Err(bad(&l.id, "unsupported or cyclic curve-list input"));
+                    }
+                    stack.push(Item::Leave(l.id.clone()));
+                    for i in (0..12).rev() {
+                        if let Some(c) = self.shape_source(&l, &format!("c{i}"), "curve")? {
+                            stack.push(Item::Curve(c));
+                        }
+                    }
+                    for p in ["list_b", "list_a"] {
+                        if let Some(source) = self.shape_source(&l, p, "curves")? {
+                            stack.push(Item::List(source));
+                        }
+                    }
+                }
+            }
+        }
+        Ok(sections)
+    }
+
+    fn ruled_sections(&mut self, n: &NodeInstance, id: BodyId) -> Result<BrepBodyV2> {
+        let smooth_requested = n.params.contains_key("smooth")
+            || self
+                .engine
+                .incoming
+                .contains_key(&(n.id.clone(), "smooth".into()));
+        if (smooth_requested && self.input(n, "smooth", PinType::Bool)?.as_bool() != Some(false))
+            || self.input(n, "align_corners", PinType::Bool)?.as_bool() != Some(false)
+        {
+            return Err(bad(
+                &n.id,
+                "do not reinterpret smooth or aligned lofts as authored ruled sections",
+            ));
+        }
+        let mut sections = Vec::new();
+        for pin in ["a", "b", "c", "d"] {
+            if let Some(c) = self.shape_source(n, pin, "curve")? {
+                sections.push(c);
+            }
+        }
+        let [a, b] = sections.as_slice() else {
+            return Err(bad(&n.id,"this ruled loft needs two sections; a multi-band loft must preserve intermediate creases"));
+        };
+        let cap = self.input(n, "cap", PinType::Bool)?.as_bool() == Some(true);
+        let line_pair = a.kind == "curve.line" && b.kind == "curve.line";
+        if line_pair {
+            // cap applies only to closed input loops, not open lines.
+            return Ok(sweep_extrude::create_loft(
+                id,
+                &[self.shape_curve(a)?, self.shape_curve(b)?],
+                1e-9,
+            )?);
+        }
+        if !cap
+            || ![a, b]
+                .iter()
+                .all(|x| matches!(x.kind.as_str(), "curve.rectangle" | "curve.polyline"))
+        {
+            return Err(bad(
+                &n.id,
+                "unsupported ruled section topology or uncapped closed loft",
+            ));
+        }
+        // Exact correspondence of every original corner proves the entire
+        // ruled skin is a translated prism, rather than a resampled loft.
+        let (oa, pa) = self.profile(a)?;
+        let (ob, pb) = self.profile(b)?;
+        let corners = |p: &PlanarProfile, o: Vec3| -> Result<Vec<Vec3>> {
+            p.outer
+                .iter()
+                .map(|s| match s {
+                    ProfileSegment::Line { start, .. } => {
+                        let v = Vec3::new(start[0], start[1], 0.);
+                        let w = o + v;
+                        if !finite_point(w) || w - o != v || w - v != o {
+                            return Err(bad(&n.id, "loft corner conversion loses precision"));
+                        }
+                        Ok(w)
+                    }
+                    _ => Err(bad(&n.id, "expected authored polygon edges")),
+                })
+                .collect()
+        };
+        let x = corners(&pa, oa)?;
+        let y = corners(&pb, ob)?;
+        if x.len() != y.len() || x.is_empty() {
+            return Err(bad(&n.id, "incompatible section corner counts"));
+        }
+        let delta = y[0] - x[0];
+        if !finite_point(delta)
+            || x.iter()
+                .zip(&y)
+                .any(|(a, b)| *b - *a != delta || *a + delta != *b || *b - delta != *a)
+        {
+            return Err(bad(
+                &n.id,
+                "closed sections do not have certified translational correspondence",
+            ));
+        }
+        let mut result = sweep_extrude::create_extrude_profile(id, &pa, delta, 1e-9)?;
+        result.placement = translation(oa)?;
+        validate::validate(&result, 1e-9)?;
+        Ok(result)
+    }
+    // A single straight rail has a constant transport frame. The circular
+    // sweep is an analytic cylinder; the rectangular sweep is a prism whose
+    // width & depth follow the catalog's side/up convention.
+    fn straight_solid_sweep(&mut self, n: &NodeInstance, id: BodyId) -> Result<BrepBodyV2> {
+        let source = self
+            .shape_source(n, "curve", "curve")?
+            .ok_or_else(|| bad(&n.id, "missing sweep rail"))?;
+        if source.kind != "curve.line" {
+            return Err(BrepV2Error::UnsupportedGeometry {
+                operation: "blueprint_solid_sweep",
+                reason: "a bent or unproven rail cannot be replaced by its chord".into(),
+            }
+            .into());
+        }
+        let a = self.point(&source, "start")?;
+        let b = self.point(&source, "end")?;
+        let delta = b - a;
+        let height = delta.length();
+        if !height.is_finite() || height <= 1e-9 {
+            return Err(bad(&n.id, "zero or non-finite sweep length"));
+        }
+        let normal = delta.normalize();
+        let (frame, section) = if n.kind == "solid.pipe" {
+            (Plane::from_origin_normal(a, normal), None)
+        } else {
+            let (width, depth) = (self.dim(n, "width")?, self.dim(n, "depth")?);
+            let hint = self.point(n, "up")?;
+            if !hint.length().is_finite() {
+                return Err(bad(&n.id, "invalid up hint length"));
+            }
+            let hint = if hint.length() < 1e-12 {
+                Vec3::unit_z()
+            } else {
+                hint.normalize()
+            };
+            let projected = hint - normal * hint.dot(normal);
+            let up = if projected.length() > 1e-12 {
+                projected.normalize()
+            } else {
+                let helper = if normal.z.abs() < 0.9 {
+                    Vec3::unit_z()
+                } else {
+                    Vec3::unit_x()
+                };
+                helper.cross(normal).normalize()
+            };
+            let side = up.cross(normal).normalize();
+            let up = normal.cross(side);
+            let corner = a - side * (width * 0.5) - up * (depth * 0.5);
+            (
+                Plane {
+                    origin: corner,
+                    x_axis: side,
+                    y_axis: up,
+                    normal,
+                },
+                Some((width, depth)),
+            )
+        };
+        let placement = RigidPlacement::try_from(frame).map_err(BrepV2Error::from)?;
+        let (local_center, offsets, feature) = if let Some((w, d)) = section {
+            (
+                Vec3::new(w * 0.5, d * 0.5, 0.),
+                [Vec3::unit_x() * (w * 0.5), Vec3::unit_y() * (d * 0.5)],
+                w.min(d) * 0.5,
+            )
+        } else {
+            let radius = self.dim(n, "radius")?;
+            (
+                Vec3::zero(),
+                [Vec3::unit_x() * radius, Vec3::unit_y() * radius],
+                radius,
+            )
+        };
+        let max_error = (height.min(feature) * 1e-9).min(1e-9);
+        for (center, z) in [(a, 0.), (b, height)] {
+            let local = local_center + Vec3::unit_z() * z;
+            let world = placement.world_point(local).map_err(BrepV2Error::from)?;
+            if world.distance(center) > max_error {
+                return Err(bad(
+                    &n.id,
+                    "sweep placement loses an authored rail endpoint",
+                ));
+            }
+            // Check both ends and both signs so a small section at survey
+            // coordinates cannot collapse in one direction without detection.
+            for v in offsets {
+                for sign in [-1., 1.] {
+                    let displacement = placement
+                        .world_vector(v * sign)
+                        .map_err(BrepV2Error::from)?;
+                    let extremum = placement
+                        .world_point(local + v * sign)
+                        .map_err(BrepV2Error::from)?;
+                    if (extremum - center).distance(displacement) > max_error || extremum == center
+                    {
+                        return Err(bad(&n.id, "sweep placement loses a section dimension"));
+                    }
+                }
+            }
+        }
+        let body = match section {
+            Some((w, d)) => primitives::create_box(id, placement, w, d, height)?,
+            None => primitives::create_cylinder(id, placement, feature, height)?,
+        };
+        Ok(body)
+    }
+    fn shape_surface(&mut self, n: &NodeInstance, id: BodyId) -> Result<BrepBodyV2> {
+        const T: f64 = 1e-9;
+        let body = match n.kind.as_str() {
+            "nurbs.loft" => {
+                if self.input(n, "polyline4_v1", PinType::Bool)?.as_bool() == Some(true) {
+                    return Err(bad(
+                        &n.id,
+                        "restricted closed polyline4 loft is not an open spline loft",
+                    ));
+                }
+                sweep_extrude::create_loft(id, &self.shape_sections(n, "curves")?, T)?
+            }
+            "nurbs.sweep1" => {
+                let (rail, profile) = (
+                    self.required_curve(n, "rail")?,
+                    self.required_curve(n, "profile")?,
+                );
+                sweep_extrude::create_sweep1(id, &rail, &profile, T)?
+            }
+            "nurbs.sweep2" => {
+                if number(&self.input(n, "thickness", PinType::Float)?) != Some(0.) {
+                    return Err(bad(
+                        &n.id,
+                        "a thickened sweep cannot be replaced with an open face",
+                    ));
+                }
+                let (a, b) = (
+                    self.required_curve(n, "rail1")?,
+                    self.required_curve(n, "rail2")?,
+                );
+                let profiles = self.shape_sections(n, "profiles")?;
+                let [section] = profiles.as_slice() else {
+                    return Err(bad(&n.id, "exact sweep2 requires one profile"));
+                };
+                sweep_extrude::create_sweep2(id, &a, &b, section, T)?
+            }
+            "nurbs.revolve" => {
+                let c = self.required_curve(n, "curve")?;
+                let origin = self.point(n, "axis_origin")?;
+                let axis = self.point(n, "axis_dir")?;
+                let angle = number(&self.input(n, "angle_deg", PinType::Float)?)
+                    .ok_or_else(|| bad(&n.id, "invalid revolve angle"))?;
+                sweep_extrude::create_revolve(id, &c, origin, axis, angle.to_radians(), T)?
+            }
+            _ => return Err(bad(&n.id, "not an exact surface operation")),
+        };
+        validate::validate(&body, T)?;
         Ok(body)
     }
     fn dim(&mut self, node: &NodeInstance, pin: &str) -> Result<f64> {
@@ -250,7 +697,7 @@ fn translation(origin: Vec3) -> Result<RigidPlacement> {
     .map_err(|e| BrepV2Error::from(e).into())
 }
 
-/// Evaluate one selected primitive. Only dependencies of its geometric inputs
+/// Evaluate one selected geometry node. Only dependencies of its geometric inputs
 /// are evaluated. Segment counts are display hints, never modelling inputs.
 /// Unknown geometry or upstream evaluators fail explicitly.
 pub fn evaluate_exact_node(
@@ -258,6 +705,20 @@ pub fn evaluate_exact_node(
     node_id: &str,
     body_id: BodyId,
 ) -> Result<BrepBodyV2> {
+    evaluate_exact_port(graph, node_id, "geometry", body_id)
+}
+
+/// Resolve one catalogued geometry output, including either piece of a Split.
+pub fn evaluate_exact_port(
+    graph: &BlueprintGraph,
+    node_id: &str,
+    port: &str,
+    body_id: BodyId,
+) -> Result<BrepBodyV2> {
+    resolve_geometry(&mut resolution(graph)?, node_id, port, body_id)
+}
+
+fn resolution(graph: &BlueprintGraph) -> Result<Resolution<'_>> {
     let mut ids = HashSet::new();
     if let Some(n) = graph.nodes.iter().find(|n| !ids.insert(&n.id)) {
         return Err(bad(&n.id, "duplicate node id"));
@@ -270,18 +731,115 @@ pub fn evaluate_exact_node(
             ambiguous.insert(key);
         }
     }
-    let mut r = Resolution {
+    Ok(Resolution {
         ambiguous,
+        geometry_path: HashSet::new(),
+        operands: HashMap::new(),
+        calls: 0,
         engine: Evaluator::new(graph),
         visiting: HashSet::new(),
-    };
+    })
+}
+
+fn resolve_geometry(
+    r: &mut Resolution<'_>,
+    node_id: &str,
+    port: &str,
+    body_id: BodyId,
+) -> Result<BrepBodyV2> {
+    if body_id.0.trim().is_empty() || body_id.0.chars().any(char::is_control) {
+        return Err(bad(node_id, "invalid document body ID"));
+    }
+    if r.calls >= 256 || r.geometry_path.len() >= 32 || !r.geometry_path.insert(node_id.into()) {
+        return Err(bad(node_id, "cyclic or over-budget geometry graph"));
+    }
+    r.calls += 1;
+    let result = resolve_geometry_inner(r, node_id, port, body_id);
+    r.geometry_path.remove(node_id);
+    result
+}
+
+fn resolve_geometry_inner(
+    r: &mut Resolution<'_>,
+    node_id: &str,
+    port: &str,
+    body_id: BodyId,
+) -> Result<BrepBodyV2> {
     let node = r
         .engine
         .node_clone(node_id)
         .ok_or_else(|| bad(node_id, "missing solid node"))?;
     let n = &node;
+    if n.kind == "solid.slice_plane" {
+        return r.slice_port(n, port, body_id);
+    }
+    if n.kind == "solid.boolean_split" {
+        if port != "inside" && port != "outside" {
+            return Err(bad(node_id, "choose the inside or outside split pin"));
+        }
+        let a = r.operand_body(n, "a")?;
+        let b = r.operand_body(n, "b")?;
+        let (left, cutter) = (a.id.clone(), b.id.clone());
+        let inside = BodyId("split:inside".into());
+        let mut evaluator = KernelSessionV2::new("blueprint:split")?;
+        evaluator.import_bodies_atomic_at(0, vec![a, b])?;
+        evaluator.execute(KernelCommandV2::SplitSolid {
+            body: left.clone(),
+            cutter,
+            inside_body: inside.clone(),
+        })?;
+        let mut body = evaluator
+            .body(&(if port == "inside" { &inside } else { &left }).into())?
+            .clone();
+        body.id = body_id;
+        return Ok(body);
+    }
+    let declared = r
+        .engine
+        .catalog
+        .get(&n.kind)
+        .and_then(|spec| spec.outputs.iter().find(|p| p.id == port))
+        .map(|p| p.pin_type);
+    if !matches!(
+        (port, declared),
+        ("geometry", Some(PinType::Geometry)) | ("brep", Some(PinType::Brep))
+    ) {
+        return Err(bad(
+            node_id,
+            format!("no declared exact geometry output {port}"),
+        ));
+    }
+    if let Some(body) = r.composite(n, &body_id)? {
+        return Ok(body);
+    }
     let body = match n.kind.as_str() {
-        "solid.extrude" => r.extrude(n, body_id)?,
+        "solid.revolve" => {
+            let source = r
+                .shape_source(n, "curve", "curve")?
+                .ok_or_else(|| bad(node_id, "missing exact revolve profile"))?;
+            if matches!(source.kind.as_str(), "curve.circle" | "curve.rectangle")
+                || (matches!(
+                    source.kind.as_str(),
+                    "curve.polyline" | "nurbs.curve_high_degree"
+                ) && r.input(&source, "closed", PinType::Bool)?.as_bool() == Some(true))
+            {
+                return Err(unsupported_op(
+                    "blueprint_revolve",
+                    "closed meridians require certified sewn topology; no sheet substitute",
+                ));
+            }
+            let c = r.shape_curve(&source)?;
+            let radians = r.finite_scalar(n, "angle_deg")?.to_radians();
+            // The catalog has no custom axis or cap pin. Revolving an open
+            // generatrix yields a surface, including a periodic open belt for 360°.
+            sweep_extrude::create_revolve(body_id, &c, Vec3::zero(), Vec3::unit_z(), radians, 1e-9)?
+        }
+        "solid.extrude" | "nurbs.extrude" => r.extrude(n, body_id)?,
+        "solid.pipe" | "solid.sweep_rect" => r.straight_solid_sweep(n, body_id)?,
+        "solid.loft_sections" => r.ruled_sections(n, body_id)?,
+        "nurbs.loft" | "nurbs.sweep1" | "nurbs.sweep2" | "nurbs.revolve" => {
+            r.shape_surface(n, body_id)?
+        }
         "solid.plane" => {
             let (center, profile) = r.profile(n)?;
             let mut body = sweep_extrude::create_planar_srf(body_id, &profile, 1e-9)?;
@@ -307,21 +865,21 @@ pub fn evaluate_exact_node(
             }
             primitives::create_box(body_id, translation(corner)?, w, d, h)?
         }
-        "solid.cylinder" | "solid.cone" => {
+        "solid.cylinder" | "nurbs.cylinder" | "solid.cone" => {
             let p = translation(r.point(n, "base")?)?;
             let (rad, h) = (r.dim(n, "radius")?, r.dim(n, "height")?);
-            if n.kind == "solid.cylinder" {
+            if n.kind != "solid.cone" {
                 primitives::create_cylinder(body_id, p, rad, h)?
             } else {
                 primitives::create_cone(body_id, p, rad, h)?
             }
         }
-        "solid.sphere" => primitives::create_sphere(
+        "solid.sphere" | "nurbs.sphere" => primitives::create_sphere(
             body_id,
             translation(r.point(n, "center")?)?,
             r.dim(n, "radius")?,
         )?,
-        "solid.torus" => primitives::create_torus(
+        "solid.torus" | "nurbs.torus" => primitives::create_torus(
             body_id,
             translation(r.point(n, "center")?)?,
             r.dim(n, "major_radius")?,
@@ -335,6 +893,549 @@ pub fn evaluate_exact_node(
         }
     };
     Ok(body)
+}
+
+/// Evaluate independent graph outputs first, then publish all bodies as one
+/// document revision. A failing last output must not expose earlier bodies.
+pub fn bake_exact_batch(
+    graph: &BlueprintGraph,
+    outputs: &[(&str, BodyId)],
+    session: &mut KernelSessionV2,
+    expected_revision: u64,
+) -> Result<KernelReplyV2> {
+    bake_exact_ports(
+        graph,
+        outputs.iter().map(|(node, id)| (*node, "geometry", id)),
+        session,
+        expected_revision,
+    )
+}
+
+/// Portable, ordered selector for an exact Blueprint output. The ID is
+/// allocated by the caller's document, not from node order or display names.
+#[derive(Clone, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct ExactOutputPin {
+    pub node: String,
+    pub port: String,
+    pub body: BodyId,
+}
+
+/// Pure batch for native/WASM callers: no session, mutation, or mesh cache.
+pub fn evaluate_exact_batch(
+    graph: &BlueprintGraph,
+    outputs: &[ExactOutputPin],
+) -> Result<Vec<BrepBodyV2>> {
+    evaluate_ports(
+        graph,
+        outputs
+            .iter()
+            .map(|s| (s.node.as_str(), s.port.as_str(), &s.body)),
+    )
+}
+
+/// Publish a mix of geometry ports (including two outputs of a split) in
+/// one checked transaction. Consume at most 257 input items, even for an
+/// unbounded caller-supplied iterator.
+pub fn bake_exact_ports<'a>(
+    graph: &BlueprintGraph,
+    outputs: impl IntoIterator<Item = (&'a str, &'a str, &'a BodyId)>,
+    session: &mut KernelSessionV2,
+    expected_revision: u64,
+) -> Result<KernelReplyV2> {
+    if expected_revision != session.revision() {
+        return Err(KernelSessionErrorV2::StaleRevision {
+            expected: expected_revision,
+            actual: session.revision(),
+        }
+        .into());
+    }
+    Ok(session.import_bodies_atomic_at(expected_revision, evaluate_ports(graph, outputs)?)?)
+}
+
+fn evaluate_ports<'a>(
+    graph: &BlueprintGraph,
+    outputs: impl IntoIterator<Item = (&'a str, &'a str, &'a BodyId)>,
+) -> Result<Vec<BrepBodyV2>> {
+    let outputs: Vec<_> = outputs.into_iter().take(257).collect();
+    if !(1..=256).contains(&outputs.len()) {
+        return Err(bad("batch", "expected 1 to 256 selected outputs"));
+    }
+    let mut ids = HashSet::new();
+    let mut r = resolution(graph)?;
+    let mut bodies = Vec::with_capacity(outputs.len());
+    for (node, port, id) in outputs {
+        if !ids.insert(id) {
+            return Err(bad(node, "duplicate requested body id"));
+        }
+        bodies.push(resolve_geometry(&mut r, node, port, id.clone())?);
+    }
+    Ok(bodies)
+}
+
+/// Evaluate the architectural level-stack's ordered list port. This port does
+/// not promise that disjoint floors form one manifold. Each result has its
+/// caller-supplied stable document ID. No default floor is synthesized when
+/// the authored level string is malformed or empty.
+pub fn evaluate_exact_geometry_list(
+    graph: &BlueprintGraph,
+    node_id: &str,
+    port: &str,
+    body_ids: &[BodyId],
+) -> Result<Vec<BrepBodyV2>> {
+    use tomo_nurbs::brep::v2::transform;
+    if !(1..=256).contains(&body_ids.len())
+        || body_ids.iter().collect::<HashSet<_>>().len() != body_ids.len()
+    {
+        return Err(bad(node_id, "expected 1 to 256 unique output IDs"));
+    }
+    let mut r = resolution(graph)?;
+    let n = r
+        .engine
+        .node_clone(node_id)
+        .ok_or_else(|| bad(node_id, "missing list node"))?;
+    if n.kind != "arch.level_stack" || port != "list" {
+        return Err(unsupported_op(
+            "blueprint_geometry_list",
+            "expected the arch.level_stack list output",
+        ));
+    }
+    // Missing configuration uses the declared catalog default; an explicitly
+    // empty or malformed level list is still rejected below.
+    let levels = r.input(&n, "levels_csv", PinType::String)?;
+    let levels = levels
+        .as_str()
+        .ok_or_else(|| bad(node_id, "expected finite elevation list"))?;
+    let mut authored = Vec::new();
+    for (i, part) in levels.split(',').enumerate() {
+        if i >= body_ids.len() {
+            return Err(bad(node_id, "level count differs from assigned IDs"));
+        }
+        let z = part
+            .trim()
+            .parse::<f64>()
+            .ok()
+            .filter(|v| v.is_finite())
+            .ok_or_else(|| bad(node_id, "invalid level elevation"))?;
+        authored.push(z);
+    }
+    if authored.len() != body_ids.len() {
+        return Err(bad(node_id, "level count differs from assigned IDs"));
+    }
+    let source = r.operand_body(&n, "geometry")?;
+    let mut out = Vec::with_capacity(authored.len());
+    for (id, z) in body_ids.iter().zip(authored) {
+        // Re-identification happens at the document boundary, never by using
+        // a graph label or the upstream body's ID for multiple instances.
+        let mut body = transform::move_body(&source, Vec3::new(0., 0., z), 1e-9)?.body;
+        body.id = id.clone();
+        validate::validate(&body, 1e-9)?;
+        out.push(body);
+    }
+    Ok(out)
+}
+
+pub fn bake_exact_geometry_list(
+    graph: &BlueprintGraph,
+    node_id: &str,
+    port: &str,
+    body_ids: &[BodyId],
+    session: &mut KernelSessionV2,
+    expected_revision: u64,
+) -> Result<KernelReplyV2> {
+    if expected_revision != session.revision() {
+        return Err(KernelSessionErrorV2::StaleRevision {
+            expected: expected_revision,
+            actual: session.revision(),
+        }
+        .into());
+    }
+    let bodies = evaluate_exact_geometry_list(graph, node_id, port, body_ids)?;
+    Ok(session.import_bodies_atomic_at(expected_revision, bodies)?)
+}
+
+fn unsupported_op(op: &'static str, reason: &str) -> ExactNodeError {
+    BrepV2Error::UnsupportedGeometry {
+        operation: op,
+        reason: reason.into(),
+    }
+    .into()
+}
+
+fn exact_sub(a: f64, b: f64) -> Result<f64> {
+    let (l, s) = if a.abs() >= b.abs() { (a, -b) } else { (-b, a) };
+    let x = l + s;
+    if x.is_finite() && (x - l) == s {
+        Ok(x)
+    } else {
+        Err(unsupported_op(
+            "blueprint_transform",
+            "pivot cannot be represented exactly in local coordinates",
+        ))
+    }
+}
+fn components(v: Vec3) -> [f64; 3] {
+    [v.x, v.y, v.z]
+}
+fn cardinal(v: Vec3) -> Option<(usize, f64)> {
+    let v = components(v);
+    (0..3)
+        .find(|i| v[*i] != 0. && v[(i + 1) % 3] == 0. && v[(i + 2) % 3] == 0.)
+        .map(|i| (i, v[i].signum()))
+}
+
+/// Scale/mirror inputs are world coordinates in the Blueprint catalog, but
+/// the kernel accepts body-local planes and factors. Admit only an exactly
+/// representable signed-permutation basis; never reinterpret a world pivot.
+fn local_axes(body: &BrepBodyV2) -> Result<[(usize, f64); 3]> {
+    let f = body.placement.frame();
+    let axis = |v: Vec3| {
+        cardinal(v)
+            .filter(|(i, _)| components(v)[*i].abs() == 1.)
+            .ok_or_else(|| {
+                unsupported_op(
+                    "blueprint_transform",
+                    "body axes are not a signed coordinate permutation",
+                )
+            })
+    };
+    Ok([axis(f.x_axis)?, axis(f.y_axis)?, axis(f.normal)?])
+}
+
+impl Resolution<'_> {
+    /// Front is the positive world-normal halfspace. The kernel accepts
+    /// a local cut frame, so map both the origin and normal into the source
+    /// body. An uncapped request must never silently receive two capped solids.
+    fn slice_port(&mut self, n: &NodeInstance, port: &str, id: BodyId) -> Result<BrepBodyV2> {
+        use tomo_nurbs::brep::v2::{command::KernelLocalPlaneV2, FaceId};
+        if !matches!(port, "front" | "back") {
+            return Err(bad(&n.id, "select the front or back slice pin"));
+        }
+        if self.input(n, "cap", PinType::Bool)?.as_bool() != Some(true) {
+            return Err(unsupported_op(
+                "blueprint_slice",
+                "uncapped halves are not supported by the exact closed split command",
+            ));
+        }
+        let source = self.operand_body(n, "geometry")?;
+        let world_origin = components(self.point(n, "origin")?);
+        let world_normal = self.point(n, "normal")?;
+        let frame_origin = components(source.placement.frame().origin);
+        let [(i, si), (j, sj), (k, sk)] = local_axes(&source)?;
+        let o = Vec3::new(
+            si * exact_sub(world_origin[i], frame_origin[i])?,
+            sj * exact_sub(world_origin[j], frame_origin[j])?,
+            sk * exact_sub(world_origin[k], frame_origin[k])?,
+        );
+        let world = components(world_normal);
+        let raw = Vec3::new(si * world[i], sj * world[j], sk * world[k]);
+        let unit = if let Some((axis, sgn)) = cardinal(raw) {
+            [Vec3::unit_x(), Vec3::unit_y(), Vec3::unit_z()][axis] * sgn
+        } else {
+            let len = raw.length();
+            if len == 0. || !len.is_finite() {
+                return Err(bad(&n.id, "expected a finite nonzero cutter normal"));
+            }
+            // A shared exact scale factor is required for the normalized
+            // orientation. TwoProduct pairs detect rounded unequal ratios.
+            let unit = raw.normalize();
+            let prod = |a: f64, b: f64| {
+                let hi = a * b;
+                (hi, a.mul_add(b, -hi))
+            };
+            let a = components(raw);
+            let b = components(unit);
+            // Reject extreme values before products may underflow or overflow.
+            if a.iter()
+                .chain(&b)
+                .any(|x| *x != 0. && !(2f64.powi(-200)..=2f64.powi(200)).contains(&x.abs()))
+                || (0..3).any(|i| {
+                    let j = (i + 1) % 3;
+                    prod(a[i], b[j]) != prod(a[j], b[i])
+                })
+            {
+                return Err(unsupported_op(
+                    "blueprint_slice",
+                    "local normalization changes the authored plane",
+                ));
+            }
+            unit
+        };
+        // A second normalization must not move the certified plane either.
+        let f = Plane::from_origin_normal(o, unit);
+        if f.normal != unit {
+            return Err(unsupported_op(
+                "blueprint_slice",
+                "no certified local plane frame",
+            ));
+        }
+        let local_plane = KernelLocalPlaneV2 {
+            origin: o,
+            x_axis: f.x_axis,
+            y_axis: f.y_axis,
+            normal: unit,
+        };
+        let neg = BodyId("slice:negative".into());
+        let pos = BodyId("slice:positive".into());
+        let src = source.id.clone();
+        let mut kernel = KernelSessionV2::new("blueprint:slice")?;
+        kernel.import_bodies_atomic_at(0, vec![source])?;
+        kernel.execute(KernelCommandV2::SplitPlane {
+            body: src,
+            local_plane,
+            negative_body: neg.clone(),
+            positive_body: pos.clone(),
+            section_face: FaceId(format!("blueprint:slice:{}:{}", n.id.len(), n.id)),
+        })?;
+        let mut body = kernel
+            .body(&(if port == "front" { &pos } else { &neg }).into())?
+            .clone();
+        body.id = id;
+        Ok(body)
+    }
+
+    fn operand_body(&mut self, n: &NodeInstance, pin: &str) -> Result<BrepBodyV2> {
+        let key = (n.id.clone(), pin.into());
+        if self.ambiguous.contains(&key) {
+            return Err(bad(&n.id, format!("multiple wires supply {pin}")));
+        }
+        let w = self
+            .engine
+            .incoming
+            .get(&key)
+            .copied()
+            .ok_or_else(|| bad(&n.id, format!("missing exact geometry input {pin}")))?;
+        // The exact API may resolve a declared B-Rep directly. That is not
+        // permission to wire a Brep pin to a Geometry input (or vice versa).
+        let source_node = self
+            .engine
+            .node_clone(&w.from_node)
+            .ok_or_else(|| bad(&n.id, "missing upstream node"))?;
+        let source_type = self
+            .engine
+            .catalog
+            .get(&source_node.kind)
+            .and_then(|s| s.outputs.iter().find(|p| p.id == w.from_pin))
+            .map(|p| p.pin_type);
+        let input_type = self
+            .engine
+            .catalog
+            .get(&n.kind)
+            .and_then(|s| s.inputs.iter().find(|p| p.id == pin))
+            .map(|p| p.pin_type);
+        if !matches!(source_type, Some(PinType::Geometry | PinType::Brep))
+            || source_type != input_type
+        {
+            return Err(bad(
+                &n.id,
+                format!(
+                    "incompatible source {}.{} for {pin}",
+                    source_node.id, w.from_pin
+                ),
+            ));
+        }
+        let source = (w.from_node.clone(), w.from_pin.clone());
+        if let Some(b) = self.operands.get(&source) {
+            return Ok(b.clone());
+        }
+        // Deterministic, unambiguous identities are necessary even for ephemeral
+        // operands: certified Booleans can incorporate them into topology lineage.
+        // Batch member order, graph storage order and labels cannot rename a face.
+        if source.0.len() > 2048
+            || source.0.trim().is_empty()
+            || source.0.chars().any(char::is_control)
+        {
+            return Err(bad(&n.id, "invalid upstream graph node identifier"));
+        }
+        let temporary = BodyId(format!("bp:{}:{}:{}", source.0.len(), source.0, source.1));
+        let body = resolve_geometry(self, &source.0, &source.1, temporary)?;
+        self.operands.insert(source, body.clone());
+        Ok(body)
+    }
+    fn finite_scalar(&mut self, n: &NodeInstance, pin: &str) -> Result<f64> {
+        number(&self.input(n, pin, PinType::Float)?).ok_or_else(|| bad(&n.id, pin))
+    }
+    fn composite(&mut self, n: &NodeInstance, id: &BodyId) -> Result<Option<BrepBodyV2>> {
+        use tomo_nurbs::brep::v2::{
+            boolean::ops::BooleanOpV2,
+            transform::{self, TransformAxis},
+        };
+        let mut body = match n.kind.as_str() {
+            "solid.boolean_union" | "solid.boolean_difference" | "solid.boolean_intersection" => {
+                let a = self.operand_body(n, "a")?;
+                let b = self.operand_body(n, "b")?;
+                let (left, right) = (a.id.clone(), b.id.clone());
+                let operation = match n.kind.as_str() {
+                    "solid.boolean_union" => BooleanOpV2::Union,
+                    "solid.boolean_difference" => BooleanOpV2::Difference,
+                    _ => BooleanOpV2::Intersection,
+                };
+                // The production command handles transformed operand frames, empty
+                // sets and disconnected results. Local evaluation never edits the document.
+                let mut evaluator = KernelSessionV2::new("blueprint:preview")?;
+                evaluator.import_bodies_atomic_at(0, vec![a, b])?;
+                evaluator.execute(KernelCommandV2::Boolean {
+                    left,
+                    right,
+                    operation,
+                })?;
+                let mut solids = evaluator.entities().filter_map(|(_, e)| e.body());
+                let first=solids.next().filter(|_|solids.next().is_none()).ok_or_else(||unsupported_op("blueprint_boolean","output is empty or contains multiple bodies; cannot represent it on a single geometry pin"))?;
+                first.clone()
+            }
+            "transform.move"
+            | "transform.rotate_z"
+            | "transform.rotate_axis"
+            | "transform.scale"
+            | "transform.scale_xyz"
+            | "transform.mirror" => {
+                let b = self.operand_body(n, "geometry")?;
+                let t = 1e-9;
+                match n.kind.as_str() {
+                    "transform.move" => transform::move_body(&b, self.point(n, "offset")?, t)?,
+                    "transform.rotate_z" => transform::rotate_body(
+                        &b,
+                        self.point(n, "center")?,
+                        Vec3::unit_z(),
+                        self.finite_scalar(n, "angle_deg")?.to_radians(),
+                        t,
+                    )?,
+                    "transform.rotate_axis" => transform::rotate_body(
+                        &b,
+                        self.point(n, "origin")?,
+                        self.point(n, "axis")?,
+                        self.finite_scalar(n, "angle_deg")?.to_radians(),
+                        t,
+                    )?,
+                    "transform.mirror" => {
+                        let (w, _) = cardinal(self.point(n, "normal")?).ok_or_else(|| {
+                            unsupported_op(
+                                "blueprint_mirror",
+                                "expected cardinal mirror plane in world coordinates",
+                            )
+                        })?;
+                        let axes = local_axes(&b)?;
+                        let local = axes
+                            .iter()
+                            .position(|(i, _)| *i == w)
+                            .ok_or_else(|| bad(&n.id, "invalid local axes"))?;
+                        let local_coord = axes[local].1
+                            * exact_sub(
+                                components(self.point(n, "origin")?)[w],
+                                components(b.placement.frame().origin)[w],
+                            )?;
+                        transform::mirror_body(
+                            &b,
+                            [TransformAxis::X, TransformAxis::Y, TransformAxis::Z][local],
+                            local_coord,
+                            t,
+                        )?
+                    }
+                    _ => {
+                        let factors = components(if n.kind == "transform.scale" {
+                            self.point(n, "factor")?
+                        } else {
+                            Vec3::new(
+                                self.finite_scalar(n, "sx")?,
+                                self.finite_scalar(n, "sy")?,
+                                self.finite_scalar(n, "sz")?,
+                            )
+                        });
+                        let pivot = components(self.point(n, "center")?);
+                        let o = components(b.placement.frame().origin);
+                        let [(i, si), (j, sj), (k, sk)] = local_axes(&b)?;
+                        transform::scale_3d(
+                            &b,
+                            Vec3::new(
+                                si * exact_sub(pivot[i], o[i])?,
+                                sj * exact_sub(pivot[j], o[j])?,
+                                sk * exact_sub(pivot[k], o[k])?,
+                            ),
+                            Vec3::new(factors[i], factors[j], factors[k]),
+                            t,
+                        )?
+                    }
+                }
+                .body
+            }
+            "transform.orient"=>{
+                let b=self.operand_body(n,"geometry")?;
+                let tilt=self.finite_scalar(n,"tilt_deg")?.to_radians();
+                let facing=self.finite_scalar(n,"facing_deg")?.to_radians();
+                let x=transform::rotate_body(&b,Vec3::zero(),Vec3::unit_x(),tilt,1e-9)?.body;
+                let z=transform::rotate_body(&x,Vec3::zero(),Vec3::unit_z(),facing,1e-9)?.body;
+                transform::move_body(&z,self.point(n,"origin")?,1e-9)?.body
+            }
+            "solid.shell"=>{
+                let b=self.operand_body(n,"geometry")?;
+                let t=self.finite_scalar(n,"thickness")?;
+                if t<=0. {b} else {
+                    use tomo_nurbs::brep::v2::{fillet::shell_offset::shell_solid,ShellId};
+                    shell_solid(&b,ShellId("blueprint:inner".into()),t,1e-9)?.body
+                }
+            }
+            "solid.beam"=>{
+                let start=self.point(n,"start")?; let end=self.point(n,"end")?;
+                let (w,d)=(self.dim(n,"width")?,self.dim(n,"depth")?);
+                for(pin,base) in [("end_width",w),("end_depth",d)] {
+                    let e=self.finite_scalar(n,pin)?;
+                    if e>0. && e!=base{return Err(unsupported_op("blueprint_beam","unequal end sections require a certified closed loft"))}
+                }
+                let delta=Vec3::new(exact_sub(end.x,start.x)?,exact_sub(end.y,start.y)?,exact_sub(end.z,start.z)?);
+                let length=delta.length();
+                if length<=1e-9 || !length.is_finite() { return Err(bad(&n.id,"invalid or coincident beam endpoints")); }
+                let tangent=delta.normalize();
+                if tangent*length!=delta || start+delta!=end {return Err(unsupported_op("blueprint_beam","endpoints do not round-trip in the local beam frame"))}
+                let hint=if tangent.z.abs()>0.9 {Vec3::unit_x()}else{Vec3::unit_z()};
+                let side=hint.cross(tangent).normalize();let up=tangent.cross(side);
+                let frame=RigidPlacement::try_from(Plane{origin:start,x_axis:side,y_axis:up,normal:tangent}).map_err(BrepV2Error::from)?;
+                let (x,y)=(w*0.5,d*0.5);
+                if x*2.!=w || y*2.!=d { return Err(unsupported_op("blueprint_beam","half-width is not representable")); }
+                let q=[[-x,-y],[x,-y],[x,y],[-x,y]];
+                let outer=(0..4).map(|i|ProfileSegment::Line{start:q[i],end:q[(i+1)%4]}).collect();
+                let mut b=sweep_extrude::create_extrude_profile(id.clone(),&PlanarProfile{frame:Plane::xy(),outer,holes:vec![]},Vec3::new(0.,0.,length),1e-9)?;
+                b.placement=frame; b
+            }
+            "arch.level_stack"=>return Err(unsupported_op("blueprint_level_stack","select the list output and assign an ID to each body; concatenated meshes are not a solid")),
+            "arch.extrude_profile" => {
+                let PinValue::Vec3List(points) = self.input(n, "points", PinType::Vec3List)? else {
+                    return Err(bad(&n.id, "invalid profile"));
+                };
+                let mut p: Vec<_> = points.iter().map(|v| [v.x, v.y]).collect();
+                if p.len() > 1 && p.first() == p.last() {
+                    p.pop();
+                }
+                if p.len() < 3 {
+                    return Err(bad(
+                        &n.id,
+                        "profile requires three distinct projected vertices",
+                    ));
+                }
+                let outer = (0..p.len())
+                    .map(|i| ProfileSegment::Line {
+                        start: p[i],
+                        end: p[(i + 1) % p.len()],
+                    })
+                    .collect();
+                let mut body = sweep_extrude::create_extrude_profile(
+                    id.clone(),
+                    &PlanarProfile {
+                        frame: Plane::xy(),
+                        outer,
+                        holes: vec![],
+                    },
+                    Vec3::unit_z() * self.dim(n, "height")?,
+                    1e-9,
+                )?;
+                body.placement = translation(self.point(n, "origin")?)?;
+                body
+            }
+            _ => return Ok(None),
+        };
+        body.id = id.clone();
+        validate::validate(&body, 1e-9)?;
+        Ok(Some(body))
+    }
 }
 
 /// Bake only on a matching document revision. Duplicate IDs, invalid geometry
@@ -624,3 +1725,7 @@ mod tests {
         }
     }
 }
+
+#[cfg(test)]
+#[path = "brep_v2_bridge_ops_tests.rs"]
+mod stage2_graph_ops;

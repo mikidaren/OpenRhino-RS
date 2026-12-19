@@ -6,6 +6,7 @@
 
 pub mod aci;
 pub mod dwg;
+pub mod dwg_native;
 #[cfg(all(feature = "local-dwg", any(unix, windows)))]
 pub mod local_dwg;
 pub mod dxf_export;

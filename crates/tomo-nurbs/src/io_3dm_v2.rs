@@ -30,6 +30,14 @@ fn unsupported(why: &str) -> BrepV2Error {
 
 #[derive(Debug, Clone, PartialEq, serde::Serialize)]
 pub struct Native3dmLayer {
+    /// ON_Color archive bytes: red, green, blue, transparency (0 = opaque).
+    pub color: [u8; 4],
+    pub plot_color: [u8; 4],
+    pub plot_weight_mm: f64,
+    /// Layer-local persistent state; a hidden/locked parent can further restrict children.
+    pub visible: bool,
+    pub locked: bool,
+    pub expanded: bool,
     pub material_index: Option<i32>,
     pub index: i32,
     pub id: [u8; 16],
@@ -71,6 +79,9 @@ pub struct Native3dmEdgeSource {
 }
 #[derive(Debug, Clone, PartialEq, serde::Serialize)]
 pub struct Native3dmBrepSource {
+    /// ON_BrepFace.m_bRev in source order. Native trims stay in surface orientation;
+    /// canonical coedges are oriented along the material boundary instead.
+    pub face_reversed: Vec<bool>,
     pub edges: Vec<Native3dmEdgeSource>,
     pub supports: Vec<Native3dmFaceSupport>,
     pub face_surface_indices: Vec<usize>,
@@ -107,6 +118,195 @@ pub struct Native3dmGeometryFile {
     pub layers: Vec<Native3dmLayer>,
     pub objects: Vec<Native3dmObject>,
 }
+/// Classification of a native *geometry* record for the editable v2 session.
+/// This does not imply layer/material/group data is stored in a geometry checkpoint.
+#[derive(Debug, Clone, Copy, Eq, PartialEq, serde::Serialize)]
+pub enum Native3dmSessionKind {
+    Body,
+    StandaloneCurve,
+    StandaloneSurface,
+    BlockMember,
+    BlockOccurrence,
+}
+
+impl Native3dmObject {
+    pub fn session_kind(&self) -> Native3dmSessionKind {
+        if self.attributes.mode == 3 {
+            Native3dmSessionKind::BlockMember
+        } else {
+            match &self.geometry {
+                Native3dmGeometry::Body(_) => Native3dmSessionKind::Body,
+                Native3dmGeometry::Curve(_) => Native3dmSessionKind::StandaloneCurve,
+                Native3dmGeometry::Surface(_) => Native3dmSessionKind::StandaloneSurface,
+                Native3dmGeometry::Instance(_) => Native3dmSessionKind::BlockOccurrence,
+            }
+        }
+    }
+}
+
+impl Native3dmGeometryFile {
+    /// Preflight the whole geometry table, not just the bodies from it. Do not
+    /// insert definition geometry as model geometry or flatten block occurrences.
+    /// The original DTO remains the owner of native charts, metadata and assignments.
+    pub fn prepare_session_geometry(&self) -> R<Vec<crate::brep::v2::command::KernelEntityV2>> {
+        use crate::brep::v2::command::{EntityIdV2, KernelEntityV2};
+        if !(1..=4096).contains(&self.objects.len()) {
+            return Err(unsupported(
+                "session geometry batch requires 1 to 4096 objects",
+            ));
+        }
+        // Two passes: a late unsupported item cannot trigger cloning the preceding
+        // bodies or inserting even a single mutable record in the session.
+        for o in &self.objects {
+            match o.session_kind() {
+                Native3dmSessionKind::Body
+                | Native3dmSessionKind::StandaloneCurve
+                | Native3dmSessionKind::StandaloneSurface => (),
+                kind => return Err(unsupported(&format!(
+                    "object {:02x?} is {kind:?}, cannot be imported without a block-aware session",
+                    o.id
+                ))),
+            }
+        }
+        self.objects
+            .iter()
+            .map(|o| {
+                let source_id =
+                    o.id.iter()
+                        .map(|byte| format!("{byte:02x}"))
+                        .collect::<String>();
+                match &o.geometry {
+                    Native3dmGeometry::Body(body) if body.id.0 == source_id => {
+                        Ok(KernelEntityV2::Body { body: body.clone() })
+                    }
+                    Native3dmGeometry::Surface(Surface3D::NurbsSurface { surface }) => {
+                        Ok(KernelEntityV2::Body {
+                            body: native_natural_sheet(
+                                crate::brep::v2::BodyId(source_id),
+                                surface,
+                            )?,
+                        })
+                    }
+                    Native3dmGeometry::Curve(
+                        curve @ (Curve3D::Line { .. } | Curve3D::NurbsCurve { .. }),
+                    ) => Ok(KernelEntityV2::Curve {
+                        id: EntityIdV2(source_id),
+                        curve: curve.clone(),
+                    }),
+                    _ => Err(unsupported(
+                        "unknown geometry eligibility or inconsistent native UUID",
+                    )),
+                }
+            })
+            .collect()
+    }
+}
+
+/// A standalone ON_NurbsSurface has no trimming loops. Only in that case
+/// may its natural rectangle become a new open sheet. Never apply this
+/// path to an ON_Brep face: its loops, holes and face sense are authoritative.
+fn native_natural_sheet(
+    id: crate::brep::v2::BodyId,
+    s: &NurbsSurface,
+) -> R<crate::brep::v2::BrepBodyV2> {
+    use crate::brep::v2::{sweep_extrude, validate, ParameterRange, SurfaceDomain};
+    // DTO fields are public, so preflight shapes even if the caller didn't
+    // get its value from our byte reader. Guard all indices before use.
+    if s.num_u < 2
+        || s.num_v < 2
+        || s.num_u.checked_mul(s.num_v) != Some(s.control_points.len())
+        || s.control_points.len() > MAX_CVS
+        || !(1..=63).contains(&s.degree_u)
+        || !(1..=63).contains(&s.degree_v)
+        || s.degree_u >= s.num_u
+        || s.degree_v >= s.num_v
+    {
+        return Err(bad("invalid open sheet control net"));
+    }
+    crate::basis::validate_knots(s.num_u, s.degree_u, &s.knots_u)?;
+    crate::basis::validate_knots(s.num_v, s.degree_v, &s.knots_v)?;
+    let u = s.domain_u();
+    let v = s.domain_v();
+    if ![
+        (&s.knots_u, s.degree_u, s.num_u, u),
+        (&s.knots_v, s.degree_v, s.num_v, v),
+    ]
+    .iter()
+    .all(|(knots, degree, n, (a, b))| {
+        knots[..=*degree].iter().all(|k| k == a) && knots[*n..].iter().all(|k| k == b)
+    }) {
+        return Err(unsupported(
+            "standalone surface has no clamped natural boundary",
+        ));
+    }
+    let final_u = s.num_u - 1;
+    let final_v = s.num_v - 1;
+    let cp = |u: usize, v: usize| s.control_points[u * s.num_v + v];
+    let corners = [
+        cp(0, 0).pos,
+        cp(final_u, 0).pos,
+        cp(final_u, final_v).pos,
+        cp(0, final_v).pos,
+    ];
+    let support =
+        |d: usize, k: &[f64], controls: Vec<ControlPoint>| -> R<(Curve3D, ParameterRange)> {
+            let curve = NurbsCurve::new(d, k.to_vec(), controls, false)?;
+            let (min, max) = curve.domain();
+            Ok((Curve3D::NurbsCurve { curve }, ParameterRange { min, max }))
+        };
+    let eu = |v| {
+        support(
+            s.degree_u,
+            &s.knots_u,
+            (0..s.num_u).map(|u| cp(u, v)).collect(),
+        )
+    };
+    let ev = |u| {
+        support(
+            s.degree_v,
+            &s.knots_v,
+            (0..s.num_v).map(|v| cp(u, v)).collect(),
+        )
+    };
+    let domain = SurfaceDomain {
+        u: ParameterRange { min: u.0, max: u.1 },
+        v: ParameterRange { min: v.0, max: v.1 },
+    };
+    let b = sweep_extrude::patch(
+        id,
+        Surface3D::NurbsSurface { surface: s.clone() },
+        domain,
+        corners,
+        [eu(0)?, ev(final_u)?, eu(final_v)?, ev(0)?],
+        1e-9,
+    )?;
+    validate::validate(&b, 1e-9)?;
+    Ok(b)
+}
+
+/// Read a native file, then commit all eligible exact geometry as one revision.
+/// The source bytes are borrowed and unchanged; retain them for full archive re-export.
+/// Returns the parsed native document alongside the edit receipt: native layer/group/
+/// material assignments and chart metadata remain on that DTO, *not* in the geometry
+/// session checkpoint. An unsupported object, invalid record, or stale session leaves
+/// the entire session unchanged. For inspection-only imports, use `read_native_3dm`.
+pub fn import_native_3dm_geometry_at(
+    bytes: &[u8],
+    session: &mut crate::brep::v2::session::KernelSessionV2,
+    expected_revision: u64,
+) -> Result<
+    (
+        Native3dmGeometryFile,
+        crate::brep::v2::command::KernelReplyV2,
+    ),
+    crate::brep::v2::session::KernelSessionErrorV2,
+> {
+    let file = read_native_3dm(bytes)?;
+    let entities = file.prepare_session_geometry()?;
+    let reply = session.import_entities_atomic_at(expected_revision, entities)?;
+    Ok((file, reply))
+}
+
 #[derive(Debug, Clone, PartialEq, serde::Serialize)]
 pub struct Native3dmOmittedTable {
     pub type_code: u32,
@@ -260,7 +460,7 @@ fn layer(c: Chunk<'_>) -> R<Native3dmLayer> {
     if !(0x17..=0x1f).contains(&vers) {
         return Err(unsupported("layer record version"));
     }
-    p.take(4)?;
+    let legacy_mode = p.i32()?;
     let index = p.i32()?;
     if index < 0 {
         return Err(bad("negative layer index"));
@@ -271,7 +471,9 @@ fn layer(c: Chunk<'_>) -> R<Native3dmLayer> {
         i if i >= 0 => Some(i),
         _ => return Err(bad("invalid layer material index")),
     };
-    p.take(28)?;
+    p.take(4)?; // Obsolete model index.
+    let color = p.bytes()?;
+    p.take(20)?; // Obsolete line style.
     let n = p.u32()? as usize;
     if n == 0 || n > 65536 {
         return Err(bad("invalid layer name length"));
@@ -285,10 +487,21 @@ fn layer(c: Chunk<'_>) -> R<Native3dmLayer> {
         return Err(bad("invalid layer name terminator"));
     }
     let name = String::from_utf16(&units[..n - 1]).map_err(|_| bad("invalid layer name"))?;
-    p.take(18)?;
+    let flag = |r: &mut Read<'_>| -> R<bool> {
+        match r.byte()? {
+            0 => Ok(false),
+            1 => Ok(true),
+            _ => Err(bad("invalid layer status flag")),
+        }
+    };
+    let visible = flag(&mut p)? && legacy_mode != 1;
+    p.i32()?; // Line pattern table reference; outside this geometry DTO.
+    let plot_color = p.bytes()?;
+    let plot_weight_mm = p.f64()?;
+    let locked = flag(&mut p)? || legacy_mode == 2;
     let id = p.bytes()?;
     let parent_id = p.bytes()?;
-    p.take(1)?;
+    let expanded = flag(&mut p)?;
     let prefix = d.data.len() - p.0.len();
     let nested = p.expect(0x40008000)?;
     // Only the simple rendering attributes block is currently supported.
@@ -302,6 +515,12 @@ fn layer(c: Chunk<'_>) -> R<Native3dmLayer> {
     }
     d.check(&[&d.data[..prefix], suffix])?;
     Ok(Native3dmLayer {
+        color,
+        plot_color,
+        plot_weight_mm,
+        visible,
+        locked,
+        expanded,
         material_index,
         index,
         id,
@@ -1208,6 +1427,7 @@ mod brep_import {
         face: usize,
     }
     struct F {
+        reversed: bool,
         loops: Vec<usize>,
         surf: usize,
     }
@@ -1316,13 +1536,15 @@ mod brep_import {
             |r| {
                 let loops = list(r)?;
                 let surf = idx(r)?;
-                if bool32(r)? {
-                    return Err(unsupported("reversed source face"));
-                }
+                let reversed = bool32(r)?;
                 if r.i32()? != 0 {
                     return Err(unsupported("per-face render material channel"));
                 }
-                Ok(F { loops, surf })
+                Ok(F {
+                    loops,
+                    surf,
+                    reversed,
+                })
             },
             |ver, n, r| {
                 let mut seen = BTreeSet::new();
@@ -1457,8 +1679,18 @@ mod brep_import {
             }
             let a = edge.verts[usize::from(tr.rev)];
             let b = edge.verts[usize::from(!tr.rev)];
-            if tr.verts != [a, b] || twin.is_some_and(|j| tr.rev == t[j].rev) {
-                return Err(bad("inconsistent trim endpoints or twin traversal"));
+            // The source reversal is relative to the underlying surface, not its face.
+            // On a reversed face material runs against the authored trim.
+            let reversed = tr.rev ^ face.reversed;
+            if tr.verts != [a, b] {
+                return Err(bad("inconsistent native trim endpoints"));
+            }
+            if let Some(j) = twin {
+                let peer = at(&t, j)?;
+                let peer_face = at(&f, at(&l, peer.lp)?.face)?;
+                if reversed == (peer.rev ^ peer_face.reversed) {
+                    return Err(bad("inconsistent material-side twin traversal"));
+                }
             }
             if chart.affine.is_none() && g.a.x != g.b.x && g.a.y != g.b.y {
                 return Err(unsupported("non-isoparametric trim of a curved surface"));
@@ -1480,11 +1712,12 @@ mod brep_import {
             } else {
                 ([g.a.x, g.a.y], [g.b.x, g.b.y])
             };
+            let (aa, bb) = if face.reversed { (bb, aa) } else { (aa, bb) };
             body.coedges.push(Coedge {
                 id: CoedgeId(key("t", i)),
                 edge: EdgeId(key("e", tr.edge)),
                 twin: twin.map(|j| CoedgeId(key("t", j))),
-                orientation: if tr.rev {
+                orientation: if reversed {
                     Orientation::Reversed
                 } else {
                     Orientation::Forward
@@ -1519,9 +1752,13 @@ mod brep_import {
                     return Err(bad("duplicate or foreign trim"));
                 }
             }
+            let mut coedges: Vec<_> = lp.trims.iter().map(|&j| CoedgeId(key("t", j))).collect();
+            if face.reversed {
+                coedges.reverse();
+            }
             body.loops.push(Loop {
                 id: LoopId(key("l", i)),
-                coedges: lp.trims.iter().map(|&j| CoedgeId(key("t", j))).collect(),
+                coedges,
             });
         }
         for (i, face) in f.iter().enumerate() {
@@ -1591,7 +1828,11 @@ mod brep_import {
                     }
                     _ => return Err(bad("missing support transform")),
                 },
-                orientation: Orientation::Forward,
+                orientation: if face.reversed {
+                    Orientation::Reversed
+                } else {
+                    Orientation::Forward
+                },
                 domain,
                 outer_loop: outer,
                 inner_loops,
@@ -1683,6 +1924,7 @@ mod brep_import {
             })
             .collect::<R<Vec<_>>>()?;
         let source = Native3dmBrepSource {
+            face_reversed: f.iter().map(|face| face.reversed).collect(),
             edges,
             supports: charts.into_iter().map(|ch| ch.native).collect(),
             face_surface_indices: f.iter().map(|x| x.surf).collect(),
@@ -2708,3 +2950,7 @@ mod metadata_graph_tests {
         ));
     }
 }
+
+#[cfg(test)]
+#[path = "brep/v2/io_3dm_document_tests.rs"]
+mod stage2_native_tests;
