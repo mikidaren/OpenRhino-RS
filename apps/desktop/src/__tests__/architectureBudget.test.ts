@@ -1,4 +1,6 @@
+// @ts-expect-error -- Vite ?raw import
 import softCreaseArchiveSource from "../core/geometry/subdSoftCrease.ts?raw";
+// @ts-expect-error -- Vite ?raw import
 import nativeSubDEditSource from "../app/nativeSubDEdit.ts?raw";
 import { describe, expect, it } from "vitest";
 import ts from "typescript";

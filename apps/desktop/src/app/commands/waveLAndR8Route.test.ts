@@ -1,5 +1,7 @@
 import {expect,it,vi} from "vitest";
+// @ts-expect-error -- Vite ?raw import
 import dispatcherSource from "./waveLAndR8Commands.ts?raw";
+// @ts-expect-error -- Vite ?raw import
 import sceneSyncSource from "../../viewport/sceneSync.ts?raw";
 import {prepareWaveLAndR8Route} from "../waveLAndR8Route";
 import {clippingSectionFrameCorners, type ClippingSectionState} from "../../viewport/clippingSectionFrame";
