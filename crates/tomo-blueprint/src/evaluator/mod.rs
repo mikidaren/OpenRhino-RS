@@ -2,6 +2,7 @@
 //! evaluated lazily on demand (UE Blueprint "pure function" style) with
 //! memoization.
 
+#[path = "../brep_v2_bridge.rs"] pub mod brep_v2_bridge;
 mod curves;
 mod lists;
 mod math;
