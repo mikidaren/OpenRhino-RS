@@ -108,6 +108,11 @@ function readyBody(bodyId: string, display: Record<string, unknown>): KernelRend
   return Object.freeze({bodyId, placement, positions, normals, indices, edges, triangleFaceIds, edgeSegmentIds});
 }
 
+/** Validate a derived body display without inventing document authority. */
+export function projectKernelBodyDisplayV2(bodyId:string, display:unknown):KernelRenderCacheV2|undefined {
+  return identity(bodyId)&&record(display)&&display.kind==="body"&&display.status==="ready"?readyBody(bodyId,display):undefined;
+}
+
 function exactFields(value: unknown, keys: readonly string[]): value is Record<string, unknown> {
   return record(value) && Object.keys(value).length === keys.length &&
     keys.every(key => Object.prototype.hasOwnProperty.call(value,key));

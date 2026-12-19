@@ -1,0 +1,72 @@
+//! One portable exact Blueprint adapter; display is derived, not authored.
+use serde::Deserialize;
+use tomo_blueprint::{
+    evaluator::brep_v2_bridge::{bake_exact_ports, evaluate_exact_batch, ExactOutputPin},
+    BlueprintGraph,
+};
+use tomo_nurbs::brep::v2::{
+    command::KernelReplyV2, session::KernelSessionV2, BodyId, BrepBodyV2,
+};
+
+pub(crate) const MAX_BLUEPRINT_BYTES: usize = 4 * 1024 * 1024;
+const MAX_NODES: usize = 4096;
+const MAX_WIRES: usize = 16_384;
+const MAX_OUTPUTS: usize = 256;
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct Output {
+    node: String,
+    port: String,
+    body: BodyId,
+}
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct Input {
+    graph: BlueprintGraph,
+    outputs: Vec<Output>,
+}
+fn identifier(s: &str) -> bool {
+    !s.is_empty() && s.len() <= 128 && s.trim() == s && !s.chars().any(char::is_control)
+}
+fn decode(raw: &str) -> Result<Input, String> {
+    if raw.len() > MAX_BLUEPRINT_BYTES {
+        return Err("Exact Blueprint request exceeds 4 MiB.".into());
+    }
+    let p: Input = serde_json::from_str(raw).map_err(|e| e.to_string())?;
+    if p.graph.nodes.len() > MAX_NODES || p.graph.wires.len() > MAX_WIRES {
+        return Err("Exact Blueprint graph exceeds its node/wire budget.".into());
+    }
+    if !(1..=MAX_OUTPUTS).contains(&p.outputs.len())
+        || p.outputs
+            .iter()
+            .any(|o| !identifier(&o.node) || !identifier(&o.port) || !identifier(&o.body.0))
+    {
+        return Err("Select 1 to 256 exact output pins with valid document IDs.".into());
+    }
+    Ok(p)
+}
+pub(crate) fn prepare_exact_blueprint(raw: &str) -> Result<Vec<BrepBodyV2>, String> {
+    let Input { graph, outputs } = decode(raw)?;
+    let pins: Vec<_> = outputs
+        .into_iter()
+        .map(|Output { node, port, body }| ExactOutputPin { node, port, body })
+        .collect();
+    evaluate_exact_batch(&graph, &pins).map_err(|e| e.to_string())
+}
+pub(crate) fn bake_exact_blueprint(
+    session: &mut KernelSessionV2,
+    expected: u64,
+    raw: &str,
+) -> Result<KernelReplyV2, String> {
+    let Input { graph, outputs } = decode(raw)?;
+    // Re-evaluate this explicit graph/pin snapshot once; never accept prepared
+    // solids from an untrusted client or from the display projection.
+    bake_exact_ports(
+        &graph,
+        outputs.iter().map(|o| (o.node.as_str(), o.port.as_str(), &o.body)),
+        session,
+        expected,
+    )
+    .map_err(|e| e.to_string())
+}

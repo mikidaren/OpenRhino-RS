@@ -83,6 +83,10 @@ impl JournaledSessionV2 {
         self.session.execute_at(expected, command)
     }
 
+    pub(crate) fn bake_blueprint_exact(&mut self, expected: u64, raw: &str) -> Result<KernelReplyV2, String> {
+        crate::blueprint_exact_v2::bake_exact_blueprint(&mut self.session, expected, raw)
+    }
+
     pub(crate) fn checkpoint(&self) -> Result<String, ReplayErrorV2> {
         let archive = self.session.export_checkpoint_json().map_err(|_| ReplayErrorV2::Unavailable)?;
         if archive.len() > MAX_ARCHIVE_BYTES { return Err(ReplayErrorV2::Unavailable); }

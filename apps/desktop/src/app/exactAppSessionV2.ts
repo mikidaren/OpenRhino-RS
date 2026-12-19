@@ -1,3 +1,5 @@
+import {exactAngleInputV2} from "./exactMeasurementV2";
+import type {ExactCurvePickV2} from "../viewport/kernelReadDisplay";
 import {isExactCurveEditV2} from "./exactCurveEditV2";
 import {isExactCurveV2,exactCurveV2Prompt,prepareExactCurveV2,type ExactCurveNameV2} from "./exactCurveV2";
 import {exactStepSchemaV2} from "./exactStepSchemaV2";
@@ -16,7 +18,7 @@ import { exactDistanceInputV2 } from "../rhino/distanceExplicit";
 import { decodeExactJsonLiteral } from "../core/exactProjectKeys";
 import { decodeExactPlanarProfileV2,type ExactPlanarProfileV2 } from "./exactProfileV2";
 import { explicitScaleRotate } from "../rhino/explicitScaleRotate";
-import { formatMeasurement,parseModelLength,type MeasurementUnit } from "../core/measurement";
+import { formatCoordinateTriple,formatMeasurement,parseModelLength,type MeasurementUnit } from "../core/measurement";
 import type { CPlaneState } from "../viewport/cplane";
 import { createKernelSessionV2Client } from "../api/kernelSessionV2";
 import { createExactAuthoringV2, type ExactAuthoringLeaseV2, type ExactPreviewLeaseV2 } from "./exactAuthoringV2";
@@ -256,8 +258,9 @@ type ViewBinding = ReturnType<typeof bindKernelViewportV2> & Partial<ReturnType<
 export async function executeExactAppCommandV2(
   operation:ExactAppSession,eligible:()=>boolean,name:string,raw:string,units:MeasurementUnit,view:ViewBinding|undefined,
   selection:ExactV2PickSelection|undefined,projectName:string,report:Report,authorized?:()=>boolean,newBodyId?:()=>string,readSelection?:()=>ExactV2PickSelection|undefined,
+  readCurveSelection?:()=>ExactCurvePickV2|undefined,
 ) {
-  const locked=operation.locked(),bodyMeasure=name==="Area"||name==="Volume",distanceMeasure=name==="Distance";
+  const locked=operation.locked(),bodyMeasure=name==="Area"||name==="Volume"||name==="MassProperties",distanceMeasure=name==="Distance",angleMeasure=name==="Angle",lengthMeasure=name==="Length";
   const cap=name==="Cap",planar=name==="PlanarSrf",analytic=(name==="ExtrudeCrv"||name==="Loft"||planar)&&/^\s*\{/.test(raw);
   if(locked&&(["BooleanUnion","BooleanDifference","BooleanIntersection","BooleanSplit","CutOpening"].includes(name)||
       (name==="Split"&&!raw.trim()&&selection?.intent==="body"&&selection.previous))){
@@ -278,7 +281,7 @@ export async function executeExactAppCommandV2(
     return true;
   }
   const line=name==="Line"&&(locked||isExplicitExactLineV2(name,raw)),split=locked&&name==="Split";
-  if(!(locked&&(cap||bodyMeasure||distanceMeasure||planar||["Move","PushPull","ExportSTEP","Loft","OffsetFace","MoveEdge"].includes(name)||isExactAppTypedTransformV2(name)))&&!analytic&&!line&&!split)return false;
+  if(!(locked&&(cap||bodyMeasure||distanceMeasure||angleMeasure||lengthMeasure||planar||["Move","PushPull","ExportSTEP","Loft","OffsetFace","MoveEdge"].includes(name)||isExactAppTypedTransformV2(name)))&&!analytic&&!line&&!split)return false;
   if(line){
     if(authorized?.()===false)return true;
     const command=prepareExactLineV2(raw,units,newBodyId?.()??crypto.randomUUID());
@@ -362,8 +365,33 @@ export async function executeExactAppCommandV2(
     report("result","Exact Distance: "+formatMeasurement(result.measurement.metres,1,units)+".");
     return true;
   }
+  if(angleMeasure||lengthMeasure){
+    const pick=lengthMeasure?readCurveSelection?.():undefined;
+    const query=angleMeasure?exactAngleInputV2(raw):
+      !raw.trim()&&pick?.kind==="curve"&&pick.documentId===lease.documentId&&pick.revision===lease.revision&&
+        view?.view.curveCaches?.some(cache=>cache.entityId===pick.entityId)
+        ?{kind:"length" as const,entityId:pick.entityId}:undefined;
+    if(!query){
+      report("info",angleMeasure?"Exact Angle: enter From1=x,y,z To1=x,y,z From2=x,y,z To2=x,y,z (world metres).":
+        "Exact Length: select one current standalone exact curve.");
+      return true;
+    }
+    const result=await owner.controller.queryMeasurement(lease,query),current=operation.current();
+    if(authorized?.()===false||owner!==operation.active()||current?.documentId!==lease.documentId||current.revision!==lease.revision||
+        (lengthMeasure&&readCurveSelection?.()!==pick)){
+      report("info",name+": selection or document changed; measure again.");return true;
+    }
+    if(result.kind==="measurement"&&result.measurement.kind==="angle"&&angleMeasure){
+      report("result","Exact Angle: "+result.measurement.degrees.toPrecision(12)+"°.");return true;
+    }
+    if(result.kind==="measurement"&&result.measurement.kind==="length"&&lengthMeasure){
+      report("result","Exact Length: "+formatMeasurement(result.measurement.metres,1,units)+".");return true;
+    }
+    report("error",name+": Rust could not certify this measurement. No display approximation was used.");
+    return true;
+  }
   if(bodyMeasure){
-    const target=resolveExactAppTargetV2(view,selection),metric=name==="Area"?"area":"volume";
+    const target=resolveExactAppTargetV2(view,selection),metric=name==="Area"?"area":name==="Volume"?"volume":"mass_properties";
     if(raw.trim()||target?.targetSelection.targets[0]?.kind!=="body"){
       report("error",name+": select one whole exact body, not a face or edge.");return true;
     }
@@ -377,7 +405,11 @@ export async function executeExactAppCommandV2(
       report("error",name+": Rust could not certify the selected body.");return true;
     }
     const p=result.measurement.value;
-    report("result","Exact "+name+": "+(metric==="area"?formatMeasurement(p.areaM2,2,units):formatMeasurement(p.volumeM3,3,units))+".");
+    const area=formatMeasurement(p.areaM2,2,units),volume=formatMeasurement(p.volumeM3,3,units);
+    const point=(v:typeof p.centroidM)=>formatCoordinateTriple([v.x,v.y,v.z],units);
+    const summary=metric==="area"?area:metric==="volume"?volume:
+      `area ${area}; volume ${volume}; centroid ${point(p.centroidM)}; bounds ${point(p.boundsMinM)} to ${point(p.boundsMaxM)}`;
+    report("result","Exact "+name+": "+summary+".");
     return true;
   }
   if(name==="ExportSTEP"){

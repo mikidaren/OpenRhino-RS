@@ -61,7 +61,7 @@ const EXACT_SUBOBJECT_LABELS_ZH: Readonly<Record<string, string>> = {
   Fillet2D:"平面圆角", Chamfer2D:"平面倒角", JoinCurves:"连接曲线",
 };
 const EXACT_CURVE_COMMANDS = ["NurbsCurve","Offset2D","Trim2D","Fillet2D","Chamfer2D","JoinCurves"] as const;
-const EXACT_SUBOBJECT_COMMANDS = ["OffsetFace", "MoveEdge", "CutOpening"] as const;
+const EXACT_SUBOBJECT_COMMANDS = ["OffsetFace", "MoveEdge", "CutOpening", "FilletEdge", "ChamferEdge", "Shell", "OffsetSolid"] as const;
 
 function tooltipFor(name: string, lang: AppLanguage = "en", exactAuthority = false): string {
   const ordinarySpec = findCommandSpec(name);
@@ -299,7 +299,7 @@ export function RhinoTopToolbar(props: RhinoTopToolbarProps): JSX.Element {
           >
             <div className="rhino-ribbon__group-btns" style={{ gap: 1 }}>
               {(exactAuthority && activeTab === "Solid" && group.label === "Sub-Object"
-                ? [...group.commands, ...EXACT_SUBOBJECT_COMMANDS] : exactAuthority && activeTab === "Curve" && group.label === "Curve Edit"
+                ? Array.from(new Set([...group.commands, ...EXACT_SUBOBJECT_COMMANDS])) : exactAuthority && activeTab === "Curve" && group.label === "Curve Edit"
                 ? [...group.commands, ...EXACT_CURVE_COMMANDS] : group.commands).map((name) => (
                 <RibbonCommandButton key={name} name={name} onRunCommand={onRunCommand} language={lang} exactAuthority={exactAuthority} />
               ))}

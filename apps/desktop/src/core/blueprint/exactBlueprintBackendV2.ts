@@ -1,0 +1,56 @@
+import type {BlueprintGraph,EvaluationResult,TriMeshData} from "../../types/blueprint";
+import {projectKernelBodyDisplayV2,type KernelRenderCacheV2} from "../../app/kernelReadProjectionV2";
+import {exactBlueprintPreviewRequestV2,readExactBlueprintPreviewV2} from "./exactBlueprintPreviewV2";
+
+type Ports=Readonly<{catalog():Promise<string>;evaluate(input:string):Promise<string>}>;
+type Tuple=readonly [number,number,number];
+
+function previewMesh(cache:KernelRenderCacheV2):TriMeshData {
+  const {origin:o,x_axis:x,y_axis:y,normal:z}=cache.placement;
+  const dir=([a,b,c]:Tuple):[number,number,number]=>[
+    a*x.x+b*y.x+c*z.x,a*x.y+b*y.y+c*z.y,a*x.z+b*y.z+c*z.z,
+  ];
+  const point=(p:Tuple):[number,number,number]=>{
+    const [a,b,c]=dir(p);
+    return [a+o.x,b+o.y,c+o.z];
+  };
+  // These are read-only preview buffers. They are never input to Bake.
+  return {id:cache.bodyId,name:"Exact Blueprint preview",layer:"Default",color:[214,92,92],
+    positions:cache.positions.map(point),normals:cache.normals.map(dir),indices:[...cache.indices],edges:cache.edges.map(point)};
+}
+
+const blank=(start:number,diagnostics:EvaluationResult["diagnostics"]=[],complete=false):EvaluationResult=>({
+  meshes:[],curves:[],diagnostics,timings:[],total_duration_ms:Math.max(0,performance.now()-start),
+  freecad_sync_requested:false,exactBlueprint:{complete,pins:[]},
+});
+
+/** The same stateless Rust catalogue and evaluator are supplied by both hosts. */
+export function createExactBlueprintEvaluatorV2(ports:Ports){
+  let catalogue:Promise<ReadonlyMap<string,string[]>>|undefined;
+  const readCatalogue=async()=>{
+    const data:unknown=JSON.parse(await ports.catalog());
+    if(!data||typeof data!=="object"||Array.isArray(data))throw Error("Invalid Rust Blueprint catalogue.");
+    const rows=Object.entries(data);
+    if(rows.some(([key,items])=>!key||!Array.isArray(items)||items.some(p=>typeof p!=="string"||!p)))
+      throw Error("Invalid Rust Blueprint catalogue pins.");
+    return new Map<string,string[]>(rows);
+  };
+  return async (graph:BlueprintGraph):Promise<EvaluationResult>=>{
+    const start=performance.now();
+    if(graph.nodes.length===0)return blank(start,[],true);
+    try{
+      const map=await(catalogue??=readCatalogue().catch(e=>{catalogue=undefined;throw e;}));
+      const planned=exactBlueprintPreviewRequestV2(graph,kind=>map.get(kind)??[],0.001,kind=>
+        kind==="output.viewport"||kind==="output.step"||kind==="output.nurbs_brep");
+      if(!planned.ok)return blank(start,[{severity:"error",message:planned.error.message}]);
+      const result=readExactBlueprintPreviewV2(await ports.evaluate(JSON.stringify(planned.value)),planned.value,projectKernelBodyDisplayV2);
+      if(!result.ok)return blank(start,[{severity:"error",message:result.error.message}]);
+      const meshes=result.value.map(row=>({...previewMesh(row.display),id:`gh-preview::${row.node}::${row.display.bodyId}`}));
+      if(meshes.some(m=>m.positions.some(p=>!p.every(Number.isFinite))||m.edges.some(p=>!p.every(Number.isFinite))))
+        return blank(start,[{severity:"error",message:"Blueprint world preview is not representable."}]);
+      return {...blank(start,[],true),meshes,exactBlueprint:{complete:true,pins:result.value.map(row=>({node:row.node,port:row.port,status:"ready"}))}};
+    }catch(error){
+      return blank(start,[{severity:"error",message:error instanceof Error?error.message:"Exact Rust Blueprint evaluation unavailable."}]);
+    }
+  };
+}

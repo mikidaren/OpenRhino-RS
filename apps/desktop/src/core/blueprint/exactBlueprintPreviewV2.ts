@@ -1,0 +1,74 @@
+type Pin=Readonly<{node:string;port:string;body:string}>;
+type Graph=Readonly<{
+  nodes:readonly Readonly<{id:string;kind:string;preview?:boolean}>[];
+  wires:readonly Readonly<{from_node:string;from_pin:string;to_node:string;to_pin:string}>[];
+}>;
+type Outcome<T>={ok:true;value:T}|{ok:false;error:{code:string;message:string}};
+type Request<G extends Graph>=Readonly<{graph:G;outputs:readonly Pin[];chordTolerance:number}>;
+const fail=(code:string,message:string)=>({ok:false,error:{code,message}} as const);
+const record=(v:unknown):v is Record<string,unknown>=>v!==null&&typeof v==="object"&&!Array.isArray(v);
+const valid=(v:unknown):v is string=>typeof v==="string"&&!!v.trim()&&
+  new TextEncoder().encode(v).length<=256&&!/\p{Cc}/u.test(v);
+const key=(node:string,port:string)=>JSON.stringify([node,port]);
+
+/** Derive terminal, visible body pins from declared Rust catalogue ports, not
+ * graph label, viewport object name, or mesh indices. Explicit sink nodes may
+ * refer to the actual wired *source* address; the sink never authors a body. */
+export function exactBlueprintPreviewRequestV2<G extends Graph>(
+  graph:G,declaredBodyPorts:(kind:string)=>readonly string[],chordTolerance:number,
+  isExplicitSink:(kind:string)=>boolean=()=>false,
+):Outcome<Request<G>>{
+  if(!Number.isFinite(chordTolerance)||chordTolerance<=0)return fail("invalidTolerance","Invalid Blueprint preview tolerance.");
+  const nodes=new Map(graph.nodes.map(node=>[node.id,node]));
+  if(nodes.size!==graph.nodes.length||graph.nodes.some(node=>!valid(node.id)))
+    return fail("invalidGraph","Blueprint has an invalid or duplicate node ID.");
+  const connected=new Set<string>(),exposed=new Set<string>();
+  for(const wire of graph.wires){
+    const to=nodes.get(wire.to_node),from=nodes.get(wire.from_node);
+    if(!to||!from)return fail("invalidGraph","Blueprint has a dangling wire.");
+    const address=key(wire.from_node,wire.from_pin);
+    connected.add(address);
+    if(to.preview!==false&&isExplicitSink(to.kind))exposed.add(address);
+  }
+  const outputs:Pin[]=[];
+  for(const node of graph.nodes){
+    if(node.preview===false)continue;
+    const ports=declaredBodyPorts(node.kind),seen=new Set<string>();
+    for(const port of ports){
+      if(!valid(port)||seen.has(port))return fail("invalidCatalog","Invalid Blueprint output port.");
+      seen.add(port);
+      const address=key(node.id,port);
+      if(connected.has(address)&&!exposed.has(address))continue;
+      if(outputs.length===32)return fail("outputLimit","Exact Blueprint preview exceeds 32 outputs.");
+      // Ephemeral request-correlation ID; never use it as an authoring ID.
+      outputs.push(Object.freeze({node:node.id,port,body:"blueprint-preview:"+(outputs.length+1)}));
+    }
+  }
+  if(!outputs.length)return fail("noExactOutputs","No visible exact Blueprint body outputs. Symbolic, scalar-only, or unsupported graphs do not produce exact preview geometry.");
+  return {ok:true,value:Object.freeze({graph,outputs:Object.freeze(outputs),chordTolerance})};
+}
+
+/** Project a stateless exact-evaluation response; callers supply the shared
+ * Rust BodyDisplay validator. Never fabricate a committed read/lease. */
+export function readExactBlueprintPreviewV2<G extends Graph,Display>(
+  raw:string,request:Request<G>,project:(body:string,display:unknown)=>Display|undefined,
+):Outcome<readonly Readonly<{node:string;port:string;display:Display}>[]>{
+  let reply:unknown;
+  try{reply=JSON.parse(raw);}catch{return fail("invalidReply","Invalid exact Blueprint response.");}
+  if(record(reply)&&reply.ok===false&&record(reply.error)&&typeof reply.error.code==="string"&&typeof reply.error.message==="string")
+    return fail(reply.error.code,reply.error.message);
+  if(!record(reply)||reply.ok!==true||!Array.isArray(reply.views)||reply.views.length!==request.outputs.length)
+    return fail("invalidReply","Exact Blueprint response did not account for all outputs.");
+  const seen=new Map<string,Display>();
+  const ids=new Set(request.outputs.map(p=>p.body));
+  for(const row of reply.views){
+    if(!record(row)||typeof row.entityId!=="string"||!ids.has(row.entityId)||seen.has(row.entityId))
+      return fail("invalidReply","Exact Blueprint response has a foreign or duplicate output ID.");
+    if(record(row.display)&&row.display.status==="unavailable")
+      return fail("displayUnavailable","Rust evaluated the Blueprint output but its exact preview is unavailable.");
+    const view=project(row.entityId,row.display);
+    if(view===undefined)return fail("invalidReply","Invalid Rust Blueprint display buffer.");
+    seen.set(row.entityId,view);
+  }
+  return {ok:true,value:Object.freeze(request.outputs.map(({node,port,body})=>Object.freeze({node,port,display:seen.get(body)!})))};
+}

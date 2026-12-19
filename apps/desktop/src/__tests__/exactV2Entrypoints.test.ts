@@ -4,6 +4,7 @@ import { DocumentStore } from "../app/documentStore";
 import { armExactSketchPullV2, exactSaveBlockedByOwnerV2, createExactAppSessionV2, executeExactAppCommandV2, prepareExactAppEditV2, runExactAppPrimitiveV2 } from "../app/exactAppSessionV2";
 import { bindExactSubobjectEditV2 } from "../app/exactSubobjectEditV2";
 import { bindKernelViewportV2 } from "../app/kernelViewportV2";
+import { rhinoCommandCatalog } from "../rhino/commands";
 import { WORLD_TOP_CPLANE } from "../viewport/cplane";
 // @ts-expect-error -- Vite ?raw import
 import source from "../App.tsx?raw";
@@ -320,19 +321,26 @@ describe("read-only exact App body measurements",()=>{
       executeExactAppCommandV2(session,()=>true,name,"","m",view,selection,"fixture",(_level,text)=>notes.push(text),undefined,undefined,()=>selection);
     expect(await dispatch("Area",body)).toBe(true);
     expect(await dispatch("Volume",body)).toBe(true);
+    expect(await dispatch("MassProperties",body)).toBe(true);
     expect(await dispatch("Area",{pick,intent:"subObject"})).toBe(true);
     expect(await dispatch("Volume",{pick:{...pick},intent:"body"})).toBe(true);
+    expect(await dispatch("MassProperties",{pick,intent:"subObject"})).toBe(true);
+    expect(await dispatch("MassProperties",{pick:{...pick},intent:"body"})).toBe(true);
     expect(notes).toContain("Exact Area: 52 m².");
     expect(notes).toContain("Exact Volume: 24 m³.");
+    expect(notes).toContain("Exact MassProperties: area 52 m²; volume 24 m³; centroid (1 m, 1 m, 1 m); bounds (0 m, 0 m, 0 m) to (2 m, 3 m, 4 m).");
+    expect(rhinoCommandCatalog({authority:"exactV2"}).map(x=>x.name)).toContain("MassProperties");
+    expect(rhinoCommandCatalog().map(x=>x.name)).not.toContain("MassProperties");
     expect(calls.slice(before)).toMatchObject([
       {op:"execute",expectedRevision:1,command:{type:"mass_properties",entity:"body-a"}},
       {op:"execute",expectedRevision:1,command:{type:"mass_properties",entity:"body-a"}},
+      {op:"execute",expectedRevision:1,command:{type:"mass_properties",entity:"body-a"}},
     ]);
-    expect(calls).toHaveLength(before+2);
+    expect(calls).toHaveLength(before+3);
     expect(store.getKernelReadProjectionV2()).toBe(projection);
     expect(session.current()?.revision).toBe(1);
     expect(store.getSnapshot().sceneMeshes).toHaveLength(0);
-    expect(source).toContain("()=>selectionV2.current))return;");
+    expect(source).toContain("()=>selectionV2.current,()=>curvePickRef.current))return;");
   });
   it("discards a delayed read if the user changes selection at the very same revision",async()=>{
     let release!:()=>void,launched!:()=>void;
@@ -343,10 +351,10 @@ describe("read-only exact App body measurements",()=>{
     const pick=view.resolve(projection.caches[0],"face",0)!;
     const body={pick,intent:"body" as const}, notes:string[]=[];
     let live:typeof body|undefined=body;
-    const reading=executeExactAppCommandV2(session,()=>true,"Area","","m",view,body,"fixture",(_level,text)=>notes.push(text),undefined,undefined,()=>live);
+    const reading=executeExactAppCommandV2(session,()=>true,"MassProperties","","m",view,body,"fixture",(_level,text)=>notes.push(text),undefined,undefined,()=>live);
     await entered;live=undefined;release();
     expect(await reading).toBe(true);
-    expect(notes).toEqual(["Area: selection or document changed; measure again."]);
+    expect(notes).toEqual(["MassProperties: selection or document changed; measure again."]);
     expect(store.getKernelReadProjectionV2()).toBe(projection);
     expect(session.current()?.revision).toBe(1);
   });

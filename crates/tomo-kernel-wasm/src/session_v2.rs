@@ -19,6 +19,11 @@ use tomo_nurbs::brep::v2::{
 
 #[path = "session_v2_document_graph.rs"]
 mod document_graph;
+#[path = "session_v2_angle.rs"]
+mod angle;
+#[path = "session_v2_curve_length.rs"]
+mod curve_length;
+use angle::AnglePointV2;
 
 const PROTOCOL: u16 = 2;
 const MAX_SAFE_REVISION: u64 = (1_u64 << 53) - 1;
@@ -83,6 +88,28 @@ enum Request {
         #[serde(rename = "feature")]
         _feature: serde::de::IgnoredAny,
     },
+    BakeBlueprintExact {
+        protocol_version: u16,
+        document_id: String,
+        expected_revision: u64,
+        #[serde(rename = "blueprint")]
+        _blueprint: serde::de::IgnoredAny,
+    },
+    MeasureAngle {
+        protocol_version: u16,
+        document_id: String,
+        expected_revision: u64,
+        from1: AnglePointV2,
+        to1: AnglePointV2,
+        from2: AnglePointV2,
+        to2: AnglePointV2,
+    },
+    MeasureCurveLength {
+        protocol_version: u16,
+        document_id: String,
+        expected_revision: u64,
+        entity_id: EntityIdV2,
+    },
     Execute {
         protocol_version: u16,
         document_id: String,
@@ -115,6 +142,9 @@ impl Request {
             | Self::PlanarSrf { protocol_version, document_id, expected_revision, .. }
             | Self::LoftSections { protocol_version, document_id, expected_revision, .. }
             | Self::PrepareSurfaceFeature { protocol_version, document_id, expected_revision, .. }
+            | Self::BakeBlueprintExact { protocol_version, document_id, expected_revision, .. }
+            | Self::MeasureAngle { protocol_version, document_id, expected_revision, .. }
+            | Self::MeasureCurveLength { protocol_version, document_id, expected_revision, .. }
             | Self::Read { protocol_version, document_id, expected_revision, .. }
             | Self::Close { protocol_version, document_id, expected_revision } => {
                 (*protocol_version, document_id, Some(*expected_revision))
@@ -372,6 +402,41 @@ impl KernelDocumentRegistryV2 {
                     Err(e) => failure(Some(&id), Some(revision), "surfaceFeatureRejected", &e),
                 }
             }
+            Request::BakeBlueprintExact { expected_revision, .. } => {
+                #[derive(Deserialize)]
+                struct BlueprintBytes<'a> {
+                    #[serde(borrow)]
+                    blueprint: &'a RawValue,
+                }
+                let raw=match serde_json::from_str::<BlueprintBytes>(input) {
+                    Ok(raw) => raw.blueprint,
+                    Err(e) => return failure(Some(&id), Some(revision), "blueprintRejected", &e.to_string()),
+                };
+                match session.bake_blueprint_exact(expected_revision, raw.get()) {
+                    Ok(reply) => success(&id, reply.revision, json!({"op":"bake_blueprint_exact","reply":reply})),
+                    Err(e) => failure(Some(&id), Some(revision), "blueprintRejected", &e),
+                }
+            }
+            Request::MeasureAngle { from1, to1, from2, to2, .. } => {
+                match angle::measure_angle_v2(from1, to1, from2, to2) {
+                    Some(m) => success(&id, revision, json!({
+                        "op":"measure_angle","radians":m.radians,"degrees":m.degrees,
+                    })),
+                    None => failure(Some(&id), Some(revision), "angleRejected", "Angle needs two representable nonzero directions"),
+                }
+            }
+            Request::MeasureCurveLength { entity_id, .. } => {
+                match session.session().entity(&entity_id) {
+                    Some(KernelEntityV2::Curve { curve, .. }) => match curve_length::exact_curve_length_v2(curve) {
+                        Ok(metres) => success(&id, revision, json!({
+                            "op":"measure_curve_length","entityId":entity_id,"metres":metres,
+                        })),
+                        Err(e) => failure(Some(&id), Some(revision), "curveLengthUnsupported", &e.to_string()),
+                    },
+                    Some(_) => failure(Some(&id), Some(revision), "curveRequired", "Length needs a standalone exact curve"),
+                    None => kernel_failure(&id, revision, &KernelSessionErrorV2::MissingEntity(entity_id)),
+                }
+            }
             Request::Execute { expected_revision, command, .. } => {
                 match session.execute_at(expected_revision, command) {
                     Ok(reply) => success(&id, reply.revision, json!({"op": "execute", "reply": reply})),
@@ -506,6 +571,50 @@ fn display_conic_curve(
 
 /// A display error belongs to the derived view, not the committed kernel
 /// command. Never discard or emulate committed geometry to repair display.
+pub(crate) fn evaluate_blueprint_display_v2(input: &str) -> String {
+    #[derive(Deserialize)]
+    #[serde(rename_all = "camelCase", deny_unknown_fields)]
+    struct Preview<'a> {
+        #[serde(borrow)]
+        graph: &'a RawValue,
+        #[serde(borrow)]
+        outputs: &'a RawValue,
+        chord_tolerance: f64,
+    }
+    let result = (|| -> Result<Value, String> {
+        if input.len() > crate::blueprint_exact_v2::MAX_BLUEPRINT_BYTES {
+            return Err("Exact Blueprint preview exceeds 4 MiB.".into());
+        }
+        let p: Preview = serde_json::from_str(input).map_err(|e| e.to_string())?;
+        if !p.chord_tolerance.is_finite() || p.chord_tolerance <= 0.0 {
+            return Err("Preview chord tolerance must be finite and positive.".into());
+        }
+        let output_count = serde_json::from_str::<Vec<&RawValue>>(p.outputs.get())
+            .map_err(|e| e.to_string())?.len();
+        if output_count > 32 {
+            return Err("Preview at most 32 exact Blueprint outputs at once.".into());
+        }
+        let raw = format!(r#"{{"graph":{},"outputs":{}}}"#, p.graph.get(), p.outputs.get());
+        let bodies = crate::blueprint_exact_v2::prepare_exact_blueprint(&raw)?;
+        let mut views = Vec::with_capacity(bodies.len());
+        let mut positions = 0usize;
+        for body in bodies {
+            let entity = KernelEntityV2::Body { body };
+            let row = display(&entity.id(), &entity, p.chord_tolerance);
+            positions += row["display"]["positions"].as_array().map_or(0, Vec::len);
+            if positions > 350_000 {
+                return Err("Exact Blueprint preview exceeds its display budget.".into());
+            }
+            views.push(row);
+        }
+        Ok(json!({"ok":true,"views":views}))
+    })();
+    match result {
+        Ok(value) => value,
+        Err(message) => json!({"ok":false,"error":{"code":"blueprintRejected","message":message}}),
+    }.to_string()
+}
+
 fn display(id: &EntityIdV2, entity: &KernelEntityV2, tolerance: f64) -> Value {
     let data = match entity {
         KernelEntityV2::Body { body } => match tessellate::tessellate(body, tolerance) {

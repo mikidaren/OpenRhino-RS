@@ -279,6 +279,7 @@ export { isSupportedCadFilename } from "../viewport/studioEnv";
 export interface Viewport3DProps {
   kernelRead?:KernelViewportBinding;
   kernelViewportV2?:KernelViewportV2Binding;
+  exactSolidPreviewV2?:Readonly<{cache:import("../app/kernelReadProjectionV2").KernelRenderCacheV2;rendered:()=>void}>;
   interactionProfile?: InteractionProfile;
   sketchPull?: SketchPullHost;
   bindSketchPullViewport?: (start: (() => void) | null) => void;
@@ -457,7 +458,7 @@ const CAD_DISPLAY_PILOT=import.meta.env.VITE_TOMO3D_CAD_DISPLAY_PILOT==="1";
 const cadPilotByRenderer=CAD_DISPLAY_PILOT?new WeakMap<THREE.WebGLRenderer,CadPilotSlot>():undefined;
 
 export default function Viewport3D({
-  kernelRead, kernelViewportV2,
+  kernelRead, kernelViewportV2, exactSolidPreviewV2,
   result,
   standaloneScene,
   exactOrigins,
@@ -3624,6 +3625,27 @@ export default function Viewport3D({
     kernelDisplayRef.current?.setExactCurveHighlightV2(kernelViewportV2?.view,kernelViewportV2?.curve?.readLease,kernelViewportV2?.curve?.selected);
     quadFrames.invalidate();
   }, [kernelRead,kernelViewportV2,quadFrames]);
+  useEffect(() => {
+    const scene=sceneRef.current;
+    if(!scene||!exactSolidPreviewV2||!kernelViewportV2)return;
+    const mask=kernelDisplayRef.current?.maskV2(kernelViewportV2.view,exactSolidPreviewV2.cache.bodyId);
+    if(!mask)return;
+    const surface=new THREE.MeshStandardMaterial({color:0x1e90ff,transparent:true,opacity:0.68,depthWrite:false,
+      polygonOffset:true,polygonOffsetFactor:-1,polygonOffsetUnits:-1});
+    const wire=new THREE.LineBasicMaterial({color:0x8ff6ff});
+    const resident=buildKernelViewportResidentV2(exactSolidPreviewV2.cache,surface,wire);
+    if(!resident){surface.dispose();wire.dispose();return;}
+    scene.add(resident.root);
+    mask.hide();
+    // The preview group is never registered with picking or scene mutation.
+    resident.surface.onAfterRender=(renderer)=>{
+      if(renderer.getRenderTarget())return;
+      resident.surface.onAfterRender=()=>{};
+      queueMicrotask(exactSolidPreviewV2.rendered);
+    };
+    quadFrames.invalidate();
+    return ()=>{resident.dispose();surface.dispose();wire.dispose();mask.restore();quadFrames.invalidate();};
+  },[exactSolidPreviewV2,kernelViewportV2?.view,quadFrames]);
 
   useEffect(() => {
     syncModelGeometry({ CAD_DISPLAY_PILOT, cadPilotByRenderer, applyClippingToModel, exactMeshPass, denseOrbit, previewOrbit, curveDisplay, rectangleHitReceipts, selectionUpdater, standaloneScene, sunOrbitModel, cancelFaceDrag, faceMask, modelRef, rendererRef, recordsRef, curveRecordsRef, pickCurvesRef, selectedRef, selectedCurveRef, staticOrbitKey, subObjectDragRef, gumballDraggingRef, gumballSnapshotRef, archPropsMapRef, optionsRef, idleCurveSelectionStamp, idleMeshIds, appliedIdleCurveSelection, result, extraMeshes, extraCurves, hiddenMeshIds, lockedMeshIds, hiddenCurveIds, lockedCurveIds, dimmedMeshIds, displayMode, uvMappings, mappingWidgetVisible, exactOrigins, updateCurveSelection, updateMeshSelection });
