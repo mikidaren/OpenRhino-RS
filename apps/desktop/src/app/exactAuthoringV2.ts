@@ -1,4 +1,5 @@
 import type { KernelSessionV2TransportReceipt } from "../api/kernelSessionV2";
+import type {ExactSurfaceFeatureV2,PreparedSurfaceV2} from "./exactSurfacePickToolV2";
 import {decodeExactPlanarProfileV2} from "./exactProfileV2";
 import {decodeExactMeasurementV2,prepareExactMeasurementV2} from "./exactMeasurementV2";
 
@@ -11,7 +12,7 @@ export type ExactPreviewOutcomeV2<T> = Outcome |
 type Phase = "new" | "ready" | "closed" | "pending" | "quarantined";
 const writePayload = {execute:"command",extrude_profile:"profile",loft_sections:"loft",planar_srf:"profile"} as const;
 type WriteOperation = keyof typeof writePayload;
-type Operation = "open" | "read" | WriteOperation | "close";
+type Operation = "open" | "read" | "prepare_surface_feature" | WriteOperation | "close";
 type WritePayload = Partial<Record<typeof writePayload[WriteOperation],unknown>>;
 type Write = "none" | "unknown" | "committed";
 export type ExactStepSchemaV2 = "ap214" | "ap242";
@@ -77,7 +78,7 @@ export function createExactAuthoringV2<T>({ documentId, chordTolerance, client, 
     return {kind:"quarantined",write,revision};
   }
   async function request(
-    op: Operation, signal?: AbortSignal, payload?: WritePayload | {entityId:string;previewLease:WirePreviewLeaseV2},
+    op: Operation, signal?: AbortSignal, payload?: WritePayload | {entityId:string;previewLease:WirePreviewLeaseV2} | {feature:ExactSurfaceFeatureV2},
     preparedInput?:string,
   ): Promise<Reply> {
     let input: string;
@@ -152,6 +153,25 @@ export function createExactAuthoringV2<T>({ documentId, chordTolerance, client, 
     settle("ready");
     return {kind:"unchanged",revision};
   }
+  async function prepareSurfaceFeature(expected:ExactAuthoringLeaseV2,feature:ExactSurfaceFeatureV2):Promise<PreparedSurfaceV2>{
+    const error=readyError(expected);
+    if(error)return {kind:"rejected",code:error};
+    if(!hold())return {kind:"rejected",code:"busy"};
+    begin();
+    const r=await request("prepare_surface_feature",undefined,{feature});
+    if(!r.ok){
+      if(lost(r))quarantine("none");else settle("ready");
+      return {kind:"rejected",code:r.code};
+    }
+    const command=(r.data as {result?:{command?:Record<string,unknown>}}).result?.command;
+    if(!command||command.type!==feature.type||command.id!==feature.bodyId||!bindingMatches()){
+      quarantine("none");
+      return {kind:"rejected",code:"invalidSurfacePreparation"};
+    }
+    settle("ready");
+    return {kind:"prepared",command};
+  }
+
   async function dispatchWrite(
     expected: ExactAuthoringLeaseV2, op: WriteOperation, value: unknown, signal?: AbortSignal,
   ): Promise<Outcome> {
@@ -442,5 +462,5 @@ export function createExactAuthoringV2<T>({ documentId, chordTolerance, client, 
     settle("closed");
     return {kind:"closed",revision};
   }
-  return {open,stageOpen,refresh,execute,extrudeProfile,loftSections,planarSrf,checkpoint,queryStep,queryMeasurement,previewEdit,markPreviewRendered,cancelPreview,commitPreview,close,canSave,canOpenAnother,state:()=>({phase,revision})};
+  return {open,stageOpen,refresh,prepareSurfaceFeature,execute,extrudeProfile,loftSections,planarSrf,checkpoint,queryStep,queryMeasurement,previewEdit,markPreviewRendered,cancelPreview,commitPreview,close,canSave,canOpenAnother,state:()=>({phase,revision})};
 }

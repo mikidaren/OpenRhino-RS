@@ -3219,6 +3219,11 @@ const distance = exactOption("Distance", "number");
 const turn = [exactOption("Angle", "number"), center, axis];
 type ExactCommandDetails = Pick<RhinoCommandSpec, "summary" | "prompt" | "options"> & { extraAliases?: string[] };
 const exactDetails: ReadonlyMap<string, ExactCommandDetails> = new Map<string, ExactCommandDetails>([
+  ["Polyline",{summary:'Author an exact planar or spatial polyline',prompt:"Polyline — Points=x,y,z|x,y,z [Closed=true|false].",options:[exactOption("Points","string"),exactOption("Closed","bool")]}],
+  ["Rectangle",{summary:'Create an exact rectangle on the construction plane',prompt:"Rectangle — Width= Height= [Origin=x,y,z].",options:[exactOption("Width","number"),exactOption("Height","number"),exactOption("Origin","vec3")]}],
+  ["Circle",{summary:'Create an exact analytic circle',prompt:"Circle — Radius= [Center=x,y,z].",options:[exactOption("Radius","number"),exactOption("Center","vec3")]}],
+  ["Arc",{summary:'Create an exact analytic arc',prompt:"Arc — Radius= Start=degrees End=degrees [Center=x,y,z].",options:[exactOption("Radius","number"),exactOption("Start","number"),exactOption("End","number"),exactOption("Center","vec3")]}],
+  ["Revolve",{summary:'Revolve a picked exact profile around an explicit axis',prompt:"Revolve — Origin=x,y,z Axis=x,y,z Angle=degrees then pick a curve.",options:[exactOption("Origin","vec3"),exactOption("Axis","vec3"),exactOption("Angle","number")]}],
   ["Line", {
     summary: "Create one exact straight curve in world coordinates",
     prompt: "Line — specify both endpoints, for example Line From=0,0,0 To=1000mm,0,0.",
@@ -3296,6 +3301,14 @@ const exactCutOpening = c({
   prompt:"CutOpening — Ctrl+Shift pick the outer and inner faces in order. Enter Angle=min,max (radians) Sweep=min,max (normalized).",
   options:[exactOption("Angle","string"),exactOption("Sweep","string")],
 });
+const exactCurveCommands = [
+  c({name:"NurbsCurve",aliases:[],category:"Curve",summary:"Create an exact weighted spline",prompt:"NurbsCurve — Degree= Knots=… Controls=x,y,z,w|… [Closed=true|false].",options:[exactOption("Degree","number"),exactOption("Knots","string"),exactOption("Controls","string"),exactOption("Closed","bool")]}),
+  c({name:"Offset2D",aliases:[],category:"Curve",summary:"Offset one exact planar curve",prompt:"Offset2D — Distance= (signed), then click the curve.",options:[exactOption("Distance","number")]}),
+  c({name:"Trim2D",aliases:[],category:"Curve",summary:"Trim one exact planar curve by parameters",prompt:"Trim2D — From= To= (curve parameters), then click the curve.",options:[exactOption("From","number"),exactOption("To","number")]}),
+  c({name:"Fillet2D",aliases:[],category:"Curve",summary:"Round a corner between two exact planar curves",prompt:"Fillet2D — Radius=, then click both curves in order.",options:[exactOption("Radius","number")]}),
+  c({name:"Chamfer2D",aliases:[],category:"Curve",summary:"Bevel a corner between two exact planar curves",prompt:"Chamfer2D — First= Second=, then click both curves in order.",options:[exactOption("First","number"),exactOption("Second","number")]}),
+  c({name:"JoinCurves",aliases:[],category:"Curve",summary:"Join selected exact planar curves in order",prompt:"JoinCurves [Closed=true|false] — click curves in order, then Enter.",options:[exactOption("Closed","bool")]}),
+];
 let exactCatalog: readonly RhinoCommandSpec[] | undefined;
 export function rhinoCommandCatalog(context?: RhinoCommandContext): readonly RhinoCommandSpec[] {
   if (context?.authority !== "exactV2") return RHINO_COMMAND_CATALOG;
@@ -3305,7 +3318,7 @@ export function rhinoCommandCatalog(context?: RhinoCommandContext): readonly Rhi
     const { extraAliases, ...copy } = details;
     return { ...spec, ...copy, options: details.options, interactive: undefined,
       aliases: extraAliases ? [...spec.aliases, ...extraAliases] : spec.aliases };
-  }), exactOffsetFace, exactCutOpening];
+  }), exactOffsetFace, exactCutOpening, ...exactCurveCommands];
 }
 
 function normalizeToken(token: string): string {

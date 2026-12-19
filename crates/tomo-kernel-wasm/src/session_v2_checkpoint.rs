@@ -96,7 +96,8 @@ impl JournaledSessionV2 {
         struct Header { schema: String }
         let header: Header = serde_json::from_str(input).map_err(|_| ReplayErrorV2::InvalidArchive)?;
         match header.schema.as_str() {
-            "tomo.session-history/1" => {
+            "tomo.session-history/1" | "tomo.session-history/2"
+            | "tomo.session-history/3" | "tomo.session-history/4" => {
                 let session = KernelSessionV2::import_checkpoint_json(namespace, input)
                     .map_err(|_| ReplayErrorV2::InvalidArchive)?;
                 return Ok(Self { session });
@@ -195,4 +196,29 @@ mod tests {
         let bad = r#"{"schema":"tomo.session-history/1","revision":1}"#;
         assert!(JournaledSessionV2::restore("other", bad).is_err());
     }
+    #[test]
+    fn native_rational_batch_restores_redo_in_fresh_adapter_session() {
+        use tomo_nurbs::io_3dm_v2::import_native_3dm_geometry_at;
+        let mut before=JournaledSessionV2::new("rational-before").unwrap();
+        let data=include_bytes!("../../tomo-nurbs/src/brep/v2/testdata/stage2_editable_mm.3dm");
+        let (_, reply)=import_native_3dm_geometry_at(data, &mut before.session, 0).unwrap();
+        assert_eq!(reply.revision,1);
+        let entities=before.session().entities().map(|(id,e)|(id.clone(),e.clone())).collect::<Vec<_>>();
+        assert_eq!(entities.len(), 3);
+        before.execute_at(1,KernelCommandV2::Undo{}).unwrap();
+        let archive=before.checkpoint().unwrap();
+        assert_eq!(
+            serde_json::from_str::<serde_json::Value>(&archive).unwrap()["schema"],
+            "tomo.session-history/2"
+        );
+        assert!(JournaledSessionV2::restore("wrong-version", &archive.replace(
+            "tomo.session-history/2","tomo.session-history/99")).is_err());
+        let mut reopened=JournaledSessionV2::restore("rational-cold",&archive).unwrap();
+        assert_eq!(reopened.checkpoint().unwrap(),archive);
+        assert_eq!(reopened.session().history_depths(),(0,1));
+        assert_eq!(reopened.session().entities().count(),0);
+        assert_eq!(reopened.execute_at(2,KernelCommandV2::Redo{}).unwrap().revision,3);
+        assert_eq!(reopened.session().entities().map(|(id,e)|(id.clone(),e.clone())).collect::<Vec<_>>(),entities);
+    }
+
 }

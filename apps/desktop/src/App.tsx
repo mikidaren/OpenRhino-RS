@@ -1,6 +1,7 @@
+import {Native3dmGraphPanelV2} from "./components/Native3dmGraphPanelV2";
 import {prepareExactAiActionV2,type AiExactBoxMetresV2} from "./ai/exactAiActionV2";
 import { isExactPrimitiveV2,type ExactPrimitiveNameV2 } from "./app/exactPrimitiveV2";
-import { exactSaveBlockedByOwnerV2,createExactAppSessionV2,runExactAppPrimitiveV2,executeExactAppCommandV2,importExactAppStepV2,importExactAppSkpV2,confirmExactSkpConversionV2,isExactToolbarArgumentCommandV2,armExactSketchPullV2 } from "./app/exactAppSessionV2"; import {isExplicitExactLineV2} from "./app/exactLineV2"; import {createExactLineStartGateV2,useExactLineAppToolV2} from "./app/exactLineAppToolV2";
+import { exactSaveBlockedByOwnerV2,createExactAppSessionV2,runExactAppPrimitiveV2,executeExactAppCurveV2,exactFrameFromCPlaneV2,executeExactAppCommandV2,importExactAppStepV2,importExactAppSkpV2,confirmExactSkpConversionV2,isExactToolbarArgumentCommandV2,armExactSketchPullV2 } from "./app/exactAppSessionV2"; import {isExplicitExactLineV2} from "./app/exactLineV2"; import {createExactLineStartGateV2,useExactLineAppToolV2} from "./app/exactLineAppToolV2"; import {createExactSurfacePickToolV2,isExactSurfaceFeatureV2} from "./app/exactSurfacePickToolV2"; import {isExactCurveV2} from "./app/exactCurveV2"; import {importExactNative3dmV2} from "./app/exactNative3dmImportV2"; import {createExactCurveEditPickToolV2} from "./app/exactCurveEditPickToolV2"; import {isExactCurveEditV2} from "./app/exactCurveEditV2";
 import { decodeKernelSessionProjectV2,type ColdKernelOpenV2 } from "./app/kernelSessionProjectHostV2";
 import { bindKernelViewportV2 } from "./app/kernelViewportV2"; import { bindExactSubobjectEditV2 } from "./app/exactSubobjectEditV2"; import { useExactContourV2 } from "./app/exactContourAppV2"; import {useExactMoveAppToolV2} from "./app/exactMoveAppToolV2";
 import type { KernelDisplayPickV2 } from "./app/kernelReadProjectionV2"; import type { ExactCurvePickV2 } from "./viewport/kernelReadDisplay";
@@ -1048,12 +1049,13 @@ export default function App() {
   }, []);
   const kernelDocumentSession=documentStore.session;
   const kernelRead=useSyncExternalStore(documentStore.subscribe,documentStore.getKernelReadProjection);
-  const exactV2=useMemo(()=>createExactAppSessionV2(documentStore,isTauri),[documentStore,isTauri]);
+  const exactV2=useMemo(()=>createExactAppSessionV2(documentStore,isTauri),[documentStore,isTauri]); const exactSurface=useMemo(()=>createExactSurfacePickToolV2({current:exactV2.current,prepare:(lease,feature)=>exactV2.active()?.controller.prepareSurfaceFeature(lease,feature)??Promise.resolve({kind:"rejected",code:"ownerUnavailable"}),execute:(lease,command)=>exactV2.active()?.controller.execute(lease,command)??Promise.resolve({kind:"rejected",code:"ownerUnavailable"}),mintId:()=>uid("body"),report:log}),[exactV2,log]);
   const readV2=useSyncExternalStore(documentStore.subscribe,documentStore.getKernelReadProjectionV2); const bodyBindingV2=useMemo(()=>readV2?bindKernelViewportV2(readV2,exactV2.current):undefined,[readV2,exactV2]); const lineStartGate=useMemo(createExactLineStartGateV2,[]);
   const selectionV2=useRef<import("./app/exactAppSessionV2").ExactV2PickSelection>(); const [curvePickV2,setCurvePickV2]=useState<ExactCurvePickV2>();
-  const viewV2=useMemo(()=>{if(!bodyBindingV2)return;const binding=bodyBindingV2,clear=()=>{handleClearSubObject();selectedMeshIdsRef.current=[];selectedCurveIdsRef.current=[];setSelectedMeshIds([]);setSelectedCurveIds([]);};return {...binding,...bindExactSubobjectEditV2(binding,exactV2.current),curve:{readLease:exactV2.current,selected:curvePickV2,picked:(pick:ExactCurvePickV2)=>{clear();setCurvePickV2(pick);log("info","Exact curve selected.");}},
-    blocked:()=>{selectionV2.current=undefined;},picked:(pick:KernelDisplayPickV2,intent:"body"|"subObject",extend=false)=>{const prior=selectionV2.current;clear();selectionV2.current={pick,intent,previous:extend&&prior?.intent===intent?prior.pick:undefined};log("info",intent==="body"?"Exact body selected.":pick.kind==="face"?"Exact face selected.":"Exact edge selected.");}};},[bodyBindingV2,curvePickV2,exactV2,log]);
-  useEffect(()=>{exactV2.dropStale();},[exactV2,kernelDocumentSession]); const defaultKernelCommand=useRef<DefaultKernelCommand|null>(null);
+  const exactCurveEdit=useMemo(()=>createExactCurveEditPickToolV2({authority:()=>{const lease=exactV2.current(),view=documentStore.getKernelReadProjectionV2();if(!lease||!view||view.documentId!==lease.documentId||view.revision!==lease.revision)return;const entities=new Map<string, import("./app/exactEditV2").ExactEditEntityV2>();for(const row of view.caches)entities.set(row.bodyId,{kind:"body",faceIds:new Set(row.triangleFaceIds)});for(const row of view.curveCaches??[])entities.set(row.entityId,{kind:"curve"});for(const row of view.unavailable)if(!entities.has(row.entityId))entities.set(row.entityId,row.kind==="curve"?{kind:"curve"}:{kind:"body",faceIds:new Set()});return {...lease,entities};},mintId:()=>uid("curve"),execute:(lease,command)=>exactV2.active()?.controller.execute(lease,command)??Promise.resolve({kind:"rejected",code:"ownerUnavailable"}),report:log}),[documentStore,exactV2,log]);
+  const viewV2=useMemo(()=>{if(!bodyBindingV2)return;const binding=bodyBindingV2,clear=()=>{handleClearSubObject();selectedMeshIdsRef.current=[];selectedCurveIdsRef.current=[];setSelectedMeshIds([]);setSelectedCurveIds([]);};return {...binding,...bindExactSubobjectEditV2(binding,exactV2.current),curve:{readLease:exactV2.current,selected:curvePickV2,picked:(pick:ExactCurvePickV2)=>{clear();setCurvePickV2(pick);void exactSurface.pick(pick).then(async claimed=>{if(!claimed&&!await exactCurveEdit.pick(pick))log("info","Exact curve selected.");});}},
+    blocked:()=>{selectionV2.current=undefined;exactSurface.cancel(false);exactCurveEdit.cancel(false);},picked:(pick:KernelDisplayPickV2,intent:"body"|"subObject",extend=false)=>{const prior=selectionV2.current;exactSurface.cancel(false);exactCurveEdit.cancel(false);clear();selectionV2.current={pick,intent,previous:extend&&prior?.intent===intent?prior.pick:undefined};log("info",intent==="body"?"Exact body selected.":pick.kind==="face"?"Exact face selected.":"Exact edge selected.");}};},[bodyBindingV2,curvePickV2,exactV2,exactSurface,exactCurveEdit,log]);
+  useEffect(()=>{exactV2.dropStale();return()=>{exactSurface.cancel(false);exactCurveEdit.cancel(false);};},[exactV2,exactSurface,exactCurveEdit,kernelDocumentSession]); const defaultKernelCommand=useRef<DefaultKernelCommand|null>(null);
   const pendingColdKernel=useRef<ColdKernelOpen>();
   useEffect(()=>{
     const prepared=pendingColdKernel.current;
@@ -4880,78 +4882,18 @@ export default function App() {
   }, [cameraPreset, commit, focusReferenceInView, lang, log, openReferenceImages]);
 
   // Only a recognized native header claims the file. TOMO stays on its original route.
-  const tryNative3dm = useCallback(
-    async (file: File): Promise<boolean> => {
-      try {
-        const session = documentStore.session, revision = documentStore.revision;
-        if (/\.3dm$/i.test(file.name) && file.size >= 40) {
-          const prefix = await file.slice(0,40).arrayBuffer();
-          if (new TextDecoder().decode(prefix).startsWith("3D Geometry File Format") && new DataView(prefix).getUint32(32,true) === 1) {
-            try {
-              if (file.size > 16 * 1024 * 1024) throw Error("16 MiB limit");
-              const check = () => {
-                if (exactRegistry.current) throw Error("Use a non-B-Rep project to import Rhino meshes and curves.");
-                if (documentStore.session !== session || revision !== documentStore.revision ||
-                    interactiveSessionRef.current || groupEditCtxRef.current)
-                  throw Error("Document changed or editing active");
-              };
-              check();
-              const { readNative, summarizeNative3dmSkips } = await import("./app/readNative");
-              const plan = await readNative(new Uint8Array(await file.arrayBuffer()));
-              check();
-              const { meshes, curves } = plan.candidate;
-              const existing = new Set([...allMeshesNow(), ...sceneCurvesRef.current, ...sceneMeshesRef.current].map(o=>o.id));
-              const names = new Set<string>();
-              for (const obj of [...meshes,...curves]) {
-                if (!obj.id || existing.has(obj.id)) throw Error("Duplicate object ID");
-                names.add(obj.layer || "Default");
-              }
-              const layers = [...layersRef.current];
-              for (const name of names) {
-                const current = layers.find(l=>l.name===name);
-                if (current?.layerHidden || current?.layerLocked) {
-                  const both = current.layerHidden && current.layerLocked;
-                  const state = both ? "已隐藏且已锁定" : current.layerHidden ? "已隐藏" : "已锁定";
-                  const action = both ? "显示并解锁" : current.layerHidden ? "显示" : "解锁";
-                  const remedy = both ? "Show and unlock" : current.layerHidden ? "Show" : "Unlock";
-                  throw Error(`目标图层「${name}」${state}，请${action}后重试。 / ${remedy} destination layer “${name}” and retry.`);
-                }
-                if (!current) layers.push({name,color:[170,175,182]});
-              }
-              const omissions = plan.skipped.length ?
-                `Skipped ${plan.skipped.length} source object(s) / 跳过 ${plan.skipped.length} 个源对象：${summarizeNative3dmSkips(plan.skipped)}` : "";
-              if (!window.confirm("Rhino 3DM · Line, Polyline and Mesh only / 仅导入直线、折线、网格与图层名称。"+
-                  "\nMesh: "+meshes.length+" · Line/Polyline: "+curves.length+" · Scale to metres: "+plan.metresPerUnit+
-                  "\nQuads triangulated, normals rebuilt. No appearance, metadata or view settings. Add to this project?"+
-                  "\n四边面转三角面，重算法线；不含外观、元数据或视图。确认添加？"+
-                  (omissions ? "\n\n"+omissions : ""))) {
-                log("info","Native 3DM: cancelled.");
-                return true;
-              }
-              check();
-              const arrival = importArrival({ meshes, curves, annotations: [] }, layers);
-              commit({layers,sceneMeshes:[...sceneMeshesRef.current,...meshes],sceneCurves:[...sceneCurvesRef.current,...curves],
-                selectedMeshIds:arrival.selectedMeshIds,selectedCurveIds:arrival.selectedCurveIds});
-              if (selectedMeshIdsRef.current !== arrival.selectedMeshIds)
-                throw Error("Document did not accept the import");
-              finishImport(arrival);
-              if (omissions) log("info",`Native 3DM: ${omissions}`);
-              const count = arrival.selectedMeshIds.length + arrival.selectedCurveIds.length;
-              log("result",`Native 3DM: added ${meshes.length} mesh(es), ${curves.length} curve(s), ${names.size} layer(s) used. SelLast: ${count} selectable imported objects.`);
-            } catch (e) {
-              log("error", "Native 3DM: nothing imported. "+(e instanceof Error ? e.message : "Read error"));
-            }
-            return true;
-          }
-        }
-        return false;
-      } catch {
-        log("error", `Import: failed to read ${file.name}.`);
-        return true;
-      }
-    },
-    [allMeshesNow, commit, finishImport, log, documentStore],
-  );
+  const tryNative3dm = useCallback(async (file:File):Promise<boolean>=>{
+    if(!/\.3dm$/i.test(file.name))return false;
+    const session=documentStore.session,revision=documentStore.revision;
+    const current=()=>documentStore.session===session&&documentStore.revision===revision&&!interactiveSessionRef.current&&!groupEditCtxRef.current;
+    try{
+      const prefix=await file.slice(0,40).arrayBuffer();
+      const header=new TextDecoder().decode(prefix.slice(0,32));
+      if(!header.startsWith("3D Geometry File Format")||(header==="3D Geometry File Format       60"&&prefix.byteLength>=40&&new DataView(prefix).getUint32(32,true)===6))return false;
+      if(current())await importExactNative3dmV2(exactV2,file,exactEligible,current,log);
+    }catch{if(current())log("error",`Import: failed to read ${file.name}.`);}
+    return true;
+  },[exactV2,exactEligible,log,documentStore]);
 
   const [beginOpen] = useState(() => {
     return () => {
@@ -5090,6 +5032,7 @@ export default function App() {
       for (const file of dropped) {
         if (batchIntent && !batchIntent.current()) return;
         try {
+          if (/\.3dm$/i.test(file.name) && await tryNative3dm(file)) continue;
           if (/\.(jpe?g|png)$/i.test(file.name)) {
             await importReferenceImage(file);
             continue;
@@ -9071,7 +9014,7 @@ export default function App() {
   // point picker has not committed anything and does not block Save.
   const executeParsed = useCallback(async (parsed: ParsedCommand, ownsAiSession?: () => boolean): Promise<void> => {
     if (ownsAiSession?.() === false) return;
-    const name=parsed.spec.name,raw=parsed.rawArgs,locked=exactV2.locked(); if(locked&&name==="Move"&&!raw.trim()&&!parsed.inMacro&&!ownsAiSession&&viewportInteractionProfile()==="rhino")return exactMove.start(); if(name==="ExtrudeContour")return exactContour.start(raw,!!parsed.inMacro||!!ownsAiSession); if(isExactPrimitiveV2(name))return runExactPrimitiveV2(name,raw,!!parsed.inMacro||!!ownsAiSession,ownsAiSession).then(()=>{});
+    const name=parsed.spec.name,raw=parsed.rawArgs,locked=exactV2.locked(); if(locked&&isExactSurfaceFeatureV2(name)){exactCurveEdit.cancel(false);if(!parsed.inMacro&&!ownsAiSession)exactSurface.start(name,raw,rhinoOptionsRef.current.units);else log("info","Exact "+name+" needs ordered viewport picks, not a macro.");return;} exactSurface.cancel(false); if(locked&&isExactCurveEditV2(name)){if(!parsed.inMacro&&!ownsAiSession)exactCurveEdit.start(name,raw,rhinoOptionsRef.current.units,exactFrameFromCPlaneV2(cplaneRef.current));else log("info","Exact "+name+" needs ordered viewport picks, not a macro.");return;} exactCurveEdit.cancel(false); if(isExactCurveV2(name)&&(locked||viewportInteractionProfile()==="rhino"&&exactEligible())){const plane=cplaneRef.current,units=rhinoOptionsRef.current.units,session=documentStore.session,rev=documentStore.revision;return executeExactAppCurveV2(exactV2,name,raw,units,plane,uid("curve"),exactEligible,()=>documentStore.session===session&&documentStore.revision===rev&&cplaneRef.current===plane&&rhinoOptionsRef.current.units===units&&lineLayerReady()&&!interactiveSessionRef.current&&ownsAiSession?.()!==false,log);} if(locked&&name==="Move"&&!raw.trim()&&!parsed.inMacro&&!ownsAiSession&&viewportInteractionProfile()==="rhino")return exactMove.start(); if(name==="ExtrudeContour")return exactContour.start(raw,!!parsed.inMacro||!!ownsAiSession); if(isExactPrimitiveV2(name))return runExactPrimitiveV2(name,raw,!!parsed.inMacro||!!ownsAiSession,ownsAiSession).then(()=>{});
     if(locked&&name==="SelNone"){handleClearSubObject();selectedMeshIdsRef.current=[];selectedCurveIdsRef.current=[];setSelectedMeshIds([]);setSelectedCurveIds([]);return;}
     const exactLineArgs=isExplicitExactLineV2(name,raw)&&exactEligible(),bareLine=name==="Line"&&!raw.trim()&&!parsed.inMacro&&!ownsAiSession&&viewportInteractionProfile()==="rhino"&&(locked||exactEligible());
     let exactAuthorized=ownsAiSession; if(name==="Line"&&(locked||exactLineArgs||bareLine)){if(!lineLayerReady()){log("info","Exact Line requires the writable Default layer. No geometry changed.");return;} const ticket=lineStartGate.request(),doc=documentStore.session,epoch=viewportInteractionGeneration(),revision=documentStore.revision,units=rhinoOptionsRef.current.units;
@@ -9083,7 +9026,7 @@ export default function App() {
     pendingExplicitEdits.current.add(edit);
     try { await executeParsedBody(parsed, edit, ownsAiSession); }
     finally { pendingExplicitEdits.current.delete(edit); }
-  }, [documentStore, exactContour.start, exactLine, exactMove, exactEligible, exactV2, executeParsedBody, handleClearSubObject, lineLayerReady, lineStartGate, log, runExactPrimitiveV2, viewV2]);
+  }, [documentStore, exactContour.start, exactLine, exactMove, exactEligible, exactV2, exactSurface, exactCurveEdit, executeParsedBody, handleClearSubObject, lineLayerReady, lineStartGate, log, runExactPrimitiveV2, viewV2]);
   /* Function declaration keeps aid toggles available to earlier command closures. */
   function toggleAid(key: AidKey): void {
     setAids((prev) => {
@@ -9375,7 +9318,7 @@ export default function App() {
         return;
       }
       const sketchup = viewportInteractionProfile() === "sketchup";
-      const catalog=exactV2.locked()?{authority:"exactV2"} as const:undefined, parsed=resolveSketchCommandInput(catalog?text.replace(/^([_!]*)Scale3D(?=\s|$)/i,"$1ScaleNU"):text,sketchup,inMacro,rhinoOptionsRef.current.customAliases,catalog);
+      const catalog=(exactV2.locked()||!sketchup&&exactEligible()&&/^[_!]*(?:NurbsCurve|Circle|Arc|Polyline|Rectangle)\b/i.test(text))?{authority:"exactV2"} as const:undefined, parsed=resolveSketchCommandInput(catalog?text.replace(/^([_!]*)Scale3D(?=\s|$)/i,"$1ScaleNU"):text,sketchup,inMacro,rhinoOptionsRef.current.customAliases,catalog);
       if (!parsed) {
         const firstToken = text.split(/\s+/)[0] ?? text;
         const suggestions = suggestCommands(firstToken,3,rhinoOptionsRef.current.customAliases,catalog).map(s=>s.name);
@@ -9412,7 +9355,7 @@ export default function App() {
       setLastCommand(parsed.spec.name);
       await executeParsed(toExecute, ownsAiSession);
     },
-    [commit, dispatchExact, readExact, readWall, cancelEdgeFilter, allMeshesNow, applySunStudyCommand, exactV2, executeParsed, handleLayerStateCommand, handlePluginCommand, log, repeatLast],
+    [commit, dispatchExact, readExact, readWall, cancelEdgeFilter, allMeshesNow, applySunStudyCommand, exactEligible, exactV2, executeParsed, handleLayerStateCommand, handlePluginCommand, log, repeatLast],
   );
 
   /* Q-18B: Rhino macro entry point. A submitted line may be a whole
@@ -9423,7 +9366,7 @@ export default function App() {
      This is the CommandBar submit handler path (onExecuteRaw). */
   const executeRaw = useCallback(
     async (raw: string, manual = false, ownsAiSession?: () => boolean): Promise<void> => {
-      if (ownsAiSession?.() === false) return; lineStartGate.reset();
+      if (ownsAiSession?.() === false) return; lineStartGate.reset(); if(!raw.trim()&&await exactCurveEdit.finish())return;
       const segments = isExactJsonCommandDraft(raw)?[raw.trim().replace(/^[!_]+/,"")]:parseRhinoMacro(raw);
       const aliases = rhinoOptionsRef.current.customAliases; if(interactiveSessionRef.current?.commandName==="ExtrudeContour"){log("info","Finish or cancel the active exact contour first.");return;}
       if (segments.length === 1) {
@@ -9525,7 +9468,7 @@ export default function App() {
         }
       }
     },
-    [applyTomo3DProject, beginOpen, blankLayoutSheet, cancelKnife, cancelMatch, cancelLoft, cancelRevolve, executeRawSingle, hasProjectWork, lineStartGate, log, refuseRustReplacement, refuseSaveDuringExplicitEdit, repeatLast, cancelInteractiveSession],
+    [applyTomo3DProject, beginOpen, blankLayoutSheet, cancelKnife, cancelMatch, cancelLoft, cancelRevolve, executeRawSingle, hasProjectWork, exactCurveEdit, lineStartGate, log, refuseRustReplacement, refuseSaveDuringExplicitEdit, repeatLast, cancelInteractiveSession],
   );
   const acceptPrompt = useCallback((text = "") => {
     if (!activePrompt) return;
@@ -9554,7 +9497,7 @@ export default function App() {
   }, [activePrompt, executeParsed, log]);
 
   const cancelPrompt = useCallback(() => {
-    cancelPendingExplicitEdits();
+    if(exactSurface.cancel()||exactCurveEdit.cancel())return; cancelPendingExplicitEdits();
     coldIntent.current = { stopped: false };
     pendingPushPull.current=null;
     if(exactPreviewCancel()) return;
@@ -9568,7 +9511,7 @@ export default function App() {
     }
     log("info", `${activePrompt.spec.name}: cancelled.`);
     setActivePrompt(null);
-  }, [activePrompt, cancelPendingExplicitEdits, curvePickV2, log, finishChain, stopSubDPostSelect, syncNativeSubDSelection, handleClearSubObject]);
+  }, [activePrompt, cancelPendingExplicitEdits, curvePickV2, exactSurface, exactCurveEdit, log, finishChain, stopSubDPostSelect, syncNativeSubDSelection, handleClearSubObject]);
 
   const updatePromptOption = useCallback(
     (key: string, value: string) => {
@@ -10541,7 +10484,7 @@ export default function App() {
     } else escapeInteractiveSession();
   },[cancelInteractiveSession,escapeInteractiveSession]);
 
-  const handleEscape = useCallback(() => { lineStartGate.reset();
+  const handleEscape = useCallback(() => { lineStartGate.reset(); if(exactSurface.cancel()||exactCurveEdit.cancel())return;
     if(sketchUpObjectPaintLease.current){stopSketchUpObjectPaint();return;}
     if (sketchUpMaterialPickLease.current) {stopSketchUpMaterialPick();return;}
     cancelPendingExplicitEdits();
@@ -10590,7 +10533,7 @@ export default function App() {
     }
     selectedMeshIdsRef.current = [];
     setSelectedMeshIds([]);
-  }, [activePrompt, cancelPendingExplicitEdits, cancelInteractiveSession, cancelInteractiveStep, cancelPrompt, closeMmb, curvePickV2, lineStartGate, layoutOpen, mmbOpen, namedViewsOpen, optionsOpen, shortcutsOpen, finishChain, stopSubDPostSelect, syncNativeSubDSelection, handleClearSubObject, handleExitGroupEdit, stopSketchUpMaterialPick, stopSketchUpObjectPaint]);
+  }, [activePrompt, cancelPendingExplicitEdits, cancelInteractiveSession, cancelInteractiveStep, cancelPrompt, closeMmb, curvePickV2, exactSurface, exactCurveEdit, lineStartGate, layoutOpen, mmbOpen, namedViewsOpen, optionsOpen, shortcutsOpen, finishChain, stopSubDPostSelect, syncNativeSubDSelection, handleClearSubObject, handleExitGroupEdit, stopSketchUpMaterialPick, stopSketchUpObjectPaint]);
 
   const handleDeleteSmart = useCallback(() => {
     if(interactiveSessionRef.current?.commandName==="ComponentInsert"){
@@ -11745,7 +11688,7 @@ export default function App() {
 
       {/* ======================= Command line ======================= */}
       <CommandBar
-        measurementMode={interactionProfile === "sketchup"} exactAuthority={exactV2.locked()}
+        measurementMode={interactionProfile === "sketchup"} exactAuthority={exactV2.locked()||interactionProfile==="rhino"&&exactEligible()}
         logs={logs}
         language={lang}
         activePrompt={activePrompt}
@@ -11777,13 +11720,13 @@ export default function App() {
         onToggleKinetic={() => setKineticOpen(open => !open)}
         kineticOpen={kineticOpen}
       /></Suspense> : <RhinoTopToolbar
-        activeTab={ribbonTab} exactAuthority={exactV2.locked()}
+        activeTab={ribbonTab} exactAuthority={exactV2.locked()||interactionProfile==="rhino"&&exactEligible()}
         language={lang}
         onTabChange={setRibbonTab}
         displayMode={displayMode}
         viewportLayout={viewportLayout}
         gumballEnabled={aids.gumball}
-        onRunCommand={name=>name!=="Line"&&exactV2.locked()&&isExactToolbarArgumentCommandV2(name)?focusCommandBar(name+" "):runCommand(name)}
+        onRunCommand={name=>name!=="Line"&&(exactV2.locked()||exactEligible()&&isExactCurveV2(name))&&isExactToolbarArgumentCommandV2(name)?focusCommandBar(name+" "):runCommand(name)}
         onOpenShortcuts={() => setShortcutsOpen(true)}
         onOpenOptions={() => {
           setOptionsSection(undefined);
@@ -12338,6 +12281,7 @@ export default function App() {
 
               {dockTab === "layers" && (
                 <Suspense fallback={null}>
+                <Native3dmGraphPanelV2 graph={readV2?.documentGraph} zh={lang==="zh-CN"}/>
                 {layerPanel}
                 </Suspense>
               )}

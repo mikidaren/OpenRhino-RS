@@ -166,3 +166,15 @@ describe("v2 exact line read projection (render-only)",()=>{
     expect(projectKernelReadReplyV2(reply(entry(first),entry(second,display)),lease)).toBeUndefined();
   });
 });
+
+it.each(["nurbs_polyline","conic_polyline"] as const)("projects a bounded %s as a read-only polyline without narrowing it to a Line",(kind)=>{
+  const source={...readyLine(),representation:kind,positions:[[0,0,0],[0.15625,0.4,0],[0.5,0.7,0],[1,1,0]]};
+  const view=projectKernelReadReplyV2(reply(entry("spline",source)),lease);
+  expect(view?.curveCaches?.[0]).toEqual({entityId:"spline",representation:kind,
+    placement:source.placement,positions:source.positions});
+  expect(view?.caches).toEqual([]);
+  source.positions[1][0]=77;
+  expect(view?.curveCaches?.[0].positions[1][0]).toBe(0.15625);
+  expect(projectKernelReadReplyV2(reply(entry("spline",{...source,authoringControlPoints:[[0,0,0]]})),lease)).toBeUndefined();
+  expect(projectKernelReadReplyV2(reply(entry("spline",{...source,positions:[[0,0,0],[1,0,0],[1+1e-13,0,0]]})),lease)).toBeUndefined();
+});

@@ -40,6 +40,7 @@ pub fn session_command(input: &str) -> String {
 }
 
 mod profile_v2;
+mod surface_feature_v2;
 mod session_v2_checkpoint;
 pub mod session_v2;
 thread_local! {

@@ -1,4 +1,4 @@
-import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
+import { useEffect, useId, useLayoutEffect, useMemo, useRef, useState } from "react";
 import type { CSSProperties, ReactNode } from "react";
 import { Check, ChevronDown, ChevronUp, History, Terminal, Trash2, X } from "lucide-react";
 import { ImportWarnings } from "./ImportWarnings";
@@ -54,14 +54,26 @@ export interface CommandBarProps {
 
 /** Exact commands take compound text input; keep the legacy Space-to-run
  * gesture when a prompt/viewport tool owns input or the draft is a macro. */
-export function shouldSeparateExactArgumentDraft(
+function resolveExactArgumentDraft(
   text: string, context?: RhinoCommandContext, aliases?: Record<string, string>, inputOwned = false,
-): boolean {
-  if (inputOwned || context?.authority !== "exactV2" || text.includes(";")) return false;
+): RhinoCommandSpec | undefined {
+  if (inputOwned || context?.authority !== "exactV2" || text.includes(";")) return undefined;
   const name = text.trimStart().split(/\s/, 1)[0]?.replace(/^[!_]+/, "") ?? "";
   const spec = findCommandSpec(name, aliases, context);
-  return !!spec && (spec.name === "PushPull" || spec.name === "Copy" ||
-    spec.options?.some(option => option.explicitOnly) === true);
+  return spec && (spec.name === "PushPull" || spec.name === "Copy" ||
+    spec.options?.some(option => option.explicitOnly) === true) ? spec : undefined;
+}
+
+export function shouldSeparateExactArgumentDraft(
+  ...args: Parameters<typeof resolveExactArgumentDraft>
+): boolean {
+  return Boolean(resolveExactArgumentDraft(...args));
+}
+
+export function exactArgumentDraftHint(
+  ...args: Parameters<typeof resolveExactArgumentDraft>
+): string | undefined {
+  return /^\s*\S+\s/.test(args[0]) ? resolveExactArgumentDraft(...args)?.prompt : undefined;
 }
 
 function parseKeyValue(text: string): { key: string; value: string } | null {
@@ -613,6 +625,8 @@ export default function CommandBar({
   /* Inline prompt: the prompt text replaces the idle `Command:` label inside
      the one fixed-height row, so mounting a prompt never moves the bar. */
   const promptActive = Boolean(interactiveSession || activePrompt);
+  const draftHint = exactArgumentDraftHint(value, catalog, customAliases, promptActive);
+  const draftHintId = useId();
   const promptLabel = interactiveSession
     ? interactiveSession.prompt
     : activePrompt
@@ -830,6 +844,10 @@ export default function CommandBar({
               </button>
             </span>
           </div>
+        ) : draftHint ? (
+          <span className="command-bar__prompt-inline" title={draftHint}>
+            <span className="command-bar__prompt-text" id={draftHintId}>{draftHint}</span>
+          </span>
         ) : !measurementMode ? (
           <span className="command-bar__prompt">
             <Terminal size={13} /> {tr("command.label", "Command:")}
@@ -860,6 +878,7 @@ export default function CommandBar({
           <input
             ref={inputRef}
             className="command-bar__input"
+            aria-describedby={draftHint ? draftHintId : undefined}
             value={value}
             disabled={disabled}
             readOnly={windowsCommandKeys}

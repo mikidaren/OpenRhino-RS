@@ -1,3 +1,5 @@
+import {isExactCurveEditV2} from "./exactCurveEditV2";
+import {isExactCurveV2,exactCurveV2Prompt,prepareExactCurveV2,type ExactCurveNameV2} from "./exactCurveV2";
 import {exactStepSchemaV2} from "./exactStepSchemaV2";
 import {prepareExactBooleanV2} from "./exactBooleanV2";
 import type { SketchPullV2Lease,SketchPullV2Receipt } from "../viewport/sketchPullInput";
@@ -166,9 +168,24 @@ export async function runExactAppPrimitiveV2(ports: {
     return result.kind;
   };
   if(input.kind==="pick"){ports.arm(async pick=>{await submit(pick);},valid);return;}
+  return submit({intent:input.intent,frame:exactFrameFromCPlaneV2(plane)});
+}
+
+export function exactFrameFromCPlaneV2(plane:CPlaneState):ExactPrimitiveFrameV2 {
   const vec=([x,y,z]:readonly[number,number,number])=>({x,y,z}),[a,b]=[plane.xAxis,plane.yAxis];
-  return submit({intent:input.intent,frame:{origin:vec(plane.origin),x_axis:vec(a),y_axis:vec(b),
-    normal:{x:a[1]*b[2]-a[2]*b[1],y:a[2]*b[0]-a[0]*b[2],z:a[0]*b[1]-a[1]*b[0]}}});
+  return {origin:vec(plane.origin),x_axis:vec(a),y_axis:vec(b),
+    normal:{x:a[1]*b[2]-a[2]*b[1],y:a[2]*b[0]-a[0]*b[2],z:a[0]*b[1]-a[1]*b[0]}};
+}
+export async function executeExactAppCurveV2(operation:ReturnType<typeof createExactAppSessionV2>,name:ExactCurveNameV2,
+  raw:string,units:MeasurementUnit,plane:CPlaneState,id:string,eligible:()=>boolean,current:()=>boolean,report:Report){
+  const command=prepareExactCurveV2(name,raw,units,id,exactFrameFromCPlaneV2(plane));
+  if(!command){report("info","Exact "+name+": "+exactCurveV2Prompt(name)+". No geometry changed.");return;}
+  if(!current())return;
+  const owner=operation.active()??await operation.ensure(eligible),lease=operation.current();
+  if(!owner||!lease||owner!==operation.active()||!current()){
+    report("error","Exact "+name+": the current document cannot accept a curve. No geometry changed.");return;
+  }
+  reportExactEditResultV2(name,await owner.controller.execute(lease,command),report);
 }
 
 export type ExactV2PickSelection = Readonly<{pick:KernelDisplayPickV2;intent:"body"|"subObject";previous?:KernelDisplayPickV2}>;
@@ -184,7 +201,7 @@ export function resolveExactAppTargetV2(view:ReturnType<typeof bindKernelViewpor
 const typedTransforms=new Set(["Rotate","Rotate3D","Scale1D","Scale2D","Scale","ScaleNU","Scale3D","Mirror","Copy"]);
 export const isExactAppTypedTransformV2=(name:string)=>typedTransforms.has(name);
 export const isExactToolbarArgumentCommandV2=(name:string)=>typedTransforms.has(name)||
-  ["Line","Split","PushPull","OffsetFace","MoveEdge","CutOpening"].includes(name);
+  (isExactCurveV2(name)||(isExactCurveEditV2(name)&&name!=="JoinCurves")||["Line","Split","PushPull","OffsetFace","MoveEdge","CutOpening","Revolve"].includes(name));
 
 export function prepareExactAppEditV2(
   name:string,raw:string,units:MeasurementUnit,view:ReturnType<typeof bindKernelViewportV2>|undefined,
