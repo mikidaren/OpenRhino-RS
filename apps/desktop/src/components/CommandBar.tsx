@@ -52,6 +52,18 @@ export interface CommandBarProps {
   onInteractiveCancel?: () => void;
 }
 
+/** Exact commands take compound text input; keep the legacy Space-to-run
+ * gesture when a prompt/viewport tool owns input or the draft is a macro. */
+export function shouldSeparateExactArgumentDraft(
+  text: string, context?: RhinoCommandContext, aliases?: Record<string, string>, inputOwned = false,
+): boolean {
+  if (inputOwned || context?.authority !== "exactV2" || text.includes(";")) return false;
+  const name = text.trimStart().split(/\s/, 1)[0]?.replace(/^[!_]+/, "") ?? "";
+  const spec = findCommandSpec(name, aliases, context);
+  return !!spec && (spec.name === "PushPull" || spec.name === "Copy" ||
+    spec.options?.some(option => option.explicitOnly) === true);
+}
+
 function parseKeyValue(text: string): { key: string; value: string } | null {
   const match = text.trim().match(/^([A-Za-z][A-Za-z0-9_-]*)\s*=\s*(.*)$/);
   if (!match) return null;
@@ -362,16 +374,17 @@ export default function CommandBar({
     historyDraftRef.current = "";
   };
 
-  // ExtrudeSrf accepts multiple fields in one prompt; Enter commits them
-  // together. Elsewhere Space still confirms, except quoted text and macros.
+  // Enter commits compound fields together. Do not change the existing
+  // Space-to-submit gesture while a viewport tool owns command input.
   const compoundExtrudePrompt = !interactiveSession && activePrompt?.spec.name === "ExtrudeSrf";
+  const compoundExactDraft = shouldSeparateExactArgumentDraft(value, catalog, customAliases, hasInteractive || !!activePrompt);
   const handleSpace = (e: React.KeyboardEvent<HTMLInputElement>) => {
     e.preventDefault();
     if (disabled) return;
     const caretPos =
       e.currentTarget?.selectionStart ?? inputRef.current?.selectionStart ?? value.length;
     if (
-      compoundExtrudePrompt || isExactJsonCommandDraft(value) || isInsideUnclosedQuote(value, caretPos ?? undefined) ||
+      compoundExtrudePrompt || compoundExactDraft || isExactJsonCommandDraft(value) || isInsideUnclosedQuote(value, caretPos ?? undefined) ||
       value.trimEnd().endsWith(";")
     ) {
       const el = e.currentTarget;
@@ -923,7 +936,9 @@ export default function CommandBar({
             aria-hidden="true"
             title={compoundExtrudePrompt
               ? lang === "zh-CN" ? "空格分隔参数，Enter 确认拉伸" : "Space separates fields; Enter confirms extrusion."
-              : tr("command.enBadgeTitle", "English-only command input — Space/Enter confirms, never inserts a space")}
+              : compoundExactDraft
+                ? lang === "zh-CN" ? "空格分隔参数，Enter 确认" : "Space separates fields; Enter confirms the command."
+                : tr("command.enBadgeTitle", "English-only command input — Space/Enter confirms, never inserts a space")}
             style={{
               position: "absolute",
               right: 8,

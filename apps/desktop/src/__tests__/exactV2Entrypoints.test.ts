@@ -128,7 +128,7 @@ describe("single-owner App v2 routing",()=>{
     expect(calls).toHaveLength(before);
     expect(session.current()!.revision).toBe(revision);
     expect(store.getSnapshot().sceneMeshes).toHaveLength(0);
-    expect(source).toContain('isExactAppTypedTransformV2(parsed.spec.name)');
+    expect(source).toContain('isExactToolbarArgumentCommandV2(parsed.spec.name)');
     expect(source).toContain('Scale3D(?=\\s|$)/i,"$1ScaleNU"');
   });
   it("queries STEP at the exact lease without committing or publishing new geometry",async()=>{
@@ -335,5 +335,50 @@ describe("read-only exact App body measurements",()=>{
     expect(notes).toEqual(["Area: selection or document changed; measure again."]);
     expect(store.getKernelReadProjectionV2()).toBe(projection);
     expect(session.current()?.revision).toBe(1);
+  });
+});
+
+describe("exact Line and Split commands",()=>{
+  it("does not send unavailable exact Bool commands to either Rust or legacy dispatch",async()=>{
+    const {session,calls}=harness(),owner=await session.ensure(()=>true),messages:string[]=[];
+    await owner!.controller.execute(session.current()!,{type:"box"});
+    const n=calls.length;
+    for(const name of ["BooleanUnion","BooleanDifference","BooleanIntersection","BooleanSplit"]){
+      expect(await executeExactAppCommandV2(session,()=>true,name,"","m",undefined,undefined,"fixture",(_level,message)=>messages.push(message))).toBe(true);
+    }
+    expect(calls).toHaveLength(n);
+    expect(messages).toHaveLength(4);
+    expect(messages.every(m=>m.includes("No geometry changed."))).toBe(true);
+    expect(source).toContain("isExplicitExactLineV2(name,raw)&&exactEligible()");
+  });
+  it("initializes a compatible empty document only for a valid explicit world Line",async()=>{
+    const {session,calls}=harness();
+    const run=(raw:string,eligible=()=>true)=>executeExactAppCommandV2(session,eligible,"Line",raw,"mm",undefined,undefined,"fixture",()=>{},undefined,()=>"line-a");
+    expect(await run("From=0,0,0 To=0,0,0")).toBe(true);
+    expect(await run("From=0,0,0 To=1000,0,0",()=>false)).toBe(true);
+    expect(calls).toEqual([]);
+    expect(await run("From=0,0,0 To=1000,0,0")).toBe(true);
+    expect(calls.map(q=>q.op)).toEqual(["open","read","execute","read"]);
+    expect(calls[2]).toMatchObject({expectedRevision:0,command:{type:"line",id:"line-a",start:{x:0,y:0,z:0},end:{x:1,y:0,z:0}}});
+    expect(session.current()?.revision).toBe(1);
+  });
+  it("sends one SplitPlane only for a current minted whole body selection",async()=>{
+    const {session,store,calls}=harness(),owner=await session.ensure(()=>true);
+    await owner!.controller.execute(session.current()!,{type:"box"});
+    const view=store.getKernelReadProjectionV2()!,binding=bindKernelViewportV2(view,session.current);
+    const pick=binding.resolve(view.caches[0],"face",0)!,selection={pick,intent:"body" as const};
+    let next=0;
+    const run=(target:Parameters<typeof executeExactAppCommandV2>[6],read:()=>Parameters<typeof executeExactAppCommandV2>[6],raw="Point=2,0,0 Normal=1,0,0")=>
+      executeExactAppCommandV2(session,()=>true,"Split",raw,"m",binding,target,"fixture",()=>{},undefined,()=>`fresh-${++next}`,read);
+    const n=calls.length;
+    expect(await run({pick,intent:"subObject"},()=>selection)).toBe(true);
+    expect(await run(selection,()=>undefined)).toBe(true);
+    expect(await run(selection,()=>selection,"Point=2,0,0 Normal=0,0,0")).toBe(true);
+    expect(calls).toHaveLength(n);
+    expect(await run(selection,()=>selection)).toBe(true);
+    expect(calls.slice(n).map(q=>q.op)).toEqual(["execute","read"]);
+    expect(calls[n]).toMatchObject({expectedRevision:1,command:{type:"split_plane",body:"body-a",local_plane:{origin:{x:2,y:0,z:0},normal:{x:1,y:0,z:0}}}});
+    expect(await run(selection,()=>selection)).toBe(true);
+    expect(calls).toHaveLength(n+2);
   });
 });

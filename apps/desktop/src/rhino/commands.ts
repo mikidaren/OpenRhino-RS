@@ -3206,25 +3206,91 @@ export const DEFAULT_MMB_COMMANDS: string[] = [
   "Show",
 ];
 
-// Keep the legacy catalog authoritative for ordinary objects. The active
-// exact document can offer commands unavailable to meshes without advertising
-// them in legacy lists or accidentally reusing defaults from a mesh command.
+// Keep the ordinary catalog authoritative for legacy objects. Exact command
+// options are hints, not values the command bar may silently submit.
+const exactOption = (key: string, kind: CommandOptionSpec["kind"]): CommandOptionSpec =>
+  { return { ...opt(key, kind, ""), explicitOnly: true }; };
+const axis = exactOption("Axis", "vec3");
+const center = exactOption("Center", "vec3");
+const factor = exactOption("Factor", "number");
+const point = exactOption("Point", "vec3");
+const normal = exactOption("Normal", "vec3");
+const distance = exactOption("Distance", "number");
+const turn = [exactOption("Angle", "number"), center, axis];
+type ExactCommandDetails = Pick<RhinoCommandSpec, "summary" | "prompt" | "options"> & { extraAliases?: string[] };
+const exactDetails: ReadonlyMap<string, ExactCommandDetails> = new Map<string, ExactCommandDetails>([
+  ["Line", {
+    summary: "Create one exact straight curve in world coordinates",
+    prompt: "Line — specify both endpoints, for example Line From=0,0,0 To=1000mm,0,0.",
+    options: [exactOption("From", "vec3"), exactOption("To", "vec3")],
+  }],
+  ["Split", {
+    summary: "Split one selected exact solid using a world plane",
+    prompt: "Split — select one exact body and specify Point= and Normal=, for example Split Point=1000mm,0,0 Normal=1,0,0.",
+    options: [point, normal],
+  }],
+  ["Rotate", {
+    summary: "Rotate one selected exact body about a world axis",
+    prompt: "Rotate — specify Angle= in degrees and the world Center= and Axis=.",
+    options: turn,
+  }],
+  ["Rotate3D", {
+    summary: "Rotate one selected exact body about a world axis",
+    prompt: "Rotate3D — specify Angle= in degrees and the world Center= and Axis=.",
+    options: turn,
+  }],
+  ["Scale", {
+    summary: "Uniformly scale one selected exact body",
+    prompt: "Scale — specify a positive Factor= and the world Center=.",
+    options: [factor, center],
+  }],
+  ["Scale1D", {
+    summary: "Scale one selected exact body along an aligned axis",
+    prompt: "Scale1D — specify a positive Factor= and world Center= and Axis=. The direction must align with a body axis.",
+    options: [factor, center, axis],
+  }],
+  ["Scale2D", {
+    summary: "Scale one selected exact body in world XY",
+    prompt: "Scale2D — specify a positive Factor= and the world Center=. A body axis must align with world Z.",
+    options: [factor, center],
+  }],
+  ["ScaleNU", {
+    extraAliases: ["Scale3D"],
+    summary: "Scale one selected exact body by explicit world XYZ factors",
+    prompt: "Scale3D / ScaleNU — specify positive Factors=x,y,z and the world Center=. The factors must be representable on the current body axes.",
+    options: [exactOption("Factors", "vec3"), center],
+  }],
+  ["Mirror", {
+    summary: "Mirror one selected exact body across an aligned plane",
+    prompt: "Mirror — specify the world Point= and Normal=. The normal must align with a body axis.",
+    options: [point, normal],
+  }],
+  ["PushPull", {
+    summary: "Push or pull one selected exact face by a signed distance",
+    prompt: "PushPull — select one exact face and specify a signed distance, for example PushPull -250mm.",
+  }],
+  ["MoveEdge", {
+    summary: "Move one selected exact edge by a world displacement",
+    prompt: "MoveEdge — select one exact edge and specify Delta=x,y,z (for example, Delta=0,0,250mm).",
+    options: [exactOption("Delta", "vec3")],
+  }],
+]);
 const exactOffsetFace = c({
   name: "OffsetFace", aliases: [], category: "Solid",
   summary: "Offset one selected exact face by a signed distance",
   prompt: "OffsetFace — select one exact face and specify Distance= (for example, Distance=-250mm).",
-  options: [{...opt("Distance","number",""),explicitOnly:true}],
+  options: [distance],
 });
-const exactMoveEdge = c({
-  name: "MoveEdge", aliases: [], category: "Solid",
-  summary: "Move one selected exact edge by a world displacement",
-  prompt: "MoveEdge — select one exact edge and specify Delta=x,y,z (for example, Delta=0,0,250mm).",
-  options: [{...opt("Delta","vec3",""),explicitOnly:true}],
-});
-let exactCatalog:readonly RhinoCommandSpec[]|undefined;
-export function rhinoCommandCatalog(context?:RhinoCommandContext):readonly RhinoCommandSpec[] {
-  if(context?.authority!=="exactV2")return RHINO_COMMAND_CATALOG;
-  return exactCatalog??=[...RHINO_COMMAND_CATALOG.map(spec=>spec.name==="MoveEdge"?exactMoveEdge:spec),exactOffsetFace];
+let exactCatalog: readonly RhinoCommandSpec[] | undefined;
+export function rhinoCommandCatalog(context?: RhinoCommandContext): readonly RhinoCommandSpec[] {
+  if (context?.authority !== "exactV2") return RHINO_COMMAND_CATALOG;
+  return exactCatalog ??= [...RHINO_COMMAND_CATALOG.map(spec => {
+    const details = exactDetails.get(spec.name);
+    if (!details) return spec;
+    const { extraAliases, ...copy } = details;
+    return { ...spec, ...copy, options: details.options, interactive: undefined,
+      aliases: extraAliases ? [...spec.aliases, ...extraAliases] : spec.aliases };
+  }), exactOffsetFace];
 }
 
 function normalizeToken(token: string): string {
@@ -3234,29 +3300,26 @@ function normalizeToken(token: string): string {
     .replace(/[^a-zA-Z0-9]+$/, "");
 }
 
-// Static built-ins only. User aliases remain live per call in findCommandSpec.
-// Keep the original first match when names and aliases collide.
+// User aliases remain live per call in findCommandSpec. Preserve the first
+// match when command names and aliases collide, separately for each owner.
 let builtins: Map<string, RhinoCommandSpec> | undefined;
-function findCatalogSpec(normalizedLower: string, context?:RhinoCommandContext): RhinoCommandSpec | null {
+let exactBuiltins: Map<string, RhinoCommandSpec> | undefined;
+function indexCommands(catalog: readonly RhinoCommandSpec[]): Map<string, RhinoCommandSpec> {
+  const index = new Map<string, RhinoCommandSpec>();
+  for (const spec of catalog) for (const token of [spec.name, ...spec.aliases]) {
+    const key = token.toLowerCase();
+    if (!index.has(key)) index.set(key, spec);
+  }
+  return index;
+}
+function findCatalogSpec(normalizedLower: string, context?: RhinoCommandContext): RhinoCommandSpec | null {
   if (!normalizedLower) return null;
-  if (context?.authority==="exactV2") {
-    if (normalizedLower==="offsetface") return exactOffsetFace;
-    if (normalizedLower==="moveedge") return exactMoveEdge;
-  }
-  if (!builtins) {
-    builtins = new Map();
-    for (const spec of RHINO_COMMAND_CATALOG) {
-      const name = spec.name.toLowerCase();
-      if (!builtins.has(name)) builtins.set(name, spec);
-      for (const alias of spec.aliases) {
-        const key = alias.toLowerCase();
-        if (!builtins.has(key)) builtins.set(key, spec);
-      }
-    }
-  }
+  const index = context?.authority === "exactV2"
+    ? (exactBuiltins ??= indexCommands(rhinoCommandCatalog(context)))
+    : (builtins ??= indexCommands(RHINO_COMMAND_CATALOG));
   // Read legacy macros without advertising the previous product alias.
   const legacyAI = normalizedLower === "openrhinoai" || normalizedLower === "mikirhino" || normalizedLower === "rhinoai";
-  return builtins.get(legacyAI ? "tomoai" : normalizedLower) ?? null;
+  return index.get(legacyAI ? "tomoai" : normalizedLower) ?? null;
 }
 
 export function findCommandSpec(

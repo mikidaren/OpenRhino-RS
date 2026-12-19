@@ -31,6 +31,8 @@ export type { RibbonTabId };
 
 export interface RhinoTopToolbarProps {
   activeTab: RibbonTabId;
+  /** Exact edit affordances are visible only while the Rust v2 owner is active. */
+  exactAuthority?: boolean;
   onTabChange: (tab: RibbonTabId) => void;
   displayMode: DisplayMode;
   viewportLayout: ViewportLayout;
@@ -50,12 +52,20 @@ export interface RhinoLeftSidebarProps {
   language?: AppLanguage;
 }
 
-function tooltipFor(name: string, lang: AppLanguage = "en"): string {
-  const spec = findCommandSpec(name);
+const EXACT_RIBBON_CONTEXT = { authority: "exactV2" } as const;
+const EXACT_SUBOBJECT_LABELS_ZH: Readonly<Record<string, string>> = {
+  OffsetFace: "偏移面",
+  MoveEdge: "移动边",
+};
+const EXACT_SUBOBJECT_COMMANDS = ["OffsetFace", "MoveEdge"] as const;
+
+function tooltipFor(name: string, lang: AppLanguage = "en", exactAuthority = false): string {
+  const ordinarySpec = findCommandSpec(name);
+  const spec = exactAuthority ? findCommandSpec(name, undefined, EXACT_RIBBON_CONTEXT) : ordinarySpec;
   if (!spec) return name;
   const aliasHint = spec.aliases.length > 0 ? ` [${spec.aliases.join("] [")}]` : "";
   const shortcutHint = spec.shortcut ? ` (${spec.shortcut})` : "";
-  const summary = t(lang, `cmd.${spec.name}`, spec.summary);
+  const summary = spec !== ordinarySpec ? spec.summary : t(lang, `cmd.${spec.name}`, spec.summary);
   return `${spec.name}${aliasHint}${shortcutHint} — ${summary}`;
 }
 
@@ -73,19 +83,21 @@ function RibbonCommandButton({
   name,
   onRunCommand,
   language = "en",
+  exactAuthority = false,
 }: {
   name: string;
   onRunCommand: (cmd: string) => void;
   language?: AppLanguage;
+  exactAuthority?: boolean;
 }) {
-  const spec = findCommandSpec(name);
+  const spec = findCommandSpec(name, undefined, exactAuthority ? EXACT_RIBBON_CONTEXT : undefined);
   const canonical = spec?.name ?? name;
   const Icon = iconForCommand(canonical);
   return (
     <button
       type="button"
       className="rhino-ribbon-command"
-      title={tooltipFor(name, language)}
+      title={tooltipFor(name, language, exactAuthority)}
       aria-label={canonical}
       onClick={(e) => {
         /* Blur: a focused button would swallow Space/Enter as a re-click. */
@@ -97,7 +109,9 @@ function RibbonCommandButton({
       <span className="rhino-ribbon-command__icon">
         <Icon size={rhinoToolbarIconSize(16)} strokeWidth={1.6} />
       </span>
-      <span className="rhino-ribbon-command__label">{shortLabelForCommand(canonical, language)}</span>
+      <span className="rhino-ribbon-command__label">
+        {(exactAuthority && language === "zh-CN" && EXACT_SUBOBJECT_LABELS_ZH[canonical]) || shortLabelForCommand(canonical, language)}
+      </span>
     </button>
   );
 }
@@ -105,6 +119,7 @@ function RibbonCommandButton({
 export function RhinoTopToolbar(props: RhinoTopToolbarProps): JSX.Element {
   const {
     activeTab,
+    exactAuthority = false,
     onTabChange,
     displayMode,
     viewportLayout,
@@ -279,8 +294,9 @@ export function RhinoTopToolbar(props: RhinoTopToolbarProps): JSX.Element {
             style={{ padding: "0 5px" }}
           >
             <div className="rhino-ribbon__group-btns" style={{ gap: 1 }}>
-              {group.commands.map((name) => (
-                <RibbonCommandButton key={name} name={name} onRunCommand={onRunCommand} language={lang} />
+              {(exactAuthority && activeTab === "Solid" && group.label === "Sub-Object"
+                ? [...group.commands, ...EXACT_SUBOBJECT_COMMANDS] : group.commands).map((name) => (
+                <RibbonCommandButton key={name} name={name} onRunCommand={onRunCommand} language={lang} exactAuthority={exactAuthority} />
               ))}
             </div>
             <div className="rhino-ribbon__group-label" aria-hidden="true">
