@@ -6,16 +6,27 @@
 //! retained. Spatial control points are in metres; knot vectors, trim UVs and
 //! parameters remain in their authored units. No mesh conversion or FFI.
 //!
-//! Basic materials, groups and static instance definitions retain their UUIDs
-//! and assignments. Unsupported geometry, non-static blocks or textured
-//! materials refuse the entire read. This is not a lossless document serializer.
+//! Basic materials, layers, groups and static definitions/occurrences can be
+//! imported as a canonical session document without exploding blocks. Unsupported
+//! geometry, linked blocks or textured materials refuse the entire read. This is
+//! not a lossless native archive serializer; retain the original bytes for that.
 //!
 //! Wire references: McNeel openNURBS archive and model-class IO specifications.
 //! Reference tests use sanitized native archives written and independently
 //! reopened with McNeel rhino3dm 9.2.0; it is not a runtime dependency.
-use crate::brep::v2::{BrepV2Error, Curve3D, Surface3D};
+use crate::brep::v2::{
+    command::{EntityIdV2, KernelEntityV2, KernelReplyV2},
+    session::{KernelSessionErrorV2, KernelSessionV2},
+    session_document::{
+        DocumentDefinitionV2, DocumentGeometryV2, DocumentGraphSchemaV2, DocumentGraphV2,
+        DocumentGroupV2, DocumentIdV2, DocumentInstanceV2, DocumentLayerV2,
+        DocumentMaterialSourceV2, DocumentMaterialV2, DocumentObjectModeV2, DocumentObjectV2,
+        DocumentOwnerV2, DocumentSourceOmissionV2,
+    },
+    BrepV2Error, Curve3D, Surface3D,
+};
 use crate::{ControlPoint, NurbsCurve, NurbsSurface};
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 use tomo_geom::Vec3;
 type R<T> = Result<T, BrepV2Error>;
 fn bad(why: &str) -> BrepV2Error {
@@ -142,14 +153,42 @@ impl Native3dmObject {
             }
         }
     }
+
+    fn session_geometry(&self) -> R<KernelEntityV2> {
+        // Canonical geometry already uses OpenNURBS byte-order hex. Keep this
+        // established entity ID; the graph links it to an ordinary UUID string.
+        let id = self
+            .id
+            .iter()
+            .map(|b| format!("{b:02x}"))
+            .collect::<String>();
+        match &self.geometry {
+            Native3dmGeometry::Body(body) if body.id.0 == id => {
+                Ok(KernelEntityV2::Body { body: body.clone() })
+            }
+            Native3dmGeometry::Surface(Surface3D::NurbsSurface { surface }) => {
+                Ok(KernelEntityV2::Body {
+                    body: native_natural_sheet(crate::brep::v2::BodyId(id), surface)?,
+                })
+            }
+            Native3dmGeometry::Curve(
+                curve @ (Curve3D::Line { .. } | Curve3D::NurbsCurve { .. }),
+            ) => Ok(KernelEntityV2::Curve {
+                id: EntityIdV2(id),
+                curve: curve.clone(),
+            }),
+            _ => Err(unsupported(
+                "unknown geometry eligibility or inconsistent native UUID",
+            )),
+        }
+    }
 }
 
 impl Native3dmGeometryFile {
     /// Preflight the whole geometry table, not just the bodies from it. Do not
     /// insert definition geometry as model geometry or flatten block occurrences.
     /// The original DTO remains the owner of native charts, metadata and assignments.
-    pub fn prepare_session_geometry(&self) -> R<Vec<crate::brep::v2::command::KernelEntityV2>> {
-        use crate::brep::v2::command::{EntityIdV2, KernelEntityV2};
+    pub fn prepare_session_geometry(&self) -> R<Vec<KernelEntityV2>> {
         if !(1..=4096).contains(&self.objects.len()) {
             return Err(unsupported(
                 "session geometry batch requires 1 to 4096 objects",
@@ -162,42 +201,17 @@ impl Native3dmGeometryFile {
                 Native3dmSessionKind::Body
                 | Native3dmSessionKind::StandaloneCurve
                 | Native3dmSessionKind::StandaloneSurface => (),
-                kind => return Err(unsupported(&format!(
+                kind => {
+                    return Err(unsupported(&format!(
                     "object {:02x?} is {kind:?}, cannot be imported without a block-aware session",
                     o.id
-                ))),
+                )))
+                }
             }
         }
         self.objects
             .iter()
-            .map(|o| {
-                let source_id =
-                    o.id.iter()
-                        .map(|byte| format!("{byte:02x}"))
-                        .collect::<String>();
-                match &o.geometry {
-                    Native3dmGeometry::Body(body) if body.id.0 == source_id => {
-                        Ok(KernelEntityV2::Body { body: body.clone() })
-                    }
-                    Native3dmGeometry::Surface(Surface3D::NurbsSurface { surface }) => {
-                        Ok(KernelEntityV2::Body {
-                            body: native_natural_sheet(
-                                crate::brep::v2::BodyId(source_id),
-                                surface,
-                            )?,
-                        })
-                    }
-                    Native3dmGeometry::Curve(
-                        curve @ (Curve3D::Line { .. } | Curve3D::NurbsCurve { .. }),
-                    ) => Ok(KernelEntityV2::Curve {
-                        id: EntityIdV2(source_id),
-                        curve: curve.clone(),
-                    }),
-                    _ => Err(unsupported(
-                        "unknown geometry eligibility or inconsistent native UUID",
-                    )),
-                }
-            })
+            .map(Native3dmObject::session_geometry)
             .collect()
     }
 }
@@ -292,19 +306,279 @@ fn native_natural_sheet(
 /// the entire session unchanged. For inspection-only imports, use `read_native_3dm`.
 pub fn import_native_3dm_geometry_at(
     bytes: &[u8],
-    session: &mut crate::brep::v2::session::KernelSessionV2,
+    session: &mut KernelSessionV2,
     expected_revision: u64,
-) -> Result<
-    (
-        Native3dmGeometryFile,
-        crate::brep::v2::command::KernelReplyV2,
-    ),
-    crate::brep::v2::session::KernelSessionErrorV2,
-> {
+) -> Result<(Native3dmGeometryFile, KernelReplyV2), KernelSessionErrorV2> {
     let file = read_native_3dm(bytes)?;
     let entities = file.prepare_session_geometry()?;
     let reply = session.import_entities_atomic_at(expected_revision, entities)?;
     Ok((file, reply))
+}
+
+fn document_id(mut raw: [u8; 16]) -> DocumentIdV2 {
+    // OpenNURBS is little-endian for GUID Data1/Data2/Data3 only.
+    raw[..4].reverse();
+    raw[4..6].reverse();
+    raw[6..8].reverse();
+    const HEX: &[u8; 16] = b"0123456789abcdef";
+    let mut id = String::with_capacity(36);
+    for (i, byte) in raw.into_iter().enumerate() {
+        if matches!(i, 4 | 6 | 8 | 10) {
+            id.push('-');
+        }
+        id.push(char::from(HEX[(byte >> 4) as usize]));
+        id.push(char::from(HEX[(byte & 0x0f) as usize]));
+    }
+    DocumentIdV2(id)
+}
+
+fn optional_document_id(raw: [u8; 16]) -> Option<DocumentIdV2> {
+    (raw != [0; 16]).then(|| document_id(raw))
+}
+
+fn material_document_row(m: &Native3dmMaterial) -> DocumentMaterialV2 {
+    DocumentMaterialV2 {
+        id: document_id(m.id),
+        name: m.name.clone(),
+        plugin_id: optional_document_id(m.plugin_id),
+        ambient: m.ambient,
+        diffuse: m.diffuse,
+        emission: m.emission,
+        specular: m.specular,
+        reflection: m.reflection,
+        transparent: m.transparent,
+        ior: m.ior,
+        reflectivity: m.reflectivity,
+        shine: m.shine,
+        transparency: m.transparency,
+        shareable: m.shareable,
+        disable_lighting: m.disable_lighting,
+        fresnel: m.fresnel,
+        reflection_glossiness: m.reflection_glossiness,
+        refraction_glossiness: m.refraction_glossiness,
+        fresnel_ior: m.fresnel_ior,
+        render_material_id: optional_document_id(m.render_material_id),
+        use_texture_alpha: m.use_texture_alpha,
+    }
+}
+
+fn map_native_document(
+    native: &Native3dmGeometryFile,
+) -> R<(DocumentGraphV2, Vec<KernelEntityV2>)> {
+    if !(1..=4096).contains(&native.objects.len()) {
+        return Err(unsupported(
+            "native document requires 1 to 4096 geometry/occurrence records",
+        ));
+    }
+    let metres_per_unit = brep_import::unit_scale(native.unit_system)?;
+    let layer_ids: BTreeMap<_, _> = native
+        .layers
+        .iter()
+        .map(|l| (l.index, document_id(l.id)))
+        .collect();
+    let materials: Vec<_> = native
+        .metadata
+        .materials
+        .iter()
+        .map(material_document_row)
+        .collect();
+    let material_rows: BTreeMap<_, _> = native
+        .metadata
+        .materials
+        .iter()
+        .zip(&materials)
+        .map(|(native, document)| (native.index, &document.id))
+        .collect();
+    let material_id = |index: Option<i32>| {
+        index
+            .map(|i| {
+                material_rows
+                    .get(&i)
+                    .map(|id| (*id).clone())
+                    .ok_or_else(|| bad("missing assigned material"))
+            })
+            .transpose()
+    };
+    let layers = native
+        .layers
+        .iter()
+        .map(|l| {
+            Ok(DocumentLayerV2 {
+                id: document_id(l.id),
+                name: l.name.clone(),
+                parent: optional_document_id(l.parent_id),
+                material: material_id(l.material_index)?,
+                color: l.color,
+                plot_color: l.plot_color,
+                plot_weight_mm: l.plot_weight_mm,
+                visible: l.visible,
+                locked: l.locked,
+                expanded: l.expanded,
+            })
+        })
+        .collect::<R<_>>()?;
+
+    let mut groups: Vec<_> = native
+        .metadata
+        .groups
+        .iter()
+        .map(|g| DocumentGroupV2 {
+            id: document_id(g.id),
+            name: g.name.clone(),
+            members: Vec::new(),
+        })
+        .collect();
+    let group_rows: BTreeMap<_, _> = native
+        .metadata
+        .groups
+        .iter()
+        .enumerate()
+        .map(|(i, g)| (g.index, i))
+        .collect();
+
+    let mut member_owners = BTreeMap::new();
+    let definitions = native
+        .metadata
+        .blocks
+        .iter()
+        .map(|b| {
+            let id = document_id(b.id);
+            let members = b
+                .members
+                .iter()
+                .map(|&raw| {
+                    if member_owners.insert(raw, id.clone()).is_some() {
+                        return Err(bad("definition member has two owners"));
+                    }
+                    Ok(document_id(raw))
+                })
+                .collect::<R<_>>()?;
+            Ok(DocumentDefinitionV2 {
+                id,
+                name: b.name.clone(),
+                description: b.description.clone(),
+                url: b.url.clone(),
+                url_tag: b.url_tag.clone(),
+                units: b.units,
+                metres_per_unit: b.metres_per_unit,
+                custom_unit_name: b.custom_unit_name.clone(),
+                members,
+            })
+        })
+        .collect::<R<_>>()?;
+
+    let mut objects = Vec::new();
+    let mut instances = Vec::new();
+    let mut model_entities = Vec::new();
+    for o in &native.objects {
+        let id = document_id(o.id);
+        let layer = layer_ids
+            .get(&o.layer_index)
+            .ok_or_else(|| bad("missing object layer"))?
+            .clone();
+        let material = material_id(o.attributes.material_index)?;
+        let material_source = match o.attributes.material_source {
+            Native3dmMaterialSource::Layer => DocumentMaterialSourceV2::Layer,
+            Native3dmMaterialSource::Object => DocumentMaterialSourceV2::Object,
+            Native3dmMaterialSource::Parent => DocumentMaterialSourceV2::Parent,
+        };
+        let (mode, owner) = match (o.attributes.mode, member_owners.get(&o.id)) {
+            (0, None) => (DocumentObjectModeV2::Normal, DocumentOwnerV2::Model),
+            (1, None) => (DocumentObjectModeV2::Hidden, DocumentOwnerV2::Model),
+            (2, None) => (DocumentObjectModeV2::Locked, DocumentOwnerV2::Model),
+            (3, Some(definition)) => (
+                DocumentObjectModeV2::DefinitionMember,
+                DocumentOwnerV2::Definition {
+                    id: definition.clone(),
+                },
+            ),
+            _ => return Err(bad("invalid document object ownership")),
+        };
+        for g in &o.attributes.group_indices {
+            let i = group_rows
+                .get(g)
+                .ok_or_else(|| bad("missing assigned group"))?;
+            groups[*i].members.push(id.clone());
+        }
+        let name = o.attributes.name.clone();
+        if let Native3dmGeometry::Instance(i) = &o.geometry {
+            instances.push(DocumentInstanceV2 {
+                id,
+                owner,
+                definition: document_id(i.definition_id),
+                layer,
+                material,
+                material_source,
+                mode,
+                name,
+                native_transform: i.archive_transform,
+                metre_transform: i.transform,
+            });
+        } else {
+            let entity = o.session_geometry()?;
+            let geometry = if matches!(owner, DocumentOwnerV2::Model) {
+                let id = entity.id();
+                model_entities.push(entity);
+                DocumentGeometryV2::SessionEntity { id }
+            } else {
+                DocumentGeometryV2::DefinitionEntity { entity }
+            };
+            objects.push(DocumentObjectV2 {
+                id,
+                owner,
+                layer,
+                material,
+                material_source,
+                mode,
+                name,
+                geometry,
+            });
+        }
+    }
+    Ok((
+        DocumentGraphV2 {
+            schema: DocumentGraphSchemaV2::V1,
+            unit_system: native.unit_system,
+            metres_per_unit,
+            source_omissions: native
+                .omitted_tables
+                .iter()
+                .map(|table| DocumentSourceOmissionV2 {
+                    type_code: table.type_code,
+                    byte_length: table.byte_length,
+                })
+                .collect(),
+            layers,
+            materials,
+            groups,
+            definitions,
+            objects,
+            instances,
+        },
+        model_entities,
+    ))
+}
+
+/// Read an admitted native model and prepare one exact geometry and document graph
+/// transaction. Definition geometry is kept inside its definition, with separate
+/// occurrence UUIDs and transforms. No instance is expanded or baked.
+pub fn prepare_native_3dm_document(bytes: &[u8]) -> R<(DocumentGraphV2, Vec<KernelEntityV2>)> {
+    map_native_document(&read_native_3dm(bytes)?)
+}
+
+/// Commit the native graph and every eligible model entity together. The retained
+/// graph participates in checkpoint/Undo/Redo. The returned native DTO separately
+/// retains original source trim charts, cached bounds and the omitted-table inventory;
+/// callers should keep the original bytes for native features not represented here.
+pub fn import_native_3dm_document_at(
+    bytes: &[u8],
+    session: &mut KernelSessionV2,
+    expected_revision: u64,
+) -> Result<(Native3dmGeometryFile, KernelReplyV2), KernelSessionErrorV2> {
+    let native = read_native_3dm(bytes)?;
+    let (graph, entities) = map_native_document(&native)?;
+    let receipt = session.import_document_atomic_at(expected_revision, graph, entities)?;
+    Ok((native, receipt))
 }
 
 #[derive(Debug, Clone, PartialEq, serde::Serialize)]
@@ -1391,16 +1665,8 @@ mod brep_import {
         }
     }
     pub(super) fn unit_scale(u: u32) -> R<f64> {
-        match u {
-            1 => Ok(1e-6),
-            2 => Ok(0.001),
-            3 => Ok(0.01),
-            4 => Ok(1.),
-            5 => Ok(1000.),
-            8 => Ok(0.0254),
-            9 => Ok(0.3048),
-            _ => Err(unsupported("B-Rep length unit not mapped to metres")),
-        }
+        crate::brep::v2::session_document::native_document_unit_factor(u)
+            .ok_or_else(|| unsupported("B-Rep length unit not mapped to metres"))
     }
     struct V {
         pt: Vec3,

@@ -46,9 +46,12 @@ fn checked_import_curve(curve: &Curve3D) -> Result<()> {
             }
             Ok(())
         }
+        Curve3D::Circle { .. } | Curve3D::Arc { .. } => {
+            super::session_curve_create::validate_analytic(curve).map_err(Into::into)
+        }
         _ => Err(BrepV2Error::UnsupportedGeometry {
             operation: "standalone session import",
-            reason: "standalone session import currently supports lines and NURBS curves".into(),
+            reason: "unsupported standalone curve kind".into(),
         }
         .into()),
     }
@@ -56,6 +59,19 @@ fn checked_import_curve(curve: &Curve3D) -> Result<()> {
 
 #[path = "session_boolean.rs"]
 mod session_boolean;
+#[path = "session_curve_edit.rs"]
+mod session_curve_edit;
+pub(super) use session_curve_edit::read_curve_edits;
+pub use session_curve_edit::{KernelCurveBooleanOpV2, KernelCurveEditV2, KernelCurveRegionIdsV2};
+#[path = "session_shape_commands.rs"]
+mod session_shape_commands;
+#[cfg(test)]
+#[path = "session_shape_commands_tests.rs"]
+mod session_shape_commands_tests;
+
+#[path = "session_document.rs"]
+pub mod session_document;
+use session_document::{DocumentGraphV2, ValidatedDocumentV2};
 
 const GEOMETRY_TOLERANCE: f64 = 1e-9;
 const MAX_IMPORT_BATCH_BODIES: usize = 4096;
@@ -119,6 +135,7 @@ impl RecordDelta {
 struct EntityEdit {
     records: Vec<RecordDelta>,
     authored_evolution: Option<TopologyEvolution>,
+    document: Option<Arc<ValidatedDocumentV2>>,
 }
 
 impl EntityEdit {
@@ -131,6 +148,7 @@ impl EntityEdit {
         Self {
             records: vec![RecordDelta { id, before, after }],
             authored_evolution,
+            document: None,
         }
     }
 
@@ -229,6 +247,7 @@ pub struct KernelSessionV2 {
     undo: Vec<EntityEdit>,
     redo: Vec<EntityEdit>,
     preview: Option<ActivePreview>,
+    document: Option<Arc<ValidatedDocumentV2>>,
 }
 
 fn topology_ref((body, entity): &(BodyId, TopologyId)) -> TopologyRef {
@@ -316,6 +335,7 @@ impl KernelSessionV2 {
             undo: Vec::new(),
             redo: Vec::new(),
             preview: None,
+            document: None,
         })
     }
 
@@ -395,7 +415,7 @@ impl KernelSessionV2 {
         })
     }
 
-    /// Import verified exact bodies and standalone line/NURBS records in
+    /// Import verified exact bodies and standalone line, circle, arc, and NURBS records in
     /// one revision. Unsupported entity forms are rejected before any ID,
     /// history row or preview state is changed.
     pub fn import_entities_atomic_at(
@@ -452,6 +472,7 @@ impl KernelSessionV2 {
         Ok(EntityEdit {
             records,
             authored_evolution: None,
+            document: None,
         })
     }
 
@@ -496,6 +517,7 @@ impl KernelSessionV2 {
             },
             edit => match self.prepare(edit)? {
                 Some(edit) => {
+                    self.check_document_geometry_edit(&edit)?;
                     let revision = advance(self.revision)?;
                     self.commit(edit, revision)
                 }
@@ -536,6 +558,11 @@ impl KernelSessionV2 {
         command: KernelCommandV2,
     ) -> Result<KernelOutputV2> {
         self.check_revision(expected)?;
+        if matches!(&command, KernelCommandV2::Import3dmDocument { .. }) {
+            // The viewport preview exposes geometry records only and cannot
+            // faithfully preview a new static document assembly.
+            return Err(KernelSessionErrorV2::NotPreviewable);
+        }
         valid_id(&owner, "preview owner")?;
         if self
             .preview
@@ -548,6 +575,10 @@ impl KernelSessionV2 {
         let edit = self
             .prepare(command)?
             .ok_or(KernelSessionErrorV2::PreviewUnchanged)?;
+        if edit.document.is_some() {
+            return Err(KernelSessionErrorV2::NotPreviewable);
+        }
+        self.check_document_geometry_edit(&edit)?;
         let lease = PreviewLeaseV2 {
             session: self.session.clone(),
             owner,
@@ -656,10 +687,23 @@ impl KernelSessionV2 {
     fn prepare(&self, command: KernelCommandV2) -> Result<Option<EntityEdit>> {
         use KernelCommandV2::*;
         match command {
+            CurveEdit { edits } => self.prepare_curve_edits(edits),
+            cmd @ (Revolve { .. } | Sweep1 { .. } | Sweep2 { .. }) => self.prepare_shape_command(cmd),
             cmd @ (Boolean { .. } | SplitSolid { .. } | CutOpening { .. }) => {
                 self.prepare_boolean_command(cmd)
             }
             ImportBrepBatch { archives } => self.prepare_body_batch(super::command::decode_brep_batch(archives, MAX_IMPORT_BATCH_BODIES)?).map(Some),
+            Import3dmDocument { bytes } => {
+                if bytes.len() > super::command::MAX_NATIVE_DOCUMENT_BYTES {
+                    return Err(BrepV2Error::InvalidParameter {
+                        field: "native document bytes",
+                        reason: "native document exceeds 64 MiB".into(),
+                    }
+                    .into());
+                }
+                let (graph, entities) = crate::io_3dm_v2::prepare_native_3dm_document(&bytes)?;
+                self.prepare_document_edit(graph, entities).map(Some)
+            }
             Box {
                 id,
                 placement,
@@ -717,6 +761,26 @@ impl KernelSessionV2 {
                     curve: Curve3D::Line { start, end },
                 })
             }
+            Polyline { id, points, closed } => self.insert(KernelEntityV2::Curve {
+                id,
+                curve: super::session_curve_create::create_polyline(points, closed)?,
+            }),
+            Rectangle { id, placement, width, height } => self.insert(KernelEntityV2::Curve {
+                id,
+                curve: super::session_curve_create::create_rectangle(placement, width, height)?,
+            }),
+            Circle { id, placement, radius } => self.insert(KernelEntityV2::Curve {
+                id,
+                curve: super::session_curve_create::create_circle(placement, radius)?,
+            }),
+            Arc { id, placement, radius, angles } => self.insert(KernelEntityV2::Curve {
+                id,
+                curve: super::session_curve_create::create_arc(placement, radius, angles)?,
+            }),
+            NurbsCurve { id, degree, knots, controls, closed } => self.insert(KernelEntityV2::Curve {
+                id,
+                curve: super::session_curve_create::create_nurbs(degree, knots, controls, closed)?,
+            }),
             ImportBrep { archive } => self.body_insert(migrate::decode_v2_json(&archive)?),
             ImportStep { text } => self.body_insert(step_io::read_step(&text)?),
             Remove { entity } => {
@@ -735,7 +799,7 @@ impl KernelSessionV2 {
                 }
                 let mut body = body.clone();
                 body.placement = placement;
-                let after = Some(Arc::new(KernelEntityV2::Body { body }));
+                let after = Some(std::sync::Arc::new(KernelEntityV2::Body { body }));
                 Ok(Some(EntityEdit::single(
                     entity.clone(),
                     self.entities.get(&entity).cloned(),
@@ -819,7 +883,7 @@ impl KernelSessionV2 {
                 Ok(Some(EntityEdit::single(
                     id,
                     None,
-                    Some(Arc::new(KernelEntityV2::Body { body: result.body })),
+                    Some(std::sync::Arc::new(KernelEntityV2::Body { body: result.body })),
                     Some(result.evolution),
                 )))
             }
@@ -971,12 +1035,16 @@ impl KernelSessionV2 {
         Ok(Some(EntityEdit {
             records,
             authored_evolution: Some(split.evolution),
+            document: None,
         }))
     }
 
     fn replace(&mut self, edit: &EntityEdit, reverse: bool) {
         // The entire prepared delta was proven before publishing any slot,
         // and no fallible geometry or access to external state follows.
+        if let Some(document) = &edit.document {
+            self.document = if reverse { None } else { Some(Arc::clone(document)) };
+        }
         for r in &edit.records {
             let (_, value) = r.snapshots(reverse);
             if let Some(entity) = value {
@@ -1045,6 +1113,8 @@ mod history_checkpoint {
 
     const SCHEMA: &str = "tomo.session-history/1";
     const CURVE_SCHEMA: &str = "tomo.session-history/2";
+    const ANALYTIC_CURVE_SCHEMA: &str = "tomo.session-history/3";
+    const DOCUMENT_SCHEMA: &str = "tomo.session-history/4";
 
     /// Struct derives also accept positional arrays. Check the format at each
     /// map boundary instead of round-tripping the archive through JSON Values.
@@ -1115,6 +1185,17 @@ mod history_checkpoint {
             controls: Vec<[f64; 4]>,
             closed: bool,
         },
+        Circle {
+            id: EntityIdV2,
+            frame: [[f64; 3]; 4],
+            radius: f64,
+        },
+        Arc {
+            id: EntityIdV2,
+            frame: [[f64; 3]; 4],
+            radius: f64,
+            angles: [f64; 2],
+        },
     }
 
     #[derive(Serialize, Deserialize)]
@@ -1123,6 +1204,18 @@ mod history_checkpoint {
         records: Vec<Named<Delta>>,
         #[serde(deserialize_with = "read_evolution")]
         evolution: Option<TopologyEvolution>,
+        #[serde(
+            default,
+            skip_serializing_if = "Option::is_none",
+            deserialize_with = "present_document"
+        )]
+        document: Option<Named<DocumentGraphV2>>,
+    }
+
+    fn present_document<'de, D: Deserializer<'de>>(
+        d: D,
+    ) -> std::result::Result<Option<Named<DocumentGraphV2>>, D::Error> {
+        Named::deserialize(d).map(Some)
     }
 
     #[derive(Serialize, Deserialize)]
@@ -1251,6 +1344,28 @@ mod history_checkpoint {
         }
     }
 
+    fn frame_components(frame: &tomo_geom::Plane) -> [[f64; 3]; 4] {
+        [frame.origin, frame.x_axis, frame.y_axis, frame.normal]
+            .map(|v| [v.x, v.y, v.z])
+    }
+
+    fn analytic_frame(components: [[f64; 3]; 4]) -> tomo_geom::Plane {
+        let [origin, x_axis, y_axis, normal] = components.map(|[x, y, z]| Vec3::new(x, y, z));
+        tomo_geom::Plane { origin, x_axis, y_axis, normal }
+    }
+
+    fn snapshot_schema(snapshots: &[Named<Snapshot>]) -> &'static str {
+        let mut ordinary_nurbs = false;
+        for s in snapshots {
+            match s.0 {
+                Snapshot::Circle { .. } | Snapshot::Arc { .. } => return ANALYTIC_CURVE_SCHEMA,
+                Snapshot::NurbsCurve { .. } => ordinary_nurbs = true,
+                _ => {}
+            }
+        }
+        if ordinary_nurbs { CURVE_SCHEMA } else { SCHEMA }
+    }
+
     impl Snapshot {
         fn encode(entity: &KernelEntityV2) -> Result<Self> {
             let xyz = |p: &Vec3| [p.x, p.y, p.z];
@@ -1279,6 +1394,23 @@ mod history_checkpoint {
                         .map(|p| [p.pos.x, p.pos.y, p.pos.z, p.weight])
                         .collect(),
                     closed: curve.closed,
+                }),
+                KernelEntityV2::Curve {
+                    id,
+                    curve: Curve3D::Circle { frame, radius },
+                } => Ok(Self::Circle {
+                    id: id.clone(),
+                    frame: frame_components(frame),
+                    radius: *radius,
+                }),
+                KernelEntityV2::Curve {
+                    id,
+                    curve: Curve3D::Arc { frame, radius, angles },
+                } => Ok(Self::Arc {
+                    id: id.clone(),
+                    frame: frame_components(frame),
+                    radius: *radius,
+                    angles: [angles.min, angles.max],
                 }),
                 KernelEntityV2::Curve { .. } => Err(invalid("unsupported standalone curve")),
             }
@@ -1328,9 +1460,44 @@ mod history_checkpoint {
                     checked_import_curve(&curve)?;
                     KernelEntityV2::Curve { id, curve }
                 }
+                Self::Circle { id, frame, radius } => {
+                    let curve = Curve3D::Circle { frame: analytic_frame(frame), radius };
+                    checked_import_curve(&curve)?;
+                    KernelEntityV2::Curve { id, curve }
+                }
+                Self::Arc { id, frame, radius, angles: [min, max] } => {
+                    let curve = Curve3D::Arc {
+                        frame: analytic_frame(frame),
+                        radius,
+                        angles: crate::brep::v2::ParameterRange { min, max },
+                    };
+                    checked_import_curve(&curve)?;
+                    KernelEntityV2::Curve { id, curve }
+                }
             };
             valid_id(&entity.id().0, "snapshot entity")?;
             Ok(Arc::new(entity))
+        }
+    }
+
+    /// Definition members have the identical strict geometry wire contract as
+    /// editable session snapshots. In particular, body strings must pass the
+    /// V2 streaming decoder; inline curve fields are named, not loose serde.
+    pub(super) mod document_entity_codec {
+        use super::*;
+        use serde::{de::Error as _, ser::Error as _, Serializer};
+        pub(in crate::brep::v2::session) fn serialize<S: Serializer>(
+            entity: &KernelEntityV2,
+            out: S,
+        ) -> std::result::Result<S::Ok, S::Error> {
+            Snapshot::encode(entity).map_err(S::Error::custom)?.serialize(out)
+        }
+        pub(in crate::brep::v2::session) fn deserialize<'de, D: Deserializer<'de>>(
+            input: D,
+        ) -> std::result::Result<KernelEntityV2, D::Error> {
+            let Named(snapshot) = Named::<Snapshot>::deserialize(input)?;
+            let entity = snapshot.decode().map_err(D::Error::custom)?;
+            Arc::try_unwrap(entity).map_err(|_| D::Error::custom("unexpected shared definition snapshot"))
         }
     }
 
@@ -1363,6 +1530,7 @@ mod history_checkpoint {
                 edits.push(Named(Edit {
                     records,
                     evolution: edit.authored_evolution.clone(),
+                    document: edit.document.as_deref().map(|doc| Named(doc.graph().clone())),
                 }));
             }
             let current = self
@@ -1371,13 +1539,10 @@ mod history_checkpoint {
                 .map(&mut intern)
                 .collect::<Result<_>>()?;
             serde_json::to_string(&Archive {
-                schema: if snapshots
-                    .iter()
-                    .any(|s| matches!(s.0, Snapshot::NurbsCurve { .. }))
-                {
-                    CURVE_SCHEMA
+                schema: if edits.iter().any(|Named(edit)| edit.document.is_some()) {
+                    DOCUMENT_SCHEMA
                 } else {
-                    SCHEMA
+                    snapshot_schema(&snapshots)
                 }
                 .into(),
                 revision: self.revision,
@@ -1400,16 +1565,14 @@ mod history_checkpoint {
             let Named(archive): Named<Archive> =
                 serde_json::from_str(src).map_err(BrepV2Error::from)?;
             check(
-                archive.schema == SCHEMA || archive.schema == CURVE_SCHEMA,
-                "unsupported schema",
+                archive.schema == DOCUMENT_SCHEMA
+                    || archive.schema == snapshot_schema(&archive.snapshots),
+                "checkpoint schema does not match its snapshot kinds",
             )?;
             check(
-                (archive.schema == CURVE_SCHEMA)
-                    == archive
-                        .snapshots
-                        .iter()
-                        .any(|s| matches!(s.0, Snapshot::NurbsCurve { .. })),
-                "standalone NURBS checkpoint schema mismatch",
+                (archive.schema == DOCUMENT_SCHEMA)
+                    == archive.edits.iter().any(|Named(e)| e.document.is_some()),
+                "native graph checkpoint schema mismatch",
             )?;
             let count = archive.edits.len();
             check(archive.cursor <= count, "cursor out of bounds")?;
@@ -1474,8 +1637,23 @@ mod history_checkpoint {
             let mut seen_topo = BTreeSet::new();
             let mut timeline = Vec::new();
             let mut at_cursor = BTreeMap::new();
+            let mut document_at_cursor = None;
+            let mut live_document: Option<Arc<ValidatedDocumentV2>> = None;
             for (idx, Named(edit)) in archive.edits.into_iter().enumerate() {
-                check(!edit.records.is_empty(), "empty transaction")?;
+                let doc = edit.document
+                    .map(|Named(g)| ValidatedDocumentV2::build(g))
+                    .transpose()?
+                    .map(Arc::new);
+                check(!edit.records.is_empty() || doc.is_some(), "empty transaction")?;
+                if let Some(graph) = &doc {
+                    check(live_document.is_none() && edit.evolution.is_none(),
+                        "document graph cannot be overwritten or author unrelated topology evolution")?;
+                    check(
+                        edit.records.iter().all(|Named(r)| r.before.is_none() && r.after.is_some())
+                            && edit.records.iter().map(|Named(r)| r.id.clone()).collect::<BTreeSet<_>>() == graph.model_ids,
+                        "document graph and imported root geometry disagree",
+                    )?;
+                }
                 let mut ids = BTreeSet::new();
                 let mut records = Vec::new();
                 for Named(row) in &edit.records {
@@ -1489,6 +1667,10 @@ mod history_checkpoint {
                         "unreserved history entity",
                     )?;
                     check(row.before.is_some() || row.after.is_some(), "empty record")?;
+                    check(
+                        row.after.is_some() || !live_document.as_ref().is_some_and(|d| d.model_ids.contains(&row.id)),
+                        "checkpoint removed a native document-linked object",
+                    )?;
                     if row.before.is_none() {
                         check(seen.insert(row.id.clone()), "reused retired entity")?;
                     }
@@ -1525,7 +1707,7 @@ mod history_checkpoint {
                 // Multi-operand edits may retain an unchanged participant for
                 // ancestry, but a whole no-op must not advance the revision.
                 check(
-                    records.iter().any(|r| r.before != r.after),
+                    doc.is_some() || records.iter().any(|r| r.before != r.after),
                     "no-op transaction",
                 )?;
                 if let Some(e) = &edit.evolution {
@@ -1621,12 +1803,17 @@ mod history_checkpoint {
                         "unexpected or missing result in topology evolution",
                     )?;
                 }
+                if let Some(g) = &doc {
+                    live_document = Some(Arc::clone(g));
+                }
                 if idx + 1 == archive.cursor {
                     at_cursor = live.clone();
+                    document_at_cursor = live_document.clone();
                 }
                 timeline.push(EntityEdit {
                     records,
                     authored_evolution: edit.evolution,
+                    document: doc,
                 });
             }
             check(used.iter().all(|used| *used), "unreferenced snapshot")?;
@@ -1650,6 +1837,7 @@ mod history_checkpoint {
                 .into_iter()
                 .map(|(k, i)| (k, pool[i].clone()))
                 .collect();
+            session.document = document_at_cursor;
             session.redo = timeline.split_off(archive.cursor);
             session.redo.reverse();
             session.undo = timeline;

@@ -1,0 +1,698 @@
+use super::*;
+use serde_json::json;
+use std::f64::consts::FRAC_PI_2;
+
+fn id(s: &str) -> EntityIdV2 {
+    EntityIdV2(s.into())
+}
+fn p(x: f64, y: f64, z: f64) -> Vec3 {
+    Vec3::new(x, y, z)
+}
+fn xy() -> KernelLocalPlaneV2 {
+    KernelLocalPlaneV2 {
+        origin: Vec3::zero(),
+        x_axis: Vec3::unit_x(),
+        y_axis: Vec3::unit_y(),
+        normal: Vec3::unit_z(),
+    }
+}
+fn line(name: &str, a: Vec3, b: Vec3) -> KernelEntityV2 {
+    KernelEntityV2::Curve {
+        id: id(name),
+        curve: Curve3D::Line { start: a, end: b },
+    }
+}
+fn circle(name: &str, x: f64, y: f64, radius: f64) -> KernelEntityV2 {
+    KernelEntityV2::Curve {
+        id: id(name),
+        curve: Curve3D::Circle {
+            frame: Plane {
+                origin: p(x, y, 0.),
+                ..Plane::xy()
+            },
+            radius,
+        },
+    }
+}
+fn create(curves: Vec<KernelEntityV2>) -> KernelSessionV2 {
+    let mut s = KernelSessionV2::new("original").unwrap();
+    s.import_entities_atomic_at(0, curves).unwrap();
+    s
+}
+fn curve(s: &KernelSessionV2, name: &str) -> Curve3D {
+    let Some(KernelEntityV2::Curve { id: got, curve }) = s.entity(&id(name)) else {
+        panic!("missing {name}")
+    };
+    assert_eq!(got, &id(name));
+    curve.clone()
+}
+fn execute(s: &mut KernelSessionV2, ops: Vec<KernelCurveEditV2>) -> Result<KernelReplyV2> {
+    s.execute(KernelCommandV2::CurveEdit { edits: ops })
+}
+
+#[test]
+fn wave_a_curve_edit_wire_offset_trim_commits_by_id_and_replays() {
+    let xz = KernelLocalPlaneV2 {
+        origin: p(10., 7., 5.),
+        x_axis: Vec3::unit_x(),
+        y_axis: Vec3::unit_z(),
+        normal: Vec3::unit_y() * -1.,
+    };
+    let mut s = create(vec![
+        line("x", p(10., 7., 5.), p(18., 7., 5.)),
+        line("z", p(12., 7., 5.), p(12., 7., 9.)),
+    ]);
+    let before = curve(&s, "x");
+    let j = json!({"type":"curve_edit","edits":[{"operation":"offset_2d","curve":"x","chart":xz,"distance":2.0},{"operation":"trim_2d","curve":"z","chart":xz,"from":0.25,"to":0.75}]});
+    let cmd: KernelCommandV2 = serde_json::from_value(j.clone()).unwrap();
+    assert!(cmd.is_mutating());
+    assert_eq!(serde_json::to_value(&cmd).unwrap(), j);
+    let output = s.execute_at(1, cmd).unwrap();
+    assert_eq!(output.revision, 2);
+    let KernelOutputV2::Edited { change } = output.output else {
+        panic!("expected canonical edit")
+    };
+    assert_eq!(change.upserted, [id("x"), id("z")]);
+    assert!(change.removed.is_empty());
+    assert_eq!(
+        curve(&s, "x"),
+        Curve3D::Line {
+            start: p(10., 7., 7.),
+            end: p(18., 7., 7.)
+        }
+    );
+    assert_eq!(
+        curve(&s, "z"),
+        Curve3D::Line {
+            start: p(12., 7., 6.),
+            end: p(12., 7., 8.)
+        }
+    );
+    s.execute(KernelCommandV2::Undo {}).unwrap();
+    assert_eq!(curve(&s, "x"), before);
+    let cp = s.export_checkpoint_json().unwrap();
+    let mut cold = KernelSessionV2::import_checkpoint_json("cold", &cp).unwrap();
+    assert_eq!(cold.export_checkpoint_json().unwrap(), cp);
+    assert_eq!(cold.history_depths(), (1, 1));
+    cold.execute(KernelCommandV2::Redo {}).unwrap();
+    assert_eq!(
+        curve(&cold, "x"),
+        Curve3D::Line {
+            start: p(10., 7., 7.),
+            end: p(18., 7., 7.)
+        }
+    );
+    assert_eq!(
+        curve(&cold, "z"),
+        Curve3D::Line {
+            start: p(12., 7., 6.),
+            end: p(12., 7., 8.)
+        }
+    );
+    let mut malformed = j;
+    malformed["edits"][0]["mesh"] = json!([]);
+    assert!(serde_json::from_value::<KernelCommandV2>(malformed).is_err());
+    assert!(
+        serde_json::from_value::<KernelCommandV2>(json!({"type":"curve_edit","edits":[[]]}))
+            .is_err()
+    );
+}
+
+#[test]
+fn wave_a_curve_edit_rational_trim_keeps_absolute_knots_and_weight_control_semantics() {
+    let rational = NurbsCurve::unchecked(
+        2,
+        vec![2., 2., 2., 6., 6., 6.],
+        vec![
+            ControlPoint::new(p(0., 0., 0.), 1.),
+            ControlPoint::new(p(2., 2., 0.), 0.5),
+            ControlPoint::new(p(6., 0., 0.), 1.),
+        ],
+        false,
+    );
+    let mut s = create(vec![KernelEntityV2::Curve {
+        id: id("r"),
+        curve: Curve3D::NurbsCurve {
+            curve: rational.clone(),
+        },
+    }]);
+    let cp = s.export_checkpoint_json().unwrap();
+    assert!(matches!(
+        execute(
+            &mut s,
+            vec![KernelCurveEditV2::Offset2d {
+                curve: id("r"),
+                chart: xy(),
+                distance: 0.25
+            }]
+        ),
+        Err(KernelSessionErrorV2::Geometry(
+            BrepV2Error::UnsupportedGeometry { .. }
+        ))
+    ));
+    assert_eq!(s.export_checkpoint_json().unwrap(), cp);
+    // This particular rational half has dyadic weights but 1/3-type
+    // Euclidean controls; the canonical library must refuse it.
+    assert!(execute(
+        &mut s,
+        vec![KernelCurveEditV2::Trim2d {
+            curve: id("r"),
+            chart: xy(),
+            from: 2.,
+            to: 4.
+        }]
+    )
+    .is_err());
+    let rational = NurbsCurve::unchecked(
+        2,
+        vec![2., 2., 2., 6., 6., 6.],
+        vec![
+            ControlPoint::new(p(0., 0., 0.), 1.),
+            ControlPoint::new(p(3., 3., 0.), 2.),
+            ControlPoint::new(p(6., 0., 0.), 1.),
+        ],
+        false,
+    );
+    let mut s = create(vec![KernelEntityV2::Curve {
+        id: id("r"),
+        curve: Curve3D::NurbsCurve {
+            curve: rational.clone(),
+        },
+    }]);
+    execute(
+        &mut s,
+        vec![KernelCurveEditV2::Trim2d {
+            curve: id("r"),
+            chart: xy(),
+            from: 2.,
+            to: 4.,
+        }],
+    )
+    .unwrap();
+    let Curve3D::NurbsCurve { curve: after } = curve(&s, "r") else {
+        panic!("expected exact NURBS")
+    };
+    assert_eq!(after.knots, [2., 2., 2., 4., 4., 4.]);
+    assert_eq!(after.degree, 2);
+    assert_eq!(
+        after.control_points[1],
+        ControlPoint::new(p(2., 2., 0.), 1.5)
+    );
+    assert_eq!(
+        after.control_points[2],
+        ControlPoint::new(p(3., 2., 0.), 1.5)
+    );
+    assert_eq!(after.point_at(3.), rational.point_at(3.));
+}
+
+#[test]
+fn wave_a_curve_edit_join_and_chamfer_use_explicit_ids_no_false_join() {
+    let mut s = create(vec![
+        line("a", p(0., 0., 0.), p(4., 0., 0.)),
+        line("b", p(4., 0., 0.), p(4., 4., 0.)),
+        line("gapped", p(4., -0.0001, 0.), p(7., 0., 0.)),
+    ]);
+    let join = |pieces| KernelCurveEditV2::JoinCurves {
+        pieces,
+        result: id("joined"),
+        chart: xy(),
+        closed: false,
+    };
+    let cp = s.export_checkpoint_json().unwrap();
+    assert!(execute(&mut s, vec![join(vec![id("a"), id("gapped")])]).is_err());
+    assert_eq!(s.export_checkpoint_json().unwrap(), cp);
+    execute(&mut s, vec![join(vec![id("a"), id("b")])]).unwrap();
+    let Curve3D::NurbsCurve { curve: j } = curve(&s, "joined") else {
+        panic!("expected exact line chain")
+    };
+    assert_eq!(j.degree, 1);
+    assert_eq!(j.knots, [0., 0., 1., 2., 2.]);
+    assert_eq!(
+        j.control_points.iter().map(|q| q.pos).collect::<Vec<_>>(),
+        vec![p(0., 0., 0.), p(4., 0., 0.), p(4., 4., 0.)]
+    );
+    let op = KernelCurveEditV2::Chamfer2d {
+        incoming: id("a"),
+        outgoing: id("b"),
+        connector: id("bevel"),
+        chart: xy(),
+        first_setback: 0.5,
+        second_setback: 1.,
+    };
+    execute(&mut s, vec![op]).unwrap();
+    assert_eq!(
+        curve(&s, "a"),
+        Curve3D::Line {
+            start: p(0., 0., 0.),
+            end: p(3.5, 0., 0.)
+        }
+    );
+    assert_eq!(
+        curve(&s, "b"),
+        Curve3D::Line {
+            start: p(4., 1., 0.),
+            end: p(4., 4., 0.)
+        }
+    );
+    assert_eq!(
+        curve(&s, "bevel"),
+        Curve3D::Line {
+            start: p(3.5, 0., 0.),
+            end: p(4., 1., 0.)
+        }
+    );
+}
+
+#[test]
+fn wave_a_curve_edit_bad_late_member_preserves_preview_redo_and_identifiers() {
+    let mut s = create(vec![
+        line("x", p(0., 0., 0.), p(4., 0., 0.)),
+        line("y", p(4., 0., 0.), p(4., 4., 0.)),
+    ]);
+    let corner = KernelCurveEditV2::Chamfer2d {
+        incoming: id("x"),
+        outgoing: id("y"),
+        connector: id("bevel"),
+        chart: xy(),
+        first_setback: 0.5,
+        second_setback: 1.,
+    };
+    s.execute(KernelCommandV2::Line {
+        id: id("future"),
+        start: p(0., 0., 0.),
+        end: p(0., 0., 2.),
+    })
+    .unwrap();
+    s.execute(KernelCommandV2::Undo {}).unwrap();
+    let cp = s.export_checkpoint_json().unwrap();
+    let KernelOutputV2::Preview { lease, .. } = s
+        .execute(KernelCommandV2::Preview {
+            owner: "preview".into(),
+            base_revision: s.revision(),
+            edit: Box::new(KernelCommandV2::CurveEdit {
+                edits: vec![corner.clone()],
+            }),
+        })
+        .unwrap()
+        .output
+    else {
+        panic!("expected usable preview")
+    };
+    let out_of_plane = KernelCurveEditV2::Offset2d {
+        curve: id("x"),
+        chart: KernelLocalPlaneV2 {
+            origin: p(0., 0., 1.),
+            ..xy()
+        },
+        distance: 1.,
+    };
+    assert!(matches!(
+        execute(&mut s, vec![corner.clone(), out_of_plane]),
+        Err(KernelSessionErrorV2::Geometry(
+            BrepV2Error::UnsupportedGeometry { .. }
+        ))
+    ));
+    assert_eq!(s.export_checkpoint_json().unwrap(), cp);
+    assert_eq!(s.active_preview(), Some(&lease));
+    assert!(s.entity(&id("bevel")).is_none());
+    s.execute(KernelCommandV2::Redo {}).unwrap();
+    assert!(s.entity(&id("future")).is_some());
+    execute(&mut s, vec![corner]).unwrap();
+    assert!(s.entity(&id("bevel")).is_some());
+}
+
+#[test]
+fn wave_a_curve_edit_native_circles_fillet_and_atomic_nested_boolean() {
+    let mut s = create(vec![
+        circle("outside", 0., 0., 8.),
+        circle("inside", 0., 0., 2.),
+        line("a", p(0., 0., 0.), p(4., 0., 0.)),
+        line("b", p(4., 0., 0.), p(4., -4., 0.)),
+    ]);
+    let op = KernelCurveEditV2::CurveBoolean2d {
+        left: vec![id("outside")],
+        right: vec![id("inside")],
+        results: vec![KernelCurveRegionIdsV2 {
+            outer: id("rim"),
+            holes: vec![id("hole")],
+        }],
+        chart: xy(),
+        mode: KernelCurveBooleanOpV2::Difference,
+    };
+    let fillet = KernelCurveEditV2::Fillet2d {
+        incoming: id("a"),
+        outgoing: id("b"),
+        connector: id("round"),
+        chart: xy(),
+        radius: 1.,
+    };
+    execute(&mut s, vec![op.clone(), fillet]).unwrap();
+    let Curve3D::Arc {
+        frame,
+        radius,
+        angles,
+    } = curve(&s, "round")
+    else {
+        panic!("no substitute for the exact arc")
+    };
+    assert_eq!(radius, 1.);
+    assert_eq!(angles.max - angles.min, FRAC_PI_2);
+    assert_eq!(frame.origin, p(3., -1., 0.));
+    assert_eq!(frame.normal, -Vec3::unit_z());
+    let Curve3D::Circle { frame, radius } = curve(&s, "hole") else {
+        panic!("expected a true circle")
+    };
+    assert_eq!(radius, 2.);
+    assert_eq!(frame.normal, -Vec3::unit_z());
+    let Curve3D::Circle { frame, radius } = curve(&s, "rim") else {
+        panic!("expected a true outer circle")
+    };
+    assert_eq!(radius, 8.);
+    assert_eq!(frame.normal, Vec3::unit_z());
+    s.execute(KernelCommandV2::Undo {}).unwrap();
+    let cp = s.export_checkpoint_json().unwrap();
+    let mut cold = KernelSessionV2::import_checkpoint_json("cold", &cp).unwrap();
+    assert_eq!(cold.export_checkpoint_json().unwrap(), cp);
+    cold.execute(KernelCommandV2::Redo {}).unwrap();
+    assert!(matches!(curve(&cold, "hole"), Curve3D::Circle { .. }));
+    assert!(matches!(curve(&cold, "round"), Curve3D::Arc { .. }));
+    let cp = cold.export_checkpoint_json().unwrap();
+    let off_plane = KernelLocalPlaneV2 {
+        origin: p(0., 0., 1.),
+        ..xy()
+    };
+    for the_curve in ["outside", "round"] {
+        assert!(matches!(
+            execute(
+                &mut cold,
+                vec![KernelCurveEditV2::Offset2d {
+                    curve: id(the_curve),
+                    chart: off_plane,
+                    distance: 0.25
+                }]
+            ),
+            Err(KernelSessionErrorV2::Geometry(
+                BrepV2Error::UnsupportedGeometry { .. }
+            ))
+        ));
+        assert_eq!(cold.export_checkpoint_json().unwrap(), cp);
+    }
+    assert!(execute(&mut cold, vec![op]).is_err()); // retired/new-ID rules remain in force.
+}
+
+#[test]
+fn wave_a_curve_edit_joined_closed_rectangles_produce_exact_oriented_boolean_loops() {
+    let ring = |prefix: &str, lo: f64, hi: f64| {
+        let names = [0, 1, 2, 3].map(|i| format!("{prefix}{i}"));
+        let q = [p(lo, lo, 0.), p(hi, lo, 0.), p(hi, hi, 0.), p(lo, hi, 0.)];
+        let curves = (0..4)
+            .map(|i| line(&names[i], q[i], q[(i + 1) % 4]))
+            .collect::<Vec<_>>();
+        let cmd = KernelCurveEditV2::JoinCurves {
+            pieces: names.iter().map(|n| id(n)).collect(),
+            result: id(prefix),
+            chart: xy(),
+            closed: true,
+        };
+        (curves, cmd)
+    };
+    let (mut a, outer) = ring("outer", 0., 8.);
+    let (b, inner) = ring("inner", 2., 4.);
+    a.extend(b);
+    let mut s = create(a);
+    execute(&mut s, vec![outer, inner]).unwrap();
+    let mode = KernelCurveBooleanOpV2::Difference;
+    let cmd = |outer: &str, hole: &str| KernelCurveEditV2::CurveBoolean2d {
+        left: vec![id("outer")],
+        right: vec![id("inner")],
+        results: vec![KernelCurveRegionIdsV2 {
+            outer: id(outer),
+            holes: vec![id(hole)],
+        }],
+        chart: xy(),
+        mode: mode.clone(),
+    };
+    let old = s.export_checkpoint_json().unwrap();
+    assert!(execute(&mut s, vec![cmd("cut", "inner")]).is_err()); // late ID collision after the outer is evaluated
+    assert_eq!(s.export_checkpoint_json().unwrap(), old);
+    execute(&mut s, vec![cmd("cut", "opening")]).unwrap();
+    let area = |name| {
+        let Curve3D::NurbsCurve { curve } = curve(&s, name) else {
+            panic!("not an exact closed line chain")
+        };
+        assert!(curve.closed);
+        assert_eq!(curve.degree, 1);
+        assert_eq!(curve.control_points.first(), curve.control_points.last());
+        curve
+            .control_points
+            .windows(2)
+            .map(|w| w[0].pos.x * w[1].pos.y - w[0].pos.y * w[1].pos.x)
+            .sum::<f64>()
+            * 0.5
+    };
+    assert_eq!(area("cut"), 64.);
+    assert_eq!(area("opening"), -4.);
+    assert_eq!(area("inner"), 4.);
+}
+
+#[test]
+fn wave_a_curve_edit_wire_rejects_complete_positional_and_over_cap_records() {
+    let offset = json!({"operation":"offset_2d","curve":"x","chart":xy(),"distance":0.5});
+    let full_positional = json!(["offset_2d", "x", xy(), 0.5]);
+    assert!(serde_json::from_value::<KernelCurveEditV2>(full_positional.clone()).is_err());
+    assert!(serde_json::from_value::<KernelCommandV2>(
+        json!({"type":"curve_edit","edits":[full_positional]})
+    )
+    .is_err());
+    let mut wrong_chart = offset.clone();
+    wrong_chart["chart"]["x_axis"] = json!([1, 0, 0]);
+    assert!(serde_json::from_value::<KernelCurveEditV2>(wrong_chart).is_err());
+    let mut unknown = offset.clone();
+    unknown["chart"]["origin"]["ignored"] = json!(0);
+    assert!(serde_json::from_value::<KernelCurveEditV2>(unknown).is_err());
+    let mut b = json!({"operation":"curve_boolean_2d","mode":"difference","chart":xy(),
+        "left":["a"],"right":["b"],"results":[["outer",[]]]});
+    assert!(serde_json::from_value::<KernelCurveEditV2>(b.clone()).is_err());
+    b["results"] = json!([{"outer":"outer","holes":[]}]);
+    assert!(serde_json::from_value::<KernelCurveEditV2>(b.clone()).is_ok());
+    b["mode"] = json!({"difference":null});
+    assert!(serde_json::from_value::<KernelCurveEditV2>(b).is_err());
+    for n in [256, 257] {
+        let wire = json!({"type":"curve_edit","edits":vec![offset.clone();n]}).to_string();
+        assert_eq!(
+            serde_json::from_str::<KernelCommandV2>(&wire).is_ok(),
+            n == 256
+        );
+    }
+}
+
+#[test]
+fn wave_a_curve_edit_same_circle_arc_join_retains_native_data_and_rejects_phase_wrapping() {
+    let tick = [0., FRAC_PI_2, std::f64::consts::PI, 3. * FRAC_PI_2, TAU];
+    let mk = |name: &str, i: usize, reverse: bool| {
+        let flip = if reverse { -1. } else { 1. };
+        KernelEntityV2::Curve {
+            id: id(name),
+            curve: Curve3D::Arc {
+                frame: Plane {
+                    origin: p(2., 1., 0.),
+                    normal: Vec3::unit_z() * flip,
+                    y_axis: Vec3::unit_y() * flip,
+                    ..Plane::xy()
+                },
+                radius: 2.,
+                angles: ParameterRange {
+                    min: tick[i],
+                    max: tick[i + 1],
+                },
+            },
+        }
+    };
+    let mut s = create(vec![
+        mk("a", 0, false),
+        mk("b", 1, false),
+        mk("c", 2, false),
+        mk("d", 3, false),
+        mk("ra", 0, true),
+        mk("rb", 1, true),
+        mk("rc", 2, true),
+        mk("rd", 3, true),
+    ]);
+    let join = |pieces: &[&str], result: &str, closed| KernelCurveEditV2::JoinCurves {
+        pieces: pieces.iter().map(|i| id(i)).collect(),
+        result: id(result),
+        chart: xy(),
+        closed,
+    };
+    let prev = s.export_checkpoint_json().unwrap();
+    assert!(matches!(
+        execute(&mut s, vec![join(&["d", "a"], "wrap", false)]),
+        Err(KernelSessionErrorV2::Geometry(
+            BrepV2Error::UnsupportedGeometry { .. }
+        ))
+    ));
+    assert!(matches!(
+        execute(
+            &mut s,
+            vec![join(&["a", "b", "c", "d"], "open-full", false)]
+        ),
+        Err(KernelSessionErrorV2::Geometry(
+            BrepV2Error::UnsupportedGeometry { .. }
+        ))
+    ));
+    assert_eq!(s.export_checkpoint_json().unwrap(), prev);
+    execute(
+        &mut s,
+        vec![
+            join(&["a", "b"], "half", false),
+            join(&["a", "b", "c", "d"], "circle", true),
+            join(&["ra", "rb"], "reverse-half", false),
+            join(&["ra", "rb", "rc", "rd"], "reverse-circle", true),
+        ],
+    )
+    .unwrap();
+    for (name, flip) in [("half", 1.), ("reverse-half", -1.)] {
+        let Curve3D::Arc {
+            frame,
+            radius,
+            angles,
+        } = curve(&s, name)
+        else {
+            panic!("expected analytic joined arc")
+        };
+        assert_eq!(frame.normal, Vec3::unit_z() * flip);
+        assert_eq!(frame.origin, p(2., 1., 0.));
+        assert_eq!(radius, 2.);
+        assert_eq!(
+            angles,
+            ParameterRange {
+                min: 0.,
+                max: std::f64::consts::PI
+            }
+        );
+    }
+    for (name, flip) in [("circle", 1.), ("reverse-circle", -1.)] {
+        let Curve3D::Circle { frame, radius } = curve(&s, name) else {
+            panic!("expected analytic full circle")
+        };
+        assert_eq!(frame.normal, Vec3::unit_z() * flip);
+        assert_eq!(frame.origin, p(2., 1., 0.));
+        assert_eq!(radius, 2.);
+    }
+    let cp = s.export_checkpoint_json().unwrap();
+    let cold = KernelSessionV2::import_checkpoint_json("reopen", &cp).unwrap();
+    assert_eq!(cold.export_checkpoint_json().unwrap(), cp);
+    assert!(matches!(curve(&cold, "a"), Curve3D::Arc { .. }));
+}
+
+#[test]
+fn wave_a_curve_edit_clockwise_trim_keeps_the_authored_interval_and_world_quadrant() {
+    let frame = Plane {
+        origin: p(1., 1., 0.),
+        y_axis: -Vec3::unit_y(),
+        normal: -Vec3::unit_z(),
+        ..Plane::xy()
+    };
+    let positive = Plane {
+        origin: frame.origin,
+        ..Plane::xy()
+    };
+    let mut s = create(vec![
+        KernelEntityV2::Curve {
+            id: id("cw-circle"),
+            curve: Curve3D::Circle { frame, radius: 2. },
+        },
+        KernelEntityV2::Curve {
+            id: id("cw-arc"),
+            curve: Curve3D::Arc {
+                frame,
+                radius: 2.,
+                angles: ParameterRange {
+                    min: 0.,
+                    max: std::f64::consts::PI,
+                },
+            },
+        },
+        KernelEntityV2::Curve {
+            id: id("ccw-circle"),
+            curve: Curve3D::Circle {
+                frame: positive,
+                radius: 2.,
+            },
+        },
+    ]);
+    let old = s.export_checkpoint_json().unwrap();
+    let trim = |name: &str, from, to| KernelCurveEditV2::Trim2d {
+        curve: id(name),
+        chart: xy(),
+        from,
+        to,
+    };
+    assert!(matches!(
+        execute(&mut s, vec![trim("cw-circle", 0., 0.25)]),
+        Err(KernelSessionErrorV2::Geometry(
+            BrepV2Error::UnsupportedGeometry { .. }
+        ))
+    ));
+    assert_eq!(s.export_checkpoint_json().unwrap(), old);
+    // In its own plane the clockwise circle goes from +X toward −Y.
+    // Applying [0,π/2] directly to the positive chart takes the wrong quadrant.
+    execute(
+        &mut s,
+        vec![
+            trim("cw-circle", 0., FRAC_PI_2),
+            trim("cw-arc", FRAC_PI_2, std::f64::consts::PI),
+            trim("ccw-circle", 0., FRAC_PI_2),
+        ],
+    )
+    .unwrap();
+    s.execute(KernelCommandV2::Undo {}).unwrap();
+    assert_eq!(
+        curve(&s, "cw-circle"),
+        Curve3D::Circle { frame, radius: 2. }
+    );
+    let saved = s.export_checkpoint_json().unwrap();
+    let mut cold = KernelSessionV2::import_checkpoint_json("cold-clockwise", &saved).unwrap();
+    assert_eq!(cold.export_checkpoint_json().unwrap(), saved);
+    cold.execute(KernelCommandV2::Redo {}).unwrap();
+    for (name, f, min, max, ends) in [
+        (
+            "cw-circle",
+            frame,
+            0.,
+            FRAC_PI_2,
+            [p(3., 1., 0.), p(1., -1., 0.)],
+        ),
+        (
+            "cw-arc",
+            frame,
+            FRAC_PI_2,
+            std::f64::consts::PI,
+            [p(1., -1., 0.), p(-1., 1., 0.)],
+        ),
+        (
+            "ccw-circle",
+            positive,
+            0.,
+            FRAC_PI_2,
+            [p(3., 1., 0.), p(1., 3., 0.)],
+        ),
+    ] {
+        let after = curve(&cold, name);
+        assert_eq!(
+            after,
+            Curve3D::Arc {
+                frame: f,
+                radius: 2.,
+                angles: ParameterRange { min, max }
+            }
+        );
+        for (t, expected) in [(min, ends[0]), (max, ends[1])] {
+            let q = f.origin + f.x_axis * (2. * t.cos()) + f.y_axis * (2. * t.sin());
+            assert!(
+                q.distance(expected) < 1e-12,
+                "wrong world endpoint for {name}"
+            );
+        }
+    }
+}

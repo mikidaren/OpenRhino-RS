@@ -315,3 +315,225 @@ fn io_3dm_v2_stage2_second_outer_loop_cannot_hide_an_existing_hole() {
         matches!(read_native_3dm(&input),Err(BrepV2Error::InvalidParameter{reason,..}) if reason.contains("multiple outer loops"))
     );
 }
+
+#[test]
+fn io_3dm_v2_assembly_preserves_guid_byte_order_without_changing_geometry_ids() {
+    assert_eq!(
+        document_id([0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15]).0,
+        "03020100-0504-0706-0809-0a0b0c0d0e0f"
+    );
+    let (graph, model) = prepare_native_3dm_document(MIXED).unwrap();
+    let file = read_native_3dm(MIXED).unwrap();
+    for object in &graph.objects {
+        let source = named(&file, &object.name);
+        assert_eq!(object.id, document_id(source.id));
+        let native_entity = source.session_geometry().unwrap();
+        match &object.geometry {
+            DocumentGeometryV2::SessionEntity { id } => {
+                assert_eq!(id, &native_entity.id());
+                assert!(model.iter().any(|e| e == &native_entity));
+            }
+            DocumentGeometryV2::DefinitionEntity { entity } => {
+                assert_eq!(entity, &native_entity);
+                assert!(!model.iter().any(|e| e.id() == entity.id()));
+            }
+        }
+    }
+}
+
+#[test]
+fn io_3dm_v2_assembly_mixed_model_undo_redo_and_cold_open_without_exploding_blocks() {
+    let mut session = KernelSessionV2::new("mixed-assembly").unwrap();
+    let (source, reply) = import_native_3dm_document_at(MIXED, &mut session, 0).unwrap();
+    assert_eq!((reply.base_revision, reply.revision), (0, 1));
+    assert_eq!(session.history_depths(), (1, 0));
+    assert_eq!(session.entities().count(), 4);
+    let graph = session.document_graph().unwrap().clone();
+    assert_eq!(
+        graph
+            .source_omissions
+            .iter()
+            .map(|o| (o.type_code, o.byte_length))
+            .collect::<Vec<_>>(),
+        source
+            .omitted_tables
+            .iter()
+            .map(|o| (o.type_code, o.byte_length))
+            .collect::<Vec<_>>()
+    );
+    assert!(graph
+        .source_omissions
+        .iter()
+        .any(|o| { o.type_code == 0x10000017 && o.byte_length == 4706 })); // Opaque native user table is listed, not treated as a model record.
+    assert_eq!(
+        (
+            graph.unit_system,
+            graph.metres_per_unit,
+            graph.objects.len(),
+            graph.instances.len()
+        ),
+        (2, 0.001, 5, 2)
+    );
+    let layer = &graph.layers[1];
+    assert_eq!(layer.id.0, "d8cfa369-0c1f-5f43-80a6-7132eb00468e");
+    assert_eq!(layer.parent.as_ref(), Some(&graph.layers[0].id));
+    assert_eq!(layer.color, [71, 174, 211, 0]);
+    assert!(layer.visible && layer.locked);
+    assert_eq!(layer.plot_color, source.layers[1].plot_color);
+    assert_eq!(layer.plot_weight_mm, source.layers[1].plot_weight_mm);
+    assert_eq!(layer.expanded, source.layers[1].expanded);
+    let m = &graph.materials[0];
+    assert_eq!(m.id.0, "ac5bd8d8-b6be-8341-b4d3-83f7e01b8871");
+    assert_eq!(m.name, "Facade brick");
+    assert_eq!(m.diffuse, [125, 77, 41, 0]);
+    assert_eq!(m.specular, source.metadata.materials[0].specular);
+    assert_eq!(m.fresnel_ior, source.metadata.materials[0].fresnel_ior);
+    assert_eq!(graph.layers[0].material.as_ref(), Some(&m.id));
+    let arc = graph.objects.iter().find(|o| o.name == "Arc").unwrap();
+    assert_eq!(arc.id.0, "b31eafa7-6fcc-b441-bc80-9314e443ff3b");
+    assert_eq!(arc.material.as_ref(), Some(&m.id));
+    assert_eq!(arc.material_source, DocumentMaterialSourceV2::Object);
+    let group = &graph.groups[0];
+    assert_eq!(group.name, "Envelope assembly");
+    assert_eq!(group.members.len(), 6);
+    assert!(group.members.contains(&arc.id));
+    assert!(graph
+        .instances
+        .iter()
+        .all(|i| group.members.contains(&i.id)));
+    let block = &graph.definitions[0];
+    assert_eq!(block.id.0, "79777289-99d9-e544-9590-6085b1c1cad1");
+    assert_eq!(
+        (block.name.as_str(), block.description.as_str()),
+        ("Module", "Static reference")
+    );
+    let member = graph
+        .objects
+        .iter()
+        .find(|o| o.name == "Module member")
+        .unwrap();
+    assert_eq!(member.id.0, "794a155d-6781-1547-972e-6aa4d4e0b0eb");
+    assert_eq!(block.members, [member.id.clone()]);
+    assert_eq!(member.mode, DocumentObjectModeV2::DefinitionMember);
+    assert_eq!(
+        member.owner,
+        DocumentOwnerV2::Definition {
+            id: block.id.clone()
+        }
+    );
+    let DocumentGeometryV2::DefinitionEntity {
+        entity: KernelEntityV2::Body { body },
+    } = &member.geometry
+    else {
+        panic!("separate exact definition B-Rep")
+    };
+    assert!(!group.members.contains(&member.id));
+    assert!(session.entity(&EntityIdV2::from(&body.id)).is_none());
+    assert_eq!(measure::measure(body).unwrap().volume, 60.);
+    for (name, uuid, mm, metres) in [
+        (
+            "Module 1",
+            "a7894e2f-f1b6-2f4c-adbf-9ecee230f783",
+            1250.,
+            1.25,
+        ),
+        (
+            "Module 2",
+            "530e9b33-9ed2-4c41-af58-5c01b8396bac",
+            3750.,
+            3.75,
+        ),
+    ] {
+        let i = graph.instances.iter().find(|i| i.name == name).unwrap();
+        assert_eq!(i.definition, block.id);
+        assert_eq!(i.owner, DocumentOwnerV2::Model);
+        assert_eq!(i.id, document_id(named(&source, name).id));
+        assert_eq!(i.id.0, uuid);
+        assert_eq!(
+            (i.native_transform[0][3], i.metre_transform[0][3]),
+            (mm, metres)
+        );
+        assert_eq!(
+            (i.native_transform[2][3], i.metre_transform[2][3]),
+            (2500., 2.5)
+        );
+        assert_eq!(i.native_transform[0][0], 1.);
+        assert_eq!(i.metre_transform[0][0], 1.);
+    }
+    assert_ne!(graph.instances[0].id, graph.instances[1].id);
+    let live: Vec<_> = session
+        .entities()
+        .map(|(_, entity)| entity.clone())
+        .collect();
+    let checkpoint = session.export_checkpoint_json().unwrap();
+    let value: serde_json::Value = serde_json::from_str(&checkpoint).unwrap();
+    assert_eq!(value["schema"], "tomo.session-history/4");
+    let reopened = KernelSessionV2::import_checkpoint_json("assembly-live", &checkpoint).unwrap();
+    assert_eq!(reopened.document_graph(), Some(&graph));
+    assert_eq!(reopened.export_checkpoint_json().unwrap(), checkpoint);
+    session.execute(KernelCommandV2::Undo {}).unwrap();
+    assert!(session.document_graph().is_none());
+    assert_eq!(
+        (session.history_depths(), session.entities().count()),
+        ((0, 1), 0)
+    );
+    let cold = session.export_checkpoint_json().unwrap();
+    let mut reopened = KernelSessionV2::import_checkpoint_json("assembly-undone", &cold).unwrap();
+    assert_eq!(reopened.export_checkpoint_json().unwrap(), cold);
+    assert!(reopened.document_graph().is_none());
+    reopened.execute(KernelCommandV2::Redo {}).unwrap();
+    assert_eq!(reopened.document_graph(), Some(&graph));
+    for entity in &live {
+        assert_eq!(reopened.entity(&entity.id()), Some(entity));
+    }
+    assert_eq!(reopened.entities().count(), 4);
+}
+
+#[test]
+fn io_3dm_v2_assembly_rejects_a_late_dangling_instance_without_touching_committed_history() {
+    // Change the definition GUID of the last independently authored instance.
+    // Recalculate the class-data CRC so this reaches graph resolution, not framing.
+    let mut bytes = MIXED.to_vec();
+    let uuid = bytes
+        .windows(16)
+        .rposition(|w| w == document_metadata::INSTANCE)
+        .unwrap();
+    let chunk = uuid + 16 + 4;
+    let data = chunk + 12;
+    let leaf = Read(&bytes[chunk..]).expect(CLASS_DATA).unwrap();
+    let n = leaf.data.len();
+    assert_eq!(leaf.data[0], 0x10);
+    let healthy = read_native_3dm(MIXED).unwrap();
+    let last = healthy.objects.last().unwrap();
+    assert_eq!(last.attributes.name, "Module 2");
+    assert_eq!(&leaf.data[1..17], &healthy.metadata.blocks[0].id);
+    bytes[data + 1] ^= 1;
+    let crc = crc32(&[&bytes[data..data + n]]);
+    bytes[data + n..data + n + 4].copy_from_slice(&crc.to_le_bytes());
+
+    let mut session = KernelSessionV2::new("reject-dangling").unwrap();
+    let existing = EntityIdV2("unrelated-existing-line".into());
+    session
+        .execute(KernelCommandV2::Line {
+            id: existing.clone(),
+            start: Vec3::new(0., 0., 0.),
+            end: Vec3::new(1., 0., 0.),
+        })
+        .unwrap();
+    import_native_3dm_document_at(MIXED, &mut session, 1).unwrap();
+    session.execute(KernelCommandV2::Undo {}).unwrap();
+    let before = session.export_checkpoint_json().unwrap();
+    let revision = session.revision();
+    assert!(matches!(
+        import_native_3dm_document_at(&bytes, &mut session, revision),
+        Err(KernelSessionErrorV2::Geometry(BrepV2Error::InvalidParameter{reason,..}))
+            if reason == "unknown instance definition"
+    ));
+    assert_eq!(session.export_checkpoint_json().unwrap(), before);
+    assert_eq!(session.history_depths(), (1, 1));
+    assert_eq!(session.entities().count(), 1);
+    assert!(session.entity(&existing).is_some());
+    session.execute(KernelCommandV2::Redo {}).unwrap();
+    assert_eq!(session.document_graph().unwrap().instances.len(), 2);
+    assert_eq!(session.entities().count(), 5);
+}
