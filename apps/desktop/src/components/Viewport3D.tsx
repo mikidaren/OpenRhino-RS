@@ -3257,8 +3257,8 @@ export default function Viewport3D({
 
   /* Osnap candidates: ordinary scenes still use the original synchronous effect. */
   useEffect(() => {
-    return syncOsnapCandidates({ snapCandidatesRef, snapSegmentsRef, packedMixedHeld, packedMixedSource, packedProofHeld, packedProofLegacy, packedProofRead, packedProofScope, packedProofSupports, setPackedProofStatus, result, extraMeshes, extraCurves, hiddenMeshIds, hiddenCurveIds });
-  }, [result, extraMeshes, extraCurves, hiddenMeshIds, hiddenCurveIds,packedProofDocument,packedProofSupports,packedProofKinds,packedMixedReceipt]);
+    return syncOsnapCandidates({ snapCandidatesRef, snapSegmentsRef, packedMixedHeld, packedMixedSource, packedProofHeld, packedProofLegacy, packedProofRead, packedProofScope, packedProofSupports, setPackedProofStatus, result, extraMeshes, extraCurves, hiddenMeshIds, hiddenCurveIds, exactView: kernelViewportV2?.view });
+  }, [result, extraMeshes, extraCurves, hiddenMeshIds, hiddenCurveIds, kernelViewportV2?.view,packedProofDocument,packedProofSupports,packedProofKinds,packedMixedReceipt]);
 
   /* Live ClippingPlane: push axis/position/flip onto every model material
      and show/hide the translucent cyan section gizmo (never clipped).

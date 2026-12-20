@@ -20,6 +20,7 @@ import { PackedCadSnapLifecycle } from "./packedCadSnapLifecycle";
 import type { PackedSnapLease } from "./packedEndMidSnap";
 import { buildSceneMesh, type MeshRecord } from "./materials";
 import type { CurveRecord } from "./materials";
+import type { KernelReadProjectionV2, KernelRenderCacheV2 } from "../app/kernelReadProjectionV2";
 import type { CurveDisplayInput } from "./curveDisplayPrefix";
 import { certifyIdleCurveIds } from "./idleCurveSelection";
 import { buildSceneLightsGroup } from "./lights";
@@ -31,6 +32,42 @@ import { clippingSectionFrameCorners } from "./clippingSectionFrame";
 import { createDenseOrbitPass } from "./denseOrbit";
 import { createPreviewOrbitPass } from "./previewOrbitPass";
 export type ViewportSceneSyncContext = Record<string, any>;
+
+function exactWorldPoint(p: readonly [number, number, number], placement: KernelRenderCacheV2["placement"]): [number, number, number] {
+  const {origin, x_axis:x, y_axis:y, normal:z} = placement;
+  return [origin.x + p[0]*x.x + p[1]*y.x + p[2]*z.x,
+    origin.y + p[0]*x.y + p[1]*y.y + p[2]*z.y,
+    origin.z + p[0]*x.z + p[1]*y.z + p[2]*z.z];
+}
+
+function appendExactV2Snaps(
+  candidates: any[], segments: any[], view: KernelReadProjectionV2 | undefined,
+): void {
+  if (!view) return;
+  const add = (kind: any, point: [number, number, number]) => {
+    if (point.every(Number.isFinite) && !candidates.some((row) => row.kind===kind && row.point.every((n:number,i:number)=>n===point[i]))) {
+      candidates.push({kind,point});
+    }
+  };
+  for (const cache of view.caches) {
+    const edges = cache.edges;
+    for (let i=0; i+1<edges.length; i+=2) {
+      const a=exactWorldPoint(edges[i],cache.placement), b=exactWorldPoint(edges[i+1],cache.placement);
+      add("End",a); add("End",b); add("Mid",[(a[0]+b[0])/2,(a[1]+b[1])/2,(a[2]+b[2])/2]);
+      segments.push({a,b,closedCurve:false});
+    }
+    for (const p of cache.positions) add("Point",exactWorldPoint(p,cache.placement));
+  }
+  for (const cache of (view.curveCaches??[])) {
+    const pts=cache.positions.map((p)=>exactWorldPoint(p,cache.placement));
+    for (const p of pts) add("Point",p);
+    for (let i=0;i+1<pts.length;i++) {
+      add("End",pts[i]); add("Mid",[(pts[i][0]+pts[i+1][0])/2,(pts[i][1]+pts[i+1][1])/2,(pts[i][2]+pts[i+1][2])/2]);
+      segments.push({a:pts[i],b:pts[i+1],closedCurve:false});
+    }
+    if (pts.length) add("End",pts[pts.length-1]);
+  }
+}
 
 export function syncModelGeometry(ctx: ViewportSceneSyncContext): void {
   const { CAD_DISPLAY_PILOT, cadPilotByRenderer, applyClippingToModel, exactMeshPass, denseOrbit, previewOrbit, curveDisplay, rectangleHitReceipts, selectionUpdater, standaloneScene, sunOrbitModel, cancelFaceDrag, faceMask, modelRef, rendererRef, recordsRef, curveRecordsRef, pickCurvesRef, selectedRef, selectedCurveRef, staticOrbitKey, subObjectDragRef, gumballDraggingRef, gumballSnapshotRef, archPropsMapRef, optionsRef, idleCurveSelectionStamp, idleMeshIds, appliedIdleCurveSelection, result, extraMeshes, extraCurves, hiddenMeshIds, lockedMeshIds, hiddenCurveIds, lockedCurveIds, dimmedMeshIds, displayMode, uvMappings, mappingWidgetVisible, exactOrigins, updateCurveSelection, updateMeshSelection } = ctx;
@@ -191,7 +228,7 @@ export function syncSceneLights(ctx: ViewportSceneSyncContext): (() => void) | v
 }
 
 export function syncOsnapCandidates(ctx: ViewportSceneSyncContext): (() => void) | void {
-  const { snapCandidatesRef, snapSegmentsRef, packedMixedHeld, packedMixedSource, packedProofHeld, packedProofLegacy, packedProofRead, packedProofScope, packedProofSupports, setPackedProofStatus, result, extraMeshes, extraCurves, hiddenMeshIds, hiddenCurveIds } = ctx;
+  const { snapCandidatesRef, snapSegmentsRef, packedMixedHeld, packedMixedSource, packedProofHeld, packedProofLegacy, packedProofRead, packedProofScope, packedProofSupports, setPackedProofStatus, result, extraMeshes, extraCurves, hiddenMeshIds, hiddenCurveIds, exactView } = ctx;
   const lease=packedProofRead.current?.()??null;
   const sameLegacy=(active:PackedSnapLease)=>{
     const old=packedProofLegacy.current;
@@ -205,6 +242,7 @@ export function syncOsnapCandidates(ctx: ViewportSceneSyncContext): (() => void)
       meshes,curves,new Set(hiddenMeshIds),new Set(hiddenCurveIds),
     );
     snapSegmentsRef.current = buildCurveSegments(curves,new Set(hiddenCurveIds));
+    appendExactV2Snaps(snapCandidatesRef.current,snapSegmentsRef.current,exactView);
     packedProofLegacy.current=lease&&lease.visibility===hiddenCurveIds&&lease.curves===extraCurves&&
       !result?.meshes?.length&&!result?.curves?.length&&!extraMeshes.length?lease:null;
   };
