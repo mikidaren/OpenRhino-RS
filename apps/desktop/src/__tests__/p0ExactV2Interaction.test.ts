@@ -14,7 +14,7 @@ describe("P0 exact-v2 interaction regression contracts", () => {
   it("keeps exact highlighting outside the geometry rebuild effect", () => {
     const rebuild = viewport.split("kernelDisplayRef.current?.sync(")[1]!.split("}, [kernelRead")[0]!;
     expect(rebuild).not.toContain("setExactSelectionV2");
-    expect(viewport).toMatch(/setExactSelectionV2\\(kernelViewportV2\\?\.view,exactSelectionV2\\)/);
+    expect(viewport).toMatch(/setExactSelectionV2\(kernelViewportV2\?\.view,exactSelectionV2\)/);
     expect(display).toContain("#selectedSurface");
     expect(display).toContain("#selectedWire");
     expect(display).not.toMatch(/surface\.clone\(\)|wire\.clone\(\)/);
@@ -47,7 +47,7 @@ describe("P0 exact-v2 interaction regression contracts", () => {
   it("feeds exact v2 caches into object snap synchronization", () => {
     expect(viewport).toContain("kernelViewportV2?.view");
     expect(viewport).toContain("syncOsnapCandidates({");
-    expect(sceneSync).toContain("viewV2");
+    expect(sceneSync).toContain("exactView");
     expect(sceneSync).toContain("curveCaches");
   });
 });

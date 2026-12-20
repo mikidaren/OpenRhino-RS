@@ -914,6 +914,7 @@ export default function Viewport3D({
     onSelectMeshes,
     onSampleMeshAppearance,
     onSelectCurves,
+    onExactMarquee,
     onRepeatLastCommand,
     onOpenViewportMenu,
     onOpenMmbPopup,
