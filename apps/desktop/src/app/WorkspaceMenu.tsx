@@ -21,7 +21,7 @@ export function WorkspaceMenu({ language, layoutMode, runtime, chooseWorkspaceLa
     { id: "blueprint", label: t(language, "layout.blueprint", "Blueprint") },
   ];
   return (
-    <RhinoMenuBar
+    <RhinoMenuBar exactDocument={stepExport.exact}
       {...actions}
       blueprintOpen={layoutMode !== "viewport"}
       language={language}

@@ -55,6 +55,9 @@ import type {
 import { t } from "../i18n/index";
 import type { AppLanguage } from "../i18n/index";
 
+import {ExactInspectorMassV2} from "./ExactInspectorMassV2";
+import type {InspectExactMass,InspectorPickV2} from "../app/inspectorMassV2";
+
 export interface ArchInspectorProps {
   subdCages?: ReadonlyMap<string,SubDCage>;
   selectedMeshes: TriMeshData[];
@@ -83,10 +86,11 @@ export interface ArchInspectorProps {
   selectedGroup?: { name: string; memberCount: number } | null;
   /** Currently selected Block summary (optional; null/undefined hides the card). */
   selectedBlock?: { name: string; instanceId: string; instanceCount: number; memberCount: number } | null;
-  /** Exact Rust B-Rep v2 selection. IDs only until mass properties are exposed. */
+  /** Read-only kernel properties are requested only for a minted whole-body pick. */
+  inspectExactMass?: InspectExactMass;
   exactV2Selection?: {
     intent: "body" | "subObject";
-    pick: { bodyId: string; kind: "face" | "edge"; id: string };
+    pick: InspectorPickV2;
   } | null;
   /** Active Group/Block edit context (optional; shows the edit banner). */
   groupEditCtx?:
@@ -652,7 +656,8 @@ export default function ArchInspector(props: ArchInspectorProps) {
             {exactKind !== "body" && (
               <div style={S.statRow}><span>{tr(exactKind === "face" ? "arch.exactFaceId" : "arch.exactEdgeId")}</span><code>{exact.pick.id}</code></div>
             )}
-            <p style={{ ...S.hint, color: "var(--text-2)" }}>{tr("arch.exactMassHint")}</p>
+            {exactKind === "body" ? <ExactInspectorMassV2 pick={exact.pick} read={props.inspectExactMass} units={units} language={lang}/>
+              : <p style={{ ...S.hint, color: "var(--text-2)" }}>{tr("arch.exactMassHint")}</p>}
           </div>
         </section>
       )}

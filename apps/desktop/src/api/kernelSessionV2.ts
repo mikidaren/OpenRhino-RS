@@ -1,7 +1,7 @@
 import { invoke } from "@tauri-apps/api/core";
 
 type NativeInvoke = (command: string, args: { request: string }) => Promise<unknown>;
-const operations = ["open", "stage_open", "read", "execute", "extrude_profile", "loft_sections", "planar_srf", "prepare_surface_feature", "measure_angle", "measure_curve_length", "bake_blueprint_exact", "checkpoint", "close"] as const;
+const operations = ["open", "stage_open", "read", "execute", "extrude_profile", "loft_sections", "planar_srf", "prepare_surface_feature", "measure_angle", "measure_curve_length", "inspect_mass_properties", "export_exact", "bake_blueprint_exact", "checkpoint", "close"] as const;
 type Operation = typeof operations[number];
 const opensDocument = (op: Operation) => op === "open" || op === "stage_open";
 const executesCommand = (op: Operation) => op === "execute" || op === "extrude_profile" || op === "loft_sections" || op === "planar_srf" || op === "bake_blueprint_exact";
@@ -105,7 +105,7 @@ export function createKernelSessionV2Client(options: ClientOptions = {}) {
         live.delete(h.documentId);
         // The underlying incarnation cannot be reused after closing.
         quarantined.add(h.documentId);
-      } else live.set(h.documentId, r.revision);
+      } else if (h.op !== "inspect_mass_properties") live.set(h.documentId, r.revision);
       return true;
     } catch { return false; }
   }
@@ -136,7 +136,10 @@ export function createKernelSessionV2Client(options: ClientOptions = {}) {
       if (h.expectedRevision !== revision) return Promise.resolve(fault("staleRevision"));
     }
 
-    busy.add(h.documentId);
+    // Passive inspector reads never mutate Rust or acquire the document's edit
+    // slot. Their replies may race a later edit/close on the native host.
+    const passive = h.op === "inspect_mass_properties";
+    if (!passive) busy.add(h.documentId);
     const requestId = ++id;
     return new Promise(resolve => {
       let settled = false;
@@ -146,20 +149,20 @@ export function createKernelSessionV2Client(options: ClientOptions = {}) {
         clearTimeout(timer);
         signal?.removeEventListener("abort", abort);
         deliveries.delete(requestId);
-        busy.delete(h!.documentId);
-        if (result.kind === "transportError" && result.uncertain) quarantined.add(h!.documentId);
+        if (!passive) busy.delete(h!.documentId);
+        if (!passive && result.kind === "transportError" && result.uncertain) quarantined.add(h!.documentId);
         resolve(result);
       }
-      const abort = () => settle(fault("cancelled", true));
-      const timer = setTimeout(() => settle(fault("timedOut", true)), options.timeoutMs ?? 30_000);
+      const abort = () => settle(fault("cancelled", !passive));
+      const timer = setTimeout(() => settle(fault("timedOut", !passive)), options.timeoutMs ?? 30_000);
       signal?.addEventListener("abort", abort, { once: true });
       const delivery: Delivery = {
         finish: output => {
           if (settled) return;
           if (accept(output, h)) settle({ kind: "reply", output: output as string });
-          else settle(fault("invalidReply", true));
+          else settle(fault("invalidReply", !passive));
         },
-        unavailable: () => settle(fault("kernelUnavailable", true)),
+        unavailable: () => settle(fault("kernelUnavailable", !passive)),
       };
       deliveries.set(requestId, delivery);
       try {

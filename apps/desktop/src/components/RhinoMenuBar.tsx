@@ -6,6 +6,7 @@ import { setGumballSettings, useGumballSettings } from "../viewport/gumballSetti
 import { ProductUpdates } from "./ProductUpdates";
 
 export interface RhinoMenuBarProps {
+  exactDocument?: boolean;
   onRunCommand: (cmd: string) => void;
   onOpenOptions?: () => void;
   onOpenShortcuts?: () => void;
@@ -629,7 +630,7 @@ export function RhinoMenuBar(props: RhinoMenuBarProps): JSX.Element {
       title={item.hint?.[lang === "zh-CN" ? "zh" : "en"]}
       aria-checked={itemRole(item) === "menuitem" ? undefined : isChecked(item)}
       className="rhino-menu__item"
-      aria-label={compact ? (lang === "zh-CN" ? item.zh : item.en) : undefined}
+      aria-label={compact ? (props.exactDocument && item.command==="Export3DM" ? t(lang,"feature.native3dmMenu") : lang === "zh-CN" ? item.zh : item.en) : undefined}
       style={compact ? { paddingInline: 4, minWidth: 0, justifyContent: "center" } : indented ? { paddingLeft: 26 } : undefined}
       onClick={() => activate(item)}
     >
@@ -637,7 +638,7 @@ export function RhinoMenuBar(props: RhinoMenuBarProps): JSX.Element {
         {isChecked(item) ? "✓" : ""}
       </span>}
       <span className="rhino-menu__item-label" style={item.scopeNote ? {whiteSpace:"normal"} : undefined}>
-        {compact ? item.en.slice("Export ".length) : lang === "zh-CN" ? item.zh : item.en}
+        {props.exactDocument && item.command==="Export3DM" ? t(lang,"feature.native3dmMenu") : compact ? item.en.slice("Export ".length) : lang === "zh-CN" ? item.zh : item.en}
         {item.scopeNote && <small style={{display:"block",fontSize:11,fontWeight:400,opacity:0.85}}>
           {lang === "zh-CN" ? item.scopeNote.zh : item.scopeNote.en}
         </small>}

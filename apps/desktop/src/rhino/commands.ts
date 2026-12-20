@@ -2555,6 +2555,8 @@ const distance = exactOption("Distance", "number");
 const turn = [exactOption("Angle", "number"), center, axis];
 type ExactCommandDetails = Pick<RhinoCommandSpec, "summary" | "prompt" | "options"> & { extraAliases?: string[] };
 const exactDetails: ReadonlyMap<string, ExactCommandDetails> = new Map<string, ExactCommandDetails>([
+  ["Make2D",{summary:"Export a certified orthographic drawing with visible and hidden lines",prompt:"Make2D [Format=SVG|DXF] [View=Top|Bottom|Front|Back|Left|Right]",options:[exactOption("Format","string"),exactOption("View","string")]}],
+  ["Export3DM",{summary:"Export native Rhino objects with their layer, material and block information",prompt:"Export3DM [Version=7|8] — preserves certified native document metadata.",options:[exactOption("Version","number")]}],
   ["FilletEdge",{summary:"Round one selected exact edge",prompt:"FilletEdge — select an exact edge and enter Radius=.",options:[exactOption("Radius","number")]}],
   ["ChamferEdge",{summary:"Bevel one selected exact edge",prompt:"ChamferEdge — select an exact edge and enter Distance=.",options:[exactOption("Distance","number")]}],
   ["Shell",{summary:"Shell a selected exact body or open selected exact faces",prompt:"Shell — select a body or face, enter Thickness= [Boundary=Closed|Open].",options:[exactOption("Thickness","number"),exactOption("Boundary","string")]}],
@@ -2653,6 +2655,15 @@ const exactMassProperties = c({
   summary:"Read the Rust-certified area, volume, centroid and bounds of one exact body",
   prompt:"MassProperties — select one whole exact body, then run without arguments.",
 });
+const advancedCommands = [
+  c({name:"FilletEdgeChain",aliases:[],category:"Solid",summary:"Exact fillet along a connected chain",prompt:"FilletEdgeChain Radius= — Ctrl+Shift-click edges in order, then Enter.",options:[exactOption("Radius","number")]}),
+  c({name:"VariableFilletEdge",aliases:[],category:"Solid",summary:"Exact variable-radius edge fillet",prompt:"VariableFilletEdge StartRadius= EndRadius= — Ctrl+Shift-click an edge, then Enter.",options:[exactOption("StartRadius","number"),exactOption("EndRadius","number")]}),
+  c({name:"ShellWithOpenings",aliases:[],category:"Solid",summary:"Shell an exact body with selected openings",prompt:"ShellWithOpenings Thickness= — Ctrl+Shift-click opening faces, then Enter.",options:[exactOption("Thickness","number")]}),
+  c({name:"SplitHeightfieldByPlane",aliases:[],category:"Solid",summary:"Split and cap a certified roof face by an exact plane",prompt:"Ctrl+Shift-click the roof face, then the planar cutter face. Press Enter."}),
+  c({name:"DoorwayDifference",aliases:[],category:"Boolean",summary:"Subtract a through-cutter from a wall at floor level",prompt:"Click the wall, then its exact cutter. Enter performs a general Boolean difference."}),
+  c({name:"ExportNative3DM",aliases:[],category:"File",summary:"Export native Rhino .3dm",prompt:"ExportNative3DM [Version=7|8]. Open a native .3dm file first.",options:[exactOption("Version","number")]}),
+  ...["Make2DSVG","Make2DDXF"].map(name=>c({name,aliases:[],category:"Drafting",summary:"Export exact visible and hidden lines",prompt:name+" [View=Top|Bottom|Front|Back|Left|Right]",options:[exactOption("View","string")]})),
+];
 const exactCurveCommands = [
   c({name:"NurbsCurve",aliases:[],category:"Curve",summary:"Create an exact weighted spline",prompt:"NurbsCurve — Degree= Knots=… Controls=x,y,z,w|… [Closed=true|false].",options:[exactOption("Degree","number"),exactOption("Knots","string"),exactOption("Controls","string"),exactOption("Closed","bool")]}),
   c({name:"Offset2D",aliases:[],category:"Curve",summary:"Offset one exact planar curve",prompt:"Offset2D — Distance= (signed), then click the curve.",options:[exactOption("Distance","number")]}),
@@ -2670,7 +2681,7 @@ export function rhinoCommandCatalog(context?: RhinoCommandContext): readonly Rhi
     const { extraAliases, ...copy } = details;
     return { ...spec, ...copy, options: details.options, interactive: undefined,
       aliases: extraAliases ? [...spec.aliases, ...extraAliases] : spec.aliases };
-  }), exactOffsetFace, exactCutOpening, exactMassProperties, exactOffsetSolid, ...exactCurveCommands];
+  }), exactOffsetFace, exactCutOpening, exactMassProperties, exactOffsetSolid, ...exactCurveCommands, ...advancedCommands];
 }
 
 function normalizeToken(token: string): string {
