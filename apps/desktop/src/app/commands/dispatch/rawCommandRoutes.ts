@@ -1,4 +1,4 @@
-import { NEXT_COMMAND, type CommandRouteResult } from "./routeResult";
+import { NEXT_COMMAND,type CommandRouteResult } from "./routeResult";
 
 export interface RawCommandRoutes {
   repeat(): void;
@@ -22,4 +22,3 @@ export async function dispatchRawCommand(routes: RawCommandRoutes, raw: string, 
   if (extension !== NEXT_COMMAND) return extension;
   return routes.catalog(text, inMacro, owns);
 }
-

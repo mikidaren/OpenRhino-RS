@@ -1,15 +1,15 @@
+import type { PendingPrimitiveSubmit } from "./commandContracts";
 import { useCallback } from "react";
 import { SUPER_LINE } from "../../../rhino/sketchSuperLine";
 import { viewportInteractionProfile } from "../../../rhino/interactionPreference";
 import { startInteractiveSession } from "../../../rhino/interactive";
 import { parsePolarAxis } from "../../../rhino/polarAxis";
-import type { CurveData, InteractiveSessionState, ViewportLayout, CameraPreset } from "../../../types/blueprint";
+import type { CurveData,InteractiveSessionState,ViewportLayout,CameraPreset } from "../../../types/blueprint";
 import type { DocumentStore } from "../../documentStore";
 import type { LegacyCommandSnapshot } from "./commandOwnership";
 import type { ActivePromptState } from "../../../components/CommandBar";
 import type { Pt } from "../../types";
 import type { CPlaneState } from "../../../viewport/cplane";
-import type { ExactPrimitiveIntentV2 } from "../../exactPrimitiveV2";
 
 interface UseCommandSessionStartPorts {
   documentStore: DocumentStore<LegacyCommandSnapshot>;
@@ -24,7 +24,7 @@ interface UseCommandSessionStartPorts {
   cameraPresetRef: React.MutableRefObject<CameraPreset>;
   cplaneRef: React.MutableRefObject<CPlaneState>;
   log: (kind: "error" | "command" | "info" | "result", text: string, warnings?: readonly string[] | undefined) => void;
-  submitExactPick: React.MutableRefObject<((p: { intent: ExactPrimitiveIntentV2; frame: Readonly<{ origin: Readonly<{ x: number; y: number; z: number; }>; x_axis: Readonly<{ x: number; y: number; z: number; }>; y_axis: Readonly<{ x: number; y: number; z: number; }>; normal: Readonly<{ x: number; y: number; z: number; }>; }>; }) => Promise<void>) | null>;
+  submitExactPick: React.MutableRefObject<PendingPrimitiveSubmit | null>;
 }
 
 export function useCommandSessionStart(ports: UseCommandSessionStartPorts) {

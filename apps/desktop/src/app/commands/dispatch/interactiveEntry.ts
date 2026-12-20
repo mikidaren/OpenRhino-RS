@@ -1,19 +1,18 @@
+import type { CommandLog,BeginInteractiveCommand } from "./commandContracts";
 import type { captureFacePick } from "../../rhino/pushPullEdit";
-import { viewportInteractionProfile, isCurrentViewportGesture } from "../../../rhino/interactionPreference";
+import { viewportInteractionProfile,isCurrentViewportGesture } from "../../../rhino/interactionPreference";
 import { lockFacePlane } from "../../../rhino/facePlane";
 import { editableFaceSource } from "../../rhino/pushPullEdit";
 import { isInteractiveViewportCommand } from "../../../rhino/interactive";
 import { parsePolarAxis } from "../../../rhino/polarAxis";
 import { includesCurveTargets } from "../../../rhino/translateCurves";
-import { NEXT_COMMAND, type CommandRouteResult } from "./routeResult";
+import { NEXT_COMMAND,type CommandRouteResult } from "./routeResult";
 import type { GroupEditContext } from "../../../rhino/groupEdit";
-import type { RhinoOptionsState, InteractiveSessionState, SubObjectSelection, TriMeshData, CurveData, ComponentDelta } from "../../../types/blueprint";
+import type { RhinoOptionsState,InteractiveSessionState,SubObjectSelection,TriMeshData,CurveData } from "../../../types/blueprint";
 import type { ExactDocumentRegistry } from "../../rhino/exactDocument";
 import type { LayerState } from "../../types";
 import type { ClippingPlaneConfig } from "../../../viewport/controlPoints";
 import type { CPlaneState } from "../../../viewport/cplane";
-import type { Pt } from "../../../core/geometry/math";
-import type { SnapCandidate } from "../../../viewport/osnap";
 import type { ParsedCommand } from "../../../rhino/commands";
 
 export interface InteractiveEntryPorts {
@@ -26,12 +25,12 @@ export interface InteractiveEntryPorts {
   subObjectRef: React.MutableRefObject<SubObjectSelection | null>;
   clippingPlaneRef: React.MutableRefObject<ClippingPlaneConfig>;
   cplaneRef: React.MutableRefObject<CPlaneState>;
-  log: (kind: "command" | "info" | "result" | "error", text: string, warnings?: readonly string[] | undefined) => void;
+  log: CommandLog;
   resolveSelected: () => TriMeshData[];
   resolveSelectedCurves: () => CurveData[];
   pickedFace: React.MutableRefObject<ReturnType<typeof captureFacePick>>;
   readFaceDocument: (id: string) => { session: {}; revision: number; face: SubObjectSelection | null; selectedMeshIds: string[]; selectedCurveIds: string[]; meshes: TriMeshData[]; layers: LayerState[]; locked: string[]; hidden: string[]; deleted: string[]; linked: boolean; };
-  beginInteractiveSession: (commandName: string, options: Record<string, string>, targetIds: string[], sourceCurve?: CurveData | null | undefined, componentTransform?: { preview: (delta: ComponentDelta) => TriMeshData[]; finish: (delta: ComponentDelta) => void; } | undefined, facePlane?: { source: TriMeshData; face: SubObjectSelection; current: () => boolean; contains: (p: Pt) => boolean; intersect: (origin: Pt, direction: Pt, orthoFrom?: Pt | undefined) => Pt | undefined; snaps: SnapCandidate[]; fourthCorner: (picked: Pt[]) => SnapCandidate | undefined; eps: number; } | undefined, allowSketchCircleFace?: boolean, useRhinoRectanglePlaneDefault?: boolean, ownsExactPrimitive?: (() => boolean) | undefined) => InteractiveSessionState;
+  beginInteractiveSession: BeginInteractiveCommand;
 }
 export interface InteractiveEntryInput {
   polarAxis: ReturnType<typeof parsePolarAxis> | undefined;

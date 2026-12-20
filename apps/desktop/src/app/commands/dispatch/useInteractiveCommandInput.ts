@@ -1,13 +1,13 @@
 import { useCallback } from "react";
-import { validSketchLockPreview, type SketchAxisLock } from "../../../viewport/sketchAxis";
-import { isSketchMoveDirectionStep, type createSketchMoveDirection } from "../../rhino/sketchMoveDirection";
-import { viewportInteractionGeneration, viewportInteractionProfile } from "../../../rhino/interactionPreference";
+import { validSketchLockPreview,type SketchAxisLock } from "../../../viewport/sketchAxis";
+import { isSketchMoveDirectionStep,type createSketchMoveDirection } from "../../rhino/sketchMoveDirection";
+import { viewportInteractionGeneration,viewportInteractionProfile } from "../../../rhino/interactionPreference";
 import { parseModelLength } from "../../../core/measurement";
-import { applyInteractiveTextInput, type SessionStepOutcome } from "../../../rhino/interactive";
+import { applyInteractiveTextInput,type SessionStepOutcome } from "../../../rhino/interactive";
 import type { Pt } from "../../types";
 import type { DocumentStore } from "../../documentStore";
 import type { LegacyCommandSnapshot } from "./commandOwnership";
-import type { RhinoOptionsState, InteractiveSessionState, RhinoUnitSystem, TriMeshData, CurveData } from "../../../types/blueprint";
+import type { RhinoOptionsState,InteractiveSessionState,TriMeshData,CurveData } from "../../../types/blueprint";
 import type { AppLanguage } from "../../../i18n/index";
 
 interface UseInteractiveCommandInputPorts {

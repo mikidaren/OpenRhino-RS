@@ -1,3 +1,12 @@
+import { repeatCommand } from "./app/commands/dispatch/repeatCommand";
+import { useParsedCommandDispatcher } from "./app/commands/dispatch/parsedCommandDispatcher";
+import { captureCommandMeshScope,type CaptureCommandMeshScopeInput } from "./app/commands/dispatch/captureCommandMeshScope";
+import { admitLegacyFaceRoute,type AdmitLegacyFaceRouteInput } from "./app/commands/dispatch/admitLegacyFaceRoute";
+import { captureCommandPackFence,type CaptureCommandPackFenceInput } from "./app/commands/dispatch/captureCommandPackFence";
+import { startChainCommand,type StartChainCommandInput } from "./app/commands/dispatch/startChainCommand";
+import { routeWorkspaceCommand,type RouteWorkspaceCommandInput } from "./app/commands/dispatch/routeWorkspaceCommand";
+import { bindCommandConstructionPlane } from "./app/commands/dispatch/bindCommandConstructionPlane";
+import { createGapBudgetR6Pack,createGapR9Pack,createSubdR7Pack,createWaveR8Pack,createLightsPack,createDraftingPack } from "./app/commands/dispatch/compatibilityPacks";
 import { dispatchRawCommand } from "./app/commands/dispatch/rawCommandRoutes";
 import { useCommandSessionStart } from "./app/commands/dispatch/useCommandSessionStart";
 import { useInteractiveCommandInput } from "./app/commands/dispatch/useInteractiveCommandInput";
@@ -10,110 +19,96 @@ import { runBoxBatchCommand } from "./app/commands/dispatch/runBoxBatchCommand";
 import { runRawProjectCommand } from "./app/commands/dispatch/runRawProjectCommand";
 import { runRawExtensionCommand } from "./app/commands/dispatch/runRawExtensionCommand";
 import { resolveRawCatalogCommand } from "./app/commands/dispatch/resolveRawCatalogCommand";
-import { routeAngle, type AngleInput } from "./app/commands/dispatch/measurement";
-import { routeMeasurement, type MeasurementInput } from "./app/commands/dispatch/measurement";
-import { routeCanonicalDelete, type CanonicalDeleteInput } from "./app/commands/dispatch/canonicalGuards";
-import { routeExtrudeSurface, type ExtrudeSurfaceInput } from "./app/commands/dispatch/surfaceCommands";
-import { routeGuardedSubd, type GuardedSubdInput } from "./app/commands/dispatch/guardedSubd";
-import { routeCutMeshes, type CutMeshesInput } from "./app/commands/dispatch/cutMeshCommands";
-import { routeSelectComponents, type SelectComponentsInput } from "./app/commands/dispatch/componentSelection";
-import { routeNativeSubdEdits, type NativeSubdEditsInput } from "./app/commands/dispatch/nativeSubdCommands";
-import { routeInteractiveEntry, type InteractiveEntryInput } from "./app/commands/dispatch/interactiveEntry";
-import { routePrimitives, type PrimitivesInput } from "./app/commands/dispatch/primitiveCommands";
-import { routeCurveSolids, type CurveSolidsInput } from "./app/commands/dispatch/curveSolidCommands";
-import { routeTransforms, type TransformsInput } from "./app/commands/dispatch/transformCommands";
-import { routeDocumentEdits, type DocumentEditsInput } from "./app/commands/dispatch/documentEdits";
-import { routeFileExchange, type FileExchangeInput } from "./app/commands/dispatch/exchangeCommands";
-import { routeSelection, type SelectionInput } from "./app/commands/dispatch/selectionCommands";
-import { routeSelectionFilters, type SelectionFiltersInput } from "./app/commands/dispatch/selectionFilters";
-import { routeMetadata, type MetadataInput } from "./app/commands/dispatch/metadataCommands";
-import { routeBlockInstances, type BlockInstancesInput } from "./app/commands/dispatch/blockCommands";
-import { routeConstructionPlanes, type ConstructionPlanesInput } from "./app/commands/dispatch/constructionPlaneCommands";
-import { routeAnalysis, type AnalysisInput } from "./app/commands/dispatch/analysisCommands";
-import { routeMeshRepair, type MeshRepairInput } from "./app/commands/dispatch/meshRepairCommands";
-import { routeViewTools, type ViewToolsInput } from "./app/commands/dispatch/viewToolCommands";
-import { routeDisplayAids, type DisplayAidsInput } from "./app/commands/dispatch/displayCommands";
-import { routeBlueprint, type BlueprintInput } from "./app/commands/dispatch/blueprintCommands";
+import { routeAngle,type AngleInput } from "./app/commands/dispatch/measurement";
+import { routeMeasurement,type MeasurementInput } from "./app/commands/dispatch/measurement";
+import { routeCanonicalDelete,type CanonicalDeleteInput } from "./app/commands/dispatch/canonicalGuards";
+import { routeExtrudeSurface,type ExtrudeSurfaceInput } from "./app/commands/dispatch/surfaceCommands";
+import { routeGuardedSubd,type GuardedSubdInput } from "./app/commands/dispatch/guardedSubd";
+import { routeCutMeshes,type CutMeshesInput } from "./app/commands/dispatch/cutMeshCommands";
+import { routeSelectComponents,type SelectComponentsInput } from "./app/commands/dispatch/componentSelection";
+import { routeNativeSubdEdits,type NativeSubdEditsInput } from "./app/commands/dispatch/nativeSubdCommands";
+import { routeInteractiveEntry,type InteractiveEntryInput } from "./app/commands/dispatch/interactiveEntry";
+import { routePrimitives,type PrimitivesInput } from "./app/commands/dispatch/primitiveCommands";
+import { routeCurveSolids,type CurveSolidsInput } from "./app/commands/dispatch/curveSolidCommands";
+import { routeTransforms,type TransformsInput } from "./app/commands/dispatch/transformCommands";
+import { routeDocumentEdits,type DocumentEditsInput } from "./app/commands/dispatch/documentEdits";
+import { routeFileExchange,type FileExchangeInput } from "./app/commands/dispatch/exchangeCommands";
+import { routeSelection,type SelectionInput } from "./app/commands/dispatch/selectionCommands";
+import { routeSelectionFilters,type SelectionFiltersInput } from "./app/commands/dispatch/selectionFilters";
+import { routeMetadata,type MetadataInput } from "./app/commands/dispatch/metadataCommands";
+import { routeBlockInstances,type BlockInstancesInput } from "./app/commands/dispatch/blockCommands";
+import { routeConstructionPlanes,type ConstructionPlanesInput } from "./app/commands/dispatch/constructionPlaneCommands";
+import { routeAnalysis,type AnalysisInput } from "./app/commands/dispatch/analysisCommands";
+import { routeMeshRepair,type MeshRepairInput } from "./app/commands/dispatch/meshRepairCommands";
+import { routeViewTools,type ViewToolsInput } from "./app/commands/dispatch/viewToolCommands";
+import { routeDisplayAids,type DisplayAidsInput } from "./app/commands/dispatch/displayCommands";
+import { routeBlueprint,type BlueprintInput } from "./app/commands/dispatch/blueprintCommands";
 import { NEXT_COMMAND } from "./app/commands/dispatch/routeResult";
 import { useExactWorkbenchV2 } from "./app/useExactWorkbenchV2";
-import { dispatchWorkbenchPointV2, useExactPointToolsV2, workbenchOwnsPointSessionV2 } from "./app/useExactPointToolsV2";
+import { dispatchWorkbenchPointV2,useExactPointToolsV2,workbenchOwnsPointSessionV2 } from "./app/useExactPointToolsV2";
 import { useGeometryArrival } from "./app/exchange/useGeometryArrival";
 import { useGrasshopperExchange } from "./app/exchange/useGrasshopperExchange";
 import { useCadFileRead } from "./app/exchange/useCadFileRead";
 import { useCadImportPublication } from "./app/exchange/useCadImportPublication";
 import { useDxfExport } from "./app/exchange/useDxfExport";
 import { useSketchUpExchange } from "./app/exchange/useSketchUpExchange";
-import { CadImportControls, ExchangeFilePickers } from "./app/exchange/CadImportControls";
+import { CadImportControls,ExchangeFilePickers } from "./app/exchange/CadImportControls";
 import type { CadImportState } from "./app/exchange/exchangePorts";
-import { extrudePlanarSurface, planarExtrusionDrawing, validatePlanarExtrusionSource } from "./core/geometry/extrudePlanarSurface";
-import {isModelCommandV2,needsFeatureArgsV2} from "./app/workbenchFeaturePickerV2";
+import { extrudePlanarSurface,validatePlanarExtrusionSource } from "./core/geometry/extrudePlanarSurface";
+import { needsFeatureArgsV2 } from "./app/workbenchFeaturePickerV2";
 
-import {parseWorkbenchExportV2,isWorkbenchExportV2,workbenchStepExportV2} from "./app/workbenchExportOptionsV2";
-import { exactDeleteTargetV2 } from "./app/exactInteractionSelectionV2";
+import { workbenchStepExportV2 } from "./app/workbenchExportOptionsV2";
 
 import type { ConfirmedExactNewV2 } from "./app/projectIngress";
-import {createExchangeExport} from "./app/projectExchangeExport";
-import { collectWorkspaceLayers, createLayerPanelActions, inspectWorkspaceLayers } from "./app/workspaceLayers";
-import {createProjectIngress} from "./app/projectIngress";
-import {approveStandaloneNewV2,createProjectReplace,createProjectSave,downloadProject} from "./app/projectPersistence";
+import { createExchangeExport } from "./app/projectExchangeExport";
+import { collectWorkspaceLayers,createLayerPanelActions,inspectWorkspaceLayers } from "./app/workspaceLayers";
+import { createProjectIngress } from "./app/projectIngress";
+import { createProjectReplace,createProjectSave,downloadProject } from "./app/projectPersistence";
 
-import {isExactSolidFeatureV2} from "./app/exactSolidFeatureV2";
-import type {ExactSolidOperationV2} from "./app/exactSolidPreviewToolV2";
+import { isExactSolidFeatureV2 } from "./app/exactSolidFeatureV2";
 
-import {Native3dmGraphPanelV2} from "./components/Native3dmGraphPanelV2";
-import {prepareExactAiActionV2,type AiExactBoxMetresV2} from "./ai/exactAiActionV2";
-import { isExactPrimitiveV2 } from "./app/exactPrimitiveV2";
-import { exactSaveBlockedByOwnerV2, executeExactAppCurveV2, exactFrameFromCPlaneV2, executeExactAppCommandV2, importExactAppStepV2, isExactToolbarArgumentCommandV2, armExactSketchPullV2 } from "./app/exactAppSessionV2"; import {isExplicitExactLineV2} from "./app/exactLineV2"; import {isExactSurfaceFeatureV2} from "./app/exactSurfacePickToolV2"; import {isExactCurveV2} from "./app/exactCurveV2"; import {importExactNative3dmV2} from "./app/exactNative3dmImportV2"; import {isExactCurveEditV2} from "./app/exactCurveEditV2";
+import { Native3dmGraphPanelV2 } from "./components/Native3dmGraphPanelV2";
+import { prepareExactAiActionV2,type AiExactBoxMetresV2 } from "./ai/exactAiActionV2";
+import { exactSaveBlockedByOwnerV2,importExactAppStepV2,isExactToolbarArgumentCommandV2,armExactSketchPullV2 } from "./app/exactAppSessionV2";
+import { isExactCurveV2 } from "./app/exactCurveV2";
+import { importExactNative3dmV2 } from "./app/exactNative3dmImportV2";
 import { type ColdKernelOpenV2 } from "./app/kernelSessionProjectHostV2";
 
 import { useGlobalKeyboard } from "./app/useGlobalKeyboard";
 import type { PackedMixedDxfReceipt } from "./cad/packedMixedDxfReceipt";
 import { createPackedViewportCadLeases } from "./viewport/packedCadViewportProof";
-import { prepareDrawingExtrusion, type CadDrawingBatch } from "./app/aiDrawingEvidence";
+import { prepareDrawingExtrusion,type CadDrawingBatch } from "./app/aiDrawingEvidence";
 import { readBrandPreference } from "./core/brandStorage";
 import {
-  NAMED_VIEWS_STORAGE_KEY,
-  loadNamedCPlanes,
-  saveNamedCPlanes,
-  meshIsClosed,
-  meshSignature,
-  boundsOfPoints,
-  mergeMeshList,
-  loadNamedViews,
-  makeCachedLoader,
-  cplaneForReference,
+NAMED_VIEWS_STORAGE_KEY,
+loadNamedCPlanes,
+saveNamedCPlanes,boundsOfPoints,loadNamedViews,
+makeCachedLoader,
+cplaneForReference
 } from "./app/appHelpers";
-import type { BlockDef, BlockInstance } from "./app/appHelpers";
 import type { PhysicalEdgePick } from "./viewport/marqueeSelect";
 import { stageCurrentLayerMove } from "./app/rhino/currentLayerMove";
 import { MAX_ELEVATION_MESHES } from "./ai/selectedElevation";
 import { openVisibilityCounts,openVisibilityHint } from "./app/openVisibilityHint";
-import { setLayerMask, trimLayerOwners } from "./app/layerMasks";
+import { setLayerMask,trimLayerOwners } from "./app/layerMasks";
 import { selectedRenderMeshes } from "./app/selectedRender";
-import { prepareSelectedMove, selectedMoveLabel } from "./app/selectedMoveReceipt";
-import { joinOpenLines, readPreselectedLineLength, singleExtrudeProfile, stageExplodedCurves } from "./app/rhino/ordinaryCurveEdits";
+import { prepareSelectedMove,selectedMoveLabel } from "./app/selectedMoveReceipt";
+import { singleExtrudeProfile } from "./app/rhino/ordinaryCurveEdits";
 import { copiedBlockPatch } from "./app/blockCopy";
-import { stageSeparateInsert } from "./app/memberInsert";
 import { stageBlockAppearance } from "./app/blockAppearance";
 import { stageBlockMoves } from "./app/blockMove";
 import { stageCurveBlockMoves } from "./app/curveBlockMove";
-import { stageBlockDeletion } from "./app/blockDeletion";
-import { removeDeletedGroupMembers } from "./app/groupDeletion";
-import { stageExactDelete } from "./app/rhino/exactDelete";
-import { planGlobalSelection, planLastSelection } from "./app/globalSelection";
 import { stageGroupGumballRelations } from "./app/groupGumballRelations";
 import { useGroupBlockController } from "./app/useGroupBlockController";
-import { useGroupEditGestures, groupInspectorSummary } from "./app/groupEditGestures";
+import { useGroupEditGestures,groupInspectorSummary } from "./app/groupEditGestures";
 import { useObjectClipboard } from "./app/useObjectClipboard";
 import { curveTransform } from "./app/curveAffine";
-import { stageOrdinaryDelete } from "./app/ordinaryDeleteGuard";
-import { sameCadSelection } from "./app/captureCadSelection";
 import { blockObjectAxis } from "./viewport/blockObjectAxis";
 import { guardBlockCopy } from "./app/guardBlockCopy";
 import { beginBlockBatch } from "./app/blockBatch";
 import { beginBlockGumball } from "./app/blockGumball";
 import { useSubDEdgeFilter } from "./app/useSubDEdgeFilter";
-import { useRevolveSubD, revolveFields } from "./rhino/useRevolveSubD";
+import { useRevolveSubD } from "./rhino/useRevolveSubD";
 import { pickChamferLine } from "./rhino/chamferCommand";
 import { applyCornerEdit } from "./rhino/cornerEdit";
 import { pickFilletLine } from "./rhino/filletCommand";
@@ -121,34 +116,39 @@ import { useKnifeStrip } from "./rhino/useKnifeStrip";
 import { useMatchSubD } from "./rhino/useMatchSubD";
 import { beginCell } from "./rhino/unitCell";
 import { standaloneTargets } from "./app/standaloneTargets";
-import { createOrdinaryScaleGuard, type OrdinaryScaleState } from "./app/ordinaryScaleTicket";
-import { explicitArrayComplete, rectangularArrayOffsets } from "./rhino/rectangularArray";
-import { stageArrayOffsets, stageLegacyArray } from "./app/legacyArray";
+import { createOrdinaryScaleGuard,type OrdinaryScaleState } from "./app/ordinaryScaleTicket";
+import { rectangularArrayOffsets } from "./rhino/rectangularArray";
+import { stageArrayOffsets,stageLegacyArray } from "./app/legacyArray";
 import { canMeasureVolume } from "./core/meshVolumeGate";
 import { hasClosedSubDCage } from "./app/subDClosure";
 import { copiedArchProps } from "./app/copiedArchProps";
 import { stageAffineSubDCages } from "./app/affineSubDCages";
 import { useLoftSubD } from "./rhino/useLoftSubD";
-import { ChunkSuspense as Suspense, endColdStart } from "./app/chunkRecovery";
-import { startDefaultKernelRead, type DefaultKernelCommand } from "./app/defaultKernelRead";
-import { prepareWaveLAndR8Route } from "./app/waveLAndR8Route";
-import { workspaceMetadataCommand } from "./app/workspaceMetadataGate";
-import {type ColdKernelOpen, retireColdKernel} from "./app/coldKernelOpen";
-import { lazy, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
-import type { ChangeEvent, CSSProperties, PointerEvent as ReactPointerEvent } from "react";
+import { ChunkSuspense as Suspense,endColdStart } from "./app/chunkRecovery";
+import { startDefaultKernelRead,type DefaultKernelCommand } from "./app/defaultKernelRead";
+import { type ColdKernelOpen,retireColdKernel } from "./app/coldKernelOpen";
+import { lazy,useCallback,useEffect,useLayoutEffect,useMemo,useRef,useState,useSyncExternalStore } from "react";
+import type { CSSProperties,PointerEvent as ReactPointerEvent } from "react";
 import {
-  Activity,
-  AlertTriangle,
-  CheckCircle2,
-  ChevronLeft,
-  ChevronRight,
-  GripVertical,
-  Keyboard,
-  Layers,
+Activity,
+AlertTriangle,
+CheckCircle2,
+ChevronLeft,
+ChevronRight,
+GripVertical,
+Keyboard,
+Layers,
 
-  SlidersHorizontal,
-  Timer,
+SlidersHorizontal,
+Timer,
 } from "lucide-react";
+import { stopViewportToolKeys } from "./components/stopViewportToolKeys";
+import { useProfileTools,useProfileMaterials,useProfilePushPull,useProfileSubDPicking } from "./app/useProfileTools";
+import { NO_SKETCHUP_MATERIAL_IDS,useSketchUpMaterialView } from "./app/useSketchUpMaterialView";
+import { armLocalComponent,armLocalComponentCreation,localComponentChoice,type LocalComponentCreationScope,type LocalComponentWorkspace } from "./app/localComponentPlacement";
+import type { LocalComponentMenu } from "./components/sketchUpTools/SketchupLocalComponents";
+import type { SketchUpWorkbenchTrayProps } from "./components/sketchUpTray/SketchUpWorkbenchTray";
+import type { SelectionFilterState } from "./components/SelectionFilterBar";
 /* Q-8B: keep index-*.js < 700 kB — the 3D viewport (and its Three.js scene
    code) is its own lazy chunk instead of weighing down the entry chunk. */
 declare const __CANONICAL_KERNEL__:boolean;
@@ -157,148 +157,112 @@ declare const __CANONICAL_KERNEL__:boolean;
 const BlueprintCanvas = lazy(() => import("./components/BlueprintCanvas"));
 /* Q-13B: Rhino 9 floating Selection Filter dock (own lazy chunk). */
 const SelectionFilterBar = lazy(() => import("./components/SelectionFilterBar"));
-import { stopViewportToolKeys } from "./components/stopViewportToolKeys";
-import { useProfileTools, useProfileMaterials, useProfilePushPull, useProfileSubDPicking } from "./app/useProfileTools";
-import { NO_SKETCHUP_MATERIAL_IDS, useSketchUpMaterialView } from "./app/useSketchUpMaterialView";
-import { armLocalComponent, armLocalComponentCreation, localComponentChoice, type LocalComponentCreationScope, type LocalComponentWorkspace } from "./app/localComponentPlacement";
-import type { LocalComponentMenu } from "./components/sketchUpTools/SketchupLocalComponents";
-import type { SketchUpWorkbenchTrayProps } from "./components/sketchUpTray/SketchUpWorkbenchTray";
 const SketchUpWorkbenchTray = lazy(() => import("./components/sketchUpTray/SketchUpWorkbenchTray"));
-import type { SelectionFilterState } from "./components/SelectionFilterBar";
 /* Q-23B: type-only — the runtime Grasshopper importer stays lazy
    (dynamic import in importGrasshopperFile) out of the entry chunk. */
 import type { BlueprintCommentGroup } from "./components/BlueprintCanvas";
-/* Q-20B: Rhino 9 floating Sun & Shadow Study panel (own lazy chunk, so
-   SunStudyPanel-*.js splits out of the entry bundle). The pure solar
-   engine in rhino/sunStudy is tiny and dependency-free, so App imports
-   it statically for the live render sync. */
-const SunStudyPanel = lazy(() => import("./components/SunStudyPanel"));
 import {
-  DEFAULT_SUN_STUDY_STATE,
-  computeSolarPosition,
-  createSunStudyState,
-  formatSolarTime,
+DEFAULT_SUN_STUDY_STATE,
+computeSolarPosition,
+createSunStudyState,
+formatSolarTime,
 } from "./rhino/sunStudy";
 import type { SunStudyState } from "./rhino/sunStudy";
 import { flushSync } from "react-dom";
 import CommandBar from "./components/CommandBar";
-import { validSketchLockPreview, type SketchAxisLock } from "./viewport/sketchAxis";
-import { createSketchMoveDirection, isSketchMoveDirectionStep } from "./app/rhino/sketchMoveDirection";
+import { type SketchAxisLock } from "./viewport/sketchAxis";
+import { createSketchMoveDirection } from "./app/rhino/sketchMoveDirection";
 import { canSketchPullReplace } from "./viewport/sketchKeys";
 import type { ActivePromptState } from "./components/CommandBar";
-import { contextTargetCommands, planContextTarget, type ContextPlan } from "./viewport/contextTarget";
+import { contextTargetCommands,planContextTarget,type ContextPlan } from "./viewport/contextTarget";
 import type { FrontHit } from "./viewport/frontContextHit";
 import type { ViewportContextPosition } from "./viewport/viewportContext";
-const ViewportContextMenu = lazy(() => import("./components/ViewportContextMenu"));
-const MiddleMousePopup = lazy(() => import("./components/MiddleMousePopup"));
-import { RhinoLeftSidebar, RhinoTopToolbar } from "./components/RhinoToolbars";
+import { RhinoLeftSidebar,RhinoTopToolbar } from "./components/RhinoToolbars";
 import type { RibbonTabId } from "./components/RhinoToolbars";
-import { SUPER_LINE, resolveSketchCommandInput } from "./rhino/sketchSuperLine";
-const SketchupToolStrip = lazy(() => import("./components/SketchupToolStrip").then((m) => ({ default: m.SketchupToolStrip })));
+import { SUPER_LINE } from "./rhino/sketchSuperLine";
 import RhinoStatusBar from "./components/RhinoStatusBar";
-const SketchupTopToolbar = lazy(() => import("./components/SketchupChrome").then((m) => ({ default: m.SketchupTopToolbar })));
-const SketchupStatus = lazy(() => import("./components/SketchupChrome").then((m) => ({ default: m.SketchupStatus })));
-const KineticTimeline = lazy(() => import("./components/KineticTimeline"));
 import { WorkspaceMenu } from "./app/WorkspaceMenu";
 import { SkipToStandard } from "./components/SkipToStandard";
 import { planarMeshNormal } from "./viewport/gumball";
 import type { SurfaceExtrudeHost } from "./viewport/surfaceExtrude";
 import {
-  WORLD_FRONT_CPLANE,
-  WORLD_RIGHT_CPLANE,
-  WORLD_TOP_CPLANE,
-  cplaneFromNormal,
-  cplaneFromPoints,
-  normalizeCPlane,
-  sameCPlane,
+WORLD_TOP_CPLANE
 } from "./viewport/cplane";
 import type { CPlaneState } from "./viewport/cplane";
-const NamedViewsPopover = lazy(() => import("./components/NamedViewsPopover"));
 import { DeferredPanel } from "./components/DeferredPanel";
-const TomoAIPanel = lazy(() => import("./components/TomoAIPanel"));
 import type { TomoAIPromptSignal } from "./components/TomoAIPanel";
 import { createImportedDrawingSheetSession } from "./ai/importedDrawingSheetSession";
 import type { NamedViewBookmark } from "./components/NamedViewsPopover";
+/* Q-20B: Rhino 9 floating Sun & Shadow Study panel (own lazy chunk, so
+   SunStudyPanel-*.js splits out of the entry bundle). The pure solar
+   engine in rhino/sunStudy is tiny and dependency-free, so App imports
+   it statically for the live render sync. */
+const SunStudyPanel = lazy(() => import("./components/SunStudyPanel"));
+const ViewportContextMenu = lazy(() => import("./components/ViewportContextMenu"));
+const MiddleMousePopup = lazy(() => import("./components/MiddleMousePopup"));
+const SketchupToolStrip = lazy(() => import("./components/SketchupToolStrip").then((m) => ({ default: m.SketchupToolStrip })));
+const SketchupTopToolbar = lazy(() => import("./components/SketchupChrome").then((m) => ({ default: m.SketchupTopToolbar })));
+const SketchupStatus = lazy(() => import("./components/SketchupChrome").then((m) => ({ default: m.SketchupStatus })));
+const KineticTimeline = lazy(() => import("./components/KineticTimeline"));
+const NamedViewsPopover = lazy(() => import("./components/NamedViewsPopover"));
+const TomoAIPanel = lazy(() => import("./components/TomoAIPanel"));
 const LayoutSheetView = lazy(() => import("./components/LayoutSheetView"));
 /* Q-25B/Q-25: Make2D/Contour/Section/Silhouette engines are lazy-loaded
    via the cached dynamic import of ./viewport/lazyViewportOps inside
    executeParsed. Only the erased type import remains static; the sync
    layout-sheet initializer value is inlined below (same values as
    defaultLayoutSheet) so App never statically imports drafting. */
-import type { DraftingAnnotation, LayoutSheet, Make2DView } from "./viewport/drafting";
+import type { DraftingAnnotation,LayoutSheet } from "./viewport/drafting";
+import { ExactArchInspector,ExactViewport3D } from "./app/ExactWorkbenchReadersV2";
+import { retainedExportNotice } from "./cad/retainedExportNotice";
+import type { ImportBounds } from "./cad/importArrival";
+import { mixedGroupPick } from "./rhino/mixedGroupPick";
+import { releaseLayerIsolation,stageLayerIsolation,type LayerIsolationState } from "./cad/layerIsolation";
+import {
+DEFAULT_ARCH_LEVELS,
+DEFAULT_RHINO_OPTIONS,
+defaultArchProps,
+deleteSubObjectFaceLocal,
+insetFaceLocal,resizeMeshToDimensions
+} from "./rhino/arch";
+import { useWallCutPreference,wallCutPreference } from "./rhino/wallCutPreference";
+import { isCurrentViewportGesture,subscribeViewportInteractionTransition,useViewportInteractionProfile,viewportInteractionGeneration,viewportInteractionProfile } from "./rhino/interactionPreference";
+import { retireWorkspaceInteractionDraft } from "./rhino/workspaceInteractionDraft";
+import { superLineFaceSplitPreference,useSuperLineFaceSplitPreference } from "./rhino/superLineFaceSplitPreference";
+import {
+computeMeshStats,extrudeCurveLocal,
+getCatalog,
+isTauriRuntime,transformMeshLocal
+} from "./api/bridge";
+import { sketchPullOwner } from "./app/rhino/faceEditOwner";
+import { EMPTY_WALL_OBSTACLES,type WallScope } from "./app/rhino/wallHole";
+import { legacyExactAuthoringNotice,useWallPreview } from "./app/rhino/useWallPreview";
+import { makeRectangleSurface } from "./core/geometry/rectangleSurface";
+import { makeCircleSurface } from "./core/geometry/circleSurface";
+import { createSketchRectangleRegionStore } from "./app/rhino/sketchRectangleRegionStore";
+import { createSketchRectanglePicker } from "./app/rhino/sketchRectanglePicker";
+import { createSketchRectangleDividerEditor } from "./app/sketchRectangleDividerEdit";
+import { beginFaceCopy,captureFacePick,editableFaceSource } from "./app/rhino/pushPullEdit";
+import { armSketchPushPull } from "./app/rhino/sketchPushPull";
+import { applySuperLineOutcome } from "./app/profileSuperLine";
+import type { SuperLineEdgeReceipt } from "./app/rhino/superLineSplit";
+import type { SketchPullHost } from "./viewport/sketchPullInput";
+import { isRectanglePencilRimHit } from "./viewport/rectanglePencilRim";
+import { formatMeasurement } from "./core/measurement";
 
 // Settings must remain accessible after an open tab outlives a deployment.
 const RhinoOptionsModal = lazy(() => import("./components/RhinoOptionsModal"));
-import { ExactArchInspector, ExactViewport3D } from "./app/ExactWorkbenchReadersV2";
 const RhinoLayerPanel = lazy(() =>
   import("./components/RhinoLayerPanel").then((m) => ({ default: m.RhinoLayerPanel })),
 );
 /* Q-24B: Plug-in Manager modal is LAZY-LOADED so it and the plug-in
    engines stay out of the entry chunk (index-*.js < 700 kB). */
 const PluginManagerModal = lazy(() => import("./components/PluginManagerModal"));
-import { retainedExportNotice } from "./cad/retainedExportNotice";
-import type { ImportBounds } from "./cad/importArrival";
-import { mixedGroupPick } from "./rhino/mixedGroupPick";
-import { releaseLayerIsolation, stageLayerIsolation, type LayerIsolationState } from "./cad/layerIsolation";
-import {
-  DEFAULT_ARCH_LEVELS,
-  DEFAULT_RHINO_OPTIONS,
-  defaultArchProps,
-  deleteSubObjectFaceLocal,
-  insetFaceLocal,
-  pushPullFaceLocal,
-  resizeMeshToDimensions,
-} from "./rhino/arch";
-import { useWallCutPreference, wallCutPreference } from "./rhino/wallCutPreference";
-import { isCurrentViewportGesture, subscribeViewportInteractionTransition, useViewportInteractionProfile, viewportInteractionGeneration, viewportInteractionProfile } from "./rhino/interactionPreference";
-import { retireWorkspaceInteractionDraft } from "./rhino/workspaceInteractionDraft";
-import { superLineFaceSplitPreference, useSuperLineFaceSplitPreference } from "./rhino/superLineFaceSplitPreference";
-import {
-  computeMeshStats,
-  createCurvePrimitive,
-  createPrimitiveMesh,
-  extrudeCurveLocal,
-  getCatalog,
-  isTauriRuntime,
-  pipeCurveLocal,
-  transformMeshLocal,
-} from "./api/bridge";
-import { applySelectionFilterCommand, parseRhinoMacro } from "./rhino/macroRunner";
-import { isExactJsonCommandDraft } from "./rhino/commandInputSanitize";
-import {
-  executeGapFillR67CommandLazy,
-  executeGapFillR68CommandLazy,
-  executeWorkflowCommandR69Lazy,
-  executeGapFillR610CommandLazy,
-  executeGapFillR611CommandLazy,
-  executeGapFillR92CommandLazy,
-  isGapFillPackLoaded,
-} from "./rhino/lazyGapFillLoader";
-import { isR610Command } from "./rhino/r610Names";
-import { captureMeshTargets } from "./app/rhino/meshTargets";
-import { mixedSelName } from "./app/rhino/mixedSelName";
-import { runExactWorldFront } from "./app/rhino/exactWorldFront";
-import { rhinoFaceEditOwner, sketchPullOwner } from "./app/rhino/faceEditOwner";
-import { EMPTY_WALL_OBSTACLES, type WallScope } from "./app/rhino/wallHole";
-import { legacyExactAuthoringNotice, useWallPreview } from "./app/rhino/useWallPreview";
-import { lockFacePlane } from "./rhino/facePlane";
-import { makeRectangleSurface } from "./core/geometry/rectangleSurface";
-import { makeCircleSurface } from "./core/geometry/circleSurface";
-import { createSketchRectangleRegionStore } from "./app/rhino/sketchRectangleRegionStore";
-import { createSketchRectanglePicker } from "./app/rhino/sketchRectanglePicker";
-import { createSketchRectangleDividerEditor } from "./app/sketchRectangleDividerEdit";
-import { beginFaceCopy, captureFacePick, editableFaceSource } from "./app/rhino/pushPullEdit";
-import { armSketchPushPull } from "./app/rhino/sketchPushPull";
-import { applySuperLineOutcome } from "./app/profileSuperLine";
-import type { SuperLineEdgeReceipt } from "./app/rhino/superLineSplit";
-import type { SketchPullHost } from "./viewport/sketchPullInput";
-import {isRectanglePencilRimHit} from "./viewport/rectanglePencilRim";
-import { formatCoordinateTriple, formatMeasurement, parseModelLength } from "./core/measurement";
 /* Q-21B: type-only import (erased at build) — the runtime layer-state
    manager is lazy-loaded via dynamic import() below. */
-import type { LayerStateEntry, SavedLayerState } from "./rhino/layerStates";
-import { DocumentStore, type DocumentUndoScope } from "./app/documentStore";
-import { createOpenGate, rustProjectProtected } from "./app/projectOpen";
+import type { LayerStateEntry,SavedLayerState } from "./rhino/layerStates";
+import { DocumentStore,type DocumentUndoScope } from "./app/documentStore";
+import { createOpenGate,rustProjectProtected } from "./app/projectOpen";
 /* Q-16B: type-only import (erased at build) — the runtime serializer is
    lazy-loaded via dynamic import() below so the entry chunk stays small. */
 import type { Tomo3DCommentGroup } from "./core/projectIO";
@@ -318,133 +282,98 @@ import type { ClippingSectionState } from "./viewport/rhino8";
    Only the erased type import remains static; the sync overlay
    initializer value is inlined below (same values as
    DEFAULT_ANALYSIS_OVERLAYS) so App never statically imports it. */
-import type { AnalysisOverlayState, MeshEditResult } from "./viewport/analysisModes";
+import type { AnalysisOverlayState } from "./viewport/analysisModes";
 import { createSceneLight } from "./viewport/lights";
-import type { SceneLight, SceneLightKind } from "./viewport/lights";
-import { loadGraphicsQuality, resolveEffectiveUiScale } from "./viewport/graphicsQuality";
+import type { SceneLight } from "./viewport/lights";
+import { loadGraphicsQuality,resolveEffectiveUiScale } from "./viewport/graphicsQuality";
 import type { UvMappingMode } from "./viewport/uvMapping";
 import {
-  DEFAULT_MMB_COMMANDS,
-  RHINO_COMMAND_CATALOG,
-  formatCommandOptions,
-  findCommandSpec,
-  resolveCommandInput,
-  suggestCommands,
+DEFAULT_MMB_COMMANDS,
+RHINO_COMMAND_CATALOG,
+formatCommandOptions,resolveCommandInput
 } from "./rhino/commands";
-import type { ParsedCommand, RhinoCommandSpec } from "./rhino/commands";
+import type { ParsedCommand } from "./rhino/commands";
 import {
-  computeDimmedIdsForEditMode,
-  expandSelectionForGroupsAndBlocks,
-  labelForEditContext,
-  syncBlockSiblingsDelta,
+computeDimmedIdsForEditMode,
+expandSelectionForGroupsAndBlocks,
+labelForEditContext,
+syncBlockSiblingsDelta,
 } from "./rhino/groupEdit";
 import {
-  applyInteractivePoint,
-  applyInteractiveTextInput,
-  componentScale1D,
-  computeInteractivePreview,
-  finishInteractiveSession,
-  isInteractiveViewportCommand,
-  scaleMeshAlongAxis,
-  scaleCurveAlongAxis,
-  shouldCommitDefaultOnEmptyEnter,
-  startInteractiveSession,
-  resetSketchPencilStroke,
-  updateInteractiveSelection,
-  validRhinoLineLength,
+applyInteractivePoint,componentScale1D,
+computeInteractivePreview,
+finishInteractiveSession,scaleMeshAlongAxis,
+scaleCurveAlongAxis,
+shouldCommitDefaultOnEmptyEnter,
+startInteractiveSession,
+resetSketchPencilStroke,
+updateInteractiveSelection
 } from "./rhino/interactive";
-import { parsePolarAxis, polarCenter } from "./rhino/polarAxis";
 import { polarTransforms } from "./rhino/polarCopies";
 import type { SessionStepOutcome } from "./rhino/interactive";
 import { interactiveAffine } from "./rhino/interactiveAffine";
-import { includesCurveTargets, editCurves, unsupportedScale2D } from "./rhino/translateCurves";
+import { includesCurveTargets,editCurves,unsupportedScale2D } from "./rhino/translateCurves";
 import { surfaceExtrusionArgs } from "./rhino/surfaceExtrusionArgs";
-import { createPushPullTextIntent, readPushPullInput } from "./app/rhino/pushPullInput";
-import { whatCurveLabel } from "./rhino/circularSamples";
-import { planPropertyScope } from "./app/rhino/propertyScope";
-import { distanceReport, explicitDistance } from "./rhino/distanceExplicit";
-import { explicitScaleRotate, scaleRotateUsage } from "./rhino/explicitScaleRotate";
-import { explicitTwist, twistUsage } from "./rhino/explicitTwist";
-import { insetRatio } from "./rhino/insetRatio";
-import { explicitScale1D } from "./rhino/scale1dExplicit";
 import { t } from "./i18n";
 import type { AppLanguage } from "./i18n";
 import type {
-  ArchLevelDef,
-  ArchObjectProps,
-  BlueprintGraph,
-  CameraPreset,
-  CommandLogEntry,
-  CurveData,
-  DisplayMode,
-  EvaluationResult,
-  GumballMode,
-  GumballTransformDelta,
-  InteractiveSessionState,
-  OsnapFilters,
-  PencilSurfaceRimHit,
-  NodeSpec,
-  PinValue,
-  RhinoOptionsState,
-  SubObjectSelection,
-  SubObjectKind,
-  TriMeshData,
-  Vec3,
-  ViewportLayout,
+ArchLevelDef,
+ArchObjectProps,
+BlueprintGraph,
+CameraPreset,
+CommandLogEntry,
+CurveData,
+DisplayMode,
+EvaluationResult,
+GumballMode,
+GumballTransformDelta,
+InteractiveSessionState,
+OsnapFilters,
+PencilSurfaceRimHit,
+NodeSpec,
+PinValue,
+RhinoOptionsState,
+SubObjectSelection,TriMeshData,
+Vec3,
+ViewportLayout
 } from "./types/blueprint";
 import { DEFAULT_OSNAP_FILTERS } from "./types/blueprint";
 
 import type {
-  AidKey,
-  CurveTransformOptions,
-  DockTab,
-  DocSnapshot,
-  KeyboardActions,
-  LayoutMode,
-  LayerState,
-  ModelState,
-  Pt,
+AidKey,
+CurveTransformOptions,
+DockTab,
+DocSnapshot,
+KeyboardActions,
+LayoutMode,
+LayerState,
+ModelState,
+Pt,
 } from "./app/types";
-import { readLayoutPreference, rememberLayoutPreference } from "./app/layoutPreference";
-import { createWorkspaceLayoutLink, finishWorkspaceSplitter, workspaceSplitterRatioAt, type WorkspaceSplitterPress } from "./app/workspaceLayoutLink";
+import { readLayoutPreference,rememberLayoutPreference } from "./app/layoutPreference";
+import { createWorkspaceLayoutLink,finishWorkspaceSplitter,workspaceSplitterRatioAt,type WorkspaceSplitterPress } from "./app/workspaceLayoutLink";
 import {
-  BOOLEAN_OPS,
-  CAMERA_BY_COMMAND,
-  CURVE_KINDS,
-  DEFAULT_AIDS,
-  DEFAULT_LAYERS,
-  DISPLAY_BY_COMMAND,
-  EMPTY_GRAPH,
-  LAYER_PALETTE,
-  MESH_COLORS,
-  PRIMITIVE_KINDS,
+DEFAULT_AIDS,
+DEFAULT_LAYERS,EMPTY_GRAPH,
+LAYER_PALETTE,
+MESH_COLORS
 } from "./app/constants";
-import { copyTranslationUsage, explicitCopyTranslation, explicitMoveTranslation, moveTranslationUsage } from "./rhino/namedTranslation";
 import {
-  clone,
-  collectArgPoints,
-  findOptString,
-  fmt2,
-  fmtVec,
-  loftCurvesLocal,
-  parseNumOpt,
-  parseVecOpt,
-  revolveCurveMeshLocal,
-  rgbCss,
-  uid,
+clone,findOptString,
+fmt2,
+fmtVec,rgbCss,
+uid
 } from "./app/sceneHelpers";
 import { updateMeshIds } from "./viewport/selectionGesture";
 import { blockMemberIndex } from "./core/projectRelations";
 import { draftingVisibleGeometry } from "./app/draftingVisibility";
-import { dxfExportIssue, selectedOption } from "./app/dxfScope";
-import { hasNativeFillOptions, isNativeSubDEdit, isSoftCreaseEdit, stageNativeSubDEdit } from "./app/nativeSubDEdit";
-const ShortcutsPanel = lazy(() => import("./app/ShortcutsPanel"));
-const WorkspaceShortcutsDialog = lazy(() => import("./app/WorkspaceShortcutsDialog"));
 import { fillCurveSlot } from "./core/blueprint/fillCurveSlot";
-import {prepareExactBlueprintBakeV2,resolveExactBlueprintBakeTargetV2} from "./core/blueprint/exactBlueprintBakeV2";
+import { prepareExactBlueprintBakeV2,resolveExactBlueprintBakeTargetV2 } from "./core/blueprint/exactBlueprintBakeV2";
 import { useBlueprintRuntime } from "./app/useBlueprintRuntime";
 import { useRhinoOptions } from "./app/useRhinoOptions";
 import { createModelOptionsRef,optionsWithModelUnits,prepareModelOptionsUiChange } from "./app/modelUnits";
+const ShortcutsPanel = lazy(() => import("./app/ShortcutsPanel"));
+const WorkspaceShortcutsDialog = lazy(() => import("./app/WorkspaceShortcutsDialog"));
 
 /* ------------------------------------------------------------------ */
 /* NamedView camera bookmarks (Rhino 9 `NamedView`)                    */
@@ -3744,628 +3673,192 @@ export default function App() {
   }, input);
 
   /* ---------------- command execution ---------------- */
-  const executeParsedBody = useCallback(
-    async (parsed: ParsedCommand, pending?: PendingExplicitEdit, ownsAiSession?: () => boolean): Promise<void> => {
-      if (ownsAiSession?.() === false) return;
-      const spec: RhinoCommandSpec = parsed.spec;
-      const name = spec.name;
-      {
-        const response = angleCommand({ parsed, name });
-        if (response !== NEXT_COMMAND) return response;
-      }
-      const toolGeneration=viewportInteractionGeneration();
-      const commandLayout = bindDocumentLayout(documentStore.session);
-      {
-        const response = measurementCommand({ parsed, name });
-        if (response !== NEXT_COMMAND) return response;
-      }
-      const pendingEditCurrent = () => !pending || (!pending.cancelled && pending.session === documentStore.session);
-      // Read live document references only for commands that replace mesh inputs.
-      // Selection-only compatibility commands bypass commit (no Undo).
-      // Invalidate the component owner synchronously, even on empty selection.
-      const clearCommandFace = () => {
-        if (!subObjectRef.current) return;
-        subObjectRef.current = null;
-        setSubObjectSelection(null);
-        pickedFace.current = undefined;
-      };
-      const selectCommandMeshes = (ids: string[]) => {
-        clearCommandFace();
-        selectedMeshIdsRef.current = ids;
-        setSelectedMeshIds(ids);
-      };
-      const selectCommandCurves = (ids: string[]) => {
-        clearCommandFace();
-        selectedCurveIdsRef.current = ids;
-        setSelectedCurveIds(ids);
-      };
-      const readMeshScope = () => ({
-        session:documentStore.session, revision:documentStore.revision,
-        selectedMeshIds:selectedMeshIdsRef.current, sceneMeshes:sceneMeshesRef.current,
-        layers:layersRef.current, activeLayer:activeLayerRef.current, archPropsMap:archPropsMapRef.current,
-        mixed:Boolean(groupEditCtxRef.current || selectedCurveIdsRef.current.length || subObjectRef.current ||
-          nativeSubDSelectionRef.current.length || selectedLightIdRef.current || selectedAnnotationIdRef.current ||
-          selectedClippingSectionIdRef.current || interactiveSessionRef.current),
-        blocked:new Set([...hiddenMeshIdsRef.current,...deletedMeshIdsRef.current,...lockedMeshIdsRef.current,
-          ...(name==="MoveSubDGuarded" || name==="CheckSubDCurtain" ? [] : subdCagesRef.current.keys())]),
-        groups:groupsRef.current, instances:blockInstancesRef.current,
-        history:historyLinksRef.current, previews:resultRef.current?.meshes ?? [],
-      });
-      // Exact deletions must never fall through to mesh tombstones, face
-      // editing or the legacy light/annotation Delete paths.
-      {
-        const response = canonicalDeleteCommand({ ownsAiSession, pending, parsed, name, pendingEditCurrent, readMeshScope });
-        if (response !== NEXT_COMMAND) return response;
-      }
-      const faceRegistry = exactRegistry.current;
-      const rhinoPushPull = name === "PushPull" && viewportInteractionProfile() === "rhino";
-      const faceRoute = rhinoPushPull ? rhinoFaceEditOwner(subObjectRef.current, faceRegistry) : undefined;
-      const ordinaryMixedPushPull = faceRoute === "ordinary" && faceRegistry?.scope === "mixed";
-      if (faceRoute === "no-face" && faceRegistry?.projectBodies().canonicalBodies?.length) {
-        const zh = rhinoOptionsRef.current.appearance.language === "zh-CN";
-        log("info", zh ? "PushPull：请先用 Ctrl+Shift 选中可见、未锁定的面。" :
-          "PushPull: Ctrl+Shift-click a visible, unlocked face first.");
-        return;
-      }
-      if (faceRoute === "canonical") {
-        log("info", "Legacy exact solids are read-only. Use PushPull in a v2 exact document.");
-        return;
-      }
-      if (!ordinaryMixedPushPull && !(name==="SelName" && faceRegistry?.scope==="mixed") && exactRegistry.current && !/^(Undo|Redo|Save|SaveAs|Open|What|Volume|Area|Top|Front|Right|CPlaneWorldFront|Perspective|ZoomExtents|Zoom|SelAll|SelNone|Lock|Unlock|UnlockAll|Hide|Show|ExportSKP)$/i.test(name)) {
-        log("error", name === "ExportSTEP" ? exactStepIssue : "Exact solids: use ExactResize on a picked face; mesh commands disabled.");
-        return;
-      }
-      const capturePackValidity = () => {
-        const refs = [graphRef, sceneMeshesRef, sceneCurvesRef, selectedMeshIdsRef, selectedCurveIdsRef,
-          layersRef, activeLayerRef, hiddenMeshIdsRef, hiddenCurveIdsRef, lockedMeshIdsRef, lockedCurveIdsRef,
-          selectedAnnotationIdRef, referenceEpochRef];
-        const marker = documentStore.marker;
-        const snapshot = refs.map(ref => ref.current);
-        return () => documentStore.marker === marker && refs.every((ref, i) => ref.current === snapshot[i]);
-      };
-      // Capture before other asynchronous dispatchers run. A superseded cold
-      // command must not edit a later selection or resume a stale macro.
-      const captureColdR610 = (additionalCheck?:()=>boolean) => {
-        const current = capturePackValidity();
-        const intent = coldIntent.current;
-        return () => {
-          if (current() && coldIntent.current === intent && lastNonEnterCommandRef.current === parsed &&
-              (!additionalCheck || additionalCheck())) return true;
-          intent.stopped = true;
-          return false;
-        };
-      };
-      let validR610 = !isGapFillPackLoaded("r610") && isR610Command(name) ? captureColdR610() : undefined;
-      if (name === "Rebuild") {
-        const session = documentStore.session, revision = documentStore.revision;
-        const selection = selectedCurveIdsRef.current;
-        const id = selection.length === 1 ? selection[0] : undefined;
-        const target = id ? sceneCurvesRef.current.find(curve=>curve.id===id) : undefined;
-        const standalone = () => !groupEditCtxRef.current && (!id ||
-          (!groupsRef.current.some(group=>group.ids.includes(id)) &&
-           !blockInstancesRef.current.some(block=>block.objectIds.includes(id))));
-        if (!standalone()) {
-          const zh = rhinoOptionsRef.current.appearance.language === "zh-CN";
-          log("error",zh ? "Rebuild：仅支持独立、可编辑的折线。几何未改动。"
-            : "Rebuild: select a standalone editable polyline. No geometry was changed.");
-          return;
-        }
-        // Even a warm R610 dispatch may yield before reaching this command.
-        validR610 = captureColdR610(() => documentStore.session===session && documentStore.revision===revision &&
-          selectedCurveIdsRef.current===selection && (!id || (selection.length===1 && selection[0]===id &&
-          sceneCurvesRef.current.find(curve=>curve.id===id)===target)) && standalone());
-      }
-      if (!/^(?:save|saveas)$/i.test(name)) softCreaseAbort.current?.abort();
-      if (name.toLowerCase() !== "enter") lastNonEnterCommandRef.current = parsed;
-      const pendingKind = chainRef.current?.kind ?? subDPostSelectKind;
-      if (chainRef.current && !/^(?:save|saveas)$/i.test(name)) {
-        if (name.toLowerCase()==="enter") { finishChain("accept"); return; }
-        finishChain("cancel");
-      }
-      if (!/^(?:save|saveas)$/i.test(name)) {
-        if (name.toLowerCase()==="enter" && advanceEdgeFilter()) return;
-        cancelEdgeFilter();
-      }
-      {
-        const response = extrudeSurfaceCommand({ ownsAiSession, parsed, spec, name, clearCommandFace, capturePackValidity, pendingKind });
-        if (response !== NEXT_COMMAND) return response;
-      }
-      {
-        const response = guardedSubdCommand({ parsed, name, readMeshScope });
-        if (response !== NEXT_COMMAND) return response;
-      }
-      {
-        const response = cutMeshesCommand({ parsed, name, readMeshScope });
-        if (response !== NEXT_COMMAND) return response;
-      }
-      {
-        const response = selectComponentsCommand({ parsed, name, pendingKind });
-        if (response !== NEXT_COMMAND) return response;
-      }
-      const options = parsed.options;
-      const num = (aliases: string[], fallback: number) => parseNumOpt(options, aliases, fallback);
-      const vec = (aliases: string[], fallback: Pt) => parseVecOpt(options, aliases, fallback);
-      const centerVec = (fallback: Pt = [0, 0, 0]) =>
-        vec(["Center", "Centre", "Point", "Base", "Origin"], fallback);
-
-      /* Q-25B: lazy SubD engine (cached dynamic import; see loadSubdModule). */
-      const {
-        bevelSubDFace,
-        cloneSubDCage,
-        createSubDBoxCage,
-        createSubDConeCage,
-        createSubDCylinderCage,
-        createCheckedSubDLoftCage,
-        createExactOpenSubDLoftCage,
-        createSubDSweep1Cage,
-        createMultiPipeCage,
-        createSubDPlaneCage,
-        createSubDSphereCage,
-        createSubDTorusCage,
-        Bevel: bevelSubDR7,
-        Bridge: bridgeSubDR7,
-        InsertEdge: insertSubDEdgeR7,
-        QuadRemesh: quadRemeshR7,
-        Reflect: reflectSubDR7,
-        RemoveCrease: removeCreaseR7,
-        Slide: slideSubDR7,
-        SoftTransform: softTransformR7,
-        SubDCrease: creaseSubDR7,
-        SubDDisplayToggle: toggleSubDDisplayR7,
-        ToSubD: toSubDR7,
-        extrudeSubDFace,
-        insetSubDFace,
-        reflectSubDCage,
-        subdCageToMesh,
-      } = await loadSubdModule();
-      if (ownsAiSession?.() === false) return;
-
-      {
-        const response = nativeSubdEditsCommand({ parsed, name, options, subdCageToMesh });
-        if (response !== NEXT_COMMAND) return response;
-      }
-      /* Q-25B/Q-25: lazy drafting / mesh-analysis / clipping engines (cached). */
-      const {
-        computeContourCurves,
-        computeMake2D,
-        computeSectionCurves,
-        computeSilhouetteCurves,
-        fillMeshHoles,
-        reduceMesh,
-        repairMesh,
-        unweldMesh,
-        weldMesh,
-      } = await loadLazyViewportOps();
-      if (ownsAiSession?.() === false) return;
-      if (!pendingEditCurrent() || ownsAiSession?.() === false) return;
-
-      /* ---- Q-16B: .tomo3d.json project Save / SaveAs / Open ----
-         Intercepted before every gap-fill pack (R6-11B also lists SaveAs)
-         so Save/SaveAs always write the correct project schema and Open always
-         opens the project picker. */
-      if (name === "Save" || name === "SaveAs" || name === "SaveProject" || name === "SaveACopy") {
-        const fileOpt = findOptString(options, ["File", "Filename", "Name", "Path"]);
-        await saveTomo3DProject(fileOpt || undefined);
-        return;
-      }
-      if (name === "Open" || name === "OpenProject") {
-        triggerOpenProject();
-        return;
-      }
-      /* Q-23B: ImportGH opens the Grasshopper picker (also intercepted in
-         executeRawSingle, since ImportGH is not a catalog entry). */
-      if (name === "ImportGH") {
-        triggerImportGh();
-        return;
-      }
-
-      /* ---- Q-18B: Live Selection Filter commands, handled in App BEFORE
-         every lazy gap-fill pack. Bare `SelectionFilter` toggles the
-         floating dock; the sub-object forms (Edges/Faces/Vertices/None)
-         update the live filter state (and PointsOn grips) and show the
-         dock — none of this may be delegated to a lazy pack that can
-         only log. ---- */
-      const selectionFilterResult = applySelectionFilterCommand(
-        selectionFilterRef.current,
-        name,
-        selectionFilterOpenRef.current,
-        parsed.rawArgs,
-      );
-      if (selectionFilterResult) {
-        selectionFilterRef.current = selectionFilterResult.filter;
-        setSelectionFilter(selectionFilterResult.filter);
-        selectionFilterOpenRef.current = selectionFilterResult.open;
-        setSelectionFilterOpen(selectionFilterResult.open);
-        if (selectionFilterResult.pointsOn !== null) setPointsOn(selectionFilterResult.pointsOn);
-        if (selectionFilterResult.kind === "Edges") setSubDSelectionMode("edge");
-        else if (selectionFilterResult.kind === "Faces") setSubDSelectionMode("face");
-        else if (selectionFilterResult.kind === "Vertices") setSubDSelectionMode("vertex");
-        else if (selectionFilterResult.kind === "None") setSubDSelectionMode("auto");
-        log("result", selectionFilterResult.message);
-        return;
-      }
-
-      /*---- Q-20B: Live Sun & Shadow Study commands, handled in App BEFORE
-         every lazy gap-fill pack. Bare `Sun`/`SunStudy` (catalog alias)
-         toggles the floating SunStudyPanel, `SunOn` opens + syncs it and
-         `SunOff` closes it — none of this may be delegated to a lazy pack
-         that can only log. ----*/
-      if (applySunStudyCommand(name)) {
-        return;
-      }
-
-      /*---- Q-21B: Rhino 9 Layer State Manager commands, handled in App
-         BEFORE every lazy gap-fill pack via dynamic import of
-         ./rhino/layerStates so the entry chunk stays small. ----*/
-      if (await handleLayerStateCommand(name, parsed.rawArgs, options)) {
-        return;
-      }
-
-      /*---- Q-24B: Plug-in Manager + MIT UNA / UCL Space Syntax official
-         plug-in commands, handled in App BEFORE every lazy gap-fill pack
-         via dynamic import of ./plugins/sdk, ./plugins/mitUnaPlugin and
-         ./plugins/uclSpaceSyntaxPlugin so the entry chunk stays small. ----*/
-      if (await handlePluginCommand(name, parsed.rawArgs, options)) {
-        return;
-      }
-
-      // Exact Boolean commands are handled before this legacy dispatcher.
-      if (BOOLEAN_OPS[name] || name === "BooleanSplit") {
-        log("info", rhinoOptionsRef.current.appearance.language === "zh-CN"
-          ? `${name}：请选择两个 Rust 精确实体。普通网格未修改。`
-          : `${name} requires two exact Rust solids. Meshes were not changed.`);
-        return;
-      }
-
-      /* ---- Wave R6-7B..R6-10B (extracted to ./app/commands/gapFillR6Commands) ---- */
-      {
-        const { executeGapFillR6Command } = await import("./app/commands/gapFillR6Commands");
-        if (
-          await executeGapFillR6Command(
-            {
-              actionsRef, activeLayerRef, aidsRef, allMeshesNow, analysisOverlaysRef, annotationsRef,
-              applyInteractiveOutcome, archPropsMapRef, arraySources, bakeTransformed, beginInteractiveSession,
-              cameraPresetRef, clipboardBlockLinksRef, clipboardRef, clippingPlaneRef, commandLayout, commit,
-              commitLinearArray, cplaneRef, deletedMeshIdsRef, displayModeRef, doRedo, doUndo, documentStore,
-              executeParsed, finishCreatedCurve, finishCreatedMesh, hiddenCurveIdsRef, hiddenMeshIdsRef,
-              historyLinksRef, hoverPointRef, lastCreatedIdsRef, lastCurveRef, lastExecutedRef,
-              lastNonEnterCommandRef, layersRef, layoutSheetRef, lockedCurveIdsRef, lockedMeshIdsRef, log,
-              mappingWidgetVisibleRef, parsed, planLayerMove, pushHistory, resolveSelected,
-              resolveSelectedCurve, resolveSelectedCurves, rhinoOptionsRef, sceneCurvesRef, sceneLightsRef,
-              sceneMeshesRef, selectCommandCurves, selectCommandMeshes, selectedCurveIdsRef,
-              selectedLightIdRef, selectedMeshIdsRef, setAids, setAnalysisOverlays, setAnnotations,
-              setCameraPreset, setCaptureSignal, setClippingPlane, setCplane, setDisplayMode,
-              setFitSelectedSignal, setFitSignal, setLastCommand, setMappingWidgetVisible, setOptionsOpen,
-              setOptionsSection, setOsnapFilters, setPointsOn, setRhinoOptions, setSceneLights,
-              setSelectedLightId, setStatus, setTurntable, setUvMappings, setViewportLayout,
-              startInteractiveSession, turntableRef, uniqueCurveName, uniqueMeshName,
-              updateInteractiveSelection, uvMappingsRef, validR610, viewportLayoutRef,
-            },
-            name,
-            parsed.rawArgs,
-            options,
-            parsed.hasExplicitArgs,
-          )
-        ) {
-          return;
-        }
-      }
-
-      const { lastSubDEntry, selectedSubDEntries, resolveSubDEntries, commitSubDEntries, createSubDObject, applyToSubD } = createSubdCommandOperations({
-    resultRef, sceneMeshesRef, hiddenMeshIdsRef, selectedMeshIdsRef, lastCreatedIdsRef, subdCagesRef,
-    log, pushHistory, commit, allMeshesNow, finishCreatedMesh, cloneSubDCage, subdCageToMesh,
+  const runGapBudgetR6Pack = createGapBudgetR6Pack(({ parsed, commandLayout, selectCommandMeshes, selectCommandCurves, validR610 }) => ({
+    actionsRef, activeLayerRef, aidsRef, allMeshesNow, analysisOverlaysRef, annotationsRef,
+    applyInteractiveOutcome, archPropsMapRef, arraySources, bakeTransformed, beginInteractiveSession,
+    cameraPresetRef, clipboardBlockLinksRef, clipboardRef, clippingPlaneRef, commandLayout, commit,
+    commitLinearArray, cplaneRef, deletedMeshIdsRef, displayModeRef, doRedo, doUndo, documentStore,
+    executeParsed, finishCreatedCurve, finishCreatedMesh, hiddenCurveIdsRef, hiddenMeshIdsRef,
+    historyLinksRef, hoverPointRef, lastCreatedIdsRef, lastCurveRef, lastExecutedRef,
+    lastNonEnterCommandRef, layersRef, layoutSheetRef, lockedCurveIdsRef, lockedMeshIdsRef, log,
+    mappingWidgetVisibleRef, parsed, planLayerMove, pushHistory, resolveSelected,
+    resolveSelectedCurve, resolveSelectedCurves, rhinoOptionsRef, sceneCurvesRef, sceneLightsRef,
+    sceneMeshesRef, selectCommandCurves, selectCommandMeshes, selectedCurveIdsRef,
+    selectedLightIdRef, selectedMeshIdsRef, setAids, setAnalysisOverlays, setAnnotations,
+    setCameraPreset, setCaptureSignal, setClippingPlane, setCplane, setDisplayMode,
+    setFitSelectedSignal, setFitSignal, setLastCommand, setMappingWidgetVisible, setOptionsOpen,
+    setOptionsSection, setOsnapFilters, setPointsOn, setRhinoOptions, setSceneLights,
+    setSelectedLightId, setStatus, setTurntable, setUvMappings, setViewportLayout,
+    startInteractiveSession, turntableRef, uniqueCurveName, uniqueMeshName,
+    updateInteractiveSelection, uvMappingsRef, validR610, viewportLayoutRef,
+  }));
+  const runGapR9Pack = createGapR9Pack(({ commandLayout, selectCommandMeshes, selectCommandCurves, capturePackValidity, num, centerVec, createSubDBoxCage, createSubDConeCage, createSubDCylinderCage, createSubDPlaneCage, createSubDSphereCage, createSubDTorusCage, commitSubDEntries, createSubDObject }) => ({
+    actionsRef, activeLayerRef, allMeshesNow, annotationsRef, archPropsMapRef, bakeTransformed,
+    cameraPresetRef, capturePackValidity, centerVec, clipboardBlockLinksRef, clipboardRef,
+    clippingPlaneRef, commandLayout, commit, commitSubDEntries, createSubDBoxCage,
+    createSubDConeCage, createSubDCylinderCage, createSubDObject, createSubDPlaneCage,
+    createSubDSphereCage, createSubDTorusCage, deletedMeshIdsRef, doRedo, doUndo,
+    finishCreatedCurve, finishCreatedMesh, hiddenCurveIdsRef, hiddenMeshIdsRef, hoverPointRef,
+    lastCreatedIdsRef, lastCurveRef, layersRef, layoutSheetRef, lockedCurveIdsRef, lockedMeshIdsRef,
+    log, num, pushHistory, resolveSelected, resolveSelectedCurve, resolveSelectedCurves, resultRef,
+    sceneCurvesRef, sceneMeshesRef, selectCommandCurves, selectCommandMeshes, selectedCurveIdsRef,
+    selectedMeshIdsRef, setAnnotations, setCameraPreset, setCaptureSignal, setClippingPlane,
+    setFitSelectedSignal, setFitSignal, setOptionsOpen, setOptionsSection, setPointsOn, setStatus,
+    subdCagesRef, uniqueCurveName, uniqueMeshName,
+  }));
+  const runSubdR7Pack = createSubdR7Pack(({ spec, applyToSubD, commitSubDEntries, createSubDObject, resolveSubDEntries, selectedSubDEntries }) => ({
+    activeLayerRef,
+    archPropsMapRef,
+    blockInstancesRef,
+    deletedMeshIdsRef,
+    groupEditCtxRef,
+    hiddenMeshIdsRef,
+    lastCreatedIdsRef,
+    lockedMeshIdsRef,
+    nativeSubDSelectionRef,
+    resultRef,
+    rhinoOptionsRef,
+    sceneCurvesRef,
+    sceneMeshesRef,
+    selectedCurveIdsRef,
+    selectedMeshIdsRef,
+    subdCagesRef,
+    spec,
+    lang,
+    commit,
+    log,
+    pushHistory,
+    allMeshesNow,
+    resolveSelected,
+    resolveSelectedCurve,
+    resolveSelectedCurves,
+    uniqueMeshName,
+    finishCreatedMesh,
+    bakeTransformed,
+    applyToSubD,
+    commitSubDEntries,
+    createSubDObject,
+    liveChainCage,
+    resolveSubDEntries,
+    selectedSubDEntries,
+    syncNativeSubDSelection,
+    applyInteractiveOutcome,
+    beginInteractiveSession,
+    cancelInteractiveSession,
+    setActivePrompt,
+    setLastCommand,
+    stopSubDPostSelect,
+    beginLoft,
+    beginKnife,
+    beginMatch,
+  }));
+  const runWaveR8Pack = createWaveR8Pack(({ num, vec, setCPlaneLive }, engine) => ({
+    ...engine, activeLayerRef, allMeshesNow, archPropsMapRef, boundsOfPoints, clippingPlaneRef,
+    clippingSectionsRef, commit, finishCreatedMesh, hiddenCurveIdsRef,
+    log, NAMED_VIEWS_STORAGE_KEY, namedCplanesRef, namedViewSeqRef, namedViewsRef, num,
+    refuseRectangleLegacyEdit, replaceResult, resolveSelected, resultRef,
+    saveNamedCPlanes, sceneCurvesRef, sceneMeshesRef, selectedClippingSectionIdRef,
+    selectedCurveIdsRef, selectedMeshIdsRef, setClippingPlane, setClippingSections, setCPlaneLive,
+    setNamedCplanes, setNamedViews, setPointsOn, setRestoreCameraSignal,
+    setSelectedClippingSectionId, setSelectedCurveIds, setSelectedMeshIds, setTurntable,
+    subdCagesRef, subObjectRef, turntableRef, vec,
+  }), loadRhino8Module);
+  const runLightsPack = createLightsPack(({ num, vec, slideSubDR7, softTransformR7, fillMeshHoles, applyToSubD, resolveSubDEntries }) => ({
+    activeLayerRef, allMeshesNow, applyToSubD, commit, documentStore, fillMeshHoles,
+    finishCreatedCurve, finishCreatedMesh, hiddenMeshIdsRef, lastCurveRef, lightNameSeqRef, log,
+    mappingWidgetVisibleRef, namedViewSeqRef, namedViewsRef, num, pushHistory, resolveSelected,
+    resolveSelectedCurve, resolveSelectedCurves, resolveSubDEntries, resultRef, rhinoOptionsRef,
+    sceneCurvesRef, sceneLightsRef, sceneMeshesRef, selectedLightIdRef, selectedMeshIdsRef,
+    setCaptureSignal, setMappingWidgetVisible, setRestoreCameraSignal, setSceneLights,
+    setSelectedLightId, setTomoAIOpen, setTomoAISignal, setUvMappings, slideSubDR7, softTransformR7,
+    tomoAISignalSeqRef, uniqueCurveName, uniqueMeshName, uvMappingsRef, vec,
+  }));
+  const runDraftingPack = createDraftingPack(({ parsed, commandLayout, num, vec, centerVec, computeContourCurves, computeMake2D, computeSectionCurves, computeSilhouetteCurves }) => ({
+    annotationsRef,
+    setAnnotations,
+    selectedAnnotationIdRef,
+    setSelectedAnnotationId,
+    rememberAnnotationPick,
+    commit,
+    log,
+    activeLayerRef,
+    sceneCurvesRef,
+    layersRef,
+    allMeshesNow,
+    resolveSelected,
+    resolveSelectedCurve,
+    resolveSelectedCurves,
+    boundsOfPoints,
+    hiddenMeshIdsRef,
+    hiddenCurveIdsRef,
+    cursorPos,
+    vec,
+    num,
+    centerVec,
+    rawArgs: parsed.rawArgs,
+    fmt2,
+    hatchSpacingRef,
+    commandLayout,
+    draftingVisibleGeometry,
+    computeMake2D,
+    computeContourCurves,
+    computeSectionCurves,
+    computeSilhouetteCurves,
+  }));
+  const captureCommandMeshScopeStep = (input: CaptureCommandMeshScopeInput) => captureCommandMeshScope({
+    resultRef, setSubObjectSelection, nativeSubDSelectionRef, groupEditCtxRef, groupsRef,
+    blockInstancesRef, historyLinksRef, documentStore, sceneMeshesRef, hiddenMeshIdsRef,
+    deletedMeshIdsRef, setSelectedMeshIds, setSelectedCurveIds, lockedMeshIdsRef, selectedMeshIdsRef,
+    selectedCurveIdsRef, layersRef, activeLayerRef, interactiveSessionRef, archPropsMapRef,
+    subObjectRef, subdCagesRef, selectedClippingSectionIdRef, selectedLightIdRef,
+    selectedAnnotationIdRef, pickedFace,
+  }, input);
+  const admitLegacyFaceRouteStep = (input: AdmitLegacyFaceRouteInput) => admitLegacyFaceRoute({
+    exactStepIssue, rhinoOptionsRef, exactRegistry, subObjectRef, log,
+  }, input);
+  const captureCommandPackFenceStep = (input: CaptureCommandPackFenceInput) => captureCommandPackFence({
+    graphRef, referenceEpochRef, groupEditCtxRef, groupsRef, blockInstancesRef, documentStore,
+    rhinoOptionsRef, sceneMeshesRef, sceneCurvesRef, hiddenMeshIdsRef, hiddenCurveIdsRef,
+    lockedMeshIdsRef, selectedMeshIdsRef, selectedCurveIdsRef, lockedCurveIdsRef, layersRef,
+    activeLayerRef, coldIntent, lastNonEnterCommandRef, selectedAnnotationIdRef, log,
+  }, input);
+  const startChainCommandStep = (input: StartChainCommandInput) => startChainCommand({
+    subDPostSelectKind, softCreaseAbort, chainRef, lastNonEnterCommandRef, advanceEdgeFilter,
+    cancelEdgeFilter, finishChain,
+  }, input);
+  const routeWorkspaceCommandStep = (input: RouteWorkspaceCommandInput) => routeWorkspaceCommand({
+    setSelectionFilter, setSelectionFilterOpen, selectionFilterRef, selectionFilterOpenRef,
+    setSubDSelectionMode, setPointsOn, log, applySunStudyCommand, triggerImportGh, saveTomo3DProject,
+    triggerOpenProject,
+  }, input);
+  const bindCommandConstructionPlaneStep = () => bindCommandConstructionPlane({
+    setCplane, cplaneRef, cplaneStackRef, log, pushHistory,
   });
-      /* ---- Wave R6-11B & R9-2B (extracted to ./app/commands/gapFillR611AndR9Commands) ---- */
-      {
-        const { executeGapFillR611AndR9Command } = await import("./app/commands/gapFillR611AndR9Commands");
-        if (
-          await executeGapFillR611AndR9Command(
-            {
-              actionsRef, activeLayerRef, allMeshesNow, annotationsRef, archPropsMapRef, bakeTransformed,
-              cameraPresetRef, capturePackValidity, centerVec, clipboardBlockLinksRef, clipboardRef,
-              clippingPlaneRef, commandLayout, commit, commitSubDEntries, createSubDBoxCage,
-              createSubDConeCage, createSubDCylinderCage, createSubDObject, createSubDPlaneCage,
-              createSubDSphereCage, createSubDTorusCage, deletedMeshIdsRef, doRedo, doUndo,
-              finishCreatedCurve, finishCreatedMesh, hiddenCurveIdsRef, hiddenMeshIdsRef, hoverPointRef,
-              lastCreatedIdsRef, lastCurveRef, layersRef, layoutSheetRef, lockedCurveIdsRef, lockedMeshIdsRef,
-              log, num, pushHistory, resolveSelected, resolveSelectedCurve, resolveSelectedCurves, resultRef,
-              sceneCurvesRef, sceneMeshesRef, selectCommandCurves, selectCommandMeshes, selectedCurveIdsRef,
-              selectedMeshIdsRef, setAnnotations, setCameraPreset, setCaptureSignal, setClippingPlane,
-              setFitSelectedSignal, setFitSignal, setOptionsOpen, setOptionsSection, setPointsOn, setStatus,
-              subdCagesRef, uniqueCurveName, uniqueMeshName,
-            },
-            name,
-            parsed.rawArgs,
-            options,
-            parsed.hasExplicitArgs,
-          )
-        ) {
-          return;
-        }
-      }
-
-      /* ---- Rhino 7 SubD suite (R7-1B, extracted to ./app/commands/subdR7Commands) ---- */
-      const { executeSubdR7Command } = await import("./app/commands/subdR7Commands");
-      if (
-        await executeSubdR7Command(
-          {
-            activeLayerRef,
-            archPropsMapRef,
-            blockInstancesRef,
-            deletedMeshIdsRef,
-            groupEditCtxRef,
-            hiddenMeshIdsRef,
-            lastCreatedIdsRef,
-            lockedMeshIdsRef,
-            nativeSubDSelectionRef,
-            resultRef,
-            rhinoOptionsRef,
-            sceneCurvesRef,
-            sceneMeshesRef,
-            selectedCurveIdsRef,
-            selectedMeshIdsRef,
-            subdCagesRef,
-            spec,
-            lang,
-            commit,
-            log,
-            pushHistory,
-            allMeshesNow,
-            resolveSelected,
-            resolveSelectedCurve,
-            resolveSelectedCurves,
-            uniqueMeshName,
-            finishCreatedMesh,
-            bakeTransformed,
-            applyToSubD,
-            commitSubDEntries,
-            createSubDObject,
-            liveChainCage,
-            resolveSubDEntries,
-            selectedSubDEntries,
-            syncNativeSubDSelection,
-            applyInteractiveOutcome,
-            beginInteractiveSession,
-            cancelInteractiveSession,
-            setActivePrompt,
-            setLastCommand,
-            stopSubDPostSelect,
-            beginLoft,
-            beginKnife,
-            beginMatch,
-          },
-          name,
-          parsed.rawArgs,
-          options,
-          parsed.hasExplicitArgs,
-        )
-      ) {
-        return;
-      }
-
-      const polarAxis = name==="ArrayPolar" ? parsePolarAxis(options,cplaneRef.current) : undefined;
-      {
-        const response = interactiveEntryCommand({ parsed, name, toolGeneration, options, polarAxis });
-        if (response !== NEXT_COMMAND) return response;
-      }
-      {
-        const response = primitivesCommand({ ownsAiSession, name, pendingEditCurrent, options, num, centerVec });
-        if (response !== NEXT_COMMAND) return response;
-      }
-      {
-        const response = curveSolidsCommand({ parsed, name, options, num, centerVec, subdCageToMesh, createSubDObject });
-        if (response !== NEXT_COMMAND) return response;
-      }
-      {
-        const response = transformsCommand({ parsed, name, options, num, vec, centerVec, polarAxis });
-        if (response !== NEXT_COMMAND) return response;
-      }
-      {
-        const response = documentEditsCommand({ name });
-        if (response !== NEXT_COMMAND) return response;
-      }
-      {
-        const response = fileExchangeCommand({ name, options });
-        if (response !== NEXT_COMMAND) return response;
-      }
-      {
-        const response = selectionCommand({ name });
-        if (response !== NEXT_COMMAND) return response;
-      }
-      const { visibleMeshes, visibleCurves, applySelection, rememberSelection, curveLength } = createSelectionCommandOperations({
-    hiddenMeshIdsRef, hiddenCurveIdsRef, sceneCurvesRef, lockedMeshIdsRef, selectedMeshIdsRef,
-    selectedCurveIdsRef, lockedCurveIdsRef, previousSelectionRef, log, commit, allMeshesNow,
+  const executeParsedBody = useParsedCommandDispatcher({
+    angleCommand, measurementCommand, canonicalDeleteCommand, extrudeSurfaceCommand,
+    guardedSubdCommand, cutMeshesCommand, selectComponentsCommand, nativeSubdEditsCommand,
+    interactiveEntryCommand, primitivesCommand, curveSolidsCommand, transformsCommand,
+    documentEditsCommand, fileExchangeCommand, selectionCommand, selectionFiltersCommand,
+    metadataCommand, blockInstancesCommand, constructionPlanesCommand, analysisCommand,
+    meshRepairCommand, viewToolsCommand, displayAidsCommand, blueprintCommand,
+  }, {
+    runGapBudgetR6Pack, runGapR9Pack, runSubdR7Pack, runWaveR8Pack, runLightsPack, runDraftingPack,
+    loadSubdModule, loadLazyViewportOps,
+  }, {
+    captureCommandMeshScopeStep, admitLegacyFaceRouteStep, captureCommandPackFenceStep,
+    startChainCommandStep, routeWorkspaceCommandStep, bindCommandConstructionPlaneStep,
+    handleLayerStateCommand, handlePluginCommand, log,
+    readCommandLayout: () => bindDocumentLayout(documentStore.session),
+    readPlane: () => cplaneRef.current, language: () => rhinoOptionsRef.current.appearance.language,
+    makeSelectionOperations: () => createSelectionCommandOperations({
+      hiddenMeshIdsRef, hiddenCurveIdsRef, sceneCurvesRef, lockedMeshIdsRef, selectedMeshIdsRef,
+      selectedCurveIdsRef, lockedCurveIdsRef, previousSelectionRef, log, commit, allMeshesNow,
+    }),
+    makeSubdOperations: ({ cloneSubDCage, subdCageToMesh }) => createSubdCommandOperations({
+      resultRef, sceneMeshesRef, hiddenMeshIdsRef, selectedMeshIdsRef, lastCreatedIdsRef, subdCagesRef,
+      log, pushHistory, commit, allMeshesNow, finishCreatedMesh, cloneSubDCage, subdCageToMesh,
+    }),
   });
-      {
-        const response = selectionFiltersCommand({ parsed, name, options, num, visibleMeshes, visibleCurves, rememberSelection, applySelection, curveLength });
-        if (response !== NEXT_COMMAND) return response;
-      }
-      {
-        const response = metadataCommand({ ownsAiSession, name, pendingEditCurrent, options, visibleMeshes, visibleCurves, applySelection });
-        if (response !== NEXT_COMMAND) return response;
-      }
-      {
-        const response = blockInstancesCommand({ name, options, num, vec, applySelection });
-        if (response !== NEXT_COMMAND) return response;
-      }
-      /* ---- Construction plane (CPlane) ---- */
-      const setCPlaneLive = (next: CPlaneState, label: string) => {
-        pushHistory();
-        const normalized = normalizeCPlane(next);
-        cplaneRef.current = normalized;
-        setCplane(normalized);
-        const hist = cplaneStackRef.current;
-        hist.stack = [...hist.stack.slice(0, hist.index + 1), normalized].slice(-40);
-        hist.index = hist.stack.length - 1;
-        log(
-          "result",
-          `CPlane: ${label} — origin ${fmtVec(normalized.origin)}, X ${fmtVec(normalized.xAxis)}, Y ${fmtVec(normalized.yAxis)}.`,
-        );
-      };
-      {
-        const response = constructionPlanesCommand({ parsed, name, options, vec, setCPlaneLive });
-        if (response !== NEXT_COMMAND) return response;
-      }
-      {
-        const response = analysisCommand({ parsed, name, options });
-        if (response !== NEXT_COMMAND) return response;
-      }
-      {
-        const response = meshRepairCommand({ name, num, fillMeshHoles, reduceMesh, repairMesh, unweldMesh, weldMesh });
-        if (response !== NEXT_COMMAND) return response;
-      }
-      {
-        const response = viewToolsCommand({ parsed, spec, name });
-        if (response !== NEXT_COMMAND) return response;
-      }
-      /* ---- Wave L & Rhino 8 suite (extracted to ./app/commands/waveLAndR8Commands) ---- */
-      {
-        const current = () => pendingEditCurrent() && ownsAiSession?.() !== false;
-        const route = prepareWaveLAndR8Route(name, current,
-          () => import("./app/commands/waveLAndR8Commands"), loadRhino8Module);
-        const loaded = route && await route;
-        if (route && (!loaded || !current())) return;
-        if (
-          loaded && await loaded.commands.executeWaveLAndR8Command(
-            {
-              ...loaded.engine, activeLayerRef, allMeshesNow, archPropsMapRef, boundsOfPoints, clippingPlaneRef,
-              clippingSectionsRef, commit, finishCreatedMesh, hiddenCurveIdsRef,
-              log, NAMED_VIEWS_STORAGE_KEY, namedCplanesRef, namedViewSeqRef, namedViewsRef, num,
-              refuseRectangleLegacyEdit, replaceResult, resolveSelected, resultRef,
-              saveNamedCPlanes, sceneCurvesRef, sceneMeshesRef, selectedClippingSectionIdRef,
-              selectedCurveIdsRef, selectedMeshIdsRef, setClippingPlane, setClippingSections, setCPlaneLive,
-              setNamedCplanes, setNamedViews, setPointsOn, setRestoreCameraSignal,
-              setSelectedClippingSectionId, setSelectedCurveIds, setSelectedMeshIds, setTurntable,
-              subdCagesRef, subObjectRef, turntableRef, vec,
-            },
-            name,
-            parsed.rawArgs,
-            options,
-          )
-        ) {
-          return;
-        }
-      }
-
-      /* ---- Wave R6-6B1 lights & V9 commands (extracted to ./app/commands/lightsAndV9Commands) ---- */
-      {
-        const { executeLightsAndV9Command } = await import("./app/commands/lightsAndV9Commands");
-        if (
-          await executeLightsAndV9Command(
-            {
-              activeLayerRef, allMeshesNow, applyToSubD, commit, documentStore, fillMeshHoles,
-              finishCreatedCurve, finishCreatedMesh, hiddenMeshIdsRef, lastCurveRef, lightNameSeqRef, log,
-              mappingWidgetVisibleRef, namedViewSeqRef, namedViewsRef, num, pushHistory, resolveSelected,
-              resolveSelectedCurve, resolveSelectedCurves, resolveSubDEntries, resultRef, rhinoOptionsRef,
-              sceneCurvesRef, sceneLightsRef, sceneMeshesRef, selectedLightIdRef, selectedMeshIdsRef,
-              setCaptureSignal, setMappingWidgetVisible, setRestoreCameraSignal, setSceneLights,
-              setSelectedLightId, setTomoAIOpen, setTomoAISignal, setUvMappings, slideSubDR7, softTransformR7,
-              tomoAISignalSeqRef, uniqueCurveName, uniqueMeshName, uvMappingsRef, vec,
-            },
-            name,
-            parsed.rawArgs,
-            options,
-          )
-        ) {
-          return;
-        }
-      }
-
-      {
-        const response = displayAidsCommand({ name });
-        if (response !== NEXT_COMMAND) return response;
-      }
-      /* ---- Drafting (extracted to ./app/commands/draftingCommands) ---- */
-      {
-        const { executeDraftingCommand } = await import("./app/commands/draftingCommands");
-        if (
-          executeDraftingCommand(
-            {
-              annotationsRef,
-              setAnnotations,
-              selectedAnnotationIdRef,
-              setSelectedAnnotationId,
-              rememberAnnotationPick,
-              commit,
-              log,
-              activeLayerRef,
-              sceneCurvesRef,
-              layersRef,
-              allMeshesNow,
-              resolveSelected,
-              resolveSelectedCurve,
-              resolveSelectedCurves,
-              boundsOfPoints,
-              hiddenMeshIdsRef,
-              hiddenCurveIdsRef,
-              cursorPos,
-              vec,
-              num,
-              centerVec,
-              rawArgs: parsed.rawArgs,
-              fmt2,
-              hatchSpacingRef,
-              commandLayout,
-              draftingVisibleGeometry,
-              computeMake2D,
-              computeContourCurves,
-              computeSectionCurves,
-              computeSilhouetteCurves,
-            },
-            name,
-            options,
-          )
-        ) {
-          return;
-        }
-      }
-
-      {
-        const response = blueprintCommand({ name });
-        if (response !== NEXT_COMMAND) return response;
-      }
-      const suggestion = suggestCommands(name, 1)[0];
-      log(
-        "error",
-        `Error: command “${name}” is not implemented yet.` +
-          (suggestion ? ` Did you mean ${suggestion.name}?` : ""),
-      );
-    },
-    [exactEditSubmitting,exactPreviewCancel,selectComponents,applyLayerIsolation, beginEdgeFilter, cancelEdgeFilter, advanceEdgeFilter, interactiveSession, finishChain, liveChainCage, subDPostSelectKind, beginKnife, beginMatch, beginRevolve, cancelInteractiveSession, subDSelectionMode, syncNativeSubDSelection, stopSubDPostSelect,
-      applyInteractiveOutcome, arraySources, prepareMove,
-      aids,
-      bakeTransformed,
-      commit,
-      commitLinearArray,
-      bindDocumentLayout,
-      compileGraph,
-      cursorPos,
-      doExport,
-      rememberAnnotationPick,
-      selectedNodeId,
-      handleExportCad,
-      handleExportSkp,
-      dispatchExact, readExact, isTauri,
-      doRedo,
-      doUndo,
-      finishCreatedCurve,
-      finishCreatedMesh,
-      handleSubObjectInset,
-      handleSubObjectPushPull,
-      replaceResult,
-      curveOptsFromCommand,
-      curveTransform,
-      log,
-      pushHistory,
-      resolveSelected,
-      resolveSelectedCurves,
-      resolveSelectedCurve,
-      allMeshesNow,
-      uniqueCurveName,
-      handlePluginCommand,
-      refuseRectangleLegacyEdit,
-    ],
-  );
 
   // Explicit primitive creation is already authorized; an interactive
   // point picker has not committed anything and does not block Save.
@@ -4403,31 +3896,15 @@ export default function App() {
     });
   }
 
-  const repeatLast = useCallback(() => {
-    if(featurePicker.active()){void featurePicker.finish();return;}
-    if (softCreaseAbort.current && !softCreaseAbort.current.signal.aborted) return;
-    if (advanceEdgeFilter() || finishChain("accept")) return;
-    const pending = subDPostSelectRef.current;
-    if (pending) { void executeParsed(pending); return; }
-    if (interactiveSession) {
-      if (interactiveSession.canFinishWithEnter || shouldCommitDefaultOnEmptyEnter(interactiveSession)) finishInteractive();
-      return;
-    }
-    if (activePrompt) {
-      // handled by acceptPrompt through actionsRef below
-      return;
-    }
-    const last = lastExecutedRef.current;
-    if (!last) {
-      log("info", "Nothing to repeat yet — run a command first.");
-      return;
-    }
-    log("command", last.spec.name);
-    repeatingRef.current = true;
-    void executeParsed({ ...last, options: { ...last.options } }).finally(() => {
-      repeatingRef.current = false;
-    });
-  }, [advanceEdgeFilter, activePrompt, featurePicker, executeParsed, finishChain, finishInteractive, interactiveSession, log]);
+  const repeatLast = useCallback(() => repeatCommand({
+    finishFeature: () => { if (!featurePicker.active()) return false; void featurePicker.finish(); return true; },
+    creasePending: () => !!softCreaseAbort.current && !softCreaseAbort.current.signal.aborted,
+    finishSubd: () => advanceEdgeFilter() || finishChain("accept"),
+    pendingCommand: () => subDPostSelectRef.current,
+    interactive: () => interactiveSession,
+    finishInteractive, promptOpen: () => !!activePrompt, last: () => lastExecutedRef.current,
+    markRepeating: value => { repeatingRef.current = value; }, issue: executeParsed, log,
+  }), [advanceEdgeFilter, activePrompt, featurePicker, executeParsed, finishChain, finishInteractive, interactiveSession, log]);
 
   /* RMB-click repeat is deliberately deaf for 400 ms after an interactive
      command committed — the finishing right-click must never relaunch it

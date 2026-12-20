@@ -1,11 +1,12 @@
+import type { CommandLog } from "./commandContracts";
 import { findOptString } from "../../sceneHelpers";
 import { selectedOption } from "../../dxfScope";
-import { NEXT_COMMAND, type CommandRouteResult } from "./routeResult";
+import { NEXT_COMMAND,type CommandRouteResult } from "./routeResult";
 import type { SheetView } from "../../../core/geometry/cadIoR6";
 
 export interface FileExchangePorts {
   fileInputRef: React.MutableRefObject<HTMLInputElement | null>;
-  log: (kind: "command" | "info" | "result" | "error", text: string, warnings?: readonly string[] | undefined) => void;
+  log: CommandLog;
   doExport: (kind: "step" | "iges" | "obj" | "stl" | "dxf" | "gltf" | "glb" | "ply" | "svg" | "pdf" | "3dm", dxfMode?: "auto" | "selected" | "all", sheetView?: SheetView) => Promise<void>;
 }
 export interface FileExchangeInput {

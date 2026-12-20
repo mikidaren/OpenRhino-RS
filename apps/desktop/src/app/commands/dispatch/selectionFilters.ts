@@ -1,18 +1,19 @@
+import type { CommandLog,CommandCommit } from "./commandContracts";
 import type { LegacyCommandSnapshot } from "./commandOwnership";
-import { meshIsClosed, meshSignature } from "../../appHelpers";
+import { meshIsClosed,meshSignature } from "../../appHelpers";
 import { sameCadSelection } from "../../captureCadSelection";
-import { releaseLayerIsolation, type LayerIsolationState } from "../../../cad/layerIsolation";
+import { releaseLayerIsolation,type LayerIsolationState } from "../../../cad/layerIsolation";
 import { computeMeshStats } from "../../../api/bridge";
 import { mixedSelName } from "../../rhino/mixedSelName";
-import type { CurveData, Vec3, SubObjectSelection, RhinoOptionsState, InteractiveSessionState, TriMeshData } from "../../../types/blueprint";
-import { findOptString, fmt2 } from "../../sceneHelpers";
+import type { CurveData,Vec3,SubObjectSelection,RhinoOptionsState,InteractiveSessionState,TriMeshData } from "../../../types/blueprint";
+import { findOptString,fmt2 } from "../../sceneHelpers";
 import { selectedOption } from "../../dxfScope";
-import { NEXT_COMMAND, type CommandRouteResult } from "./routeResult";
+import { NEXT_COMMAND,type CommandRouteResult } from "./routeResult";
 import type { PhysicalEdgePick } from "../../../viewport/marqueeSelect";
 import type { GroupEditContext } from "../../../rhino/groupEdit";
 import type { DocumentStore } from "../../documentStore";
 import type { ExactDocumentRegistry } from "../../rhino/exactDocument";
-import type { LayerState, DocSnapshot } from "../../types";
+import type { LayerState } from "../../types";
 import type { ParsedCommand } from "../../../rhino/commands";
 
 export interface SelectionFiltersPorts {
@@ -41,8 +42,8 @@ export interface SelectionFiltersPorts {
   subObjectRef: React.MutableRefObject<SubObjectSelection | null>;
   previousSelectionRef: React.MutableRefObject<{ meshes: string[]; curves: string[]; }>;
   layerIsolationRef: React.MutableRefObject<LayerIsolationState | null>;
-  log: (kind: "command" | "info" | "result" | "error", text: string, warnings?: readonly string[] | undefined) => void;
-  commit: (patch: Partial<DocSnapshot>, record?: boolean | "replace") => boolean;
+  log: CommandLog;
+  commit: CommandCommit;
   allMeshesNow: () => TriMeshData[];
   exactEditSubmitting: () => boolean;
   exactPreviewCancel: () => boolean;

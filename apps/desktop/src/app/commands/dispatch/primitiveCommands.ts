@@ -1,20 +1,20 @@
-import { createCurvePrimitive, createPrimitiveMesh } from "../../../api/bridge";
+import type { CommandLog,BeginInteractiveCommand } from "./commandContracts";
+import { createCurvePrimitive,createPrimitiveMesh } from "../../../api/bridge";
 import { validRhinoLineLength } from "../../../rhino/interactive";
 import type { Pt } from "../../types";
-import { CURVE_KINDS, MESH_COLORS, PRIMITIVE_KINDS } from "../../constants";
-import { collectArgPoints, findOptString } from "../../sceneHelpers";
-import { NEXT_COMMAND, type CommandRouteResult } from "./routeResult";
+import { CURVE_KINDS,MESH_COLORS,PRIMITIVE_KINDS } from "../../constants";
+import { collectArgPoints,findOptString } from "../../sceneHelpers";
+import { NEXT_COMMAND,type CommandRouteResult } from "./routeResult";
 import type { AppLanguage } from "../../../i18n/index";
-import type { TriMeshData, CurveData, ComponentDelta, SubObjectSelection, InteractiveSessionState } from "../../../types/blueprint";
+import type { TriMeshData,CurveData } from "../../../types/blueprint";
 import type { SubDCage } from "../../../core/geometry/subdKey";
-import type { SnapCandidate } from "../../../viewport/osnap";
 
 export interface PrimitivesPorts {
-  log: (kind: "command" | "info" | "result" | "error", text: string, warnings?: readonly string[] | undefined) => void;
+  log: CommandLog;
   lang: AppLanguage;
   finishCreatedMesh: (mesh: TriMeshData, label: string, color?: [number, number, number] | undefined, subD?: SubDCage | undefined, selection?: "preserve-curves" | "mesh-only") => TriMeshData;
   finishCreatedCurve: (curve: CurveData, label: string) => CurveData;
-  beginInteractiveSession: (commandName: string, options: Record<string, string>, targetIds: string[], sourceCurve?: CurveData | null | undefined, componentTransform?: { preview: (delta: ComponentDelta) => TriMeshData[]; finish: (delta: ComponentDelta) => void; } | undefined, facePlane?: { source: TriMeshData; face: SubObjectSelection; current: () => boolean; contains: (p: Pt) => boolean; intersect: (origin: Pt, direction: Pt, orthoFrom?: Pt | undefined) => Pt | undefined; snaps: SnapCandidate[]; fourthCorner: (picked: Pt[]) => SnapCandidate | undefined; eps: number; } | undefined, allowSketchCircleFace?: boolean, useRhinoRectanglePlaneDefault?: boolean, ownsExactPrimitive?: (() => boolean) | undefined) => InteractiveSessionState;
+  beginInteractiveSession: BeginInteractiveCommand;
 }
 export interface PrimitivesInput {
   ownsAiSession: (() => boolean) | undefined;

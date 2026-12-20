@@ -1,15 +1,16 @@
+import type { CommandLog,CommandCommit } from "./commandContracts";
 import { captureMeshTargets } from "../../rhino/meshTargets";
 import { formatMeasurement } from "../../../core/measurement";
-import { NEXT_COMMAND, type CommandRouteResult } from "./routeResult";
-import type { SubObjectKind, SubObjectSelection, RhinoOptionsState, TriMeshData, ArchObjectProps } from "../../../types/blueprint";
+import { NEXT_COMMAND,type CommandRouteResult } from "./routeResult";
+import type { SubObjectKind,SubObjectSelection,RhinoOptionsState,TriMeshData,ArchObjectProps } from "../../../types/blueprint";
 import type { SubDChainSession } from "../../subdChainSession";
 import type { SubDRegionSession } from "../../subdRegionSession";
 import type { GuardedEdgePick } from "../../rhino/moveSubDGuarded";
 import type { ParsedCommand } from "../../../rhino/commands";
 import type { SubDCage } from "../../../core/geometry/subdKey";
-import type { DocSnapshot, LayerState } from "../../types";
+import type { LayerState } from "../../types";
 import type { AppLanguage } from "../../../i18n/index";
-import type { ObjectGroup, BlockInstance } from "../../appHelpers";
+import type { ObjectGroup,BlockInstance } from "../../appHelpers";
 
 export interface GuardedSubdPorts {
   setSubDPostSelectKind: React.Dispatch<React.SetStateAction<SubObjectKind | null>>;
@@ -20,8 +21,8 @@ export interface GuardedSubdPorts {
   sceneMeshesRef: { readonly current: TriMeshData[]; };
   selectedMeshIdsRef: React.MutableRefObject<string[]>;
   subdCagesRef: React.MutableRefObject<Map<string, SubDCage>>;
-  log: (kind: "command" | "info" | "result" | "error", text: string, warnings?: readonly string[] | undefined) => void;
-  commit: (patch: Partial<DocSnapshot>, record?: boolean | "replace") => boolean;
+  log: CommandLog;
+  commit: CommandCommit;
   lang: AppLanguage;
   liveChainCage: (id: string) => SubDCage | undefined;
 }

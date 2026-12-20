@@ -1,8 +1,7 @@
+import type { CommandLog,BeginInteractiveCommand } from "./commandContracts";
 import { viewportInteractionProfile } from "../../../rhino/interactionPreference";
-import { NEXT_COMMAND, type CommandRouteResult } from "./routeResult";
-import type { RhinoOptionsState, CurveData, ComponentDelta, TriMeshData, SubObjectSelection, InteractiveSessionState } from "../../../types/blueprint";
-import type { Pt } from "../../../core/geometry/math";
-import type { SnapCandidate } from "../../../viewport/osnap";
+import { NEXT_COMMAND,type CommandRouteResult } from "./routeResult";
+import type { RhinoOptionsState,CurveData,SubObjectSelection } from "../../../types/blueprint";
 import type { ParsedCommand } from "../../../rhino/commands";
 import { readPreselectedLineLength } from "../../rhino/ordinaryCurveEdits";
 import { formatMeasurement } from "../../../core/measurement";
@@ -11,8 +10,8 @@ import type { GroupEditContext } from "../../../rhino/groupEdit";
 
 export interface AnglePorts {
   rhinoOptionsRef: Readonly<{ readonly current: RhinoOptionsState; }>;
-  log: (kind: "command" | "info" | "result" | "error", text: string, warnings?: readonly string[] | undefined) => void;
-  beginInteractiveSession: (commandName: string, options: Record<string, string>, targetIds: string[], sourceCurve?: CurveData | null | undefined, componentTransform?: { preview: (delta: ComponentDelta) => TriMeshData[]; finish: (delta: ComponentDelta) => void; } | undefined, facePlane?: { source: TriMeshData; face: SubObjectSelection; current: () => boolean; contains: (p: Pt) => boolean; intersect: (origin: Pt, direction: Pt, orthoFrom?: Pt | undefined) => Pt | undefined; snaps: SnapCandidate[]; fourthCorner: (picked: Pt[]) => SnapCandidate | undefined; eps: number; } | undefined, allowSketchCircleFace?: boolean, useRhinoRectanglePlaneDefault?: boolean, ownsExactPrimitive?: (() => boolean) | undefined) => InteractiveSessionState;
+  log: CommandLog;
+  beginInteractiveSession: BeginInteractiveCommand;
 }
 export interface AngleInput {
   parsed: ParsedCommand;
@@ -50,7 +49,7 @@ export interface MeasurementPorts {
   selectedClippingSectionIdRef: React.MutableRefObject<string | null>;
   selectedLightIdRef: React.MutableRefObject<string | null>;
   selectedAnnotationIdRef: React.MutableRefObject<string | null>;
-  log: (kind: "command" | "info" | "result" | "error", text: string, warnings?: readonly string[] | undefined) => void;
+  log: CommandLog;
   refuseRectangleLegacyEdit: (command: string, ids: readonly string[]) => boolean;
   resolveSelectedCurves: () => CurveData[];
 }

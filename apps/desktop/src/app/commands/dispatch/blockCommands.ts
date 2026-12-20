@@ -1,10 +1,11 @@
-import { mergeMeshList, type BlockDef, type BlockInstance } from "../../appHelpers";
+import type { CommandLog,CommandCommit } from "./commandContracts";
+import { mergeMeshList,type BlockDef,type BlockInstance } from "../../appHelpers";
 import { stageSeparateInsert } from "../../memberInsert";
 import { transformMeshLocal } from "../../../api/bridge";
-import type { CurveData, TriMeshData } from "../../../types/blueprint";
-import type { CurveTransformOptions, Pt, DocSnapshot } from "../../types";
-import { clone, findOptString, fmtVec, uid } from "../../sceneHelpers";
-import { NEXT_COMMAND, type CommandRouteResult } from "./routeResult";
+import type { CurveData,TriMeshData } from "../../../types/blueprint";
+import type { CurveTransformOptions,Pt } from "../../types";
+import { clone,findOptString,fmtVec,uid } from "../../sceneHelpers";
+import { NEXT_COMMAND,type CommandRouteResult } from "./routeResult";
 import type { GroupEditContext } from "../../../rhino/groupEdit";
 
 export interface BlockInstancesPorts {
@@ -18,9 +19,9 @@ export interface BlockInstancesPorts {
   blocksRef: React.MutableRefObject<BlockDef[]>;
   blockInstancesRef: React.MutableRefObject<BlockInstance[]>;
   blockObjectMapRef: React.MutableRefObject<Map<string, string>>;
-  log: (kind: "command" | "info" | "result" | "error", text: string, warnings?: readonly string[] | undefined) => void;
+  log: CommandLog;
   pushHistory: () => void;
-  commit: (patch: Partial<DocSnapshot>, record?: boolean | "replace") => boolean;
+  commit: CommandCommit;
   refuseRectangleLegacyEdit: (command: string, ids: readonly string[]) => boolean;
   allMeshesNow: () => TriMeshData[];
   resolveSelected: () => TriMeshData[];

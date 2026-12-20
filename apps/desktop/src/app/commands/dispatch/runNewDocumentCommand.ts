@@ -1,10 +1,11 @@
+import type { CommandLog } from "./commandContracts";
 import type { LayoutSheet } from "../../../viewport/drafting";
-import { approveStandaloneNewV2, type createProjectReplace } from "../../projectPersistence";
+import { approveStandaloneNewV2,type createProjectReplace } from "../../projectPersistence";
 import { WORLD_TOP_CPLANE } from "../../../viewport/cplane";
-import { DEFAULT_LAYERS, EMPTY_GRAPH } from "../../constants";
+import { DEFAULT_LAYERS,EMPTY_GRAPH } from "../../constants";
 import type { DocumentStore } from "../../documentStore";
 import type { LegacyCommandSnapshot } from "./commandOwnership";
-import type { RhinoOptionsState, InteractiveSessionState } from "../../../types/blueprint";
+import type { RhinoOptionsState,InteractiveSessionState } from "../../../types/blueprint";
 import type { createExactAppSessionV2 } from "../../exactAppSessionV2";
 import type { createExactLineStartGateV2 } from "../../exactLineAppToolV2";
 import type { useExactSolidPreviewV2 } from "../../useExactSolidPreviewV2";
@@ -16,7 +17,7 @@ export interface RunNewDocumentCommandPorts {
   blankLayoutSheet: LayoutSheet;
   interactiveSessionRef: React.MutableRefObject<InteractiveSessionState | null>;
   coldIntent: React.MutableRefObject<{ stopped: boolean; }>;
-  log: (kind: "command" | "info" | "result" | "error", text: string, warnings?: readonly string[] | undefined) => void;
+  log: CommandLog;
   exactV2: ReturnType<typeof createExactAppSessionV2>;
   primitiveGate: ReturnType<typeof createExactLineStartGateV2>;
   solidTool: ReturnType<typeof useExactSolidPreviewV2>;

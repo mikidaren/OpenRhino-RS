@@ -24,4 +24,3 @@ export async function submitNamedTool(text: string, overrides: Partial<NamedTool
   }, text);
   return events;
 }
-

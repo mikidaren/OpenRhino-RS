@@ -1,15 +1,13 @@
+import type { CommandLog,CommandCommit,BeginInteractiveCommand } from "./commandContracts";
 import { defaultArchProps } from "../../../rhino/arch";
-import type { SubObjectKind, EvaluationResult, SubDSelectionMode, SubObjectSelection, TriMeshData, RhinoOptionsState, ArchObjectProps, CurveData, ComponentDelta, InteractiveSessionState } from "../../../types/blueprint";
+import type { SubObjectKind,EvaluationResult,SubDSelectionMode,SubObjectSelection,TriMeshData,RhinoOptionsState,ArchObjectProps } from "../../../types/blueprint";
 import { uid } from "../../sceneHelpers";
-import { isNativeSubDEdit, hasNativeFillOptions, isSoftCreaseEdit, stageNativeSubDEdit } from "../../nativeSubDEdit";
-import { NEXT_COMMAND, type CommandRouteResult } from "./routeResult";
+import { isNativeSubDEdit,hasNativeFillOptions,isSoftCreaseEdit,stageNativeSubDEdit } from "../../nativeSubDEdit";
+import { NEXT_COMMAND,type CommandRouteResult } from "./routeResult";
 import type { ParsedCommand } from "../../../rhino/commands";
 import type { GroupEditContext } from "../../../rhino/groupEdit";
 import type { SubDCage } from "../../../core/geometry/subdKey";
-import type { ObjectGroup, BlockInstance } from "../../appHelpers";
-import type { DocSnapshot } from "../../types";
-import type { Pt } from "../../../core/geometry/math";
-import type { SnapCandidate } from "../../../viewport/osnap";
+import type { ObjectGroup,BlockInstance } from "../../appHelpers";
 
 export interface NativeSubdEditsPorts {
   resultRef: React.MutableRefObject<EvaluationResult | null>;
@@ -38,14 +36,14 @@ export interface NativeSubdEditsPorts {
   blockInstancesRef: React.MutableRefObject<BlockInstance[]>;
   historyLinksRef: React.MutableRefObject<Map<string, string>>;
   lastInteractiveCommitAtRef: React.MutableRefObject<number>;
-  log: (kind: "command" | "info" | "result" | "error", text: string, warnings?: readonly string[] | undefined) => void;
+  log: CommandLog;
   pushHistory: () => void;
-  commit: (patch: Partial<DocSnapshot>, record?: boolean | "replace") => boolean;
+  commit: CommandCommit;
   allMeshesNow: () => TriMeshData[];
   resolveSelected: () => TriMeshData[];
   uniqueMeshName: (base: string) => string;
   liveChainCage: (id: string) => SubDCage | undefined;
-  beginInteractiveSession: (commandName: string, options: Record<string, string>, targetIds: string[], sourceCurve?: CurveData | null | undefined, componentTransform?: { preview: (delta: ComponentDelta) => TriMeshData[]; finish: (delta: ComponentDelta) => void; } | undefined, facePlane?: { source: TriMeshData; face: SubObjectSelection; current: () => boolean; contains: (p: Pt) => boolean; intersect: (origin: Pt, direction: Pt, orthoFrom?: Pt | undefined) => Pt | undefined; snaps: SnapCandidate[]; fourthCorner: (picked: Pt[]) => SnapCandidate | undefined; eps: number; } | undefined, allowSketchCircleFace?: boolean, useRhinoRectanglePlaneDefault?: boolean, ownsExactPrimitive?: (() => boolean) | undefined) => InteractiveSessionState;
+  beginInteractiveSession: BeginInteractiveCommand;
 }
 export interface NativeSubdEditsInput {
   parsed: ParsedCommand;

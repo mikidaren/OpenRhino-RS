@@ -1,5 +1,6 @@
-import { NEXT_COMMAND, type CommandRouteResult } from "./routeResult";
-import type { SubObjectKind, SubObjectSelection, InteractiveSessionState } from "../../../types/blueprint";
+import type { CommandLog } from "./commandContracts";
+import { NEXT_COMMAND,type CommandRouteResult } from "./routeResult";
+import type { SubObjectKind,SubObjectSelection,InteractiveSessionState } from "../../../types/blueprint";
 import type { SubDChainSession } from "../../subdChainSession";
 import type { SubDRegionSession } from "../../subdRegionSession";
 import type { GuardedEdgePick } from "../../rhino/moveSubDGuarded";
@@ -17,7 +18,7 @@ export interface SelectComponentsPorts {
   selectedCurveIdsRef: React.MutableRefObject<string[]>;
   subObjectRef: React.MutableRefObject<SubObjectSelection | null>;
   subdCagesRef: React.MutableRefObject<Map<string, SubDCage>>;
-  log: (kind: "command" | "info" | "result" | "error", text: string, warnings?: readonly string[] | undefined) => void;
+  log: CommandLog;
   liveChainCage: (id: string) => SubDCage | undefined;
   beginEdgeFilter: (ids: string[], raw: string) => Promise<void>;
 }

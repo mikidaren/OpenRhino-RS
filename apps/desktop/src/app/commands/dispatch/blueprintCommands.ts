@@ -1,12 +1,13 @@
-import { NEXT_COMMAND, type CommandRouteResult } from "./routeResult";
+import type { CommandLog } from "./commandContracts";
+import { NEXT_COMMAND,type CommandRouteResult } from "./routeResult";
 import type { LayoutMode } from "../../types";
-import type { EvaluationRuntime, BuildOutcome } from "../../../core/blueprint/evaluationRuntime";
+import type { EvaluationRuntime,BuildOutcome } from "../../../core/blueprint/evaluationRuntime";
 
 export interface BlueprintPorts {
   setLayoutMode: React.Dispatch<React.SetStateAction<LayoutMode>>;
   graphRef: EvaluationRuntime;
   compileGraph: () => Promise<BuildOutcome>;
-  log: (kind: "command" | "info" | "result" | "error", text: string, warnings?: readonly string[] | undefined) => void;
+  log: CommandLog;
 }
 export interface BlueprintInput {
   name: string;

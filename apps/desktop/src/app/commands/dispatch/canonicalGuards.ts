@@ -1,8 +1,9 @@
+import type { CommandLog,CommandCommit } from "./commandContracts";
 import type { LegacyCommandSnapshot } from "./commandOwnership";
 import { stageExactDelete } from "../../rhino/exactDelete";
 import { findOptString } from "../../sceneHelpers";
 import { dxfExportIssue } from "../../dxfScope";
-import { NEXT_COMMAND, type CommandRouteResult } from "./routeResult";
+import { NEXT_COMMAND,type CommandRouteResult } from "./routeResult";
 import type { PhysicalEdgePick } from "../../../viewport/marqueeSelect";
 import type { SubDChainSession } from "../../subdChainSession";
 import type { SubDRegionSession } from "../../subdRegionSession";
@@ -10,10 +11,10 @@ import type { GuardedEdgePick } from "../../rhino/moveSubDGuarded";
 import type { ParsedCommand } from "../../../rhino/commands";
 import type { DocumentStore } from "../../documentStore";
 import type { ExactDocumentRegistry } from "../../rhino/exactDocument";
-import type { CurveData, TriMeshData, ArchObjectProps } from "../../../types/blueprint";
+import type { CurveData,TriMeshData,ArchObjectProps } from "../../../types/blueprint";
 import type { PendingExplicitEdit } from "./commandOwnership";
-import type { DocSnapshot, LayerState } from "../../types";
-import type { ObjectGroup, BlockInstance } from "../../appHelpers";
+import type { LayerState } from "../../types";
+import type { ObjectGroup,BlockInstance } from "../../appHelpers";
 
 export interface CanonicalDeletePorts {
   selectedNodeId: string | null;
@@ -26,8 +27,8 @@ export interface CanonicalDeletePorts {
   selectedMeshIdsRef: React.MutableRefObject<string[]>;
   pendingExplicitEdits: React.MutableRefObject<Set<PendingExplicitEdit>>;
   blueprintFocusRef: React.MutableRefObject<boolean>;
-  log: (kind: "command" | "info" | "result" | "error", text: string, warnings?: readonly string[] | undefined) => void;
-  commit: (patch: Partial<DocSnapshot>, record?: boolean | "replace") => boolean;
+  log: CommandLog;
+  commit: CommandCommit;
   exactEditSubmitting: () => boolean;
   exactPreviewCancel: () => boolean;
 }

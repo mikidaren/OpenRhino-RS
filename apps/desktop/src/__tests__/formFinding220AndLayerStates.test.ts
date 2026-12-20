@@ -1,3 +1,5 @@
+import ts from "typescript";
+import { probeWorkspaceCommand } from "./probeWorkspaceCommand";
 import { submitNamedTool } from "./submitNamedTool";
 import { createElement } from "react";
 // @ts-expect-error -- Vite ?raw imports have no TS types here (no vite/client types in tsconfig); Vitest resolves the raw App.tsx source.
@@ -515,17 +517,22 @@ describe("App layer-state wiring", () => {
   const appSource: string = rawAppSource;
 
   it("dynamic-imports ./rhino/layerStates instead of statically importing it", () => {
-    expect(appSource).toContain('await import("./rhino/layerStates")');
-    expect(appSource).not.toContain("import {\n  saveLayerState");
-    expect(appSource).toContain('import type { LayerStateEntry, SavedLayerState } from "./rhino/layerStates"');
+    const source=ts.createSourceFile("App.tsx",appSource,ts.ScriptTarget.Latest,true,ts.ScriptKind.TSX);
+    const statics=source.statements.filter(ts.isImportDeclaration).filter(declaration=>
+      ts.isStringLiteral(declaration.moduleSpecifier) && declaration.moduleSpecifier.text==="./rhino/layerStates");
+    expect(statics.every(declaration=>declaration.importClause?.isTypeOnly)).toBe(true);
+    const loads:string[]=[];
+    function visit(node:ts.Node) {
+      if(ts.isCallExpression(node) && node.expression.kind===ts.SyntaxKind.ImportKeyword &&
+        node.arguments[0] && ts.isStringLiteral(node.arguments[0])) loads.push(node.arguments[0].text);
+      ts.forEachChild(node,visit);
+    }
+    visit(source);
+    expect(loads).toContain("./rhino/layerStates");
   });
 
-  it("intercepts layer-state commands before the first lazy gap-fill delegation", () => {
-    const handlerIdx = appSource.indexOf("await handleLayerStateCommand(name, parsed.rawArgs");
-    const lazyIdx = appSource.indexOf("await executeGapFillR6Command(");
-    expect(handlerIdx).toBeGreaterThanOrEqual(0);
-    expect(lazyIdx).toBeGreaterThanOrEqual(0);
-    expect(handlerIdx).toBeLessThan(lazyIdx);
+  it("intercepts layer-state commands before the first lazy gap-fill delegation", async () => {
+    expect(await probeWorkspaceCommand("SaveLayerState", "layer")).toEqual(["layer"]);
   });
 
   it("intercepts layer-state tokens in the raw entry point before catalog resolution", async () => {

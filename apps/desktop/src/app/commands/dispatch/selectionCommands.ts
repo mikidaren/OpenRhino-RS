@@ -1,12 +1,13 @@
-import { planLastSelection, planGlobalSelection } from "../../globalSelection";
-import { NEXT_COMMAND, type CommandRouteResult } from "./routeResult";
-import type { SubObjectSelection, CurveData, TriMeshData } from "../../../types/blueprint";
+import type { CommandLog,CommandCommit } from "./commandContracts";
+import { planLastSelection,planGlobalSelection } from "../../globalSelection";
+import { NEXT_COMMAND,type CommandRouteResult } from "./routeResult";
+import type { SubObjectSelection,CurveData,TriMeshData } from "../../../types/blueprint";
 import type { SubDChainSession } from "../../subdChainSession";
 import type { SubDRegionSession } from "../../subdRegionSession";
 import type { GuardedEdgePick } from "../../rhino/moveSubDGuarded";
 import type { ParsedCommand } from "../../../rhino/commands";
 import type { DraftingAnnotation } from "../../../viewport/drafting";
-import type { LayerState, DocSnapshot } from "../../types";
+import type { LayerState } from "../../types";
 
 export interface SelectionPorts {
   nativeSubDSelectionRef: React.MutableRefObject<SubObjectSelection[]>;
@@ -27,8 +28,8 @@ export interface SelectionPorts {
   lastCreatedIdsRef: React.MutableRefObject<string[]>;
   selectedAnnotationIdRef: React.MutableRefObject<string | null>;
   cadAnnotationPick: React.MutableRefObject<{ rows: DraftingAnnotation[]; meshes: string[]; curves: string[]; ids: Set<string>; } | null>;
-  log: (kind: "command" | "info" | "result" | "error", text: string, warnings?: readonly string[] | undefined) => void;
-  commit: (patch: Partial<DocSnapshot>, record?: boolean | "replace") => boolean;
+  log: CommandLog;
+  commit: CommandCommit;
   allMeshesNow: () => TriMeshData[];
 }
 export interface SelectionInput {

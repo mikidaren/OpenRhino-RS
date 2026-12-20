@@ -1,6 +1,6 @@
+import type { CommandCommit } from "./commandContracts";
 import { sameCadSelection } from "../../captureCadSelection";
-import type { CurveData, TriMeshData, Vec3 } from "../../../types/blueprint";
-import type { DocSnapshot } from "../../types";
+import type { CurveData,TriMeshData,Vec3 } from "../../../types/blueprint";
 
 interface CreateSelectionCommandOperationsPorts {
   hiddenMeshIdsRef: { readonly current: string[]; };
@@ -12,7 +12,7 @@ interface CreateSelectionCommandOperationsPorts {
   lockedCurveIdsRef: React.MutableRefObject<string[]>;
   previousSelectionRef: React.MutableRefObject<{ meshes: string[]; curves: string[]; }>;
   log: (kind: "error" | "command" | "info" | "result", text: string, warnings?: readonly string[] | undefined) => void;
-  commit: (patch: Partial<DocSnapshot>, record?: boolean | "replace") => boolean;
+  commit: CommandCommit;
   allMeshesNow: () => TriMeshData[];
 }
 

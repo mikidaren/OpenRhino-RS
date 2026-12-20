@@ -1,3 +1,5 @@
+import { NEXT_COMMAND } from "../app/commands/dispatch/routeResult";
+import { beforeModelingCommands, refuseLegacyMeshBoolean } from "../app/commands/dispatch/beforeModelingCommands";
 import {routeDocumentEdits, type DocumentEditsPorts} from "../app/commands/dispatch/documentEdits";
 import {runParsedCommandV2, type RunParsedCommandV2Ports} from "../app/commands/dispatch/runParsedCommandV2";
 import {DocumentStore} from "../app/documentStore";
@@ -24,14 +26,19 @@ import ingress from "../app/projectIngress.ts?raw";
 // @ts-expect-error -- Vite ?raw import
 import exchange from "../app/projectExchangeExport.ts?raw";
 
-it("does not publish triangle boolean/Join results from the application command paths",()=>{
+it("does not publish triangle boolean/Join results from the application command paths",async()=>{
  expect(app.match(/nativeMeshBoolean|MeshCsgEmptyResult|captureBooleanPair|joinMeshes\(/)?.[0]).toBeUndefined();
  expect(helper).not.toContain('import("../core/geometry/meshCsg")');
- const legacy=app.indexOf('const { executeGapFillR6Command }');
- const guard=app.indexOf('if (BOOLEAN_OPS[name] || name === "BooleanSplit")');
- expect(guard).toBeGreaterThan(-1);
- expect(legacy).toBeGreaterThan(guard);
- expect(app.slice(guard,legacy)).toContain("requires two exact Rust solids");
+ for(const name of ["BooleanUnion", "BooleanSplit"]) {
+   const effects: string[]=[];
+   const handled=await beforeModelingCommands({
+     documentAndView:()=>NEXT_COMMAND, layer:async()=>false, plugin:async()=>false,
+     refusesMeshBoolean:()=>refuseLegacyMeshBoolean(name,"en-US",(_kind,text)=>effects.push(text)),
+     firstCompatibilityPack:async()=>{throw new Error("triangle fallback reached");},
+   });
+   expect(handled).toBe(true);
+   expect(effects).toEqual([name+" requires two exact Rust solids. Meshes were not changed."]);
+ }
 });
 const ref=<T>(current:T)=>({current});
 const noop=()=>{};

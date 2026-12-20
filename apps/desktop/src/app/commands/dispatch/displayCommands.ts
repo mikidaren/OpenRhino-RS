@@ -1,13 +1,14 @@
+import type { CommandLog } from "./commandContracts";
 import type { AidKey } from "../../types";
 import { DISPLAY_BY_COMMAND } from "../../constants";
-import { NEXT_COMMAND, type CommandRouteResult } from "./routeResult";
-import type { DisplayMode, ModelingAids, RhinoOptionsState } from "../../../types/blueprint";
+import { NEXT_COMMAND,type CommandRouteResult } from "./routeResult";
+import type { DisplayMode,ModelingAids,RhinoOptionsState } from "../../../types/blueprint";
 
 export interface DisplayAidsPorts {
   setDisplayMode: React.Dispatch<React.SetStateAction<DisplayMode>>;
   aids: ModelingAids;
   setRhinoOptions: React.Dispatch<React.SetStateAction<RhinoOptionsState>>;
-  log: (kind: "command" | "info" | "result" | "error", text: string, warnings?: readonly string[] | undefined) => void;
+  log: CommandLog;
   toggleAid: (key: AidKey) => void;
 }
 export interface DisplayAidsInput {

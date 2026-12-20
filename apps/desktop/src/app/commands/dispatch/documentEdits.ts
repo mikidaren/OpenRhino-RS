@@ -1,15 +1,16 @@
+import type { CommandLog,CommandCommit } from "./commandContracts";
 import { joinOpenLines } from "../../rhino/ordinaryCurveEdits";
 import { stageBlockDeletion } from "../../blockDeletion";
 import { removeDeletedGroupMembers } from "../../groupDeletion";
 import { stageOrdinaryDelete } from "../../ordinaryDeleteGuard";
 import { formatMeasurement } from "../../../core/measurement";
-import { NEXT_COMMAND, type CommandRouteResult } from "./routeResult";
+import { NEXT_COMMAND,type CommandRouteResult } from "./routeResult";
 import type { SceneLight } from "../../../viewport/lights";
 import type { GroupEditContext } from "../../../rhino/groupEdit";
-import type { RhinoOptionsState, CurveData, TriMeshData } from "../../../types/blueprint";
+import type { RhinoOptionsState,CurveData,TriMeshData } from "../../../types/blueprint";
 import type { DraftingAnnotation } from "../../../viewport/drafting";
-import type { LayerState, DocSnapshot } from "../../types";
-import type { ObjectGroup, BlockInstance } from "../../appHelpers";
+import type { LayerState } from "../../types";
+import type { ObjectGroup,BlockInstance } from "../../appHelpers";
 
 export interface DocumentEditsPorts {
   setSceneLights: React.Dispatch<React.SetStateAction<SceneLight[]>>;
@@ -35,9 +36,9 @@ export interface DocumentEditsPorts {
   groupsRef: React.MutableRefObject<ObjectGroup[]>;
   blockInstancesRef: React.MutableRefObject<BlockInstance[]>;
   historyLinksRef: React.MutableRefObject<Map<string, string>>;
-  log: (kind: "command" | "info" | "result" | "error", text: string, warnings?: readonly string[] | undefined) => void;
+  log: CommandLog;
   pushHistory: () => void;
-  commit: (patch: Partial<DocSnapshot>, record?: boolean | "replace") => boolean;
+  commit: CommandCommit;
   refuseRectangleLegacyEdit: (command: string, ids: readonly string[]) => boolean;
   doUndo: () => void;
   doRedo: () => void;

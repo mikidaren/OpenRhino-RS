@@ -1,7 +1,7 @@
+import type { CommandCommit } from "./commandContracts";
 import { computeMeshStats } from "../../../api/bridge";
 import type { SubDCage } from "../../../core/geometry/subd";
-import type { TriMeshData, EvaluationResult } from "../../../types/blueprint";
-import type { DocSnapshot } from "../../types";
+import type { TriMeshData,EvaluationResult } from "../../../types/blueprint";
 
 interface CreateSubdCommandOperationsPorts {
   resultRef: React.MutableRefObject<EvaluationResult | null>;
@@ -12,7 +12,7 @@ interface CreateSubdCommandOperationsPorts {
   subdCagesRef: React.MutableRefObject<Map<string, SubDCage>>;
   log: (kind: "error" | "command" | "info" | "result", text: string, warnings?: readonly string[] | undefined) => void;
   pushHistory: () => void;
-  commit: (patch: Partial<DocSnapshot>, record?: boolean | "replace") => boolean;
+  commit: CommandCommit;
   allMeshesNow: () => TriMeshData[];
   finishCreatedMesh: (mesh: TriMeshData, label: string, color?: [number, number, number] | undefined, subD?: SubDCage | undefined, selection?: "preserve-curves" | "mesh-only") => TriMeshData;
   cloneSubDCage: (cage: SubDCage) => SubDCage;

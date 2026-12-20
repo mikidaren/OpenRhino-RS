@@ -1,11 +1,12 @@
+import type { CommandLog } from "./commandContracts";
 import type { LegacyCommandSnapshot } from "./commandOwnership";
-import { planarExtrusionDrawing, extrudePlanarSurface } from "../../../core/geometry/extrudePlanarSurface";
+import { planarExtrusionDrawing,extrudePlanarSurface } from "../../../core/geometry/extrudePlanarSurface";
 import { editableFaceSource } from "../../rhino/pushPullEdit";
 import { surfaceExtrusionArgs } from "../../../rhino/surfaceExtrusionArgs";
-import type { InteractiveSessionState, SubObjectSelection, RhinoOptionsState, TriMeshData, SubObjectKind } from "../../../types/blueprint";
-import type { Pt, LayerState } from "../../types";
-import { NEXT_COMMAND, type CommandRouteResult } from "./routeResult";
-import type { ParsedCommand, RhinoCommandSpec } from "../../../rhino/commands";
+import type { InteractiveSessionState,SubObjectSelection,RhinoOptionsState,TriMeshData,SubObjectKind } from "../../../types/blueprint";
+import type { Pt,LayerState } from "../../types";
+import { NEXT_COMMAND,type CommandRouteResult } from "./routeResult";
+import type { ParsedCommand,RhinoCommandSpec } from "../../../rhino/commands";
 import type { DocumentStore } from "../../documentStore";
 import type { ExactDocumentRegistry } from "../../rhino/exactDocument";
 import type { ActivePromptState } from "../../../components/CommandBar";
@@ -33,7 +34,7 @@ export interface ExtrudeSurfacePorts {
   selectedClippingSectionIdRef: React.MutableRefObject<string | null>;
   selectedLightIdRef: React.MutableRefObject<string | null>;
   selectedAnnotationIdRef: React.MutableRefObject<string | null>;
-  log: (kind: "command" | "info" | "result" | "error", text: string, warnings?: readonly string[] | undefined) => void;
+  log: CommandLog;
   finishCreatedMesh: (mesh: TriMeshData, label: string, color?: [number, number, number] | undefined, subD?: SubDCage | undefined, selection?: "preserve-curves" | "mesh-only") => TriMeshData;
   readFaceDocument: (id: string) => { session: {}; revision: number; face: SubObjectSelection | null; selectedMeshIds: string[]; selectedCurveIds: string[]; meshes: TriMeshData[]; layers: LayerState[]; locked: string[]; hidden: string[]; deleted: string[]; linked: boolean; };
 }

@@ -1,10 +1,11 @@
+import type { CommandLog,CommandCommit } from "./commandContracts";
 import type { LegacyCommandSnapshot } from "./commandOwnership";
 import { workspaceMetadataCommand } from "../../workspaceMetadataGate";
-import { NEXT_COMMAND, type CommandRouteResult } from "./routeResult";
+import { NEXT_COMMAND,type CommandRouteResult } from "./routeResult";
 import type { ObjectGroup } from "../../appHelpers";
 import type { DocumentStore } from "../../documentStore";
-import type { RhinoOptionsState, CurveData, TriMeshData } from "../../../types/blueprint";
-import type { LayerState, DocSnapshot } from "../../types";
+import type { RhinoOptionsState,CurveData,TriMeshData } from "../../../types/blueprint";
+import type { LayerState } from "../../types";
 import type { LayerIsolationState } from "../../../cad/layerIsolation";
 import type { AppLanguage } from "../../../i18n/index";
 
@@ -23,9 +24,9 @@ export interface MetadataPorts {
   groupsRef: React.MutableRefObject<ObjectGroup[]>;
   layerIsolationRef: React.MutableRefObject<LayerIsolationState | null>;
   isolateRestoreRef: React.MutableRefObject<{ hiddenMeshes: string[]; hiddenCurves: string[]; } | null>;
-  log: (kind: "command" | "info" | "result" | "error", text: string, warnings?: readonly string[] | undefined) => void;
+  log: CommandLog;
   pushHistory: () => void;
-  commit: (patch: Partial<DocSnapshot>, record?: boolean | "replace") => boolean;
+  commit: CommandCommit;
   refuseRectangleLegacyEdit: (command: string, ids: readonly string[]) => boolean;
   lang: AppLanguage;
   allMeshesNow: () => TriMeshData[];

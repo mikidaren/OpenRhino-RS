@@ -74,4 +74,3 @@ describe("actual command-line scheduler", () => {
     expect(trace.some(s=>s.startsWith("issue:"))).toBe(false);
   });
 });
-

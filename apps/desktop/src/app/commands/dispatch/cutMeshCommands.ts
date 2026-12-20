@@ -1,10 +1,11 @@
+import type { CommandLog,CommandCommit } from "./commandContracts";
 import { captureMeshTargets } from "../../rhino/meshTargets";
 import { uid } from "../../sceneHelpers";
-import { NEXT_COMMAND, type CommandRouteResult } from "./routeResult";
-import type { RhinoOptionsState, TriMeshData, ArchObjectProps } from "../../../types/blueprint";
+import { NEXT_COMMAND,type CommandRouteResult } from "./routeResult";
+import type { RhinoOptionsState,TriMeshData,ArchObjectProps } from "../../../types/blueprint";
 import type { ParsedCommand } from "../../../rhino/commands";
-import type { DocSnapshot, LayerState } from "../../types";
-import type { ObjectGroup, BlockInstance } from "../../appHelpers";
+import type { LayerState } from "../../types";
+import type { ObjectGroup,BlockInstance } from "../../appHelpers";
 
 export interface CutMeshesPorts {
   rhinoOptionsRef: Readonly<{ readonly current: RhinoOptionsState; }>;
@@ -12,8 +13,8 @@ export interface CutMeshesPorts {
   coldIntent: React.MutableRefObject<{ stopped: boolean; }>;
   lastNonEnterCommandRef: React.MutableRefObject<ParsedCommand | null>;
   lastCreatedIdsRef: React.MutableRefObject<string[]>;
-  log: (kind: "command" | "info" | "result" | "error", text: string, warnings?: readonly string[] | undefined) => void;
-  commit: (patch: Partial<DocSnapshot>, record?: boolean | "replace") => boolean;
+  log: CommandLog;
+  commit: CommandCommit;
 }
 export interface CutMeshesInput {
   parsed: ParsedCommand;

@@ -1,5 +1,6 @@
+import type { CommandLog } from "./commandContracts";
 import { fmt2 } from "../../sceneHelpers";
-import type { RhinoOptionsState, TriMeshData, ArchObjectProps } from "../../../types/blueprint";
+import type { RhinoOptionsState,TriMeshData,ArchObjectProps } from "../../../types/blueprint";
 import type { SubDCage } from "../../../core/geometry/subdKey";
 import { NEXT_COMMAND } from "./routeResult";
 
@@ -9,7 +10,7 @@ export interface RunRawProjectCommandPorts {
   archPropsMapRef: React.MutableRefObject<Record<string, ArchObjectProps>>;
   subdCagesRef: React.MutableRefObject<Map<string, SubDCage>>;
   blockObjectMapRef: React.MutableRefObject<Map<string, string>>;
-  log: (kind: "command" | "info" | "result" | "error", text: string, warnings?: readonly string[] | undefined) => void;
+  log: CommandLog;
   saveTomo3DProject: (asName?: string | undefined) => Promise<boolean>;
   triggerOpenProject: () => void;
 }

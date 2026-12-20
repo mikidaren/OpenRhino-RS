@@ -1,3 +1,4 @@
+import { probeWorkspaceCommand } from "./probeWorkspaceCommand";
 import { submitNamedTool } from "./submitNamedTool";
 import { createElement } from "react";
 // @ts-expect-error -- Vite ?raw imports have no TS types here (no vite/client types in tsconfig); Vitest resolves the raw App.tsx source.
@@ -427,12 +428,8 @@ describe("App Sun Study wiring", () => {
     expect(appSource).not.toContain('import SunStudyPanel from "./components/SunStudyPanel"');
   });
 
-  it("intercepts Sun/SunStudy before the first lazy gap-fill delegation", () => {
-    const handlerIdx = appSource.indexOf("applySunStudyCommand(name)");
-    const lazyIdx = appSource.indexOf("await executeGapFillR6Command(");
-    expect(handlerIdx).toBeGreaterThanOrEqual(0);
-    expect(lazyIdx).toBeGreaterThanOrEqual(0);
-    expect(handlerIdx).toBeLessThan(lazyIdx);
+  it("intercepts Sun/SunStudy before the first lazy gap-fill delegation", async () => {
+    for (const name of ["Sun", "SunStudy"]) expect(await probeWorkspaceCommand(name)).toEqual([name]);
   });
 
   it("handles SunOn/SunOff before catalog resolution in the raw entry point", async () => {

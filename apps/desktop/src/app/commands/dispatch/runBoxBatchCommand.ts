@@ -1,5 +1,6 @@
+import type { CommandLog,CommandCommit } from "./commandContracts";
 import { defaultArchProps } from "../../../rhino/arch";
-import type { EvaluationResult, SubObjectSelection, TriMeshData, CurveData, InteractiveSessionState, ArchObjectProps } from "../../../types/blueprint";
+import type { EvaluationResult,SubObjectSelection,TriMeshData,CurveData,InteractiveSessionState,ArchObjectProps } from "../../../types/blueprint";
 import type { SubDChainSession } from "../../subdChainSession";
 import type { SubDRegionSession } from "../../subdRegionSession";
 import type { GuardedEdgePick } from "../../rhino/moveSubDGuarded";
@@ -7,7 +8,7 @@ import type { ParsedCommand } from "../../../rhino/commands";
 import type { GroupEditContext } from "../../../rhino/groupEdit";
 import type { DocumentStore } from "../../documentStore";
 import type { LegacyCommandSnapshot } from "./commandOwnership";
-import type { LayerState, DocSnapshot } from "../../types";
+import type { LayerState } from "../../types";
 
 export interface RunBoxBatchCommandPorts {
   resultRef: React.MutableRefObject<EvaluationResult | null>;
@@ -25,8 +26,8 @@ export interface RunBoxBatchCommandPorts {
   archPropsMapRef: React.MutableRefObject<Record<string, ArchObjectProps>>;
   subObjectRef: React.MutableRefObject<SubObjectSelection | null>;
   lastCreatedIdsRef: React.MutableRefObject<string[]>;
-  log: (kind: "command" | "info" | "result" | "error", text: string, warnings?: readonly string[] | undefined) => void;
-  commit: (patch: Partial<DocSnapshot>, record?: boolean | "replace") => boolean;
+  log: CommandLog;
+  commit: CommandCommit;
 }
 
 export async function runBoxBatchCommand(ports: RunBoxBatchCommandPorts, raw: string, manual: boolean) {

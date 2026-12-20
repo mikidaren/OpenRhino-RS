@@ -1,14 +1,15 @@
+import type { CommandLog } from "./commandContracts";
 import { canMeasureVolume } from "../../../core/meshVolumeGate";
 import { computeMeshStats } from "../../../api/bridge";
-import { formatMeasurement, formatCoordinateTriple } from "../../../core/measurement";
+import { formatMeasurement,formatCoordinateTriple } from "../../../core/measurement";
 import type { AnalysisOverlayState } from "../../../viewport/analysisModes";
 import { whatCurveLabel } from "../../../rhino/circularSamples";
 import { planPropertyScope } from "../../rhino/propertyScope";
-import { explicitDistance, distanceReport } from "../../../rhino/distanceExplicit";
-import type { Vec3, RhinoOptionsState, CurveData, TriMeshData } from "../../../types/blueprint";
+import { explicitDistance,distanceReport } from "../../../rhino/distanceExplicit";
+import type { Vec3,RhinoOptionsState,CurveData,TriMeshData } from "../../../types/blueprint";
 import type { Pt } from "../../types";
 import { findOptString } from "../../sceneHelpers";
-import { NEXT_COMMAND, type CommandRouteResult } from "./routeResult";
+import { NEXT_COMMAND,type CommandRouteResult } from "./routeResult";
 import type { ExactDocumentRegistry } from "../../rhino/exactDocument";
 import type { SubDCage } from "../../../core/geometry/subdKey";
 import type { ParsedCommand } from "../../../rhino/commands";
@@ -28,7 +29,7 @@ export interface AnalysisPorts {
   lockedCurveIdsRef: React.MutableRefObject<string[]>;
   activeLayerRef: React.MutableRefObject<string>;
   subdCagesRef: React.MutableRefObject<Map<string, SubDCage>>;
-  log: (kind: "command" | "info" | "result" | "error", text: string, warnings?: readonly string[] | undefined) => void;
+  log: CommandLog;
   allMeshesNow: () => TriMeshData[];
 }
 export interface AnalysisInput {

@@ -1,3 +1,4 @@
+import { probeWorkspaceCommand } from "./probeWorkspaceCommand";
 import { submitNamedTool } from "./submitNamedTool";
 /*
  * Wave Q-24B — Frontend Plugin SDK & Manager + MIT UNA & UCL Space Syntax
@@ -671,12 +672,9 @@ describe("Q-24B App, status-bar and lazy modal wiring", () => {
     }
   });
 
-  it("intercepts plug-in commands BEFORE the lazy gap-fill packs", () => {
-    const handlerIdx = appSource.indexOf("await handlePluginCommand(name, parsed.rawArgs");
-    const lazyIdx = appSource.indexOf("await executeGapFillR6Command(");
-    expect(handlerIdx).toBeGreaterThan(-1);
-    expect(lazyIdx).toBeGreaterThan(-1);
-    expect(handlerIdx).toBeLessThan(lazyIdx);
+  it("intercepts plug-in commands BEFORE the lazy gap-fill packs", async () => {
+    expect(await probeWorkspaceCommand("UnaAnalyze","plugin")).toEqual(["layer","plugin"]);
+    expect(await probeWorkspaceCommand("OtherTool")).toEqual(["layer","plugin","pack"]);
   });
 
   it("routes every Q-24B command token in App but no showcase tokens (removed)", () => {

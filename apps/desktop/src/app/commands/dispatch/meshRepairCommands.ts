@@ -1,16 +1,16 @@
+import type { CommandLog,CommandCommit } from "./commandContracts";
 import type { MeshEditResult } from "../../../viewport/analysisModes";
-import type { TriMeshData, EvaluationResult } from "../../../types/blueprint";
+import type { TriMeshData,EvaluationResult } from "../../../types/blueprint";
 import { uid } from "../../sceneHelpers";
-import { NEXT_COMMAND, type CommandRouteResult } from "./routeResult";
-import type { DocSnapshot } from "../../types";
+import { NEXT_COMMAND,type CommandRouteResult } from "./routeResult";
 
 export interface MeshRepairPorts {
   resultRef: React.MutableRefObject<EvaluationResult | null>;
   sceneMeshesRef: { readonly current: TriMeshData[]; };
   hiddenMeshIdsRef: { readonly current: string[]; };
   selectedMeshIdsRef: React.MutableRefObject<string[]>;
-  log: (kind: "command" | "info" | "result" | "error", text: string, warnings?: readonly string[] | undefined) => void;
-  commit: (patch: Partial<DocSnapshot>, record?: boolean | "replace") => boolean;
+  log: CommandLog;
+  commit: CommandCommit;
   allMeshesNow: () => TriMeshData[];
   resolveSelected: () => TriMeshData[];
 }

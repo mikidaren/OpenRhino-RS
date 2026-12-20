@@ -1,13 +1,14 @@
+import type { CommandLog } from "./commandContracts";
 import type { captureFacePick } from "../../rhino/pushPullEdit";
-import { RHINO_COMMAND_CATALOG, resolveCommandInput, type ParsedCommand, type RhinoCommandSpec } from "../../../rhino/commands";
-import { readPushPullInput, createPushPullTextIntent } from "../../rhino/pushPullInput";
+import { RHINO_COMMAND_CATALOG,resolveCommandInput,type ParsedCommand,type RhinoCommandSpec } from "../../../rhino/commands";
+import { readPushPullInput,createPushPullTextIntent } from "../../rhino/pushPullInput";
 import { insetRatio } from "../../../rhino/insetRatio";
 import { CAMERA_BY_COMMAND } from "../../constants";
-import { NEXT_COMMAND, type CommandRouteResult } from "./routeResult";
-import type { CameraPreset, ViewportLayout, RhinoOptionsState, InteractiveSessionState, SubObjectSelection, TriMeshData } from "../../../types/blueprint";
+import { NEXT_COMMAND,type CommandRouteResult } from "./routeResult";
+import type { CameraPreset,ViewportLayout,RhinoOptionsState,InteractiveSessionState,SubObjectSelection } from "../../../types/blueprint";
 import type { ExactDocumentRegistry } from "../../rhino/exactDocument";
 import type { ActivePromptState } from "../../../components/CommandBar";
-import type { Pt, DockTab } from "../../types";
+import type { Pt,DockTab } from "../../types";
 import type { NamedViewBookmark } from "../../../components/NamedViewsPopover";
 
 export interface ViewToolsPorts {
@@ -33,7 +34,7 @@ export interface ViewToolsPorts {
   subObjectRef: React.MutableRefObject<SubObjectSelection | null>;
   lastExecutedRef: React.MutableRefObject<ParsedCommand | null>;
   coldIntent: React.MutableRefObject<{ stopped: boolean; }>;
-  log: (kind: "command" | "info" | "result" | "error", text: string, warnings?: readonly string[] | undefined) => void;
+  log: CommandLog;
   pickedFace: React.MutableRefObject<ReturnType<typeof captureFacePick>>;
   handleSubObjectPushPull: (sub: SubObjectSelection, distance: number, extrude: boolean) => void;
   handleSubObjectInset: (ratio: number) => void;

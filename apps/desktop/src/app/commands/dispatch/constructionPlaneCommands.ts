@@ -1,16 +1,17 @@
+import type { CommandLog } from "./commandContracts";
 import type { LegacyCommandSnapshot } from "./commandOwnership";
 import { saveNamedCPlanes } from "../../appHelpers";
 import { planarMeshNormal } from "../../../viewport/gumball";
-import { WORLD_FRONT_CPLANE, WORLD_RIGHT_CPLANE, WORLD_TOP_CPLANE, cplaneFromNormal, cplaneFromPoints, type CPlaneState } from "../../../viewport/cplane";
+import { WORLD_FRONT_CPLANE,WORLD_RIGHT_CPLANE,WORLD_TOP_CPLANE,cplaneFromNormal,cplaneFromPoints,type CPlaneState } from "../../../viewport/cplane";
 import { computeMeshStats } from "../../../api/bridge";
 import { runExactWorldFront } from "../../rhino/exactWorldFront";
-import { findOptString, fmtVec } from "../../sceneHelpers";
-import { NEXT_COMMAND, type CommandRouteResult } from "./routeResult";
+import { findOptString,fmtVec } from "../../sceneHelpers";
+import { NEXT_COMMAND,type CommandRouteResult } from "./routeResult";
 import type { DocumentStore } from "../../documentStore";
-import type { RhinoOptionsState, ModelingAids, TriMeshData } from "../../../types/blueprint";
+import type { RhinoOptionsState,ModelingAids,TriMeshData } from "../../../types/blueprint";
 import type { ExactDocumentRegistry } from "../../rhino/exactDocument";
 import type { PendingExplicitEdit } from "./commandOwnership";
-import type { AidKey, Pt } from "../../types";
+import type { AidKey,Pt } from "../../types";
 import type { ParsedCommand } from "../../../rhino/commands";
 
 export interface ConstructionPlanesPorts {
@@ -25,7 +26,7 @@ export interface ConstructionPlanesPorts {
   cplaneStackRef: React.MutableRefObject<{ stack: CPlaneState[]; index: number; }>;
   namedCplanesRef: React.MutableRefObject<Record<string, CPlaneState>>;
   historyLinksRef: React.MutableRefObject<Map<string, string>>;
-  log: (kind: "command" | "info" | "result" | "error", text: string, warnings?: readonly string[] | undefined) => void;
+  log: CommandLog;
   pushHistory: () => void;
   allMeshesNow: () => TriMeshData[];
   resolveSelected: () => TriMeshData[];

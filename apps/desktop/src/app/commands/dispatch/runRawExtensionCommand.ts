@@ -1,3 +1,4 @@
+import type { CommandLog } from "./commandContracts";
 import { retainedExportNotice } from "../../../cad/retainedExportNotice";
 import type { EvaluationRuntime } from "../../../core/blueprint/evaluationRuntime";
 import type { DocumentStore } from "../../documentStore";
@@ -10,7 +11,7 @@ export interface RunRawExtensionCommandPorts {
   documentStore: DocumentStore<LegacyCommandSnapshot>;
   rhinoOptionsRef: Readonly<{ readonly current: RhinoOptionsState; }>;
   setLastCommand: React.Dispatch<React.SetStateAction<string | null>>;
-  log: (kind: "command" | "info" | "result" | "error", text: string, warnings?: readonly string[] | undefined) => void;
+  log: CommandLog;
   applySunStudyCommand: (command: string) => boolean;
   handleLayerStateCommand: (rawName: string, rawArgs: string, options?: Record<string, string> | undefined) => Promise<boolean>;
   handlePluginCommand: (rawName: string, rawArgs?: string, options?: Record<string, string> | undefined) => Promise<boolean>;

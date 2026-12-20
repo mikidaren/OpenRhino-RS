@@ -1,12 +1,13 @@
+import type { CommandLog } from "./commandContracts";
 import { isModelCommandV2 } from "../../workbenchFeaturePickerV2";
 import { isWorkbenchExportV2 } from "../../workbenchExportOptionsV2";
-import { isExactToolbarArgumentCommandV2, type createExactAppSessionV2 } from "../../exactAppSessionV2";
-import { resolveSketchCommandInput, SUPER_LINE } from "../../../rhino/sketchSuperLine";
+import { isExactToolbarArgumentCommandV2,type createExactAppSessionV2 } from "../../exactAppSessionV2";
+import { resolveSketchCommandInput,SUPER_LINE } from "../../../rhino/sketchSuperLine";
 import { viewportInteractionProfile } from "../../../rhino/interactionPreference";
-import { formatCommandOptions, suggestCommands, type ParsedCommand } from "../../../rhino/commands";
+import { formatCommandOptions,suggestCommands,type ParsedCommand } from "../../../rhino/commands";
 import { isInteractiveViewportCommand } from "../../../rhino/interactive";
 import { t } from "../../../i18n";
-import type { RhinoOptionsState, InteractiveSessionState } from "../../../types/blueprint";
+import type { RhinoOptionsState,InteractiveSessionState } from "../../../types/blueprint";
 import type { ActivePromptState } from "../../../components/CommandBar";
 import type { Pt } from "../../types";
 
@@ -15,7 +16,7 @@ export interface ResolveRawCatalogCommandPorts {
   setActivePrompt: React.Dispatch<React.SetStateAction<(ActivePromptState & { surfaceDrawing?: { session: InteractiveSessionState; rim: Pt[]; height(point: Pt): number; current(): boolean; pick(point: Pt): void; } | undefined; }) | null>>;
   setLastCommand: React.Dispatch<React.SetStateAction<string | null>>;
   lastExecutedRef: React.MutableRefObject<ParsedCommand | null>;
-  log: (kind: "command" | "info" | "result" | "error", text: string, warnings?: readonly string[] | undefined) => void;
+  log: CommandLog;
   exactV2: ReturnType<typeof createExactAppSessionV2>;
   exactEligible: () => boolean;
 }

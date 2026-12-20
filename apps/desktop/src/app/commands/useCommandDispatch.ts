@@ -83,4 +83,3 @@ export function useCommandDispatch(ports: CommandLinePorts) {
   return useCallback((raw: string, manual = false, owns?: CommandOwner) =>
     dispatchCommandLine(latest.current, raw, manual, owns), []);
 }
-
