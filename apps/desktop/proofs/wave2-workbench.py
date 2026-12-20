@@ -71,6 +71,8 @@ def main():
                 # Allow the real camera/render scheduler to settle after load/orbit.
                 page.evaluate("()=>new Promise(r=>requestAnimationFrame(()=>requestAnimationFrame(r)))")
                 pt=page.evaluate(SCREEN,[doc,body,kind,ident,turn])
+                if os.getenv("TOMO_WAVE2_VERBOSE"):
+                    print("Physical pick",body,kind,ident,turn,pt,"log",log.last.text_content(),flush=True)
                 if pt:
                     if kind!="body":
                         page.keyboard.down("Control");page.keyboard.down("Shift")
@@ -91,7 +93,7 @@ def main():
                 page.mouse.move(x,y);page.mouse.down(button="right")
                 try: page.mouse.move(x+72,y+([20,-20,0][turn%3]),steps=9)
                 finally: page.mouse.up(button="right")
-            raise AssertionError(f"No visible {kind} {body}:{ident} in the rendered view")
+            raise AssertionError(f"No accepted physical {kind} pick for {body}:{ident}")
         def download(action,fmt):
             mark=page.evaluate("proof.calls.length")
             with page.expect_download(timeout=40000) as d: run(action)

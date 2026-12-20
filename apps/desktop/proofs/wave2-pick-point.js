@@ -39,6 +39,18 @@
       if(!owner || owner.entityId!==body || (kind==="face" && owner.id!==target) ||
          (kind==="edge" && Math.abs(first-z)>1e-5))return;
       if(!document.elementFromPoint(x,y)?.closest(".viewport3d canvas"))return;
+      // Keep face rays away from all model wires; the user's 4-pixel
+      // sub-object aperture must not legitimately resolve one as an edge.
+      if(kind==="face"){
+        let nearest=Infinity;
+        for(const {p:[a,b]} of edges){
+          const dx=b[0]-a[0],dy=b[1]-a[1], ll=dx*dx+dy*dy;
+          const t=ll?Math.max(0,Math.min(1,((x-a[0])*dx+(y-a[1])*dy)/ll)):0;
+          nearest=Math.min(nearest,Math.hypot(x-a[0]-t*dx,y-a[1]-t*dy));
+        }
+        if(nearest<5)return;
+        weight=nearest;
+      }
       candidates.push({x,y,weight});
     };
     if(kind==="edge"){
@@ -52,6 +64,17 @@
         }
       }
     } else {
+      if(kind==="face"){
+        // Fine spline tessellation can have thousands of sub-pixel triangles.
+        // Test screen cells over its actual silhouette rather than preferring
+        // the largest triangle, which is often right against a boundary.
+        let minX=Infinity,minY=Infinity,maxX=-Infinity,maxY=-Infinity;
+        for(const t of triangles)if(t.entityId===body && t.id===target)for(const [x,y] of t.p){
+          minX=Math.min(minX,x);maxX=Math.max(maxX,x); minY=Math.min(minY,y);maxY=Math.max(maxY,y);
+        }
+        if(Number.isFinite(minX))for(let i=1;i<12;i++)for(let j=1;j<12;j++)
+          consider(minX+(maxX-minX)*i/12,minY+(maxY-minY)*j/12,0,0);
+      }
       const area=t=>{const [a,b,c]=t.p;return Math.abs((b[0]-a[0])*(c[1]-a[1])-(c[0]-a[0])*(b[1]-a[1]));};
       const largest=triangles.filter(t=>t.entityId===body&&(kind!=="face"||t.id===target))
         .sort((a,b)=>area(b)-area(a)).slice(0,160);
