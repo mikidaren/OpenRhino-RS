@@ -8378,6 +8378,16 @@ export default function App() {
       const sketchup = viewportInteractionProfile() === "sketchup";
       const catalog=(exactV2.locked()||!sketchup&&exactEligible()&&/^[_!]*(?:NurbsCurve|Circle|Arc|Polyline|Rectangle)\b/i.test(text))?{authority:"exactV2"} as const:undefined, parsed=resolveSketchCommandInput(catalog?text.replace(/^([_!]*)Scale3D(?=\s|$)/i,"$1ScaleNU"):text,sketchup,inMacro,rhinoOptionsRef.current.customAliases,catalog);
       if (!parsed) {
+        // On an empty Rhino document the ribbon can introduce these tools,
+        // but there is no model to pick or export. Do not create an owner,
+        // treat the command as unknown, or replace an ordinary legacy command.
+        if (!sketchup && !exactV2.locked() && exactEligible()) {
+          const exactName=resolveSketchCommandInput(text,false,inMacro,rhinoOptionsRef.current.customAliases,{authority:"exactV2"})?.spec.name;
+          if (exactName && (isModelCommandV2(exactName) || isWorkbenchExportV2(exactName))) {
+            log("info",exactName+": "+t(rhinoOptionsRef.current.appearance.language,"feature.openModelFirst"));
+            return;
+          }
+        }
         const firstToken = text.split(/\s+/)[0] ?? text;
         const suggestions = suggestCommands(firstToken,3,rhinoOptionsRef.current.customAliases,catalog).map(s=>s.name);
         log(
