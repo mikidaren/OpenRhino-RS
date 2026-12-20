@@ -4,6 +4,161 @@
 use std::collections::{BTreeMap, BTreeSet};
 use tomo_geom::{Plane, Vec3};
 use tomo_nurbs::brep::v2::{Curve3D, ParameterRange};
+
+pub mod object_directory;
+pub mod section_directory;
+mod section_lz;
+mod spline;
+pub use spline::DwgSpline;
+
+use object_directory::{
+    CompleteLogicalSelection, DwgUnitsPolicy, LogicalAdmission, LogicalDirectoryError,
+    LogicalDirectoryInventory, PlainLogicalDirectoryInput,
+};
+use section_directory::{PublicSectionCodec, VerifiedPublicDwgSections, VerifiedPublicSection};
+use section_lz::{append_ac18_page, append_ac21_page, SectionLzError};
+
+/// Decode exactly one verified public section into its logical byte order.
+/// This takes a proof for separately supplied public pages, not a DWG file,
+/// and does not remove, decrypt, or infer archive protection.
+pub fn read_public_dwg_section(
+    section: &VerifiedPublicSection<'_>,
+) -> Result<Vec<u8>, DwgNativeError> {
+    let mut bytes = Vec::new();
+    bytes
+        .try_reserve_exact(section.decoded_len())
+        .map_err(|_| DwgNativeError::ResourceLimit)?;
+    for page in section.pages() {
+        let range = page.logical_range();
+        if range.start != bytes.len() || range.end > section.decoded_len() {
+            return Err(DwgNativeError::Malformed(
+                "inconsistent verified DWG page range",
+            ));
+        }
+        match page.codec() {
+            PublicSectionCodec::Stored => bytes.extend_from_slice(page.bytes()),
+            PublicSectionCodec::Ac18Lz77 => {
+                append_ac18_page(
+                    page.bytes(),
+                    page.decoded_len(),
+                    section.decoded_len(),
+                    &mut bytes,
+                )
+                .map_err(|err| match err {
+                    SectionLzError::InputLimit
+                    | SectionLzError::OutputLimit
+                    | SectionLzError::Allocation => DwgNativeError::ResourceLimit,
+                    _ => DwgNativeError::Malformed("invalid public AC18 compressed page"),
+                })?;
+            }
+            PublicSectionCodec::Ac21Lz77 => {
+                append_ac21_page(
+                    page.bytes(),
+                    page.decoded_len(),
+                    section.decoded_len(),
+                    &mut bytes,
+                )
+                .map_err(|err| match err {
+                    SectionLzError::InputLimit
+                    | SectionLzError::OutputLimit
+                    | SectionLzError::Allocation => DwgNativeError::ResourceLimit,
+                    _ => DwgNativeError::Malformed("invalid public AC21 compressed page"),
+                })?;
+            }
+            PublicSectionCodec::Other => {
+                return Err(DwgNativeError::Unsupported("unknown public DWG page codec"));
+            }
+        }
+        if bytes.len() != range.end {
+            return Err(DwgNativeError::Malformed(
+                "public DWG page output length mismatch",
+            ));
+        }
+    }
+    if bytes.len() != section.decoded_len() {
+        return Err(DwgNativeError::Malformed(
+            "public DWG section output length mismatch",
+        ));
+    }
+    Ok(bytes)
+}
+/// Identifiers from the independently validated origin of one public
+/// payload. Numeric section IDs alone do not imply section roles.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub struct PublicDwgObjectSections {
+    pub handles: u32,
+    pub objects: u32,
+    /// Original INSUNITS if the public drawing metadata supplied it.
+    pub source_insunits: Option<u16>,
+}
+
+fn process_verified_public_objects<T>(
+    sections: &VerifiedPublicDwgSections<'_>,
+    object_sections: PublicDwgObjectSections,
+    units: DwgUnitsPolicy,
+    run: impl FnOnce(PlainLogicalDirectoryInput<'_>, DwgUnitsPolicy) -> Result<T, LogicalDirectoryError>,
+) -> Result<T, LogicalDirectoryError> {
+    if object_sections.handles == object_sections.objects {
+        return Err(LogicalDirectoryError::Malformed(
+            "DWG section roles cannot alias",
+        ));
+    }
+    let handles =
+        sections
+            .section(object_sections.handles)
+            .ok_or(LogicalDirectoryError::Malformed(
+                "missing public DWG Handles section",
+            ))?;
+    let objects =
+        sections
+            .section(object_sections.objects)
+            .ok_or(LogicalDirectoryError::Malformed(
+                "missing public DWG Objects section",
+            ))?;
+    let handles = read_public_dwg_section(handles).map_err(LogicalDirectoryError::RecordSet)?;
+    let objects = read_public_dwg_section(objects).map_err(LogicalDirectoryError::RecordSet)?;
+    run(
+        PlainLogicalDirectoryInput {
+            admission: LogicalAdmission::VerifiedUnprotected,
+            version: sections.version(),
+            handles: &handles,
+            objects: &objects,
+            source_insunits: object_sections.source_insunits,
+        },
+        units,
+    )
+}
+
+/// Strict read of externally verified public sections, not a raw DWG import.
+/// No object is admitted if the supplied section inventory is incomplete.
+pub fn read_verified_public_dwg_objects(
+    sections: &VerifiedPublicDwgSections<'_>,
+    object_sections: PublicDwgObjectSections,
+    units: DwgUnitsPolicy,
+) -> Result<CompleteLogicalSelection, LogicalDirectoryError> {
+    process_verified_public_objects(
+        sections,
+        object_sections,
+        units,
+        object_directory::read_plain_logical_directory,
+    )
+}
+
+/// Diagnostic counterpart to the strict public-section read; does not imply
+/// that the original drawing or unsupported objects were reconstructed.
+pub fn inspect_verified_public_dwg_objects(
+    sections: &VerifiedPublicDwgSections<'_>,
+    object_sections: PublicDwgObjectSections,
+    units: DwgUnitsPolicy,
+) -> Result<LogicalDirectoryInventory, LogicalDirectoryError> {
+    process_verified_public_objects(
+        sections,
+        object_sections,
+        units,
+        object_directory::inspect_plain_logical_directory,
+    )
+}
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum DwgVersion {
     R2010,
@@ -175,9 +330,11 @@ impl Bits<'_> {
         })
     }
 }
-/// Analytic geometry in authored coordinates, using positive world-Z OCS.
+/// Authored native curve data. Circular/polyline OCS is restricted to +Z;
+/// SPLINE control points are WCS and retain all three coordinates.
 #[derive(Debug, PartialEq)]
 pub enum DwgAnalyticCurve {
+    Spline(DwgSpline),
     /// Authored point coordinates and signed per-vertex bulges (tan(sweep/4)):
     /// a curved span is NOT approximated by a straight polyline edge.
     LwPolyline(DwgLwPolyline),
@@ -322,6 +479,8 @@ fn entity(
     r.take(8)?;
     let curve = if kind == 0x4d {
         lwpolyline(r, vertex_budget)?
+    } else if kind == 0x24 {
+        DwgAnalyticCurve::Spline(spline::read(r, version, vertex_budget)?)
     } else {
         let points = if kind == 19 {
             let zero = r.take(1)? != 0;
@@ -695,6 +854,7 @@ fn circle_support(units: DwgUnits, center: [f64; 3], radius: f64) -> R<(Plane, f
 fn exact(source: DwgCurveEntity, units: DwgUnits) -> R<DwgExactEntity> {
     let mut curves = Vec::new();
     match &source.curve {
+        DwgAnalyticCurve::Spline(raw) => curves.push(spline::exact(raw, units)?),
         DwgAnalyticCurve::Line { start, end } => {
             curves.push(segment(units.point(*start)?, units.point(*end)?, 0.)?)
         }
@@ -834,7 +994,7 @@ fn decode_records(
                 layers.insert(rec.handle, layer(version, rec.handle, &mut body, total)?);
                 continue;
             }
-            17 | 18 | 19 | 0x4d => {
+            17 | 18 | 19 | 0x24 | 0x4d => {
                 entity(version, kind, rec.handle, total, &mut body, &mut vertices)
                     .and_then(|raw| exact(raw, units))
             }
