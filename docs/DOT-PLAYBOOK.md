@@ -2,14 +2,22 @@
 
 > Read [`AGENTS.md`](../AGENTS.md) and GitHub Issue **#715 (`26.12.18 当前任务要求`)** first. This playbook governs parallel Dot accounts, 6-subagent orchestration, and 30-minute scheduled runs.
 
+## 0. Attribution, Model & Reasoning Policy
+
+- **Git & PR identity (strict)**: configure `git config user.name "mikidaren"` and `git config user.email "101031404+mikidaren@users.noreply.github.com"` before committing, and create/close/merge PRs strictly as `mikidaren`. Never commit as `Dot`/bot or add `Co-authored-by:` trailers. Always link **`Refs #715`** — never `Closes #715`.
+- **Mandatory Astra subagents & tiered reasoning effort**: explicitly assign **`Astra` (6.3 Astra)** to every spawned subagent (never fall back to low-tier `Luna` models) and match reasoning effort to task risk:
+  - `high` / `xhigh`: architecture refactoring (`App.tsx` / `Viewport3D.tsx`), session/worker concurrency, 3D math/projection/rendering, pure-Rust geometry kernels, and adversarial pre-merge code review.
+  - `medium`: WASM/Tauri command wiring, UI/inspector/i18n components, behavioral Vitest suites, legacy cleanup.
+  - `low`: read-only search, line-count audits, mechanical import cleanup.
+- **Shared-host worktree isolation**: when running on a shared host (local Windows/macOS), never let concurrent writing subagents share one physical directory — give each writer an isolated `git worktree` or serialize disk writes through the coordinator.
 ## 1. Parallel Account & 6-Subagent Partitioning
 
 Keep concurrent Dot accounts on **disjoint file ownership** so PRs never collide:
 
 | Track | Owned Paths | Forbidden Paths |
 | --- | --- | --- |
-| **Account A (Mainline P0 / Integration)** | `apps/desktop/**`, `crates/tomo-kernel-wasm/**`, `.github/workflows/**` | Pure-Rust `brep/v2` internals owned by Account B |
-| **Account B (Pure-Rust Kernel P1–P3)** | `crates/tomo-nurbs/src/brep/{v2,boolean,fillet}/**`, `crates/tomo-nurbs/src/io_3dm_v2.rs`, `crates/tomo-cad/**`, `crates/tomo-skp/**`, `crates/tomo-blueprint/src/brep_v2_bridge.rs` | `apps/desktop/**`, `crates/tomo-kernel-wasm/**`, legacy `crates/tomo-nurbs/src/brep/body.rs` (v1) |
+| **Account A (Mainline P0 / Integration)** | `apps/desktop/**`, `crates/tomo-kernel-wasm/**` | Pure-Rust crates (`tomo-nurbs`, `tomo-cad`, `tomo-blueprint`, `tomo-cli`, `tomo-skp`, `tomo-geom`, `tomo-subd`), `bench/**`, `.github/workflows/**`, root `Cargo.toml`/`Cargo.lock` |
+| **Account B (Pure-Rust Kernel P1–P3)** | `crates/tomo-nurbs/**`, `crates/tomo-cad/**`, `crates/tomo-blueprint/**`, `crates/tomo-skp/**`, `crates/tomo-cli/**`, `crates/tomo-geom/**`, `crates/tomo-subd/**`, `bench/**` | `apps/desktop/**`, `crates/tomo-kernel-wasm/**`, `.github/workflows/**`, `README.md` |
 
 - **Wave 0 Contract First**: lock shared types and error enums (`types.rs`, `error.rs`) until `cargo check` passes, then fan out up to 6 subagents with **1 exclusive source file + 1 test file** each.
 - **Context Discipline**: pure-Rust subagents never read `apps/desktop/src/App.tsx` or `Viewport3D.tsx`.
@@ -21,12 +29,14 @@ Keep concurrent Dot accounts on **disjoint file ownership** so PRs never collide
 1. **Never stall inside a completed wave**: if another account's PR is temporarily red or draft, seal your completed wave and advance immediately to the next wave.
 2. **Cap stacked drafts (max 3)**: never pile dozens of stacked draft PRs on one branch chain. Consolidate each completed wave into **one Ready PR** (`draft=false`) with green `Windows CI`, and close superseded stacked drafts immediately.
 3. **Stop bespoke single-shape constructors**: never add dedicated Rust constructors for niche architectural combinations (`blind_well`, `u_prism_void`, `stepped_prism`, `sealed_cardinal_box_void`, etc.). Compose complex shapes from general Wave 2 edits (`transform`, `push_pull_face`, `split_plane`) and Wave 3 general 3D Booleans (`boolean_union`, `boolean_difference`, `cut_opening`).
+4. **Progressive small PRs for P4 slimming**: never deadlock trying to finish all `App.tsx`/`Viewport3D.tsx` cuts in one monolithic PR. Ship clean Ready PRs cutting 1,000–2,000 lines each and merge as soon as `Windows CI` is green.
 
 ## 3. Fast Test Loop & Zero-Fake-Green Gate
 
 - Subagents run filtered tests only (`cargo test -p <crate> <filter>`) during development.
 - Before opening or updating a Ready PR, the coordinator runs `cargo test --workspace --exclude tomo-desktop` (plus native vs WASM byte-parity checks where applicable).
 - Reject `todo!()`, `unimplemented!()`, `#[ignore]`, and triangle-mesh BSP fallbacks before committing.
+- Reject `?raw` source-string `.toContain(...)` fake tests for UI/interaction features; require real behavioral/component Vitest tests and Chromium verification.
 
 ## 4. Quota-Safe Continuous Delivery & 30-Minute Heartbeat
 

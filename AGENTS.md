@@ -27,7 +27,9 @@
 - **Frontend architecture budget gate**: `apps/desktop/src/__tests__/architectureBudget.test.ts` enforces strict line ceilings (`App.tsx <= 12750`, `Viewport3D.tsx <= 6500`) and forbidden static value imports (`?raw` imports require `// @ts-expect-error -- Vite ?raw import`). Extract helpers before crossing a budget — never push a PR that exceeds a ceiling even by 2 lines.
 - **Frontend verification gates** (run inside `apps/desktop` after the final edit):
   - `node node_modules/typescript/bin/tsc --noEmit -p tsconfig.json`
-  - `npm run build`
+  - `npm run build` (if a remote container lacks `wasm-bindgen`, run `tsc --noEmit` + `npm test` locally and push a Ready PR so GitHub Actions `Windows CI` runs the authoritative WASM + Vite + Tauri gate — never stall locally)
   - `npm test`
-- **Windows PowerShell 5.1 hygiene**: chain commands with `;` (never `&&`/`||`); write UTF-8 (no BOM) files via Node.js instead of PowerShell `>` or `Set-Content`; remove `.opencode/` scratch files before committing; work in a clean clone rather than dirty working trees.
-- **PR contract**: prefix titles `[P0]`/`[P1]`/`[P2]`/`[P3]`/`[P4]`, link `#715`, verify native + WASM parity for kernel commands, and report only directly executed test results.
+- **Zero fake-green tests**: never use `?raw` source-string `.toContain(...)` checks to claim UI, selection, Gumball, marquee, or geometry features work; write real behavioral/component Vitest tests and Chromium E2E checks (keep `?raw` strictly for `architectureBudget.test.ts` structural ceilings).
+- **Windows PowerShell 5.1 hygiene**: chain commands with `;` (never `&&`/`||`); write UTF-8 (no BOM) files via Node.js instead of PowerShell `>` or `Set-Content`; remove `.opencode/` scratch files before committing; work in a clean clone or isolated `git worktree` rather than dirty/shared working trees.
+- **Git & PR attribution (strict)**: always set `user.name = "mikidaren"` and `user.email = "101031404+mikidaren@users.noreply.github.com"`, and open/merge PRs strictly under the authorized `mikidaren` GitHub account. Never author commits as `Dot`, `Codex`, `Assistant`, or any bot/sandbox user, and never append `Co-authored-by:` / AI attribution trailers.
+- **PR contract**: prefix titles `[P0]`/`[P1]`/`[P2]`/`[P3]`/`[P4]`, link `#715` using **`Refs #715` only** (never `Closes #715`, `Fixes #715`, or `Resolves #715`), verify native + WASM parity for kernel commands, and report only directly executed test results.
