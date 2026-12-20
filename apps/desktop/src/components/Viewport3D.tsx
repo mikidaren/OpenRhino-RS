@@ -1,11 +1,14 @@
+import { listenViewportFocusLoss } from "../viewport/viewportFocusLoss";
+import { useViewportSceneResources } from "../viewport/viewportSceneResources";
+import { useViewportEnvironment, listenViewportQuality } from "../viewport/useViewportEnvironment";
+import { useViewportCameraRig, useViewportCameraSignals } from "../viewport/useViewportCameraRig";
+import { useViewportSceneHost, CAD_DISPLAY_PILOT, cadPilotByRenderer, type ViewportFrameScene } from "../viewport/useViewportSceneHost";
 import { createGumballGestureSession } from "../viewport/gumballGestureSession";
 import type { FaceDragState, GumballNumericEntry } from "../viewport/gumballGesturePorts";
-import {createGumballFirstPaintGate} from "../viewport/gumballFirstPaint";
-import {createGumballShaderWarmup} from "../viewport/gumballShaderWarmup";
 import type {ExactCurvePickV2} from "../viewport/kernelReadDisplay";
 import type {KernelDisplayPickV2} from "../app/kernelReadProjectionV2";
 import {exactPointerScaleFactorV2} from "../viewport/exactInteractionV2";
-import { KernelReadDisplay, type KernelViewportBinding, type KernelViewportV2Binding } from "../viewport/kernelReadDisplay";
+import { type KernelViewportBinding, type KernelViewportV2Binding } from "../viewport/kernelReadDisplay";
 import { mountViewportGumball, syncGumballGeometry } from "../viewport/viewportGumballController";
 import { pickKernelAt, publishMarqueeSelection } from "../viewport/viewportPickController";
 import { ViewportHeatmapLegend } from "./ViewportHeatmapLegend";
@@ -20,11 +23,10 @@ import { ViewportClippingHud } from "./ViewportClippingHud";
 import { ViewportChrome } from "./ViewportChrome";
 import { ViewportDropOverlay } from "./ViewportDropOverlay";
 import { useViewportFileDrop } from "./useViewportFileDrop";
-import { committedWorldFitBounds } from "../viewport/committedWorldFitBounds";
 import { buildKernelViewportResidentV2 } from "../app/kernelViewportV2";
 import { isPlatformFunctionKey } from "../app/platformKeys";
 import type { Pt } from "../core/geometry/math";
-import { createCadReferenceRenderOwner, type CadReferenceRenderState } from "../viewport/cadReferenceRenderOwner";
+import { type CadReferenceRenderState } from "../viewport/cadReferenceRenderOwner";
 import type { RetainedDxfAssets } from "../cad/retainedDxfArchive";
 import { axisForKey, wantsSketchInferenceShift, wantsSketchReferenceKey, canLockAxis, worldAxisPoint, validAxisPreview, type WorldAxis, type SketchAxisLock } from "../viewport/sketchAxis";
 import { findPencilAuthoredOccurrence, inferPencilReference, pointOnPencilReference, PENCIL_REFERENCE_COLOR, type PencilReferenceEdge } from "../viewport/sketchPencilReference";
@@ -40,21 +42,16 @@ import { pickRectanglePencilRim } from "../viewport/rectanglePencilRim";
 import { installSketchPull, type SketchPullHost } from "../viewport/sketchPullInput";
 import type { SubDCage } from "../core/geometry/subd";
 import { formatMeasurement, parseModelLength } from "../core/measurement";
-import { LineMaterial } from "three/examples/jsm/lines/LineMaterial.js";
 import type { PushPullEdit } from "../app/rhino/pushPullEdit";
 import { createDenseOrbitPass } from "../viewport/denseOrbit";
-import { createSunOrbitReuse } from "../viewport/sunOrbit";
 import { createPreviewOrbitPass } from "../viewport/previewOrbitPass";
 import { createSettledLodGate } from "../viewport/settledLod";
 import { createCameraSettledCheck } from "../viewport/settledCamera";
 import { createQuadFrameGate } from "../viewport/quadFrameGate";
 import { ExactMeshPass } from "../viewport/exactMeshPass";
-import { MultiViewModel } from "../viewport/multiViewModel";
-import { createReferencePlanes, referenceBox } from "../viewport/referencePlanes";
 import type { ReferenceImage } from "../core/referenceImage";
 import { useEffect, useLayoutEffect, useMemo, useRef, useState, type MutableRefObject } from "react";
 import * as THREE from "three";
-import { isSoftwareRenderer } from "../viewport/softwareRenderer";
 import type {
   ArchObjectProps,
   CameraPreset,
@@ -74,98 +71,41 @@ import type {
   TriMeshData,
   ViewportLayout
 } from "../types/blueprint";
-import { DEFAULT_RHINO_OPTIONS, extractCoplanarFaceRegion } from "../rhino/arch";
-import {
-  CAMERA_PRESETS,
-  
-  FOUR_PRESETS,
-  LIGHT_BACKDROP_MODES,
-  disposeObject,
-  finiteOr,
-} from "../viewport/constants";
-import { buildCPlaneGrid, buildGroundShadowCatcher, buildOriginAxes } from "../viewport/grid";
-import { WORLD_TOP_CPLANE, cplaneZAxis, sameCPlane } from "../viewport/cplane";
+import { DEFAULT_RHINO_OPTIONS } from "../rhino/arch";
+import { FOUR_PRESETS, LIGHT_BACKDROP_MODES, disposeObject } from "../viewport/constants";
+import { WORLD_TOP_CPLANE, cplaneZAxis } from "../viewport/cplane";
 import type { CPlaneState } from "../viewport/cplane";
-import {
-  extractCoplanarFaceRegionFallback
-} from "../viewport/subObject";
-import {
-  
-  
-  computeInteractivePoint as computeInteractivePointCore, pointerOrtho,
-  OSNAP_ORDER,osnapFilterEnabled,
-  paneRectForLayout,
-  projectToContainer
-} from "../viewport/osnap";
+import { computeInteractivePoint as computeInteractivePointCore, pointerOrtho, OSNAP_ORDER, osnapFilterEnabled, projectToContainer } from "../viewport/osnap";
 import { pickFacePlane } from "../viewport/pickFacePlane";
 import {PackedMixedCadHost,type MixedCadHostAuthority} from "../viewport/packedMixedCadHost";
 import type {PackedMixedDxfReceipt} from "../cad/packedMixedDxfReceipt";
 import { PackedCadSnapLifecycle,type PackedCadSnapScope } from "../viewport/packedCadSnapLifecycle";
 import type { PackedViewportCadLease } from "../viewport/packedCadViewportProof";
 import type { PackedSnapLease } from "../viewport/packedEndMidSnap";
-import type { PaneRect, SnapCandidate, SnapSegment } from "../viewport/osnap";
+import type { SnapCandidate, SnapSegment } from "../viewport/osnap";
 import type { GumballSnapshot } from "../viewport/gumball";
-import type { RhinoGumball } from "../viewport/rhinoGumball";
 import { useGumballSettings } from "../viewport/gumballSettings";
 import {
   
   selectionUpdater,
 } from "../viewport/materials";
-import {
-  syncModelGeometry,
-  syncAnalysisOverlays,
-  syncSceneLights,
-  syncOsnapCandidates,
-  syncClippingOverlays,
-  syncControlPointsOverlay,
-  syncInteractivePreview,
-  syncLightingAndEnvironment,
-  syncSubObjectHighlights
-} from "../viewport/sceneSync";
-import type { CurveRecord, MeshRecord } from "../viewport/materials";
-import { CurveDisplayPrefix, type CurveDisplayInput } from "../viewport/curveDisplayPrefix";
+import { syncModelGeometry, syncAnalysisOverlays, syncSceneLights, syncOsnapCandidates, syncClippingOverlays, syncControlPointsOverlay, syncInteractivePreview, syncSubObjectHighlights } from "../viewport/sceneSync";
+import type { MeshRecord } from "../viewport/materials";
+import { CurveDisplayPrefix } from "../viewport/curveDisplayPrefix";
 import {  idleCurveSelectionStamp } from "../viewport/idleCurveSelection";
 import type { SceneLight } from "../viewport/lights";
 import type { UvMappingMode } from "../viewport/uvMapping";
 import { DraftingLayer } from "../viewport/draftingLayer";
 import { annotationAnchorPosition } from "../viewport/drafting";
 import type { DraftingAnnotation } from "../viewport/drafting";
-import {
-  applySceneLodAndCulling,
-  createVolumetricCloudDome,
-  loadGraphicsQuality,
-  cloudDriftSpeed
-} from "../viewport/graphicsQuality";
-import type {
-  GraphicsQualitySettings,
-  VolumetricCloudDome
-} from "../viewport/graphicsQuality";
+import { applySceneLodAndCulling, loadGraphicsQuality, cloudDriftSpeed } from "../viewport/graphicsQuality";
+import type { GraphicsQualitySettings } from "../viewport/graphicsQuality";
 import {
   DEFAULT_ANALYSIS_OVERLAYS
 } from "../viewport/analysisModes";
 import type { AnalysisOverlayState } from "../viewport/analysisModes";
-import {
-  clientToPaneNdc,
-  applyPaneMouseProfile,
-  createPaneCameras,
-  dollyPaneByDragDelta,
-  fitCameraToBounds,
-  syncPaneCameraSizes
-} from "../viewport/cameraController";
+import { applyPaneMouseProfile, dollyPaneByDragDelta } from "../viewport/cameraController";
 import type { PaneState } from "../viewport/cameraController";
-import {
-  containerSize as fitContainerSize,
-  paneRectForPreset as fitPaneRectForPreset,
-  paneAtClient as fitPaneAtClient,
-  ndcForClient as fitNdcForClient,
-  syncCameraSizes as fitSyncCameraSizes,
-  computeModelBox as fitComputeModelBox,
-  computeSelectedBox as fitComputeSelectedBox,
-  fitPaneToBox as fitSinglePaneToBox,
-  fitPanes as fitAllPanesToBox,
-  fitAllPanes as fitModelPanes,
-  fitSelectedPanes as fitSelectionPanes
-} from "../viewport/cameraFitting";
 import {
   modelRayAt as pickModelRayAt,
   contextHitAt as pickContextHitAt,
@@ -182,24 +122,15 @@ import {
   type ViewportPickHost
 } from "../viewport/viewportPicking";
 import { isSubObjectPick, selectionMode, sketchUpSelectModifier } from "../viewport/selectionGesture";
-import { frontContextHit, type FrontHit } from "../viewport/frontContextHit";
-import { meshPickTargets, curvePickTargets } from "../viewport/objectPickTargets";
-import { admitsCadPilotGpu } from "../viewport/cadPilotGpu";
-import { loadCadPilotSlot, newCadPilotSlot, releaseCadPilotSlot, type CadPilotSlot } from "../viewport/cadPilotSlot";
+import { type FrontHit } from "../viewport/frontContextHit";
+import { loadCadPilotSlot, type CadPilotSlot } from "../viewport/cadPilotSlot";
 import { viewportRightAction, type ViewportContextPosition } from "../viewport/viewportContext";
-import { pickViewKey } from "../viewport/navigationPick";
 import { isOrbitDrag, opensMiddlePopup, shouldCtrlDolly, type InteractionProfile } from "../viewport/interactionProfile";
-import { orthoCurvePickRadius } from "../viewport/curvePickRadius";
 import { sketchUpTrayBackground } from "../viewport/sketchUpTrayAppearance";
-import {
-  computeMarqueeCurveSelection as computeMarqueeCurveSelectionCore,
-  computeMarqueeMeshSelection,
-  marqueeEdgeTest
-} from "../viewport/marqueeSelect";
+import { computeMarqueeCurveSelection as computeMarqueeCurveSelectionCore, computeMarqueeMeshSelection } from "../viewport/marqueeSelect";
 import { paintMarqueeOverlay } from "../viewport/marqueeOverlay";
 import { createMarqueeSkyClock } from "../viewport/marqueeSkyClock";
 import type { MarqueeState, PhysicalEdgePick } from "../viewport/marqueeSelect";
-import { physicalSubObjectEdges } from "../viewport/physicalSubObjectEdges";
 import {
   GRIP_ACTIVE_COLOR,
   GRIP_COLOR,
@@ -211,10 +142,6 @@ import type { ClippingPlaneConfig, ControlPointHandle } from "../viewport/contro
 import type { ClippingSectionState } from "../viewport/rhino8";
 import { createViewportSmartTrack } from "../viewport/viewportSmartTrack";
 import { queryViewportOsnap } from "../viewport/viewportOsnapQuery";
-import {
-  bakeProceduralStudioEnvironment,
-  shouldUseStudioEnvironment
-} from "../viewport/studioEnv";
 import type { SelectionFilterState } from "./SelectionFilterBar";
 
 /*
@@ -439,8 +366,6 @@ interface DownInfo {
 /* Viewport3D                                                          */
 /* ================================================================== */
 const EMPTY: never[] = [];
-const CAD_DISPLAY_PILOT=import.meta.env.VITE_TOMO3D_CAD_DISPLAY_PILOT==="1";
-const cadPilotByRenderer=CAD_DISPLAY_PILOT?new WeakMap<THREE.WebGLRenderer,CadPilotSlot>():undefined;
 
 export default function Viewport3D({
   kernelRead, kernelViewportV2, exactSolidPreviewV2, exactSelectionV2, exactMarqueeSelectionV2, exactBodyIdV2, onBeginExactGumballV2, onExactMarquee,
@@ -546,20 +471,23 @@ export default function Viewport3D({
   /* Q-9B: explicit prop wins, otherwise fall back to the modeling aid. */
   const smartTrackOn = smartTrackEnabled ?? aids.smartTrack;
   const gumballSettings = useGumballSettings();
+  const sceneResources = useViewportSceneResources();
+  const {
+    canvasWrapRef, rendererRef, kernelDisplayRef, sceneRef, cadRenderOwnerRef,
+    referencePlanesRef, studioEnvTextureRef, modelRef, gridRef, pivotRef, gumballRef, panesRef,
+    appliedIdleCurveSelection, idleMeshIds, recordsRef, curveRecordsRef, pickCurvesRef,
+    ambientRef, keyLightRef, cloudDomeRef, syncSizesRef, previewGroupRef, smartTrackGroupRef,
+    subObjectGroupRef, pushPullPreviewRef, shadowCatcherRef, axesGroupRef, hemiRef,
+    pointsOnGroupRef, clipGizmoGroupRef, orbitingRef, staticOrbitKey
+  } = sceneResources;
   const mountRef = useRef<HTMLDivElement | null>(null);
-  const canvasWrapRef = useRef<HTMLDivElement | null>(null);
-  const rendererRef = useRef<THREE.WebGLRenderer | null>(null);
-  const kernelDisplayRef=useRef<KernelReadDisplay|null>(null);
   const kernelBinding=useRef(kernelRead),exactBinding=useRef(kernelViewportV2);
   const exactUi=useRef({exactBodyIdV2,onBeginExactGumballV2,onExactMarquee,hiddenMeshIds,hiddenCurveIds});
   exactUi.current={exactBodyIdV2,onBeginExactGumballV2,onExactMarquee,hiddenMeshIds,hiddenCurveIds};
-  const exactFitRef=useRef<{view:KernelViewportV2Binding["view"];box:THREE.Box3|null}>();
   const [softwareRenderer, setSoftwareRenderer] = useState(false);
   const [quadFrames] = useState(createQuadFrameGate);
   // Any React commit may change model materials, overlays, or camera/layout.
   useEffect(() => { quadFrames.invalidate(); });
-  const sceneRef = useRef<THREE.Scene | null>(null);
-  const cadRenderOwnerRef = useRef<ReturnType<typeof createCadReferenceRenderOwner> | null>(null);
   const [cadRenderState, setCadRenderState] = useState<CadReferenceRenderState>("empty");
   // A retained drawing is an independent scene sibling, not an editable
   // mesh or a preview. A changed exact origin must not remove or rebuild it.
@@ -568,14 +496,7 @@ export default function Viewport3D({
   const cadRenderInputs = useRef({assets:cadAssets,clipped:cadClipped,authored:false,importBounds});
   cadRenderInputs.current = {assets:cadAssets,clipped:cadClipped,importBounds,
     authored:!!(extraMeshes.length || extraCurves.length || result?.meshes.length || result?.curves.length)};
-  const lastCadAssets = useRef<RetainedDxfAssets|undefined>(undefined);
-  const pendingCadFit = useRef<{assets:RetainedDxfAssets; reason:"first-reference"|"extents"}>();
-  const framedImportBounds = useRef<typeof importBounds>();
-  const cadFitsDone = useRef(new WeakSet<RetainedDxfAssets>());
 
-  const referencePlanesRef = useRef<ReturnType<typeof createReferencePlanes> | null>(null);
-  /* Q-10B: baked procedural Studio PMREM texture (disposed on unmount). */
-  const studioEnvTextureRef = useRef<THREE.Texture | null>(null);
   const [exactMeshPass]=useState(()=>new ExactMeshPass());
   const [curveDisplay] = useState(() => new CurveDisplayPrefix());
   function updateCadPilotScene(slot:CadPilotSlot) {
@@ -592,24 +513,12 @@ export default function Viewport3D({
     const slot=cadPilotByRenderer?.get(rendererRef.current);
     if(slot&&slot.state!=="retired")updateCadPilotScene(slot);
   }
-  const modelRef = useRef<MultiViewModel | null>(null);
-  const gridRef = useRef<THREE.Group | null>(null);
-  const pivotRef = useRef<THREE.Object3D | null>(null);
-  const gumballRef = useRef<RhinoGumball | null>(null);
-  const panesRef = useRef<Map<CameraPreset, PaneState>>(new Map());
   const updateMeshSelection = useRef<ReturnType<typeof selectionUpdater>>(() => {});
   const updateCurveSelection = useRef<ReturnType<typeof selectionUpdater>>(() => {});
-  const appliedIdleCurveSelection = useRef<readonly string[]>();
-  const idleMeshIds = useRef<ReadonlySet<string>>();
-  const recordsRef = useRef<MeshRecord[]>([]);
   const rectangleHitReceipts=useRef(createRectangleRegionPickReceipts<THREE.Mesh>());
   const denseOrbit = useRef<ReturnType<typeof createDenseOrbitPass>>(undefined);
   const sunOrbitModel = useRef(false);
   const previewOrbit = useRef<ReturnType<typeof createPreviewOrbitPass> | null>(null);
-  const curveRecordsRef = useRef<CurveRecord[]>([]);
-  const pickCurvesRef = useRef<THREE.Object3D[]>([]);
-  const ambientRef = useRef<THREE.AmbientLight | null>(null);
-  const keyLightRef = useRef<THREE.DirectionalLight | null>(null);
   const lightsGroupRef = useRef<THREE.Group | null>(null);
   const [draftingLayer] = useState(() => new DraftingLayer());
   // View state only: the project keeps its complete annotation list.
@@ -624,11 +533,6 @@ export default function Viewport3D({
   useEffect(() => {
     if (hiddenTextSelection) onSelectAnnotation?.(null);
   }, [hiddenTextSelection, onSelectAnnotation]);
-  const cloudDomeRef = useRef<VolumetricCloudDome | null>(null);
-  const syncSizesRef = useRef<(() => void) | null>(null);
-  const previewGroupRef = useRef<THREE.Group | null>(null);
-  /* Q-9B: dedicated SmartTrack overlay group (survives preview rebuilds). */
-  const smartTrackGroupRef = useRef<THREE.Group | null>(null);
   const snapCandidatesRef = useRef<SnapCandidate[]>([]);
   const packedProofHeld=useRef<PackedCadSnapLifecycle|null>(null);
   const packedMixedHeld=useRef<PackedMixedCadHost|null>(null);
@@ -662,11 +566,6 @@ export default function Viewport3D({
   useEffect(()=>()=>{packedProofHeld.current?.close();packedProofHeld.current=null;
     packedMixedHeld.current?.cancel();packedMixedHeld.current=null;},[]);
   const snapSegmentsRef = useRef<SnapSegment[]>([]);
-  const subObjectGroupRef = useRef<THREE.Group | null>(null);
-  const pushPullPreviewRef = useRef<THREE.Group | null>(null);
-  const shadowCatcherRef = useRef<THREE.Mesh | null>(null);
-  const axesGroupRef = useRef<THREE.Group | null>(null);
-  const hemiRef = useRef<THREE.HemisphereLight | null>(null);
   const meshesDataRef = useRef<Map<string, TriMeshData>>(new Map());
   const subObjectDragRef = useRef<FaceDragState>({
     active: false,
@@ -675,8 +574,6 @@ export default function Viewport3D({
   });
   const prevCaptureSignalRef = useRef(0);
   /* Wave L3: PointsOn grips / clipping plane / turntable live state */
-  const pointsOnGroupRef = useRef<THREE.Group | null>(null);
-  const clipGizmoGroupRef = useRef<THREE.Group | null>(null);
   const analysisOverlayGroupRef = useRef<THREE.Group | null>(null);
   const gripHandlesRef = useRef<ControlPointHandle[]>([]);
   const gripDragRef = useRef<{
@@ -717,7 +614,6 @@ export default function Viewport3D({
   const [gfxQuality, setGfxQuality] = useState<GraphicsQualitySettings>(() => loadGraphicsQuality());
   const gfxQualityRef = useRef<GraphicsQualitySettings>(gfxQuality);
   gfxQualityRef.current = gfxQuality;
-  const lastDprRef = useRef(0);
   const [hoverSnap, setHoverSnap] = useState<SnapHit | null>(null);
   /* Q-9B: winning SmartTrack snap label for the OSnap HUD badge (cyan). */
   const [smartTrackHud, setSmartTrackHud] = useState<{ label: string } | null>(null);
@@ -755,16 +651,7 @@ export default function Viewport3D({
 
   /* Wave P-4H2: live graphics-quality settings pushed from the app shell. */
   useEffect(() => {
-    const onGfx = (ev: Event) => {
-      const detail = (ev as CustomEvent<GraphicsQualitySettings>).detail;
-      setGfxQuality(detail && typeof detail === "object" ? detail : loadGraphicsQuality());
-    };
-    window.addEventListener("tomo:graphics-quality-changed", onGfx as EventListener);
-    window.addEventListener("storage", onGfx);
-    return () => {
-      window.removeEventListener("tomo:graphics-quality-changed", onGfx as EventListener);
-      window.removeEventListener("storage", onGfx);
-    };
+    return listenViewportQuality(window, setGfxQuality);
   }, []);
 
   /* Re-apply the effective pixel ratio whenever the quality settings change. */
@@ -960,10 +847,8 @@ export default function Viewport3D({
   const gumballCopyRef = useRef(false);
   /* Wave P-4H2: camera-orbit flag for dynamic resolution + auxiliary
      (light / annotation) gumball drag bookkeeping. */
-  const orbitingRef = useRef(false);
   // The scene and model roots are fixed. Children change on model rebuild
   // or live Gumball edits. Never reuse their transforms across those boundaries.
-  const staticOrbitKey = useRef<object | undefined>(undefined);
   const auxDragRef = useRef<{ kind: "light" | "annotation"; id: string; startPos: THREE.Vector3 } | null>(null);
   const ctrlKeyHeldRef = useRef(false);
   const altKeyHeldRef = useRef(false);
@@ -1038,169 +923,13 @@ export default function Viewport3D({
     schedule: (work, delay) => window.setTimeout(work, delay),
     cancelScheduled: timer => window.clearTimeout(timer),
   });
-  const prevFitSignalRef = useRef(0);
-  const prevFitSelectedSignalRef = useRef(0);
-  /* Wave P: last applied NamedView restore seq (-1 = none applied yet). */
-  const prevRestoreCameraSeqRef = useRef(-1);
 
-  /* ---------------------------------------------------------------- */
-  /* Pane geometry helpers                                             */
-  /* ---------------------------------------------------------------- */
-  function containerSize(): { w: number; h: number } {
-    return fitContainerSize(canvasWrapRef.current);
-  }
+  const cameraRig = useViewportCameraRig(sceneResources, { layoutRef, cameraPresetRef, activePaneRef, setActivePane,
+    isControlsBusy: () => gumballDraggingRef.current || ctrlDollyRef.current !== null || gripDragRef.current !== null,
+    gfxQualityRef, exactBinding, selectedRef, selectedCurveRef, cadRenderInputs });
+  const { containerSize, paneRectForPreset, paneAtClient, ndcForClient, updateControlsEnabled, applyEffectivePixelRatio,
+    setActivePanePreset, computeModelBox, computeSelectedBox, fitPaneToBox, fitAllPanes, fitSelectedPanes } = cameraRig;
 
-  function paneRectForPreset(preset: CameraPreset, w: number, h: number): PaneRect {
-    return fitPaneRectForPreset(layoutRef.current, preset, w, h);
-  }
-  function paneAtClient(clientX: number, clientY: number): CameraPreset | null {
-    return fitPaneAtClient(
-      clientX, clientY,
-      canvasWrapRef.current?.getBoundingClientRect() ?? null,
-      layoutRef.current, cameraPresetRef.current,
-    );
-  }
-
-  function ndcForClient(clientX: number, clientY: number, preset: CameraPreset): THREE.Vector2 | null {
-    return fitNdcForClient(
-      clientX, clientY,
-      canvasWrapRef.current?.getBoundingClientRect() ?? null,
-      layoutRef.current, preset,
-    );
-  }
-
-  function syncCameraSizes() {
-    const { w, h } = containerSize();
-    fitSyncCameraSizes(panesRef.current, w, h, layoutRef.current);
-  }
-
-  /* ---------------------------------------------------------------- */
-  /* Controls enable / active pane routing                             */
-  /* ---------------------------------------------------------------- */
-  function updateControlsEnabled() {
-    const busy = gumballDraggingRef.current || ctrlDollyRef.current !== null || gripDragRef.current !== null;
-    panesRef.current.forEach((pane) => {
-      pane.controls.enabled = !busy && pane.preset === activePaneRef.current;
-    });
-  }
-
-  /* Wave P-4H2: render scale + dynamic resolution (dip while orbiting). */
-  function applyEffectivePixelRatio(renderer: THREE.WebGLRenderer) {
-    const q = gfxQualityRef.current;
-    const baseDpr = (window.devicePixelRatio || 1) * q.renderScale;
-    const effectiveDpr = Math.min(
-      2.5,
-      Math.max(0.5, baseDpr * (orbitingRef.current && q.dynamicResolution ? 0.75 : 1)),
-    );
-    if (Math.abs(effectiveDpr - lastDprRef.current) > 0.02) {
-      renderer.setPixelRatio(effectiveDpr);
-      lastDprRef.current = effectiveDpr;
-    }
-  }
-
-  function setActivePanePreset(preset: CameraPreset) {
-    /* Skip the React commit entirely when the pane is already active (the
-       common pointerdown/hover case); the ref mirrors the state exactly. */
-    if (activePaneRef.current !== preset) {
-      activePaneRef.current = preset;
-      setActivePane(preset);
-    }
-    updateControlsEnabled();
-  }
-
-  /* ---------------------------------------------------------------- */
-  /* Fitting (ZoomExtents / ZoomSelected)                              */
-  /* ---------------------------------------------------------------- */
-  function exactCommittedFitBox(): THREE.Box3|null {
-    const view=exactBinding.current?.view;
-    if(!view)return null;
-    if(exactFitRef.current?.view!==view)exactFitRef.current={view,box:committedWorldFitBounds([...view.caches,...(view.curveCaches??[])])};
-    const model=exactFitRef.current.box,blocks=kernelDisplayRef.current?.nativeBounds(view);return model&&blocks?model.clone().union(blocks):model??blocks??null;
-  }
-  function computeModelBox(includeReferences=false): THREE.Box3 | null {
-    const cadBounds = includeReferences ? cadRenderOwnerRef.current?.bounds() ?? null : null;
-    return fitComputeModelBox(modelRef.current, includeReferences, cadBounds, exactCommittedFitBox());
-  }
-
-  function fitReadyCad() {
-    const current = cadRenderInputs.current;
-    const pending = pendingCadFit.current;
-    if (!current.assets || current.clipped || pending?.assets !== current.assets ||
-        !cadRenderOwnerRef.current?.bounds()) return;
-    // The same commit may also request a tighter import fit. Wait for that
-    // effect instead of reframing an already positioned reference-only view.
-    if (pending.reason === "first-reference" && current.importBounds &&
-        current.importBounds !== framedImportBounds.current) return;
-    pendingCadFit.current = undefined;
-    cadFitsDone.current.add(current.assets);
-    fitAllPanes(false);
-  }
-
-  function syncCadRenderOwner() {
-    const owner = cadRenderOwnerRef.current;
-    if (!owner) return;
-    const {assets,clipped,authored} = cadRenderInputs.current;
-    if (lastCadAssets.current !== assets) {
-      if (!assets?.length) pendingCadFit.current = undefined;
-      else if (!lastCadAssets.current?.length && !authored && !cadFitsDone.current.has(assets)) {
-        pendingCadFit.current = {assets, reason:"first-reference"};
-      } else if (pendingCadFit.current?.assets !== assets) pendingCadFit.current = undefined;
-      lastCadAssets.current = assets;
-    }
-    owner.setShown(!clipped);
-    owner.set(assets);
-    fitReadyCad();
-  }
-
-  function computeSelectedBox(): THREE.Box3 | null {
-    return fitComputeSelectedBox({
-      records: recordsRef.current,
-      curveRecords: curveRecordsRef.current,
-      selectedIds: selectedRef.current,
-      selectedCurveIds: selectedCurveRef.current,
-    });
-  }
-
-  function paneFitContext() {
-    const { w, h } = containerSize();
-    return {
-      panes: panesRef.current,
-      layout: layoutRef.current,
-      activePreset: cameraPresetRef.current,
-      containerW: w,
-      containerH: h,
-    };
-  }
-
-  function fitPaneToBox(pane: PaneState, box: THREE.Box3, usePresetDir: boolean, fit: "default" | "import" = "default") {
-    const { w, h } = containerSize();
-    fitSinglePaneToBox(pane, box, usePresetDir, paneRectForPreset(pane.preset, w, h), fit);
-  }
-
-  function fitPanes(box: THREE.Box3 | null, usePresetDir: boolean, fit: "default" | "import" = "default") {
-    fitAllPanesToBox(paneFitContext(), box, usePresetDir, fit);
-  }
-
-  function fitAllPanes(usePresetDir: boolean) {
-    fitModelPanes(
-      paneFitContext(),
-      { model: modelRef.current, cadBounds: cadRenderOwnerRef.current?.bounds() ?? null, exactBounds: exactCommittedFitBox() },
-      usePresetDir,
-    );
-  }
-
-  function fitSelectedPanes() {
-    fitSelectionPanes(
-      paneFitContext(),
-      {
-        records: recordsRef.current,
-        curveRecords: curveRecordsRef.current,
-        selectedIds: selectedRef.current,
-        selectedCurveIds: selectedCurveRef.current,
-      },
-      modelRef.current,
-    );
-  }
 
   /* ---------------------------------------------------------------- */
   /* Picking, marquee, cursor raycast                                  */
@@ -1820,156 +1549,22 @@ export default function Viewport3D({
     else cancelHandleDrag();
   });
 
-  /* ================================================================== */
-  /* One-time Three.js setup: renderer, panes, controls, gumball        */
-  /* ================================================================== */
-  useEffect(() => {
-    const mount = canvasWrapRef.current;
-    if (!mount) return;
-
-    const renderer = new THREE.WebGLRenderer({
-      antialias: true,
-      powerPreference: "high-performance",
-      preserveDrawingBuffer: true,
-    });
-    renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 2));
-    applyEffectivePixelRatio(renderer);
-    renderer.setSize(mount.clientWidth || 1, mount.clientHeight || 1);
-    renderer.outputColorSpace = THREE.SRGBColorSpace;
-    renderer.localClippingEnabled = true;
-    renderer.shadowMap.enabled = true;
-    renderer.shadowMap.type = THREE.PCFSoftShadowMap;
-    const sunOrbit = createSunOrbitReuse();
-    renderer.domElement.addEventListener("webglcontextlost", sunOrbit.invalidate);
-    renderer.domElement.addEventListener("webglcontextrestored", sunOrbit.invalidate);
-    mount.appendChild(renderer.domElement);
-    renderer.domElement.style.display = "block";
-    renderer.domElement.dataset.modelViewport = "true";
-    rendererRef.current = renderer;
-    const updateGraphicsStatus = () => setSoftwareRenderer(isSoftwareRenderer(renderer.getContext()));
-    updateGraphicsStatus();
-    renderer.domElement.addEventListener("webglcontextrestored", updateGraphicsStatus);
-
-    const scene = new THREE.Scene();
-    scene.background = new THREE.Color(0x191c22);
-    sceneRef.current = scene;
-    referencePlanesRef.current = createReferencePlanes(scene, quadFrames.invalidate);
-    const cadOwner = createCadReferenceRenderOwner(scene, state => {
-      setCadRenderState(state);
-      quadFrames.invalidate();
-      if (state === "ready") fitReadyCad();
-    });
-    cadRenderOwnerRef.current = cadOwner;
-    const gl=CAD_DISPLAY_PILOT?renderer.getContext():undefined;
-    const pilotSlot=CAD_DISPLAY_PILOT&&typeof WebGL2RenderingContext!=="undefined"&&
-      gl instanceof WebGL2RenderingContext&&admitsCadPilotGpu(gl)?newCadPilotSlot():undefined;
-    if(CAD_DISPLAY_PILOT&&pilotSlot){updateCadPilotScene(pilotSlot);cadPilotByRenderer?.set(renderer,pilotSlot);}
-    const cadContextLost = CAD_DISPLAY_PILOT&&pilotSlot?()=>{
-      cadOwner.contextLost();
-      releaseCadPilotSlot(pilotSlot);
-    }:()=>cadOwner.contextLost();
-    const cadContextRestored = () => cadOwner.contextRestored();
-    renderer.domElement.addEventListener("webglcontextlost",cadContextLost);
-    renderer.domElement.addEventListener("webglcontextrestored",cadContextRestored);
-    syncCadRenderOwner();
-
-
-    /* Q-10B: procedural Studio PBR environment (PMREM-baked, no HDRI URLs).
-       Graceful fallback: bake returns null when PMREM is unsupported. */
-    if (shouldUseStudioEnvironment(displayModeRef.current)) {
-      const studioTex = bakeProceduralStudioEnvironment(renderer);
-      if (studioTex) {
-        studioEnvTextureRef.current = studioTex;
-        scene.environment = studioTex;
-      }
-    }
-
-    /* Lights: hemisphere + warm key + cool rim + fill (+ ambient for Rendered) */
-    const hemi = new THREE.HemisphereLight(0xdfe9ff, 0x33291d, 1.05);
-    scene.add(hemi);
-    hemiRef.current = hemi;
-    const ambient = new THREE.AmbientLight(0xfff1dd, 0.35);
-    scene.add(ambient);
-    ambientRef.current = ambient;
-    const key = new THREE.DirectionalLight(0xfff2df, 2.4);
-    key.position.set(55, -42, 85);
-    key.castShadow = false;
-    key.shadow.mapSize.set(2048, 2048);
-    key.shadow.camera.left = -90;
-    key.shadow.camera.right = 90;
-    key.shadow.camera.top = 90;
-    key.shadow.camera.bottom = -90;
-    key.shadow.camera.near = 1;
-    key.shadow.camera.far = 400;
-    key.shadow.bias = -0.0005;
-    key.target.position.set(0, 0, 0);
-    scene.add(key);
-    scene.add(key.target);
-    keyLightRef.current = key;
-    const rim = new THREE.DirectionalLight(0x7fb4ff, 1.15);
-    rim.position.set(-60, 44, 26);
-    scene.add(rim);
-    const fill = new THREE.DirectionalLight(0xffffff, 0.4);
-    fill.position.set(-20, -60, 30);
-    scene.add(fill);
-
-    /* Rhino-style XY construction plane grid (Z = 0), rebuilt live from options.grid */
-    const initialOpts = optionsRef.current;
-    const gridGroup = buildCPlaneGrid(initialOpts?.grid, false, cplaneRef.current, displayMode);
-    gridGroup.visible = aidsRef.current.showGrid && (initialOpts?.grid.showGrid ?? true);
-    scene.add(gridGroup);
-    gridRef.current = gridGroup;
-
-    /* XYZ axes: red X, green Y, blue Z (visibility follows options.grid.showAxes) */
-    const axesGroup = buildOriginAxes();
-    axesGroup.visible = initialOpts?.grid.showAxes ?? true;
-    scene.add(axesGroup);
-    axesGroupRef.current = axesGroup;
-
-    /* Ground shadow-catcher (Rendered/Arctic architectural sun shadows on site) */
-    const shadowCatcher = buildGroundShadowCatcher();
-    scene.add(shadowCatcher);
-    shadowCatcherRef.current = shadowCatcher;
-
-    /* Wave P-4H2: procedural volumetric cloud sky dome (quality-gated). */
-    const cloudDome = createVolumetricCloudDome(2400);
-    cloudDome.mesh.visible = false;
-    scene.add(cloudDome.mesh);
-    cloudDomeRef.current = cloudDome;
-
-    /* Sub-object highlight + live PushPull replacement shell. */
-    const subObjectGroup = new THREE.Group();
-    subObjectGroup.name = "RhinoSubObjectHighlight";
-    scene.add(subObjectGroup);
-    subObjectGroupRef.current = subObjectGroup;
-    const pushPullGroup = new THREE.Group();
-    pushPullGroup.name = "RhinoPushPullPreview";
-    scene.add(pushPullGroup);
-    pushPullPreviewRef.current = pushPullGroup;
-
-    const model = new MultiViewModel();
-    model.name = "Tomo3DModel";
-    scene.add(model);
-    modelRef.current = model;
-    const kernelDisplay=new KernelReadDisplay();
-    scene.add(kernelDisplay.group);
-    kernelDisplayRef.current=kernelDisplay;
-
-    /* Live rubber-band preview group for interactive commands. */
-    const previewGroup = new THREE.Group();
-    previewGroup.name = "RhinoInteractivePreview";
-    scene.add(previewGroup);
-    previewGroupRef.current = previewGroup;
-
-    /* Q-9B: SmartTrack guide rays + SmartPoint ring markers (dedicated
-       group so preview rebuilds never wipe the live guides). */
-    const smartTrackGroup = new THREE.Group();
-    smartTrackGroup.name = "RhinoSmartTrack";
-    scene.add(smartTrackGroup);
-    smartTrackGroupRef.current = smartTrackGroup;
-
-    const {pivot,gumball}=mountViewportGumball({
-      scene,domElement:renderer.domElement,owner:pointerOwner,
+  useViewportSceneHost(sceneResources, cameraRig, { displayMode, displayModeRef, optionsRef, cplaneRef, aidsRef, quadFrames,
+    setSoftwareRenderer, setCadRenderState, updateCadPilotScene, isDomOnlyMarqueeMove, clearPushPullPreview,
+    clearGrip() {
+      gripDragRef.current = null;
+      gripHandlesRef.current = [];
+      hoverGripMeshRef.current = null;
+      activeGripRef.current = null;
+    },
+    finishInteractions() {
+      draftingLayer.clear();
+      settleSurfaceExtrude();
+      subObjectDragRef.current.copy?.lease?.cancel();
+    },
+    clearDisplayCaches() { exactMeshPass.clear(); curveDisplay.clear(); },
+    mountGumball: (scene, domElement) => mountViewportGumball({
+      scene, domElement, owner: pointerOwner,
       toNdc: (cx, cy) => ndcForClient(cx, cy, activePaneRef.current),
       getCamera: () => panesRef.current.get(activePaneRef.current)?.camera ?? null,
       isCopy: () => gumballCopyRef.current,
@@ -2009,46 +1604,11 @@ export default function Viewport3D({
       onClick:openGumballNumericInput,
       onExtrudePreview: (distance, axisWorld, active) =>
         previewGumballExtrude(distance, axisWorld, active),
-    });
-    pivotRef.current=pivot;
-    gumballRef.current=gumball;
-    const gumballShaders=createGumballShaderWarmup(renderer,gumball.root,scene);
-    const firstGumballPaint=createGumballFirstPaintGate();
-    const resetGumballPaint=()=>{gumballShaders.reset();firstGumballPaint.reset();quadFrames.invalidate();};
-    renderer.domElement.addEventListener("webglcontextrestored",resetGumballPaint);
+    }),
+    startFrames,
+  });
 
-    /* --- one camera + OrbitControls per preset --- */
-    const startAspect = (mount.clientWidth || 1) / Math.max(1, mount.clientHeight || 1);
-    const panes = createPaneCameras(renderer.domElement, startAspect);
-    panesRef.current = panes;
-    /* Wave P-4H2: DRS dips the render resolution while the camera orbits. */
-    const stopWatchingCanvas = quadFrames.listen(renderer.domElement, event =>
-      event instanceof PointerEvent && isDomOnlyMarqueeMove(event));
-    const onOrbitStart = () => { orbitingRef.current = true; staticOrbitKey.current = {}; };
-    const onOrbitEnd = () => { orbitingRef.current = false; };
-    panes.forEach((p) => {
-      p.controls.addEventListener("change", quadFrames.invalidate);
-      p.controls.addEventListener("start", onOrbitStart);
-      p.controls.addEventListener("end", onOrbitEnd);
-    });
-
-    syncCameraSizes();
-    updateControlsEnabled();
-
-    const viewportSize=new THREE.Vector2();
-    const resize = () => {
-      const w = mount.clientWidth, h = mount.clientHeight;
-      if(w<=0||h<=0)return;
-      const current=renderer.getSize(viewportSize);
-      if(current.x!==w||current.y!==h) renderer.setSize(w, h);
-      syncCameraSizes();
-      quadFrames.invalidate();
-    };
-    syncSizesRef.current = resize;
-    const ro = new ResizeObserver(resize);
-    ro.observe(mount);
-    resize();
-
+  function startFrames({ mount, renderer, scene, model, panes, gumball, sunOrbit, pilotSlot, firstGumballPaint, gumballShaders }: ViewportFrameScene) {
     /* --- render loop: ONE renderer, scissor-tested panes --- */
     let raf = 0;
     let lastFrameTime = performance.now();
@@ -2063,38 +1623,16 @@ export default function Viewport3D({
        and runs on the first post-orbit frame, so the settled view
        matches the eager path. */
     let lodPendingAfterOrbit = false;
-    /* Focus-loss recovery for a lost OrbitControls "end": that event is
-       dispatched only from OrbitControls' pointerup/pointercancel path, so
-       Alt-Tab / hiding the tab mid-orbit can swallow it and strand
-       orbitingRef=true — the LOD walk below would stay deferred forever
-       and dynamic resolution would stay dipped. Window blur and tab-hidden
-       are window-level interruptions, unlike a per-pointer pointercancel:
-       OrbitControls ends a pinch only when its last tracked pointer goes,
-       so one finger cancelling must not end the gesture here, and neither
-       event can fire mid-gesture in a focused, visible window. Resetting
-       here therefore cannot race a normal multi-touch orbit, while the
-       explicit pending flag also covers a blur landing before the loop
-       below has seen the orbit-start transition. The guard keeps the
-       blur + visibilitychange pair (both may fire) idempotent. */
-    const endOrbitOnFocusLoss = () => {
-      if(pointerOwner.mode==="dragging") cancelHandleDrag();
-      else if(pointerOwner.cancel("canvas")){
-        downInfoRef.current=null;
-        ctrlDollyRef.current=null;
+    const removeFocusListeners = listenViewportFocusLoss(window, document, () => {
+      if (pointerOwner.mode === "dragging") cancelHandleDrag();
+      else if (pointerOwner.cancel("canvas")) {
+        downInfoRef.current = null;
+        ctrlDollyRef.current = null;
         finishGripDrag();
         setMarquee(null);
         updateControlsEnabled();
       }
-      if (!orbitingRef.current) return;
-      orbitingRef.current = false;
-      lodPendingAfterOrbit = true;
-    };
-    const onVisibilityChange = () => {
-      quadFrames.invalidate();
-      if (document.visibilityState === "hidden") endOrbitOnFocusLoss();
-    };
-    window.addEventListener("blur", endOrbitOnFocusLoss);
-    document.addEventListener("visibilitychange", onVisibilityChange);
+    }, orbitingRef, () => { lodPendingAfterOrbit = true; }, quadFrames.invalidate);
     /* Reused scratch objects for the turntable / cloud-dome math below. */
     const turntableOffset = new THREE.Vector3();
     const turntableSpherical = new THREE.Spherical();
@@ -2368,107 +1906,11 @@ export default function Viewport3D({
       if(active&&aidsRef.current.gumball&&mount.clientWidth>0&&mount.clientHeight>0)gumballShaders.afterDraw(active.camera);
     };
     loop();
-
-    return () => {
-      cancelAnimationFrame(raf);
-      gumballShaders.dispose();
-      renderer.domElement.removeEventListener("webglcontextrestored",resetGumballPaint);
-      stopWatchingCanvas();
-      gripDragRef.current = null;
-      gripHandlesRef.current = [];
-      hoverGripMeshRef.current = null;
-      activeGripRef.current = null;
-      if (pointsOnGroupRef.current) {
-        scene.remove(pointsOnGroupRef.current);
-        disposeObject(pointsOnGroupRef.current);
-        pointsOnGroupRef.current = null;
-      }
-      if (clipGizmoGroupRef.current) {
-        scene.remove(clipGizmoGroupRef.current);
-        disposeObject(clipGizmoGroupRef.current);
-        clipGizmoGroupRef.current = null;
-      }
-      ro.disconnect();
-      window.removeEventListener("blur", endOrbitOnFocusLoss);
-      document.removeEventListener("visibilitychange", onVisibilityChange);
-      panes.forEach((p) => {
-        p.controls.removeEventListener("change", quadFrames.invalidate);
-        p.controls.removeEventListener("start", onOrbitStart);
-        p.controls.removeEventListener("end", onOrbitEnd);
-        p.controls.dispose();
-      });
-      panes.clear();
-      panesRef.current = new Map();
-      draftingLayer.clear();
-      settleSurfaceExtrude();
-      subObjectDragRef.current.copy?.lease?.cancel();
-      gumball.dispose();
-      gumballRef.current = null;
-      exactMeshPass.clear();
-      curveDisplay.clear();
-      if(CAD_DISPLAY_PILOT&&pilotSlot){releaseCadPilotSlot(pilotSlot);cadPilotByRenderer?.delete(renderer);}
-      disposeObject(model);
-      disposeObject(previewGroup);
-      disposeObject(smartTrackGroup);
-      disposeObject(gridGroup);
-      disposeObject(axesGroup);
-      disposeObject(subObjectGroup);
-      disposeObject(pushPullGroup);
-      disposeObject(shadowCatcher);
-      scene.remove(cloudDome.mesh);
-      cloudDome.dispose();
-      cloudDomeRef.current = null;
-      if (studioEnvTextureRef.current) {
-        if (scene.environment === studioEnvTextureRef.current) scene.environment = null;
-        studioEnvTextureRef.current.dispose();
-        studioEnvTextureRef.current = null;
-      }
-      renderer.domElement.removeEventListener("webglcontextlost",cadContextLost);
-      renderer.domElement.removeEventListener("webglcontextrestored",cadContextRestored);
-      cadOwner.dispose();
-      cadRenderOwnerRef.current = null;
-      lastCadAssets.current = undefined;
-      pendingCadFit.current = undefined;
-      referencePlanesRef.current?.dispose();
-      referencePlanesRef.current = null;
-      kernelDisplay.dispose();
-      kernelDisplayRef.current=null;
-      scene.traverse((obj) => {
-        const m = obj as THREE.Mesh;
-        if (m.geometry) m.geometry.dispose();
-      });
-      renderer.domElement.removeEventListener("webglcontextrestored", updateGraphicsStatus);
-      renderer.domElement.removeEventListener("webglcontextlost", sunOrbit.invalidate);
-      renderer.domElement.removeEventListener("webglcontextrestored", sunOrbit.invalidate);
-      renderer.dispose();
-      if (renderer.domElement.parentElement === mount) {
-        mount.removeChild(renderer.domElement);
-      }
-      rendererRef.current = null;
-      sceneRef.current = null;
-      modelRef.current = null;
-      previewGroupRef.current = null;
-      smartTrackGroupRef.current = null;
-      gridRef.current = null;
-      axesGroupRef.current = null;
-      shadowCatcherRef.current = null;
-      subObjectGroupRef.current = null;
-      clearPushPullPreview();
-      pushPullPreviewRef.current = null;
-      hemiRef.current = null;
-      pivotRef.current = null;
-      gumballRef.current = null;
-      ambientRef.current = null;
-      keyLightRef.current = null;
-      syncSizesRef.current = null;
-      recordsRef.current = [];
-      appliedIdleCurveSelection.current = undefined;
-      idleMeshIds.current = undefined;
-      curveRecordsRef.current = [];
-      pickCurvesRef.current = [];
+    return {
+      stop() { cancelAnimationFrame(raf); },
+      removeFocusListeners,
     };
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, []);
+  }
   /* ================================================================== */
   /* Keep single-key tool shortcuts local to the model canvas.         */
   /* ================================================================== */
@@ -2683,142 +2125,9 @@ export default function Viewport3D({
     syncInteractivePreview({ previewGroupRef, interactivePreview, pencilColorAxis, referenceCue });
   }, [interactivePreview, pencilColorAxis, referenceCue?.kind]);
 
-  /* Live RhinoOptionsState: dynamic grid rebuild from options.grid */
-  const gridCount = resolvedOptions.grid?.count;
-  const gridMinorSpacing = resolvedOptions.grid?.minorSpacing;
-  const gridMajorEvery = resolvedOptions.grid?.majorEvery;
-  const gridShowAxes = resolvedOptions.grid?.showAxes;
-  const gridShowGrid = resolvedOptions.grid?.showGrid;
+  useViewportEnvironment(sceneResources, { resolvedOptions, optionsRef, aidsRef, cplaneRef,
+    result, extraMeshes, aids, displayMode, cplane, gfxQuality, interactionProfile });
 
-  /* Scene bounds (XY centre, lowest Z, bounding-circle radius) drive the
-     dynamic shadow frustum and the adaptive construction grid. Iterates raw
-     mesh positions defensively; falls back to a 45-unit studio scene. */
-  const sceneBounds = useMemo(() => {
-    const fallback = { cx: 0, cy: 0, minZ: 0, maxZ: 0, radius: 45 };
-    let minX = Infinity;
-    let minY = Infinity;
-    let minZ = Infinity;
-    let maxZ = -Infinity;
-    let maxX = -Infinity;
-    let maxY = -Infinity;
-    for (const mesh of [...(result?.meshes ?? []), ...extraMeshes]) {
-      for (const p of mesh.positions ?? []) {
-        if (!p || p.length < 3) continue;
-        const [x, y, z] = p;
-        if (!Number.isFinite(x) || !Number.isFinite(y) || !Number.isFinite(z)) continue;
-        if (x < minX) minX = x;
-        if (x > maxX) maxX = x;
-        if (y < minY) minY = y;
-        if (y > maxY) maxY = y;
-        if (z < minZ) minZ = z;
-        if (z > maxZ) maxZ = z;
-      }
-    }
-    if (
-      !Number.isFinite(minX) ||
-      !Number.isFinite(maxX) ||
-      !Number.isFinite(minY) ||
-      !Number.isFinite(maxY) ||
-      !Number.isFinite(minZ)
-    ) {
-      return fallback;
-    }
-    const cx = (minX + maxX) / 2;
-    const cy = (minY + maxY) / 2;
-    const radius = Math.max(30, Math.min(800, Math.hypot(maxX - cx, maxY - cy)));
-    return { cx, cy, minZ, maxZ, radius };
-  }, [result, extraMeshes]);
-
-  useEffect(() => {
-    const grid = gridRef.current;
-    if (!grid || !grid.parent) return;
-    const light = LIGHT_BACKDROP_MODES.has(displayMode);
-    const rebuilt = buildCPlaneGrid(optionsRef.current?.grid, light, cplaneRef.current, displayMode);
-    rebuilt.visible = aidsRef.current.showGrid && (gridShowGrid ?? true);
-    const parent = grid.parent;
-    parent.remove(grid);
-    disposeObject(grid);
-    parent.add(rebuilt);
-    gridRef.current = rebuilt;
-    /* Adaptive construction grid: grow in clean 1/2/5/10/20/50 steps so
-       360 m urban masterplans never outgrow the default grid span, while
-       small models keep the stock 1× grid (zero visual disruption). */
-    const defaultHalf = (gridCount ?? 20) * (gridMinorSpacing ?? 1);
-    if (sceneBounds.radius > defaultHalf) {
-      const factor =
-        [1, 2, 5, 10, 20, 50].find((f) => defaultHalf * f >= sceneBounds.radius * 1.15) ?? 50;
-      rebuilt.scale.set(factor, factor, 1);
-      if (sameCPlane(cplaneRef.current, WORLD_TOP_CPLANE)) {
-        rebuilt.position.set(
-          Math.round(sceneBounds.cx / (10 * factor)) * 10 * factor,
-          Math.round(sceneBounds.cy / (10 * factor)) * 10 * factor,
-          0,
-        );
-      }
-    } else {
-      rebuilt.scale.set(1, 1, 1);
-      if (sameCPlane(cplaneRef.current, WORLD_TOP_CPLANE)) rebuilt.position.set(0, 0, 0);
-    }
-    if (axesGroupRef.current) axesGroupRef.current.visible = gridShowAxes ?? true;
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [gridCount, gridMinorSpacing, gridMajorEvery, gridShowGrid, gridShowAxes, aids.showGrid, displayMode, cplane, sceneBounds]);
-
-  /* Live render state: background, ACES exposure, sun position/shadows, catcher. */
-  const sunElevationDeg = resolvedOptions.render?.sunElevationDeg;
-  const sunAzimuthDeg = resolvedOptions.render?.sunAzimuthDeg;
-  const sunIntensityOpt = resolvedOptions.render?.sunIntensity;
-  const ambientIntensityOpt = resolvedOptions.render?.ambientIntensity;
-  const shadowsEnabledOpt = resolvedOptions.render?.shadowsEnabled;
-  const groundShadowOpt = resolvedOptions.render?.groundShadowPlane;
-  const exposureOpt = resolvedOptions.render?.exposure;
-  const envStyleOpt = resolvedOptions.render?.envStyle;
-  const bgTopOpt = resolvedOptions.appearance?.viewportBgTop;
-  const trayBackgroundOpt = resolvedOptions.render?.sketchUpEnvironmentBackground;
-  const trayLightOpt = resolvedOptions.render?.sketchUpEnvironmentLightStyle;
-  const traySunShadingOpt = resolvedOptions.render?.sketchUpSunForShading === true;
-  const techBgOpt = resolvedOptions.displayOverrides?.technicalBgColor;
-  const penPaperOpt = resolvedOptions.displayOverrides?.penPaperColor;
-  useEffect(() => {
-    syncLightingAndEnvironment({ ambientRef, hemiRef, keyLightRef, shadowCatcherRef, sceneRef, rendererRef, optionsRef, displayMode, gfxQuality, interactionProfile, sceneBounds, ambientIntensityOpt, bgTopOpt, envStyleOpt, exposureOpt, groundShadowOpt, penPaperOpt, shadowsEnabledOpt, sunAzimuthDeg, sunElevationDeg, sunIntensityOpt, techBgOpt, trayLightOpt, traySunShadingOpt });
-  }, [
-    displayMode,
-    sunElevationDeg,
-    sunAzimuthDeg,
-    sunIntensityOpt,
-    ambientIntensityOpt,
-    shadowsEnabledOpt,
-    groundShadowOpt,
-    exposureOpt,
-    envStyleOpt,
-    interactionProfile,
-    trayBackgroundOpt,
-    trayLightOpt,
-    traySunShadingOpt,
-    bgTopOpt,
-    techBgOpt,
-    penPaperOpt,
-    sceneBounds,
-    gfxQuality,
-  ]);
-
-  /* Q-10B: attach/detach the baked Studio PMREM env map per display mode
-     (Rendered / Concept / Shaded); texture is baked once and reused. */
-  useEffect(() => {
-    const scene = sceneRef.current;
-    const renderer = rendererRef.current;
-    if (!scene || !renderer) return;
-    if (!shouldUseStudioEnvironment(displayMode)) {
-      if (studioEnvTextureRef.current && scene.environment === studioEnvTextureRef.current) {
-        scene.environment = null;
-      }
-      return;
-    }
-    if (!studioEnvTextureRef.current) {
-      const studioTex = bakeProceduralStudioEnvironment(renderer);
-      if (studioTex) studioEnvTextureRef.current = studioTex;
-    }
-    if (studioEnvTextureRef.current) scene.environment = studioEnvTextureRef.current;
-  }, [displayMode]);
 
   /* ViewCaptureToFile: captureSignal increment -> synchronous render -> PNG dataURL. */
   useEffect(() => {
@@ -2922,132 +2231,12 @@ export default function Viewport3D({
     }
   }, [interactiveSession]);
 
-  /* ================================================================== */
-  /* Camera preset / layout / fit signals                              */
-  /* ================================================================== */
-  useLayoutEffect(() => {
-    // The pressed handle is solved against the camera and pane at pointer-down.
-    // A view change invalidates that gesture, not the original geometry.
-    if (pointerOwner.mode === "dragging") cancelHandleDrag();
-    if (gumballNumericRef.current?.handle.surfaceExtrude) cancelGumballNumericInput();
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [cameraPreset, viewportLayout]);
-
-  useEffect(() => {
-    setActivePanePreset(cameraPreset);
-    const pane = panesRef.current.get(cameraPreset);
-    if (pane) {
-      const box = computeModelBox(true);
-      if (box) fitPaneToBox(pane, box, true);
-    }
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [cameraPreset]);
-
-  useLayoutEffect(() => {
-    // A controls change can alter either dock before ResizeObserver delivers.
-    // The first pointer must use the camera aspect of the newly laid out pane.
-    syncSizesRef.current?.();
-  }, [interactionProfile]);
-
-  useEffect(() => {
-    syncSizesRef.current?.();
-    if (viewportLayout === "single") {
-      setActivePanePreset(cameraPresetRef.current);
-    } else {
-      updateControlsEnabled();
-    }
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [viewportLayout]);
-
-  useEffect(() => {
-    if (!focusReference) return;
-    const pane = panesRef.current.get(focusReference.image.plane);
-    if (pane) fitPaneToBox(pane, referenceBox(focusReference.image), true);
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [focusReference]);
-
-  useLayoutEffect(() => {
-    syncCadRenderOwner();
-    // Uses committed asset identity and clipping, never transient scene arrays.
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [cadAssets, cadClipped]);
-
-  useEffect(() => {
-    if (fitSignal > 0 && fitSignal !== prevFitSignalRef.current) {
-      prevFitSignalRef.current = fitSignal;
-      if (cadAssets?.length && !cadClipped && cadRenderOwnerRef.current?.state() === "loading") {
-        pendingCadFit.current = {assets:cadAssets, reason:"extents"};
-        return;
-      }
-      fitAllPanes(false);
-    }
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [fitSignal]);
-
-  useEffect(() => {
-    if (!importBounds) return;
-    const { min, max } = importBounds;
-    fitPanes(new THREE.Box3(new THREE.Vector3(...min), new THREE.Vector3(...max)), false, "import");
-    framedImportBounds.current = importBounds;
-    const pending = pendingCadFit.current;
-    if (cadAssets && pending?.assets === cadAssets && pending.reason === "first-reference") {
-      pendingCadFit.current = undefined;
-      cadFitsDone.current.add(cadAssets);
-    }
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [importBounds]);
-
-  useEffect(() => {
-    if (fitSelectedSignal > 0 && fitSelectedSignal !== prevFitSelectedSignalRef.current) {
-      prevFitSelectedSignalRef.current = fitSelectedSignal;
-      fitSelectedPanes();
-    }
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [fitSelectedSignal]);
-
-  /* Wave P: NamedView camera bookmark capture — wire `captureCameraRef`
-     to read the live Perspective pane camera on demand. */
-  useEffect(() => {
-    if (!captureCameraRef) return;
-    const captureCamera = (): { position: [number, number, number]; target: [number, number, number] } | null => {
-      const pane = panesRef.current.get("perspective");
-      if (!pane) return null;
-      const p = pane.camera.position;
-      const t = pane.target;
-      if (![p.x, p.y, p.z, t.x, t.y, t.z].every(Number.isFinite)) return null;
-      return {
-        position: [p.x, p.y, p.z],
-        target: [t.x, t.y, t.z],
-      };
-    };
-    captureCameraRef.current = captureCamera;
-    return () => {
-      if (captureCameraRef.current === captureCamera) captureCameraRef.current = null;
-    };
-  }, [captureCameraRef]);
-
-  /* Wave P: NamedView restore — on a new seq, jump the Perspective pane
-     camera + orbit target to the bookmark and re-sync OrbitControls
-     (same pattern as `fitCameraToBounds`) so the next drag orbits from
-     the restored pose instead of snapping back to the pre-restore pose. */
-  useEffect(() => {
-    const signal = restoreCameraSignal;
-    if (!signal) return;
-    if (signal.seq === prevRestoreCameraSeqRef.current) return;
-    prevRestoreCameraSeqRef.current = signal.seq;
-    const pane = panesRef.current.get("perspective");
-    if (!pane) return;
-    const [px, py, pz] = signal.position;
-    const [tx, ty, tz] = signal.target;
-    if (![px, py, pz, tx, ty, tz].every(Number.isFinite)) return;
-    const target = new THREE.Vector3(tx, ty, tz);
-    pane.target.copy(target);
-    pane.controls.target.copy(target);
-    pane.camera.position.set(px, py, pz);
-    pane.camera.lookAt(target);
-    pane.controls.update();
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [restoreCameraSignal?.seq]);
+  useViewportCameraSignals(sceneResources, cameraRig, { cameraPreset, viewportLayout, interactionProfile, focusReference,
+    importBounds, captureCameraRef, restoreCameraSignal, fitSignal, fitSelectedSignal, cadAssets, cadClipped, cameraPresetRef,
+    cancelViewGesture() {
+      if (pointerOwner.mode === "dragging") cancelHandleDrag();
+      if (gumballNumericRef.current?.handle.surfaceExtrude) cancelGumballNumericInput();
+    } });
 
   /* ================================================================== */
   /* Rhino mouse ergonomics (native listeners, refs only)               */
