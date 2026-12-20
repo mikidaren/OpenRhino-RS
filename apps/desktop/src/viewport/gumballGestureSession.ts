@@ -1,0 +1,375 @@
+import * as THREE from "three";
+import type { Pt } from "../core/geometry/math";
+import type { SubObjectSelection } from "../types/blueprint";
+import { beginExactGumballSnapshot } from "./exactInteractionV2";
+import { faceCopyOffset, isFaceCopyGrip, type FaceCopyGripLease } from "./faceCopyGrip";
+import { applyGumballDeltaToOriginals, buildGumballSnapshot, buildGumballTransformDelta, gumballModeForHandleKind } from "./gumball";
+import { resetGumballPivot } from "./gumballSettings";
+import { gumballSelectionKey } from "./viewportGumballController";
+import type { RhinoGumballHandleInfo, RhinoGumballDragResult } from "./rhinoGumball";
+import { createGumballGestureNumeric } from "./gumballGestureNumeric";
+import { createGumballGesturePreview } from "./gumballGesturePreview";
+import type { GumballGestureHost } from "./gumballGesturePorts";
+
+/** Pointer-down owns the snapshot/lease. Preview never writes the document.
+ * Commit consumes the snapshot before calling back; cancel only restores display state. */
+export function createGumballGestureSession(host: GumballGestureHost) {
+  const {
+    pivotRef, gumballRef, subObjectDragRef, subObjectRef, meshesDataRef, recordsRef,
+    curveRecordsRef, selectedRef, lockedRef, selectedCurveRef, lockedCurveRef, selectedLightIdRef,
+    selectedAnnotationIdRef, optionsRef, aidsRef, interactionProfileRef, sessionRef, callbacksRef,
+    gumballSnapshotRef, blockDrags, exactGumballSnapshots, exactUi, exactBinding, kernelDisplayRef,
+    auxDragRef, gumballCenterDragRef, customGumballPivotRef, gumballCopyRef, gumballDraggingRef,
+    altKeyHeldRef, ctrlKeyHeldRef, staticOrbitKey, surfaceExtrudeLease, previewFrame,
+    setPushPullUi, setGumballCopy, setGumballDraggingUi, setExactScaleFeedback, revokeCurvePilot,
+    updateControlsEnabled
+  } = host;
+  const preview = createGumballGesturePreview(host, cancelHandleDrag);
+  const { applySubObjectPushPullPreview, clearPushPullPreview, clearGumballExtrudeGhost } = preview;
+  const numeric = createGumballGestureNumeric(host, {
+    settleSurfaceExtrude, resetCustomGumballPivot, cancelFaceDrag, clearPushPullPreview,
+    clearGumballExtrudeGhost, applySubObjectPushPullPreview, finishGumballDrag, applyGumballPreview,
+  });
+  const { cancelGumballNumericInput } = numeric;
+
+  function pickedRegularGumball() {
+    const locked = new Set(lockedRef.current);
+    const selected = new Set(selectedRef.current);
+    const picked = recordsRef.current.filter((r) => selected.has(r.id) && !locked.has(r.id));
+    const lockedCurves = new Set(lockedCurveRef.current);
+    const selectedCurves = new Set(selectedCurveRef.current);
+    const pickedCurves = curveRecordsRef.current.filter(
+      (r) => selectedCurves.has(r.id) && !lockedCurves.has(r.id),
+    );
+    return { picked, pickedCurves };
+  }
+  function resetCustomGumballPivot() {
+    gumballCenterDragRef.current = null;
+    customGumballPivotRef.current = null;
+    gumballDraggingRef.current = false;
+    setGumballDraggingUi(false);
+    setGumballCopy(false);
+    updateControlsEnabled();
+    resetGumballPivot();
+  }
+  function applyGumballPreview() {
+    if (gumballCenterDragRef.current) return; /* center: pivot only, no geometry */
+    if (subObjectDragRef.current.active) {
+      applySubObjectPushPullPreview();
+      return;
+    }
+    const snap = gumballSnapshotRef.current;
+    const pivot = pivotRef.current;
+    if (!snap || !pivot) return;
+    applyGumballDeltaToOriginals(pivot, snap);
+  }
+  function settleSurfaceExtrude(distance?: number) {
+    const lease = surfaceExtrudeLease.current;
+    surfaceExtrudeLease.current = null;
+    if (!lease) return;
+    if (distance !== undefined && Number.isFinite(distance) && Math.abs(distance) > 1e-4 && lease.isCurrent()) {
+      lease.commit(distance);
+    } else {
+      lease.cancel();
+    }
+  }
+
+  function latchFaceCopy() {
+    const drag = subObjectDragRef.current;
+    if (!drag.active || !drag.moveArrowFace) return false;
+    if (drag.copy) return true;
+    const face = drag.moveArrowFace;
+    // Latch first, including a rejected host lease. There is no PushPull fallback.
+    const copy: { face: SubObjectSelection; lease: FaceCopyGripLease | null } = { face, lease: null };
+    drag.copy = copy;
+    const previous = drag.edit;
+    drag.edit = undefined;
+    previous?.cancel();
+    clearPushPullPreview();
+    const mesh = meshesDataRef.current.get(face.meshId);
+    copy.lease = (mesh && callbacksRef.current.onBeginFaceCopy?.(face, mesh)) ?? null;
+    setGumballCopy(true);
+    applySubObjectPushPullPreview();
+    return true;
+  }
+
+  function startGumballDrag(handle: RhinoGumballHandleInfo, ctrlDown: boolean, altDown: boolean) {
+    const pivot = pivotRef.current;
+    if (!pivot || gumballSnapshotRef.current || sessionRef.current) return;
+    const bodyId=exactUi.current.exactBodyIdV2, view=exactBinding.current?.view;
+    if(bodyId){
+      if(!view||ctrlDown||altDown||lockedRef.current.includes(bodyId)||exactUi.current.hiddenMeshIds.includes(bodyId)||
+        !kernelDisplayRef.current?.selectedBodyBoundsV2(view,bodyId)){gumballRef.current?.cancelDrag();return;}
+      const drag=beginExactGumballSnapshot(bodyId,handle.kind,pivot,exactUi.current.onBeginExactGumballV2,
+        ()=>exactUi.current.exactBodyIdV2===bodyId&&exactBinding.current?.view===view&&
+          !lockedRef.current.includes(bodyId)&&!exactUi.current.hiddenMeshIds.includes(bodyId));
+      if(!drag){gumballRef.current?.cancelDrag();return;}
+      gumballSnapshotRef.current=drag.snapshot;
+      exactGumballSnapshots.current.add(drag.snapshot);
+      blockDrags.current.set(drag.snapshot,drag.finish);
+      gumballDraggingRef.current=true;
+      setGumballCopy(false);setGumballDraggingUi(true);updateControlsEnabled();
+      return;
+    }
+    const sub0 = subObjectRef.current;
+    const isExtrude = handle.kind === "extrude";
+    /* Sub-object PushPull takes precedence for translate-class handles
+       (Rhino face drag = push/pull along the face normal). Rotate/scale
+       handles fall through to the whole-object transform below. */
+    const translateClass =
+      handle.kind === "move" || handle.kind === "plane" || handle.kind === "center" || isExtrude;
+    /* Center handle on a regular mesh/curve selection relocates the pivot
+       only: no geometry snapshot, no Ctrl-copy. Sub-objects and
+       light/annotation selections keep their existing paths below. */
+    if (handle.kind === "center" && !sub0) {
+      const { picked, pickedCurves } = pickedRegularGumball();
+      if (picked.length > 0 || pickedCurves.length > 0) {
+        gumballCenterDragRef.current = { startPos: pivot.position.clone() };
+        gumballDraggingRef.current = true;
+        setGumballDraggingUi(true);
+        setGumballCopy(false);
+        updateControlsEnabled();
+        return;
+      }
+    }
+    if (sub0 && aidsRef.current.gumball && translateClass) {
+      const mesh = meshesDataRef.current.get(sub0.meshId);
+      const extrude = optionsRef.current.modelingAids.pushPullMode !== "extend";
+      const copyFace = isFaceCopyGrip(handle.kind, handle.axisIndex, sub0.kind,
+        interactionProfileRef.current === "sketchup");
+      subObjectDragRef.current = {
+        edit: !(copyFace && altDown) && mesh
+          ? callbacksRef.current.onBeginPushPull?.(sub0, extrude, mesh) : undefined,
+        moveArrowFace: copyFace ? sub0 : undefined,
+        active: true,
+        startCentroid: new THREE.Vector3(...sub0.centroid),
+        distance: 0,
+        explicit: isExtrude,
+      };
+      gumballDraggingRef.current = true;
+      setGumballCopy(false);
+      setGumballDraggingUi(true);
+      updateControlsEnabled();
+      if (!(altDown && latchFaceCopy())) applySubObjectPushPullPreview();
+      return;
+    }
+    gumballDraggingRef.current = true;
+    setGumballDraggingUi(true);
+    updateControlsEnabled(); /* suppress camera orbit while dragging */
+    /* Pure extrude-dot drag: no transform snapshot — live ghost preview +
+       onGumballExtrude commit instead. */
+    if (isExtrude) return;
+    const { picked, pickedCurves } = pickedRegularGumball();
+    if (picked.length === 0 && pickedCurves.length === 0) {
+      /* Wave P-4H2: gumball drag on a selected light / annotation. */
+      if (selectedLightIdRef.current) {
+        auxDragRef.current = { kind: "light", id: selectedLightIdRef.current, startPos: pivot.position.clone() };
+        return;
+      }
+      if (selectedAnnotationIdRef.current) {
+        auxDragRef.current = { kind: "annotation", id: selectedAnnotationIdRef.current, startPos: pivot.position.clone() };
+        return;
+      }
+      return;
+    }
+    staticOrbitKey.current = undefined;
+    if (pickedCurves.length) revokeCurvePilot();
+    gumballSnapshotRef.current = buildGumballSnapshot({
+      mode: gumballModeForHandleKind(handle.kind),
+      pivot,
+      pickedMeshes: picked,
+      pickedCurves,
+    });
+    if (!sub0 && (picked.length || pickedCurves.length)) {
+      const finish=callbacksRef.current.onBeginBlockGumball?.([...picked,...pickedCurves].map(r=>r.id));
+      if(finish) blockDrags.current.set(gumballSnapshotRef.current,finish);
+    }
+    /* Ctrl or Alt already held on pointer-down starts this drag in Copy mode. */
+    setGumballCopy(ctrlDown || altKeyHeldRef.current || ctrlKeyHeldRef.current);
+  }
+  function cancelHandleDrag(){
+    if(cancelFaceDrag()) return true;
+    const g=gumballRef.current;
+    if(!gumballDraggingRef.current && !g?.dragging) return false;
+    g?.cancelDrag();
+    setExactScaleFeedback(null);
+    settleSurfaceExtrude();
+    const snap=gumballSnapshotRef.current;
+    if(snap){
+      for(const {object,matrix,matrixAutoUpdate} of snap.originals){
+        object.matrix.copy(matrix);
+        matrix.decompose(object.position,object.quaternion,object.scale);
+        object.matrixAutoUpdate=matrixAutoUpdate ?? true;
+        object.matrixWorldNeedsUpdate=true;
+      }
+    }
+    gumballSnapshotRef.current=null;
+    auxDragRef.current=null;
+    gumballCenterDragRef.current=null;
+    gumballDraggingRef.current=false;
+    clearGumballExtrudeGhost();
+    setPushPullUi(null);
+    setGumballDraggingUi(false);
+    setGumballCopy(false);
+    updateControlsEnabled();
+    return true;
+  }
+  function cancelFaceDrag() {
+    if (!subObjectDragRef.current.active) return false;
+    subObjectDragRef.current.edit?.cancel();
+    subObjectDragRef.current.copy?.lease?.cancel();
+    gumballRef.current?.cancelDrag();
+    subObjectDragRef.current.distance = 0;
+    cancelGumballNumericInput();
+    if (subObjectDragRef.current.active) finishGumballDrag();
+    return true;
+  }
+  function finishGumballDrag() {
+    /* Sub-object PushPull commit */
+    if (subObjectDragRef.current.active) {
+      const sub = subObjectRef.current;
+      const pivot = pivotRef.current;
+      const { distance, edit, copy, startCentroid } = subObjectDragRef.current;
+      const copyOffset = copy && pivot && faceCopyOffset(startCentroid.toArray() as Pt, pivot.position.toArray() as Pt);
+      // The last pointer sample may still be waiting for its animation frame.
+      if (previewFrame.current !== null && distance !== 0 && edit) edit.preview(distance);
+      subObjectDragRef.current = { active: false, startCentroid: new THREE.Vector3(), distance: 0 };
+      gumballDraggingRef.current = false;
+      setGumballCopy(false);
+      setGumballDraggingUi(false);
+      clearPushPullPreview();
+      /* Rest pivot to the (pre-drag) centroid; parent rebuild will re-seat it. */
+      if (pivot && sub) {
+        pivot.position.set(sub.centroid[0], sub.centroid[1], sub.centroid[2]);
+        pivot.quaternion.identity();
+        const nrm = new THREE.Vector3(...sub.normal);
+        if (nrm.lengthSq() > 1e-14) {
+          nrm.normalize();
+          pivot.quaternion.setFromUnitVectors(new THREE.Vector3(0, 0, 1), nrm);
+        }
+        pivot.updateMatrixWorld(true);
+      }
+      updateControlsEnabled();
+      if (copy) {
+        const { lease } = copy;
+        if (lease && copyOffset && lease.isCurrent()) lease.commit(copyOffset);
+        else lease?.cancel();
+        return;
+      }
+      if (edit && distance !== 0) {
+        const extrudeWalls = (optionsRef.current?.modelingAids.pushPullMode ?? "extrude") === "extrude";
+        callbacksRef.current.onSubObjectPushPullDrag?.(edit, distance, extrudeWalls);
+      }
+      return;
+    }
+    if (auxDragRef.current) {
+      const drag = auxDragRef.current;
+      const pivotNow = pivotRef.current;
+      const d = pivotNow ? pivotNow.position.clone().sub(drag.startPos) : null;
+      auxDragRef.current = null;
+      gumballDraggingRef.current = false;
+      setGumballDraggingUi(false);
+      setGumballCopy(false);
+      updateControlsEnabled();
+      if (d && d.lengthSq() > 1e-8) {
+        if (drag.kind === "light") callbacksRef.current.onMoveLight?.(drag.id, [d.x, d.y, d.z]);
+        else callbacksRef.current.onMoveAnnotation?.(drag.id, [d.x, d.y, d.z]);
+      }
+      return;
+    }
+    const snap = gumballSnapshotRef.current;
+    const pivot = pivotRef.current;
+    setExactScaleFeedback(null);
+    gumballSnapshotRef.current = null;
+    gumballDraggingRef.current = false;
+    setGumballDraggingUi(false);
+    updateControlsEnabled();
+    if (!snap || !pivot) {
+      setGumballCopy(false);
+      return;
+    }
+    applyGumballDeltaToOriginals(pivot, snap, true);
+    const delta = buildGumballTransformDelta(snap, pivot, gumballCopyRef.current);
+    if (!delta) {
+      setGumballCopy(false);
+      return;
+    }
+    setGumballCopy(false);
+    const blockResult = blockDrags.current.get(snap)?.(delta);
+    if (blockResult!==undefined) {
+      if (!blockResult) {
+        pivot.position.copy(snap.startPos);
+        pivot.quaternion.copy(snap.startQuat);
+        pivot.scale.copy(snap.startScale);
+        applyGumballDeltaToOriginals(pivot,snap,true);
+      }
+      return;
+    }
+    if (snap.selectedIds.length > 0) {
+      callbacksRef.current.onGumballTransform?.(snap.selectedIds, delta);
+    }
+    if (snap.selectedCurveIds.length > 0) {
+      callbacksRef.current.onGumballTransformCurves?.(snap.selectedCurveIds, delta);
+    }
+    /* Preview transforms stay applied until the parent data (and therefore
+       the rebuild effect) catches up with the reported delta. */
+  }
+  function commitRhinoGumballDrag(result: RhinoGumballDragResult) {
+    /* Center drag: store the relocated pivot for this selection only.
+       No geometry/history commit and no Ctrl-copy; an unmoved center is a
+       click, which resets the pivot (also routed via onClick when the
+       gumball reports a click instead of a commit). */
+    if (result.handle.kind === "center" && gumballCenterDragRef.current) {
+      const centerDrag = gumballCenterDragRef.current;
+      gumballCenterDragRef.current = null;
+      gumballDraggingRef.current = false;
+      setGumballDraggingUi(false);
+      setGumballCopy(false);
+      updateControlsEnabled();
+      const pivot = pivotRef.current;
+      if (pivot) {
+        if (pivot.position.distanceToSquared(centerDrag.startPos) <= 1e-12) {
+          resetCustomGumballPivot();
+        } else {
+          const { picked, pickedCurves } = pickedRegularGumball();
+          const key = gumballSelectionKey(picked, pickedCurves);
+          if (key) {
+            customGumballPivotRef.current = { ids: key, position: pivot.position.clone() };
+          }
+          pivot.updateMatrixWorld(true);
+        }
+      }
+      return;
+    }
+    /* Sub-object PushPull (arrow or extrude-dot drag on a face). */
+    if (subObjectDragRef.current.active) {
+      finishGumballDrag();
+      return;
+    }
+    if (result.handle.kind === "extrude") {
+      gumballDraggingRef.current = false;
+      setGumballDraggingUi(false);
+      setGumballCopy(false);
+      clearGumballExtrudeGhost();
+      setPushPullUi(null);
+      updateControlsEnabled();
+      const d = result.distance;
+      if (result.handle.surfaceExtrude) settleSurfaceExtrude(d);
+      else if (Math.abs(d) > 1e-4) {
+        callbacksRef.current.onGumballExtrude?.(d, [
+          result.axisWorld.x,
+          result.axisWorld.y,
+          result.axisWorld.z,
+        ]);
+      }
+      return;
+    }
+    finishGumballDrag();
+  }
+  return {
+    applyGumballPreview, startGumballDrag, commitRhinoGumballDrag, cancelHandleDrag, cancelFaceDrag,
+    resetCustomGumballPivot, latchFaceCopy, settleSurfaceExtrude, clearPushPullPreview,
+    paintFaceShell: preview.paintFaceShell, previewGumballExtrude: preview.previewGumballExtrude,
+    ...numeric,
+  };
+}

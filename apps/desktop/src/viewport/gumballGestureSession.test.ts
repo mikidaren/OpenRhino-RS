@@ -1,0 +1,216 @@
+import * as THREE from "three";
+import { afterEach, expect, it, vi } from "vitest";
+import { DEFAULT_RHINO_OPTIONS, extractCoplanarFaceRegion } from "../rhino/arch";
+import { makeBox } from "../core/geometry/meshBuilders";
+import { beginPushPull } from "../app/rhino/pushPullEdit";
+import type { KernelReadProjectionV2 } from "../app/kernelReadProjectionV2";
+import type { GumballGestureHost } from "./gumballGesturePorts";
+import { createGumballGestureSession } from "./gumballGestureSession";
+import { KernelReadDisplay } from "./kernelReadDisplay";
+import { PointerOwner } from "./pointerOwner";
+import { mountViewportGumball } from "./viewportGumballController";
+
+const live = <T>(current: T) => ({ current });
+const axis = new THREE.Vector3(1, 0, 0);
+const move = { kind: "move" as const, axisIndex: 0, axisLocal: axis };
+const release = { handle: move, axisWorld: axis, distance: 0, copy: false };
+
+function scene() {
+  const obj = new THREE.Object3D();
+  obj.position.set(3, -1, 2);
+  const mesh = {...makeBox(6, 4, 3, {x: 0, y: 0, z: 1.5}), id: "box"};
+  const commit = vi.fn();
+  const pivot = new THREE.Object3D();
+  const overlay = new THREE.Group(), feedback = vi.fn();
+  const host: GumballGestureHost = {
+    pivotRef: live(pivot), gumballRef: live(null), subObjectRef: live(null),
+    subObjectDragRef: live({active: false, startCentroid: new THREE.Vector3(), distance: 0}),
+    meshesDataRef: live(new Map([[mesh.id, mesh]])), curvesDataRef: live([]),
+    recordsRef: live([{id: mesh.id, object: obj}]), curveRecordsRef: live([]),
+    selectedRef: live([mesh.id]), lockedRef: live([]), selectedCurveRef: live([]), lockedCurveRef: live([]),
+    selectedLightIdRef: live(null), selectedAnnotationIdRef: live(null),
+    optionsRef: live(DEFAULT_RHINO_OPTIONS), aidsRef: live({gumball: true}),
+    interactionProfileRef: live("rhino"), sessionRef: live(null),
+    callbacksRef: live({onGumballTransform: commit}), gumballSnapshotRef: live(null),
+    blockDrags: live(new WeakMap()), exactGumballSnapshots: live(new WeakSet()), exactUi: live({hiddenMeshIds: []}),
+    exactBinding: live(undefined), kernelDisplayRef: live(null), auxDragRef: live(null),
+    gumballCenterDragRef: live(null), customGumballPivotRef: live(null), gumballCopyRef: live(false),
+    gumballDraggingRef: live(false), altKeyHeldRef: live(false), ctrlKeyHeldRef: live(false),
+    staticOrbitKey: live({}), surfaceExtrudeLease: live(null), gumballNumericRef: live(null),
+    gumballNumericInputRef: live(null), mountRef: live(null), canvasWrapRef: live(null),
+    panesRef: live(new Map()), activePaneRef: live("top"), paneRectForPreset: (_, w, h) => ({left:0, top:0, width:w, height:h}),
+    previewGroupRef: live(new THREE.Group()), pushPullPreviewRef: live(overlay),
+    subObjectGroupRef: live(new THREE.Group()), faceMask: live(null), previewFrame: live(null),
+    setPushPullUi: feedback, setGumballCopy: value => { host.gumballCopyRef.current = value; },
+    setGumballDraggingUi: vi.fn(), setExactScaleFeedback: vi.fn(), setGumballNumeric: vi.fn(),
+    setGumballNumericText: vi.fn(), revokeCurvePilot: vi.fn(), updateControlsEnabled: vi.fn(),
+  };
+  const session = createGumballGestureSession(host);
+  return { host, session, obj, mesh, pivot, overlay, commit, feedback };
+}
+
+afterEach(() => vi.unstubAllGlobals());
+
+// Use the actual ortho ray, physical move-arrow hit proxy, and native event subscriptions.
+function mountHandle(t: ReturnType<typeof scene>) {
+  const win = new EventTarget(), canvas = Object.assign(new EventTarget(), {style: {}});
+  vi.stubGlobal("window", win);
+  const camera = new THREE.OrthographicCamera(-10, 10, 10, -10, .1, 100);
+  camera.position.z = 10;
+  camera.updateMatrixWorld(true);
+  const owner = new PointerOwner(), sceneRoot = new THREE.Scene(), s = t.session;
+  const {gumball, pivot} = mountViewportGumball({
+    scene: sceneRoot, owner, domElement: canvas as unknown as HTMLElement,
+    toNdc: (x, y) => new THREE.Vector2(x/400, -y/300),
+    getCamera: () => camera, isCopy: () => t.host.gumballCopyRef.current,
+    centerDragging: () => !!t.host.gumballCenterDragRef.current, resetCenter: s.resetCustomGumballPivot,
+    onDragStart: s.startGumballDrag, onPreview: s.applyGumballPreview,
+    onCommit: s.commitRhinoGumballDrag, onCancel: s.cancelHandleDrag, onClick: s.openGumballNumericInput,
+  });
+  t.host.pivotRef.current = pivot;
+  t.host.gumballRef.current = gumball;
+  gumball.setEnabled(true);
+  gumball.update(camera);
+  // 60 CSS px corresponds to world X = 1.5, inside the visible red shaft.
+  const pointer = (event: string, x: number) => {
+    const target = event === "pointerdown" ? canvas : win;
+    target.dispatchEvent(Object.assign(new Event(event, {cancelable:true}),
+      {pointerId: 1, pointerType: "mouse", button: 0, clientX: x, clientY: 0, ctrlKey:false, altKey:false}));
+  };
+  return { gumball, owner, pointer, pivot };
+}
+
+it("clicks the X arrow, keeps invalid input open, then commits only the new value once before blur", () => {
+  const t = scene(), {gumball, owner, pointer} = mountHandle(t);
+  try {
+    expect(gumball.pick(60, 0)).toMatchObject({kind: "move", axisIndex: 0});
+    pointer("pointerdown", 60);
+    expect(owner.owns("gumball", 1)).toBe(true);
+    pointer("pointerup", 60);
+    expect(t.host.gumballNumericRef.current?.handle.kind).toBe("move");
+    expect(t.commit).not.toHaveBeenCalled();
+    const select = vi.fn();
+    t.host.gumballNumericInputRef.current = {select};
+    t.session.applyGumballNumericInput("not a distance");
+    expect(select).toHaveBeenCalledOnce();
+    expect(t.host.gumballNumericRef.current).not.toBeNull();
+    const currentWrite = vi.fn();
+    t.host.callbacksRef.current = {onGumballTransform: currentWrite};
+    t.session.applyGumballNumericInput("2+3");
+    t.session.cancelGumballNumericInput();
+    t.session.applyGumballNumericInput("9");
+    expect(currentWrite).toHaveBeenCalledOnce();
+    expect(currentWrite).toHaveBeenCalledWith(["box"], expect.objectContaining({translate:[5,0,0], copy:false}));
+    expect(t.obj.position.toArray()).toEqual([8,-1,2]);
+    expect(t.commit).not.toHaveBeenCalled();
+    expect(owner.mode).toBe("idle");
+  } finally { gumball.dispose(); }
+});
+
+it("rolls a physical drag back on Escape, ignores delayed pointerup and allows the next drag", () => {
+  const t = scene(), {gumball, owner, pointer, pivot} = mountHandle(t);
+  try {
+    pointer("pointerdown", 60); pointer("pointermove", 100);
+    expect(t.obj.position.x).toBeCloseTo(4);
+    t.session.cancelHandleDrag();
+    pointer("pointerup", 100);
+    expect(t.obj.position.toArray()).toEqual([3,-1,2]);
+    expect(pivot.position.toArray()).toEqual([0,0,0]);
+    expect(owner.mode).toBe("idle");
+    expect(t.commit).not.toHaveBeenCalled();
+    pointer("pointerdown", 60); pointer("pointermove", 140); pointer("pointerup", 140);
+    expect(t.commit).toHaveBeenCalledOnce();
+    expect(t.obj.position.x).toBeCloseTo(5);
+  } finally { gumball.dispose(); }
+});
+
+it("rejects a replaced exact read without dispatching a legacy transform; a fresh lease applies once", () => {
+  const t = scene(), display = new KernelReadDisplay(), write = vi.fn(() => true);
+  const view: KernelReadProjectionV2 = {documentId:"doc", revision:2, undoDepth:0, redoDepth:0, unavailable:[], caches:[{
+    bodyId:"exact", placement:{origin:{x:0,y:0,z:0}, x_axis:{x:1,y:0,z:0}, y_axis:{x:0,y:1,z:0},normal:{x:0,y:0,z:1}},
+    positions:[[0,0,0],[1,0,0],[0,1,0]], normals:[[0,0,1],[0,0,1],[0,0,1]], indices:[0,1,2],
+    edges:[[0,0,0],[1,0,0]], triangleFaceIds:["f"], edgeSegmentIds:["e"],
+  }]};
+  try {
+    t.host.kernelDisplayRef.current = display;
+    t.host.exactUi.current = {exactBodyIdV2:"exact", onBeginExactGumballV2:() => write, hiddenMeshIds:[]};
+    t.host.exactBinding.current = {view};
+    display.sync(undefined, view);
+    t.session.startGumballDrag(move, false, false);
+    expect(t.host.gumballSnapshotRef.current).not.toBeNull();
+    t.pivot.position.x = 4;
+    const next = {...view, revision:3};
+    t.host.exactBinding.current = {view:next};
+    display.sync(undefined, next);
+    t.session.commitRhinoGumballDrag(release);
+    expect(write).not.toHaveBeenCalled();
+    expect(t.pivot.position.x).toBe(0);
+    t.session.startGumballDrag(move, false, false);
+    t.pivot.position.y = 2;
+    t.session.commitRhinoGumballDrag(release);
+    t.session.commitRhinoGumballDrag(release);
+    expect(write).toHaveBeenCalledOnce();
+    expect(write).toHaveBeenCalledWith(expect.objectContaining({translate:[0,2,0]}));
+    expect(t.commit).not.toHaveBeenCalled();
+  } finally { display.dispose(); }
+});
+
+it("coalesces a real face shell, disposes it and restores the original visibility on cancellation", () => {
+  const t = scene(), frames = new Map<number, FrameRequestCallback>();
+  let next = 0;
+  vi.stubGlobal("requestAnimationFrame", (cb: FrameRequestCallback) => {frames.set(++next,cb); return next;});
+  vi.stubGlobal("cancelAnimationFrame", (id: number) => {frames.delete(id);});
+  const face = Array.from({length: 12}, (_, i) => extractCoplanarFaceRegion(t.mesh, i)!).find(f => f.normal[2] === 1)!;
+  t.host.subObjectRef.current = face;
+  t.pivot.position.fromArray(face.centroid);
+  const write = vi.fn();
+  t.host.callbacksRef.current = {onBeginPushPull:(f,extrude,m) => beginPushPull(m,f,extrude), onSubObjectPushPullDrag:write};
+  t.host.subObjectGroupRef.current!.visible = false;
+  const z = {kind:"move" as const, axisIndex:2, axisLocal:new THREE.Vector3(0,0,1)};
+  t.session.startGumballDrag(z, false, false);
+  t.pivot.position.z += 2;
+  t.session.applyGumballPreview();
+  expect(frames.size).toBe(1);
+  const [id, cb] = [...frames][0]!;
+  frames.delete(id); cb(12);
+  const shell = t.overlay.getObjectByName("PushPullCandidate") as THREE.Mesh;
+  expect(shell.isMesh).toBe(true);
+  expect(t.obj.visible).toBe(false);
+  const dispose = vi.spyOn(shell.geometry, "dispose");
+  t.pivot.position.z += 1;
+  t.session.applyGumballPreview();
+  expect(frames.size).toBe(1);
+  t.session.cancelHandleDrag();
+  expect(frames.size).toBe(0);
+  expect(t.overlay.children).toHaveLength(0);
+  expect(dispose).toHaveBeenCalledOnce();
+  expect(t.obj.visible).toBe(true);
+  expect(t.host.subObjectGroupRef.current!.visible).toBe(false);
+  expect(t.host.faceMask.current).toBeNull();
+  expect(write).not.toHaveBeenCalled();
+});
+
+it("settles the last face sample before a pointer release faster than the preview frame", () => {
+  const t = scene(), sequence: string[] = [];
+  vi.stubGlobal("requestAnimationFrame", () => 5);
+  vi.stubGlobal("cancelAnimationFrame", () => sequence.push("clear"));
+  const face = extractCoplanarFaceRegion(t.mesh, 0)!;
+  t.host.subObjectRef.current = face;
+  const handle = {kind:"extrude" as const, axisIndex:2, axisLocal:new THREE.Vector3(...face.normal)};
+  t.host.callbacksRef.current = {
+    onBeginPushPull(f, extrude, m) {
+      const edit = beginPushPull(m, f, extrude);
+      return {...edit, preview(distance) {sequence.push("preview:"+distance); return edit.preview(distance);}};
+    },
+    onSubObjectPushPullDrag(edit, distance, walls) {
+      expect(edit.confirm(distance, t.mesh, face, walls).positions.length).toBeGreaterThan(0);
+      sequence.push("commit:"+distance);
+    },
+  };
+  t.session.startGumballDrag(handle, false, false);
+  t.session.previewGumballExtrude(1, handle.axisLocal, true);
+  t.session.previewGumballExtrude(2, handle.axisLocal, true);
+  t.session.commitRhinoGumballDrag({handle, distance:2, axisWorld:handle.axisLocal, copy:false});
+  expect(sequence).toEqual(["preview:2", "clear", "commit:2"]);
+  expect(t.host.previewFrame.current).toBeNull();
+});

@@ -59,6 +59,8 @@ def main():
         def load_project(data):
             # Checkpoints are deliberately only admitted into a fresh blank document.
             page.goto(url,wait_until="domcontentloaded");cmd.wait_for()
+            opened=log.filter(has_text=re.compile(r"^Opened project .*\(verified-source\.tomo3d\.json\)"))
+            expect(opened).to_have_count(0)
             mark=page.evaluate("proof.calls.length")
             page.locator('input[type=file][accept*=".3dm"]').set_input_files({
                 "name":"verified-source.tomo3d.json","mimeType":"application/json",
@@ -66,6 +68,8 @@ def main():
             doc=wait("""m=>proof.calls.slice(m).find(c=>c.request.op==='stage_open'&&c.reply.ok)?.reply.documentId""",mark)
             wait("""d=>proof.calls.some(c=>c.request.op==='read' && c.reply.documentId===d && c.reply.ok &&
                      c.reply.result.views.length>0)""",doc)
+            # The Worker read can precede the user-visible completion of this file's Open.
+            expect(opened).to_be_visible(timeout=30000)
             run("ZoomExtents")
             return doc
         def pick(doc,body,kind,ident=None,count=None):

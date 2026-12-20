@@ -121,8 +121,10 @@ describe("TOMO3D Architecture Surgery Wave 1 budgets", () => {
   it("keeps App.tsx and Viewport3D.tsx within line ceilings", () => {
     const appLines = appSource.split(/\r?\n/).length;
     const vpLines = viewportSource.split(/\r?\n/).length;
-    expect(appLines).toBeLessThanOrEqual(12750);
-    expect(vpLines).toBeLessThanOrEqual(6500);
+    // First P4-B extraction. These interim ceilings include the trailing empty line;
+    // the final targets are App < 2,500 lines and Viewport < 1,500 lines.
+    expect(appLines).toBeLessThanOrEqual(10444);
+    expect(vpLines).toBeLessThanOrEqual(4144);
   });
 
   it("keeps lazy chrome, command modules, SKP exchange, and subd.ts out of App.tsx static value imports", () => {
