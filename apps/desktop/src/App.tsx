@@ -1,3 +1,12 @@
+import { useGeometryArrival } from "./app/exchange/useGeometryArrival";
+import { useGrasshopperExchange } from "./app/exchange/useGrasshopperExchange";
+import { useCadFileRead } from "./app/exchange/useCadFileRead";
+import { useCadImportPublication } from "./app/exchange/useCadImportPublication";
+import { useDxfExport } from "./app/exchange/useDxfExport";
+import { useSketchUpExchange } from "./app/exchange/useSketchUpExchange";
+import { CadImportControls, ExchangeFilePickers } from "./app/exchange/CadImportControls";
+import type { CadImportState } from "./app/exchange/exchangePorts";
+import { extrudePlanarSurface, planarExtrusionDrawing, validatePlanarExtrusionSource } from "./core/geometry/extrudePlanarSurface";
 import {createWorkbenchFeaturePickerV2,isModelCommandV2,needsFeatureArgsV2} from "./app/workbenchFeaturePickerV2";
 import {createInspectorMassReaderV2} from "./app/inspectorMassV2";
 import {parseWorkbenchExportV2,isWorkbenchExportV2} from "./app/workbenchExportOptionsV2";
@@ -15,14 +24,14 @@ import {useExactAngleAppToolV2} from "./app/exactAngleAppToolV2";
 import {Native3dmGraphPanelV2} from "./components/Native3dmGraphPanelV2";
 import {prepareExactAiActionV2,type AiExactBoxMetresV2} from "./ai/exactAiActionV2";
 import { isExactPrimitiveV2,type ExactPrimitiveNameV2 } from "./app/exactPrimitiveV2";
-import { exactSaveBlockedByOwnerV2,createExactAppSessionV2,runExactAppPrimitiveV2,executeExactAppCurveV2,exactFrameFromCPlaneV2,executeExactAppCommandV2,importExactAppStepV2,importExactAppSkpV2,confirmExactSkpConversionV2,isExactToolbarArgumentCommandV2,armExactSketchPullV2 } from "./app/exactAppSessionV2"; import {isExplicitExactLineV2} from "./app/exactLineV2"; import {createExactLineStartGateV2,useExactLineAppToolV2} from "./app/exactLineAppToolV2"; import {createExactSurfacePickToolV2,isExactSurfaceFeatureV2} from "./app/exactSurfacePickToolV2"; import {isExactCurveV2} from "./app/exactCurveV2"; import {importExactNative3dmV2} from "./app/exactNative3dmImportV2"; import {createExactCurveEditPickToolV2} from "./app/exactCurveEditPickToolV2"; import {isExactCurveEditV2} from "./app/exactCurveEditV2";
+import { exactSaveBlockedByOwnerV2, createExactAppSessionV2, runExactAppPrimitiveV2, executeExactAppCurveV2, exactFrameFromCPlaneV2, executeExactAppCommandV2, importExactAppStepV2, isExactToolbarArgumentCommandV2, armExactSketchPullV2 } from "./app/exactAppSessionV2"; import {isExplicitExactLineV2} from "./app/exactLineV2"; import {createExactLineStartGateV2,useExactLineAppToolV2} from "./app/exactLineAppToolV2"; import {createExactSurfacePickToolV2,isExactSurfaceFeatureV2} from "./app/exactSurfacePickToolV2"; import {isExactCurveV2} from "./app/exactCurveV2"; import {importExactNative3dmV2} from "./app/exactNative3dmImportV2"; import {createExactCurveEditPickToolV2} from "./app/exactCurveEditPickToolV2"; import {isExactCurveEditV2} from "./app/exactCurveEditV2";
 import { type ColdKernelOpenV2 } from "./app/kernelSessionProjectHostV2";
 import { bindKernelViewportV2 } from "./app/kernelViewportV2"; import { bindExactSubobjectEditV2 } from "./app/exactSubobjectEditV2"; import { useExactContourV2 } from "./app/exactContourAppV2"; import {useExactMoveAppToolV2} from "./app/exactMoveAppToolV2";
 import type { KernelDisplayPickV2, KernelReadProjectionV2 } from "./app/kernelReadProjectionV2"; import type { ExactCurvePickV2 } from "./viewport/kernelReadDisplay";
 import { useGlobalKeyboard } from "./app/useGlobalKeyboard";
-import {certifyPackedMixedDxf,type PackedMixedDxfReceipt} from "./cad/packedMixedDxfReceipt";
-import { createPackedViewportCadLeases, packedCadProofImport } from "./viewport/packedCadViewportProof";
-import { captureCadDrawingBatch,prepareDrawingExtrusion,type CadDrawingBatch } from "./app/aiDrawingEvidence";
+import type { PackedMixedDxfReceipt } from "./cad/packedMixedDxfReceipt";
+import { createPackedViewportCadLeases } from "./viewport/packedCadViewportProof";
+import { prepareDrawingExtrusion, type CadDrawingBatch } from "./app/aiDrawingEvidence";
 import { readBrandPreference } from "./core/brandStorage";
 import {
   NAMED_VIEWS_STORAGE_KEY,
@@ -212,24 +221,10 @@ const RhinoLayerPanel = lazy(() =>
 /* Q-24B: Plug-in Manager modal is LAZY-LOADED so it and the plug-in
    engines stay out of the entry chunk (index-*.js < 700 kB). */
 const PluginManagerModal = lazy(() => import("./components/PluginManagerModal"));
-/* Wave C-1I: native AutoCAD DXF/DWG import dialog (own lazy chunk). */
-const CadImportModal = lazy(() => import("./components/CadImportModal"));
-import type {MixedCadImportConfirmation,MixedCadImportLane} from "./components/CadImportModal";
-import type {MixedCadWorkerSession} from "./cad/mixedCadWorkerClient";
-import {mayRouteMixedCadImport} from "./cad/mixedCadImportRoute";
-import { retainedImportBounds } from "./cad/retainedImportBounds";
 import { retainedExportNotice } from "./cad/retainedExportNotice";
-import { finishRetainedChooser } from "./cad/retainedChooserState";
-import { importArrival, type ImportBounds } from "./cad/importArrival";
+import type { ImportBounds } from "./cad/importArrival";
 import { mixedGroupPick } from "./rhino/mixedGroupPick";
-import { skpGroups } from "./cad/skpGroups";
-import { allocateCadIds } from "./cad/allocateCadIds";
 import { releaseLayerIsolation, stageLayerIsolation, type LayerIsolationState } from "./cad/layerIsolation";
-import { readDxf } from "./cad/readDxf";
-import { decodeDxfImport, DXF_ENCODING_ERROR, dxfEncodingGuidance } from "./cad/decodeDxfImport";
-import { DWG_PILOT_MAX_BYTES, DWG_PILOT_MIN_BYTES, readCadSource } from "./cad/readCadSource";
-import type { CalibrationImportConfirmation, PendingCadCalibrationImport } from "./cad/pendingCadCalibrationImport";
-import type { CadImportOptions, CadParsedDocument, CadSceneImportResult, DwgHeaderInfo } from "./cad/tomoCad";
 import {
   DEFAULT_ARCH_LEVELS,
   DEFAULT_RHINO_OPTIONS,
@@ -288,10 +283,10 @@ import { formatCoordinateTriple, formatMeasurement, parseModelLength } from "./c
    manager is lazy-loaded via dynamic import() below. */
 import type { LayerStateEntry, SavedLayerState } from "./rhino/layerStates";
 import { DocumentStore, type DocumentUndoScope } from "./app/documentStore";
-import { createOpenGate, rustProjectProtected, type OpenTicket } from "./app/projectOpen";
+import { createOpenGate, rustProjectProtected } from "./app/projectOpen";
 /* Q-16B: type-only import (erased at build) — the runtime serializer is
    lazy-loaded via dynamic import() below so the entry chunk stays small. */
-import type { Tomo3DCommentGroup, Tomo3DProjectFile } from "./core/projectIO";
+import type { Tomo3DCommentGroup } from "./core/projectIO";
 import type { ReferenceImage } from "./core/referenceImage";
 const ReferenceImagesPanel = lazy(() => import("./components/ReferenceImagesPanel").then((m) => ({ default: m.ReferenceImagesPanel })));
 /* Q-25B: the SubD runtime (Catmull-Clark engine + Rhino 7 suite re-exported
@@ -432,14 +427,11 @@ import type { SubDRegionSession } from "./app/subdRegionSession";
 import { blockMemberIndex } from "./core/projectRelations";
 import type { GuardedEdgePick } from "./app/rhino/moveSubDGuarded";
 import type { SubDChainSession } from "./app/subdChainSession";
-import { dxfLayerScope } from "./app/dxfLayerScope";
 import { draftingVisibleGeometry } from "./app/draftingVisibility";
-import { dxfExportIssue, dxfScope, selectedOption } from "./app/dxfScope";
+import { dxfExportIssue, selectedOption } from "./app/dxfScope";
 import { hasNativeFillOptions, isNativeSubDEdit, isSoftCreaseEdit, stageNativeSubDEdit } from "./app/nativeSubDEdit";
 const ShortcutsPanel = lazy(() => import("./app/ShortcutsPanel"));
 const WorkspaceShortcutsDialog = lazy(() => import("./app/WorkspaceShortcutsDialog"));
-import { readGrasshopperFile } from "./app/readGrasshopperFile";
-import { ghImportNotice } from "./core/blueprint/ghImportNotice";
 import { fillCurveSlot } from "./core/blueprint/fillCurveSlot";
 import {prepareExactBlueprintBakeV2,resolveExactBlueprintBakeTargetV2} from "./core/blueprint/exactBlueprintBakeV2";
 import { useBlueprintRuntime } from "./app/useBlueprintRuntime";
@@ -500,6 +492,7 @@ const loadRhino8Module = makeCachedLoader(() => import("./viewport/rhino8"));
 /* App                                                                 */
 /* ------------------------------------------------------------------ */
 
+const loadSketchUp = () => import("./cad/readSkp");
 const exactStepIssue = "STEP export does not preserve exact solids. Use Save to preserve the B-Rep.";
 const tomo3dmLabel = "TOMO 交换格式（非 Rhino 原生 3DM） / TOMO exchange (not native Rhino 3DM)";
 
@@ -652,25 +645,7 @@ export default function App() {
   const retainedDxfEnabled = import.meta.env.VITE_RETAINED_DXF_LINES === "1";
   const automaticSheetReadout = import.meta.env.VITE_TOMO_AUTOMATIC_SHEET_READOUT === "1";
   const retainedCadClaim = useRef<object | null>(null);
-  const [cadImportModalState, setCadImportModalState] = useState<{
-    fileName: string;
-    parsedDoc: CadParsedDocument | null;
-    convert: typeof import("./cad/tomoCad").cadDocumentToScene;
-    dwgInfo: DwgHeaderInfo | null;
-    conversionProblem?: string;
-    calibration?: PendingCadCalibrationImport;
-    mixedCalibration?: MixedCadImportLane;
-    mixedCalibrationBusy?: boolean;
-    mixedCalibrationUnavailable?:boolean;
-    sheetFileClaim?:object;
-    retainedSource?: {file:File; current:()=>boolean};
-    retainedBusy?: boolean;
-    retainedProblem?: string;
-    readProblem?: string;
-    reading?: AbortController;
-    pilot?: {current: () => boolean; problem?: string};
-    mixedSnapCurrent?:()=>boolean;
-  } | null>(null);
+  const [cadImportModalState, setCadImportModalState] = useState<CadImportState | null>(null);
   const cadRead = useRef<AbortController | null>(null);
   const aiCadBatch = useRef<CadDrawingBatch|null>(null);
   useEffect(() => () => cadRead.current?.abort(), []);
@@ -3871,56 +3846,18 @@ export default function App() {
     hasArchivedOwners:()=>!!exactRegistry.current,exactStepIssue,tomo3dmLabel,allMeshesNow,resolveSelected,log,
   }),[documentStore,allMeshesNow,resolveSelected,log]);
 
-  /* ---------------- imports ---------------- */
-  /** Commit browser-imported meshes + curves (fresh ids/names). */
-  const finishImport = useCallback(({ selectedMeshIds, selectedCurveIds, bounds }: ReturnType<typeof importArrival>) => {
-    lastCreatedIdsRef.current = [...selectedMeshIds, ...selectedCurveIds];
-    // Delete gives a single light or annotation precedence over geometry.
-    // A successful import replaces that pick; failures never reach here.
-    cadAnnotationPick.current = null;
-    selectedAnnotationIdRef.current = null; setSelectedAnnotationId(null);
-    selectedLightIdRef.current = null; setSelectedLightId(null);
-    if (!bounds) return;
-    setLayoutMode(mode => mode === "blueprint" ? "split" : mode);
-    setImportFocus({ revision: documentStore.revision, bounds });
-  }, [documentStore]);
-
-  const handleImportedGeometry = useCallback(
-    (imported: { meshes: TriMeshData[]; curves: CurveData[] }, sourceName: string) => {
-      if (imported.meshes.length === 0 && imported.curves.length === 0) return;
-      const existing = new Set([...allMeshesNow().map(m => m.id), ...deletedMeshIdsRef.current,
-        ...sceneCurvesRef.current.map(c => c.id)]);
-      const freshMeshes = imported.meshes.map((m, i) => {
-        const copy = clone(m);
-        if (existing.has(copy.id) || !copy.id) copy.id = `${copy.id || "imported"}_import_${i}_${uid("m").slice(-4)}`;
-        existing.add(copy.id);
-        if (!copy.layer) copy.layer = activeLayerRef.current;
-        return copy;
-      });
-      const storedCurves = imported.curves.map((curve) => {
-        const s = clone(curve);
-        s.id = uid("crv");
-        s.name = uniqueCurveName(s.name || "ImportedCurve");
-        s.layer = s.layer || activeLayerRef.current;
-        s.color = s.color || ([61, 211, 245] as [number, number, number]);
-        return s;
-      });
-      const arrival = importArrival({ meshes:freshMeshes, curves:storedCurves, annotations:[] }, layersRef.current);
-      commit({
-        ...(freshMeshes.length ? {sceneMeshes:[...sceneMeshesRef.current, ...freshMeshes]} : {}),
-        ...(storedCurves.length ? {sceneCurves:[...sceneCurvesRef.current, ...storedCurves]} : {}),
-        selectedMeshIds: arrival.selectedMeshIds, selectedCurveIds: arrival.selectedCurveIds,
-      });
-      if (selectedMeshIdsRef.current !== arrival.selectedMeshIds) return;
-      finishImport(arrival);
-      if (storedCurves.length > 0) lastCurveRef.current = storedCurves[storedCurves.length - 1] ?? null;
-      log(
-        "result",
-        `Imported ${/\.3dm$/i.test(sourceName) ? tomo3dmLabel + ": " : ""}${freshMeshes.length} mesh(es) and ${storedCurves.length} curve(s) into the scene on layer ${activeLayerRef.current}.`,
-      );
-    },
-    [allMeshesNow, commit, finishImport, log, uniqueCurveName],
-  );
+  // Pass live scene refs, not snapshots captured when a picker opens.
+  const exchangeScene = {
+    documentStore, commit, log, allMeshesNow, sceneMeshesRef, sceneCurvesRef, layersRef,
+    selectedMeshIdsRef, selectedCurveIdsRef, deletedMeshIdsRef, annotationsRef,
+    groupsRef, blockInstancesRef, exactRegistry, rhinoOptionsRef,
+  };
+  const exchangeVisibility = { hiddenMeshIdsRef, lockedMeshIdsRef, hiddenCurveIdsRef, lockedCurveIdsRef };
+  const { finishImport, handleImportedGeometry } = useGeometryArrival({
+    ...exchangeScene, activeLayerRef, uniqueCurveName, lastCurveRef, lastCreatedIdsRef, tomo3dmLabel,
+    cadAnnotationPick, selectedAnnotationIdRef, setSelectedAnnotationId,
+    selectedLightIdRef, setSelectedLightId, setLayoutMode, setImportFocus,
+  });
 
   // Only generated import reports belong to the previous document.
   // Keep command history (including typed commands) and draft input intact.
@@ -3948,739 +3885,29 @@ export default function App() {
   // Native Open/New and Grasshopper import compete for the same document.
   const [beginDocumentIntent] = useState(() => createOpenGate(readDocumentStamp));
 
-  /* ---------------- Q-23B: Grasshopper .gh/.ghx import ----------------
-     The importer module is lazy-loaded with `import()` so its gzip/MAP
-     tables stay out of the entry chunk. A successful import replaces the
-     blueprint graph, loads its comment groups into the editor, switches
-     to the split layout and compiles immediately. */
-  const importGrasshopperFile = useCallback(
-    async (file: File, ticket: OpenTicket = beginDocumentIntent()): Promise<boolean> => {
-      let expected = readDocumentStamp();
-      const ownsDocument = () => {
-        const now = readDocumentStamp();
-        return ticket.current() && now.session === expected.session &&
-          now.revision === expected.revision && now.graph === expected.graph;
-      };
-      try {
-        const ghResult = await readGrasshopperFile(file);
-        if (!ownsDocument()) return false;
-        if (!commit({ graph: ghResult.graph, commentGroups: ghResult.commentGroups })) return false;
-        expected = readDocumentStamp();
-        clearGhReport();
-        projectNameRef.current = ghResult.graph.name;
-        setSelectedNodeId(null);
-        setActivePrompt(null);
-        setLayoutMode((prev) => (prev === "viewport" ? "split" : prev));
-        replaceResult(null);
-        const build = await compileGraph();
-        if (build.state === "superseded" || !ownsDocument()) return true;
-        const previewError=build.state==="ready"
-          ? build.result.diagnostics.find(d=>/error/i.test(d.severity))?.message
-          : build.state==="failed"?String(build.error):undefined;
-        const res = build.state === "ready" && !previewError;
-        if (res) setFitSignal((s) => s + 1);
-        if (ghResult.warnings.length) log("error", `ImportGH warning: ${ghResult.warnings[0]}`);
-        const notice = ghImportNotice(ghResult, rhinoOptionsRef.current.appearance.language === "zh-CN");
-        log(
-          !res ? "error" : notice ? "info" : "result",
-          `ImportGH: ${notice ?? "loaded"} “${ghResult.graph.name}”` +
-            `${ghResult.sourceName ? ` (${ghResult.sourceName})` : ""} — ` +
-            `${ghResult.graph.nodes.length} nodes (${ghResult.mappedCount} mapped, ` +
-            `${ghResult.unmappedCount} unmapped preserved), ${ghResult.graph.wires.length} wires, ` +
-            `${ghResult.commentGroups.length} comment group(s).`,
-          ghResult.warnings,
-        );
-        if (previewError) {
-          log("error", "ImportGH preview: " + previewError);
-          setStatus(`Imported Grasshopper graph “${ghResult.graph.name}”; exact preview unavailable.`);
-        } else if (res) setStatus(notice ?? `Imported Grasshopper “${ghResult.graph.name}”.`);
-        return true;
-      } catch (err) {
-        if (!ownsDocument()) return false;
-        log(
-          "error",
-          `ImportGH: failed to import ${file.name} — ${err instanceof Error ? err.message : String(err)}`,
-        );
-        setStatus(`ImportGH failed: ${file.name}.`);
-        return false;
-      }
-    },
-    [beginDocumentIntent, clearGhReport, commit, compileGraph, log, readDocumentStamp, replaceResult],
-  );
-
-  const triggerImportGh = useCallback(() => {
-    ghFileInputRef.current?.click();
-    log("info", "ImportGH: choose a Grasshopper .gh or .ghx file.");
-  }, [log]);
-
-  /* ---------------- Wave C-1I: native AutoCAD DXF/DWG import/export ---------------- */
-  const openCadFile = useCallback(
-    async (file: File) => {
-      if(automaticSheetReadout) drawingSheetFiles.invalidate();
-      aiCadBatch.current=null;
-      cadRead.current?.abort();
-      retainedCadClaim.current=null;
-      const reader = new AbortController();
-      cadRead.current = reader;
-      setCadImportModalState(null);
-      const pilot = import.meta.env.VITE_COMMUNITY_DWG_LINES === "1" && !isTauri;
-      const {session, revision, marker} = documentStore;
-      const graph = graphRef.current;
-      const current = () => !reader.signal.aborted && cadRead.current === reader &&
-        documentStore.session === session && documentStore.revision === revision &&
-        documentStore.marker === marker && graphRef.current === graph;
-      const cancel = (e: KeyboardEvent) => {
-        if (e.key !== "Escape" || cadRead.current !== reader) return;
-        e.stopPropagation();
-        closeCadImport();
-      };
-      if (pilot && /\.dwg$/i.test(file.name)) window.addEventListener("keydown", cancel, true);
-      let convertForReadProblem: typeof import("./cad/tomoCad").cadDocumentToScene | undefined;
-      try {
-        const [source, { inspectDwgBytes, parseDxfText, cadDocumentToScene: convert }] =
-          await Promise.all([readCadSource(file), import("./cad/tomoCad")]);
-        convertForReadProblem = convert;
-        if (reader.signal.aborted) return;
-        const buffer = source.initial;
-        const bytes = new Uint8Array(buffer);
-        const dwgInfo = inspectDwgBytes(bytes);
-        if (dwgInfo.isDwg || source.namedDwg) {
-          if (pilot && dwgInfo.versionCode === "AC1032") {
-            const common = {convert, fileName:file.name, parsedDoc:null, dwgInfo};
-            const reject = (zh:string, en:string) => {
-              if (!current()) {
-                if (cadRead.current === reader) closeCadImport();
-                return;
-              }
-              const problem = lang==="zh-CN" ? zh : en;
-              setCadImportModalState({...common, pilot:{current,problem}});
-              log("error","ImportCAD: "+problem);
-            };
-            if (exactRegistry.current) return reject("请在普通工程中导入线条。","Use a non-B-Rep project for line imports.");
-            if (file.size > DWG_PILOT_MAX_BYTES) return reject("试验仅支持不超过 2 MiB 的文件。","The pilot accepts files up to 2 MiB.");
-            const invalid = () => reject("未通过校验。仅支持毫米或英寸的模型空间直线和无弧、零宽轻量多段线。",
-              "Validation failed. Only model-space LINE and straight, zero-width LWPOLYLINE in mm or inches are supported.");
-            if (file.size < DWG_PILOT_MIN_BYTES) return invalid();
-            if (!current()) return;
-            setCadImportModalState({...common, reading:reader, pilot:{current}});
-            window.addEventListener("keydown", cancel, true);
-            let parsedDoc:CadParsedDocument;
-            try {
-              const {previewDwgLines} = await import("./cad/dwgLines");
-              const payload = await source.readDwgPayload({pilot, versionCode:dwgInfo.versionCode, current});
-              if (!payload || !current()) {
-                if (cadRead.current === reader) closeCadImport();
-                return;
-              }
-              parsedDoc = await previewDwgLines(payload,reader.signal);
-            } catch (e) {
-              const message=e instanceof Error ? e.message : "";
-              if (/assets unavailable|worker failed/i.test(message))
-                return reject("本地 DWG 组件不可用。","Local DWG component unavailable.");
-              if (/timed out/.test(message)) return reject("本地解析超时。","Local conversion timed out.");
-              if (/declared/.test(message)) return reject("原图须明确标注毫米或英寸。","The drawing must declare millimetres or inches.");
-              return invalid();
-            }
-            if (!current()) {
-              if (cadRead.current === reader) closeCadImport();
-              return;
-            }
-            setCadImportModalState({...common,parsedDoc,dwgInfo:null,pilot:{current}});
-            return;
-          }
-          // A .dwg suffix is not evidence of a readable drawing. Never route
-          // unknown binary input through the DXF parser or its layer picker.
-          if (!dwgInfo.isDwg) {
-            const prefix = new TextDecoder().decode(bytes.subarray(0, 8192));
-            const looksLikeDxf = /(?:^|\n)[ \t]*0[ \t]*\r?\n[ \t]*SECTION[ \t]*\r?\n[ \t]*2[ \t]*\r?\n/i.test(prefix);
-            dwgInfo.hintZh = looksLikeDxf ? "文件扩展名为 .dwg，内容却像 DXF 文本。请核对原文件格式。" : "无法识别 DWG 文件头。请检查文件是否完整、格式是否正确。";
-            dwgInfo.hintEn = looksLikeDxf ? "The .dwg extension does not match the apparent DXF text. Check the original file format." : "Unrecognized DWG header. Check the file format and whether the file is complete.";
-          }
-          setCadImportModalState({ convert, fileName: file.name, parsedDoc: null, dwgInfo });
-          log("info", `ImportCAD: ${file.name} — ${dwgInfo.isDwg ? "DWG header " + dwgInfo.versionCode : dwgInfo.hintEn} No geometry imported.`);
-          return;
-        }
-        const canCalibrate=()=>current() && !exactRegistry.current;
-        let mixedWorker:MixedCadWorkerSession|undefined;
-        if(typeof Worker!=="undefined" && /\.dxf$/i.test(file.name) && canCalibrate() && mayRouteMixedCadImport(bytes)){
-          const {startMixedCadWorker}=await import("./cad/mixedCadWorkerClient");
-          if(!canCalibrate()) return;
-          try{
-            mixedWorker=startMixedCadWorker(buffer,{sourceRevision:revision,signal:reader.signal,isCurrent:canCalibrate});
-            const stop=documentStore.subscribe(()=>{
-              if(!canCalibrate()){mixedWorker?.close();stop();}
-            });
-            reader.signal.addEventListener("abort",stop,{once:true});
-          }catch(error){
-            // A failure before transfer leaves the ordinary input valid. If
-            // the worker already owns the bytes, do not reopen or decode them.
-            if (!buffer.byteLength) throw error;
-          }
-        }
-        // Unitless LINE + ARC/TEXT keeps the single-owner calibration worker.
-        // The audited snap reader is only a fallback on its own (second) opt-in.
-        const auditMixed=mixedPackedDxfEnabled&&/\.dxf$/i.test(file.name)&&typeof Worker!=="undefined";
-        const background=mixedWorker || ((auditMixed || buffer.byteLength>=1024*1024) && typeof Worker!=="undefined");
-        if(background){
-          setCadImportModalState({convert,fileName:file.name,parsedDoc:null,dwgInfo:null,reading:reader});
-          if(mixedWorker) window.addEventListener("keydown",cancel,true);
-        }
-        const parsedDoc=mixedWorker ? await mixedWorker.standardDocument
-          : background ? await readDxf(buffer,reader.signal,auditMixed) : parseDxfText(decodeDxfImport(bytes));
-        let mixedCalibration:MixedCadImportLane|undefined;
-        if(mixedWorker){
-          const mixedEligibility=await mixedWorker.ready;
-          if(mixedEligibility.eligible && mixedEligibility.summary.counts.LINE>0 &&
-            (mixedEligibility.summary.counts.ARC>0 || mixedEligibility.summary.counts.TEXT>0)){
-            mixedCalibration={session:mixedWorker,summary:mixedEligibility.summary,current:canCalibrate};
-          }else mixedWorker.close();
-        }
-        if (!current()) {
-          if (cadRead.current===reader) closeCadImport();
-          return;
-        }
-        const calibration=!mixedWorker && parsedDoc.insunits===0 && canCalibrate()
-          ? (await import("./cad/pendingCadCalibrationImport")).createPendingCadCalibrationImport(file,parsedDoc,canCalibrate)
-          : null;
-        if (!current()) {
-          if (cadRead.current===reader) closeCadImport();
-          return;
-        }
-        const sheetFileClaim=automaticSheetReadout ? drawingSheetFiles.begin(file) : null;
-        setCadImportModalState({ convert, fileName: file.name, parsedDoc, dwgInfo: null,
-          ...(auditMixed&&parsedDoc.mixedSnapInventory ? {mixedSnapCurrent:current}:{}),
-          ...(sheetFileClaim ? {sheetFileClaim} : {}),
-          ...(calibration ? {calibration} : {}),
-          ...(mixedCalibration ? {mixedCalibration} : {}),
-          ...(mixedWorker && !mixedCalibration ? {mixedCalibrationUnavailable:true} : {}),
-          ...(retainedDxfEnabled ? {retainedSource:{file,current}} : {}),
-        });
-        log(
-          "info",
-          `ImportCAD: parsed ${file.name} — ${parsedDoc.entityCount} entities across ${parsedDoc.layers.length} layer(s).`,
-        );
-      } catch (error) {
-        if (reader.signal.aborted) return;
-        if (error instanceof Error && error.message === DXF_ENCODING_ERROR) {
-          if (!current()) {
-            if (cadRead.current === reader) closeCadImport();
-            return;
-          }
-          const readProblem = dxfEncodingGuidance(lang === "zh-CN");
-          if (convertForReadProblem) setCadImportModalState({ convert: convertForReadProblem, fileName: file.name, parsedDoc: null, dwgInfo: null, readProblem });
-          log("error", `ImportCAD: ${file.name} · ${readProblem}`);
-        } else {
-          setCadImportModalState(null);
-          log("error", `ImportCAD: failed to read ${file.name}.`);
-        }
-      }
-      finally { window.removeEventListener("keydown", cancel, true); }
-    },
-    [log, documentStore, closeCadImport, isTauri, lang, retainedDxfEnabled,mixedPackedDxfEnabled,automaticSheetReadout,drawingSheetFiles],
-  );
-
-  const publishCadImport = useCallback(
-    (converted:CadSceneImportResult,{
-      parsedDoc,fileName,options,retain=false,pilot=false,assets,retainedBounds=null,paperRecords=0,measure,mixedSnapCurrent,sheetFileClaim,
-    }:{
-      parsedDoc:CadParsedDocument; fileName:string; options:CadImportOptions;
-      retain?:boolean; pilot?:boolean;
-      assets?:NonNullable<Tomo3DProjectFile["cadLineReferences"]>;
-      retainedBounds?:ReturnType<typeof importArrival>["bounds"]; paperRecords?:number;
-      sheetFileClaim?:object;
-      measure?:{kind:"line"|"mixed";rawLength:number;knownMetres:number;metresPerRawUnit:number};
-      mixedSnapCurrent?:()=>boolean;
-    }):boolean=>{
-      const zh = rhinoOptionsRef.current.appearance.language === "zh-CN";
-      const meshes=allMeshesNow();
-      const res = allocateCadIds(converted, [
-        ...meshes.map(m => m.id), ...deletedMeshIdsRef.current,
-        ...sceneCurvesRef.current.map(c => c.id), ...annotationsRef.current.map(a => a.id),
-        ...groupsRef.current.flatMap(g => g.ids),
-        ...blockInstancesRef.current.flatMap(b => [b.id, ...b.objectIds]),
-      ]);
-      if (!assets && !res.meshes.length && !res.curves.length && !res.annotations.length) {
-        const problem = res.skippedMInsert ? zh
-          ? "ImportCAD：已跳过不支持的阵列块，所选图层无可导入对象。工程未修改。"
-          : "ImportCAD: Skipped MINSERT array blocks; no supported objects on the chosen layers. No changes made."
-          : zh ? "ImportCAD：所选图层无可导入对象。" : "ImportCAD: no supported objects on the chosen layers.";
-        if (res.skippedMInsert) setCadImportModalState(prev => prev?.parsedDoc === parsedDoc ? {...prev, conversionProblem: problem} : prev);
-        log("info", problem);
-        return false;
-      }
-      /* Register every imported CAD layer with its real AutoCAD ACI RGB
-         color, preserving existing layers and avoiding duplicates. */
-      const mergedLayers = [...layersRef.current];
-      for (const cadLayer of res.layers) {
-        const name = cadLayer.name || "0";
-        if (!mergedLayers.some((l) => l.name.toLowerCase() === name.toLowerCase())) {
-          mergedLayers.push({ name, color: cadLayer.rgb });
-        }
-      }
-      const arrival = importArrival(res, mergedLayers);
-      // Certify only an ordinary audited import to an empty editable scene.
-      // Calibration/retained measures cannot gain packed snap authority here.
-      const mixedReceipt=mixedPackedDxfEnabled&&!retain&&!assets&&!measure&&!pilot&&
-          mixedSnapCurrent?.()&&!sceneCurvesRef.current.length&&!sceneMeshesRef.current.length&&
-          !annotationsRef.current.length&&!documentStore.getSnapshot().cadLineReferences.length&&!exactRegistry.current
-        ? certifyPackedMixedDxf(fileName,parsedDoc,res,"1",options):null;
-      // Review may bind this exact source only after this successful append.
-      // Capturing the File reference does not read or analyze it.
-      const bindSheet=!retain && !pilot ? drawingSheetFiles.prepareAdoption(sheetFileClaim) : null;
-      // All newly imported geometry and annotations share one document transaction.
-      if (!commit({
-        ...(assets ? {cadLineReferences:assets} : {}),
-        layers: mergedLayers,
-        sceneMeshes: [...sceneMeshesRef.current, ...res.meshes],
-        sceneCurves: mixedReceipt ? res.curves : [...sceneCurvesRef.current, ...res.curves],
-        ...(res.annotations.length ? {annotations:[...annotationsRef.current, ...res.annotations]} : {}),
-        selectedMeshIds: arrival.selectedMeshIds, selectedCurveIds: arrival.selectedCurveIds,
-      })) return false;
-      if(mixedPackedDxfEnabled)mixedDxfProof.current=mixedReceipt&&sceneCurvesRef.current===mixedReceipt.curves
-        ? {session:documentStore.session,receipt:mixedReceipt}:null;
-      if(packedDxfProofEnabled)packedDxfProofSession.current=!retain&&!measure&&!pilot&&
-          packedCadProofImport(fileName,parsedDoc.entityBreakdown,res)
-        ? documentStore.session : null;
-      bindSheet?.();
-      // Pass the original options, not the calibrated transform or witness:
-      // an undeclared DXF still enters the ordinary AI "unverified" branch.
-      aiCadBatch.current = !retain && !pilot
-        ? captureCadDrawingBatch(documentStore.session,fileName,parsedDoc,options,res) : null;
-      closeCadImport();
-      finishImport({...arrival,bounds:retainedImportBounds(retainedBounds,arrival.bounds)});
-      if (measure) {
-        const {rawLength,knownMetres,metresPerRawUnit}=measure;
-        const pretty=(n:number)=>Number(n.toPrecision(8));
-        log("info",zh
-          ? `校准：原始跨度 ${pretty(rawLength)} = 已知 ${pretty(knownMetres)} m，比例 ${pretty(metresPerRawUnit)} m/原始单位。${measure.kind==="mixed"?"仅应用于本次核验通过的直线、圆弧和文字":"仅应用于此次导入的直线"}，保留原点；原图单位仍未声明。`
-          : `Calibration: raw span ${pretty(rawLength)} = known ${pretty(knownMetres)} m at ${pretty(metresPerRawUnit)} m/raw unit. ${measure.kind==="mixed"?"Verified incoming lines, arcs, and text only":"Incoming lines only"}; source origin preserved and file units remain undeclared.`);
-      }
-      if (assets) {
-        const count=assets[assets.length-1]?.reference.placements.length ?? 0;
-        if (paperRecords) log("info",zh ? `DXF 引用：已跳过 ${paperRecords} 条布局空间记录。`
-          : `DXF reference: skipped ${paperRecords} paper-space records.`);
-        log("info",zh
-          ? `DXF 引用：已保留 ${count} 个只读块参照，原坐标不变。SelLast 仅选择可编辑对象。`
-          : `DXF reference: retained ${count} read-only block placements at source coordinates. SelLast selects editable objects only.`);
-      }
-      if (!retain && options.centerToOrigin && parsedDoc.entityBreakdown.INSERT) {
-        const offset = res.originOffset.map(value => value * res.stats.scaleApplied);
-        log("info", rhinoOptionsRef.current.appearance.language === "zh-CN"
-          ? `ImportCAD：按块展开后的全图范围减去 (${offset.join(", ")}) m。`
-          : `ImportCAD: subtracted offset (${offset.join(", ")}) m using all model layers after expanding blocks.`);
-      }
-      const pickCount = arrival.selectedMeshIds.length + arrival.selectedCurveIds.length;
-      const partial = res.skippedMInsert ? zh
-        ? "部分导入：已跳过不支持的阵列块。"
-        : "Partial import: Skipped MINSERT array blocks. " : "";
-      log(
-        "result",
-        zh
-          ? `ImportCAD：${partial}已导入 ${res.stats.curves} 条曲线、${res.stats.meshes} 个网格、${res.stats.annotations} 个标注。SelLast 可重选本批 ${pickCount} 个网格和曲线。`
-          : `ImportCAD: ${partial}imported ${res.stats.curves} curves, ${res.stats.meshes} meshes, ${res.stats.annotations} annotations across ${res.stats.layers} CAD layers. SelLast: ${pickCount} selectable meshes/curves.`,
-      );
-      return true;
-    },
-    [allMeshesNow, closeCadImport, commit, documentStore, finishImport, log, packedDxfProofEnabled, mixedPackedDxfEnabled,drawingSheetFiles],
-  );
-
-  const handleConfirmCadImport = useCallback(
-    async (options: CadImportOptions, retain=false, calibrationDraft?:CalibrationImportConfirmation) => {
-      if (!cadImportModalState?.parsedDoc || retainedCadClaim.current) return;
-      if (cadImportModalState.pilot && (!cadImportModalState.pilot.current() || exactRegistry.current)) {
-        log("error","ImportCAD: document changed. Choose the DWG again.");
-        return;
-      }
-      const { parsedDoc, convert, retainedSource, calibration } = cadImportModalState;
-      let converted: ReturnType<typeof convert>;
-      let verifiedCalibration:Awaited<ReturnType<PendingCadCalibrationImport["validate"]>>|undefined;
-      let assets: NonNullable<Tomo3DProjectFile["cadLineReferences"]> | undefined;
-      let retainedBounds: ReturnType<typeof importArrival>["bounds"]=null;
-      const zh = rhinoOptionsRef.current.appearance.language === "zh-CN";
-      const restart=zh ? "工程已改变。重新选择 DXF 文件以继续。" : "The project changed. Reopen the DXF to continue.";
-      let paperRecords=0;
-      if(calibrationDraft){
-        if(retain || !calibration || !calibrationDraft.current()) return;
-        const claim={};
-        retainedCadClaim.current=claim;
-        try {
-          verifiedCalibration=await calibration.validate(calibrationDraft.request,options);
-          if(retainedCadClaim.current!==claim || !calibrationDraft.current()) return;
-          if(!calibration.current()) throw Error("CAD_CALIBRATION_EXPIRED");
-        } catch {
-          if(retainedCadClaim.current!==claim) return;
-          const problem=zh ? "此校准草稿已失效，或不能用于所选几何。未导入；请重新打开 DXF 并核对端点。"
-            : "This calibration is stale or does not match the selected geometry. Nothing was imported. Reopen the DXF and check the endpoints.";
-          setCadImportModalState(prev=>prev?.calibration===calibration ? {...prev,conversionProblem:problem} : prev);
-          log("error",problem);
-          return;
-        } finally {
-          if(retainedCadClaim.current===claim) retainedCadClaim.current=null;
-        }
-      }
-
-      if (retain) {
-        if (!retainedDxfEnabled || !retainedSource) return;
-        if (!retainedSource.current() || exactRegistry.current) {
-          setCadImportModalState(prev=>prev?.retainedSource===retainedSource ? {...prev,retainedProblem:restart} : prev);
-          log("info",restart);
-          return;
-        }
-        const claim={};
-        retainedCadClaim.current=claim;
-        const current=()=>retainedCadClaim.current===claim && retainedSource.current() && !exactRegistry.current;
-        setCadImportModalState(prev => prev?.retainedSource===retainedSource
-          ? {...prev,retainedBusy:true,retainedProblem:undefined} : prev);
-        try {
-          const [{stageRetainedDxfImport,appendRetainedDxfAsset},bytes]=await Promise.all([
-            import("./cad/stageRetainedDxfImport"),retainedSource.file.arrayBuffer(),
-          ]);
-          if (!current()) return;
-          const stage=stageRetainedDxfImport(decodeDxfImport(new Uint8Array(bytes)),{...options,centerToOrigin:false});
-          if (stage.kind!=="ready") throw Error(stage.reason);
-          assets=appendRetainedDxfAsset(documentStore.getSnapshot().cadLineReferences,{
-            id:"dxfref-"+crypto.randomUUID(),name:retainedSource.file.name,reference:stage.reference,
-          });
-          retainedBounds=stage.bounds;
-          paperRecords=stage.report.paperRecords;
-          converted=stage.editable;
-          if (!current()) return;
-        } catch(error) {
-          if (!current()) return;
-          const reason=error instanceof Error && error.message === "mixed-model";
-          const problem=zh
-            ? reason ? "DXF 参照：源图中含试点暂不支持的图元（可能在未勾选的图层）。工程未修改，可按原选项普通导入。"
-              : "DXF 引用：无法保留所选内容为只读引用。工程未修改，可按原选项普通导入。"
-            : reason ? "DXF reference: the source drawing contains entities outside this pilot, possibly on unchecked layers. Nothing was changed. Use standard import with the same choices."
-              : "DXF reference: the selected content cannot be kept as a read-only reference. Nothing was changed. Use standard import with the same choices.";
-          setCadImportModalState(prev => prev?.retainedSource===retainedSource ? {...prev,retainedProblem:problem} : prev);
-          log("info",problem);
-          return;
-        } finally {
-          const expired=!retainedSource.current() || !!exactRegistry.current;
-          if (retainedCadClaim.current===claim) retainedCadClaim.current=null;
-          setCadImportModalState(prev=>finishRetainedChooser(prev,retainedSource,expired ? restart : undefined));
-        }
-      } else try {
-        converted=convert(parsedDoc,verifiedCalibration?.options??options);
-        if(verifiedCalibration && !verifiedCalibration.verify(converted)) throw Error("CAD_CALIBRATION_RESULT");
-      } catch(error) {
-        const limited=error instanceof Error && error.message==="CAD_INSERT_BUDGET_EXCEEDED";
-        const problem=zh
-          ? limited ? "ImportCAD：块展开超出安全上限，工程未修改。请将图纸拆分后重新导入。" : "ImportCAD：无法转换图纸，工程未修改。"
-          : limited ? "ImportCAD: block expansion exceeded the limit. No changes made. Split the drawing and try again." : "ImportCAD: conversion failed. No changes made.";
-        setCadImportModalState(prev=>prev?.parsedDoc===parsedDoc?{...prev,conversionProblem:problem}:prev);
-        log("error",problem);
-        return;
-      }
-      publishCadImport(converted,{
-        parsedDoc,fileName:cadImportModalState.fileName,options,retain,pilot:!!cadImportModalState.pilot,
-        assets,retainedBounds,paperRecords,mixedSnapCurrent:cadImportModalState.mixedSnapCurrent,
-        sheetFileClaim:cadImportModalState.sheetFileClaim,
-        ...(verifiedCalibration ? {measure:{kind:"line",...verifiedCalibration.measure}} : {}),
-      });
-    },
-    [cadImportModalState, documentStore, log, publishCadImport, retainedDxfEnabled],
-  );
-
-  const handleConfirmMixedCadImport=useCallback(async (options:CadImportOptions,confirmation:MixedCadImportConfirmation)=>{
-    const state=cadImportModalState, mixed=state?.mixedCalibration;
-    if(!mixed || !state.parsedDoc || !mixed.current() || !confirmation.current() || retainedCadClaim.current ||
-      options.unitScaleOverride!==undefined || options.centerToOrigin) return;
-    const layers=new Set(options.includeLayers);
-    if(layers.size!==mixed.summary.layers.length || mixed.summary.layers.some(l=>!layers.has(l.name))) return;
-    const {parsedDoc,fileName}=state, {review}=confirmation;
-    if(review.counts.LINE!==mixed.summary.counts.LINE || review.counts.ARC!==mixed.summary.counts.ARC ||
-      review.counts.TEXT!==mixed.summary.counts.TEXT) return;
-    const claim={};
-    const current=()=>retainedCadClaim.current===claim && mixed.current() && confirmation.current();
-    retainedCadClaim.current=claim;
-    setCadImportModalState(prev=>prev?.mixedCalibration===mixed ? {...prev,mixedCalibrationBusy:true,conversionProblem:undefined} : prev);
-    try {
-      const success=await mixed.session.adopt(review.receipt,result=>{
-        if(!current() || result.stats.scaleApplied!==review.metresPerRawUnit || result.meshes.length ||
-          result.curves.length!==review.counts.LINE+review.counts.ARC || result.annotations.length!==review.counts.TEXT)
-          return false;
-        return publishCadImport(result,{parsedDoc,fileName,options,sheetFileClaim:state.sheetFileClaim,measure:{kind:"mixed",
-          rawLength:review.rawLength,knownMetres:review.knownMetres,metresPerRawUnit:review.metresPerRawUnit}});
-      });
-      if(!success && current()) throw Error("CAD_MIXED_NOT_COMMITTED");
-    }catch{
-      if(!current()) return;
-      const problem=rhinoOptionsRef.current.appearance.language==="zh-CN"
-        ? "混合校准未提交，工程未修改。请重新打开 DXF 核验并导入。"
-        : "Calibrated import was not committed. The document is unchanged. Reopen the DXF to review and import.";
-      setCadImportModalState(prev=>prev?.mixedCalibration===mixed ? {...prev,conversionProblem:problem} : prev);
-      log("error",problem);
-    }finally{
-      if(retainedCadClaim.current===claim){
-        retainedCadClaim.current=null;
-        setCadImportModalState(prev=>prev?.mixedCalibration===mixed ? {...prev,mixedCalibrationBusy:false} : prev);
-      }
-    }
-  },[cadImportModalState,log,publishCadImport]);
-
-  const handleExportCad = useCallback(
-    async (selectedOnly = false, currentLayerOnly = false) => {
-      if (documentStore.getSnapshot().cadLineReferences.length) {
-        log("error", retainedExportNotice(rhinoOptionsRef.current.appearance.language === "zh-CN"));
-        return;
-      }
-      const issue = dxfExportIssue(!!exactRegistry.current);
-      if (issue) { log("error", issue); return; }
-      const pick = cadAnnotationPick.current;
-      const selectedAnnotationIds = selectedOnly && pick && pick.rows === annotationsRef.current &&
-        pick.meshes === selectedMeshIdsRef.current && pick.curves === selectedCurveIdsRef.current
-        ? pick.ids : new Set<string>();
-      const selectedRows = annotationsRef.current.filter(a => selectedAnnotationIds.has(a.id));
-      if (selectedRows.length !== selectedAnnotationIds.size ||
-          selectedRows.some(a => a.kind !== "text" && a.kind !== "dot")) {
-        log("error", "ExportCAD: reselect unique text or point annotations only."); return;
-      }
-      const scope = dxfScope(sceneMeshesRef.current, sceneCurvesRef.current, deletedMeshIdsRef.current,
-        selectedMeshIdsRef.current, selectedCurveIdsRef.current, selectedOnly ? "selected" : "all",
-        selectedOnly ? hiddenMeshIdsRef.current : [], lockedMeshIdsRef.current,
-        [...hiddenCurveIdsRef.current, ...lockedCurveIdsRef.current]);
-      const layer = activeLayerRef.current;
-      const data = currentLayerOnly
-        ? dxfLayerScope(layer, scope?.meshes ?? [], scope?.curves ?? [], annotationsRef.current)
-        : { meshes:scope?.meshes ?? [], curves:scope?.curves ?? [], annotations:annotationsRef.current };
-      if (!data) {
-        log("error", `ExportCAD: no exportable document objects on current layer “${layer}”.`); return;
-      }
-      if (!(data.meshes.length || data.curves.length || (selectedOnly ? selectedRows : data.annotations).length)) {
-        log("error", "ExportCAD: no matching document geometry. Bake previews first."); return;
-      }
-      // Reject document, visibility or applicable selection changes during a cold load.
-      const sources = () => [
-        documentStore.session, documentStore.revision, sceneMeshesRef.current, sceneCurvesRef.current,
-        annotationsRef.current, layersRef.current, deletedMeshIdsRef.current,
-        hiddenMeshIdsRef.current, lockedMeshIdsRef.current, hiddenCurveIdsRef.current, lockedCurveIdsRef.current,
-        currentLayerOnly && activeLayerRef.current, selectedOnly && selectedMeshIdsRef.current,
-        selectedOnly && selectedCurveIdsRef.current, selectedOnly && cadAnnotationPick.current,
-      ];
-      const before = sources();
-      let dxf: string;
-      try {
-        const { exportSceneToDxf } = await import("./cad/tomoCad");
-        const stale = dxfExportIssue(!!exactRegistry.current, sources().some((value, i) => value !== before[i]));
-        if (stale) { log("error", stale); return; }
-        dxf = exportSceneToDxf(
-          {
-            ...data,
-            layers: layersRef.current.filter(l => !currentLayerOnly || l.name === layer)
-              .map((l) => ({ name: l.name, color: l.color })),
-          },
-          {
-            selectedOnly,
-            selectedAnnotationIds,
-            selectedMeshIds: new Set(selectedMeshIdsRef.current),
-            selectedCurveIds: new Set(selectedCurveIdsRef.current),
-          },
-        );
-      } catch (error) {
-        log("error", `ExportCAD: ${error instanceof Error ? error.message : String(error)}`);
-        return;
-      }
-      const blob = new Blob([dxf], { type: "text/plain;charset=utf-8" });
-      const url = URL.createObjectURL(blob);
-      const anchor = document.createElement("a");
-      anchor.href = url;
-      anchor.download = "tomo3d-export.dxf";
-      anchor.click();
-      URL.revokeObjectURL(url);
-      log("result", `ExportCAD: exported ${currentLayerOnly ? "layer " + layer : selectedOnly ? "document selection" : "document without previews"} DXF (${dxf.length} bytes).`);
-    },
-    [log],
-  );
-
-  /* Wave SKP-4: SketchUp (.skp) import. The openskp-backed reader loads only
-     through the dynamic import below, so neither `openskp` nor `skpExchange`
-     enters the entry chunk. A new import aborts the previous one, and the
-     session/marker guard discards a result that finishes after the document
-     changed underneath it. Merge is one checkpoint + one commit update
-     (mirroring handleConfirmCadImport), i.e. a single Undo step. */
-  const openSkpFile = useCallback(
-    async (file: File) => {
-      skpAbortRef.current?.abort();
-      const controller = new AbortController();
-      skpAbortRef.current = controller;
-      const docSession = documentStore.session;
-      const docMarker = documentStore.marker;
-      if(isTauri&&await importExactAppSkpV2(exactV2,file,uid("body"),controller.signal,log,exactEligible,()=>documentStore.session===docSession&&documentStore.marker===docMarker,(count,mesh)=>confirmExactSkpConversionV2(count,mesh,rhinoOptionsRef.current.appearance.language==="zh-CN")))return;
-      let rawResult: Awaited<ReturnType<typeof import("./cad/readSkp").readSkp>>;
-      try {
-        const buffer = await file.arrayBuffer();
-        const { readSkp } = await import("./cad/readSkp");
-        rawResult = await readSkp(buffer, controller.signal, { preserveComponentGroups: true });
-      } catch (error) {
-        if (controller.signal.aborted) return;
-        log("error", "ImportSKP: " + (error instanceof Error ? error.message : String(error)));
-        return;
-      }
-      if (controller.signal.aborted || documentStore.session !== docSession || documentStore.marker !== docMarker) {
-        log("info", "ImportSKP: discarded stale import after document changed.");
-        return;
-      }
-      try {
-        const existingMeshes = allMeshesNow();
-        /* allocateCadIds takes the CAD batch shape; SKP layers/annotations/
-           stats are adapted to it (allocation only rekeys meshes/curves). */
-        const toHex = (c: [number, number, number]) =>
-          "#" + c.map((v) => Math.max(0, Math.min(255, Math.round(v))).toString(16).padStart(2, "0")).join("");
-        const res = allocateCadIds(
-          {
-            curves: rawResult.curves,
-            meshes: rawResult.meshes,
-            annotations: [],
-            layers: rawResult.layers.map((l) => ({
-              name: l.name,
-              aciColor: 0,
-              rgb: l.color,
-              colorHex: toHex(l.color),
-              visible: l.visible,
-              frozen: false,
-              locked: false,
-              linetype: "Continuous",
-              entityCount: 0,
-            })),
-            originOffset: [0, 0, 0],
-            stats: {
-              curves: rawResult.stats.curves,
-              meshes: rawResult.stats.meshes,
-              annotations: 0,
-              layers: rawResult.stats.layers,
-              scaleApplied: 1,
-            },
-            warnings: rawResult.warnings,
-          },
-          [
-            ...existingMeshes.map(m => m.id), ...deletedMeshIdsRef.current,
-            ...sceneCurvesRef.current.map(c => c.id), ...annotationsRef.current.map(a => a.id),
-            ...groupsRef.current.flatMap(g => g.ids),
-            ...blockInstancesRef.current.flatMap(b => [b.id, ...b.objectIds]),
-          ],
-        );
-        const mergedLayers = [...layersRef.current];
-        for (const skpLayer of rawResult.layers) {
-          const name = skpLayer.name || "Layer0";
-          if (!mergedLayers.some((l) => l.name.toLowerCase() === name.toLowerCase())) {
-            mergedLayers.push({ name, color: skpLayer.color });
-          }
-        }
-        const arrival = importArrival(res, mergedLayers);
-        const importedGroups = skpGroups(res, rawResult.owners, groupsRef.current);
-        commit({
-          ...(importedGroups.length ? { groups: [...groupsRef.current, ...importedGroups] } : {}),
-          layers: mergedLayers,
-          sceneMeshes: [...sceneMeshesRef.current, ...res.meshes],
-          sceneCurves: [...sceneCurvesRef.current, ...res.curves],
-          selectedMeshIds: arrival.selectedMeshIds,
-          selectedCurveIds: arrival.selectedCurveIds,
-        });
-        if (skpAbortRef.current === controller) skpAbortRef.current = null;
-        if (selectedMeshIdsRef.current !== arrival.selectedMeshIds) return;
-        finishImport(arrival);
-        const zh = rhinoOptionsRef.current.appearance.language === "zh-CN";
-        const count = arrival.selectedMeshIds.length + arrival.selectedCurveIds.length;
-        const hint = count
-          ? zh ? `SelLast 可重选本批 ${count} 个对象。` : `SelLast: ${count} selectable objects.`
-          : zh ? "请检查隐藏或锁定的图层。" : "Check hidden or locked layers.";
-        log(
-          "result",
-          zh
-            ? `ImportSKP：已导入 ${rawResult.stats.meshes} 个网格、${rawResult.stats.curves} 条曲线，来自 ${rawResult.stats.layers} 个 SketchUp 标签（${rawResult.version}）。${hint}`
-            : `ImportSKP: imported ${rawResult.stats.meshes} mesh(es), ${rawResult.stats.curves} curve(s) across ${rawResult.stats.layers} SketchUp tag(s) (${rawResult.version}). ${hint}`,
-        );
-        if (rawResult.skipped.length > 0) {
-          log(
-            "info",
-            zh
-              ? `ImportSKP：${rawResult.skippedCount ?? rawResult.skipped.length} 条跳过记录：${rawResult.skipped.slice(0, 3).map((s) => s.name + ' (' + s.reason + ')').join('；')}`
-              : `ImportSKP: ${rawResult.skippedCount ?? rawResult.skipped.length} skip notice(s): ${rawResult.skipped.slice(0, 3).map((s) => s.name + ' (' + s.reason + ')').join('; ')}`,
-          );
-        }
-      } catch (error) {
-        log("error", "ImportSKP: " + (error instanceof Error ? error.message : String(error)));
-      }
-    },
-    [allMeshesNow, commit, documentStore, exactEligible, exactV2, finishImport, isTauri, log],
-  );
-
-  /* Wave SKP-4: SketchUp (.skp) export, mirroring handleExportCad's scope and
-     stale-document guard. Exact B-Rep solids refuse to export as triangle
-     meshes unless the caller explicitly opted into TessellateExact. */
-  const handleExportSkp = useCallback(
-    async (opts?: { format?: "vff" | "2017"; selectedOnly?: boolean; tessellateExact?: boolean }) => {
-      if (documentStore.getSnapshot().cadLineReferences.length) {
-        log("error", retainedExportNotice(rhinoOptionsRef.current.appearance.language === "zh-CN"));
-        return;
-      }
-      const hasExactBrep = !!exactRegistry.current;
-      if (hasExactBrep && !opts?.tessellateExact) {
-        log("error", "ExportSKP: exact B-Rep solids require TessellateExact=Yes before exporting to SketchUp triangle meshes.");
-        return;
-      }
-      const scope = dxfScope(sceneMeshesRef.current, sceneCurvesRef.current, deletedMeshIdsRef.current,
-        selectedMeshIdsRef.current, selectedCurveIdsRef.current, opts?.selectedOnly ? "selected" : "all",
-        opts?.selectedOnly ? hiddenMeshIdsRef.current : [], lockedMeshIdsRef.current,
-        [...hiddenCurveIdsRef.current, ...lockedCurveIdsRef.current]);
-      const meshes = scope?.meshes ?? [];
-      const curves = scope?.curves ?? [];
-      if (meshes.length === 0 && curves.length === 0) {
-        log("error", "ExportSKP: no exportable document geometry. Bake previews first.");
-        return;
-      }
-      const docSession = documentStore.session;
-      const docRevision = documentStore.revision;
-      let skpBytes: Uint8Array;
-      try {
-        const { exportSceneToSkpLazy } = await import("./cad/readSkp");
-        if (documentStore.session !== docSession || documentStore.revision !== docRevision) {
-          log("error", "ExportSKP: document changed. Retry the export.");
-          return;
-        }
-        skpBytes = await exportSceneToSkpLazy(
-          {
-            meshes,
-            curves,
-            layers: layersRef.current.map((l) => ({ name: l.name, color: l.color })),
-            hasExactBrep,
-          },
-          {
-            format: opts?.format,
-            tessellateExact: opts?.tessellateExact,
-            /* dxfScope already applied the selection; forward the id sets so
-               the writer's own selectedOnly filter keeps the same meshes. */
-            selectedOnly: opts?.selectedOnly,
-            ...(opts?.selectedOnly
-              ? {
-                  selectedMeshIds: new Set(selectedMeshIdsRef.current),
-                  selectedCurveIds: new Set(selectedCurveIdsRef.current),
-                }
-              : {}),
-          },
-        );
-        if (documentStore.session !== docSession || documentStore.revision !== docRevision) {
-          log("error", "ExportSKP: document changed. Retry the export.");
-          return;
-        }
-      } catch (error) {
-        const msg = error instanceof Error ? error.message : String(error);
-        log("error", msg.startsWith("ExportSKP:") ? msg : `ExportSKP: ${msg}`);
-        return;
-      }
-      const blob = new Blob([skpBytes.slice()], { type: "application/octet-stream" });
-      const url = URL.createObjectURL(blob);
-      const anchor = document.createElement("a");
-      anchor.href = url;
-      anchor.download = "tomo3d-export.skp";
-      anchor.click();
-      URL.revokeObjectURL(url);
-      log("result", `ExportSKP: exported ${opts?.format === "2017" ? "SketchUp 2017" : "SketchUp 2021+ VFF"} (${skpBytes.byteLength} bytes).`);
-    },
-    [log],
-  );
+  const { importGrasshopperFile, triggerImportGh } = useGrasshopperExchange({
+    beginDocumentIntent, readDocumentStamp, commit, clearGhReport, projectNameRef,
+    setSelectedNodeId, setActivePrompt, setLayoutMode, replaceResult, compileGraph, setFitSignal,
+    log, rhinoOptionsRef, setStatus, ghFileInputRef,
+  });
+  const chooser = {
+    drawingSheetFiles, aiCadBatch, cadRead, retainedCadClaim, setCadImportModalState,
+    closeCadImport, mixedPackedDxfEnabled, retainedDxfEnabled,
+  };
+  const { openCadFile } = useCadFileRead({
+    ...chooser, automaticSheetReadout, documentStore, graphRef, exactRegistry, isTauri, lang, log,
+  });
+  const { handleConfirmCadImport, handleConfirmMixedCadImport } = useCadImportPublication({
+    ...exchangeScene, ...chooser, cadImportModalState, mixedDxfProof, packedDxfProofEnabled,
+    packedDxfProofSession, finishImport,
+  });
+  const { handleExportCad } = useDxfExport({
+    ...exchangeScene, ...exchangeVisibility, cadAnnotationPick, activeLayerRef,
+  });
+  const { openSkpFile, handleExportSkp } = useSketchUpExchange({
+    ...exchangeScene, ...exchangeVisibility, skpAbortRef, isTauri, exactV2, exactEligible,
+    loadSketchUp, finishImport,
+  });
 
   const applyLayerIsolation = useCallback((targets: ReadonlySet<string>) => {
     const zh = rhinoOptionsRef.current.appearance.language === "zh-CN";
@@ -5291,13 +4518,14 @@ export default function App() {
         }
         const intent = coldIntent.current;
         // A prompt-only request has no authorized mutation. A valid explicit
-        // height owns a pending edit until the lazy kernel settles or Esc.
+        // height owns a pending edit until the continuation runs or Esc.
         const pendingSurface = args ? { session: documentStore.session, name, cancelled: false } : null;
         if (pendingSurface) pendingExplicitEdits.current.add(pendingSurface);
         const stillRequested = () => current() && coldIntent.current === intent && lastNonEnterCommandRef.current === parsed &&
           (!pendingSurface || (!pendingSurface.cancelled && pendingSurface.session === documentStore.session));
         try {
-          const { extrudePlanarSurface, planarExtrusionDrawing } = await import("./core/geometry/extrudePlanarSurface");
+          // This kernel already ships with PushPull; yield before checking ownership.
+          await Promise.resolve();
           if (!stillRequested()) return;
           if (!args) {
             const {rim,axis,basePoint}=planarExtrusionDrawing(source,face);
@@ -9235,19 +8463,19 @@ export default function App() {
   const [certifiedSurface,setCertifiedSurface]=useState<{
     source:TriMeshData;
     normal:Pt;
-    extrude:typeof import("./core/geometry/extrudePlanarSurface").extrudePlanarSurface;
+    extrude:typeof extrudePlanarSurface;
   }>();
   useEffect(()=>{
     if (!surfaceCandidate) return;
     let live=true;
-    void import("./core/geometry/extrudePlanarSurface").then(mod=>{
+    void Promise.resolve().then(()=>{
       if (!live || readGumballSurface()!==surfaceCandidate) return;
       try {
-        mod.validatePlanarExtrusionSource(surfaceCandidate);
+        validatePlanarExtrusionSource(surfaceCandidate);
         const normal=planarMeshNormal(surfaceCandidate);
-        if (normal) setCertifiedSurface({source:surfaceCandidate,normal:[normal.x,normal.y,normal.z],extrude:mod.extrudePlanarSurface});
+        if (normal) setCertifiedSurface({source:surfaceCandidate,normal:[normal.x,normal.y,normal.z],extrude:extrudePlanarSurface});
       } catch { /* Unverified surfaces do not get extrusion dots. */ }
-    }).catch(()=>{ /* An unavailable lazy kernel exposes no authoring action. */ });
+    }).catch(()=>{ /* A failed ownership check exposes no authoring action. */ });
     return ()=>{live=false;};
   },[surfaceCandidate,readGumballSurface]);
 
@@ -11187,62 +10415,11 @@ export default function App() {
         /></Suspense>
       )}
 
-      {/* Wave C-1I: native CAD (.dxf/.dwg) picker + layer-picker dialog. */}
-      <input
-        ref={cadFileInputRef}
-        type="file"
-        accept=".dxf,.dwg"
-        aria-label="Import CAD .dxf or .dwg file"
-        style={{ display: "none" }}
-        onChange={(e) => {
-          const file = e.target.files?.[0];
-          e.target.value = "";
-          if (file) void openCadFile(file);
-        }}
+      <CadImportControls
+        cadFileInputRef={cadFileInputRef} openCadFile={openCadFile} cadImportModalState={cadImportModalState}
+        cadRead={cadRead} lang={lang} closeCadImport={closeCadImport}
+        handleConfirmCadImport={handleConfirmCadImport} handleConfirmMixedCadImport={handleConfirmMixedCadImport}
       />
-      {cadImportModalState?.reading ? (
-        <div className="cad-reading">
-          <span role="status" title={cadImportModalState.fileName}>
-            {cadImportModalState.pilot
-              ? (lang === "zh-CN" ? "本地 DWG 线条试验 · 正在检查…" : "Local DWG line pilot · Checking…")
-              : (lang === "zh-CN" ? "正在解析 DXF…" : "Reading DXF…")} <bdi>{cadImportModalState.fileName}</bdi>
-          </span>
-          <button
-            type="button"
-            onKeyDown={stopViewportToolKeys}
-            onClick={() => {
-              if (cadRead.current === cadImportModalState.reading) closeCadImport();
-            }}
-          >
-            {lang === "zh-CN" ? "取消" : "Cancel"}
-          </button>
-        </div>
-      ) : cadImportModalState && (
-        <Suspense fallback={null}>
-          <CadImportModal
-            open
-            fileName={cadImportModalState.fileName}
-            parsedDoc={cadImportModalState.parsedDoc}
-            conversionProblem={cadImportModalState.conversionProblem}
-            readProblem={cadImportModalState.readProblem}
-            dwgInfo={cadImportModalState.dwgInfo}
-            pilot={cadImportModalState.pilot}
-            zh={lang === "zh-CN"}
-            onConfirm={handleConfirmCadImport}
-            calibration={cadImportModalState.calibration}
-            onConfirmCalibrated={cadImportModalState.calibration ? (options,draft)=>void handleConfirmCadImport(options,false,draft) : undefined}
-            mixedCalibration={cadImportModalState.mixedCalibration}
-            mixedCalibrationBusy={cadImportModalState.mixedCalibrationBusy}
-            mixedCalibrationUnavailable={cadImportModalState.mixedCalibrationUnavailable}
-            onConfirmMixedCalibrated={cadImportModalState.mixedCalibration ? handleConfirmMixedCadImport : undefined}
-            onConfirmReadOnlyReferences={cadImportModalState.retainedSource ? options=>void handleConfirmCadImport(options,true) : undefined}
-            readOnlyReferenceBusy={cadImportModalState.retainedBusy}
-            readOnlyReferenceProblem={cadImportModalState.retainedProblem}
-            onClose={closeCadImport}
-          />
-        </Suspense>
-      )}
-
 
       {/* Q-24B: Plug-in Manager (lazy-loaded; PlugInManager command,
           Plugins status-bar chip, or 插件管理器）. */}
@@ -11254,63 +10431,12 @@ export default function App() {
         />
       </DeferredPanel>
 
-      <input
-        ref={referenceFileInputRef}
-        type="file"
-        accept=".jpg,.jpeg,.png"
-        aria-label="Import JPG or PNG reference image"
-        style={{ display: "none" }}
-        onChange={(e) => {
-          const file = e.target.files?.[0];
-          e.target.value = "";
-          if (file) void importReferenceImage(file);
-        }}
-      />
-      <input
-        ref={skpFileInputRef}
-        type="file"
-        accept=".skp"
-        aria-label="Import SketchUp .skp file"
-        style={{ display: "none" }}
-        onChange={(e) => {
-          const file = e.target.files?.[0];
-          e.target.value = "";
-          if (file) void openSkpFile(file);
-        }}
-      />
-      <input
-        ref={fileInputRef}
-        type="file"
-        accept=".dxf,.dwg,.ply,.obj,.stl,.gltf,.glb,.svg,.off,.3dm,.step,.stp,.iges,.json,.tomo3d.json,.blueprint.json,.gh,.ghx,.jpg,.jpeg,.png,.skp"
-        aria-label="Import CAD file, TOMO3D project, or Grasshopper .gh/.ghx file"
-        style={{ display: "none" }}
-        onChange={(e) => {
-          void onImportFile(e);
-        }}
-      />
-      {/* Q-23B: dedicated Grasshopper picker for the ImportGH command */}
-      <input
-        ref={ghFileInputRef}
-        type="file"
-        accept=".gh,.ghx"
-        aria-label="Import Grasshopper .gh or .ghx file"
-        style={{ display: "none" }}
-        onChange={(e) => {
-          const file = e.target.files?.[0];
-          e.target.value = "";
-          if (file) void importGrasshopperFile(file);
-        }}
-      />
-      {/* Q-16B: dedicated project picker for Open / Ctrl+O */}
-      <input
-        ref={projectFileInputRef}
-        type="file"
-        accept=".tomo3d.json,.blueprint.json,.json"
-        aria-label="Open TOMO3D project"
-        style={{ display: "none" }}
-        onChange={(e) => {
-          void onOpenProjectFile(e);
-        }}
+      <ExchangeFilePickers
+        referenceFileInputRef={referenceFileInputRef} importReferenceImage={importReferenceImage}
+        skpFileInputRef={skpFileInputRef} openSkpFile={openSkpFile}
+        fileInputRef={fileInputRef} onImportFile={onImportFile}
+        ghFileInputRef={ghFileInputRef} importGrasshopperFile={importGrasshopperFile}
+        projectFileInputRef={projectFileInputRef} onOpenProjectFile={onOpenProjectFile}
       />
     </div>
   );

@@ -30,5 +30,5 @@ it("keeps independent user paths for open, drop, export and both SketchUp and CA
  expect(ingress.match(/importCadFileBytes\(file\.name, bytes\)/g)).toHaveLength(2);
  for(const required of ["handleImportedGeometry(result, file.name)", "openCadFile(", "openSkpFile("]) expect(ingress).toContain(required);
  for(const required of ["exportObj(meshes,", "exportStl(meshes,", "exportPly(meshes,"]) expect(exchange).toContain(required);
- for(const required of ["readSkp(buffer", "exportSceneToSkpLazy(", "decodeDxfImport("]) expect(app).toContain(required);
+ // CAD/SKP publication is exercised with real file round-trips in cadExchangeFlow.test.ts.
 });
