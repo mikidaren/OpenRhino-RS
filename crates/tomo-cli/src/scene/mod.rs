@@ -9,6 +9,8 @@ mod boolean_split;
 mod commands;
 mod export;
 mod extrusion;
+mod kernel;
+pub(crate) use kernel::run_kernel;
 
 pub use export::{
     apply_param_overrides, convert_file, doc_from_json_value_with_params,
@@ -526,6 +528,11 @@ fn preflight_json_envelope(value: &Value) -> CliResult<&serde_json::Map<String, 
     let object = value
         .as_object()
         .ok_or_else(|| "Expected a JSON object for a CLI scene or blueprint.".to_string())?;
+    if object.get("schema").and_then(Value::as_str).is_some_and(|schema| {
+        schema.starts_with("tomo.session-history/") || schema.starts_with("tomo.brep/")
+    }) {
+        return Err("Exact V2 input cannot be loaded as a legacy CLI SceneDoc; choose an explicit exact command.".to_string());
+    }
     let desktop_app = object
         .get("app")
         .and_then(Value::as_str)

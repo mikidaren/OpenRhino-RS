@@ -79,6 +79,8 @@ fn cli_small_stack(args: &[&str]) -> Output {
 fn desktop_versions_and_lab_or_unknown_envelopes_do_not_cross_routes() {
     let f = Fixture::new();
     let cases = [
+        (json!({"schema":"tomo.session-history/4","meshes":[],"curves":[]}), "Exact V2 input"),
+        (json!({"schema":"tomo.brep/2","meshes":[]}), "Exact V2 input"),
         (json!({"schemaVersion":1,"blueprint":{}}), "Desktop project"),
         (json!({"schemaVersion":2,"app":"OpenRhino-RS","meshes":[],"curves":[]}), "Desktop project"),
         (json!({"schemaVersion":5,"app":"TOMO3D","canonicalBodies":[],"meshes":[]}), "Desktop project"),
