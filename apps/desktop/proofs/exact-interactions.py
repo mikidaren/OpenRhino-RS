@@ -482,19 +482,52 @@ def main():
                 print("PASS actual exact line start equals snapped Box vertex in all three world coordinates",flush=True)
             if "delete" in args.cases:
                 esc()
-                run("Line From=14m,0m,0m To=14m,8m,0m")
-                until("()=>proof.calls.some(c=>c.request.command?.type==='line' && c.reply.ok)")
-                line=page.evaluate("proof.calls.filter(c=>c.request.command?.type==='line' && c.reply.ok).at(-1).request.command.id")
-                linepoint=page.evaluate("proof.projectWorld([14,4,0])")
+                # A preceding Gumball move may put the body in front of the original
+                # fixture. Aim at a visible part of the canvas outside its projected bounds.
+                curve_x=page.evaluate("""()=>{const g=proof.geom(),[l,t,r,b]=g.rect,[cl,ct,cr,cb]=g.canvas;
+                  return [14,-14,28,-28,42,-42].find(x=>{const p=proof.projectWorld([x,4,0]);
+                    return p && p[0]>cl+12 && p[0]<cr-12 && p[1]>ct+12 && p[1]<cb-12 &&
+                      (p[0]<l-12 || p[0]>r+12 || p[1]<t-12 || p[1]>b+12);});}""")
+                assert curve_x is not None,"No unobstructed exact curve fixture in this view"
+                mark=page.evaluate("proof.calls.length")
+                run(f"Line From={curve_x}m,0m,0m To={curve_x}m,8m,0m")
+                # The snap case may already have created another line. Only a new execute
+                # receipt and the read at its revision can identify this curve.
+                receipt=until("""mark=>{const hit=proof.calls.slice(mark).find(c=>c.request.command?.type==='line' && c.reply.ok);
+                  if(!hit)return false;const {id,start,end}=hit.request.command;
+                  return proof.calls.some(r=>r.request.op==='read' && r.reply.ok &&
+                    r.reply.documentId===hit.reply.documentId && r.reply.revision===hit.reply.revision &&
+                    r.reply.result?.views?.some(v=>v.entityId===id)) && {id,start,end};}""",mark).json_value()
+                line=receipt["id"]
+                # Wait for a real default-framebuffer draw of the line with the acknowledged
+                # world endpoints. A Worker read alone does not mean it is pickable on screen.
+                until("""({start,end})=>{if(proof.deleteLine?.drawn)return true;
+                  for(const [scene,{canvas}] of proof.frames){if(!canvas.isConnected)continue;
+                    scene.traverseVisible(wire=>{const pos=wire.geometry?.getAttribute('position');
+                      if(proof.deleteLine || !wire.isLineSegments || pos?.count!==2)return;
+                      const world=i=>wire.localToWorld(wire.position.clone().fromBufferAttribute(pos,i));
+                      const same=(p,q)=>Math.hypot(p.x-q.x,p.y-q.y,p.z-q.z)<1e-7;
+                      const a=world(0),b=world(1);
+                      if(!((same(a,start)&&same(b,end))||(same(a,end)&&same(b,start))))return;
+                      const witness=proof.deleteLine={wire,resting:wire.material,drawn:false};
+                      const prev=wire.onAfterRender;
+                      wire.onAfterRender=function(renderer,s,camera,...args){prev.call(this,renderer,s,camera,...args);
+                        if(renderer.getRenderTarget()===null && renderer.domElement===canvas && camera.isPerspectiveCamera){
+                          witness.drawn=true;wire.onAfterRender=prev;}};
+                    });
+                  }return false;}""",receipt)
+                midpoint=[(receipt["start"][axis]+receipt["end"][axis])/2 for axis in "xyz"]
+                linepoint=page.evaluate("p=>proof.projectWorld(p)",midpoint)
                 assert linepoint and all(isinstance(n,(float,int)) and abs(n)<1e5 for n in linepoint),linepoint
-                print("Line midpoint",linepoint,flush=True)
-                page.mouse.click(*linepoint); page.keyboard.press("Backspace")
+                page.mouse.click(*linepoint)
+                until("()=>proof.deleteLine.wire.material!==proof.deleteLine.resting")
+                page.keyboard.press("Backspace")
                 until("id=>proof.calls.some(c=>c.request.command?.type==='remove' && c.request.command.entity===id && c.reply.ok)",line)
                 select(); body=card.locator("code").first.inner_text()
                 page.keyboard.press("Delete")
                 until("id=>proof.calls.some(c=>c.request.command?.type==='remove' && c.request.command.entity===id && c.reply.ok)",body)
                 until("()=>!proof.geom()")
-                print("PASS clicked exact curve Backspace and clicked exact body Delete removed their actual Rust IDs",flush=True)
+                print(f"PASS clicked exact curve {line} Backspace and selected exact body {body} Delete: both Rust IDs removed",flush=True)
             assert not errors,errors
             evidence("passed-"+"-".join(args.cases))
         except Exception:
