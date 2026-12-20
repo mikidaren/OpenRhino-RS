@@ -133,30 +133,11 @@ export function routeSelectionFilters(ports: SelectionFiltersPorts, input: Selec
     applySelection(meshes.map((m) => m.id), curves.map((c) => c.id as string), `SelLayer ${layer}`);
     return;
   }
-  if (name === "ImportCAD") {
-    cadFileInputRef.current?.click();
-    return;
-  }
-  if (name === "ImportSKP") {
-    skpFileInputRef.current?.click();
-    return;
-  }
-  if (name === "ExportSKP") return (async () => {
-    const fmt = String(findOptString(options, ["Format"]) ?? "vff").toLowerCase() === "2017" ? "2017" : "vff";
-    const isYesOpt = (v: string | undefined) => /^(yes|true|1|on)$/i.test((v ?? "").trim());
-    await handleExportSkp({
-      format: fmt,
-      selectedOnly: isYesOpt(findOptString(options, ["SelectedOnly"])),
-      tessellateExact: isYesOpt(findOptString(options, ["TessellateExact"])),
-    });
-    return;
-  })();
-  if (name === "ExportCAD") return (async () => {
-    const mode = selectedOption(findOptString(options, ["SelectedOnly"]), "all");
-    if (!mode) { log("error","ExportCAD: use SelectedOnly=Yes or No."); return; }
-    await handleExportCad(mode === "selected");
-    return;
-  })();
+  const exchange = routeSelectionExchange(name, options, {
+    openCad: () => cadFileInputRef.current?.click(), openSkp: () => skpFileInputRef.current?.click(),
+    handleExportSkp, handleExportCad, log,
+  });
+  if (exchange !== NEXT_COMMAND) return exchange;
   if (name === "LayIso") {
     const targets=new Set<string>();
     for (const mesh of allMeshesNow()) if (selectedMeshIdsRef.current.includes(mesh.id)) targets.add(mesh.layer || "Default");
@@ -308,5 +289,36 @@ export function routeSelectionFilters(ports: SelectionFiltersPorts, input: Selec
     );
     return;
   }
+  return NEXT_COMMAND;
+}
+
+export function routeSelectionExchange(name: string, options: Record<string, string>, ports:
+  Pick<SelectionFiltersPorts, "handleExportSkp" | "handleExportCad" | "log"> &
+  {openCad(): void; openSkp(): void}): CommandRouteResult {
+  const {handleExportSkp,handleExportCad,log}=ports;
+  if (name === "ImportCAD") {
+    ports.openCad();
+    return;
+  }
+  if (name === "ImportSKP") {
+    ports.openSkp();
+    return;
+  }
+  if (name === "ExportSKP") return (async () => {
+    const fmt = String(findOptString(options, ["Format"]) ?? "vff").toLowerCase() === "2017" ? "2017" : "vff";
+    const isYesOpt = (v: string | undefined) => /^(yes|true|1|on)$/i.test((v ?? "").trim());
+    await handleExportSkp({
+      format: fmt,
+      selectedOnly: isYesOpt(findOptString(options, ["SelectedOnly"])),
+      tessellateExact: isYesOpt(findOptString(options, ["TessellateExact"])),
+    });
+    return;
+  })();
+  if (name === "ExportCAD") return (async () => {
+    const mode = selectedOption(findOptString(options, ["SelectedOnly"]), "all");
+    if (!mode) { log("error","ExportCAD: use SelectedOnly=Yes or No."); return; }
+    await handleExportCad(mode === "selected");
+    return;
+  })();
   return NEXT_COMMAND;
 }

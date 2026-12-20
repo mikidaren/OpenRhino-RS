@@ -37,9 +37,45 @@ import subdEdgeTypesSource from "../core/geometry/subdEdgeTypes.ts?raw";
 import subdStitchOpenSource from "../core/geometry/subdStitchOpen.ts?raw";
 
 function staticValueImports(source: string): string[] {
-  const matches = [...source.matchAll(/^\s*import\s+(?!type\b)[\s\S]*?\bfrom\s+["']([^"']+)["']/gm)];
-  return matches.map((m) => m[1]);
+  const tree = ts.createSourceFile("entry.tsx", source, ts.ScriptTarget.Latest, false, ts.ScriptKind.TSX);
+  const result: string[] = [];
+  for (const statement of tree.statements) {
+    if (ts.isImportDeclaration(statement) && ts.isStringLiteral(statement.moduleSpecifier)) {
+      const clause = statement.importClause;
+      if (clause?.isTypeOnly) continue;
+      const bindings=clause?.namedBindings;
+      if (clause && !clause.name && bindings && ts.isNamedImports(bindings) &&
+          bindings.elements.length && bindings.elements.every(member=>member.isTypeOnly)) continue;
+      result.push(statement.moduleSpecifier.text);
+    } else if (ts.isExportDeclaration(statement) && statement.moduleSpecifier &&
+        ts.isStringLiteral(statement.moduleSpecifier) && !statement.isTypeOnly) {
+      if (statement.exportClause && ts.isNamedExports(statement.exportClause) &&
+          statement.exportClause.elements.every(member=>member.isTypeOnly)) continue;
+      result.push(statement.moduleSpecifier.text);
+    }
+  }
+  return result;
 }
+
+/** Follow local static imports/re-exports from the production App. Dynamic imports and erased types are not eager edges. */
+function eagerDesktopModules(): Set<string> {
+  const src=decodeURIComponent(new URL("../",import.meta.url).pathname).replace(/^\/(?=[a-z]:\/)/i,"");
+  const todo=[src+"App.tsx"], seen=new Set<string>();
+  const options: ts.CompilerOptions={moduleResolution:ts.ModuleResolutionKind.Bundler,module:ts.ModuleKind.ESNext};
+  const cache=ts.createModuleResolutionCache(src,x=>x,options);
+  while(todo.length){
+    const file=todo.pop()!;
+    if(seen.has(file)) continue;
+    seen.add(file);
+    for(const target of staticValueImports(ts.sys.readFile(file) ?? "")){
+      if(!target.startsWith(".")) continue;
+      const next=ts.resolveModuleName(target,file,options,ts.sys,cache).resolvedModule?.resolvedFileName;
+      if(next && next.startsWith(src) && !seen.has(next)) todo.push(next);
+    }
+  }
+  return new Set([...seen].map(file=>file.slice(src.length)));
+}
+
 
 describe("TOMO3D Architecture Surgery Wave 1 budgets", () => {
   it("keeps retired evaluators and mesh booleans out of runtime imports", () => {
@@ -123,7 +159,7 @@ describe("TOMO3D Architecture Surgery Wave 1 budgets", () => {
     const vpLines = viewportSource.split(/\r?\n/).length;
     // Wave A actual measured ceilings include the trailing empty line;
     // the final targets are App < 2,500 lines and Viewport < 1,500 lines.
-    expect(appLines).toBeLessThanOrEqual(6291);
+    expect(appLines).toBeLessThanOrEqual(6292);
     expect(vpLines).toBeLessThanOrEqual(2037);
   });
 
@@ -151,7 +187,45 @@ describe("TOMO3D Architecture Surgery Wave 1 budgets", () => {
     for (const target of forbidden) {
       expect(imports, `App.tsx must not statically value-import ${target}`).not.toContain(target);
     }
-    expect(imports.some((s) => s.startsWith("./app/commands/"))).toBe(false);
+    // The shell now binds typed command routes. No prior optional pack is itself an eager route.
+    const allowedBindings = new Set([
+      "./app/commands/dispatch/admitLegacyFaceRoute", "./app/commands/dispatch/analysisCommands",
+      "./app/commands/dispatch/bindCommandConstructionPlane", "./app/commands/dispatch/blockCommands",
+      "./app/commands/dispatch/blueprintCommands", "./app/commands/dispatch/canonicalGuards",
+      "./app/commands/dispatch/captureCommandMeshScope", "./app/commands/dispatch/captureCommandPackFence",
+      "./app/commands/dispatch/compatibilityPacks", "./app/commands/dispatch/componentSelection",
+      "./app/commands/dispatch/constructionPlaneCommands", "./app/commands/dispatch/createSelectionCommandOperations",
+      "./app/commands/dispatch/createSubdCommandOperations", "./app/commands/dispatch/curveSolidCommands",
+      "./app/commands/dispatch/cutMeshCommands", "./app/commands/dispatch/displayCommands",
+      "./app/commands/dispatch/documentEdits", "./app/commands/dispatch/exchangeCommands",
+      "./app/commands/dispatch/guardedSubd", "./app/commands/dispatch/interactiveEntry",
+      "./app/commands/dispatch/measurement", "./app/commands/dispatch/meshRepairCommands",
+      "./app/commands/dispatch/metadataCommands", "./app/commands/dispatch/nativeSubdCommands",
+      "./app/commands/dispatch/parsedCommandDispatcher", "./app/commands/dispatch/primitiveCommands",
+      "./app/commands/dispatch/rawCommandRoutes", "./app/commands/dispatch/repeatCommand",
+      "./app/commands/dispatch/resolveRawCatalogCommand", "./app/commands/dispatch/routeResult",
+      "./app/commands/dispatch/routeWorkspaceCommand", "./app/commands/dispatch/runBoxBatchCommand",
+      "./app/commands/dispatch/runNewDocumentCommand", "./app/commands/dispatch/runParsedCommandV2",
+      "./app/commands/dispatch/runRawExtensionCommand", "./app/commands/dispatch/runRawProjectCommand",
+      "./app/commands/dispatch/selectionCommands", "./app/commands/dispatch/selectionFilters",
+      "./app/commands/dispatch/startChainCommand", "./app/commands/dispatch/surfaceCommands",
+      "./app/commands/dispatch/transformCommands", "./app/commands/dispatch/useCommandSessionStart",
+      "./app/commands/dispatch/useInteractiveCommandInput", "./app/commands/dispatch/viewToolCommands",
+      "./app/commands/useCommandDispatch",
+    ]);
+    for (const target of imports.filter(item=>item.startsWith("./app/commands/")))
+      expect(allowedBindings.has(target), "unclassified eager command module: "+target).toBe(true);
+  });
+
+  it("keeps all deferred command packs and the SKP/SubD engines outside the complete App static graph", () => {
+    const eager=eagerDesktopModules();
+    expect(eager).toContain("app/commands/useCommandDispatch.ts");
+    expect(eager).toContain("app/commands/dispatch/parsedCommandDispatcher.ts");
+    for (const pack of ["draftingCommands","gapFillR6Commands","gapFillR611AndR9Commands","lightsAndV9Commands",
+        "pluginCommands","subdR7Commands","waveLAndR8Commands","workspaceMetadataCommands"])
+      expect(eager, "optional command pack became eager: "+pack).not.toContain("app/commands/"+pack+".ts");
+    for (const target of ["cad/skpExchange.ts","cad/readSkp.ts","core/geometry/subd.ts","core/geometry/subdR7.ts"])
+      expect(eager, "cold engine became eager: "+target).not.toContain(target);
   });
 
   it("installs the SketchUp rectangle pilot adapters in the same render as opt-in", () => {

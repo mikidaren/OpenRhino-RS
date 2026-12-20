@@ -12,7 +12,7 @@ import { useCommandSessionStart } from "./app/commands/dispatch/useCommandSessio
 import { useInteractiveCommandInput } from "./app/commands/dispatch/useInteractiveCommandInput";
 import { createSubdCommandOperations } from "./app/commands/dispatch/createSubdCommandOperations";
 import { createSelectionCommandOperations } from "./app/commands/dispatch/createSelectionCommandOperations";
-import { useCommandDispatch } from "./app/commands/useCommandDispatch";
+import { beginCommandLineLease, useCommandDispatch } from "./app/commands/useCommandDispatch";
 import { runParsedCommandV2 } from "./app/commands/dispatch/runParsedCommandV2";
 import { runNewDocumentCommand } from "./app/commands/dispatch/runNewDocumentCommand";
 import { runBoxBatchCommand } from "./app/commands/dispatch/runBoxBatchCommand";
@@ -3806,6 +3806,7 @@ export default function App() {
     computeSilhouetteCurves,
   }));
   const captureCommandMeshScopeStep = (input: CaptureCommandMeshScopeInput) => captureCommandMeshScope({
+    coldIntent,
     resultRef, setSubObjectSelection, nativeSubDSelectionRef, groupEditCtxRef, groupsRef,
     blockInstancesRef, historyLinksRef, documentStore, sceneMeshesRef, hiddenMeshIdsRef,
     deletedMeshIdsRef, setSelectedMeshIds, setSelectedCurveIds, lockedMeshIdsRef, selectedMeshIdsRef,
@@ -3973,7 +3974,7 @@ export default function App() {
   }, segments),
     resetPrimitive: primitiveGate.reset,
     beginLine: raw => {
-      const intent = coldIntent.current = { stopped: false };
+      const intent = beginCommandLineLease(coldIntent, () => documentStore.session);
       if (interactiveSessionRef.current?.facePlane && !/^\s*_*save(?:as)?\b/i.test(raw)) cancelInteractiveSession();
       return intent;
     },

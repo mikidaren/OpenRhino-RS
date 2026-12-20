@@ -32,6 +32,7 @@ it("does not publish triangle boolean/Join results from the application command 
  for(const name of ["BooleanUnion", "BooleanSplit"]) {
    const effects: string[]=[];
    const handled=await beforeModelingCommands({
+    current:()=>true,
      documentAndView:()=>NEXT_COMMAND, layer:async()=>false, plugin:async()=>false,
      refusesMeshBoolean:()=>refuseLegacyMeshBoolean(name,"en-US",(_kind,text)=>effects.push(text)),
      firstCompatibilityPack:async()=>{throw new Error("triangle fallback reached");},

@@ -6,6 +6,15 @@ import { explicitScaleRotate, scaleRotateUsage } from "../../rhino/explicitScale
 
 export type CommandOwner = () => boolean;
 
+export interface CommandLineLease { isCurrent(): boolean }
+
+/** A replacement document invalidates the line. An ordinary edit of this document does not. */
+export function beginCommandLineLease(slot: { current: { stopped: boolean } }, document: () => object): CommandLineLease {
+  const generation = document();
+  const intent = slot.current = { stopped: false };
+  return { isCurrent: () => !intent.stopped && slot.current === intent && document() === generation };
+}
+
 /** UI adapters read the active document at submission; no scene data or geometry engine belongs here. */
 export interface CommandLinePorts {
   resetLine(): void;
@@ -14,7 +23,7 @@ export interface CommandLinePorts {
   refuseSave(): boolean;
   newDocument(segments: readonly string[]): Promise<void>;
   resetPrimitive(): void;
-  beginLine(raw: string): { stopped: boolean };
+  beginLine(raw: string): CommandLineLease;
   batch(raw: string, manual: boolean): Promise<void>;
   cancelPreviewTools(): void;
   repeat(): void;
@@ -71,8 +80,9 @@ export async function dispatchCommandLine(ports: CommandLinePorts, raw: string, 
   }
   if (inMacro) ports.log("info", `Macro: running ${segments.length} commands.`);
   for (const segment of segments) {
+    if (inMacro && (!intent.isCurrent() || owns?.() === false)) return;
     await ports.issue(segment, inMacro, owns);
-    if (inMacro && (intent.stopped || owns?.() === false)) return;
+    if (inMacro && (!intent.isCurrent() || owns?.() === false)) return;
   }
 }
 

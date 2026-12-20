@@ -1,3 +1,4 @@
+import { routeSelectionExchange } from "../app/commands/dispatch/selectionFilters";
 import { describe, expect, it } from "vitest";
 import { createVff, checkIntegrity } from "openskp";
 import {
@@ -522,10 +523,15 @@ describe("bundle isolation & menu/command wiring", () => {
     expect(dynamicCadImports, dynamicCadImports.join(" ;; ")).not.toEqual([]);
   });
 
-  it("App.tsx wires ImportSKP, ExportSKP, onImportSkp and onExportSkp", () => {
-    expect(appSource).toContain("ImportSKP");
-    expect(appSource).toContain("ExportSKP");
-    expect(appSource).toContain("onImportSkp");
-    expect(appSource).toContain("onExportSkp");
+  it("dispatches the SKP picker and preserves export version, selected-only and exact tessellation", async () => {
+    const calls:unknown[]=[];
+    const handlers={
+      openSkp:()=>{calls.push("picker");},openCad:()=>{throw Error("wrong picker");},
+      log:()=>{},handleExportCad:async()=>{throw Error("wrong export");},
+      handleExportSkp:async (options?:{format?:"vff"|"2017";selectedOnly?:boolean;tessellateExact?:boolean})=>{calls.push(options);},
+    };
+    await routeSelectionExchange("ImportSKP",{},handlers);
+    await routeSelectionExchange("ExportSKP",{Format:"2017",SelectedOnly:"Yes",TessellateExact:"on"},handlers);
+    expect(calls).toEqual(["picker",{format:"2017",selectedOnly:true,tessellateExact:true}]);
   });
 });

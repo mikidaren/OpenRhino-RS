@@ -2,6 +2,7 @@ import { BOOLEAN_OPS } from "../../constants";
 import { NEXT_COMMAND,type CommandRouteResult } from "./routeResult";
 
 export interface WorkspaceOverrides {
+  current(): boolean;
   documentAndView(): CommandRouteResult;
   layer(): Promise<boolean>;
   plugin(): Promise<boolean>;
@@ -11,13 +12,14 @@ export interface WorkspaceOverrides {
 
 /** Preserve interception order, including asynchronous plugin resolution, before any compatibility edit. */
 export async function beforeModelingCommands(routes: WorkspaceOverrides): Promise<boolean> {
+  if (!routes.current()) return true;
   const result = routes.documentAndView();
   if (result !== NEXT_COMMAND) {
     await result;
     return true;
   }
-  if (await routes.layer()) return true;
-  if (await routes.plugin()) return true;
+  if (await routes.layer() || !routes.current()) return true;
+  if (await routes.plugin() || !routes.current()) return true;
   if (routes.refusesMeshBoolean()) return true;
   return routes.firstCompatibilityPack();
 }

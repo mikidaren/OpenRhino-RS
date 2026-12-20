@@ -11,6 +11,7 @@ export async function probeWorkspaceCommand(name: string, handled?: "layer"|"plu
   const spec = findCommandSpec(name) ?? {...fallback, name};
   const parsed: ParsedCommand = { spec, options: {}, rawArgs: "", hasExplicitArgs: false };
   await beforeModelingCommands({
+    current:()=>true,
     documentAndView: () => routeWorkspaceCommand({
       setSelectionFilter: () => {seen.push("filter");}, setSelectionFilterOpen: () => {},
       selectionFilterRef: {current:{...DEFAULT_SELECTION_FILTER}}, selectionFilterOpenRef: {current:false},

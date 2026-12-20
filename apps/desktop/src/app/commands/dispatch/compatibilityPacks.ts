@@ -6,6 +6,7 @@ import type { CPlaneState } from "../../../viewport/cplane";
 import { prepareWaveLAndR8Route } from "../../waveLAndR8Route";
 
 export interface GapBudgetR6PackInput {
+  current(): boolean;
   parsed: ParsedCommand;
   name: string;
   commandLayout: { current: () => boolean; write: (next: LayoutSheet | ((sheet: LayoutSheet) => LayoutSheet)) => void; show: (open: boolean) => void; };
@@ -23,6 +24,7 @@ export function createGapBudgetR6Pack(bind: (input: GapBudgetR6PackInput) => Par
     /* ---- Wave R6-7B..R6-10B (extracted to ./app/commands/gapFillR6Commands) ---- */
     {
       const { executeGapFillR6Command } = await import("../gapFillR6Commands");
+      if (!input.current()) return true;
       if (
         await executeGapFillR6Command(
           bind(input),
@@ -40,6 +42,7 @@ export function createGapBudgetR6Pack(bind: (input: GapBudgetR6PackInput) => Par
 }
 
 export interface GapR9PackInput {
+  current(): boolean;
   parsed: ParsedCommand;
   name: string;
   commandLayout: { current: () => boolean; write: (next: LayoutSheet | ((sheet: LayoutSheet) => LayoutSheet)) => void; show: (open: boolean) => void; };
@@ -70,6 +73,7 @@ export function createGapR9Pack(bind: (input: GapR9PackInput) => Parameters<type
     /* ---- Wave R6-11B & R9-2B (extracted to ./app/commands/gapFillR611AndR9Commands) ---- */
     {
       const { executeGapFillR611AndR9Command } = await import("../gapFillR611AndR9Commands");
+      if (!input.current()) return true;
       if (
         await executeGapFillR611AndR9Command(
           bind(input),
@@ -87,6 +91,7 @@ export function createGapR9Pack(bind: (input: GapR9PackInput) => Parameters<type
 }
 
 export interface SubdR7PackInput {
+  current(): boolean;
   parsed: ParsedCommand;
   spec: RhinoCommandSpec;
   name: string;
@@ -106,6 +111,7 @@ export function createSubdR7Pack(bind: (input: SubdR7PackInput) => Parameters<ty
     } = input;
     /* ---- Rhino 7 SubD suite (R7-1B, extracted to ./app/commands/subdR7Commands) ---- */
     const { executeSubdR7Command } = await import("../subdR7Commands");
+    if (!input.current()) return true;
     if (
       await executeSubdR7Command(
         bind(input),
@@ -122,6 +128,7 @@ export function createSubdR7Pack(bind: (input: SubdR7PackInput) => Parameters<ty
 }
 
 export interface WaveR8PackInput {
+  current(): boolean;
   ownsAiSession: (() => boolean) | undefined;
   parsed: ParsedCommand;
   name: string;
@@ -143,7 +150,7 @@ export function createWaveR8Pack(bind: (input: WaveR8PackInput, engine: typeof i
       const route = prepareWaveLAndR8Route(name, current,
         () => import("../waveLAndR8Commands"), loadRhino8Module);
       const loaded = route && await route;
-      if (route && (!loaded || !current())) return true;
+      if (!input.current() || (route && (!loaded || !current()))) return true;
       if (
         loaded && await loaded.commands.executeWaveLAndR8Command(
           bind(input, loaded.engine),
@@ -160,6 +167,7 @@ export function createWaveR8Pack(bind: (input: WaveR8PackInput, engine: typeof i
 }
 
 export interface LightsPackInput {
+  current(): boolean;
   parsed: ParsedCommand;
   name: string;
   options: Record<string, string>;
@@ -181,6 +189,7 @@ export function createLightsPack(bind: (input: LightsPackInput) => Parameters<ty
     /* ---- Wave R6-6B1 lights & V9 commands (extracted to ./app/commands/lightsAndV9Commands) ---- */
     {
       const { executeLightsAndV9Command } = await import("../lightsAndV9Commands");
+      if (!input.current()) return true;
       if (
         await executeLightsAndV9Command(
           bind(input),
@@ -197,6 +206,7 @@ export function createLightsPack(bind: (input: LightsPackInput) => Parameters<ty
 }
 
 export interface DraftingPackInput {
+  current(): boolean;
   parsed: ParsedCommand;
   name: string;
   commandLayout: { current: () => boolean; write: (next: LayoutSheet | ((sheet: LayoutSheet) => LayoutSheet)) => void; show: (open: boolean) => void; };
@@ -219,6 +229,7 @@ export function createDraftingPack(bind: (input: DraftingPackInput) => Parameter
     /* ---- Drafting (extracted to ./app/commands/draftingCommands) ---- */
     {
       const { executeDraftingCommand } = await import("../draftingCommands");
+      if (!input.current()) return true;
       if (
         executeDraftingCommand(
           bind(input),

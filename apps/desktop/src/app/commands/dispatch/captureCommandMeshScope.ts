@@ -8,6 +8,7 @@ import type { SubDCage } from "../../../core/geometry/subdKey";
 import type { captureFacePick } from "../../rhino/pushPullEdit";
 
 interface CaptureCommandMeshScopePorts {
+  coldIntent: { readonly current: { stopped: boolean } };
   resultRef: React.MutableRefObject<EvaluationResult | null>;
   setSubObjectSelection: React.Dispatch<React.SetStateAction<SubObjectSelection | null>>;
   nativeSubDSelectionRef: React.MutableRefObject<SubObjectSelection[]>;
@@ -36,6 +37,7 @@ interface CaptureCommandMeshScopePorts {
   pickedFace: React.MutableRefObject<ReturnType<typeof captureFacePick>>;
 }
 export interface CaptureCommandMeshScopeInput {
+  inMacro: boolean;
   pending: PendingExplicitEdit | undefined;
   name: string;
 }
@@ -50,7 +52,10 @@ export function captureCommandMeshScope(ports: CaptureCommandMeshScopePorts, inp
     selectedAnnotationIdRef, pickedFace,
   } = ports;
   const { pending, name } = input;
-  const pendingEditCurrent = () => !pending || (!pending.cancelled && pending.session === documentStore.session);
+  const document = documentStore.session, intent = ports.coldIntent.current;
+  const pendingEditCurrent = () => document === documentStore.session &&
+    (!input.inMacro || (ports.coldIntent.current === intent && !intent.stopped)) &&
+    (!pending || (!pending.cancelled && pending.session === document));
   // Read live document references only for commands that replace mesh inputs.
   // Selection-only compatibility commands bypass commit (no Undo).
   // Invalidate the component owner synchronously, even on empty selection.

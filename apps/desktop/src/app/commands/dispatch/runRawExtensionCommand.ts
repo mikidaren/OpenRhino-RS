@@ -7,7 +7,7 @@ import type { RhinoOptionsState } from "../../../types/blueprint";
 import { NEXT_COMMAND } from "./routeResult";
 
 export interface RunRawExtensionCommandPorts {
-  graphRef: EvaluationRuntime;
+  graphRef: Pick<EvaluationRuntime, "current">;
   documentStore: DocumentStore<LegacyCommandSnapshot>;
   rhinoOptionsRef: Readonly<{ readonly current: RhinoOptionsState; }>;
   setLastCommand: React.Dispatch<React.SetStateAction<string | null>>;

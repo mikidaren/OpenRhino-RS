@@ -373,7 +373,7 @@ describe("App wiring", () => {
     const seen: Array<[string, boolean, boolean]> = [];
     const ports: CommandLinePorts = {
       resetLine() {}, finishEmpty: async()=>false, settings:()=>({aliases:{},zh:false,contourActive:false}),
-      refuseSave:()=>false, newDocument:async()=>{}, resetPrimitive() {}, beginLine:()=>({stopped:false}),
+      refuseSave:()=>false, newDocument:async()=>{}, resetPrimitive() {}, beginLine:()=>({isCurrent:()=>true}),
       batch:async()=>{}, cancelPreviewTools() {}, repeat() {}, log() {},
       issue:async (text, macro, owner) => { seen.push([text,macro,owner===owns]); if(macro)current=false; },
     };

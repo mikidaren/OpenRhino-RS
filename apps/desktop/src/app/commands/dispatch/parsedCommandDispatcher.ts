@@ -131,7 +131,8 @@ export function createParsedCommandDispatcher(domains: DomainRoutes, extensions:
       const response = measurementCommand({ parsed, name });
       if (response !== NEXT_COMMAND) return response;
     }
-    const { pendingEditCurrent, clearCommandFace, selectCommandMeshes, selectCommandCurves, readMeshScope } = captureCommandMeshScopeStep({ pending, name });
+    const { pendingEditCurrent, clearCommandFace, selectCommandMeshes, selectCommandCurves, readMeshScope } = captureCommandMeshScopeStep({ pending, name, inMacro: !!parsed.inMacro });
+    const current = () => pendingEditCurrent() && ownsAiSession?.() !== false;
     // Exact deletions must never fall through to mesh tombstones, face
     // editing or the legacy light/annotation Delete paths.
     {
@@ -197,7 +198,7 @@ export function createParsedCommandDispatcher(domains: DomainRoutes, extensions:
       reflectSubDCage,
       subdCageToMesh,
     } = await loadSubdModule();
-    if (ownsAiSession?.() === false) return;
+    if (!current()) return;
 
     {
       const response = nativeSubdEditsCommand({ parsed, name, options, subdCageToMesh });
@@ -215,29 +216,29 @@ export function createParsedCommandDispatcher(domains: DomainRoutes, extensions:
       unweldMesh,
       weldMesh,
     } = await loadLazyViewportOps();
-    if (ownsAiSession?.() === false) return;
-    if (!pendingEditCurrent() || ownsAiSession?.() === false) return;
+    if (!current()) return;
 
     if (await beforeModelingCommands({
+      current,
       documentAndView: () => routeWorkspaceCommandStep({ parsed, name, options }),
       layer: () => handleLayerStateCommand(name, parsed.rawArgs, options),
       plugin: () => handlePluginCommand(name, parsed.rawArgs, options),
       refusesMeshBoolean: () => refuseLegacyMeshBoolean(name, language(), log),
       firstCompatibilityPack: () => runGapBudgetR6Pack({
-        parsed, name, commandLayout, selectCommandMeshes, selectCommandCurves, validR610, options,
+        current, parsed, name, commandLayout, selectCommandMeshes, selectCommandCurves, validR610, options,
       }),
-    })) return;
+    }) || !current()) return;
     const { lastSubDEntry, selectedSubDEntries, resolveSubDEntries, commitSubDEntries, createSubDObject, applyToSubD } = makeSubdOperations({ cloneSubDCage, subdCageToMesh });
     if (await runGapR9Pack({
-      parsed, name, commandLayout, selectCommandMeshes, selectCommandCurves, capturePackValidity,
+      current, parsed, name, commandLayout, selectCommandMeshes, selectCommandCurves, capturePackValidity,
       options, num, centerVec, createSubDBoxCage, createSubDConeCage, createSubDCylinderCage,
       createSubDPlaneCage, createSubDSphereCage, createSubDTorusCage, commitSubDEntries,
       createSubDObject,
-    })) return;
+    }) || !current()) return;
     if (await runSubdR7Pack({
-      parsed, spec, name, options, applyToSubD, commitSubDEntries, createSubDObject,
+      current, parsed, spec, name, options, applyToSubD, commitSubDEntries, createSubDObject,
       resolveSubDEntries, selectedSubDEntries,
-    })) return;
+    }) || !current()) return;
     const polarAxis = name==="ArrayPolar" ? parsePolarAxis(options,readPlane()) : undefined;
     {
       const response = interactiveEntryCommand({ parsed, name, toolGeneration, options, polarAxis });
@@ -298,20 +299,20 @@ export function createParsedCommandDispatcher(domains: DomainRoutes, extensions:
       if (response !== NEXT_COMMAND) return response;
     }
     if (await runWaveR8Pack({
-      ownsAiSession, parsed, name, pendingEditCurrent, options, num, vec, setCPlaneLive,
-    })) return;
+      current, ownsAiSession, parsed, name, pendingEditCurrent, options, num, vec, setCPlaneLive,
+    }) || !current()) return;
     if (await runLightsPack({
-      parsed, name, options, num, vec, slideSubDR7, softTransformR7, fillMeshHoles, applyToSubD,
+      current, parsed, name, options, num, vec, slideSubDR7, softTransformR7, fillMeshHoles, applyToSubD,
       resolveSubDEntries,
-    })) return;
+    }) || !current()) return;
     {
       const response = displayAidsCommand({ name });
       if (response !== NEXT_COMMAND) return response;
     }
     if (await runDraftingPack({
-      parsed, name, commandLayout, options, num, vec, centerVec, computeContourCurves, computeMake2D,
+      current, parsed, name, commandLayout, options, num, vec, centerVec, computeContourCurves, computeMake2D,
       computeSectionCurves, computeSilhouetteCurves,
-    })) return;
+    }) || !current()) return;
     {
       const response = blueprintCommand({ name });
       if (response !== NEXT_COMMAND) return response;
