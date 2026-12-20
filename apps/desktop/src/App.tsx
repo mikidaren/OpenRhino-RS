@@ -1089,10 +1089,10 @@ export default function App() {
     };
     return {...bodyBindingV2,...subBindingV2,
       curve:{readLease:exactV2.current,picked:(pick:ExactCurvePickV2)=>{
-        featurePicker.cancel(false); clearLegacy(); exactPicks.curve(bodyBindingV2.view,pick);
+        if(featurePicker.miss())return; clearLegacy(); exactPicks.curve(bodyBindingV2.view,pick);
         void exactSurface.pick(pick).then(async claimed=>{if(!claimed&&!await exactCurveEdit.pick(pick))startTransition(()=>log("info","Exact curve selected."));});
       }},
-      blocked:()=>{featurePicker.cancel(false);clearExactSelectionV2();exactSurface.cancel(false);exactCurveEdit.cancel(false);solidCancelRef.current?.();},
+      blocked:()=>{if(featurePicker.miss())return;clearExactSelectionV2();exactSurface.cancel(false);exactCurveEdit.cancel(false);solidCancelRef.current?.();},
       picked:(pick:KernelDisplayPickV2,intent:"body"|"subObject",extend=false)=>{
         const prior=exactPicks.get().body;
         exactSurface.cancel(false);exactCurveEdit.cancel(false);clearLegacy();

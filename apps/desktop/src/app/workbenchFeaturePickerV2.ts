@@ -45,6 +45,14 @@ export function createWorkbenchFeaturePickerV2(ports:Ports){
   const tr=(key:string)=>t(ports.language(),"feature."+key);
   const help=(d:Draft)=>ports.report("info",d.name+": "+tr(d.name)+ " ("+d.picks.length+")");
   function cancel(announce=true){if(!draft)return false;const d=draft;draft=undefined;if(announce)ports.report("info",d.name+": "+tr("cancelled"));return true;}
+  function miss(){
+    const d=draft;if(!d)return false;
+    const intent=d.name==="DoorwayDifference"?"body":"subObject";
+    if(!same(ports.current(),d.lease)||d.picks.some(p=>!ports.owns(p,intent))){
+      cancel(false);ports.report("error",d.name+": "+tr("expired"));return false;
+    }
+    ports.report("info",d.name+": "+tr("notPicked")+" ("+d.picks.length+")");return true;
+  }
   function start(name:ModelCommand,raw:string,unit:MeasurementUnit){
     cancel(false);
     const lease=ports.current(),args=parameters(name,raw,unit);
@@ -85,5 +93,5 @@ export function createWorkbenchFeaturePickerV2(ports:Ports){
     }catch{ports.report("error",name+": "+tr("unconfirmed"));}
     return true;
   }
-  return {start,pick,finish,cancel,active:()=>!!draft};
+  return {start,pick,miss,finish,cancel,active:()=>!!draft};
 }

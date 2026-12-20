@@ -22,6 +22,20 @@ function session(){
   return {tool,target,execute,report,expire:()=>{current={...lease,revision:9};}};
 }
 describe("exact workbench commands on current, minted view picks",()=>{
+  it("retains only valid prior picks after an ineligible ray, but not after expiry or Escape",async()=>{
+    const {tool,report,execute,target,expire}=session();
+    tool.start("ShellWithOpenings","Thickness=25cm","m");
+    const first=target(0,"face");tool.pick(first,"subObject");
+    expect(tool.miss()).toBe(true);expect(report).toHaveBeenLastCalledWith("info",expect.stringMatching(/Previous picks kept.*\(1\)$/));
+    expect(execute).not.toHaveBeenCalled();
+    tool.pick(target(0,"face",1),"subObject");await tool.finish();
+    expect(execute).toHaveBeenCalledWith(lease,{type:"shell_with_openings",body:"A",opening_faces:["f1","f2"],inward_thickness:.25});
+    tool.start("DoorwayDifference","","m");tool.cancel();expect(tool.miss()).toBe(false);
+    tool.start("DoorwayDifference","","m");tool.pick(target(0,"body"),"body");expire();
+    expect(tool.miss()).toBe(false);expect(tool.active()).toBe(false);await tool.finish();
+    expect(execute).toHaveBeenCalledTimes(1);
+  });
+
   it("submits connected edge IDs in user order; ignores forged, duplicate and foreign-body hits",async()=>{
     const {tool,target,execute}=session();
     tool.start("FilletEdgeChain","Radius=250mm","m");
