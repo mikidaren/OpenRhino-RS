@@ -1,5 +1,7 @@
 """Build the production Worker, replay native inputs, then compare raw replies with the Tauri host.
 Run: python apps/desktop/proofs/wave2-parity.py (requires npm ci, Rust/wasm-bindgen, Playwright Chromium).
+TOMO_WAVE2_DIST may point to dist from a separately completed production build of the same revision;
+the bundle is then checked against its own freshly generated Rust binary before testing.
 """
 import base64
 import contextlib
@@ -232,8 +234,13 @@ def output_cases(send):
 
 def main():
     # Both products are built here from this source tree; no historical receipt or vendor WASM.
-    subprocess.run([shutil.which("npm") or "npm","run","build"], cwd=DESKTOP,check=True)
-    dist=DESKTOP/"dist"
+    if os.getenv("TOMO_WAVE2_DIST"):
+        dist=Path(os.environ["TOMO_WAVE2_DIST"]).resolve()
+        assert dist.name=="dist" and (dist/"index.html").is_file()
+        subprocess.run(["node","scripts/build-kernel.mjs","--verify-dist"],cwd=dist.parent,check=True)
+    else:
+        subprocess.run([shutil.which("npm") or "npm","run","build"], cwd=DESKTOP,check=True)
+        dist=DESKTOP/"dist"
     workers=list((dist/"assets").glob("kernelSessionV2.worker-*.js"))
     assert len(workers)==1, workers
     model=modeling_rows()
