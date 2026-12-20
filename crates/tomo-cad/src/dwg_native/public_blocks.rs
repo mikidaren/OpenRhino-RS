@@ -9,6 +9,9 @@ use std::collections::{BTreeMap, BTreeSet, VecDeque};
 
 const LIMIT: usize = 32_768;
 
+#[path = "public_block_header_evidence.rs"]
+pub mod header_evidence;
+
 #[derive(Debug, Clone, PartialEq)]
 pub struct StaticBlockDefinition {
     pub handle: u64,
