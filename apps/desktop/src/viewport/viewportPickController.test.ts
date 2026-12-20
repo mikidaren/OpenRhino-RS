@@ -94,3 +94,23 @@ it("halts stale component marquee without ever delivering whole-object events",(
   expect(host.onMeshes).toHaveBeenCalledWith(["mesh"],"replace");
   expect(host.onCurves).toHaveBeenCalledWith(["curve"],"replace");
 });
+
+it("publishes exact marquee hits through the exact channel",()=>{
+  const down={pane:"front" as const,interactionProfile:"rhino" as const,shiftKey:true,selectionCtrlKey:false,ctrlShift:false,marquee:true,startedOnEmpty:true,relX:2,relY:3};
+  const host={rect:()=>({left:10,top:20}),currentEdgeRecords:{},componentEligible:true,pickComponentEdges:vi.fn(()=>({physical:[],subd:[]})),computeMarqueeSelection:vi.fn(()=>["mesh"]),computeMarqueeCurveSelection:vi.fn(()=>["curve"]),computeExactMarqueeSelection:vi.fn(()=>({bodies:["body"],curves:["exact-curve"]})),onEdges:vi.fn(),onMeshes:vi.fn(),onCurves:vi.fn(),onExactMarquee:vi.fn()};
+  publishMarqueeSelection(down,{clientX:32,clientY:43},host);
+  expect(host.computeExactMarqueeSelection).toHaveBeenCalledWith({startX:2,startY:3,curX:22,curY:23},"front");
+  expect(host.onExactMarquee).toHaveBeenCalledWith({bodies:["body"],curves:["exact-curve"]},"add");
+  expect(host.onMeshes).toHaveBeenCalledWith(["mesh"],"add");
+  expect(host.onCurves).toHaveBeenCalledWith(["curve"],"add");
+});
+
+it("does not compute exact marquee for a component chord",()=>{
+  const records={};
+  const down={pane:"front" as const,interactionProfile:"rhino" as const,shiftKey:false,selectionCtrlKey:false,ctrlShift:true,marquee:true,startedOnEmpty:true,relX:2,relY:3,edgeRecords:records};
+  const host={rect:()=>({left:10,top:20}),currentEdgeRecords:records,componentEligible:true,pickComponentEdges:vi.fn(()=>({physical:["edge"],subd:[]})),computeMarqueeSelection:vi.fn(()=>[]),computeMarqueeCurveSelection:vi.fn(()=>[]),computeExactMarqueeSelection:vi.fn(()=>({bodies:["body"],curves:[]})),onEdges:vi.fn(),onExactMarquee:vi.fn()};
+  publishMarqueeSelection(down,{clientX:32,clientY:43},host);
+  expect(host.onEdges).toHaveBeenCalled();
+  expect(host.computeExactMarqueeSelection).not.toHaveBeenCalled();
+  expect(host.onExactMarquee).not.toHaveBeenCalled();
+});

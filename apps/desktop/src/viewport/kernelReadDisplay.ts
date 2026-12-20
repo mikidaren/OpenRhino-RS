@@ -47,6 +47,7 @@ export class KernelReadDisplay {
   #curveWires:CurveResident[]=[];
   #curvePickProofs=new WeakMap<ExactCurvePickV2,CurvePickProof>();
   #curveClipEpoch=0;
+  #exactSelectionResting=new Map<Resident,{surface:THREE.Material|THREE.Material[];wire:THREE.Material|THREE.Material[]}>();
   #surface=new THREE.MeshStandardMaterial({color:0xbbc7da,roughness:0.75});
   #wire=new THREE.LineBasicMaterial({color:0x3a4658});
   #selectedCurveWire=new THREE.LineBasicMaterial({color:0x11bde8});
@@ -192,6 +193,20 @@ export class KernelReadDisplay {
     return this.#frameV2===view&&current?.documentId===view.documentId&&current.revision===view.revision;
   }
 
+  setExactSelectionV2(view:KernelReadProjectionV2|undefined,pick?:KernelDisplayPickV2) {
+    for (const [resident,resting] of this.#exactSelectionResting) { resident.surface.material=resting.surface; resident.wire.material=resting.wire; }
+    this.#exactSelectionResting.clear();
+    if (!view || !pick || this.#frameV2!==view) return;
+    const resident=this.#residents.find(row=>row.version===2 && row.cache.bodyId===pick.bodyId && objectVisible(row.surface));
+    if (!resident) return;
+    const surface=resident.surface.material,wire=resident.wire.material;
+    const highlighted=Array.isArray(surface)?surface.map(m=>m.clone()):surface.clone();
+    const highlightedWire=Array.isArray(wire)?wire.map(m=>m.clone()):wire.clone();
+    const apply=(m:THREE.Material)=>{ const basic=m as THREE.MeshStandardMaterial & {color?:THREE.Color;emissive?:THREE.Color;emissiveIntensity?:number}; basic.color?.set(0xffd43b); basic.emissive?.set(0x4d3b00); if (basic.emissiveIntensity!==undefined) basic.emissiveIntensity=0.65; m.needsUpdate=true; };
+    (Array.isArray(highlighted)?highlighted:[highlighted]).forEach(apply); (Array.isArray(highlightedWire)?highlightedWire:[highlightedWire]).forEach(apply);
+    this.#exactSelectionResting.set(resident,{surface,wire}); resident.surface.material=highlighted; resident.wire.material=highlightedWire;
+  }
+
   maskV2(view:KernelReadProjectionV2,bodyId:string) {
     if(this.#frameV2!==view)return;
     const row=this.#residents.find(r=>r.version===2&&r.cache.bodyId===bodyId&&objectVisible(r.surface));
@@ -244,6 +259,7 @@ export class KernelReadDisplay {
   }
 
   #clear() {
+    this.setExactSelectionV2(undefined);
     for(const resident of this.#residents)resident.dispose();
     this.#residents=[];
     for(const {wire} of this.#curveWires) {
