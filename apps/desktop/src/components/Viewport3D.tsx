@@ -268,6 +268,7 @@ export interface Viewport3DProps {
   kernelRead?:KernelViewportBinding;
   kernelViewportV2?:KernelViewportV2Binding;
   exactSolidPreviewV2?:Readonly<{cache:import("../app/kernelReadProjectionV2").KernelRenderCacheV2;rendered:()=>void}>;
+  exactSelectionV2?: import("../app/kernelReadProjectionV2").KernelDisplayPickV2;
   interactionProfile?: InteractionProfile;
   sketchPull?: SketchPullHost;
   bindSketchPullViewport?: (start: (() => void) | null) => void;
@@ -446,7 +447,7 @@ const CAD_DISPLAY_PILOT=import.meta.env.VITE_TOMO3D_CAD_DISPLAY_PILOT==="1";
 const cadPilotByRenderer=CAD_DISPLAY_PILOT?new WeakMap<THREE.WebGLRenderer,CadPilotSlot>():undefined;
 
 export default function Viewport3D({
-  kernelRead, kernelViewportV2, exactSolidPreviewV2,
+  kernelRead, kernelViewportV2, exactSolidPreviewV2, exactSelectionV2,
   result,
   standaloneScene,
   exactOrigins,
@@ -3179,6 +3180,7 @@ export default function Viewport3D({
     exactBinding.current=kernelViewportV2;
     kernelDisplayRef.current?.sync(kernelRead?.view,kernelViewportV2?.view);
     kernelDisplayRef.current?.setExactCurveHighlightV2(kernelViewportV2?.view,kernelViewportV2?.curve?.readLease,kernelViewportV2?.curve?.selected);
+    kernelDisplayRef.current?.setExactSelectionV2(kernelViewportV2?.view,exactSelectionV2);
     quadFrames.invalidate();
   }, [kernelRead,kernelViewportV2,quadFrames]);
   useEffect(() => {

@@ -42,6 +42,8 @@ export function createKernelSessionV2Client(options: ClientOptions = {}) {
   let worker: Worker | undefined;
   let id = 0;
   let stopped = false;
+  let warmupPromise: Promise<void> | undefined;
+  let warmupResolve: (() => void) | undefined;
 
   function loseTransport() {
     stopped = true;
@@ -53,6 +55,7 @@ export function createKernelSessionV2Client(options: ClientOptions = {}) {
     if (!worker) {
       worker = makeWorker();
       worker.onmessage = ({ data }) => {
+        if (data?.kind === "warmup") { warmupResolve?.(); warmupResolve = undefined; return; }
         const pending = deliveries.get(data?.id);
         if (!pending) return;
         if (data.transportError !== undefined) pending.unavailable();
@@ -90,6 +93,16 @@ export function createKernelSessionV2Client(options: ClientOptions = {}) {
       } else live.set(h.documentId, r.revision);
       return true;
     } catch { return false; }
+  }
+
+  function warmup(): Promise<void> {
+    if (native) return Promise.resolve();
+    if (warmupPromise) return warmupPromise;
+    warmupPromise = new Promise<void>((resolve, reject) => {
+      warmupResolve = resolve;
+      try { webWorker().postMessage({ kind: "warmup" }); } catch (error) { warmupResolve = undefined; warmupPromise = undefined; reject(error); }
+    });
+    return warmupPromise;
   }
 
   function send(input: string, signal?: AbortSignal): Promise<KernelSessionV2TransportReceipt> {
@@ -140,5 +153,5 @@ export function createKernelSessionV2Client(options: ClientOptions = {}) {
       } catch { delivery.unavailable(); }
     });
   }
-  return { send, dispose: loseTransport };
+  return { send, warmup, dispose: loseTransport };
 }

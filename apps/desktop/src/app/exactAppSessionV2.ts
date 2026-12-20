@@ -27,7 +27,7 @@ import type { ColdKernelOpenV2 } from "./kernelSessionProjectHostV2";
 import type { Tomo3DProjectState } from "../core/projectIO";
 
 const CHORD_TOLERANCE = 0.001;
-type Client = ReturnType<typeof createKernelSessionV2Client>;
+type Client = Omit<ReturnType<typeof createKernelSessionV2Client>, "warmup"> & {warmup?:()=>Promise<void>};
 type Binding = {
   current(): ExactAuthoringLeaseV2 | undefined | null;
   holdAuthoring(): boolean;
@@ -51,10 +51,12 @@ type Owner = {
 
 export function createExactAppSessionV2(
   store: Store, native: boolean,
-  makeClient = () => createKernelSessionV2Client({native}),
+  makeClient:()=>Client = () => createKernelSessionV2Client({native}),
   makeId:()=>string = () => crypto.randomUUID(),
 ) {
   let owner: Owner | undefined;
+  let warmClient: Client | undefined;
+  let warmPromise: Promise<void> | undefined;
   const active = () => owner?.session === store.session ? owner : undefined;
   const current = () => active()?.binding.current() ?? undefined;
   const locked = () => {
@@ -86,6 +88,11 @@ export function createExactAppSessionV2(
         releaseAuthoring:()=>getBinding()?.releaseAuthoring(),
       }});
   }
+  function warmup() {
+    if (native) return Promise.resolve();
+    warmClient ??= makeClient();
+    return warmPromise ??= (warmClient.warmup?.() ?? Promise.resolve());
+  }
   async function ensure(eligible:()=>boolean) {
     dropStale();
     const previous = active();
@@ -94,7 +101,7 @@ export function createExactAppSessionV2(
     const documentId=makeId(),session=store.session,binding=bind(documentId);
     if(!binding)return;
     if(!binding.holdAuthoring()){binding.dispose();return;}
-    const client=makeClient();
+    const client=warmClient ??= makeClient();
     const controller=prepare(documentId,client,()=>binding), next={documentId,session,client,binding,controller};
     owner=next;
     const opened=await controller.open();
@@ -146,7 +153,7 @@ export function createExactAppSessionV2(
     if(owner&&lease)void owner.controller.execute(lease,{type});
     return true;
   }
-  return {active,current,locked,ensure,adopt,dropStale,checkpoint,history};
+  return {active,current,locked,warmup,ensure,adopt,dropStale,checkpoint,history};
 }
 
 export function exactSaveBlockedByOwnerV2(session: Pick<ReturnType<typeof createExactAppSessionV2>, "locked"|"active">, legacyLocked:boolean, legacyReady:boolean, interactive:boolean): boolean {
