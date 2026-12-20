@@ -6,6 +6,8 @@ use tomo_geom::{Plane, Vec3};
 use tomo_nurbs::brep::v2::{Curve3D, ParameterRange};
 
 pub mod object_directory;
+pub mod public_blocks;
+pub mod public_metadata;
 pub mod section_directory;
 mod section_lz;
 mod spline;
@@ -922,6 +924,8 @@ pub struct DwgRecordExclusion {
     pub handle: u64,
     pub object_type: u16,
     pub reason: &'static str,
+    /// Native handle of an explicitly excluded layer, for dependency omissions.
+    pub related_layer_handle: Option<u64>,
 }
 
 #[derive(Debug, PartialEq)]
@@ -934,7 +938,9 @@ pub struct PlainDwgRecordInventory {
 /// successful whole-drawing import. An excluded record attests only its
 /// header, CRC and object identity; its payload was not imported. Bad
 /// checksums, invalid supported geometry, unresolved layers and limits
-/// still fail this operation atomically.
+/// still fail this operation atomically. An explicitly indexed but
+/// unsupported LAYER is inventoried, along with otherwise supported entities
+/// that reference it; those entities are never left with dangling layers.
 pub fn inspect_plain_dwg_records(
     version: DwgVersion,
     units: DwgUnits,
@@ -959,8 +965,9 @@ fn decode_records(
     let mut vertices = 32768;
     let mut handles = BTreeSet::new();
     let mut layers = BTreeMap::new();
-    let mut entities = Vec::new();
-    for rec in records {
+    let mut excluded_layers = BTreeSet::new();
+    let mut validated_entities = Vec::new();
+    for (ordinal, rec) in records.iter().enumerate() {
         if rec
             .bytes
             .get(..6)
@@ -990,32 +997,58 @@ fn decode_records(
         }
         body.i = handle_start;
         let candidate = match kind {
-            51 => {
-                layers.insert(rec.handle, layer(version, rec.handle, &mut body, total)?);
-                continue;
-            }
+            51 => layer(version, rec.handle, &mut body, total).map(|layer| {
+                layers.insert(rec.handle, layer);
+                None
+            }),
             17 | 18 | 19 | 0x24 | 0x4d => {
                 entity(version, kind, rec.handle, total, &mut body, &mut vertices)
                     .and_then(|raw| exact(raw, units))
+                    .map(Some)
             }
             _ => Err(Uns("unsupported plain DWG object type")),
         };
         match candidate {
-            Ok(e) => entities.push(e),
-            Err(Uns(reason)) if inventory => excluded.push(DwgRecordExclusion {
-                handle: rec.handle,
-                object_type: kind,
-                reason,
-            }),
+            Ok(Some(e)) => validated_entities.push((ordinal, kind, e)),
+            Ok(None) => {}
+            Err(Uns(reason)) if inventory => {
+                if kind == 51 {
+                    excluded_layers.insert(rec.handle);
+                }
+                excluded.push((
+                    ordinal,
+                    DwgRecordExclusion {
+                        handle: rec.handle,
+                        object_type: kind,
+                        reason,
+                        related_layer_handle: None,
+                    },
+                ));
+            }
             Err(e) => return Err(e),
         }
     }
-    if entities
-        .iter()
-        .any(|e| !layers.contains_key(&e.source.layer_handle))
-    {
-        return Err(Bad("missing referenced layer record"));
+    let mut entities = Vec::with_capacity(validated_entities.len());
+    for (ordinal, kind, entity) in validated_entities {
+        let layer_handle = entity.source.layer_handle;
+        if layers.contains_key(&layer_handle) {
+            entities.push(entity);
+        } else if excluded_layers.contains(&layer_handle) {
+            excluded.push((
+                ordinal,
+                DwgRecordExclusion {
+                    handle: entity.source.handle,
+                    object_type: kind,
+                    reason: "entity references an explicitly excluded layer",
+                    related_layer_handle: Some(layer_handle),
+                },
+            ));
+        } else {
+            return Err(Bad("missing referenced layer record"));
+        }
     }
+    // Post-pass dependencies must not change record-order diagnostics.
+    excluded.sort_unstable_by_key(|(ordinal, _)| *ordinal);
     Ok(PlainDwgRecordInventory {
         selected: PlainDwgSelection {
             version,
@@ -1023,10 +1056,17 @@ fn decode_records(
             layers,
             entities,
         },
-        excluded,
+        excluded: excluded
+            .into_iter()
+            .map(|(_, exclusion)| exclusion)
+            .collect(),
     })
 }
 
 #[cfg(test)]
 #[path = "dwg_native_tests.rs"]
 mod tests;
+
+#[cfg(test)]
+#[path = "dwg_native/e1_public_regression.rs"]
+mod e1_public_regression;

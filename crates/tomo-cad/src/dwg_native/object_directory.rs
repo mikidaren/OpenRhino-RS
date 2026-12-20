@@ -7,10 +7,10 @@
 //! Handles subpages use big-endian lengths and CRC, resetting the delta
 //! accumulators per page (see also LibreDWG's public Handles decoder).
 use super::{
-    crc16, decode_records, object_record, DwgNativeError, DwgUnits, DwgVersion, PlainDwgRecord,
-    PlainDwgSelection, Read,
+    crc16, decode_records, object_record, DwgAnalyticCurve, DwgNativeError, DwgUnits, DwgVersion,
+    PlainDwgRecord, PlainDwgSelection, Read,
 };
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 use std::ops::Range;
 
 const MAX_OBJECT_BYTES: usize = 16 * 1024 * 1024;
@@ -68,6 +68,10 @@ pub enum LogicalDirectoryError {
     },
     ResourceLimit,
     RecordSet(DwgNativeError),
+    /// The exact decoder did not reconcile this handle with one indexed record.
+    DecoderAccounting {
+        handle: u64,
+    },
     /// Strict mode never returns a partial selection or a success flag for
     /// a set with unknown records or unaccounted logical bytes.
     Incomplete {
@@ -83,6 +87,13 @@ pub struct LogicalObjectEntry {
     pub handle: u64,
     pub object_type: u16,
     pub byte_range: Range<usize>,
+    pub disposition: LogicalObjectDisposition,
+}
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum LogicalObjectDisposition {
+    ExactGeometry,
+    LayerMetadata,
+    Excluded,
 }
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct LogicalObjectExclusion {
@@ -90,6 +101,7 @@ pub struct LogicalObjectExclusion {
     pub object_type: u16,
     pub byte_range: Range<usize>,
     pub reason: &'static str,
+    pub related_layer_handle: Option<u64>,
 }
 /// Logical-only diagnostic, never evidence that a DWG container was loaded
 /// or that unsupported model objects were reconstructed.
@@ -100,12 +112,29 @@ pub struct LogicalDirectoryInventory {
     pub selected: PlainDwgSelection,
     pub excluded: Vec<LogicalObjectExclusion>,
     pub unindexed: Vec<Range<usize>>,
+    pub coverage: LogicalObjectsCoverage,
 }
 #[derive(Debug, PartialEq)]
 pub struct CompleteLogicalSelection {
     pub source_insunits: Option<u16>,
     pub objects: Vec<LogicalObjectEntry>,
     pub selected: PlainDwgSelection,
+    pub coverage: LogicalObjectsCoverage,
+}
+/// Byte counts for supplied logical Objects alone, never full-file coverage.
+/// Framed bytes include excluded records: their framing was verified, but
+/// their geometry and semantics were not imported.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct LogicalObjectsCoverage {
+    pub section_bytes: usize,
+    pub preamble_bytes: usize,
+    pub framed_record_bytes: usize,
+    pub unindexed_bytes: usize,
+}
+impl LogicalDirectoryInventory {
+    pub fn is_complete(&self) -> bool {
+        self.excluded.is_empty() && self.unindexed.is_empty()
+    }
 }
 
 fn units(raw: Option<u16>, policy: DwgUnitsPolicy) -> R<DwgUnits> {
@@ -284,9 +313,69 @@ fn extent(objects: &[u8], offset: usize) -> R<Range<usize>> {
     Ok(offset..end)
 }
 fn exclusions_reason(kind: u16, original: &'static str) -> &'static str {
-    match kind {
-        0x07 | 0x08 => "native INSERT/MINSERT block hierarchy not decoded",
+    match (kind, original) {
+        (0x07 | 0x08, "unsupported plain DWG object type") => {
+            "native INSERT/MINSERT block hierarchy not decoded"
+        }
         _ => original,
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum DecodeReceipt {
+    ExactGeometry(u16),
+    LayerMetadata,
+    Excluded {
+        kind: u16,
+        reason: &'static str,
+        related_layer_handle: Option<u64>,
+    },
+}
+impl DecodeReceipt {
+    fn object_type(self) -> u16 {
+        match self {
+            Self::ExactGeometry(kind) | Self::Excluded { kind, .. } => kind,
+            Self::LayerMetadata => 51,
+        }
+    }
+    fn disposition(self) -> LogicalObjectDisposition {
+        match self {
+            Self::ExactGeometry(_) => LogicalObjectDisposition::ExactGeometry,
+            Self::LayerMetadata => LogicalObjectDisposition::LayerMetadata,
+            Self::Excluded { .. } => LogicalObjectDisposition::Excluded,
+        }
+    }
+}
+
+fn note_receipt(
+    receipts: &mut BTreeMap<u64, DecodeReceipt>,
+    handle: u64,
+    receipt: DecodeReceipt,
+) -> R<()> {
+    if receipts.insert(handle, receipt).is_some() {
+        return Err(LogicalDirectoryError::DecoderAccounting { handle });
+    }
+    Ok(())
+}
+
+fn take_receipt(
+    receipts: &mut BTreeMap<u64, DecodeReceipt>,
+    handle: u64,
+    indexed_type: u16,
+) -> R<DecodeReceipt> {
+    match receipts.remove(&handle) {
+        Some(receipt) if receipt.object_type() == indexed_type => Ok(receipt),
+        _ => Err(LogicalDirectoryError::DecoderAccounting { handle }),
+    }
+}
+
+fn curve_object_type(curve: &DwgAnalyticCurve) -> u16 {
+    match curve {
+        DwgAnalyticCurve::Arc { .. } => 17,
+        DwgAnalyticCurve::Circle { .. } => 18,
+        DwgAnalyticCurve::Line { .. } => 19,
+        DwgAnalyticCurve::Spline(_) => 0x24,
+        DwgAnalyticCurve::LwPolyline(_) => 0x4d,
     }
 }
 
@@ -327,7 +416,8 @@ pub fn inspect_plain_logical_directory(
     // explicitly documented four-byte preamble can be identified here.
     let preamble =
         input.objects.starts_with(&OBJECTS_PREFIX) && ordered.first().is_none_or(|r| r.start >= 4);
-    let mut pos = if preamble { 4 } else { 0 };
+    let preamble_bytes = if preamble { OBJECTS_PREFIX.len() } else { 0 };
+    let mut pos = preamble_bytes;
     let mut omitted_ranges = Vec::new();
     for r in ordered {
         if pos < r.start {
@@ -340,7 +430,8 @@ pub fn inspect_plain_logical_directory(
     }
 
     let mut records = Vec::with_capacity(ranges.len());
-    let mut entries = Vec::with_capacity(ranges.len());
+    let mut indexed = Vec::with_capacity(ranges.len());
+    let mut framed_record_bytes = 0;
     for (handle, range) in ranges {
         let failed = |source| LogicalDirectoryError::InvalidIndex {
             handle,
@@ -359,38 +450,76 @@ pub fn inspect_plain_logical_directory(
             handle,
             bytes: &input.objects[range.clone()],
         });
-        entries.push(LogicalObjectEntry {
-            handle,
-            object_type,
-            byte_range: range,
-        });
+        framed_record_bytes += range.len();
+        indexed.push((handle, object_type, range));
     }
     let report = decode_records(input.version, source_units, &records, true)
         .map_err(LogicalDirectoryError::RecordSet)?;
-    let by_handle = entries
-        .iter()
-        .map(|e| (e.handle, e))
-        .collect::<std::collections::BTreeMap<_, _>>();
+    // Cardinality alone cannot distinguish a repeated handle from an omitted
+    // handle. Reconcile geometry, layers and omissions against the indexed
+    // identity and native type before exposing any diagnostic result.
+    let mut receipts = BTreeMap::new();
+    for (handle, layer) in &report.selected.layers {
+        if *handle != layer.handle {
+            return Err(LogicalDirectoryError::DecoderAccounting { handle: *handle });
+        }
+        note_receipt(&mut receipts, *handle, DecodeReceipt::LayerMetadata)?;
+    }
+    for entity in &report.selected.entities {
+        note_receipt(
+            &mut receipts,
+            entity.source.handle,
+            DecodeReceipt::ExactGeometry(curve_object_type(&entity.source.curve)),
+        )?;
+    }
     let mut excluded = Vec::with_capacity(report.excluded.len());
     for e in report.excluded {
-        let verified = by_handle
-            .get(&e.handle)
-            .ok_or(Bad("exclusion has no verified mapped record"))?;
-        if verified.object_type != e.object_type {
-            return Err(Bad("exclusion type differs from verified object"));
+        note_receipt(
+            &mut receipts,
+            e.handle,
+            DecodeReceipt::Excluded {
+                kind: e.object_type,
+                reason: e.reason,
+                related_layer_handle: e.related_layer_handle,
+            },
+        )?;
+    }
+    let mut entries = Vec::with_capacity(indexed.len());
+    for (handle, object_type, byte_range) in indexed {
+        let receipt = take_receipt(&mut receipts, handle, object_type)?;
+        if let DecodeReceipt::Excluded {
+            reason,
+            related_layer_handle,
+            ..
+        } = receipt
+        {
+            excluded.push(LogicalObjectExclusion {
+                handle,
+                object_type,
+                byte_range: byte_range.clone(),
+                reason: exclusions_reason(object_type, reason),
+                related_layer_handle,
+            });
         }
-        excluded.push(LogicalObjectExclusion {
-            handle: e.handle,
-            object_type: e.object_type,
-            byte_range: verified.byte_range.clone(),
-            reason: exclusions_reason(e.object_type, e.reason),
+        entries.push(LogicalObjectEntry {
+            handle,
+            object_type,
+            byte_range,
+            disposition: receipt.disposition(),
         });
     }
-    // Bookkeep each indexed entry exactly once, including metadata layers.
-    if report.selected.entities.len() + report.selected.layers.len() + excluded.len()
-        != entries.len()
-    {
-        return Err(Bad("incomplete exact decoder accounting"));
+    if let Some((&handle, _)) = receipts.first_key_value() {
+        return Err(LogicalDirectoryError::DecoderAccounting { handle });
+    }
+    let unindexed_bytes: usize = omitted_ranges.iter().map(Range::len).sum();
+    let coverage = LogicalObjectsCoverage {
+        section_bytes: input.objects.len(),
+        preamble_bytes,
+        framed_record_bytes,
+        unindexed_bytes,
+    };
+    if preamble_bytes + framed_record_bytes + unindexed_bytes != coverage.section_bytes {
+        return Err(Bad("inconsistent logical Objects byte accounting"));
     }
     Ok(LogicalDirectoryInventory {
         source_insunits: input.source_insunits,
@@ -398,6 +527,7 @@ pub fn inspect_plain_logical_directory(
         selected: report.selected,
         excluded,
         unindexed: omitted_ranges,
+        coverage,
     })
 }
 
@@ -409,7 +539,7 @@ pub fn read_plain_logical_directory(
     policy: DwgUnitsPolicy,
 ) -> R<CompleteLogicalSelection> {
     let report = inspect_plain_logical_directory(input, policy)?;
-    if !report.excluded.is_empty() || !report.unindexed.is_empty() {
+    if !report.is_complete() {
         return Err(LogicalDirectoryError::Incomplete {
             excluded: report.excluded.len(),
             unindexed: report.unindexed.len(),
@@ -419,6 +549,7 @@ pub fn read_plain_logical_directory(
         source_insunits: report.source_insunits,
         objects: report.objects,
         selected: report.selected,
+        coverage: report.coverage,
     })
 }
 

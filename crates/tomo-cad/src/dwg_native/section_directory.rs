@@ -138,6 +138,7 @@ impl<'a> VerifiedPublicSection<'a> {
 pub struct VerifiedPublicDwgSections<'a> {
     version: DwgVersion,
     sections: Vec<VerifiedPublicSection<'a>>,
+    unclaimed_stored: Vec<Range<usize>>,
 }
 
 impl<'a> VerifiedPublicDwgSections<'a> {
@@ -147,6 +148,26 @@ impl<'a> VerifiedPublicDwgSections<'a> {
     pub fn sections(&self) -> &[VerifiedPublicSection<'a>] {
         &self.sections
     }
+    /// Ranges in the supplied public payload not accounted for by any page.
+    /// These may include authorized padding. Their contents are not read or
+    /// classified, and these are *not* offsets in an original DWG file.
+    pub fn unclaimed_stored_ranges(&self) -> &[Range<usize>] {
+        &self.unclaimed_stored
+    }
+
+    /// Use when the provider promises a packed sequence of public pages.
+    /// Even one unclaimed byte breaks that promise. Complete coverage here
+    /// says nothing about whether the provider supplied an entire drawing.
+    pub fn require_packed_payload(&self) -> R<()> {
+        if self.unclaimed_stored.is_empty() {
+            Ok(())
+        } else {
+            Err(DwgNativeError::Malformed(
+                "unclaimed bytes in packed public DWG payload",
+            ))
+        }
+    }
+
     pub fn section(&self, id: u32) -> Option<&VerifiedPublicSection<'a>> {
         self.sections
             .binary_search_by_key(&id, |s| s.id)
@@ -258,8 +279,19 @@ pub fn verify_public_dwg_sections<'a>(
         });
     }
     stored_ranges.sort_unstable();
-    if stored_ranges.windows(2).any(|pair| pair[1].0 < pair[0].1) {
-        return Err(DwgNativeError::Malformed("overlapping stored DWG pages"));
+    let mut unclaimed_stored = Vec::new();
+    let mut next_stored = 0;
+    for (start, end) in stored_ranges {
+        if start < next_stored {
+            return Err(DwgNativeError::Malformed("overlapping stored DWG pages"));
+        }
+        if next_stored < start {
+            unclaimed_stored.push(next_stored..start);
+        }
+        next_stored = end;
+    }
+    if next_stored < payload.len() {
+        unclaimed_stored.push(next_stored..payload.len());
     }
     if decoded_total != declared_total {
         return Err(DwgNativeError::Malformed(
@@ -284,6 +316,7 @@ pub fn verify_public_dwg_sections<'a>(
     Ok(VerifiedPublicDwgSections {
         version,
         sections: by_id.into_values().collect(),
+        unclaimed_stored,
     })
 }
 
