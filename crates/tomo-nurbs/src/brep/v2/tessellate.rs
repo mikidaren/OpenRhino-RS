@@ -6,6 +6,9 @@ use super::{
 use std::f64::consts::{FRAC_PI_2, PI, TAU};
 use tomo_geom::{Plane, TriMesh, Vec3};
 
+#[path = "tessellate_section_sweep.rs"]
+mod section_sweep_display;
+
 #[path = "tessellate_revolution.rs"]
 mod revolution;
 
@@ -164,6 +167,9 @@ pub fn tessellate(body: &BrepBodyV2, tol: f64) -> Result<BodyDisplay, BrepV2Erro
         return closed_ridge_display::display(body, tol, proof);
     }
     super::validate::validate(body, geometry_tol)?;
+    if super::section_sweep::candidate(body) {
+        return section_sweep_display::display(body, tol);
+    }
     if super::validate::spherical_seam_candidate(body) {
         return spherical_seam::display(body, tol);
     }

@@ -15,5 +15,6 @@ uuid.workspace = true
 tomo-geom.workspace = true
 tomo-blueprint.workspace = true
 tomo-cad.workspace = true
+tomo-skp.workspace = true
 tomo-nurbs.workspace = true
 tomo-subd.workspace = true

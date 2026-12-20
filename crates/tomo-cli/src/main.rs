@@ -110,6 +110,8 @@ fn help_text() -> &'static str {
        tomo3d make2d-exact <checkpoint> [--view top|front|right|isometric] [--body-id ID] [--select semantic] [--out NEW.svg|NEW.dxf]\n\
        tomo3d kernel apply --commands <file> [--checkpoint-in <file>] --checkpoint-out <new-file>\n\
        tomo3d kernel step <input> --out <new.step> [--schema ap214|ap242] [--body-id ID]\n\
+       tomo3d kernel skp-export <input> --out <new.skp> [--body-id ID] [--input-format checkpoint|brep-v2|step-v2]\n\
+       tomo3d kernel skp-import <native.skp> --checkpoint-out <new.json> [--namespace ID]\n\
        tomo3d lint <input> [--input-format checkpoint|brep-v2|step-v2] [--tol-m metres] [--min-wall-m metres] [--require-closed] [--check-intersections]\n\
        tomo3d takeoff|mass-props <checkpoint> [--entity-id ID ...] [--curtain-entity-id ID ...] [--require-complete] [--area-error-m2 M2] [--bounds-error-m M] [--format json|csv] [--out NEW.json|NEW.csv]\n\
        tomo3d mcp [--profile exact-cad]\n\
@@ -158,6 +160,12 @@ pub(crate) fn run(args: &[String]) -> CliResult<Value> {
         "eval" => run_eval(rest),
         "kernel" if matches!(rest.first().map(String::as_str), Some("step")) => {
             exact_cli::run_exact_step(&rest[1..])
+        }
+        "kernel" if matches!(rest.first().map(String::as_str), Some("skp-export")) => {
+            exact_cli::run_skp_export(&rest[1..])
+        }
+        "kernel" if matches!(rest.first().map(String::as_str), Some("skp-import")) => {
+            exact_cli::run_skp_import(&rest[1..])
         }
         "kernel" => scene::run_kernel(rest),
         "lint" => exact_cli::run_lint(rest),
