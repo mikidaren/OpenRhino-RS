@@ -1,3 +1,4 @@
+import { setQuadPaneSurface } from "../viewport/quadPaneSurface";
 import { listenViewportFocusLoss } from "../viewport/viewportFocusLoss";
 import { useViewportSceneResources } from "../viewport/viewportSceneResources";
 import { useViewportEnvironment, listenViewportQuality } from "../viewport/useViewportEnvironment";
@@ -1495,10 +1496,7 @@ export default function Viewport3D({
           const pane = panes.get(preset);
           if (!pane) return;
           drew=true;
-          const rect = paneRectForPreset(preset, w, h);
-          const yBottom = h - (rect.top + rect.height); /* WebGL origin is bottom-left */
-          renderer.setViewport(rect.left, yBottom, rect.width, rect.height);
-          renderer.setScissor(rect.left, yBottom, rect.width, rect.height);
+          setQuadPaneSurface(renderer, preset);
           prepareGizmo(()=>updateGumballForCamera(pane.camera));
           renderer.render(scene, pane.camera);
         }, staticKey);
@@ -1749,10 +1747,7 @@ export default function Viewport3D({
         for (const preset of FOUR_PRESETS) {
           const pane = panesRef.current.get(preset);
           if (!pane) continue;
-          const rect = paneRectForPreset(preset, w, h);
-          const yBottom = h - (rect.top + rect.height);
-          renderer.setViewport(rect.left, yBottom, rect.width, rect.height);
-          renderer.setScissor(rect.left, yBottom, rect.width, rect.height);
+          setQuadPaneSurface(renderer, preset);
           renderer.render(scene, pane.camera);
         }
         renderer.setScissorTest(false);
