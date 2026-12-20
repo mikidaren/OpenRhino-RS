@@ -22,8 +22,6 @@ import type { BlockInstanceLike, GroupEditContext, Vec3Tuple } from "../rhino/gr
 import type { CurveData, InteractiveSessionState, TriMeshData } from "../types/blueprint";
 
 // @ts-expect-error -- Vite ?raw import
-import rawViewport from "../components/Viewport3D.tsx?raw";
-// @ts-expect-error -- Vite ?raw import
 import rawInspector from "../components/ArchInspector.tsx?raw";
 // @ts-expect-error -- Vite ?raw import
 import rawApp from "../App.tsx?raw";
@@ -487,16 +485,6 @@ describe("UI & app wiring (?raw source checks)", () => {
       tool.dispose();
       vi.unstubAllGlobals();
     }
-  });
-
-  it("Viewport3D tracks altKeyHeldRef for Alt-drag copy", () => {
-    expect(rawViewport).toContain("altKeyHeldRef");
-    expect(rawViewport).toMatch(/e\.altKey/);
-  });
-
-  it("Viewport3D engages copy mode on Alt keydown during a gumball drag", () => {
-    expect(rawViewport).toMatch(/altKeyHeldRef\.current\s*=\s*true/);
-    expect(rawViewport).toMatch(/setGumballCopy\(true\)/);
   });
 
   it("ArchInspector renders the Group header card", () => {

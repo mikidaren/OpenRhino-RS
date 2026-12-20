@@ -1,0 +1,312 @@
+import { pickKernelAt, publishMarqueeSelection } from "./viewportPickController";
+import { validAxisPreview } from "./sketchAxis";
+import { isCurrentViewportGesture } from "../rhino/interactionPreference";
+import { createWorkspaceGroupClickSeries } from "../rhino/workspaceInteractionDraft";
+import { pickRectanglePencilRim } from "./rectanglePencilRim";
+import * as THREE from "three";
+import type { SnapHit } from "../types/blueprint";
+import { selectionMode } from "./selectionGesture";
+import { viewportRightAction } from "./viewportContext";
+import { opensMiddlePopup } from "./interactionProfile";
+import type { DownInfo, PointerFlowHost } from "./viewportPointerPorts";
+
+export function createPointerRelease(
+  host: Pick<PointerFlowHost,
+    "exactBinding" | "kernelBinding" | "panesRef" | "kernelDisplayRef" | "rendererRef" | "sessionRef" |
+    "nativeSubDRef" | "previewGroupRef" | "lockedCurveRef" | "lockedRef" | "modelRayAt" | "recordsRef" |
+    "pickCurvesRef" | "layoutRef" | "paneAtClient" | "pickCameraKey" | "passesSelectionFilter" |
+    "selectionFilterRef" | "pointerOwner" | "downInfoRef" | "ctrlDollyRef" | "setMarquee" |
+    "finishGripDrag" | "updateControlsEnabled" | "callbacksRef" | "contextHitAt" | "packedProofRead" |
+    "pickMeshAndCurveAt" | "lastHoverPickRef" | "cplaneRef" | "axisLock" | "packedProofScope" |
+    "aidsRef" | "computeInteractivePoint" | "sketchPullRef" | "pencilReferenceClipped" |
+    "frontRectangleRegionAt" | "curveCoversRectangleRim" | "setHoverSnap" | "setHoverScreen" |
+    "cacheHoverPick" | "pickSubObjectAt" | "singlePhysicalEdge" | "renderTokenRef" |
+    "pickLightOrAnnotationAt" | "pickComponentEdges" | "computeMarqueeSelection" |
+    "computeMarqueeCurveSelection" | "containerSize" | "exactUi" | "paneRectForPreset"
+  >,
+  wrap: HTMLDivElement, groupClicks: ReturnType<typeof createWorkspaceGroupClickSeries>, refreshAfterNavigation: (event: MouseEvent) => void,
+) {
+  const {
+    exactBinding, kernelBinding, panesRef, kernelDisplayRef, rendererRef, sessionRef, nativeSubDRef,
+    previewGroupRef, lockedCurveRef, lockedRef, modelRayAt, recordsRef, pickCurvesRef, layoutRef,
+    paneAtClient, pickCameraKey, passesSelectionFilter, selectionFilterRef, pointerOwner,
+    downInfoRef, ctrlDollyRef, setMarquee, finishGripDrag, updateControlsEnabled, callbacksRef,
+    contextHitAt, packedProofRead, pickMeshAndCurveAt, lastHoverPickRef, cplaneRef, axisLock,
+    packedProofScope, aidsRef, computeInteractivePoint, sketchPullRef, pencilReferenceClipped,
+    frontRectangleRegionAt, curveCoversRectangleRim, setHoverSnap, setHoverScreen, cacheHoverPick,
+    pickSubObjectAt, singlePhysicalEdge, renderTokenRef, pickLightOrAnnotationAt,
+    pickComponentEdges, computeMarqueeSelection, computeMarqueeCurveSelection, containerSize,
+    exactUi, paneRectForPreset,
+  } = host;
+  const pickOwnedGeometry=(e:PointerEvent,down:DownInfo,intent:"body"|"subObject")=>
+    pickKernelAt({
+      exact:exactBinding.current,legacy:kernelBinding.current,pane:panesRef.current.get(down.pane),
+      display:kernelDisplayRef.current,canvas:rendererRef.current?.domElement,
+      interactive:sessionRef.current,subDPostSelect:nativeSubDRef.current.postSelect,
+      hasPreview:!!previewGroupRef.current?.children.length,
+      lockedCurves:lockedCurveRef.current,lockedBodies:lockedRef.current,modelRayAt,
+      ordinary:()=>[...recordsRef.current.map(r=>r.object),...pickCurvesRef.current],
+      paneHeight:()=>wrap.getBoundingClientRect().height/(layoutRef.current==="4view"?2:1),
+      paneAtClient,pickCameraKey,allows:kind=>passesSelectionFilter(kind,selectionFilterRef.current),
+    },e,down,intent);
+
+  const endPointer = (e: PointerEvent, cancelled: boolean) => {
+    if(!pointerOwner.end("canvas",e.pointerId)) return;
+    const down = downInfoRef.current;
+    const wasCtrlDolly = ctrlDollyRef.current !== null && (cancelled || e.button === 2);
+    if (wasCtrlDolly) ctrlDollyRef.current = null;
+    downInfoRef.current = null;
+    setMarquee(null);
+    if (cancelled) finishGripDrag();
+    updateControlsEnabled();
+    if (!down || cancelled || !isCurrentViewportGesture(down.interactionGeneration)) return;
+
+    const dist = Math.hypot(e.clientX - down.startX, e.clientY - down.startY);
+    const cb = callbacksRef.current;
+
+    if (down.button === 2) {
+      const activeSession = sessionRef.current;
+      const action = viewportRightAction(down, e, dist, down.sessionAtDown === activeSession);
+      if (action === "menu" && !activeSession) {
+        const sketchup = down.interactionProfile === "sketchup";
+        const invoker = rendererRef.current?.domElement;
+        cb.onOpenViewportMenu?.({
+          x: e.clientX, y: e.clientY,
+          focusInvoker: sketchup && invoker ? () => {
+            if (invoker.isConnected && wrap.contains(invoker)) invoker.focus({preventScroll:true});
+          } : undefined,
+        }, sketchup ? contextHitAt(e.clientX, e.clientY, down.pane) : undefined);
+      } else if (action === "command") {
+        if (!activeSession) cb.onRepeatLastCommand?.();
+        else if (activeSession.canFinishWithEnter) cb.onInteractiveFinish?.();
+        else cb.onInteractiveCancel?.();
+      } else if (action === "refresh") refreshAfterNavigation(e);
+      return;
+    }
+    if (down.button === 1) {
+      if (down.navigationDragged || dist >= 4) refreshAfterNavigation(e);
+      else if (e.button === 1 && opensMiddlePopup(down.interactionProfile) && down.sessionAtDown === sessionRef.current)
+        cb.onOpenMmbPopup?.({ x: e.clientX, y: e.clientY });
+      return;
+    }
+    if (down.button !== 0) return;
+
+    /* PointsOn drag ended: finish cleanly, no pick/select side effects. */
+    if (down.startedOnGrip) {
+      finishGripDrag();
+      return;
+    }
+
+    // SketchUp keyboard tools can take ownership without moving focus away
+    // from the canvas. The previous tool must not use this press's release.
+    if (down.interactionProfile === "sketchup" && down.sessionAtDown !== sessionRef.current) return;
+
+    if (down.interactive) {
+      /* Interactive LMB click: snapped 3D point pick (no marquee / object select). */
+      if (dist < 5) {
+        if(down.packedProofAtDown){
+          const old=down.packedProofAtDown,live=packedProofRead.current?.();
+          if(!live||old.session!==live.session||old.geometryRevision!==live.geometryRevision||
+              old.visibility!==live.visibility||old.visibilityRevision!==live.visibilityRevision||
+              down.sessionAtDown!==sessionRef.current)return;
+        }
+        if (sessionRef.current?.chamferPick || sessionRef.current?.filletPick) {
+          // A construction-plane snap cannot identify the retained ray of a crossing line.
+          const hit = pickMeshAndCurveAt(e.clientX,e.clientY,down.pane);
+          if (hit.curveId && hit.curvePoint && hit.curveDistance<=hit.meshDistance) {
+            cb.onViewportPickPoint?.(hit.curvePoint.toArray(),null,hit.curveId);
+          }
+          return;
+        }
+        if (down.facePlane !== sessionRef.current?.facePlane) return;
+        const cachedPick = lastHoverPickRef.current;
+        const currentPointSession=sessionRef.current, pointFrame=currentPointSession?.viewportPointFrame;
+        if((pointFrame||down.sessionAtDown?.viewportPointFrame)&&(!pointFrame||down.sessionAtDown!==currentPointSession||down.pane!==pointFrame.preset||paneAtClient(e.clientX,e.clientY)!==down.pane||layoutRef.current!=="single"||cplaneRef.current!==pointFrame.plane))return;
+        const drawingPlane = pointFrame?.plane ?? currentPointSession?.centerArcPlane ?? currentPointSession?.rectanglePlane;
+        if ((drawingPlane || down.sessionAtDown?.centerArcPlane || down.sessionAtDown?.rectanglePlane) &&
+            down.sessionAtDown !== sessionRef.current) return;
+        const componentPick = sessionRef.current?.commandName==="ComponentInsert" ||
+          down.sessionAtDown?.commandName==="ComponentInsert";
+        if(componentPick&&down.sessionAtDown!==sessionRef.current)return;
+        if (axisLock.current && down.sessionAtDown !== axisLock.current.session) return;
+        const surfacePick = sessionRef.current?.pickConstraint.kind === "surface-distance" ||
+          down.sessionAtDown?.pickConstraint.kind === "surface-distance";
+        if (surfacePick && down.sessionAtDown !== sessionRef.current) return;
+        const pencilClick = down.interactionProfile === "sketchup" && sessionRef.current?.commandName === "Line";
+        const canReusePick = !surfacePick && !componentPick && !drawingPlane && !axisLock.current && !down.facePlane &&
+          !pencilClick && !packedProofScope.current.enabled &&
+          cachedPick !== null &&
+          cachedPick.session === sessionRef.current &&
+          cachedPick.aids === aidsRef.current &&
+          cachedPick.cplane === cplaneRef.current &&
+          cachedPick.pane === down.pane &&
+          cachedPick.cameraKey === pickCameraKey(down.pane) &&
+          cachedPick.shiftKey === e.shiftKey &&
+          cachedPick.stepIndex === (sessionRef.current?.stepIndex ?? -1) &&
+          Math.hypot(e.clientX - cachedPick.clientX, e.clientY - cachedPick.clientY) <= 5;
+        const computed =
+          canReusePick && cachedPick
+            ? { point: cachedPick.point, snap: cachedPick.snap }
+            : computeInteractivePoint(e.clientX, e.clientY, down.pane, e.shiftKey, pencilClick,true);
+        const rimLookup=sketchPullRef.current?.rectangleRim;
+        if(pencilClick && rimLookup && !axisLock.current && !e.shiftKey && down.pane==="perspective" &&
+           layoutRef.current==="single" && !pencilReferenceClipped() && aidsRef.current.osnap) {
+          const camera=panesRef.current.get("perspective")?.camera;
+          const frame=wrap.getBoundingClientRect();
+          const rim=camera instanceof THREE.PerspectiveCamera ? pickRectanglePencilRim({camera,frame,
+            probe:frontRectangleRegionAt,rim:rimLookup,
+            competingCurve:p=>curveCoversRectangleRim(p,camera,frame.width,frame.height)},e.clientX,e.clientY,computed?.snap??null) : undefined;
+          const axis=computed?.pencilAxis,points=sessionRef.current?.pickedPoints,first=points?.[points.length-1];
+          if(rim&&(axis===undefined||!first||validAxisPreview(first,rim.point,axis))) {
+            const snap:SnapHit={point:rim.point,kind:"Near",pencilRim:rim};
+            setHoverSnap(snap);
+            setHoverScreen({x:e.clientX-frame.left,y:e.clientY-frame.top});
+            cb.onViewportPickPoint?.(rim.point,snap);
+            return;
+          }
+        }
+        if (computed) {
+          const lock = axisLock.current;
+          const axis = lock?.axis ?? computed.pencilAxis;
+          const points = (lock?.session ?? sessionRef.current)?.pickedPoints;
+          if (axis !== undefined && points?.length &&
+              !validAxisPreview(points[points.length - 1]!, computed.point, axis)) return;
+          const rect = wrap.getBoundingClientRect();
+          setHoverScreen({ x: e.clientX - rect.left, y: e.clientY - rect.top });
+          setHoverSnap(computed.snap);
+          cacheHoverPick(computed, e.clientX, e.clientY, down.pane,e.shiftKey);
+          const snap=computed.snap;
+          // Planar/other constraints can deliberately project the selected
+          // point elsewhere; that no longer authorizes a topological split.
+          const receiptMatches=snap?.pencilEdge?.point.every((n,i)=>n===computed.point[i]);
+          cb.onViewportPickPoint?.(computed.point,snap?.pencilEdge && !receiptMatches
+            ? {...snap,pencilEdge:undefined} : snap,undefined,pointFrame&&currentPointSession?{session:currentPointSession,frame:pointFrame,generation:down.interactionGeneration}:undefined);
+        }
+      }
+      return;
+    }
+    if (down.startedOnGumball) return;
+
+    if (down.appearanceSample) {
+      if (dist < 5 && cb.onSampleMeshAppearance === down.appearanceSample) {
+        const pick=contextHitAt(e.clientX,e.clientY,down.pane,true);
+        down.appearanceSample(pick.kind==="picked"&&pick.type==="mesh"?pick.id:null);
+      }
+      return;
+    }
+
+    const selectionKeys = {shiftKey:down.shiftKey,ctrlKey:down.selectionCtrlKey};
+
+    /* Ctrl+Shift+Left-Click: Rhino sub-object face selection (exact shortcut). */
+    if (((down as DownInfo).ctrlShift || nativeSubDRef.current.postSelect) && dist < 5) {
+      if(pickOwnedGeometry(e,down,"subObject"))return;
+      const sub = pickSubObjectAt(e.clientX, e.clientY, down.pane);
+      if (!sub && down.edgeRecords === recordsRef.current && cb.onSelectComponentEdges &&
+          !sessionRef.current && !nativeSubDRef.current.postSelect && nativeSubDRef.current.mode === "edge") {
+        const target = singlePhysicalEdge(e.clientX, e.clientY, down.pane, wrap);
+        if (target) cb.onSelectComponentEdges([target], []);
+        return;
+      }
+      cb.onSelectSubObject?.(sub, e.altKey, e.ctrlKey || e.metaKey);
+      return;
+    }
+
+    if (dist < 5) {
+      if(pickOwnedGeometry(e,down,"body"))return;
+      if(!sessionRef.current)groupClicks.record(down.interactionGeneration);
+      /* Left click pick: meshes AND curves; a closer curve hit wins.
+         Reuse the pointerdown pick only for a stationary click at the
+         exact same pixel with camera/records/locks/filter unchanged;
+         any doubt falls back to a fresh raycast at the up position. */
+      const reuse = down.pickReuse;
+      const canReuseDownPick =
+        !!reuse &&
+        e.clientX === down.startX &&
+        e.clientY === down.startY &&
+        reuse.records === recordsRef.current &&
+        reuse.pickCurves === pickCurvesRef.current &&
+        reuse.locked === lockedRef.current &&
+        reuse.lockedCurves === lockedCurveRef.current &&
+        reuse.filter === selectionFilterRef.current &&
+        reuse.renderToken === renderTokenRef.current &&
+        reuse.cameraKey === pickCameraKey(down.pane);
+      const pickedBoth = canReuseDownPick
+        ? {
+            meshId: down.startedOnMeshId,
+            curveId: down.startedOnCurveId,
+            meshDistance: down.pickedMeshDistance ?? Infinity,
+            curveDistance: down.pickedCurveDistance ?? Infinity,
+          }
+        : pickMeshAndCurveAt(e.clientX, e.clientY, down.pane);
+      const hitMeshOrCurve = !!(pickedBoth.meshId || pickedBoth.curveId);
+      const mode = selectionMode(selectionKeys, hitMeshOrCurve,down.interactionProfile);
+      if (!mode) return; // a modified miss must not clear the rest of the selection
+      if (hitMeshOrCurve) {
+        cb.onSelectLight?.(null);
+        cb.onSelectAnnotation?.(null);
+      }
+      // SketchUp Select replaces the whole ordinary selection, not just
+      // the clicked geometry type. Mixed groups already own both channels.
+      const replaceWhole = down.interactionProfile === "sketchup" && mode === "replace" &&
+        !down.sessionAtDown && !sessionRef.current;
+      if (
+        pickedBoth.curveId &&
+        (!pickedBoth.meshId || pickedBoth.curveDistance <= pickedBoth.meshDistance)
+      ) {
+        if (!cb.onPickMixedGroup?.(pickedBoth.curveId, mode)) {
+          if (replaceWhole) cb.onSelectMeshes?.([], "replace");
+          cb.onSelectCurves?.([pickedBoth.curveId], mode);
+        }
+      } else if (pickedBoth.meshId) {
+        if (!cb.onPickMixedGroup?.(pickedBoth.meshId, mode)) {
+          if (replaceWhole) cb.onSelectCurves?.([], "replace");
+          cb.onSelectMeshes?.([pickedBoth.meshId], mode);
+        }
+      } else {
+        /* Wave P-4H2: no mesh/curve hit -> try light / annotation gizmos. */
+        const aux = pickLightOrAnnotationAt(e.clientX, e.clientY, down.pane);
+        if (aux.lightId) {
+          cb.onSelectMeshes?.([], "replace");
+          cb.onSelectCurves?.([], "replace");
+          cb.onSelectAnnotation?.(null);
+          cb.onSelectLight?.(aux.lightId);
+        } else if (aux.annotationId) {
+          cb.onSelectMeshes?.([], "replace");
+          cb.onSelectCurves?.([], "replace");
+          cb.onSelectLight?.(null);
+          cb.onSelectAnnotation?.(aux.annotationId);
+        } else {
+          cb.onSelectMeshes?.([], "replace");
+          cb.onSelectCurves?.([], "replace");
+          cb.onSelectLight?.(null);
+          cb.onSelectAnnotation?.(null);
+        }
+      }
+      return;
+    }
+
+    publishMarqueeSelection(down,e,{
+      rect:()=>wrap.getBoundingClientRect(), currentEdgeRecords:recordsRef.current,
+      componentEligible:!sessionRef.current&&!nativeSubDRef.current.postSelect&&
+        nativeSubDRef.current.mode!=="face"&&nativeSubDRef.current.mode!=="vertex",
+      pickComponentEdges, computeMarqueeSelection, computeMarqueeCurveSelection,
+      computeExactMarqueeSelection:(area,preset)=>{
+        const binding=exactBinding.current,pane=panesRef.current.get(preset),display=kernelDisplayRef.current;
+        if(!binding||binding.view!==down.exactViewAtDown||!pane||!display)return {bodies:[],curves:[]};
+        const {w,h}=containerSize(),filter=selectionFilterRef.current;
+        const bodyBlocked=new Set([...exactUi.current.hiddenMeshIds,...lockedRef.current]);
+        const curveBlocked=new Set([...exactUi.current.hiddenCurveIds,...lockedCurveRef.current]);
+        return display.computeExactMarqueeSelection(binding,area,pane.camera,paneRectForPreset(preset,w,h),
+          id=>passesSelectionFilter("surface",filter)&&!bodyBlocked.has(id),id=>passesSelectionFilter("curve",filter)&&!curveBlocked.has(id));
+      },
+      onExactMarquee:exactUi.current.onExactMarquee,
+      onEdges:cb.onSelectComponentEdges,onMeshes:cb.onSelectMeshes,onCurves:cb.onSelectCurves,
+    });
+  };
+
+  const onUp = (e: PointerEvent) => endPointer(e, false);
+  const onCancel = (e: PointerEvent) => endPointer(e, true);
+  return {
+    onUp, onCancel,
+  };
+}

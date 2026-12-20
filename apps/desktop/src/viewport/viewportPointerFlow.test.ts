@@ -1,0 +1,186 @@
+import * as THREE from "three";
+import { OrbitControls } from "three/examples/jsm/controls/OrbitControls.js";
+import { afterEach, expect, it, vi } from "vitest";
+import { bindKernelViewportV2 } from "../app/kernelViewportV2";
+import { projectKernelReadReplyV2 } from "../app/kernelReadProjectionV2";
+import { setViewportInteractionProfile } from "../rhino/interactionPreference";
+import { KernelReadDisplay, type KernelViewportV2Binding } from "./kernelReadDisplay";
+import { PointerOwner } from "./pointerOwner";
+import { bindViewportPointerFlow } from "./useViewportPointerFlow";
+import type { DownInfo, PointerFlowHost } from "./viewportPointerPorts";
+
+const ref = <T>(current: T) => ({current});
+const bound: (() => void)[] = [];
+afterEach(() => {
+  while (bound.length) bound.pop()!();
+  setViewportInteractionProfile("rhino");
+  vi.unstubAllGlobals();
+});
+
+/** Exercise the real native listener installation and event phases without a WebGL context.
+ * Pointer-up bubbles to the window with the originating canvas as its target. */
+function fixture() {
+  const events = Object.assign(new EventTarget(), { navigator: {platform:"Win32"}, clearTimeout });
+  const element = Object.assign(new EventTarget(), {
+    getBoundingClientRect: () => ({left:0, top:0, right:1000, bottom:1000, width:1000, height:1000}), focus: vi.fn(),
+  });
+  const wrap = element as unknown as HTMLDivElement;
+  vi.stubGlobal("window", events);
+  const camera = new THREE.OrthographicCamera(-1,1,1,-1,.1,20);
+  camera.position.z=8; camera.updateProjectionMatrix(); camera.updateMatrixWorld();
+  const controls = new OrbitControls(camera);
+  const pane = { preset: "top" as const, camera, controls, target: new THREE.Vector3(), viewHeight:2 };
+  const display = new KernelReadDisplay();
+  const callbacks = {
+    onViewportHoverPoint:vi.fn(), onSelectMeshes:vi.fn(), onSelectCurves:vi.fn(), onOpenViewportMenu:vi.fn(), onRepeatLastCommand:vi.fn(),
+  };
+  const empty = {meshId:null, curveId:null, meshDistance:Infinity, curveDistance:Infinity};
+  const pickMeshAndCurveAt = vi.fn<PointerFlowHost["pickMeshAndCurveAt"]>(()=>empty);
+  const exactBinding = ref<KernelViewportV2Binding | undefined>(undefined);
+  const onExactMarquee = vi.fn();
+  const sessionRef: PointerFlowHost["sessionRef"] = ref(null);
+  const host = {
+    canvasWrapRef:ref(wrap), activePaneRef:ref("top" as const), paneAtClient:()=>"top" as const,
+    panesRef:ref(new Map([["top" as const,pane]])), rendererRef:ref({domElement:wrap}),
+    paneRectForPreset:()=>({left:0,top:0,width:1000,height:1000}), containerSize:()=>({w:1000,h:1000}),
+    pointerOwner:new PointerOwner(),downInfoRef:ref<DownInfo | null>(null),ctrlDollyRef:ref(null),
+    layoutRef:ref("single" as const),CAD_DISPLAY_PILOT:false,sessionRef,setActivePanePreset:vi.fn(),
+    gumballRef:ref(null),gumballDraggingRef:ref(false),gumballCopyRef:ref(false),setGumballCopy:vi.fn(),
+    ctrlKeyHeldRef:ref(false),altKeyHeldRef:ref(false),latchFaceCopy:()=>false,subObjectDragRef:ref({}),
+    updateControlsEnabled:vi.fn(),pointsOnRef:ref(false),nativeSubDRef:ref({mode:"auto",postSelect:null}),
+    callbacksRef:ref(callbacks),recordsRef:ref([]),pickCurvesRef:ref([]),lockedRef:ref<string[]>([]),lockedCurveRef:ref<string[]>([]),
+    selectionFilterRef:ref(undefined),renderTokenRef:ref({}),pickCameraKey:vi.fn(()=>"camera:1"),
+    pickMeshAndCurveAt,pickLightOrAnnotationAt:vi.fn(()=>({lightId:null,annotationId:null})),
+    exactBinding,kernelBinding:ref(undefined),kernelDisplayRef:ref(display),previewGroupRef:ref(null),
+    packedProofScope:ref({enabled:false}),exactUi:ref({onExactMarquee,hiddenMeshIds:[],hiddenCurveIds:[]}),
+    passesSelectionFilter:()=>true,gripDragRef:ref(null),finishGripDrag:vi.fn(),setMarquee:vi.fn(),
+    cancelGumballNumericInput:vi.fn(),canPaintOnlyMarquee:()=>false,isDomOnlyMarqueeMove:()=>false,
+    lastHoverPickRef:ref(null),setHoverSnap:vi.fn(),setHoverScreen:vi.fn(),orbitingRef:ref(false),
+    axisLock:ref(null), referenceScope:()=>undefined, setReferenceCue:vi.fn(),setInferredAxis:vi.fn(),
+    smartTrack:{clearTracking:vi.fn()}, hoverGripMeshRef:ref(null),
+    computeInteractivePoint:vi.fn(()=>({point:[.2,0,0] as [number,number,number],snap:null})),cacheHoverPick:vi.fn(),
+    clearPickMarker:vi.fn(),computeMarqueeSelection:()=>[], computeMarqueeCurveSelection:()=>[],
+    modelRayAt:(x:number,y:number)=>{
+      const ray=new THREE.Raycaster();
+      ray.setFromCamera(new THREE.Vector2(x/500-1,1-y/500),camera);
+      return ray;
+    },
+  };
+  // The DOM/WebGL/test-model edges above expose only what these actual gestures consume.
+  const unbind = bindViewportPointerFlow(host as unknown as PointerFlowHost, wrap);
+  let mounted = true;
+  const detach = () => { if (mounted) { unbind(); mounted=false; } };
+  bound.push(()=>{detach();display.dispose();});
+  function event(type:string, input:Partial<PointerEvent> = {}) {
+    const e=new Event(type,{cancelable:true});
+    const data={clientX:600,clientY:500,button:0,buttons:type==="pointerup"?0:1,pointerId:1,
+      shiftKey:false,ctrlKey:false,altKey:false,metaKey:false,...input};
+    for(const [k,v] of Object.entries(data))Object.defineProperty(e,k,{value:v});
+    // Node EventTarget has no DOM tree; feed the original dispatch target to its window listeners.
+    Object.defineProperty(e,"target",{value:wrap});
+    (["pointerdown","pointerleave","wheel"].includes(type)?element:events).dispatchEvent(e);
+    return e;
+  }
+  return {host,callbacks,exactBinding,display,event,events,detach,onExactMarquee};
+}
+
+function exactLine(f: ReturnType<typeof fixture>, offset=0) {
+  const lease={documentId:"pointer-doc",revision:2};
+  const placement={origin:{x:offset,y:0,z:0},x_axis:{x:1,y:0,z:0},y_axis:{x:0,y:1,z:0},normal:{x:0,y:0,z:1}};
+  const view=projectKernelReadReplyV2({protocolVersion:2,ok:true,...lease,result:{
+    op:"read",undoDepth:0,redoDepth:0,views:[{entityId:"authored",display:{
+      kind:"curve",status:"ready",representation:"line",placement,positions:[[0,0,0],[.5,0,0]],
+    }}],
+  }},lease)!;
+  const readLease=()=>lease, picked=vi.fn(), body=vi.fn();
+  f.exactBinding.current={...bindKernelViewportV2(view,readLease),picked:body,curve:{readLease,picked}};
+  f.display.sync(undefined,view);
+  return {view,picked,body,readLease};
+}
+
+it("delivers a real minted curve receipt, not a body, only under the pressed camera and document",()=>{
+  const f=fixture(), line=exactLine(f);
+  f.event("pointerdown");f.event("pointerup");
+  expect(line.picked).toHaveBeenCalledTimes(1);
+  expect(f.display.ownsExactCurvePickV2(line.view,line.readLease,line.picked.mock.calls[0]![0])).toBe(true);
+  expect(line.body).not.toHaveBeenCalled();
+  expect(f.callbacks.onSelectMeshes).not.toHaveBeenCalled();
+  f.event("pointerdown");f.host.pickCameraKey.mockReturnValue("camera:2");f.event("pointerup");
+  expect(line.picked).toHaveBeenCalledTimes(1);
+  f.event("pointerdown"); const newer=exactLine(f); f.event("pointerup");
+  expect(newer.picked).not.toHaveBeenCalled();
+});
+
+it("reuses a stationary down pick, recomputes after a lock change, and preserves a modified blank",()=>{
+  const f=fixture(), pick=f.host.pickMeshAndCurveAt;
+  pick.mockReturnValueOnce({meshId:"first",curveId:null,meshDistance:1,curveDistance:Infinity});
+  f.event("pointerdown"); f.event("pointerup");
+  expect(pick).toHaveBeenCalledTimes(1);
+  expect(f.callbacks.onSelectMeshes).toHaveBeenLastCalledWith(["first"],"replace");
+  f.event("pointerdown"); f.host.lockedRef.current=["first"]; f.event("pointerup");
+  expect(pick).toHaveBeenCalledTimes(3);
+  f.callbacks.onSelectMeshes.mockClear(); f.callbacks.onSelectCurves.mockClear();
+  for(const keys of [{shiftKey:true},{ctrlKey:true}]){
+    f.event("pointerdown",keys); f.event("pointerup",keys);
+  }
+  expect(f.callbacks.onSelectMeshes).not.toHaveBeenCalled();
+  expect(f.callbacks.onSelectCurves).not.toHaveBeenCalled();
+});
+
+it("a moved-then-returned right drag never opens a menu or picks; a stationary hold does",()=>{
+  const f=fixture(), press={button:2,buttons:2,timeStamp:100};
+  f.event("pointerdown",press);f.event("pointermove",{...press,clientX:610});f.event("pointerup",{...press,timeStamp:999});
+  expect(f.callbacks.onOpenViewportMenu).not.toHaveBeenCalled();
+  expect(f.callbacks.onRepeatLastCommand).not.toHaveBeenCalled();
+  expect(f.host.pickMeshAndCurveAt).not.toHaveBeenCalled();
+  f.event("pointerdown",press);f.event("pointerup",{...press,timeStamp:999});
+  expect(f.callbacks.onOpenViewportMenu).toHaveBeenCalledTimes(1);
+});
+
+it("ignores foreign releases; cancellation, profile changes and unmount retire the owner",()=>{
+  const f=fixture(), down=()=>f.event("pointerdown");
+  down();f.event("pointerup",{pointerId:2});expect(f.host.pointerOwner.owns("canvas",1)).toBe(true);
+  f.event("pointercancel");expect(f.host.pointerOwner.mode).toBe("idle");
+  down();setViewportInteractionProfile("sketchup");f.event("pointerup");
+  expect(f.callbacks.onSelectMeshes).not.toHaveBeenCalled();
+  down();f.detach();f.event("pointerup");down();
+  expect(f.host.pointerOwner.mode).toBe("idle");
+  expect(f.callbacks.onSelectCurves).not.toHaveBeenCalled();
+});
+
+it("real window Alt key latches Copy only for a dragging Gumball and releases held state",()=>{
+  const f=fixture(); const key=(type:string)=>f.events.dispatchEvent(Object.assign(new Event(type,{cancelable:true}),{key:"Alt"}));
+  key("keydown");expect(f.host.altKeyHeldRef.current).toBe(true);expect(f.host.setGumballCopy).not.toHaveBeenCalled();
+  key("keyup");f.host.gumballDraggingRef.current=true;
+  expect(key("keydown")).toBe(false);expect(f.host.setGumballCopy).toHaveBeenCalledWith(true);
+  key("keyup");expect(f.host.altKeyHeldRef.current).toBe(false);
+});
+
+it("keeps world-placement and direction for exact curve Window versus Crossing",()=>{
+  const f=fixture(); exactLine(f,.3); // world x=.3… .8 projects to pixels 650…900
+  const drag=(from:number,to:number)=>{
+    f.onExactMarquee.mockClear();
+    f.event("pointerdown",{clientX:from,clientY:485}); f.event("pointermove",{clientX:to,clientY:520});
+    f.event("pointerup",{clientX:to,clientY:520});
+    return f.onExactMarquee.mock.lastCall?.[0]?.curves.map((pick:{entityId:string})=>pick.entityId);
+  };
+  expect(drag(700,800)).toBeUndefined();expect(f.callbacks.onSelectMeshes).toHaveBeenCalledWith([],"replace");expect(drag(800,700)).toEqual(["authored"]);expect(drag(640,910)).toEqual(["authored"]);
+});
+
+
+it("coalesces wheel hover and discards a scheduled refresh when the document session changes",()=>{
+  const f=fixture(), frames=new Map<number,FrameRequestCallback>();
+  let frameId=0;
+  vi.stubGlobal("requestAnimationFrame",(cb:FrameRequestCallback)=>{frames.set(++frameId,cb);return frameId;});
+  vi.stubGlobal("cancelAnimationFrame",(id:number)=>frames.delete(id));
+  const session={commandName:"Line",options:{}} as NonNullable<PointerFlowHost["sessionRef"]["current"]>;
+  f.host.sessionRef.current=session;
+  f.event("wheel"); f.event("wheel"); expect(frames.size).toBe(1);
+  const run=()=>{const scheduled=[...frames.values()];frames.clear();for(const cb of scheduled)cb(16);};
+  f.host.sessionRef.current={...session}; run();
+  expect(f.host.computeInteractivePoint).not.toHaveBeenCalled();
+  f.event("wheel");run();expect(f.host.callbacksRef.current.onViewportHoverPoint).toHaveBeenCalledWith([.2,0,0],null);
+  f.event("wheel");f.event("pointerleave");run();
+  expect(f.host.computeInteractivePoint).toHaveBeenCalledTimes(1);
+  expect(f.host.setHoverSnap).toHaveBeenLastCalledWith(null);
+});
