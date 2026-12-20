@@ -83,6 +83,8 @@ export interface ArchInspectorProps {
   selectedGroup?: { name: string; memberCount: number } | null;
   /** Currently selected Block summary (optional; null/undefined hides the card). */
   selectedBlock?: { name: string; instanceId: string; instanceCount: number; memberCount: number } | null;
+  /** Exact Rust B-Rep v2 selection. IDs only until mass properties are exposed. */
+  exactV2Selection?: { bodyId: string; kind: "face" | "edge"; id: string } | null;
   /** Active Group/Block edit context (optional; shows the edit banner). */
   groupEditCtx?:
     | { kind: "group"; name: string; memberIds: string[] }
@@ -386,7 +388,7 @@ export default function ArchInspector(props: ArchInspectorProps) {
     onUpdateArchProps, onUpdateMeshPbr, onRenameMesh, onResizeMesh, onAssignLayer,
     onSubObjectPushPull, onSubObjectInset, onSubObjectDelete,
     onClearSubObject, onRunCommand, language,
-    selectedGroup, selectedBlock, groupEditCtx, onEnterGroupEdit, onExitGroupEdit,
+    selectedGroup, selectedBlock, exactV2Selection, groupEditCtx, onEnterGroupEdit, onExitGroupEdit,
   } = props;
   const lang: AppLanguage = language === "zh-CN" ? "zh-CN" : "en";
   const tr = (key: string, fallback?: string): string => t(lang, key, fallback);
@@ -631,6 +633,21 @@ export default function ArchInspector(props: ArchInspectorProps) {
       )}
 
       {/* ------------------------- Sub-object card ------------------------- */}
+      {exactV2Selection && (
+        <section style={S.subCard} aria-label="Exact v2 selection" data-testid="exact-v2-selection-card">
+          <div style={{ display: "flex", alignItems: "center", gap: "6px", marginBottom: "8px" }}>
+            <Crosshair size={15} style={{ color: "#ffd43b" }} />
+            <strong style={{ color: "#ffe27a", fontSize: "13px" }}>
+              Exact v2 · {exactV2Selection.kind === "face" ? "Face" : "Edge"}
+            </strong>
+          </div>
+          <div style={S.statRow}><span style={{ color: "#8fa0b5" }}>Body</span><code>{exactV2Selection.bodyId}</code></div>
+          <div style={S.statRow}><span style={{ color: "#8fa0b5" }}>{exactV2Selection.kind === "face" ? "Face ID" : "Edge ID"}</span><code>{exactV2Selection.id}</code></div>
+          <div style={{ color: "#8fa0b5", fontSize: "11px", marginTop: "6px" }}>
+            Exact kernel selection; mass properties will appear once certified by Rust.
+          </div>
+        </section>
+      )}
       {subObject && (
         <section style={S.subCard} aria-label={tr("arch.subObject", "Sub-object selection")}>
           <div style={{ display: "flex", alignItems: "center", gap: "6px", marginBottom: "8px" }}>

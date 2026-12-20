@@ -10799,6 +10799,7 @@ export default function App() {
                   onRunCommand={runCommand}
                   selectedGroup={selectedGroupForInspector}
                   selectedBlock={selectedBlockForInspector}
+                  exactV2Selection={selectionV2State?.pick ?? null}
                   groupEditCtx={groupEditCtx}
                   onEnterGroupEdit={handleEnterGroupEditFromInspector}
                   onExitGroupEdit={handleExitGroupEdit}
