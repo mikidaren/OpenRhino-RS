@@ -146,6 +146,12 @@ export function createParsedCommandDispatcher(domains: DomainRoutes, extensions:
     const startChainCommandResult = startChainCommandStep({ parsed, name });
     if (!startChainCommandResult) return;
     const { pendingKind } = startChainCommandResult;
+    // Clearing a legacy selection has no geometry or extension owner. Finish it in this turn:
+    // a late clear after a newer creating command would put the wrong operation on top of Undo.
+    if (name === "SelNone") {
+      const cleared = selectionCommand({ name });
+      if (cleared !== NEXT_COMMAND) return cleared;
+    }
     {
       const response = extrudeSurfaceCommand({ ownsAiSession, parsed, spec, name, clearCommandFace, capturePackValidity, pendingKind });
       if (response !== NEXT_COMMAND) return response;
