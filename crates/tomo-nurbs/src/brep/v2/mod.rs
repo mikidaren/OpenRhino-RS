@@ -20,6 +20,9 @@ pub mod sweep_extrude;
 pub mod validate;
 
 pub mod measure;
+pub mod projection;
+pub mod projection_hlr;
+pub mod projection_cylinder;
 pub mod tessellate;
 
 pub mod migrate;

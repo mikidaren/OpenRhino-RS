@@ -15,3 +15,6 @@ pub mod curved_opening;
 
 pub mod mixed_ssi;
 pub mod mixed_trim;
+
+#[cfg(test)]
+mod floor_doorway_workflow_tests;

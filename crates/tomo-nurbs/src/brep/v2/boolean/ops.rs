@@ -781,11 +781,158 @@ fn finish_arranged(
     )
 }
 
+/// A selected *physical* cut can cross an exact common exterior support.
+/// For convex stock A and cutter B, let H be one half-space common to both
+/// operands. Moving only the cutter's H outward gives H' ⊃ H, and
+/// A ∩ B' = A ∩ B because A already satisfies H. The auxiliary extension
+/// only lets the existing transverse arrangement establish the real seam;
+/// it is not a nudge or an alternate shape generator.
+fn difference_at_redundant_support(
+    stock: &BrepBodyV2,
+    cutter: &BrepBodyV2,
+    stock_proof: &CertifiedSolid,
+    cutter_proof: &CertifiedSolid,
+    tolerance: f64,
+) -> R<Option<BooleanResultV2>> {
+    let mut shared = None;
+    for tool_face in &cutter.faces {
+        let outward = outward_support(cutter, &tool_face.id)?;
+        for host_face in &stock.faces {
+            // Discovery is not permission to classify an approximate contact.
+            // The exact dyadic support comparison needs equal offsets and
+            // parallel, same-oriented covectors, not a distance band.
+            if stock_proof
+                .matches_outward_planar_support(&host_face.id, outward)
+                .unwrap_or(false)
+            {
+                if shared.replace((&tool_face.id, outward)).is_some() {
+                    return Err(unsupported(
+                        "exact coincident difference requires a single redundant cutter support",
+                    ));
+                }
+            }
+        }
+    }
+    let Some((support, original)) = shared else {
+        return Ok(None);
+    };
+    if !cutter_proof.matches_outward_planar_support(support, original)? {
+        return Err(unsupported(
+            "cutter chart does not prove the common half-space",
+        ));
+    }
+    // Pick a real extension scale from the exact input stock/cutter frame.
+    // On a straight prism this makes the former endpoint the midpoint, so
+    // ordinary binary64 rails need no 1/3-like reparameterization. This value
+    // is only a candidate distance; all geometry and half-spaces are
+    // independently recertified below.
+    let depth = cutter
+        .vertices
+        .iter()
+        .map(|v| (original.origin - v.position).dot(original.normal))
+        .fold(0_f64, f64::max);
+    if !depth.is_finite() || depth <= tolerance {
+        return Err(unsupported(
+            "redundant cutter support has no admissible extension",
+        ));
+    }
+    let extended = edit::offset_face(cutter, support, depth, tolerance)?.body;
+    if extended.placement != cutter.placement || keys(&extended) != keys(cutter) {
+        return Err(unsupported(
+            "auxiliary cutter must retain its placement and every authored topology key",
+        ));
+    }
+    let extended_proof = certify(&extended, tolerance)?;
+    let moved = outward_support(&extended, support)?;
+    if moved.normal != original.normal
+        || !extended_proof.matches_outward_planar_support(support, moved)?
+        || extended_proof.classify_face_local(support, original.origin)? != PointLocation::Inside
+    {
+        return Err(unsupported(
+            "extended support does not strictly contain the original half-space",
+        ));
+    }
+    for face in &cutter.faces {
+        if &face.id == support {
+            continue;
+        }
+        let old = outward_support(cutter, &face.id)?;
+        if !cutter_proof.matches_outward_planar_support(&face.id, old)?
+            || !extended_proof.matches_outward_planar_support(&face.id, old)?
+        {
+            return Err(unsupported(
+                "an independent cutter half-space changed during exact extension",
+            ));
+        }
+    }
+    for vertex in &stock.vertices {
+        if extended_proof.classify_face_local(support, vertex.position)? != PointLocation::Inside {
+            return Err(unsupported(
+                "the auxiliary support was not strictly separated from the stock",
+            ));
+        }
+    }
+    arranged_planar_boolean(
+        stock,
+        &extended,
+        BooleanOpV2::Difference,
+        tolerance,
+        Some((cutter, support)),
+    )
+    .map(Some)
+}
+
+fn retain_real_tool_sources(
+    stitched: &mut StitchedShell,
+    original: &BrepBodyV2,
+    working: &BrepBodyV2,
+    extended_face: &FaceId,
+) {
+    // Same-kind ancestry must refer to authored geometry, not auxiliary
+    // vertices/trims/rails beyond the original cutter. Unshifted faces
+    // retain their support ancestry, including real jambs and soffits.
+    // An affected source rail that happens to meet the new seam is not
+    // claimed as a preserved edge without its own interval proof.
+    let edges: BTreeSet<_> = original
+        .edges
+        .iter()
+        .filter(|e| working.edges.contains(e))
+        .map(|e| &e.id)
+        .collect();
+    let uses: BTreeSet<_> = original
+        .coedges
+        .iter()
+        .filter(|c| edges.contains(&c.edge) && working.coedges.contains(c))
+        .map(|c| &c.id)
+        .collect();
+    for l in &mut stitched.lineage {
+        l.sources.retain(|r| {
+            r.body != original.id
+                || match &r.entity {
+                    TopologyId::Face(id) => id != extended_face,
+                    TopologyId::Edge(id) => edges.contains(id),
+                    TopologyId::Coedge(id) => uses.contains(id),
+                    TopologyId::Vertex(id) => original
+                        .vertices
+                        .iter()
+                        .any(|v| &v.id == id && working.vertices.contains(v)),
+                    TopologyId::Loop(id) => original.loops.iter().any(|l| {
+                        &l.id == id
+                            && working.loops.contains(l)
+                            && l.coedges.iter().all(|c| uses.contains(c))
+                    }),
+                    _ => false,
+                }
+        });
+    }
+}
+
 fn arranged_planar_boolean(
     left: &BrepBodyV2,
     right: &BrepBodyV2,
     operation: BooleanOpV2,
     tolerance: f64,
+    original_tool: Option<(&BrepBodyV2, &FaceId)>,
 ) -> R<BooleanResultV2> {
     // Canonical identity for newly stitched commutative operations. The
     // existing single-cut identity fast path retains its source convention.
@@ -834,7 +981,14 @@ fn arranged_planar_boolean(
     // U/D may be genuinely nonconvex. The exact selected convex patches
     // and paired signed rails certify the partition; finish additionally
     // applies native embedded-closed planar shell validation.
-    finish_arranged(left, right, operation, assembled.stitched, tolerance)
+    let mut stitched = assembled.stitched;
+    let lineage_right = if let Some((tool, extended_face)) = original_tool {
+        retain_real_tool_sources(&mut stitched, tool, right, extended_face);
+        tool
+    } else {
+        right
+    };
+    finish_arranged(left, lineage_right, operation, stitched, tolerance)
 }
 
 // This only selects a candidate wall; the solid classifier still proves
@@ -1037,7 +1191,7 @@ fn cylinder_single_cut(
 /// opposing support contains the complete source hull. An axial circle
 /// in one certified finite convex planar tool also supports cylinder
 /// Intersection and cylinder-minus-tool Difference. Tangencies, support
-/// coincidence and unresolved arrangements are refused. Transverse planar
+/// uncertified coincidence and unresolved arrangements are refused. Transverse planar
 /// U/I/D additionally require a complete exact closed face partition.
 pub fn boolean_op(
     left: &BrepBodyV2,
@@ -1112,14 +1266,24 @@ pub fn boolean_op(
         (Difference, Relation::SingleCut(f), _) => {
             single_cut(left, right, &b, &f, false, tolerance)
         }
-        _ => arranged_planar_boolean(left, right, operation, tolerance).map_err(
-            |error| match error {
+        _ => {
+            let result = match arranged_planar_boolean(left, right, operation, tolerance, None) {
+                Err(error @ BrepV2Error::UnsupportedGeometry { .. }) if operation == Difference => {
+                    match difference_at_redundant_support(left, right, &a, &b, tolerance) {
+                        Ok(Some(out)) => Ok(out),
+                        Ok(None) => Err(error),
+                        Err(proof_error) => Err(proof_error),
+                    }
+                }
+                other => other,
+            };
+            result.map_err(|error| match error {
                 BrepV2Error::UnsupportedGeometry { operation, reason } if operation != OP => {
                     unsupported(&format!("{operation}: {reason}"))
                 }
                 other => other,
-            },
-        ),
+            })
+        }
     }
 }
 

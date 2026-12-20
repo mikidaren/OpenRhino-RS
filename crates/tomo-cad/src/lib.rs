@@ -748,3 +748,6 @@ mod tests {
         assert!(close(text.height, 0.5));
     }
 }
+
+/// Native vector exchange for exact B-Rep drawings.
+pub mod exact_drafting_export;

@@ -465,6 +465,97 @@ struct Hit {
     uv: Uv,
     vertex: TrimVertex,
 }
+// Test (out - lo) / (hi - lo) = (at - from) / (to - from)
+// without forming either ratio in binary64. The same two-term differences
+// and error-free product expansions as exact_cross certify the identity.
+// Only the *stored* UV/master/section parameters must be representable, not
+// the transient fraction along an already shortened segment.
+fn fraction_eq(out: f64, lo: f64, hi: f64, at: f64, from: f64, to: f64) -> bool {
+    [out, lo, hi, at, from, to].into_iter().all(bounded)
+        && exact_cross(
+            [two_sum(out, -lo), two_sum(at, -from)],
+            [two_sum(hi, -lo), two_sum(to, -from)],
+        ) == Ordering::Equal
+}
+
+fn exact_fraction_value(from: f64, to: f64, at: f64, lo: f64, hi: f64) -> Option<f64> {
+    if from == to || ![from, to, at, lo, hi].into_iter().all(bounded) {
+        return None;
+    }
+    if at == from {
+        return Some(lo);
+    }
+    if at == to {
+        return Some(hi);
+    }
+    // Estimate from both ends to avoid losing the candidate to cancellation.
+    // Neighbors are only candidates. Exact cross multiplication alone
+    // admits the value; for example a nonrepresentable result of 1/3 fails.
+    let span = to - from;
+    let estimates = [
+        lerp(lo, hi, (at - from) / span),
+        lerp(hi, lo, (to - at) / span),
+    ];
+    estimates
+        .into_iter()
+        .flat_map(|x| [x, x.next_down(), x.next_up()])
+        .find(|&out| fraction_eq(out, lo, hi, at, from, to))
+}
+
+fn rational_local_hit(
+    c: &TrimUse,
+    line: &PlanarLineTrace,
+    master: LineMaster,
+    index: usize,
+    estimate: f64,
+) -> Option<Hit> {
+    let (a, z, domain) = c.uv();
+    let k = usize::from((z[1] - a[1]).abs() > (z[0] - a[0]).abs());
+    if a[k] == z[k] {
+        return None;
+    }
+    for ssi_t in [estimate, estimate.next_down(), estimate.next_up()] {
+        if !bounded(ssi_t) {
+            continue;
+        }
+        let uv = [0, 1].map(|i| line.uv_direction[i].mul_add(ssi_t, line.uv_origin[i]));
+        let q = uv[k];
+        if !bounded2(uv)
+            || !(a[k].min(z[k]) < q && q < a[k].max(z[k]))
+            || !(0..2).all(|i| {
+                affine_eq(uv[i], line.uv_origin[i], line.uv_direction[i], ssi_t, false)
+                    && fraction_eq(uv[i], a[i], z[i], q, a[k], z[k])
+            })
+        {
+            continue;
+        }
+        let (Some(master_t), Some(uv_t)) = (
+            exact_fraction_value(a[k], z[k], q, c.interval.start, c.interval.end),
+            exact_fraction_value(a[k], z[k], q, domain.min, domain.max),
+        ) else {
+            continue;
+        };
+        let r = master.point(ssi_t);
+        if master.exact_at(ssi_t, r) && c.master.exact_at(master_t, r) {
+            return Some(Hit {
+                index,
+                master_t,
+                uv_t,
+                ssi_t,
+                uv,
+                vertex: TrimVertex {
+                    point: r,
+                    origin: VertexOrigin::OnRail {
+                        rail: c.rail.clone(),
+                        parameter: master_t,
+                    },
+                },
+            });
+        }
+    }
+    None
+}
+
 fn hit(line: &PlanarLineTrace, c: &TrimUse, index: usize) -> R<Hit> {
     let (a, z, domain) = c.uv();
     let dv = sub(z, a);
@@ -521,9 +612,8 @@ fn hit(line: &PlanarLineTrace, c: &TrimUse, index: usize) -> R<Hit> {
             }
         }
     }
-    Err(unresolved(
-        "boundary hit has no exact shared master and UV parameters",
-    ))
+    rational_local_hit(c, line, master, index, t0)
+        .ok_or_else(|| unresolved("boundary hit has no exact shared master and UV parameters"))
 }
 
 fn shortened(c: &TrimUse, h: &Hit, head: bool) -> TrimUse {
@@ -609,9 +699,14 @@ pub fn restrict_authored_parameter_trim(
                 {
                     Ok(uv)
                 } else {
-                    Err(unresolved(
-                        "line subinterval has no exact authored UV restriction",
-                    ))
+                    let [Some(u), Some(v)] = [0, 1]
+                        .map(|i| exact_fraction_value(domain.min, domain.max, t, start[i], end[i]))
+                    else {
+                        return Err(unresolved(
+                            "line subinterval has no exact authored UV restriction",
+                        ));
+                    };
+                    Ok([u, v])
                 }
             };
             Ok(PCurve2D::Line {
@@ -747,6 +842,10 @@ pub fn split_convex_planar_fragment(
 #[cfg(test)]
 #[path = "trim_split_tests.rs"]
 mod tests;
+
+#[cfg(test)]
+#[path = "trim_split_rational_local_tests.rs"]
+mod rational_local_tests;
 
 /// Exact freeform trim transfer over certified NURBS sections, independent of
 /// the straight-line convex polygon partitioner above.
