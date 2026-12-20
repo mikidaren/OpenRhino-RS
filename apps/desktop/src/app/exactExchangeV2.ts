@@ -1,3 +1,5 @@
+import {nativePickerV2,saveToPickedExportV2,type SaveReceiptV2} from "./saveExactExchangeV2";
+import type {AppLanguage} from "../i18n";
 import type { KernelSessionV2TransportReceipt } from "../api/kernelSessionV2";
 
 export type ExactExportOptionsV2 =
@@ -14,7 +16,7 @@ type Scope = {
   current():Readonly<{documentId:string;revision:number}>|null|undefined;
 };
 type Save = (name:string, bytes:Uint8Array, mime:string)=>void;
-type Result = Readonly<{ok:true;filename:string}|{ok:false;code:string;message:string}>;
+type Result = Readonly<SaveReceiptV2>;
 const mime = {"3dm":"application/octet-stream",svg:"image/svg+xml",dxf:"application/dxf"} as const;
 const MAX_BYTES=32*1024*1024;
 const fail = (code:string,message:string):Result=>({ok:false,code,message});
@@ -61,7 +63,7 @@ function decodeBytes(data:unknown,options:ExactExportOptionsV2):Uint8Array|undef
 /** Export only an immutable, live exact document. No mesh fallback, checkpoint
  * re-import, authoring transaction, or fabricated document metadata. */
 export async function exportExactExchangeV2(
-  operation:Scope,options:ExactExportOptionsV2,projectName:string,save:Save=download,
+  operation:Scope,options:ExactExportOptionsV2,projectName:string,saveOrLanguage:Save|AppLanguage="en",
 ):Promise<Result> {
   const owner=operation.active(),lease=operation.current();
   if(!owner||!lease||owner.documentId!==lease.documentId||!owner.controller.canSave())
@@ -86,7 +88,10 @@ export async function exportExactExchangeV2(
   if(!bytes)return invalidFile();
   if(!current())return stale();
   const name=filename(projectName,options.format);
+  const save=typeof saveOrLanguage==="function"?saveOrLanguage:download;
+  const picker=typeof saveOrLanguage==="string"?nativePickerV2(name,mime[options.format],saveOrLanguage):undefined;
+  if(picker)return saveToPickedExportV2(picker,name,mime[options.format],bytes,current);
   try {save(name,bytes,mime[options.format]);}
   catch {return fail("saveUnavailable","The file was generated, but the download could not be started.");}
-  return {ok:true,filename:name};
+  return {ok:true,filename:name,delivery:"downloadRequested"};
 }

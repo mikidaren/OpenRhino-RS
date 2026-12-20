@@ -23,7 +23,7 @@ describe("exact export download boundary",()=>{
   it.each(options)("delivers the matching $format kernel bytes from the pinned document",async(opt)=>{
     const bytes=fixture(opt.format),{send,scope,save}=setup(packet(opt.format,bytes));
     const result=await exportExactExchangeV2(scope,opt,"temporary/project",save);
-    expect(result).toEqual({ok:true,filename:"project."+opt.format});
+    expect(result).toEqual({ok:true,filename:"project."+opt.format,delivery:"downloadRequested"});
     expect(JSON.parse(send.mock.calls[0][0])).toEqual({protocolVersion:2,op:"export_exact",documentId:"original",expectedRevision:4,export:opt});
     expect(save).toHaveBeenCalledTimes(1);
     expect(save.mock.calls[0][1]).toEqual(bytes);
