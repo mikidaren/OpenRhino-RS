@@ -9,7 +9,7 @@
 //! vertices and edges are deduplicated by (rounded) geometry, so
 //! adjacent faces of a closed solid share `EDGE_CURVE`s.
 
-use crate::brep::{BrepEdge, BrepFace, BrepSolid, TrimLoop};
+use crate::brep::{boundary_edges, curve_is_degenerate, BrepEdge, BrepFace, BrepSolid, TrimLoop};
 use crate::curve::{ControlPoint, NurbsCurve};
 use crate::surface::NurbsSurface;
 use crate::{NurbsError, NurbsResult};
@@ -101,61 +101,13 @@ fn is_rational_surface(surface: &NurbsSurface) -> bool {
         .any(|point| (point.weight - 1.0).abs() > 1e-12)
 }
 
-fn curve_is_degenerate(curve: &NurbsCurve) -> bool {
-    match curve.control_points.first() {
-        None => true,
-        Some(first) => curve
-            .control_points
-            .iter()
-            .all(|point| point.pos.distance(first.pos) < 1e-9),
-    }
-}
-
-fn surface_u_curve(surface: &NurbsSurface, iv: usize) -> NurbsCurve {
-    NurbsCurve {
-        degree: surface.degree_u,
-        knots: surface.knots_u.clone(),
-        control_points: (0..surface.num_u)
-            .map(|iu| surface.control_points[iu * surface.num_v + iv])
-            .collect(),
-        closed: false,
-    }
-}
-
-fn surface_v_curve(surface: &NurbsSurface, iu: usize) -> NurbsCurve {
-    NurbsCurve {
-        degree: surface.degree_v,
-        knots: surface.knots_v.clone(),
-        control_points: (0..surface.num_v)
-            .map(|iv| surface.control_points[iu * surface.num_v + iv])
-            .collect(),
-        closed: false,
-    }
-}
-
 /// Face loops as edge lists, falling back to the surface boundary
 /// rectangle when a caller-supplied face carries no loops.
 fn face_loops(face: &BrepFace) -> Vec<Vec<BrepEdge>> {
     if !face.loops.is_empty() {
         return face.loops.iter().map(|trim| trim.edges.clone()).collect();
     }
-    let surface = &face.surface;
-    if surface.num_u == 0 || surface.num_v == 0 {
-        return Vec::new();
-    }
-    let last_u = surface.num_u - 1;
-    let last_v = surface.num_v - 1;
-    let mut edges = Vec::new();
-    for (curve, reversed) in [
-        (surface_u_curve(surface, 0), false),
-        (surface_v_curve(surface, last_u), false),
-        (surface_u_curve(surface, last_v), true),
-        (surface_v_curve(surface, 0), true),
-    ] {
-        if !curve_is_degenerate(&curve) {
-            edges.push(BrepEdge { curve, reversed });
-        }
-    }
+    let edges = boundary_edges(&face.surface);
     if edges.is_empty() {
         Vec::new()
     } else {
@@ -1536,6 +1488,112 @@ mod tests {
         let imported = parse_step_nurbs_string(&text).unwrap();
         assert_eq!(imported.curves.len(), 1);
         assert_curve_close(&curve, &imported.curves[0]);
+    }
+
+    #[test]
+    fn natural_boundary_independent_weighted_archive_matches_step_byte_for_byte() {
+        use crate::brep::v2::{migrate::migrate_solid_json, BodyId, Surface3D};
+
+        // Legacy archive payload without trim records, constructed independently
+        // of the natural-boundary helper. The opposite, asymmetric 3-by-2 axes
+        // exercise preserved knot domains, weight order and reversed uses.
+        let archive = r#"{
+            "name": "Weighted Legacy Sheet", "closed": false, "faces": [{
+                "surface": {
+                    "degree_u": 2, "degree_v": 1,
+                    "knots_u": [2, 2, 2, 5, 5, 5], "knots_v": [-3, -3, 1, 1],
+                    "num_u": 3, "num_v": 2,
+                    "control_points": [
+                        {"pos":{"x":0,"y":0,"z":0},"weight":1},
+                        {"pos":{"x":0,"y":2,"z":0},"weight":0.75},
+                        {"pos":{"x":2,"y":0,"z":1},"weight":1.25},
+                        {"pos":{"x":2,"y":2,"z":2},"weight":0.625},
+                        {"pos":{"x":4,"y":0,"z":0},"weight":1.5},
+                        {"pos":{"x":4,"y":2,"z":1},"weight":1}
+                    ]
+                },
+                "loops": [], "reversed": false
+            }]
+        }"#;
+        let fallback: BrepSolid = serde_json::from_str(archive).unwrap();
+        let surface = &fallback.faces[0].surface;
+        let edge = |degree, knots, ids: &[usize], reversed| {
+            BrepEdge::new(
+                NurbsCurve {
+                    degree,
+                    knots,
+                    control_points: ids.iter().map(|&i| surface.control_points[i]).collect(),
+                    closed: false,
+                },
+                reversed,
+            )
+        };
+        let u = || vec![2., 2., 2., 5., 5., 5.];
+        let v = || vec![-3., -3., 1., 1.];
+        let expected = vec![
+            edge(2, u(), &[0, 2, 4], false),
+            edge(1, v(), &[4, 5], false),
+            edge(2, u(), &[1, 3, 5], true),
+            edge(1, v(), &[0, 1], true),
+        ];
+        assert_eq!(BrepFace::new(surface.clone()).loops[0].edges, expected);
+        assert_eq!(face_loops(&fallback.faces[0]), vec![expected.clone()]);
+
+        let mut authored = fallback.clone();
+        authored.faces[0].loops = vec![TrimLoop::new(expected)];
+        let step = to_step_nurbs_string(std::slice::from_ref(&authored), &[]);
+        assert_eq!(
+            to_step_nurbs_string(std::slice::from_ref(&fallback), &[]),
+            step
+        );
+        assert!(step.contains("RATIONAL_B_SPLINE_SURFACE"));
+        assert!(step.contains("RATIONAL_B_SPLINE_CURVE"));
+        let imported = parse_step_nurbs_string(&step).unwrap();
+        assert_eq!(imported.solids.len(), 1);
+        assert!(!imported.solids[0].closed);
+        assert_eq!(imported.curves.len(), 4);
+        assert_surface_close(surface, &imported.surfaces[0]);
+
+        // Migration requires explicit certified trims; STEP's existing loop
+        // fallback is not a reason to expand that strict archive admission.
+        let id = || BodyId("legacy-weighted-sheet".into());
+        assert!(migrate_solid_json(id(), archive).is_err());
+        let stored = serde_json::to_string(&authored).unwrap();
+        let migrated = migrate_solid_json(id(), &stored).unwrap();
+        assert_eq!(migrated.name, authored.name);
+        assert_eq!(migrated.body.edges.len(), 4);
+        assert_eq!(
+            migrated.body.faces[0].surface,
+            Surface3D::NurbsSurface {
+                surface: surface.clone(),
+            }
+        );
+    }
+
+    #[test]
+    fn natural_boundary_periodic_and_collapsed_domains_retain_legacy_step() {
+        let authored = BrepSolid::cone(Vec3::zero(), 2.0, 3.0);
+        let mut fallback = authored.clone();
+        for face in &mut fallback.faces {
+            face.loops.clear();
+        }
+        assert_eq!(fallback.faces.len(), 2);
+        for (original, rebuilt) in authored.faces.iter().zip(&fallback.faces) {
+            let boundary = face_loops(rebuilt);
+            // A cone and its fan cap each have a constant control-net
+            // boundary; neither may become a zero-length STEP edge.
+            assert_eq!(boundary.len(), 1);
+            assert_eq!(boundary[0].len(), 3);
+            assert_eq!(boundary[0], original.loops[0].edges);
+        }
+        let step = to_step_nurbs_string(&[authored], &[]);
+        assert_eq!(to_step_nurbs_string(&[fallback], &[]), step);
+        assert!(step.contains("CLOSED_SHELL"));
+
+        let mut empty = BrepFace::new(NurbsSurface::plane(Plane::xy(), 1.0, 2.0));
+        empty.loops.clear();
+        empty.surface.num_u = 0;
+        assert!(face_loops(&empty).is_empty());
     }
 
     #[test]

@@ -616,7 +616,7 @@ fn cap_fan(profile: &NurbsCurve, centre: Vec3) -> NurbsSurface {
     }
 }
 
-fn curve_is_degenerate(curve: &NurbsCurve) -> bool {
+pub(crate) fn curve_is_degenerate(curve: &NurbsCurve) -> bool {
     match curve.control_points.first() {
         None => true,
         Some(first) => curve
@@ -658,7 +658,7 @@ fn boundary_edge(curve: NurbsCurve, reversed: bool) -> Option<BrepEdge> {
 
 /// Natural boundary loop of a surface (degenerate poles and seams
 /// omitted), wound counter-clockwise in parameter space.
-fn boundary_edges(surface: &NurbsSurface) -> Vec<BrepEdge> {
+pub(crate) fn boundary_edges(surface: &NurbsSurface) -> Vec<BrepEdge> {
     let mut edges: Vec<BrepEdge> = Vec::new();
     if surface.num_u > 0 && surface.num_v > 0 {
         let last_u = surface.num_u - 1;
