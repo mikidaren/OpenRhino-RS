@@ -3180,9 +3180,12 @@ export default function Viewport3D({
     exactBinding.current=kernelViewportV2;
     kernelDisplayRef.current?.sync(kernelRead?.view,kernelViewportV2?.view);
     kernelDisplayRef.current?.setExactCurveHighlightV2(kernelViewportV2?.view,kernelViewportV2?.curve?.readLease,kernelViewportV2?.curve?.selected);
-    kernelDisplayRef.current?.setExactSelectionV2(kernelViewportV2?.view,exactSelectionV2);
     quadFrames.invalidate();
   }, [kernelRead,kernelViewportV2,quadFrames]);
+  useEffect(() => {
+    kernelDisplayRef.current?.setExactSelectionV2(kernelViewportV2?.view,exactSelectionV2);
+    quadFrames.invalidate();
+  }, [kernelViewportV2?.view,exactSelectionV2,quadFrames]);
   useEffect(() => {
     const scene=sceneRef.current;
     if(!scene||!exactSolidPreviewV2||!kernelViewportV2)return;
