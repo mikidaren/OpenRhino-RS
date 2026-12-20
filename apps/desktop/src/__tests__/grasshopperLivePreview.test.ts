@@ -2,6 +2,7 @@
  * display packets are byte-replayable receipts captured from the already
  * built production Rust WASM; this suite does not run a second modeller. */
 import { describe, expect, it, vi } from "vitest";
+import ts from "typescript";
 import { createExactBlueprintEvaluatorV2 } from "../core/blueprint/exactBlueprintBackendV2";
 import { exactBlueprintPreviewRequestV2 } from "../core/blueprint/exactBlueprintPreviewV2";
 import { importGhxString } from "../core/blueprint/ghImport";
@@ -158,10 +159,23 @@ describe("App.tsx Grasshopper preview + bake wiring", () => {
     expect(rawAppSource).toContain("[46, 213, 115]");
   });
 
-  it("bakes exact Rust output once without promoting rendered preview meshes", () => {
-    const [, after] = rawAppSource.split("const handleBakeBlueprintToScene=");
-    expect(after).toBeDefined();
-    const handler = after!.split("const exactContour=")[0];
+  it("keeps a single Rust bake boundary and no mesh fallback in the app handler", () => {
+    const app = ts.createSourceFile("App.tsx", rawAppSource, ts.ScriptTarget.Latest, true, ts.ScriptKind.TSX);
+    const handlers: ts.VariableDeclaration[] = [];
+    const inspect = (node: ts.Node) => {
+      if (ts.isVariableDeclaration(node) && ts.isIdentifier(node.name) && node.name.text === "handleBakeBlueprintToScene")
+        handlers.push(node);
+      ts.forEachChild(node, inspect);
+    };
+    inspect(app);
+    expect(handlers).toHaveLength(1);
+    const initializer = handlers[0].initializer;
+    expect(initializer && ts.isCallExpression(initializer)).toBe(true);
+    if (!initializer || !ts.isCallExpression(initializer)) throw Error("Missing Blueprint Bake callback");
+    const callback = initializer.arguments[0];
+    if (!callback || !ts.isArrowFunction(callback)) throw Error("Missing Blueprint Bake handler body");
+    // Inspect this handler only. Geometry patches in sibling commands are unrelated.
+    const handler = callback.body.getText(app);
     expect(handler).toContain("graphRef.currentEvaluation!==published");
     expect(handler).toContain("prepareExactBlueprintBakeV2");
     expect(handler.match(/controller\.bakeBlueprint\(/g)).toHaveLength(1);
