@@ -511,24 +511,9 @@ describe("UI & app wiring (?raw source checks)", () => {
     expect(rawApp).toMatch(/scaleMeshAlongAxis/);
   });
 
-  it("App imports and uses linked block addition propagation", () => {
-    expect(rawApp).toMatch(/propagateBlockAddition/);
-  });
-
   it("App passes selectedGroup / selectedBlock to ArchInspector", () => {
     expect(rawApp).toMatch(/selectedGroup\s*=/);
     expect(rawApp).toMatch(/selectedBlock\s*=/);
-  });
-
-  it("App propagates block additions from the clipboard paste/copy path", () => {
-    const start = rawApp.indexOf("copySelectionToClipboard");
-    const end = rawApp.indexOf("focusCommandBar", start);
-    expect(start).toBeGreaterThan(-1);
-    expect(end).toBeGreaterThan(start);
-    const slice = rawApp.slice(start, end);
-    // Ctrl+C records block links and Ctrl+V appends linked Block instances.
-    expect(slice).toContain("clipboardBlockLinksRef");
-    expect(slice).toContain("blockInstancesRef.current");
   });
 
   it("RhinoOptionsModal calls no React hooks after its early return", () => {

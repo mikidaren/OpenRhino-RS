@@ -15,13 +15,13 @@ export interface PluginCommandContext {
   log: (kind: CommandLogEntry["kind"], text: string) => void;
   openPluginManager: () => void;
   setEnabledPluginCount: (count: number) => void;
-  commit: (patch: Partial<DocSnapshot>) => void;
+  commit: (patch: Partial<DocSnapshot>) => boolean;
   uniqueMeshName: (base: string) => string;
   uniqueCurveName: (base: string) => string;
   attachAndSyncNewBlockObjects: (
     freshMeshes: TriMeshData[],
     freshCurves: CurveData[],
-  ) => { extraMeshes: TriMeshData[]; extraCurves: CurveData[] };
+  ) => { extraMeshes: TriMeshData[]; extraCurves: CurveData[]; patch: Pick<DocSnapshot, "blocks" | "blockInstances"> };
   activeLayerRef: { current: string };
   archPropsMapRef: { current: Record<string, ArchObjectProps> };
   sceneMeshesRef: { readonly current: TriMeshData[] };
@@ -700,13 +700,14 @@ export async function executePluginCommand(
     for (const mesh of [...preparedMeshes, ...synced.extraMeshes]) {
       archPropsMap[mesh.id] = defaultArchProps(mesh);
     }
-    commit({
+    if (!commit({
+      ...synced.patch,
       sceneMeshes: [...sceneMeshesRef.current, ...preparedMeshes, ...synced.extraMeshes],
       sceneCurves: [...sceneCurvesRef.current, ...preparedCurves, ...synced.extraCurves],
       selectedMeshIds: preparedMeshes.map((mesh) => mesh.id),
       selectedCurveIds: preparedCurves.map((curve) => curve.id as string),
       archPropsMap,
-    });
+    })) return true;
     if (preparedMeshes.length > 0) lastCreatedIdsRef.current = preparedMeshes.map((mesh) => mesh.id);
     const lastCurve = preparedCurves[preparedCurves.length - 1];
     if (lastCurve) lastCurveRef.current = lastCurve;
