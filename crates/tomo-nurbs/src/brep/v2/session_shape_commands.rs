@@ -239,6 +239,23 @@ impl KernelSessionV2 {
                 )?,
                 placement,
             ),
+            SectionSweep {
+                id,
+                placement,
+                profile,
+                height,
+                tan_half_angle,
+            } => (
+                super::super::section_sweep::create_section_sweep(
+                    id,
+                    placement,
+                    &profile,
+                    height,
+                    tan_half_angle,
+                    GEOMETRY_TOLERANCE,
+                )?,
+                placement,
+            ),
             _ => return Err(KernelSessionErrorV2::NotPreviewable),
         };
         // The constructor works only in the authored local chart. Applying

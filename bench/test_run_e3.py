@@ -51,6 +51,51 @@ class RunnerTests(unittest.TestCase):
             with self.assertRaises(ValueError):
                 runner.assert_result(spec,wrong,0,self.root)
 
+    def test_exact_skp_arguments_and_source_cardinalities(self):
+        for verb, option in [("skp-export","--out"),("skp-import","--checkpoint-out")]:
+            args=["kernel",verb,"{fixture}/source.skp",option,"{out}/result.json"]
+            self.assertEqual(runner.cli_argv(args,self.fixtures,self.root)[-1],str(self.root/"result.json"))
+            for forbidden in ["{fixture}/overwrite","../outside"]:
+                with self.assertRaises(ValueError):
+                    runner.cli_argv(args[:-1]+[forbidden],self.fixtures,self.root)
+        self.assertEqual(runner.assert_result({"lengths":{"maps":2}},{"maps":{"a":"1","b":"2"}},0,self.root),1)
+        for invalid in [[],{"a":"1"},"ab",True]:
+            with self.assertRaises(ValueError):
+                runner.assert_result({"lengths":{"maps":2}},{"maps":invalid},0,self.root)
+
+    def test_missing_independent_reader_remains_blocked(self):
+        case={"id":"twist","title":"twist","kind":"architecture","status":"supported",
+              "steps":[{"entry":"cli","args":["lint","x"]},
+                       {"entry":"witness","args":["freecad-step","{out}/twist.step"]}]}
+        with patch.object(runner,"run_process") as proc:
+            obs=runner.case_run(case,Path("tomo3d"),self.fixtures,self.root,1,2,None)
+            self.assertEqual(obs["status"],"blocked")
+            self.assertIn("--freecad-python",obs["detail"])
+            self.assertEqual(obs["runs"],[])
+            proc.assert_not_called()
+
+    def test_independent_readback_is_required_to_be_valid_and_closed(self):
+        path=self.root/"shape.step"
+        path.write_bytes(b"STEP")
+        args={"args":["freecad-step","{out}/shape.step"],"section_planes_m":[9.6]}
+        valid={"reader":"FreeCAD","reader_version":"1.0.0","valid":True,"closed":True,
+               "solid_count":1,"shell_count":1}
+        def wire(row):
+            return b"TOMO_FREECAD_OBSERVATION="+json.dumps(row).encode()+b"\n"
+        metrics={"exit_code":0}
+        with patch.object(runner,"run_process",return_value=(wire(valid),b"",metrics)) as proc:
+            obs=runner.witness(args,self.root,Path("/local/python"))
+            self.assertEqual(obs,valid)
+            argv=proc.call_args.args
+            self.assertEqual(argv[1][1],str(path))
+            self.assertEqual(json.loads(argv[2]),{"sections_m":[9.6],"probes_m":[]})
+        for bad in [dict(valid,closed=False),dict(valid,valid=False),
+                    dict(valid,solid_count=2),{"reader":"FreeCAD","valid":True}]:
+            with patch.object(runner,"run_process",return_value=(wire(bad),b"",metrics)), self.assertRaises(ValueError):
+                runner.witness(args,self.root,Path("/local/python"))
+        with patch.object(runner,"run_process",return_value=(wire(valid),b"fail",{"exit_code":1})), self.assertRaises(ValueError):
+            runner.witness(args,self.root,Path("/local/python"))
+
     def test_mcp_byte_budget_not_token_estimate(self):
         request=runner.request_bytes([{"id":1,"method":"tools/list"},
                                       {"id":2,"method":"tools/call","params":{"name":"算量"}}])

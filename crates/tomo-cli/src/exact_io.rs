@@ -56,7 +56,7 @@ impl std::fmt::Display for ExactIntakeError {
     }
 }
 
-pub(crate) fn read_limited_utf8(path: &Path, limit: usize) -> CliResult<String> {
+pub(crate) fn read_limited_bytes(path: &Path, limit: usize) -> CliResult<Vec<u8>> {
     if !fs::metadata(path)
         .map_err(|err| format!("cannot describe exact input: {err}"))?
         .is_file()
@@ -82,7 +82,12 @@ pub(crate) fn read_limited_utf8(path: &Path, limit: usize) -> CliResult<String> 
     if data.len() > limit {
         return Err(format!("exact input exceeds {limit} bytes"));
     }
-    String::from_utf8(data).map_err(|_| "exact input is not UTF-8".into())
+    Ok(data)
+}
+
+pub(crate) fn read_limited_utf8(path: &Path, limit: usize) -> CliResult<String> {
+    String::from_utf8(read_limited_bytes(path, limit)?)
+        .map_err(|_| "exact input is not UTF-8".into())
 }
 
 fn import_checkpoint(path: &Path) -> Result<KernelSessionV2, ExactIntakeError> {

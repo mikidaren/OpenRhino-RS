@@ -1,5 +1,6 @@
-//! Generic single-shell exchange for explicitly charted circular-sweep faces
-//! with holes and bounded analytical sphere seams. All curve/face associations live in standard STEP entities.
+//! Generic single-shell exchange for explicitly charted circular-sweep faces,
+//! bounded analytical sphere seams, and certified closed rational section sweeps.
+//! All curve/face associations live in standard STEP entities.
 //! The reader checks incident owners, sense, context, finite trims, complete
 //! traversal, analytic validation and rejects geometry outside this profile.
 use super::*;
@@ -7,11 +8,77 @@ use super::*;
 pub(super) fn body_candidate(b: &BrepBodyV2) -> bool {
     validate::spherical_seam_candidate(b)
         || super::super::fillet::round_band::support(b).is_some()
+        || section_sweep_hint(b)
         || b.faces.iter().any(|f| {
             !f.inner_loops.is_empty() && matches!(f.surface, Surface3D::ExtrudedSurface { .. })
         })
 }
+// This is a dispatch hint, never a geometry certificate. Only the native
+// closed-section proof can admit the complete reconstructed shell.
+fn section_support(s: &crate::NurbsSurface) -> bool {
+    (s.degree_u, s.num_u, s.degree_v, s.num_v) == (1, 2, 2, 3)
+        && s.knots_u == [0., 0., 1., 1.]
+        && s.knots_v == [0., 0., 0., 1., 1., 1.]
+        && s.control_points.iter().any(|p| p.weight != 1.)
+}
+fn section_sweep_hint(b: &BrepBodyV2) -> bool {
+    b.shells.len() == 1
+        && b.shells[0].kind == ShellKind::Outer
+        && (5..=130).contains(&b.faces.len())
+        && b.faces
+            .iter()
+            .filter(|f| matches!(f.surface, Surface3D::Plane { .. }))
+            .count()
+            == 2
+        && b.faces.iter().all(|f| {
+            f.inner_loops.is_empty()
+                && match &f.surface {
+                    Surface3D::Plane { .. } => true,
+                    Surface3D::NurbsSurface { surface } => section_support(surface),
+                    _ => false,
+                }
+        })
+}
+fn spline_item(v: &Val, kind: &str) -> bool {
+    v.is(kind) || matches!(v, Val::List(items) if items.iter().any(|p| p.is(kind)))
+}
+fn section_source_hint(d: &Data, faces: &[u64]) -> R<bool> {
+    if !(5..=130).contains(&faces.len()) {
+        return Ok(false);
+    }
+    let mut caps = 0;
+    let mut sides = Vec::new();
+    for &id in faces {
+        let face = d.args(id, "ADVANCED_FACE", 4)?;
+        if face[1].refs()?.len() != 1 {
+            return Ok(false);
+        }
+        let sid = face[2].id()?;
+        let surface = d.get(sid)?;
+        if surface.is("PLANE") {
+            caps += 1;
+        } else if spline_item(surface, "B_SPLINE_SURFACE_WITH_KNOTS") {
+            sides.push(sid);
+        } else {
+            return Ok(false);
+        }
+    }
+    // Avoid ambiguous legacy planar/roof support dispatch; select only the
+    // closed two-cap all-sided rational section profile.
+    if caps != 2 || sides.len() < 3 {
+        return Ok(false);
+    }
+    for sid in sides {
+        if !section_support(&natural_surface(d, sid, 1.)?) {
+            return Ok(false);
+        }
+    }
+    Ok(true)
+}
 pub(super) fn source_candidate(d: &Data, shell: &[Val]) -> R<bool> {
+    if section_source_hint(d, &shell[1].refs()?)? {
+        return Ok(true);
+    }
     let mut cylinder = false;
     let (mut torus, mut sphere, mut extrusion) = (false, false, false);
     for id in shell[1].refs()? {
@@ -54,7 +121,10 @@ fn support_out(w: &mut Writer, s: &Surface3D) -> R<u64> {
         Surface3D::Torus { .. } | Surface3D::Cylinder { .. } | Surface3D::Sphere { .. } => {
             surface_entity(w, s, false, false, false)
         }
-        _ => Err(err("unrepresentable analytic explicitly charted support")),
+        Surface3D::NurbsSurface { surface } if section_support(surface) => {
+            spline_entity(w, surface)
+        }
+        _ => Err(err("unrepresentable explicitly charted support")),
     }
 }
 fn put_pair(w: &mut Writer, p: [f64; 2]) -> u64 {
@@ -150,11 +220,25 @@ fn master(w: &mut Writer, e: &Edge) -> R<u64> {
         {
             circ(w, *frame, *radius)
         }
-        _ => Err(err("unsupported charted LINE, ARC or CIRCLE master")),
+        Curve3D::NurbsCurve { curve }
+            if e.domain == UNIT
+                && curve.degree == 2
+                && curve.control_points.len() == 3
+                && curve.knots == [0., 0., 0., 1., 1., 1.]
+                && !curve.closed =>
+        {
+            write_curve(w, curve, false)
+        }
+        _ => Err(err(
+            "unsupported charted LINE, ARC, CIRCLE or full quadratic spline master",
+        )),
     }
 }
 pub(super) fn write(body: &BrepBodyV2, schema: StepSchema) -> R<String> {
     validate::validate(body, 1e-9)?;
+    if section_sweep_hint(body) {
+        super::super::section_sweep::certificate(body, 1e-9)?;
+    }
     check(
         body.shells.len() == 1 && body.shells[0].kind == ShellKind::Outer,
         "requires one closed material component",
@@ -343,6 +427,17 @@ fn read_circle(d: &Data, id: u64, scale: f64) -> R<(Plane, f64)> {
     Ok((read_frame(d, c[1].id()?, scale)?, r))
 }
 fn read_master(d: &Data, id: u64, scale: f64) -> R<(Curve3D, ParameterRange)> {
+    if spline_item(d.get(id)?, "B_SPLINE_CURVE_WITH_KNOTS") {
+        let curve = spline_curve(d, id, scale, false)?;
+        check(
+            curve.degree == 2
+                && curve.control_points.len() == 3
+                && curve.knots == [0., 0., 0., 1., 1., 1.]
+                && !curve.closed,
+            "section master must be one complete open quadratic span",
+        )?;
+        return Ok((Curve3D::NurbsCurve { curve }, UNIT));
+    }
     if d.get(id)?.is("CIRCLE") {
         let (frame, radius) = read_circle(d, id, scale)?;
         return Ok((
@@ -474,6 +569,14 @@ fn support_in(d: &Data, id: u64, scale: f64, domain: SurfaceDomain) -> R<Surface
     if s.is("TOROIDAL_SURFACE") || s.is("CYLINDRICAL_SURFACE") || s.is("SPHERICAL_SURFACE") {
         return support(d, id, scale);
     }
+    if spline_item(s, "B_SPLINE_SURFACE_WITH_KNOTS") {
+        let surface = natural_surface(d, id, scale)?;
+        check(
+            section_support(&surface) && domain == (SurfaceDomain { u: UNIT, v: UNIT }),
+            "section face requires a complete full-span spline chart",
+        )?;
+        return Ok(Surface3D::NurbsSurface { surface });
+    }
     let s = d.args(id, "SURFACE_OF_LINEAR_EXTRUSION", 3)?;
     let (frame, radius) = read_circle(d, s[1].id()?, scale)?;
     let v = d.args(s[2].id()?, "VECTOR", 3)?;
@@ -559,6 +662,10 @@ pub(super) fn read(
     let mut torus_count = 0;
     let mut cylinder_count = 0;
     let mut sphere_count = 0;
+    let mut spline_supports = 0usize;
+    let mut spline_masters = BTreeSet::new();
+    let mut chart_items = BTreeSet::new();
+    let mut shared_chart_item = false;
     let mut charts = BTreeSet::new();
     let mut wrappers = BTreeSet::new();
     for (&i, v) in &d.0 {
@@ -586,7 +693,11 @@ pub(super) fn read(
                     && sc[3].atom()? == ".CURVE_3D.",
                 "shared wrapper or non-forward model master",
             )?;
-            let (curve, domain) = read_master(d, sc[1].id()?, scale)?;
+            let master_id = sc[1].id()?;
+            let (curve, domain) = read_master(d, master_id, scale)?;
+            if matches!(curve, Curve3D::NurbsCurve { .. }) {
+                check(spline_masters.insert(master_id), "shared section master")?;
+            }
             let get = |j: &Val| -> R<VertexId> {
                 Ok(vertices
                     .get(&j.id()?)
@@ -615,6 +726,9 @@ pub(super) fn read(
             for pi in p {
                 let sid = d.args(pi, "PCURVE", 3)?[1].id()?;
                 check(charts.insert(pi), "repeated chart identity")?;
+                let def = d.args(pi, "PCURVE", 3)?[2].id()?;
+                let item = parametric_item(d, def)?;
+                shared_chart_item |= !chart_items.insert(item);
                 assoc.entry((i, sid)).or_default().push(pi);
             }
         }
@@ -633,6 +747,7 @@ pub(super) fn read(
             plane_count += 1;
         }
         let s = d.get(surf)?;
+        spline_supports += usize::from(spline_item(s, "B_SPLINE_SURFACE_WITH_KNOTS"));
         extrusion_count += usize::from(s.is("SURFACE_OF_LINEAR_EXTRUSION"));
         torus_count += usize::from(s.is("TOROIDAL_SURFACE"));
         cylinder_count += usize::from(s.is("CYLINDRICAL_SURFACE"));
@@ -788,6 +903,32 @@ pub(super) fn read(
             "orphan topology or pcurve",
         )?;
     }
+    // Explicitly count complex and polynomial spline surface declarations.
+    // Each quadratic curve master and each linear pcurve is consumed only
+    // through its own topology reference.
+    if spline_supports != 0 || !spline_masters.is_empty() {
+        check(
+            d.0.values()
+                .filter(|v| spline_item(v, "B_SPLINE_SURFACE_WITH_KNOTS"))
+                .count()
+                == spline_supports,
+            "orphan spline surface",
+        )?;
+        check(
+            !shared_chart_item
+                && chart_items.is_disjoint(&spline_masters)
+                && d.0
+                    .iter()
+                    .filter(|(_, v)| spline_item(v, "B_SPLINE_CURVE_WITH_KNOTS"))
+                    .map(|(&id, _)| id)
+                    .collect::<BTreeSet<_>>()
+                    == chart_items
+                        .union(&spline_masters)
+                        .copied()
+                        .collect::<BTreeSet<_>>(),
+            "orphan or reused section chart/master",
+        )?;
+    }
     let b = BrepBodyV2 {
         schema: BrepSchemaV2::V2,
         id,
@@ -803,6 +944,13 @@ pub(super) fn read(
         edges: edges.into_values().collect(),
         vertices: vertices.into_values().collect(),
     };
+    if spline_supports != 0 || !spline_masters.is_empty() {
+        check(
+            section_sweep_hint(&b),
+            "spline faces outside closed section profile",
+        )?;
+        super::super::section_sweep::certificate(&b, 1e-9)?;
+    }
     validate::validate(&b, 1e-9)?;
     Ok(b)
 }

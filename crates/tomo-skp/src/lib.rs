@@ -215,6 +215,20 @@ fn resolved_version(bytes: &[u8], decoded: Option<&str>) -> String {
     }
 }
 
+/// Modern VFF native files carry the same two UTF-16 header records as
+/// classic files, followed by the VFF marker. Never scan model payloads for
+/// the marker: a classic model can coincidentally contain those bytes.
+fn native_vff_marker_offset(bytes: &[u8]) -> Option<usize> {
+    let version = parse_version_from_header(bytes)?;
+    let offset = 4 + 2 * "SketchUp Model".encode_utf16().count()
+        + 4 + 2 * version.encode_utf16().count();
+    bytes.get(offset..)?.starts_with(b"VFF\x08\x00\x01\x00").then_some(offset)
+}
+
+fn has_native_vff_header(bytes: &[u8]) -> bool {
+    native_vff_marker_offset(bytes).is_some()
+}
+
 /// Return true when `bytes` looks like a SketchUp file (classic MFC or VFF).
 pub fn is_skp_bytes(bytes: &[u8]) -> bool {
     if bytes.len() < 4 {
@@ -314,7 +328,9 @@ pub fn inspect_skp_bytes(bytes: &[u8]) -> Result<SkpInspectSummary, SkpError> {
             "does not begin with a SketchUp MFC or VFF header".into(),
         ));
     }
-    let is_vff = bytes.starts_with(b"SketchUp") || bytes.starts_with(b"VFF");
+    let is_vff = has_native_vff_header(bytes)
+        || bytes.starts_with(b"SketchUp")
+        || bytes.starts_with(b"VFF");
 
     // Try to gather shallow counts from openskp; fall back to zero counts if
     // parsing fails (inspect must tolerate a truncated file).
@@ -351,10 +367,6 @@ pub fn import_skp_bytes(bytes: &[u8], opts: &SkpImportOptions) -> Result<SkpImpo
             "does not begin with a SketchUp MFC or VFF header".into(),
         ));
     }
-
-    let is_vff = bytes.starts_with(b"SketchUp") || bytes.starts_with(b"VFF");
-    let version = parse_version_from_header(bytes)
-        .unwrap_or_else(|| if is_vff { "SketchUp 2021+ (VFF)" } else { "SketchUp 3-2020" }.into());
 
     let parse_opts = openskp::observability::ParseOptions::default();
     let model = openskp::parse_skp(bytes, &parse_opts)
@@ -1323,3 +1335,6 @@ mod tests {
 
 mod exact_import;
 pub use exact_import::*;
+
+mod exact_export;
+pub use exact_export::{export_skp_exact_body, prepare_skp_exact_vff_batch};

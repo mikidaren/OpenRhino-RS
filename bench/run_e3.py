@@ -61,7 +61,7 @@ def cli_argv(raw, fixture, out):
     require(all(isinstance(a, str) for a in raw), "CLI arguments must be strings")
     require(raw[0] in ROUTES, "entry point is not a permitted TOMO command")
     if raw[0] == "kernel":
-        require(raw[1:2] in (["step"], ["apply"]), "unsupported kernel entry")
+        require(raw[1:2] in (["step"], ["apply"], ["skp-export"], ["skp-import"]), "unsupported kernel entry")
     if raw[0] == "mcp":
         require(raw == ["mcp", "--profile", "exact-cad"], "only the exact CAD MCP profile is permitted")
     result = []
@@ -150,7 +150,7 @@ def equal_json(actual, expected):
 
 
 def assert_result(spec, value, code, out):
-    require(isinstance(spec, dict) and spec.keys() <= {"exit_code", "json", "files", "approx","intervals"},
+    require(isinstance(spec, dict) and spec.keys() <= {"exit_code", "json", "files", "approx","intervals","lengths"},
             "unrecognised expected assertion")
     require(code == spec.get("exit_code", 0), f"unexpected process exit ({code})")
     for key, wanted in spec.get("json", {}).items():
@@ -169,10 +169,14 @@ def assert_result(spec, value, code, out):
         require(all(type(v) in (float,int) and math.isfinite(v) for v in (low,high,anchor,width))
                 and low <= anchor <= high and high-low <= width,
                 f"expected {anchor} in [{low},{high}] of width <= {width}")
+    for key, wanted in spec.get("lengths", {}).items():
+        got = dotted(value, key)
+        require(type(wanted) is int and wanted >= 0 and isinstance(got,(list,dict)) and len(got)==wanted,
+                f"{key}: expected {wanted!r} entries, observed {len(got) if isinstance(got,(list,dict)) else None!r}")
     for name in spec.get("files", []):
         path = safe_path(out, name.removeprefix("{out}/"))
         require(path.is_file() and path.stat().st_size > 0, f"missing/empty file: {name}")
-    return len(spec.get("json", {})) + len(spec.get("approx", {})) + len(spec.get("intervals", []))  # File presence is not a geometry oracle.
+    return len(spec.get("json", {})) + len(spec.get("approx", {})) + len(spec.get("intervals", [])) + len(spec.get("lengths", {}))  # File presence is not a geometry oracle.
 
 
 def tokenizer_spec(path, name):
@@ -269,11 +273,42 @@ def vector_oracle(kind, path, expected):
             "max_endpoint_error_m":0 if expected is not None else None}
 
 
-def witness(step, out):
+def freecad_observation(step, path, program, lib, out, timeout):
+    require(program is not None, "independent FreeCAD reader not configured")
+    heights = step.get("section_planes_m", [])
+    require(isinstance(heights, list) and len(heights) <= 8 and all(
+        type(z) in (int, float) and math.isfinite(z) for z in heights),
+        "invalid independent section elevations")
+    probes = step.get("inside_probes_m", [])
+    require(isinstance(probes,list) and len(probes)<=16 and all(
+        isinstance(pt,list) and len(pt)==3 and all(
+            type(v) in (int,float) and math.isfinite(v) for v in pt) for pt in probes),
+        "invalid independent solid classification probes")
+    config={"sections_m":heights,"probes_m":probes}
+    argv = [str(BASE/"freecad_step_witness.py"), str(path)]
+    if lib is not None:
+        argv.append(str(lib))
+    stdout, stderr, metrics = run_process(program, argv, compact(config), out, timeout)
+    require(metrics["exit_code"] == 0, "FreeCAD independent readback failed: " +
+            stderr.decode("utf-8", errors="replace")[:512])
+    marker = b"TOMO_FREECAD_OBSERVATION="
+    rows = [line[len(marker):] for line in stdout.splitlines() if line.startswith(marker)]
+    require(len(rows) == 1, "missing or duplicate independent FreeCAD observation")
+    obs = json.loads(rows[0])
+    require(obs.get("reader") == "FreeCAD" and obs.get("valid") is True and
+            obs.get("closed") is True and obs.get("solid_count") == 1 and
+            obs.get("shell_count") == 1, "independent STEP shape is not one valid closed solid")
+    require(isinstance(obs.get("reader_version"), str), "missing independent CAD reader version")
+    return obs
+
+
+def witness(step, out, freecad_program=None, freecad_lib=None, limit=60):
     args = step["args"]
     require(isinstance(args, list) and len(args) == 2 and args[1].startswith("{out}/"), "bad witness arguments")
     kind, path = args[0], safe_path(out, args[1].removeprefix("{out}/"))
     require(path.is_file() and path.stat().st_size <= MAX_IO, "missing or oversized native drawing")
+    if kind == "freecad-step":
+        return freecad_observation(step,path,freecad_program,freecad_lib,out,limit)
     if kind in ("svg-opening", "dxf-opening"):
         return vector_oracle(kind, path, step.get("expected_segments"))
     if kind == "takeoff-csv":
@@ -310,6 +345,12 @@ def witness(step, out):
     source = path.read_text(encoding="ascii")
     # Remove STEP string literals/comments, then count actual Part 21 records,
     # not names embedded in product labels. This is not a sewing/mass check.
+    # Parse the writer's actual FILE_SCHEMA record from the header. The
+    # restricted schema labels below are independent of the JSON export
+    # receipt. A structural witness without a schema remains non-geometric.
+    header = re.sub(r"/\*.*?\*/", " ", source, flags=re.S).partition("DATA;")[0]
+    match = re.search(r"(?m)^FILE_SCHEMA\s*\(\s*\('([A-Z0-9_]+)'\)\s*\)\s*;",header)
+    file_schema = match.group(1) if match else None
     clean = re.sub(r"'(?:''|[^'])*'|/\*.*?\*/", " ", source, flags=re.S)
     require("ISO-10303-21;" in clean and "END-ISO-10303-21;" in clean, "missing Part 21 delimiters")
     counts = Counter(re.findall(r"#\d+\s*=\s*([A-Z][A-Z0-9_]*)\s*\(", clean))
@@ -327,7 +368,10 @@ def witness(step, out):
                 require(depth>=0,"malformed STEP complex record")
             prev=token
         require(depth==0,"unbalanced STEP complex record")
-    return {"solid_count":counts["MANIFOLD_SOLID_BREP"],"surface_types":dict(counts),
+    mesh_count = sum(n for kind,n in counts.items() if
+                     kind == "FACETED_BREP" or kind.startswith(("TRIANGULATED_", "TESSELLATED_")))
+    return {"solid_count":counts["MANIFOLD_SOLID_BREP"],"surface_types":dict(counts),"file_schema":file_schema,
+            "mesh_entity_count":mesh_count,
             "independent_geometric_mass":None}
 
 
@@ -355,7 +399,7 @@ def provenance(cases):
             for key,items in sorted(variants.items())]
 
 
-def case_run(case, binary, fixtures, temp, repeats, limit, tokenizer):
+def case_run(case, binary, fixtures, temp, repeats, limit, tokenizer, freecad_program=None, freecad_lib=None):
     status = case["status"]
     require(status in ("supported", "blocked_prerequisite"), "unknown case status")
     result = {"id":case["id"],"title":case["title"],"kind":case["kind"],"status":"blocked",
@@ -363,6 +407,12 @@ def case_run(case, binary, fixtures, temp, repeats, limit, tokenizer):
     if status == "blocked_prerequisite":
         return result
     require(bool(case["steps"]), "supported case needs at least one step")
+    if freecad_program is None and any(
+        step.get("entry") == "witness" and step.get("args", [])[:1] == ["freecad-step"]
+        for step in case["steps"]
+    ):
+        result["detail"] = "Independent FreeCAD readback required; supply --freecad-python (and --freecad-lib if needed)."
+        return result
     out=Path(temp)
     try:
         for number in range(repeats):
@@ -377,7 +427,7 @@ def case_run(case, binary, fixtures, temp, repeats, limit, tokenizer):
                 rec["steps"].append(m)
                 m["inputs"]=file_inputs(step,fixtures,out)
                 if entry == "witness":
-                    obs = witness(step, out)
+                    obs = witness(step, out, freecad_program, freecad_lib, limit)
                     m["observed"] = obs
                     code = 0
                 else:
@@ -413,6 +463,7 @@ def case_run(case, binary, fixtures, temp, repeats, limit, tokenizer):
                 n = assert_result(expected, obs, code, out)
                 m["json_assertions"] = n
                 m["observed_assertions"] = {k:dotted(obs,k) for k in expected.get("json",{})}
+                m["observed_lengths"] = {k:len(dotted(obs,k)) for k in expected.get("lengths",{})}
                 m["absolute_errors"] = {k:abs(dotted(obs,k)-t["value"]) for k,t in expected.get("approx",{}).items()}
                 m["intervals"] = [{"lower":dotted(obs,t["lower"]),"upper":dotted(obs,t["upper"]),
                     "width":dotted(obs,t["upper"])-dotted(obs,t["lower"]),"contains":t["contains"]}
@@ -488,7 +539,7 @@ def markdown(report):
             "Logical names; SHA-256 prefixes below (full digests and lengths in JSON)."])
         for inp in report["inputs"]:
             rows.append("- "+inp["name"]+": "+", ".join(v["sha256"][:16] for v in inp["versions"]))
-    rows.append("STEP entity inventories check Part 21 structure only; they do not establish independent CAD readback, watertightness or mass.")
+    rows.append("STEP entity inventories check Part 21 structure only. Only explicitly executed freecad-step witnesses establish independent CAD readback; the independent reader version is in their observations.")
     if "lint_rates" in report:
         rows.extend(["", "Lint coverage (first-run model observations): "+json.dumps(report["lint_rates"])])
     rows.extend(["", "## Evidence (first run per case)",
@@ -499,10 +550,15 @@ def markdown(report):
             assertions = step.get("observed_assertions", {})
             errors = step.get("absolute_errors", {})
             intervals = step.get("intervals", [])
-            if assertions or errors or intervals:
+            lengths = step.get("observed_lengths", {})
+            if assertions or errors or intervals or lengths:
                 rows.append(f"- {c['id']} / {' '.join(step['command'])}: assertions "
-                            + json.dumps(assertions,ensure_ascii=False) + "; absolute errors "
+                            + json.dumps(assertions,ensure_ascii=False) + "; collection sizes " + json.dumps(lengths) + "; absolute errors "
                             + json.dumps(errors) + "; intervals " + json.dumps(intervals))
+            if step.get("entry") == "witness" and step.get("command") == ["freecad-step"]:
+                obs = step.get("observed", {})
+                if obs:
+                    rows.append(f"- {c['id']} / independent FreeCAD: " + json.dumps(obs,ensure_ascii=False))
             if step.get("mcp"):
                 rows.append(f"- {c['id']} / MCP: "+json.dumps(step['mcp'],ensure_ascii=False))
     return "\n".join(rows)+"\n"
@@ -518,10 +574,18 @@ def main():
     parser.add_argument("--timeout",type=float,default=60)
     parser.add_argument("--tokenizer-json",type=Path)
     parser.add_argument("--tokenizer-name")
+    parser.add_argument("--freecad-python",type=Path,
+                        help="local Python executable with importable FreeCAD and Part modules; required for independent STEP witness")
+    parser.add_argument("--freecad-lib",type=Path,
+                        help="optional local path containing FreeCAD.so/Part.so for the selected interpreter")
     opts=parser.parse_args()
     require(1<=opts.repeats<=100 and 0<opts.timeout<=600,"invalid repetition/timeout")
     binary=opts.tomo3d.resolve(strict=True)
     require(binary.is_file(), "CLI path is not a file")
+    fc = opts.freecad_python.resolve(strict=True) if opts.freecad_python else None
+    fc_lib = opts.freecad_lib.resolve(strict=True) if opts.freecad_lib else None
+    require(fc is None or fc.is_file(), "FreeCAD Python is not a file")
+    require(fc_lib is None or (fc is not None and fc_lib.is_dir()), "--freecad-lib needs --freecad-python and a module directory")
     manifest=json.loads(opts.manifest.read_bytes())
     require(manifest["schema"]=="tomo.bench.architecture/1", "unrecognised manifest")
     cases=manifest["cases"]
@@ -531,7 +595,7 @@ def main():
     opts.out.mkdir(parents=True,exist_ok=True)
     require(not any(opts.out.iterdir()),"refusing to overwrite previous benchmark outputs")
     with tempfile.TemporaryDirectory() as tmp:
-        rows=[case_run(c,binary,opts.fixtures.resolve(),tmp,opts.repeats,opts.timeout,fmt) for c in cases]
+        rows=[case_run(c,binary,opts.fixtures.resolve(),tmp,opts.repeats,opts.timeout,fmt,fc,fc_lib) for c in cases]
     counts=summary(rows)
     report={"schema":"tomo.bench.results/1","manifest_sha256":digest_file(opts.manifest),
             "binary_sha256":digest_file(binary),"platform":platform.platform(),"python":platform.python_version(),

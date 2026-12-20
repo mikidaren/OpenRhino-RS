@@ -96,7 +96,7 @@ fn place_properties(b: &BrepBodyV2, mut m: MassProperties) -> Result<MassPropert
     );
     Ok(m)
 }
-fn placed(o: Vec3, v: Vec3, budget: f64) -> Result<Vec3, BrepV2Error> {
+pub(super) fn placed(o: Vec3, v: Vec3, budget: f64) -> Result<Vec3, BrepV2Error> {
     let add = |a: f64, v: f64| -> Result<f64, BrepV2Error> {
         let z = a + v;
         // FastTwoSum, larger term first: compare the actual rounding error,
@@ -1010,6 +1010,10 @@ fn rational_roof_integrals(
 /// reports a roof surface area. Ordinary primitives retain their analytic
 /// mass-property path.
 pub fn volume_centroid(b: &BrepBodyV2, tolerance: f64) -> Result<SolidMoments, BrepV2Error> {
+    if super::section_sweep::candidate(b) {
+        super::validate::validate(b, tolerance)?;
+        return super::section_sweep::certificate(b, tolerance)?.moments(b);
+    }
     if let Some(moments) = super::fillet::variable_fillet::certified_section_moments(b, tolerance) {
         return moments;
     }
@@ -2719,9 +2723,10 @@ pub fn spline_area_bounds(
                     .all(|p| p.weight == s.control_points[0].weight)
                 {
                     if (s.degree_u, s.num_u, s.degree_v, s.num_v) == (1, 2, 2, 3)
-                        && b.faces.len() == 1
-                        && b.shells.len() == 1
-                        && b.shells[0].kind == ShellKind::Open
+                        && ((b.faces.len() == 1
+                            && b.shells.len() == 1
+                            && b.shells[0].kind == ShellKind::Open)
+                            || super::section_sweep::candidate(b))
                     {
                         total = total.plus(bounded_rational_canopy_area(s, share)?);
                         continue;

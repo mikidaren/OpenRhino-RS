@@ -149,3 +149,86 @@ fn charted_solid_nondefault_extents_and_placed_unicode_occurrence() {
         assert_eq!(read_step(&s).unwrap(), body);
     }
 }
+
+#[test]
+fn charted_section_sweep_exchange_preserves_all_native_ids_and_charts() {
+    use crate::brep::v2::section_sweep::create_section_sweep;
+    let p = |x, y| Vec3::new(x, y, 0.);
+    let rectangle = [p(-2., -1.), p(2., -1.), p(2., 1.), p(-2., 1.)];
+    let triangle = [p(-2., -1.), p(3., -1.), p(0., 2.)];
+    let benchmark = [p(-2., -2.), p(2., -2.), p(2., 2.), p(-2., 2.)];
+    for (name, profile, a, height) in [
+        ("rectangle", rectangle.as_slice(), 1., 8.),
+        ("triangle", triangle.as_slice(), -1., 8.),
+        ("benchmark", benchmark.as_slice(), 1., 16.),
+    ] {
+        let body = create_section_sweep(
+            BodyId(name.into()),
+            RigidPlacement::try_from(Plane::xy()).unwrap(),
+            profile,
+            height,
+            a,
+            1e-9,
+        )
+        .unwrap();
+        for (schema, suffix) in [(StepSchema::Ap214, "214"), (StepSchema::Ap242, "242")] {
+            let output = write_step(&body, schema).unwrap();
+            assert_eq!(read_step(&output).unwrap(), body);
+            assert_eq!(output.matches("ADVANCED_FACE(").count(), profile.len() + 2);
+            assert_eq!(output.matches("SURFACE_CURVE(").count(), 3 * profile.len());
+            assert_eq!(output.matches("PCURVE(").count(), 6 * profile.len());
+            assert_eq!(
+                output.matches("RATIONAL_B_SPLINE_SURFACE(").count(),
+                profile.len()
+            );
+            assert!(!output.contains("FACETED_BREP"));
+            if let Some(dir) = std::env::var_os("TOMO_F1_TWIST_STEP_WITNESSES") {
+                std::fs::write(
+                    std::path::Path::new(&dir).join(format!("section-{name}-{suffix}.step")),
+                    output.as_bytes(),
+                )
+                .unwrap();
+            }
+
+            // Corruption targets explicit curve ownership and support degree,
+            // not a label or an unrelated syntax failure.
+            let data = parse(&output).unwrap();
+            let (i, sc) = data.0.iter().find(|(_, v)| v.is("SURFACE_CURVE")).unwrap();
+            let a = sc.args("SURFACE_CURVE", 4).unwrap();
+            let pcs = a[2].refs().unwrap();
+            let row = format!(
+                "#{i}=SURFACE_CURVE('',#{},({}),.CURVE_3D.);",
+                a[1].id().unwrap(),
+                refs(&pcs)
+            );
+            let bad_row = format!(
+                "#{i}=SURFACE_CURVE('',#{},(#{},#{}),.CURVE_3D.);",
+                a[1].id().unwrap(),
+                pcs[0],
+                pcs[0]
+            );
+            let bad = output.replace(&row, &bad_row);
+            assert_ne!(bad, output);
+            assert!(read_step(&bad).is_err(), "reused chart");
+            let rational_support = output
+                .lines()
+                .find(|l| l.contains("RATIONAL_B_SPLINE_SURFACE("))
+                .unwrap();
+            let (before_weight, weight_tail) = rational_support
+                .split_once("RATIONAL_B_SPLINE_SURFACE(")
+                .unwrap();
+            // The references remain intact, but changing the first surface
+            // weight breaks the analytic section invariant.
+            let altered_weights = weight_tail.replacen("1.", "1.125", 1);
+            assert_ne!(altered_weights, weight_tail);
+            let altered = format!("{before_weight}RATIONAL_B_SPLINE_SURFACE({altered_weights}");
+            assert!(read_step(&output.replace(rational_support, &altered)).is_err());
+            let orphan_graph = rational_support.split_once('=').unwrap().1;
+            let orphan = output.replace(
+                "ENDSEC;\nEND-ISO-10303-21;",
+                &format!("#999999={orphan_graph}\nENDSEC;\nEND-ISO-10303-21;"),
+            );
+            assert!(read_step(&orphan).is_err(), "orphan support declaration");
+        }
+    }
+}

@@ -3489,6 +3489,11 @@ pub fn validate(b: &BrepBodyV2, tolerance: f64) -> Check<()> {
             reason: "expected a finite positive length".into(),
         });
     }
+    if super::section_sweep::candidate(b) {
+        let a = Links::build(b)?;
+        topo_invariants(b, &a)?;
+        return super::section_sweep::certificate(b, t).map(|_| ());
+    }
     if b.faces.len() == 5
         && b.faces
             .iter()

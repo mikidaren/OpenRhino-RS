@@ -289,6 +289,16 @@ pub enum KernelCommandV2 {
         #[serde(deserialize_with = "super::migrate::strict_stream_v2::curve3")]
         section: Curve3D,
     },
+    /// Exact closed rational section sweep of a strictly convex CCW polygon.
+    SectionSweep {
+        id: BodyId,
+        #[serde(deserialize_with = "super::migrate::strict_stream_v2::placement")]
+        placement: RigidPlacement,
+        #[serde(deserialize_with = "super::migrate::strict_stream_v2::curve_points")]
+        profile: Vec<Vec3>,
+        height: f64,
+        tan_half_angle: f64,
+    },
     Line {
         id: EntityIdV2,
         start: Vec3,
@@ -610,7 +620,7 @@ impl KernelCommandV2 {
         use KernelCommandV2::*;
         match self {
             Box { .. } | Cylinder { .. } | Sphere { .. } | Cone { .. } | Line { .. }
-            | Revolve { .. } | Sweep1 { .. } | Sweep2 { .. }
+            | Revolve { .. } | Sweep1 { .. } | Sweep2 { .. } | SectionSweep { .. }
             | Polyline { .. } | Rectangle { .. } | Circle { .. } | Arc { .. } | NurbsCurve { .. }
             | ImportBrep { .. } | ImportBrepBatch { .. } | ImportStep { .. } | Import3dmDocument { .. } | CurveEdit { .. }
             | Remove { .. } | SetPlacement { .. } | Move { .. } | Rotate { .. }

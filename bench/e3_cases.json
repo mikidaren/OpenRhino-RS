@@ -266,10 +266,427 @@
       "id": "continuous-twisted-tower",
       "title": "Continuous twisted tower",
       "kind": "architecture",
-      "status": "blocked_prerequisite",
-      "steps": [],
-      "notes": "No exact user-facing closed twist loft was verified. Stacked or faceted floors are not substituted. Not counted as a pass or timed.",
-      "oracle": "Future fixture must specify a closed continuous skin and independently known sections/volume before measuring."
+      "status": "supported",
+      "steps": [
+        {
+          "entry": "cli",
+          "args": [
+            "kernel",
+            "apply",
+            "--commands",
+            "{fixture}/twist.commands.json",
+            "--checkpoint-out",
+            "{out}/twist.checkpoint.json"
+          ],
+          "expected": {
+            "exit_code": 0,
+            "json": {
+              "ok": true,
+              "command": "kernel apply",
+              "body_count": 1
+            },
+            "files": [
+              "twist.checkpoint.json"
+            ]
+          }
+        },
+        {
+          "entry": "cli",
+          "args": [
+            "lint",
+            "{out}/twist.checkpoint.json",
+            "--require-closed"
+          ],
+          "expected": {
+            "exit_code": 0,
+            "json": {
+              "schema": "tomo.brep-lint/1",
+              "status": "verified",
+              "bodies.0.watertight": true,
+              "bodies.0.shells.0.free_edges": [],
+              "bodies.0.shells.0.euler_characteristic": 2,
+              "bodies.0.shells.0.vertex_count": 8,
+              "bodies.0.shells.0.edge_count": 12,
+              "bodies.0.shells.0.coedge_count": 24
+            },
+            "lengths": {
+              "bodies": 1,
+              "bodies.0.shells": 1,
+              "bodies.0.shells.0.face_ids": 6
+            }
+          }
+        },
+        {
+          "entry": "cli",
+          "args": [
+            "takeoff",
+            "{out}/twist.checkpoint.json",
+            "--area-error-m2",
+            "0.05",
+            "--bounds-error-m",
+            "0.001",
+            "--require-complete"
+          ],
+          "expected": {
+            "exit_code": 0,
+            "json": {
+              "schema": "tomo.takeoff/1",
+              "complete": true,
+              "rows.0.is_solid": true,
+              "rows.0.surface_area_m2.method": "certified_interval"
+            },
+            "approx": {
+              "rows.0.volume_m3": {
+                "value": 256,
+                "tolerance": 1e-09
+              },
+              "rows.0.centroid_m.0": {
+                "value": 0,
+                "tolerance": 1e-09
+              },
+              "rows.0.centroid_m.1": {
+                "value": 0,
+                "tolerance": 1e-09
+              },
+              "rows.0.centroid_m.2": {
+                "value": 8,
+                "tolerance": 1e-09
+              }
+            },
+            "intervals": [
+              {
+                "lower": "rows.0.surface_area_m2.lower",
+                "upper": "rows.0.surface_area_m2.upper",
+                "contains": 289.651940208,
+                "max_width": 0.05
+              },
+              {
+                "lower": "rows.0.bounds_m.min_lo.0",
+                "upper": "rows.0.bounds_m.min_hi.0",
+                "contains": -2.8284271247461903,
+                "max_width": 0.001
+              },
+              {
+                "lower": "rows.0.bounds_m.min_lo.1",
+                "upper": "rows.0.bounds_m.min_hi.1",
+                "contains": -2.8284271247461903,
+                "max_width": 0.001
+              },
+              {
+                "lower": "rows.0.bounds_m.min_lo.2",
+                "upper": "rows.0.bounds_m.min_hi.2",
+                "contains": 0,
+                "max_width": 0.001
+              },
+              {
+                "lower": "rows.0.bounds_m.max_lo.0",
+                "upper": "rows.0.bounds_m.max_hi.0",
+                "contains": 2.8284271247461903,
+                "max_width": 0.001
+              },
+              {
+                "lower": "rows.0.bounds_m.max_lo.1",
+                "upper": "rows.0.bounds_m.max_hi.1",
+                "contains": 2.8284271247461903,
+                "max_width": 0.001
+              },
+              {
+                "lower": "rows.0.bounds_m.max_lo.2",
+                "upper": "rows.0.bounds_m.max_hi.2",
+                "contains": 16,
+                "max_width": 0.001
+              }
+            ],
+            "lengths": {
+              "rows": 1
+            }
+          }
+        },
+        {
+          "entry": "cli",
+          "args": [
+            "kernel",
+            "step",
+            "{out}/twist.checkpoint.json",
+            "--schema",
+            "ap214",
+            "--out",
+            "{out}/twist-ap214.step",
+            "--body-id",
+            "twisted-tower"
+          ],
+          "expected": {
+            "exit_code": 0,
+            "json": {
+              "ok": true,
+              "command": "kernel step",
+              "schema": "ap214",
+              "body_id": "twisted-tower"
+            },
+            "files": [
+              "twist-ap214.step"
+            ]
+          }
+        },
+        {
+          "entry": "witness",
+          "args": [
+            "step-solid",
+            "{out}/twist-ap214.step"
+          ],
+          "expected": {
+            "exit_code": 0,
+            "json": {
+              "solid_count": 1,
+              "surface_types.RATIONAL_B_SPLINE_SURFACE": 4,
+              "surface_types.PLANE": 2,
+              "file_schema": "AUTOMOTIVE_DESIGN",
+              "mesh_entity_count": 0
+            }
+          }
+        },
+        {
+          "entry": "witness",
+          "args": [
+            "freecad-step",
+            "{out}/twist-ap214.step"
+          ],
+          "expected": {
+            "exit_code": 0,
+            "json": {
+              "reader": "FreeCAD",
+              "valid": true,
+              "closed": true,
+              "solid_count": 1,
+              "shell_count": 1,
+              "face_count": 6,
+              "edge_count": 12,
+              "vertex_count": 8,
+              "surface_types.Part::GeomBSplineSurface": 4,
+              "surface_types.Part::GeomPlane": 2,
+              "sections.0.height_m": 9.6,
+              "sections.0.edge_count": 4,
+              "sections.0.vertex_count": 4,
+              "probe_inside": [
+                true,
+                false
+              ]
+            },
+            "approx": {
+              "volume_m3": {
+                "value": 256,
+                "tolerance": 2.56e-05
+              },
+              "sections.0.vertices_xy_m.0.0": {
+                "value": -2.8,
+                "tolerance": 1e-06
+              },
+              "sections.0.vertices_xy_m.0.1": {
+                "value": -0.4,
+                "tolerance": 1e-06
+              },
+              "sections.0.vertices_xy_m.1.0": {
+                "value": -0.4,
+                "tolerance": 1e-06
+              },
+              "sections.0.vertices_xy_m.1.1": {
+                "value": 2.8,
+                "tolerance": 1e-06
+              },
+              "sections.0.vertices_xy_m.2.0": {
+                "value": 0.4,
+                "tolerance": 1e-06
+              },
+              "sections.0.vertices_xy_m.2.1": {
+                "value": -2.8,
+                "tolerance": 1e-06
+              },
+              "sections.0.vertices_xy_m.3.0": {
+                "value": 2.8,
+                "tolerance": 1e-06
+              },
+              "sections.0.vertices_xy_m.3.1": {
+                "value": 0.4,
+                "tolerance": 1e-06
+              },
+              "centroid_m.0": {
+                "value": 0,
+                "tolerance": 1e-06
+              },
+              "centroid_m.1": {
+                "value": 0,
+                "tolerance": 1e-06
+              },
+              "centroid_m.2": {
+                "value": 8,
+                "tolerance": 1e-06
+              }
+            },
+            "lengths": {
+              "sections": 1,
+              "sections.0.vertices_xy_m": 4
+            }
+          },
+          "section_planes_m": [
+            9.6
+          ],
+          "inside_probes_m": [
+            [
+              2.5,
+              0,
+              8
+            ],
+            [
+              1.9,
+              1.9,
+              8
+            ]
+          ]
+        },
+        {
+          "entry": "cli",
+          "args": [
+            "kernel",
+            "step",
+            "{out}/twist.checkpoint.json",
+            "--schema",
+            "ap242",
+            "--out",
+            "{out}/twist-ap242.step",
+            "--body-id",
+            "twisted-tower"
+          ],
+          "expected": {
+            "exit_code": 0,
+            "json": {
+              "ok": true,
+              "command": "kernel step",
+              "schema": "ap242",
+              "body_id": "twisted-tower"
+            },
+            "files": [
+              "twist-ap242.step"
+            ]
+          }
+        },
+        {
+          "entry": "witness",
+          "args": [
+            "step-solid",
+            "{out}/twist-ap242.step"
+          ],
+          "expected": {
+            "exit_code": 0,
+            "json": {
+              "solid_count": 1,
+              "surface_types.RATIONAL_B_SPLINE_SURFACE": 4,
+              "surface_types.PLANE": 2,
+              "file_schema": "AP242_MANAGED_MODEL_BASED_3D_ENGINEERING_MIM_LF",
+              "mesh_entity_count": 0
+            }
+          }
+        },
+        {
+          "entry": "witness",
+          "args": [
+            "freecad-step",
+            "{out}/twist-ap242.step"
+          ],
+          "expected": {
+            "exit_code": 0,
+            "json": {
+              "reader": "FreeCAD",
+              "valid": true,
+              "closed": true,
+              "solid_count": 1,
+              "shell_count": 1,
+              "face_count": 6,
+              "edge_count": 12,
+              "vertex_count": 8,
+              "surface_types.Part::GeomBSplineSurface": 4,
+              "surface_types.Part::GeomPlane": 2,
+              "sections.0.height_m": 9.6,
+              "sections.0.edge_count": 4,
+              "sections.0.vertex_count": 4,
+              "probe_inside": [
+                true,
+                false
+              ]
+            },
+            "approx": {
+              "volume_m3": {
+                "value": 256,
+                "tolerance": 2.56e-05
+              },
+              "sections.0.vertices_xy_m.0.0": {
+                "value": -2.8,
+                "tolerance": 1e-06
+              },
+              "sections.0.vertices_xy_m.0.1": {
+                "value": -0.4,
+                "tolerance": 1e-06
+              },
+              "sections.0.vertices_xy_m.1.0": {
+                "value": -0.4,
+                "tolerance": 1e-06
+              },
+              "sections.0.vertices_xy_m.1.1": {
+                "value": 2.8,
+                "tolerance": 1e-06
+              },
+              "sections.0.vertices_xy_m.2.0": {
+                "value": 0.4,
+                "tolerance": 1e-06
+              },
+              "sections.0.vertices_xy_m.2.1": {
+                "value": -2.8,
+                "tolerance": 1e-06
+              },
+              "sections.0.vertices_xy_m.3.0": {
+                "value": 2.8,
+                "tolerance": 1e-06
+              },
+              "sections.0.vertices_xy_m.3.1": {
+                "value": 0.4,
+                "tolerance": 1e-06
+              },
+              "centroid_m.0": {
+                "value": 0,
+                "tolerance": 1e-06
+              },
+              "centroid_m.1": {
+                "value": 0,
+                "tolerance": 1e-06
+              },
+              "centroid_m.2": {
+                "value": 8,
+                "tolerance": 1e-06
+              }
+            },
+            "lengths": {
+              "sections": 1,
+              "sections.0.vertices_xy_m": 4
+            }
+          },
+          "section_planes_m": [
+            9.6
+          ],
+          "inside_probes_m": [
+            [
+              2.5,
+              0,
+              8
+            ],
+            [
+              1.9,
+              1.9,
+              8
+            ]
+          ]
+        }
+      ],
+      "notes": "Rational continuous skin; two planar caps. Independent FreeCAD AP214 and AP242 closed solids with a non-cardinal interior section are mandatory. Missing reader leaves this case blocked.",
+      "oracle": "4×4 m square rotated continuously by rational half-angle from 0 to 90° over 16 m; exact cross-sectional area 16 m² ⇒ V=256 m³, centroid (0,0,8) m. At t=1/2, z=9.6 m and (cos,sin)=(3/5,4/5); four section vertices (−2.8,−0.4),(−0.4,2.8),(0.4,−2.8),(2.8,0.4) m. Independent FreeCAD volume tolerance 1e-7 relative, section tolerance 1 µm. At z=8 m, (2.5,0) is inside and (1.9,1.9) is outside the 45° rotated square. Area reference 289.651940208 m² from direct ruled-surface derivative integral plus two planar caps; require an enclosing ≤0.05 m² interval, never scalar approximation. Exact world XY extrema ±sqrt(8), Z bounds [0,16] must be in ≤1 mm intervals."
     },
     {
       "id": "floor-open-doorway",
@@ -849,10 +1266,237 @@
       "id": "native-skp-exact-roundtrip",
       "title": "Native SKP exact geometry round-trip",
       "kind": "exchange",
-      "status": "blocked_prerequisite",
-      "steps": [],
-      "notes": "Exact SKP import/promotion is not the legacy SKP mesh writer. No exact end-to-end CLI round-trip was verified; do not substitute mesh or mark this as passed.",
-      "oracle": "Future licensed fixture, exact native export, second reader, occurrence IDs/transforms and body dimensions must be validated."
+      "status": "supported",
+      "steps": [
+        {
+          "entry": "cli",
+          "args": [
+            "kernel",
+            "apply",
+            "--commands",
+            "{fixture}/native-skp.commands.json",
+            "--checkpoint-out",
+            "{out}/native-skp-source.checkpoint.json"
+          ],
+          "expected": {
+            "exit_code": 0,
+            "json": {
+              "ok": true,
+              "command": "kernel apply",
+              "body_count": 1
+            },
+            "files": [
+              "native-skp-source.checkpoint.json"
+            ]
+          }
+        },
+        {
+          "entry": "cli",
+          "args": [
+            "lint",
+            "{out}/native-skp-source.checkpoint.json",
+            "--require-closed"
+          ],
+          "expected": {
+            "exit_code": 0,
+            "json": {
+              "schema": "tomo.brep-lint/1",
+              "status": "verified",
+              "bodies.0.watertight": true,
+              "bodies.0.shells.0.free_edges": [],
+              "bodies.0.shells.0.euler_characteristic": 2,
+              "bodies.0.shells.0.vertex_count": 8,
+              "bodies.0.shells.0.edge_count": 12,
+              "bodies.0.shells.0.coedge_count": 24
+            },
+            "approx": {
+              "bodies.0.measurement.volume_m3": {
+                "value": 0.00229418896,
+                "tolerance": 1e-09
+              },
+              "bodies.0.measurement.area_m2": {
+                "value": 0.10709656,
+                "tolerance": 1e-12
+              },
+              "bodies.0.measurement.min_m.0": {
+                "value": 0.07619999999999999,
+                "tolerance": 1e-12
+              },
+              "bodies.0.measurement.min_m.1": {
+                "value": 0.508,
+                "tolerance": 1e-12
+              },
+              "bodies.0.measurement.min_m.2": {
+                "value": 0.762,
+                "tolerance": 1e-12
+              },
+              "bodies.0.measurement.max_m.0": {
+                "value": 0.254,
+                "tolerance": 1e-12
+              },
+              "bodies.0.measurement.max_m.1": {
+                "value": 0.6095999999999999,
+                "tolerance": 1e-12
+              },
+              "bodies.0.measurement.max_m.2": {
+                "value": 0.889,
+                "tolerance": 1e-12
+              },
+              "bodies.0.measurement.centroid_m.0": {
+                "value": 0.1651,
+                "tolerance": 1e-12
+              },
+              "bodies.0.measurement.centroid_m.1": {
+                "value": 0.5588,
+                "tolerance": 1e-12
+              },
+              "bodies.0.measurement.centroid_m.2": {
+                "value": 0.8255,
+                "tolerance": 1e-12
+              }
+            },
+            "lengths": {
+              "bodies": 1,
+              "bodies.0.shells": 1,
+              "bodies.0.shells.0.face_ids": 6
+            }
+          }
+        },
+        {
+          "entry": "cli",
+          "args": [
+            "kernel",
+            "skp-export",
+            "{out}/native-skp-source.checkpoint.json",
+            "--out",
+            "{out}/native-exact.skp",
+            "--body-id",
+            "native-skp-source"
+          ],
+          "expected": {
+            "exit_code": 0,
+            "json": {
+              "ok": true,
+              "command": "kernel skp-export",
+              "scope": "single-closed-planar-body",
+              "format": "native-vff",
+              "geometry_only": true,
+              "body_id": "native-skp-source"
+            },
+            "files": [
+              "native-exact.skp"
+            ]
+          }
+        },
+        {
+          "entry": "cli",
+          "args": [
+            "kernel",
+            "skp-import",
+            "{out}/native-exact.skp",
+            "--checkpoint-out",
+            "{out}/native-skp-reopened.checkpoint.json",
+            "--namespace",
+            "benchmark-skp"
+          ],
+          "expected": {
+            "exit_code": 0,
+            "json": {
+              "ok": true,
+              "command": "kernel skp-import",
+              "scope": "exact-reachable-geometry",
+              "format": "native-vff",
+              "geometry_only": true,
+              "revision": 1,
+              "body_count": 1
+            },
+            "files": [
+              "native-skp-reopened.checkpoint.json"
+            ],
+            "lengths": {
+              "sources": 1,
+              "sources.0.path": 1,
+              "sources.0.vertices": 8,
+              "sources.0.edges": 12,
+              "sources.0.faces": 6
+            }
+          }
+        },
+        {
+          "entry": "cli",
+          "args": [
+            "lint",
+            "{out}/native-skp-reopened.checkpoint.json",
+            "--require-closed"
+          ],
+          "expected": {
+            "exit_code": 0,
+            "json": {
+              "schema": "tomo.brep-lint/1",
+              "status": "verified",
+              "bodies.0.watertight": true,
+              "bodies.0.shells.0.free_edges": [],
+              "bodies.0.shells.0.euler_characteristic": 2,
+              "bodies.0.shells.0.vertex_count": 8,
+              "bodies.0.shells.0.edge_count": 12,
+              "bodies.0.shells.0.coedge_count": 24
+            },
+            "approx": {
+              "bodies.0.measurement.volume_m3": {
+                "value": 0.00229418896,
+                "tolerance": 1e-09
+              },
+              "bodies.0.measurement.area_m2": {
+                "value": 0.10709656,
+                "tolerance": 1e-12
+              },
+              "bodies.0.measurement.min_m.0": {
+                "value": 0.07619999999999999,
+                "tolerance": 1e-12
+              },
+              "bodies.0.measurement.min_m.1": {
+                "value": 0.508,
+                "tolerance": 1e-12
+              },
+              "bodies.0.measurement.min_m.2": {
+                "value": 0.762,
+                "tolerance": 1e-12
+              },
+              "bodies.0.measurement.max_m.0": {
+                "value": 0.254,
+                "tolerance": 1e-12
+              },
+              "bodies.0.measurement.max_m.1": {
+                "value": 0.6095999999999999,
+                "tolerance": 1e-12
+              },
+              "bodies.0.measurement.max_m.2": {
+                "value": 0.889,
+                "tolerance": 1e-12
+              },
+              "bodies.0.measurement.centroid_m.0": {
+                "value": 0.1651,
+                "tolerance": 1e-12
+              },
+              "bodies.0.measurement.centroid_m.1": {
+                "value": 0.5588,
+                "tolerance": 1e-12
+              },
+              "bodies.0.measurement.centroid_m.2": {
+                "value": 0.8255,
+                "tolerance": 1e-12
+              }
+            },
+            "lengths": {
+              "bodies": 1,
+              "bodies.0.shells": 1,
+              "bodies.0.shells.0.face_ids": 6
+            }
+          }
+        }
+      ],
+      "notes": "Geometry-only native VFF face-loop export and cold strict import (no triangle or mesh fallback); checks new source occurrence path and persistent-ID map cardinalities, not metadata losslessness or unchanged source IDs or native byte determinism.",
+      "oracle": "4×7×5 inch planar solid placed at (10,20,30) inches, +90° rotation about Z. Exact reversible coordinate conversion through binary64 metre/inch. V=140 in³, A=166 in²; world min=(3,20,30) in, max=(10,24,35) in, centroid=(6.5,22,32.5) in. 8 vertices, 12 edges, 6 quad faces, one closed shell."
     },
     {
       "id": "dual-step-analytic-cylinder",
