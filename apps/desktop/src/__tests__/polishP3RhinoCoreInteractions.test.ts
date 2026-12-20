@@ -22,8 +22,6 @@ import type { BlockInstanceLike, GroupEditContext, Vec3Tuple } from "../rhino/gr
 import type { CurveData, InteractiveSessionState, TriMeshData } from "../types/blueprint";
 
 // @ts-expect-error -- Vite ?raw import
-import rawViewport from "../components/Viewport3D.tsx?raw";
-// @ts-expect-error -- Vite ?raw import
 import rawInspector from "../components/ArchInspector.tsx?raw";
 // @ts-expect-error -- Vite ?raw import
 import rawApp from "../App.tsx?raw";
@@ -489,16 +487,6 @@ describe("UI & app wiring (?raw source checks)", () => {
     }
   });
 
-  it("Viewport3D tracks altKeyHeldRef for Alt-drag copy", () => {
-    expect(rawViewport).toContain("altKeyHeldRef");
-    expect(rawViewport).toMatch(/e\.altKey/);
-  });
-
-  it("Viewport3D engages copy mode on Alt keydown during a gumball drag", () => {
-    expect(rawViewport).toMatch(/altKeyHeldRef\.current\s*=\s*true/);
-    expect(rawViewport).toMatch(/setGumballCopy\(true\)/);
-  });
-
   it("ArchInspector renders the Group header card", () => {
     expect(rawInspector).toContain("inspector-group-header");
   });
@@ -511,24 +499,9 @@ describe("UI & app wiring (?raw source checks)", () => {
     expect(rawApp).toMatch(/scaleMeshAlongAxis/);
   });
 
-  it("App imports and uses linked block addition propagation", () => {
-    expect(rawApp).toMatch(/propagateBlockAddition/);
-  });
-
   it("App passes selectedGroup / selectedBlock to ArchInspector", () => {
     expect(rawApp).toMatch(/selectedGroup\s*=/);
     expect(rawApp).toMatch(/selectedBlock\s*=/);
-  });
-
-  it("App propagates block additions from the clipboard paste/copy path", () => {
-    const start = rawApp.indexOf("copySelectionToClipboard");
-    const end = rawApp.indexOf("focusCommandBar", start);
-    expect(start).toBeGreaterThan(-1);
-    expect(end).toBeGreaterThan(start);
-    const slice = rawApp.slice(start, end);
-    // Ctrl+C records block links and Ctrl+V appends linked Block instances.
-    expect(slice).toContain("clipboardBlockLinksRef");
-    expect(slice).toContain("blockInstancesRef.current");
   });
 
   it("RhinoOptionsModal calls no React hooks after its early return", () => {

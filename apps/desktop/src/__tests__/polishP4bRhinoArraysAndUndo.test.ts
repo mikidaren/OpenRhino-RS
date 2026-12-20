@@ -1,3 +1,5 @@
+import { listenViewportQuality } from "../viewport/useViewportEnvironment";
+import { QUALITY_PRESETS, loadGraphicsQuality, type GraphicsQualitySettings } from "../viewport/graphicsQuality";
 import { describe, expect, it } from "vitest";
 import {
   applyInteractivePoint,
@@ -12,8 +14,6 @@ import type { TriMeshData } from "../types/blueprint";
 
 // @ts-expect-error -- Vite ?raw import
 import rawApp from "../App.tsx?raw";
-// @ts-expect-error -- Vite ?raw import
-import rawViewport from "../components/Viewport3D.tsx?raw";
 // @ts-expect-error -- Vite ?raw import
 import rawLights from "../viewport/lights.ts?raw";
 // @ts-expect-error -- Vite ?raw import
@@ -359,10 +359,17 @@ describe("Source wiring (?raw guards)", () => {
     expect(rawDrafting).toContain("annotationId");
   });
 
-  it("Viewport3D integrates volumetric clouds, LOD and the graphics-quality event", () => {
-    expect(rawViewport).toContain("createVolumetricCloudDome");
-    expect(rawViewport).toContain("applySceneLodAndCulling");
-    expect(rawViewport).toContain("tomo:graphics-quality-changed");
+  it("switches the live viewport quality and detaches the preference listener on unmount", () => {
+    const target = new EventTarget();
+    const applied: GraphicsQualitySettings[] = [];
+    const dispose = listenViewportQuality(target, settings => applied.push(settings));
+    const change = () => target.dispatchEvent(Object.assign(new Event("tomo:graphics-quality-changed"), { detail: QUALITY_PRESETS.high }));
+    change();
+    target.dispatchEvent(new Event("storage"));
+    expect(applied).toEqual([QUALITY_PRESETS.high, loadGraphicsQuality()]);
+    dispose();
+    change();
+    expect(applied).toHaveLength(2);
   });
 
   it("RhinoMenuBar shows TOMO3D branding", () => {

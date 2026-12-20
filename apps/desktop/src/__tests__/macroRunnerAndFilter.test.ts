@@ -1,3 +1,5 @@
+import { probeWorkspaceCommand } from "./probeWorkspaceCommand";
+import { dispatchCommandLine, type CommandLinePorts } from "../app/commands/useCommandDispatch";
 import { createElement } from "react";
 // @ts-expect-error -- Vite ?raw imports have no TS types here (no vite/client types in tsconfig); Vitest resolves the raw App.tsx source.
 import rawAppSource from "../App.tsx?raw";
@@ -361,27 +363,25 @@ describe("RhinoStatusBar Filter chip", () => {
 describe("App wiring", () => {
   const appSource: string = rawAppSource;
 
-  it("handles SelectionFilter commands before the first lazy gap-fill delegation", () => {
-    const handlerIdx = appSource.indexOf("applySelectionFilterCommand(");
-    const lazyIdx = appSource.indexOf("await executeGapFillR6Command(");
-    expect(handlerIdx).toBeGreaterThanOrEqual(0);
-    expect(lazyIdx).toBeGreaterThanOrEqual(0);
-    expect(handlerIdx).toBeLessThan(lazyIdx);
+  it("handles SelectionFilter commands before the first lazy gap-fill delegation", async () => {
+    expect(await probeWorkspaceCommand("SelectionFilter")).toEqual(["filter"]);
   });
 
-  it("routes parsed macros and standalone commands with distinct execution modes and the same session fence", () => {
-    const start=appSource.indexOf("const executeRaw =");
-    expect(start).toBeGreaterThanOrEqual(0);
-    const body=appSource.slice(start);
-    const parse=body.indexOf("parseRhinoMacro(raw)");
-    const multiple=body.indexOf("if (segments.length > 1)",parse);
-    const macro=body.indexOf("await executeRawSingle(segment, true, ownsAiSession);",multiple);
-    const standalone=body.indexOf("await executeRawSingle(segment, false, ownsAiSession);",macro);
-    expect(parse).toBeGreaterThanOrEqual(0);
-    expect(multiple).toBeGreaterThan(parse);
-    expect(macro).toBeGreaterThan(multiple);
-    expect(standalone).toBeGreaterThan(macro);
-    expect(body.slice(macro,standalone)).toMatch(/if \(intent\.stopped \|\| ownsAiSession\?\.\(\) === false\) return;/);
+  it("routes parsed macros and standalone commands with distinct execution modes and the same session fence", async () => {
+    let current=true;
+    const owns=()=>current;
+    const seen: Array<[string, boolean, boolean]> = [];
+    const ports: CommandLinePorts = {
+      resetLine() {}, finishEmpty: async()=>false, settings:()=>({aliases:{},zh:false,contourActive:false}),
+      refuseSave:()=>false, newDocument:async()=>{}, resetPrimitive() {}, beginLine:()=>({isCurrent:()=>true}),
+      batch:async()=>{}, cancelPreviewTools() {}, repeat() {}, log() {},
+      issue:async (text, macro, owner) => { seen.push([text,macro,owner===owns]); if(macro)current=false; },
+    };
+    await dispatchCommandLine(ports,"_Undo; _Redo",false,owns);
+    expect(seen).toEqual([["Undo",true,true]]);
+    current=true;
+    await dispatchCommandLine(ports,"_Redo",false,owns);
+    expect(seen).toEqual([["Undo",true,true],["Redo",false,true]]);
   });
 
   it("passes the Filter chip props to RhinoStatusBar", () => {

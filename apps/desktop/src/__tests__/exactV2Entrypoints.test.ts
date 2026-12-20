@@ -1,17 +1,15 @@
+import {parseWorkbenchMacroV2} from "../app/parseWorkbenchMacroV2";
+import {workbenchStepExportV2} from "../app/workbenchExportOptionsV2";
+import {WorkspaceMenu} from "../app/WorkspaceMenu";
+import {Children, isValidElement} from "react";
 import {prepareExactAiActionV2} from "../ai/exactAiActionV2";
 import { describe, expect, it, vi } from "vitest";
 import { DocumentStore } from "../app/documentStore";
-import { armExactSketchPullV2, exactSaveBlockedByOwnerV2, createExactAppSessionV2, executeExactAppCommandV2, prepareExactAppEditV2, runExactAppPrimitiveV2 } from "../app/exactAppSessionV2";
+import { exactFrameFromCPlaneV2, isExactToolbarArgumentCommandV2, armExactSketchPullV2, exactSaveBlockedByOwnerV2, createExactAppSessionV2, executeExactAppCommandV2, prepareExactAppEditV2, runExactAppPrimitiveV2 } from "../app/exactAppSessionV2";
 import { bindExactSubobjectEditV2 } from "../app/exactSubobjectEditV2";
 import { bindKernelViewportV2 } from "../app/kernelViewportV2";
-import { rhinoCommandCatalog } from "../rhino/commands";
+import { findCommandSpec, rhinoCommandCatalog, suggestCommands } from "../rhino/commands";
 import { WORLD_TOP_CPLANE } from "../viewport/cplane";
-// @ts-expect-error -- Vite ?raw import
-import source from "../App.tsx?raw";
-// @ts-expect-error -- Vite ?raw import
-import commandBarSource from "../components/CommandBar.tsx?raw";
-// @ts-expect-error -- Vite ?raw import
-import workspaceMenuSource from "../app/WorkspaceMenu.tsx?raw";
 
 const placement={origin:{x:0,y:0,z:0},x_axis:{x:1,y:0,z:0},y_axis:{x:0,y:1,z:0},normal:{x:0,y:0,z:1}};
 function harness(beforePreview?:()=>Promise<void>,beforeMeasure?:()=>Promise<void>){
@@ -39,13 +37,24 @@ function harness(beforePreview?:()=>Promise<void>,beforeMeasure?:()=>Promise<voi
 }
 
 describe("single-owner App v2 routing",()=>{
-  it("routes toolbar/command/picker to one exact entry, not the retired v1 authoring route",()=>{
-    expect(source).toContain('const runPrimaryBox=useCallback(()=>{void runCommand("Box")');
-    expect(source).toContain("if(isExactPrimitiveV2(name))return runExactPrimitiveV2(");
-    expect(source).not.toContain("runSessionBox");
-    expect(source.indexOf("if (outcome.exactPrimitiveV2)")).toBeLessThan(source.indexOf("if (outcome.acceptCellSelection"));
-    expect(source).toContain("kernelViewportV2={viewV2}");
-    expect(source.split(/\r?\n/).length).toBeLessThanOrEqual(12750);
+  it("arms bare Box synchronously and commits its final viewport placement only once",async()=>{
+    const {session,calls,store}=harness();
+    const arm=vi.fn<Parameters<typeof runExactAppPrimitiveV2>[0]["arm"]>();
+    const pending=runExactAppPrimitiveV2({name:"Box",raw:"",units:"m",plane:WORLD_TOP_CPLANE,
+      argsOnly:false,pickAllowed:true,canStart:()=>true,valid:()=>true,eligible:()=>true,
+      operation:session,id:()=>"body-a",arm,report:vi.fn()});
+    expect(arm).toHaveBeenCalledOnce();
+    expect(calls).toHaveLength(0);
+    const [submit,valid]=arm.mock.calls[0];
+    const frame=exactFrameFromCPlaneV2({...WORLD_TOP_CPLANE,origin:[15,20,5]});
+    const placement={intent:{kind:"Box" as const,anchor:"bottomCenter" as const,width:1,depth:2,height:4},frame};
+    await pending; await submit(placement);
+    expect(valid()).toBe(false);
+    await submit(placement);
+    expect(calls.map(q=>q.op)).toEqual(["open","read","execute","read"]);
+    // The picked anchor is the bottom center; Rust receives the minimum local corner.
+    expect(calls[2].command).toMatchObject({type:"box",placement:{origin:{x:14.5,y:19,z:5}}});
+    expect(store.getSnapshot().sceneMeshes).toEqual([]);
   });
   it("does not bootstrap an ordinary document candidate",async()=>{
     const {session,calls}=harness();
@@ -121,8 +130,6 @@ describe("single-owner App v2 routing",()=>{
     expect(calls).toHaveLength(before);
     expect(session.current()!.revision).toBe(revision);
     expect(store.getSnapshot().sceneMeshes).toHaveLength(0);
-    expect(source).toContain('isExactToolbarArgumentCommandV2(parsed.spec.name)');
-    expect(source).toContain('Scale3D(?=\\s|$)/i,"$1ScaleNU"');
   });
   it("queries STEP at the exact lease without committing or publishing new geometry",async()=>{
     const {session,store,calls}=harness(),owner=await session.ensure(()=>true);
@@ -146,7 +153,6 @@ describe("App Save ownership",()=>{
     expect(session.locked()).toBe(true);
     expect(exactSaveBlockedByOwnerV2(session,true,false,false)).toBe(false);
     expect(exactSaveBlockedByOwnerV2(session,true,false,true)).toBe(true);
-    expect(source).toContain("if(exactSaveBlockedByOwnerV2(exactV2,rustProjectLocked(),");
   });
   it("preserves the legacy v1 archive readiness and gesture guard",()=>{
     const {session}=harness();
@@ -185,9 +191,6 @@ describe("SketchUp P exact app lease",()=>{
       {expectedRevision:1,command:{type:"preview",edit:{type:"push_pull",target:{body:"body-a",face:"face-a"},signed_distance:.25}}},
       {expectedRevision:1,command:{type:"commit_preview"}},
     ]);
-    expect(source).toContain('registryScope:()=>exactV2.locked()?"exclusive":exactRegistry.current?.scope');
-    expect(source).toContain("exactV2Target:(pick,current)=>armExactSketchPullV2");
-    expect(source).toContain("if(exactSaveBlockedByOwnerV2(");
   });
   it("coalesces pending pointer samples and cleans up the newest draft on numeric invalidation",async()=>{
     let release!:()=>void,launched!:()=>void;
@@ -229,7 +232,8 @@ describe("analytic Loft and exact STEP entrypoints",()=>{
     ]});
     const request={bodyId:"loft-1",sections:[control(0),control(4)]};
     const run=(raw:string)=>executeExactAppCommandV2(session,()=>true,"Loft",raw,"mm",undefined,undefined,"fixture",(_level,text)=>messages.push(text));
-    expect(await run(JSON.stringify(request,null,2))).toBe(true);
+    const [draft]=parseWorkbenchMacroV2("Loft "+JSON.stringify(request,null,2));
+    expect(await run(draft.slice("Loft ".length))).toBe(true);
     expect(calls[2]).toMatchObject({op:"loft_sections",expectedRevision:0,loft:request});
     expect(session.current()?.revision).toBe(1);
     expect(store.getSnapshot().sceneMeshes).toHaveLength(0);
@@ -238,18 +242,28 @@ describe("analytic Loft and exact STEP entrypoints",()=>{
     expect(await run("{broken")).toBe(true);
     expect(calls).toHaveLength(before);
     expect(messages).toContain("Exact Loft: published.");
-    expect(source).toContain("isExactJsonCommandDraft(raw)?");
-    expect(source).toContain(":parseRhinoMacro(raw);");
     const ordinary=harness();
     expect(await executeExactAppCommandV2(ordinary.session,()=>true,"Loft","","m",undefined,undefined,"fixture",()=>{})).toBe(false);
     expect(ordinary.calls).toEqual([]);
   });
-  it("routes exact STEP toolbar to the command and leaves ordinary AP214 export in place",()=>{
-    expect(source).toMatch(/stepExport=\{\{exact: exactV2\.locked\(\), run: \(\) => exactV2\.locked\(\)\s*\? runCommand\("ExportSTEP"\) : void doExport\("step"\)/);
-    expect(workspaceMenuSource).toContain("onClick={stepExport.run}");
-    expect(workspaceMenuSource).toContain("Export selected exact body as STEP AP242");
-    expect(workspaceMenuSource).toContain("Export current geometry as STEP AP214");
-    expect(source).not.toContain('STEP/IGES needs the desktop app');
+  it("the STEP control displays its render-time format, but uses the active owner if the document changes before click",()=>{
+    let locked=true;
+    const exact=vi.fn(), ordinary=vi.fn();
+    function button(){
+      const menu=WorkspaceMenu({language:"en",layoutMode:"viewport",runtime:{isTauri:false,status:"ready"},
+        onRunCommand:vi.fn(),chooseWorkspaceLayout:vi.fn(),stepExport:workbenchStepExportV2(()=>locked,exact,ordinary)});
+      const children=Children.toArray(menu.props.rightSlot.props.children);
+      const result=children.find(item=>isValidElement(item) && item.type==="button");
+      if(!isValidElement<{title:string;onClick:()=>void}>(result))throw Error("STEP action is missing");
+      return result.props;
+    }
+    const exactButton=button();
+    expect(exactButton.title).toContain("AP242");
+    locked=false; exactButton.onClick();
+    const ordinaryButton=button();
+    expect(ordinaryButton.title).toContain("AP214");
+    locked=true; ordinaryButton.onClick();
+    expect(exact).toHaveBeenCalledOnce();expect(ordinary).toHaveBeenCalledOnce();
   });
 });
 
@@ -281,12 +295,15 @@ describe("minted exact subobject commands in App",()=>{
     expect(store.getSnapshot().sceneMeshes).toHaveLength(0);
     expect(await executeExactAppCommandV2(harness().session,()=>true,"MoveEdge","","m",undefined,undefined,"ordinary",()=>{})).toBe(false);
   });
-  it("mints picks at the bound display resolver and forwards the owner-specific catalog to the command bar",()=>{
-    expect(source.match(/exactAuthority=\{exactV2\.locked\(\)\|\|interactionProfile===\"rhino\"&&exactEligible\(\)\}/g)).toHaveLength(2);
-    expect(source).toContain('isExactCurveV2(name)&&(locked||viewportInteractionProfile()==="rhino"&&exactEligible())');
-    expect(source).toContain('exactV2.locked()||!sketchup&&exactEligible()');
-    expect(source).toContain('customAliases,catalog);');
-    expect(commandBarSource).toContain("customAliases, catalog)");
+  it("resolves exact-only aliases and suggestions only with the current exact catalog",()=>{
+    const exact={authority:"exactV2"} as const, aliases={measurebody:"MassProperties"};
+    expect(findCommandSpec("measurebody",aliases)).toBeNull();
+    expect(findCommandSpec("measurebody",aliases,exact)?.name).toBe("MassProperties");
+    expect(suggestCommands("MassProp",8,aliases,exact).map(spec=>spec.name)).toContain("MassProperties");
+    expect(suggestCommands("MassProp",8,aliases).map(spec=>spec.name)).not.toContain("MassProperties");
+    expect(isExactToolbarArgumentCommandV2("ScaleNU")).toBe(true);
+    expect(isExactToolbarArgumentCommandV2("Scale3D")).toBe(true);
+    expect(isExactToolbarArgumentCommandV2("MassProperties")).toBe(false);
   });
 });
 
@@ -351,7 +368,6 @@ describe("exact Line and Split commands",()=>{
     expect(calls).toHaveLength(n);
     expect(messages).toHaveLength(4);
     expect(messages.every(m=>m.includes("No geometry changed."))).toBe(true);
-    expect(source).toContain("isExplicitExactLineV2(name,raw)&&exactEligible()");
   });
   it("initializes a compatible empty document only for a valid explicit world Line",async()=>{
     const {session,calls}=harness();

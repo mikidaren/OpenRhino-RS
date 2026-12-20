@@ -1,9 +1,8 @@
-import {describe,expect,it} from "vitest";
+import {describe,expect,it,vi} from "vitest";
 import {armContourModeV2,contourFrameV2,contourGuidesV2} from "./exactContourAppV2";
 import type {ExactContourDraftPreviewV2} from "./exactContourPickerV2";
 import {WORLD_TOP_CPLANE} from "../viewport/cplane";
-// @ts-expect-error -- Vite ?raw import
-import source from "../App.tsx?raw";
+import {dispatchWorkbenchPointV2, workbenchOwnsPointSessionV2} from "./useExactPointToolsV2";
 
 function harness(){
   const plane=WORLD_TOP_CPLANE,frame=contourFrameV2(plane),lease={documentId:"exact-contour-app",revision:0};
@@ -56,11 +55,19 @@ describe("normal viewport exact contour mode",()=>{
     expect((await p.finish(2)).kind).toBe("picker-rejected");
     expect(t.writes).toEqual([]);
   });
-  it("wires the ordinary interaction-point path, avoids legacy finish and preserves the App budget",()=>{
-    expect(source).toContain('if(name==="ExtrudeContour")return exactContour.start(raw');
-    expect(source).toContain('exactContour.pick(point,snap');
-    expect(source).toContain('session.commandName==="ExtrudeContour")return;');
-    expect(source).toContain('cameraPresetRef.current==="perspective"&&!clippingPlaneRef.current.enabled');
-    expect(source.split(/\r?\n/).length).toBeLessThanOrEqual(12750);
+  it("owns contour points and finish even when a snap is rejected; ordinary Polyline still falls through",()=>{
+    const t=harness(), session={commandName:"ExtrudeContour"}, point=vi.fn(async()=>{});
+    const tools={line:{point},move:{point},angle:{point},contour:{pick:t.tool.pick}};
+    expect(workbenchOwnsPointSessionV2(session)).toBe(true);
+    expect(dispatchWorkbenchPointV2(session,tools,[0,0,0])).toBe(true);
+    expect(dispatchWorkbenchPointV2(session,tools,[1,0,0],{point:[1,0,4]})).toBe(true);
+    expect(t.preview()?.rings[0].segments).toHaveLength(0);
+    expect(dispatchWorkbenchPointV2(session,tools,[1,0,0])).toBe(true);
+    expect(t.preview()?.rings[0].segments).toHaveLength(1);
+    const ordinary={commandName:"Polyline"};
+    expect(workbenchOwnsPointSessionV2(ordinary)).toBe(false);
+    expect(dispatchWorkbenchPointV2(ordinary,tools,[2,0,0])).toBe(false);
+    expect(point).not.toHaveBeenCalled();
+    expect(t.writes).toEqual([]);
   });
 });

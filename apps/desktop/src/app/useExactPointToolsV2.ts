@@ -1,0 +1,149 @@
+import {useCallback, useRef} from "react";
+import type {MeasurementUnit} from "../core/measurement";
+import type {InteractiveSessionState, InteractiveViewportPointSource} from "../types/blueprint";
+import {isCurrentViewportGesture, subscribeViewportInteractionTransition, viewportInteractionGeneration, viewportInteractionProfile} from "../rhino/interactionPreference";
+import {sameCPlane, WORLD_TOP_CPLANE, type CPlaneState, type CPlanePt} from "../viewport/cplane";
+import type {useExactWorkbenchV2} from "./useExactWorkbenchV2";
+import type {DocumentStore} from "./documentStore";
+import {runExactAppPrimitiveV2} from "./exactAppSessionV2";
+import type {ExactPrimitiveNameV2} from "./exactPrimitiveV2";
+import {useExactContourV2} from "./exactContourAppV2";
+import {useExactLineAppToolV2, type ExactLineToolPortsV2} from "./exactLineAppToolV2";
+import {useExactMoveAppToolV2} from "./exactMoveAppToolV2";
+import {useExactAngleAppToolV2} from "./exactAngleAppToolV2";
+import {uid} from "./sceneHelpers";
+
+type Workbench = ReturnType<typeof useExactWorkbenchV2>;
+type ArmPrimitive = Parameters<typeof runExactAppPrimitiveV2>[0]["arm"];
+type Ports = Pick<Workbench, "exactV2" | "viewV2" | "exactPicks" | "primitiveGate"> & {
+  documentStore: Pick<DocumentStore<unknown>, "session" | "revision" | "subscribe">;
+  exactEligible(): boolean;
+  log: ExactLineToolPortsV2["report"];
+  units: MeasurementUnit;
+  zh: boolean;
+  readUnits(): MeasurementUnit;
+  readPlane(): CPlaneState;
+  readSession(): InteractiveSessionState | null;
+  setSession(next: InteractiveSessionState | null): void;
+  isPerspective(): boolean;
+  isDefaultLayerWritable(): boolean;
+  isGrouped(): boolean;
+  contourBusy(): boolean;
+  exactEditSubmitting(): boolean;
+  focusCanvas(): void;
+  armPrimitive(name: ExactPrimitiveNameV2, ...pick: Parameters<ArmPrimitive>): void;
+  markCommit(): void;
+};
+
+type PrimitiveHost = Pick<Ports, "documentStore" | "readUnits" | "readPlane" | "primitiveGate" |
+  "isDefaultLayerWritable" | "isGrouped">;
+
+/** A point capture can finish before Rust finishes opening a blank project.
+ * A click never authorizes the deferred operation against a changed document,
+ * command, viewport, plane, default layer, or unit system. */
+export function capturePrimitiveAuthorityV2(host: PrimitiveHost, authorized?: () => boolean) {
+  const units = host.readUnits(), plane = host.readPlane(), mode = viewportInteractionGeneration();
+  const {session, revision} = host.documentStore, owns = host.primitiveGate.request();
+  return {units, plane, valid: () => owns() && authorized?.() !== false &&
+    host.documentStore.session === session && host.documentStore.revision === revision &&
+    host.isDefaultLayerWritable() && !host.isGrouped() && host.readPlane() === plane &&
+    isCurrentViewportGesture(mode) && host.readUnits() === units};
+}
+
+type PointSession = Pick<InteractiveSessionState, "commandName" | "viewportPointFrame">;
+type RouteTools = {
+  line: Pick<ReturnType<typeof useExactLineAppToolV2>, "point">;
+  angle: Pick<ReturnType<typeof useExactAngleAppToolV2>, "point">;
+  move: Pick<ReturnType<typeof useExactMoveAppToolV2>, "point">;
+  contour: Pick<ReturnType<typeof useExactContourV2>, "pick">;
+};
+
+export function workbenchOwnsPointSessionV2(session: PointSession) {
+  return !!session.viewportPointFrame || session.commandName === "ExtrudeContour";
+}
+
+/** Called before the ordinary gesture interpreter. A claimed exact point,
+ * including one rejected by its own tool, must never fall through to mesh authoring. */
+export function dispatchWorkbenchPointV2(session: PointSession, tools: RouteTools, point: CPlanePt,
+  snap?: unknown, source?: InteractiveViewportPointSource) {
+  if (session.viewportPointFrame) {
+    const tool = session.commandName === "Line" ? tools.line : session.commandName === "Angle" ? tools.angle : tools.move;
+    void tool.point(point, source);
+    return true;
+  }
+  if (session.commandName !== "ExtrudeContour") return false;
+  tools.contour.pick(point, snap as {point:CPlanePt} | null | undefined);
+  return true;
+}
+
+/** Point-tool intents share a published owner and viewport frame. The tools
+ * still own distinct start/finish semantics: Angle is read-only and Move
+ * cannot promote the writable default-layer check into an edit lease. */
+export function useExactPointToolsV2(ports: Ports) {
+  const live = useRef(ports);
+  live.current = ports;
+  const lineLayerReady = useCallback(() => live.current.isDefaultLayerWritable() && !live.current.isGrouped(), []);
+  const observe = (fn: () => void) => {
+    const a = ports.documentStore.subscribe(fn), b = subscribeViewportInteractionTransition(fn);
+    return () => {a(); b();};
+  };
+  const exactContour = useExactContourV2({
+    operation: ports.exactV2, eligible: ports.exactEligible, readPlane:ports.readPlane,
+    readSession:() => ports.documentStore.session, readViewportEpoch:viewportInteractionGeneration,
+    viewReady: () => ports.isPerspective() && ports.isDefaultLayerWritable(),
+    canStart: () => !ports.readSession() && !ports.contourBusy() && !ports.isGrouped() && !ports.exactEditSubmitting(),
+    observeAuthority:observe,
+    setSession(next) {
+      if (!next && ports.readSession()?.commandName !== "ExtrudeContour") return;
+      ports.setSession(next);
+    },
+    bodyId:() => uid("body"), focusCanvas:ports.focusCanvas, log:ports.log, units:ports.units, zh:ports.zh,
+  });
+  const runExactPrimitiveV2 = useCallback((name:ExactPrimitiveNameV2, raw:string, argsOnly:boolean, authorized?:()=>boolean) => {
+    const p = live.current, {units, plane, valid} = capturePrimitiveAuthorityV2(p, authorized);
+    return runExactAppPrimitiveV2({
+      name, raw, units, plane, argsOnly, pickAllowed:sameCPlane(plane, WORLD_TOP_CPLANE),
+      operation:p.exactV2, eligible:p.exactEligible, id:() => uid("body"),
+      canStart:() => !p.readSession() && !p.exactEditSubmitting(), valid,
+      arm:(submit, valid) => p.armPrimitive(name, submit, valid),
+      report(result) {
+        if (result === "published") {p.markCommit(); p.log("result", "Created exact "+name+".");}
+        else p.log("error",name+": "+result+".");
+      },
+    });
+  }, []);
+  const readFrame = () => {
+    const owner = ports.exactV2.active(), lease = ports.exactV2.current();
+    if (!owner || !lease || viewportInteractionProfile() !== "rhino" || !ports.isPerspective() || ports.isGrouped()) return;
+    return {...lease, owner, cplane:ports.readPlane(), viewportGeneration:viewportInteractionGeneration()};
+  };
+  const point = {readSession:ports.readSession, setSession:ports.setSession, observe, report:ports.log};
+  const execute: ExactLineToolPortsV2["execute"] = (lease, command) =>
+    ports.exactV2.active()?.controller.execute(lease, command) ?? Promise.resolve({kind:"rejected",code:"ownerUnavailable"});
+  const exactMove = useExactMoveAppToolV2({
+    ...point, observe:fn => ports.documentStore.subscribe(fn),
+    read() {
+      const frame = readFrame(), selection = ports.exactPicks.get().body;
+      return frame && selection && ports.viewV2 ? {frame, selection, binding:ports.viewV2, units:ports.readUnits()} : undefined;
+    },
+    execute:(lease, command) => ports.exactV2.active()?.controller.execute(lease, command) ??
+      Promise.resolve({kind:"rejected",code:"ownerUnavailable"}),
+  });
+  const exactLine = useExactLineAppToolV2({
+    ...point, id:() => uid("curve"), execute,
+    read() {
+      const frame = readFrame();
+      return frame?.owner.controller.canSave() && lineLayerReady() ? {frame, units:ports.readUnits()} : undefined;
+    },
+  });
+  const exactAngle = useExactAngleAppToolV2({
+    ...point,
+    read() {const frame = readFrame(); return frame ? {frame} : undefined;},
+    async measure(lease, intent, signal) {
+      const owner = ports.exactV2.active(), result = await owner?.controller.queryMeasurement(lease, intent, signal);
+      return owner === ports.exactV2.active() && result?.kind === "measurement" && result.measurement.kind === "angle"
+        ? result.measurement.degrees : undefined;
+    },
+  });
+  return {exactContour, runExactPrimitiveV2, exactMove, exactLine, exactAngle, lineLayerReady};
+}

@@ -23,3 +23,9 @@ export function parseWorkbenchExportV2(name:string,raw:string):Options|undefined
   if((format!=="svg"&&format!=="dxf")||!views.has(view))return;
   return {format,view:view as View};
 }
+
+/** The visible label is a render snapshot; dispatch must read the owner again
+ * on click so an old menu cannot send a replacement document to the wrong exporter. */
+export function workbenchStepExportV2(locked:()=>boolean, exact:()=>void, ordinary:()=>void) {
+  return {exact:locked(), run:()=>locked() ? exact() : ordinary()};
+}

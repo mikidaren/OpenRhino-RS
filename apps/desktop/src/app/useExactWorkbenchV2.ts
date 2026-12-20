@@ -1,0 +1,175 @@
+import { startTransition, useCallback, useEffect, useMemo, useRef, useSyncExternalStore } from "react";
+import type { MeasurementUnit } from "../core/measurement";
+import type { ExactCurvePickV2 } from "../viewport/kernelReadDisplay";
+import { bindKernelViewportV2 } from "./kernelViewportV2";
+import { bindExactSubobjectEditV2 } from "./exactSubobjectEditV2";
+import { createExactAppSessionV2 } from "./exactAppSessionV2";
+import type { DocumentStore } from "./documentStore";
+import type { KernelDisplayPickV2, KernelReadProjectionV2 } from "./kernelReadProjectionV2";
+import type { ExactAuthoringLeaseV2 } from "./exactAuthoringV2";
+import type { ExactEditEntityV2 } from "./exactEditV2";
+import { createExactCurveEditPickToolV2 } from "./exactCurveEditPickToolV2";
+import { createExactSurfacePickToolV2 } from "./exactSurfacePickToolV2";
+import { createInspectorMassReaderV2 } from "./inspectorMassV2";
+import { createWorkbenchFeaturePickerV2 } from "./workbenchFeaturePickerV2";
+import { createExactInteractionSelectionV2, type ExactPickGroupV2, type ExactPickModeV2 } from "./exactInteractionSelectionV2";
+import { beginExactGumballV2 } from "./exactGumballInteractionV2";
+import { createExactLineStartGateV2 } from "./exactLineAppToolV2";
+import { useExactSolidPreviewV2 } from "./useExactSolidPreviewV2";
+import { prepareExactSolidFeatureV2 } from "./exactSolidFeatureV2";
+import { uid } from "./sceneHelpers";
+
+type Store = Pick<DocumentStore<unknown>,
+  "session" | "subscribe" | "getKernelReadProjectionV2" | "bindKernelReadProjectionV2">;
+type Live<T> = { readonly current: T };
+type Report = (kind: "info" | "error" | "result", message: string) => void;
+type Ports = {
+  documentStore: Store;
+  isTauri: boolean;
+  log: Report;
+  rhinoOptionsRef: Live<{units: MeasurementUnit; appearance: {language: string}}>;
+  hiddenMeshIdsRef: Live<readonly string[]>;
+  lockedMeshIdsRef: Live<readonly string[]>;
+  deletedMeshIdsRef: Live<readonly string[]>;
+  clearLegacySelection(): void;
+  blueprintFocusRef: {current:boolean};
+};
+
+type MarqueeBinding = Pick<ReturnType<typeof bindKernelViewportV2>, "view" | "ownsCurve"> &
+  Pick<ReturnType<typeof bindExactSubobjectEditV2>, "owns">;
+
+/** The current projection is compared by identity. A replacement project can
+ * legitimately reuse both the previous document id and revision. */
+export function acceptWorkbenchMarqueeV2(binding: MarqueeBinding | undefined,
+  lease: ExactAuthoringLeaseV2 | undefined, published: KernelReadProjectionV2 | undefined,
+  selection: ReturnType<typeof createExactInteractionSelectionV2>,
+  hits: ExactPickGroupV2, mode: ExactPickModeV2) {
+  if (!binding || !lease || binding.view !== published || published?.documentId !== lease.documentId ||
+      published.revision !== lease.revision || published.documentGraph?.status === "unavailable") return false;
+  if (mode !== "replace" && !hits.bodies.length && !hits.curves.length) return false;
+  const bodies = hits.bodies.filter(binding.owns), curves = hits.curves.filter(binding.ownsCurve);
+  selection.marquee(binding.view, {bodies, curves}, mode);
+  return bodies.length + curves.length > 0;
+}
+
+/** This hook owns the exact document, its displayed projection, current proven
+ * picks and edit tool lifetimes. None of the UI's cached geometry is writable. */
+export function useExactWorkbenchV2({documentStore, isTauri, log, rhinoOptionsRef, hiddenMeshIdsRef,
+  lockedMeshIdsRef, deletedMeshIdsRef, clearLegacySelection, blueprintFocusRef}: Ports) {
+  const kernelDocumentSession = documentStore.session;
+  const exactV2 = useMemo(() => createExactAppSessionV2(documentStore, isTauri), [documentStore, isTauri]);
+  const exactSurface = useMemo(() => createExactSurfacePickToolV2({
+    current: exactV2.current,
+    prepare: (lease, feature) => exactV2.active()?.controller.prepareSurfaceFeature(lease, feature)
+      ?? Promise.resolve({kind: "rejected", code: "ownerUnavailable"}),
+    execute: (lease, command) => exactV2.active()?.controller.execute(lease, command)
+      ?? Promise.resolve({kind: "rejected", code: "ownerUnavailable"}),
+    mintId: () => uid("body"), report: log,
+  }), [exactV2, log]);
+  const readV2=useSyncExternalStore(documentStore.subscribe,documentStore.getKernelReadProjectionV2);
+  const bodyBindingV2=useMemo(()=>readV2?bindKernelViewportV2(readV2,exactV2.current):undefined,[readV2,exactV2]);
+  const lineStartGate=useMemo(createExactLineStartGateV2,[]);
+  // Point capture can complete before Rust is ready. Keep command ownership
+  // alive through pointer-up, but invalidate it on cancellation or replacement.
+  const primitiveGate=useMemo(createExactLineStartGateV2,[]);
+  const exactPicks = useMemo(createExactInteractionSelectionV2, []);
+  const clearExactSelectionV2 = exactPicks.clear;
+  const solidCancelRef = useRef<()=>boolean>();
+  const subBindingV2 = useMemo(()=>bodyBindingV2 && bindExactSubobjectEditV2(bodyBindingV2,exactV2.current),[bodyBindingV2,exactV2]);
+  const inspectExactMass=useMemo(()=>createInspectorMassReaderV2(exactV2,bodyBindingV2),[exactV2,bodyBindingV2]);
+  const featurePicker=useMemo(()=>createWorkbenchFeaturePickerV2({
+    current:()=>exactV2.active()?.controller.canSave()?exactV2.current():undefined,
+    owns(pick,intent){return !!subBindingV2?.owns(pick) && bodyBindingV2?.view===documentStore.getKernelReadProjectionV2() &&
+      bodyBindingV2?.view.documentGraph?.status!=="unavailable" && !lockedMeshIdsRef.current.includes(pick.bodyId) &&
+      !hiddenMeshIdsRef.current.includes(pick.bodyId) && !deletedMeshIdsRef.current.includes(pick.bodyId) &&
+      (intent==="body"?!!bodyBindingV2?.bodyEditSelection(pick):!bodyBindingV2?.ownsBody(pick));},
+    mintId:()=>uid("exact"),execute:(lease,cmd)=>exactV2.active()?.controller.execute(lease,cmd)??Promise.resolve({kind:"rejected",code:"ownerUnavailable"}),
+    report:log,language:()=>rhinoOptionsRef.current.appearance.language==="zh-CN"?"zh-CN":"en",
+  }),[bodyBindingV2,subBindingV2,exactV2,documentStore,log,rhinoOptionsRef,lockedMeshIdsRef,hiddenMeshIdsRef,deletedMeshIdsRef]);
+  useEffect(()=>()=>{featurePicker.cancel(false);},[featurePicker]);
+  const exactCurveEdit = useMemo(() => createExactCurveEditPickToolV2({
+    authority() {
+      const lease = exactV2.current(), view = documentStore.getKernelReadProjectionV2();
+      if (!lease || !view || view.documentId !== lease.documentId || view.revision !== lease.revision) return;
+      const entities = new Map<string, ExactEditEntityV2>();
+      for (const row of view.caches)
+        entities.set(row.bodyId, {kind:"body", faceIds:new Set(row.triangleFaceIds)});
+      for (const row of view.curveCaches ?? []) entities.set(row.entityId, {kind:"curve"});
+      for (const row of view.unavailable) if (!entities.has(row.entityId))
+        entities.set(row.entityId, row.kind === "curve" ? {kind:"curve"} : {kind:"body", faceIds:new Set()});
+      return {...lease, entities};
+    },
+    mintId: () => uid("curve"),
+    execute: (lease, command) => exactV2.active()?.controller.execute(lease, command)
+      ?? Promise.resolve({kind:"rejected", code:"ownerUnavailable"}),
+    report: log,
+  }), [documentStore, exactV2, log]);
+  const viewV2=useMemo(()=>{
+    if (!bodyBindingV2 || !subBindingV2) return;
+    const clearLegacy = () => {
+      solidCancelRef.current?.();
+      clearLegacySelection();
+      blueprintFocusRef.current = false;
+    };
+    return {...bodyBindingV2,...subBindingV2,
+      curve:{readLease:exactV2.current,picked:(pick:ExactCurvePickV2)=>{
+        if(featurePicker.miss())return; clearLegacy(); exactPicks.curve(bodyBindingV2.view,pick);
+        void exactSurface.pick(pick).then(async claimed=>{if(!claimed&&!await exactCurveEdit.pick(pick))startTransition(()=>log("info","Exact curve selected."));});
+      }},
+      blocked:()=>{if(featurePicker.miss())return;clearExactSelectionV2();exactSurface.cancel(false);exactCurveEdit.cancel(false);solidCancelRef.current?.();},
+      picked:(pick:KernelDisplayPickV2,intent:"body"|"subObject",extend=false)=>{
+        const prior=exactPicks.get().body;
+        exactSurface.cancel(false);exactCurveEdit.cancel(false);clearLegacy();
+        exactPicks.body(bodyBindingV2.view,{pick,intent,previous:extend&&prior?.intent===intent?prior.pick:undefined});
+        if(featurePicker.pick(pick,intent))return;
+        startTransition(()=>log("info",intent==="body"?"Exact body selected.":pick.kind==="face"?"Exact face selected.":"Exact edge selected."));
+      },
+    };
+  },[bodyBindingV2,subBindingV2,featurePicker,exactV2,exactSurface,exactCurveEdit,exactPicks,clearExactSelectionV2,clearLegacySelection,blueprintFocusRef,log]);
+  const onExactMarquee = useCallback((hits:ExactPickGroupV2, mode:ExactPickModeV2) => {
+    if (acceptWorkbenchMarqueeV2(viewV2, exactV2.current(), documentStore.getKernelReadProjectionV2(), exactPicks, hits, mode))
+      blueprintFocusRef.current = false;
+  }, [viewV2, exactPicks, exactV2, documentStore, blueprintFocusRef]);
+  const onBeginExactGumballV2=useCallback((bodyId:string)=>{
+    const snapshot=exactPicks.get(),owner=exactV2.active(),lease=exactV2.current(),pick=snapshot.body?.pick;
+    const cache=viewV2?.view.caches.find(c=>c.bodyId===bodyId);
+    if (!owner||!lease||!cache||!pick||!viewV2||pick.bodyId!==bodyId||snapshot.body?.intent!=="body") return;
+    return beginExactGumballV2(pick,cache,
+      ()=>exactPicks.get()===snapshot && snapshot.view===documentStore.getKernelReadProjectionV2() &&
+        exactV2.active()===owner && owner.controller.canSave() && viewV2.owns(pick) ? viewV2.editAuthority() : undefined,
+      command=>{void owner.controller.execute(lease,command).then(result=>{
+        if(result.kind==="published"||result.kind==="unchanged") {
+          if(exactPicks.get()===snapshot)clearExactSelectionV2();
+        } else log("error",result.kind==="rejected"?"Gumball: "+result.code:"Gumball: exact transaction not confirmed.");
+      });},()=>log("error","Gumball: unsupported exact transform; the model was not changed."));
+  },[exactPicks,exactV2,documentStore,viewV2,clearExactSelectionV2,log]);
+  const solidTool=useExactSolidPreviewV2({
+    current(){const owner=exactV2.active(),lease=exactV2.current();return owner&&lease&&viewV2?{lease,controller:owner.controller,binding:viewV2}:undefined;},
+    resolve(value){const cur=exactPicks.get().body,lease=exactV2.current();if(!cur||cur!==value||!lease||!viewV2?.owns(cur.pick))return;
+      const {pick,previous}=cur; const bodyId=pick.bodyId;
+      if(cur.intent==="body")return {kind:"body",bodyId,lease};
+      if(pick.kind==="edge")return {kind:"edge",id:pick.id,bodyId,lease};
+      if(previous&&(!viewV2.owns(previous)||previous.kind!=="face"||previous.bodyId!==bodyId))return;
+      return {kind:"face",ids:previous&&previous.id!==pick.id?[previous.id,pick.id]:[pick.id],bodyId,lease};},
+    prepare(name,raw,target){const cache=viewV2?.view.caches.find(c=>c.bodyId===target.bodyId);
+      if(!cache)return;
+      const {bodyId,lease}=target,targets=target.kind==="face"?target.ids.map(faceId=>({kind:"face" as const,bodyId,faceId})):
+        target.kind==="edge"?[{kind:"edge" as const,bodyId,edgeId:target.id}]:[{kind:"body" as const,bodyId}];
+      const prepared=prepareExactSolidFeatureV2(name,raw,rhinoOptionsRef.current.units,{...lease,targets},
+        {...lease,entities:new Map([[bodyId,{kind:"body",faceIds:new Set(cache.triangleFaceIds),edgeIds:new Set(cache.edgeSegmentIds)}]])},()=>uid("topology"));
+      return prepared.kind==="ready"?prepared.command:undefined;},
+  },log); solidCancelRef.current=solidTool.cancel;
+  useEffect(()=>{
+    solidCancelRef.current?.();
+    const snapshot=exactPicks.get();
+    if(snapshot.view && snapshot.view!==documentStore.getKernelReadProjectionV2())clearExactSelectionV2();
+  },[readV2,kernelDocumentSession,exactPicks,clearExactSelectionV2,documentStore]);
+  useEffect(() => {
+    void exactV2.warmup();
+    exactV2.dropStale();
+    return () => { exactSurface.cancel(false); exactCurveEdit.cancel(false); };
+  }, [exactV2, exactSurface, exactCurveEdit, kernelDocumentSession]);
+  return {exactV2, exactSurface, readV2, lineStartGate, primitiveGate, exactPicks,
+    clearExactSelectionV2, inspectExactMass, featurePicker, exactCurveEdit, viewV2,
+    onExactMarquee, onBeginExactGumballV2, solidTool, solidCancelRef};
+}

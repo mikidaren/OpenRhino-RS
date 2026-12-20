@@ -1,4 +1,9 @@
-import { describe, expect, it } from "vitest";
+import { runRawExtensionCommand } from "../app/commands/dispatch/runRawExtensionCommand";
+import { DocumentStore } from "../app/documentStore";
+import { EMPTY_GRAPH } from "../app/constants";
+import { DEFAULT_RHINO_OPTIONS } from "../rhino/arch";
+import * as ghExport from "../core/blueprint/ghExport";
+import { describe, expect, it, vi } from "vitest";
 // @ts-expect-error -- Vite ?raw import
 import rawCommandsSource from "../rhino/commands.ts?raw";
 // @ts-expect-error -- Vite ?raw import
@@ -262,7 +267,20 @@ describe("Frontend Wiring via ?raw", () => {
   it("App source initialises enabled-plugin state with OFFICIAL_PLUGIN_IDS", () => { expect(String(rawAppSource)).toContain("OFFICIAL_PLUGIN_IDS"); });
   it("App source references acoustics-odeon", () => { expect(String(rawAppSource)).toContain("pluginCommands"); expect(String(rawPluginCommandsSource)).toContain("acoustics-odeon"); });
   it("App source no longer references ShowcaseConcertHallAcoustics", () => { expect(String(rawAppSource)).not.toContain("ShowcaseConcertHallAcoustics"); expect(String(rawPluginCommandsSource)).not.toContain("ShowcaseConcertHallAcoustics"); });
-  it("App source references ExportGHX", () => { expect(String(rawAppSource)).toContain("ExportGHX"); });
+  it("exports the active Blueprint when the raw GHX command is submitted", async () => {
+    const graph = {...EMPTY_GRAPH, name:"Current design"};
+    const save=vi.spyOn(ghExport,"downloadBlueprintGhx").mockImplementation(source=>exportBlueprintToGhx(source));
+    const last:string[]=[];
+    try {
+      await runRawExtensionCommand({
+        graphRef:{current:graph}, documentStore:new DocumentStore(),rhinoOptionsRef:{current:DEFAULT_RHINO_OPTIONS},
+        setLastCommand:value=>last.push(String(value)), log:()=>{}, applySunStudyCommand:()=>false,
+        handleLayerStateCommand:async()=>false,handlePluginCommand:async()=>false,triggerImportGh:()=>{},
+      },"ExportGHX","exportghx","ExportGHX");
+      expect(save).toHaveBeenCalledWith(graph); expect(last).toEqual(["ExportGHX"]);
+      expect(save.mock.results[0]?.value.filename).toContain("Current");
+    } finally { save.mockRestore(); }
+  });
   it("Plugin manager wires official plugin catalog but not the removed showcase card", () => { expect(String(rawModalSource)).toContain('import("../plugins/officialPlugins")'); expect(String(rawModalSource)).toContain("ensureOfficialPlugins"); expect(String(rawModalSource)).not.toContain("plugin-card-load-concert-hall-showcase"); });
   it("Blueprint canvas wires the .ghx export button", () => { expect(String(rawCanvasSource)).toContain("bp-export-ghx-btn"); expect(String(rawCanvasSource)).toContain("Export .ghx"); });
   it("Rhino menu no longer references concert_hall_acoustics showcase", () => { expect(String(rawMenuSource)).not.toContain("concert_hall_acoustics"); });

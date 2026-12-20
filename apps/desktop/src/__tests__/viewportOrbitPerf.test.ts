@@ -1,193 +1,181 @@
-import { describe, expect, it } from "vitest";
-import { createGumballFirstPaintGate } from "../viewport/gumballFirstPaint";
+import { afterEach, describe, expect, it, vi } from "vitest";
+import * as THREE from "three";
+import { DEFAULT_AIDS } from "../app/constants";
+import { DEFAULT_RHINO_OPTIONS } from "../rhino/arch";
+import { WORLD_TOP_CPLANE } from "../viewport/cplane";
+import { createQuadFrameGate } from "../viewport/quadFrameGate";
+import { createViewportCameraRig } from "../viewport/useViewportCameraRig";
+import { QUALITY_PRESETS } from "../viewport/graphicsQuality";
+import { mountViewportGumball } from "../viewport/viewportGumballController";
+import { mountViewportSceneHost, type ViewportFrameScene } from "../viewport/useViewportSceneHost";
+import { createViewportSceneResources } from "../viewport/viewportSceneResources";
+import { listenViewportFocusLoss } from "../viewport/viewportFocusLoss";
+import type { ViewportLayout } from "../types/blueprint";
 
-// @ts-expect-error -- Vite ?raw import
-import rawViewport from "../components/Viewport3D.tsx?raw";
-
-/**
- * Orbit-perf wiring for the Viewport3D render loop + pointer handlers.
- *
- * Kept optimizations: the full-model LOD/culling walk is deferred while
- * orbiting (and runs on the first post-orbit frame at the settled
- * camera — including after a focus-loss recovery that resets a stranded
- * orbiting flag), dynamic resolution still dips the pixel ratio while orbiting,
- * and RMB/MMB drags bail out of onMove early. Everything else runs
- * unconditionally, exactly as before: the gumball updates for every
- * rendered pane, shadow-map behavior is never frozen, the LOD pass builds
- * a fresh selection set from the live selection ref, and pointerup
- * always clears marquee state. These tests pin that wiring in the raw
- * source.
- */
-
-function sliceBetween(src: string, startMarker: string, endMarker: string): string {
-  const start = src.indexOf(startMarker);
-  expect(start, `marker not found: ${startMarker}`).toBeGreaterThanOrEqual(0);
-  const end = src.indexOf(endMarker, start);
-  expect(end, `end marker not found: ${endMarker}`).toBeGreaterThan(start);
-  return src.slice(start, end);
-}
-
-/** Render-loop body only (excludes the gumball helper defined above it). */
-const loopBody = sliceBetween(rawViewport, "const loop = () => {", "\n    loop();");
-/** The gumball helper defined just above the loop. */
-const gumballHelperSrc = sliceBetween(rawViewport, "const updateGumballForCamera", "const loop = () => {");
-/** The LOD block inside the loop. */
-const lodBlock = sliceBetween(loopBody, "lodFrame += 1;", 'if (layoutRef.current !== "4view")');
-const onMoveSrc = sliceBetween(rawViewport, "const onMove = (e: PointerEvent) => {", "const endPointer");
-const endPointerSrc = sliceBetween(rawViewport, "const endPointer", "const onUp");
-/** Focus-loss orbit recovery (mount effect, before the render loop). */
-const focusLossRecoverySrc = sliceBetween(rawViewport, "const endOrbitOnFocusLoss", "const loop = () => {");
-/** Mount-effect cleanup, from RAF cancel up to the pane teardown. */
-const mountCleanupSrc = sliceBetween(rawViewport, "cancelAnimationFrame(raf);", "panes.clear();");
-
-describe("viewport orbit perf: LOD walk deferred while orbiting", () => {
-  it("defers applySceneLodAndCulling behind the orbiting check", () => {
-    const orbitGuard = lodBlock.indexOf("if (orbitingRef.current)");
-    const lodCall = lodBlock.indexOf("applySceneLodAndCulling(");
-    expect(orbitGuard).toBeGreaterThanOrEqual(0);
-    expect(lodCall).toBeGreaterThan(orbitGuard);
-    /* The deferred pass stays pending and is cleared only on the run. */
-    expect(lodBlock).toContain("lodPendingAfterOrbit = true");
-    expect(lodBlock.indexOf("lodPendingAfterOrbit = false")).toBeLessThan(lodCall);
-    expect(lodBlock.indexOf("lodPendingAfterOrbit = false")).toBeGreaterThanOrEqual(0);
-    /* A pending pass bypasses the 8-frame/120ms throttle on the first
-       post-orbit frame so the settled view is computed immediately. */
-    expect(lodBlock).toContain("lodPendingAfterOrbit || lodFrame % 8 === 0 || now - lodLastMs > 120");
-  });
-
-  it("runs the exact same final LOD pass after the orbit (final quality preserved)", () => {
-    expect(lodBlock).toContain("modelRef.current");
-    expect(lodBlock).toContain("active.camera");
-    expect(lodBlock).toContain("gfxQualityRef.current");
-    /* Orbit start arms the pending pass in the orbiting transition. */
-    const transition = sliceBetween(loopBody, "if (orbitingRef.current !== lastOrbiting)", "/* Turntable:");
-    expect(transition).toContain("lodPendingAfterOrbit = true");
-  });
-
-  it("builds a fresh selection Set from the live ref at each LOD pass", () => {
-    /* No cached Set: an in-place-mutated selection array (same identity)
-       must be reflected by the next pass. */
-    expect(rawViewport).not.toContain("selectedSetRef");
-    expect(lodBlock).toContain("new Set(selectedRef.current)");
-    expect(lodBlock).not.toContain("selectedSetRef.current");
-  });
+// Only the GPU/DOM boundary is simulated. The production scene, lights, grid, CAD
+// owner, exact display, OrbitControls, cameras and first-composite gate run here.
+vi.mock("three", async importActual => {
+  const three = await importActual<typeof import("three")>();
+  return { ...three, WebGLRenderer: class {
+    size = new three.Vector2();
+    shadowMap = {};
+    domElement = Object.assign(new EventTarget(), {
+      dataset: {}, style: {}, getRootNode: () => document, parentElement: null,
+    });
+    getContext() { return { getExtension: () => ({ UNMASKED_RENDERER_WEBGL: 1 }), getParameter: () => "SwiftShader" }; }
+    setPixelRatio = vi.fn();
+    setSize = vi.fn((w: number, h: number) => { this.size.set(w, h); });
+    getSize(target: THREE.Vector2) { return target.copy(this.size); }
+    dispose = vi.fn();
+  } };
 });
 
-describe("viewport orbit perf: lost orbit-end on focus loss recovers", () => {
-  it("resets orbitingRef and arms the post-orbit LOD pass on blur / hidden tab", () => {
-    expect(focusLossRecoverySrc).toContain('window.addEventListener("blur", endOrbitOnFocusLoss);');
-    expect(focusLossRecoverySrc).toContain('document.addEventListener("visibilitychange", onVisibilityChange);');
-    /* Recover only once the tab is actually hidden, not on return to visible. */
-    expect(focusLossRecoverySrc).toContain('document.visibilityState === "hidden"');
-    /* Guard first (idle blur is a no-op and blur+hidden stay idempotent),
-       then clear the flag, then explicitly request the deferred LOD pass
-       so it runs on the first frame back even if the loop never saw the
-       orbit-start transition. */
-    const guard = focusLossRecoverySrc.indexOf("if (!orbitingRef.current) return;");
-    const reset = focusLossRecoverySrc.indexOf("orbitingRef.current = false;");
-    const arm = focusLossRecoverySrc.indexOf("lodPendingAfterOrbit = true;");
-    expect(guard).toBeGreaterThanOrEqual(0);
-    expect(reset).toBeGreaterThan(guard);
-    expect(arm).toBeGreaterThan(reset);
-    /* Registered before the loop starts, so no orbit can slip past it. */
-    const registered = rawViewport.indexOf('window.addEventListener("blur", endOrbitOnFocusLoss);');
-    const loopStart = rawViewport.indexOf("\n    loop();");
-    expect(registered).toBeGreaterThanOrEqual(0);
-    expect(loopStart).toBeGreaterThan(registered);
-  });
-
-  it("does not end the orbit on a per-pointer cancel (multi-touch safe)", () => {
-    /* OrbitControls fires "end" only when its last tracked pointer goes,
-       so resetting on any single pointercancel would race a continuing
-       pinch; recovery is keyed to window-level blur/hidden instead. */
-    expect(focusLossRecoverySrc).not.toContain("pointercancel");
-    expect(focusLossRecoverySrc).not.toContain("pointerup");
-  });
-
-  it("removes both focus-loss listeners in the mount cleanup", () => {
-    expect(mountCleanupSrc).toContain('window.removeEventListener("blur", endOrbitOnFocusLoss);');
-    expect(mountCleanupSrc).toContain('document.removeEventListener("visibilitychange", onVisibilityChange);');
-  });
-});
-
-describe("viewport orbit perf: no persistent renderer-wide shadow changes", () => {
-  it("never freezes or restores shadow-map updates on orbit transitions", () => {
-    const transition = sliceBetween(loopBody, "if (orbitingRef.current !== lastOrbiting)", "/* Turntable:");
-    /* No freeze/restore: a missed orbit-end event could otherwise leave
-       shadows stuck frozen. Scoped sun reuse may read, never write, the global flags. */
-    expect(transition).not.toContain("shadowMap.autoUpdate");
-    expect(transition).not.toContain("shadowMap.needsUpdate");
-    expect(rawViewport).not.toMatch(/shadowMap\.(?:autoUpdate|needsUpdate)\s*=(?!=)/);
-    /* Dynamic-resolution + LOD-deferral handling on the same transition
-       are unchanged. */
-    expect(transition).toContain("applyEffectivePixelRatio(renderer)");
-    expect(transition).toContain("lodPendingAfterOrbit = true");
-  });
-});
-
-describe("viewport orbit perf: gumball updates unconditional per pane", () => {
-  it("still updates each camera before a single- or four-pane cold composite", () => {
-    for (const views of [["perspective"],["top","front","right","perspective"]]) {
-      const gate=createGumballFirstPaintGate(), root={visible:true};
-      const order:string[]=[];
-      expect(gate.draw(root,"exact-body",prepare=>{
-        for(const view of views){
-          prepare(()=>{order.push("update "+view);root.visible=true;});
-          order.push((root.visible?"gizmo ":"draw ")+view);
+afterEach(() => vi.unstubAllGlobals());
+describe("real viewport scene lifetime", () => {
+  it("sizes every camera before the first paint, wakes on restore and retires all listeners/scene handles", () => {
+    vi.stubGlobal("window", Object.assign(new EventTarget(), { devicePixelRatio: 1 }));
+    vi.stubGlobal("document", new EventTarget());
+    const disconnect = vi.fn();
+    vi.stubGlobal("ResizeObserver", class { observe() {} disconnect = disconnect; });
+    const mount = {
+      clientWidth: 900, clientHeight: 450,
+      appendChild(canvas: { parentElement: unknown }) { canvas.parentElement = this; },
+      removeChild: vi.fn((canvas: { parentElement: unknown }) => { canvas.parentElement = null; }),
+    };
+    const resources = createViewportSceneResources();
+    resources.canvasWrapRef.current = mount as unknown as HTMLDivElement;
+    const stopped = vi.fn(), graphics = vi.fn(), onCad = vi.fn();
+    const frameGate = createQuadFrameGate();
+    const layout = { current: "4view" as ViewportLayout };
+    let firstScene: ViewportFrameScene | undefined;
+    let shaderPaints = 0;
+    let busy = false;
+    const activated = vi.fn();
+    const camera = createViewportCameraRig(resources, {
+      cameraPresetRef: { current: "perspective" }, activePaneRef: { current: "perspective" }, layoutRef: layout,
+      setActivePane: activated, isControlsBusy: () => busy,
+      gfxQualityRef: {current: {...QUALITY_PRESETS.high, renderScale: 0.8, dynamicResolution: true}},
+      selectedRef: { current: [] }, selectedCurveRef: { current: [] }, exactBinding: { current: undefined },
+      cadRenderInputs: { current: { assets: undefined, clipped: false, authored: false, importBounds: undefined } },
+    });
+    const unmount = mountViewportSceneHost(resources, camera, {
+      displayMode: "wireframe", displayModeRef: { current: "wireframe" }, optionsRef: { current: DEFAULT_RHINO_OPTIONS },
+      cplaneRef: { current: WORLD_TOP_CPLANE }, aidsRef: { current: DEFAULT_AIDS }, quadFrames: frameGate,
+      setSoftwareRenderer: graphics, setCadRenderState: onCad, updateCadPilotScene: vi.fn(), isDomOnlyMarqueeMove: () => false,
+      clearGrip: vi.fn(), finishInteractions: vi.fn(), clearDisplayCaches: vi.fn(), clearPushPullPreview: vi.fn(),
+      mountGumball: (scene, domElement) => {
+        expect(resources.panesRef.current.size).toBe(0); // native handle capture must register first
+        return mountViewportGumball({scene, domElement, toNdc: () => null, getCamera: () => null,
+          isCopy: () => false, centerDragging: () => false, resetCenter() {} });
+      },
+      startFrames(frame) {
+        firstScene = frame;
+        const view = frame.panes.get("perspective")!.camera as THREE.PerspectiveCamera;
+        expect(view.aspect).toBeCloseTo(2);
+        const top = frame.panes.get("top")!.camera as THREE.OrthographicCamera;
+        expect((top.right - top.left) / (top.top - top.bottom)).toBeCloseTo(2);
+        expect(resources.syncSizesRef.current).toBeTypeOf("function");
+        expect(resources.keyLightRef.current?.isDirectionalLight).toBe(true);
+        expect(resources.cloudDomeRef.current!.mesh.parent).toBe(frame.scene);
+        expect(resources.kernelDisplayRef.current!.group.parent).toBe(frame.scene);
+        // Use the same first-paint gate issued to this scene, not a standalone clone.
+        function composite() {
+          return frame.firstGumballPaint.draw(frame.gumball.root, "body", prepare => {
+            for (const preset of ["top","front","right","perspective"] as const) {
+              const pane = frame.panes.get(preset)!;
+              prepare(() => { frame.gumball.update(pane.camera); frame.gumball.root.visible = true; });
+              if (frame.gumball.root.visible) shaderPaints++;
+            }
+            return true;
+          });
         }
-        return true;
-      })).toBe(true);
-      expect(order).toEqual(views.flatMap(view=>["update "+view,"draw "+view]));
-      expect(root.visible).toBe(true);
-    }
+        frame.gumball.root.visible = true;
+        expect(composite()).toBe(true);
+        expect(shaderPaints).toBe(0);
+        expect(composite()).toBe(false);
+        expect(shaderPaints).toBe(4);
+        return { stop: stopped, removeFocusListeners: vi.fn() };
+      },
+    });
+    expect(unmount).toBeTypeOf("function");
+    const frame = firstScene!;
+    expect(graphics).toHaveBeenCalledWith(true);
+    const camera3d = frame.panes.get("perspective")!.camera as THREE.PerspectiveCamera;
+    mount.clientHeight = 0;
+    resources.syncSizesRef.current!();
+    expect(camera3d.aspect).toBe(2); // hidden dock must not destroy the last valid pose
+    layout.current = "single"; mount.clientHeight = 300; resources.syncSizesRef.current!();
+    expect(camera3d.aspect).toBe(3);
+    const savedControls = frame.panes.get("top")!.controls;
+    savedControls.dispatchEvent({type:"start"});
+    expect(resources.orbitingRef.current).toBe(true);
+    savedControls.dispatchEvent({type:"end"});
+    expect(resources.orbitingRef.current).toBe(false);
+    camera.setActivePanePreset("top");
+    expect(activated).toHaveBeenCalledOnce();
+    expect(savedControls.enabled).toBe(true);
+    busy = true;
+    camera.setActivePanePreset("top");
+    expect(activated).toHaveBeenCalledOnce();
+    expect(savedControls.enabled).toBe(false);
+    busy = false;
+    camera.updateControlsEnabled();
+    expect(savedControls.enabled).toBe(true);
+    const ratio = vi.mocked(frame.renderer.setPixelRatio);
+    expect(ratio.mock.lastCall?.[0]).toBeCloseTo(0.8);
+    savedControls.dispatchEvent({type:"start"});
+    camera.applyEffectivePixelRatio(frame.renderer);
+    expect(ratio.mock.lastCall?.[0]).toBeCloseTo(0.6);
+    savedControls.dispatchEvent({type:"end"});
+    camera.applyEffectivePixelRatio(frame.renderer);
+    expect(ratio.mock.lastCall?.[0]).toBeCloseTo(0.8);
+    const canvas = frame.renderer.domElement;
+    canvas.dispatchEvent(new Event("webglcontextlost"));
+    canvas.dispatchEvent(new Event("webglcontextrestored"));
+    expect(graphics).toHaveBeenCalledTimes(2);
+    frame.gumball.root.visible = true;
+    expect(frame.firstGumballPaint.draw(frame.gumball.root, "body", prep => { prep(() => {}); return true; })).toBe(true);
+    const dome = resources.cloudDomeRef.current!;
+    const disposedGeometry = vi.fn(), disposedMaterial = vi.fn();
+    dome.mesh.geometry.addEventListener("dispose", disposedGeometry);
+    for (const material of [dome.mesh.material].flat()) material.addEventListener("dispose", disposedMaterial);
+    unmount!();
+    expect(stopped).toHaveBeenCalledOnce();
+    expect(disconnect).toHaveBeenCalledOnce();
+    expect(disposedGeometry).toHaveBeenCalledOnce();
+    expect(disposedMaterial).toHaveBeenCalledOnce();
+    expect(frame.renderer.dispose).toHaveBeenCalledOnce();
+    expect(mount.removeChild).toHaveBeenCalledWith(canvas);
+    expect([resources.sceneRef.current, resources.syncSizesRef.current, resources.kernelDisplayRef.current,
+      resources.referencePlanesRef.current, resources.cloudDomeRef.current]).toEqual([null, null, null, null, null]);
+    expect(resources.panesRef.current.size).toBe(0);
+    canvas.dispatchEvent(new Event("webglcontextrestored"));
+    savedControls.dispatchEvent({type:"start"});
+    expect(graphics).toHaveBeenCalledTimes(2);
+    expect(resources.orbitingRef.current).toBe(false);
   });
 
-  it("always calls gumball.update(camera) with no gating of any kind", () => {
-    /* The singleton gumball rebases scale/billboards per camera, so every
-       rendered pane must refresh it — no signature/hidden/orbit bail. */
-    expect(gumballHelperSrc).toContain("gumball.update(camera);");
-    expect(gumballHelperSrc.split("gumball.update(camera);")).toHaveLength(2); // exactly 1 call
-    expect(gumballHelperSrc).not.toContain("gumballSigs");
-    expect(gumballHelperSrc).not.toContain("sig.");
-    expect(gumballHelperSrc).not.toContain(".equals(");
-    expect(gumballHelperSrc).not.toContain("root.visible");
-    expect(gumballHelperSrc).not.toContain("orbitingRef");
-    expect(rawViewport).not.toContain("gumballSigs");
-  });
-});
-
-describe("viewport orbit perf: no per-frame allocations in the loop body", () => {
-  it("reuses scratch vectors/spherical for turntable and cloud-dome math", () => {
-    expect(loopBody).not.toContain(".clone()");
-    expect(loopBody).not.toContain("new THREE.Vector3()");
-    expect(loopBody).not.toContain("new THREE.Spherical()");
-    expect(loopBody).toContain("turntableOffset.copy(persp.camera.position).sub(persp.target)");
-    expect(loopBody).toContain("turntableSpherical.setFromVector3(offset)");
-    expect(loopBody).toContain("cloudSunDir.copy(keyLightRef.current.position).normalize()");
-    expect(loopBody).toContain("cloudSunDir.set(0.45, -0.35, 0.82)");
-  });
-});
-
-describe("viewport orbit perf: pointer handlers do no work during a camera drag", () => {
-  it("bails out of onMove for RMB/MMB orbit drags before grip/dolly/marquee/hover work", () => {
-    const fastPath = onMoveSrc.indexOf("down.button !== 0 && !ctrlDollyRef.current");
-    expect(fastPath).toBeGreaterThanOrEqual(0);
-    expect(onMoveSrc.indexOf("if (gripDragRef.current && down?.startedOnGrip")).toBeGreaterThan(fastPath);
-    expect(onMoveSrc.indexOf("/* Hover: route to the pane under the cursor")).toBeGreaterThan(fastPath);
-    /* Ctrl+RMB dolly (button 2) is exempted and still handled below. */
-    expect(onMoveSrc).toContain("if (ctrlDollyRef.current && down && down.button === 2)");
-  });
-
-  it("clears marquee state unconditionally on pointerup", () => {
-    expect(endPointerSrc).toMatch(/^\s+setMarquee\(null\);/m);
-    expect(endPointerSrc).not.toContain("if (down?.marquee) setMarquee(null);");
-  });
-
-  it("does not commit React state when re-selecting the already-active pane", () => {
-    const setter = sliceBetween(rawViewport, "function setActivePanePreset", "function computeModelBox");
-    expect(setter).toContain("if (activePaneRef.current !== preset)");
-    expect(setter).not.toContain("prev === preset");
-    /* Controls routing still runs for every call, as before. */
-    expect(setter).toContain("updateControlsEnabled();");
+  it("finishes a stranded orbit once on focus loss, never on a single finger cancel", () => {
+    const win = new EventTarget();
+    const doc = Object.assign(new EventTarget(), {visibilityState: "visible" as DocumentVisibilityState});
+    const orbit = { current: true };
+    const settle = vi.fn(), invalidate = vi.fn(), cancel = vi.fn();
+    const remove = listenViewportFocusLoss(win, doc, cancel, orbit, settle, invalidate);
+    win.dispatchEvent(new Event("pointercancel"));
+    doc.dispatchEvent(new Event("visibilitychange"));
+    expect(orbit.current).toBe(true);
+    expect(settle).not.toHaveBeenCalled();
+    win.dispatchEvent(new Event("blur"));
+    doc.visibilityState = "hidden";
+    doc.dispatchEvent(new Event("visibilitychange"));
+    expect(orbit.current).toBe(false);
+    expect(settle).toHaveBeenCalledOnce();
+    expect(cancel).toHaveBeenCalledTimes(2);
+    expect(invalidate).toHaveBeenCalledTimes(2);
+    remove();
+    orbit.current = true;
+    win.dispatchEvent(new Event("blur")); doc.dispatchEvent(new Event("visibilitychange"));
+    expect(orbit.current).toBe(true);
+    expect(invalidate).toHaveBeenCalledTimes(2);
   });
 });

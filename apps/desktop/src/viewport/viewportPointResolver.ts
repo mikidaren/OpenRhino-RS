@@ -1,0 +1,376 @@
+import type { Pt } from "../core/geometry/math";
+import { canLockAxis, worldAxisPoint, type WorldAxis } from "./sketchAxis";
+import { findPencilAuthoredOccurrence, inferPencilReference, pointOnPencilReference, PENCIL_REFERENCE_COLOR, type PencilReferenceEdge } from "./sketchPencilReference";
+import { inferSketchPencilAxis, pencilAxisGridPoint, PENCIL_AXIS_COLORS, visibleSketchAxisPoint } from "./sketchPencilAxis";
+import * as THREE from "three";
+import type { CameraPreset, InteractiveSessionState, SnapHit } from "../types/blueprint";
+import { disposeObject } from "./constants";
+import { cplaneZAxis } from "./cplane";
+import { computeInteractivePoint as computeInteractivePointCore, pointerOrtho } from "./osnap";
+import { pickFacePlane } from "./pickFacePlane";
+import type { SnapCandidate, SnapSegment } from "./osnap";
+import { queryViewportOsnap } from "./viewportOsnapQuery";
+import type { PointerPorts } from "./viewportPointerPorts";
+
+type QueryPorts = Pick<PointerPorts,
+  "panesRef" | "callbacksRef" | "ndcForClient" | "cplaneRef" | "aidsRef" | "lastCursorRef" | "optionsRef" |
+  "layoutRef" | "canvasWrapRef" | "snapCandidatesRef" | "snapSegmentsRef" | "sessionRef" |
+  "clippingPlaneRef" | "clippingSectionsRef" | "referenceInputs" | "lockedCurveRef" |
+  "passesSelectionFilter" | "selectionFilterRef" | "displayModeRef" | "recordsRef" | "containerSize" |
+  "paneRectForPreset" | "curveRecordsRef" | "modelRayAt" | "interactionProfileRef" | "meshesDataRef" |
+  "lockedRef" | "axisLock" | "setAxisEndOn" | "pencilReference" | "paneAtClient" | "smartTrack" |
+  "tracePlaneRef" | "packedProofRead" | "packedProofScope" | "packedMixedSource" | "packedMixedHeld" |
+  "packedProofHeld" | "pointerLanguage" | "lastHoverPickRef" | "previewGroupRef" | "pickCameraKey"
+>;
+
+/** Resolve pencil, object, grid, packed-CAD and plane input against the live pane and document. */
+export function createViewportPointResolver({
+  panesRef, callbacksRef, ndcForClient, cplaneRef, aidsRef, lastCursorRef, optionsRef, layoutRef,
+  canvasWrapRef, snapCandidatesRef, snapSegmentsRef, sessionRef, clippingPlaneRef,
+  clippingSectionsRef, referenceInputs, lockedCurveRef, passesSelectionFilter, selectionFilterRef,
+  displayModeRef, recordsRef, containerSize, paneRectForPreset, curveRecordsRef, modelRayAt,
+  interactionProfileRef, meshesDataRef, lockedRef, axisLock, setAxisEndOn, pencilReference,
+  paneAtClient, smartTrack, tracePlaneRef, packedProofRead, packedProofScope, packedMixedSource,
+  packedMixedHeld, packedProofHeld, pointerLanguage, lastHoverPickRef, previewGroupRef, pickCameraKey,
+}: QueryPorts) {
+  function emitCursorMove(clientX: number, clientY: number, preset: CameraPreset) {
+    const pane = panesRef.current.get(preset);
+    const cb = callbacksRef.current.onCursorMove;
+    if (!pane || !cb) return;
+    const ndc = ndcForClient(clientX, clientY, preset);
+    if (!ndc) return;
+    const ray = new THREE.Raycaster();
+    ray.setFromCamera(ndc, pane.camera);
+    const hit = new THREE.Vector3();
+    /* Intersect the pick ray with the active CPlane (not just world Z=0). */
+    const cp = cplaneRef.current;
+    const cpNormal = cplaneZAxis(cp);
+    const plane = new THREE.Plane(
+      new THREE.Vector3(cpNormal[0], cpNormal[1], cpNormal[2]),
+      -(cpNormal[0] * cp.origin[0] + cpNormal[1] * cp.origin[1] + cpNormal[2] * cp.origin[2]),
+    );
+    // Both vectors are unit length. An edge-on CPlane has no unique cursor
+    // hit; camera roundoff must not turn it into a distant coordinate.
+    if (Math.abs(ray.ray.direction.dot(plane.normal)) <= 1e-12) return;
+    if (!ray.ray.intersectPlane(plane, hit)) return;
+    let { x, y, z } = hit;
+    const a = aidsRef.current;
+    if (a.gridSnap && a.gridSnapStep > 0) {
+      x = Math.round(x / a.gridSnapStep) * a.gridSnapStep;
+      y = Math.round(y / a.gridSnapStep) * a.gridSnapStep;
+      z = Math.round(z / a.gridSnapStep) * a.gridSnapStep;
+    }
+    const key = `${x.toFixed(3)},${y.toFixed(3)},${z.toFixed(3)}`;
+    const now = performance.now();
+    if (key === lastCursorRef.current.key) return;
+    if (now - lastCursorRef.current.time < 16) return; /* clean throttle */
+    lastCursorRef.current = { time: now, key };
+    cb([x, y, z]);
+  }
+  /* ---------------------------------------------------------------- */
+  /* Interactive Osnap + Ortho + height picking (solvers: viewport/osnap) */
+  /* ---------------------------------------------------------------- */
+  function findOsnapHit(clientX: number, clientY: number, preset: CameraPreset,
+    facePoints?: SnapCandidate[], certify = false): SnapHit | null {
+    return queryViewportOsnap(clientX, clientY, preset, {
+      aids: aidsRef.current, options: optionsRef.current, layout: layoutRef.current,
+      panes: panesRef.current, canvasWrapEl: canvasWrapRef.current,
+      candidates: snapCandidatesRef.current, segments: snapSegmentsRef.current,
+      pickedPoints: sessionRef.current?.pickedPoints,
+    }, facePoints, certify ? (segment, point, t) => certifyPencilEdge(segment, point, t, preset) : undefined);
+  }
+
+  type InteractivePoint = {point:[number,number,number]; snap:SnapHit|null; gridAdjusted?:true; pencilAxis?:WorldAxis;
+    pencilReference?: NonNullable<ReturnType<typeof inferPencilReference>>};
+  function pencilReferenceClipped() {
+    // Raycaster does not apply renderer planes; named sections still cut
+    // geometry even when the separate legacy ClippingPlane is disabled.
+    return clippingPlaneRef.current?.enabled || clippingSectionsRef.current?.some(section => section.enabled);
+  }
+  function livePencilEdge(id: string, source?: object, renderIndex?: number): PencilReferenceEdge | null {
+    const {standaloneScene,extraCurves,generatedCurves,hiddenCurveIds} = referenceInputs.current;
+    if (!standaloneScene || hiddenCurveIds.includes(id) || lockedCurveRef.current.includes(id) ||
+        pencilReferenceClipped() || !passesSelectionFilter("curve",selectionFilterRef.current)) return null;
+    const line = findPencilAuthoredOccurrence(generatedCurves ?? [],extraCurves,id,renderIndex);
+    if (!line || (source && line !== source) || line.kind !== "Line" || line.closed ||
+        line.bakeSource || line.points.length !== 2) return null;
+    const xyz = (p:typeof line.points[number]): [number,number,number] => [p.x,p.y,p.z];
+    return {source:line,a:xyz(line.points[0]!),b:xyz(line.points[1]!)};
+  }
+  function certifyPencilEdge(segment:SnapSegment, point:Pt, t:number, preset:CameraPreset) {
+    const {curve,curveIndex,segmentIndex}=segment;
+    if (!curve?.id || curveIndex===undefined || segmentIndex!==0 || !(t>0 && t<1) ||
+        displayModeRef.current!=="shaded" || !livePencilEdge(curve.id,curve,curveIndex)) return undefined;
+    const pane=panesRef.current.get(preset);
+    if (!pane) return undefined;
+    const camera=pane.camera, target=new THREE.Vector3(...point), ndc=target.clone().project(camera);
+    if (![ndc.x,ndc.y,ndc.z].every(Number.isFinite) || Math.abs(ndc.x)>1 || Math.abs(ndc.y)>1 || Math.abs(ndc.z)>1)
+      return undefined;
+    const ray=new THREE.Raycaster();
+    ray.setFromCamera(new THREE.Vector2(ndc.x,ndc.y),camera);
+    const depth=target.clone().sub(ray.ray.origin).dot(ray.ray.direction);
+    const near=new THREE.Vector3(ndc.x,ndc.y,-1).unproject(camera).sub(ray.ray.origin).dot(ray.ray.direction);
+    const epsilon=Math.min(1e-3,Math.max(1e-6,Math.abs(depth)*1e-8));
+    if (!Number.isFinite(depth) || !Number.isFinite(near) || !(depth>near)) return undefined;
+    ray.near=Math.max(0,near);
+    ray.far=depth+epsilon;
+    if (ray.intersectObjects(recordsRef.current.map(r=>r.object).filter(o=>o.visible),false)
+      .some(hit=>hit.distance<=depth+epsilon)) return undefined;
+    const {w,h}=containerSize();
+    const {width,height}=paneRectForPreset(preset,w,h);
+    // Use the renderer's actual registered straight lines, not a coordinate-only ID
+    // search. Filter Three's coarse world threshold back to one displayed pixel.
+    ray.params.Line.threshold=camera instanceof THREE.PerspectiveCamera
+      ? 3*depth/(camera.projectionMatrix.elements[5]!*height)
+      : 3/(camera.projectionMatrix.elements[5]!*height);
+    let own=false;
+    for (const hit of ray.intersectObjects(curveRecordsRef.current.map(r=>r.object).filter(o=>o.visible),false)) {
+      const p=hit.point.clone().project(camera);
+      if (Math.abs(p.z)>1 || Math.hypot((p.x-ndc.x)*width*.5,(p.y-ndc.y)*height*.5)>1)
+        continue;
+      if (hit.object.userData.curveIndex!==curveIndex || hit.object.userData.curveId!==curve.id) return undefined;
+      if (Math.abs(hit.distance-depth)<=epsilon) own=true;
+    }
+    return own ? {curve,segmentIndex,point:[...point] as Pt} : undefined;
+  }
+  function referencePointer(clientX:number,clientY:number,preset:CameraPreset) {
+    const pane=panesRef.current.get(preset), cursor=ndcForClient(clientX,clientY,preset);
+    const ray=cursor && modelRayAt(clientX,clientY,preset);
+    if (!pane || !cursor || !ray) return null;
+    const {w,h}=containerSize();
+    return {cursor,ray:ray.ray,camera:pane.camera,size:paneRectForPreset(preset,w,h)};
+  }
+  function referenceScope(session: InteractiveSessionState, preset:CameraPreset) {
+    const view=panesRef.current.get(preset)?.camera;
+    return view && {session,view,revision:referenceInputs.current.documentRevision ?? 0};
+  }
+  function isSketchPencilSession(session: InteractiveSessionState | null | undefined) {
+    return interactionProfileRef.current === "sketchup" && session?.commandName === "Line" && canLockAxis(session);
+  }
+
+  function computeInteractivePoint(
+    clientX: number,
+    clientY: number,
+    preset: CameraPreset,
+    shiftKey: boolean,
+    capturePencilEdge = false,
+    commitPackedPick = false,
+  ): InteractivePoint | null {
+    const session = sessionRef.current;
+    if (session?.facePlane) {
+      // This lock replaces the working plane for this command only. Never
+      // project SmartTrack/Grid or a scene-wide snap onto the selected wall.
+      const lock = session.facePlane;
+      const pane = panesRef.current.get(preset), ndc = ndcForClient(clientX,clientY,preset);
+      if (!pane || !ndc || meshesDataRef.current.get(lock.source.id) !== lock.source ||
+          lockedRef.current.includes(lock.source.id) || clippingPlaneRef.current?.enabled) return null;
+      return pickFacePlane(lock,pane.camera,ndc,recordsRef.current.map(r => r.object).filter(o => o.visible),
+        points => findOsnapHit(clientX,clientY,preset,points),session.pickedPoints,pointerOrtho(aidsRef.current.ortho,shiftKey));
+    }
+    // Explicit axis inference outranks drawing aids. A projected point is
+    // not the original object snap, so never attach a misleading snap label.
+    const lock = axisLock.current;
+    if (lock && session === lock.session) {
+      if (lock.source === "reference") {
+        const point = lock.resolve(clientX,clientY,preset);
+        setAxisEndOn(!point);
+        return point ? {point,snap:null} : null;
+      }
+      const ray = modelRayAt(clientX, clientY, preset);
+      const base = session.pickedPoints[session.pickedPoints.length - 1]!;
+      const projected = ray && worldAxisPoint(base, lock.axis, ray.ray);
+      const point = projected && lock.source === "shift" && aidsRef.current.gridSnap
+        ? pencilAxisGridPoint(base,lock.axis,projected,aidsRef.current.gridSnapStep) : projected;
+      const camera = panesRef.current.get(preset)?.camera;
+      const visible = point && (!isSketchPencilSession(session) || (camera && visibleSketchAxisPoint(point,camera)));
+      setAxisEndOn(!visible);
+      return visible && point ? { point, snap: null } : null;
+    }
+    const pencil = isSketchPencilSession(session);
+    const autoAxis = (fallback: InteractivePoint | null): InteractivePoint | null => {
+      // Real object snaps and explicit Ortho still win. Grid Snap spaces the
+      // inferred distance without outranking a sketch axis.
+      const aids = aidsRef.current;
+      if (!session || !pencil || aids.ortho || (fallback?.snap && fallback.snap.kind !== "Grid")) return fallback;
+      const donor = pencilReference.current;
+      const pointer = donor?.session === session && donor.pane === preset && referencePointer(clientX,clientY,preset);
+      const scope = pointer && referenceScope(session,preset);
+      if (donor && pointer && scope && paneAtClient(clientX,clientY) === preset) {
+        const edge = livePencilEdge(donor.id,donor.edge.source);
+        const anchor = session.pickedPoints[session.pickedPoints.length-1]!;
+        const relation = edge && inferPencilReference(anchor,cplaneZAxis(cplaneRef.current),[edge],scope,pointer);
+        if (relation && edge) {
+          const hit = pointOnPencilReference(relation,edge,scope,pointer,aids.gridSnap ? aids.gridSnapStep : 0);
+          return hit && {...hit,snap:null,pencilReference:relation};
+        }
+      }
+      const pane = panesRef.current.get(preset), ndc = ndcForClient(clientX,clientY,preset);
+      const ray = ndc && modelRayAt(clientX,clientY,preset);
+      if (!pane || !ndc || !ray) return fallback;
+      const {w,h} = containerSize();
+      const anchor = session.pickedPoints[session.pickedPoints.length-1]!;
+      const candidate = inferSketchPencilAxis(anchor,ndc,ray.ray,pane.camera,paneRectForPreset(preset,w,h));
+      if (!candidate) return fallback;
+      const point = aids.gridSnap ? pencilAxisGridPoint(anchor,candidate.axis,candidate.point,aids.gridSnapStep)
+        : candidate.point;
+      if (fallback?.snap?.kind === "Grid") {
+        smartTrack.clearCandidate();
+      }
+      return point && visibleSketchAxisPoint(point,pane.camera) ? {point,snap:null,pencilAxis:candidate.axis} : null;
+    };
+    const cp = cplaneRef.current;
+    const n = cplaneZAxis(cp);
+    const axis = preset === "top" ? 2 : preset === "front" ? 1 : preset === "right" ? 0 : null;
+    const referenceFixedCoordinate = tracePlaneRef.current === preset && axis !== null && Math.abs(n[axis]) > 0.999999
+      ? cp.origin[axis] : undefined;
+    // In Pencil mode Shift holds an acquired inference, not Rhino temporary Ortho.
+    const context = {
+      referenceFixedCoordinate, cplane: cp,
+      session: sessionRef.current,
+      panes: panesRef.current,
+      aids: aidsRef.current,
+      options: optionsRef.current,
+      layout: layoutRef.current,
+      canvasWrapEl: canvasWrapRef.current,
+      ndcForClient,
+      findOsnapHit: capturePencilEdge && interactionProfileRef.current === "sketchup" && session?.commandName === "Line"
+        ? (x:number,y:number,pane:CameraPreset)=>findOsnapHit(x,y,pane,undefined,true) : findOsnapHit,
+    };
+    let core:ReturnType<typeof computeInteractivePointCore>;
+    const packedLease=packedProofRead.current?.();
+    const packedScope=packedProofScope.current;
+    if((packedLease||packedMixedSource.current)&&packedScope.enabled&&packedScope.osnapEnabled&&preset==="top"&&
+        layoutRef.current==="single"&&interactionProfileRef.current==="rhino"&&!pencilReferenceClipped()&&
+        tracePlaneRef.current===undefined&&session?.commandName==="Line"){
+      const route=packedMixedSource.current
+        ? packedMixedHeld.current?.route("1",{...packedScope,command:"Line",gridSnap:aidsRef.current.gridSnap})
+        : packedProofHeld.current?.route(packedScope);
+      if(!packedLease||!route||route.route==="blocked"||route.route==="waiting"||
+          (packedMixedSource.current&&route.route==="legacy"))core=null;
+      else if(route.route==="packed"){
+        const proof=route.receiver.query(packedLease,context,clientX,clientY,preset,shiftKey);
+        // An indexed miss is proven; pending/expired snapshots are not
+        // allowed to turn into an ordinary free CPlane click.
+        core=proof.state!=="ready" ? null : commitPackedPick&&proof.evidence.raw
+          ? route.receiver.authorize(proof.evidence,packedLease,session) : proof.evidence.landed;
+      }else core=computeInteractivePointCore(clientX,clientY,preset,pencil?false:shiftKey,context);
+    }else core=computeInteractivePointCore(clientX,clientY,preset,pencil?false:shiftKey,context);
+    if (!core) {
+      smartTrack.clearTracking(preset);
+      return autoAxis(null);
+    }
+    return smartTrack.guide(core, preset, cp, cplaneRef.current, pointerLanguage.current) ?? autoAxis(core);
+  }
+  /* ---------------------------------------------------------------- */
+  /* 3D pick-point marker (dot + drop-line to z = 0) + zero-drift cache */
+  /* ---------------------------------------------------------------- */
+  function clearPickMarker() {
+    lastHoverPickRef.current = null;
+    const group = previewGroupRef.current;
+    if (!group) return;
+    for (const child of [...group.children]) {
+      if (child.name.startsWith("pick_point_")) {
+        group.remove(child);
+        disposeObject(child);
+      }
+    }
+  }
+
+  function renderPickMarker(
+    point: [number, number, number],
+    snap: SnapHit | null,
+    preset: CameraPreset,
+    pencilAxis?: WorldAxis,
+    magenta = false,
+  ) {
+    const group = previewGroupRef.current;
+    if (!group) return;
+    for (const child of [...group.children]) {
+      if (child.name.startsWith("pick_point_")) {
+        group.remove(child);
+        disposeObject(child);
+      }
+    }
+    const pointVec = new THREE.Vector3(point[0], point[1], point[2]);
+    const pane = panesRef.current.get(preset);
+    const camDist = pane ? pane.camera.position.distanceTo(pointVec) : 100;
+    const radius = THREE.MathUtils.clamp(camDist * 0.014, 0.12, 2.2);
+    const dot = new THREE.Mesh(
+      new THREE.SphereGeometry(radius, 20, 14),
+      new THREE.MeshBasicMaterial({
+        color: magenta ? PENCIL_REFERENCE_COLOR : pencilAxis !== undefined ? PENCIL_AXIS_COLORS[pencilAxis] : snap ? 0xffd84d : 0x5eead4,
+        transparent: true,
+        opacity: 0.98,
+        depthTest: false,
+      }),
+    );
+    dot.name = "pick_point_dot";
+    dot.position.copy(pointVec);
+    dot.renderOrder = 20;
+    group.add(dot);
+
+    if (!magenta && pencilAxis !== 2 && Math.abs(pointVec.z) > 1e-4) {
+      const ground = new THREE.Vector3(pointVec.x, pointVec.y, 0);
+      const dash = THREE.MathUtils.clamp(camDist * 0.03, 0.2, 1.5);
+      const dropGeo = new THREE.BufferGeometry().setFromPoints([pointVec.clone(), ground]);
+      const drop = new THREE.Line(
+        dropGeo,
+        new THREE.LineDashedMaterial({
+          color: 0xf5b93d,
+          dashSize: dash,
+          gapSize: dash * 0.62,
+          transparent: true,
+          opacity: 0.9,
+          depthTest: false,
+        }),
+      );
+      drop.name = "pick_point_drop_line";
+      drop.renderOrder = 19;
+      drop.computeLineDistances();
+      group.add(drop);
+
+      const groundDot = new THREE.Mesh(
+        new THREE.SphereGeometry(radius * 0.55, 16, 12),
+        new THREE.MeshBasicMaterial({
+          color: 0xf5b93d,
+          transparent: true,
+          opacity: 0.85,
+          depthTest: false,
+        }),
+      );
+      groundDot.name = "pick_point_ground_dot";
+      groundDot.position.copy(ground);
+      groundDot.renderOrder = 19;
+      group.add(groundDot);
+    }
+  }
+
+  function cacheHoverPick(
+    computed: InteractivePoint,
+    clientX: number,
+    clientY: number,
+    preset: CameraPreset,
+    shiftKey: boolean,
+  ) {
+    const entry = {
+      cameraKey: pickCameraKey(preset), shiftKey, cplane: cplaneRef.current,
+      session: sessionRef.current, aids: aidsRef.current,
+      point: [computed.point[0], computed.point[1], computed.point[2]] as [number, number, number],
+      snap: computed.snap,
+      gridAdjusted: computed.gridAdjusted,
+      clientX,
+      clientY,
+      pane: preset,
+      stepIndex: sessionRef.current?.stepIndex ?? -1,
+    };
+    lastHoverPickRef.current = entry;
+    const pencilAxis = isSketchPencilSession(sessionRef.current)
+      ? computed.pencilAxis ?? axisLock.current?.axis : undefined;
+    renderPickMarker(entry.point, entry.snap, preset, pencilAxis,
+      !!computed.pencilReference || axisLock.current?.source === "reference");
+  }
+  return {
+    referenceScope, isSketchPencilSession, pencilReferenceClipped, referencePointer, livePencilEdge,
+    clearPickMarker, computeInteractivePoint, cacheHoverPick, emitCursorMove,
+  };
+}
