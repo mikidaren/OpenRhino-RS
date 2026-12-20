@@ -1,5 +1,4 @@
-// @ts-expect-error -- Vite ?raw import
-import source from "../App.tsx?raw";
+import {parseWorkbenchMacroV2} from "../app/parseWorkbenchMacroV2";
 import {describe,expect,it} from "vitest";
 import {DocumentStore} from "../app/documentStore";
 import {createExactAppSessionV2,executeExactAppCommandV2} from "../app/exactAppSessionV2";
@@ -92,10 +91,15 @@ describe("PlanarSrf exact App routing",()=>{
     expect(h.notes[h.notes.length-1]).toEqual(["result","Exact "+name+": published."]);
   });
 
-  it("uses the shared literal check at App macro ingress while retaining ordinary macro parsing",()=>{
-    expect(source.includes("isExactJsonCommandDraft(raw)?")).toBe(true);
-    expect(source.includes(":parseRhinoMacro(raw);")).toBe(true);
-    expect(source.includes('locked||isExactJsonCommandDraft(name+" "+raw)')).toBe(true);
-    expect(source.includes('parsed.spec.name==="PlanarSrf"')).toBe(true);
+  it("treats a multiline analytic token as a single intent, including semicolons and comment glyphs in its id",async()=>{
+    const h=rig(), profile={...sheet,bodyId:"sheet;Delete//still-an-id"};
+    const raw="!_PlanarSrf "+JSON.stringify(profile,null,2);
+    const segments=parseWorkbenchMacroV2(raw);
+    expect(segments).toHaveLength(1);
+    const parsed=resolveCommandInput(segments[0],undefined,{authority:"exactV2"});
+    expect(await h.run(parsed!.spec.name,parsed!.rawArgs)).toBe(true);
+    expect(h.requests.map(q=>q.op)).toEqual(["open","read","planar_srf","read"]);
+    expect(h.requests[2].profile).toEqual(profile);
+    expect(parseWorkbenchMacroV2("!_Box; _Delete")).toEqual(["Box","Delete"]);
   });
 });
