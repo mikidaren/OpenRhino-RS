@@ -153,12 +153,10 @@ const BlueprintCanvas = lazy(() => import("./components/BlueprintCanvas"));
 /* Q-13B: Rhino 9 floating Selection Filter dock (own lazy chunk). */
 const SelectionFilterBar = lazy(() => import("./components/SelectionFilterBar"));
 import { stopViewportToolKeys } from "./components/stopViewportToolKeys";
-import { sampleTrayObjectBrush, stageTrayMaterial, stageTrayObjectBrush, trayEditableMeshes } from "./app/sketchUpMaterial";
+import { useProfileTools, useProfileMaterials, useProfilePushPull, useProfileSubDPicking } from "./app/useProfileTools";
 import { NO_SKETCHUP_MATERIAL_IDS, useSketchUpMaterialView } from "./app/useSketchUpMaterialView";
-import type { TrayObjectBrush, TrayMaterialEdit } from "./app/sketchUpMaterial";
 import { armLocalComponent, armLocalComponentCreation, localComponentChoice, type LocalComponentCreationScope, type LocalComponentWorkspace } from "./app/localComponentPlacement";
 import type { LocalComponentMenu } from "./components/sketchUpTools/SketchupLocalComponents";
-import type { SketchUpTraySection } from "./components/sketchUpTray/SketchUpTray";
 import type { SketchUpWorkbenchTrayProps } from "./components/sketchUpTray/SketchUpWorkbenchTray";
 const SketchUpWorkbenchTray = lazy(() => import("./components/sketchUpTray/SketchUpWorkbenchTray"));
 import type { SelectionFilterState } from "./components/SelectionFilterBar";
@@ -284,10 +282,10 @@ import { makeCircleSurface } from "./core/geometry/circleSurface";
 import { createSketchRectangleRegionStore } from "./app/rhino/sketchRectangleRegionStore";
 import { createSketchRectanglePicker } from "./app/rhino/sketchRectanglePicker";
 import { createSketchRectangleDividerEditor } from "./app/sketchRectangleDividerEdit";
-import { beginFaceCopy, captureFacePick, editableFaceSource, type PushPullEdit } from "./app/rhino/pushPullEdit";
+import { beginFaceCopy, captureFacePick, editableFaceSource } from "./app/rhino/pushPullEdit";
 import { armSketchPushPull } from "./app/rhino/sketchPushPull";
-import { MAX_OWNED_PENCIL_EDGES, planPencilClosure } from "./app/rhino/pencilStroke";
-import { createSuperLineAuthority, planSuperLineSplit, type SuperLineEdgeReceipt } from "./app/rhino/superLineSplit";
+import { applySuperLineOutcome } from "./app/profileSuperLine";
+import type { SuperLineEdgeReceipt } from "./app/rhino/superLineSplit";
 import type { SketchPullHost } from "./viewport/sketchPullInput";
 import {isRectanglePencilRimHit} from "./viewport/rectanglePencilRim";
 import { formatCoordinateTriple, formatMeasurement, parseModelLength } from "./core/measurement";
@@ -388,7 +386,6 @@ import type {
   RhinoOptionsState,
   SubObjectSelection,
   SubObjectKind,
-  SubDSelectionMode,
   TriMeshData,
   Vec3,
   ViewportLayout,
@@ -435,10 +432,7 @@ import {
   uid,
 } from "./app/sceneHelpers";
 import { updateMeshIds } from "./viewport/selectionGesture";
-import type { SubDRegionSession } from "./app/subdRegionSession";
 import { blockMemberIndex } from "./core/projectRelations";
-import type { GuardedEdgePick } from "./app/rhino/moveSubDGuarded";
-import type { SubDChainSession } from "./app/subdChainSession";
 import { draftingVisibleGeometry } from "./app/draftingVisibility";
 import { dxfExportIssue, selectedOption } from "./app/dxfScope";
 import { hasNativeFillOptions, isNativeSubDEdit, isSoftCreaseEdit, stageNativeSubDEdit } from "./app/nativeSubDEdit";
@@ -612,25 +606,14 @@ export default function App() {
   const [archPropsMap, setArchPropsMap] = useState<Record<string, ArchObjectProps>>({});
   const [levels] = useState<ArchLevelDef[]>(() => clone(DEFAULT_ARCH_LEVELS));
   const [subObjectSelection, setSubObjectSelection] = useState<SubObjectSelection | null>(null);
-  const [nativeSubDSelection, setNativeSubDSelection] = useState<SubObjectSelection[]>([]);
-  // Ordinary certified edges are selection-only, never transform inputs.
-  const [physicalEdgeSelection, setPhysicalEdgeSelection] = useState<readonly PhysicalEdgePick[]>([]);
-  const physicalEdgeRef = useRef<readonly PhysicalEdgePick[]>([]);
-  const [subDSelectionMode, setSubDSelectionMode] = useState<SubDSelectionMode>("auto");
-  const [subDPostSelectKind, setSubDPostSelectKind] = useState<SubObjectKind | null>(null);
-  const nativeSubDSelectionRef = useRef<SubObjectSelection[]>([]);
-  const [softCreasePreview,setSoftCreasePreview] = useState<TriMeshData[] | null>(null);
-  const softCreaseAbort = useRef<AbortController | null>(null);
-  const chainRef = useRef<SubDChainSession | SubDRegionSession | GuardedEdgePick | null>(null);
-  const subDPostSelectRef = useRef<ParsedCommand | null>(null);
-  const syncNativeSubDSelection = useCallback((items:SubObjectSelection[])=>{
-    nativeSubDSelectionRef.current=items;setNativeSubDSelection(items);
-    if (physicalEdgeRef.current.length) { physicalEdgeRef.current = []; setPhysicalEdgeSelection([]); }
-  },[]);
-  const stopSubDPostSelect = useCallback(()=>{
-    chainRef.current=null;
-    subDPostSelectRef.current=null;setSubDPostSelectKind(null);
-  },[]);
+  const { nativeSubDSelection, physicalEdgeSelection, setPhysicalEdgeSelection, physicalEdgeRef,
+    subDSelectionMode, setSubDSelectionMode, subDPostSelectKind, setSubDPostSelectKind, nativeSubDSelectionRef,
+    softCreasePreview, setSoftCreasePreview, softCreaseAbort, chainRef, subDPostSelectRef,
+    syncNativeSubDSelection, stopSubDPostSelect,
+    sketchUpTrayOpen, setSketchUpTrayOpen, sketchUpTrayPinned, setSketchUpTrayPinned, sketchUpTrayFocus,
+    sketchUpTrayTrigger, sketchUpTrayOpenSections, setSketchUpTrayOpenSections, sketchUpTrayClosedSections,
+    setSketchUpTrayClosedSections, toggleSketchUpTray, closeSketchUpTray, showSketchUpTraySection,
+    pendingPushPull, superLines, pencilDraft } = useProfileTools();
 
   const [captureSignal, setCaptureSignal] = useState(0);
   const [cursorPos, setCursorPos] = useState<[number, number, number]>([0, 0, 0]);
@@ -752,7 +735,6 @@ export default function App() {
       pick(point: Pt): void;
     };
   }) | null>(null);
-  const pendingPushPull = useRef<object|null>(null);
   const [lastCommand, setLastCommand] = useState<string | null>(null);
   const [focusRequest, setFocusRequest] = useState<{ seq: number; seedText?: string } | undefined>(undefined);
 
@@ -785,17 +767,6 @@ export default function App() {
     }
   }, [result]);
   const [rightDockOpen, setRightDockOpen] = useState(false);
-  const [sketchUpTrayOpen,setSketchUpTrayOpen] = useState(true);
-  const [sketchUpTrayPinned,setSketchUpTrayPinned] = useState(true);
-  const [sketchUpTrayFocus,setSketchUpTrayFocus] = useState(false);
-  const sketchUpTrayTrigger = useRef<HTMLButtonElement>(null);
-  const [sketchUpTrayOpenSections,setSketchUpTrayOpenSections] = useState({layers:true,materials:false,environment:false,shadows:false});
-  const [sketchUpTrayClosedSections,setSketchUpTrayClosedSections] = useState<SketchUpTraySection[]>([]);
-  const [sketchUpMaterialPicking,setSketchUpMaterialPicking] = useState(false);
-  const [sketchUpPickedMaterial,setSketchUpPickedMaterial] = useState<TrayObjectBrush|null>(null);
-  const [sketchUpObjectPainting,setSketchUpObjectPainting] = useState(false);
-  const sketchUpObjectPaintLease=useRef<{session:object;revision:number;brush:TrayObjectBrush}|null>(null);
-  const sketchUpMaterialPickLease = useRef<{session:object;revision:number}|null>(null);
   const [dockTab, setDockTab] = useState<DockTab>("properties");
   const [interactiveSession, setInteractiveSession] = useState<InteractiveSessionState | null>(null);
   const localComponentPlacement = useRef<{ mode:InteractiveSessionState; lease:NonNullable<ReturnType<typeof armLocalComponent>> }|null>(null);
@@ -2183,22 +2154,9 @@ export default function App() {
       !!resultRef.current?.meshes.some(m => m.id === id),
   }), []);
 
-  const startFaceEdit = useCallback((sub: SubObjectSelection, extrude: boolean, hit?: TriMeshData) => {
-    try {
-      const registry = exactRegistry.current;
-      // Only the typed Rhino path is opted in here. Gumball and SU keep
-      // their respective existing owner/gesture protocols.
-      const ordinaryMixed = !hit && viewportInteractionProfile() === "rhino" &&
-        registry?.scope === "mixed" && rhinoFaceEditOwner(sub, registry) === "ordinary";
-      if (registry && !ordinaryMixed) throw Error("Legacy exact solids are read-only. Use PushPull in a v2 exact document.");
-      const edit = pickedFace.current?.(sub, extrude, hit);
-      if (!edit)
-        throw new Error("Select one visible, unlocked independent mesh face again.");
-      return edit;
-    } catch (error) {
-      log("error", "PushPull: " + (error instanceof Error ? error.message : String(error)));
-    }
-  }, [log]);
+  const {startFaceEdit,commitFaceEdit,handleSubObjectPushPull}=useProfilePushPull({
+    exactRegistry,pickedFace,readFaceDocument,subObjectRef,sceneMeshesRef,lastCreatedIdsRef,rhinoOptionsRef,commit,log,
+  });
 
   const faceCopyTicket=useRef<object | null>(null);
   const beginSubObjectFaceCopy=useCallback((face:SubObjectSelection, hit:TriMeshData) => {
@@ -2261,26 +2219,6 @@ export default function App() {
     }
   },[allMeshesNow,commit,documentStore,log,readFaceDocument,uniqueMeshName]);
 
-  const commitFaceEdit = useCallback((edit: PushPullEdit, distance: number, extrude: boolean) => {
-    const id = edit.source.id;
-    try {
-      const mesh = edit.confirm(distance, editableFaceSource(id, readFaceDocument(id)), subObjectRef.current, extrude);
-      commit({ sceneMeshes: sceneMeshesRef.current.map(m => m === edit.source ? mesh : m), selectedMeshIds: [id] });
-      lastCreatedIdsRef.current = [id];
-      const length = formatMeasurement(distance, 1, rhinoOptionsRef.current.units);
-      log("result", `PushPull ${length} (${extrude ? "Extrude" : "Extend"}) on ${mesh.name} face — done (Ctrl+Z to undo).`);
-    } catch (error) {
-      log("error", "PushPull: " + (error instanceof Error ? error.message : String(error)));
-    }
-  }, [readFaceDocument, commit, log]);
-
-  const handleSubObjectPushPull = useCallback(
-    (sub: SubObjectSelection, distance: number, extrude: boolean) => {
-      const edit = startFaceEdit(sub, extrude);
-      if (edit && !("release" in edit)) commitFaceEdit(edit, distance, extrude);
-    },
-    [startFaceEdit, commitFaceEdit],
-  );
 
   const handleSubObjectInset = useCallback(
     (ratio: number) => {
@@ -2357,71 +2295,15 @@ export default function App() {
   }, [sceneMeshes, hiddenMeshIds, lockedMeshIds, deletedMeshIds, layers]);
   const edgeFilter=useSubDEdgeFilter(liveChainCage,selectComponents,log,lang==="zh-CN");
   const {begin:beginEdgeFilter,cancel:cancelEdgeFilter,advance:advanceEdgeFilter}=edgeFilter;
-  const finishChain = useCallback((stage:"accept"|"cancel") => {
-    const session = chainRef.current;
-    if (!session) return false;
-    if ("accept" in session) {
-      const intact=nativeSubDSelectionRef.current===session.items;
-      chainRef.current=null;
-      setSubDPostSelectKind(null);
-      syncNativeSubDSelection([]);
-      if(stage==="cancel" || !intact) log("info",lang==="zh-CN"?"保护移边已取消。":"Guarded move cancelled.");
-      else try { session.accept(); }
-      catch(error) { log("error","MoveSubDGuarded: "+(error instanceof Error ? error.message : String(error))); }
-      return true;
-    }
-    const items = session.selection(stage,liveChainCage);
-    chainRef.current=null;
-    syncNativeSubDSelection(items);
-    setSubDPostSelectKind(subDPostSelectRef.current ? session.kind : null);
-    const label = session.kind==="face" ? "Face" : "Edge";
-    log("info",stage==="cancel" ? label+" selection cancelled." :
-      subDPostSelectRef.current ? "Selection accepted. Enter to continue the "+session.kind+" command." :
-      "Selected SubD "+session.kind+"s: " + items.filter(p=>p.kind===session.kind).length);
-    return true;
-  },[lang,liveChainCage,log,syncNativeSubDSelection]);
+  const {finishChain,handleProfilePick}=useProfileSubDPicking({
+    chainRef,subDPostSelectRef,nativeSubDSelectionRef,syncNativeSubDSelection,setSubDPostSelectKind,
+    liveChainCage,selectComponents,lang,log,
+  });
   const handleSelectSubObject = useCallback(
     (sub: SubObjectSelection | null, subtract = false, ctrl = false) => {
       // A preview triangle is not a selectable document face.
       if (exactPreviewCancel()) {handleClearSubObject(); return;}
-      const chain = chainRef.current;
-      if (chain && "accept" in chain) {
-        if(chain.cage!==liveChainCage(chain.id) || chain.items!==nativeSubDSelectionRef.current) {
-          finishChain("cancel"); return;
-        }
-        try {
-          if(subtract && sub?.meshId===chain.id) chain.back(); else chain.pick(sub);
-          syncNativeSubDSelection(chain.items);
-          log("info",chain.prompt);
-        } catch(error) {
-          finishChain("cancel");
-          log("error","MoveSubDGuarded: "+(error instanceof Error ? error.message : String(error)));
-        }
-        return;
-      }
-      if (chain && "sessionTag" in chain && chain.sessionTag === "region") {
-        if (sub?.controlComponent?.kind!=="face") return;
-        const error = chain.pick(sub,liveChainCage);
-        if (error) { log("info",error); return; }
-        syncNativeSubDSelection(chain.selection("preview",liveChainCage));
-        return;
-      }
-      if (chain) {
-        if (sub?.controlComponent?.kind!=="edge") return;
-        const error = chain.pick(sub.meshId,sub.controlComponent.vertices,subtract || ctrl,liveChainCage);
-        if (error) { log("info",error); return; }
-        syncNativeSubDSelection(chain.selection("preview",liveChainCage));
-        return;
-      }
-      if (sub?.controlComponent) {
-        const k = (v:SubObjectSelection) => JSON.stringify([v.meshId,v.controlComponent]);
-        const entries=nativeSubDSelectionRef.current;
-        const next = subtract ? entries.filter(v=>k(v)!==k(sub)) : entries.some(v=>k(v)===k(sub)) ? entries : [...entries,sub];
-        if (subtract) syncNativeSubDSelection(next);
-        else selectComponents(next);
-        return;
-      }
-      if (subDPostSelectRef.current || (subtract && !sub)) return;
+      if(handleProfilePick(sub,subtract,ctrl))return;
       if (!sub) {
         subObjectRef.current = null;
         setSubObjectSelection(null);
@@ -2441,7 +2323,7 @@ export default function App() {
           `Sub-object selected: ${kindLabel} (Area ${fmt2(sub.area)} m²) — drag Gumball normal or run PushPull / Inset.`,
       );
     },
-    [log, syncNativeSubDSelection, selectComponents, liveChainCage, finishChain, exactPreviewCancel, handleClearSubObject],
+    [log, selectComponents, handleProfilePick, exactPreviewCancel, handleClearSubObject],
   );
 
   const handleCapturedImage = useCallback(
@@ -2495,74 +2377,22 @@ export default function App() {
         selectedCurveIdsRef.current.length || selectedLightIdRef.current || selectedAnnotationIdRef.current) return NO_SKETCHUP_MATERIAL_IDS;
     return selectedMeshIdsRef.current.length ? selectedMeshIdsRef.current : NO_SKETCHUP_MATERIAL_IDS;
   },[]);
-  const stopSketchUpMaterialPick = useCallback(()=>{
-    sketchUpMaterialPickLease.current=null;
-    setSketchUpMaterialPicking(false);
-  },[]);
-  const stopSketchUpObjectPaint=useCallback(()=>{
-    sketchUpObjectPaintLease.current=null;
-    setSketchUpObjectPainting(false);
-  },[]);
   const canSketchUpObjectPaint=useCallback(()=>viewportInteractionProfile()==="sketchup" &&
     !exactRegistry.current && !groupEditCtxRef.current && !interactiveSessionRef.current &&
     !activePrompt && !pointsOn && !subObjectRef.current && !nativeSubDSelectionRef.current.length &&
     !clippingPlaneRef.current.enabled && !clippingSectionsRef.current.some(section=>section.enabled) &&
     (displayModeRef.current==="shaded" || displayModeRef.current==="rendered"),[activePrompt,pointsOn]);
-  const beginSketchUpObjectPaint=useCallback((brush:TrayObjectBrush)=>{
-    stopSketchUpMaterialPick();
-    if(!canSketchUpObjectPaint()){
-      log("info",lang==="zh-CN"?"请结束当前编辑，并使用未剖切的着色或渲染视图，再给整件对象涂材质。":"Finish the current edit and use an unclipped Shaded or Rendered view to paint one whole object.");
-      return;
-    }
-    sketchUpObjectPaintLease.current={session:documentStore.session,revision:documentStore.revision,
-      brush:{...brush,...(brush.appearance?{appearance:{...brush.appearance}}:{})}};
-    setSketchUpObjectPainting(true);
-    // The tray owns its own keyboard events. Transfer the explicit tool's
-    // focus to the real viewport so one Esc cancels even before a mouse pick.
-    viewportPaneRef.current?.querySelector<HTMLCanvasElement>("canvas[data-model-viewport=true]")?.focus({preventScroll:true});
-  },[canSketchUpObjectPaint,documentStore,lang,log,stopSketchUpMaterialPick]);
-  const paintSketchUpObject=useCallback((id:string|null)=>{
-    const lease=sketchUpObjectPaintLease.current;
-    stopSketchUpObjectPaint(); // every click consumes the ticket, even a miss
-    if(!id || !lease || lease.session!==documentStore.session || lease.revision!==documentStore.revision || !canSketchUpObjectPaint())return;
-    const read=readSketchUpMaterialScope();
-    const scope={...read,blocked:new Set([...read.blocked,...groupsRef.current.flatMap(group=>group.ids)])};
-    if(!trayEditableMeshes(scope,[id]).length || refuseRectangleLegacyEdit("SetMaterial",[id]))return;
-    const patch=stageTrayObjectBrush(scope,id,lease.brush);
-    if(!patch)return;
-    const revision=documentStore.revision;
-    commit(patch);
-    if(documentStore.revision!==revision)log("result",lang==="zh-CN"?"材质已应用到命中的整件对象。":"Material applied to the whole object that was clicked.");
-  },[canSketchUpObjectPaint,commit,documentStore,lang,log,readSketchUpMaterialScope,refuseRectangleLegacyEdit,stopSketchUpObjectPaint]);
-  const beginSketchUpMaterialPick = useCallback(()=>{
-    stopSketchUpObjectPaint();
-    if (sketchUpMaterialPickLease.current) {stopSketchUpMaterialPick();return;}
-    if (viewportInteractionProfile()!=="sketchup" || exactRegistry.current ||
-        groupEditCtxRef.current || interactiveSessionRef.current) return;
-    sketchUpMaterialPickLease.current={session:documentStore.session,revision:documentStore.revision};
-    setSketchUpMaterialPicking(true);
-  },[documentStore,stopSketchUpMaterialPick,stopSketchUpObjectPaint]);
-  const sampleSketchUpMaterial = useCallback((id:string|null)=>{
-    const lease=sketchUpMaterialPickLease.current;
-    stopSketchUpMaterialPick();
-    if (!id || !lease || lease.session!==documentStore.session || lease.revision!==documentStore.revision ||
-        viewportInteractionProfile()!=="sketchup") return;
-    const scope=readSketchUpMaterialScope();
-    const brush=sampleTrayObjectBrush(scope,id,lang==="zh-CN");
-    if(brush)setSketchUpPickedMaterial(brush);
-  },[documentStore,readSketchUpMaterialScope,stopSketchUpMaterialPick,lang]);
-  const applySketchUpMaterial=useCallback((value:TrayObjectBrush)=>{
-    const ids=currentSketchUpMaterialIds();
-    if (!ids.length || refuseRectangleLegacyEdit("SetMaterial",[...ids])) return;
-    const patch=stageTrayMaterial(readSketchUpMaterialScope(),ids,value);
-    if (patch) commit(patch);
-  },[commit,currentSketchUpMaterialIds,readSketchUpMaterialScope,refuseRectangleLegacyEdit]);
-  const editSketchUpMaterial=useCallback((patch:TrayMaterialEdit&{meshId:string})=>{
-    const ids=currentSketchUpMaterialIds();
-    if (ids.length!==1 || ids[0]!==patch.meshId || refuseRectangleLegacyEdit("SetMaterial",[patch.meshId])) return;
-    const result=stageTrayMaterial(readSketchUpMaterialScope(),ids,patch);
-    if (result) commit(result);
-  },[commit,currentSketchUpMaterialIds,readSketchUpMaterialScope,refuseRectangleLegacyEdit]);
+  const { sketchUpMaterialPicking, sketchUpPickedMaterial, setSketchUpPickedMaterial, sketchUpObjectPainting,
+    sketchUpObjectPaintLease, sketchUpMaterialPickLease, stopSketchUpMaterialPick, stopSketchUpObjectPaint,
+    beginSketchUpObjectPaint, paintSketchUpObject, beginSketchUpMaterialPick, sampleSketchUpMaterial,
+    applySketchUpMaterial, editSketchUpMaterial } = useProfileMaterials({
+    documentStore, currentSketchUpMaterialIds, readSketchUpMaterialScope, canSketchUpObjectPaint,
+    canPick:useCallback(()=>viewportInteractionProfile()==="sketchup" && !exactRegistry.current &&
+      !groupEditCtxRef.current && !interactiveSessionRef.current,[]),
+    focusViewport:useCallback(()=>viewportPaneRef.current?.querySelector<HTMLCanvasElement>("canvas[data-model-viewport=true]")?.focus({preventScroll:true}),[]),
+    groupMembers:useCallback(()=>groupsRef.current.flatMap(group=>group.ids),[]),
+    refuseRectangleLegacyEdit, commit, lang, log,
+  });
 
   const previewDefinitionAppearance = (id:string, materialId:ArchObjectProps["materialId"],
     presetId:ArchObjectProps["materialId"]) => {
@@ -2881,14 +2711,6 @@ export default function App() {
   );
 
   /* ---------------- interactive Rhino viewport commands ---------------- */
-  const [superLines]=useState(createSuperLineAuthority);
-  const pencilDraft=useRef<{
-    picker:InteractiveSessionState; document:object; revision:number; marker:number; layer:string;
-    edges:CurveData[] | null; // Null is an over-budget or connected stroke; preserve linework.
-    anchor?:SuperLineEdgeReceipt;
-    rim?:PencilSurfaceRimHit;
-    rimPreference?:ReturnType<typeof superLineFaceSplitPreference>;
-  }>();
   const cancelInteractiveSession = useCallback(
     (message = "Command canceled.", preserveSelection=false) => {
       const previous=interactiveSessionRef.current; primitiveGate.reset(); lineStartGate.reset(); submitExactPick.current=null; exactContourCancel.current?.(); exactMoveCancel.current?.(); if(!previous)return;
@@ -3045,151 +2867,32 @@ export default function App() {
       const pencil=interactiveSessionRef.current;
       if (pencil?.sketchPencil) {
         const layer=activeLayerRef.current;
-        const zh=rhinoOptionsRef.current.appearance.language==="zh-CN";
-        const previous=pencilDraft.current?.picker===pencil ? pencilDraft.current : undefined;
-        const remember=(picker:InteractiveSessionState,edges:CurveData[] | null,anchor?:SuperLineEdgeReceipt,rim?:PencilSurfaceRimHit)=>{
-          pencilDraft.current={picker,document:documentStore.session,revision:documentStore.revision,
-            marker:documentStore.marker,layer,edges,anchor,rim,
-            rimPreference:rim ? previous?.rim===rim ? previous.rimPreference : superLineFaceSplitPreference() : undefined};
-        };
-        const canSplit=(curve:CurveData)=>{
-          const id=curve.id;
-          return !!id && superLines.owns(documentStore.session,curve) &&
-            !hiddenCurveIdsRef.current.includes(id) && !lockedCurveIdsRef.current.includes(id) &&
-            !blockObjectMapRef.current.has(id) && !groupsRef.current.some(g=>g.ids.includes(id)) &&
-            !historyLinksRef.current.has(id) && !Array.from(historyLinksRef.current.values()).includes(id) &&
-            !clippingPlaneRef.current.enabled && !clippingSectionsRef.current.some(section=>section.enabled) &&
-            layersRef.current.some(l=>l.name===curve.layer&&!l.layerHidden&&!l.layerLocked);
-        };
-        if (viewportInteractionProfile()!=="sketchup" ||
-            !layersRef.current.some(entry=>entry.name===layer && !entry.layerHidden && !entry.layerLocked)) {
-          pencilDraft.current=undefined;
-          outcome={status:"cancel",session:null,logMessage:zh
-            ? "SuperLine：请选择可写图层。未添加线段。" : "SuperLine: use a writable layer. No edge added."};
-        } else if (previous && (previous.document!==documentStore.session || previous.revision!==documentStore.revision ||
-            previous.marker!==documentStore.marker || previous.layer!==layer)) {
-          pencilDraft.current=undefined;
-          outcome={status:"continue",session:resetSketchPencilStroke(pencil),logMessage:zh
-            ? "模型或图层已变更，请重新选择 SuperLine 起点。" : "The model or layer changed. Pick a new SuperLine start."};
-        } else if (outcome.status==="continue" && outcome.session) {
-          const anchor=!pencil.pickedPoints.length&&outcome.session.pickedPoints.length===1
-            ? edgeReceipt : previous?.anchor;
-          const acquiring=!pencil.pickedPoints.length&&outcome.session.pickedPoints.length===1;
-          remember(outcome.session,previous?.edges===null ? null : previous?.edges ?? [],anchor,acquiring?rimReceipt:previous?.rim);
-        } else if (outcome.status==="commit" && outcome.session && outcome.newCurves?.length===1 &&
-            !exactRegistry.current && !groupEditCtxRef.current) {
-          const edge={...outcome.newCurves[0]!,id:uid("crv"),layer,name:uniqueCurveName("Line"),
-            color:outcome.newCurves[0]!.color || [61,211,245] as Pt};
-          const prior=previous?.edges===null ? null : previous?.edges ?? [];
-          const trusted=([previous?.anchor,edgeReceipt] as const)
-            .flatMap((receipt,i)=>receipt&&!prior?.includes(receipt.curve)
-              ? [{receipt,endpoint:i as 0|1}] : []);
-          const sameEdge=trusted.length===2&&trusted[0]?.receipt.curve===trusted[1]?.receipt.curve;
-          const editable=trusted.filter(({receipt})=>canSplit(receipt.curve));
-          const anchor=sameEdge ? trusted[0] : editable.length===1 ? editable[0] : undefined;
-          const opposite=sameEdge ? trusted[1]?.receipt : undefined;
-          const split=anchor&&planSuperLineSplit({
-            curves:sceneCurvesRef.current,canEdit:canSplit,nextName:name=>uniqueCurveName(name+" segment"),
-            modelIds:new Set([...allMeshesNow(),...(resultRef.current?.curves??[]),
-              ...blockInstancesRef.current,...annotationsRef.current,...sceneLightsRef.current,...clippingSectionsRef.current,
-              ...referenceImagesRef.current,...documentStore.getSnapshot().cadLineReferences].flatMap(o=>o.id ? [o.id] : [])
-              .concat(deletedMeshIdsRef.current,[...blockObjectMapRef.current.keys()])),
-          },edge,anchor.receipt,anchor.endpoint,opposite);
-          if(opposite&&anchor&&canSplit(anchor.receipt.curve)&&!split){
-            log("info",zh?"SuperLine：分割需要同一线段的两个有效内部捕捉点。未改动。"
-              :"SuperLine: splitting requires two valid interior snaps on the same edge. Nothing changed.");
-            return;
-          }
-          if(split?.kind==="id-conflict"){
-            log("error",zh?"SuperLine：目标编号与现有模型对象冲突，未改动。"
-              :"SuperLine: an existing model object has a conflicting ID. Nothing changed.");
-            return;
-          }
-          if(split?.kind==="unauthorized-overlap"){
-            // End this refused stroke so the status bar shows the reason, not a stale point prompt.
-            pencilDraft.current=undefined;
-            interactiveSessionRef.current=null;setInteractiveSession(null);
-            log("info",zh?"SuperLine：目前只能分割本次会话中用 SuperLine 创建的线。未添加重叠边。"
-              :"SuperLine can only split lines drawn with SuperLine in this session. No overlapping edge added.");
-            return;
-          }
-          if(split?.kind==="overlap"){
-            log("info",zh?"SuperLine：该段与已有线重合。请点选其他方向，未添加重复边。"
-              :"SuperLine: this segment overlaps an existing line. Pick another direction; no duplicate edge added.");
-            return;
-          }
-          if(split?.kind==="interior-split"){
-            const next=outcome.session,[,middleId]=split.lineage.ids;
-            interactiveSessionRef.current=next;setInteractiveSession(next);
-            commit({sceneCurves:split.curves,selectedCurveIds:[middleId],selectedMeshIds:[]});
-            for(const c of sceneCurvesRef.current)if(c.id&&split.lineage.ids.includes(c.id))superLines.record(documentStore.session,c);
-            lastCreatedIdsRef.current=[middleId];
-            lastCurveRef.current=sceneCurvesRef.current.find(c=>c.id===middleId)??null;
-            remember(next,null);
-            log("result",zh?"已将原线分成三条可独立编辑的边。一次撤销可恢复。"
-              :"Split the existing line into three editable edges. Undo restores the original.");
-            lastInteractiveCommitAtRef.current=performance.now();
-            return;
-          }
-          if(split?.kind==="split"){
-            const next=outcome.session;
-            interactiveSessionRef.current=next;setInteractiveSession(next);
-            commit({sceneCurves:split.curves,selectedCurveIds:[edge.id],selectedMeshIds:[]});
-            const ids=[split.lineage.firstId,split.lineage.secondId,edge.id];
-            for(const c of sceneCurvesRef.current)if(c.id&&ids.includes(c.id))superLines.record(documentStore.session,c);
-            lastCreatedIdsRef.current=[edge.id];lastCurveRef.current=edge;
-            // This stroke is now part of an existing edge network. Do not
-            // pass it to the independent closed-stroke face builder.
-            remember(next,null);
-            log("result",zh?"已分割原线并添加接线。一次撤销可恢复。"
-              :"Split the existing line and added the branch. Undo restores both.");
-            lastInteractiveCommitAtRef.current=performance.now();
-            return;
-          }
-          const first=previous?.rim,last=rimReceipt;
-          if(first&&last&&first.source===last.source&&!edgeReceipt&&!previous?.anchor&&makeDividerEditor.current) {
-            const view={};
-            const editor=makeDividerEditor.current(()=>view);
-            const a=editor.captureRim(first.source,first),b=editor.captureRim(last.source,last);
-            const sameEndpoints=[first,last].every((r,i)=>r.point.every((v,k)=>v===([edge.points[i]!.x,edge.points[i]!.y,edge.points[i]!.z][k])));
-            const divided=Boolean(previous.rimPreference===superLineFaceSplitPreference()&&a&&b&&sameEndpoints&&editor.splitAtClick(a,b));
-            const next=resetSketchPencilStroke(outcome.session);
-            interactiveSessionRef.current=next;setInteractiveSession(next);remember(next,[]);
-            if(divided){
-              lastCreatedIdsRef.current=[first.source.id];lastCurveRef.current=null;
-              lastInteractiveCommitAtRef.current=performance.now();
-              log("result",zh?"已分成两个独立面。用 P 分别推拉，可撤销。":"Split into two surfaces. Use P to pull either face; Undo restores the rectangle.");
-            } else log("info",zh?"只能沿同一未分割矩形的对边分面，未写入。":"Pick opposite edges of one editable, unsplit rectangle. Nothing changed.");
-            return;
-          }
-          const closure=prior && planPencilClosure(prior,edge,sceneCurvesRef.current);
-          const next=closure ? resetSketchPencilStroke(outcome.session) : outcome.session;
-          interactiveSessionRef.current=next;
-          setInteractiveSession(next);
-          if (closure?.face) {
-            const mesh={...closure.face,id:uid("mesh"),name:uniqueMeshName(closure.face.name)};
-            // Closing click atomically turns only our committed draft edges into mesh boundary edges.
-            commit({sceneMeshes:[...sceneMeshesRef.current,mesh],
-              sceneCurves:sceneCurvesRef.current.filter(curve=>!closure.consumed.has(curve)),
-              selectedMeshIds:[mesh.id],selectedCurveIds:[],
-              archPropsMap:{...archPropsMapRef.current,[mesh.id]:defaultArchProps(mesh)}});
-            lastCreatedIdsRef.current=[mesh.id];
-            lastCurveRef.current=null;
-            remember(next,[]);
-            log("result",zh ? "已建立闭合平面。在透视视图按 P 推拉。"
-              : "Planar face created. In Perspective, press P to Push/Pull.");
-          } else {
-            commit({sceneCurves:[...sceneCurvesRef.current,edge],selectedCurveIds:[edge.id],selectedMeshIds:[]});
-            if(sceneCurvesRef.current.includes(edge))superLines.record(documentStore.session,edge);
-            lastCreatedIdsRef.current=[edge.id];
-            lastCurveRef.current=edge;
-            remember(next,closure ? [] : prior && prior.length<MAX_OWNED_PENCIL_EDGES ? [...prior,edge] : null);
-            log("result",closure ? (zh ? "无法建立单一平面，保留所画线段。"
-              : "No single planar face could be made. The drawn edges were kept.") : outcome.logMessage ?? "SuperLine edge added.");
-          }
-          lastInteractiveCommitAtRef.current=performance.now();
-          return;
-        } else if (!outcome.session) pencilDraft.current=undefined;
+        const next=applySuperLineOutcome({
+          documentStore, layer, zh:rhinoOptionsRef.current.appearance.language==="zh-CN", superLines, pencilDraft,
+          layerWritable:()=>layersRef.current.some(l=>l.name===layer&&!l.layerHidden&&!l.layerLocked),
+          mayCreateGeometry:()=>!exactRegistry.current&&!groupEditCtxRef.current,
+          canSplit:curve=>{
+            const id=curve.id;
+            return !!id && superLines.owns(documentStore.session,curve) &&
+              !hiddenCurveIdsRef.current.includes(id) && !lockedCurveIdsRef.current.includes(id) &&
+              !blockObjectMapRef.current.has(id) && !groupsRef.current.some(g=>g.ids.includes(id)) &&
+              !historyLinksRef.current.has(id) && !Array.from(historyLinksRef.current.values()).includes(id) &&
+              !clippingPlaneRef.current.enabled && !clippingSectionsRef.current.some(section=>section.enabled) &&
+              layersRef.current.some(l=>l.name===curve.layer&&!l.layerHidden&&!l.layerLocked);
+          },
+          modelIds:()=>new Set([...allMeshesNow(),...(resultRef.current?.curves??[]),
+            ...blockInstancesRef.current,...annotationsRef.current,...sceneLightsRef.current,...clippingSectionsRef.current,
+            ...referenceImagesRef.current,...documentStore.getSnapshot().cadLineReferences].flatMap(o=>o.id ? [o.id] : [])
+            .concat(deletedMeshIdsRef.current,[...blockObjectMapRef.current.keys()])),
+          makeDividerEditor:makeDividerEditor.current,
+          readCurves:()=>sceneCurvesRef.current, readMeshes:()=>sceneMeshesRef.current, readArch:()=>archPropsMapRef.current,
+          uniqueCurveName, uniqueMeshName, commit, log,
+          setSession:next=>{interactiveSessionRef.current=next;setInteractiveSession(next);},
+          created:(id,curve)=>{lastCreatedIdsRef.current=[id];lastCurveRef.current=curve;},
+          committed:()=>{lastInteractiveCommitAtRef.current=performance.now();},
+        },pencil,outcome,edgeReceipt,rimReceipt);
+        if(!next)return;
+        outcome=next;
       }
       let authoredRectangle:readonly Vec3[]|undefined;
       const rectangleFace = interactiveSessionRef.current?.sketchRectangleFace;
@@ -6328,21 +6031,6 @@ export default function App() {
         lease.session!==documentStore.session || lease.revision!==documentStore.revision))stopSketchUpObjectPaint();
   },[canSketchUpObjectPaint,displayMode,clippingPlane,clippingSections,groupEditCtx,interactiveSession,documentStore.session,
     documentStore.revision,sketchUpTrayVisible,sketchUpTrayClosedSections,sketchUpTrayOpenSections,stopSketchUpObjectPaint]);
-  const toggleSketchUpTray=(event:React.MouseEvent<HTMLButtonElement>)=>{
-    setSketchUpTrayClosedSections([]);
-    setSketchUpTrayFocus(event.detail===0);
-    setSketchUpTrayOpen(true);
-  };
-  const closeSketchUpTray=()=>{
-    setSketchUpTrayOpen(false);
-    requestAnimationFrame(()=>sketchUpTrayTrigger.current?.focus());
-  };
-  const showSketchUpTraySection=(section:SketchUpTraySection)=>{
-    setSketchUpTrayFocus(false);
-    setSketchUpTrayClosedSections(previous=>previous.filter(value=>value!==section));
-    setSketchUpTrayOpenSections(previous=>({...previous,[section]:true}));
-    setSketchUpTrayOpen(true);
-  };
   const openSketchUpLegacyDock=(tab:"properties")=>{
     setSketchUpTrayOpen(false);
     setDockTab(tab);
