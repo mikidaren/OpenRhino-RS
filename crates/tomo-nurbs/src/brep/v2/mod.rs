@@ -16,6 +16,7 @@ pub use types::*;
 mod tests;
 
 pub mod primitives;
+pub mod section_sweep;
 pub mod sweep_extrude;
 pub mod validate;
 

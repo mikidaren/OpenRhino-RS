@@ -54,14 +54,14 @@ fn representable(value: f64, operation: &'static str) -> Result<()> {
     }
 }
 
-struct Builder {
+pub(super) struct Builder {
     body: BrepBodyV2,
     // per edge: first use; used once more thereafter. Construct both twin
     // IDs here rather than duplicating pairing tables in each constructor.
     uses: Vec<Vec<usize>>,
 }
 impl Builder {
-    fn new(id: BodyId, placement: RigidPlacement) -> Result<Self> {
+    pub(super) fn new(id: BodyId, placement: RigidPlacement) -> Result<Self> {
         if id.0.trim().is_empty() {
             return Err(BrepV2Error::InvalidParameter {
                 field: "id",
@@ -83,7 +83,7 @@ impl Builder {
             uses: vec![],
         })
     }
-    fn vertex(&mut self, p: Vec3) -> usize {
+    pub(super) fn vertex(&mut self, p: Vec3) -> usize {
         let i = self.body.vertices.len();
         self.body.vertices.push(Vertex {
             id: VertexId(format!("v{i}")),
@@ -91,7 +91,7 @@ impl Builder {
         });
         i
     }
-    fn edge(&mut self, start: usize, end: usize, curve: Curve3D, domain: ParameterRange) -> usize {
+    pub(super) fn edge(&mut self, start: usize, end: usize, curve: Curve3D, domain: ParameterRange) -> usize {
         let i = self.body.edges.len();
         self.body.edges.push(Edge {
             id: EdgeId(format!("e{i}")),
@@ -103,7 +103,7 @@ impl Builder {
         self.uses.push(vec![]);
         i
     }
-    fn line(&mut self, a: usize, b: usize) -> usize {
+    pub(super) fn line(&mut self, a: usize, b: usize) -> usize {
         self.edge(
             a,
             b,
@@ -117,7 +117,7 @@ impl Builder {
     fn circle(&mut self, v: usize, frame: Plane, radius: f64) -> usize {
         self.edge(v, v, Curve3D::Circle { frame, radius }, range(0., TAU))
     }
-    fn face(
+    pub(super) fn face(
         &mut self,
         surface: Surface3D,
         domain: SurfaceDomain,
@@ -170,7 +170,7 @@ impl Builder {
             )],
         );
     }
-    fn finish(mut self) -> Result<BrepBodyV2> {
+    pub(super) fn finish(mut self) -> Result<BrepBodyV2> {
         for (e, pair) in self.uses.iter().enumerate() {
             let cs = &mut self.body.coedges;
             match pair.as_slice() {

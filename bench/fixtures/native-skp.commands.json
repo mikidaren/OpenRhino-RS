@@ -1,0 +1,35 @@
+{
+  "schema": "tomo.cli.kernel-batch/1",
+  "expected_revision": 0,
+  "commands": [
+    {
+      "type": "box",
+      "id": "native-skp-source",
+      "placement": {
+        "origin": {
+          "x": 0.254,
+          "y": 0.508,
+          "z": 0.762
+        },
+        "x_axis": {
+          "x": 0,
+          "y": 1,
+          "z": 0
+        },
+        "y_axis": {
+          "x": -1,
+          "y": 0,
+          "z": 0
+        },
+        "normal": {
+          "x": 0,
+          "y": 0,
+          "z": 1
+        }
+      },
+      "width": 0.1016,
+      "depth": 0.17779999999999999,
+      "height": 0.127
+    }
+  ]
+}

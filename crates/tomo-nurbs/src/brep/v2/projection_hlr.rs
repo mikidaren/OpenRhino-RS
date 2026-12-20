@@ -1,5 +1,6 @@
 //! Exact, bounded orthographic hidden-line classification against planar B-Rep
-//! masks with straight exterior/interior rings and certified axial cylinder caps. Analytic projected masters
+//! masks with straight exterior/interior rings, certified axial cylinder caps,
+//! exact spherical and polynomial graph depth masks. Analytic projected masters
 //! are never replaced by sampled lines. Unsupported intervals fail closed.
 use super::projection::{ProjectedCurve, ProjectedEdge, ProjectionFrame};
 use super::{
@@ -10,6 +11,11 @@ use std::cmp::Ordering::{self, Equal, Greater, Less};
 use std::collections::{BTreeMap, BTreeSet};
 use std::f64::consts::{FRAC_PI_2 as Q, PI, TAU};
 use tomo_geom::{Plane, Vec3};
+
+#[path = "projection_graph_hlr.rs"]
+mod graph;
+#[path = "projection_sphere_hlr.rs"]
+mod sphere;
 
 type R<T> = Result<T, BrepV2Error>;
 const OP: &str = "projection.hidden_line";
@@ -255,15 +261,23 @@ impl RegionSide {
         })
     }
 }
-struct Mask {
-    owner: FaceOccluder,
+struct PlanarMask {
     origin: P3,
     normal: P3,
     rings: Vec<Vec<RegionSide>>,
     disk_radius_sq: Option<D>,
+}
+enum MaskKind {
+    Planar(PlanarMask),
+    Sphere(sphere::SphereMask),
+    Graph(graph::GraphMask),
+}
+struct Mask {
+    owner: FaceOccluder,
+    kind: MaskKind,
     bounds: [P2; 2],
 }
-impl Mask {
+impl PlanarMask {
     fn depth(&self, c: CameraCurve) -> R<F> {
         let n = self.normal;
         let mut f = F {
@@ -280,6 +294,8 @@ impl Mask {
         }
         Ok(f)
     }
+}
+impl Mask {
     fn disjoint_box(&self, bounds: [P2; 2]) -> R<bool> {
         for axis in 0..2 {
             if bounds[1][axis].cmp(self.bounds[0][axis])? == Less
@@ -389,14 +405,35 @@ fn axial_cap_masks(body: &BrepBodyV2, view: &ProjectionFrame, tolerance: f64) ->
                 body: body.id.clone(),
                 face: face.clone(),
             },
-            origin: o,
-            normal: [D::ZERO, D::ZERO, D::ONE],
-            rings: Vec::new(),
-            disk_radius_sq: Some(dot(a, a)?),
+            kind: MaskKind::Planar(PlanarMask {
+                origin: o,
+                normal: [D::ZERO, D::ZERO, D::ONE],
+                rings: Vec::new(),
+                disk_radius_sq: Some(dot(a, a)?),
+            }),
             bounds,
         });
     }
     Ok(masks)
+}
+
+/// A planar graph companion wall can have a curved eave. If its
+/// authored plane has rank one in the drawing chart, no trim on that plane
+/// can enclose filled projected area. Prove the rank using exact composed
+/// basis coefficients, not a tolerance-normalized world normal.
+fn plane_edge_on(body: &BrepBodyV2, frame: Plane, view: &ProjectionFrame) -> R<bool> {
+    let pose = body.placement.frame();
+    let axes = [vec(pose.x_axis)?, vec(pose.y_axis)?, vec(pose.normal)?];
+    let row = |axis: Vec3| -> R<P3> {
+        let a = vec(axis)?;
+        Ok([dot(a, axes[0])?, dot(a, axes[1])?, dot(a, axes[2])?])
+    };
+    let (r, u) = (row(view.right())?, row(view.up())?);
+    let (x, y) = (vec(frame.x_axis)?, vec(frame.y_axis)?);
+    Ok(dot(r, x)?
+        .mul(dot(u, y)?)?
+        .sub(dot(r, y)?.mul(dot(u, x)?)?)?
+        == D::ZERO)
 }
 
 fn mask_table(bodies: &[BrepBodyV2], view: &ProjectionFrame, tolerance: f64) -> R<Vec<Mask>> {
@@ -448,16 +485,42 @@ fn mask_table(bodies: &[BrepBodyV2], view: &ProjectionFrame, tolerance: f64) -> 
             masks.extend(axial_cap_masks(b, view, tolerance)?);
             continue;
         }
+        if b.faces
+            .iter()
+            .any(|f| matches!(f.surface, Surface3D::Sphere { .. }))
+        {
+            masks.extend(sphere::masks(b, view)?);
+            continue;
+        }
+        let has_graph = b
+            .faces
+            .iter()
+            .any(|f| matches!(f.surface, Surface3D::NurbsSurface { .. }));
         let loops: BTreeMap<_, _> = b.loops.iter().map(|v| (&v.id, v)).collect();
         let uses: BTreeMap<_, _> = b.coedges.iter().map(|v| (&v.id, v)).collect();
         let edges: BTreeMap<_, _> = b.edges.iter().map(|v| (&v.id, v)).collect();
         let verts: BTreeMap<_, _> = b.vertices.iter().map(|v| (&v.id, v.position)).collect();
         for f in &b.faces {
+            if matches!(f.surface, Surface3D::NurbsSurface { .. }) {
+                let g = graph::GraphMask::from_face(b, f, view)?;
+                masks.push(Mask {
+                    owner: FaceOccluder {
+                        body: b.id.clone(),
+                        face: f.id.clone(),
+                    },
+                    bounds: g.bounds,
+                    kind: MaskKind::Graph(g),
+                });
+                continue;
+            }
             let Surface3D::Plane { frame } = f.surface else {
                 return Err(unsupported(
                     "nonplanar occluding supports have no planar visibility certificate",
                 ));
             };
+            if has_graph && plane_edge_on(b, frame, view)? {
+                continue;
+            }
             let Some(outer) = &f.outer_loop else {
                 return Err(unsupported("planar occluding support has no outer ring"));
             };
@@ -567,10 +630,12 @@ fn mask_table(bodies: &[BrepBodyV2], view: &ProjectionFrame, tolerance: f64) -> 
                     body: b.id.clone(),
                     face: f.id.clone(),
                 },
-                origin,
-                normal,
-                rings: sides,
-                disk_radius_sq: None,
+                kind: MaskKind::Planar(PlanarMask {
+                    origin,
+                    normal,
+                    rings: sides,
+                    disk_radius_sq: None,
+                }),
                 bounds,
             });
         }
@@ -830,6 +895,11 @@ fn disk_line_events(events: &mut Vec<Ratio>, coeff: [D; 3], lo: Ratio, hi: Ratio
 }
 
 fn covering(m: &Mask, c: CameraCurve, w: Witness) -> R<bool> {
+    let m = match &m.kind {
+        MaskKind::Planar(p) => p,
+        MaskKind::Sphere(p) => return p.covering(c, w),
+        MaskKind::Graph(p) => return p.covering(c, w),
+    };
     if m.depth(c)?.sign(w)? != Greater {
         return Ok(false);
     }
@@ -882,6 +952,11 @@ fn interior(t: Ratio, lo: Ratio, hi: Ratio) -> R<bool> {
     Ok(t.cmp(lo)? == Greater && t.cmp(hi)? == Less)
 }
 fn line_events(events: &mut Vec<Ratio>, c: CameraCurve, m: &Mask, lo: Ratio, hi: Ratio) -> R<()> {
+    let m = match &m.kind {
+        MaskKind::Planar(p) => p,
+        MaskKind::Sphere(p) => return p.line_events(events, c, lo, hi),
+        MaskKind::Graph(p) => return p.line_events(events, c, lo, hi),
+    };
     if let Some(t) = m.depth(c)?.line_root()? {
         if interior(t, lo, hi)? {
             insert(events, t)?;
@@ -971,7 +1046,23 @@ fn conic_spans(edge: &ProjectedEdge, c: CameraCurve, masks: &[&Mask]) -> R<Vec<V
     for q in start..end {
         let mut active = Vec::new();
         for &m in masks {
-            let depth = m.depth(c)?;
+            let p =
+                match &m.kind {
+                    MaskKind::Planar(p) => p,
+                    MaskKind::Sphere(p) => {
+                        if p.prepare_conic_quadrant(c, q)? {
+                            active.push(m);
+                        }
+                        continue;
+                    }
+                    MaskKind::Graph(p) => {
+                        if p.prepare_conic_quadrant(c, q)? {
+                            active.push(m);
+                        }
+                        continue;
+                    }
+                };
+            let depth = p.depth(c)?;
             let (low, high, middle) = depth.extrema(q)?;
             if low != Greater && high != Greater && middle != Some(Greater) {
                 continue;
@@ -981,7 +1072,7 @@ fn conic_spans(edge: &ProjectedEdge, c: CameraCurve, masks: &[&Mask]) -> R<Vec<V
                     "curved occlusion depth boundary has a noncardinal root",
                 ));
             }
-            for e in m.rings.iter().flatten() {
+            for e in p.rings.iter().flatten() {
                 if e.support(c)?.noncardinal_zero(q)? {
                     return Err(unresolved(
                         "curved occlusion trim has an uncertified noncardinal root",
@@ -1004,7 +1095,9 @@ fn conic_spans(edge: &ProjectedEdge, c: CameraCurve, masks: &[&Mask]) -> R<Vec<V
 /// masks. The caller may use a distinct source and occluder set. Hidden spans
 /// have at least one strictly nearer covering face; a same-depth incident
 /// face does not hide its own edge. Axially viewed closed cylinders contribute
-/// two exact disk masks. Other curved masks are refused, never made transparent.
+/// two exact disk masks; certified full spheres and polynomial graph faces
+/// contribute their original analytic depth masks. Other curved supports are
+/// refused, never made transparent.
 pub fn classify_projected_edges(
     edges: &[ProjectedEdge],
     occluder_bodies: &[BrepBodyV2],

@@ -199,7 +199,7 @@ fn finish(
     )
 }
 
-fn finish_with_splits(
+pub(super) fn finish_with_splits(
     left: &BrepBodyV2,
     right: &BrepBodyV2,
     bodies: Vec<BrepBodyV2>,
@@ -1218,6 +1218,9 @@ pub fn boolean_op(
             Intersection => identity(left, right, &[], tolerance),
             Difference => identity(left, right, &[left], tolerance),
         };
+    }
+    if let Some(result) = super::height_partition::try_boolean(left, right, operation, tolerance) {
+        return result;
     }
     if left.placement != right.placement {
         return Err(unsupported(

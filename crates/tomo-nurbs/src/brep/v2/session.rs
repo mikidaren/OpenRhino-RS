@@ -690,7 +690,9 @@ impl KernelSessionV2 {
         use KernelCommandV2::*;
         match command {
             CurveEdit { edits } => self.prepare_curve_edits(edits),
-            cmd @ (Revolve { .. } | Sweep1 { .. } | Sweep2 { .. }) => self.prepare_shape_command(cmd),
+            cmd @ (Revolve { .. } | Sweep1 { .. } | Sweep2 { .. } | SectionSweep { .. }) => {
+                self.prepare_shape_command(cmd)
+            }
             CutPlanarWallOpening { body, entry_face, exit_face, profile, new_outer_rim } => {
                 valid_id(&entry_face.0, "entry face")?;
                 valid_id(&exit_face.0, "exit face")?;

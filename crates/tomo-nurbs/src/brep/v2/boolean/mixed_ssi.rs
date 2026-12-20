@@ -571,3 +571,10 @@ mod cylinder;
 pub use cylinder::{intersect_nurbs_cylinder_axial, CardinalGenerator, MixedCylinderSection};
 
 pub use cylinder::finite_panel::split_open_cylinder;
+
+#[path = "mixed_graph_cylinder_section.rs"]
+mod graph_cylinder;
+pub use graph_cylinder::{
+    intersect_bilinear_heightgraph_vertical_cylinder, LiftedCircleQuarter,
+    LiftedGraphCylinderSection,
+};

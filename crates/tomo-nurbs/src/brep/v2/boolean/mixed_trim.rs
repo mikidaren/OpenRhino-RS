@@ -910,7 +910,7 @@ fn closed_cutter_window(
 /// IDs are independent of the geometric support. Check the exact
 /// canonical parent, allowing copied IDs while still failing closed on
 /// graph shapes without the known positive-hull/floor construction proof.
-fn same_heightfield_parent(source: &BrepBodyV2, canonical: &BrepBodyV2) -> R<()> {
+pub(super) fn same_heightfield_parent(source: &BrepBodyV2, canonical: &BrepBodyV2) -> R<()> {
     if source.placement != canonical.placement
         || source.shells.len() != 1
         || source.shells[0].kind != ShellKind::Outer

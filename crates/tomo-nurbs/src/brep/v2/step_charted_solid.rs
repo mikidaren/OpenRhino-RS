@@ -1,5 +1,7 @@
-//! Generic single-shell exchange for explicitly charted circular-sweep faces
-//! with holes and bounded analytical sphere seams. All curve/face associations live in standard STEP entities.
+//! Generic single-shell exchange for explicitly charted circular-sweep faces,
+//! bounded analytical sphere seams, certified closed rational section sweeps,
+//! and certified polynomial heightfield arrangements.
+//! All curve/face associations live in standard STEP entities.
 //! The reader checks incident owners, sense, context, finite trims, complete
 //! traversal, analytic validation and rejects geometry outside this profile.
 use super::*;
@@ -7,11 +9,158 @@ use super::*;
 pub(super) fn body_candidate(b: &BrepBodyV2) -> bool {
     validate::spherical_seam_candidate(b)
         || super::super::fillet::round_band::support(b).is_some()
+        || section_sweep_hint(b)
+        || roof_arrangement_hint(b)
         || b.faces.iter().any(|f| {
             !f.inner_loops.is_empty() && matches!(f.surface, Surface3D::ExtrudedSurface { .. })
         })
 }
+// This is a dispatch hint, never a geometry certificate. Only the native
+// closed-section proof can admit the complete reconstructed shell.
+fn section_support(s: &crate::NurbsSurface) -> bool {
+    (s.degree_u, s.num_u, s.degree_v, s.num_v) == (1, 2, 2, 3)
+        && s.knots_u == [0., 0., 1., 1.]
+        && s.knots_v == [0., 0., 0., 1., 1., 1.]
+        && s.control_points.iter().any(|p| p.weight != 1.)
+}
+fn section_sweep_hint(b: &BrepBodyV2) -> bool {
+    b.shells.len() == 1
+        && b.shells[0].kind == ShellKind::Outer
+        && (5..=130).contains(&b.faces.len())
+        && b.faces
+            .iter()
+            .filter(|f| matches!(f.surface, Surface3D::Plane { .. }))
+            .count()
+            == 2
+        && b.faces.iter().all(|f| {
+            f.inner_loops.is_empty()
+                && match &f.surface {
+                    Surface3D::Plane { .. } => true,
+                    Surface3D::NurbsSurface { surface } => section_support(surface),
+                    _ => false,
+                }
+        })
+}
+// Only complete unit-weight quadratic graph patches are admitted. This
+// representation preserves each original restricted support, not a fitted
+// height sample or a chord. The native arrangement proof certifies lifts,
+// occupancy, actual incidence, unique support ownership and closed material.
+fn roof_support(s: &crate::NurbsSurface) -> bool {
+    (s.degree_u, s.num_u, s.degree_v, s.num_v) == (2, 3, 2, 3)
+        && s.knots_u == [0., 0., 0., 1., 1., 1.]
+        && s.knots_v == [0., 0., 0., 1., 1., 1.]
+        && s.control_points.iter().all(|p| p.weight == 1.)
+}
+fn quadratic_uv(p: &PCurve2D) -> bool {
+    matches!(p, PCurve2D::NurbsCurve {degree: 2, knots, control_points, domain}
+        if *domain == UNIT && knots == &[0., 0., 0., 1., 1., 1.]
+            && control_points.len() == 3 && control_points.iter().all(|p| p.weight == 1.))
+}
+fn roof_arrangement_hint(b: &BrepBodyV2) -> bool {
+    super::super::boolean::height_partition::candidate(b)
+        && (6..=54).contains(&b.faces.len())
+        && b.faces.iter().all(|f| {
+            f.inner_loops.is_empty()
+                && match &f.surface {
+                    Surface3D::Plane { .. } => true,
+                    Surface3D::NurbsSurface { surface } => roof_support(surface),
+                    _ => false,
+                }
+        })
+}
+fn roof_source_hint(d: &Data, faces: &[u64]) -> R<bool> {
+    if !(6..=54).contains(&faces.len()) {
+        return Ok(false);
+    }
+    let mut roof_ids = Vec::new();
+    for &id in faces {
+        let f = d.args(id, "ADVANCED_FACE", 4)?;
+        if f[1].refs()?.len() != 1 {
+            return Ok(false);
+        }
+        let sid = f[2].id()?;
+        let surface = d.get(sid)?;
+        if spline_item(surface, "B_SPLINE_SURFACE_WITH_KNOTS") {
+            roof_ids.push(sid);
+        } else if !surface.is("PLANE") {
+            return Ok(false);
+        }
+    }
+    if roof_ids.is_empty() {
+        return Ok(false);
+    }
+    // The existing natural-trim reader remains authoritative for previous
+    // profiles. The new charted route requires explicit two-owner PCURVEs on
+    // every edge; no coincidental support shape can silently select it.
+    for (_, edge) in d.0.iter().filter(|(_, v)| v.is("EDGE_CURVE")) {
+        let curve = d.get(edge.args("EDGE_CURVE", 5)?[3].id()?)?;
+        if !curve.is("SURFACE_CURVE") || curve.args("SURFACE_CURVE", 4)?[2].refs()?.len() != 2 {
+            return Ok(false);
+        }
+    }
+    let mut quadratic = 0usize;
+    for pc in d.0.values().filter(|v| v.is("PCURVE")) {
+        let a = pc.args("PCURVE", 3)?;
+        if !d.get(a[1].id()?)?.is("PLANE") {
+            continue;
+        }
+        let item = d.get(parametric_item(d, a[2].id()?)?)?;
+        if item.is("B_SPLINE_CURVE_WITH_KNOTS")
+            && item.args("B_SPLINE_CURVE_WITH_KNOTS", 9)?[1].atom()? == "2"
+        {
+            quadratic += 1;
+        }
+    }
+    if quadratic < 2 && roof_ids.len() < 2 {
+        return Ok(false);
+    }
+    for sid in roof_ids {
+        if !roof_support(&natural_surface(d, sid, 1.)?) {
+            return Ok(false);
+        }
+    }
+    Ok(true)
+}
+fn spline_item(v: &Val, kind: &str) -> bool {
+    v.is(kind) || matches!(v, Val::List(items) if items.iter().any(|p| p.is(kind)))
+}
+fn section_source_hint(d: &Data, faces: &[u64]) -> R<bool> {
+    if !(5..=130).contains(&faces.len()) {
+        return Ok(false);
+    }
+    let mut caps = 0;
+    let mut sides = Vec::new();
+    for &id in faces {
+        let face = d.args(id, "ADVANCED_FACE", 4)?;
+        if face[1].refs()?.len() != 1 {
+            return Ok(false);
+        }
+        let sid = face[2].id()?;
+        let surface = d.get(sid)?;
+        if surface.is("PLANE") {
+            caps += 1;
+        } else if spline_item(surface, "B_SPLINE_SURFACE_WITH_KNOTS") {
+            sides.push(sid);
+        } else {
+            return Ok(false);
+        }
+    }
+    // Avoid ambiguous legacy planar/roof support dispatch; select only the
+    // closed two-cap all-sided rational section profile.
+    if caps != 2 || sides.len() < 3 {
+        return Ok(false);
+    }
+    for sid in sides {
+        if !section_support(&natural_surface(d, sid, 1.)?) {
+            return Ok(false);
+        }
+    }
+    Ok(true)
+}
 pub(super) fn source_candidate(d: &Data, shell: &[Val]) -> R<bool> {
+    if section_source_hint(d, &shell[1].refs()?)? || roof_source_hint(d, &shell[1].refs()?)? {
+        return Ok(true);
+    }
     let mut cylinder = false;
     let (mut torus, mut sphere, mut extrusion) = (false, false, false);
     for id in shell[1].refs()? {
@@ -54,7 +203,12 @@ fn support_out(w: &mut Writer, s: &Surface3D) -> R<u64> {
         Surface3D::Torus { .. } | Surface3D::Cylinder { .. } | Surface3D::Sphere { .. } => {
             surface_entity(w, s, false, false, false)
         }
-        _ => Err(err("unrepresentable analytic explicitly charted support")),
+        Surface3D::NurbsSurface { surface }
+            if section_support(surface) || roof_support(surface) =>
+        {
+            spline_entity(w, surface)
+        }
+        _ => Err(err("unrepresentable explicitly charted support")),
     }
 }
 fn put_pair(w: &mut Writer, p: [f64; 2]) -> u64 {
@@ -95,6 +249,27 @@ fn reverse(p: PCurve2D) -> R<PCurve2D> {
             angles,
             reversed: !reversed,
         },
+        PCurve2D::NurbsCurve {
+            degree,
+            knots,
+            mut control_points,
+            domain,
+        } if degree == 2
+            && knots == [0., 0., 0., 1., 1., 1.]
+            && domain == UNIT
+            && control_points.len() == 3
+            && control_points.iter().all(|p| p.weight == 1.) =>
+        {
+            // Exact reversal on a full, clamped unit quadratic. No knot
+            // arithmetic or approximation is necessary.
+            control_points.reverse();
+            PCurve2D::NurbsCurve {
+                degree,
+                knots,
+                control_points,
+                domain,
+            }
+        }
         _ => return Err(err("unsupported directed 2D trim")),
     })
 }
@@ -123,7 +298,36 @@ fn emit_uv(w: &mut Writer, p: PCurve2D) -> R<u64> {
                 signed_arc(w, c, angles, reversed)
             }
         }
-        _ => Err(err("only explicit finite line/arc charts are certified")),
+        PCurve2D::NurbsCurve {
+            degree,
+            knots,
+            control_points,
+            domain,
+        } if degree == 2
+            && knots == [0., 0., 0., 1., 1., 1.]
+            && domain == UNIT
+            && control_points.len() == 3
+            && control_points.iter().all(|p| p.weight == 1.) =>
+        {
+            let curve = crate::NurbsCurve::new(
+                degree,
+                knots,
+                control_points
+                    .into_iter()
+                    .map(|p| {
+                        crate::ControlPoint::new(
+                            Vec3::new(p.position[0], p.position[1], 0.),
+                            p.weight,
+                        )
+                    })
+                    .collect(),
+                false,
+            )?;
+            write_curve(w, &curve, true)
+        }
+        _ => Err(err(
+            "only explicit finite line/arc or complete polynomial quadratic charts are certified",
+        )),
     }
 }
 fn master(w: &mut Writer, e: &Edge) -> R<u64> {
@@ -150,11 +354,32 @@ fn master(w: &mut Writer, e: &Edge) -> R<u64> {
         {
             circ(w, *frame, *radius)
         }
-        _ => Err(err("unsupported charted LINE, ARC or CIRCLE master")),
+        Curve3D::NurbsCurve { curve }
+            if e.domain == UNIT
+                && curve.degree == 2
+                && curve.control_points.len() == 3
+                && curve.knots == [0., 0., 0., 1., 1., 1.]
+                && !curve.closed =>
+        {
+            write_curve(w, curve, false)
+        }
+        _ => Err(err(
+            "unsupported charted LINE, ARC, CIRCLE or full quadratic spline master",
+        )),
     }
 }
 pub(super) fn write(body: &BrepBodyV2, schema: StepSchema) -> R<String> {
     validate::validate(body, 1e-9)?;
+    if section_sweep_hint(body) {
+        super::super::section_sweep::certificate(body, 1e-9)?;
+    }
+    if body.coedges.iter().any(|c| quadratic_uv(&c.pcurve)) || roof_arrangement_hint(body) {
+        check(
+            roof_arrangement_hint(body),
+            "quadratic chart outside certified roof arrangement",
+        )?;
+        super::super::boolean::height_partition::certificate(body, 1e-9)?;
+    }
     check(
         body.shells.len() == 1 && body.shells[0].kind == ShellKind::Outer,
         "requires one closed material component",
@@ -343,6 +568,17 @@ fn read_circle(d: &Data, id: u64, scale: f64) -> R<(Plane, f64)> {
     Ok((read_frame(d, c[1].id()?, scale)?, r))
 }
 fn read_master(d: &Data, id: u64, scale: f64) -> R<(Curve3D, ParameterRange)> {
+    if spline_item(d.get(id)?, "B_SPLINE_CURVE_WITH_KNOTS") {
+        let curve = spline_curve(d, id, scale, false)?;
+        check(
+            curve.degree == 2
+                && curve.control_points.len() == 3
+                && curve.knots == [0., 0., 0., 1., 1., 1.]
+                && !curve.closed,
+            "section master must be one complete open quadratic span",
+        )?;
+        return Ok((Curve3D::NurbsCurve { curve }, UNIT));
+    }
     if d.get(id)?.is("CIRCLE") {
         let (frame, radius) = read_circle(d, id, scale)?;
         return Ok((
@@ -424,6 +660,38 @@ fn read_uv(d: &Data, id: u64, surface: u64, scale: f64) -> R<PCurve2D> {
         });
     }
     let a = d.args(item, "B_SPLINE_CURVE_WITH_KNOTS", 9)?;
+    if a[1].atom()? == "2" {
+        check(
+            d.get(surface)?.is("PLANE")
+                && a[3].atom()? == ".UNSPECIFIED."
+                && a[4].atom()? == ".F."
+                && matches!(a[5].atom()?, ".F." | ".U.")
+                && a[8].atom()? == ".UNSPECIFIED.",
+            "quadratic chart needs an explicit polynomial plane owner",
+        )?;
+        let c = spline_curve(d, item, factor, true)?;
+        check(
+            c.degree == 2
+                && c.knots == [0., 0., 0., 1., 1., 1.]
+                && c.control_points.len() == 3
+                && c.control_points.iter().all(|p| p.weight == 1.)
+                && !c.closed,
+            "expected one full unit-weight quadratic plane chart",
+        )?;
+        return Ok(PCurve2D::NurbsCurve {
+            degree: c.degree,
+            knots: c.knots,
+            control_points: c
+                .control_points
+                .into_iter()
+                .map(|p| WeightedUv {
+                    position: [p.pos.x, p.pos.y],
+                    weight: p.weight,
+                })
+                .collect(),
+            domain: UNIT,
+        });
+    }
     check(
         a[1].atom()? == "1"
             && a[3].atom()? == ".UNSPECIFIED."
@@ -474,6 +742,15 @@ fn support_in(d: &Data, id: u64, scale: f64, domain: SurfaceDomain) -> R<Surface
     if s.is("TOROIDAL_SURFACE") || s.is("CYLINDRICAL_SURFACE") || s.is("SPHERICAL_SURFACE") {
         return support(d, id, scale);
     }
+    if spline_item(s, "B_SPLINE_SURFACE_WITH_KNOTS") {
+        let surface = natural_surface(d, id, scale)?;
+        check(
+            (section_support(&surface) || roof_support(&surface))
+                && domain == (SurfaceDomain { u: UNIT, v: UNIT }),
+            "spline face requires a complete full-span certified chart",
+        )?;
+        return Ok(Surface3D::NurbsSurface { surface });
+    }
     let s = d.args(id, "SURFACE_OF_LINEAR_EXTRUSION", 3)?;
     let (frame, radius) = read_circle(d, s[1].id()?, scale)?;
     let v = d.args(s[2].id()?, "VECTOR", 3)?;
@@ -517,6 +794,19 @@ fn limits<'a>(pcs: impl Iterator<Item = &'a PCurve2D>) -> R<SurfaceDomain> {
                 sweep_angle: angles.max - angles.min,
             }
             .bounds(),
+            PCurve2D::NurbsCurve { control_points, .. } if quadratic_uv(p) => {
+                // The authored plane chart envelope is the convex hull of
+                // its directed control points, not a sampled extremum.
+                let mut low = [f64::INFINITY; 2];
+                let mut high = [f64::NEG_INFINITY; 2];
+                for p in control_points {
+                    for i in 0..2 {
+                        low[i] = low[i].min(p.position[i]);
+                        high[i] = high[i].max(p.position[i]);
+                    }
+                }
+                (low, high)
+            }
             _ => return Err(err("unsupported trim bound")),
         };
         for i in 0..2 {
@@ -559,6 +849,10 @@ pub(super) fn read(
     let mut torus_count = 0;
     let mut cylinder_count = 0;
     let mut sphere_count = 0;
+    let mut spline_supports = 0usize;
+    let mut spline_masters = BTreeSet::new();
+    let mut chart_items = BTreeSet::new();
+    let mut shared_chart_item = false;
     let mut charts = BTreeSet::new();
     let mut wrappers = BTreeSet::new();
     for (&i, v) in &d.0 {
@@ -586,7 +880,11 @@ pub(super) fn read(
                     && sc[3].atom()? == ".CURVE_3D.",
                 "shared wrapper or non-forward model master",
             )?;
-            let (curve, domain) = read_master(d, sc[1].id()?, scale)?;
+            let master_id = sc[1].id()?;
+            let (curve, domain) = read_master(d, master_id, scale)?;
+            if matches!(curve, Curve3D::NurbsCurve { .. }) {
+                check(spline_masters.insert(master_id), "shared section master")?;
+            }
             let get = |j: &Val| -> R<VertexId> {
                 Ok(vertices
                     .get(&j.id()?)
@@ -615,6 +913,9 @@ pub(super) fn read(
             for pi in p {
                 let sid = d.args(pi, "PCURVE", 3)?[1].id()?;
                 check(charts.insert(pi), "repeated chart identity")?;
+                let def = d.args(pi, "PCURVE", 3)?[2].id()?;
+                let item = parametric_item(d, def)?;
+                shared_chart_item |= !chart_items.insert(item);
                 assoc.entry((i, sid)).or_default().push(pi);
             }
         }
@@ -633,6 +934,7 @@ pub(super) fn read(
             plane_count += 1;
         }
         let s = d.get(surf)?;
+        spline_supports += usize::from(spline_item(s, "B_SPLINE_SURFACE_WITH_KNOTS"));
         extrusion_count += usize::from(s.is("SURFACE_OF_LINEAR_EXTRUSION"));
         torus_count += usize::from(s.is("TOROIDAL_SURFACE"));
         cylinder_count += usize::from(s.is("CYLINDRICAL_SURFACE"));
@@ -788,6 +1090,32 @@ pub(super) fn read(
             "orphan topology or pcurve",
         )?;
     }
+    // Explicitly count complex and polynomial spline surface declarations.
+    // Each quadratic curve master and each explicit pcurve is consumed only
+    // through its own topology reference.
+    if spline_supports != 0 || !spline_masters.is_empty() {
+        check(
+            d.0.values()
+                .filter(|v| spline_item(v, "B_SPLINE_SURFACE_WITH_KNOTS"))
+                .count()
+                == spline_supports,
+            "orphan spline surface",
+        )?;
+        check(
+            !shared_chart_item
+                && chart_items.is_disjoint(&spline_masters)
+                && d.0
+                    .iter()
+                    .filter(|(_, v)| spline_item(v, "B_SPLINE_CURVE_WITH_KNOTS"))
+                    .map(|(&id, _)| id)
+                    .collect::<BTreeSet<_>>()
+                    == chart_items
+                        .union(&spline_masters)
+                        .copied()
+                        .collect::<BTreeSet<_>>(),
+            "orphan or reused section chart/master",
+        )?;
+    }
     let b = BrepBodyV2 {
         schema: BrepSchemaV2::V2,
         id,
@@ -804,6 +1132,23 @@ pub(super) fn read(
         vertices: vertices.into_values().collect(),
     };
     validate::validate(&b, 1e-9)?;
+    if b.coedges.iter().any(|c| quadratic_uv(&c.pcurve)) {
+        check(
+            roof_arrangement_hint(&b),
+            "quadratic chart outside certified roof arrangement",
+        )?;
+    }
+    if spline_supports != 0 || !spline_masters.is_empty() {
+        if section_sweep_hint(&b) {
+            super::super::section_sweep::certificate(&b, 1e-9)?;
+        } else {
+            check(
+                roof_arrangement_hint(&b),
+                "spline faces outside certified closed profile",
+            )?;
+            super::super::boolean::height_partition::certificate(&b, 1e-9)?;
+        }
+    }
     Ok(b)
 }
 

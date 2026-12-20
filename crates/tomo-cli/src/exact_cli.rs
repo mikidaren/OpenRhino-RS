@@ -119,6 +119,98 @@ pub(crate) fn run_exact_step(args: &[String]) -> CliResult<Value> {
     }))
 }
 
+/// Native SketchUp geometry-only output; never the legacy display-mesh exporter.
+/// The library independently validates native face-loop geometry before publication.
+pub(crate) fn run_skp_export(args: &[String]) -> CliResult<Value> {
+    let options = ToolArgs::new(
+        args,
+        &["--input-format", "--body-id", "--out"],
+        &[],
+        "kernel skp-export <input> --out <new.skp> [--body-id ID]",
+    )?;
+    let output = Path::new(options.required("--out")?);
+    if crate::scene::extension(output) != "skp" {
+        return Err("exact SKP output requires a .skp file".into());
+    }
+    let bodies = options.bodies()?;
+    let body = match options.values.get("--body-id") {
+        Some(id) => bodies
+            .iter()
+            .find(|body| body.id.0 == *id)
+            .ok_or("exact SKP body ID was not found")?,
+        None if bodies.len() == 1 => &bodies[0],
+        None => return Err("multiple exact bodies; use --body-id explicitly".into()),
+    };
+    let bytes = tomo_skp::export_skp_exact_body(body).map_err(|error| error.to_string())?;
+    if bytes.len() > crate::exact_io::MAX_EXACT_READ_BYTES {
+        return Err("exact SKP exceeds the CLI input/output byte cap".into());
+    }
+    publish_new(output, &bytes)?;
+    Ok(json!({
+        "ok":true, "command":"kernel skp-export", "scope":"single-closed-planar-body",
+        "format":"native-vff", "geometry_only":true, "body_id":body.id,
+        "bytes":bytes.len(), "out":output
+    }))
+}
+
+/// Decode source-level native SKP face loops and promote all reachable exact
+/// geometry as one undoable transaction into a fresh strict v2 checkpoint.
+/// Source IDs are returned alongside topology lineage; appearance and scene
+/// document graph editing are not covered by this geometry-only route.
+pub(crate) fn run_skp_import(args: &[String]) -> CliResult<Value> {
+    use tomo_nurbs::brep::v2::session::KernelSessionV2;
+    let options = ToolArgs::new(
+        args,
+        &["--namespace", "--checkpoint-out"],
+        &[],
+        "kernel skp-import <native.skp> --checkpoint-out <new.json> [--namespace ID]",
+    )?;
+    if crate::scene::extension(options.path) != "skp" {
+        return Err("exact SKP import requires a .skp input file".into());
+    }
+    let bytes =
+        crate::exact_io::read_limited_bytes(options.path, crate::exact_io::MAX_EXACT_READ_BYTES)?;
+    let output = Path::new(options.required("--checkpoint-out")?);
+    let namespace = options.get("--namespace", "cli-native-skp");
+    let import_options = tomo_skp::SkpImportOptions {
+        include_hidden_layers: true,
+        ..Default::default()
+    };
+    let plan = tomo_skp::prepare_skp_exact_vff_batch(namespace, &bytes, &import_options)
+        .map_err(|error| error.to_string())?;
+    if plan.bodies.is_empty() {
+        return Err("exact SKP contains no supported reachable solid bodies".into());
+    }
+    let mut session =
+        KernelSessionV2::new("cli-native-skp-import").map_err(|error| error.to_string())?;
+    let body_count = plan.bodies.len();
+    let sources = plan.sources;
+    session
+        .import_bodies_atomic_at(0, plan.bodies)
+        .map_err(|error| error.to_string())?;
+    let checkpoint = session
+        .export_checkpoint_json()
+        .map_err(|error| error.to_string())?;
+    if checkpoint.len() > crate::exact_io::MAX_EXACT_READ_BYTES {
+        return Err("exact SKP checkpoint exceeds the CLI input/output byte cap".into());
+    }
+    let reopened = KernelSessionV2::import_checkpoint_json("cli-native-skp-cold-read", &checkpoint)
+        .map_err(|error| error.to_string())?;
+    if reopened.revision() != session.revision()
+        || reopened.history_depths() != session.history_depths()
+        || !reopened.entities().eq(session.entities())
+        || reopened.document_graph() != session.document_graph()
+    {
+        return Err("new SKP checkpoint did not preserve the exact session".into());
+    }
+    publish_new(output, checkpoint.as_bytes())?;
+    Ok(json!({
+        "ok":true, "command":"kernel skp-import", "scope":"exact-reachable-geometry",
+        "format":"native-vff", "geometry_only":true, "revision":session.revision(),
+        "body_count":body_count, "sources":sources, "checkpoint_out":output
+    }))
+}
+
 pub(crate) fn run_lint(args: &[String]) -> CliResult<Value> {
     let options = ToolArgs::new(
         args,
