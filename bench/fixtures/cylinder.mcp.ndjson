@@ -1,0 +1,4 @@
+{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2025-06-18","capabilities":{},"clientInfo":{"name":"tomo-public-arch-bench","version":"1"}}}
+{"jsonrpc":"2.0","method":"notifications/initialized","params":{}}
+{"jsonrpc":"2.0","id":2,"method":"tools/list","params":{}}
+{"jsonrpc":"2.0","id":3,"method":"tools/call","params":{"name":"tomo3d_cad_batch","arguments":{"schema":"tomo.cad-batch/1","edits":[{"op":"cylinder","id":"e3-cylinder","radius_m":1,"height_m":2}],"inspect":[{"entity":"e3-cylinder","mass_properties":true}],"takeoff":"require_complete","export":[{"entity":"e3-cylinder","format":"step","ap":"ap214"}]}}}

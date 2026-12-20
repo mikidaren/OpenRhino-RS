@@ -13,6 +13,8 @@ mod make2d_exact;
 mod mcp;
 mod render;
 mod scene;
+mod takeoff;
+mod takeoff_cli;
 
 use std::collections::{HashMap, HashSet};
 use std::path::Path;
@@ -34,6 +36,7 @@ fn main() -> ExitCode {
     }
     let is_mcp = matches!(args.first().map(String::as_str), Some("mcp"));
     let is_lint = matches!(args.first().map(String::as_str), Some("lint"));
+    let is_takeoff = matches!(args.first().map(String::as_str), Some("takeoff" | "mass-props"));
     match run(&args) {
         Ok(value) => {
             if !is_mcp {
@@ -48,7 +51,9 @@ fn main() -> ExitCode {
                     .unwrap_or_else(|_| format!("\"{}\"", value));
                 println!("{text}");
             }
-            if is_lint {
+            if is_takeoff && value.get("complete").and_then(Value::as_bool) == Some(false) {
+                ExitCode::from(2)
+            } else if is_lint {
                 match value.get("status").and_then(Value::as_str) {
                     Some("verified") => ExitCode::SUCCESS,
                     Some("unverified") => ExitCode::from(2),
@@ -106,6 +111,7 @@ fn help_text() -> &'static str {
        tomo3d kernel apply --commands <file> [--checkpoint-in <file>] --checkpoint-out <new-file>\n\
        tomo3d kernel step <input> --out <new.step> [--schema ap214|ap242] [--body-id ID]\n\
        tomo3d lint <input> [--input-format checkpoint|brep-v2|step-v2] [--tol-m metres] [--min-wall-m metres] [--require-closed] [--check-intersections]\n\
+       tomo3d takeoff|mass-props <checkpoint> [--entity-id ID ...] [--curtain-entity-id ID ...] [--require-complete] [--area-error-m2 M2] [--bounds-error-m M] [--format json|csv] [--out NEW.json|NEW.csv]\n\
        tomo3d mcp [--profile exact-cad]\n\
      \n\
      Geometry commands for `cmd` (chain with `;`):\n\
@@ -155,6 +161,7 @@ pub(crate) fn run(args: &[String]) -> CliResult<Value> {
         }
         "kernel" => scene::run_kernel(rest),
         "lint" => exact_cli::run_lint(rest),
+        "takeoff" | "mass-props" => takeoff_cli::run(rest),
         "cmd" => run_cmd(rest),
         "inspect" => run_inspect(rest),
         "render" => run_render(rest),
@@ -176,7 +183,7 @@ pub(crate) fn run(args: &[String]) -> CliResult<Value> {
             }))
         }
         other => Err(format!(
-            "unknown command '{other}'; expected help, catalog, eval, cmd, inspect, render, render-exact, animate, make2d, make2d-exact, kernel, lint, convert or mcp"
+            "unknown command '{other}'; expected help, catalog, eval, cmd, inspect, render, render-exact, animate, make2d, make2d-exact, kernel, lint, takeoff, mass-props, convert or mcp"
         )),
     }
 }

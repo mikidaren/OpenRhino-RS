@@ -1,0 +1,34 @@
+{
+  "schema": "tomo.cli.kernel-batch/1",
+  "expected_revision": 0,
+  "commands": [
+    {
+      "type": "cylinder",
+      "id": "e3-cylinder",
+      "placement": {
+        "origin": {
+          "x": 0,
+          "y": 0,
+          "z": 0
+        },
+        "x_axis": {
+          "x": 1,
+          "y": 0,
+          "z": 0
+        },
+        "y_axis": {
+          "x": 0,
+          "y": 1,
+          "z": 0
+        },
+        "normal": {
+          "x": 0,
+          "y": 0,
+          "z": 1
+        }
+      },
+      "radius": 1,
+      "height": 2
+    }
+  ]
+}
