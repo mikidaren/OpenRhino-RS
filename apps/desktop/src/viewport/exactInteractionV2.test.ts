@@ -1,0 +1,89 @@
+import {describe,expect,it,vi} from "vitest";
+import * as THREE from "three";
+import type {KernelReadProjectionV2,KernelRenderCacheV2} from "../app/kernelReadProjectionV2";
+import {appendExactSnapsV2,beginExactGumballSnapshot} from "./exactInteractionV2";
+import {buildGumballTransformDelta} from "./gumball";
+import {syncOsnapCandidates} from "./sceneSync";
+import {gridStrips} from "./gridStrips";
+import type {SnapCandidate,SnapSegment} from "./osnap";
+
+const placement={origin:{x:8,y:-5,z:12},x_axis:{x:0,y:1,z:0},y_axis:{x:-1,y:0,z:0},normal:{x:0,y:0,z:1}};
+const body:KernelRenderCacheV2={bodyId:"roof",placement,positions:[],indices:[],triangleFaceIds:[],normals:[],
+  edges:[[0,0,0],[1,0,0],[1,0,0],[2,0,0],[2,0,0],[2,0,2]],edgeSegmentIds:["edge:A","edge:A","edge:B"]};
+const view:KernelReadProjectionV2={documentId:"d",revision:2,undoDepth:1,redoDepth:0,unavailable:[],caches:[body],
+  curveCaches:[{representation:"line",entityId:"ruler",placement,positions:[[0,0,0],[0,2,0]]}]};
+function collect(v:KernelReadProjectionV2, visible=(id:string)=>!!id,hiddenBodies:string[]=[],hiddenCurves:string[]=[]){
+  const points:SnapCandidate[]=[],segs:SnapSegment[]=[];
+  appendExactSnapsV2(points,segs,v,visible,new Set(hiddenBodies),new Set(hiddenCurves));
+  return {points,segs};
+}
+describe("exact interaction: committed world-space geometry only",()=>{
+  it("deduplicates placed body and curve end points, not tessellation junctions",()=>{
+    const {points,segs}=collect(view);
+    expect(segs).toHaveLength(4);
+    expect(points.filter(p=>p.kind==="End").map(p=>p.point)).toEqual([[8,-5,12],[8,-3,12],[8,-3,14],[6,-5,12]]);
+    expect(points.filter(p=>p.kind==="Mid").map(p=>p.point)).toEqual([[8,-3,13],[7,-5,12]]);
+    expect(points.filter(p=>p.kind==="Point")).toHaveLength(4);
+    expect(segs[1]).toMatchObject({a:[8,-4,12],b:[8,-3,12]});
+  });
+  it("does not expose hidden curves, hidden/layer-suppressed bodies, or unavailable graph data",()=>{
+    expect(collect(view, id=>id!=="roof",[],["ruler"])).toEqual({points:[],segs:[]});
+    expect(collect(view,()=>true,["roof"]).segs).toHaveLength(1);
+    expect(collect({...view,documentGraph:{status:"unavailable",code:"invalid"}})).toEqual({points:[],segs:[]});
+  });
+  it("updates the real viewport snap buffers on read, native visibility, and document retirement",()=>{
+    const snapCandidatesRef={current:[] as SnapCandidate[]},snapSegmentsRef={current:[] as SnapSegment[]};
+    const ctx={snapCandidatesRef,snapSegmentsRef,packedMixedHeld:{current:null},packedProofHeld:{current:null},
+      packedProofLegacy:{current:null},packedProofRead:{current:()=>null},packedProofSupports:false,
+      extraMeshes:[],extraCurves:[],hiddenMeshIds:[],hiddenCurveIds:[],result:null};
+    const visible=vi.fn((id:string)=>id==="ruler");
+    syncOsnapCandidates({...ctx,exactViewV2:view,exactVisibleV2:visible});
+    expect(visible.mock.calls.map(c=>c[0])).toEqual(["roof","ruler"]);
+    expect(snapSegmentsRef.current).toEqual([{a:[8,-5,12],b:[6,-5,12],closedCurve:false}]);
+    expect(snapCandidatesRef.current).toContainEqual({kind:"End",point:[6,-5,12]});
+    syncOsnapCandidates({...ctx,exactViewV2:{...view,documentGraph:{status:"unavailable",code:"invalid"}},exactVisibleV2:visible});
+    expect(snapCandidatesRef.current).toEqual([]);expect(snapSegmentsRef.current).toEqual([]);
+    syncOsnapCandidates({...ctx,exactViewV2:view,exactVisibleV2:()=>true});
+    expect(snapSegmentsRef.current).toHaveLength(4);
+    syncOsnapCandidates(ctx);
+    expect(snapCandidatesRef.current).toEqual([]);expect(snapSegmentsRef.current).toEqual([]);
+  });
+  it("seats one-shot exact transforms on the current lease without mutating display geometry",()=>{
+    const p=new THREE.Object3D();p.position.set(37,2,-7);
+    for(const kind of ["move","rotate","scale"] as const){
+      const submit=vi.fn(()=>true),begin=vi.fn(()=>submit);
+      const drag=beginExactGumballSnapshot("roof",kind,p,begin,()=>true)!;
+      expect(drag.snapshot.originals).toHaveLength(0);
+      if(kind==="move")p.position.y+=3;else if(kind==="rotate")p.rotateZ(Math.PI/4);else p.scale.multiplyScalar(2);
+      const delta=buildGumballTransformDelta(drag.snapshot,p,false)!;
+      expect(submit).not.toHaveBeenCalled();
+      expect(drag.finish(delta)).toBe(true);expect(drag.finish(delta)).toBe(false);
+      expect(submit).toHaveBeenCalledTimes(1);expect(submit).toHaveBeenCalledWith(delta);expect(begin).toHaveBeenCalledWith("roof");
+    }
+  });
+  it("rejects unsupported grips, stale drag releases and Copy without leaking a write",()=>{
+    const p=new THREE.Object3D(),submit=vi.fn(()=>true),begin=vi.fn(()=>submit);let current=true;
+    expect(beginExactGumballSnapshot("roof","extrude",p,begin,()=>true)).toBeUndefined();
+    expect(begin).not.toHaveBeenCalled();
+    for(const copy of [true,false]){
+      current=true;const drag=beginExactGumballSnapshot("roof","move",p,begin,()=>current)!;
+      p.position.z++;current=copy;
+      expect(drag.finish(buildGumballTransformDelta(drag.snapshot,p,copy)!)).toBe(false);
+    }
+    expect(submit).not.toHaveBeenCalled();
+  });
+  it("feeds the strip shader each pane's physical width and height using its own material variant",()=>{
+    const mesh=gridStrips(100,2,0xabcdef),cam=new THREE.PerspectiveCamera(55,1,0.1,1e3);
+    cam.position.set(0,10,10);cam.lookAt(0,0,0);cam.updateMatrixWorld();
+    const shader={uniforms:{},vertexShader:"#include <project_vertex>"};
+    mesh.material.onBeforeCompile(shader as Parameters<typeof mesh.material.onBeforeCompile>[0],{} as THREE.WebGLRenderer);
+    const uniform=(shader.uniforms as {gridViewportSlope:{value:THREE.Vector4}}).gridViewportSlope;
+    for(const [w,h] of [[400,300],[800,600]]){
+      const renderer={getCurrentViewport:(v:THREE.Vector4)=>v.set(0,0,w,h)} as THREE.WebGLRenderer;
+      mesh.onBeforeRender(renderer,new THREE.Scene(),cam,mesh.geometry,mesh.material,new THREE.Group());
+      expect(uniform.value.toArray().slice(0,2)).toEqual([w,h]);
+    }
+    expect(mesh.material.customProgramCacheKey()).toBe("tomo-grid-strips-v1");expect(mesh.frustumCulled).toBe(false);
+    mesh.material.dispose();mesh.geometry.dispose();
+  });
+});

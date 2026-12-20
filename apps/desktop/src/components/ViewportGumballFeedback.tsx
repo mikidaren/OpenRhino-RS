@@ -11,6 +11,7 @@ interface ViewportGumballFeedbackProps {
   subObjectSelection: Viewport3DProps["subObjectSelection"];
   gumballDraggingUi: boolean;
   hasNumericInput: boolean;
+  exactScaleFeedback?:{axis:string;factor:number}|null;
   surfaceAxisHover: number | null;
   gumballCopyUi: boolean;
   viewportLayout: Viewport3DProps["viewportLayout"];
@@ -28,6 +29,7 @@ export function ViewportGumballFeedback({
   subObjectSelection,
   gumballDraggingUi,
   hasNumericInput,
+  exactScaleFeedback,
   surfaceAxisHover,
   gumballCopyUi,
   viewportLayout,
@@ -61,6 +63,11 @@ export function ViewportGumballFeedback({
             : (isZh ? "金色圆点可拉伸；平行的轴不可拉伸" : "Gold dots extrude; axes parallel to the surface are unavailable")}
         </div>
       )}
+
+      {exactScaleFeedback && gumballDraggingUi && <div className="vp-chip" role="status" data-testid="exact-gumball-scale-preview"
+        style={{position:"absolute",top:56,left:12,zIndex:7,pointerEvents:"none"}}>
+        {isZh ? "缩放预览" : "Scale preview"} · {exactScaleFeedback.axis} × {exactScaleFeedback.factor}
+      </div>}
 
       {/* Alt/Ctrl tap/hold Copy while dragging the Gumball */}
       {gumballCopyUi && (

@@ -6,7 +6,7 @@ import {exactStepSchemaV2} from "./exactStepSchemaV2";
 import {prepareExactBooleanV2} from "./exactBooleanV2";
 import type { SketchPullV2Lease,SketchPullV2Receipt } from "../viewport/sketchPullInput";
 import { exactPrimitiveV2Command,parseExactPrimitiveV2,type ExactPrimitiveFrameV2,type ExactPrimitiveIntentV2,type ExactPrimitiveNameV2 } from "./exactPrimitiveV2";
-import { exactEditV2Command,type ExactEditIntentV2,type ExactEditSelectionV2,type ExactEditTargetV2 } from "./exactEditV2";
+import { exactEditV2Command,type ExactEditIntentV2,type ExactEditTargetV2 } from "./exactEditV2";
 import { exactTypedEditV2 } from "./exactTypedEditV2";
 import {isExplicitExactLineV2,prepareExactLineV2} from "./exactLineV2";
 import {prepareExactSplitV2} from "./exactSplitV2";
@@ -63,7 +63,11 @@ export function createExactAppSessionV2(
     const scope = active();
     return !!scope && (!scope.controller.canSave() || (scope.binding.current()?.revision ?? 0) > 0);
   };
+  function forgetWarm(client:Client) {
+    if (warmClient === client) {warmClient=undefined; warmPromise=undefined;}
+  }
   function retire(previous: Owner) {
+    forgetWarm(previous.client);
     const {phase,revision}=previous.controller.state();
     previous.binding.dispose();
     if (phase !== "ready") {previous.client.dispose();return;}
@@ -89,19 +93,37 @@ export function createExactAppSessionV2(
       }});
   }
   function warmup() {
-    if (native) return Promise.resolve();
-    warmClient ??= makeClient();
-    return warmPromise ??= (warmClient.warmup?.() ?? Promise.resolve());
+    if (native || active()) return Promise.resolve();
+    if (warmPromise) return warmPromise;
+    const client=warmClient=makeClient();
+    const pending=warmPromise=client.warmup?.() ?? Promise.resolve();
+    // Speculative startup is fire-and-forget in the UI. A failed idle worker
+    // must not poison the next open; a consumed one belongs to its document.
+    void pending.catch(()=>{
+      if (warmClient===client) {forgetWarm(client); client.dispose();}
+    });
+    return pending;
   }
   async function ensure(eligible:()=>boolean) {
     dropStale();
-    const previous = active();
+    let previous=active();
     if (previous) return eligible() && previous.controller.canSave() ? previous : undefined;
     if (!eligible()) return;
-    const documentId=makeId(),session=store.session,binding=bind(documentId);
+    const session=store.session;
+    // WASM initialization can fail without touching a document. Finish it
+    // before reserving a binding or sending open so a failed warm worker can
+    // be retried without weakening quarantine after any dispatched request.
+    if(!native){
+      try {await warmup();} catch {return undefined;}
+      if(store.session!==session||!eligible())return;
+      previous=active();
+      if(previous)return previous.controller.canSave()?previous:undefined;
+    }
+    const documentId=makeId(),binding=bind(documentId);
     if(!binding)return;
     if(!binding.holdAuthoring()){binding.dispose();return;}
-    const client=warmClient ??= makeClient();
+    const client=warmClient ?? makeClient();
+    forgetWarm(client);
     const controller=prepare(documentId,client,()=>binding), next={documentId,session,client,binding,controller};
     owner=next;
     const opened=await controller.open();
@@ -171,18 +193,35 @@ export async function runExactAppPrimitiveV2(ports: {
   const {name,raw,units,plane,operation}=ports, input=parseExactPrimitiveV2(name,raw,units);
   const refuse=()=>ports.report("invalid exact placement or unavailable isolated project");
   if(!ports.canStart()||!ports.valid()||input.kind==="unsupported"||(input.kind==="pick"&&(ports.argsOnly||!ports.pickAllowed)))return refuse();
-  const owner=await operation.ensure(ports.eligible),lease=operation.current();
-  if(!owner||!lease||!ports.valid())return refuse();
-  const valid=()=>owner===operation.active()&&operation.current()?.revision===lease.revision&&owner.controller.canSave()&&ports.valid();
-  const submit=async ({intent,frame}:PrimitivePick)=>{
+  type Ready = {owner:Owner;lease:ExactAuthoringLeaseV2};
+  const current=(r:Ready)=>r.owner===operation.active()&&operation.current()?.revision===r.lease.revision&&r.owner.controller.canSave()&&ports.valid();
+  const prepare=async ():Promise<Ready|undefined>=>{
+    const owner=await operation.ensure(()=>ports.eligible()&&ports.valid()),lease=operation.current();
+    if(owner&&lease&&current({owner,lease})) return {owner,lease};
+  };
+  const submit=async (ready:Ready|undefined,{intent,frame}:PrimitivePick)=>{
+    if(!ready||!current(ready))return refuse();
     const command=exactPrimitiveV2Command(intent,ports.id(),frame);
-    if(!command||!valid())return refuse();
-    const result=await owner.controller.execute(lease,command);
+    if(!command)return refuse();
+    const result=await ready.owner.controller.execute(ready.lease,command);
     ports.report(result.kind);
     return result.kind;
   };
-  if(input.kind==="pick"){ports.arm(async pick=>{await submit(pick);},valid);return;}
-  return submit({intent:input.intent,frame:exactFrameFromCPlaneV2(plane)});
+  if(input.kind==="pick"){
+    if(!ports.eligible())return refuse();
+    const original=operation.active(),lease=operation.current();
+    if(original&&(!lease||!original.controller.canSave()))return refuse();
+    const pinned=original&&lease?{owner:original,lease}:undefined;
+    let settled=false,ready:Ready|undefined;
+    const valid=()=>ports.valid()&&(!pinned||current(pinned))&&(!settled||!!ready&&current(ready));
+    // Arm before constructing/opening a worker. Until the final point only
+    // the viewport and document guards are needed, not a Rust lease.
+    const opening=Promise.resolve().then(()=>valid()?prepare():undefined)
+      .then(r=>{ready=r; settled=true;},()=>{settled=true;});
+    ports.arm(async pick=>{await opening; if(!valid())return refuse(); await submit(ready,pick);},valid);
+    return;
+  }
+  return submit(await prepare(),{intent:input.intent,frame:exactFrameFromCPlaneV2(plane)});
 }
 
 export function exactFrameFromCPlaneV2(plane:CPlaneState):ExactPrimitiveFrameV2 {
@@ -205,11 +244,9 @@ export async function executeExactAppCurveV2(operation:ReturnType<typeof createE
 export type ExactV2PickSelection = Readonly<{pick:KernelDisplayPickV2;intent:"body"|"subObject";previous?:KernelDisplayPickV2}>;
 export function resolveExactAppTargetV2(view:ReturnType<typeof bindKernelViewportV2>|undefined, selection:ExactV2PickSelection|undefined) {
   if(!selection)return;
-  const picked=view?.faceEditSelection([selection.pick]);
-  const authority=view?.editAuthority(),target=picked?.targets[0];
-  if(!authority||!picked||target?.kind!=="face")return;
-  const targetSelection:ExactEditSelectionV2=selection.intent==="body"?
-    {...picked,targets:[{kind:"body",bodyId:target.bodyId}]}:picked;
+  const targetSelection=selection.intent==="body"?view?.bodyEditSelection(selection.pick):view?.faceEditSelection([selection.pick]);
+  const authority=view?.editAuthority(),target=targetSelection?.targets[0];
+  if(!authority||!targetSelection||!target)return;
   return {authority,target,targetSelection};
 }
 const typedTransforms=new Set(["Rotate","Rotate3D","Scale1D","Scale2D","Scale","ScaleNU","Scale3D","Mirror","Copy"]);
@@ -277,9 +314,8 @@ export async function executeExactAppCommandV2(
   if(locked&&(["BooleanUnion","BooleanDifference","BooleanIntersection","BooleanSplit","CutOpening"].includes(name)||
       (name==="Split"&&!raw.trim()&&selection?.intent==="body"&&selection.previous))){
     const owner=operation.active(), lease=operation.current(), authority=view?.editAuthority();
-    const operands=selection?.previous&&view?[selection.previous,selection.pick].map(p=>view.faceEditSelection([p])?.targets[0]):[];
-    const targets=operands.flatMap<ExactEditTargetV2>((target)=>target?.kind==="face"?
-      selection?.intent==="body"?[{kind:"body" as const,bodyId:target.bodyId}]:[target]:[]);
+    const targets=selection?.previous&&view?[selection.previous,selection.pick].flatMap<ExactEditTargetV2>(p=>
+      (selection.intent==="body"?view.bodyEditSelection(p):view.faceEditSelection([p]))?.targets??[]):[];
     const ordered=authority&&targets.length===2?{...authority,targets}:undefined;
     const prepared=prepareExactBooleanV2(name,raw,ordered,authority,newBodyId??(()=>crypto.randomUUID()));
     if(prepared.kind!=="ready"||!owner||!lease||prepared.documentId!==lease.documentId||
@@ -523,7 +559,7 @@ export function armExactSketchPullV2(
   gesture:string,report:Report,
 ):SketchPullV2Lease|undefined {
   const owner=operation.active(),expected=operation.current(),picked=resolveExactAppTargetV2(view,{pick,intent:"subObject"});
-  if(!owner||!expected||!owner.controller.canSave()||!picked||!viewCurrent()||
+  if(!owner||!expected||!owner.controller.canSave()||picked?.target.kind!=="face"||!viewCurrent()||
      picked.authority.documentId!==expected.documentId||picked.authority.revision!==expected.revision)return;
   const {bodyId,faceId}=picked.target,controller=owner.controller;
   let closed=false,committing=false,version=0,queue:Promise<void>=Promise.resolve(),pending:AbortController|undefined;

@@ -4,6 +4,7 @@ import type {KernelReadProjection,KernelRenderCache} from "../app/kernelReadProj
 import {kernelDisplayPick} from "../app/kernelReadProjection";
 import {projectKernelReadReplyV2} from "../app/kernelReadProjectionV2";
 import {bindKernelViewportV2} from "../app/kernelViewportV2";
+import {bindExactSubobjectEditV2} from "../app/exactSubobjectEditV2";
 import {KernelReadDisplay,type KernelViewportBinding} from "./kernelReadDisplay";
 
 const cache:KernelRenderCache={shellId:"opaque-shell",
@@ -70,7 +71,8 @@ function v2Setup() {
     triangleFaceIds:["v2-f1","v2-f2"],edgeSegmentIds:["v2-e1","v2-e2"]};
   const view={...lease,undoDepth:1,redoDepth:0,unavailable:[],caches:[v2Cache]};
   let live:typeof lease|undefined=lease;
-  const binding={...bindKernelViewportV2(view,()=>live),picked:vi.fn()};
+  const viewport=bindKernelViewportV2(view,()=>live);
+  const binding={...viewport,...bindExactSubobjectEditV2(viewport,()=>live),picked:vi.fn()};
   const render=t.display;
   const sync=(legacy:KernelReadProjection|undefined=t.view)=>render.sync(legacy,view);
   const hit=(x:number,y:number,mode:"body"|"subObject",ordinary:THREE.Object3D[]=[],allow=true)=>
@@ -293,4 +295,156 @@ it("picks a later rational-curve segment, including its shared endpoint, as one 
   // Connecting only disjoint vertex pairs would miss this middle segment.
   expect(h.pick(0,.2,[],true,view)?.pick?.entityId).toBe("rational");
   h.renderer.dispose();
+});
+
+const pane={left:0,top:0,width:400,height:400};
+const allow=()=>true;
+it("uses rotated/translated resident geometry and six camera planes for Window versus Crossing",()=>{
+  const h=v2Setup(),{render,binding}=h;
+  h.sync();
+  // The local [0,2] square is at world [5,7] x [0,2] after a quarter-turn.
+  const camera=new THREE.OrthographicCamera(4,8,3,-1,.1,20);
+  camera.position.z=8;camera.updateProjectionMatrix();camera.updateMatrixWorld();
+  const hits=(startX:number,startY:number,curX:number,curY:number,body=allow)=>
+    render.computeExactMarqueeSelection(binding,{startX,startY,curX,curY},camera,pane,body,allow).bodies;
+  expect(hits(90,90,310,310).map(x=>x.bodyId)).toEqual(["real-v2-owner"]);
+  expect(hits(180,180,220,220)).toEqual([]); // Window only surrounds face interior.
+  const interior=hits(220,180,180,220);
+  expect(interior.map(x=>x.bodyId)).toEqual(["real-v2-owner"]); // Crossing wholly inside triangle.
+  expect(binding.ownsBody(interior[0]!)).toBe(true);
+  expect(binding.bodyEditSelection(interior[0]!)?.targets).toEqual([{kind:"body",bodyId:"real-v2-owner"}]);
+  expect(binding.owns(interior[0]!)).toBe(true); // same combined binding the App uses
+  expect(binding.owns({...interior[0]!})).toBe(false);
+  expect(binding.faceEditSelection(interior)).toBeUndefined();
+  expect(binding.prepare("OffsetFace","Distance=1","m",{intent:"subObject",picks:interior}))
+    .toEqual({kind:"rejected",reason:"foreignPick"}); // a marquee never certifies a face
+  expect(hits(90,90,310,310,()=>false)).toEqual([]);
+  const worldBox=render.selectedBodyBoundsV2(binding.view,"real-v2-owner")!;
+  expect(worldBox.min.toArray()).toEqual([5,0,.25]);expect(worldBox.max.toArray()).toEqual([7,2,.25]);
+  expect(worldBox.getCenter(new THREE.Vector3()).toArray()).toEqual([6,1,.25]);
+  // Camera is now in front of the body but looking away from it.
+  camera.position.z=-1;camera.updateMatrixWorld();
+  expect(hits(310,90,90,310)).toEqual([]);
+  camera.position.z=100;camera.updateMatrixWorld(); // beyond far plane
+  expect(hits(310,90,90,310)).toEqual([]);
+  camera.position.z=8;camera.updateMatrixWorld();
+  h.discard();expect(hits(90,90,310,310)).toEqual([]);
+  expect(binding.ownsBody(interior[0]!)).toBe(false);expect(binding.owns(interior[0]!)).toBe(false);
+  render.dispose();
+});
+
+it("rejects false positive triangle bounding boxes and uses tight world bounds after an ancestor move",()=>{
+  const h=v2Setup(),base=h.binding.view;
+  const triangle={...base.caches[0]!,indices:[0,1,2],triangleFaceIds:["face"]};
+  const view={...base,caches:[triangle]},binding={...bindKernelViewportV2(view,()=>view),picked:vi.fn()};
+  h.render.sync(undefined,view);
+  const camera=new THREE.OrthographicCamera(4,8,3,-1,.1,20);camera.position.z=8;camera.updateMatrixWorld();
+  // Upper-right corner of 2D bbox is outside the diagonal of the single face.
+  const hits=h.render.computeExactMarqueeSelection(binding,{startX:290,startY:110,curX:280,curY:120},camera,pane,allow,allow);
+  expect(hits.bodies).toEqual([]);
+  h.render.group.position.z=10;
+  expect(h.render.selectedBodyBoundsV2(view,triangle.bodyId)!.min.z).toBe(10.25);
+  h.render.dispose();
+});
+
+it("restores original body materials and shares, clips and disposes the two highlight materials exactly once",()=>{
+  const h=v2Setup(),first=h.binding.view.caches[0]!;
+  const view={...h.binding.view,caches:[first,{...first,bodyId:"other"}]};
+  h.render.sync(undefined,view);
+  const binding=bindKernelViewportV2(view,()=>view);
+  const picks=view.caches.map(c=>binding.resolve(c,"face",0)!);
+  const layers=h.render.group.children.map(r=>r.children as [THREE.Mesh<THREE.BufferGeometry,THREE.MeshStandardMaterial>,THREE.LineSegments<THREE.BufferGeometry,THREE.LineBasicMaterial>]);
+  const originals=layers.map(([surface,wire])=>[surface.material,wire.material]);
+  h.render.setExactSelectionV2(view,picks[0],{bodies:picks,curves:[]});
+  const [gold,line]=layers[0]!.map(o=>o.material);
+  expect(gold).not.toBe(originals[0]![0]);
+  expect(gold.color.getHex()).toBe(0xffd43b);
+  expect(layers[1]![0].material).toBe(gold);expect(layers[1]![1].material).toBe(line);
+  const disposed=[vi.fn(),vi.fn()];
+  gold.addEventListener("dispose",disposed[0]);line.addEventListener("dispose",disposed[1]);
+  h.render.setExactSelectionV2(view);
+  layers.forEach(([surface,wire],i)=>{expect(surface.material).toBe(originals[i]![0]);expect(wire.material).toBe(originals[i]![1]);});
+  h.render.setExactSelectionV2(view,picks[1]);
+  expect(layers[1]![0].material).toBe(gold);
+  const planes=[new THREE.Plane(new THREE.Vector3(1,0,0),2)];
+  h.render.clip(planes);expect(gold.clippingPlanes).toBe(planes);expect(line.clippingPlanes).toBe(planes);
+  h.render.sync(undefined);expect(disposed[0]).not.toHaveBeenCalled();
+  h.render.dispose();for(const fn of disposed)expect(fn).toHaveBeenCalledTimes(1);
+});
+
+it("mints live marquee curve receipts, highlights multiple curves and rejects stale, hidden or filtered geometry",()=>{
+  const h=curvePicker([{id:"east",y:0,z:0},{id:"west",y:.1,z:0}]);
+  const binding={...bindKernelViewportV2(h.view,h.lease),picked:vi.fn(),curve:{readLease:h.lease,picked:vi.fn()}};
+  const small={startX:170,startY:170,curX:230,curY:215},cross={...small,startX:230,curX:170};
+  const run=(area:typeof small,filter:(id:string)=>boolean=allow)=>
+    h.renderer.computeExactMarqueeSelection(binding,area,h.camera,pane,allow,filter).curves;
+  expect(run(small)).toEqual([]); // both lines extend beyond window
+  const hits=run(cross);expect(hits.map(c=>c.entityId)).toEqual(["east","west"]);
+  for(const c of hits){
+    expect(h.renderer.ownsExactCurvePickV2(h.view,h.lease,c)).toBe(true);
+    expect(binding.ownsCurve(c)).toBe(true);expect(binding.ownsCurve({...c})).toBe(false);
+  }
+  h.renderer.setExactCurveHighlightV2(h.view,h.lease,undefined,hits);
+  const wires=h.renderer.group.children as THREE.LineSegments<THREE.BufferGeometry,THREE.LineBasicMaterial>[];
+  expect(wires.every(w=>w.material.color.getHex()===0x11bde8)).toBe(true);
+  h.renderer.setExactCurveHighlightV2(h.view,h.lease,hits[0]);
+  expect(wires[0].material.color.getHex()).toBe(0x11bde8);
+  expect(wires[1].material.color.getHex()).not.toBe(0x11bde8);
+  expect(run(cross,id=>id==="east").map(c=>c.entityId)).toEqual(["east"]);
+  wires[0].visible=false;
+  expect(run(cross).map(c=>c.entityId)).toEqual(["west"]);expect(h.renderer.isExactVisibleV2(h.view,"east")).toBe(false);
+  expect(binding.ownsCurve(hits[0]!)).toBe(false);expect(binding.ownsCurve(hits[1]!)).toBe(true);
+  h.renderer.clip([new THREE.Plane(new THREE.Vector3(1,0,0),0)]);
+  expect(binding.ownsCurve(hits[1]!)).toBe(false);
+  h.renderer.clip([]);
+  expect(binding.ownsCurve(hits[1]!)).toBe(false); // clip epoch retired the original proof
+  const renewed=run(cross);expect(binding.ownsCurve(renewed[0]!)).toBe(true);
+  h.retire();expect(run(cross)).toEqual([]);expect(binding.ownsCurve(renewed[0]!)).toBe(false);
+  h.renderer.dispose();
+});
+
+it("skips bodies on nested hidden/locked native layers and an unavailable graph",()=>{
+  const h=v2Setup(),base=h.binding.view;
+  const color=[255,255,255,0] as const;
+  const layer=(id:string,parent:string|null,visible:boolean,locked:boolean)=>({id,name:id,parent,visible,locked,material:null,color,plot_color:color,plot_weight_mm:0,expanded:true});
+  const row=(id:string,layer:string)=>({id,name:id,entityId:id,owner:{kind:"model" as const},mode:"normal" as const,layer,material:null,material_source:"layer" as const});
+  const caches=["allowed","hidden","locked"].map(bodyId=>({...base.caches[0]!,bodyId}));
+  const view={...base,caches,documentGraph:{status:"ready" as const,metresPerUnit:1,unitSystem:4,sourceOmissions:[],materials:[],groups:[],definitions:[],instances:[],definitionViews:[],
+    layers:[layer("ok",null,true,false),layer("secret",null,false,false),layer("protected",null,true,true),layer("childA","secret",true,false),layer("childB","protected",true,false)],
+    objects:[row("allowed","ok"),row("hidden","childA"),row("locked","childB")]}};
+  const camera=new THREE.OrthographicCamera(4,8,3,-1,.1,20);camera.position.z=8;camera.updateMatrixWorld();
+  const area={startX:90,startY:90,curX:310,curY:310};
+  const binding={...bindKernelViewportV2(view,()=>view),picked:vi.fn()};
+  h.render.sync(undefined,view);
+  expect(h.render.computeExactMarqueeSelection(binding,area,camera,pane,allow,allow).bodies.map(p=>p.bodyId)).toEqual(["allowed"]);
+  expect(h.render.isExactVisibleV2(view,"locked")).toBe(true);
+  expect(h.render.isExactVisibleV2(view,"hidden")).toBe(false);
+  const bad={...view,documentGraph:{status:"unavailable" as const,code:"invalidDocumentGraphDisplay"}};
+  h.render.sync(undefined,bad);
+  const unavailable={...bindKernelViewportV2(bad,()=>bad),picked:vi.fn()};
+  expect(h.render.computeExactMarqueeSelection(unavailable,area,camera,pane,allow,allow)).toEqual({bodies:[],curves:[]});
+  expect(h.render.isExactVisibleV2(bad,"allowed")).toBe(false);
+  h.render.dispose();
+});
+
+
+it("reads staged tight bounds without scanning geometry, keeps caller mutations private, and refreshes changed bases",()=>{
+  const h=v2Setup(),view=h.binding.view;
+  // The final unused vertex is deliberately outside the authored triangles.
+  const first=view.caches[0]!,body={...first,positions:[...first.positions,[999,999,999] as const],
+    normals:[...first.normals,[0,0,1] as const]};
+  const frame={...view,caches:[body]};h.render.sync(undefined,frame);
+  const mesh=h.render.group.children[0].children[0] as THREE.Mesh;
+  const reads=vi.spyOn(mesh.geometry.getAttribute("position"),"getX");
+  const extent=()=>h.render.selectedBodyBoundsV2(frame,body.bodyId)!;
+  const a=extent();expect(a.min.toArray()).toEqual([5,0,.25]);expect(a.max.toArray()).toEqual([7,2,.25]);
+  a.makeEmpty();expect(extent().getCenter(new THREE.Vector3()).toArray()).toEqual([6,1,.25]);
+  h.render.group.position.z=10;expect(extent().max.z).toBe(10.25);
+  expect(reads).not.toHaveBeenCalled();
+  h.render.group.rotation.z=Math.PI/2;
+  const rotated=extent();expect(rotated.min.x).toBeCloseTo(-2);expect(rotated.max.y).toBeCloseTo(7);
+  expect(reads).toHaveBeenCalled();
+  reads.mockClear();expect(extent().equals(rotated)).toBe(true);expect(reads).not.toHaveBeenCalled();
+  reads.mockRestore();h.render.sync(undefined);
+  expect(h.render.selectedBodyBoundsV2(frame,body.bodyId)).toBeNull();h.render.dispose();
 });

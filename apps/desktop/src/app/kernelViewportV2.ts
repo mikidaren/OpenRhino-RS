@@ -1,4 +1,5 @@
 import { BufferAttribute, BufferGeometry, Group, LineSegments, Mesh, type Material } from "three";
+import type { ExactCurvePickV2 } from "../viewport/kernelReadDisplay";
 import type { ExactEditAuthorityV2, ExactEditEntityV2, ExactEditSelectionV2 } from "./exactEditV2";
 import { kernelDisplayPickV2, type KernelDisplayPickV2, type KernelReadLeaseV2,
   type KernelReadProjectionV2, type KernelRenderCacheV2 } from "./kernelReadProjectionV2";
@@ -44,6 +45,9 @@ export function bindKernelViewportV2(
   view: KernelReadProjectionV2, currentLease: () => KernelReadLeaseV2 | undefined,
 ) {
   const minted = new WeakSet<KernelDisplayPickV2>();
+  const bodyOnly = new WeakSet<KernelDisplayPickV2>();
+  const committedCaches = new Set(view.caches);
+  const curveProofs = new WeakMap<ExactCurvePickV2,()=>boolean>();
   const active = () => {
     const current = currentLease();
     return current?.documentId === view.documentId && current.revision === view.revision ? current : undefined;
@@ -57,6 +61,30 @@ export function bindKernelViewportV2(
       const pick = kernelDisplayPickV2(view, cache, kind, index, current);
       if (pick) minted.add(pick);
       return pick;
+    },
+    /** The body handle carries a real display ordinal for compatibility, but
+     * is deliberately not minted into the face-edit capability set. */
+    resolveBody(cache: KernelRenderCacheV2): KernelDisplayPickV2 | undefined {
+      const lease = active(), id = cache.triangleFaceIds[0];
+      if (!lease || !committedCaches.has(cache) || !cache.bodyId.trim() || !id) return;
+      const pick = Object.freeze({...lease,kind:"face" as const,bodyId:cache.bodyId,id});
+      bodyOnly.add(pick);
+      return pick;
+    },
+    ownsBody(pick:KernelDisplayPickV2): boolean {
+      return !!active() && bodyOnly.has(pick);
+    },
+    bodyEditSelection(pick:KernelDisplayPickV2): ExactEditSelectionV2 | undefined {
+      if (!active() || (!bodyOnly.has(pick) && !(pick.kind==="face" && minted.has(pick)))) return;
+      return {documentId:pick.documentId,revision:pick.revision,targets:[{kind:"body",bodyId:pick.bodyId}]};
+    },
+    mintCurveAuthority(pick:ExactCurvePickV2, validate:()=>boolean): boolean {
+      if (!active() || pick.documentId!==view.documentId || pick.revision!==view.revision || !validate()) return false;
+      curveProofs.set(pick,validate);
+      return true;
+    },
+    ownsCurve(pick:ExactCurvePickV2):boolean {
+      return !!active() && curveProofs.get(pick)?.()===true;
     },
     faceEditSelection(picks: readonly KernelDisplayPickV2[]): ExactEditSelectionV2 | undefined {
       const [pick] = picks;

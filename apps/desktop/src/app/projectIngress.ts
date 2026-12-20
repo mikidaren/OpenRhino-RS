@@ -3,7 +3,12 @@ import type { CurveData, TriMeshData } from "../types/blueprint";
 import { readOpenFile, type OpenProjectPayload, type OpenTicket } from "./projectOpen";
 import type { FileNotice } from "./projectPersistence";
 
-export type ApplyProject = (ticket:OpenTicket,payload:OpenProjectPayload,sourceName?:string,creating?:boolean,v2Archive?:string)=>Promise<boolean>;
+/** Capability created only by the standalone New command after discard confirmation. */
+export type ConfirmedExactNewV2 = Readonly<{
+  view: import("./kernelReadProjectionV2").KernelReadProjectionV2;
+  current:()=>boolean;
+}>;
+export type ApplyProject = (ticket:OpenTicket,payload:OpenProjectPayload,sourceName?:string,creating?:boolean,v2Archive?:string,confirmedNew?:ConfirmedExactNewV2)=>Promise<boolean>;
 type CadGeometry = {meshes:TriMeshData[];curves:CurveData[]};
 type ProjectIngress = {
   beginOpen:()=>OpenTicket; beginDocumentIntent:()=>OpenTicket; applyTomo3DProject:ApplyProject;

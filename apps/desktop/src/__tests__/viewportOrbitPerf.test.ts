@@ -1,4 +1,5 @@
 import { describe, expect, it } from "vitest";
+import { createGumballFirstPaintGate } from "../viewport/gumballFirstPaint";
 
 // @ts-expect-error -- Vite ?raw import
 import rawViewport from "../components/Viewport3D.tsx?raw";
@@ -125,9 +126,20 @@ describe("viewport orbit perf: no persistent renderer-wide shadow changes", () =
 });
 
 describe("viewport orbit perf: gumball updates unconditional per pane", () => {
-  it("routes both pane render paths through the helper", () => {
-    expect(loopBody).not.toContain("gumballRef.current?.update(pane.camera)");
-    expect(loopBody.split("updateGumballForCamera(pane.camera);")).toHaveLength(3); // 2 call sites
+  it("still updates each camera before a single- or four-pane cold composite", () => {
+    for (const views of [["perspective"],["top","front","right","perspective"]]) {
+      const gate=createGumballFirstPaintGate(), root={visible:true};
+      const order:string[]=[];
+      expect(gate.draw(root,"exact-body",prepare=>{
+        for(const view of views){
+          prepare(()=>{order.push("update "+view);root.visible=true;});
+          order.push((root.visible?"gizmo ":"draw ")+view);
+        }
+        return true;
+      })).toBe(true);
+      expect(order).toEqual(views.flatMap(view=>["update "+view,"draw "+view]));
+      expect(root.visible).toBe(true);
+    }
   });
 
   it("always calls gumball.update(camera) with no gating of any kind", () => {

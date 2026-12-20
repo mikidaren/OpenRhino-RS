@@ -31,6 +31,8 @@ export function gridStrips(size: number, divisions: number, color: number) {
     side: THREE.DoubleSide, forceSinglePass: true, toneMapped: false,
   });
   const mesh = new THREE.Mesh(geometry, material);
+  material.customProgramCacheKey = () => "tomo-grid-strips-v1";
+  mesh.frustumCulled = false;
   const viewport = new THREE.Vector4(), inverse = new THREE.Matrix4();
   const params = { value: new THREE.Vector4() };
   mesh.onBeforeRender = (renderer, _scene, camera) => {
