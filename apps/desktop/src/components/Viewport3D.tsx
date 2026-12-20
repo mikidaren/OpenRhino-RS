@@ -310,6 +310,7 @@ export interface Viewport3DProps {
   paintingWholeObject?: boolean;
   onSelectMeshes?: (ids: string[], mode: "replace" | "add" | "toggle" | "remove") => void;
   onSelectCurves?: (ids: string[], mode: "replace" | "add" | "toggle" | "remove") => void;
+  onExactMarquee?: (hits: { bodies: string[]; curves: string[] }, mode: "replace" | "add" | "toggle" | "remove") => void;
   onRepeatLastCommand?: () => void;
   onOpenViewportMenu?: (position:ViewportContextPosition, hit?:FrontHit) => void;
   onOpenMmbPopup?: (pos: { x: number; y: number }) => void;
@@ -478,6 +479,7 @@ export default function Viewport3D({
   paintingWholeObject=false,
   onSelectMeshes,
   onSelectCurves,
+  onExactMarquee,
   onRepeatLastCommand,
   onOpenViewportMenu,
   onOpenMmbPopup,
@@ -874,6 +876,7 @@ export default function Viewport3D({
     onSelectMeshes,
     onSampleMeshAppearance,
     onSelectCurves,
+    onExactMarquee,
     onRepeatLastCommand,
     onOpenViewportMenu,
     onOpenMmbPopup,
@@ -1424,6 +1427,25 @@ export default function Viewport3D({
     return computeMarqueeMeshSelection(
       recordsRef.current, m, pane.camera, rect, new Set(lockedRef.current),
     ).filter((id) => passesMeshSelectionFilter(id));
+  }
+  function computeExactMarqueeSelection(m: MarqueeState, preset: CameraPreset): { bodies: string[]; curves: string[] } {
+    const view = kernelViewportV2?.view;
+    const pane = panesRef.current.get(preset);
+    if (!view || !pane) return { bodies: [], curves: [] };
+    const { w, h } = containerSize();
+    const rect = paneRectForPreset(preset, w, h);
+    const left = Math.min(m.startX, m.curX), right = Math.max(m.startX, m.curX);
+    const top = Math.min(m.startY, m.curY), bottom = Math.max(m.startY, m.curY);
+    const inside = (p: readonly number[]) => {
+      const q = new THREE.Vector3(p[0], p[1], p[2]).project(pane.camera);
+      const x = rect.left + (q.x + 1) * rect.width / 2;
+      const y = rect.top + (1 - q.y) * rect.height / 2;
+      return Number.isFinite(x) && Number.isFinite(y) && x >= left && x <= right && y >= top && y <= bottom;
+    };
+    return {
+      bodies: view.caches.filter(cache => !lockedMeshIds.includes(cache.bodyId) && cache.positions.some(inside)).map(cache => cache.bodyId),
+      curves: (view.curveCaches ?? []).filter(cache => !lockedCurveIds.includes(cache.entityId) && cache.positions.some(inside)).map(cache => cache.entityId),
+    };
   }
 
   function computeMarqueeCurveSelection(m: MarqueeState, preset: CameraPreset): string[] {
@@ -4398,8 +4420,9 @@ export default function Viewport3D({
         rect:()=>wrap.getBoundingClientRect(), currentEdgeRecords:recordsRef.current,
         componentEligible:!sessionRef.current&&!nativeSubDRef.current.postSelect&&
           nativeSubDRef.current.mode!=="face"&&nativeSubDRef.current.mode!=="vertex",
-        pickComponentEdges, computeMarqueeSelection, computeMarqueeCurveSelection,
+        pickComponentEdges, computeMarqueeSelection, computeMarqueeCurveSelection, computeExactMarqueeSelection,
         onEdges:cb.onSelectComponentEdges,onMeshes:cb.onSelectMeshes,onCurves:cb.onSelectCurves,
+        onExactMarquee:cb.onExactMarquee,
       });
     };
 

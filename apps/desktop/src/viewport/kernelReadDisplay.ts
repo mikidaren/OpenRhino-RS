@@ -254,6 +254,15 @@ export class KernelReadDisplay {
     return {resident:item,kind,index,hit};
   }
 
+  selectedBodyBoundsV2(view:KernelReadProjectionV2, bodyId:string):THREE.Box3|null {
+    if (this.#frameV2 !== view || !bodyId) return null;
+    const resident = this.#residents.find(row => row.version === 2 && row.cache.bodyId === bodyId);
+    if (!resident) return null;
+    resident.surface.updateWorldMatrix(true, false);
+    const box = new THREE.Box3().setFromObject(resident.surface);
+    return box.isEmpty() ? null : box;
+  }
+
   nativeBounds(view:KernelReadProjectionV2):THREE.Box3|null {
     if(this.#frameV2!==view||!this.#native)return null;
     const box=new THREE.Box3().setFromObject(this.#native.root);
