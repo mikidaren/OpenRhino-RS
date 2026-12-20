@@ -446,7 +446,7 @@ struct Index<'a> {
 }
 impl<'a> Index<'a> {
     fn new(body: &'a BrepBodyV2) -> ExactResult<Self> {
-        checked_budget(&[body], false)?;
+        checked_budget(&[body])?;
         validate(body, TOL)
             .map_err(|e| proof(format!("body '{}' did not validate: {e}", body.id.0)))?;
         Ok(Self {
@@ -773,7 +773,7 @@ pub(crate) fn resolve_semantic_selection(
     })
 }
 
-fn checked_budget(bodies: &[&BrepBodyV2], planar_scene: bool) -> ExactResult<()> {
+fn checked_budget(bodies: &[&BrepBodyV2]) -> ExactResult<()> {
     if bodies.is_empty() || bodies.len() > MAX_BODIES {
         return Err(unsupported(
             "exact scene body count is outside its bounded profile",
@@ -787,23 +787,6 @@ fn checked_budget(bodies: &[&BrepBodyV2], planar_scene: bool) -> ExactResult<()>
     for b in bodies {
         if !ids.insert(&b.id) {
             return Err(selection("duplicate body ID"));
-        }
-        if planar_scene
-            && (b
-                .faces
-                .iter()
-                .any(|f| !matches!(f.surface, Surface3D::Plane { .. }))
-                || b.coedges
-                    .iter()
-                    .any(|c| !matches!(c.pcurve, PCurve2D::Line { .. }))
-                || b.edges
-                    .iter()
-                    .any(|e| !matches!(e.curve, Curve3D::Line { .. })))
-        {
-            return Err(unsupported(format!(
-                "body '{}' has an uncertified curved occluder; the complete scene was refused",
-                b.id.0
-            )));
         }
         for n in [
             b.shells.len(),
@@ -902,7 +885,7 @@ fn build_isolated_cylinder_packet(
             "isolated cylinder requires the complete one-body scene, without selectors",
         ));
     }
-    checked_budget(bodies, false)?;
+    checked_budget(bodies)?;
     let [body] = bodies else {
         return Err(unsupported(
             "isolated cylinder requires exactly one body in the complete scene",
@@ -995,7 +978,19 @@ fn exact_scene(session: &KernelSessionV2) -> ExactResult<Vec<&BrepBodyV2>> {
     Ok(bodies)
 }
 
-struct PreparedPlanar {
+fn straight_planar(b: &BrepBodyV2) -> bool {
+    b.faces
+        .iter()
+        .all(|f| matches!(f.surface, Surface3D::Plane { .. }))
+        && b.coedges
+            .iter()
+            .all(|c| matches!(c.pcurve, PCurve2D::Line { .. }))
+        && b.edges
+            .iter()
+            .all(|e| matches!(e.curve, Curve3D::Line { .. }))
+}
+struct PreparedDrawing {
+    profile: &'static str,
     frame: ProjectionFrame,
     edges: Vec<ProjectedEdge>,
     spans: Vec<VisibilitySpan>,
@@ -1004,8 +999,11 @@ struct PreparedPlanar {
 
 /// Restrict the source masters only. All committed bodies must still
 /// participate as occluders, whatever the output format or selection.
-fn prepare_planar(bodies: &[&BrepBodyV2], opt: &ExactMake2dOptions) -> ExactResult<PreparedPlanar> {
-    checked_budget(bodies, true)?;
+fn prepare_drawing(
+    bodies: &[&BrepBodyV2],
+    opt: &ExactMake2dOptions,
+) -> ExactResult<PreparedDrawing> {
+    checked_budget(bodies)?;
     let source_scope = match (&opt.body, &opt.selection) {
         (Some(scope), Some(s)) if scope != &s.body => {
             return Err(selection("source body conflicts with the semantic request"))
@@ -1014,6 +1012,26 @@ fn prepare_planar(bodies: &[&BrepBodyV2], opt: &ExactMake2dOptions) -> ExactResu
         (None, Some(s)) => Some(&s.body),
         _ => None,
     };
+    let mut profile = "planar_hlr";
+    for b in bodies {
+        if straight_planar(b) {
+            continue;
+        }
+        // Only an explicit planar source may use a certified cylinder as
+        // background. A raw cylinder edge list includes a periodic seam;
+        // never advertise that as a whole-scene silhouette drawing.
+        if opt.body.as_ref().is_none_or(|id| id == &b.id)
+            || !b
+                .faces
+                .iter()
+                .any(|f| matches!(f.surface, Surface3D::Cylinder { .. }))
+        {
+            return Err(unsupported("complete scene contains an unsupported curved source or occluder; axial-cylinder backgrounds require an explicit planar --body-id"));
+        }
+        // Shape and view certification are performed on *all* original
+        // bodies by classify_projected_edges, not by this coarse dispatch.
+        profile = "axial_disk_hlr";
+    }
     if source_scope.is_some_and(|scope| !bodies.iter().any(|b| &b.id == scope)) {
         return Err(selection("source body ID is not in this checkpoint"));
     }
@@ -1051,8 +1069,9 @@ fn prepare_planar(bodies: &[&BrepBodyV2], opt: &ExactMake2dOptions) -> ExactResu
     }
     let occluders: Vec<_> = bodies.iter().map(|&b| b.clone()).collect();
     let spans = classify_projected_edges(&edge_rows, &occluders, &frame, TOL)
-        .map_err(|e| unsupported(format!("could not classify complete exact scene: {e}")))?;
-    Ok(PreparedPlanar {
+        .map_err(|e| unsupported(format!("could not classify complete scene: {e}")))?;
+    Ok(PreparedDrawing {
+        profile,
         frame,
         edges: edge_rows,
         spans,
@@ -1068,12 +1087,13 @@ pub(crate) fn build_exact_packet(
     if opt.isolated_cylinder {
         return build_isolated_cylinder_packet(session, &bodies, opt);
     }
-    let PreparedPlanar {
+    let PreparedDrawing {
+        profile,
         frame,
         edges: edge_rows,
         spans,
         selection: selected,
-    } = prepare_planar(&bodies, opt)?;
+    } = prepare_drawing(&bodies, opt)?;
     const MAX_PACKET_PROVENANCE_BYTES: usize = 4 * 1024 * 1024;
     let mut id_budget = 0usize;
     for span in &spans {
@@ -1122,7 +1142,7 @@ pub(crate) fn build_exact_packet(
     }
     Ok(json!({
         "ok":true,"command":"make2d-exact","schema":SCHEMA,"output_kind":"exact_curve_packet",
-        "profile":"planar_hlr","revision":session.revision(),"view":opt.view.name(),"model_length_unit":"metre",
+        "profile":profile,"revision":session.revision(),"view":opt.view.name(),"model_length_unit":"metre",
         "chart":{"point_coordinates":["u","v","depth_toward_viewer"],"axis_length_squared":frame.axis_length_squared()},
         "selection":selected.as_ref().zip(opt.selection.as_ref()).map(|(s,r)|json!({
             "role":r.role.name(),"objects":s.objects,"drawing_edges":s.drawing_edges,"owning_loop":s.owning_loop
@@ -1140,12 +1160,13 @@ fn write_exact_native_drawing(
     output: NativeOutput,
 ) -> CliResult<Value> {
     let bodies = exact_scene(session).map_err(|e| e.to_string())?;
-    let PreparedPlanar {
+    let PreparedDrawing {
+        profile,
         frame,
         edges,
         spans,
         ..
-    } = prepare_planar(&bodies, opt).map_err(|e| e.to_string())?;
+    } = prepare_drawing(&bodies, opt).map_err(|e| e.to_string())?;
     let (name, encoded) = match output.format {
         NativeFormat::Svg => ("svg", export_exact_make2d_svg(&frame, &edges, &spans)),
         NativeFormat::Dxf => (
@@ -1175,7 +1196,7 @@ fn write_exact_native_drawing(
         .count();
     Ok(json!({
         "ok":true,"command":"make2d-exact","schema":NATIVE_SCHEMA,"output_kind":"native_drawing",
-        "profile":"planar_hlr","revision":session.revision(),"view":opt.view.name(),"model_length_unit":"metre",
+        "profile":profile,"revision":session.revision(),"view":opt.view.name(),"model_length_unit":"metre",
         "format":name,"output":output.path,"bytes":encoded.len(),
         "visible_spans":visible,"hidden_spans":spans.len()-visible
     }))

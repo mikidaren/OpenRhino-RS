@@ -243,8 +243,8 @@ fn make2d_exact_packet_keeps_all_real_occluders_even_with_a_source_scope() {
 fn make2d_exact_mixed_occluders_and_dangerously_broad_invocations_refuse_atomically() {
     let sheet = shell_profile("selected target", 0., (-4., 12., 3., 4.), &[]);
     let column = create_cylinder(
-        BodyId("uncertified occluding column".into()),
-        pose(Vec3::zero()),
+        BodyId("side-view occluding column".into()),
+        RigidPlacement::try_from(Plane::xz()).unwrap(),
         1.,
         2.,
     )
@@ -455,7 +455,13 @@ fn make2d_exact_native_files_preserve_real_opening_and_never_clobber() {
     }
 
     let bad = scratch.0.join("mixed.checkpoint.json");
-    let column = create_cylinder(BodyId("column".into()), pose(Vec3::zero()), 1., 2.).unwrap();
+    let column = create_cylinder(
+        BodyId("column".into()),
+        RigidPlacement::try_from(Plane::xz()).unwrap(),
+        1.,
+        2.,
+    )
+    .unwrap();
     fs::write(
         &bad,
         seeded(vec![trace, column])

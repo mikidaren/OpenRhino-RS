@@ -1,5 +1,5 @@
 //! Exact, bounded orthographic hidden-line classification against planar B-Rep
-//! masks with straight exterior/interior rings. Analytic projected masters
+//! masks with straight exterior/interior rings and certified axial cylinder caps. Analytic projected masters
 //! are never replaced by sampled lines. Unsupported intervals fail closed.
 use super::projection::{ProjectedCurve, ProjectedEdge, ProjectionFrame};
 use super::{
@@ -260,6 +260,7 @@ struct Mask {
     origin: P3,
     normal: P3,
     rings: Vec<Vec<RegionSide>>,
+    disk_radius_sq: Option<D>,
     bounds: [P2; 2],
 }
 impl Mask {
@@ -322,6 +323,82 @@ fn exact_line_ends(master: [Vec3; 2], span: ParameterRange, vertices: [Vec3; 2])
     Ok(())
 }
 
+/// The existing solid/rim certificate ties both projected cap discs back
+/// to the authored closed cylinder. Its axial wall is edge-on: it has no
+/// filled projected area. Keep both caps, not just the nearest one.
+fn axial_cap_masks(body: &BrepBodyV2, view: &ProjectionFrame, tolerance: f64) -> R<Vec<Mask>> {
+    use super::projection_cylinder::make_2d_isolated_cylinder;
+    let drawing = make_2d_isolated_cylinder(std::slice::from_ref(body), view, tolerance)?;
+    let [near, far] = drawing.pieces() else {
+        return Err(unsupported(
+            "cylinder mask requires an axial orthographic view",
+        ));
+    };
+    let near_face = far
+        .occluding_face
+        .as_ref()
+        .ok_or_else(|| unsupported("missing axial cap"))?;
+    let mut planes = body
+        .faces
+        .iter()
+        .filter(|f| matches!(f.surface, Surface3D::Plane { .. }));
+    let a = planes
+        .next()
+        .ok_or_else(|| unsupported("missing cylinder cap"))?;
+    let b = planes
+        .next()
+        .ok_or_else(|| unsupported("missing cylinder cap"))?;
+    let far_face = if &a.id == near_face {
+        &b.id
+    } else if &b.id == near_face {
+        &a.id
+    } else {
+        return Err(unsupported("unowned axial cap"));
+    };
+    if planes.next().is_some() || near.occluding_face.is_some() {
+        return Err(unsupported("unexpected cylinder caps"));
+    }
+    let mut masks = Vec::new();
+    for (piece, face) in [(near, near_face), (far, far_face)] {
+        let ProjectedCurve::Conic {
+            center,
+            cosine,
+            sine,
+        } = piece.curve
+        else {
+            return Err(unsupported("axial cap requires exact projected circle"));
+        };
+        let (o, a, b) = (p3(center)?, p3(cosine)?, p3(sine)?);
+        if a[2] != D::ZERO
+            || b[2] != D::ZERO
+            || dot(a, b)? != D::ZERO
+            || dot(a, a)? != dot(b, b)?
+            || dot(a, a)?.sign() != Greater
+        {
+            return Err(unresolved("cap is not an exact projected circle"));
+        }
+        // Sum of absolute components bounds the whole circle without sqrt.
+        let mut bounds = [xy(o); 2];
+        for i in 0..2 {
+            let ext = a[i].abs()?.add(b[i].abs()?)?;
+            bounds[0][i] = o[i].sub(ext)?;
+            bounds[1][i] = o[i].add(ext)?;
+        }
+        masks.push(Mask {
+            owner: FaceOccluder {
+                body: body.id.clone(),
+                face: face.clone(),
+            },
+            origin: o,
+            normal: [D::ZERO, D::ZERO, D::ONE],
+            rings: Vec::new(),
+            disk_radius_sq: Some(dot(a, a)?),
+            bounds,
+        });
+    }
+    Ok(masks)
+}
+
 fn mask_table(bodies: &[BrepBodyV2], view: &ProjectionFrame, tolerance: f64) -> R<Vec<Mask>> {
     if !tolerance.is_finite() || tolerance <= 0. {
         return Err(BrepV2Error::InvalidParameter {
@@ -364,6 +441,13 @@ fn mask_table(bodies: &[BrepBodyV2], view: &ProjectionFrame, tolerance: f64) -> 
             return Err(unsupported("duplicate occluder body ID"));
         }
         validate(b, tolerance)?;
+        if b.faces
+            .iter()
+            .any(|f| matches!(f.surface, Surface3D::Cylinder { .. }))
+        {
+            masks.extend(axial_cap_masks(b, view, tolerance)?);
+            continue;
+        }
         let loops: BTreeMap<_, _> = b.loops.iter().map(|v| (&v.id, v)).collect();
         let uses: BTreeMap<_, _> = b.coedges.iter().map(|v| (&v.id, v)).collect();
         let edges: BTreeMap<_, _> = b.edges.iter().map(|v| (&v.id, v)).collect();
@@ -486,6 +570,7 @@ fn mask_table(bodies: &[BrepBodyV2], view: &ProjectionFrame, tolerance: f64) -> 
                 origin,
                 normal,
                 rings: sides,
+                disk_radius_sq: None,
                 bounds,
             });
         }
@@ -686,9 +771,82 @@ fn ring_location(r: &[RegionSide], c: CameraCurve, w: Witness) -> R<Region> {
         Region::Outside
     })
 }
+/// A*t² + 2*B*t + C is negative inside the projected disk.
+fn disk_quadratic(c: CameraCurve, o: P3, r2: D) -> R<[D; 3]> {
+    let (x, y) = (c.p[0].sub(o[0])?, c.p[1].sub(o[1])?);
+    let (u, v) = (c.a[0], c.a[1]);
+    Ok([
+        u.mul(u)?.add(v.mul(v)?)?,
+        x.mul(u)?.add(y.mul(v)?)?,
+        x.mul(x)?.add(y.mul(y)?)?.sub(r2)?,
+    ])
+}
+fn disk_sign([a, b, c]: [D; 3], t: Ratio) -> R<Ordering> {
+    let n = t.n;
+    let d = t.d;
+    Ok(a.mul(n)?
+        .mul(n)?
+        .add(b.mul(D(1, 1))?.mul(n)?.mul(d)?)?
+        .add(c.mul(d)?.mul(d)?)?
+        .sign())
+}
+fn disk_line_events(events: &mut Vec<Ratio>, coeff: [D; 3], lo: Ratio, hi: Ratio) -> R<()> {
+    let [a, b, c] = coeff;
+    if a == D::ZERO {
+        return Ok(());
+    }
+    let det = b.mul(b)?.sub(a.mul(c)?)?;
+    if det.sign() == Less {
+        return Ok(());
+    }
+    let vertex = Ratio::new(b.neg()?, a)?;
+    if det == D::ZERO {
+        // Splitting at tangency prevents a midpoint on the rim being
+        // mistaken for a positive-length hidden span.
+        if interior(vertex, lo, hi)? {
+            insert(events, vertex)?;
+        }
+        return Ok(());
+    }
+    let (l, h) = (disk_sign(coeff, lo)?, disk_sign(coeff, hi)?);
+    if (l != Greater && h != Greater) || (l != Less && h != Less && !interior(vertex, lo, hi)?) {
+        return Ok(());
+    }
+    let m = det.0 as u128;
+    let root = m.isqrt();
+    if det.1 % 2 != 0 || root * root != m {
+        return Err(unresolved(
+            "disk visibility transition has non-dyadic radical",
+        ));
+    }
+    let s = D::normalize(root as i128, det.1 / 2);
+    for n in [b.neg()?.sub(s)?, b.neg()?.add(s)?] {
+        let t = Ratio::new(n, a)?;
+        if interior(t, lo, hi)? {
+            insert(events, t)?;
+        }
+    }
+    Ok(())
+}
+
 fn covering(m: &Mask, c: CameraCurve, w: Witness) -> R<bool> {
     if m.depth(c)?.sign(w)? != Greater {
         return Ok(false);
+    }
+    if let Some(r2) = m.disk_radius_sq {
+        return match w {
+            Witness::Line(t) => Ok(disk_sign(disk_quadratic(c, m.origin, r2)?, t)? != Greater),
+            Witness::Quadrant(_) => {
+                // A concentric circular trace has a constant radial predicate.
+                let (a, b) = ([c.a[0], c.a[1], D::ZERO], [c.b[0], c.b[1], D::ZERO]);
+                if xy(c.p) != xy(m.origin) || dot(a, b)? != D::ZERO || dot(a, a)? != dot(b, b)? {
+                    return Err(unsupported(
+                        "nonconcentric conic/disk visibility is uncertified",
+                    ));
+                }
+                Ok(dot(a, a)?.cmp(r2)? != Greater)
+            }
+        };
     }
     match ring_location(&m.rings[0], c, w)? {
         Region::Outside => Ok(false),
@@ -728,6 +886,13 @@ fn line_events(events: &mut Vec<Ratio>, c: CameraCurve, m: &Mask, lo: Ratio, hi:
         if interior(t, lo, hi)? {
             insert(events, t)?;
         }
+    }
+    if let Some(r2) = m.disk_radius_sq {
+        let depth = m.depth(c)?;
+        if depth.sign(Witness::Line(lo))? != Greater && depth.sign(Witness::Line(hi))? != Greater {
+            return Ok(());
+        }
+        return disk_line_events(events, disk_quadratic(c, m.origin, r2)?, lo, hi);
     }
     for e in m.rings.iter().flatten() {
         let f = e.support(c)?;
@@ -838,8 +1003,8 @@ fn conic_spans(edge: &ProjectedEdge, c: CameraCurve, masks: &[&Mask]) -> R<Vec<V
 /// Classify the original projected edge domains under exact bounded planar
 /// masks. The caller may use a distinct source and occluder set. Hidden spans
 /// have at least one strictly nearer covering face; a same-depth incident
-/// face does not hide its own edge. Nonplanar occluding bodies are not treated
-/// as transparent; they are outside this bounded route.
+/// face does not hide its own edge. Axially viewed closed cylinders contribute
+/// two exact disk masks. Other curved masks are refused, never made transparent.
 pub fn classify_projected_edges(
     edges: &[ProjectedEdge],
     occluder_bodies: &[BrepBodyV2],
@@ -923,3 +1088,7 @@ pub fn classify_projected_edges(
 #[cfg(test)]
 #[path = "projection_hlr_tests.rs"]
 mod tests;
+
+#[cfg(test)]
+#[path = "projection_axial_disk_tests.rs"]
+mod axial_disk_tests;

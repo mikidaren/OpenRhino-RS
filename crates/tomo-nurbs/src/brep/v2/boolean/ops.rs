@@ -1212,6 +1212,13 @@ pub fn boolean_op(
             "operands need distinct stable BodyIds",
         ));
     }
+    if super::mixed_separation::certify_mixed_separation(left, right, tolerance)? {
+        return match operation {
+            Union => identity(left, right, &[left, right], tolerance),
+            Intersection => identity(left, right, &[], tolerance),
+            Difference => identity(left, right, &[left], tolerance),
+        };
+    }
     if left.placement != right.placement {
         return Err(unsupported(
             "operands do not have a common exact rigid placement",
