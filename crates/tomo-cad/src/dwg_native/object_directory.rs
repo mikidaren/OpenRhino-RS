@@ -199,17 +199,61 @@ fn object_delta(r: &mut Read<'_>) -> R<(bool, usize)> {
             if (v == 0 && negative) || (j > 0 && digit == 0 && previous & 0x40 == 0) {
                 return Err(Bad("noncanonical signed object offset delta"));
             }
-            let offset = usize::try_from(v).map_err(|_| ResourceLimit)?;
-            return Ok((negative, offset));
+            // No admissible delta between two logical Objects addresses
+            // can exceed the app-level section cap. Check in wire-width
+            // arithmetic before narrowing, so native and WASM32 classify
+            // oversized offsets identically.
+            if v > MAX_OBJECT_BYTES as u64 {
+                return Err(ResourceLimit);
+            }
+            return Ok((negative, v as usize));
         }
         previous = byte;
     }
     Err(Bad("unterminated object offset delta"))
 }
-fn map_rows(bytes: &[u8], objects_len: usize) -> R<Vec<(u64, usize)>> {
+/// Exact source positions of a row in the already-plain logical Handles
+/// section. The page index is the checked native Handles map subpage, not
+/// the externally supplied transport page. Never a raw-file offset.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(super) struct HandleMapRowReceipt {
+    pub handle: u64,
+    pub object_offset: usize,
+    pub map_page_index: usize,
+    pub encoded_range: Range<usize>,
+}
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(super) struct HandleMapFrameReceipt {
+    pub map_page_index: usize,
+    pub length_range: Range<usize>,
+    pub checksum_range: Range<usize>,
+}
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(super) struct HandleMapReceipt {
+    pub rows: Vec<HandleMapRowReceipt>,
+    pub frames: Vec<HandleMapFrameReceipt>,
+    pub map_page_count: usize,
+    pub section_bytes: usize,
+    pub framing_bytes: usize,
+}
+/// Role-specific logical limits, also usable before allocating/decompressing
+/// verified public transport sections in the manifest admission path.
+pub(super) fn check_logical_lengths(handles_len: usize, objects_len: usize) -> R<()> {
+    if handles_len > MAX_HANDLES_BYTES || objects_len > MAX_OBJECT_BYTES {
+        return Err(ResourceLimit);
+    }
+    Ok(())
+}
+
+pub(super) fn map_rows_with_receipt(bytes: &[u8], objects_len: usize) -> R<HandleMapReceipt> {
+    if raw_container(bytes) {
+        return Err(LogicalDirectoryError::WholeFileNotSupported);
+    }
+    check_logical_lengths(bytes.len(), objects_len)?;
     let mut cursor = 0;
     let mut page = 0;
     let mut rows = Vec::new();
+    let mut frames = Vec::new();
     let mut handles = BTreeSet::new();
     loop {
         let length = usize::from(u16::from_be_bytes(
@@ -238,11 +282,34 @@ fn map_rows(bytes: &[u8], objects_len: usize) -> R<Vec<(u64, usize)>> {
         if crc16(checked) != expected {
             return Err(LogicalDirectoryError::MapChecksum { page });
         }
+        frames.push(HandleMapFrameReceipt {
+            map_page_index: page,
+            length_range: cursor..cursor + 2,
+            checksum_range: end..next,
+        });
         if length == 2 {
             if next != bytes.len() {
                 return Err(Bad("extra data after complete object map"));
             }
-            return Ok(rows);
+            let map_page_count = page + 1;
+            let encoded: usize = rows
+                .iter()
+                .map(|r: &HandleMapRowReceipt| r.encoded_range.len())
+                .sum();
+            let framing_bytes = bytes
+                .len()
+                .checked_sub(encoded)
+                .ok_or(Bad("invalid Handles byte accounting"))?;
+            if framing_bytes != 4 * map_page_count {
+                return Err(Bad("invalid Handles page framing accounting"));
+            }
+            return Ok(HandleMapReceipt {
+                rows,
+                frames,
+                map_page_count,
+                section_bytes: bytes.len(),
+                framing_bytes,
+            });
         }
         let mut r = Read::new(&checked[2..]);
         let mut handle = 0u64;
@@ -251,6 +318,7 @@ fn map_rows(bytes: &[u8], objects_len: usize) -> R<Vec<(u64, usize)>> {
             if rows.len() == MAX_RECORDS {
                 return Err(ResourceLimit);
             }
+            let entry_start = cursor + 2 + r.i;
             handle = handle
                 .checked_add(handle_delta(&mut r)?)
                 .ok_or(Bad("handle delta overflows"))?;
@@ -267,11 +335,25 @@ fn map_rows(bytes: &[u8], objects_len: usize) -> R<Vec<(u64, usize)>> {
             if offset >= objects_len {
                 return Err(Bad("object map address outside logical Objects"));
             }
-            rows.push((handle, offset));
+            rows.push(HandleMapRowReceipt {
+                handle,
+                object_offset: offset,
+                map_page_index: page,
+                encoded_range: entry_start..cursor + 2 + r.i,
+            });
         }
         cursor = next;
         page += 1;
     }
+}
+
+// Keep the historic logical-selection entry point on the same parser.
+fn map_rows(bytes: &[u8], objects_len: usize) -> R<Vec<(u64, usize)>> {
+    Ok(map_rows_with_receipt(bytes, objects_len)?
+        .rows
+        .into_iter()
+        .map(|r| (r.handle, r.object_offset))
+        .collect())
 }
 
 /// Get an object's bounded span without scanning its payload or calculating
@@ -397,9 +479,7 @@ pub fn inspect_plain_logical_directory(
     if raw_container(input.handles) || raw_container(input.objects) {
         return Err(LogicalDirectoryError::WholeFileNotSupported);
     }
-    if input.handles.len() > MAX_HANDLES_BYTES || input.objects.len() > MAX_OBJECT_BYTES {
-        return Err(ResourceLimit);
-    }
+    check_logical_lengths(input.handles.len(), input.objects.len())?;
     let source_units = units(input.source_insunits, policy)?;
     let rows = map_rows(input.handles, input.objects.len())?;
     let mut ranges = Vec::with_capacity(rows.len());
