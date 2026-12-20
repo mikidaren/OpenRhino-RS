@@ -1,0 +1,75 @@
+import { isModelCommandV2 } from "../../workbenchFeaturePickerV2";
+import { isWorkbenchExportV2 } from "../../workbenchExportOptionsV2";
+import { isExactToolbarArgumentCommandV2, type createExactAppSessionV2 } from "../../exactAppSessionV2";
+import { resolveSketchCommandInput, SUPER_LINE } from "../../../rhino/sketchSuperLine";
+import { viewportInteractionProfile } from "../../../rhino/interactionPreference";
+import { formatCommandOptions, suggestCommands, type ParsedCommand } from "../../../rhino/commands";
+import { isInteractiveViewportCommand } from "../../../rhino/interactive";
+import { t } from "../../../i18n";
+import type { RhinoOptionsState, InteractiveSessionState } from "../../../types/blueprint";
+import type { ActivePromptState } from "../../../components/CommandBar";
+import type { Pt } from "../../types";
+
+export interface ResolveRawCatalogCommandPorts {
+  rhinoOptionsRef: Readonly<{ readonly current: RhinoOptionsState; }>;
+  setActivePrompt: React.Dispatch<React.SetStateAction<(ActivePromptState & { surfaceDrawing?: { session: InteractiveSessionState; rim: Pt[]; height(point: Pt): number; current(): boolean; pick(point: Pt): void; } | undefined; }) | null>>;
+  setLastCommand: React.Dispatch<React.SetStateAction<string | null>>;
+  lastExecutedRef: React.MutableRefObject<ParsedCommand | null>;
+  log: (kind: "command" | "info" | "result" | "error", text: string, warnings?: readonly string[] | undefined) => void;
+  exactV2: ReturnType<typeof createExactAppSessionV2>;
+  exactEligible: () => boolean;
+}
+
+export async function resolveRawCatalogCommand(ports: ResolveRawCatalogCommandPorts, text: string, inMacro: boolean, issue: (parsed: ParsedCommand, current?: () => boolean) => Promise<void>, ownsAiSession?: () => boolean) {
+  const {
+    rhinoOptionsRef, setActivePrompt, setLastCommand, lastExecutedRef, log, exactV2, exactEligible,
+  } = ports;
+  const sketchup = viewportInteractionProfile() === "sketchup";
+  const catalog=(exactV2.locked()||!sketchup&&exactEligible()&&/^[_!]*(?:NurbsCurve|Circle|Arc|Polyline|Rectangle)\b/i.test(text))?{authority:"exactV2"} as const:undefined, parsed=resolveSketchCommandInput(catalog?text.replace(/^([_!]*)Scale3D(?=\s|$)/i,"$1ScaleNU"):text,sketchup,inMacro,rhinoOptionsRef.current.customAliases,catalog);
+  if (!parsed) {
+    // On an empty Rhino document the ribbon can introduce these tools,
+    // but there is no model to pick or export. Do not create an owner,
+    // treat the command as unknown, or replace an ordinary legacy command.
+    if (!sketchup && !exactV2.locked() && exactEligible()) {
+      const exactName=resolveSketchCommandInput(text,false,inMacro,rhinoOptionsRef.current.customAliases,{authority:"exactV2"})?.spec.name;
+      if (exactName && (isModelCommandV2(exactName) || isWorkbenchExportV2(exactName))) {
+        log("info",exactName+": "+t(rhinoOptionsRef.current.appearance.language,"feature.openModelFirst"));
+        return;
+      }
+    }
+    const firstToken = text.split(/\s+/)[0] ?? text;
+    const suggestions = suggestCommands(firstToken,3,rhinoOptionsRef.current.customAliases,catalog).map(s=>s.name);
+    log(
+      "error",
+      `Unknown command “${firstToken}”.${suggestions.length ? ` Did you mean: ${suggestions.join(", ")}?` : " Type Help for the command list."}`,
+    );
+    return;
+  }
+  log("command", sketchup && !inMacro && !parsed.hasExplicitArgs && parsed.spec.name==="Line" ? SUPER_LINE : text);
+  if (
+    !inMacro && !(exactV2.locked()&&(isExactToolbarArgumentCommandV2(parsed.spec.name)||parsed.spec.name==="Loft"||parsed.spec.name==="PlanarSrf")) &&
+    parsed.spec.interactive &&
+    parsed.spec.name !== "PushPull" &&
+    !parsed.hasExplicitArgs &&
+    !isInteractiveViewportCommand(parsed.spec.name) &&
+    (parsed.spec.options?.length ?? 0) > 0
+  ) {
+    setActivePrompt({ spec: parsed.spec, values: { ...parsed.options } });
+    log("info", `${parsed.spec.prompt} ${formatCommandOptions(parsed.spec, parsed.options)}`);
+    return;
+  }
+  /* Q-19B: inside a macro (`_Box; _SelAll`) no segment may stall on the
+     interactive prompt — run it with explicit (default) args instead. */
+  const rhinoMirror = parsed.spec.name === "Mirror" && viewportInteractionProfile() === "rhino";
+  const copyOnly = (parsed.spec.name === "Scale1D" || rhinoMirror) && /^copy\s*=\s*(yes|no)$/i.test(parsed.rawArgs);
+  if (inMacro && rhinoMirror && copyOnly) {
+    log("error", "Mirror: specify the plane in a macro; no geometry changed.");
+    return;
+  }
+  const toExecute = inMacro ? { ...parsed, hasExplicitArgs: true, inMacro:true }
+    : copyOnly ? { ...parsed, hasExplicitArgs: false } : parsed;
+  lastExecutedRef.current = { ...toExecute, options: { ...toExecute.options } };
+  setLastCommand(parsed.spec.name);
+  await issue(toExecute, ownsAiSession);
+
+}

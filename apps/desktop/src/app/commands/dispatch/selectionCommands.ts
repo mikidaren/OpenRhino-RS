@@ -1,0 +1,119 @@
+import { planLastSelection, planGlobalSelection } from "../../globalSelection";
+import { NEXT_COMMAND, type CommandRouteResult } from "./routeResult";
+import type { SubObjectSelection, CurveData, TriMeshData } from "../../../types/blueprint";
+import type { SubDChainSession } from "../../subdChainSession";
+import type { SubDRegionSession } from "../../subdRegionSession";
+import type { GuardedEdgePick } from "../../rhino/moveSubDGuarded";
+import type { ParsedCommand } from "../../../rhino/commands";
+import type { DraftingAnnotation } from "../../../viewport/drafting";
+import type { LayerState, DocSnapshot } from "../../types";
+
+export interface SelectionPorts {
+  nativeSubDSelectionRef: React.MutableRefObject<SubObjectSelection[]>;
+  chainRef: React.MutableRefObject<SubDChainSession | SubDRegionSession | GuardedEdgePick | null>;
+  subDPostSelectRef: React.MutableRefObject<ParsedCommand | null>;
+  sceneCurvesRef: { readonly current: CurveData[]; };
+  hiddenMeshIdsRef: { readonly current: string[]; };
+  hiddenCurveIdsRef: { readonly current: string[]; };
+  setAnnotations: React.Dispatch<React.SetStateAction<DraftingAnnotation[]>>;
+  setSelectedAnnotationId: React.Dispatch<React.SetStateAction<string | null>>;
+  lockedMeshIdsRef: React.MutableRefObject<string[]>;
+  selectedMeshIdsRef: React.MutableRefObject<string[]>;
+  selectedCurveIdsRef: React.MutableRefObject<string[]>;
+  lockedCurveIdsRef: React.MutableRefObject<string[]>;
+  layersRef: React.MutableRefObject<LayerState[]>;
+  annotationsRef: React.MutableRefObject<DraftingAnnotation[]>;
+  subObjectRef: React.MutableRefObject<SubObjectSelection | null>;
+  lastCreatedIdsRef: React.MutableRefObject<string[]>;
+  selectedAnnotationIdRef: React.MutableRefObject<string | null>;
+  cadAnnotationPick: React.MutableRefObject<{ rows: DraftingAnnotation[]; meshes: string[]; curves: string[]; ids: Set<string>; } | null>;
+  log: (kind: "command" | "info" | "result" | "error", text: string, warnings?: readonly string[] | undefined) => void;
+  commit: (patch: Partial<DocSnapshot>, record?: boolean | "replace") => boolean;
+  allMeshesNow: () => TriMeshData[];
+}
+export interface SelectionInput {
+  name: string;
+}
+
+export function routeSelection(ports: SelectionPorts, input: SelectionInput): CommandRouteResult {
+  const {
+    nativeSubDSelectionRef, chainRef, subDPostSelectRef, sceneCurvesRef, hiddenMeshIdsRef,
+    hiddenCurveIdsRef, setAnnotations, setSelectedAnnotationId, lockedMeshIdsRef, selectedMeshIdsRef,
+    selectedCurveIdsRef, lockedCurveIdsRef, layersRef, annotationsRef, subObjectRef, lastCreatedIdsRef,
+    selectedAnnotationIdRef, cadAnnotationPick, log, commit, allMeshesNow,
+  } = ports;
+  const { name } = input;
+  /* ---- Selection ---- */
+  if (name === "SelAll" || name === "SelNone" || name === "SelLast") {
+    const annotated = annotationsRef.current.some(a => a.selected);
+    const transient = Boolean(subObjectRef.current || nativeSubDSelectionRef.current.length ||
+      chainRef.current || subDPostSelectRef.current || selectedAnnotationIdRef.current || annotated);
+    const current = {
+      selectedMeshIds: selectedMeshIdsRef.current, selectedCurveIds: selectedCurveIdsRef.current,
+    };
+    const candidates = name === "SelNone" ? null : {
+      meshes: allMeshesNow(), curves: sceneCurvesRef.current,
+      hiddenMeshes: hiddenMeshIdsRef.current, hiddenCurves: hiddenCurveIdsRef.current,
+      lockedMeshes: lockedMeshIdsRef.current, lockedCurves: lockedCurveIdsRef.current,
+    };
+    const plan = name === "SelLast"
+      ? planLastSelection(current, transient, candidates!, lastCreatedIdsRef.current, layersRef.current)
+      : planGlobalSelection(current, transient, candidates);
+    if (!plan) {
+      log("info", "SelLast: no accessible recent selection. Check hidden or locked objects.");
+      return;
+    }
+    const { patch, record } = plan;
+    if (name === "SelNone") {
+      cadAnnotationPick.current = null;
+      selectedAnnotationIdRef.current = null;
+      setSelectedAnnotationId(null);
+      if (annotated) {
+        annotationsRef.current = annotationsRef.current.map(a => a.selected ? {...a,selected:false} : a);
+        setAnnotations(annotationsRef.current);
+      }
+    }
+    commit(patch, record);
+    log("result", name === "SelNone" ? "SelNone: selection cleared." :
+      `${name}: ${patch.selectedMeshIds.length + patch.selectedCurveIds.length} object(s) selected.`);
+    return;
+  }
+  if (name === "SelCrv") {
+    const hidden = new Set(hiddenCurveIdsRef.current);
+    const locked = new Set(lockedCurveIdsRef.current);
+    const ids = sceneCurvesRef.current
+      .filter((c) => !hidden.has(c.id ?? "") && !locked.has(c.id ?? ""))
+      .map((c) => c.id as string);
+    commit({ selectedCurveIds: ids, selectedMeshIds: [] });
+    log("result", `SelCrv: ${ids.length} curve(s) selected.`);
+    return;
+  }
+  if (name === "SelSrf" || name === "SelPolysrf") {
+    const hidden = new Set(hiddenMeshIdsRef.current);
+    const locked = new Set(lockedMeshIdsRef.current);
+    const ids = allMeshesNow()
+      .filter((m) => !hidden.has(m.id) && !locked.has(m.id))
+      .map((m) => m.id);
+    commit({ selectedMeshIds: ids, selectedCurveIds: [] });
+    log("result", `${name}: ${ids.length} surface(s) selected.`);
+    return;
+  }
+  if (name === "Invert") {
+    const hidden = new Set(hiddenMeshIdsRef.current);
+    const hiddenCurves = new Set(hiddenCurveIdsRef.current);
+    const locked = new Set(lockedMeshIdsRef.current);
+    const lockedCurves = new Set(lockedCurveIdsRef.current);
+    const selected = new Set(selectedMeshIdsRef.current);
+    const selectedCurves = new Set(selectedCurveIdsRef.current);
+    const ids = allMeshesNow()
+      .filter((m) => !hidden.has(m.id) && !locked.has(m.id) && !selected.has(m.id))
+      .map((m) => m.id);
+    const curveIds = sceneCurvesRef.current
+      .filter((c) => !hiddenCurves.has(c.id ?? "") && !lockedCurves.has(c.id ?? "") && !selectedCurves.has(c.id ?? ""))
+      .map((c) => c.id as string);
+    commit({ selectedMeshIds: ids, selectedCurveIds: curveIds });
+    log("result", `Invert: ${ids.length + curveIds.length} object(s) now selected.`);
+    return;
+  }
+  return NEXT_COMMAND;
+}
