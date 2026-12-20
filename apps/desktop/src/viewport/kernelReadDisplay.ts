@@ -1,4 +1,7 @@
 import * as THREE from "three";
+import {marqueeRectFromState,computeMarqueeCurveSelection,type MarqueeState} from "./marqueeSelect";
+import {meshMarqueeTest} from "./marqueeMesh";
+import type {PaneRect} from "./osnap";
 import {nativeDocumentDisplayV2} from "./nativeDocumentDisplayV2";
 import type {KernelDisplayPick,KernelReadProjection,KernelRenderCache} from "../app/kernelReadProjection";
 import type {KernelDisplayPickV2,KernelCurveRenderCacheV2,KernelReadLeaseV2,KernelReadProjectionV2,KernelRenderCacheV2} from "../app/kernelReadProjectionV2";
@@ -20,6 +23,10 @@ type Resident={surface:THREE.Mesh;wire:THREE.LineSegments;dispose:()=>void}
   & ({version:1;cache:KernelRenderCache}|{version:2;cache:KernelRenderCacheV2});
 /** An exact standalone curve address, never a B-Rep body or a shell edge. */
 export type ExactCurvePickV2 = KernelReadLeaseV2&Readonly<{kind:"curve";entityId:string}>;
+export type ExactMarqueeSelectionV2 = Readonly<{
+  bodies:readonly KernelDisplayPickV2[];
+  curves:readonly ExactCurvePickV2[];
+}>;
 type ReadCurveLease = ()=>KernelReadLeaseV2|undefined;
 type CurveResident = {cache:KernelCurveRenderCacheV2;wire:THREE.Line;resting:THREE.Material;locked:boolean};
 type CurvePickProof = {view:KernelReadProjectionV2;resident:CurveResident;clipEpoch:number};
@@ -45,11 +52,17 @@ export class KernelReadDisplay {
   #native?:ReturnType<typeof nativeDocumentDisplayV2>;
   #residents:Resident[]=[];
   #curveWires:CurveResident[]=[];
+  #bodyById=new Map<string,Extract<Resident,{version:2}>>();
+  #bodyBounds=new Map<string,{basis:THREE.Matrix3;offsets:THREE.Box3}>();
+  #curveById=new Map<string,CurveResident>();
+  #highlightedCurves=new Set<CurveResident>();
   #curvePickProofs=new WeakMap<ExactCurvePickV2,CurvePickProof>();
   #curveClipEpoch=0;
   #exactSelectionResting=new Map<Resident,{surface:THREE.Material|THREE.Material[];wire:THREE.Material|THREE.Material[]}>();
   #surface=new THREE.MeshStandardMaterial({color:0xbbc7da,roughness:0.75});
   #wire=new THREE.LineBasicMaterial({color:0x3a4658});
+  #selectedSurface=new THREE.MeshStandardMaterial({color:0xffd43b,roughness:.75,emissive:0x4d3b00,emissiveIntensity:.65});
+  #selectedWire=new THREE.LineBasicMaterial({color:0xffd43b});
   #selectedCurveWire=new THREE.LineBasicMaterial({color:0x11bde8});
 
   sync(view:KernelReadProjection|undefined,viewV2?:KernelReadProjectionV2) {
@@ -83,7 +96,9 @@ export class KernelReadDisplay {
       if(!item)continue;
       if(style?.hidden)item.root.visible=false;
       this.group.add(item.root);
-      this.#residents.push({version:2,...item});
+      const resident={version:2 as const,...item};
+      this.#residents.push(resident);
+      this.#bodyById.set(cache.bodyId,resident);
     }
     for(const cache of exactVisible?.curveCaches??[]) {
       const geometry=new THREE.BufferGeometry().setAttribute("position",positions(cache.positions));
@@ -95,9 +110,13 @@ export class KernelReadDisplay {
       wire.position.set(x,y,z);
       if(style?.hidden)wire.visible=false;
       this.group.add(wire);
-      this.#curveWires.push({cache,wire,resting,locked:!!style?.locked});
+      const resident={cache,wire,resting,locked:!!style?.locked};
+      this.#curveWires.push(resident);
+      this.#curveById.set(cache.entityId,resident);
     }
-    this.group.updateMatrixWorld(true);
+    this.group.updateWorldMatrix(true,true);
+    // Stage bounds with the immutable geometry, before the first select/drag.
+    for(const [id,{surface}] of this.#bodyById)this.#measureBody(id,surface);
   }
 
   clip(planes:THREE.Plane[]) {
@@ -105,6 +124,8 @@ export class KernelReadDisplay {
     this.#surface.clippingPlanes=planes;
     this.#wire.clippingPlanes=planes;
     this.#selectedCurveWire.clippingPlanes=planes;
+    this.#selectedSurface.clippingPlanes=planes;
+    this.#selectedWire.clippingPlanes=planes;
     this.#native?.setClipping(planes);
     if(planes.length)this.setExactCurveHighlightV2();
   }
@@ -169,23 +190,31 @@ export class KernelReadDisplay {
 
       const resident=candidates.find(({wire})=>wire===hit.object);
       if(!resident||resident.locked||!view.curveCaches?.includes(resident.cache)||!this.#currentCurveView(view,readLease))return claim;
-      const pick=Object.freeze({kind:"curve" as const,entityId:resident.cache.entityId,documentId:view.documentId,revision:view.revision});
-      this.#curvePickProofs.set(pick,{view,resident,clipEpoch:this.#curveClipEpoch});
-      return {claimed:true,pick};
+      return {claimed:true,pick:this.#curveReceipt(view,resident)};
     } finally {ray.params.Line.threshold=prior;}
+  }
+
+  #curveReceipt(view:KernelReadProjectionV2,resident:CurveResident):ExactCurvePickV2 {
+    const pick=Object.freeze({kind:"curve" as const,entityId:resident.cache.entityId,documentId:view.documentId,revision:view.revision});
+    this.#curvePickProofs.set(pick,{view,resident,clipEpoch:this.#curveClipEpoch});
+    return pick;
   }
 
   ownsExactCurvePickV2(view:KernelReadProjectionV2,readLease:ReadCurveLease,pick:unknown):pick is ExactCurvePickV2 {
     if(!pick||typeof pick!=="object"||this.#wire.clippingPlanes?.length||!this.#currentCurveView(view,readLease))return false;
     const proof=this.#curvePickProofs.get(pick as ExactCurvePickV2);
     return !!proof&&proof.view===view&&proof.clipEpoch===this.#curveClipEpoch&&
-      this.#curveWires.includes(proof.resident)&&objectVisible(proof.resident.wire);
+      this.#curveById.get(proof.resident.cache.entityId)===proof.resident&&objectVisible(proof.resident.wire);
   }
 
-  setExactCurveHighlightV2(view?:KernelReadProjectionV2,readLease?:ReadCurveLease,pick?:unknown) {
-    const selected=view&&readLease&&this.ownsExactCurvePickV2(view,readLease,pick)
-      ? this.#curvePickProofs.get(pick)?.resident : undefined;
-    for(const resident of this.#curveWires)resident.wire.material=resident===selected?this.#selectedCurveWire:resident.resting;
+  setExactCurveHighlightV2(view?:KernelReadProjectionV2,readLease?:ReadCurveLease,pick?:unknown,extraCurves:readonly ExactCurvePickV2[]=[]) {
+    const selected=new Set<CurveResident>();
+    if(view&&readLease) for(const candidate of [pick,...extraCurves]) {
+      if(this.ownsExactCurvePickV2(view,readLease,candidate)) selected.add(this.#curvePickProofs.get(candidate)!.resident);
+    }
+    for(const resident of this.#highlightedCurves)if(!selected.has(resident))resident.wire.material=resident.resting;
+    for(const resident of selected)if(!this.#highlightedCurves.has(resident))resident.wire.material=this.#selectedCurveWire;
+    this.#highlightedCurves=selected;
   }
 
   #currentCurveView(view:KernelReadProjectionV2,readLease:ReadCurveLease) {
@@ -193,18 +222,95 @@ export class KernelReadDisplay {
     return this.#frameV2===view&&current?.documentId===view.documentId&&current.revision===view.revision;
   }
 
-  setExactSelectionV2(view:KernelReadProjectionV2|undefined,pick?:KernelDisplayPickV2) {
-    for (const [resident,resting] of this.#exactSelectionResting) { resident.surface.material=resting.surface; resident.wire.material=resting.wire; }
+  setExactSelectionV2(view:KernelReadProjectionV2|undefined,pick?:KernelDisplayPickV2,group?:ExactMarqueeSelectionV2) {
+    for (const [resident,resting] of this.#exactSelectionResting) {
+      resident.surface.material=resting.surface; resident.wire.material=resting.wire;
+    }
     this.#exactSelectionResting.clear();
-    if (!view || !pick || this.#frameV2!==view) return;
-    const resident=this.#residents.find(row=>row.version===2 && row.cache.bodyId===pick.bodyId && objectVisible(row.surface));
-    if (!resident) return;
-    const surface=resident.surface.material,wire=resident.wire.material;
-    const highlighted=Array.isArray(surface)?surface.map(m=>m.clone()):surface.clone();
-    const highlightedWire=Array.isArray(wire)?wire.map(m=>m.clone()):wire.clone();
-    const apply=(m:THREE.Material)=>{ const basic=m as THREE.MeshStandardMaterial & {color?:THREE.Color;emissive?:THREE.Color;emissiveIntensity?:number}; basic.color?.set(0xffd43b); basic.emissive?.set(0x4d3b00); if (basic.emissiveIntensity!==undefined) basic.emissiveIntensity=0.65; m.needsUpdate=true; };
-    (Array.isArray(highlighted)?highlighted:[highlighted]).forEach(apply); (Array.isArray(highlightedWire)?highlightedWire:[highlightedWire]).forEach(apply);
-    this.#exactSelectionResting.set(resident,{surface,wire}); resident.surface.material=highlighted; resident.wire.material=highlightedWire;
+    if (!view || this.#frameV2!==view) return;
+    for(const selection of [pick,...(group?.bodies??[])]) {
+      if (!selection || selection.documentId!==view.documentId || selection.revision!==view.revision) continue;
+      const resident=this.#bodyById.get(selection.bodyId);
+      if (!resident || !objectVisible(resident.surface) || this.#exactSelectionResting.has(resident)) continue;
+      this.#exactSelectionResting.set(resident,{surface:resident.surface.material,wire:resident.wire.material});
+      resident.surface.material=this.#selectedSurface; resident.wire.material=this.#selectedWire;
+    }
+  }
+
+  isExactVisibleV2(view:KernelReadProjectionV2,id:string) {
+    if(this.#frameV2!==view)return false;
+    const object=this.#bodyById.get(id)?.surface??this.#curveById.get(id)?.wire;
+    return !!object&&objectVisible(object);
+  }
+
+  #measureBody(id:string,surface:THREE.Mesh) {
+    const basis=new THREE.Matrix3().setFromMatrix4(surface.matrixWorld);
+    const offsets=new THREE.Box3(),local=surface.geometry.boundingBox?null:new THREE.Box3();
+    const geometry=surface.geometry,attribute=geometry.getAttribute("position"),point=new THREE.Vector3();
+    // Authored indices need not reference every buffer vertex. Unreferenced
+    // points must not shift the drag pivot or widen the marquee broad phase.
+    const index=geometry.index,seen=index?new Uint8Array(attribute.count):null;
+    for(let i=0,count=index?.count??attribute.count;i<count;i++){
+      const vertex=index?index.getX(i):i;
+      if(seen){if(seen[vertex])continue;seen[vertex]=1;}
+      point.fromBufferAttribute(attribute,vertex);
+      local?.expandByPoint(point); offsets.expandByPoint(point.applyMatrix3(basis));
+    }
+    if(local)geometry.boundingBox=local;
+    const measured={basis,offsets};
+    this.#bodyBounds.set(id,measured);
+    return measured;
+  }
+
+  /** Keep shape extrema separate from world translation (survey coordinates).
+   * Normal selection, drag start, and parent translations never walk vertices.
+   * A changed ancestor rotation/scale requires one new set of tight extrema. */
+  selectedBodyBoundsV2(view:KernelReadProjectionV2|undefined,bodyId:string):THREE.Box3|null {
+    if(!view||this.#frameV2!==view||!this.isExactVisibleV2(view,bodyId))return null;
+    const surface=this.#bodyById.get(bodyId)?.surface;
+    if(!surface)return null;
+    surface.updateWorldMatrix(true,false);
+    let cached=this.#bodyBounds.get(bodyId);
+    if(!cached||!cached.basis.equals(new THREE.Matrix3().setFromMatrix4(surface.matrixWorld))){
+      cached=this.#measureBody(bodyId,surface);
+    }
+    return cached.offsets.isEmpty()?null:
+      cached.offsets.clone().translate(new THREE.Vector3().setFromMatrixPosition(surface.matrixWorld));
+  }
+
+  /** Both paths use a cropped six-plane camera frustum, not a projected
+   * 2D bounding box. Near/far planes reject behind-camera vertices while
+   * crossing can still intersect a face even when every corner is outside. */
+  computeExactMarqueeSelection(binding:KernelViewportV2Binding,area:MarqueeState,camera:THREE.Camera,pane:PaneRect,
+      allowBody:(id:string)=>boolean,allowCurve:(id:string)=>boolean) {
+    const bodies:KernelDisplayPickV2[]=[],curves:ExactCurvePickV2[]=[];
+    const {view}=binding;
+    if(this.#frameV2!==view||view.documentGraph?.status==="unavailable"||this.#wire.clippingPlanes?.length)return {bodies,curves};
+    // A drag crossing a quad-pane seam belongs to its original camera only.
+    const clamp=(v:number,lo:number,hi:number)=>Math.max(lo,Math.min(hi,v));
+    const m={startX:clamp(area.startX,pane.left,pane.left+pane.width),curX:clamp(area.curX,pane.left,pane.left+pane.width),
+      startY:clamp(area.startY,pane.top,pane.top+pane.height),curY:clamp(area.curY,pane.top,pane.top+pane.height)};
+    camera.updateWorldMatrix(true,false);
+    const test=meshMarqueeTest(camera,pane,marqueeRectFromState(m));
+    for(const [id,{surface,cache}] of this.#bodyById){
+      if(!allowBody(id)||!objectVisible(surface)||this.#native?.modelStyle(id)?.locked)continue;
+      if(!surface.geometry.boundingBox)surface.geometry.computeBoundingBox();
+      if(!test({id,object:surface,box:surface.geometry.boundingBox!}))continue;
+      // This is a body hit, not a specific face. Only the issuing binding can
+      // later authenticate this receipt for a body edit on the current lease.
+      const body=binding.resolveBody(cache);
+      if(body)bodies.push(body);
+    }
+    const lease=binding.curve?.readLease;
+    if(lease&&this.#currentCurveView(view,lease)){
+      const records=this.#curveWires.filter(r=>!r.locked&&objectVisible(r.wire)&&allowCurve(r.cache.entityId))
+        .map(r=>({id:r.cache.entityId,object:r.wire,points:r.cache.positions}));
+      for(const id of computeMarqueeCurveSelection(records,m,camera,pane,new Set())){
+        const pick=this.#curveReceipt(view,this.#curveById.get(id)!);
+        if(binding.mintCurveAuthority(pick,()=>this.ownsExactCurvePickV2(view,lease,pick)))curves.push(pick);
+      }
+    }
+    return {bodies,curves};
   }
 
   maskV2(view:KernelReadProjectionV2,bodyId:string) {
@@ -262,6 +368,7 @@ export class KernelReadDisplay {
     this.setExactSelectionV2(undefined);
     for(const resident of this.#residents)resident.dispose();
     this.#residents=[];
+    this.#bodyById.clear();this.#bodyBounds.clear();this.#curveById.clear();this.#highlightedCurves.clear();
     for(const {wire} of this.#curveWires) {
       this.group.remove(wire);
       wire.geometry.dispose();
@@ -274,5 +381,6 @@ export class KernelReadDisplay {
     this.sync(undefined);
     this.group.removeFromParent();
     this.#surface.dispose();this.#wire.dispose();this.#selectedCurveWire.dispose();
+    this.#selectedSurface.dispose();this.#selectedWire.dispose();
   }
 }

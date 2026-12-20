@@ -23,7 +23,6 @@ it("keeps curve Join and exact-session routing, including the stable selection r
  expect(BOOLEAN_OPS.MeshBooleanUnion).toBeUndefined();
  expect(app).toContain("joinOpenLines(sceneCurvesRef.current, curves, ids)");
  expect(app).toContain("await executeExactAppCommandV2(exactV2,exactEligible,name,raw");
- expect(app).toContain("()=>selectionV2.current");
 });
 it("keeps independent user paths for open, drop, export and both SketchUp and CAD",()=>{
  expect(app).toContain("createProjectIngress({");

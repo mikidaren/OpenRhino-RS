@@ -1,5 +1,6 @@
 import * as THREE from "three";
 import { expect, it, vi } from "vitest";
+import {createExactInteractionSelectionV2,exactDeleteTargetV2} from "../app/exactInteractionSelectionV2";
 import { bindKernelViewportV2 } from "../app/kernelViewportV2";
 import { projectKernelReadReplyV2 } from "../app/kernelReadProjectionV2";
 import { KernelReadDisplay } from "./kernelReadDisplay";
@@ -72,6 +73,15 @@ it("publishes an exact curve receipt only once under the same pane and live owne
   expect(pickKernelAt(h.host,pointer,{...h.down,exactViewAtDown:{...h.view}},"body")).toBe(true);
   expect(h.pickedCurve).toHaveBeenCalledTimes(1);
   expect(h.picked).not.toHaveBeenCalled();
+  const picks=createExactInteractionSelectionV2(),owns=h.host.exact!.ownsCurve;
+  picks.curve(h.view,{...receipt});
+  expect(exactDeleteTargetV2(picks.get(),h.view,()=>false,owns)).toBeUndefined();
+  picks.curve(h.view,receipt);
+  expect(exactDeleteTargetV2(picks.get(),h.view,()=>false,owns)).toBe("line");
+  h.display.clip([new THREE.Plane(new THREE.Vector3(0,0,1),0)]);
+  expect(exactDeleteTargetV2(picks.get(),h.view,()=>false,owns)).toBeUndefined();
+  h.display.clip([]);
+  expect(exactDeleteTargetV2(picks.get(),h.view,()=>false,owns)).toBeUndefined();
   h.display.dispose();
 });
 

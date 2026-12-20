@@ -84,7 +84,10 @@ export interface ArchInspectorProps {
   /** Currently selected Block summary (optional; null/undefined hides the card). */
   selectedBlock?: { name: string; instanceId: string; instanceCount: number; memberCount: number } | null;
   /** Exact Rust B-Rep v2 selection. IDs only until mass properties are exposed. */
-  exactV2Selection?: { bodyId: string; kind: "face" | "edge"; id: string } | null;
+  exactV2Selection?: {
+    intent: "body" | "subObject";
+    pick: { bodyId: string; kind: "face" | "edge"; id: string };
+  } | null;
   /** Active Group/Block edit context (optional; shows the edit banner). */
   groupEditCtx?:
     | { kind: "group"; name: string; memberIds: string[] }
@@ -392,6 +395,11 @@ export default function ArchInspector(props: ArchInspectorProps) {
   } = props;
   const lang: AppLanguage = language === "zh-CN" ? "zh-CN" : "en";
   const tr = (key: string, fallback?: string): string => t(lang, key, fallback);
+  // Whole-body picks may come from a face or an edge. Only sub-object intent
+  // makes the hit topology ID part of the displayed selection.
+  const exact = exactV2Selection;
+  const exactKind = !exact?.pick.bodyId.trim() ? null
+    : exact.intent === "body" ? "body" : exact.pick.id.trim() ? exact.pick.kind : null;
   /** Inline bilingual label for strings that have no i18n key yet. */
   const L = (en: string, zh: string): string => (lang === "zh-CN" ? zh : en);
 
@@ -633,22 +641,22 @@ export default function ArchInspector(props: ArchInspectorProps) {
       )}
 
       {/* ------------------------- Sub-object card ------------------------- */}
-      {exactV2Selection && (
-        <section style={S.subCard} aria-label="Exact v2 selection" data-testid="exact-v2-selection-card">
-          <div style={{ display: "flex", alignItems: "center", gap: "6px", marginBottom: "8px" }}>
-            <Crosshair size={15} style={{ color: "#ffd43b" }} />
-            <strong style={{ color: "#ffe27a", fontSize: "13px" }}>
-              Exact v2 · {exactV2Selection.kind === "face" ? "Face" : "Edge"}
-            </strong>
-          </div>
-          <div style={S.statRow}><span style={{ color: "#8fa0b5" }}>Body</span><code>{exactV2Selection.bodyId}</code></div>
-          <div style={S.statRow}><span style={{ color: "#8fa0b5" }}>{exactV2Selection.kind === "face" ? "Face ID" : "Edge ID"}</span><code>{exactV2Selection.id}</code></div>
-          <div style={{ color: "#8fa0b5", fontSize: "11px", marginTop: "6px" }}>
-            Exact kernel selection; mass properties will appear once certified by Rust.
+      {exact && exactKind && (
+        <section style={{ ...S.section, borderColor: "var(--gold)" }} aria-label={tr("arch.exactSelection")} data-testid="exact-v2-selection-card">
+          <div style={S.sectionBody}>
+            <div style={{ display: "flex", alignItems: "center", gap: 6, color: "var(--gold)" }}>
+              <Crosshair size={15} aria-hidden="true" />
+              <strong>{tr("arch.exactV2")} · {tr(exactKind === "body" ? "arch.exactBody" : exactKind === "face" ? "arch.subFace" : "arch.subEdge")}</strong>
+            </div>
+            <div style={S.statRow}><span>{tr("arch.exactBodyId")}</span><code>{exact.pick.bodyId}</code></div>
+            {exactKind !== "body" && (
+              <div style={S.statRow}><span>{tr(exactKind === "face" ? "arch.exactFaceId" : "arch.exactEdgeId")}</span><code>{exact.pick.id}</code></div>
+            )}
+            <p style={{ ...S.hint, color: "var(--text-2)" }}>{tr("arch.exactMassHint")}</p>
           </div>
         </section>
       )}
-      {subObject && (
+      {!exactKind && subObject && (
         <section style={S.subCard} aria-label={tr("arch.subObject", "Sub-object selection")}>
           <div style={{ display: "flex", alignItems: "center", gap: "6px", marginBottom: "8px" }}>
             <Crosshair size={15} style={{ color: "#ffb020" }} />
@@ -844,7 +852,7 @@ export default function ArchInspector(props: ArchInspectorProps) {
         </section>
       )}
 
-      {!hasSelection && !subObject && (
+      {!hasSelection && !subObject && !exactKind && (
         <section style={S.section}>
           <div style={{ ...S.sectionBody, textAlign: "center", padding: "18px 14px" }}>
             <Box size={22} style={{ color: "#5f7089" }} />

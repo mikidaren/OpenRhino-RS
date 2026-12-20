@@ -1,3 +1,4 @@
+import {appendExactSnapsV2} from "./exactInteractionV2";
 /* Pre-seeded verbatim UTF-8 scene-sync helpers from Viewport3D.tsx. */
 /* eslint-disable @typescript-eslint/no-explicit-any */
 import * as THREE from "three";
@@ -192,6 +193,7 @@ export function syncSceneLights(ctx: ViewportSceneSyncContext): (() => void) | v
 
 export function syncOsnapCandidates(ctx: ViewportSceneSyncContext): (() => void) | void {
   const { snapCandidatesRef, snapSegmentsRef, packedMixedHeld, packedMixedSource, packedProofHeld, packedProofLegacy, packedProofRead, packedProofScope, packedProofSupports, setPackedProofStatus, result, extraMeshes, extraCurves, hiddenMeshIds, hiddenCurveIds } = ctx;
+  const exact=ctx.exactViewV2, hasExact=!!exact&&exact.documentGraph?.status!=="unavailable"&&!!(exact.caches.length||exact.curveCaches?.length);
   const lease=packedProofRead.current?.()??null;
   const sameLegacy=(active:PackedSnapLease)=>{
     const old=packedProofLegacy.current;
@@ -205,10 +207,12 @@ export function syncOsnapCandidates(ctx: ViewportSceneSyncContext): (() => void)
       meshes,curves,new Set(hiddenMeshIds),new Set(hiddenCurveIds),
     );
     snapSegmentsRef.current = buildCurveSegments(curves,new Set(hiddenCurveIds));
-    packedProofLegacy.current=lease&&lease.visibility===hiddenCurveIds&&lease.curves===extraCurves&&
+    if(hasExact) appendExactSnapsV2(snapCandidatesRef.current,snapSegmentsRef.current,
+      ctx.exactViewV2,ctx.exactVisibleV2,new Set(hiddenMeshIds),new Set(hiddenCurveIds));
+    packedProofLegacy.current=!hasExact&&lease&&lease.visibility===hiddenCurveIds&&lease.curves===extraCurves&&
       !result?.meshes?.length&&!result?.curves?.length&&!extraMeshes.length?lease:null;
   };
-  if(!lease||!packedProofSupports||lease.visibility!==hiddenCurveIds||lease.curves!==extraCurves){
+  if(hasExact||!lease||!packedProofSupports||lease.visibility!==hiddenCurveIds||lease.curves!==extraCurves){
     if(packedMixedHeld.current){
       packedMixedHeld.current.cancel();packedMixedHeld.current=null;setPackedProofStatus(null);
     }

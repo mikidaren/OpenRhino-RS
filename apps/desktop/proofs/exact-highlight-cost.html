@@ -1,0 +1,43 @@
+<!doctype html><meta charset="utf-8"><title>Exact selection CPU cost (not frame latency)</title>
+<pre id="result">Running isolated browser measurement…</pre>
+<script type="module">
+import init,{session_command_v2} from "/src/api/generated/prism.js";
+import {projectKernelReadReplyV2} from "/src/app/kernelReadProjectionV2.ts";
+import {bindKernelViewportV2} from "/src/app/kernelViewportV2.ts";
+import {KernelReadDisplay} from "/src/viewport/kernelReadDisplay.ts";
+async function measure() {
+  await init();
+  const doc="real-wasm-selection-benchmark",lease={documentId:doc,revision:1};
+  const send=params=>JSON.parse(session_command_v2(JSON.stringify({protocolVersion:2,documentId:doc,...params})));
+  if(!send({op:"open"}).ok)throw Error("Rust session did not open");
+  const placement={origin:{x:0,y:0,z:0},x_axis:{x:1,y:0,z:0},y_axis:{x:0,y:1,z:0},normal:{x:0,y:0,z:1}};
+  if(!send({op:"execute",expectedRevision:0,command:{type:"box",id:"measured",placement,width:12,depth:9,height:6}}).ok)
+    throw Error("Rust did not create test Box");
+  const read=send({op:"read",expectedRevision:1,chordTolerance:.001});
+  const view=projectKernelReadReplyV2(read,lease);
+  if(!view||view.caches.length!==1)throw Error("No certified Box view");
+  const display=new KernelReadDisplay();
+  try {
+    display.sync(undefined,view);
+    const pick=bindKernelViewportV2(view,()=>lease).resolve(view.caches[0],"face",0);
+    if(!pick)throw Error("Unable to mint real body pick");
+    const mesh=display.group.getObjectsByProperty("isMesh",true).find(o=>o.geometry.index?.count===36);
+    if(!mesh)throw Error("No active Box mesh");
+    const resting=mesh.material;
+    display.setExactSelectionV2(view,pick);
+    if(mesh.material===resting||mesh.material.color.getHex()!==0xffd43b)throw Error("Highlight did not change material");
+    display.setExactSelectionV2(view);
+    if(mesh.material!==resting)throw Error("Highlight did not restore original");
+    const batch=()=>{const start=performance.now();for(let i=0; i<2000; i++){
+      display.setExactSelectionV2(view,pick); display.setExactSelectionV2(view);
+    }return (performance.now()-start)/4000;};
+    for(let i=0;i<3;i++)batch();
+    const samples=Array.from({length:30},batch).sort((a,b)=>a-b);
+    return {measurement:"synchronous KernelReadDisplay.setExactSelectionV2 CPU only; excludes React, RAF, GPU and presentation",
+      bodies:view.caches.length, calls:30*4000, medianBatchMeanMs:samples[15], p95BatchMeanMs:samples[28], maxBatchMeanMs:samples.at(-1)};
+  } finally { display.dispose(); send({op:"close",expectedRevision:1}); }
+}
+const result=document.getElementById("result");
+try {result.textContent=JSON.stringify(await measure(),null,2);result.dataset.ok="true";}
+catch(e){result.textContent=String(e);result.dataset.ok="false";}
+</script>

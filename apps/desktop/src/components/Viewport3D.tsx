@@ -1,3 +1,8 @@
+import {createGumballFirstPaintGate} from "../viewport/gumballFirstPaint";
+import {createGumballShaderWarmup} from "../viewport/gumballShaderWarmup";
+import type {ExactCurvePickV2} from "../viewport/kernelReadDisplay";
+import type {KernelDisplayPickV2} from "../app/kernelReadProjectionV2";
+import {beginExactGumballSnapshot,exactPointerScaleFactorV2} from "../viewport/exactInteractionV2";
 import { KernelReadDisplay, type KernelViewportBinding, type KernelViewportV2Binding } from "../viewport/kernelReadDisplay";
 import { buildGumballExtrudeGhost, clearExtrudeGhost, gumballSelectionKey, mountViewportGumball, syncGumballGeometry } from "../viewport/viewportGumballController";
 import { pickKernelAt, publishMarqueeSelection } from "../viewport/viewportPickController";
@@ -264,7 +269,12 @@ export { isSupportedCadFilename } from "../viewport/studioEnv";
 /* ------------------------------------------------------------------ */
 /* Contract props (rhino-ui-contract.md section 6)                     */
 /* ------------------------------------------------------------------ */
+export type ExactMarqueeSelectionV2 = Readonly<{bodies:readonly KernelDisplayPickV2[];curves:readonly ExactCurvePickV2[]}>;
 export interface Viewport3DProps {
+  exactBodyIdV2?:string;
+  exactMarqueeSelectionV2?:ExactMarqueeSelectionV2;
+  onBeginExactGumballV2?:(bodyId:string)=>((delta:GumballTransformDelta)=>boolean)|undefined;
+  onExactMarquee?:(hits:ExactMarqueeSelectionV2, mode:"replace"|"add"|"toggle"|"remove")=>void;
   kernelRead?:KernelViewportBinding;
   kernelViewportV2?:KernelViewportV2Binding;
   exactSolidPreviewV2?:Readonly<{cache:import("../app/kernelReadProjectionV2").KernelRenderCacheV2;rendered:()=>void}>;
@@ -447,7 +457,7 @@ const CAD_DISPLAY_PILOT=import.meta.env.VITE_TOMO3D_CAD_DISPLAY_PILOT==="1";
 const cadPilotByRenderer=CAD_DISPLAY_PILOT?new WeakMap<THREE.WebGLRenderer,CadPilotSlot>():undefined;
 
 export default function Viewport3D({
-  kernelRead, kernelViewportV2, exactSolidPreviewV2, exactSelectionV2,
+  kernelRead, kernelViewportV2, exactSolidPreviewV2, exactSelectionV2, exactMarqueeSelectionV2, exactBodyIdV2, onBeginExactGumballV2, onExactMarquee,
   result,
   standaloneScene,
   exactOrigins,
@@ -555,6 +565,8 @@ export default function Viewport3D({
   const rendererRef = useRef<THREE.WebGLRenderer | null>(null);
   const kernelDisplayRef=useRef<KernelReadDisplay|null>(null);
   const kernelBinding=useRef(kernelRead),exactBinding=useRef(kernelViewportV2);
+  const exactUi=useRef({exactBodyIdV2,onBeginExactGumballV2,onExactMarquee,hiddenMeshIds,hiddenCurveIds});
+  exactUi.current={exactBodyIdV2,onBeginExactGumballV2,onExactMarquee,hiddenMeshIds,hiddenCurveIds};
   const exactFitRef=useRef<{view:KernelViewportV2Binding["view"];box:THREE.Box3|null}>();
   const [softwareRenderer, setSoftwareRenderer] = useState(false);
   const [quadFrames] = useState(createQuadFrameGate);
@@ -723,6 +735,7 @@ export default function Viewport3D({
   const [surfaceAxisHover, setSurfaceAxisHover] = useState<number | null>(null);
   const surfaceExtrudeLease = useRef<SurfaceExtrudeLease | null>(null);
   const [gumballDraggingUi, setGumballDraggingUi] = useState(false);
+  const [exactScaleFeedback,setExactScaleFeedback]=useState<{axis:string;factor:number}|null>(null);
   const [gumballCopyUi, setGumballCopyUi] = useState(false);
   /* Wave P-4H2: game-style graphics quality (LOD / DRS / clouds / shadows). */
   const [gfxQuality, setGfxQuality] = useState<GraphicsQualitySettings>(() => loadGraphicsQuality());
@@ -1032,6 +1045,7 @@ export default function Viewport3D({
   }, [interactiveSession, interactionProfile, documentRevision, cameraPreset, viewportLayout, cplane]);
   const blockDrags = useRef(new WeakMap<GumballSnapshot,(delta:GumballTransformDelta)=>boolean|undefined>());
   const gumballSnapshotRef = useRef<GumballSnapshot | null>(null);
+  const exactGumballSnapshots=useRef(new WeakSet<GumballSnapshot>());
   /* Center-handle pivot relocation: custom pivot per selection, no geometry. */
   const customGumballPivotRef = useRef<{ ids: string; position: THREE.Vector3 } | null>(null);
   const gumballCenterDragRef = useRef<{ startPos: THREE.Vector3 } | null>(null);
@@ -1958,6 +1972,21 @@ export default function Viewport3D({
   function startGumballDrag(handle: RhinoGumballHandleInfo, ctrlDown: boolean, altDown: boolean) {
     const pivot = pivotRef.current;
     if (!pivot || gumballSnapshotRef.current || sessionRef.current) return;
+    const bodyId=exactUi.current.exactBodyIdV2, view=exactBinding.current?.view;
+    if(bodyId){
+      if(!view||ctrlDown||altDown||lockedRef.current.includes(bodyId)||exactUi.current.hiddenMeshIds.includes(bodyId)||
+        !kernelDisplayRef.current?.selectedBodyBoundsV2(view,bodyId)){gumballRef.current?.cancelDrag();return;}
+      const drag=beginExactGumballSnapshot(bodyId,handle.kind,pivot,exactUi.current.onBeginExactGumballV2,
+        ()=>exactUi.current.exactBodyIdV2===bodyId&&exactBinding.current?.view===view&&
+          !lockedRef.current.includes(bodyId)&&!exactUi.current.hiddenMeshIds.includes(bodyId));
+      if(!drag){gumballRef.current?.cancelDrag();return;}
+      gumballSnapshotRef.current=drag.snapshot;
+      exactGumballSnapshots.current.add(drag.snapshot);
+      blockDrags.current.set(drag.snapshot,drag.finish);
+      gumballDraggingRef.current=true;
+      setGumballCopy(false);setGumballDraggingUi(true);updateControlsEnabled();
+      return;
+    }
     const sub0 = subObjectRef.current;
     const isExtrude = handle.kind === "extrude";
     /* Sub-object PushPull takes precedence for translate-class handles
@@ -2051,6 +2080,7 @@ export default function Viewport3D({
     const g=gumballRef.current;
     if(!gumballDraggingRef.current && !g?.dragging) return false;
     g?.cancelDrag();
+    setExactScaleFeedback(null);
     settleSurfaceExtrude();
     const snap=gumballSnapshotRef.current;
     if(snap){
@@ -2156,6 +2186,7 @@ export default function Viewport3D({
     }
     const snap = gumballSnapshotRef.current;
     const pivot = pivotRef.current;
+    setExactScaleFeedback(null);
     gumballSnapshotRef.current = null;
     gumballDraggingRef.current = false;
     setGumballDraggingUi(false);
@@ -2229,6 +2260,7 @@ export default function Viewport3D({
     /* Whole-object transforms apply against the pointerdown snapshot;
        extrude-dot keeps no snapshot (distance-only commit). */
     if (handle.kind !== "extrude" && !subActive && !gumballSnapshotRef.current) return;
+    setExactScaleFeedback(null);
     /* Drop any tiny-move preview artifacts; RhinoGumball already restored
        the pivot exactly to the drag-start transform. */
     clearPushPullPreview();
@@ -2622,6 +2654,13 @@ export default function Viewport3D({
       onDragStart: startGumballDrag,
       centerDragging:()=>!!gumballCenterDragRef.current,
       onPreview:applyGumballPreview,
+      mapPointerScale:(raw,axisIndex,uniform)=>{
+        const snap=gumballSnapshotRef.current;
+        if(!snap||!exactGumballSnapshots.current.has(snap))return raw;
+        const factor=exactPointerScaleFactorV2(raw), axis=uniform?"XYZ":("XYZ"[axisIndex]??"XYZ");
+        setExactScaleFeedback(previous=>previous?.axis===axis&&previous.factor===factor?previous:{axis,factor});
+        return factor;
+      },
       onCommit: (res) => commitRhinoGumballDrag(res),
       onCancel: cancelHandleDrag,
       resetCenter:()=>{cancelFaceDrag();auxDragRef.current=null;resetCustomGumballPivot();},
@@ -2631,6 +2670,10 @@ export default function Viewport3D({
     });
     pivotRef.current=pivot;
     gumballRef.current=gumball;
+    const gumballShaders=createGumballShaderWarmup(renderer,gumball.root,scene);
+    const firstGumballPaint=createGumballFirstPaintGate();
+    const resetGumballPaint=()=>{gumballShaders.reset();firstGumballPaint.reset();quadFrames.invalidate();};
+    renderer.domElement.addEventListener("webglcontextrestored",resetGumballPaint);
 
     /* --- one camera + OrbitControls per preset --- */
     const startAspect = (mount.clientWidth || 1) / Math.max(1, mount.clientHeight || 1);
@@ -2652,12 +2695,12 @@ export default function Viewport3D({
 
     const viewportSize=new THREE.Vector2();
     const resize = () => {
-      quadFrames.invalidate();
-      const w = mount.clientWidth || 1;
-      const h = mount.clientHeight || 1;
+      const w = mount.clientWidth, h = mount.clientHeight;
+      if(w<=0||h<=0)return;
       const current=renderer.getSize(viewportSize);
       if(current.x!==w||current.y!==h) renderer.setSize(w, h);
       syncCameraSizes();
+      quadFrames.invalidate();
     };
     syncSizesRef.current = resize;
     const ro = new ResizeObserver(resize);
@@ -2883,10 +2926,11 @@ export default function Viewport3D({
       const staticKey = orbitingRef.current && !gumballDraggingRef.current &&
         !gumballSnapshotRef.current && !selectedRef.current.length && !selectedCurveRef.current.length
         ? staticOrbitKey.current : undefined;
+      const repaintGizmo=firstGumballPaint.draw(gumball.root,exactUi.current.exactBodyIdV2,prepareGizmo=>{
       if (layoutRef.current !== "4view") {
         const pane = panes.get(cameraPresetRef.current) ?? active;
-        if (!pane) return;
-        updateGumballForCamera(pane.camera);
+        if (!pane) return false;
+        prepareGizmo(()=>updateGumballForCamera(pane.camera));
         renderer.setScissorTest(false);
         renderer.setViewport(0, 0, w, h);
         const drawPilot=CAD_DISPLAY_PILOT&&pilotSlot?()=>{
@@ -2961,23 +3005,32 @@ export default function Viewport3D({
         if(CAD_DISPLAY_PILOT)pilotSlot?.pilot?.text.dispose();
         sunOrbit.invalidate();
         renderer.setScissorTest(true);
+        let drew=false;
         model.renderViews(FOUR_PRESETS, (preset) => {
           const pane = panes.get(preset);
           if (!pane) return;
+          drew=true;
           const rect = paneRectForPreset(preset, w, h);
           const yBottom = h - (rect.top + rect.height); /* WebGL origin is bottom-left */
           renderer.setViewport(rect.left, yBottom, rect.width, rect.height);
           renderer.setScissor(rect.left, yBottom, rect.width, rect.height);
-          updateGumballForCamera(pane.camera);
+          prepareGizmo(()=>updateGumballForCamera(pane.camera));
           renderer.render(scene, pane.camera);
         }, staticKey);
         renderer.setScissorTest(false);
+        return drew;
       }
+      return true;
+      });
+      if(repaintGizmo)quadFrames.invalidate();
+      if(active&&aidsRef.current.gumball&&mount.clientWidth>0&&mount.clientHeight>0)gumballShaders.afterDraw(active.camera);
     };
     loop();
 
     return () => {
       cancelAnimationFrame(raf);
+      gumballShaders.dispose();
+      renderer.domElement.removeEventListener("webglcontextrestored",resetGumballPaint);
       stopWatchingCanvas();
       gripDragRef.current = null;
       gripHandlesRef.current = [];
@@ -3179,10 +3232,18 @@ export default function Viewport3D({
     kernelBinding.current=kernelRead;
     exactBinding.current=kernelViewportV2;
     kernelDisplayRef.current?.sync(kernelRead?.view,kernelViewportV2?.view);
-    kernelDisplayRef.current?.setExactCurveHighlightV2(kernelViewportV2?.view,kernelViewportV2?.curve?.readLease,kernelViewportV2?.curve?.selected);
-    kernelDisplayRef.current?.setExactSelectionV2(kernelViewportV2?.view,exactSelectionV2);
     quadFrames.invalidate();
   }, [kernelRead,kernelViewportV2,quadFrames]);
+  useEffect(() => {
+    kernelDisplayRef.current?.setExactSelectionV2(kernelViewportV2?.view,exactSelectionV2,exactMarqueeSelectionV2);
+    quadFrames.invalidate();
+  // A changed legacy view also replaces the resident display objects.
+  }, [kernelRead?.view,kernelViewportV2?.view,exactSelectionV2,exactMarqueeSelectionV2,quadFrames]);
+  useEffect(() => {
+    kernelDisplayRef.current?.setExactCurveHighlightV2(kernelViewportV2?.view,kernelViewportV2?.curve?.readLease,
+      kernelViewportV2?.curve?.selected,exactMarqueeSelectionV2?.curves);
+    quadFrames.invalidate();
+  }, [kernelRead?.view,kernelViewportV2?.view,kernelViewportV2?.curve,exactMarqueeSelectionV2,quadFrames]);
   useEffect(() => {
     const scene=sceneRef.current;
     if(!scene||!exactSolidPreviewV2||!kernelViewportV2)return;
@@ -3254,8 +3315,10 @@ export default function Viewport3D({
 
   /* Osnap candidates: ordinary scenes still use the original synchronous effect. */
   useEffect(() => {
-    return syncOsnapCandidates({ snapCandidatesRef, snapSegmentsRef, packedMixedHeld, packedMixedSource, packedProofHeld, packedProofLegacy, packedProofRead, packedProofScope, packedProofSupports, setPackedProofStatus, result, extraMeshes, extraCurves, hiddenMeshIds, hiddenCurveIds });
-  }, [result, extraMeshes, extraCurves, hiddenMeshIds, hiddenCurveIds,packedProofDocument,packedProofSupports,packedProofKinds,packedMixedReceipt]);
+    const exactViewV2=kernelViewportV2?.view;
+    return syncOsnapCandidates({exactViewV2,exactVisibleV2:(id:string)=>!!exactViewV2&&
+      kernelDisplayRef.current?.isExactVisibleV2(exactViewV2,id)===true, snapCandidatesRef, snapSegmentsRef, packedMixedHeld, packedMixedSource, packedProofHeld, packedProofLegacy, packedProofRead, packedProofScope, packedProofSupports, setPackedProofStatus, result, extraMeshes, extraCurves, hiddenMeshIds, hiddenCurveIds });
+  }, [result, extraMeshes, extraCurves, hiddenMeshIds, hiddenCurveIds,packedProofDocument,packedProofSupports,packedProofKinds,packedMixedReceipt,kernelViewportV2?.view]);
 
   /* Live ClippingPlane: push axis/position/flip onto every model material
      and show/hide the translucent cyan section gizmo (never clipped).
@@ -3465,6 +3528,10 @@ export default function Viewport3D({
       settings:gumballSettings,subObjectSelection,selectedMeshIds,lockedMeshIds,selectedCurveIds,lockedCurveIds,
       records:recordsRef.current,curves:curveRecordsRef.current,blockAxisDeg,surfaceExtrude,wallCut,
       auxiliary:()=>{
+        if(exactBodyIdV2&&kernelViewportV2&&onBeginExactGumballV2&&!lockedMeshIds.includes(exactBodyIdV2)&&!hiddenMeshIds.includes(exactBodyIdV2)){
+          const box=kernelDisplayRef.current?.selectedBodyBoundsV2(kernelViewportV2.view,exactBodyIdV2);
+          if(box)return box.getCenter(new THREE.Vector3()).toArray();
+        }
         const light=(sceneLightsRef.current??[]).find(l=>l.id===selectedLightIdRef.current);
         if(light)return light.position;
         const annotation=(annotationsRef.current??[]).find(a=>a.id===selectedAnnotationIdRef.current);
@@ -3499,7 +3566,7 @@ export default function Viewport3D({
     surfaceExtrude,
     gumballSettings.space,
     gumballSettings.angleSnap,
-    gumballSettings.resetVersion,
+    gumballSettings.resetVersion,exactBodyIdV2,kernelViewportV2?.view,onBeginExactGumballV2,
   ]);
 
   /* Clear transient pick overlays when a session starts / ends. */
@@ -4396,6 +4463,16 @@ export default function Viewport3D({
         componentEligible:!sessionRef.current&&!nativeSubDRef.current.postSelect&&
           nativeSubDRef.current.mode!=="face"&&nativeSubDRef.current.mode!=="vertex",
         pickComponentEdges, computeMarqueeSelection, computeMarqueeCurveSelection,
+        computeExactMarqueeSelection:(area,preset)=>{
+          const binding=exactBinding.current,pane=panesRef.current.get(preset),display=kernelDisplayRef.current;
+          if(!binding||binding.view!==down.exactViewAtDown||!pane||!display)return {bodies:[],curves:[]};
+          const {w,h}=containerSize(),filter=selectionFilterRef.current;
+          const bodyBlocked=new Set([...exactUi.current.hiddenMeshIds,...lockedRef.current]);
+          const curveBlocked=new Set([...exactUi.current.hiddenCurveIds,...lockedCurveRef.current]);
+          return display.computeExactMarqueeSelection(binding,area,pane.camera,paneRectForPreset(preset,w,h),
+            id=>passesSelectionFilter("surface",filter)&&!bodyBlocked.has(id),id=>passesSelectionFilter("curve",filter)&&!curveBlocked.has(id));
+        },
+        onExactMarquee:exactUi.current.onExactMarquee,
         onEdges:cb.onSelectComponentEdges,onMeshes:cb.onSelectMeshes,onCurves:cb.onSelectCurves,
       });
     };
@@ -4677,6 +4754,7 @@ export default function Viewport3D({
         subObjectSelection={subObjectSelection}
         gumballDraggingUi={gumballDraggingUi}
         hasNumericInput={!!gumballNumeric}
+        exactScaleFeedback={exactScaleFeedback}
         surfaceAxisHover={surfaceAxisHover}
         gumballCopyUi={gumballCopyUi}
         viewportLayout={viewportLayout}

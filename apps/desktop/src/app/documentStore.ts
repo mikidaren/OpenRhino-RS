@@ -2,6 +2,7 @@ import type { DocSnapshot } from "./types";
 import type { RetainedDxfAssets } from "../cad/retainedDxfArchive";
 import { isCertifiedRetainedDxf } from "../cad/retainedDxfSeal";
 import { DocumentHistory } from "./documentHistory";
+import { EMPTY_GRAPH } from "./constants";
 import { mixedCanonicalIndependent } from "./rhino/canonicalArchive";
 import { clone } from "./sceneHelpers";
 import {
@@ -364,6 +365,29 @@ export class DocumentStore<E> {
     else this.#history.commit(()=>this.#capture(capture,scope),()=>publish(next),authority?"update":mode);
     this.#install(next);
     return true;
+  }
+
+  /** Confirmed New only. Do not weaken ordinary replace/Open: pending or
+   * superseded exact documents must never be discarded by this seam. */
+  replaceWithBlankAfterExactV2(patch:Partial<DocSnapshot>,capture:()=>E,publish:(next:Scene)=>void,
+      expected:KernelReadProjectionV2,current:()=>boolean) {
+    return this.#withMutation(false,()=>{
+      const b=this.#kernel;
+      if(!b||b.protocol!==2||!b.active||b.session!==this.session||b.adoption||b.holdsAuthoring||
+          !expected||b.view!==expected||this.hasHistory||!this.#isEmptyHost()||!current())return false;
+      if(patch.exactRegistry!==null||!Array.isArray(patch.sceneMeshes)||!Array.isArray(patch.sceneCurves)||
+          Object.entries(patch).some(([k,v])=>k!=="layers"&&Array.isArray(v)&&v.length!==0)||
+          patch.graph&&patch.graph!==EMPTY_GRAPH||patch.layerIsolation||
+          patch.archPropsMap&&Object.keys(patch.archPropsMap).length)return false;
+      const next=stage(this.#scene,patch,"replace");
+      if(!next||!current())return false;
+      this.#history.commit(()=>this.#capture(capture),()=>publish(next),"replace");
+      b.active=false;
+      this.#kernel=undefined;
+      this.#rectanglePromotion=undefined;
+      this.#install(next);
+      return true;
+    });
   }
 
   /** Cold only: install detached Rust projection with the new scene, before

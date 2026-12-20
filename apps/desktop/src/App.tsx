@@ -1,7 +1,10 @@
+import { createExactInteractionSelectionV2, exactDeleteTargetV2, type ExactPickGroupV2, type ExactPickModeV2 } from "./app/exactInteractionSelectionV2";
+import { beginExactGumballV2 } from "./app/exactGumballInteractionV2";
+import type { ConfirmedExactNewV2 } from "./app/projectIngress";
 import {createExchangeExport} from "./app/projectExchangeExport";
 import { collectWorkspaceLayers, createLayerPanelActions, inspectWorkspaceLayers } from "./app/workspaceLayers";
 import {createProjectIngress} from "./app/projectIngress";
-import {createProjectReplace,createProjectSave,downloadProject} from "./app/projectPersistence";
+import {approveStandaloneNewV2,createProjectReplace,createProjectSave,downloadProject} from "./app/projectPersistence";
 import {useExactSolidPreviewV2} from "./app/useExactSolidPreviewV2";
 import {isExactSolidFeatureV2,prepareExactSolidFeatureV2} from "./app/exactSolidFeatureV2";
 import type {ExactSolidOperationV2} from "./app/exactSolidPreviewToolV2";
@@ -12,7 +15,7 @@ import { isExactPrimitiveV2,type ExactPrimitiveNameV2 } from "./app/exactPrimiti
 import { exactSaveBlockedByOwnerV2,createExactAppSessionV2,runExactAppPrimitiveV2,executeExactAppCurveV2,exactFrameFromCPlaneV2,executeExactAppCommandV2,importExactAppStepV2,importExactAppSkpV2,confirmExactSkpConversionV2,isExactToolbarArgumentCommandV2,armExactSketchPullV2 } from "./app/exactAppSessionV2"; import {isExplicitExactLineV2} from "./app/exactLineV2"; import {createExactLineStartGateV2,useExactLineAppToolV2} from "./app/exactLineAppToolV2"; import {createExactSurfacePickToolV2,isExactSurfaceFeatureV2} from "./app/exactSurfacePickToolV2"; import {isExactCurveV2} from "./app/exactCurveV2"; import {importExactNative3dmV2} from "./app/exactNative3dmImportV2"; import {createExactCurveEditPickToolV2} from "./app/exactCurveEditPickToolV2"; import {isExactCurveEditV2} from "./app/exactCurveEditV2";
 import { type ColdKernelOpenV2 } from "./app/kernelSessionProjectHostV2";
 import { bindKernelViewportV2 } from "./app/kernelViewportV2"; import { bindExactSubobjectEditV2 } from "./app/exactSubobjectEditV2"; import { useExactContourV2 } from "./app/exactContourAppV2"; import {useExactMoveAppToolV2} from "./app/exactMoveAppToolV2";
-import type { KernelDisplayPickV2 } from "./app/kernelReadProjectionV2"; import type { ExactCurvePickV2 } from "./viewport/kernelReadDisplay";
+import type { KernelDisplayPickV2, KernelReadProjectionV2 } from "./app/kernelReadProjectionV2"; import type { ExactCurvePickV2 } from "./viewport/kernelReadDisplay";
 import { useGlobalKeyboard } from "./app/useGlobalKeyboard";
 import {certifyPackedMixedDxf,type PackedMixedDxfReceipt} from "./cad/packedMixedDxfReceipt";
 import { createPackedViewportCadLeases, packedCadProofImport } from "./viewport/packedCadViewportProof";
@@ -77,8 +80,10 @@ import { startDefaultKernelRead, type DefaultKernelCommand } from "./app/default
 import { prepareWaveLAndR8Route } from "./app/waveLAndR8Route";
 import { workspaceMetadataCommand } from "./app/workspaceMetadataGate";
 import {type ColdKernelOpen, retireColdKernel} from "./app/coldKernelOpen";
-import { lazy, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
+import { lazy, startTransition, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
 import type { ChangeEvent, CSSProperties, PointerEvent as ReactPointerEvent } from "react";
+import type { ArchInspectorProps } from "./components/ArchInspector";
+import type { Viewport3DProps } from "./components/Viewport3D";
 import {
   Activity,
   AlertTriangle,
@@ -176,6 +181,28 @@ import type { DraftingAnnotation, LayoutSheet, Make2DView } from "./viewport/dra
 // Settings must remain accessible after an open tab outlives a deployment.
 const RhinoOptionsModal = lazy(() => import("./components/RhinoOptionsModal"));
 const ArchInspector = lazy(() => import("./components/ArchInspector"));
+
+type ExactSelectionSourceV2 = Pick<ReturnType<typeof createExactInteractionSelectionV2>, "get" | "subscribe">;
+
+// Keep a committed selection's render work at the two consumers instead of
+// synchronously rebuilding the entire workbench on each exact pointer-up.
+function ExactViewport3D({selectionSource,kernelViewportV2,...props}: Omit<Viewport3DProps,
+  "exactSelectionV2" | "exactBodyIdV2" | "exactMarqueeSelectionV2"> & {selectionSource:ExactSelectionSourceV2}) {
+  const snapshot=useSyncExternalStore(selectionSource.subscribe,selectionSource.get);
+  const current=snapshot.view===kernelViewportV2?.view?snapshot:undefined;
+  const selectedCurve=current?.curve;
+  const displayBinding=useMemo(()=>kernelViewportV2?.curve && selectedCurve
+    ? {...kernelViewportV2,curve:{...kernelViewportV2.curve,selected:selectedCurve}} : kernelViewportV2,
+    [kernelViewportV2,selectedCurve]);
+  return <Viewport3D {...props} kernelViewportV2={displayBinding} exactSelectionV2={current?.body?.pick}
+    exactBodyIdV2={current?.body?.intent==="body"?current.body.pick.bodyId:undefined} exactMarqueeSelectionV2={current?.group}/>;
+}
+
+function ExactArchInspector({selectionSource,readView,...props}: Omit<ArchInspectorProps,"exactV2Selection"> &
+    {selectionSource:ExactSelectionSourceV2;readView:KernelReadProjectionV2|undefined}) {
+  const snapshot=useSyncExternalStore(selectionSource.subscribe,selectionSource.get);
+  return <ArchInspector {...props} exactV2Selection={snapshot.view===readView?snapshot.body??null:null}/>;
+}
 const RhinoLayerPanel = lazy(() =>
   import("./components/RhinoLayerPanel").then((m) => ({ default: m.RhinoLayerPanel })),
 );
@@ -1024,13 +1051,67 @@ export default function App() {
   const kernelRead=useSyncExternalStore(documentStore.subscribe,documentStore.getKernelReadProjection);
   const exactV2=useMemo(()=>createExactAppSessionV2(documentStore,isTauri),[documentStore,isTauri]); const exactSurface=useMemo(()=>createExactSurfacePickToolV2({current:exactV2.current,prepare:(lease,feature)=>exactV2.active()?.controller.prepareSurfaceFeature(lease,feature)??Promise.resolve({kind:"rejected",code:"ownerUnavailable"}),execute:(lease,command)=>exactV2.active()?.controller.execute(lease,command)??Promise.resolve({kind:"rejected",code:"ownerUnavailable"}),mintId:()=>uid("body"),report:log}),[exactV2,log]);
   const readV2=useSyncExternalStore(documentStore.subscribe,documentStore.getKernelReadProjectionV2); const bodyBindingV2=useMemo(()=>readV2?bindKernelViewportV2(readV2,exactV2.current):undefined,[readV2,exactV2]); const lineStartGate=useMemo(createExactLineStartGateV2,[]);
-  const selectionV2=useRef<import("./app/exactAppSessionV2").ExactV2PickSelection>(); const [selectionV2State,setSelectionV2State]=useState<import("./app/exactAppSessionV2").ExactV2PickSelection>(); const [curvePickV2,setCurvePickV2]=useState<ExactCurvePickV2>(); const curvePickRef=useRef<ExactCurvePickV2>(); const solidCancelRef=useRef<()=>boolean>();
+  // Point capture can complete before Rust is ready. Keep command ownership
+  // alive through pointer-up, but invalidate it on cancellation or replacement.
+  const primitiveGate=useMemo(createExactLineStartGateV2,[]);
+  const exactPicks = useMemo(createExactInteractionSelectionV2, []);
+  const clearExactSelectionV2 = exactPicks.clear;
+  const solidCancelRef = useRef<()=>boolean>();
+  const subBindingV2 = useMemo(()=>bodyBindingV2 && bindExactSubobjectEditV2(bodyBindingV2,exactV2.current),[bodyBindingV2,exactV2]);
   const exactCurveEdit=useMemo(()=>createExactCurveEditPickToolV2({authority:()=>{const lease=exactV2.current(),view=documentStore.getKernelReadProjectionV2();if(!lease||!view||view.documentId!==lease.documentId||view.revision!==lease.revision)return;const entities=new Map<string, import("./app/exactEditV2").ExactEditEntityV2>();for(const row of view.caches)entities.set(row.bodyId,{kind:"body",faceIds:new Set(row.triangleFaceIds)});for(const row of view.curveCaches??[])entities.set(row.entityId,{kind:"curve"});for(const row of view.unavailable)if(!entities.has(row.entityId))entities.set(row.entityId,row.kind==="curve"?{kind:"curve"}:{kind:"body",faceIds:new Set()});return {...lease,entities};},mintId:()=>uid("curve"),execute:(lease,command)=>exactV2.active()?.controller.execute(lease,command)??Promise.resolve({kind:"rejected",code:"ownerUnavailable"}),report:log}),[documentStore,exactV2,log]);
-  const viewV2=useMemo(()=>{if(!bodyBindingV2)return;const binding=bodyBindingV2,clear=()=>{handleClearSubObject();selectedMeshIdsRef.current=[];selectedCurveIdsRef.current=[];setSelectedMeshIds([]);setSelectedCurveIds([]);};return {...binding,...bindExactSubobjectEditV2(binding,exactV2.current),curve:{readLease:exactV2.current,selected:curvePickV2,picked:(pick:ExactCurvePickV2)=>{clear();setCurvePickV2(pick);curvePickRef.current=pick;void exactSurface.pick(pick).then(async claimed=>{if(!claimed&&!await exactCurveEdit.pick(pick))log("info","Exact curve selected.");});}},
-    blocked:()=>{selectionV2.current=undefined;setSelectionV2State(undefined);exactSurface.cancel(false);exactCurveEdit.cancel(false);solidCancelRef.current?.();},picked:(pick:KernelDisplayPickV2,intent:"body"|"subObject",extend=false)=>{const prior=selectionV2.current;exactSurface.cancel(false);exactCurveEdit.cancel(false);clear();selectionV2.current={pick,intent,previous:extend&&prior?.intent===intent?prior.pick:undefined};setSelectionV2State(selectionV2.current);log("info",intent==="body"?"Exact body selected.":pick.kind==="face"?"Exact face selected.":"Exact edge selected.");}};},[bodyBindingV2,curvePickV2,exactV2,exactSurface,exactCurveEdit,log]);
+  const clearLegacySubObjects=useCallback(()=>{
+    if(subObjectRef.current){subObjectRef.current=null;setSubObjectSelection(null);}
+    if(nativeSubDSelectionRef.current.length||physicalEdgeRef.current.length)syncNativeSubDSelection([]);
+  },[syncNativeSubDSelection]);
+  const viewV2=useMemo(()=>{
+    if (!bodyBindingV2 || !subBindingV2) return;
+    const clearLegacy = () => {
+      solidCancelRef.current?.();clearLegacySubObjects();
+      if(selectedMeshIdsRef.current.length)selectedMeshIdsRef.current=[];
+      if(selectedCurveIdsRef.current.length)selectedCurveIdsRef.current=[];
+      setSelectedMeshIds(ids=>ids.length?[]:ids);
+      setSelectedCurveIds(ids=>ids.length?[]:ids);
+      blueprintFocusRef.current=false;
+    };
+    return {...bodyBindingV2,...subBindingV2,
+      curve:{readLease:exactV2.current,picked:(pick:ExactCurvePickV2)=>{
+        clearLegacy(); exactPicks.curve(bodyBindingV2.view,pick);
+        void exactSurface.pick(pick).then(async claimed=>{if(!claimed&&!await exactCurveEdit.pick(pick))startTransition(()=>log("info","Exact curve selected."));});
+      }},
+      blocked:()=>{clearExactSelectionV2();exactSurface.cancel(false);exactCurveEdit.cancel(false);solidCancelRef.current?.();},
+      picked:(pick:KernelDisplayPickV2,intent:"body"|"subObject",extend=false)=>{
+        const prior=exactPicks.get().body;
+        exactSurface.cancel(false);exactCurveEdit.cancel(false);clearLegacy();
+        exactPicks.body(bodyBindingV2.view,{pick,intent,previous:extend&&prior?.intent===intent?prior.pick:undefined});
+        startTransition(()=>log("info",intent==="body"?"Exact body selected.":pick.kind==="face"?"Exact face selected.":"Exact edge selected."));
+      },
+    };
+  },[bodyBindingV2,subBindingV2,exactV2,exactSurface,exactCurveEdit,exactPicks,clearExactSelectionV2,clearLegacySubObjects,log]);
+  const onExactMarquee=useCallback((hits:ExactPickGroupV2,mode:ExactPickModeV2)=>{
+    const view=viewV2?.view,lease=exactV2.current();
+    if (!view||!lease||view!==documentStore.getKernelReadProjectionV2()||
+      view.documentId!==lease.documentId||view.revision!==lease.revision||view.documentGraph?.status==="unavailable") return;
+    if (mode!=="replace"&&!hits.bodies.length&&!hits.curves.length) return;
+    if (hits.bodies.length||hits.curves.length) blueprintFocusRef.current=false;
+    exactPicks.marquee(view,{bodies:hits.bodies.filter(viewV2.owns),
+      curves:hits.curves.filter(viewV2.ownsCurve)},mode);
+  },[viewV2,exactPicks,exactV2,documentStore]);
+  const onBeginExactGumballV2=useCallback((bodyId:string)=>{
+    const snapshot=exactPicks.get(),owner=exactV2.active(),lease=exactV2.current(),pick=snapshot.body?.pick;
+    const cache=viewV2?.view.caches.find(c=>c.bodyId===bodyId);
+    if (!owner||!lease||!cache||!pick||!viewV2||pick.bodyId!==bodyId||snapshot.body?.intent!=="body") return;
+    return beginExactGumballV2(pick,cache,
+      ()=>exactPicks.get()===snapshot && snapshot.view===documentStore.getKernelReadProjectionV2() &&
+        exactV2.active()===owner && owner.controller.canSave() && viewV2.owns(pick) ? viewV2.editAuthority() : undefined,
+      command=>{void owner.controller.execute(lease,command).then(result=>{
+        if(result.kind==="published"||result.kind==="unchanged") {
+          if(exactPicks.get()===snapshot)clearExactSelectionV2();
+        } else log("error",result.kind==="rejected"?"Gumball: "+result.code:"Gumball: exact transaction not confirmed.");
+      });},()=>log("error","Gumball: unsupported exact transform; the model was not changed."));
+  },[exactPicks,exactV2,documentStore,viewV2,clearExactSelectionV2,log]);
   const solidTool=useExactSolidPreviewV2({
     current(){const owner=exactV2.active(),lease=exactV2.current();return owner&&lease&&viewV2?{lease,controller:owner.controller,binding:viewV2}:undefined;},
-    resolve(value){const cur=selectionV2.current,lease=exactV2.current();if(!cur||cur!==value||!lease||!viewV2?.owns(cur.pick))return;
+    resolve(value){const cur=exactPicks.get().body,lease=exactV2.current();if(!cur||cur!==value||!lease||!viewV2?.owns(cur.pick))return;
       const {pick,previous}=cur; const bodyId=pick.bodyId;
       if(cur.intent==="body")return {kind:"body",bodyId,lease};
       if(pick.kind==="edge")return {kind:"edge",id:pick.id,bodyId,lease};
@@ -1044,7 +1125,11 @@ export default function App() {
         {...lease,entities:new Map([[bodyId,{kind:"body",faceIds:new Set(cache.triangleFaceIds),edgeIds:new Set(cache.edgeSegmentIds)}]])},()=>uid("topology"));
       return prepared.kind==="ready"?prepared.command:undefined;},
   },log); solidCancelRef.current=solidTool.cancel;
-  useEffect(()=>{solidCancelRef.current?.();},[readV2?.revision,readV2?.documentId,kernelDocumentSession]);
+  useEffect(()=>{
+    solidCancelRef.current?.();
+    const snapshot=exactPicks.get();
+    if(snapshot.view && snapshot.view!==documentStore.getKernelReadProjectionV2())clearExactSelectionV2();
+  },[readV2,kernelDocumentSession,exactPicks,clearExactSelectionV2,documentStore]);
   useEffect(()=>{void exactV2.warmup();exactV2.dropStale();return()=>{exactSurface.cancel(false);exactCurveEdit.cancel(false);};},[exactV2,exactSurface,exactCurveEdit,kernelDocumentSession]); const defaultKernelCommand=useRef<DefaultKernelCommand|null>(null);
   const pendingColdKernel=useRef<ColdKernelOpen>();
   useEffect(()=>{
@@ -1352,7 +1437,7 @@ export default function App() {
 
   const commit = useCallback(
     (patch: Partial<DocSnapshot>, record: boolean | "replace" = true, scope:DocumentUndoScope="full",
-      cold?:{opened:ColdKernelOpen|ColdKernelOpenV2;current:()=>boolean}) => {
+      cold?:{opened:ColdKernelOpen|ColdKernelOpenV2;current:()=>boolean}, confirmedNew?:ConfirmedExactNewV2) => {
       endColdStart();
       const publish=(next:ReturnType<typeof documentStore.getSnapshot>)=>{
         const nextOwners = patch.blockInstances && blockMemberIndex(patch.blockInstances);
@@ -1368,7 +1453,9 @@ export default function App() {
         }
         publishPatch(patch, next, nextOwners);
       };
-      const changed=cold&&record==="replace"
+      const changed=confirmedNew&&record==="replace"
+        ? documentStore.replaceWithBlankAfterExactV2(patch,takeSnapshot,publish,confirmedNew.view,confirmedNew.current)
+        : cold&&record==="replace"
         ? ("projection" in cold.opened
           ? documentStore.replaceWithColdKernelV2(patch,takeSnapshot,publish,cold.opened.projection,cold.opened,cold.opened.token,cold.current)
           : documentStore.replaceWithColdKernel(patch,takeSnapshot,publish,cold.opened.reply,cold.opened.token,cold.current))
@@ -2294,10 +2381,8 @@ export default function App() {
   }, [applySubObjectTransform, log]);
 
   const handleClearSubObject = useCallback(() => {
-    solidCancelRef.current?.(); selectionV2.current=undefined; curvePickRef.current=undefined; setCurvePickV2(undefined); subObjectRef.current = null;
-    setSubObjectSelection(null);
-    syncNativeSubDSelection([]);
-  }, [syncNativeSubDSelection]);
+    solidCancelRef.current?.(); clearExactSelectionV2(); clearLegacySubObjects();
+  }, [clearExactSelectionV2,clearLegacySubObjects]);
 
   const liveChainCage = useCallback((id:string) => {
     if (lockedMeshIdsRef.current.includes(id) || hiddenMeshIdsRef.current.includes(id) ||
@@ -2882,7 +2967,7 @@ export default function App() {
   }>();
   const cancelInteractiveSession = useCallback(
     (message = "Command canceled.", preserveSelection=false) => {
-      const previous=interactiveSessionRef.current; lineStartGate.reset(); submitExactPick.current=null; exactContourCancel.current?.(); exactMoveCancel.current?.(); if(!previous)return;
+      const previous=interactiveSessionRef.current; primitiveGate.reset(); lineStartGate.reset(); submitExactPick.current=null; exactContourCancel.current?.(); exactMoveCancel.current?.(); if(!previous)return;
       if (previous.cellPostSelect && !preserveSelection) {
         selectedMeshIdsRef.current = []; setSelectedMeshIds([]);
         selectedCurveIdsRef.current = []; setSelectedCurveIds([]);
@@ -2894,7 +2979,7 @@ export default function App() {
       setInteractiveSession(null);
       log("info", message);
     },
-    [lineStartGate,log],
+    [lineStartGate,primitiveGate,log],
   );
 
   const escapeInteractiveSession = useCallback(() => {
@@ -3594,15 +3679,16 @@ export default function App() {
     setSession:next=>{if(!next&&interactiveSessionRef.current?.commandName!=="ExtrudeContour")return;interactiveSessionRef.current=next;setInteractiveSession(next);if(next)setLastCommand(next.commandName);}, bodyId:()=>uid("body"),focusCanvas:()=>viewportPaneRef.current?.querySelector<HTMLCanvasElement>("canvas[data-model-viewport=true]")?.focus({preventScroll:true}),log,units:rhinoOptions.units,zh:lang==="zh-CN"}); exactContourCancel.current=exactContour.cancel;
   const runExactPrimitiveV2=useCallback((name:ExactPrimitiveNameV2,raw:string,argsOnly:boolean,authorized?:()=>boolean)=>{
     const units=rhinoOptionsRef.current.units,plane=cplaneRef.current,mode=viewportInteractionGeneration(),session=documentStore.session,revision=documentStore.revision;
+    const ownsCommand=primitiveGate.request();
     return runExactAppPrimitiveV2({name,raw,units,plane,argsOnly,pickAllowed:sameCPlane(plane,WORLD_TOP_CPLANE),operation:exactV2,
       eligible:exactEligible,id:()=>uid("body"),canStart:()=>!interactiveSessionRef.current&&!exactEditSubmitting(),
-      valid:()=>authorized?.()!==false&&documentStore.session===session&&documentStore.revision===revision&&activeLayerRef.current==="Default"&&
+      valid:()=>ownsCommand()&&authorized?.()!==false&&documentStore.session===session&&documentStore.revision===revision&&activeLayerRef.current==="Default"&&
         layersRef.current.some(row=>row.name==="Default"&&!row.layerHidden&&!row.layerLocked)&&cplaneRef.current===plane&&
         isCurrentViewportGesture(mode)&&rhinoOptionsRef.current.units===units&&!groupEditCtxRef.current,
       arm(submit,valid){submitExactPick.current=submit;beginInteractiveSession(name,{},[],undefined,undefined,undefined,false,false,valid);},
       report(result){if(result==="published"){lastInteractiveCommitAtRef.current=performance.now();log("result","Created exact "+name+".");}
         else log("error",name+": "+result+".");}});
-  },[beginInteractiveSession,documentStore,exactEditSubmitting,exactEligible,exactV2,log]);
+  },[beginInteractiveSession,documentStore,exactEditSubmitting,exactEligible,exactV2,primitiveGate,log]);
   const readLocalComponentWorkspace=useCallback(():LocalComponentWorkspace=>{
     const layer=activeLayerRef.current;
     const eligible=viewportInteractionProfile()==="sketchup" &&
@@ -3641,7 +3727,7 @@ export default function App() {
       `Placed local component “${placement.lease.label}”. One Undo restores the previous model.`);
   },[allMeshesNow,commit,documentStore,lang,log,readLocalComponentWorkspace]);
 
-  const exactMove=useExactMoveAppToolV2({read:()=>{const owner=exactV2.active(),lease=exactV2.current(),selection=selectionV2.current;return owner&&lease&&selection&&viewV2&&viewportInteractionProfile()==="rhino"&&layoutModeRef.current!=="blueprint"&&viewportLayoutRef.current==="single"&&cameraPresetRef.current==="perspective"&&!clippingPlaneRef.current.enabled&&!clippingSectionsRef.current.some(s=>s.enabled)&&!groupEditCtxRef.current?{binding:viewV2,selection,frame:{...lease,owner,cplane:cplaneRef.current,viewportGeneration:viewportInteractionGeneration()},units:rhinoOptionsRef.current.units}:undefined;},readSession:()=>interactiveSessionRef.current,setSession:next=>{interactiveSessionRef.current=next;setInteractiveSession(next);if(next)setLastCommand(next.commandName);},observe:fn=>documentStore.subscribe(fn),execute:(lease,command)=>exactV2.active()?.controller.execute(lease,command)??Promise.resolve({kind:"rejected",code:"ownerUnavailable"}),report:log}); const lineLayerReady=useCallback(()=>activeLayerRef.current==="Default"&&layersRef.current.some(row=>row.name==="Default"&&!row.layerHidden&&!row.layerLocked)&&!groupEditCtxRef.current,[]);
+  const exactMove=useExactMoveAppToolV2({read:()=>{const owner=exactV2.active(),lease=exactV2.current(),selection=exactPicks.get().body;return owner&&lease&&selection&&viewV2&&viewportInteractionProfile()==="rhino"&&layoutModeRef.current!=="blueprint"&&viewportLayoutRef.current==="single"&&cameraPresetRef.current==="perspective"&&!clippingPlaneRef.current.enabled&&!clippingSectionsRef.current.some(s=>s.enabled)&&!groupEditCtxRef.current?{binding:viewV2,selection,frame:{...lease,owner,cplane:cplaneRef.current,viewportGeneration:viewportInteractionGeneration()},units:rhinoOptionsRef.current.units}:undefined;},readSession:()=>interactiveSessionRef.current,setSession:next=>{interactiveSessionRef.current=next;setInteractiveSession(next);if(next)setLastCommand(next.commandName);},observe:fn=>documentStore.subscribe(fn),execute:(lease,command)=>exactV2.active()?.controller.execute(lease,command)??Promise.resolve({kind:"rejected",code:"ownerUnavailable"}),report:log}); const lineLayerReady=useCallback(()=>activeLayerRef.current==="Default"&&layersRef.current.some(row=>row.name==="Default"&&!row.layerHidden&&!row.layerLocked)&&!groupEditCtxRef.current,[]);
   const exactLine=useExactLineAppToolV2({read:()=>{const owner=exactV2.active(),lease=exactV2.current();return owner&&lease&&owner.controller.canSave()&&lineLayerReady()&&viewportInteractionProfile()==="rhino"&&layoutModeRef.current!=="blueprint"&&viewportLayoutRef.current==="single"&&cameraPresetRef.current==="perspective"&&!clippingPlaneRef.current.enabled&&!clippingSectionsRef.current.some(s=>s.enabled)?{frame:{...lease,owner,cplane:cplaneRef.current,viewportGeneration:viewportInteractionGeneration()},units:rhinoOptionsRef.current.units}:undefined;},readSession:()=>interactiveSessionRef.current,setSession:next=>{interactiveSessionRef.current=next;setInteractiveSession(next);if(next)setLastCommand(next.commandName);},observe:fn=>{const a=documentStore.subscribe(fn),b=subscribeViewportInteractionTransition(fn);return()=>{a();b();};},id:()=>uid("curve"),execute:(lease,command)=>exactV2.active()?.controller.execute(lease,command)??Promise.resolve({kind:"rejected",code:"ownerUnavailable"}),report:log}); const exactAngle=useExactAngleAppToolV2({read:()=>{const owner=exactV2.active(),lease=exactV2.current();return owner&&lease&&viewportInteractionProfile()==="rhino"&&layoutModeRef.current!=="blueprint"&&viewportLayoutRef.current==="single"&&cameraPresetRef.current==="perspective"&&!clippingPlaneRef.current.enabled&&!clippingSectionsRef.current.some(s=>s.enabled)&&!groupEditCtxRef.current?{frame:{...lease,owner,cplane:cplaneRef.current,viewportGeneration:viewportInteractionGeneration()}}:undefined;},readSession:()=>interactiveSessionRef.current,setSession:next=>{interactiveSessionRef.current=next;setInteractiveSession(next);if(next)setLastCommand(next.commandName);},observe:fn=>{const a=documentStore.subscribe(fn),b=subscribeViewportInteractionTransition(fn);return()=>{a();b();};},async measure(lease,intent,signal){const owner=exactV2.active(),r=await owner?.controller.queryMeasurement(lease,intent,signal);return owner===exactV2.active()&&r?.kind==="measurement"&&r.measurement.kind==="angle"?r.measurement.degrees:undefined;},report:log});
   exactMoveCancel.current=()=>{exactMove.cancel();exactLine.cancel();exactAngle.cancel();};
   const handleInteractivePoint = useCallback(
@@ -4653,6 +4739,7 @@ export default function App() {
 
   const [beginOpen] = useState(() => {
     return () => {
+      primitiveGate.reset();
       if (interactiveSessionRef.current?.facePlane) cancelInteractiveSession();
       // An incoming file draft cannot outlive navigation or a fresh Open/New.
       drawingSheetFiles.invalidate();
@@ -4752,7 +4839,7 @@ export default function App() {
     store:documentStore,legacyKernel:()=>defaultKernelCommand.current,interactive:()=>!!interactiveSessionRef.current,
     currentProjectName:()=>projectNameRef.current,readCurrentSaveProject,rustProjectLocked,refuseRustReplacement,hasProjectWork,
     blankLayoutSheet,confirm:message=>window.confirm(message),lang,log,setStatus,
-    publish:(patch,cold)=>commit(patch,"replace","full",cold),adoptV2:exactV2.adopt,
+    publish:(patch,cold,confirmedNew)=>commit(patch,"replace","full",cold,confirmedNew),adoptV2:exactV2.adopt,
     setPendingCold:opened=>{pendingColdKernel.current=opened;},
     resetBeforeLegacyPublish(p) {
       // An open menu belongs to the old viewport selection, even if the user
@@ -7957,9 +8044,22 @@ export default function App() {
   // point picker has not committed anything and does not block Save.
   const executeParsed = useCallback(async (parsed: ParsedCommand, ownsAiSession?: () => boolean): Promise<void> => {
     if (ownsAiSession?.() === false) return;
-    const name=parsed.spec.name,raw=parsed.rawArgs,locked=exactV2.locked(); if(!isExactSolidFeatureV2(name))solidTool.cancel(); if(locked&&isExactSurfaceFeatureV2(name)){exactCurveEdit.cancel(false);if(!parsed.inMacro&&!ownsAiSession)exactSurface.start(name,raw,rhinoOptionsRef.current.units);else log("info","Exact "+name+" needs ordered viewport picks, not a macro.");return;} exactSurface.cancel(false); if(locked&&isExactCurveEditV2(name)){if(!parsed.inMacro&&!ownsAiSession)exactCurveEdit.start(name,raw,rhinoOptionsRef.current.units,exactFrameFromCPlaneV2(cplaneRef.current));else log("info","Exact "+name+" needs ordered viewport picks, not a macro.");return;} exactCurveEdit.cancel(false); if(isExactCurveV2(name)&&(locked||viewportInteractionProfile()==="rhino"&&exactEligible())){const plane=cplaneRef.current,units=rhinoOptionsRef.current.units,session=documentStore.session,rev=documentStore.revision;return executeExactAppCurveV2(exactV2,name,raw,units,plane,uid("curve"),exactEligible,()=>documentStore.session===session&&documentStore.revision===rev&&cplaneRef.current===plane&&rhinoOptionsRef.current.units===units&&lineLayerReady()&&!interactiveSessionRef.current&&ownsAiSession?.()!==false,log);} if(locked&&name==="Delete"&&!raw.trim()&&!parsed.inMacro&&!ownsAiSession){const pick=selectionV2.current,owner=exactV2.active(),lease=exactV2.current();if(!pick||pick.intent!=="body"||!owner||!lease||!viewV2){log("info","Delete: select one exact body.");return;}const result=await owner.controller.execute(lease,{type:"remove",entity:pick.pick.bodyId});if(result.kind==="published"||result.kind==="unchanged"){if(selectionV2.current===pick)viewV2.blocked();log("result","Delete: removed exact body. Undo (Ctrl+Z) restores it.");}else if(result.kind==="rejected")log("error","Delete: "+result.code);return;} if(locked&&name==="Move"&&!raw.trim()&&!parsed.inMacro&&!ownsAiSession&&viewportInteractionProfile()==="rhino")return exactMove.start(); if(name==="ExtrudeContour")return exactContour.start(raw,!!parsed.inMacro||!!ownsAiSession); if(isExactPrimitiveV2(name))return runExactPrimitiveV2(name,raw,!!parsed.inMacro||!!ownsAiSession,ownsAiSession).then(()=>{});
+    primitiveGate.reset();
+    const name=parsed.spec.name,raw=parsed.rawArgs,locked=exactV2.locked(); if(!isExactSolidFeatureV2(name))solidTool.cancel(); if(locked&&isExactSurfaceFeatureV2(name)){exactCurveEdit.cancel(false);if(!parsed.inMacro&&!ownsAiSession)exactSurface.start(name,raw,rhinoOptionsRef.current.units);else log("info","Exact "+name+" needs ordered viewport picks, not a macro.");return;} exactSurface.cancel(false); if(locked&&isExactCurveEditV2(name)){if(!parsed.inMacro&&!ownsAiSession)exactCurveEdit.start(name,raw,rhinoOptionsRef.current.units,exactFrameFromCPlaneV2(cplaneRef.current));else log("info","Exact "+name+" needs ordered viewport picks, not a macro.");return;} exactCurveEdit.cancel(false); if(isExactCurveV2(name)&&(locked||viewportInteractionProfile()==="rhino"&&exactEligible())){const plane=cplaneRef.current,units=rhinoOptionsRef.current.units,session=documentStore.session,rev=documentStore.revision;return executeExactAppCurveV2(exactV2,name,raw,units,plane,uid("curve"),exactEligible,()=>documentStore.session===session&&documentStore.revision===rev&&cplaneRef.current===plane&&rhinoOptionsRef.current.units===units&&lineLayerReady()&&!interactiveSessionRef.current&&ownsAiSession?.()!==false,log);} if(locked&&name==="Delete"&&!raw.trim()&&!parsed.inMacro&&!ownsAiSession){
+      const snapshot=exactPicks.get(),owner=exactV2.active(),lease=exactV2.current(),view=documentStore.getKernelReadProjectionV2();
+      const entity=view&&viewV2&&exactDeleteTargetV2(snapshot,view,viewV2.owns,viewV2.ownsCurve);
+      if(!entity||!owner||!lease||snapshot.view?.documentId!==lease.documentId||snapshot.view?.revision!==lease.revision){
+        log("info",lang==="zh-CN"?"删除：请选择单个精确实体或曲线。":"Delete: select one exact body or curve.");return;
+      }
+      const result=await owner.controller.execute(lease,{type:"remove",entity});
+      if(result.kind==="published"||result.kind==="unchanged"){
+        if(exactPicks.get()===snapshot)clearExactSelectionV2();
+        log("result",lang==="zh-CN"?"已删除精确对象，可撤销。":"Deleted exact object. Undo restores it.");
+      }else log("error",result.kind==="rejected"?"Delete: "+result.code:"Delete: exact transaction not confirmed.");
+      return;
+    } if(locked&&name==="Move"&&!raw.trim()&&!parsed.inMacro&&!ownsAiSession&&viewportInteractionProfile()==="rhino")return exactMove.start(); if(name==="ExtrudeContour")return exactContour.start(raw,!!parsed.inMacro||!!ownsAiSession); if(isExactPrimitiveV2(name))return runExactPrimitiveV2(name,raw,!!parsed.inMacro||!!ownsAiSession,ownsAiSession).then(()=>{});
     if(locked&&isExactSolidFeatureV2(name)){
-      const pick=selectionV2.current;
+      const pick=exactPicks.get().body;
       if(!pick||!raw.trim()||parsed.inMacro||ownsAiSession){log("info",name+": select exact geometry and supply the named parameter to preview.");return;}
       return solidTool.start(name as ExactSolidOperationV2,pick,uid("feature-preview"),raw);
     }
@@ -7969,13 +8069,13 @@ export default function App() {
     let exactAuthorized=ownsAiSession; if(name==="Line"&&(locked||exactLineArgs||bareLine)){if(!lineLayerReady()){log("info","Exact Line requires the writable Default layer. No geometry changed.");return;} const ticket=lineStartGate.request(),doc=documentStore.session,epoch=viewportInteractionGeneration(),revision=documentStore.revision,units=rhinoOptionsRef.current.units;
       exactAuthorized=()=>ticket()&&ownsAiSession?.()!==false&&doc===documentStore.session&&isCurrentViewportGesture(epoch)&&revision===documentStore.revision&&units===rhinoOptionsRef.current.units&&lineLayerReady();
       if(bareLine){const owner=exactV2.active()??await exactV2.ensure(()=>exactAuthorized?.()===true&&exactEligible());if(owner&&owner===exactV2.active()&&exactAuthorized())exactLine.start();return;}}
-    if((locked||isExactJsonCommandDraft(name+" "+raw)||exactLineArgs)&&await executeExactAppCommandV2(exactV2,exactEligible,name,raw,rhinoOptionsRef.current.units,viewV2,selectionV2.current,projectNameRef.current,log,exactAuthorized,()=>uid(name==="Line"?"curve":"body"),()=>selectionV2.current,()=>curvePickRef.current))return;
+    if((locked||isExactJsonCommandDraft(name+" "+raw)||exactLineArgs)&&await executeExactAppCommandV2(exactV2,exactEligible,name,raw,rhinoOptionsRef.current.units,viewV2,exactPicks.get().body,projectNameRef.current,log,exactAuthorized,()=>uid(name==="Line"?"curve":"body"),()=>exactPicks.get().body,()=>exactPicks.get().curve))return;
     if (!parsed.hasExplicitArgs || !PRIMITIVE_KINDS[parsed.spec.name]) return executeParsedBody(parsed, undefined, ownsAiSession);
     const edit = { session: documentStore.session, name: parsed.spec.name, cancelled: false };
     pendingExplicitEdits.current.add(edit);
     try { await executeParsedBody(parsed, edit, ownsAiSession); }
     finally { pendingExplicitEdits.current.delete(edit); }
-  }, [documentStore, exactContour.start, exactAngle, exactLine, exactMove, exactEligible, exactV2, exactSurface, exactCurveEdit, solidTool.start, solidTool.cancel, executeParsedBody, handleClearSubObject, lineLayerReady, lineStartGate, log, runExactPrimitiveV2, viewV2]);
+  }, [documentStore, exactContour.start, exactAngle, exactLine, exactMove, exactEligible, exactV2, exactSurface, exactCurveEdit, solidTool.start, solidTool.cancel, exactPicks, clearExactSelectionV2, lang, executeParsedBody, handleClearSubObject, lineLayerReady, lineStartGate, primitiveGate, log, runExactPrimitiveV2, viewV2]);
   /* Function declaration keeps aid toggles available to earlier command closures. */
   function toggleAid(key: AidKey): void {
     setAids((prev) => {
@@ -8304,11 +8404,17 @@ export default function App() {
           log("error", zh ? "请单独执行 New，不带参数。" : "Run New on its own, without arguments.");
           return;
         }
-        if(refuseRustReplacement())return;
-        if (hasProjectWork() && !window.confirm(zh
-          ? "新建空白工程？当前工程将关闭，未保存的修改会丢失。"
-          : "Start a blank project? The current project will close, and unsaved changes will be lost.")) return;
+        const owner=exactV2.active(),view=documentStore.getKernelReadProjectionV2();
+        const canDiscard=()=>!!owner && exactV2.active()===owner && view===documentStore.getKernelReadProjectionV2()
+          && owner.controller.canSave() && !interactiveSessionRef.current && !solidTool.panel;
+        const discardable=!!view && exactV2.locked() && canDiscard();
+        if (!approveStandaloneNewV2(()=>!discardable && refuseRustReplacement(),()=>discardable || hasProjectWork(),
+          ()=>window.confirm(zh ? "新建空白工程？当前工程将关闭，未保存的修改会丢失。"
+            : "Start a blank project? The current project will close, and unsaved changes will be lost."),
+          ()=>!!interactiveSessionRef.current,primitiveGate.reset)) return;
+        if (discardable && !canDiscard()) return;
         const ticket = beginOpen();
+        const confirmedNew = discardable ? {view,current:()=>canDiscard()&&ticket.unchanged()} : undefined;
         coldIntent.current = { stopped: false };
         cancelKnife(); cancelLoft(); cancelMatch(); cancelRevolve();
         skpAbortRef.current?.abort();
@@ -8317,9 +8423,11 @@ export default function App() {
           schemaVersion: 2, app: "TOMO3D", savedAt: "", name: "Untitled",
           meshes: [], curves: [], layers: DEFAULT_LAYERS, activeLayer: DEFAULT_LAYERS[0]!.name, blueprint: EMPTY_GRAPH,
           cplane: WORLD_TOP_CPLANE, displayMode: "shaded", layoutSheet: blankLayoutSheet,
-        }},undefined,true);
+        }},undefined,true,undefined,confirmedNew);
+        if (confirmedNew) exactV2.dropStale();
         return;
       }
+      if (segments.length) primitiveGate.reset();
       if (segments.length>1) for(const segment of segments) {
         const transform=resolveCommandInput(segment,aliases);
         const name=transform?.spec.name;
@@ -8387,7 +8495,7 @@ export default function App() {
         }
       }
     },
-    [applyTomo3DProject, beginOpen, blankLayoutSheet, cancelKnife, cancelMatch, cancelLoft, cancelRevolve, executeRawSingle, hasProjectWork, exactCurveEdit, lineStartGate, log, refuseRustReplacement, refuseSaveDuringExplicitEdit, repeatLast, cancelInteractiveSession],
+    [applyTomo3DProject, beginOpen, blankLayoutSheet, documentStore, exactV2, solidTool.panel, cancelKnife, cancelMatch, cancelLoft, cancelRevolve, executeRawSingle, hasProjectWork, exactCurveEdit, lineStartGate, primitiveGate, log, refuseRustReplacement, refuseSaveDuringExplicitEdit, repeatLast, cancelInteractiveSession],
   );
   const acceptPrompt = useCallback((text = "") => {
     if (!activePrompt) return;
@@ -8416,6 +8524,7 @@ export default function App() {
   }, [activePrompt, executeParsed, log]);
 
   const cancelPrompt = useCallback(() => {
+    primitiveGate.reset();
     if(exactSurface.cancel()||exactCurveEdit.cancel())return; cancelPendingExplicitEdits();
     coldIntent.current = { stopped: false };
     pendingPushPull.current=null;
@@ -8425,12 +8534,12 @@ export default function App() {
       stopSubDPostSelect();syncNativeSubDSelection([]);return;
     }
     if (!activePrompt) {
-      if (curvePickV2 || selectionV2.current || subObjectRef.current || nativeSubDSelectionRef.current.length || physicalEdgeRef.current.length) handleClearSubObject();
+      if (exactPicks.get().view || subObjectRef.current || nativeSubDSelectionRef.current.length || physicalEdgeRef.current.length) handleClearSubObject();
       return;
     }
     log("info", `${activePrompt.spec.name}: cancelled.`);
     setActivePrompt(null);
-  }, [activePrompt, cancelPendingExplicitEdits, curvePickV2, exactSurface, exactCurveEdit, log, finishChain, stopSubDPostSelect, syncNativeSubDSelection, handleClearSubObject]);
+  }, [activePrompt, cancelPendingExplicitEdits, primitiveGate, exactPicks, exactSurface, exactCurveEdit, log, finishChain, stopSubDPostSelect, syncNativeSubDSelection, handleClearSubObject]);
 
   const updatePromptOption = useCallback(
     (key: string, value: string) => {
@@ -8587,15 +8696,21 @@ export default function App() {
     [allMeshesNow, handleExitGroupEdit, log, preselectGroupEditMembers],
   );
 
-  const releaseComponentPick = useCallback(() => {
-    if (!chainRef.current && !subDPostSelectRef.current &&
-        (curvePickV2 || selectionV2.current || subObjectRef.current || nativeSubDSelectionRef.current.length || physicalEdgeRef.current.length)) handleClearSubObject();
-  }, [curvePickV2,handleClearSubObject]);
+  const releaseComponentPick = useCallback((replaceExact=true) => {
+    if (chainRef.current || subDPostSelectRef.current) {
+      if(replaceExact) clearExactSelectionV2();
+      return;
+    }
+    if (replaceExact && exactPicks.get().view) {handleClearSubObject();return;}
+    if (subObjectRef.current || nativeSubDSelectionRef.current.length || physicalEdgeRef.current.length) {
+      subObjectRef.current=null;setSubObjectSelection(null);syncNativeSubDSelection([]);
+    }
+  }, [clearExactSelectionV2,exactPicks,handleClearSubObject,syncNativeSubDSelection]);
 
   const handleSelectMeshes = useCallback(
     (ids: string[], mode: "replace" | "add" | "toggle" | "remove") => {
       blueprintFocusRef.current = false;
-      if (mode === "replace" || (mode !== "remove" && ids.length)) releaseComponentPick();
+      if (mode === "replace" || (mode !== "remove" && ids.length)) releaseComponentPick(mode === "replace");
       const locked = new Set(lockedMeshIdsRef.current);
       const deleted = new Set(deletedMeshIdsRef.current);
       const expanded = expandSelectionForGroupsAndBlocks(
@@ -8671,7 +8786,7 @@ export default function App() {
   const handleSelectCurves = useCallback(
     (ids: string[], mode: "replace" | "add" | "toggle" | "remove") => {
       blueprintFocusRef.current = false;
-      if (mode === "replace" || (mode !== "remove" && ids.length)) releaseComponentPick();
+      if (mode === "replace" || (mode !== "remove" && ids.length)) releaseComponentPick(mode === "replace");
       const hidden = new Set(hiddenCurveIdsRef.current);
       const locked = new Set(lockedCurveIdsRef.current);
       const expanded = expandSelectionForGroupsAndBlocks(
@@ -9403,7 +9518,11 @@ export default function App() {
     } else escapeInteractiveSession();
   },[cancelInteractiveSession,escapeInteractiveSession]);
 
-  const handleEscape = useCallback(() => { lineStartGate.reset(); if(solidTool.cancel()||exactSurface.cancel()||exactCurveEdit.cancel())return;
+  const handleEscape = useCallback(() => {
+    primitiveGate.reset();
+    const hadExact=!!exactPicks.get().view;
+    clearExactSelectionV2();
+    lineStartGate.reset(); if(solidTool.cancel()||exactSurface.cancel()||exactCurveEdit.cancel())return;
     if(sketchUpObjectPaintLease.current){stopSketchUpObjectPaint();return;}
     if (sketchUpMaterialPickLease.current) {stopSketchUpMaterialPick();return;}
     cancelPendingExplicitEdits();
@@ -9442,7 +9561,7 @@ export default function App() {
       return;
     }
 
-    if (curvePickV2 || subObjectRef.current || physicalEdgeRef.current.length) {
+    if (hadExact || subObjectRef.current || physicalEdgeRef.current.length) {
       handleClearSubObject();
       return;
     }
@@ -9452,7 +9571,7 @@ export default function App() {
     }
     selectedMeshIdsRef.current = [];
     setSelectedMeshIds([]);
-  }, [activePrompt, solidTool.cancel, cancelPendingExplicitEdits, cancelInteractiveSession, cancelInteractiveStep, cancelPrompt, closeMmb, curvePickV2, exactSurface, exactCurveEdit, lineStartGate, layoutOpen, mmbOpen, namedViewsOpen, optionsOpen, shortcutsOpen, finishChain, stopSubDPostSelect, syncNativeSubDSelection, handleClearSubObject, handleExitGroupEdit, stopSketchUpMaterialPick, stopSketchUpObjectPaint]);
+  }, [activePrompt, solidTool.cancel, cancelPendingExplicitEdits, cancelInteractiveSession, cancelInteractiveStep, cancelPrompt, closeMmb, exactPicks, clearExactSelectionV2, exactSurface, exactCurveEdit, lineStartGate, primitiveGate, layoutOpen, mmbOpen, namedViewsOpen, optionsOpen, shortcutsOpen, finishChain, stopSubDPostSelect, syncNativeSubDSelection, handleClearSubObject, handleExitGroupEdit, stopSketchUpMaterialPick, stopSketchUpObjectPaint]);
 
   const handleDeleteSmart = useCallback(() => {
     if(interactiveSessionRef.current?.commandName==="ComponentInsert"){
@@ -10333,8 +10452,9 @@ export default function App() {
             {knifeUI.panel}
             {matchUI.panel}
             <Suspense fallback={<div style={{ flex: 1, minHeight: 0, display: "grid", placeItems: "center", color: "var(--text-2)" }}>Loading viewport…</div>}>
-            <Viewport3D
-              kernelViewportV2={viewV2} exactSelectionV2={selectionV2State?.pick} exactSolidPreviewV2={solidTool.view}
+            <ExactViewport3D selectionSource={exactPicks}
+              kernelViewportV2={viewV2}
+              onBeginExactGumballV2={onBeginExactGumballV2} onExactMarquee={onExactMarquee} exactSolidPreviewV2={solidTool.view}
               kernelRead={kernelRead?.caches.length ? {view:kernelRead,resolve:documentStore.pickKernelDisplay.bind(documentStore),
                 picked:pick=>log("info",`${pick.kind==="face"?"Kernel face":"Kernel edge"}: ${pick.id}`)} : undefined}
               cadLineReferences={cadLineReferences.length ? cadLineReferences : undefined}
@@ -10769,7 +10889,7 @@ export default function App() {
             <div key={dockTab} className="tomo-dock-scroll" style={{ flex: "1 1 0%", minHeight: 0, overflowY: "auto", overscrollBehavior: "contain", padding: "10px 12px 32px" }}>
               {dockTab === "properties" && (
                 <Suspense fallback={null}>
-                <ArchInspector
+                <ExactArchInspector selectionSource={exactPicks} readView={readV2}
                   language={lang}
                   selectedMeshes={selectedRender}
                   subdCages={subdCagesRef.current}
@@ -10799,7 +10919,6 @@ export default function App() {
                   onRunCommand={runCommand}
                   selectedGroup={selectedGroupForInspector}
                   selectedBlock={selectedBlockForInspector}
-                  exactV2Selection={selectionV2State?.pick ?? null}
                   groupEditCtx={groupEditCtx}
                   onEnterGroupEdit={handleEnterGroupEditFromInspector}
                   onExitGroupEdit={handleExitGroupEdit}

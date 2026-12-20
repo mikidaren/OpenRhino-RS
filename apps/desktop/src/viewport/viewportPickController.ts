@@ -62,7 +62,9 @@ export function pickKernelAt(
       !host.hasPreview&&host.paneAtClient(e.clientX,e.clientY)===down.pane&&
       down.pickReuse?.cameraKey===host.pickCameraKey(down.pane)&&host.allows("curve")){
     const hit=display.pickExactCurveV2(exact.view,curve.readLease,ray,camera,ordinary,down.exactViewAtDown===exact.view,5*pixelWorld);
-    if(hit?.pick&&!host.lockedCurves.includes(hit.pick.entityId)&&display.ownsExactCurvePickV2(exact.view,curve.readLease,hit.pick))curve.picked(hit.pick);
+    const pick=hit?.pick;
+    if(pick&&!host.lockedCurves.includes(pick.entityId)&&
+        exact.mintCurveAuthority(pick,()=>display.ownsExactCurvePickV2(exact.view,curve.readLease,pick)))curve.picked(pick);
     if(hit)return true;
   }
   const allowed=host.allows(intent==="body"?"solid":"subObject");
@@ -84,26 +86,26 @@ type MarqueePress = Pick<KernelPickPress, "pane" | "interactionProfile" | "shift
 };
 type MarqueeMode = NonNullable<ReturnType<typeof selectionMode>>;
 export type ExactMarqueeHits<Body = unknown, Curve = unknown> = { bodies: readonly Body[]; curves: readonly Curve[] };
-type MarqueeHost<Edge, SubD> = {
+type MarqueeHost<Edge, SubD, Body, Curve> = {
   rect(): { left: number; top: number };
   currentEdgeRecords: unknown;
   componentEligible: boolean;
   pickComponentEdges(area: MarqueeState, pane: CameraPreset): { physical: Edge[]; subd: SubD[] };
   computeMarqueeSelection(area: MarqueeState, pane: CameraPreset): string[];
   computeMarqueeCurveSelection(area: MarqueeState, pane: CameraPreset): string[];
-  computeExactMarqueeSelection?(area: MarqueeState, pane: CameraPreset): ExactMarqueeHits;
+  computeExactMarqueeSelection?(area: MarqueeState, pane: CameraPreset): ExactMarqueeHits<Body, Curve>;
   onEdges?(physical: Edge[], subd: SubD[]): void;
   onMeshes?(ids: string[], mode: MarqueeMode): void;
   onCurves?(ids: string[], mode: MarqueeMode): void;
-  onExactMarquee?(hits: ExactMarqueeHits, mode: MarqueeMode): void;
+  onExactMarquee?(hits: ExactMarqueeHits<Body, Curve>, mode: MarqueeMode): void;
 };
 
 /** The canvas owns capture/cancellation. This consumes only the released
  * marquee, and the component chord can never fall through to whole objects. */
-export function publishMarqueeSelection<Edge, SubD>(
+export function publishMarqueeSelection<Edge, SubD, Body = unknown, Curve = unknown>(
   down: MarqueePress,
   e: Pick<PointerEvent, "clientX" | "clientY">,
-  host: MarqueeHost<Edge, SubD>,
+  host: MarqueeHost<Edge, SubD, Body, Curve>,
 ) {
   if (!down.marquee) return;
   if (down.ctrlShift && (down.edgeRecords !== host.currentEdgeRecords || !host.onEdges || !host.componentEligible)) return;

@@ -5,7 +5,7 @@ import type { DefaultKernelCommand } from "./defaultKernelRead";
 import type { DocumentStore } from "./documentStore";
 import type { ColdKernelOpenV2 } from "./kernelSessionProjectHostV2";
 import type { OpenTicket } from "./projectOpen";
-import type { ApplyProject } from "./projectIngress";
+import type { ApplyProject, ConfirmedExactNewV2 } from "./projectIngress";
 import { blockMemberIndex } from "../core/projectRelations";
 import { DEFAULT_RHINO_OPTIONS } from "../rhino/arch";
 import { WORLD_TOP_CPLANE } from "../viewport/cplane";
@@ -94,6 +94,20 @@ export function createProjectSave({
   };
 }
 
+/** A refused New must not leave a visible, still-owned picker inert. When
+ * the last point has already been accepted, there is no picker to return to:
+ * invalidate the queued completion rather than writing after the refusal. */
+export function approveStandaloneNewV2(
+  refused:()=>boolean, hasWork:()=>boolean, confirmDiscard:()=>boolean,
+  hasPicker:()=>boolean, cancelQueued:()=>void,
+) {
+  if (refused()) {
+    if (!hasPicker()) cancelQueued();
+    return false;
+  }
+  return !hasWork() || confirmDiscard();
+}
+
 type OpenPort = {
   store:Pick<DocumentStore<unknown>,"getSnapshot"|"getKernelReadProjection"|"hasHistory"|"canReplaceWithSketchRectangles">;
   legacyKernel:()=>DefaultKernelCommand|null; interactive:()=>boolean;
@@ -101,7 +115,7 @@ type OpenPort = {
   rustProjectLocked:()=>boolean; refuseRustReplacement:()=>boolean; hasProjectWork:()=>boolean;
   blankLayoutSheet:DocSnapshot["layoutSheet"];
   confirm:(message:string)=>boolean; lang:string; log:FileNotice; setStatus:(status:string)=>void;
-  publish:(patch:Partial<DocSnapshot>,cold?:{opened:ColdKernelOpen|ColdKernelOpenV2;current:()=>boolean})=>boolean;
+  publish:(patch:Partial<DocSnapshot>,cold?:{opened:ColdKernelOpen|ColdKernelOpenV2;current:()=>boolean},confirmedNew?:ConfirmedExactNewV2)=>boolean;
   adoptV2:(raw:string,current:()=>boolean,publish:(candidate:ColdKernelOpenV2)=>boolean)=>Promise<boolean>;
   setPendingCold:(opened:ColdKernelOpen|undefined)=>void;
   resetBeforeLegacyPublish:(p:Tomo3DProjectFile)=>void;
@@ -113,7 +127,8 @@ export function createProjectReplace({
   refuseRustReplacement,hasProjectWork,blankLayoutSheet,confirm,lang,log,setStatus,publish,adoptV2,
   setPendingCold,resetBeforeLegacyPublish,afterPublish,
 }:OpenPort):ApplyProject {
-  return async function applyTomo3DProject(ticket,payload,sourceName,creating=false,v2Archive) {
+  return async function applyTomo3DProject(ticket,payload,sourceName,creating=false,v2Archive,confirmedNew) {
+      if (confirmedNew && (!creating || sourceName !== undefined || v2Archive || payload.kind !== "legacy")) return false;
       let p=payload.project;
       const migrated=payload.kind==="legacy" && payload.migratedFromV1;
       if(payload.kind==="kernelSession"&&rustProjectLocked()){
@@ -143,7 +158,7 @@ export function createProjectReplace({
         return false;
       }
       const canReplace = () => {
-        if (!ticket.current() || refuseRustReplacement()) return false;
+        if (!ticket.current() || (confirmedNew ? !confirmedNew.current() : refuseRustReplacement())) return false;
         if (ticket.unchanged()) return true;
         log("error", "Open: document changed during loading. Reopen the file to replace it.");
         return false;
@@ -235,11 +250,12 @@ export function createProjectReplace({
           log("error","Exact Open rejected. The current project was kept.");return false;
         }
       }
-      resetBeforeLegacyPublish(p);
-      if (!v2Archive && !publish(patch,opened?{opened,current:()=>ticket.unchanged()&&!rustProjectLocked()}:undefined)) {
+      if (!confirmedNew) resetBeforeLegacyPublish(p);
+      if (!v2Archive && !publish(patch,opened?{opened,current:()=>ticket.unchanged()&&!rustProjectLocked()}:undefined,confirmedNew)) {
         if(opened){setPendingCold(undefined);retireColdKernel(opened);}
         return false;
       }
+      if (confirmedNew) resetBeforeLegacyPublish(p);
       const {ready,superseded,visibilityOnOpen}=await afterPublish(p,{ticket,creating,example,sourceName,focusImage});
       if(superseded || !ticket.current())return true;
       if (creating) {

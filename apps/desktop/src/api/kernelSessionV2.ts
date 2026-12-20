@@ -43,10 +43,17 @@ export function createKernelSessionV2Client(options: ClientOptions = {}) {
   let id = 0;
   let stopped = false;
   let warmupPromise: Promise<void> | undefined;
-  let warmupResolve: (() => void) | undefined;
+  let warming: {resolve():void; reject(error:Error):void; timer:ReturnType<typeof setTimeout>} | undefined;
 
   function loseTransport() {
+    if (stopped) return;
     stopped = true;
+    if (warming) {
+      clearTimeout(warming.timer);
+      warming.reject(Error("kernelUnavailable"));
+      warming = undefined;
+    }
+    warmupPromise = undefined;
     for (const p of deliveries.values()) p.unavailable();
     worker?.terminate();
   }
@@ -55,7 +62,15 @@ export function createKernelSessionV2Client(options: ClientOptions = {}) {
     if (!worker) {
       worker = makeWorker();
       worker.onmessage = ({ data }) => {
-        if (data?.kind === "warmup") { warmupResolve?.(); warmupResolve = undefined; return; }
+        if (data?.kind === "warmup") {
+          if (data.transportError !== undefined) loseTransport();
+          else if (warming) {
+            clearTimeout(warming.timer);
+            warming.resolve();
+            warming = undefined;
+          }
+          return;
+        }
         const pending = deliveries.get(data?.id);
         if (!pending) return;
         if (data.transportError !== undefined) pending.unavailable();
@@ -96,13 +111,14 @@ export function createKernelSessionV2Client(options: ClientOptions = {}) {
   }
 
   function warmup(): Promise<void> {
+    if (stopped) return Promise.reject(Error("kernelUnavailable"));
     if (native) return Promise.resolve();
     if (warmupPromise) return warmupPromise;
-    warmupPromise = new Promise<void>((resolve, reject) => {
-      warmupResolve = resolve;
-      try { webWorker().postMessage({ kind: "warmup" }); } catch (error) { warmupResolve = undefined; warmupPromise = undefined; reject(error); }
+    const pending = warmupPromise = new Promise<void>((resolve, reject) => {
+      warming = {resolve, reject, timer:setTimeout(loseTransport, options.timeoutMs ?? 30_000)};
     });
-    return warmupPromise;
+    try { webWorker().postMessage({ kind: "warmup" }); } catch { loseTransport(); }
+    return pending;
   }
 
   function send(input: string, signal?: AbortSignal): Promise<KernelSessionV2TransportReceipt> {

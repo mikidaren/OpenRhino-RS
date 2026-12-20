@@ -77,6 +77,8 @@ export interface RhinoGumballOptions {
   onDragStart?: (handle: RhinoGumballHandleInfo, ctrlOrAltDown: boolean, altDown: boolean) => void;
   onBeginSurfaceExtrude?: (axis: THREE.Vector3) => boolean;
   onPreview?: (handle: RhinoGumballHandleInfo) => void;
+  /** Optional host snap for pointer scaling. Numeric entry never passes here. */
+  mapPointerScale?: (factor:number, axisIndex:number, uniform:boolean)=>number;
   onCancel?: () => boolean;
   onCommit?: (result: RhinoGumballDragResult) => void;
   /**
@@ -1089,11 +1091,12 @@ export class RhinoGumball {
       this.opts.onPreview?.(drag.handle);
     } else if (kind === "scale") {
       const s = this._v1.copy(hit).sub(drag.startPos).dot(drag.axisWorld);
-      const factor = THREE.MathUtils.clamp(
+      const rawFactor = THREE.MathUtils.clamp(
         (drag.refLen + (s - drag.startParam)) / drag.refLen,
         0.01,
         100,
       );
+      const factor=this.opts.mapPointerScale?.(rawFactor,drag.handle.axisIndex,e.shiftKey)??rawFactor;
       if (e.shiftKey) {
         /* Shift-drag scales uniformly in 3D. */
         this.opts.pivot.scale.copy(drag.startScale).multiplyScalar(factor);

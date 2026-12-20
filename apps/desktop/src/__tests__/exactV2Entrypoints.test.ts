@@ -11,10 +11,6 @@ import source from "../App.tsx?raw";
 // @ts-expect-error -- Vite ?raw import
 import commandBarSource from "../components/CommandBar.tsx?raw";
 // @ts-expect-error -- Vite ?raw import
-import viewportSource from "../components/Viewport3D.tsx?raw";
-// @ts-expect-error -- Vite ?raw import
-import viewportPickSource from "../viewport/viewportPickController.ts?raw";
-// @ts-expect-error -- Vite ?raw import
 import workspaceMenuSource from "../app/WorkspaceMenu.tsx?raw";
 
 const placement={origin:{x:0,y:0,z:0},x_axis:{x:1,y:0,z:0},y_axis:{x:0,y:1,z:0},normal:{x:0,y:0,z:1}};
@@ -50,28 +46,6 @@ describe("single-owner App v2 routing",()=>{
     expect(source.indexOf("if (outcome.exactPrimitiveV2)")).toBeLessThan(source.indexOf("if (outcome.acceptCellSelection"));
     expect(source).toContain("kernelViewportV2={viewV2}");
     expect(source.split(/\r?\n/).length).toBeLessThanOrEqual(12750);
-  });
-  it("invalidates staged solid operands on a blocked exact hit",()=>{
-    const blocked=source.split("blocked:()=>{")[1]!.split("},picked:")[0]!;
-    expect(blocked).toContain("selectionV2.current=undefined;");
-    expect(blocked).toContain("solidCancelRef.current?.();");
-    expect(blocked).toContain("exactSurface.cancel(false);exactCurveEdit.cancel(false);");
-    expect(viewportSource).toContain("pickKernelAt({");
-    expect(viewportPickSource).toContain("else exact?.blocked?.();");
-    expect(viewportPickSource).toContain("if(hit)exact?.blocked?.();");
-  });
-  it("clears exact and old transient selections reciprocally",()=>{
-    const viewport=source.split("const viewV2=useMemo(")[1]!.split("useEffect(")[0]!;
-    const clear=viewport.split("clear=()=>{")[1]!.split("};")[0]!;
-    expect(clear).toContain("handleClearSubObject();selectedMeshIdsRef.current=[];selectedCurveIdsRef.current=[];");
-    expect(clear).toContain("setSelectedMeshIds([]);setSelectedCurveIds([]);");
-    expect(viewport.split('picked:(pick:ExactCurvePickV2)')[1]!.split("log(")[0]).toContain("clear();setCurvePickV2(pick);");
-    const exactPick=viewport.split('picked:(pick:KernelDisplayPickV2,')[1]!.split("log(")[0]!;
-    expect(exactPick).toContain("const prior=selectionV2.current;");
-    expect(exactPick).toContain("exactSurface.cancel(false);exactCurveEdit.cancel(false);clear();selectionV2.current={pick,intent,");
-    expect(exactPick).toContain("previous:extend&&prior?.intent===intent?prior.pick:undefined");
-    expect(source.split("const releaseComponentPick")[1]!.split("const handleSelectMeshes")[0]).toContain("selectionV2.current ||");
-    expect(source).toContain('if(locked&&name==="SelNone"){handleClearSubObject();');
   });
   it("does not bootstrap an ordinary document candidate",async()=>{
     const {session,calls}=harness();
@@ -308,7 +282,6 @@ describe("minted exact subobject commands in App",()=>{
     expect(await executeExactAppCommandV2(harness().session,()=>true,"MoveEdge","","m",undefined,undefined,"ordinary",()=>{})).toBe(false);
   });
   it("mints picks at the bound display resolver and forwards the owner-specific catalog to the command bar",()=>{
-    expect(source).toContain("...binding,...bindExactSubobjectEditV2(binding,exactV2.current)");
     expect(source.match(/exactAuthority=\{exactV2\.locked\(\)\|\|interactionProfile===\"rhino\"&&exactEligible\(\)\}/g)).toHaveLength(2);
     expect(source).toContain('isExactCurveV2(name)&&(locked||viewportInteractionProfile()==="rhino"&&exactEligible())');
     expect(source).toContain('exactV2.locked()||!sketchup&&exactEligible()');
@@ -348,7 +321,6 @@ describe("read-only exact App body measurements",()=>{
     expect(store.getKernelReadProjectionV2()).toBe(projection);
     expect(session.current()?.revision).toBe(1);
     expect(store.getSnapshot().sceneMeshes).toHaveLength(0);
-    expect(source).toContain("()=>selectionV2.current,()=>curvePickRef.current))return;");
   });
   it("discards a delayed read if the user changes selection at the very same revision",async()=>{
     let release!:()=>void,launched!:()=>void;

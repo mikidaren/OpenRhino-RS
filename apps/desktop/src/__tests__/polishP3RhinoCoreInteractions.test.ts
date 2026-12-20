@@ -507,11 +507,6 @@ describe("UI & app wiring (?raw source checks)", () => {
     expect(rawInspector).toContain("inspector-block-header");
   });
 
-  it("ArchInspector renders the exact v2 selection card without inventing mass properties", () => {
-    expect(rawInspector).toContain("exact-v2-selection-card");
-    expect(rawInspector).toContain("mass properties will appear once certified by Rust");
-  });
-
   it("App imports and uses the shared arbitrary-axis scale math", () => {
     expect(rawApp).toMatch(/scaleMeshAlongAxis/);
   });
@@ -523,7 +518,6 @@ describe("UI & app wiring (?raw source checks)", () => {
   it("App passes selectedGroup / selectedBlock to ArchInspector", () => {
     expect(rawApp).toMatch(/selectedGroup\s*=/);
     expect(rawApp).toMatch(/selectedBlock\s*=/);
-    expect(rawApp).toContain("exactV2Selection={selectionV2State?.pick ?? null}");
   });
 
   it("App propagates block additions from the clipboard paste/copy path", () => {

@@ -7,6 +7,7 @@ import {
 type Vector = Readonly<{x:number;y:number;z:number}>;
 type Viewport = Readonly<{
   view:KernelReadProjectionV2;
+  ownsBody?(pick:KernelDisplayPickV2):boolean;
   resolve(cache:KernelRenderCacheV2,kind:"face"|"edge",index:number):KernelDisplayPickV2|undefined;
 }>;
 type Selection = Readonly<{intent:"body"|"subObject";picks:readonly KernelDisplayPickV2[]}>;
@@ -115,6 +116,7 @@ export function bindExactSubobjectEditV2(
     }};
   }
   const owns=(pick:KernelDisplayPickV2)=>{
+    if (active() && viewport.ownsBody?.(pick)) return true;
     const proof=picked.get(pick),live=active();
     return !!proof&&!!live&&view.caches.includes(proof.cache)&&pick.bodyId===proof.cache.bodyId&&
       pick.documentId===live.documentId&&pick.revision===live.revision&&
