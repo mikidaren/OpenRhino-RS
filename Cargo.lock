@@ -3136,6 +3136,7 @@ dependencies = [
  "serde",
  "serde_json",
  "tomo-blueprint",
+ "tomo-cad",
  "tomo-geom",
  "tomo-nurbs",
  "tomo-subd",

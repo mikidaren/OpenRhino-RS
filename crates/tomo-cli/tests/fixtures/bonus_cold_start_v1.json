@@ -1,0 +1,11 @@
+{
+  "fixture": "tomo3d-bonus-cold-doorway/1",
+  "provenance": "Synthetic. Frozen Wave D generic extrusion + Boolean proof; no customer or downloaded CAD.",
+  "units": "metres",
+  "wall": {"id": "uniform-wall", "x": [0, 8], "y": [0, 0.25], "z_height": 4},
+  "tool": {"id": "through-cut", "x": [1, 2.5], "y": [-0.25, 0.75], "z_height": 2},
+  "expected": {"volume": 7.25, "area": 65, "centroid": [4.232758620689655, 0.125, 2.103448275862069]},
+  "checkpoint_in": "doorway-redo.checkpoint.json",
+  "redo_commands": "redo.commands.json",
+  "golden_step": {"ap214": "doorway-ap214.step", "ap242": "doorway-ap242.step"}
+}

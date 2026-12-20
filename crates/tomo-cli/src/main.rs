@@ -5,7 +5,11 @@
 //! script, or an MCP client.
 
 mod animate;
+mod exact_io;
+mod exact_cli;
+mod lint_v2;
 mod make2d;
+mod make2d_exact;
 mod mcp;
 mod render;
 mod scene;
@@ -29,6 +33,7 @@ fn main() -> ExitCode {
         return ExitCode::SUCCESS;
     }
     let is_mcp = matches!(args.first().map(String::as_str), Some("mcp"));
+    let is_lint = matches!(args.first().map(String::as_str), Some("lint"));
     match run(&args) {
         Ok(value) => {
             if !is_mcp {
@@ -43,7 +48,15 @@ fn main() -> ExitCode {
                     .unwrap_or_else(|_| format!("\"{}\"", value));
                 println!("{text}");
             }
-            ExitCode::SUCCESS
+            if is_lint {
+                match value.get("status").and_then(Value::as_str) {
+                    Some("verified") => ExitCode::SUCCESS,
+                    Some("unverified") => ExitCode::from(2),
+                    _ => ExitCode::FAILURE,
+                }
+            } else {
+                ExitCode::SUCCESS
+            }
         }
         Err(err) => {
             let payload = json!({ "ok": false, "error": err });
@@ -88,7 +101,12 @@ fn help_text() -> &'static str {
        tomo3d animate <input> --out <demo.gif> [--param key=start..end ...] [--orbit a0..a1] [--elevation 26] [--frames 24] [--fps 12] [--ping-pong] [--width 640] [--height 480] [--views perspective|4view] [--bg dark|light] [--save-keyframes <dir>] [--json]\n\
        tomo3d make2d <input> --out <out.svg|out.dxf> [--views 4view|top|front|right|perspective] [--hidden] [--width-mm 297] [--height-mm 210] [--param key=value ...] [--json]\n\
        tomo3d convert <input> <output> [--json]\n\
-       tomo3d mcp\n\
+       tomo3d render-exact <input> --out <new.png> [--input-format checkpoint|brep-v2|step-v2] [--views 4view|front|top|right|iso] [--chord-m metres]\n\
+       tomo3d make2d-exact <checkpoint> [--view top|front|right|isometric] [--body-id ID] [--select semantic] [--out NEW.svg|NEW.dxf]\n\
+       tomo3d kernel apply --commands <file> [--checkpoint-in <file>] --checkpoint-out <new-file>\n\
+       tomo3d kernel step <input> --out <new.step> [--schema ap214|ap242] [--body-id ID]\n\
+       tomo3d lint <input> [--input-format checkpoint|brep-v2|step-v2] [--tol-m metres] [--min-wall-m metres] [--require-closed] [--check-intersections]\n\
+       tomo3d mcp [--profile exact-cad]\n\
      \n\
      Geometry commands for `cmd` (chain with `;`):\n\
        Box w d h, Cylinder r h, Sphere r, Cone r h, Torus R r, Plane w d,\n\
@@ -132,14 +150,25 @@ pub(crate) fn run(args: &[String]) -> CliResult<Value> {
         })),
         "catalog" => run_catalog(rest),
         "eval" => run_eval(rest),
+        "kernel" if matches!(rest.first().map(String::as_str), Some("step")) => {
+            exact_cli::run_exact_step(&rest[1..])
+        }
+        "kernel" => scene::run_kernel(rest),
+        "lint" => exact_cli::run_lint(rest),
         "cmd" => run_cmd(rest),
         "inspect" => run_inspect(rest),
         "render" => run_render(rest),
+        "render-exact" => exact_cli::run_render(rest),
         "animate" => run_animate(rest),
         "make2d" => make2d::run_make2d(rest),
+        "make2d-exact" => make2d_exact::run_make2d_exact(rest, exact_io::load_checkpoint),
         "convert" => run_convert(rest),
         "mcp" => {
-            let requests = mcp::serve_stdio()?;
+            let requests = match rest {
+                [] => mcp::serve_stdio()?,
+                [flag, profile] if flag == "--profile" && profile == "exact-cad" => mcp::cad_batch::serve_stdio()?,
+                _ => return Err("usage: tomo3d mcp [--profile exact-cad]".into()),
+            };
             Ok(json!({
                 "ok": true,
                 "command": "mcp",
@@ -147,7 +176,7 @@ pub(crate) fn run(args: &[String]) -> CliResult<Value> {
             }))
         }
         other => Err(format!(
-            "unknown command '{other}'; expected help, catalog, eval, cmd, inspect, render, animate, convert or mcp"
+            "unknown command '{other}'; expected help, catalog, eval, cmd, inspect, render, render-exact, animate, make2d, make2d-exact, kernel, lint, convert or mcp"
         )),
     }
 }

@@ -1348,3 +1348,6 @@ mod tests {
         let _ = std::fs::remove_dir_all(&keyframes);
     }
 }
+
+/// Explicit isolated exact-CAD stdio profile.
+pub(crate) mod cad_batch;
