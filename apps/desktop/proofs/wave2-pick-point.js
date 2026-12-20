@@ -53,7 +53,15 @@
       }
       candidates.push({x,y,weight});
     };
-    if(kind==="edge"){
+    if(kind==="corner"){
+      // Two distinct authored edges meet here: that ambiguity must not mint a pick.
+      const endpoints=id=>edges.filter(e=>e.entityId===body&&e.id===id).flatMap(e=>e.p);
+      for(const a of endpoints(target[0]))for(const b of endpoints(target[1])){
+        if(Math.hypot(a[0]-b[0],a[1]-b[1])>.01||Math.abs(a[2]-b[2])>1e-6)continue;
+        for(const dx of [-1,0,1])for(const dy of [-1,0,1])
+          consider(a[0]+dx,a[1]+dy,a[2],Math.abs(dx)+Math.abs(dy));
+      }
+    } else if(kind==="edge"){
       for(const {entityId,id,p:[a,b]} of edges){
         if(entityId!==body||id!==target)continue;
         const dx=b[0]-a[0],dy=b[1]-a[1], len=Math.hypot(dx,dy);

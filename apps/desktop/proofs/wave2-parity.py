@@ -213,10 +213,10 @@ def output_cases(send):
     original=import_bytes(doc,source)
     assert [len(original[k]) for k in ("layers","materials","groups","definitions","instances")]==[2,1,1,1,2]
     def metadata(g):
-        return {k:g[k] for k in ("layers","materials","groups","definitions","instances","metresPerUnit")}
+        return {k:g[k] for k in ("layers","materials","groups","definitions","objects","instances","metresPerUnit","unitSystem","sourceOmissions","definitionViews")}
     for version in (7,8):
         data=export(1,"3dm",version=version)
-        assert data[:32].decode("ascii").startswith("3D Geometry File Format")
+        assert data[:32].decode("ascii").startswith("3D Geometry File Format") and data[:32].rstrip().endswith(str(10*version).encode("ascii"))
         cold=f"parity-cold-{version}"
         rpc(cold,"open")
         assert metadata(import_bytes(cold,data))==metadata(original)

@@ -22,7 +22,9 @@ MIME={"svg":"image/svg+xml","dxf":"application/dxf","3dm":"application/octet-str
 def main():
     parser=argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--only",nargs="+",choices=["boolean","fillet_edge_chain","variable_fillet_edge","shell_with_openings","split_heightfield_by_plane","3dm"],help="Optional focused model/export cases; the baseline Inspector and drafting are always exercised.")
-    selected=set(parser.parse_args().only or [])
+    parser.add_argument("--denied-corner",action=argparse.BooleanOptionalAction,default=True,help="Require a genuinely ambiguous two-edge corner to preserve the live chain draft.")
+    options=parser.parse_args()
+    selected=set(options.only or [])
     rows=[(json.loads(i),json.loads(o)) for i,o in parity["modeling_rows"]()]
     fixture={q["documentId"]:q["archive"] for q,_ in rows if q["op"]=="stage_open"}
     positive={q["command"]["type"]:(q["documentId"],q["command"]) for q,r in rows
@@ -154,6 +156,16 @@ def main():
                 for n,(body,mode,ident) in enumerate(targets(expected),1):
                     pick(doc,body,mode,ident,n)
                     expect(log.last).to_contain_text(f"({n})",timeout=4000)
+                    if kind=="fillet_edge_chain" and n==1 and options.denied_corner:
+                        seam=page.evaluate(SCREEN,[doc,body,"corner",expected["edges"]])
+                        assert seam,"No visible shared endpoint for the two distinct authored edges"
+                        page.keyboard.down("Control");page.keyboard.down("Shift")
+                        try: page.mouse.click(*seam)
+                        finally: page.keyboard.up("Shift");page.keyboard.up("Control")
+                        expect(log.last).to_contain_text("Previous picks kept")
+                        expect(log.last).to_contain_text("(1)")
+                        assert not page.evaluate("m=>proof.calls.slice(m).some(c=>c.request.op==='execute')",mark)
+                        print("PASS ambiguous physical seam: no edit, draft retained exactly one valid edge.",flush=True)
                 page.keyboard.press("Enter")
                 observed=cmd_reply(mark,kind)
                 assert observed["reply"]["ok"] and observed["reply"]["revision"]==2,observed["reply"]
