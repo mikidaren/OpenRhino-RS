@@ -262,3 +262,168 @@ fn cad_batch_exact_mcp_stops_large_frame_before_next_rpc() {
         "request frame exceeds budget"
     );
 }
+
+#[test]
+fn e3_cad_mcp_takeoff_exact_box_is_read_only_and_opt_in() {
+    let base = json!({"schema": SCHEMA,"edits":[
+        {"op":"box","id":"North","size_m":[4.,2.,3.]},
+        {"op":"move","body":"North","delta_m":[100.,1.,4.]}
+    ],"inspect":[{"entity":"North","mass_properties":true}]});
+    let mut query = base.clone();
+    query["takeoff"] = json!("require_complete");
+    let answers = run(
+        &[
+            init(),
+            initialized(),
+            tool_call(2, base),
+            tool_call(3, query.clone()),
+            tool_call(4, query),
+        ],
+        LIMITS,
+    );
+    assert!(structured(&answers[1]).get("takeoff").is_none());
+    let result = structured(&answers[2]);
+    assert_eq!(result, structured(&answers[3]));
+    assert_eq!(result["revision"], 2);
+    let report = &result["takeoff"];
+    assert_eq!(report["schema"], "tomo.takeoff/1");
+    assert_eq!(report["complete"], true);
+    let rows = report["rows"].as_array().unwrap();
+    assert_eq!(rows.len(), 1);
+    let r = &rows[0];
+    assert_eq!(r["entity_id"], "North");
+    assert_eq!(r["volume_m3"], 24.);
+    assert_eq!(r["surface_area_m2"]["value"], 52.);
+    assert_eq!(r["centroid_m"], json!([102., 2., 5.5]));
+    assert_eq!(
+        r["volume_m3"],
+        result["inspections"][0]["mass_properties"]["volume_m3"]
+    );
+    let mut without = result.clone();
+    without.as_object_mut().unwrap().remove("takeoff");
+    assert_eq!(
+        &without,
+        structured(&answers[1]),
+        "adding takeoff does not change edits, revision or ordinary outputs"
+    );
+}
+
+#[test]
+fn e3_cad_mcp_takeoff_rejects_invalid_modes_and_unbound_curtain_ids_atomically() {
+    let schema = &tool_descriptor()["inputSchema"];
+    assert_eq!(
+        schema["dependentRequired"]["takeoff_format"],
+        json!(["takeoff"])
+    );
+    assert_eq!(schema["dependentRequired"]["curtain"], json!(["takeoff"]));
+    assert_eq!(schema["properties"]["curtain"]["maxItems"], MAX_INSPECT);
+    let mut q = batch("roof");
+    for invalid in [
+        Value::Null,
+        json!(true),
+        json!({"path":"roof.tomo"}),
+        json!("estimate"),
+    ] {
+        q["takeoff"] = invalid;
+        assert!(Batch::parse(q.clone()).is_err());
+    }
+    q["takeoff"] = json!("report");
+    for invalid in [Value::Null, json!({"csv": null}), json!("svg")] {
+        q["takeoff_format"] = invalid;
+        assert!(Batch::parse(q.clone()).is_err());
+    }
+    q.as_object_mut().unwrap().remove("takeoff_format");
+    for invalid in [
+        json!(["roof", "roof"]),
+        json!(["../roof"]),
+        json!([3]),
+        json!(null),
+        json!(vec!["roof"; MAX_INSPECT + 1]),
+    ] {
+        q["curtain"] = invalid;
+        assert!(Batch::parse(q.clone()).is_err());
+    }
+    q["curtain"] = json!(["missing"]);
+    let failed = run(&[init(), initialized(), tool_call(2, q.clone())], LIMITS);
+    assert_eq!(failed[1]["result"]["isError"], true);
+    assert_eq!(
+        structured(&failed[1]),
+        &json!({"schema":SCHEMA,"status":"error","error":{
+            "stage":"takeoff","index": null,"code":"missing_entity"
+        }})
+    );
+    q.as_object_mut().unwrap().remove("takeoff");
+    assert!(Batch::parse(q).is_err());
+}
+
+#[test]
+fn e3_cad_mcp_takeoff_does_not_count_an_entire_solid_as_curtain() {
+    let mut ordinary = batch("building");
+    ordinary["curtain"] = json!(["building"]);
+    ordinary["takeoff"] = json!("report");
+    let mut strict = ordinary.clone();
+    strict["takeoff"] = json!("require_complete");
+    let answers = run(
+        &[
+            init(),
+            initialized(),
+            tool_call(2, ordinary),
+            tool_call(3, strict),
+        ],
+        LIMITS,
+    );
+    let measured = &structured(&answers[1])["takeoff"];
+    assert_eq!(measured["complete"], false);
+    let row = &measured["rows"][0];
+    assert_eq!(row["volume_m3"], 24.);
+    assert_eq!(row["surface_area_m2"]["value"], 52.);
+    assert!(row["curtain_area_m2"]["value"].is_null());
+    assert!(row["issues"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .any(|s| s["code"] == "curtain_area_unavailable"));
+    assert_eq!(answers[2]["result"]["isError"], true);
+    assert_eq!(
+        structured(&answers[2]),
+        &json!({"schema":SCHEMA,"status":"error","error":{
+            "stage":"takeoff","index":null,"code":"incomplete_quantities"
+        }})
+    );
+}
+
+#[test]
+fn e3_cad_mcp_takeoff_inline_csv_shares_asset_budget_with_step() {
+    let mut q = batch("beam");
+    q["takeoff"] = json!("report");
+    q["takeoff_format"] = json!("csv");
+    let messages = [init(), initialized(), tool_call(2, q)];
+    let responses = run(&messages, LIMITS);
+    let output = structured(&responses[1]);
+    assert_eq!(output["status"], "ok");
+    let asset = &output["takeoff"];
+    assert_eq!(asset["media_type"], "text/csv");
+    assert_eq!(asset["complete"], true);
+    let csv = asset["text"].as_str().unwrap();
+    assert!(csv.starts_with("record_kind,entity_id,") && csv.contains("\r\nentity,beam,"));
+    assert_eq!(asset["byte_count"].as_u64(), Some(csv.len() as u64));
+    let used = output["exports"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|s| s["byte_count"].as_u64().unwrap() as usize)
+        .sum::<usize>();
+    let denied = run(
+        &messages,
+        Limits {
+            asset_bytes: used + csv.len() - 1,
+            ..LIMITS
+        },
+    );
+    assert_eq!(
+        structured(&denied[1]),
+        &json!({"schema":SCHEMA,"status":"error","error":{
+            "stage":"takeoff","index":null,"code":"asset_budget"
+        }})
+    );
+}

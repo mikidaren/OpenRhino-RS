@@ -1,0 +1,1334 @@
+{
+  "schema": "tomo.bench.architecture/1",
+  "cases": [
+    {
+      "id": "perforated-curtain-panel",
+      "title": "Perforated curtain panel and developed sheet area",
+      "kind": "architecture",
+      "status": "supported",
+      "steps": [
+        {
+          "entry": "cli",
+          "args": [
+            "lint",
+            "{fixture}/panel.checkpoint.json",
+            "--require-closed"
+          ],
+          "expected": {
+            "exit_code": 0,
+            "json": {
+              "schema": "tomo.brep-lint/1",
+              "status": "verified",
+              "bodies.0.watertight": true,
+              "bodies.0.shells.0.free_edges": [],
+              "bodies.0.shells.0.euler_characteristic": -2
+            },
+            "approx": {
+              "bodies.0.measurement.volume_m3": {
+                "value": 7.5,
+                "tolerance": 1e-09
+              },
+              "bodies.0.measurement.area_m2": {
+                "value": 68.0,
+                "tolerance": 1e-09
+              }
+            }
+          }
+        },
+        {
+          "entry": "cli",
+          "args": [
+            "kernel",
+            "apply",
+            "--commands",
+            "{fixture}/curtain-open-sheet.commands.json",
+            "--checkpoint-out",
+            "{out}/open-sheet.checkpoint.json"
+          ],
+          "expected": {
+            "exit_code": 0,
+            "json": {
+              "ok": true,
+              "command": "kernel apply",
+              "body_count": 1
+            },
+            "files": [
+              "open-sheet.checkpoint.json"
+            ]
+          }
+        },
+        {
+          "entry": "cli",
+          "args": [
+            "takeoff",
+            "{out}/open-sheet.checkpoint.json",
+            "--curtain-entity-id",
+            "affine two diagonal cutouts",
+            "--area-error-m2",
+            "0.000001"
+          ],
+          "expected": {
+            "exit_code": 0,
+            "json": {
+              "schema": "tomo.takeoff/1",
+              "complete": true,
+              "rows.0.is_solid": false,
+              "rows.0.volume_m3": null,
+              "rows.0.curtain_area_m2.method": "certified_interval"
+            },
+            "intervals": [
+              {
+                "lower": "rows.0.curtain_area_m2.lower",
+                "upper": "rows.0.curtain_area_m2.upper",
+                "contains": 45.1875,
+                "max_width": 1e-06
+              }
+            ]
+          }
+        },
+        {
+          "entry": "cli",
+          "args": [
+            "takeoff",
+            "{out}/open-sheet.checkpoint.json",
+            "--curtain-entity-id",
+            "affine two diagonal cutouts",
+            "--area-error-m2",
+            "0.000001",
+            "--out",
+            "{out}/open-sheet-takeoff.csv"
+          ],
+          "expected": {
+            "exit_code": 0,
+            "json": {
+              "ok": true,
+              "command": "takeoff",
+              "complete": true,
+              "format": "csv",
+              "entities": 1,
+              "groups": 1
+            },
+            "files": [
+              "open-sheet-takeoff.csv"
+            ]
+          }
+        },
+        {
+          "entry": "witness",
+          "args": [
+            "takeoff-csv",
+            "{out}/open-sheet-takeoff.csv"
+          ],
+          "expected": {
+            "exit_code": 0,
+            "json": {
+              "schema": "tomo.takeoff/1",
+              "complete": true,
+              "rows.0.entity_id": "affine two diagonal cutouts",
+              "rows.0.volume_m3": null
+            },
+            "intervals": [
+              {
+                "lower": "rows.0.curtain_lower_m2",
+                "upper": "rows.0.curtain_upper_m2",
+                "contains": 45.1875,
+                "max_width": 1e-06
+              }
+            ]
+          }
+        }
+      ],
+      "notes": "Solid and open-sheet stock are distinct. The open face has developed area but no solid volume or watertightness requirement.",
+      "oracle": "8×4×0.25 solid minus two 1×1 through holes: V=7.5 m³, A=68 m², χ=−2. Authored affine open sheet with two independently outlined cutouts: net area 45.1875 m²."
+    },
+    {
+      "id": "arched-exhibition-roof",
+      "title": "Closed bowed exhibition roof with rational NURBS patch",
+      "kind": "architecture",
+      "status": "supported",
+      "steps": [
+        {
+          "entry": "cli",
+          "args": [
+            "lint",
+            "{fixture}/roof-bounded-rational-ap214.step",
+            "--input-format",
+            "step-v2",
+            "--require-closed"
+          ],
+          "expected": {
+            "exit_code": 0,
+            "json": {
+              "schema": "tomo.brep-lint/1",
+              "status": "verified",
+              "bodies.0.watertight": true,
+              "bodies.0.shells.0.free_edges": [],
+              "bodies.0.shells.0.euler_characteristic": 2
+            }
+          }
+        },
+        {
+          "entry": "cli",
+          "args": [
+            "kernel",
+            "apply",
+            "--commands",
+            "{fixture}/roof-bounded-rational.commands.json",
+            "--checkpoint-out",
+            "{out}/roof.checkpoint.json"
+          ],
+          "expected": {
+            "exit_code": 0,
+            "json": {
+              "ok": true,
+              "command": "kernel apply",
+              "body_count": 1
+            },
+            "files": [
+              "roof.checkpoint.json"
+            ]
+          }
+        },
+        {
+          "entry": "cli",
+          "args": [
+            "takeoff",
+            "{out}/roof.checkpoint.json",
+            "--area-error-m2",
+            "0.025"
+          ],
+          "expected": {
+            "exit_code": 0,
+            "json": {
+              "schema": "tomo.takeoff/1",
+              "complete": true,
+              "rows.0.is_solid": true,
+              "rows.0.surface_area_m2.method": "certified_interval"
+            },
+            "approx": {
+              "rows.0.volume_m3": {
+                "value": 74.58396315308225,
+                "tolerance": 2e-09
+              }
+            },
+            "intervals": [
+              {
+                "lower": "rows.0.surface_area_m2.lower",
+                "upper": "rows.0.surface_area_m2.upper",
+                "contains": 108.18104031232107,
+                "max_width": 0.025
+              }
+            ]
+          }
+        },
+        {
+          "entry": "cli",
+          "args": [
+            "kernel",
+            "step",
+            "{out}/roof.checkpoint.json",
+            "--schema",
+            "ap242",
+            "--out",
+            "{out}/roof-ap242.step"
+          ],
+          "expected": {
+            "exit_code": 0,
+            "json": {
+              "ok": true,
+              "command": "kernel step",
+              "schema": "ap242"
+            },
+            "files": [
+              "roof-ap242.step"
+            ]
+          }
+        },
+        {
+          "entry": "witness",
+          "args": [
+            "step-solid",
+            "{out}/roof-ap242.step"
+          ],
+          "expected": {
+            "exit_code": 0,
+            "json": {
+              "solid_count": 1,
+              "surface_types.RATIONAL_B_SPLINE_SURFACE": 1
+            }
+          }
+        }
+      ],
+      "notes": "Existing bounded rational roof profile only; no arbitrary roof manufacture or scalar curved-area estimate. STEP structure check is not an independent CAD readback.",
+      "oracle": "6×4 footprint, z=3 eaves, w=1.5 centre weight. Standard test source stores independent volume and true area reference; the latter must be enclosed by a ≤0.025 m² interval."
+    },
+    {
+      "id": "continuous-twisted-tower",
+      "title": "Continuous twisted tower",
+      "kind": "architecture",
+      "status": "blocked_prerequisite",
+      "steps": [],
+      "notes": "No exact user-facing closed twist loft was verified. Stacked or faceted floors are not substituted. Not counted as a pass or timed.",
+      "oracle": "Future fixture must specify a closed continuous skin and independently known sections/volume before measuring."
+    },
+    {
+      "id": "floor-open-doorway",
+      "title": "Floor-open doorway through an exact composite wall",
+      "kind": "architecture",
+      "status": "supported",
+      "steps": [
+        {
+          "entry": "cli",
+          "args": [
+            "kernel",
+            "apply",
+            "--commands",
+            "{fixture}/doorway.commands.json",
+            "--checkpoint-in",
+            "{fixture}/doorway-start.checkpoint.json",
+            "--checkpoint-out",
+            "{out}/doorway.checkpoint.json"
+          ],
+          "expected": {
+            "exit_code": 0,
+            "json": {
+              "ok": true,
+              "command": "kernel apply",
+              "body_count": 1
+            },
+            "files": [
+              "doorway.checkpoint.json"
+            ]
+          }
+        },
+        {
+          "entry": "cli",
+          "args": [
+            "lint",
+            "{out}/doorway.checkpoint.json",
+            "--require-closed"
+          ],
+          "expected": {
+            "exit_code": 0,
+            "json": {
+              "schema": "tomo.brep-lint/1",
+              "status": "verified",
+              "bodies.0.watertight": true,
+              "bodies.0.shells.0.free_edges": [],
+              "bodies.0.shells.0.euler_characteristic": 2
+            },
+            "approx": {
+              "bodies.0.measurement.volume_m3": {
+                "value": 23.0,
+                "tolerance": 1e-09
+              },
+              "bodies.0.measurement.area_m2": {
+                "value": 76.0,
+                "tolerance": 1e-09
+              },
+              "bodies.0.measurement.centroid_m.0": {
+                "value": 4.195652173913044,
+                "tolerance": 1e-09
+              },
+              "bodies.0.measurement.centroid_m.1": {
+                "value": 0.5,
+                "tolerance": 1e-09
+              },
+              "bodies.0.measurement.centroid_m.2": {
+                "value": 2.1956521739130435,
+                "tolerance": 1e-09
+              }
+            }
+          }
+        },
+        {
+          "entry": "cli",
+          "args": [
+            "takeoff",
+            "{out}/doorway.checkpoint.json",
+            "--require-complete"
+          ],
+          "expected": {
+            "exit_code": 0,
+            "json": {
+              "schema": "tomo.takeoff/1",
+              "complete": true,
+              "rows.0.volume_m3": 23.0,
+              "rows.0.surface_area_m2.value": 76.0
+            }
+          }
+        },
+        {
+          "entry": "cli",
+          "args": [
+            "takeoff",
+            "{out}/doorway.checkpoint.json",
+            "--require-complete",
+            "--out",
+            "{out}/doorway-takeoff.json"
+          ],
+          "expected": {
+            "exit_code": 0,
+            "json": {
+              "ok": true,
+              "command": "takeoff",
+              "complete": true,
+              "format": "json",
+              "entities": 1,
+              "groups": 1
+            },
+            "files": [
+              "doorway-takeoff.json"
+            ]
+          }
+        },
+        {
+          "entry": "cli",
+          "args": [
+            "kernel",
+            "step",
+            "{out}/doorway.checkpoint.json",
+            "--schema",
+            "ap214",
+            "--out",
+            "{out}/doorway-ap214.step"
+          ],
+          "expected": {
+            "exit_code": 0,
+            "json": {
+              "ok": true,
+              "command": "kernel step",
+              "schema": "ap214"
+            },
+            "files": [
+              "doorway-ap214.step"
+            ]
+          }
+        },
+        {
+          "entry": "witness",
+          "args": [
+            "step-solid",
+            "{out}/doorway-ap214.step"
+          ],
+          "expected": {
+            "exit_code": 0,
+            "json": {
+              "solid_count": 1
+            }
+          }
+        }
+      ],
+      "notes": "Generic Boolean; the floor-touching cutter removes the sill and does not create a sealed hole.",
+      "oracle": "8×1×4 m stock minus a 3×1×3 m opening: V=23 m³, A=76 m², one closed genus-zero shell."
+    },
+    {
+      "id": "variable-radius-fillet",
+      "title": "Variable-radius rounded beam edge",
+      "kind": "industrial",
+      "status": "supported",
+      "steps": [
+        {
+          "entry": "cli",
+          "args": [
+            "kernel",
+            "apply",
+            "--commands",
+            "{fixture}/variable-fillet.commands.json",
+            "--checkpoint-in",
+            "{fixture}/variable-fillet-start.checkpoint.json",
+            "--checkpoint-out",
+            "{out}/variable-fillet.checkpoint.json"
+          ],
+          "expected": {
+            "exit_code": 0,
+            "json": {
+              "ok": true,
+              "command": "kernel apply",
+              "body_count": 1
+            },
+            "files": [
+              "variable-fillet.checkpoint.json"
+            ]
+          }
+        },
+        {
+          "entry": "cli",
+          "args": [
+            "lint",
+            "{out}/variable-fillet.checkpoint.json",
+            "--require-closed"
+          ],
+          "expected": {
+            "exit_code": 0,
+            "json": {
+              "schema": "tomo.brep-lint/1",
+              "status": "verified",
+              "bodies.0.watertight": true,
+              "bodies.0.shells.0.free_edges": [],
+              "bodies.0.shells.0.euler_characteristic": 2,
+              "bodies.0.shells.0.vertex_count": 10,
+              "bodies.0.shells.0.edge_count": 15
+            }
+          }
+        },
+        {
+          "entry": "cli",
+          "args": [
+            "takeoff",
+            "{out}/variable-fillet.checkpoint.json"
+          ],
+          "expected": {
+            "exit_code": 2,
+            "json": {
+              "schema": "tomo.takeoff/1",
+              "complete": false,
+              "rows.0.is_solid": true,
+              "rows.0.surface_area_m2.method": "unavailable"
+            },
+            "approx": {
+              "rows.0.volume_m3": {
+                "value": 23.749631190630357,
+                "tolerance": 2e-09
+              }
+            }
+          }
+        },
+        {
+          "entry": "cli",
+          "args": [
+            "kernel",
+            "step",
+            "{out}/variable-fillet.checkpoint.json",
+            "--schema",
+            "ap242",
+            "--out",
+            "{out}/variable-fillet-ap242.step"
+          ],
+          "expected": {
+            "exit_code": 0,
+            "json": {
+              "ok": true,
+              "command": "kernel step",
+              "schema": "ap242"
+            },
+            "files": [
+              "variable-fillet-ap242.step"
+            ]
+          }
+        },
+        {
+          "entry": "witness",
+          "args": [
+            "step-solid",
+            "{out}/variable-fillet-ap242.step"
+          ],
+          "expected": {
+            "exit_code": 0,
+            "json": {
+              "solid_count": 1,
+              "surface_types.RATIONAL_B_SPLINE_SURFACE": 1
+            }
+          }
+        }
+      ],
+      "notes": "Radius varies in normal sections. No scalar area fallback; expected incomplete takeoff is a typed outcome, not a complete estimate.",
+      "oracle": "4×3×2 m stock, r(z)=0.5+0.25z. Removed area per section=(1−π/4)r²; the volume is 24−(7/6)(1−π/4). Ten vertices and 15 edges."
+    },
+    {
+      "id": "radial-wall-opening",
+      "title": "Radial opening in a curved gallery wall",
+      "kind": "architecture",
+      "status": "supported",
+      "steps": [
+        {
+          "entry": "cli",
+          "args": [
+            "kernel",
+            "apply",
+            "--commands",
+            "{fixture}/curved-wall.commands.json",
+            "--checkpoint-in",
+            "{fixture}/curved-wall-start.checkpoint.json",
+            "--checkpoint-out",
+            "{out}/curved-wall.checkpoint.json"
+          ],
+          "expected": {
+            "exit_code": 0,
+            "json": {
+              "ok": true,
+              "command": "kernel apply",
+              "body_count": 1
+            },
+            "files": [
+              "curved-wall.checkpoint.json"
+            ]
+          }
+        },
+        {
+          "entry": "cli",
+          "args": [
+            "lint",
+            "{out}/curved-wall.checkpoint.json",
+            "--require-closed"
+          ],
+          "expected": {
+            "exit_code": 0,
+            "json": {
+              "schema": "tomo.brep-lint/1",
+              "status": "verified",
+              "bodies.0.watertight": true,
+              "bodies.0.shells.0.free_edges": [],
+              "bodies.0.shells.0.euler_characteristic": 0
+            },
+            "approx": {
+              "bodies.0.measurement.volume_m3": {
+                "value": 47.548667764616276,
+                "tolerance": 1e-09
+              },
+              "bodies.0.measurement.area_m2": {
+                "value": 137.73450247038662,
+                "tolerance": 1e-09
+              }
+            }
+          }
+        },
+        {
+          "entry": "cli",
+          "args": [
+            "takeoff",
+            "{out}/curved-wall.checkpoint.json"
+          ],
+          "expected": {
+            "exit_code": 0,
+            "json": {
+              "schema": "tomo.takeoff/1",
+              "complete": true,
+              "rows.0.is_solid": true
+            },
+            "approx": {
+              "rows.0.volume_m3": {
+                "value": 47.548667764616276,
+                "tolerance": 1e-09
+              },
+              "rows.0.surface_area_m2.value": {
+                "value": 137.73450247038662,
+                "tolerance": 1e-09
+              }
+            }
+          }
+        }
+      ],
+      "notes": "Exact angular aperture in a single bounded coaxial wall, not general mixed-cylinder/NURBS closed Boolean.",
+      "oracle": "Quarter annulus between 4 and 5 m radii, height 8 m. Sector aperture Δθ=0.5 over height 4 m removes 9 m³; four exact reveal surfaces leave χ=0."
+    },
+    {
+      "id": "survey-thin-panel",
+      "title": "Survey-scale thin stock and minimum-width ruling",
+      "kind": "industrial",
+      "status": "supported",
+      "steps": [
+        {
+          "entry": "cli",
+          "args": [
+            "kernel",
+            "apply",
+            "--commands",
+            "{fixture}/survey-panel.commands.json",
+            "--checkpoint-out",
+            "{out}/survey-panel.checkpoint.json"
+          ],
+          "expected": {
+            "exit_code": 0,
+            "json": {
+              "ok": true,
+              "command": "kernel apply",
+              "body_count": 1
+            },
+            "files": [
+              "survey-panel.checkpoint.json"
+            ]
+          }
+        },
+        {
+          "entry": "cli",
+          "args": [
+            "lint",
+            "{out}/survey-panel.checkpoint.json",
+            "--require-closed",
+            "--min-wall-m",
+            "0.005"
+          ],
+          "expected": {
+            "exit_code": 0,
+            "json": {
+              "schema": "tomo.brep-lint/1",
+              "status": "verified",
+              "bodies.0.watertight": true,
+              "bodies.0.shells.0.free_edges": [],
+              "bodies.0.shells.0.euler_characteristic": 2,
+              "bodies.0.thickness.status": "verified",
+              "bodies.0.measurement.min_m": [
+                100000000,
+                -100000000,
+                100000000
+              ],
+              "bodies.0.measurement.max_m": [
+                100000002,
+                -99999999,
+                100000000.0078125
+              ]
+            },
+            "approx": {
+              "bodies.0.measurement.volume_m3": {
+                "value": 0.015625,
+                "tolerance": 1e-09
+              },
+              "bodies.0.measurement.area_m2": {
+                "value": 4.046875,
+                "tolerance": 1e-09
+              }
+            }
+          }
+        },
+        {
+          "entry": "cli",
+          "args": [
+            "lint",
+            "{out}/survey-panel.checkpoint.json",
+            "--require-closed",
+            "--min-wall-m",
+            "0.01"
+          ],
+          "expected": {
+            "exit_code": 1,
+            "json": {
+              "schema": "tomo.brep-lint/1",
+              "status": "invalid",
+              "bodies.0.thickness.status": "invalid",
+              "bodies.0.watertight": true
+            }
+          }
+        }
+      ],
+      "notes": "A deliberate thickness failure after a watertightness pass checks that the two metrics stay distinct.",
+      "oracle": "2×1×1/128 m at (+1e8,−1e8,+1e8) m. Exact dyadic extents; V=1/64 m³, 5 mm minimum passes, 10 mm minimum fails."
+    },
+    {
+      "id": "native-3dm-document",
+      "title": "Native 3DM import and cold document checkpoint",
+      "kind": "exchange",
+      "status": "supported",
+      "steps": [
+        {
+          "entry": "cli",
+          "args": [
+            "kernel",
+            "apply",
+            "--commands",
+            "{fixture}/native3dm.commands.json",
+            "--checkpoint-out",
+            "{out}/document.checkpoint.json"
+          ],
+          "expected": {
+            "exit_code": 0,
+            "json": {
+              "ok": true,
+              "command": "kernel apply"
+            },
+            "files": [
+              "document.checkpoint.json"
+            ]
+          }
+        },
+        {
+          "entry": "witness",
+          "args": [
+            "checkpoint-native3dm",
+            "{out}/document.checkpoint.json"
+          ],
+          "expected": {
+            "exit_code": 0,
+            "json": {
+              "schema": "tomo.session-history/4",
+              "edit_count": 1,
+              "layers": 2,
+              "materials": 1,
+              "groups": 1,
+              "definitions": 1,
+              "objects": 5,
+              "instances": 2,
+              "metres_per_unit": 0.001
+            }
+          }
+        },
+        {
+          "entry": "cli",
+          "args": [
+            "takeoff",
+            "{out}/document.checkpoint.json",
+            "--entity-id",
+            "8bc710d2f5fe4c93bb89cfbcfe1c3b30",
+            "--require-complete"
+          ],
+          "expected": {
+            "exit_code": 0,
+            "json": {
+              "schema": "tomo.takeoff/1",
+              "complete": true,
+              "rows.0.entity_id": "8bc710d2f5fe4c93bb89cfbcfe1c3b30",
+              "rows.0.layer_id": "49c01664-9be8-5047-9c31-b643e7f04da6",
+              "rows.0.layer_name": "Envelope",
+              "rows.0.material_id": "ac5bd8d8-b6be-8341-b4d3-83f7e01b8871",
+              "rows.0.material_name": "Facade brick",
+              "rows.0.is_solid": true,
+              "rows.0.volume_m3": 18.0,
+              "rows.0.surface_area_m2.value": 66.0,
+              "groups.0.layer_id": "49c01664-9be8-5047-9c31-b643e7f04da6",
+              "groups.0.layer_name": "Envelope",
+              "groups.0.material_id": "ac5bd8d8-b6be-8341-b4d3-83f7e01b8871",
+              "groups.0.material_name": "Facade brick",
+              "groups.0.body_count": 1,
+              "groups.0.solid_count": 1,
+              "groups.0.measured_solid_count": 1,
+              "groups.0.volume_m3": 18.0,
+              "groups.0.surface_area_analytic_m2": 66.0,
+              "groups.0.complete": true
+            }
+          }
+        },
+        {
+          "entry": "cli",
+          "args": [
+            "takeoff",
+            "{out}/document.checkpoint.json"
+          ],
+          "expected": {
+            "exit_code": 2,
+            "json": {
+              "schema": "tomo.takeoff/1",
+              "complete": false,
+              "rows.0.entity_id": "705f0d8605af4c1381ff59f003a609e3",
+              "rows.0.volume_m3": 60.0,
+              "rows.1.entity_id": "805674aa4b5b421aa879ad2d8eb488a3",
+              "rows.1.volume_m3": null,
+              "rows.2.entity_id": "8bc710d2f5fe4c93bb89cfbcfe1c3b30",
+              "rows.2.volume_m3": 18.0,
+              "groups.0.layer_id": "49c01664-9be8-5047-9c31-b643e7f04da6",
+              "groups.0.layer_name": "Envelope",
+              "groups.0.material_id": "ac5bd8d8-b6be-8341-b4d3-83f7e01b8871",
+              "groups.0.material_name": "Facade brick",
+              "groups.0.body_count": 2,
+              "groups.0.solid_count": 2,
+              "groups.0.measured_solid_count": 2,
+              "groups.0.volume_m3": 78.0,
+              "groups.0.surface_area_analytic_m2": 160.0,
+              "groups.0.complete": false,
+              "groups.1.layer_id": "d8cfa369-0c1f-5f43-80a6-7132eb00468e",
+              "groups.1.layer_name": "Glazing",
+              "groups.1.material_id": "ac5bd8d8-b6be-8341-b4d3-83f7e01b8871",
+              "groups.1.material_name": "Facade brick",
+              "groups.1.body_count": 1,
+              "groups.1.solid_count": 0,
+              "groups.1.measured_solid_count": 0,
+              "groups.1.volume_m3": null,
+              "groups.1.complete": false,
+              "notes.0.code": "unresolved_block_instance",
+              "notes.1.code": "unresolved_block_instance",
+              "notes.2.code": "upstream_source_omissions",
+              "notes.3.code": "definition_templates_not_counted",
+              "notes.4.code": "curves_not_measured"
+            }
+          }
+        }
+      ],
+      "notes": "Measures native .3dm import into a cold exact checkpoint, then a selected authored material/layer takeoff and an explicitly partial whole-document takeoff. The two unresolved static instances are excluded, not flattened or counted as model geometry. Native .3dm export/round-trip is not timed or claimed.",
+      "oracle": "Public Rhino millimetre fixture: model-space Perforated slab 18 m³ / 66 m² on Envelope / Facade brick. The only other measured solid there is the authored 3×4×5 m volume (60 m³ / 94 m²). Known subtotal 78 m³ / 160 m² excludes the definition template and both unresolved occurrences; the open Glazing sheet does not have solid volume."
+    },
+    {
+      "id": "native-skp-exact-roundtrip",
+      "title": "Native SKP exact geometry round-trip",
+      "kind": "exchange",
+      "status": "blocked_prerequisite",
+      "steps": [],
+      "notes": "Exact SKP import/promotion is not the legacy SKP mesh writer. No exact end-to-end CLI round-trip was verified; do not substitute mesh or mark this as passed.",
+      "oracle": "Future licensed fixture, exact native export, second reader, occurrence IDs/transforms and body dimensions must be validated."
+    },
+    {
+      "id": "dual-step-analytic-cylinder",
+      "title": "Dual STEP analytic cylinder and one-call exact MCP",
+      "kind": "exchange",
+      "status": "supported",
+      "steps": [
+        {
+          "entry": "cli",
+          "args": [
+            "kernel",
+            "apply",
+            "--commands",
+            "{fixture}/cylinder.commands.json",
+            "--checkpoint-out",
+            "{out}/cylinder.checkpoint.json"
+          ],
+          "expected": {
+            "exit_code": 0,
+            "json": {
+              "ok": true,
+              "command": "kernel apply",
+              "body_count": 1
+            },
+            "files": [
+              "cylinder.checkpoint.json"
+            ]
+          }
+        },
+        {
+          "entry": "cli",
+          "args": [
+            "lint",
+            "{out}/cylinder.checkpoint.json",
+            "--require-closed"
+          ],
+          "expected": {
+            "exit_code": 0,
+            "json": {
+              "schema": "tomo.brep-lint/1",
+              "status": "verified",
+              "bodies.0.watertight": true,
+              "bodies.0.shells.0.free_edges": [],
+              "bodies.0.shells.0.euler_characteristic": 2
+            },
+            "approx": {
+              "bodies.0.measurement.volume_m3": {
+                "value": 6.283185307179586,
+                "tolerance": 1e-09
+              },
+              "bodies.0.measurement.area_m2": {
+                "value": 18.84955592153876,
+                "tolerance": 1e-09
+              }
+            }
+          }
+        },
+        {
+          "entry": "cli",
+          "args": [
+            "kernel",
+            "step",
+            "{out}/cylinder.checkpoint.json",
+            "--schema",
+            "ap214",
+            "--out",
+            "{out}/cylinder-ap214.step",
+            "--body-id",
+            "e3-cylinder"
+          ],
+          "expected": {
+            "exit_code": 0,
+            "json": {
+              "ok": true,
+              "command": "kernel step",
+              "schema": "ap214",
+              "body_id": "e3-cylinder"
+            },
+            "files": [
+              "cylinder-ap214.step"
+            ]
+          }
+        },
+        {
+          "entry": "witness",
+          "args": [
+            "step-solid",
+            "{out}/cylinder-ap214.step"
+          ],
+          "expected": {
+            "exit_code": 0,
+            "json": {
+              "solid_count": 1,
+              "surface_types.CYLINDRICAL_SURFACE": 1
+            }
+          }
+        },
+        {
+          "entry": "cli",
+          "args": [
+            "kernel",
+            "step",
+            "{out}/cylinder.checkpoint.json",
+            "--schema",
+            "ap242",
+            "--out",
+            "{out}/cylinder-ap242.step",
+            "--body-id",
+            "e3-cylinder"
+          ],
+          "expected": {
+            "exit_code": 0,
+            "json": {
+              "ok": true,
+              "command": "kernel step",
+              "schema": "ap242",
+              "body_id": "e3-cylinder"
+            },
+            "files": [
+              "cylinder-ap242.step"
+            ]
+          }
+        },
+        {
+          "entry": "witness",
+          "args": [
+            "step-solid",
+            "{out}/cylinder-ap242.step"
+          ],
+          "expected": {
+            "exit_code": 0,
+            "json": {
+              "solid_count": 1,
+              "surface_types.CYLINDRICAL_SURFACE": 1
+            }
+          }
+        },
+        {
+          "entry": "cli",
+          "args": [
+            "lint",
+            "{out}/cylinder-ap242.step",
+            "--input-format",
+            "step-v2",
+            "--require-closed"
+          ],
+          "expected": {
+            "exit_code": 0,
+            "json": {
+              "schema": "tomo.brep-lint/1",
+              "status": "verified",
+              "bodies.0.watertight": true,
+              "bodies.0.shells.0.free_edges": [],
+              "bodies.0.shells.0.euler_characteristic": 2
+            },
+            "approx": {
+              "bodies.0.measurement.volume_m3": {
+                "value": 6.283185307179586,
+                "tolerance": 1e-09
+              },
+              "bodies.0.measurement.area_m2": {
+                "value": 18.84955592153876,
+                "tolerance": 1e-09
+              }
+            }
+          }
+        },
+        {
+          "entry": "cli",
+          "args": [
+            "mcp",
+            "--profile",
+            "exact-cad"
+          ],
+          "expected": {
+            "exit_code": 0,
+            "json": {
+              "1.result.tools.0.name": "tomo3d_cad_batch",
+              "2.result.isError": false,
+              "2.result.structuredContent.status": "ok",
+              "2.result.structuredContent.revision": 1,
+              "2.result.structuredContent.takeoff.complete": true,
+              "2.result.structuredContent.exports.0.ap": "ap214"
+            },
+            "approx": {
+              "2.result.structuredContent.takeoff.rows.0.volume_m3": {
+                "value": 6.283185307179586,
+                "tolerance": 1e-09
+              }
+            }
+          },
+          "stdin_file": "{fixture}/cylinder.mcp.ndjson"
+        }
+      ],
+      "notes": "Tool schema, one actual call, and reply bytes are measured separately. Tokens are only reported with a specified tokenizer. No vendor latency comparison.",
+      "oracle": "R=1 m and H=2 m give V=2π and A=6π. Both files retain one analytic cylinder, not tessellated faces."
+    },
+    {
+      "id": "svg-visible-hidden-opening",
+      "title": "Exact SVG: visible/hidden traces across a real opening",
+      "kind": "exchange",
+      "status": "supported",
+      "steps": [
+        {
+          "entry": "cli",
+          "args": [
+            "make2d-exact",
+            "{fixture}/opening.checkpoint.json",
+            "--view",
+            "top",
+            "--body-id",
+            "trace",
+            "--out",
+            "{out}/portal.svg"
+          ],
+          "expected": {
+            "exit_code": 0,
+            "json": {
+              "ok": true,
+              "schema": "tomo.make2d.native/1",
+              "profile": "planar_hlr",
+              "view": "top",
+              "model_length_unit": "metre",
+              "format": "svg",
+              "visible_spans": 8,
+              "hidden_spans": 4
+            },
+            "files": [
+              "portal.svg"
+            ]
+          }
+        },
+        {
+          "entry": "witness",
+          "args": [
+            "svg-opening",
+            "{out}/portal.svg"
+          ],
+          "expected": {
+            "exit_code": 0,
+            "json": {
+              "visible_segments": 8,
+              "hidden_segments": 4,
+              "line_count": 12
+            }
+          },
+          "expected_segments": [
+            [
+              "visible",
+              -4,
+              3,
+              0,
+              3
+            ],
+            [
+              "visible",
+              2,
+              3,
+              4,
+              3
+            ],
+            [
+              "visible",
+              8,
+              3,
+              12,
+              3
+            ],
+            [
+              "hidden",
+              0,
+              3,
+              2,
+              3
+            ],
+            [
+              "hidden",
+              4,
+              3,
+              8,
+              3
+            ],
+            [
+              "visible",
+              -4,
+              4,
+              0,
+              4
+            ],
+            [
+              "visible",
+              2,
+              4,
+              4,
+              4
+            ],
+            [
+              "visible",
+              8,
+              4,
+              12,
+              4
+            ],
+            [
+              "hidden",
+              0,
+              4,
+              2,
+              4
+            ],
+            [
+              "hidden",
+              4,
+              4,
+              8,
+              4
+            ],
+            [
+              "visible",
+              -4,
+              3,
+              -4,
+              4
+            ],
+            [
+              "visible",
+              12,
+              3,
+              12,
+              4
+            ]
+          ]
+        }
+      ],
+      "notes": "Reads vector XML independently rather than relying on the CLI receipt.",
+      "oracle": "Two trace rows split into 8 visible/4 hidden segments and retain the open interval; check strokes and physical scale."
+    },
+    {
+      "id": "dxf-visible-hidden-opening",
+      "title": "Exact DXF: visible/hidden traces across a real opening",
+      "kind": "exchange",
+      "status": "supported",
+      "steps": [
+        {
+          "entry": "cli",
+          "args": [
+            "make2d-exact",
+            "{fixture}/opening.checkpoint.json",
+            "--view",
+            "top",
+            "--body-id",
+            "trace",
+            "--out",
+            "{out}/portal.dxf"
+          ],
+          "expected": {
+            "exit_code": 0,
+            "json": {
+              "ok": true,
+              "schema": "tomo.make2d.native/1",
+              "profile": "planar_hlr",
+              "view": "top",
+              "model_length_unit": "metre",
+              "format": "dxf",
+              "visible_spans": 8,
+              "hidden_spans": 4
+            },
+            "files": [
+              "portal.dxf"
+            ]
+          }
+        },
+        {
+          "entry": "witness",
+          "args": [
+            "dxf-opening",
+            "{out}/portal.dxf"
+          ],
+          "expected": {
+            "exit_code": 0,
+            "json": {
+              "visible_segments": 8,
+              "hidden_segments": 4,
+              "line_count": 12
+            }
+          },
+          "expected_segments": [
+            [
+              "visible",
+              -4,
+              3,
+              0,
+              3
+            ],
+            [
+              "visible",
+              2,
+              3,
+              4,
+              3
+            ],
+            [
+              "visible",
+              8,
+              3,
+              12,
+              3
+            ],
+            [
+              "hidden",
+              0,
+              3,
+              2,
+              3
+            ],
+            [
+              "hidden",
+              4,
+              3,
+              8,
+              3
+            ],
+            [
+              "visible",
+              -4,
+              4,
+              0,
+              4
+            ],
+            [
+              "visible",
+              2,
+              4,
+              4,
+              4
+            ],
+            [
+              "visible",
+              8,
+              4,
+              12,
+              4
+            ],
+            [
+              "hidden",
+              0,
+              4,
+              2,
+              4
+            ],
+            [
+              "hidden",
+              4,
+              4,
+              8,
+              4
+            ],
+            [
+              "visible",
+              -4,
+              3,
+              -4,
+              4
+            ],
+            [
+              "visible",
+              12,
+              3,
+              12,
+              4
+            ]
+          ]
+        }
+      ],
+      "notes": "Checks native LINE group records and hidden linetype rather than a mesh/export success flag.",
+      "oracle": "The same geometric intervals as SVG, $INSUNITS=6 (metres), native LINE and separate hidden layer."
+    }
+  ]
+}

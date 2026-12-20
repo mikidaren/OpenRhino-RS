@@ -102,6 +102,27 @@ struct Batch {
     inspect: Vec<Inspect>,
     #[serde(default)]
     export: Vec<Export>,
+    #[serde(default)]
+    takeoff: Option<TakeoffMode>,
+    #[serde(default)]
+    curtain: Vec<String>,
+    #[serde(default)]
+    takeoff_format: TakeoffFormat,
+}
+
+#[derive(Default, Deserialize)]
+#[serde(rename_all = "snake_case")]
+enum TakeoffFormat {
+    #[default]
+    Json,
+    Csv,
+}
+
+#[derive(Clone, Copy, Deserialize)]
+#[serde(rename_all = "snake_case")]
+enum TakeoffMode {
+    Report,
+    RequireComplete,
 }
 
 #[derive(Deserialize)]
@@ -235,12 +256,34 @@ impl Batch {
                 }
             }
         }
+        // `Option` would otherwise quietly convert an explicit null into
+        // "not requested", contrary to the advertised enum.
+        if ["takeoff", "takeoff_format"]
+            .iter()
+            .any(|k| root.get(*k).is_some_and(|v| !v.is_string()))
+        {
+            return Err(());
+        }
+        if (root.contains_key("curtain") || root.contains_key("takeoff_format"))
+            && !root.contains_key("takeoff")
+        {
+            return Err(());
+        }
         let batch: Self = serde_json::from_value(value).map_err(|_| ())?;
         if batch.schema != SCHEMA
             || !(1..=MAX_EDITS).contains(&batch.edits.len())
             || batch.inspect.len() > MAX_INSPECT
             || batch.export.len() > MAX_EXPORT
+            || batch.curtain.len() > MAX_INSPECT
             || !batch.edits.iter().all(Edit::valid)
+        {
+            return Err(());
+        }
+        let mut selected = BTreeSet::new();
+        if !batch
+            .curtain
+            .iter()
+            .all(|id| valid_id(id) && selected.insert(id))
         {
             return Err(());
         }
@@ -409,10 +452,49 @@ fn evaluate(batch: Batch, limits: Limits) -> Result<Value, Failure> {
         }));
     }
 
-    Ok(json!({
+    let mut result = json!({
         "schema": SCHEMA, "status": "ok", "revision": session.revision(),
         "edits": edits, "inspections": inspections, "exports": assets
-    }))
+    });
+    if let Some(mode) = batch.takeoff {
+        // All geometry was bounded after each edit. Reuse the very same
+        // analytic inventory as the CLI, directly against this final revision;
+        // no checkpoint round-trip, extension, second tool, or stored output.
+        let failed = |code| Failure {
+            stage: "takeoff",
+            index: None,
+            code,
+        };
+        for id in &batch.curtain {
+            if session.body(&EntityIdV2(id.clone())).is_err() {
+                return Err(failed("missing_entity"));
+            }
+        }
+        let options = crate::takeoff::TakeoffOptions {
+            curtain_entity_ids: batch.curtain,
+            ..Default::default()
+        };
+        let report = crate::takeoff::takeoff_report(&session, &options)
+            .map_err(|_| failed("takeoff_rejected"))?;
+        if matches!(mode, TakeoffMode::RequireComplete) && !report.complete {
+            return Err(failed("incomplete_quantities"));
+        }
+        result["takeoff"] = match batch.takeoff_format {
+            TakeoffFormat::Json => {
+                serde_json::to_value(report).map_err(|_| failed("takeoff_encoding"))?
+            }
+            TakeoffFormat::Csv => {
+                let text = crate::takeoff_cli::report_csv(&report)
+                    .map_err(|_| failed("takeoff_encoding"))?;
+                if text.len() > limits.asset_bytes.saturating_sub(total) {
+                    return Err(failed("asset_budget"));
+                }
+                json!({"format":"csv","media_type":"text/csv","complete":report.complete,
+                    "byte_count":text.len(),"text":text})
+            }
+        };
+    }
+    Ok(result)
 }
 
 fn object_schema(properties: Value, required: &[&str]) -> Value {
@@ -433,12 +515,15 @@ fn tool_descriptor() -> Value {
         object_schema(json!({"op":op("move"),"body":id,"delta_m":xyz(json!({"type":"number","minimum":-MAX_METRES,"maximum":MAX_METRES}))}), &["op","body","delta_m"]),
         object_schema(json!({"op":op("boolean"),"operation":{"type":"string","enum":["union","intersection","difference"]},"left":id,"right":id}), &["op","operation","left","right"])
     ]}});
-    json!({
+    let mut descriptor = json!({
         "name": TOOL,
-        "description": "Build exact CAD in a fresh in-memory session (metres). Apply named edits, inspect final bodies and return inline STEP. A failed stage returns no partial results. No paths or persistent session.",
+        "description": "Build exact CAD in a fresh in-memory session (metres). Apply named edits, inspect final bodies and return inline STEP. Optional whole-session takeoff reports quantities; require_complete rejects unresolved measurements. A failed stage returns no partial results. No paths or persistent session.",
         "inputSchema": object_schema(json!({
             "schema":{"type":"string","const":SCHEMA},
             "edits":edits,
+            "takeoff":{"type":"string","enum":["report","require_complete"]},
+            "takeoff_format":{"type":"string","enum":["json","csv"],"default":"json"},
+            "curtain":{"type":"array","maxItems":MAX_INSPECT,"uniqueItems":true,"items":id,"description":"With takeoff: measure developed area only for these curtain entities."},
             "inspect":{"type":"array","maxItems":MAX_INSPECT,"items":object_schema(
                 json!({"entity":id,"mass_properties":{"type":"boolean","default":false}}), &["entity"]
             )},
@@ -447,7 +532,10 @@ fn tool_descriptor() -> Value {
                 &["entity","format","ap"]
             )}
         }), &["schema","edits"])
-    })
+    });
+    descriptor["inputSchema"]["dependentRequired"] =
+        json!({"takeoff_format":["takeoff"],"curtain":["takeoff"]});
+    descriptor
 }
 
 fn protocol_error(id: &Value, code: i32, message: &'static str) -> Value {
