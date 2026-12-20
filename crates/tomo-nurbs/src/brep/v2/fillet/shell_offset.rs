@@ -189,3 +189,10 @@ pub fn shell_solid(
 #[cfg(test)]
 #[path = "shell_offset_tests.rs"]
 mod tests;
+
+#[path = "shell_variable_offset.rs"]
+mod shell_variable_offset;
+pub use shell_variable_offset::{
+    shell_solid_between, shell_solid_with_supports, shell_solid_with_supports_and_openings,
+    ShellSupportDistancesV2,
+};

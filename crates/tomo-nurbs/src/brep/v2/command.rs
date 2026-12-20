@@ -423,6 +423,21 @@ pub enum KernelCommandV2 {
         radius: f64,
         new_face: FaceId,
     },
+    /// Ordered durable edge IDs of one connected rolling-radius chain.
+    FilletEdgeChain {
+        body: BodyId,
+        edges: Vec<EdgeId>,
+        radius: f64,
+        new_face: FaceId,
+    },
+    /// Exact affine radius in normal sections of a certified straight edge.
+    /// Endpoint radii follow the master edge, not a coedge traversal.
+    VariableFilletEdge {
+        target: EdgeTargetV2,
+        start_radius: f64,
+        end_radius: f64,
+        new_face: FaceId,
+    },
     /// Equal setback in metres on the two incident faces, not bevel width.
     ChamferEdge {
         target: EdgeTargetV2,
@@ -436,6 +451,31 @@ pub enum KernelCommandV2 {
         inward_thickness: f64,
         boundary: ShellBoundaryV2,
     },
+    /// All selected faces contribute to one staged shelling operation.
+    ShellWithOpenings {
+        body: BodyId,
+        opening_faces: Vec<FaceId>,
+        inward_thickness: f64,
+    },
+    /// Closed shell between two independently offset planar support sets.
+    ShellBetween {
+        body: BodyId,
+        void_shell: super::ShellId,
+        inward: f64,
+        outward: f64,
+    },
+    /// Per-face distances are in model metres; every support must be named.
+    ShellSupportOffsets {
+        body: BodyId,
+        void_shell: super::ShellId,
+        supports: Vec<super::fillet::shell_offset::ShellSupportDistancesV2>,
+    },
+    /// Per-face inner/outer offsets with disjoint stationary opening supports.
+    ShellSupportOffsetsWithOpenings {
+        body: BodyId,
+        opening_faces: Vec<FaceId>,
+        supports: Vec<super::fillet::shell_offset::ShellSupportDistancesV2>,
+    },
     /// Positive distances grow the solid; negative distances shrink it.
     OffsetSolid {
         body: BodyId,
@@ -447,6 +487,29 @@ pub enum KernelCommandV2 {
         operation: super::boolean::ops::BooleanOpV2,
         left: BodyId,
         right: BodyId,
+    },
+    /// Split two certified open sheets in their common frame. The result
+    /// slots are [NURBS, plane] × [low, high] in each source chart.
+    SplitMixedSurfaces {
+        patch: FaceTargetV2,
+        plane: FaceTargetV2,
+        outputs: [[BodyId; 2]; 2],
+    },
+    /// Split certified closed heightfield material by a finite planar sheet.
+    /// The source solid is replaced atomically; the cutter remains unchanged.
+    SplitHeightfieldByPlane {
+        roof: FaceTargetV2,
+        cutter: FaceTargetV2,
+        outputs: [BodyId; 2],
+    },
+    /// Cut a straight convex opening across two opposing planar wall faces.
+    /// Profile vertices use the entry face's authored local metres.
+    CutPlanarWallOpening {
+        body: BodyId,
+        entry_face: FaceId,
+        exit_face: FaceId,
+        profile: Vec<[f64; 2]>,
+        new_outer_rim: super::LoopId,
     },
     /// Split a bounded solid by a second solid. The cutter is retained;
     /// the outside piece keeps `body`, the inside piece uses a fresh ID.
@@ -553,8 +616,11 @@ impl KernelCommandV2 {
             | Remove { .. } | SetPlacement { .. } | Move { .. } | Rotate { .. }
             | Scale1d { .. } | Scale2d { .. } | Scale3d { .. } | Mirror { .. }
             | Copy { .. } | OffsetFace { .. } | PushPull { .. } | MoveEdge { .. }
-            | Cap { .. } | Boolean { .. } | SplitSolid { .. } | CutOpening { .. }
-            | FilletEdge { .. } | ChamferEdge { .. } | ShellSolid { .. } | OffsetSolid { .. }
+            | Cap { .. } | Boolean { .. } | SplitSolid { .. } | CutOpening { .. } | CutPlanarWallOpening { .. }
+            | SplitMixedSurfaces { .. } | SplitHeightfieldByPlane { .. }
+            | FilletEdge { .. } | FilletEdgeChain { .. } | VariableFilletEdge { .. } | ChamferEdge { .. }
+            | ShellSolid { .. } | ShellWithOpenings { .. } | ShellBetween { .. }
+            | ShellSupportOffsets { .. } | ShellSupportOffsetsWithOpenings { .. } | OffsetSolid { .. }
             | SplitPlane { .. } | Undo {} | Redo {} => true,
             Preview { .. } | CommitPreview { .. } | CancelPreview { .. }
             | ExportStep { .. } | MassProperties { .. } | PlanarQuery { .. }
@@ -586,6 +652,30 @@ mod command_mutation_tests {
         assert!(serde_json::from_str::<KernelCommandV2>(
             r#"{"type":"import_3dm_document","bytes":[0],"bytes":[1]}"#,
         ).is_err());
+    }
+
+    #[test]
+    fn wave_b_commands_round_trip_as_named_mutations_and_reject_unknown_fields() {
+        let edges = json!({"body":"host", "edge":"rail"});
+        let patch = json!({"body":"roof", "face":"upper"});
+        let plane = json!({"body":"cutter", "face":"plane"});
+        for mut wire in [
+            json!({"type":"fillet_edge_chain","body":"host","edges":["a","b"],"radius":0.5,"new_face":"round"}),
+            json!({"type":"variable_fillet_edge","target":edges,"start_radius":0.5,"end_radius":1.0,"new_face":"round"}),
+            json!({"type":"shell_with_openings","body":"host","opening_faces":["top","side"],"inward_thickness":0.25}),
+            json!({"type":"shell_between","body":"host","void_shell":"cavity","inward":0.25,"outward":0.5}),
+            json!({"type":"shell_support_offsets","body":"host","void_shell":"cavity","supports":[{"face":"top","inward":0.25,"outward":0.5}]}),
+            json!({"type":"shell_support_offsets_with_openings","body":"host","opening_faces":["top","bottom"],"supports":[{"face":"top","inward":0.0,"outward":0.0}]}),
+            json!({"type":"split_mixed_surfaces","patch":patch,"plane":plane,"outputs":[["a","b"],["c","d"]]}),
+            json!({"type":"split_heightfield_by_plane","roof":patch,"cutter":plane,"outputs":["a","b"]}),
+        ] {
+            let encoded = serde_json::to_string(&wire).unwrap();
+            let cmd: KernelCommandV2 = serde_json::from_str(&encoded).unwrap();
+            assert!(cmd.is_mutating(), "{}", wire["type"]);
+            assert_eq!(serde_json::to_value(&cmd).unwrap(), wire);
+            wire["extra"] = json!(true);
+            assert!(serde_json::from_value::<KernelCommandV2>(wire).is_err());
+        }
     }
 
     #[test]

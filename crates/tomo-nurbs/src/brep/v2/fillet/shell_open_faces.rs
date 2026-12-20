@@ -77,8 +77,20 @@ pub fn shell_open_faces(
     }
     // This first authenticates references, complete input/output topology,
     // strict convexity, trihedral solves, normals and absence of collapses.
-    let mut inner = offset_selected_supports(body, &selected, -inward_thickness, tolerance)?.body;
-    isolate_openings(body, &selected)?;
+    let inner = offset_selected_supports(body, &selected, -inward_thickness, tolerance)?.body;
+    sew_open_faces(body, inner, &selected, tolerance)
+}
+
+/// Assemble disjoint aperture rims from two already certified convex support
+/// hulls with identical authored incidence and coplanar selected supports.
+/// Callers must validate the selection and certify each prepared hull.
+pub(super) fn sew_open_faces(
+    body: &BrepBodyV2,
+    mut inner: BrepBodyV2,
+    selected: &BTreeSet<FaceId>,
+    tolerance: f64,
+) -> R<EditedBody> {
+    isolate_openings(body, selected)?;
     for f in body.faces.iter().filter(|f| !selected.contains(&f.id)) {
         let origin = frame(f, OP)?.origin;
         let n = normal(f, OP)?;

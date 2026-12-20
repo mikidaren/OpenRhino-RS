@@ -59,6 +59,8 @@ fn checked_import_curve(curve: &Curve3D) -> Result<()> {
 
 #[path = "session_boolean.rs"]
 mod session_boolean;
+#[path = "session_mixed_cut.rs"]
+mod session_mixed_cut;
 #[path = "session_curve_edit.rs"]
 mod session_curve_edit;
 pub(super) use session_curve_edit::read_curve_edits;
@@ -689,6 +691,22 @@ impl KernelSessionV2 {
         match command {
             CurveEdit { edits } => self.prepare_curve_edits(edits),
             cmd @ (Revolve { .. } | Sweep1 { .. } | Sweep2 { .. }) => self.prepare_shape_command(cmd),
+            CutPlanarWallOpening { body, entry_face, exit_face, profile, new_outer_rim } => {
+                valid_id(&entry_face.0, "entry face")?;
+                valid_id(&exit_face.0, "exit face")?;
+                valid_id(&new_outer_rim.0, "opening rim")?;
+                self.edit_body(body, |b| {
+                    super::fillet::planar_wall_opening::cut_planar_wall_opening(
+                        b, &entry_face, &exit_face, &profile, new_outer_rim, GEOMETRY_TOLERANCE,
+                    )
+                })
+            }
+            SplitHeightfieldByPlane { roof, cutter, outputs } => {
+                self.prepare_closed_heightfield_cut(roof, cutter, outputs)
+            }
+            SplitMixedSurfaces { patch, plane, outputs } => {
+                self.prepare_mixed_cut(patch, plane, outputs)
+            }
             cmd @ (Boolean { .. } | SplitSolid { .. } | CutOpening { .. }) => {
                 self.prepare_boolean_command(cmd)
             }
@@ -916,6 +934,37 @@ impl KernelSessionV2 {
                     )
                 })
             }
+            FilletEdgeChain { body, edges, radius, new_face } => {
+                valid_id(&new_face.0, "fillet chain face")?;
+                if !(2..=super::fillet::edge_chain::MAX_CHAIN_EDGES).contains(&edges.len()) {
+                    return Err(BrepV2Error::InvalidParameter {
+                        field: "edge chain",
+                        reason: format!("expected 2 to {} connected edges", super::fillet::edge_chain::MAX_CHAIN_EDGES),
+                    }.into());
+                }
+                let mut unique = BTreeSet::new();
+                for member in &edges {
+                    valid_id(&member.0, "edge chain")?;
+                    if !unique.insert(member) {
+                        return Err(BrepV2Error::InvalidParameter {
+                            field: "edge chain",
+                            reason: "duplicate selected topology ID".into(),
+                        }.into());
+                    }
+                }
+                self.edit_body(body, |b| super::fillet::edge_chain::fillet_edge_chain(
+                    b, &edges, radius, new_face, GEOMETRY_TOLERANCE,
+                ))
+            }
+            VariableFilletEdge { target, start_radius, end_radius, new_face } => {
+                valid_id(&new_face.0, "variable fillet face")?;
+                let law = super::fillet::variable_fillet::SectionRadiusLawV2 { start_radius, end_radius };
+                self.edit_body(target.body, |b| {
+                    super::fillet::variable_fillet::variable_section_fillet_edge(
+                        b, &target.edge, law, new_face, GEOMETRY_TOLERANCE,
+                    )
+                })
+            }
             ChamferEdge { target, distance, new_face } => {
                 valid_id(&new_face.0, "chamfer face")?;
                 self.edit_body(target.body, |b| {
@@ -945,6 +994,55 @@ impl KernelSessionV2 {
                         ))
                     }
                 }
+            }
+            ShellWithOpenings { body, opening_faces, inward_thickness } => {
+                if !(1..=64).contains(&opening_faces.len()) {
+                    return Err(BrepV2Error::InvalidParameter {
+                        field: "opening faces",
+                        reason: "expected 1 to 64 opening faces".into(),
+                    }.into());
+                }
+                let mut unique = BTreeSet::new();
+                for member in &opening_faces {
+                    valid_id(&member.0, "opening faces")?;
+                    if !unique.insert(member) {
+                        return Err(BrepV2Error::InvalidParameter {
+                            field: "opening faces",
+                            reason: "duplicate selected topology ID".into(),
+                        }.into());
+                    }
+                }
+                self.edit_body(body, |b| super::fillet::shell_openings::shell_openings(
+                    b, &opening_faces, inward_thickness, GEOMETRY_TOLERANCE,
+                ))
+            }
+            ShellBetween { body, void_shell, inward, outward } => {
+                valid_id(&void_shell.0, "void shell")?;
+                self.edit_body(body, |b| super::fillet::shell_offset::shell_solid_between(
+                    b, void_shell, inward, outward, GEOMETRY_TOLERANCE,
+                ))
+            }
+            ShellSupportOffsets { body, void_shell, supports } => {
+                valid_id(&void_shell.0, "void shell")?;
+                self.edit_body(body, |b| super::fillet::shell_offset::shell_solid_with_supports(
+                    b, void_shell, &supports, GEOMETRY_TOLERANCE,
+                ))
+            }
+            ShellSupportOffsetsWithOpenings { body, opening_faces, supports } => {
+                if !(1..=64).contains(&opening_faces.len()) {
+                    return Err(BrepV2Error::InvalidParameter {
+                        field: "opening faces",
+                        reason: "expected 1 to 64 opening faces".into(),
+                    }.into());
+                }
+                for id in &opening_faces {
+                    valid_id(&id.0, "opening face")?;
+                }
+                self.edit_body(body, |b| {
+                    super::fillet::shell_offset::shell_solid_with_supports_and_openings(
+                        b, &opening_faces, &supports, GEOMETRY_TOLERANCE,
+                    )
+                })
             }
             OffsetSolid { body, signed_distance } => self.edit_body(body, |b| {
                 super::fillet::shell_offset::offset_solid(b, signed_distance, GEOMETRY_TOLERANCE)

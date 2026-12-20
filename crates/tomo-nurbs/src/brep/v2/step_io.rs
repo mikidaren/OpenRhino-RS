@@ -2297,6 +2297,7 @@ pub fn read_step(text: &str) -> R<BrepBodyV2> {
     }
     let mut explicit: HashMap<(u64, u64), Vec<StepTrim2d>> = HashMap::new();
     let mut analytic_edges = BTreeSet::new();
+    let mut panel_edges = BTreeSet::new();
     let mut arc_edges = BTreeSet::new();
     let mut sweep_edges = BTreeSet::new();
     let sweep_count =
@@ -2451,7 +2452,25 @@ pub fn read_step(text: &str) -> R<BrepBodyV2> {
                     groups.insert(surface);
                     explicit.entry((i, surface)).or_default().push(actual);
                 }
-                if strip_count > 0 {
+                let open_cylinder = open
+                    && shell_faces.len() == 1
+                    && !seam
+                    && masters.len() == 1
+                    && !has_cone
+                    && all_axial;
+                if open_cylinder {
+                    let m = d.get(sc[1].id()?)?;
+                    check(
+                        sc[3].atom()? == ".CURVE_3D."
+                            && a[4].sense()? == Orientation::Forward
+                            && (m.is("TRIMMED_CURVE") || m.is("LINE")),
+                        "finite open cylinder requires its actual 3D master",
+                    )?;
+                    if m.is("TRIMMED_CURVE") {
+                        arc_edges.insert(i);
+                    }
+                    panel_edges.insert(i);
+                } else if strip_count > 0 {
                     check(!seam && strip_count==2 && masters.len()==2 && groups==panels
                         && sc[3].atom()?==".CURVE_3D." && a[4].sense()?==Orientation::Forward,
                         "ruled ridge requires two distinct actual surface owners and a forward 3D master")?;
@@ -2520,7 +2539,7 @@ pub fn read_step(text: &str) -> R<BrepBodyV2> {
                     "unsupported pcurve master parameterization",
                 )?;
                 gid = sc[1].id()?;
-                if analytic_count > 0 {
+                if analytic_count > 0 && !open_cylinder {
                     check(
                         d.get(gid)?.is(if seam { "LINE" } else { "CIRCLE" })
                             && a[4].sense()? == Orientation::Forward,
@@ -2906,7 +2925,14 @@ pub fn read_step(text: &str) -> R<BrepBodyV2> {
                 ends.push((first, last));
                 let key = (ei, a[2].id()?);
                 let pc = if let Some(pcs) = explicit.get_mut(&key) {
-                    if let [StepTrim2d::RuledIso { start, end, domain }] = pcs.as_slice() {
+                    if panel_edges.contains(&ei) {
+                        let [one] = pcs.as_slice() else {
+                            return Err(err("expected one open cylinder chart"));
+                        };
+                        let value = finite_cylinder::read(one, &surface, e, orientation)?;
+                        explicit.remove(&key);
+                        value
+                    } else if let [StepTrim2d::RuledIso { start, end, domain }] = pcs.as_slice() {
                         let expected = trim(&surface, e, orientation, face_sense)?;
                         let value = if orientation == Orientation::Forward {
                             linear(*start, *end)
@@ -2992,7 +3018,8 @@ pub fn read_step(text: &str) -> R<BrepBodyV2> {
                     }
                 } else {
                     check(
-                        !analytic_edges.contains(&ei)
+                        !panel_edges.contains(&ei)
+                            && !analytic_edges.contains(&ei)
                             && !arc_edges.contains(&ei)
                             && !is_sweep
                             && !strip_seams.contains(&ei),
@@ -3315,6 +3342,12 @@ pub fn read_step(text: &str) -> R<BrepBodyV2> {
         }
     } else {
         super::validate::validate(&body, 1e-9)?;
+    }
+    if !panel_edges.is_empty() {
+        check(
+            panel_edges.len() == 4 && super::validate::finite_open_cylinder(&body),
+            "every finite cylinder edge requires one owned explicit pcurve",
+        )?;
     }
     if edge_round {
         check(
@@ -3758,7 +3791,17 @@ fn encode_step(body: &BrepBodyV2, schema: StepSchema) -> R<String> {
                     if rounded_inner_cap && matches!(e.curve, Curve3D::Line { .. }) {
                         rounded_cap_lines.insert(&e.id);
                     }
-                    if swept_face {
+                    if super::validate::finite_open_cylinder(body) {
+                        let support = if let Some(&x) = pre_surfaces.get(&f.id) {
+                            x
+                        } else {
+                            let x = surface_entity(&mut w, &f.surface, false, false, false)?;
+                            pre_surfaces.insert(&f.id, x);
+                            x
+                        };
+                        let pc = finite_cylinder::write(&mut w, ctx, support, c)?;
+                        edge_pcs.entry(&c.edge).or_default().push(pc);
+                    } else if swept_face {
                         let PCurve2D::Line { start, end, domain } = c.pcurve else {
                             return Err(err(
                                 "extrusion wedge requires an explicit linear chart trace",
@@ -4331,3 +4374,6 @@ mod sealed_u_source_regression;
 #[cfg(test)]
 #[path = "step_sealed_u_public_role_tests.rs"]
 mod sealed_u_public_role_tests;
+
+#[path = "step_finite_cylinder.rs"]
+mod finite_cylinder;

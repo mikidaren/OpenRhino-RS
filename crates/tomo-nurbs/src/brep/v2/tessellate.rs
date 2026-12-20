@@ -12,6 +12,12 @@ mod revolution;
 #[path = "tessellate_round_band.rs"]
 mod round_band;
 
+#[path = "fillet/variable_fillet_display.rs"]
+mod variable_fillet_display;
+
+#[path = "tessellate_spherical_seam.rs"]
+mod spherical_seam;
+
 const MAX_SEGMENTS: usize = 262144;
 const MAX_TRIANGLES: usize = 524288;
 
@@ -158,6 +164,13 @@ pub fn tessellate(body: &BrepBodyV2, tol: f64) -> Result<BodyDisplay, BrepV2Erro
         return closed_ridge_display::display(body, tol, proof);
     }
     super::validate::validate(body, geometry_tol)?;
+    if super::validate::spherical_seam_candidate(body) {
+        return spherical_seam::display(body, tol);
+    }
+    if super::validate::closed_graph_candidate(body) { return curved_graph_display::display(body,tol); }
+    if let Some(display) = variable_fillet_display::display(body, tol) {
+        return display;
+    }
     if round_band::candidate(body) {
         return round_band::display(body, tol);
     }
@@ -808,9 +821,50 @@ fn nurbs_wire(c: &crate::NurbsCurve, min: f64, max: f64, t: f64) -> Result<Vec<V
     Ok(out)
 }
 
+/// The exactly validated graph trim has one simple ordered loop. Use the
+/// exact same adaptive 3D edge samples as the wire pass, and refuse if
+/// projecting into the fill chart would alter even a packed boundary point.
+fn display_planar_graph_ring(
+    b: &BrepBodyV2,
+    f: &Face,
+    t: f64,
+) -> Result<Vec<[f64; 2]>, BrepV2Error> {
+    super::boolean::mixed_trim::certify_planar_graph_trim(b, 1e-9_f64.min(t / 64.))?;
+    let Surface3D::Plane { frame } = f.surface else {
+        return Err(unsupported("tessellate", "missing planar graph chart"));
+    };
+    let mut out = Vec::new();
+    for c in face_coedges(b, f)? {
+        let e = b.edges.iter().find(|e| e.id == c.edge)
+            .ok_or_else(|| BrepV2Error::MissingReference(TopologyId::Edge(c.edge.clone())))?;
+        let mut wire = tessellate_edge(e, t)?;
+        if c.orientation == Orientation::Reversed {
+            wire.reverse();
+        }
+        // The final sample belongs to the next coedge; emit it exactly once.
+        wire.pop();
+        if out.len() + wire.len() > 4096 {
+            return Err(deg("planar graph clipping budget exceeded"));
+        }
+        for p in wire {
+            let d = p - frame.origin;
+            let uv = [d.dot(frame.x_axis), d.dot(frame.y_axis)];
+            let lifted = frame.point_at(uv[0], uv[1]);
+            if packed(lifted, t)? != packed(p, t)? {
+                return Err(deg("planar graph fill must share packed wire points"));
+            }
+            out.push(uv);
+        }
+    }
+    Ok(out)
+}
+
 /// Discretize the cap's directed UV trims on the same angular policy as
 /// the 3D wires and translated side walls. No interpolation across a hole.
 fn display_rings(b: &BrepBodyV2, f: &Face, t: f64) -> Result<Vec<Vec<[f64; 2]>>, BrepV2Error> {
+    if super::boolean::mixed_trim::planar_graph_candidate(b) {
+        return display_planar_graph_ring(b, f, t).map(|r| vec![r]);
+    }
     let mut total = 0;
     super::measure::trims(b, f)?
         .into_iter()
@@ -1816,3 +1870,6 @@ fn profile_display(
         edge_segment_ids,
     })
 }
+
+#[path = "tessellate_curved_graph.rs"]
+mod curved_graph_display;
