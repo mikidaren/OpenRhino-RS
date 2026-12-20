@@ -51,6 +51,8 @@ export class KernelReadDisplay {
   #surface=new THREE.MeshStandardMaterial({color:0xbbc7da,roughness:0.75});
   #wire=new THREE.LineBasicMaterial({color:0x3a4658});
   #selectedCurveWire=new THREE.LineBasicMaterial({color:0x11bde8});
+  #selectedSurface=new THREE.MeshStandardMaterial({color:0xffd43b,emissive:0x4d3b00,emissiveIntensity:0.65,roughness:0.75});
+  #selectedWire=new THREE.LineBasicMaterial({color:0xffd43b});
 
   sync(view:KernelReadProjection|undefined,viewV2?:KernelReadProjectionV2) {
     if(this.#frame===view&&this.#frameV2===viewV2)return;
@@ -105,6 +107,8 @@ export class KernelReadDisplay {
     this.#surface.clippingPlanes=planes;
     this.#wire.clippingPlanes=planes;
     this.#selectedCurveWire.clippingPlanes=planes;
+    this.#selectedSurface.clippingPlanes=planes;
+    this.#selectedWire.clippingPlanes=planes;
     this.#native?.setClipping(planes);
     if(planes.length)this.setExactCurveHighlightV2();
   }
@@ -200,11 +204,9 @@ export class KernelReadDisplay {
     const resident=this.#residents.find(row=>row.version===2 && row.cache.bodyId===pick.bodyId && objectVisible(row.surface));
     if (!resident) return;
     const surface=resident.surface.material,wire=resident.wire.material;
-    const highlighted=Array.isArray(surface)?surface.map(m=>m.clone()):surface.clone();
-    const highlightedWire=Array.isArray(wire)?wire.map(m=>m.clone()):wire.clone();
-    const apply=(m:THREE.Material)=>{ const basic=m as THREE.MeshStandardMaterial & {color?:THREE.Color;emissive?:THREE.Color;emissiveIntensity?:number}; basic.color?.set(0xffd43b); basic.emissive?.set(0x4d3b00); if (basic.emissiveIntensity!==undefined) basic.emissiveIntensity=0.65; m.needsUpdate=true; };
-    (Array.isArray(highlighted)?highlighted:[highlighted]).forEach(apply); (Array.isArray(highlightedWire)?highlightedWire:[highlightedWire]).forEach(apply);
-    this.#exactSelectionResting.set(resident,{surface,wire}); resident.surface.material=highlighted; resident.wire.material=highlightedWire;
+    this.#exactSelectionResting.set(resident,{surface,wire});
+    resident.surface.material=this.#selectedSurface;
+    resident.wire.material=this.#selectedWire;
   }
 
   maskV2(view:KernelReadProjectionV2,bodyId:string) {
