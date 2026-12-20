@@ -602,3 +602,24 @@ fn dwg_logical_directory_unsupported_layer_and_its_dependents_are_inventory_only
         );
     }
 }
+
+#[test]
+fn dwg_logical_directory_large_offsets_have_platform_uniform_resource_error() {
+    for delta in [
+        (MAX_OBJECT_BYTES as i64) + 1,
+        -((MAX_OBJECT_BYTES as i64) + 1),
+        1i64 << 40,
+        -(1i64 << 40),
+    ] {
+        let mut row = vec![];
+        unsigned(&mut row, 1);
+        signed(&mut row, delta);
+        let mut map = vec![];
+        raw_page(&mut map, &row);
+        raw_page(&mut map, &[]);
+        assert_eq!(
+            map_rows(&map, 128),
+            Err(LogicalDirectoryError::ResourceLimit)
+        );
+    }
+}
