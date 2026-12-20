@@ -2293,11 +2293,20 @@ export default function App() {
     applySubObjectTransform(sub, (m) => deleteSubObjectFaceLocal(m, sub), "Delete face");
   }, [applySubObjectTransform, log]);
 
+  const clearExactSelectionV2 = useCallback(() => {
+    selectionV2.current = undefined;
+    setSelectionV2State(undefined);
+    curvePickRef.current = undefined;
+    setCurvePickV2(undefined);
+    solidCancelRef.current?.();
+  }, []);
+
   const handleClearSubObject = useCallback(() => {
-    solidCancelRef.current?.(); selectionV2.current=undefined; curvePickRef.current=undefined; setCurvePickV2(undefined); subObjectRef.current = null;
+    clearExactSelectionV2();
+    subObjectRef.current = null;
     setSubObjectSelection(null);
     syncNativeSubDSelection([]);
-  }, [syncNativeSubDSelection]);
+  }, [clearExactSelectionV2, syncNativeSubDSelection]);
 
   const liveChainCage = useCallback((id:string) => {
     if (lockedMeshIdsRef.current.includes(id) || hiddenMeshIdsRef.current.includes(id) ||
@@ -8595,6 +8604,7 @@ export default function App() {
   const handleSelectMeshes = useCallback(
     (ids: string[], mode: "replace" | "add" | "toggle" | "remove") => {
       blueprintFocusRef.current = false;
+      if (mode === "replace" || ids.length === 0) clearExactSelectionV2();
       if (mode === "replace" || (mode !== "remove" && ids.length)) releaseComponentPick();
       const locked = new Set(lockedMeshIdsRef.current);
       const deleted = new Set(deletedMeshIdsRef.current);
@@ -8617,7 +8627,7 @@ export default function App() {
         setInteractiveSession(updated);
       }
     },
-    [releaseComponentPick],
+    [clearExactSelectionV2, releaseComponentPick],
   );
 
   /* P-4J: movable lights & annotations (gizmo drag / nudge). */
@@ -8671,6 +8681,7 @@ export default function App() {
   const handleSelectCurves = useCallback(
     (ids: string[], mode: "replace" | "add" | "toggle" | "remove") => {
       blueprintFocusRef.current = false;
+      if (mode === "replace" || ids.length === 0) clearExactSelectionV2();
       if (mode === "replace" || (mode !== "remove" && ids.length)) releaseComponentPick();
       const hidden = new Set(hiddenCurveIdsRef.current);
       const locked = new Set(lockedCurveIdsRef.current);
@@ -8701,7 +8712,7 @@ export default function App() {
         setInteractiveSession(updated);
       }
     },
-    [releaseComponentPick],
+    [clearExactSelectionV2, releaseComponentPick],
   );
 
   // Selection changes retire the panel's confirmation capability. Only
