@@ -77,8 +77,11 @@ impl Writer {
     }
 }
 fn layer_record(version: DwgVersion, name: &str) -> Vec<u8> {
+    layer_record_at(version, 16, name)
+}
+fn layer_record_at(version: DwgVersion, handle: u8, name: &str) -> Vec<u8> {
     let mut w = Writer::default();
-    w.obj(51, 16);
+    w.obj(51, handle);
     w.bs(0);
     w.put(1, 1);
     if version != DwgVersion::R2010 {
@@ -107,6 +110,9 @@ fn layer_record(version: DwgVersion, name: &str) -> Vec<u8> {
     w.end(pos)
 }
 fn entity_record(version: DwgVersion, kind: u8, owner: u8, pt: u8) -> Vec<u8> {
+    entity_record_on(version, kind, owner, pt, 16)
+}
+fn entity_record_on(version: DwgVersion, kind: u8, owner: u8, pt: u8, layer: u8) -> Vec<u8> {
     let mut w = Writer::default();
     w.obj(kind, pt);
     w.put(1, 0);
@@ -164,7 +170,7 @@ fn entity_record(version: DwgVersion, kind: u8, owner: u8, pt: u8) -> Vec<u8> {
     }
     w.put(1, 0);
     let pos = w.0.len();
-    w.hd(5, 16);
+    w.hd(5, layer);
     w.end(pos)
 }
 fn rec(handle: u64, bytes: &[u8]) -> PlainDwgRecord<'_> {
@@ -419,4 +425,79 @@ fn dwg_native_inventory_identifies_specific_exclusions_without_weakening_strict_
         inspect_plain_dwg_records(v, DwgUnits::Metres, &[rec(31, &line), rec(32, &deferred)]),
         Err(DwgNativeError::Malformed(_))
     ));
+}
+
+#[test]
+fn dwg_native_inventory_preserves_layer_dependencies_and_unrelated_exact_geometry() {
+    for version in [DwgVersion::R2010, DwgVersion::R2013, DwgVersion::R2018] {
+        let layer = layer_record_at(version, 17, "结构");
+        let mut opaque = Writer::default();
+        opaque.obj(51, 16);
+        opaque.bs(0);
+        opaque.put(1, 1);
+        if version != DwgVersion::R2010 {
+            opaque.put(1, 0);
+        }
+        opaque.bs(3); // A nonzero xref association is outside the layer profile.
+        let data_end = opaque.0.len();
+        let opaque = opaque.end(data_end);
+        let line = entity_record_on(version, 19, 2, 31, 16);
+        let circle = entity_record_on(version, 18, 2, 32, 17);
+        let arc = entity_record_on(version, 17, 2, 33, 16);
+        let records = [
+            rec(31, &line),
+            rec(16, &opaque),
+            rec(32, &circle),
+            rec(17, &layer),
+            rec(33, &arc),
+        ];
+        assert_eq!(
+            read_plain_dwg_records(version, DwgUnits::Millimetres, &records),
+            Err(Uns("external reference layer"))
+        );
+        let report = inspect_plain_dwg_records(version, DwgUnits::Millimetres, &records).unwrap();
+        assert_eq!(
+            report.selected.layers.keys().copied().collect::<Vec<_>>(),
+            [17]
+        );
+        assert_eq!(report.selected.entities.len(), 1);
+        assert_eq!(report.selected.entities[0].source.handle, 32);
+        assert_eq!(report.selected.entities[0].source.layer_handle, 17);
+        assert!(
+            matches!(&report.selected.entities[0].curves[..], [Curve3D::Circle { radius, .. }] if *radius == 0.5)
+        );
+        assert_eq!(
+            report
+                .excluded
+                .iter()
+                .map(|e| (e.handle, e.object_type, e.related_layer_handle))
+                .collect::<Vec<_>>(),
+            [(31, 19, Some(16)), (16, 51, None), (33, 17, Some(16))]
+        );
+        assert_eq!(report.excluded[1].reason, "external reference layer");
+        assert_eq!(
+            report.excluded[2].reason,
+            "entity references an explicitly excluded layer"
+        );
+
+        // A missing dependency is not proof of an unsupported native layer.
+        assert_eq!(
+            inspect_plain_dwg_records(
+                version,
+                DwgUnits::Millimetres,
+                &[rec(31, &line), rec(17, &layer)]
+            ),
+            Err(Bad("missing referenced layer record"))
+        );
+        let mut corrupt_layer = opaque.clone();
+        *corrupt_layer.last_mut().unwrap() ^= 1;
+        assert!(matches!(
+            inspect_plain_dwg_records(
+                version,
+                DwgUnits::Millimetres,
+                &[rec(31, &line), rec(16, &corrupt_layer)]
+            ),
+            Err(DwgNativeError::Checksum(_))
+        ));
+    }
 }

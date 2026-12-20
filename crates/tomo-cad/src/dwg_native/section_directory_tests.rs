@@ -588,3 +588,48 @@ fn section_directory_object_bridge_reports_unknown_without_partial_strict_read()
         }
     );
 }
+
+#[test]
+fn section_directory_accounts_for_every_unclaimed_byte_without_inspecting_contents() {
+    let sections = [section(17, 4), section(9, 1)];
+    // Physical, logical and declaration order all differ. Adjacent pages
+    // leave no gap; leading, interior and trailing bytes all do.
+    let pages = [
+        row(20, 17, 5, 0, 2),
+        row(10, 17, 1, 2, 2),
+        row(5, 9, 7, 0, 1),
+    ];
+    for bytes in [b"xAB??CDExx", b"zAB!!CDEyy"] {
+        let a =
+            verify_public_dwg_sections(DwgVersion::R2013, PLAIN, bytes, &sections, &pages).unwrap();
+        assert_eq!(a.unclaimed_stored_ranges(), &[0..1, 3..5, 8..10]);
+        assert_eq!(
+            a.require_packed_payload(),
+            Err(DwgNativeError::Malformed(
+                "unclaimed bytes in packed public DWG payload"
+            ))
+        );
+        let b = verify_public_dwg_sections(
+            DwgVersion::R2013,
+            PLAIN,
+            bytes,
+            &[sections[1], sections[0]],
+            &[pages[2], pages[0], pages[1]],
+        )
+        .unwrap();
+        assert_eq!(a, b);
+    }
+}
+
+#[test]
+fn section_directory_certifies_packed_payload_independent_of_page_order() {
+    let s = [section(17, 4), section(9, 1)];
+    let p = [
+        row(20, 17, 2, 0, 2),
+        row(5, 9, 4, 0, 1),
+        row(10, 17, 0, 2, 2),
+    ];
+    let a = verify_public_dwg_sections(DwgVersion::R2018, PLAIN, b"ABCDE", &s, &p).unwrap();
+    assert!(a.unclaimed_stored_ranges().is_empty());
+    assert_eq!(a.require_packed_payload(), Ok(()));
+}

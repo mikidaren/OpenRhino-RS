@@ -242,18 +242,28 @@ fn dwg_logical_directory_three_versions_page_reset_negative_offsets_and_exact_cu
         assert_eq!(doc.source_insunits, Some(4));
         assert_eq!(doc.selected.source_units, DwgUnits::Millimetres);
         assert_eq!(doc.selected.layers[&16].name, "结构");
+        use LogicalObjectDisposition::{ExactGeometry, LayerMetadata};
         assert_eq!(
             doc.objects
                 .iter()
-                .map(|x| (x.handle, x.object_type, x.byte_range.start))
+                .map(|x| (x.handle, x.object_type, x.byte_range.start, x.disposition))
                 .collect::<Vec<_>>(),
             [
-                (16, 51, l),
-                (44, 19, a),
-                (45, 18, b),
-                (46, 17, c),
-                (47, 77, d)
+                (16, 51, l, LayerMetadata),
+                (44, 19, a, ExactGeometry),
+                (45, 18, b, ExactGeometry),
+                (46, 17, c, ExactGeometry),
+                (47, 77, d, ExactGeometry)
             ]
+        );
+        assert_eq!(
+            doc.coverage,
+            LogicalObjectsCoverage {
+                section_bytes: obj.len(),
+                preamble_bytes: 4,
+                framed_record_bytes: obj.len() - 4,
+                unindexed_bytes: 0,
+            }
         );
         assert_eq!(
             doc.selected.entities[0].curves,
@@ -300,6 +310,32 @@ fn dwg_logical_directory_reports_all_excluded_and_unindexed_spans() {
     assert_eq!(report.unindexed, [early..good, late..late + 1]);
     assert_eq!(report.selected.entities.len(), 1);
     assert_eq!(report.selected.layers.len(), 1);
+    assert!(!report.is_complete());
+    assert_eq!(
+        report.coverage,
+        LogicalObjectsCoverage {
+            section_bytes: obj.len(),
+            preamble_bytes: 4,
+            framed_record_bytes: obj.len() - 8,
+            unindexed_bytes: 4,
+        }
+    );
+    use LogicalObjectDisposition::{ExactGeometry, Excluded, LayerMetadata};
+    assert_eq!(
+        report
+            .objects
+            .iter()
+            .map(|x| (x.handle, x.disposition))
+            .collect::<Vec<_>>(),
+        [
+            (16, LayerMetadata),
+            (44, ExactGeometry),
+            (45, Excluded),
+            (46, Excluded),
+            (47, Excluded),
+            (48, Excluded),
+        ]
+    );
     assert_eq!(
         report
             .excluded
@@ -324,6 +360,33 @@ fn dwg_logical_directory_reports_all_excluded_and_unindexed_spans() {
             excluded: 4,
             unindexed: 2
         }
+    );
+}
+#[test]
+fn dwg_logical_directory_accounting_rejects_same_count_wrong_receipts() {
+    let mut receipts = BTreeMap::new();
+    note_receipt(&mut receipts, 16, DecodeReceipt::LayerMetadata).unwrap();
+    note_receipt(&mut receipts, 44, DecodeReceipt::ExactGeometry(18)).unwrap();
+    // Same count as the index, but the mapped native type differs.
+    assert_eq!(
+        take_receipt(&mut receipts, 44, 19),
+        Err(LogicalDirectoryError::DecoderAccounting { handle: 44 })
+    );
+    assert_eq!(
+        take_receipt(&mut receipts, 45, 19),
+        Err(LogicalDirectoryError::DecoderAccounting { handle: 45 })
+    );
+    assert_eq!(
+        note_receipt(
+            &mut receipts,
+            16,
+            DecodeReceipt::Excluded {
+                kind: 51,
+                reason: "excluded layer",
+                related_layer_handle: None,
+            }
+        ),
+        Err(LogicalDirectoryError::DecoderAccounting { handle: 16 })
     );
 }
 #[test]
@@ -501,3 +564,41 @@ fn dwg_logical_directory_map_modular_and_resource_limits() {
 
 #[path = "spline_tests.rs"]
 mod spline_tests;
+#[test]
+fn dwg_logical_directory_unsupported_layer_and_its_dependents_are_inventory_only() {
+    for v in [DwgVersion::R2013, DwgVersion::R2018] {
+        let mut obj = OBJECTS_PREFIX.to_vec();
+        let mut unsupported = BitFixture::identity(51, 16);
+        unsupported.bs(0);
+        unsupported.bs(0);
+        unsupported.bit(1, 1);
+        unsupported.bit(1, 1); // Layer has a data store outside the decoder profile.
+        let split = unsupported.0.len();
+        let l = add_section(&mut obj, unsupported.finish(split));
+        let a = add_section(&mut obj, entity(v, 19, 44, 2, 1.));
+        let h = directory(&[&[(16, l), (44, a)]]);
+        let input = || with(v, &h, &obj, Some(6));
+        let report =
+            inspect_plain_logical_directory(input(), DwgUnitsPolicy::RequireInsunits).unwrap();
+        assert!(report.selected.layers.is_empty() && report.selected.entities.is_empty());
+        assert!(report.unindexed.is_empty());
+        assert_eq!(
+            report
+                .excluded
+                .iter()
+                .map(|e| (e.handle, e.object_type, e.byte_range.start))
+                .collect::<Vec<_>>(),
+            [(16, 51, l), (44, 19, a)]
+        );
+        assert!(report.excluded[0].reason.contains("layer data store"));
+        assert!(report.excluded[1].reason.contains("layer"));
+        assert_eq!(report.excluded[1].related_layer_handle, Some(16));
+        assert_eq!(
+            read_plain_logical_directory(input(), DwgUnitsPolicy::RequireInsunits).unwrap_err(),
+            LogicalDirectoryError::Incomplete {
+                excluded: 2,
+                unindexed: 0,
+            }
+        );
+    }
+}
