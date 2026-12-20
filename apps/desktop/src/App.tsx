@@ -8076,10 +8076,11 @@ export default function App() {
         const {exportExactExchangeV2}=await import("./app/exactExchangeV2");
         const live=exactV2.current();
         if(!owner||!lease||owner!==exactV2.active()||lease.documentId!==live?.documentId||lease.revision!==live?.revision||ownsAiSession?.()===false)return;
-        const result=await exportExactExchangeV2(exactV2,options,projectNameRef.current);
-        const detail=result.ok?result.filename:options.format==="3dm"&&result.code==="nativeDocumentGraphRequired"
+        const result=await exportExactExchangeV2(exactV2,options,projectNameRef.current,lang);
+        const detail=result.ok?t(lang,result.delivery==="savedVerified"?"feature.savedVerified":"feature.downloadRequested")+": "+result.filename
+          :result.code==="saveCancelled"?t(lang,"feature.saveCancelled"):options.format==="3dm"&&result.code==="nativeDocumentGraphRequired"
           ?t(lang,"feature.nativeGeometry"):result.message;
-        log(result.ok?"result":"error",name+": "+detail);
+        log(result.ok?"result":result.code==="saveCancelled"?"info":"error",name+": "+detail);
       }catch{log("error",name+": "+t(lang,"feature.exportFailure"));}
       return;
     }
