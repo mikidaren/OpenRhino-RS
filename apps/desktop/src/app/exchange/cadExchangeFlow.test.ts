@@ -169,6 +169,7 @@ it("exports CAD selection as a real SKP and reopens it in a fresh host before ex
   const anchor = {href:"", download:"", click:vi.fn()};
   vi.stubGlobal("document", {createElement: () => anchor});
   vi.spyOn(URL,"createObjectURL").mockImplementation(blob => {
+    if (!(blob instanceof Blob)) throw new Error("Expected a downloadable file.");
     downloads.push(blob);
     return "blob:exchange-test";
   });
