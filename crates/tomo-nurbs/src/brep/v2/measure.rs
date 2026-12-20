@@ -123,6 +123,12 @@ fn relative_properties(b: &BrepBodyV2, t: f64) -> Result<MassProperties, BrepV2E
         });
     }
     super::validate::validate(b, t)?;
+    if super::validate::spherical_seam_candidate(b) {
+        return Err(unsupported(
+            "measure",
+            "finite spherical seam requires certified trimmed mass properties",
+        ));
+    }
     if let Some(band) = super::fillet::round_band::support(b) {
         return band.measure(b);
     }
@@ -1004,6 +1010,9 @@ fn rational_roof_integrals(
 /// reports a roof surface area. Ordinary primitives retain their analytic
 /// mass-property path.
 pub fn volume_centroid(b: &BrepBodyV2, tolerance: f64) -> Result<SolidMoments, BrepV2Error> {
+    if let Some(moments) = super::fillet::variable_fillet::certified_section_moments(b, tolerance) {
+        return moments;
+    }
     if let Some(proof) = super::validate::weighted_closed_ridge_certificate(b, tolerance) {
         return closed_ridge_rational_moments::closed_ridge_rational_moments(b, proof?);
     }
@@ -1019,6 +1028,63 @@ pub fn volume_centroid(b: &BrepBodyV2, tolerance: f64) -> Result<SolidMoments, B
         });
     }
     super::validate::validate(b, tolerance)?;
+    if super::validate::closed_graph_candidate(b) {
+        // The preceding shell proof gives a one-to-one affine XY projection,
+        // one downward horizontal floor and a polynomial Z. Integrate actual
+        // vertical columns rather than pretending the trimmed wall is a chord.
+        let s = b
+            .faces
+            .iter()
+            .find_map(|f| match &f.surface {
+                Surface3D::NurbsSurface { surface: s } => Some(s),
+                _ => None,
+            })
+            .ok_or_else(|| unsupported("volume_centroid", "missing curved roof"))?;
+        let floor = b
+            .faces
+            .iter()
+            .find_map(|f| match f.surface {
+                Surface3D::Plane { frame } if frame.normal.z.abs() == 1. => Some(frame.origin.z),
+                _ => None,
+            })
+            .ok_or_else(|| unsupported("volume_centroid", "missing horizontal floor"))?;
+        let p = s.control_points[0].pos;
+        let a = s.control_points[(s.num_u - 1) * s.num_v].pos - p;
+        let c = s.control_points[s.num_v - 1].pos - p;
+        let det = (a.x * c.y - a.y * c.x).abs();
+        let (u0, u1) = s.domain_u();
+        let (v0, v1) = s.domain_v();
+        let wu = gauss_legendre(s.degree_u + 1)?;
+        let wv = gauss_legendre(s.degree_v + 1)?;
+        let mut mean = 0.;
+        let mut q = Vec3::zero();
+        for &(u, x) in &wu {
+            for &(v, y) in &wv {
+                let pt = s.evaluate(u0 + (u1 - u0) * u, v0 + (v1 - v0) * v);
+                let h = pt.z - floor;
+                let w = x * y * h;
+                mean += w;
+                q = q + Vec3::new(pt.x - p.x, pt.y - p.y, h * 0.5) * w;
+            }
+        }
+        let volume = det * mean;
+        if !volume.is_finite()
+            || volume <= 0.
+            || !mean.is_finite()
+            || ![q.x, q.y, q.z].iter().all(|x| x.is_finite())
+        {
+            return Err(unsupported(
+                "volume_centroid",
+                "nonrepresentable curved roof moments",
+            ));
+        }
+        return Ok(SolidMoments {
+            volume,
+            centroid: b
+                .placement
+                .world_point(Vec3::new(p.x, p.y, floor) + q * (1. / mean))?,
+        });
+    }
     if let Some(proof) = super::validate::closed_ridge_certificate(b, tolerance) {
         return closed_ridge_moments::closed_ridge_moments(b, proof?);
     }

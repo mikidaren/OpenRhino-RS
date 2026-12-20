@@ -12,3 +12,6 @@ mod golden_tests;
 
 pub mod arrangement;
 pub mod curved_opening;
+
+pub mod mixed_ssi;
+pub mod mixed_trim;

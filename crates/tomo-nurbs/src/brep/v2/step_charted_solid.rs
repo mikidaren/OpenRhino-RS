@@ -1,29 +1,34 @@
 //! Generic single-shell exchange for explicitly charted circular-sweep faces
-//! with holes. All curve/face associations live in standard STEP entities.
+//! with holes and bounded analytical sphere seams. All curve/face associations live in standard STEP entities.
 //! The reader checks incident owners, sense, context, finite trims, complete
 //! traversal, analytic validation and rejects geometry outside this profile.
 use super::*;
 
 pub(super) fn body_candidate(b: &BrepBodyV2) -> bool {
-    super::super::fillet::round_band::support(b).is_some()
+    validate::spherical_seam_candidate(b)
+        || super::super::fillet::round_band::support(b).is_some()
         || b.faces.iter().any(|f| {
             !f.inner_loops.is_empty() && matches!(f.surface, Surface3D::ExtrudedSurface { .. })
         })
 }
 pub(super) fn source_candidate(d: &Data, shell: &[Val]) -> R<bool> {
     let mut cylinder = false;
-    let mut torus = false;
+    let (mut torus, mut sphere, mut extrusion) = (false, false, false);
     for id in shell[1].refs()? {
         let face = d.args(id, "ADVANCED_FACE", 4)?;
         let surf = d.get(face[2].id()?)?;
         cylinder |= surf.is("CYLINDRICAL_SURFACE");
         torus |= surf.is("TOROIDAL_SURFACE");
+        sphere |= surf.is("SPHERICAL_SURFACE");
+        extrusion |= surf.is("SURFACE_OF_LINEAR_EXTRUSION");
         let f = d.args(id, "ADVANCED_FACE", 4)?;
         if f[1].refs()?.len() > 1 && d.get(f[2].id()?)?.is("SURFACE_OF_LINEAR_EXTRUSION") {
             return Ok(true);
         }
     }
-    Ok(cylinder && torus)
+    // Appearance alone only selects the indexed PCURVE parser. The causal
+    // support/trim/pole certificate runs after every consumed owner is read.
+    Ok(cylinder && (torus || (sphere && extrusion)))
 }
 fn circ(w: &mut Writer, fr: Plane, r: f64) -> R<u64> {
     let ax = w.axis(fr)?;
@@ -46,7 +51,7 @@ fn support_out(w: &mut Writer, s: &Surface3D) -> R<u64> {
             let axis = w.put(format!("VECTOR('',#{ratios},{})", real(mag)));
             Ok(w.put(format!("SURFACE_OF_LINEAR_EXTRUSION('',#{circle},#{axis})")))
         }
-        Surface3D::Torus { .. } | Surface3D::Cylinder { .. } => {
+        Surface3D::Torus { .. } | Surface3D::Cylinder { .. } | Surface3D::Sphere { .. } => {
             surface_entity(w, s, false, false, false)
         }
         _ => Err(err("unrepresentable analytic explicitly charted support")),
@@ -466,7 +471,7 @@ fn support_in(d: &Data, id: u64, scale: f64, domain: SurfaceDomain) -> R<Surface
             frame: read_frame(d, d.args(id, "PLANE", 2)?[1].id()?, scale)?,
         });
     }
-    if s.is("TOROIDAL_SURFACE") || s.is("CYLINDRICAL_SURFACE") {
+    if s.is("TOROIDAL_SURFACE") || s.is("CYLINDRICAL_SURFACE") || s.is("SPHERICAL_SURFACE") {
         return support(d, id, scale);
     }
     let s = d.args(id, "SURFACE_OF_LINEAR_EXTRUSION", 3)?;
@@ -553,6 +558,7 @@ pub(super) fn read(
     let mut extrusion_count = 0;
     let mut torus_count = 0;
     let mut cylinder_count = 0;
+    let mut sphere_count = 0;
     let mut charts = BTreeSet::new();
     let mut wrappers = BTreeSet::new();
     for (&i, v) in &d.0 {
@@ -630,6 +636,7 @@ pub(super) fn read(
         extrusion_count += usize::from(s.is("SURFACE_OF_LINEAR_EXTRUSION"));
         torus_count += usize::from(s.is("TOROIDAL_SURFACE"));
         cylinder_count += usize::from(s.is("CYLINDRICAL_SURFACE"));
+        sphere_count += usize::from(s.is("SPHERICAL_SURFACE"));
         let mut outer = None;
         let mut inner = vec![];
         let mut owned = vec![];
@@ -764,6 +771,7 @@ pub(super) fn read(
         ("SURFACE_OF_LINEAR_EXTRUSION", extrusion_count),
         ("TOROIDAL_SURFACE", torus_count),
         ("CYLINDRICAL_SURFACE", cylinder_count),
+        ("SPHERICAL_SURFACE", sphere_count),
         ("FACE_OUTER_BOUND", outer_bounds),
         ("FACE_BOUND", scoped_bounds.len() - outer_bounds),
         ("ADVANCED_FACE", faces.len()),

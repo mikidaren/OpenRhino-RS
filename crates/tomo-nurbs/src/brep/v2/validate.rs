@@ -5,6 +5,13 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::f64::consts::{FRAC_PI_2, PI, TAU};
 use tomo_geom::{Plane, Vec3};
 
+#[path = "sphere_seam.rs"]
+mod sphere_seam;
+
+pub(super) fn spherical_seam_candidate(b: &BrepBodyV2) -> bool {
+    sphere_seam::candidate(b)
+}
+
 type Check<T> = Result<T, BrepV2Error>;
 type Uv = [f64; 2];
 
@@ -609,12 +616,18 @@ impl Trace {
     }
 }
 fn check_edges(b: &BrepBodyV2, a: &Links, t: f64) -> Check<()> {
+    check_edges_except(b, a, t, None)
+}
+fn check_edges_except(b: &BrepBodyV2, a: &Links, t: f64, curved: Option<usize>) -> Check<()> {
     for v in &b.vertices {
         if !finite(v.position) {
             return Err(geom(TopologyId::Vertex(v.id.clone()), "nonfinite vertex"));
         }
     }
     for (i, e) in b.edges.iter().enumerate() {
+        if curved == Some(i) {
+            continue;
+        }
         let trace = trace_edge(e, Orientation::Forward, t)?;
         let (s, z) = trace.ends();
         let (x, y) = a.ends[i];
@@ -711,6 +724,47 @@ fn analytic_frame(f: &Face, t: f64) -> Check<Plane> {
 // only the documented natural boundaries: collapsed cone apex, sphere pole
 // and the identified longitude seam on a spherical cap. Other trim domains
 // cannot inherit the primitive's full analytic volume.
+// A single bounded analytic face, never a closed cylinder or a periodic seam.
+pub(super) fn finite_open_cylinder(b: &BrepBodyV2) -> bool {
+    let ([s], [f]) = (b.shells.as_slice(), b.faces.as_slice()) else {
+        return false;
+    };
+    let a = [
+        0.,
+        FRAC_PI_2,
+        std::f64::consts::PI,
+        std::f64::consts::PI + FRAC_PI_2,
+        TAU,
+    ];
+    let (Some(lo), Some(hi)) = (
+        a.iter().position(|&x| x == f.domain.u.min),
+        a.iter().position(|&x| x == f.domain.u.max),
+    ) else {
+        return false;
+    };
+    s.kind == ShellKind::Open
+        && matches!(f.surface, Surface3D::Cylinder { .. })
+        && hi > lo
+        && hi - lo <= 2
+        && b.vertices.len() == 4
+        && b.edges.len() == 4
+        && b.coedges.len() == 4
+        && b.loops.len() == 1
+        && f.inner_loops.is_empty() && b.coedges.iter().all(|c| {
+        c.twin.is_none()
+            && matches!(c.pcurve, PCurve2D::Line{domain, ..} if domain.min==0. && domain.max==1.)
+    })
+        && b.edges
+            .iter()
+            .filter(|e| matches!(e.curve, Curve3D::Arc { .. }))
+            .count()
+            == 2
+        && b.edges
+            .iter()
+            .filter(|e| matches!(e.curve, Curve3D::Line { .. }))
+            .count()
+            == 2
+}
 fn curved_patch(b: &BrepBodyV2, a: &Links, i: usize, t: f64) -> Check<()> {
     let f = &b.faces[i];
     let fr = analytic_frame(f, t)?;
@@ -725,7 +779,7 @@ fn curved_patch(b: &BrepBodyV2, a: &Links, i: usize, t: f64) -> Check<()> {
     }
     let (lo, hi) = (f.domain.u.min, f.domain.u.max);
     let (v0, v1) = (f.domain.v.min, f.domain.v.max);
-    if !angle_eq(hi - lo, TAU) {
+    if !angle_eq(hi - lo, TAU) && !finite_open_cylinder(b) {
         return Err(unsupported("incomplete analytic surface revolution"));
     }
     let std = [[lo, v0], [hi, v0], [hi, v1], [lo, v1]];
@@ -2510,6 +2564,30 @@ fn affine_nurbs_certificate(b: &BrepBodyV2, a: &Links, t: f64) -> Check<()> {
 // affine and one-to-one everywhere. A positive lower bound on all control
 // heights keeps the entire roof above the floor. Each wall is independently
 // tied to its actual top, bottom and two vertical edges.
+pub(super) fn closed_graph_candidate(b: &BrepBodyV2) -> bool {
+    matches!(b.shells.as_slice(),[x] if x.kind==ShellKind::Outer)
+        && (
+            b.faces.len(),
+            b.edges.len(),
+            b.coedges.len(),
+            b.vertices.len(),
+        ) == (6, 12, 24, 8)
+        && b.faces
+            .iter()
+            .filter(|f| matches!(f.surface, Surface3D::NurbsSurface { .. }))
+            .count()
+            == 1
+        && b.edges
+            .iter()
+            .filter(|e| matches!(e.curve, Curve3D::NurbsCurve { .. }))
+            .count()
+            == 1
+        && b.coedges
+            .iter()
+            .filter(|c| matches!(c.pcurve, PCurve2D::NurbsCurve { .. }))
+            .count()
+            == 1
+}
 fn height_graph(b: &BrepBodyV2, a: &Links, i: usize, t: f64) -> Check<()> {
     let f = &b.faces[i];
     let Surface3D::NurbsSurface { surface: s } = &f.surface else {
@@ -2523,13 +2601,23 @@ fn height_graph(b: &BrepBodyV2, a: &Links, i: usize, t: f64) -> Check<()> {
     {
         return Err(aerr(f, "invalid heightfield control net"));
     }
+    // A curved wall is admissible only when its actual ordered spline is a full
+    // roof restriction and the planar use independently verifies its projection.
+    let curved = b
+        .edges
+        .iter()
+        .position(|e| matches!(e.curve, Curve3D::NurbsCurve { .. }));
+    if curved.is_some() && !closed_graph_candidate(b) {
+        return Err(unsupported("uncertified closed curved eave"));
+    }
     if b.faces
         .iter()
         .enumerate()
         .any(|(j, g)| j != i && !matches!(g.surface, Surface3D::Plane { .. }))
         || b.edges
             .iter()
-            .any(|e| !matches!(e.curve, Curve3D::Line { .. }))
+            .enumerate()
+            .any(|(j, e)| Some(j) != curved && !matches!(e.curve, Curve3D::Line { .. }))
     {
         return Err(unsupported(
             "height graph requires straight perimeter and planar neighbors",
@@ -2610,6 +2698,7 @@ fn height_graph(b: &BrepBodyV2, a: &Links, i: usize, t: f64) -> Check<()> {
     if !oriented.is_finite() || oriented <= t * (du.x.hypot(du.y) + dv.x.hypot(dv.y)) {
         return Err(unsupported("inward or collapsed projected roof"));
     }
+    let mut nonlinear_sides = BTreeSet::new();
     let mut min_h = f64::INFINITY;
     for (iu, &u) in gu.iter().enumerate() {
         for (iv, &v) in gv.iter().enumerate() {
@@ -2632,9 +2721,20 @@ fn height_graph(b: &BrepBodyV2, a: &Links, i: usize, t: f64) -> Check<()> {
                 None
             };
             if z.is_some_and(|z| z != p.z) {
-                return Err(unsupported(
-                    "boundary controls cannot certify straight eaves",
-                ));
+                nonlinear_sides.insert(if iu == 0 {
+                    3
+                } else if iu + 1 == s.num_u {
+                    1
+                } else if iv == 0 {
+                    0
+                } else {
+                    2
+                });
+                if curved.is_none() {
+                    return Err(unsupported(
+                        "boundary controls cannot certify straight eaves",
+                    ));
+                }
             }
             min_h = min_h.min(p.z);
         }
@@ -2655,7 +2755,8 @@ fn height_graph(b: &BrepBodyV2, a: &Links, i: usize, t: f64) -> Check<()> {
         3
     };
     let mut labels = vec![];
-    check_edges(b, a, t)?;
+    check_edges_except(b, a, t, curved)?;
+    let mut bound_curved = false;
     for &ci in cs {
         let u = &b.coedges[ci];
         let PCurve2D::Line { start, end, domain } = u.pcurve else {
@@ -2668,11 +2769,43 @@ fn height_graph(b: &BrepBodyV2, a: &Links, i: usize, t: f64) -> Check<()> {
             .find(|&k| start == corners[k] && end == corners[(k + step) % 4])
             .ok_or_else(|| unsupported("partial roof boundary"))?;
         labels.push(k);
-        if !Trace::Segment(pts[k], pts[(k + step) % 4])
+        let next = (k + step) % 4;
+        let side = if step == 1 { k } else { next };
+        if Some(a.edge_of[ci]) == curved {
+            if nonlinear_sides.len() != 1
+                || !nonlinear_sides.contains(&side)
+                || bound_curved
+                || domain != (ParameterRange { min: 0., max: 1. })
+            {
+                return Err(unsupported("mismatched curved roof boundary"));
+            }
+            let e = &b.edges[a.edge_of[ci]];
+            let Curve3D::NurbsCurve { curve } = &e.curve else {
+                return Err(unsupported("expected curved roof eave"));
+            };
+            let iso = match side {
+                0 => crate::brep::surface_u_curve(s, 0),
+                1 => crate::brep::surface_v_curve(s, s.num_u - 1),
+                2 => crate::brep::surface_u_curve(s, s.num_v - 1),
+                _ => crate::brep::surface_v_curve(s, 0),
+            };
+            // Natural sides 2,3 run against the surface parameters for forward winding.
+            let reversed = (side >= 2) ^ (step != 1) ^ (u.orientation == Orientation::Reversed);
+            let oracle = if reversed { iso.reverse() } else { iso };
+            if curve != &oracle || e.domain != domain {
+                return Err(unsupported(
+                    "closed eave is not the complete exact roof isocurve",
+                ));
+            }
+            bound_curved = true;
+        } else if !Trace::Segment(pts[k], pts[(k + step) % 4])
             .matches(&trace_edge(&b.edges[a.edge_of[ci]], u.orientation, t)?, t)
         {
             return Err(aerr(f, "analytic boundary support disagrees with 3D eave"));
         }
+    }
+    if bound_curved != curved.is_some() {
+        return Err(unsupported("missing closed curved eave"));
     }
     if (0..4).any(|k| labels[(k + 1) % 4] != (labels[k] + step) % 4) {
         return Err(aerr(f, "out-of-order roof trims"));
@@ -2704,8 +2837,15 @@ fn height_graph(b: &BrepBodyV2, a: &Links, i: usize, t: f64) -> Check<()> {
             continue;
         }
         let fr = checked_plane(&b.faces[j])?;
-        let area = planar_area(b, a, j, fr, t)?;
-        let n = fr.normal * area.signum();
+        let n = if curved.is_some_and(|eid| ring.iter().any(|&ci| a.edge_of[ci] == eid)) {
+            let face = &b.faces[j];
+            let uses: [&Coedge; 4] = std::array::from_fn(|n| &b.coedges[ring[n]]);
+            super::boolean::mixed_trim::certify_owned_graph_ring(b, face, uses, t)?;
+            fr.normal
+        } else {
+            let area = planar_area(b, a, j, fr, t)?;
+            fr.normal * area.signum()
+        };
         if n == -Vec3::unit_z() {
             if floor.replace((j, fr.origin.z)).is_some() {
                 return Err(aerr(f, "multiple candidate floors"));
@@ -3386,8 +3526,44 @@ pub fn validate(b: &BrepBodyV2, tolerance: f64) -> Check<()> {
             return affine_nurbs_certificate(b, &links, t);
         }
     }
+    if let Some(proof) = super::fillet::variable_fillet::certified_closed_variable_fillet(b, t) {
+        return proof;
+    }
     if let Some(proof) = weighted_closed_ridge_certificate(b, t) {
         return proof.map(|_| ());
+    }
+    if closed_graph_candidate(b) {
+        let links = Links::build(b)?;
+        topo_invariants(b, &links)?;
+        for f in &b.faces {
+            if !range(f.domain.u) || !range(f.domain.v) {
+                return Err(aerr(f, "invalid face domain"));
+            }
+        }
+        let i = b
+            .faces
+            .iter()
+            .position(|f| matches!(f.surface, Surface3D::NurbsSurface { .. }))
+            .ok_or_else(|| unsupported("missing roof"))?;
+        let Surface3D::NurbsSurface { surface: s } = &b.faces[i].surface else {
+            return Err(unsupported("missing actual roof"));
+        };
+        if !(1..=16).contains(&s.degree_u)
+            || !(1..=16).contains(&s.degree_v)
+            || s.num_u != s.degree_u + 1
+            || s.num_v != s.degree_v + 1
+            || !s.control_points.iter().all(|p| p.weight == 1.)
+        {
+            return Err(unsupported(
+                "curved shell needs a bounded unit-weight Bezier height graph",
+            ));
+        }
+        return height_graph(b, &links, i, t);
+    }
+    if super::boolean::mixed_trim::planar_graph_candidate(b) {
+        let links = Links::build(b)?;
+        topo_invariants(b, &links)?;
+        return super::boolean::mixed_trim::certify_planar_graph_trim(b, t);
     }
     // These verification-only changes of coordinates do not change a
     // canonical record. Apply at most once: every matching variant is
@@ -3486,6 +3662,9 @@ pub fn validate(b: &BrepBodyV2, tolerance: f64) -> Check<()> {
         return affine_nurbs_certificate(b, &a, t);
     }
     check_edges(b, &a, t)?;
+    if sphere_seam::candidate(b) {
+        return sphere_seam::certify(b, &a, t);
+    }
     if super::boolean::curved_opening::candidate(b) {
         return super::boolean::curved_opening::certify(b, t);
     }
@@ -3495,6 +3674,9 @@ pub fn validate(b: &BrepBodyV2, tolerance: f64) -> Check<()> {
         .all(|&i| matches!(b.faces[i].surface, Surface3D::Plane { .. }))
     {
         return planar_shell(b, &a, 0, t);
+    }
+    if finite_open_cylinder(b) {
+        return curved_patch(b, &a, 0, t);
     }
     if b.shells[0].kind != ShellKind::Outer {
         return Err(unsupported("open nonplanar shell certificate"));

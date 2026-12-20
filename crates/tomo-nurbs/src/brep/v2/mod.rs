@@ -85,3 +85,6 @@ pub mod fillet;
 
 #[cfg(test)]
 mod session_wave_a_integration_tests;
+
+#[cfg(test)]
+mod session_wave_b_tests;
