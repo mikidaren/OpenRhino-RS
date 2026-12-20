@@ -32,11 +32,20 @@ fn kernel_session_command(
 }
 
 #[tauri::command]
-fn kernel_session_command_v2(
+async fn kernel_session_command_v2(
     request: String,
-    host: tauri::State<'_, kernel_session_v2_host::NativeKernelSessionV2>,
+    app: tauri::AppHandle,
 ) -> Result<String, String> {
-    host.dispatch(&request)
+    // The normal registry dispatch is synchronous Rust, including exact HLR,
+    // archive encoding and round-trip verification. An async wrapper alone
+    // would still block an executor worker. Preserve the single managed
+    // registry and let its mutex and revision preconditions serialize access.
+    tauri::async_runtime::spawn_blocking(move || {
+        use tauri::Manager;
+        app.state::<kernel_session_v2_host::NativeKernelSessionV2>().dispatch(&request)
+    })
+    .await
+    .map_err(|_| "kernelSessionUnavailable".to_string())?
 }
 
 #[tauri::command]

@@ -61,6 +61,8 @@ const EXACT_SUBOBJECT_LABELS_ZH: Readonly<Record<string, string>> = {
   NurbsCurve:"NURBS 曲线", Offset2D:"曲线偏移", Trim2D:"曲线修剪",
   Fillet2D:"平面圆角", Chamfer2D:"平面倒角", JoinCurves:"连接曲线",
 };
+const ADVANCED_SOLIDS=["FilletEdgeChain","VariableFilletEdge","ShellWithOpenings","SplitHeightfieldByPlane","DoorwayDifference"];
+const ADVANCED_DRAWING=["Make2DSVG","Make2DDXF","ExportNative3DM"];
 const EXACT_CURVE_COMMANDS = ["NurbsCurve","Offset2D","Trim2D","Fillet2D","Chamfer2D","JoinCurves"] as const;
 const EXACT_SUBOBJECT_COMMANDS = ["OffsetFace", "MoveEdge", "CutOpening", "FilletEdge", "ChamferEdge", "Shell", "OffsetSolid"] as const;
 
@@ -68,7 +70,8 @@ function tooltipFor(name: string, lang: AppLanguage = "en", exactAuthority = fal
   const ordinarySpec = findCommandSpec(name);
   const spec = exactAuthority ? findCommandSpec(name, undefined, EXACT_RIBBON_CONTEXT) : ordinarySpec;
   if (!spec) return name;
-  const summary = spec !== ordinarySpec ? spec.summary : t(lang, `cmd.${spec.name}`, spec.summary);
+  const wave2Exact=exactAuthority && (ADVANCED_SOLIDS.includes(spec.name)||ADVANCED_DRAWING.includes(spec.name)||spec.name==="Make2D"||spec.name==="Export3DM");
+  const summary = wave2Exact && lang==="zh-CN" ? t(lang,"feature."+spec.name,t(lang,"feature.drawHint."+spec.name,spec.summary)) : spec !== ordinarySpec ? spec.summary : t(lang, `cmd.${spec.name}`, spec.summary);
   return formatRhinoCommandTooltip(spec,summary);
 }
 
@@ -114,7 +117,7 @@ function RibbonCommandButton({
         <Icon size={rhinoToolbarIconSize(16)} strokeWidth={1.6} />
       </span>
       <span className="rhino-ribbon-command__label">
-        {(exactAuthority && language === "zh-CN" && EXACT_SUBOBJECT_LABELS_ZH[canonical]) || shortLabelForCommand(canonical, language)}
+        {(exactAuthority && (ADVANCED_SOLIDS.includes(canonical)||ADVANCED_DRAWING.includes(canonical)) && t(language,"feature.label."+canonical)) || (exactAuthority && language === "zh-CN" && EXACT_SUBOBJECT_LABELS_ZH[canonical]) || shortLabelForCommand(canonical, language)}
       </span>
     </button>
   );
@@ -301,7 +304,8 @@ export function RhinoTopToolbar(props: RhinoTopToolbarProps): JSX.Element {
           >
             <div className="rhino-ribbon__group-btns" style={{ gap: 1 }}>
               {(exactAuthority && activeTab === "Solid" && group.label === "Sub-Object"
-                ? Array.from(new Set([...group.commands, ...EXACT_SUBOBJECT_COMMANDS])) : exactAuthority && activeTab === "Curve" && group.label === "Curve Edit"
+                ? Array.from(new Set([...group.commands, ...EXACT_SUBOBJECT_COMMANDS,...ADVANCED_SOLIDS])) : exactAuthority && activeTab==="Drafting" && group.label==="Drawing"
+                ? [...group.commands,...ADVANCED_DRAWING] : exactAuthority && activeTab === "Curve" && group.label === "Curve Edit"
                 ? [...group.commands, ...EXACT_CURVE_COMMANDS] : group.commands).map((name) => (
                 <RibbonCommandButton key={name} name={name} onRunCommand={onRunCommand} language={lang} exactAuthority={exactAuthority} />
               ))}

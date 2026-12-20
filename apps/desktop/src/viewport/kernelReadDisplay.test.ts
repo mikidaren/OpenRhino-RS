@@ -80,6 +80,27 @@ function v2Setup() {
   return {t,lease,binding,render,sync,hit,discard(){live=undefined;}};
 }
 
+it("resolves adjacent chords of one authored edge but never a corner or coincident bodies",()=>{
+  const t=setup(), lease={documentId:"chain-stock",revision:4};
+  const placement={origin:{x:0,y:0,z:0},x_axis:{x:1,y:0,z:0},y_axis:{x:0,y:1,z:0},normal:{x:0,y:0,z:1}};
+  const face={bodyId:"beam",placement,positions:cache.positions,normals:cache.normals,
+    indices:cache.indices,triangleFaceIds:cache.triangleFaceIds,
+    edges:[[.7,.9,0],[1,1,0],[1,1,0],[1.3,.9,0]] as const,edgeSegmentIds:["round","round"]};
+  function pick(ids:string[],overlap=false) {
+    const row={...face,edgeSegmentIds:ids};
+    const view={...lease,undoDepth:0,redoDepth:0,unavailable:[],caches:overlap?[row,{...row,bodyId:"other"}]:[row]};
+    t.display.sync(undefined,view);
+    const viewport=bindKernelViewportV2(view,()=>lease);
+    const binding={...viewport,...bindExactSubobjectEditV2(viewport,()=>lease),picked:vi.fn()};
+    return t.display.pickV2(binding,t.ray(1,1),t.camera,[],true,.05);
+  }
+  try {
+    expect(pick(["round","round"])?.pick).toEqual({...lease,kind:"edge",bodyId:"beam",id:"round"});
+    expect(pick(["round","end"])).toEqual({claimed:true});
+    expect(pick(["round","round"],true)).toEqual({claimed:true});
+  } finally {t.display.dispose();}
+});
+
 it("places v2 geometry inside the existing renderer and preserves body-qualified face and edge hit identity",()=>{
   const x=v2Setup();
   x.sync();

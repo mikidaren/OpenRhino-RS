@@ -1,0 +1,58 @@
+import {describe,expect,it,vi} from "vitest";
+import {exportExactExchangeV2,type ExactExportOptionsV2} from "./exactExchangeV2";
+import type {KernelSessionV2TransportReceipt} from "../api/kernelSessionV2";
+
+const {readFileSync}=await vi.importActual<{readFileSync(path:URL):Uint8Array}>("node:fs");
+const admitted=new Uint8Array(readFileSync(new URL("../../proofs/fixtures/exact-export-admitted-mm.3dm",import.meta.url)));
+const fixture=(format:"3dm"|"svg"|"dxf")=>format==="3dm"?admitted:
+  new TextEncoder().encode(format==="svg"?'<?xml version="1.0"?><svg xmlns="http://www.w3.org/2000/svg"><path d="M0 0L2 2"/></svg>':
+    "0\nSECTION\n2\nHEADER\n0\nENDSEC\n0\nEOF\n");
+const options: readonly ExactExportOptionsV2[]=[{format:"3dm",version:8},{format:"svg",view:"top"},{format:"dxf",view:"front",sourceBody:"solid-a"}];
+function packet(format:"3dm"|"svg"|"dxf",bytes=fixture(format)){
+  return {protocolVersion:2,op:"export_exact",documentId:"original",revision:4,ok:true,
+    result:{op:"export_exact",format,byteLength:bytes.byteLength,bytesBase64:btoa(Array.from(bytes,n=>String.fromCharCode(n)).join(""))}};
+}
+function setup(reply:unknown){
+  let id="original",rev=4,ready=true;
+  const send=vi.fn(async(_input:string):Promise<KernelSessionV2TransportReceipt>=>({kind:"reply",output:JSON.stringify(reply)}));
+  const owner={documentId:id,controller:{canSave:()=>ready},client:{send}};
+  const scope={active:()=>owner,current:()=>({documentId:id,revision:rev})},save=vi.fn();
+  return {send,scope,save,update:(revision:number,documentId=id)=>{rev=revision;id=documentId;},busy:()=>{ready=false;}};
+}
+describe("exact export download boundary",()=>{
+  it.each(options)("delivers the matching $format kernel bytes from the pinned document",async(opt)=>{
+    const bytes=fixture(opt.format),{send,scope,save}=setup(packet(opt.format,bytes));
+    const result=await exportExactExchangeV2(scope,opt,"temporary/project",save);
+    expect(result).toEqual({ok:true,filename:"project."+opt.format,delivery:"downloadRequested"});
+    expect(JSON.parse(send.mock.calls[0][0])).toEqual({protocolVersion:2,op:"export_exact",documentId:"original",expectedRevision:4,export:opt});
+    expect(save).toHaveBeenCalledTimes(1);
+    expect(save.mock.calls[0][1]).toEqual(bytes);
+    expect(save.mock.calls[0][2]).toBe({"3dm":"application/octet-stream",svg:"image/svg+xml",dxf:"application/dxf"}[opt.format]);
+  });
+  it("does not even dispatch when a live edit or preview is pending",async()=>{
+    const {scope,send,save,busy}=setup(packet("dxf"));busy();
+    expect(await exportExactExchangeV2(scope,options[2],"a",save)).toMatchObject({ok:false,code:"documentNotReady"});
+    expect(send).not.toHaveBeenCalled();expect(save).not.toHaveBeenCalled();
+  });
+  it.each([[5,"original"],[4,"replacement"]] as const)("discards late bytes on document/revision drift",async(rev,id)=>{
+    const {scope,save,update}=setup(packet("svg"));
+    const pending=exportExactExchangeV2(scope,options[1],"a",save);update(rev,id);
+    expect(await pending).toMatchObject({ok:false,code:"staleRevision"});expect(save).not.toHaveBeenCalled();
+  });
+  it("surfaces the Rust refusal without starting a fallback download",async()=>{
+    const {scope,save}=setup({protocolVersion:2,documentId:"original",revision:4,ok:false,
+      error:{code:"exportRejected",message:"no native-compatible document graph"}});
+    expect(await exportExactExchangeV2(scope,options[0],"a",save)).toEqual({ok:false,code:"exportRejected",message:"no native-compatible document graph"});
+    expect(save).not.toHaveBeenCalled();
+  });
+  it.each(["wrongFormat","invalidLength","malformedBase64","wrongMimeMagic","mismatchedVersion","staleReply"])("rejects %s",async(mode)=>{
+    const p=packet("3dm");
+    if(mode==="wrongFormat")p.result.format="svg";
+    if(mode==="invalidLength")p.result.byteLength=33*1024*1024;
+    if(mode==="malformedBase64")p.result.bytesBase64=p.result.bytesBase64.replace(/^./,"!");
+    if(mode==="wrongMimeMagic")Object.assign(p.result,packet("svg").result,{format:"3dm"});
+    if(mode==="staleReply")p.revision=5;
+    const {scope,save}=setup(p);
+    expect(await exportExactExchangeV2(scope,mode==="mismatchedVersion"?{format:"3dm",version:7}:options[0],"a",save)).toMatchObject({ok:false,code:"invalidExportReply"});expect(save).not.toHaveBeenCalled();
+  });
+});

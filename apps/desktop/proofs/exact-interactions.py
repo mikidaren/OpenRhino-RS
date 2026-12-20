@@ -182,7 +182,7 @@ def main():
     p.add_argument("--artifacts", help="Optional directory for rendered screenshots and received command summaries")
     args = p.parse_args()
     expect.set_options(timeout=args.timeout)
-    supported = {"cold-arm", "grid", "lifecycle", "selection", "marquee", "gumball", "snap", "delete", "latency", "gumball-scale-rotate"}
+    supported = {"advanced-gate", "cold-arm", "grid", "lifecycle", "selection", "marquee", "gumball", "snap", "delete", "latency", "gumball-scale-rotate"}
     if set(args.cases)-supported or urlsplit(args.url).hostname not in {"127.0.0.1","localhost","::1"}:
         p.error("Use a loopback URL and one or more supported test cases.")
     with sync_playwright() as pw:
@@ -293,6 +293,18 @@ def main():
             page.goto(args.url,wait_until="domcontentloaded"); cmd.wait_for(); page.locator(".viewport3d canvas").first.wait_for()
             renderer_name=page.locator(".viewport3d canvas").first.evaluate("""canvas=>{const gl=canvas.getContext('webgl2');if(!gl)return null;const d=gl.getExtension('WEBGL_debug_renderer_info');return d?gl.getParameter(d.UNMASKED_RENDERER_WEBGL):gl.getParameter(gl.RENDERER);}""")
             print("App and viewport mounted; WebGL renderer:",renderer_name,flush=True)
+            if "advanced-gate" in args.cases:
+                # The real eligible-but-empty workbench exposes tools without
+                # inventing an editable model. Exercise both command entry points.
+                last = page.locator(".command-bar__log-text").last
+                solid = page.get_by_role("tab", name="Solid", exact=True)
+                solid.click()
+                page.get_by_role("button", name="DoorwayDifference", exact=True).click()
+                expect(last).to_have_text("DoorwayDifference: Create an exact solid or open an exact model first. Nothing changed.")
+                run("_Make2DSVG")
+                expect(last).to_have_text("Make2DSVG: Create an exact solid or open an exact model first. Nothing changed.")
+                assert not page.evaluate("proof.calls.some(c=>c.request.op==='execute'||c.request.op==='export_exact')")
+                print("PASS blank Rhino ribbon and command line give the model prerequisite without authoring or exporting",flush=True)
             if "grid" in args.cases:
                 canvas=page.locator(".viewport3d canvas").first
                 for attempt in range(3):
@@ -321,6 +333,17 @@ def main():
                 return
             box(1)
             assert wasm, "No successful production WASM asset response"
+            if "advanced-gate" in args.cases:
+                solid.click()
+                page.get_by_role("button", name="FilletEdgeChain", exact=True).click()
+                expect(cmd).to_have_value("FilletEdgeChain ")
+                cmd.press("Escape")
+                page.get_by_role("button", name="DoorwayDifference", exact=True).click()
+                expect(last).to_have_text(re.compile(r"DoorwayDifference: Click the wall.*\(0\)$"))
+                esc()
+                expect(last).to_have_text(re.compile(r"DoorwayDifference: .*cancel",re.I))
+                assert page.evaluate("proof.calls.filter(c=>c.request.op==='execute').every(c=>c.request.command?.type==='box')")
+                print("PASS committed real Box enables dimensions and starts cancellable ordered body picks",flush=True)
             if "lifecycle" in args.cases:
                 first=save()
                 run("New")

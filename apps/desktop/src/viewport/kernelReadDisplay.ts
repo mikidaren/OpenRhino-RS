@@ -347,10 +347,15 @@ export class KernelReadDisplay {
       const edges=edgeRadius>0?ray.intersectObject(item.wire,false).filter(h=>
         h.index!==undefined&&withinClip(camera,h.point)&&h.point.distanceTo(hit.point)<=edgeRadius*1.75):[];
       if(edges.length) {
-        // Two authored edges near a corner do not identify a unique edge.
-        if(edges.length!==1)return claim;
-        kind="edge";
         index=Math.floor(edges[0]!.index!/2); // non-indexed THREE.LineSegments vertex offset
+        if(edges.length>1) {
+          // The front resident owns every segment in this raycast. Adjacent
+          // tessellation chords can describe one authored V2 edge; never
+          // promote a missing ID, another edge, or a coincident body to a pick.
+          const id=item.cache.edgeSegmentIds[index];
+          if(item.version!==2 || !id || edges.some(h=>item.cache.edgeSegmentIds[Math.floor(h.index!/2)]!==id))return claim;
+        }
+        kind="edge";
       }
     } finally {
       ray.params.Line.threshold=rayEdgeThreshold;

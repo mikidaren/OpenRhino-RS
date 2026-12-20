@@ -38,6 +38,15 @@ describe("exact Rust v2 Rhino ribbon", () => {
     expect(render("Solid", false)).not.toContain('aria-label="CutOpening"');
   });
 
+  it("renders Wave 2 modeling and drawing actions only in the matching exact ribbon",()=>{
+    for(const [tab,names] of [["Solid",["FilletEdgeChain","VariableFilletEdge","ShellWithOpenings","SplitHeightfieldByPlane","DoorwayDifference"]],
+      ["Drafting",["ExportNative3DM","Make2DSVG","Make2DDXF"]]] as const){
+      const exact = render(tab,true), ordinary=render(tab,false);
+      for(const name of names){
+        expect(exact).toContain('aria-label="'+name+'"'); expect(ordinary).not.toContain('aria-label="'+name+'"');
+      }
+    }
+  });
   it("keeps the existing exact transform, Line and Split entries discoverable", () => {
     const transform = render("Transform", true);
     for (const command of ["Rotate", "Rotate3D", "Scale", "Scale1D", "Scale2D", "ScaleNU", "Mirror", "Split"]) {

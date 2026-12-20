@@ -19,6 +19,10 @@ use tomo_nurbs::brep::v2::{
 
 #[path = "session_v2_document_graph.rs"]
 mod document_graph;
+#[path = "session_v2_exchange.rs"]
+mod exchange;
+#[path = "session_v2_mass.rs"]
+mod mass;
 #[path = "session_v2_angle.rs"]
 mod angle;
 #[path = "session_v2_curve_length.rs"]
@@ -95,6 +99,18 @@ enum Request {
         #[serde(rename = "blueprint")]
         _blueprint: serde::de::IgnoredAny,
     },
+    ExportExact {
+        protocol_version: u16,
+        document_id: String,
+        expected_revision: u64,
+        export: exchange::ExportRequest,
+    },
+    InspectMassProperties {
+        protocol_version: u16,
+        document_id: String,
+        expected_revision: u64,
+        entity_id: EntityIdV2,
+    },
     MeasureAngle {
         protocol_version: u16,
         document_id: String,
@@ -143,6 +159,8 @@ impl Request {
             | Self::LoftSections { protocol_version, document_id, expected_revision, .. }
             | Self::PrepareSurfaceFeature { protocol_version, document_id, expected_revision, .. }
             | Self::BakeBlueprintExact { protocol_version, document_id, expected_revision, .. }
+            | Self::ExportExact { protocol_version, document_id, expected_revision, .. }
+            | Self::InspectMassProperties { protocol_version, document_id, expected_revision, .. }
             | Self::MeasureAngle { protocol_version, document_id, expected_revision, .. }
             | Self::MeasureCurveLength { protocol_version, document_id, expected_revision, .. }
             | Self::Read { protocol_version, document_id, expected_revision, .. }
@@ -415,6 +433,18 @@ impl KernelDocumentRegistryV2 {
                 match session.bake_blueprint_exact(expected_revision, raw.get()) {
                     Ok(reply) => success(&id, reply.revision, json!({"op":"bake_blueprint_exact","reply":reply})),
                     Err(e) => failure(Some(&id), Some(revision), "blueprintRejected", &e),
+                }
+            }
+            Request::ExportExact { export, .. } => {
+                match exchange::export_exact(session.session(), export) {
+                    Ok(receipt) => success(&id, revision, receipt),
+                    Err(e) => failure(Some(&id), Some(revision), e.code, &e.message),
+                }
+            }
+            Request::InspectMassProperties { entity_id, .. } => {
+                match session.session().body(&entity_id) {
+                    Ok(body) => success(&id, revision, mass::inspect(&entity_id.0, body)),
+                    Err(e) => kernel_failure(&id, revision, &e),
                 }
             }
             Request::MeasureAngle { from1, to1, from2, to2, .. } => {
