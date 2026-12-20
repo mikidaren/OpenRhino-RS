@@ -29,6 +29,137 @@ use crate::{ControlPoint, NurbsCurve, NurbsSurface};
 use std::collections::{BTreeMap, BTreeSet};
 use tomo_geom::Vec3;
 type R<T> = Result<T, BrepV2Error>;
+
+#[path = "io_3dm_v2/write_container.rs"]
+mod write_container;
+#[path = "io_3dm_v2/write_document.rs"]
+mod write_document;
+#[path = "io_3dm_v2/write_geometry.rs"]
+mod write_geometry;
+#[path = "io_3dm_v2/write_spline_hints.rs"]
+mod write_spline_hints;
+pub use write_spline_hints::Native3dmSourceCurveHints;
+
+/// Collect homogeneous pole values from validated, top-level native NURBS
+/// curves in the original author's archive, not from replacement sources.
+/// No source records are saved and no session/history is changed.
+pub fn read_native_3dm_source_curve_hints(bytes: &[u8]) -> R<Native3dmSourceCurveHints> {
+    Native3dmSourceCurveHints::from_archive(bytes)
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Native3dmWriteVersion {
+    V7,
+    V8,
+}
+
+/// Export the native-compatible, explicitly represented session document.
+/// No object is emitted if its exact geometry or native document relations
+/// cannot be represented. Model units are preserved; settings not modeled
+/// by the session receive documented canonical defaults.
+pub fn write_native_3dm_document(
+    session: &KernelSessionV2,
+    version: Native3dmWriteVersion,
+) -> R<Vec<u8>> {
+    write_native_3dm_document_impl(session, version, None)
+}
+
+/// Re-encode the canonical document, preserving the original homogeneous
+/// pole numbers only where the supplied source's top-level curve still matches
+/// the current object identity, units and complete control net bit-for-bit.
+/// Edited curves use ordinary canonical encoding. No promise is made about
+/// authored B-Rep parameters, surfaces, opaque properties, or archive bytes.
+pub fn write_native_3dm_document_with_source_curves(
+    session: &KernelSessionV2,
+    version: Native3dmWriteVersion,
+    source: &Native3dmSourceCurveHints,
+) -> R<Vec<u8>> {
+    write_native_3dm_document_impl(session, version, Some(source))
+}
+
+fn write_native_3dm_document_impl(
+    session: &KernelSessionV2,
+    version: Native3dmWriteVersion,
+    source: Option<&Native3dmSourceCurveHints>,
+) -> R<Vec<u8>> {
+    use write_container::*;
+    let plan = write_document::prepare(session)?.with_source_curves(source);
+    let units = plan.unit_system();
+    let metres_per_unit = brep_import::unit_scale(units)?;
+    let version = match version {
+        Native3dmWriteVersion::V7 => ArchiveVersion::V7,
+        Native3dmWriteVersion::V8 => ArchiveVersion::V8,
+    };
+    // The writer checks its own output by decoding it back into a second
+    // canonical document. Keep that verification bounded separately from
+    // the low-level archive framing ceiling.
+    const MAX_VERIFIED_ARCHIVE_BYTES: usize = 64 * 1024 * 1024;
+    let mut writer = ArchiveWriter::new(
+        version,
+        "TOMO3D",
+        MAX_VERIFIED_ARCHIVE_BYTES.min(MAX_ARCHIVE_BYTES),
+    )?;
+    writer.table(PROPERTIES_TABLE, |table| {
+        table.short(OPENNURBS_VERSION, NATIVE_COMPAT_VERSION)
+    })?;
+    writer.table(SETTINGS_TABLE, |table| {
+        table.long(UNITS_AND_TOLERANCES, |record| {
+            record.raw(&102i32.to_le_bytes())?;
+            record.raw(&units.to_le_bytes())?;
+            record.raw(&(0.001f64 / metres_per_unit).to_le_bytes())?;
+            record.raw(&(std::f64::consts::PI / 180.).to_le_bytes())?;
+            record.raw(&0.01f64.to_le_bytes())?;
+            record.raw(&0i32.to_le_bytes())?; // decimal distance display
+            record.raw(&3i32.to_le_bytes())?; // decimal precision
+            record.raw(&metres_per_unit.to_le_bytes())?;
+            record.raw(&0u32.to_le_bytes()) // empty custom name (UTF-16 code units)
+        })
+    })?;
+    for tag in [
+        MATERIAL_TABLE,
+        LAYER_TABLE,
+        GROUP_TABLE,
+        DEFINITION_TABLE,
+        OBJECT_TABLE,
+    ] {
+        writer.table(tag, |table| plan.emit_table(tag, table))?;
+    }
+    let bytes = writer.finish()?;
+    verify_encoded_native_document(session, &bytes)?;
+    plan.verify_source_curves(&bytes)?;
+    Ok(bytes)
+}
+
+fn verify_encoded_native_document(session: &KernelSessionV2, bytes: &[u8]) -> R<()> {
+    let expected = session
+        .document_graph()
+        .ok_or_else(|| unsupported("export requires a native-compatible document graph"))?;
+    let decoded = read_native_3dm(bytes)?;
+    let (mut graph, entities) = map_native_document(&decoded)?;
+    // The compatibility-only empty History table is required on the wire.
+    // prepare() already refused any nonempty opaque table from the input.
+    let [omission] = graph.source_omissions.as_slice() else {
+        return Err(unsupported(
+            "encoded document contains unrepresented native data",
+        ));
+    };
+    if (omission.type_code, omission.byte_length) != (0x10000026, 12) {
+        return Err(unsupported(
+            "encoded document contains unrepresented native data",
+        ));
+    }
+    graph.source_omissions = expected.source_omissions.clone();
+    if graph != *expected
+        || entities.len() != session.entities().count()
+        || entities.iter().any(|e| session.entity(&e.id()) != Some(e))
+    {
+        return Err(unsupported(
+            "native round-trip would change document information or persistent geometry",
+        ));
+    }
+    Ok(())
+}
+
 fn bad(why: &str) -> BrepV2Error {
     BrepV2Error::InvalidParameter {
         field: "native_3dm",
@@ -172,7 +303,10 @@ impl Native3dmObject {
                 })
             }
             Native3dmGeometry::Curve(
-                curve @ (Curve3D::Line { .. } | Curve3D::NurbsCurve { .. }),
+                curve @ (Curve3D::Line { .. }
+                | Curve3D::Arc { .. }
+                | Curve3D::Circle { .. }
+                | Curve3D::NurbsCurve { .. }),
             ) => Ok(KernelEntityV2::Curve {
                 id: EntityIdV2(id),
                 curve: curve.clone(),
@@ -494,11 +628,22 @@ fn map_native_document(
             ),
             _ => return Err(bad("invalid document object ownership")),
         };
+        // The canonical document records membership per group, not an
+        // object's ordered Rhino group stack (whose last item is TopGroup).
+        // Round-trip only the stacks representable in group-table order;
+        // the raw native reader still exposes the original vector.
+        let mut previous_group = None;
         for g in &o.attributes.group_indices {
-            let i = group_rows
+            let &i = group_rows
                 .get(g)
                 .ok_or_else(|| bad("missing assigned group"))?;
-            groups[*i].members.push(id.clone());
+            if previous_group.is_some_and(|prior| prior >= i) {
+                return Err(unsupported(
+                    "object group stack order cannot be preserved by the canonical document",
+                ));
+            }
+            groups[i].members.push(id.clone());
+            previous_group = Some(i);
         }
         let name = o.attributes.name.clone();
         if let Native3dmGeometry::Instance(i) = &o.geometry {
@@ -944,6 +1089,8 @@ fn object(c: Chunk<'_>, unit: Option<u32>) -> R<Native3dmObject> {
     } else if cl == brep_import::CLASS_BREP && kind == 16 {
         let (body, source) = brep_import::body(data, id, units)?;
         (Native3dmGeometry::Body(body), Some(source))
+    } else if let Some(curve) = write_geometry::decode_analytic_curve(cl, &data, kind, units)? {
+        (curve, None)
     } else {
         let mut g = geom(cl, data, kind)?;
         let scale = brep_import::unit_scale(units)?;
@@ -971,6 +1118,26 @@ fn object(c: Chunk<'_>, unit: Option<u32>) -> R<Native3dmObject> {
         source_brep,
     })
 }
+fn writer_version_only(c: &Chunk<'_>) -> R<bool> {
+    let mut records = Read(c.data);
+    let first = records.chunk()?;
+    if first.tag != write_container::OPENNURBS_VERSION
+        || first.value == 0
+        || first.value > u32::MAX.into()
+    {
+        return Ok(false);
+    }
+    let second = records.chunk()?;
+    if second.tag != TABLE_END {
+        return Ok(false);
+    }
+    if second.value != 0 {
+        return Err(bad("invalid producer-only Properties terminator"));
+    }
+    records.done()?;
+    Ok(true)
+}
+
 /// Strict geometry import. Returns no partial scene on an unsupported object.
 pub fn read_native_3dm(bytes: &[u8]) -> R<Native3dmGeometryFile> {
     let mut p = Read(bytes);
@@ -1080,8 +1247,17 @@ pub fn read_native_3dm(bytes: &[u8]) -> R<Native3dmGeometryFile> {
             // types, obsolete layer sets, texture maps and record history. They
             // are not canonical geometry. Preserve an omission inventory rather
             // than returning an apparently lossless document.
+            0x10000014 if writer_version_only(&c)? => {
+                // A producer compatibility marker is framing, not model data.
+                if !metadata_tables.insert(c.tag) {
+                    return Err(bad("duplicate native producer Properties table"));
+                }
+            }
             0x10000012 | 0x10000014 | 0x10000016 | 0x10000017 | 0x10000019 | 0x10000020
             | 0x10000022 | 0x10000023 | 0x10000024 | 0x10000025 | 0x10000026 => {
+                if c.tag == 0x10000014 && !metadata_tables.insert(c.tag) {
+                    return Err(bad("duplicate native producer Properties table"));
+                }
                 // Even opaque ancillary payloads need a well-framed table. An
                 // application user table wraps its UUID and its opaque record.
                 let mut ancillary = Read(c.data);
@@ -1547,12 +1723,15 @@ mod brep_import {
             else {
                 return Err(unsupported("non-NURBS face support"));
             };
-            if (s.degree_u, s.degree_v, s.num_u, s.num_v) != (1, 1, 2, 2)
-                || s.control_points
-                    .iter()
-                    .any(|p| p.weight != s.control_points[0].weight)
-            {
+            if (s.degree_u, s.degree_v, s.num_u, s.num_v) != (1, 1, 2, 2) {
                 return Err(unsupported("surface lacks affine planar certificate"));
+            }
+            // A common rational weight is not sufficient: native H / w can
+            // round away a nonzero coefficient before this classifier sees it.
+            if s.control_points.iter().any(|p| p.weight != 1.) {
+                return Err(unsupported(
+                    "native bilinear B-Rep support requires all unit weights",
+                ));
             }
             let [p0, pv, pu, puv]: [Vec3; 4] = s
                 .control_points
@@ -1563,7 +1742,7 @@ mod brep_import {
                 .map_err(|_| bad("bilinear control net"))?;
             let a = pu - p0;
             let b = pv - p0;
-            if a != (puv - pv) || b != (puv - pu) {
+            if !write_geometry::exact_bilinear_affine([p0, pv, pu, puv])? {
                 // Keep the original tensor-product map. For a bilinear regular
                 // surface each constant-u or constant-v trace is exactly a line;
                 // the v2 validator separately proves the complete patch regular.
@@ -1577,6 +1756,16 @@ mod brep_import {
                         .all(f64::is_finite)
                     {
                         return Err(bad("non-finite converted support"));
+                    }
+                }
+                if scale != 1. {
+                    let cp = &native.control_points;
+                    if write_geometry::exact_bilinear_affine([
+                        cp[0].pos, cp[1].pos, cp[2].pos, cp[3].pos,
+                    ])? {
+                        return Err(unsupported(
+                            "unit conversion would erase non-affine native B-Rep support",
+                        ));
                     }
                 }
                 return Ok(Chart {
@@ -2197,6 +2386,89 @@ mod brep_import {
             trims,
         };
         Ok((body, source))
+    }
+
+    #[cfg(test)]
+    mod affine_native_classification_tests {
+        use super::*;
+
+        fn classify_scaled(raw: &[u8], scale: f64) -> R<Chart> {
+            let mut r = Read(raw);
+            let (id, d) = class(r.expect(CLASS)?)?;
+            assert_eq!(id, UUID_SURFACE);
+            r.done()?;
+            Chart::extract(id, d, scale)
+        }
+
+        fn classify(raw: &[u8]) -> R<Chart> {
+            classify_scaled(raw, 1.)
+        }
+
+        #[test]
+        fn native_chart_refuses_nonunit_brep_support_and_nonaffine_unit_collapse() {
+            let rational = include_bytes!(
+                "io_3dm_v2/affine_predicate_fixtures/nonunit-rational-brep-support.bin"
+            );
+            let mut r = Read(rational);
+            let (id, d) = class(r.expect(CLASS).unwrap()).unwrap();
+            let Native3dmGeometry::Surface(Surface3D::NurbsSurface { surface }) =
+                geom(id, d, 8).unwrap()
+            else {
+                panic!("standalone rational NURBS route was changed");
+            };
+            assert!(surface.control_points.iter().all(|c| {
+                c.weight == 3. && c.pos.z.to_bits() == (1.0f64 / 3.).to_bits()
+            }));
+            assert!(matches!(
+                classify(rational),
+                Err(BrepV2Error::UnsupportedInterchange(reason)) if reason.contains("unit weights")
+            ));
+
+            let unit_sensitive = include_bytes!(
+                "io_3dm_v2/affine_predicate_fixtures/units-collapse-nonaffine-mm.bin"
+            );
+            assert!(classify(unit_sensitive).unwrap().affine.is_none());
+            assert!(matches!(
+                classify_scaled(unit_sensitive, unit_scale(2).unwrap()),
+                Err(BrepV2Error::UnsupportedInterchange(reason)) if reason.contains("erase non-affine")
+            ));
+        }
+
+        #[test]
+        fn native_chart_exact_affine_planes_are_not_inferred_from_rounded_differences() {
+            let original = include_bytes!("io_3dm_v2/affine_predicate_fixtures/affine.bin");
+            let c = classify(original).unwrap();
+            assert!(
+                c.affine.is_some(),
+                "exact affine control net must stay supported"
+            );
+            assert_eq!((c.u, c.v), ([-2., 3.], [1., 7.]));
+
+            let tiny = include_bytes!("io_3dm_v2/affine_predicate_fixtures/tiny-warp.bin");
+            let clear = include_bytes!("io_3dm_v2/affine_predicate_fixtures/clear-warp.bin");
+            let trapezoid = include_bytes!(
+                "io_3dm_v2/affine_predicate_fixtures/planar-nonaffine-trapezoid.bin"
+            );
+            for authored in [tiny.as_slice(), clear.as_slice(), trapezoid.as_slice()] {
+                let c = classify(authored).unwrap();
+                assert!(
+                    c.affine.is_none(),
+                    "non-affine native support must not enter the plane branch"
+                );
+                let Native3dmFaceSupport::Nurbs(s) = c.native else {
+                    panic!("original exact tensor class was lost");
+                };
+                assert_eq!((s.domain_u(), s.domain_v()), ((-2., 3.), (1., 7.)));
+            }
+            let c = classify(tiny).unwrap();
+            let Native3dmFaceSupport::Nurbs(s) = c.native else {
+                panic!("tiny native warp flattened")
+            };
+            assert_eq!(
+                s.control_points[0].pos.z.to_bits(),
+                (2.0f64).powi(-54).to_bits()
+            );
+        }
     }
 }
 #[cfg(test)]
@@ -3220,3 +3492,7 @@ mod metadata_graph_tests {
 #[cfg(test)]
 #[path = "brep/v2/io_3dm_document_tests.rs"]
 mod stage2_native_tests;
+
+#[cfg(test)]
+#[path = "io_3dm_v2/write_roundtrip_tests.rs"]
+mod write_roundtrip_tests;
