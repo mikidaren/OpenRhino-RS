@@ -4,6 +4,7 @@ type NativeInvoke = (command: string, args: { request: string }) => Promise<unkn
 const operations = ["open", "stage_open", "read", "execute", "extrude_profile", "loft_sections", "planar_srf", "prepare_surface_feature", "measure_angle", "measure_curve_length", "inspect_mass_properties", "export_exact", "bake_blueprint_exact", "checkpoint", "close"] as const;
 type Operation = typeof operations[number];
 const opensDocument = (op: Operation) => op === "open" || op === "stage_open";
+const passiveRead = (op: Operation) => op === "inspect_mass_properties" || op === "export_exact";
 const executesCommand = (op: Operation) => op === "execute" || op === "extrude_profile" || op === "loft_sections" || op === "planar_srf" || op === "bake_blueprint_exact";
 type Header = { documentId: string; op: Operation; expectedRevision?: number };
 type Fault = "invalidRequest" | "invalidReply" | "staleRevision" | "busy" | "cancelled" |
@@ -105,7 +106,7 @@ export function createKernelSessionV2Client(options: ClientOptions = {}) {
         live.delete(h.documentId);
         // The underlying incarnation cannot be reused after closing.
         quarantined.add(h.documentId);
-      } else if (h.op !== "inspect_mass_properties") live.set(h.documentId, r.revision);
+      } else if (!passiveRead(h.op)) live.set(h.documentId, r.revision);
       return true;
     } catch { return false; }
   }
@@ -136,9 +137,11 @@ export function createKernelSessionV2Client(options: ClientOptions = {}) {
       if (h.expectedRevision !== revision) return Promise.resolve(fault("staleRevision"));
     }
 
-    // Passive inspector reads never mutate Rust or acquire the document's edit
-    // slot. Their replies may race a later edit/close on the native host.
-    const passive = h.op === "inspect_mass_properties";
+    // These Rust operations do not mutate. Leave the slot open for authoring
+    // and retirement (New must be able to close the previous registry entry),
+    // even while the old host is still preparing an export.
+    const passive = passiveRead(h.op);
+    const uncertain = !passive;
     if (!passive) busy.add(h.documentId);
     const requestId = ++id;
     return new Promise(resolve => {
@@ -150,19 +153,26 @@ export function createKernelSessionV2Client(options: ClientOptions = {}) {
         signal?.removeEventListener("abort", abort);
         deliveries.delete(requestId);
         if (!passive) busy.delete(h!.documentId);
-        if (!passive && result.kind === "transportError" && result.uncertain) quarantined.add(h!.documentId);
+        if (result.kind === "transportError" && result.uncertain) quarantined.add(h!.documentId);
         resolve(result);
       }
-      const abort = () => settle(fault("cancelled", !passive));
-      const timer = setTimeout(() => settle(fault("timedOut", !passive)), options.timeoutMs ?? 30_000);
+      const abort = () => settle(fault("cancelled", uncertain));
+      const timer = setTimeout(() => settle(fault("timedOut", uncertain)), options.timeoutMs ?? 30_000);
       signal?.addEventListener("abort", abort, { once: true });
       const delivery: Delivery = {
         finish: output => {
           if (settled) return;
+          // A passive result has no authority to publish after an edit or
+          // close, including while that regular operation has not answered.
+          if (passive && (busy.has(h.documentId) || quarantined.has(h.documentId) ||
+              live.get(h.documentId) !== h.expectedRevision)) {
+            settle(fault("staleRevision"));
+            return;
+          }
           if (accept(output, h)) settle({ kind: "reply", output: output as string });
-          else settle(fault("invalidReply", !passive));
+          else settle(fault("invalidReply", uncertain));
         },
-        unavailable: () => settle(fault("kernelUnavailable", !passive)),
+        unavailable: () => settle(fault("kernelUnavailable", uncertain)),
       };
       deliveries.set(requestId, delivery);
       try {
