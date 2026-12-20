@@ -1,3 +1,4 @@
+import { submitNamedTool } from "./submitNamedTool";
 import { createElement } from "react";
 // @ts-expect-error -- Vite ?raw imports have no TS types here (no vite/client types in tsconfig); Vitest resolves the raw App.tsx source.
 import rawAppSource from "../App.tsx?raw";
@@ -434,10 +435,11 @@ describe("App Sun Study wiring", () => {
     expect(handlerIdx).toBeLessThan(lazyIdx);
   });
 
-  it("handles SunOn/SunOff before catalog resolution in the raw entry point", () => {
-    expect(appSource).toContain('cmd !== "sunon"');
-    expect(appSource).toContain('cmd !== "sunoff"');
-    expect(appSource).toContain("if (applySunStudyCommand(commandToken))");
+  it("handles SunOn/SunOff before catalog resolution in the raw entry point", async () => {
+    for (const token of ["SunOn", "SunOff"]) {
+      expect(await submitNamedTool(token)).toEqual(["sun:"+token, "command:"+token, "last:Sun"]);
+    }
+    expect(await submitNamedTool("UnknownSun")).toEqual(["catalog:UnknownSun"]);
   });
 
   it("syncs panel changes into rhinoOptions.render elevation/azimuth/shadows", () => {

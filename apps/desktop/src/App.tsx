@@ -1,3 +1,4 @@
+import { dispatchRawCommand } from "./app/commands/dispatch/rawCommandRoutes";
 import { useCommandSessionStart } from "./app/commands/dispatch/useCommandSessionStart";
 import { useInteractiveCommandInput } from "./app/commands/dispatch/useInteractiveCommandInput";
 import { createSubdCommandOperations } from "./app/commands/dispatch/createSubdCommandOperations";
@@ -4440,56 +4441,45 @@ export default function App() {
   /* Single-command core: `executeRaw` below owns macro splitting. */
   const wallToolBusy = useRef(false);
   wallToolBusy.current = !!(revolveUI.active || loft.active || knifeUI.active || matchUI.active || softCreasePreview || activePrompt);
-  const executeRawSingle = useCallback(
-    async (raw: string, inMacro = false, ownsAiSession?: () => boolean): Promise<void> => {
-      if (ownsAiSession?.() === false) return;
-      const text = raw.trim();
-      if (!text) {
-        repeatLast();
-        return;
-      }
-      const commandToken = text.split(/\s+/)[0] ?? "";
-      const retiredExact=legacyExactAuthoringNotice(commandToken);
-      if(retiredExact){log("info",retiredExact);return;}
-      if(documentStore.hasKernelReadBinding()&&/^exact/i.test(commandToken.replace(/^[_!-]+/,""))){
-        log("info",rhinoOptionsRef.current.appearance.language==="zh-CN"?"此构建尚未接入此 Rust 精确命令；未修改模型。":"This exact command is not connected to the Rust session. Nothing changed.");
-        return;
-      }
-      if (!/^(?:save|saveas)$/i.test(commandToken.replace(/^[_!-]+/,""))) softCreaseAbort.current?.abort();
-      if (!/^(?:save|saveas|enter)$/i.test(commandToken.replace(/^[_!-]+/,""))) cancelEdgeFilter();
-      /* Q-16B: Save/Open are not guaranteed catalog entries on every path
-         (File menu Save, Ctrl+S and Ctrl+O route through executeRaw), so
-         handle project commands before catalog resolution. */
-      const projectToken = commandToken.toLowerCase();
-      const wall = !inMacro && /^_?makehole$/i.test(text);
-      if (wall) {
-        lastExecutedRef.current = null;
-        log("command", text);
-      }
-      const exact = dispatchExact(text, {
-        wall: wall ? {read:readWall, busy:()=>wallToolBusy.current, commit, zh:rhinoOptionsRef.current.appearance.language==="zh-CN"} : undefined,
-        log,
-      });
-      if (exact) return exact;
-      {
-        const delivered = runRawProjectCommand({
-    rhinoOptionsRef, sceneMeshesRef, archPropsMapRef, subdCagesRef, blockObjectMapRef, log,
-    saveTomo3DProject, triggerOpenProject,
-  }, text, projectToken);
-        if (delivered !== NEXT_COMMAND) return delivered;
-      }
-      {
-        const delivered = runRawExtensionCommand({
-    graphRef, documentStore, rhinoOptionsRef, setLastCommand, log, applySunStudyCommand,
-    handleLayerStateCommand, handlePluginCommand, triggerImportGh,
-  }, commandToken, projectToken, text);
-        if (delivered !== NEXT_COMMAND) return delivered;
-      }
-      return resolveRawCatalogCommand({
-    rhinoOptionsRef, setActivePrompt, setLastCommand, lastExecutedRef, log, exactV2, exactEligible,
-  }, text, inMacro, executeParsed, ownsAiSession);
-    },
-    [commit, dispatchExact, readExact, readWall, cancelEdgeFilter, allMeshesNow, applySunStudyCommand, exactEligible, exactV2, executeParsed, handleLayerStateCommand, handlePluginCommand, log, repeatLast],
+  const executeRawSingle = useCallback((raw: string, inMacro = false, ownsAiSession?: () => boolean) =>
+    dispatchRawCommand({
+      repeat: repeatLast,
+      guard(text, commandToken, inMacro) {
+        const retiredExact=legacyExactAuthoringNotice(commandToken);
+        if(retiredExact){log("info",retiredExact);return;}
+        if(documentStore.hasKernelReadBinding()&&/^exact/i.test(commandToken.replace(/^[_!-]+/,""))){
+          log("info",rhinoOptionsRef.current.appearance.language==="zh-CN"?"此构建尚未接入此 Rust 精确命令；未修改模型。":"This exact command is not connected to the Rust session. Nothing changed.");
+          return;
+        }
+        if (!/^(?:save|saveas)$/i.test(commandToken.replace(/^[_!-]+/,""))) softCreaseAbort.current?.abort();
+        if (!/^(?:save|saveas|enter)$/i.test(commandToken.replace(/^[_!-]+/,""))) cancelEdgeFilter();
+        const wall = !inMacro && /^_?makehole$/i.test(text);
+        if (wall) {
+          lastExecutedRef.current = null;
+          log("command", text);
+        }
+        const exact = dispatchExact(text, {
+          wall: wall ? {read:readWall, busy:()=>wallToolBusy.current, commit, zh:rhinoOptionsRef.current.appearance.language==="zh-CN"} : undefined,
+          log,
+        });
+        if (exact) return exact;
+        return NEXT_COMMAND;
+      },
+      project: (text, token) => runRawProjectCommand({
+        rhinoOptionsRef, sceneMeshesRef, archPropsMapRef, subdCagesRef, blockObjectMapRef,
+        log, saveTomo3DProject, triggerOpenProject,
+      }, text, token.toLowerCase()),
+      extension: (text, token) => runRawExtensionCommand({
+        graphRef, documentStore, rhinoOptionsRef, setLastCommand, log, applySunStudyCommand,
+        handleLayerStateCommand, handlePluginCommand, triggerImportGh,
+      }, token, token.toLowerCase(), text),
+      catalog: (text, macro, owns) => resolveRawCatalogCommand({
+        rhinoOptionsRef, setActivePrompt, setLastCommand, lastExecutedRef, log, exactV2, exactEligible,
+      }, text, macro, executeParsed, owns),
+    }, raw, inMacro, ownsAiSession),
+    [commit, dispatchExact, readWall, cancelEdgeFilter, applySunStudyCommand, exactEligible, exactV2,
+      executeParsed, handleLayerStateCommand, handlePluginCommand, log, repeatLast, saveTomo3DProject,
+      triggerOpenProject, triggerImportGh, documentStore, rhinoOptionsRef],
   );
 
   const executeRaw = useCommandDispatch({

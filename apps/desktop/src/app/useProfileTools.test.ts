@@ -179,4 +179,3 @@ describe("profile face and SubD picking",()=>{
     expect(pick.handleProfilePick(null,false,false)).toBe(false);
   });
 });
-

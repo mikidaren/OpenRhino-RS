@@ -1,3 +1,4 @@
+import { submitNamedTool } from "./submitNamedTool";
 /*
  * Wave Q-24B — Frontend Plugin SDK & Manager + MIT UNA & UCL Space Syntax
  * official plug-ins + 230-node parity + 2 research showcases.
@@ -691,20 +692,11 @@ describe("Q-24B App, status-bar and lazy modal wiring", () => {
     expect(appSource).not.toContain('"commercial_floorplan"');
   });
 
-  it("intercepts raw plug-in commands before catalog resolution", () => {
-    const start=appSource.indexOf("const executeRawSingle =");
-    const end=appSource.indexOf("const executeRaw =",start+1);
-    expect(start).toBeGreaterThanOrEqual(0);
-    expect(end).toBeGreaterThan(start);
-    const body=appSource.slice(start,end);
-    const token = body.indexOf('pluginToken === "pluginmanager"');
-    const resolve = body.search(/\bparsed\s*=\s*resolveSketchCommandInput\s*\(/);
-    expect(token).toBeGreaterThanOrEqual(0);
-    expect(resolve).toBeGreaterThan(token);
-    const earlyRoute=body.slice(token,resolve);
-    expect(earlyRoute).toContain('pluginToken === "unaanalyze"');
-    expect(earlyRoute).toContain('pluginToken === "spacesyntaxvga"');
-    expect(earlyRoute).toMatch(/await handlePluginCommand\(commandToken,\s*text\.slice\(commandToken\.length\)\.trim\(\)\);\s*return;/);
+  it("intercepts raw plug-in commands before catalog resolution", async () => {
+    for (const token of ["PlugInManager", "UnaAnalyze", "SpaceSyntaxVGA"]) {
+      const entry=token+" Mode=Study";
+      expect(await submitNamedTool(entry)).toEqual(["command:"+entry,"last:"+token,"plugin:"+token+":Mode=Study"]);
+    }
   });
 
   it("status bar has a compact Plugins chip with enabled count", () => {

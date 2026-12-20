@@ -22,6 +22,36 @@ export function runRawExtensionCommand(ports: RunRawExtensionCommandPorts, comma
     graphRef, documentStore, rhinoOptionsRef, setLastCommand, log, applySunStudyCommand,
     handleLayerStateCommand, handlePluginCommand, triggerImportGh,
   } = ports;
+  const delivered = runNamedToolCommand(ports, commandToken, text);
+  if (delivered !== NEXT_COMMAND) return delivered;
+  /* Q-29B2b: `ExportGHX` is not a catalog entry either — export the
+     current Blueprint graph as Grasshopper .ghx XML (lazy ghExport). */
+  if (projectToken === "exportghx") return (async () => {
+    if (documentStore.getSnapshot().cadLineReferences.length) {
+      log("error",retainedExportNotice(rhinoOptionsRef.current.appearance.language === "zh-CN"));
+      return;
+    }
+    log("command", text);
+    setLastCommand("ExportGHX");
+    try {
+      const mod = await import("../../../core/blueprint/ghExport");
+      const res = mod.downloadBlueprintGhx(graphRef.current);
+      const notice = mod.ghxCurveNotice(graphRef.current, rhinoOptionsRef.current.appearance.language === "zh-CN");
+      log(notice ? "info" : "result", `ExportGHX: exported ${res.filename} (${res.nodeCount} nodes, ${res.wireCount} wires).${notice ? " " + notice : ""}`);
+    } catch (err) {
+      log("error", `ExportGHX failed: ${err instanceof Error ? err.message : String(err)}`);
+    }
+    return;
+  })();
+  return NEXT_COMMAND;
+}
+
+export type NamedToolCommandPorts = Pick<RunRawExtensionCommandPorts,
+  "setLastCommand" | "log" | "applySunStudyCommand" | "handleLayerStateCommand" | "handlePluginCommand" | "triggerImportGh">;
+
+export function runNamedToolCommand(ports: NamedToolCommandPorts, commandToken: string, text: string) {
+  const { setLastCommand, log, applySunStudyCommand, handleLayerStateCommand, handlePluginCommand, triggerImportGh } = ports;
+  const projectToken = commandToken.toLowerCase();
   /* Q-20B: `SunOn`/`SunOff` are not catalog entries, so handle the Sun
      Study family before catalog resolution (bare `Sun`/`SunStudy`
      toggle the panel too, exactly as in executeParsed). */
@@ -112,24 +142,5 @@ export function runRawExtensionCommand(ports: RunRawExtensionCommandPorts, comma
     triggerImportGh();
     return;
   }
-  /* Q-29B2b: `ExportGHX` is not a catalog entry either — export the
-     current Blueprint graph as Grasshopper .ghx XML (lazy ghExport). */
-  if (projectToken === "exportghx") return (async () => {
-    if (documentStore.getSnapshot().cadLineReferences.length) {
-      log("error",retainedExportNotice(rhinoOptionsRef.current.appearance.language === "zh-CN"));
-      return;
-    }
-    log("command", text);
-    setLastCommand("ExportGHX");
-    try {
-      const mod = await import("../../../core/blueprint/ghExport");
-      const res = mod.downloadBlueprintGhx(graphRef.current);
-      const notice = mod.ghxCurveNotice(graphRef.current, rhinoOptionsRef.current.appearance.language === "zh-CN");
-      log(notice ? "info" : "result", `ExportGHX: exported ${res.filename} (${res.nodeCount} nodes, ${res.wireCount} wires).${notice ? " " + notice : ""}`);
-    } catch (err) {
-      log("error", `ExportGHX failed: ${err instanceof Error ? err.message : String(err)}`);
-    }
-    return;
-  })();
   return NEXT_COMMAND;
 }

@@ -1,3 +1,4 @@
+import { submitNamedTool } from "./submitNamedTool";
 import { createElement } from "react";
 // @ts-expect-error -- Vite ?raw imports have no TS types here (no vite/client types in tsconfig); Vitest resolves the raw App.tsx source.
 import rawAppSource from "../App.tsx?raw";
@@ -527,11 +528,11 @@ describe("App layer-state wiring", () => {
     expect(handlerIdx).toBeLessThan(lazyIdx);
   });
 
-  it("intercepts layer-state tokens in the raw entry point before catalog resolution", () => {
-    expect(appSource).toContain('"layerstatemanager"');
-    expect(appSource).toContain('"savelayerstate"');
-    expect(appSource).toContain('"restorelayerstate"');
-    expect(appSource).toContain("await handleLayerStateCommand(commandToken");
+  it("intercepts layer-state tokens in the raw entry point before catalog resolution", async () => {
+    for (const token of ["LayerStateManager", "SaveLayerState", "RestoreLayerState"]) {
+      const entry = token+" Name=Design";
+      expect(await submitNamedTool(entry)).toEqual(["command:"+entry, "last:"+token, "layer:"+token+":Name=Design"]);
+    }
   });
 
   it("passes layer states and callbacks into RhinoLayerPanel", () => {
