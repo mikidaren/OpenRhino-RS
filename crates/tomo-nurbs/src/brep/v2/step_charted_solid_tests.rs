@@ -232,3 +232,210 @@ fn charted_section_sweep_exchange_preserves_all_native_ids_and_charts() {
         }
     }
 }
+#[test]
+fn charted_height_partition_strict_exchange_of_actual_crossing_results() {
+    use crate::brep::v2::{
+        boolean::ops::{boolean_op, BooleanOpV2},
+        measure::volume_centroid,
+        primitives::create_box,
+        sweep_extrude::create_heightfield_solid,
+    };
+    let k = vec![0., 0., 0., 1., 1., 1.];
+    let points = (0..3)
+        .flat_map(|i| {
+            (0..3).map(move |j| {
+                crate::ControlPoint::new(
+                    Vec3::new(
+                        4. * f64::from(i),
+                        4. * f64::from(j),
+                        if i == 1 && j == 1 { 8. } else { 4. },
+                    ),
+                    1.,
+                )
+            })
+        })
+        .collect();
+    let roof = crate::NurbsSurface::new(2, 2, k.clone(), k, 3, 3, points).unwrap();
+    let stock =
+        create_heightfield_solid(BodyId("f2-stock".into()), Plane::xy(), 8., 8., &roof, 1e-9)
+            .unwrap();
+    let tool = create_box(
+        BodyId("f2-prism".into()),
+        RigidPlacement::try_from(Plane {
+            origin: Vec3::new(2., 2., 0.),
+            ..Plane::xy()
+        })
+        .unwrap(),
+        4.,
+        4.,
+        9.,
+    )
+    .unwrap();
+    let old = (stock.clone(), tool.clone());
+    for (name, op, expected) in [
+        ("intersection", BooleanOpV2::Intersection, 697. / 9.),
+        ("difference", BooleanOpV2::Difference, 207.),
+        ("union", BooleanOpV2::Union, 351.),
+    ] {
+        let result = boolean_op(&stock, &tool, op, 1e-9).unwrap();
+        assert_eq!(result.bodies.len(), 1);
+        let body = &result.bodies[0];
+        validate::validate(body, 1e-9).unwrap();
+        assert!((volume_centroid(body, 1e-9).unwrap().volume - expected).abs() < 1e-9);
+        let patches = body.faces.iter().filter(|f| matches!(&f.surface, Surface3D::NurbsSurface { surface } if roof_support(surface))).count();
+        assert!(patches > 0);
+        assert!(body.coedges.iter().all(|c| c.twin.is_some()));
+        for (schema, suffix) in [(StepSchema::Ap214, "214"), (StepSchema::Ap242, "242")] {
+            let output = write_step(body, schema).unwrap();
+            assert_eq!(read_step(&output).unwrap(), *body);
+            assert_eq!(
+                output.matches("B_SPLINE_SURFACE_WITH_KNOTS(").count(),
+                patches
+            );
+            assert_eq!(output.matches("SURFACE_CURVE(").count(), body.edges.len());
+            assert_eq!(output.matches("PCURVE(").count(), body.coedges.len());
+            assert!(!output.contains("FACETED_BREP") && !output.contains("TRIANGULATED_"));
+            if let Some(dir) = std::env::var_os("TOMO_F2_ROOF_STEP_WITNESSES") {
+                std::fs::write(
+                    std::path::Path::new(&dir).join(format!("roof-{name}-{suffix}.step")),
+                    output.as_bytes(),
+                )
+                .unwrap();
+            }
+            // Swap a real pair of chart owners and retain the graph IDs;
+            // this must never be mistaken for a valid same-geometry edge.
+            let data = parse(&output).unwrap();
+            let mut wraps = data
+                .0
+                .iter()
+                .filter(|(_, e)| e.is("SURFACE_CURVE"))
+                .map(|(&id, e)| {
+                    let a = e.args("SURFACE_CURVE", 4).unwrap();
+                    let p = a[2].refs().unwrap();
+                    (id, a[1].id().unwrap(), p[0], p[1])
+                });
+            let (a, m, p, q) = wraps.next().unwrap();
+            let (b, n, r, t) = wraps.next().unwrap();
+            let row = |id: u64, m: u64, charts: &[u64]| {
+                format!(
+                    "#{id}=SURFACE_CURVE('',#{m},({}),.CURVE_3D.);",
+                    refs(charts)
+                )
+            };
+            let bad = output
+                .replace(&row(a, m, &[p, q]), &row(a, m, &[p, t]))
+                .replace(&row(b, n, &[r, t]), &row(b, n, &[r, q]));
+            assert_ne!(bad, output);
+            assert!(read_step(&bad).is_err(), "foreign curved/planar trim owner");
+            // Mutate a middle planar quadratic UV pole only; the master,
+            // vertices, support and all entity relationships remain intact.
+            let mut changed = false;
+            for pc in data.0.values().filter(|v| v.is("PCURVE")) {
+                let a = pc.args("PCURVE", 3).unwrap();
+                if !data.get(a[1].id().unwrap()).unwrap().is("PLANE") {
+                    continue;
+                }
+                let item = parametric_item(&data, a[2].id().unwrap()).unwrap();
+                let trim = data
+                    .get(item)
+                    .unwrap()
+                    .args("B_SPLINE_CURVE_WITH_KNOTS", 9)
+                    .unwrap();
+                if trim[1].atom().unwrap() != "2" {
+                    continue;
+                }
+                let pole = trim[2].refs().unwrap()[1];
+                let original = output
+                    .lines()
+                    .find(|row| row.starts_with(&format!("#{pole}=")))
+                    .unwrap();
+                let [u, v] = pair(&data, pole, "CARTESIAN_POINT").unwrap();
+                let changed_row = format!(
+                    "#{pole}=CARTESIAN_POINT('',({},{}));",
+                    real(u),
+                    real(v + 0.125)
+                );
+                let altered = output.replace(original, &changed_row);
+                assert_ne!(altered, output);
+                assert!(
+                    read_step(&altered).is_err(),
+                    "quadratic planar chart no longer lifted from its master"
+                );
+                changed = true;
+                break;
+            }
+            assert!(
+                changed,
+                "fixture crossing must have an actual curved wall chart"
+            );
+        }
+    }
+    assert_eq!((stock, tool), old, "Boolean must not mutate source masters");
+}
+#[test]
+fn charted_height_partition_exchange_when_prism_extends_outside_roof_footprint() {
+    use crate::brep::v2::{
+        boolean::ops::{boolean_op, BooleanOpV2},
+        measure::volume_centroid,
+        primitives::create_box,
+        sweep_extrude::create_heightfield_solid,
+    };
+    let k = vec![0., 0., 0., 1., 1., 1.];
+    let poles = (0..3)
+        .flat_map(|i| {
+            (0..3).map(move |j| {
+                crate::ControlPoint::new(
+                    Vec3::new(
+                        4. * f64::from(i),
+                        4. * f64::from(j),
+                        if i == 1 && j == 1 { 8. } else { 4. },
+                    ),
+                    1.,
+                )
+            })
+        })
+        .collect();
+    let roof = crate::NurbsSurface::new(2, 2, k.clone(), k, 3, 3, poles).unwrap();
+    let stock = create_heightfield_solid(
+        BodyId("f2-partial-stock".into()),
+        Plane::xy(),
+        8.,
+        8.,
+        &roof,
+        1e-9,
+    )
+    .unwrap();
+    let tool = create_box(
+        BodyId("f2-partial-prism".into()),
+        RigidPlacement::try_from(Plane {
+            origin: Vec3::new(4., 2., 0.),
+            ..Plane::xy()
+        })
+        .unwrap(),
+        8.,
+        4.,
+        9.,
+    )
+    .unwrap();
+    for (name, op, vol) in [
+        ("intersection", BooleanOpV2::Intersection, 664. / 9.),
+        ("difference", BooleanOpV2::Difference, 632. / 3.),
+        ("union", BooleanOpV2::Union, 1496. / 3.),
+    ] {
+        let result = boolean_op(&stock, &tool, op, 1e-9).unwrap();
+        assert_eq!(result.bodies.len(), 1);
+        let body = &result.bodies[0];
+        assert!((volume_centroid(body, 1e-9).unwrap().volume - vol).abs() < 1e-9);
+        for (schema, suffix) in [(StepSchema::Ap214, "214"), (StepSchema::Ap242, "242")] {
+            let output = write_step(body, schema).unwrap();
+            assert_eq!(read_step(&output).unwrap(), *body);
+            if let Some(dir) = std::env::var_os("TOMO_F2_ROOF_STEP_WITNESSES") {
+                std::fs::write(
+                    std::path::Path::new(&dir).join(format!("roof-partial-{name}-{suffix}.step")),
+                    output.as_bytes(),
+                )
+                .unwrap();
+            }
+        }
+    }
+}

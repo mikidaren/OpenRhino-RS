@@ -1010,6 +1010,10 @@ fn rational_roof_integrals(
 /// reports a roof surface area. Ordinary primitives retain their analytic
 /// mass-property path.
 pub fn volume_centroid(b: &BrepBodyV2, tolerance: f64) -> Result<SolidMoments, BrepV2Error> {
+    if super::boolean::height_partition::candidate(b) {
+        super::validate::validate(b, tolerance)?;
+        return super::boolean::height_partition::certificate(b,tolerance)?.moments(b);
+    }
     if super::section_sweep::candidate(b) {
         super::validate::validate(b, tolerance)?;
         return super::section_sweep::certificate(b, tolerance)?.moments(b);
@@ -1769,6 +1773,13 @@ fn spline_bounds_in_frame(
                 stack.extend(bezier_spans(s, controls)?.into_iter().map(|h| (h, 0)));
             }
             Surface3D::Plane { frame } => {
+                // A verified graph partition's vertical wall lies on the
+                // segments between its actual roof/constant top and bottom
+                // boundaries. World affine extrema occur at those ends,
+                // already enclosed by the complete top/floor cells.
+                if super::boolean::height_partition::candidate(b) && frame.normal.z == 0. {
+                    continue;
+                }
                 // UV corners, not just body vertices: validated coedge geometry
                 // may differ from a vertex within modelling tolerance.
                 for ring in uv_rings(b, f)? {
@@ -2691,6 +2702,10 @@ pub fn spline_area_bounds(
         }
         match &f.surface {
             Surface3D::Plane { frame } => {
+                if super::boolean::height_partition::candidate(b) && frame.normal.z == 0. {
+                    total = total.plus(super::boolean::height_partition::wall_area(b,f)?);
+                    continue;
+                }
                 total = total.plus(planar_area_interval(b, f, *frame)?);
             }
             Surface3D::RevolvedSurface {

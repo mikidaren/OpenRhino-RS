@@ -1017,20 +1017,30 @@ fn prepare_drawing(
         if straight_planar(b) {
             continue;
         }
-        // Only an explicit planar source may use a certified cylinder as
-        // background. A raw cylinder edge list includes a periodic seam;
-        // never advertise that as a whole-scene silhouette drawing.
-        if opt.body.as_ref().is_none_or(|id| id == &b.id)
-            || !b
-                .faces
-                .iter()
-                .any(|f| matches!(f.surface, Surface3D::Cylinder { .. }))
-        {
-            return Err(unsupported("complete scene contains an unsupported curved source or occluder; axial-cylinder backgrounds require an explicit planar --body-id"));
+        // Only an explicit planar source is admitted when curved geometry
+        // participates as an occluder. A raw curved edge list may include
+        // seams and omit silhouettes: never advertise it as a whole-scene
+        // drawing. The classifier certifies every original background body.
+        let axial_cylinder = b
+            .faces
+            .iter()
+            .any(|f| matches!(f.surface, Surface3D::Cylinder { .. }));
+        let curved_depth = b.faces.iter().any(|f| {
+            matches!(
+                f.surface,
+                Surface3D::Sphere { .. } | Surface3D::NurbsSurface { .. }
+            )
+        });
+        if opt.body.as_ref().is_none_or(|id| id == &b.id) || !(axial_cylinder || curved_depth) {
+            return Err(unsupported("complete scene contains an unsupported curved source or occluder; curved backgrounds require an explicit planar --body-id"));
         }
-        // Shape and view certification are performed on *all* original
-        // bodies by classify_projected_edges, not by this coarse dispatch.
-        profile = "axial_disk_hlr";
+        // Admission here is only coarse dispatch; bounded depth proof is
+        // required later and any unsupported curved geometry refuses.
+        if curved_depth {
+            profile = "mixed_curved_hlr";
+        } else if profile != "mixed_curved_hlr" {
+            profile = "axial_disk_hlr";
+        }
     }
     if source_scope.is_some_and(|scope| !bodies.iter().any(|b| &b.id == scope)) {
         return Err(selection("source body ID is not in this checkpoint"));
