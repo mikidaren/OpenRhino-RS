@@ -3489,6 +3489,11 @@ pub fn validate(b: &BrepBodyV2, tolerance: f64) -> Check<()> {
             reason: "expected a finite positive length".into(),
         });
     }
+    if super::boolean::height_partition::candidate(b) {
+        let a = Links::build(b)?;
+        topo_invariants(b, &a)?;
+        return super::boolean::height_partition::certificate(b, t).map(|_| ());
+    }
     if super::section_sweep::candidate(b) {
         let a = Links::build(b)?;
         topo_invariants(b, &a)?;

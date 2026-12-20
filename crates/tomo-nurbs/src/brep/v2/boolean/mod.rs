@@ -23,3 +23,5 @@ pub mod coaxial_meridian;
 
 #[cfg(test)]
 mod e2_separated_boolean_oracle_tests;
+
+pub(crate) mod height_partition;
