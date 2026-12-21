@@ -78,6 +78,10 @@ use session_document::{DocumentGraphV2, ValidatedDocumentV2};
 #[path="session_array_v2.rs"]
 mod session_array_v2;
 
+#[path="session_spatial_v2.rs"]
+mod session_spatial_v2;
+pub use session_spatial_v2::{SceneProjectionCacheV2,CachedProjection,ProjectionCacheStats,IndexedKernelSessionV2,IndexedKernelReplyV2};
+
 #[cfg(test)]
 #[path="session_direct_edit_j3_tests.rs"]
 mod session_direct_edit_j3_tests;

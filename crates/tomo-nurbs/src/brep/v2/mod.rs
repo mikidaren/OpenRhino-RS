@@ -22,7 +22,9 @@ pub mod extrude_options;
 pub mod validate;
 
 pub mod measure;
+pub mod scene_bvh;
 pub mod projection;
+pub mod spatial_bounds;
 pub mod section_v2;
 pub mod subd_limit;
 pub mod projection_hlr;
