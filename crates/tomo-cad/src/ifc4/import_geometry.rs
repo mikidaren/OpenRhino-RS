@@ -654,6 +654,8 @@ fn plane3(d: &SpfDocument, i: usize, c: &mut BTreeSet<usize>) -> R<Plane> {
         normal: z,
     })
 }
+#[path = "advanced_curved_trace.rs"]
+mod curved_trace;
 fn adv_surface(d: &SpfDocument, i: usize, c: &mut BTreeSet<usize>) -> R<Surface3D> {
     let kind = d.rows.get(&i).ok_or_else(bad)?.keyword.as_str();
     if kind == "IFCPLANE" {
@@ -669,8 +671,7 @@ fn adv_surface(d: &SpfDocument, i: usize, c: &mut BTreeSet<usize>) -> R<Surface3
     let a = row(d, i, kind, if rational { 13 } else { 12 }, c)?;
     let du = integer(&a[0])?;
     let dv = integer(&a[1])?;
-    if !(1..=2).contains(&du)
-        || !(1..=2).contains(&dv)
+    if !((1..=2).contains(&du) && (1..=2).contains(&dv) || (!rational && du == 3 && dv == 3))
         || !is_enum(&a[3], "UNSPECIFIED")
         || !is_enum(&a[4], "F")
         || !is_enum(&a[5], "F")
@@ -758,7 +759,8 @@ fn adv_curve(
         return Err(unsupported());
     }
     let a = row(d, i, kind, if rational { 9 } else { 8 }, c)?;
-    if integer(&a[0])? != 2
+    let degree = integer(&a[0])?;
+    if !(degree == 2 || (!rational && degree == 3))
         || !is_enum(&a[2], "UNSPECIFIED")
         || !is_enum(&a[3], "F")
         || !is_enum(&a[4], "U")
@@ -766,9 +768,9 @@ fn adv_curve(
     {
         return Err(unsupported());
     }
-    let knots = full_knots(&a[5], &a[6], 2)?;
+    let knots = full_knots(&a[5], &a[6], degree)?;
     let pts = list(&a[1])?;
-    if pts.len() != 3 {
+    if pts.len() != degree + 1 {
         return Err(bad());
     }
     let w = if rational {
@@ -787,10 +789,10 @@ fn adv_curve(
             w.map(|x| num(&x[j])).transpose()?.unwrap_or(1.),
         ));
     }
-    if cp[0].pos != start || cp[2].pos != end {
+    if cp[0].pos != start || cp[degree].pos != end {
         return Err(bad());
     }
-    let curve = tomo_nurbs::NurbsCurve::new(2, knots, cp, false).map_err(|_| bad())?;
+    let curve = tomo_nurbs::NurbsCurve::new(degree, knots, cp, false).map_err(|_| bad())?;
     Ok(Curve3D::NurbsCurve { curve })
 }
 fn natural_trace(
@@ -845,11 +847,18 @@ fn natural_trace(
             // weight is exactly the endpoint line; homogeneous scale
             // cancels, and no varying-weight rail is admitted.
             let matches = if matches!(curve, Curve3D::Line { .. }) {
-                points.len() == 2
+                let linear = points.len() == 2
                     && points[0].weight > 0.
                     && points[0].weight == points[1].weight
                     && points[0].pos == master[0].pos
-                    && points[1].pos == master[1].pos
+                    && points[1].pos == master[1].pos;
+                let quadratic = points.len() == 3
+                    && points.iter().all(|p| p.weight == 1.)
+                    && points[0].pos == master[0].pos
+                    && points[2].pos == master[1].pos
+                    && curved_trace::exact_midpoint(points[0].pos, points[2].pos)
+                        .is_ok_and(|p| p == points[1].pos);
+                linear || quadratic
             } else {
                 points == master
             };
@@ -906,6 +915,32 @@ fn planar_trace(plane: Plane, curve: &Curve3D, orientation: Orientation) -> R<PC
             Ok(PCurve2D::Line {
                 start: a,
                 end: b,
+                domain: UNIT,
+            })
+        }
+        Curve3D::NurbsCurve { curve }
+            if curve.degree == 2
+                && curve.control_points.len() == 3
+                && curve.knots == [0., 0., 0., 1., 1., 1.]
+                && curve.control_points.iter().all(|p| p.weight == 1.) =>
+        {
+            let mut points = curve
+                .control_points
+                .iter()
+                .map(|p| {
+                    Ok(WeightedUv {
+                        position: project(p.pos)?,
+                        weight: 1.,
+                    })
+                })
+                .collect::<R<Vec<_>>>()?;
+            if orientation == Orientation::Reversed {
+                points.reverse();
+            }
+            Ok(PCurve2D::NurbsCurve {
+                degree: 2,
+                knots: curve.knots.clone(),
+                control_points: points,
                 domain: UNIT,
             })
         }
@@ -1021,9 +1056,7 @@ fn advanced(
                 Surface3D::NurbsSurface { surface } => natural_trace(surface, &e.curve, orient)?,
                 _ => return Err(unsupported()),
             };
-            if let PCurve2D::Line { start, end, .. } = pc {
-                uv.extend([start, end]);
-            }
+            uv.extend(curved_trace::uv_extents(&pc)?);
             let cid = CoedgeId(format!("ifc-coedge-{ui}"));
             ids.push(cid.clone());
             uses.entry(ei).or_default().push(b.coedges.len());
@@ -1081,7 +1114,20 @@ fn advanced(
         .filter(|f| matches!(f.surface, Surface3D::Plane { .. }))
         .count();
     let sides=b.faces.iter().filter(|f|matches!(&f.surface,Surface3D::NurbsSurface{surface:s} if (s.degree_u,s.degree_v,s.num_u,s.num_v)==(1,2,2,3)&&s.control_points.iter().any(|c|c.weight!=1.))).count();
-    if planes != 2 || sides < 3 || planes + sides != b.faces.len() {
+    let cubic=(16..=64).contains(&b.faces.len())&&b.faces.iter().all(|f|matches!(&f.surface,Surface3D::NurbsSurface{surface:s}if (s.degree_u,s.degree_v,s.num_u,s.num_v)==(3,3,4,4)&&s.control_points.iter().all(|p|p.weight==1.)));
+    let roofs=b.faces.iter().filter(|f|matches!(&f.surface,Surface3D::NurbsSurface{surface:s}if (s.degree_u,s.degree_v,s.num_u,s.num_v)==(2,2,3,3)&&s.control_points.iter().all(|p|p.weight==1.))).count();
+    let floor=b.faces.iter().filter(|f|matches!(f.surface,Surface3D::Plane{frame}if frame.origin==Vec3::zero()&&frame.x_axis==Vec3::unit_y()&&frame.y_axis==Vec3::unit_x()&&frame.normal == -Vec3::unit_z()&&f.orientation==Orientation::Forward)).count();
+    let constants=b.faces.iter().filter(|f|matches!(f.surface,Surface3D::Plane{frame}if frame.normal==Vec3::unit_z()&&frame.origin.z>0.)).count();
+    let partition = roofs > 0
+        && roofs + planes == b.faces.len()
+        && floor == roofs + constants
+        && (roofs > 1
+            || b.edges
+                .iter()
+                .filter(|e| matches!(e.curve, Curve3D::NurbsCurve { .. }))
+                .count()
+                >= 2);
+    if !cubic && !partition && (planes != 2 || sides < 3 || planes + sides != b.faces.len()) {
         return Err(unsupported());
     }
     // Only native exact certified families survive. No approximation, no

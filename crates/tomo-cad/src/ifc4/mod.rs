@@ -357,17 +357,17 @@ fn element_keyword(k: Ifc4ElementClass) -> &'static str {
 /// IFC4 schema subset, not a claim of complete BIM or a particular MVD.
 /// The input bodies and their local topology are never mutated.
 pub fn write_ifc4(model: &Ifc4Model, bodies: &[&BrepBodyV2]) -> R<Ifc4Export> {
-    write_ifc4_profile(model, bodies, false, false, &[])
+    write_ifc4_profile(model, bodies, false, false, &[], None)
 }
 /// Explicit optional bounded cardinal polyhedral profile. This certifies the
 /// existing true polygon faces (at least three incident faces per vertex)
 /// by an exact rank-cell material proof; no geometry is retopologized.
 /// The ordinary conservative `write_ifc4` profile is unchanged.
 pub fn write_ifc4_with_cardinal_facets(model: &Ifc4Model, bodies: &[&BrepBodyV2]) -> R<Ifc4Export> {
-    write_ifc4_profile(model, bodies, true, false, &[])
+    write_ifc4_profile(model, bodies, true, false, &[], None)
 }
 pub fn write_ifc4_with_advanced(model: &Ifc4Model, bodies: &[&BrepBodyV2]) -> R<Ifc4Export> {
-    write_ifc4_profile(model, bodies, false, true, &[])
+    write_ifc4_profile(model, bodies, false, true, &[], None)
 }
 /// Explicit gross host + separate void geometry. The host is not pre-cut.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -389,7 +389,48 @@ pub fn write_ifc4_with_openings(
     bodies: &[&BrepBodyV2],
     openings: &[Ifc4Opening<'_>],
 ) -> R<Ifc4Export> {
-    write_ifc4_profile(model, bodies, false, false, openings)
+    write_ifc4_profile(model, bodies, false, false, openings, None)
+}
+/// Explicit source-authored per-occurrence exchange profile.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Ifc4OccurrenceProfile {
+    StrictDefault,
+    CardinalFacets,
+    AdvancedBrep,
+}
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Ifc4ProfileBinding {
+    pub body_id: BodyId,
+    pub profile: Ifc4OccurrenceProfile,
+}
+pub fn write_ifc4_mixed(
+    model: &Ifc4Model,
+    bodies: &[&BrepBodyV2],
+    profiles: &[Ifc4ProfileBinding],
+    openings: &[Ifc4Opening<'_>],
+) -> R<Ifc4Export> {
+    if profiles.len() != model.occurrences.len() {
+        return Err(Ifc4Error::Invalid(
+            "profile inventory must match exact authored occurrences",
+        ));
+    }
+    let map = profiles
+        .iter()
+        .map(|p| (p.body_id.clone(), p.profile))
+        .collect::<BTreeMap<_, _>>();
+    if map.len() != profiles.len()
+        || model
+            .occurrences
+            .iter()
+            .any(|p| !map.contains_key(&p.body_id))
+    {
+        return Err(Ifc4Error::Invalid(
+            "missing or duplicate source profile binding",
+        ));
+    }
+    write_ifc4_profile(model, bodies, false, false, openings, Some(&map))
 }
 fn write_ifc4_profile(
     model: &Ifc4Model,
@@ -397,6 +438,7 @@ fn write_ifc4_profile(
     cardinal: bool,
     advanced: bool,
     openings: &[Ifc4Opening<'_>],
+    explicit_profiles: Option<&BTreeMap<BodyId, Ifc4OccurrenceProfile>>,
 ) -> R<Ifc4Export> {
     if model.spatial.is_empty()
         || model.occurrences.is_empty()
@@ -616,12 +658,21 @@ fn write_ifc4_profile(
         let (parent, loc, frame) = parents[p.storey_id.as_str()];
         let relative_frame = relative(frame, body.placement.frame())?;
         let placement = place(&mut w, Some(loc), relative_frame)?;
-        let (representation, shape_representation, geometry_kind) = if advanced {
-            advanced::emit_body(&mut w, body, ctx)?
-        } else if cardinal {
-            geometry::emit_body_profile(&mut w, body, ctx, true)?
-        } else {
-            geometry::emit_body(&mut w, body, ctx)?
+        let profile = explicit_profiles
+            .map(|m| m[&p.body_id])
+            .unwrap_or(if advanced {
+                Ifc4OccurrenceProfile::AdvancedBrep
+            } else if cardinal {
+                Ifc4OccurrenceProfile::CardinalFacets
+            } else {
+                Ifc4OccurrenceProfile::StrictDefault
+            });
+        let (representation, shape_representation, geometry_kind) = match profile {
+            Ifc4OccurrenceProfile::AdvancedBrep => advanced::emit_body(&mut w, body, ctx)?,
+            Ifc4OccurrenceProfile::CardinalFacets => {
+                geometry::emit_body_profile(&mut w, body, ctx, true)?
+            }
+            Ifc4OccurrenceProfile::StrictDefault => geometry::emit_body(&mut w, body, ctx)?,
         };
         let gid = ifc_guid(&p.uuid)?;
         let product = w.entity(
@@ -662,29 +713,40 @@ fn write_ifc4_profile(
             let mut local = net_hosts.get(p.body_id.0.as_str()).unwrap_or(body).clone();
             local.placement = RigidPlacement::try_from(Plane::xy())
                 .map_err(|_| Ifc4Error::Invalid("identity placement"))?;
-            let prop = measure(&local).map_err(|_| {
-                Ifc4Error::Unsupported("requested local analytic geometry quantity unavailable")
-            })?;
             let mut quantities = Vec::new();
             if q.volume {
-                if !prop.volume.is_finite() || prop.volume <= 0. {
+                let volume = tomo_nurbs::brep::v2::measure::volume_centroid(&local, 1e-9)
+                    .map_err(|_| {
+                        Ifc4Error::Unsupported(
+                            "requested local analytic material volume unavailable",
+                        )
+                    })?
+                    .volume;
+                if !volume.is_finite() || volume <= 0. {
                     return Err(Ifc4Error::Unsupported("unverified material volume"));
                 }
                 quantities.push(w.entity(
                     "IFCQUANTITYVOLUME",
-                    format!("'MaterialVolume',$,$,{},$", real(prop.volume)?),
+                    format!("'MaterialVolume',$,$,{},$", real(volume)?),
                 )?);
-                volume_m3 = Some(prop.volume);
+                volume_m3 = Some(volume);
             }
             if q.surface_area {
-                if !prop.area.is_finite() || prop.area <= 0. {
+                let area = measure(&local)
+                    .map_err(|_| {
+                        Ifc4Error::Unsupported(
+                            "requested local analytic scalar boundary area unavailable",
+                        )
+                    })?
+                    .area;
+                if !area.is_finite() || area <= 0. {
                     return Err(Ifc4Error::Unsupported("unverified boundary area"));
                 }
                 quantities.push(w.entity(
                     "IFCQUANTITYAREA",
-                    format!("'BoundaryArea',$,$,{},$", real(prop.area)?),
+                    format!("'BoundaryArea',$,$,{},$", real(area)?),
                 )?);
-                surface_area_m2 = Some(prop.area);
+                surface_area_m2 = Some(area);
             }
             let qset = w.entity(
                 "IFCELEMENTQUANTITY",

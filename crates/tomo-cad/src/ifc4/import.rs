@@ -23,6 +23,8 @@ pub struct Ifc4Import {
     pub bodies: Vec<BrepBodyV2>,
     pub openings: Vec<Ifc4OpeningBinding>,
     pub quantities: Vec<Ifc4ImportedQuantity>,
+    /// Actual source geometry kinds, keyed by imported occurrence BodyID.
+    pub geometry_kinds: Vec<(BodyId, Ifc4GeometryKind)>,
 }
 /// Numeric evidence from the authored IFC quantity and independent native
 /// analytic integration. Geometry is never rounded to admit a quantity.
@@ -490,6 +492,7 @@ pub fn read_ifc4(text: &str) -> R<Ifc4Import> {
     }
     let mut quantities_expected = BTreeMap::new();
     let mut occurrences = Vec::new();
+    let mut geometry_kinds = Vec::new();
     let mut bodies = Vec::new();
     let mut reps = BTreeMap::new();
     let mut product_refs = BTreeMap::new();
@@ -551,13 +554,14 @@ pub fn read_ifc4(text: &str) -> R<Ifc4Import> {
         if occurrences.len() >= MAX_OBJECTS {
             return Err(Ifc4Error::ResourceLimit);
         }
-        let (body, _) = super::import_geometry::decode_body(
+        let (body, kind) = super::import_geometry::decode_body(
             &d,
             representation,
             frame,
             body_id.clone(),
             &mut u,
         )?;
+        geometry_kinds.push((body_id.clone(), kind));
         let has = |key: &str| {
             d.rows.values().any(|r|r.keyword==key&&matches!(r.args.get(4),Some(V::List(a)) if a.iter().any(|x|matches!(x,V::Ref(x) if *x==n))))
         };
@@ -767,21 +771,36 @@ pub fn read_ifc4(text: &str) -> R<Ifc4Import> {
     for (i, (volume, area)) in quantities_expected {
         let mut local = bodies[i].clone();
         local.placement = RigidPlacement::try_from(Plane::xy()).map_err(|_| bad())?;
-        let m = measure(&local).map_err(|_| bad())?;
+        let native_volume = if volume.is_some() {
+            Some(
+                tomo_nurbs::brep::v2::measure::volume_centroid(&local, 1e-9)
+                    .map_err(|_| bad())?
+                    .volume,
+            )
+        } else {
+            None
+        };
+        let native_area = if area.is_some() {
+            Some(measure(&local).map_err(|_| bad())?.area)
+        } else {
+            None
+        };
         let vol_exact = volume
-            .map(|x| check_quantity(x, m.volume))
+            .zip(native_volume)
+            .map(|(x, y)| check_quantity(x, y))
             .transpose()?
             .unwrap_or(true);
         let area_exact = area
-            .map(|x| check_quantity(x, m.area))
+            .zip(native_area)
+            .map(|(x, y)| check_quantity(x, y))
             .transpose()?
             .unwrap_or(true);
         quantities.push(Ifc4ImportedQuantity {
             body_id: bodies[i].id.clone(),
             source_volume_m3: volume,
             source_surface_area_m2: area,
-            native_volume_m3: volume.map(|_| m.volume),
-            native_surface_area_m2: area.map(|_| m.area),
+            native_volume_m3: native_volume,
+            native_surface_area_m2: native_area,
             method: if vol_exact && area_exact {
                 "exact_binary64"
             } else {
@@ -809,5 +828,6 @@ pub fn read_ifc4(text: &str) -> R<Ifc4Import> {
         bodies,
         openings,
         quantities,
+        geometry_kinds,
     })
 }

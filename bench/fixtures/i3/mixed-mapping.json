@@ -1,0 +1,282 @@
+{
+  "schema": "tomo.ifc-exact-model-mapping/1",
+  "expected_revision": 1,
+  "mapping": {
+    "project": {
+      "id": "project",
+      "uuid": "00112233-4455-6677-8899-000000000001",
+      "name": "I3 public authored architectural model"
+    },
+    "spatial": [
+      {
+        "id": "site",
+        "uuid": "00112233-4455-6677-8899-000000000002",
+        "name": "Site",
+        "parent_id": "project",
+        "aggregation_uuid": "00112233-4455-6677-8899-000000000003",
+        "kind": "site",
+        "world_frame": {
+          "origin": {
+            "x": 0.0,
+            "y": 0.0,
+            "z": 0.0
+          },
+          "x_axis": {
+            "x": 1.0,
+            "y": 0.0,
+            "z": 0.0
+          },
+          "y_axis": {
+            "x": 0.0,
+            "y": 1.0,
+            "z": 0.0
+          },
+          "normal": {
+            "x": 0.0,
+            "y": 0.0,
+            "z": 1.0
+          }
+        }
+      },
+      {
+        "id": "building",
+        "uuid": "00112233-4455-6677-8899-000000000004",
+        "name": "Building",
+        "parent_id": "site",
+        "aggregation_uuid": "00112233-4455-6677-8899-000000000005",
+        "kind": "building",
+        "world_frame": {
+          "origin": {
+            "x": 0.0,
+            "y": 0.0,
+            "z": 0.0
+          },
+          "x_axis": {
+            "x": 1.0,
+            "y": 0.0,
+            "z": 0.0
+          },
+          "y_axis": {
+            "x": 0.0,
+            "y": 1.0,
+            "z": 0.0
+          },
+          "normal": {
+            "x": 0.0,
+            "y": 0.0,
+            "z": 1.0
+          }
+        }
+      },
+      {
+        "id": "storey",
+        "uuid": "00112233-4455-6677-8899-000000000006",
+        "name": "Storey",
+        "parent_id": "building",
+        "aggregation_uuid": "00112233-4455-6677-8899-000000000007",
+        "kind": "storey",
+        "world_frame": {
+          "origin": {
+            "x": 0.0,
+            "y": 0.0,
+            "z": 0.0
+          },
+          "x_axis": {
+            "x": 1.0,
+            "y": 0.0,
+            "z": 0.0
+          },
+          "y_axis": {
+            "x": 0.0,
+            "y": 1.0,
+            "z": 0.0
+          },
+          "normal": {
+            "x": 0.0,
+            "y": 0.0,
+            "z": 1.0
+          }
+        }
+      },
+      {
+        "id": "upper",
+        "uuid": "00112233-4455-6677-8899-00000000000c",
+        "name": "Second storey",
+        "parent_id": "building",
+        "aggregation_uuid": "00112233-4455-6677-8899-00000000000d",
+        "kind": "storey",
+        "world_frame": {
+          "origin": {
+            "x": 0.0,
+            "y": 0.0,
+            "z": 4.0
+          },
+          "x_axis": {
+            "x": 1.0,
+            "y": 0.0,
+            "z": 0.0
+          },
+          "y_axis": {
+            "x": 0.0,
+            "y": 1.0,
+            "z": 0.0
+          },
+          "normal": {
+            "x": 0.0,
+            "y": 0.0,
+            "z": 1.0
+          }
+        }
+      }
+    ],
+    "materials": [
+      {
+        "id": "concrete",
+        "name": "Concrete"
+      }
+    ],
+    "occurrences": [
+      {
+        "body_id": "ifc4:1pLD5WmHfPgwt$6U3r4IDj",
+        "uuid": "00112233-4455-6677-8899-000000000014",
+        "name": "ifc4:1pLD5WmHfPgwt$6U3r4IDj",
+        "storey_id": "storey",
+        "containment_uuid": "00112233-4455-6677-8899-000000000015",
+        "class": "wall",
+        "layer": {
+          "id": "structure-layer",
+          "name": "A-Structure",
+          "identifier": null
+        },
+        "material": {
+          "material_id": "concrete",
+          "relation_uuid": "00112233-4455-6677-8899-000000000016"
+        },
+        "quantity": {
+          "set_uuid": "00112233-4455-6677-8899-000000000017",
+          "relation_uuid": "00112233-4455-6677-8899-000000000018",
+          "volume": true,
+          "surface_area": true
+        }
+      },
+      {
+        "body_id": "upper-wall",
+        "uuid": "00112233-4455-6677-8899-00000000001e",
+        "name": "upper-wall",
+        "storey_id": "upper",
+        "containment_uuid": "00112233-4455-6677-8899-00000000001f",
+        "class": "wall",
+        "layer": {
+          "id": "structure-layer",
+          "name": "A-Structure",
+          "identifier": null
+        },
+        "material": {
+          "material_id": "concrete",
+          "relation_uuid": "00112233-4455-6677-8899-000000000020"
+        },
+        "quantity": {
+          "set_uuid": "00112233-4455-6677-8899-000000000021",
+          "relation_uuid": "00112233-4455-6677-8899-000000000022",
+          "volume": true,
+          "surface_area": true
+        }
+      },
+      {
+        "body_id": "column",
+        "uuid": "00112233-4455-6677-8899-000000000028",
+        "name": "column",
+        "storey_id": "storey",
+        "containment_uuid": "00112233-4455-6677-8899-000000000029",
+        "class": "column",
+        "layer": {
+          "id": "structure-layer",
+          "name": "A-Structure",
+          "identifier": null
+        },
+        "material": {
+          "material_id": "concrete",
+          "relation_uuid": "00112233-4455-6677-8899-00000000002a"
+        },
+        "quantity": {
+          "set_uuid": "00112233-4455-6677-8899-00000000002b",
+          "relation_uuid": "00112233-4455-6677-8899-00000000002c",
+          "volume": true,
+          "surface_area": true
+        }
+      },
+      {
+        "body_id": "periodic-roof",
+        "uuid": "00112233-4455-6677-8899-000000000032",
+        "name": "periodic-roof",
+        "storey_id": "upper",
+        "containment_uuid": "00112233-4455-6677-8899-000000000033",
+        "class": "roof",
+        "layer": {
+          "id": "roof-layer",
+          "name": "屋面",
+          "identifier": null
+        },
+        "material": null,
+        "quantity": {
+          "set_uuid": "00112233-4455-6677-8899-000000000035",
+          "relation_uuid": "00112233-4455-6677-8899-000000000036",
+          "volume": true,
+          "surface_area": false
+        }
+      },
+      {
+        "body_id": "roof",
+        "uuid": "00112233-4455-6677-8899-00000000003c",
+        "name": "roof",
+        "storey_id": "upper",
+        "containment_uuid": "00112233-4455-6677-8899-00000000003d",
+        "class": "roof",
+        "layer": {
+          "id": "roof-layer",
+          "name": "屋面",
+          "identifier": null
+        },
+        "material": null,
+        "quantity": {
+          "set_uuid": "00112233-4455-6677-8899-00000000003f",
+          "relation_uuid": "00112233-4455-6677-8899-000000000040",
+          "volume": true,
+          "surface_area": false
+        }
+      }
+    ]
+  },
+  "profiles": [
+    {
+      "body_id": "ifc4:1pLD5WmHfPgwt$6U3r4IDj",
+      "profile": "strict_default"
+    },
+    {
+      "body_id": "upper-wall",
+      "profile": "strict_default"
+    },
+    {
+      "body_id": "column",
+      "profile": "strict_default"
+    },
+    {
+      "body_id": "periodic-roof",
+      "profile": "advanced_brep"
+    },
+    {
+      "body_id": "roof",
+      "profile": "advanced_brep"
+    }
+  ],
+  "openings": [
+    {
+      "host_body_id": "ifc4:1pLD5WmHfPgwt$6U3r4IDj",
+      "opening_body_id": "ifc4:0AF3HeFJDJvRwdPRRp_op2",
+      "uuid": "00112233-4455-6677-8899-00000000005a",
+      "name": "Explicit ground door",
+      "relation_uuid": "00112233-4455-6677-8899-00000000005b",
+      "predefined_type": "opening"
+    }
+  ]
+}
