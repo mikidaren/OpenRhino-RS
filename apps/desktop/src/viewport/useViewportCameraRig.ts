@@ -202,6 +202,22 @@ export function createViewportCameraRig(
     );
   }
 
+  /** View shortcuts operate on live panes without issuing a model command.
+   * All extents frames every standard pane without forcing layout changes. */
+  function fitViewportExtents(all:boolean):boolean {
+    const current=activePaneRef.current, box=computeModelBox(true), {w,h}=containerSize();
+    if(!box||w<=0||h<=0)return true;
+    const targets=all?new Set([...FOUR_PRESETS,current]):new Set([current]);
+    for(const key of targets){
+      const pane=panesRef.current.get(key);
+      if(!pane)continue;
+      const done=history.begin(pane);
+      fitSinglePaneToBox(pane,box,false,paneRectForPreset(key,w,h));
+      done();
+    }
+    return true;
+  }
+
   function fitSelectedPanes() {
     fitSelectionPanes(
       paneFitContext(),
@@ -217,7 +233,7 @@ export function createViewportCameraRig(
 
   return { history, recordViewChange, containerSize, paneRectForPreset, paneAtClient, ndcForClient, syncCameraSizes, updateControlsEnabled,
     applyEffectivePixelRatio, setActivePanePreset, computeModelBox, computeSelectedBox, fitPaneToBox, fitPanes, fitAllPanes,
-    fitSelectedPanes, fitReadyCad, syncCadRenderOwner, pendingCadFit, framedImportBounds, cadFitsDone,
+    fitSelectedPanes,fitViewportExtents, fitReadyCad, syncCadRenderOwner, pendingCadFit, framedImportBounds, cadFitsDone,
     resetCadFit() { lastCadAssets = undefined; pendingCadFit.current = undefined; lastDpr = 0; } };
 }
 

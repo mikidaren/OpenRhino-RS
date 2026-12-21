@@ -258,4 +258,31 @@ describe("Rhino-only keyboard ownership",()=>{
     expect(desktop.ports.rhinoPlatformShortcut.mock.calls.map(([name])=>name)).toEqual(["PointsOff","MaxTop","Trim"]);
     desktop.stop();
   });
+  it("routes the Rhino camera keys only to the focused model (never text or Blueprint)",()=>{
+    const f=fixture();f.doc.activeElement=f.canvas;
+    const keys=[
+      ["ArrowLeft",{},"rotateLeft"],["ArrowRight",{shiftKey:true},"panRight"],
+      ["ArrowUp",{ctrlKey:true},"panUp"],["ArrowDown",{},"rotateDown"],
+      ["PageUp",{},"zoomIn"],["PageDown",{},"zoomOut"],["PageUp",{ctrlKey:true},"dollyIn"],
+      ["PageDown",{ctrlKey:true},"dollyOut"],["PageUp",{shiftKey:true},"lensIn"],
+      ["PageDown",{shiftKey:true},"lensOut"],["PageUp",{ctrlKey:true,shiftKey:true},"tiltLeft"],
+      ["PageDown",{ctrlKey:true,shiftKey:true},"tiltRight"],
+      ["e",{code:"KeyE",ctrlKey:true,altKey:true},"zoomAllExtents"],
+      ["e",{code:"KeyE",ctrlKey:true,shiftKey:true},"zoomExtents"],
+    ] as const;
+    for(const [key,init] of keys)expect(f.key(key,f.canvas,init).defaultPrevented).toBe(true);
+    expect(f.ports.viewportCameraAction.mock.calls.map(([a])=>a)).toEqual(keys.map(k=>k[2]));
+    expect(f.key("ArrowRight",f.canvas,{ctrlKey:true,shiftKey:true}).defaultPrevented).toBe(false);
+    expect(f.key("PageUp",f.canvas,{altKey:true}).defaultPrevented).toBe(false);
+    f.doc.activeElement=f.input;
+    expect(f.key("ArrowLeft",f.input).defaultPrevented).toBe(false);
+    f.doc.activeElement=f.pane;
+    expect(f.key("e",f.pane,{ctrlKey:true,altKey:true}).defaultPrevented).toBe(false);
+    f.ports.viewportProfile.mockReturnValue("sketchup");
+    f.doc.activeElement=f.canvas;
+    expect(f.key("PageUp",f.canvas).defaultPrevented).toBe(false);
+    expect(f.ports.viewportCameraAction).toHaveBeenCalledTimes(keys.length);
+    f.stop();
+  });
+
 });

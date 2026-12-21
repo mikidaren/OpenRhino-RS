@@ -219,7 +219,7 @@ export interface Viewport3DProps {
   focusReference?: { seq: number; image: ReferenceImage };
   displayMode: DisplayMode;
   cameraPreset: CameraPreset;
-  cameraActionRef?: MutableRefObject<ViewportCameraActionPort|null>;
+  cameraActionRef?: MutableRefObject<ViewportCameraActionPort|null>; onFocalLengthChange?: (mm:number|null)=>void;
   viewportLayout: ViewportLayout;
   showRhinoCameraGuide?:boolean;
   hiddenMeshIds?: string[];
@@ -340,7 +340,7 @@ export default function Viewport3D({
   extraMeshes = EMPTY,
   extraCurves = EMPTY,
   displayMode,
-  cameraPreset, cameraActionRef,
+  cameraPreset, cameraActionRef, onFocalLengthChange,
   viewportLayout, showRhinoCameraGuide=false,
   hiddenMeshIds = EMPTY,
   lockedMeshIds = EMPTY,
@@ -1868,6 +1868,7 @@ export default function Viewport3D({
     paneAt:(x,y)=>panesRef.current.get(paneAtClient(x,y)??activePaneRef.current),active:()=>panesRef.current.get(activePaneRef.current),
     rect:preset=>{const {w,h}=containerSize();return paneRectForPreset(preset,w,h);},quad:()=>layoutRef.current==="4view",
     busy:()=>!!sessionRef.current||pointerOwner.mode!=="idle",activate:setActivePanePreset,invalidate:quadFrames.invalidate,history:cameraRig.history,
+    fitExtents:all=>{const handled=cameraRig.fitViewportExtents(all);if(handled)quadFrames.invalidate();return handled;},focalLength:onFocalLengthChange,profile:()=>interactionProfileRef.current,
     selectedPreset:()=>cameraPresetRef.current,setPreset:p=>callbacksRef.current.onCameraPresetChange?.(p),setLayout:l=>callbacksRef.current.onViewportLayoutChange?.(l),
   });
   const isLightBackdrop = LIGHT_BACKDROP_MODES.has(displayMode);

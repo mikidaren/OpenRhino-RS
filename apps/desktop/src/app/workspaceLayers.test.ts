@@ -3,7 +3,7 @@ import { workspaceTemplateLayers } from "./constants";
 import { expect, it, vi } from "vitest";
 import { makeBox } from "../core/geometry/meshBuilders";
 import type { CurveData } from "../types/blueprint";
-import { collectWorkspaceLayers, createLayerPanelActions, inspectWorkspaceLayers } from "./workspaceLayers";
+import { collectWorkspaceLayers, createLayerPanelActions, inspectWorkspaceLayers, quickWorkspaceLayers } from "./workspaceLayers";
 
 const model = () => {
   const mesh = {...makeBox(2,3,4,{x:0,y:0,z:0}),id:"mesh",layer:"Frame"};
@@ -82,4 +82,13 @@ it("starts Rhino with actual six template layers while preserving SketchUp's exi
   const names = (p: "rhino"|"sketchup") => workspaceTemplateLayers(p).map(layer=>layer.name);
   expect(names("rhino")).toEqual(["Default","Layer 01","Layer 02","Layer 03","Layer 04","Layer 05"]);
   expect(names("sketchup")).toEqual(["Default","Architecture","Structure","Mechanical","RhinoModel","Curves"]);
+});
+
+it("omits native layers whose parents block them from the quick current-layer chooser",()=>{
+  const root={id:"root",name:"Parent",parent:null,visible:true,locked:true};
+  const leaf={id:"child",name:"Child",parent:"root",visible:true,locked:false};
+  const opts=[{name:"Child",color:"#ffffff",visible:true,locked:false},{name:"Loose",color:"#000000",visible:true,locked:false}];
+  const view={status:"ready",layers:[root,leaf]} as unknown as NonNullable<Parameters<typeof quickWorkspaceLayers>[1]>;
+  expect(quickWorkspaceLayers(opts,view)).toEqual([{...opts[0],locked:true},opts[1]]);
+  expect(opts[0]?.locked).toBe(false);
 });

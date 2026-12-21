@@ -46,3 +46,16 @@ it("distinguishes focused SketchUp tools from command-line aliases in both langu
   state.profile = "rhino";
   expect(renderToStaticMarkup(<ShortcutsPanel />)).not.toContain("L / R / C");
 });
+
+it("describes actual Rhino P1 gestures and leaves browser tab shortcuts with the host",()=>{
+  state.profile="rhino";
+  const en=renderToStaticMarkup(<ShortcutsPanel lang="en" />);
+  const zh=renderToStaticMarkup(<ShortcutsPanel lang="zh-CN" />);
+  expect(en).toContain("Ctrl+Alt+E");
+  expect(en).toContain("Ctrl+Shift+Alt+RMB drag");
+  expect(en).toContain("pan parallel views");
+  expect(en).toContain("The web keeps browser tab switching");
+  expect(zh).toContain("状态栏图层块");
+  expect(zh).toContain("毫米读数");
+  expect(en).not.toContain("Ctrl+Shift+E / Ctrl+Shift+S");
+});

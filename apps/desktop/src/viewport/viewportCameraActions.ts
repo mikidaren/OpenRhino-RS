@@ -4,8 +4,17 @@ import type { CameraPreset,ViewportLayout } from "../types/blueprint";
 import { FOUR_PRESETS } from "./constants";
 import type { PaneState } from "./cameraController";
 import type { PaneRect } from "./osnap";
+import type {InteractionProfile} from "./interactionProfile";
+import {subscribeViewportInteractionTransition} from "../rhino/interactionPreference";
+import {beginRhinoAdvancedCameraDrag,rhinoAdvancedCameraDragKind,type RhinoAdvancedCameraDrag} from "./rhinoAdvancedCameraDrag";
+import {applyRhinoCameraKey,type RhinoCameraKeyAction} from "./rhinoCameraKeys";
 
-export type ViewportCameraAction = "maximize"|"undoView"|"redoView"|"nextPane"|"previousPane"|"zoomWindow";
+const MAXIMIZE_PRESETS={
+  maximizeTop:"top",maximizeFront:"front",maximizeRight:"right",maximizePerspective:"perspective",
+} as const satisfies Record<string,CameraPreset>;
+type MaximizePresetAction=keyof typeof MAXIMIZE_PRESETS;
+export type ViewportCameraAction = "maximize"|"undoView"|"redoView"|"nextPane"|"previousPane"|"zoomWindow"|
+  "zoomExtents"|"zoomAllExtents"|MaximizePresetAction|RhinoCameraKeyAction;
 export type ViewportCameraActionPort = (action:ViewportCameraAction)=>boolean;
 
 type View = {
@@ -107,13 +116,18 @@ type History=ReturnType<typeof createViewportCameraHistory>;
 type Host={
   wrap:HTMLElement; canvas():HTMLCanvasElement|undefined; paneAt(x:number,y:number):PaneState|undefined;
   active():PaneState|undefined; rect(preset:CameraPreset):PaneRect; quad():boolean;
-  busy():boolean; maximize(preset:CameraPreset):void; activate(preset:CameraPreset):void;
+  busy():boolean; maximize(preset:CameraPreset,force?:boolean):void; activate(preset:CameraPreset,switchSingle?:boolean):void;
+  fitExtents?(all:boolean):boolean; focalLength?(mm:number|null):void; profile?():InteractionProfile;
   invalidate():void; history:History;
 };
 export function installViewportCameraActions(h:Host){
   const win=h.wrap.ownerDocument.defaultView;
   let wheel:{pane:PaneState;end:()=>boolean;timer:number}|undefined;
   let drag:{id:number;end:()=>boolean}|undefined;
+  type Advanced={id:number;canvas:HTMLCanvasElement;pane:PaneState;client:Pixel;rect:PaneRect;quad:boolean;
+    lease:RhinoAdvancedCameraDrag;end:()=>boolean;focalLengthMm?:number};
+  let advanced:Advanced|undefined;
+  let suppressedMenu:{canvas:HTMLCanvasElement;until:number}|undefined;
   let armed=false,fence:{pane:PaneState; id:number; from:Pixel; box:HTMLElement}|undefined;
   const flushWheel=()=>{if(wheel){win?.clearTimeout(wheel.timer);wheel.end();wheel=undefined;}};
   const flushDrag=()=>{drag?.end();drag=undefined;};
@@ -121,7 +135,38 @@ export function installViewportCameraActions(h:Host){
   const local=(e:PointerEvent)=>{const r=h.wrap.getBoundingClientRect();return {x:e.clientX-r.left,y:e.clientY-r.top};};
   const limit=(p:Pixel,r:PaneRect)=>({x:Math.min(r.left+r.width,Math.max(r.left,p.x)),y:Math.min(r.top+r.height,Math.max(r.top,p.y))});
   const eat=(ev:Event)=>{ev.preventDefault();ev.stopImmediatePropagation();};
+  function advancedLive(a:Advanced){
+    const rect=h.rect(a.pane.preset);
+    return a.canvas===h.canvas()&&!h.busy()&&a.quad===h.quad()&&(h.profile?.()??"rhino")==="rhino"&&
+      h.paneAt(a.client.x,a.client.y)===a.pane&&a.rect.left===rect.left&&a.rect.top===rect.top&&
+      a.rect.width===rect.width&&a.rect.height===rect.height;
+  }
+  function endAdvanced(commit:boolean){
+    const a=advanced;
+    if(!a)return;
+    advanced=undefined;
+    if(commit)a.end();else a.lease.restore();
+    try{a.canvas.releasePointerCapture?.(a.id);}catch{/* Pointer already released by host. */}
+    suppressedMenu={canvas:a.canvas,until:Date.now()+300};
+    h.focalLength?.(commit?a.focalLengthMm??null:null);h.invalidate();
+  }
+  function moveAdvanced(e:PointerEvent){
+    const a=advanced;
+    if(!a||e.pointerId!==a.id)return false;
+    eat(e);
+    if(!advancedLive(a)){endAdvanced(false);return true;}
+    const {x,y}=local(e),readout=a.lease.update(x,y,e.shiftKey);
+    if(readout){
+      if(readout.focalLengthMm!==undefined){
+        a.focalLengthMm=readout.focalLengthMm;
+        h.focalLength?.(a.focalLengthMm);
+      }
+      h.invalidate();
+    }
+    return true;
+  }
   function beginWheel(e:WheelEvent){
+    if(advanced&&e.target===h.canvas()){eat(e);return;}
     if(!win||e.target!==h.canvas()||armed||h.busy())return;
     const pane=h.paneAt(e.clientX,e.clientY);if(!pane)return;
     if(wheel?.pane!==pane)flushWheel();
@@ -130,8 +175,30 @@ export function installViewportCameraActions(h:Host){
     wheel={pane,end,timer:win.setTimeout(flushWheel,160)};
   }
   function down(e:PointerEvent){
-    if(e.target!==h.canvas()||h.busy())return;
+    const canvas=h.canvas();
+    if(!canvas||e.target!==canvas)return;
+    if(advanced){eat(e);return;}
+    suppressedMenu=undefined;
+    if(h.busy())return;
     const pane=h.paneAt(e.clientX,e.clientY);if(!pane)return;
+    if(!armed&&!drag&&e.pointerType==="mouse"&&e.isPrimary&&(h.profile?.()??"rhino")==="rhino"){
+      const kind=rhinoAdvancedCameraDragKind(e,pane);
+      if(kind){
+        const rect=h.rect(pane.preset),p=local(e);
+        if(p.x>=rect.left&&p.x<=rect.left+rect.width&&p.y>=rect.top&&p.y<=rect.top+rect.height){
+          flushWheel();
+          apply(pane,read(pane)); // drain old OrbitControls inertia at the pressed pose
+          const lease=beginRhinoAdvancedCameraDrag(kind,pane,{...p,width:rect.width,height:rect.height,left:rect.left});
+          if(lease){
+            eat(e);
+            advanced={id:e.pointerId,canvas,pane,rect,quad:h.quad(),client:{x:e.clientX,y:e.clientY},lease,end:h.history.begin(pane)};
+            try{canvas.setPointerCapture?.(e.pointerId);}catch{/* Window capture still tracks releases. */}
+            canvas.focus?.({preventScroll:true});
+            h.activate(pane.preset);h.focalLength?.(null);return;
+          }
+        }
+      }
+    }
     if(armed&&e.button===0&&e.isPrimary){
       eat(e);const box=h.wrap.ownerDocument.createElement("div");
       box.setAttribute("aria-hidden","true");
@@ -144,12 +211,18 @@ export function installViewportCameraActions(h:Host){
     }
   }
   function paint(e:PointerEvent){
+    if(moveAdvanced(e))return;
     if(!fence||fence.id!==e.pointerId)return;
     eat(e);const {from,pane,box}=fence,p=limit(local(e),h.rect(pane.preset));
     Object.assign(box.style,{left:Math.min(p.x,from.x)+"px",top:Math.min(p.y,from.y)+"px",
       width:Math.abs(p.x-from.x)+"px",height:Math.abs(p.y-from.y)+"px"});
   }
   function finish(e:PointerEvent){
+    if(advanced?.id===e.pointerId){
+      eat(e);
+      if(e.type!=="pointerup"||!advancedLive(advanced)){endAdvanced(false);return;}
+      moveAdvanced(e);endAdvanced(true);return;
+    }
     if(fence?.id===e.pointerId){
       eat(e);const {pane,from}=fence;const rect=h.rect(pane.preset),to=limit(local(e),rect);
       cancelWindow();
@@ -160,34 +233,59 @@ export function installViewportCameraActions(h:Host){
     }
     if(drag?.id===e.pointerId)flushDrag();
   }
-  function blur(){cancelWindow();flushDrag();flushWheel();}
-  function key(e:KeyboardEvent){if(e.key==="Escape"&&cancelWindow())eat(e);}
+  function blur(){endAdvanced(false);cancelWindow();flushDrag();flushWheel();h.focalLength?.(null);}
+  function key(e:KeyboardEvent){
+    if(e.key!=="Escape")return;
+    if(advanced){endAdvanced(false);eat(e);}
+    else if(cancelWindow())eat(e);
+  }
+  function menu(e:MouseEvent){
+    if(e.target===advanced?.canvas||(e.target===suppressedMenu?.canvas&&Date.now()<=suppressedMenu.until))eat(e);
+  }
+  const unobserve=subscribeViewportInteractionTransition(()=>endAdvanced(false));
   h.wrap.addEventListener("wheel",beginWheel,true);
   win?.addEventListener("pointerdown",down,true);
   win?.addEventListener("pointermove",paint,true);
   win?.addEventListener("pointerup",finish,true);
   win?.addEventListener("pointercancel",finish,true);
+  win?.addEventListener("lostpointercapture",finish,true);
+  win?.addEventListener("contextmenu",menu,true);
   win?.addEventListener("keydown",key,true);
   win?.addEventListener("blur",blur);
+  function presetMaximize(action:ViewportCameraAction):action is MaximizePresetAction{
+    return Object.prototype.hasOwnProperty.call(MAXIMIZE_PRESETS,action);
+  }
   const run:ViewportCameraActionPort=action=>{
-    if(h.busy()||drag)return false;
+    if(h.busy()||drag||advanced)return false;
     const pane=h.active();if(!pane)return false;
     flushWheel();cancelWindow();
-    if(action==="maximize"){h.maximize(pane.preset);return true;}
+    if(action==="maximize"){h.focalLength?.(null);h.maximize(pane.preset);return true;}
+    if(presetMaximize(action)){h.focalLength?.(null);h.maximize(MAXIMIZE_PRESETS[action],true);return true;}
+    if(action==="zoomExtents"||action==="zoomAllExtents")return h.fitExtents?.(action==="zoomAllExtents")??false;
     if(action==="zoomWindow"){armed=true;return true;}
     if(action==="nextPane"||action==="previousPane"){
-      if(!h.quad())return false;
       const index=QUAD_CAMERA_ORDER.indexOf(pane.preset),delta=action==="nextPane"?1:-1;
-      h.activate(QUAD_CAMERA_ORDER[(index+delta+QUAD_CAMERA_ORDER.length)%QUAD_CAMERA_ORDER.length]);return true;
+      const next=index===-1?(delta>0?0:QUAD_CAMERA_ORDER.length-1):(index+delta+QUAD_CAMERA_ORDER.length)%QUAD_CAMERA_ORDER.length;
+      h.focalLength?.(null);h.activate(QUAD_CAMERA_ORDER[next]!,!h.quad());return true;
     }
-    const dirty=(action==="undoView"?h.history.undo:h.history.redo)(pane);
-    if(dirty)h.invalidate();
+    if(action==="undoView"||action==="redoView"){
+      if((action==="undoView"?h.history.undo:h.history.redo)(pane)){
+        h.focalLength?.(null);h.invalidate();
+      }
+      return true;
+    }
+    const end=h.history.begin(pane),result=applyRhinoCameraKey(pane,action);
+    if(!result)return false;
+    if(result.changed){
+      end();h.focalLength?.(result.focalLengthMm??null);h.invalidate();
+    }
     return true;
   };
   return {run,cancelWindow,dispose(){
-    blur();h.wrap.removeEventListener("wheel",beginWheel,true);win?.removeEventListener("pointerdown",down,true);
+    blur();unobserve();h.wrap.removeEventListener("wheel",beginWheel,true);win?.removeEventListener("pointerdown",down,true);
     win?.removeEventListener("pointermove",paint,true);win?.removeEventListener("pointerup",finish,true);
-    win?.removeEventListener("pointercancel",finish,true);win?.removeEventListener("keydown",key,true);
+    win?.removeEventListener("pointercancel",finish,true);win?.removeEventListener("lostpointercapture",finish,true);
+    win?.removeEventListener("contextmenu",menu,true);win?.removeEventListener("keydown",key,true);
     win?.removeEventListener("blur",blur);
   }};
 }
@@ -198,9 +296,9 @@ type HookInputs=Omit<Host,"wrap"|"maximize">&{
 };
 export function useViewportCameraActions(inputs:HookInputs){
   const live=useRef(inputs);live.current=inputs;
-  function handleTabDoubleClick(preset:CameraPreset){
+  function handleTabDoubleClick(preset:CameraPreset,force=false){
     const h=live.current;
-    if(h.quad()){h.setPreset(preset);h.setLayout("single");h.activate(preset);}
+    if(force||h.quad()){h.setPreset(preset);h.setLayout("single");h.activate(preset);}
     else h.setLayout("4view");
   }
   function handlePresetPillDoubleClick(preset:CameraPreset){
@@ -213,7 +311,11 @@ export function useViewportCameraActions(inputs:HookInputs){
     const service=installViewportCameraActions({wrap,history:inputs.history,
       canvas:()=>live.current.canvas(),paneAt:(x,y)=>live.current.paneAt(x,y),active:()=>live.current.active(),
       rect:preset=>live.current.rect(preset),quad:()=>live.current.quad(),busy:()=>live.current.busy(),
-      maximize:handleTabDoubleClick,activate:preset=>live.current.activate(preset),invalidate:()=>live.current.invalidate(),
+      maximize:handleTabDoubleClick,activate:(preset,switchSingle)=>{
+        const h=live.current;if(switchSingle)h.setPreset(preset);
+        h.activate(preset);
+      },invalidate:()=>live.current.invalidate(),
+      fitExtents:all=>live.current.fitExtents?.(all)??false,focalLength:mm=>live.current.focalLength?.(mm),profile:()=>live.current.profile?.()??"rhino",
     });
     port.current=service.run;
     return ()=>{service.dispose();if(port.current===service.run)port.current=null;};

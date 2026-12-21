@@ -187,3 +187,21 @@ export function createLayerPanelActions(
   return { toggleLayerVisible, toggleLayerLock, changeLayerColor, addLayer, deleteLayer,
     showAllLayers, unlockAllLayers, selectLayerObjects, moveLayer };
 }
+
+/** The quick chooser must not make an inherited hidden or locked layer current.
+ * Keep inherited masks out of the layer panel's local visibility controls. */
+export function quickWorkspaceLayers(entries:readonly LayerStateEntry[], graph:KernelReadProjectionV2["documentGraph"]) {
+  if(graph?.status!=="ready")return entries;
+  const byId=new Map(graph.layers.map(layer=>[layer.id,layer]));
+  return entries.map(entry=>{
+    const matches=graph.layers.filter(layer=>layer.name===entry.name);
+    if(matches.length===0)return entry;
+    if(matches.length!==1)return {...entry,locked:true};
+    let layer:ExactDocumentGraphV2["layers"][number]|undefined=matches[0];
+    let visible=entry.visible,locked=entry.locked;
+    for(let depth=0;layer&&depth<65;depth++,layer=byId.get(layer.parent??"")){
+      visible&&=layer.visible; locked||=layer.locked;
+    }
+    return {...entry,visible,locked};
+  });
+}

@@ -53,8 +53,8 @@ describe("Rhino platform shortcuts", () => {
     }
     expect(p.history).toHaveBeenCalledOnce();
     expect(p.properties).toHaveBeenCalledOnce();
-    expect(p.camera.mock.calls).toEqual([["nextPane"],["zoomWindow"]]);
-    expect(p.execute.mock.calls).toEqual([["Top"],["New"],["PointsOn"]]);
+    expect(p.camera.mock.calls).toEqual([["nextPane"],["zoomWindow"],["maximizeTop"]]);
+    expect(p.execute.mock.calls).toEqual([["New"],["PointsOn"]]);
     expect(p.hidePoints).toHaveBeenCalledOnce();
   });
   it.each(["exact","none"] as const)("never opens legacy grips for %s selection", (capability) => {
