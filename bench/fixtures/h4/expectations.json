@@ -1,0 +1,129 @@
+{
+  "scope": "external independently authored IFC4 references only; native product admission pending",
+  "two-products": {
+    "products": {
+      "Slab – public 楼板": {
+        "class": "IfcSlab",
+        "volume": 2,
+        "area": 19,
+        "bounds": [
+          [
+            8,
+            20,
+            4.25
+          ],
+          [
+            10,
+            24,
+            4.5
+          ]
+        ],
+        "material": "Concrete"
+      },
+      "Analytic circular roof": {
+        "class": "IfcRoof",
+        "volume": 6.283185307179586,
+        "area": 18.84955592153876,
+        "bounds": [
+          [
+            2,
+            3,
+            4.25
+          ],
+          [
+            4,
+            5,
+            6.25
+          ]
+        ],
+        "material": null
+      }
+    },
+    "layer": {
+      "name": "A-构件 O'Neil",
+      "identifier": "AUTHORED-LAYER",
+      "assigned_products": 2
+    }
+  },
+  "doorway-void": {
+    "class": "IfcWall",
+    "volume": 6.75,
+    "area": 60.875,
+    "bounds": [
+      [
+        0,
+        5,
+        4.25
+      ],
+      [
+        8,
+        5.25,
+        8
+      ]
+    ],
+    "opening": {
+      "host": "Floor doorway wall",
+      "void": "Door void",
+      "world_bounds": [
+        [
+          1,
+          4,
+          4.25
+        ],
+        [
+          2.5,
+          6,
+          6.25
+        ]
+      ]
+    },
+    "material_samples": [
+      [
+        1.75,
+        5.125,
+        4.251,
+        false
+      ],
+      [
+        1.75,
+        5.125,
+        6.249,
+        false
+      ],
+      [
+        1.75,
+        5.125,
+        6.251,
+        true
+      ],
+      [
+        0.5,
+        5.125,
+        4.251,
+        true
+      ]
+    ]
+  },
+  "negative_expected_refusal": [
+    "bad-duplicate-guid.ifc",
+    "bad-truncated.ifc"
+  ],
+  "files": {
+    "bad-truncated.ifc": {
+      "bytes": 4580,
+      "sha256": "39feb2eaa5eb902b02a36d78dec4cdfacc90f1ba061bed164b115e68ba15f78c"
+    },
+    "doorway-void.ifc": {
+      "bytes": 4624,
+      "sha256": "4b63192d002586308276929045accb7c84cf6e7c11cdac711cbc94be2519ba60"
+    },
+    "bad-duplicate-guid.ifc": {
+      "bytes": 4620,
+      "sha256": "4dc076d21e076b2160226e7881b197ff9b583e9278dbd48f64c50f64b0f142a0"
+    },
+    "two-products.ifc": {
+      "bytes": 4620,
+      "sha256": "a1e60a5b0254a9d2e7b2dcd63acb0b057673dda18a14a040b67f652e7fffa690"
+    }
+  }
+}

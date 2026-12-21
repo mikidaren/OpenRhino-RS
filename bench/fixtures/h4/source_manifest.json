@@ -1,0 +1,87 @@
+{
+  "scope": "public synthetic authored source inputs, not previous outputs; IFC independent authored fixtures, H2 and H3 actual source BRep snapshots extracted from frozen proof streams; command batches execute native CLI during benchmark",
+  "source_h2_native_sha256": "378e8adba7c9fe2b9e3c84166d347080d1e2019cd1e57759c970b626e3e65bda",
+  "source_h3_native_sha256": "03a19022c56d8d26ad180a4afb365e04472b8fda6a1cdd53bfe703c363c8da8f",
+  "files": {
+    "bad-duplicate-guid.ifc": {
+      "sha256": "4dc076d21e076b2160226e7881b197ff9b583e9278dbd48f64c50f64b0f142a0",
+      "bytes": 4620
+    },
+    "bad-truncated.ifc": {
+      "sha256": "39feb2eaa5eb902b02a36d78dec4cdfacc90f1ba061bed164b115e68ba15f78c",
+      "bytes": 4580
+    },
+    "blocked-fillet.commands.json": {
+      "sha256": "b73fcb8844a73c9994789ccf41261b30e23c825774dd1c96191313abc015000f",
+      "bytes": 188
+    },
+    "cage.json": {
+      "sha256": "523f609672b41c7630ec193c4d9ee9a8929d72dd3a4c09912de2fe7b86f840b3",
+      "bytes": 783
+    },
+    "cylinder.brep.json": {
+      "sha256": "8e8a5b1c1707ae44adf2a99eca48b90a4964d737f72135f9fe5ca3da3cb89732",
+      "bytes": 3195
+    },
+    "doorway-void.ifc": {
+      "sha256": "4b63192d002586308276929045accb7c84cf6e7c11cdac711cbc94be2519ba60",
+      "bytes": 4624
+    },
+    "equal.commands.json": {
+      "sha256": "653fde2dbc9694529c7557820dc82678b1342ebd8e9bf85f48eb09764bd709c8",
+      "bytes": 323
+    },
+    "expectations.json": {
+      "sha256": "3a4f533fffc8d90bc018065f1965263955fb49b5de1bcdd420f2c35ec74a11d1",
+      "bytes": 2386
+    },
+    "h2-source.commands.json": {
+      "sha256": "f8c5d893a086c07b25184ae5760264aa4f8977ed25658e62dda55f910175f7e7",
+      "bytes": 111332
+    },
+    "miter.commands.json": {
+      "sha256": "987e188cebc8bedba8bae5235ba3154d197807cdaa60e75156891cb3328295d3",
+      "bytes": 347
+    },
+    "roof.brep.json": {
+      "sha256": "d5174e0e068c3a19e01b3eb6e3f73eb900f2dfee376db99e31a053b54ffdda5a",
+      "bytes": 9824
+    },
+    "shell-local.brep.json": {
+      "sha256": "1fd0f670341b9a3d5d8772222675643ea82df929dab9d42cc67b01f36c696366",
+      "bytes": 8399
+    },
+    "shell-source.commands.json": {
+      "sha256": "850bb0fb12c83ff92809a2cdfdbed589bb0ba8beb7866ae225043fdbec0a80bf",
+      "bytes": 10428
+    },
+    "shell.commands.json": {
+      "sha256": "94e30671883c9c7134e0c5f54b2d02a115f3bb7a2e1185695e5d7b0c53755aa2",
+      "bytes": 467
+    },
+    "star-source.commands.json": {
+      "sha256": "fc4b2caf7add3235cbe6a6aa7d9145a12d57b985b6110b11ddcb12251e231db8",
+      "bytes": 10421
+    },
+    "star.brep.json": {
+      "sha256": "9be1efd15b1d6c7864be40c87a625127747e0665a82bd40589448725af7b7634",
+      "bytes": 8392
+    },
+    "two-products.ifc": {
+      "sha256": "a1e60a5b0254a9d2e7b2dcd63acb0b057673dda18a14a040b67f652e7fffa690",
+      "bytes": 4620
+    },
+    "wall0.brep.json": {
+      "sha256": "3d7066c696ce687929501af2a3ef011e8cc74b40333ff3421585c2bcd479ba78",
+      "bytes": 26494
+    },
+    "wall1.brep.json": {
+      "sha256": "93575f6ba69fa8f9d9e3fe1df2b523674dfe996ec6ed850c912ce58577e51b75",
+      "bytes": 26494
+    },
+    "wall2.brep.json": {
+      "sha256": "43f6ec7e4d40bf1fc32844a2843f54a8fca534927b9cd3e79fa8c8285c28c21b",
+      "bytes": 26566
+    }
+  }
+}
