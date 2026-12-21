@@ -434,7 +434,18 @@ pub struct RegularSubdSpan {
 /// Adjacent natural borders share one original-corner-keyed cubic master.
 /// The resulting shell is open; no arbitrary extraordinary or closed cage
 /// is purported to be a finite exact bicubic patch set.
+#[path = "subd_periodic.rs"]
+pub(super) mod periodic;
 pub fn regular_subd_limit_sheet(id: BodyId, spans: &[RegularSubdSpan], t: f64) -> R<BrepBodyV2> {
+    stitch_spans(id,spans,t,false)
+}
+/// Complete exact periodic regular Catmull-Clark limit, admitted only after
+/// a coherent source cage proof and independent persisted geometric proof.
+pub fn regular_subd_limit_closed(id: BodyId, spans: &[RegularSubdSpan], t: f64) -> R<BrepBodyV2> {
+    periodic::certify_source_spans(spans)?;
+    stitch_spans(id,spans,t,true)
+}
+fn stitch_spans(id: BodyId, spans: &[RegularSubdSpan], t: f64, closed:bool) -> R<BrepBodyV2> {
     use std::collections::{BTreeMap, BTreeSet};
     use tomo_geom::Plane;
     if spans.is_empty() || spans.len() > 64 || id.0.trim().is_empty() {
@@ -447,8 +458,8 @@ pub fn regular_subd_limit_sheet(id: BodyId, spans: &[RegularSubdSpan], t: f64) -
         id,
         placement: RigidPlacement::try_from(Plane::xy())?,
         shells: vec![Shell {
-            id: ShellId("subd-sheet".into()),
-            kind: ShellKind::Open,
+            id: ShellId(if closed{"subd-closed"}else{"subd-sheet"}.into()),
+            kind: if closed{ShellKind::Outer}else{ShellKind::Open},
             faces: vec![],
         }],
         faces: vec![],
@@ -557,7 +568,7 @@ pub fn regular_subd_limit_sheet(id: BodyId, spans: &[RegularSubdSpan], t: f64) -
     b.edges = masters.into_values().collect();
     for indices in uses.values() {
         match indices.as_slice() {
-            [_] => {}
+            [_] if !closed => {}
             [i, j] if b.coedges[*i].orientation != b.coedges[*j].orientation => {
                 let a = b.coedges[*i].id.clone();
                 let z = b.coedges[*j].id.clone();
@@ -567,7 +578,7 @@ pub fn regular_subd_limit_sheet(id: BodyId, spans: &[RegularSubdSpan], t: f64) -
             _ => return Err(bad("nonmanifold original cage seam")),
         }
     }
-    certify_sheet(&b, t)?;
+    if closed{periodic::certificate(&b,t)?;}else{certify_sheet(&b,t)?;}
     validate::validate(&b, t)?;
     Ok(b)
 }

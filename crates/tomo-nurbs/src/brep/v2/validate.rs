@@ -3494,6 +3494,11 @@ pub fn validate(b: &BrepBodyV2, tolerance: f64) -> Check<()> {
         topo_invariants(b,&a)?;
         return super::fillet::spherical_star::certificate(b,t).map(|_|());
     }
+    if super::subd_limit::periodic::candidate(b) {
+        let a=Links::build(b)?;
+        topo_invariants(b,&a)?;
+        return super::subd_limit::periodic::certificate(b,t).map(|_|());
+    }
     if super::subd_limit::sheet_candidate(b) {
         let a=Links::build(b)?;
         topo_invariants(b,&a)?;

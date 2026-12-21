@@ -13,11 +13,11 @@ use std::{
 use tomo_geom::Vec3;
 use tomo_nurbs::brep::v2::{
     session::KernelSessionV2,
-    subd_limit::{regular_subd_limit_sheet, RegularSubdSpan},
+    subd_limit::{regular_subd_limit_closed,regular_subd_limit_sheet, RegularSubdSpan},
     BodyId,
 };
-use tomo_subd::{regular_limit_patch, SubDMesh};
-const USAGE:&str="kernel tonurbs <cage.json> (--face-index N | --face-indices N,N,...) --body-id ID --checkpoint-out NEW.json";
+use tomo_subd::{regular_closed_limit_patches,regular_limit_patch,RegularLimitPatch, SubDMesh};
+const USAGE:&str="kernel tonurbs <cage.json> (--face-index N | --face-indices N,N,... | --closed-regular) --body-id ID --checkpoint-out NEW.json";
 fn point(v: &Value) -> CliResult<Vec3> {
     let p = v.as_object().ok_or("cage vertex requires named XYZ")?;
     if p.len() != 3 {
@@ -120,22 +120,25 @@ pub(super) fn run(args: &[String]) -> CliResult<Value> {
             "--body-id",
             "--checkpoint-out",
         ],
-        &[],
+        &["--closed-regular"],
         USAGE,
     )?;
-    if x.flag("--face-index") == x.flag("--face-indices") {
+    let closed=x.flag("--closed-regular");
+    if closed {
+        if x.flag("--face-index")||x.flag("--face-indices"){return Err("choose explicit selected open faces or --closed-regular".into());}
+    } else if x.flag("--face-index")==x.flag("--face-indices") {
         return Err("select explicit regular source face indices once".into());
     }
     let selected = x.get("--face-index", x.get("--face-indices", ""));
-    let ids = selected
+    let ids=if closed{vec![]}else{selected
         .split(',')
         .map(|v| {
             v.parse::<usize>()
                 .map_err(|_| "invalid source face index".to_string())
         })
-        .collect::<CliResult<Vec<_>>>()?;
-    let unique = ids.iter().copied().collect::<BTreeSet<_>>();
-    if ids.is_empty() || ids.len() > 64 || unique.len() != ids.len() {
+        .collect::<CliResult<Vec<_>>>()?};
+    let mut unique = ids.iter().copied().collect::<BTreeSet<_>>();
+    if !closed && (ids.is_empty() || ids.len() > 64 || unique.len() != ids.len()) {
         return Err("bounded distinct source face indices required".into());
     }
     let id = x.required("--body-id")?;
@@ -152,10 +155,23 @@ pub(super) fn run(args: &[String]) -> CliResult<Value> {
         Err(e) => return Err(e.to_string()),
     }
     let m = cage(&read_limited_utf8(x.path, MAX_EXACT_READ_BYTES)?)?;
-    let patches = unique
+    let patches = if closed{
+        let p=regular_closed_limit_patches(&m).map_err(|e|e.to_string())?;
+        unique=(0..m.faces.len()).collect::<BTreeSet<_>>();
+        p
+    }else{unique
         .iter()
         .map(|&i| regular_limit_patch(&m, i).map_err(|e| e.to_string()))
-        .collect::<CliResult<Vec<_>>>()?;
+        .collect::<CliResult<Vec<_>>>()?};
+    let b=converted_body(id,&patches,closed)?;
+    let (cp,revision)=prepared_checkpoint(b)?;
+    publish_new(path, cp.as_bytes())?;
+    Ok(
+        json!({"ok":true,"command":"kernel tonurbs","scope":if closed{"closed_regular_periodic_limit_solid"}else{"selected_regular_rectangular_limit_sheet"},"topology":if closed{"closed_periodic_outer_shell"}else{"open_natural_sheet"},"approximation":false,"complete_cage":closed,"source_face_indices":unique,"source_patches":patches,"omitted_face_indices":(0..m.faces.len()).filter(|f|!unique.contains(f)).collect::<Vec<_>>(),"body_id":id,"revision":revision,"checkpoint_out":path,"source_cage_closed":m.is_closed()}),
+    )
+}
+
+fn converted_body(id:&str,patches:&[RegularLimitPatch],closed:bool)->CliResult<tomo_nurbs::brep::v2::BrepBodyV2>{
     let spans: Vec<_> = patches
         .iter()
         .map(|p| {
@@ -167,7 +183,14 @@ pub(super) fn run(args: &[String]) -> CliResult<Value> {
             }
         })
         .collect();
-    let b = regular_subd_limit_sheet(BodyId(id.into()), &spans, 1e-9).map_err(|e| e.to_string())?;
+    let b=if closed{regular_subd_limit_closed(BodyId(id.into()),&spans,1e-9)}
+        else{regular_subd_limit_sheet(BodyId(id.into()),&spans,1e-9)}.map_err(|e|e.to_string())?;
+    if b.faces.len()!=patches.len()||!matches!(b.shells.as_slice(),[s] if s.kind==if closed{tomo_nurbs::brep::v2::ShellKind::Outer}else{tomo_nurbs::brep::v2::ShellKind::Open}){
+        return Err("source coverage or resulting shell kind mismatch".into());
+    }
+    Ok(b)
+}
+fn prepared_checkpoint(b:tomo_nurbs::brep::v2::BrepBodyV2)->CliResult<(String,u64)>{
     let mut session = KernelSessionV2::new("cli-exact-subd-limit").map_err(|e| e.to_string())?;
     session
         .import_bodies_atomic_at(0, vec![b])
@@ -183,11 +206,37 @@ pub(super) fn run(args: &[String]) -> CliResult<Value> {
     if cold.revision() != session.revision()
         || cold.history_depths() != session.history_depths()
         || !cold.entities().eq(session.entities())
+        || cold.export_checkpoint_json().map_err(|e|e.to_string())?!=cp
     {
         return Err("native checkpoint cold validation changed result".into());
     }
-    publish_new(path, cp.as_bytes())?;
-    Ok(
-        json!({"ok":true,"command":"kernel tonurbs","scope":"selected_regular_rectangular_limit_sheet","topology":"open_natural_sheet","approximation":false,"complete_cage":false,"source_face_indices":unique,"source_patches":patches,"omitted_face_indices":(0..m.faces.len()).filter(|f|!unique.contains(f)).collect::<Vec<_>>(),"body_id":id,"revision":session.revision(),"checkpoint_out":path,"source_cage_closed":m.is_closed()}),
-    )
+    Ok((cp,session.revision()))
+}
+
+pub(super) fn run_refinement(args:&[String])->CliResult<Value>{
+    let x=ToolArgs::new(args,&["--target-m","--max-level"],&[],"kernel subd-refinement-bound <cage.json> --target-m M --max-level N")?;
+    let target=x.required("--target-m")?.parse::<f64>().map_err(|_|"invalid target bound")?;
+    let level=x.required("--max-level")?.parse::<usize>().map_err(|_|"invalid maximum refinement level")?;
+    let m=cage(&read_limited_utf8(x.path,MAX_EXACT_READ_BYTES)?)?;
+    let r=tomo_subd::refinement_bound::certified_refinement(&m,target,level).map_err(|e|e.to_string())?;
+    Ok(json!({"ok":true,"command":"kernel subd-refinement-bound","schema":"tomo.subd-refinement-bound/1","scope":"finite_approximation_positional_bound_only","exact_brep":false,"target_m":target,"target_reached":r.reached,"receipt":r}))
+}
+pub(crate) fn mcp_descriptor()->Value{
+    json!({"name":"tomo3d_closed_regular_limit","description":"Convert a complete certified smooth regular periodic SubD cage to a native exact B-Rep checkpoint. Unsupported and extraordinary cages are refused."
+        ,"inputSchema":{"type":"object","properties":{"schema":{"const":"tomo.subd-closed-limit-request/1"},"cage_json":{"type":"string","maxLength":49152},"body_id":{"type":"string","minLength":1,"maxLength":255},"closed_regular":{"const":true}},"required":["schema","cage_json","body_id","closed_regular"],"additionalProperties":false}})
+}
+pub(crate) fn mcp_closed(v:&Value)->Result<Value, &'static str>{
+    let a=v.as_object().ok_or("requires object")?;
+    if a.len()!=4||a.get("schema").and_then(Value::as_str)!=Some("tomo.subd-closed-limit-request/1")||a.get("closed_regular").and_then(Value::as_bool)!=Some(true){return Err("invalid closed regular request");}
+    let source=a.get("cage_json").and_then(Value::as_str).filter(|s|s.len()<=49152).ok_or("cage byte budget")?;
+    let id=a.get("body_id").and_then(Value::as_str).filter(|s|!s.is_empty()&&s.len()<=255&&s.trim()==*s&&!s.chars().any(char::is_control)).ok_or("invalid body ID")?;
+    let wrapped=(||->CliResult<Value>{
+        let m=cage(source)?;
+        let patches=regular_closed_limit_patches(&m).map_err(|e|e.to_string())?;
+        let body=converted_body(id,&patches,true)?;
+        let (cp,revision)=prepared_checkpoint(body)?;
+        Ok(json!({"schema":"tomo.subd-closed-limit/1","status":"ok","scope":"closed_regular_periodic_limit_solid","topology":"closed_periodic_outer_shell","source_cage_closed":true,"complete_cage":true,"approximation":false,
+            "source_face_indices":(0..m.faces.len()).collect::<Vec<_>>(),"source_patches":patches,"omitted_face_indices":[],"body_id":id,"revision":revision,"checkpoint":cp}))
+    })();
+    Ok(match wrapped {Ok(v)=>v,Err(e)=>json!({"schema":"tomo.subd-closed-limit/1","status":"error","error":e})})
 }

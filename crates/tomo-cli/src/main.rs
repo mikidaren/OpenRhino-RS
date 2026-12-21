@@ -120,7 +120,7 @@ fn help_text() -> &'static str {
        tomo3d kernel apply --commands <file> [--checkpoint-in <file>] --checkpoint-out <new-file>\n\
        tomo3d kernel bake-levels <plan.json> --checkpoint-out <new.json> [--checkpoint-in <old.json>]\n\
        tomo3d kernel step <input> --out <new.step> [--schema ap214|ap242] [--body-id ID]\n\
-       tomo3d kernel tonurbs <cage.json> --face-index N|--face-indices N,N --body-id ID --checkpoint-out NEW.json\n\
+       tomo3d kernel tonurbs <cage.json> --face-index N|--face-indices N,N|--closed-regular --body-id ID --checkpoint-out NEW.json\n\
        tomo3d ifc import <source.ifc> --out <new-bundle.json>\n\
        tomo3d ifc checkpoint <bundle.json> --out <new-checkpoint.json>\n\
        tomo3d ifc re-export <bundle.json> --out <new.ifc>\n\
@@ -131,7 +131,7 @@ fn help_text() -> &'static str {
        tomo3d clearance <checkpoint> --a ID --b ID --min-m metres [--expect-revision N] [--tol-m metres]\n\
        tomo3d shadow-exact <checkpoint> --body-id ID --receiver-z-m Z --ray DX,DY,DZ [--point-xy-m X,Y] [--expect-revision N] [--tol-m metres]\n\
        tomo3d takeoff|mass-props <checkpoint> [--entity-id ID ...] [--curtain-entity-id ID ...] [--require-complete] [--area-error-m2 M2] [--bounds-error-m M] [--format json|csv] [--out NEW.json|NEW.csv]\n\
-       tomo3d mcp [--profile exact-cad|exact-ifc|exact-section]\n\
+       tomo3d mcp [--profile exact-cad|exact-ifc|exact-section|exact-subd]\n\
      \n\
      Geometry commands for `cmd` (chain with `;`):\n\
        Box w d h, Cylinder r h, Sphere r, Cone r h, Torus R r, Plane w d,\n\
@@ -188,6 +188,7 @@ pub(crate) fn run(args: &[String]) -> CliResult<Value> {
         "kernel" if matches!(rest.first().map(String::as_str), Some("skp-import")) => {
             exact_cli::run_skp_import(&rest[1..])
         }
+        "kernel" if matches!(rest.first().map(String::as_str), Some("subd-refinement-bound")) => exact_cli::run_subd_refinement(&rest[1..]),
         "kernel" if matches!(rest.first().map(String::as_str), Some("tonurbs")) => exact_cli::run_tonurbs(&rest[1..]),
         "kernel" if matches!(rest.first().map(String::as_str), Some("bake-levels")) => {
             level_bake::run(&rest[1..])
@@ -212,7 +213,8 @@ pub(crate) fn run(args: &[String]) -> CliResult<Value> {
                 [flag, profile] if flag == "--profile" && profile == "exact-cad" => mcp::cad_batch::serve_stdio()?,
                 [flag, profile] if flag == "--profile" && profile == "exact-ifc" => mcp::cad_batch::serve_ifc_stdio()?,
                 [flag, profile] if flag == "--profile" && profile == "exact-section" => mcp::cad_batch::serve_section_stdio()?,
-                _ => return Err("usage: tomo3d mcp [--profile exact-cad|exact-ifc|exact-section]".into()),
+                [flag, profile] if flag == "--profile" && profile == "exact-subd" => mcp::cad_batch::serve_subd_stdio()?,
+                _ => return Err("usage: tomo3d mcp [--profile exact-cad|exact-ifc|exact-section|exact-subd]".into()),
             };
             Ok(json!({
                 "ok": true,

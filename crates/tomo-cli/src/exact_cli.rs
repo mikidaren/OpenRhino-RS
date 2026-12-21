@@ -526,3 +526,6 @@ mod tonurbs_cli;
 pub(crate) fn run_tonurbs(args: &[String]) -> CliResult<Value> {
     tonurbs_cli::run(args)
 }
+
+pub(crate) use tonurbs_cli::{mcp_descriptor as subd_descriptor,mcp_closed as mcp_closed_subd};
+pub(crate) fn run_subd_refinement(args:&[String])->CliResult<Value>{tonurbs_cli::run_refinement(args)}
