@@ -920,6 +920,14 @@ fn compose_cardinal(
     })
 }
 
+#[path = "exact_occurrence.rs"]
+mod occurrence;
+#[derive(Clone, Copy)]
+enum BatchPose {
+    Cardinal(Plane),
+    Architectural(occurrence::Affine),
+}
+
 struct BatchPlan<'a> {
     allow_reflection: bool,
     doc: &'a SkpExactImport,
@@ -936,7 +944,7 @@ impl BatchPlan<'_> {
         &mut self,
         definition: &SkpExactDefinition,
         address: &str,
-        pose: Plane,
+        pose: BatchPose,
         path: &mut Vec<SkpBatchOccurrence>,
     ) -> Result<(), SkpBatchImportError> {
         if path.len() > 64 {
@@ -1002,26 +1010,43 @@ impl BatchPlan<'_> {
             let (mut body, vertices, edges, faces) =
                 match promote_skp_exact_convex_planar(solid_def, id.clone(), 1e-9) {
                     Ok(s) => (s.body, s.vertices, s.edges, s.faces),
-                    Err(convex) => {
-                        let s = promote_skp_exact_box(solid_def, id.clone(), 1e-9)
-                            .map_err(|e| batch_error(address, format!("{convex}; {e}")))?;
-                        (s.body, s.vertices, s.edges, s.faces)
-                    }
+                    Err(convex) => match promote_skp_exact_box(solid_def, id.clone(), 1e-9) {
+                        Ok(s) => (s.body, s.vertices, s.edges, s.faces),
+                        Err(b) if matches!(pose, BatchPose::Architectural(_)) => {
+                            let s = crate::exact_planar_polyhedron::promote_skp_exact_planar(
+                                solid_def,
+                                id.clone(),
+                                1e-9,
+                            )
+                            .map_err(|e| batch_error(address, format!("{e}; {convex}; {b}")))?;
+                            (s.body, s.vertices, s.edges, s.faces)
+                        }
+                        Err(e) => return Err(batch_error(address, format!("{convex}; {e}"))),
+                    },
                 };
-            let mut frame = compose_cardinal(pose, body.placement.frame(), self.allow_reflection)
-                .map_err(|e| batch_error(address, e))?;
-            if frame.x_axis.cross(frame.y_axis) != frame.normal {
-                use tomo_nurbs::brep::v2::transform::{mirror_body, TransformAxis};
-                // Factor the reflection as a proper pose times a local X
-                // reflection. Mirror the actual B-Rep topology, never a mesh.
-                // The mirror operation retains all source topology IDs.
-                body = mirror_body(&body, TransformAxis::X, 0., 1e-9)
-                    .map_err(|e| batch_error(address, e))?
-                    .body;
-                frame.x_axis = -frame.x_axis;
+            match pose {
+                BatchPose::Architectural(affine) => affine
+                    .place(&mut body)
+                    .and_then(|()| affine.certify_sources(&body, solid_def, &vertices))
+                    .map_err(|e| batch_error(address, e))?,
+                BatchPose::Cardinal(pose) => {
+                    let mut frame =
+                        compose_cardinal(pose, body.placement.frame(), self.allow_reflection)
+                            .map_err(|e| batch_error(address, e))?;
+                    if frame.x_axis.cross(frame.y_axis) != frame.normal {
+                        use tomo_nurbs::brep::v2::transform::{TransformAxis, mirror_body};
+                        // Factor the reflection as a proper pose times a local X
+                        // reflection. Mirror the actual B-Rep topology, never a mesh.
+                        // The mirror operation retains all source topology IDs.
+                        body = mirror_body(&body, TransformAxis::X, 0., 1e-9)
+                            .map_err(|e| batch_error(address, e))?
+                            .body;
+                        frame.x_axis = -frame.x_axis;
+                    }
+                    body.placement =
+                        RigidPlacement::try_from(frame).map_err(|e| batch_error(address, e))?;
+                }
             }
-            body.placement =
-                RigidPlacement::try_from(frame).map_err(|e| batch_error(address, e))?;
             // Exact source placement must not collapse distinct local vertices
             // or lose more than the kernel tolerance at survey-scale offsets.
             let mut world_keys = BTreeSet::new();
@@ -1080,17 +1105,29 @@ impl BatchPlan<'_> {
                 .definitions
                 .get(&inst.definition)
                 .ok_or_else(|| batch_error(&child, "missing definition"))?;
-            let relative = inst
-                .cardinal_frame(self.allow_reflection)
-                .map_err(|e| batch_error(&child, e))?;
-            let world = compose_cardinal(pose, relative, self.allow_reflection)
-                .map_err(|e| batch_error(&child, e))?;
+            let world = match pose {
+                BatchPose::Architectural(affine) => BatchPose::Architectural(
+                    occurrence::Affine::from_instance(inst)
+                        .and_then(|a| affine.compose(a))
+                        .map_err(|e| batch_error(&child, e))?,
+                ),
+                BatchPose::Cardinal(pose) => {
+                    let relative = inst
+                        .cardinal_frame(self.allow_reflection)
+                        .map_err(|e| batch_error(&child, e))?;
+                    BatchPose::Cardinal(
+                        compose_cardinal(pose, relative, self.allow_reflection)
+                            .map_err(|e| batch_error(&child, e))?,
+                    )
+                }
+            };
             path.push(SkpBatchOccurrence {
                 definition: inst.definition,
                 source_id: inst.source_id,
                 source_index: inst.source_index,
                 name: inst.name.clone(),
-                is_group: inst.is_group,
+                is_group: inst.is_group
+                    || (matches!(pose, BatchPose::Architectural(_)) && def.is_group),
             });
             self.visit(def, &child, world, path)?;
             path.pop();
@@ -1107,6 +1144,99 @@ impl BatchPlan<'_> {
 pub struct SkpPreparedBatch {
     pub bodies: Vec<BrepBodyV2>,
     pub sources: Vec<SkpBatchBodySource>,
+}
+
+/// Counts reachable occurrences, not merely bodies. A group with loose
+/// geometry and three children is counted once rather than four times.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct SkpOccurrenceStatistics {
+    pub group_occurrences: usize,
+    pub component_occurrences: usize,
+    pub occurrences_by_definition: BTreeMap<SkpSourceId, usize>,
+    /// Placements in excess of the first placement of each reached definition.
+    pub reused_occurrences: usize,
+}
+
+impl SkpPreparedBatch {
+    pub fn occurrence_statistics(&self) -> SkpOccurrenceStatistics {
+        let mut stats = SkpOccurrenceStatistics::default();
+        // A compact trie keyed by the stable immediate-parent address.
+        let mut addresses = BTreeMap::new();
+        for source in &self.sources {
+            let mut parent = 0;
+            for item in &source.path {
+                let next = addresses.len() + 1;
+                parent = *addresses
+                    .entry((parent, item.source_id, item.source_index))
+                    .or_insert_with(|| {
+                        if item.is_group {
+                            stats.group_occurrences += 1
+                        } else {
+                            stats.component_occurrences += 1
+                        }
+                        let uses = stats
+                            .occurrences_by_definition
+                            .entry(item.definition)
+                            .or_default();
+                        if *uses != 0 {
+                            stats.reused_occurrences += 1
+                        }
+                        *uses += 1;
+                        next
+                    });
+            }
+        }
+        stats
+    }
+}
+
+/// Strict native VFF-only architectural profile. The legacy cardinal APIs
+/// are unchanged. This opt-in admits well-conditioned full affine occurrence
+/// matrices on certified straight-edged planar shells. Nonlinear geometry,
+/// unresolved diagnostics or unrepresentable precision reject the whole plan.
+pub fn prepare_skp_architectural_vff_batch(
+    namespace: &str,
+    bytes: &[u8],
+    opts: &SkpImportOptions,
+) -> Result<SkpPreparedBatch, SkpBatchImportError> {
+    let doc = crate::inspect_skp_exact_vff(bytes, opts)?;
+    if let Some(d) = doc.diagnostics.first() {
+        return Err(batch_error("root", format!("source diagnostic: {d:?}")));
+    }
+    if !doc.root.complete_source_geometry
+        || doc
+            .definitions
+            .values()
+            .any(|d| !d.complete_source_geometry)
+    {
+        return Err(batch_error("root", "incomplete source geometry"));
+    }
+    prepare_batch(namespace, &doc, opts, false, true)
+}
+
+/// Native VFF architectural plan and one atomic kernel transaction. No body
+/// IDs/revision/history are allocated before every placed component validates.
+pub fn import_skp_architectural_vff_batch_at(
+    session: &mut KernelSessionV2,
+    expected_revision: u64,
+    namespace: &str,
+    bytes: &[u8],
+    opts: &SkpImportOptions,
+) -> Result<SkpBatchReceipt, SkpBatchImportError> {
+    if expected_revision != session.revision() {
+        return Err(KernelSessionErrorV2::StaleRevision {
+            expected: expected_revision,
+            actual: session.revision(),
+        }
+        .into());
+    }
+    let plan = prepare_skp_architectural_vff_batch(namespace, bytes, opts)?;
+    let change = session.import_bodies_atomic_at(expected_revision, plan.bodies)?;
+    Ok(SkpBatchReceipt {
+        change,
+        sources: plan.sources,
+    })
 }
 
 /// Prepare exact component bodies without any session, process-global state
@@ -1133,6 +1263,15 @@ pub(crate) fn prepare_skp_exact_batch_from_doc(
     opts: &SkpImportOptions,
     allow_reflection: bool,
 ) -> Result<SkpPreparedBatch, SkpBatchImportError> {
+    prepare_batch(namespace, doc, opts, allow_reflection, false)
+}
+fn prepare_batch(
+    namespace: &str,
+    doc: &SkpExactImport,
+    opts: &SkpImportOptions,
+    allow_reflection: bool,
+    architectural: bool,
+) -> Result<SkpPreparedBatch, SkpBatchImportError> {
     if namespace.len() > 256
         || namespace.trim().is_empty()
         || namespace.chars().any(char::is_control)
@@ -1149,7 +1288,11 @@ pub(crate) fn prepare_skp_exact_batch_from_doc(
         bodies: vec![],
         sources: vec![],
     };
-    let identity = Plane::xy();
+    let identity = if architectural {
+        BatchPose::Architectural(occurrence::Affine::from_plane(Plane::xy()))
+    } else {
+        BatchPose::Cardinal(Plane::xy())
+    };
     // Length-prefix the namespace so slashes/ID-like names cannot alias a path.
     plan.visit(
         &doc.root,
@@ -1193,3 +1336,7 @@ pub fn import_skp_exact_batch_at(
 #[cfg(test)]
 #[path = "exact_batch_tests.rs"]
 mod batch_tests;
+
+#[cfg(test)]
+#[path = "exact_occurrence_tests.rs"]
+mod architecture_occurrence_tests;
