@@ -93,6 +93,12 @@ checksum = "9d297deb1925b89f2ccc13d7635fa0714f12c87adce1c75356b39ca9b7178567"
 
 [[package]]
 name = "base64"
+version = "0.22.1"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "72b3254f16251a8381aa12e40e3c4d2f0199f8c6508fbecb9d91f575e0fbb8c6"
+
+[[package]]
+name = "base64"
 version = "0.23.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "ac07cdecf99051d9a5238b80f35af32cdeba5b336e55d957b318b50137e18da5"
@@ -3107,7 +3113,7 @@ checksum = "009dbb7700f11c55ef83aebbe4c0e9cf1f1ac0844bd8d6f00dc38f302026e13a"
 
 [[package]]
 name = "tomo-blueprint"
-version = "0.2.0"
+version = "0.3.0"
 dependencies = [
  "serde",
  "serde_json",
@@ -3120,7 +3126,7 @@ dependencies = [
 
 [[package]]
 name = "tomo-cad"
-version = "0.2.0"
+version = "0.3.0"
 dependencies = [
  "serde",
  "thiserror 2.0.21",
@@ -3131,7 +3137,7 @@ dependencies = [
 
 [[package]]
 name = "tomo-cli"
-version = "0.2.0"
+version = "0.3.0"
 dependencies = [
  "serde",
  "serde_json",
@@ -3146,7 +3152,7 @@ dependencies = [
 
 [[package]]
 name = "tomo-desktop"
-version = "0.2.0"
+version = "0.3.0"
 dependencies = [
  "serde",
  "serde_json",
@@ -3155,19 +3161,19 @@ dependencies = [
  "tomo-blueprint",
  "tomo-cad",
  "tomo-geom",
- "tomo-nurbs",
  "tomo-kernel-wasm",
+ "tomo-nurbs",
  "tomo-skp",
  "tomo-subd",
 ]
 
 [[package]]
 name = "tomo-dxf-arc"
-version = "0.2.0"
+version = "0.3.0"
 
 [[package]]
 name = "tomo-geom"
-version = "0.2.0"
+version = "0.3.0"
 dependencies = [
  "serde",
  "serde_json",
@@ -3180,8 +3186,11 @@ dependencies = [
 name = "tomo-kernel-wasm"
 version = "0.1.0"
 dependencies = [
+ "base64 0.22.1",
  "serde",
  "serde_json",
+ "tomo-blueprint",
+ "tomo-cad",
  "tomo-geom",
  "tomo-nurbs",
  "uuid",
@@ -3190,7 +3199,7 @@ dependencies = [
 
 [[package]]
 name = "tomo-nurbs"
-version = "0.2.0"
+version = "0.3.0"
 dependencies = [
  "serde",
  "serde_json",
@@ -3200,7 +3209,7 @@ dependencies = [
 
 [[package]]
 name = "tomo-skp"
-version = "0.2.0"
+version = "0.3.0"
 dependencies = [
  "openskp",
  "serde",
@@ -3212,7 +3221,7 @@ dependencies = [
 
 [[package]]
 name = "tomo-subd"
-version = "0.2.0"
+version = "0.3.0"
 dependencies = [
  "serde",
  "thiserror 2.0.21",

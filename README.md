@@ -5,7 +5,7 @@
 面向建筑师的纯 Rust 精确建模与 AI 参数化设计工作台，桌面端（Tauri v2）与 Web 端（WASM Worker）共享同一套 **`tomo.brep/2`** 精确几何内核，让规划、建筑、景观和出图共用一套模型。
 
 [![在线 Demo](https://img.shields.io/badge/Online_Demo-GitHub_Pages-0ea5e9?logo=github)](https://mikidaren.github.io/OpenRhino-RS/)
-[![Release v0.2.0](https://img.shields.io/badge/Release-v0.2.0-111111)](https://github.com/mikidaren/OpenRhino-RS/releases/tag/v0.2.0)
+[![Release v0.3.0](https://img.shields.io/badge/Release-v0.3.0-111111)](https://github.com/mikidaren/OpenRhino-RS/releases/tag/v0.3.0)
 [![查看里程碑达成进度](apps/desktop/public/progress.svg)](ROADMAP.md)
 [![License: AGPL-3.0](https://img.shields.io/badge/License-AGPL--3.0--only-blue.svg)](LICENSE)
 
@@ -107,15 +107,15 @@ node tools/benchmark/run.mjs --full
 
 > **最高权威入口**：自 `2026-12-18` 起直至 **P4 全部结束**，所有 AI Agent（DOT2 / DOT3 / 子代理）一律以 **[Issue #715（26.12.18 当前任务要求）](https://github.com/mikidaren/OpenRhino-RS/issues/715)**、[`AGENTS.md`](AGENTS.md) 与 [`docs/DOT-PLAYBOOK.md`](docs/DOT-PLAYBOOK.md) 为唯一行动准绳。
 
-### `#715` 阶段实况（截至 `main` `6ea8a09`）
+### `#715` 阶段实况（截至 `v0.3.0` / `2026-12-22`）
 
 | 阶段 | 状态 | 关键已合入 PR | 当前聚焦 |
 | --- | :---: | --- | --- |
 | **P0** 默认启用 Rust 精确内核 | ✅ 已完成 | `#716` (`c3f5a39`) | — |
 | **P1** 统一 `tomo.brep/2` 底座 | ✅ 已完成 | `#779` (`5f58c43`) | — |
 | **P2** 高频建模与真实 I/O 迁入 Rust | ✅ 已完成 | `#781`、`#783`、`#786`–`#788`、`#791`–`#792`、`#800` | 原生 `.3dm` 双向已落袋 |
-| **P3** 3D 布尔 / 倒角 / 抽壳 / Make2D / CLI-MCP | ✅ 核心合入 | `#782`、`#785`、`#789`–`#790`、`#793`、`#798`、`#801`、`#803`、`#805`、`#807`、`#808` | 整档二进制 DWG、真实相交混合布尔与前端接线 |
-| **P4** 退场 TS 假架构与前端大瘦身 | 🟡 进行中 | `#699`、`#700`、`#703`、`#794`、`#796`、`#797`、`#809` | DOT3 接管：P0 交互闭环 + 渐进拆穿 `App < 2,500`、`Viewport3D < 1,500`、`index-*.js < 450 kB` |
+| **P3** 3D 布尔 / 倒角 / 抽壳 / Make2D / CLI-MCP | ✅ 已认证合入 | `#782`、`#785`、`#789`–`#857`（Wave C–K） | IFC4 / 3DM / SKP / STEP / DXF 双向交换、斜切 Make2D、CLI/MCP 建筑工作流 |
+| **P4** 退场 TS 假架构与前端大瘦身 | 🟡 进行中 | `#699`–`#703`、`#816`–`#817`、`#831`–`#858`（Wave U1–U6 / V1–V3） | Rhino 9 设计规范与 15 选项卡多色图标已合入；继续推进 `App < 2,500`、`Viewport3D < 1,500`、`index-*.js < 450 kB` |
 
 | Agent | 独占路径 | 严禁越界 |
 | --- | --- | --- |
