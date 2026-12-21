@@ -156,6 +156,20 @@ impl Dyadic {
         ))
     }
 
+    pub(super) fn div_exact(self,rhs:Self)->Result<Self>{
+        if rhs.significand==0{return Err(arithmetic_limit())}
+        if self.significand==0{return Ok(Self::ZERO)}
+        if self.significand.checked_rem(rhs.significand)!=Some(0){return Err(unsupported("non-dyadic exact ratio"))}
+        Ok(Self::new(self.significand.checked_div(rhs.significand).ok_or_else(arithmetic_limit)?,self.exponent.checked_sub(rhs.exponent).ok_or_else(arithmetic_limit)?))
+    }
+    pub(super) fn sqrt_exact(self)->Result<Self>{
+        if self.significand==0{return Ok(Self::ZERO)}
+        if self.significand<0||self.exponent%2!=0{return Err(unsupported("non-dyadic exact radical"))}
+        let v=self.significand as u128;let q=v.isqrt();
+        if q*q!=v{return Err(unsupported("non-dyadic exact radical"))}
+        Ok(Self::new(q as i128,self.exponent/2))
+    }
+
     pub(super) fn to_f64(self) -> Result<f64> {
         let sig = self.significand.unsigned_abs();
         if sig == 0 {

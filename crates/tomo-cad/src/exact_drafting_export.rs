@@ -1696,4 +1696,4 @@ pub use cylinder::{
 
 #[path = "exact_section_export.rs"]
 mod exact_section_export;
-pub use exact_section_export::{export_exact_section_dxf, export_exact_section_svg};
+pub use exact_section_export::{export_exact_section_dxf, export_exact_section_svg,export_exact_section_dxf_query,export_exact_section_svg_query};

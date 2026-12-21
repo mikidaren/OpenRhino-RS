@@ -7,13 +7,13 @@ use super::super::{
 use super::*;
 #[derive(Debug, Clone, PartialEq)]
 pub struct SectionBackground {
-    proof: SectionResult,
-    plane: Plane,
-    placement: RigidPlacement,
-    body: BodyId,
-    edges: Vec<ProjectedEdge>,
-    spans: Vec<VisibilitySpan>,
-    synthetic_caps: Vec<(BodyId, FaceId)>,
+    pub(super) proof: SectionResult,
+    pub(super) plane: Plane,
+    pub(super) placement: RigidPlacement,
+    pub(super) body: BodyId,
+    pub(super) edges: Vec<ProjectedEdge>,
+    pub(super) spans: Vec<VisibilitySpan>,
+    pub(super) synthetic_caps: Vec<(BodyId, FaceId)>,
 }
 impl SectionBackground {
     pub fn matches_section(&self, s: &SectionResult) -> bool {
@@ -52,6 +52,14 @@ pub fn section_background(
 ) -> R<SectionBackground> {
     if bodies.is_empty() || bodies.len() > 16 || !t.is_finite() || t <= 0. {
         return Err(bad("background body or tolerance budget"));
+    }
+    if bodies.iter().any(|b| {
+        b.placement != section.placement
+            || b.faces
+                .iter()
+                .any(|f| !matches!(f.surface, Surface3D::Plane { .. }))
+    }) {
+        return super::mixed_background::run(bodies, section, t);
     }
     let p = section.plane;
     let frm = chart(p)?;

@@ -1,0 +1,371 @@
+{
+  "base": "29b475fe99f28dbb165e1a82393f71d35bd7f357",
+  "rust": {
+    "passed": 2909,
+    "failed": 0,
+    "ignored": 0,
+    "suites": 60
+  },
+  "native_wasm": {
+    "bytes": 65587,
+    "sha256": "e1921bd3aa7d34f802a9f2d4cf5542fdc409bfffbba4967d8e2c99d89ab5d87d",
+    "exact": true,
+    "frames": {
+      "ellipse:receipt": {
+        "bytes": 2575,
+        "sha256": "d8435e6bbeb2da9186aaa4c3685b2331bc19d19cc41f0898a66d89395938f92c"
+      },
+      "ellipse:dxf": {
+        "bytes": 2867,
+        "sha256": "b14f0658bf6aa650073c787d371ddd876b4bc8486db7989045d68240c40bd626"
+      },
+      "ellipse:svg": {
+        "bytes": 722,
+        "sha256": "d9c2afdedade7def4dc47152f6c94bc6a1a64db95a3e6cd95ff640af60890170"
+      },
+      "sphere:receipt": {
+        "bytes": 2579,
+        "sha256": "9fbbd82288c97d8f41fe5757f8c024badd711e7586002383341e7e6b882e54e9"
+      },
+      "sphere:dxf": {
+        "bytes": 2832,
+        "sha256": "bcb095a3e7618a920da89a13d6d42ce53d298a892cafd15371c2ed2c06ffe86b"
+      },
+      "sphere:svg": {
+        "bytes": 721,
+        "sha256": "7d438dccb7c5154585bb05d66f7fbf65666e2f480862578c00d748ae97ebdf03"
+      },
+      "cone:receipt": {
+        "bytes": 1893,
+        "sha256": "4facb8058ac1c216f422dc36063daac6e27f3cb05599e121dcf2046e1946f18d"
+      },
+      "round-void:receipt": {
+        "bytes": 3297,
+        "sha256": "45730fe293ab58f4802edaace9499bbb0a325e1660c2738e6401847c8aaf58af"
+      },
+      "round-void:dxf": {
+        "bytes": 3668,
+        "sha256": "9e310a61483f717fe9e4a96efa0b83ba1b158db5a19d9b3d8a900cff9625918f"
+      },
+      "round-void:svg": {
+        "bytes": 1080,
+        "sha256": "d093ae7677752f4fcceb9b2f9d936d1a3554f7e48c181f11ac2398f78ed4eea8"
+      },
+      "direction:receipt": {
+        "bytes": 3682,
+        "sha256": "a35991de96943ea7e43bdc00c7a8064edaef226cd28fc0b58e1022ff6d31cc9c"
+      },
+      "direction:dxf": {
+        "bytes": 4043,
+        "sha256": "358904e7bf466d615e0ca304e1a7add73f032e95ef6ffd0fe3656d6883e5931c"
+      },
+      "direction:svg": {
+        "bytes": 1292,
+        "sha256": "74bc1090be5a0e0fa08bbbb6ebda46a20194caa1e8cbabe0dfad18af2ba16739"
+      },
+      "tilted-roof:receipt": {
+        "bytes": 1461,
+        "sha256": "135403542bbfcdaf84c0148492e538e40c511eccb4e1a3546ccb42f68bfff6f8"
+      },
+      "tilted-roof:dxf": {
+        "bytes": 2890,
+        "sha256": "5cab76e37b6c4fae7b22cfa3effa212ba0bd4d6883a275361a71162d6a9d0260"
+      },
+      "weighted-roof:receipt": {
+        "bytes": 1687,
+        "sha256": "bf3fa10652dc7b3e0229590e67879f5932aecb6bbca978593a36373f0851693b"
+      },
+      "weighted-roof:dxf": {
+        "bytes": 3031,
+        "sha256": "786caf5ae89ac3efc1dabcb3da547b13cb8671f4cb9e486a3d234b40321f2417"
+      },
+      "background:receipt": {
+        "bytes": 11648,
+        "sha256": "7993b7515eed3776d3673aa0e29c3de25462849da58e1f808f09a664553ae241"
+      },
+      "background:dxf": {
+        "bytes": 9367,
+        "sha256": "c84438fc7a7e5c9e34e4bd4bac57ae5a903fb3a37b1b8ca6eab1de3d508a1e02"
+      },
+      "background:svg": {
+        "bytes": 3642,
+        "sha256": "cd4919cda2c54920325df632a7576c8279affe268d0c65e55606b67c6c9dfa6b"
+      }
+    },
+    "actual_cli_drawings_equal": 12
+  },
+  "freecad": {
+    "freecad": [
+      "1",
+      "0",
+      "0"
+    ],
+    "results": [
+      {
+        "name": "ellipse",
+        "source_sha256": "2c655c79b0b119eb503df014ade1040de9227a32f057fcce8615712803c085dc",
+        "source_valid_closed": true,
+        "wire_count": 1,
+        "supports": [
+          "Ellipse"
+        ],
+        "area_m2": 1570.7963267948958,
+        "analytic_m2": 1570.7963267948965,
+        "abs_error": 6.821210263296962e-13,
+        "occ_section_area_1e-6": true,
+        "source_support_area_m2": null,
+        "source_support_proof": null,
+        "geometry_gate": true
+      },
+      {
+        "name": "sphere",
+        "source_sha256": "0f84cdc65682ea8245a8bb4735e983c23a12a6ea6eb0971bf95be4bdebc024da",
+        "source_valid_closed": true,
+        "wire_count": 1,
+        "supports": [
+          "Circle"
+        ],
+        "area_m2": 1963.4954084936212,
+        "analytic_m2": 1963.4954084936207,
+        "abs_error": 4.547473508864641e-13,
+        "occ_section_area_1e-6": true,
+        "source_support_area_m2": null,
+        "source_support_proof": null,
+        "geometry_gate": true
+      },
+      {
+        "name": "cone",
+        "source_sha256": "570b1c8279e0b6fef4134c27b6c853b04d96d417d57497d50c18ed1418dcdcf5",
+        "source_valid_closed": true,
+        "wire_count": 1,
+        "supports": [
+          "Ellipse"
+        ],
+        "area_m2": 68.82884651454573,
+        "analytic_m2": 68.8288465145457,
+        "abs_error": 2.842170943040401e-14,
+        "occ_section_area_1e-6": true,
+        "source_support_area_m2": null,
+        "source_support_proof": null,
+        "geometry_gate": true
+      },
+      {
+        "name": "round-void",
+        "source_sha256": "081060153542fa49b2f03af8fcc259e0ceb2ca8d83137916c4258d18263f51de",
+        "source_valid_closed": true,
+        "wire_count": 2,
+        "supports": [
+          "Line",
+          "Line",
+          "Line",
+          "Line",
+          "BSplineCurve",
+          "BSplineCurve"
+        ],
+        "area_m2": 321.4775486690536,
+        "analytic_m2": 321.46018366025515,
+        "abs_error": 0.01736500879843561,
+        "occ_section_area_1e-6": false,
+        "source_support_area_m2": 321.4601836602552,
+        "source_support_proof": "exact imported circular extrusion basis and rectangular support, not the approximated OCC intersection spline",
+        "geometry_gate": true
+      },
+      {
+        "name": "direction",
+        "source_sha256": "57216be4473865635ce34e12156e1c5bb9af02ece469bf985fd745e950fb0940",
+        "source_valid_closed": true,
+        "wire_count": 2,
+        "supports": [
+          "Line",
+          "Line",
+          "Line",
+          "Line",
+          "Line",
+          "Line",
+          "Line",
+          "Line"
+        ],
+        "area_m2": 108.0,
+        "analytic_m2": 108.0,
+        "abs_error": 0.0,
+        "occ_section_area_1e-6": true,
+        "source_support_area_m2": null,
+        "source_support_proof": null,
+        "geometry_gate": true
+      },
+      {
+        "name": "tilted-roof",
+        "source_sha256": "480559d4bb9672333572240c457483dc32443e803970cab2e813a713ecfdc69e",
+        "source_valid_closed": true,
+        "wire_count": 1,
+        "supports": [
+          "BSplineCurve",
+          "Line",
+          "Line",
+          "Line"
+        ],
+        "area_m2": 31.19240171022126,
+        "analytic_m2": 31.191623125197538,
+        "abs_error": 0.0007785850237240766,
+        "occ_section_area_1e-6": false,
+        "source_support_area_m2": 31.191623125197545,
+        "source_support_proof": "independent 64-point integral of exact imported bilinear poles against actual plane",
+        "geometry_gate": true
+      },
+      {
+        "name": "weighted-roof",
+        "source_sha256": "5de53aa29e9afc536f734a42900b437dd3123d04e57106dbc39284a2fbfe511e",
+        "source_valid_closed": true,
+        "wire_count": 1,
+        "supports": [
+          "Line",
+          "Line",
+          "Line",
+          "BSplineCurve"
+        ],
+        "area_m2": 173.93579515139427,
+        "analytic_m2": 173.93718924832288,
+        "abs_error": 0.0013940969286068139,
+        "occ_section_area_1e-6": false,
+        "source_support_area_m2": 173.9371892483228,
+        "source_support_proof": "original imported positive-weight radial graph poles; 64-point central-line area and native interval inclusion",
+        "geometry_gate": true
+      }
+    ],
+    "gate": true
+  },
+  "drawings": {
+    "ezdxf": "1.4.5",
+    "results": [
+      {
+        "file": "ellipse.dxf",
+        "sha256": "b14f0658bf6aa650073c787d371ddd876b4bc8486db7989045d68240c40bd626",
+        "audit_errors": 0,
+        "audit_fixes": 0,
+        "entity_types": {
+          "SECTION_CUT:ELLIPSE": 1,
+          "SECTION_HATCH:LINE": 3
+        },
+        "hatch_endpoints": 6,
+        "ellipse_exact_decimal_ratio": "8e-1",
+        "svg_sha256": "d9c2afdedade7def4dc47152f6c94bc6a1a64db95a3e6cd95ff640af60890170"
+      },
+      {
+        "file": "sphere.dxf",
+        "sha256": "bcb095a3e7618a920da89a13d6d42ce53d298a892cafd15371c2ed2c06ffe86b",
+        "audit_errors": 0,
+        "audit_fixes": 0,
+        "entity_types": {
+          "SECTION_CUT:CIRCLE": 1,
+          "SECTION_HATCH:LINE": 3
+        },
+        "hatch_endpoints": 6,
+        "svg_sha256": "7d438dccb7c5154585bb05d66f7fbf65666e2f480862578c00d748ae97ebdf03"
+      },
+      {
+        "file": "round-void.dxf",
+        "sha256": "9e310a61483f717fe9e4a96efa0b83ba1b158db5a19d9b3d8a900cff9625918f",
+        "audit_errors": 0,
+        "audit_fixes": 0,
+        "entity_types": {
+          "SECTION_CUT:LINE": 4,
+          "SECTION_CUT:ARC": 2,
+          "SECTION_HATCH:LINE": 6
+        },
+        "hatch_endpoints": 12,
+        "area_from_actual_arc_radii": 321.46018366025515,
+        "svg_sha256": "d093ae7677752f4fcceb9b2f9d936d1a3554f7e48c181f11ac2398f78ed4eea8"
+      },
+      {
+        "file": "direction.dxf",
+        "sha256": "358904e7bf466d615e0ca304e1a7add73f032e95ef6ffd0fe3656d6883e5931c",
+        "audit_errors": 0,
+        "audit_fixes": 0,
+        "entity_types": {
+          "SECTION_CUT:LINE": 8,
+          "SECTION_HATCH:LINE": 8
+        },
+        "hatch_endpoints": 16,
+        "svg_sha256": "74bc1090be5a0e0fa08bbbb6ebda46a20194caa1e8cbabe0dfad18af2ba16739"
+      },
+      {
+        "file": "tilted-roof.dxf",
+        "sha256": "5cab76e37b6c4fae7b22cfa3effa212ba0bd4d6883a275361a71162d6a9d0260",
+        "audit_errors": 0,
+        "audit_fixes": 0,
+        "entity_types": {
+          "SECTION_CUT:LINE": 3,
+          "SECTION_CUT:SPLINE": 1
+        },
+        "hatch_endpoints": 0,
+        "native_spline_area_gauss": [
+          31.19162312519754,
+          31.191623125197538
+        ],
+        "spline_incidence_101": 1.7763568394002505e-15
+      },
+      {
+        "file": "weighted-roof.dxf",
+        "sha256": "786caf5ae89ac3efc1dabcb3da547b13cb8671f4cb9e486a3d234b40321f2417",
+        "audit_errors": 0,
+        "audit_fixes": 0,
+        "entity_types": {
+          "SECTION_CUT:LINE": 3,
+          "SECTION_CUT:SPLINE": 1
+        },
+        "hatch_endpoints": 0,
+        "native_spline_area_gauss": [
+          173.9371892483228,
+          173.93718924832294
+        ],
+        "certified_interval": [
+          173.93718908432862,
+          173.9371893759874
+        ]
+      },
+      {
+        "file": "background.dxf",
+        "sha256": "c84438fc7a7e5c9e34e4bd4bac57ae5a903fb3a37b1b8ca6eab1de3d508a1e02",
+        "audit_errors": 0,
+        "audit_fixes": 0,
+        "entity_types": {
+          "SECTION_CUT:LINE": 4,
+          "SECTION_HATCH:LINE": 4,
+          "SECTION_HIDDEN:CIRCLE": 2,
+          "SECTION_VISIBLE:CIRCLE": 3,
+          "SECTION_HIDDEN:LINE": 36,
+          "SECTION_VISIBLE:LINE": 16
+        },
+        "hatch_endpoints": 8,
+        "background_span_count": 71,
+        "rear_upper_intervals_per_rail": 9,
+        "svg_sha256": "cd4919cda2c54920325df632a7576c8279affe268d0c65e55606b67c6c9dfa6b"
+      }
+    ],
+    "gate": true
+  },
+  "source_sha256": {
+    "background-source.json": "0513564b8eb0c027b2686a746a399ed10ea8dc95af3cd8ed39381c3f89d3274a",
+    "cone-source.json": "b0348c04b9ca656aa8a9a82856f8fadb7d5cc331c4a946c12eae705389e67a41",
+    "direction-source.json": "78751aead30173c4afad34259021d436ac2a8fa6ad8ba79afa249b6bafd7eb50",
+    "ellipse-source.json": "eee718e67e630fa8d930031d8a7675037ceeef7d98e802faef370a3d4fcd6edc",
+    "round-void-source.json": "d03539b7b10c75c349215dcbe8615fa2d3f4e1ff34cd3912058d750ea37dd9a0",
+    "sphere-source.json": "524005e2fdfa758045ca0a257e94210466e77117492ade0be32fa3e9ae4e708b",
+    "tilted-roof-source.json": "ebd9c86ad0149cb03d2aa1a0bf4d564cf520f5e1cb8b395ed635119b179f6be8",
+    "weighted-roof-source.json": "6a16971493ba41c0e8cfeb2fa874c297403a22ba304a81ce1eb7beee1d64b0e9"
+  },
+  "weighted_area_bounds_m2": [
+    173.93718908432862,
+    173.9371893759874
+  ],
+  "background": {
+    "spans": 71,
+    "synthetic_caps": [
+      [
+        "cut",
+        "cut/section-background-cap"
+      ]
+    ]
+  },
+  "scope": "bounded exact analytic and graph sections; independent source supports and actual drawing geometry, OCC intersection approximation failures separately disclosed"
+}
