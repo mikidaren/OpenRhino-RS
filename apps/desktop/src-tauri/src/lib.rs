@@ -8,6 +8,14 @@
 //! no external CAD application integration or fallback: formats without a
 //! native Rust importer are rejected with an error.
 
+mod cad_diagnostics;
+mod project_recovery;
+mod project_startup;
+mod project_storage;
+#[cfg(test)]
+#[path = "../tests/k4_native_workflow/mod.rs"]
+mod k4_native_workflow;
+
 mod kernel_session_host;
 mod kernel_session_v2_host;
 mod legacy_kernel_dispatch;
@@ -494,10 +502,57 @@ fn cad_export_skp(
     tomo_skp::export_scene_to_skp(&meshes, &curves, &layers, &opts).map_err(|e| e.to_string())
 }
 
+/// The window is injected by Tauri, not supplied in the caller’s JSON.
+pub(crate) fn trusted_main(window: &tauri::WebviewWindow) -> bool {
+    window.label() == "main"
+}
+
+#[tauri::command]
+async fn cad_exchange_audit_v1(
+    window: tauri::WebviewWindow,
+    format: cad_diagnostics::AuditFormat,
+    bytes: Vec<u8>,
+) -> Result<cad_diagnostics::ExchangeAudit, cad_diagnostics::AuditError> {
+    cad_audit_job(&window, move || cad_diagnostics::inspect(format, &bytes)).await
+}
+
+#[tauri::command]
+async fn cad_public_dwg_audit_v1(
+    window: tauri::WebviewWindow,
+    request: cad_diagnostics::LogicalDwgInput,
+) -> Result<cad_diagnostics::LogicalDwgAudit, cad_diagnostics::AuditError> {
+    cad_audit_job(&window, move || cad_diagnostics::inspect_logical(&request)).await
+}
+
+#[tauri::command]
+async fn cad_prepare_architectural_skp_v1(
+    window: tauri::WebviewWindow,
+    bytes: Vec<u8>,
+    namespace: String,
+) -> Result<tomo_nurbs::brep::v2::command::KernelCommandV2, cad_diagnostics::AuditError> {
+    cad_audit_job(&window, move || skp_v2_exchange::prepare_architectural(&bytes, &namespace)).await
+}
+
+async fn cad_audit_job<T: Send + 'static>(
+    window: &tauri::WebviewWindow,
+    work: impl FnOnce() -> Result<T, cad_diagnostics::AuditError> + Send + 'static,
+) -> Result<T, cad_diagnostics::AuditError> {
+    use cad_diagnostics::AuditError;
+    if !trusted_main(window) {
+        return Err(AuditError::new("untrusted_window", "Main window required."));
+    }
+    let permit = cad_diagnostics::AuditPermit::acquire()?;
+    tauri::async_runtime::spawn_blocking(move || {
+        let _permit = permit;
+        work()
+    }).await.map_err(|_| AuditError::new("worker_failed", "Native exchange worker unavailable."))?
+}
+
 pub fn run() {
     tauri::Builder::default()
         .manage(kernel_session_host::NativeKernelSession::default())
         .manage(kernel_session_v2_host::NativeKernelSessionV2::default())
+        .manage(project_startup::PendingStartupFiles::capture(std::env::args_os().skip(1)))
         .invoke_handler(tauri::generate_handler![
             get_catalog,
             get_presets,
@@ -535,7 +590,18 @@ pub fn run() {
             cad_inspect_skp,
             cad_import_skp,
             cad_prepare_skp_v2,
-            cad_export_skp
+            cad_export_skp,
+            cad_exchange_audit_v1,
+            cad_public_dwg_audit_v1,
+            cad_prepare_architectural_skp_v1,
+            project_storage::desktop_project_save,
+            project_storage::desktop_project_open,
+            project_storage::desktop_project_recent,
+            project_recovery::project_autosave_snapshot,
+            project_recovery::project_recovery_scan,
+            project_recovery::project_recovery_read,
+            project_recovery::project_recovery_cleanup,
+            project_startup::project_startup_take_v1
         ])
         .run(tauri::generate_context!())
         .expect("error while running TOMO3D");

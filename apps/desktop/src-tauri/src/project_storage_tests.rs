@@ -1,0 +1,324 @@
+use super::*;
+use serde_json::json;
+
+struct Sandbox(PathBuf);
+impl Sandbox {
+    fn new() -> Self {
+        let path = std::env::temp_dir().join(format!(
+            "tomo-storage-test-{}-{}",
+            std::process::id(),
+            SEQUENCE.fetch_add(1, Ordering::Relaxed)
+        ));
+        fs::create_dir(&path).unwrap();
+        Self(fs::canonicalize(path).unwrap())
+    }
+    fn app(&self) -> PathBuf {
+        self.0.join("应用数据")
+    }
+    fn project(&self) -> PathBuf {
+        self.0.join("楼层.tomo3d.json")
+    }
+}
+impl Drop for Sandbox {
+    fn drop(&mut self) {
+        let _ = fs::remove_dir_all(&self.0);
+    }
+}
+fn project() -> serde_json::Value {
+    json!({"app":"TOMO3D","schemaVersion":2,"savedAt":"2000-01-01T00:00:00.000Z","name":"场馆","meshes":[],"curves":[],"layers":[],"activeLayer":"Default","blueprint":{"nodes":[],"wires":[]}})
+}
+
+#[test]
+fn unicode_project_replace_and_reopen_preserves_the_original_bytes() {
+    let d = Sandbox::new();
+    let path = d.project();
+    let app = d.app();
+    let mut v = project();
+    let first = v.to_string();
+    let result = save_project(&app, &path, &first).unwrap();
+    assert_eq!(result.bytes, first.len());
+    assert!(result.recent_warning.is_none());
+    v["name"] = "竣工 档案".into();
+    let second = format!(" {}\r\n", serde_json::to_string_pretty(&v).unwrap());
+    save_project(&app, &path, &second).unwrap();
+    let opened = open_project(&app, &path).unwrap();
+    assert_eq!(opened.project_json, second);
+    assert!(opened.recent_warning.is_none());
+    assert_eq!(opened.path, result.path);
+    assert_eq!(fs::read(path).unwrap(), second.as_bytes());
+    assert_eq!(recent_projects(&app).unwrap(), vec![result.path]);
+    assert!(fs::read_dir(&d.0).unwrap().all(|e| !e
+        .unwrap()
+        .file_name()
+        .to_string_lossy()
+        .contains("stage")));
+}
+
+#[test]
+fn malformed_save_never_replaces_prior_project_or_reports_as_recent() {
+    let d = Sandbox::new();
+    let p = d.project();
+    let original = project().to_string();
+    fs::write(&p, &original).unwrap();
+    let missing = original.replace("\"nodes\":[]", "\"nodes\":{}");
+    let duplicate = original.replace(
+        "\"schemaVersion\":2",
+        r#""schemaVersion":42,"\u0073chemaVersion":2"#,
+    );
+    for bad in [
+        "not JSON",
+        "{}",
+        "[]",
+        r#"{"app":"TOMO3D","schemaVersion":2}"#,
+        &missing,
+        &duplicate,
+    ] {
+        assert_eq!(
+            save_project(&d.app(), &p, bad).unwrap_err().code,
+            "invalidProject"
+        );
+        assert_eq!(fs::read_to_string(&p).unwrap(), original);
+    }
+    assert!(!d.app().exists());
+    fs::write(&p, b"{broken").unwrap();
+    assert_eq!(
+        open_project(&d.app(), &p).unwrap_err().code,
+        "invalidProject"
+    );
+}
+
+#[test]
+fn post_sync_precommit_failure_removes_stage_without_changing_destination() {
+    let d = Sandbox::new();
+    let p = d.project();
+    fs::write(&p, b"old").unwrap();
+    let err = atomic_write(&p, b"new", || {
+        assert_eq!(fs::read(&p)?, b"old");
+        assert_eq!(fs::read_dir(&d.0)?.count(), 2);
+        Err(io::Error::new(
+            io::ErrorKind::PermissionDenied,
+            "injected precommit failure",
+        ))
+    })
+    .unwrap_err();
+    assert_eq!(err.code, "permissionDenied");
+    assert_eq!(fs::read(&p).unwrap(), b"old");
+    assert_eq!(fs::read_dir(&d.0).unwrap().count(), 1);
+}
+
+#[test]
+fn sparse_oversize_or_nonregular_path_is_refused_before_read_or_truncation() {
+    let d = Sandbox::new();
+    let p = d.project();
+    let f = File::create(&p).unwrap();
+    f.set_len(MAX_PROJECT_BYTES as u64 + 1).unwrap();
+    drop(f);
+    assert_eq!(open_project(&d.app(), &p).unwrap_err().code, "tooLarge");
+    let dir = d.0.join("folder.tomo");
+    fs::create_dir(&dir).unwrap();
+    assert_eq!(
+        save_project(&d.app(), &dir, &project().to_string())
+            .unwrap_err()
+            .code,
+        "unsafePath"
+    );
+    assert_eq!(open_project(&d.app(), &dir).unwrap_err().code, "unsafePath");
+    for bad in [PathBuf::from("file.tomo"), d.0.join("child/../house.tomo")] {
+        assert_eq!(
+            save_project(&d.app(), &bad, &project().to_string())
+                .unwrap_err()
+                .code,
+            "unsafePath"
+        );
+    }
+    assert_eq!(
+        save_project(&d.app(), &d.0.join("settings.json"), &project().to_string())
+            .unwrap_err()
+            .code,
+        "projectExtension"
+    );
+}
+
+#[test]
+fn version_bound_exact_and_retained_fields_cannot_cross_project_schemas() {
+    for n in [2, 3, 4, 5, 6, 8, 9] {
+        let mut v = project();
+        v["schemaVersion"] = n.into();
+        if matches!(n, 3 | 4) {
+            v["exactBodies"] = json!([]);
+        }
+        if matches!(n, 5 | 8 | 9) {
+            v["canonicalBodies"] = json!([]);
+        }
+        if matches!(n, 6 | 8) {
+            v["cadLineReferences"] = json!([]);
+        }
+        if n == 9 {
+            v["canonicalDisplayIds"] = json!([]);
+        }
+        validate_project(v.to_string().as_bytes()).unwrap();
+        v["exactBodies"] = json!(null);
+        assert_eq!(
+            validate_project(v.to_string().as_bytes()).unwrap_err().code,
+            "invalidProject"
+        );
+    }
+    let mut rect = json!({"app":"TOMO3D","schemaVersion":7,"project":project(),"sketchRectangleOwners":[{}],"ownedRectangleStyles":[{}]});
+    validate_project(rect.to_string().as_bytes()).unwrap();
+    rect["ownedRectangleStyles"] = json!([]);
+    assert!(validate_project(rect.to_string().as_bytes()).is_err());
+}
+
+#[test]
+fn kernel_session_envelope_validates_opaque_checkpoint_framing_and_revision() {
+    let checkpoint = r#"{"schema":"tomo.session-history/1","revision":0,"cursor":0,"snapshots":[],"edits":[],"current":[],"allocated":[],"allocated_topology":[]}"#;
+    let mut v = json!({"app":"TOMO3D","schemaVersion":"tomo3d.project.kernel-session/2","kernelRevision":0,"kernelCheckpoint":checkpoint,"projectMetadata":project()});
+    let d = Sandbox::new();
+    let path = d.0.join("三维.tomo");
+    let raw = v.to_string();
+    save_project(&d.app(), &path, &raw).unwrap();
+    assert_eq!(open_project(&d.app(), &path).unwrap().project_json, raw);
+    v["kernelRevision"] = 1.into();
+    assert!(validate_project(v.to_string().as_bytes()).is_err());
+    v["kernelRevision"] = 0.into();
+    v["kernelCheckpoint"] = "not a checkpoint".into();
+    assert!(validate_project(v.to_string().as_bytes()).is_err());
+    let mut legacy = json!({"app":"TOMO3D","schemaVersion":"tomo3d.project.kernel-session/1","kernelCheckpoint":{"format":"tomo.kernel.session/1","documentId":"Tower","revision":0,"bodies":[],"undo":[],"redo":[]},"projectMetadata":project()});
+    validate_project(legacy.to_string().as_bytes()).unwrap();
+    legacy["projectMetadata"]["meshes"] = json!([{}]);
+    assert!(validate_project(legacy.to_string().as_bytes()).is_err());
+}
+
+#[test]
+fn recent_list_is_bounded_deduplicated_and_corruption_is_advisory() {
+    let d = Sandbox::new();
+    let app = d.app();
+    let raw = project().to_string();
+    let paths: Vec<_> = (0..MAX_RECENT + 2)
+        .map(|n| d.0.join(format!("层{n}.tomo")))
+        .collect();
+    for p in &paths {
+        assert!(save_project(&app, p, &raw)
+            .unwrap()
+            .recent_warning
+            .is_none());
+    }
+    assert!(open_project(&app, &paths[3])
+        .unwrap()
+        .recent_warning
+        .is_none());
+    let recent = recent_projects(&app).unwrap();
+    assert_eq!(recent.len(), MAX_RECENT);
+    assert_eq!(recent[0], paths[3].to_str().unwrap());
+    assert!(!recent.contains(&paths[0].to_string_lossy().into()));
+    let metadata = app.join("project-storage-v1/recent.json");
+    fs::write(&metadata, b"invalid").unwrap();
+    let p = d.project();
+    let done = save_project(&app, &p, &raw).unwrap();
+    assert_eq!(done.recent_warning.unwrap().code, "invalidRecent");
+    assert_eq!(fs::read_to_string(p).unwrap(), raw);
+    assert_eq!(fs::read(metadata).unwrap(), b"invalid");
+}
+
+#[test]
+fn read_only_destination_is_not_replaced_even_if_directory_is_writable() {
+    let d = Sandbox::new();
+    let p = d.project();
+    fs::write(&p, b"old").unwrap();
+    let original = fs::metadata(&p).unwrap().permissions();
+    let mut readonly = original.clone();
+    readonly.set_readonly(true);
+    fs::set_permissions(&p, readonly).unwrap();
+    let err = save_project(&d.app(), &p, &project().to_string()).unwrap_err();
+    fs::set_permissions(&p, original).unwrap();
+    assert_eq!(err.code, "permissionDenied");
+    assert_eq!(fs::read(p).unwrap(), b"old");
+}
+
+#[test]
+fn concurrent_complete_project_saves_do_not_publish_torn_files() {
+    let d = Sandbox::new();
+    let p = d.project();
+    let app = d.app();
+    let writes: Vec<String> = (0..8)
+        .map(|i| {
+            let mut v = project();
+            v["name"] = format!("层{i}{}", "线".repeat(16_384)).into();
+            v.to_string()
+        })
+        .collect();
+    save_project(&app, &p, &writes[0]).unwrap();
+    std::thread::scope(|s| {
+        let mut jobs = Vec::new();
+        for text in &writes {
+            let (app, p) = (&app, &p);
+            jobs.push(s.spawn(move || save_project(app, p, text).unwrap()));
+        }
+        for _ in 0..24 {
+            let b = fs::read_to_string(&p).unwrap();
+            assert!(writes.contains(&b));
+        }
+        for job in jobs {
+            assert!(job.join().unwrap().recent_warning.is_none());
+        }
+    });
+    assert!(writes.contains(&fs::read_to_string(p).unwrap()));
+    assert_eq!(recent_projects(&app).unwrap().len(), 1);
+}
+
+#[cfg(unix)]
+#[test]
+fn refuses_symlinks_including_dangling_target_and_app_data_ancestor() {
+    use std::os::unix::fs::symlink;
+    let d = Sandbox::new();
+    let real = d.0.join("real.tomo");
+    fs::write(&real, b"private").unwrap();
+    let link = d.project();
+    symlink(&real, &link).unwrap();
+    assert_eq!(
+        open_project(&d.app(), &link).unwrap_err().code,
+        "unsafePath"
+    );
+    assert_eq!(
+        save_project(&d.app(), &link, &project().to_string())
+            .unwrap_err()
+            .code,
+        "unsafePath"
+    );
+    assert_eq!(fs::read(&real).unwrap(), b"private");
+    let dangling = d.0.join("dangling.tomo");
+    symlink(d.0.join("missing"), &dangling).unwrap();
+    assert_eq!(
+        save_project(&d.app(), &dangling, &project().to_string())
+            .unwrap_err()
+            .code,
+        "unsafePath"
+    );
+    let elsewhere = d.0.join("actual-dir");
+    fs::create_dir(&elsewhere).unwrap();
+    symlink(&elsewhere, d.app()).unwrap();
+    assert_eq!(recent_projects(&d.app()).unwrap_err().code, "unsafePath");
+    assert_eq!(fs::read_dir(&elsewhere).unwrap().count(), 0);
+}
+
+#[test]
+fn recent_display_aliases_do_not_duplicate_lexically_identical_paths() {
+    let d = Sandbox::new();
+    let app = d.app();
+    let p = d.project();
+    let alias = d.0.join(".").join(p.file_name().unwrap());
+    save_project(&app, &p, &project().to_string()).unwrap();
+    assert!(open_project(&app, &alias).unwrap().recent_warning.is_none());
+    assert_eq!(recent_projects(&app).unwrap().len(), 1);
+    #[cfg(windows)]
+    {
+        assert_eq!(
+            recent_key(Path::new(r"C:\楼\a.tomo")),
+            recent_key(Path::new(r"\\?\C:\楼\a.tomo"))
+        );
+        assert_ne!(
+            recent_key(Path::new(r"C:\楼\A.tomo")),
+            recent_key(Path::new(r"\\?\C:\楼\a.tomo"))
+        );
+    }
+}

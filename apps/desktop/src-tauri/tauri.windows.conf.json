@@ -1,0 +1,45 @@
+{
+  "bundle": {
+    "active": true,
+    "targets": [
+      "msi",
+      "nsis"
+    ],
+    "windows": {
+      "nsis": {
+        "installMode": "currentUser",
+        "installerIcon": "icons/icon.ico"
+      }
+    },
+    "fileAssociations": [
+      {
+        "ext": [
+          "tomo"
+        ],
+        "name": "TOMO3D.Project",
+        "description": "TOMO3D project"
+      },
+      {
+        "ext": [
+          "3dm"
+        ],
+        "name": "TOMO3D.Rhino",
+        "description": "Rhino 3D model"
+      },
+      {
+        "ext": [
+          "dxf"
+        ],
+        "name": "TOMO3D.DXF",
+        "description": "DXF drawing"
+      },
+      {
+        "ext": [
+          "skp"
+        ],
+        "name": "TOMO3D.SketchUp",
+        "description": "SketchUp model"
+      }
+    ]
+  }
+}

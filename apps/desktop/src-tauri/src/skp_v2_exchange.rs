@@ -13,6 +13,16 @@ pub(crate) fn prepare_skp_v2_import(bytes: &[u8], namespace: &str) -> Result<Ker
     encode_batch(&plan.bodies)
 }
 
+/// Opt-in native architectural VFF plan. Legacy preparations above remain unchanged.
+pub(crate) fn prepare_architectural(bytes: &[u8], namespace: &str) -> Result<KernelCommandV2, crate::cad_diagnostics::AuditError> {
+    use crate::cad_diagnostics::AuditError;
+    if namespace.trim().is_empty() || namespace.len() > 128 || namespace.chars().any(char::is_control) {
+        return Err(AuditError::new("invalid_namespace", "Invalid exact SKP import namespace."));
+    }
+    let plan = crate::cad_diagnostics::architectural_plan(bytes, namespace)?;
+    encode_batch(&plan.bodies).map_err(|e| AuditError::new("batch_encode", e))
+}
+
 fn encode_batch(bodies: &[BrepBodyV2]) -> Result<KernelCommandV2, String> {
     let archives = bodies.iter().map(serde_json::to_string)
         .collect::<Result<Vec<_>, _>>().map_err(|e| format!("Could not encode the exact SKP batch: {e}"))?;
