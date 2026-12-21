@@ -7,6 +7,7 @@
 mod animate;
 mod exact_io;
 mod exact_cli;
+mod ifc_import_cli;
 mod lint_v2;
 mod level_bake;
 mod make2d;
@@ -113,14 +114,17 @@ fn help_text() -> &'static str {
        tomo3d kernel apply --commands <file> [--checkpoint-in <file>] --checkpoint-out <new-file>\n\
        tomo3d kernel bake-levels <plan.json> --checkpoint-out <new.json> [--checkpoint-in <old.json>]\n\
        tomo3d kernel step <input> --out <new.step> [--schema ap214|ap242] [--body-id ID]\n\
-       tomo3d kernel ifc-export <checkpoint> --body-id ID --mapping META.json --out NEW.ifc [--cardinal-facets]\n\
+       tomo3d ifc import <source.ifc> --out <new-bundle.json>\n\
+       tomo3d ifc checkpoint <bundle.json> --out <new-checkpoint.json>\n\
+       tomo3d ifc re-export <bundle.json> --out <new.ifc>\n\
+       tomo3d kernel ifc-export <checkpoint> --body-id ID --mapping META.json --out NEW.ifc [--cardinal-facets|--advanced-brep]\n\
        tomo3d kernel skp-export <input> --out <new.skp> [--body-id ID] [--input-format checkpoint|brep-v2|step-v2]\n\
        tomo3d kernel skp-import <native.skp> --checkpoint-out <new.json> [--namespace ID]\n\
        tomo3d lint <input> [--input-format checkpoint|brep-v2|step-v2] [--tol-m metres] [--min-wall-m metres] [--require-closed] [--check-intersections [--pair-budget 1..128]]\n\
        tomo3d clearance <checkpoint> --a ID --b ID --min-m metres [--expect-revision N] [--tol-m metres]\n\
        tomo3d shadow-exact <checkpoint> --body-id ID --receiver-z-m Z --ray DX,DY,DZ [--point-xy-m X,Y] [--expect-revision N] [--tol-m metres]\n\
        tomo3d takeoff|mass-props <checkpoint> [--entity-id ID ...] [--curtain-entity-id ID ...] [--require-complete] [--area-error-m2 M2] [--bounds-error-m M] [--format json|csv] [--out NEW.json|NEW.csv]\n\
-       tomo3d mcp [--profile exact-cad]\n\
+       tomo3d mcp [--profile exact-cad|exact-ifc]\n\
      \n\
      Geometry commands for `cmd` (chain with `;`):\n\
        Box w d h, Cylinder r h, Sphere r, Cone r h, Torus R r, Plane w d,\n\
@@ -164,6 +168,7 @@ pub(crate) fn run(args: &[String]) -> CliResult<Value> {
         })),
         "catalog" => run_catalog(rest),
         "eval" => run_eval(rest),
+        "ifc" => ifc_import_cli::run(rest),
         "kernel" if matches!(rest.first().map(String::as_str), Some("step")) => {
             exact_cli::run_exact_step(&rest[1..])
         }
@@ -196,7 +201,8 @@ pub(crate) fn run(args: &[String]) -> CliResult<Value> {
             let requests = match rest {
                 [] => mcp::serve_stdio()?,
                 [flag, profile] if flag == "--profile" && profile == "exact-cad" => mcp::cad_batch::serve_stdio()?,
-                _ => return Err("usage: tomo3d mcp [--profile exact-cad]".into()),
+                [flag, profile] if flag == "--profile" && profile == "exact-ifc" => mcp::cad_batch::serve_ifc_stdio()?,
+                _ => return Err("usage: tomo3d mcp [--profile exact-cad|exact-ifc]".into()),
             };
             Ok(json!({
                 "ok": true,
@@ -205,7 +211,7 @@ pub(crate) fn run(args: &[String]) -> CliResult<Value> {
             }))
         }
         other => Err(format!(
-            "unknown command '{other}'; expected help, catalog, eval, cmd, inspect, render, render-exact, animate, make2d, make2d-exact, kernel, lint, clearance, shadow-exact, takeoff, mass-props, convert or mcp"
+            "unknown command '{other}'; expected help, catalog, eval, cmd, inspect, render, render-exact, animate, make2d, make2d-exact, kernel, ifc, lint, clearance, shadow-exact, takeoff, mass-props, convert or mcp"
         )),
     }
 }

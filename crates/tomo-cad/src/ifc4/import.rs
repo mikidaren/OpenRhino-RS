@@ -1,0 +1,813 @@
+//! Closed-world IFC4 semantic admission. Only explicitly understood rows are consumed.
+use super::read_spf::{parse_spf, SpfDocument, SpfValue as V};
+use super::*;
+
+#[derive(Debug, Clone, Serialize)]
+pub struct Ifc4OpeningBinding {
+    pub opening_uuid: String,
+    pub name: String,
+    pub predefined_type: Ifc4OpeningType,
+    pub gross_body: BrepBodyV2,
+    pub opening_body: BrepBodyV2,
+    pub host_uuid: String,
+    pub relation_uuid: String,
+    pub host_body_id: BodyId,
+    pub opening_body_id: BodyId,
+    pub gross_volume_m3: f64,
+    pub removed_volume_m3: f64,
+    pub net_volume_m3: f64,
+}
+#[derive(Debug, Clone)]
+pub struct Ifc4Import {
+    pub model: Ifc4Model,
+    pub bodies: Vec<BrepBodyV2>,
+    pub openings: Vec<Ifc4OpeningBinding>,
+    pub quantities: Vec<Ifc4ImportedQuantity>,
+}
+/// Numeric evidence from the authored IFC quantity and independent native
+/// analytic integration. Geometry is never rounded to admit a quantity.
+#[derive(Debug, Clone, Serialize)]
+pub struct Ifc4ImportedQuantity {
+    pub body_id: BodyId,
+    pub source_volume_m3: Option<f64>,
+    pub source_surface_area_m2: Option<f64>,
+    pub native_volume_m3: Option<f64>,
+    pub native_surface_area_m2: Option<f64>,
+    pub method: &'static str,
+}
+fn check_quantity(source: f64, native: f64) -> R<bool> {
+    if !source.is_finite() || !native.is_finite() || source <= 0. || native <= 0. {
+        return Err(bad());
+    }
+    if source == native {
+        return Ok(true);
+    }
+    // Exactly the canonical round-to-nearest 15-significant-decimal
+    // textual value, not arbitrary relative or absolute tolerance.
+    let rounded = format!("{native:.14e}").parse::<f64>().map_err(|_| bad())?;
+    if rounded == source {
+        Ok(false)
+    } else {
+        Err(bad())
+    }
+}
+fn bad() -> Ifc4Error {
+    Ifc4Error::Unsupported("unverified IFC4 semantic record or relation")
+}
+fn null(v: &V) -> R<()> {
+    if matches!(v, V::Null) {
+        Ok(())
+    } else {
+        Err(bad())
+    }
+}
+fn en(v: &V, s: &str) -> R<()> {
+    if matches!(v,V::Enum(t) if t.trim_matches('.')==s) {
+        Ok(())
+    } else {
+        Err(bad())
+    }
+}
+fn txt(v: &V) -> R<String> {
+    if let V::String(s) = v {
+        string(s)?;
+        Ok(s.clone())
+    } else {
+        Err(bad())
+    }
+}
+fn rf(v: &V) -> R<usize> {
+    if let V::Ref(n) = v {
+        Ok(*n)
+    } else {
+        Err(bad())
+    }
+}
+fn list(v: &V) -> R<&[V]> {
+    if let V::List(a) = v {
+        Ok(a)
+    } else {
+        Err(bad())
+    }
+}
+fn num(v: &V) -> R<f64> {
+    let n = match v {
+        V::Real(n) => *n,
+        V::Integer(n) if n.unsigned_abs() <= 1u64 << 53 => *n as f64,
+        _ => return Err(bad()),
+    };
+    if n.is_finite() {
+        Ok(n)
+    } else {
+        Err(bad())
+    }
+}
+fn uuid(v: &V) -> R<String> {
+    let s = txt(v)?;
+    if s.len() != 22 {
+        return Err(bad());
+    }
+    let mut n = 0u128;
+    for (i, b) in s.bytes().enumerate() {
+        let d = ALPHABET.iter().position(|x| *x == b).ok_or_else(bad)? as u128;
+        if i == 0 && d > 3 {
+            return Err(bad());
+        }
+        n = (n << 6) | d;
+    }
+    if n == 0 {
+        return Err(bad());
+    }
+    let h = format!("{n:032x}");
+    Ok(format!(
+        "{}-{}-{}-{}-{}",
+        &h[..8],
+        &h[8..12],
+        &h[12..16],
+        &h[16..20],
+        &h[20..]
+    ))
+}
+fn row<'a>(
+    d: &'a SpfDocument,
+    u: &mut BTreeSet<usize>,
+    n: usize,
+    key: &str,
+    len: usize,
+) -> R<&'a [V]> {
+    let r = d.rows.get(&n).ok_or_else(bad)?;
+    if r.keyword != key || r.args.len() != len || !u.insert(n) {
+        return Err(bad());
+    }
+    Ok(&r.args)
+}
+fn vec(d: &SpfDocument, u: &mut BTreeSet<usize>, v: &V, key: &str) -> R<Vec3> {
+    let r = row(d, u, rf(v)?, key, 1)?;
+    let a = list(&r[0])?;
+    if let [x, y, z] = a {
+        Ok(Vec3::new(num(x)?, num(y)?, num(z)?))
+    } else {
+        Err(bad())
+    }
+}
+fn axis_read(d: &SpfDocument, u: &mut BTreeSet<usize>, v: &V) -> R<Plane> {
+    let a = row(d, u, rf(v)?, "IFCAXIS2PLACEMENT3D", 3)?;
+    let origin = vec(d, u, &a[0], "IFCCARTESIANPOINT")?;
+    let normal = vec(d, u, &a[1], "IFCDIRECTION")?;
+    let x_axis = vec(d, u, &a[2], "IFCDIRECTION")?;
+    let p = Plane {
+        origin,
+        normal,
+        x_axis,
+        y_axis: normal.cross(x_axis),
+    };
+    checked_frame(p)?;
+    Ok(p)
+}
+fn place_read(
+    d: &SpfDocument,
+    u: &mut BTreeSet<usize>,
+    v: &V,
+    parent: Option<(usize, Plane)>,
+) -> R<(usize, Plane)> {
+    let n = rf(v)?;
+    let a = row(d, u, n, "IFCLOCALPLACEMENT", 2)?;
+    match parent {
+        None => null(&a[0])?,
+        Some((r, _)) if rf(&a[0])? == r => {}
+        _ => return Err(bad()),
+    }
+    let l = axis_read(d, u, &a[1])?;
+    let p = if let Some((_, p)) = parent {
+        let f = |v: Vec3| p.x_axis * v.x + p.y_axis * v.y + p.normal * v.z;
+        Plane {
+            origin: exact_sum(p.origin, f(l.origin))?,
+            x_axis: f(l.x_axis),
+            y_axis: f(l.y_axis),
+            normal: f(l.normal),
+        }
+    } else {
+        l
+    };
+    checked_frame(p)?;
+    Ok((n, p))
+}
+fn exact_text(v: &V, s: &str) -> R<()> {
+    if txt(v)? == s {
+        Ok(())
+    } else {
+        Err(bad())
+    }
+}
+fn key_id(n: usize) -> String {
+    format!("ifc4-row-{n}")
+}
+fn common(a: &[V], ids: &mut BTreeSet<u128>) -> R<String> {
+    let g = uuid(&a[0])?;
+    register(ids, &g)?;
+    null(&a[1])?;
+    Ok(g)
+}
+fn relation(
+    d: &SpfDocument,
+    u: &mut BTreeSet<usize>,
+    ids: &mut BTreeSet<u128>,
+    key: &str,
+    child: usize,
+    related_first: bool,
+) -> R<(String, usize)> {
+    let mut answer = None;
+    for (&n, r) in &d.rows {
+        if r.keyword != key || r.args.len() != 6 {
+            continue;
+        }
+        let (ls, other) = if related_first {
+            (&r.args[4], &r.args[5])
+        } else {
+            (&r.args[5], &r.args[4])
+        };
+        let a = list(ls)?;
+        if !a.iter().any(|x| matches!(x,V::Ref(x) if *x==child)) {
+            continue;
+        }
+        if a.len() != 1 || answer.is_some() {
+            return Err(bad());
+        }
+        let a = row(d, u, n, key, 6)?;
+        let g = common(a, ids)?;
+        for v in &a[2..4] {
+            null(v)?;
+        }
+        answer = Some((g, rf(other)?));
+    }
+    answer.ok_or_else(bad)
+}
+// Source operands must be actual certified cardinal boxes, not a pre-cut
+// host or an arbitrary bounding-box approximation.
+pub(super) fn certify_opening(
+    host: &BrepBodyV2,
+    tool: &BrepBodyV2,
+) -> R<(BrepBodyV2, f64, f64, f64)> {
+    use tomo_nurbs::brep::v2::boolean::{
+        classify::CertifiedSolid,
+        ops::{boolean_op, BooleanOpV2},
+    };
+    fn box_bounds(b: &BrepBodyV2) -> R<([f64; 3], [f64; 3])> {
+        if b.vertices.len() != 8
+            || b.faces.len() != 6
+            || CertifiedSolid::from_body(b, 1e-9).is_err()
+        {
+            return Err(bad());
+        }
+        let mut a = [f64::INFINITY; 3];
+        let mut z = [f64::NEG_INFINITY; 3];
+        for v in &b.vertices {
+            for (j, x) in components(v.position).into_iter().enumerate() {
+                a[j] = a[j].min(x);
+                z[j] = z[j].max(x);
+            }
+        }
+        let mut corners = BTreeSet::new();
+        for v in &b.vertices {
+            let mut bits = 0;
+            for (j, x) in components(v.position).into_iter().enumerate() {
+                if x == z[j] && z[j] > a[j] {
+                    bits |= 1 << j
+                } else if x != a[j] || z[j] <= a[j] {
+                    return Err(bad());
+                }
+            }
+            corners.insert(bits);
+        }
+        if corners.len() != 8 {
+            return Err(bad());
+        }
+        Ok((a, z))
+    }
+    let mut aligned = tool.clone();
+    let rel = relative(host.placement.frame(), tool.placement.frame())?;
+    if (Plane {
+        origin: Vec3::new(0., 0., 0.),
+        ..rel
+    }) != Plane::xy()
+    {
+        return Err(bad());
+    }
+    // Exact common-frame translation of original line masters and plane
+    // supports; UV trims and IDs do not change.
+    for v in &mut aligned.vertices {
+        v.position = exact_sum(v.position, rel.origin)?;
+    }
+    use tomo_nurbs::brep::v2::{Curve3D, Surface3D};
+    for e in &mut aligned.edges {
+        if let Curve3D::Line { start, end } = &mut e.curve {
+            *start = exact_sum(*start, rel.origin)?;
+            *end = exact_sum(*end, rel.origin)?;
+        } else {
+            return Err(bad());
+        }
+    }
+    for f in &mut aligned.faces {
+        if let Surface3D::Plane { frame } = &mut f.surface {
+            frame.origin = exact_sum(frame.origin, rel.origin)?;
+        } else {
+            return Err(bad());
+        }
+    }
+    aligned.placement = host.placement;
+    let tool = &aligned;
+    let (a, z) = box_bounds(host)?;
+    let (c, d) = box_bounds(tool)?;
+    let volume = |a: [f64; 3], z: [f64; 3]| -> R<f64> {
+        let mut v = 1.;
+        for j in 0..3 {
+            let x = exact_add(z[j], -a[j]).ok_or_else(bad)?;
+            if x <= 0. {
+                return Err(bad());
+            }
+            let p = v * x;
+            if !p.is_finite() || v.mul_add(x, -p) != 0. {
+                return Err(bad());
+            }
+            v = p;
+        }
+        Ok(v)
+    };
+    let gross = volume(a, z)?;
+    let removed = volume(
+        std::array::from_fn(|j| a[j].max(c[j])),
+        std::array::from_fn(|j| z[j].min(d[j])),
+    )?;
+    let net = exact_add(gross, -removed).ok_or_else(bad)?;
+    if net <= 0. {
+        return Err(bad());
+    }
+    let result = boolean_op(host, tool, BooleanOpV2::Difference, 1e-9).map_err(|_| bad())?;
+    let [body] = result.bodies.as_slice() else {
+        return Err(bad());
+    };
+    if body.id != host.id {
+        return Err(bad());
+    }
+    let mut local = body.clone();
+    local.placement = RigidPlacement::try_from(Plane::xy()).map_err(|_| bad())?;
+    if measure(&local).map_err(|_| bad())?.volume != net {
+        return Err(bad());
+    }
+    Ok((body.clone(), gross, removed, net))
+}
+pub fn read_ifc4(text: &str) -> R<Ifc4Import> {
+    let d = parse_spf(text)?;
+    let relations = d
+        .rows
+        .values()
+        .filter(|r| r.keyword.starts_with("IFCREL"))
+        .count();
+    if relations > MAX_OBJECTS
+        || d.rows
+            .len()
+            .checked_mul(relations.max(1))
+            .is_none_or(|w| w > 8_000_000)
+    {
+        return Err(Ifc4Error::ResourceLimit);
+    }
+    let mut u = BTreeSet::new();
+    let mut ids = BTreeSet::new();
+    let projects: Vec<_> = d
+        .rows
+        .iter()
+        .filter(|(_, r)| r.keyword == "IFCPROJECT")
+        .collect();
+    let [(pr, _)] = projects.as_slice() else {
+        return Err(bad());
+    };
+    let pr = **pr;
+    let a = row(&d, &mut u, pr, "IFCPROJECT", 9)?;
+    let g = common(a, &mut ids)?;
+    for v in &a[3..7] {
+        null(v)?;
+    }
+    let project = Ifc4Project {
+        id: key_id(pr),
+        uuid: g,
+        name: txt(&a[2])?,
+    };
+    let [ctx] = list(&a[7])? else {
+        return Err(bad());
+    };
+    let context = rf(ctx)?;
+    let c = row(&d, &mut u, context, "IFCGEOMETRICREPRESENTATIONCONTEXT", 6)?;
+    null(&c[0])?;
+    exact_text(&c[1], "Model")?;
+    if num(&c[2])? != 3. || num(&c[3])? != 1e-9 || axis_read(&d, &mut u, &c[4])? != Plane::xy() {
+        return Err(bad());
+    }
+    null(&c[5])?;
+    let units = row(&d, &mut u, rf(&a[8])?, "IFCUNITASSIGNMENT", 1)?;
+    let mut names = BTreeSet::new();
+    for v in list(&units[0])? {
+        let s = row(&d, &mut u, rf(v)?, "IFCSIUNIT", 4)?;
+        if !matches!(s[0], V::Derived) {
+            return Err(bad());
+        }
+        null(&s[2])?;
+        let pairs = [
+            ("LENGTHUNIT", "METRE"),
+            ("AREAUNIT", "SQUARE_METRE"),
+            ("VOLUMEUNIT", "CUBIC_METRE"),
+            ("PLANEANGLEUNIT", "RADIAN"),
+        ];
+        let (k, _) = pairs
+            .into_iter()
+            .find(|(k, n)| en(&s[1], k).is_ok() && en(&s[3], n).is_ok())
+            .ok_or_else(bad)?;
+        if !names.insert(k) {
+            return Err(bad());
+        }
+    }
+    if names.len() != 4 {
+        return Err(bad());
+    }
+    let mut spatial = Vec::new();
+    let mut frames = BTreeMap::new();
+    for (kind, key, len) in [
+        (Ifc4SpatialKind::Site, "IFCSITE", 14),
+        (Ifc4SpatialKind::Building, "IFCBUILDING", 12),
+        (Ifc4SpatialKind::Storey, "IFCBUILDINGSTOREY", 10),
+    ] {
+        for (&n, r) in &d.rows {
+            if r.keyword != key {
+                continue;
+            }
+            let a = row(&d, &mut u, n, key, len)?;
+            let uuid = common(a, &mut ids)?;
+            null(&a[3])?;
+            null(&a[4])?;
+            null(&a[6])?;
+            null(&a[7])?;
+            en(&a[8], "ELEMENT")?;
+            for v in &a[9..] {
+                null(v)?
+            }
+            let (aggregation_uuid, parent) =
+                relation(&d, &mut u, &mut ids, "IFCRELAGGREGATES", n, false)?;
+            let frame = if kind == Ifc4SpatialKind::Site {
+                if parent != pr {
+                    return Err(bad());
+                }
+                None
+            } else {
+                let (rank, p) = frames.get(&parent).copied().ok_or_else(bad)?;
+                if rank + 1 != spatial_rank(kind) {
+                    return Err(bad());
+                }
+                Some(p)
+            };
+            let pos = place_read(&d, &mut u, &a[5], frame)?;
+            frames.insert(n, (spatial_rank(kind), pos));
+            spatial.push(Ifc4Spatial {
+                id: key_id(n),
+                uuid,
+                name: txt(&a[2])?,
+                parent_id: key_id(parent),
+                aggregation_uuid,
+                kind,
+                world_frame: pos.1,
+            });
+        }
+    }
+    let mut materials = Vec::new();
+    for (&n, r) in &d.rows {
+        if r.keyword == "IFCMATERIAL" {
+            let a = row(&d, &mut u, n, "IFCMATERIAL", 3)?;
+            null(&a[1])?;
+            null(&a[2])?;
+            materials.push(Ifc4Material {
+                id: key_id(n),
+                name: txt(&a[0])?,
+            });
+        }
+    }
+    let mut quantities_expected = BTreeMap::new();
+    let mut occurrences = Vec::new();
+    let mut bodies = Vec::new();
+    let mut reps = BTreeMap::new();
+    let mut product_refs = BTreeMap::new();
+    for (&n, r) in &d.rows {
+        let class = match r.keyword.as_str() {
+            "IFCWALL" => Ifc4ElementClass::Wall,
+            "IFCSLAB" => Ifc4ElementClass::Slab,
+            "IFCROOF" => Ifc4ElementClass::Roof,
+            "IFCBUILDINGELEMENTPROXY" => Ifc4ElementClass::BuildingElementProxy,
+            "IFCCOLUMN" => Ifc4ElementClass::Column,
+            "IFCBEAM" => Ifc4ElementClass::Beam,
+            "IFCCURTAINWALL" => Ifc4ElementClass::CurtainWall,
+            "IFCDOOR" => Ifc4ElementClass::Door,
+            "IFCWINDOW" => Ifc4ElementClass::Window,
+            _ => continue,
+        };
+        let door = matches!(class, Ifc4ElementClass::Door | Ifc4ElementClass::Window);
+        let a = row(&d, &mut u, n, &r.keyword, if door { 13 } else { 9 })?;
+        let uuid = common(a, &mut ids)?;
+        for v in [&a[3], &a[4], &a[7]] {
+            null(v)?
+        }
+        if door {
+            null(&a[8])?;
+            null(&a[9])?;
+            en(&a[10], "NOTDEFINED")?;
+            en(&a[11], "NOTDEFINED")?;
+            null(&a[12])?
+        } else {
+            en(&a[8], "NOTDEFINED")?
+        }
+        let (containment_uuid, parent) = relation(
+            &d,
+            &mut u,
+            &mut ids,
+            "IFCRELCONTAINEDINSPATIALSTRUCTURE",
+            n,
+            true,
+        )?;
+        let (rank, p) = frames.get(&parent).copied().ok_or_else(bad)?;
+        if rank != 2 {
+            return Err(bad());
+        }
+        let (product_place, frame) = place_read(&d, &mut u, &a[5], Some(p))?;
+        let representation = rf(&a[6])?;
+        let prod = d.rows.get(&representation).ok_or_else(bad)?;
+        if prod.args.len() != 3 {
+            return Err(bad());
+        }
+        let [shape] = list(&prod.args[2])? else {
+            return Err(bad());
+        };
+        let shape = rf(shape)?;
+        let sr = d.rows.get(&shape).ok_or_else(bad)?;
+        if sr.args.first().map(rf).transpose()? != Some(context) {
+            return Err(bad());
+        }
+        let body_id = BodyId(format!("ifc4:{}", ifc_guid(&uuid)?));
+        if occurrences.len() >= MAX_OBJECTS {
+            return Err(Ifc4Error::ResourceLimit);
+        }
+        let (body, _) = super::import_geometry::decode_body(
+            &d,
+            representation,
+            frame,
+            body_id.clone(),
+            &mut u,
+        )?;
+        let has = |key: &str| {
+            d.rows.values().any(|r|r.keyword==key&&matches!(r.args.get(4),Some(V::List(a)) if a.iter().any(|x|matches!(x,V::Ref(x) if *x==n))))
+        };
+        let material = if has("IFCRELASSOCIATESMATERIAL") {
+            let (relation_uuid, m) =
+                relation(&d, &mut u, &mut ids, "IFCRELASSOCIATESMATERIAL", n, true)?;
+            if !materials.iter().any(|x| x.id == key_id(m)) {
+                return Err(bad());
+            }
+            Some(Ifc4MaterialBinding {
+                material_id: key_id(m),
+                relation_uuid,
+            })
+        } else {
+            None
+        };
+        let quantity = if has("IFCRELDEFINESBYPROPERTIES") {
+            let (relation_uuid, q) =
+                relation(&d, &mut u, &mut ids, "IFCRELDEFINESBYPROPERTIES", n, true)?;
+            let a = row(&d, &mut u, q, "IFCELEMENTQUANTITY", 6)?;
+            let set_uuid = common(a, &mut ids)?;
+            exact_text(&a[2], "TOMO3D_GeometryCertificate")?;
+            null(&a[3])?;
+            exact_text(&a[4], "Certified local analytic BRep")?;
+            let mut values = (None, None);
+            let mut volume = false;
+            let mut surface_area = false;
+            for v in list(&a[5])? {
+                let q = rf(v)?;
+                let kind = &d.rows.get(&q).ok_or_else(bad)?.keyword;
+                let a = row(&d, &mut u, q, kind, 5)?;
+                null(&a[1])?;
+                null(&a[2])?;
+                null(&a[4])?;
+                let actual = num(&a[3])?;
+                match kind.as_str() {
+                    "IFCQUANTITYVOLUME" if !volume => {
+                        exact_text(&a[0], "MaterialVolume")?;
+                        volume = true;
+                        values.0 = Some(actual);
+                    }
+                    "IFCQUANTITYAREA" if !surface_area => {
+                        exact_text(&a[0], "BoundaryArea")?;
+                        surface_area = true;
+                        values.1 = Some(actual);
+                    }
+                    _ => return Err(bad()),
+                };
+                if actual <= 0. {
+                    return Err(bad());
+                }
+            }
+            if !volume && !surface_area {
+                return Err(bad());
+            }
+            quantities_expected.insert(occurrences.len(), values);
+            Some(Ifc4QuantityRequest {
+                set_uuid,
+                relation_uuid,
+                volume,
+                surface_area,
+            })
+        } else {
+            None
+        };
+        reps.insert(shape, occurrences.len());
+        product_refs.insert(n, (occurrences.len(), product_place));
+        bodies.push(body);
+        occurrences.push(Ifc4Occurrence {
+            body_id,
+            uuid,
+            name: txt(&a[2])?,
+            storey_id: key_id(parent),
+            containment_uuid,
+            class,
+            layer: None,
+            material,
+            quantity,
+        });
+    }
+    let mut layer_names = BTreeSet::new();
+    let mut layer_ids = BTreeSet::new();
+    for (&n, r) in &d.rows {
+        if r.keyword == "IFCPRESENTATIONLAYERASSIGNMENT" {
+            let a = row(&d, &mut u, n, &r.keyword, 4)?;
+            null(&a[1])?;
+            let name = txt(&a[0])?;
+            let identifier = if matches!(a[3], V::Null) {
+                None
+            } else {
+                Some(txt(&a[3])?)
+            };
+            if !layer_names.insert(name.clone())
+                || identifier
+                    .as_ref()
+                    .is_some_and(|i| !layer_ids.insert(i.clone()))
+            {
+                return Err(bad());
+            }
+            let items = list(&a[2])?;
+            if items.is_empty() {
+                return Err(bad());
+            }
+            for v in items {
+                let i = *reps.get(&rf(v)?).ok_or_else(bad)?;
+                if occurrences[i].layer.is_some() {
+                    return Err(bad());
+                }
+                occurrences[i].layer = Some(Ifc4Layer {
+                    id: key_id(n),
+                    name: name.clone(),
+                    identifier: identifier.clone(),
+                })
+            }
+        }
+    }
+    let mut openings = Vec::new();
+    let mut opened = BTreeSet::new();
+    for (&n, r) in &d.rows {
+        if r.keyword != "IFCOPENINGELEMENT" {
+            continue;
+        }
+        let a = row(&d, &mut u, n, "IFCOPENINGELEMENT", 9)?;
+        let opening_uuid = common(a, &mut ids)?;
+        let name = txt(&a[2])?;
+        for v in [&a[3], &a[4], &a[7]] {
+            null(v)?
+        }
+        let predefined_type = if en(&a[8], "OPENING").is_ok() {
+            Ifc4OpeningType::Opening
+        } else {
+            en(&a[8], "NOTDEFINED")?;
+            Ifc4OpeningType::NotDefined
+        };
+        let mut binding = None;
+        for (&rel, r) in &d.rows {
+            if r.keyword == "IFCRELVOIDSELEMENT"
+                && r.args.len() == 6
+                && matches!(r.args[5],V::Ref(x) if x==n)
+            {
+                if binding.is_some() {
+                    return Err(bad());
+                }
+                let a = row(&d, &mut u, rel, "IFCRELVOIDSELEMENT", 6)?;
+                let rel_uuid = common(a, &mut ids)?;
+                null(&a[2])?;
+                null(&a[3])?;
+                binding = Some((rel_uuid, rf(&a[4])?));
+            }
+        }
+        let (relation_uuid, host) = binding.ok_or_else(bad)?;
+        if !opened.insert(host) {
+            return Err(bad());
+        }
+        let &(i, host_place) = product_refs.get(&host).ok_or_else(bad)?;
+        let occ = &occurrences[i];
+        if !matches!(occ.class, Ifc4ElementClass::Wall | Ifc4ElementClass::Slab) {
+            return Err(bad());
+        }
+        let (_, frame) = place_read(
+            &d,
+            &mut u,
+            &a[5],
+            Some((host_place, bodies[i].placement.frame())),
+        )?;
+        let representation = rf(&a[6])?;
+        let prod = d.rows.get(&representation).ok_or_else(bad)?;
+        if prod.args.len() != 3 {
+            return Err(bad());
+        }
+        let [shape] = list(&prod.args[2])? else {
+            return Err(bad());
+        };
+        let sr = d.rows.get(&rf(shape)?).ok_or_else(bad)?;
+        if sr.args.first().map(rf).transpose()? != Some(context) {
+            return Err(bad());
+        }
+        let opening_body_id = BodyId(format!("ifc4:{}", ifc_guid(&opening_uuid)?));
+        let (tool, _) = super::import_geometry::decode_body(
+            &d,
+            representation,
+            frame,
+            opening_body_id.clone(),
+            &mut u,
+        )?;
+        let (cut, gross_volume_m3, removed_volume_m3, net_volume_m3) =
+            certify_opening(&bodies[i], &tool)?;
+        let gross_body = std::mem::replace(&mut bodies[i], cut);
+        openings.push(Ifc4OpeningBinding {
+            opening_uuid,
+            name,
+            predefined_type,
+            gross_body,
+            opening_body: tool,
+            host_uuid: occ.uuid.clone(),
+            relation_uuid,
+            host_body_id: occ.body_id.clone(),
+            opening_body_id,
+            gross_volume_m3,
+            removed_volume_m3,
+            net_volume_m3,
+        });
+    }
+    // Quantities explicitly named material/boundary are checked against
+    // actual net geometry, never against the gross host of a void relation.
+    let mut quantities = Vec::new();
+    for (i, (volume, area)) in quantities_expected {
+        let mut local = bodies[i].clone();
+        local.placement = RigidPlacement::try_from(Plane::xy()).map_err(|_| bad())?;
+        let m = measure(&local).map_err(|_| bad())?;
+        let vol_exact = volume
+            .map(|x| check_quantity(x, m.volume))
+            .transpose()?
+            .unwrap_or(true);
+        let area_exact = area
+            .map(|x| check_quantity(x, m.area))
+            .transpose()?
+            .unwrap_or(true);
+        quantities.push(Ifc4ImportedQuantity {
+            body_id: bodies[i].id.clone(),
+            source_volume_m3: volume,
+            source_surface_area_m2: area,
+            native_volume_m3: volume.map(|_| m.volume),
+            native_surface_area_m2: area.map(|_| m.area),
+            method: if vol_exact && area_exact {
+                "exact_binary64"
+            } else {
+                "canonical_15_significant_decimal"
+            },
+        });
+    }
+    if occurrences.is_empty()
+        || u.len() != d.rows.len()
+        || materials.iter().any(|m| {
+            !occurrences
+                .iter()
+                .any(|p| p.material.as_ref().is_some_and(|b| b.material_id == m.id))
+        })
+    {
+        return Err(bad());
+    }
+    Ok(Ifc4Import {
+        model: Ifc4Model {
+            project,
+            spatial,
+            materials,
+            occurrences,
+        },
+        bodies,
+        openings,
+        quantities,
+    })
+}

@@ -35,6 +35,7 @@ struct Request {
     mapping: Value,
     output: PathBuf,
     cardinal_facets: bool,
+    advanced_brep: bool,
 }
 fn named_tree(value: &Value) -> bool {
     match value {
@@ -136,9 +137,12 @@ fn prepare(args: &[String]) -> CliResult<Request> {
     let options = ToolArgs::new(
         args,
         &["--body-id", "--mapping", "--out"],
-        &["--cardinal-facets"],
-        "kernel ifc-export <checkpoint> --body-id ID --mapping META.json --out NEW.ifc [--cardinal-facets]",
+        &["--cardinal-facets","--advanced-brep"],
+        "kernel ifc-export <checkpoint> --body-id ID --mapping META.json --out NEW.ifc [--cardinal-facets|--advanced-brep]",
     )?;
+    if options.flag("--cardinal-facets") && options.flag("--advanced-brep") {
+        return Err("IFC geometry profiles are mutually exclusive".into());
+    }
     let id = options.required("--body-id")?;
     if id.trim().is_empty()
         || id.trim() != id
@@ -174,13 +178,16 @@ fn prepare(args: &[String]) -> CliResult<Request> {
         mapping: manifest.mapping,
         output,
         cardinal_facets: options.flag("--cardinal-facets"),
+        advanced_brep: options.flag("--advanced-brep"),
     })
 }
 
 /// Publish one genuine native IFC4 file only after the entire explicit
 /// source/semantic and writer receipt have passed. No legacy route is used.
 pub(super) fn run(args: &[String]) -> CliResult<Value> {
-    use tomo_cad::ifc4::{ifc_guid, write_ifc4, write_ifc4_with_cardinal_facets, Ifc4Model};
+    use tomo_cad::ifc4::{
+        ifc_guid, write_ifc4, write_ifc4_with_advanced, write_ifc4_with_cardinal_facets, Ifc4Model,
+    };
     let request = prepare(args)?;
     let model: Ifc4Model = serde_json::from_value(request.mapping)
         .map_err(|e| format!("invalid IFC semantic mapping: {e}"))?;
@@ -194,7 +201,9 @@ pub(super) fn run(args: &[String]) -> CliResult<Value> {
         .session
         .body(&request.body_id)
         .map_err(|e| e.to_string())?;
-    let native = if request.cardinal_facets {
+    let native = if request.advanced_brep {
+        write_ifc4_with_advanced(&model, &[body])
+    } else if request.cardinal_facets {
         write_ifc4_with_cardinal_facets(&model, &[body])
     } else {
         write_ifc4(&model, &[body])
@@ -239,7 +248,7 @@ pub(super) fn run(args: &[String]) -> CliResult<Value> {
     Ok(
         json!({"schema":"tomo.ifc-exact-export/1","command":"kernel ifc-export","ok":true,
         "ifc_schema":"IFC4","scope":"single_selected_exact_body","complete_scene_export":false,
-        "geometry_profile":if request.cardinal_facets{"cardinal_facets"}else{"strict_default"},
+        "geometry_profile":if request.advanced_brep{"advanced_brep"}else if request.cardinal_facets{"cardinal_facets"}else{"strict_default"},
         "source_body_id":receipt.source_body_id,"source_revision":request.session.revision(),
         "metadata_source":"caller_authored","ifc_class":receipt.class,"storey_id":receipt.storey_id,
         "material_id":receipt.material_id,"units":"metre",

@@ -1,6 +1,11 @@
 //! Explicit, bounded IFC4 ADD2 TC1 export. No inferred BIM semantics,
 //! tessellation, scene-graph flattening or invented material/quantity data.
+mod advanced;
 mod geometry;
+mod import;
+mod import_geometry;
+mod read_spf;
+pub use import::{read_ifc4, Ifc4Import, Ifc4ImportedQuantity, Ifc4OpeningBinding};
 mod orthogonal;
 mod spf;
 
@@ -38,12 +43,19 @@ pub enum Ifc4ElementClass {
     Slab,
     Roof,
     BuildingElementProxy,
+    Column,
+    Beam,
+    CurtainWall,
+    Door,
+    Window,
 }
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum Ifc4GeometryKind {
     FacetedBrep,
     ExtrudedCircle,
+    ExtrudedRectangle,
+    AdvancedBrep,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -333,6 +345,11 @@ fn element_keyword(k: Ifc4ElementClass) -> &'static str {
         Ifc4ElementClass::Slab => "IFCSLAB",
         Ifc4ElementClass::Roof => "IFCROOF",
         Ifc4ElementClass::BuildingElementProxy => "IFCBUILDINGELEMENTPROXY",
+        Ifc4ElementClass::Column => "IFCCOLUMN",
+        Ifc4ElementClass::Beam => "IFCBEAM",
+        Ifc4ElementClass::CurtainWall => "IFCCURTAINWALL",
+        Ifc4ElementClass::Door => "IFCDOOR",
+        Ifc4ElementClass::Window => "IFCWINDOW",
     }
 }
 
@@ -340,16 +357,47 @@ fn element_keyword(k: Ifc4ElementClass) -> &'static str {
 /// IFC4 schema subset, not a claim of complete BIM or a particular MVD.
 /// The input bodies and their local topology are never mutated.
 pub fn write_ifc4(model: &Ifc4Model, bodies: &[&BrepBodyV2]) -> R<Ifc4Export> {
-    write_ifc4_profile(model, bodies, false)
+    write_ifc4_profile(model, bodies, false, false, &[])
 }
 /// Explicit optional bounded cardinal polyhedral profile. This certifies the
 /// existing true polygon faces (at least three incident faces per vertex)
 /// by an exact rank-cell material proof; no geometry is retopologized.
 /// The ordinary conservative `write_ifc4` profile is unchanged.
 pub fn write_ifc4_with_cardinal_facets(model: &Ifc4Model, bodies: &[&BrepBodyV2]) -> R<Ifc4Export> {
-    write_ifc4_profile(model, bodies, true)
+    write_ifc4_profile(model, bodies, true, false, &[])
 }
-fn write_ifc4_profile(model: &Ifc4Model, bodies: &[&BrepBodyV2], cardinal: bool) -> R<Ifc4Export> {
+pub fn write_ifc4_with_advanced(model: &Ifc4Model, bodies: &[&BrepBodyV2]) -> R<Ifc4Export> {
+    write_ifc4_profile(model, bodies, false, true, &[])
+}
+/// Explicit gross host + separate void geometry. The host is not pre-cut.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Ifc4OpeningType {
+    Opening,
+    NotDefined,
+}
+pub struct Ifc4Opening<'a> {
+    pub host_body_id: BodyId,
+    pub predefined_type: Ifc4OpeningType,
+    pub uuid: String,
+    pub name: String,
+    pub relation_uuid: String,
+    pub body: &'a BrepBodyV2,
+}
+pub fn write_ifc4_with_openings(
+    model: &Ifc4Model,
+    bodies: &[&BrepBodyV2],
+    openings: &[Ifc4Opening<'_>],
+) -> R<Ifc4Export> {
+    write_ifc4_profile(model, bodies, false, false, openings)
+}
+fn write_ifc4_profile(
+    model: &Ifc4Model,
+    bodies: &[&BrepBodyV2],
+    cardinal: bool,
+    advanced: bool,
+    openings: &[Ifc4Opening<'_>],
+) -> R<Ifc4Export> {
     if model.spatial.is_empty()
         || model.occurrences.is_empty()
         || model.spatial.len() > MAX_OBJECTS
@@ -467,6 +515,32 @@ fn write_ifc4_profile(model: &Ifc4Model, bodies: &[&BrepBodyV2], cardinal: bool)
     if used_materials.len() != mats.len() {
         return Err(Ifc4Error::Invalid("unbound physical material"));
     }
+    let mut hosts = BTreeSet::new();
+    let mut net_hosts = BTreeMap::new();
+    for o in openings {
+        if !hosts.insert(o.host_body_id.0.as_str()) {
+            return Err(Ifc4Error::Unsupported("one opening per gross host"));
+        }
+        entity_id(&mut ids, &o.body.id.0)?;
+        register(&mut uuids, &o.uuid)?;
+        register(&mut uuids, &o.relation_uuid)?;
+        string(&o.name)?;
+        let host = live
+            .get(o.host_body_id.0.as_str())
+            .ok_or(Ifc4Error::Invalid("unknown opening host"))?;
+        let spec = model
+            .occurrences
+            .iter()
+            .find(|p| p.body_id == o.host_body_id)
+            .ok_or(Ifc4Error::Invalid("unknown opening host occurrence"))?;
+        if !matches!(spec.class, Ifc4ElementClass::Wall | Ifc4ElementClass::Slab) {
+            return Err(Ifc4Error::Unsupported(
+                "opening host class or gross quantity ambiguity",
+            ));
+        }
+        let (net, _, _, _) = import::certify_opening(host, o.body)?;
+        net_hosts.insert(o.host_body_id.0.as_str(), net);
+    }
     let mut w = Spf::new();
     let wcs = axis(&mut w, Plane::xy())?;
     let ctx = w.entity(
@@ -533,6 +607,7 @@ fn write_ifc4_profile(model: &Ifc4Model, bodies: &[&BrepBodyV2], cardinal: bool)
         );
     }
     let mut occurrences = Vec::new();
+    let mut product_rows = BTreeMap::new();
     let mut layer_items = BTreeMap::<&str, Vec<Ref>>::new();
     let mut order = model.occurrences.iter().collect::<Vec<_>>();
     order.sort_by_key(|p| p.body_id.0.as_str());
@@ -541,7 +616,9 @@ fn write_ifc4_profile(model: &Ifc4Model, bodies: &[&BrepBodyV2], cardinal: bool)
         let (parent, loc, frame) = parents[p.storey_id.as_str()];
         let relative_frame = relative(frame, body.placement.frame())?;
         let placement = place(&mut w, Some(loc), relative_frame)?;
-        let (representation, shape_representation, geometry_kind) = if cardinal {
+        let (representation, shape_representation, geometry_kind) = if advanced {
+            advanced::emit_body(&mut w, body, ctx)?
+        } else if cardinal {
             geometry::emit_body_profile(&mut w, body, ctx, true)?
         } else {
             geometry::emit_body(&mut w, body, ctx)?
@@ -550,10 +627,15 @@ fn write_ifc4_profile(model: &Ifc4Model, bodies: &[&BrepBodyV2], cardinal: bool)
         let product = w.entity(
             element_keyword(p.class),
             format!(
-                "{},$,{},{},$,{placement},{representation},$,.NOTDEFINED.",
+                "{},$,{},{},$,{placement},{representation},$,{}",
                 string(&gid)?,
                 string(&p.name)?,
-                "$"
+                "$",
+                if matches!(p.class, Ifc4ElementClass::Door | Ifc4ElementClass::Window) {
+                    "$,$,.NOTDEFINED.,.NOTDEFINED.,$"
+                } else {
+                    ".NOTDEFINED."
+                }
             ),
         )?;
         relationship(
@@ -577,7 +659,7 @@ fn write_ifc4_profile(model: &Ifc4Model, bodies: &[&BrepBodyV2], cardinal: bool)
         let mut volume_m3 = None;
         let mut surface_area_m2 = None;
         if let Some(q) = &p.quantity {
-            let mut local = body.clone();
+            let mut local = net_hosts.get(p.body_id.0.as_str()).unwrap_or(body).clone();
             local.placement = RigidPlacement::try_from(Plane::xy())
                 .map_err(|_| Ifc4Error::Invalid("identity placement"))?;
             let prop = measure(&local).map_err(|_| {
@@ -627,6 +709,10 @@ fn write_ifc4_profile(model: &Ifc4Model, bodies: &[&BrepBodyV2], cardinal: bool)
                 .or_default()
                 .push(shape_representation);
         }
+        product_rows.insert(
+            p.body_id.0.as_str(),
+            (product, placement, body.placement.frame()),
+        );
         occurrences.push(Ifc4OccurrenceReceipt {
             source_body_id: p.body_id.clone(),
             global_id: gid,
@@ -646,6 +732,32 @@ fn write_ifc4_profile(model: &Ifc4Model, bodies: &[&BrepBodyV2], cardinal: bool)
             volume_m3,
             surface_area_m2,
         });
+    }
+    for o in openings {
+        let (host, host_place, host_frame) = product_rows[o.host_body_id.0.as_str()];
+        let location = place(
+            &mut w,
+            Some(host_place),
+            relative(host_frame, o.body.placement.frame())?,
+        )?;
+        let (rep, _, _) = geometry::emit_body(&mut w, o.body, ctx)?;
+        let opening = w.entity(
+            "IFCOPENINGELEMENT",
+            format!(
+                "{},$,{},{},$,{location},{rep},$,{}",
+                guid_literal(&o.uuid)?,
+                string(&o.name)?,
+                "$",
+                match o.predefined_type {
+                    Ifc4OpeningType::Opening => ".OPENING.",
+                    Ifc4OpeningType::NotDefined => ".NOTDEFINED.",
+                }
+            ),
+        )?;
+        w.entity(
+            "IFCRELVOIDSELEMENT",
+            format!("{},$,$,$,{host},{opening}", guid_literal(&o.relation_uuid)?),
+        )?;
     }
     // IfcPresentationLayerAssignment.AssignedItems accepts geometric
     // shape representations, not IfcProductDefinitionShape or products.
@@ -676,3 +788,6 @@ fn write_ifc4_profile(model: &Ifc4Model, bodies: &[&BrepBodyV2], cardinal: bool)
 
 #[cfg(test)]
 mod tests;
+
+#[cfg(test)]
+mod h1_semantic_tests;

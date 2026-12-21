@@ -1,0 +1,4 @@
+Public synthetic IFC fixtures, authored by the project team for tests; no private drawing, third-party building data, or protected material. Distributed under the repository's applicable license. 
+- h1-independent-two-products.ifc was generated independently using IfcOpenShell 0.8.3 from a constructed 4×2×0.25m slab and radius 1m, height 2m cylinder; SHA256 c321eced6f86f5f05c007eecae639d6fbf732d97a7f4053b11a52f3ea78db49b.
+- g4-native-cardinal-doorway.ifc is the previously accepted real native G4 IFC writer output of a synthetic 8×1×3.75m wall with a 3×1×2m floor-open doorway; SHA256 562048d078d7e7daafc1ffa275462b6151df2d9245e95ebb22b46207e4c84c7f. This is a native prior-wave compatibility fixture (not independent authoring).
+Both are IFC4 clear text; actual import geometry and measured volume/area are tested.
