@@ -226,6 +226,10 @@ where
     d.deserialize_seq(BoundedBytes)
 }
 
+#[derive(Debug,Clone,Copy,PartialEq,Eq,Serialize,Deserialize)]
+#[serde(rename_all="snake_case")]
+pub enum KernelPushPullModeV2{Extrude,Extend}
+
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(remote = "Self", tag = "type", rename_all = "snake_case", deny_unknown_fields)]
 pub enum KernelCommandV2 {
@@ -298,6 +302,19 @@ pub enum KernelCommandV2 {
         profile: Vec<Vec3>,
         height: f64,
         tan_half_angle: f64,
+    },
+    ExtrudeProfileOptions {
+        id:BodyId,
+        profile:super::sweep_extrude::PlanarProfile,
+        direction:Vec3,
+        distance:f64,
+        both_sides:bool,
+    },
+    ExtrudeProfileToBoundary {
+        id:BodyId,
+        profile:super::sweep_extrude::PlanarProfile,
+        direction:Vec3,
+        target:FaceTargetV2,
     },
     Line {
         id: EntityIdV2,
@@ -401,6 +418,11 @@ pub enum KernelCommandV2 {
         local_pivot: Vec3,
         factors: Vec3,
     },
+    Orient2Pt {body:BodyId,source:[Vec3;2],target:[Vec3;2],normal:Vec3},
+    Orient3Pt {body:BodyId,source:[Vec3;3],target:[Vec3;3]},
+    Scale1dReference{body:BodyId,local_pivot:Vec3,axis:KernelTransformAxisV2,reference_length:f64,target_length:f64},
+    Scale2dReference{body:BodyId,local_pivot:Vec3,axes:[KernelTransformAxisV2;2],reference_length:f64,target_length:f64},
+    Mirror3Pt{body:BodyId,local_plane:[Vec3;3]},
     Mirror {
         body: BodyId,
         local_axis: KernelTransformAxisV2,
@@ -410,13 +432,58 @@ pub enum KernelCommandV2 {
         body: BodyId,
         new_body: BodyId,
     },
+    /// Atomic exact copies at successive nonzero world-step distances.
+    ArrayLinear {
+        body:BodyId,
+        #[serde(deserialize_with="read_array_ids")]
+        new_bodies:Vec<BodyId>,
+        #[serde(deserialize_with="super::migrate::strict_stream_v2::point")]
+        world_step:Vec3,
+    },
+    /// Bounded exact cardinal polar array; the step is signed quarter turns.
+    ArrayPolar {
+        body:BodyId,
+        #[serde(deserialize_with="read_array_ids")]
+        new_bodies:Vec<BodyId>,
+        #[serde(deserialize_with="super::migrate::strict_stream_v2::point")]
+        world_pivot:Vec3,
+        #[serde(deserialize_with="super::migrate::strict_stream_v2::point")]
+        world_axis:Vec3,
+        quarter_turn_step:i32,
+    },
+    /// Equally spaced copies on an authored exact straight rail.
+    ArrayCrv {
+        body:BodyId,
+        #[serde(deserialize_with="read_array_ids")]
+        new_bodies:Vec<BodyId>,
+        rail:EntityIdV2,
+    },
     OffsetFace {
         target: FaceTargetV2,
         signed_distance: f64,
     },
+    /// Exact internal rectangle, explicitly split as a durable owned face.
+    PartitionFaceRect {
+        target:FaceTargetV2,
+        min_uv:[f64;2],
+        max_uv:[f64;2],
+        new_face:FaceId,
+    },
+    /// Exact Split=Yes inset on an unholed rectangular planar face.
+    InsetFace {
+        target:FaceTargetV2,
+        distance:f64,
+        new_face:FaceId,
+    },
     PushPull {
         target: FaceTargetV2,
         signed_distance: f64,
+    },
+    /// Distinguish partition extrusion from support-driven extension.
+    PushPullWithMode {
+        target:FaceTargetV2,
+        signed_distance:f64,
+        mode:KernelPushPullModeV2,
     },
     MoveEdge {
         target: EdgeTargetV2,
@@ -612,6 +679,22 @@ impl<'de> Deserialize<'de> for KernelCommandV2 {
     }
 }
 
+fn read_array_ids<'de,D:serde::Deserializer<'de>>(d:D)->Result<Vec<BodyId>,D::Error>{
+    struct Ids;
+    impl<'de> serde::de::Visitor<'de> for Ids{
+        type Value=Vec<BodyId>;
+        fn expecting(&self,f:&mut std::fmt::Formatter<'_>)->std::fmt::Result{f.write_str("at most 256 explicit new body IDs")}
+        fn visit_seq<A:serde::de::SeqAccess<'de>>(self,mut a:A)->Result<Self::Value,A::Error>{
+            if a.size_hint().is_some_and(|n|n>256){return Err(serde::de::Error::custom("array ID limit"));}
+            let mut out=Vec::new();
+            while out.len()<256 {match a.next_element()?{Some(id)=>out.push(id),None=>return Ok(out)}}
+            if a.next_element::<serde::de::IgnoredAny>()?.is_some(){return Err(serde::de::Error::custom("array ID limit"));}
+            Ok(out)
+        }
+    }
+    d.deserialize_seq(Ids)
+}
+
 impl KernelCommandV2 {
     /// Whether this command directly edits the document or its history.
     /// This does not promise a change: an operation may be a no-op.
@@ -622,12 +705,12 @@ impl KernelCommandV2 {
         use KernelCommandV2::*;
         match self {
             Box { .. } | Cylinder { .. } | Sphere { .. } | Cone { .. } | Line { .. }
-            | Revolve { .. } | Sweep1 { .. } | Sweep2 { .. } | SectionSweep { .. }
+            | Revolve { .. } | Sweep1 { .. } | Sweep2 { .. } | SectionSweep { .. } | ExtrudeProfileOptions { .. } | ExtrudeProfileToBoundary { .. }
             | Polyline { .. } | Rectangle { .. } | Circle { .. } | Arc { .. } | NurbsCurve { .. }
             | ImportBrep { .. } | ImportBrepBatch { .. } | ImportStep { .. } | Import3dmDocument { .. } | CurveEdit { .. }
             | Remove { .. } | SetPlacement { .. } | Move { .. } | Rotate { .. }
-            | Scale1d { .. } | Scale2d { .. } | Scale3d { .. } | Mirror { .. }
-            | Copy { .. } | OffsetFace { .. } | PushPull { .. } | MoveEdge { .. }
+            | Scale1d { .. } | Scale2d { .. } | Scale3d { .. } | Mirror { .. } | Orient2Pt { .. } | Orient3Pt { .. } | Scale1dReference { .. } | Scale2dReference { .. } | Mirror3Pt { .. }
+            | Copy { .. } | ArrayLinear { .. } | ArrayPolar { .. } | ArrayCrv { .. } | OffsetFace { .. } | PartitionFaceRect { .. } | InsetFace { .. } | PushPull { .. } | PushPullWithMode { .. } | MoveEdge { .. }
             | Cap { .. } | Boolean { .. } | SplitSolid { .. } | CutOpening { .. } | CutPlanarWallOpening { .. }
             | SplitMixedSurfaces { .. } | SplitHeightfieldByPlane { .. }
             | FilletEdge { .. } | FilletEdgeChain { .. } | VariableFilletEdge { .. } | ChamferEdge { .. } | ChamferEdgeStar { .. }

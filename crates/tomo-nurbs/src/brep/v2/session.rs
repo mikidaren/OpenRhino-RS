@@ -75,6 +75,13 @@ mod session_shape_commands_tests;
 pub mod session_document;
 use session_document::{DocumentGraphV2, ValidatedDocumentV2};
 
+#[path="session_array_v2.rs"]
+mod session_array_v2;
+
+#[cfg(test)]
+#[path="session_direct_edit_j3_tests.rs"]
+mod session_direct_edit_j3_tests;
+
 const GEOMETRY_TOLERANCE: f64 = 1e-9;
 const MAX_IMPORT_BATCH_BODIES: usize = 4096;
 // Transport often crosses a JavaScript host. Never emit a ticket/counter
@@ -689,6 +696,19 @@ impl KernelSessionV2 {
     fn prepare(&self, command: KernelCommandV2) -> Result<Option<EntityEdit>> {
         use KernelCommandV2::*;
         match command {
+            ExtrudeProfileOptions{id,profile,direction,distance,both_sides}=>{
+                let body=super::extrude_options::extrude_direction(id,&profile,direction,distance,both_sides,GEOMETRY_TOLERANCE)?;
+                self.insert(KernelEntityV2::Body{body})
+            }
+            ExtrudeProfileToBoundary{id,profile,direction,target}=>{
+                let body=super::extrude_options::extrude_to_boundary(id,&profile,direction,self.body(&EntityIdV2::from(&target.body))?,&target.face,GEOMETRY_TOLERANCE)?;
+                self.insert(KernelEntityV2::Body{body})
+            }
+            Orient2Pt{body,source,target,normal}=>self.transform_body(body,|b|transform::orient_exact::orient_2pt_cardinal(b,source,target,normal,GEOMETRY_TOLERANCE)),
+            Orient3Pt{body,source,target}=>self.transform_body(body,|b|transform::orient_exact::orient_3pt_cardinal(b,source,target,GEOMETRY_TOLERANCE)),
+            Scale1dReference{body,local_pivot,axis,reference_length,target_length}=>self.transform_body(body,|b|transform::orient_exact::scale_1d_reference(b,local_pivot,axis.into(),reference_length,target_length,GEOMETRY_TOLERANCE)),
+            Scale2dReference{body,local_pivot,axes,reference_length,target_length}=>self.transform_body(body,|b|transform::orient_exact::scale_2d_reference(b,local_pivot,axes.map(Into::into),reference_length,target_length,GEOMETRY_TOLERANCE)),
+            Mirror3Pt{body,local_plane}=>self.transform_body(body,|b|transform::orient_exact::mirror_3pt_cardinal(b,local_plane,GEOMETRY_TOLERANCE)),
             CurveEdit { edits } => self.prepare_curve_edits(edits),
             cmd @ (Revolve { .. } | Sweep1 { .. } | Sweep2 { .. } | SectionSweep { .. }) => {
                 self.prepare_shape_command(cmd)
@@ -907,17 +927,32 @@ impl KernelSessionV2 {
                     Some(result.evolution),
                 )))
             }
+            ArrayLinear{body,new_bodies,world_step}=>self.prepare_array_linear(body,new_bodies,world_step),
+            ArrayPolar{body,new_bodies,world_pivot,world_axis,quarter_turn_step}=>self.prepare_array_polar(body,new_bodies,world_pivot,world_axis,quarter_turn_step),
+            ArrayCrv{body,new_bodies,rail}=>self.prepare_array_crv(body,new_bodies,rail),
             OffsetFace {
                 target,
                 signed_distance,
             } => self.edit_body(target.body, |b| {
                 edit::offset_face(b, &target.face, signed_distance, GEOMETRY_TOLERANCE)
             }),
+            PartitionFaceRect{target,min_uv,max_uv,new_face}=>{
+                valid_id(&new_face.0,"partition face")?;
+                self.edit_body(target.body,|b| super::fillet::planar_wall_opening::partition_rectangle(b,&target.face,min_uv,max_uv,new_face,GEOMETRY_TOLERANCE))
+            }
+            InsetFace{target,distance,new_face}=>{
+                valid_id(&new_face.0,"inset face")?;
+                self.edit_body(target.body,|b| super::fillet::planar_wall_opening::inset_rectangle(b,&target.face,distance,new_face,GEOMETRY_TOLERANCE))
+            }
             PushPull {
                 target,
                 signed_distance,
             } => self.edit_body(target.body, |b| {
                 edit::push_pull_face(b, &target.face, signed_distance, GEOMETRY_TOLERANCE)
+            }),
+            PushPullWithMode{target,signed_distance,mode}=>self.edit_body(target.body,|b|match mode{
+                super::command::KernelPushPullModeV2::Extrude=>edit::push_pull_partition_extrude(b,&target.face,signed_distance,GEOMETRY_TOLERANCE),
+                super::command::KernelPushPullModeV2::Extend=>edit::push_pull_extend(b,&target.face,signed_distance,GEOMETRY_TOLERANCE),
             }),
             MoveEdge {
                 target,

@@ -6,7 +6,8 @@ use std::f64::consts::{PI, TAU};
 use tomo_geom::{Plane, Vec3};
 
 type Uv = [f64; 2];
-#[derive(Debug, Clone, Copy)]
+#[derive(Debug, Clone, Copy, PartialEq, serde::Serialize, serde::Deserialize)]
+#[serde(tag="kind",rename_all="snake_case",deny_unknown_fields)]
 pub enum ProfileSegment {
     Line {
         start: Uv,
@@ -21,7 +22,8 @@ pub enum ProfileSegment {
         sweep_angle: f64,
     },
 }
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, PartialEq, serde::Serialize, serde::Deserialize)]
+#[serde(deny_unknown_fields)]
 pub struct PlanarProfile {
     pub frame: Plane,
     pub outer: Vec<ProfileSegment>,

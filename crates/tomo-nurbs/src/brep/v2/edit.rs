@@ -464,7 +464,20 @@ pub fn push_pull_face(
     signed_distance: f64,
     tolerance: f64,
 ) -> R<EditedBody> {
+    if let Some(result)=super::fillet::planar_wall_opening::try_push_pull_partition(body,face,signed_distance,tolerance)?{return Ok(result);}
     edit_face(body, face, signed_distance, tolerance, true, PUSH_PULL)
+}
+
+/// Explicit Extrude mode on a proved, already-owned planar partition.
+pub fn push_pull_partition_extrude(body:&BrepBodyV2,face:&FaceId,signed_distance:f64,tolerance:f64)->R<EditedBody>{
+    super::fillet::planar_wall_opening::try_push_pull_partition(body,face,signed_distance,tolerance)?
+       .ok_or_else(||unsupported(PUSH_PULL,"Extrude mode requires a certified owned rectangular partition"))
+}
+
+/// Explicit Extend mode: shift the selected support and re-intersect adjacent
+/// unchanged supports, rather than synthesizing vertical partition walls.
+pub fn push_pull_extend(body:&BrepBodyV2,face:&FaceId,signed_distance:f64,tolerance:f64)->R<EditedBody>{
+    edit_face(body,face,signed_distance,tolerance,false,"push_pull_extend")
 }
 
 /// Move an owned straight edge by a body-local translation. Translate its

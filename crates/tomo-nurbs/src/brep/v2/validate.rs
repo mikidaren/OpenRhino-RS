@@ -1547,6 +1547,8 @@ fn translated_caps(b: &BrepBodyV2, a: &Links, areas: &[f64], t: f64) -> Check<bo
 // not triangulations. Ambiguous near-coplanar intersections fail closed.
 struct Patch {
     frame: Plane,
+    exact_cardinal: bool,
+    ring_edges: Vec<BTreeSet<usize>>,
     rings: Vec<Vec<Uv>>,
     v: BTreeSet<usize>,
     e: BTreeSet<usize>,
@@ -1593,6 +1595,16 @@ fn loc(p: &Patch, world: Vec3, t: f64) -> Loc {
 }
 fn patch(b: &BrepBodyV2, a: &Links, fi: usize) -> Check<Patch> {
     let frame = checked_plane(&b.faces[fi])?;
+    let cardinal=|v:Vec3| {let q=[v.x,v.y,v.z];q.iter().filter(|x|x.abs()==1.).count()==1&&q.iter().all(|x|*x==0.||x.abs()==1.)};
+    let mut exact_cardinal=[frame.x_axis,frame.y_axis,frame.normal].into_iter().all(cardinal)&&frame.x_axis.cross(frame.y_axis)==frame.normal;
+    let mut ring_edges=vec![];
+    let uv_eq=|uv:Uv,w:Vec3| {
+        let d=w-frame.origin;let u=d.dot(frame.x_axis);let v=d.dot(frame.y_axis);
+        uv==[u,v]&&frame_p(frame,uv)==w&&[d.x,d.y,d.z].into_iter().zip([w.x,w.y,w.z]).zip([frame.origin.x,frame.origin.y,frame.origin.z]).all(|((r,x),y)|{
+            let a=x;let c=-y;let s=a+c;let vv=s-a;
+            s.is_finite()&&(a-(s-vv))+(c-vv)==0.&&r==s
+        })
+    };
     let mut v = BTreeSet::new();
     let mut e = BTreeSet::new();
     let mut rings = vec![];
@@ -1600,6 +1612,7 @@ fn patch(b: &BrepBodyV2, a: &Links, fi: usize) -> Check<Patch> {
     let mut hi = -lo;
     for &ri in &a.face_rings[fi] {
         let mut r = vec![];
+        let mut re=BTreeSet::new();
         for &ci in &a.rings[ri] {
             let j = a.directed(b, ci).0;
             let ei = a.edge_of[ci];
@@ -1609,16 +1622,26 @@ fn patch(b: &BrepBodyV2, a: &Links, fi: usize) -> Check<Patch> {
                 ));
             }
             let p = b.vertices[j].position;
+            let q=b.vertices[a.directed(b,ci).1].position;
+            let (vs,ve)=a.ends[ei];let e0=b.vertices[vs].position;let e1=b.vertices[ve].position;
+            let edge=&b.edges[ei];
+            exact_cardinal&=matches!(edge.curve,Curve3D::Line{start,end} if start==e0&&end==e1)
+                &&edge.domain.min==0.&&edge.domain.max==1.
+                &&matches!(b.coedges[ci].pcurve,PCurve2D::Line{start,end,domain} if domain.min==0.&&domain.max==1.&&uv_eq(start,p)&&uv_eq(end,q));
+            exact_cardinal&=re.insert(ei);
             r.push(uv_on(frame, p));
             v.insert(j);
             e.insert(ei);
             lo = Vec3::new(lo.x.min(p.x), lo.y.min(p.y), lo.z.min(p.z));
             hi = Vec3::new(hi.x.max(p.x), hi.y.max(p.y), hi.z.max(p.z));
         }
+        ring_edges.push(re);
         rings.push(r)
     }
     Ok(Patch {
         frame,
+        exact_cardinal,
+        ring_edges,
         rings,
         v,
         e,
@@ -1667,6 +1690,19 @@ fn pair_separated(b: &BrepBodyV2, a: &Links, left: &Patch, right: &Patch, t: f64
         return Err(intersect());
     }
     if sine * span <= 8. * t {
+        // Exact coplanar ring-filling partition: all directed trim/master
+        // incidences are exact and the outer ring is the *same owned* edge
+        // set as a hole of its neighbour. Validated simple rings and hole
+        // nesting already prove disjoint material regions.
+        let same_plane=left.frame.normal==right.frame.normal&&{
+            let n=left.frame.normal;
+            if n.x!=0.{left.frame.origin.x==right.frame.origin.x}
+            else if n.y!=0.{left.frame.origin.y==right.frame.origin.y}
+            else{left.frame.origin.z==right.frame.origin.z}
+        };
+        if left.exact_cardinal&&right.exact_cardinal&&same_plane&&[(left,right),(right,left)].into_iter().any(|(host,fill)|
+            fill.ring_edges.first().is_some_and(|outer|host.ring_edges.iter().skip(1).any(|hole|hole==outer))
+        ){return Ok(());}
         // Find a common supporting line whose two regions lie on opposite
         // sides. Accept its overlap interval only if it is the declared
         // shared edge (or vertex), not an accidental tangency.

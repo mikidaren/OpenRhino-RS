@@ -687,3 +687,8 @@ pub fn cut_planar_wall_opening(
 #[cfg(test)]
 #[path = "planar_wall_opening_tests.rs"]
 mod tests;
+
+#[path="../edit_face_partition.rs"]
+mod face_partition;
+pub use face_partition::{partition_rectangle,inset_rectangle};
+pub(in crate::brep::v2) use face_partition::try_push_pull_partition;
