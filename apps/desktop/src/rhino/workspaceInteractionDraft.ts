@@ -11,19 +11,22 @@ export function retireWorkspaceInteractionDraft(drafts:Drafts,retire:Retire){
 
 /** A browser dblclick can span a mode change even if an individual old
  * pointerup was rejected. Group edit requires two current ordinary picks. */
-export function createWorkspaceGroupClickSeries(){
+export function createWorkspaceGroupClickSeries<T = never>(){
   let owner=-1;
   let count=0;
+  let pair:readonly [T|undefined,T|undefined]=[undefined,undefined];
   return {
-    record(generation:number){
+    record(generation:number,receipt?:T){
+      pair=[owner===generation&&count?pair[1]:undefined,receipt];
       count=owner===generation?Math.min(count+1,2):1;
       owner=generation;
     },
+    receipts:()=>pair,
     consume(generation:number){
       if(owner!==generation||count!==2)return false;
       count=0;
       return true;
     },
-    retire(){count=0;},
+    retire(){count=0;pair=[undefined,undefined];},
   };
 }

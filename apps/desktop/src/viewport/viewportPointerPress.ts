@@ -5,7 +5,7 @@ import * as THREE from "three";
 import { applyPaneMouseProfile } from "./cameraController";
 import { isSubObjectPick, sketchUpSelectModifier } from "./selectionGesture";
 import { isOrbitDrag, shouldCtrlDolly, type InteractionProfile } from "./interactionProfile";
-import type { PointerFlowHost } from "./viewportPointerPorts";
+import type { NativeBlockClickV2, PointerFlowHost } from "./viewportPointerPorts";
 
 export function createPointerPress(
   host: Pick<PointerFlowHost,
@@ -17,7 +17,7 @@ export function createPointerPress(
     "packedProofScope" | "packedProofRead" | "pickCurvesRef" | "lockedRef" | "lockedCurveRef" |
     "selectionFilterRef" | "renderTokenRef" | "pickCameraKey" | "cadPilotByRenderer"
   >,
-  wrap: HTMLDivElement, groupClicks: ReturnType<typeof createWorkspaceGroupClickSeries>, cancelRefresh: () => void,
+  wrap: HTMLDivElement, groupClicks: ReturnType<typeof createWorkspaceGroupClickSeries<NativeBlockClickV2>>, cancelRefresh: () => void,
 ) {
   const {
     sessionRef, paneAtClient, activePaneRef, pickMeshAndCurveAt, pickLightOrAnnotationAt, callbacksRef, pointerOwner,
@@ -46,6 +46,22 @@ export function createPointerPress(
       const {annotationId, dotOverlay} = pickLightOrAnnotationAt(e.clientX, e.clientY, pane);
       if (annotationId && (dotOverlay || !hitId) && callbacksRef.current.onDoubleClickAnnotation(annotationId)) return;
     }
+    const exact=exactBinding.current;
+    const [first,second]=groupClicks.receipts();
+    if(first||second){
+      if(first&&second&&exact?.blockEdit&&exact.view===first.view&&first.view===second.view&&
+        first.pick.instanceId===second.pick.instanceId&&first.pick.objectId===second.pick.objectId&&
+        first.pane===pane&&second.pane===pane&&first.cameraKey===second.cameraKey&&second.cameraKey===pickCameraKey(pane)&&
+        Math.hypot(first.at[0]-e.clientX,first.at[1]-e.clientY)<5&&Math.hypot(second.at[0]-e.clientX,second.at[1]-e.clientY)<5&&
+        viewportInteractionProfile()==="rhino"&&e.target===rendererRef.current?.domElement&&
+        !e.altKey&&!e.ctrlKey&&!e.metaKey&&!e.shiftKey){
+        const current=exact.blockEdit.readLease();
+        if(current?.documentId===exact.view.documentId&&current.revision===exact.view.revision)
+          exact.blockEdit.picked(second.pick);
+      }
+      return;
+    }
+    if(viewportInteractionProfile()==="rhino"&&exact?.groupEdit?.doubleClick(exact.view))return;
     callbacksRef.current.onDoubleClickMesh?.(hitId);
   };
 

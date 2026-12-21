@@ -1,0 +1,152 @@
+import type {ExactAuthoringLeaseV2} from "./exactAuthoringV2";
+import type {KernelReadProjectionV2} from "./kernelReadProjectionV2";
+
+export type ExactDocumentGraphV2=Extract<KernelReadProjectionV2["documentGraph"],{status:"ready"}>;
+export type ExactDocumentLayerV2=ExactDocumentGraphV2["layers"][number];
+export type ExactDocumentEditV2=Readonly<{
+  kind:"initialize"|"attach"|"layer"|"properties"|"group"|"block"|"remove"|"create_material";
+  edit:unknown;
+}>;
+export type ExactDocumentEditCommandV2=Readonly<{type:"document_edit";edit:ExactDocumentEditV2}>;
+export type ExactDocumentEditResultV2=
+  | {kind:"published"|"unchanged"|"closed";revision:number}
+  | {kind:"rejected";code?:string;message?:string}
+  | {kind:"quarantined";revision:number};
+export type ExactDocumentEditHostV2={
+  view:()=>KernelReadProjectionV2|undefined;
+  owner:()=>{execute:(lease:ExactAuthoringLeaseV2,command:ExactDocumentEditCommandV2)=>Promise<ExactDocumentEditResultV2>}|undefined;
+  session?:()=>object;
+  mint?:()=>string;
+};
+const fold=(value:string)=>value.trim().toLowerCase();
+const uuid=/^[a-f0-9]{8}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{12}$/;
+const refuse=(message:string):ExactDocumentEditResultV2=>({kind:"rejected",message});
+type Context=Readonly<{graph:ExactDocumentGraphV2;objectIds:readonly string[]}>;
+
+// DocumentEdit.Initialize establishes the canonical metre graph. Attach and
+// Layer are separate native history entries, not simulated as a JS rollback.
+const newLayer=(id:string,name:string):ExactDocumentLayerV2=>({
+  id,name,parent:null,material:null,color:[187,199,218,0],plot_color:[0,0,0,0],
+  plot_weight_mm:0,visible:true,locked:false,expanded:true,
+});
+export function planExactDocumentEditV2(view:KernelReadProjectionV2,selected:readonly string[],
+    requestedNames:readonly string[]=[],mint:()=>string=()=>crypto.randomUUID()): (Context&{setup:readonly ExactDocumentEditV2[]})|undefined {
+  const old=view.documentGraph;
+  if(old?.status==="unavailable"||selected.length>256||requestedNames.length>32||new Set(selected).size!==selected.length)return;
+  const setup:ExactDocumentEditV2[]=[];
+  const taken=new Set(old?.status==="ready"
+    ?[...old.layers,...old.materials,...old.groups,...old.definitions,...old.instances,...old.objects].map(r=>r.id):[]);
+  const nextId=()=>{
+    const value=mint();
+    if(!uuid.test(value)||value==="00000000-0000-0000-0000-000000000000"||taken.has(value))throw Error("Invalid document row identity.");
+    taken.add(value);
+    return value;
+  };
+  try{
+    let graph:ExactDocumentGraphV2;
+    if(old?.status==="ready")graph=old;
+    else{
+      const layer=newLayer(nextId(),"Default");
+      graph={status:"ready",unitSystem:4,metresPerUnit:1,sourceOmissions:[],layers:[layer],
+        materials:[],groups:[],definitions:[],objects:[],instances:[],definitionViews:[]};
+      setup.push({kind:"initialize",edit:layer});
+    }
+    const defaultLayer=graph.layers.find(l=>fold(l.name)==="default")??graph.layers.find(l=>l.parent===null&&l.visible&&!l.locked);
+    const wanted=new Map<string,string>();
+    for(const raw of requestedNames){
+      const name=raw.trim();
+      if(!name||name.length>128||/[\u0000-\u001f\u007f]/.test(name))return;
+      if(!graph.layers.some(l=>l.id===name||fold(l.name)===fold(name)))wanted.set(fold(name),name);
+    }
+    if(wanted.size){
+      const additional=[...wanted.values()].map(name=>newLayer(nextId(),name));
+      graph={...graph,layers:[...graph.layers,...additional]};
+      setup.push({kind:"layer",edit:additional.map(layer=>({kind:"create",layer}))});
+    }
+    const available=new Set([...view.caches.map(c=>c.bodyId),...(view.curveCaches??[]).map(c=>c.entityId)]);
+    const rowsByEntity=new Map(graph.objects.filter(x=>x.owner.kind==="model").map(x=>[x.entityId,x]));
+    const roots=new Set(graph.instances.filter(x=>x.owner.kind==="model").map(x=>x.id));
+    const added:ExactDocumentGraphV2["objects"][number][]=[];
+    const objectIds:string[]=[];
+    for(const entityId of selected){
+      const existing=rowsByEntity.get(entityId);
+      if(existing){objectIds.push(existing.id);continue;}
+      if(roots.has(entityId)){objectIds.push(entityId);continue;}
+      if(!available.has(entityId)||!defaultLayer||!defaultLayer.visible||defaultLayer.locked)return;
+      const row={id:nextId(),name:"",owner:{kind:"model" as const},mode:"normal" as const,layer:defaultLayer.id,
+        material:null,material_source:"layer" as const,entityId};
+      added.push(row);
+      objectIds.push(row.id);
+    }
+    if(added.length){
+      graph={...graph,objects:[...graph.objects,...added]};
+      setup.push({kind:"attach",edit:added.map(({entityId,...r})=>({...r,geometry:{kind:"session_entity",id:entityId}}))});
+    }
+    return {setup,graph,objectIds};
+  }catch{return;}
+}
+
+export async function runExactDocumentEditV2(
+  host:ExactDocumentEditHostV2,start:KernelReadProjectionV2,selected:readonly string[],requestedNames:readonly string[],
+  prepare:(context:Context)=>{edit:ExactDocumentEditV2}|{error:string},
+):Promise<ExactDocumentEditResultV2> {
+  const owner=host.owner(),session=host.session?.();
+  const live=()=>host.owner()===owner&&host.session?.()===session;
+  if(!owner||host.view()!==start)return refuse("The exact document or selection is no longer current.");
+  const plan=planExactDocumentEditV2(start,selected,requestedNames,host.mint);
+  if(!plan)return refuse("The exact document graph or selected objects are not writable.");
+  const prepared=prepare(plan);
+  if("error" in prepared)return refuse(prepared.error);
+  let view=start;
+  for(const edit of plan.setup){
+    if(!live()||host.view()!==view)return refuse("The exact document changed during setup.");
+    const result=await owner.execute({documentId:view.documentId,revision:view.revision},{type:"document_edit",edit});
+    if(result.kind!=="published")return result;
+    const after=host.view();
+    if(!live()||after?.documentId!==start.documentId||after.revision!==result.revision||after.documentGraph?.status!=="ready")
+      return refuse("The exact document changed during setup. No requested edit was sent.");
+    view=after;
+  }
+  if(!live()||host.view()!==view)return refuse("The exact document changed before the edit.");
+  if(plan.setup.length){
+    const actual=view.documentGraph;
+    if(actual?.status!=="ready"||actual.layers.length!==plan.graph.layers.length||
+        plan.graph.layers.some(expected=>!actual.layers.some(r=>r.id===expected.id&&r.name===expected.name))||
+        plan.graph.objects.some(expected=>!actual.objects.some(r=>r.id===expected.id&&r.entityId===expected.entityId&&r.layer===expected.layer)))
+      return refuse("Rust did not publish the planned document attachments. No requested edit was sent.");
+  }
+  return owner.execute({documentId:view.documentId,revision:view.revision},{type:"document_edit",edit:prepared.edit});
+}
+
+export type ExactLayerPanelActionV2=
+  | {kind:"add";name:string;color:readonly [number,number,number]}
+  | {kind:"visibility"|"lock";name:string;value:boolean}
+  | {kind:"show_all"|"unlock_all"};
+export function applyExactLayerPanelActionV2(host:ExactDocumentEditHostV2,action:ExactLayerPanelActionV2,
+    log:(kind:"info"|"result"|"error",message:string)=>void, selectCurrent?:(name:string)=>void):boolean {
+  const view=host.view();
+  if(!view||!host.owner())return false;
+  const available="name" in action&&action.kind!=="add"?[action.name]:[];
+  void runExactDocumentEditV2(host,view,[],available,({graph})=>{
+    if(action.kind==="add"){
+      if(graph.layers.some(l=>fold(l.name)===fold(action.name)))return {error:"This layer already exists."};
+      const name=action.name.trim();
+      if(!name||name.length>128||/[\u0000-\u001f\u007f]/.test(name))return {error:"Invalid layer name."};
+      const layer={...newLayer((host.mint??(()=>crypto.randomUUID()))(),name),color:[...action.color,0]};
+      return {edit:{kind:"layer",edit:[{kind:"create",layer}]}};
+    }
+    const match="name" in action?graph.layers.filter(l=>fold(l.name)===fold(action.name)):graph.layers;
+    if("name" in action&&match.length!==1)return {error:"The layer name is ambiguous or missing."};
+    const visible=action.kind==="visibility"||action.kind==="show_all";
+    const value="value" in action?action.value:visible;
+    const edits=match.filter(l=>visible?l.visible!==value:l.locked!==value).map(({id})=>
+      visible?{kind:"set_visibility",id,visible:value}:{kind:"set_locked",id,locked:value});
+    return edits.length?{edit:{kind:"layer",edit:edits}}:{error:"Layer state is already set."};
+  }).then(result=>{
+    if(result.kind==="published"||result.kind==="unchanged"){
+      if(action.kind==="add"&&host.view()?.documentId===view.documentId)selectCurrent?.(action.name);
+      log("result","Updated the exact document layer.");
+    }else log("error","Layer: "+(result.kind==="rejected"?(result.message??result.code):"native edit not confirmed."));
+  });
+  return true;
+}

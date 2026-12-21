@@ -1,6 +1,6 @@
 import type { createViewportPointResolver } from "./viewportPointResolver";
 import type { FaceDragState } from "./gumballGesturePorts";
-import type { KernelReadDisplay, KernelViewportBinding, KernelViewportV2Binding } from "./kernelReadDisplay";
+import type { ExactNativeBlockPickV2,KernelReadDisplay, KernelViewportBinding, KernelViewportV2Binding } from "./kernelReadDisplay";
 import type { Pt } from "../core/geometry/math";
 import type { WorldAxis, SketchAxisLock } from "./sketchAxis";
 import type { PencilReferenceEdge } from "./sketchPencilReference";
@@ -31,6 +31,9 @@ import type { createViewportSmartTrack } from "./viewportSmartTrack";
 import type { SelectionFilterState } from "../components/SelectionFilterBar";
 import type { Viewport3DProps } from "../components/Viewport3D";
 import type { Dispatch, SetStateAction } from "react";
+
+export type NativeBlockClickV2=Readonly<{view:KernelViewportV2Binding["view"]; pane:CameraPreset; cameraKey:string;
+  at:readonly [number,number]; pick:ExactNativeBlockPickV2}>;
 
 export interface DownInfo {
   kernelViewAtDown?:KernelViewportBinding["view"];

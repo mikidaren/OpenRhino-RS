@@ -2,6 +2,7 @@ import * as THREE from "three";
 import { OrbitControls } from "three/examples/jsm/controls/OrbitControls.js";
 import { afterEach, expect, it, vi } from "vitest";
 import { createExactInteractionSelectionV2 } from "../app/exactInteractionSelectionV2";
+import { createExactGroupInteractionV2, exactWholeSelectionEntityIdsV2 } from "../app/exactGroupEditV2";
 import { bindKernelViewportV2 } from "../app/kernelViewportV2";
 import { projectKernelReadReplyV2 } from "../app/kernelReadProjectionV2";
 import { setViewportInteractionProfile, viewportInteractionProfile } from "../rhino/interactionPreference";
@@ -385,4 +386,71 @@ it("uses Rhino Shift/Ctrl click and marquee to add/remove real exact curves and 
   expect(picked).toHaveBeenCalledWith(expect.objectContaining({bodyId:"sheet",kind:"face"}),"subObject",true);
   expect(picks.get()).toBe(before);
   expect(f.onExactMarquee).toHaveBeenCalledTimes(calls);
+});
+
+it("uses two real native clicks to enter group edit, selects a leaf, then exits on empty double click",()=>{
+  const f=fixture(), first=exactLine(f);
+  const curve=first.view.curveCaches![0]!;
+  const view={...first.view,curveCaches:[curve,{...curve,entityId:"another",positions:[[0,.35,0],[.5,.35,0]] as const}],
+    documentGraph:{status:"ready" as const,unitSystem:4,metresPerUnit:1,sourceOmissions:[],
+      layers:[{id:"l",name:"Default",parent:null,material:null,color:[140,140,140,0] as const,plot_color:[0,0,0,0] as const,
+        plot_weight_mm:0,visible:true,locked:false,expanded:true}],
+      materials:[],definitions:[],instances:[],definitionViews:[],groups:[{id:"g",name:"Exact group",members:["1","2"]}],
+      objects:[curve.entityId,"another"].map((entityId,i)=>({id:String(i+1),entityId,name:"",owner:{kind:"model" as const},
+        layer:"l",mode:"normal" as const,material:null,material_source:"layer" as const})),
+    }};
+  const selection=createExactInteractionSelectionV2(), mode=createExactGroupInteractionV2();
+  const doubleClick=vi.fn(()=>{
+    const action=mode.doubleClick(view,exactWholeSelectionEntityIdsV2(selection.get(),view));
+    if(action)selection.clear();
+    return !!action;
+  });
+  f.callbacks.onSelectMeshes.mockImplementation(()=>selection.clear());
+  f.exactBinding.current={...bindKernelViewportV2(view,first.readLease),picked:vi.fn(),
+    groupEdit:{current:mode.current,doubleClick},
+    curve:{readLease:first.readLease,picked:(pick,_point,group)=>{
+      if(group)selection.marquee(view,group,"replace");
+      else selection.curve(view,pick);
+    }}};
+  f.display.sync(undefined,view);
+  const click=(input:Partial<PointerEvent>={})=>{f.event("pointerdown",input);f.event("pointerup",input);};
+  click();
+  expect(selection.get().group?.curves.map(p=>p.entityId)).toEqual([curve.entityId,"another"]);
+  click();
+  f.event("dblclick");
+  expect(doubleClick).toHaveBeenCalledOnce();
+  expect(mode.current(view)).toBe("g");
+  click();
+  expect(selection.get().curve?.entityId).toBe(curve.entityId);
+  const blank={clientX:870,clientY:770};
+  click(blank);click(blank);f.event("dblclick",blank);
+  expect(doubleClick).toHaveBeenCalledTimes(2);
+  expect(mode.current(view)).toBeUndefined();
+  expect(f.callbacks.onDoubleClickMesh).not.toHaveBeenCalled();
+});
+
+it("opens native BlockEdit from two current physical occurrence hits, not stale camera clicks",()=>{
+  const f=fixture(), line=exactLine(f);
+  const cache=line.view.curveCaches![0]!, matrix=[[1,0,0,0],[0,1,0,0],[0,0,1,0],[0,0,0,1]] as const;
+  const view={...line.view,curveCaches:[],documentGraph:{status:"ready" as const,unitSystem:4,metresPerUnit:1,
+    sourceOmissions:[],groups:[],materials:[],layers:[{id:"layer",name:"Default",parent:null,material:null,
+      color:[140,140,140,0] as const,plot_color:[0,0,0,0] as const,plot_weight_mm:0,visible:true,locked:false,expanded:true}],
+    definitions:[{id:"def",name:"Column",description:"",url:"",url_tag:"",units:4,metres_per_unit:1,custom_unit_name:"",members:["member"]}],
+    objects:[{id:"member",entityId:cache.entityId,name:"Line",owner:{kind:"definition" as const,id:"def"},
+      mode:"definition_member" as const,layer:"layer",material:null,material_source:"layer" as const}],
+    instances:[{id:"copy",name:"Column 2",owner:{kind:"model" as const},mode:"normal" as const,layer:"layer",
+      material:null,material_source:"layer" as const,definition:"def",native_transform:matrix,metre_transform:matrix}],
+    definitionViews:[{objectId:"member",cache}],
+  }};
+  const picked=vi.fn(()=>true);
+  f.exactBinding.current={...bindKernelViewportV2(view,line.readLease),picked:vi.fn(),blockEdit:{readLease:line.readLease,picked}};
+  f.display.sync(undefined,view);
+  const click=()=>{f.event("pointerdown");f.event("pointerup");};
+  click();f.event("dblclick");expect(picked).not.toHaveBeenCalled();
+  click();f.host.pickCameraKey.mockReturnValue("new camera");
+  f.event("dblclick");expect(picked).not.toHaveBeenCalled();
+  click();click();f.event("dblclick");
+  expect(picked).toHaveBeenCalledOnce();
+  expect(picked).toHaveBeenCalledWith({instanceId:"copy",objectId:"member"});
+  expect(f.callbacks.onDoubleClickMesh).not.toHaveBeenCalled();
 });

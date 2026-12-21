@@ -12,17 +12,21 @@ import {useExactLineAppToolV2, type ExactLineToolPortsV2} from "./exactLineAppTo
 import {useExactMoveAppToolV2} from "./exactMoveAppToolV2";
 import {useExactAngleAppToolV2} from "./exactAngleAppToolV2";
 import {uid} from "./sceneHelpers";
+import {resolveExactBatchSelectionV2} from "./exactBatchTargetsV2";
+import {useExactOrganizationV2} from "./exactOrganizationV2";
 
 type Workbench = ReturnType<typeof useExactWorkbenchV2>;
 type ArmPrimitive = Parameters<typeof runExactAppPrimitiveV2>[0]["arm"];
 type Ports = Pick<Workbench, "exactV2" | "viewV2" | "exactPicks" | "primitiveGate"> & {
-  documentStore: Pick<DocumentStore<unknown>, "session" | "revision" | "subscribe">;
+  documentStore: Pick<DocumentStore<unknown>, "session" | "revision" | "subscribe" | "getKernelReadProjectionV2">;
   exactEligible(): boolean;
   log: ExactLineToolPortsV2["report"];
   units: MeasurementUnit;
   zh: boolean;
   readUnits(): MeasurementUnit;
   readPlane(): CPlaneState;
+  readLayer(): string;
+  layerExists(name:string):boolean;
   readSession(): InteractiveSessionState | null;
   setSession(next: InteractiveSessionState | null): void;
   isPerspective(): boolean;
@@ -151,5 +155,14 @@ export function useExactPointToolsV2(ports: Ports) {
         ? result.measurement.degrees : undefined;
     },
   });
-  return {exactContour, runExactPrimitiveV2, exactMove, exactLine, exactAngle, lineLayerReady};
+  const exactOrganization=useExactOrganizationV2({
+    view:()=>ports.documentStore.getKernelReadProjectionV2(),owner:()=>ports.exactV2.active()?.controller,
+    session:()=>ports.documentStore.session,
+    selection:()=>resolveExactBatchSelectionV2(ports.exactPicks.get(),ports.viewV2)?.targets.map(t=>t.id),
+    hasSubSelection:()=>{const s=ports.exactPicks.get();return s.body?.intent==="subObject"||!!s.subObjects?.length;},
+    sessionState:ports.readSession,present:ports.setSession,clear:ports.exactPicks.clear,
+    report:ports.log,readLayer:ports.readLayer,layerExists:ports.layerExists,readPlane:ports.readPlane,
+    readUnits:ports.readUnits,pickAllowed:()=>ports.isPerspective()&&!ports.isGrouped()&&!ports.exactEditSubmitting(),
+  });
+  return {exactContour, runExactPrimitiveV2, exactMove, exactLine, exactAngle, lineLayerReady, exactOrganization};
 }

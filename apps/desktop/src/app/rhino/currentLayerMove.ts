@@ -13,7 +13,7 @@ type Plan = {ok:false; reason:"selection"|"target"|"blocked"} | {ok:true; count:
 
 /** Parse the raw argument, not the catalog's implicit Layer=Default.
  * Multi-word destinations require quotes; never consume only their first word. */
-export function namedLayerTarget(raw:string, layers:readonly LayerState[]) {
+export function namedLayerTarget(raw:string, layers:readonly Pick<LayerState,"name">[]) {
   const match = /^(?:(?:Layer|LayerName|Name|Target|To|NewLayer)\s*=\s*)?(?:"([^"]+)"|'([^']+)'|([^\s"'=]+))$/i.exec(raw.trim());
   const name = (match?.[1] ?? match?.[2] ?? match?.[3] ?? "").trim();
   if (!name || /[\r\n\t]/.test(name)) return;

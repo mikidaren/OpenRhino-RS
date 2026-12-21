@@ -52,13 +52,17 @@ function candidates(name:ProtectedObjectCommand,source:Source,marker:object){
   return {meshes,curves};
 }
 
-export function startProtectedObjectPick(name:ProtectedObjectCommand,ports:Ports){
+export type ProtectedSelectionSessionPorts=Pick<Ports,"current"|"session"|"present"|"report">;
+type ProtectedCandidates=Pick<ProtectedObjectPreview,"marker"|"meshes"|"curves">;
+/** Shared restricted pointer/preview lease. The ordinary and exact hosts
+ * own their own authoring paths; a preview receipt is never an edit payload. */
+export function startProtectedSelection(name:ProtectedObjectCommand,eligible:ProtectedCandidates,ports:ProtectedSelectionSessionPorts,
+    apply:(chosen:readonly ProtectedObjectReceipt[],close:()=>void)=>void){
   if(!ports.current()||ports.session()){ports.report("info",name+": finish the active command first. No state changed.");return;}
-  const marker={}, source=ports.read(), eligible=candidates(name,source,marker);
-  if(!eligible||!eligible.meshes.length&&!eligible.curves.length){
+  if(!eligible.meshes.length&&!eligible.curves.length){
     ports.report("info",name+": no eligible independent objects within this viewport selection scope.");return;
   }
-  const candidatesSet=new Set<unknown>([...eligible.meshes,...eligible.curves]);
+  const {marker}=eligible, candidatesSet=new Set<unknown>([...eligible.meshes,...eligible.curves]);
   const picks=new Set<ProtectedObjectReceipt>();
   const meshes=eligible.meshes.map(r=>r.source as TriMeshData);
   const curves=eligible.curves.map(r=>r.source as CurveData);
@@ -66,7 +70,7 @@ export function startProtectedObjectPick(name:ProtectedObjectCommand,ports:Ports
     const prompt=name+": click "+(name==="ShowSelected"?"hidden":"locked")+
       " objects; Shift adds, Ctrl removes. Enter confirms, Esc cancels. Selected: "+picks.size+".";
     const selected=new Set(picks);
-    const preview:InteractivePreview={meshes,curves,markers:[],guideLines:[],protectedObjects:{marker,...eligible!,selected}};
+    const preview:InteractivePreview={meshes,curves,markers:[],guideLines:[],protectedObjects:{...eligible,selected}};
     const current=()=>ports.current()&&ports.session()===mode;
     const mode:InteractiveSessionState={commandName:name,prompt,stepIndex:0,pickedPoints:[],options:{},selectedTargetIds:[],
       canFinishWithEnter:true,pickConstraint:{kind:"cplane"},protectedObjectPick:{
@@ -84,24 +88,32 @@ export function startProtectedObjectPick(name:ProtectedObjectCommand,ports:Ports
         finish(){
           if(!current())return;
           if(!picks.size){ports.report("info",name+": select at least one eligible object.");return;}
-          const latest=ports.read(), live=candidates(name,latest,marker);
-          const chosen=[...picks];
-          if(!live||chosen.some(r=>!live[r.kind==="mesh"?"meshes":"curves"].some(x=>x.source===r.source&&x.id===r.id))){
-            ports.present(null);ports.report("info",name+": selection expired. No state changed.");return;
-          }
-          const meshIds=new Set(chosen.filter(item=>item.kind==="mesh").map(item=>item.id));
-          const curveIds=new Set(chosen.filter(item=>item.kind==="curve").map(item=>item.id));
-          const hide=name==="ShowSelected";
-          const patch=hide?{hiddenMeshIds:latest.hiddenMeshIds.filter(id=>!meshIds.has(id)),
-            hiddenCurveIds:latest.hiddenCurveIds.filter(id=>!curveIds.has(id))}
-            :{lockedMeshIds:latest.lockedMeshIds.filter(id=>!meshIds.has(id)),
-              lockedCurveIds:latest.lockedCurveIds.filter(id=>!curveIds.has(id))};
-          if(!ports.commit(patch))return;
-          ports.present(null);
-          ports.report("result",name+": "+chosen.length+" object(s) "+(hide?"shown":"unlocked")+".");
+          apply([...picks],()=>{if(ports.session()===mode)ports.present(null);});
         },
       }};
     ports.present(mode);
   }
   present();
+}
+
+export function startProtectedObjectPick(name:ProtectedObjectCommand,ports:Ports){
+  if(!ports.current()||ports.session()){ports.report("info",name+": finish the active command first. No state changed.");return;}
+  const marker={},source=ports.read(),eligible=candidates(name,source,marker);
+  if(!eligible){ports.report("info",name+": no eligible independent objects within this viewport selection scope.");return;}
+  startProtectedSelection(name,{marker,...eligible},ports,(chosen,close)=>{
+    const latest=ports.read(),live=candidates(name,latest,marker);
+    if(!live||chosen.some(r=>!live[r.kind==="mesh"?"meshes":"curves"].some(x=>x.source===r.source&&x.id===r.id))){
+      close();ports.report("info",name+": selection expired. No state changed.");return;
+    }
+    const meshIds=new Set(chosen.filter(item=>item.kind==="mesh").map(item=>item.id));
+    const curveIds=new Set(chosen.filter(item=>item.kind==="curve").map(item=>item.id));
+    const hide=name==="ShowSelected";
+    const patch=hide?{hiddenMeshIds:latest.hiddenMeshIds.filter(id=>!meshIds.has(id)),
+      hiddenCurveIds:latest.hiddenCurveIds.filter(id=>!curveIds.has(id))}
+      :{lockedMeshIds:latest.lockedMeshIds.filter(id=>!meshIds.has(id)),
+        lockedCurveIds:latest.lockedCurveIds.filter(id=>!curveIds.has(id))};
+    if(!ports.commit(patch))return;
+    close();
+    ports.report("result",name+": "+chosen.length+" object(s) "+(hide?"shown":"unlocked")+".");
+  });
 }
