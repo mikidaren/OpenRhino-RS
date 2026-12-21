@@ -9,6 +9,7 @@ use std::{
 use tomo_geom::{Plane, Vec3};
 
 type EditResult<T> = Result<T, BrepV2Error>;
+pub mod orient_exact;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum TransformAxis {

@@ -18,6 +18,7 @@ mod tests;
 pub mod primitives;
 pub mod section_sweep;
 pub mod sweep_extrude;
+pub mod extrude_options;
 pub mod validate;
 
 pub mod measure;
