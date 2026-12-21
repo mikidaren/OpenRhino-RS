@@ -1010,6 +1010,14 @@ fn rational_roof_integrals(
 /// reports a roof surface area. Ordinary primitives retain their analytic
 /// mass-property path.
 pub fn volume_centroid(b: &BrepBodyV2, tolerance: f64) -> Result<SolidMoments, BrepV2Error> {
+    if super::boolean::level_graph_cone::candidate(b) {
+        super::validate::validate(b,tolerance)?;
+        return super::boolean::level_graph_cone::certificate(b,tolerance)?.moments(b);
+    }
+    if super::boolean::level_graph_cylinder::candidate(b) {
+        super::validate::validate(b,tolerance)?;
+        return super::boolean::level_graph_cylinder::certificate(b,tolerance)?.moments(b);
+    }
     if super::boolean::height_partition::candidate(b) {
         super::validate::validate(b, tolerance)?;
         return super::boolean::height_partition::certificate(b,tolerance)?.moments(b);

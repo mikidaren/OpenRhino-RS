@@ -439,3 +439,279 @@ fn charted_height_partition_exchange_when_prism_extends_outside_roof_footprint()
         }
     }
 }
+
+#[test]
+fn charted_level_circle_cylinder_native_crossing_exchange() {
+    use crate::brep::v2::{
+        boolean::ops::{boolean_op, BooleanOpV2},
+        measure::volume_centroid,
+        primitives::create_cylinder,
+        sweep_extrude::create_heightfield_solid,
+    };
+    // Exact degree-elevated controls for nonradial positive roof:
+    // f=4+9*u(1-u)*v(1-v)*(7/16-u(1-u)-v(1-v)).
+    let a = [0, 3, 4, 3, 0];
+    let z = [0, 0, 2, 0, 0];
+    let cp = (0..5)
+        .flat_map(|i| {
+            (0..5).map(move |j| {
+                let n = 7 * a[i] * a[j] - 16 * (z[i] * a[j] + a[i] * z[j]);
+                crate::ControlPoint::new(
+                    Vec3::new(2. * i as f64, 2. * j as f64, 4. + f64::from(n) / 256.),
+                    1.,
+                )
+            })
+        })
+        .collect();
+    let k = vec![0., 0., 0., 0., 0., 1., 1., 1., 1., 1.];
+    let surface = crate::NurbsSurface::new(4, 4, k.clone(), k, 5, 5, cp).unwrap();
+    let stock = create_heightfield_solid(
+        BodyId("g1-level-stock".into()),
+        Plane::xy(),
+        8.,
+        8.,
+        &surface,
+        1e-9,
+    )
+    .unwrap();
+    let tool = create_cylinder(
+        BodyId("g1-level-cutter".into()),
+        RigidPlacement::try_from(Plane {
+            origin: Vec3::new(4., 4., 0.),
+            ..Plane::xy()
+        })
+        .unwrap(),
+        2.,
+        6.,
+    )
+    .unwrap();
+    let vi = 522173. * std::f64::consts::PI / 32768.;
+    let vs = 1283. / 5.;
+    for (name, op, expected) in [
+        ("intersection", BooleanOpV2::Intersection, vi),
+        ("difference", BooleanOpV2::Difference, vs - vi),
+        (
+            "union",
+            BooleanOpV2::Union,
+            vs - vi + 24. * std::f64::consts::PI,
+        ),
+    ] {
+        let result = boolean_op(&stock, &tool, op, 1e-9).unwrap();
+        assert_eq!(result.bodies.len(), 1);
+        let body = &result.bodies[0];
+        assert!(level_graph_hint(body));
+        assert!((volume_centroid(body, 1e-9).unwrap().volume - expected).abs() < 1e-9);
+        for (schema, suffix) in [(StepSchema::Ap214, "214"), (StepSchema::Ap242, "242")] {
+            let output = write_step(body, schema).unwrap();
+            assert_eq!(read_step(&output).unwrap(), *body);
+            assert_eq!(output.matches("CYLINDRICAL_SURFACE(").count(), 1);
+            assert_eq!(output.matches("B_SPLINE_SURFACE_WITH_KNOTS(").count(), 1);
+            assert_eq!(output.matches("PCURVE(").count(), body.coedges.len());
+            assert_eq!(output.matches("SEAM_CURVE(").count(), 1);
+            assert!(!output.contains("FACETED_BREP") && !output.contains("TRIANGULATED_"));
+            if let Some(dir) = std::env::var_os("TOMO_G1_LEVEL_CYLINDER_STEP_WITNESSES") {
+                std::fs::write(
+                    std::path::Path::new(&dir).join(format!("level-cylinder-{name}-{suffix}.step")),
+                    output.as_bytes(),
+                )
+                .unwrap();
+            }
+            let data = parse(&output).unwrap();
+            // Move only the actual dimensionless roof circle radius:
+            // support, spatial master, labels, graph remain unchanged.
+            let graph_pc = data
+                .0
+                .values()
+                .find(|r| {
+                    r.is("PCURVE")
+                        && data
+                            .get(r.args("PCURVE", 3).unwrap()[1].id().unwrap())
+                            .is_ok_and(|t| spline_item(t, "B_SPLINE_SURFACE_WITH_KNOTS"))
+                        && data
+                            .get(
+                                parametric_item(
+                                    &data,
+                                    r.args("PCURVE", 3).unwrap()[2].id().unwrap(),
+                                )
+                                .unwrap(),
+                            )
+                            .is_ok_and(|t| t.is("CIRCLE"))
+                })
+                .unwrap();
+            let ci = parametric_item(&data, graph_pc.args("PCURVE", 3).unwrap()[2].id().unwrap())
+                .unwrap();
+            let actual = data.args(ci, "CIRCLE", 3).unwrap();
+            let row = format!(
+                "#{ci}=CIRCLE('',#{},{});",
+                actual[1].id().unwrap(),
+                real(actual[2].real().unwrap())
+            );
+            let changed = format!(
+                "#{ci}=CIRCLE('',#{},{});",
+                actual[1].id().unwrap(),
+                real(actual[2].real().unwrap() + 0.125)
+            );
+            let corrupted = output.replace(&row, &changed);
+            assert_ne!(corrupted, output);
+            assert!(
+                read_step(&corrupted).is_err(),
+                "wrong actual graph chart radius"
+            );
+        }
+    }
+}
+
+#[test]
+fn charted_level_circle_cone_native_crossing_exchange() {
+    use crate::brep::v2::{
+        boolean::ops::{boolean_op, BooleanOpV2},
+        measure::volume_centroid,
+        primitives::create_cone,
+        sweep_extrude::create_heightfield_solid,
+    };
+    let zs = [
+        [8., 8., 8., 8., 8.],
+        [8., 8471. / 1024., 2045. / 256., 8471. / 1024., 8.],
+        [8., 2045. / 256., 479. / 64., 2045. / 256., 8.],
+        [8., 8471. / 1024., 2045. / 256., 8471. / 1024., 8.],
+        [8., 8., 8., 8., 8.],
+    ];
+    let cp = (0..5)
+        .flat_map(|i| {
+            (0..5).map(move |j| {
+                crate::ControlPoint::new(Vec3::new(2. * i as f64, 2. * j as f64, zs[i][j]), 1.)
+            })
+        })
+        .collect();
+    let k = vec![0., 0., 0., 0., 0., 1., 1., 1., 1., 1.];
+    let surface = crate::NurbsSurface::new(4, 4, k.clone(), k, 5, 5, cp).unwrap();
+    let stock = create_heightfield_solid(
+        BodyId("g1-cone-stock".into()),
+        Plane::xy(),
+        8.,
+        8.,
+        &surface,
+        1e-9,
+    )
+    .unwrap();
+    let tool = create_cone(
+        BodyId("g1-cone-tool".into()),
+        RigidPlacement::try_from(Plane {
+            origin: Vec3::new(4., 4., 0.),
+            ..Plane::xy()
+        })
+        .unwrap(),
+        3.,
+        12.,
+    )
+    .unwrap();
+    let pi = std::f64::consts::PI;
+    let vi = 872306935. / 25165824. * pi;
+    let vs = 10267. / 20.;
+    for (name, op, expected, nfaces, ncircles) in [
+        ("intersection", BooleanOpV2::Intersection, vi, 3, 2),
+        ("difference", BooleanOpV2::Difference, vs - vi, 7, 2),
+        ("union", BooleanOpV2::Union, vs - vi + 36. * pi, 7, 1),
+    ] {
+        let result = boolean_op(&stock, &tool, op, 1e-9).unwrap();
+        assert_eq!(result.bodies.len(), 1);
+        let body = &result.bodies[0];
+        assert!(level_graph_hint(body));
+        assert_eq!(body.faces.len(), nfaces);
+        assert_eq!(
+            body.edges
+                .iter()
+                .filter(|e| matches!(e.curve, Curve3D::Circle { .. }))
+                .count(),
+            ncircles
+        );
+        assert!((volume_centroid(body, 1e-9).unwrap().volume - expected).abs() < 1e-9);
+        for (schema, suffix) in [(StepSchema::Ap214, "214"), (StepSchema::Ap242, "242")] {
+            let output = write_step(body, schema).unwrap();
+            let reopened = read_step(&output).unwrap();
+            assert_eq!(reopened, *body);
+            assert_eq!(write_step(&reopened, schema).unwrap(), output);
+            assert_eq!(output.matches("CONICAL_SURFACE(").count(), 1);
+            assert_eq!(output.matches("B_SPLINE_SURFACE_WITH_KNOTS(").count(), 1);
+            assert_eq!(output.matches("PCURVE(").count(), body.coedges.len());
+            assert_eq!(output.matches("SEAM_CURVE(").count(), 1);
+            assert!(!output.contains("FACETED_BREP") && !output.contains("TRIANGULATED_"));
+            let data = parse(&output).unwrap();
+            let (&cid, cone) = data
+                .0
+                .iter()
+                .find(|(_, v)| v.is("CONICAL_SURFACE"))
+                .unwrap();
+            let a = cone.args("CONICAL_SURFACE", 4).unwrap();
+            let angle = a[3].real().unwrap();
+            let actual = format!(
+                "#{cid}=CONICAL_SURFACE('',#{},{},{});",
+                a[1].id().unwrap(),
+                real(a[2].real().unwrap()),
+                real(angle)
+            );
+            let changed = format!(
+                "#{cid}=CONICAL_SURFACE('',#{},{},{});",
+                a[1].id().unwrap(),
+                real(a[2].real().unwrap()),
+                real(angle.next_up())
+            );
+            let corrupted = output.replace(&actual, &changed);
+            assert_ne!(corrupted, output);
+            assert!(read_step(&corrupted).is_err(), "drifted cone angle");
+            let roof = data
+                .0
+                .iter()
+                .find(|(_, v)| spline_item(v, "B_SPLINE_SURFACE_WITH_KNOTS"))
+                .unwrap()
+                .0;
+            let graph_pc = data
+                .0
+                .values()
+                .find(|v| {
+                    v.is("PCURVE")
+                        && v.args("PCURVE", 3).unwrap()[1].id().unwrap() == *roof
+                        && data
+                            .get(
+                                parametric_item(
+                                    &data,
+                                    v.args("PCURVE", 3).unwrap()[2].id().unwrap(),
+                                )
+                                .unwrap(),
+                            )
+                            .unwrap()
+                            .is("CIRCLE")
+                })
+                .unwrap();
+            let chart_id =
+                parametric_item(&data, graph_pc.args("PCURVE", 3).unwrap()[2].id().unwrap())
+                    .unwrap();
+            let c = data.args(chart_id, "CIRCLE", 3).unwrap();
+            let rad = c[2].real().unwrap();
+            let row = format!(
+                "#{chart_id}=CIRCLE('',#{},{});",
+                c[1].id().unwrap(),
+                real(rad)
+            );
+            let bad = format!(
+                "#{chart_id}=CIRCLE('',#{},{});",
+                c[1].id().unwrap(),
+                real(rad.next_up())
+            );
+            let corrupted = output.replace(&row, &bad);
+            assert_ne!(output, corrupted);
+            assert!(
+                read_step(&corrupted).is_err(),
+                "drifted dimensionless circle chart"
+            );
+
+            if let Some(dir) = std::env::var_os("TOMO_G1_LEVEL_CONE_STEP_WITNESSES") {
+                std::fs::write(
+                    std::path::Path::new(&dir).join(format!("level-cone-{name}-{suffix}.step")),
+                    output.as_bytes(),
+                )
+                .unwrap();
+            }
+        }
+    }
+}
