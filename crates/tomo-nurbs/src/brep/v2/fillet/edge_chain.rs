@@ -405,6 +405,9 @@ pub fn fillet_edge_chain(
     if !matches!(body.shells.as_slice(), [shell] if shell.kind == ShellKind::Outer) {
         return Err(unsupported("requires one manifold closed outer shell"));
     }
+    if super::spherical_star::picked_star(body, edges) {
+        return super::spherical_star::roll(body, edges, radius, new_face, tolerance);
+    }
     if seam::picked_mixed(body, edges) {
         return seam::roll(body, edges, radius, new_face, tolerance);
     }

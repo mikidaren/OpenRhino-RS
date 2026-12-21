@@ -361,3 +361,52 @@ fn stage1_golden_column_rims_are_true_cones() {
         golden_rim(true, top);
     }
 }
+
+#[test]
+fn i1_two_original_rims_have_independent_analytic_metrics() {
+    use std::f64::consts::{PI, FRAC_PI_2};
+    for bevel in [true, false] {
+        let (r, h, db, dt) = (2.0_f64, 5.0_f64, 0.25_f64, 0.5_f64);
+        let id = BodyId("i1-cylinder".into());
+        let entity = EntityIdV2::from(&id);
+        let mut s = KernelSessionV2::new("i1-two-rims").unwrap();
+        s.execute(Cmd::Cylinder { id:id.clone(), placement:RigidPlacement::try_from(Plane::xy()).unwrap(), radius:r, height:h }).unwrap();
+        let original = s.body(&entity).unwrap().clone();
+        let rings = [0.,h].map(|z| original.edges.iter().find(|e|matches!(&e.curve,Curve3D::Circle{frame,..} if frame.origin.z==z)).unwrap().id.clone());
+        let mut states = vec![original];
+        for (i,d) in [db,dt].into_iter().enumerate() {
+            let target = EdgeTargetV2 { body:id.clone(), edge:rings[i].clone() };
+            let new_face = FaceId(format!("rim-{i}"));
+            let cmd = if bevel { Cmd::ChamferEdge{target,distance:d,new_face} } else { Cmd::FilletEdge{target,radius:d,new_face} };
+            s.execute(cmd).unwrap();
+            states.push(s.body(&entity).unwrap().clone());
+        }
+        let b = states.last().unwrap();
+        validate(b,TOL).unwrap();
+        assert_eq!(b.faces.len(),5);
+        assert_eq!(b.faces.iter().filter(|f|if bevel{matches!(f.surface,Surface3D::Cone{..})}else{matches!(f.surface,Surface3D::Torus{..})}).count(),2);
+        let end=|d:f64| {
+            let a=r-d;
+            if bevel {
+                (r*d*d-d.powi(3)/3.,r*d.powi(3)/3.-d.powi(4)/12.,PI*(2.*r-d)*d*2f64.sqrt())
+            } else {
+                let v=r*r*d-(a*a*d+PI*a*d*d/2.+2.*d.powi(3)/3.);
+                let ms=r*r*d*d/2.-(a*a*d*d/2.+2.*a*d.powi(3)/3.+d.powi(4)/4.);
+                (v,d*v-ms,2.*PI*d*(FRAC_PI_2*a+d))
+            }
+        };
+        let (vb,mb,ab)=end(db); let (vt,mt,at)=end(dt); let den=r*r*h-vb-vt;
+        let m=crate::brep::v2::measure::measure(b).unwrap();
+        assert!((m.volume-PI*den).abs()<1e-9);
+        assert!((m.centroid.z-(r*r*h*h/2.-mb-h*vt+mt)/den).abs()<1e-9);
+        assert!((m.area-(2.*PI*r*(h-db-dt)+PI*((r-db).powi(2)+(r-dt).powi(2))+ab+at)).abs()<1e-9);
+        let archive=s.export_checkpoint_json().unwrap();
+        let mut cold=KernelSessionV2::import_checkpoint_json("i1-rim-cold",&archive).unwrap();
+        for schema in [KernelStepSchemaV2::Ap214,KernelStepSchemaV2::Ap242] {
+            let KernelOutputV2::Step{text}=cold.execute(Cmd::ExportStep{entity:entity.clone(),schema}).unwrap().output else{panic!()};
+            assert_eq!(&read_step(&text).unwrap(),b);
+        }
+        for i in (0..2).rev(){cold.execute(Cmd::Undo{}).unwrap();assert_eq!(cold.body(&entity).unwrap(),&states[i]);}
+        for i in 1..=2{cold.execute(Cmd::Redo{}).unwrap();assert_eq!(cold.body(&entity).unwrap(),&states[i]);}
+    }
+}

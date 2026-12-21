@@ -8,6 +8,7 @@ use super::*;
 
 pub(super) fn body_candidate(b: &BrepBodyV2) -> bool {
     validate::spherical_seam_candidate(b)
+        || super::super::fillet::spherical_star::candidate(b)
         || super::super::fillet::round_band::support(b).is_some()
         || section_sweep_hint(b)
         || roof_arrangement_hint(b)
@@ -15,6 +16,127 @@ pub(super) fn body_candidate(b: &BrepBodyV2) -> bool {
         || b.faces.iter().any(|f| {
             !f.inner_loops.is_empty() && matches!(f.surface, Surface3D::ExtrudedSurface { .. })
         })
+}
+// Preserve original binary64 UV charts on certified convex planar shells
+// when the legacy natural STEP reader would renormalize an oblique chart.
+pub(super) fn planar_hint(b:&BrepBodyV2)->bool {
+    matches!(b.shells.as_slice(),[s] if s.kind==ShellKind::Outer)
+        && (4..=64).contains(&b.faces.len()) && b.vertices.len()<=256 && b.edges.len()<=384
+        && b.coedges.len()==2*b.edges.len() && b.loops.len()==b.faces.len()
+        && b.faces.iter().all(|f|matches!(f.surface,Surface3D::Plane{..})&&f.outer_loop.is_some()&&f.inner_loops.is_empty())
+        && b.faces.iter().any(|f|matches!(f.surface,Surface3D::Plane{frame} if [frame.normal.x,frame.normal.y,frame.normal.z].into_iter().filter(|&x|x!=0.).count()>1))
+        && b.edges.iter().all(|e|e.domain==UNIT&&matches!(e.curve,Curve3D::Line{..}))
+        && b.coedges.iter().all(|c|matches!(c.pcurve,PCurve2D::Line{domain,..} if domain==UNIT))
+}
+fn certify_planar(b:&BrepBodyV2)->R<()> {
+    check(planar_hint(b),"outside bounded explicitly charted convex planar shell")?;
+    // The native validator has already certified the manifold shell and
+    // authored chart lifts to tolerance. Independently certify exact 3D
+    // supporting-plane incidence and strict convex occupancy from the real
+    // line masters. Do not multiply normalized approximate axes three
+    // times or recompute the author's original binary64 UV coordinates.
+    use super::super::projection::Dyadic as D;
+    let d=|v:Vec3|->R<[D;3]>{Ok([D::from_f64(v.x)?,D::from_f64(v.y)?,D::from_f64(v.z)?])};
+    let delta=|p:[D;3],q:[D;3]|->R<[D;3]>{Ok([p[0].sub(q[0])?,p[1].sub(q[1])?,p[2].sub(q[2])?])};
+    let dot=|p:[D;3],q:[D;3]|->R<D>{p[0].mul(q[0])?.add(p[1].mul(q[1])?)?.add(p[2].mul(q[2])?)};
+    let vs=b.vertices.iter().map(|v|(&v.id,v.position)).collect::<BTreeMap<_,_>>();
+    let es=b.edges.iter().map(|e|(&e.id,e)).collect::<BTreeMap<_,_>>();
+    let cs=b.coedges.iter().map(|c|(&c.id,c)).collect::<BTreeMap<_,_>>();
+    for e in &b.edges {
+        let Curve3D::Line{start,end}=e.curve else{unreachable!()};
+        check(vs.get(&e.start)==Some(&start)&&vs.get(&e.end)==Some(&end),"line master differs from actual vertex")?;
+    }
+    for f in &b.faces {
+        let Surface3D::Plane{frame}=f.surface else{unreachable!()};
+        let n=d(if f.orientation==Orientation::Forward{frame.normal}else{-frame.normal})?;
+        let o=d(frame.origin)?;
+        let lp=b.loops.iter().find(|l|Some(&l.id)==f.outer_loop.as_ref()).ok_or_else(||err("missing planar loop"))?;
+        let mut owned=BTreeSet::new();
+        for id in &lp.coedges {
+            let c=cs.get(id).ok_or_else(||err("missing planar coedge"))?;
+            let e=es.get(&c.edge).ok_or_else(||err("missing planar master"))?;
+            owned.insert(&e.start);owned.insert(&e.end);
+        }
+        for v in &b.vertices{
+            let s=dot(n,delta(d(v.position)?,o)?)?.significand;
+            check(if owned.contains(&v.id){s==0}else{s<0},"not a strict exact convex supporting-plane incidence")?;
+        }
+    }
+    Ok(())
+}
+// Bounded translated convex prism with one finite quarter-circle swept
+// wall and an oblique planar support. The native translated-cap proof (not
+// the hint) verifies the complete closed trimmed geometry.
+pub(super) fn oblique_round_hint(b:&BrepBodyV2)->bool {
+    matches!(b.shells.as_slice(),[s] if s.kind==ShellKind::Outer)
+        && (5..=64).contains(&b.faces.len()) && b.vertices.len()<=256 && b.edges.len()<=384
+        && b.coedges.len()==2*b.edges.len() && b.loops.len()==b.faces.len()
+        && b.faces.iter().filter(|f|matches!(f.surface,Surface3D::ExtrudedSurface{..})).count()==1
+        && b.faces.iter().all(|f|f.outer_loop.is_some()&&f.inner_loops.is_empty()&&match f.surface {
+            Surface3D::Plane{..}=>true,
+            Surface3D::ExtrudedSurface{profile:Curve3D::Arc{angles,..},displacement}=>{
+                angles.min==0.&&angles.max==std::f64::consts::FRAC_PI_2&&f.domain.u==angles&&f.domain.v==UNIT
+                && [displacement.x,displacement.y,displacement.z].into_iter().filter(|&v|v!=0.).count()==1
+            }
+            _=>false,
+        })
+        && b.faces.iter().any(|f|matches!(f.surface,Surface3D::Plane{frame} if [frame.normal.x,frame.normal.y,frame.normal.z].into_iter().filter(|&x|x!=0.).count()>1))
+        && b.edges.iter().all(|e|matches!(e.curve,Curve3D::Line{..}|Curve3D::Arc{..}))
+        && b.coedges.iter().all(|c|matches!(c.pcurve,PCurve2D::Line{domain,..} if domain==UNIT)||matches!(c.pcurve,PCurve2D::Arc{..}))
+}
+fn oblique_round_source_hint(d:&Data,faces:&[u64])->R<bool>{
+    if !(5..=64).contains(&faces.len()){return Ok(false)}
+    let (mut swept,mut oblique)=(0,false);
+    for &fid in faces{
+        let f=d.args(fid,"ADVANCED_FACE",4)?;
+        if f[1].refs()?.len()!=1{return Ok(false)}
+        let sid=f[2].id()?;let surf=d.get(sid)?;
+        if surf.is("SURFACE_OF_LINEAR_EXTRUSION"){swept+=1;}
+        else if surf.is("PLANE"){
+            let ax=d.args(sid,"PLANE",2)?[1].id()?;let z=d.args(ax,"AXIS2_PLACEMENT_3D",4)?[2].id()?;
+            let n=d.triple(z,"DIRECTION")?;oblique|=[n.x,n.y,n.z].into_iter().filter(|&v|v!=0.).count()>1;
+        }else{return Ok(false)}
+    }
+    if swept!=1||!oblique{return Ok(false)}
+    let mut count=0;
+    for v in d.0.values().filter(|v|v.is("EDGE_CURVE")){
+        count+=1;if !d.get(v.args("EDGE_CURVE",5)?[3].id()?)?.is("SURFACE_CURVE"){return Ok(false)}
+    }
+    Ok((1..=384).contains(&count))
+}
+fn planar_source_hint(d:&Data,faces:&[u64])->R<bool>{
+    if !(4..=64).contains(&faces.len()){return Ok(false)}
+    let mut oblique=false;
+    for &fid in faces {
+        let f=d.args(fid,"ADVANCED_FACE",4)?;
+        if f[1].refs()?.len()!=1||!d.get(f[2].id()?)?.is("PLANE"){return Ok(false)}
+        let ax=d.args(f[2].id()?,"PLANE",2)?[1].id()?;
+        let z=d.args(ax,"AXIS2_PLACEMENT_3D",4)?[2].id()?;
+        let n=d.triple(z,"DIRECTION")?;
+        oblique|=[n.x,n.y,n.z].into_iter().filter(|&v|v!=0.).count()>1;
+    }
+    if !oblique{return Ok(false)}
+    let mut count=0;
+    for v in d.0.values().filter(|v|v.is("EDGE_CURVE")){
+        count+=1;if !d.get(v.args("EDGE_CURVE",5)?[3].id()?)?.is("SURFACE_CURVE"){return Ok(false)}
+    }
+    Ok((1..=384).contains(&count))
+}
+fn spherical_star_source_hint(d:&Data,faces:&[u64])->R<bool>{
+    if faces.len()!=10{return Ok(false)}
+    let(mut planes,mut cylinders,mut spheres)=(0,0,0);
+    for &fid in faces{
+        let f=d.args(fid,"ADVANCED_FACE",4)?;
+        if f[1].refs()?.len()!=1{return Ok(false)}
+        let s=d.get(f[2].id()?)?;
+        if s.is("PLANE"){planes+=1;}else if s.is("CYLINDRICAL_SURFACE"){cylinders+=1;}else if s.is("SPHERICAL_SURFACE"){spheres+=1;}else{return Ok(false)}
+    }
+    if (planes,cylinders,spheres)!=(6,3,1){return Ok(false)}
+    let mut count=0;
+    for v in d.0.values().filter(|v|v.is("EDGE_CURVE")){
+        count+=1;if !d.get(v.args("EDGE_CURVE",5)?[3].id()?)?.is("SURFACE_CURVE"){return Ok(false)}
+    }
+    Ok(count==21)
 }
 // This is a dispatch hint, never a geometry certificate. Only the native
 // closed-section proof can admit the complete reconstructed shell.
@@ -267,7 +389,10 @@ fn section_source_hint(d: &Data, faces: &[u64]) -> R<bool> {
     Ok(true)
 }
 pub(super) fn source_candidate(d: &Data, shell: &[Val]) -> R<bool> {
-    if section_source_hint(d, &shell[1].refs()?)?
+    if planar_source_hint(d, &shell[1].refs()?)?
+        || spherical_star_source_hint(d, &shell[1].refs()?)?
+        || oblique_round_source_hint(d, &shell[1].refs()?)?
+        || section_source_hint(d, &shell[1].refs()?)?
         || roof_source_hint(d, &shell[1].refs()?)?
         || level_source_hint(d, &shell[1].refs()?)?
     {
@@ -510,6 +635,7 @@ fn master(w: &mut Writer, e: &Edge) -> R<u64> {
 }
 pub(super) fn write(body: &BrepBodyV2, schema: StepSchema) -> R<String> {
     validate::validate(body, 1e-9)?;
+    if planar_hint(body) { certify_planar(body)?; }
     if section_sweep_hint(body) {
         super::super::section_sweep::certificate(body, 1e-9)?;
     }
@@ -554,8 +680,22 @@ pub(super) fn write(body: &BrepBodyV2, schema: StepSchema) -> R<String> {
         .map(|c| (&c.id, c))
         .collect::<BTreeMap<_, _>>();
     let mut surfaces = HashMap::new();
+    let star=super::super::fillet::spherical_star::candidate(body);
+    // STEP reconstructs the plane normal's signed zero from its axis. For
+    // this new exact cardinal star profile canonicalize direction zero at
+    // emission, not by mutating any geometry or prior exchange profile.
+    let cz=|v:Vec3|Vec3::new(if v.x==0.{0.}else{v.x},if v.y==0.{0.}else{v.y},if v.z==0.{0.}else{v.z});
     for f in &body.faces {
-        let surface = support_out(&mut w, &f.surface, level)?;
+        let mut authored=f.surface.clone();
+        if star {
+            match &mut authored {
+                Surface3D::Plane{frame}|Surface3D::Cylinder{frame,..}|Surface3D::Sphere{frame,..}=>{
+                    frame.x_axis=cz(frame.x_axis);frame.y_axis=cz(frame.y_axis);frame.normal=cz(frame.normal);
+                }
+                _=>{}
+            }
+        }
+        let surface = support_out(&mut w, &authored, level)?;
         surfaces.insert(&f.id, surface);
         for id in f.outer_loop.iter().chain(&f.inner_loops) {
             for cid in &loops
@@ -991,6 +1131,9 @@ pub(super) fn read(
 ) -> R<BrepBodyV2> {
     let shell = d.args(sh, "CLOSED_SHELL", 2)?;
     let level = level_source_hint(d, &shell[1].refs()?)?;
+    let planar=planar_source_hint(d,&shell[1].refs()?)?;
+    let star=spherical_star_source_hint(d,&shell[1].refs()?)?;
+    let oblique_round=oblique_round_source_hint(d,&shell[1].refs()?)?;
     let mut vertices = BTreeMap::new();
     let mut edges = BTreeMap::new();
     let mut cs = BTreeMap::<u64, Coedge>::new();
@@ -1009,6 +1152,9 @@ pub(super) fn read(
     let mut sphere_count = 0;
     let mut cone_count = 0;
     let mut spline_supports = 0usize;
+    let mut strict_masters=BTreeSet::new();
+    let mut strict_lines=BTreeSet::new();
+    let mut strict_circles=BTreeSet::new();
     let mut spline_masters = BTreeSet::new();
     let mut circle_masters = BTreeSet::new();
     let mut chart_items = BTreeSet::new();
@@ -1042,6 +1188,17 @@ pub(super) fn read(
             )?;
             let master_id = sc[1].id()?;
             let (curve, domain) = read_master(d, master_id, scale)?;
+            if planar || star || oblique_round {
+                check(!seam && strict_masters.insert(master_id),"invalid or shared exact master")?;
+                if matches!(curve,Curve3D::Line{..}) {
+                    let (_,line)=trimmed_line_refs(d,master_id)?;
+                    check(strict_lines.insert(line),"reused exact master line")?;
+                } else {
+                    check((star || oblique_round) && matches!(curve,Curve3D::Arc{..}),"wrong master family on explicitly charted body")?;
+                    let base=d.args(master_id,"TRIMMED_CURVE",6)?[1].id()?;
+                    check(strict_circles.insert(base),"shared star circle master")?;
+                }
+            }
             if matches!(curve, Curve3D::NurbsCurve { .. }) {
                 check(spline_masters.insert(master_id), "shared section master")?;
             }
@@ -1101,6 +1258,10 @@ pub(super) fn read(
         let s = d.get(surf)?;
         spline_supports += usize::from(spline_item(s, "B_SPLINE_SURFACE_WITH_KNOTS"));
         extrusion_count += usize::from(s.is("SURFACE_OF_LINEAR_EXTRUSION"));
+        if oblique_round && s.is("SURFACE_OF_LINEAR_EXTRUSION"){
+            let base=d.args(surf,"SURFACE_OF_LINEAR_EXTRUSION",3)?[1].id()?;
+            check(strict_circles.insert(base),"shared swept support circle")?;
+        }
         torus_count += usize::from(s.is("TOROIDAL_SURFACE"));
         cylinder_count += usize::from(s.is("CYLINDRICAL_SURFACE"));
         sphere_count += usize::from(s.is("SPHERICAL_SURFACE"));
@@ -1263,7 +1424,21 @@ pub(super) fn read(
     // Explicitly count complex and polynomial spline surface declarations.
     // Each quadratic curve master and each explicit pcurve is consumed only
     // through its own topology reference.
-    if spline_supports != 0 || !spline_masters.is_empty() {
+    if planar || star || oblique_round {
+        let mut bounded=strict_masters.clone();
+        for &i in &chart_items {
+            if d.get(i)?.is("TRIMMED_CURVE") {
+                check((star || oblique_round) && bounded.insert(i),"shared exact chart trim")?;
+                let base=d.args(i,"TRIMMED_CURVE",6)?[1].id()?;
+                check(strict_circles.insert(base),"shared star chart circle")?;
+            }
+        }
+        check(d.0.iter().filter(|(_,v)|v.is("LINE")).map(|(&id,_)|id).collect::<BTreeSet<_>>()==strict_lines
+            && d.0.iter().filter(|(_,v)|v.is("TRIMMED_CURVE")).map(|(&id,_)|id).collect::<BTreeSet<_>>()==bounded
+            && d.0.iter().filter(|(_,v)|v.is("CIRCLE")).map(|(&id,_)|id).collect::<BTreeSet<_>>()==strict_circles
+            && !shared_chart_item,"orphan or shared exact master/chart")?;
+    }
+    if spline_supports != 0 || !spline_masters.is_empty() || planar || star || oblique_round {
         check(
             d.0.values()
                 .filter(|v| spline_item(v, "B_SPLINE_SURFACE_WITH_KNOTS"))
@@ -1281,7 +1456,7 @@ pub(super) fn read(
             .collect::<BTreeSet<_>>();
         check(
             !shared_chart_item
-                && (level || spline_charts == chart_items)
+                && (level || star || oblique_round || spline_charts == chart_items)
                 && chart_items.is_disjoint(&spline_masters)
                 && d.0
                     .iter()
@@ -1331,6 +1506,9 @@ pub(super) fn read(
         vertices: vertices.into_values().collect(),
     };
     validate::validate(&b, 1e-9)?;
+    if planar { certify_planar(&b)?; }
+    if star { super::super::fillet::spherical_star::certificate(&b,1e-9)?; }
+    if oblique_round {check(oblique_round_hint(&b),"not the certified quarter-circle oblique prism profile")?;}
     if b.coedges.iter().any(|c| quadratic_uv(&c.pcurve)) {
         check(
             roof_arrangement_hint(&b),

@@ -292,7 +292,7 @@ fn circular_step_refuses_loss_of_periodic_ownership_and_torus_radius_drift() {
     assert!(step_io::read_step(&perturbed).is_err());
 }
 #[test]
-fn oblique_prism_uses_owned_supports_and_refuses_its_original_lossy_step_chart() {
+fn oblique_prism_uses_owned_supports_and_lossless_explicit_step_charts() {
     let pts = [[0., 0.], [4., 0.], [0., 4.]];
     let b = create_extrude_profile(
         BodyId("brace".into()),
@@ -316,13 +316,12 @@ fn oblique_prism_uses_owned_supports_and_refuses_its_original_lossy_step_chart()
     let expected = 24. - 0.75 * (1. - std::f64::consts::FRAC_PI_4);
     assert!((measure(&a).unwrap().volume - expected).abs() < T);
     for schema in [step_io::StepSchema::Ap214, step_io::StepSchema::Ap242] {
-        // The input sweep stores authored direction and endpoint parameters
-        // which cannot all be reconstructed exactly in the base STEP profile.
+        // I1 adds explicit dual owner charts precisely for this previously
+        // refused native result. Continue requiring complete body equality.
         for body in [&b, &a] {
-            assert!(matches!(
-                step_io::write_step(body, schema),
-                Err(BrepV2Error::UnsupportedInterchange(_))
-            ));
+            let text=step_io::write_step(body,schema).unwrap();
+            let back=step_io::read_step(&text).unwrap();
+            assert_eq!(&back,body);
         }
     }
 }

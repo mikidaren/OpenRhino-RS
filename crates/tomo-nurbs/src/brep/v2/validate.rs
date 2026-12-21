@@ -3489,6 +3489,11 @@ pub fn validate(b: &BrepBodyV2, tolerance: f64) -> Check<()> {
             reason: "expected a finite positive length".into(),
         });
     }
+    if super::fillet::spherical_star::candidate(b) {
+        let a=Links::build(b)?;
+        topo_invariants(b,&a)?;
+        return super::fillet::spherical_star::certificate(b,t).map(|_|());
+    }
     if super::subd_limit::sheet_candidate(b) {
         let a=Links::build(b)?;
         topo_invariants(b,&a)?;

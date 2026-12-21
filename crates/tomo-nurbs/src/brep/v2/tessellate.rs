@@ -170,7 +170,11 @@ pub fn tessellate(body: &BrepBodyV2, tol: f64) -> Result<BodyDisplay, BrepV2Erro
     if super::section_sweep::candidate(body) {
         return section_sweep_display::display(body, tol);
     }
-    if super::validate::spherical_seam_candidate(body) {
+    if super::validate::spherical_seam_candidate(body)
+        || super::fillet::spherical_star::candidate(body)
+    {
+        // Both exact finite families share the same quarter-circle master
+        // lattice. The display is derived only after full body validation.
         return spherical_seam::display(body, tol);
     }
     if super::validate::closed_graph_candidate(body) { return curved_graph_display::display(body,tol); }
