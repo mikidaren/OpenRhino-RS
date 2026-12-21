@@ -181,7 +181,7 @@ fn source_level_refuses_footprint_touch_and_noncommon_floor() {
 }
 
 #[test]
-fn survey_frame_certificate_refuses_unproved_world_precision() {
+fn survey_frame_certificate_admits_only_exact_authored_world_controls() {
     use tomo_nurbs::brep::v2::{transform::move_body, BrepV2Error};
     for d in [1e7, 1e8] {
         for cone in [false, true] {
@@ -193,21 +193,29 @@ fn survey_frame_certificate_refuses_unproved_world_precision() {
                 create_cylinder(BodyId("tool".into()), tool_place(p, 4., 4., 0.), 2., 6.).unwrap()
             };
             let v = Vec3::new(d, -d, d);
-            let a = move_body(&a, v, T).unwrap().body;
-            let b = move_body(&b, v, T).unwrap().body;
-            let result = if cone {
-                certify_level_graph_cone_section(&a, &r, &b, T).map(|_| ())
+            let moved = move_body(&a, v, T).unwrap().body;
+            let tool = move_body(&b, v, T).unwrap().body;
+            let (authored, _) = fixture(cone, false, signed(d));
+            assert_eq!(moved, authored);
+            if cone {
+                assert!(certify_level_graph_cone_section(&moved, &r, &tool, T).is_ok());
             } else {
-                certify_level_graph_cylinder_section(&a, &r, &b, T).map(|_| ())
+                assert!(certify_level_graph_cylinder_section(&moved, &r, &tool, T).is_ok());
+            }
+            let f = a.faces.iter().find(|f| f.id == r).unwrap();
+            let Surface3D::NurbsSurface { surface } = &f.surface else {
+                panic!()
             };
-            assert!(
-                matches!(
-                    result,
-                    Err(BrepV2Error::UnsupportedDegeneracy { .. }
-                        | BrepV2Error::UnsupportedGeometry { .. })
-                ),
-                "{result:?}"
-            );
+            let mut bad = surface.clone();
+            // A decimal 5mm change of an interior local pole does not
+            // change the rational frame itself, but its world translation
+            // loses authored bits. Local construction remains admitted.
+            bad.control_points[12].pos.z += 0.005;
+            assert!(create_heightfield_solid(a.id.clone(), signed(0.), 8., 8., &bad, T).is_ok());
+            assert!(matches!(
+                create_heightfield_solid(a.id.clone(), signed(d), 8., 8., &bad, T),
+                Err(BrepV2Error::UnsupportedDegeneracy { .. })
+            ));
         }
     }
 }
@@ -306,4 +314,117 @@ fn common_signed_cardinal_cylinder_boolean_preserves_source_lineage_and_cold_ste
             assert_eq!(read_step(&bytes).unwrap(), *body);
         }
     }
+}
+
+#[test]
+fn survey_exact_roof_cylinder_and_cone_keep_actual_boolean_placement_and_lineage() {
+    use tomo_nurbs::brep::v2::BrepV2Error;
+    use tomo_nurbs::brep::v2::{
+        boolean::ops::{boolean_op, BooleanOpV2},
+        measure::volume_centroid,
+        step_io::{read_step, write_step, StepSchema},
+        validate::validate,
+    };
+    for cone in [false, true] {
+        let mut refs = vec![];
+        for d in [0., 1e7, 1e8] {
+            let p = signed(d);
+            let (a, _) = fixture(cone, false, p);
+            let b = if cone {
+                create_cone(BodyId("tool".into()), tool_place(p, 4., 4., 0.), 3., 12.).unwrap()
+            } else {
+                create_cylinder(BodyId("tool".into()), tool_place(p, 4., 4., 0.), 2., 6.).unwrap()
+            };
+            for (i, op) in [
+                BooleanOpV2::Intersection,
+                BooleanOpV2::Difference,
+                BooleanOpV2::Union,
+            ]
+            .into_iter()
+            .enumerate()
+            {
+                let x = boolean_op(&a, &b, op, T).unwrap();
+                assert_eq!(x.bodies.len(), 1);
+                let body = &x.bodies[0];
+                assert_eq!(body.placement, a.placement);
+                validate(body, T).unwrap();
+                let m = volume_centroid(body, T).unwrap();
+                let mut local = body.clone();
+                local.placement = RigidPlacement::try_from(signed(0.)).unwrap();
+                if d == 0. {
+                    refs.push((local, x.evolution.clone(), m));
+                } else {
+                    let (base, lineage, mm) = &refs[i];
+                    assert_eq!(&local, base);
+                    assert_eq!(&x.evolution, lineage);
+                    assert_eq!(m.volume, mm.volume);
+                    assert!((m.centroid - (mm.centroid + p.origin)).length() <= 1e-6);
+                }
+                for schema in [StepSchema::Ap214, StepSchema::Ap242] {
+                    if d == 0. {
+                        let text = write_step(body, schema).unwrap();
+                        assert_eq!(read_step(&text).unwrap(), *body);
+                        // Use the same actual native local geometry and
+                        // mapped orientation; change only the source
+                        // occurrence origin to the surveyed coordinates.
+                        let origin = "CARTESIAN_POINT('',(0.,-0.,0.));";
+                        assert_eq!(text.matches(origin).count(), 1);
+                        for far in [
+                            "10000000.,-10000000.,10000000.",
+                            "100000000.,-100000000.,100000000.",
+                        ] {
+                            let mapped =
+                                text.replacen(origin, &format!("CARTESIAN_POINT('',({far}));"), 1);
+                            assert!(
+                                matches!(read_step(&mapped),Err(BrepV2Error::UnsupportedInterchange(ref message)) if message.contains("outside externally verified exchange precision scope"))
+                            );
+                        }
+                    } else {
+                        assert!(
+                            matches!(write_step(body,schema),Err(BrepV2Error::UnsupportedInterchange(ref message)) if message.contains("outside externally verified exchange precision scope"))
+                        );
+                    }
+                }
+            }
+        }
+    }
+}
+
+#[test]
+fn survey_heightfield_fallback_does_not_admit_uncertified_weighted_or_oblique_chart() {
+    use tomo_nurbs::brep::v2::BrepV2Error;
+    let (a, r) = fixture(false, false, signed(0.));
+    let Surface3D::NurbsSurface { surface } = &a.faces.iter().find(|f| f.id == r).unwrap().surface
+    else {
+        panic!()
+    };
+    let p = Plane {
+        origin: Vec3::new(1e8, -1e8, 1e8),
+        x_axis: Vec3::new(0.6, 0.8, 0.),
+        y_axis: Vec3::new(-0.8, 0.6, 0.),
+        normal: Vec3::unit_z(),
+    };
+    assert!(matches!(
+        create_heightfield_solid(a.id, p, 8., 8., surface, T),
+        Err(BrepV2Error::UnsupportedDegeneracy { .. })
+    ));
+    let k = vec![0., 0., 0., 1., 1., 1.];
+    let cp = (0..9)
+        .map(|i| {
+            ControlPoint::new(
+                Vec3::new(
+                    3. * (i / 3) as f64,
+                    2. * (i % 3) as f64,
+                    if i == 4 { 3.75 } else { 3. },
+                ),
+                if i == 4 { 1.125 } else { 1. },
+            )
+        })
+        .collect();
+    let s = NurbsSurface::new(2, 2, k.clone(), k, 3, 3, cp).unwrap();
+    assert!(create_heightfield_solid(BodyId("weighted".into()), signed(0.), 6., 4., &s, T).is_ok());
+    assert!(matches!(
+        create_heightfield_solid(BodyId("weighted".into()), signed(1e8), 6., 4., &s, T),
+        Err(BrepV2Error::UnsupportedDegeneracy { .. })
+    ));
 }

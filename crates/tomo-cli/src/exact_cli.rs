@@ -214,10 +214,23 @@ pub(crate) fn run_skp_import(args: &[String]) -> CliResult<Value> {
 pub(crate) fn run_lint(args: &[String]) -> CliResult<Value> {
     let options = ToolArgs::new(
         args,
-        &["--input-format", "--tol-m", "--min-wall-m"],
+        &["--input-format", "--tol-m", "--min-wall-m", "--pair-budget"],
         &["--require-closed", "--check-intersections"],
         "lint <input> [--input-format checkpoint|brep-v2|step-v2] [--min-wall-m metres]",
     )?;
+    let pair_budget = if let Some(raw) = options.values.get("--pair-budget") {
+        if !options.flag("--check-intersections") {
+            return Err("--pair-budget requires --check-intersections".into());
+        }
+        Some(
+            raw.parse::<usize>()
+                .ok()
+                .filter(|n| (1..=crate::lint_v2::MAX_EXPLICIT_PAIRS).contains(n))
+                .ok_or("--pair-budget must be an integer from 1 to 128")?,
+        )
+    } else {
+        None
+    };
     let lint = crate::lint_v2::LintOptions {
         tolerance_m: options.positive("--tol-m", "1e-9")?,
         min_wall_m: if options.values.contains_key("--min-wall-m") {
@@ -227,6 +240,7 @@ pub(crate) fn run_lint(args: &[String]) -> CliResult<Value> {
         },
         require_closed: options.flag("--require-closed"),
         check_intersections: options.flag("--check-intersections"),
+        pair_budget,
     };
     match load_bodies(options.path, options.format()?) {
         Ok(bodies) => {
@@ -245,6 +259,195 @@ pub(crate) fn run_lint(args: &[String]) -> CliResult<Value> {
         )),
         Err(ExactIntakeError::Input(message)) => Err(message),
     }
+}
+
+/// Read-only pair of explicitly named world-cardinal rectangular solids.
+pub(crate) fn run_clearance(args: &[String]) -> CliResult<Value> {
+    use tomo_nurbs::brep::v2::command::EntityIdV2;
+    let options = ToolArgs::new(
+        args,
+        &["--a", "--b", "--min-m", "--tol-m", "--expect-revision"],
+        &[],
+        "clearance <checkpoint> --a ID --b ID --min-m metres [--expect-revision N]",
+    )?;
+    let (a, b) = (options.required("--a")?, options.required("--b")?);
+    if a == b || a.trim().is_empty() || b.trim().is_empty() {
+        return Err("clearance needs two distinct nonempty live body IDs".into());
+    }
+    let minimum = options.positive("--min-m", "")?;
+    let tolerance = options.positive("--tol-m", "1e-9")?;
+    let session = crate::exact_io::load_checkpoint(options.path)?;
+    if let Some(expected) = options.values.get("--expect-revision") {
+        let expected: u64 = expected.parse().map_err(|_| "invalid expected revision")?;
+        if expected != session.revision() {
+            return Err("clearance checkpoint revision mismatch".into());
+        }
+    }
+    if session.document_graph().is_some_and(|g| {
+        !g.instances.is_empty() || !g.definitions.is_empty() || !g.source_omissions.is_empty()
+    }) {
+        return Ok(json!({"schema":"tomo.clearance/1","command":"clearance",
+            "ok":false,"status":"unverified","scope":"explicit_body_pair",
+            "revision":session.revision(),"a":a,"b":b,"minimum_m":minimum,
+            "diagnostic":{"code":"unsupported_scene",
+                "reason":"definitions, instances or source omissions are outside flat pair scope"}}));
+    }
+    let a = session
+        .body(&EntityIdV2(a.into()))
+        .map_err(|e| e.to_string())?;
+    let b = session
+        .body(&EntityIdV2(b.into()))
+        .map_err(|e| e.to_string())?;
+    let mut report = crate::lint_v2::clearance_pair(a, b, minimum, tolerance);
+    report["revision"] = json!(session.revision());
+    Ok(report)
+}
+
+/// Explicit single-body parallel-ray footprint on world horizontal receiver.
+/// No inferred sun direction, time, sky, union, scene visibility or 3D envelope.
+pub(crate) fn run_shadow(args: &[String]) -> CliResult<Value> {
+    use tomo_geom::Vec3;
+    use tomo_nurbs::brep::placement::PlacementError;
+    use tomo_nurbs::brep::v2::{
+        boolean::classify::PointLocation, command::EntityIdV2,
+        projection::directional_shadow_on_horizontal_plane, BrepV2Error,
+    };
+    const SOURCE_VERTEX_CAP: usize = 128;
+    const SOURCE_ID_BYTES: usize = 128 * 1024;
+    fn finite(raw: &str, field: &str) -> CliResult<f64> {
+        raw.trim()
+            .parse::<f64>()
+            .ok()
+            .filter(|v| v.is_finite())
+            .ok_or_else(|| format!("{field} requires finite numeric values"))
+    }
+    fn tuple<const N: usize>(raw: &str, field: &str) -> CliResult<[f64; N]> {
+        let mut result = [0.; N];
+        let mut fields = raw.split(',');
+        for v in &mut result {
+            *v = finite(
+                fields
+                    .next()
+                    .ok_or_else(|| format!("{field} requires {N} comma-delimited values"))?,
+                field,
+            )?;
+        }
+        if fields.next().is_some() {
+            return Err(format!("{field} requires {N} comma-delimited values"));
+        }
+        Ok(result)
+    }
+    let options = ToolArgs::new(
+        args,
+        &[
+            "--body-id",
+            "--receiver-z-m",
+            "--ray",
+            "--point-xy-m",
+            "--tol-m",
+            "--expect-revision",
+        ],
+        &[],
+        "shadow-exact <checkpoint> --body-id ID --receiver-z-m Z --ray DX,DY,DZ [--point-xy-m X,Y]",
+    )?;
+    let id = options.required("--body-id")?;
+    if id.trim().is_empty() || id.len() > 256 || id.chars().any(char::is_control) {
+        return Err("shadow-exact requires one bounded explicit live body ID".into());
+    }
+    let z = finite(options.required("--receiver-z-m")?, "--receiver-z-m")?;
+    let ray = tuple::<3>(options.required("--ray")?, "--ray")?;
+    let point = options
+        .values
+        .get("--point-xy-m")
+        .map(|v| tuple::<2>(v, "--point-xy-m"))
+        .transpose()?;
+    let tolerance = options.positive("--tol-m", "1e-9")?;
+    let session = crate::exact_io::load_checkpoint(options.path)?;
+    if let Some(expected) = options.values.get("--expect-revision") {
+        let expected: u64 = expected.parse().map_err(|_| "invalid expected revision")?;
+        if expected != session.revision() {
+            return Err("shadow-exact checkpoint revision mismatch".into());
+        }
+    }
+    let mut report = json!({"schema":"tomo.directional-shadow/1","command":"shadow-exact",
+        "ok":false,"status":"unverified","scope":"single_body_parallel_directional_projection",
+        "revision":session.revision(),"body_id":id,"receiver_plane":"world_horizontal",
+        "receiver_z_m":z,"ray_direction":ray,"tolerance_m":tolerance,
+        "astronomical_model":false,"scene_union":false,"ring":null,"point":null});
+    let refusal = |mut r: Value, status: &str, code: &str, reason: String| {
+        r["status"] = json!(status);
+        r["diagnostic"] = json!({"code":code,"reason":reason});
+        r
+    };
+    let proof_error = |r: Value, e: BrepV2Error| {
+        let (status, code) = match &e {
+            BrepV2Error::UnsupportedGeometry { .. } => ("unverified", "unsupported_geometry"),
+            BrepV2Error::UnsupportedDegeneracy { .. } => ("unverified", "uncertified_degeneracy"),
+            BrepV2Error::UnsupportedInterchange(_) => ("unverified", "unsupported_exchange"),
+            BrepV2Error::Placement(PlacementError::PrecisionLoss) => {
+                ("unverified", "world_precision")
+            }
+            BrepV2Error::InvalidParameter { .. } => ("invalid", "invalid_parameter"),
+            _ => ("invalid", "invalid_geometry"),
+        };
+        refusal(r, status, code, e.to_string())
+    };
+    if session.document_graph().is_some_and(|g| {
+        !g.instances.is_empty() || !g.definitions.is_empty() || !g.source_omissions.is_empty()
+    }) {
+        return Ok(refusal(
+            report,
+            "unverified",
+            "unsupported_scene",
+            "instances, definitions or source omissions outside the flat single-body scope".into(),
+        ));
+    }
+    let body = session
+        .body(&EntityIdV2(id.into()))
+        .map_err(|e| e.to_string())?;
+    let id_bytes = body
+        .vertices
+        .iter()
+        .fold(body.id.0.len(), |n, v| n.saturating_add(v.id.0.len()));
+    if body.vertices.len() > SOURCE_VERTEX_CAP || id_bytes > SOURCE_ID_BYTES {
+        return Ok(refusal(
+            report,
+            "unverified",
+            "source_budget",
+            "source vertices or IDs exceed the CLI query budget".into(),
+        ));
+    }
+    let footprint = match directional_shadow_on_horizontal_plane(
+        body,
+        z,
+        Vec3::new(ray[0], ray[1], ray[2]),
+        tolerance,
+    ) {
+        Ok(h) => h,
+        Err(e) => return Ok(proof_error(report, e)),
+    };
+    let classification = match point {
+        Some(xy) => match footprint.classify_xy(xy) {
+            Ok(location) => Some(json!({"xy_m":xy,"classification":match location{
+                PointLocation::Inside=>"inside", PointLocation::Boundary=>"boundary",PointLocation::Outside=>"outside",
+            }})),
+            Err(e) => return Ok(proof_error(report, e)),
+        },
+        None => None,
+    };
+    report["body_id"] = json!(footprint.body());
+    report["receiver_z_m"] = json!(footprint.receiver_z());
+    report["proof"] = json!("certified_convex_planar_line_solid_projection");
+    report["ring_order"] = json!("ccw_no_duplicate_closure");
+    report["ring"] = json!(footprint
+        .ring()
+        .iter()
+        .map(|v| json!({"xy_m":v.xy,"source_vertex_ids":v.sources}))
+        .collect::<Vec<_>>());
+    report["point"] = json!(classification);
+    report["status"] = json!("verified");
+    report["ok"] = json!(true);
+    Ok(report)
 }
 
 pub(crate) fn run_render(args: &[String]) -> CliResult<Value> {

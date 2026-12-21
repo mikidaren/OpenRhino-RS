@@ -602,3 +602,115 @@ fn wave_d_floor_doorway_unproved_floor_contacts_are_typed_and_atomic() {
 
 #[path = "floor_doorway_orientation_tests.rs"]
 mod orientation;
+
+#[test]
+fn real_door_height_2m_in_wall_375m_metric_rail() {
+    let a = prism(WALL, [0., 0., 0.], [8., 1., 3.75]);
+    let b = prism(TOOL, [2., -1., 0.], [5., 3., 2.]);
+    let mut session = start(&a, &b);
+    let before = session.export_checkpoint_json().unwrap();
+    let edit = session.execute(difference()).unwrap();
+    let KernelOutputV2::Edited { change } = edit.output else {
+        panic!()
+    };
+    let body = session.body(&entity(WALL)).unwrap().clone();
+    validate(&body, TOL).unwrap();
+    assert_eq!(body.shells.len(), 1);
+    assert_eq!(
+        body.vertices.len() as isize - body.edges.len() as isize + body.faces.len() as isize,
+        2
+    );
+    let m = measure(&body).unwrap();
+    assert!((m.volume - 24.).abs() < TOL);
+    assert!((m.centroid.x - 4.125).abs() < TOL);
+    assert!((m.centroid.z - 2.09375).abs() < TOL);
+    assert!(body.vertices.iter().any(|v| v.position.z == 2.));
+    let mut areas = BTreeMap::<Support, f64>::new();
+    for f in &body.faces {
+        *areas.entry(support(&body, f)).or_default() += twice_area(&body, f) / 2.;
+    }
+    assert_eq!(
+        areas,
+        BTreeMap::from([
+            (support_key(0, -1, 0.), 3.75),
+            (support_key(0, 1, 8.), 3.75),
+            (support_key(1, -1, 0.), 24.),
+            (support_key(1, 1, 1.), 24.),
+            (support_key(2, -1, 0.), 5.),
+            (support_key(2, 1, 3.75), 8.),
+            (support_key(0, 1, 2.), 2.),
+            (support_key(0, -1, 5.), 2.),
+            (support_key(2, -1, 2.), 3.)
+        ])
+    );
+    for x in [1., 3.5, 7.] {
+        for z in [0.25, 1.75, 2.25, 3.5, 4.] {
+            assert_eq!(
+                ray_has_material(&body, [x, 0.5, z]),
+                z < 3.75 && !(x > 2. && x < 5. && z < 2.)
+            );
+        }
+    }
+    // Every new jamb/lintel traces to the genuine unextended source
+    // cutter support, never the auxiliary floor extension.
+    for (src, dst) in [
+        (support_key(0, -1, 2.), support_key(0, 1, 2.)),
+        (support_key(0, 1, 5.), support_key(0, -1, 5.)),
+        (support_key(2, 1, 2.), support_key(2, -1, 2.)),
+    ] {
+        let source = reference(&b, TopologyId::Face(face_by_support(&b, src).id.clone()));
+        let ids = recipients(&change.topology, &source);
+        let faces = faces_for(&body, &ids);
+        assert!(!faces.is_empty() && faces.iter().all(|f| support(&body, f) == dst));
+    }
+    session.execute(KernelCommandV2::Undo {}).unwrap();
+    assert_eq!(session.body(&entity(WALL)).unwrap(), &a);
+    assert_eq!(session.body(&entity(TOOL)).unwrap(), &b);
+    let checkpoint = session.export_checkpoint_json().unwrap();
+    assert_ne!(checkpoint, before); // same bodies, durable redo history
+    let mut cold =
+        KernelSessionV2::import_checkpoint_json("metric-door-cold", &checkpoint).unwrap();
+    cold.execute(KernelCommandV2::Redo {}).unwrap();
+    assert_eq!(cold.body(&entity(WALL)).unwrap(), &body);
+    assert!(cold.entity(&entity(TOOL)).is_none());
+    for (schema, name) in [
+        (KernelStepSchemaV2::Ap214, "metric-door-214.step"),
+        (KernelStepSchemaV2::Ap242, "metric-door-242.step"),
+    ] {
+        let response = cold
+            .execute(KernelCommandV2::ExportStep {
+                entity: entity(WALL),
+                schema,
+            })
+            .unwrap();
+        let KernelOutputV2::Step { text } = response.output else {
+            panic!()
+        };
+        assert!(!text.contains("FACETED_BREP("));
+        assert_eq!(read_step(&text).unwrap(), body);
+        if let Some(dir) = std::env::var_os("TOMO_METRIC_DOOR_WITNESS_DIR") {
+            std::fs::write(std::path::Path::new(&dir).join(name), text).unwrap();
+        }
+    }
+}
+
+#[test]
+fn metric_rail_general_cardinal_crossing_is_not_door_specific() {
+    use super::ops::{boolean_op, BooleanOpV2};
+    let a = prism("metric-stock", [-1.5, -2., 0.], [6., 3.5, 3.75]);
+    let b = prism("metric-tool", [0.75, -3.25, 1.25], [3.75, 4.25, 3.]);
+    let va = 7.5 * 5.5 * 3.75;
+    let vb = 3. * 7.5 * 1.75;
+    let vi = 3. * 5.5 * 1.75;
+    for (op, want) in [
+        (BooleanOpV2::Intersection, vi),
+        (BooleanOpV2::Difference, va - vi),
+        (BooleanOpV2::Union, va + vb - vi),
+    ] {
+        let result = boolean_op(&a, &b, op, TOL).unwrap();
+        assert_eq!(result.bodies.len(), 1);
+        let result = &result.bodies[0];
+        validate(result, TOL).unwrap();
+        assert!((measure(result).unwrap().volume - want).abs() < TOL);
+    }
+}

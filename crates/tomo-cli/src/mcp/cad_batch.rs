@@ -1,9 +1,8 @@
 //! Opt-in local CAD bench. This server does not call the legacy tool dispatcher.
-use serde::de::{self, MapAccess, SeqAccess, Visitor};
-use serde::{Deserialize, Deserializer};
-use serde_json::{json, Map, Number, Value};
+use crate::named_json::Unique;
+use serde::Deserialize;
+use serde_json::{json, Map, Value};
 use std::collections::BTreeSet;
-use std::fmt;
 use std::io::{self, BufRead, Write};
 use tomo_geom::{Plane, Vec3};
 use tomo_nurbs::brep::v2::{
@@ -34,64 +33,6 @@ const LIMITS: Limits = Limits {
     asset_bytes: 128 * 1024,
     reply_bytes: 512 * 1024,
 };
-
-// Do not parse through Value's permissive map visitor. This bounded AST
-// preserves object-vs-array and rejects duplicate keys at every depth.
-struct Unique(Value);
-
-impl<'de> Deserialize<'de> for Unique {
-    fn deserialize<D: Deserializer<'de>>(d: D) -> Result<Self, D::Error> {
-        struct UniqueVisitor;
-        impl<'de> Visitor<'de> for UniqueVisitor {
-            type Value = Unique;
-            fn expecting(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-                f.write_str("JSON without duplicate object keys")
-            }
-            fn visit_unit<E: de::Error>(self) -> Result<Unique, E> {
-                Ok(Unique(Value::Null))
-            }
-            fn visit_bool<E: de::Error>(self, v: bool) -> Result<Unique, E> {
-                Ok(Unique(Value::Bool(v)))
-            }
-            fn visit_i64<E: de::Error>(self, v: i64) -> Result<Unique, E> {
-                Ok(Unique(Value::Number(v.into())))
-            }
-            fn visit_u64<E: de::Error>(self, v: u64) -> Result<Unique, E> {
-                Ok(Unique(Value::Number(v.into())))
-            }
-            fn visit_f64<E: de::Error>(self, v: f64) -> Result<Unique, E> {
-                Number::from_f64(v)
-                    .map(|n| Unique(Value::Number(n)))
-                    .ok_or_else(|| E::custom("nonfinite number"))
-            }
-            fn visit_str<E: de::Error>(self, v: &str) -> Result<Unique, E> {
-                Ok(Unique(Value::String(v.into())))
-            }
-            fn visit_string<E: de::Error>(self, v: String) -> Result<Unique, E> {
-                Ok(Unique(Value::String(v)))
-            }
-            fn visit_seq<A: SeqAccess<'de>>(self, mut a: A) -> Result<Unique, A::Error> {
-                let mut out = Vec::new();
-                while let Some(Unique(v)) = a.next_element()? {
-                    out.push(v);
-                }
-                Ok(Unique(Value::Array(out)))
-            }
-            fn visit_map<M: MapAccess<'de>>(self, mut m: M) -> Result<Unique, M::Error> {
-                let mut out = Map::new();
-                while let Some(k) = m.next_key::<String>()? {
-                    if out.contains_key(&k) {
-                        return Err(de::Error::custom("duplicate object key"));
-                    }
-                    let Unique(v) = m.next_value()?;
-                    out.insert(k, v);
-                }
-                Ok(Unique(Value::Object(out)))
-            }
-        }
-        d.deserialize_any(UniqueVisitor)
-    }
-}
 
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -131,11 +72,15 @@ enum Edit {
     Box {
         id: String,
         size_m: [f64; 3],
+        #[serde(default)]
+        origin_m: [f64; 3],
     },
     Cylinder {
         id: String,
         radius_m: f64,
         height_m: f64,
+        #[serde(default)]
+        origin_m: [f64; 3],
     },
     Move {
         body: String,
@@ -189,12 +134,26 @@ fn dimension(x: f64) -> bool {
 impl Edit {
     fn valid(&self) -> bool {
         match self {
-            Self::Box { id, size_m } => valid_id(id) && size_m.iter().copied().all(dimension),
+            Self::Box {
+                id,
+                size_m,
+                origin_m,
+            } => {
+                valid_id(id)
+                    && size_m.iter().copied().all(dimension)
+                    && origin_m.iter().copied().all(displacement)
+            }
             Self::Cylinder {
                 id,
                 radius_m,
                 height_m,
-            } => valid_id(id) && dimension(*radius_m) && dimension(*height_m),
+                origin_m,
+            } => {
+                valid_id(id)
+                    && dimension(*radius_m)
+                    && dimension(*height_m)
+                    && origin_m.iter().copied().all(displacement)
+            }
             Self::Move { body, delta_m } => {
                 valid_id(body) && delta_m.iter().copied().all(displacement)
             }
@@ -202,14 +161,22 @@ impl Edit {
         }
     }
 
-    fn command(self, placement: RigidPlacement) -> KernelCommandV2 {
-        match self {
+    fn command(self) -> Result<KernelCommandV2, ()> {
+        let placement = |[x, y, z]: [f64; 3]| {
+            RigidPlacement::try_from(Plane {
+                origin: Vec3::new(x, y, z),
+                ..Plane::xy()
+            })
+            .map_err(|_| ())
+        };
+        Ok(match self {
             Self::Box {
                 id,
                 size_m: [width, depth, height],
+                origin_m,
             } => KernelCommandV2::Box {
                 id: BodyId(id),
-                placement,
+                placement: placement(origin_m)?,
                 width,
                 depth,
                 height,
@@ -218,9 +185,10 @@ impl Edit {
                 id,
                 radius_m,
                 height_m,
+                origin_m,
             } => KernelCommandV2::Cylinder {
                 id: BodyId(id),
-                placement,
+                placement: placement(origin_m)?,
                 radius: radius_m,
                 height: height_m,
             },
@@ -240,7 +208,7 @@ impl Edit {
                 left: BodyId(left),
                 right: BodyId(right),
             },
-        }
+        })
     }
 }
 
@@ -371,12 +339,14 @@ fn evaluate(batch: Batch, limits: Limits) -> Result<Value, Failure> {
     // publication. Success is not necessarily one kernel revision.
     let mut session =
         KernelSessionV2::new("mcp_cad_bench").map_err(|e| Failure::kernel("edit", 0, e))?;
-    let placement = RigidPlacement::try_from(Plane::xy())
-        .map_err(|_| Failure::new("edit", 0, "invalid_initial_placement"))?;
     let mut edits = Vec::with_capacity(batch.edits.len());
     for (i, edit) in batch.edits.into_iter().enumerate() {
         let reply = session
-            .execute_at(session.revision(), edit.command(placement))
+            .execute_at(
+                session.revision(),
+                edit.command()
+                    .map_err(|_| Failure::new("edit", i, "invalid_initial_placement"))?,
+            )
             .map_err(|e| Failure::kernel("edit", i, e))?;
         if !within_geometry_budget(&session) {
             return Err(Failure::new("edit", i, "geometry_budget"));
@@ -509,9 +479,10 @@ fn tool_descriptor() -> Value {
     let size = json!({"type":"number","minimum":MIN_DIMENSION,"maximum":MAX_METRES});
     let xyz = |item| json!({"type":"array","items":item,"minItems":3,"maxItems":3});
     let op = |code| json!({"type":"string","const":code});
+    let origin = |description| json!({"type":"array","items":{"type":"number","minimum":-MAX_METRES,"maximum":MAX_METRES},"minItems":3,"maxItems":3,"default":[0,0,0],"description":description});
     let edits = json!({"type":"array","minItems":1,"maxItems":MAX_EDITS,"items":{"oneOf":[
-        object_schema(json!({"op":op("box"),"id":id,"size_m":xyz(size.clone())}), &["op","id","size_m"]),
-        object_schema(json!({"op":op("cylinder"),"id":id,"radius_m":size,"height_m":size}), &["op","id","radius_m","height_m"]),
+        object_schema(json!({"op":op("box"),"id":id,"size_m":xyz(size.clone()),"origin_m":origin("Optional minimum corner in world metres.")}), &["op","id","size_m"]),
+        object_schema(json!({"op":op("cylinder"),"id":id,"radius_m":size,"height_m":size,"origin_m":origin("Optional base centre in world metres.")}), &["op","id","radius_m","height_m"]),
         object_schema(json!({"op":op("move"),"body":id,"delta_m":xyz(json!({"type":"number","minimum":-MAX_METRES,"maximum":MAX_METRES}))}), &["op","body","delta_m"]),
         object_schema(json!({"op":op("boolean"),"operation":{"type":"string","enum":["union","intersection","difference"]},"left":id,"right":id}), &["op","operation","left","right"])
     ]}});

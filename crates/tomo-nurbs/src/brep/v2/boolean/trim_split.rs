@@ -10,6 +10,12 @@ use tomo_geom::{Plane, Vec3};
 type R<T> = Result<T, BrepV2Error>;
 type Uv = [f64; 2];
 const OP: &str = "boolean.trim_split";
+const SHARED_PARAMETER_FAILURE: &str = "boundary hit has no exact shared master and UV parameters";
+const RESTRICTION_PARAMETER_FAILURE: &str = "line subinterval has no exact authored UV restriction";
+pub(super) fn is_parameter_failure(error: &BrepV2Error) -> bool {
+    matches!(error, BrepV2Error::UnsupportedDegeneracy { operation: OP, reason }
+        if reason == SHARED_PARAMETER_FAILURE || reason == RESTRICTION_PARAMETER_FAILURE)
+}
 
 fn unsupported(reason: &str) -> BrepV2Error {
     BrepV2Error::UnsupportedGeometry {
@@ -278,6 +284,48 @@ impl ConvexPlanarFragment {
             uses,
         };
         patch.certify(tolerance)?;
+        Ok(patch)
+    }
+
+    /// Alternate internal rail coordinates for fully cardinal planar
+    /// arrangements. The source body and authored chart stay immutable.
+    /// Each original directed line is given one metric affine basis;
+    /// no normalized fraction is stored in an intermediate receipt.
+    pub(super) fn from_body_metric(body: &BrepBodyV2, face: &FaceId, t: f64) -> R<Self> {
+        let mut patch = Self::from_body(body, face, t)?;
+        for c in &mut patch.uses {
+            let LineMaster::Interpolate { start, end } = c.master else {
+                return Err(unsupported(
+                    "metric arrangement requires original finite lines",
+                ));
+            };
+            let a = xyz(start);
+            let b = xyz(end);
+            let axes = (0..3).filter(|&k| a[k] != b[k]).collect::<Vec<_>>();
+            if axes.len() != 1 {
+                return Err(unsupported("metric arrangement requires cardinal rails"));
+            }
+            let k = axes[0];
+            let sign = if b[k] > a[k] { 1. } else { -1. };
+            let mut origin = a;
+            origin[k] = 0.;
+            let mut direction = [0.; 3];
+            direction[k] = sign;
+            let param = |p: Vec3| sign * xyz(p)[k];
+            c.master = LineMaster::Affine {
+                origin: Vec3::new(origin[0], origin[1], origin[2]),
+                direction: Vec3::new(direction[0], direction[1], direction[2]),
+            };
+            c.interval = DirectedInterval {
+                start: param(c.start.point),
+                end: param(c.end.point),
+            };
+            let PCurve2D::Line { domain, .. } = &mut c.pcurve else {
+                unreachable!()
+            };
+            *domain = c.interval.increasing();
+        }
+        patch.certify(t)?;
         Ok(patch)
     }
 
@@ -613,7 +661,7 @@ fn hit(line: &PlanarLineTrace, c: &TrimUse, index: usize) -> R<Hit> {
         }
     }
     rational_local_hit(c, line, master, index, t0)
-        .ok_or_else(|| unresolved("boundary hit has no exact shared master and UV parameters"))
+        .ok_or_else(|| unresolved(SHARED_PARAMETER_FAILURE))
 }
 
 fn shortened(c: &TrimUse, h: &Hit, head: bool) -> TrimUse {
@@ -702,9 +750,7 @@ pub fn restrict_authored_parameter_trim(
                     let [Some(u), Some(v)] = [0, 1]
                         .map(|i| exact_fraction_value(domain.min, domain.max, t, start[i], end[i]))
                     else {
-                        return Err(unresolved(
-                            "line subinterval has no exact authored UV restriction",
-                        ));
+                        return Err(unresolved(RESTRICTION_PARAMETER_FAILURE));
                     };
                     Ok([u, v])
                 }

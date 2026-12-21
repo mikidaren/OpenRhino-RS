@@ -8,9 +8,11 @@ mod animate;
 mod exact_io;
 mod exact_cli;
 mod lint_v2;
+mod level_bake;
 mod make2d;
 mod make2d_exact;
 mod mcp;
+mod named_json;
 mod render;
 mod scene;
 mod takeoff;
@@ -35,7 +37,7 @@ fn main() -> ExitCode {
         return ExitCode::SUCCESS;
     }
     let is_mcp = matches!(args.first().map(String::as_str), Some("mcp"));
-    let is_lint = matches!(args.first().map(String::as_str), Some("lint"));
+    let is_lint = matches!(args.first().map(String::as_str), Some("lint" | "clearance" | "shadow-exact"));
     let is_takeoff = matches!(args.first().map(String::as_str), Some("takeoff" | "mass-props"));
     match run(&args) {
         Ok(value) => {
@@ -109,10 +111,13 @@ fn help_text() -> &'static str {
        tomo3d render-exact <input> --out <new.png> [--input-format checkpoint|brep-v2|step-v2] [--views 4view|front|top|right|iso] [--chord-m metres]\n\
        tomo3d make2d-exact <checkpoint> [--view top|front|right|isometric] [--body-id ID] [--select semantic] [--out NEW.svg|NEW.dxf]\n\
        tomo3d kernel apply --commands <file> [--checkpoint-in <file>] --checkpoint-out <new-file>\n\
+       tomo3d kernel bake-levels <plan.json> --checkpoint-out <new.json> [--checkpoint-in <old.json>]\n\
        tomo3d kernel step <input> --out <new.step> [--schema ap214|ap242] [--body-id ID]\n\
        tomo3d kernel skp-export <input> --out <new.skp> [--body-id ID] [--input-format checkpoint|brep-v2|step-v2]\n\
        tomo3d kernel skp-import <native.skp> --checkpoint-out <new.json> [--namespace ID]\n\
-       tomo3d lint <input> [--input-format checkpoint|brep-v2|step-v2] [--tol-m metres] [--min-wall-m metres] [--require-closed] [--check-intersections]\n\
+       tomo3d lint <input> [--input-format checkpoint|brep-v2|step-v2] [--tol-m metres] [--min-wall-m metres] [--require-closed] [--check-intersections [--pair-budget 1..128]]\n\
+       tomo3d clearance <checkpoint> --a ID --b ID --min-m metres [--expect-revision N] [--tol-m metres]\n\
+       tomo3d shadow-exact <checkpoint> --body-id ID --receiver-z-m Z --ray DX,DY,DZ [--point-xy-m X,Y] [--expect-revision N] [--tol-m metres]\n\
        tomo3d takeoff|mass-props <checkpoint> [--entity-id ID ...] [--curtain-entity-id ID ...] [--require-complete] [--area-error-m2 M2] [--bounds-error-m M] [--format json|csv] [--out NEW.json|NEW.csv]\n\
        tomo3d mcp [--profile exact-cad]\n\
      \n\
@@ -167,8 +172,13 @@ pub(crate) fn run(args: &[String]) -> CliResult<Value> {
         "kernel" if matches!(rest.first().map(String::as_str), Some("skp-import")) => {
             exact_cli::run_skp_import(&rest[1..])
         }
+        "kernel" if matches!(rest.first().map(String::as_str), Some("bake-levels")) => {
+            level_bake::run(&rest[1..])
+        }
         "kernel" => scene::run_kernel(rest),
         "lint" => exact_cli::run_lint(rest),
+        "clearance" => exact_cli::run_clearance(rest),
+        "shadow-exact" => exact_cli::run_shadow(rest),
         "takeoff" | "mass-props" => takeoff_cli::run(rest),
         "cmd" => run_cmd(rest),
         "inspect" => run_inspect(rest),
@@ -191,7 +201,7 @@ pub(crate) fn run(args: &[String]) -> CliResult<Value> {
             }))
         }
         other => Err(format!(
-            "unknown command '{other}'; expected help, catalog, eval, cmd, inspect, render, render-exact, animate, make2d, make2d-exact, kernel, lint, takeoff, mass-props, convert or mcp"
+            "unknown command '{other}'; expected help, catalog, eval, cmd, inspect, render, render-exact, animate, make2d, make2d-exact, kernel, lint, clearance, shadow-exact, takeoff, mass-props, convert or mcp"
         )),
     }
 }

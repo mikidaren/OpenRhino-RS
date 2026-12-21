@@ -23,6 +23,10 @@ const MAX_TOPOLOGY: usize = 8192;
 const MAX_TOTAL_TOPOLOGY: usize = 32768;
 const MAX_SPLINE_ITEMS: usize = 131072;
 const MAX_PAIRS: usize = 64;
+pub(crate) const MAX_EXPLICIT_PAIRS: usize = 128;
+// Expanding the lightweight enumeration never expands the expensive exact
+// Boolean proof budget; each attempted Boolean also retains its topology cap.
+const MAX_BOOLEAN_PAIR_ATTEMPTS: usize = 64;
 
 #[derive(Clone, Copy, Debug)]
 pub(crate) struct LintOptions {
@@ -30,6 +34,7 @@ pub(crate) struct LintOptions {
     pub min_wall_m: Option<f64>,
     pub require_closed: bool,
     pub check_intersections: bool,
+    pub pair_budget: Option<usize>,
 }
 
 impl Default for LintOptions {
@@ -39,6 +44,7 @@ impl Default for LintOptions {
             min_wall_m: None,
             require_closed: false,
             check_intersections: false,
+            pair_budget: None,
         }
     }
 }
@@ -62,7 +68,10 @@ impl Status {
 
 fn options_ok(o: LintOptions) -> bool {
     let positive = |x: f64| x.is_finite() && x > 0.;
-    positive(o.tolerance_m) && o.min_wall_m.is_none_or(positive)
+    positive(o.tolerance_m)
+        && o.min_wall_m.is_none_or(positive)
+        && o.pair_budget
+            .is_none_or(|n| o.check_intersections && (1..=MAX_EXPLICIT_PAIRS).contains(&n))
 }
 
 fn issue(code: &str, reason: &str) -> Value {
@@ -103,7 +112,7 @@ fn report(
     intersections: Vec<Value>,
     diagnostics: Vec<Value>,
 ) -> Value {
-    json!({
+    let mut value = json!({
         "schema": "tomo.brep-lint/1",
         "command": "lint",
         "ok": status == Status::Verified,
@@ -115,7 +124,39 @@ fn report(
         "bodies": bodies,
         "intersections": intersections,
         "diagnostics": diagnostics
-    })
+    });
+    // Legacy/default receipts remain unchanged; the explicit enumeration
+    // reports the requested scope, including every unresolved pair.
+    if let Some(budget) = options.pair_budget {
+        let n = value["bodies"].as_array().map_or(0, Vec::len);
+        let pairs = value["intersections"].as_array().expect("array receipt");
+        let count = |kind: &str| pairs.iter().filter(|p| p["classification"] == kind).count();
+        let attempted_boolean = pairs
+            .iter()
+            .filter(|p| {
+                matches!(
+                    p["proof"].as_str(),
+                    Some(
+                        "exact_boolean_separation"
+                            | "positive_exact_boolean_solid"
+                            | "exact_boolean_cannot_certify_pair"
+                    )
+                )
+            })
+            .count();
+        value["pair_scope"] = json!({
+            "requested_pair_budget":budget,"hard_pair_cap":MAX_EXPLICIT_PAIRS,
+            "max_exact_boolean_attempts":MAX_BOOLEAN_PAIR_ATTEMPTS,
+            "exact_boolean_attempts":attempted_boolean,
+            "total_pairs":if n==0 {None} else {Some(n.saturating_mul(n.saturating_sub(1))/2)},
+            "enumerated_pairs":pairs.len(),"not_enumerated_pairs":if n==0 {None} else {Some((n.saturating_mul(n.saturating_sub(1))/2).saturating_sub(pairs.len()))},"disjoint":count("disjoint"),
+            "contact":count("contact"),"intersecting":count("intersecting"),
+            "unverified":count("unverified"),
+            "complete_enumeration":n>0 && pairs.len()==n.saturating_mul(n.saturating_sub(1))/2,
+            "all_pairs_certified":n>0 && pairs.len()==n.saturating_mul(n.saturating_sub(1))/2 && count("unverified")==0
+        });
+    }
+    value
 }
 
 pub(crate) fn lint_input_error(e: &BrepV2Error, options: LintOptions) -> Value {
@@ -439,6 +480,7 @@ fn cross(
     b: &BrepBodyV2,
     br: Option<RectSupport>,
     t: f64,
+    boolean_remaining: &mut usize,
 ) -> (Pair, &'static str) {
     if let (Some(a), Some(b)) = (
         ar.and_then(|p| p.world(a.placement.frame())),
@@ -452,6 +494,10 @@ fn cross(
     if a.placement != b.placement || topology_rows(a) + topology_rows(b) > 512 {
         return (Pair::Unverified, "no_common_bounded_exact_boolean");
     }
+    if *boolean_remaining == 0 {
+        return (Pair::Unverified, "exact_boolean_pair_budget");
+    }
+    *boolean_remaining -= 1;
     match boolean_op(a, b, BooleanOpV2::Intersection, t) {
         Ok(result) if result.bodies.is_empty() => (Pair::Disjoint, "exact_boolean_separation"),
         // The exact Boolean path and native validator already proved every
@@ -492,7 +538,7 @@ pub(crate) fn lint_bodies(bodies: &[&BrepBodyV2], options: LintOptions) -> Value
             vec![],
             vec![issue(
                 "invalid_options",
-                "tolerance and minimum wall width must be positive and finite",
+                "tolerance/minimum wall width must be positive and finite; explicit pair budget requires intersection checks and must be 1..=128",
             )],
         );
     }
@@ -558,8 +604,8 @@ pub(crate) fn lint_bodies(bodies: &[&BrepBodyV2], options: LintOptions) -> Value
             let pending_rect = (options.min_wall_m.is_some() || options.check_intersections)
                 .then(|| rectangular_support(b, options.tolerance_m))
                 .flatten();
-            if closed {
-                prepared.push((b, pending_rect));
+            if closed || options.pair_budget.is_some() {
+                prepared.push((b, pending_rect, closed));
             }
             let (width_state, width) = thickness(options, pending_rect);
             let (state, findings) = if options.require_closed && !closed {
@@ -583,6 +629,9 @@ pub(crate) fn lint_bodies(bodies: &[&BrepBodyV2], options: LintOptions) -> Value
             continue;
         };
         status = status.max(state);
+        if options.pair_budget.is_some() {
+            prepared.push((b, None, false));
+        }
         let width = if options.min_wall_m.is_some() {
             "unverified"
         } else {
@@ -594,7 +643,7 @@ pub(crate) fn lint_bodies(bodies: &[&BrepBodyV2], options: LintOptions) -> Value
         );
     }
     if options.check_intersections {
-        if prepared.len() != bodies.len() && bodies.len() > 1 {
+        if (prepared.len() != bodies.len() || prepared.iter().any(|r| !r.2)) && bodies.len() > 1 {
             status = status.max(Status::Unverified);
             diagnostics.push(issue(
                 "cross_excluded_body",
@@ -602,7 +651,9 @@ pub(crate) fn lint_bodies(bodies: &[&BrepBodyV2], options: LintOptions) -> Value
             ));
         }
         let n = prepared.len();
-        if n.saturating_mul(n.saturating_sub(1)) / 2 > MAX_PAIRS {
+        let pair_budget = options.pair_budget.unwrap_or(MAX_PAIRS);
+        let mut boolean_remaining = MAX_BOOLEAN_PAIR_ATTEMPTS;
+        if n.saturating_mul(n.saturating_sub(1)) / 2 > pair_budget {
             status = status.max(Status::Unverified);
             diagnostics.push(issue(
                 "pair_budget",
@@ -611,9 +662,13 @@ pub(crate) fn lint_bodies(bodies: &[&BrepBodyV2], options: LintOptions) -> Value
         } else {
             for i in 0..n {
                 for j in i + 1..n {
-                    let (a, ar) = prepared[i];
-                    let (b, br) = prepared[j];
-                    let (classification, proof) = cross(a, ar, b, br, options.tolerance_m);
+                    let (a, ar, eligible_a) = prepared[i];
+                    let (b, br, eligible_b) = prepared[j];
+                    let (classification, proof) = if eligible_a && eligible_b {
+                        cross(a, ar, b, br, options.tolerance_m, &mut boolean_remaining)
+                    } else {
+                        (Pair::Unverified, "excluded_unvalidated_or_open_body")
+                    };
                     let (kind, dimension) = match classification {
                         Pair::Disjoint => ("disjoint", None),
                         Pair::Contact { dimension } => ("contact", Some(dimension)),
@@ -633,6 +688,12 @@ pub(crate) fn lint_bodies(bodies: &[&BrepBodyV2], options: LintOptions) -> Value
     }
     report(options, status, rows, intersections, diagnostics)
 }
+
+// A separate explicit-pair query, sharing the same material-domain proof
+// and interval/contact classifier as lint; no generic AABB distance.
+#[path = "clearance_v2.rs"]
+mod clearance;
+pub(crate) use clearance::clearance_pair;
 
 #[cfg(test)]
 #[path = "lint_v2_tests.rs"]
