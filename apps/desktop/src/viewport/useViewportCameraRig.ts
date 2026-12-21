@@ -6,6 +6,8 @@ import type { RetainedDxfAssets } from "../cad/retainedDxfArchive";
 import { committedWorldFitBounds } from "./committedWorldFitBounds";
 import type { KernelViewportV2Binding } from "./kernelReadDisplay";
 import type { PaneState } from "./cameraController";
+import { createViewportCameraHistory } from "./viewportCameraActions";
+import { FOUR_PRESETS } from "./constants";
 import type { PaneRect } from "./osnap";
 import type { GraphicsQualitySettings } from "./graphicsQuality";
 import { referenceBox } from "./referencePlanes";
@@ -42,6 +44,12 @@ export function createViewportCameraRig(
   { canvasWrapRef, panesRef, orbitingRef, kernelDisplayRef, cadRenderOwnerRef, modelRef, recordsRef, curveRecordsRef }: ViewportSceneResources,
   { layoutRef, cameraPresetRef, activePaneRef, setActivePane, isControlsBusy, gfxQualityRef, exactBinding, selectedRef, selectedCurveRef, cadRenderInputs }: CameraPorts
 ) {
+  const history=createViewportCameraHistory();
+  function recordViewChange(action:()=>void){
+    const end=[...panesRef.current.values()].map(history.begin);
+    action();
+    end.forEach(f=>f());
+  }
   let exactFit: { view: KernelViewportV2Binding["view"]; box: THREE.Box3 | null } | undefined;
   let lastCadAssets: RetainedDxfAssets | undefined;
   const pendingCadFit: { current?: { assets: RetainedDxfAssets; reason: "first-reference" | "extents" } } = {};
@@ -207,7 +215,7 @@ export function createViewportCameraRig(
     );
   }
 
-  return { containerSize, paneRectForPreset, paneAtClient, ndcForClient, syncCameraSizes, updateControlsEnabled,
+  return { history, recordViewChange, containerSize, paneRectForPreset, paneAtClient, ndcForClient, syncCameraSizes, updateControlsEnabled,
     applyEffectivePixelRatio, setActivePanePreset, computeModelBox, computeSelectedBox, fitPaneToBox, fitPanes, fitAllPanes,
     fitSelectedPanes, fitReadyCad, syncCadRenderOwner, pendingCadFit, framedImportBounds, cadFitsDone,
     resetCadFit() { lastCadAssets = undefined; pendingCadFit.current = undefined; lastDpr = 0; } };
@@ -221,10 +229,11 @@ type CameraSignals = Pick<Viewport3DProps, "cameraPreset" | "viewportLayout" | "
 export function useViewportCameraSignals(
   { panesRef, syncSizesRef, cadRenderOwnerRef }: ViewportSceneResources,
   { setActivePanePreset, fitPaneToBox, computeModelBox, updateControlsEnabled, syncCadRenderOwner, pendingCadFit,
-    fitAllPanes, fitPanes, framedImportBounds, cadFitsDone, fitSelectedPanes }: ReturnType<typeof useViewportCameraRig>,
+    fitAllPanes, fitPanes, framedImportBounds, cadFitsDone, fitSelectedPanes, recordViewChange, history }: ReturnType<typeof useViewportCameraRig>,
   { cameraPreset, viewportLayout, interactionProfile, focusReference, importBounds, captureCameraRef, restoreCameraSignal,
     fitSignal, fitSelectedSignal, cadAssets, cadClipped, cameraPresetRef, cancelViewGesture }: CameraSignals
 ) {
+  const framedPanesRef=useRef(new WeakSet<PaneState>());
   const prevFitSignalRef = useRef(0);
   const prevFitSelectedSignalRef = useRef(0);
   /* Wave P: last applied NamedView restore seq (-1 = none applied yet). */
@@ -240,14 +249,18 @@ export function useViewportCameraSignals(
   }, [cameraPreset, viewportLayout]);
 
   useEffect(() => {
-    setActivePanePreset(cameraPreset);
+    setActivePanePreset(viewportLayout==="4view"&&!FOUR_PRESETS.includes(cameraPreset)?"perspective":cameraPreset);
     const pane = panesRef.current.get(cameraPreset);
-    if (pane) {
+    const framed=framedPanesRef.current;
+    if (viewportLayout==="4view") {
+      for(const preset of FOUR_PRESETS){const live=panesRef.current.get(preset);if(live)framed.add(live);}
+    } else if (pane&&!framed.has(pane)) {
+      framed.add(pane);
       const box = computeModelBox(true);
       if (box) fitPaneToBox(pane, box, true);
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [cameraPreset]);
+  }, [cameraPreset, viewportLayout]);
 
   useLayoutEffect(() => {
     // A controls change can alter either dock before ResizeObserver delivers.
@@ -285,7 +298,7 @@ export function useViewportCameraSignals(
         pendingCadFit.current = {assets:cadAssets, reason:"extents"};
         return;
       }
-      fitAllPanes(false);
+      recordViewChange(()=>fitAllPanes(false));
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [fitSignal]);
@@ -306,7 +319,7 @@ export function useViewportCameraSignals(
   useEffect(() => {
     if (fitSelectedSignal > 0 && fitSelectedSignal !== prevFitSelectedSignalRef.current) {
       prevFitSelectedSignalRef.current = fitSelectedSignal;
-      fitSelectedPanes();
+      recordViewChange(fitSelectedPanes);
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [fitSelectedSignal]);
@@ -346,12 +359,14 @@ export function useViewportCameraSignals(
     const [px, py, pz] = signal.position;
     const [tx, ty, tz] = signal.target;
     if (![px, py, pz, tx, ty, tz].every(Number.isFinite)) return;
+    const end=history.begin(pane);
     const target = new THREE.Vector3(tx, ty, tz);
     pane.target.copy(target);
     pane.controls.target.copy(target);
     pane.camera.position.set(px, py, pz);
     pane.camera.lookAt(target);
     pane.controls.update();
+    end();
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [restoreCameraSignal?.seq]);
 }

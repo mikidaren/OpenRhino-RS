@@ -1,4 +1,4 @@
-const visibility = new Set(["Hide", "Show", "Isolate", "Lock", "Unlock", "ShowSelected",
+const visibility = new Set(["Hide", "Show", "Isolate", "Lock", "Unlock", "UnlockAll", "ShowSelected",
   "Unisolate", "UnlockSelected", "HideSwap", "LockSwap"]);
 const grouping = new Set(["Group", "Ungroup", "AddToGroup", "RemoveFromGroup", "SelGroup"]);
 

@@ -67,6 +67,7 @@ export interface RunParsedCommandV2Ports {
   exactMove: ReturnType<typeof useExactMoveAppToolV2>;
   exactAngle: ReturnType<typeof useExactAngleAppToolV2>;
   exactLine: ReturnType<typeof useExactLineAppToolV2>;
+  startProtectedSelection?: (name: import("../../protectedObjectPick").ProtectedObjectCommand) => void;
   setArraySession?: (session: InteractiveSessionState|null) => void;
   executeParsedBody: (parsed: ParsedCommand, pending?: PendingExplicitEdit | undefined, ownsAiSession?: (() => boolean) | undefined) => Promise<void>;
 }
@@ -84,6 +85,22 @@ export async function runParsedCommandV2(ports: RunParsedCommandV2Ports, parsed:
   primitiveGate.reset();
   const name=parsed.spec.name,raw=parsed.rawArgs,locked=exactV2.locked();
   featurePicker.cancel(false);
+  const rhino=viewportInteractionProfile()==="rhino";
+  if (rhino && name==="Split" && !raw.trim()) {
+    log("info","Split: ordered target and cutter selection is not supported here. No geometry changed.");
+    return;
+  }
+  if (locked && ["Cut","Group","Ungroup","Block","Lock","Unlock","UnlockAll","UnlockSelected","ShowSelected","Join"].includes(name)) {
+    log("info",name+(name==="Join"
+      ?": exact Join cannot replace source curves atomically in this document. No geometry changed."
+      :": not supported on this exact document. Model and clipboard are unchanged."));
+    return;
+  }
+  if (rhino && (name==="ShowSelected" || name==="UnlockSelected")) {
+    if (!parsed.inMacro&&!ownsAiSession&&!raw.trim()&&ports.startProtectedSelection) ports.startProtectedSelection(name);
+    else log("info",name+": use the standalone Rhino viewport selection. No state changed.");
+    return;
+  }
   const pointDefinition=exactPointDefinitionV2(name);
   if(pointDefinition&&viewportInteractionProfile()==="rhino"&&!keepsExplicitExactCurveV2(name,raw)){
     solidTool.cancel();exactSurface.cancel(false);exactCurveEdit.cancel(false);

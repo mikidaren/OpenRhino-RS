@@ -170,7 +170,7 @@ export const commandTooltipCatalogPartB: readonly CommandTooltipEntry[] = [
   row("Ungroup", ["UG"], "Group", "P0",
     ["解散组并保留组内物件。", "让构件恢复独立选取。", "选取要解散的组。", "运行 Ungroup。"],
     ["Dissolve groups and keep their objects.", "Select components individually again.", "Select the groups to dissolve.", "Run Ungroup."]),
-  row("Unlock", [], "Visibility", "P0",
+  row("Unlock", ["UnlockAll"], "Visibility", "P0",
     ["解除物件的锁定。", "重新编辑保护的模型内容。", "运行 Unlock。", "检查恢复编辑的物件。"],
     ["Allow edits to locked objects again.", "Resume editing protected model content.", "Run Unlock.", "Check the objects are editable."]),
   row("Unisolate", [], "Visibility", "P1",

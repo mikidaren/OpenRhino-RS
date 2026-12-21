@@ -2,12 +2,24 @@ import type { InteractiveSessionState } from "../types/blueprint";
 import { commandPhysicalText,isCommandImeKey } from "../rhino/commandPhysicalKeys";
 import { isSketchViewportTool,sketchKey } from "../viewport/sketchKeys";
 import type { InteractionProfile } from "../viewport/interactionProfile";
-import { isPlatformFunctionKey } from "./platformKeys";
+import { isPlatformFunctionKey,resolveRhinoPlatformShortcut,type RhinoPlatformShortcut } from "./platformKeys";
 import type { KeyboardActions,LayoutMode } from "./types";
 
 type Current<T> = Readonly<{current:T}>;
 type ClipboardPointerOwner = {pane:HTMLElement;session:object;active:Element|null};
 type SketchSession = Pick<InteractiveSessionState,"commandName"|"componentTransform"|"facePlane"|"sketchPencil">;
+
+export type RhinoEditShortcut = "Group"|"Ungroup"|"Join"|"Cut"|"Lock"|"UnlockAll"|"UnlockSelected"|"ShowSelected"|"Split"|"Block";
+export type RhinoDisplayShortcut = "wireframe"|"shaded"|"rendered"|"ghosted"|"xray";
+type CameraShortcut = "maximize"|"undoView"|"redoView";
+const displayKeys: Readonly<Partial<Record<string,RhinoDisplayShortcut>>> = {
+  W:"wireframe",S:"shaded",R:"rendered",G:"ghosted",X:"xray",
+};
+const editKeys: Readonly<Partial<Record<string,RhinoEditShortcut>>> = {
+  G:"Group","Shift+G":"Ungroup",J:"Join",X:"Cut",L:"Lock","Alt+L":"UnlockAll","Shift+L":"UnlockSelected",
+  "Shift+H":"ShowSelected","Shift+S":"Split",B:"Block",
+};
+const modalSelector='dialog[open], [aria-modal="true"]:not([hidden])';
 
 export type GlobalKeyboardPorts = {
   actionsRef: Current<KeyboardActions>;
@@ -21,6 +33,12 @@ export type GlobalKeyboardPorts = {
   sketchKeysBusy:Current<boolean>;
   interactiveSessionRef:Current<SketchSession|null>;
   viewportProfile():InteractionProfile;
+  nativeDesktop?:boolean;
+  rhinoPlatformShortcut?:(command:RhinoPlatformShortcut)=>boolean;
+  rhinoEditShortcut?:(command:RhinoEditShortcut)=>boolean;
+  rhinoDisplayShortcut?:(mode:RhinoDisplayShortcut)=>boolean;
+  viewportCameraAction?:(action:CameraShortcut)=>boolean;
+  viewportDirectionLock?:()=>boolean;
   cancelInteractiveSession():void;
   exactPreviewCancel(face:undefined,label:"MakeHole"):boolean;
   log(level:"info",message:string):void;
@@ -59,17 +77,25 @@ function modifierAction(letter:string,comma:boolean,shift:boolean,alt:boolean,ob
 
 /** Bind the App's one global routing listener. The stable action ref still
  * owns command/session semantics, including modal Esc and the Save barrier. */
+type BoundKeyboardPorts = GlobalKeyboardPorts&KeyboardMemory;
 export function bindGlobalKeyboard(
-  ports:GlobalKeyboardPorts&KeyboardMemory,dom:KeyboardDom=nativeKeyboardDom(),
+  source:BoundKeyboardPorts|(()=>BoundKeyboardPorts),dom:KeyboardDom=nativeKeyboardDom(),
 ):()=>void{
-  const {actionsRef,optionsOpen,blueprintPane,documentStore,layoutModeRef,rhinoOptionsRef,clipboardRef,
-    subdCagesRef,sketchKeysBusy,interactiveSessionRef,viewportProfile,cancelInteractiveSession,exactPreviewCancel,log,
-    pointerOwner:blueprintClipboardOwnerRef,pencilEscapeHeld}=ports;
+  const readPorts=typeof source==="function"?source:()=>source;
+  const {pointerOwner:blueprintClipboardOwnerRef,pencilEscapeHeld}=readPorts();
   const {doc,win,isNode,isCanvas,isInputOrTextArea}=dom;
-  let cancelledWallKey = "";
+  let cancelledWallKey="";
+  const claimedKeys=new Map<string,string>();
+  const physicalKey=(event:KeyboardEvent)=>event.code||event.key;
+  const releaseKey=(event:KeyboardEvent)=>claimedKeys.delete(physicalKey(event));
   const onKey = (e: KeyboardEvent) => {
-    if (isPlatformFunctionKey(e)) return;
-    if (optionsOpen) return;
+    const {
+      actionsRef,optionsOpen,blueprintPane,documentStore,layoutModeRef,rhinoOptionsRef,clipboardRef,
+      subdCagesRef,sketchKeysBusy,interactiveSessionRef,viewportProfile,cancelInteractiveSession,exactPreviewCancel,log,
+      nativeDesktop=false,rhinoPlatformShortcut,rhinoEditShortcut,rhinoDisplayShortcut,viewportCameraAction,viewportDirectionLock,
+    }=readPorts();
+    if (e.defaultPrevented || optionsOpen || doc.querySelector(modalSelector) || isCommandImeKey(e) ||
+        e.key === "AltGraph" || e.getModifierState?.("AltGraph")) return;
     const a = actionsRef.current;
     const target = e.target as HTMLElement | null;
     const tag = target?.tagName ?? "";
@@ -77,9 +103,6 @@ export function bindGlobalKeyboard(
       tag === "INPUT" || tag === "TEXTAREA" || tag === "SELECT" || target?.isContentEditable === true;
     const key = e.key;
 
-    // A focused field owns its composition. In particular, never re-seed
-    // the command bar after it already handled a physical IME keystroke.
-    if (e.defaultPrevented || (inField && isCommandImeKey(e))) return;
 
     const code = e.code || "";
     const keyUpper = key.length === 1 ? key.toUpperCase() : key;
@@ -91,6 +114,58 @@ export function bindGlobalKeyboard(
     const isEscape = code === "Escape" || key === "Escape";
     const isDelete = code === "Delete" || key === "Delete";
     const isBackspace = code === "Backspace" || key === "Backspace";
+
+    const rhino=viewportProfile()==="rhino", active=doc.activeElement;
+    const keyTarget=isNode(e.target)?e.target:null;
+    const neutral=!keyTarget||keyTarget===doc.body||keyTarget===doc.documentElement;
+    const modelFocus=isCanvas(active)&&active.dataset.modelViewport==="true"&&(neutral||keyTarget===active);
+    const pane=layoutModeRef.current==="viewport"?null:blueprintPane();
+    const graphFocus=!!pane&&pane.contains(active)&&(neutral||pane.contains(keyTarget));
+    const graphKeyScope=graphFocus&&!inField&&!isInputOrTextArea(active)&&
+      (active as HTMLElement|null)?.tagName!=="SELECT"&&!(active as HTMLElement|null)?.isContentEditable;
+    const scopedModel=rhino&&!inField&&modelFocus&&!graphFocus;
+    const claim=(id:string,action:()=>boolean|undefined)=>{
+      const physical=physicalKey(e);
+      if(e.repeat){
+        // Consume only a key that this scope already admitted, without
+        // applying a second edit or triggering browser fallback on hold.
+        if(claimedKeys.get(physical)!==id)return false;
+        e.preventDefault();return true;
+      }
+      claimedKeys.delete(physical);
+      if(!action())return false;
+      claimedKeys.set(physical,id);e.preventDefault();return true;
+    };
+
+    const platform=rhino&&!inField?resolveRhinoPlatformShortcut(e,nativeDesktop):undefined;
+    if(platform){
+      if(scopedModel||graphKeyScope)claim("platform:"+platform,()=>rhinoPlatformShortcut?.(platform));
+      return;
+    }
+    if(isPlatformFunctionKey(e))return;
+
+    if(rhino&&(e.ctrlKey||e.metaKey)){
+      if (e.ctrlKey===e.metaKey) return;
+      const shift=e.shiftKey, alt=e.altKey;
+      if (!shift&&!alt&&letter==="B"&&graphKeyScope) {
+        claim("blueprint:build",()=>{void a.executeRaw("Build");return true;});return;
+      }
+      const edit=editKeys[(shift?"Shift+":"")+(alt?"Alt+":"")+letter];
+      if(edit){
+        if(scopedModel)claim("edit:"+edit,()=>rhinoEditShortcut?.(edit));
+        return;  // Never let conflicting legacy routes fire in Rhino.
+      }
+      if(letter==="B")return;
+      const display=!shift&&alt&&e.ctrlKey?displayKeys[letter]:undefined;
+      if(display){if(scopedModel)claim("display:"+display,()=>rhinoDisplayShortcut?.(display));return;}
+      if(!shift&&!alt&&letter==="M"){
+        if(scopedModel)claim("camera:maximize",()=>viewportCameraAction?.("maximize"));
+        return;
+      }
+      // Local graph undo/selection/delete must never mutate the model.
+      if(graphFocus&&letter!=="C"&&letter!=="V"&&letter!=="O"&&letter!=="S"&&!isComma)return;
+      if(alt&&(letter!=="H"||shift))return;
+    }
 
     if (e.ctrlKey || e.metaKey) {
       /* The CommandBar keeps focus after every command, so object clipboard
@@ -141,10 +216,6 @@ export function bindGlobalKeyboard(
         return;
       }
       if (objectClipboard && (letter === "C" || letter === "V")) {
-        const pane = blueprintPane();
-        const active = doc.activeElement;
-        const keyTarget = isNode(e.target) ? e.target : null;
-        const neutral = !keyTarget || keyTarget === doc.body || keyTarget === doc.documentElement;
         const pointerOwner = blueprintClipboardOwnerRef.current;
         const ownsRetainedFocus = pointerOwner?.pane === pane && pointerOwner?.session === documentStore.session &&
           pointerOwner.active === active && (neutral || keyTarget === active);
@@ -177,7 +248,11 @@ export function bindGlobalKeyboard(
       return;
     }
 
-    if (inField || e.altKey) return;
+    if (inField || e.altKey || (rhino&&graphFocus)) return;
+    if(scopedModel&&!e.shiftKey&&(key==="Home"||key==="End")){
+      claim("camera:"+key,()=>viewportCameraAction?.(key==="Home"?"undoView":"redoView"));
+      return;
+    }
 
     // Let native controls and focusable ARIA widgets activate or move focus.
     // Do not preventDefault: e.g. Space clicks a button on keyup. Keep
@@ -205,7 +280,8 @@ export function bindGlobalKeyboard(
         return;
       }
     }
-    if (isTab && subdCagesRef.current.size > 0) {
+    if(isTab&&scopedModel&&!e.shiftKey&&claim("model:direction",()=>viewportDirectionLock?.()))return;
+    if (isTab && (!rhino || scopedModel&&!e.shiftKey&&!e.repeat) && subdCagesRef.current.size > 0) {
       e.preventDefault();
       void a.executeRaw("SubDTab");
       return;
@@ -243,8 +319,9 @@ export function bindGlobalKeyboard(
     }
   };
   const clearClipboardPointerOwner = () => { blueprintClipboardOwnerRef.current = null; };
-  const onWindowBlur=()=>{clearClipboardPointerOwner();};
+  const onWindowBlur=()=>{claimedKeys.clear();clearClipboardPointerOwner();};
   const onClipboardPointer = (e: PointerEvent) => {
+    const {blueprintPane,documentStore}=readPorts();
     const pane = blueprintPane();
     blueprintClipboardOwnerRef.current = pane && isNode(e.target) && pane.contains(e.target)
       ? { pane, session: documentStore.session, active: doc.activeElement }
@@ -257,10 +334,12 @@ export function bindGlobalKeyboard(
   doc.addEventListener("focusin", clearClipboardPointerOwner, true);
   win.addEventListener("blur", onWindowBlur);
   win.addEventListener("keydown", onKey);
+  win.addEventListener("keyup", releaseKey);
   return () => {
     doc.removeEventListener("pointerdown", onClipboardPointer, true);
     doc.removeEventListener("focusin", clearClipboardPointerOwner, true);
     win.removeEventListener("blur", onWindowBlur);
     win.removeEventListener("keydown", onKey);
+    win.removeEventListener("keyup", releaseKey);
   };
 }

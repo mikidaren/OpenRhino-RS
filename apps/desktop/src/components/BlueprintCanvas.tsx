@@ -1,3 +1,5 @@
+import { viewportInteractionProfile } from "../rhino/interactionPreference";
+import { isCommandImeKey } from "../rhino/commandPhysicalKeys";
 import { GrasshopperRibbon } from "./GrasshopperRibbon";
 import { canInsertGuardrailExample,createGuardrailExample } from "../core/blueprint/guardrailExample";
 import { nodeDiagnostics } from "../core/blueprint/nodeDiagnostics";
@@ -1969,6 +1971,14 @@ export default function BlueprintCanvas(props: BlueprintCanvasProps) {
   /* ---------------- keyboard ---------------- */
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
+      if (e.defaultPrevented || isCommandImeKey(e) || e.getModifierState("AltGraph") ||
+        document.querySelector('dialog[open], [aria-modal="true"]:not([hidden])')) return;
+      const rhino = viewportInteractionProfile()==="rhino";
+      if(rhino){
+        const pane=containerRef.current?.closest(".bp-root");
+        if(!pane?.contains(document.activeElement)||!(e.target instanceof Node)||!pane.contains(e.target))return;
+        if(isEditableTarget(e))return;
+      }
       if (e.key === "Escape") {
         setMenu(null);
         dragRef.current = null;
@@ -1996,7 +2006,7 @@ export default function BlueprintCanvas(props: BlueprintCanvasProps) {
         return;
       }
       /* Undo / redo / duplicate / comment group — never hijack typing. */
-      if ((e.ctrlKey || e.metaKey) && !e.altKey && !isEditableTarget(e)) {
+      if ((e.ctrlKey || e.metaKey) && !e.altKey && !isEditableTarget(e) && (!rhino || !e.repeat)) {
         const key = e.key.toLowerCase();
         if (key === "z") {
           e.preventDefault();
@@ -2005,10 +2015,10 @@ export default function BlueprintCanvas(props: BlueprintCanvasProps) {
         } else if (key === "y") {
           e.preventDefault();
           redoBlueprint();
-        } else if (key === "d") {
+        } else if (key === "d" && (!rhino || !e.shiftKey)) {
           e.preventDefault();
           duplicateNode();
-        } else if (key === "g") {
+        } else if (key === "g" && (!rhino || !e.shiftKey)) {
           e.preventDefault();
           wrapSelectedInCommentGroup();
         }
@@ -2980,6 +2990,13 @@ export default function BlueprintCanvas(props: BlueprintCanvasProps) {
       <div
         className="bp-canvas"
         ref={containerRef}
+        tabIndex={-1}
+        onPointerDownCapture={event=>{
+          if(viewportInteractionProfile()!=="rhino"||event.button!==0||isEditableTarget(event))return;
+          const target=event.target;
+          if(target instanceof Element&&target.closest("input, textarea, select, [contenteditable], button, a[href]"))return;
+          event.currentTarget.focus({preventScroll:true});
+        }}
         style={{
           ...bgStyle,
           outline: ghDragOver ? "2px dashed #38bdf8" : undefined,

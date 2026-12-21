@@ -432,8 +432,8 @@ export function ViewportChrome({
         <div className="vp-empty">
           <strong>{isZh ? "开始建模" : "Start modeling"}</strong>
           <span>{isZh
-            ? "拖入 DXF 或底图，输入 Polyline 画线，或 Ctrl+B 编译蓝图"
-            : "Drop a DXF or image, type Polyline or build (Ctrl+B)"}</span>
+            ? "拖入 DXF 或底图，或输入 Polyline 画线"
+            : "Drop a DXF or image, or type Polyline to draw"}</span>
         </div>
       )}
     </>

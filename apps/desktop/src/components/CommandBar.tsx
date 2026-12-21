@@ -32,6 +32,7 @@ export interface ActivePromptState {
 
 export interface CommandBarProps {
   measurementMode?: boolean;
+  historyDisclosure?: {expanded:boolean; toggle():void};
   exactAuthority?: boolean;
   language?: AppLanguage;
   logs: CommandLogEntry[];
@@ -139,6 +140,7 @@ const INTERACTIVE_HINT =
 export default function CommandBar({
   language,
   measurementMode = false,
+  historyDisclosure,
   exactAuthority = false,
   logs,
   activePrompt,
@@ -164,7 +166,8 @@ export default function CommandBar({
 
   const [value, setValue] = useState("");
   const windowsCommandKeys = usesWindowsCommandKeys();
-  const [expanded, setExpanded] = useState(false);
+  const [localExpanded, setExpanded] = useState(false);
+  const expanded = historyDisclosure?.expanded ?? localExpanded;
   const [highlight, setHighlight] = useState(-1);
   const [dismissed, setDismissed] = useState(false);
   const composing = useRef(false);
@@ -1032,7 +1035,7 @@ export default function CommandBar({
           className="command-bar__icon-btn command-bar__expand-btn"
           aria-expanded={expanded}
           title={expanded ? tr("command.showFewerLines", "Show fewer history lines (2)") : tr("command.showMoreLines", "Show more history lines (6)")}
-          onClick={() => setExpanded((v) => !v)}
+          onClick={historyDisclosure?.toggle ?? (() => setExpanded(v => !v))}
           style={iconBtnStyle}
         >
           {expanded ? <ChevronDown size={15} /> : <ChevronUp size={15} />}

@@ -59,8 +59,10 @@ it("defines and inserts ordered individual slots; BlockEdit activates an existin
 });
 it("refuses a duplicate ID or lone object as a new Group",()=>{
   const setGroupsLive=vi.fn(),host={groups:[],meshSelection:["a","a"],curveSelection:[],lang:"en-US" as const,
-    visibleMeshes:()=>[],visibleCurves:()=>[],applySelection:vi.fn(),setGroupsLive,refuseRectangleLegacyEdit:()=>false,log:vi.fn()};
+    visibleMeshes:()=>[{...makeBox(1,1,1,{x:0,y:0,z:0}),id:"a"}],visibleCurves:()=>[line("b")],applySelection:vi.fn(),setGroupsLive,refuseRectangleLegacyEdit:()=>false,log:vi.fn()};
   expect(applyGroupCommand("Group",{},host)).toBe(true);
+  expect(setGroupsLive).not.toHaveBeenCalled();
+  expect(applyGroupCommand("Group",{}, {...host,curveSelection:["retired"]})).toBe(true);
   expect(setGroupsLive).not.toHaveBeenCalled();
   expect(applyGroupCommand("Group",{Name:"Assembly"},{...host,curveSelection:["b"]})).toBe(true);
   expect(setGroupsLive.mock.calls).toEqual([[[{name:"Assembly",ids:["a","b"]}]]]);

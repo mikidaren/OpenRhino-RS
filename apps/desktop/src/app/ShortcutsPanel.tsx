@@ -59,6 +59,23 @@ const KEYBOARD_SHORTCUTS: [string, string][] = [
   ["Ctrl+,", "Options (Rhino Options dialog)"],
 ];
 
+function rhinoShortcuts(zh:boolean):[string,string][] {
+  const local=(en:string,cn:string)=>zh?cn:en;
+  return [
+    ...KEYBOARD_SHORTCUTS.filter(([key])=>key!=="Ctrl+Shift+E / Ctrl+Shift+S"&&key!=="Ctrl+B"),
+    ["Ctrl+Shift+E",local("Zoom extents","缩放至全部")],
+    ["Ctrl+Shift+S",local("Split in the model viewport. Type ZS or ZSA for Zoom Selected.","视口内执行分割。缩放至所选物件请用 ZS 或 ZSA。")],
+    ["Ctrl+B",local("Build in Blueprint; define a Block in the model viewport.","蓝图聚焦时编译；模型视口聚焦时定义图块。")],
+    ["Ctrl+G / Ctrl+Shift+G",local("Group / Ungroup in the model viewport.","模型视口内编组／解除群组。")],
+    ["Ctrl+J / Ctrl+X",local("Join / Cut in the model viewport.","模型视口内结合／剪切。")],
+    ["Ctrl+L / Ctrl+Alt+L / Ctrl+Shift+L",local("Lock / Unlock all / Unlock selected.","锁定／全部解锁／解锁所选。")],
+    ["Ctrl+Shift+H",local("Show selected objects.","显示所选物件。")],
+    ["Ctrl+Alt+W / S / R / G / X",local("Wireframe / Shaded / Rendered / Ghosted / X-Ray.","线框／着色／渲染／半透明／X 光。")],
+    ["Ctrl+M / Home / End",local("Maximize or restore the viewport / Undo view / Redo view.","最大化或还原视口／撤销视图／重做视图。")],
+    ["Alt / Tab",local("Hold Alt to suspend object snaps; use Tab to lock the current direction when available.","按住 Alt 暂停物件锁点；可用时按 Tab 锁定当前方向。")],
+  ];
+}
+
 export default function ShortcutsPanel({ lang = "en" }: { lang?: AppLanguage }) {
   useSyncExternalStore(subscribeRhinoCommandCopy, rhinoCommandCopyReady, () => false);
   useEffect(() => { void loadRhinoCommandCopy().catch(() => {}); }, []);
@@ -84,7 +101,7 @@ export default function ShortcutsPanel({ lang = "en" }: { lang?: AppLanguage }) 
       "Line / Polyline after the first pick: lock world X / Y / Z; press the same key to unlock"],
     ["Space", zh ? "在视口取消上述工具，不重复上一条命令" : "Cancel these viewport tools without repeating the last command"],
     ["Enter", zh ? "完成可确认的步骤；空闲时重复上一条命令" : "Finish a ready step or repeat the last command when idle"],
-  ] : KEYBOARD_SHORTCUTS).filter(([k, d]) => match(`${k} ${d}`));
+  ] : rhinoShortcuts(zh)).filter(([k, d]) => match(`${k} ${d}`));
   const aliases = RHINO_COMMAND_CATALOG.filter(
     (s) => s.aliases.length > 0 && match(`${s.name} ${s.aliases.join(" ")} ${s.summary} ${s.shortcut ?? ""}`),
   );
@@ -116,7 +133,10 @@ export default function ShortcutsPanel({ lang = "en" }: { lang?: AppLanguage }) 
       <div style={{ fontSize: 12, lineHeight: 1.5, marginBottom: 8, color: "var(--text-1)" }}>
         <strong>{zh ? "视图操作习惯" : "Viewport navigation"} · {profileName}</strong>
         <div>{zh ? "切换：" : "Switch: "}{t(lang, "options.title", "Options")} → {t(lang, "options.section.modeling", "Modeling Aids")}</div>
-        <div>{zh ? "F1–F12 由浏览器或系统处理。" : "F1–F12 are reserved for your browser or system."}</div>
+        <div>{profile === "sketchup"
+          ? (zh ? "F1–F12 由浏览器或系统处理。" : "F1–F12 are reserved for your browser or system.")
+          : (zh ? "网页接管 F2/F3/F6–F10，保留 F5/F11/F12 给浏览器。桌面端可使用更多 Rhino 功能键。"
+            : "Web: Rhino uses F2/F3/F6–F10. F5/F11/F12 stay with the browser. Desktop also supports native Rhino keys.")}</div>
         {profile === "sketchup" && <div>{zh
           ? "先单击模型视口，再按单键。要输入命令或别名，请单击命令行。"
           : "Click the model viewport before using single keys. Click the command line to type commands or aliases."}</div>}

@@ -51,6 +51,11 @@ export function useInteractiveCommandInput(ports: UseInteractiveCommandInputPort
     (raw: string) => {
   const session = interactiveSessionRef.current;
   if (!session) return;
+  if(session.protectedObjectPick){
+    if(!raw.trim())session.protectedObjectPick.finish();
+    else log("info",session.commandName+": click candidates, then press Enter or Esc.");
+    return;
+  }
   if(session.exactCurveConstruction){session.exactCurveConstruction.text(raw,hoverPointRef.current??undefined);return;}
   if(exactTransformText?.(raw,hoverPointRef.current))return;
   if(session.viewportPointFrame){log("info",session.commandName+": pick "+(session.commandName==="Angle"?"four":"two")+" points in the viewport, or press Esc.");return;} if(session.commandName==="ExtrudeContour"){log("info","ExtrudeContour: use the contour controls to set height and finish.");return;} if(session.commandName==="ComponentInsert"){

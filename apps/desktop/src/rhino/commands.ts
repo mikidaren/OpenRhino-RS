@@ -912,7 +912,7 @@ export const RHINO_COMMAND_CATALOG: RhinoCommandSpec[] = [
     name: "Lock", aliases: [], category: "Visibility",
   }),
   c({
-    name: "Unlock", aliases: [], category: "Visibility",
+    name: "Unlock", aliases: ["UnlockAll"], category: "Visibility",
   }),
   c({
     name: "ShowSelected", aliases: ["shows"], category: "Visibility",

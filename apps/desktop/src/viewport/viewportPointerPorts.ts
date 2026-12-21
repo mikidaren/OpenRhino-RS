@@ -92,6 +92,8 @@ export type HoverPick = {
   point: [number, number, number];
   snap: SnapHit | null;
   gridAdjusted?: true;
+  osnapSuspended?: boolean;
+  documentRevision?: number;
   clientX: number;
   clientY: number;
   pane: CameraPreset;

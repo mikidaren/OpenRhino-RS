@@ -1075,7 +1075,7 @@ export default function RhinoOptionsModal({
     { title: "General", rows: [
       ["Esc", keyLabel("escape", "Cancel command / clear sub-object selection")],
       [su ? "Enter" : "Enter / Space", keyLabel("enterSpace", "Accept default / repeat last command")],
-      ["Ctrl+B", keyLabel("build", "Build (evaluate Blueprint graph)")],
+      ["Ctrl+B", su ? keyLabel("build","Build (evaluate Blueprint graph)") : zh ? "视口：图块；蓝图：编译" : "Viewport: Block; Blueprint: Build"],
       ["Ctrl+Z / Ctrl+Y", keyLabel("undoRedo", "Undo / Redo")],
       ["Ctrl+S", keyLabel("save", "Save document")],
     ]},
@@ -1084,7 +1084,7 @@ export default function RhinoOptionsModal({
       ["Delete", keyLabel("delete", "Delete selected objects")],
     ]},
     { title: "View & Display", rows: [
-      ["Ctrl+Shift+E / Ctrl+Shift+S", zh ? "缩放至全部 / 所选对象" : "Zoom extents / zoom selected"],
+      [su ? "Ctrl+Shift+E / Ctrl+Shift+S" : "Ctrl+Shift+E / ZS", zh ? "缩放至全部 / 所选对象" : "Zoom extents / zoom selected"],
       [zh ? "滚轮" : "Wheel", zh ? "缩放光标所在视图" : "Zoom the view under the pointer"],
       su ? [zh ? "中键拖动" : "MMB drag", zh ? "旋转视图" : "Orbit"]
         : [zh ? "中键单击" : "MMB click", zh ? "空闲时打开最近使用和常用命令，可搜索命令" : "When idle, open recent and common commands with search"],

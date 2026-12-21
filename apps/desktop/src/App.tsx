@@ -78,6 +78,8 @@ import { importExactNative3dmV2 } from "./app/exactNative3dmImportV2";
 import { type ColdKernelOpenV2 } from "./app/kernelSessionProjectHostV2";
 
 import { useGlobalKeyboard } from "./app/useGlobalKeyboard";
+import type {ViewportCameraActionPort} from "./viewport/viewportCameraActions";
+import { runRhinoPlatformShortcut } from "./app/rhinoPlatformShortcutActions";
 import type { PackedMixedDxfReceipt } from "./cad/packedMixedDxfReceipt";
 import { createPackedViewportCadLeases } from "./viewport/packedCadViewportProof";
 import { prepareDrawingExtrusion,type CadDrawingBatch } from "./app/aiDrawingEvidence";
@@ -104,6 +106,7 @@ import { stageCurveBlockMoves } from "./app/curveBlockMove";
 import { stageGroupGumballRelations } from "./app/groupGumballRelations";
 import { useGroupBlockController } from "./app/useGroupBlockController";
 import { useGroupEditAppBindings,groupInspectorSummary } from "./app/groupEditGestures";
+import { startProtectedObjectPick } from "./app/protectedObjectPick";
 import { useObjectClipboard } from "./app/useObjectClipboard";
 import { curveTransform } from "./app/curveAffine";
 import { blockObjectAxis } from "./viewport/blockObjectAxis";
@@ -456,7 +459,7 @@ export default function App() {
   const layoutModeRef=useRef(layoutMode);
   layoutModeRef.current=layoutMode;
   const [catalog, setCatalog] = useState<NodeSpec[]>([]);
-  const [status, setStatus] = useState("Ready — Ctrl+B compiles the blueprint.");
+  const [status, setStatus] = useState("Ready");
   const {
     graph, graphRef, changeGraph, result, resultRef, replaceResult,
     compiling, autoEval, setAutoEval, compileGraph,
@@ -3034,6 +3037,7 @@ export default function App() {
 
   const finishInteractive = useCallback(() => {
     const session = interactiveSessionRef.current;
+    if (session?.protectedObjectPick){session.protectedObjectPick.finish();return;}
     if (session?.exactCurveConstruction?.finish){session.exactCurveConstruction.finish();return;}
     if (!session || exactMove.text("",hoverPointRef.current) || workbenchOwnsPointSessionV2(session)) return;
     applyInteractiveOutcome(finishInteractiveSession(session, activeLayerRef.current));
@@ -3576,6 +3580,12 @@ export default function App() {
     lockedCurveIdsRef, layersRef, annotationsRef, sceneLightsRef, selectedLightIdRef,
     selectedAnnotationIdRef, groupsRef, blocksRef, blockInstancesRef, historyLinksRef, log, pushHistory, commit,
     refuseRectangleLegacyEdit, doUndo, doRedo, resolveSelectedCurves,
+    clipboardCut: stageCutClipboard,
+    canCutSceneObjects:ids=>![...ids].some(id=>{
+      const props=archPropsMapRef.current[id], mesh=sceneMeshesRef.current.find(m=>m.id===id);
+      return subdCagesRef.current.has(id) || blockObjectMapRef.current.has(id) ||
+        (!!props && (!mesh || JSON.stringify(props)!==JSON.stringify(defaultArchProps(mesh))));
+    }),
   }, input);
   const fileExchangeCommand = (input: FileExchangeInput) => routeFileExchange({
     fileInputRef, log, doExport,
@@ -3834,8 +3844,22 @@ export default function App() {
     featurePicker, exactCurveEdit, viewV2, solidTool, lang, handleClearSubObject, exactEligible,
     exactContour, runExactPrimitiveV2, lineLayerReady, exactMove, exactAngle, exactLine,
     executeParsedBody, setArraySession:session=>{interactiveSessionRef.current=session;setInteractiveSession(session);},
+    startProtectedSelection:name=>{
+      const session=documentStore.session, revision=documentStore.revision, generation=viewportInteractionGeneration();
+      startProtectedObjectPick(name,{
+        read:()=>({meshes:sceneMeshesRef.current,curves:sceneCurvesRef.current,layers:layersRef.current,
+          hiddenMeshIds:hiddenMeshIdsRef.current,hiddenCurveIds:hiddenCurveIdsRef.current,
+          lockedMeshIds:lockedMeshIdsRef.current,lockedCurveIds:lockedCurveIdsRef.current}),
+        current:()=>documentStore.session===session&&documentStore.revision===revision&&
+          isCurrentViewportGesture(generation)&&!groupEditCtxRef.current&&!clippingPlaneRef.current.enabled&&
+          !clippingSectionsRef.current.some(section=>section.enabled)&&
+          !documentStore.hasKernelHistoryAuthority()&&!exactRegistry.current,
+        session:()=>interactiveSessionRef.current,
+        present:next=>{interactiveSessionRef.current=next;setInteractiveSession(next);}, commit,report:log,
+      });
+    },
   }, parsed, ownsAiSession);
-  }, [documentStore, featurePicker, exactContour.start, exactAngle, exactLine, exactMove, exactEligible, exactV2, exactSurface, exactCurveEdit, solidTool.start, solidTool.cancel, exactPicks, clearExactSelectionV2, lang, executeParsedBody, handleClearSubObject, lineLayerReady, lineStartGate, primitiveGate, log, runExactPrimitiveV2, viewV2]);
+  }, [commit, documentStore, featurePicker, exactContour.start, exactAngle, exactLine, exactMove, exactEligible, exactV2, exactSurface, exactCurveEdit, solidTool.start, solidTool.cancel, exactPicks, clearExactSelectionV2, lang, executeParsedBody, handleClearSubObject, lineLayerReady, lineStartGate, primitiveGate, log, runExactPrimitiveV2, viewV2]);
   /* Function declaration keeps aid toggles available to earlier command closures. */
   function toggleAid(key: AidKey): void {
     setAids((prev) => {
@@ -3925,7 +3949,11 @@ export default function App() {
 
   const executeRaw = useCommandDispatch({
     resetLine: lineStartGate.reset,
-    finishEmpty: async () => exactSurface.finish() || await featurePicker.finish() || await exactCurveEdit.finish(),
+    finishEmpty: async () => {
+      const protectedPick=interactiveSessionRef.current?.protectedObjectPick;
+      if(protectedPick){protectedPick.finish();return true;}
+      return exactSurface.finish() || await featurePicker.finish() || await exactCurveEdit.finish();
+    },
     settings: () => ({ aliases: rhinoOptionsRef.current.customAliases,
       zh: rhinoOptionsRef.current.appearance.language === "zh-CN",
       contourActive: interactiveSessionRef.current?.commandName === "ExtrudeContour" }),
@@ -4609,7 +4637,7 @@ export default function App() {
     [log, persistNamedViews],
   );
 
-  const { offsetCopySelection, copySelectionToClipboard, pasteClipboard } = useObjectClipboard({
+  const { offsetCopySelection, copySelectionToClipboard, stageCutClipboard, pasteClipboard } = useObjectClipboard({
     documentStore, groupBlock, sceneMeshesRef, sceneCurvesRef, archPropsMapRef, activeLayerRef, hiddenMeshIdsRef,
     selectedMeshIdsRef, lastCreatedIdsRef, subdCagesRef, resolveSelected, resolveSelectedCurves,
     refuseRectangleLegacyEdit, bakeTransformed, commit, uniqueCurveName, uniqueMeshName, log,
@@ -4821,11 +4849,39 @@ export default function App() {
     clear(face) { if (subObjectRef.current === face) handleClearSubObject(); },
   };
 
+  const [showRhinoCameraGuide,setShowRhinoCameraGuide]=useState(false);
+  const [commandHistoryExpanded, setCommandHistoryExpanded]=useState(false);
+  const toggleCommandHistory=useCallback(()=>setCommandHistoryExpanded(old=>!old),[]);
+  const cameraActionRef=useRef<ViewportCameraActionPort|null>(null);
+  const cameraShortcut:ViewportCameraActionPort=action=>cameraActionRef.current?.(action)??false;
+  const viewportDirectionLockRef=useRef<(() => boolean)|null>(null);
+  const viewportDirectionLock=useCallback(()=>viewportDirectionLockRef.current?.()??false,[]);
   const keyboardBlueprintPane=useCallback(()=>blueprintPaneRef.current,[]);
   useGlobalKeyboard({
     actionsRef, optionsOpen, blueprintPane:keyboardBlueprintPane, documentStore, layoutModeRef, rhinoOptionsRef, clipboardRef,
     subdCagesRef, sketchKeysBusy, interactiveSessionRef, viewportProfile:viewportInteractionProfile,
-    cancelInteractiveSession, exactPreviewCancel, log,
+    cancelInteractiveSession, exactPreviewCancel, log, nativeDesktop:isTauri,
+    viewportCameraAction:cameraShortcut, viewportDirectionLock,
+    rhinoDisplayShortcut:mode=>{setDisplayMode(mode);return true;},
+    rhinoEditShortcut:command=>{runCommand(command);return true;},
+    rhinoPlatformShortcut:id=>runRhinoPlatformShortcut(id,{
+      history:toggleCommandHistory, properties:openPanel("properties"), hidePoints:()=>setPointsOn(false),
+      pointsSelection:()=>{
+        if(rustProjectLocked()||exactPicks.get().body||exactPicks.get().curve)return "exact";
+        const curves=selectedCurveIdsRef.current, meshes=selectedMeshIdsRef.current;
+        if(!curves.length&&!meshes.length)return "none";
+        return curves.every(id=>!hiddenCurveIdsRef.current.includes(id)&&!lockedCurveIdsRef.current.includes(id)&&
+          sceneCurvesRef.current.some(curve=>curve.id===id))&&
+          meshes.every(id=>subdCagesRef.current.has(id)&&!hiddenMeshIdsRef.current.includes(id)&&
+            !lockedMeshIdsRef.current.includes(id)&&!deletedMeshIdsRef.current.includes(id)) ? "eligible" : "none";
+      },
+      toggleAid:key=>{ if(key==="showGrid") void actionsRef.current.executeRaw("Grid"); else toggleAid(key); },
+      execute:command=>void actionsRef.current.executeRaw(command),
+      camera:cameraShortcut, cameraToggle:()=>{
+        if(viewportLayoutRef.current!=="4view")return false;
+        setShowRhinoCameraGuide(old=>!old);return true;
+      }, notice:message=>log("info",message), zh:lang==="zh-CN",
+    }),
   });
 
   /* ---------------- derived render data ---------------- */
@@ -5002,9 +5058,13 @@ export default function App() {
   /* Live rubber-band preview for the active interactive session. */
   const rawSurfaceDrawing=activePrompt?.surfaceDrawing;
   const surfaceDrawing=rawSurfaceDrawing?.current()?rawSurfaceDrawing:undefined;
+  useLayoutEffect(()=>{
+    const protectedPick=interactiveSessionRef.current?.protectedObjectPick;
+    if(protectedPick&&!protectedPick.current())cancelInteractiveSession("Object selection expired. No state changed.",true);
+  },[interactiveSession,documentStore.session,documentStore.revision,cancelInteractiveSession,groupEditCtx,clippingPlane]);
   const viewportSession=interactiveSession??surfaceDrawing?.session;
   const interactivePreview=useMemo(()=>{
-    if(!viewportSession)return null; if(viewportSession.exactCurveConstruction)return viewportSession.exactCurveConstruction.preview(hoverPoint); if(viewportSession.commandName==="ExtrudeContour")return exactContour.preview;
+    if(!viewportSession)return null; if(viewportSession.protectedObjectPick)return viewportSession.protectedObjectPick.preview(); if(viewportSession.exactCurveConstruction)return viewportSession.exactCurveConstruction.preview(hoverPoint); if(viewportSession.commandName==="ExtrudeContour")return exactContour.preview;
     if(viewportSession.commandName==="ComponentInsert"){
       const pending=localComponentPlacement.current;
       if(pending?.mode!==viewportSession || !pending.lease.matches(readLocalComponentWorkspace()))return null;
@@ -5350,6 +5410,7 @@ export default function App() {
 
       {/* ======================= Command line ======================= */}
       <CommandBar
+        historyDisclosure={{expanded:commandHistoryExpanded,toggle:toggleCommandHistory}}
         measurementMode={interactionProfile === "sketchup"} exactAuthority={exactV2.locked()||interactionProfile==="rhino"&&exactEligible()}
         logs={logs}
         language={lang}
@@ -5503,7 +5564,7 @@ export default function App() {
                     return {lease:packedDxfProofLease(live,curves,ids),curves,hiddenIds:mixedDxfVisibility.current.hidden};
                   },
               }:undefined}
-              axisLock={sketchAxisLock}
+              axisLock={sketchAxisLock} viewportDirectionLockRef={viewportDirectionLockRef} cameraActionRef={cameraActionRef}
               result={rhinoChrome && layoutMode === "split" ? viewportBlueprintResult : result} blueprintPreviewPick={blueprintPreviewPick}
               exactOrigins={renderRegistry?.origins}
               standaloneScene={!groupEditCtx && !groups.length && !blockInstancesRef.current.length &&
@@ -5516,7 +5577,7 @@ export default function App() {
               annotations={annotations}
               displayMode={displayMode}
               cameraPreset={cameraPreset}
-              viewportLayout={viewportLayout}
+              viewportLayout={viewportLayout} showRhinoCameraGuide={rhinoChrome&&showRhinoCameraGuide}
               hiddenMeshIds={viewportHiddenIds}
               hiddenCurveIds={hiddenCurveIds}
               lockedMeshIds={transientMesh||result?.exactBlueprint ? [...lockedMeshIds,...(transientMesh?[transientMesh.id]:[]),...(result?.exactBlueprint?result.meshes.map(m=>m.id):[])] : lockedMeshIds}

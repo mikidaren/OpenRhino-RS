@@ -12,7 +12,7 @@ class NodeTarget extends EventTarget{
   contains(node:NodeTarget|null){for(let n=node;n;n=n.parent){if(n===this)return true;}return false;}
 }
 
-function fixture(optionsOpen=false){
+function fixture(optionsOpen=false,nativeDesktop=false){
   const doc=Object.assign(new EventTarget(),{body:new NodeTarget(),documentElement:new NodeTarget(),
     activeElement:null as NodeTarget|null,querySelector:vi.fn(()=>null as NodeTarget|null)});
   const win=new EventTarget(), pane=new NodeTarget(), input=new NodeTarget(), field=new NodeTarget(), canvas=new NodeTarget(), slider=new NodeTarget();
@@ -23,7 +23,10 @@ function fixture(optionsOpen=false){
     focusCommand:vi.fn(),copySelection:vi.fn(),pasteClipboard:vi.fn(),duplicateSelection:vi.fn(),
     acceptPrompt:vi.fn(),cancelPrompt:vi.fn()};
   const ports={
-    actionsRef:{current:a}, optionsOpen, blueprintPane:()=>pane as unknown as HTMLElement,documentStore:{session:{}},
+    actionsRef:{current:a}, optionsOpen,nativeDesktop,
+    rhinoEditShortcut:vi.fn((_name:string)=>true),rhinoDisplayShortcut:vi.fn((_name:string)=>true),
+    viewportCameraAction:vi.fn((_name:string)=>true),viewportDirectionLock:vi.fn(()=>false),
+    rhinoPlatformShortcut:vi.fn((_name:string)=>true), blueprintPane:()=>pane as unknown as HTMLElement,documentStore:{session:{}},
     layoutModeRef:{current:"split" as "split"|"viewport"},rhinoOptionsRef:{current:{appearance:{language:"en"}}},
     clipboardRef:{current:{meshes:[] as unknown[],curves:[] as unknown[]}},
     subdCagesRef:{current:new Map<unknown,unknown>()},sketchKeysBusy:{current:false},
@@ -78,7 +81,7 @@ describe("App global keyboard listener integration",()=>{
     const next=vi.fn();f.ports.actionsRef.current={...f.a,executeRaw:next};
     f.key("s",f.field,{code:"KeyS",ctrlKey:true});
     f.key("s",f.input,{code:"KeyS",ctrlKey:true,shiftKey:true});
-    expect(next.mock.calls).toEqual([["Save"],["ZoomSelected"]]);
+    expect(next.mock.calls).toEqual([["Save"]]);
     expect(f.key("a",f.canvas,{ctrlKey:true}).defaultPrevented).toBe(false); // active field owns Ctrl+A
     f.stop();
   });
@@ -139,10 +142,97 @@ describe("App global keyboard listener integration",()=>{
       isCanvas:(_x:unknown):_x is HTMLCanvasElement=>false,isInputOrTextArea:()=>false};
     const cleanup=bindGlobalKeyboard(f.ports,dom);
     expect(aa.mock.calls.map(([n,_,capture])=>[n,capture])).toEqual([["pointerdown",true],["focusin",true]]);
-    expect(wa.mock.calls.map(([n])=>n)).toEqual(["blur","keydown"]);
+    expect(wa.mock.calls.map(([n])=>n)).toEqual(["blur","keydown","keyup"]);
     cleanup();
     expect(rr.mock.calls).toEqual(aa.mock.calls);
     expect(wr.mock.calls).toEqual(wa.mock.calls);
     f.key("z",f.canvas,{ctrlKey:true});expect(f.a.undo).not.toHaveBeenCalled();
+  });
+});
+
+
+describe("Rhino-only keyboard ownership",()=>{
+  it("uses the precise edit chords and leaves their defaults untouched in text and neutral focus",()=>{
+    const f=fixture(),control={ctrlKey:true};
+    f.doc.activeElement=f.canvas;
+    const keys=[
+      ["g",{}, "Group"],["g",{shiftKey:true},"Ungroup"],["j",{},"Join"],
+      ["x",{},"Cut"],["l",{},"Lock"],["l",{altKey:true},"UnlockAll"],["l",{shiftKey:true},"UnlockSelected"],
+      ["h",{shiftKey:true},"ShowSelected"],["s",{shiftKey:true},"Split"],["b",{},"Block"],
+    ] as const;
+    for(const [key, extra] of keys)expect(f.key(key,f.canvas,{...control,...extra}).defaultPrevented).toBe(true);
+    expect(f.ports.rhinoEditShortcut.mock.calls.map(([name])=>name)).toEqual(keys.map(x=>x[2]));
+    f.doc.activeElement=f.field;
+    for(const [key,extra] of keys)expect(f.key(key,f.field,{...control,...extra}).defaultPrevented).toBe(false);
+    f.doc.activeElement=f.doc.body;
+    expect(f.key("b",f.doc.body,control).defaultPrevented).toBe(false);
+    expect(f.a.executeRaw).not.toHaveBeenCalled();
+    expect(f.ports.rhinoEditShortcut).toHaveBeenCalledTimes(keys.length);
+    f.stop();
+  });
+
+  it("compiles only a genuinely focused Blueprint and never double-routes Blueprint editing",()=>{
+    const f=fixture(),inside=new NodeTarget();inside.parent=f.pane;f.doc.activeElement=inside;
+    expect(f.key("b",inside,{ctrlKey:true}).defaultPrevented).toBe(true);
+    expect(f.a.executeRaw.mock.calls).toEqual([["Build"]]);
+    f.field.parent=f.pane;f.doc.activeElement=f.field;
+    expect(f.key("b",f.doc.body,{ctrlKey:true}).defaultPrevented).toBe(false);
+    f.doc.activeElement=inside;
+    for(const k of ["g","z","y","d"])expect(f.key(k,inside,{ctrlKey:true}).defaultPrevented).toBe(false);
+    expect(f.ports.rhinoEditShortcut).not.toHaveBeenCalled();expect(f.a.undo).not.toHaveBeenCalled();
+    expect(f.a.duplicateSelection).not.toHaveBeenCalled();
+    f.doc.activeElement=f.canvas;f.emit(f.doc,"pointerdown",inside);f.ports.documentStore.session={};
+    expect(f.key("b",f.canvas,{ctrlKey:true}).defaultPrevented).toBe(true);
+    expect(f.ports.rhinoEditShortcut.mock.calls).toEqual([["Block"]]);
+    expect(f.a.executeRaw).toHaveBeenCalledTimes(1);
+    f.stop();
+  });
+
+  it("selects the five actual display modes and guards AltGraph, repeat, IME, and modal focus",()=>{
+    const f=fixture(),chord={ctrlKey:true,altKey:true};f.doc.activeElement=f.canvas;
+    for(const k of ["w","s","r","g","x"])expect(f.key(k,f.canvas,chord).defaultPrevented).toBe(true);
+    expect(f.ports.rhinoDisplayShortcut.mock.calls.map(([name])=>name)).toEqual(["wireframe","shaded","rendered","ghosted","xray"]);
+    expect(f.key("s",f.canvas,{...chord,getModifierState:(name:string)=>name==="AltGraph"}).defaultPrevented).toBe(false);
+    f.key("s",f.canvas,{...chord,repeat:true});f.key("s",f.canvas,{...chord,isComposing:true});
+    f.doc.querySelector.mockReturnValue(new NodeTarget());f.key("s",f.canvas,chord);
+    expect(f.ports.rhinoDisplayShortcut).toHaveBeenCalledTimes(5);
+    f.stop();
+  });
+
+  it("hands camera and direction to real claiming ports and leaves browser-reserved keys",()=>{
+    const f=fixture();f.doc.activeElement=f.canvas;
+    expect(f.key("m",f.canvas,{ctrlKey:true}).defaultPrevented).toBe(true);
+    expect(f.key("Home",f.canvas).defaultPrevented).toBe(true);
+    expect(f.key("End",f.canvas).defaultPrevented).toBe(true);
+    expect(f.ports.viewportCameraAction.mock.calls.map(([key])=>key)).toEqual(["maximize","undoView","redoView"]);
+    f.ports.viewportDirectionLock.mockReturnValue(true);
+    f.ports.subdCagesRef.current.set("legacy",{});
+    expect(f.key("Tab",f.canvas).defaultPrevented).toBe(true);
+    expect(f.key("Tab",f.canvas,{repeat:true}).defaultPrevented).toBe(true);
+    expect(f.ports.viewportDirectionLock).toHaveBeenCalledOnce();
+    expect(f.a.executeRaw).not.toHaveBeenCalledWith("SubDTab");
+    f.ports.viewportCameraAction.mockReturnValue(false);
+    expect(f.key("Home",f.canvas).defaultPrevented).toBe(false);
+    for(const k of ["F1","F5","F11","F12"])expect(f.key(k,f.canvas,{code:k}).defaultPrevented).toBe(false);
+    expect(f.key("F10",f.canvas,{code:"F10"}).defaultPrevented).toBe(true);
+    expect(f.key("F10",f.canvas,{code:"F10",repeat:true}).defaultPrevented).toBe(true);
+    expect(f.key("F8",f.canvas,{code:"F8",repeat:true}).defaultPrevented).toBe(false);
+    f.emit(f.win,"keyup",f.canvas,{key:"F10",code:"F10"});
+    expect(f.key("F10",f.canvas,{code:"F10",repeat:true}).defaultPrevented).toBe(false);
+    expect(f.ports.rhinoPlatformShortcut.mock.calls).toEqual([["PointsOn"]]);
+    expect(f.key("t",f.canvas,{ctrlKey:true}).defaultPrevented).toBe(false);
+    f.stop();
+  });
+
+  it("preserves SketchUp bindings and delegates native-only platform IDs without fake web handling",()=>{
+    const old=fixture();old.ports.viewportProfile.mockReturnValue("sketchup");old.doc.activeElement=old.canvas;
+    old.key("s",old.canvas,{ctrlKey:true,shiftKey:true});old.key("b",old.canvas,{ctrlKey:true});
+    expect(old.a.executeRaw.mock.calls).toEqual([["ZoomSelected"],["Build"]]);
+    expect(old.ports.rhinoEditShortcut).not.toHaveBeenCalled();old.stop();
+    const desktop=fixture(false,true);desktop.doc.activeElement=desktop.canvas;
+    for(const [key,init] of [["F11",{code:"F11"}],["F1",{code:"F1",ctrlKey:true}],["t",{code:"KeyT",ctrlKey:true}]] as const)
+      expect(desktop.key(key,desktop.canvas,init).defaultPrevented).toBe(true);
+    expect(desktop.ports.rhinoPlatformShortcut.mock.calls.map(([name])=>name)).toEqual(["PointsOff","MaxTop","Trim"]);
+    desktop.stop();
   });
 });

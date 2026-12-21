@@ -1,0 +1,37 @@
+import {useEffect,type MutableRefObject} from "react";
+import type {Viewport3DProps} from "../components/Viewport3D";
+import type {KernelReadDisplay} from "./kernelReadDisplay";
+import type {createQuadFrameGate} from "./quadFrameGate";
+
+type Props=Pick<Viewport3DProps,"kernelRead"|"kernelViewportV2"|"displayMode"|"exactSelectionV2"|
+  "exactMarqueeSelectionV2"|"exactSelectionIntentV2"|"exactSubObjectsV2">;
+type Ports=Props & {
+  kernelBinding:MutableRefObject<Props["kernelRead"]>;
+  exactBinding:MutableRefObject<Props["kernelViewportV2"]>;
+  kernelDisplayRef:MutableRefObject<KernelReadDisplay|null>;
+  quadFrames:ReturnType<typeof createQuadFrameGate>;
+};
+
+/** Geometry synchronization and paint state use independent invalidation lanes. */
+export function useKernelViewportPresentation({
+  kernelRead,kernelViewportV2,displayMode,exactSelectionV2,exactMarqueeSelectionV2,
+  exactSelectionIntentV2,exactSubObjectsV2,kernelBinding,exactBinding,kernelDisplayRef,quadFrames,
+}:Ports) {
+  useEffect(() => {
+    kernelBinding.current=kernelRead;
+    exactBinding.current=kernelViewportV2;
+    kernelDisplayRef.current?.sync(kernelRead?.view,kernelViewportV2?.view);
+    quadFrames.invalidate();
+  }, [kernelRead,kernelViewportV2,quadFrames]);
+  useEffect(()=>{kernelDisplayRef.current?.setMode(displayMode);quadFrames.invalidate();},[displayMode,quadFrames]);
+  useEffect(() => {
+    kernelDisplayRef.current?.setExactSelectionV2(kernelViewportV2?.view,exactSelectionV2,exactMarqueeSelectionV2,exactSelectionIntentV2,exactSubObjectsV2);
+    quadFrames.invalidate();
+  // A changed legacy view also replaces the resident display objects.
+  }, [kernelRead?.view,kernelViewportV2?.view,exactSelectionV2,exactMarqueeSelectionV2,exactSelectionIntentV2,exactSubObjectsV2,quadFrames]);
+  useEffect(() => {
+    kernelDisplayRef.current?.setExactCurveHighlightV2(kernelViewportV2?.view,kernelViewportV2?.curve?.readLease,
+      kernelViewportV2?.curve?.selected,exactMarqueeSelectionV2?.curves);
+    quadFrames.invalidate();
+  }, [kernelRead?.view,kernelViewportV2?.view,kernelViewportV2?.curve,exactMarqueeSelectionV2,quadFrames]);
+}

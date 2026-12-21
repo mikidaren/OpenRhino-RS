@@ -1,11 +1,15 @@
+import {useKernelViewportPresentation} from "../viewport/useKernelViewportPresentation";
+import { createRhinoDirectionLock } from "../viewport/rhinoPointModifiers";
 import {mountExactGripPreview} from "../viewport/exactGripPreviewSceneV2";
 import {exactSubGripFrameV2} from "../app/exactSubGripFrameV2";
 import type {GripOverlayV2} from "../viewport/exactSubGripDragV2";
+import { createRhinoCameraGuide } from "../viewport/rhinoCameraGuide";
 import { setQuadPaneSurface } from "../viewport/quadPaneSurface";
 import { listenViewportFocusLoss } from "../viewport/viewportFocusLoss";
 import { useViewportSceneResources } from "../viewport/viewportSceneResources";
 import { useViewportEnvironment, listenViewportQuality } from "../viewport/useViewportEnvironment";
 import { useViewportCameraRig, useViewportCameraSignals } from "../viewport/useViewportCameraRig";
+import { useViewportCameraActions,type ViewportCameraActionPort } from "../viewport/viewportCameraActions";
 import { useViewportSceneHost, CAD_DISPLAY_PILOT, cadPilotByRenderer, type ViewportFrameScene } from "../viewport/useViewportSceneHost";
 import type { DownInfo, HoverPick } from "../viewport/viewportPointerPorts";
 import { createViewportPointResolver } from "../viewport/viewportPointResolver";
@@ -181,6 +185,7 @@ export { isSupportedCadFilename } from "../viewport/studioEnv";
 /* ------------------------------------------------------------------ */
 export type ExactMarqueeSelectionV2 = Readonly<{bodies:readonly KernelDisplayPickV2[];curves:readonly ExactCurvePickV2[]}>;
 export interface Viewport3DProps {
+  viewportDirectionLockRef?: MutableRefObject<(() => boolean) | null>;
   exactBodyIdV2?:string;
   exactSubPickV2?:import("../app/kernelReadProjectionV2").KernelDisplayPickV2;
   onBeginExactSubGripV2?:(pick:NonNullable<Viewport3DProps["exactSubPickV2"]>,axis:[number,number,number])=>import("../viewport/sketchPullInput").SketchPullV2Lease|undefined;
@@ -213,7 +218,9 @@ export interface Viewport3DProps {
   focusReference?: { seq: number; image: ReferenceImage };
   displayMode: DisplayMode;
   cameraPreset: CameraPreset;
+  cameraActionRef?: MutableRefObject<ViewportCameraActionPort|null>;
   viewportLayout: ViewportLayout;
+  showRhinoCameraGuide?:boolean;
   hiddenMeshIds?: string[];
   lockedMeshIds?: string[];
   selectedMeshIds?: string[];
@@ -332,8 +339,8 @@ export default function Viewport3D({
   extraMeshes = EMPTY,
   extraCurves = EMPTY,
   displayMode,
-  cameraPreset,
-  viewportLayout,
+  cameraPreset, cameraActionRef,
+  viewportLayout, showRhinoCameraGuide=false,
   hiddenMeshIds = EMPTY,
   lockedMeshIds = EMPTY,
   selectedMeshIds = EMPTY,
@@ -373,7 +380,7 @@ export default function Viewport3D({
   documentRevision,
   readPackedDxfProofLease,
   packedMixedDxfSource,
-  axisLock,
+  axisLock, viewportDirectionLockRef,
   wallCut,
   interactiveSession = null,
   interactivePreview: requestedInteractivePreview = null,
@@ -444,6 +451,7 @@ export default function Viewport3D({
   exactUi.current={exactSubPickV2,onBeginExactSubGripV2,exactBodyIdV2,onBeginExactGumballV2,onExactMarquee,hiddenMeshIds,hiddenCurveIds};
   const [softwareRenderer, setSoftwareRenderer] = useState(false);
   const [quadFrames] = useState(createQuadFrameGate);
+  useEffect(quadFrames.invalidate,[showRhinoCameraGuide,quadFrames]);
   // Any React commit may change model materials, overlays, or camera/layout.
   useEffect(() => { quadFrames.invalidate(); });
   const [cadRenderState, setCadRenderState] = useState<CadReferenceRenderState>("empty");
@@ -634,6 +642,8 @@ export default function Viewport3D({
   sessionRef.current = interactiveSession ?? null;
   const layoutRef = useRef<ViewportLayout>(viewportLayout);
   layoutRef.current = viewportLayout;
+  const showCameraGuideRef=useRef(false);
+  showCameraGuideRef.current=showRhinoCameraGuide;
   const cameraPresetRef = useRef<CameraPreset>(cameraPreset);
   cameraPresetRef.current = cameraPreset;
   const displayModeRef = useRef<DisplayMode>(displayMode);
@@ -810,6 +820,7 @@ export default function Viewport3D({
   const auxDragRef = useRef<{ kind: "light" | "annotation"; id: string; startPos: THREE.Vector3 } | null>(null);
   const ctrlKeyHeldRef = useRef(false);
   const altKeyHeldRef = useRef(false);
+  const rhinoModifiers=useRef({alt:false,direction:createRhinoDirectionLock()}).current;
   const lastHoverPickRef = useRef<HoverPick | null>(null);
   // Segment-local: a new point, document edit or preset switch revokes the lock.
   useLayoutEffect(() => () => { axisLock.current = null; }, [axisLock]);
@@ -1098,7 +1109,7 @@ export default function Viewport3D({
     displayModeRef, recordsRef, containerSize, paneRectForPreset, curveRecordsRef, modelRayAt,
     interactionProfileRef, meshesDataRef, lockedRef, axisLock, setAxisEndOn, pencilReference,
     paneAtClient, smartTrack, tracePlaneRef, packedProofRead, packedProofScope, packedMixedSource,
-    packedMixedHeld, packedProofHeld, pointerLanguage, lastHoverPickRef, previewGroupRef, pickCameraKey,
+    packedMixedHeld, packedProofHeld, pointerLanguage, lastHoverPickRef, previewGroupRef, pickCameraKey,rhinoModifiers,
   });
   const { isSketchPencilSession, clearPickMarker, pencilReferenceClipped, computeInteractivePoint, cacheHoverPick } = pointResolver;
 
@@ -1231,6 +1242,7 @@ export default function Viewport3D({
     /* --- render loop: ONE renderer, scissor-tested panes --- */
     let raf = 0;
     let lastFrameTime = performance.now();
+    const cameraGuide=createRhinoCameraGuide(scene);
     let lastOrbiting = orbitingRef.current;
     const takeLod = createSettledLodGate();
     const cameraSettled = createCameraSettledCheck();
@@ -1505,13 +1517,15 @@ export default function Viewport3D({
         sunOrbit.invalidate();
         renderer.setScissorTest(true);
         let drew=false;
+        const perspective=panes.get("perspective");
+        cameraGuide.prepare(showCameraGuideRef.current,perspective?.camera,perspective?.target);
         model.renderViews(FOUR_PRESETS, (preset) => {
           const pane = panes.get(preset);
           if (!pane) return;
           drew=true;
           setQuadPaneSurface(renderer, preset);
           prepareGizmo(()=>updateGumballForCamera(pane.camera));
-          renderer.render(scene, pane.camera);
+          cameraGuide.draw(preset,()=>renderer.render(scene,pane.camera));
         }, staticKey);
         renderer.setScissorTest(false);
         return drew;
@@ -1523,7 +1537,7 @@ export default function Viewport3D({
     };
     loop();
     return {
-      stop() { cancelAnimationFrame(raf); },
+      stop() { cancelAnimationFrame(raf); cameraGuide.dispose(); },
       removeFocusListeners,
     };
   }
@@ -1533,7 +1547,6 @@ export default function Viewport3D({
   useEffect(() => {
     const canvas = rendererRef.current?.domElement;
     if (!canvas || interactionProfile !== "sketchup") return;
-    canvas.tabIndex = -1;
     const pull = installSketchPull(canvas, {
       owner: pointerOwner,
       host: () => sketchPullRef.current,
@@ -1628,22 +1641,8 @@ export default function Viewport3D({
   /* Rebuild model geometry on data / display changes                   */
   /* ================================================================== */
   useEffect(() => { referencePlanesRef.current?.update(referenceImages ?? []); }, [referenceImages]);
-  useEffect(() => {
-    kernelBinding.current=kernelRead;
-    exactBinding.current=kernelViewportV2;
-    kernelDisplayRef.current?.sync(kernelRead?.view,kernelViewportV2?.view);
-    quadFrames.invalidate();
-  }, [kernelRead,kernelViewportV2,quadFrames]);
-  useEffect(() => {
-    kernelDisplayRef.current?.setExactSelectionV2(kernelViewportV2?.view,exactSelectionV2,exactMarqueeSelectionV2,exactSelectionIntentV2,exactSubObjectsV2);
-    quadFrames.invalidate();
-  // A changed legacy view also replaces the resident display objects.
-  }, [kernelRead?.view,kernelViewportV2?.view,exactSelectionV2,exactMarqueeSelectionV2,exactSelectionIntentV2,exactSubObjectsV2,quadFrames]);
-  useEffect(() => {
-    kernelDisplayRef.current?.setExactCurveHighlightV2(kernelViewportV2?.view,kernelViewportV2?.curve?.readLease,
-      kernelViewportV2?.curve?.selected,exactMarqueeSelectionV2?.curves);
-    quadFrames.invalidate();
-  }, [kernelRead?.view,kernelViewportV2?.view,kernelViewportV2?.curve,exactMarqueeSelectionV2,quadFrames]);
+  useKernelViewportPresentation({kernelRead,kernelViewportV2,displayMode,exactSelectionV2,exactMarqueeSelectionV2,
+    exactSelectionIntentV2,exactSubObjectsV2,kernelBinding,exactBinding,kernelDisplayRef,quadFrames});
   useEffect(()=>mountExactGripPreview(sceneRef.current,kernelDisplayRef.current,kernelViewportV2?.view,
     exactSolidPreviewV2,()=>quadFrames.invalidate()),[exactSolidPreviewV2,kernelViewportV2?.view,quadFrames]);
 
@@ -1817,6 +1816,8 @@ export default function Viewport3D({
 
   useEffect(()=>()=>{gestureOwner.current?.cancelSubGrip();},[exactSubPickV2,kernelViewportV2?.view]);
 
+  useLayoutEffect(() => { rhinoModifiers.direction.clear(); },
+    [rhinoModifiers,interactiveSession,interactionProfile,documentRevision,viewportLayout,cameraPreset,cplane]);
   /* Clear transient pick overlays when a session starts / ends. */
   useEffect(() => {
     if (!interactiveSession) {
@@ -1853,24 +1854,15 @@ export default function Viewport3D({
     pickComponentEdges, computeMarqueeSelection, computeMarqueeCurveSelection, containerSize,
     exactUi, paneRectForPreset, cancelHandleDrag, cancelFaceDrag, altKeyHeldRef, latchFaceCopy,
     ctrlKeyHeldRef, subObjectDragRef, gumballCopyRef, cancelGumballNumericInput, orbitingRef, invalidateDirectAltCopy:()=>quadFrames.invalidate(),
+  },viewportDirectionLockRef);
+
+  const {handleTabDoubleClick,handlePresetPillDoubleClick}=useViewportCameraActions({
+    port:cameraActionRef,wrap:()=>canvasWrapRef.current,canvas:()=>rendererRef.current?.domElement,
+    paneAt:(x,y)=>panesRef.current.get(paneAtClient(x,y)??activePaneRef.current),active:()=>panesRef.current.get(activePaneRef.current),
+    rect:preset=>{const {w,h}=containerSize();return paneRectForPreset(preset,w,h);},quad:()=>layoutRef.current==="4view",
+    busy:()=>!!sessionRef.current||pointerOwner.mode!=="idle",activate:setActivePanePreset,invalidate:quadFrames.invalidate,history:cameraRig.history,
+    selectedPreset:()=>cameraPresetRef.current,setPreset:p=>callbacksRef.current.onCameraPresetChange?.(p),setLayout:l=>callbacksRef.current.onViewportLayoutChange?.(l),
   });
-
-  function handleTabDoubleClick(preset: CameraPreset) {
-    const cb = callbacksRef.current;
-    if (layoutRef.current === "4view") {
-      cb.onCameraPresetChange?.(preset);
-      cb.onViewportLayoutChange?.("single");
-      setActivePanePreset(preset);
-    } else {
-      cb.onViewportLayoutChange?.("4view");
-    }
-  }
-
-  function handlePresetPillDoubleClick(preset: CameraPreset) {
-    if (layoutRef.current === "single" && preset === cameraPresetRef.current) {
-      callbacksRef.current.onViewportLayoutChange?.("4view");
-    }
-  }
   const isLightBackdrop = LIGHT_BACKDROP_MODES.has(displayMode);
   const isZh = language === "zh-CN";
   const isInteractive = interactiveSession != null;

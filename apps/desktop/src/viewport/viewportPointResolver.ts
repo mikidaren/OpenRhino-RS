@@ -1,3 +1,4 @@
+import { createRhinoDirectionLock, resolveRhinoDirectionSample, rhinoOsnapSuspended, type RhinoDirectionSample } from "./rhinoPointModifiers";
 import type { Pt } from "../core/geometry/math";
 import { canLockAxis, worldAxisPoint, type WorldAxis } from "./sketchAxis";
 import { findPencilAuthoredOccurrence, inferPencilReference, pointOnPencilReference, PENCIL_REFERENCE_COLOR, type PencilReferenceEdge } from "./sketchPencilReference";
@@ -11,6 +12,8 @@ import { pickFacePlane } from "./pickFacePlane";
 import type { SnapCandidate, SnapSegment } from "./osnap";
 import { queryViewportOsnap } from "./viewportOsnapQuery";
 import type { PointerPorts } from "./viewportPointerPorts";
+
+const pointDistance=(a:Pt,b:Pt)=>Math.hypot(a[0]-b[0],a[1]-b[1],a[2]-b[2]);
 
 type QueryPorts = Pick<PointerPorts,
   "panesRef" | "callbacksRef" | "ndcForClient" | "cplaneRef" | "aidsRef" | "lastCursorRef" | "optionsRef" |
@@ -31,8 +34,37 @@ export function createViewportPointResolver({
   displayModeRef, recordsRef, containerSize, paneRectForPreset, curveRecordsRef, modelRayAt,
   interactionProfileRef, meshesDataRef, lockedRef, axisLock, setAxisEndOn, pencilReference,
   paneAtClient, smartTrack, tracePlaneRef, packedProofRead, packedProofScope, packedMixedSource,
-  packedMixedHeld, packedProofHeld, pointerLanguage, lastHoverPickRef, previewGroupRef, pickCameraKey,
-}: QueryPorts) {
+  packedMixedHeld, packedProofHeld, pointerLanguage, lastHoverPickRef, previewGroupRef, pickCameraKey, rhinoModifiers,
+}: QueryPorts & { rhinoModifiers: {alt:boolean; direction:ReturnType<typeof createRhinoDirectionLock>} }) {
+  const osnapSuspended=()=>rhinoOsnapSuspended(interactionProfileRef.current,rhinoModifiers.alt);
+  function directionScope(preset:CameraPreset){
+    const session=sessionRef.current;
+    return interactionProfileRef.current==="rhino"&&session ? {
+      session,pane:preset,plane:cplaneRef.current,revision:referenceInputs.current.documentRevision??0,layout:layoutRef.current,
+    } : undefined;
+  }
+  const activeRhinoDirection=(preset:CameraPreset)=>rhinoModifiers.direction.active(directionScope(preset));
+  function recordRhinoDirectionSample(preset:CameraPreset,clientX:number,clientY:number,shift:boolean):RhinoDirectionSample|undefined{
+    const scope=directionScope(preset);
+    return scope?{scope,clientX,clientY,shift}:undefined;
+  }
+  function toggleRhinoDirection(sample:RhinoDirectionSample){
+    const pane=sample.scope.pane,scope=directionScope(pane);
+    if(!scope||paneAtClient(sample.clientX,sample.clientY)!==pane)return false;
+    const point=resolveRhinoDirectionSample(sample,scope,({clientX,clientY,shift})=>{
+      const constrain=scope.session.exactCurveConstruction?.constrainPoint;
+      const resolved=computeInteractivePoint(clientX,clientY,pane,constrain?false:shift);
+      return resolved && constrain ? constrain(resolved.point,shift) : resolved?.point;
+    });
+    return point?rhinoModifiers.direction.toggle(scope,point):false;
+  }
+  function setRhinoAlt(held:boolean){
+    if(rhinoModifiers.alt===held)return false;
+    rhinoModifiers.alt=held;
+    lastHoverPickRef.current=null;
+    smartTrack.clearCandidate();
+    return true;
+  }
   function emitCursorMove(clientX: number, clientY: number, preset: CameraPreset) {
     const pane = panesRef.current.get(preset);
     const cb = callbacksRef.current.onCursorMove;
@@ -72,6 +104,7 @@ export function createViewportPointResolver({
   /* ---------------------------------------------------------------- */
   function findOsnapHit(clientX: number, clientY: number, preset: CameraPreset,
     facePoints?: SnapCandidate[], certify = false): SnapHit | null {
+    if(osnapSuspended())return null;
     return queryViewportOsnap(clientX, clientY, preset, {
       aids: aidsRef.current, options: optionsRef.current, layout: layoutRef.current,
       panes: panesRef.current, canvasWrapEl: canvasWrapRef.current,
@@ -247,7 +280,7 @@ export function createViewportPointResolver({
         : packedProofHeld.current?.route(packedScope);
       if(!packedLease||!route||route.route==="blocked"||route.route==="waiting"||
           (packedMixedSource.current&&route.route==="legacy"))core=null;
-      else if(route.route==="packed"){
+      else if(route.route==="packed"&&!osnapSuspended()){
         const proof=route.receiver.query(packedLease,context,clientX,clientY,preset,shiftKey);
         // An indexed miss is proven; pending/expired snapshots are not
         // allowed to turn into an ordinary free CPlane click.
@@ -258,6 +291,12 @@ export function createViewportPointResolver({
     if (!core) {
       smartTrack.clearTracking(preset);
       return autoAxis(null);
+    }
+    const direction=activeRhinoDirection(preset);
+    if(direction){
+      smartTrack.clearTracking(preset);
+      const point=direction.project(core.point);
+      return point?{point,snap:null}:null;
     }
     return smartTrack.guide(core, preset, cp, cplaneRef.current, pointerLanguage.current) ?? autoAxis(core);
   }
@@ -357,7 +396,7 @@ export function createViewportPointResolver({
       session: sessionRef.current, aids: aidsRef.current,
       point: [computed.point[0], computed.point[1], computed.point[2]] as [number, number, number],
       snap: computed.snap,
-      gridAdjusted: computed.gridAdjusted,
+      gridAdjusted: computed.gridAdjusted, osnapSuspended:osnapSuspended(), documentRevision:referenceInputs.current.documentRevision??0,
       clientX,
       clientY,
       pane: preset,
@@ -368,9 +407,24 @@ export function createViewportPointResolver({
       ? computed.pencilAxis ?? axisLock.current?.axis : undefined;
     renderPickMarker(entry.point, entry.snap, preset, pencilAxis,
       !!computed.pencilReference || axisLock.current?.source === "reference");
+    const direction=activeRhinoDirection(preset);
+    if(direction&&previewGroupRef.current){
+      const len=pointDistance(entry.point,direction.origin);
+      if(len>1e-9){
+        const geo=new THREE.BufferGeometry().setFromPoints([
+          new THREE.Vector3(...direction.origin),new THREE.Vector3(...entry.point),
+        ]);
+        const guide=new THREE.Line(geo,new THREE.LineDashedMaterial({
+          color:0x67e8f9,depthTest:false,dashSize:len/18,gapSize:len/36,
+        }));
+        guide.name="pick_point_rhino_direction";guide.renderOrder=21;guide.computeLineDistances();
+        previewGroupRef.current.add(guide);
+      }
+    }
   }
   return {
     referenceScope, isSketchPencilSession, pencilReferenceClipped, referencePointer, livePencilEdge,
     clearPickMarker, computeInteractivePoint, cacheHoverPick, emitCursorMove,
+    osnapSuspended,setRhinoAlt,recordRhinoDirectionSample,toggleRhinoDirection,activeRhinoDirection,clearRhinoDirection:rhinoModifiers.direction.clear,
   };
 }

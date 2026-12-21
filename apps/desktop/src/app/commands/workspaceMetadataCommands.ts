@@ -17,7 +17,7 @@ interface VisibilityHost {
   isolateRestore: { current: { hiddenMeshes: string[]; hiddenCurves: string[] } | null };
   meshes: () => readonly MeshIdentity[];
   curves: () => readonly CurveIdentity[];
-  commit: (patch: Partial<DocSnapshot>) => void;
+  commit: (patch: Partial<DocSnapshot>) => boolean | void;
   log: Log;
 }
 
@@ -99,8 +99,12 @@ export function applyVisibilityCommand(name: string, host: VisibilityHost): bool
     return true;
   }
   if (name === "Lock") {
-    const selected = meshSelection;
-    const selectedCurves = curveSelection;
+    const selected = meshSelection.filter(id=>!lockedMeshIds.includes(id) && !hiddenMeshIds.includes(id) && meshes().some(m=>m.id===id));
+    const selectedCurves = curveSelection.filter(id=>!lockedCurveIds.includes(id) && !hiddenCurveIds.includes(id) && curves().some(c=>c.id===id));
+    if (selected.length !== meshSelection.length || selectedCurves.length !== curveSelection.length ||
+        layers.some(l=>l.layerHidden?.meshIds.some(id=>selected.includes(id)) || l.layerHidden?.curveIds.some(id=>selectedCurves.includes(id)))) {
+      log("error", "Lock: selection contains unavailable objects. No locks changed."); return true;
+    }
     if (layers.some(l => l.layerLocked?.meshIds.some(id => selected.includes(id)) ||
         l.layerLocked?.curveIds.some(id => selectedCurves.includes(id)))) {
       log("error", "Lock: selection already locked by a layer. Release the layer first.");
@@ -112,47 +116,48 @@ export function applyVisibilityCommand(name: string, host: VisibilityHost): bool
     }
     const selSet = new Set(selected);
     const curveSet = new Set(selectedCurves);
-    commit({
+    if (commit({
       lockedMeshIds: Array.from(new Set([...lockedMeshIds, ...selected])),
       lockedCurveIds: Array.from(new Set([...lockedCurveIds, ...selectedCurves])),
       selectedMeshIds: meshSelection.filter((id) => !selSet.has(id)),
       selectedCurveIds: curveSelection.filter((id) => !curveSet.has(id)),
-    });
+    }) === false) return true;
     log("result", `Lock: ${selected.length + selectedCurves.length} object(s) locked (excluded from picking/editing).`);
     return true;
   }
-  if (name === "Unlock") {
-    const locked = new Set(lockedMeshIds);
-    const lockedCurves = new Set(lockedCurveIds);
-    const selectedLocked = meshSelection.filter((id) => locked.has(id));
-    const selectedLockedCurves = curveSelection.filter((id) => lockedCurves.has(id));
-    if (selectedLocked.length > 0 || selectedLockedCurves.length > 0) {
-      commit({
-        lockedMeshIds: lockedMeshIds.filter((id) => !selectedLocked.includes(id)),
-        lockedCurveIds: lockedCurveIds.filter((id) => !selectedLockedCurves.includes(id)),
-      });
-      log("result", `Unlock: ${selectedLocked.length + selectedLockedCurves.length} object(s) unlocked.`);
-    } else {
-      const count = lockedMeshIds.length + lockedCurveIds.length;
-      commit({ lockedMeshIds: [], lockedCurveIds: [] });
-      log("result", `Unlock: all objects unlocked (${count}).`);
-    }
+  if (name === "Unlock" || name === "UnlockAll") {
+    // Effective arrays include IDs owned by the layer lock. Removing those
+    // would also trim the owning layer records during document publication.
+    const layerMeshes = new Set(layers.flatMap(layer=>layer.layerLocked?.meshIds ?? []));
+    const layerCurves = new Set(layers.flatMap(layer=>layer.layerLocked?.curveIds ?? []));
+    const nextMeshes = lockedMeshIds.filter(id=>layerMeshes.has(id));
+    const nextCurves = lockedCurveIds.filter(id=>layerCurves.has(id));
+    const count = lockedMeshIds.length + lockedCurveIds.length - nextMeshes.length - nextCurves.length;
+    if (!count) { log("info", "Unlock: no object-level locks to release."); return true; }
+    if (commit({ lockedMeshIds: nextMeshes, lockedCurveIds: nextCurves }) !== false)
+      log("result", `Unlock: ${count} object-level lock(s) released. Layer locks are unchanged.`);
     return true;
   }
-  if (name === "ShowSelected") {
-    const hidden = new Set(hiddenMeshIds);
-    const hiddenCurves = new Set(hiddenCurveIds);
-    const meshSel = meshSelection.filter((id) => hidden.has(id));
-    const curveSel = curveSelection.filter((id) => hiddenCurves.has(id));
-    if (meshSel.length + curveSel.length === 0) {
-      log("info", "ShowSelected: select hidden objects first (Show unhides everything).");
+  if (name === "ShowSelected" || name === "UnlockSelected") {
+    const hide = name === "ShowSelected";
+    const meshMask = hide ? hiddenMeshIds : lockedMeshIds;
+    const curveMask = hide ? hiddenCurveIds : lockedCurveIds;
+    const meshLive = new Set(meshes().map(m=>m.id)), curveLive = new Set(curves().map(c=>c.id));
+    const layerMasks = layers.map(l=>hide ? l.layerHidden : l.layerLocked);
+    const selectedMeshes = new Set(meshSelection.filter(id=>meshLive.has(id) && meshMask.includes(id) &&
+      !layerMasks.some(mask=>mask?.meshIds.includes(id))));
+    const selectedCurves = new Set(curveSelection.filter(id=>curveLive.has(id) && curveMask.includes(id) &&
+      !layerMasks.some(mask=>mask?.curveIds.includes(id))));
+    const count = selectedMeshes.size + selectedCurves.size;
+    if (!count) {
+      log("info", `${name}: no selected objects with an independent ${hide?"hide":"lock"} state. Layer overrides are unchanged.`);
       return true;
     }
-    commit({
-      hiddenMeshIds: hiddenMeshIds.filter((id) => !meshSel.includes(id)),
-      hiddenCurveIds: hiddenCurveIds.filter((id) => !curveSel.includes(id)),
-    });
-    log("result", `ShowSelected: ${meshSel.length + curveSel.length} object(s) shown.`);
+    const nextMeshes = meshMask.filter(id=>!selectedMeshes.has(id));
+    const nextCurves = curveMask.filter(id=>!selectedCurves.has(id));
+    if (commit(hide ? {hiddenMeshIds:nextMeshes,hiddenCurveIds:nextCurves}
+      : {lockedMeshIds:nextMeshes,lockedCurveIds:nextCurves}) !== false)
+      log("result", `${name}: ${count} object(s) ${hide?"shown":"unlocked"}.`);
     return true;
   }
   if (name === "Unisolate") {
@@ -171,22 +176,6 @@ export function applyVisibilityCommand(name: string, host: VisibilityHost): bool
     isolateRestore.current = null;
     commit({ hiddenMeshIds: restore.hiddenMeshes, hiddenCurveIds: restore.hiddenCurves });
     log("result", "Unisolate: restored the pre-Isolate visibility.");
-    return true;
-  }
-  if (name === "UnlockSelected") {
-    const locked = new Set(lockedMeshIds);
-    const lockedCurves = new Set(lockedCurveIds);
-    const meshSel = meshSelection.filter((id) => locked.has(id));
-    const curveSel = curveSelection.filter((id) => lockedCurves.has(id));
-    if (meshSel.length + curveSel.length === 0) {
-      log("info", "UnlockSelected: select locked objects first.");
-      return true;
-    }
-    commit({
-      lockedMeshIds: lockedMeshIds.filter((id) => !meshSel.includes(id)),
-      lockedCurveIds: lockedCurveIds.filter((id) => !curveSel.includes(id)),
-    });
-    log("result", `UnlockSelected: ${meshSel.length + curveSel.length} object(s) unlocked.`);
     return true;
   }
   if (name === "HideSwap" || name === "LockSwap") {
@@ -248,6 +237,11 @@ export function applyGroupCommand(name: string, options: Record<string,string>, 
   if (name === "Group") {
     const selected = [...new Set([...meshSelection, ...curveSelection])];
     if (refuseRectangleLegacyEdit(name,selected)) return true;
+    const visible = new Set([...visibleMeshes(),...visibleCurves()].map(item=>item.id));
+    if (selected.some(id=>!visible.has(id))) {
+      log("error", "Group: selection contains an unavailable object. Group membership is unchanged.");
+      return true;
+    }
     if (selected.length < 2) {
       log("error", "Group: select at least two distinct objects.");
       return true;
@@ -275,10 +269,20 @@ export function applyGroupCommand(name: string, options: Record<string,string>, 
       log("error", "Ungroup: nothing selected.");
       return true;
     }
+    if (refuseRectangleLegacyEdit(name,[...selected])) return true;
+    const visible = new Set([...visibleMeshes(),...visibleCurves()].map(item=>item.id));
+    if ([...selected].some(id=>!visible.has(id))) {
+      log("error", "Ungroup: selection contains an unavailable object. Group membership is unchanged.");
+      return true;
+    }
     const before = groups.length;
     const next = groups
       .map((g) => ({ ...g, ids: g.ids.filter((id) => !selected.has(id)) }))
       .filter((g) => g.ids.length > 0);
+    if (!next.some((g,i)=>g.ids.length !== groups[i]?.ids.length) && next.length === before) {
+      log("info", "Ungroup: the selected objects do not belong to a group.");
+      return true;
+    }
     if (setGroupsLive(next) === false) return true;
     log("result", `Ungroup: removed the selection from groups (${before - next.length} empty group(s) dissolved).`);
     return true;
