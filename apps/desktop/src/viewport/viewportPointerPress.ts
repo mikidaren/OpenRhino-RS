@@ -8,7 +8,7 @@ import type { PointerFlowHost } from "./viewportPointerPorts";
 
 export function createPointerPress(
   host: Pick<PointerFlowHost,
-    "sessionRef" | "paneAtClient" | "activePaneRef" | "pickMeshAndCurveAt" | "callbacksRef" |
+    "sessionRef" | "paneAtClient" | "activePaneRef" | "pickMeshAndCurveAt" | "pickLightOrAnnotationAt" | "callbacksRef" |
     "pointerOwner" | "CAD_DISPLAY_PILOT" | "downInfoRef" | "setActivePanePreset" | "rendererRef" |
     "panesRef" | "ctrlDollyRef" | "updateControlsEnabled" | "gumballRef" | "setGumballCopy" |
     "nativeSubDRef" | "pointsOnRef" | "pickGripAt" | "ndcForClient" | "gripDragRef" | "activeGripRef" |
@@ -19,7 +19,7 @@ export function createPointerPress(
   wrap: HTMLDivElement, groupClicks: ReturnType<typeof createWorkspaceGroupClickSeries>, cancelRefresh: () => void,
 ) {
   const {
-    sessionRef, paneAtClient, activePaneRef, pickMeshAndCurveAt, callbacksRef, pointerOwner,
+    sessionRef, paneAtClient, activePaneRef, pickMeshAndCurveAt, pickLightOrAnnotationAt, callbacksRef, pointerOwner,
     CAD_DISPLAY_PILOT, downInfoRef, setActivePanePreset, rendererRef, panesRef, ctrlDollyRef,
     updateControlsEnabled, gumballRef, setGumballCopy, nativeSubDRef, pointsOnRef, pickGripAt,
     ndcForClient, gripDragRef, activeGripRef, hoverGripMeshRef, refreshGripColors, kernelBinding,
@@ -41,6 +41,10 @@ export function createPointerPress(
           ? picked.meshId
           : picked.curveId
         : (picked.meshId ?? picked.curveId);
+    if (callbacksRef.current.onDoubleClickAnnotation) {
+      const {annotationId, dotOverlay} = pickLightOrAnnotationAt(e.clientX, e.clientY, pane);
+      if (annotationId && (dotOverlay || !hitId) && callbacksRef.current.onDoubleClickAnnotation(annotationId)) return;
+    }
     callbacksRef.current.onDoubleClickMesh?.(hitId);
   };
 

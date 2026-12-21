@@ -28,6 +28,8 @@ mod angle;
 #[path = "session_v2_curve_length.rs"]
 mod curve_length;
 use angle::AnglePointV2;
+#[path = "session_v2_translated_copy.rs"]
+mod translated_copy;
 
 const PROTOCOL: u16 = 2;
 const MAX_SAFE_REVISION: u64 = (1_u64 << 53) - 1;
@@ -91,6 +93,12 @@ enum Request {
         expected_revision: u64,
         #[serde(rename = "feature")]
         _feature: serde::de::IgnoredAny,
+    },
+    CopyBodiesTranslated {
+        protocol_version: u16,
+        document_id: String,
+        expected_revision: u64,
+        transfers: Vec<translated_copy::Transfer>,
     },
     BakeBlueprintExact {
         protocol_version: u16,
@@ -158,6 +166,7 @@ impl Request {
             | Self::PlanarSrf { protocol_version, document_id, expected_revision, .. }
             | Self::LoftSections { protocol_version, document_id, expected_revision, .. }
             | Self::PrepareSurfaceFeature { protocol_version, document_id, expected_revision, .. }
+            | Self::CopyBodiesTranslated { protocol_version, document_id, expected_revision, .. }
             | Self::BakeBlueprintExact { protocol_version, document_id, expected_revision, .. }
             | Self::ExportExact { protocol_version, document_id, expected_revision, .. }
             | Self::InspectMassProperties { protocol_version, document_id, expected_revision, .. }
@@ -418,6 +427,16 @@ impl KernelDocumentRegistryV2 {
                 match crate::surface_feature_v2::prepare_surface_feature(session.session(), raw.get()) {
                     Ok(command) => success(&id, revision, json!({"op": "prepare_surface_feature", "command": command})),
                     Err(e) => failure(Some(&id), Some(revision), "surfaceFeatureRejected", &e),
+                }
+            }
+            Request::CopyBodiesTranslated { expected_revision, transfers, .. } => {
+                let command = match translated_copy::prepare(session.session(), transfers) {
+                    Ok(command) => command,
+                    Err(e) => return failure(Some(&id), Some(revision), "translatedCopyRejected", &e),
+                };
+                match session.execute_at(expected_revision, command) {
+                    Ok(reply) => success(&id, reply.revision, json!({"op":"copy_bodies_translated","reply":reply})),
+                    Err(e) => kernel_failure(&id, revision, &e),
                 }
             }
             Request::BakeBlueprintExact { expected_revision, .. } => {

@@ -4,21 +4,21 @@ import { cplaneZAxis, dotPt, cplanePointToWorld, normalizeCPlane, projectToCPlan
 import type { SessionStepOutcome as Outcome } from "./interactive";
 
 export type UnitCell = {
-  plane:CPlaneState; meshes:TriMeshData[]; curves:CurveData[]; limit:number; counts:number[]; height?:number;
+  plane:CPlaneState; meshes:TriMeshData[]; curves:CurveData[]; limit:number; counts:number[]; height?:number; typedSpacing?:(number|undefined)[];
 };
 
 function pending(s:Session, message=s.prompt):Outcome {
   return {status:"continue", session:s, logMessage:message};
 }
 
-export function beginCell(plane:CPlaneState, meshes:TriMeshData[], curves:CurveData[]):Outcome {
+export function beginCell(plane:CPlaneState, meshes:TriMeshData[], curves:CurveData[], maxItems=1000):Outcome {
   const size = meshes.length + curves.length;
   const points = meshes.reduce((n,m)=>n+m.positions.length+m.edges.length,0) +
     curves.reduce((n,c)=>n+c.points.length,0);
-  const limit = Math.min(1000,1+Math.floor(1000/size),1+Math.floor(250000/Math.max(1,points)));
+  const limit = Math.min(maxItems,1+Math.floor(1000/size),1+Math.floor(250000/Math.max(1,points)));
   if (!size || limit<2) return {status:"cancel",session:null,logMessage:"Array: preselect editable objects within preview limits."};
   return pending({commandName:"Array",stepIndex:0,options:{},pickedPoints:[],
-    prompt:"Array UnitCell: X number (including original):",pickConstraint:{kind:"cplane"},
+    prompt:"Array: X number (including original):",pickConstraint:{kind:"cplane"},
     canFinishWithEnter:false,selectedTargetIds:[...meshes,...curves].map(o=>o.id!),
     unitCell:{plane:normalizeCPlane(plane),meshes,curves,limit,counts:[]}});
 }
@@ -88,11 +88,26 @@ export function textCell(s:Session, text:string, units:RhinoUnitSystem):Outcome 
   const cell=s.unitCell!, i=cell.counts.length;
   if (!text) return finishCell(s);
   if (s.stepIndex===6) return pending(s);
-  if (s.stepIndex===5) return setHeight(s,parseModelLength(text,units) ?? 0);
+  if (s.stepIndex===5) return setHeight(s,parseModelLength(text.replace(/^ZSpacing\s*=\s*/i,""),units) ?? 0);
   if (i===3) {
+    // Coordinate inputs remain available; named spacing is relative to the first corner.
+    const match = /^([XY])Spacing\s*=\s*(.+)$/i.exec(text);
+    if (match) {
+      const distance=parseModelLength(match[2]!,units);
+      if (distance===null) return pending(s,"Enter a valid XSpacing or YSpacing.");
+      const axis=match[1]!.toUpperCase()==="X"?0:1;
+      const pendingSpacing=[...(cell.typedSpacing ?? [undefined,undefined])];
+      pendingSpacing[axis]=distance;
+      const [x=0,y=0]=pendingSpacing;
+      if ((cell.counts[0]>1 && pendingSpacing[0]===undefined)||(cell.counts[1]>1&&pendingSpacing[1]===undefined))
+        return pending({...s,unitCell:{...cell,typedSpacing:pendingSpacing}},"Array: enter the other spacing or pick the cell diagonal.");
+      const origin=s.pickedPoints[0] ?? cplanePointToWorld(cell.plane,0,0);
+      const base=projectToCPlane(cell.plane,origin);
+      return pickCell({...s,pickedPoints:[origin]},cplanePointToWorld(cell.plane,base.u+x,base.v+y));
+    }
     const coords=text.split(",").map(n=>parseModelLength(n,units));
     const [x,y,z=0]=coords;
-    if (x==null || y==null || z!==0 || coords.length>3) return pending(s,"Enter a CPlane x,y point (Z=0).");
+    if (x==null || y==null || z!==0 || coords.length>3) return pending(s,"Enter a CPlane x,y point (Z=0) or XSpacing=/YSpacing=.");
     return pickCell(s,cplanePointToWorld(cell.plane,x,y));
   }
   const n=Number(text), total=cell.counts.reduce((p,v)=>p*v,n);

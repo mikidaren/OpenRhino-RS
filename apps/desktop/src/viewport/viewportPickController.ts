@@ -23,6 +23,8 @@ export interface KernelPickHost {
   display?: Pick<KernelReadDisplay, "pick" | "pickV2" | "pickExactCurveV2" | "ownsExactCurvePickV2"> | null;
   canvas?: EventTarget;
   interactive: unknown;
+  transformSelection?: () => boolean;
+  arraySelection?: (hits:ExactMarqueeHits<NonNullable<ReturnType<KernelViewportV2Binding["resolveBody"]>>,never>, mode:MarqueeMode)=>void;
   subDPostSelect: unknown;
   hasPreview: boolean;
   lockedCurves: readonly string[];
@@ -44,13 +46,19 @@ export function pickKernelAt(
   intent: "body" | "subObject",
 ): boolean {
   const exact=host.exact;
-  const legacy=intent==="subObject"&&down.interactionProfile==="rhino"?host.legacy:undefined;
+  const bodySelection=host.arraySelection, transformSelection=host.transformSelection;
   const pane=host.pane,display=host.display;
+  if(transformSelection && (intent!=="body"||!transformSelection()||down.sessionAtDown!==host.interactive||
+      down.interactionProfile!=="rhino"||!bodySelection||!exact?.view.caches.length||exact.view!==down.exactViewAtDown||
+      !pane||!display||host.subDPostSelect||e.altKey||e.target!==host.canvas||
+      host.paneAtClient(e.clientX,e.clientY)!==down.pane||down.pickReuse?.cameraKey!==host.pickCameraKey(down.pane)))return true;
+  const legacy=!bodySelection&&intent==="subObject"&&down.interactionProfile==="rhino"?host.legacy:undefined;
   if((!exact?.view.caches.length&&!exact?.view.curveCaches?.length&&!legacy?.view.caches.length)||!pane||!display||
-      e.target!==host.canvas||host.interactive||down.sessionAtDown||
+      e.target!==host.canvas||(bodySelection ? down.sessionAtDown!==host.interactive : host.interactive||down.sessionAtDown)||
       host.subDPostSelect||e.altKey)return false;
   const ray=host.modelRayAt(e.clientX,e.clientY,down.pane);
-  if(!ray)return false;
+  if(!ray)return !!transformSelection;
+  if(bodySelection && intent!=="body")return true;
   const {camera,target}=pane,ordinary=host.ordinary();
   const h=host.paneHeight();
   const pixelWorld=camera instanceof THREE.OrthographicCamera
@@ -58,7 +66,7 @@ export function pickKernelAt(
     : 2*camera.position.distanceTo(target)*Math.tan(camera.fov*Math.PI/360)/camera.zoom/h;
   const radius=intent==="body"?0:4*pixelWorld;
   const curve=exact?.curve;
-  if(intent==="body"&&exact?.view.curveCaches?.length&&curve&&!down.ctrlKey&&!down.shiftKey&&!e.ctrlKey&&!e.metaKey&&!e.shiftKey&&
+  if(!bodySelection&&intent==="body"&&exact?.view.curveCaches?.length&&curve&&!down.ctrlKey&&!down.shiftKey&&!e.ctrlKey&&!e.metaKey&&!e.shiftKey&&
       !host.hasPreview&&host.paneAtClient(e.clientX,e.clientY)===down.pane&&
       down.pickReuse?.cameraKey===host.pickCameraKey(down.pane)&&host.allows("curve")){
     const hit=display.pickExactCurveV2(exact.view,curve.readLease,ray,camera,ordinary,down.exactViewAtDown===exact.view,5*pixelWorld);
@@ -69,6 +77,17 @@ export function pickKernelAt(
   }
   const allowed=host.allows(intent==="body"?"solid":"subObject");
   const hit=exact&&display.pickV2(exact,ray,camera,ordinary,allowed&&down.exactViewAtDown===exact.view,radius);
+  if(bodySelection){
+    let body=hit?.pick && !host.lockedBodies.includes(hit.pick.bodyId) ? hit.pick : undefined;
+    if(transformSelection&&body&&exact){
+      const cache=exact.view.caches.find(item=>item.bodyId===body!.bodyId);
+      // Keep the hit's surface evidence local: this command needs no face authority.
+      body=cache?exact.resolveBody(cache):undefined;
+    }
+    const mode=down.shiftKey?"add":down.ctrlKey?"remove":"replace";
+    bodySelection({bodies:body?[body]:[],curves:[]},mode);
+    return true;
+  }
   if(hit?.pick) {
     if(!host.lockedBodies.includes(hit.pick.bodyId))exact?.picked(hit.pick,intent,intent==="subObject"||down.shiftKey);
     else exact?.blocked?.();

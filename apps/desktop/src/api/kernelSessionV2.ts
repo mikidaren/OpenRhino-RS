@@ -1,12 +1,13 @@
 import { invoke } from "@tauri-apps/api/core";
+import {matchesSurfacePreparationV2,type SurfacePreparationTargetV2} from "./kernelPreparedSurfaceV2";
 
 type NativeInvoke = (command: string, args: { request: string }) => Promise<unknown>;
-const operations = ["open", "stage_open", "read", "execute", "extrude_profile", "loft_sections", "planar_srf", "prepare_surface_feature", "measure_angle", "measure_curve_length", "inspect_mass_properties", "export_exact", "bake_blueprint_exact", "checkpoint", "close"] as const;
+const operations = ["open", "stage_open", "read", "execute", "extrude_profile", "loft_sections", "planar_srf", "prepare_surface_feature", "measure_angle", "measure_curve_length", "inspect_mass_properties", "export_exact", "bake_blueprint_exact", "copy_bodies_translated", "checkpoint", "close"] as const;
 type Operation = typeof operations[number];
 const opensDocument = (op: Operation) => op === "open" || op === "stage_open";
 const passiveRead = (op: Operation) => op === "inspect_mass_properties" || op === "export_exact";
-const executesCommand = (op: Operation) => op === "execute" || op === "extrude_profile" || op === "loft_sections" || op === "planar_srf" || op === "bake_blueprint_exact";
-type Header = { documentId: string; op: Operation; expectedRevision?: number };
+const executesCommand = (op: Operation) => op === "execute" || op === "extrude_profile" || op === "loft_sections" || op === "planar_srf" || op === "bake_blueprint_exact" || op === "copy_bodies_translated";
+type Header = { documentId: string; op: Operation; expectedRevision?: number; surface?:SurfacePreparationTargetV2 };
 type Fault = "invalidRequest" | "invalidReply" | "staleRevision" | "busy" | "cancelled" |
   "timedOut" | "kernelUnavailable" | "documentQuarantined" | "documentNotOpen" | "documentAlreadyOpen";
 export type KernelSessionV2TransportReceipt =
@@ -22,11 +23,15 @@ const isRevision = (value: unknown): value is number =>
 
 function parseHeader(input: string): Header | undefined {
   try {
-    const { protocolVersion, documentId, op, expectedRevision, archive } = JSON.parse(input);
+    const { protocolVersion, documentId, op, expectedRevision, archive, feature } = JSON.parse(input);
     if (protocolVersion !== 2 || typeof documentId !== "string" || !documentId.trim() ||
         !operations.includes(op) ||
         (opensDocument(op) ? expectedRevision !== undefined : !isRevision(expectedRevision)) ||
         (op === "stage_open" && (typeof archive !== "string" || archive.length === 0))) return;
+    if(op==="prepare_surface_feature"){
+      if(typeof feature?.type!=="string" || typeof feature.bodyId!=="string" || !feature.bodyId.trim())return;
+      return {documentId,op,expectedRevision,surface:{type:feature.type,bodyId:feature.bodyId}};
+    }
     return { documentId, op, expectedRevision };
   } catch { return; }
 }
@@ -95,11 +100,10 @@ export function createKernelSessionV2Client(options: ClientOptions = {}) {
       // The staged incarnation restores the revision from Rust, not from the caller.
       if (!opensDocument(h.op) && r.revision !== expected &&
           (!executesCommand(h.op) || r.revision !== expected + 1)) return false;
-      if ((h.op === "planar_srf" || h.op === "bake_blueprint_exact") && r.revision !== expected + 1) return false;
+      if ((h.op === "planar_srf" || h.op === "bake_blueprint_exact" || h.op === "copy_bodies_translated") && r.revision !== expected + 1) return false;
       if (executesCommand(h.op) && (r.result.reply?.base_revision !== expected ||
           r.result.reply?.revision !== r.revision)) return false;
-      if (h.op === "prepare_surface_feature" && (!["revolve","sweep1","sweep2"].includes(r.result.command?.type) ||
-          typeof r.result.command.id !== "string" || !r.result.command.id.trim())) return false;
+      if(h.surface&&!matchesSurfacePreparationV2(h.surface,r.result.command))return false;
       if (h.op === "checkpoint" && (typeof r.result.archive !== "string" || r.result.archive.length === 0))
         return false;
       if (h.op === "close") {

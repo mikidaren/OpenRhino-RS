@@ -167,32 +167,64 @@ function isRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === "object" && value !== null && !Array.isArray(value);
 }
 
-function mergeInto(target: Record<string, unknown>, source: Record<string, unknown>): void {
-  for (const [key, value] of Object.entries(source)) {
-    const current = target[key];
-    if (isRecord(current) && isRecord(value)) {
-      mergeInto(current, value);
-    } else if (value !== undefined) {
-      target[key] = isRecord(value) || Array.isArray(value)
-        ? (JSON.parse(JSON.stringify(value)) as unknown)
-        : value;
-    }
+function readScalarSettings<T extends object>(defaults: T, input: unknown): T {
+  const settings = { ...defaults };
+  if (!isRecord(input)) return settings;
+  for (const key of Object.keys(defaults) as (keyof T & string)[]) {
+    const value = input[key];
+    const expected = defaults[key];
+    if (
+      (typeof expected === "number" && typeof value === "number" && Number.isFinite(value)) ||
+      (typeof expected === "boolean" && typeof value === "boolean") ||
+      (typeof expected === "string" && typeof value === "string")
+    ) settings[key] = value as T[typeof key];
   }
+  return settings;
 }
 
-function sanitizeRhinoOptions(opts: RhinoOptionsState): RhinoOptionsState {
-  const clean = cloneRhinoOptions(opts);
-  if (!UNIT_SYSTEMS.includes(clean.units)) clean.units = "m";
-  if (!Number.isFinite(clean.displayPrecision)) clean.displayPrecision = 2;
-  clean.displayPrecision = Math.min(4, Math.max(0, Math.round(clean.displayPrecision)));
-  if (!isRecord(clean.customAliases)) clean.customAliases = {};
-  if (!clean.appearance || typeof clean.appearance !== "object") {
-    clean.appearance = { ...DEFAULT_RHINO_OPTIONS.appearance };
+function readOption<T>(value: unknown, options: readonly T[], fallback: T): T {
+  return options.find(option => option === value) ?? fallback;
+}
+
+/** One parser for persisted settings and imported options files. */
+export function parseRhinoOptions(input: unknown): RhinoOptionsState | null {
+  if (!isRecord(input)) return null;
+  const defaults = DEFAULT_RHINO_OPTIONS;
+  const appearance = readScalarSettings(defaults.appearance, input.appearance);
+  appearance.language = readOption(appearance.language, ["en", "zh-CN"], defaults.appearance.language);
+  appearance.theme = readOption(appearance.theme, ["rhino-dark", "rhino-light"], defaults.appearance.theme);
+  const render = readScalarSettings(defaults.render, input.render);
+  const envStyles = ["studio", "sky", "overcast"] as const;
+  render.envStyle = readOption(render.envStyle, envStyles, defaults.render.envStyle);
+  if (isRecord(input.render)) {
+    const saved = input.render;
+    if (typeof saved.sketchUpEnvironmentPreset === "string") render.sketchUpEnvironmentPreset = saved.sketchUpEnvironmentPreset;
+    if (typeof saved.sketchUpEnvironmentBackground === "string") render.sketchUpEnvironmentBackground = saved.sketchUpEnvironmentBackground;
+    const lightStyle = envStyles.find(value => value === saved.sketchUpEnvironmentLightStyle);
+    if (lightStyle) render.sketchUpEnvironmentLightStyle = lightStyle;
+    if (typeof saved.sketchUpSunForShading === "boolean") render.sketchUpSunForShading = saved.sketchUpSunForShading;
+    if (typeof saved.sketchUpTimeOffsetMinutes === "number" && Number.isFinite(saved.sketchUpTimeOffsetMinutes)) {
+      render.sketchUpTimeOffsetMinutes = saved.sketchUpTimeOffsetMinutes;
+    }
   }
-  if (clean.appearance.language !== "en" && clean.appearance.language !== "zh-CN") {
-    clean.appearance.language = "en";
-  }
-  return clean;
+  const modelingAids = readScalarSettings(defaults.modelingAids, input.modelingAids);
+  modelingAids.pushPullMode = readOption(modelingAids.pushPullMode, ["extrude", "extend"], defaults.modelingAids.pushPullMode);
+  const displayPrecision = typeof input.displayPrecision === "number" && Number.isFinite(input.displayPrecision)
+    ? Math.min(4, Math.max(0, Math.round(input.displayPrecision)))
+    : defaults.displayPrecision;
+  const customAliases = isRecord(input.customAliases)
+    ? Object.fromEntries(Object.entries(input.customAliases).filter((entry): entry is [string, string] => typeof entry[1] === "string"))
+    : {};
+  return {
+    units: readOption(input.units, UNIT_SYSTEMS, defaults.units),
+    displayPrecision,
+    grid: readScalarSettings(defaults.grid, input.grid),
+    appearance,
+    render,
+    displayOverrides: readScalarSettings(defaults.displayOverrides, input.displayOverrides),
+    modelingAids,
+    customAliases,
+  };
 }
 
 export function loadRhinoOptions(): RhinoOptionsState {
@@ -207,11 +239,7 @@ export function loadRhinoOptions(): RhinoOptionsState {
       }
       return defaults;
     }
-    const parsed: unknown = JSON.parse(raw);
-    if (!isRecord(parsed)) return defaults;
-    const merged = cloneRhinoOptions(defaults);
-    mergeInto(merged as unknown as Record<string, unknown>, parsed);
-    return sanitizeRhinoOptions(merged);
+    return parseRhinoOptions(JSON.parse(raw)) ?? defaults;
   } catch {
     return defaults;
   }

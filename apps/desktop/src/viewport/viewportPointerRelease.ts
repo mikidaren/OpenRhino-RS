@@ -43,6 +43,9 @@ export function createPointerRelease(
       exact:exactBinding.current,legacy:kernelBinding.current,pane:panesRef.current.get(down.pane),
       display:kernelDisplayRef.current,canvas:rendererRef.current?.domElement,
       interactive:sessionRef.current,subDPostSelect:nativeSubDRef.current.postSelect,
+      transformSelection:sessionRef.current?.exactTransformPostSelect,
+      arraySelection:sessionRef.current?.exactArray?.accept || sessionRef.current?.exactTransformPostSelect
+        ? exactUi.current.onExactMarquee : undefined,
       hasPreview:!!previewGroupRef.current?.children.length,
       lockedCurves:lockedCurveRef.current,lockedBodies:lockedRef.current,modelRayAt,
       ordinary:()=>[...recordsRef.current.map(r=>r.object),...pickCurvesRef.current],
@@ -195,6 +198,14 @@ export function createPointerRelease(
       return;
     }
 
+    // A leased transform may only claim a current whole native body click.
+    // Stale presses, sub-object chords and drags cannot leak to ordinary geometry.
+    if (sessionRef.current?.exactTransformPostSelect || down.sessionAtDown?.exactTransformPostSelect) {
+      if (sessionRef.current===down.sessionAtDown && !down.marquee && dist<5)
+        pickOwnedGeometry(e,down,down.ctrlShift?"subObject":"body");
+      return;
+    }
+
     const selectionKeys = {shiftKey:down.shiftKey,ctrlKey:down.selectionCtrlKey};
 
     /* Ctrl+Shift+Left-Click: Rhino sub-object face selection (exact shortcut). */
@@ -212,6 +223,15 @@ export function createPointerRelease(
     }
 
     if (!down.marquee && dist < 5) {
+      if (!sessionRef.current && !selectionKeys.shiftKey && !selectionKeys.ctrlKey) {
+        const dot = pickLightOrAnnotationAt(e.clientX, e.clientY, down.pane);
+        if (dot.dotOverlay && dot.annotationId) {
+          groupClicks.record(down.interactionGeneration);
+          cb.onSelectMeshes?.([], "replace"); cb.onSelectCurves?.([], "replace");
+          cb.onSelectLight?.(null); cb.onSelectAnnotation?.(dot.annotationId);
+          return;
+        }
+      }
       if(pickOwnedGeometry(e,down,"body"))return;
       if(!sessionRef.current)groupClicks.record(down.interactionGeneration);
       /* Left click pick: meshes AND curves; a closer curve hit wins.

@@ -32,6 +32,7 @@ function fixture() {
   const pane = { preset: "top" as const, camera, controls, target: new THREE.Vector3(), viewHeight:2 };
   const display = new KernelReadDisplay();
   const callbacks = {
+    onDoubleClickAnnotation:vi.fn(() => true), onDoubleClickMesh:vi.fn(), onSelectLight:vi.fn(), onSelectAnnotation:vi.fn(),
     onViewportHoverPoint:vi.fn(), onSelectMeshes:vi.fn(), onSelectCurves:vi.fn(), onOpenViewportMenu:vi.fn(), onRepeatLastCommand:vi.fn(),
   };
   const empty = {meshId:null, curveId:null, meshDistance:Infinity, curveDistance:Infinity};
@@ -50,7 +51,7 @@ function fixture() {
     updateControlsEnabled:vi.fn(),pointsOnRef:ref(false),nativeSubDRef:ref({mode:"auto",postSelect:null}),
     callbacksRef:ref(callbacks),recordsRef:ref([]),pickCurvesRef:ref([]),lockedRef:ref<string[]>([]),lockedCurveRef:ref<string[]>([]),
     selectionFilterRef:ref(undefined),renderTokenRef:ref({}),pickCameraKey:vi.fn(()=>"camera:1"),
-    pickMeshAndCurveAt,pickLightOrAnnotationAt:vi.fn(()=>({lightId:null,annotationId:null})),
+    pickMeshAndCurveAt,pickLightOrAnnotationAt:vi.fn<PointerFlowHost["pickLightOrAnnotationAt"]>(()=>({lightId:null,annotationId:null})),
     exactBinding,kernelBinding:ref(undefined),kernelDisplayRef:ref(display),previewGroupRef:ref(null),
     packedProofScope:ref({enabled:false}),exactUi:ref({onExactMarquee,hiddenMeshIds:[],hiddenCurveIds:[]}),
     passesSelectionFilter:()=>true,gripDragRef:ref(null),finishGripDrag:vi.fn(),setMarquee:vi.fn(),
@@ -78,7 +79,7 @@ function fixture() {
     for(const [k,v] of Object.entries(data))Object.defineProperty(e,k,{value:v});
     // Node EventTarget has no DOM tree; feed the original dispatch target to its window listeners.
     Object.defineProperty(e,"target",{value:wrap});
-    (["pointerdown","pointerleave","wheel"].includes(type)?element:events).dispatchEvent(e);
+    (["pointerdown","pointerleave","wheel","dblclick"].includes(type)?element:events).dispatchEvent(e);
     return e;
   }
   return {host,callbacks,exactBinding,display,event,events,detach,onExactMarquee};
@@ -208,4 +209,50 @@ it("Rhino Ctrl+Shift uses a sub-six-pixel press as a single exact face click, th
   expect(f.onExactMarquee).not.toHaveBeenCalled();expect(f.callbacks.onSelectMeshes).not.toHaveBeenCalled();
   f.host.lockedRef.current=["body"];drag();
   expect(pickedComponents).toHaveBeenCalledTimes(1);
+});
+
+it("a visible annotation overlay is clicked and double-clicked without changing a native solid or opening a group", () => {
+  const f = fixture();
+  f.host.pickMeshAndCurveAt.mockReturnValue({meshId:"behind",curveId:null,meshDistance:2,curveDistance:Infinity});
+  f.host.pickLightOrAnnotationAt.mockReturnValue({lightId:null,annotationId:"note",dotOverlay:true} as ReturnType<PointerFlowHost["pickLightOrAnnotationAt"]>);
+  f.event("pointerdown"); f.event("pointerup");
+  f.event("pointerdown"); f.event("pointerup"); f.event("dblclick");
+  expect(f.callbacks.onSelectAnnotation).toHaveBeenLastCalledWith("note");
+  expect(f.callbacks.onSelectMeshes).not.toHaveBeenCalledWith(["behind"],"replace");
+  expect(f.callbacks.onDoubleClickAnnotation).toHaveBeenCalledWith("note");
+  expect(f.callbacks.onDoubleClickMesh).not.toHaveBeenCalled();
+});
+
+it("a live exact transform postselect mints only a current whole native body receipt",()=>{
+  const f=fixture(),line=exactLine(f);
+  const cache={bodyId:"body",placement:{origin:{x:0,y:0,z:0},x_axis:{x:1,y:0,z:0},y_axis:{x:0,y:1,z:0},normal:{x:0,y:0,z:1}},
+    positions:[[-.8,-.8,0],[.8,-.8,0],[0,.8,0]] as const,normals:[[0,0,1],[0,0,1],[0,0,1]] as const,
+    indices:[0,1,2],triangleFaceIds:["face"],edges:[[-.8,-.8,0],[.8,-.8,0]] as const,edgeSegmentIds:["edge"]};
+  const view={...line.view,caches:[cache]},binding=bindKernelViewportV2(view,line.readLease);
+  const picked=vi.fn(), pickedComponents=vi.fn();
+  f.exactBinding.current={...binding,picked,pickedComponents,curve:{readLease:line.readLease,picked:line.picked}};
+  f.display.sync(undefined,view);
+  let live=true;
+  const session={commandName:"Move",stepIndex:0,prompt:"Select exact body:",options:{__selecting:"Yes"},pickedPoints:[],
+    pickConstraint:{kind:"cplane" as const},canFinishWithEnter:true,selectedTargetIds:[],sourceCurve:null,
+    exactTransformPostSelect:()=>live};
+  f.host.sessionRef.current=session;
+  const click=(input:Partial<PointerEvent>={})=>{f.event("pointerdown",input);f.event("pointerup",input);};
+  click();
+  expect(f.onExactMarquee).toHaveBeenCalledTimes(1);
+  const [hits,mode]=f.onExactMarquee.mock.calls[0]!;
+  expect(mode).toBe("replace");
+  expect(hits.curves).toEqual([]);
+  expect(hits.bodies).toHaveLength(1);
+  expect(binding.ownsBody(hits.bodies[0])).toBe(true);
+  expect(binding.faceEditSelection(hits.bodies)).toBeUndefined();
+  click({ctrlKey:true,shiftKey:true});
+  expect(f.onExactMarquee).toHaveBeenCalledTimes(1);
+  f.event("pointerdown"); live=false; f.event("pointerup"); live=true;
+  f.event("pointerdown");f.host.pickCameraKey.mockReturnValue("camera:2");f.event("pointerup");
+  f.event("pointerdown");f.host.sessionRef.current={...session};f.event("pointerup");
+  expect(f.onExactMarquee).toHaveBeenCalledTimes(1);
+  expect(picked).not.toHaveBeenCalled();expect(pickedComponents).not.toHaveBeenCalled();
+  expect(line.picked).not.toHaveBeenCalled();
+  expect(f.callbacks.onSelectMeshes).not.toHaveBeenCalled();expect(f.callbacks.onSelectCurves).not.toHaveBeenCalled();
 });

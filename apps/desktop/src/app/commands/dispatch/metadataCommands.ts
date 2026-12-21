@@ -69,7 +69,7 @@ export function routeMetadata(ports: MetadataPorts, input: MetadataInput): Comma
     } else {
       mod.applyGroupCommand(name, options, {groups: groupsRef.current, meshSelection, curveSelection,
         lang, visibleMeshes, visibleCurves, applySelection, refuseRectangleLegacyEdit, log,
-        setGroupsLive: next => {pushHistory(); groupsRef.current = next; setGroups(next);}});
+        setGroupsLive: next => commit({groups:next})});
     }
     return;
   })();

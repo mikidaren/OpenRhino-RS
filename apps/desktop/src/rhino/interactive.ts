@@ -1,3 +1,4 @@
+import { polarMatrix } from "./polarAxis";
 import { cplaneZAxis, cplanePointToWorld, crossPt, normalizeCPlane, sameCPlane, WORLD_TOP_CPLANE, type CPlaneState } from "../viewport/cplane";
 import { scaledOrientation } from "./scale1dNormals";
 import { cellOffsets, finishCell, pickCell, textCell, type UnitCell } from "./unitCell";
@@ -5,7 +6,7 @@ import { mirrorCurve, rotateCurve, scaleCurve, translateCurve, unsupportedScale2
 import { changeChamfer, finishChamfer, previewChamfer, type ChamferEdit } from "./chamferCommand";
 import { changeFillet, finishFillet, previewFillet, type FilletEdit } from "./filletCommand";
 import { polarCurve, polarTransforms } from "./polarCopies";
-import { rectangularArrayOffsets } from "./rectangularArray";
+import { linearArrayCount, linearArrayStep, linearPreviewFits } from "./linearArrayInteraction";
 import { polarInput, validPolarAngle, validPolarCount } from "./arrayPolarInput";
 // Authentic Rhino 3D point-picking interactive command state machine.
 import type { CurveData, InteractivePreview, InteractiveSessionState, PickConstraint, RhinoUnitSystem, TriMeshData, Vec3 } from "../types/blueprint";
@@ -21,7 +22,7 @@ type Pt = [number, number, number];
 export const INTERACTIVE_VIEWPORT_COMMANDS: ReadonlySet<string> = new Set([
   "Rectangle", "Box", "Circle", "Cylinder", "Sphere", "Cone", "Torus", "Plane", "Line", "Polyline",
   "InterpCrv", "Arc", "ArcCenter", "Polygon", "Move", "Copy", "Rotate", "Scale", "Scale1D", "Scale2D", "Mirror", "ExtrudeCrv", "Distance", "Angle",
-  "ArrayLinear", "ArrayPolar", "Array",
+  "ArrayLinear", "ArrayPolar", "Array", "Block", "Insert",
   "Dot", "Text", "Leader", "Dim", "DimAligned", "PointLight", "Spotlight",
 ]);
 const CANON = new Map([...INTERACTIVE_VIEWPORT_COMMANDS].map((n) => [n.toLowerCase(), n]));
@@ -59,6 +60,8 @@ export interface SessionStepOutcome {
     arrayCounts?: [number, number, number];
     arraySpacing?: [number, number, number];
   };
+  editDot?: { id: string; text: string };
+  blockAction?: {name:"Block"|"Insert"; options:Record<string,string>; point:Pt; ids:string[]};
   createAction?: {
     kind: "dot" | "text" | "leader" | "dim" | "dim_aligned" | "point_light" | "spotlight";
     points: [number, number, number][];
@@ -68,6 +71,14 @@ export interface SessionStepOutcome {
 }
 
 const copyPt = (p: Pt): Pt => [p[0], p[1], p[2]];
+const dotText = (s: InteractiveSessionState) => optVal(s.options, ["Text"])?.trim() || undefined;
+function placeDot(point: Pt, text: string): SessionStepOutcome {
+  return commitOut({createAction:{kind:"dot",points:[copyPt(point)],text},
+    logMessage:`Dot: ${text} (${point.map(n => fmt2(n)).join(", ")})`});
+}
+export function startDotLabelEdit(id: string): InteractiveSessionState {
+  return withDerived({...startInteractiveSession("Dot", {}, []), editDotId:id});
+}
 const vec = (p: Pt): Vec3 => ({ x: p[0], y: p[1], z: p[2] });
 const sub = (a: Pt, b: Pt): Pt => [a[0] - b[0], a[1] - b[1], a[2] - b[2]];
 const add = (a: Pt, b: Pt): Pt => [a[0] + b[0], a[1] + b[1], a[2] + b[2]];
@@ -118,11 +129,13 @@ function uniformScaleOutcome(s: InteractiveSessionState, pivot: Pt, factor: numb
     logMessage: `Scale: ×${fmt2(factor)} about (${fmt2(pivot[0])}, ${fmt2(pivot[1])}, ${fmt2(pivot[2])})`,
   });
 }
-function scale1D(base: Pt, reference: Pt, target: Pt, factor?: string) {
+function scale1D(base: Pt, reference: Pt, target: Pt, factor: string | undefined, component: boolean) {
   const length = dist(base, reference);
   if (length < 1e-12) return null;
   const u = normPt(sub(reference, base), [1, 0, 0]);
-  const f = factor === undefined ? dot(sub(target, base), u) / length : Number(factor);
+  // A component drag is constrained to its authored axis. Whole-object Rhino
+  // points can be free 3D coordinates and use their measured length instead.
+  const f = factor === undefined ? (component ? dot(sub(target,base),u) : dist(target,base)) / length : Number(factor);
   if (!Number.isFinite(f)) return null;
   const end = scalePointAlongAxis(reference, base, u, f);
   return { u, f, end, label: Math.abs(f) < 0.01 && f !== 0 ? String(+f.toPrecision(5)) : fmt2(f) };
@@ -132,12 +145,6 @@ function sidesOf(s: InteractiveSessionState): number {
   const n = raw ? Math.round(Number.parseFloat(raw)) : 6;
   return Number.isFinite(n) ? Math.min(128, Math.max(3, n)) : 6;
 }
-function intOption(s: InteractiveSessionState, keys: string[], fallback: number, min = 1): number {
-  const raw = optVal(s.options, keys);
-  const n = raw === undefined ? fallback : Math.round(Number.parseFloat(raw));
-  return Number.isFinite(n) ? Math.max(min, n) : fallback;
-}
-function arrayLinearCount(s: InteractiveSessionState): number { return intOption(s, ["Items", "Count"], 5, 2); }
 function arrayPolarCount(s: InteractiveSessionState): number {
   const count = Number(optVal(s.options, ["Items", "Count"]));
   return validPolarCount(count) ? count : 6;
@@ -145,9 +152,6 @@ function arrayPolarCount(s: InteractiveSessionState): number {
 function arrayPolarAngle(s: InteractiveSessionState): number {
   const angle = Number(optVal(s.options, ["Angle"]));
   return validPolarAngle(angle) ? angle : 360;
-}
-function arrayRectCounts(s: InteractiveSessionState): [number, number, number] {
-  return [intOption(s, ["XCount"], 3, 1), intOption(s, ["YCount"], 2, 1), intOption(s, ["ZCount"], 1, 1)];
 }
 const SELECTING_COMMANDS: readonly string[] = ["Move", "Copy", "Rotate", "Scale", "Scale1D", "Scale2D", "Mirror", "ArrayLinear", "ArrayPolar", "Array"];
 function cloneSession(s: InteractiveSessionState, picked?: Pt[]): InteractiveSessionState {
@@ -159,12 +163,16 @@ function derive(s: InteractiveSessionState): Pick<InteractiveSessionState, "step
   const P = (stepIndex: number, prompt: string, pickConstraint: PickConstraint = cplane(), canFinishWithEnter = false) =>
     ({ stepIndex, prompt, pickConstraint, canFinishWithEnter });
   if (isYes(s.options.__selecting)) {
-    if (s.cellPostSelect) return P(0, "Select objects for Array UnitCell ("+s.selectedTargetIds.length+
+    if (s.cellPostSelect) return P(0, "Select objects for Array ("+s.selectedTargetIds.length+
       " selected; Shift+click add, Ctrl+click remove). Enter when ready.", cplane(), true);
     const base = derive({ ...s, options: { ...s.options, __selecting: "No" } });
     return P(base.stepIndex, `Select objects for ${cmd} (Shift+click add, Ctrl+click remove), press Enter/Space when done: ${base.prompt}`, cplane(), true);
   }
   switch (cmd) {
+    case "Block": return n===0 ? P(1,"Pick the block insertion base point:") : P(2,"Enter the block name:");
+    case "Insert": return !s.options.Name ? P(0,"Enter the name of an existing block:")
+      : n===0 ? P(1,"Pick the insertion point:") : !s.options.Scale ? P(2,"Enter the scale (Enter = 1):",cplane(),true)
+      : P(3,"Enter rotation in degrees (Enter = 0):",cplane(),true);
     case "ComponentInsert": return P(0,"Pick the insertion point for this component:");
     case "Rectangle": return n === 0 ? P(0, cen ? "Center point of rectangle:" : "First corner of rectangle:", cplane(), true) : P(1, cen ? "Other corner of rectangle:" : "Other corner or length:");
     case "Box":
@@ -210,7 +218,7 @@ function derive(s: InteractiveSessionState): Pick<InteractiveSessionState, "step
       if (n === 0) return P(0, "Base point (origin of 1D scale):");
       if (s.options.__scaleFactor !== undefined) return P(1, "Pick direction for factor ×" + s.options.__scaleFactor + ":");
       if (n === 1) return P(1, "First reference point (point to stretch) or scale factor:");
-      return P(2, "Second reference point (destination on axis) or target length:");
+      return P(2, "Second reference point (target point) or target length:");
     case "Scale2D":
       if (n === 0) return P(0, "Base point (world XY scale; Z unchanged):");
       if (n === 1) return P(1, "Enter one scale factor or pick the first reference point:");
@@ -228,22 +236,20 @@ function derive(s: InteractiveSessionState): Pick<InteractiveSessionState, "step
       if (n === 2) return P(2, "Start point of second angle line:");
       return P(3, "End point of second angle line:");
     case "ArrayLinear":
-      return n === 0
-        ? P(0, `First reference point (array direction start) or type Items=${arrayLinearCount(s)}:`)
-        : P(1, "Second reference point (direction & spacing vector), or press Enter/Space:", cplane(), true);
+      if (!linearArrayCount(s)) return P(0, "ArrayLinear: enter total count (2–1000):");
+      if (!n) return P(1, "First reference point (array direction start):");
+      if (n === 1) return P(2, "Second reference point (direction and spacing):");
+      return P(3, "ArrayLinear: Enter or click to apply, Esc to cancel.", cplane(), true);
     case "ArrayPolar":
       if (n === 0) return P(0, `Center of polar array (Axis=${s.options.Axis ?? "WorldZ"}, Items=${arrayPolarCount(s)}, Angle=${arrayPolarAngle(s)}):`);
       return s.stepIndex === 2
         ? P(2, `Angle to fill <${arrayPolarAngle(s)}>:`, cplane(), true)
         : P(1, `Number of items (including original) <${arrayPolarCount(s)}> or Enter to confirm preview:`, cplane(), true);
-    case "Array": {
-      if (n === 0) {
-        const [nx, ny, nz] = arrayRectCounts(s);
-        return P(0, `Base corner of rectangular array (XCount=${nx}, YCount=${ny}, ZCount=${nz}):`);
-      }
-      return P(1, "Opposite corner of unit spacing cell (dx, dy):");
-    }
-    case "Dot": return P(0, "Pick point to place Dot (type Text=... or click point):");
+    case "Array": return P(0, "Array: select editable objects to start rectangular counts:");
+    case "Dot": return P(n > 0 || s.editDotId ? 1 : 0, s.editDotId
+      ? "Enter the new Dot text:"
+      : dotText(s) ? "Pick the Dot location (object snaps are available):"
+        : n > 0 ? "Enter the Dot text:" : "Enter Dot text or pick its location:");
     case "Text": return P(0, "Pick point to place Text (type Text=... or click point):");
     case "Leader": return n === 0 ? P(0, "Leader arrowhead point:") : P(1, "Leader landing point:");
     case "Dim": case "DimAligned":
@@ -270,19 +276,14 @@ export function startInteractiveSession(
   const has = (k: string) => Object.keys(merged).some((x) => x.toLowerCase() === k.toLowerCase());
   if (["Rectangle", "Box", "Circle", "Plane"].includes(cmd) && !has("Center")) merged.Center = "No";
   if (COPY_TRANSFORM_COMMANDS.includes(cmd) && !has("Copy")) merged.Copy = "No";
-  if (cmd === "ArrayLinear" && !has("Items")) merged.Items = "5";
+  if (cmd === "Scale1D" && !has("Reference")) merged.Reference = "Point";
   if (cmd === "ArrayPolar") {
     if (!has("Items") && !has("Count")) merged.Count = "6";
     if (!has("Angle")) merged.Angle = "360";
   }
-  if (cmd === "Array") {
-    if (!has("XCount")) merged.XCount = "3";
-    if (!has("YCount")) merged.YCount = "2";
-    if (!has("ZCount")) merged.ZCount = "1";
-  }
-  if (cmd === "Dot" && !has("Text")) merged.Text = "Dot";
   if (cmd === "Text" && !has("Text")) merged.Text = "Label";
   if (cmd === "Leader" && !has("Text")) merged.Text = "Note";
+  if (cmd === "Block") merged.__selecting = "Yes";
   if (SELECTING_COMMANDS.includes(cmd) && selectedTargetIds.length === 0) merged.__selecting = "Yes";
   if (cmd === "Polygon") {
     if (!has("NumSides") && !has("Sides")) merged.NumSides = "6";
@@ -294,6 +295,11 @@ export function startInteractiveSession(
     pickConstraint: { kind: "cplane" }, canFinishWithEnter: false,
     selectedTargetIds: [...selectedTargetIds], sourceCurve: sourceCurve ?? null,
   };
+  if (cmd === "Dot" && !dotText(base)) {
+    const point = optVal(merged, ["Point"]);
+    const coords = point?.split(",").map(v => v.trim() === "" ? NaN : Number(v));
+    if (coords?.length === 3 && coords.every(Number.isFinite)) base.pickedPoints = [coords as Pt];
+  }
   if (ownsExactPrimitive && exactPickerCommands.has(cmd)) base.exactPrimitiveOwner = ownsExactPrimitive;
   if (sketchPencil && cmd === "Line") base.sketchPencil = true;
   if (facePlane && cmd === "Polyline") base.facePlane = facePlane;
@@ -416,10 +422,19 @@ function arc3Point(p0: Pt, p1: Pt, through: Pt): CurveData {
   }
   return { points: pts, closed: false, kind: "Arc" };
 }
-function mirrorNormalFrom(p0: Pt, p1: Pt): Pt {
-  const dx = p1[0] - p0[0]; const dy = p1[1] - p0[1];
-  if (Math.hypot(dx, dy) < 1e-12) return [1, 0, 0];
-  return normPt([-dy, dx, 0], [1, 0, 0]);
+function mirrorNormalFrom(p0: Pt, p1: Pt, plane = WORLD_TOP_CPLANE): Pt {
+  const normal = cross(cplaneZAxis(plane), sub(p1, p0));
+  return normPt(normal, plane.xAxis);
+}
+function turnDirection(s: InteractiveSessionState, delta: Pt): number {
+  const plane = s.viewportPointFrame?.plane;
+  return plane ? angleDeg([dot(delta, plane.xAxis), dot(delta, plane.yAxis), 0]) : angleDeg(delta);
+}
+function distinctPlanarDirection(s: InteractiveSessionState, base: Pt, point: Pt) {
+  const plane=s.viewportPointFrame?.plane;
+  if(!plane)return true;
+  const delta=sub(point,base);
+  return Math.hypot(dot(delta,plane.xAxis),dot(delta,plane.yAxis))>1e-12;
 }
 
 /** Reuse the whole-object projection for an authored control point, not a tessellation sample. */
@@ -613,7 +628,7 @@ function commitFromPoints(s: InteractiveSessionState, pts: Pt[], layer: string, 
     }
     case "Rotate": {
       if (!p1) break;
-      const deg = p2 ? angleDeg(sub(p2, p0)) - angleDeg(sub(p1, p0)) : angleDeg(sub(p1, p0));
+      const deg = p2 ? turnDirection(s, sub(p2, p0)) - turnDirection(s, sub(p1, p0)) : turnDirection(s, sub(p1, p0));
       return commitOut({ transformAction: { kind: "rotate", targetIds: [...s.selectedTargetIds], rotateDegZ: deg, pivot: copyPt(p0), copy: copyYes(s) }, logMessage: `Rotate: ${fmt(deg)}° about (${fmt2(p0[0])}, ${fmt2(p0[1])}, ${fmt2(p0[2])})` });
     }
     case "Scale": {
@@ -624,7 +639,7 @@ function commitFromPoints(s: InteractiveSessionState, pts: Pt[], layer: string, 
     }
     case "Scale1D": {
       if (!p1) break;
-      const result = scale1D(p0, p1, p2 ?? p1, s.options.__scaleFactor);
+      const result = scale1D(p0, p1, p2 ?? p1, s.options.__scaleFactor, !!s.componentTransform);
       if (!result) return continueOut(cloneSession(s), { logMessage: "Pick a direction away from the base point." });
       const { u, f, label } = result;
       return commitOut({ transformAction: { kind: "scale1d", targetIds: [...s.selectedTargetIds], pivot: copyPt(p0), scaleAxis: u, scaleFactor: f, copy: copyYes(s) }, logMessage: `Scale1D: ×${label} along (${fmt2(u[0])}, ${fmt2(u[1])}, ${fmt2(u[2])})` });
@@ -637,7 +652,7 @@ function commitFromPoints(s: InteractiveSessionState, pts: Pt[], layer: string, 
     }
     case "Mirror": {
       if (!p1) break;
-      return commitOut({ transformAction: { kind: "mirror", targetIds: [...s.selectedTargetIds], mirrorOrigin: copyPt(p0), mirrorNormal: mirrorNormalFrom(p0, p1), copy: copyYes(s) }, logMessage: "Mirror plane defined." });
+      return commitOut({ transformAction: { kind: "mirror", targetIds: [...s.selectedTargetIds], mirrorOrigin: copyPt(p0), mirrorNormal: mirrorNormalFrom(p0, p1, s.viewportPointFrame?.plane), copy: copyYes(s) }, logMessage: "Mirror plane defined." });
     }
     case "Distance": {
       if (!p1) break;
@@ -781,6 +796,7 @@ export const createDefaultPrimitiveOutcome = commitDefaultPrimitive;
 
 export function finishInteractiveSession(session: InteractiveSessionState, activeLayer: string): SessionStepOutcome {
   if (session.sketchPencil) return cancelOut("SuperLine finished.");
+  if (session.exactArray?.accept) return session.exactArray.accept();
   if (session.unitCell) return finishCell(session);
   if (session.cellPostSelect) return {status:"continue",session,acceptCellSelection:true};
   if (session.chamferPick || session.filletPick) return { status:"continue",session,logMessage:session.prompt };
@@ -795,7 +811,20 @@ export function finishInteractiveSession(session: InteractiveSessionState, activ
     delete next.options.__selecting;
     return continueOut(next, { logMessage: `${cmd}: ${next.selectedTargetIds.length} object(s) locked \u2014 ${derive(next).prompt}` });
   }
+  if (cmd === "Insert" && session.pickedPoints.length) {
+    return session.options.Scale ? blockPlacementOutcome(session,"Insert","Angle","0")
+      : continueOut({...session,options:{...session.options,Scale:"1"}});
+  }
   if (cmd === "Angle") return continueOut(session, { logMessage: session.prompt });
+  if (cmd === "ArrayLinear") {
+    const count = linearArrayCount(session);
+    const [pivot, end] = session.pickedPoints;
+    const vector = count && pivot && end ? linearArrayStep(pivot, end, count) : undefined;
+    return count && pivot && vector
+      ? commitOut({ transformAction: { kind: "array_linear", targetIds: [...session.selectedTargetIds], arrayCount: count,
+          arrayVector: vector, pivot: copyPt(pivot) }, logMessage: `ArrayLinear: ${count} items` })
+      : continueOut(session, { logMessage: session.prompt });
+  }
   if (cmd === "ArrayPolar" && session.pickedPoints.length >= 1) {
     const pivot = session.pickedPoints[0] as Pt;
     const count = arrayPolarCount(session); const angle = arrayPolarAngle(session);
@@ -841,9 +870,16 @@ export function applyInteractivePoint(
   const pt = copyPt(point);
   const picked = [...session.pickedPoints.map(copyPt), pt];
   switch (cmd) {
+    case "Block": case "Insert":
+      return isYes(session.options.__selecting) || (cmd==="Insert" && !session.options.Name) || session.pickedPoints.length
+        ? continueOut(session) : continueOut(cloneSession(session,picked));
     case "Rectangle": case "Plane": case "Line": case "Circle": case "Sphere": case "Torus": case "Polygon":
-    case "Move": case "Mirror": case "Distance":
+    case "Move": case "Distance":
       return picked.length === 1 ? continueOut(cloneSession(session, picked)) : commitFromPoints(session, picked, activeLayer, units);
+    case "Mirror":
+      if(picked.length>1&&!distinctPlanarDirection(session,picked[0]!,pt))
+        return continueOut(session,{logMessage:"Mirror: pick a different direction on the construction plane."});
+      return picked.length === 1 ? continueOut(cloneSession(session,picked)) : commitFromPoints(session,picked,activeLayer,units);
     case "Scale": case "Scale1D":
       if (picked.length === 2) {
         if (dist(picked[0]!, pt) < 1e-12) return continueOut(cloneSession(session), { logMessage: "Pick a reference distinct from the base point." });
@@ -867,6 +903,8 @@ export function applyInteractivePoint(
       }
       return picked.length < 3 ? continueOut(cloneSession(session, picked)) : commitFromPoints(session, picked, activeLayer);
     case "Rotate":
+      if(picked.length>1&&!distinctPlanarDirection(session,picked[0]!,pt))
+        return continueOut(session,{logMessage:"Rotate: pick a different direction on the construction plane."});
       return picked.length < 3 ? continueOut(cloneSession(session, picked)) : commitFromPoints(session, picked, activeLayer);
     case "Box": case "Cylinder": case "Cone": case "Arc":
       return picked.length < 3 ? continueOut(cloneSession(session, picked)) : commitFromPoints(session, picked, activeLayer);
@@ -904,10 +942,12 @@ export function applyInteractivePoint(
       });
     }
     case "ArrayLinear": {
-      if (picked.length === 1) return continueOut(cloneSession(session, picked));
-      const p0 = picked[0] as Pt; const p2 = picked[1] as Pt;
-      const count = arrayLinearCount(session);
-      return commitOut({ transformAction: { kind: "array_linear", targetIds: [...session.selectedTargetIds], arrayCount: count, arrayVector: sub(p2, p0), pivot: copyPt(p0) }, logMessage: `ArrayLinear: ${count} items` });
+      const count = linearArrayCount(session);
+      if (isYes(session.options.__selecting) || !count) return continueOut(session, { logMessage: session.prompt });
+      if (picked.length > 2) return finishInteractiveSession(session, activeLayer);
+      if (!pt.every(Number.isFinite) || (picked.length === 2 && !linearArrayStep(picked[0]!, pt, count)))
+        return continueOut(session, { logMessage: "ArrayLinear: choose two distinct points with finite spacing." });
+      return continueOut(cloneSession(session, picked));
     }
     case "ArrayPolar": {
       if (picked.length === 1) return continueOut(cloneSession(session, picked));
@@ -915,15 +955,12 @@ export function applyInteractivePoint(
       const count = arrayPolarCount(session); const angle = arrayPolarAngle(session);
       return commitOut({ transformAction: { kind: "array_polar", targetIds: [...session.selectedTargetIds], pivot: copyPt(pivot), arrayCount: count, rotateDegZ: angle, polarNormal:session.polarNormal }, logMessage: `ArrayPolar: ${count} items ${fmt(angle)}\u00b0` });
     }
-    case "Array": {
-      if (picked.length === 1) return continueOut(cloneSession(session, picked));
-      const p0 = picked[0] as Pt; const p1 = picked[1] as Pt;
-      const [nx, ny, nz] = arrayRectCounts(session);
-      const dx = p1[0] - p0[0]; const dy = p1[1] - p0[1]; const dz = Math.abs(p1[2] - p0[2]) || 4;
-      return commitOut({ transformAction: { kind: "array_rect", targetIds: [...session.selectedTargetIds], pivot: copyPt(p0), arrayCounts: [nx, ny, nz], arraySpacing: [dx, dy, dz] }, logMessage: `Array: ${nx} x ${ny} x ${nz}` });
+    case "Array": return continueOut(session, { logMessage: session.prompt });
+    case "Dot": {
+      if (session.editDotId || session.pickedPoints.length || !pt.every(Number.isFinite)) return continueOut(session);
+      const label = dotText(session);
+      return label ? placeDot(pt, label) : continueOut(cloneSession(session, [pt]));
     }
-    case "Dot":
-      return commitOut({ createAction: { kind: "dot", points: [pt], text: optVal(session.options, ["Text"]) ?? "Dot" }, logMessage: `Dot: (${fmt2(pt[0])}, ${fmt2(pt[1])}, ${fmt2(pt[2])})` });
     case "Text":
       return commitOut({ createAction: { kind: "text", points: [pt], text: optVal(session.options, ["Text"]) ?? "Label" }, logMessage: `Text: ${optVal(session.options, ["Text"]) ?? "Label"}` });
     case "Leader":
@@ -947,6 +984,7 @@ function previewGhostMesh(mesh: TriMeshData): TriMeshData {
   return m;
 }
 function targetMeshes(s: InteractiveSessionState, allMeshes: TriMeshData[]): TriMeshData[] {
+  if (s.exactGhostMesh) return [s.exactGhostMesh];
   if (s.selectedTargetIds.length === 0) return [];
   const set = new Set(s.selectedTargetIds);
   return allMeshes.filter((m) => set.has(m.id));
@@ -969,6 +1007,7 @@ export function computeInteractivePreview(
   const labelAt = (text: string, anchor: Pt) => { out.dimensionLabel = text; out.dimensionAnchor = copyPt(anchor); };
   const cen = centerYes(session);
 
+  if (session.exactArray && !session.exactArray.alive()) return out;
   if (session.unitCell) {
     const cell = session.unitCell;
     if (p0) guide(p0,p1 ?? cursor);
@@ -1139,26 +1178,33 @@ export function computeInteractivePreview(
           if (c.id && ids.has(c.id)) out.curves.push(translateCurve(c,translate));
         }
       }
+      if(cmd==="Copy"&&session.exactGhostMesh) {
+        for (const target of picked.slice(1)) {
+          out.meshes.push(previewGhostMesh(transformMeshLocal(session.exactGhostMesh, {translate:sub(target,base)})));
+        }
+      }
       guide(base, cursor);
       labelAt(`L ${fmt(dist(base, cursor))} ∠ ${fmt(angleDeg(sub(cursor, base)))}°`, cursor);
       break;
     }
     case "Rotate": {
       if (!p0) break;
-      if (picked.length === 1) {
-        guide(p0, cursor);
-        labelAt(`∠ ${fmt(angleDeg(sub(cursor, p0)))}°`, cursor);
-        break;
+      const turn = turnDirection(session, sub(cursor,p0));
+      const deg = p1 ? turn - turnDirection(session, sub(p1,p0)) : turn;
+      const plane = session.viewportPointFrame?.plane;
+      if (p1 || plane) {
+        const ids = new Set(session.selectedTargetIds);
+        for (const curve of allCurves) {
+          if (curve.id && ids.has(curve.id)) out.curves.push(rotateCurve(curve,p0,deg));
+        }
+        for (const m of targetMeshes(session, allMeshes)) {
+          const transform = plane
+            ? { scaleMatrix: polarMatrix(cplaneZAxis(plane),deg), pivot:p0 }
+            : { rotateDeg:[0,0,deg] as Pt, pivot:p0 };
+          out.meshes.push(previewGhostMesh(transformMeshLocal(m,transform)));
+        }
       }
-      const deg = angleDeg(sub(cursor, p0)) - angleDeg(sub(p1 as Pt, p0));
-      const ids = new Set(session.selectedTargetIds);
-      for (const curve of allCurves) {
-        if (curve.id && ids.has(curve.id)) out.curves.push(rotateCurve(curve,p0,deg));
-      }
-      for (const m of targetMeshes(session, allMeshes)) {
-        out.meshes.push(previewGhostMesh(transformMeshLocal(m, { rotateDeg: [0, 0, deg], pivot: p0 })));
-      }
-      guide(p0, p1 as Pt);
+      if (p1) guide(p0,p1);
       guide(p0, cursor);
       labelAt(`∠ ${fmt(deg)}°`, cursor);
       break;
@@ -1193,7 +1239,7 @@ export function computeInteractivePreview(
         break;
       }
       const ref = p1 ?? cursor;
-      const result = scale1D(p0, ref, cursor, factor);
+      const result = scale1D(p0, ref, cursor, factor, !!session.componentTransform);
       if (!result) break;
       const { u, f, end, label } = result;
       if (session.componentTransform) {
@@ -1209,10 +1255,9 @@ export function computeInteractivePreview(
         }
       }
       guide(p0, ref);
-      guide(ref, end, false);
-      if (dist(cursor, end) > 1e-9) guide(cursor, end);
+      guide(p0, factor === undefined && !session.componentTransform ? cursor : end, false);
       out.markers.push(end);
-      labelAt(`Scale1D ×${label} (L ${fmt(dist(p0, end))})`, end);
+      labelAt(`Scale1D ×${label} (L0 ${fmt(dist(p0, ref))}, L1 ${fmt(dist(p0, end))})`, end);
       break;
     }
     case "Scale2D": {
@@ -1239,7 +1284,8 @@ export function computeInteractivePreview(
     }
     case "Mirror": {
       if (!p0) break;
-      const nrm = mirrorNormalFrom(p0, cursor);
+      if(!distinctPlanarDirection(session,p0,cursor))break;
+      const nrm = mirrorNormalFrom(p0, cursor, session.viewportPointFrame?.plane);
       const ids = new Set(session.selectedTargetIds);
       for (const curve of allCurves) {
         if (curve.id && ids.has(curve.id)) out.curves.push(mirrorCurve(curve,p0,nrm));
@@ -1261,21 +1307,25 @@ export function computeInteractivePreview(
       if (picked[2] && cursor.every(Number.isFinite)) guide(picked[2], cursor, false);
       break;
     case "ArrayLinear": {
-      if (!p0) break;
-      const count = arrayLinearCount(session); const step = sub(cursor, p0);
-      const targets = targetMeshes(session, allMeshes);
+      const count = linearArrayCount(session);
+      if (!count || !p0) break;
+      const end = p1 ?? cursor;
+      const step = linearArrayStep(p0, end, count);
+      if (!step) break;
+      const targets = session.exactArray?.meshes ?? targetMeshes(session, allMeshes);
       const ids = new Set(session.selectedTargetIds);
       const curves = allCurves.filter(c => c.id && ids.has(c.id));
-      const points = targets.reduce((n,m) => n+m.positions.length+m.edges.length,0) + curves.reduce((n,c) => n+c.points.length,0);
-      const limit = Math.floor(Math.min(count-1, 512 / Math.max(1,targets.length+curves.length), 200000 / Math.max(1,points)));
-      for (let i = 1; i <= limit; i++) {
-        const k = Math.round(i * (count-1) / limit);
+      guide(p0, end);
+      if (!linearPreviewFits(count, targets, curves)) {
+        labelAt("ArrayLinear: reduce the count or selection to preview every copy.", end);
+        break;
+      }
+      for (let k = 1; k < count; k++) {
         const translate: Pt = [step[0]*k, step[1]*k, step[2]*k];
         for (const m of targets) out.meshes.push(previewGhostMesh(transformMeshLocal(m, { translate })));
         for (const c of curves) out.curves.push(translateCurve(c,translate));
       }
-      guide(p0, cursor);
-      labelAt(`ArrayLinear x${count} - step ${fmt(dist(p0, cursor))}${limit<count-1 ? " (limited preview)" : ""}`, cursor);
+      labelAt(`ArrayLinear x${count} - step ${fmt(dist(p0, end))}`, end);
       break;
     }
     case "ArrayPolar": {
@@ -1296,28 +1346,13 @@ export function computeInteractivePreview(
       labelAt(`ArrayPolar x${count} - ${fmt(angle)}°${detail}`, cursor);
       break;
     }
-    case "Array": {
-      if (!p0) break;
-      const [nx, ny, nz] = arrayRectCounts(session);
-      const dx = cursor[0] - p0[0]; const dy = cursor[1] - p0[1]; const dz = Math.abs(cursor[2] - p0[2]) || 4;
-      const offsets=rectangularArrayOffsets([nx,ny,nz],[dx,dy,dz]);
-      const targets=targetMeshes(session,allMeshes);
-      const ids=new Set(session.selectedTargetIds);
-      const curves=allCurves.filter(c=>c.id && ids.has(c.id));
-      const points=targets.reduce((n,m)=>n+m.positions.length+m.edges.length,0)+curves.reduce((n,c)=>n+c.points.length,0);
-      const limit=Math.floor(Math.min(offsets?.length??0,512/Math.max(1,targets.length+curves.length),200000/Math.max(1,points)));
-      for(let i=0; offsets && i<limit;i++) {
-        const translate=offsets[Math.floor(i*offsets.length/limit)];
-        for(const m of targets) out.meshes.push(previewGhostMesh(transformMeshLocal(m,{translate})));
-        for(const c of curves) out.curves.push(translateCurve(c,translate));
-      }
-      guide(p0,cursor);
-      const suffix=offsets ? limit<offsets.length ? " (limited preview)" : "" : " (invalid spacing or counts)";
-      labelAt(`Array ${nx} x ${ny} x ${nz}${suffix}`,cursor);
+    case "Dot": {
+      const label = dotText(session);
+      if (!session.editDotId && label && session.pickedPoints.length === 0) labelAt(label, cursor);
       break;
     }
-    case "Dot": case "Text": {
-      labelAt(optVal(session.options, ["Text"]) ?? (cmd === "Dot" ? "Dot" : "Label"), cursor);
+    case "Text": {
+      labelAt(optVal(session.options, ["Text"]) ?? "Label", cursor);
       break;
     }
     case "Leader": {
@@ -1388,11 +1423,35 @@ function directDistancePoint(s: InteractiveSessionState, cursor: Pt, value: numb
   return [base[0] + dir[0] * value, base[1] + dir[1] * value, base[2] + dir[2] * value];
 }
 
+function blockPlacementOutcome(session:InteractiveSessionState,name:"Block"|"Insert",key:string,value:string) {
+  return commitOut({blockAction:{name,options:{...session.options,[key]:value},point:session.pickedPoints[0]!,
+    ids:[...session.selectedTargetIds]}});
+}
+
 export function applyInteractiveTextInput(
   session: InteractiveSessionState, rawText: string, cursorPoint: Pt, activeLayer: string, allMeshes: TriMeshData[],
   units: RhinoUnitSystem = "m",
 ): SessionStepOutcome {
   const text = rawText.trim();
+  if (canonical(session.commandName) === "Dot") {
+    // Use an explicit world/relative prefix or a comma-delimited tuple to
+    // disambiguate point input. A single number is valid annotation text.
+    const coord = /^(w|r|@)?\s*([+-]?(?:\d+\.?\d*|\.\d+)\s*,\s*[+-]?(?:\d+\.?\d*|\.\d+)(?:\s*,\s*[+-]?(?:\d+\.?\d*|\.\d+))?)$/i.exec(text);
+    if (coord && !session.editDotId && !session.pickedPoints.length) {
+      const [x, y, z = 0] = coord[2]!.split(",").map(Number);
+      const relative = /^[r@]$/i.test(coord[1] ?? "");
+      return applyInteractivePoint(session, relative ? add(cursorPoint, [x!, y!, z]) : [x!, y!, z], activeLayer, allMeshes, units);
+    }
+    const label = text.replace(/^Text\s*=\s*/i, "").trim();
+    if (!label) return continueOut(session, { logMessage: session.prompt });
+    if (session.editDotId) return commitOut({ editDot: { id: session.editDotId, text: label } });
+    const anchor = session.pickedPoints[0];
+    if (anchor) return placeDot(anchor, label);
+    const next = cloneSession(session);
+    for (const key of Object.keys(next.options)) if (key.toLowerCase() === "text") delete next.options[key];
+    next.options.Text = label;
+    return continueOut(next);
+  }
   if (session.unitCell) return textCell(session,text,units);
   if (session.cellPostSelect && text) return {status:"continue",session,logMessage:session.prompt};
   const cursor = copyPt(cursorPoint);
@@ -1401,7 +1460,7 @@ export function applyInteractiveTextInput(
       : finishInteractiveSession(session, activeLayer);
   }
   if (!text) {
-    return isYes(session.options.__selecting) || session.canFinishWithEnter || shouldCommitDefaultOnEmptyEnter(session)
+    return canonical(session.commandName) === "ArrayLinear" || isYes(session.options.__selecting) || session.canFinishWithEnter || shouldCommitDefaultOnEmptyEnter(session)
       ? finishInteractiveSession(session, activeLayer)
       : cancelOut(`${canonical(session.commandName)} cancelled.`);
   }
@@ -1409,6 +1468,20 @@ export function applyInteractiveTextInput(
   if (session.filletLines || session.filletPick) return changeFillet(session, text, units);
   const lower = text.toLowerCase();
   const cmd = canonical(session.commandName);
+  if (cmd === "Block" || cmd === "Insert") {
+    if (isYes(session.options.__selecting)) return continueOut(session);
+    if (cmd === "Block" && session.pickedPoints.length)
+      return blockPlacementOutcome(session,"Block","Name",text.replace(/^name\s*=\s*/i,""));
+    if (cmd === "Insert" && !session.options.Name)
+      return continueOut({...session, options:{...session.options,Name:text.replace(/^name\s*=\s*/i,"")}});
+    if (!session.pickedPoints.length) return continueOut(session);
+    const scale = !session.options.Scale;
+    const input = text.replace(scale ? /^scale\s*=\s*/i : /^(angle|rotation)\s*=\s*/i,"").trim();
+    const n = Number(input);
+    if (!input || !Number.isFinite(n) || (scale && n<=0)) return continueOut(session,{logMessage:session.prompt});
+    return scale ? continueOut({...session,options:{...session.options,Scale:String(n)}})
+      : blockPlacementOutcome(session,"Insert","Angle",String(n));
+  }
 
   if(cmd==="ArcCenter"&&/^(?:direction\s*=|cw$|ccw$)/i.test(text)){
     const direction=readCenterArcDirection(text.replace(/^direction\s*=\s*/i,""));
@@ -1433,15 +1506,16 @@ export function applyInteractiveTextInput(
   }
 
   if (cmd === "ArrayLinear") {
-    const named = /^(items|count)\s*=\s*(.*)$/i.exec(text);
-    if (named || (!session.pickedPoints.length && NUM_RE.test(text))) {
-      const raw = named?.[2] ?? text;
+    if (isYes(session.options.__selecting) || session.pickedPoints.length >= 2)
+      return continueOut(session, { logMessage: session.prompt });
+    const named = /^(?:number|items|count)\s*=\s*(.*)$/i.exec(text);
+    if (named || !linearArrayCount(session) || (!session.pickedPoints.length && NUM_RE.test(text))) {
+      const raw = (named?.[1] ?? text).trim();
       const value = Number(raw);
-      const next = cloneSession(session);
-      if (!NUM_RE.test(raw) || !Number.isInteger(value) || value < 2 || value > 1000)
-        return continueOut(next, { logMessage: "ArrayLinear: enter a whole count from 2 to 1000." });
-      next.options.Items = String(value);
-      return continueOut(next, { logMessage: `Items=${value}` });
+      const limit=session.exactArray?.maxItems ?? 1000;
+      if (!/^\d+$/.test(raw) || value < 2 || value > limit)
+        return continueOut(session, { logMessage: `ArrayLinear: enter a whole count from 2 to ${limit}.` });
+      return continueOut({ ...cloneSession(session), options: { ...session.options, Items: String(value) } });
     }
   }
 
@@ -1477,6 +1551,11 @@ export function applyInteractiveTextInput(
     const key = Object.keys(next.options).find((k) => k.toLowerCase() === "center") ?? "Center";
     next.options[key] = isYes(next.options[key]) ? "No" : "Yes";
     return continueOut(next, { logMessage: `Center=${next.options[key]}` });
+  }
+  if (cmd === "Scale1D" && session.pickedPoints.length > 0 && lower === "reference") {
+    const next = cloneSession(session, session.pickedPoints.slice(0,1).map(copyPt));
+    delete next.options.__scaleFactor;
+    return continueOut(next, {logMessage:"Pick a new reference point to define the scale axis."});
   }
   if (cmd === "Scale1D" && session.pickedPoints.length > 0) {
     const explicit = text.match(/^factor\s*=\s*(.*)$/i);
@@ -1648,7 +1727,7 @@ export function applyInteractiveTextInput(
     return continueOut(cloneSession(session), { logMessage: "Pick a point first, then enter a distance." });
   }
 
-  if ((cmd === "Dot" || cmd === "Text" || cmd === "Leader") && session.pickedPoints.length === 0) {
+  if ((cmd === "Text" || cmd === "Leader") && session.pickedPoints.length === 0) {
     const next = cloneSession(session); next.options.Text = text;
     return continueOut(next, { logMessage: `Text=${text}` });
   }

@@ -1437,43 +1437,8 @@ export function executeWorkflowCommandR69(cmdLower: string, rawArgs: string, ctx
     }
 
     /* ---- Blocks ---- */
-    case "blockedit": {
-      const name = (optStr(c, ["Name", "Block"]) ?? firstPositional(c.raw) ?? "").trim();
-      let def = name ? st.blocks.find((b) => b.name.toLowerCase() === name.toLowerCase()) : undefined;
-      if (!def) {
-        const selIds = new Set(c.selectedMeshIds());
-        def = st.blocks.find((b) => b.meshes.some((m) => selIds.has(m.id)));
-      }
-      if (!def && c.selectedMeshes().length === 0 && c.selectedCurves().length === 0) {
-        return done(c, "error", "BlockEdit: select block contents (or give Name=<block>) first.");
-      }
-      if (!def) {
-        const blockName = name || `Block ${st.blocks.length + 1}`;
-        def = {
-          name: blockName,
-          basePoint: optVec(c, ["BasePoint", "Base", "Point"], c.cursor),
-          scale: 1,
-          meshes: c.selectedMeshes().map(cloneMesh),
-          curves: c.selectedCurves().map(cloneCurve),
-        };
-        st.blocks.push(def);
-      }
-      const copies = def.meshes.map((m) => {
-        const out = cloneMesh(m);
-        out.id = "";
-        out.name = `${def?.name} (edit)`;
-        return out;
-      });
-      if (copies.length > 0) c.addMeshes(copies, `BlockEdit ${def.name}`);
-      const curveCopies = def.curves.map((cv) => {
-        const out = cloneCurve(cv);
-        out.id = undefined;
-        return out;
-      });
-      if (curveCopies.length > 0) c.addCurves(curveCopies, `BlockEdit ${def.name}`);
-      /* Editing copies are baked back into the definition on BlockEdit finish (re-run to re-edit). */
-      return done(c, "result", `BlockEdit: editable copy of block “${def.name}” (${def.meshes.length + def.curves.length} object(s), base ${fmtPt(def.basePoint)}) placed in the scene.`);
-    }
+    case "blockedit":
+      return done(c, "error", "BlockEdit: select one live block instance and run BlockEdit from the current document.");
     case "blockresetscale": {
       const selIds = [...c.selectedMeshIds(), ...c.selectedCurveIds()];
       if (selIds.length === 0) {

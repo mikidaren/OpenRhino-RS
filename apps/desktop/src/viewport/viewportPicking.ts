@@ -213,7 +213,7 @@ export function pickLightOrAnnotationAt(
   clientX: number,
   clientY: number,
   preset: CameraPreset,
-): { lightId: string | null; annotationId: string | null } {
+): { lightId: string | null; annotationId: string | null; dotOverlay?: true } {
   const none = { lightId: null, annotationId: null };
   const pane = host.panes.get(preset);
   if (!pane) return none;
@@ -226,7 +226,12 @@ export function pickLightOrAnnotationAt(
   if (host.lightsGroup) targets.push(host.lightsGroup);
   if (host.draftingGroup) targets.push(host.draftingGroup);
   if (targets.length === 0) return none;
+  // Selecting an annotation replaces its render group; a second click can
+  // arrive before WebGL has populated the new group's world matrices.
+  for (const target of targets) target.updateWorldMatrix(true, true);
   const hits = ray.intersectObjects(targets, true);
+  const dot = hits.find(hit => hit.object.userData.dotOverlay && hit.object.visible && !hit.object.userData.isHitHelper);
+  if (dot) return {lightId: null, annotationId: dot.object.userData.annotationId as string, dotOverlay: true};
   for (const hit of hits) {
     let obj: THREE.Object3D | null = hit.object;
     while (obj) {

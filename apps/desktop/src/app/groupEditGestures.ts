@@ -1,6 +1,5 @@
 import { useCallback, useRef } from "react";
 import { resolveDoubleClickTarget, type GroupEditContext } from "../rhino/groupEdit";
-import { viewportInteractionProfile } from "../rhino/interactionPreference";
 import type { GroupBlockController } from "./useGroupBlockController";
 import { planGroupEditEntrySelection } from "./groupEditSelection";
 
@@ -12,11 +11,11 @@ type EditTarget = Exclude<GroupEditContext, null>;
 /** Resolve the inspector against live relations, including after Undo and Redo. */
 export function groupInspectorSummary(relations: Relations, ids: readonly string[]) {
   const groups = relations.groupsRef.current, instances = relations.blockInstancesRef.current;
-  const group = ids.length ? groups.find(g => ids.every(id => g.ids.includes(id))) ??
-    groups.find(g => g.ids.includes(ids[0])) : undefined;
+  const group = ids.length > 0 && !relations.groupEditCtxRef.current
+    ? groups.find(g => ids.every(id => g.ids.includes(id))) : undefined;
   const owner = (id: string) => relations.blockObjectMapRef.current.get(id);
-  const mapped = ids.map(owner).filter((id): id is string => !!id);
-  const instanceId = mapped.length && mapped.every(id => id === mapped[0]) ? mapped[0] : owner(ids[0]);
+  const mapped = ids.map(owner);
+  const instanceId = !relations.groupEditCtxRef.current && mapped[0] && mapped.every(id => id === mapped[0]) ? mapped[0] : undefined;
   const instance = instanceId ? instances.find(b => b.id === instanceId) : undefined;
   return {
     selectedGroupForInspector: group ? {name: group.name, memberCount: group.ids.length} : null,
@@ -37,7 +36,7 @@ export function useGroupEditGestures(
 ) {
   const sketchupGroupEdit = useRef(false);
   const handleExitGroupEdit = useCallback(() => {
-    if (groupEditCtxRef.current && (sketchupGroupEdit.current || viewportInteractionProfile() === "sketchup")) {
+    if (groupEditCtxRef.current) {
       select([], []);
       clearSubObject();
     }
@@ -74,4 +73,28 @@ export function useGroupEditGestures(
     if (inst) enter({kind: "block", instanceId: inst.id, blockName: inst.blockName, memberIds: [...inst.objectIds]});
   }, [groupsRef, blockInstancesRef, enter]);
   return {sketchupGroupEdit, handleExitGroupEdit, handleDoubleClickMesh, enterInspector};
+}
+
+type Read<T> = {readonly current:T};
+type Mutable<T> = {current:T};
+type AppBindings = {
+  allMeshesNow:()=>Scene["meshes"]; sceneCurvesRef:Read<Scene["curves"]>;
+  hiddenMeshIdsRef:Read<string[]>; lockedMeshIdsRef:Read<string[]>; deletedMeshIdsRef:Read<string[]>;
+  hiddenCurveIdsRef:Read<string[]>; lockedCurveIdsRef:Read<string[]>;
+  selectedMeshIdsRef:Mutable<string[]>; selectedCurveIdsRef:Mutable<string[]>;
+  setSelectedMeshIds:(ids:string[])=>void; setSelectedCurveIds:(ids:string[])=>void;
+};
+export function useGroupEditAppBindings(relations:Relations, bindings:AppBindings,
+  clear:()=>void, log:(kind:"result",text:string)=>void) {
+  const {allMeshesNow,sceneCurvesRef,hiddenMeshIdsRef,lockedMeshIdsRef,deletedMeshIdsRef,hiddenCurveIdsRef,
+    lockedCurveIdsRef,selectedMeshIdsRef,selectedCurveIdsRef,setSelectedMeshIds,setSelectedCurveIds}=bindings;
+  const read=useCallback(()=>({meshes:allMeshesNow(),curves:sceneCurvesRef.current,
+    hiddenMeshes:hiddenMeshIdsRef.current,lockedMeshes:lockedMeshIdsRef.current,deletedMeshes:deletedMeshIdsRef.current,
+    hiddenCurves:hiddenCurveIdsRef.current,lockedCurves:lockedCurveIdsRef.current}),[allMeshesNow,sceneCurvesRef,
+    hiddenMeshIdsRef,lockedMeshIdsRef,deletedMeshIdsRef,hiddenCurveIdsRef,lockedCurveIdsRef]);
+  const select=useCallback((meshes:string[],curves:string[])=>{
+    selectedMeshIdsRef.current=meshes;selectedCurveIdsRef.current=curves;
+    setSelectedMeshIds(meshes);setSelectedCurveIds(curves);
+  },[selectedMeshIdsRef,selectedCurveIdsRef,setSelectedMeshIds,setSelectedCurveIds]);
+  return useGroupEditGestures(relations,read,select,clear,log);
 }

@@ -1,3 +1,5 @@
+import {deserializeTomo3DProject,serializeTomo3DProjectStrict} from "../core/projectIO";
+import {restoreBlockLinks} from "./blockTransaction";
 import { createElement } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { expect, it, vi } from "vitest";
@@ -174,4 +176,51 @@ it("never installs staged linked additions in the pre-edit history frame or on a
   expect(g.blockObjectMapRef.current.get("created")).toBe("first");
   expect(g.blockObjectMapRef.current.get(sibling)).toBe("sibling");
   expect(g.blocksRef.current[0].curves).toHaveLength(2);
+});
+
+it("pastes a current instance when its definition gains members after Copy",()=>{
+  const f=fixture(), api=f.clipboard(), g=f.groupBlock;
+  api.copySelectionToClipboard();
+  g.groupEditCtxRef.current={kind:"block",instanceId:"first",blockName:"Module",memberIds:["rail"]};
+  const added=curve("new",20,4);
+  const synced=g.attachAndSyncNewBlockObjects([], [added]);
+  expect(f.commit({...synced.patch,sceneCurves:[f.src,added,...synced.extraCurves]})).toBe(true);
+  const revision = f.store.revision;
+  api.pasteClipboard();
+  expect(f.store.revision).toBe(revision+1);
+  const pasted=g.blockInstancesRef.current.slice(-1)[0]!;
+  expect(pasted.blockName).toBe("Module");
+  expect(pasted.objectIds).toEqual(f.last.current);
+  expect(pasted.objectIds).toHaveLength(2);
+  expect(f.store.getSnapshot().sceneCurves.slice(-1)[0]?.points[0]).toEqual({x:30,y:4,z:0});
+});
+
+it("does not label a mixed unrelated selection as a Group or Block",()=>{
+  const f=fixture();
+  expect(groupInspectorSummary(f.groupBlock,["rail","unrelated"])).toEqual({
+    selectedGroupForInspector:null,selectedBlockForInspector:null,
+  });
+});
+
+it("keeps aliases valid after Ctrl+V, Alt copy and addition to a genuinely reopened block",()=>{
+  const f=fixture(),g=f.groupBlock;
+  const loaded=deserializeTomo3DProject(serializeTomo3DProjectStrict({
+    curves:[f.src],meshes:[],blocks:[{name:"Module",basePoint:[0,0,0],meshes:[],curves:[f.src]}],
+    blockInstances:[{id:"first",blockName:"Module",objectIds:["rail"],insertion:[0,0,0],scale:1,angleDeg:0}],
+  }));
+  if(!loaded.ok)throw Error(loaded.error);
+  const {curves,blocks,blockInstances}=loaded.project;
+  expect(blockInstances?.[0]).toMatchObject({instanceId:"first",memberIds:["rail"]});
+  expect(f.commit({exactRegistry:null,sceneMeshes:[],sceneCurves:curves,blocks,blockInstances,groups:[]}, "replace")).toBe(true);
+  const clipboard=f.clipboard(); clipboard.copySelectionToClipboard();clipboard.pasteClipboard();
+  const copy=g.blockInstancesRef.current[1]!;
+  expect(copy).toMatchObject({instanceId:copy.id,memberIds:copy.objectIds});
+  const delta={mode:"translate" as const,copy:true,translate:[2,0,0] as [number,number,number],scale:[1,1,1] as [number,number,number],
+    rotateDeg:[0,0,0] as [number,number,number],pivot:[0,0,0] as [number,number,number]};
+  const alt=stageGroupGumballRelations(g,delta,["rail"],[],[],[f.src],["alt-rail"],()=>"alt-block");
+  expect(alt.blockInstances?.[2]).toMatchObject({id:"alt-block",instanceId:"alt-block",objectIds:["alt-rail"],memberIds:["alt-rail"]});
+  g.groupEditCtxRef.current={kind:"block",instanceId:"first",blockName:"Module",memberIds:["rail"]};
+  const added=curve("added",1,2),prop=g.attachAndSyncNewBlockObjects([], [added]);
+  expect(restoreBlockLinks({blocks:prop.patch.blocks!,blockInstances:prop.patch.blockInstances!,
+    sceneMeshes:[],sceneCurves:[...f.store.getSnapshot().sceneCurves,added,...prop.extraCurves]}).ok).toBe(true);
 });

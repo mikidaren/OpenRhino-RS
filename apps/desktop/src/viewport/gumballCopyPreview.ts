@@ -1,0 +1,43 @@
+import * as THREE from "three";
+import {applyGumballDeltaToOriginals,type GumballSnapshot} from "./gumball";
+
+/** Copy uses scene-local render duplicates, never document objects or pick records. */
+export function createGumballCopyPreview() {
+  let owner:GumballSnapshot|undefined, copies:GumballSnapshot["originals"]=[];
+  const materials=new Set<THREE.Material>();
+  function clear(){
+    for(const {object} of copies) object.removeFromParent();
+    for(const material of materials) material.dispose();
+    materials.clear(); copies=[]; owner=undefined;
+  }
+  function restore(snapshot:GumballSnapshot) {
+    for(const {object,matrix,matrixAutoUpdate} of snapshot.originals) {
+      object.matrix.copy(matrix);matrix.decompose(object.position,object.quaternion,object.scale);
+      object.matrixAutoUpdate=matrixAutoUpdate??true;object.matrixWorldNeedsUpdate=true;
+    }
+  }
+  function show(pivot:THREE.Object3D,snapshot:GumballSnapshot) {
+    if(owner!==snapshot) {
+      clear();owner=snapshot;
+      copies=snapshot.originals.flatMap(({object,matrix,matrixAutoUpdate})=>{
+        if(!object.parent)return [];
+        const copy=object.clone(true);
+        copy.traverse(child=>{
+          const drawable=child as THREE.Mesh;
+          if(!drawable.material)return;
+          const fade=(source:THREE.Material)=>{
+            const material=source.clone();material.transparent=true;material.opacity*=0.42;material.depthWrite=false;
+            materials.add(material);return material;
+          };
+          drawable.material=Array.isArray(drawable.material)?drawable.material.map(fade):fade(drawable.material);
+          child.raycast=()=>{}; // Visual only, even when a scene consumer raycasts recursively.
+        });
+        copy.name="Gumball copy preview";object.parent.add(copy);
+        return [{object:copy,matrix,matrixAutoUpdate}];
+      });
+    }
+    restore(snapshot);
+    applyGumballDeltaToOriginals(pivot,{...snapshot,originals:copies});
+  }
+  return {show,clear,restore};
+}

@@ -56,7 +56,7 @@ it("Join publishes the original curve id and consumes no mixed curve/mesh select
    rhinoOptionsRef:ref(DEFAULT_RHINO_OPTIONS), layersRef:ref(DEFAULT_LAYERS), groupEditCtxRef:ref(null),
    hiddenMeshIdsRef:ref([]), hiddenCurveIdsRef:ref([]), sceneMeshesRef:ref([]), deletedMeshIdsRef:ref([]),
    lockedMeshIdsRef:ref([]), lockedCurveIdsRef:ref([]), annotationsRef:ref([]), sceneLightsRef:ref([]),
-   selectedLightIdRef:ref(null), selectedAnnotationIdRef:ref(null), groupsRef:ref([]), blockInstancesRef:ref([]),
+   selectedLightIdRef:ref(null), selectedAnnotationIdRef:ref(null), groupsRef:ref([]), blocksRef:ref([]), blockInstancesRef:ref([]),
    historyLinksRef:ref(new Map()), setSceneLights:noop, setSelectedLightId:noop, setAnnotations:noop,
    setSelectedAnnotationId:noop, pushHistory:noop, refuseRectangleLegacyEdit:()=>false, doUndo:noop, doRedo:noop,
    resolveSelectedCurves:()=>selection.current.flatMap(id=>scene.filter(curve=>curve.id===id)), commit,log,
@@ -96,7 +96,7 @@ it("exact Boolean dispatch respects current minted selections, and never falls t
  const first=body.resolveBody(view.caches[0])!, second=body.resolveBody(view.caches[1])!;
  exactPicks.body(view,{intent:"body",pick:second,previous:first});
  const stillFocused=exactPicks.get().body!, denied=async()=>({kind:"rejected",code:"testUnexpected"} as const);
- const idle={start:noop,cancel:noop,point:async()=>{},reconcile:noop};
+ const idle={start:noop,cancel:noop,point:async()=>{},reconcile:noop,text:()=>false,accepts:()=>false};
  const ports:RunParsedCommandV2Ports={
    documentStore,exactV2,viewV2:binding,exactPicks,log,lang:"en",executeParsedBody:legacy,
    rhinoOptionsRef:ref(DEFAULT_RHINO_OPTIONS),setSelectedMeshIds:noop,setSelectedCurveIds:noop,

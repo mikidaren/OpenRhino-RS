@@ -1,3 +1,5 @@
+import { beginDirectOrdinaryCopy } from "./app/directOrdinaryCopy";
+import { stageBlockDefinitionEdit, stageBlockMemberMove } from "./app/blockDefinitionEdit";
 import { repeatCommand } from "./app/commands/dispatch/repeatCommand";
 import { useParsedCommandDispatcher } from "./app/commands/dispatch/parsedCommandDispatcher";
 import { captureCommandMeshScope,type CaptureCommandMeshScopeInput } from "./app/commands/dispatch/captureCommandMeshScope";
@@ -100,7 +102,7 @@ import { stageBlockMoves } from "./app/blockMove";
 import { stageCurveBlockMoves } from "./app/curveBlockMove";
 import { stageGroupGumballRelations } from "./app/groupGumballRelations";
 import { useGroupBlockController } from "./app/useGroupBlockController";
-import { useGroupEditGestures,groupInspectorSummary } from "./app/groupEditGestures";
+import { useGroupEditAppBindings,groupInspectorSummary } from "./app/groupEditGestures";
 import { useObjectClipboard } from "./app/useObjectClipboard";
 import { curveTransform } from "./app/curveAffine";
 import { blockObjectAxis } from "./viewport/blockObjectAxis";
@@ -115,9 +117,9 @@ import { pickFilletLine } from "./rhino/filletCommand";
 import { useKnifeStrip } from "./rhino/useKnifeStrip";
 import { useMatchSubD } from "./rhino/useMatchSubD";
 import { beginCell } from "./rhino/unitCell";
+import { applyExactArrayOutcomeV2 } from "./app/exactArrayToolV2";
 import { standaloneTargets } from "./app/standaloneTargets";
 import { createOrdinaryScaleGuard,type OrdinaryScaleState } from "./app/ordinaryScaleTicket";
-import { rectangularArrayOffsets } from "./rhino/rectangularArray";
 import { stageArrayOffsets,stageLegacyArray } from "./app/legacyArray";
 import { canMeasureVolume } from "./core/meshVolumeGate";
 import { hasClosedSubDCage } from "./app/subDClosure";
@@ -297,7 +299,6 @@ import {
 computeDimmedIdsForEditMode,
 expandSelectionForGroupsAndBlocks,
 labelForEditContext,
-syncBlockSiblingsDelta,
 } from "./rhino/groupEdit";
 import {
 applyInteractivePoint,componentScale1D,
@@ -305,7 +306,7 @@ computeInteractivePreview,
 finishInteractiveSession,scaleMeshAlongAxis,
 scaleCurveAlongAxis,
 shouldCommitDefaultOnEmptyEnter,
-startInteractiveSession,
+startInteractiveSession, startDotLabelEdit,
 resetSketchPencilStroke,
 updateInteractiveSelection
 } from "./rhino/interactive";
@@ -367,6 +368,7 @@ uid
 import { updateMeshIds } from "./viewport/selectionGesture";
 import { blockMemberIndex } from "./core/projectRelations";
 import { draftingVisibleGeometry } from "./app/draftingVisibility";
+import { translateAnnotation, translateSceneLight } from "./app/auxiliaryObjectEdit";
 import { fillCurveSlot } from "./core/blueprint/fillCurveSlot";
 import { prepareExactBlueprintBakeV2,resolveExactBlueprintBakeTargetV2 } from "./core/blueprint/exactBlueprintBakeV2";
 import { useBlueprintRuntime } from "./app/useBlueprintRuntime";
@@ -933,7 +935,7 @@ export default function App() {
   const {exactV2, exactSurface, readV2, lineStartGate, primitiveGate, exactPicks, clearExactSelectionV2,
     inspectExactMass, featurePicker, exactCurveEdit, viewV2, onExactMarquee, onBeginExactGumballV2,onBeginExactSubGripV2,
     solidTool, solidCancelRef} = useExactWorkbenchV2({documentStore, isTauri, log, rhinoOptionsRef,
-    hiddenMeshIdsRef, lockedMeshIdsRef, deletedMeshIdsRef, clearLegacySelection, blueprintFocusRef});
+    hiddenMeshIdsRef, lockedMeshIdsRef, deletedMeshIdsRef, clearLegacySelection, blueprintFocusRef,readPointSession:()=>interactiveSessionRef.current,setPointSession(next){interactiveSessionRef.current=next;setInteractiveSession(next);}});
   const defaultKernelCommand = useRef<DefaultKernelCommand|null>(null);
   const pendingColdKernel=useRef<ColdKernelOpen>();
   useEffect(()=>{
@@ -2496,12 +2498,12 @@ export default function App() {
     return {meshes, curves};
   }, [log, resolveSelected, resolveSelectedCurves]);
 
-  const commitLinearArray = useCallback((targets: string[] | undefined, options: Record<string,string>, label = "ArrayLinear") => {
+  const commitLinearArray = useCallback((targets: string[] | undefined, options: Record<string,string>, label = "ArrayLinear", requirePreview = false) => {
     const sources = arraySources(label, targets);
     if (!sources) return;
     const {meshes, curves} = sources;
     const existing = new Set([...allMeshesNow(), ...sceneCurvesRef.current].flatMap(o => o.id ? [o.id] : []));
-    const result = stageLegacyArray(options, meshes, curves, subdCagesRef.current, archPropsMapRef.current, existing);
+    const result = stageLegacyArray(options, meshes, curves, subdCagesRef.current, archPropsMapRef.current, existing, requirePreview);
     if (result.ok) lastInteractiveCommitAtRef.current = performance.now();
     commitArray(result, label);
   }, [allMeshesNow, arraySources, commitArray]);
@@ -2643,9 +2645,12 @@ export default function App() {
               : (zh ? "无法建立矩形面。请检查图层并重新拾取两个角点。" : "Could not create the rectangle face. Check the layer and pick two corners again.")};
       }
       const componentTransform = interactiveSessionRef.current?.componentTransform;
-      const commandName = interactiveSessionRef.current?.commandName ?? "Command";
+      const commandName = interactiveSessionRef.current?.commandName ?? "Command", exactArray=interactiveSessionRef.current?.exactArray;
       interactiveSessionRef.current = outcome.session;
       setInteractiveSession(outcome.session);
+      if (outcome.blockAction) { const b=outcome.blockAction; blockInstancesCommand({name:b.name,options:b.options,targetIds:b.ids,
+        num:(names,fallback)=>Number(b.options[names[0]!] ?? fallback),vec:()=>b.point,applySelection:()=>{}});return; }
+      if(exactArray && !outcome.session){applyExactArrayOutcomeV2(exactArray,outcome);if(outcome.logMessage)log("info",outcome.logMessage);return;}
       if(outcome.transformAction && refuseRectangleLegacyEdit(commandName,outcome.transformAction.targetIds)) return;
       if (componentTransform && outcome.transformAction) {
         const action = outcome.transformAction;
@@ -2656,22 +2661,7 @@ export default function App() {
         return;
       }
       if (transform?.kind === "array_linear") {
-        commitLinearArray(transform.targetIds, { Count: String(transform.arrayCount), Step: transform.arrayVector?.join(",") ?? "" });
-        return;
-      }
-      if (transform?.kind === "array_rect") {
-        const sources=arraySources("Array",transform.targetIds);
-        if (!sources) return;
-        const offsets=transform.arrayCounts && transform.arraySpacing &&
-          rectangularArrayOffsets(transform.arrayCounts,transform.arraySpacing);
-        if (!offsets) {
-          log("error","Array: pick a finite nonzero spacing in each copied direction, or reduce the counts.");
-          return;
-        }
-        const existing=new Set([...allMeshesNow(),...sceneCurvesRef.current].flatMap(o=>o.id ? [o.id] : []));
-        const result=stageArrayOffsets(offsets,sources.meshes,sources.curves,subdCagesRef.current,archPropsMapRef.current,existing);
-        if (result.ok) lastInteractiveCommitAtRef.current=performance.now();
-        commitArray(result,"Array");
+        commitLinearArray(transform.targetIds, { Count: String(transform.arrayCount), Step: transform.arrayVector?.join(",") ?? "" }, "ArrayLinear", true);
         return;
       }
       if (outcome.transformAction?.kind === "array_polar") {
@@ -2699,6 +2689,14 @@ export default function App() {
         return;
       }
       const move = outcome.transformAction;
+      const owner = groupEditCtxRef.current;
+      if (owner?.kind === "block" && move?.kind==="move" && move.translate) {
+        const draft=stageBlockMemberMove({...documentStore.getSnapshot(),blocks:blocksRef.current,blockInstances:blockInstancesRef.current},owner.instanceId,move.targetIds,move.translate,
+          new Set([...lockedMeshIdsRef.current,...lockedCurveIdsRef.current,...hiddenMeshIdsRef.current,...hiddenCurveIdsRef.current]));
+        if (!draft) log("error","BlockEdit: the selected Move could not be applied to every instance.");
+        else if (commit(draft.patch) && outcome.logMessage) log("result",outcome.logMessage);
+        return;
+      }
       const placement = (move?.kind === "move" || move?.kind === "copy") && move.translate
         ? prepareMove(move.targetIds, move.translate, move.kind === "move") : undefined;
       if (placement && !placement.ok) { log("error", (move?.kind === "copy" ? "Copy: " : "Move: ") + placement.error); return; }
@@ -2775,7 +2773,7 @@ export default function App() {
         const syncedMeshes = attachAndSyncNewBlockObjects(fresh, []);
         commit(
           {
-            sceneMeshes: [...sceneMeshesRef.current, ...fresh, ...syncedMeshes.extraMeshes],
+            ...syncedMeshes.patch, sceneMeshes: [...sceneMeshesRef.current, ...fresh, ...syncedMeshes.extraMeshes],
             selectedMeshIds: fresh.map((m) => m.id),
             selectedCurveIds: [],
           },
@@ -2796,7 +2794,7 @@ export default function App() {
         const syncedCurves = attachAndSyncNewBlockObjects([], freshCurves);
         commit(
           {
-            sceneCurves: [...sceneCurvesRef.current, ...freshCurves, ...syncedCurves.extraCurves],
+            ...syncedCurves.patch, sceneCurves: [...sceneCurvesRef.current, ...freshCurves, ...syncedCurves.extraCurves],
             selectedCurveIds: freshCurves.map((c) => c.id as string),
           },
           false,
@@ -2879,34 +2877,28 @@ export default function App() {
           lastCreatedIdsRef.current = [...baked.newIds, ...(curveEdit?.selectedCurveIds ?? [])];
         }
       }
+      if (outcome.editDot) {
+        const {id, text} = outcome.editDot, current = annotationsRef.current;
+        if (!current.some(a => a.id === id && a.kind === "dot" && a.text !== text)) return;
+        commit({annotations: current.map(a => a.id === id && a.kind === "dot" ? {...a, text} : a)});
+      }
       const createAct = outcome.createAction;
       if (createAct) {
         const p = createAct.points[0] ?? [0, 0, 0];
         const toVec = (pt: [number, number, number]): Vec3 => ({ x: pt[0], y: pt[1], z: pt[2] });
-        pushHistory();
         const appendAnnotation = (annotation: DraftingAnnotation) => {
-          const next = [...annotationsRef.current, annotation];
-          annotationsRef.current = next;
-          setAnnotations(next);
-          setSelectedAnnotationId(annotation.id);
+          if (commit({annotations: [...annotationsRef.current, annotation]})) setSelectedAnnotationId(annotation.id);
         };
         const appendLight = (light: SceneLight) => {
+          if (documentStore.hasKernelHistoryAuthority()) { log("info", "Light placement requires an ordinary document. Nothing changed."); return; }
+          pushHistory();
           const next = [...sceneLightsRef.current, light];
           sceneLightsRef.current = next;
           setSceneLights(next);
           setSelectedLightId(light.id);
         };
         if (createAct.kind === "dot") {
-          appendAnnotation({ id: uid("anno"), kind: "dot", position: toVec(p), radius: 0.45 });
-          if (createAct.text && createAct.text.trim()) {
-            appendAnnotation({
-              id: uid("anno"),
-              kind: "text",
-              value: createAct.text,
-              insertion: { x: p[0], y: p[1] + 0.8, z: p[2] },
-              height: 1.2,
-            });
-          }
+          appendAnnotation({ id: uid("anno"), kind: "dot", position: toVec(p), radius: 0.45, text: createAct.text });
         } else if (createAct.kind === "text") {
           appendAnnotation({
             id: uid("anno"),
@@ -3040,7 +3032,7 @@ export default function App() {
   const handleInteractivePoint = useCallback(
     (point: Pt, snap?:unknown, curveId?:string,source?:import("./types/blueprint").InteractiveViewportPointSource) => {
       const session = interactiveSessionRef.current;
-      if (!session) return;
+      if (!session) return; if(session.exactCurveConstruction){session.exactCurveConstruction.point(point);return;}
       if (dispatchWorkbenchPointV2(session, {line:exactLine, angle:exactAngle, move:exactMove, contour:exactContour}, point, snap, source)) return;
       if(session.commandName==="ComponentInsert"){finishLocalComponent(session,point);return;}
       if (session.chamferPick || session.filletPick) {
@@ -3060,14 +3052,14 @@ export default function App() {
   const { handleInteractiveHover, handleInteractiveText, handleInteractiveOptionClick } = useInteractiveCommandInput({
     setCursorPos, documentStore, rhinoOptionsRef, setHoverPoint, activeLayerRef, interactiveSessionRef,
     sketchAxisLock, sketchMoveDirection, hoverPointRef, log, lang, allMeshesNow,
-    applyInteractiveOutcome,
+    applyInteractiveOutcome, exactTransformText:exactMove.text,
   });
 
   const finishInteractive = useCallback(() => {
     const session = interactiveSessionRef.current;
-    if (!session || workbenchOwnsPointSessionV2(session)) return;
+    if (!session || exactMove.text("",hoverPointRef.current) || workbenchOwnsPointSessionV2(session)) return;
     applyInteractiveOutcome(finishInteractiveSession(session, activeLayerRef.current));
-  }, [applyInteractiveOutcome]);
+  }, [applyInteractiveOutcome,exactMove]);
 
   const toggleOsnapFilter = useCallback((key: keyof OsnapFilters) => {
     setOsnapFilters((prev) => {
@@ -3611,7 +3603,7 @@ export default function App() {
     hiddenMeshIdsRef, hiddenCurveIdsRef, sceneMeshesRef, deletedMeshIdsRef, setAnnotations,
     setSelectedAnnotationId, lockedMeshIdsRef, selectedMeshIdsRef, selectedCurveIdsRef,
     lockedCurveIdsRef, layersRef, annotationsRef, sceneLightsRef, selectedLightIdRef,
-    selectedAnnotationIdRef, groupsRef, blockInstancesRef, historyLinksRef, log, pushHistory, commit,
+    selectedAnnotationIdRef, groupsRef, blocksRef, blockInstancesRef, historyLinksRef, log, pushHistory, commit,
     refuseRectangleLegacyEdit, doUndo, doRedo, resolveSelectedCurves,
   }, input);
   const fileExchangeCommand = (input: FileExchangeInput) => routeFileExchange({
@@ -3639,7 +3631,7 @@ export default function App() {
     allMeshesNow,
   }, input);
   const blockInstancesCommand = (input: BlockInstancesInput) => routeBlockInstances({
-    setBlocks, groupEditCtxRef, sceneMeshesRef, sceneCurvesRef, selectedMeshIdsRef,
+    enterBlockEdit: (id) => enterInspector(undefined, id), groupEditCtxRef, sceneMeshesRef, sceneCurvesRef, selectedMeshIdsRef,
     selectedCurveIdsRef, activeLayerRef, blocksRef, blockInstancesRef, blockObjectMapRef, log,
     pushHistory, commit, refuseRectangleLegacyEdit, allMeshesNow, resolveSelected,
     resolveSelectedCurves, curveTransform, uniqueMeshName,
@@ -3870,7 +3862,7 @@ export default function App() {
     exactV2, exactSurface, lineStartGate, primitiveGate, exactPicks, clearExactSelectionV2,
     featurePicker, exactCurveEdit, viewV2, solidTool, lang, handleClearSubObject, exactEligible,
     exactContour, runExactPrimitiveV2, lineLayerReady, exactMove, exactAngle, exactLine,
-    executeParsedBody,
+    executeParsedBody, setArraySession:session=>{interactiveSessionRef.current=session;setInteractiveSession(session);},
   }, parsed, ownsAiSession);
   }, [documentStore, featurePicker, exactContour.start, exactAngle, exactLine, exactMove, exactEligible, exactV2, exactSurface, exactCurveEdit, solidTool.start, solidTool.cancel, exactPicks, clearExactSelectionV2, lang, executeParsedBody, handleClearSubObject, lineLayerReady, lineStartGate, primitiveGate, log, runExactPrimitiveV2, viewV2]);
   /* Function declaration keeps aid toggles available to earlier command closures. */
@@ -3962,7 +3954,7 @@ export default function App() {
 
   const executeRaw = useCommandDispatch({
     resetLine: lineStartGate.reset,
-    finishEmpty: async () => await featurePicker.finish() || await exactCurveEdit.finish(),
+    finishEmpty: async () => exactSurface.finish() || await featurePicker.finish() || await exactCurveEdit.finish(),
     settings: () => ({ aliases: rhinoOptionsRef.current.customAliases,
       zh: rhinoOptionsRef.current.appearance.language === "zh-CN",
       contourActive: interactiveSessionRef.current?.commandName === "ExtrudeContour" }),
@@ -4125,19 +4117,10 @@ export default function App() {
   }, [runCommand]);
 
   /* ---------------- viewport callbacks ---------------- */
-  const readGroupEditScene = useCallback(() => ({
-    meshes: allMeshesNow(), curves: sceneCurvesRef.current, hiddenMeshes: hiddenMeshIdsRef.current,
-    lockedMeshes: lockedMeshIdsRef.current, deletedMeshes: deletedMeshIdsRef.current,
-    hiddenCurves: hiddenCurveIdsRef.current, lockedCurves: lockedCurveIdsRef.current,
-  }), [allMeshesNow]);
-  const selectGroupMembers = useCallback((meshIds: string[], curveIds: string[]) => {
-    selectedMeshIdsRef.current = meshIds;
-    selectedCurveIdsRef.current = curveIds;
-    setSelectedMeshIds(meshIds);
-    setSelectedCurveIds(curveIds);
-  }, []);
   const { sketchupGroupEdit, handleExitGroupEdit, handleDoubleClickMesh, enterInspector } =
-    useGroupEditGestures(groupBlock, readGroupEditScene, selectGroupMembers, handleClearSubObject, log);
+    useGroupEditAppBindings(groupBlock, {allMeshesNow, sceneCurvesRef, hiddenMeshIdsRef, lockedMeshIdsRef,
+      deletedMeshIdsRef, hiddenCurveIdsRef, lockedCurveIdsRef, selectedMeshIdsRef, selectedCurveIdsRef,
+      setSelectedMeshIds, setSelectedCurveIds}, handleClearSubObject, log);
 
   const releaseComponentPick = useCallback((replaceExact=true) => {
     if (chainRef.current || subDPostSelectRef.current) {
@@ -4170,7 +4153,7 @@ export default function App() {
       /* Rhino verb-noun post-selection: keep the active session's targets in sync. */
       const curSess = interactiveSessionRef.current;
       if (curSess && curSess.options.__selecting === "Yes") {
-        const updated = updateInteractiveSelection(curSess, (curSess.cellPostSelect || includesCurveTargets(curSess.commandName)) ? [...nextSelected, ...selectedCurveIdsRef.current] : nextSelected);
+        const updated = updateInteractiveSelection(curSess, (curSess.cellPostSelect || curSess.commandName==="Block" || includesCurveTargets(curSess.commandName)) ? [...nextSelected, ...selectedCurveIdsRef.current] : nextSelected);
         interactiveSessionRef.current = updated;
         setInteractiveSession(updated);
       }
@@ -4179,52 +4162,21 @@ export default function App() {
   );
 
   /* P-4J: movable lights & annotations (gizmo drag / nudge). */
-  const handleMoveLight = useCallback(
-    (lightId: string, [dx, dy, dz]: Pt) => {
-      if (!sceneLightsRef.current.some((l) => l.id === lightId)) return;
-      pushHistory();
-      const shift = (p: [number, number, number]): [number, number, number] => [
-        p[0] + dx,
-        p[1] + dy,
-        p[2] + dz,
-      ];
-      const next = sceneLightsRef.current.map((light) =>
-        light.id === lightId
-          ? { ...light, position: shift(light.position), target: shift(light.target) }
-          : light,
-      );
-      sceneLightsRef.current = next;
-      setSceneLights(next);
-    },
-    [pushHistory],
-  );
-
-  const handleMoveAnnotation = useCallback(
-    (annotationId: string, [dx, dy, dz]: Pt) => {
-      if (!annotationsRef.current.some((a) => a.id === annotationId)) return;
-      pushHistory();
-      const shift = (p: Vec3): Vec3 => ({ x: p.x + dx, y: p.y + dy, z: p.z + dz });
-      const next = annotationsRef.current.map((annotation) => {
-        if (annotation.id !== annotationId) return annotation;
-        const shifted = { ...annotation } as DraftingAnnotation;
-        const record = shifted as unknown as Record<string, unknown>;
-        for (const key of ["position", "insertion", "p1", "p2", "vertex", "center", "point"]) {
-          const value = record[key];
-          if (value && typeof value === "object" && "x" in (value as Vec3)) {
-            record[key] = shift(value as Vec3);
-          }
-        }
-        for (const key of ["points", "boundary"]) {
-          const value = record[key];
-          if (Array.isArray(value)) record[key] = (value as Vec3[]).map(shift);
-        }
-        return shifted;
-      });
-      annotationsRef.current = next;
-      setAnnotations(next);
-    },
-    [pushHistory],
-  );
+  const handleMoveLight = useCallback((id: string, delta: Pt) => {
+    if (!sceneLightsRef.current.some(l => l.id === id)) return;
+    if (documentStore.hasKernelHistoryAuthority()) { log("info", "Light movement requires an ordinary document. Nothing changed."); return; }
+    pushHistory(); sceneLightsRef.current = sceneLightsRef.current.map(l => l.id === id ? translateSceneLight(l, delta) : l); setSceneLights(sceneLightsRef.current);
+  }, [documentStore, log, pushHistory]);
+  const editDotLabel = (id: string) => {
+    if (!annotationsRef.current.some(a => a.id === id && a.kind === "dot")) return false;
+    const next = startDotLabelEdit(id);
+    interactiveSessionRef.current = next; setInteractiveSession(next); setActivePrompt(null);
+    return true;
+  };
+  const handleMoveAnnotation = useCallback((id: string, delta: Pt) => {
+    if (!annotationsRef.current.some(a => a.id === id)) return;
+    commit({annotations: annotationsRef.current.map(a => a.id === id ? translateAnnotation(a, delta) : a)});
+  }, [commit]);
 
   const handleSelectCurves = useCallback(
     (ids: string[], mode: "replace" | "add" | "toggle" | "remove") => {
@@ -4253,7 +4205,7 @@ export default function App() {
       selectedCurveIdsRef.current = [...next];
       setSelectedCurveIds(selectedCurveIdsRef.current);
       const session = interactiveSessionRef.current;
-      if (session && (session.cellPostSelect || includesCurveTargets(session.commandName)) && session.options.__selecting === "Yes") {
+      if (session && (session.cellPostSelect || session.commandName==="Block" || includesCurveTargets(session.commandName)) && session.options.__selecting === "Yes") {
         const updated = updateInteractiveSelection(session, [...selectedMeshIdsRef.current, ...next]);
         interactiveSessionRef.current = updated;
         setInteractiveSession(updated);
@@ -4353,8 +4305,8 @@ export default function App() {
     const guard=(finish?: (delta:GumballTransformDelta)=>boolean|undefined)=>{
       const guarded=guardBlockCopy(ids,start,()=>groupEditCtxRef.current ? null : {...context(),ids:selection()},finish,
         ()=>log("error",lang==="zh-CN"
-          ? "关联图块仅支持单个完整网格块的平移复制。未生成副本，请使用 Copy 命令。"
-          : "Linked blocks: only a single whole mesh block can be translation-copied here. Nothing copied. Use Copy instead."));
+          ? "关联图块只支持完整实例的平移复制。未生成副本。"
+          : "Linked blocks: only one complete instance can be translation-copied here. Nothing copied."));
       return (delta:GumballTransformDelta)=>sameControls()?guarded(delta):false;
     };
     if (groupEditCtxRef.current) return guard();
@@ -4426,24 +4378,17 @@ export default function App() {
       }
       const relations = stageGroupGumballRelations(groupBlock, delta, ids, sources, baked.newIds,
         curves, newCurveIds, () => uid("blk"));
-      /* Q-22B: inside Block edit mode, propagate the same delta to
-         sibling instances of the same block (never on Ctrl+copy). */
-      const syncDelta = {
-        translate: delta.translate,
-        rotateDeg: delta.rotateDeg,
-        scale: delta.scale,
-        pivot: delta.pivot,
-      };
-      const syncedMeshes = copy
-        ? baked.sceneMeshes
-        : syncBlockSiblingsDelta(baked.sceneMeshes, blockInstancesRef.current, groupEditCtxRef.current, syncDelta);
-      const syncedCurves = copy
-        ? nextCurves
-        : syncBlockSiblingsDelta(nextCurves, blockInstancesRef.current, groupEditCtxRef.current, syncDelta);
+      const edit = groupEditCtxRef.current;
+      const geometry = {sceneMeshes: baked.sceneMeshes, sceneCurves: nextCurves};
+      const blockEdit = !copy && edit?.kind === "block" ? stageBlockDefinitionEdit(
+        {sceneMeshes:sceneMeshesRef.current,sceneCurves:sceneCurvesRef.current,
+          blocks:blocksRef.current,blockInstances:blockInstancesRef.current},edit.instanceId,geometry,
+        new Set([...locked,...lockedCurves,...hiddenCurves,...hiddenMeshIdsRef.current])) : null;
+      if (!copy && edit?.kind === "block" && !blockEdit) {log("error","BlockEdit: this member edit cannot be applied to every instance.");return;}
       if (!commit({
-        ...relations,
+        ...relations,...(blockEdit?.patch ?? geometry),
         subdCages: stageAffineSubDCages(subdCagesRef.current, sources, baked.newIds, curveOpts),
-        sceneMeshes: syncedMeshes, sceneCurves: syncedCurves, hiddenMeshIds: baked.hiddenMeshIds,
+        hiddenMeshIds: baked.hiddenMeshIds,
         selectedMeshIds: baked.newIds, selectedCurveIds: newCurveIds,
       })) return;
       const total = sources.length + curves.length;
@@ -4592,7 +4537,7 @@ export default function App() {
   // A mixed group is one click, not two selection gestures. Never commit
   // half a group when one member is unavailable.
   const handleMixedGroupPick = useCallback((id: string, mode: "replace" | "add" | "remove" | "toggle") => {
-    if (!groupsRef.current.length || exactRegistry.current || interactiveSessionRef.current ||
+    if ((!groupsRef.current.length && !blockInstancesRef.current.length) || exactRegistry.current || interactiveSessionRef.current ||
         chainRef.current || subDPostSelectRef.current) return false;
     const next = mixedGroupPick({
       id, mode, groups: groupsRef.current, instances: blockInstancesRef.current, edit: groupEditCtxRef.current,
@@ -5086,7 +5031,7 @@ export default function App() {
   const surfaceDrawing=rawSurfaceDrawing?.current()?rawSurfaceDrawing:undefined;
   const viewportSession=interactiveSession??surfaceDrawing?.session;
   const interactivePreview=useMemo(()=>{
-    if(!viewportSession)return null; if(viewportSession.commandName==="ExtrudeContour")return exactContour.preview;
+    if(!viewportSession)return null; if(viewportSession.exactCurveConstruction)return viewportSession.exactCurveConstruction.preview(hoverPoint); if(viewportSession.commandName==="ExtrudeContour")return exactContour.preview;
     if(viewportSession.commandName==="ComponentInsert"){
       const pending=localComponentPlacement.current;
       if(pending?.mode!==viewportSession || !pending.lease.matches(readLocalComponentWorkspace()))return null;
@@ -5498,7 +5443,7 @@ export default function App() {
         displayMode={displayMode}
         viewportLayout={viewportLayout}
         gumballEnabled={aids.gumball}
-        onRunCommand={name=>name!=="Line"&&(exactV2.locked()||exactEligible()&&isExactCurveV2(name))&&(needsFeatureArgsV2(name)||isExactToolbarArgumentCommandV2(name)||isExactSolidFeatureV2(name))?focusCommandBar(name+" "):runCommand(name)}
+        onRunCommand={name=>name!=="Line"&&!exactMove.accepts(name)&&(exactV2.locked()||exactEligible()&&isExactCurveV2(name))&&(needsFeatureArgsV2(name)||isExactToolbarArgumentCommandV2(name)||isExactSolidFeatureV2(name))?focusCommandBar(name+" "):runCommand(name)}
         onOpenShortcuts={() => setShortcutsOpen(true)}
         onOpenOptions={() => {
           setOptionsSection(undefined);
@@ -5647,7 +5592,12 @@ export default function App() {
               onOpenViewportMenu={contextBusy ? undefined : openViewportMenu}
               onOpenMmbPopup={handleOpenMmb}
               onCursorMove={setCursorPos}
-              onBeginBlockGumball={startBlockGumball}
+              onBeginDirectOrdinaryCopy={(id)=>beginDirectOrdinaryCopy(id,()=>({session:documentStore.session,
+                revision:documentStore.revision,edit:groupEditCtxRef.current,scene:{...documentStore.getSnapshot(),
+                  groups:groupsRef.current,blocks:blocksRef.current,blockInstances:blockInstancesRef.current,subdCages:[...subdCagesRef.current],
+                  layers:layersRef.current,lockedMeshIds:lockedMeshIdsRef.current,lockedCurveIds:lockedCurveIdsRef.current},
+                exact:!!exactRegistry.current||documentStore.hasKernelHistoryAuthority()}),applyGumballTransform)}
+              onBeginBlockGumball={startBlockGumball} selectedOrganization={selectedGroupForInspector ? "Group · "+selectedGroupForInspector.name : selectedBlockForInspector ? "Block · "+selectedBlockForInspector.name : undefined}
               blockAxisDeg={groupEditCtx || edgeFilter.session ? undefined : blockObjectAxis(blockInstancesRef.current, selectedMeshIds, selectedCurveIds)}
               onGumballTransform={handleGumballTransform}
               onGumballTransformCurves={handleGumballTransformCurves}
@@ -5702,6 +5652,7 @@ export default function App() {
                 setSelectedAnnotationId(id);
                 if (id) setSelectedLightId(null);
               }}
+              onDoubleClickAnnotation={editDotLabel}
               onMoveLight={handleMoveLight}
               onMoveAnnotation={handleMoveAnnotation}
               uvMappings={uvMappings}

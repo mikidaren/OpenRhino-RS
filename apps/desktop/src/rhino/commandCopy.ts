@@ -299,7 +299,7 @@ export const COMMAND_COPY: readonly (readonly [name:string, summary:string, prom
   ["DimCurveLength","Dimension the length of a curve","DimCurveLength - select a curve, press Enter/Space"],
   ["Leader","Create a leader line with a text note","Leader options - Point and Text"],
   ["Text","Create a text annotation","Text options - insertion Point, Text and Height"],
-  ["Dot","Create a dot marker","Dot options - Point and Radius"],
+  ["Dot","Place a labeled annotation point","Enter text, then pick a 3D location (or pick first)"],
   ["Hatch","Hatch the selected boundary with a clipped pattern","Hatch options - Spacing, Angle, Cross, or press Enter/Space to accept"],
   ["HatchScale","Scale existing hatch patterns (and the default spacing)","HatchScale options - Scale factor"],
   ["Centermark","Create a center mark with cross hairs","Centermark options - Center, Radius, LineLength"],

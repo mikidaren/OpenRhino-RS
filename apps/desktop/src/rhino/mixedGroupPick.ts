@@ -21,9 +21,10 @@ type Selection = {blocked:true} | {blocked:false; selectedMeshIds:string[]; sele
 export function mixedGroupPick(input: PickInput): Selection | null {
   if (input.edit) return null;
   const owners = input.groups.filter(group => group.ids.includes(input.id));
-  if (!owners.length) return replaceStandalone(input);
+  const blocks = input.instances.filter(instance => instance.objectIds.includes(input.id));
+  if (!owners.length && !blocks.length) return replaceStandalone(input);
 
-  const members = new Set(owners.flatMap(group => group.ids));
+  const members = new Set([...owners.flatMap(group => group.ids),...blocks.flatMap(block => block.objectIds)]);
   const meshes: string[] = [], curves: string[] = [];
   const seen = new Set<string>();
   const masked = new Set(input.layers.filter(l => l.layerHidden || l.layerLocked).map(l => l.name.toLowerCase()));
@@ -41,8 +42,8 @@ export function mixedGroupPick(input: PickInput): Selection | null {
   if (!meshes.length || !curves.length) return null;
 
   // No partial mixed picks or implied edits to another group or linked block.
-  if (owners.length !== 1 || meshes.some(id => blocked.has(id)) || curves.some(id => blocked.has(id)) ||
-      input.instances.some(b => b.objectIds.some(id => members.has(id))) ||
+  if (owners.length+blocks.length !== 1 || meshes.some(id => blocked.has(id)) || curves.some(id => blocked.has(id)) ||
+      input.instances.some(b => b !== blocks[0] && b.objectIds.some(id => members.has(id))) ||
       input.groups.some(g => g !== owners[0] && g.ids.some(id => members.has(id)))) return {blocked:true};
 
   const nextMeshes = new Set(input.mode === "replace" ? [] : input.selectedMeshIds);

@@ -1,0 +1,85 @@
+import {describe,expect,it,vi} from "vitest";
+import {createExactCurveConstructionV2,type ExactCurveConstructionRequestV2} from "./exactCurveConstructionV2";
+import {matchesSurfacePreparationV2} from "../api/kernelPreparedSurfaceV2";
+import type {PreparedSurfaceV2} from "./exactSurfacePickToolV2";
+import type {InteractiveSessionState} from "../types/blueprint";
+import type {ExactCurvePickV2} from "../viewport/kernelReadDisplay";
+
+const vec=(x:number,y:number,z:number)=>({x,y,z});
+const frame={origin:vec(0,0,0),x_axis:vec(1,0,0),y_axis:vec(0,1,0),normal:vec(0,0,1)};
+const pick={kind:"curve",entityId:"source",documentId:"doc",revision:1} as ExactCurvePickV2;
+const flush=async()=>{await Promise.resolve();await Promise.resolve();};
+function fixture(preselected=false,delay?:Promise<PreparedSurfaceV2>){
+  let mode:InteractiveSessionState|null=null,revision=1;
+  const execute=vi.fn(async()=>({kind:"published"}));
+  const prepare=vi.fn(async (_lease:unknown,req:ExactCurveConstructionRequestV2)=>delay??({
+    kind:"prepared",command:{type:req.type==="extrude_curve"?"sweep1":"line",id:req.bodyId},
+  } as const));
+  const tool=createExactCurveConstructionV2({
+    current:()=>({documentId:"doc",revision}),selected:()=>preselected?pick:undefined,
+    resolve:p=>p===pick?{entityId:"source",representation:"line",placement:frame,positions:[[3,5,0],[7,5,0]]}:undefined,
+    session:()=>mode,setSession:next=>{mode=next;},prepare,execute,
+    mintId:()=>"output",report:()=>{},
+  });
+  return {tool,mode:()=>mode,prepare,execute,change:()=>{revision+=1;}};
+}
+describe("live exact curve construction",()=>{
+  it("waits for post-selection confirmation, shows signed-height ghost, then commits one typed extrusion",async()=>{
+    const f=fixture();
+    f.tool.start("ExtrudeCrv","","m",frame);
+    expect(f.mode()).toBeNull();
+    expect(f.tool.pick(pick)).toBe(true);
+    expect(f.mode()).toBeNull();
+    expect(f.tool.finish()).toBe(true);
+    const capture=f.mode()?.exactCurveConstruction;
+    expect(capture?.preview([3,5,-2])?.guideLines).toContainEqual({from:[3,5,-2],to:[7,5,-2]});
+    expect(f.prepare).not.toHaveBeenCalled();
+    capture?.text("-3m");
+    await flush();
+    expect(f.prepare).toHaveBeenCalledWith({documentId:"doc",revision:1},
+      {type:"extrude_curve",frame,profile:"source",bodyId:"output",distance:-3,solid:undefined});
+    expect(f.execute).toHaveBeenCalledTimes(1);
+    expect(f.prepare).toHaveBeenCalledTimes(1);
+    expect(f.mode()).toBeNull();
+  });
+  it("waits for distance and side, shows distinct ghosts, forwards the actual through-point to Rust",async()=>{
+    const f=fixture(true);
+    f.tool.start("Offset","","m",frame);
+    f.mode()?.exactCurveConstruction?.point([4,9,0]);
+    expect(f.prepare).not.toHaveBeenCalled();
+    f.mode()?.exactCurveConstruction?.text("Distance=2m");
+    const capture=f.mode()!.exactCurveConstruction!;
+    expect(capture.preview([4,9,0])?.guideLines[0]?.from).toEqual([3,7,0]);
+    expect(capture.preview([4,1,0])?.guideLines[0]?.from).toEqual([3,3,0]);
+    expect(f.prepare).not.toHaveBeenCalled();
+    capture.text("ThroughPoint");
+    f.mode()?.exactCurveConstruction?.point([4,1.25,0]);
+    await flush();
+    expect(f.prepare).toHaveBeenCalledWith({documentId:"doc",revision:1},
+      {type:"offset_curve",frame,profile:"source",bodyId:"output",distance:undefined,sidePoint:vec(4,1.25,0)});
+    expect(f.execute).toHaveBeenCalledTimes(1);
+    expect(f.prepare).toHaveBeenCalledTimes(1);
+  });
+  it("never publishes a legacy edit or a late preparation after Escape/revision change",async()=>{
+    let release!:(reply:PreparedSurfaceV2)=>void;
+    const f=fixture(true,new Promise(resolve=>{release=resolve;}));
+    f.tool.start("Offset","Distance=2m","m",frame);
+    f.mode()?.exactCurveConstruction?.point([4,9,0]);
+    f.tool.cancel();
+    f.change();
+    release({kind:"prepared",command:{type:"line",id:"output"}});
+    await flush();
+    expect(f.execute).not.toHaveBeenCalled();
+    expect(f.mode()).toBeNull();
+  });
+  it("rejects wrong command kinds and output IDs including the serialized capped body",()=>{
+    const request={type:"extrude_curve",frame,profile:"source",bodyId:"output",distance:2} as const;
+    const archive=(id:string)=>JSON.stringify({schema:"tomo.brep/2",id});
+    expect(matchesSurfacePreparationV2(request,{type:"import_brep",archive:archive("output")})).toBe(true);
+    expect(matchesSurfacePreparationV2(request,{type:"import_brep",archive:archive("source")})).toBe(false);
+    expect(matchesSurfacePreparationV2(request,{type:"remove",id:"output"})).toBe(false);
+    const offset={...request,type:"offset_curve",sidePoint:vec(4,9,0)} as const;
+    expect(matchesSurfacePreparationV2(offset,{type:"line",id:"output"})).toBe(true);
+    expect(matchesSurfacePreparationV2(offset,{type:"offset2d",id:"output"})).toBe(false);
+  });
+});

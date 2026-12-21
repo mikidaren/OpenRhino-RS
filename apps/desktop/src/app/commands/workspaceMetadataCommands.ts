@@ -238,7 +238,7 @@ interface GroupHost {
   visibleMeshes: () => readonly MeshIdentity[];
   visibleCurves: () => readonly CurveIdentity[];
   applySelection: (meshIds: string[], curveIds: string[], label: string) => void;
-  setGroupsLive: (groups: ObjectGroup[]) => void;
+  setGroupsLive: (groups: ObjectGroup[]) => boolean | void;
   refuseRectangleLegacyEdit: (name: string, ids: string[]) => boolean;
   log: Log;
 }
@@ -246,10 +246,10 @@ export function applyGroupCommand(name: string, options: Record<string,string>, 
   const {groups, meshSelection, curveSelection, lang, visibleMeshes, visibleCurves,
     applySelection, setGroupsLive, refuseRectangleLegacyEdit, log} = host;
   if (name === "Group") {
-    const selected = [...meshSelection, ...curveSelection];
+    const selected = [...new Set([...meshSelection, ...curveSelection])];
     if (refuseRectangleLegacyEdit(name,selected)) return true;
-    if (selected.length === 0) {
-      log("error", "Group: nothing selected.");
+    if (selected.length < 2) {
+      log("error", "Group: select at least two distinct objects.");
       return true;
     }
     const requested = (findOptString(options, ["Name", "Group"]) ?? "").trim();
@@ -265,7 +265,7 @@ export function applyGroupCommand(name: string, options: Record<string,string>, 
           g === existing ? { ...g, ids: Array.from(new Set([...g.ids, ...selected])) } : g,
         )
       : [...groups, { name: gname, ids: selected }];
-    setGroupsLive(next);
+    if (setGroupsLive(next) === false) return true;
     log("result", `Group: ${selected.length} object(s) in “${gname}”${existing ? " (merged)" : ""}.`);
     return true;
   }
@@ -279,7 +279,7 @@ export function applyGroupCommand(name: string, options: Record<string,string>, 
     const next = groups
       .map((g) => ({ ...g, ids: g.ids.filter((id) => !selected.has(id)) }))
       .filter((g) => g.ids.length > 0);
-    setGroupsLive(next);
+    if (setGroupsLive(next) === false) return true;
     log("result", `Ungroup: removed the selection from groups (${before - next.length} empty group(s) dissolved).`);
     return true;
   }
@@ -313,7 +313,7 @@ export function applyGroupCommand(name: string, options: Record<string,string>, 
             : { ...g, ids: g.ids.filter((id) => !selectedSet.has(id)) },
       )
       .filter((g) => g.ids.length > 0 || g.name !== group.name);
-    setGroupsLive(next);
+    if (setGroupsLive(next) === false) return true;
     log(
       "result",
       `${name}: ${selected.length} object(s) ${name === "AddToGroup" ? "added to" : "removed from"} “${group.name}”.`,

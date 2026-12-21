@@ -426,6 +426,12 @@ export type InteractiveViewportPointFrame = Readonly<{plane:import("../viewport/
 export type InteractiveViewportPointSource = Readonly<{session:InteractiveSessionState;frame:InteractiveViewportPointFrame;generation:number}>;
 
 export interface InteractiveSessionState {
+  exactCurveConstruction?: import("../app/exactCurveConstructionV2").ExactCurveConstructionCaptureV2;
+  /** Render-only cache for a leased native transform, never a commit target. */
+  exactGhostMesh?: TriMeshData;
+  /** Revocable ownership of the native body-only transform selection step. */
+  exactTransformPostSelect?: () => boolean;
+  editDotId?: string;
   viewportPointFrame?: InteractiveViewportPointFrame;
   /** SketchUp keeps its existing dimensionless Scale input after a reference. */
   scaleLengthMode?: "factor";
@@ -447,6 +453,7 @@ export interface InteractiveSessionState {
   polarNormal?: [number,number,number];
   cellPostSelect?: boolean; // Started without a selection; Esc clears temporary picks.
   unitCell?: import('../rhino/unitCell').UnitCell;
+  exactArray?: import('../app/exactArrayToolV2').ExactArrayGestureV2;
   filletPick?: { first?: CurveData };
   filletLines?: [CurveData, CurveData];
   /** Session-only adapter: the command owns points, the cage owns geometry. */

@@ -93,3 +93,21 @@ it("keys raw text exactly, isolates worktables and disposes a shared texture onl
     vi.unstubAllGlobals();
   }
 });
+
+it("renders a selected Dot and its label under one pick owner at the authored elevation", () => {
+  const {draws} = mockCanvases();
+  const group = buildDraftingGroup([{
+    id:"dot-1", kind:"dot", position:{x:2,y:-3,z:6}, radius:.4, text:"Riser",
+  }], "dot-1");
+  try {
+    expect(group.children).toHaveLength(1);
+    const owner = group.children[0];
+    const sprite = owner.children.find(child => child instanceof THREE.Sprite);
+    const marker = owner.children.find(child => child instanceof THREE.Mesh && child.visible);
+    expect(marker?.position.toArray()).toEqual([2, -3, 6]);
+    expect(sprite?.position.z).toBe(6);
+    expect(sprite?.userData).toMatchObject({annotationId:"dot-1",dotOverlay:true});
+    expect(marker?.userData).toMatchObject({annotationId:"dot-1",dotOverlay:true});
+    expect(draws).toEqual([{text:"Riser",color:"#ffc400"}]);
+  } finally { vi.unstubAllGlobals(); }
+});

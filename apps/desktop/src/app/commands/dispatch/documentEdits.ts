@@ -1,5 +1,6 @@
 import type { CommandLog,CommandCommit } from "./commandContracts";
 import { joinOpenLines } from "../../rhino/ordinaryCurveEdits";
+import { stageBlockDefinitionEdit } from "../../blockDefinitionEdit";
 import { stageBlockDeletion } from "../../blockDeletion";
 import { removeDeletedGroupMembers } from "../../groupDeletion";
 import { stageOrdinaryDelete } from "../../ordinaryDeleteGuard";
@@ -10,7 +11,7 @@ import type { GroupEditContext } from "../../../rhino/groupEdit";
 import type { RhinoOptionsState,CurveData,TriMeshData } from "../../../types/blueprint";
 import type { DraftingAnnotation } from "../../../viewport/drafting";
 import type { LayerState } from "../../types";
-import type { ObjectGroup,BlockInstance } from "../../appHelpers";
+import type { ObjectGroup,BlockDef,BlockInstance } from "../../appHelpers";
 
 export interface DocumentEditsPorts {
   setSceneLights: React.Dispatch<React.SetStateAction<SceneLight[]>>;
@@ -34,6 +35,7 @@ export interface DocumentEditsPorts {
   selectedLightIdRef: React.MutableRefObject<string | null>;
   selectedAnnotationIdRef: React.MutableRefObject<string | null>;
   groupsRef: React.MutableRefObject<ObjectGroup[]>;
+  blocksRef: React.MutableRefObject<BlockDef[]>;
   blockInstancesRef: React.MutableRefObject<BlockInstance[]>;
   historyLinksRef: React.MutableRefObject<Map<string, string>>;
   log: CommandLog;
@@ -54,7 +56,7 @@ export function routeDocumentEdits(ports: DocumentEditsPorts, input: DocumentEdi
     hiddenMeshIdsRef, hiddenCurveIdsRef, sceneMeshesRef, deletedMeshIdsRef, setAnnotations,
     setSelectedAnnotationId, lockedMeshIdsRef, selectedMeshIdsRef, selectedCurveIdsRef,
     lockedCurveIdsRef, layersRef, annotationsRef, sceneLightsRef, selectedLightIdRef,
-    selectedAnnotationIdRef, groupsRef, blockInstancesRef, historyLinksRef, log, pushHistory, commit,
+    selectedAnnotationIdRef, groupsRef, blocksRef, blockInstancesRef, historyLinksRef, log, pushHistory, commit,
     refuseRectangleLegacyEdit, doUndo, doRedo, resolveSelectedCurves,
   } = ports;
   const { name } = input;
@@ -117,6 +119,20 @@ export function routeDocumentEdits(ports: DocumentEditsPorts, input: DocumentEdi
       log("error", rhinoOptionsRef.current.appearance.language === "zh-CN"
         ? "Delete：选区中有隐藏或锁定对象。未删除任何对象，请重新选择可编辑对象。"
         : "Delete: selection contains hidden or locked objects. Nothing was deleted. Reselect editable objects.");
+      return;
+    }
+    const edit = groupEditCtxRef.current;
+    if (edit?.kind === "block" && selectedIds.size) {
+      if (![...selectedIds].every(id=>edit.memberIds.includes(id))) return;
+      const scene = {sceneMeshes:sceneMeshesRef.current,sceneCurves:sceneCurvesRef.current,
+        blocks:blocksRef.current,blockInstances:blockInstancesRef.current};
+      const draft = stageBlockDefinitionEdit(scene,edit.instanceId,{
+        sceneMeshes:scene.sceneMeshes.filter(m=>!selectedIds.has(m.id)),
+        sceneCurves:scene.sceneCurves.filter(c=>!c.id||!selectedIds.has(c.id)),
+      },availability.unavailable);
+      if (!draft) {log("error","BlockEdit: remove only editable members and leave at least one in the definition.");return;}
+      if (commit({...draft.patch,groups:removeDeletedGroupMembers(groupsRef.current,draft.deleted),
+        selectedMeshIds:[],selectedCurveIds:[]})) log("result","BlockEdit: removed the selected members from every instance.");
       return;
     }
     const blocksBefore = blockInstancesRef.current;

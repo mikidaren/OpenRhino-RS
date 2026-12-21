@@ -872,21 +872,38 @@ export function computeInteractivePoint(
 
   const picked = session.pickedPoints;
   const last = picked.length > 0 ? picked[picked.length - 1] : null;
-  // Constrain the third pick to the actual 3D reference line. Intersecting
-  // world XY first collapses vertical stretches and skews inclined axes.
-  if ((cellHeight || session.commandName.toLowerCase() === "scale1d") && picked.length === 2) {
+  if (session.commandName === "Scale1D" && picked.length === 2) {
+    const [base, reference] = picked;
+    const dir = new THREE.Vector3(...reference!).sub(new THREE.Vector3(...base!));
+    if (dir.lengthSq() > 1e-24) {
+      const axis = dir.normalize().toArray();
+      const near = surfaceDistancePoint(base!,axis,ray.ray);
+      if (near) {
+        const projected = new THREE.Vector3(...near).project(pane.camera);
+        const rectangle = ctx.canvasWrapEl?.getBoundingClientRect();
+        const tolerance = 3; // CSS-pixel reference track; farther clicks stay free.
+        const paneScale = ctx.layout === "single" ? .5 : .25;
+        const onTrack = rectangle
+          ? Math.hypot((projected.x-ndc.x)*rectangle.width*paneScale,(projected.y-ndc.y)*rectangle.height*paneScale)<=tolerance
+          : Math.hypot(projected.x-ndc.x,projected.y-ndc.y)<=1e-6;
+        if (session.componentTransform || onTrack) {
+          const point = a.gridSnap ? surfaceDistancePoint(base!,axis,ray.ray,step) : near;
+          return point ? {point,snap:null} : null;
+        }
+      }
+      if (session.componentTransform) return null;
+    }
+  }
+  // Resolve the rectangular array height along its actual 3D cell normal.
+  if (cellHeight && picked.length === 2) {
     const base = new THREE.Vector3(...picked[0]!);
-    const axis = cellHeight ? new THREE.Vector3(...cplaneZAxis(cellHeight.plane)) : new THREE.Vector3(...picked[1]!).sub(base).normalize();
+    const axis = new THREE.Vector3(...cplaneZAxis(cellHeight.plane));
     const { origin, direction } = ray.ray;
     const cos = direction.dot(axis);
     const denom = 1 - cos * cos;
     if (denom < 1e-10) return null; // End-on view: use another pane or type length.
     const offset = origin.clone().sub(base);
     let distance = (offset.dot(axis) - cos * offset.dot(direction)) / denom;
-    // A ray through the base can miss it by roundoff, turning a flat
-    // Scale1D into a tiny negative reflection. Only correct free picks;
-    // snapped coordinates, typed distances and array heights bypass this.
-    if (!cellHeight && Math.abs(distance) <= 1e-12 * base.distanceTo(new THREE.Vector3(...picked[1]!))) distance = 0;
     if (a.gridSnap && step > 0) distance = Math.round(distance / step) * step;
     const end = base.addScaledVector(axis, distance);
     if (end.clone().sub(origin).dot(direction) <= 0) return null;

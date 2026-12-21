@@ -96,13 +96,25 @@ it("never stages a partial or redirected selection or a linked owner",()=>{
   expect(standaloneTargets(ids,ids,ids,new Map(),new Map(),[],[{ids:["m","elsewhere"]}])).toBe(false);
 });
 
-it("ArrayLinear accepts curves, rejects invalid Items and bounds large previews",()=>{
+it("ArrayLinear accepts curves, rejects invalid Items and previews every copy inside the geometry budget",()=>{
   expect(includesCurveTargets("ArrayLinear")).toBe(true);
   const session=startInteractiveSession("ArrayLinear",{Items:"3"},["m","c"]);
   const input=(text:string)=>applyInteractiveTextInput(session,text,[0,0,0],"Default",[mesh]).session!;
   for(const text of ["1","3.5","Count=1001","Items=bad"]) expect(input(text).options.Items).toBe("3");
   const picked=applyInteractivePoint(input("Count=1000"),[0,0,0],"Default",[mesh]).session!;
   const preview=computeInteractivePreview(picked,[1,0,0],[mesh],[curve]);
-  expect(preview.meshes.length+preview.curves.length).toBeLessThanOrEqual(512);
+  expect(preview.curves).toHaveLength(999);
+  expect(preview.meshes).toHaveLength(999);
   expect(preview.curves[preview.curves.length-1]!.points[0].x).toBe(999);
+});
+
+it("does not present or stage a misleading partial interactive preview above budget",()=>{
+  const large={...curve,points:Array.from({length:1000},()=>({...curve.points[0]!}))};
+  const session=startInteractiveSession("ArrayLinear",{Items:"300"},["c"]);
+  const picked=applyInteractivePoint(session,[0,0,0],"Default",[]).session!;
+  const preview=computeInteractivePreview(picked,[1,0,0],[],[large]);
+  expect(preview.curves).toEqual([]);
+  expect(preview.dimensionLabel).toMatch(/reduce the count or selection/i);
+  const result=stageLegacyArray({Count:"300",Step:"1,0,0"},[],[large],new Map(),{},new Set(["c"]),true);
+  expect(result).toMatchObject({ok:false,error:expect.stringMatching(/preview every copy/i)});
 });

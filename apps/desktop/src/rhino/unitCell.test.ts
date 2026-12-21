@@ -98,3 +98,14 @@ it("postselection never consumes counts, point input or Empty Enter as a legacy 
   expect(text(counts,"2").unitCell!.counts).toEqual([2]);
   expect(initial.cellPostSelect).toBeUndefined();
 });
+
+it("accepts named relative XY and signed normal Z spacing in document units",()=>{
+  const counts=["2","2","2","4m,9m"].reduce(text,start());
+  const x=text(counts,"XSpacing=-2m");
+  expect(x.pickedPoints).toEqual(counts.pickedPoints);
+  const cell=text(x,"YSpacing=3000");
+  expect(cell.stepIndex).toBe(5);
+  expect(finishInteractiveSession(text(cell,"ZSpacing=-1m"),"Default").cellEdit?.offsets).toEqual([
+    [0,1,0],[0,0,3],[0,1,3],[-2,0,0],[-2,1,0],[-2,0,3],[-2,1,3],
+  ]);
+});

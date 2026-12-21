@@ -1,5 +1,5 @@
 import type { CommandLog,CommandCommit } from "./commandContracts";
-import { mergeMeshList,type BlockDef,type BlockInstance } from "../../appHelpers";
+import { type BlockDef,type BlockInstance } from "../../appHelpers";
 import { stageSeparateInsert } from "../../memberInsert";
 import { transformMeshLocal } from "../../../api/bridge";
 import type { CurveData,TriMeshData } from "../../../types/blueprint";
@@ -9,7 +9,7 @@ import { NEXT_COMMAND,type CommandRouteResult } from "./routeResult";
 import type { GroupEditContext } from "../../../rhino/groupEdit";
 
 export interface BlockInstancesPorts {
-  setBlocks: React.Dispatch<React.SetStateAction<BlockDef[]>>;
+  enterBlockEdit: (instanceId: string) => void;
   groupEditCtxRef: React.MutableRefObject<GroupEditContext>;
   sceneMeshesRef: { readonly current: TriMeshData[]; };
   sceneCurvesRef: { readonly current: CurveData[]; };
@@ -31,6 +31,7 @@ export interface BlockInstancesPorts {
 }
 export interface BlockInstancesInput {
   name: string;
+  targetIds?: readonly string[];
   options: Record<string, string>;
   num: (aliases: string[], fallback: number) => number;
   vec: (aliases: string[], fallback: Pt) => Pt;
@@ -39,17 +40,13 @@ export interface BlockInstancesInput {
 
 export function routeBlockInstances(ports: BlockInstancesPorts, input: BlockInstancesInput): CommandRouteResult {
   const {
-    setBlocks, groupEditCtxRef, sceneMeshesRef, sceneCurvesRef, selectedMeshIdsRef,
+    enterBlockEdit, groupEditCtxRef, sceneMeshesRef, sceneCurvesRef, selectedMeshIdsRef,
     selectedCurveIdsRef, activeLayerRef, blocksRef, blockInstancesRef, blockObjectMapRef, log,
     pushHistory, commit, refuseRectangleLegacyEdit, allMeshesNow, resolveSelected,
     resolveSelectedCurves, curveTransform, uniqueMeshName,
   } = ports;
   const { name, options, num, vec, applySelection } = input;
   /* ---- Rhino 6 block instances ---- */
-  const setBlocksLive = (next: BlockDef[]) => {
-    blocksRef.current = next;
-    setBlocks(next);
-  };
   const blockGeometry = (
     def: BlockDef,
     insertion: Pt,
@@ -72,79 +69,73 @@ export function routeBlockInstances(ports: BlockInstancesPorts, input: BlockInst
       curves: def.curves.map((c) => curveTransform(c, xformOpts)),
     };
   };
-  const insertBlockInstance = (def: BlockDef, insertion: Pt, scale: number, angleDeg: number): number => {
-    const geo = blockGeometry(def, insertion, scale, angleDeg);
-    const merged = mergeMeshList(geo.meshes, `${def.name} <Block>`);
-    const curves = geo.curves.map((c) => {
-      const out = clone(c);
-      out.id = uid("crv");
-      out.name = `${def.name} <Block>`;
-      out.layer = activeLayerRef.current;
-      return out;
-    });
-    const objectIds: string[] = [];
-    if (merged) {
-      merged.id = uid("mesh");
-      merged.name = uniqueMeshName(`${def.name} <Block>`);
-      merged.layer = activeLayerRef.current;
-      objectIds.push(merged.id);
+  if (name === "BlockEdit") {
+    const requested = (findOptString(options, ["Name", "Block"]) ?? "").trim().toLowerCase();
+    const selected = [...selectedMeshIdsRef.current, ...selectedCurveIdsRef.current];
+    const owners = new Set(selected.map(id => blockObjectMapRef.current.get(id)));
+    const chosen = blockInstancesRef.current.filter(inst =>
+      (!requested || inst.blockName.toLowerCase() === requested) &&
+      (selected.length ? owners.size === 1 && owners.has(inst.id) : !!requested));
+    if (chosen.length !== 1) {
+      log("error", "BlockEdit: select one live block instance, then run BlockEdit.");
+      return;
     }
-    for (const c of curves) objectIds.push(c.id as string);
+    enterBlockEdit(chosen[0]!.id);
+    return;
+  }
+  const insertBlockInstance = (def: BlockDef, insertion: Pt, scale: number, angleDeg: number) => {
+    if (!Number.isFinite(scale) || scale <= 0 || !Number.isFinite(angleDeg) || !insertion.every(Number.isFinite)) {
+      log("error", "Insert: specify a finite point, positive scale, and finite rotation.");
+      return 0;
+    }
+    const geo = blockGeometry(def, insertion, scale, angleDeg);
+    const meshes = geo.meshes.map(m => ({...m, id: uid("mesh")}));
+    const curves = geo.curves.map(c => ({...c, id: uid("crv")}));
+    const meshIds = meshes.map(m => m.id), curveIds = curves.map(c => c.id);
     const instance: BlockInstance = {
-      id: uid("blk"),
-      blockName: def.name,
-      insertion,
-      scale,
-      angleDeg,
-      objectIds,
+      id:uid("blk"),blockName:def.name,insertion,scale,angleDeg,objectIds:[...meshIds,...curveIds],
     };
-    blockInstancesRef.current = [...blockInstancesRef.current, instance];
-    for (const oid of objectIds) blockObjectMapRef.current.set(oid, instance.id);
-    commit({
-      sceneMeshes: merged ? [...sceneMeshesRef.current, merged] : sceneMeshesRef.current,
-      sceneCurves: curves.length ? [...sceneCurvesRef.current, ...curves] : sceneCurvesRef.current,
-      selectedMeshIds: merged ? [merged.id] : [],
-      selectedCurveIds: curves.map((c) => c.id as string),
-    },false);
-    return objectIds.length;
+    if (!instance.objectIds.length) return 0;
+    return commit({
+      sceneMeshes: [...sceneMeshesRef.current, ...meshes], sceneCurves: [...sceneCurvesRef.current, ...curves],
+      blockInstances:[...blockInstancesRef.current,instance], selectedMeshIds:meshIds,selectedCurveIds:curveIds,
+    }) ? instance.objectIds.length : 0;
   };
   if (name === "Block") {
-    const sceneSource = resolveSelected().filter((m) =>
+    const target = input.targetIds && new Set(input.targetIds);
+    const sceneSource = resolveSelected().filter(m=>!target||target.has(m.id)).filter((m) =>
       sceneMeshesRef.current.some((s) => s.id === m.id),
     );
-    const curveSource = resolveSelectedCurves();
+    const curveSource = resolveSelectedCurves().filter(c=>!target||!!c.id&&target.has(c.id));
     if (refuseRectangleLegacyEdit(name,sceneSource.map(mesh=>mesh.id))) return;
-    if (sceneSource.length === 0 && curveSource.length === 0) {
+    if (target && target.size !== sceneSource.length+curveSource.length || !sceneSource.length && !curveSource.length) {
       log("error", "Block: select scene mesh/curve objects first (blueprint result objects cannot be blocked).");
       return;
     }
     const basePoint = vec(["BasePoint", "Point", "Base", "Origin"], [0, 0, 0]);
     const requested = (findOptString(options, ["Name"]) ?? "").trim();
-    const bname = requested || `Block ${String(blocksRef.current.length + 1).padStart(2, "0")}`;
-    const def: BlockDef = {
-      name: bname,
-      basePoint,
-      meshes: sceneSource.map((m) => clone(m)),
-      curves: curveSource.map((c) => clone(c)),
+    if (groupEditCtxRef.current || [...sceneSource, ...curveSource].some(source =>
+      !source.id || blockObjectMapRef.current.has(source.id))) {
+      log("error", "Block: select independent objects outside block edit mode.");
+      return;
+    }
+    const definitions = blocksRef.current;
+    let n = definitions.length + 1;
+    const autoName = () => "Block " + String(n).padStart(2, "0");
+    while (definitions.some(def => def.name.toLowerCase() === autoName().toLowerCase())) ++n;
+    const bname = requested || autoName();
+    if (definitions.some(def => def.name.toLowerCase() === bname.toLowerCase())) {
+      log("error", "Block: name is already defined. Use BlockEdit to change it.");
+      return;
+    }
+    const def: BlockDef = {name:bname,basePoint,meshes:sceneSource.map(clone),curves:curveSource.map(clone)};
+    const meshIds = sceneSource.map(m => m.id), curveIds = curveSource.map(c => c.id!);
+    const instance: BlockInstance = {
+      id:uid("blk"),blockName:bname,insertion:[...basePoint],scale:1,angleDeg:0,objectIds:[...meshIds,...curveIds],
     };
-    pushHistory();
-    setBlocksLive([
-      ...blocksRef.current.filter((b) => b.name.toLowerCase() !== bname.toLowerCase()),
-      def,
-    ]);
-    const meshIds = new Set(sceneSource.map((m) => m.id));
-    const curveIds = new Set(curveSource.map((c) => c.id ?? ""));
-    commit({
-      sceneMeshes: sceneMeshesRef.current.filter((m) => !meshIds.has(m.id)),
-      sceneCurves: sceneCurvesRef.current.filter((c) => !curveIds.has(c.id ?? "")),
-      selectedMeshIds: [],
-      selectedCurveIds: [],
-    },false);
-    const inserted = insertBlockInstance(def, basePoint, 1, 0);
-    log(
-      "result",
-      `Block: defined “${bname}” from ${sceneSource.length + curveSource.length} object(s) and inserted ${inserted} instance object(s).`,
-    );
+    if (!commit({blocks:[...definitions,def],blockInstances:[...blockInstancesRef.current,instance],
+      selectedMeshIds:meshIds,selectedCurveIds:curveIds})) return;
+    log("result", "Block: defined " + bname + " with " + instance.objectIds.length + " separate members.");
     return;
   }
   if (name === "Insert") {
@@ -160,11 +151,11 @@ export function routeBlockInstances(ports: BlockInstancesPorts, input: BlockInst
       return;
     }
     const point = vec(["Point", "Insertion", "Center", "Origin"], [0, 0, 0]);
-    const mode = (findOptString(options, ["Members"]) ?? "Merged").trim().toLowerCase();
+    const mode = (findOptString(options, ["Members"]) ?? "Separate").trim().toLowerCase();
     if (mode !== "merged" && mode !== "separate") {
       log("error","Insert: use Members=Merged or Members=Separate."); return;
     }
-    if (mode === "separate") {
+    if (mode === "separate" && !def.curves.length && def.meshes.length > 1) {
       if (groupEditCtxRef.current || blocksRef.current.filter(b=>b.name.toLowerCase()===def.name.toLowerCase()).length !== 1) {
         log("error","Insert: exit edit mode and select one unambiguous definition."); return;
       }
@@ -182,9 +173,9 @@ export function routeBlockInstances(ports: BlockInstancesPorts, input: BlockInst
       log("result", "Insert: "+def.name+" ("+draft.meshes.length+" separate mesh members).");
       return;
     }
-    pushHistory();
+    if (groupEditCtxRef.current) { log("error","Insert: exit block edit mode first."); return; }
     const inserted = insertBlockInstance(def, point, num(["Scale", "Factor"], 1), num(["Angle", "Rotation"], 0));
-    log("result", `Insert: “${def.name}” at ${fmtVec(point)} (${inserted} object(s)).`);
+    if (inserted) log("result", `Insert: “${def.name}” at ${fmtVec(point)} (${inserted} object(s)).`);
     return;
   }
   if (name === "ExplodeBlock") {

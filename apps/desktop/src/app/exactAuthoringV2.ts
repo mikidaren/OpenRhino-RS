@@ -1,8 +1,10 @@
 import type { KernelSessionV2TransportReceipt } from "../api/kernelSessionV2";
+import {matchesSurfacePreparationV2} from "../api/kernelPreparedSurfaceV2";
 import type {ExactSurfaceFeatureV2,PreparedSurfaceV2} from "./exactSurfacePickToolV2";
 import {decodeExactPlanarProfileV2} from "./exactProfileV2";
 import {decodeExactMeasurementV2,prepareExactMeasurementV2} from "./exactMeasurementV2";
 
+export type ExactTranslatedCopyV2 = Readonly<{sourceId:string;newBodyId:string;displacement:Readonly<{x:number;y:number;z:number}>}>;
 export type ExactAuthoringLeaseV2 = Readonly<{ documentId: string; revision: number }>;
 export type ExactPreviewLeaseV2 = Readonly<ExactAuthoringLeaseV2 & {bodyId:string;owner:string;generation:number}>;
 type WirePreviewLeaseV2 = Readonly<{session:string;owner:string;generation:number;base_revision:number}>;
@@ -10,7 +12,7 @@ type ActivePreviewV2 = {lease:ExactPreviewLeaseV2;wire:WirePreviewLeaseV2;render
 export type ExactPreviewOutcomeV2<T> = Outcome |
   {kind:"preview";revision:number;lease:ExactPreviewLeaseV2;projection:T};
 type Phase = "new" | "ready" | "closed" | "pending" | "quarantined";
-const writePayload = {execute:"command",extrude_profile:"profile",loft_sections:"loft",planar_srf:"profile",bake_blueprint_exact:"blueprint"} as const;
+const writePayload = {execute:"command",extrude_profile:"profile",loft_sections:"loft",planar_srf:"profile",bake_blueprint_exact:"blueprint",copy_bodies_translated:"transfers"} as const;
 type WriteOperation = keyof typeof writePayload;
 type Operation = "open" | "read" | "prepare_surface_feature" | "measure_angle" | "measure_curve_length" | WriteOperation | "close";
 type WritePayload = Partial<Record<typeof writePayload[WriteOperation],unknown>>;
@@ -103,7 +105,7 @@ export function createExactAuthoringV2<T>({ documentId, chordTolerance, client, 
       const rev = data.revision;
       if (data.ok !== true || data.result?.op !== op || data.documentId !== documentId ||
           !Number.isSafeInteger(rev) || !(rev === revision || (mutates(op) && rev === revision + 1)) ||
-          ((op === "planar_srf" || op === "bake_blueprint_exact") && rev !== revision + 1) ||
+          ((op === "planar_srf" || op === "bake_blueprint_exact" || op === "copy_bodies_translated") && rev !== revision + 1) ||
           (mutates(op) && (data.result.reply?.revision !== rev || data.result.reply?.base_revision !== revision)))
         return invalid;
       return {ok:true,revision:rev,data};
@@ -164,7 +166,7 @@ export function createExactAuthoringV2<T>({ documentId, chordTolerance, client, 
       return {kind:"rejected",code:r.code};
     }
     const command=(r.data as {result?:{command?:Record<string,unknown>}}).result?.command;
-    if(!command||command.type!==feature.type||command.id!==feature.bodyId||!bindingMatches()){
+    if(!matchesSurfacePreparationV2(feature,command)||!bindingMatches()){
       quarantine("none");
       return {kind:"rejected",code:"invalidSurfacePreparation"};
     }
@@ -177,7 +179,7 @@ export function createExactAuthoringV2<T>({ documentId, chordTolerance, client, 
   ): Promise<Outcome> {
     const error = readyError(expected);
     if (error) return rejected(error);
-    if (!value || typeof value !== "object" || Array.isArray(value)) return rejected("invalidRequest");
+    if (!value || typeof value !== "object" || Array.isArray(value) !== (op==="copy_bodies_translated")) return rejected("invalidRequest");
     if(op==="planar_srf"){
       const decoded=decodeExactPlanarProfileV2(value);
       if(decoded.kind==="rejected")return rejected(decoded.code);
@@ -199,6 +201,14 @@ export function createExactAuthoringV2<T>({ documentId, chordTolerance, client, 
       settle("ready");
       return {kind:"unchanged",revision};
     }
+    if(op==="copy_bodies_translated"){
+      const expectedIds=new Set((value as readonly ExactTranslatedCopyV2[]).map(t=>t.newBodyId));
+      const output=(r.data as {result?:{reply?:{output?:{kind:string;change?:{upserted?:unknown[];removed?:unknown[]}}}}}).result?.reply?.output;
+      const returned=output?.change?.upserted;
+      if(output?.kind!=="edited" || !Array.isArray(returned) || !Array.isArray(output.change?.removed) ||
+         output.change.removed.length || returned.length!==expectedIds.size ||
+         returned.some(id=>typeof id!=="string"||!expectedIds.delete(id))) return quarantine("unknown");
+    }
     revision = r.revision;
     // No projection means we cannot publish or pretend Rust rolled back.
     return readAndPublish("committed",signal);
@@ -213,6 +223,9 @@ export function createExactAuthoringV2<T>({ documentId, chordTolerance, client, 
     dispatchWrite(expected,"planar_srf",literalProfile,signal);
   const bakeBlueprint = (expected: ExactAuthoringLeaseV2, blueprint: unknown, signal?: AbortSignal) =>
     dispatchWrite(expected,"bake_blueprint_exact",blueprint,signal);
+
+  const copyBodiesTranslated = (expected:ExactAuthoringLeaseV2, transfers:readonly ExactTranslatedCopyV2[], signal?:AbortSignal) =>
+    dispatchWrite(expected,"copy_bodies_translated",transfers,signal);
 
   /** Open is staged by project IO against this controller's fresh incarnation.
    * Adoption synchronously accepts the validated projection AND metadata, or
@@ -464,5 +477,5 @@ export function createExactAuthoringV2<T>({ documentId, chordTolerance, client, 
     settle("closed");
     return {kind:"closed",revision};
   }
-  return {open,stageOpen,refresh,prepareSurfaceFeature,execute,extrudeProfile,loftSections,planarSrf,bakeBlueprint,checkpoint,queryStep,queryMeasurement,previewEdit,markPreviewRendered,cancelPreview,commitPreview,close,canSave,canOpenAnother,state:()=>({phase,revision})};
+  return {open,stageOpen,refresh,prepareSurfaceFeature,execute,extrudeProfile,loftSections,planarSrf,bakeBlueprint,copyBodiesTranslated,checkpoint,queryStep,queryMeasurement,previewEdit,markPreviewRendered,cancelPreview,commitPreview,close,canSave,canOpenAnother,state:()=>({phase,revision})};
 }

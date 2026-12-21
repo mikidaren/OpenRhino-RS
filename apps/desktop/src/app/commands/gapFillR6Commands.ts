@@ -19,7 +19,7 @@ export type GapFillR6CommandContext = Record<string, any>;
 export async function executeGapFillR6Command(ctx: GapFillR6CommandContext, name: string, rawArgs: string, options: Record<string, string>, hasExplicitArgs: boolean): Promise<boolean> {
   const {
     actionsRef, activeLayerRef, aidsRef, allMeshesNow, analysisOverlaysRef, annotationsRef,
-    applyInteractiveOutcome, archPropsMapRef, arraySources, bakeTransformed, beginInteractiveSession,
+    applyInteractiveOutcome, archPropsMapRef, arraySources, bakeTransformed,
     cameraPresetRef, clipboardBlockLinksRef, clipboardRef, clippingPlaneRef, commandLayout,
     commit, commitLinearArray, cplaneRef, deletedMeshIdsRef, displayModeRef, doRedo, doUndo,
     documentStore, executeParsed, finishCreatedCurve, finishCreatedMesh, hiddenCurveIdsRef,
@@ -126,13 +126,7 @@ export async function executeGapFillR6Command(ctx: GapFillR6CommandContext, name
   
   // R68's mesh soup path duplicates originals and cannot preserve cage ownership.
   if (name === "Array") {
-    if (!hasExplicitArgs) {
-      const ids=resolveSelected().map((m: any)=>m.id);
-      ids.push(...resolveSelectedCurves().flatMap((c: any)=>c.id ? [c.id] : []));
-      beginInteractiveSession(name,{},ids);
-      return true;
-    }
-    if (/^mode\s*=\s*unitcell$/i.test(rawArgs.trim())) {
+    if (!hasExplicitArgs || /^mode\s*=\s*unitcell$/i.test(rawArgs.trim())) {
       if (!selectedMeshIdsRef.current.length && !selectedCurveIdsRef.current.length) {
         const session = startInteractiveSession("Array",{},[]);
         const selecting = updateInteractiveSelection({...session,cellPostSelect:true},[]);
@@ -144,7 +138,7 @@ export async function executeGapFillR6Command(ctx: GapFillR6CommandContext, name
       return true;
     }
     if (!explicitArrayComplete(parsed,"linear")) {
-      log("error","Array: use Count and Step=x,y,z, or run Array on its own to pick two spacing points.");
+      log("error","Array: use Count and Step=x,y,z, or run Array on its own for rectangular counts and spacing.");
       return true;
     }
     commitLinearArray(undefined, options, "Array");

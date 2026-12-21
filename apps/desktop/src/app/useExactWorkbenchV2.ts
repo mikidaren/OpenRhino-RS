@@ -11,6 +11,9 @@ import type { ExactAuthoringLeaseV2 } from "./exactAuthoringV2";
 import type { ExactEditEntityV2 } from "./exactEditV2";
 import { createExactCurveEditPickToolV2 } from "./exactCurveEditPickToolV2";
 import { createExactSurfacePickToolV2 } from "./exactSurfacePickToolV2";
+import {createExactCurveConstructionV2,isExactCurveConstructionV2} from "./exactCurveConstructionV2";
+import type {InteractiveSessionState} from "../types/blueprint";
+import type {KernelDisplayPlacementV2} from "./kernelReadProjectionV2";
 import { createInspectorMassReaderV2 } from "./inspectorMassV2";
 import { createWorkbenchFeaturePickerV2 } from "./workbenchFeaturePickerV2";
 import { createExactInteractionSelectionV2, type ExactPickGroupV2, type ExactPickModeV2 } from "./exactInteractionSelectionV2";
@@ -34,6 +37,8 @@ type Ports = {
   deletedMeshIdsRef: Live<readonly string[]>;
   clearLegacySelection(): void;
   blueprintFocusRef: {current:boolean};
+  readPointSession():InteractiveSessionState|null;
+  setPointSession(next:InteractiveSessionState|null):void;
 };
 
 type MarqueeBinding = Pick<ReturnType<typeof bindKernelViewportV2>, "view" | "ownsCurve"> &
@@ -56,17 +61,9 @@ export function acceptWorkbenchMarqueeV2(binding: MarqueeBinding | undefined,
 /** This hook owns the exact document, its displayed projection, current proven
  * picks and edit tool lifetimes. None of the UI's cached geometry is writable. */
 export function useExactWorkbenchV2({documentStore, isTauri, log, rhinoOptionsRef, hiddenMeshIdsRef,
-  lockedMeshIdsRef, deletedMeshIdsRef, clearLegacySelection, blueprintFocusRef}: Ports) {
+  lockedMeshIdsRef, deletedMeshIdsRef, clearLegacySelection, blueprintFocusRef,readPointSession,setPointSession}: Ports) {
   const kernelDocumentSession = documentStore.session;
   const exactV2 = useMemo(() => createExactAppSessionV2(documentStore, isTauri), [documentStore, isTauri]);
-  const exactSurface = useMemo(() => createExactSurfacePickToolV2({
-    current: exactV2.current,
-    prepare: (lease, feature) => exactV2.active()?.controller.prepareSurfaceFeature(lease, feature)
-      ?? Promise.resolve({kind: "rejected", code: "ownerUnavailable"}),
-    execute: (lease, command) => exactV2.active()?.controller.execute(lease, command)
-      ?? Promise.resolve({kind: "rejected", code: "ownerUnavailable"}),
-    mintId: () => uid("body"), report: log,
-  }), [exactV2, log]);
   const readV2=useSyncExternalStore(documentStore.subscribe,documentStore.getKernelReadProjectionV2);
   const bodyBindingV2=useMemo(()=>readV2?bindKernelViewportV2(readV2,exactV2.current):undefined,[readV2,exactV2]);
   const lineStartGate=useMemo(createExactLineStartGateV2,[]);
@@ -74,6 +71,40 @@ export function useExactWorkbenchV2({documentStore, isTauri, log, rhinoOptionsRe
   // alive through pointer-up, but invalidate it on cancellation or replacement.
   const primitiveGate=useMemo(createExactLineStartGateV2,[]);
   const exactPicks = useMemo(createExactInteractionSelectionV2, []);
+  const surfaceLive=useRef({bodyBindingV2,readPointSession,setPointSession});
+  surfaceLive.current={bodyBindingV2,readPointSession,setPointSession};
+  const exactSurface = useMemo(() => {
+    const ports={
+      current:exactV2.current,
+      prepare:(lease:ExactAuthoringLeaseV2,feature:import("./exactSurfacePickToolV2").ExactSurfaceFeatureV2)=>
+        exactV2.active()?.controller.prepareSurfaceFeature(lease,feature) ?? Promise.resolve({kind:"rejected",code:"ownerUnavailable"} as const),
+      execute:(lease:ExactAuthoringLeaseV2,command:Readonly<Record<string,unknown>>)=>
+        exactV2.active()?.controller.execute(lease,command) ?? Promise.resolve({kind:"rejected",code:"ownerUnavailable"} as const),
+      mintId:()=>uid("feature"),report:log,
+    };
+    const sweep=createExactSurfacePickToolV2(ports);
+    const curve=createExactCurveConstructionV2({
+      ...ports,
+      resolve(hit){
+        const binding=surfaceLive.current.bodyBindingV2;
+        if(!binding||binding.view!==documentStore.getKernelReadProjectionV2()||!binding.ownsCurve(hit))return;
+        return binding.view.curveCaches?.find(c=>c.entityId===hit.entityId);
+      },
+      selected:()=>exactPicks.get().curve,
+      session:()=>surfaceLive.current.readPointSession(),
+      setSession:next=>surfaceLive.current.setPointSession(next),
+    });
+    return {
+      start(name:string,raw:string,units:MeasurementUnit,frame?:KernelDisplayPlacementV2){
+        sweep.cancel(false);curve.cancel(false);
+        if(isExactCurveConstructionV2(name))return frame&&curve.start(name,raw,units,frame);
+        return sweep.start(name,raw,units);
+      },
+      async pick(hit:ExactCurvePickV2){return curve.pick(hit)||await sweep.pick(hit);},
+      finish:curve.finish,
+      cancel(announce?:boolean){const a=curve.cancel(announce);return sweep.cancel(announce)||a;},
+    };
+  },[exactV2,log,documentStore,exactPicks]);
   const clearExactSelectionV2 = exactPicks.clear;
   const solidCancelRef = useRef<()=>boolean>();
   const subBindingV2 = useMemo(()=>bodyBindingV2 && bindExactSubobjectEditV2(bodyBindingV2,exactV2.current),[bodyBindingV2,exactV2]);

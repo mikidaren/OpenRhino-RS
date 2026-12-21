@@ -1,3 +1,4 @@
+import {startExactArrayV2} from "../../exactArrayToolV2";
 import type { CommandLog } from "./commandContracts";
 import { isModelCommandV2,type createWorkbenchFeaturePickerV2 } from "../../workbenchFeaturePickerV2";
 import { isWorkbenchExportV2,parseWorkbenchExportV2 } from "../../workbenchExportOptionsV2";
@@ -5,7 +6,9 @@ import { exactDeleteTargetV2,type createExactInteractionSelectionV2 } from "../.
 import { isExactSolidFeatureV2 } from "../../exactSolidFeatureV2";
 import type { ExactSolidOperationV2 } from "../../exactSolidPreviewToolV2";
 import { isExactPrimitiveV2,type ExactPrimitiveNameV2 } from "../../exactPrimitiveV2";
-import { isExactSurfaceFeatureV2,type createExactSurfacePickToolV2 } from "../../exactSurfacePickToolV2";
+import { isExactSurfaceFeatureV2 } from "../../exactSurfacePickToolV2";
+import { isExactCurveConstructionV2 } from "../../exactCurveConstructionV2";
+import type {useExactWorkbenchV2} from "../../useExactWorkbenchV2";
 import { isExactCurveEditV2 } from "../../exactCurveEditV2";
 import { exactFrameFromCPlaneV2,executeExactAppCurveV2,executeExactAppCommandV2,type createExactAppSessionV2 } from "../../exactAppSessionV2";
 import { isExactCurveV2 } from "../../exactCurveV2";
@@ -41,7 +44,7 @@ export interface RunParsedCommandV2Ports {
   projectNameRef: React.MutableRefObject<string>;
   log: CommandLog;
   exactV2: ReturnType<typeof createExactAppSessionV2>;
-  exactSurface: ReturnType<typeof createExactSurfacePickToolV2>;
+  exactSurface:Pick<ReturnType<typeof useExactWorkbenchV2>["exactSurface"],"start"|"cancel">;
   lineStartGate: ReturnType<typeof createExactLineStartGateV2>;
   primitiveGate: ReturnType<typeof createExactLineStartGateV2>;
   exactPicks: ReturnType<typeof createExactInteractionSelectionV2>;
@@ -62,6 +65,7 @@ export interface RunParsedCommandV2Ports {
   exactMove: ReturnType<typeof useExactMoveAppToolV2>;
   exactAngle: ReturnType<typeof useExactAngleAppToolV2>;
   exactLine: ReturnType<typeof useExactLineAppToolV2>;
+  setArraySession?: (session: InteractiveSessionState|null) => void;
   executeParsedBody: (parsed: ParsedCommand, pending?: PendingExplicitEdit | undefined, ownsAiSession?: (() => boolean) | undefined) => Promise<void>;
 }
 
@@ -78,6 +82,16 @@ export async function runParsedCommandV2(ports: RunParsedCommandV2Ports, parsed:
   primitiveGate.reset();
   const name=parsed.spec.name,raw=parsed.rawArgs,locked=exactV2.locked();
   featurePicker.cancel(false);
+  if(locked && (name==="Array" || name==="ArrayLinear")){
+    solidTool.cancel(); exactSurface.cancel(false); exactCurveEdit.cancel(false);
+    if(raw.trim()||parsed.inMacro||ownsAiSession||!ports.setArraySession||interactiveSessionRef.current){
+      log("info",name+": start the standalone exact viewport command without arguments. No geometry changed.");return;
+    }
+    const ready=startExactArrayV2(name,viewV2,exactPicks.get,exactV2,()=>cplaneRef.current,log);
+    if(ready.session) ports.setArraySession(ready.session);
+    log("info",ready.logMessage??ready.session?.prompt??name);
+    return;
+  }
   if(locked && (isModelCommandV2(name)||isWorkbenchExportV2(name))){
     solidTool.cancel();exactSurface.cancel(false);exactCurveEdit.cancel(false);
     if(isModelCommandV2(name)){
@@ -100,6 +114,12 @@ export async function runParsedCommandV2(ports: RunParsedCommandV2Ports, parsed:
     }catch{log("error",name+": "+t(lang,"feature.exportFailure"));}
     return;
   }
+  if(locked&&isExactCurveConstructionV2(name)&&!isExactJsonCommandDraft(name+" "+raw)){
+    solidTool.cancel();exactCurveEdit.cancel(false);
+    if(parsed.inMacro||ownsAiSession)log("info",name+": use a viewport curve pick.");
+    else exactSurface.start(name,raw,rhinoOptionsRef.current.units,exactFrameFromCPlaneV2(cplaneRef.current));
+    return;
+  }
   if(!isExactSolidFeatureV2(name))solidTool.cancel(); if(locked&&isExactSurfaceFeatureV2(name)){exactCurveEdit.cancel(false);if(!parsed.inMacro&&!ownsAiSession)exactSurface.start(name,raw,rhinoOptionsRef.current.units);else log("info","Exact "+name+" needs ordered viewport picks, not a macro.");return;} exactSurface.cancel(false); if(locked&&isExactCurveEditV2(name)){if(!parsed.inMacro&&!ownsAiSession)exactCurveEdit.start(name,raw,rhinoOptionsRef.current.units,exactFrameFromCPlaneV2(cplaneRef.current));else log("info","Exact "+name+" needs ordered viewport picks, not a macro.");return;} exactCurveEdit.cancel(false); if(isExactCurveV2(name)&&(locked||viewportInteractionProfile()==="rhino"&&exactEligible())){const plane=cplaneRef.current,units=rhinoOptionsRef.current.units,session=documentStore.session,rev=documentStore.revision;return executeExactAppCurveV2(exactV2,name,raw,units,plane,uid("curve"),exactEligible,()=>documentStore.session===session&&documentStore.revision===rev&&cplaneRef.current===plane&&rhinoOptionsRef.current.units===units&&lineLayerReady()&&!interactiveSessionRef.current&&ownsAiSession?.()!==false,log);} if(locked&&name==="Delete"&&!raw.trim()&&!parsed.inMacro&&!ownsAiSession){
     const snapshot=exactPicks.get(),owner=exactV2.active(),lease=exactV2.current(),view=documentStore.getKernelReadProjectionV2();
     const entity=view&&viewV2&&exactDeleteTargetV2(snapshot,view,viewV2.owns,viewV2.ownsCurve);
@@ -112,7 +132,7 @@ export async function runParsedCommandV2(ports: RunParsedCommandV2Ports, parsed:
       log("result",lang==="zh-CN"?"已删除精确对象，可撤销。":"Deleted exact object. Undo restores it.");
     }else log("error",result.kind==="rejected"?"Delete: "+result.code:"Delete: exact transaction not confirmed.");
     return;
-  } if(locked&&name==="Move"&&!raw.trim()&&!parsed.inMacro&&!ownsAiSession&&viewportInteractionProfile()==="rhino")return exactMove.start(); if(name==="ExtrudeContour")return exactContour.start(raw,!!parsed.inMacro||!!ownsAiSession); if(isExactPrimitiveV2(name))return runExactPrimitiveV2(name,raw,!!parsed.inMacro||!!ownsAiSession,ownsAiSession).then(()=>{});
+  } if(locked&&(name==="Move"||exactMove.accepts?.(name))&&!raw.trim()&&!parsed.inMacro&&!ownsAiSession&&viewportInteractionProfile()==="rhino")return exactMove.start(name); if(name==="ExtrudeContour")return exactContour.start(raw,!!parsed.inMacro||!!ownsAiSession); if(isExactPrimitiveV2(name))return runExactPrimitiveV2(name,raw,!!parsed.inMacro||!!ownsAiSession,ownsAiSession).then(()=>{});
   if(locked&&isExactSolidFeatureV2(name)){
     const pick=exactPicks.get().body;
     if(!pick||!raw.trim()||parsed.inMacro||ownsAiSession){log("info",name+": select exact geometry and supply the named parameter to preview.");return;}
