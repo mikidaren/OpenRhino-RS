@@ -345,7 +345,7 @@ export function RhinoPanelIcon({ id, size = 22, className }: RhinoPanelIconProps
   return (
     <svg
       xmlns="http://www.w3.org/2000/svg"
-      viewBox="0 0 24 24"
+      viewBox="1.2 1.2 21.6 21.6"
       width={size}
       height={size}
       fill="none"

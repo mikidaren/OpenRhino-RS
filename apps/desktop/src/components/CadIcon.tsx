@@ -64,106 +64,108 @@ const glyphs = {
   // ── Surfaces & Solids (Rhino Cerulean) ─────────────────────────────────
   box: (
     <>
-      <path d="M3 7 12 2.5 21 7v10l-9 4.5L3 17z" fill="rgba(79, 168, 240, 0.34)" stroke="#6ec0ff" strokeWidth="1.6" />
-      <path d="M3 7 12 2.5 21 7l-9 4.5z" fill="rgba(165, 216, 255, 0.42)" stroke="none" />
-      <path d="M12 11.5 21 7v10l-9 4.5z" fill="rgba(45, 116, 218, 0.35)" stroke="none" />
-      <path d="M3 7l9 4.5L21 7m-9 4.5v10" stroke="#cce8ff" strokeWidth="1.25" />
+      <path d="M3 7 12 2.5 21 7v10l-9 4.5L3 17z" fill="#4fa8f0" stroke="#d8efff" strokeWidth="1.2" />
+      <path d="M3 7 12 2.5 21 7l-9 4.5z" fill="#7bc4ff" stroke="none" />
+      <path d="M12 11.5 21 7v10l-9 4.5z" fill="#2d7ad4" stroke="none" />
+      <path d="M3 7l9 4.5L21 7m-9 4.5v10" stroke="#193857" strokeWidth="1.3" />
     </>
   ),
   sphereSolid: (
     <>
-      <circle cx="12" cy="12" r="8.6" fill="rgba(79, 168, 240, 0.38)" stroke="#6ec0ff" strokeWidth="1.6" />
-      <ellipse cx="12" cy="12" rx="8.6" ry="3" stroke="#b9deff" strokeWidth="1" strokeDasharray="2.2 1.8" />
-      <circle cx="9" cy="8.4" r="2.2" fill="#d8eeff" opacity="0.65" stroke="none" />
+      <circle cx="12" cy="12" r="8.6" fill="#4fa8f0" fillOpacity="0.92" stroke="#d8efff" strokeWidth="1.2" />
+      <ellipse cx="12" cy="12" rx="8.6" ry="3" stroke="#193857" strokeWidth="1.05" strokeDasharray="2.2 1.8" />
+      <circle cx="9" cy="8.4" r="2.4" fill="#d8eeff" opacity="0.72" stroke="none" />
     </>
   ),
   cylinderSolid: (
     <>
-      <path d="M5 6.8v10.4c0 2.2 14 2.2 14 0V6.8" fill="rgba(79, 168, 240, 0.34)" stroke="#6ec0ff" strokeWidth="1.6" />
-      <ellipse cx="12" cy="6.8" rx="7" ry="2.6" fill="rgba(165, 216, 255, 0.48)" stroke="#cce8ff" strokeWidth="1.4" />
+      <path d="M5 6.8v10.4c0 2.2 14 2.2 14 0V6.8" fill="#4fa8f0" fillOpacity="0.92" stroke="#d8efff" strokeWidth="1.2" />
+      <ellipse cx="12" cy="6.8" rx="7" ry="2.6" fill="#7bc4ff" stroke="#d8efff" strokeWidth="1.1" />
+      <path d="M5 6.8c0 2.2 14 2.2 14 0" stroke="#193857" strokeWidth="1.1" />
     </>
   ),
   coneSolid: (
     <>
-      <path d="M5 17.6 12 3.2l7 14.4c0 2.4-14 2.4-14 0z" fill="rgba(79, 168, 240, 0.36)" stroke="#6ec0ff" strokeWidth="1.6" />
-      <path d="M5 17.6c0-1.6 14-1.6 14 0" stroke="#b9deff" strokeWidth="1" strokeDasharray="2 1.8" />
+      <path d="M5 17.6 12 3.2l7 14.4c0 2.4-14 2.4-14 0z" fill="#4fa8f0" fillOpacity="0.92" stroke="#d8efff" strokeWidth="1.2" />
+      <path d="M5 17.6c0-1.6 14-1.6 14 0" stroke="#193857" strokeWidth="1.1" strokeDasharray="2 1.8" />
     </>
   ),
   torusSolid: (
     <>
-      <ellipse cx="12" cy="12.2" rx="9.2" ry="6.2" fill="rgba(79, 168, 240, 0.34)" stroke="#6ec0ff" strokeWidth="1.6" />
-      <ellipse cx="12" cy="12.2" rx="3.8" ry="2.2" fill="#1e2229" stroke="#cce8ff" strokeWidth="1.2" />
+      <ellipse cx="12" cy="12.2" rx="9.2" ry="6.2" fill="#4fa8f0" fillOpacity="0.92" stroke="#d8efff" strokeWidth="1.2" />
+      <ellipse cx="12" cy="12.2" rx="3.8" ry="2.2" fill="#1e2229" stroke="#d8efff" strokeWidth="1.2" />
     </>
   ),
   pipeSolid: (
     <>
-      <path d="M4.5 16.5L15.5 5.5c3-2 6 1 4 4L8.5 20.5c-2.5 2-6-1.5-4-4z" fill="rgba(79, 168, 240, 0.38)" stroke="#6ec0ff" strokeWidth="1.5" />
-      <ellipse cx="6.5" cy="18.5" rx="2.6" ry="2" transform="rotate(-45 6.5 18.5)" fill="#1e2229" stroke="#cce8ff" strokeWidth="1.1" />
+      <path d="M4.5 16.5L15.5 5.5c3-2 6 1 4 4L8.5 20.5c-2.5 2-6-1.5-4-4z" fill="#4fa8f0" fillOpacity="0.92" stroke="#d8efff" strokeWidth="1.15" />
+      <ellipse cx="6.5" cy="18.5" rx="2.6" ry="2" transform="rotate(-45 6.5 18.5)" fill="#1e2229" stroke="#d8efff" strokeWidth="1.1" />
     </>
   ),
   plane: (
-    <path d="M2.5 18 8 6h13.5L16 18z" fill="rgba(79, 168, 240, 0.36)" stroke="#6ec0ff" strokeWidth="1.7" />
+    <path d="M2.5 18 8 6h13.5L16 18z" fill="#4fa8f0" fillOpacity="0.9" stroke="#d6eeff" strokeWidth="1.25" />
   ),
   surfacePoints: (
     <>
-      <path d="M4 19 7 7l13-3-3 12z" fill="rgba(79, 168, 240, 0.28)" stroke="#6ec0ff" strokeWidth="1.6" />
-      <path d="M2 17h4v4H2zM5 5h4v4H5zM18 2h4v4h-4zM15 14h4v4h-4z" fill="#ffd166" stroke="none" />
+      <path d="M4 19 7 7l13-3-3 12z" fill="#4fa8f0" fillOpacity="0.86" stroke="#d6eeff" strokeWidth="1.2" />
+      <path d="M2 17h4v4H2zM5 5h4v4H5zM18 2h4v4h-4zM15 14h4v4h-4z" fill="#ffe066" stroke="#162b42" strokeWidth="0.6" />
     </>
   ),
   surfaceGrid: (
     <>
-      <path d="M3 4q9 5 18 0v14q-9 5-18 0z" fill="rgba(79, 168, 240, 0.26)" stroke="#6ec0ff" strokeWidth="1.6" />
-      <path d="M3 11q9 5 18 0M12 6.5v14" stroke="#b9deff" strokeWidth="1.1" />
-      <path d="M10 11.5h4v4h-4z" fill="#ffd166" stroke="none" />
+      <path d="M3 4q9 5 18 0v14q-9 5-18 0z" fill="#4fa8f0" fillOpacity="0.88" stroke="#d6eeff" strokeWidth="1.2" />
+      <path d="M3 11q9 5 18 0M12 6.5v14" stroke="#193857" strokeWidth="1.15" />
+      <path d="M10 11.5h4v4h-4z" fill="#ffe066" stroke="#162b42" strokeWidth="0.6" />
     </>
   ),
   planarFace: (
-    <path d="M3 4h10v8h8v8H3z" fill="rgba(79, 168, 240, 0.4)" stroke="#7fc1ff" strokeWidth="1.7" />
+    <path d="M3 4h10v8h8v8H3z" fill="#4fa8f0" fillOpacity="0.9" stroke="#d6eeff" strokeWidth="1.25" />
   ),
   extrudeFace: (
     <>
-      <path d="M3 10h8v4h7v7H3z" fill="rgba(79, 168, 240, 0.42)" stroke="#6ec0ff" strokeWidth="1.6" />
-      <path d="m3 10 4-4h8v4h7v7l-4 4m-7-7 4-4m3 4 4-4M11 10l4-4" stroke="#cce8ff" strokeWidth="1.25" />
+      <path d="M3 10h8v4h7v7H3z" fill="#4fa8f0" fillOpacity="0.92" stroke="#d6eeff" strokeWidth="1.15" />
+      <path d="m3 10 4-4h8v4h7v7l-4 4m-7-7 4-4m3 4 4-4M11 10l4-4" stroke="#193857" strokeWidth="1.2" />
     </>
   ),
   pushPull: (
     <>
-      <path d="m3 17 9-4 9 4-9 4z" fill="rgba(79, 168, 240, 0.42)" stroke="#6ec0ff" strokeWidth="1.6" />
-      <path d="M12 2.5v13.5M8.2 6.3 12 2.5l3.8 3.8M8.2 12.2 12 16l3.8-3.8" stroke="#6ee7a8" strokeWidth="1.9" />
+      <path d="m3 17 9-4 9 4-9 4z" fill="#4fa8f0" fillOpacity="0.92" stroke="#d6eeff" strokeWidth="1.2" />
+      <path d="M12 2.5v13.5M8.2 6.3 12 2.5l3.8 3.8M8.2 12.2 12 16l3.8-3.8" stroke="#74f2b0" strokeWidth="2" />
     </>
   ),
   offsetCurve: (
     <>
-      <path d="M3 20V9a6 6 0 0 1 6-6h12" stroke="#eef3fa" strokeWidth="1.8" />
-      <path d="M9 20v-8a3 3 0 0 1 3-3h9" stroke="#6ee7a8" strokeWidth="1.9" />
-      <path d="m14 14 6 6m-5 0h5v-5" stroke="#ffd166" strokeWidth="1.7" />
+      <path d="M3 20V9a6 6 0 0 1 6-6h12" stroke="#eef3fa" strokeWidth="1.95" />
+      <path d="M9 20v-8a3 3 0 0 1 3-3h9" stroke="#74f2b0" strokeWidth="2" />
+      <path d="m14 14 6 6m-5 0h5v-5" stroke="#ffe066" strokeWidth="1.8" />
     </>
   ),
   offsetSurface: (
     <>
-      <path d="M3 17 12 13l9 4-9 4z" stroke="#7d92ab" strokeDasharray="3 2.2" strokeWidth="1.3" />
-      <path d="m3 8 9-4 9 4-9 4z" fill="rgba(79, 168, 240, 0.42)" stroke="#6ec0ff" strokeWidth="1.7" />
-      <path d="M12 8.2v4.8" stroke="#6ee7a8" strokeWidth="1.5" />
+      <path d="M3 17 12 13l9 4-9 4z" stroke="#8ca3bd" strokeDasharray="3 2.2" strokeWidth="1.35" />
+      <path d="m3 8 9-4 9 4-9 4z" fill="#4fa8f0" fillOpacity="0.92" stroke="#d6eeff" strokeWidth="1.2" />
+      <path d="M12 8.2v4.8" stroke="#74f2b0" strokeWidth="1.75" />
     </>
   ),
   insetFace: (
     <>
-      <path d="M3 3h18v18H3z" stroke="#eef3fa" fill="rgba(79, 168, 240, 0.14)" strokeWidth="1.5" />
-      <path d="M3 3l5 5m13-5-5 5m5 13-5-5M3 21l5-5" stroke="#7d92ab" strokeWidth="1.2" />
-      <path d="M8 8h8v8H8z" fill="rgba(79, 168, 240, 0.48)" stroke="#6ee7a8" strokeWidth="1.7" />
+      <path d="M3 3h18v18H3z" stroke="#eef3fa" fill="#2b4f78" fillOpacity="0.65" strokeWidth="1.4" />
+      <path d="M3 3l5 5m13-5-5 5m5 13-5-5M3 21l5-5" stroke="#8ca3bd" strokeWidth="1.2" />
+      <path d="M8 8h8v8H8z" fill="#4fa8f0" fillOpacity="0.94" stroke="#74f2b0" strokeWidth="1.5" />
     </>
   ),
   cap: (
     <>
-      <path d="M4 11v6c0 5 16 5 16 0v-6M4 11c0 5 16 5 16 0" stroke="#6ec0ff" fill="rgba(79, 168, 240, 0.22)" strokeWidth="1.6" />
-      <ellipse cx="12" cy="5.5" rx="8" ry="3" fill="rgba(110, 231, 168, 0.48)" stroke="#6ee7a8" strokeWidth="1.6" />
+      <path d="M4 11v6c0 5 16 5 16 0v-6M4 11c0 5 16 5 16 0" fill="#4fa8f0" fillOpacity="0.86" stroke="#d6eeff" strokeWidth="1.2" />
+      <ellipse cx="12" cy="5.5" rx="8" ry="3" fill="#74f2b0" fillOpacity="0.92" stroke="#144d32" strokeWidth="1.15" />
     </>
   ),
   extrude: (
     <>
-      <path d="M8 8 3 10.5l9 4.5 9-4.5L16 8M3 10.5V17l9 4.5 9-4.5v-6.5M12 15v6.5" stroke="#6ec0ff" strokeWidth="1.6" />
-      <path fill="rgba(79, 168, 240, 0.36)" stroke="none" d="M3 10.5l9 4.5 9-4.5-9-4.5zM12 15l9-4.5V17l-9 4.5z" />
-      <path d="M12 10V2.5m-3.5 3.5L12 2.5 15.5 6" stroke="#6ee7a8" strokeWidth="1.9" />
+      <path d="M8 8 3 10.5l9 4.5 9-4.5L16 8M3 10.5V17l9 4.5 9-4.5v-6.5M12 15v6.5" stroke="#193857" strokeWidth="1.25" />
+      <path fill="#4fa8f0" fillOpacity="0.94" stroke="#d6eeff" strokeWidth="1" d="M3 10.5l9 4.5 9-4.5-9-4.5zM12 15l9-4.5V17l-9 4.5z" />
+      <path fill="#2d7ad4" stroke="none" d="M3 10.5 12 15v6.5L3 17z" />
+      <path d="M12 10V2.5m-3.5 3.5L12 2.5 15.5 6" stroke="#74f2b0" strokeWidth="2" />
     </>
   ),
   opening: (
@@ -175,43 +177,43 @@ const glyphs = {
   ),
   loftSrf: (
     <>
-      <path d="M4 18.5C7 14 17 14 20 18.5L17.5 6.5c-2.5-3-8.5-3-11 0z" fill="rgba(79, 168, 240, 0.3)" stroke="#6ec0ff" strokeWidth="1.5" />
-      <path d="M6.5 6.5c2.5-3 8.5-3 11 0M5.2 12.5c3.5-2.6 10.1-2.6 13.6 0M4 18.5c3-3 13-3 16 0" stroke="#ffd166" strokeWidth="1.4" />
+      <path d="M4 18.5C7 14 17 14 20 18.5L17.5 6.5c-2.5-3-8.5-3-11 0z" fill="#4fa8f0" fillOpacity="0.9" stroke="#d6eeff" strokeWidth="1.15" />
+      <path d="M6.5 6.5c2.5-3 8.5-3 11 0M5.2 12.5c3.5-2.6 10.1-2.6 13.6 0M4 18.5c3-3 13-3 16 0" stroke="#ffe066" strokeWidth="1.35" />
     </>
   ),
   revolveSrf: (
     <>
-      <line x1="12" y1="2.8" x2="12" y2="21.2" stroke="#ffd166" strokeDasharray="2.2 1.8" strokeWidth="1.3" />
-      <path d="M7 18.2c2-3.5 1.5-8.5-1.2-11.2h12.4c-2.7 2.7-3.2 7.7-1.2 11.2z" fill="rgba(79, 168, 240, 0.34)" stroke="#6ec0ff" strokeWidth="1.6" />
-      <path d="M6 12.4c1.2 2.4 10.8 2.4 12 0" stroke="#6ee7a8" strokeWidth="1.4" />
+      <line x1="12" y1="2.8" x2="12" y2="21.2" stroke="#ffe066" strokeDasharray="2.2 1.8" strokeWidth="1.3" />
+      <path d="M7 18.2c2-3.5 1.5-8.5-1.2-11.2h12.4c-2.7 2.7-3.2 7.7-1.2 11.2z" fill="#4fa8f0" fillOpacity="0.9" stroke="#d6eeff" strokeWidth="1.15" />
+      <path d="M6 12.4c1.2 2.4 10.8 2.4 12 0" stroke="#193857" strokeWidth="1.2" />
     </>
   ),
   sweepSrf: (
     <>
-      <path d="M3.5 18.5C6 10 14 9 20.5 5.5" stroke="#ffd166" strokeWidth="1.6" />
-      <path d="M5.5 19.5c2.5-6.5 9.5-7 15-10.5" stroke="#6ec0ff" strokeWidth="1.8" />
-      <circle cx="4.5" cy="18.8" r="2.2" fill="rgba(79, 168, 240, 0.45)" stroke="#cce8ff" strokeWidth="1.2" />
+      <path d="M3.5 18.5C6 10 14 9 20.5 5.5" stroke="#ffe066" strokeWidth="1.65" />
+      <path d="M5.5 19.5c2.5-6.5 9.5-7 15-10.5" stroke="#6ec0ff" strokeWidth="2" />
+      <circle cx="4.5" cy="18.8" r="2.3" fill="#4fa8f0" stroke="#d8efff" strokeWidth="1.1" />
     </>
   ),
   shellSolid: (
     <>
-      <path d="M3.5 7.2 12 3l8.5 4.2v9.6L12 21l-8.5-4.2z" fill="rgba(79, 168, 240, 0.3)" stroke="#6ec0ff" strokeWidth="1.6" />
-      <path d="M7 9l5-2.5L17 9v6l-5 2.5L7 15z" fill="#1e2229" stroke="#6ee7a8" strokeWidth="1.3" strokeDasharray="2 1.6" />
+      <path d="M3.5 7.2 12 3l8.5 4.2v9.6L12 21l-8.5-4.2z" fill="#4fa8f0" fillOpacity="0.9" stroke="#d8efff" strokeWidth="1.2" />
+      <path d="M7 9l5-2.5L17 9v6l-5 2.5L7 15z" fill="#1e2229" stroke="#74f2b0" strokeWidth="1.35" strokeDasharray="2 1.6" />
     </>
   ),
 
   // ── Booleans & Curve Editing ───────────────────────────────────────────
   booleanUnion: (
     <>
-      <circle cx="9.2" cy="14" r="5.6" fill="rgba(79, 168, 240, 0.46)" stroke="#9cd0ff" strokeWidth="1.5" />
-      <circle cx="14.8" cy="10" r="5.6" fill="rgba(79, 168, 240, 0.46)" stroke="#9cd0ff" strokeWidth="1.5" />
-      <path d="M9.2 8.4a5.6 5.6 0 0 1 0 11.2" fill="rgba(79, 168, 240, 0.46)" stroke="none" />
+      <circle cx="9.2" cy="14" r="5.6" fill="#4fa8f0" stroke="#d8efff" strokeWidth="1.2" />
+      <circle cx="14.8" cy="10" r="5.6" fill="#4fa8f0" stroke="#d8efff" strokeWidth="1.2" />
+      <path d="M9.2 8.4a5.6 5.6 0 0 1 0 11.2" fill="#4fa8f0" stroke="none" />
     </>
   ),
   booleanDiff: (
     <>
-      <rect x="3.5" y="8" width="11.5" height="11.5" rx="1.2" fill="rgba(79, 168, 240, 0.44)" stroke="#6ec0ff" strokeWidth="1.6" />
-      <rect x="9.5" y="4" width="11" height="11" rx="1.2" fill="rgba(255, 123, 114, 0.25)" stroke="#ff7b72" strokeWidth="1.5" strokeDasharray="2.2 1.8" />
+      <rect x="3.5" y="8" width="11.5" height="11.5" rx="1.2" fill="#4fa8f0" stroke="#d8efff" strokeWidth="1.25" />
+      <rect x="9.5" y="4" width="11" height="11" rx="1.2" fill="rgba(255, 107, 107, 0.34)" stroke="#ff726b" strokeWidth="1.6" strokeDasharray="2.2 1.8" />
     </>
   ),
   booleanInter: (
@@ -341,34 +343,34 @@ const glyphs = {
   ),
   subdBox: (
     <>
-      <rect x="4" y="4" width="16" height="16" rx="4.5" fill="rgba(44, 199, 199, 0.34)" stroke="#38d9d9" strokeWidth="1.7" />
-      <path d="M4 12h16M12 4v16" stroke="#a8ffff" strokeWidth="1.15" />
+      <rect x="4" y="4" width="16" height="16" rx="4.5" fill="#2cc7c7" fillOpacity="0.92" stroke="#c8ffff" strokeWidth="1.25" />
+      <path d="M4 12h16M12 4v16" stroke="#125656" strokeWidth="1.3" />
     </>
   ),
   subdSphere: (
     <>
-      <circle cx="12" cy="12" r="8.5" fill="rgba(44, 199, 199, 0.34)" stroke="#38d9d9" strokeWidth="1.7" />
-      <ellipse cx="12" cy="12" rx="8.5" ry="3.2" stroke="#a8ffff" strokeWidth="1" />
-      <ellipse cx="12" cy="12" rx="3.2" ry="8.5" stroke="#a8ffff" strokeWidth="1" />
+      <circle cx="12" cy="12" r="8.5" fill="#2cc7c7" fillOpacity="0.9" stroke="#c8ffff" strokeWidth="1.2" />
+      <ellipse cx="12" cy="12" rx="8.5" ry="3.2" stroke="#125656" strokeWidth="1.15" />
+      <ellipse cx="12" cy="12" rx="3.2" ry="8.5" stroke="#125656" strokeWidth="1.15" />
     </>
   ),
   subdCylinder: (
     <>
-      <path d="M5.5 6.8v10.4c0 2.2 13 2.2 13 0V6.8" fill="rgba(44, 199, 199, 0.32)" stroke="#38d9d9" strokeWidth="1.6" />
-      <ellipse cx="12" cy="6.8" rx="6.5" ry="2.5" fill="rgba(168, 255, 255, 0.35)" stroke="#a8ffff" strokeWidth="1.3" />
-      <path d="M12 9.3v10.2M5.5 12c2.5 1.8 10.5 1.8 13 0" stroke="#a8ffff" strokeWidth="0.95" />
+      <path d="M5.5 6.8v10.4c0 2.2 13 2.2 13 0V6.8" fill="#2cc7c7" fillOpacity="0.9" stroke="#c8ffff" strokeWidth="1.2" />
+      <ellipse cx="12" cy="6.8" rx="6.5" ry="2.5" fill="#63e6e6" stroke="#c8ffff" strokeWidth="1.1" />
+      <path d="M12 9.3v10.2M5.5 12c2.5 1.8 10.5 1.8 13 0" stroke="#125656" strokeWidth="1.1" />
     </>
   ),
   subdPlane: (
     <>
-      <rect x="3.8" y="6.2" width="16.4" height="11.6" rx="2.6" fill="rgba(44, 199, 199, 0.32)" stroke="#38d9d9" strokeWidth="1.6" />
-      <path d="M3.8 12h16.4M9.4 6.2v11.6M14.6 6.2v11.6" stroke="#a8ffff" strokeWidth="1" />
+      <rect x="3.8" y="6.2" width="16.4" height="11.6" rx="2.6" fill="#2cc7c7" fillOpacity="0.9" stroke="#c8ffff" strokeWidth="1.2" />
+      <path d="M3.8 12h16.4M9.4 6.2v11.6M14.6 6.2v11.6" stroke="#125656" strokeWidth="1.15" />
     </>
   ),
   meshGrid: (
     <>
-      <polygon points="12,3.5 20.5,12 12,20.5 3.5,12" fill="rgba(185, 103, 214, 0.32)" stroke="#c678e8" strokeWidth="1.6" />
-      <path d="M12 3.5v17M3.5 12h17M7.75 7.75l8.5 8.5M16.25 7.75l-8.5 8.5" stroke="#e8c6f5" strokeWidth="1" />
+      <polygon points="12,3.5 20.5,12 12,20.5 3.5,12" fill="#b459d1" fillOpacity="0.9" stroke="#e8c6f5" strokeWidth="1.2" />
+      <path d="M12 3.5v17M3.5 12h17M7.75 7.75l8.5 8.5M16.25 7.75l-8.5 8.5" stroke="#3c1b4a" strokeWidth="1.15" />
     </>
   ),
 
@@ -613,9 +615,9 @@ const glyphs = {
   // ── Display Mode Preview Glyphs (Rhino 9 Shaded Spheres/Modes) ─────────
   shaded: (
     <>
-      <circle cx="12" cy="12" r="8.8" fill="rgba(79, 168, 240, 0.35)" stroke="#6ec0ff" strokeWidth="1.5" />
-      <path fill="#4fa8f0" stroke="none" d="M12 3.2a8.8 8.8 0 0 1 0 17.6c4.6-4.4 4.6-13.2 0-17.6z" />
-      <circle cx="8.8" cy="8.5" r="2.1" fill="#d8eeff" opacity="0.65" stroke="none" />
+      <circle cx="12" cy="12" r="8.8" fill="#4fa8f0" stroke="#d8efff" strokeWidth="1.2" />
+      <path fill="#2d7ad4" stroke="none" d="M12 3.2a8.8 8.8 0 0 1 0 17.6c4.6-4.4 4.6-13.2 0-17.6z" />
+      <circle cx="8.8" cy="8.5" r="2.2" fill="#e6f5ff" opacity="0.78" stroke="none" />
     </>
   ),
   wireframe: (
@@ -689,7 +691,7 @@ export const CadIcon = forwardRef<SVGSVGElement, CadIconProps>(function CadIcon(
   const labelled = props["aria-label"] || props["aria-labelledby"];
   return (
     <svg xmlns="http://www.w3.org/2000/svg" ref={ref} width={size} height={size}
-      viewBox="0 0 24 24" fill="none" stroke="currentColor"
+      viewBox="1 1 22 22" fill="none" stroke="currentColor"
       strokeWidth={size === 16 ? 2 : 1.75} strokeLinecap="round" strokeLinejoin="round"
       focusable="false" aria-hidden={labelled ? undefined : true} role={labelled ? "img" : undefined}
       {...props}>

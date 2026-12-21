@@ -70,8 +70,8 @@ button.rhino-left-palette__corner {
 .rhino-left-palette__panel svg[data-rhino-tool-glyph] {
   display: block;
   flex: none;
-  width: calc(20px / 1.35);
-  height: calc(20px / 1.35);
+  width: calc(27px / 1.35);
+  height: calc(27px / 1.35);
 }
 .rhino-left-palette .rhino-sidebar-btn[aria-disabled="true"],
 .rhino-left-palette__action[aria-disabled="true"] { opacity: 0.35; filter: grayscale(1); cursor: help; }

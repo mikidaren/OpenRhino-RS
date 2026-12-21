@@ -22,7 +22,7 @@ describe("CadIcon multi-tone glyphs", () => {
   it("keeps the currentColor root and aria-hidden while children carry their own hex tones", () => {
     const tones = [
       ["line", "#ffd166"],
-      ["sphereSolid", "#6ec0ff"],
+      ["sphereSolid", "#4fa8f0"],
       ["dxfExport", "#6ee7a8"],
       ["layers", "#e85d5d"],
     ] as const;
@@ -45,7 +45,7 @@ describe("CadIcon multi-tone glyphs", () => {
 });
 
 describe("RhinoLeftToolGlyph families", () => {
-  it("renders a 20px diagram with a distinct family for curves, curve edits, surfaces, solids and SubD", () => {
+  it("renders a 27px diagram with solid Rhino family shading across curves, curve edits, surfaces, solids and SubD", () => {
     const families = [
       ["circle", "curve"],
       ["curve-tools", "curve-edit"],
@@ -57,9 +57,12 @@ describe("RhinoLeftToolGlyph families", () => {
     for (const [group, family] of families) {
       const item = { row: 1, col: 1 };
       const svg = renderToStaticMarkup(<RhinoLeftToolGlyph group={group} item={item} />);
-      expect(svg, group).toContain('width="20"');
-      expect(svg, group).toContain('height="20"');
+      expect(svg, group).toContain('width="27"');
+      expect(svg, group).toContain('height="27"');
+      expect(svg, group).toContain('viewBox="1 1 22 22"');
       expect(svg, group).toContain(`data-rhino-glyph-family="${family}"`);
+      if (group === "solid-creation") expect(svg).toContain('fill="#4fa8f0"');
+      if (group === "subd-creation") expect(svg).toContain('fill="#2cc7c7"');
       seen.add(family);
       const paths = svg.match(/<path\b/g) ?? [];
       expect(paths.length, `${group} path geometry`).toBe(leftToolbarGlyphGeometry(group, item).length);

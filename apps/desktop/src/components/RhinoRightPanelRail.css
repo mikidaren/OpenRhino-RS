@@ -20,7 +20,7 @@
   padding: 1px; gap: 0;
 }
 .rhino9-panel-rail .rhino9-panel-rail__icons > button > svg {
-  width: calc(22px / 1.35); height: calc(22px / 1.35); flex: none;
+  width: calc(24px / 1.35); height: calc(24px / 1.35); flex: none;
 }
 .rhino9-panel-rail .rhino9-panel-rail__tools > button > svg {
   width: calc(18px / 1.35); height: calc(18px / 1.35); flex: none;

@@ -19,7 +19,7 @@ describe("RhinoPanelIcon", () => {
       const html = renderToStaticMarkup(<RhinoPanelIcon id={id} />);
       expect(html).toContain(`data-rhino-panel-icon="${id}"`);
       expect(html).toContain('aria-hidden="true"');
-      expect(html).toContain('viewBox="0 0 24 24"');
+      expect(html).toContain('viewBox="1.2 1.2 21.6 21.6"');
       return html;
     });
     expect(new Set(markups).size).toBe(allIds.length);

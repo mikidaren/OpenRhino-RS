@@ -65,7 +65,7 @@ export function RhinoLayerToolIcon({ kind, size = 18 }: { kind: RhinoLayerToolIc
   return (
     <svg
       xmlns="http://www.w3.org/2000/svg"
-      viewBox="0 0 24 24"
+      viewBox="1.5 1.5 21 21"
       width={size}
       height={size}
       fill="none"
