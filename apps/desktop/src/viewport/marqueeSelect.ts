@@ -93,7 +93,7 @@ export function computeMarqueeMeshSelection(
 }
 
 /** Intersect all six visible half-spaces before projecting either endpoint. */
-function segmentIntersectsMarquee(a: THREE.Vector3, b: THREE.Vector3, frustum: THREE.Frustum): boolean {
+export function segmentIntersectsMarquee(a: THREE.Vector3, b: THREE.Vector3, frustum: THREE.Frustum): boolean {
   let enter = 0;
   let exit = 1;
   for (const plane of frustum.planes) {

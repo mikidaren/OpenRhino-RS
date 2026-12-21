@@ -180,6 +180,7 @@ type GeometryHost={
   selectedCurveIds:readonly string[];lockedCurveIds:readonly string[];
   records:readonly RecordBounds[];curves:readonly RecordBounds[];
   blockAxisDeg?:number;surfaceExtrude?:SurfaceExtrudeHost|null;wallCut?:WallCut;
+  exactSubGrip?:import("../app/exactSubGripFrameV2").ExactSubGripFrameV2;
   auxiliary():readonly [number,number,number]|undefined;
 };
 /** Reflect live selection in the visual pivot; no authoring selection can be minted here. */
@@ -214,6 +215,16 @@ export function syncGumballGeometry(host:GeometryHost) {
   const sub = subObjectSelection ?? null;
   let canExtrude = false;
   let surfaceAxes: number | undefined;
+  g.setSubGripAxes?.(host.exactSubGrip?(host.exactSubGrip.tangent?6:4):undefined);
+  if(host.exactSubGrip){
+    pivot.position.set(...host.exactSubGrip.center);
+    const normal=new THREE.Vector3(...host.exactSubGrip.normal);
+    if(host.exactSubGrip.tangent){
+      const x=new THREE.Vector3(...host.exactSubGrip.tangent),y=normal.clone().cross(x).normalize();
+      pivot.quaternion.setFromRotationMatrix(new THREE.Matrix4().makeBasis(x,y,normal));
+    }else pivot.quaternion.setFromUnitVectors(new THREE.Vector3(0,0,1),normal);
+    pivot.scale.set(1,1,1);pivot.updateMatrixWorld(true);g.setCanExtrude(false);g.setEnabled(true);return;
+  }
   if (sub) {
     canExtrude = true;
     pivot.position.set(sub.centroid[0], sub.centroid[1], sub.centroid[2]);

@@ -101,8 +101,10 @@ export function createPointerPress(
     const ctrlKey = e.ctrlKey || e.metaKey;
     const ctrlShiftSub = e.button === 0 && !interactiveAtDown && !grabbedGumball &&
       isSubObjectPick({ctrlKey,shiftKey:e.shiftKey},capturedProfile,!!nativeSubDRef.current.postSelect);
+    const exactComponentDrag = ctrlShiftSub && capturedProfile==="rhino" && ctrlKey && e.shiftKey && !e.altKey &&
+      !sessionRef.current && !nativeSubDRef.current.postSelect && !!exactBinding.current?.pickedComponents && !!exactBinding.current.view.caches.length;
     // PointsOn grips never claim an idle edge marquee chord.
-    if (e.button === 0 && !grabbedGumball && !interactiveAtDown && pointsOnRef.current &&
+    if (e.button === 0 && !grabbedGumball && !interactiveAtDown && pointsOnRef.current && !exactComponentDrag &&
         !(ctrlShiftSub && ctrlKey && e.shiftKey && !sessionRef.current &&
           !nativeSubDRef.current.postSelect && nativeSubDRef.current.mode !== "face" &&
           nativeSubDRef.current.mode !== "vertex" && callbacksRef.current.onSelectComponentEdges)) {
@@ -162,7 +164,7 @@ export function createPointerPress(
       shiftKey: e.shiftKey,
       ctrlKey,
       selectionCtrlKey: capturedProfile === "sketchup" ? sketchUpSelectModifier(e,macOS) : ctrlKey,
-      ctrlShift: ctrlShiftSub,
+      ctrlShift: ctrlShiftSub, exactComponentDrag,
       edgeRecords: ctrlShiftSub && ctrlKey && e.shiftKey && !e.altKey && !!pane &&
         !startedOnGrip && !sessionRef.current && !nativeSubDRef.current.postSelect &&
         nativeSubDRef.current.mode !== "face" && nativeSubDRef.current.mode !== "vertex" &&

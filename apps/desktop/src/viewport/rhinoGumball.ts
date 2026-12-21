@@ -60,6 +60,7 @@ function modifiedSingleSidedHandle(e: PointerEvent) {
 }
 
 export interface RhinoGumballOptions {
+  exactSubGripActive?():boolean;
   onCutChange?: (state:{distance:number;ready:boolean}|null)=>void;
   owner?:PointerOwner;
   scene: THREE.Scene;
@@ -472,6 +473,22 @@ export class RhinoGumball {
   private readonly owner:PointerOwner;
   private drag: DragState | null = null;
   private enabled = false;
+  private subGripAxes?:number;
+  private readonly moveGroups:THREE.Group[]=[];
+  private readonly scaleGroups:THREE.Group[]=[];
+  /** Direct-edit grips show only movable arrows; hidden handles do not steal hits. */
+  setSubGripAxes(mask?:number){
+    if(this.subGripAxes===mask)return;
+    this.subGripAxes=mask;
+    this.moveGroups.forEach((g,i)=>{g.visible=mask===undefined||!!(mask&(1<<i));});
+    this.scaleGroups.forEach(g=>{g.visible=mask===undefined;});
+    this.centerBillboard.visible=mask===undefined;
+    for(const target of this.hitTargets){
+      const h=target.userData.rhinoHandle as RhinoGumballHandleInfo|undefined;
+      if(h&&(h.kind==="move"||h.kind==="scale"||h.kind==="center"))
+        target.layers.mask=mask===undefined||h.kind==="move"&&!!(mask&(1<<h.axisIndex))?1:0;
+    }
+  }
   private extrudeAxes = 0;
   private surfaceExtrude = false;
   private sizeMultiplier = 1;
@@ -573,7 +590,7 @@ export class RhinoGumball {
     const aligned = camera instanceof THREE.OrthographicCamera &&
       Math.max(Math.abs(view.x), Math.abs(view.y), Math.abs(view.z)) > 1 - 1e-12;
     for (const { mesh, lines, proxy, axis } of this.planarHandles) {
-      mesh.visible = !aligned || Math.abs(view.dot(axis)) > 0.5;
+      mesh.visible = this.subGripAxes===undefined&&(!aligned || Math.abs(view.dot(axis)) > 0.5);
       if (lines) lines.visible = mesh.visible;
       proxy.layers.mask = mesh.visible ? mesh.layers.mask : 0;
     }
@@ -706,6 +723,7 @@ export class RhinoGumball {
     g.add(proxy);
     this.hitTargets.push(proxy);
     this.root.add(g);
+    this.moveGroups[axisIndex]=g;
     this.registerHandleVisuals(`move:${axisIndex}`, [mat]);
   }
 
@@ -787,6 +805,7 @@ export class RhinoGumball {
     g.add(proxy);
     this.hitTargets.push(proxy);
     this.root.add(g);
+    this.scaleGroups[axisIndex]=g;
     this.registerHandleVisuals(`scale:${axisIndex}`, [stemMat, sqMat, fillMat]);
   }
 
@@ -1024,22 +1043,22 @@ export class RhinoGumball {
   private onDragPointerMove = (e: PointerEvent): void => {
     const drag = this.drag;
     if (!drag || !this.owner.owns("gumball",e.pointerId)) return;
-    if ((drag.cut || drag.handle.surfaceExtrude) && (modifiedSingleSidedHandle(e) || !this.enabled)) {
+    if ((drag.cut || drag.handle.surfaceExtrude || this.opts.exactSubGripActive?.()) && (modifiedSingleSidedHandle(e) || !this.enabled)) {
       this.cancelDrag();
-      if (drag.handle.surfaceExtrude) this.opts.onCancel?.();
+      if (drag.handle.surfaceExtrude || this.opts.exactSubGripActive?.()) this.opts.onCancel?.();
       return;
     }
     const ndc = this.opts.toNdc(e.clientX, e.clientY);
     if (!ndc) {
-      if (drag.cut || drag.handle.surfaceExtrude) this.cancelDrag();
-      if (drag.handle.surfaceExtrude) this.opts.onCancel?.();
+      if (drag.cut || drag.handle.surfaceExtrude || this.opts.exactSubGripActive?.()) this.cancelDrag();
+      if (drag.handle.surfaceExtrude || this.opts.exactSubGripActive?.()) this.opts.onCancel?.();
       return;
     }
     this.raycaster.setFromCamera(ndc, drag.camera);
     const hit = this.raycaster.ray.intersectPlane(drag.plane, this._v3);
     if (!hit) {
-      if (drag.cut || drag.handle.surfaceExtrude) this.cancelDrag();
-      if (drag.handle.surfaceExtrude) this.opts.onCancel?.();
+      if (drag.cut || drag.handle.surfaceExtrude || this.opts.exactSubGripActive?.()) this.cancelDrag();
+      if (drag.handle.surfaceExtrude || this.opts.exactSubGripActive?.()) this.opts.onCancel?.();
       return;
     }
     if (drag.cut) {
@@ -1118,7 +1137,7 @@ export class RhinoGumball {
     const drag = this.drag;
     if (!drag) return;
     // Re-solve at the actual release coordinate; a last-good move is not authority.
-    if ((drag.cut || drag.handle.surfaceExtrude) && e.type === "pointerup") this.onDragPointerMove(e);
+    if ((drag.cut || drag.handle.surfaceExtrude || this.opts.exactSubGripActive?.()) && e.type === "pointerup") this.onDragPointerMove(e);
     if (!this.owner.end("gumball",e.pointerId)) return;
     if (e.type === "pointercancel") {
       this.cancelDrag();

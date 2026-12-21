@@ -198,7 +198,7 @@ export function createPointerRelease(
     const selectionKeys = {shiftKey:down.shiftKey,ctrlKey:down.selectionCtrlKey};
 
     /* Ctrl+Shift+Left-Click: Rhino sub-object face selection (exact shortcut). */
-    if (((down as DownInfo).ctrlShift || nativeSubDRef.current.postSelect) && dist < 5) {
+    if (((down as DownInfo).ctrlShift || nativeSubDRef.current.postSelect) && !down.marquee && dist < (down.ctrlShift ? 6 : 5)) {
       if(pickOwnedGeometry(e,down,"subObject"))return;
       const sub = pickSubObjectAt(e.clientX, e.clientY, down.pane);
       if (!sub && down.edgeRecords === recordsRef.current && cb.onSelectComponentEdges &&
@@ -211,7 +211,7 @@ export function createPointerRelease(
       return;
     }
 
-    if (dist < 5) {
+    if (!down.marquee && dist < 5) {
       if(pickOwnedGeometry(e,down,"body"))return;
       if(!sessionRef.current)groupClicks.record(down.interactionGeneration);
       /* Left click pick: meshes AND curves; a closer curve hit wins.
@@ -289,6 +289,15 @@ export function createPointerRelease(
       rect:()=>wrap.getBoundingClientRect(), currentEdgeRecords:recordsRef.current,
       componentEligible:!sessionRef.current&&!nativeSubDRef.current.postSelect&&
         nativeSubDRef.current.mode!=="face"&&nativeSubDRef.current.mode!=="vertex",
+      exactComponents:(area,preset)=>{
+        const binding=exactBinding.current,pane=panesRef.current.get(preset),display=kernelDisplayRef.current;
+        if(!down.exactComponentDrag||!binding?.pickedComponents||binding.view!==down.exactViewAtDown||
+            !pane||!display||sessionRef.current||nativeSubDRef.current.postSelect||
+            !passesSelectionFilter("subObject",selectionFilterRef.current))return;
+        const {w,h}=containerSize(), blocked=new Set([...exactUi.current.hiddenMeshIds,...lockedRef.current]);
+        const hits=display.computeExactSubMarquee(binding,area,pane.camera,paneRectForPreset(preset,w,h),id=>!blocked.has(id));
+        if(hits.length){binding.pickedComponents(hits);return true;}
+      },
       pickComponentEdges, computeMarqueeSelection, computeMarqueeCurveSelection,
       computeExactMarqueeSelection:(area,preset)=>{
         const binding=exactBinding.current,pane=panesRef.current.get(preset),display=kernelDisplayRef.current;

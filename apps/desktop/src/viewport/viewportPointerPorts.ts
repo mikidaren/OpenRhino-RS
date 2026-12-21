@@ -54,6 +54,7 @@ export interface DownInfo {
   shiftKey: boolean;
   ctrlKey: boolean;
   ctrlShift: boolean;
+  exactComponentDrag?: boolean;
   edgeRecords?: MeshRecord[];
   selectionCtrlKey: boolean;
   startedOnGumball: boolean;

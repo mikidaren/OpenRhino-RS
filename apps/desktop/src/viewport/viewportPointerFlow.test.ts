@@ -184,3 +184,28 @@ it("coalesces wheel hover and discards a scheduled refresh when the document ses
   expect(f.host.computeInteractivePoint).toHaveBeenCalledTimes(1);
   expect(f.host.setHoverSnap).toHaveBeenLastCalledWith(null);
 });
+
+it("Rhino Ctrl+Shift uses a sub-six-pixel press as a single exact face click, then a drag as component-only selection",()=>{
+  const f=fixture(),lease={documentId:"u1-pointer",revision:1},picked=vi.fn(),pickedComponents=vi.fn();
+  const cache={bodyId:"body",placement:{origin:{x:0,y:0,z:0},x_axis:{x:1,y:0,z:0},y_axis:{x:0,y:1,z:0},normal:{x:0,y:0,z:1}},
+    positions:[[-.8,-.8,0],[.8,-.8,0],[0,.8,0]] as const,normals:[[0,0,1],[0,0,1],[0,0,1]] as const,
+    indices:[0,1,2],triangleFaceIds:["face"],edges:[[-.8,-.8,0],[.8,-.8,0]] as const,edgeSegmentIds:["edge"]};
+  const view={...lease,undoDepth:0,redoDepth:0,unavailable:[],caches:[cache]};
+  f.exactBinding.current={...bindKernelViewportV2(view,()=>lease),picked,pickedComponents};
+  f.display.sync(undefined,view);
+  const keys={ctrlKey:true,shiftKey:true};
+  f.event("pointerdown",{...keys,clientX:500,clientY:500});
+  f.event("pointermove",{...keys,clientX:505.5,clientY:500});
+  f.event("pointerup",{...keys,clientX:505.5,clientY:500});
+  expect(picked).toHaveBeenCalledWith(expect.objectContaining({kind:"face",id:"face"}),"subObject",true);
+  expect(pickedComponents).not.toHaveBeenCalled();
+  const drag=()=>{f.event("pointerdown",{...keys,clientX:90,clientY:90});
+    f.event("pointermove",{...keys,clientX:910,clientY:910});
+    f.event("pointerup",{...keys,clientX:910,clientY:910});};
+  drag();
+  expect(pickedComponents).toHaveBeenCalledTimes(1);
+  expect(pickedComponents.mock.calls[0]![0]).toEqual([expect.objectContaining({kind:"face",id:"face"}),expect.objectContaining({kind:"edge",id:"edge"})]);
+  expect(f.onExactMarquee).not.toHaveBeenCalled();expect(f.callbacks.onSelectMeshes).not.toHaveBeenCalled();
+  f.host.lockedRef.current=["body"];drag();
+  expect(pickedComponents).toHaveBeenCalledTimes(1);
+});

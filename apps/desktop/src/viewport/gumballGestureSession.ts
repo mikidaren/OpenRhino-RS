@@ -1,3 +1,4 @@
+import {exactSubGripDragV2} from "./exactSubGripDragV2";
 import * as THREE from "three";
 import type { Pt } from "../core/geometry/math";
 import type { SubObjectSelection } from "../types/blueprint";
@@ -52,7 +53,12 @@ export function createGumballGestureSession(host: GumballGestureHost) {
     updateControlsEnabled();
     resetGumballPivot();
   }
+  let grip:{owner:ReturnType<typeof exactSubGripDragV2>;start:THREE.Vector3;axis:THREE.Vector3}|undefined;
+  function cancelSubGrip(){if(!grip)return false;grip.owner.cancel();return true;}
+  function sampleGrip(finish=false){if(grip&&pivotRef.current)grip.owner.sample(
+    pivotRef.current.position.clone().sub(grip.start).dot(grip.axis),finish);}
   function applyGumballPreview() {
+    if(grip){sampleGrip();return;}
     if (gumballCenterDragRef.current) return; /* center: pivot only, no geometry */
     if (subObjectDragRef.current.active) {
       applySubObjectPushPullPreview();
@@ -97,6 +103,23 @@ export function createGumballGestureSession(host: GumballGestureHost) {
     const pivot = pivotRef.current;
     if (!pivot || gumballSnapshotRef.current || sessionRef.current) return;
     const bodyId=exactUi.current.exactBodyIdV2, view=exactBinding.current?.view;
+    const sub=exactUi.current.exactSubPickV2;
+    if(sub){
+      const live=()=>!!view&&exactBinding.current?.view===view&&exactUi.current.exactSubPickV2===sub&&
+        !lockedRef.current.includes(sub.bodyId)&&!exactUi.current.hiddenMeshIds.includes(sub.bodyId);
+      if(grip||ctrlDown||altDown||handle.kind!=="move"||(sub.kind==="face"&&handle.axisIndex!==2)||!live()){
+        gumballRef.current?.cancelDrag();return;
+      }
+      const axis=handle.axisLocal.clone().applyQuaternion(pivot.quaternion).normalize();
+      const lease=exactUi.current.onBeginExactSubGripV2?.(sub,axis.toArray());
+      if(!lease||!host.paintGrip){lease?.cancel();gumballRef.current?.cancelDrag();return;}
+      const start=pivot.position.clone(),owner=exactSubGripDragV2(lease,host.paintGrip,live,ok=>{
+        grip=undefined;
+        if(!ok&&live()){pivot.position.copy(start);pivot.updateMatrixWorld(true);}
+        gumballDraggingRef.current=false;setGumballDraggingUi(false);updateControlsEnabled();
+      });
+      grip={owner,start,axis};gumballDraggingRef.current=true;setGumballDraggingUi(true);updateControlsEnabled();return;
+    }
     if(bodyId){
       if(!view||ctrlDown||altDown||lockedRef.current.includes(bodyId)||exactUi.current.hiddenMeshIds.includes(bodyId)||
         !kernelDisplayRef.current?.selectedBodyBoundsV2(view,bodyId)){gumballRef.current?.cancelDrag();return;}
@@ -188,6 +211,7 @@ export function createGumballGestureSession(host: GumballGestureHost) {
     setGumballCopy(ctrlDown || altKeyHeldRef.current || ctrlKeyHeldRef.current);
   }
   function cancelHandleDrag(){
+    if(cancelSubGrip()){gumballRef.current?.cancelDrag();return true;}
     if(cancelFaceDrag()) return true;
     const g=gumballRef.current;
     if(!gumballDraggingRef.current && !g?.dragging) return false;
@@ -225,6 +249,7 @@ export function createGumballGestureSession(host: GumballGestureHost) {
     return true;
   }
   function finishGumballDrag() {
+    if(grip){sampleGrip(true);return;}
     /* Sub-object PushPull commit */
     if (subObjectDragRef.current.active) {
       const sub = subObjectRef.current;
@@ -367,7 +392,7 @@ export function createGumballGestureSession(host: GumballGestureHost) {
     finishGumballDrag();
   }
   return {
-    applyGumballPreview, startGumballDrag, commitRhinoGumballDrag, cancelHandleDrag, cancelFaceDrag,
+    cancelSubGrip, applyGumballPreview, startGumballDrag, commitRhinoGumballDrag, cancelHandleDrag, cancelFaceDrag,
     resetCustomGumballPivot, latchFaceCopy, settleSurfaceExtrude, clearPushPullPreview,
     paintFaceShell: preview.paintFaceShell, previewGumballExtrude: preview.previewGumballExtrude,
     ...numeric,

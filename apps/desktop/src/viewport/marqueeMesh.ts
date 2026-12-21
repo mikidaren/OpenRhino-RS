@@ -4,7 +4,7 @@ import type { PaneRect } from "./osnap";
 
 /** Clip only ambiguous crossing triangles. This also detects a small marquee
  * entirely inside a large glass pane, or one straddling the camera near plane. */
-function crosses(a:THREE.Vector3,b:THREE.Vector3,c:THREE.Vector3,planes:THREE.Plane[]) {
+export function triangleCrossesFrustum(a:THREE.Vector3,b:THREE.Vector3,c:THREE.Vector3,planes:THREE.Plane[]) {
   let points=[a,b,c];
   for (const plane of planes) {
     if (points.every(p=>plane.distanceToPoint(p)>=0)) continue;
@@ -61,7 +61,7 @@ export function meshMarqueeTest(camera:THREE.Camera,pane:PaneRect,r:MarqueeRect)
           }
         }
         if (aInside || frustum.containsPoint(b) || frustum.containsPoint(c)) return true;
-        if (crosses(a,b,c,frustum.planes)) return true;
+        if (triangleCrossesFrustum(a,b,c,frustum.planes)) return true;
       }
     }
     return r.windowSelect && length>=3;

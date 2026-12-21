@@ -125,11 +125,11 @@ export function createPointerMove(
       !down.interactive &&
       (!sessionRef.current || (sessionRef.current.cellPostSelect && sessionRef.current.options.__selecting === "Yes")) &&
       !down.startedOnGumball &&
-      ((!down.ctrlShift && down.startedOnEmpty) ||
+      (down.exactComponentDrag || (!down.ctrlShift && down.startedOnEmpty) ||
         (down.edgeRecords && down.edgeRecords === recordsRef.current && !!callbacksRef.current.onSelectComponentEdges))
     ) {
       const dist = Math.hypot(e.clientX - down.startX, e.clientY - down.startY);
-      if (dist >= 5) {
+      if (dist >= (down.ctrlShift ? 6 : 5)) {
         if (!down.marquee && canPaintOnlyMarquee(down) && isPlainMarqueePointer(e)) {
           // The first move still invalidates. Reuse the down ray only at
           // the same view and exclude light/annotation starts as well.

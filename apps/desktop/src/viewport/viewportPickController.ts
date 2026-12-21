@@ -90,6 +90,7 @@ type MarqueeHost<Edge, SubD, Body, Curve> = {
   rect(): { left: number; top: number };
   currentEdgeRecords: unknown;
   componentEligible: boolean;
+  exactComponents?(area:MarqueeState,pane:CameraPreset):boolean|void;
   pickComponentEdges(area: MarqueeState, pane: CameraPreset): { physical: Edge[]; subd: SubD[] };
   computeMarqueeSelection(area: MarqueeState, pane: CameraPreset): string[];
   computeMarqueeCurveSelection(area: MarqueeState, pane: CameraPreset): string[];
@@ -108,11 +109,12 @@ export function publishMarqueeSelection<Edge, SubD, Body = unknown, Curve = unkn
   host: MarqueeHost<Edge, SubD, Body, Curve>,
 ) {
   if (!down.marquee) return;
-  if (down.ctrlShift && (down.edgeRecords !== host.currentEdgeRecords || !host.onEdges || !host.componentEligible)) return;
   if (!down.ctrlShift && !down.startedOnEmpty) return;
   const rect = host.rect();
   const area = { startX: down.relX, startY: down.relY, curX: e.clientX - rect.left, curY: e.clientY - rect.top };
   if (down.ctrlShift) {
+    if(host.exactComponents?.(area, down.pane))return;
+    if(down.edgeRecords !== host.currentEdgeRecords || !host.onEdges || !host.componentEligible)return;
     const hits = host.pickComponentEdges(area, down.pane);
     if (hits.physical.length || hits.subd.length) host.onEdges?.(hits.physical, hits.subd);
     return;

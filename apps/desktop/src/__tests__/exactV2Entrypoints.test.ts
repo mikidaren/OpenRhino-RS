@@ -12,7 +12,7 @@ import { findCommandSpec, rhinoCommandCatalog, suggestCommands } from "../rhino/
 import { WORLD_TOP_CPLANE } from "../viewport/cplane";
 
 const placement={origin:{x:0,y:0,z:0},x_axis:{x:1,y:0,z:0},y_axis:{x:0,y:1,z:0},normal:{x:0,y:0,z:1}};
-function harness(beforePreview?:()=>Promise<void>,beforeMeasure?:()=>Promise<void>){
+function harness(beforePreview?:()=>Promise<void>,beforeMeasure?:()=>Promise<void>,frame=placement){
   const store=new DocumentStore<null>("m"), calls:{op:string;command?:unknown;expectedRevision?:number}[]=[];
   let revision=0,disposed=false,generation=0;
   const session=createExactAppSessionV2(store,false,()=>({async send(input){
@@ -21,7 +21,7 @@ function harness(beforePreview?:()=>Promise<void>,beforeMeasure?:()=>Promise<voi
     if(q.op==="loft_sections"||q.op==="execute"&&!["export_step","preview","cancel_preview","mass_properties"].includes(q.command?.type))revision++;
     if(q.command?.type==="preview")await beforePreview?.();
     if(q.command?.type==="mass_properties")await beforeMeasure?.();
-    const views=revision ? [{entityId:"body-a",display:{kind:"body",status:"ready",placement,
+    const views=revision ? [{entityId:"body-a",display:{kind:"body",status:"ready",placement:frame,
       positions:[[0,0,0],[1,0,0],[0,1,0]],normals:[[0,0,1],[0,0,1],[0,0,1]],indices:[0,1,2],
       edges:[[0,0,0],[1,0,0]],triangleFaceIds:["face-a"],edgeSegmentIds:["edge-a"]}}] : [];
     const result=q.op==="read"?{op:q.op,undoDepth:revision,redoDepth:0,views}:(q.op==="execute"||q.op==="loft_sections")
@@ -398,5 +398,25 @@ describe("exact Line and Split commands",()=>{
     expect(calls[n]).toMatchObject({expectedRevision:1,command:{type:"split_plane",body:"body-a",local_plane:{origin:{x:2,y:0,z:0},normal:{x:1,y:0,z:0}}}});
     expect(await run(selection,()=>selection)).toBe(true);
     expect(calls).toHaveLength(n+2);
+  });
+});
+
+describe("exact sub-grip app authoring",()=>{
+  it.each(["edge","offset","pull"] as const)("previews %s under a bound topology ID; rotated placement and revision survive until rendered commit",async(mode)=>{
+    const h=harness(undefined,undefined,{origin:{x:10,y:20,z:30},x_axis:{x:0,y:1,z:0},y_axis:{x:-1,y:0,z:0},normal:{x:0,y:0,z:1}});
+    const owner=await h.session.ensure(()=>true);await owner!.controller.execute(h.session.current()!,{type:"box"});
+    const original=h.store.getKernelReadProjectionV2()!,base=bindKernelViewportV2(original,h.session.current);
+    const view={...base,...bindExactSubobjectEditV2(base,h.session.current)},kind=mode==="edge"?"edge":"face";
+    const pick=view.resolve(original.caches[0],kind,0)!;
+    const arm=(p=pick)=>armExactSketchPullV2(h.session,view,p,()=>true,"grip",()=>{},{mode,axis:mode==="edge"?[1,0,0]:[0,0,1]});
+    expect(arm({...pick})).toBeUndefined();
+    const drag=arm()!,shown=(await drag.preview(.625))!;
+    expect(h.store.getKernelReadProjectionV2()).toBe(original);
+    expect(await drag.confirm(shown)).toBe(false);expect(drag.markRendered(shown)).toBe(true);
+    expect(await drag.confirm(shown)).toBe(true);expect(await drag.confirm(shown)).toBe(false);
+    expect(h.calls.find(c=>(c.command as {type?:string})?.type==="preview")?.command).toMatchObject({edit:mode==="edge"?
+      {type:"move_edge",target:{body:"body-a",edge:"edge-a"},local_displacement:{x:0,y:-.625,z:0}}:
+      {type:mode==="offset"?"offset_face":"push_pull",target:{body:"body-a",face:"face-a"},signed_distance:.625}});
+    expect(h.session.current()?.revision).toBe(2);expect(h.store.getSnapshot().sceneMeshes).toEqual([]);
   });
 });
