@@ -153,6 +153,16 @@ fn placed_boolean(
     // Polynomial graph/prism Booleans certify the exact relative
     // cardinal displacement themselves; do not reframe a curved NURBS
     // operand through the older planar-only adapter.
+    if let Some(result) = crate::brep::v2::boolean::level_graph_cone::try_boolean(
+        a,b,op,GEOMETRY_TOLERANCE,
+    ) {
+        return result;
+    }
+    if let Some(result) = crate::brep::v2::boolean::level_graph_cylinder::try_boolean(
+        a,b,op,GEOMETRY_TOLERANCE,
+    ) {
+        return result;
+    }
     if let Some(result) = crate::brep::v2::boolean::height_partition::try_boolean(
         a, b, op, GEOMETRY_TOLERANCE,
     ) {

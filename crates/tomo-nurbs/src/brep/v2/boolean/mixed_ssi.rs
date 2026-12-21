@@ -578,3 +578,10 @@ pub use graph_cylinder::{
     intersect_bilinear_heightgraph_vertical_cylinder, LiftedCircleQuarter,
     LiftedGraphCylinderSection,
 };
+
+#[path = "mixed_graph_level_circle.rs"]
+mod level_circle;
+pub use level_circle::{certify_level_graph_cone_section, certify_level_graph_cylinder_section, LevelGraphConeSection, LevelGraphCylinderSection};
+pub(in crate::brep::v2) use level_circle::{certify_level_support,graph_local_moments,LocalGraphMoments};
+
+pub(in crate::brep::v2) use level_circle::{recover_cone_base,exact_cone_line_subset};

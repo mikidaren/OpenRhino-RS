@@ -1,6 +1,6 @@
 //! Generic single-shell exchange for explicitly charted circular-sweep faces,
 //! bounded analytical sphere seams, certified closed rational section sweeps,
-//! and certified polynomial heightfield arrangements.
+//! certified polynomial heightfield arrangements and level-circular graph/cylinder and graph/cone cuts.
 //! All curve/face associations live in standard STEP entities.
 //! The reader checks incident owners, sense, context, finite trims, complete
 //! traversal, analytic validation and rejects geometry outside this profile.
@@ -11,6 +11,7 @@ pub(super) fn body_candidate(b: &BrepBodyV2) -> bool {
         || super::super::fillet::round_band::support(b).is_some()
         || section_sweep_hint(b)
         || roof_arrangement_hint(b)
+        || level_graph_hint(b)
         || b.faces.iter().any(|f| {
             !f.inner_loops.is_empty() && matches!(f.surface, Surface3D::ExtrudedSurface { .. })
         })
@@ -121,6 +122,99 @@ fn roof_source_hint(d: &Data, faces: &[u64]) -> R<bool> {
     }
     Ok(true)
 }
+// The actual closed native proof is mandatory. Dispatch recognizes only
+// the bounded polynomial level-circle graph family and one analytic round support.
+fn level_graph_hint(b: &BrepBodyV2) -> bool {
+    (super::super::boolean::level_graph_cylinder::candidate(b)
+        || super::super::boolean::level_graph_cone::candidate(b))
+        && (3..=8).contains(&b.faces.len())
+        && b.faces
+            .iter()
+            .filter(|f| {
+                matches!(
+                    f.surface,
+                    Surface3D::Cylinder { .. } | Surface3D::Cone { .. }
+                )
+            })
+            .count()
+            == 1
+        && b.faces.iter().all(|f| match &f.surface {
+            Surface3D::Plane { .. } | Surface3D::Cylinder { .. } | Surface3D::Cone { .. } => true,
+            Surface3D::NurbsSurface { surface } => level_support(surface),
+            _ => false,
+        })
+}
+fn certify_level_graph(b: &BrepBodyV2) -> R<()> {
+    if super::super::boolean::level_graph_cone::candidate(b) {
+        super::super::boolean::level_graph_cone::certificate(b, 1e-9)?;
+    } else {
+        super::super::boolean::level_graph_cylinder::certificate(b, 1e-9)?;
+    }
+    Ok(())
+}
+fn level_support(s: &crate::NurbsSurface) -> bool {
+    let knots = |p: usize, ks: &[f64]| {
+        (1..=8).contains(&p)
+            && ks.len() == 2 * (p + 1)
+            && ks[..=p].iter().all(|v| *v == 0.)
+            && ks[p + 1..].iter().all(|v| *v == 1.)
+    };
+    knots(s.degree_u, &s.knots_u)
+        && knots(s.degree_v, &s.knots_v)
+        && s.num_u == s.degree_u + 1
+        && s.num_v == s.degree_v + 1
+        && s.control_points.len() == s.num_u * s.num_v
+        && s.control_points.iter().all(|p| p.weight == 1.)
+}
+fn level_source_hint(d: &Data, faces: &[u64]) -> R<bool> {
+    if !(3..=8).contains(&faces.len()) {
+        return Ok(false);
+    }
+    let mut roofs = vec![];
+    let mut round_supports = 0;
+    for &id in faces {
+        let f = d.args(id, "ADVANCED_FACE", 4)?;
+        let sid = f[2].id()?;
+        let s = d.get(sid)?;
+        if spline_item(s, "B_SPLINE_SURFACE_WITH_KNOTS") {
+            roofs.push(sid);
+        } else if s.is("CYLINDRICAL_SURFACE") || s.is("CONICAL_SURFACE") {
+            round_supports += 1;
+        } else if !s.is("PLANE") {
+            return Ok(false);
+        }
+    }
+    if round_supports != 1 || roofs.len() != 1 {
+        return Ok(false);
+    }
+    // Every edge must have two explicit PCURVEs; earlier natural or
+    // partially charted sources continue to their existing dispatch.
+    for e in d.0.values().filter(|e| e.is("EDGE_CURVE")) {
+        let sc = d.get(e.args("EDGE_CURVE", 5)?[3].id()?)?;
+        let args = if sc.is("SURFACE_CURVE") {
+            sc.args("SURFACE_CURVE", 4)?
+        } else if sc.is("SEAM_CURVE") {
+            sc.args("SEAM_CURVE", 4)?
+        } else {
+            return Ok(false);
+        };
+        if args[2].refs()?.len() != 2 {
+            return Ok(false);
+        }
+    }
+    let roof = roofs[0];
+    if !level_support(&natural_surface(d, roof, 1.)?) {
+        return Ok(false);
+    }
+    let mut graph_circle = 0;
+    for p in d.0.values().filter(|p| p.is("PCURVE")) {
+        let a = p.args("PCURVE", 3)?;
+        if a[1].id()? == roof && d.get(parametric_item(d, a[2].id()?)?)?.is("CIRCLE") {
+            graph_circle += 1;
+        }
+    }
+    Ok(graph_circle == 1)
+}
 fn spline_item(v: &Val, kind: &str) -> bool {
     v.is(kind) || matches!(v, Val::List(items) if items.iter().any(|p| p.is(kind)))
 }
@@ -158,7 +252,10 @@ fn section_source_hint(d: &Data, faces: &[u64]) -> R<bool> {
     Ok(true)
 }
 pub(super) fn source_candidate(d: &Data, shell: &[Val]) -> R<bool> {
-    if section_source_hint(d, &shell[1].refs()?)? || roof_source_hint(d, &shell[1].refs()?)? {
+    if section_source_hint(d, &shell[1].refs()?)?
+        || roof_source_hint(d, &shell[1].refs()?)?
+        || level_source_hint(d, &shell[1].refs()?)?
+    {
         return Ok(true);
     }
     let mut cylinder = false;
@@ -183,7 +280,7 @@ fn circ(w: &mut Writer, fr: Plane, r: f64) -> R<u64> {
     let ax = w.axis(fr)?;
     Ok(w.put(format!("CIRCLE('',#{ax},{})", real(r))))
 }
-fn support_out(w: &mut Writer, s: &Surface3D) -> R<u64> {
+fn support_out(w: &mut Writer, s: &Surface3D, level: bool) -> R<u64> {
     match s {
         Surface3D::Plane { frame } => {
             let ax = w.axis(*frame)?;
@@ -203,8 +300,36 @@ fn support_out(w: &mut Writer, s: &Surface3D) -> R<u64> {
         Surface3D::Torus { .. } | Surface3D::Cylinder { .. } | Surface3D::Sphere { .. } => {
             surface_entity(w, s, false, false, false)
         }
+        Surface3D::Cone {
+            apex_frame,
+            semi_angle,
+        } if level => {
+            // Exact cardinal charts can carry signed zero in their authored
+            // axes. STEP stores directional ratios, not IEEE zero signs;
+            // canonicalize just this new support to make re-export stable.
+            let z = |x: f64| if x == 0. { 0. } else { x };
+            let v = |p: Vec3| Vec3::new(z(p.x), z(p.y), z(p.z));
+            let f = Plane {
+                origin: v(apex_frame.origin),
+                normal: v(apex_frame.normal),
+                x_axis: v(apex_frame.x_axis),
+                y_axis: v(apex_frame.y_axis),
+            };
+            surface_entity(
+                w,
+                &Surface3D::Cone {
+                    apex_frame: f,
+                    semi_angle: *semi_angle,
+                },
+                false,
+                false,
+                false,
+            )
+        }
         Surface3D::NurbsSurface { surface }
-            if section_support(surface) || roof_support(surface) =>
+            if section_support(surface)
+                || roof_support(surface)
+                || (level && level_support(surface)) =>
         {
             spline_entity(w, surface)
         }
@@ -373,6 +498,10 @@ pub(super) fn write(body: &BrepBodyV2, schema: StepSchema) -> R<String> {
     if section_sweep_hint(body) {
         super::super::section_sweep::certificate(body, 1e-9)?;
     }
+    let level = level_graph_hint(body);
+    if level {
+        certify_level_graph(body)?;
+    }
     if body.coedges.iter().any(|c| quadratic_uv(&c.pcurve)) || roof_arrangement_hint(body) {
         check(
             roof_arrangement_hint(body),
@@ -411,7 +540,7 @@ pub(super) fn write(body: &BrepBodyV2, schema: StepSchema) -> R<String> {
         .collect::<BTreeMap<_, _>>();
     let mut surfaces = HashMap::new();
     for f in &body.faces {
-        let surface = support_out(&mut w, &f.surface)?;
+        let surface = support_out(&mut w, &f.surface, level)?;
         surfaces.insert(&f.id, surface);
         for id in f.outer_loop.iter().chain(&f.inner_loops) {
             for cid in &loops
@@ -620,7 +749,7 @@ fn read_master(d: &Data, id: u64, scale: f64) -> R<(Curve3D, ParameterRange)> {
         UNIT,
     ))
 }
-fn read_uv(d: &Data, id: u64, surface: u64, scale: f64) -> R<PCurve2D> {
+fn read_uv(d: &Data, id: u64, surface: u64, scale: f64, level: bool) -> R<PCurve2D> {
     let p = d.args(id, "PCURVE", 3)?;
     check(
         p[1].id()? == surface,
@@ -634,8 +763,9 @@ fn read_uv(d: &Data, id: u64, surface: u64, scale: f64) -> R<PCurve2D> {
     };
     if d.get(item)?.is("CIRCLE") {
         check(
-            d.get(surface)?.is("PLANE"),
-            "disk pcurve outside plane chart",
+            d.get(surface)?.is("PLANE")
+                || (level && spline_item(d.get(surface)?, "B_SPLINE_SURFACE_WITH_KNOTS")),
+            "disk pcurve outside certified plane or polynomial graph chart",
         )?;
         let (center, radius) = chart_circle(d, item, factor)?;
         return Ok(PCurve2D::Arc {
@@ -719,7 +849,9 @@ fn read_uv(d: &Data, id: u64, surface: u64, scale: f64) -> R<PCurve2D> {
         let [u, v] = pair(d, id, "CARTESIAN_POINT")?;
         Ok([
             u * factor,
-            v * if d.get(surface)?.is("CYLINDRICAL_SURFACE") {
+            v * if d.get(surface)?.is("CYLINDRICAL_SURFACE")
+                || (level && d.get(surface)?.is("CONICAL_SURFACE"))
+            {
                 scale
             } else {
                 factor
@@ -732,7 +864,7 @@ fn read_uv(d: &Data, id: u64, surface: u64, scale: f64) -> R<PCurve2D> {
         domain: UNIT,
     })
 }
-fn support_in(d: &Data, id: u64, scale: f64, domain: SurfaceDomain) -> R<Surface3D> {
+fn support_in(d: &Data, id: u64, scale: f64, domain: SurfaceDomain, level: bool) -> R<Surface3D> {
     let s = d.get(id)?;
     if s.is("PLANE") {
         return Ok(Surface3D::Plane {
@@ -742,11 +874,20 @@ fn support_in(d: &Data, id: u64, scale: f64, domain: SurfaceDomain) -> R<Surface
     if s.is("TOROIDAL_SURFACE") || s.is("CYLINDRICAL_SURFACE") || s.is("SPHERICAL_SURFACE") {
         return support(d, id, scale);
     }
+    if level && s.is("CONICAL_SURFACE") {
+        return support(d, id, scale);
+    }
     if spline_item(s, "B_SPLINE_SURFACE_WITH_KNOTS") {
         let surface = natural_surface(d, id, scale)?;
         check(
-            (section_support(&surface) || roof_support(&surface))
-                && domain == (SurfaceDomain { u: UNIT, v: UNIT }),
+            ((section_support(&surface) || roof_support(&surface))
+                && domain == (SurfaceDomain { u: UNIT, v: UNIT }))
+                || (level
+                    && level_support(&surface)
+                    && domain.u.min >= 0.
+                    && domain.v.min >= 0.
+                    && domain.u.max <= 1.
+                    && domain.v.max <= 1.),
             "spline face requires a complete full-span certified chart",
         )?;
         return Ok(Surface3D::NurbsSurface { surface });
@@ -833,6 +974,8 @@ pub(super) fn read(
     id: BodyId,
     placement: RigidPlacement,
 ) -> R<BrepBodyV2> {
+    let shell = d.args(sh, "CLOSED_SHELL", 2)?;
+    let level = level_source_hint(d, &shell[1].refs()?)?;
     let mut vertices = BTreeMap::new();
     let mut edges = BTreeMap::new();
     let mut cs = BTreeMap::<u64, Coedge>::new();
@@ -849,8 +992,10 @@ pub(super) fn read(
     let mut torus_count = 0;
     let mut cylinder_count = 0;
     let mut sphere_count = 0;
+    let mut cone_count = 0;
     let mut spline_supports = 0usize;
     let mut spline_masters = BTreeSet::new();
+    let mut circle_masters = BTreeSet::new();
     let mut chart_items = BTreeSet::new();
     let mut shared_chart_item = false;
     let mut charts = BTreeSet::new();
@@ -884,6 +1029,12 @@ pub(super) fn read(
             let (curve, domain) = read_master(d, master_id, scale)?;
             if matches!(curve, Curve3D::NurbsCurve { .. }) {
                 check(spline_masters.insert(master_id), "shared section master")?;
+            }
+            if level && matches!(curve, Curve3D::Circle { .. }) {
+                check(
+                    circle_masters.insert(master_id),
+                    "shared level circle master",
+                )?;
             }
             let get = |j: &Val| -> R<VertexId> {
                 Ok(vertices
@@ -920,7 +1071,6 @@ pub(super) fn read(
             }
         }
     }
-    let shell = d.args(sh, "CLOSED_SHELL", 2)?;
     let mut order = vec![];
     for fi in shell[1].refs()? {
         let f = d.args(fi, "ADVANCED_FACE", 4)?;
@@ -939,6 +1089,7 @@ pub(super) fn read(
         torus_count += usize::from(s.is("TOROIDAL_SURFACE"));
         cylinder_count += usize::from(s.is("CYLINDRICAL_SURFACE"));
         sphere_count += usize::from(s.is("SPHERICAL_SURFACE"));
+        cone_count += usize::from(s.is("CONICAL_SURFACE"));
         let mut outer = None;
         let mut inner = vec![];
         let mut owned = vec![];
@@ -985,12 +1136,15 @@ pub(super) fn read(
                 let pos = if pcs.len() == 2 {
                     // A seam's two directed use charts differ by one period,
                     // independent of the order in associated_geometry.
-                    let phase = if sense == Orientation::Forward {
+                    // A reversed analytic cavity flips the incident use
+                    // winding, but keeps the actual authored generator master.
+                    let forward_at_full = !(level && f[3].sense()? == Orientation::Reversed);
+                    let phase = if (sense == Orientation::Forward) == forward_at_full {
                         TURN
                     } else {
                         0.
                     };
-                    pcs.iter().position(|&k| matches!(read_uv(d,k,surf,scale),Ok(PCurve2D::Line{start,end,..}) if start[0]==phase && end[0]==phase)).ok_or_else(||err("missing directed periodic seam chart"))?
+                    pcs.iter().position(|&k| matches!(read_uv(d,k,surf,scale,level),Ok(PCurve2D::Line{start,end,..}) if start[0]==phase && end[0]==phase)).ok_or_else(||err("missing directed periodic seam chart"))?
                 } else {
                     0
                 };
@@ -998,7 +1152,7 @@ pub(super) fn read(
                 if pcs.is_empty() {
                     assoc.remove(&(ei, surf));
                 }
-                let mut pc = read_uv(d, pi, surf, scale)?;
+                let mut pc = read_uv(d, pi, surf, scale, level)?;
                 if sense == Orientation::Reversed {
                     pc = reverse(pc)?;
                 }
@@ -1036,7 +1190,7 @@ pub(super) fn read(
         }
         check(outer.is_some(), "missing outside trim")?;
         let domain = limits(owned.iter().map(|i| &cs[i].pcurve))?;
-        let surface = support_in(d, surf, scale, domain)?;
+        let surface = support_in(d, surf, scale, domain, level)?;
         order.push(fid.clone());
         check(
             faces
@@ -1074,6 +1228,7 @@ pub(super) fn read(
         ("TOROIDAL_SURFACE", torus_count),
         ("CYLINDRICAL_SURFACE", cylinder_count),
         ("SPHERICAL_SURFACE", sphere_count),
+        ("CONICAL_SURFACE", cone_count),
         ("FACE_OUTER_BOUND", outer_bounds),
         ("FACE_BOUND", scoped_bounds.len() - outer_bounds),
         ("ADVANCED_FACE", faces.len()),
@@ -1101,20 +1256,49 @@ pub(super) fn read(
                 == spline_supports,
             "orphan spline surface",
         )?;
+        let spline_charts = chart_items
+            .iter()
+            .filter(|&&id| {
+                d.get(id)
+                    .is_ok_and(|v| spline_item(v, "B_SPLINE_CURVE_WITH_KNOTS"))
+            })
+            .copied()
+            .collect::<BTreeSet<_>>();
         check(
             !shared_chart_item
+                && (level || spline_charts == chart_items)
                 && chart_items.is_disjoint(&spline_masters)
                 && d.0
                     .iter()
                     .filter(|(_, v)| spline_item(v, "B_SPLINE_CURVE_WITH_KNOTS"))
                     .map(|(&id, _)| id)
                     .collect::<BTreeSet<_>>()
-                    == chart_items
+                    == spline_charts
                         .union(&spline_masters)
                         .copied()
                         .collect::<BTreeSet<_>>(),
             "orphan or reused section chart/master",
         )?;
+        if level {
+            let circle_charts = chart_items
+                .iter()
+                .filter(|&&id| d.get(id).is_ok_and(|v| v.is("CIRCLE")))
+                .copied()
+                .collect::<BTreeSet<_>>();
+            check(
+                chart_items.is_disjoint(&circle_masters)
+                    && d.0
+                        .iter()
+                        .filter(|(_, v)| v.is("CIRCLE"))
+                        .map(|(&id, _)| id)
+                        .collect::<BTreeSet<_>>()
+                        == circle_charts
+                            .union(&circle_masters)
+                            .copied()
+                            .collect::<BTreeSet<_>>(),
+                "orphan or reused level circle chart/master",
+            )?;
+        }
     }
     let b = BrepBodyV2 {
         schema: BrepSchemaV2::V2,
@@ -1141,6 +1325,12 @@ pub(super) fn read(
     if spline_supports != 0 || !spline_masters.is_empty() {
         if section_sweep_hint(&b) {
             super::super::section_sweep::certificate(&b, 1e-9)?;
+        } else if level {
+            check(
+                level_graph_hint(&b),
+                "spline faces outside certified level graph round-support profile",
+            )?;
+            certify_level_graph(&b)?;
         } else {
             check(
                 roof_arrangement_hint(&b),

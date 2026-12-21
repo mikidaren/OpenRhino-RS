@@ -25,3 +25,6 @@ pub mod coaxial_meridian;
 mod e2_separated_boolean_oracle_tests;
 
 pub(crate) mod height_partition;
+
+pub(crate) mod level_graph_cylinder;
+pub(crate) mod level_graph_cone;

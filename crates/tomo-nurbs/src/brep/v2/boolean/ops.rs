@@ -1212,12 +1212,18 @@ pub fn boolean_op(
             "operands need distinct stable BodyIds",
         ));
     }
+    if let Some(result) = super::level_graph_cone::try_boolean(left, right, operation, tolerance) {
+        return result;
+    }
     if super::mixed_separation::certify_mixed_separation(left, right, tolerance)? {
         return match operation {
             Union => identity(left, right, &[left, right], tolerance),
             Intersection => identity(left, right, &[], tolerance),
             Difference => identity(left, right, &[left], tolerance),
         };
+    }
+    if let Some(result) = super::level_graph_cylinder::try_boolean(left, right, operation, tolerance) {
+        return result;
     }
     if let Some(result) = super::height_partition::try_boolean(left, right, operation, tolerance) {
         return result;
