@@ -91,6 +91,8 @@ impl KernelSessionV2 {
             records,
             authored_evolution: None,
             document: None,
+            document_before: None,
+            document_mutation: false,
         }))
     }
 

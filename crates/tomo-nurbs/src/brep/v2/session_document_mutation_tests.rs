@@ -1,0 +1,324 @@
+use super::*;
+use crate::brep::v2::{
+    command::{KernelCommandV2, KernelOutputV2},
+    Curve3D,
+};
+use tomo_geom::Vec3;
+
+fn uid(i: u32) -> DocumentIdV2 {
+    DocumentIdV2(format!("00000000-0000-0000-0000-{i:012x}"))
+}
+fn layer(i: u32, parent: Option<DocumentIdV2>) -> DocumentLayerV2 {
+    DocumentLayerV2 {
+        id: uid(i),
+        name: format!("layer-{i}"),
+        parent,
+        material: None,
+        color: [1, 2, 3, 0],
+        plot_color: [0; 4],
+        plot_weight_mm: 0.25,
+        visible: true,
+        locked: false,
+        expanded: true,
+    }
+}
+fn attach(i: u32, name: &str, layer: u32) -> DocumentObjectV2 {
+    DocumentObjectV2 {
+        id: uid(i),
+        name: name.into(),
+        owner: DocumentOwnerV2::Model,
+        mode: DocumentObjectModeV2::Normal,
+        layer: uid(layer),
+        material: None,
+        material_source: DocumentMaterialSourceV2::Layer,
+        geometry: DocumentGeometryV2::SessionEntity {
+            id: EntityIdV2(name.into()),
+        },
+    }
+}
+fn run(s: &mut KernelSessionV2, edit: DocumentEditV2) -> KernelReplyV2 {
+    let cmd = KernelCommandV2::DocumentEdit { edit };
+    let wire = serde_json::to_string(&cmd).unwrap();
+    let decoded = serde_json::from_str(&wire).unwrap();
+    let before = s.revision();
+    let reply = s.execute_at(before, decoded).unwrap();
+    assert_eq!(reply.revision, before + 1);
+    let KernelOutputV2::Edited { change } = &reply.output else {
+        panic!("edit must commit")
+    };
+    assert!(change.document_changed);
+    reply
+}
+#[test]
+fn live_document_init_attach_lock_remove_and_cold_history() {
+    let mut s = KernelSessionV2::new("doc").unwrap();
+    let geoms = ["line-a", "line-b"]
+        .into_iter()
+        .enumerate()
+        .map(|(i, n)| KernelEntityV2::Curve {
+            id: EntityIdV2(n.into()),
+            curve: Curve3D::Line {
+                start: Vec3::new(0., i as f64, 0.),
+                end: Vec3::new(2., i as f64, 0.),
+            },
+        })
+        .collect();
+    s.import_entities_atomic_at(0, geoms).unwrap();
+    let original = s.export_checkpoint_json().unwrap();
+    run(&mut s, DocumentEditV2::Initialize(layer(10, None)));
+    run(
+        &mut s,
+        DocumentEditV2::Layer(vec![LayerEditV2::Create {
+            layer: layer(11, Some(uid(10))),
+        }]),
+    );
+    run(
+        &mut s,
+        DocumentEditV2::Attach(vec![attach(1, "line-a", 11), attach(2, "line-b", 10)]),
+    );
+    run(
+        &mut s,
+        DocumentEditV2::Group(GroupEditV2::Group {
+            id: uid(20),
+            name: "both".into(),
+            members: vec![uid(1), uid(2)],
+        }),
+    );
+    run(
+        &mut s,
+        DocumentEditV2::Layer(vec![LayerEditV2::SetLocked {
+            id: uid(10),
+            locked: true,
+        }]),
+    );
+    let locked = s.export_checkpoint_json().unwrap();
+    let remove = KernelCommandV2::DocumentEdit {
+        edit: DocumentEditV2::Remove(vec![uid(1), uid(2)]),
+    };
+    assert!(s.execute_at(s.revision() - 1, remove.clone()).is_err());
+    assert!(s.execute(remove.clone()).is_err());
+    assert_eq!(s.export_checkpoint_json().unwrap(), locked);
+    run(
+        &mut s,
+        DocumentEditV2::Layer(vec![LayerEditV2::SetLocked {
+            id: uid(10),
+            locked: false,
+        }]),
+    );
+    let before_graph = s.document_graph().unwrap().clone();
+    let reply = s.execute(remove).unwrap();
+    let KernelOutputV2::Edited { change } = reply.output else {
+        panic!("expected atomic removal")
+    };
+    assert_eq!(
+        change.removed,
+        vec![EntityIdV2("line-a".into()), EntityIdV2("line-b".into())]
+    );
+    assert!(s.document_graph().unwrap().groups[0].members.is_empty());
+    assert_eq!(s.entities().count(), 0);
+    let checkpoint = s.export_checkpoint_json().unwrap();
+    let mut cold = KernelSessionV2::import_checkpoint_json("cold", &checkpoint).unwrap();
+    assert_eq!(cold.export_checkpoint_json().unwrap(), checkpoint);
+    cold.execute(KernelCommandV2::Undo {}).unwrap();
+    assert_eq!(cold.document_graph(), Some(&before_graph));
+    assert_eq!(cold.entities().count(), 2);
+    cold.execute(KernelCommandV2::Redo {}).unwrap();
+    assert_eq!(cold.document_graph(), s.document_graph());
+    assert_eq!(cold.entities().count(), 0);
+    for _ in 0..7 {
+        cold.execute(KernelCommandV2::Undo {}).unwrap();
+    }
+    assert!(cold.document_graph().is_none());
+    assert_eq!(cold.entities().count(), 2);
+    assert!(original.contains("tomo.session-history/1"));
+}
+#[test]
+fn malformed_live_document_checkpoints_fail_closed() {
+    let mut s = KernelSessionV2::new("doc").unwrap();
+    run(&mut s, DocumentEditV2::Initialize(layer(10, None)));
+    run(
+        &mut s,
+        DocumentEditV2::Layer(vec![LayerEditV2::Create {
+            layer: layer(11, Some(uid(10))),
+        }]),
+    );
+    let raw = s.export_checkpoint_json().unwrap();
+    let value: serde_json::Value = serde_json::from_str(&raw).unwrap();
+    assert_eq!(value["schema"], "tomo.session-history/4");
+    assert_eq!(value["edits"][1]["document_mutation"], true);
+    let mut bad = value.clone();
+    bad["edits"][1]["document"]["layers"][0]["parent"] = serde_json::to_value(uid(11)).unwrap();
+    assert!(KernelSessionV2::import_checkpoint_json("bad", &bad.to_string()).is_err());
+    let mut bad = value.clone();
+    bad["edits"][1]["document_mutation"] = false.into();
+    assert!(KernelSessionV2::import_checkpoint_json("bad", &bad.to_string()).is_err());
+    let mut bad = value.clone();
+    bad["edits"][1]["document"]["unit_system"] = 2.into();
+    bad["edits"][1]["document"]["metres_per_unit"] = 0.001.into();
+    assert!(KernelSessionV2::import_checkpoint_json("bad", &bad.to_string()).is_err());
+    let mut bad = value.clone();
+    bad["edits"][1]["document"] = value["edits"][0]["document"].clone();
+    assert!(KernelSessionV2::import_checkpoint_json("bad", &bad.to_string()).is_err());
+}
+
+#[test]
+fn retired_document_uuid_survives_discarded_redo_and_cold_restore() {
+    let mut s = KernelSessionV2::new("retire").unwrap();
+    run(&mut s, DocumentEditV2::Initialize(layer(10, None)));
+    run(
+        &mut s,
+        DocumentEditV2::Layer(vec![LayerEditV2::Create {
+            layer: layer(11, Some(uid(10))),
+        }]),
+    );
+    s.execute(KernelCommandV2::Undo {}).unwrap();
+    run(
+        &mut s,
+        DocumentEditV2::Layer(vec![LayerEditV2::Create {
+            layer: layer(12, Some(uid(10))),
+        }]),
+    );
+    let raw = s.export_checkpoint_json().unwrap();
+    let mut cold = KernelSessionV2::import_checkpoint_json("cold-retire", &raw).unwrap();
+    assert_eq!(cold.export_checkpoint_json().unwrap(), raw);
+    let reuse = KernelCommandV2::DocumentEdit {
+        edit: DocumentEditV2::Layer(vec![LayerEditV2::Create {
+            layer: layer(11, Some(uid(10))),
+        }]),
+    };
+    assert!(cold.execute(reuse).is_err());
+    assert_eq!(cold.export_checkpoint_json().unwrap(), raw);
+    run(
+        &mut cold,
+        DocumentEditV2::Layer(vec![LayerEditV2::Delete { id: uid(12) }]),
+    );
+    let now = cold.export_checkpoint_json().unwrap();
+    let reuse = KernelCommandV2::DocumentEdit {
+        edit: DocumentEditV2::Layer(vec![LayerEditV2::Create {
+            layer: layer(12, Some(uid(10))),
+        }]),
+    };
+    assert!(cold.execute(reuse).is_err());
+    assert_eq!(cold.export_checkpoint_json().unwrap(), now);
+    let mut bad: serde_json::Value = serde_json::from_str(&raw).unwrap();
+    bad["allocated_document"] = serde_json::json!([uid(10), uid(11)]);
+    assert!(KernelSessionV2::import_checkpoint_json("bad-ledger", &bad.to_string()).is_err());
+}
+
+#[test]
+fn import_and_live_replay_enforce_definition_handles_and_group_profile() {
+    let embedded = KernelEntityV2::Curve {
+        id: EntityIdV2("embedded".into()),
+        curve: Curve3D::Line {
+            start: Vec3::zero(),
+            end: Vec3::new(2., 0., 0.),
+        },
+    };
+    let mut graph = empty_graph(layer(10, None));
+    graph.definitions.push(DocumentDefinitionV2 {
+        id: uid(30),
+        name: "definition".into(),
+        description: String::new(),
+        url: String::new(),
+        url_tag: String::new(),
+        units: 4,
+        metres_per_unit: 1.,
+        custom_unit_name: String::new(),
+        members: vec![uid(31)],
+    });
+    graph.objects.push(DocumentObjectV2 {
+        id: uid(31),
+        name: "leaf".into(),
+        owner: DocumentOwnerV2::Definition { id: uid(30) },
+        mode: DocumentObjectModeV2::DefinitionMember,
+        layer: uid(10),
+        material: None,
+        material_source: DocumentMaterialSourceV2::Layer,
+        geometry: DocumentGeometryV2::DefinitionEntity {
+            entity: embedded.clone(),
+        },
+    });
+    let mut s = KernelSessionV2::new("collision").unwrap();
+    s.import_document_atomic_at(0, graph.clone(), vec![])
+        .unwrap();
+    let before = s.export_checkpoint_json().unwrap();
+    assert!(s
+        .import_entities_atomic_at(1, vec![embedded.clone()])
+        .is_err());
+    assert_eq!(s.export_checkpoint_json().unwrap(), before);
+    let mut other = KernelSessionV2::new("prior").unwrap();
+    other.import_entities_atomic_at(0, vec![embedded]).unwrap();
+    let before = other.export_checkpoint_json().unwrap();
+    assert!(other
+        .import_document_atomic_at(1, graph.clone(), vec![])
+        .is_err());
+    assert_eq!(other.export_checkpoint_json().unwrap(), before);
+    graph.groups = vec![
+        DocumentGroupV2 {
+            id: uid(40),
+            name: "leaf group".into(),
+            members: vec![uid(31)],
+        },
+        DocumentGroupV2 {
+            id: uid(41),
+            name: "nested group".into(),
+            members: vec![uid(40)],
+        },
+    ];
+    let mut nested = KernelSessionV2::new("native").unwrap();
+    let before = nested.export_checkpoint_json().unwrap();
+    assert!(nested.import_document_atomic_at(0, graph, vec![]).is_err());
+    assert_eq!(nested.export_checkpoint_json().unwrap(), before);
+}
+
+#[test]
+fn checkpoint_does_not_allow_graph_detachment_or_edits_under_lock() {
+    use crate::brep::v2::{BodyId, RigidPlacement};
+    use tomo_geom::Plane;
+    let mut s = KernelSessionV2::new("lock-replay").unwrap();
+    s.execute(KernelCommandV2::Box {
+        id: BodyId("solid".into()),
+        placement: RigidPlacement::try_from(Plane::xy()).unwrap(),
+        width: 2.,
+        depth: 3.,
+        height: 4.,
+    })
+    .unwrap();
+    run(&mut s, DocumentEditV2::Initialize(layer(10, None)));
+    run(&mut s, DocumentEditV2::Attach(vec![attach(1, "solid", 10)]));
+    s.execute(KernelCommandV2::Move {
+        body: BodyId("solid".into()),
+        world_displacement: Vec3::new(1., 0., 0.),
+    })
+    .unwrap();
+    run(
+        &mut s,
+        DocumentEditV2::Layer(vec![LayerEditV2::SetLocked {
+            id: uid(10),
+            locked: true,
+        }]),
+    );
+    let raw = s.export_checkpoint_json().unwrap();
+    assert!(s
+        .execute(KernelCommandV2::Move {
+            body: BodyId("solid".into()),
+            world_displacement: Vec3::new(1., 0., 0.)
+        })
+        .is_err());
+    assert_eq!(s.export_checkpoint_json().unwrap(), raw);
+    let mut forged: serde_json::Value = serde_json::from_str(&raw).unwrap();
+    forged["edits"].as_array_mut().unwrap().swap(3, 4);
+    assert!(KernelSessionV2::import_checkpoint_json("locked-forge", &forged.to_string()).is_err());
+    run(
+        &mut s,
+        DocumentEditV2::Layer(vec![LayerEditV2::SetLocked {
+            id: uid(10),
+            locked: false,
+        }]),
+    );
+    run(&mut s, DocumentEditV2::Remove(vec![uid(1)]));
+    let raw = s.export_checkpoint_json().unwrap();
+    let mut forged: serde_json::Value = serde_json::from_str(&raw).unwrap();
+    forged["edits"].as_array_mut().unwrap().last_mut().unwrap()["records"] = serde_json::json!([]);
+    assert!(KernelSessionV2::import_checkpoint_json("detach-forge", &forged.to_string()).is_err());
+}

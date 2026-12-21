@@ -254,8 +254,18 @@ pub(super) fn prepare(session: &KernelSessionV2) -> R<DocumentPlan<'_>> {
     let materials = table_indices(graph.materials.iter().map(|r| &r.id))?;
 
     let mut layer_names = BTreeSet::new();
-    for layer in &graph.layers {
+    for (ordinal, layer) in graph.layers.iter().enumerate() {
         name(&layer.name, false)?;
+        // Native McNeel readers load layers in table order and can drop a
+        // forward parent UUID (independently reproduced on V7 and V8).
+        // Preserve authored order; never silently reorder or flatten.
+        if let Some(parent) = &layer.parent {
+            if lookup(&layers, parent)? >= ix(ordinal)? {
+                return Err(unsupported(
+                    "native 3DM requires parent layer before child; explicitly reorder layers",
+                ));
+            }
+        }
         if layer.name.contains("::")
             || !layer_names.insert((layer.parent.as_ref(), layer.name.to_lowercase()))
         {
@@ -284,6 +294,21 @@ pub(super) fn prepare(session: &KernelSessionV2) -> R<DocumentPlan<'_>> {
         text(&d.description)?;
         text(&d.url)?;
         text(&d.url_tag)?;
+    }
+    // ON_Group records contain identity/name/index only; membership is
+    // encoded on geometry/instance object attributes. A document group
+    // containing another group has no equivalent standard object record.
+    // In particular, flattening would lose the authored hierarchy and
+    // subsequent Ungroup behavior. Refuse before planning native records.
+    let group_ids: BTreeSet<_> = graph.groups.iter().map(|g| &g.id).collect();
+    if graph
+        .groups
+        .iter()
+        .any(|g| g.members.iter().any(|id| group_ids.contains(id)))
+    {
+        return Err(unsupported(
+            "nested document groups have no exact native 3DM group-to-group representation",
+        ));
     }
     let mut group_names = BTreeSet::new();
     for g in &graph.groups {
@@ -760,3 +785,7 @@ impl<'a> DocumentPlan<'a> {
 #[cfg(test)]
 #[path = "write_document_tests.rs"]
 mod tests;
+
+#[cfg(test)]
+#[path = "l1_document_exchange_tests.rs"]
+mod l1_document_exchange_tests;
