@@ -1,0 +1,130 @@
+#rhino-osnap-left-dock {
+  flex: none;
+  min-width: 0;
+  width: 100%;
+  min-height: 10px;
+  --osnap-dock-columns: var(--rhino9-left-columns, 2);
+}
+
+#rhino-viewport-tabs-dock .rhino-status-bar__viewport-tabs {
+  zoom: var(--tomo-ui-scale, 1.35);
+  box-sizing: border-box;
+  height: var(--rhino9-status-row);
+  min-height: var(--rhino9-status-row);
+}
+
+#rhino-viewport-tabs-dock .rhino-status-tab { font-size: var(--rhino9-status-font); }
+
+.rhino-status-bar > .rhino-osnap-bar--bottom {
+  gap: 4px;
+  padding-inline: 0 6px;
+  border-top: 0;
+  border-bottom: 1px solid var(--line);
+}
+
+.rhino-osnap-bar__grip,
+.rhino-osnap-bar__fold {
+  padding: 0;
+  margin: 0;
+  border: 0;
+  color: var(--text-1);
+  background: transparent;
+  flex: none;
+  min-width: 18px;
+  min-height: 18px;
+}
+
+.rhino-osnap-bar__grip {
+  cursor: grab;
+  touch-action: none;
+  user-select: none;
+  font-weight: 800;
+  letter-spacing: -2px;
+  padding-right: 2px;
+}
+.rhino-osnap-bar__grip:active { cursor: grabbing; }
+.rhino-osnap-bar__fold { cursor: pointer; }
+.rhino-osnap-bar__grip:hover, .rhino-osnap-bar__fold:hover { background: var(--bg-3); }
+.rhino-osnap-bar__choices { display: flex; gap: 2px; align-items: center; }
+.rhino-osnap-bar__choices[hidden] { display: none; }
+.rhino-osnap-bar__check {
+  display: flex;
+  flex: none;
+  align-items: center;
+  padding: 1px 2px;
+  gap: 3px;
+  white-space: nowrap;
+  line-height: 1.2;
+  color: var(--text-1);
+  cursor: pointer;
+}
+.rhino-osnap-bar__check:has(input:checked) { color: var(--text-0); }
+.rhino-osnap-bar__check:has(input:disabled) { opacity: .5; cursor: default; }
+.rhino-osnap-bar__check input {
+  flex: none;
+  margin: 0;
+  inline-size: 9px;
+  block-size: 9px;
+  accent-color: #2d81db;
+}
+.rhino-osnap-bar--left {
+  padding: 0 2px 3px;
+  font-size: var(--rhino9-status-font, 9px);
+  background: var(--bg-1);
+  border-top: 1px solid var(--line);
+  box-sizing: border-box;
+}
+.rhino-osnap-bar--left .rhino-osnap-bar__choices {
+  display: grid;
+  grid-template-columns: repeat(var(--osnap-dock-columns, 2), minmax(0, 1fr));
+  gap: 3px 1px;
+}
+.rhino-osnap-bar--left .rhino-osnap-bar__check { font-size: 9px; gap: 2px; padding-inline: 1px; }
+.rhino-osnap-bar--left .rhino-osnap-bar__check span { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
+.rhino-osnap-bar--floating {
+  position: fixed;
+  display: grid;
+  grid-template-columns: 1fr 24px;
+  min-width: 80px;
+  max-width: calc(100vw - 16px);
+  max-height: calc(100vh - 16px);
+  overflow: auto;
+  z-index: 140;
+  color: var(--text-1);
+  background: var(--bg-1);
+  border: 1px solid var(--line-strong);
+  border-radius: 4px;
+  box-shadow: 0 6px 24px rgb(0 0 0 / .35);
+  font-size: 12px;
+}
+.rhino-osnap-bar--floating .rhino-osnap-bar__grip { text-align: left; padding-inline-start: 8px; }
+.rhino-osnap-bar--floating .rhino-osnap-bar__choices {
+  grid-column: 1 / -1;
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  padding: 4px 8px;
+  border-top: 1px solid var(--line);
+}
+.rhino-osnap-bar--floating .rhino-osnap-bar__choices[hidden] { display: none; }
+.rhino-osnap-bar--floating input { inline-size: 12px; block-size: 12px; }
+.rhino-osnap-bar__preview {
+  position: fixed;
+  z-index: 141;
+  box-sizing: border-box;
+  display: grid;
+  place-items: center;
+  border: 1px dashed #2d81db;
+  background: rgb(45 129 219 / 16%);
+  color: var(--text-0);
+  pointer-events: none;
+}
+
+/* The Rhino status band is exactly one or two scale-aware rows. */
+.app:not(.app--sketchup-chrome) > .rhino-status-bar {
+  min-height: 0;
+  border-top: 0;
+}
+.app:not(.app--sketchup-chrome) > .rhino-status-bar > .rhino-status-bar__row--1 {
+  border-top: 1px solid var(--line);
+}
+.rhino-aid-toggle--planned { opacity: .36; filter: grayscale(1); cursor: default; }

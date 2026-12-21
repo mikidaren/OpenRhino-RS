@@ -34,6 +34,7 @@ import {
 } from "../rhino/layerStates";
 import type { LayerStateEntry, LayerStateStorage, SavedLayerState } from "../rhino/layerStates";
 import RhinoLayerPanel from "../components/RhinoLayerPanel";
+import { RhinoLayerStatePanel } from "../components/RhinoLayerStatePanel";
 import type { RhinoLayerPanelProps } from "../components/RhinoLayerPanel";
 
 /* ------------------------------------------------------------------ */
@@ -418,15 +419,16 @@ function panelProps(patch: Partial<RhinoLayerPanelProps> = {}): RhinoLayerPanelP
   };
 }
 
-describe("RhinoLayerPanel layer states", () => {
+describe("Standalone Rhino Layer States panel", () => {
   it("renders the save form, preset chips and saved-state restore/delete chips", () => {
     const html = renderToStaticMarkup(
-      createElement(RhinoLayerPanel, panelProps({
-        layerStates: [createLayerState("My State", sampleLayers(), 1)],
-        onSaveLayerState: () => undefined,
-        onRestoreLayerState: () => undefined,
-        onDeleteLayerState: () => undefined,
-      })),
+      createElement(RhinoLayerStatePanel, {
+        language: "en",
+        states: [createLayerState("My State", sampleLayers(), 1)],
+        onSave: () => undefined,
+        onRestore: () => undefined,
+        onDelete: () => undefined,
+      }),
     );
     expect(html).toContain("Layer States");
     expect(html).toContain("Save State");
@@ -440,13 +442,13 @@ describe("RhinoLayerPanel layer states", () => {
 
   it("renders the layer-states toolbar in Chinese", () => {
     const html = renderToStaticMarkup(
-      createElement(RhinoLayerPanel, panelProps({
+      createElement(RhinoLayerStatePanel, {
         language: "zh-CN",
-        layerStates: [],
-        onSaveLayerState: () => undefined,
-        onRestoreLayerState: () => undefined,
-        onDeleteLayerState: () => undefined,
-      })),
+        states: [],
+        onSave: () => undefined,
+        onRestore: () => undefined,
+        onDelete: () => undefined,
+      }),
     );
     expect(html).toContain("图层状态");
     expect(html).toContain("保存状态");
@@ -454,10 +456,10 @@ describe("RhinoLayerPanel layer states", () => {
     expect(html).not.toContain("Save State");
   });
 
-  it("still renders without the optional layer-state props", () => {
+  it("keeps saved states and presets out of the Layers document table", () => {
     const html = renderToStaticMarkup(createElement(RhinoLayerPanel, panelProps()));
-    expect(html).toContain("Layer States");
-    expect(html).toContain("No saved states");
+    expect(html).not.toContain("Layer States");
+    expect(html).not.toContain("No saved states");
   });
 });
 
@@ -540,13 +542,6 @@ describe("App layer-state wiring", () => {
       const entry = token+" Name=Design";
       expect(await submitNamedTool(entry)).toEqual(["command:"+entry, "last:"+token, "layer:"+token+":Name=Design"]);
     }
-  });
-
-  it("passes layer states and callbacks into RhinoLayerPanel", () => {
-    expect(appSource).toContain("layerStates={savedLayerStates}");
-    expect(appSource).toContain("onSaveLayerState={handleSaveLayerState}");
-    expect(appSource).toContain("onRestoreLayerState={handleRestoreLayerState}");
-    expect(appSource).toContain("onDeleteLayerState={handleDeleteLayerState}");
   });
 
   it("does not route ShowcaseTensilePavilion through any entry point", () => {

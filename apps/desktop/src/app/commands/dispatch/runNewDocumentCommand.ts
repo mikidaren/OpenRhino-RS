@@ -2,7 +2,8 @@ import type { CommandLog } from "./commandContracts";
 import type { LayoutSheet } from "../../../viewport/drafting";
 import { approveStandaloneNewV2,type createProjectReplace } from "../../projectPersistence";
 import { WORLD_TOP_CPLANE } from "../../../viewport/cplane";
-import { DEFAULT_LAYERS,EMPTY_GRAPH } from "../../constants";
+import { EMPTY_GRAPH,workspaceTemplateLayers } from "../../constants";
+import { viewportInteractionProfile } from "../../../rhino/interactionPreference";
 import type { DocumentStore } from "../../documentStore";
 import type { LegacyCommandSnapshot } from "./commandOwnership";
 import type { RhinoOptionsState,InteractiveSessionState } from "../../../types/blueprint";
@@ -59,7 +60,7 @@ export async function runNewDocumentCommand(ports: RunNewDocumentCommandPorts, s
     log("command", "New");
     await applyTomo3DProject(ticket,{kind:"legacy",project:{
       schemaVersion: 2, app: "TOMO3D", savedAt: "", name: "Untitled",
-      meshes: [], curves: [], layers: DEFAULT_LAYERS, activeLayer: DEFAULT_LAYERS[0]!.name, blueprint: EMPTY_GRAPH,
+      meshes: [], curves: [], layers: workspaceTemplateLayers(viewportInteractionProfile()), activeLayer: "Default", blueprint: EMPTY_GRAPH,
       cplane: WORLD_TOP_CPLANE, displayMode: "shaded", layoutSheet: blankLayoutSheet,
     }},undefined,true,undefined,confirmedNew);
     if (confirmedNew) exactV2.dropStale();

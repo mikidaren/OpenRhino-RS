@@ -183,6 +183,10 @@ import { RhinoLeftSidebar,RhinoTopToolbar } from "./components/RhinoToolbars";
 import type { RibbonTabId } from "./components/RhinoToolbars";
 import { SUPER_LINE } from "./rhino/sketchSuperLine";
 import RhinoStatusBar from "./components/RhinoStatusBar";
+import { RhinoDockResizeHandle, RhinoLeftDockFrame } from "./components/RhinoDockResizeHandle";
+import { RhinoRightPanelRail, rhinoRailPanelInitiallyEnabled } from "./components/RhinoRightPanelRail";
+import { RHINO_RIGHT_PANELS, type RhinoRightPanelPorts } from "./components/rhinoRightPanelRegistry";
+import { useRhinoDockWidths } from "./viewport/useRhinoDockWidths";
 import { WorkspaceMenu } from "./app/WorkspaceMenu";
 import { SkipToStandard } from "./components/SkipToStandard";
 import { planarMeshNormal } from "./viewport/gumball";
@@ -256,6 +260,9 @@ import { formatMeasurement } from "./core/measurement";
 const RhinoOptionsModal = lazy(() => import("./components/RhinoOptionsModal"));
 const RhinoLayerPanel = lazy(() =>
   import("./components/RhinoLayerPanel").then((m) => ({ default: m.RhinoLayerPanel })),
+);
+const RhinoLayerStatePanel = lazy(() =>
+  import("./components/RhinoLayerStatePanel").then(m => ({default:m.RhinoLayerStatePanel})),
 );
 /* Q-24B: Plug-in Manager modal is LAZY-LOADED so it and the plug-in
    engines stay out of the entry chunk (index-*.js < 700 kB). */
@@ -355,7 +362,7 @@ import { readLayoutPreference,rememberLayoutPreference } from "./app/layoutPrefe
 import { createWorkspaceLayoutLink,finishWorkspaceSplitter,workspaceSplitterRatioAt,type WorkspaceSplitterPress } from "./app/workspaceLayoutLink";
 import {
 DEFAULT_AIDS,
-DEFAULT_LAYERS,EMPTY_GRAPH,
+EMPTY_GRAPH,isWorkspaceTemplateLayers,workspaceTemplateLayers,
 LAYER_PALETTE,
 MESH_COLORS
 } from "./app/constants";
@@ -648,9 +655,9 @@ export default function App() {
   const [lockedCurveIds, setLockedCurveIds] = useState<string[]>([]);
   useEffect(() => () => softCreaseAbort.current?.abort(),
     [sceneMeshes, nativeSubDSelection, hiddenMeshIds, lockedMeshIds, deletedMeshIds]);
-  const [layers, setLayers] = useState<LayerState[]>(DEFAULT_LAYERS);
+  const [layers, setLayers] = useState(() => workspaceTemplateLayers(viewportInteractionProfile()));
   const [activeLayer, setActiveLayer] = useState("Default");
-  /* Q-21B: Rhino 9 saved layer states (persisted via rhino/layerStates). */
+  /* Named layer states belong to the open project, not browser preferences. */
   const [savedLayerStates, setSavedLayerStates] = useState<SavedLayerState[]>([]);
   /* Q-24B: Plug-in Manager open state + enabled plug-in count for the
      status-bar Plugins chip (officials default to enabled = 5). */
@@ -698,8 +705,8 @@ export default function App() {
       setDiagnosticsExpanded(true);
     }
   }, [result]);
-  const [rightDockOpen, setRightDockOpen] = useState(false);
-  const [dockTab, setDockTab] = useState<DockTab>("properties");
+  const [rightDockOpen, setRightDockOpen] = useState(() => viewportInteractionProfile() !== "sketchup" && rhinoRailPanelInitiallyEnabled("Layers"));
+  const [dockTab, setDockTab] = useState<DockTab>(() => viewportInteractionProfile() === "sketchup" ? "properties" : "layers");
   const [interactiveSession, setInteractiveSession] = useState<InteractiveSessionState | null>(null);
   const localComponentPlacement = useRef<{ mode:InteractiveSessionState; lease:NonNullable<ReturnType<typeof armLocalComponent>> }|null>(null);
   const [hoverPoint, setHoverPoint] = useState<Pt>([0, 0, 0]);
@@ -1437,7 +1444,7 @@ export default function App() {
    * `LayerStateManager` / `SaveLayerState` / `RestoreLayerState`, handled
    * in App BEFORE every lazy gap-fill pack via a dynamic import of
    * ./rhino/layerStates (keeps the manager out of the entry chunk).
-   * Bare LayerStateManager opens the Layers dock; with a state name it
+   * Bare LayerStateManager opens its own dock panel; with a state name it
    * restores that state (saved or built-in preset). Options: Action=
    * Save|Restore|Delete|Rename, Name=/State=, NewName= (rename).
    */
@@ -1451,7 +1458,9 @@ export default function App() {
       if (cmd !== "layerstatemanager" && cmd !== "savelayerstate" && cmd !== "restorelayerstate") {
         return false;
       }
+      const session = documentStore.session;
       const mod = await import("./rhino/layerStates");
+      if (documentStore.session !== session) return true;
       const opt = (aliases: string[]): string =>
         (options ? findOptString(options, aliases) : "") ?? "";
       let argName = opt(["Name", "State", "LayerState", "LayerStateName"]);
@@ -1473,21 +1482,20 @@ export default function App() {
         restorelayerstate: "RestoreLayerState",
       };
       const displayName = canonical[cmd] as string;
-      const persistStates = (next: SavedLayerState[]): SavedLayerState[] => {
+      const setDocumentStates = (next: SavedLayerState[]): SavedLayerState[] => {
         savedLayerStatesRef.current = next;
         setSavedLayerStates(next);
-        mod.persistLayerStates(next);
         return next;
       };
       const openManager = (): void => {
-        setDockTab("layers");
+        setDockTab("layerStates");
         setRightDockOpen(true);
         const known = savedLayerStatesRef.current.map((s) => s.name);
         log(
           "result",
           `Layer State Manager: ${known.length} saved state(s) (${known.join(", ") || "none"}) ` +
             `plus presets ${mod.BUILT_IN_LAYER_STATE_NAMES.join(", ")}. ` +
-            "Use SaveLayerState <name> / RestoreLayerState <name> or the Layers dock.",
+            "Use SaveLayerState <name> / RestoreLayerState <name> or the Layer States dock.",
         );
       };
       const action =
@@ -1502,7 +1510,7 @@ export default function App() {
           name = `Layer State ${n}`;
         }
         const created = mod.createLayerState(name, layerStateEntriesNow());
-        persistStates(mod.saveLayerState(savedLayerStatesRef.current, created));
+        setDocumentStates(mod.saveLayerState(savedLayerStatesRef.current, created));
         log("result", `${displayName}: saved layer state "${created.name}" (${created.layers.length} layer(s)).`);
         return true;
       }
@@ -1511,7 +1519,7 @@ export default function App() {
           log("error", `${displayName}: no layer state name given (Name=<name> or a bare name argument).`);
           return true;
         }
-        persistStates(mod.deleteLayerState(savedLayerStatesRef.current, argName));
+        setDocumentStates(mod.deleteLayerState(savedLayerStatesRef.current, argName));
         log("result", `${displayName}: deleted layer state "${argName}".`);
         return true;
       }
@@ -1521,7 +1529,7 @@ export default function App() {
           log("error", `${displayName}: rename needs the current name and NewName=<new name>.`);
           return true;
         }
-        persistStates(mod.renameLayerState(savedLayerStatesRef.current, argName, newName));
+        setDocumentStates(mod.renameLayerState(savedLayerStatesRef.current, argName, newName));
         log("result", `${displayName}: renamed layer state "${argName}" to "${newName}".`);
         return true;
       }
@@ -1550,26 +1558,10 @@ export default function App() {
       openManager();
       return true;
     },
-    [applyLayerStateEntries, layerStateEntriesNow, log],
+    [applyLayerStateEntries, documentStore, layerStateEntriesNow, log],
   );
 
-  /* Q-21B: reload persisted layer states once (dynamic import). */
-  useEffect(() => {
-    let cancelled = false;
-    void import("./rhino/layerStates")
-      .then((m) => {
-        if (cancelled) return;
-        const loaded = m.loadLayerStates();
-        if (loaded.length > 0) {
-          savedLayerStatesRef.current = loaded;
-          setSavedLayerStates(loaded);
-        }
-      })
-      .catch(() => undefined);
-    return () => {
-      cancelled = true;
-    };
-  }, []);
+
 
   const resolveSelectedCurve = useCallback((): CurveData | null => {
     const picked = resolveSelectedCurves()[0];
@@ -3287,7 +3279,7 @@ export default function App() {
   // download is not proof that the user kept the file either, so guard
   // replacement conservatively rather than claiming to detect dirty state.
   const hasProjectWork = useCallback(() => Boolean(
-    rustProjectLocked() || graphRef.current !== EMPTY_GRAPH || layersRef.current !== DEFAULT_LAYERS ||
+    rustProjectLocked() || graphRef.current !== EMPTY_GRAPH || !isWorkspaceTemplateLayers(layersRef.current) ||
     documentStore.hasHistory || exactRegistry.current || documentStore.getSnapshot().cadLineReferences.length ||
     sceneMeshesRef.current.length || sceneCurvesRef.current.length || groupsRef.current.length ||
     layoutSheetRef.current !== blankLayoutSheet || annotationsRef.current.length || blocksRef.current.length || sceneLightsRef.current.length ||
@@ -3385,13 +3377,6 @@ export default function App() {
       const nextLayerStates = p.layerStates ?? [];
       savedLayerStatesRef.current = nextLayerStates;
       setSavedLayerStates(nextLayerStates);
-      if (!example && p.layerStates) {
-        void import("./rhino/layerStates")
-          .then((mod) => { if (ticket.current()) mod.persistLayerStates(p.layerStates ?? []); })
-          .catch(() => {
-            /* layer states stay in memory for this session */
-          });
-      }
       groupEditCtxRef.current = null;
       setGroupEditCtx(null);
       clearGhReport();
@@ -3446,7 +3431,7 @@ export default function App() {
   const loadingExample = useRef(false);
   const openIceHall = useCallback(async (allowNewTab = true) => {
     if (loadingExample.current) return;
-    const occupied = () => rustProjectLocked() || graphRef.current !== EMPTY_GRAPH || layersRef.current !== DEFAULT_LAYERS ||
+    const occupied = () => rustProjectLocked() || graphRef.current !== EMPTY_GRAPH || !isWorkspaceTemplateLayers(layersRef.current) ||
       sceneMeshesRef.current.length || sceneCurvesRef.current.length || documentStore.hasHistory || annotationsRef.current.length || sceneLightsRef.current.length ||
       blocksRef.current.length || referenceImagesRef.current.length || interactiveSessionRef.current;
     if (occupied()) {
@@ -4902,6 +4887,7 @@ export default function App() {
   // from the viewport's post-filtered display meshes or another preview.
   const interactionProfile = useViewportInteractionProfile();
   const uiScale = useWorkspaceUiScale(interactionProfile);
+  const rhinoChrome = interactionProfile !== "sketchup", dockWidths = useRhinoDockWidths(uiScale, rhinoChrome);
   useLayoutEffect(()=>{
     const current=localComponentPlacement.current;
     if(!current)return;
@@ -5167,7 +5153,7 @@ export default function App() {
 
   const layersForInspector = useMemo(() => inspectWorkspaceLayers(layerInfos), [layerInfos]);
   const { toggleLayerVisible, toggleLayerLock, changeLayerColor, addLayer, deleteLayer,
-    showAllLayers, unlockAllLayers, selectLayerObjects } = createLayerPanelActions(
+    showAllLayers, unlockAllLayers, selectLayerObjects, moveLayer } = createLayerPanelActions(
     { layers, activeLayer, sceneMeshes, sceneCurves, hiddenMeshIds, lockedMeshIds, hiddenCurveIds, lockedCurveIds },
     layerInfos, layersForInspector, lang,
     { commit, applyMasks: applyLayerStateEntries, log,
@@ -5196,46 +5182,6 @@ export default function App() {
         ? "Polyline OnFace：当前图层已切换，未添加轮廓。请重新选中墙面再开始。"
         : "Polyline OnFace: current layer changed. No outline added. Reselect the wall face to restart.");
     }
-  };
-
-  /* Q-21B: RhinoLayerPanel layer-state callbacks (dynamic import keeps
-     the manager out of the entry chunk). */
-  const handleSaveLayerState = (name: string) => {
-    void (async () => {
-      const mod = await import("./rhino/layerStates");
-      const created = mod.createLayerState(name, layerStateEntriesNow());
-      const next = mod.saveLayerState(savedLayerStatesRef.current, created);
-      savedLayerStatesRef.current = next;
-      setSavedLayerStates(next);
-      mod.persistLayerStates(next);
-      log("result", `Saved layer state "${created.name}" (${created.layers.length} layer(s)).`);
-    })();
-  };
-
-  const handleRestoreLayerState = (name: string) => {
-    void (async () => {
-      const mod = await import("./rhino/layerStates");
-      const entries = layerStateEntriesNow();
-      const state =
-        mod.getLayerState(savedLayerStatesRef.current, name) ?? mod.builtInLayerState(name, entries);
-      if (!state) {
-        log("error", `Layer state "${name}" not found.`);
-        return;
-      }
-      applyLayerStateEntries(mod.restoreLayerState(state, entries));
-      log("result", `Restored layer state "${state.name}" (${state.layers.length} layer(s)).`);
-    })();
-  };
-
-  const handleDeleteLayerState = (name: string) => {
-    void (async () => {
-      const mod = await import("./rhino/layerStates");
-      const next = mod.deleteLayerState(savedLayerStatesRef.current, name);
-      savedLayerStatesRef.current = next;
-      setSavedLayerStates(next);
-      mod.persistLayerStates(next);
-      log("result", `Deleted layer state "${name}".`);
-    })();
   };
 
   // Prepare only on right-click. Never retarget a menu to a later selection or document.
@@ -5300,6 +5246,8 @@ export default function App() {
         aids={aidsWithOsnap}
         osnapFilters={osnapFilters}
         onToggleOsnapFilter={toggleOsnapFilter}
+        osnapDockingEnabled={rhinoChrome}
+        onToggleOsnapProject={rhinoChrome ? () => setAids(prev => ({...prev, osnapProject: !prev.osnapProject})) : undefined}
         selectedCount={selectedRender.length + selectedCurveIds.length}
         totalObjects={allMeshesRender.length + sceneCurves.length}
         lastCommand={lastCommand}
@@ -5344,16 +5292,28 @@ export default function App() {
       prepareLayerMove={prepareLayerMove}
       onIsolateLayer={handleIsolateLayer}
       onImportCad={() => cadFileInputRef.current?.click()}
-      onExportCad={() => handleExportCad(false, true)}
-      layerStates={savedLayerStates}
-      onSaveLayerState={handleSaveLayerState}
-      onRestoreLayerState={handleRestoreLayerState}
-      onDeleteLayerState={handleDeleteLayerState}
+      orderedLayers={layers.map(layer => layer.name)}
+      onMoveLayer={documentStore.hasKernelHistoryAuthority() ? undefined : moveLayer}
+      documentSession={documentStore.session}
     />
   );
+  const layerStatePanel = <RhinoLayerStatePanel language={lang} documentSession={documentStore.session} states={savedLayerStates}
+    onSave={name => void handleLayerStateCommand("SaveLayerState", "", {Name:name})}
+    onRestore={name => void handleLayerStateCommand("RestoreLayerState", "", {Name:name})}
+    onDelete={name => void handleLayerStateCommand("LayerStateManager", "", {Action:"Delete",Name:name})} />;
 
+  const visibleDockTab = !rhinoChrome && (dockTab === "materials" || dockTab === "layerStates") ? "properties" : dockTab;
+  const dockPanelIds = {properties:"Properties", layers:"Layers", shortcuts:"Help", layerStates:"LayerStateManager", materials:"Materials"} as const;
+  const dockPanelId = dockPanelIds[visibleDockTab];
+  const activeDockPanel = sunStudyOpen ? "Sun" : rightDockOpen ? dockPanelId : undefined;
+  const openPanel = (tab: DockTab) => () => { if (sunStudyOpen) applySunStudyCommand("SunOff"); setDockTab(tab); setRightDockOpen(true); };
+  const rightPanels: RhinoRightPanelPorts = {Properties:openPanel("properties"), Layers:openPanel("layers"),
+    Help:openPanel("shortcuts"), LayerStateManager:openPanel("layerStates"), Materials:openPanel("materials"),
+    Sun:() => { if (!sunStudyOpen) runCommand("Sun"); }, BlueprintParameters:() => chooseLayout("split")};
+  const closeRailPanel = () => activeDockPanel === "Sun" ? applySunStudyCommand("SunOff") : setRightDockOpen(false);
+  const dockTitle = RHINO_RIGHT_PANELS.find(([id]) => id === dockPanelId)?.[lang === "zh-CN" ? 1 : 2];
   return (
-    <div className={interactionProfile === "sketchup" ? "app app--sketchup-chrome" : "app"} style={{ "--tomo-ui-scale": uiScale } as CSSProperties}>
+    <div className={rhinoChrome ? "app" : "app app--sketchup-chrome"} style={{ "--tomo-ui-scale": uiScale, ...dockWidths.style } as CSSProperties}>
       {/* ======================= Rhino 9 native top stack: Menu → Command → Ribbon ======================= */}
       {interactionProfile !== "sketchup" && ribbonTab === "Standard" && !interactiveSession && !activePrompt && <SkipToStandard lang={lang} />}
       <WorkspaceMenu
@@ -5474,13 +5434,16 @@ export default function App() {
             onLayers={() => showSketchUpTraySection("layers")}
           /></Suspense>
         ) : (
-          <RhinoLeftSidebar
+          <RhinoLeftDockFrame><RhinoLeftSidebar
             onNotice={message => log("info", message)}
             onRunPrimaryBox={runPrimaryBox}
             activeCommand={interactiveSession?.commandName ?? activePrompt?.spec.name ?? lastCommand}
             language={lang}
             onRunCommand={runCommand}
           />
+            <div id="rhino-osnap-left-dock" style={{flex:"none",minWidth:0}} />
+            <RhinoDockResizeHandle side="left" controller={dockWidths.left} language={lang} />
+          </RhinoLeftDockFrame>
         )}
 
         <div className="split-panes">
@@ -5689,6 +5652,7 @@ export default function App() {
                 />
               </Suspense>
             )}
+            {rhinoChrome && <div id="rhino-viewport-tabs-dock" />}
           </section>
         )}
 
@@ -5918,6 +5882,7 @@ export default function App() {
                 if (!e.ctrlKey && !e.altKey && !e.metaKey &&
                     (e.key === "Enter" || e.key === " " || e.key === "Tab")) e.stopPropagation();
               }}>
+              {rhinoChrome ? <strong style={{flex:1, padding:"6px 10px"}}>{dockTitle}</strong> : <>
               <button type="button" style={dockTabBtn("properties")} onClick={() => setDockTab("properties")}>
                 {t(lang, "dock.properties", "Properties")}
               </button>
@@ -5927,13 +5892,13 @@ export default function App() {
               </button>
               <button type="button" style={dockTabBtn("shortcuts")} onClick={() => setDockTab("shortcuts")}>
                 {t(lang, "dock.shortcuts", "Shortcuts")}
-              </button>
+              </button></>}
               {interactionProfile==="sketchup" && layoutMode!=="blueprint" && <button type="button"
                 aria-label={sketchUpTrayLabel} title={sketchUpTrayLabel}
                 onClick={toggleSketchUpTray} ref={sketchUpTrayTrigger}><ChevronLeft size={15}/></button>}
               <button
                 type="button"
-                title="Collapse dock"
+                title={lang === "zh-CN" ? "收起面板" : "Collapse dock"}
                 onClick={() => setRightDockOpen(false)}
                 style={{
                   flex: "none",
@@ -5950,10 +5915,11 @@ export default function App() {
               </button>
             </div>
 
-            <div key={dockTab} className="tomo-dock-scroll" style={{ flex: "1 1 0%", minHeight: 0, overflowY: "auto", overscrollBehavior: "contain", padding: "10px 12px 32px" }}>
-              {dockTab === "properties" && (
+            {rhinoChrome && <RhinoDockResizeHandle side="right" controller={dockWidths.right} language={lang} />}
+            <div key={visibleDockTab} className="tomo-dock-scroll" style={{ flex: "1 1 0%", minHeight: 0, overflowY: "auto", overscrollBehavior: "contain", padding: "10px 12px 32px" }}>
+              {(visibleDockTab === "properties" || visibleDockTab === "materials") && (
                 <Suspense fallback={null}>
-                <ExactArchInspector inspectExactMass={inspectExactMass} selectionSource={exactPicks} readView={readV2}
+                <ExactArchInspector section={visibleDockTab === "materials" ? "materials" : undefined} inspectExactMass={inspectExactMass} selectionSource={exactPicks} readView={readV2}
                   language={lang}
                   selectedMeshes={selectedRender}
                   subdCages={subdCagesRef.current}
@@ -5997,14 +5963,15 @@ export default function App() {
                 </Suspense>
               )}
 
-              {dockTab === "shortcuts" && (
+              {visibleDockTab === "layerStates" && <Suspense fallback={null}>{layerStatePanel}</Suspense>}
+              {visibleDockTab === "shortcuts" && (
                 <Suspense fallback={null}>
                   <ShortcutsPanel lang={lang} />
                 </Suspense>
               )}
             </div>
           </aside>
-        ) : (
+        ) : !rhinoChrome && (
           <nav className="right-rail" aria-label={lang === "zh-CN" ? "检查器侧栏" : "Rhino inspector rail"}
             aria-hidden={sketchUpTrayFloating || undefined}
             style={{visibility:sketchUpTrayFloating ? "hidden" : undefined}}
@@ -6063,6 +6030,8 @@ export default function App() {
             </button>
           </nav>
         ))}
+        {rhinoChrome && <RhinoRightPanelRail language={lang} enabledPanels={rightPanels} activePanel={activeDockPanel}
+          onClosePanel={closeRailPanel} onPlannedPanel={message => log("info",message)} />}
       </main>
 
       <Suspense fallback={null}>

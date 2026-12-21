@@ -26,7 +26,7 @@ read = """() => {
       ribbonTabs: box('.rhino-ribbon__tab-strip').height,
       ribbon: box('.rhino-ribbon__body').height,
       left: box('.rhino-left-palette').width,
-      status: box('.rhino-status-bar__row--1').height + box('.rhino-status-bar__row--2').height,
+      status: box('.rhino-status-bar').height,
       tabs: box('.rhino-status-bar__viewport-tabs').height,
       canvasZoom: document.querySelector('.viewport3d canvas').currentCSSZoom,
       dpr: window.devicePixelRatio,

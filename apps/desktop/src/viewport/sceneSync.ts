@@ -1,3 +1,4 @@
+import {prepareSnapPointIndex} from "./snapPointIndex";
 import {appendExactSnapsV2} from "./exactInteractionV2";
 /* Pre-seeded verbatim UTF-8 scene-sync helpers from Viewport3D.tsx. */
 /* eslint-disable @typescript-eslint/no-explicit-any */
@@ -204,11 +205,16 @@ export function syncOsnapCandidates(ctx: ViewportSceneSyncContext): (() => void)
     const meshes: TriMeshData[] = [...(result?.meshes ?? []), ...extraMeshes];
     const curves: CurveData[] = [...(result?.curves ?? []), ...extraCurves];
     snapCandidatesRef.current = buildSnapCandidates(
-      meshes,curves,new Set(hiddenMeshIds),new Set(hiddenCurveIds),
+      meshes,curves,new Set(hiddenMeshIds),new Set(hiddenCurveIds),{subdControlPoints:ctx.subdControlPoints},
     );
     snapSegmentsRef.current = buildCurveSegments(curves,new Set(hiddenCurveIds));
-    if(hasExact) appendExactSnapsV2(snapCandidatesRef.current,snapSegmentsRef.current,
-      ctx.exactViewV2,ctx.exactVisibleV2,new Set(hiddenMeshIds),new Set(hiddenCurveIds));
+    if(hasExact) {
+      // The ordinary index is immutable; merging exact read points needs a fresh snapshot.
+      const merged = [...snapCandidatesRef.current];
+      appendExactSnapsV2(merged,snapSegmentsRef.current,ctx.exactViewV2,ctx.exactVisibleV2,new Set(hiddenMeshIds),new Set(hiddenCurveIds));
+      prepareSnapPointIndex(merged);
+      snapCandidatesRef.current=merged;
+    }
     packedProofLegacy.current=!hasExact&&lease&&lease.visibility===hiddenCurveIds&&lease.curves===extraCurves&&
       !result?.meshes?.length&&!result?.curves?.length&&!extraMeshes.length?lease:null;
   };

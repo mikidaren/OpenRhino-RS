@@ -109,6 +109,13 @@ export function ViewportPointHud({
       {/* Osnap marker: crisp hollow square + End/Mid/Cen/Grid tag.
           Q-9B: a winning SmartTrack snap reuses this badge with the cyan
           accent and its SmartTrack Ortho/Polar/Ext/Int label. */}
+      {isInteractive && osnapBadgePos && hoverSnap?.sourceScreen &&
+        Math.hypot(hoverSnap.sourceScreen.x-osnapBadgePos.x,hoverSnap.sourceScreen.y-osnapBadgePos.y) > 1 && (
+        <svg aria-hidden="true" style={{position:"absolute", inset:0, width:"100%", height:"100%", pointerEvents:"none"}}>
+          <line x1={hoverSnap.sourceScreen.x} y1={hoverSnap.sourceScreen.y} x2={osnapBadgePos.x} y2={osnapBadgePos.y}
+            stroke="white" strokeWidth="1" strokeDasharray="4 3" />
+        </svg>
+      )}
       {isInteractive && osnapBadgePos && (hoverSnap || smartTrackHud) && (
         <div
           aria-hidden
@@ -147,7 +154,7 @@ export function ViewportPointHud({
               whiteSpace: "nowrap",
             }}
           >
-            {smartTrackHud?.label ?? hoverSnap?.kind}
+            {hoverSnap?.sourcePoint ? `${language === "zh-CN" ? "已投影" : "Projected"} ${hoverSnap.kind}` : smartTrackHud?.label ?? hoverSnap?.kind}
           </span>
         </div>
       )}
