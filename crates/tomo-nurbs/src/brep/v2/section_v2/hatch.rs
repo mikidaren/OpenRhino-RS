@@ -48,6 +48,22 @@ fn station(k: i64, spacing: f64, phase: f64) -> R<f64> {
 /// Horizontal chart hatch on open material interiors. Global extreme rows
 /// are excluded; interior vertex or coincident rows and curved rings are refused.
 pub fn hatch_section(s: &SectionResult, spacing: f64, phase: f64) -> R<Vec<HatchSegment>> {
+    if s.affine_conic().is_some()
+        || s.loops()
+            .iter()
+            .flat_map(|r| r.segments())
+            .any(|e| matches!(e.curve(), Curve3D::Circle { .. } | Curve3D::Arc { .. }))
+    {
+        return hatch_with_direction(
+            s,
+            HatchDirection {
+                spacing_m: spacing,
+                phase_m: phase,
+                direction: [1., 0.],
+                cross: false,
+            },
+        );
+    }
     if spacing <= 0. || !bounded(spacing) || !bounded(phase) {
         return Err(bad("invalid finite hatch spacing or phase"));
     }
@@ -185,4 +201,29 @@ pub fn hatch_with_spec(s: &SectionResult, spec: HatchSpec) -> R<Vec<HatchSegment
         return Err(bad("combined hatch stroke budget"));
     }
     Ok(out)
+}
+
+/// Exact direction vector in the physical paper metric; no trigonometric
+/// rounding of a degree angle. Both pitch and phase are metres.
+#[derive(Debug, Clone, Copy, PartialEq, Serialize)]
+pub struct HatchDirection {
+    pub spacing_m: f64,
+    pub phase_m: f64,
+    pub direction: [f64; 2],
+    pub cross: bool,
+}
+pub fn hatch_with_direction(s: &SectionResult, spec: HatchDirection) -> R<Vec<HatchSegment>> {
+    super::directional_hatch::run(s, spec)
+}
+
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub enum HatchQuery {
+    Cardinal(HatchSpec),
+    Direction(HatchDirection),
+}
+pub fn hatch_query(s: &SectionResult, q: HatchQuery) -> R<Vec<HatchSegment>> {
+    match q {
+        HatchQuery::Cardinal(h) => hatch_with_spec(s, h),
+        HatchQuery::Direction(h) => hatch_with_direction(s, h),
+    }
 }

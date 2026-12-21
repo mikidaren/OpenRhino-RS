@@ -8,7 +8,13 @@ const UNIT: ParameterRange = ParameterRange { min: 0., max: 1. };
 type R<T> = Result<T, BrepV2Error>;
 pub mod background;
 mod curved;
+mod directional_hatch;
 pub mod hatch;
+mod mixed_background;
+mod oblique;
+mod rational_roof;
+mod round_void;
+mod tilted_roof;
 fn bad(s: &str) -> BrepV2Error {
     BrepV2Error::UnsupportedGeometry {
         operation: "section",
@@ -72,6 +78,17 @@ pub struct SectionResult {
     pub(super) placement: RigidPlacement,
     pub(super) loops: Vec<SectionLoop>,
     pub(super) area_m2: f64,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub(super) affine_conic: Option<AffineSectionConic>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub(super) area_bounds_m2: Option<[f64; 2]>,
+}
+/// Exact conjugate radii of a full affine conic, independent of display frame.
+#[derive(Debug, Clone, PartialEq, Serialize)]
+pub struct AffineSectionConic {
+    pub center: Vec3,
+    pub cosine: Vec3,
+    pub sine: Vec3,
 }
 impl SectionResult {
     pub fn body(&self) -> &BodyId {
@@ -85,6 +102,12 @@ impl SectionResult {
     }
     pub fn loops(&self) -> &[SectionLoop] {
         &self.loops
+    }
+    pub fn area_bounds_m2(&self) -> Option<[f64; 2]> {
+        self.area_bounds_m2
+    }
+    pub fn affine_conic(&self) -> Option<&AffineSectionConic> {
+        self.affine_conic.as_ref()
     }
     pub fn area_m2(&self) -> f64 {
         self.area_m2
@@ -105,6 +128,8 @@ fn result(b: &BrepBodyV2, plane: Plane, loops: Vec<SectionLoop>, area_m2: f64) -
         placement: b.placement,
         loops,
         area_m2,
+        affine_conic: None,
+        area_bounds_m2: None,
     }
 }
 #[derive(Clone)]
@@ -441,7 +466,16 @@ pub fn section_body(b: &BrepBodyV2, cut: Plane, t: f64) -> R<SectionResult> {
         return Err(bad("section topology outside bounded closed family"));
     }
     chart(cut)?;
+    if let Some(section) = round_void::section(b, cut, t)? {
+        return Ok(section);
+    }
+    if let Some(section) = oblique::section(b, cut, t)? {
+        return Ok(section);
+    }
     if let Some(section) = curved::section(b, cut, t)? {
+        return Ok(section);
+    }
+    if let Some(section) = rational_roof::section(b, cut, t)? {
         return Ok(section);
     }
     if let Some(section) = curved::roof(b, cut, t)? {

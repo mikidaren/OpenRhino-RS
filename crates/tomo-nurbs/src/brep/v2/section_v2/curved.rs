@@ -221,6 +221,9 @@ pub(super) fn roof(b: &BrepBodyV2, p: Plane, t: f64) -> R<Option<SectionResult>>
     {
         return Err(bad("roof requires exact complete canonical graph topology"));
     }
+    if p.normal.z != 0. {
+        return super::tilted_roof::section(b, p, t, face, s, w, d).map(Some);
+    }
     if p.x_axis != Vec3::unit_x() || p.y_axis != Vec3::unit_z() || p.normal != -Vec3::unit_y() {
         return Err(bad("roof requires exact XZ chart"));
     }

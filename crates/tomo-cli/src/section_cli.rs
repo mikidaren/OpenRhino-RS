@@ -9,7 +9,7 @@ use serde::Deserialize;
 use serde_json::{json, Value};
 use std::path::Path;
 use tomo_cad::{
-    exact_drafting_export::{export_exact_section_dxf, export_exact_section_svg},
+    exact_drafting_export::{export_exact_section_dxf_query, export_exact_section_svg_query},
     model::CadUnits,
 };
 use tomo_geom::{Plane, Vec3};
@@ -17,12 +17,12 @@ use tomo_nurbs::brep::v2::{
     command::{EntityIdV2, KernelEntityV2},
     section_v2::{
         background::section_background,
-        hatch::{hatch_with_spec, HatchSpec},
+        hatch::{hatch_query, HatchDirection, HatchQuery, HatchSpec},
         section_body,
     },
     session::KernelSessionV2,
 };
-const USAGE:&str="tomo3d section <checkpoint> --body-id ID --expect-revision N (--local-axis x|y|z --offset-m M | --local-frame JSON) [--hatch-spacing-m M --hatch-phase-m M --hatch-angle-deg 0|90 --cross-hatch] [--tol-m M] [--background] [--out NEW.json|NEW.svg|NEW.dxf]";
+const USAGE:&str="tomo3d section <checkpoint> --body-id ID --expect-revision N (--local-axis x|y|z --offset-m M | --local-frame JSON) [--hatch-spacing-m M --hatch-phase-m M (--hatch-angle-deg 0|90 | --hatch-direction-x X --hatch-direction-y Y) --cross-hatch] [--tol-m M] [--background] [--out NEW.json|NEW.svg|NEW.dxf]";
 const SCHEMA: &str = "tomo.section-exact/1";
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -89,7 +89,7 @@ fn evaluate(
     revision: u64,
     plane: Plane,
     tol: f64,
-    hatch: Option<HatchSpec>,
+    hatch: Option<HatchQuery>,
     format: &str,
     background: bool,
 ) -> CliResult<(Value, Option<String>)> {
@@ -120,7 +120,7 @@ fn evaluate(
     }
     let s = section_body(b, plane, tol).map_err(|e| e.to_string())?;
     let strokes = hatch
-        .map(|spec| hatch_with_spec(&s, spec))
+        .map(|spec| hatch_query(&s, spec))
         .transpose()
         .map_err(|e| e.to_string())?;
     let bg = if background {
@@ -140,14 +140,28 @@ fn evaluate(
     };
     let artifact = match format {
         "json" => None,
-        "svg" => Some(export_exact_section_svg(&s, hatch, bg.as_ref()).map_err(|e| e.to_string())?),
+        "svg" => Some(
+            export_exact_section_svg_query(&s, hatch, bg.as_ref()).map_err(|e| e.to_string())?,
+        ),
         "dxf" => Some(
-            export_exact_section_dxf(&s, hatch, CadUnits::Meters, bg.as_ref())
+            export_exact_section_dxf_query(&s, hatch, CadUnits::Meters, bg.as_ref())
                 .map_err(|e| e.to_string())?,
         ),
         _ => return Err("section format must be json, svg or dxf".into()),
     };
-    let response = json!({"schema":SCHEMA,"command":"section","ok":true,"source_body_id":s.body(),"source_revision":revision,"coordinate_space":"body_local","plane":s.plane(),"placement":s.placement(),"area_m2":s.area_m2(),"loops":s.loops(),"hatch":strokes,"background":bg.as_ref().map(|v|v.receipt()).unwrap_or(json!("not_computed"))});
+    let mut response = json!({"schema":SCHEMA,"command":"section","ok":true,"source_body_id":s.body(),"source_revision":revision,"coordinate_space":"body_local","plane":s.plane(),"placement":s.placement(),"area_m2":s.area_m2(),"loops":s.loops(),"hatch":strokes,"background":bg.as_ref().map(|v|v.receipt()).unwrap_or(json!("not_computed"))});
+    if let Some(bounds) = s.area_bounds_m2() {
+        response["area_bounds_m2"] = json!(bounds);
+        response["area_kind"] = json!("certified_interval_midpoint");
+    }
+    if let Some(c) = s.affine_conic() {
+        response["affine_conic"] = json!(c);
+        response["hatch_coordinate_space"] = json!("physical_paper_m");
+    }
+    if let Some(HatchQuery::Direction(h)) = hatch {
+        response["hatch_direction"] = json!(h);
+        response["hatch_coordinate_space"] = json!("physical_paper_m");
+    }
     if serde_json::to_vec(&response)
         .map_err(|e| e.to_string())?
         .len()
@@ -169,6 +183,8 @@ pub(super) fn run(args: &[String]) -> CliResult<Value> {
             "--hatch-spacing-m",
             "--hatch-phase-m",
             "--hatch-angle-deg",
+            "--hatch-direction-x",
+            "--hatch-direction-y",
             "--tol-m",
             "--out",
         ],
@@ -213,17 +229,40 @@ pub(super) fn run(args: &[String]) -> CliResult<Value> {
             _ => return Err("local axis must be x, y or z".into()),
         }
     };
+    let direction = x.flag("--hatch-direction-x") || x.flag("--hatch-direction-y");
     let hatch = if x.flag("--hatch-spacing-m") {
-        Some(HatchSpec {
-            spacing_m: x.positive("--hatch-spacing-m", "1")?,
-            phase_m: num(x.required("--hatch-phase-m")?)?,
-            angle_deg: x
-                .get("--hatch-angle-deg", "0")
-                .parse()
-                .map_err(|_| "invalid hatch angle")?,
-            cross: x.flag("--cross-hatch"),
-        })
-    } else if x.flag("--hatch-phase-m") || x.flag("--hatch-angle-deg") || x.flag("--cross-hatch") {
+        let spacing_m = x.positive("--hatch-spacing-m", "1")?;
+        let phase_m = num(x.required("--hatch-phase-m")?)?;
+        let cross = x.flag("--cross-hatch");
+        if direction {
+            if x.flag("--hatch-angle-deg") {
+                return Err("choose direction vector or cardinal angle".into());
+            }
+            Some(HatchQuery::Direction(HatchDirection {
+                spacing_m,
+                phase_m,
+                cross,
+                direction: [
+                    num(x.required("--hatch-direction-x")?)?,
+                    num(x.required("--hatch-direction-y")?)?,
+                ],
+            }))
+        } else {
+            Some(HatchQuery::Cardinal(HatchSpec {
+                spacing_m,
+                phase_m,
+                cross,
+                angle_deg: x
+                    .get("--hatch-angle-deg", "0")
+                    .parse()
+                    .map_err(|_| "invalid hatch angle")?,
+            }))
+        }
+    } else if x.flag("--hatch-phase-m")
+        || x.flag("--hatch-angle-deg")
+        || direction
+        || x.flag("--cross-hatch")
+    {
         return Err("hatch phase requires spacing".into());
     } else {
         None
@@ -284,7 +323,11 @@ struct Hatch {
     spacing_m: f64,
     phase_m: f64,
     #[serde(default)]
-    angle_deg: i32,
+    angle_deg: Option<i32>,
+    #[serde(default)]
+    direction_x: Option<f64>,
+    #[serde(default)]
+    direction_y: Option<f64>,
     #[serde(default)]
     cross: bool,
 }
@@ -292,7 +335,7 @@ fn default_format() -> String {
     "json".into()
 }
 pub(crate) fn mcp_descriptor() -> Value {
-    json!({"name":TOOL,"description":"Read a bounded exact checkpoint and return a certified body-local section, optional clipped hatch and native drawing. Background is opt-in for certified planar solids sharing the section placement. No file writes.","inputSchema":{"type":"object","required":["schema","checkpoint","body_id","expected_revision","local_frame","tolerance_m"],"additionalProperties":false,"properties":{"schema":{"const":"tomo.section-request/1"},"checkpoint":{"type":"string","maxLength":49152},"body_id":{"type":"string"},"expected_revision":{"type":"integer","minimum":0},"local_frame":{"type":"object","required":["origin","x_axis","y_axis","normal"],"additionalProperties":false,"properties":{"origin":{"type":"object"},"x_axis":{"type":"object"},"y_axis":{"type":"object"},"normal":{"type":"object"}}},"tolerance_m":{"type":"number","exclusiveMinimum":0},"hatch":{"type":"object","required":["spacing_m","phase_m"],"additionalProperties":false,"properties":{"spacing_m":{"type":"number","exclusiveMinimum":0},"phase_m":{"type":"number"},"angle_deg":{"type":"integer"},"cross":{"type":"boolean"}}},"format":{"enum":["json","svg","dxf"]},"background":{"type":"boolean"}}}})
+    json!({"name":TOOL,"description":"Read a bounded exact checkpoint and return a certified body-local section, optional clipped hatch and native drawing. Background is opt-in for certified planar solids sharing the section placement. No file writes.","inputSchema":{"type":"object","required":["schema","checkpoint","body_id","expected_revision","local_frame","tolerance_m"],"additionalProperties":false,"properties":{"schema":{"const":"tomo.section-request/1"},"checkpoint":{"type":"string","maxLength":49152},"body_id":{"type":"string"},"expected_revision":{"type":"integer","minimum":0},"local_frame":{"type":"object","required":["origin","x_axis","y_axis","normal"],"additionalProperties":false,"properties":{"origin":{"type":"object"},"x_axis":{"type":"object"},"y_axis":{"type":"object"},"normal":{"type":"object"}}},"tolerance_m":{"type":"number","exclusiveMinimum":0},"hatch":{"type":"object","required":["spacing_m","phase_m"],"additionalProperties":false,"properties":{"spacing_m":{"type":"number","exclusiveMinimum":0},"phase_m":{"type":"number"},"angle_deg":{"type":"integer"},"direction_x":{"type":"number"},"direction_y":{"type":"number"},"cross":{"type":"boolean"}}},"format":{"enum":["json","svg","dxf"]},"background":{"type":"boolean"}}}})
 }
 pub(crate) fn mcp_section(v: &Value) -> Result<Value, &'static str> {
     if !v.is_object()
@@ -314,12 +357,23 @@ pub(crate) fn mcp_section(v: &Value) -> Result<Value, &'static str> {
             q.expected_revision,
             p,
             q.tolerance_m,
-            q.hatch.map(|h| HatchSpec {
-                spacing_m: h.spacing_m,
-                phase_m: h.phase_m,
-                angle_deg: h.angle_deg,
-                cross: h.cross,
-            }),
+            q.hatch
+                .map(|h| match (h.direction_x, h.direction_y, h.angle_deg) {
+                    (Some(x), Some(y), None) => Ok(HatchQuery::Direction(HatchDirection {
+                        spacing_m: h.spacing_m,
+                        phase_m: h.phase_m,
+                        direction: [x, y],
+                        cross: h.cross,
+                    })),
+                    (None, None, a) => Ok(HatchQuery::Cardinal(HatchSpec {
+                        spacing_m: h.spacing_m,
+                        phase_m: h.phase_m,
+                        angle_deg: a.unwrap_or(0),
+                        cross: h.cross,
+                    })),
+                    _ => Err("invalid_parameters"),
+                })
+                .transpose()?,
             &q.format,
             q.background,
         ) {
