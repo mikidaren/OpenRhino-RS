@@ -1,0 +1,23 @@
+import * as THREE from "three";
+import {expect,it} from "vitest";
+import {buildGumballSnapshot} from "./gumball";
+import {createGumballCopyPreview} from "./gumballCopyPreview";
+it("keeps the render source stationary and removes a real non-pickable fade clone on cancel/release",()=>{
+  const root=new THREE.Group(), pivot=new THREE.Object3D();
+  const mesh=new THREE.Mesh(new THREE.BoxGeometry(),new THREE.MeshBasicMaterial());
+  root.add(mesh);
+  const snapshot=buildGumballSnapshot({mode:"translate",pivot,pickedMeshes:[{id:"source",object:mesh}],pickedCurves:[]});
+  const stage=createGumballCopyPreview();
+  pivot.position.x=3;
+  stage.show(pivot,snapshot);
+  const ghost=root.children[1] as THREE.Mesh;
+  expect(mesh.position.x).toBe(0);
+  expect(ghost.position.x).toBe(3);
+  expect((ghost.material as THREE.Material).opacity).toBeLessThan(1);
+  const hits:THREE.Intersection[]=[];
+  ghost.raycast(new THREE.Raycaster(new THREE.Vector3(3,0,5),new THREE.Vector3(0,0,-1)),hits);
+  expect(hits).toEqual([]);
+  stage.clear();
+  expect(root.children).toEqual([mesh]);
+  expect(mesh.position.x).toBe(0);
+});

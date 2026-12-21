@@ -74,6 +74,14 @@ export function routeInteractiveEntry(ports: InteractiveEntryPorts, input: Inter
     }
   }
 
+  if ((name === "Block" || name === "Insert") && (!parsed.hasExplicitArgs ||
+      (name === "Insert" && !!options.Name && parsed.explicitOptions?.size === 1 && parsed.explicitOptions.has("Name")))) {
+    const ids = name === "Block" ? [...resolveSelected().map(m=>m.id),
+      ...resolveSelectedCurves().flatMap(c=>c.id ? [c.id] : [])] : [];
+    beginInteractiveSession(name,name === "Insert" && options.Name ? {Name:options.Name} : {},ids);
+    return;
+  }
+
   /* ---- Interactive viewport commands (no explicit args → point-picking) ---- */
   if (name === "Scale2D" && parsed.hasExplicitArgs) {
     log("error", rhinoOptionsRef.current.appearance.language === "zh-CN"
@@ -90,7 +98,8 @@ export function routeInteractiveEntry(ports: InteractiveEntryPorts, input: Inter
     log("error","ArcCenter: start the viewport tool with no arguments, or Direction=CW/CCW.");
     return;
   }
-  if ((!parsed.hasExplicitArgs || polarPick || centerArcPick) && isInteractiveViewportCommand(name)) {
+  const dotPick = name === "Dot" && !parsed.inMacro && (!options.Point || !options.Text?.trim());
+  if ((!parsed.hasExplicitArgs || polarPick || centerArcPick || dotPick) && isInteractiveViewportCommand(name)) {
     // Lazy command modules can load across a controls change before any
     // picker exists to retire. Typed non-interactive commands are distinct.
     if(!isCurrentViewportGesture(toolGeneration)){
@@ -103,7 +112,7 @@ export function routeInteractiveEntry(ports: InteractiveEntryPorts, input: Inter
       if (includesCurveTargets(name)) targetIds.push(...resolveSelectedCurves().flatMap(c => c.id ? [c.id] : []));
       /* Rhino verb-noun: with nothing preselected, interactive.ts enters
          post-selection (`__selecting`) instead of aborting. */
-      beginInteractiveSession(name, polarPick ? {...options,Axis:polarAxis?.normal ? "CPlane" : "WorldZ"} : {...options}, targetIds);
+      beginInteractiveSession(name, polarPick ? {...options,Axis:polarAxis?.normal ? "CPlane" : "WorldZ"} : name === "ArrayLinear" ? {} : {...options}, targetIds);
       return;
     }
     beginInteractiveSession(name, { ...options }, [], undefined, undefined, undefined,

@@ -34,6 +34,7 @@ import {
   DEFAULT_ARCH_LEVELS,
   DEFAULT_RHINO_OPTIONS,
   loadBimMode,
+  parseRhinoOptions,
   saveBimMode,
   saveRhinoOptions,
 } from "../rhino/arch";
@@ -355,41 +356,6 @@ function ColorRow({ label, value, onChange }: { label: string; value: string; on
   );
 }
 
-function cloneOptions(opts: RhinoOptionsState): RhinoOptionsState {
-  return JSON.parse(JSON.stringify(opts)) as RhinoOptionsState;
-}
-
-function isRecord(v: unknown): v is Record<string, unknown> {
-  return typeof v === "object" && v !== null && !Array.isArray(v);
-}
-
-function mergeOptionsFile(parsed: unknown): RhinoOptionsState | null {
-  if (!isRecord(parsed)) return null;
-  const merged = cloneOptions(DEFAULT_RHINO_OPTIONS) as unknown as Record<string, unknown>;
-  const mergeInto = (target: Record<string, unknown>, source: Record<string, unknown>) => {
-    for (const [key, value] of Object.entries(source)) {
-      const current = target[key];
-      if (isRecord(current) && isRecord(value)) mergeInto(current, value);
-      else if (value !== undefined) {
-        target[key] = isRecord(value) || Array.isArray(value)
-          ? (JSON.parse(JSON.stringify(value)) as unknown)
-          : value;
-      }
-    }
-  };
-  mergeInto(merged, parsed);
-  const next = merged as unknown as RhinoOptionsState;
-  const units: RhinoUnitSystem[] = ["mm", "cm", "m", "ft", "in"];
-  if (!units.includes(next.units)) next.units = "m";
-  if (!next.appearance || typeof next.appearance !== "object") {
-    next.appearance = { ...DEFAULT_RHINO_OPTIONS.appearance };
-  }
-  if (next.appearance.language !== "en" && next.appearance.language !== "zh-CN") {
-    next.appearance.language = "en";
-  }
-  return next;
-}
-
 const DISPLAY_MODE_CARDS: { id: string; label: string; blurb: string; swatch: string }[] = [
   { id: "wireframe", label: "Wireframe", blurb: "Edges only", swatch: "#2b3542" },
   { id: "shaded", label: "Shaded", blurb: "Flat shaded + edges", swatch: "#8d99a8" },
@@ -521,7 +487,7 @@ export default function RhinoOptionsModal({
     if (!file) return;
     void file.text().then((text) => {
       try {
-        const merged = mergeOptionsFile(JSON.parse(text) as unknown);
+        const merged = parseRhinoOptions(JSON.parse(text));
         if (!merged) {
           setFeedback(tr("options.importFailedObject", "Import failed: file is not a Rhino options JSON object."));
           return;

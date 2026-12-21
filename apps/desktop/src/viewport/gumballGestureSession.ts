@@ -1,3 +1,4 @@
+import {createGumballCopyPreview} from "./gumballCopyPreview";
 import {exactSubGripDragV2} from "./exactSubGripDragV2";
 import * as THREE from "three";
 import type { Pt } from "../core/geometry/math";
@@ -26,6 +27,7 @@ export function createGumballGestureSession(host: GumballGestureHost) {
     updateControlsEnabled
   } = host;
   const preview = createGumballGesturePreview(host, cancelHandleDrag);
+  const copyPreview = createGumballCopyPreview();
   const { applySubObjectPushPullPreview, clearPushPullPreview, clearGumballExtrudeGhost } = preview;
   const numeric = createGumballGestureNumeric(host, {
     settleSurfaceExtrude, resetCustomGumballPivot, cancelFaceDrag, clearPushPullPreview,
@@ -67,7 +69,8 @@ export function createGumballGestureSession(host: GumballGestureHost) {
     const snap = gumballSnapshotRef.current;
     const pivot = pivotRef.current;
     if (!snap || !pivot) return;
-    applyGumballDeltaToOriginals(pivot, snap);
+    if(gumballCopyRef.current) copyPreview.show(pivot,snap);
+    else {copyPreview.clear();applyGumballDeltaToOriginals(pivot,snap);}
   }
   function settleSurfaceExtrude(distance?: number) {
     const lease = surfaceExtrudeLease.current;
@@ -219,14 +222,8 @@ export function createGumballGestureSession(host: GumballGestureHost) {
     setExactScaleFeedback(null);
     settleSurfaceExtrude();
     const snap=gumballSnapshotRef.current;
-    if(snap){
-      for(const {object,matrix,matrixAutoUpdate} of snap.originals){
-        object.matrix.copy(matrix);
-        matrix.decompose(object.position,object.quaternion,object.scale);
-        object.matrixAutoUpdate=matrixAutoUpdate ?? true;
-        object.matrixWorldNeedsUpdate=true;
-      }
-    }
+    copyPreview.clear();
+    if (snap) copyPreview.restore(snap);
     gumballSnapshotRef.current=null;
     auxDragRef.current=null;
     gumballCenterDragRef.current=null;
@@ -310,11 +307,14 @@ export function createGumballGestureSession(host: GumballGestureHost) {
     setGumballDraggingUi(false);
     updateControlsEnabled();
     if (!snap || !pivot) {
+      copyPreview.clear();
       setGumballCopy(false);
       return;
     }
-    applyGumballDeltaToOriginals(pivot, snap, true);
-    const delta = buildGumballTransformDelta(snap, pivot, gumballCopyRef.current);
+    const copying = gumballCopyRef.current;
+    copyPreview.clear();
+    if (copying) copyPreview.restore(snap); else applyGumballDeltaToOriginals(pivot,snap,true);
+    const delta = buildGumballTransformDelta(snap,pivot,copying);
     if (!delta) {
       setGumballCopy(false);
       return;
@@ -330,12 +330,11 @@ export function createGumballGestureSession(host: GumballGestureHost) {
       }
       return;
     }
-    if (snap.selectedIds.length > 0) {
-      callbacksRef.current.onGumballTransform?.(snap.selectedIds, delta);
-    }
-    if (snap.selectedCurveIds.length > 0) {
-      callbacksRef.current.onGumballTransformCurves?.(snap.selectedCurveIds, delta);
-    }
+    const {onGumballTransform,onGumballTransformCurves}=callbacksRef.current;
+    if (snap.selectedIds.length && onGumballTransform) {
+      // Mixed selection is one gesture and one document history frame.
+      onGumballTransform([...snap.selectedIds,...snap.selectedCurveIds],delta);
+    } else if (snap.selectedCurveIds.length) onGumballTransformCurves?.(snap.selectedCurveIds,delta);
     /* Preview transforms stay applied until the parent data (and therefore
        the rebuild effect) catches up with the reported delta. */
   }

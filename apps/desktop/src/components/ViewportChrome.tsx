@@ -15,6 +15,7 @@ interface ViewportChromeProps {
   legacyView: KernelViewportBinding["view"] | undefined;
   exactView: KernelViewportV2Binding["view"] | undefined;
   referenceImages: Viewport3DProps["referenceImages"];
+  selectedOrganization?: string;
   selectedMeshIds: readonly string[];
   selectedCurveIds: readonly string[];
   aids: Viewport3DProps["aids"];
@@ -52,7 +53,7 @@ export function ViewportChrome({
   legacyView,
   exactView,
   referenceImages,
-  selectedMeshIds,
+  selectedOrganization, selectedMeshIds,
   selectedCurveIds,
   aids,
   interactiveSession,
@@ -323,7 +324,8 @@ export function ViewportChrome({
         >
           {isZh ? (showText ? "文字" : "文字已隐藏") : (showText ? "Text" : "Text hidden")}
         </button>
-        {firstSelected && (
+        {selectedOrganization && <span className="vp-chip" data-testid="viewport-selection-organization"><MousePointer2 size={11} />{selectedOrganization}</span>}
+        {!selectedOrganization && firstSelected && (
           <span className="vp-chip">
             <MousePointer2 size={11} /> {firstSelected.name || firstSelected.id}
             <span className="vp-chip__dim">
@@ -332,7 +334,7 @@ export function ViewportChrome({
             </span>
           </span>
         )}
-        {!firstSelected && firstSelectedCurve && (
+        {!selectedOrganization && !firstSelected && firstSelectedCurve && (
           <span className="vp-chip">
             <MousePointer2 size={11} /> {firstSelectedCurve.name || firstSelectedCurve.id || "curve"}
             <span className="vp-chip__dim">

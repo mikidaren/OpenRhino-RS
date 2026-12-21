@@ -1,3 +1,4 @@
+import { bindBlockInstanceSlots } from "./blockInstanceAliases";
 import { useCallback } from "react";
 import type { CurveData, TriMeshData } from "../types/blueprint";
 import { defaultArchProps } from "../rhino/arch";
@@ -34,7 +35,7 @@ export function useObjectClipboard({
   hiddenMeshIdsRef, selectedMeshIdsRef, lastCreatedIdsRef, subdCagesRef, resolveSelected,
   resolveSelectedCurves, refuseRectangleLegacyEdit, bakeTransformed, commit, uniqueCurveName, uniqueMeshName, log,
 }: ClipboardPorts) {
-  const {clipboardRef, clipboardBlockLinksRef, clipboardOwnerRef, blockInstancesRef, blockObjectMapRef} = groupBlock;
+  const {clipboardRef, clipboardBlockLinksRef, clipboardOwnerRef, blockInstancesRef, blocksRef} = groupBlock;
   const session = documentStore.session;
   /* Ctrl+V / Ctrl+D: duplicate the mesh+curve selection as a translated copy. */
   const offsetCopySelection = useCallback(
@@ -87,27 +88,12 @@ export function useObjectClipboard({
     clipboardOwnerRef.current = session;
     clipboardRef.current = { meshes: meshes.map((m) => clone(m)), curves: curves.map((c) => clone(c)) };
     /* P-3D: remember which copied objects belong to a linked BlockInstance. */
-    const links = new Map<string, (typeof clipboardBlockLinksRef.current)[number]>();
-    const noteBlockLink = (id: string, kind: "mesh" | "curve"): void => {
-      const instanceId = blockObjectMapRef.current.get(id);
-      if (!instanceId) return;
-      const inst = blockInstancesRef.current.find((b) => b.id === instanceId);
-      if (!inst) return;
-      const entry = links.get(inst.id) ?? {
-        blockName: inst.blockName,
-        insertion: [...inst.insertion] as Pt,
-        scale: inst.scale,
-        angleDeg: inst.angleDeg,
-        meshIds: [],
-        curveIds: [],
-      };
-      if (kind === "mesh") entry.meshIds.push(id);
-      else entry.curveIds.push(id);
-      links.set(inst.id, entry);
-    };
-    for (const m of meshes) noteBlockLink(m.id, "mesh");
-    for (const c of curves) if (c.id) noteBlockLink(c.id, "curve");
-    clipboardBlockLinksRef.current = [...links.values()];
+    const selected = new Set([...meshes.map(m => m.id), ...curves.map(c => c.id)]);
+    clipboardBlockLinksRef.current = blockInstancesRef.current.flatMap(inst =>
+      inst.objectIds.length && inst.objectIds.every(id => selected.has(id))
+        ? [{instanceId: inst.id, blockName: inst.blockName, objectIds: [...inst.objectIds],
+            insertion: [...inst.insertion] as Pt, scale: inst.scale, angleDeg: inst.angleDeg}]
+        : []);
     log(
       "result",
       `Copy: ${meshes.length} object(s) / ${curves.length} curve(s) copied — Ctrl+V pastes an offset copy.`,
@@ -116,7 +102,17 @@ export function useObjectClipboard({
 
   const pasteClipboard = useCallback(() => {
     if (documentStore.session !== session) return;
-    const { meshes, curves } = clipboardRef.current;
+    const saved = clipboardRef.current;
+    const liveLinks = clipboardOwnerRef.current === session ? clipboardBlockLinksRef.current.flatMap(link => {
+      const live = blockInstancesRef.current.find(inst => inst.id === link.instanceId && inst.blockName === link.blockName);
+      if (!live || !blocksRef.current.some(def => def.name === live.blockName)) return [];
+      const found = live.objectIds.filter(id=>sceneMeshesRef.current.some(m=>m.id===id)||sceneCurvesRef.current.some(c=>c.id===id));
+      return found.length === live.objectIds.length && found.length ? [{link,live}] : [];
+    }) : [];
+    const replace = new Set(liveLinks.flatMap(({link})=>link.objectIds));
+    const copied = new Set(liveLinks.flatMap(({live})=>live.objectIds));
+    const meshes = [...saved.meshes.filter(m=>!replace.has(m.id)),...sceneMeshesRef.current.filter(m=>copied.has(m.id))];
+    const curves = [...saved.curves.filter(c=>!c.id||!replace.has(c.id)),...sceneCurvesRef.current.filter(c=>!!c.id&&copied.has(c.id))];
     if (meshes.length === 0 && curves.length === 0) {
       log("info", "Paste: the clipboard is empty — select objects and press Ctrl+C first.");
       return;
@@ -155,29 +151,12 @@ export function useObjectClipboard({
     }
     /* P-3D: re-link pasted block members as new BlockInstances. */
     const linkedInstances: BlockInstance[] = [];
-    // A new drawing may have a different definition under the same name.
-    // Geometry travels between drawings; instance identity may not.
-    if (clipboardOwnerRef.current === session && clipboardBlockLinksRef.current.length) {
-      for (const link of clipboardBlockLinksRef.current) {
-        const linkedIds = [
-          ...link.meshIds.map((id) => meshIdMap.get(id)).filter((id): id is string => Boolean(id)),
-          ...link.curveIds.map((id) => curveIdMap.get(id)).filter((id): id is string => Boolean(id)),
-        ];
-        if (linkedIds.length === 0) continue;
-        const instance: BlockInstance = {
-          id: uid("blk"),
-          blockName: link.blockName,
-          insertion: [
-            link.insertion[0] + delta[0],
-            link.insertion[1] + delta[1],
-            link.insertion[2] + delta[2],
-          ],
-          scale: link.scale,
-          angleDeg: link.angleDeg,
-          objectIds: linkedIds,
-        };
-        linkedInstances.push(instance);
-      }
+    for (const {live} of liveLinks) {
+      const linkedIds=live.objectIds.map(id=>meshIdMap.get(id)??curveIdMap.get(id));
+      if (linkedIds.some(id=>!id)) continue;
+      const instance:BlockInstance={...bindBlockInstanceSlots(live,uid("blk"),linkedIds as string[]),
+        insertion:[live.insertion[0]+delta[0],live.insertion[1]+delta[1],live.insertion[2]+delta[2]]};
+      linkedInstances.push(instance);
     }
     const nextArch = { ...archPropsMapRef.current };
     for (const id of newIds) nextArch[id] = defaultArchProps(nextScene.find((m) => m.id === id));

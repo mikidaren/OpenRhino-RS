@@ -129,3 +129,19 @@ it("publishes exact authored components separately from body marquee; a miss can
   expect(host.computeExactMarqueeSelection).not.toHaveBeenCalled();
   expect(host.onExactMarquee).not.toHaveBeenCalled();
 });
+
+it("uses real exact hits for Array postselection and honours Shift add and Ctrl remove",()=>{
+  const fixtureData=fixture();
+  const {host,down,pointer,display,view}=fixtureData;
+  const queued={commandName:"ArrayLinear"};
+  const selected=createExactInteractionSelectionV2();
+  host.interactive=queued;
+  host.arraySelection=(hits,mode)=>selected.marquee(view,hits,mode);
+  expect(pickKernelAt(host,pointer,{...down,sessionAtDown:null},"body")).toBe(false);
+  expect(pickKernelAt(host,pointer,{...down,sessionAtDown:queued,shiftKey:true},"body")).toBe(true);
+  expect(selected.get().body?.pick.bodyId).toBe("body");
+  expect(host.exact?.bodyEditSelection(selected.get().body!.pick)).toBeDefined();
+  expect(pickKernelAt(host,pointer,{...down,sessionAtDown:queued,ctrlKey:true},"body")).toBe(true);
+  expect(selected.get().body).toBeUndefined();
+  display.dispose();
+});

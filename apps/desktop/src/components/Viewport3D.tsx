@@ -239,6 +239,8 @@ export interface Viewport3DProps {
   onOpenMmbPopup?: (pos: { x: number; y: number }) => void;
   onCursorMove?: (pos: [number, number, number]) => void;
   blockAxisDeg?: number;
+  selectedOrganization?: string;
+  onBeginDirectOrdinaryCopy?: (id:string)=>import("../app/directOrdinaryCopy").DirectOrdinaryCopyLease|undefined;
   onBeginBlockGumball?: (ids:string[])=>((delta:GumballTransformDelta)=>boolean|undefined)|undefined;
   onGumballTransform?: (ids: string[], delta: GumballTransformDelta) => void;
   onGumballTransformCurves?: (ids: string[], delta: GumballTransformDelta) => void;
@@ -308,6 +310,7 @@ export interface Viewport3DProps {
   /* Q-22B: group/block double-click edit — hit id (or null for empty
      space) on canvas dblclick, meshes dimmed outside the edit context,
      and the top-center "Editing <label>" pill. */
+  onDoubleClickAnnotation?: (id: string) => boolean;
   onDoubleClickMesh?: (hitMeshId: string | null) => void;
   dimmedMeshIds?: string[];
   editingGroupLabel?: string | null;
@@ -357,7 +360,7 @@ export default function Viewport3D({
   onOpenMmbPopup,
   onCursorMove,
   blockAxisDeg,
-  onBeginBlockGumball,
+  selectedOrganization, onBeginDirectOrdinaryCopy, onBeginBlockGumball,
   onGumballTransform,
   onGumballTransformCurves,
   onGumballModeChange,
@@ -418,7 +421,7 @@ export default function Viewport3D({
   onImportDroppedFiles,
   dimmedMeshIds = EMPTY,
   editingGroupLabel = null,
-  onDoubleClickMesh,
+  onDoubleClickMesh, onDoubleClickAnnotation,
   onExitGroupEdit,
 }: Viewport3DProps) {
   /* Q-9B: explicit prop wins, otherwise fall back to the modeling aid. */
@@ -699,7 +702,7 @@ export default function Viewport3D({
     onOpenViewportMenu,
     onOpenMmbPopup,
     onCursorMove,
-    onBeginBlockGumball,
+    onBeginDirectOrdinaryCopy, onBeginBlockGumball,
     onGumballTransform,
     onGumballTransformCurves,
     onGumballModeChange,
@@ -717,7 +720,7 @@ export default function Viewport3D({
     onCapturedImage,
     onMoveControlPoint,
     onChangeClippingPlane,
-    onDoubleClickMesh,
+    onDoubleClickMesh, onDoubleClickAnnotation,
     onExitGroupEdit,
     onSelectLight,
     onSelectAnnotation,
@@ -736,7 +739,7 @@ export default function Viewport3D({
     onOpenViewportMenu,
     onOpenMmbPopup,
     onCursorMove,
-    onBeginBlockGumball,
+    onBeginDirectOrdinaryCopy, onBeginBlockGumball,
     onGumballTransform,
     onGumballTransformCurves,
     onGumballModeChange,
@@ -754,7 +757,7 @@ export default function Viewport3D({
     onCapturedImage,
     onMoveControlPoint,
     onChangeClippingPlane,
-    onDoubleClickMesh,
+    onDoubleClickMesh, onDoubleClickAnnotation,
     onExitGroupEdit,
     onSelectLight,
     onSelectAnnotation,
@@ -1849,7 +1852,7 @@ export default function Viewport3D({
     frontRectangleRegionAt, curveCoversRectangleRim, pickSubObjectAt, singlePhysicalEdge,
     pickComponentEdges, computeMarqueeSelection, computeMarqueeCurveSelection, containerSize,
     exactUi, paneRectForPreset, cancelHandleDrag, cancelFaceDrag, altKeyHeldRef, latchFaceCopy,
-    ctrlKeyHeldRef, subObjectDragRef, gumballCopyRef, cancelGumballNumericInput, orbitingRef,
+    ctrlKeyHeldRef, subObjectDragRef, gumballCopyRef, cancelGumballNumericInput, orbitingRef, invalidateDirectAltCopy:()=>quadFrames.invalidate(),
   });
 
   function handleTabDoubleClick(preset: CameraPreset) {
@@ -1996,7 +1999,7 @@ export default function Viewport3D({
         exactView={kernelViewportV2?.view}
         referenceImages={referenceImages}
         selectedMeshIds={selectedMeshIds}
-        selectedCurveIds={selectedCurveIds}
+        selectedCurveIds={selectedCurveIds} selectedOrganization={selectedOrganization}
         aids={aids}
         interactiveSession={interactiveSession}
         subObjectSelection={subObjectSelection}

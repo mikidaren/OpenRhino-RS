@@ -1,3 +1,5 @@
+import { beginCell } from "../rhino/unitCell";
+import { WORLD_TOP_CPLANE } from "../viewport/cplane";
 import { listenViewportQuality } from "../viewport/useViewportEnvironment";
 import { QUALITY_PRESETS, loadGraphicsQuality, type GraphicsQualitySettings } from "../viewport/graphicsQuality";
 import { describe, expect, it } from "vitest";
@@ -193,7 +195,9 @@ describe("2-point vector ArrayLinear / ArrayPolar / Array interactive flows", ()
 
   it("ArrayLinear commits array_linear with arrayCount 4 and arrayVector [10,5,0]", () => {
     const { s1, target } = arrayLinearReady();
-    const out = pick(s1, [10, 5, 0], [target]);
+    const staged = pick(s1, [10, 5, 0], [target]);
+    expect(staged.transformAction).toBeUndefined();
+    const out = finishInteractiveSession(expectContinue(staged), "Default");
     expectCommit(out);
     const action = arrTransform(out);
     expect(action?.kind).toBe("array_linear");
@@ -216,19 +220,19 @@ describe("2-point vector ArrayLinear / ArrayPolar / Array interactive flows", ()
     expect(action?.rotateDegZ).toBeCloseTo(360, 6);
   });
 
-  it("Array (3D rectangular) commits array_rect with counts [3,2,1] and spacing [10,8,...]", () => {
+  it("rectangular Array uses count fields and cell spacing, producing copies only on confirmation", () => {
     const target = makeMesh("m1");
-    const s0 = startInteractiveSession("Array", {}, ["m1"]);
-    const s1 = expectContinue(pick(s0, [0, 0, 0], [target]));
-    const out = pick(s1, [10, 8, 0], [target]);
+    const s0 = beginCell(WORLD_TOP_CPLANE, [target], []).session!;
+    const counts = ["3","2","1"].reduce((session,count) =>
+      expectContinue(typeText(session,count,[0,0,0],[target])),s0);
+    const first = expectContinue(pick(counts,[0,0,0],[target]));
+    const second = pick(first,[10,8,0],[target]);
+    expect(second.cellEdit).toBeUndefined();
+    const out = finishInteractiveSession(expectContinue(second),"Default");
     expectCommit(out);
-    const action = arrTransform(out);
-    expect(action?.kind).toBe("array_rect");
-    expectVecClose(action?.arrayCounts, [3, 2, 1]);
-    expect(action?.arraySpacing?.length).toBe(3);
-    expect(action?.arraySpacing?.[0]).toBeCloseTo(10, 6);
-    expect(action?.arraySpacing?.[1]).toBeCloseTo(8, 6);
+    expect(out.cellEdit?.offsets).toEqual([[0,8,0],[10,0,0],[10,8,0],[20,0,0],[20,8,0]]);
   });
+
 });
 
 /* ------------------------- 3. Interactive point-picking for annotations/lights */
@@ -240,13 +244,16 @@ describe("Interactive viewport point-picking for Dot/Text/Leader/Dim/DimAligned/
     }
   });
 
-  it("Dot picks [12,34,5] and commits a dot there (not hardcoded 0,0,0)", () => {
+  it("retains the free 3D Dot location while awaiting its label before a single commit", () => {
     const s0 = startInteractiveSession("Dot", {}, []);
-    const out = pick(s0, [12, 34, 5]);
+    const pending = pick(s0, [12, 34, 5]);
+    expect(pending.createAction).toBeUndefined();
+    const out = typeText(expectContinue(pending), "Survey mark");
     expectCommit(out);
     const action = createActionOf(out);
     expect(action?.kind).toBe("dot");
     expect(action?.points).toEqual([[12, 34, 5]]);
+    expect(action?.text).toBe("Survey mark");
   });
 
   it("Text picks [3,4,0] and commits text at that point", () => {

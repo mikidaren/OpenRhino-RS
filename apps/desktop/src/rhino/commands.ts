@@ -1020,7 +1020,7 @@ export const RHINO_COMMAND_CATALOG: RhinoCommandSpec[] = [
       opt("Name", "string", ""),
       opt("Point", "vec3", "0,0,0"),
       opt("Scale", "number", "1"),
-      opt("Members", "string", "Merged", "Members (Merged/Separate)"),
+      opt("Members", "string", "Separate", "Linked instance members"),
       opt("Angle", "number", "0"),
     ],
   }),
@@ -1564,7 +1564,7 @@ export const RHINO_COMMAND_CATALOG: RhinoCommandSpec[] = [
   }),
   c({
     name: "Dot", aliases: ["Dt"], category: "Drafting",
-    options: [opt("Point", "vec3", "0,0,0"), opt("Radius", "number", "0.25")],
+    options: [{ ...opt("Point", "vec3", ""), explicitOnly: true }, opt("Text", "string", ""), opt("Radius", "number", "0.25")],
     interactive: true,
   }),
   c({
@@ -2555,6 +2555,8 @@ const distance = exactOption("Distance", "number");
 const turn = [exactOption("Angle", "number"), center, axis];
 type ExactCommandDetails = Pick<RhinoCommandSpec, "summary" | "prompt" | "options"> & { extraAliases?: string[] };
 const exactDetails: ReadonlyMap<string, ExactCommandDetails> = new Map<string, ExactCommandDetails>([
+  ["ExtrudeCrv",{extraAliases:["EX"],summary:"Extrude a selected exact curve",prompt:"ExtrudeCrv — select the curve, then pick a height or enter a distance.",options:[exactOption("Solid","bool")]}],
+  ["Offset",{extraAliases:["O"],summary:"Create an exact offset copy of the selected curve",prompt:"Offset — select the curve, set Distance or ThroughPoint, then pick the side.",options:[exactOption("Distance","number"),exactOption("ThroughPoint","bool")]}],
   ["Make2D",{summary:"Export a certified orthographic drawing with visible and hidden lines",prompt:"Make2D [Format=SVG|DXF] [View=Top|Bottom|Front|Back|Left|Right]",options:[exactOption("Format","string"),exactOption("View","string")]}],
   ["Export3DM",{summary:"Export native Rhino objects with their layer, material and block information",prompt:"Export3DM [Version=7|8] — preserves certified native document metadata.",options:[exactOption("Version","number")]}],
   ["FilletEdge",{summary:"Round one selected exact edge",prompt:"FilletEdge — select an exact edge and enter Radius=.",options:[exactOption("Radius","number")]}],

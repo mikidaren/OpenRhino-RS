@@ -50,7 +50,7 @@ export function capturePrimitiveAuthorityV2(host: PrimitiveHost, authorized?: ()
     isCurrentViewportGesture(mode) && host.readUnits() === units};
 }
 
-type PointSession = Pick<InteractiveSessionState, "commandName" | "viewportPointFrame">;
+type PointSession = Pick<InteractiveSessionState, "commandName" | "viewportPointFrame" | "exactCurveConstruction">;
 type RouteTools = {
   line: Pick<ReturnType<typeof useExactLineAppToolV2>, "point">;
   angle: Pick<ReturnType<typeof useExactAngleAppToolV2>, "point">;
@@ -59,7 +59,7 @@ type RouteTools = {
 };
 
 export function workbenchOwnsPointSessionV2(session: PointSession) {
-  return !!session.viewportPointFrame || session.commandName === "ExtrudeContour";
+  return !!session.viewportPointFrame || !!session.exactCurveConstruction || session.commandName === "ExtrudeContour";
 }
 
 /** Called before the ordinary gesture interpreter. A claimed exact point,
@@ -121,11 +121,16 @@ export function useExactPointToolsV2(ports: Ports) {
   const execute: ExactLineToolPortsV2["execute"] = (lease, command) =>
     ports.exactV2.active()?.controller.execute(lease, command) ?? Promise.resolve({kind:"rejected",code:"ownerUnavailable"});
   const exactMove = useExactMoveAppToolV2({
-    ...point, observe:fn => ports.documentStore.subscribe(fn),
+    ...point, readFrame,
     read() {
       const frame = readFrame(), selection = ports.exactPicks.get().body;
       return frame && selection && ports.viewV2 ? {frame, selection, binding:ports.viewV2, units:ports.readUnits()} : undefined;
     },
+    executeCopies:(lease, sourceId, deltas) => ports.exactV2.active()?.controller.copyBodiesTranslated(lease,
+      deltas.map(([x,y,z])=>({sourceId,newBodyId:uid("body"),displacement:{x,y,z}}))) ??
+      Promise.resolve({kind:"rejected",code:"ownerUnavailable"}),
+    executeTransform:(lease, command) => ports.exactV2.active()?.controller.execute(lease, command) ??
+      Promise.resolve({kind:"rejected",code:"ownerUnavailable"}),
     execute:(lease, command) => ports.exactV2.active()?.controller.execute(lease, command) ??
       Promise.resolve({kind:"rejected",code:"ownerUnavailable"}),
   });

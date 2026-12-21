@@ -1,10 +1,11 @@
 import {parseModelLength,type MeasurementUnit} from "../core/measurement";
 import type {ExactAuthoringLeaseV2} from "./exactAuthoringV2";
+import type {ExactCurveConstructionRequestV2} from "./exactCurveConstructionV2";
 import type {ExactCurvePickV2} from "../viewport/kernelReadDisplay";
 
 type XYZ=Readonly<{x:number;y:number;z:number}>;
 type Name="Revolve"|"Sweep1"|"Sweep2";
-export type ExactSurfaceFeatureV2 =
+export type ExactSurfaceFeatureV2 = ExactCurveConstructionRequestV2
   | Readonly<{type:"revolve";bodyId:string;profile:string;origin:XYZ;axis:XYZ;radians:number}>
   | Readonly<{type:"sweep1";bodyId:string;rail:string;profile:string}>
   | Readonly<{type:"sweep2";bodyId:string;railA:string;railB:string;profile:string}>;

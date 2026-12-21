@@ -1,3 +1,4 @@
+import { bindBlockInstanceSlots } from "./blockInstanceAliases";
 import type { BlockInstance } from "./appHelpers";
 import type { DocSnapshot } from "./types";
 import type { GumballTransformDelta } from "../types/blueprint";
@@ -28,18 +29,11 @@ export function stageGroupGumballRelations(
   const copies = new Map<string, string>();
   sources.forEach((mesh, i) => { if (meshIds[i]) copies.set(mesh.id, meshIds[i]); });
   curves.forEach((curve, i) => { if (curve.id && curveIds[i]) copies.set(curve.id, curveIds[i]); });
-  const byInstance = new Map<string, string[]>();
-  for (const [source, copied] of copies) {
-    const owner = blockObjectMapRef.current.get(source);
-    if (!owner) continue;
-    const ids = byInstance.get(owner) ?? [];
-    ids.push(copied);
-    byInstance.set(owner, ids);
-  }
   const patch: Pick<DocSnapshot, "blockInstances" | "groups"> = {};
   const linked = instances.flatMap(inst => {
-    const ids = byInstance.get(inst.id);
-    return ids ? [{...placed(inst), id: newBlockId(), objectIds: ids}] : [];
+    const ids = inst.objectIds.map(id => copies.get(id)).filter((id): id is string => !!id);
+    return ids.length && ids.length === inst.objectIds.length
+      ? [bindBlockInstanceSlots(placed(inst),newBlockId(),ids)] : [];
   });
   if (linked.length) patch.blockInstances = [...instances, ...linked];
   if (groupEditCtxRef.current) return patch;

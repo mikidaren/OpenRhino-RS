@@ -171,6 +171,13 @@ export function createParsedCommandDispatcher(domains: DomainRoutes, extensions:
     const options = parsed.options;
     const num = (aliases: string[], fallback: number) => parseNumOpt(options, aliases, fallback);
     const vec = (aliases: string[], fallback: Pt) => parseVecOpt(options, aliases, fallback);
+    // BlockEdit fits a live organization selection, never the old pack's
+    // detached geometry path. Finish it before any asynchronous pack load.
+    if (name === "BlockEdit") {
+      if (!current()) return;
+      const response = blockInstancesCommand({name, options, num, vec, applySelection:()=>{}});
+      if (response !== NEXT_COMMAND) return response;
+    }
     const centerVec = (fallback: Pt = [0, 0, 0]) =>
       vec(["Center", "Centre", "Point", "Base", "Origin"], fallback);
 

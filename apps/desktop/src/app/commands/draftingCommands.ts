@@ -302,14 +302,17 @@ export function executeDraftingCommand(
     return true;
   }
   if (name === "Dot") {
-    const point = vec(["Point"], cursorPos);
+    const label = findOptString(options, ["Text"])?.trim();
+    const coords = findOptString(options, ["Point"])?.split(",").map(v => v.trim() === "" ? NaN : Number(v));
+    if (!label || coords?.length !== 3 || !coords.every(Number.isFinite)) {
+      log("info", "Dot: enter text and pick a viewport point, or provide both Text and a finite Point.");
+      return true;
+    }
     addAnnotation({
-      kind: "dot",
-      id: uid("ann"),
-      position: vecFrom(point),
-      radius: num(["Radius"], 0.25),
+      kind: "dot", id: uid("ann"), position: vecFrom(coords as Pt),
+      radius: num(["Radius"], 0.25), text: label,
     });
-    log("result", "Dot: marker added.");
+    log("result", "Dot: label added.");
     return true;
   }
   if (name === "Hatch") {

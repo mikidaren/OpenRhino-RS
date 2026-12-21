@@ -1,3 +1,4 @@
+import { linearPreviewFits } from "../rhino/linearArrayInteraction";
 import type { ArchObjectProps, CurveData, TriMeshData } from "../types/blueprint";
 import type { SubDCage } from "../core/geometry/subd";
 import { cloneCurve, type Pt } from "../core/geometry/math";
@@ -12,7 +13,7 @@ const decimal = /^[+-]?(?:\d+\.?\d*|\.\d+)(?:e[+-]?\d+)?$/i;
 /** Legacy linear Count includes originals. Stage everything before taking one history snapshot. */
 export function stageLegacyArray(
   options:Record<string,string>, meshes:TriMeshData[], curves:CurveData[],
-  cages:ReadonlyMap<string,SubDCage>, props:Record<string,ArchObjectProps>, existing:Set<string>,
+  cages:ReadonlyMap<string,SubDCage>, props:Record<string,ArchObjectProps>, existing:Set<string>, requirePreview=false,
 ) {
   if (!meshes.length && !curves.length) return fail("Select editable objects first.");
   if (Object.keys(options).some(k=>!["Count","Step"].includes(k)))
@@ -26,6 +27,8 @@ export function stageLegacyArray(
   if (parts.length!==3 || !parts.every(s=>decimal.test(s)) ||
       step.some(v=>!Number.isFinite(v*(count-1))) || step.every(v=>v===0))
     return fail("Step must be a finite nonzero vector.");
+  if (requirePreview && !linearPreviewFits(count, meshes, curves))
+    return fail("Reduce the count or selection to preview every copy.");
   const offsets = Array.from({length:count-1},(_,i):Pt=>[step[0]*(i+1),step[1]*(i+1),step[2]*(i+1)]);
   return stageArrayOffsets(offsets,meshes,curves,cages,props,existing);
 }

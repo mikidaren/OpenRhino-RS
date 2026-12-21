@@ -118,3 +118,42 @@ fn rational_revolve_preserves_meridian_and_dual_step_from_cold_source() {
           if curve.degree==2&&curve.knots==[2.,2.,2.,6.,6.,6.]&&curve.control_points[1].weight==0.75)));
     }
 }
+
+#[test]
+fn interactive_curve_creation_wire_is_read_only_then_atomic() {
+    use tomo_geom::Plane;
+    let mut r=KernelDocumentRegistryV2::default();
+    rpc(&mut r,"curve","open",json!({}));
+    assert_eq!(rpc(&mut r,"curve","execute",json!({"expectedRevision":0,
+        "command":{"type":"line","id":"source","start":{"x":3,"y":5,"z":0},"end":{"x":7,"y":5,"z":0}}
+    }))["revision"],1);
+    let snapshot=|r:&mut KernelDocumentRegistryV2,rev|rpc(r,"curve","checkpoint",json!({"expectedRevision":rev}))["result"]["archive"].clone();
+    let initial=snapshot(&mut r,1);
+    for (rev,feature,kind) in [
+        (1,json!({"type":"offset_curve","bodyId":"new-offset","profile":"source","frame":Plane::xy(),
+            "sidePoint":{"x":4,"y":2,"z":0},"distance":2}),"line"),
+        (3,json!({"type":"extrude_curve","bodyId":"new-surface","profile":"source","frame":Plane::xy(),
+            "distance":-2}),"sweep1"),
+    ]{
+        let rejected=rpc(&mut r,"curve","prepare_surface_feature",json!({"expectedRevision":rev-1,"feature":feature}));
+        assert_eq!(rejected["error"]["code"],"staleRevision");
+        let before=snapshot(&mut r,rev);
+        let result=rpc(&mut r,"curve","prepare_surface_feature",json!({"expectedRevision":rev,"feature":feature}));
+        assert_eq!(result["ok"],true,"{result}");
+        assert_eq!(result["revision"],rev);assert_eq!(snapshot(&mut r,rev),before);
+        let command=result["result"]["command"].clone();
+        assert_eq!(command["type"],kind);
+        assert_eq!(command["id"],feature["bodyId"]);
+        let after=rpc(&mut r,"curve","execute",json!({"expectedRevision":rev,"command":command}));
+        assert_eq!(after["revision"],rev+1,"{after}");
+        let view=rpc(&mut r,"curve","read",json!({"expectedRevision":rev+1,"chordTolerance":0.01}));
+        assert_eq!(view["result"]["undoDepth"],2);
+        assert_eq!(view["result"]["views"].as_array().unwrap().len(),2);
+        let undo=rpc(&mut r,"curve","execute",json!({"expectedRevision":rev+1,"command":{"type":"undo"}}));
+        assert_eq!(undo["revision"],rev+2,"{undo}");
+        let restored=rpc(&mut r,"curve","read",json!({"expectedRevision":rev+2,"chordTolerance":0.01}));
+        assert_eq!(restored["result"]["views"].as_array().unwrap().len(),1);
+        assert_eq!(restored["result"]["views"][0]["entityId"],"source");
+    }
+    assert!(initial.is_object()||initial.is_string());
+}

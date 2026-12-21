@@ -32,7 +32,7 @@ export type DraftingAnnotation =
   | (AnnotationBase & { kind: "dim_curve_length"; curve: CurveData })
   | (AnnotationBase & { kind: "leader"; points: Vec3[]; text: string })
   | (AnnotationBase & { kind: "text"; value: string; insertion: Vec3; height: number })
-  | (AnnotationBase & { kind: "dot"; position: Vec3; radius: number })
+  | (AnnotationBase & { kind: "dot"; position: Vec3; radius: number; text?: string })
   | (AnnotationBase & { kind: "hatch"; boundary: Vec3[]; spacing: number; angleDeg: number; cross: boolean })
   | (AnnotationBase & { kind: "centermark"; center: Vec3; radius: number; lineLength: number })
   | (AnnotationBase & { kind: "revcloud"; points: Vec3[]; convex: boolean; width: number; height: number });
@@ -1362,6 +1362,7 @@ export function buildDraftingGroup(
         sphere.position.set(ann.position.x, ann.position.y, ann.position.z);
         sphere.renderOrder = 998;
         b.addPrimitive(sphere);
+        if (ann.text?.trim()) b.text(add(ann.position, v3(0, r * 1.5, 0)), ann.text, r * 2.5, selected);
         break;
       }
       case "hatch": {
@@ -1452,6 +1453,7 @@ export function buildDraftingGroup(
     b.group.userData.annotationId = ann.id;
     b.group.traverse((obj) => {
       obj.userData.annotationId = ann.id;
+      if (ann.kind === "dot" && !obj.userData.isHitHelper) obj.userData.dotOverlay = true;
     });
     root.add(b.group);
   }

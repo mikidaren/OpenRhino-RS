@@ -1,3 +1,4 @@
+import { bindBlockInstanceSlots } from "./blockInstanceAliases";
 import { useCallback, useMemo, useRef, useState } from "react";
 import type { BlockDef, BlockInstance, ObjectGroup } from "./appHelpers";
 import type { GroupEditContext } from "../rhino/groupEdit";
@@ -10,8 +11,8 @@ import { uid } from "./sceneHelpers";
 import type { blockMemberIndex } from "../core/projectRelations";
 
 type ClipboardLink = Pick<BlockInstance, "blockName" | "insertion" | "scale" | "angleDeg"> & {
-  meshIds: string[];
-  curveIds: string[];
+  objectIds: string[];
+  instanceId: string;
 };
 
 /** Authoritative live relation indexes. Document commits publish these before notifying
@@ -83,7 +84,7 @@ export function useGroupBlockController() {
     const patch: Pick<DocSnapshot, "blocks" | "blockInstances"> = {
       blockInstances: instances.map(inst => {
         const added = inst === edited ? newIds : sibling.siblingNewIds[inst.id];
-        return added?.length ? {...inst, objectIds: [...new Set([...inst.objectIds, ...added])]} : inst;
+        return added?.length ? bindBlockInstanceSlots(inst,inst.id,[...new Set([...inst.objectIds,...added])]) : inst;
       }),
     };
     const def = blocksRef.current.find(b => b.name === edited.blockName);

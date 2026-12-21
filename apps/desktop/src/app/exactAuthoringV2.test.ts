@@ -8,7 +8,7 @@ function setup() {
   let revision = 0;
   let held = false, admitted = true, releases = 0;
   let published: ExactAuthoringLeaseV2 | undefined;
-  let failure: "unknown" | "read" | "refused" | "projection" | "unchanged" | "unexpectedStepWrite" | "unexpectedMeasurementWrite" | "invalidMeasurement" | undefined;
+  let failure: "unknown" | "read" | "refused" | "projection" | "unchanged" | "unexpectedStepWrite" | "unexpectedMeasurementWrite" | "invalidMeasurement" | "wrongCopyIds" | undefined;
   const controller = createExactAuthoringV2({
     documentId: id, chordTolerance: 0.001,
     client: { send: async (input): Promise<KernelSessionV2TransportReceipt> => {
@@ -16,6 +16,12 @@ function setup() {
       sent.push(r);
       const raw = (data: unknown): KernelSessionV2TransportReceipt => ({kind:"reply",output:JSON.stringify(data)});
       const frame = () => ({protocolVersion:2,documentId:id,revision});
+      if (r.op === "copy_bodies_translated") {
+        const base_revision=revision++;
+        const upserted=failure==="wrongCopyIds"?["unexpected"]:r.transfers.map((transfer:{newBodyId:string})=>transfer.newBodyId);
+        return raw({...frame(),ok:true,result:{op:r.op,reply:{base_revision,revision,
+          output:{kind:"edited",change:{upserted,removed:[]}}}}});
+      }
       if (r.op === "execute" || r.op === "extrude_profile" || r.op === "loft_sections") {
         if (failure === "unknown") return {kind:"transportError",code:"timedOut",uncertain:true};
         if (failure === "refused") return raw({...frame(),ok:false,error:{code:"unsupported"}});
@@ -398,4 +404,19 @@ describe("v2 exact read-only measurement authority",()=>{
     expect(t.held()).toBe(true);
     expect(t.sent.map(r=>r.op)).toEqual(["open","read","execute"]);
   });
+});
+
+it("holds exact authoring and only publishes a translated copy receipt for the declared destinations",async()=>{
+  const transfer={sourceId:"source",newBodyId:"destination",displacement:{x:1,y:2,z:3}};
+  const valid=setup();
+  await valid.controller.open();
+  expect(await valid.controller.copyBodiesTranslated(valid.published()!,[transfer])).toMatchObject({kind:"published",revision:1});
+  expect(valid.sent[valid.sent.length-2]?.transfers).toEqual([transfer]);
+  expect(valid.sent[valid.sent.length-1]?.op).toBe("read");
+  const invalid=setup();
+  await invalid.controller.open();
+  invalid.fail("wrongCopyIds");
+  expect(await invalid.controller.copyBodiesTranslated(invalid.published()!,[transfer])).toMatchObject({kind:"quarantined",write:"unknown"});
+  expect(invalid.published()?.revision).toBe(0);
+  expect(invalid.sent[invalid.sent.length-1]?.op).toBe("copy_bodies_translated");
 });

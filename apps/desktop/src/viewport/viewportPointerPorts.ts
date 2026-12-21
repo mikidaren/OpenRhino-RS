@@ -99,15 +99,16 @@ export type HoverPick = {
 };
 
 type PointerCallback =
-  "onCursorMove" | "onDoubleClickMesh" | "onInteractiveCancel" | "onInteractiveFinish" |
+  "onCursorMove" | "onDoubleClickMesh" | "onDoubleClickAnnotation" | "onInteractiveCancel" | "onInteractiveFinish" |
   "onMoveControlPoint" | "onOpenMmbPopup" | "onOpenViewportMenu" | "onPickMixedGroup" |
   "onRepeatLastCommand" | "onSampleMeshAppearance" | "onSelectAnnotation" | "onSelectComponentEdges" |
   "onSelectCurves" | "onSelectLight" | "onSelectMeshes" | "onSelectSubObject" | "onViewportHoverPoint" |
-  "onViewportPickPoint";
+  "onViewportPickPoint" | "onBeginDirectOrdinaryCopy";
 
 /** Stable renderer/model mirrors shared with the pointer domain. Direct writes are limited to gesture state. */
 export interface PointerPorts {
   CAD_DISPLAY_PILOT: boolean;
+  invalidateDirectAltCopy?: () => void;
   activeGripRef: MutableRefObject<{ targetKind: "curve" | "subd"; targetId: string; pointIndex: number; } | null>;
   activePaneRef: MutableRefObject<CameraPreset>;
   aidsRef: MutableRefObject<ModelingAids>;
@@ -175,7 +176,7 @@ export interface PointerPorts {
   pickComponentEdges: (m: MarqueeState, preset: CameraPreset) => { physical: PhysicalEdgePick[]; subd: SubObjectSelection[]; };
   pickCurvesRef: MutableRefObject<THREE.Object3D[]>;
   pickGripAt: (clientX: number, clientY: number, preset: CameraPreset) => ControlPointHandle | null;
-  pickLightOrAnnotationAt: (clientX: number, clientY: number, preset: CameraPreset) => { lightId: string | null; annotationId: string | null; };
+  pickLightOrAnnotationAt: (clientX: number, clientY: number, preset: CameraPreset) => { lightId: string | null; annotationId: string | null; dotOverlay?: true; };
   pickMeshAndCurveAt: (clientX: number, clientY: number, preset: CameraPreset) => { meshId: string | null; curveId: string | null; meshDistance: number; curveDistance: number; curvePoint?: THREE.Vector3; };
   pickSubObjectAt: (clientX: number, clientY: number, preset: CameraPreset, strict?: boolean) => SubObjectSelection | null;
   pointerOwner: PointerOwner;
@@ -226,5 +227,5 @@ export type PointerFlowHost = Pick<PointerPorts,
   "singlePhysicalEdge" | "pickComponentEdges" | "computeMarqueeSelection" |
   "computeMarqueeCurveSelection" | "containerSize" | "exactUi" | "paneRectForPreset" |
   "cancelHandleDrag" | "cancelFaceDrag" | "altKeyHeldRef" | "latchFaceCopy" | "ctrlKeyHeldRef" |
-  "subObjectDragRef" | "gumballCopyRef" | "cancelGumballNumericInput" | "orbitingRef"
+  "subObjectDragRef" | "gumballCopyRef" | "cancelGumballNumericInput" | "orbitingRef" | "invalidateDirectAltCopy"
 > & ReturnType<typeof createViewportPointResolver>;

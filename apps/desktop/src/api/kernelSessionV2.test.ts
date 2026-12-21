@@ -167,3 +167,23 @@ it("forwards a correlated read-only surface preparation and refuses a changed-re
   respond(3,response(1));
   expect(await invalid).toMatchObject({kind:"transportError",code:"invalidReply",uncertain:true});
 });
+
+it("allows exact Offset and capped extrusion receipts only for the armed fresh target",async()=>{
+  const {client,respond}=web(),doc="staged-curves",op="prepare_surface_feature";
+  const opened=client.send(raw(doc,"open"));respond(1,reply(doc,"open",0));await opened;
+  const prepare=(type:string,target:string)=>client.send(JSON.stringify({
+    protocolVersion:2,documentId:doc,op,expectedRevision:0,feature:{type,bodyId:target,profile:"source"},
+  }));
+  const envelope=(command:unknown)=>JSON.stringify({protocolVersion:2,documentId:doc,ok:true,revision:0,result:{op,command}});
+  const offset=prepare("offset_curve","offset");
+  const line=envelope({type:"line",id:"offset"});
+  respond(2,line);
+  expect(await offset).toEqual({kind:"reply",output:line});
+  const extrude=prepare("extrude_curve","extrusion");
+  const body=envelope({type:"import_brep",archive:JSON.stringify({id:"extrusion",schema:"tomo.brep/2"})});
+  respond(3,body);
+  expect(await extrude).toEqual({kind:"reply",output:body});
+  const aWrongTarget=prepare("offset_curve","another-offset");
+  respond(4,line);
+  expect(await aWrongTarget).toMatchObject({kind:"transportError",code:"invalidReply"});
+});

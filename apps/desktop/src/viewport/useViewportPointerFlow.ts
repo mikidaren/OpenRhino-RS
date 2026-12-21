@@ -1,3 +1,4 @@
+import { installDirectAltCopy } from "./directAltCopy";
 import { subscribeViewportInteractionTransition } from "../rhino/interactionPreference";
 import { createWorkspaceGroupClickSeries } from "../rhino/workspaceInteractionDraft";
 import { useEffect } from "react";
@@ -22,6 +23,12 @@ export function bindViewportPointerFlow(host: PointerFlowHost, wrap: HTMLDivElem
   const { onContextMenu, onMouseDownCapture, onDoubleClick, onDownCapture, onDown } = createPointerPress(host, wrap, groupClicks, cancelRefresh);
   const { onOrbitKey, onWheelCapture, onMove } = createPointerMove(host, wrap, hover);
   const { onUp, onCancel } = createPointerRelease(host, wrap, groupClicks, hover.refreshAfterNavigation);
+  const directCopy=installDirectAltCopy(host,wrap);
+  const downWithCopy=(event:PointerEvent)=>{onDown(event);directCopy.down(event);};
+  const moveWithCopy=(event:PointerEvent)=>{if(!directCopy.move(event))onMove(event);};
+  const upWithCopy=(event:PointerEvent)=>{if(!directCopy.finish(event,false))onUp(event);};
+  const cancelWithCopy=(event:PointerEvent)=>{if(!directCopy.finish(event,true))onCancel(event);};
+  const blurWithCopy=()=>{directCopy.cancel();onAxisBlur();};
   /* Tap Ctrl mid-Gumball-drag toggles Copy (Rhino tap-to-copy, on Ctrl).
      Alt works like native Rhino too: holding/tapping Alt during a drag
      turns Copy on (and keeps it on until pointerup). The held flags also
@@ -31,6 +38,7 @@ export function bindViewportPointerFlow(host: PointerFlowHost, wrap: HTMLDivElem
   const onKeyDownGumballCopy = (e: KeyboardEvent) => {
     /* Q-9B: Esc clears temporary SmartPoints. */
     if (e.key === "Escape") {
+      directCopy.cancel();
       if (downInfoRef.current?.edgeRecords && pointerOwner.cancel("canvas")) {
         downInfoRef.current = null;
         setMarquee(null);
@@ -83,6 +91,7 @@ export function bindViewportPointerFlow(host: PointerFlowHost, wrap: HTMLDivElem
   const stopProfileTransition=subscribeViewportInteractionTransition(()=>{
     // Release/number entry from the previous controls must not publish a
     // Gumball transform, even while the same group or block remains open.
+    directCopy.cancel();
     cancelGumballNumericInput();
     if(pointerOwner.mode==="dragging"){
       cancelHandleDrag();
@@ -109,19 +118,20 @@ export function bindViewportPointerFlow(host: PointerFlowHost, wrap: HTMLDivElem
   wrap.addEventListener("mousedown", onMouseDownCapture, true);
   wrap.addEventListener("keydown", onAxisKey);
   wrap.addEventListener("pointerdown", onDownCapture, true);
-  wrap.addEventListener("pointerdown", onDown);
+  wrap.addEventListener("pointerdown", downWithCopy);
   wrap.addEventListener("dblclick", onDoubleClick);
   wrap.addEventListener("wheel", onWheelCapture, { capture: true, passive: true });
-  window.addEventListener("pointermove", onMove);
-  window.addEventListener("pointerup", onUp);
-  window.addEventListener("pointercancel", onCancel);
+  window.addEventListener("pointermove", moveWithCopy);
+  window.addEventListener("pointerup", upWithCopy);
+  window.addEventListener("pointercancel", cancelWithCopy);
   window.addEventListener("keydown", onOrbitKey, true);
   window.addEventListener("keydown", onKeyDownGumballCopy);
   window.addEventListener("keyup", onKeyUpGumballCopy);
   window.addEventListener("keyup", onAxisKeyUp);
-  window.addEventListener("blur", onAxisBlur);
+  window.addEventListener("blur", blurWithCopy);
 
   return () => {
+    directCopy.cancel();
     cancelRefresh();
     wrap.removeEventListener("contextmenu", onContextMenu);
     clearPencilDwell();
@@ -130,17 +140,17 @@ export function bindViewportPointerFlow(host: PointerFlowHost, wrap: HTMLDivElem
     wrap.removeEventListener("mousedown", onMouseDownCapture, true);
     wrap.removeEventListener("keydown", onAxisKey);
     wrap.removeEventListener("pointerdown", onDownCapture, true);
-    wrap.removeEventListener("pointerdown", onDown);
+    wrap.removeEventListener("pointerdown", downWithCopy);
     wrap.removeEventListener("dblclick", onDoubleClick);
     wrap.removeEventListener("wheel", onWheelCapture, { capture: true });
-    window.removeEventListener("pointermove", onMove);
-    window.removeEventListener("pointerup", onUp);
-    window.removeEventListener("pointercancel", onCancel);
+    window.removeEventListener("pointermove", moveWithCopy);
+    window.removeEventListener("pointerup", upWithCopy);
+    window.removeEventListener("pointercancel", cancelWithCopy);
     window.removeEventListener("keydown", onOrbitKey, true);
     window.removeEventListener("keydown", onKeyDownGumballCopy);
     window.removeEventListener("keyup", onKeyUpGumballCopy);
     window.removeEventListener("keyup", onAxisKeyUp);
-    window.removeEventListener("blur", onAxisBlur);
+    window.removeEventListener("blur", blurWithCopy);
     pointerOwner.cancel("canvas");
     finishGripDrag();
     downInfoRef.current = null;

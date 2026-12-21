@@ -23,6 +23,7 @@ interface UseInteractiveCommandInputPorts {
   log: (kind: "error" | "command" | "info" | "result", text: string, warnings?: readonly string[] | undefined) => void;
   lang: AppLanguage;
   allMeshesNow: () => TriMeshData[];
+  exactTransformText?: (raw:string,cursor:Pt)=>boolean;
   applyInteractiveOutcome: (outcome: SessionStepOutcome, edgeReceipt?: Readonly<{ curve: CurveData; segmentIndex: number; point: Pt; }> | undefined, rimReceipt?: Readonly<{ source: TriMeshData; edgeId: string; t: number; point: [number, number, number]; }> | undefined) => void;
 }
 
@@ -30,7 +31,7 @@ export function useInteractiveCommandInput(ports: UseInteractiveCommandInputPort
   const {
     setCursorPos, documentStore, rhinoOptionsRef, setHoverPoint, activeLayerRef, interactiveSessionRef,
     sketchAxisLock, sketchMoveDirection, hoverPointRef, log, lang, allMeshesNow,
-    applyInteractiveOutcome,
+    applyInteractiveOutcome, exactTransformText,
   } = ports;
   const getSketchMoveScope = useCallback(() => ({
     document: documentStore.session, revision: documentStore.revision, viewport: viewportInteractionGeneration(),
@@ -50,6 +51,8 @@ export function useInteractiveCommandInput(ports: UseInteractiveCommandInputPort
     (raw: string) => {
   const session = interactiveSessionRef.current;
   if (!session) return;
+  if(session.exactCurveConstruction){session.exactCurveConstruction.text(raw);return;}
+  if(exactTransformText?.(raw,hoverPointRef.current))return;
   if(session.viewportPointFrame){log("info",session.commandName+": pick "+(session.commandName==="Angle"?"four":"two")+" points in the viewport, or press Esc.");return;} if(session.commandName==="ExtrudeContour"){log("info","ExtrudeContour: use the contour controls to set height and finish.");return;} if(session.commandName==="ComponentInsert"){
     log("info",lang==="zh-CN"?"请在视口拾取组件插入点，或按 Esc 取消。":"Click the insertion point in the viewport, or press Esc to cancel.");
     return;
@@ -80,13 +83,13 @@ export function useInteractiveCommandInput(ports: UseInteractiveCommandInputPort
   if (scope && outcome.status === "continue") sketchMoveDirection.continue(session, outcome.session, scope);
   applyInteractiveOutcome(outcome);
     },
-    [allMeshesNow, applyInteractiveOutcome, getSketchMoveScope, lang, log, sketchMoveDirection],
+    [allMeshesNow, applyInteractiveOutcome, getSketchMoveScope, lang, log, sketchMoveDirection, exactTransformText],
   );
 
   const handleInteractiveOptionClick = useCallback(
     (key: string) => {
   const session = interactiveSessionRef.current;
-  if (!session||session.viewportPointFrame) return;
+  if (!session) return;
   const actualKey =
     Object.keys(session.options).find((k) => k.toLowerCase() === key.toLowerCase()) ?? key;
   const current = session.options[actualKey];
@@ -99,6 +102,8 @@ export function useInteractiveCommandInput(ports: UseInteractiveCommandInputPort
   ) {
     raw = "c";
   }
+  if(session.exactCurveConstruction){session.exactCurveConstruction.text(raw);return;}
+  if(session.viewportPointFrame){exactTransformText?.(raw,hoverPointRef.current);return;}
   applyInteractiveOutcome(
     applyInteractiveTextInput(
       session,
@@ -109,7 +114,7 @@ export function useInteractiveCommandInput(ports: UseInteractiveCommandInputPort
     ),
   );
     },
-    [allMeshesNow, applyInteractiveOutcome],
+    [allMeshesNow, applyInteractiveOutcome, exactTransformText],
   );
 
   return { handleInteractiveHover, handleInteractiveText, handleInteractiveOptionClick };
