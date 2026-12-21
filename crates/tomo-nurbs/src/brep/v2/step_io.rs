@@ -3472,6 +3472,11 @@ fn lookup<K: std::hash::Hash + Eq>(m: &HashMap<&K, u64>, k: &K) -> R<u64> {
 pub fn write_step(body: &BrepBodyV2, schema: StepSchema) -> R<String> {
     let s = encode_step(body, schema)?;
     let rebuilt = read_step(&s)?;
+    if &rebuilt != body && (charted_solid::planar_hint(body)||charted_solid::oblique_round_hint(body)) {
+        let explicit=charted_solid::write(body,schema)?;
+        check(read_step(&explicit)?==*body,"explicit charted STEP must preserve every native record")?;
+        return Ok(explicit);
+    }
     check(&rebuilt == body,
         "persistent IDs, curve parameters, placement or trims cannot be represented losslessly in this STEP profile")?;
     Ok(s)

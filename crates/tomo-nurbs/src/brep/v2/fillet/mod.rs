@@ -14,3 +14,5 @@ mod stage1_golden_tests;
 mod ring_trim;
 pub(super) mod round_band;
 pub(super) mod step_fillet_cert;
+
+pub(super) mod spherical_star;
