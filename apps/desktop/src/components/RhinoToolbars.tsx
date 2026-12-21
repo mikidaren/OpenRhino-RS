@@ -4,7 +4,7 @@ import { StandardRibbon } from "./StandardRibbon";
 import { RhinoLeftPalette } from "./RhinoLeftPalette";
 import { leftToolbarCatalogPartA } from "../rhino/leftToolbarCatalogPartA";
 import { leftToolbarCatalogPartB } from "../rhino/leftToolbarCatalogPartB";
-import { commandCopyTooltipEvents,formatRhinoCommandTooltip,useRhinoCommandCopy } from "./commandCopyPresentation";
+import { RhinoCommandHint } from "./RhinoCommandHint";
 import { createPortal } from "react-dom";
 import {
   Axis3d,
@@ -68,15 +68,6 @@ const ADVANCED_DRAWING=["Make2DSVG","Make2DDXF","ExportNative3DM"];
 const EXACT_CURVE_COMMANDS = ["NurbsCurve","Offset2D","Trim2D","Fillet2D","Chamfer2D","JoinCurves"] as const;
 const EXACT_SUBOBJECT_COMMANDS = ["OffsetFace", "MoveEdge", "CutOpening", "FilletEdge", "ChamferEdge", "Shell", "OffsetSolid"] as const;
 
-function tooltipFor(name: string, lang: AppLanguage = "en", exactAuthority = false): string {
-  const ordinarySpec = findCommandSpec(name);
-  const spec = exactAuthority ? findCommandSpec(name, undefined, EXACT_RIBBON_CONTEXT) : ordinarySpec;
-  if (!spec) return name;
-  const wave2Exact=exactAuthority && (ADVANCED_SOLIDS.includes(spec.name)||ADVANCED_DRAWING.includes(spec.name)||spec.name==="Make2D"||spec.name==="Export3DM");
-  const summary = wave2Exact && lang==="zh-CN" ? t(lang,"feature."+spec.name,t(lang,"feature.drawHint."+spec.name,spec.summary)) : spec !== ordinarySpec ? spec.summary : t(lang, `cmd.${spec.name}`, spec.summary);
-  return formatRhinoCommandTooltip(spec,summary);
-}
-
 const rhinoToolbarIconSize = (baseline: number) => baseline * 1.25;
 
 // Rhino 9 compact ribbon button: a 20px icon over an 8px label, all
@@ -107,31 +98,30 @@ function RibbonCommandButton({
   const canonical = spec?.name ?? name;
   const Icon = iconForCommand(canonical);
   const planned = PLANNED_RIBBON_COMMANDS.has(canonical);
-  const plannedHint = language === "zh-CN" ? "规划中" : "Planned";
   return (
-    <button
-      type="button"
-      className="rhino-ribbon-command"
-      {...commandCopyTooltipEvents}
-      title={tooltipFor(name, language, exactAuthority) + (planned ? ` (${plannedHint})` : "")}
-      aria-label={name}
-      aria-disabled={planned || undefined}
-      onClick={(e) => {
-        /* Blur: a focused button would swallow Space/Enter as a re-click. */
-        e.currentTarget.blur();
-        if (planned) {
-          onPlannedCommand?.(language === "zh-CN" ? `${canonical}：此命令为 P2 规划项，当前版本暂未启用。` : `${canonical}: This planned P2 command is not yet enabled.`);
-        } else onRunCommand(canonical);
-      }}
-      style={planned ? { ...ribbonCommandBtnStyle, opacity: 0.35, filter: "grayscale(1)" } : ribbonCommandBtnStyle}
-    >
-      <span className="rhino-ribbon-command__icon">
-        <Icon size={16} strokeWidth={1.6} />
-      </span>
-      <span className="rhino-ribbon-command__label" style={{ maxWidth: "100%" }}>
-        {(exactAuthority && (ADVANCED_SOLIDS.includes(canonical)||ADVANCED_DRAWING.includes(canonical)) && t(language,"feature.label."+canonical)) || (exactAuthority && language === "zh-CN" && EXACT_SUBOBJECT_LABELS_ZH[canonical]) || shortLabelForCommand(canonical, language)}
-      </span>
-    </button>
+    <RhinoCommandHint command={name} language={language} planned={planned} tier={planned ? "P2" : undefined}>
+      <button
+        type="button"
+        className="rhino-ribbon-command"
+        aria-label={name}
+        aria-disabled={planned || undefined}
+        onClick={(e) => {
+          /* Blur: a focused button would swallow Space/Enter as a re-click. */
+          e.currentTarget.blur();
+          if (planned) {
+            onPlannedCommand?.(language === "zh-CN" ? `${canonical}：此命令为 P2 规划项，当前版本暂未启用。` : `${canonical}: This planned P2 command is not yet enabled.`);
+          } else onRunCommand(canonical);
+        }}
+        style={planned ? { ...ribbonCommandBtnStyle, opacity: 0.35, filter: "grayscale(1)" } : ribbonCommandBtnStyle}
+      >
+        <span className="rhino-ribbon-command__icon">
+          <Icon size={16} strokeWidth={1.6} />
+        </span>
+        <span className="rhino-ribbon-command__label" style={{ maxWidth: "100%" }}>
+          {(exactAuthority && (ADVANCED_SOLIDS.includes(canonical)||ADVANCED_DRAWING.includes(canonical)) && t(language,"feature.label."+canonical)) || (exactAuthority && language === "zh-CN" && EXACT_SUBOBJECT_LABELS_ZH[canonical]) || shortLabelForCommand(canonical, language)}
+        </span>
+      </button>
+    </RhinoCommandHint>
   );
 }
 
@@ -149,7 +139,6 @@ export function RhinoTopToolbar(props: RhinoTopToolbarProps): JSX.Element {
     onOpenOptions,
     language,
   } = props;
-  useRhinoCommandCopy();
   const lang: AppLanguage = language === "zh-CN" ? "zh-CN" : "en";
   const tr = (key: string, fallback?: string): string => t(lang, key, fallback);
 
@@ -253,64 +242,67 @@ export function RhinoTopToolbar(props: RhinoTopToolbarProps): JSX.Element {
         <span style={{ flex: 1 }} />
         <span className="rhino-top-toolbar__actions rhino-ribbon__actions">
           {activeTab !== "Standard" && <>
-          <button
-            type="button"
-            className="rhino-ribbon-btn rhino-ribbon-btn--save"
-            title={tr("topbar.saveTitle", "Save project (.tomo3d.json)")}
-            aria-label={tr("topbar.save", "Save")}
-            onClick={(e) => {
-              e.currentTarget.blur();
-              onRunCommand("Save");
-            }}
-            style={{ padding: "2px 7px", fontSize: 11, flexShrink: 0, whiteSpace: "nowrap" }}
-          >
-            <Save size={11} />
-            {tr("topbar.save", "Save")}
-          </button>
-          <button
-            type="button"
-            className="rhino-ribbon-btn rhino-ribbon-btn--open"
-            title={tr("topbar.openTitle", "Open project (.tomo3d.json)")}
-            aria-label={tr("topbar.open", "Open")}
-            onClick={(e) => {
-              e.currentTarget.blur();
-              onRunCommand("Open");
-            }}
-            style={{ padding: "2px 7px", fontSize: 11, flexShrink: 0, whiteSpace: "nowrap" }}
-          >
-            <FolderOpen size={11} />
-            {tr("topbar.open", "Open")}
-          </button>
+          <RhinoCommandHint command="Save" language={lang}>
+            <button
+              type="button"
+              className="rhino-ribbon-btn rhino-ribbon-btn--save"
+              aria-label={tr("topbar.save", "Save")}
+              onClick={(e) => {
+                e.currentTarget.blur();
+                onRunCommand("Save");
+              }}
+              style={{ padding: "2px 7px", fontSize: 11, flexShrink: 0, whiteSpace: "nowrap" }}
+            >
+              <Save size={11} />
+              {tr("topbar.save", "Save")}
+            </button>
+          </RhinoCommandHint>
+          <RhinoCommandHint command="Open" language={lang}>
+            <button
+              type="button"
+              className="rhino-ribbon-btn rhino-ribbon-btn--open"
+              aria-label={tr("topbar.open", "Open")}
+              onClick={(e) => {
+                e.currentTarget.blur();
+                onRunCommand("Open");
+              }}
+              style={{ padding: "2px 7px", fontSize: 11, flexShrink: 0, whiteSpace: "nowrap" }}
+            >
+              <FolderOpen size={11} />
+              {tr("topbar.open", "Open")}
+            </button>
+          </RhinoCommandHint>
           </>}
-          <button
-            type="button"
-            className="rhino-ribbon-btn rhino-ribbon-btn--shortcuts"
-            title={tr("topbar.shortcutsTitle", "Keyboard shortcuts cheat sheet")}
-            onClick={(e) => {
-              e.currentTarget.blur();
-              onOpenShortcuts();
-            }}
-            style={{ padding: "2px 7px", fontSize: 11, flexShrink: 0, whiteSpace: "nowrap" }}
-          >
-            <Keyboard size={11} />
-            {tr("topbar.shortcuts", "Shortcuts")}
-          </button>
-          <button
-            type="button"
-            className="rhino-ribbon-btn rhino-ribbon-btn--options"
-            {...commandCopyTooltipEvents}
-            title={tooltipFor("Options", lang)}
-            aria-label={tr("topbar.optionsAria", "Rhino Options (Ctrl+,)")}
-            onClick={(e) => {
-              e.currentTarget.blur();
-              if (onOpenOptions) onOpenOptions();
-              else onRunCommand("Options");
-            }}
-            style={{ padding: "2px 7px", fontSize: 11, flexShrink: 0, whiteSpace: "nowrap" }}
-          >
-            <Settings size={11} />
-            {tr("topbar.options", "Options")}
-          </button>
+          <RhinoCommandHint command="Help" language={lang}>
+            <button
+              type="button"
+              className="rhino-ribbon-btn rhino-ribbon-btn--shortcuts"
+              onClick={(e) => {
+                e.currentTarget.blur();
+                onOpenShortcuts();
+              }}
+              style={{ padding: "2px 7px", fontSize: 11, flexShrink: 0, whiteSpace: "nowrap" }}
+            >
+              <Keyboard size={11} />
+              {tr("topbar.shortcuts", "Shortcuts")}
+            </button>
+          </RhinoCommandHint>
+          <RhinoCommandHint command="Options" language={lang}>
+            <button
+              type="button"
+              className="rhino-ribbon-btn rhino-ribbon-btn--options"
+              aria-label={tr("topbar.optionsAria", "Rhino Options (Ctrl+,)")}
+              onClick={(e) => {
+                e.currentTarget.blur();
+                if (onOpenOptions) onOpenOptions();
+                else onRunCommand("Options");
+              }}
+              style={{ padding: "2px 7px", fontSize: 11, flexShrink: 0, whiteSpace: "nowrap" }}
+            >
+              <Settings size={11} />
+              {tr("topbar.options", "Options")}
+            </button>
+          </RhinoCommandHint>
         </span>
       </div>
 
@@ -333,7 +325,6 @@ export function RhinoTopToolbar(props: RhinoTopToolbarProps): JSX.Element {
           <div
             key={group.label}
             className="rhino-ribbon__group"
-            title={tr(`ribbon.group.${group.label.toLowerCase().replace(/[^a-z0-9]/g, "")}`, group.label)}
             style={{ padding: "0 5px" }}
           >
             <div className="rhino-ribbon__group-btns" style={{ gap: 1 }}>
@@ -355,27 +346,27 @@ export function RhinoTopToolbar(props: RhinoTopToolbarProps): JSX.Element {
         {/* Display mode + layout + gumball quick controls */}
         <div className="rhino-top-toolbar__quick-controls rhino-ribbon__quick-controls" style={{ gap: 3 }}>
           <div ref={modeMenuRef} style={{ position: "relative", flexShrink: 0 }}>
-            <button
-              type="button"
-              className="rhino-ribbon-btn"
-              aria-haspopup="menu"
-              aria-expanded={modeMenuOpen}
-              aria-label={tr("ribbon.displayModeAria", "Display mode")}
-              {...commandCopyTooltipEvents}
-              title={tooltipFor(activeModeSpec.command, lang)}
-              onClick={(e) => {
-                e.currentTarget.blur();
-                setModeMenuOpen((open) => !open);
-              }}
-              style={{
-                display: "inline-flex", alignItems: "center", gap: 4,
-                padding: "2px 7px", fontSize: 10.5, whiteSpace: "nowrap",
-              }}
-            >
-              <ActiveModeIcon size={16} />
-              {activeModeSpec.command}
-              <span aria-hidden="true" style={{ fontSize: 8, opacity: 0.7 }}>▾</span>
-            </button>
+            <RhinoCommandHint command={activeModeSpec.command} language={lang}>
+              <button
+                type="button"
+                className="rhino-ribbon-btn"
+                aria-haspopup="menu"
+                aria-expanded={modeMenuOpen}
+                aria-label={tr("ribbon.displayModeAria", "Display mode")}
+                onClick={(e) => {
+                  e.currentTarget.blur();
+                  setModeMenuOpen((open) => !open);
+                }}
+                style={{
+                  display: "inline-flex", alignItems: "center", gap: 4,
+                  padding: "2px 7px", fontSize: 10.5, whiteSpace: "nowrap",
+                }}
+              >
+                <ActiveModeIcon size={16} />
+                {activeModeSpec.command}
+                <span aria-hidden="true" style={{ fontSize: 8, opacity: 0.7 }}>▾</span>
+              </button>
+            </RhinoCommandHint>
             {modeMenuOpen && createPortal(
               <div
                 ref={modeMenuPortalRef}
@@ -393,29 +384,28 @@ export function RhinoTopToolbar(props: RhinoTopToolbarProps): JSX.Element {
                 {DISPLAY_MODES.map(({ mode, command, icon: Icon }) => {
                   const active = mode === displayMode;
                   return (
-                    <button
-                      key={mode}
-                      type="button"
-                      role="menuitemradio"
-                      aria-checked={active}
-                      {...commandCopyTooltipEvents}
-                      title={tooltipFor(command, lang)}
-                      onClick={(e) => {
-                        e.currentTarget.blur();
-                        setModeMenuOpen(false);
-                        onRunCommand(command);
-                      }}
-                      style={{
-                        display: "flex", alignItems: "center", gap: 5, width: "100%",
-                        padding: "3px 6px", border: "none", borderRadius: 3,
-                        fontSize: 10.5, textAlign: "left", whiteSpace: "nowrap",
-                        background: active ? "#1f6feb" : "transparent",
-                        color: active ? "#fff" : "#c3cedb",
-                      }}
-                    >
-                      <Icon size={16} />
-                      {command}
-                    </button>
+                    <RhinoCommandHint key={mode} command={command} language={lang}>
+                      <button
+                        type="button"
+                        role="menuitemradio"
+                        aria-checked={active}
+                        onClick={(e) => {
+                          e.currentTarget.blur();
+                          setModeMenuOpen(false);
+                          onRunCommand(command);
+                        }}
+                        style={{
+                          display: "flex", alignItems: "center", gap: 5, width: "100%",
+                          padding: "3px 6px", border: "none", borderRadius: 3,
+                          fontSize: 10.5, textAlign: "left", whiteSpace: "nowrap",
+                          background: active ? "#1f6feb" : "transparent",
+                          color: active ? "#fff" : "#c3cedb",
+                        }}
+                      >
+                        <Icon size={16} />
+                        {command}
+                      </button>
+                    </RhinoCommandHint>
                   );
                 })}
               </div>,
@@ -424,51 +414,52 @@ export function RhinoTopToolbar(props: RhinoTopToolbarProps): JSX.Element {
           </div>
           <div style={{ display: "flex", gap: 3 }}>
             <div role="group" aria-label={tr("ribbon.viewportLayoutAria", "Viewport layout")} className="rhino-seg rhino-ribbon-seg" style={{ padding: 1 }}>
-              <button
-                type="button"
-                className={`rhino-seg__btn rhino-ribbon-seg__btn${viewportLayout === "single" ? " is-active" : ""}`}
-                aria-pressed={viewportLayout === "single"}
-                title={tr("ribbon.singleTitle", "Single Perspective viewport [Perspective]")}
-                onClick={(e) => {
-                  e.currentTarget.blur();
-                  onRunCommand("Perspective");
-                }}
-                style={{ padding: "2px 6px", fontSize: 10.5 }}
-              >
-                <Monitor size={11} />
-                {tr("ribbon.single", "Single")}
-              </button>
-              <button
-                type="button"
-                className={`rhino-seg__btn rhino-ribbon-seg__btn${viewportLayout === "4view" ? " is-active" : ""}`}
-                aria-pressed={viewportLayout === "4view"}
-                {...commandCopyTooltipEvents}
-                title={tooltipFor("4View", lang)}
-                onClick={(e) => {
-                  e.currentTarget.blur();
-                  onRunCommand("4View");
-                }}
-                style={{ padding: "2px 6px", fontSize: 10.5 }}
-              >
-                <LayoutDashboard size={11} />
-                4View
-              </button>
+              <RhinoCommandHint command="Perspective" language={lang}>
+                <button
+                  type="button"
+                  className={`rhino-seg__btn rhino-ribbon-seg__btn${viewportLayout === "single" ? " is-active" : ""}`}
+                  aria-pressed={viewportLayout === "single"}
+                  onClick={(e) => {
+                    e.currentTarget.blur();
+                    onRunCommand("Perspective");
+                  }}
+                  style={{ padding: "2px 6px", fontSize: 10.5 }}
+                >
+                  <Monitor size={11} />
+                  {tr("ribbon.single", "Single")}
+                </button>
+              </RhinoCommandHint>
+              <RhinoCommandHint command="4View" language={lang}>
+                <button
+                  type="button"
+                  className={`rhino-seg__btn rhino-ribbon-seg__btn${viewportLayout === "4view" ? " is-active" : ""}`}
+                  aria-pressed={viewportLayout === "4view"}
+                  onClick={(e) => {
+                    e.currentTarget.blur();
+                    onRunCommand("4View");
+                  }}
+                  style={{ padding: "2px 6px", fontSize: 10.5 }}
+                >
+                  <LayoutDashboard size={11} />
+                  4View
+                </button>
+              </RhinoCommandHint>
             </div>
-            <button
-              type="button"
-              className={`rhino-gumball-toggle${gumballEnabled ? " is-on" : ""}`}
-              aria-pressed={gumballEnabled}
-              {...commandCopyTooltipEvents}
-              title={`${tooltipFor("Gumball", lang)} — ${gumballEnabled ? tr("ribbon.currentlyOn", "currently on") : tr("ribbon.currentlyOff", "currently off")}`}
-              onClick={(e) => {
-                e.currentTarget.blur();
-                onRunCommand("Gumball");
-              }}
-              style={{ padding: "2px 7px", fontSize: 10.5, flexShrink: 0, whiteSpace: "nowrap" }}
-            >
-              <Axis3d size={11} />
-              {tr("ribbon.gumball", "Gumball")}
-            </button>
+            <RhinoCommandHint command="Gumball" language={lang}>
+              <button
+                type="button"
+                className={`rhino-gumball-toggle${gumballEnabled ? " is-on" : ""}`}
+                aria-pressed={gumballEnabled}
+                onClick={(e) => {
+                  e.currentTarget.blur();
+                  onRunCommand("Gumball");
+                }}
+                style={{ padding: "2px 7px", fontSize: 10.5, flexShrink: 0, whiteSpace: "nowrap" }}
+              >
+                <Axis3d size={11} />
+                {tr("ribbon.gumball", "Gumball")}
+              </button>
+            </RhinoCommandHint>
           </div>
         </div>
       </div>

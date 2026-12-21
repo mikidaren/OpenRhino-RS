@@ -165,7 +165,11 @@ export interface NodeTiming {
 
 export interface EvaluationResult {
   /** Correlates the authored graph to previewable Rust ports; not geometry authority. */
-  exactBlueprint?: Readonly<{pins:readonly Readonly<{node:string;port:string;status:"ready"|"failed"}>[];complete:boolean}>;
+  exactBlueprint?: Readonly<{
+    pins:readonly Readonly<{node:string;port:string;status:"ready"|"failed"}>[];
+    complete:boolean;
+    visuals?:readonly Readonly<{entityId:string;node:string;port:string}>[];
+  }>;
   meshes: TriMeshData[];
   curves: CurveData[];
   diagnostics: EvalDiagnostic[];

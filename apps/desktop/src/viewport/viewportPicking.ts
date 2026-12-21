@@ -122,6 +122,7 @@ export function contextHitAt(
   y: number,
   preset: CameraPreset,
   exactObject = false,
+  readOnly?: ReadonlySet<string>,
 ): FrontHit {
   if (paneAtClient(x, y, host.containerRect(), host.layout(), host.activePreset()) !== preset ||
       host.clippingEnabled() || host.gumballHit(x, y)) return { kind: "blocked" };
@@ -136,8 +137,9 @@ export function contextHitAt(
   return frontContextHit(
     ray.intersectObjects(meshes, false),
     ray.intersectObjects(curves, false),
-    (type, id) => type === "mesh"
-      ? !host.lockedIds.includes(id) && host.passesMeshSelectionFilter(id)
+    (type, id) => readOnly ? readOnly.has(id) && (type === "mesh"
+      ? host.passesMeshSelectionFilter(id) : host.passesSelectionFilter("curve", host.selectionFilter))
+      : type === "mesh" ? !host.lockedIds.includes(id) && host.passesMeshSelectionFilter(id)
       : !host.lockedCurveIds.includes(id) && host.passesSelectionFilter("curve", host.selectionFilter),
     exactObject,
   );

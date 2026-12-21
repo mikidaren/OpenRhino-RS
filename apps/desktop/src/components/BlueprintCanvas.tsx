@@ -1,3 +1,4 @@
+import { GrasshopperRibbon } from "./GrasshopperRibbon";
 import { canInsertGuardrailExample,createGuardrailExample } from "../core/blueprint/guardrailExample";
 import { nodeDiagnostics } from "../core/blueprint/nodeDiagnostics";
 import { isLengthField, parseLengthDraft } from "../core/blueprint/lengthDraft";
@@ -148,78 +149,6 @@ const LIST_TYPES: PinType[] = ["FloatList", "CurveList", "GeometryList", "Vec3Li
 /* ------------------------------------------------------------------ */
 /* P-3.5B: Grasshopper ribbon + quick search + preview helpers          */
 /* ------------------------------------------------------------------ */
-
-interface GhRibbonTab {
-  id: string;
-  label: string;
-  labelZh: string;
-  categories: NodeCategory[];
-  research?: boolean;
-}
-
-/* Classic Grasshopper ribbon tabs mapped onto the blueprint catalog. */
-const GH_RIBBON_TABS: GhRibbonTab[] = [
-  { id: "Params", label: "Params", labelZh: "参数", categories: ["Input"] },
-  { id: "Maths", label: "Maths", labelZh: "数学", categories: ["Math"] },
-  { id: "Sets", label: "Sets", labelZh: "列表", categories: ["List"] },
-  { id: "Curve", label: "Curve", labelZh: "曲线", categories: ["Curve"] },
-  { id: "Surface", label: "Surface", labelZh: "实体/面", categories: ["Solid"] },
-  { id: "SubD", label: "SubD", labelZh: "细分", categories: ["SubD"] },
-  { id: "Transform", label: "Transform", labelZh: "变换", categories: ["Transform"] },
-  { id: "Research", label: "Research", labelZh: "科研", categories: [], research: true },
-];
-
-/* The 9 official research plugins ship many kinds; match by kind segment. */
-const RESEARCH_PLUGIN_PREFIXES = [
-  "una",
-  "vga",
-  "syntax",
-  "solar",
-  "wind",
-  "svf",
-  "egress",
-  "core_floorplan",
-  "parking",
-  "truss",
-  "funicular",
-  "topo_opt",
-  "sabine",
-  "auditorium",
-  "concert_hall",
-  "walkshed",
-  "tod",
-  "kinetic_origami",
-  "robotic",
-  "social_force",
-  "fruin",
-  "transit_concourse",
-  "stadium",
-];
-
-function isResearchNodeSpec(spec: NodeSpec): boolean {
-  const kind = spec.kind.toLowerCase();
-  return RESEARCH_PLUGIN_PREFIXES.some(
-    (prefix) =>
-      kind === prefix ||
-      kind.startsWith(`${prefix}.`) ||
-      kind.startsWith(`${prefix}_`) ||
-      kind.startsWith(`${prefix}-`) ||
-      kind.includes(`.${prefix}.`) ||
-      kind.includes(`_${prefix}_`),
-  );
-}
-
-function specMatchesRibbonTab(spec: NodeSpec, tab: GhRibbonTab): boolean {
-  if (tab.research) return isResearchNodeSpec(spec);
-  return tab.categories.includes(spec.category);
-}
-
-/** Compact "inputs → outputs" pin summary for ribbon/quick-search tooltips. */
-function specPinSummary(spec: NodeSpec): string {
-  const ins = spec.inputs.map((p) => `${p.name}:${p.pin_type}`).join(", ") || "∅";
-  const outs = spec.outputs.map((p) => `${p.name}:${p.pin_type}`).join(", ") || "∅";
-  return `${ins} → ${outs}`;
-}
 
 const PREVIEW_PIN_TYPES: PinType[] = ["Geometry", "GeometryList", "Curve", "CurveList"];
 
@@ -1317,8 +1246,6 @@ export default function BlueprintCanvas(props: BlueprintCanvasProps) {
   const [menuSearch, setMenuSearch] = useState("");
   const [menuCategory, setMenuCategory] = useState<NodeCategory | "All">("All");
   /* P-3.5B: Grasshopper component ribbon. */
-  const [ribbonTab, setRibbonTab] = useState("Params");
-  const [ribbonCollapsed, setRibbonCollapsed] = useState(false);
 
   const selectedNodeId =
     props.selectedNodeId !== undefined ? props.selectedNodeId : internalSelected;
@@ -1672,13 +1599,6 @@ export default function BlueprintCanvas(props: BlueprintCanvasProps) {
     connectedInputsByNodeId,
   );
   connectedInputsRef.current = connectedInputsByNodeId;
-
-  /* P-3.5B: components shown by the active Grasshopper ribbon tab. */
-  const ribbonSpecs = useMemo(() => {
-    const tab = GH_RIBBON_TABS.find((tb) => tb.id === ribbonTab);
-    if (!tab) return [];
-    return catalog.filter((spec) => specMatchesRibbonTab(spec, tab));
-  }, [catalog, ribbonTab]);
 
   const badges = useMemo(() => nodeDiagnostics(result?.diagnostics ?? []), [result?.diagnostics]);
 
@@ -3053,292 +2973,8 @@ export default function BlueprintCanvas(props: BlueprintCanvasProps) {
         />
       </div>
 
-      {/* ---------- Grasshopper component ribbon (P-3.5B) ---------- */}
-      <div
-        data-testid="gh-component-ribbon"
-        style={{
-          flex: "none",
-          display: "flex",
-          flexDirection: "column",
-          background: "linear-gradient(180deg, #1c2028, #15181e)",
-          borderBottom: "1px solid rgba(255,255,255,0.12)",
-          fontSize: 11,
-          userSelect: "none",
-        }}
-      >
-        <div
-          role="tablist"
-          aria-label="Grasshopper component ribbon"
-          style={{
-            display: "flex",
-            alignItems: "center",
-            gap: 2,
-            padding: "3px 8px 0",
-            overflowX: "auto",
-            minHeight: 24,
-          }}
-        >
-          {GH_RIBBON_TABS.map((tab) => {
-            const active = tab.id === ribbonTab;
-            return (
-              <button
-                key={tab.id}
-                type="button"
-                role="tab"
-                aria-selected={active}
-                onClick={() => setRibbonTab(tab.id)}
-                title={`${tab.label} (${tab.labelZh})`}
-                style={{
-                  padding: "3px 10px",
-                  borderRadius: "6px 6px 0 0",
-                  border: active
-                    ? "1px solid rgba(255,255,255,0.18)"
-                    : "1px solid transparent",
-                  borderBottom: active ? "1px solid #242a34" : "1px solid transparent",
-                  background: active ? "#242a34" : "transparent",
-                  color: active ? "#f8fafc" : "#94a3b8",
-                  fontSize: 11,
-                  fontWeight: 600,
-                  cursor: "pointer",
-                  whiteSpace: "nowrap",
-                  lineHeight: "14px",
-                  flex: "none",
-                }}
-              >
-                {language === "zh-CN" ? tab.labelZh : tab.label}
-              </button>
-            );
-          })}
-          <button
-            type="button"
-            onClick={() => setRibbonCollapsed((v) => !v)}
-            aria-label={ribbonCollapsed ? "Expand component ribbon" : "Collapse component ribbon"}
-            title={ribbonCollapsed ? "Expand component ribbon" : "Collapse component ribbon"}
-            style={{
-              marginLeft: "auto",
-              flex: "none",
-              padding: "2px 8px",
-              background: "transparent",
-              border: "none",
-              color: "#94a3b8",
-              cursor: "pointer",
-              fontSize: 12,
-              lineHeight: "14px",
-            }}
-          >
-            {ribbonCollapsed ? "▾" : "▴"}
-          </button>
-        </div>
-        {!ribbonCollapsed && (
-          <div
-            style={{
-              display: "flex",
-              flexWrap: "wrap",
-              alignItems: "flex-start",
-              alignContent: "flex-start",
-              gap: "8px 14px",
-              padding: "5px 8px 6px",
-              maxHeight: 148,
-              overflowY: "auto",
-              overflowX: "hidden",
-            }}
-          >
-            {(() => {
-              const groupDefs: Array<{
-                id: string;
-                en: string;
-                zh: string;
-                icon: string;
-                tokens: string[];
-                specs: typeof ribbonSpecs;
-              }> = [
-                {
-                  id: "affine",
-                  en: "Affine",
-                  zh: "仿射变换",
-                  icon: "⧉",
-                  tokens: ["scale", "scale_xyz", "shear"],
-                  specs: [],
-                },
-                {
-                  id: "array",
-                  en: "Array",
-                  zh: "阵列",
-                  icon: "▦",
-                  tokens: ["linear_array", "polar_array"],
-                  specs: [],
-                },
-                {
-                  id: "euclidean",
-                  en: "Euclidean",
-                  zh: "欧氏变换",
-                  icon: "✥",
-                  tokens: ["move", "rotate_z", "rotate_axis", "mirror", "orient"],
-                  specs: [],
-                },
-                {
-                  id: "morph",
-                  en: "Morph",
-                  zh: "变形",
-                  icon: "∿",
-                  tokens: ["twist", "taper", "bend", "stretch"],
-                  specs: [],
-                },
-                {
-                  id: "util",
-                  en: "Util",
-                  zh: "工具",
-                  icon: "•",
-                  tokens: [],
-                  specs: [],
-                },
-              ];
-              const utilGroup = groupDefs[groupDefs.length - 1]!;
-              const namespaceGroups = new Map<string, (typeof groupDefs)[number]>();
-              for (const spec of ribbonSpecs) {
-                const kind = spec.kind.toLowerCase();
-                const dotIndex = kind.indexOf(".");
-                const first = dotIndex === -1 ? kind : kind.slice(0, dotIndex);
-                const second =
-                  dotIndex === -1 ? undefined : kind.slice(dotIndex + 1).split(".")[0];
-                // transform.*: classify only by the exact second segment
-                // (e.g. scale_xyz of transform.scale_xyz); the "transform"
-                // prefix itself must never match a group. Bare (undotted)
-                // kinds are matched by their whole kind.
-                if (first === "transform" || dotIndex === -1) {
-                  const segment = first === "transform" ? (second ?? "") : kind;
-                  const group =
-                    groupDefs.find(
-                      (def) => def.tokens.length > 0 && def.tokens.includes(segment),
-                    ) ?? utilGroup;
-                  group.specs.push(spec);
-                  continue;
-                }
-                if (ribbonTab === "Transform") {
-                  utilGroup.specs.push(spec);
-                  continue;
-                }
-                // Other tabs: subgroup by the first dotted namespace
-                // (solid, curve, nurbs, input, …) instead of dumping
-                // everything into Util; unmatched/undotted kinds above
-                // still fall through to the Util catch-all.
-                let namespaceGroup = namespaceGroups.get(first);
-                if (!namespaceGroup) {
-                  const label = `${first.charAt(0).toUpperCase()}${first.slice(1)}`.replace(
-                    /_/g,
-                    " ",
-                  );
-                  namespaceGroup = {
-                    id: first,
-                    en: label,
-                    zh: label,
-                    icon: "•",
-                    tokens: [],
-                    specs: [],
-                  };
-                  namespaceGroups.set(first, namespaceGroup);
-                  groupDefs.splice(groupDefs.length - 1, 0, namespaceGroup);
-                }
-                namespaceGroup.specs.push(spec);
-              }
-              return groupDefs
-                .filter((group) => group.specs.length > 0)
-                .map((group) => (
-                  <div
-                    key={group.id}
-                    style={{
-                      display: "flex",
-                      flexDirection: "column",
-                      gap: 3,
-                      flex: "1 1 150px",
-                      minWidth: 0,
-                      maxWidth: 280,
-                    }}
-                  >
-                    <span
-                      style={{
-                        color: "#64748b",
-                        fontSize: 9,
-                        fontWeight: 700,
-                        letterSpacing: 0.6,
-                        lineHeight: "12px",
-                        textTransform: "uppercase",
-                        whiteSpace: "nowrap",
-                      }}
-                    >
-                      {language === "zh-CN" ? group.zh : group.en}
-                    </span>
-                    <div
-                      style={{
-                        display: "flex",
-                        flexWrap: "wrap",
-                        alignItems: "center",
-                        gap: 4,
-                        minWidth: 0,
-                      }}
-                    >
-                      {group.specs.map((spec) => (
-                        <button
-                          key={`${group.id}:${spec.kind}`}
-                          type="button"
-                          onClick={() => spawnNodeAtViewCenter(spec)}
-                          title={`${getReadableNodeTitle({ kind: spec.kind }, spec, language)} (${spec.kind})\n${specPinSummary(spec)}`}
-                          style={{
-                            flex: "0 1 auto",
-                            display: "inline-flex",
-                            alignItems: "center",
-                            gap: 4,
-                            maxWidth: "100%",
-                            minWidth: 0,
-                            padding: "2px 6px",
-                            borderRadius: 5,
-                            borderTop: `2px solid ${CATEGORY_COLORS[spec.category]}`,
-                            borderLeft: `2px solid ${CATEGORY_COLORS[spec.category]}`,
-                            borderRight: "1px solid rgba(255,255,255,0.10)",
-                            borderBottom: "1px solid rgba(255,255,255,0.10)",
-                            background: "#20252e",
-                            color: "#dbe4ee",
-                            fontSize: 11,
-                            fontWeight: 600,
-                            cursor: "pointer",
-                            lineHeight: "14px",
-                          }}
-                        >
-                          <span
-                            aria-hidden="true"
-                            style={{
-                              color: CATEGORY_COLORS[spec.category],
-                              fontSize: 11,
-                              lineHeight: 1,
-                              flex: "none",
-                            }}
-                          >
-                            {group.icon}
-                          </span>
-                          <span
-                            style={{
-                              minWidth: 0,
-                              overflow: "hidden",
-                              textOverflow: "ellipsis",
-                              whiteSpace: "nowrap",
-                            }}
-                          >
-                            {getReadableNodeTitle({ kind: spec.kind }, spec, language)}
-                          </span>
-                        </button>
-                      ))}
-                    </div>
-                  </div>
-                ));
-            })()}
-            {ribbonSpecs.length === 0 && (
-              <span style={{ color: "#64748b", fontSize: 11 }}>
-                {language === "zh-CN" ? "此分类暂无组件" : "No components in this tab"}
-              </span>
-            )}
-          </div>
-        )}
-      </div>
+      <GrasshopperRibbon catalog={catalog} language={language} categoryColors={CATEGORY_COLORS}
+        onInsert={spawnNodeAtViewCenter} data-testid="gh-component-ribbon" />
 
       {/* ---------- Canvas ---------- */}
       <div
@@ -3570,6 +3206,7 @@ export default function BlueprintCanvas(props: BlueprintCanvasProps) {
                 key={node.id}
                 className={`bp-node${isSelected ? " is-selected" : ""}${badge ? badge.error ? " is-error" : " is-warning" : ""}`}
                 data-bp-id={node.id}
+                data-bp-kind={node.kind}
                 data-bp-flow={flowState}
                 style={{
                   left: node.position[0],

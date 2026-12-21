@@ -100,7 +100,7 @@ export type HoverPick = {
 
 type PointerCallback =
   "onCursorMove" | "onDoubleClickMesh" | "onDoubleClickAnnotation" | "onInteractiveCancel" | "onInteractiveFinish" |
-  "onMoveControlPoint" | "onOpenMmbPopup" | "onOpenViewportMenu" | "onPickMixedGroup" |
+  "onMoveControlPoint" | "onOpenMmbPopup" | "onOpenViewportMenu" | "onPickMixedGroup" | "blueprintPreviewPick" |
   "onRepeatLastCommand" | "onSampleMeshAppearance" | "onSelectAnnotation" | "onSelectComponentEdges" |
   "onSelectCurves" | "onSelectLight" | "onSelectMeshes" | "onSelectSubObject" | "onViewportHoverPoint" |
   "onViewportPickPoint" | "onBeginDirectOrdinaryCopy";
@@ -126,7 +126,7 @@ export interface PointerPorts {
   computeMarqueeCurveSelection: (m: MarqueeState, preset: CameraPreset) => string[];
   computeMarqueeSelection: (m: MarqueeState, preset: CameraPreset) => string[];
   containerSize: () => { w: number; h: number; };
-  contextHitAt: (x: number, y: number, preset: CameraPreset, exactObject?: boolean) => FrontHit;
+  contextHitAt: (x: number, y: number, preset: CameraPreset, exactObject?: boolean, readOnly?: ReadonlySet<string>) => FrontHit;
   cplaneRef: MutableRefObject<CPlaneState>;
   ctrlDollyRef: MutableRefObject<{ pane: CameraPreset; lastY: number; } | null>;
   ctrlKeyHeldRef: MutableRefObject<boolean>;

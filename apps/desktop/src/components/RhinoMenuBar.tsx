@@ -4,6 +4,7 @@ import { createPortal } from "react-dom";
 import { t, type AppLanguage } from "../i18n/index";
 import { setGumballSettings, useGumballSettings } from "../viewport/gumballSettings";
 import { ProductUpdates } from "./ProductUpdates";
+import { RhinoCommandHint } from "./RhinoCommandHint";
 import { RHINO_MENUS, type MenuEntry, type MenuAction, type MenuItemSpec } from "./rhinoMenuCatalog";
 
 type WorkspaceAction = "clipboardCopy" | "clipboardPaste" | "repeat" | "layers" | "properties";
@@ -77,8 +78,9 @@ export function RhinoMenuPanel({
         item.action==="angleSnap"||item.action==="blueprint"?"menuitemcheckbox":"menuitem";
       const label=exactDocument && item.command==="Export3DM" ? t(lang,"feature.native3dmMenu") : item[locale];
       const detail=unavailable ? plannedMessage(locale,item) : item.hint?.[locale];
-      return <button key={index} type="button" role={role} aria-disabled={unavailable||undefined}
-        aria-checked={role==="menuitem"?undefined:!!checked?.(item)} title={detail} data-priority={item.tier}
+      const helpCommand = item.action ? undefined : item.command ?? item.helpCommand;
+      const button = <button key={index} type="button" role={role} aria-disabled={unavailable||undefined}
+        aria-checked={role==="menuitem"?undefined:!!checked?.(item)} title={helpCommand ? undefined : detail} data-priority={item.tier}
         className="rhino-menu__item" style={{fontSize:"calc(11px * var(--menu-popup-scale, 1))",opacity:unavailable ? .35 : undefined}} onClick={()=>activate(item)}>
         <span className="rhino-menu__item-check" aria-hidden="true">{checked?.(item)?"✓":""}</span>
         <span className="rhino-menu__item-label" style={item.scopeNote?{whiteSpace:"normal"}:undefined}>
@@ -87,6 +89,10 @@ export function RhinoMenuPanel({
         </span>
         {item.shortcut&&<span className="rhino-menu__item-shortcut">{item.shortcut}</span>}
       </button>;
+      return helpCommand
+        ? <RhinoCommandHint key={index} command={helpCommand} planned={unavailable} label={item.zh.replace(/\([a-z0-9]\)(?=…|$)/gi, "").replace(/…$/, "")}
+            language={lang} tier={item.tier} shortcut={item.shortcut}>{button}</RhinoCommandHint>
+        : button;
     });
   return <div ref={panelRef} className="rhino-menu__dropdown" role="menu" aria-label={accessibleName} style={style}>{renderEntries(entries)}</div>;
 }

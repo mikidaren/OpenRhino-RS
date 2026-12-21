@@ -25,7 +25,8 @@ it("correlates Rust previews by the declared output pin and converts only displa
   const result=await preview(graph);
   expect(result.diagnostics).toEqual([]);
   expect(result.meshes[0].positions).toEqual([[2,3,4],[3,3,4],[2,4,4]]);
-  expect(result.exactBlueprint).toEqual({complete:true,pins:[{node:"box",port:"geometry",status:"ready"}]});
+  expect(result.exactBlueprint).toEqual({complete:true,pins:[{node:"box",port:"geometry",status:"ready"}],
+    visuals:[{entityId:result.meshes[0].id,node:"box",port:"geometry"}]});
   expect(result.meshes[0].bakeSource).toBeUndefined();
   await preview(graph);expect(catalog).toHaveBeenCalledTimes(1);
 });

@@ -24,8 +24,7 @@ describe("exact Rust v2 Rhino ribbon", () => {
     const exactSolid = render("Solid", true);
     expect(exactSolid.match(/aria-label="OffsetFace"/g) ?? []).toHaveLength(1);
     expect(exactSolid.match(/aria-label="MoveEdge"/g) ?? []).toHaveLength(1);
-    expect(exactSolid).toContain("selected exact face");
-    expect(exactSolid).toContain("selected exact edge");
+    expect(exactSolid).not.toMatch(/title="(?:OffsetFace|MoveEdge)/);
     for (const other of [render("Solid", false), render("Transform", true)]) {
       expect(other).not.toContain('aria-label="OffsetFace"');
       expect(other).not.toContain('aria-label="MoveEdge"');
@@ -52,7 +51,6 @@ describe("exact Rust v2 Rhino ribbon", () => {
     for (const command of ["Rotate", "Rotate3D", "Scale", "Scale1D", "Scale2D", "ScaleNU", "Mirror", "Split"]) {
       expect(transform).toContain('aria-label="' + command + '"');
     }
-    expect(transform).toContain("selected exact body");
     expect(render("Curve", true)).toContain('aria-label="Line"');
   });
 });
