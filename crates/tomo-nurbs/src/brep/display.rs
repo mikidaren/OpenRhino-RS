@@ -1,7 +1,6 @@
 //! Borrow one exact local solid; certify every loop before producing a
 //! display derivative. No frame, mesh or triangle index owns topology.
 use super::{
-    ear_clip_impl,
     prism::TOL,
     profile::{
         pierced::{PiercedFace, PiercedPrism},
@@ -9,6 +8,7 @@ use super::{
     },
     Prism, PrismError, ShellCheck,
 };
+use crate::planar_display_trim::ear_clip_impl;
 use tomo_geom::{TriMesh, Vec3};
 use serde::Serialize;
 use std::collections::BTreeSet;

@@ -23,7 +23,7 @@ fn verify(slab: &ProfilePrism, volume: f64) -> BTreeSet<String> {
         if i < 2 {
             assert_eq!(face.uv_loops.len(), 1);
             assert_eq!(face.uv_loops[0].len(), 6);
-            assert!(super::super::uv_signed_area(&face.uv_loops[0]) > 0.);
+            assert!(crate::planar_display_trim::uv_signed_area(&face.uv_loops[0]) > 0.);
         }
         for (edge, id) in face.loops[0].edges.iter().zip(&ids.edge_ids) {
             shared

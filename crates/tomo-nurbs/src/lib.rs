@@ -16,6 +16,7 @@ pub mod gap_fill_r6_11;
 pub mod kernel_session;
 pub mod ops;
 pub mod panel;
+mod planar_display_trim;
 pub mod project_pull;
 pub mod rhino9_ops;
 pub mod solid_ops_r6;

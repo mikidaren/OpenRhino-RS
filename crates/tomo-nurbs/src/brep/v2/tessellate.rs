@@ -570,7 +570,7 @@ fn axial_display(
 }
 
 fn planar_display(b: &BrepBodyV2, tol: f64) -> Result<BodyDisplay, BrepV2Error> {
-    use crate::brep::{bridge_hole, ear_clip_impl, merge_hole, uv_cross};
+    use crate::planar_display_trim::{bridge_hole, ear_clip_impl, merge_hole, uv_cross};
     let mut mesh = display_mesh(&b.id);
     let mut ids = vec![];
     for f in &b.faces {

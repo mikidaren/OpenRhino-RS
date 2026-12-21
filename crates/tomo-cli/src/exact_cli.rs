@@ -82,6 +82,12 @@ impl<'a> ToolArgs<'a> {
     }
 }
 
+#[path = "ifc_cli.rs"]
+mod ifc_cli;
+pub(crate) fn run_ifc_export(args: &[String]) -> CliResult<Value> {
+    ifc_cli::run(args)
+}
+
 pub(crate) fn run_exact_step(args: &[String]) -> CliResult<Value> {
     let options = ToolArgs::new(
         args,
