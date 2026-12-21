@@ -1,3 +1,5 @@
+import {exactPointDefinitionV2,keepsExplicitExactCurveV2} from "../../exactPointCatalogV2";
+import {startExactPointCommandV2} from "../../exactPointCommandV2";
 import {startExactArrayV2} from "../../exactArrayToolV2";
 import type { CommandLog } from "./commandContracts";
 import { isModelCommandV2,type createWorkbenchFeaturePickerV2 } from "../../workbenchFeaturePickerV2";
@@ -82,6 +84,24 @@ export async function runParsedCommandV2(ports: RunParsedCommandV2Ports, parsed:
   primitiveGate.reset();
   const name=parsed.spec.name,raw=parsed.rawArgs,locked=exactV2.locked();
   featurePicker.cancel(false);
+  const pointDefinition=exactPointDefinitionV2(name);
+  if(pointDefinition&&viewportInteractionProfile()==="rhino"&&!keepsExplicitExactCurveV2(name,raw)){
+    solidTool.cancel();exactSurface.cancel(false);exactCurveEdit.cancel(false);
+    if(parsed.inMacro||ownsAiSession||!ports.setArraySession||!(locked||exactEligible())||!lineLayerReady()){
+      log("info",name+": start in a writable exact Rhino document with standalone viewport input. No geometry changed.");
+      return;
+    }
+    const units=rhinoOptionsRef.current.units,plane=cplaneRef.current,epoch=viewportInteractionGeneration();
+    const session=documentStore.session,revision=documentStore.revision;
+    startExactPointCommandV2(pointDefinition,{
+      name,raw,context:{id:uid(name.startsWith("Plane")?"body":"curve"),plane,units},
+      operation:exactV2,eligible:exactEligible,session:()=>interactiveSessionRef.current,
+      current:()=>documentStore.session===session&&documentStore.revision===revision&&cplaneRef.current===plane&&
+        rhinoOptionsRef.current.units===units&&isCurrentViewportGesture(epoch)&&lineLayerReady(),
+      setSession:ports.setArraySession,log,
+    });
+    return;
+  }
   if(locked && (name==="Array" || name==="ArrayLinear")){
     solidTool.cancel(); exactSurface.cancel(false); exactCurveEdit.cancel(false);
     if(raw.trim()||parsed.inMacro||ownsAiSession||!ports.setArraySession||interactiveSessionRef.current){
@@ -114,12 +134,13 @@ export async function runParsedCommandV2(ports: RunParsedCommandV2Ports, parsed:
     }catch{log("error",name+": "+t(lang,"feature.exportFailure"));}
     return;
   }
-  if(locked&&isExactCurveConstructionV2(name)&&!isExactJsonCommandDraft(name+" "+raw)){
+  if(locked&&(isExactCurveConstructionV2(name)||name==="ExtrudeCrvSolid")&&!isExactJsonCommandDraft(name+" "+raw)){
     solidTool.cancel();exactCurveEdit.cancel(false);
-    if(parsed.inMacro||ownsAiSession)log("info",name+": use a viewport curve pick.");
+    if(parsed.inMacro||ownsAiSession||name==="ExtrudeCrvSolid"&&raw.trim())log("info",name+": use a standalone viewport curve pick.");
     else exactSurface.start(name,raw,rhinoOptionsRef.current.units,exactFrameFromCPlaneV2(cplaneRef.current));
     return;
   }
+  if(name==="ExtrudeCrvSolid"){log("info",name+": use a writable exact Rhino document with a closed planar curve.");return;}
   if(!isExactSolidFeatureV2(name))solidTool.cancel(); if(locked&&isExactSurfaceFeatureV2(name)){exactCurveEdit.cancel(false);if(!parsed.inMacro&&!ownsAiSession)exactSurface.start(name,raw,rhinoOptionsRef.current.units);else log("info","Exact "+name+" needs ordered viewport picks, not a macro.");return;} exactSurface.cancel(false); if(locked&&isExactCurveEditV2(name)){if(!parsed.inMacro&&!ownsAiSession)exactCurveEdit.start(name,raw,rhinoOptionsRef.current.units,exactFrameFromCPlaneV2(cplaneRef.current));else log("info","Exact "+name+" needs ordered viewport picks, not a macro.");return;} exactCurveEdit.cancel(false); if(isExactCurveV2(name)&&(locked||viewportInteractionProfile()==="rhino"&&exactEligible())){const plane=cplaneRef.current,units=rhinoOptionsRef.current.units,session=documentStore.session,rev=documentStore.revision;return executeExactAppCurveV2(exactV2,name,raw,units,plane,uid("curve"),exactEligible,()=>documentStore.session===session&&documentStore.revision===rev&&cplaneRef.current===plane&&rhinoOptionsRef.current.units===units&&lineLayerReady()&&!interactiveSessionRef.current&&ownsAiSession?.()!==false,log);} if(locked&&name==="Delete"&&!raw.trim()&&!parsed.inMacro&&!ownsAiSession){
     const snapshot=exactPicks.get(),owner=exactV2.active(),lease=exactV2.current(),view=documentStore.getKernelReadProjectionV2();
     const entity=view&&viewV2&&exactDeleteTargetV2(snapshot,view,viewV2.owns,viewV2.ownsCurve);

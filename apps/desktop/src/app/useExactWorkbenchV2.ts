@@ -97,6 +97,7 @@ export function useExactWorkbenchV2({documentStore, isTauri, log, rhinoOptionsRe
     return {
       start(name:string,raw:string,units:MeasurementUnit,frame?:KernelDisplayPlacementV2){
         sweep.cancel(false);curve.cancel(false);
+        if(name==="ExtrudeCrvSolid")return frame&&curve.start("ExtrudeCrv",raw,units,frame,true);
         if(isExactCurveConstructionV2(name))return frame&&curve.start(name,raw,units,frame);
         return sweep.start(name,raw,units);
       },

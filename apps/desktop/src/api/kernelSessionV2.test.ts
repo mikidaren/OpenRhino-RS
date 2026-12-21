@@ -187,3 +187,18 @@ it("allows exact Offset and capped extrusion receipts only for the armed fresh t
   respond(4,line);
   expect(await aWrongTarget).toMatchObject({kind:"transportError",code:"invalidReply"});
 });
+
+it("correlates native control-point preparation against the sent curve input and rejects a changed control",async()=>{
+  const {client,respond}=web(),doc="point-curve",op="prepare_surface_feature";
+  const opening=client.send(raw(doc,"open"));respond(1,reply(doc,"open",0));await opening;
+  const points=[{x:0,y:0,z:0},{x:1,y:2,z:0},{x:2,y:2,z:0},{x:3,y:0,z:0}];
+  const request=JSON.stringify({protocolVersion:2,documentId:doc,op,expectedRevision:0,
+    feature:{type:"curve_points",bodyId:"curve-1",mode:"controls",degree:3,closed:false,points}});
+  const controls=points.map(p=>[p.x,p.y,p.z,1]);
+  const output=(cv:number[][])=>JSON.stringify({protocolVersion:2,documentId:doc,revision:0,ok:true,result:{op,
+    command:{type:"nurbs_curve",id:"curve-1",degree:3,knots:[0,0,0,0,1,1,1,1],controls:cv,closed:false}}});
+  const sent=client.send(request);respond(2,output(controls));
+  expect(await sent).toEqual({kind:"reply",output:output(controls)});
+  const changed=client.send(request);respond(3,output(controls.map((p,i)=>i===1?[1,3,0,1]:p)));
+  expect(await changed).toMatchObject({kind:"transportError",code:"invalidReply"});
+});

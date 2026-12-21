@@ -114,33 +114,33 @@ def main():
             print("PASS: keyboard open/focus/Escape",flush=True)
 
             # Disabled-primary physical press has its own flyout behavior.
-            primary=slot("lines").locator("button.rhino-sidebar-btn")
+            primary=slot("ellipse").locator("button.rhino-sidebar-btn")
             expect(primary).to_have_attribute("aria-disabled","true")
             r=primary.bounding_box(); assert r
             prev=cmdlog.all_text_contents()
             page.mouse.move(r["x"]+8,r["y"]+8); page.mouse.down()
             page.wait_for_timeout(425); page.mouse.up()
-            expect(panel("lines")).to_be_visible()
+            expect(panel("ellipse")).to_be_visible()
             assert cmdlog.all_text_contents()==prev, "long press dispatched a command"
-            title=panel("lines").locator("header")
+            title=panel("ellipse").locator("header")
             r=title.bounding_box(); assert r
-            before=panel("lines").bounding_box()
+            before=panel("ellipse").bounding_box()
             x,y=r["x"]+18,r["y"]+r["height"]/2
             page.mouse.move(x,y); page.mouse.down(); page.mouse.move(x+97,y+56,steps=8); page.mouse.up()
-            expect(panel("lines")).to_have_attribute("data-detached","true")
-            after=panel("lines").bounding_box(); assert before and after
+            expect(panel("ellipse")).to_have_attribute("data-detached","true")
+            after=panel("ellipse").bounding_box(); assert before and after
             assert after["x"]>before["x"]+70 and after["y"]>before["y"]+35, (before,after)
-            corner("curves").click(); expect(panel("curves")).to_be_visible(); expect(panel("lines")).to_be_visible()
+            corner("curves").click(); expect(panel("curves")).to_be_visible(); expect(panel("ellipse")).to_be_visible()
             close("curves")
             # Use the canvas, not a browser corner which may contain a status aid.
             empty_canvas=page.locator(".viewport3d canvas").first
             bounds=empty_canvas.bounding_box()
             assert bounds
             empty_canvas.click(position={"x":bounds["width"]*0.7,"y":bounds["height"]*0.68})
-            expect(panel("lines")).to_be_visible()
+            expect(panel("ellipse")).to_be_visible()
             evidence["drag"]={"before":before,"after":after}
             print("PASS: disabled primary long press, drag-detach, independent second flyout",flush=True)
-            close("lines")
+            close("ellipse")
 
             corner("curve-tools").click()
             nested=panel("curve-tools").locator('[data-row="2"][data-column="1"] button.rhino-left-palette__corner')

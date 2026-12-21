@@ -125,6 +125,7 @@ export function createPointerRelease(
         const cachedPick = lastHoverPickRef.current;
         const currentPointSession=sessionRef.current, pointFrame=currentPointSession?.viewportPointFrame;
         if((pointFrame||down.sessionAtDown?.viewportPointFrame)&&(!pointFrame||down.sessionAtDown!==currentPointSession||down.pane!==pointFrame.preset||paneAtClient(e.clientX,e.clientY)!==down.pane||layoutRef.current!=="single"||cplaneRef.current!==pointFrame.plane))return;
+        if((currentPointSession?.exactCurveConstruction?.finish||down.sessionAtDown?.exactCurveConstruction?.finish)&&down.sessionAtDown!==currentPointSession)return;
         const drawingPlane = pointFrame?.plane ?? currentPointSession?.centerArcPlane ?? currentPointSession?.rectanglePlane;
         if ((drawingPlane || down.sessionAtDown?.centerArcPlane || down.sessionAtDown?.rectanglePlane) &&
             down.sessionAtDown !== sessionRef.current) return;
@@ -147,10 +148,12 @@ export function createPointerRelease(
           cachedPick.shiftKey === e.shiftKey &&
           cachedPick.stepIndex === (sessionRef.current?.stepIndex ?? -1) &&
           Math.hypot(e.clientX - cachedPick.clientX, e.clientY - cachedPick.clientY) <= 5;
+        const constrain=currentPointSession?.exactCurveConstruction?.constrainPoint;
         const computed =
           canReusePick && cachedPick
             ? { point: cachedPick.point, snap: cachedPick.snap }
-            : computeInteractivePoint(e.clientX, e.clientY, down.pane, e.shiftKey, pencilClick,true);
+            : computeInteractivePoint(e.clientX, e.clientY, down.pane, constrain?false:e.shiftKey, pencilClick,true);
+        if(computed&&constrain&&!canReusePick)computed.point=constrain(computed.point,e.shiftKey);
         const rimLookup=sketchPullRef.current?.rectangleRim;
         if(pencilClick && rimLookup && !axisLock.current && !e.shiftKey && down.pane==="perspective" &&
            layoutRef.current==="single" && !pencilReferenceClipped() && aidsRef.current.osnap) {

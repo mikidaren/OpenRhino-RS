@@ -190,7 +190,10 @@ export const RHINO_COMMAND_CATALOG: RhinoCommandSpec[] = [
     interactive: true,
   }),
   c({
-    name: "InterpCrv", aliases: ["Curve", "Crv", "InterpCurve"], category: "Curve",
+    name: "Curve", aliases: ["Crv"], category: "Curve", interactive: true,
+  }),
+  c({
+    name: "InterpCrv", aliases: ["InterpCurve"], category: "Curve",
     interactive: true,
   }),
   c({
@@ -2658,6 +2661,9 @@ const exactMassProperties = c({
   prompt:"MassProperties — select one whole exact body, then run without arguments.",
 });
 const advancedCommands = [
+  c({name:"Plane3Point",aliases:[],category:"Solid",summary:"Exact rectangular plane from two edge corners and a point on the opposite side",prompt:"Plane3Point — pick the two ends of the edge, then the opposite side."}),
+  c({name:"PlaneVertical",aliases:[],category:"Solid",summary:"Exact rectangular plane perpendicular to the active construction plane",prompt:"PlaneVertical — pick both ends of the base edge, then pick or type the height."}),
+  c({name:"ExtrudeCrvSolid",aliases:[],category:"Solid",summary:"Extrude a closed exact planar curve as a capped solid",prompt:"ExtrudeCrvSolid — select the closed curve and confirm, then pick or type the height."}),
   c({name:"FilletEdgeChain",aliases:[],category:"Solid",summary:"Exact fillet along a connected chain",prompt:"FilletEdgeChain Radius= — Ctrl+Shift-click edges in order, then Enter.",options:[exactOption("Radius","number")]}),
   c({name:"VariableFilletEdge",aliases:[],category:"Solid",summary:"Exact variable-radius edge fillet",prompt:"VariableFilletEdge StartRadius= EndRadius= — Ctrl+Shift-click an edge, then Enter.",options:[exactOption("StartRadius","number"),exactOption("EndRadius","number")]}),
   c({name:"ShellWithOpenings",aliases:[],category:"Solid",summary:"Shell an exact body with selected openings",prompt:"ShellWithOpenings Thickness= — Ctrl+Shift-click opening faces, then Enter.",options:[exactOption("Thickness","number")]}),

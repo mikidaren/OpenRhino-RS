@@ -5,7 +5,11 @@ import type {ExactCurvePickV2} from "../viewport/kernelReadDisplay";
 
 type XYZ=Readonly<{x:number;y:number;z:number}>;
 type Name="Revolve"|"Sweep1"|"Sweep2";
-export type ExactSurfaceFeatureV2 = ExactCurveConstructionRequestV2
+export type ExactPointCurvePreparationV2 = Readonly<{
+  type:"curve_points"; bodyId:string; points:readonly XYZ[]; mode:"controls"|"interpolate";
+  degree?:number; closed:boolean;
+}>;
+export type ExactSurfaceFeatureV2 = ExactCurveConstructionRequestV2 | ExactPointCurvePreparationV2
   | Readonly<{type:"revolve";bodyId:string;profile:string;origin:XYZ;axis:XYZ;radians:number}>
   | Readonly<{type:"sweep1";bodyId:string;rail:string;profile:string}>
   | Readonly<{type:"sweep2";bodyId:string;railA:string;railB:string;profile:string}>;

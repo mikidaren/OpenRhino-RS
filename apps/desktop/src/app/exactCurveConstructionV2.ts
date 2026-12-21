@@ -17,7 +17,9 @@ export type ExactCurveConstructionRequestV2 =
 
 export type ExactCurveConstructionCaptureV2={
   point(point:Pt):void;
-  text(raw:string):void;
+  text(raw:string,cursor?:Pt):void;
+  constrainPoint?(point:Pt,shift:boolean):Pt;
+  finish?():void;
   preview(point:Pt):InteractivePreview|null;
 };
 type Ports={
@@ -35,7 +37,7 @@ type Ports={
 type Draft={
   name:ExactCurveConstructionNameV2; lease:ExactAuthoringLeaseV2;
   frame:KernelDisplayPlacementV2; units:MeasurementUnit; pick?:ExactCurvePickV2;
-  stage:"select"|"height"|"distance"|"side"; distance?:number; through?:boolean; solid?:boolean;
+  stage:"select"|"height"|"distance"|"side"; distance?:number; through?:boolean; solid?:boolean; fixedSolid?:true;
   mode?:InteractiveSessionState; submitting?:boolean;
 };
 const EPS=1e-9;
@@ -122,6 +124,7 @@ export function createExactCurveConstructionV2(ports:Ports){
       const trimmed=raw.trim().replace(/^_/,"");
       if(d.stage==="height"){
         const solid=/^solid(?:\s*=\s*(yes|no))?$/i.exec(trimmed);
+        if(solid&&d.fixedSolid){ports.report("info","ExtrudeCrvSolid: this tool keeps Solid=Yes.");return;}
         if(solid){d.solid=solid[1]?solid[1].toLowerCase()==="yes":d.solid===false;setMode();return;}
         const value=parseModelLength(trimmed,d.units);
         if(value!==null){void submit(d,{distance:value,solid:d.solid});return;}
@@ -173,11 +176,12 @@ export function createExactCurveConstructionV2(ports:Ports){
     }finally{d.submitting=false;}
   }
   return {
-    start(name:ExactCurveConstructionNameV2,raw:string,units:MeasurementUnit,frame:KernelDisplayPlacementV2){
+    start(name:ExactCurveConstructionNameV2,raw:string,units:MeasurementUnit,frame:KernelDisplayPlacementV2,fixedSolid?:true){
       cancel(false);
       const lease=ports.current();
       if(!lease){ports.report("info",name+": open a live exact curve document first.");return;}
-      const d:Draft={name,lease,frame,units,stage:"select"};
+      if(fixedSolid&&(name!=="ExtrudeCrv"||raw.trim()))return;
+      const d:Draft={name,lease,frame,units,stage:"select",fixedSolid,solid:fixedSolid};
       if(raw.trim()){
         const value=name==="ExtrudeCrv"?/^_?solid=(yes|no)$/i.exec(raw.trim())
           :/^_?(distance=(\S+)|throughpoint)$/i.exec(raw.trim());

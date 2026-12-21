@@ -30,7 +30,18 @@ function parseHeader(input: string): Header | undefined {
         (op === "stage_open" && (typeof archive !== "string" || archive.length === 0))) return;
     if(op==="prepare_surface_feature"){
       if(typeof feature?.type!=="string" || typeof feature.bodyId!=="string" || !feature.bodyId.trim())return;
-      return {documentId,op,expectedRevision,surface:{type:feature.type,bodyId:feature.bodyId}};
+      const {type,bodyId}=feature;
+      let surface:SurfacePreparationTargetV2={type,bodyId};
+      if(type==="curve_points"){
+        const {mode,degree,closed,points}=feature;
+        if((mode!=="controls"&&mode!=="interpolate")||typeof closed!=="boolean"||
+            (degree!==undefined&&(!Number.isSafeInteger(degree)||degree<1||degree>11))||
+            !Array.isArray(points)||points.length<2||points.length>64||!points.every(p=>
+              p&&Number.isFinite(p.x)&&Number.isFinite(p.y)&&Number.isFinite(p.z)))return;
+        // Bind the trusted receipt to the exact submitted points, not just its ID.
+        surface={type,bodyId,mode,degree,closed,points};
+      }
+      return {documentId,op,expectedRevision,surface};
     }
     return { documentId, op, expectedRevision };
   } catch { return; }

@@ -1,0 +1,109 @@
+import { cplanePointToWorld, cplaneZAxis } from "../viewport/cplane";
+import { formatMeasurement, parseModelLength } from "../core/measurement";
+import type { InteractivePreview } from "../types/blueprint";
+import type { ExactPointDefinitionV2 } from "./exactPointCommandV2";
+import type { ExactPointCurvePreparationV2 } from "./exactSurfacePickToolV2";
+import type { Pt } from "./types";
+
+type Name = "Polyline" | "Curve" | "InterpCrv";
+type Context = Parameters<ExactPointDefinitionV2["start"]>[1];
+const EPS = 1e-9;
+const CURVE_LIMIT = 64;
+const POLYLINE_LIMIT = 4096;
+const xyz = ([x,y,z]: Pt) => ({x,y,z});
+const between = (a: Pt,b: Pt) => Math.hypot(a[0]-b[0],a[1]-b[1],a[2]-b[2]);
+const plus = (a: Pt,b: Pt): Pt => [a[0]+b[0],a[1]+b[1],a[2]+b[2]];
+const scale = (a: Pt,value: number): Pt => [a[0]*value,a[1]*value,a[2]*value];
+const minus = (a: Pt,b: Pt): Pt => [a[0]-b[0],a[1]-b[1],a[2]-b[2]];
+const finite = (p: Pt) => p.every(Number.isFinite);
+
+function typedPoint(raw: string, context: Context, previous?: Pt): Pt | undefined {
+  const match = /^([rw])?\s*(.+)$/i.exec(raw);
+  if (!match) return;
+  const [ , prefix, coordinates] = match;
+  const parts = coordinates.split(",");
+  if (parts.length !== 2 && parts.length !== 3) return;
+  const values = parts.map(part => parseModelLength(part,context.units));
+  const [x,y,z=0] = values;
+  if (x===null || y===null || z===null) return;
+  if (prefix?.toLowerCase()==="w") return [x,y,z];
+  const cp=context.plane;
+  const point=plus(cplanePointToWorld(cp,x,y),scale(cplaneZAxis(cp),z));
+  if (prefix?.toLowerCase()==="r") return previous && plus(previous,minus(point,cp.origin));
+  return point;
+}
+
+const family=(name:Name):ExactPointDefinitionV2=>({
+  start(raw,context) {
+    const limit=name==="Polyline"?POLYLINE_LIMIT:CURVE_LIMIT;
+    const argument=raw.trim().replace(/^_/,"");
+    const initialDegree=/^degree\s*=\s*(\d+)$/i.exec(argument)?.[1];
+    const allowedDegree=(value:number)=>Number.isInteger(value) && value>=1 && value<=11 && (name!=="InterpCrv"||value===3);
+    if (argument && !(name==="Polyline" && /^mode\s*=\s*line$/i.test(argument)) &&
+        !(name!=="Polyline" && initialDegree!==undefined && allowedDegree(Number(initialDegree)))) return;
+    const make=(points:Pt[],degree?:number):ReturnType<ExactPointDefinitionV2["start"]>=>{
+      const prior=points[points.length-1];
+      const kind=name==="Curve"?"control point":name==="InterpCrv"?"point to interpolate":"polyline vertex";
+      function add(point:Pt) {
+        if (!finite(point) || (prior && (!Number.isFinite(between(prior,point)) || between(prior,point)<=EPS)))
+          return {error:name+": pick a distinct finite point."};
+        if (points.length===limit) return {error:name+": "+limit+" points maximum. Finish with Enter or undo a point."};
+        return make([...points,[...point]],degree)!;
+      }
+      function finish(closed:boolean) {
+        const minimum=closed?(name==="InterpCrv"?4:3):2;
+        if (points.length<minimum) return {error:name+": pick at least "+minimum+" points."};
+        if (!closed && between(points[0],prior)<=EPS)
+          return {error:name+": use Close for coincident start and end points, or Undo the last point."};
+        const unique=closed && between(points[0],prior)<=EPS?points.slice(0,-1):points;
+        if (unique.length<minimum || (name==="Curve" && degree!==undefined && degree>=unique.length))
+          return {error:name+": more points are needed for this degree or closure."};
+        if (name==="Polyline") return {command:{type:"polyline",id:context.id,points:unique.map(xyz),closed}};
+        const prepareRequest:ExactPointCurvePreparationV2={type:"curve_points",bodyId:context.id,points:unique.map(xyz),
+          mode:name==="Curve"?"controls":"interpolate",closed,...(degree===undefined?{}:{degree})};
+        return {prepareRequest};
+      }
+      return {
+        prompt: name+": "+(points.length?"Next ":"First ")+kind+
+          (points.length>=2?" · Enter finishes · Undo removes the last point":""),
+        points,
+        canFinish:points.length>=Math.max(2,name==="Curve" ? (degree??0)+1:2),
+        options:points.length?{Undo:"",...(points.length>=(name==="InterpCrv"?4:3)?{Close:""}:{})}:{},
+        step(input) {
+          if (input.kind==="point") return add(input.point);
+          if (input.kind==="finish") return finish(false);
+          const text=input.text.trim().replace(/^_/,"");
+          if (/^(u|undo)$/i.test(text)) return points.length ? make(points.slice(0,-1),degree)! : {error:name+": no point to undo."};
+          if (/^(c|close)$/i.test(text)) return finish(true);
+          const nextDegree=/^degree\s*=\s*(\d+)$/i.exec(text)?.[1];
+          if (name!=="Polyline" && nextDegree!==undefined && allowedDegree(Number(nextDegree)))
+            return make(points,Number(nextDegree))!;
+          const point=typedPoint(text,context,prior);
+          if (point) return add(point);
+          const length=parseModelLength(text.replace(/^length\s*=\s*/i,""),context.units);
+          if (name==="Polyline" && length!==null && length>EPS && prior && input.cursor) {
+            const direction=minus(input.cursor,prior),span=between(input.cursor,prior);
+            if (Number.isFinite(span) && span>EPS) return add(plus(prior,scale(direction,length/span)));
+          }
+          return {error:name+": enter coordinates"+(name==="Polyline"?" or aim and type a positive segment length":"")+"; unsupported options do not change geometry."};
+        },
+        preview(point):InteractivePreview|null {
+          if (!prior || !finite(point)) return null;
+          const trailing=between(prior,point);
+          return {
+            meshes:[],curves:[],markers:points.map(q=>[...q]),
+            guideLines:[...points.slice(1).map((to,i)=>({from:points[i],to,dashed:name!=="Polyline"})),
+              ...(trailing>EPS&&Number.isFinite(trailing)?[{from:prior,to:point,dashed:true}]:[])],
+            ...(name==="Polyline" && trailing>EPS && Number.isFinite(trailing)?
+              {dimensionLabel:formatMeasurement(trailing,1,context.units),dimensionAnchor:point}:{}),
+          };
+        },
+      };
+    };
+    return make([],initialDegree===undefined?undefined:Number(initialDegree));
+  },
+});
+
+export const pathExactPointCommandsV2:Readonly<Record<string,ExactPointDefinitionV2>>={
+  Polyline:family("Polyline"),Curve:family("Curve"),InterpCrv:family("InterpCrv"),
+};

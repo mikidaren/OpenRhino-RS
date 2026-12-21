@@ -1,6 +1,8 @@
 //! Prepare exact public sweep/revolve constructions from live curve entities.
 //! Canonical typed commands do the geometry and own preview/execute/history.
 use serde::Deserialize;
+#[path = "point_curves_v2.rs"]
+mod point_curves;
 use tomo_geom::{Plane,Vec3};
 use tomo_nurbs::brep::v2::{
     command::{EntityIdV2, KernelCommandV2, KernelEntityV2},
@@ -12,6 +14,7 @@ use tomo_nurbs::brep::v2::{
 #[derive(Deserialize)]
 #[serde(tag = "type", rename_all = "snake_case", rename_all_fields = "camelCase", deny_unknown_fields)]
 enum Feature {
+    CurvePoints { body_id: BodyId, points: Vec<Vec3>, mode: point_curves::Mode, degree: Option<usize>, closed: bool },
     Revolve { body_id: BodyId, profile: EntityIdV2, origin: Vec3, axis: Vec3, radians: f64 },
     Sweep1 { body_id: BodyId, profile: EntityIdV2, rail: EntityIdV2 },
     Sweep2 { body_id: BodyId, profile: EntityIdV2, rail_a: EntityIdV2, rail_b: EntityIdV2 },
@@ -27,7 +30,7 @@ fn curve<'a>(session:&'a KernelSessionV2, id:&EntityIdV2) -> Result<&'a Curve3D,
 pub(crate) fn prepare_surface_feature(session:&KernelSessionV2, raw:&str) -> Result<KernelCommandV2,String> {
     let feature:Feature=serde_json::from_str(raw).map_err(|e|e.to_string())?;
     let body_id=match &feature {
-        Feature::Revolve{body_id,..}|Feature::Sweep1{body_id,..}|Feature::Sweep2{body_id,..}
+        Feature::CurvePoints{body_id,..}|Feature::Revolve{body_id,..}|Feature::Sweep1{body_id,..}|Feature::Sweep2{body_id,..}
         |Feature::ExtrudeCurve{body_id,..}|Feature::OffsetCurve{body_id,..}=>body_id
     };
     if body_id.0.is_empty() || body_id.0.len()>128 || body_id.0.trim()!=body_id.0 || body_id.0.chars().any(char::is_control)
@@ -39,6 +42,8 @@ pub(crate) fn prepare_surface_feature(session:&KernelSessionV2, raw:&str) -> Res
     // coordinates. Identity placement leaves the authored basis unchanged.
     let placement=RigidPlacement::try_from(Plane::xy()).map_err(|e|e.to_string())?;
     Ok(match feature {
+        Feature::CurvePoints { body_id, points, mode, degree, closed } =>
+            point_curves::prepare(EntityIdV2(body_id.0), points, mode, degree, closed)? ,
         Feature::ExtrudeCurve { body_id,profile,frame,distance,solid } =>
             extrude(body_id,curve(session,&profile)?,frame,distance,solid)?,
         Feature::OffsetCurve { body_id,profile,frame,side_point,distance } =>
