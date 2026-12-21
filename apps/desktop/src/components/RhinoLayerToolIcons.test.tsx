@@ -100,4 +100,12 @@ describe("RhinoLayerPanel icons", () => {
       expect(html).toContain(`data-rhino-layer-row-icon="${kind}"`);
     }
   });
+
+  it("gives the layer name column a readable width and uses the shared font tokens", () => {
+    const html = panelHtml();
+    // 12px active check · layer name (≥56px, grows) · count · visibility · [isolate] · lock · color · material
+    expect(html).toContain("grid-template-columns:12px minmax(56px, 1fr) 20px");
+    expect(html).toContain("font-size:var(--ui-fs-body, 11px)");
+    expect(html).toContain("font-size:var(--ui-fs-meta, 10px)");
+  });
 });

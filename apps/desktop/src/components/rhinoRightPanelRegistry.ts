@@ -42,8 +42,10 @@ export const TOMO_RIGHT_EXTENSIONS = [
 
 export type RhinoRightPanelId = (typeof RHINO_RIGHT_PANELS | typeof TOMO_RIGHT_EXTENSIONS)[number][0];
 export type RhinoRightPanelPorts = Partial<Record<RhinoRightPanelId, () => void>>;
-export const DEFAULT_RHINO_RIGHT_PANELS = ["Properties", "Layers", "Help"] as const;
-export const RHINO_RAIL_PREFERENCES = "tomo3d.rhino9.panelRail.v1";
+export const DEFAULT_RHINO_RIGHT_PANELS = [
+  "Properties", "Layers", "Materials", "Sun", "LayerStateManager", "BlueprintParameters", "Help",
+] as const;
+export const RHINO_RAIL_PREFERENCES = "tomo3d.rhino9.panelRail.v2";
 export const PANEL_RAIL_ORDER = [
-  "Properties", "Layers", "Materials", "Sun", "BoxEdit", "Help",
+  "Properties", "Layers", "Materials", "Sun", "BoxEdit", "LayerStateManager", "BlueprintParameters", "Help",
 ] as const satisfies readonly RhinoRightPanelId[];

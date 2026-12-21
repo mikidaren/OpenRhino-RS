@@ -12,7 +12,16 @@
   border-left: 1px solid #111214;
 }
 .rhino9-panel-rail__icons { width: 100%; min-height: 0; overflow: auto; scrollbar-width: thin; }
-.rhino9-panel-rail__tools { margin-top: auto; width: 100%; }
+.rhino9-panel-rail__tools {
+  flex: 0 0 auto;
+  margin-top: auto;
+  width: 100%;
+  padding-top: calc(4px / 1.35);
+  border-top: 1px solid #2b2f38;
+  display: flex;
+  flex-direction: column;
+  gap: calc(3px / 1.35);
+}
 .rhino9-panel-rail .rhino9-panel-rail__icons > button,
 .rhino9-panel-rail .rhino9-panel-rail__tools > button {
   box-sizing: border-box; width: 100%; height: auto; min-height: calc(36px / 1.35);
@@ -27,11 +36,21 @@
 }
 .rhino9-panel-rail .rhino9-panel-rail__icons > button:hover,
 .rhino9-panel-rail .rhino9-panel-rail__tools > button:hover { background: #282c35; }
+.rhino9-panel-rail .rhino9-panel-rail__tools > button:first-child {
+  background: #223e66;
+  border: 1px solid #5fa6ff;
+  color: #ffffff;
+  border-radius: 4px;
+  min-height: calc(30px / 1.35);
+}
+.rhino9-panel-rail .rhino9-panel-rail__tools > button:first-child:hover {
+  background: #2b4f82;
+}
 .rhino9-panel-rail .rhino9-panel-rail__icons > button.is-active {
   background: #313640; border-color: transparent; border-radius: 4px;
   box-shadow: inset -2.2px 0 0 #2d74da;
 }
-.rhino9-panel-rail .rhino9-panel-rail__icons > button > span { font-size: calc(10px / 1.35); }
+.rhino9-panel-rail .rhino9-panel-rail__icons > button > span { font-size: var(--ui-fs-micro, calc(10px / 1.35)); }
 .rhino9-panel-rail[data-compact="true"] .rhino9-panel-rail__icons > button { min-height: calc(29px / 1.35); }
 .rhino9-panel-rail__popover {
   position: absolute; right: calc(100% + 3px); bottom: 4px; z-index: 45;

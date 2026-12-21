@@ -70,22 +70,26 @@ button.rhino-left-palette__corner {
 .rhino-left-palette__panel svg[data-rhino-tool-glyph] {
   display: block;
   flex: none;
-  width: calc(27px / 1.35);
-  height: calc(27px / 1.35);
+  width: calc(24px / 1.35);
+  height: calc(24px / 1.35);
 }
 .rhino-left-palette .rhino-sidebar-btn[aria-disabled="true"],
 .rhino-left-palette__action[aria-disabled="true"] { opacity: 0.35; filter: grayscale(1); cursor: help; }
 button.rhino-left-palette__corner {
   position: absolute;
-  right: 0;
-  bottom: 0;
+  right: 1px;
+  bottom: 1px;
   z-index: 1;
-  min-width: 10px;
-  min-height: 10px;
+  min-width: 7px;
+  min-height: 7px;
+  width: 7px;
+  height: 7px;
   line-height: 1;
-  font-size: 7px;
-  border-radius: 2px;
+  color: #7d8594;
+  background: transparent;
+  border: none;
+  border-radius: 1px;
 }
-button.rhino-left-palette__corner:hover { color: var(--accent); background: var(--bg-4); }
+button.rhino-left-palette__corner:hover { color: #5fa6ff; background: transparent; }
 
 button.rhino-left-palette__corner[aria-disabled="true"] { opacity: .35; filter: grayscale(1); cursor: help; }

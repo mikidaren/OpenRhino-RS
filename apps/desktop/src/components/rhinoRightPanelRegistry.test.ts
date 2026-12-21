@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { DEFAULT_RHINO_RIGHT_PANELS, RHINO_RIGHT_PANELS, TOMO_RIGHT_EXTENSIONS } from "./rhinoRightPanelRegistry";
+import { DEFAULT_RHINO_RIGHT_PANELS, RHINO_RAIL_PREFERENCES, RHINO_RIGHT_PANELS, TOMO_RIGHT_EXTENSIONS } from "./rhinoRightPanelRegistry";
 
 describe("Rhino 9 right rail registry", () => {
   it("includes the 31 native panels in PRD order", () => {
@@ -11,8 +11,13 @@ describe("Rhino 9 right rail registry", () => {
       "LayerStateManager",
     ]);
   });
-  it("keeps extensions opt-in and separate from exactly three default panels", () => {
+  it("keeps extensions opt-in and wires all seven real panels by default", () => {
     expect(TOMO_RIGHT_EXTENSIONS.map(entry => entry[0])).toEqual(["BlueprintParameters", "QuantityTakeoff", "PluginExtensions"]);
-    expect(DEFAULT_RHINO_RIGHT_PANELS).toEqual(["Properties", "Layers", "Help"]);
+    expect(DEFAULT_RHINO_RIGHT_PANELS).toEqual([
+      "Properties", "Layers", "Materials", "Sun", "LayerStateManager", "BlueprintParameters", "Help",
+    ]);
+  });
+  it("bumps the rail preference key so stale 3-panel caches are ignored", () => {
+    expect(RHINO_RAIL_PREFERENCES).toBe("tomo3d.rhino9.panelRail.v2");
   });
 });

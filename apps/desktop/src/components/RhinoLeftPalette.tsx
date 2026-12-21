@@ -209,7 +209,9 @@ export function RhinoLeftPalette({ groups, activeCommand, onRunCommand, onRunPri
               {primary ? hint(primary, primaryButton) : primaryButton}
               <button type="button" className="rhino-left-palette__corner" aria-label={flyout} aria-haspopup="dialog" aria-expanded={expanded}
                 title={flyout} onClick={event => show(group.id, event.currentTarget, true, event.detail === 0)}
-                onContextMenu={event => { event.preventDefault(); event.stopPropagation(); show(group.id, event.currentTarget); }}>◢</button>
+                onContextMenu={event => { event.preventDefault(); event.stopPropagation(); show(group.id, event.currentTarget); }}>
+                <svg viewBox="0 0 6 6" width="6" height="6" aria-hidden="true" focusable="false"><polygon points="6,0 6,6 0,6" fill="currentColor" /></svg>
+              </button>
             </div>
           );
         })}
@@ -245,7 +247,9 @@ export function RhinoLeftPalette({ groups, activeCommand, onRunCommand, onRunPri
                       </button>)}
                       {item.nested && <button type="button" className="rhino-left-palette__corner"
                         aria-label={zh ? `展开 ${local(item)} 子集` : `Open ${local(item)} tools`} aria-disabled={!item.nestedGroupId || undefined} title={local(item)}
-                        onClick={event => openNested(item, event.currentTarget, event.detail === 0)}>◢</button>}
+                        onClick={event => openNested(item, event.currentTarget, event.detail === 0)}>
+                        <svg viewBox="0 0 6 6" width="6" height="6" aria-hidden="true" focusable="false"><polygon points="6,0 6,6 0,6" fill="currentColor" /></svg>
+                      </button>}
                     </div>
                   );
                 })}

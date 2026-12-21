@@ -1,7 +1,7 @@
 import { renderToStaticMarkup } from "react-dom/server";
 import { describe, expect, it } from "vitest";
 import { leftToolbarGlyphGeometry } from "../rhino/leftToolbarGlyphRecipes";
-import { iconForCommand } from "../rhino/toolbarConfig";
+import { iconForCommand, RIBBON_GROUPS } from "../rhino/toolbarConfig";
 import { CadIcon, cadTool, type CadGlyph } from "./CadIcon";
 import { RhinoLeftToolGlyph } from "./RhinoLeftToolGlyph";
 import { StandardRibbon } from "./StandardRibbon";
@@ -45,7 +45,7 @@ describe("CadIcon multi-tone glyphs", () => {
 });
 
 describe("RhinoLeftToolGlyph families", () => {
-  it("renders a 27px diagram with solid Rhino family shading across curves, curve edits, surfaces, solids and SubD", () => {
+  it("renders a 24px diagram with solid Rhino family shading across curves, curve edits, surfaces, solids and SubD", () => {
     const families = [
       ["circle", "curve"],
       ["curve-tools", "curve-edit"],
@@ -57,9 +57,9 @@ describe("RhinoLeftToolGlyph families", () => {
     for (const [group, family] of families) {
       const item = { row: 1, col: 1 };
       const svg = renderToStaticMarkup(<RhinoLeftToolGlyph group={group} item={item} />);
-      expect(svg, group).toContain('width="27"');
-      expect(svg, group).toContain('height="27"');
-      expect(svg, group).toContain('viewBox="1 1 22 22"');
+      expect(svg, group).toContain('width="24"');
+      expect(svg, group).toContain('height="24"');
+      expect(svg, group).toContain('viewBox="0.8 0.8 22.4 22.4"');
       expect(svg, group).toContain(`data-rhino-glyph-family="${family}"`);
       if (group === "solid-creation") expect(svg).toContain('fill="#4fa8f0"');
       if (group === "subd-creation") expect(svg).toContain('fill="#2cc7c7"');
@@ -68,6 +68,22 @@ describe("RhinoLeftToolGlyph families", () => {
       expect(paths.length, `${group} path geometry`).toBe(leftToolbarGlyphGeometry(group, item).length);
     }
     expect(seen.size).toBe(5);
+  });
+
+  it("maps every command across all 15 ribbon tabs to a multi-tone CadIcon (zero monochrome Lucide)", () => {
+    const missing: string[] = [];
+    for (const [tab, groups] of Object.entries(RIBBON_GROUPS)) {
+      for (const group of groups) {
+        for (const cmd of group.commands) {
+          const Icon = iconForCommand(cmd);
+          const svg = renderToStaticMarkup(<Icon size={16} />);
+          if (!svg.includes('aria-hidden="true"') || !/#[0-9a-f]{6}/i.test(svg)) {
+            missing.push(`${tab}/${group.label}/${cmd}`);
+          }
+        }
+      }
+    }
+    expect(missing).toEqual([]);
   });
 });
 

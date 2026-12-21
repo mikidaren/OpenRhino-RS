@@ -6,15 +6,7 @@ import { leftToolbarCatalogPartA } from "../rhino/leftToolbarCatalogPartA";
 import { leftToolbarCatalogPartB } from "../rhino/leftToolbarCatalogPartB";
 import { RhinoCommandHint } from "./RhinoCommandHint";
 import { createPortal } from "react-dom";
-import {
-  Axis3d,
-  FolderOpen,
-  Keyboard,
-  LayoutDashboard,
-  Monitor,
-  Save,
-  Settings,
-} from "lucide-react";
+import { cadTool } from "./CadIcon";
 import type { DisplayMode, ViewportLayout } from "../types/blueprint";
 import { findCommandSpec } from "../rhino/commands";
 import {
@@ -69,6 +61,14 @@ const EXACT_CURVE_COMMANDS = ["NurbsCurve","Offset2D","Trim2D","Fillet2D","Chamf
 const EXACT_SUBOBJECT_COMMANDS = ["OffsetFace", "MoveEdge", "CutOpening", "FilletEdge", "ChamferEdge", "Shell", "OffsetSolid"] as const;
 
 const rhinoToolbarIconSize = (baseline: number) => baseline * 1.25;
+// Multi-tone CadIcon glyphs for the top-bar actions, quick controls and gumball.
+const SaveGlyph = cadTool("saveDisk");
+const OpenGlyph = cadTool("openFolder");
+const ShortcutsGlyph = cadTool("shortcutsKey");
+const OptionsGlyph = cadTool("optionsGear");
+const SingleViewGlyph = cadTool("viewPersp");
+const FourViewGlyph = cadTool("fourView");
+const GumballGlyph = cadTool("gumball");
 
 // Rhino 9 compact ribbon button: a 20px icon over an 8px label, all
 // inside the 34px single-row icon strip. Colours come from CSS.
@@ -251,9 +251,9 @@ export function RhinoTopToolbar(props: RhinoTopToolbarProps): JSX.Element {
                 e.currentTarget.blur();
                 onRunCommand("Save");
               }}
-              style={{ padding: "2px 7px", fontSize: 11, flexShrink: 0, whiteSpace: "nowrap" }}
+              style={{ padding: "2px 7px", flexShrink: 0, whiteSpace: "nowrap" }}
             >
-              <Save size={11} />
+              <SaveGlyph size={11} />
               {tr("topbar.save", "Save")}
             </button>
           </RhinoCommandHint>
@@ -266,9 +266,9 @@ export function RhinoTopToolbar(props: RhinoTopToolbarProps): JSX.Element {
                 e.currentTarget.blur();
                 onRunCommand("Open");
               }}
-              style={{ padding: "2px 7px", fontSize: 11, flexShrink: 0, whiteSpace: "nowrap" }}
+              style={{ padding: "2px 7px", flexShrink: 0, whiteSpace: "nowrap" }}
             >
-              <FolderOpen size={11} />
+              <OpenGlyph size={11} />
               {tr("topbar.open", "Open")}
             </button>
           </RhinoCommandHint>
@@ -281,9 +281,9 @@ export function RhinoTopToolbar(props: RhinoTopToolbarProps): JSX.Element {
                 e.currentTarget.blur();
                 onOpenShortcuts();
               }}
-              style={{ padding: "2px 7px", fontSize: 11, flexShrink: 0, whiteSpace: "nowrap" }}
+              style={{ padding: "2px 7px", flexShrink: 0, whiteSpace: "nowrap" }}
             >
-              <Keyboard size={11} />
+              <ShortcutsGlyph size={11} />
               {tr("topbar.shortcuts", "Shortcuts")}
             </button>
           </RhinoCommandHint>
@@ -297,9 +297,9 @@ export function RhinoTopToolbar(props: RhinoTopToolbarProps): JSX.Element {
                 if (onOpenOptions) onOpenOptions();
                 else onRunCommand("Options");
               }}
-              style={{ padding: "2px 7px", fontSize: 11, flexShrink: 0, whiteSpace: "nowrap" }}
+              style={{ padding: "2px 7px", flexShrink: 0, whiteSpace: "nowrap" }}
             >
-              <Settings size={11} />
+              <OptionsGlyph size={11} />
               {tr("topbar.options", "Options")}
             </button>
           </RhinoCommandHint>
@@ -359,7 +359,7 @@ export function RhinoTopToolbar(props: RhinoTopToolbarProps): JSX.Element {
                 }}
                 style={{
                   display: "inline-flex", alignItems: "center", gap: 4,
-                  padding: "2px 7px", fontSize: 10.5, whiteSpace: "nowrap",
+                  padding: "2px 7px", whiteSpace: "nowrap",
                 }}
               >
                 <ActiveModeIcon size={16} />
@@ -423,9 +423,9 @@ export function RhinoTopToolbar(props: RhinoTopToolbarProps): JSX.Element {
                     e.currentTarget.blur();
                     onRunCommand("Perspective");
                   }}
-                  style={{ padding: "2px 6px", fontSize: 10.5 }}
+                  style={{ padding: "2px 6px" }}
                 >
-                  <Monitor size={11} />
+                  <SingleViewGlyph size={11} />
                   {tr("ribbon.single", "Single")}
                 </button>
               </RhinoCommandHint>
@@ -438,9 +438,9 @@ export function RhinoTopToolbar(props: RhinoTopToolbarProps): JSX.Element {
                     e.currentTarget.blur();
                     onRunCommand("4View");
                   }}
-                  style={{ padding: "2px 6px", fontSize: 10.5 }}
+                  style={{ padding: "2px 6px" }}
                 >
-                  <LayoutDashboard size={11} />
+                  <FourViewGlyph size={14} />
                   4View
                 </button>
               </RhinoCommandHint>
@@ -454,9 +454,9 @@ export function RhinoTopToolbar(props: RhinoTopToolbarProps): JSX.Element {
                   e.currentTarget.blur();
                   onRunCommand("Gumball");
                 }}
-                style={{ padding: "2px 7px", fontSize: 10.5, flexShrink: 0, whiteSpace: "nowrap" }}
+                style={{ padding: "2px 7px", flexShrink: 0, whiteSpace: "nowrap" }}
               >
-                <Axis3d size={11} />
+                <GumballGlyph size={14} />
                 {tr("ribbon.gumball", "Gumball")}
               </button>
             </RhinoCommandHint>
