@@ -250,10 +250,16 @@ fn dwg_native_selection_refuses_model_space_guesses_and_complete_containers() {
             read_plain_dwg_records(v, DwgUnits::Metres, &[rec(16, &l), rec(31, &line)]).is_err()
         )
     }
-    assert!(matches!(
-        read_plain_dwg_records(v, DwgUnits::Metres, &[rec(1, b"AC1032")]),
-        Err(DwgNativeError::WholeFileNotSupported)
-    ));
+    for raw in [b"AC1024", b"AC1027", b"AC1032", b"AC1021", b"AC9999"] {
+        assert!(matches!(
+            read_plain_dwg_records(v, DwgUnits::Metres, &[rec(1, raw)]),
+            Err(DwgNativeError::WholeFileNotSupported)
+        ));
+        assert!(matches!(
+            inspect_plain_dwg_records(v, DwgUnits::Metres, &[rec(1, raw)]),
+            Err(DwgNativeError::WholeFileNotSupported)
+        ));
+    }
 }
 #[test]
 fn dwg_native_truncation_and_large_or_degenerate_coordinates_do_not_create_an_entity() {

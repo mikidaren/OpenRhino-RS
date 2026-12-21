@@ -170,6 +170,14 @@ pub enum DwgVersion {
     R2013,
     R2018,
 }
+/// Conservative misuse guard, not a file-type or protection proof.
+/// Only the leading six bytes are observed. Unknown version-like signatures
+/// are deliberately refused by public logical transport and record APIs.
+fn raw_container_signature(bytes: &[u8]) -> bool {
+    bytes
+        .get(..6)
+        .is_some_and(|h| &h[..2] == b"AC" && h[2..].iter().all(u8::is_ascii_digit))
+}
 impl TryFrom<&[u8]> for DwgVersion {
     type Error = DwgNativeError;
     /// An exact six-byte release signature, not evidence of a decoded drawing.
@@ -971,12 +979,7 @@ fn decode_records(
     let mut excluded_layers = BTreeSet::new();
     let mut validated_entities = Vec::new();
     for (ordinal, rec) in records.iter().enumerate() {
-        if rec
-            .bytes
-            .get(..6)
-            .and_then(|s| DwgVersion::try_from(s).ok())
-            .is_some()
-        {
+        if raw_container_signature(rec.bytes) {
             return Err(DwgNativeError::WholeFileNotSupported);
         }
         total_bytes = usize::checked_add(total_bytes, rec.bytes.len())

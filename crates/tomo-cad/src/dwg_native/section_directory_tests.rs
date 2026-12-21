@@ -633,3 +633,99 @@ fn section_directory_certifies_packed_payload_independent_of_page_order() {
     assert!(a.unclaimed_stored_ranges().is_empty());
     assert_eq!(a.require_packed_payload(), Ok(()));
 }
+
+#[test]
+fn raw_signature_rejected_before_any_public_range_is_borrowed() {
+    let sections = [section(1, 6)];
+    let mut pages = [row(1, 1, 0, 0, 6)];
+    for bytes in [b"AC1024", b"AC1027", b"AC1032", b"AC1021", b"AC9999"] {
+        assert_eq!(
+            verify_public_dwg_sections(DwgVersion::R2018, PLAIN, bytes, &sections, &pages),
+            Err(DwgNativeError::WholeFileNotSupported)
+        );
+    }
+    for access in [
+        PublicSectionAccess::Protected,
+        PublicSectionAccess::Indeterminate,
+    ] {
+        let expected = access.require_plain().unwrap_err();
+        assert_eq!(
+            verify_public_dwg_sections(DwgVersion::R2018, access, b"AC1032", &sections, &pages),
+            Err(expected.clone())
+        );
+        pages[0].access = access;
+        assert_eq!(
+            verify_public_dwg_sections(DwgVersion::R2018, PLAIN, b"AC1032", &sections, &pages),
+            Err(expected)
+        );
+        pages[0].access = PLAIN;
+    }
+    // Every access assertion precedes even codec/range checks and
+    // the outer signature guard; an early unknown codec must not mask
+    // a later explicitly protected or unverified page.
+    let mut blocked = [row(1, 1, 0, 0, 3), row(2, 1, 3, 3, 3)];
+    blocked[0].codec = PublicSectionCodec::Other;
+    for access in [
+        PublicSectionAccess::Protected,
+        PublicSectionAccess::Indeterminate,
+    ] {
+        blocked[1].access = access;
+        assert_eq!(
+            verify_public_dwg_sections(DwgVersion::R2018, PLAIN, b"AC1032", &sections, &blocked),
+            Err(access.require_plain().unwrap_err())
+        );
+    }
+    assert_eq!(
+        identify_public_dwg_header(b"AC9999"),
+        Err(DwgNativeError::UnsupportedVersion)
+    );
+    // A short prefix alone cannot certify a file type and does not make
+    // malformed page lengths valid. A clear asserted ordinary six-byte
+    // payload still uses the existing logical-transport path.
+    assert!(matches!(
+        identify_public_dwg_header(b"AC102"),
+        Err(DwgNativeError::Malformed(_))
+    ));
+    assert!(matches!(
+        verify_public_dwg_sections(DwgVersion::R2018, PLAIN, b"AC102", &sections, &pages),
+        Err(DwgNativeError::Malformed(_))
+    ));
+    assert!(verify_public_dwg_sections(
+        DwgVersion::R2018,
+        PLAIN,
+        b"ordinary",
+        &[section(1, 8)],
+        &[row(1, 1, 0, 0, 8)]
+    )
+    .is_ok());
+}
+
+#[test]
+fn self_authored_writer_candidates_header_only_refusal() {
+    // Six-byte snapshots from self-authored ordinary-writer candidates.
+    // They give no evidence about access or internal layout. In the
+    // independent acquisition test we can additionally read the exact six
+    // bytes from the authorized writer artifacts, never their contents.
+    use std::io::Read;
+    let candidates = [
+        ("AC1024", DwgVersion::R2010, b"AC1024"),
+        ("AC1027", DwgVersion::R2013, b"AC1027"),
+        ("AC1032", DwgVersion::R2018, b"AC1032"),
+    ];
+    let source = std::env::var_os("TOMO_PUBLIC_WRITER_HEADER_DIR");
+    for (code, v, snapshot) in candidates {
+        if let Some(dir) = &source {
+            let mut bytes = [0u8; 6];
+            std::fs::File::open(std::path::Path::new(dir).join(format!("g2-public-{code}.dwg")))
+                .unwrap()
+                .read_exact(&mut bytes)
+                .unwrap();
+            assert_eq!(&bytes, snapshot);
+        }
+        assert_eq!(identify_public_dwg_header(snapshot), Ok(v));
+        assert_eq!(
+            verify_public_dwg_sections(v, PLAIN, snapshot, &[section(1, 6)], &[row(1, 1, 0, 0, 6)]),
+            Err(DwgNativeError::WholeFileNotSupported)
+        );
+    }
+}

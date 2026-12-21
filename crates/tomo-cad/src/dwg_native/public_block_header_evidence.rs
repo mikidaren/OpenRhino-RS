@@ -167,11 +167,7 @@ pub fn inspect_supplied_block_metadata(
             return Err(Bad("foreign block record source identity"));
         }
         let rec = &source.record;
-        if rec
-            .bytes
-            .get(..6)
-            .is_some_and(|s| &s[..2] == b"AC" && s[2..].iter().all(u8::is_ascii_digit))
-        {
+        if super::super::raw_container_signature(rec.bytes) {
             return Err(DwgNativeError::WholeFileNotSupported);
         }
         charge(&mut bytes, rec.bytes.len(), MAX_BYTES)?;
