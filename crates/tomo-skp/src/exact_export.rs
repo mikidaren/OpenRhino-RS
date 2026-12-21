@@ -1,8 +1,7 @@
-//! Native VFF exact face-loop exchange for the same bounded convex profile
-//! admitted by the exact source importer. This is not a mesh export path.
+//! Native VFF exchange of certified, closed planar B-Reps. All face boundaries
+//! are authored, including openings: no tessellation or inferred hole fills.
 use crate::{
-    import_skp_exact_bytes, prepare_skp_exact_batch, promote_skp_exact_convex_planar, SkpError,
-    SkpImportOptions, SkpPreparedBatch, METRES_PER_INCH,
+    import_skp_exact_bytes, SkpError, SkpImportOptions, SkpPreparedBatch, METRES_PER_INCH,
 };
 use openskp::create::{DefinitionOptions, FaceOptions, InstanceOptions};
 use openskp::create_vff::{check_integrity, create_vff, VffCreateOptions};
@@ -10,7 +9,7 @@ use openskp::zip::{ZipArchive, ZipFileStat};
 use std::collections::{BTreeMap, BTreeSet};
 use tomo_geom::Vec3;
 use tomo_nurbs::brep::v2::{
-    validate::validate, BodyId, BrepBodyV2, Curve3D, Orientation, ShellKind, Surface3D,
+    validate::validate, BrepBodyV2, Curve3D, Orientation, ShellKind, Surface3D,
 };
 
 const VALIDATION_TOLERANCE: f64 = 1e-9;
@@ -62,6 +61,13 @@ fn loop_key(mut row: Polygon) -> Polygon {
     row
 }
 
+fn rings_key(rings: &[Vec<[f64; 3]>]) -> Vec<Polygon> {
+    rings
+        .iter()
+        .map(|points| loop_key(points.iter().copied().map(key).collect()))
+        .collect()
+}
+
 fn edge_key(a: Point, b: Point) -> [Point; 2] {
     if a <= b {
         [a, b]
@@ -70,21 +76,34 @@ fn edge_key(a: Point, b: Point) -> [Point; 2] {
     }
 }
 
-/// Export exactly one definition-local, closed, strictly convex planar B-Rep
-/// as a native VFF 2021+ SKP component and one proper cardinal occurrence.
-/// Both local coordinates and occurrence translation must round-trip to/from
-/// SketchUp inches without rounding the original metric numbers; local
-/// coordinates must satisfy the importer's bounded dyadic lattice proof.
-///
-/// The actual writer bytes are independently decoded by the source importer,
-/// certified as a closed convex shell, and compared against all local
-/// vertices, undirected edges, directed cyclic faces, and the original pose.
-/// This path has no triangulation, repair, shape-specific fixture, or fallback.
-/// It preserves geometry/topology rather than TOMO IDs: SKP allocates fresh
-/// source IDs, whose associations are exposed by the exact importer. Scene
-/// graph, layers, materials, nonplanar/concave/open/holed geometry, and
-/// noncardinal placements are outside this body's export contract.
+/// Export one closed planar B-Rep as a native VFF component with one proper
+/// cardinal occurrence. Straight edges and the directed outer and inner rings
+/// of each face are retained; local coordinates must be exactly representable
+/// on the bounded 1/4096-inch lattice. The independent cold import must certify
+/// the complete shell and agree on geometry, ordered boundaries and placement.
+/// SKP stores the boundary geometry, not the kernel UV parameterization.
+/// No scene graph, appearance or source entity IDs are implied by a bare body.
 pub fn export_skp_exact_body(body: &BrepBodyV2) -> Result<Vec<u8>, SkpError> {
+    write_body(body, VffCreateOptions::default())
+}
+
+/// Reproducible variant for build pipelines/fixtures. With the same writer
+/// version, body row order, and seed, GUID allocation and native timestamps
+/// are deterministic. Seeded files do not claim globally unique identities;
+/// use the default writer for independently editable documents.
+pub fn export_skp_exact_body_seeded(body: &BrepBodyV2, seed: u32) -> Result<Vec<u8>, SkpError> {
+    write_body(
+        body,
+        VffCreateOptions {
+            guid_seed: Some(seed),
+            save_time: Some(946684800),
+            definition_time: Some(946684800),
+            ..Default::default()
+        },
+    )
+}
+
+fn write_body(body: &BrepBodyV2, options: VffCreateOptions) -> Result<Vec<u8>, SkpError> {
     if body.shells.len() != 1
         || body.shells[0].kind != ShellKind::Outer
         || body.coedges.iter().any(|c| c.twin.is_none())
@@ -94,10 +113,13 @@ pub fn export_skp_exact_body(body: &BrepBodyV2) -> Result<Vec<u8>, SkpError> {
     if !(4..=128).contains(&body.vertices.len())
         || !(6..=378).contains(&body.edges.len())
         || !(4..=252).contains(&body.faces.len())
-        || body.loops.len() != body.faces.len()
+        || body.loops.len() < body.faces.len()
+        || body.loops.len() > 252
         || body.coedges.len() != body.edges.len() * 2
     {
-        return Err(refused("topology exceeds the bounded convex profile"));
+        return Err(refused(
+            "topology exceeds the bounded planar export profile",
+        ));
     }
     validate(body, VALIDATION_TOLERANCE).map_err(refused)?;
 
@@ -138,35 +160,38 @@ pub fn export_skp_exact_body(body: &BrepBodyV2) -> Result<Vec<u8>, SkpError> {
     let mut polygons = Vec::new();
     let mut expected_faces = BTreeSet::new();
     for face in &body.faces {
-        if !matches!(face.surface, Surface3D::Plane { .. }) || !face.inner_loops.is_empty() {
-            return Err(refused(
-                "planar simple faces only; curve/hole approximation forbidden",
-            ));
+        if !matches!(face.surface, Surface3D::Plane { .. }) {
+            return Err(refused("nonplanar face would need approximation"));
         }
-        let boundary = loops[face
+        let outer = face
             .outer_loop
             .as_ref()
-            .ok_or_else(|| refused("missing outer loop"))?];
-        if !(3..=128).contains(&boundary.coedges.len()) {
-            return Err(refused("face outside bounded polygon size"));
+            .ok_or_else(|| refused("missing outer loop"))?;
+        let mut rings = Vec::with_capacity(1 + face.inner_loops.len());
+        for id in std::iter::once(outer).chain(&face.inner_loops) {
+            let boundary = loops[id];
+            if !(3..=128).contains(&boundary.coedges.len()) {
+                return Err(refused("ring outside bounded polygon size"));
+            }
+            let mut points = Vec::with_capacity(boundary.coedges.len());
+            for id in &boundary.coedges {
+                let c = coedges[id];
+                let e = edges[&c.edge];
+                let vertex = if c.orientation == Orientation::Forward {
+                    &e.start
+                } else {
+                    &e.end
+                };
+                points.push(vertices[vertex]);
+            }
+            rings.push(points);
         }
-        let mut points = Vec::new();
-        for id in &boundary.coedges {
-            let c = coedges[id];
-            let e = edges[&c.edge];
-            let vertex = if c.orientation == Orientation::Forward {
-                &e.start
-            } else {
-                &e.end
-            };
-            points.push(vertices[vertex]);
-        }
-        // Coedge order already traverses the oriented face; reversing it
-        // would turn an Orientation::Reversed surface inward.
-        if !expected_faces.insert(loop_key(points.iter().copied().map(key).collect())) {
+        // Coedges traverse the oriented boundary already. Compare direction
+        // and the hole sequence, allowing only a rotation of each start.
+        if !expected_faces.insert(rings_key(&rings)) {
             return Err(refused("duplicate directed face"));
         }
-        polygons.push(points);
+        polygons.push(rings);
     }
 
     let f = body.placement.frame();
@@ -190,13 +215,24 @@ pub fn export_skp_exact_body(body: &BrepBodyV2) -> Result<Vec<u8>, SkpError> {
         inches(f.origin.z)?,
     ];
 
-    let mut writer = create_vff(VffCreateOptions::default()).map_err(refused)?;
+    let mut writer = create_vff(options).map_err(refused)?;
     let mut definition = writer
         .add_component_definition("TOMO3D exact solid", &DefinitionOptions::default())
         .map_err(refused)?;
-    for face in polygons {
+    for rings in polygons {
+        let mut rings = rings.into_iter();
+        let outer = rings
+            .next()
+            .ok_or_else(|| refused("missing authored boundary"))?;
         definition
-            .add_face(&face, &FaceOptions::default())
+            .add_face(
+                &outer,
+                &FaceOptions {
+                    holes: rings.collect(),
+                    auto_triangulate: false,
+                    ..Default::default()
+                },
+            )
             .map_err(refused)?;
     }
     let handle = definition.close().map_err(refused)?;
@@ -236,16 +272,10 @@ pub fn export_skp_exact_body(body: &BrepBodyV2) -> Result<Vec<u8>, SkpError> {
         .definitions
         .get(&instance.definition)
         .ok_or_else(|| refused("cold read missing component definition"))?;
-    let promoted = promote_skp_exact_convex_planar(
-        native,
-        BodyId("verify-native-export".into()),
-        VALIDATION_TOLERANCE,
-    )
-    .map_err(refused)?;
     if (
-        promoted.vertices.len(),
-        promoted.edges.len(),
-        promoted.faces.len(),
+        native.vertices_in.len(),
+        native.edges.len(),
+        native.faces.len(),
     ) != (body.vertices.len(), body.edges.len(), body.faces.len())
     {
         return Err(refused("cold read differs in topology cardinality"));
@@ -265,15 +295,19 @@ pub fn export_skp_exact_body(body: &BrepBodyV2) -> Result<Vec<u8>, SkpError> {
         .faces
         .values()
         .map(|face| {
-            loop_key(
-                face.loops[0]
-                    .iter()
-                    .map(|c| {
-                        let e = native.edges[&c.edge];
-                        key(native.vertices_in[&e.vertices[if c.forward { 0 } else { 1 }]])
-                    })
-                    .collect(),
-            )
+            face.loops
+                .iter()
+                .map(|ring| {
+                    loop_key(
+                        ring.iter()
+                            .map(|c| {
+                                let e = native.edges[&c.edge];
+                                key(native.vertices_in[&e.vertices[if c.forward { 0 } else { 1 }]])
+                            })
+                            .collect(),
+                    )
+                })
+                .collect::<Vec<_>>()
         })
         .collect();
     if native_vertices != expected_vertices
@@ -287,11 +321,35 @@ pub fn export_skp_exact_body(body: &BrepBodyV2) -> Result<Vec<u8>, SkpError> {
     // Exercise the exact occurrence/batch promotion too, not only local
     // definition geometry. This refuses nonrepresentable world composition.
     let batch =
-        prepare_skp_exact_batch("verify-native-export", &bytes, &options).map_err(refused)?;
-    if batch.bodies.len() != 1 || batch.bodies[0].placement != body.placement {
-        return Err(refused(
-            "cold exact batch changed body cardinality or placement",
-        ));
+        crate::prepare_skp_architectural_vff_batch("verify-native-export", &bytes, &options)
+            .map_err(refused)?;
+    let ([restored], [source]) = (batch.bodies.as_slice(), batch.sources.as_slice()) else {
+        return Err(refused("cold batch changed body cardinality"));
+    };
+    // The architectural importer may bake the cardinal linear part locally
+    // while keeping translation in placement. Check the actual mapped world
+    // corners, not a particular internal representation of that same pose.
+    let actual: BTreeMap<_, _> = restored
+        .vertices
+        .iter()
+        .map(|v| (&v.id, v.position))
+        .collect();
+    if source.vertices.len() != native.vertices_m.len() || actual.len() != source.vertices.len() {
+        return Err(refused("cold batch changed vertex cardinality"));
+    }
+    for (id, &p) in &native.vertices_m {
+        let v = source
+            .vertices
+            .get(id)
+            .and_then(|id| actual.get(id))
+            .ok_or_else(|| refused("cold batch lost source vertex"))?;
+        let expected = body
+            .placement
+            .world_point(Vec3::new(p[0], p[1], p[2]))
+            .map_err(refused)?;
+        if restored.placement.world_point(*v).map_err(refused)? != expected {
+            return Err(refused("cold batch changed world vertex"));
+        }
     }
     Ok(bytes)
 }

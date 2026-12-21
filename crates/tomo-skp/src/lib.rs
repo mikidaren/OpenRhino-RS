@@ -1337,4 +1337,17 @@ mod exact_import;
 pub use exact_import::*;
 
 mod exact_export;
-pub use exact_export::{export_skp_exact_body, prepare_skp_exact_vff_batch, prepare_skp_exact_vff_batch_with_profile, inspect_skp_exact_vff};
+pub use exact_export::{
+    export_skp_exact_body, export_skp_exact_body_seeded, inspect_skp_exact_vff,
+    prepare_skp_exact_vff_batch, prepare_skp_exact_vff_batch_with_profile,
+};
+
+pub mod exact_appearance;
+pub use exact_appearance::*;
+pub mod exact_face_rings;
+pub mod exact_planar_polyhedron;
+pub use exact_planar_polyhedron::{promote_skp_exact_planar, SkpPlanarPromotionError};
+pub use exact_face_rings::{
+    certify_skp_face_rings, SkpCertifiedFaceRings, SkpCertifiedRing, SkpFaceRingError,
+    SkpFaceRingIssue,
+};
