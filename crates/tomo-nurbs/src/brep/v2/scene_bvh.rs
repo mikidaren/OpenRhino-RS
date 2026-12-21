@@ -261,6 +261,23 @@ impl<K: Ord + Clone> SceneBvh<K> {
         if !finite(&origin) || !finite(&direction) || direction.iter().all(|x| *x == 0.) {
             return Err(SceneBvhError::InvalidQuery);
         }
+        // Cardinal rays are the ordinary orthographic picking workload.
+        // Their exact forward intersection needs only interval comparisons:
+        // direction magnitude cancels, including subnormal finite magnitudes.
+        // Avoid costly dyadic ratios unless at least two components are nonzero.
+        let mut active = direction.iter().enumerate().filter(|(_, d)| **d != 0.);
+        if let Some((axis, &d)) = active.next() {
+            if active.next().is_none() {
+                return Ok(self.query(|a| {
+                    (0..3).all(|i| i == axis || (a.min[i] <= origin[i] && origin[i] <= a.max[i]))
+                        && if d > 0. {
+                            a.max[axis] >= origin[axis]
+                        } else {
+                            a.min[axis] <= origin[axis]
+                        }
+                }));
+            }
+        }
         Ok(self.query(|a| ray_exact(a, origin, direction).unwrap_or(true)))
     }
 

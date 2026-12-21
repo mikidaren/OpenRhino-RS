@@ -208,11 +208,17 @@ fn scene_bvh_boundaries_arithmetic_fallback_and_invalid_input() {
     let extreme = SceneAabb::new([f64::MAX, 0., 0.], [f64::MAX, 1., 1.]).unwrap();
     let t = SceneBvh::build([(1, Some(extreme))]).unwrap();
     assert_eq!(
-        t.query_ray([f64::MIN_POSITIVE, 0., 0.], [-1., 0., 0.])
+        t.query_ray([f64::MIN_POSITIVE, 0., 0.], [-1., 1., 0.])
             .unwrap()
             .candidates,
         vec![1]
     );
+    // Cardinal sign comparisons can prove even this extreme disjoint case.
+    assert!(t
+        .query_ray([f64::MIN_POSITIVE, 0., 0.], [-1., 0., 0.])
+        .unwrap()
+        .candidates
+        .is_empty());
     assert_eq!(
         t.query_point_radius([f64::MIN_POSITIVE, 0., 0.], 1.)
             .unwrap()
@@ -225,4 +231,36 @@ fn scene_bvh_boundaries_arithmetic_fallback_and_invalid_input() {
         .unwrap()
         .candidates
         .is_empty());
+}
+
+#[test]
+fn cardinal_ray_nonunit_forward_sign_and_exact_boundary() {
+    let above = SceneAabb::new([2., 0., 0.], [4., 2., 2.]).unwrap();
+    let below = SceneAabb::new([-4., 0., 0.], [-2., 2., 2.]).unwrap();
+    let grazing = SceneAabb::new([-1., 1., 1.], [1., 3., 3.]).unwrap();
+    let off = SceneAabb::new([2., 2., 2.], [4., 4., 4.]).unwrap();
+    let t = SceneBvh::build([
+        (0, Some(above)),
+        (1, Some(below)),
+        (2, Some(grazing)),
+        (3, Some(off)),
+        (4, None),
+    ])
+    .unwrap();
+    for d in [f64::from_bits(1), 0.25, 2., f64::MAX] {
+        assert_eq!(
+            t.query_ray([0., 1., 1.], [d, 0., -0.]).unwrap().candidates,
+            vec![0, 2, 4]
+        );
+        assert_eq!(
+            t.query_ray([0., 1., 1.], [-d, 0., 0.]).unwrap().candidates,
+            vec![1, 2, 4]
+        );
+    }
+    // One ULP outside an exact parallel slab must not become a candidate.
+    let y = f64::from_bits(1.0f64.to_bits() - 1);
+    assert_eq!(
+        t.query_ray([0., y, 1.], [1., 0., 0.]).unwrap().candidates,
+        vec![0, 4]
+    );
 }
