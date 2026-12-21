@@ -8,7 +8,7 @@ import type {DisplayMode} from "../types/blueprint";
 import {styleExactPresentation} from "./exactDisplayModes";
 import {nativeDocumentDisplayV2} from "./nativeDocumentDisplayV2";
 import type {KernelDisplayPick,KernelReadProjection,KernelRenderCache} from "../app/kernelReadProjection";
-import type {KernelDisplayPickV2,KernelCurveRenderCacheV2,KernelReadLeaseV2,KernelReadProjectionV2,KernelRenderCacheV2} from "../app/kernelReadProjectionV2";
+import type {KernelDisplayPickV2,KernelCurveRenderCacheV2,KernelDisplayPlacementV2,KernelReadLeaseV2,KernelReadProjectionV2,KernelRenderCacheV2} from "../app/kernelReadProjectionV2";
 import {bindKernelViewportV2,buildKernelViewportResidentV2} from "../app/kernelViewportV2";
 
 export type KernelViewportBinding=Readonly<{
@@ -28,7 +28,8 @@ export type KernelViewportV2Binding=ReturnType<typeof bindKernelViewportV2> & Re
 }>;
 
 type Resident={surface:THREE.Mesh;wire:THREE.LineSegments;dispose:()=>void}
-  & ({version:1;cache:KernelRenderCache}|{version:2;cache:KernelRenderCacheV2});
+  & ({version:1;cache:KernelRenderCache}|{version:2;cache:KernelRenderCacheV2;root:THREE.Group});
+type BodyResident=Extract<Resident,{version:2}>;
 /** An exact standalone curve address, never a B-Rep body or a shell edge. */
 export type ExactCurvePickV2 = KernelReadLeaseV2&Readonly<{kind:"curve";entityId:string}>;
 export type ExactCurveHitV2=Readonly<{pick:ExactCurvePickV2;point:Readonly<{x:number;y:number;z:number}>}>;
@@ -43,6 +44,31 @@ type PickResult<T> = Readonly<{claimed:true;pick?:T}>;
 type PickResultV2 = PickResult<KernelDisplayPickV2> & Readonly<{point?:THREE.Vector3;normal?:THREE.Vector3}>;
 const claim=Object.freeze({claimed:true as const});
 const positions=(rows:KernelRenderCache["positions"])=>new THREE.Float32BufferAttribute(rows.flatMap(p=>[...p]),3);
+type BufferRows=KernelRenderCacheV2["positions"];
+function sameRows(a:BufferRows,b:BufferRows) {
+  if(a===b)return true;
+  if(a.length!==b.length)return false;
+  for(let i=0;i<a.length;i++){
+    const p=a[i],q=b[i];
+    if(p!==q&&(p[0]!==q[0]||p[1]!==q[1]||p[2]!==q[2]))return false;
+  }
+  return true;
+}
+function sameIndices(a:readonly number[],b:readonly number[]) {
+  if(a===b)return true;
+  if(a.length!==b.length)return false;
+  for(let i=0;i<a.length;i++)if(a[i]!==b[i])return false;
+  return true;
+}
+function sameBodyBuffers(a:KernelRenderCacheV2,b:KernelRenderCacheV2){
+  return a===b||sameIndices(a.indices,b.indices)&&sameRows(a.positions,b.positions)&&
+    sameRows(a.normals,b.normals)&&sameRows(a.edges,b.edges);
+}
+type Xyz=KernelDisplayPlacementV2["origin"];
+const samePosition=(a:Xyz,b:Xyz)=>a===b||a.x===b.x&&a.y===b.y&&a.z===b.z;
+const sameBasis=(a:KernelDisplayPlacementV2,b:KernelDisplayPlacementV2)=>
+  a===b||samePosition(a.x_axis,b.x_axis)&&samePosition(a.y_axis,b.y_axis)&&samePosition(a.normal,b.normal);
+
 const visible=(o:THREE.Object3D):boolean=>o.visible&&(!o.parent||visible(o.parent));
 const objectVisible=(o:THREE.Object3D)=>{
   const mat=(o as THREE.Mesh).material;
@@ -60,9 +86,11 @@ export class KernelReadDisplay {
   #frameV2?:KernelReadProjectionV2;
   #native?:ReturnType<typeof nativeDocumentDisplayV2>;
   #residents:Resident[]=[];
+  #legacyResidents:Extract<Resident,{version:1}>[]=[];
   #curveWires:CurveResident[]=[];
   #cornerWire?:THREE.Line;
-  #bodyById=new Map<string,Extract<Resident,{version:2}>>();
+  #bodyById=new Map<string,BodyResident>();
+  #activeMaskRestores=new Set<()=>void>();
   #bodyBounds=new Map<string,{basis:THREE.Matrix3;offsets:THREE.Box3}>();
   #curveById=new Map<string,CurveResident>();
   #highlightedCurves=new Set<CurveResident>();
@@ -95,13 +123,37 @@ export class KernelReadDisplay {
 
   sync(view:KernelReadProjection|undefined,viewV2?:KernelReadProjectionV2) {
     if(this.#frame===view&&this.#frameV2===viewV2)return;
-    this.#clear();
-    this.#frame=view;
-    this.#frameV2=viewV2;
-    if(viewV2?.documentGraph?.status==="ready"){
-      this.#native=nativeDocumentDisplayV2(viewV2.documentGraph,this.#surface,this.#wire,this.#mode);
-      this.group.add(this.#native.root);
+    const prior=this.#frameV2;
+    const exactChanged=prior!==viewV2;
+    // Resident identity is presentation only. Reused buffers never retain
+    // a previous frame's gesture receipts, overlays, or transient masks.
+    if(exactChanged){
+      this.setCornerPreview();
+      this.setExactSelectionV2(undefined);
+      this.setExactCurveHighlightV2();
+      for(const restore of this.#activeMaskRestores)restore();
     }
+    const reuse=!!prior&&!!viewV2&&prior.documentId===viewV2.documentId&&prior.revision<=viewV2.revision;
+    const graphChanged=exactChanged&&(!reuse||prior?.documentGraph!==viewV2?.documentGraph);
+    if(graphChanged){
+      this.#native?.dispose();
+      const graph=viewV2?.documentGraph;
+      this.#native=graph?.status==="ready"?nativeDocumentDisplayV2(graph,this.#surface,this.#wire,this.#mode):undefined;
+      if(this.#native){
+        this.group.add(this.#native.root);
+        this.#native.root.updateWorldMatrix(true,true);
+      }
+    }
+    if(this.#frame!==view)this.#syncLegacy(view);
+    this.#frameV2=viewV2;
+    if(exactChanged)this.#syncExact(viewV2?.documentGraph?.status==="unavailable"?undefined:viewV2,reuse,graphChanged);
+    this.#residents=[...this.#legacyResidents,...this.#bodyById.values()];
+    this.#frame=view;
+  }
+
+  #syncLegacy(view:KernelReadProjection|undefined) {
+    for(const resident of this.#legacyResidents)resident.dispose();
+    this.#legacyResidents=[];
     for(const cache of view?.caches??[]) {
       const faces=new THREE.BufferGeometry();
       faces.setAttribute("position",positions(cache.positions));
@@ -111,40 +163,87 @@ export class KernelReadDisplay {
       edges.setAttribute("position",positions(cache.edges)); // preserve Rust segment ordinal
       const surface=new THREE.Mesh(faces,this.#surface),wire=new THREE.LineSegments(edges,this.#wire);
       this.group.add(surface,wire);
-      this.#residents.push({version:1,cache,surface,wire,dispose:()=>{
+      surface.updateWorldMatrix(true,false); wire.updateWorldMatrix(false,false);
+      this.#legacyResidents.push({version:1,cache,surface,wire,dispose:()=>{
         this.group.remove(surface,wire);
         faces.dispose();edges.dispose();
       }});
     }
-    const exactVisible=viewV2?.documentGraph?.status==="unavailable"?undefined:viewV2;
-    for(const cache of exactVisible?.caches??[]) {
-      const style=this.#native?.modelStyle(cache.bodyId);
-      const item=buildKernelViewportResidentV2(cache,style?this.#native!.material(style,true):this.#surface,
-        style?this.#native!.material(style,false):this.#wire);
-      if(!item)continue;
-      if(style?.hidden)item.root.visible=false;
-      this.group.add(item.root);
-      const resident={version:2 as const,...item};
-      this.#residents.push(resident);
-      this.#bodyById.set(cache.bodyId,resident);
+  }
+
+  #syncExact(view:KernelReadProjectionV2|undefined,reuse:boolean,graphChanged:boolean) {
+    const nextBodies=new Map<string,BodyResident>(),nextCurves=new Map<string,CurveResident>();
+    const planes=this.#wire.clippingPlanes;
+    for(const cache of view?.caches??[]) {
+      const id=cache.bodyId, old=reuse?this.#bodyById.get(id):undefined;
+      let row=old&&sameBodyBuffers(old.cache,cache)?old:undefined;
+      if(!row||graphChanged){
+        const style=this.#native?.modelStyle(id);
+        const surface=style?this.#native!.material(style,true):this.#surface;
+        const wire=style?this.#native!.material(style,false):this.#wire;
+        surface.clippingPlanes=planes;wire.clippingPlanes=planes;
+        if(row){
+          row.surface.material=surface;row.wire.material=wire;
+        }else{
+          const item=buildKernelViewportResidentV2(cache,surface,wire);
+          if(!item)continue;
+          row={version:2,...item};this.group.add(item.root);
+        }
+        row.root.visible=!style?.hidden;
+      }
+      if(row!==old){
+        row.root.updateWorldMatrix(true,true);
+        this.#measureBody(id,row.surface);
+      }else{
+        const a=row.cache.placement,b=cache.placement;
+        const basisChanged=!sameBasis(a,b);
+        if(basisChanged||!samePosition(a.origin,b.origin)){
+          const {origin:o,x_axis:x,y_axis:y,normal:z}=b;
+          row.root.matrix.set(x.x,y.x,z.x,o.x,x.y,y.y,z.y,o.y,x.z,y.z,z.z,o.z,0,0,0,1);
+          row.root.updateWorldMatrix(true,true);
+          if(basisChanged)this.#measureBody(id,row.surface);
+        }
+      }
+      row.cache=cache; // ray ordinals must resolve through the current immutable frame
+      nextBodies.set(id,row);
     }
-    for(const cache of exactVisible?.curveCaches??[]) {
-      const geometry=new THREE.BufferGeometry().setAttribute("position",positions(cache.positions));
-      const style=this.#native?.modelStyle(cache.entityId),resting=style?this.#native!.material(style,false,true):this.#curve;
-      const wire=cache.representation==="line"
-        ? new THREE.LineSegments(geometry,resting)
-        : new THREE.Line(geometry,resting); // One connected chain; closure is explicit.
-      const {x,y,z}=cache.placement.origin; // The curve projector certifies identity basis.
-      wire.position.set(x,y,z);
-      if(style?.hidden)wire.visible=false;
-      this.group.add(wire);
-      const resident={cache,wire,resting,locked:!!style?.locked};
-      this.#curveWires.push(resident);
-      this.#curveById.set(cache.entityId,resident);
+    for(const [id,old] of this.#bodyById)if(nextBodies.get(id)!==old){
+      old.dispose();
+      if(!nextBodies.has(id))this.#bodyBounds.delete(id);
     }
-    this.group.updateWorldMatrix(true,true);
-    // Stage bounds with the immutable geometry, before the first select/drag.
-    for(const [id,{surface}] of this.#bodyById)this.#measureBody(id,surface);
+    this.#bodyById=nextBodies;
+
+    for(const cache of view?.curveCaches??[]) {
+      const id=cache.entityId, old=reuse?this.#curveById.get(id):undefined;
+      let row=old&&old.cache.representation===cache.representation&&sameRows(old.cache.positions,cache.positions)?old:undefined;
+      if(!row||graphChanged){
+        const style=this.#native?.modelStyle(id);
+        const resting=style?this.#native!.material(style,false,true):this.#curve;
+        resting.clippingPlanes=planes;
+        if(row){
+          row.resting=resting;
+          row.wire.material=resting;
+          row.locked=!!style?.locked;
+        }else{
+          const geometry=new THREE.BufferGeometry().setAttribute("position",positions(cache.positions));
+          const wire=cache.representation==="line"?new THREE.LineSegments(geometry,resting):new THREE.Line(geometry,resting);
+          row={cache,wire,resting,locked:!!style?.locked};this.group.add(wire);
+        }
+        row.wire.visible=!style?.hidden;
+      }
+      const origin=cache.placement.origin; // curve display axes are certified world-aligned
+      if(row!==old||!samePosition(row.cache.placement.origin,origin)){
+        row.wire.position.set(origin.x,origin.y,origin.z);
+        row.wire.updateWorldMatrix(true,false);
+      }
+      row.cache=cache;
+      nextCurves.set(id,row);
+    }
+    for(const [id,old] of this.#curveById)if(nextCurves.get(id)!==old){
+      old.wire.removeFromParent();old.wire.geometry.dispose();
+    }
+    this.#curveById=nextCurves;this.#curveWires=[...nextCurves.values()];
+    if(graphChanged&&planes?.length)this.#native?.setClipping(planes);
   }
 
   clip(planes:THREE.Plane[]) {
@@ -369,12 +468,20 @@ export class KernelReadDisplay {
 
   maskV2(view:KernelReadProjectionV2,bodyId:string) {
     if(this.#frameV2!==view)return;
-    const row=this.#residents.find(r=>r.version===2&&r.cache.bodyId===bodyId&&objectVisible(r.surface));
-    if(!row)return;
+    const row=this.#bodyById.get(bodyId);
+    if(!row||!objectVisible(row.surface))return;
     const {surface,wire}=row, surfaceVisible=surface.visible, wireVisible=wire.visible;
+    const restore=()=>{
+      if(!this.#activeMaskRestores.delete(restore))return;
+      surface.visible=surfaceVisible;wire.visible=wireVisible;
+    };
     return {
-      hide(){surface.visible=false;wire.visible=false;},
-      restore(){surface.visible=surfaceVisible;wire.visible=wireVisible;},
+      hide:()=>{
+        if(this.#frameV2!==view)return;
+        this.#activeMaskRestores.add(restore);
+        surface.visible=false;wire.visible=false;
+      },
+      restore,
     };
   }
 
@@ -461,20 +568,6 @@ export class KernelReadDisplay {
     wire.name="exact-corner-preview";
     this.group.add(wire);
     this.#cornerWire=wire; // not in the resident hit or selection sets
-  }
-
-  #clear() {
-    this.setCornerPreview();
-    this.setExactSelectionV2(undefined);
-    for(const resident of this.#residents)resident.dispose();
-    this.#residents=[];
-    this.#bodyById.clear();this.#bodyBounds.clear();this.#curveById.clear();this.#highlightedCurves.clear();
-    for(const {wire} of this.#curveWires) {
-      this.group.remove(wire);
-      wire.geometry.dispose();
-    }
-    this.#curveWires=[];
-    this.#native?.dispose();this.#native=undefined;
   }
 
   dispose() {
