@@ -32,6 +32,12 @@
   --cyan: #5eead4;
   --mono: "JetBrains Mono", "Cascadia Code", Consolas, "SFMono-Regular", monospace;
   --sans: "Inter", "Segoe UI Variable", "Segoe UI", system-ui, -apple-system, "Helvetica Neue", Arial, sans-serif;
+  /* Shared typography scale (overridden with zoom normalization in Rhino 9 mode) */
+  --ui-fs-title: 13px;
+  --ui-fs-tab: 12.5px;
+  --ui-fs-body: 12px;
+  --ui-fs-meta: 11px;
+  --ui-fs-micro: 10px;
   --glass: rgba(24, 27, 33, 0.72);
   --glass-strong: rgba(29, 33, 41, 0.86);
   --ring: inset 0 0 0 1px rgba(255, 255, 255, 0.08);

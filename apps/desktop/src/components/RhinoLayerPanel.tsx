@@ -70,7 +70,7 @@ const ROOT_STYLE: CSSProperties = {
   background: "#151a22",
   color: "#d7dee8",
   fontFamily: '"Segoe UI", system-ui, -apple-system, sans-serif',
-  fontSize: 11,
+  fontSize: "var(--ui-fs-body, 11px)",
   fontVariantNumeric: "tabular-nums",
   userSelect: "none",
 };
@@ -134,9 +134,9 @@ export function RhinoLayerPanel({
   // Header and rows must reserve the same optional LayIso slot.
   const layerGrid: CSSProperties = {
     display: "grid",
-    gridTemplateColumns: `14px minmax(0, 1fr) 34px repeat(${onIsolateLayer ? 3 : 2}, 18px) 22px 26px`,
+    gridTemplateColumns: `12px minmax(56px, 1fr) 20px repeat(${onIsolateLayer ? 3 : 2}, 15px) 20px 20px`,
     alignItems: "center",
-    gap: onIsolateLayer ? 2 : 4,
+    gap: 2,
   };
   const [query, setQuery] = useState("");
   const [creating, setCreating] = useState(false);
@@ -299,7 +299,7 @@ export function RhinoLayerPanel({
               borderRadius: 3,
               background: "#0b0f16",
               color: "#e6edf5",
-              fontSize: 11,
+              fontSize: "var(--ui-fs-body, 11px)",
               outline: "none",
             }}
           />
@@ -352,7 +352,7 @@ export function RhinoLayerPanel({
             border: "none",
             background: "transparent",
             color: "#e6edf5",
-            fontSize: 11,
+            fontSize: "var(--ui-fs-body, 11px)",
             outline: "none",
           }}
         />
@@ -389,10 +389,10 @@ export function RhinoLayerPanel({
         aria-hidden="true"
         style={{
           ...layerGrid,
-          padding: "3px 8px",
+          padding: "2px 5px",
           borderBottom: "1px solid #232b36",
           color: "#7d8b9d",
-          fontSize: 9.5,
+          fontSize: "var(--ui-fs-meta, 10px)",
           fontWeight: 600,
           letterSpacing: 0.3,
           flex: "none",
@@ -406,7 +406,7 @@ export function RhinoLayerPanel({
         <span style={{ overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>
           {zh ? "图层" : "Layer"}
         </span>
-        <span style={{ textAlign: "center" }}>{zh ? "对象" : "Count"}</span>
+        <span style={{ textAlign: "center", whiteSpace: "nowrap" }}>{zh ? "对象" : "Count"}</span>
         <span style={{ display: "flex", justifyContent: "center", alignItems: "center" }}>
           <RhinoLayerRowIcon kind="bulb" active size={12} />
         </span>
@@ -418,8 +418,8 @@ export function RhinoLayerPanel({
         <span style={{ display: "flex", justifyContent: "center", alignItems: "center" }}>
           <RhinoLayerRowIcon kind="lock" active size={12} />
         </span>
-        <span style={{ textAlign: "center" }}>{zh ? "颜色" : "Color"}</span>
-        <span style={{ textAlign: "center" }}>{zh ? "材质" : "Material"}</span>
+        <span style={{ textAlign: "center", whiteSpace: "nowrap" }}>{zh ? "颜色" : "Color"}</span>
+        <span style={{ textAlign: "center", whiteSpace: "nowrap" }}>{zh ? "材质" : "Material"}</span>
       </div>
 
       {/* ── Dense layer table ──────────────────────────────────────── */}
@@ -466,7 +466,7 @@ export function RhinoLayerPanel({
               style={{
                 ...layerGrid,
                 minHeight: 24,
-                padding: "2px 8px",
+                padding: "2px 5px",
                 background: selected === layer.name ? "#24304a" : "#1b212b",
                 borderBottom: "1px solid #202834",
                 boxSizing: "border-box",
@@ -517,24 +517,13 @@ export function RhinoLayerPanel({
                   borderRadius: 3,
                   background: "transparent",
                   color: layer.visible ? "#e6edf5" : "#77859a",
-                  fontSize: 11,
+                  fontSize: "var(--ui-fs-body, 11px)",
                   fontWeight: isActive ? 700 : 500,
                   textAlign: "left",
                   cursor: "pointer",
                   overflow: "hidden",
                 }}
               >
-                <span
-                  aria-hidden="true"
-                  style={{
-                    width: 8,
-                    height: 8,
-                    borderRadius: 2,
-                    background: hex,
-                    border: "1px solid rgba(255,255,255,0.25)",
-                    flex: "none",
-                  }}
-                />
                 <span
                   style={{
                     overflow: "hidden",
@@ -566,7 +555,7 @@ export function RhinoLayerPanel({
                   borderRadius: 999,
                   background: count > 0 ? "#0f141c" : "transparent",
                   color: count > 0 ? "#c7d2e0" : "#556274",
-                  fontSize: 10,
+                  fontSize: "var(--ui-fs-meta, 10px)",
                   fontVariantNumeric: "tabular-nums",
                   lineHeight: 1,
                   cursor: selectable ? "pointer" : "default",
@@ -588,7 +577,7 @@ export function RhinoLayerPanel({
                   display: "inline-flex",
                   alignItems: "center",
                   justifyContent: "center",
-                  width: 22,
+                  width: 15,
                   height: 20,
                   padding: 0,
                   border: "none",
@@ -615,7 +604,7 @@ export function RhinoLayerPanel({
                     display: "inline-flex",
                     alignItems: "center",
                     justifyContent: "center",
-                    width: 22,
+                    width: 15,
                     height: 20,
                     padding: 0,
                     border: "none",
@@ -642,7 +631,7 @@ export function RhinoLayerPanel({
                   display: "inline-flex",
                   alignItems: "center",
                   justifyContent: "center",
-                  width: 22,
+                  width: 15,
                   height: 20,
                   padding: 0,
                   border: "none",
@@ -665,8 +654,8 @@ export function RhinoLayerPanel({
                 aria-label={`${zh ? "图层颜色" : "Layer color"} ${layer.name}: ${hex}`}
                 onChange={(e) => onChangeColor(layer.name, e.target.value)}
                 style={{
-                  width: 14,
-                  height: 14,
+                  width: 13,
+                  height: 13,
                   padding: 0,
                   border: "1px solid rgba(255,255,255,0.28)",
                   borderRadius: 3,
@@ -753,7 +742,7 @@ export function RhinoLayerPanel({
           borderTop: "1px solid #232b36",
           background: "#1a2029",
           color: "#7d8b9d",
-          fontSize: 10,
+          fontSize: "var(--ui-fs-meta, 10px)",
           fontVariantNumeric: "tabular-nums",
           whiteSpace: "nowrap",
           overflow: "hidden",

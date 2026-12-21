@@ -4,18 +4,18 @@
   z-index: 5000;
   visibility: hidden;
   width: max-content;
-  max-width: min(340px, calc(100vw - 16px));
+  max-width: min(320px, calc(100vw - 16px));
   max-height: calc(100vh - 16px);
   overflow: auto;
   box-sizing: border-box;
   margin: 0;
-  padding: 5px 8px;
+  padding: 4px 8px;
   color: var(--text-0, #f2f5fa);
-  background: var(--bg-2, #212832);
-  border: 1px solid var(--line-strong, #566577);
-  border-radius: 5px;
-  box-shadow: 0 4px 18px #0006;
-  font: 12px/1.45 system-ui, sans-serif;
+  background: #22252b;
+  border: 1px solid #484d59;
+  border-radius: 4px;
+  box-shadow: 0 6px 20px #0007;
+  font: 500 12px/1.4 system-ui, "Microsoft YaHei", sans-serif;
   white-space: normal;
 }
 
@@ -24,7 +24,7 @@
   padding: 8px 10px;
 }
 
-.rhino-command-tooltip__title { display: block; overflow-wrap: anywhere; }
+.rhino-command-tooltip__title { display: block; font-size: 12px; font-weight: 600; overflow-wrap: anywhere; }
 .rhino-command-tooltip__copy,
 .rhino-command-tooltip__meta { display: grid; gap: 4px; margin: 6px 0 0; }
 .rhino-command-tooltip__copy > div,

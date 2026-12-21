@@ -107,7 +107,7 @@ export interface ArchInspectorProps {
 const S = {
   root: {
     display: "flex", flexDirection: "column", gap: "10px", overflowY: "auto",
-    padding: "10px", color: "#d7dee8", fontSize: "13px",
+    padding: "10px", color: "#d7dee8", fontSize: "var(--ui-fs-body, 12px)",
     fontFamily: "'Segoe UI', Inter, system-ui, sans-serif",
   } as CSSProperties,
   bimBar: {

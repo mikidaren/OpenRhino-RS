@@ -64,7 +64,7 @@ import {
   Zap,
   ZoomIn,
 } from "lucide-react";
-import { cadTool } from "../components/CadIcon";
+import { cadTool, type CadGlyph } from "../components/CadIcon";
 import type { LucideIcon } from "lucide-react";
 import type { AppLanguage } from "../i18n/index";
 import type { DisplayMode } from "../types/blueprint";
@@ -211,8 +211,92 @@ const cad = {
   Osnap: cadTool("osnapMagnet"),
 };
 
+/**
+ * Every command on all 15 ribbon tabs resolves to a bespoke multi-tone
+ * CadIcon glyph here, so no ribbon button ever falls back to a monochrome
+ * Lucide line icon. Sidebar-only commands keep their existing routing.
+ */
+const RIBBON_COMMAND_GLYPHS: Record<string, CadGlyph> = {
+  // Standard
+  Box: "box", Cylinder: "cylinderSolid", Sphere: "sphereSolid", Cone: "coneSolid", Torus: "torusSolid", Plane: "plane",
+  Line: "line", Polyline: "polyline", Circle: "circleTool", Arc: "arc", Rectangle: "rectangle", Polygon: "polygonTool",
+  SelAll: "select", SelNone: "selNone", SelLast: "selLast", Invert: "selInvert",
+  Undo: "undo", Redo: "redo", Delete: "deleteTrash", Join: "joinTool",
+  What: "infoWhat", Distance: "measureRuler", BoundingBox: "bboxTool", Volume: "volumeTool", Area: "areaTool", Help: "helpBadge",
+  Options: "optionsGear", ViewCaptureToFile: "cameraRender", Import: "importFile", ExportSTEP: "exportFile", TomoAI: "tomoAi",
+  // CPlane
+  CPlane: "cplaneAxis", NamedCPlane: "cplaneNamed", AutoAlignCPlane: "cplaneAxis",
+  // SetView
+  Top: "viewTop", Front: "viewFront", Right: "viewRight", Perspective: "viewPersp",
+  NamedView: "namedViewTool", Turntable: "turntableTool", ZoomExtents: "zoomExtents", ZoomSelected: "zoomSelected",
+  // Selection
+  SelCrv: "selCrv", SelSrf: "selSrf", SelMesh: "selMesh", SelSubD: "selSubd", SelGroup: "selGroup", SelBlockInstance: "selBlock",
+  // Viewport layout
+  "4View": "fourView", Layout: "layoutSheet", Detail: "detailView",
+  // Visibility
+  Hide: "hideEye", Show: "showEye", ShowSelected: "showEye", Lock: "lockPad", Unlock: "unlockPad", Isolate: "isolateTool", Unisolate: "showEye",
+  // Curve
+  InterpCrv: "interpCurve", Helix: "helixCrv", Ellipse: "ellipseCrv", Spiral: "spiralCrv", Parabola: "parabolaCrv", Catenary: "catenaryCrv",
+  BlendCrv: "blendCrv", Rebuild: "rebuildTool", Elmo: "elmoTool", InflateCrv: "inflateCrv", StretchCrv: "stretchCrv",
+  Offset: "offsetCurve", Fillet: "filletCrv", Chamfer: "chamferCrv", Extend: "extendCrv", Divide: "divideCrv",
+  Project: "projectCrv", Pull: "pullCrv", DupEdge: "dupEdge", DupBorder: "dupBorder",
+  ExtrudeCrv: "extrude", Pipe: "pipeSolid", Revolve: "revolveSrf", Loft: "loftSrf",
+  // Surface
+  SrfPt: "surfacePoints", SrfPtGrid: "surfaceGrid", PlanarSrf: "planarFace", ExtrudeSrf: "extrudeFace",
+  DevLoft: "loftSrf", Sweep1: "sweepSrf", Sweep2: "sweepSrf", NetworkSrf: "networkSrf", Patch: "patchSrf",
+  MatchSrf: "matchSrf", FitSrf: "fitSrf", FlattenSrf: "flattenSrf", MergeSrf: "mergeSrf", SoftTransformSrf: "softTransform",
+  OffsetSrf: "offsetSurface", FilletSrf: "filletSrf", BlendSrf: "blendSrf", UnrollSrf: "unrollSrf", CreateSolid: "createSolid", Cap: "cap",
+  FilletEdge: "filletEdge", ChamferEdge: "chamferEdge", BlendEdge: "blendEdge", Shell: "shellSolid", GlobalEdgeContinuity: "edgeContinuity",
+  // Solid
+  Ellipsoid: "ellipsoidSolid", Pyramid: "pyramidSolid", Tube: "pipeSolid", PushPull: "pushPull", Inset: "insetFace",
+  WireCut: "wireCut", MergeAllCoplanarFaces: "mergeCoplanar",
+  BooleanUnion: "booleanUnion", BooleanDifference: "booleanDiff", BooleanIntersection: "booleanInter", BooleanSplit: "booleanSplit",
+  // SubD
+  SubDBox: "subdBox", SubDSphere: "subdSphere", SubDCylinder: "subdCylinder", SubDTorus: "subdTorus", SubDPlane: "subdPlane",
+  SubDCone: "subdCone", NurbsSphere: "sphereSolid", NurbsTorus: "torusSolid",
+  SubDExtrude: "subdExtrude", SubDInset: "subdInset", SubDBevel: "subdBevel", SubDReflect: "subdReflect", SubDTab: "subdTab",
+  ToNURBS: "toNurbs", ToSubD: "subdBox", ToMesh: "meshGrid", PointsOn: "pointsOn", PointsOff: "pointsOff",
+  FillSubD: "fillSubd", SubDCrease: "subdCrease", InsertEdge: "insertEdge", Knife: "knifeTool", Bridge: "bridgeTool",
+  // Mesh
+  MeshBox: "meshBox", MeshSphere: "meshSphere", MeshCylinder: "meshCylinder", MeshCone: "meshCone", MeshTorus: "meshTorus",
+  MeshPlane: "meshPlane", MeshFromPoints: "meshFromPts", QuadRemesh: "meshGrid", ShrinkWrap: "shrinkWrap", ExtrudeMesh: "extrudeMesh",
+  MeshRepair: "meshRepair", FillMeshHoles: "fillHoles", ReduceMesh: "reduceMesh", Weld: "weldTool", Unweld: "unweldTool", MergeFaces: "mergeFaces",
+  ExportOBJ: "exportFile", ExportSTL: "exportFile", ExportPLY: "exportFile",
+  // Transform
+  Move: "move", Copy: "copyTool", Rotate: "rotate", Rotate3D: "rotate3dTool", Scale: "scale",
+  Scale1D: "scale1dTool", Scale2D: "scale2dTool", ScaleNU: "scaleNuTool", Mirror: "mirrorTool",
+  Orient: "orientTool", Align: "alignTool", Distribute: "distributeTool", SetPt: "setPtTool",
+  Twist: "twistTool", Bend: "bendTool", Taper: "taperTool", Stretch: "stretchTool", FlowAlongSrf: "flowSrfTool",
+  Array: "arrayGrid", ArrayLinear: "arrayLinear", ArrayPolar: "arrayPolar", ArrayCrv: "arrayCrvTool",
+  Trim: "trimTool", Split: "split", Group: "groupTool", Ungroup: "groupTool", Block: "blockTool", Insert: "blockTool",
+  // Drafting
+  Dim: "dimLinear", DimAligned: "dimAligned", DimRotated: "dimLinear", DimAngle: "dimAngle", DimRadius: "dimRadius",
+  DimDiameter: "dimDiameter", DimOrdinate: "dimLinear", DimCurveLength: "dimAligned",
+  Leader: "leaderTool", Text: "textTool", Dot: "dotTool", Hatch: "hatchTool", HatchScale: "hatchTool",
+  Centermark: "centermarkTool", RevCloud: "revCloud",
+  Make2D: "make2dTool", Contour: "contourTool", Section: "sectionTool", Silhouette: "silhouetteTool",
+  ClippingSections: "clippingSection", ClippingDrawings: "clippingDrawing",
+  ExtractClippingSections: "clippingCurves", ExtractClippingSlices: "clippingSlices",
+  LayoutProperties: "layoutSheet", PrintPreview: "printPreview", ClearAnnotations: "clearAnnot",
+  // Render
+  PointLight: "pointLight", Spotlight: "spotLight", DirectionalLight: "dirLight", LinearLight: "linearLight",
+  RectangularLight: "rectLight", Lights: "pointLight", Sun: "sunTool",
+  SetMaterial: "setMaterial", ApplyBoxMapping: "uvMapping", ApplyPlanarMapping: "uvMapping",
+  ApplyCylindricalMapping: "uvMapping", ApplySphericalMapping: "uvMapping", ApplySurfaceMapping: "uvMapping",
+  ClearMapping: "uvMapping", BatchRenderNamedViews: "batchRender",
+  // Display
+  Shaded: "shaded", Wireframe: "wireframe", Ghosted: "ghosted", XRay: "xray", Rendered: "rendered",
+  Arctic: "arctic", Technical: "technical", Pen: "pen", Concept: "concept", Artistic: "artistic", Monochrome: "monochrome",
+  Grid: "gridToggle", Ortho: "orthoToggle", Osnap: "osnapMagnet", Gumball: "gumball",
+};
+const ribbonCommandIcons: Record<string, LucideIcon> = Object.fromEntries(
+  Object.entries(RIBBON_COMMAND_GLYPHS).map(([command, glyph]) => [command, cadTool(glyph)]),
+);
+
 /** Pure command-name → icon lookup used by ribbon buttons and flyout items. */
 export function iconForCommand(name: string): LucideIcon {
+  const ribbonIcon = ribbonCommandIcons[name];
+  if (ribbonIcon) return ribbonIcon;
   switch (name) {
     case "New":
       return cad.New;

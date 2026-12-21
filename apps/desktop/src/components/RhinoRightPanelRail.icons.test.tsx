@@ -27,27 +27,40 @@ describe("RhinoPanelIcon", () => {
 });
 
 describe("RhinoRightPanelRail icons", () => {
+  const wiredPanels = [
+    "Properties", "Layers", "Materials", "Sun", "LayerStateManager", "BlueprintParameters", "Help",
+  ] as const;
+  const enabledPanels = Object.fromEntries(wiredPanels.map(id => [id, () => {}])) as
+    Record<(typeof wiredPanels)[number], () => void>;
   const renderRail = () => renderToStaticMarkup(
-    <RhinoRightPanelRail language="zh-CN" enabledPanels={{ Properties: () => {}, Layers: () => {}, Help: () => {} }} />,
+    <RhinoRightPanelRail language="zh-CN" enabledPanels={enabledPanels} />,
   );
+  const microLabel = (html: string, id: string) =>
+    railButtonMarkup(html, id).match(/<span[^>]*>([^<]*)<\/span>/)?.[1];
 
-  it("renders RhinoPanelIcon directly inside each default rail button with only the micro-label span", () => {
+  it("renders all seven wired panels with RhinoPanelIcon directly inside each rail button and one micro-label span", () => {
     const html = renderRail();
-    expect((html.match(/data-panel="/g) ?? []).length).toBe(3);
-    for (const id of ["Properties", "Layers", "Help"]) {
+    expect((html.match(/data-panel="/g) ?? []).length).toBe(wiredPanels.length);
+    const icons = new Set<string>();
+    for (const id of wiredPanels) {
       const inner = railButtonMarkup(html, id);
-      expect(inner).toContain(`data-rhino-panel-icon="${id}"`);
+      const icon = inner.match(/data-rhino-panel-icon="([^"]+)"/)?.[1];
+      expect(icon).toBe(id);
+      icons.add(icon!);
       expect((inner.match(/<span/g) ?? []).length).toBe(1);
       // The icon is a direct child of <button>: never wrapped in a <span>.
       expect(inner.trimStart()).toMatch(/^<svg[^>]*data-rhino-panel-icon=/);
       expect(inner).not.toMatch(/<span[^>]*>\s*<svg/);
       expect(inner).toContain('aria-hidden="true"');
     }
+    expect(icons.size).toBe(wiredPanels.length);
   });
 
-  it("keeps the Chinese micro-label inside the single span of the Layers button", () => {
-    const inner = railButtonMarkup(renderRail(), "Layers");
-    const label = inner.match(/<span[^>]*>([^<]*)<\/span>/);
-    expect(label?.[1]).toBe("图层");
+  it("uses clean two-character Chinese micro-labels", () => {
+    const html = renderRail();
+    for (const id of wiredPanels) expect([...(microLabel(html, id) ?? "")]).toHaveLength(2);
+    expect(microLabel(html, "Layers")).toBe("图层");
+    expect(microLabel(html, "LayerStateManager")).toBe("状态");
+    expect(microLabel(html, "BlueprintParameters")).toBe("蓝图");
   });
 });

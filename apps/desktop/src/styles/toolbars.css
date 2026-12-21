@@ -1070,3 +1070,47 @@
   margin-inline: 4px; font-size: 10px; white-space: nowrap;
 }
 .viewport-profile-switch select { font: inherit; color: inherit; background: var(--bg-1); border-color: var(--line); }
+
+/* Unified Rhino 9 Design System overrides: text-only 15-tab strip (zero clipping),
+   icon-only 32×32 ribbon slots (zero truncated micro-text), normalized action buttons. */
+.app:not(.app--sketchup-chrome) .viewport-profile-row {
+  align-items: center;
+  gap: calc(2px / 1.35);
+  padding-right: calc(6px / 1.35);
+}
+.app:not(.app--sketchup-chrome) .viewport-profile-row > [role="tablist"] {
+  flex: 0 1 auto;
+  gap: 1px;
+  padding: 0 calc(4px / 1.35);
+}
+.app:not(.app--sketchup-chrome) .rhino-ribbon-tab {
+  padding: 0 calc(6.5px / 1.35) !important;
+  font-size: var(--ui-fs-tab) !important;
+  border-radius: 3px 3px 0 0;
+}
+.app:not(.app--sketchup-chrome) .rhino-ribbon-tab__icon { display: none; }
+.app:not(.app--sketchup-chrome) .rhino-ribbon-btn,
+.app:not(.app--sketchup-chrome) .rhino-seg__btn,
+.app:not(.app--sketchup-chrome) .rhino-gumball-toggle {
+  font-size: var(--ui-fs-body) !important;
+  height: calc(24px / 1.35);
+  padding: 0 calc(7px / 1.35) !important;
+  line-height: 1;
+  gap: calc(4px / 1.35);
+}
+.app:not(.app--sketchup-chrome) .rhino-ribbon-btn > svg,
+.app:not(.app--sketchup-chrome) .rhino-seg__btn > svg,
+.app:not(.app--sketchup-chrome) .rhino-gumball-toggle > svg {
+  width: calc(15px / 1.35);
+  height: calc(15px / 1.35);
+  flex: none;
+}
+.app:not(.app--sketchup-chrome) .rhino-ribbon-command__label { display: none; }
+.app:not(.app--sketchup-chrome) .rhino-ribbon-command__icon {
+  display: grid;
+  place-items: center;
+}
+.app:not(.app--sketchup-chrome) .rhino-ribbon-command__icon > svg {
+  width: calc(22px / 1.35);
+  height: calc(22px / 1.35);
+}

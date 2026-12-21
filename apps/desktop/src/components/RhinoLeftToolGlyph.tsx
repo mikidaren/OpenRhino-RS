@@ -98,9 +98,9 @@ function glyphFamilyForGroup(group: string): GlyphFamily {
   return "curve";
 }
 
-/** Decorative Rhino 9 multi-tone CAD diagrams sized boldly (27×27 inside 34×34
- *  slots) with solid family shading matching the approved v3 mockup. Preserves
- *  the exact <path> list from leftToolbarGlyphGeometry for Chromium proofs. */
+/** Decorative Rhino 9 multi-tone CAD diagrams (24×24 inside 34×34 slots)
+ *  with solid family shading and crisp separated 3D creases matching v3.
+ *  Preserves the exact <path> sequence from leftToolbarGlyphGeometry. */
 export function RhinoLeftToolGlyph({
   group,
   item,
@@ -117,9 +117,9 @@ export function RhinoLeftToolGlyph({
   return (
     <svg
       xmlns="http://www.w3.org/2000/svg"
-      viewBox="1 1 22 22"
-      width="27"
-      height="27"
+      viewBox="0.8 0.8 22.4 22.4"
+      width="24"
+      height="24"
       aria-hidden="true"
       focusable="false"
       data-rhino-tool-glyph
@@ -127,14 +127,17 @@ export function RhinoLeftToolGlyph({
     >
       {strokes.map(({ d, tone, dash, fill }, i) => {
         const isClosedModel = Boolean(palette.solidFill && tone === "model" && !fill && /[Zz]/.test(d));
+        const isCreaseLine = Boolean(hasSolidSibling && tone === "model" && !isClosedModel && !fill);
         const hasInternalEdges = isClosedModel && /Z\s*M/i.test(d);
         const strokeColor = isClosedModel
           ? (hasInternalEdges ? palette.creaseStroke : palette.rimStroke)
-          : fill && palette.pickHalo
-            ? palette.pickHalo
-            : family === "subd" && tone === "guide" && hasSolidSibling
-              ? "#115555"
-              : palette[tone];
+          : isCreaseLine
+            ? palette.creaseStroke
+            : fill && palette.pickHalo
+              ? palette.pickHalo
+              : family === "subd" && tone === "guide" && hasSolidSibling
+                ? "#115555"
+                : palette[tone];
         const fillColor = fill
           ? palette[tone]
           : isClosedModel && palette.solidFill
@@ -143,10 +146,12 @@ export function RhinoLeftToolGlyph({
         const strokeWidth = fill
           ? (palette.pickHalo ? 0.7 : 0.5)
           : isClosedModel
-            ? (hasInternalEdges ? 1.35 : 1.25)
-            : tone === "guide"
-              ? 1.25
-              : 1.95;
+            ? 1.25
+            : isCreaseLine
+              ? 1.35
+              : tone === "guide"
+                ? 1.25
+                : 1.9;
         return (
           <path
             key={i}

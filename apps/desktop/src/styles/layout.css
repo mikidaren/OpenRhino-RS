@@ -669,14 +669,19 @@ body.split-dragging { user-select: none; }
    convert them to CSS zoom-independent base values exactly once. Neither
    the viewport shell nor its canvas is zoomed. */
 .app:not(.app--sketchup-chrome) {
+  --ui-fs-title: calc(13px / 1.35);
+  --ui-fs-tab: calc(12.5px / 1.35);
+  --ui-fs-body: calc(12px / 1.35);
+  --ui-fs-meta: calc(11px / 1.35);
+  --ui-fs-micro: calc(10px / 1.35);
   --rhino9-menu-height: calc(30px / 1.35);
-  --rhino9-menu-font: calc(13px / 1.35);
+  --rhino9-menu-font: var(--ui-fs-title);
   --rhino9-command-height: calc(54px / 1.35);
   --rhino9-command-row: calc(25px / 1.35);
   --rhino9-command-history: calc(28px / 1.35);
   --rhino9-command-history-pad: calc(1px / 1.35);
   --rhino9-tab-height: calc(30px / 1.35);
-  --rhino9-tab-font: calc(12.5px / 1.35);
+  --rhino9-tab-font: var(--ui-fs-tab);
   --rhino9-tool-row: calc(40px / 1.35);
   --rhino9-slot: calc(32px / 1.35);
   --rhino9-left-width: calc(76px / 1.35);
@@ -684,7 +689,7 @@ body.split-dragging { user-select: none; }
   --rhino9-right-width: calc(280px / 1.35);
   --rhino9-right-rail: calc(48px / 1.35);
   --rhino9-status-row: calc(26px / 1.35);
-  --rhino9-status-font: calc(12px / 1.35);
+  --rhino9-status-font: var(--ui-fs-body);
 }
 
 .app:not(.app--sketchup-chrome) > .rhino-menu-bar {
@@ -736,6 +741,31 @@ body.split-dragging { user-select: none; }
 
 .app:not(.app--sketchup-chrome) .command-bar__row :is(.command-bar__repeat,.command-bar__icon-btn) {
   height: calc(23px / 1.35);
+}
+
+.app:not(.app--sketchup-chrome) .right-dock > div:first-child {
+  height: calc(32px / 1.35);
+  min-height: calc(32px / 1.35);
+  align-items: center;
+  background: #2c2e33;
+}
+.app:not(.app--sketchup-chrome) .right-dock > div:first-child > strong {
+  font-size: var(--ui-fs-title) !important;
+  font-weight: 600;
+  line-height: 1.2;
+  padding: 0 calc(10px / 1.35) !important;
+  color: #eef1f5;
+}
+.app:not(.app--sketchup-chrome) .right-dock > div:first-child > button {
+  width: calc(28px / 1.35) !important;
+  height: 100%;
+}
+.app:not(.app--sketchup-chrome) .right-dock .tomo-dock-scroll {
+  padding: calc(6px / 1.35) calc(8px / 1.35) calc(20px / 1.35) !important;
+}
+.app:not(.app--sketchup-chrome) .right-dock .tomo-dock-scroll:has([aria-label="图层管理器"]),
+.app:not(.app--sketchup-chrome) .right-dock .tomo-dock-scroll:has([aria-label="Layer Manager"]) {
+  padding: 0 !important;
 }
 
 .app:not(.app--sketchup-chrome) > .rhino-status-bar :is(.rhino-status-tab,.rhino-status-bar__cplane-label,.rhino-status-bar__units,.rhino-coord-box__value,.rhino-layer-pill,.rhino-aid-toggle,.rhino-status-bar__osnap-label) {

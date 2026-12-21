@@ -14,13 +14,16 @@ const arc="M4 17a8 8 0 0 1 16 0";
 const smooth="M3 18C8 18 7 5 12 5s4 10 9 10";
 const plate="M3 15l6-9h12l-6 9Z";
 const curveSheet="M3 16q3-5 4-11 8 6 15 2l-5 12Q8 19 3 16Z";
-const cube="M3 7l9-4 9 4v10l-9 4-9-4Z M3 7l9 4 9-4M12 11v10";
+const cube="M3 7l9-4 9 4v10l-9 4-9-4Z";
+const cubeCrease="M3 7l9 4 9-4M12 11v10";
 const cylinder="M5 7a7 3 0 1 0 14 0 7 3 0 1 0-14 0M5 7v10a7 3 0 0 0 14 0V7";
 const cone="M5 17L12 3l7 14a7 3 0 1 1-14 0Z";
 const torus="M22 12a10 7 0 1 1-20 0 10 7 0 1 1 20 0Z M16 12a4 2 0 1 1-8 0 4 2 0 1 1 8 0Z";
 const twoCurves="M2 19Q5 12 9 12M15 12q4 0 7-7";
 const twoSheets="M2 15l4-9h5l-4 9Z M13 16l4-9h5l-4 9Z";
-const booleanBodies="M2 17v-8l7-3 7 3v8l-7 3Z M8 13V5l7-3 7 3v8l-7 3Z";
+const booleanBodies="M2 17v-8l7-3 7 3v8l-7 3Z";
+const booleanBodiesTop="M8 13V5l7-3 7 3v8l-7 3Z";
+const booleanBodiesCrease="M2 9l7 3 7-3M9 12v8M8 5l7 3 7-3M15 8v8";
 export const glyphs = {
   // Curve creation
   line:[stroke("M4 19L20 5"),points([4,19],[20,5])],
@@ -109,24 +112,24 @@ export const glyphs = {
   sheet:[stroke(curveSheet)],
   twinSheet:[stroke(twoSheets)],
   gridSheet:[stroke(curveSheet),guide("M5 12q9 6 15-1m-10 6 4-9m0 10 4-10")],
-  box:[stroke(cube)],
+  box:[stroke(cube),stroke(cubeCrease)],
   cylinder:[stroke(cylinder)],
   sphere:[stroke("M21 12a9 9 0 1 1-18 0 9 9 0 1 1 18 0Z"),guide("M3 12c2 5 16 5 18 0")],
   ellipsoid:[stroke("M21 12a9 6 0 1 1-18 0 9 6 0 1 1 18 0Z"),guide("M3 12c2 3 16 3 18 0M12 6c-5 2-5 10 0 12")],
   paraboloid:[stroke("M4 17Q12 12 12 3q0 9 8 14a8 3 0 1 1-16 0Z")],
   cone:[stroke(cone)],
   frustum:[stroke("M8 7a4 2 0 1 0 8 0 4 2 0 1 0-8 0M8 7l-4 10a8 3 0 1 0 16 0L16 7")],
-  pyramid:[stroke("M3 17L12 3l9 14-9 4Z M12 3v18")],
-  cutPyramid:[stroke("M3 17l4-10 5-2 5 2 4 10-9 4Z M7 7l5 2 5-2m-5 2v12")],
+  pyramid:[stroke("M3 17L12 3l9 14-9 4Z"),stroke("M12 3v18")],
+  cutPyramid:[stroke("M3 17l4-10 5-2 5 2 4 10-9 4Z"),stroke("M7 7l5 2 5-2m-5 2v12")],
   tube:[stroke(cylinder+"M16 7a4 1.5 0 1 0-8 0 4 1.5 0 1 0 8 0Z")],
   torus:[stroke(torus)],
   pipeFlat:[stroke("M4 16l13-11q7 1 3 6L7 22q-6-1-3-6ZM17 5q4 2 3 6")],
   pipeRound:[stroke("M4 16L16 5c5-5 10 2 4 6L8 22c-5 3-9-2-4-6Z"),guide("M4 16q5 0 4 6")],
-  thinSolid:[stroke("M3 12l7-7 11 2-6 8Z M3 12v4l12 3 6-8V7m-6 8v4")],
-  cutout:[stroke(cube),cut("M14 14l4-2v4l-4 2Z")],
-  solids:[stroke(booleanBodies)],
-  mesh:[stroke("M3 16l4-10 14 2-3 11Z M5 11l14 3M10 6l-4 11m9-10-4 11m8-10-4 10")],
-  node:[stroke("M3 14l2-6 12-4 4 6-2 9-12 2Z M3 14l16 5m-2-15 2 15")],
+  thinSolid:[stroke("M3 12l7-7 11 2v4l-6 8-12-3Z"),stroke("M3 12l12 3 6-8M15 15v4")],
+  cutout:[stroke(cube),stroke(cubeCrease),cut("M14 14l4-2v4l-4 2Z")],
+  solids:[stroke(booleanBodies),stroke(booleanBodiesTop),stroke(booleanBodiesCrease)],
+  mesh:[stroke("M3 16l4-10 14 2-3 11Z"),stroke("M5 11l14 3M10 6l-4 11m9-10-4 11m8-10-4 10")],
+  node:[stroke("M3 14l2-6 12-4 4 6-2 9-12 2Z"),stroke("M3 14l16 5m-2-15 2 15")],
   sweep:[stroke("M4 19c2-9 8-7 13-12m-10 13c3-7 9-8 14-12M4 19l3 1M17 7l4 1"),guide("M4 19l4-4")],
   sectionProfiles:[stroke("M2 16q4-14 8 0m4 3q4-12 8 0"),guide("M2 16l12 3M6 9l12 4m-8 3 12 3")],
   profilePrism:[stroke("M4 14q6-8 11-3l5-5q-5-5-11 3l-5 5v5q6-8 11-3l5-5V6m-5 5v5")],
@@ -182,7 +185,7 @@ export const glyphs = {
   split:[cut("M12 3v17"),points([12,11])],
   subset:[change("M8 11q4-7 10-2"),points([8,11],[18,9])],
   cornersRound:[change("M7 17v-4q0-3 3-3h4q4 0 4-4")],
-  union:[change("M3 16q0-11 10-7 9-3 9 5t-10 7Q3 22 3 16Z")],
+  union:[change("M2 9l6-2.6V5l7-3 7 3v8l-6 2.6V17l-7 3-7-3Z")],
   difference:[cut("M12 5l3 3-3 3"),change("M5 17h10")],
   intersection:[change("M8 10l4-2 4 2v4l-4 2-4-2Z")],
   ribbon:[change("M2 19q8-12 20-10v4q-12-2-20 9Z")],

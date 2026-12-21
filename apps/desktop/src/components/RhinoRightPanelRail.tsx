@@ -13,6 +13,13 @@ const validIds = new Set<string>(entries.map(([id]) => id));
 const railOrder = [...new Set<RhinoRightPanelId>([...PANEL_RAIL_ORDER, ...entries.map(([id]) => id)])];
 type State = { compact: boolean; enabled: RhinoRightPanelId[] };
 const defaults = (): State => ({ compact: false, enabled: [...DEFAULT_RHINO_RIGHT_PANELS] });
+const MICRO_ZH: Partial<Record<RhinoRightPanelId, string>> = {
+  BoxEdit: "方块",
+  LayerStateManager: "状态",
+  BlueprintParameters: "蓝图",
+  QuantityTakeoff: "算量",
+  PluginExtensions: "插件",
+};
 
 function readPreferences(): State {
   try {
@@ -97,7 +104,7 @@ export function RhinoRightPanelRail({ language, enabledPanels, activePanel, onCl
         if (!open || !settings.enabled.includes(id)) return null;
         const entry = entries.find(item => item[0] === id)!;
         const label = entry[zh ? 1 : 2];
-        const micro = id === "BoxEdit" && zh ? "方块" : label.slice(0, 2);
+        const micro = zh ? (MICRO_ZH[id] ?? label.slice(0, 2)) : label.slice(0, 2);
         return <button type="button" key={id} data-panel={id} className={activePanel === id ? "is-active" : ""}
           aria-label={id === "Properties" ? (zh ? "打开属性" : "Open Properties") :
             id === "Layers" ? (zh ? "打开图层" : "Open Layers") : label} title={label}
