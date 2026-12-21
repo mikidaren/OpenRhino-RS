@@ -1,25 +1,47 @@
-import type {KernelRenderCacheV2} from "./kernelReadProjectionV2";
+import type {ExactBatchSelectionV2} from "./exactBatchTargetsV2";
+import type {KernelDisplayPlacementV2,KernelRenderCacheV2} from "./kernelReadProjectionV2";
 import type {TriMeshData} from "../types/blueprint";
 
-/** A detached viewport-only snapshot; never registered in the document. */
-export function exactTransformGhostV2(cache:KernelRenderCacheV2):TriMeshData {
-  const {origin,x_axis:x,y_axis:y,normal:z}=cache.placement;
-  type P=[number,number,number];
-  const world=(p:readonly number[],point:boolean):P=>
-    (["x","y","z"] as const).map(k=>(point?origin[k]:0)+x[k]*p[0]+y[k]*p[1]+z[k]*p[2]) as P;
-  return {id:"interactive-exact-source",name:"Exact preview",layer:"Preview",color:[94,234,212],
-    positions:cache.positions.map(p=>world(p,true)),normals:cache.normals.map(p=>world(p,false)),
-    indices:[...cache.indices],edges:cache.edges.map(p=>world(p,true))};
+type P=[number,number,number];
+function worldPoint({origin,x_axis:x,y_axis:y,normal:z}:KernelDisplayPlacementV2,p:readonly number[],point:boolean):P {
+  return (["x","y","z"] as const).map(k=>(point?origin[k]:0)+x[k]*p[0]+y[k]*p[1]+z[k]*p[2]) as P;
 }
 
+/** A detached viewport-only snapshot; triangles come only from body display
+ * caches, and curve samples remain line segments. It is never authored. */
+export function exactSelectionTransformGhostV2({bodies,curves}:Pick<ExactBatchSelectionV2,"bodies"|"curves">):TriMeshData {
+  const ghost:TriMeshData={id:"interactive-exact-source",name:"Exact preview",layer:"Preview",color:[94,234,212],
+    positions:[],normals:[],indices:[],edges:[]};
+  for(const cache of bodies){
+    const offset=ghost.positions.length;
+    for(const i of cache.indices)ghost.indices.push(i+offset);
+    for(const p of cache.positions)ghost.positions.push(worldPoint(cache.placement,p,true));
+    for(const p of cache.normals)ghost.normals.push(worldPoint(cache.placement,p,false));
+    for(const p of cache.edges)ghost.edges.push(worldPoint(cache.placement,p,true));
+  }
+  for(const cache of curves){
+    let previous: P | undefined;
+    for(const sample of cache.positions){
+      const point=worldPoint(cache.placement,sample,true);
+      if(previous)ghost.edges.push(previous,point);
+      previous=point;
+    }
+  }
+  return ghost;
+}
 
-export function transformGhostCenter(ghost:TriMeshData|undefined):[number,number,number]|undefined {
-  const points=ghost?.positions;
-  if(!points?.length)return;
+export function exactTransformGhostV2(cache:KernelRenderCacheV2):TriMeshData {
+  return exactSelectionTransformGhostV2({bodies:[cache],curves:[]});
+}
+
+export function transformGhostCenter(ghost:TriMeshData|undefined):P|undefined {
+  if(!ghost)return;
   const center=[0,1,2].map(i=>{
     let min=Infinity,max=-Infinity;
-    for(const p of points){min=Math.min(min,p[i]!);max=Math.max(max,p[i]!);}
+    for(const points of [ghost.positions,ghost.edges])for(const p of points){
+      min=Math.min(min,p[i]!);max=Math.max(max,p[i]!);
+    }
     return min/2+max/2;
-  }) as [number,number,number];
+  }) as P;
   return center.every(Number.isFinite)?center:undefined;
 }

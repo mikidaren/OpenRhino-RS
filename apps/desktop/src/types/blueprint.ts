@@ -444,7 +444,7 @@ export interface InteractiveSessionState {
   exactCurveConstruction?: import("../app/exactCurveConstructionV2").ExactCurveConstructionCaptureV2;
   /** Render-only cache for a leased native transform, never a commit target. */
   exactGhostMesh?: TriMeshData;
-  /** Revocable ownership of the native body-only transform selection step. */
+  /** Revocable ownership of the native whole-object transform selection step. */
   exactTransformPostSelect?: () => boolean;
   editDotId?: string;
   viewportPointFrame?: InteractiveViewportPointFrame;

@@ -24,7 +24,7 @@ export function applyGumballDeltaToOriginals(pivot: THREE.Object3D, snap: Gumbal
   const rotatedScale = snap.mode === "scale" && Math.abs(snap.startQuat.w) < 0.999999999;
   for (const orig of snap.originals) {
     preview.multiplyMatrices(delta, orig.matrix);
-    if (rotatedScale) {
+    if (rotatedScale || orig.matrixAutoUpdate===false) {
       orig.object.matrix.copy(preview);
       orig.object.matrixAutoUpdate = false;
       orig.object.matrixWorldNeedsUpdate = true;
@@ -160,7 +160,7 @@ export function buildGumballSnapshot(args: {
   pivot.updateMatrixWorld(true);
   const originals: GumballSnapshot["originals"] = [];
   function capture(object: THREE.Object3D) {
-    object.updateMatrix();
+    if(object.matrixAutoUpdate)object.updateMatrix();
     originals.push({ object, matrix: object.matrix.clone(), matrixAutoUpdate: object.matrixAutoUpdate });
   }
   for (const { object, displayEdge } of pickedMeshes) {

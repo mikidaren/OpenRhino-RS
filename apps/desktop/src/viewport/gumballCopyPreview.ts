@@ -16,7 +16,7 @@ export function createGumballCopyPreview() {
       object.matrixAutoUpdate=matrixAutoUpdate??true;object.matrixWorldNeedsUpdate=true;
     }
   }
-  function show(pivot:THREE.Object3D,snapshot:GumballSnapshot) {
+  function show(pivot:THREE.Object3D,snapshot:GumballSnapshot,ghostOnly=false) {
     if(owner!==snapshot) {
       clear();owner=snapshot;
       copies=snapshot.originals.flatMap(({object,matrix,matrixAutoUpdate})=>{
@@ -32,11 +32,12 @@ export function createGumballCopyPreview() {
           drawable.material=Array.isArray(drawable.material)?drawable.material.map(fade):fade(drawable.material);
           child.raycast=()=>{}; // Visual only, even when a scene consumer raycasts recursively.
         });
-        copy.name="Gumball copy preview";object.parent.add(copy);
-        return [{object:copy,matrix,matrixAutoUpdate}];
+        copy.name=ghostOnly?"Exact Gumball preview":"Gumball copy preview";object.parent.add(copy);
+        if(ghostOnly)copy.matrixAutoUpdate=false;
+        return [{object:copy,matrix,matrixAutoUpdate:ghostOnly?false:matrixAutoUpdate}];
       });
     }
-    restore(snapshot);
+    if(!ghostOnly)restore(snapshot);
     applyGumballDeltaToOriginals(pivot,{...snapshot,originals:copies});
   }
   return {show,clear,restore};

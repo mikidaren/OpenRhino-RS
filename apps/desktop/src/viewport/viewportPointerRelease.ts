@@ -1,5 +1,5 @@
 import { protectedObjectRay } from "./protectedObjectRay";
-import { pickKernelAt, publishMarqueeSelection } from "./viewportPickController";
+import { exactBatchPostSelectV2, pickKernelAt, publishMarqueeSelection } from "./viewportPickController";
 import { validAxisPreview } from "./sketchAxis";
 import { isCurrentViewportGesture } from "../rhino/interactionPreference";
 import { createWorkspaceGroupClickSeries } from "../rhino/workspaceInteractionDraft";
@@ -39,20 +39,21 @@ export function createPointerRelease(
     pickComponentEdges, computeMarqueeSelection, computeMarqueeCurveSelection, containerSize,
     exactUi, paneRectForPreset, referenceInputs, osnapSuspended, activeRhinoDirection,
   } = host;
-  const pickOwnedGeometry=(e:PointerEvent,down:DownInfo,intent:"body"|"subObject")=>
-    pickKernelAt({
+  const pickOwnedGeometry=(e:PointerEvent,down:DownInfo,intent:"body"|"subObject")=>{
+    const current=exactBatchPostSelectV2(sessionRef.current),publish=exactUi.current.onExactMarquee;
+    return pickKernelAt({
       exact:exactBinding.current,legacy:kernelBinding.current,pane:panesRef.current.get(down.pane),
       display:kernelDisplayRef.current,canvas:rendererRef.current?.domElement,
       interactive:sessionRef.current,subDPostSelect:nativeSubDRef.current.postSelect,
-      transformSelection:sessionRef.current?.exactTransformPostSelect,
-      arraySelection:sessionRef.current?.exactArray?.accept || sessionRef.current?.exactTransformPostSelect
-        ? exactUi.current.onExactMarquee : undefined,
+      batchSelection:current&&publish?{current,publish}:undefined,wholeSelection:publish,
       hasPreview:!!previewGroupRef.current?.children.length,
-      lockedCurves:lockedCurveRef.current,lockedBodies:lockedRef.current,modelRayAt,
+      lockedCurves:[...lockedCurveRef.current,...exactUi.current.hiddenCurveIds],
+      lockedBodies:[...lockedRef.current,...exactUi.current.hiddenMeshIds],modelRayAt,
       ordinary:()=>[...recordsRef.current.map(r=>r.object),...pickCurvesRef.current],
       paneHeight:()=>wrap.getBoundingClientRect().height/(layoutRef.current==="4view"?2:1),
       paneAtClient,pickCameraKey,allows:kind=>passesSelectionFilter(kind,selectionFilterRef.current),
     },e,down,intent);
+  };
 
   const endPointer = (e: PointerEvent, cancelled: boolean) => {
     if(!pointerOwner.end("canvas",e.pointerId)) return;
@@ -123,6 +124,9 @@ export function createPointerRelease(
     // SketchUp keyboard tools can take ownership without moving focus away
     // from the canvas. The previous tool must not use this press's release.
     if (down.interactionProfile === "sketchup" && down.sessionAtDown !== sessionRef.current) return;
+
+    const batchSelect=exactBatchPostSelectV2(sessionRef.current),batchThen=exactBatchPostSelectV2(down.sessionAtDown);
+    if((batchSelect||batchThen)&&sessionRef.current!==down.sessionAtDown)return;
 
     if (down.interactive) {
       /* Interactive LMB click: snapped 3D point pick (no marquee / object select). */
@@ -224,12 +228,15 @@ export function createPointerRelease(
       return;
     }
 
-    // A leased transform may only claim a current whole native body click.
-    // Stale presses, sub-object chords and drags cannot leak to ordinary geometry.
-    if (sessionRef.current?.exactTransformPostSelect || down.sessionAtDown?.exactTransformPostSelect) {
-      if (sessionRef.current===down.sessionAtDown && !down.marquee && dist<5)
-        pickOwnedGeometry(e,down,down.ctrlShift?"subObject":"body");
-      return;
+    // A native batch's postselection is exclusive. A pointer begun in a
+    // retired selection step must not become a point pick in the next step.
+    if(batchSelect||batchThen){
+      if(!batchSelect?.()||down.ctrlShift||e.altKey||
+        exactBinding.current?.view!==down.exactViewAtDown||down.interactionProfile!=="rhino")return;
+      if(!down.marquee){
+        if(dist<5)pickOwnedGeometry(e,down,"body");
+        return;
+      }
     }
 
     const selectionKeys = {shiftKey:down.shiftKey,ctrlKey:down.selectionCtrlKey};
@@ -338,7 +345,7 @@ export function createPointerRelease(
     }
 
     publishMarqueeSelection(down,e,{
-      rect:()=>wrap.getBoundingClientRect(), currentEdgeRecords:recordsRef.current,
+      rect:()=>wrap.getBoundingClientRect(),currentEdgeRecords:recordsRef.current,exactOnly:!!batchSelect,
       componentEligible:!sessionRef.current&&!nativeSubDRef.current.postSelect&&
         nativeSubDRef.current.mode!=="face"&&nativeSubDRef.current.mode!=="vertex",
       exactComponents:(area,preset)=>{

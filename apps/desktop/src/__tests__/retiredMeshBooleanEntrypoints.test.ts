@@ -96,7 +96,7 @@ it("exact Boolean dispatch respects current minted selections, and never falls t
  const first=body.resolveBody(view.caches[0])!, second=body.resolveBody(view.caches[1])!;
  exactPicks.body(view,{intent:"body",pick:second,previous:first});
  const stillFocused=exactPicks.get().body!, denied=async()=>({kind:"rejected",code:"testUnexpected"} as const);
- const idle={start:noop,cancel:noop,point:async()=>{},reconcile:noop,text:()=>false,accepts:()=>false};
+ const idle={start:noop,cancel:noop,point:async()=>{},explicit:async()=>{},reconcile:noop,text:()=>false,accepts:()=>false};
  const ports:RunParsedCommandV2Ports={
    documentStore,exactV2,viewV2:binding,exactPicks,log,lang:"en",executeParsedBody:legacy,
    rhinoOptionsRef:ref(DEFAULT_RHINO_OPTIONS),setSelectedMeshIds:noop,setSelectedCurveIds:noop,

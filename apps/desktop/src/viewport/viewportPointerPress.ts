@@ -1,3 +1,4 @@
+import {exactBatchPostSelectV2} from "./viewportPickController";
 import { isCurrentViewportGesture, viewportInteractionGeneration, viewportInteractionProfile } from "../rhino/interactionPreference";
 import { createWorkspaceGroupClickSeries } from "../rhino/workspaceInteractionDraft";
 import * as THREE from "three";
@@ -96,7 +97,7 @@ export function createPointerPress(
     const pane = paneAtClient(e.clientX, e.clientY) ?? activePaneRef.current;
     const rect = wrap.getBoundingClientRect();
     const interactiveAtDown =
-      sessionRef.current !== null && sessionRef.current.options.__selecting !== "Yes";
+      sessionRef.current!==null&&sessionRef.current.options.__selecting!=="Yes"&&!exactBatchPostSelectV2(sessionRef.current);
     const grabbedGumball = !interactiveAtDown && !!gumballRef.current?.dragging;
     if (grabbedGumball && (e.altKey || e.ctrlKey)) setGumballCopy(true);
     let pickedId: string | null = null;

@@ -112,24 +112,25 @@ export function useExactPointToolsV2(ports: Ports) {
       },
     });
   }, []);
-  const readFrame = () => {
+  const frameForView = (requirePerspective:boolean) => {
     const owner = ports.exactV2.active(), lease = ports.exactV2.current();
-    if (!owner || !lease || viewportInteractionProfile() !== "rhino" || !ports.isPerspective() || ports.isGrouped()) return;
+    if (!owner || !lease || viewportInteractionProfile() !== "rhino" || (requirePerspective&&!ports.isPerspective()) || ports.isGrouped()) return;
     return {...lease, owner, cplane:ports.readPlane(), viewportGeneration:viewportInteractionGeneration()};
+  };
+  const readFrame=()=>frameForView(true);
+  const readTransform=(requirePerspective:boolean)=>{
+    const frame=frameForView(requirePerspective),selection=ports.exactPicks.get();
+    return frame&&ports.viewV2?{frame,selection,binding:ports.viewV2,units:ports.readUnits()}:undefined;
   };
   const point = {readSession:ports.readSession, setSession:ports.setSession, observe, report:ports.log};
   const execute: ExactLineToolPortsV2["execute"] = (lease, command) =>
     ports.exactV2.active()?.controller.execute(lease, command) ?? Promise.resolve({kind:"rejected",code:"ownerUnavailable"});
   const exactMove = useExactMoveAppToolV2({
     ...point, readFrame,
-    read() {
-      const frame = readFrame(), selection = ports.exactPicks.get().body;
-      return frame && selection && ports.viewV2 ? {frame, selection, binding:ports.viewV2, units:ports.readUnits()} : undefined;
-    },
+    observe(fn) {const a=observe(fn), b=ports.exactPicks.subscribe(fn);return ()=>{a();b();};},
+    read:()=>readTransform(true),readExplicit:()=>readTransform(false),
     executeCopies:(lease, sourceId, deltas) => ports.exactV2.active()?.controller.copyBodiesTranslated(lease,
       deltas.map(([x,y,z])=>({sourceId,newBodyId:uid("body"),displacement:{x,y,z}}))) ??
-      Promise.resolve({kind:"rejected",code:"ownerUnavailable"}),
-    executeTransform:(lease, command) => ports.exactV2.active()?.controller.execute(lease, command) ??
       Promise.resolve({kind:"rejected",code:"ownerUnavailable"}),
     execute:(lease, command) => ports.exactV2.active()?.controller.execute(lease, command) ??
       Promise.resolve({kind:"rejected",code:"ownerUnavailable"}),

@@ -1,21 +1,140 @@
 import {applyInteractivePoint,applyInteractiveTextInput,startInteractiveSession,type SessionStepOutcome} from "../rhino/interactive";
-import type {TriMeshData,InteractiveSessionState,InteractiveViewportPointSource} from "../types/blueprint";
+import type {InteractiveSessionState,InteractiveViewportPointSource,TriMeshData,Vec3} from "../types/blueprint";
 import {cplaneZAxis,type CPlanePt} from "../viewport/cplane";
-import {prepareExactAppEditV2} from "./exactAppSessionV2";
-import type {ExactEditResolutionV2} from "./exactEditV2";
+import {mintExactBatchDestinationsV2,type ExactBatchSelectionV2,type ExactBatchTargetV2,type ExactBatchDestinationV2} from "./exactBatchTargetsV2";
 import {transformGhostCenter} from "./exactTransformGhostV2";
 import type {ExactMoveToolPortsV2} from "./exactMoveAppToolV2";
+import {parseModelLength,type MeasurementUnit} from "../core/measurement";
+import {explicitOptions,numeric,triple} from "./exactTypedEditV2";
+import type {KernelReadProjectionV2} from "./kernelReadProjectionV2";
+import type {ExactMoveFrameV2} from "./exactTwoPointMoveV2";
 
-export type ExactTransformCommandV2 = Extract<ExactEditResolutionV2,{kind:"ready"}>["command"];
-const names = new Set(["Copy","Rotate","Scale","Scale1D","Mirror"]);
+type Axis="x"|"y"|"z";
+type Axes=[boolean,boolean,boolean];
+type BatchTransform =
+  | {kind:"move";world_displacement:Vec3}
+  | {kind:"rotate";world_pivot:Vec3;world_axis:Vec3;quarter_turns:number}
+  | {kind:"scale";world_pivot:Vec3;factors:Vec3}
+  | {kind:"scale_reference";world_pivot:Vec3;axes:Axes;reference_length:number;target_length:number}
+  | {kind:"mirror";world_axis:Axis;world_coordinate:number};
+export type ExactTransformCommandV2=
+  | {type:"transform_batch";targets:readonly ExactBatchTargetV2[];transform:BatchTransform}
+  | {type:"copy_batch";copies:readonly {source:ExactBatchTargetV2;destination:ExactBatchDestinationV2}[];transform:BatchTransform};
+const names = new Set(["Move","Copy","Rotate","Scale","Scale1D","Scale2D","Mirror"]);
 export const isExactInteractiveTransformV2=(name:string)=>names.has(name);
 export const normalizeExactTransformPointText=(raw:string)=>raw.trim()
   .replace(/^w(?=\s*[+-]?(?:\d|\.))/i,"")
   .replace(/^r(?=\s*[+-]?(?:\d|\.))/i,"@");
 
+export function sameExactTransformFrameV2(before:ExactMoveFrameV2, now?:ExactMoveFrameV2) {
+  return now?.owner===before.owner&&now.documentId===before.documentId&&now.revision===before.revision&&
+    now.viewportGeneration===before.viewportGeneration&&now.cplane===before.cplane;
+}
+const xyz=([x,y,z]:CPlanePt):Vec3=>({x,y,z});
+const AXES=["x","y","z"] as const;
+const axisIndex=(direction:CPlanePt)=>direction.findIndex((v,i)=>Math.abs(Math.abs(v)-1)<=1e-12&&
+  direction.every((other,j)=>j===i||Math.abs(other)<=1e-12));
+const cardinal=(i:number,sign:number):CPlanePt=>[0,1,2].map(j=>i===j?sign:0) as CPlanePt;
+const displacement=(from:CPlanePt,to:CPlanePt):CPlanePt=>[to[0]-from[0],to[1]-from[1],to[2]-from[2]];
+type Action=NonNullable<SessionStepOutcome["transformAction"]>;
+
+function prepare(action:Action,frame:ExactMoveFrameV2,rotateAxis?:CPlanePt):BatchTransform|string {
+  const {pivot,translate,rotateDegZ,scaleAxis,scaleFactor,mirrorNormal,mirrorOrigin,scaleReferenceLengths}=action;
+  if(action.kind==="move"){
+    return translate?.every(Number.isFinite)&&translate.some(v=>v!==0)
+      ? {kind:"move",world_displacement:xyz(translate)}:"choose a different finite destination";
+  }
+  if(action.kind==="mirror"&&mirrorNormal&&mirrorOrigin){
+    const axis=axisIndex(mirrorNormal);
+    return axis!==-1 ? {kind:"mirror",world_axis:AXES[axis]!,world_coordinate:mirrorOrigin[axis]!}
+      : "this mirror plane is not supported by the native transform; use a world-axis-aligned plane";
+  }
+  if(action.kind==="rotate"&&pivot&&rotateDegZ!==undefined){
+    const normal=rotateAxis??cplaneZAxis(frame.cplane), axis=axisIndex(normal);
+    const turns=Math.round(rotateDegZ/90);
+    return axis!==-1&&Number.isSafeInteger(turns)&&Math.abs(rotateDegZ-turns*90)<=1e-9
+      ? {kind:"rotate",world_pivot:xyz(pivot),world_axis:xyz(cardinal(axis,Math.sign(normal[axis]!))),quarter_turns:turns%4}
+      : "this rotation is not supported; the native transform requires a world-aligned axis and a multiple of 90°";
+  }
+  if(pivot&&scaleFactor!==undefined&&["scale","scale1d","scale2d"].includes(action.kind)){
+    if(!(scaleFactor>0)||!Number.isFinite(scaleFactor))return "enter a positive finite scale";
+    let axes:Axes=[true,true,true];
+    if(action.kind==="scale1d"||action.kind==="scale2d"){
+      const direction=action.kind==="scale1d"?scaleAxis:cplaneZAxis(frame.cplane);
+      const axis=direction?axisIndex(direction):-1;
+      if(axis===-1)return "this direction is not supported; the native transform requires world-aligned scale axes";
+      axes=axes.map((_,i)=>action.kind==="scale1d"?i===axis:i!==axis) as Axes;
+    }
+    return scaleReferenceLengths ? {kind:"scale_reference",world_pivot:xyz(pivot),axes,
+      reference_length:scaleReferenceLengths[0],target_length:scaleReferenceLengths[1]}
+      : {kind:"scale",world_pivot:xyz(pivot),factors:xyz(axes.map(selected=>selected?scaleFactor:1) as CPlanePt)};
+  }
+  return "invalid or unsupported exact transform";
+}
+
+export function prepareExactExplicitTransformV2(name:string,raw:string,units:MeasurementUnit,frame:ExactMoveFrameV2):
+    string|{transform:BatchTransform;copy:boolean} {
+  const required:Readonly<Record<string,readonly string[]>>={
+    Move:["delta"],Copy:["delta"],Rotate:["angle","center","axis"],Scale:["factor","center"],
+    Scale1D:["factor","center","axis"],Scale2D:["factor","center"],Mirror:["point","normal"],
+  };
+  const keys=required[name], args=explicitOptions(raw), mode=args?.get("copy")?.toLowerCase();
+  const copyOption=name!=="Copy"&&name!=="Move";
+  const invalid="invalid explicit parameters; enter the bare command to pick in the viewport";
+  if(!keys||!args||keys.some(key=>!args.has(key))||
+      [...args.keys()].some(key=>!keys.includes(key)&&!(copyOption&&key==="copy"))||
+      mode!==undefined&&mode!=="yes"&&mode!=="no")return invalid;
+  const copy=name==="Copy"||mode==="yes";
+  const readPt=(key:string,read:(text:string)=>number|null)=>{
+    const value=triple(args.get(key)!,read);
+    return value?[value.x,value.y,value.z] as CPlanePt:undefined;
+  };
+  const length=(text:string)=>parseModelLength(text,units);
+  const direction=(key:string)=>{
+    const vector=readPt(key,numeric);
+    if(!vector)return;
+    const norm=Math.hypot(...vector);
+    if(norm>0&&Number.isFinite(norm))return vector.map(x=>x/norm) as CPlanePt;
+  };
+  const part={targetIds:[]};
+  let transform:BatchTransform|string;
+  if(name==="Move"||name==="Copy"){
+    const delta=readPt("delta",length);
+    if(!delta)return invalid;
+    transform=name==="Copy"?{kind:"move",world_displacement:xyz(delta)}:prepare({...part,kind:"move",translate:delta},frame);
+  }else if(name==="Mirror"){
+    const origin=readPt("point",length),normal=direction("normal");
+    if(!origin||!normal)return invalid;
+    transform=prepare({...part,kind:"mirror",mirrorOrigin:origin,mirrorNormal:normal},frame);
+  }else{
+    const pivot=readPt("center",length);
+    if(!pivot)return invalid;
+    if(name==="Rotate"){
+      const degrees=numeric(args.get("angle")!),axis=direction("axis");
+      if(degrees===null||!axis)return invalid;
+      transform=prepare({...part,kind:"rotate",pivot,rotateDegZ:degrees},frame,axis);
+    }else{
+      const factor=numeric(args.get("factor")!),axis=name==="Scale1D"?direction("axis"):undefined;
+      if(factor===null||(name==="Scale1D"&&!axis))return invalid;
+      transform=prepare({...part,kind:name==="Scale1D"?"scale1d":name==="Scale2D"?"scale2d":"scale",
+        pivot,scaleFactor:factor,scaleAxis:axis},frame);
+    }
+  }
+  return typeof transform==="string"?transform:{transform,copy};
+}
+
+export function exactBatchTransformCommandV2(selection:ExactBatchSelectionV2,view:KernelReadProjectionV2,
+    transform:BatchTransform,copy:boolean):ExactTransformCommandV2|undefined{
+  const targets=selection.targets;
+  if(!copy)return {type:"transform_batch",targets,transform};
+  const destinations=mintExactBatchDestinationsV2(selection,view);
+  if(destinations.length===targets.length)return {type:"copy_batch",transform,
+    copies:targets.map((source,i)=>({source,destination:destinations[i]!}))};
+}
+
 export function createExactTransformGestureV2(ports:()=>ExactMoveToolPortsV2){
   type Current=NonNullable<ReturnType<ExactMoveToolPortsV2["read"]>>;
-  let active:{current:Current;session:InteractiveSessionState;pending:boolean}|undefined;
+  let active:{current:Current;targets:ExactBatchSelectionV2;session:InteractiveSessionState;pending:boolean}|undefined;
   const clear=()=>{
     const state=active;
     active=undefined;
@@ -23,22 +142,43 @@ export function createExactTransformGestureV2(ports:()=>ExactMoveToolPortsV2){
   };
   function valid(state:NonNullable<typeof active>) {
     const now=ports().read(),before=state.current;
-    return now?.frame.owner===before.frame.owner&&now.frame.documentId===before.frame.documentId&&
-      now.frame.revision===before.frame.revision&&now.frame.viewportGeneration===before.frame.viewportGeneration&&
-      now.frame.cplane===before.frame.cplane&&now.selection===before.selection&&now.units===before.units&&
-      ports().readSession()===state.session;
+    return sameExactTransformFrameV2(before.frame,now?.frame)&&now?.binding.view===before.binding.view&&
+      now.selection===before.selection&&now.units===before.units&&ports().readSession()===state.session;
   }
-  function submit(name:string,state:NonNullable<typeof active>,run:()=>ReturnType<NonNullable<ExactMoveToolPortsV2["executeTransform"]>>){
-    const host=ports();
+  async function submit(state:NonNullable<typeof active>,run:()=>ReturnType<ExactMoveToolPortsV2["execute"]>){
+    if(state.pending||!valid(state))return;
     state.pending=true;
-    void Promise.resolve().then(()=>valid(state)
-      ? run()
-      : {kind:"rejected",code:"staleGesture"} as const).then(result=>{
+    const host=ports(),name=state.session.commandName;
+    try{
+      const result=await run();
       if(active!==state)return;
+      if(result.kind==="rejected"&&valid(state)){
+        state.pending=false;
+        host.report("error",name+": native kernel refused this exact edit ("+(result.message??result.code)+"). No geometry changed.");
+        return;
+      }
       clear();
       if(result.kind==="published")host.report("result","Exact "+name+" complete.");
+      else if(result.kind==="quarantined")host.report("error",name+": kernel result could not be confirmed.");
       else host.report("info",name+": no confirmed change.");
-    }).catch(()=>{if(active===state){clear();host.report("error",name+": kernel result could not be confirmed.");}});
+    }catch{
+      if(active===state){clear();host.report("error",name+": kernel result could not be confirmed.");}
+    }
+  }
+
+  function commit(state:NonNullable<typeof active>,transform:BatchTransform,copy:boolean){
+    const {documentId,revision}=state.current.frame;
+    return submit(state,()=>{
+      const command=exactBatchTransformCommandV2(state.targets,state.current.binding.view,transform,copy);
+      return command?ports().execute({documentId,revision},command):Promise.resolve({kind:"rejected",code:"copyDestinationBudget"});
+    });
+  }
+
+  function legacyMultiCopy(state:NonNullable<typeof active>){
+    // The original atomic native loose-body endpoint supports independent
+    // vectors. The new CopyBatch only accepts one transform for all outputs.
+    return state.targets.targets.length===1&&state.targets.bodies.length===1&&
+      !state.current.binding.view.documentGraph&&ports().executeCopies;
   }
   function publish(outcome:SessionStepOutcome){
     const state=active;
@@ -50,12 +190,18 @@ export function createExactTransformGestureV2(ports:()=>ExactMoveToolPortsV2){
       const ghost=state.session.exactGhostMesh;
       const points=(ghost?.positions.length??0)+(ghost?.edges.length??0);
       const cap=Math.max(1,Math.min(128,Math.floor(200_000/Math.max(1,points))-1));
-      if(!next||next.pickedPoints.length>cap+1||!action.translate?.every(Number.isFinite)){
+      if(!next||!action.translate?.every(Number.isFinite)){
+        host.report("info","Copy: choose a finite destination.");return;
+      }
+      if(next.pickedPoints.length>cap+1){
         host.report("info","Copy: preview capacity reached. Enter to confirm the staged positions.");return;
       }
       const target=next.pickedPoints[next.pickedPoints.length-1]!;
       if(state.session.pickedPoints.slice(1).some(p=>p.every((v,i)=>v===target[i]))){
         host.report("info","Copy: that position is already staged.");return;
+      }
+      if(next.pickedPoints.length>2&&!legacyMultiCopy(state)){
+        host.report("info","Copy: native mixed copies support one destination per transaction. Press Enter, then repeat Copy for another position.");return;
       }
       state.session=next;
       host.setSession(next);
@@ -70,38 +216,21 @@ export function createExactTransformGestureV2(ports:()=>ExactMoveToolPortsV2){
       if(outcome.logMessage)host.report("info",outcome.logMessage);
       return;
     }
-    const xyz=(point:CPlanePt)=>point.map(x=>x+"m").join(",");
-    const vector=(point:CPlanePt)=>point.join(",");
-    const raw=action.copy?undefined:
-      action.kind==="rotate"&&action.pivot&&action.rotateDegZ!==undefined
-        ? `Angle=${action.rotateDegZ} Center=${xyz(action.pivot)} Axis=${vector(cplaneZAxis(state.current.frame.cplane))}`
-        : action.kind==="scale"&&action.pivot&&action.scaleFactor!==undefined
-        ? `Factor=${action.scaleFactor} Center=${xyz(action.pivot)}`
-        : action.kind==="scale1d"&&action.pivot&&action.scaleAxis&&action.scaleFactor!==undefined
-        ? `Factor=${action.scaleFactor} Center=${xyz(action.pivot)} Axis=${vector(action.scaleAxis)}`
-        : action.kind==="mirror"&&action.mirrorOrigin&&action.mirrorNormal
-        ? `Point=${xyz(action.mirrorOrigin)} Normal=${vector(action.mirrorNormal)}` : undefined;
-    const current=state.current;
-    const prepared=raw&&prepareExactAppEditV2(name,raw,current.units,current.binding,current.selection);
-    if(!prepared||prepared.kind!=="ready"||!host.executeTransform){
-      const reason=action.copy?"the native protocol does not support an atomic transform copy":
-        prepared&&prepared.kind==="rejected"&&prepared.reason==="unsupportedWorldTransform"
-          ?"this direction is not supported by the native transform" : "invalid or unsupported exact transform";
-      host.report("info",name+": "+reason+". No geometry changed.");
-      return;
+    const op=prepare(action,state.current.frame);
+    if(typeof op==="string"){
+      host.report("info",name+": "+op+". No geometry changed.");return;
     }
-    const {revision,documentId}=current.frame;
-    submit(name,state,()=>host.executeTransform!({revision,documentId},prepared.command));
+    return commit(state,op,!!action.copy);
   }
   return {
-    start(name:string,ghost:TriMeshData,current:Current){
+    start(name:string,ghost:TriMeshData,current:Current,targets:ExactBatchSelectionV2,options:InteractiveSessionState["options"]){
       const frame=current.frame;
       const session={
-        ...startInteractiveSession(name,{},[current.selection.pick.bodyId]),exactGhostMesh:ghost,
-        canFinishWithEnter:name==="Scale"||name==="Scale1D",
+        ...startInteractiveSession(name,options,targets.targets.map(t=>t.id)),exactGhostMesh:ghost,
+        canFinishWithEnter:/^(Move|Scale|Scale1D|Scale2D)$/.test(name),
         viewportPointFrame:Object.freeze({plane:frame.cplane,preset:"perspective" as const}),
       };
-      active={current,session,pending:false};
+      active={current,targets,session,pending:false};
       ports().setSession(session);
       ports().report("info",session.prompt);
     },
@@ -113,26 +242,27 @@ export function createExactTransformGestureV2(ports:()=>ExactMoveToolPortsV2){
       if(!state||state.pending||!valid(state)||!point.every(Number.isFinite)||
         source?.session!==state.session||source.frame!==state.session.viewportPointFrame||
         source.generation!==state.current.frame.viewportGeneration)return;
-      publish(applyInteractivePoint(state.session,point,"Default",[],state.current.units));
+      return publish(applyInteractivePoint(state.session,point,"Default",[],state.current.units));
     },
     text(raw:string,cursor:CPlanePt){
       const state=active;
       if(!state||state.pending||!valid(state)||!cursor.every(Number.isFinite))return;
       if(!raw.trim()&&state.session.commandName==="Copy"){
-        const [base,...targets]=state.session.pickedPoints, host=ports(), run=host.executeCopies;
-        if(!base||!targets.length||!run){host.report("info",state.session.prompt);return;}
-        const deltas=targets.map(p=>[p[0]-base[0],p[1]-base[1],p[2]-base[2]] as CPlanePt);
+        const [base,...targets]=state.session.pickedPoints, host=ports();
+        if(!base||!targets.length){host.report("info",state.session.prompt);return;}
+        const deltas=targets.map(p=>displacement(base,p));
+        if(deltas.length===1)return commit(state,{kind:"move",world_displacement:xyz(deltas[0]!)},true);
+        const run=legacyMultiCopy(state);
         const {revision,documentId}=state.current.frame;
-        submit("Copy",state,()=>run({revision,documentId},state.current.selection.pick.bodyId,deltas));
+        if(run)return submit(state,()=>run({revision,documentId},state.targets.bodies[0]!.bodyId,deltas));
         return;
       }
-      if(!raw.trim()&&!state.session.pickedPoints.length&&/^(Scale|Scale1D)$/.test(state.session.commandName)){
+      if(!raw.trim()&&!state.session.pickedPoints.length&&state.session.canFinishWithEnter){
         const center=transformGhostCenter(state.session.exactGhostMesh);
-        if(center)publish(applyInteractivePoint(state.session,center,"Default",[],state.current.units));
-        return;
+        if(center)return publish(applyInteractivePoint(state.session,center,"Default",[],state.current.units));
       }
       if(!raw.trim()){ports().report("info",state.session.prompt);return;}
-      publish(applyInteractiveTextInput(state.session,normalizeExactTransformPointText(raw),cursor,"Default",[],state.current.units));
+      return publish(applyInteractiveTextInput(state.session,normalizeExactTransformPointText(raw),cursor,"Default",[],state.current.units));
     },
   };
 }

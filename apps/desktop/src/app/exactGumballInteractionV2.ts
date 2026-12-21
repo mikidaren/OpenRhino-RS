@@ -1,62 +1,71 @@
-import { Euler, Matrix3, Quaternion, Vector3 } from "three";
-import type { GumballTransformDelta } from "../types/blueprint";
-import { exactEditV2Command, type ExactEditAuthorityV2, type ExactEditIntentV2 } from "./exactEditV2";
-import type { KernelDisplayPickV2, KernelRenderCacheV2 } from "./kernelReadProjectionV2";
+import {Euler, Quaternion, Vector3} from "three";
+import type {GumballTransformDelta} from "../types/blueprint";
+import {mintExactBatchDestinationsV2,type ExactBatchSelectionV2} from "./exactBatchTargetsV2";
+import type {createExactInteractionSelectionV2} from "./exactInteractionSelectionV2";
+import type {KernelReadProjectionV2} from "./kernelReadProjectionV2";
 
-const xyz = (v: Vector3) => ({x:v.x,y:v.y,z:v.z});
-const basisVector = (v: {x:number;y:number;z:number}) => new Vector3(v.x,v.y,v.z);
-const nonzero = (v:number) => Math.abs(v) > 1e-12;
+export type ExactGumballSnapshotV2=ReturnType<ReturnType<typeof createExactInteractionSelectionV2>["get"]>;
+export type ExactGumballSelectionV2=Readonly<{snapshot:ExactGumballSnapshotV2;selection:ExactBatchSelectionV2}>;
+export type ExactGumballCommitV2=(snapshot:ExactGumballSnapshotV2)=>((delta:GumballTransformDelta)=>boolean)|undefined;
+const xyz=([x,y,z]:readonly number[])=>({x,y,z});
+const QUARTER=Math.PI/2;
 
-/** Convert the actual viewport affine delta (world Euler order ZYX) to a
- * single exact edit. Never interpret world coordinates as placement-local. */
-export function exactGumballIntentV2(delta: GumballTransformDelta, cache: KernelRenderCacheV2): ExactEditIntentV2 | undefined {
-  if (delta.copy || ![...delta.pivot,...delta.translate,...delta.rotateDeg,...delta.scale].every(Number.isFinite)) return;
-  if (delta.mode === "translate") return delta.translate.some(nonzero)
-    ? {kind:"move",worldDisplacement:xyz(new Vector3(...delta.translate))} : undefined;
-  const pivot = new Vector3(...delta.pivot);
-  if (delta.mode === "rotate") {
-    const [x,y,z] = delta.rotateDeg.map(d => d*Math.PI/180);
-    const q = new Quaternion().setFromEuler(new Euler(x,y,z,"ZYX")).normalize();
-    if (q.w < 0) q.set(-q.x,-q.y,-q.z,-q.w);
-    const norm = Math.hypot(q.x,q.y,q.z);
-    if (!nonzero(norm)) return;
-    return {kind:"rotate",worldAxis:{x:q.x/norm,y:q.y/norm,z:q.z/norm},worldPivot:xyz(pivot),radians:2*Math.atan2(norm,q.w)};
-  }
-  const {x_axis,y_axis,normal,origin} = cache.placement;
-  const axes = [x_axis,y_axis,normal].map(basisVector);
-  const [x,y,z] = delta.scale;
-  const m = delta.scaleMatrix ?? [x,0,0,0,y,0,0,0,z];
-  if (m.length !== 9 || !m.every(Number.isFinite)) return;
-  const world = new Matrix3().set(m[0],m[1],m[2],m[3],m[4],m[5],m[6],m[7],m[8]);
-  const images = axes.map(v => v.clone().applyMatrix3(world));
-  const tolerance = 1e-10 * Math.max(1,...m.map(Math.abs));
-  // A shear in placement coordinates cannot be encoded as exact Scale3D.
-  if (images.some((v,i) => axes.some((a,j) => i!==j && Math.abs(v.dot(a))>tolerance))) return;
-  const [fx,fy,fz] = axes.map((v,i) => v.dot(images[i]));
-  if (![fx,fy,fz].every(f => Number.isFinite(f) && f > 0) || ![fx,fy,fz].some(f => nonzero(f-1))) return;
-  const relative = pivot.sub(basisVector(origin));
-  return {kind:"scale3d",localPivot:{x:relative.dot(axes[0]),y:relative.dot(axes[1]),z:relative.dot(axes[2])},
-    factors:{x:fx,y:fy,z:fz}};
+export function snapExactGumballRotationV2(radians:number) {
+  return Math.round(radians/QUARTER)*QUARTER;
 }
 
-type Ready = Extract<ReturnType<typeof exactEditV2Command>,{kind:"ready"}>;
-/** Start captures pointer-down authority. Only the first valid pointer-up can
- * dispatch, and only while the same selection and document are still live. */
-export function beginExactGumballV2(pick: KernelDisplayPickV2, cache: KernelRenderCacheV2,
-    read: () => ExactEditAuthorityV2 | undefined, commit:(command:Ready["command"])=>void,
-    reject:()=>void) {
-  if (!read() || cache.bodyId!==pick.bodyId) return;
-  let finished = false;
-  return (delta:GumballTransformDelta) => {
-    if (finished) return false;
-    finished = true;
-    const authority = read();
-    if (!authority) return false;
-    const intent = exactGumballIntentV2(delta,cache);
-    const prepared = intent && exactEditV2Command(intent,{documentId:pick.documentId,revision:pick.revision,
-      targets:[{kind:"body",bodyId:pick.bodyId}]},authority);
-    if (prepared?.kind !== "ready") {reject();return false;}
-    commit(prepared.command);
+/** Viewport rotation deltas use world Euler ZYX; native batches only certify
+ * quarter turns about a cardinal world axis and diagonal world scales. */
+function batchTransform(delta:GumballTransformDelta) {
+  if(![...delta.pivot,...delta.translate,...delta.rotateDeg,...delta.scale].every(Number.isFinite))return;
+  if(delta.mode==="translate")return delta.translate.some(n=>Math.abs(n)>1e-12)
+    ?{kind:"move",world_displacement:xyz(delta.translate)} as const:undefined;
+  const world_pivot=xyz(delta.pivot);
+  if(delta.mode==="rotate"){
+    const [x,y,z]=delta.rotateDeg.map(n=>n*Math.PI/180);
+    const q=new Quaternion().setFromEuler(new Euler(x,y,z,"ZYX")).normalize();
+    if(q.w<0)q.set(-q.x,-q.y,-q.z,-q.w);
+    const v=new Vector3(q.x,q.y,q.z);
+    const length=v.length();
+    const angle=2*Math.atan2(length,q.w);
+    const turns=Math.round(angle/QUARTER);
+    if(!turns||!Number.isFinite(length)||Math.abs(angle-turns*QUARTER)>1e-8)return;
+    v.divideScalar(length);
+    const axis=v.toArray().findIndex(n=>Math.abs(n)>1-1e-10);
+    if(axis<0||v.toArray().some((n,i)=>i!==axis&&Math.abs(n)>1e-10))return;
+    return {kind:"rotate",world_pivot,world_axis:xyz([0,1,2].map(i=>i===axis?1:0)),
+      quarter_turns:turns*Math.sign(v.getComponent(axis))} as const;
+  }
+  const m=delta.scaleMatrix;
+  if(m&&(m.length!==9||!m.every(Number.isFinite)||
+    m.some((n,i)=>i%4!==0&&Math.abs(n)>1e-10*Math.max(1,...m.map(Math.abs)))))return;
+  const factors=m?[m[0],m[4],m[8]]:delta.scale;
+  if(!factors.every(n=>n>0)||!factors.some(n=>Math.abs(n-1)>1e-12))return;
+  return {kind:"scale",world_pivot,factors:xyz(factors)} as const;
+}
+
+/** Pointer-down owns an exact revision and a whole selection. Only its first
+ * live, nontrivial release can send a native history operation. */
+export function beginExactGumballV2(selection:ExactBatchSelectionV2,view:KernelReadProjectionV2,current:()=>boolean,
+    commit:(command:Readonly<Record<string,unknown>>)=>void,reject:(reason:string)=>void,mint?:Parameters<typeof mintExactBatchDestinationsV2>[3]) {
+  if(!selection.targets.length||!current())return;
+  let active=true;
+  return (delta:GumballTransformDelta)=>{
+    if(!active)return false;
+    active=false;
+    if(!current())return false;
+    const transform=batchTransform(delta);
+    if(!transform){
+      reject(delta.mode==="rotate"?"exact rotation requires a 90° increment about a world axis.":
+        delta.mode==="scale"?"exact scaling requires positive factors along world axes.":
+        "no finite, nonzero displacement.");
+      return false;
+    }
+    if(delta.copy){
+      const destinations=mintExactBatchDestinationsV2(selection,view,1,mint);
+      if(destinations.length!==selection.targets.length)return false;
+      commit({type:"copy_batch",copies:selection.targets.map((source,i)=>({source,destination:destinations[i]})),transform});
+    }else commit({type:"transform_batch",targets:selection.targets,transform});
     return true;
   };
 }

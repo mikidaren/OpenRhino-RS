@@ -8,7 +8,7 @@ import {WORLD_FRONT_CPLANE,WORLD_TOP_CPLANE} from "../viewport/cplane";
 import type {InteractiveSessionState} from "../types/blueprint";
 import type {MeasurementUnit} from "../core/measurement";
 
-async function fixture(plane=WORLD_TOP_CPLANE){
+async function fixture(plane=WORLD_TOP_CPLANE,mixed=false){
   const calls:{op:string;expectedRevision?:number;command?:unknown}[]=[],store=new DocumentStore<null>("mm");
   const xyz={x:0,y:0,z:0}, placement={origin:xyz,x_axis:{...xyz,x:1},y_axis:{...xyz,y:1},normal:{...xyz,z:1}};
   let revision=0;
@@ -17,7 +17,8 @@ async function fixture(plane=WORLD_TOP_CPLANE){
     if(q.op==="execute")revision++;
     const views=q.op==="read"&&revision>0?[{entityId:"body",display:{kind:"body",status:"ready",placement,
       positions:[[0,0,0],[1,0,0],[0,1,0]],normals:[[0,0,1],[0,0,1],[0,0,1]],indices:[0,1,2],
-      edges:[[0,0,0],[1,0,0]],triangleFaceIds:["face"],edgeSegmentIds:["edge"]}}]:[];
+      edges:[[0,0,0],[1,0,0]],triangleFaceIds:["face"],edgeSegmentIds:["edge"]}},
+      {entityId:"line",display:{kind:"curve",status:"ready",representation:"line",placement:{...placement,origin:{x:2,y:3,z:2}},positions:[[0,0,0],[2,0,0]]}}]:[];
     const result=q.op==="read"?{op:q.op,views,undoDepth:revision,redoDepth:0}:q.op==="execute"?
       {op:q.op,reply:{base_revision:base,revision,output:{kind:"edited"}}}:{op:q.op};
     return {kind:"reply",output:JSON.stringify({protocolVersion:2,ok:true,documentId:q.documentId,revision,result})};
@@ -28,26 +29,33 @@ async function fixture(plane=WORLD_TOP_CPLANE){
   const binding=bindKernelViewportV2(store.getKernelReadProjectionV2()!,exact.current);
   let session:InteractiveSessionState|null=null,units:MeasurementUnit="mm",cplane=structuredClone(plane);
   const body={intent:"body" as const,pick:binding.resolve(binding.view.caches[0],"face",0)!};
-  let selection:typeof body|undefined=body;
+
+  const curve={kind:"curve" as const,entityId:"line",...exact.current()!};
+  expect(binding.mintCurveAuthority(curve,()=>true)).toBe(true);
+  const mixedSelection={view:binding.view,group:{bodies:[body.pick],curves:[curve]}};
+  const bodySelection={view:binding.view,body};
+  let selection:NonNullable<ReturnType<import("./exactMoveAppToolV2").ExactMoveToolPortsV2["read"]>>["selection"]=
+    mixed?mixedSelection:bodySelection;
   const frame=()=>({...exact.current()!,owner,cplane,viewportGeneration:1});
   const copies=vi.fn(async()=>({kind:"published" as const,revision:2}));
   const report=vi.fn();
   const tool=createExactMoveAppToolV2(()=>({
-    readFrame:frame,read:()=>selection&&({binding,selection,units,frame:frame()}),
+    readFrame:frame,read:()=>({binding,selection,units,frame:frame()}),
     readSession:()=>session,setSession:n=>{session=n;},observe:store.subscribe,
     execute:(lease,command)=>owner.controller.execute(lease,command),
-    executeTransform:(lease,command)=>owner.controller.execute(lease,command),executeCopies:copies,report,
+    executeCopies:copies,report,
   }));
   const source=()=>({session:session!,frame:session!.viewportPointFrame!,generation:1});
-  return {tool,source,calls,copies,store,report,select(){selection=body;},deselect(){selection=undefined;},get session(){return session;},changeUnits(){units="m";},
-    changePlane(){cplane={...cplane,origin:[0,0,1]};},reselect(){selection={...body};}};
+  return {sourceId:binding.view.documentId,tool,source,calls,copies,store,report,select(){selection=bodySelection;},
+    selectCurve(){selection={view:binding.view,curve};},deselect(){selection={};},get session(){return session;},changeUnits(){units="m";},
+    changePlane(){cplane={...cplane,origin:[0,0,1]};},reselect(){selection={...bodySelection};}};
 }
 
 describe("exact Move point tool",()=>{
   it("requires the current viewport receipt at both points and executes exactly one Rust transport mutation",async()=>{
     const f=await fixture();
     f.tool.start();
-    expect(f.session?.selectedTargetIds).toEqual([]);
+    expect(f.session?.selectedTargetIds).toEqual(["body"]);
     const old=f.source();
     await f.tool.point([0,0,0],undefined);
     await f.tool.point([0,0,0],{...old,generation:3});
@@ -62,7 +70,7 @@ describe("exact Move point tool",()=>{
     const target=f.source();
     await Promise.all([f.tool.point([3,2,1],target),f.tool.point([3,2,1],target)]);
     expect(f.calls.map(q=>q.op)).toEqual(["execute","read"]);
-    expect(f.calls[0]).toMatchObject({expectedRevision:1,command:{type:"move",body:"body",world_displacement:{x:2,y:0,z:-2}}});
+    expect(f.calls[0]).toMatchObject({expectedRevision:1,command:{type:"transform_batch",targets:[{kind:"entity",id:"body"}],transform:{kind:"move",world_displacement:{x:2,y:0,z:-2}}}});
     expect(f.session).toBeNull();
     expect(f.store.getSnapshot().sceneMeshes).toEqual([]);
     expect(f.report).toHaveBeenLastCalledWith("result","Exact Move complete.");
@@ -102,7 +110,8 @@ describe("leased Rhino transforms",()=>{
     }
     await vi.waitFor(()=>expect(f.session).toBeNull());
     expect(f.calls.map(q=>q.op)).toEqual(["execute","read"]);
-    expect(f.calls[0]).toMatchObject({expectedRevision:1,command:{type:"scale_1d",body:"body",axis:"x",factor:2}});
+    expect(f.calls[0]).toMatchObject({expectedRevision:1,command:{type:"transform_batch",targets:[{kind:"entity",id:"body"}],
+      transform:mode==="factor"?{kind:"scale",factors:{x:2,y:1,z:1}}:{kind:"scale_reference",axes:[true,false,false],reference_length:1,target_length:2}}});
     expect(f.store.getSnapshot().sceneMeshes).toEqual([]);
   });
 
@@ -119,7 +128,8 @@ describe("leased Rhino transforms",()=>{
     expect(f.calls).toEqual([]);
     await f.tool.point([0,0,1],f.source());
     await vi.waitFor(()=>expect(f.session).toBeNull());
-    expect(f.calls[0]).toMatchObject({expectedRevision:1,command:{type:"rotate",body:"body",world_axis:{x:0,y:-1,z:0},radians:Math.PI/2}});
+    expect(f.calls[0]).toMatchObject({expectedRevision:1,command:{type:"transform_batch",targets:[{kind:"entity",id:"body"}],
+      transform:{kind:"rotate",world_axis:{x:0,y:-1,z:0},quarter_turns:1}}});
   });
 
   it("rejects a noncardinal native mirror rather than applying the render-only ghost",async()=>{
@@ -151,7 +161,7 @@ it("postselection waits for Enter, then typed world and relative Move points sub
   f.tool.text("r0,3,0",[0,0,0]);
   await vi.waitFor(()=>expect(f.session).toBeNull());
   expect(f.calls).toHaveLength(2);
-  expect(f.calls[0]).toMatchObject({expectedRevision:1,command:{type:"move",world_displacement:{x:0,y:3,z:0}}});
+  expect(f.calls[0]).toMatchObject({expectedRevision:1,command:{type:"transform_batch",transform:{kind:"move",world_displacement:{x:0,y:3,z:0}}}});
 });
 
 it("shows each staged exact Copy, sends one atomic batch on Enter, and none on Escape",async()=>{
@@ -170,6 +180,103 @@ it("shows each staged exact Copy, sends one atomic batch on Enter, and none on E
   await picks();f.tool.text("",[1,7,0]);f.tool.text("",[1,7,0]);
   await vi.waitFor(()=>expect(f.session).toBeNull());
   expect(f.copies).toHaveBeenCalledTimes(1);
-  expect(f.copies).toHaveBeenCalledWith({documentId:"doc",revision:1},"body",[[2,0,0],[0,3,0]]);
+  expect(f.copies).toHaveBeenCalledWith({documentId:f.sourceId,revision:1},"body",[[2,0,0],[0,3,0]]);
   expect(f.store.getSnapshot().sceneMeshes).toEqual([]);
+});
+
+describe("mixed exact batch transforms",()=>{
+  it("moves an exact body and curve together with one native command and a visible line ghost",async()=>{
+    const f=await fixture(WORLD_TOP_CPLANE,true);
+    f.tool.start("Move");
+    expect(f.session?.prompt).toBe("Point to move from:");
+    await f.tool.point([1,2,0],f.source());
+    const ghost=computeInteractivePreview(f.session!,[3,2,0],[]);
+    expect(ghost.meshes[0]?.edges).toEqual([[2,0,0],[3,0,0],[4,3,2],[6,3,2]]);
+    expect(f.calls).toHaveLength(0);
+    await f.tool.point([3,2,0],f.source());
+    expect(f.calls.map(q=>q.op)).toEqual(["execute","read"]);
+    expect(f.calls[0]).toMatchObject({expectedRevision:1,command:{
+      type:"transform_batch",targets:[{kind:"entity",id:"body"},{kind:"entity",id:"line"}],
+      transform:{kind:"move",world_displacement:{x:2,y:0,z:0}},
+    }});
+  });
+
+  it("places one mixed group copy atomically through the native CopyBatch contract",async()=>{
+    const f=await fixture(WORLD_TOP_CPLANE,true);
+    f.tool.start("Copy");
+    await f.tool.point([1,2,0],f.source());
+    await f.tool.point([3,2,0],f.source());
+    expect(f.calls).toHaveLength(0);
+    f.tool.text("",[3,2,0]);
+    await vi.waitFor(()=>expect(f.session).toBeNull());
+    expect(f.calls.map(q=>q.op)).toEqual(["execute","read"]);
+    expect(f.calls[0]).toMatchObject({expectedRevision:1,command:{
+      type:"copy_batch",copies:[
+        {source:{kind:"entity",id:"body"},destination:{kind:"entity",entity_id:expect.any(String),object_id:null}},
+        {source:{kind:"entity",id:"line"},destination:{kind:"entity",entity_id:expect.any(String),object_id:null}},
+      ],transform:{kind:"move",world_displacement:{x:2,y:0,z:0}},
+    }});
+  });
+
+  it("Scale2D uses the captured Front construction plane for the reference, ghost, and batch transform",async()=>{
+    const f=await fixture(WORLD_FRONT_CPLANE,true);
+    f.tool.start("Scale2D");
+    await f.tool.point([0,0,0],f.source());
+    await f.tool.point([0,0,1],f.source());
+    expect(f.session?.pickedPoints).toHaveLength(2);
+    const ghost=computeInteractivePreview(f.session!,[0,0,2],[]);
+    expect(ghost.meshes[0]?.edges.slice(-2)).toEqual([[4,3,4],[8,3,4]]);
+    await f.tool.point([0,0,2],f.source());
+    expect(f.calls).toHaveLength(2);
+    expect(f.calls[0]).toMatchObject({expectedRevision:1,command:{
+      type:"transform_batch",transform:{kind:"scale_reference",axes:[true,false,true],reference_length:1,target_length:2},
+    }});
+  });
+});
+
+it("uses native mixed translation/copy for explicit world vectors with document units",async()=>{
+  const move=await fixture(WORLD_TOP_CPLANE,true);
+  await move.tool.explicit("Move","Delta=1000,2m,-500");
+  expect(move.calls[0]).toMatchObject({command:{type:"transform_batch",targets:[{kind:"entity",id:"body"},{kind:"entity",id:"line"}],
+    transform:{kind:"move",world_displacement:{x:1,y:2,z:-0.5}}}});
+  const copy=await fixture(WORLD_TOP_CPLANE,true);
+  await copy.tool.explicit("Copy","Delta=1000,2m,-500");
+  expect(copy.calls[0]).toMatchObject({command:{type:"copy_batch",transform:{kind:"move",world_displacement:{x:1,y:2,z:-0.5}}}});
+});
+
+it("reports invalid or unsupported explicit input without sending any native mutation",async()=>{
+  const f=await fixture(WORLD_TOP_CPLANE,true);
+  await f.tool.explicit("Rotate","Angle=45 Center=0,0,0 Axis=0,0,1");
+  expect(f.calls).toEqual([]);
+  expect(f.report).toHaveBeenLastCalledWith("info",expect.stringContaining("multiple of 90"));
+  await f.tool.explicit("Move","Delta=10,20,30 Unknown=yes");
+  expect(f.calls).toEqual([]);
+  expect(f.report).toHaveBeenLastCalledWith("info",expect.stringContaining("invalid"));
+});
+
+it("renders a curve-only ghost without creating surface triangles",async()=>{
+  const f=await fixture();
+  f.selectCurve();
+  f.tool.start("Move");
+  f.tool.text("",[0,0,0]);
+  expect(f.session?.pickedPoints).toEqual([[3,3,2]]);
+  const ghost=computeInteractivePreview(f.session!,[4,3,2],[]);
+  expect(ghost.meshes[0]).toMatchObject({positions:[],indices:[],edges:[[3,3,2],[5,3,2]]});
+  await f.tool.point([4,3,2],f.source());
+  expect(f.calls[0]).toMatchObject({command:{type:"transform_batch",targets:[{kind:"entity",id:"line"}],
+    transform:{kind:"move",world_displacement:{x:1,y:0,z:0}}}});
+});
+
+it("keeps the first mixed Copy destination on a second requested placement and explains the native limit",async()=>{
+  const f=await fixture(WORLD_TOP_CPLANE,true);
+  f.tool.start("Copy");
+  await f.tool.point([1,1,0],f.source());
+  await f.tool.point([2,1,0],f.source());
+  await f.tool.point([3,1,0],f.source());
+  expect(f.session?.pickedPoints).toEqual([[1,1,0],[2,1,0]]);
+  expect(f.calls).toEqual([]);
+  expect(f.report).toHaveBeenLastCalledWith("info",expect.stringContaining("one destination per transaction"));
+  f.tool.text("",[3,1,0]);
+  await vi.waitFor(()=>expect(f.session).toBeNull());
+  expect(f.calls[0]).toMatchObject({command:{type:"copy_batch",transform:{kind:"move",world_displacement:{x:1,y:0,z:0}}}});
 });

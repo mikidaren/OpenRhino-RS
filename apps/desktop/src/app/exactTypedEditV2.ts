@@ -35,18 +35,18 @@ function rigid(frame:KernelDisplayPlacementV2) {
       x.y*y.z-x.z*y.y-z.x,x.z*y.x-x.x*y.z-z.y,x.x*y.y-x.y*y.x-z.z,
     )<=eps;
 }
-function numeric(input:string):number|null {
+export function numeric(input:string):number|null {
   if(!/^[+-]?(?:\d+\.?\d*|\.\d+)(?:e[+-]?\d+)?$/i.test(input))return null;
   const n=Number(input);
   return Number.isFinite(n)?n:null;
 }
-function triple(input:string,parse:(value:string)=>number|null):Vec3|null {
+export function triple(input:string,parse:(value:string)=>number|null):Vec3|null {
   const parts=input.split(",");
   if(parts.length!==3)return null;
   const [x,y,z]=parts.map(p=>parse(p.trim()));
   return x!=null&&y!=null&&z!=null?vec(x,y,z):null;
 }
-function explicitOptions(raw:string) {
+export function explicitOptions(raw:string) {
   const input=raw.trim();
   const matches=[...input.matchAll(/(?:^|\s)([a-z][a-z0-9]*)\s*=\s*/gi)];
   if(!matches.length||matches[0]!.index!==0)return null;

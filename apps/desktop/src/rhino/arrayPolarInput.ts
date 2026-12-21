@@ -32,3 +32,14 @@ export function polarCopyAngles(count: number, fill: number, limit = count - 1):
     return fill * k / intervals;
   });
 }
+
+/** ArrayBatch only certifies unique cardinal quarter-turn stations. */
+export function exactPolarQuarterTurn(count:number,fill:number,axis:readonly number[]):number|undefined {
+  if(count<2 || count>4 || !validPolarCount(count) || !validPolarAngle(fill) || axis.length!==3 ||
+    !axis.every(Number.isFinite) || axis.filter(v=>v!==0).length!==1)return;
+  const intervals=Math.abs(fill)===360?count:count-1;
+  const quarter=fill/intervals/90;
+  if(!Number.isInteger(quarter) || Math.abs(quarter)<1 || Math.abs(quarter)>3 ||
+    (Math.abs(quarter)===2 && count>2))return;
+  return quarter;
+}

@@ -50,35 +50,14 @@ export function createExactInteractionSelectionV2() {
     marquee(view: KernelReadProjectionV2, hits: ExactPickGroupV2, mode: ExactPickModeV2) {
       if (mode !== "replace" && !hits.bodies.length && !hits.curves.length) return;
       const last = state.view === view ? state : empty;
-      const bodies = groupEdit(last.group?.bodies ?? (last.body?.intent === "body" ? [last.body.pick] : []),
-        hits.bodies,p=>p.bodyId,mode);
-      const curves = groupEdit(last.group?.curves ?? (last.curve ? [last.curve] : []),hits.curves,p=>p.entityId,mode);
+      const beforeBodies=last.group?.bodies??(last.body?.intent==="body"?[last.body.pick]:[]);
+      const beforeCurves=last.group?.curves??(last.curve?[last.curve]:[]);
+      const bodies=groupEdit(beforeBodies,hits.bodies,p=>p.bodyId,mode);
+      const curves=groupEdit(beforeCurves,hits.curves,p=>p.entityId,mode);
+      if(mode==="remove"&&bodies.length===beforeBodies.length&&curves.length===beforeCurves.length)return;
       const count = bodies.length + curves.length;
       publish(!count ? empty : count > 1 ? {view,group:{bodies,curves}}
         : bodies.length ? {view,body:{intent:"body",pick:bodies[0]}} : {view,curve:curves[0]});
     },
   };
-}
-
-/** Delete admits the entire selection or none of it. Native metadata-linked
- * IDs cannot be removed by the existing geometry-only Remove command. */
-export function exactDeleteTargetsV2(state: Snapshot, current: KernelReadProjectionV2,
-    owns: (pick: KernelDisplayPickV2) => boolean, ownsCurve:(pick:ExactCurvePickV2)=>boolean): readonly string[] | undefined {
-  const graph=current.documentGraph;
-  if (state.view!==current || graph?.status==="unavailable" || state.subObjects?.length || state.body?.intent==="subObject") return;
-  const bodies=[...(state.body?[state.body.pick]:[]),...(state.group?.bodies??[])];
-  const curves=[...(state.curve?[state.curve]:[]),...(state.group?.curves??[])];
-  const fromCurrent=(p:KernelDisplayPickV2|ExactCurvePickV2)=>p.documentId===current.documentId&&p.revision===current.revision;
-  const bodyIds=new Set(current.caches.map(c=>c.bodyId)), curveIds=new Set(current.curveCaches?.map(c=>c.entityId));
-  const linked=new Set(graph?.objects.map(c=>c.entityId));
-  const targets=new Set<string>();
-  for(const p of bodies) {
-    if(!fromCurrent(p)||!bodyIds.has(p.bodyId)||!owns(p)||linked.has(p.bodyId))return;
-    targets.add(p.bodyId);
-  }
-  for(const p of curves) {
-    if(!fromCurrent(p)||!curveIds.has(p.entityId)||!ownsCurve(p)||linked.has(p.entityId))return;
-    targets.add(p.entityId);
-  }
-  if(targets.size)return [...targets];
 }

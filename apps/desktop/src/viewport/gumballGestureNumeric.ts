@@ -14,6 +14,7 @@ interface NumericActions {
   settleSurfaceExtrude(distance?: number): void;
   resetCustomGumballPivot(): void;
   cancelFaceDrag(): boolean;
+  clearCopyPreview():void;
   clearPushPullPreview(): void;
   clearGumballExtrudeGhost(): void;
   applySubObjectPushPullPreview(): void;
@@ -31,7 +32,7 @@ export function createGumballGestureNumeric(host: NumericPorts, actions: Numeric
   } = host;
   const {
     settleSurfaceExtrude, resetCustomGumballPivot, cancelFaceDrag, clearPushPullPreview,
-    clearGumballExtrudeGhost, applySubObjectPushPullPreview, finishGumballDrag, applyGumballPreview
+    clearGumballExtrudeGhost,clearCopyPreview,applySubObjectPushPullPreview,finishGumballDrag,applyGumballPreview
   } = actions;
   function openGumballNumericInput(
     handle: RhinoGumballHandleInfo,
@@ -65,6 +66,7 @@ export function createGumballGestureNumeric(host: NumericPorts, actions: Numeric
        extrude-dot keeps no snapshot (distance-only commit). */
     if (handle.kind !== "extrude" && !subActive && !gumballSnapshotRef.current) return;
     setExactScaleFeedback(null);
+    clearCopyPreview();
     /* Drop any tiny-move preview artifacts; RhinoGumball already restored
        the pivot exactly to the drag-start transform. */
     clearPushPullPreview();
@@ -89,6 +91,7 @@ export function createGumballGestureNumeric(host: NumericPorts, actions: Numeric
 
   function cancelGumballNumericInput() {
     if (!gumballNumericRef.current) return; /* blur after Enter-apply: no-op */
+    clearCopyPreview();
     if (gumballNumericRef.current.handle.surfaceExtrude) settleSurfaceExtrude();
     gumballNumericRef.current = null;
     const pivot = pivotRef.current;

@@ -32,7 +32,7 @@ function scene() {
     optionsRef: live(DEFAULT_RHINO_OPTIONS), aidsRef: live({gumball: true}),
     interactionProfileRef: live("rhino"), sessionRef: live(null),
     callbacksRef: live({onGumballTransform: commit}), gumballSnapshotRef: live(null),
-    blockDrags: live(new WeakMap()), exactGumballSnapshots: live(new WeakSet()), exactUi: live({hiddenMeshIds: []}),
+    blockDrags: live(new WeakMap()), exactGumballSnapshots: live(new WeakSet()), exactUi: live({hiddenMeshIds: [],hiddenCurveIds:[]}),
     exactBinding: live(undefined), kernelDisplayRef: live(null), auxDragRef: live(null),
     gumballCenterDragRef: live(null), customGumballPivotRef: live(null), gumballCopyRef: live(false),
     gumballDraggingRef: live(false), altKeyHeldRef: live(false), ctrlKeyHeldRef: live(false),
@@ -130,27 +130,39 @@ it("rejects a replaced exact read without dispatching a legacy transform; a fres
     bodyId:"exact", placement:{origin:{x:0,y:0,z:0}, x_axis:{x:1,y:0,z:0}, y_axis:{x:0,y:1,z:0},normal:{x:0,y:0,z:1}},
     positions:[[0,0,0],[1,0,0],[0,1,0]], normals:[[0,0,1],[0,0,1],[0,0,1]], indices:[0,1,2],
     edges:[[0,0,0],[1,0,0]], triangleFaceIds:["f"], edgeSegmentIds:["e"],
-  }]};
+  }],curveCaches:[{entityId:"exact-curve",representation:"line",placement:{origin:{x:3,y:0,z:0},
+    x_axis:{x:1,y:0,z:0},y_axis:{x:0,y:1,z:0},normal:{x:0,y:0,z:1}},positions:[[0,0,0],[1,0,0]]}]};
+  const selection={bodies:view.caches,curves:view.curveCaches!,targets:[{kind:"entity" as const,id:"exact"},{kind:"entity" as const,id:"exact-curve"}]};
   try {
     t.host.kernelDisplayRef.current = display;
-    t.host.exactUi.current = {exactBodyIdV2:"exact", onBeginExactGumballV2:() => write, hiddenMeshIds:[]};
+    const snap={snapshot:{view},selection};
+    t.host.exactUi.current = {exactGumballSelectionV2:snap,onBeginExactGumballV2:() => write,hiddenMeshIds:[],hiddenCurveIds:[]};
     t.host.exactBinding.current = {view};
     display.sync(undefined, view);
+    const box=display.exactGumballTargetsV2(view,selection)?.box;
+    expect(box?.getCenter(new THREE.Vector3()).toArray()).toEqual([2,.5,0]);
+    const children=[...display.group.children];
     t.session.startGumballDrag(move, false, false);
     expect(t.host.gumballSnapshotRef.current).not.toBeNull();
     t.pivot.position.x = 4;
+    t.session.applyGumballPreview();
+    expect(display.group.children).toHaveLength(4);
+    expect(display.group.children[3].matrix.elements[12]).toBe(7);
+    expect(children[1].position.x).toBe(3);
     const next = {...view, revision:3};
     t.host.exactBinding.current = {view:next};
     display.sync(undefined, next);
     t.session.commitRhinoGumballDrag(release);
     expect(write).not.toHaveBeenCalled();
     expect(t.pivot.position.x).toBe(0);
-    t.session.startGumballDrag(move, false, false);
+    expect(display.group.children).toHaveLength(2);
+    t.host.exactUi.current.exactGumballSelectionV2={snapshot:{view:next},selection};
+    t.session.startGumballDrag(move, true, true);
     t.pivot.position.y = 2;
     t.session.commitRhinoGumballDrag(release);
     t.session.commitRhinoGumballDrag(release);
     expect(write).toHaveBeenCalledOnce();
-    expect(write).toHaveBeenCalledWith(expect.objectContaining({translate:[0,2,0]}));
+    expect(write).toHaveBeenCalledWith(expect.objectContaining({translate:[0,2,0],copy:true}));
     expect(t.commit).not.toHaveBeenCalled();
   } finally { display.dispose(); }
 });
@@ -224,7 +236,7 @@ it("drags a minted edge with the real pointer hit handle; no body write before f
   const arm=vi.fn(()=>({closed:false,preview,markRendered:()=>true,confirm,cancel}));
   let overlay:import("./exactSubGripDragV2").GripOverlayV2|undefined;
   t.host.paintGrip=v=>{overlay=v;};
-  t.host.exactUi.current={exactSubPickV2:pick,onBeginExactSubGripV2:arm,hiddenMeshIds:[]};
+  t.host.exactUi.current={exactSubPickV2:pick,onBeginExactSubGripV2:arm,hiddenMeshIds:[],hiddenCurveIds:[]};
   const {gumball,pointer,camera}=mountHandle(t);
   try {
     pointer("pointerdown",60);pointer("pointermove",100);

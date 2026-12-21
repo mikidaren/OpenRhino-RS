@@ -1,6 +1,7 @@
 import * as THREE from "three";
 import { expect, it, vi } from "vitest";
-import {createExactInteractionSelectionV2,exactDeleteTargetsV2} from "../app/exactInteractionSelectionV2";
+import {createExactInteractionSelectionV2} from "../app/exactInteractionSelectionV2";
+import {resolveExactBatchSelectionV2} from "../app/exactBatchTargetsV2";
 import { bindKernelViewportV2 } from "../app/kernelViewportV2";
 import { projectKernelReadReplyV2 } from "../app/kernelReadProjectionV2";
 import { KernelReadDisplay } from "./kernelReadDisplay";
@@ -73,15 +74,15 @@ it("publishes an exact curve receipt only once under the same pane and live owne
   expect(pickKernelAt(h.host,pointer,{...h.down,exactViewAtDown:{...h.view}},"body")).toBe(true);
   expect(h.pickedCurve).toHaveBeenCalledTimes(1);
   expect(h.picked).not.toHaveBeenCalled();
-  const picks=createExactInteractionSelectionV2(),owns=h.host.exact!.ownsCurve;
+  const picks=createExactInteractionSelectionV2(),ids=()=>resolveExactBatchSelectionV2(picks.get(),h.host.exact)?.targets.map(row=>row.id);
   picks.curve(h.view,{...receipt});
-  expect(exactDeleteTargetsV2(picks.get(),h.view,()=>false,owns)).toBeUndefined();
+  expect(ids()).toBeUndefined();
   picks.curve(h.view,receipt);
-  expect(exactDeleteTargetsV2(picks.get(),h.view,()=>false,owns)).toEqual(["line"]);
+  expect(ids()).toEqual(["line"]);
   h.display.clip([new THREE.Plane(new THREE.Vector3(0,0,1),0)]);
-  expect(exactDeleteTargetsV2(picks.get(),h.view,()=>false,owns)).toBeUndefined();
+  expect(ids()).toBeUndefined();
   h.display.clip([]);
-  expect(exactDeleteTargetsV2(picks.get(),h.view,()=>false,owns)).toBeUndefined();
+  expect(ids()).toBeUndefined();
   h.display.dispose();
 });
 
@@ -136,12 +137,54 @@ it("uses real exact hits for Array postselection and honours Shift add and Ctrl 
   const queued={commandName:"ArrayLinear"};
   const selected=createExactInteractionSelectionV2();
   host.interactive=queued;
-  host.arraySelection=(hits,mode)=>selected.marquee(view,hits,mode);
-  expect(pickKernelAt(host,pointer,{...down,sessionAtDown:null},"body")).toBe(false);
+  host.batchSelection={current:()=>true,publish:(hits,mode)=>selected.marquee(view,hits,mode)};
+  expect(pickKernelAt(host,pointer,{...down,sessionAtDown:null},"body")).toBe(true);
   expect(pickKernelAt(host,pointer,{...down,sessionAtDown:queued,shiftKey:true},"body")).toBe(true);
   expect(selected.get().body?.pick.bodyId).toBe("body");
   expect(host.exact?.bodyEditSelection(selected.get().body!.pick)).toBeDefined();
   expect(pickKernelAt(host,pointer,{...down,sessionAtDown:queued,ctrlKey:true},"body")).toBe(true);
   expect(selected.get().body).toBeUndefined();
   display.dispose();
+});
+
+it("postselects a real standalone exact curve without starting a curve tool or requiring a body",()=>{
+  const h=fixture(true),session={commandName:"Move"},publish=vi.fn(),pointer={...h.pointer,clientY:0};
+  const host={...h.host,interactive:session,batchSelection:{current:()=>true,publish}};
+  expect(pickKernelAt(host,pointer,{...h.down,sessionAtDown:session,shiftKey:true},"body")).toBe(true);
+  expect(publish).toHaveBeenCalledWith({bodies:[],curves:[expect.objectContaining({entityId:"line"})]},"add");
+  expect(h.host.exact!.ownsCurve(publish.mock.calls[0][0].curves[0])).toBe(true);
+  expect(h.pickedCurve).not.toHaveBeenCalled();
+  publish.mockClear();
+  expect(pickKernelAt(host,pointer,{...h.down,sessionAtDown:{...session}},"body")).toBe(true);
+  expect(publish).not.toHaveBeenCalled();
+  h.display.dispose();
+});
+
+it("exact postselect marquee delivers mixed and blank replace hits without reading legacy selection",()=>{
+  const down={pane:"top" as const,interactionProfile:"rhino" as const,shiftKey:false,selectionCtrlKey:false,
+    ctrlShift:false,marquee:true,startedOnEmpty:true,relX:2,relY:3};
+  const host={rect:()=>({left:0,top:0}),currentEdgeRecords:{},componentEligible:false,exactOnly:true,
+    pickComponentEdges:()=>({physical:[],subd:[]}),computeMarqueeSelection:vi.fn(()=>["legacy mesh"]),
+    computeMarqueeCurveSelection:vi.fn(()=>["legacy curve"]),onMeshes:vi.fn(),onCurves:vi.fn(),
+    computeExactMarqueeSelection:vi.fn(()=>({bodies:["body"],curves:["curve"]})),onExactMarquee:vi.fn()};
+  publishMarqueeSelection(down,{clientX:9,clientY:15},host);
+  expect(host.onExactMarquee).toHaveBeenCalledWith({bodies:["body"],curves:["curve"]},"replace");
+  host.computeExactMarqueeSelection.mockReturnValue({bodies:[],curves:[]});
+  publishMarqueeSelection(down,{clientX:9,clientY:15},host);
+  expect(host.onExactMarquee).toHaveBeenLastCalledWith({bodies:[],curves:[]},"replace");
+  expect(host.computeMarqueeSelection).not.toHaveBeenCalled();
+  expect(host.computeMarqueeCurveSelection).not.toHaveBeenCalled();
+  expect(host.onMeshes).not.toHaveBeenCalled();
+  expect(host.onCurves).not.toHaveBeenCalled();
+});
+
+it("stale modifier sampling never claims an ordinary object in front of exact geometry",()=>{
+  const h=fixture(),geometry=new THREE.PlaneGeometry(2,2),material=new THREE.MeshBasicMaterial();
+  const ordinary=new THREE.Mesh(geometry,material),publish=vi.fn();
+  ordinary.position.z=1;ordinary.updateMatrixWorld();
+  const host={...h.host,wholeSelection:publish,ordinary:()=>[ordinary],pickCameraKey:()=>"later"};
+  expect(pickKernelAt(host,h.pointer,{...h.down,shiftKey:true},"body")).toBe(false);
+  expect(publish).not.toHaveBeenCalled();
+  expect(h.picked).not.toHaveBeenCalled();
+  h.display.dispose();geometry.dispose();material.dispose();
 });
