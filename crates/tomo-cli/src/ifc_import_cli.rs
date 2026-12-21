@@ -146,8 +146,12 @@ pub(crate) fn build_bundle(text: &str) -> CliResult<Value> {
         cold.body(&EntityIdV2(id.clone()))
             .map_err(|e| e.to_string())?;
     }
-    imported.quantities.sort_by(|a,b|a.body_id.cmp(&b.body_id));
-    imported.openings.sort_by(|a,b|a.opening_uuid.cmp(&b.opening_uuid));
+    imported
+        .quantities
+        .sort_by(|a, b| a.body_id.cmp(&b.body_id));
+    imported
+        .openings
+        .sort_by(|a, b| a.opening_uuid.cmp(&b.opening_uuid));
     let bundle = json!({"schema":BUNDLE_SCHEMA,"source_format":"IFC4","source_spf":text,
         "checkpoint":checkpoint, "revision":cold.revision(),"body_count":ids.len(),
         "model":imported.model,"openings":imported.openings,"quantities":imported.quantities,"source_products":products,
@@ -289,8 +293,9 @@ fn body_signature(b: &tomo_nurbs::brep::v2::BrepBodyV2) -> CliResult<Value> {
 
 fn reexport(bundle: &Value) -> CliResult<(String, &'static str)> {
     use tomo_cad::ifc4::{
-        read_ifc4, write_ifc4, write_ifc4_with_advanced, write_ifc4_with_cardinal_facets,
-        write_ifc4_with_openings, Ifc4Error, Ifc4Opening,
+        read_ifc4, write_ifc4, write_ifc4_mixed, write_ifc4_with_advanced,
+        write_ifc4_with_cardinal_facets, write_ifc4_with_openings, Ifc4Error, Ifc4GeometryKind,
+        Ifc4OccurrenceProfile, Ifc4Opening, Ifc4ProfileBinding,
     };
     reconcile(bundle)?;
     let original = read_ifc4(bundle["source_spf"].as_str().ok_or("missing IFC source")?)
@@ -312,7 +317,39 @@ fn reexport(bundle: &Value) -> CliResult<(String, &'static str)> {
             body: &opening.opening_body,
         });
     }
-    let (export, profile) = if !openings.is_empty() {
+    let any_advanced = original
+        .geometry_kinds
+        .iter()
+        .any(|(_, k)| *k == Ifc4GeometryKind::AdvancedBrep);
+    let mixed = any_advanced
+        && (!openings.is_empty()
+            || original
+                .geometry_kinds
+                .iter()
+                .any(|(_, k)| *k != Ifc4GeometryKind::AdvancedBrep));
+    let (export, profile) = if mixed {
+        // The per-body profile is derived from actually parsed source IFC
+        // representation kinds, not the shape's guessed semantic class.
+        let profiles = original
+            .geometry_kinds
+            .iter()
+            .map(|(id, k)| Ifc4ProfileBinding {
+                body_id: id.clone(),
+                profile: match k {
+                    Ifc4GeometryKind::AdvancedBrep => Ifc4OccurrenceProfile::AdvancedBrep,
+                    Ifc4GeometryKind::FacetedBrep => Ifc4OccurrenceProfile::CardinalFacets,
+                    Ifc4GeometryKind::ExtrudedCircle | Ifc4GeometryKind::ExtrudedRectangle => {
+                        Ifc4OccurrenceProfile::StrictDefault
+                    }
+                },
+            })
+            .collect::<Vec<_>>();
+        (
+            write_ifc4_mixed(&original.model, &bodies, &profiles, &openings)
+                .map_err(|e| e.to_string())?,
+            "explicit_mixed_source_profiles",
+        )
+    } else if !openings.is_empty() {
         (
             write_ifc4_with_openings(&original.model, &bodies, &openings)
                 .map_err(|e| e.to_string())?,

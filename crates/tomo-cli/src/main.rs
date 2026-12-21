@@ -175,6 +175,7 @@ pub(crate) fn run(args: &[String]) -> CliResult<Value> {
         })),
         "catalog" => run_catalog(rest),
         "eval" => run_eval(rest),
+        "ifc" if matches!(rest.first().map(String::as_str),Some("export-model"))=>exact_cli::run_ifc_export_model(&rest[1..]),
         "ifc" => ifc_import_cli::run(rest),
         "kernel" if matches!(rest.first().map(String::as_str), Some("step")) => {
             exact_cli::run_exact_step(&rest[1..])

@@ -1,0 +1,1146 @@
+{
+  "scope": "I3 exact bounded mixed IFC4 import/export, not general analytic/freeform IFC4",
+  "base": "44b8141fa10001e5cc78290b7929c87455f53588",
+  "rust": {
+    "passed": 2895,
+    "failed": 0,
+    "ignored": 0,
+    "suites": 59
+  },
+  "native_wasm": {
+    "bytes": 385572,
+    "sha256": "2f508be4b9c48b4349c8abc1a177f837e8bf8f87d2355e0a30ed37687b140d87",
+    "frames": {
+      "first:ifc": {
+        "bytes": 46444,
+        "sha256": "9ad65d387f9f4af087ee0a92864bf8d292733cedb8848d4b0d2e1f2dbf7b0066"
+      },
+      "first:read": {
+        "bytes": 146299,
+        "sha256": "0e15cca154a6bca8f7ccba753e96d5ba967ff0ea10fae72f9b29ab66949cbe8f"
+      },
+      "second:ifc": {
+        "bytes": 46426,
+        "sha256": "4908fd3e5c6d148d40bcfa25f60bb122ee7e379bb0fd9e2fe0883ee867c912e3"
+      },
+      "second:read": {
+        "bytes": 146299,
+        "sha256": "2f41b4538b91282c4b182e407545f7f3e7b29406bee4de62d17589f317951914"
+      }
+    },
+    "exact": true
+  },
+  "cli": {
+    "cold_processes": 9,
+    "first_sha256": "9ad65d387f9f4af087ee0a92864bf8d292733cedb8848d4b0d2e1f2dbf7b0066",
+    "reexport_sha256": "4908fd3e5c6d148d40bcfa25f60bb122ee7e379bb0fd9e2fe0883ee867c912e3",
+    "source_sha256": "178442f79fcb98f1c2c0e7a4715d03c1e3d55bb567c9524bc792d32ea118f98d",
+    "mapping_sha256": "56d2c3914595a7d9a29b71dc426aadddfbc50cc87085e9c820e145fea2d19693"
+  },
+  "native_negative": {
+    "actual_periodic_spf_mutations": 12,
+    "byte_limit": 1,
+    "cli_atomic_refusals": 5,
+    "sphere_not_admitted": true,
+    "unsupported_scalar_area_request_refused": true
+  },
+  "external": {
+    "ifcopenshell": "0.8.3",
+    "reports": [
+      {
+        "file": "i3-mixed-cli.ifc",
+        "sha256": "9ad65d387f9f4af087ee0a92864bf8d292733cedb8848d4b0d2e1f2dbf7b0066",
+        "schema": "IFC4",
+        "express_errors": [],
+        "products": {
+          "004I8pH5LcTuYP0000000e": {
+            "name": "column",
+            "class": "IfcColumn",
+            "storey": [
+              "Storey"
+            ],
+            "material": [
+              "Concrete"
+            ],
+            "layers": [
+              "A-Structure"
+            ],
+            "quantities": {
+              "MaterialVolume": 6.283185307179586,
+              "BoundaryArea": 18.84955592153876
+            },
+            "default": {
+              "freecad_version": [
+                "1",
+                "0",
+                "0"
+              ],
+              "valid": true,
+              "solids": 1,
+              "shells": 1,
+              "closed": true,
+              "faces": 3,
+              "volume": 6.28318530717959,
+              "area_occ": 18.849555921538773,
+              "bounds": [
+                11.0,
+                -1.0,
+                0.0,
+                13.0,
+                1.0,
+                2.0
+              ],
+              "centroid": [
+                12.0,
+                1.0679391398982203e-17,
+                1.0
+              ],
+              "probe_count": 4,
+              "probe_mismatches": []
+            },
+            "configured": {
+              "freecad_version": [
+                "1",
+                "0",
+                "0"
+              ],
+              "valid": true,
+              "solids": 1,
+              "shells": 1,
+              "closed": true,
+              "faces": 3,
+              "volume": 6.28318530717959,
+              "area_occ": 18.849555921538773,
+              "bounds": [
+                11.0,
+                -1.0,
+                0.0,
+                13.0,
+                1.0,
+                2.0
+              ],
+              "centroid": [
+                12.0,
+                1.0679391398982203e-17,
+                1.0
+              ],
+              "probe_count": 4,
+              "probe_mismatches": [],
+              "occ_area_1e-6": true,
+              "occ_bbox_1e-6": true
+            }
+          },
+          "004I8pH5LcTuYP0000000o": {
+            "name": "periodic-roof",
+            "class": "IfcRoof",
+            "storey": [
+              "Second storey"
+            ],
+            "material": [],
+            "layers": [
+              "屋面"
+            ],
+            "quantities": {
+              "MaterialVolume": 37.21
+            },
+            "default": {
+              "freecad_version": [
+                "1",
+                "0",
+                "0"
+              ],
+              "valid": true,
+              "solids": 0,
+              "shells": 0,
+              "closed": false,
+              "faces": 16
+            },
+            "configured": {
+              "freecad_version": [
+                "1",
+                "0",
+                "0"
+              ],
+              "valid": true,
+              "solids": 1,
+              "shells": 1,
+              "closed": true,
+              "faces": 16,
+              "volume": 37.21000000000001,
+              "area_occ": 117.33611238525282,
+              "bounds": [
+                6.9999999,
+                6.9999999,
+                7.4999999,
+                17.0000001,
+                17.0000001,
+                8.5000001
+              ],
+              "centroid": [
+                12.0,
+                12.0,
+                8.0
+              ],
+              "all_original_cubic_poles": true,
+              "area_read_poles_gauss": {
+                "16": 117.33611698822483,
+                "32": 117.33611698822375,
+                "64": 117.33611698822392
+              },
+              "probe_count": 49,
+              "probe_mismatches": [],
+              "area_source_1e-6": true,
+              "occ_area_1e-6": false,
+              "occ_bbox_1e-6": true
+            }
+          },
+          "004I8pH5LcTuYP0000000y": {
+            "name": "roof",
+            "class": "IfcRoof",
+            "storey": [
+              "Second storey"
+            ],
+            "material": [],
+            "layers": [
+              "屋面"
+            ],
+            "quantities": {
+              "MaterialVolume": 77.44444444444446
+            },
+            "default": {
+              "freecad_version": [
+                "1",
+                "0",
+                "0"
+              ],
+              "valid": true,
+              "solids": 0,
+              "shells": 0,
+              "closed": false,
+              "faces": 6
+            },
+            "configured": {
+              "freecad_version": [
+                "1",
+                "0",
+                "0"
+              ],
+              "valid": true,
+              "solids": 1,
+              "shells": 1,
+              "closed": true,
+              "faces": 6,
+              "volume": 77.44444444444444,
+              "area_occ": 107.2788146807561,
+              "bounds": [
+                1.9999999,
+                13.9999999,
+                3.9999999,
+                6.0000001,
+                18.0000001,
+                8.9900001
+              ],
+              "centroid": [
+                4.0,
+                16.0,
+                6.421106527977044
+              ],
+              "quadratic_supports": [
+                {
+                  "degree": [
+                    2,
+                    2
+                  ],
+                  "poles": [
+                    [
+                      [
+                        2.0,
+                        14.0,
+                        8.5625
+                      ],
+                      [
+                        2.0,
+                        16.0,
+                        8.9375
+                      ],
+                      [
+                        2.0,
+                        18.0,
+                        8.5625
+                      ]
+                    ],
+                    [
+                      [
+                        4.0,
+                        14.0,
+                        8.9375
+                      ],
+                      [
+                        4.0,
+                        16.0,
+                        9.5625
+                      ],
+                      [
+                        4.0,
+                        18.0,
+                        8.9375
+                      ]
+                    ],
+                    [
+                      [
+                        6.0,
+                        14.0,
+                        8.5625
+                      ],
+                      [
+                        6.0,
+                        16.0,
+                        8.9375
+                      ],
+                      [
+                        6.0,
+                        18.0,
+                        8.5625
+                      ]
+                    ]
+                  ],
+                  "midpoint": [
+                    4.0,
+                    16.0,
+                    9.0
+                  ]
+                }
+              ],
+              "probe_count": 53,
+              "probe_mismatches": [],
+              "occ_area_1e-6": true,
+              "occ_bbox_1e-6": false,
+              "exact_imported_roof_support": true
+            }
+          },
+          "004I8pH5LcTuYP0000000K": {
+            "name": "ifc4:1pLD5WmHfPgwt$6U3r4IDj",
+            "class": "IfcWall",
+            "storey": [
+              "Storey"
+            ],
+            "material": [
+              "Concrete"
+            ],
+            "layers": [
+              "A-Structure"
+            ],
+            "quantities": {
+              "MaterialVolume": 6.75,
+              "BoundaryArea": 60.875
+            },
+            "default": {
+              "freecad_version": [
+                "1",
+                "0",
+                "0"
+              ],
+              "valid": true,
+              "solids": 1,
+              "shells": 1,
+              "closed": true,
+              "faces": 10,
+              "volume": 6.75,
+              "area_occ": 60.875,
+              "bounds": [
+                0.0,
+                5.0,
+                4.25,
+                8.0,
+                5.25,
+                8.0
+              ],
+              "centroid": [
+                4.249999999999999,
+                5.125,
+                6.222222222222222
+              ],
+              "probe_count": 4,
+              "probe_mismatches": []
+            },
+            "configured": {
+              "freecad_version": [
+                "1",
+                "0",
+                "0"
+              ],
+              "valid": true,
+              "solids": 1,
+              "shells": 1,
+              "closed": true,
+              "faces": 10,
+              "volume": 6.75,
+              "area_occ": 60.875,
+              "bounds": [
+                0.0,
+                5.0,
+                4.25,
+                8.0,
+                5.25,
+                8.0
+              ],
+              "centroid": [
+                4.249999999999999,
+                5.125,
+                6.222222222222222
+              ],
+              "probe_count": 4,
+              "probe_mismatches": [],
+              "occ_area_1e-6": true,
+              "occ_bbox_1e-6": true
+            }
+          },
+          "004I8pH5LcTuYP0000000U": {
+            "name": "upper-wall",
+            "class": "IfcWall",
+            "storey": [
+              "Second storey"
+            ],
+            "material": [
+              "Concrete"
+            ],
+            "layers": [
+              "A-Structure"
+            ],
+            "quantities": {
+              "MaterialVolume": 7.5,
+              "BoundaryArea": 65.875
+            },
+            "default": {
+              "freecad_version": [
+                "1",
+                "0",
+                "0"
+              ],
+              "valid": true,
+              "solids": 0,
+              "shells": 0,
+              "closed": false,
+              "faces": 6
+            },
+            "configured": {
+              "freecad_version": [
+                "1",
+                "0",
+                "0"
+              ],
+              "valid": true,
+              "solids": 1,
+              "shells": 1,
+              "closed": true,
+              "faces": 6,
+              "volume": 7.5,
+              "area_occ": 65.875,
+              "bounds": [
+                0.0,
+                0.0,
+                4.0,
+                8.0,
+                0.25,
+                7.75
+              ],
+              "centroid": [
+                3.9999999999999996,
+                0.125,
+                5.875
+              ],
+              "probe_count": 3,
+              "probe_mismatches": [],
+              "occ_area_1e-6": true,
+              "occ_bbox_1e-6": true
+            }
+          }
+        },
+        "spatial": [
+          [
+            "IfcBuilding",
+            "Building"
+          ],
+          [
+            "IfcBuildingStorey",
+            "Storey"
+          ],
+          [
+            "IfcBuildingStorey",
+            "Second storey"
+          ],
+          [
+            "IfcSite",
+            "Site"
+          ]
+        ],
+        "voids": [
+          [
+            "004I8pH5LcTuYP0000000K",
+            "004I8pH5LcTuYP0000001Q"
+          ]
+        ]
+      },
+      {
+        "file": "i3-mixed-reexport.ifc",
+        "sha256": "4908fd3e5c6d148d40bcfa25f60bb122ee7e379bb0fd9e2fe0883ee867c912e3",
+        "schema": "IFC4",
+        "express_errors": [],
+        "products": {
+          "004I8pH5LcTuYP0000000e": {
+            "name": "column",
+            "class": "IfcColumn",
+            "storey": [
+              "Storey"
+            ],
+            "material": [
+              "Concrete"
+            ],
+            "layers": [
+              "A-Structure"
+            ],
+            "quantities": {
+              "MaterialVolume": 6.283185307179586,
+              "BoundaryArea": 18.84955592153876
+            },
+            "default": {
+              "freecad_version": [
+                "1",
+                "0",
+                "0"
+              ],
+              "valid": true,
+              "solids": 1,
+              "shells": 1,
+              "closed": true,
+              "faces": 3,
+              "volume": 6.28318530717959,
+              "area_occ": 18.849555921538773,
+              "bounds": [
+                11.0,
+                -1.0,
+                0.0,
+                13.0,
+                1.0,
+                2.0
+              ],
+              "centroid": [
+                12.0,
+                1.0679391398982203e-17,
+                1.0
+              ],
+              "probe_count": 4,
+              "probe_mismatches": []
+            },
+            "configured": {
+              "freecad_version": [
+                "1",
+                "0",
+                "0"
+              ],
+              "valid": true,
+              "solids": 1,
+              "shells": 1,
+              "closed": true,
+              "faces": 3,
+              "volume": 6.28318530717959,
+              "area_occ": 18.849555921538773,
+              "bounds": [
+                11.0,
+                -1.0,
+                0.0,
+                13.0,
+                1.0,
+                2.0
+              ],
+              "centroid": [
+                12.0,
+                1.0679391398982203e-17,
+                1.0
+              ],
+              "probe_count": 4,
+              "probe_mismatches": [],
+              "occ_area_1e-6": true,
+              "occ_bbox_1e-6": true
+            }
+          },
+          "004I8pH5LcTuYP0000000o": {
+            "name": "periodic-roof",
+            "class": "IfcRoof",
+            "storey": [
+              "Second storey"
+            ],
+            "material": [],
+            "layers": [
+              "屋面"
+            ],
+            "quantities": {
+              "MaterialVolume": 37.21
+            },
+            "default": {
+              "freecad_version": [
+                "1",
+                "0",
+                "0"
+              ],
+              "valid": true,
+              "solids": 0,
+              "shells": 0,
+              "closed": false,
+              "faces": 16
+            },
+            "configured": {
+              "freecad_version": [
+                "1",
+                "0",
+                "0"
+              ],
+              "valid": true,
+              "solids": 1,
+              "shells": 1,
+              "closed": true,
+              "faces": 16,
+              "volume": 37.21000000000001,
+              "area_occ": 117.33611238525282,
+              "bounds": [
+                6.9999999,
+                6.9999999,
+                7.4999999,
+                17.0000001,
+                17.0000001,
+                8.5000001
+              ],
+              "centroid": [
+                12.0,
+                12.0,
+                8.0
+              ],
+              "all_original_cubic_poles": true,
+              "area_read_poles_gauss": {
+                "16": 117.33611698822483,
+                "32": 117.33611698822375,
+                "64": 117.33611698822392
+              },
+              "probe_count": 49,
+              "probe_mismatches": [],
+              "area_source_1e-6": true,
+              "occ_area_1e-6": false,
+              "occ_bbox_1e-6": true
+            }
+          },
+          "004I8pH5LcTuYP0000000y": {
+            "name": "roof",
+            "class": "IfcRoof",
+            "storey": [
+              "Second storey"
+            ],
+            "material": [],
+            "layers": [
+              "屋面"
+            ],
+            "quantities": {
+              "MaterialVolume": 77.44444444444446
+            },
+            "default": {
+              "freecad_version": [
+                "1",
+                "0",
+                "0"
+              ],
+              "valid": true,
+              "solids": 0,
+              "shells": 0,
+              "closed": false,
+              "faces": 6
+            },
+            "configured": {
+              "freecad_version": [
+                "1",
+                "0",
+                "0"
+              ],
+              "valid": true,
+              "solids": 1,
+              "shells": 1,
+              "closed": true,
+              "faces": 6,
+              "volume": 77.44444444444444,
+              "area_occ": 107.2788146807561,
+              "bounds": [
+                1.9999999,
+                13.9999999,
+                3.9999999,
+                6.0000001,
+                18.0000001,
+                8.9900001
+              ],
+              "centroid": [
+                4.0,
+                16.0,
+                6.421106527977044
+              ],
+              "quadratic_supports": [
+                {
+                  "degree": [
+                    2,
+                    2
+                  ],
+                  "poles": [
+                    [
+                      [
+                        2.0,
+                        14.0,
+                        8.5625
+                      ],
+                      [
+                        2.0,
+                        16.0,
+                        8.9375
+                      ],
+                      [
+                        2.0,
+                        18.0,
+                        8.5625
+                      ]
+                    ],
+                    [
+                      [
+                        4.0,
+                        14.0,
+                        8.9375
+                      ],
+                      [
+                        4.0,
+                        16.0,
+                        9.5625
+                      ],
+                      [
+                        4.0,
+                        18.0,
+                        8.9375
+                      ]
+                    ],
+                    [
+                      [
+                        6.0,
+                        14.0,
+                        8.5625
+                      ],
+                      [
+                        6.0,
+                        16.0,
+                        8.9375
+                      ],
+                      [
+                        6.0,
+                        18.0,
+                        8.5625
+                      ]
+                    ]
+                  ],
+                  "midpoint": [
+                    4.0,
+                    16.0,
+                    9.0
+                  ]
+                }
+              ],
+              "probe_count": 53,
+              "probe_mismatches": [],
+              "occ_area_1e-6": true,
+              "occ_bbox_1e-6": false,
+              "exact_imported_roof_support": true
+            }
+          },
+          "004I8pH5LcTuYP0000000K": {
+            "name": "ifc4:1pLD5WmHfPgwt$6U3r4IDj",
+            "class": "IfcWall",
+            "storey": [
+              "Storey"
+            ],
+            "material": [
+              "Concrete"
+            ],
+            "layers": [
+              "A-Structure"
+            ],
+            "quantities": {
+              "MaterialVolume": 6.75,
+              "BoundaryArea": 60.875
+            },
+            "default": {
+              "freecad_version": [
+                "1",
+                "0",
+                "0"
+              ],
+              "valid": true,
+              "solids": 1,
+              "shells": 1,
+              "closed": true,
+              "faces": 10,
+              "volume": 6.75,
+              "area_occ": 60.875,
+              "bounds": [
+                0.0,
+                5.0,
+                4.25,
+                8.0,
+                5.25,
+                8.0
+              ],
+              "centroid": [
+                4.249999999999999,
+                5.125,
+                6.222222222222222
+              ],
+              "probe_count": 4,
+              "probe_mismatches": []
+            },
+            "configured": {
+              "freecad_version": [
+                "1",
+                "0",
+                "0"
+              ],
+              "valid": true,
+              "solids": 1,
+              "shells": 1,
+              "closed": true,
+              "faces": 10,
+              "volume": 6.75,
+              "area_occ": 60.875,
+              "bounds": [
+                0.0,
+                5.0,
+                4.25,
+                8.0,
+                5.25,
+                8.0
+              ],
+              "centroid": [
+                4.249999999999999,
+                5.125,
+                6.222222222222222
+              ],
+              "probe_count": 4,
+              "probe_mismatches": [],
+              "occ_area_1e-6": true,
+              "occ_bbox_1e-6": true
+            }
+          },
+          "004I8pH5LcTuYP0000000U": {
+            "name": "upper-wall",
+            "class": "IfcWall",
+            "storey": [
+              "Second storey"
+            ],
+            "material": [
+              "Concrete"
+            ],
+            "layers": [
+              "A-Structure"
+            ],
+            "quantities": {
+              "MaterialVolume": 7.5,
+              "BoundaryArea": 65.875
+            },
+            "default": {
+              "freecad_version": [
+                "1",
+                "0",
+                "0"
+              ],
+              "valid": true,
+              "solids": 0,
+              "shells": 0,
+              "closed": false,
+              "faces": 6
+            },
+            "configured": {
+              "freecad_version": [
+                "1",
+                "0",
+                "0"
+              ],
+              "valid": true,
+              "solids": 1,
+              "shells": 1,
+              "closed": true,
+              "faces": 6,
+              "volume": 7.5,
+              "area_occ": 65.875,
+              "bounds": [
+                0.0,
+                0.0,
+                4.0,
+                8.0,
+                0.25,
+                7.75
+              ],
+              "centroid": [
+                3.9999999999999996,
+                0.125,
+                5.875
+              ],
+              "probe_count": 3,
+              "probe_mismatches": [],
+              "occ_area_1e-6": true,
+              "occ_bbox_1e-6": true
+            }
+          }
+        },
+        "spatial": [
+          [
+            "IfcBuilding",
+            "Building"
+          ],
+          [
+            "IfcBuildingStorey",
+            "Storey"
+          ],
+          [
+            "IfcBuildingStorey",
+            "Second storey"
+          ],
+          [
+            "IfcSite",
+            "Site"
+          ]
+        ],
+        "voids": [
+          [
+            "004I8pH5LcTuYP0000000K",
+            "004I8pH5LcTuYP0000001Q"
+          ]
+        ]
+      }
+    ],
+    "partitions": [
+      {
+        "file": "advanced-roof-intersection.ifc",
+        "sha256": "852e0a03791f842c4ce17cb6bb0afabb6312c896517f5adfbba19724f35b0754",
+        "schema": "IFC4",
+        "express_errors": [],
+        "products": {
+          "004I8pH5LcTuYP00000008": {
+            "name": "Certified nonperiodic body",
+            "class": "IfcBuildingElementProxy",
+            "storey": [
+              "Storey"
+            ],
+            "material": [],
+            "layers": [],
+            "quantities": {},
+            "default": {
+              "freecad_version": [
+                "1",
+                "0",
+                "0"
+              ],
+              "valid": true,
+              "solids": 0,
+              "shells": 0,
+              "closed": false,
+              "faces": 6
+            },
+            "configured": {
+              "freecad_version": [
+                "1",
+                "0",
+                "0"
+              ],
+              "valid": true,
+              "solids": 1,
+              "shells": 1,
+              "closed": true,
+              "faces": 6,
+              "volume": 77.44444444444444,
+              "area_occ": 107.2788146807561,
+              "bounds": [
+                1.9999999,
+                1.9999999,
+                -1e-07,
+                6.0000001,
+                6.0000001,
+                4.9900001000000005
+              ],
+              "centroid": [
+                4.0,
+                4.0,
+                2.421106527977044
+              ],
+              "probe_count": 448,
+              "probe_mismatches": []
+            }
+          }
+        },
+        "spatial": [
+          [
+            "IfcBuilding",
+            "Building"
+          ],
+          [
+            "IfcBuildingStorey",
+            "Storey"
+          ],
+          [
+            "IfcSite",
+            "Site"
+          ]
+        ],
+        "voids": []
+      },
+      {
+        "file": "advanced-roof-difference.ifc",
+        "sha256": "00d2ecd2c8ae0f4a9180d0dd2d71c1b5a11a71c51d9142de728d0ccced3131b7",
+        "schema": "IFC4",
+        "express_errors": [],
+        "products": {
+          "004I8pH5LcTuYP00000008": {
+            "name": "Certified nonperiodic body",
+            "class": "IfcBuildingElementProxy",
+            "storey": [
+              "Storey"
+            ],
+            "material": [],
+            "layers": [],
+            "quantities": {},
+            "default": {
+              "freecad_version": [
+                "1",
+                "0",
+                "0"
+              ],
+              "valid": true,
+              "solids": 0,
+              "shells": 0,
+              "closed": false,
+              "faces": 32
+            },
+            "configured": {
+              "freecad_version": [
+                "1",
+                "0",
+                "0"
+              ],
+              "valid": true,
+              "solids": 1,
+              "shells": 1,
+              "closed": true,
+              "faces": 32,
+              "volume": 206.9999999999999,
+              "area_occ": 301.4843963848781,
+              "bounds": [
+                -1e-07,
+                -1e-07,
+                -1e-07,
+                8.0000001,
+                8.0000001,
+                4.7500001
+              ],
+              "centroid": [
+                4.0,
+                4.0,
+                2.1612500000000012
+              ],
+              "probe_count": 448,
+              "probe_mismatches": []
+            }
+          }
+        },
+        "spatial": [
+          [
+            "IfcBuilding",
+            "Building"
+          ],
+          [
+            "IfcBuildingStorey",
+            "Storey"
+          ],
+          [
+            "IfcSite",
+            "Site"
+          ]
+        ],
+        "voids": []
+      },
+      {
+        "file": "advanced-roof-union.ifc",
+        "sha256": "3bcf3e0f52e412739099e036af8d7b32fb140d3e91f824ca4da1954710e31d59",
+        "schema": "IFC4",
+        "express_errors": [],
+        "products": {
+          "004I8pH5LcTuYP00000008": {
+            "name": "Certified nonperiodic body",
+            "class": "IfcBuildingElementProxy",
+            "storey": [
+              "Storey"
+            ],
+            "material": [],
+            "layers": [],
+            "quantities": {},
+            "default": {
+              "freecad_version": [
+                "1",
+                "0",
+                "0"
+              ],
+              "valid": true,
+              "solids": 0,
+              "shells": 0,
+              "closed": false,
+              "faces": 34
+            },
+            "configured": {
+              "freecad_version": [
+                "1",
+                "0",
+                "0"
+              ],
+              "valid": true,
+              "solids": 1,
+              "shells": 1,
+              "closed": true,
+              "faces": 34,
+              "volume": 351.0,
+              "area_occ": 327.4843963848781,
+              "bounds": [
+                -1e-07,
+                -1e-07,
+                0.0,
+                8.0000001,
+                8.0000001,
+                9.0000001
+              ],
+              "centroid": [
+                4.0,
+                4.0,
+                3.120737179487179
+              ],
+              "probe_count": 448,
+              "probe_mismatches": []
+            }
+          }
+        },
+        "spatial": [
+          [
+            "IfcBuilding",
+            "Building"
+          ],
+          [
+            "IfcBuildingStorey",
+            "Storey"
+          ],
+          [
+            "IfcSite",
+            "Site"
+          ]
+        ],
+        "voids": []
+      }
+    ],
+    "gate_errors": [],
+    "geometry_gate": true
+  }
+}

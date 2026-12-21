@@ -66,6 +66,9 @@ fn exact_number(value: &Value) -> bool {
         }
 }
 fn named_model(value: &Value) -> bool {
+    named_model_n(value, 1, 1)
+}
+fn named_model_n(value: &Value, min: usize, max: usize) -> bool {
     let Some(fields) = value.as_object() else {
         return false;
     };
@@ -78,12 +81,12 @@ fn named_model(value: &Value) -> bool {
         || !named_tree(&value["project"])
         || !named_rows(&value["spatial"], 16)
         || !named_rows(&value["materials"], 8)
-        || !named_rows(&value["occurrences"], 1)
+        || !named_rows(&value["occurrences"], max)
     {
         return false;
     }
     let occurrences = value["occurrences"].as_array().expect("checked named rows");
-    if occurrences.len() != 1 {
+    if !(min..=max).contains(&occurrences.len()) {
         return false;
     }
     if !value["spatial"]
@@ -107,13 +110,12 @@ fn named_model(value: &Value) -> bool {
     }
     // Explicit nullable options must not silently disappear in a derived
     // Option field. No positional alternate record encoding is admitted.
-    ["material", "quantity"].iter().all(|k| {
-        occurrences[0]
-            .get(*k)
-            .is_some_and(|v| v.is_null() || v.is_object())
-    }) && occurrences[0]
-        .get("layer")
-        .is_none_or(|v| v.is_null() || v.is_object())
+    occurrences.iter().all(|o| {
+        ["material", "quantity"]
+            .iter()
+            .all(|k| o.get(*k).is_some_and(|v| v.is_null() || v.is_object()))
+            && o.get("layer").is_none_or(|v| v.is_null() || v.is_object())
+    })
 }
 fn parse_manifest(path: &Path, id: &str) -> CliResult<Manifest> {
     let text = read_limited_utf8(path, MAX_MAPPING_BYTES)?;
@@ -258,5 +260,120 @@ pub(super) fn run(args: &[String]) -> CliResult<Value> {
         "product_row":receipt.product_row,"representation_row":receipt.representation_row,
         "volume_m3":receipt.volume_m3,"surface_area_m2":receipt.surface_area_m2,
         "bytes":native.text.len(),"out":request.output}),
+    )
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct ModelOpening {
+    host_body_id: String,
+    opening_body_id: String,
+    uuid: String,
+    name: String,
+    relation_uuid: String,
+    predefined_type: tomo_cad::ifc4::Ifc4OpeningType,
+}
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct ModelManifest {
+    schema: String,
+    expected_revision: u64,
+    mapping: tomo_cad::ifc4::Ifc4Model,
+    profiles: Vec<tomo_cad::ifc4::Ifc4ProfileBinding>,
+    openings: Vec<ModelOpening>,
+}
+pub(super) fn run_model(args: &[String]) -> CliResult<Value> {
+    use std::collections::BTreeSet;
+    use tomo_nurbs::brep::v2::BodyId;
+    let x = ToolArgs::new(
+        args,
+        &["--mapping", "--out"],
+        &[],
+        "ifc export-model CHECKPOINT --mapping META.json --out NEW.ifc",
+    )?;
+    let output = Path::new(x.required("--out")?);
+    if crate::scene::extension(output) != "ifc" {
+        return Err("IFC model output requires .ifc".into());
+    }
+    match fs::symlink_metadata(output) {
+        Ok(_) => return Err("exact output already exists; refusing to overwrite".into()),
+        Err(e) if e.kind() == ErrorKind::NotFound => (),
+        Err(e) => return Err(e.to_string()),
+    }
+    let text = read_limited_utf8(Path::new(x.required("--mapping")?), MAX_MAPPING_BYTES)?;
+    let Unique(v) = serde_json::from_str::<Unique>(&text).map_err(|e| e.to_string())?;
+    if !v.is_object()
+        || !named_model_n(&v["mapping"], 1, 32)
+        || !named_rows(&v["profiles"], 32)
+        || !named_rows(&v["openings"], 32)
+    {
+        return Err(
+            "IFC mixed model requires explicit bounded named occurrence profiles and openings"
+                .into(),
+        );
+    }
+    let m: ModelManifest = serde_json::from_value(v).map_err(|e| e.to_string())?;
+    if m.schema != "tomo.ifc-exact-model-mapping/1" {
+        return Err("unsupported mixed IFC mapping schema".into());
+    }
+    let session = load_checkpoint(x.path)?;
+    if m.expected_revision != session.revision() {
+        return Err("IFC model revision mismatch".into());
+    }
+    if session.document_graph().is_some_and(|g| {
+        !g.instances.is_empty() || !g.definitions.is_empty() || !g.source_omissions.is_empty()
+    }) {
+        return Err("complete mixed model requires flat source with no omissions".into());
+    }
+    let mut selected = BTreeSet::new();
+    let mut bodies = Vec::new();
+    for p in &m.mapping.occurrences {
+        if !selected.insert(p.body_id.0.clone()) {
+            return Err("duplicate source occurrence".into());
+        }
+        bodies.push(
+            session
+                .body(&EntityIdV2(p.body_id.0.clone()))
+                .map_err(|e| e.to_string())?,
+        );
+    }
+    let mut openings = vec![];
+    for p in &m.openings {
+        if !selected.insert(p.opening_body_id.clone()) {
+            return Err("opening cutter must be separate unique source geometry".into());
+        }
+        openings.push(tomo_cad::ifc4::Ifc4Opening {
+            host_body_id: BodyId(p.host_body_id.clone()),
+            predefined_type: p.predefined_type,
+            uuid: p.uuid.clone(),
+            name: p.name.clone(),
+            relation_uuid: p.relation_uuid.clone(),
+            body: session
+                .body(&EntityIdV2(p.opening_body_id.clone()))
+                .map_err(|e| e.to_string())?,
+        });
+    }
+    let live = session
+        .entities()
+        .map(|(id, _)| id.0.clone())
+        .collect::<BTreeSet<_>>();
+    if live != selected {
+        return Err(
+            "mixed IFC requires exact coverage of source checkpoint; no unbound body".into(),
+        );
+    }
+    let result = tomo_cad::ifc4::write_ifc4_mixed(&m.mapping, &bodies, &m.profiles, &openings)
+        .map_err(|e| e.to_string())?;
+    if result.text.len() > MAX_IFC_BYTES {
+        return Err("IFC output byte cap".into());
+    }
+    let cold = tomo_cad::ifc4::read_ifc4(&result.text)
+        .map_err(|e| format!("mixed IFC cold admission: {e}"))?;
+    if cold.bodies.len() != bodies.len() || cold.openings.len() != openings.len() {
+        return Err("mixed IFC cold source occupancy mismatch".into());
+    }
+    publish_new(output, result.text.as_bytes())?;
+    Ok(
+        json!({"ok":true,"command":"ifc export-model","scope":"explicit_complete_flat_model","complete_scene_export":true,"occurrences":result.occurrences,"opening_count":openings.len(),"bytes":result.text.len(),"out":output}),
     )
 }
