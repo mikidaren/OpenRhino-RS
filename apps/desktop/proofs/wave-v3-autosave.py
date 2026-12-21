@@ -95,8 +95,11 @@ with sync_playwright() as pw:
         assert named["points"][0]["y"]==2,edited
         page.wait_for_function("()=>proof.localSnapshots.length>0")
         setup(ctx,page)
+        expect(log.filter(has_text="Type RestoreAutosave to recover the last local snapshot.").last).to_be_visible()
+        occupied=page.get_by_role("button",name=re.compile(r"Default: 1 total"))
+        expect(occupied).to_have_count(0)
         issue(page,"RestoreAutosave")
-        expect(log.filter(has_text="RestoreAutosave: local recovery restored.").last).to_be_visible()
+        expect(occupied).to_be_visible(timeout=20000)
         saved=save_visible(page)
         recovered=next(c for c in saved["curves"] if c["id"]==record["id"])
         assert recovered["points"]==named["points"],(recovered,named)
