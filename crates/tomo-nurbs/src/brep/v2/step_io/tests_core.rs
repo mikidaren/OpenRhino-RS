@@ -1,0 +1,629 @@
+use super::*;
+
+fn box_body() -> BrepBodyV2 {
+    let p = |x, y, z| Vec3::new(x, y, z);
+    let pos = [
+        p(0., 0., 0.),
+        p(2., 0., 0.),
+        p(2., 3., 0.),
+        p(0., 3., 0.),
+        p(0., 0., 4.),
+        p(2., 0., 4.),
+        p(2., 3., 4.),
+        p(0., 3., 4.),
+    ];
+    let mut b = BrepBodyV2 {
+        schema: BrepSchemaV2::V2,
+        id: BodyId("West's; solid #5".into()),
+        placement: identity().unwrap(),
+        shells: vec![],
+        faces: vec![],
+        loops: vec![],
+        coedges: vec![],
+        edges: vec![],
+        vertices: vec![],
+    };
+    for (i, v) in pos.iter().enumerate() {
+        b.vertices.push(Vertex {
+            id: VertexId(format!("v{i}")),
+            position: *v,
+        })
+    }
+    let mut seen = HashMap::new();
+    let mut previous = HashMap::new();
+    for (fi, corners) in [
+        [0, 3, 2, 1],
+        [4, 5, 6, 7],
+        [0, 1, 5, 4],
+        [1, 2, 6, 5],
+        [2, 3, 7, 6],
+        [3, 0, 4, 7],
+    ]
+    .iter()
+    .enumerate()
+    {
+        let o = pos[corners[0]];
+        let dx = pos[corners[1]] - o;
+        let dy = pos[corners[3]] - o;
+        let x = dx.normalize();
+        let y = dy.normalize();
+        let frame = Plane {
+            origin: o,
+            x_axis: x,
+            y_axis: y,
+            normal: x.cross(y),
+        };
+        let lid = LoopId(format!("l{fi}"));
+        let mut cs = vec![];
+        for j in 0..4 {
+            let (a, z) = (corners[j], corners[(j + 1) % 4]);
+            let pair = (a.min(z), a.max(z));
+            let ei = *seen.entry(pair).or_insert_with(|| {
+                let i = b.edges.len();
+                b.edges.push(Edge {
+                    id: EdgeId(format!("e{i}")),
+                    start: b.vertices[pair.0].id.clone(),
+                    end: b.vertices[pair.1].id.clone(),
+                    curve: Curve3D::Line {
+                        start: pos[pair.0],
+                        end: pos[pair.1],
+                    },
+                    domain: UNIT,
+                });
+                i
+            });
+            let ci = b.coedges.len();
+            let id = CoedgeId(format!("c{ci}"));
+            cs.push(id.clone());
+            let twin = previous.insert(ei, ci).map(|idx: usize| {
+                let c = &mut b.coedges[idx];
+                c.twin = Some(id.clone());
+                c.id.clone()
+            });
+            b.coedges.push(Coedge {
+                id,
+                edge: b.edges[ei].id.clone(),
+                twin,
+                orientation: if a == pair.0 {
+                    Orientation::Forward
+                } else {
+                    Orientation::Reversed
+                },
+                pcurve: PCurve2D::Line {
+                    start: projected(frame, pos[a]).unwrap(),
+                    end: projected(frame, pos[z]).unwrap(),
+                    domain: UNIT,
+                },
+            })
+        }
+        b.loops.push(Loop {
+            id: lid.clone(),
+            coedges: cs,
+        });
+        b.faces.push(Face {
+            id: FaceId(format!("f{fi}")),
+            surface: Surface3D::Plane { frame },
+            domain: SurfaceDomain {
+                u: ParameterRange {
+                    min: 0.,
+                    max: dx.length(),
+                },
+                v: ParameterRange {
+                    min: 0.,
+                    max: dy.length(),
+                },
+            },
+            orientation: Orientation::Forward,
+            outer_loop: Some(lid),
+            inner_loops: vec![],
+        });
+    }
+    b.shells.push(Shell {
+        id: ShellId("outer".into()),
+        kind: ShellKind::Outer,
+        faces: b.faces.iter().map(|f| f.id.clone()).collect(),
+    });
+    b
+}
+fn analytic_volume(body: &BrepBodyV2) -> f64 {
+    body.faces
+        .iter()
+        .map(|f| {
+            let Surface3D::Plane { frame } = f.surface else {
+                panic!("expected plane")
+            };
+            let area = (f.domain.u.max - f.domain.u.min) * (f.domain.v.max - f.domain.v.min);
+            frame.origin.dot(frame.normal) * area / 3.
+        })
+        .sum()
+}
+
+#[test]
+fn ap214_ap242_box_exact_ids_trims_twins_and_volume() {
+    let b = box_body();
+    for schema in [StepSchema::Ap214, StepSchema::Ap242] {
+        let s = write_step(&b, schema).unwrap();
+        assert!(s.contains(schema.name()));
+        assert_eq!(s.matches("=PLANE(").count(), 6);
+        assert_eq!(s.matches("=EDGE_CURVE(").count(), 12);
+        assert_eq!(s.matches("=ADVANCED_FACE(").count(), 6);
+        assert!(!s.contains("FACETED_BREP"));
+        let got = read_step(&s).unwrap();
+        assert_eq!(b, got);
+        assert_eq!(analytic_volume(&got), 24.);
+    }
+}
+#[test]
+fn foreign_labels_units_and_part21_whitespace() {
+    let src = write_step(&box_body(), StepSchema::Ap242)
+        .unwrap()
+        .replace("SI_UNIT($,.METRE.)", "SI_UNIT(.MILLI.,.METRE.)")
+        .replace("EDGE_CURVE('e0',", "EDGE_CURVE('',")
+        .replace(
+            "ADVANCED_FACE(",
+            "/* external producer */\n ADVANCED_FACE (",
+        );
+    let b = read_step(&src).unwrap();
+    assert!(b.edges[0].id.0.starts_with('#'));
+    assert!((analytic_volume(&b) - 24e-9).abs() < 1e-22);
+}
+#[test]
+fn malformed_or_lossy_inputs_fail_closed() {
+    let b = box_body();
+    let s = write_step(&b, StepSchema::Ap214).unwrap();
+    for bad in [
+        s.replace(
+            "FILE_SCHEMA(('AUTOMOTIVE_DESIGN'))",
+            "FILE_SCHEMA(('OTHER'))",
+        ),
+        s.replace("=PLANE(", "=CYLINDRICAL_SURFACE("),
+        s.replace("SI_UNIT($,.METRE.)", "SI_UNIT($,.RADIAN.)"),
+        s.replace("=EDGE_CURVE(", "=POLYLINE("),
+        s.replace("#1=CARTESIAN_POINT", "#2=CARTESIAN_POINT"),
+        s.replace("END-ISO-10303-21;", ""),
+    ] {
+        assert!(matches!(
+            read_step(&bad),
+            Err(BrepV2Error::UnsupportedInterchange(_))
+        ));
+    }
+    let mut changed = b.clone();
+    changed.coedges[0].twin = None;
+    assert!(write_step(&changed, StepSchema::Ap242).is_err());
+    let mut changed = b;
+    changed.faces[0].domain.u.max += 1.;
+    assert!(write_step(&changed, StepSchema::Ap214).is_err());
+}
+
+#[test]
+fn flipped_closed_shell_is_not_a_solid_on_ingress() {
+    let mut b = box_body();
+    for face in &mut b.faces {
+        face.orientation = Orientation::Reversed;
+    }
+    for l in &mut b.loops {
+        l.coedges.reverse();
+    }
+    for c in &mut b.coedges {
+        c.orientation = if c.orientation == Orientation::Forward {
+            Orientation::Reversed
+        } else {
+            Orientation::Forward
+        };
+        let PCurve2D::Line { start, end, .. } = &mut c.pcurve else {
+            panic!("not a line")
+        };
+        std::mem::swap(start, end);
+    }
+    // The malformed file still has every pair of twins and all closed rings.
+    let input = encode_step(&b, StepSchema::Ap242).unwrap();
+    assert!(read_step(&input).is_err());
+    assert!(write_step(&b, StepSchema::Ap242).is_err());
+}
+
+#[test]
+fn two_disconnected_boxes_mislabeled_as_one_shell_are_refused() {
+    let mut b = box_body();
+    let mut second = b.clone();
+    let shift = Vec3::new(9., 0., 0.);
+    for v in &mut second.vertices {
+        v.id.0.push('b');
+        v.position = v.position + shift;
+    }
+    for e in &mut second.edges {
+        e.id.0.push('b');
+        e.start.0.push('b');
+        e.end.0.push('b');
+        let Curve3D::Line { start, end } = &mut e.curve else {
+            panic!("not a line")
+        };
+        *start = *start + shift;
+        *end = *end + shift;
+    }
+    for c in &mut second.coedges {
+        c.id.0.push('b');
+        c.edge.0.push('b');
+        c.twin.as_mut().unwrap().0.push('b');
+    }
+    for l in &mut second.loops {
+        l.id.0.push('b');
+        for c in &mut l.coedges {
+            c.0.push('b')
+        }
+    }
+    for f in &mut second.faces {
+        f.id.0.push('b');
+        f.outer_loop.as_mut().unwrap().0.push('b');
+        let Surface3D::Plane { frame } = &mut f.surface else {
+            panic!("not a plane")
+        };
+        frame.origin = frame.origin + shift;
+    }
+    b.shells[0]
+        .faces
+        .extend(second.faces.iter().map(|f| f.id.clone()));
+    b.vertices.extend(second.vertices);
+    b.edges.extend(second.edges);
+    b.coedges.extend(second.coedges);
+    b.loops.extend(second.loops);
+    b.faces.extend(second.faces);
+    let input = encode_step(&b, StepSchema::Ap214).unwrap();
+    assert!(input.matches("=CLOSED_SHELL(").count() == 1);
+    assert_eq!(input.matches("=ADVANCED_FACE(").count(), 12);
+    assert!(read_step(&input).is_err());
+}
+
+#[test]
+fn analytic_primitive_topology_is_not_faceted_or_rebuilt_from_name() {
+    use super::super::primitives::*;
+    let (id, placement) = (BodyId("arbitrary #sample".into()), identity().unwrap());
+    let inputs = [
+        (
+            create_box(id.clone(), placement, 2., 3., 4.).unwrap(),
+            "PLANE",
+        ),
+        (
+            create_cylinder(id.clone(), placement, 2., 3.).unwrap(),
+            "CYLINDRICAL_SURFACE",
+        ),
+        (
+            create_sphere(id.clone(), placement, 2.).unwrap(),
+            "SPHERICAL_SURFACE",
+        ),
+        (
+            create_cone(id.clone(), placement, 2., 3.).unwrap(),
+            "CONICAL_SURFACE",
+        ),
+        (
+            create_torus(id, placement, 4., 1.).unwrap(),
+            "TOROIDAL_SURFACE",
+        ),
+    ];
+    for (b, kind) in inputs {
+        for schema in [StepSchema::Ap214, StepSchema::Ap242] {
+            let s = write_step(&b, schema).unwrap_or_else(|e| panic!("{kind}: {e}"));
+            assert!(s.contains(&format!("={kind}(")));
+            assert!(!s.contains("FACETED_BREP"));
+            assert_eq!(read_step(&s).unwrap(), b);
+            if kind != "PLANE" {
+                let bad = s.replacen("=CIRCLE(", "=ELLIPSE(", 1);
+                assert!(read_step(&bad).is_err());
+            }
+        }
+    }
+}
+
+#[test]
+fn sole_generic_bound_and_identity_product_wrapper_are_unambiguous() {
+    let input = write_step(&box_body(), StepSchema::Ap214)
+        .unwrap()
+        .replace("FACE_OUTER_BOUND(", "FACE_BOUND(");
+    let data = parse(&input).unwrap();
+    let rep = data.unique("ADVANCED_BREP_SHAPE_REPRESENTATION").unwrap();
+    let a = data
+        .args(rep, "ADVANCED_BREP_SHAPE_REPRESENTATION", 3)
+        .unwrap();
+    let placement = a[1].refs().unwrap()[0];
+    let ctx = a[2].id().unwrap();
+    let shape = data.unique("SHAPE_DEFINITION_REPRESENTATION").unwrap();
+    let def = data
+        .args(shape, "SHAPE_DEFINITION_REPRESENTATION", 2)
+        .unwrap()[0]
+        .id()
+        .unwrap();
+    let input = input.replace(
+        &format!("SHAPE_DEFINITION_REPRESENTATION(#{def},#{rep})"),
+        &format!("SHAPE_DEFINITION_REPRESENTATION(#{def},#10000)"),
+    );
+    let input=input.replace("ENDSEC;\nEND-ISO",&format!("#10000=SHAPE_REPRESENTATION('part',(#{placement}),#{ctx});\n#10001=SHAPE_REPRESENTATION_RELATIONSHIP('','',#10000,#{rep});\nENDSEC;\nEND-ISO"));
+    assert_eq!(read_step(&input).unwrap(), box_body());
+    for bad in [
+        input.replace(
+            "SHAPE_REPRESENTATION_RELATIONSHIP(",
+            "REPRESENTATION_RELATIONSHIP_WITH_TRANSFORMATION(",
+        ),
+        input.replace(&format!("#10000,#{rep}"), &format!("#{rep},#10000")),
+        input.replace(
+            "SHAPE_REPRESENTATION('part',(",
+            "SHAPE_REPRESENTATION('part',(#10000,",
+        ),
+        input.replace(
+            &format!("#10000=SHAPE_REPRESENTATION('part',(#{placement}),#{ctx})"),
+            &format!("#10000=SHAPE_REPRESENTATION('part',(#{placement}),#10001)"),
+        ),
+    ] {
+        assert!(read_step(&bad).is_err());
+    }
+    let b_id = data.0.iter().find(|(_, v)| v.is("FACE_BOUND")).unwrap().0;
+    let bad = input.replace(&format!("(#{b_id}),"), &format!("(#{b_id},#{b_id}),"));
+    assert!(read_step(&bad).is_err());
+}
+#[test]
+fn curve_parameters_come_from_step_geometry_and_units() {
+    let b = super::super::primitives::create_cylinder(
+        BodyId("don't infer from name".into()),
+        identity().unwrap(),
+        2.5,
+        6.0,
+    )
+    .unwrap();
+    let text = write_step(&b, StepSchema::Ap242).unwrap();
+    let mm = text.replace("SI_UNIT($,.METRE.)", "SI_UNIT(.MILLI.,.METRE.)");
+    let rebuilt = read_step(&mm).unwrap();
+    let Surface3D::Cylinder { radius, .. } = rebuilt
+        .faces
+        .iter()
+        .find(|f| matches!(f.surface, Surface3D::Cylinder { .. }))
+        .unwrap()
+        .surface
+    else {
+        panic!()
+    };
+    let face = &rebuilt.faces[0];
+    let volume = std::f64::consts::PI * radius * radius * (face.domain.v.max - face.domain.v.min);
+    assert!((volume - std::f64::consts::PI * 0.0025_f64.powi(2) * 0.006).abs() < 1e-20);
+    for bad in [
+        text.replace("SI_UNIT($,.RADIAN.)", "SI_UNIT(.MILLI.,.RADIAN.)"),
+        text.replace("=CIRCLE(", "=ELLIPSE("),
+        text.replace("CYLINDRICAL_SURFACE('',", "SPHERICAL_SURFACE('',"),
+    ] {
+        assert!(read_step(&bad).is_err());
+    }
+}
+#[test]
+fn seam_vertex_defines_full_circle_phase_not_step_circle_reference_axis() {
+    let b = super::super::primitives::create_cylinder(
+        BodyId("phase test".into()),
+        identity().unwrap(),
+        2.5,
+        6.,
+    )
+    .unwrap();
+    let source = write_step(&b, StepSchema::Ap214).unwrap();
+    // Keep both CIRCLE and CYLINDRICAL_SURFACE frames and their X axes; move
+    // the topological seam and its two vertices to the opposite generatrix.
+    let external = source
+        .replace(
+            "CARTESIAN_POINT('',(2.5,0.,",
+            "CARTESIAN_POINT('',(-2.5,0.,",
+        )
+        .replace("Exact B-rep geometry", "Exact B-rep geo\nmetry");
+    assert_ne!(source, external);
+    let parsed = read_step(&external).unwrap();
+    let f = &parsed.faces[0];
+    assert_eq!(f.domain.u.min, std::f64::consts::PI);
+    assert_eq!(f.domain.u.max, std::f64::consts::PI + TURN);
+    for e in &parsed.edges {
+        if matches!(e.curve, Curve3D::Circle { .. }) {
+            assert_eq!(e.domain, f.domain.u);
+        }
+    }
+    assert_eq!(
+        read_step(&write_step(&parsed, StepSchema::Ap242).unwrap()).unwrap(),
+        parsed
+    );
+}
+#[test]
+fn placed_part_and_multilingual_ids_are_lossless_without_moving_local_geometry() {
+    let mut b = box_body();
+    b.id = BodyId("北京\\塔'柱🔺".into());
+    b.placement = RigidPlacement::try_from(Plane {
+        origin: Vec3::new(6e5, 7e5, -7.25),
+        x_axis: Vec3::unit_y(),
+        y_axis: Vec3::unit_z(),
+        normal: Vec3::unit_x(),
+    })
+    .unwrap();
+    for ap in [StepSchema::Ap214, StepSchema::Ap242] {
+        let s = write_step(&b, ap).unwrap();
+        assert!(s.is_ascii());
+        assert!(s.contains(r"\X2\5317\X0\"));
+        assert!(s.contains(r"\X4\0001F53A\X0\"));
+        assert!(s.contains("REPRESENTATION_MAP("));
+        assert!(s.contains("MAPPED_ITEM("));
+        let back = read_step(&s).unwrap();
+        assert_eq!(back, b);
+        assert_eq!(
+            back.placement.world_point(Vec3::new(2., 3., 4.)).unwrap(),
+            Vec3::new(600004., 700002., -4.25)
+        );
+        for bad in [
+            s.replace(r"\X2\5317\X0\", r"\X2\D800\X0\"),
+            s.replace(r"\X4\0001F53A\X0\", r"\X4\FFFFFFFF\X0\"),
+            s.replace(",1.,#", ",2.,#"),
+            s.replace(
+                "CARTESIAN_TRANSFORMATION_OPERATOR_3D(",
+                "CARTESIAN_TRANSFORMATION_OPERATOR_3DNON_UNIFORM(",
+            ),
+        ] {
+            assert!(read_step(&bad).is_err());
+        }
+    }
+}
+
+#[test]
+fn open_rational_quarter_barrel_is_not_a_solid_or_a_faceted_shell() {
+    use super::super::sweep_extrude::create_loft;
+    use crate::{ControlPoint, NurbsCurve};
+    let mid_w = std::f64::consts::FRAC_1_SQRT_2;
+    let section = |y| {
+        NurbsCurve::new(
+            2,
+            vec![2., 2., 2., 5., 5., 5.],
+            vec![
+                ControlPoint::new(Vec3::new(0., y, 3.), 1.),
+                ControlPoint::new(Vec3::new(3., y, 3.), mid_w),
+                ControlPoint::new(Vec3::new(3., y, 0.), 1.),
+            ],
+            false,
+        )
+        .unwrap()
+    };
+    let b = create_loft(BodyId("穹顶".into()), &[section(0.), section(7.25)], 1e-9).unwrap();
+    assert_eq!(b.shells[0].kind, ShellKind::Open);
+    for ap in [StepSchema::Ap214, StepSchema::Ap242] {
+        let s = write_step(&b, ap).unwrap();
+        assert_eq!(s.matches("=OPEN_SHELL(").count(), 1);
+        assert_eq!(s.matches("=SHELL_BASED_SURFACE_MODEL(").count(), 1);
+        assert_eq!(s.matches("RATIONAL_B_SPLINE_SURFACE(").count(), 1);
+        assert_eq!(s.matches("RATIONAL_B_SPLINE_CURVE(").count(), 2);
+        assert!(!s.contains("MANIFOLD_SOLID_BREP") && !s.contains("FACETED_BREP"));
+        let got = read_step(&s).unwrap();
+        assert_eq!(got, b);
+        let Surface3D::NurbsSurface { surface } = &got.faces[0].surface else {
+            panic!("NURBS surface lost")
+        };
+        let mid = surface.evaluate(3.5, 0.5);
+        assert!(
+            (mid.x - 3. * mid_w).abs() < 1e-14
+                && (mid.z - 3. * mid_w).abs() < 1e-14
+                && (mid.y - 3.625).abs() < 1e-14
+        );
+        // Mutate only one curve's weight: identical endpoints, changed interior.
+        assert!(read_step(&s.replacen(&real(mid_w), "0.650", 1)).is_err());
+        assert!(read_step(&s.replace("=OPEN_SHELL(", "=CLOSED_SHELL(")).is_err());
+    }
+}
+#[test]
+fn polynomial_spline_edges_are_interoperable_with_existing_curve_reader() {
+    use super::super::sweep_extrude::create_loft;
+    use crate::NurbsCurve;
+    let low = NurbsCurve::from_points(
+        &[
+            Vec3::zero(),
+            Vec3::new(1., 2., 0.),
+            Vec3::new(2., -1., 0.),
+            Vec3::new(3., 0., 0.),
+        ],
+        3,
+        false,
+    )
+    .unwrap();
+    let b = create_loft(
+        BodyId("contemporary polynomial roof".into()),
+        &[low.clone(), low.translate(Vec3::new(0., 0., 2.))],
+        1e-9,
+    )
+    .unwrap();
+    let s = write_step(&b, StepSchema::Ap214).unwrap();
+    assert_eq!(read_step(&s).unwrap(), b);
+    assert!(s.contains("=B_SPLINE_SURFACE_WITH_KNOTS("));
+    let legacy = crate::step_nurbs::parse_step_nurbs_string(&s).unwrap();
+    assert!(
+        legacy.curves.iter().any(|curve| curve == &low),
+        "independent public NURBS simple curve parser"
+    );
+}
+fn golden_closed_roof() -> BrepBodyV2 {
+    let unit = vec![0., 0., 0., 1., 1., 1.];
+    let net = (0..3)
+        .flat_map(|i| {
+            (0..3).map(move |j| {
+                crate::ControlPoint::unweighted(Vec3::new(
+                    1.5 * i as f64,
+                    j as f64,
+                    if (i, j) == (1, 1) { 2. } else { 1. },
+                ))
+            })
+        })
+        .collect();
+    let roof = crate::NurbsSurface::new(2, 2, unit.clone(), unit, 3, 3, net).unwrap();
+    let frame = Plane {
+        origin: Vec3::new(6., 8., 10.),
+        x_axis: Vec3::unit_y(),
+        y_axis: Vec3::unit_z(),
+        normal: Vec3::unit_x(),
+    };
+    super::super::sweep_extrude::create_heightfield_solid(
+        BodyId("闭合屋顶".into()),
+        frame,
+        3.,
+        2.,
+        &roof,
+        1e-9,
+    )
+    .unwrap()
+}
+#[test]
+fn closed_heightfield_step_keeps_bspline_roof_eaves_volume_and_world_centroid() {
+    let b = golden_closed_roof();
+    let centroid = Vec3::new(6.558, 9.5, 11.);
+    for ap in [StepSchema::Ap214, StepSchema::Ap242] {
+        let text = write_step(&b, ap).unwrap();
+        assert_eq!(text.matches("=CLOSED_SHELL(").count(), 1);
+        assert!(text.contains("=MANIFOLD_SOLID_BREP("));
+        assert_eq!(text.matches("=PLANE(").count(), 5);
+        assert_eq!(text.matches("=B_SPLINE_SURFACE_WITH_KNOTS(").count(), 1);
+        let back = read_step(&text).unwrap();
+        assert_eq!(back, b);
+        let mass = super::super::measure::volume_centroid(&back, 1e-9).unwrap();
+        assert!((mass.volume - 20. / 3.).abs() < 1e-11);
+        assert!(mass.centroid.distance(centroid) < 1e-10);
+        assert_eq!(back.edges.len(), 12);
+        assert_eq!(back.faces.len(), 6);
+    }
+}
+#[test]
+fn sloping_multispan_roof_preserves_distinct_interior_knots() {
+    let u = vec![0., 0., 0., 0.25, 1., 1., 1.];
+    let v = vec![0., 0., 0., 0.75, 1., 1., 1.];
+    let mut net = Vec::new();
+    for i in 0..4 {
+        for j in 0..4 {
+            let (x, y) = ((u[i + 1] + u[i + 2]) / 2., (v[j + 1] + v[j + 2]) / 2.);
+            let z = if (1..=2).contains(&i) && (1..=2).contains(&j) {
+                0.75
+            } else {
+                2. + x + 2. * y + x * y
+            };
+            net.push(crate::ControlPoint::unweighted(Vec3::new(
+                8. * x,
+                4. * y,
+                z,
+            )));
+        }
+    }
+    let roof = crate::NurbsSurface::new(2, 2, u, v, 4, 4, net).unwrap();
+    let b = super::super::sweep_extrude::create_heightfield_solid(
+        BodyId("不等结点谷顶".into()),
+        Plane::xy(),
+        8.,
+        4.,
+        &roof,
+        1e-8,
+    )
+    .unwrap();
+    for ap in [StepSchema::Ap214, StepSchema::Ap242] {
+        let text = write_step(&b, ap).unwrap();
+        let back = read_step(&text).unwrap();
+        assert_eq!(back, b);
+        let m = super::super::measure::volume_centroid(&back, 1e-9).unwrap();
+        // Independent per-knot-span exact rational Newton–Cotes integral.
+        assert!((m.volume - 682. / 9.).abs() < 1e-10);
+        assert!(
+            m.centroid
+                .distance(Vec3::new(3163. / 682., 2933. / 1364., 3145257. / 2182400.))
+                < 1e-10
+        );
+    }
+}

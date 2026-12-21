@@ -1,0 +1,192 @@
+use super::*;
+#[inline(never)]
+pub(super) fn nodes() -> Vec<NodeSpec> {
+    use NodeCategory::*;
+    #[allow(unused_imports)]
+    use PinType::Curve;
+    use PinType::*;
+    vec![
+        // ---- Architectural primitives (pure) -----------------------------
+        spec(
+            "arch.box_frame",
+            "Arch Box Frame",
+            Solid,
+            true,
+            "Pure node creating a recessed structural bay / loggia box frame (tomo_geom::make_box_frame) centered at an origin with its base at origin.z.",
+            vec![
+                input("width", Float, f(3.6)),
+                input("depth", Float, f(2.0)),
+                input("height", Float, f(3.0)),
+                input("wall_t", Float, f(0.25)),
+                input("slab_t", Float, f(0.25)),
+                input("back_wall", Bool, b(true)),
+                input("origin", Vec3, v(0.0, 0.0, 0.0)),
+            ],
+            vec![output("geometry", Geometry, empty_geometry())],
+        ),
+        spec(
+            "arch.window_bay",
+            "Arch Window Bay",
+            Solid,
+            true,
+            "Pure node creating a recessed curtain-wall window bay (tomo_geom::make_window_bay) with perimeter frame, mullions, transoms and recessed glass.",
+            vec![
+                input("width", Float, f(3.0)),
+                input("height", Float, f(3.2)),
+                input("recess_depth", Float, f(0.45)),
+                input("frame_w", Float, f(0.12)),
+                input("cols", Int, i(3)),
+                input("rows", Int, i(2)),
+                input("mullion_w", Float, f(0.06)),
+                input("origin", Vec3, v(0.0, 0.0, 0.0)),
+            ],
+            vec![
+                output("frame", Geometry, empty_geometry()),
+                output("glass", Geometry, empty_geometry()),
+            ],
+        ),
+        spec(
+            "arch.fluted_pier",
+            "Arch Fluted Pier",
+            Solid,
+            true,
+            "Pure node creating a deeply fluted curved facade pier (tomo_geom::make_fluted_pier) extruded from origin.z.",
+            vec![
+                input("width", Float, f(0.85)),
+                input("depth", Float, f(0.65)),
+                input("height", Float, f(3.8)),
+                input("flute_depth", Float, f(0.22)),
+                input("segments", Int, i(12)),
+                input("origin", Vec3, v(0.0, 0.0, 0.0)),
+            ],
+            vec![output("geometry", Geometry, empty_geometry())],
+        ),
+        spec(
+            "arch.tapered_piloti",
+            "Arch Tapered Piloti",
+            Solid,
+            true,
+            "Pure node creating a sculpted tapered piloti frustum (tomo_geom::make_tapered_piloti) between bottom and top rectangles.",
+            vec![
+                input("bottom_w", Float, f(0.9)),
+                input("bottom_d", Float, f(1.2)),
+                input("top_w", Float, f(1.6)),
+                input("top_d", Float, f(2.2)),
+                input("height", Float, f(7.0)),
+                input("origin", Vec3, v(0.0, 0.0, 0.0)),
+            ],
+            vec![output("geometry", Geometry, empty_geometry())],
+        ),
+        spec(
+            "arch.wall_openings",
+            "Arch Wall Openings",
+            Solid,
+            true,
+            "Pure node creating a wall with rectangular door/window cutouts (tomo_geom::make_wall_with_openings). openings_csv is semicolon-separated x,z,w,h tuples; empty means a solid wall.",
+            vec![
+                input("length", Float, f(10.0)),
+                input("thickness", Float, f(0.3)),
+                input("height", Float, f(3.2)),
+                input(
+                    "openings_csv",
+                    String,
+                    s("1.5,0.9,2.0,1.5;5.5,0.0,1.2,2.2"),
+                ),
+                input("origin", Vec3, v(0.0, 0.0, 0.0)),
+            ],
+            vec![output("geometry", Geometry, empty_geometry())],
+        ),
+        spec(
+            "arch.stair_flight",
+            "Arch Stair Flight",
+            Solid,
+            true,
+            "Pure node creating a solid stepped stair flight rising along +Y and +Z (tomo_geom::make_stair_flight) from an origin.",
+            vec![
+                input("width", Float, f(2.4)),
+                input("rise", Float, f(0.17)),
+                input("run", Float, f(0.30)),
+                input("steps", Int, i(16)),
+                input("origin", Vec3, v(0.0, 0.0, 0.0)),
+            ],
+            vec![output("geometry", Geometry, empty_geometry())],
+        ),
+        spec(
+            "arch.extrude_profile",
+            "Arch Extrude Profile",
+            Solid,
+            true,
+            "Pure node extruding a Vec3 list profile (projected to XY) along +Z (tomo_geom::make_extruded_profile).",
+            vec![
+                input("points", Vec3List, empty_vec3_list()),
+                input("height", Float, f(3.0)),
+                input("origin", Vec3, v(0.0, 0.0, 0.0)),
+            ],
+            vec![output("geometry", Geometry, empty_geometry())],
+        ),
+        spec(
+            "arch.level_stack",
+            "Arch Level Stack",
+            Solid,
+            true,
+            "Pure node replicating a geometry translated by (0, 0, z) at each comma-separated elevation in levels_csv. Outputs the merged geometry (when merge is true) and the per-level geometry list.",
+            vec![
+                input("geometry", Geometry, empty_geometry()),
+                input("levels_csv", String, s("0,4.0,8.0,12.0")),
+                input("merge", Bool, b(true)),
+            ],
+            vec![
+                output("geometry", Geometry, empty_geometry()),
+                output("list", GeometryList, empty_geometry_list()),
+            ],
+        ),
+        spec(
+            "arch.sweep_profile",
+            "Arch Sweep Profile",
+            Solid,
+            true,
+            "Pure node sweeping a 2D profile (profile_xy_json, a JSON array of [x,y] points) along a path (tomo_geom::sweep_profile_along_path). Uses the wired path curve when connected, otherwise path_points_json (a JSON array of [x,y,z] points). closed_path wraps the path into a loop.",
+            vec![
+                input(
+                    "profile_xy_json",
+                    String,
+                    s("[[0,0],[0.35,0],[0.35,0.6],[0,0.6]]"),
+                ),
+                input("path", Curve, empty_curve()),
+                input(
+                    "path_points_json",
+                    String,
+                    s("[[0,0,0],[10,0,0],[10,8,0],[0,8,0]]"),
+                ),
+                input("closed_path", Bool, b(false)),
+                input("up", Vec3, v(0.0, 0.0, 1.0)),
+            ],
+            vec![output("geometry", Geometry, empty_geometry())],
+        ),
+        spec(
+            "arch.glass_curtain",
+            "Arch Glass Curtain",
+            Solid,
+            true,
+            "Pure node building a glass curtain wall on a lofted surface from a curve list (surface_from_grid / loft, then panelize_quad_grid): metallic frames plus translucent glass panes with PBR materials.",
+            vec![
+                input("curves", CurveList, empty_curve_list()),
+                input("u_divs", Int, i(8)),
+                input("v_divs", Int, i(4)),
+                input("mullion_w", Float, f(0.08)),
+                input("mullion_d", Float, f(0.15)),
+                input("glass_opacity", Float, f(0.42)),
+                input("glass_r", Float, f(148.0)),
+                input("glass_g", Float, f(198.0)),
+                input("glass_b", Float, f(228.0)),
+                input("frame_r", Float, f(52.0)),
+                input("frame_g", Float, f(58.0)),
+                input("frame_b", Float, f(66.0)),
+            ],
+            vec![
+                output("frames", Geometry, empty_geometry()),
+                output("glass", Geometry, empty_geometry()),
+            ],
+        ),
+    ]
+}
