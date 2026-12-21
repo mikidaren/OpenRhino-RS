@@ -1,0 +1,361 @@
+{
+  "schema": "tomo.cli.level-bake/1",
+  "expected_revision": 0,
+  "graph": {
+    "version": "1",
+    "name": "Generic doorway floors and flat roof",
+    "description": "Synthetic G3 future preflight only; no code compliance / live BIM / solar claim",
+    "nodes": [
+      {
+        "id": "slab",
+        "kind": "solid.box",
+        "position": [
+          0,
+          0
+        ],
+        "params": {
+          "width": {
+            "kind": "Float",
+            "value": 8
+          },
+          "depth": {
+            "kind": "Float",
+            "value": 6
+          },
+          "height": {
+            "kind": "Float",
+            "value": 0.25
+          },
+          "center": {
+            "kind": "Vec3",
+            "value": {
+              "x": 4,
+              "y": 3,
+              "z": 0.125
+            }
+          }
+        }
+      },
+      {
+        "id": "slab-stack",
+        "kind": "arch.level_stack",
+        "position": [
+          0,
+          0
+        ],
+        "params": {
+          "levels_csv": {
+            "kind": "String",
+            "value": "0,4,8"
+          }
+        }
+      },
+      {
+        "id": "left",
+        "kind": "solid.box",
+        "position": [
+          0,
+          0
+        ],
+        "params": {
+          "width": {
+            "kind": "Float",
+            "value": 0.5
+          },
+          "depth": {
+            "kind": "Float",
+            "value": 0.5
+          },
+          "height": {
+            "kind": "Float",
+            "value": 3.75
+          },
+          "center": {
+            "kind": "Vec3",
+            "value": {
+              "x": 1.25,
+              "y": 2.25,
+              "z": 2.125
+            }
+          }
+        }
+      },
+      {
+        "id": "left-stack",
+        "kind": "arch.level_stack",
+        "position": [
+          0,
+          0
+        ],
+        "params": {
+          "levels_csv": {
+            "kind": "String",
+            "value": "0,4,8"
+          }
+        }
+      },
+      {
+        "id": "right",
+        "kind": "solid.box",
+        "position": [
+          0,
+          0
+        ],
+        "params": {
+          "width": {
+            "kind": "Float",
+            "value": 0.5
+          },
+          "depth": {
+            "kind": "Float",
+            "value": 0.5
+          },
+          "height": {
+            "kind": "Float",
+            "value": 3.75
+          },
+          "center": {
+            "kind": "Vec3",
+            "value": {
+              "x": 3.25,
+              "y": 2.25,
+              "z": 2.125
+            }
+          }
+        }
+      },
+      {
+        "id": "right-stack",
+        "kind": "arch.level_stack",
+        "position": [
+          0,
+          0
+        ],
+        "params": {
+          "levels_csv": {
+            "kind": "String",
+            "value": "0,4,8"
+          }
+        }
+      },
+      {
+        "id": "wall",
+        "kind": "solid.box",
+        "position": [
+          0,
+          0
+        ],
+        "params": {
+          "width": {
+            "kind": "Float",
+            "value": 8
+          },
+          "depth": {
+            "kind": "Float",
+            "value": 0.25
+          },
+          "height": {
+            "kind": "Float",
+            "value": 3.75
+          },
+          "center": {
+            "kind": "Vec3",
+            "value": {
+              "x": 4,
+              "y": 5.125,
+              "z": 2.125
+            }
+          }
+        }
+      },
+      {
+        "id": "cut",
+        "kind": "solid.box",
+        "position": [
+          0,
+          0
+        ],
+        "params": {
+          "width": {
+            "kind": "Float",
+            "value": 1.5
+          },
+          "depth": {
+            "kind": "Float",
+            "value": 1
+          },
+          "height": {
+            "kind": "Float",
+            "value": 2.0
+          },
+          "center": {
+            "kind": "Vec3",
+            "value": {
+              "x": 1.75,
+              "y": 5.25,
+              "z": 1.25
+            }
+          }
+        }
+      },
+      {
+        "id": "wall-cut",
+        "kind": "solid.boolean_difference",
+        "position": [
+          0,
+          0
+        ],
+        "params": {}
+      },
+      {
+        "id": "wall-stack",
+        "kind": "arch.level_stack",
+        "position": [
+          0,
+          0
+        ],
+        "params": {
+          "levels_csv": {
+            "kind": "String",
+            "value": "0,4,8"
+          }
+        }
+      },
+      {
+        "id": "flat-roof",
+        "kind": "solid.box",
+        "position": [
+          0,
+          0
+        ],
+        "params": {
+          "width": {
+            "kind": "Float",
+            "value": 8
+          },
+          "depth": {
+            "kind": "Float",
+            "value": 6
+          },
+          "height": {
+            "kind": "Float",
+            "value": 0.25
+          },
+          "center": {
+            "kind": "Vec3",
+            "value": {
+              "x": 4,
+              "y": 3,
+              "z": 0.125
+            }
+          }
+        }
+      },
+      {
+        "id": "roof-stack",
+        "kind": "arch.level_stack",
+        "position": [
+          0,
+          0
+        ],
+        "params": {
+          "levels_csv": {
+            "kind": "String",
+            "value": "12"
+          }
+        }
+      }
+    ],
+    "wires": [
+      {
+        "id": "slab-geometry-slab-stack-geometry",
+        "from_node": "slab",
+        "from_pin": "geometry",
+        "to_node": "slab-stack",
+        "to_pin": "geometry"
+      },
+      {
+        "id": "left-geometry-left-stack-geometry",
+        "from_node": "left",
+        "from_pin": "geometry",
+        "to_node": "left-stack",
+        "to_pin": "geometry"
+      },
+      {
+        "id": "right-geometry-right-stack-geometry",
+        "from_node": "right",
+        "from_pin": "geometry",
+        "to_node": "right-stack",
+        "to_pin": "geometry"
+      },
+      {
+        "id": "wall-geometry-wall-cut-a",
+        "from_node": "wall",
+        "from_pin": "geometry",
+        "to_node": "wall-cut",
+        "to_pin": "a"
+      },
+      {
+        "id": "cut-geometry-wall-cut-b",
+        "from_node": "cut",
+        "from_pin": "geometry",
+        "to_node": "wall-cut",
+        "to_pin": "b"
+      },
+      {
+        "id": "wall-cut-geometry-wall-stack-geometry",
+        "from_node": "wall-cut",
+        "from_pin": "geometry",
+        "to_node": "wall-stack",
+        "to_pin": "geometry"
+      },
+      {
+        "id": "flat-roof-geometry-roof-stack-geometry",
+        "from_node": "flat-roof",
+        "from_pin": "geometry",
+        "to_node": "roof-stack",
+        "to_pin": "geometry"
+      }
+    ]
+  },
+  "outputs": [
+    {
+      "node": "slab-stack",
+      "body_ids": [
+        "slab_0",
+        "slab_1",
+        "slab_2"
+      ]
+    },
+    {
+      "node": "left-stack",
+      "body_ids": [
+        "left_0",
+        "left_1",
+        "left_2"
+      ]
+    },
+    {
+      "node": "right-stack",
+      "body_ids": [
+        "right_0",
+        "right_1",
+        "right_2"
+      ]
+    },
+    {
+      "node": "wall-stack",
+      "body_ids": [
+        "wall_0",
+        "wall_1",
+        "wall_2"
+      ]
+    },
+    {
+      "node": "roof-stack",
+      "body_ids": [
+        "roof_plate"
+      ]
+    }
+  ]
+}

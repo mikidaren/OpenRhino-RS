@@ -280,6 +280,17 @@ pub fn arrange_convex_planar_face(
     tolerance: f64,
     limits: ArrangementLimits,
 ) -> R<FaceArrangement> {
+    arrange_convex_planar_face_mode(source, face, peer, supports, tolerance, limits, false)
+}
+pub(super) fn arrange_convex_planar_face_mode(
+    source: &BrepBodyV2,
+    face: &FaceId,
+    peer: &BrepBodyV2,
+    supports: &[FaceId],
+    tolerance: f64,
+    limits: ArrangementLimits,
+    metric: bool,
+) -> R<FaceArrangement> {
     limits.check()?;
     if source.id == peer.id || source.placement != peer.placement {
         return Err(unsupported(
@@ -309,7 +320,11 @@ pub fn arrange_convex_planar_face(
         ));
     }
     let solid = CertifiedSolid::from_body(peer, tolerance)?;
-    let base = ConvexPlanarFragment::from_body(source, face, tolerance)?;
+    let base = if metric {
+        ConvexPlanarFragment::from_body_metric(source, face, tolerance)?
+    } else {
+        ConvexPlanarFragment::from_body(source, face, tolerance)?
+    };
     if base.uses().len() > limits.boundary_uses {
         return Err(unresolved("arrangement exceeded the boundary-use budget"));
     }

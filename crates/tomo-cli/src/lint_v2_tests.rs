@@ -228,3 +228,62 @@ fn exact_lint_reports_pair_budget_without_a_false_empty_pass() {
     assert_eq!(result["status"], "unverified");
     assert_eq!(result["diagnostics"][0]["code"], "uncertified_degeneracy");
 }
+
+#[test]
+fn explicit_pair_enumeration_preserves_hard_caps_and_unknown_excluded_pairs() {
+    let boxes = (0..17)
+        .map(|i| brick(&format!("box-{i:02}"), 2. * f64::from(i)))
+        .collect::<Vec<_>>();
+    let o = LintOptions {
+        check_intersections: true,
+        pair_budget: Some(128),
+        ..LintOptions::default()
+    };
+    let refs = boxes.iter().collect::<Vec<_>>();
+    let r = lint_bodies(&refs, o);
+    assert_eq!(r["status"], "unverified");
+    assert_eq!(r["pair_scope"]["total_pairs"], 136);
+    assert_eq!(r["pair_scope"]["enumerated_pairs"], 0);
+    assert_eq!(r["pair_scope"]["not_enumerated_pairs"], 136);
+    assert_eq!(r["pair_scope"]["complete_enumeration"], false);
+    let r = lint_bodies(&refs[..16], o);
+    assert_eq!(r["status"], "verified");
+    assert_eq!(r["pair_scope"]["total_pairs"], 120);
+    assert_eq!(r["pair_scope"]["disjoint"], 120);
+    assert_eq!(r["pair_scope"]["all_pairs_certified"], true);
+    let sheet = one_ring_sheet();
+    let r = lint_bodies(&[&boxes[0], &sheet], o);
+    assert_eq!(r["status"], "unverified");
+    assert_eq!(r["pair_scope"]["total_pairs"], 1);
+    assert_eq!(
+        r["intersections"][0]["proof"],
+        "excluded_unvalidated_or_open_body"
+    );
+    assert_eq!(r["pair_scope"]["unverified"], 1);
+}
+#[test]
+fn explicit_pair_enumeration_does_not_raise_exact_boolean_attempt_budget() {
+    // Same-placement nonrectangular bodies exercise the expensive fallback.
+    let bodies = (0..13)
+        .map(|i| create_sphere(BodyId(format!("sphere-{i:02}")), placed(Vec3::zero()), 1.).unwrap())
+        .collect::<Vec<_>>();
+    let refs = bodies.iter().collect::<Vec<_>>();
+    let o = LintOptions {
+        check_intersections: true,
+        pair_budget: Some(78),
+        ..LintOptions::default()
+    };
+    let r = lint_bodies(&refs, o);
+    assert_eq!(r["pair_scope"]["enumerated_pairs"], 78);
+    assert_eq!(r["pair_scope"]["exact_boolean_attempts"], 64);
+    assert_eq!(
+        r["intersections"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .filter(|p| p["proof"] == "exact_boolean_pair_budget")
+            .count(),
+        14
+    );
+    assert_eq!(r["pair_scope"]["all_pairs_certified"], false);
+}

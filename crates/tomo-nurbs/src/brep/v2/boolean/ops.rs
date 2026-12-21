@@ -6,8 +6,7 @@ use super::super::{
     TopologyEvolution, TopologyId, TopologyRef,
 };
 use super::arrangement::{
-    arrange_convex_planar_face, ArrangementLimits, ArrangementPatch, FragmentLocation,
-    HalfSpaceEvidence, HalfSpaceSide,
+    ArrangementLimits, ArrangementPatch, FragmentLocation, HalfSpaceEvidence, HalfSpaceSide,
 };
 use super::classify::{CertifiedSolid, PointLocation};
 use super::cylinder_stitch::stitch_axis_cylinder_cut;
@@ -548,6 +547,7 @@ fn arrange_side(
     peer: &BrepBodyV2,
     tolerance: f64,
     budget: &mut (usize, usize),
+    metric: bool,
 ) -> R<Vec<ArrangementPatch>> {
     let mut ids: Vec<_> = source.faces.iter().map(|f| &f.id).collect();
     ids.sort();
@@ -558,7 +558,11 @@ fn arrange_side(
     let peer_solid = CertifiedSolid::from_body(peer, tolerance)?;
     for id in ids {
         let expected_owner = face_handle(source, id);
-        let whole = ConvexPlanarFragment::from_body(source, id, tolerance)?;
+        let whole = if metric {
+            ConvexPlanarFragment::from_body_metric(source, id, tolerance)?
+        } else {
+            ConvexPlanarFragment::from_body(source, id, tolerance)?
+        };
         // One affine strict separating halfspace proves this entire convex
         // authored face outside. Its boundary is not subdivided by unrelated
         // infinite supports. In particular this admits distant oblique
@@ -593,7 +597,7 @@ fn arrange_side(
             all.push(p);
             continue;
         }
-        let row = arrange_convex_planar_face(
+        let row = super::arrangement::arrange_convex_planar_face_mode(
             source,
             id,
             peer,
@@ -603,6 +607,7 @@ fn arrange_side(
                 supports: MAX_FACES,
                 ..ArrangementLimits::default()
             },
+            metric,
         )?;
         if row.source != expected_owner || row.support_order != expected || row.patches.is_empty() {
             return Err(unsupported(
@@ -934,6 +939,40 @@ fn arranged_planar_boolean(
     tolerance: f64,
     original_tool: Option<(&BrepBodyV2, &FaceId)>,
 ) -> R<BooleanResultV2> {
+    let first =
+        arranged_planar_boolean_mode(left, right, operation, tolerance, original_tool, false);
+    // Metric coordinates only address a failed exact linear parameter
+    // transfer; no other geometry, topology or resource error is rescued.
+    let parameter_failure = first
+        .as_ref()
+        .err()
+        .is_some_and(super::trim_split::is_parameter_failure);
+    let cardinal_axis = |a: tomo_geom::Vec3| {
+        let xyz = [a.x, a.y, a.z];
+        xyz.iter().filter(|x| **x == 0.).count() == 2 && xyz.iter().any(|x| x.abs() == 1.)
+    };
+    let cardinal = |b: &BrepBodyV2| {
+        b.faces.iter().all(|f|
+        matches!(f.surface,Surface3D::Plane{frame} if [frame.x_axis,frame.y_axis,frame.normal].into_iter().all(cardinal_axis))
+    )
+    };
+    if parameter_failure && cardinal(left) && cardinal(right) {
+        if let Ok(result) =
+            arranged_planar_boolean_mode(left, right, operation, tolerance, original_tool, true)
+        {
+            return Ok(result);
+        }
+    }
+    first
+}
+fn arranged_planar_boolean_mode(
+    left: &BrepBodyV2,
+    right: &BrepBodyV2,
+    operation: BooleanOpV2,
+    tolerance: f64,
+    original_tool: Option<(&BrepBodyV2, &FaceId)>,
+    metric: bool,
+) -> R<BooleanResultV2> {
     // Canonical identity for newly stitched commutative operations. The
     // existing single-cut identity fast path retains its source convention.
     let (left, right) = if operation != BooleanOpV2::Difference && right.id < left.id {
@@ -942,8 +981,8 @@ fn arranged_planar_boolean(
         (left, right)
     };
     let mut budget = (0, 0);
-    let a = arrange_side(left, right, tolerance, &mut budget)?;
-    let b = arrange_side(right, left, tolerance, &mut budget)?;
+    let a = arrange_side(left, right, tolerance, &mut budget, metric)?;
+    let b = arrange_side(right, left, tolerance, &mut budget, metric)?;
     // Empty output or a pure unchanged operand here is not a certificate of
     // disjointness/containment. Those simpler cases have separate strict
     // proofs; this lane requires actual transverse material on both sides.

@@ -150,7 +150,22 @@ fn certify_level_graph(b: &BrepBodyV2) -> R<()> {
     } else {
         super::super::boolean::level_graph_cylinder::certificate(b, 1e-9)?;
     }
-    Ok(())
+    // A correct mapped STEP transform is not itself evidence that another
+    // kernel can classify material at a distant world datum. Keep the
+    // pre-survey level-graph exchange admission budget; exact local Boolean
+    // and symbolic placement certificates are independent. Both reader
+    // and writer use this gate, before bytes are returned or geometry admitted.
+    check(
+        b.faces.iter().all(|f| match &f.surface {
+            Surface3D::NurbsSurface { surface } => surface.control_points.iter().all(|c| {
+                b.placement.world_point(c.pos).is_ok_and(|p| {
+                    p.x.abs().max(p.y.abs()).max(p.z.abs()) * 128. * f64::EPSILON < 1e-9
+                })
+            }),
+            _ => true,
+        }),
+        "placed level graph STEP outside externally verified exchange precision scope",
+    )
 }
 fn level_support(s: &crate::NurbsSurface) -> bool {
     let knots = |p: usize, ks: &[f64]| {

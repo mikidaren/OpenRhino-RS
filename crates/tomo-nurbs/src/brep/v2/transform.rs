@@ -104,7 +104,7 @@ fn exact_mul(a: f64, b: f64) -> Option<f64> {
         .then_some(product)
 }
 
-fn exact_vector_sum(a: Vec3, b: Vec3) -> Option<Vec3> {
+pub(super) fn exact_vector_sum(a: Vec3, b: Vec3) -> Option<Vec3> {
     Some(Vec3::new(
         exact_add(a.x, b.x)?,
         exact_add(a.y, b.y)?,

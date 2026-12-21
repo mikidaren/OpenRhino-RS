@@ -1925,6 +1925,42 @@ pub fn create_sweep2(
     ruled(id, section, &top, tol, OP)
 }
 
+/// Preserve the existing local arithmetic budget, then certify the finite
+/// authored polynomial control net and floor corners under an exact signed
+/// permutation and translation. This proves the affine image of the whole
+/// mathematical graph, NOT the binary64 precision of all evaluated world
+/// points; world-coordinate consumers retain their own precision checks.
+fn exact_heightfield_placement(
+    placement: RigidPlacement,
+    roof: &crate::NurbsSurface,
+    tol: f64,
+) -> bool {
+    let p = placement.frame();
+    let signed = |v: Vec3| {
+        let c = [v.x, v.y, v.z];
+        c.iter().filter(|&&x| x == 0.).count() == 2
+            && c.iter().any(|x| x.abs() == 1.)
+    };
+    if ![p.x_axis, p.y_axis, p.normal].into_iter().all(signed) {
+        return false;
+    }
+    let exact = |point: Vec3| {
+        if !finite(point) || maxabs(point) * 128. * f64::EPSILON >= tol {
+            return false;
+        }
+        // Signed coordinate permutation is exact; only the translation
+        // addition may lose bits. Check its error-free residual.
+        placement
+            .world_vector(point)
+            .ok()
+            .and_then(|v| super::transform::exact_vector_sum(p.origin, v))
+            .is_some()
+    };
+    roof.control_points.iter().all(|c| {
+        c.weight == 1. && exact(c.pos) && exact(Vec3::new(c.pos.x, c.pos.y, 0.))
+    })
+}
+
 /// Closed solid between a flat rectangular floor and an exact tensor-product
 /// NURBS roof with four straight (possibly sloping) eaves. The supplied roof is **body-local**:
 /// x=width*u, y=depth*v, floor z=0 and normalized knot domains. The caller's
@@ -2058,10 +2094,17 @@ pub fn create_heightfield_solid(
                     "eave control points must reproduce straight lines",
                 ));
             }
-            if maxabs(placement.world_point(cp.pos)?) * 128. * f64::EPSILON >= tol {
-                return Err(unstable("roof placement exceeds requested precision"));
-            }
         }
+    }
+    if rational_eave.is_none()
+        && !roof.control_points.iter().all(|cp| {
+            placement
+                .world_point(cp.pos)
+                .is_ok_and(|p| maxabs(p) * 128. * f64::EPSILON < tol)
+        })
+        && !exact_heightfield_placement(placement, roof, tol)
+    {
+        return Err(unstable("roof placement exceeds requested precision"));
     }
     let xy = [[0., 0.], [width, 0.], [width, depth], [0., depth]];
     let uv = [[0., 0.], [1., 0.], [1., 1.], [0., 1.]];

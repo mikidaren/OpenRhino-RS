@@ -466,3 +466,7 @@ pub fn project_body_edges_exact(
 #[cfg(test)]
 #[path = "projection_tests.rs"]
 mod tests;
+
+#[path = "projection_shadow.rs"]
+mod shadow;
+pub use shadow::{directional_shadow_on_horizontal_plane, DirectionalShadowFootprint, ShadowVertex};

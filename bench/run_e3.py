@@ -399,7 +399,7 @@ def provenance(cases):
             for key,items in sorted(variants.items())]
 
 
-def case_run(case, binary, fixtures, temp, repeats, limit, tokenizer, freecad_program=None, freecad_lib=None):
+def case_run(case, binary, fixtures, temp, repeats, limit, tokenizer, freecad_program=None, freecad_lib=None, retain=False):
     status = case["status"]
     require(status in ("supported", "blocked_prerequisite"), "unknown case status")
     result = {"id":case["id"],"title":case["title"],"kind":case["kind"],"status":"blocked",
@@ -416,7 +416,12 @@ def case_run(case, binary, fixtures, temp, repeats, limit, tokenizer, freecad_pr
     out=Path(temp)
     try:
         for number in range(repeats):
-            out = Path(tempfile.mkdtemp(dir=temp))
+            if retain:
+                require(case["id"].isalnum() or all(c.isalnum() or c=="-" for c in case["id"]), "unsafe case id")
+                out = Path(temp)/case["id"]/f"repeat-{number+1}"
+                out.mkdir(parents=True,exist_ok=False)
+            else:
+                out = Path(tempfile.mkdtemp(dir=temp))
             rec = {"index":number+1, "steps":[]}
             result["runs"].append(rec)
             num_assertions = 0
@@ -571,6 +576,7 @@ def main():
     parser.add_argument("--fixtures",type=Path,default=BASE/"fixtures")
     parser.add_argument("--out",type=Path,required=True,help="new or empty result directory")
     parser.add_argument("--repeats",type=int,default=3)
+    parser.add_argument("--retain-artifacts",action="store_true",help="retain actual per-repeat public case output files")
     parser.add_argument("--timeout",type=float,default=60)
     parser.add_argument("--tokenizer-json",type=Path)
     parser.add_argument("--tokenizer-name")
@@ -594,8 +600,13 @@ def main():
     fmt, info=tokenizer_spec(opts.tokenizer_json,opts.tokenizer_name)
     opts.out.mkdir(parents=True,exist_ok=True)
     require(not any(opts.out.iterdir()),"refusing to overwrite previous benchmark outputs")
-    with tempfile.TemporaryDirectory() as tmp:
-        rows=[case_run(c,binary,opts.fixtures.resolve(),tmp,opts.repeats,opts.timeout,fmt,fc,fc_lib) for c in cases]
+    if opts.retain_artifacts:
+        tmp=opts.out/"artifacts"
+        tmp.mkdir()
+        rows=[case_run(c,binary,opts.fixtures.resolve(),tmp,opts.repeats,opts.timeout,fmt,fc,fc_lib,retain=True) for c in cases]
+    else:
+        with tempfile.TemporaryDirectory() as tmp:
+            rows=[case_run(c,binary,opts.fixtures.resolve(),tmp,opts.repeats,opts.timeout,fmt,fc,fc_lib) for c in cases]
     counts=summary(rows)
     report={"schema":"tomo.bench.results/1","manifest_sha256":digest_file(opts.manifest),
             "binary_sha256":digest_file(binary),"platform":platform.platform(),"python":platform.python_version(),
