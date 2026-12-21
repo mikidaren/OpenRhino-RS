@@ -27,7 +27,8 @@ import type { ColdKernelOpenV2 } from "./kernelSessionProjectHostV2";
 import type { Tomo3DProjectState } from "../core/projectIO";
 
 const CHORD_TOLERANCE = 0.001;
-type Client = Omit<ReturnType<typeof createKernelSessionV2Client>, "warmup"> & {warmup?:()=>Promise<void>};
+type KernelClient = ReturnType<typeof createKernelSessionV2Client>;
+type Client = Pick<KernelClient,"send"|"dispose"> & Partial<Pick<KernelClient,"warmup"|"readCheckpoint">>;
 type Binding = {
   current(): ExactAuthoringLeaseV2 | undefined | null;
   holdAuthoring(): boolean;
@@ -169,13 +170,37 @@ export function createExactAppSessionV2(
     if(result.kind!=="checkpoint"||!result.prepared.current())throw Error("Exact checkpoint was not prepared.");
     return result.prepared.text;
   }
+  /** Background saves use the existing validated archive format, without
+   * reserving the live controller or turning failed reads into edit faults. */
+  async function autosaveCheckpoint(readMetadata:()=>Tomo3DProjectState,sameDraft:()=>boolean,signal:AbortSignal) {
+    const saved=active(),lease=current(),read=saved?.client.readCheckpoint;
+    if(!saved||!lease||lease.revision===0||!read)return;
+    const stillCurrent=()=>!signal.aborted&&sameDraft()&&active()===saved&&current()?.revision===lease.revision;
+    const defer=()=>{
+      const {phase}=saved.controller.state();
+      return phase==="ready"||phase==="pending" ? false : undefined;
+    };
+    if(!stillCurrent())return;
+    if(!saved.controller.canSave())return defer();
+    const {prepareKernelSessionDownloadV2}=await import("./kernelSessionProjectHostV2");
+    if(!stillCurrent())return;
+    if(!saved.controller.canSave())return defer();
+    const result=await prepareKernelSessionDownloadV2(async input=>{
+      if(!stillCurrent())throw Error("Local exact snapshot expired.");
+      const reply=await read(input,signal);
+      if(reply.kind!=="reply")throw Error(reply.code);
+      return reply.output;
+    },lease,readMetadata,stillCurrent);
+    if(!result.current())return;
+    return saved.controller.canSave() ? result.text : defer();
+  }
   function history(type:"undo"|"redo"){
     if(!locked())return false;
     const owner=active(),lease=current();
     if(owner&&lease)void owner.controller.execute(lease,{type});
     return true;
   }
-  return {active,current,locked,warmup,ensure,adopt,dropStale,checkpoint,history};
+  return {active,current,locked,warmup,ensure,adopt,dropStale,checkpoint,autosaveCheckpoint,history};
 }
 
 export function exactSaveBlockedByOwnerV2(session: Pick<ReturnType<typeof createExactAppSessionV2>, "locked"|"active">, legacyLocked:boolean, legacyReady:boolean, interactive:boolean): boolean {

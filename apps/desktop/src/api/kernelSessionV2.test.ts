@@ -202,3 +202,25 @@ it("correlates native control-point preparation against the sent curve input and
   const changed=client.send(request);respond(3,output(controls.map((p,i)=>i===1?[1,3,0,1]:p)));
   expect(await changed).toMatchObject({kind:"transportError",code:"invalidReply"});
 });
+
+it("keeps background checkpoint failures and late replies outside the exact authoring slot",async()=>{
+  const {client,respond,worker}=web(),doc="autosave";
+  const opening=client.send(raw(doc,"open"));
+  respond(1,reply(doc,"open",0));await opening;
+  const checkpoint=client.readCheckpoint(raw(doc,"checkpoint",0));
+  const editing=client.send(raw(doc,"execute",0));
+  expect(worker.postMessage).toHaveBeenCalledTimes(3);
+  respond(3,JSON.stringify({protocolVersion:2,ok:true,documentId:doc,revision:1,
+    result:{op:"execute",reply:{base_revision:0,revision:1}}}));
+  expect((await editing).kind).toBe("reply");
+  respond(2,JSON.stringify({protocolVersion:2,ok:true,documentId:doc,revision:0,
+    result:{op:"checkpoint",archive:"old"}}));
+  expect(await checkpoint).toMatchObject({code:"staleRevision",uncertain:false});
+  const broken=client.readCheckpoint(raw(doc,"checkpoint",1));
+  respond(4,reply(doc,"checkpoint",1));
+  expect(await broken).toMatchObject({code:"invalidReply",uncertain:false});
+  expect(await client.readCheckpoint(raw(doc,"close",1))).toMatchObject({code:"invalidRequest",uncertain:false});
+  const reading=client.send(raw(doc,"read",1));
+  respond(5,reply(doc,"read",1));
+  expect((await reading).kind).toBe("reply");
+});

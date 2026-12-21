@@ -67,6 +67,7 @@ import { createExchangeExport } from "./app/projectExchangeExport";
 import { collectWorkspaceLayers,createLayerPanelActions,inspectWorkspaceLayers } from "./app/workspaceLayers";
 import { createProjectIngress } from "./app/projectIngress";
 import { createProjectReplace,createProjectSave,downloadProject } from "./app/projectPersistence";
+import { useLocalProjectAutosave } from "./app/localProjectAutosave";
 
 import { isExactSolidFeatureV2 } from "./app/exactSolidFeatureV2";
 
@@ -701,7 +702,8 @@ export default function App() {
   const tomoAISignalSeqRef = useRef(0);
   const namedViewSeqRef = useRef(0);
   const namedViewsOpenRef = useRef(false);
-  const namedViewsRef = useRef<NamedViewBookmark[]>([]);
+  const inheritedNamedViewsRef = useRef(namedViews);
+  const namedViewsRef = useRef(namedViews);
 
   const [shortcutsOpen, setShortcutsOpen] = useState(false);
   const [diagnosticsExpanded, setDiagnosticsExpanded] = useState(false);
@@ -3291,7 +3293,9 @@ export default function App() {
     sceneMeshesRef.current.length || sceneCurvesRef.current.length || groupsRef.current.length ||
     layoutSheetRef.current !== blankLayoutSheet || annotationsRef.current.length || blocksRef.current.length || sceneLightsRef.current.length ||
     referenceImagesRef.current.length || interactiveSessionRef.current || cplaneRef.current !== WORLD_TOP_CPLANE ||
-    historyLinksRef.current.size || (pendingCommentGroupsRef.current?.length ?? 0) || namedViewsRef.current.length ||
+    historyLinksRef.current.size || (pendingCommentGroupsRef.current?.length ?? 0) ||
+    // Browser preferences present at boot are not authored work in this tab.
+    (namedViewsRef.current!==inheritedNamedViewsRef.current && namedViewsRef.current.length) ||
     savedLayerStatesRef.current.length || clippingSectionsRef.current.length
   ), [blankLayoutSheet, documentStore, exactRegistry, rustProjectLocked, sceneCurvesRef, sceneMeshesRef]);
 
@@ -3433,6 +3437,11 @@ export default function App() {
       return {ready,visibilityOnOpen};
     },
   }),[blankLayoutSheet, clearGhReport, closeCadImport, commit, compileGraph, exactV2, focusReferenceInView, hasProjectWork, lang, log, refuseRustReplacement, replaceReferenceImages, rustProjectLocked, setRhinoOptions]);
+
+  const restoreAutosave = useLocalProjectAutosave({
+    enabled:!isTauri,chinese:lang==="zh-CN",store:documentStore,exactV2,rustProjectLocked,hasProjectWork,beginOpen,applyTomo3DProject,log,
+    readProject:snapshot=>readCurrentSaveProject(snapshot,graphRef.current.name?.trim()||projectNameRef.current||"Untitled"),
+  });
 
   // Keep open work intact. A web example opens in a new tab when needed.
   const loadingExample = useRef(false);
@@ -3911,6 +3920,11 @@ export default function App() {
     dispatchRawCommand({
       repeat: repeatLast,
       guard(text, commandToken, inMacro) {
+        if(/^_?restoreautosave$/i.test(commandToken)){
+          if(!inMacro&&!ownsAiSession&&/^_?restoreautosave$/i.test(text))return restoreAutosave();
+          log("info","RestoreAutosave: run the standalone command without arguments.");
+          return;
+        }
         const retiredExact=legacyExactAuthoringNotice(commandToken);
         if(retiredExact){log("info",retiredExact);return;}
         if(documentStore.hasKernelReadBinding()&&/^exact/i.test(commandToken.replace(/^[_!-]+/,""))){
@@ -3945,7 +3959,7 @@ export default function App() {
     }, raw, inMacro, ownsAiSession),
     [commit, dispatchExact, readWall, cancelEdgeFilter, applySunStudyCommand, exactEligible, exactV2,
       executeParsed, handleLayerStateCommand, handlePluginCommand, log, repeatLast, saveTomo3DProject,
-      triggerOpenProject, triggerImportGh, documentStore, rhinoOptionsRef],
+      triggerOpenProject, triggerImportGh, documentStore, restoreAutosave, rhinoOptionsRef],
   );
 
   const executeRaw = useCommandDispatch({
