@@ -1,0 +1,1 @@
+{"schema":"tomo.cli.kernel-batch/1","expected_revision":1,"commands":[{"type":"chamfer_edge_star","body":"star","members":[{"edge":"e0","setback":0.5,"new_face":"benchmark-bevel-0"},{"edge":"e3","setback":0.5,"new_face":"benchmark-bevel-1"},{"edge":"e9","setback":0.5,"new_face":"benchmark-bevel-2"}],"corner_face":"benchmark-triangular-miter"}]}
