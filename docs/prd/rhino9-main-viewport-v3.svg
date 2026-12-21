@@ -1,0 +1,815 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1920" height="1120" viewBox="0 0 1920 1120">
+  <defs>
+    <style>
+      text { font-family: "Microsoft YaHei", "PingFang SC", "Segoe UI", sans-serif; }
+      .mono { font-family: "Consolas", "Cascadia Mono", "Microsoft YaHei", monospace; }
+      .dim-tag { font-size: 11px; fill: #ffd166; font-weight: 600; }
+      .note-pill { font-size: 11px; fill: #9ad1ff; font-weight: 600; }
+    </style>
+    <filter id="shadow" x="-10%" y="-10%" width="130%" height="130%">
+      <feDropShadow dx="0" dy="6" stdDeviation="8" flood-color="#000000" flood-opacity="0.55"/>
+    </filter>
+    <pattern id="minorGrid" width="24" height="24" patternUnits="userSpaceOnUse">
+      <path d="M 24 0 L 0 0 0 24" fill="none" stroke="#85898f" stroke-width="0.6"/>
+    </pattern>
+    <pattern id="majorGrid" width="120" height="120" patternUnits="userSpaceOnUse">
+      <rect width="120" height="120" fill="url(#minorGrid)"/>
+      <path d="M 120 0 L 0 0 0 120" fill="none" stroke="#70747a" stroke-width="1"/>
+    </pattern>
+    <marker id="arrowCyan" markerWidth="8" markerHeight="8" refX="6" refY="4" orient="auto">
+      <path d="M0,1 L6,4 L0,7 Z" fill="#5fa6ff"/>
+    </marker>
+  </defs>
+
+  <!-- Base Frame -->
+  <rect width="1920" height="1120" fill="#1e1f22"/>
+
+  <!-- ================= ROW 1: TITLE BAR (h=30) ================= -->
+  <rect x="0" y="0" width="1920" height="30" fill="#16171a"/>
+  <rect x="12" y="6" width="18" height="18" rx="4" fill="#2d74da"/>
+  <path d="M16 19 L21 10 L26 19 Z" fill="none" stroke="#fff" stroke-width="1.6"/>
+  <text x="38" y="20" font-size="12.5" fill="#e6e8ec" font-weight="600">TOMO3D — Rhinoceros 9 对齐工作区（主视口规范 v3 · 已审定）</text>
+
+  <rect x="1408" y="4" width="94" height="22" rx="4" fill="#2d74da"/>
+  <text x="1455" y="19" font-size="11.5" fill="#ffffff" text-anchor="middle" font-weight="600">Rhino 9 模式</text>
+  <rect x="1508" y="4" width="94" height="22" rx="4" fill="#26282e" stroke="#3a3d45"/>
+  <text x="1555" y="19" font-size="11.5" fill="#b8bec8" text-anchor="middle">SketchUp 模式</text>
+  <rect x="1608" y="4" width="88" height="22" rx="4" fill="#26282e" stroke="#3a3d45"/>
+  <text x="1652" y="19" font-size="11.5" fill="#b8bec8" text-anchor="middle">蓝图 / GH</text>
+  <rect x="1702" y="4" width="128" height="22" rx="4" fill="#243124" stroke="#3f6e45"/>
+  <text x="1766" y="19" font-size="11" fill="#7be088" text-anchor="middle" font-weight="600">UI 缩放 135% (默认)</text>
+  <text x="1848" y="19" font-size="12" fill="#9aa0aa">─   □   ×</text>
+
+  <!-- ================= ROW 2: 15 TOP MENUS (h=30, +35%) ================= -->
+  <rect x="0" y="30" width="1920" height="30" fill="#25262a"/>
+  <line x1="0" y1="60" x2="1920" y2="60" stroke="#141518" stroke-width="1"/>
+  <g font-size="13" fill="#d9dde4">
+    <text x="14" y="50">文件(F)</text>
+    <text x="76" y="50">编辑(E)</text>
+    <text x="138" y="50">查看(V)</text>
+    <text x="200" y="50">曲线(C)</text>
+    <text x="262" y="50">曲面(S)</text>
+    <text x="324" y="50">实体(O)</text>
+    <text x="386" y="50">细分物件(U)</text>
+    <text x="476" y="50">网格(M)</text>
+    <text x="538" y="50" fill="#7db7ff" font-weight="600">出图(D)</text>
+    <text x="600" y="50">变动(T)</text>
+    <text x="662" y="50">工具(L)</text>
+    <text x="724" y="50">分析(A)</text>
+    <text x="786" y="50">渲染(R)</text>
+    <text x="848" y="50" fill="#7db7ff" font-weight="600">视窗(W)</text>
+    <text x="914" y="50">说明(H)</text>
+  </g>
+  <rect x="988" y="35" width="380" height="20" rx="10" fill="#1e2d42" stroke="#366299"/>
+  <text x="1178" y="49" class="note-pill" text-anchor="middle">15 主菜单已按实机截图纠偏：第 9 项「出图(D)」 · 第 14 项「视窗(W)」</text>
+  <text x="1904" y="49" class="dim-tag" text-anchor="end">菜单栏 30px · 13px (+35%)</text>
+
+  <!-- ================= ROW 3: COMMAND AREA (h=54) ================= -->
+  <rect x="0" y="60" width="1920" height="54" fill="#18191c"/>
+  <line x1="0" y1="88" x2="1920" y2="88" stroke="#2c2e33" stroke-width="1"/>
+  <text x="14" y="73" class="mono" font-size="11.5" fill="#8f96a2">指令: Move  — 选取要移动的物件 (已启用实时橡皮筋预览与 OSnap 吸附)</text>
+  <text x="14" y="85" class="mono" font-size="11.5" fill="#b7beca">选取基准点 (垂直(V)): 0,0,0   完成。</text>
+  <text x="14" y="106" class="mono" font-size="13" fill="#eef1f5" font-weight="600">指令:</text>
+  <rect x="58" y="94" width="7" height="15" fill="#7db7ff"/>
+  <text x="1904" y="106" class="dim-tag" text-anchor="end">命令行 54px (+35%) · 置顶全宽</text>
+
+  <!-- ================= ROW 4: 15 TOP TOOLBAR TABS + '+' (h=30) ================= -->
+  <rect x="0" y="114" width="1920" height="30" fill="#25262a"/>
+  <rect x="8" y="117" width="52" height="27" rx="3" fill="#32353c"/>
+  <line x1="8" y1="117" x2="60" y2="117" stroke="#2d74da" stroke-width="2"/>
+  <g font-size="12.5" fill="#c7ccd4">
+    <text x="34" y="135" fill="#ffffff" font-weight="600" text-anchor="middle">标准</text>
+    <text x="92" y="135" text-anchor="middle">工作平面</text>
+    <text x="160" y="135" text-anchor="middle">设置视图</text>
+    <text x="216" y="135" text-anchor="middle">显示</text>
+    <text x="262" y="135" text-anchor="middle">选择</text>
+    <text x="330" y="135" text-anchor="middle">工作视窗配置</text>
+    <text x="406" y="135" text-anchor="middle">可见性</text>
+    <text x="458" y="135" text-anchor="middle">变动</text>
+    <text x="514" y="135" text-anchor="middle">曲线工具</text>
+    <text x="584" y="135" text-anchor="middle">曲面工具</text>
+    <text x="654" y="135" text-anchor="middle">实体工具</text>
+    <text x="724" y="135" text-anchor="middle">细分工具</text>
+    <text x="794" y="135" text-anchor="middle">网格工具</text>
+    <text x="864" y="135" text-anchor="middle">渲染工具</text>
+    <text x="920" y="135" text-anchor="middle">出图</text>
+    <text x="958" y="135" font-size="14" font-weight="700" fill="#a8b0bc" text-anchor="middle">+</text>
+  </g>
+  <rect x="988" y="119" width="320" height="20" rx="10" fill="#1d3528" stroke="#397a54"/>
+  <text x="1148" y="133" font-size="11" fill="#7ee3a2" text-anchor="middle" font-weight="600">✓ 已合并「V9 新功能」 · 共 15 标签 +「+」</text>
+  <text x="1904" y="133" class="dim-tag" text-anchor="end">标签栏 30px (+35%)</text>
+
+  <!-- ================= ROW 5: SINGLE-ROW STANDARD ICON BAR (h=40, 32x32 slots) ================= -->
+  <rect x="0" y="144" width="1920" height="40" fill="#32353c"/>
+  <line x1="0" y1="184" x2="1920" y2="184" stroke="#18191c" stroke-width="1"/>
+  <g transform="translate(8,148)">
+    <!-- New / Open / Save / Print -->
+    <path d="M9 6 h9 l5 5 v14 h-14 z" fill="#dde2ea" stroke="#444" stroke-width="1"/>
+    <path d="M40 11 h6 l3 3 h12 v11 h-21 z" fill="#e5b84b"/>
+    <rect x="74" y="7" width="18" height="17" rx="2" fill="#4f93e6"/>
+    <rect x="78" y="7" width="10" height="6" fill="#dce8f8"/>
+    <rect x="78" y="17" width="10" height="7" fill="#2c3e55"/>
+    <rect x="108" y="12" width="20" height="10" rx="1" fill="#c7ccd4"/>
+    <rect x="112" y="7" width="12" height="5" fill="#eef1f5"/>
+    <rect x="112" y="19" width="12" height="5" fill="#eef1f5"/>
+    <line x1="140" y1="4" x2="140" y2="28" stroke="#4d515b"/>
+    <!-- Undo / Redo -->
+    <path d="M167 16 a8 8 0 1 0 -8 8" fill="none" stroke="#9ec5ff" stroke-width="2.2"/>
+    <path d="M153 16 l5 -4.5 v9 z" fill="#9ec5ff"/>
+    <path d="M191 16 a8 8 0 1 1 8 8" fill="none" stroke="#9ec5ff" stroke-width="2.2"/>
+    <path d="M205 16 l-5 -4.5 v9 z" fill="#9ec5ff"/>
+    <line x1="219" y1="4" x2="219" y2="28" stroke="#4d515b"/>
+    <!-- Pan / Orbit / Zoom / 4View -->
+    <circle cx="242" cy="16" r="9" fill="none" stroke="#d5dbe4" stroke-width="1.6"/>
+    <path d="M242 10 v12 M236 16 h12" stroke="#d5dbe4" stroke-width="1.6"/>
+    <circle cx="276" cy="16" r="9" fill="none" stroke="#7fc1ff" stroke-width="1.6"/>
+    <ellipse cx="276" cy="16" rx="9" ry="3.5" fill="none" stroke="#7fc1ff" stroke-width="1.3"/>
+    <circle cx="309" cy="14" r="6" fill="none" stroke="#e4e8ee" stroke-width="1.9"/>
+    <line x1="313" y1="18" x2="320" y2="25" stroke="#e4e8ee" stroke-width="2"/>
+    <rect x="334" y="7" width="19" height="18" fill="none" stroke="#e4e8ee" stroke-width="1.6"/>
+    <line x1="343.5" y1="7" x2="343.5" y2="25" stroke="#e4e8ee" stroke-width="1.3"/>
+    <line x1="334" y1="16" x2="353" y2="16" stroke="#e4e8ee" stroke-width="1.3"/>
+    <line x1="366" y1="4" x2="366" y2="28" stroke="#4d515b"/>
+    <!-- Hide / Lock -->
+    <path d="M378 16 q9 -9 18 0 q-9 9 -18 0 z" fill="none" stroke="#e5c85c" stroke-width="1.7"/>
+    <circle cx="387" cy="16" r="2.8" fill="#e5c85c"/>
+    <rect x="414" y="14" width="14" height="11" rx="2" fill="#e29d4b"/>
+    <path d="M416.5 14 v-3.5 a4.5 4.5 0 0 1 9 0 v3.5" fill="none" stroke="#e29d4b" stroke-width="1.9"/>
+    <line x1="440" y1="4" x2="440" y2="28" stroke="#4d515b"/>
+    <!-- Display / Layers / Materials / Options / GH / Help -->
+    <circle cx="464" cy="16" r="9" fill="#5da6e8"/>
+    <rect x="490" y="9" width="16" height="4" fill="#e85d5d"/>
+    <rect x="490" y="14" width="16" height="4" fill="#5dc96e"/>
+    <rect x="490" y="19" width="16" height="4" fill="#5da6e8"/>
+    <circle cx="532" cy="16" r="8" fill="#d97b38"/>
+    <circle cx="566" cy="16" r="8" fill="none" stroke="#e5c85c" stroke-width="2.2"/>
+    <circle cx="566" cy="16" r="3" fill="#e5c85c"/>
+    <circle cx="600" cy="16" r="9" fill="#46a346"/>
+    <path d="M595 19 l5 -7 l5 7" fill="none" stroke="#fff" stroke-width="1.5"/>
+    <circle cx="634" cy="16" r="9" fill="#3a7bd5"/>
+    <text x="634" y="21" font-size="13" fill="#fff" text-anchor="middle" font-weight="700">?</text>
+  </g>
+  <rect x="676" y="153" width="268" height="22" rx="4" fill="#2b2e35" stroke="#535966"/>
+  <text x="810" y="168" class="dim-tag" text-anchor="middle">标准工具栏图标槽: 32×32px (原生 24px × 1.35)</text>
+
+  <!-- ================= LEFT 2-COLUMN MAIN SIDEBAR (x=0..76, y=184..1068) ================= -->
+  <rect x="0" y="184" width="76" height="884" fill="#25262a"/>
+
+  <g transform="translate(4,192)">
+    <!-- Row 1: Select / Point -->
+    <path d="M10 7 l12 12 l-5 1 l-2.5 5 l-4.5 -18 z" fill="none" stroke="#e8ecf2" stroke-width="1.6"/>
+    <circle cx="52" cy="16" r="2.8" fill="none" stroke="#e8ecf2" stroke-width="1.6"/>
+    <path d="M61 25 l7 -7 v7 z" fill="#6f7682"/>
+
+    <!-- Row 2: Polyline / Curve [ACTIVE] -->
+    <g transform="translate(0,37)">
+      <path d="M7 23 l9 -14 l9 12" fill="none" stroke="#e8ecf2" stroke-width="1.6"/>
+      <circle cx="7" cy="23" r="2" fill="#25262a" stroke="#e8ecf2" stroke-width="1.3"/>
+      <circle cx="16" cy="9" r="2" fill="#25262a" stroke="#e8ecf2" stroke-width="1.3"/>
+      <circle cx="25" cy="21" r="2" fill="#25262a" stroke="#e8ecf2" stroke-width="1.3"/>
+      <path d="M26 26 l6 -6 v6 z" fill="#6f7682"/>
+
+      <rect x="36" y="0" width="32" height="32" rx="3" fill="#3a3f4a" stroke="#2d74da" stroke-width="1.5"/>
+      <path d="M42 10 c13 -2 17 14 3 15" fill="none" stroke="#ffffff" stroke-width="1.8"/>
+      <circle cx="42" cy="10" r="1.8" fill="#fff"/>
+      <circle cx="55" cy="9" r="1.8" fill="#fff"/>
+      <circle cx="45" cy="25" r="1.8" fill="#fff"/>
+      <path d="M56 31 l11 -11 v11 z" fill="#2d74da"/>
+    </g>
+
+    <!-- Row 3: Circle / Ellipse -->
+    <g transform="translate(0,74)">
+      <circle cx="16" cy="16" r="9" fill="none" stroke="#e8ecf2" stroke-width="1.6"/>
+      <circle cx="16" cy="16" r="1.8" fill="#e8ecf2"/>
+      <path d="M26 26 l6 -6 v6 z" fill="#6f7682"/>
+      <ellipse cx="52" cy="16" rx="11" ry="7" fill="none" stroke="#e8ecf2" stroke-width="1.6"/>
+      <path d="M62 26 l6 -6 v6 z" fill="#6f7682"/>
+    </g>
+
+    <!-- Row 4: Arc / Rectangle -->
+    <g transform="translate(0,111)">
+      <path d="M9 24 A14 14 0 0 1 23 10" fill="none" stroke="#e8ecf2" stroke-width="1.6"/>
+      <circle cx="9" cy="24" r="1.8" fill="#e8ecf2"/>
+      <circle cx="23" cy="10" r="1.8" fill="#e8ecf2"/>
+      <path d="M26 26 l6 -6 v6 z" fill="#6f7682"/>
+      <rect x="42" y="9" width="20" height="14" fill="none" stroke="#e8ecf2" stroke-width="1.6"/>
+      <path d="M62 26 l6 -6 v6 z" fill="#6f7682"/>
+    </g>
+
+    <!-- Row 5: Polygon / Fillet -->
+    <g transform="translate(0,148)">
+      <polygon points="16,6 25,11 25,21 16,26 7,21 7,11" fill="none" stroke="#e8ecf2" stroke-width="1.5"/>
+      <path d="M26 26 l6 -6 v6 z" fill="#6f7682"/>
+      <path d="M43 9 h8 a9 9 0 0 1 9 9 v8" fill="none" stroke="#e8ecf2" stroke-width="1.7"/>
+      <path d="M62 26 l6 -6 v6 z" fill="#6f7682"/>
+    </g>
+
+    <!-- Row 6: PointsOn / Dim -->
+    <g transform="translate(0,185)">
+      <path d="M8 23 c0 -11 7 -16 17 -16" fill="none" stroke="#e8ecf2" stroke-width="1.6"/>
+      <circle cx="11" cy="11" r="2" fill="#ffd166"/>
+      <circle cx="23" cy="7" r="2" fill="#ffd166"/>
+      <path d="M26 26 l6 -6 v6 z" fill="#6f7682"/>
+      <rect x="42" y="10" width="20" height="12" fill="none" stroke="#7fc1ff" stroke-width="1.4"/>
+    </g>
+
+    <!-- Row 7: Surface -->
+    <g transform="translate(0,224)">
+      <polygon points="7,11 25,8 23,22 9,24" fill="#4fa8f0" stroke="#cde8ff" stroke-width="1"/>
+      <path d="M26 26 l6 -6 v6 z" fill="#6f7682"/>
+      <path d="M42 10 c7 0 10 5 10 13 h9 c0 -10 -7 -16 -19 -16 z" fill="#4fa8f0"/>
+      <path d="M62 26 l6 -6 v6 z" fill="#6f7682"/>
+    </g>
+
+    <!-- Row 8: Solid / Boolean -->
+    <g transform="translate(0,261)">
+      <polygon points="16,5 27,10 27,21 16,27 5,21 5,10" fill="#4fa8f0" stroke="#d5ecff" stroke-width="1"/>
+      <path d="M5 10 l11 5 l11 -5 M16 15 v12" stroke="#1f3b57" stroke-width="1" fill="none"/>
+      <path d="M26 26 l6 -6 v6 z" fill="#6f7682"/>
+      <circle cx="48" cy="19" r="7" fill="#4fa8f0" stroke="#d5ecff" stroke-width="1"/>
+      <circle cx="56" cy="12" r="7" fill="#4fa8f0" stroke="#d5ecff" stroke-width="1"/>
+      <path d="M62 26 l6 -6 v6 z" fill="#6f7682"/>
+    </g>
+
+    <!-- Row 9: SubD -->
+    <g transform="translate(0,298)">
+      <rect x="7" y="7" width="18" height="18" rx="5" fill="#2cc7c7" stroke="#c8ffff" stroke-width="1"/>
+      <path d="M7 16 h18 M16 7 v18" stroke="#125656" stroke-width="1"/>
+      <path d="M26 26 l6 -6 v6 z" fill="#6f7682"/>
+      <rect x="43" y="7" width="18" height="18" rx="3" fill="#2cc7c7" opacity="0.9"/>
+      <path d="M52 7 v18 M43 16 h18" stroke="#125656" stroke-width="1"/>
+      <path d="M62 26 l6 -6 v6 z" fill="#6f7682"/>
+    </g>
+
+    <!-- Row 10: Mesh (grayed) -->
+    <g transform="translate(0,335)" opacity="0.4">
+      <polygon points="16,6 26,16 16,26 6,16" fill="#b459d1" stroke="#e4c2f0" stroke-width="1"/>
+      <path d="M16 6 v20 M6 16 h20" stroke="#3c1b4a" stroke-width="1"/>
+      <rect x="43" y="8" width="18" height="16" fill="#9a4bb5"/>
+      <path d="M43 8 l18 16 M61 8 l-18 16" stroke="#3c1b4a" stroke-width="1"/>
+    </g>
+
+    <!-- Row 11: Trim / Split -->
+    <g transform="translate(0,374)">
+      <path d="M8 10 l16 14 M24 10 l-16 14" stroke="#d9dde4" stroke-width="1.6"/>
+      <rect x="43" y="9" width="18" height="14" fill="none" stroke="#d9dde4" stroke-width="1.5"/>
+      <line x1="52" y1="6" x2="52" y2="26" stroke="#ffd166" stroke-width="1.6"/>
+    </g>
+
+    <!-- Row 12: Join / Explode -->
+    <g transform="translate(0,411)">
+      <rect x="8" y="10" width="9" height="11" fill="#e5b84b"/>
+      <rect x="15" y="10" width="9" height="11" fill="#5da6e8"/>
+      <path d="M43 22 l9 -13 l9 13" fill="none" stroke="#e86f51" stroke-width="1.8"/>
+    </g>
+
+    <!-- Row 13: Group / Ungroup -->
+    <g transform="translate(0,448)">
+      <circle cx="11" cy="18" r="5" fill="#4fa8f0"/>
+      <circle cx="21" cy="12" r="5" fill="#4fa8f0"/>
+      <circle cx="47" cy="18" r="4.5" fill="#9aa0aa"/>
+      <circle cx="57" cy="12" r="4.5" fill="#9aa0aa"/>
+    </g>
+
+    <!-- Row 14: Move / Rotate -->
+    <g transform="translate(0,485)">
+      <path d="M16 5 v22 M5 16 h22" stroke="#7ee3a2" stroke-width="1.8"/>
+      <path d="M52 8 a8 8 0 1 1 -8 8" fill="none" stroke="#7ee3a2" stroke-width="1.8"/>
+      <path d="M62 26 l6 -6 v6 z" fill="#6f7682"/>
+    </g>
+  </g>
+
+  <!-- OSnap Left-Sidebar Dock Drop Zone (y=748..1052) -->
+  <rect x="4" y="748" width="68" height="300" rx="5" fill="#1d2430" stroke="#4a7ec7" stroke-width="1.4" stroke-dasharray="4,3"/>
+  <text x="38" y="766" font-size="9.5" fill="#7db7ff" text-anchor="middle" font-weight="600">OSnap</text>
+  <text x="38" y="779" font-size="9" fill="#9ec5ff" text-anchor="middle">左侧停靠区</text>
+  <line x1="10" y1="786" x2="66" y2="786" stroke="#36557d" stroke-width="1"/>
+  <!-- 2-column vertical OSnap preview grid -->
+  <g font-size="8.5" fill="#c7d6eb">
+    <text x="8" y="803"><tspan fill="#5fa6ff">☑</tspan>端点</text>
+    <text x="41" y="803">☐最近</text>
+    <text x="8" y="821">☐点</text>
+    <text x="41" y="821"><tspan fill="#5fa6ff">☑</tspan>中点</text>
+    <text x="8" y="839"><tspan fill="#5fa6ff">☑</tspan>中心</text>
+    <text x="41" y="839"><tspan fill="#5fa6ff">☑</tspan>交点</text>
+    <text x="8" y="857"><tspan fill="#5fa6ff">☑</tspan>垂点</text>
+    <text x="41" y="857">☐切点</text>
+    <text x="8" y="875">☐四分</text>
+    <text x="41" y="875">☐节点</text>
+    <text x="8" y="893">☐顶点</text>
+    <text x="41" y="893">☐投影</text>
+    <text x="8" y="913" fill="#9aa0aa">☐停用</text>
+  </g>
+  <text x="38" y="1038" font-size="9" fill="#89a8d4" text-anchor="middle">自动 2 列</text>
+
+  <!-- Left Resize Splitter (x=76, w=4) -->
+  <rect x="76" y="184" width="4" height="884" fill="#3a7bd5" fill-opacity="0.45"/>
+  <line x1="78" y1="580" x2="78" y2="660" stroke="#7db7ff" stroke-width="2" stroke-linecap="round"/>
+
+  <!-- ================= CENTRAL 4-VIEW WORKSPACE (x=80..1588, y=184..1042) ================= -->
+  <!-- TOP (x=80..834, y=184..613) -->
+  <rect x="80" y="184" width="754" height="429" fill="#91959b"/>
+  <rect x="80" y="184" width="754" height="429" fill="url(#majorGrid)"/>
+  <line x1="80" y1="436" x2="834" y2="436" stroke="#c93c3c" stroke-width="1.5"/>
+  <line x1="478" y1="184" x2="478" y2="613" stroke="#3a9d4a" stroke-width="1.5"/>
+  <rect x="86" y="190" width="48" height="21" rx="3" fill="#4f545c"/>
+  <text x="110" y="205" font-size="12.5" fill="#ffffff" text-anchor="middle">Top ▾</text>
+
+  <!-- PERSPECTIVE (x=834..1588, y=184..613) -->
+  <rect x="834" y="184" width="754" height="429" fill="#8b9097"/>
+  <g stroke="#787d84" stroke-width="0.9">
+    <line x1="834" y1="525" x2="1588" y2="395"/>
+    <line x1="834" y1="475" x2="1588" y2="370"/>
+    <line x1="834" y1="430" x2="1588" y2="350"/>
+    <line x1="950" y1="613" x2="1335" y2="280"/>
+    <line x1="1095" y1="613" x2="1405" y2="280"/>
+    <line x1="1240" y1="613" x2="1475" y2="280"/>
+    <line x1="1385" y1="613" x2="1548" y2="280"/>
+  </g>
+  <line x1="1130" y1="425" x2="1555" y2="515" stroke="#c93c3c" stroke-width="1.7"/>
+  <line x1="1130" y1="425" x2="1405" y2="280" stroke="#3a9d4a" stroke-width="1.7"/>
+  <g transform="translate(1158,340)">
+    <polygon points="0,70 110,40 185,68 75,102" fill="#d8dde4" fill-opacity="0.7" stroke="#222" stroke-width="1.2"/>
+    <polygon points="0,70 75,102 75,18 0,-12" fill="#c1c7d0" fill-opacity="0.85" stroke="#222" stroke-width="1.2"/>
+    <polygon points="75,102 185,68 185,-14 75,18" fill="#a8b0bc" fill-opacity="0.9" stroke="#222" stroke-width="1.2"/>
+    <polygon points="0,-12 110,-40 185,-14 75,18" fill="#e9edf2" fill-opacity="0.9" stroke="#222" stroke-width="1.2"/>
+  </g>
+  <rect x="840" y="190" width="90" height="21" rx="3" fill="#4f545c"/>
+  <text x="885" y="205" font-size="12.5" fill="#ffffff" text-anchor="middle">Perspective ▾</text>
+
+  <!-- FRONT ACTIVE (x=80..834, y=613..1042) -->
+  <rect x="80" y="613" width="754" height="429" fill="#91959b"/>
+  <rect x="80" y="613" width="754" height="429" fill="url(#majorGrid)"/>
+  <line x1="80" y1="882" x2="834" y2="882" stroke="#c93c3c" stroke-width="1.5"/>
+  <line x1="478" y1="613" x2="478" y2="1042" stroke="#3a9d4a" stroke-width="1.5"/>
+  <rect x="403" y="792" width="150" height="90" fill="none" stroke="#222" stroke-width="1.5"/>
+  <line x1="403" y1="822" x2="553" y2="822" stroke="#222" stroke-width="1"/>
+  <line x1="403" y1="852" x2="553" y2="852" stroke="#222" stroke-width="1"/>
+  <rect x="86" y="619" width="58" height="21" rx="3" fill="#2d74da"/>
+  <text x="115" y="634" font-size="12.5" fill="#ffffff" font-weight="600" text-anchor="middle">Front ▾</text>
+
+  <!-- RIGHT (x=834..1588, y=613..1042) -->
+  <rect x="834" y="613" width="754" height="429" fill="#91959b"/>
+  <rect x="834" y="613" width="754" height="429" fill="url(#majorGrid)"/>
+  <line x1="834" y1="882" x2="1588" y2="882" stroke="#c93c3c" stroke-width="1.5"/>
+  <line x1="1120" y1="613" x2="1120" y2="1042" stroke="#3a9d4a" stroke-width="1.5"/>
+  <rect x="1060" y="792" width="120" height="90" fill="none" stroke="#222" stroke-width="1.5"/>
+  <rect x="840" y="619" width="58" height="21" rx="3" fill="#4f545c"/>
+  <text x="869" y="634" font-size="12.5" fill="#ffffff" text-anchor="middle">Right ▾</text>
+
+  <!-- Viewport Dividers -->
+  <line x1="834" y1="184" x2="834" y2="1042" stroke="#1e1f22" stroke-width="2"/>
+  <line x1="80" y1="613" x2="1588" y2="613" stroke="#1e1f22" stroke-width="2"/>
+
+  <!-- Left Resize Pill -->
+  <rect x="92" y="692" width="154" height="24" rx="12" fill="#1b2d42" stroke="#4a8cd4"/>
+  <text x="169" y="708" font-size="10.5" fill="#9ad1ff" text-anchor="middle" font-weight="600">↔ 左侧可调宽 (2/3/4 列)</text>
+
+  <!-- Right Resize Pill -->
+  <rect x="1396" y="578" width="180" height="24" rx="12" fill="#1b2d42" stroke="#4a8cd4"/>
+  <text x="1486" y="594" font-size="10.5" fill="#9ad1ff" text-anchor="middle" font-weight="600">↔ 右侧可调宽 (220–520px)</text>
+
+  <!-- Curved dashed drag arrow from bottom OSnap handle to left OSnap dock slot -->
+  <path d="M 18 1072 C 18 1054, 18 1030, 38 1020" fill="none" stroke="#5fa6ff" stroke-width="2" stroke-dasharray="4,3" marker-end="url(#arrowCyan)"/>
+  <rect x="92" y="998" width="234" height="24" rx="12" fill="#1b2d42" stroke="#4a8cd4"/>
+  <text x="209" y="1014" font-size="10.5" fill="#9ad1ff" text-anchor="middle" font-weight="600">← 左键拖拽「⋮⋮」停靠至左侧工具栏下方</text>
+
+  <!-- Viewport Tab Strip (y=1042..1068, h=26) -->
+  <rect x="80" y="1042" width="1508" height="26" fill="#25262a"/>
+  <g font-size="12" fill="#b8bec8">
+    <text x="126" y="1059" text-anchor="middle">Perspective</text>
+    <text x="194" y="1059" text-anchor="middle">Top</text>
+    <rect x="222" y="1044" width="54" height="22" rx="3" fill="#3a3f4a"/>
+    <text x="249" y="1059" text-anchor="middle" fill="#ffffff" font-weight="600">Front</text>
+    <text x="306" y="1059" text-anchor="middle">Right</text>
+    <text x="346" y="1059" text-anchor="middle" font-size="14">+</text>
+  </g>
+  <text x="1572" y="1059" class="dim-tag" text-anchor="end">默认四视图 + 底部工作视窗标签条 (26px)</text>
+
+  <!-- ================= OPEN FLYOUT POPOVER: 自由曲线 (34x34 cells) ================= -->
+  <g filter="url(#shadow)" transform="translate(82,226)">
+    <rect x="0" y="0" width="218" height="206" rx="6" fill="#2a2c31" stroke="#454a54" stroke-width="1.2"/>
+    <rect x="0" y="0" width="218" height="19" rx="6" fill="#3a3d45"/>
+    <text x="10" y="13.5" font-size="11" fill="#d9dde4" font-weight="600">自由曲线 (Curves)</text>
+    <text x="205" y="13.5" font-size="11.5" fill="#9aa0aa" text-anchor="middle">×</text>
+
+    <!-- Row 1 -->
+    <g transform="translate(10,26)">
+      <rect width="34" height="34" rx="4" fill="#343841"/>
+      <path d="M7 11 c14 -2 18 16 3 16" fill="none" stroke="#fff" stroke-width="1.8"/>
+    </g>
+    <g transform="translate(51,26)">
+      <rect width="34" height="34" rx="4" fill="#244775" stroke="#5fa6ff" stroke-width="1.6"/>
+      <path d="M7 11 c14 -2 16 15 3 15" fill="none" stroke="#fff" stroke-width="1.8"/>
+      <circle cx="7" cy="11" r="2" fill="#ffd166"/>
+      <circle cx="22" cy="16" r="2" fill="#ffd166"/>
+      <circle cx="10" cy="26" r="2" fill="#ffd166"/>
+    </g>
+    <g transform="translate(92,26)" opacity="0.32">
+      <rect width="34" height="34" rx="4" fill="#23252a" stroke="#555" stroke-dasharray="3,2"/>
+      <circle cx="17" cy="17" r="10" fill="#7c8594"/>
+    </g>
+    <g transform="translate(133,26)" opacity="0.32">
+      <rect width="34" height="34" rx="4" fill="#23252a" stroke="#555" stroke-dasharray="3,2"/>
+      <rect x="7" y="7" width="20" height="20" rx="5" fill="#7c8594"/>
+    </g>
+    <g transform="translate(174,26)">
+      <rect width="34" height="34" rx="4" fill="#343841"/>
+      <path d="M8 25 Q8 11 25 11" fill="none" stroke="#fff" stroke-width="1.8"/>
+      <line x1="8" y1="11" x2="25" y2="11" stroke="#9ad1ff" stroke-width="1.1"/>
+    </g>
+
+    <!-- Row 2 -->
+    <g transform="translate(10,67)">
+      <rect width="34" height="34" rx="4" fill="#343841"/>
+      <path d="M8 12 c12 -5 19 12 3 14" fill="none" stroke="#fff" stroke-width="1.6" stroke-dasharray="2,2"/>
+    </g>
+    <g transform="translate(51,67)" opacity="0.32">
+      <rect width="34" height="34" rx="4" fill="#23252a" stroke="#555" stroke-dasharray="3,2"/>
+      <circle cx="17" cy="17" r="9" fill="none" stroke="#aaa" stroke-width="1.3"/>
+    </g>
+    <g transform="translate(92,67)" opacity="0.32">
+      <rect width="34" height="34" rx="4" fill="#23252a" stroke="#555" stroke-dasharray="3,2"/>
+      <path d="M10 24 c0 -11 14 -11 13 0" fill="none" stroke="#aaa" stroke-width="1.5"/>
+    </g>
+    <g transform="translate(133,67)">
+      <rect width="34" height="34" rx="4" fill="#343841"/>
+      <path d="M9 9 L25 12 L11 25" fill="none" stroke="#fff" stroke-width="1.6"/>
+    </g>
+    <g transform="translate(174,67)" opacity="0.32">
+      <rect width="34" height="34" rx="4" fill="#23252a" stroke="#555" stroke-dasharray="3,2"/>
+      <path d="M9 24 Q20 9 25 22" fill="none" stroke="#aaa" stroke-width="1.5"/>
+    </g>
+
+    <!-- Row 3 -->
+    <g transform="translate(10,108)" opacity="0.32">
+      <rect width="34" height="34" rx="4" fill="#23252a" stroke="#555" stroke-dasharray="3,2"/>
+      <path d="M8 9 Q17 29 26 9" fill="none" stroke="#aaa" stroke-width="1.5"/>
+    </g>
+    <g transform="translate(51,108)" opacity="0.32">
+      <rect width="34" height="34" rx="4" fill="#23252a" stroke="#555" stroke-dasharray="3,2"/>
+      <path d="M8 9 Q17 29 26 9" fill="none" stroke="#aaa" stroke-width="1.5"/>
+      <circle cx="17" cy="16" r="1.8" fill="#aaa"/>
+    </g>
+    <g transform="translate(92,108)" opacity="0.32">
+      <rect width="34" height="34" rx="4" fill="#23252a" stroke="#555" stroke-dasharray="3,2"/>
+      <path d="M9 8 v17 h17" fill="none" stroke="#aaa" stroke-width="1.2"/>
+    </g>
+    <g transform="translate(133,108)" opacity="0.32">
+      <rect width="34" height="34" rx="4" fill="#23252a" stroke="#555" stroke-dasharray="3,2"/>
+      <path d="M8 10 c3 20 14 20 18 0" fill="none" stroke="#aaa" stroke-width="1.5" stroke-dasharray="3,2"/>
+    </g>
+    <g transform="translate(174,108)">
+      <rect width="34" height="34" rx="4" fill="#343841"/>
+      <path d="M7 20 c3 -11 9 -11 7 0 c-2 9 3 9 7 -2 c3 -9 7 -9 5 4" fill="none" stroke="#fff" stroke-width="1.6"/>
+    </g>
+
+    <!-- Row 4 -->
+    <g transform="translate(10,149)">
+      <rect width="34" height="34" rx="4" fill="#343841"/>
+      <path d="M17 17 c2.5 -2.5 5 0 3.5 3.5 c-2.5 4 -10 3 -11 -2.5 c-2 -9 10 -13 16 -5" fill="none" stroke="#fff" stroke-width="1.6"/>
+    </g>
+    <g transform="translate(51,149)">
+      <rect width="34" height="34" rx="4" fill="#343841"/>
+      <path d="M8 11 q9 -5 18 0 M10 17 q7 -4 14 0 M12 23 q5 -3 10 0" fill="none" stroke="#fff" stroke-width="1.5"/>
+    </g>
+    <rect x="92" y="149" width="116" height="34" rx="4" fill="#1e2024"/>
+    <circle cx="102" cy="160" r="3" fill="#ffffff"/>
+    <text x="110" y="164" font-size="10" fill="#e6e8ec">亮色 = 高频可用</text>
+    <circle cx="102" cy="174" r="3" fill="#5e646e" opacity="0.5"/>
+    <text x="110" y="178" font-size="10" fill="#9aa0aa">灰显 = 未做/低频</text>
+  </g>
+
+  <!-- ================= TWO-STAGE HOVER TOOLTIP DEMO ================= -->
+  <g filter="url(#shadow)" transform="translate(314,236)">
+    <path d="M-148 28 L-8 28" stroke="#5fa6ff" stroke-width="1.4" stroke-opacity="0.7" stroke-dasharray="4,3"/>
+    <circle cx="-148" cy="28" r="3" fill="#5fa6ff"/>
+    <rect x="0" y="0" width="424" height="196" rx="8" fill="#1d1f24" stroke="#454c59" stroke-width="1.3"/>
+    <rect x="0" y="0" width="424" height="4" rx="2" fill="#2d74da"/>
+
+    <rect x="14" y="14" width="96" height="20" rx="4" fill="#223e66"/>
+    <text x="62" y="28" font-size="10" fill="#8cc4ff" text-anchor="middle" font-weight="600">悬停 &lt; 1.0 秒</text>
+    <text x="120" y="29" font-size="15" fill="#ffffff" font-weight="700">内插点曲线  |  InterpCrv</text>
+    <text x="14" y="49" font-size="10.5" fill="#8e96a4">英文界面仅显示 <tspan fill="#cdd4de" class="mono">InterpCrv</tspan>；非英语界面显示「中文 | 英文」</text>
+    <line x1="14" y1="60" x2="410" y2="60" stroke="#343842"/>
+
+    <rect x="14" y="71" width="204" height="19" rx="4" fill="#243a2e"/>
+    <text x="116" y="84" font-size="10" fill="#7ee3a2" text-anchor="middle" font-weight="600">悬停 &gt; 1.0 秒 · 80% ASD-STE100</text>
+    <text x="14" y="109" font-size="12.5" fill="#e6e8ec"><tspan fill="#7db7ff" font-weight="700">定义：</tspan>创建严格穿过每个指定点的平滑曲线。</text>
+    <text x="14" y="130" font-size="12.5" fill="#e6e8ec"><tspan fill="#7db7ff" font-weight="700">适用：</tspan>按精确测绘点或轮廓控制点放线。</text>
+    <text x="14" y="151" font-size="12.5" fill="#e6e8ec"><tspan fill="#7db7ff" font-weight="700">步骤：</tspan>1. 点选起点  2. 依次点击途经点  3. 按 Enter 结束</text>
+    <line x1="14" y1="164" x2="410" y2="164" stroke="#343842"/>
+    <text x="14" y="182" font-size="10.5" fill="#9aa0aa">别名：<tspan fill="#ffd166" class="mono">IC</tspan>  ·  分类：曲线(C) / 自由曲线  ·  状态：<tspan fill="#7ee3a2">● P0 核心可用</tspan></text>
+  </g>
+
+  <!-- ================= CUSTOM PANEL PICKER POPUP ('+' on Right Rail, inside Right Viewport) ================= -->
+  <g filter="url(#shadow)" transform="translate(1318,632)">
+    <rect x="0" y="0" width="256" height="394" rx="7" fill="#26282d" stroke="#4f5664" stroke-width="1.3"/>
+    <rect x="0" y="0" width="256" height="28" rx="7" fill="#32353d"/>
+    <text x="12" y="19" font-size="12.5" fill="#eef1f5" font-weight="700">面板（自定义右侧栏）</text>
+    <text x="242" y="19" font-size="11" fill="#7db7ff" text-anchor="end">来自「+」</text>
+
+    <!-- Panel rows with multi-color micro-icons -->
+    <g font-size="12" fill="#e6e8ec">
+      <!-- Checked defaults -->
+      <g transform="translate(12,38)">
+        <rect x="0" y="2" width="14" height="14" rx="3" fill="#4fa8f0"/>
+        <text x="7" y="13" font-size="10.5" fill="#111" text-anchor="middle" font-weight="700">✓</text>
+        <circle cx="29" cy="9" r="6" fill="none" stroke="#f06595" stroke-width="2.5"/>
+        <text x="43" y="13">属性（默认）</text>
+      </g>
+      <g transform="translate(12,64)">
+        <rect x="0" y="2" width="14" height="14" rx="3" fill="#4fa8f0"/>
+        <text x="7" y="13" font-size="10.5" fill="#111" text-anchor="middle" font-weight="700">✓</text>
+        <polygon points="23,11 29,8 35,11 29,14" fill="#5da6e8"/>
+        <polygon points="23,7 29,4 35,7 29,10" fill="#e85d5d"/>
+        <text x="43" y="13">图层（默认）</text>
+      </g>
+      <g transform="translate(12,90)">
+        <rect x="0" y="2" width="14" height="14" rx="3" fill="#4fa8f0"/>
+        <text x="7" y="13" font-size="10.5" fill="#111" text-anchor="middle" font-weight="700">✓</text>
+        <rect x="23" y="3" width="12" height="12" rx="2" fill="#3a7bd5"/>
+        <text x="29" y="13" font-size="9.5" fill="#fff" text-anchor="middle" font-weight="700">?</text>
+        <text x="43" y="13">说明（默认）</text>
+      </g>
+      <!-- Optional P0/P1 -->
+      <g transform="translate(12,118)">
+        <rect x="0" y="2" width="14" height="14" rx="3" fill="none" stroke="#7c828f"/>
+        <circle cx="29" cy="9" r="5" fill="#f59f00"/>
+        <text x="43" y="13">太阳</text>
+        <text x="228" y="13" font-size="10" fill="#7ee3a2" text-anchor="end">P0</text>
+      </g>
+      <g transform="translate(12,144)">
+        <rect x="0" y="2" width="14" height="14" rx="3" fill="none" stroke="#7c828f"/>
+        <rect x="24" y="5" width="10" height="8" rx="1" fill="#d97b38"/>
+        <text x="43" y="13">材质</text>
+        <text x="228" y="13" font-size="10" fill="#7ee3a2" text-anchor="end">P0</text>
+      </g>
+      <g transform="translate(12,170)">
+        <rect x="0" y="2" width="14" height="14" rx="3" fill="none" stroke="#7c828f"/>
+        <rect x="23" y="3" width="12" height="12" fill="none" stroke="#74c043" stroke-width="1.8"/>
+        <text x="43" y="13">方块编辑</text>
+        <text x="228" y="13" font-size="10" fill="#7ee3a2" text-anchor="end">P0</text>
+      </g>
+      <g transform="translate(12,196)">
+        <rect x="0" y="2" width="14" height="14" rx="3" fill="none" stroke="#7c828f"/>
+        <polygon points="23,12 29,6 35,12" fill="#e85d5d"/>
+        <text x="43" y="13">图层状态</text>
+        <text x="228" y="13" font-size="10" fill="#ffd166" text-anchor="end">P1</text>
+      </g>
+      <g transform="translate(12,222)">
+        <rect x="0" y="2" width="14" height="14" rx="3" fill="none" stroke="#7c828f"/>
+        <circle cx="29" cy="8" r="4.5" fill="#ffd43b"/>
+        <text x="43" y="13">灯光</text>
+        <text x="228" y="13" font-size="10" fill="#ffd166" text-anchor="end">P1</text>
+      </g>
+      <!-- Grayed out P2 -->
+      <g transform="translate(12,248)" opacity="0.42">
+        <rect x="0" y="2" width="14" height="14" rx="3" fill="none" stroke="#6c727f"/>
+        <circle cx="29" cy="9" r="5" fill="#74b816"/>
+        <text x="43" y="13">拔模角度</text>
+        <text x="228" y="13" font-size="10" fill="#9aa0aa" text-anchor="end">P2 灰</text>
+      </g>
+      <g transform="translate(12,274)" opacity="0.42">
+        <rect x="0" y="2" width="14" height="14" rx="3" fill="none" stroke="#6c727f"/>
+        <rect x="24" y="4" width="10" height="10" fill="#9aa0aa"/>
+        <text x="43" y="13">分工工作</text>
+        <text x="228" y="13" font-size="10" fill="#9aa0aa" text-anchor="end">P2 灰</text>
+      </g>
+
+      <!-- Divider: TOMO3D Custom Extension Panels -->
+      <line x1="12" y1="302" x2="244" y2="302" stroke="#3c414b"/>
+      <text x="12" y="320" font-size="10.5" fill="#7db7ff" font-weight="600">TOMO3D 扩展面板（可自由勾选）</text>
+
+      <g transform="translate(12,332)">
+        <rect x="0" y="2" width="14" height="14" rx="3" fill="none" stroke="#4a8cd4"/>
+        <circle cx="29" cy="9" r="5.5" fill="#46a346"/>
+        <text x="43" y="13">蓝图参数 (GH)</text>
+      </g>
+      <g transform="translate(12,358)">
+        <rect x="0" y="2" width="14" height="14" rx="3" fill="none" stroke="#4a8cd4"/>
+        <rect x="24" y="4" width="10" height="10" rx="2" fill="#4fa8f0"/>
+        <text x="43" y="13">算量与面积统计</text>
+      </g>
+    </g>
+  </g>
+  <!-- Subtle connector line from popup to '+' button on far-right rail -->
+  <path d="M 1574 1012 L 1882 1012" fill="none" stroke="#4a8cd4" stroke-width="1.3" stroke-opacity="0.7" stroke-dasharray="4,3"/>
+
+  <!-- ================= RIGHT RESIZE SPLITTER (x=1588, w=4) ================= -->
+  <rect x="1588" y="184" width="4" height="884" fill="#3a7bd5" fill-opacity="0.45"/>
+  <line x1="1590" y1="580" x2="1590" y2="660" stroke="#7db7ff" stroke-width="2" stroke-linecap="round"/>
+
+  <!-- ================= RIGHT DOCK PANEL: 图层 (x=1592..1872, w=280) ================= -->
+  <rect x="1592" y="184" width="280" height="884" fill="#25262a"/>
+  <rect x="1592" y="184" width="280" height="32" fill="#2c2e33"/>
+  <text x="1606" y="205" font-size="13.5" fill="#eef1f5" font-weight="600">图层</text>
+  <rect x="1742" y="191" width="118" height="18" rx="9" fill="#243a2e" stroke="#3f6e45"/>
+  <text x="1801" y="204" font-size="10" fill="#7ee3a2" text-anchor="middle" font-weight="600">子图标再放大 +15%</text>
+
+  <!-- BOOSTED +15% Layer Sub-Toolbar (32x32 buttons, 18px crisp glyphs!) -->
+  <g transform="translate(1602,226)">
+    <!-- New Layer -->
+    <rect x="0" y="0" width="32" height="32" rx="4" fill="#343841" stroke="#464b56"/>
+    <polygon points="7,17 16,12 25,17 16,22" fill="#5da6e8"/>
+    <polygon points="7,13 16,8 25,13 16,18" fill="#e85d5d"/>
+    <circle cx="24" cy="23" r="5" fill="#28a845"/>
+    <text x="24" y="26.5" font-size="10" fill="#fff" text-anchor="middle" font-weight="700">+</text>
+
+    <!-- New Sublayer -->
+    <rect x="38" y="0" width="32" height="32" rx="4" fill="#343841" stroke="#464b56"/>
+    <path d="M47 9 v11 h12" fill="none" stroke="#b8bec8" stroke-width="2"/>
+    <circle cx="61" cy="20" r="4.5" fill="#4fa8f0"/>
+
+    <!-- Delete -->
+    <rect x="76" y="0" width="32" height="32" rx="4" fill="#343841" stroke="#464b56"/>
+    <path d="M85 9 l14 14 M99 9 l-14 14" stroke="#f06565" stroke-width="2.4" stroke-linecap="round"/>
+
+    <!-- Up -->
+    <rect x="114" y="0" width="32" height="32" rx="4" fill="#343841" stroke="#464b56"/>
+    <path d="M130 9 v14 M124 15 l6 -6 l6 6" fill="none" stroke="#dde2ea" stroke-width="2" stroke-linecap="round"/>
+
+    <!-- Down -->
+    <rect x="152" y="0" width="32" height="32" rx="4" fill="#343841" stroke="#464b56"/>
+    <path d="M168 9 v14 M162 17 l6 6 l6 -6" fill="none" stroke="#dde2ea" stroke-width="2" stroke-linecap="round"/>
+
+    <!-- Filter -->
+    <rect x="190" y="0" width="32" height="32" rx="4" fill="#343841" stroke="#464b56"/>
+    <polygon points="198,9 214,9 208,16 208,23 204,21 204,16" fill="none" stroke="#ffd166" stroke-width="1.8"/>
+
+    <!-- Tools -->
+    <rect x="228" y="0" width="32" height="32" rx="4" fill="#343841" stroke="#464b56"/>
+    <circle cx="244" cy="16" r="6" fill="none" stroke="#9ec5ff" stroke-width="2"/>
+    <circle cx="244" cy="16" r="2" fill="#9ec5ff"/>
+  </g>
+
+  <!-- Search box -->
+  <rect x="1602" y="268" width="260" height="28" rx="4" fill="#18191c" stroke="#3c4049"/>
+  <text x="1614" y="287" font-size="12" fill="#7c828f">🔍  搜索图层...</text>
+
+  <!-- Table header -->
+  <rect x="1592" y="306" width="280" height="24" fill="#2c2e33"/>
+  <text x="1604" y="322" font-size="11.5" fill="#b8bec8" font-weight="600">图层</text>
+  <text x="1814" y="322" font-size="11.5" fill="#b8bec8" font-weight="600">材质</text>
+
+  <!-- Clean 6 layers with enlarged status icons -->
+  <g font-size="12.5" fill="#e6e8ec">
+    <rect x="1592" y="330" width="280" height="32" fill="#313946"/>
+    <text x="1604" y="351" font-weight="600">Default</text>
+    <text x="1744" y="351" font-size="14" fill="#7ee3a2">✓</text>
+    <circle cx="1772" cy="346" r="5" fill="#ffd43b"/>
+    <rect x="1791" y="341" width="10" height="9" rx="1.5" fill="none" stroke="#9aa0aa" stroke-width="1.4"/>
+    <rect x="1816" y="338" width="18" height="16" fill="#000000" stroke="#777"/>
+
+    <text x="1604" y="383">Layer 01</text>
+    <circle cx="1772" cy="378" r="5" fill="#ffd43b"/>
+    <rect x="1791" y="373" width="10" height="9" rx="1.5" fill="none" stroke="#9aa0aa" stroke-width="1.4"/>
+    <rect x="1816" y="370" width="18" height="16" fill="#d93838" stroke="#777"/>
+
+    <text x="1604" y="415">Layer 02</text>
+    <circle cx="1772" cy="410" r="5" fill="#ffd43b"/>
+    <rect x="1791" y="405" width="10" height="9" rx="1.5" fill="none" stroke="#9aa0aa" stroke-width="1.4"/>
+    <rect x="1816" y="402" width="18" height="16" fill="#a849d9" stroke="#777"/>
+
+    <text x="1604" y="447">Layer 03</text>
+    <circle cx="1772" cy="442" r="5" fill="#ffd43b"/>
+    <rect x="1791" y="437" width="10" height="9" rx="1.5" fill="none" stroke="#9aa0aa" stroke-width="1.4"/>
+    <rect x="1816" y="434" width="18" height="16" fill="#2d6ee0" stroke="#777"/>
+
+    <text x="1604" y="479">Layer 04</text>
+    <circle cx="1772" cy="474" r="5" fill="#ffd43b"/>
+    <rect x="1791" y="469" width="10" height="9" rx="1.5" fill="none" stroke="#9aa0aa" stroke-width="1.4"/>
+    <rect x="1816" y="466" width="18" height="16" fill="#28a845" stroke="#777"/>
+
+    <text x="1604" y="511">Layer 05</text>
+    <circle cx="1772" cy="506" r="5" fill="#ffd43b"/>
+    <rect x="1791" y="501" width="10" height="9" rx="1.5" fill="none" stroke="#9aa0aa" stroke-width="1.4"/>
+    <rect x="1816" y="498" width="18" height="16" fill="#ffffff" stroke="#777"/>
+  </g>
+
+  <line x1="1592" y1="1038" x2="1872" y2="1038" stroke="#363a42"/>
+  <text x="1604" y="1058" font-size="11.5" fill="#9aa0aa">共 6 个图层，已选择 0 个图层</text>
+
+  <!-- Callout describing iconic far-right rail -->
+  <rect x="1604" y="560" width="256" height="58" rx="6" fill="#1e2d42" stroke="#366299"/>
+  <text x="1732" y="580" class="note-pill" text-anchor="middle">最右竖栏：标志性多色图标 + 微标签 →</text>
+  <text x="1732" y="596" font-size="10.5" fill="#c7d6eb" text-anchor="middle">底部「+」可自由增减面板与 TOMO3D 扩展</text>
+  <text x="1732" y="611" font-size="10" fill="#89a8d4" text-anchor="middle">(支持设置切换：图标+文字 / 纯图标)</text>
+
+  <!-- ================= FAR-RIGHT ICONIC VERTICAL PANEL RAIL (x=1872..1920, w=48) ================= -->
+  <rect x="1872" y="184" width="48" height="884" fill="#1b1c20"/>
+  <line x1="1872" y1="184" x2="1872" y2="1068" stroke="#111214" stroke-width="1"/>
+
+  <!-- 1. 属性 (Rainbow Color Wheel) -->
+  <g transform="translate(1874,194)">
+    <circle cx="22" cy="14" r="10" fill="none" stroke="#339af0" stroke-width="4" stroke-dasharray="16 48" stroke-dashoffset="0"/>
+    <circle cx="22" cy="14" r="10" fill="none" stroke="#51cf66" stroke-width="4" stroke-dasharray="16 48" stroke-dashoffset="-16"/>
+    <circle cx="22" cy="14" r="10" fill="none" stroke="#ffd43b" stroke-width="4" stroke-dasharray="16 48" stroke-dashoffset="-32"/>
+    <circle cx="22" cy="14" r="10" fill="none" stroke="#f06595" stroke-width="4" stroke-dasharray="16 48" stroke-dashoffset="-48"/>
+    <text x="22" y="37" font-size="10" fill="#b8bec8" text-anchor="middle">属性</text>
+  </g>
+
+  <!-- 2. 图层 (ACTIVE — 3 Stacked Diamond Planes) -->
+  <g transform="translate(1874,242)">
+    <rect x="2" y="0" width="42" height="44" rx="5" fill="#313640"/>
+    <line x1="45" y1="2" x2="45" y2="42" stroke="#2d74da" stroke-width="3"/>
+    <polygon points="10,21 22,15 34,21 22,27" fill="#5da6e8"/>
+    <polygon points="10,16 22,10 34,16 22,22" fill="#51cf66"/>
+    <polygon points="10,11 22,5 34,11 22,17" fill="#e85d5d"/>
+    <text x="22" y="39" font-size="10" fill="#ffffff" text-anchor="middle" font-weight="600">图层</text>
+  </g>
+
+  <!-- 3. 材质 (Tilted Paint Tube) -->
+  <g transform="translate(1874,294)">
+    <g transform="rotate(-35 22 15)">
+      <rect x="13" y="10" width="16" height="9" rx="2" fill="#dde2ea"/>
+      <rect x="16" y="10" width="6" height="9" fill="#e86f2d"/>
+      <rect x="29" y="12" width="4" height="5" fill="#ffffff"/>
+    </g>
+    <text x="22" y="37" font-size="10" fill="#b8bec8" text-anchor="middle">材质</text>
+  </g>
+
+  <!-- 4. 太阳 (Orange Sunburst) -->
+  <g transform="translate(1874,342)">
+    <circle cx="22" cy="14" r="6" fill="#ff922b"/>
+    <g stroke="#ffd43b" stroke-width="1.8" stroke-linecap="round">
+      <line x1="22" y1="3" x2="22" y2="6"/>
+      <line x1="22" y1="22" x2="22" y2="25"/>
+      <line x1="11" y1="14" x2="14" y2="14"/>
+      <line x1="30" y1="14" x2="33" y2="14"/>
+      <line x1="14" y1="6" x2="16" y2="8"/>
+      <line x1="28" y1="20" x2="30" y2="22"/>
+      <line x1="30" y1="6" x2="28" y2="8"/>
+      <line x1="16" y1="20" x2="14" y2="22"/>
+    </g>
+    <text x="22" y="37" font-size="10" fill="#b8bec8" text-anchor="middle">太阳</text>
+  </g>
+
+  <!-- 5. 方块编辑 (3D Cube with Handles) -->
+  <g transform="translate(1874,390)">
+    <polygon points="22,4 32,9 32,20 22,25 12,20 12,9" fill="#2f5e36" stroke="#7ee3a2" stroke-width="1.4"/>
+    <path d="M12 9 l10 5 l10 -5 M22 14 v11" stroke="#7ee3a2" stroke-width="1.2" fill="none"/>
+    <circle cx="22" cy="4" r="2" fill="#fff"/>
+    <circle cx="32" cy="9" r="2" fill="#fff"/>
+    <circle cx="12" cy="9" r="2" fill="#fff"/>
+    <text x="22" y="37" font-size="10" fill="#b8bec8" text-anchor="middle">方块</text>
+  </g>
+
+  <!-- 6. 说明 (Blue Question Badge) -->
+  <g transform="translate(1874,438)">
+    <rect x="12" y="4" width="20" height="20" rx="5" fill="#3a7bd5"/>
+    <text x="22" y="19" font-size="14" fill="#ffffff" text-anchor="middle" font-weight="700">?</text>
+    <text x="22" y="37" font-size="10" fill="#b8bec8" text-anchor="middle">说明</text>
+  </g>
+
+  <!-- Bottom '+' (ACTIVE popup indicator) and Gear -->
+  <rect x="1882" y="998" width="28" height="28" rx="6" fill="#223e66" stroke="#5fa6ff" stroke-width="1.6"/>
+  <text x="1896" y="1018" font-size="18" fill="#ffffff" text-anchor="middle" font-weight="700">+</text>
+  <text x="1896" y="1054" font-size="16" fill="#a6aebc" text-anchor="middle">⚙</text>
+
+  <!-- ================= BOTTOM 2-ROW STATUS BAR (y=1068..1120, h=52, +35%) ================= -->
+  <!-- Row 1: Draggable OSnap Bar (h=26) -->
+  <rect x="0" y="1068" width="1920" height="26" fill="#202226"/>
+  <line x1="0" y1="1068" x2="1920" y2="1068" stroke="#111214" stroke-width="1"/>
+  <!-- Left Drag Handle ⋮⋮ -->
+  <rect x="4" y="1071" width="22" height="20" rx="3" fill="#223e66" stroke="#5fa6ff"/>
+  <text x="15" y="1085" font-size="12" fill="#9ec5ff" text-anchor="middle" font-weight="700">⋮⋮</text>
+  <g font-size="12" fill="#d0d5dd">
+    <text x="36" y="1085"><tspan fill="#5fa6ff">☑</tspan> 端点</text>
+    <text x="98" y="1085">☐ 最近点</text>
+    <text x="172" y="1085">☐ 点</text>
+    <text x="222" y="1085"><tspan fill="#5fa6ff">☑</tspan> 中点</text>
+    <text x="284" y="1085"><tspan fill="#5fa6ff">☑</tspan> 中心点</text>
+    <text x="360" y="1085"><tspan fill="#5fa6ff">☑</tspan> 交点</text>
+    <text x="422" y="1085"><tspan fill="#5fa6ff">☑</tspan> 垂点</text>
+    <text x="484" y="1085">☐ 切点</text>
+    <text x="546" y="1085">☐ 四分点</text>
+    <text x="620" y="1085">☐ 节点</text>
+    <text x="682" y="1085">☐ 顶点</text>
+    <text x="744" y="1085">☐ 投影</text>
+    <text x="806" y="1085">☐ 停用</text>
+  </g>
+  <text x="1904" y="1085" class="dim-tag" text-anchor="end">⋮⋮ 左键可拖至左侧工具栏下方 · 26px</text>
+
+  <!-- Row 2: Coords & Aids (h=26) -->
+  <rect x="0" y="1094" width="1920" height="26" fill="#18191c"/>
+  <line x1="0" y1="1094" x2="1920" y2="1094" stroke="#2d3038" stroke-width="1"/>
+  <g font-size="12" fill="#b8bec8">
+    <text x="14" y="1111">工作平面</text>
+    <text x="84" y="1111" class="mono" fill="#e6e8ec">X 0.00   Y 0.00   Z 0.00</text>
+    <text x="294" y="1111">|  公厘  |  <tspan fill="#000" stroke="#888">■</tspan> Default  |</text>
+    <text x="448" y="1111">格线捕捉</text>
+    <text x="520" y="1111">正交</text>
+    <text x="568" y="1111">平面模式</text>
+    <rect x="634" y="1098" width="64" height="18" rx="3" fill="#2d74da"/>
+    <text x="666" y="1111" fill="#ffffff" text-anchor="middle" font-weight="600">物件锁点</text>
+    <text x="714" y="1111">智慧轨迹</text>
+    <rect x="782" y="1098" width="110" height="18" rx="3" fill="#2d74da"/>
+    <text x="837" y="1111" fill="#ffffff" text-anchor="middle" font-weight="600">操作轴(工作平面)</text>
+    <text x="908" y="1111">自动对齐工作平面</text>
+    <text x="1030" y="1111">记录建构历史</text>
+    <text x="1128" y="1111">过滤器</text>
+    <text x="1188" y="1111">选取上锁的物件</text>
+  </g>
+  <text x="1904" y="1111" class="dim-tag" text-anchor="end">双行共 52px (+35%)</text>
+</svg>
