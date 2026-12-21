@@ -664,3 +664,80 @@ body.split-dragging { user-select: none; }
   max-inline-size: min(53vw, 100%);
   min-inline-size: 0;
 }
+
+/* Rhino 9 chrome. PRD dimensions are specified at the 135% default, so
+   convert them to CSS zoom-independent base values exactly once. Neither
+   the viewport shell nor its canvas is zoomed. */
+.app:not(.app--sketchup-chrome) {
+  --rhino9-menu-height: calc(30px / 1.35);
+  --rhino9-menu-font: calc(13px / 1.35);
+  --rhino9-command-height: calc(54px / 1.35);
+  --rhino9-command-row: calc(25px / 1.35);
+  --rhino9-command-history: calc(28px / 1.35);
+  --rhino9-command-history-pad: calc(1px / 1.35);
+  --rhino9-tab-height: calc(30px / 1.35);
+  --rhino9-tab-font: calc(12.5px / 1.35);
+  --rhino9-tool-row: calc(40px / 1.35);
+  --rhino9-slot: calc(32px / 1.35);
+  --rhino9-left-width: calc(76px / 1.35);
+  --rhino9-flyout-slot: calc(34px / 1.35);
+  --rhino9-right-width: calc(280px / 1.35);
+  --rhino9-right-rail: calc(48px / 1.35);
+  --rhino9-status-row: calc(26px / 1.35);
+  --rhino9-status-font: calc(12px / 1.35);
+}
+
+.app:not(.app--sketchup-chrome) > .rhino-menu-bar {
+  zoom: var(--tomo-ui-scale, 1.35);
+  height: var(--rhino9-menu-height);
+  min-height: var(--rhino9-menu-height);
+  max-height: var(--rhino9-menu-height);
+}
+
+.app:not(.app--sketchup-chrome) > .rhino-menu-bar .rhino-menu__top {
+  height: var(--rhino9-menu-height);
+  font-size: var(--rhino9-menu-font);
+}
+
+.app:not(.app--sketchup-chrome) > .command-bar:not(:has(.command-bar__history.is-expanded)) {
+  min-height: var(--rhino9-command-height);
+}
+
+.app:not(.app--sketchup-chrome) .command-bar__row {
+  height: var(--rhino9-command-row);
+  padding-block: 0;
+}
+
+.app:not(.app--sketchup-chrome) :is(.command-bar__input,.command-bar__prompt,.command-bar__prompt-text,.command-bar__ghost) {
+  font-size: var(--rhino9-menu-font);
+}
+
+.app:not(.app--sketchup-chrome) .command-bar__input {
+  height: calc(23px / 1.35);
+  padding-block: 0;
+}
+
+.app:not(.app--sketchup-chrome) .command-bar__log-line {
+  padding-block: 0;
+  font-size: calc(11px / 1.35);
+  line-height: calc(12.5px / 1.35);
+}
+
+.app:not(.app--sketchup-chrome) .workspace > .right-rail {
+  width: var(--rhino9-right-rail);
+}
+
+.app:not(.app--sketchup-chrome) > .rhino-status-bar :is(.rhino-status-bar__row,.rhino-status-bar__viewport-tabs) {
+  box-sizing: border-box;
+  height: var(--rhino9-status-row);
+  min-height: var(--rhino9-status-row);
+  font-size: var(--rhino9-status-font);
+}
+
+.app:not(.app--sketchup-chrome) .command-bar__row :is(.command-bar__repeat,.command-bar__icon-btn) {
+  height: calc(23px / 1.35);
+}
+
+.app:not(.app--sketchup-chrome) > .rhino-status-bar :is(.rhino-status-tab,.rhino-status-bar__cplane-label,.rhino-status-bar__units,.rhino-coord-box__value,.rhino-layer-pill,.rhino-aid-toggle,.rhino-status-bar__osnap-label) {
+  font-size: var(--rhino9-status-font);
+}

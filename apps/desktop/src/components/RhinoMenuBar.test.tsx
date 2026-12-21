@@ -1,0 +1,49 @@
+import {renderToStaticMarkup} from "react-dom/server";
+import {expect,it,vi} from "vitest";
+import {RhinoMenuBar,RhinoMenuPanel,activateRhinoMenuItem} from "./RhinoMenuBar";
+import {RHINO_MENUS,type MenuEntry,type MenuItemSpec} from "./rhinoMenuCatalog";
+
+const menu=(id:string)=>RHINO_MENUS.find(value=>value.id===id)!;
+const items=(entries:readonly MenuEntry[]):MenuItemSpec[]=>entries.flatMap(entry=>
+  entry.kind==="item"?[entry]:entry.kind==="group"?items(entry.entries):[]);
+const item=(id:string, label:string)=>items(menu(id).entries).find(entry=>entry.en===label)!;
+const render=(id:string,openGroups:string[]=[])=>renderToStaticMarkup(<RhinoMenuPanel locale="zh" accessibleName={menu(id).zh}
+  entries={menu(id).entries} openGroups={openGroups} onToggleGroup={()=>{}} activate={()=>{}} actions={{}}/>);
+
+it("renders the 15 Rhino menu roles in native order with unique, correct Chinese mnemonics",()=>{
+  const html=renderToStaticMarkup(<RhinoMenuBar language="zh-CN" onRunCommand={()=>{}}/>);
+  const controls=[...html.matchAll(/<button[^>]*aria-keyshortcuts="Alt\+(.)"[^>]*>([^<]+)<\/button>/g)].map(m=>[m[1],m[2]]);
+  expect(controls).toEqual([
+    ["F","文件(F)"],["E","编辑(E)"],["V","查看(V)"],["C","曲线(C)"],["S","曲面(S)"],["O","实体(O)"],["U","细分物件(U)"],["M","网格(M)"],
+    ["D","出图(D)"],["T","变动(T)"],["L","工具(L)"],["A","分析(A)"],["R","渲染(R)"],["W","视窗(W)"],["H","说明(H)"],
+  ]);
+  expect(new Set(controls.map(([key])=>key)).size).toBe(15);
+});
+
+it("renders a group as a keyboard disclosure, and shows native separators and planned screen-reader state",()=>{
+  const closed=render("Transform");
+  expect(closed).toMatch(/aria-expanded="false" data-menu-path="array"/);
+  expect(closed).not.toContain("矩形阵列");
+  const open=render("Transform",["array"]);
+  expect(open).toContain('role="separator"');
+  expect(open).toContain('role="menu" aria-label="阵列(Y)"');
+  expect(open).toContain('aria-expanded="true" data-menu-path="array"');
+  expect(open).toMatch(/aria-disabled="true"[^>]*data-priority="P1"[^>]*>[^]*?曲线阵列（规划中）/);
+  expect(open.indexOf("矩形阵列")).toBeLessThan(open.indexOf("线性阵列"));
+  expect(open.indexOf("线性阵列")).toBeLessThan(open.indexOf("极坐标阵列"));
+});
+
+it("dispatches only supported leaf actions, retaining distinct rectangular and linear array commands",()=>{
+  const action=vi.fn(),run=vi.fn(),notify=vi.fn();
+  expect(activateRhinoMenuItem(item("Edit","Copy"),"zh",{clipboardCopy:action},run,notify)).toBe(true);
+  expect(action).toHaveBeenCalledTimes(1);expect(run).not.toHaveBeenCalled();
+  for(const name of ["Copy","Rectangular Array","Linear Array"]){
+    expect(activateRhinoMenuItem(item("Transform",name),"zh",{},run,notify)).toBe(true);
+  }
+  expect(run.mock.calls.map(call=>call[0])).toEqual(["Copy","Array","ArrayLinear"]);
+  expect(activateRhinoMenuItem(item("Transform","Array Along Curve"),"zh",{},run,notify)).toBe(false);
+  expect(notify).toHaveBeenCalledWith("曲线阵列：此 P1 功能尚未启用。");
+  expect(activateRhinoMenuItem(item("Mesh","Mesh Primitives ▸"),"en",{},run,notify)).toBe(false);
+  expect(notify).toHaveBeenLastCalledWith("Mesh Primitives ▸: this P1 feature is planned, not available yet.");
+  expect(run).toHaveBeenCalledTimes(3);
+});

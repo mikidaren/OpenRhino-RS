@@ -1,6 +1,9 @@
-import { useEffect, useLayoutEffect, useRef, useState } from "react";
+import { useLayoutEffect, useRef, useState } from "react";
 import type { CSSProperties } from "react";
 import { StandardRibbon } from "./StandardRibbon";
+import { RhinoLeftPalette } from "./RhinoLeftPalette";
+import { leftToolbarCatalogPartA } from "../rhino/leftToolbarCatalogPartA";
+import { leftToolbarCatalogPartB } from "../rhino/leftToolbarCatalogPartB";
 import { commandCopyTooltipEvents,formatRhinoCommandTooltip,useRhinoCommandCopy } from "./commandCopyPresentation";
 import { createPortal } from "react-dom";
 import {
@@ -9,10 +12,8 @@ import {
   Keyboard,
   LayoutDashboard,
   Monitor,
-  MousePointer2,
   Save,
   Settings,
-  X,
 } from "lucide-react";
 import type { DisplayMode, ViewportLayout } from "../types/blueprint";
 import { findCommandSpec } from "../rhino/commands";
@@ -20,11 +21,10 @@ import {
   DISPLAY_MODES,
   RIBBON_GROUPS,
   RIBBON_TABS,
-  SIDEBAR_SLOTS,
   iconForCommand,
   shortLabelForCommand,
 } from "../rhino/toolbarConfig";
-import type { RibbonTabId, SidebarSlot } from "../rhino/toolbarConfig";
+import type { RibbonTabId } from "../rhino/toolbarConfig";
 import { t } from "../i18n/index";
 import type { AppLanguage } from "../i18n/index";
 
@@ -35,6 +35,7 @@ export interface RhinoTopToolbarProps {
   /** Exact edit affordances are visible only while the Rust v2 owner is active. */
   exactAuthority?: boolean;
   onTabChange: (tab: RibbonTabId) => void;
+  onPlannedCommand?: (message: string) => void;
   displayMode: DisplayMode;
   viewportLayout: ViewportLayout;
   gumballEnabled: boolean;
@@ -47,6 +48,7 @@ export interface RhinoTopToolbarProps {
 }
 
 export interface RhinoLeftSidebarProps {
+  onNotice?: (message: string) => void;
   activeCommand: string | null;
   onRunPrimaryBox?: () => void;
   onRunCommand: (cmd: string) => void;
@@ -81,42 +83,52 @@ const rhinoToolbarIconSize = (baseline: number) => baseline * 1.25;
 // inside the 34px single-row icon strip. Colours come from CSS.
 const ribbonCommandBtnStyle: CSSProperties = {
   display: "flex", flexDirection: "column", alignItems: "center", justifyContent: "center",
-  gap: 0, minWidth: 36, height: 32, padding: "0 2px",
-  flexShrink: 0, whiteSpace: "nowrap",
+  gap: 0, boxSizing: "border-box", width: "var(--rhino9-slot, 24px)",
+  minWidth: "var(--rhino9-slot, 24px)", height: "var(--rhino9-slot, 24px)", padding: "0 2px",
+  flexShrink: 0, whiteSpace: "nowrap", overflow: "hidden",
 };
+
+const PLANNED_RIBBON_COMMANDS = new Set(["GlobalEdgeContinuity", "BatchRenderNamedViews"]);
 
 function RibbonCommandButton({
   name,
   onRunCommand,
   language = "en",
   exactAuthority = false,
+  onPlannedCommand,
 }: {
   name: string;
   onRunCommand: (cmd: string) => void;
   language?: AppLanguage;
   exactAuthority?: boolean;
+  onPlannedCommand?: (message: string) => void;
 }) {
   const spec = findCommandSpec(name, undefined, exactAuthority ? EXACT_RIBBON_CONTEXT : undefined);
   const canonical = spec?.name ?? name;
   const Icon = iconForCommand(canonical);
+  const planned = PLANNED_RIBBON_COMMANDS.has(canonical);
+  const plannedHint = language === "zh-CN" ? "规划中" : "Planned";
   return (
     <button
       type="button"
       className="rhino-ribbon-command"
       {...commandCopyTooltipEvents}
-      title={tooltipFor(name, language, exactAuthority)}
-      aria-label={canonical}
+      title={tooltipFor(name, language, exactAuthority) + (planned ? ` (${plannedHint})` : "")}
+      aria-label={name}
+      aria-disabled={planned || undefined}
       onClick={(e) => {
         /* Blur: a focused button would swallow Space/Enter as a re-click. */
         e.currentTarget.blur();
-        onRunCommand(canonical);
+        if (planned) {
+          onPlannedCommand?.(language === "zh-CN" ? `${canonical}：此命令为 P2 规划项，当前版本暂未启用。` : `${canonical}: This planned P2 command is not yet enabled.`);
+        } else onRunCommand(canonical);
       }}
-      style={ribbonCommandBtnStyle}
+      style={planned ? { ...ribbonCommandBtnStyle, opacity: 0.35, filter: "grayscale(1)" } : ribbonCommandBtnStyle}
     >
       <span className="rhino-ribbon-command__icon">
-        <Icon size={rhinoToolbarIconSize(16)} strokeWidth={1.6} />
+        <Icon size={16} strokeWidth={1.6} />
       </span>
-      <span className="rhino-ribbon-command__label">
+      <span className="rhino-ribbon-command__label" style={{ maxWidth: "100%" }}>
         {(exactAuthority && (ADVANCED_SOLIDS.includes(canonical)||ADVANCED_DRAWING.includes(canonical)) && t(language,"feature.label."+canonical)) || (exactAuthority && language === "zh-CN" && EXACT_SUBOBJECT_LABELS_ZH[canonical]) || shortLabelForCommand(canonical, language)}
       </span>
     </button>
@@ -128,6 +140,7 @@ export function RhinoTopToolbar(props: RhinoTopToolbarProps): JSX.Element {
     activeTab,
     exactAuthority = false,
     onTabChange,
+    onPlannedCommand,
     displayMode,
     viewportLayout,
     gumballEnabled,
@@ -140,6 +153,8 @@ export function RhinoTopToolbar(props: RhinoTopToolbarProps): JSX.Element {
   const lang: AppLanguage = language === "zh-CN" ? "zh-CN" : "en";
   const tr = (key: string, fallback?: string): string => t(lang, key, fallback);
 
+  const [tabPickerOpen, setTabPickerOpen] = useState(false);
+  const tabPickerButton = useRef<HTMLButtonElement>(null);
   const [modeMenuOpen, setModeMenuOpen] = useState(false);
   const [modeMenuPos, setModeMenuPos] = useState<{ left: number; top: number; maxHeight: number } | null>(null);
   const modeMenuRef = useRef<HTMLDivElement | null>(null);
@@ -194,18 +209,18 @@ export function RhinoTopToolbar(props: RhinoTopToolbarProps): JSX.Element {
   }, [modeMenuOpen]);
 
   return (
-    <div className="rhino-top-toolbar rhino-ribbon">
+    <div className="rhino-top-toolbar rhino-ribbon" style={{ position: "relative" }}>
       {/* The profile stays reachable even when the ribbon tabs scroll. */}
       <div className="viewport-profile-row">
       <div
         role="tablist"
         aria-label="Rhino ribbon tabs"
         className="rhino-top-toolbar__tab-strip rhino-ribbon__tab-strip"
-        style={{ height: 24, overflowX: "auto", flexWrap: "nowrap" }}
+        style={{ height: "var(--rhino9-tab-height, 22px)", overflowX: "auto", flexWrap: "nowrap" }}
       >
-        {RIBBON_TABS.map(({ id, icon: Icon }) => {
+        {RIBBON_TABS.map(({ id, icon: Icon, en, zh }) => {
           const active = id === activeTab;
-          const tabLabel = tr(`ribbon.tab.${id}`, id);
+          const tabLabel = lang === "zh-CN" ? zh : en;
           return (
             <button
               key={id}
@@ -218,15 +233,23 @@ export function RhinoTopToolbar(props: RhinoTopToolbarProps): JSX.Element {
                 e.currentTarget.blur();
                 onTabChange(id);
               }}
-              style={{ padding: "2px 8px", fontSize: 11, flexShrink: 0, whiteSpace: "nowrap" }}
+              style={{ height: "100%", padding: "0 8px", fontSize: "var(--rhino9-tab-font, 9px)", flexShrink: 0, whiteSpace: "nowrap" }}
             >
               <span className="rhino-ribbon-tab__icon">
-                <Icon size={rhinoToolbarIconSize(11)} strokeWidth={1.7} />
+                <Icon size={11} strokeWidth={1.7} />
               </span>
               {tabLabel}
             </button>
           );
         })}
+        </div>
+        <button ref={tabPickerButton} type="button" className="rhino-ribbon-tab"
+          aria-label={lang === "zh-CN" ? "选择工具栏" : "Choose toolbar"}
+          aria-expanded={tabPickerOpen} aria-controls="rhino-toolbar-picker"
+          onKeyDown={event => {
+            if (event.key === "Escape" && tabPickerOpen) { event.stopPropagation(); setTabPickerOpen(false); }
+          }}
+          onClick={() => setTabPickerOpen(open => !open)}>+</button>
         <span style={{ flex: 1 }} />
         <span className="rhino-top-toolbar__actions rhino-ribbon__actions">
           {activeTab !== "Standard" && <>
@@ -241,7 +264,7 @@ export function RhinoTopToolbar(props: RhinoTopToolbarProps): JSX.Element {
             }}
             style={{ padding: "2px 7px", fontSize: 11, flexShrink: 0, whiteSpace: "nowrap" }}
           >
-            <Save size={rhinoToolbarIconSize(11)} />
+            <Save size={11} />
             {tr("topbar.save", "Save")}
           </button>
           <button
@@ -255,7 +278,7 @@ export function RhinoTopToolbar(props: RhinoTopToolbarProps): JSX.Element {
             }}
             style={{ padding: "2px 7px", fontSize: 11, flexShrink: 0, whiteSpace: "nowrap" }}
           >
-            <FolderOpen size={rhinoToolbarIconSize(11)} />
+            <FolderOpen size={11} />
             {tr("topbar.open", "Open")}
           </button>
           </>}
@@ -269,7 +292,7 @@ export function RhinoTopToolbar(props: RhinoTopToolbarProps): JSX.Element {
             }}
             style={{ padding: "2px 7px", fontSize: 11, flexShrink: 0, whiteSpace: "nowrap" }}
           >
-            <Keyboard size={rhinoToolbarIconSize(11)} />
+            <Keyboard size={11} />
             {tr("topbar.shortcuts", "Shortcuts")}
           </button>
           <button
@@ -285,16 +308,27 @@ export function RhinoTopToolbar(props: RhinoTopToolbarProps): JSX.Element {
             }}
             style={{ padding: "2px 7px", fontSize: 11, flexShrink: 0, whiteSpace: "nowrap" }}
           >
-            <Settings size={rhinoToolbarIconSize(11)} />
+            <Settings size={11} />
             {tr("topbar.options", "Options")}
           </button>
         </span>
       </div>
 
+      <div id="rhino-toolbar-picker" hidden={!tabPickerOpen} role="group"
+        aria-label={lang === "zh-CN" ? "工具栏列表" : "Toolbar list"}
+        style={{ display: tabPickerOpen ? "grid" : "none", gridTemplateColumns: "repeat(3, max-content)",
+          position: "absolute", top: "var(--rhino9-tab-height, 22px)", right: 0, zIndex: 30,
+          gap: 3, padding: 6, background: "var(--bg-3)", border: "1px solid var(--line)" }}
+        onKeyDown={event => {
+          if (event.key === "Escape") { event.stopPropagation(); setTabPickerOpen(false); tabPickerButton.current?.focus(); }
+        }}>
+        {RIBBON_TABS.map(({id, en, zh}) => <button key={id} type="button" aria-pressed={id === activeTab}
+          onClick={() => { onTabChange(id); setTabPickerOpen(false); tabPickerButton.current?.focus(); }}>
+          {lang === "zh-CN" ? zh : en}
+        </button>)}
       </div>
-
-      {/* 34px single-row icon strip body (total ribbon height ~58px) */}
-      <div className="rhino-top-toolbar__body rhino-ribbon__body" style={{ padding: "0 6px", gap: 4, overflowX: "auto" }}>
+      {/* The legacy minimum must not override the scale-normalized row. */}
+      <div className="rhino-top-toolbar__body rhino-ribbon__body" style={{ height: "var(--rhino9-tool-row, 30px)", minHeight: "var(--rhino9-tool-row, 30px)", boxSizing: "border-box", padding: "0 6px", gap: 4, overflowX: "auto" }}>
         {activeTab === "Standard" ? <StandardRibbon lang={lang} run={onRunCommand} /> : RIBBON_GROUPS[activeTab].map((group) => (
           <div
             key={group.label}
@@ -307,7 +341,7 @@ export function RhinoTopToolbar(props: RhinoTopToolbarProps): JSX.Element {
                 ? Array.from(new Set([...group.commands, ...EXACT_SUBOBJECT_COMMANDS,...ADVANCED_SOLIDS])) : exactAuthority && activeTab==="Drafting" && group.label==="Drawing"
                 ? [...group.commands,...ADVANCED_DRAWING] : exactAuthority && activeTab === "Curve" && group.label === "Curve Edit"
                 ? [...group.commands, ...EXACT_CURVE_COMMANDS] : group.commands).map((name) => (
-                <RibbonCommandButton key={name} name={name} onRunCommand={onRunCommand} language={lang} exactAuthority={exactAuthority} />
+                <RibbonCommandButton key={name} name={name} onRunCommand={onRunCommand} onPlannedCommand={onPlannedCommand} language={lang} exactAuthority={exactAuthority} />
               ))}
             </div>
             <div className="rhino-ribbon__group-label" aria-hidden="true">
@@ -338,7 +372,7 @@ export function RhinoTopToolbar(props: RhinoTopToolbarProps): JSX.Element {
                 padding: "2px 7px", fontSize: 10.5, whiteSpace: "nowrap",
               }}
             >
-              <ActiveModeIcon size={rhinoToolbarIconSize(16)} />
+              <ActiveModeIcon size={16} />
               {activeModeSpec.command}
               <span aria-hidden="true" style={{ fontSize: 8, opacity: 0.7 }}>▾</span>
             </button>
@@ -379,7 +413,7 @@ export function RhinoTopToolbar(props: RhinoTopToolbarProps): JSX.Element {
                         color: active ? "#fff" : "#c3cedb",
                       }}
                     >
-                      <Icon size={rhinoToolbarIconSize(16)} />
+                      <Icon size={16} />
                       {command}
                     </button>
                   );
@@ -401,7 +435,7 @@ export function RhinoTopToolbar(props: RhinoTopToolbarProps): JSX.Element {
                 }}
                 style={{ padding: "2px 6px", fontSize: 10.5 }}
               >
-                <Monitor size={rhinoToolbarIconSize(11)} />
+                <Monitor size={11} />
                 {tr("ribbon.single", "Single")}
               </button>
               <button
@@ -416,7 +450,7 @@ export function RhinoTopToolbar(props: RhinoTopToolbarProps): JSX.Element {
                 }}
                 style={{ padding: "2px 6px", fontSize: 10.5 }}
               >
-                <LayoutDashboard size={rhinoToolbarIconSize(11)} />
+                <LayoutDashboard size={11} />
                 4View
               </button>
             </div>
@@ -432,7 +466,7 @@ export function RhinoTopToolbar(props: RhinoTopToolbarProps): JSX.Element {
               }}
               style={{ padding: "2px 7px", fontSize: 10.5, flexShrink: 0, whiteSpace: "nowrap" }}
             >
-              <Axis3d size={rhinoToolbarIconSize(11)} />
+              <Axis3d size={11} />
               {tr("ribbon.gumball", "Gumball")}
             </button>
           </div>
@@ -442,264 +476,8 @@ export function RhinoTopToolbar(props: RhinoTopToolbarProps): JSX.Element {
   );
 }
 
-interface FlyoutState {
-  slotId: string;
-  top: number;
-  left: number;
-}
-
-/** Rhino cascading palette density: more tools → more columns. */
-function flyoutColumns(count: number): number {
-  return count > 16 ? 5 : count > 6 ? 4 : 3;
-}
+const leftToolbarGroups = [...leftToolbarCatalogPartA, ...leftToolbarCatalogPartB];
 
 export function RhinoLeftSidebar(props: RhinoLeftSidebarProps): JSX.Element {
-  const { activeCommand, onRunCommand, language } = props;
-  useRhinoCommandCopy();
-  const lang: AppLanguage = language === "zh-CN" ? "zh-CN" : "en";
-  const tr = (key: string, fallback?: string): string => t(lang, key, fallback);
-  const activeSpec = activeCommand ? findCommandSpec(activeCommand) : null;
-  const activeName = (activeSpec?.name ?? activeCommand ?? "").toLowerCase();
-
-  const [flyout, setFlyout] = useState<FlyoutState | null>(null);
-  const slotRefs = useRef<Record<string, HTMLElement | null>>({});
-  const flyoutRef = useRef<HTMLDivElement | null>(null);
-  const longPressTimer = useRef<number | null>(null);
-  const longPressFired = useRef(false);
-
-  const clearLongPress = () => {
-    if (longPressTimer.current !== null) {
-      window.clearTimeout(longPressTimer.current);
-      longPressTimer.current = null;
-    }
-  };
-
-  useEffect(() => {
-    return () => clearLongPress();
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, []);
-
-  const openFlyout = (slot: SidebarSlot, anchor: HTMLElement | null) => {
-    const rect = anchor?.getBoundingClientRect();
-    const vw = window.innerWidth || 1280;
-    const vh = window.innerHeight || 800;
-    const count = slot.subcommands.length;
-    const cols = flyoutColumns(count);
-    const width = cols * 66 + 16;
-    // Height = title bar (~24px) + ceil(n/cols) rows of ~38px tiles, capped by
-    // the same maxHeight the panel uses, so `top` can be clamped to stay on screen.
-    const rows = Math.max(1, Math.ceil(count / cols));
-    const gridCap = Math.min(vh * 0.68, 420);
-    const estH = Math.min(rows * 38, gridCap) + 26;
-    const left = rect ? Math.min(rect.right + 4, Math.max(8, vw - width - 8)) : 60;
-    const top = rect ? Math.min(Math.max(8, rect.top), Math.max(8, vh - estH - 8)) : 8;
-    setFlyout({ slotId: slot.id, top, left });
-  };
-
-  const closeFlyout = () => setFlyout(null);
-
-  const runSlotCommand = (cmd: string) => {
-    const canonical = findCommandSpec(cmd)?.name ?? cmd;
-    closeFlyout();
-    onRunCommand(canonical);
-  };
-
-  // Flyout closes on sub-command click (runSlotCommand), click-outside, or Esc.
-  useEffect(() => {
-    if (!flyout) return;
-    const onPointerDown = (e: PointerEvent) => {
-      const target = e.target as Node | null;
-      if (!target) return;
-      if (flyoutRef.current?.contains(target)) return;
-      for (const el of Object.values(slotRefs.current)) {
-        if (el?.contains(target)) return;
-      }
-      setFlyout(null);
-    };
-    const onKey = (e: KeyboardEvent) => {
-      if (e.key === "Escape") setFlyout(null);
-    };
-    document.addEventListener("pointerdown", onPointerDown, true);
-    document.addEventListener("keydown", onKey, true);
-    return () => {
-      document.removeEventListener("pointerdown", onPointerDown, true);
-      document.removeEventListener("keydown", onKey, true);
-    };
-  }, [flyout]);
-
-  const openSlot = flyout ? (SIDEBAR_SLOTS.find((s) => s.id === flyout.slotId) ?? null) : null;
-
-  const cornerBtnStyle: CSSProperties = {
-    position: "absolute", right: 0, bottom: 0, width: 9, height: 9, display: "grid",
-    placeItems: "center", padding: 0, border: "none", background: "transparent",
-    color: "#9fb0c3", cursor: "pointer", fontSize: 6, lineHeight: 1, zIndex: 2,
-  };
-
-  return (
-    <nav aria-label={tr("sidebar.aria", "Rhino tool palette")} className="rhino-left-sidebar">
-      <div className="rhino-left-sidebar__header">
-        <MousePointer2 size={rhinoToolbarIconSize(11)} />
-        <span>{tr("sidebar.title", "Tools")}</span>
-      </div>
-      {/* Two-column palette; cell widths leave space for the flyout cue. */}
-      <div className="rhino-left-sidebar__grid">
-        {SIDEBAR_SLOTS.map((slot) => {
-          const Icon = slot.icon;
-          const label = tr(slot.labelKey, slot.fallback);
-          const isActive =
-            activeName !== "" &&
-            (activeName === slot.primary.toLowerCase() ||
-              slot.subcommands.some((c) => c.toLowerCase() === activeName));
-          const isOpen = flyout?.slotId === slot.id;
-          const flyoutTitle = `${label} — ${tr("sidebar.openFlyout", "open flyout")}`;
-          return (
-            <div
-              key={slot.id}
-              ref={(el) => {
-                slotRefs.current[slot.id] = el;
-              }}
-              data-slot-id={slot.id}
-              className="rhino-left-sidebar__slot"
-              onContextMenu={(e) => {
-                e.preventDefault();
-                openFlyout(slot, slotRefs.current[slot.id]);
-              }}
-            >
-              <button
-                type="button"
-                className={`rhino-sidebar-btn${isActive ? " is-active" : ""}`}
-                aria-pressed={isActive}
-                aria-label={label}
-                aria-haspopup="menu"
-                aria-expanded={isOpen}
-                {...commandCopyTooltipEvents}
-                title={tooltipFor(slot.primary, lang)}
-                onPointerDown={(e) => {
-                  if (e.button !== 0) return;
-                  longPressFired.current = false;
-                  clearLongPress();
-                  const anchor = slotRefs.current[slot.id];
-                  longPressTimer.current = window.setTimeout(() => {
-                    longPressFired.current = true;
-                    openFlyout(slot, anchor);
-                  }, 300);
-                }}
-                onPointerUp={clearLongPress}
-                onPointerLeave={clearLongPress}
-                onPointerCancel={clearLongPress}
-                onClick={(e) => {
-                  e.currentTarget.blur();
-                  if (longPressFired.current) {
-                    longPressFired.current = false;
-                    return;
-                  }
-                  if (slot.primary === "Box" && props.onRunPrimaryBox) { closeFlyout(); props.onRunPrimaryBox(); return; }
-                  runSlotCommand(slot.primary);
-                }}
-              >
-                <span className="rhino-sidebar-btn__icon">
-                  <Icon size={rhinoToolbarIconSize(16)} strokeWidth={1.6} />
-                </span>
-                {/* Icon-only palette cells; label stays in the DOM and
-                    is the button's aria-label / tooltip above. */}
-                <span className="rhino-sidebar-btn__label">{label}</span>
-              </button>
-              <button
-                type="button"
-                aria-label={flyoutTitle}
-                title={flyoutTitle}
-                aria-haspopup="menu"
-                aria-expanded={isOpen}
-                style={cornerBtnStyle}
-                onClick={(e) => {
-                  e.currentTarget.blur();
-                  e.stopPropagation();
-                  if (isOpen) closeFlyout();
-                  else openFlyout(slot, slotRefs.current[slot.id]);
-                }}
-                onContextMenu={(e) => {
-                  e.preventDefault();
-                  e.stopPropagation();
-                  openFlyout(slot, slotRefs.current[slot.id]);
-                }}
-              >
-                ◢
-              </button>
-            </div>
-          );
-        })}
-      </div>
-
-      {openSlot && flyout && (() => {
-        const count = openSlot.subcommands.length;
-        const cols = flyoutColumns(count);
-        const slotTitle = tr(openSlot.labelKey, openSlot.fallback);
-        return (
-          <div
-            ref={flyoutRef}
-            role="menu"
-            aria-label={slotTitle}
-            className="rhino-flyout-panel rhino-sidebar-flyout"
-            style={{ top: flyout.top, left: flyout.left, width: cols * 66 + 16 }}
-          >
-            <div className="rhino-flyout-panel__title-bar">
-              <span className="rhino-flyout-panel__title">
-                {slotTitle} · {openSlot.primary} ({count})
-              </span>
-              <button
-                type="button"
-                className="rhino-flyout-panel__close"
-                aria-label={tr("common.close", "Close")}
-                title={tr("common.close", "Close")}
-                onClick={(e) => {
-                  e.currentTarget.blur();
-                  closeFlyout();
-                }}
-              >
-                <X size={rhinoToolbarIconSize(12)} />
-              </button>
-            </div>
-            <div
-              className="rhino-flyout-panel__grid"
-              style={{
-                display: "grid",
-                gridTemplateColumns: `repeat(${cols}, minmax(66px, 1fr))`,
-                gap: 3,
-                maxHeight: "min(68vh, 420px)",
-                overflowY: "auto",
-              }}
-            >
-              {openSlot.subcommands.map((cmd) => {
-                const spec = findCommandSpec(cmd);
-                const canonical = spec?.name ?? cmd;
-                const SubIcon = iconForCommand(canonical);
-                const isActive = activeName !== "" && activeName === canonical.toLowerCase();
-                return (
-                  <button
-                    key={cmd}
-                    type="button"
-                    role="menuitem"
-                    className={`rhino-flyout-cell${isActive ? " is-active" : ""}`}
-                    {...commandCopyTooltipEvents}
-                    title={tooltipFor(canonical, lang)}
-                    onClick={(e) => {
-                      e.currentTarget.blur();
-                      runSlotCommand(canonical);
-                    }}
-                  >
-                    <span className="rhino-flyout-cell__icon">
-                      <SubIcon size={rhinoToolbarIconSize(15)} strokeWidth={1.65} />
-                    </span>
-                    <span className="rhino-flyout-cell__label" style={{ fontSize: 9.5 }}>
-                      {shortLabelForCommand(cmd, lang)}
-                    </span>
-                  </button>
-                );
-              })}
-            </div>
-          </div>
-        );
-      })()}
-    </nav>
-  );
+  return <RhinoLeftPalette {...props} groups={leftToolbarGroups} />;
 }

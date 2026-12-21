@@ -1,0 +1,51 @@
+import { describe, expect, it } from "vitest";
+import { findCommandSpec } from "./commands";
+import { leftToolbarCatalogPartB as groups } from "./leftToolbarCatalogPartB";
+
+const items = groups.flatMap(group => group.items);
+
+describe("Rhino 9 catalog B.8–B.14", () => {
+  it("keeps all 198 slots, original grids and primary identities", () => {
+    expect(groups.map(group => group.items.length)).toEqual([43, 14, 26, 44, 17, 33, 21]);
+    expect(groups.map(group => group.columns)).toEqual([8, 5, 6, 8, 5, 7, 6]);
+    expect(items).toHaveLength(198);
+    expect(new Set(items.map(item => item.id)).size).toBe(198);
+    expect(groups.map(group => group.items.find(item => item.id === group.primary)?.command))
+      .toEqual(["Fillet", "PointsOn", "Plane", "FilletSrf", "Box", "BooleanUnion", "SubDBox"]);
+    for (const group of groups) {
+      expect(new Set(group.items.map(({ row, col }) => row + ":" + col)).size).toBe(group.items.length);
+      for (const item of group.items) {
+        expect(item.row).toBeGreaterThan(0);
+        expect(item.col).toBeGreaterThan(0);
+        expect(item.col).toBeLessThanOrEqual(group.columns);
+        expect(item.labelZh).toBeTruthy();
+      }
+    }
+  });
+
+  it("retains macro and alternative slots without making them dispatchable", () => {
+    const at = (id: string) => items.find(item => item.id === id);
+    expect(at("surface-creation-2-2")).toMatchObject({ labelZh: "三点平面", macro: "Plane _3Point", availability: false });
+    expect(at("solid-creation-3-4")).toMatchObject({ macro: "Pipe (_Cap=_Round)", availability: false });
+    expect(at("solid-creation-3-5")).toMatchObject({ macro: "ExtrudeCrv _Solid=Yes", availability: false });
+    expect(at("solid-tools-3-4")).toMatchObject({ macro: "MoveFace _ToBoundary", availability: false });
+    expect(at("surface-tools-5-7")).toMatchObject({ macro: "Zebra / EMap / CurvatureAnalysis", nested: true, availability: false });
+    expect(at("subd-creation-2-6")).toMatchObject({ macro: "Revolve (SubD)", availability: false });
+    expect(at("curve-tools-2-1")).toMatchObject({ nested: true, nestedGroupId: "points-edit" });
+    for (const item of items.filter(item => item.macro)) {
+      expect(item.command).toBeUndefined();
+      expect(item.availability).toBe(false);
+    }
+  });
+
+  it("does not launch snippets, aliases or unregistered commands from enabled slots", () => {
+    const enabled = items.filter(item => item.availability === true);
+    expect(enabled.length).toBeGreaterThan(0);
+    for (const item of enabled) {
+      expect(item.command).toMatch(/^[A-Za-z0-9]+$/);
+      expect(findCommandSpec(item.command!)?.name).toBe(item.command);
+      expect(item.macro).toBeUndefined();
+      expect(item.tier).not.toBe("P2");
+    }
+  });
+});

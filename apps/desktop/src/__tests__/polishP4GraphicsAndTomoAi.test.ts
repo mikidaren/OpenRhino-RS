@@ -112,13 +112,16 @@ describe("Wave P4G — graphics quality, LOD & clouds", () => {
     expect(computeAutoUiScale(3840, 1)).toBeGreaterThanOrEqual(1.25);
   });
 
-  it("resolveEffectiveUiScale honors an explicit uiScale > 0", () => {
-    expect(resolveEffectiveUiScale(makeSettings({ uiScale: 1.25 }), 1280, 1)).toBe(1.25);
+  it("resolves the previously explicit 125% differently for Rhino and SketchUp", () => {
+    const settings = makeSettings({uiScale:1.25});
+    expect(resolveEffectiveUiScale(settings,1280,1)).toBe(1.2);
+    expect(resolveEffectiveUiScale(settings,1280,1,"sketchup")).toBe(1.25);
   });
 
-  it("resolveEffectiveUiScale falls back to auto scale when uiScale is 0", () => {
-    const settings = makeSettings({ uiScale: 0 });
-    expect(resolveEffectiveUiScale(settings, 2560, 1)).toBe(computeAutoUiScale(2560, 1));
+  it("old Auto preferences retain auto scale in SketchUp only", () => {
+    const settings = makeSettings({uiScale:0});
+    expect(resolveEffectiveUiScale(settings,2560,1)).toBe(1.35);
+    expect(resolveEffectiveUiScale(settings,2560,1,"sketchup")).toBe(computeAutoUiScale(2560,1));
   });
 
   function tinyDistantScene(withColor = false, selectedId?: string) {

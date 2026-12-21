@@ -76,26 +76,26 @@ import type { LucideIcon } from "lucide-react";
 import type { AppLanguage } from "../i18n/index";
 import type { DisplayMode } from "../types/blueprint";
 
-// Authentic Rhino 9 ribbon: the 13 workspace tabs, in Rhino order.
-export type RibbonTabId =
-  | "Standard"
-  | "Curve"
-  | "Surface"
-  | "Solid"
-  | "SubD"
-  | "Mesh"
-  | "Transform"
-  | "Drafting"
-  | "Analysis"
-  | "Render"
-  | "Display"
-  | "New in V9"
-  | "Blueprint";
+// Native Rhino 9 toolbar order, after merging the former V9 tab.
+export const RIBBON_TABS = [
+  { id: "Standard", icon: Command, en: "Standard", zh: "标准" },
+  { id: "CPlane", icon: Axis3d, en: "CPlanes", zh: "工作平面" },
+  { id: "SetView", icon: Orbit, en: "Set View", zh: "设置视图" },
+  { id: "Display", icon: Eye, en: "Display", zh: "显示" },
+  { id: "Selection", icon: MousePointer2, en: "Selection", zh: "选择" },
+  { id: "ViewportLayout", icon: LayoutDashboard, en: "Viewport Layout", zh: "工作视窗配置" },
+  { id: "Visibility", icon: EyeOff, en: "Visibility", zh: "可见性" },
+  { id: "Transform", icon: Move, en: "Transform", zh: "变动" },
+  { id: "Curve", icon: Spline, en: "Curve Tools", zh: "曲线工具" },
+  { id: "Surface", icon: SquareDashed, en: "Surface Tools", zh: "曲面工具" },
+  { id: "Solid", icon: Box, en: "Solid Tools", zh: "实体工具" },
+  { id: "SubD", icon: Layers, en: "SubD Tools", zh: "细分工具" },
+  { id: "Mesh", icon: LayoutGrid, en: "Mesh Tools", zh: "网格工具" },
+  { id: "Render", icon: Camera, en: "Render Tools", zh: "渲染工具" },
+  { id: "Drafting", icon: PenTool, en: "Drafting", zh: "出图" },
+] as const;
 
-export interface RibbonTabSpec {
-  id: RibbonTabId;
-  icon: LucideIcon;
-}
+export type RibbonTabId = (typeof RIBBON_TABS)[number]["id"];
 
 export interface RibbonGroup {
   label: string;
@@ -398,6 +398,7 @@ export function iconForCommand(name: string): LucideIcon {
       return LayoutGrid;
     case "ShrinkWrap":
       return Package;
+    case "AutoAlignCPlane":
     case "AutoCPlane":
       return Compass;
     case "GlobalEdgeContinuity":
@@ -855,22 +856,6 @@ export function shortLabelForCommand(name: string, lang: AppLanguage = "en"): st
   return name.length > 10 ? name.slice(0, 9) : name;
 }
 
-export const RIBBON_TABS: RibbonTabSpec[] = [
-  { id: "Standard", icon: Command },
-  { id: "Curve", icon: Spline },
-  { id: "Surface", icon: SquareDashed },
-  { id: "Solid", icon: Box },
-  { id: "SubD", icon: Layers },
-  { id: "Mesh", icon: LayoutGrid },
-  { id: "Transform", icon: Move },
-  { id: "Drafting", icon: PenTool },
-  { id: "Analysis", icon: Scan },
-  { id: "Render", icon: Camera },
-  { id: "Display", icon: Eye },
-  { id: "New in V9", icon: Zap },
-  { id: "Blueprint", icon: DraftingCompass },
-];
-
 // Every command referenced here MUST resolve in RHINO_COMMANDS
 // (RHINO_COMMAND_CATALOG in commands.ts) — enforced by toolbarParity.test.ts.
 export const RIBBON_GROUPS: Record<RibbonTabId, RibbonGroup[]> = {
@@ -882,30 +867,44 @@ export const RIBBON_GROUPS: Record<RibbonTabId, RibbonGroup[]> = {
     { label: "Analyze", commands: ["What", "Distance", "BoundingBox", "Volume", "Area", "Help"] },
     { label: "File & Options", commands: ["Options", "ViewCaptureToFile", "Import", "ExportSTEP", "TomoAI"] },
   ],
+  CPlane: [
+    { label: "Construction Plane", commands: ["CPlane", "NamedCPlane", "AutoAlignCPlane"] },
+  ],
+  SetView: [
+    { label: "View", commands: ["Top", "Front", "Right", "Perspective", "NamedView", "Turntable", "ZoomExtents", "ZoomSelected"] },
+  ],
+  Selection: [
+    { label: "Select", commands: ["SelAll", "SelNone", "SelLast", "Invert", "SelCrv", "SelSrf", "SelMesh", "SelSubD", "SelGroup", "SelBlockInstance"] },
+  ],
+  ViewportLayout: [
+    { label: "Viewport Layout", commands: ["4View", "Perspective", "Layout", "Detail"] },
+  ],
+  Visibility: [
+    { label: "Visibility", commands: ["Hide", "Show", "ShowSelected", "Lock", "Unlock", "Isolate", "Unisolate"] },
+  ],
   Curve: [
     { label: "Draw", commands: ["Line", "Polyline", "InterpCrv", "Circle", "Arc", "Rectangle", "Polygon"] },
-    { label: "More", commands: ["Helix", "Ellipse", "Spiral", "Parabola", "Catenary", "BlendCrv", "Rebuild", "InflateCrv", "StretchCrv"] },
+    { label: "More", commands: ["Helix", "Ellipse", "Spiral", "Parabola", "Catenary", "BlendCrv", "Rebuild", "Elmo", "InflateCrv", "StretchCrv"] },
     { label: "Curve Edit", commands: ["Offset", "Fillet", "Chamfer", "Extend", "Divide", "Project", "Pull", "DupEdge", "DupBorder"] },
     { label: "Solid From Curve", commands: ["ExtrudeCrv", "Pipe", "Revolve", "Loft"] },
   ],
   Surface: [
     { label: "Create", commands: ["Plane", "SrfPt", "SrfPtGrid", "PlanarSrf", "ExtrudeSrf"] },
     { label: "Build", commands: ["Loft", "ExtrudeCrv", "Revolve", "Pipe", "DevLoft", "Sweep1", "Sweep2", "NetworkSrf", "Patch"] },
-    { label: "Edit Surface", commands: ["MatchSrf", "FitSrf", "FlattenSrf", "MergeSrf", "OffsetSrf", "FilletSrf", "BlendSrf", "UnrollSrf", "CreateSolid", "Cap"] },
-    { label: "Edge", commands: ["FilletEdge", "ChamferEdge", "BlendEdge", "Shell"] },
+    { label: "Edit Surface", commands: ["MatchSrf", "FitSrf", "FlattenSrf", "MergeSrf", "SoftTransformSrf", "OffsetSrf", "FilletSrf", "BlendSrf", "UnrollSrf", "CreateSolid", "Cap"] },
+    { label: "Edge", commands: ["FilletEdge", "ChamferEdge", "BlendEdge", "Shell", "GlobalEdgeContinuity"] },
   ],
   Solid: [
     { label: "Primitives", commands: ["Box", "Cylinder", "Sphere", "Ellipsoid", "Cone", "Torus", "Pyramid", "Tube", "Plane"] },
     { label: "Build", commands: ["ExtrudeCrv", "Revolve", "Loft", "Pipe"] },
-    { label: "Sub-Object", commands: ["PushPull", "Inset", "FilletEdge", "ChamferEdge", "Shell", "WireCut"] },
+    { label: "Sub-Object", commands: ["PushPull", "Inset", "FilletEdge", "ChamferEdge", "Shell", "WireCut", "MergeAllCoplanarFaces"] },
     { label: "Boolean", commands: ["BooleanUnion", "BooleanDifference", "BooleanIntersection", "BooleanSplit"] },
-    { label: "ShrinkWrap", commands: ["ShrinkWrap"] },
   ],
   SubD: [
     { label: "Create", commands: ["SubDBox", "SubDSphere", "SubDCylinder", "SubDTorus", "SubDPlane", "SubDCone", "NurbsSphere", "NurbsTorus"] },
     { label: "Edit", commands: ["SubDExtrude", "SubDInset", "SubDBevel", "SubDReflect", "SubDTab"] },
     { label: "Convert", commands: ["ToNURBS", "ToSubD", "ToMesh", "PointsOn", "PointsOff"] },
-    { label: "Rhino 9", commands: ["Elmo", "FillSubD", "SoftTransformSrf", "QuadRemesh", "SubDCrease", "InsertEdge", "Knife", "Bridge"] },
+    { label: "Topology", commands: ["FillSubD", "SubDCrease", "InsertEdge", "Knife", "Bridge"] },
   ],
   Mesh: [
     { label: "Create Mesh", commands: ["MeshBox", "MeshSphere", "MeshCylinder", "MeshCone", "MeshTorus", "MeshPlane", "MeshFromPoints"] },
@@ -921,35 +920,20 @@ export const RIBBON_GROUPS: Record<RibbonTabId, RibbonGroup[]> = {
   Drafting: [
     { label: "Dimension", commands: ["Dim", "DimAligned", "DimRotated", "DimAngle", "DimRadius", "DimDiameter", "DimOrdinate", "DimCurveLength"] },
     { label: "Annotate", commands: ["Leader", "Text", "Dot", "Hatch", "HatchScale", "Centermark", "RevCloud"] },
-    { label: "Drawing", commands: ["Make2D", "Contour", "Section", "Silhouette", "ClippingDrawings", "ExtractClippingSections", "ExtractClippingSlices"] },
+    { label: "Drawing", commands: ["Make2D", "Contour", "Section", "Silhouette", "ClippingSections", "ClippingDrawings", "ExtractClippingSections", "ExtractClippingSlices"] },
     { label: "Layout", commands: ["Layout", "Detail", "LayoutProperties", "PrintPreview", "ClearAnnotations"] },
-  ],
-  Analysis: [
-    { label: "Measure", commands: ["What", "Distance", "Length", "Angle", "Area", "Volume", "BoundingBox", "Diameter"] },
-    { label: "Surface Analysis", commands: ["AreaCentroid", "VolumeCentroid", "Check", "ClosestPt", "EvaluatePt", "Zebra", "EMap", "DraftAngle", "CurvatureGraph", "Dir"] },
-    { label: "Continuity", commands: ["GlobalEdgeContinuity", "GCon", "ShowEdges", "Audit", "CheckNewObjects"] },
   ],
   Render: [
     { label: "Lights", commands: ["PointLight", "Spotlight", "DirectionalLight", "LinearLight", "RectangularLight", "Lights", "Sun"] },
     { label: "Material & Mapping", commands: ["SetMaterial", "ApplyBoxMapping", "ApplyPlanarMapping", "ApplyCylindricalMapping", "ApplySphericalMapping", "ApplySurfaceMapping", "ClearMapping"] },
-    { label: "Capture", commands: ["Concept", "TomoAI", "BatchRenderNamedViews", "ViewCaptureToFile"] },
+    { label: "Capture", commands: ["BatchRenderNamedViews", "ViewCaptureToFile"] },
   ],
   Display: [
-    { label: "View", commands: ["ZoomExtents", "ZoomSelected", "4View", "Top", "Front", "Right", "Perspective"] },
     { label: "Display Mode", commands: ["Shaded", "Wireframe", "Ghosted", "XRay", "Rendered", "Arctic", "Technical", "Pen", "Concept", "Artistic", "Monochrome"] },
     { label: "Render & Capture", commands: ["Sun", "ViewCaptureToFile", "Options"] },
     { label: "Aids", commands: ["Grid", "Ortho", "Osnap", "Gumball"] },
   ],
-  "New in V9": [
-    { label: "TomoAI", commands: ["TomoAI", "Concept", "BatchRenderNamedViews", "Turntable", "NamedView"] },
-    { label: "Modeling", commands: ["Elmo", "InflateCrv", "StretchCrv", "FillSubD", "SoftTransformSrf", "QuadRemesh", "ShrinkWrap"] },
-    { label: "Analysis & Drafting", commands: ["GlobalEdgeContinuity", "AutoCPlane", "ClippingSections", "ClippingDrawings"] },
-    { label: "Research Lab", commands: ["SolarCourtyard", "TowerCorePlan", "FunicularVault", "ConcertHall", "TodMasterplan", "KineticOrigamiFacade", "TransitConcourse"] },
-  ],
-  Blueprint: [
-    { label: "Graph", commands: ["Build", "Grasshopper", "ExportSTEP"] },
-    { label: "Analyze", commands: ["What", "Distance", "BoundingBox", "Volume", "Area"] },
-  ],
+
 };
 
 export const DISPLAY_MODES: DisplayModeSpec[] = [

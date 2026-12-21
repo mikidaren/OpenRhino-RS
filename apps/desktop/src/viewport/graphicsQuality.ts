@@ -40,11 +40,23 @@ export interface GraphicsQualitySettings {
   cloudCoverage: number;
   /** Cloud wind drift speed multiplier (0 .. 2). */
   cloudSpeed: number;
-  /** UI scale multiplier for high-DPI 2K/4K monitors: 0 = Auto-DPI, or explicit 1.0 / 1.15 / 1.25 / 1.4. */
+  /** UI scale preference; 0 is the previous Auto-DPI setting. */
   uiScale: number;
 }
 
 export const GRAPHICS_QUALITY_STORAGE_KEY = "tomo3d.graphics.quality.v1";
+export const GRAPHICS_QUALITY_EVENT = "tomo:graphics-quality-changed";
+export const DEFAULT_RHINO_UI_SCALE = 1.35;
+export const RHINO_UI_SCALES = [1, 1.2, DEFAULT_RHINO_UI_SCALE, 1.5] as const;
+type RhinoUiScale = typeof RHINO_UI_SCALES[number];
+
+export function normalizeRhinoUiScale(scale: unknown): RhinoUiScale {
+  if (scale === 1 || scale === 1.2 || scale === 1.35 || scale === 1.5) return scale;
+  // Migrate the old buttons to the closest available preset. Keep the
+  // stored value so an existing SketchUp profile preserves its old scale.
+  if (scale === 1.15 || scale === 1.25) return 1.2;
+  return DEFAULT_RHINO_UI_SCALE;
+}
 
 export const QUALITY_PRESETS: Record<GraphicsQualityPreset, GraphicsQualitySettings> = {
   low: {
@@ -129,6 +141,7 @@ export function loadGraphicsQuality(): GraphicsQualitySettings {
     const merged: GraphicsQualitySettings = { ...base, ...parsed };
     if (!PRESET_NAMES.includes(merged.preset)) merged.preset = base.preset;
     merged.cloudSpeed = cloudDriftSpeed(merged.cloudSpeed);
+    if (typeof merged.uiScale !== "number" || !Number.isFinite(merged.uiScale)) merged.uiScale = base.uiScale;
     return merged;
   } catch {
     return base;
@@ -163,12 +176,15 @@ export function computeAutoUiScale(viewportWidth: number, devicePixelRatio = 1):
   return Math.round(clamp(base * adjust, 0.85, 1.5) * 100) / 100;
 }
 
-/** Explicit scale wins; otherwise derive it from viewport width + DPR. */
+/** The Rhino chrome uses CSS pixels. DPR is independent and still drives
+ * the renderer; the untouched SketchUp chrome retains its Auto-DPI mode. */
 export function resolveEffectiveUiScale(
-  settings: GraphicsQualitySettings,
+  settings: Pick<GraphicsQualitySettings,"uiScale">,
   viewportWidth: number,
   devicePixelRatio = 1,
+  profile: "rhino" | "sketchup" = "rhino",
 ): number {
+  if (profile === "rhino") return normalizeRhinoUiScale(settings.uiScale);
   return settings.uiScale > 0
     ? clamp(settings.uiScale, 0.85, 1.5)
     : computeAutoUiScale(viewportWidth, devicePixelRatio);

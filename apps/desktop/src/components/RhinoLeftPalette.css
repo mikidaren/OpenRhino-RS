@@ -1,0 +1,83 @@
+.app:not(.app--sketchup-chrome) .rhino-left-palette {
+  box-sizing: border-box;
+  width: var(--rhino9-left-width, calc(76px / 1.35));
+  min-width: var(--rhino9-left-width, calc(76px / 1.35));
+  flex: 0 0 var(--rhino9-left-width, calc(76px / 1.35));
+  padding-inline: 2px;
+  --rhino-palette-cell: var(--rhino9-flyout-slot, calc(34px / 1.35));
+  zoom: var(--tomo-ui-scale, 1.35);
+}
+
+.rhino-left-palette__floating {
+  position: fixed;
+  width: max-content;
+  max-width: calc(100vw - 16px);
+}
+
+.rhino-left-palette__panel {
+  zoom: var(--tomo-ui-scale, 1.35);
+  box-sizing: border-box;
+  width: max-content;
+  max-width: calc((100vw - 16px) / var(--tomo-ui-scale, 1.35));
+  overflow: hidden;
+  color: var(--text-0);
+  background: var(--bg-2);
+  border: 1px solid var(--line-strong);
+  border-radius: 4px;
+  box-shadow: 0 10px 32px rgb(0 0 0 / .35);
+}
+.rhino-left-palette__title {
+  display: flex;
+  gap: 5px;
+  align-items: center;
+  min-height: 22px;
+  padding: 2px 5px;
+  border-bottom: 1px solid var(--line-strong);
+  background: var(--bg-3);
+  cursor: grab;
+  touch-action: none;
+  user-select: none;
+}
+.rhino-left-palette__title:active { cursor: grabbing; }
+.rhino-left-palette__title > span { flex: 1; min-width: 0; font-size: 10px; white-space: nowrap; }
+.rhino-left-palette__title > button,
+.rhino-left-palette__action,
+button.rhino-left-palette__corner {
+  display: grid;
+  place-items: center;
+  color: var(--text-0);
+  background: transparent;
+  border: 1px solid transparent;
+  padding: 0;
+  cursor: pointer;
+}
+.rhino-left-palette__title > button { width: 16px; height: 16px; }
+.rhino-left-palette__title > button:hover,
+.rhino-left-palette__action:hover { background: var(--bg-4); border-color: var(--line-strong); }
+.rhino-left-palette__grid {
+  display: grid;
+  grid-template-columns: repeat(var(--rhino-palette-columns), var(--rhino9-flyout-slot, calc(34px / 1.35)));
+  grid-auto-rows: var(--rhino9-flyout-slot, calc(34px / 1.35));
+  padding: 3px;
+  max-height: min(64vh, 420px);
+  overflow: auto;
+}
+.rhino-left-palette__tile { position: relative; }
+.rhino-left-palette__action { width: 100%; height: 100%; border-radius: 3px; color: var(--accent); }
+.rhino-left-palette__action[aria-pressed="true"] { color: white; background: #1f6feb; }
+.rhino-left-palette .rhino-sidebar-btn[aria-disabled="true"],
+.rhino-left-palette__action[aria-disabled="true"] { opacity: .35; filter: grayscale(1); cursor: help; }
+button.rhino-left-palette__corner {
+  position: absolute;
+  right: 0;
+  bottom: 0;
+  z-index: 1;
+  min-width: 10px;
+  min-height: 10px;
+  line-height: 1;
+  font-size: 7px;
+  border-radius: 2px;
+}
+button.rhino-left-palette__corner:hover { color: var(--accent); background: var(--bg-4); }
+
+button.rhino-left-palette__corner[aria-disabled="true"] { opacity: .35; filter: grayscale(1); cursor: help; }
