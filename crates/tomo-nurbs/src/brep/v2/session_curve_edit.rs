@@ -446,7 +446,7 @@ fn cardinal(v: Vec3) -> Option<(usize, f64)> {
 
 /// Certify a rigid planar chart using signed coordinate permutations so all
 /// local/world conversions can be checked with exact binary64 TwoSum.
-struct Chart {
+pub(super) struct Chart {
     frame: Plane,
     x: (usize, f64),
     y: (usize, f64),
@@ -454,7 +454,7 @@ struct Chart {
 }
 
 impl Chart {
-    fn new(p: KernelLocalPlaneV2) -> Result<Self> {
+    pub(super) fn new(p: KernelLocalPlaneV2) -> Result<Self> {
         let frame = Plane::from(p);
         let (Some(x), Some(y), Some((z, _))) = (
             cardinal(frame.x_axis),
@@ -547,7 +547,7 @@ impl Chart {
         Ok((complement(max)?, complement(min)?))
     }
 
-    fn planar(&self, curve: &Curve3D) -> Result<ExactCurve2D> {
+    pub(super) fn planar(&self, curve: &Curve3D) -> Result<ExactCurve2D> {
         let primitive = match curve {
             Curve3D::Line { start, end } => Curve2D::Line {
                 start: self.project(*start)?,
@@ -610,7 +610,7 @@ impl Chart {
         Ok(primitive.into())
     }
 
-    fn spatial(&self, c: ExactCurve2D) -> Result<Curve3D> {
+    pub(super) fn spatial(&self, c: ExactCurve2D) -> Result<Curve3D> {
         Ok(match c {
             ExactCurve2D::Primitive(Curve2D::Line { start, end }) => Curve3D::Line {
                 start: self.lift(start)?,

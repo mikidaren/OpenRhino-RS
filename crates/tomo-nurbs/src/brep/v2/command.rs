@@ -381,6 +381,9 @@ pub enum KernelCommandV2 {
         #[serde(deserialize_with = "read_native_document_bytes")]
         bytes: Vec<u8>,
     },
+    PickCurveEdit{edit:super::session::session_pick_types::PickCurveEditV2},
+    DividePickedCurve{target:EntityIdV2,mode:super::session::session_pick_types::PickDivideV2},
+    PickRegionAreas{sources:Vec<EntityIdV2>,chart:super::session::session_pick_types::PickChartV2,picks:Vec<Vec3>,combine:bool},
     /// Atomic mixed model geometry and linked occurrence selection.
     RemoveBatch {
         #[serde(deserialize_with="super::session::session_batch_types::read_batch_targets")]
@@ -734,7 +737,7 @@ impl KernelCommandV2 {
             | Revolve { .. } | Sweep1 { .. } | Sweep2 { .. } | SectionSweep { .. } | ExtrudeProfileOptions { .. } | ExtrudeProfileToBoundary { .. }
             | Polyline { .. } | Rectangle { .. } | Circle { .. } | Arc { .. } | NurbsCurve { .. }
             | ImportBrep { .. } | ImportBrepBatch { .. } | ImportStep { .. } | Import3dmDocument { .. } | CurveEdit { .. } | DocumentEdit { .. }
-            | RemoveBatch { .. } | TransformBatch { .. } | CopyBatch { .. } | ArrayBatch { .. }
+            | PickCurveEdit { .. } | RemoveBatch { .. } | TransformBatch { .. } | CopyBatch { .. } | ArrayBatch { .. }
             | Remove { .. } | SetPlacement { .. } | Move { .. } | Rotate { .. }
             | Scale1d { .. } | Scale2d { .. } | Scale3d { .. } | Mirror { .. } | Orient2Pt { .. } | Orient3Pt { .. } | Scale1dReference { .. } | Scale2dReference { .. } | Mirror3Pt { .. }
             | Copy { .. } | ArrayLinear { .. } | ArrayPolar { .. } | ArrayCrv { .. } | OffsetFace { .. } | PartitionFaceRect { .. } | InsetFace { .. } | PushPull { .. } | PushPullWithMode { .. } | MoveEdge { .. }
@@ -746,7 +749,7 @@ impl KernelCommandV2 {
             | SplitPlane { .. } | Undo {} | Redo {} => true,
             Preview { .. } | CommitPreview { .. } | CancelPreview { .. }
             | ExportStep { .. } | MassProperties { .. } | PlanarQuery { .. }
-            | Distance { .. } => false,
+            | DividePickedCurve{..} | PickRegionAreas{..} | Distance { .. } => false,
         }
     }
 }
@@ -865,6 +868,8 @@ fn is_false(value: &bool) -> bool { !*value }
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(tag = "kind", rename_all = "snake_case", deny_unknown_fields)]
 pub enum KernelOutputV2 {
+    Points{points:Vec<Vec3>},
+    PickAreas{areas:Vec<f64>},
     Edited {
         change: KernelChangeV2,
     },

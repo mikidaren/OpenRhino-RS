@@ -88,6 +88,26 @@ mod session_batch_cache_tests;
 #[path = "session_batch_integration_tests.rs"]
 mod session_batch_integration_tests;
 
+#[path="session_pick_types.rs"]
+pub mod session_pick_types;
+#[path="session_pick_chart.rs"]
+mod session_pick_chart;
+#[path="session_pick_corner.rs"]
+mod session_pick_corner;
+#[path="session_pick_trim.rs"]
+mod session_pick_trim;
+#[path="session_pick_offset.rs"]
+mod session_pick_offset;
+#[path="session_pick_regions.rs"]
+mod session_pick_regions;
+#[path="session_pick_util.rs"]
+mod session_pick_util;
+#[path="session_pick.rs"]
+mod session_pick;
+#[cfg(test)]
+#[path="session_pick_integration_tests.rs"]
+mod session_pick_integration_tests;
+
 #[path = "session_prepare.rs"]
 mod session_prepare;
 
@@ -564,6 +584,8 @@ impl KernelSessionV2 {
             KernelCommandV2::PlanarQuery { query } => KernelOutputV2::PlanarCurves {
                 curves: query.evaluate()?,
             },
+            KernelCommandV2::DividePickedCurve{target,mode} => KernelOutputV2::Points{points:self.divide_picked_curve(&target,&mode)?},
+            KernelCommandV2::PickRegionAreas{sources,chart,picks,combine} => KernelOutputV2::PickAreas{areas:self.pick_region_areas(sources,chart,picks,combine)?},
             KernelCommandV2::Distance { start, end } => KernelOutputV2::Distance {
                 metres: distance(start, end)?,
             },

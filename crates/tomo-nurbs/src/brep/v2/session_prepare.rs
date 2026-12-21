@@ -42,6 +42,7 @@ impl KernelSessionV2 {
                 self.prepare_boolean_command(cmd)
             }
             ImportBrepBatch { archives } => self.prepare_body_batch(super::super::command::decode_brep_batch(archives, MAX_IMPORT_BATCH_BODIES)?).map(Some),
+            PickCurveEdit{edit}=>self.prepare_pick_curve_edit(edit),
             RemoveBatch { targets } => self.prepare_remove_batch(targets),
             TransformBatch { targets, transform } => self.prepare_transform_batch(targets, transform),
             CopyBatch { copies, transform } => self.prepare_copy_batch(copies, transform),
@@ -423,7 +424,7 @@ impl KernelSessionV2 {
             | ExportStep { .. }
             | MassProperties { .. }
             | PlanarQuery { .. }
-            | Distance { .. } => Err(KernelSessionErrorV2::NotPreviewable),
+            | DividePickedCurve{..} | PickRegionAreas{..} | Distance { .. } => Err(KernelSessionErrorV2::NotPreviewable),
         }
     }
 
