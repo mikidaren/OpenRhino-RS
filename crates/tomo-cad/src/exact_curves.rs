@@ -244,9 +244,13 @@ fn point_series(fields: &[Field], code: i32) -> R<Vec<Vec3>> {
 
 fn spline(fields: &[Field], scale: f64) -> R<ExactDxfCurve> {
     let flags = integer(fields, 70, Some(0))?;
-    if flags & !31 != 0 || flags & 2 != 0 {
+    if flags & !31 != 0 {
+        return Err(ExactCurveError::Unsupported("unknown spline flags"));
+    }
+    let periodic = flags & 2 != 0;
+    if periodic && flags & 1 == 0 {
         return Err(ExactCurveError::Unsupported(
-            "periodic or unknown spline flags",
+            "periodic spline must explicitly declare closure",
         ));
     }
     let degree = integer(fields, 71, None)?;
@@ -301,7 +305,26 @@ fn spline(fields: &[Field], scale: f64) -> R<ExactDxfCurve> {
             "nonfinite or collapsed spline domain",
         ));
     }
-    if closed
+    if periodic {
+        // Accept only an authored periodic representation. Do not invent wrapped
+        // controls or extrapolate the extra knots. Equality of the repeated
+        // homogeneous poles and period-shifted knots gives the same basis on
+        // both sides of the seam, not just nearby evaluated samples.
+        let unique = pole_count - degree;
+        if unique <= degree
+            || raw[..degree] != raw[unique..]
+            || weights[..degree] != weights[unique..]
+            || knots.windows(2).any(|k| k[0] >= k[1])
+            || knots
+                .iter()
+                .zip(knots.iter().skip(unique))
+                .any(|(k, q)| q - k != b - a)
+        {
+            return Err(ExactCurveError::Unsupported(
+                "periodic spline lacks certified repeated weighted controls and periodic knots",
+            ));
+        }
+    } else if closed
         && (raw.first() != raw.last()
             || knots[..=degree].iter().any(|&x| x != a)
             || knots[pole_count..].iter().any(|&x| x != b))
@@ -361,6 +384,8 @@ pub fn read_exact_dxf_curve(
     if !matches!(kind, "ARC" | "CIRCLE" | "ELLIPSE" | "SPLINE") {
         return Ok(None);
     }
+    let sanitized = raw_geometry_fields(fields)?;
+    let fields = sanitized.as_ref();
     let scale = positive(metres_per_unit, "expected finite positive metre scale")?;
     let out = match kind {
         "ARC" | "CIRCLE" => {
@@ -466,6 +491,10 @@ pub struct ExactDxfDocument {
 
 #[derive(Debug, Clone, PartialEq)]
 pub struct ExactDxfEntity {
+    /// Zero-based path and segment. HATCH loops are never conflated.
+    pub path: usize,
+    pub segment: usize,
+    pub hatch_flags: Option<usize>,
     /// One-based top-level entity ordinal in source order, including other kinds.
     pub ordinal: usize,
     /// One-based line of the code 0 starting this entity.
@@ -681,6 +710,23 @@ fn entity_geometry_fields(raw: &[TextPair<'_>]) -> R<Vec<Field>> {
     Ok(fields)
 }
 
+// Raw entity callers do not necessarily come via the document scanner. Apply
+// precisely the same 102 handling there without allocating on ordinary rows.
+fn raw_geometry_fields(fields: &[Field]) -> R<std::borrow::Cow<'_, [Field]>> {
+    if !fields.iter().any(|p| p.0 == 102) {
+        return Ok(std::borrow::Cow::Borrowed(fields));
+    }
+    let rows = fields
+        .iter()
+        .map(|(code, value)| TextPair {
+            code: *code,
+            value: value.trim(),
+            line: 0,
+        })
+        .collect::<Vec<_>>();
+    Ok(std::borrow::Cow::Owned(entity_geometry_fields(&rows)?))
+}
+
 fn require_model_space(fields: &[Field]) -> R<()> {
     let paper_space = integer(fields, 67, Some(0))?;
     if paper_space > 1 {
@@ -697,7 +743,7 @@ fn require_model_space(fields: &[Field]) -> R<()> {
 }
 
 /// Strict ASCII DXF document entry point for analytic ARC, CIRCLE, ELLIPSE,
-/// and control-defined SPLINE. Consumes original ENTITIES groups before any
+/// control-defined SPLINE, LWPOLYLINE, and HATCH boundary paths. Consumes original ENTITIES groups before any
 /// display import. On any malformed recognized entity, returns its source
 /// location and reason instead of partial success. Other entity kinds are
 /// counted, not translated. Recognized paper-space curves are refused.
@@ -757,16 +803,13 @@ pub fn read_exact_dxf_document(
             "BLOCK" | "ENDBLK" | "VERTEX" | "SEQEND" | "ATTRIB" => {
                 return Err(syntax(line, "orphaned child or definition in ENTITIES"));
             }
-            "ARC" | "CIRCLE" | "ELLIPSE" | "SPLINE" => {
-                let geometry = entity_geometry_fields(raw)
+            "LWPOLYLINE" | "HATCH" | "ARC" | "CIRCLE" | "ELLIPSE" | "SPLINE" => {
+                let paths = entity_geometry_fields(raw)
                     .and_then(|fields| {
                         require_model_space(&fields)?;
-                        read_exact_dxf_curve(&kind, &fields, metres_per_source_unit)
-                    })
-                    .and_then(|geometry| {
-                        geometry.ok_or(ExactCurveError::Unsupported(
-                            "unavailable recognized analytic DXF curve",
-                        ))
+                        read_exact_dxf_paths(&kind, &fields, metres_per_source_unit)?.ok_or(
+                            ExactCurveError::Unsupported("unavailable recognized exact DXF path"),
+                        )
                     })
                     .map_err(|source| ExactDxfDocumentError::Entity {
                         kind: kind.clone(),
@@ -774,12 +817,19 @@ pub fn read_exact_dxf_document(
                         line,
                         source,
                     })?;
-                out.curves.push(ExactDxfEntity {
-                    ordinal,
-                    line,
-                    kind,
-                    geometry,
-                });
+                for (path, data) in paths.into_iter().enumerate() {
+                    for (segment, geometry) in data.segments.into_iter().enumerate() {
+                        out.curves.push(ExactDxfEntity {
+                            ordinal,
+                            line,
+                            kind: kind.clone(),
+                            path,
+                            segment,
+                            hatch_flags: data.hatch_flags,
+                            geometry,
+                        });
+                    }
+                }
             }
             _ => {
                 if kind == "POLYLINE" {
@@ -1314,3 +1364,7 @@ mod tests {
 
 #[path = "exact_dxf_profile.rs"]
 pub mod exact_dxf_profile;
+
+#[path = "exact_dxf_paths.rs"]
+mod paths;
+pub use paths::{read_exact_dxf_paths, ExactDxfPath};

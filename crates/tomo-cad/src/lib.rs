@@ -33,7 +33,7 @@ pub fn import_dxf_to_scene(
     opts: &CadImportOptions,
 ) -> Result<CadScenePayload, CadError> {
     let doc = parse_dxf_str(dxf_str)?;
-    Ok(cad_document_to_scene(&doc, opts))
+    try_cad_document_to_scene(&doc, opts)
 }
 
 #[cfg(test)]
@@ -544,23 +544,18 @@ mod tests {
     }
 
     #[test]
-    fn insert_nested_depth_guard_stops_recursion() {
+    fn insert_cycle_rejects_the_entire_document() {
         let blocks = "0\nBLOCK\n8\n0\n2\nLOOP\n70\n0\n10\n0.0\n20\n0.0\n30\n0.0\n0\nLINE\n8\n0\n10\n0.0\n20\n0.0\n30\n0.0\n11\n1.0\n21\n0.0\n31\n0.0\n0\nINSERT\n8\n0\n2\nLOOP\n10\n0.0\n20\n0.0\n30\n0.0\n41\n1.0\n42\n1.0\n43\n1.0\n50\n0.0\n0\nENDBLK\n8\n0\n";
         let insert = "0\nINSERT\n8\n0\n2\nLOOP\n10\n0.0\n20\n0.0\n30\n0.0\n41\n1.0\n42\n1.0\n43\n1.0\n50\n0.0\n";
-        let doc = parse_dxf_str(&dxf_blocks_entities(blocks, insert)).unwrap();
-        let scene = cad_document_to_scene(&doc, &CadImportOptions::default());
-        // One LINE per expansion level; recursion halts at MAX_INSERT_DEPTH.
-        assert_eq!(scene.curves.len(), 8);
+        let result = import_dxf_to_scene(&dxf_blocks_entities(blocks, insert), &Default::default());
+        assert!(matches!(result, Err(CadError::InvalidDxf(reason)) if reason.contains("LOOP")));
     }
 
     #[test]
-    fn insert_missing_block_produces_no_geometry() {
+    fn insert_missing_block_is_a_named_error_not_a_blank_scene() {
         let insert = "0\nINSERT\n8\n0\n2\nMISSING\n10\n0.0\n20\n0.0\n30\n0.0\n41\n1.0\n42\n1.0\n43\n1.0\n50\n0.0\n";
-        let doc = parse_dxf_str(&dxf_entities(insert)).unwrap();
-        assert!(matches!(doc.entities[0], CadEntity::Insert { .. }));
-        let scene = cad_document_to_scene(&doc, &CadImportOptions::default());
-        assert!(scene.curves.is_empty());
-        assert!(scene.meshes.is_empty());
+        let result = import_dxf_to_scene(&dxf_entities(insert), &Default::default());
+        assert!(matches!(result, Err(CadError::InvalidDxf(reason)) if reason.contains("MISSING")));
     }
 
     // =======================================================================

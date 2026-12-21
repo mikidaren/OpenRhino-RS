@@ -1,6 +1,9 @@
 //! Explicit source-level diagnostics for a bounded exact curve DXF profile.
 //! Never uses the legacy display tessellator.
 use super::*;
+#[path = "exact_dxf_affine.rs"]
+mod dxfinsert;
+use dxfinsert::AffineInsert as Pose;
 use serde::Serialize;
 use std::collections::{BTreeMap, BTreeSet};
 const CAP: usize = 200_000;
@@ -35,6 +38,9 @@ pub struct SourceDisposition {
 pub struct ExactDxfProfileCurve {
     pub source_record: usize,
     pub segment: usize,
+    /// For HATCH only: (zero-based boundary path, original group 92 flags).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub boundary: Option<(usize, usize)>,
     pub curve: Curve3D,
     pub domain: ParameterRange,
 }
@@ -47,6 +53,10 @@ pub struct ExactDxfProfileReport {
     pub curves: Vec<ExactDxfProfileCurve>,
     pub unreferenced_blocks: Vec<String>,
     pub complete: bool,
+}
+fn decoded_name(raw: &str) -> Option<String> {
+    let decoded = crate::model::dxf_unicode_name(raw);
+    (!decoded.is_empty() && !decoded.contains("\\U+")).then_some(decoded)
 }
 fn invalid(reason: &'static str) -> ExactCurveError {
     ExactCurveError::Unsupported(reason)
@@ -64,19 +74,6 @@ fn point(f: &[Field], code: i32) -> R<Vec3> {
         optional(f, code + 20, 0.)?,
     ))
 }
-fn add(a: f64, b: f64) -> R<f64> {
-    let s = a + b;
-    let bb = s - a;
-    let e = (a - (s - bb)) + (b - bb);
-    if s.is_finite() && e == 0. {
-        Ok(if s == 0. { 0. } else { s })
-    } else {
-        Err(invalid("coordinate sum loses precision"))
-    }
-}
-fn plus(a: Vec3, b: Vec3) -> R<Vec3> {
-    Ok(Vec3::new(add(a.x, b.x)?, add(a.y, b.y)?, add(a.z, b.z)?))
-}
 fn line(a: Vec3, b: Vec3) -> R<ExactDxfCurve> {
     if a == b {
         return Err(ExactCurveError::InvalidGeometry(
@@ -87,204 +84,6 @@ fn line(a: Vec3, b: Vec3) -> R<ExactDxfCurve> {
         curve: Curve3D::Line { start: a, end: b },
         domain: ParameterRange { min: 0., max: 1. },
     })
-}
-fn cardinal(n: Vec3) -> bool {
-    let c = components(n);
-    c.iter().filter(|x| **x == 0.).count() == 2 && c.iter().any(|x| x.abs() == 1.)
-}
-fn lw(f: &[Field], scale: f64) -> R<Vec<ExactDxfCurve>> {
-    no_thickness(f)?;
-    let flags = integer(f, 70, Some(0))?;
-    if flags & !129 != 0 {
-        return Err(invalid("unsupported polyline flags"));
-    }
-    for (c, v) in f {
-        if matches!(c, 40 | 41 | 43) && number(v, *c)? != 0. {
-            return Err(invalid("nonzero polyline width"));
-        }
-    }
-    let n = oriented_normal(f)?;
-    if !cardinal(n) {
-        return Err(invalid("non-cardinal polyline OCS"));
-    }
-    let x = if n.z.abs() == 1. {
-        Vec3::unit_y().cross(n)
-    } else {
-        Vec3::unit_z().cross(n)
-    };
-    let y = n.cross(x);
-    let z = metric(optional(f, 38, 0.)?, scale)?;
-    let mut vertices: Vec<(f64, Option<f64>, Option<f64>)> = Vec::new();
-    for (code, v) in f {
-        match code {
-            10 => vertices.push((number(v, 10)?, None, None)),
-            20 => {
-                let p = vertices
-                    .last_mut()
-                    .ok_or(ExactCurveError::InvalidGroup(20))?;
-                if p.1.replace(number(v, 20)?).is_some() {
-                    return Err(ExactCurveError::DuplicateGroup(20));
-                }
-            }
-            42 => {
-                let p = vertices
-                    .last_mut()
-                    .ok_or(ExactCurveError::InvalidGroup(42))?;
-                if p.1.is_none() || p.2.replace(number(v, 42)?).is_some() {
-                    return Err(ExactCurveError::InvalidGroup(42));
-                }
-            }
-            _ => {}
-        }
-    }
-    if vertices.len() != integer(f, 90, None)? || vertices.len() < 2 || vertices.len() > CAP {
-        return Err(invalid("invalid polyline vertex count"));
-    }
-    let closed = flags & 1 != 0;
-    let vertices = vertices
-        .into_iter()
-        .map(|(a, b, c)| {
-            Ok((
-                metric(a, scale)?,
-                metric(b.ok_or(ExactCurveError::MissingGroup(20))?, scale)?,
-                c.unwrap_or(0.),
-            ))
-        })
-        .collect::<R<Vec<_>>>()?;
-    let lift = |a: f64, b: f64| x * a + y * b + n * z;
-    let mut out = Vec::new();
-    for i in 0..vertices.len() - usize::from(!closed) {
-        let (a, b, bulge) = vertices[i];
-        let (c, d, _) = vertices[(i + 1) % vertices.len()];
-        if a == c && b == d {
-            return Err(ExactCurveError::InvalidGeometry(
-                "zero-length polyline segment",
-            ));
-        }
-        if bulge == 0. {
-            out.push(line(lift(a, b), lift(c, d))?);
-            continue;
-        }
-        if bulge.abs() != 1. || (a == c) == (b == d) {
-            return Err(invalid(
-                "uncertified non-semicircular or non-cardinal bulge",
-            ));
-        }
-        let da = add(c, -a)?;
-        let db = add(d, -b)?;
-        let radius = da.abs().max(db.abs()) / 2.;
-        if radius <= 0. || radius * 2. != da.abs().max(db.abs()) {
-            return Err(invalid("nonrepresentable half-circle radius"));
-        }
-        let ca = add(a, da / 2.)?;
-        let cb = add(b, db / 2.)?;
-        let xa = add(a, -ca)? / radius;
-        let xb = add(b, -cb)? / radius;
-        if !cardinal(Vec3::new(xa, xb, 0.))
-            || add(c, -ca)? / radius != -xa
-            || add(d, -cb)? / radius != -xb
-        {
-            return Err(invalid("uncertified semicircle endpoints"));
-        }
-        let axis = x * xa + y * xb;
-        let normal = n * bulge;
-        let frame = frame_from_parts(lift(ca, cb), axis, normal.cross(axis), normal)?;
-        let angles = ParameterRange {
-            min: 0.,
-            max: std::f64::consts::PI,
-        };
-        out.push(ExactDxfCurve {
-            curve: Curve3D::Arc {
-                frame,
-                radius,
-                angles,
-            },
-            domain: angles,
-        });
-    }
-    if !closed && vertices.last().unwrap().2 != 0. {
-        return Err(invalid("nonzero terminal open-polyline bulge"));
-    }
-    Ok(out)
-}
-#[derive(Clone, Copy)]
-struct Pose {
-    turn: u8,
-    origin: Vec3,
-}
-impl Pose {
-    fn identity() -> Self {
-        Self {
-            turn: 0,
-            origin: Vec3::zero(),
-        }
-    }
-    fn direction(self, p: Vec3) -> Vec3 {
-        match self.turn % 4 {
-            0 => p,
-            1 => Vec3::new(-p.y, p.x, p.z),
-            2 => Vec3::new(-p.x, -p.y, p.z),
-            _ => Vec3::new(p.y, -p.x, p.z),
-        }
-    }
-    fn point(self, p: Vec3) -> R<Vec3> {
-        plus(self.direction(p), self.origin)
-    }
-    fn compose(self, c: Self) -> R<Self> {
-        Ok(Self {
-            turn: (self.turn + c.turn) % 4,
-            origin: self.point(c.origin)?,
-        })
-    }
-    fn frame(self, f: Plane) -> R<Plane> {
-        frame_from_parts(
-            self.point(f.origin)?,
-            self.direction(f.x_axis),
-            self.direction(f.y_axis),
-            self.direction(f.normal),
-        )
-    }
-    fn curve(self, mut c: ExactDxfCurve) -> R<ExactDxfCurve> {
-        c.curve = match c.curve {
-            Curve3D::Line { start, end } => line(self.point(start)?, self.point(end)?)?.curve,
-            Curve3D::Arc {
-                frame,
-                radius,
-                angles,
-            } => Curve3D::Arc {
-                frame: self.frame(frame)?,
-                radius,
-                angles,
-            },
-            Curve3D::Circle { frame, radius } => Curve3D::Circle {
-                frame: self.frame(frame)?,
-                radius,
-            },
-            Curve3D::Ellipse {
-                frame,
-                radius_x,
-                radius_y,
-            } => Curve3D::Ellipse {
-                frame: self.frame(frame)?,
-                radius_x,
-                radius_y,
-            },
-            Curve3D::NurbsCurve { mut curve } => {
-                for cp in &mut curve.control_points {
-                    cp.pos = self.point(cp.pos)?;
-                }
-                let curve = NurbsCurve::new(
-                    curve.degree,
-                    curve.knots,
-                    curve.control_points,
-                    curve.closed,
-                )
-                .map_err(|e| ExactCurveError::InvalidSpline(e.to_string()))?;
-                Curve3D::NurbsCurve { curve }
-            }
-        };
-        Ok(c)
-    }
 }
 type Record<'a, 'b> = (&'a TextPair<'b>, &'a [TextPair<'b>]);
 fn records<'a, 'b>(rows: &'a [TextPair<'b>]) -> P<Vec<Record<'a, 'b>>> {
@@ -327,6 +126,7 @@ fn sections<'a, 'b>(pairs: &'a [TextPair<'b>]) -> P<BTreeMap<&'b str, &'a [TextP
 }
 struct Block<'a, 'b> {
     base: Vec3,
+    external: bool,
     rows: Vec<Record<'a, 'b>>,
 }
 fn block_map<'a, 'b>(rows: &'a [TextPair<'b>], scale: f64) -> P<BTreeMap<String, Block<'a, 'b>>> {
@@ -342,15 +142,28 @@ fn block_map<'a, 'b>(rows: &'a [TextPair<'b>], scale: f64) -> P<BTreeMap<String,
                     .map_err(|_| syntax(r.line, "invalid block header"))?;
                 let name = scalar(&f, 2)
                     .map_err(|_| syntax(r.line, "invalid block name"))?
-                    .filter(|v| !v.is_empty())
-                    .ok_or_else(|| syntax(r.line, "missing block name"))?
+                    .and_then(decoded_name)
+                    .ok_or_else(|| syntax(r.line, "missing or invalid block name"))?
                     .to_ascii_uppercase();
                 let base = metric_point(
                     point(&f, 10).map_err(|_| syntax(r.line, "invalid block base"))?,
                     scale,
                 )
                 .map_err(|_| syntax(r.line, "invalid block metric base"))?;
-                active = Some((name, Block { base, rows: vec![] }));
+                let flags =
+                    integer(&f, 70, Some(0)).map_err(|_| syntax(r.line, "invalid block flags"))?;
+                let external = flags & !3 != 0
+                    || scalar(&f, 1)
+                        .map_err(|_| syntax(r.line, "invalid block reference path"))?
+                        .is_some_and(|s| !s.is_empty());
+                active = Some((
+                    name,
+                    Block {
+                        base,
+                        external,
+                        rows: vec![],
+                    },
+                ));
             }
             "ENDBLK" => {
                 let (name, b) = active
@@ -429,9 +242,13 @@ impl Reader<'_, '_> {
                 return Ok(());
             }
         };
-        let effective = if layer == "0" { parent_layer } else { layer };
-        self.report.source_records[i].layer = effective.to_string();
-        if effective.contains("\\U+") || !self.layers.contains(&effective.to_ascii_uppercase()) {
+        let declared = if layer == "0" { parent_layer } else { layer };
+        let Some(effective) = decoded_name(declared) else {
+            self.omit(i, "invalid layer name escape");
+            return Ok(());
+        };
+        self.report.source_records[i].layer.clone_from(&effective);
+        if !self.layers.contains(&effective.to_ascii_uppercase()) {
             self.omit(i, "missing or uncertified source layer");
             return Ok(());
         }
@@ -442,40 +259,38 @@ impl Reader<'_, '_> {
         let kind = r.value.to_ascii_uppercase();
         if kind == "INSERT" {
             let ins = (|| -> R<(String, Pose)> {
-                if oriented_normal(&f)? != Vec3::unit_z()
-                    || optional(&f, 41, 1.)? != 1.
-                    || optional(&f, 42, 1.)? != 1.
-                    || optional(&f, 43, 1.)? != 1.
-                    || integer(&f, 70, Some(1))? != 1
+                if integer(&f, 70, Some(1))? != 1
                     || integer(&f, 71, Some(1))? != 1
                     || integer(&f, 66, Some(0))? != 0
                 {
-                    return Err(invalid("uncertified INSERT scale/OCS/array/attributes"));
+                    return Err(invalid("uncertified INSERT array or attributes"));
                 }
-                let name = scalar(&f, 2)?
-                    .ok_or(ExactCurveError::MissingGroup(2))?
+                let name = scalar(&f, 2)?.ok_or(ExactCurveError::MissingGroup(2))?;
+                let name = decoded_name(name)
+                    .ok_or(invalid("invalid INSERT block name"))?
                     .to_ascii_uppercase();
                 let b = self
                     .blocks
                     .get(&name)
                     .ok_or(invalid("missing INSERT block"))?;
+                if b.external {
+                    return Err(invalid("external or dependent INSERT definition"));
+                }
                 if self.active.contains(&name) {
                     return Err(invalid("cyclic INSERT graph"));
                 }
-                let turn = match optional(&f, 50, 0.)? {
-                    0. | 360. => 0,
-                    90. => 1,
-                    180. => 2,
-                    270. => 3,
-                    _ => return Err(invalid("uncertified INSERT rotation")),
-                };
-                let local = Pose {
-                    turn,
-                    origin: Vec3::zero(),
-                };
-                let t = metric_point(point(&f, 10)?, self.scale)?;
-                let origin = plus(t, -local.direction(b.base))?;
-                Ok((name, parent.compose(Pose { turn, origin })?))
+                let insertion = Pose::insert(
+                    oriented_normal(&f)?,
+                    metric_point(point(&f, 10)?, self.scale)?,
+                    b.base,
+                    Vec3::new(
+                        optional(&f, 41, 1.)?,
+                        optional(&f, 42, 1.)?,
+                        optional(&f, 43, 1.)?,
+                    ),
+                    optional(&f, 50, 0.)?,
+                )?;
+                Ok((name, parent.compose(insertion)?))
             })();
             let (name, pose) = match ins {
                 Ok(v) => v,
@@ -494,33 +309,36 @@ impl Reader<'_, '_> {
             } else {
                 self.report.source_records[i].disposition = "expanded".into();
                 for &child in &block.rows {
-                    self.visit(child, pose, effective, &next)?;
+                    self.visit(child, pose, &effective, &next)?;
                 }
             }
             self.active.remove(&name);
             return Ok(());
         }
-        let geometry = (|| -> R<Vec<ExactDxfCurve>> {
-            let local = match kind.as_str() {
-                "LINE" => {
-                    no_thickness(&f)?;
-                    vec![line(
+        let geometry = (|| -> R<Vec<(Option<(usize, usize)>, ExactDxfCurve)>> {
+            if kind == "LINE" {
+                no_thickness(&f)?;
+                return Ok(vec![(
+                    None,
+                    parent.curve(line(
                         metric_point(point(&f, 10)?, self.scale)?,
                         metric_point(point(&f, 11)?, self.scale)?,
-                    )?]
+                    )?)?,
+                )]);
+            }
+            let paths = read_exact_dxf_paths(&kind, &f, self.scale)?.ok_or(invalid(
+                "unsupported source entity in precise curve profile",
+            ))?;
+            let mut curves = Vec::new();
+            for (index, path) in paths.into_iter().enumerate() {
+                for c in path.segments {
+                    curves.push((
+                        path.hatch_flags.map(|flags| (index, flags)),
+                        parent.curve(c)?,
+                    ));
                 }
-                "LWPOLYLINE" => lw(&f, self.scale)?,
-                "ARC" | "CIRCLE" | "ELLIPSE" | "SPLINE" => {
-                    vec![read_exact_dxf_curve(&kind, &f, self.scale)?
-                        .ok_or(invalid("unavailable analytic curve"))?]
-                }
-                _ => {
-                    return Err(invalid(
-                        "unsupported source entity in precise curve profile",
-                    ))
-                }
-            };
-            local.into_iter().map(|c| parent.curve(c)).collect()
+            }
+            Ok(curves)
         })();
         match geometry {
             Err(e) => self.omit(i, e),
@@ -532,14 +350,18 @@ impl Reader<'_, '_> {
                 self.report.source_records[i].disposition = "accepted".into();
                 self.report
                     .curves
-                    .extend(curves.into_iter().enumerate().map(|(segment, c)| {
-                        ExactDxfProfileCurve {
-                            source_record: i + 1,
-                            segment,
-                            curve: c.curve,
-                            domain: c.domain,
-                        }
-                    }));
+                    .extend(
+                        curves
+                            .into_iter()
+                            .enumerate()
+                            .map(|(segment, (boundary, c))| ExactDxfProfileCurve {
+                                source_record: i + 1,
+                                segment,
+                                boundary,
+                                curve: c.curve,
+                                domain: c.domain,
+                            }),
+                    );
             }
         }
         Ok(())
@@ -579,8 +401,8 @@ pub fn inspect_exact_dxf_geometry(
                 entity_geometry_fields(raw).map_err(|_| syntax(r.line, "invalid layer record"))?;
             let name = scalar(&f, 2)
                 .map_err(|_| syntax(r.line, "invalid layer name"))?
-                .filter(|s| !s.is_empty())
-                .ok_or_else(|| syntax(r.line, "missing layer name"))?
+                .and_then(decoded_name)
+                .ok_or_else(|| syntax(r.line, "missing or invalid layer name"))?
                 .to_ascii_uppercase();
             if !authored_layers.insert(name.clone()) {
                 return Err(syntax(r.line, "duplicate layer name").into());
@@ -669,14 +491,16 @@ mod j2_tests {
     fn genuine_dirty_source_inventory_and_strict_refusal() {
         let r = inspect_exact_dxf_geometry(DIRTY, ExactDxfUnitPolicy::RequireInsunits).unwrap();
         assert!(!r.complete);
-        assert!(r
-            .source_records
-            .iter()
-            .any(|x| x.kind == "TEXT" && x.disposition == "omitted"));
-        assert!(r
-            .source_records
-            .iter()
-            .any(|x| x.kind == "POINT" && x.disposition == "omitted"));
+        assert!(
+            r.source_records
+                .iter()
+                .any(|x| x.kind == "TEXT" && x.disposition == "omitted")
+        );
+        assert!(
+            r.source_records
+                .iter()
+                .any(|x| x.kind == "POINT" && x.disposition == "omitted")
+        );
         assert!(matches!(
             read_exact_dxf_geometry(DIRTY, ExactDxfUnitPolicy::RequireInsunits),
             Err(ExactDxfProfileError::Incomplete(_))
@@ -694,11 +518,13 @@ mod j2_tests {
         assert_eq!(r.source_records.len(), 2);
         assert!(r.source_records.iter().all(|i| i.reason.is_some()));
         assert!(read_exact_dxf_geometry(t, ExactDxfUnitPolicy::RequireInsunits).is_err());
-        assert!(inspect_exact_dxf_geometry(
-            t,
-            ExactDxfUnitPolicy::Explicit(crate::model::CadUnits::Millimeters)
-        )
-        .is_err());
+        assert!(
+            inspect_exact_dxf_geometry(
+                t,
+                ExactDxfUnitPolicy::Explicit(crate::model::CadUnits::Millimeters)
+            )
+            .is_err()
+        );
         assert!(matches!(
             inspect_exact_dxf_geometry(&[0xff, 0xfe], ExactDxfUnitPolicy::RequireInsunits),
             Err(ExactDxfProfileError::Encoding)
