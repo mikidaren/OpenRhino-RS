@@ -5,7 +5,7 @@
 A pure-Rust exact CAD and AI parametric modeling workbench for architects. The desktop app (Tauri v2) and Web app (WASM Worker) share the same **`tomo.brep/2`** geometry kernel so urban planning, architecture, landscape, and drafting operate on one single source of truth.
 
 [![Online Demo](https://img.shields.io/badge/Online_Demo-GitHub_Pages-0ea5e9?logo=github)](https://mikidaren.github.io/OpenRhino-RS/)
-[![Release v0.2.0](https://img.shields.io/badge/Release-v0.2.0-111111)](https://github.com/mikidaren/OpenRhino-RS/releases/tag/v0.2.0)
+[![Release v0.3.0](https://img.shields.io/badge/Release-v0.3.0-111111)](https://github.com/mikidaren/OpenRhino-RS/releases/tag/v0.3.0)
 [![Roadmap Progress](apps/desktop/public/progress.svg)](ROADMAP.md)
 [![License: AGPL-3.0](https://img.shields.io/badge/License-AGPL--3.0--only-blue.svg)](LICENSE)
 
@@ -107,15 +107,15 @@ Common verification commands:
 
 > **Single Source of Truth**: Through **P4**, all AI agents (DOT2 / DOT3 / subagents) follow **[Issue #715](https://github.com/mikidaren/OpenRhino-RS/issues/715)**, [`AGENTS.md`](AGENTS.md), and [`docs/DOT-PLAYBOOK.md`](docs/DOT-PLAYBOOK.md).
 
-### `#715` Status (as of `main` `6ea8a09`)
+### `#715` Status (as of `v0.3.0` / `2026-12-22`)
 
 | Milestone | Status | Key Merged PRs | Active Focus |
 | --- | :---: | --- | --- |
 | **P0** Default-on Rust kernel | ✅ Done | `#716` (`c3f5a39`) | — |
 | **P1** Unified `tomo.brep/2` foundation | ✅ Done | `#779` (`5f58c43`) | — |
 | **P2** Core modeling & real I/O in Rust | ✅ Done | `#781`, `#783`, `#786`–`#788`, `#791`–`#792`, `#800` | Native `.3dm` R/W landed |
-| **P3** Booleans / Fillets / Shell / Make2D / CLI-MCP | ✅ Core merged | `#782`, `#785`, `#789`–`#790`, `#793`, `#798`, `#801`, `#803`, `#805`, `#807`, `#808` | Full binary DWG, crossing mixed Booleans & UI wiring |
-| **P4** Retire legacy TS & frontend slimming | 🟡 Active | `#699`, `#700`, `#703`, `#794`, `#796`, `#797`, `#809` | DOT3: P0 UX fixes + progressive cuts toward `App < 2,500`, `Viewport3D < 1,500`, `index-*.js < 450 kB` |
+| **P3** Booleans / Fillets / Shell / Make2D / CLI-MCP | ✅ Certified | `#782`, `#785`, `#789`–`#857` (Waves C–K) | IFC4 / 3DM / SKP / STEP / DXF exchange, oblique Make2D, CLI/MCP architecture workflows |
+| **P4** Retire legacy TS & frontend slimming | 🟡 Active | `#699`–`#703`, `#816`–`#817`, `#831`–`#858` (Waves U1–U6 / V1–V3) | Rhino 9 design tokens & 15-tab multi-tone icons merged; progressive cuts toward `App < 2,500`, `Viewport3D < 1,500`, `index-*.js < 450 kB` |
 
 | Agent | Exclusive Paths | Forbidden Paths |
 | --- | --- | --- |

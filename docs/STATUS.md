@@ -1,16 +1,16 @@
 # TOMO3D Engineering Status Board
 
-> Updated on `origin/main` (`ac493a2`, 2026-12-21). Single concise checkpoint for PM, DOT coordinators, and release gating. Roadmap authority: Issue **#715 (`26.12.18 当前任务要求`)**.
+> Updated on `v0.3.0` / **图谋 V0.3** (`2026-12-22`). Single concise checkpoint for PM, DOT coordinators, and release gating. Roadmap authority: Issue **#715 (`26.12.18 当前任务要求`)**.
 
 ## 1. Current Baseline
 
-- **Commit**: `ac493a2` (`[P3] Wave J3 certified direct editing and atomic history (#841)`)
-- **Automated Tests**: Rust workspace `3,055+` (pre-J3 baseline; J3 merged green) · Frontend Vitest `5,175`
+- **Release / Commit**: `v0.3.0` (`2b3b721` + release bump)
+- **Automated Tests**: Rust workspace full gate · Frontend Vitest `5,294 passed | 1 skipped` (`694/695` files)
 - **Core Parity**: `11,576,668 B` four-way Native↔WASM parity (`#835 I5`); CLI cold start `1.83 ms`, peak RSS `16.96 MiB`
 - **Completed Waves**:
-  - **Pure Rust Kernel (`DOT2`)**: Wave G (`#818 #820 #821 #823`), Wave H (`#825–#828`), Wave I (`#829 #832–#835`), Wave J1–J3 (`#838 #839 #841`) merged. In flight: `J4 → J5`.
-  - **Frontend & WASM (`DOT1`)**: Wave U1–U4 (`#831 #836 #837 #840`) merged (`135%` UI scale, 15 menus/tabs, 14 groups / 268 slots, adjustable docks, draggable OSnap, `48px` iconic panel rail). In flight: `U5 → U6`.
-  - **UI & Command Specs (`PM`)**: `#824` Rhino 9 UI v3 PRD, `#830` McNeel-verified command interaction spec.
+  - **Pure Rust Kernel (`DOT2`)**: Wave C–K (`#800`–`#857`) & Wave L1–L2 (`#852 #855`) merged (`J4–J5` spatial index, `K1–K3` DXF/DWG/SKP/CLI-MCP, live document graph & atomic mixed batches).
+  - **Frontend & WASM (`DOT1` / `DOT3` / `UI`)**: Wave U1–U6b (`#831 #836 #837 #840 #844 #847 #848`), Wave V1–V3 (`#851 #853 #856`), and Rhino 9 bespoke icon + design token system (`#850 #858`) merged (`135%` scale, 15 zero-clip tabs, 24px multi-tone left palette, 7-panel right rail, incremental exact residents, local IndexedDB autosave).
+  - **UI & Command Specs (`PM`)**: `#824` Rhino 9 UI v3 PRD, `#830` McNeel-verified command interaction spec, `#845` shortcuts/gestures/alias spec, `TOMO3D-RHINO9-DESIGN-TOKENS.md`.
 
 ## 2. 3-DOT Ownership & File Locks
 
@@ -27,9 +27,9 @@
 ## 3. 诚实留白 Backlog (Honest Boundaries)
 
 ### Top 80% — 建筑刚需 (Prioritize for `v0.3.0` / next wave)
-- [ ] **`kernelReadDisplay.ts` incremental `bodyId` diff**: replace full `this.#clear()` rebuild on doc revision change so `J4` 1,000-body speedup reaches viewport FPS.
+- [x] **`kernelReadDisplay.ts` incremental `bodyId` diff**: delivered in Wave V2 (`#853`).
 - [ ] **Nested sub-layers & per-layer material assignment**: document model currently lacks sub-layer trees and per-layer materials (`#840` honest note).
-- [ ] **Local persistence & package I/O**: IndexedDB auto-save + `.tomo` / `.3dm` project bundle round-trip.
+- [x] **Local persistence & browser autosave**: IndexedDB autosave + opt-in recovery delivered in Wave V3 (`#856`).
 - [ ] **Frontend slimming**: split `App.tsx` (`6,230` lines) down toward `≤ 3,000` lines without crossing `architectureBudget.test.ts` ceilings.
 - [ ] **Windows Tauri installer pipeline**: signed/reproducible desktop package build + smoke launch.
 - [ ] **SketchUp mode 1:1 spec**: deferred until after `v0.3.0`.
@@ -41,7 +41,8 @@
 
 ## 4. `v0.3.0` Exit Checklist
 
-- [ ] DOT2 Wave J (`J4–J5`) merged with green `Windows CI` and benchmark scorecard.
-- [ ] DOT1 Wave U (`U5–U6`) merged with real Chromium E2E + zero `?raw` fake tests.
-- [ ] 15-minute architect live QA pass + all P0 blockers fixed.
-- [ ] Web deployment + Windows Tauri installer verified and `README*.md` refreshed.
+- [x] DOT2 Wave J (`J4–J5`), K (`K1–K3`), L (`L1–L2`) merged with green `Windows CI`.
+- [x] DOT1 Wave U (`U5–U6`), V (`V1–V3`), and Rhino 9 design system (`#850 #858`) merged with live Playwright screenshots + zero `?raw` fake tests.
+- [ ] 15-minute architect live QA pass + all P0 blockers fixed (tracked for `v0.4.0`).
+- [x] Web deployment (`GitHub Pages` + `Deploy Studio`) triggered on `v0.3.0` release.
+- [ ] Signed Windows Tauri installer pipeline (tracked for `v0.4.0`).
