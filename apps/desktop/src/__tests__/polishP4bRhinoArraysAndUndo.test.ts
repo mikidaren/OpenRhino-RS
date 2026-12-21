@@ -1,8 +1,11 @@
 import { beginCell } from "../rhino/unitCell";
 import { WORLD_TOP_CPLANE } from "../viewport/cplane";
 import { listenViewportQuality } from "../viewport/useViewportEnvironment";
-import { QUALITY_PRESETS, loadGraphicsQuality, type GraphicsQualitySettings } from "../viewport/graphicsQuality";
-import { describe, expect, it } from "vitest";
+import { GRAPHICS_QUALITY_STORAGE_KEY, QUALITY_PRESETS, loadGraphicsQuality, saveGraphicsQuality, type GraphicsQualitySettings } from "../viewport/graphicsQuality";
+import { useWorkspaceUiScale } from "../viewport/useWorkspaceUiScale";
+import { createElement, type CSSProperties } from "react";
+import { renderToStaticMarkup } from "react-dom/server";
+import { describe, expect, it, vi } from "vitest";
 import {
   applyInteractivePoint,
   applyInteractiveTextInput,
@@ -325,6 +328,36 @@ describe("Interactive viewport point-picking for Dot/Text/Leader/Dim/DimAligned/
   });
 });
 
+it("uses persisted Rhino chrome scale independently of display DPR", () => {
+  const saved = new Map([[GRAPHICS_QUALITY_STORAGE_KEY, JSON.stringify({ uiScale: 0 })]]);
+  const display = {
+    devicePixelRatio: 1,
+    innerWidth: 2200,
+    localStorage: {
+      getItem: (key: string) => saved.get(key) ?? null,
+      setItem: (key: string, value: string) => saved.set(key, value),
+    },
+  };
+  const Chrome = ({ profile }: { profile: "rhino" | "sketchup" }) => {
+    const scale = useWorkspaceUiScale(profile);
+    return createElement("div", { style: { "--tomo-ui-scale": scale } as CSSProperties });
+  };
+  const render = (profile: "rhino" | "sketchup") => renderToStaticMarkup(createElement(Chrome, { profile }));
+
+  vi.stubGlobal("window", display);
+  try {
+    expect(render("rhino")).toBe('<div style="--tomo-ui-scale:1.35"></div>');
+    expect(render("sketchup")).toBe('<div style="--tomo-ui-scale:1.2"></div>');
+    display.devicePixelRatio = 2;
+    expect(render("rhino")).toBe('<div style="--tomo-ui-scale:1.35"></div>');
+    expect(render("sketchup")).toBe('<div style="--tomo-ui-scale:1.22"></div>');
+    saveGraphicsQuality({ ...loadGraphicsQuality(), uiScale: 1.5 });
+    expect(render("rhino")).toBe('<div style="--tomo-ui-scale:1.5"></div>');
+  } finally {
+    vi.unstubAllGlobals();
+  }
+});
+
 /* ------------------------- 4. Source wiring guards */
 
 describe("Source wiring (?raw guards)", () => {
@@ -348,10 +381,6 @@ describe("Source wiring (?raw guards)", () => {
     expect(region).toContain("cplane");
     expect(region).toContain("annotations");
     expect(region).toContain("sceneLights");
-  });
-
-  it("App wires resolveEffectiveUiScale", () => {
-    expect(rawApp).toContain("resolveEffectiveUiScale");
   });
 
   it("App wires light/annotation selection and move handlers", () => {

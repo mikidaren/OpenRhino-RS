@@ -650,7 +650,7 @@ export default function CommandBar({
         style={
           expanded
             ? { height: 96, overflowY: "auto", padding: "3px 8px" }
-            : { height: 36, overflowY: "auto", padding: "3px 8px" }
+            : { height: "var(--rhino9-command-history, 36px)", overflowY: "auto", padding: "var(--rhino9-command-history-pad, 3px) 8px" }
         }
       >
         {visibleLogs.length === 0 ? (

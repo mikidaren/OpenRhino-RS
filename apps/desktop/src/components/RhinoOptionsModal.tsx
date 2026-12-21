@@ -46,14 +46,11 @@ import type { RhinoOptionsState, RhinoUnitSystem } from "../types/blueprint";
 import { t } from "../i18n/index";
 import type { AppLanguage } from "../i18n/index";
 import {
-  QUALITY_PRESETS,
-  loadGraphicsQuality,
+  DEFAULT_RHINO_UI_SCALE, GRAPHICS_QUALITY_EVENT, QUALITY_PRESETS, RHINO_UI_SCALES,
+  loadGraphicsQuality, normalizeRhinoUiScale,
   saveGraphicsQuality,
 } from "../viewport/graphicsQuality";
 import type { GraphicsQualityPreset, GraphicsQualitySettings } from "../viewport/graphicsQuality";
-
-/** Fired on `window` whenever graphics quality changes so Viewport3D / App re-apply it live. */
-export const GRAPHICS_QUALITY_EVENT = "tomo:graphics-quality-changed";
 
 export interface RhinoOptionsModalProps {
   open: boolean;
@@ -819,13 +816,15 @@ export default function RhinoOptionsModal({
     </div>
   );
 
-  const UI_SCALE_OPTIONS: { value: number; label: string }[] = [
-    { value: 0, label: lang === "zh-CN" ? "自动 Auto (2K/4K)" : "Auto (2K/4K)" },
-    { value: 1.0, label: "100%" },
-    { value: 1.15, label: "115%" },
-    { value: 1.25, label: "125%" },
-    { value: 1.4, label: "140%" },
-  ];
+  const selectedUiScale = interactionProfile === "rhino" ? normalizeRhinoUiScale(gfx.uiScale) : gfx.uiScale;
+  const UI_SCALE_OPTIONS = interactionProfile === "rhino"
+    ? RHINO_UI_SCALES.map(value => ({
+        value, label: `${Math.round(value * 100)}%${value === DEFAULT_RHINO_UI_SCALE ? lang === "zh-CN" ? "（默认）" : " (default)" : ""}`,
+      }))
+    : [
+        {value:0,label:lang === "zh-CN" ? "自动 (2K/4K)" : "Auto (2K/4K)"},
+        ...[1,1.15,1.25,1.4].map(value => ({value,label:`${Math.round(value * 100)}%`})),
+      ];
 
   const paneAppearance = (
     <>
@@ -839,8 +838,8 @@ export default function RhinoOptionsModal({
               <button
                 key={o.value}
                 type="button"
-                aria-pressed={gfx.uiScale === o.value}
-                style={segStyle(gfx.uiScale === o.value)}
+                aria-pressed={selectedUiScale === o.value}
+                style={segStyle(selectedUiScale === o.value)}
                 onClick={() => updateGfx({ ...gfx, uiScale: o.value })}
               >
                 {o.label}
@@ -849,9 +848,9 @@ export default function RhinoOptionsModal({
           </span>
         </Row>
         <p style={S.hint}>
-          {lang === "zh-CN"
-            ? "自动会按屏幕宽度适配 2K/4K 与超宽屏；也可手动固定缩放，一键放大整个 TOMO3D 界面。"
-            : "Auto adapts to 2K/4K and ultrawide monitors by viewport width; pick a fixed scale to resize the whole TOMO3D interface in one click."}
+          {interactionProfile === "rhino"
+            ? (lang === "zh-CN" ? "默认 135%。界面缩放不改变视口渲染分辨率。" : "135% by default. Interface scale does not change viewport rendering resolution.")
+            : (lang === "zh-CN" ? "自动按屏幕宽度适配 2K/4K 与超宽屏。" : "Auto adapts to 2K/4K and ultrawide monitors by viewport width.")}
         </p>
       </div>
       <div style={S.card}>

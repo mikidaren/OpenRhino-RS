@@ -287,7 +287,7 @@ import type { ClippingSectionState } from "./viewport/rhino8";
 import type { AnalysisOverlayState } from "./viewport/analysisModes";
 import { createSceneLight } from "./viewport/lights";
 import type { SceneLight } from "./viewport/lights";
-import { loadGraphicsQuality,resolveEffectiveUiScale } from "./viewport/graphicsQuality";
+import { useWorkspaceUiScale } from "./viewport/useWorkspaceUiScale";
 import type { UvMappingMode } from "./viewport/uvMapping";
 import {
 DEFAULT_MMB_COMMANDS,
@@ -716,23 +716,6 @@ export default function App() {
     grid: true,
   });
   const [splitRatio, setSplitRatio] = useState(workspaceLayoutBoot.live.ratio);
-  /* P-4J: auto-DPI UI scale for 2K/4K displays (user override in Options → Graphics). */
-  const [uiScale, setUiScale] = useState<number>(() =>
-    resolveEffectiveUiScale(loadGraphicsQuality(), window.innerWidth, window.devicePixelRatio || 1),
-  );
-  useEffect(() => {
-    const recompute = () => {
-      setUiScale(
-        resolveEffectiveUiScale(loadGraphicsQuality(), window.innerWidth, window.devicePixelRatio || 1),
-      );
-    };
-    window.addEventListener("resize", recompute);
-    window.addEventListener("tomo:graphics-quality-changed", recompute);
-    return () => {
-      window.removeEventListener("resize", recompute);
-      window.removeEventListener("tomo:graphics-quality-changed", recompute);
-    };
-  }, []);
   const [kineticOpen, setKineticOpen] = useState(false);
   const [newLayerName, setNewLayerName] = useState("");
 
@@ -4918,6 +4901,7 @@ export default function App() {
   // Only the ordinary scene may authorize a Cut. Never infer targets
   // from the viewport's post-filtered display meshes or another preview.
   const interactionProfile = useViewportInteractionProfile();
+  const uiScale = useWorkspaceUiScale(interactionProfile);
   useLayoutEffect(()=>{
     const current=localComponentPlacement.current;
     if(!current)return;
@@ -5369,7 +5353,7 @@ export default function App() {
   );
 
   return (
-    <div className={interactionProfile === "sketchup" ? "app app--sketchup-chrome" : "app"} style={uiScale !== 1 ? ({ "--tomo-ui-scale": uiScale } as CSSProperties) : undefined}>
+    <div className={interactionProfile === "sketchup" ? "app app--sketchup-chrome" : "app"} style={{ "--tomo-ui-scale": uiScale } as CSSProperties}>
       {/* ======================= Rhino 9 native top stack: Menu → Command → Ribbon ======================= */}
       {interactionProfile !== "sketchup" && ribbonTab === "Standard" && !interactiveSession && !activePrompt && <SkipToStandard lang={lang} />}
       <WorkspaceMenu
@@ -5381,7 +5365,9 @@ export default function App() {
         onOpenShortcuts={() => setShortcutsOpen(true)}
         onOpenIceHall={openIceHall}
         onOpenReferenceImages={openReferenceImages}
-        onRunCommand={runCommand}
+        onRunCommand={runCommand} onPlannedCommand={message=>log("info",message)}
+        workspaceActions={{clipboardCopy:copySelectionToClipboard,clipboardPaste:()=>pasteClipboard(),repeat:()=>actionsRef.current.repeatLast(),
+          layers:()=>{setDockTab("layers");setRightDockOpen(true);},properties:()=>{setDockTab("properties");setRightDockOpen(true);}}}
         onImportCad={() => cadFileInputRef.current?.click()}
         onExportCad={() => handleExportCad(false)}
         onExportSelectedCad={() => handleExportCad(true)}
@@ -5439,7 +5425,7 @@ export default function App() {
       /></Suspense> : <RhinoTopToolbar
         activeTab={ribbonTab} exactAuthority={exactV2.locked()||interactionProfile==="rhino"&&exactEligible()}
         language={lang}
-        onTabChange={setRibbonTab}
+        onTabChange={setRibbonTab} onPlannedCommand={message=>log("info",message)}
         displayMode={displayMode}
         viewportLayout={viewportLayout}
         gumballEnabled={aids.gumball}
@@ -5489,6 +5475,7 @@ export default function App() {
           /></Suspense>
         ) : (
           <RhinoLeftSidebar
+            onNotice={message => log("info", message)}
             onRunPrimaryBox={runPrimaryBox}
             activeCommand={interactiveSession?.commandName ?? activePrompt?.spec.name ?? lastCommand}
             language={lang}
@@ -5916,8 +5903,8 @@ export default function App() {
             style={{
               visibility: sketchUpTrayFloating ? "hidden" : undefined,
               flex: "none",
-              width: 260,
-              minWidth: 260,
+              width: "var(--rhino9-right-width, 260px)",
+              minWidth: "var(--rhino9-right-width, 260px)",
               minHeight: 0,
               display: "flex",
               flexDirection: "column",

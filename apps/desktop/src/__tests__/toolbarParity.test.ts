@@ -6,19 +6,8 @@ import { RHINO_COMMAND_CATALOG } from "../rhino/commands";
 const RHINO_COMMANDS = RHINO_COMMAND_CATALOG;
 
 const EXPECTED_TABS = [
-  "Standard",
-  "Curve",
-  "Surface",
-  "Solid",
-  "SubD",
-  "Mesh",
-  "Transform",
-  "Drafting",
-  "Analysis",
-  "Render",
-  "Display",
-  "New in V9",
-  "Blueprint",
+  "Standard", "CPlane", "SetView", "Display", "Selection", "ViewportLayout",
+  "Visibility", "Transform", "Curve", "Surface", "Solid", "SubD", "Mesh", "Render", "Drafting",
 ] as const;
 
 function resolvableNames(): Set<string> {
@@ -30,10 +19,10 @@ function resolvableNames(): Set<string> {
   return names;
 }
 
-describe("Rhino 9 ribbon parity (13 tabs, zero dead buttons)", () => {
-  it("all 13 authentic Rhino 9 ribbon tabs exist, in order", () => {
+describe("Rhino 9 ribbon parity (15 tabs, zero dead buttons)", () => {
+  it("all 15 authentic Rhino 9 ribbon tabs exist, in order", () => {
     expect(RIBBON_TABS.map((tab) => tab.id)).toEqual([...EXPECTED_TABS]);
-    expect(RIBBON_TABS).toHaveLength(13);
+    expect(RIBBON_TABS).toHaveLength(15);
     expect(RIBBON_TABS.map((tab) => tab.id)).not.toContain("FreeCAD");
   });
 
