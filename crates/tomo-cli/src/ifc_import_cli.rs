@@ -291,7 +291,7 @@ fn body_signature(b: &tomo_nurbs::brep::v2::BrepBodyV2) -> CliResult<Value> {
     )
 }
 
-fn reexport(bundle: &Value) -> CliResult<(String, &'static str)> {
+pub(crate) fn reexport(bundle: &Value) -> CliResult<(String, &'static str)> {
     use tomo_cad::ifc4::{
         read_ifc4, write_ifc4, write_ifc4_mixed, write_ifc4_with_advanced,
         write_ifc4_with_cardinal_facets, write_ifc4_with_openings, Ifc4Error, Ifc4GeometryKind,

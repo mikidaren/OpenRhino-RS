@@ -1,10 +1,9 @@
 //! Shared, bounded file intake and publication for explicitly exact CLI routes.
 //! Legacy SceneDoc or mesh backends are never consulted.
 use crate::scene::CliResult;
-use std::fs::{self, File, OpenOptions};
-use std::io::{ErrorKind, Read, Write};
-use std::path::{Path, PathBuf};
-use std::sync::atomic::{AtomicU64, Ordering};
+use std::fs::{self, File};
+use std::io::Read;
+use std::path::Path;
 use tomo_nurbs::brep::v2::{
     command::KernelEntityV2,
     migrate::decode_v2_json,
@@ -15,8 +14,10 @@ use tomo_nurbs::brep::v2::{
 
 pub(crate) const MAX_EXACT_READ_BYTES: usize = 8 * 1024 * 1024;
 const MAX_TOOL_BODIES: usize = 64;
-const PUBLISH_TRIES: u32 = 32;
-static TEMP_SEQUENCE: AtomicU64 = AtomicU64::new(0);
+pub(crate) use crate::arch_paths::{
+    describe_output_io, output_error_code, publish_new, publish_new_directory, publish_new_file,
+    PublicationError,
+};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum InputFormat {
@@ -148,88 +149,15 @@ pub(crate) fn load_bodies(
     Ok(vec![body])
 }
 
-struct TempSibling(PathBuf);
-
-impl Drop for TempSibling {
-    fn drop(&mut self) {
-        let _ = fs::remove_file(&self.0);
-    }
-}
-
-/// Staging failures before a single exact output becomes visible. Callers
-/// own their user-facing format/role terminology, not the I/O protocol.
-pub(crate) enum PublicationError {
-    MissingName,
-    Stage(std::io::Error),
-    Complete(std::io::Error),
-    Link(std::io::Error),
-    NoStage,
-}
-
-/// A sibling hard-link provides no-clobber atomic visibility. If this
-/// filesystem does not support it, refuse rather than run a non-atomic
-/// rename or copy. Power-loss durability is not asserted.
-pub(crate) fn publish_new_file(path: &Path, bytes: &[u8]) -> Result<(), PublicationError> {
-    let name = path.file_name().ok_or(PublicationError::MissingName)?;
-    let parent = path
-        .parent()
-        .filter(|p| !p.as_os_str().is_empty())
-        .unwrap_or(Path::new("."));
-    for _ in 0..PUBLISH_TRIES {
-        let serial = TEMP_SEQUENCE.fetch_add(1, Ordering::Relaxed);
-        let leaf = format!(".tomo-exact-{}-{serial}.tmp", std::process::id());
-        // Compare the leaf names rather than paths (e.g. the caller may
-        // omit a leading './'). The temporary name is always ASCII.
-        if name.to_str().is_some_and(|n| n.eq_ignore_ascii_case(&leaf)) {
-            continue;
-        }
-        let staging = parent.join(leaf);
-        let mut fd = match OpenOptions::new()
-            .write(true)
-            .create_new(true)
-            .open(&staging)
-        {
-            Ok(fd) => fd,
-            Err(error) if error.kind() == ErrorKind::AlreadyExists => continue,
-            Err(error) => return Err(PublicationError::Stage(error)),
-        };
-        let temporary = TempSibling(staging);
-        let written = fd.write_all(bytes).and_then(|_| fd.sync_all());
-        // Release the file before the cleanup guard may unlink it, also
-        // on a short write/sync error.
-        drop(fd);
-        written.map_err(PublicationError::Complete)?;
-        return fs::hard_link(&temporary.0, path).map_err(PublicationError::Link);
-    }
-    Err(PublicationError::NoStage)
-}
-
-pub(crate) fn publish_new(path: &Path, bytes: &[u8]) -> CliResult<()> {
-    publish_new_file(path, bytes).map_err(|error| match error {
-        PublicationError::MissingName => "exact output must name a new file".into(),
-        PublicationError::Stage(e) => format!("cannot stage exact output: {e}"),
-        PublicationError::Complete(e) => {
-            format!("cannot complete exact output before publication: {e}")
-        }
-        PublicationError::Link(e) if e.kind() == ErrorKind::AlreadyExists => {
-            "exact output already exists; refusing to overwrite".into()
-        }
-        PublicationError::Link(e) => {
-            format!("cannot publish exact output atomically on this filesystem: {e}")
-        }
-        PublicationError::NoStage => {
-            "could not reserve exclusive temporary storage near exact output".into()
-        }
-    })
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
 
     #[test]
     fn exact_io_does_not_overwrite_and_rejects_large_utf8() {
-        let id = TEMP_SEQUENCE.fetch_add(1, Ordering::Relaxed);
+        use std::sync::atomic::{AtomicU64, Ordering};
+        static SEQ: AtomicU64 = AtomicU64::new(0);
+        let id = SEQ.fetch_add(1, Ordering::Relaxed);
         let dir =
             std::env::temp_dir().join(format!("tomo-cli-exact-io-{}-{id}", std::process::id()));
         fs::create_dir(&dir).unwrap();
