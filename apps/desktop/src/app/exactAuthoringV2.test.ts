@@ -233,11 +233,11 @@ describe("v2 Store mutation admission and read-only receipts",()=>{
 });
 
 
-function previewFixture(){
+function previewFixture(curveChange?:string[]){
   const sent:any[]=[];
   let revision=0,generation=0,edits=0,held=false,view:ExactAuthoringLeaseV2|undefined;
   let bodyAvailable=true,malformedLease=false,failCommit=false,abortCreate:AbortController|undefined;
-  const previewChanges={upserted:["wall"],removed:[]};
+  const previewChanges={upserted:curveChange??["wall"],removed:[]};
   const controller=createExactAuthoringV2({
     documentId:id,chordTolerance:.001,
     client:{async send(input,signal){
@@ -246,7 +246,7 @@ function previewFixture(){
       const executed=(output:unknown)=>reply({op:"execute",reply:{base_revision:base,revision,output}});
       if(request.op==="open"||request.op==="close")return reply({op:request.op});
       if(request.op==="read")return reply({op:"read",views:request.previewLease
-        ?[{entityId:"wall",display:{kind:"body",status:bodyAvailable?"ready":"unavailable"}}]:[]});
+        ?[{entityId:curveChange?"corner":"wall",display:{kind:curveChange?"curve":"body",status:bodyAvailable?"ready":"unavailable"}}]:[]});
       if(request.command.type==="preview"){
         const lease={owner:request.command.owner,session:"opaque-native",base_revision:revision,generation:++generation};
         if(signal?.aborted)throw Error("preview must not abandon sent transient write");
@@ -271,6 +271,23 @@ function previewFixture(){
 const pull={type:"push_pull",target:{body:"wall",face:"f1"},signed_distance:.25};
 
 describe("v2 detached viewport previews",()=>{
+  it("reads only the advertised corner connector and retires native preview without committing",async()=>{
+    const t=previewFixture(["line-a","corner","line-b"]);await t.controller.open();
+    const edit={type:"curve_edit",edits:[{operation:"fillet_2d_directed",incoming:"line-a",outgoing:"line-b",connector:"corner",extend:true,radius:1,chart:{
+      origin:{x:0,y:0,z:0},x_axis:{x:1,y:0,z:0},y_axis:{x:0,y:1,z:0},normal:{x:0,y:0,z:1},
+    }}]} as const;
+    const result=await t.controller.peekCornerConnector(t.expected(),"corner",edit);
+    expect(result).toMatchObject({kind:"projection",projection:{lease:{revision:0}}});
+    expect(t.sent.slice(2)).toMatchObject([{op:"execute",command:{type:"preview",edit}},
+      {op:"read",entityId:"corner",previewLease:{generation:1}},
+      {op:"execute",command:{type:"cancel_preview"}}]);
+    expect(t.edits()).toBe(0);expect(t.held()).toBe(false);expect(t.controller.canSave()).toBe(true);
+    const unexpected=previewFixture(["other-entity","corner"]);await unexpected.controller.open();
+    expect(await unexpected.controller.peekCornerConnector(unexpected.expected(),"corner",edit))
+      .toEqual({kind:"rejected",code:"invalidPreviewTarget"});
+    expect(unexpected.sent.slice(2)).toMatchObject([{op:"execute",command:{type:"preview"}},
+      {op:"execute",command:{type:"cancel_preview"}}]);
+  });
   it("holds authority and commits exactly one marked repaint, never publishing transient geometry",async()=>{
     const t=previewFixture(),c=t.controller; await c.open();
     const initial=t.expected(),p=await c.previewEdit(initial,"gesture","wall",pull);

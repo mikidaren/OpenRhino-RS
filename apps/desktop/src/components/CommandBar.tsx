@@ -18,7 +18,7 @@ import {
   sanitizeCommandLine,
 } from "../rhino/commandInputSanitize";
 import { suggestSketchupCommands } from "../rhino/sketchSuperLine";
-import { commandPhysicalText, isCommandImeKey } from "../rhino/commandPhysicalKeys";
+import { commandPhysicalText, isCommandImeKey, isEmptyCommandDraft } from "../rhino/commandPhysicalKeys";
 import { t } from "../i18n/index";
 import type { AppLanguage } from "../i18n/index";
 
@@ -454,8 +454,11 @@ export default function CommandBar({
     const key = ime ? e.code : e.key;
 
     if (windowsCommandKeys && (key === "Backspace" || key === "Delete")) {
-      e.preventDefault();
       const el = e.currentTarget;
+      // The global CAD binding owns an empty plain Delete/Backspace. The
+      // Windows readonly workaround still edits any actual command draft.
+      if (!ime && !e.shiftKey && isEmptyCommandDraft(el)) return;
+      e.preventDefault();
       const start = el.selectionStart ?? value.length;
       const end = el.selectionEnd ?? start;
       if (start !== end) replaceCommandRange(el, start, end, "");

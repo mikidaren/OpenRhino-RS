@@ -78,7 +78,7 @@ function fixture() {
     axisLock:ref(null), referenceScope:()=>undefined, setReferenceCue:vi.fn(),setInferredAxis:vi.fn(),
     smartTrack:{clearTracking:vi.fn()}, hoverGripMeshRef:ref(null),
     computeInteractivePoint:vi.fn(()=>({point:[.2,0,0] as [number,number,number],snap:null})),cacheHoverPick:vi.fn(),
-    clearPickMarker:vi.fn(),computeMarqueeSelection:()=>[], computeMarqueeCurveSelection:()=>[],
+    clearPickMarker:vi.fn(),emitCursorMove:vi.fn(),computeMarqueeSelection:()=>[], computeMarqueeCurveSelection:()=>[],
     modelRayAt:(x:number,y:number)=>{
       const ray=new THREE.Raycaster();
       ray.setFromCamera(new THREE.Vector2(x/500-1,1-y/500),camera);
@@ -129,6 +129,18 @@ it("delivers a real minted curve receipt, not a body, only under the pressed cam
   expect(line.picked).toHaveBeenCalledTimes(1);
   f.event("pointerdown"); const newer=exactLine(f); f.event("pointerup");
   expect(newer.picked).not.toHaveBeenCalled();
+});
+
+it("passes an exact line hover point to a live corner picker without selecting or editing",()=>{
+  const f=fixture(),line=exactLine(f),hover=vi.fn(),binding=f.exactBinding.current!;
+  f.exactBinding.current={...binding,curve:{...binding.curve!,hovering:()=>true,hover}};
+  f.event("pointermove",{buttons:0,clientX:625,clientY:500});
+  const receipt=hover.mock.calls[0]?.[0];
+  expect(receipt?.point).toEqual({x:.25,y:0,z:0});
+  expect(binding.ownsCurve(receipt?.pick)).toBe(true);
+  expect(line.picked).not.toHaveBeenCalled();
+  f.event("pointermove",{buttons:0,clientX:625,clientY:540});
+  expect(hover).toHaveBeenLastCalledWith(undefined);
 });
 
 it("routes only a visible front Blueprint preview to graph selection and never to document selection",()=>{

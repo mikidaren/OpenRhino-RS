@@ -21,13 +21,17 @@ export type KernelViewportV2Binding=ReturnType<typeof bindKernelViewportV2> & Re
   picked:(pick:KernelDisplayPickV2,intent:"body"|"subObject",extend?:boolean)=>void;
   pickedComponents?:(picks:readonly KernelDisplayPickV2[])=>void;
   blocked?:()=>void;
-  curve?: Readonly<{readLease:ReadCurveLease;selected?:ExactCurvePickV2;picked:(pick:ExactCurvePickV2)=>void}>;
+  curve?: Readonly<{readLease:ReadCurveLease;selected?:ExactCurvePickV2;
+    picked:(pick:ExactCurvePickV2,point?:ExactCurveHitV2["point"])=>void;
+    hovering?:()=>boolean;hover?:(hit?:ExactCurveHitV2)=>void;
+    preview?:import("../app/exactCornerToolV2").ExactCornerPreviewV2}>;
 }>;
 
 type Resident={surface:THREE.Mesh;wire:THREE.LineSegments;dispose:()=>void}
   & ({version:1;cache:KernelRenderCache}|{version:2;cache:KernelRenderCacheV2});
 /** An exact standalone curve address, never a B-Rep body or a shell edge. */
 export type ExactCurvePickV2 = KernelReadLeaseV2&Readonly<{kind:"curve";entityId:string}>;
+export type ExactCurveHitV2=Readonly<{pick:ExactCurvePickV2;point:Readonly<{x:number;y:number;z:number}>}>;
 export type ExactMarqueeSelectionV2 = Readonly<{
   bodies:readonly KernelDisplayPickV2[];
   curves:readonly ExactCurvePickV2[];
@@ -57,6 +61,7 @@ export class KernelReadDisplay {
   #native?:ReturnType<typeof nativeDocumentDisplayV2>;
   #residents:Resident[]=[];
   #curveWires:CurveResident[]=[];
+  #cornerWire?:THREE.Line;
   #bodyById=new Map<string,Extract<Resident,{version:2}>>();
   #bodyBounds=new Map<string,{basis:THREE.Matrix3;offsets:THREE.Box3}>();
   #curveById=new Map<string,CurveResident>();
@@ -182,7 +187,7 @@ export class KernelReadDisplay {
   /** No gesture wiring here. Callers must inhibit picking during transient
    * edits and supply the same flat ordinary occluders as body picking. */
   pickExactCurveV2(view:KernelReadProjectionV2,readLease:ReadCurveLease,ray:THREE.Raycaster,
-                  camera:THREE.Camera,ordinary:THREE.Object3D[],allow:boolean,radius:number):PickResult<ExactCurvePickV2>|undefined {
+                  camera:THREE.Camera,ordinary:THREE.Object3D[],allow:boolean,radius:number):(PickResult<ExactCurvePickV2>&{point?:ExactCurveHitV2["point"]})|undefined {
     if(!Number.isFinite(radius)||radius<=0)return;
     const candidates=this.#curveWires.filter(({wire})=>objectVisible(wire));
     if(!candidates.length)return;
@@ -215,7 +220,8 @@ export class KernelReadDisplay {
 
       const resident=candidates.find(({wire})=>wire===hit.object);
       if(!resident||resident.locked||!view.curveCaches?.includes(resident.cache)||!this.#currentCurveView(view,readLease))return claim;
-      return {claimed:true,pick:this.#curveReceipt(view,resident)};
+      const {x,y,z}=hit.point;
+      return {claimed:true,pick:this.#curveReceipt(view,resident),point:Object.freeze({x,y,z})};
     } finally {ray.params.Line.threshold=prior;}
   }
 
@@ -440,7 +446,25 @@ export class KernelReadDisplay {
     return box.isEmpty()?null:box;
   }
 
+  setCornerPreview(view?:KernelReadProjectionV2,preview?:import("../app/exactCornerToolV2").ExactCornerPreviewV2) {
+    if(this.#cornerWire){
+      this.group.remove(this.#cornerWire);
+      this.#cornerWire.geometry.dispose();
+      this.#cornerWire=undefined;
+    }
+    if(!view||view!==this.#frameV2||preview?.lease.documentId!==view.documentId||preview.lease.revision!==view.revision)return;
+    const cache=preview.cache,geometry=new THREE.BufferGeometry().setAttribute("position",positions(cache.positions));
+    const wire=cache.representation==="line"?new THREE.LineSegments(geometry,this.#selectedCurveWire):
+      new THREE.Line(geometry,this.#selectedCurveWire);
+    const {x,y,z}=cache.placement.origin;
+    wire.position.set(x,y,z);
+    wire.name="exact-corner-preview";
+    this.group.add(wire);
+    this.#cornerWire=wire; // not in the resident hit or selection sets
+  }
+
   #clear() {
+    this.setCornerPreview();
     this.setExactSelectionV2(undefined);
     for(const resident of this.#residents)resident.dispose();
     this.#residents=[];

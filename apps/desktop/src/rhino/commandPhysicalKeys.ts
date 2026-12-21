@@ -7,6 +7,11 @@ export function isCommandImeKey({ key, isComposing, keyCode }: CommandKey): bool
   return key === "Process" || isComposing === true || keyCode === 229;
 }
 
+/** Leave real drafts, even whitespace, and text selections to the field. */
+export function isEmptyCommandDraft({value,selectionStart,selectionEnd}:Pick<HTMLInputElement,"value"|"selectionStart"|"selectionEnd">):boolean {
+  return value==="" && selectionStart===selectionEnd;
+}
+
 const punctuation: Record<string, [string, string]> = {
   Minus: ["-", "_"],
   Equal: ["=", "+"],

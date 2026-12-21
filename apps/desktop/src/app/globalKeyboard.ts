@@ -1,5 +1,5 @@
 import type { InteractiveSessionState } from "../types/blueprint";
-import { commandPhysicalText,isCommandImeKey } from "../rhino/commandPhysicalKeys";
+import { commandPhysicalText,isCommandImeKey,isEmptyCommandDraft } from "../rhino/commandPhysicalKeys";
 import { isSketchViewportTool,sketchKey } from "../viewport/sketchKeys";
 import type { InteractionProfile } from "../viewport/interactionProfile";
 import { isPlatformFunctionKey,resolveRhinoPlatformShortcut,type RhinoPlatformShortcut } from "./platformKeys";
@@ -248,7 +248,9 @@ export function bindGlobalKeyboard(
       return;
     }
 
-    if (inField || e.altKey || (rhino&&graphFocus)) return;
+    const commandDelete=(isDelete||isBackspace)&&!e.shiftKey&&target===active&&tag==="INPUT"&&
+      target?.classList.contains("command-bar__input")&&isEmptyCommandDraft(target as HTMLInputElement);
+    if ((inField&&!commandDelete) || e.altKey || (rhino&&graphFocus)) return;
     if(scopedModel&&!e.shiftKey&&(key==="Home"||key==="End")){
       claim("camera:"+key,()=>viewportCameraAction?.(key==="Home"?"undoView":"redoView"));
       return;
@@ -306,7 +308,7 @@ export function bindGlobalKeyboard(
       // A held key that dismissed the preview must not delete the sources
       // on auto-repeat. A fresh Delete still uses ordinary selection rules.
       const physical = isDelete ? "Delete" : "Backspace";
-      if (e.repeat && cancelledWallKey === physical) return;
+      if (e.repeat && (commandDelete || cancelledWallKey === physical)) return;
       cancelledWallKey = exactPreviewCancel(undefined, "MakeHole") ? physical : "";
       if (!cancelledWallKey) a.deleteSmart();
       return;

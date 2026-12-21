@@ -1,6 +1,6 @@
 import {describe,it,expect,vi} from "vitest";
 import type {GumballTransformDelta} from "../types/blueprint";
-import {createExactInteractionSelectionV2,exactDeleteTargetV2} from "./exactInteractionSelectionV2";
+import {createExactInteractionSelectionV2,exactDeleteTargetsV2} from "./exactInteractionSelectionV2";
 import {beginExactGumballV2} from "./exactGumballInteractionV2";
 import {resolveExactAppTargetV2} from "./exactAppSessionV2";
 import {bindKernelViewportV2} from "./kernelViewportV2";
@@ -29,13 +29,13 @@ describe("exact App selections",()=>{
     const picks=createExactInteractionSelectionV2(),render=vi.fn();
     picks.subscribe(render);
     picks.body(view,{intent:"body",pick});
-    expect(exactDeleteTargetV2(picks.get(),view,bound.owns,isStoredCurve)).toBe("box");
+    expect(exactDeleteTargetsV2(picks.get(),view,bound.owns,isStoredCurve)).toEqual(["box"]);
     picks.curve(view,curve);
     expect(picks.get().body).toBeUndefined();
-    expect(exactDeleteTargetV2(picks.get(),view,bound.owns,isStoredCurve)).toBe("line");
+    expect(exactDeleteTargetsV2(picks.get(),view,bound.owns,isStoredCurve)).toEqual(["line"]);
     picks.marquee(view,{bodies:[pick],curves:[curve,curve]},"replace");
     expect(picks.get().group).toEqual({bodies:[pick],curves:[curve]});
-    expect(exactDeleteTargetV2(picks.get(),view,bound.owns,isStoredCurve)).toBeUndefined();
+    expect(exactDeleteTargetsV2(picks.get(),view,bound.owns,isStoredCurve)).toEqual(["box","line"]);
     picks.clear();
     expect(picks.get()).toEqual({});
     expect(render).toHaveBeenCalledTimes(4);
@@ -57,21 +57,36 @@ describe("exact App selections",()=>{
     expect(bound.owns({...fromMarquee})).toBe(false);
     const picks=createExactInteractionSelectionV2();
     picks.marquee(view,{bodies:[fromMarquee],curves:[]},"replace");
-    expect(exactDeleteTargetV2(picks.get(),view,bound.owns,binding.ownsCurve)).toBe("box");
+    expect(exactDeleteTargetsV2(picks.get(),view,bound.owns,binding.ownsCurve)).toEqual(["box"]);
     expect(resolveExactAppTargetV2(binding,picks.get().body)?.targetSelection.targets).toEqual([{kind:"body",bodyId:"box"}]);
     expect(resolveExactAppTargetV2(binding,{pick:fromMarquee,intent:"subObject"})).toBeUndefined();
     expect(bound.prepare("OffsetFace","Distance=1","m",{intent:"subObject",picks:[fromMarquee]})).toEqual({kind:"rejected",reason:"foreignPick"});
   });
+  it("does not partially delete a marquee with a stale curve or a document-linked object",()=>{
+    const picks=createExactInteractionSelectionV2();
+    picks.marquee(view,{bodies:[pick],curves:[{...curve}]},"replace");
+    expect(exactDeleteTargetsV2(picks.get(),view,bound.owns,isStoredCurve)).toBeUndefined();
+    const color=[0,0,0,255] as const;
+    const imported:KernelReadProjectionV2={...view,documentGraph:{status:"ready",unitSystem:4,metresPerUnit:1,
+      sourceOmissions:[],materials:[],groups:[],definitions:[],instances:[],definitionViews:[],
+      layers:[{id:"layer",name:"Layer",parent:null,material:null,color,plot_color:color,plot_weight_mm:0,
+        visible:true,locked:false,expanded:false}],
+      objects:[{id:"object",entityId:"line",name:"Line",layer:"layer",owner:{kind:"model"},mode:"normal",
+        material:null,material_source:"layer"}],
+    }};
+    picks.marquee(imported,{bodies:[pick],curves:[curve]},"replace");
+    expect(exactDeleteTargetsV2(picks.get(),imported,bound.owns,isStoredCurve)).toBeUndefined();
+  });
   it("delete requires the whole selected object from this committed view",()=>{
     const picks=createExactInteractionSelectionV2();
     picks.body(view,{pick,intent:"subObject"});
-    expect(exactDeleteTargetV2(picks.get(),view,bound.owns,isStoredCurve)).toBeUndefined();
+    expect(exactDeleteTargetsV2(picks.get(),view,bound.owns,isStoredCurve)).toBeUndefined();
     picks.body(view,{pick:{...pick},intent:"body"});
-    expect(exactDeleteTargetV2(picks.get(),view,bound.owns,isStoredCurve)).toBeUndefined();
+    expect(exactDeleteTargetsV2(picks.get(),view,bound.owns,isStoredCurve)).toBeUndefined();
     picks.curve(view,curve);
-    expect(exactDeleteTargetV2(picks.get(),{...view},bound.owns,isStoredCurve)).toBeUndefined();
+    expect(exactDeleteTargetsV2(picks.get(),{...view},bound.owns,isStoredCurve)).toBeUndefined();
     picks.curve(view,{...curve,entityId:""});
-    expect(exactDeleteTargetV2(picks.get(),view,bound.owns,isStoredCurve)).toBeUndefined();
+    expect(exactDeleteTargetsV2(picks.get(),view,bound.owns,isStoredCurve)).toBeUndefined();
   });
 });
 
