@@ -1,0 +1,499 @@
+//! Real native IFC read/write, strict bundle reconciliation and opt-in MCP.
+use serde_json::{json, Value};
+use std::{
+    fs,
+    io::Write,
+    path::PathBuf,
+    process::{Command, Output, Stdio},
+};
+use tomo_geom::{Plane, Vec3};
+use tomo_nurbs::brep::v2::{
+    command::{EntityIdV2, KernelCommandV2},
+    primitives::create_box,
+    session::KernelSessionV2,
+    BodyId, RigidPlacement,
+};
+
+struct Scratch(PathBuf);
+impl Scratch {
+    fn new() -> Self {
+        let path = std::env::temp_dir().join(format!("tomo-ifc-import-{}", uuid::Uuid::new_v4()));
+        fs::create_dir(&path).unwrap();
+        Self(path)
+    }
+    fn run(&self, args: &[&str]) -> Output {
+        Command::new(env!("CARGO_BIN_EXE_tomo3d"))
+            .args(args)
+            .current_dir(&self.0)
+            .output()
+            .unwrap()
+    }
+    fn write(&self, name: &str, bytes: impl AsRef<[u8]>) {
+        fs::write(self.0.join(name), bytes).unwrap()
+    }
+    fn read(&self, name: &str) -> Vec<u8> {
+        fs::read(self.0.join(name)).unwrap()
+    }
+    fn absent(&self, name: &str) {
+        assert!(!self.0.join(name).exists())
+    }
+    fn mcp(&self, profile: &str, frames: &[Value]) -> Vec<Value> {
+        let mut child = Command::new(env!("CARGO_BIN_EXE_tomo3d"))
+            .args(["mcp", "--profile", profile])
+            .current_dir(&self.0)
+            .stdin(Stdio::piped())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::piped())
+            .spawn()
+            .unwrap();
+        let mut stdin = child.stdin.take().unwrap();
+        for frame in frames {
+            writeln!(stdin, "{frame}").unwrap()
+        }
+        drop(stdin);
+        let output = child.wait_with_output().unwrap();
+        assert!(output.status.success(), "{:?}", output);
+        String::from_utf8(output.stdout)
+            .unwrap()
+            .lines()
+            .map(|line| serde_json::from_str(line).unwrap())
+            .collect()
+    }
+}
+impl Drop for Scratch {
+    fn drop(&mut self) {
+        let _ = fs::remove_dir_all(&self.0);
+    }
+}
+fn uuid(n: u64) -> String {
+    format!("00000000-0000-4000-8000-{n:012x}")
+}
+fn frame(z: f64) -> Value {
+    json!({"origin":{"x":0.,"y":0.,"z":z},"x_axis":{"x":1.,"y":0.,"z":0.},"y_axis":{"x":0.,"y":1.,"z":0.},"normal":{"x":0.,"y":0.,"z":1.}})
+}
+fn actual_source(d: &Scratch) -> (String, String) {
+    let p = RigidPlacement::try_from(Plane {
+        origin: Vec3::new(10., 20., 4.25),
+        x_axis: Vec3::unit_y(),
+        y_axis: -Vec3::unit_x(),
+        normal: Vec3::unit_z(),
+    })
+    .unwrap();
+    let body = create_box(BodyId("authored".into()), p, 4., 2., 0.25).unwrap();
+    let model: tomo_cad::ifc4::Ifc4Model=serde_json::from_value(json!({
+      "project":{"id":"project","uuid":uuid(1),"name":"Project"},
+      "spatial":[
+       {"id":"site","uuid":uuid(2),"name":"Site","parent_id":"project","aggregation_uuid":uuid(3),"kind":"site","world_frame":frame(0.)},
+       {"id":"building","uuid":uuid(4),"name":"Building","parent_id":"site","aggregation_uuid":uuid(5),"kind":"building","world_frame":frame(0.)},
+       {"id":"level1","uuid":uuid(6),"name":"Level 1","parent_id":"building","aggregation_uuid":uuid(7),"kind":"storey","world_frame":frame(4.)}
+      ],"materials":[{"id":"material","name":"Concrete"}],"occurrences":[{
+          "body_id":"authored","uuid":uuid(8),"name":"Explicit stock","storey_id":"level1","containment_uuid":uuid(9),
+          "class":"slab","material":{"material_id":"material","relation_uuid":uuid(10)},
+          "quantity":{"set_uuid":uuid(11),"relation_uuid":uuid(12),"volume":true,"surface_area":true},
+          "layer":{"id":"slabs","name":"Architecture-Slabs","identifier":"A-SLAB"}
+      }]
+    })).unwrap();
+    let source = tomo_cad::ifc4::write_ifc4(&model, &[&body]).unwrap().text;
+    let guid = tomo_cad::ifc4::ifc_guid(&uuid(8)).unwrap();
+    d.write("source.ifc", &source);
+    (source, guid)
+}
+fn ok(output: Output) -> Value {
+    assert!(
+        output.status.success(),
+        "{}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+    serde_json::from_slice(&output.stdout).unwrap()
+}
+fn refused(output: Output) {
+    assert!(!output.status.success(), "unexpected acceptance");
+    assert!(output.stdout.is_empty());
+    assert_eq!(
+        serde_json::from_slice::<Value>(&output.stderr).unwrap()["ok"],
+        false
+    )
+}
+#[test]
+fn actual_ifc_import_bundle_reconcile_extract_and_undo_redo() {
+    let d = Scratch::new();
+    let (source, guid) = actual_source(&d);
+    let reply = ok(d.run(&["ifc", "import", "source.ifc", "--out", "bundle.json"]));
+    let bytes = d.read("bundle.json");
+    let b: Value = serde_json::from_slice(&bytes).unwrap();
+    let id = format!("ifc4:{guid}");
+    assert_eq!(
+        reply["source_products"],
+        json!([{"global_id":guid,"body_id":id}])
+    );
+    assert_eq!(b["source_spf"], source);
+    assert_eq!(b["source_products"], reply["source_products"]);
+    assert_eq!(b["model"]["occurrences"][0]["body_id"], id);
+    assert_eq!(b["model"]["occurrences"][0]["class"], "slab");
+    assert_eq!(
+        b["model"]["occurrences"][0]["layer"]["identifier"],
+        "A-SLAB"
+    );
+    assert_eq!(b["model"]["materials"][0]["name"], "Concrete");
+    assert_eq!(b["revision"], 1);
+    let q = &b["quantities"][0];
+    assert_eq!(q["body_id"], id);
+    assert_eq!(q["source_volume_m3"], 2.0);
+    assert_eq!(q["native_volume_m3"], 2.0);
+    assert_eq!(q["source_surface_area_m2"], 19.0);
+    assert_eq!(q["native_surface_area_m2"], 19.0);
+    assert_eq!(q["method"], "exact_binary64");
+    refused(d.run(&["ifc", "import", "source.ifc", "--out", "bundle.json"]));
+    assert_eq!(d.read("bundle.json"), bytes);
+    let reexport = ok(d.run(&["ifc", "re-export", "bundle.json", "--out", "re-export.ifc"]));
+    assert_eq!(reexport["cold_reimport_verified"], true);
+    ok(d.run(&["ifc", "import", "re-export.ifc", "--out", "reimport.json"]));
+    let reparsed: Value = serde_json::from_slice(&d.read("reimport.json")).unwrap();
+    assert_eq!(reparsed["source_products"], b["source_products"]);
+    assert_eq!(reparsed["quantities"], b["quantities"]);
+    refused(d.run(&["ifc", "re-export", "bundle.json", "--out", "re-export.ifc"]));
+    // A bundled semantic document is deliberately not a bare native checkpoint.
+    // Extraction must be an explicit separate action.
+    refused(d.run(&[
+        "kernel",
+        "step",
+        "bundle.json",
+        "--body-id",
+        &id,
+        "--out",
+        "bundle.step",
+    ]));
+    d.absent("bundle.step");
+    ok(d.run(&["ifc", "checkpoint", "bundle.json", "--out", "native.json"]));
+    let checkpoint = b["checkpoint"].as_str().unwrap();
+    assert_eq!(d.read("native.json"), checkpoint.as_bytes());
+    let mut cold = KernelSessionV2::import_checkpoint_json("independent-cold", checkpoint).unwrap();
+    let key = EntityIdV2(id.clone());
+    let body = cold.body(&key).unwrap().clone();
+    assert_eq!(
+        (body.vertices.len(), body.edges.len(), body.faces.len()),
+        (8, 12, 6)
+    );
+    assert_eq!(body.placement.frame().origin, Vec3::new(10., 20., 4.25));
+    cold.execute(KernelCommandV2::Undo {}).unwrap();
+    assert!(cold.body(&key).is_err());
+    cold.execute(KernelCommandV2::Redo {}).unwrap();
+    assert_eq!(cold.body(&key).unwrap(), &body);
+    let step = ok(d.run(&[
+        "kernel",
+        "step",
+        "native.json",
+        "--body-id",
+        &id,
+        "--out",
+        "actual.step",
+    ]));
+    assert!(!step.is_null());
+    assert!(d.read("actual.step").starts_with(b"ISO-10303-21"));
+    refused(d.run(&["ifc", "checkpoint", "bundle.json", "--out", "native.json"]));
+    assert_eq!(d.read("source.ifc"), source.as_bytes());
+    assert_eq!(d.read("bundle.json"), bytes);
+}
+#[test]
+fn malformed_unsupported_and_tampered_bundle_never_publish() {
+    let d = Scratch::new();
+    let (source, _) = actual_source(&d);
+    ok(d.run(&["ifc", "import", "source.ifc", "--out", "bundle.json"]));
+    let original: Value = serde_json::from_slice(&d.read("bundle.json")).unwrap();
+    for (i, patch) in [
+        ("model", json!({"invented":true})),
+        ("checkpoint", json!("{}")),
+        ("source_products", json!([])),
+        ("quantities", json!([])),
+        ("revision", json!(3)),
+        ("source_spf", json!("ISO-10303-21;")),
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        let mut edited = original.clone();
+        edited[patch.0] = patch.1;
+        let name = format!("tampered-{i}.json");
+        d.write(&name, edited.to_string());
+        refused(d.run(&["ifc", "checkpoint", &name, "--out", "bad.json"]));
+        refused(d.run(&["ifc", "re-export", &name, "--out", "bad.ifc"]));
+        d.absent("bad.ifc");
+        d.absent("bad.json");
+    }
+    let duplicate = format!(
+        "{{\"schema\":\"duplicate\",{}",
+        original.to_string().strip_prefix('{').unwrap()
+    );
+    d.write("duplicate.json", duplicate);
+    refused(d.run(&["ifc", "checkpoint", "duplicate.json", "--out", "bad.json"]));
+    d.absent("bad.json");
+    d.write("invalid.ifc", b"not IFC");
+    d.write("non-utf8.ifc", [0xff, 0xfe]);
+    d.write("large.ifc", vec![b' '; 1024 * 1024 + 1]);
+    for name in ["invalid.ifc", "non-utf8.ifc", "large.ifc"] {
+        refused(d.run(&["ifc", "import", name, "--out", "bad.json"]));
+        d.absent("bad.json")
+    }
+    refused(d.run(&["ifc", "import", "source.ifc", "--out", "source.ifc"]));
+    refused(d.run(&[
+        "ifc",
+        "import",
+        "source.ifc",
+        "--out",
+        "missing/bundle.json",
+    ]));
+    #[cfg(unix)]
+    {
+        std::os::unix::fs::symlink(d.0.join("never-created.json"), d.0.join("dangling.json"))
+            .unwrap();
+        refused(d.run(&["ifc", "import", "source.ifc", "--out", "dangling.json"]));
+        assert!(fs::symlink_metadata(d.0.join("dangling.json"))
+            .unwrap()
+            .file_type()
+            .is_symlink());
+        d.absent("never-created.json");
+    }
+    assert_eq!(d.read("source.ifc"), source.as_bytes());
+}
+fn init() -> Vec<Value> {
+    vec![
+        json!({"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2025-06-18","capabilities":{},"clientInfo":{"name":"test","version":"1"}}}),
+        json!({"jsonrpc":"2.0","method":"notifications/initialized"}),
+        json!({"jsonrpc":"2.0","id":2,"method":"tools/list"}),
+    ]
+}
+fn call(id: u32, arguments: Value) -> Value {
+    json!({"jsonrpc":"2.0","id":id,"method":"tools/call","params":{"name":"tomo3d_ifc_import","arguments":arguments}})
+}
+#[test]
+fn exact_ifc_mcp_actual_inline_bundle_no_paths_and_old_profile_unchanged() {
+    let d = Scratch::new();
+    let (source, _) = actual_source(&d);
+    ok(d.run(&["ifc", "import", "source.ifc", "--out", "bundle.json"]));
+    let old: Value = serde_json::from_slice(&d.read("bundle.json")).unwrap();
+    let mut requests = init();
+    requests.push(call(
+        3,
+        json!({"schema":"tomo.ifc-import-request/1","spf":source}),
+    ));
+    requests.push(call(
+        4,
+        json!({"schema":"tomo.ifc-import-request/1","spf":"invalid"}),
+    ));
+    requests.push(call(
+        5,
+        json!({"schema":"tomo.ifc-import-request/1","spf":"invalid","out":"forbidden.json"}),
+    ));
+    let result = d.mcp("exact-ifc", &requests);
+    assert_eq!(result.len(), 5);
+    assert_eq!(result[1]["result"]["tools"][0]["name"], "tomo3d_ifc_import");
+    assert_eq!(result[2]["result"]["isError"], false, "{}", result[2]);
+    assert_eq!(result[2]["result"]["structuredContent"]["bundle"], old);
+    assert_eq!(result[3]["result"]["isError"], true);
+    assert!(result[3]["result"]["structuredContent"]
+        .get("bundle")
+        .is_none());
+    assert_eq!(result[4]["error"]["code"], -32602);
+    d.absent("forbidden.json");
+    let mut legacy = init();
+    legacy.push(call(
+        3,
+        json!({"schema":"tomo.ifc-import-request/1","spf":"invalid"}),
+    ));
+    let result = d.mcp("exact-cad", &legacy);
+    assert_eq!(result[1]["result"]["tools"].as_array().unwrap().len(), 1);
+    assert_eq!(result[1]["result"]["tools"][0]["name"], "tomo3d_cad_batch");
+    assert_eq!(result[2]["error"]["code"], -32602);
+}
+
+#[test]
+fn explicit_advanced_export_is_opt_in_and_preserves_existing_source() {
+    use tomo_nurbs::brep::v2::section_sweep::create_section_sweep;
+    let d = Scratch::new();
+    actual_source(&d);
+    ok(d.run(&["ifc", "import", "source.ifc", "--out", "bundle.json"]));
+    let bundle: Value = serde_json::from_slice(&d.read("bundle.json")).unwrap();
+    let mut model = bundle["model"].clone();
+    model["occurrences"][0]["body_id"] = json!("section");
+    model["occurrences"][0]["quantity"] = Value::Null;
+    let profile = [
+        Vec3::new(-2., -2., 0.),
+        Vec3::new(2., -2., 0.),
+        Vec3::new(2., 2., 0.),
+        Vec3::new(-2., 2., 0.),
+    ];
+    let body = create_section_sweep(
+        BodyId("section".into()),
+        RigidPlacement::try_from(Plane::xy()).unwrap(),
+        &profile,
+        16.,
+        1.,
+        1e-9,
+    )
+    .unwrap();
+    let mut session = KernelSessionV2::new("advanced-cli-source").unwrap();
+    session.import_bodies_atomic_at(0, vec![body]).unwrap();
+    let checkpoint = session.export_checkpoint_json().unwrap();
+    d.write("section.json", &checkpoint);
+    let mapping=json!({"schema":"tomo.ifc-exact-mapping/1","expected_revision":1,"body_id":"section","mapping":model}).to_string();
+    d.write("mapping.json", &mapping);
+    let base = [
+        "kernel",
+        "ifc-export",
+        "section.json",
+        "--body-id",
+        "section",
+        "--mapping",
+        "mapping.json",
+        "--out",
+        "section.ifc",
+    ];
+    refused(d.run(&base));
+    d.absent("section.ifc");
+    let mut flags = base.to_vec();
+    flags.extend(["--advanced-brep", "--cardinal-facets"]);
+    refused(d.run(&flags));
+    d.absent("section.ifc");
+    let mut flags = base.to_vec();
+    flags.push("--advanced-brep");
+    let receipt = ok(d.run(&flags));
+    assert_eq!(receipt["geometry_profile"], "advanced_brep");
+    assert_eq!(receipt["geometry_kind"], "advanced_brep");
+    let out = String::from_utf8(d.read("section.ifc")).unwrap();
+    assert!(out.contains("IFCADVANCEDBREP("));
+    assert_eq!(
+        out.matches("=IFCRATIONALBSPLINESURFACEWITHKNOTS(").count(),
+        4
+    );
+    assert_eq!(out.matches("=IFCRATIONALBSPLINECURVEWITHKNOTS(").count(), 4);
+    refused(d.run(&flags));
+    assert_eq!(d.read("section.ifc"), out.as_bytes());
+    // The bounded inverse retains the true rational surfaces, not a mesh.
+    ok(d.run(&[
+        "ifc",
+        "import",
+        "section.ifc",
+        "--out",
+        "advanced-import.json",
+    ]));
+    let imported: Value = serde_json::from_slice(&d.read("advanced-import.json")).unwrap();
+    let imported_session = KernelSessionV2::import_checkpoint_json(
+        "advanced-cold",
+        imported["checkpoint"].as_str().unwrap(),
+    )
+    .unwrap();
+    let source_id = imported["source_products"][0]["body_id"].as_str().unwrap();
+    let actual = imported_session
+        .body(&EntityIdV2(source_id.into()))
+        .unwrap();
+    assert_eq!(
+        actual
+            .faces
+            .iter()
+            .filter(|f| matches!(
+                f.surface,
+                tomo_nurbs::brep::v2::Surface3D::NurbsSurface { .. }
+            ))
+            .count(),
+        4
+    );
+    assert_eq!(d.read("section.json"), checkpoint.as_bytes());
+    assert_eq!(d.read("mapping.json"), mapping.as_bytes());
+}
+
+#[test]
+fn actual_gross_wall_void_and_analytic_circle_reexport_without_double_cut() {
+    use tomo_cad::ifc4::{write_ifc4_with_openings, Ifc4Model, Ifc4Opening, Ifc4OpeningType};
+    use tomo_nurbs::brep::v2::{measure::measure, primitives::create_cylinder};
+    let d = Scratch::new();
+    actual_source(&d);
+    ok(d.run(&["ifc", "import", "source.ifc", "--out", "base.json"]));
+    let parsed: Value = serde_json::from_slice(&d.read("base.json")).unwrap();
+    let mut model: Ifc4Model = serde_json::from_value(parsed["model"].clone()).unwrap();
+    model.occurrences[0].body_id = BodyId("host".into());
+    model.occurrences[0].class = tomo_cad::ifc4::Ifc4ElementClass::Wall;
+    let mut circular = model.occurrences[0].clone();
+    circular.body_id = BodyId("circle".into());
+    circular.uuid = uuid(20);
+    circular.containment_uuid = uuid(21);
+    circular.class = tomo_cad::ifc4::Ifc4ElementClass::Roof;
+    circular.material = None;
+    circular.layer = None;
+    if let Some(q) = &mut circular.quantity {
+        q.set_uuid = uuid(22);
+        q.relation_uuid = uuid(23);
+    }
+    model.occurrences.push(circular);
+    let placement = |x, y, z| {
+        RigidPlacement::try_from(Plane {
+            origin: Vec3::new(x, y, z),
+            ..Plane::xy()
+        })
+        .unwrap()
+    };
+    let gross = create_box(
+        BodyId("host".into()),
+        placement(0., 5., 4.25),
+        8.,
+        0.25,
+        3.75,
+    )
+    .unwrap();
+    let cutter = create_box(
+        BodyId("cutter".into()),
+        placement(1., 4., 4.25),
+        1.5,
+        2.,
+        2.,
+    )
+    .unwrap();
+    let cylinder =
+        create_cylinder(BodyId("circle".into()), placement(3., 4., 4.25), 1., 2.).unwrap();
+    let opening = Ifc4Opening {
+        host_body_id: gross.id.clone(),
+        predefined_type: Ifc4OpeningType::Opening,
+        uuid: uuid(24),
+        name: "Doorway".into(),
+        relation_uuid: uuid(25),
+        body: &cutter,
+    };
+    let source = write_ifc4_with_openings(&model, &[&gross, &cylinder], &[opening])
+        .unwrap()
+        .text;
+    d.write("both.ifc", &source);
+    ok(d.run(&["ifc", "import", "both.ifc", "--out", "both.json"]));
+    let a: Value = serde_json::from_slice(&d.read("both.json")).unwrap();
+    assert_eq!(a["body_count"], 2);
+    assert_eq!(a["openings"].as_array().unwrap().len(), 1);
+    assert_eq!(a["openings"][0]["gross_volume_m3"], 7.5);
+    assert_eq!(a["openings"][0]["removed_volume_m3"], 0.75);
+    assert_eq!(a["openings"][0]["net_volume_m3"], 6.75);
+    let host_id = a["openings"][0]["host_body_id"].as_str().unwrap();
+    let cutter_id = a["openings"][0]["opening_body_id"].as_str().unwrap();
+    let cold =
+        KernelSessionV2::import_checkpoint_json("void-read", a["checkpoint"].as_str().unwrap())
+            .unwrap();
+    let host = cold.body(&EntityIdV2(host_id.into())).unwrap();
+    assert_eq!(measure(host).unwrap().volume, 6.75);
+    assert!(cold.body(&EntityIdV2(cutter_id.into())).is_err());
+    let r = ok(d.run(&["ifc", "re-export", "both.json", "--out", "both-new.ifc"]));
+    assert_eq!(r["geometry_profile"], "gross_host_and_void");
+    let raw = String::from_utf8(d.read("both-new.ifc")).unwrap();
+    assert_eq!(raw.matches("=IFCRELVOIDSELEMENT(").count(), 1);
+    assert_eq!(raw.matches("=IFCOPENINGELEMENT(").count(), 1);
+    assert!(raw.contains("IFCCIRCLEPROFILEDEF("));
+    ok(d.run(&["ifc", "import", "both-new.ifc", "--out", "both-new.json"]));
+    let b: Value = serde_json::from_slice(&d.read("both-new.json")).unwrap();
+    assert_eq!(b["source_products"], a["source_products"]);
+    assert_eq!(
+        b["openings"][0]["host_body_id"],
+        a["openings"][0]["host_body_id"]
+    );
+    assert_eq!(
+        b["openings"][0]["relation_uuid"],
+        a["openings"][0]["relation_uuid"]
+    );
+    assert_eq!(b["openings"][0]["net_volume_m3"], 6.75);
+    assert_eq!(b["body_count"], 2);
+    assert_eq!(d.read("both.ifc"), source.as_bytes());
+}

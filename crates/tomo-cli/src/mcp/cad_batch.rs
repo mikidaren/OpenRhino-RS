@@ -541,6 +541,7 @@ enum State {
 struct Server {
     state: State,
     limits: Limits,
+    ifc_profile: bool,
 }
 
 fn only(fields: &Map<String, Value>, allowed: &[&str]) -> bool {
@@ -629,7 +630,7 @@ impl Server {
                     json!({
                         "protocolVersion": PROTOCOL,
                         "capabilities":{"tools":{"listChanged":false}},
-                        "serverInfo":{"name":"tomo3d-exact-cad","version":env!("CARGO_PKG_VERSION")}
+                        "serverInfo":{"name":if self.ifc_profile {"tomo3d-exact-ifc"} else {"tomo3d-exact-cad"},"version":env!("CARGO_PKG_VERSION")}
                     }),
                 ))
             }
@@ -639,12 +640,22 @@ impl Server {
                 Some(protocol_error(id, -32002, "server not initialized"))
             }
             "tools/list" if params.is_empty() => {
-                Some(protocol_result(id, json!({"tools":[tool_descriptor()]})))
+                Some(protocol_result(id, json!({"tools":[if self.ifc_profile { crate::ifc_import_cli::mcp_descriptor() } else {tool_descriptor()}]})))
             }
             "tools/list" => Some(invalid_params()),
             "tools/call" => {
                 if !only(params, &["name", "arguments"]) {
                     return Some(invalid_params());
+                }
+                if self.ifc_profile {
+                    if params.get("name").and_then(Value::as_str) != Some(crate::ifc_import_cli::MCP_TOOL) {
+                        return Some(protocol_error(id, -32602, "unknown tool"));
+                    }
+                    let Some(arguments)=params.get("arguments") else { return Some(invalid_params()); };
+                    return Some(match crate::ifc_import_cli::mcp_import(arguments) {
+                        Ok(value) => { let failed=value["status"]!="ok"; tool_response(id,value,failed) },
+                        Err(_) => invalid_params(),
+                    });
                 }
                 if params.get("name").and_then(Value::as_str) != Some(TOOL) {
                     return Some(protocol_error(id, -32602, "unknown tool"));
@@ -720,6 +731,10 @@ impl Write for BoundedOutput {
 }
 
 fn encode_response(response: &Value, cap: usize) -> Result<Vec<u8>, String> {
+    encode_profile_response(response,cap,false)
+}
+
+fn encode_profile_response(response: &Value, cap: usize, ifc_profile: bool) -> Result<Vec<u8>, String> {
     let mut out = BoundedOutput {
         bytes: Vec::new(),
         cap: cap.saturating_sub(1),
@@ -732,20 +747,28 @@ fn encode_response(response: &Value, cap: usize) -> Result<Vec<u8>, String> {
             code: "response_budget",
         };
         out.bytes.clear();
-        serde_json::to_writer(&mut out, &tool_response(id, fail.value(), true))
+        let failure = if ifc_profile {
+            json!({"schema":"tomo.ifc-import/1","status":"error","error":"response_budget"})
+        } else { fail.value() };
+        serde_json::to_writer(&mut out, &tool_response(id, failure, true))
             .map_err(|_| "CAD MCP cannot encode budget error within response budget".to_string())?;
     }
     Ok(out.bytes)
 }
 
-fn serve_with_limits(
+fn serve_with_limits(reader: impl BufRead, writer: impl Write, limits: Limits) -> Result<usize, String> {
+    serve_profile(reader, writer, limits, false)
+}
+fn serve_profile(
     mut reader: impl BufRead,
     mut writer: impl Write,
     limits: Limits,
+    ifc_profile: bool,
 ) -> Result<usize, String> {
     let mut server = Server {
         state: State::New,
         limits,
+        ifc_profile,
     };
     let mut count = 0usize;
     loop {
@@ -767,7 +790,8 @@ fn serve_with_limits(
             .checked_add(1)
             .ok_or_else(|| "CAD MCP frame count exhausted".to_string())?;
         if let Some(response) = response {
-            let mut bytes = encode_response(&response, limits.reply_bytes)?;
+            let mut bytes = if ifc_profile { encode_profile_response(&response,limits.reply_bytes,true)? }
+                else { encode_response(&response, limits.reply_bytes)? };
             bytes.push(b'\n');
             writer
                 .write_all(&bytes)
@@ -787,6 +811,10 @@ pub(crate) fn serve(reader: impl BufRead, writer: impl Write) -> Result<usize, S
 
 pub(crate) fn serve_stdio() -> Result<usize, String> {
     serve(io::stdin().lock(), io::stdout().lock())
+}
+
+pub(crate) fn serve_ifc_stdio() -> Result<usize, String> {
+    serve_profile(io::stdin().lock(), io::stdout().lock(), LIMITS, true)
 }
 
 #[cfg(test)]
