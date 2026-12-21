@@ -2,7 +2,8 @@ import {expect,it} from "vitest";
 import {OrthographicCamera,PerspectiveCamera,Vector3} from "three";
 import {OrbitControls} from "three/examples/jsm/controls/OrbitControls.js";
 import type {PaneState} from "./cameraController";
-import {createViewportCameraHistory,zoomCameraWindow} from "./viewportCameraActions";
+import {applyRhinoCameraKey} from "./rhinoCameraKeys";
+import {createViewportCameraHistory,installViewportCameraActions,zoomCameraWindow} from "./viewportCameraActions";
 
 const rectangle={left:100,top:50,width:800,height:600};
 function fixture(preset:PaneState["preset"]="front"):PaneState{
@@ -64,4 +65,138 @@ it("rejects empty/tiny crop windows without touching the live camera",()=>{
   const p=fixture("perspective"),before=pose(p);
   expect(zoomCameraWindow(p,rectangle,{x:420,y:240},{x:421,y:500})).toBe(false);
   expect(pose(p)).toEqual(before);
+});
+
+it("uses screen-relative arrow movement and only orbits an unmodified perspective view",()=>{
+  const p=fixture("perspective"), front=fixture(), before=pose(p), orthoBefore=pose(front);
+  const orbit=p.camera.position.distanceTo(p.controls.target);
+  expect(applyRhinoCameraKey(p,"rotateUp")).toMatchObject({changed:true});
+  expect(p.camera.position.y).toBeGreaterThan(0);
+  expect(p.camera.position.distanceTo(p.controls.target)).toBeCloseTo(orbit,8);
+  expect(p.controls.target.toArray()).toEqual(before.target);
+
+  const facing=p.camera.getWorldDirection(new Vector3()), oldTarget=p.controls.target.clone(),oldPosition=p.camera.position.clone();
+  expect(applyRhinoCameraKey(p,"panLeft")).toMatchObject({changed:true});
+  near(p.camera.getWorldDirection(new Vector3()).toArray(),facing.toArray());
+  near(p.controls.target.clone().sub(oldTarget).toArray(),p.camera.position.clone().sub(oldPosition).toArray());
+  expect(p.controls.target.x).toBeLessThan(0);
+
+  expect(applyRhinoCameraKey(front,"rotateLeft")).toMatchObject({changed:true});
+  near(pose(front).rotation,orthoBefore.rotation);
+  expect(front.controls.target.x).toBeLessThan(0);
+});
+
+it("separates center zoom, perspective forward pan and lens length and preserves clipping",()=>{
+  const pane=fixture("perspective"),p=pane.camera as PerspectiveCamera, initial=pose(pane);
+  const distance=p.position.distanceTo(pane.controls.target),nearClip=p.near,farClip=p.far;
+  const zoom=applyRhinoCameraKey(pane,"zoomIn");
+  expect(zoom?.changed).toBe(true);
+  expect(p.position.distanceTo(pane.controls.target)).toBeLessThan(distance);
+  expect(pane.controls.target.toArray()).toEqual(initial.target);
+  const afterZoom=pose(pane);
+  const afterZoomDistance=p.position.distanceTo(pane.controls.target);
+  const forward=applyRhinoCameraKey(pane,"dollyIn");
+  expect(forward?.changed).toBe(true);
+  expect(p.position.z).toBeLessThan(afterZoom.position[2]);
+  expect(pane.controls.target.z).toBeLessThan(afterZoom.target[2]);
+  expect(p.position.distanceTo(pane.controls.target)).toBeCloseTo(afterZoomDistance,8);
+  const afterDolly=pose(pane), lens=p.getFocalLength();
+  expect(applyRhinoCameraKey(pane,"lensIn")?.focalLengthMm).toBeGreaterThan(lens);
+  expect(p.fov).toBeLessThan(initial.fov!);
+  near(p.position.toArray(),afterDolly.position);near(pane.controls.target.toArray(),afterDolly.target);
+  expect([p.near,p.far]).toEqual([nearClip,farClip]);
+
+  const parallel=fixture(), before=pose(parallel);
+  expect(applyRhinoCameraKey(parallel,"dollyIn")).toBeUndefined();
+  expect(applyRhinoCameraKey(parallel,"lensOut")).toBeUndefined();
+  expect(pose(parallel)).toEqual(before);
+  expect(applyRhinoCameraKey(parallel,"zoomIn")?.changed).toBe(true);
+  expect(parallel.camera.zoom).toBeGreaterThan(before.zoom);
+  expect(pose(parallel).position).toEqual(before.position);
+});
+
+it("tilts the view left six degrees counter-clockwise and preserves the eye-target axis",()=>{
+  const p=fixture("perspective"),initial=pose(p), screenRight=new Vector3(1,0,0);
+  const originalProjection=screenRight.clone().project(p.camera);
+  expect(applyRhinoCameraKey(p,"tiltLeft")?.changed).toBe(true);
+  const tilted=screenRight.clone().project(p.camera);
+  expect(Math.atan2(tilted.y,tilted.x*(p.camera as PerspectiveCamera).aspect)).toBeCloseTo(Math.PI/30,8);
+  expect(originalProjection.y).toBeCloseTo(0,8);
+  near(pose(p).position,initial.position);near(pose(p).target,initial.target);
+  p.controls.update();
+  expect(screenRight.clone().project(p.camera).y).toBeGreaterThan(0);
+  expect(applyRhinoCameraKey(p,"tiltRight")?.changed).toBe(true);
+  near(pose(p).rotation,initial.rotation);
+});
+
+it("journals only in the active pane, cycles in view order, forces preset maximize and delegates extents",()=>{
+  const top=fixture("top"), perspective=fixture("perspective"), front=fixture("front"), right=fixture("right");
+  const panes={top,perspective,front,right}, states=[top,perspective,front,right].map(pose);
+  let active=top,quad=true,busy=false;
+  const activations:[string,boolean|undefined][]=[],maximized:[string,boolean|undefined][]=[],fit:boolean[]=[];
+  const wrap=Object.assign(new EventTarget(),{ownerDocument:{defaultView:null}}) as unknown as HTMLElement;
+  const h=createViewportCameraHistory();
+  const owner=installViewportCameraActions({wrap,history:h,canvas:()=>undefined,paneAt:()=>active,active:()=>active,rect:()=>rectangle,
+    quad:()=>quad,busy:()=>busy,maximize:(preset,force)=>{maximized.push([preset,force]);},activate:(preset,switchSingle)=>{
+      activations.push([preset,switchSingle]); active=panes[preset as keyof typeof panes];
+    },invalidate:()=>{},fitExtents:all=>{fit.push(all);return true;}});
+  expect(owner.run("nextPane")).toBe(true);expect(owner.run("nextPane")).toBe(true);expect(owner.run("previousPane")).toBe(true);
+  expect(activations).toEqual([["perspective",false],["front",false],["perspective",false]]);
+  expect(owner.run("rotateRight")).toBe(true);expect(pose(perspective)).not.toEqual(states[1]);
+  expect([top,front,right].map(pose)).toEqual([states[0],states[2],states[3]]);
+  expect(owner.run("undoView")).toBe(true);near(pose(perspective).position,states[1]!.position);
+  expect(owner.run("redoView")).toBe(true);expect(pose(perspective)).not.toEqual(states[1]);
+  expect(owner.run("zoomAllExtents")).toBe(true);expect(owner.run("zoomExtents")).toBe(true);
+  expect(fit).toEqual([true,false]);
+  expect(owner.run("maximizeTop")).toBe(true);expect(owner.run("maximize")).toBe(true);
+  expect(maximized).toEqual([["top",true],["perspective",undefined]]);
+  quad=false;expect(owner.run("nextPane")).toBe(true);expect(activations[activations.length-1]).toEqual(["front",true]);
+  busy=true;expect(owner.run("rotateLeft")).toBe(false);
+  owner.dispose();
+});
+
+it("owns advanced right drags by pointer, records one undo and rolls back on cancellation",()=>{
+  const pane=fixture("perspective"),before=pose(pane);
+  const win=new EventTarget();
+  const wrap=Object.assign(new EventTarget(),{ownerDocument:{defaultView:win},
+    getBoundingClientRect:()=>({left:0,top:0})}) as unknown as HTMLElement;
+  let capture:number|null=null,invalidations=0,profile:"rhino"|"sketchup"="rhino";
+  const focal:(number|null)[]=[];
+  const canvas={setPointerCapture(id:number){capture=id;},releasePointerCapture(){capture=null;},
+    focus(){}} as unknown as HTMLCanvasElement;
+  const rectangle={left:0,top:0,width:800,height:600};
+  const actions=installViewportCameraActions({wrap,canvas:()=>canvas,active:()=>pane,paneAt:()=>pane,rect:()=>rectangle,
+    quad:()=>false,maximize:()=>{},activate:()=>{},history:createViewportCameraHistory(),busy:()=>false,
+    profile:()=>profile,invalidate:()=>{invalidations++;},focalLength:mm=>focal.push(mm)});
+  const event=(type:string,fields:Record<string,unknown>={})=>{
+    const ev=Object.assign(new Event(type,{cancelable:true}),{
+      pointerId:42,pointerType:"mouse",isPrimary:true,button:2,buttons:2,ctrlKey:true,shiftKey:true,
+      altKey:true,metaKey:false,clientX:320,clientY:310,...fields,
+    });
+    Object.defineProperty(ev,"target",{value:canvas});
+    win.dispatchEvent(ev);
+    return ev.defaultPrevented;
+  };
+  profile="sketchup";expect(event("pointerdown")).toBe(false);expect(capture).toBeNull();
+  event("pointerup",{buttons:0});
+  profile="rhino";expect(event("pointerdown")).toBe(true);expect(capture).toBe(42);
+  expect(event("pointermove",{pointerId:30,clientY:225})).toBe(false);
+  expect(pose(pane)).toEqual(before);
+  expect(event("pointermove",{clientY:225})).toBe(true);
+  expect(pose(pane).fov).toBeLessThan(before.fov!);
+  expect(focal.some(mm=>typeof mm==="number"&&mm>0)).toBe(true);
+  expect(actions.run("zoomIn")).toBe(false);
+  expect(event("contextmenu")).toBe(true);
+  expect(event("pointerup",{clientY:225,buttons:0})).toBe(true);
+  expect(capture).toBeNull();
+  expect(focal[focal.length-1]).toBe((pane.camera as PerspectiveCamera).getFocalLength());
+  expect(actions.run("undoView")).toBe(true);expect(pose(pane)).toEqual(before);
+  expect(actions.run("redoView")).toBe(true);expect(pose(pane).fov).toBeLessThan(before.fov!);
+  const saved=pose(pane);
+  expect(event("pointerdown")).toBe(true);
+  expect(event("pointermove",{clientY:225})).toBe(true);
+  expect(event("pointercancel",{clientY:225,buttons:0})).toBe(true);
+  expect(pose(pane)).toEqual(saved);expect(capture).toBeNull();expect(focal[focal.length-1]).toBeNull();
+  expect(invalidations).toBeGreaterThan(2);
+  actions.dispose();
 });

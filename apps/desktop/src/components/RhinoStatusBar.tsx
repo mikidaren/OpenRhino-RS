@@ -2,7 +2,8 @@ import { useEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import { RhinoOsnapBar } from "./RhinoOsnapBar";
 import type { ReactNode } from "react";
-import { Layers, Puzzle } from "lucide-react";
+import { Puzzle } from "lucide-react";
+import { RhinoStatusLayerMenu, type RhinoStatusLayer } from "./RhinoStatusLayerMenu";
 import type { CameraPreset, GumballMode, ModelingAids, OsnapFilters, RhinoUnitSystem, ViewportLayout } from "../types/blueprint";
 import { t } from "../i18n/index";
 import type { AppLanguage } from "../i18n/index";
@@ -13,6 +14,11 @@ export interface RhinoStatusBarProps {
   cursorPos: [number, number, number];
   units?: RhinoUnitSystem;
   activeLayer: string;
+  layers?:readonly RhinoStatusLayer[];
+  onSelectActiveLayer?:(name:string)=>void;
+  onOpenLayers?:()=>void;
+  /** Measured camera focal length in millimetres, or null outside perspective adjustment. */
+  focalLengthMm?:number|null;
   aids: ModelingAids;
   selectedCount: number;
   totalObjects: number;
@@ -72,6 +78,9 @@ export interface RhinoStatusBarProps {
   onToggle4View?: () => void;
 }
 
+const focalFormats={en:new Intl.NumberFormat("en",{maximumFractionDigits:1}),
+  "zh-CN":new Intl.NumberFormat("zh-CN",{maximumFractionDigits:1})};
+
 const VIEWPORT_TABS: { preset: CameraPreset; en: string; zh: string; command: string }[] = [
   { preset: "perspective", en: "Perspective", zh: "透视", command: "Perspective" },
   { preset: "top", en: "Top", zh: "顶视图", command: "Top" },
@@ -97,7 +106,7 @@ export default function RhinoStatusBar(props: RhinoStatusBarProps): JSX.Element 
   const {
     cursorPos,
     units = "m",
-    activeLayer,
+    activeLayer,layers,onSelectActiveLayer,onOpenLayers,focalLengthMm,
     aids,
     selectedCount,
     totalObjects,
@@ -128,6 +137,8 @@ export default function RhinoStatusBar(props: RhinoStatusBarProps): JSX.Element 
   const lang: AppLanguage = language === "zh-CN" ? "zh-CN" : "en";
   const tr = (key: string, fallback?: string): string => t(lang, key, fallback);
   const snapStep = formatMeasurement(aids.gridSnapStep, 1, units);
+  const focalCaption=typeof focalLengthMm==="number"&&Number.isFinite(focalLengthMm)&&focalLengthMm>0
+    ?tr("status.focalLength")+(lang==="zh-CN"?"：":": ")+focalFormats[lang].format(focalLengthMm)+" mm":null;
   const statusRef = useRef<HTMLDivElement>(null);
   const [tabsDock, setTabsDock] = useState<HTMLElement | null>(null);
   useEffect(() => {
@@ -247,10 +258,9 @@ export default function RhinoStatusBar(props: RhinoStatusBarProps): JSX.Element 
 
         <span className="rhino-status-bar__divider" />
 
-        <span className="rhino-layer-pill" title={`${tr("status.activeLayer", "Active layer")}: ${activeLayer}`}>
-          <Layers size={11} className="rhino-layer-pill__icon" />
-          <span className="rhino-layer-pill__name">{activeLayer}</span>
-        </span>
+        <RhinoStatusLayerMenu activeLayer={activeLayer} language={lang} layers={layers}
+          onSelectActiveLayer={onSelectActiveLayer} onOpenLayers={onOpenLayers}/>
+        {focalCaption&&<span className="rhino-status-bar__units" data-testid="rhino-focal-length" title={focalCaption}>{focalCaption}</span>}
 
         <span
           className="rhino-status-bar__selection"

@@ -65,7 +65,7 @@ import { workbenchStepExportV2 } from "./app/workbenchExportOptionsV2";
 
 import type { ConfirmedExactNewV2 } from "./app/projectIngress";
 import { createExchangeExport } from "./app/projectExchangeExport";
-import { collectWorkspaceLayers,createLayerPanelActions,inspectWorkspaceLayers } from "./app/workspaceLayers";
+import { collectWorkspaceLayers,createLayerPanelActions,inspectWorkspaceLayers,quickWorkspaceLayers } from "./app/workspaceLayers";
 import { createProjectIngress } from "./app/projectIngress";
 import { createProjectReplace,createProjectSave,downloadProject } from "./app/projectPersistence";
 import { useLocalProjectAutosave } from "./app/localProjectAutosave";
@@ -4870,7 +4870,7 @@ export default function App() {
     clear(face) { if (subObjectRef.current === face) handleClearSubObject(); },
   };
 
-  const [showRhinoCameraGuide,setShowRhinoCameraGuide]=useState(false);
+  const [showRhinoCameraGuide,setShowRhinoCameraGuide]=useState(false),[focalLengthMm,setFocalLengthMm]=useState<number|null>(null);
   const [commandHistoryExpanded, setCommandHistoryExpanded]=useState(false);
   const toggleCommandHistory=useCallback(()=>setCommandHistoryExpanded(old=>!old),[]);
   const cameraActionRef=useRef<ViewportCameraActionPort|null>(null);
@@ -5326,7 +5326,7 @@ export default function App() {
         language={lang}
         cursorPos={cursorPos}
         units={rhinoOptions.units}
-        activeLayer={activeLayer}
+        activeLayer={activeLayer} layers={quickWorkspaceLayers(layersForInspector,viewV2?.view.documentGraph)} onSelectActiveLayer={selectActiveLayer} onOpenLayers={()=>openPanel("layers")()} focalLengthMm={focalLengthMm}
         aids={aidsWithOsnap}
         osnapFilters={osnapFilters}
         onToggleOsnapFilter={toggleOsnapFilter}
@@ -5585,7 +5585,7 @@ export default function App() {
                     return {lease:packedDxfProofLease(live,curves,ids),curves,hiddenIds:mixedDxfVisibility.current.hidden};
                   },
               }:undefined}
-              axisLock={sketchAxisLock} viewportDirectionLockRef={viewportDirectionLockRef} cameraActionRef={cameraActionRef}
+              axisLock={sketchAxisLock} viewportDirectionLockRef={viewportDirectionLockRef} cameraActionRef={cameraActionRef} onFocalLengthChange={setFocalLengthMm}
               result={rhinoChrome && layoutMode === "split" ? viewportBlueprintResult : result} blueprintPreviewPick={blueprintPreviewPick}
               exactOrigins={renderRegistry?.origins}
               standaloneScene={!groupEditCtx && !groups.length && !blockInstancesRef.current.length &&

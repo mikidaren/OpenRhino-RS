@@ -1,3 +1,5 @@
+import {rhinoCameraKey} from "./rhinoCameraKeyBindings";
+import type {ViewportCameraActionPort} from "../viewport/viewportCameraActions";
 import type { InteractiveSessionState } from "../types/blueprint";
 import { commandPhysicalText,isCommandImeKey,isEmptyCommandDraft } from "../rhino/commandPhysicalKeys";
 import { isSketchViewportTool,sketchKey } from "../viewport/sketchKeys";
@@ -11,7 +13,6 @@ type SketchSession = Pick<InteractiveSessionState,"commandName"|"componentTransf
 
 export type RhinoEditShortcut = "Group"|"Ungroup"|"Join"|"Cut"|"Lock"|"UnlockAll"|"UnlockSelected"|"ShowSelected"|"Split"|"Block";
 export type RhinoDisplayShortcut = "wireframe"|"shaded"|"rendered"|"ghosted"|"xray";
-type CameraShortcut = "maximize"|"undoView"|"redoView";
 const displayKeys: Readonly<Partial<Record<string,RhinoDisplayShortcut>>> = {
   W:"wireframe",S:"shaded",R:"rendered",G:"ghosted",X:"xray",
 };
@@ -37,7 +38,7 @@ export type GlobalKeyboardPorts = {
   rhinoPlatformShortcut?:(command:RhinoPlatformShortcut)=>boolean;
   rhinoEditShortcut?:(command:RhinoEditShortcut)=>boolean;
   rhinoDisplayShortcut?:(mode:RhinoDisplayShortcut)=>boolean;
-  viewportCameraAction?:(action:CameraShortcut)=>boolean;
+  viewportCameraAction?:ViewportCameraActionPort;
   viewportDirectionLock?:()=>boolean;
   cancelInteractiveSession():void;
   exactPreviewCancel(face:undefined,label:"MakeHole"):boolean;
@@ -137,9 +138,13 @@ export function bindGlobalKeyboard(
       claimedKeys.set(physical,id);e.preventDefault();return true;
     };
 
+    const cameraKey=rhino?rhinoCameraKey(e):undefined;
+    if(cameraKey){if(scopedModel)claim("camera:"+cameraKey,()=>viewportCameraAction?.(cameraKey));return;}
+
     const platform=rhino&&!inField?resolveRhinoPlatformShortcut(e,nativeDesktop):undefined;
     if(platform){
-      if(scopedModel||graphKeyScope)claim("platform:"+platform,()=>rhinoPlatformShortcut?.(platform));
+      const cameraOnly=platform.startsWith("Max")||platform==="NextViewport"||platform==="PreviousViewport"||platform==="ZoomWindow";
+      if(scopedModel||(!cameraOnly&&graphKeyScope))claim("platform:"+platform,()=>rhinoPlatformShortcut?.(platform));
       return;
     }
     if(isPlatformFunctionKey(e))return;

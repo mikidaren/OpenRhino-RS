@@ -1,3 +1,4 @@
+import type {ViewportCameraActionPort} from "../viewport/viewportCameraActions";
 import type { RhinoPlatformShortcut } from "./platformKeys";
 
 export interface RhinoPlatformShortcutPorts {
@@ -7,7 +8,7 @@ export interface RhinoPlatformShortcutPorts {
   hidePoints():void;
   toggleAid(key:"showGrid"|"ortho"|"gridSnap"):void;
   execute(command:string):void;
-  camera(action:"nextPane"|"previousPane"|"zoomWindow"):boolean;
+  camera:ViewportCameraActionPort;
   cameraToggle?():boolean;
   notice(message:string):void;
   zh:boolean;
@@ -40,7 +41,10 @@ export function runRhinoPlatformShortcut(id:RhinoPlatformShortcut,p:RhinoPlatfor
     case "ZoomWindow": return p.camera("zoomWindow");
     case "NextViewport": return p.camera("nextPane");
     case "PreviousViewport": return p.camera("previousPane");
-    case "MaxTop": case "MaxFront": case "MaxRight": case "MaxPerspective": p.execute(id.slice(3)); break;
+    case "MaxTop": return p.camera("maximizeTop");
+    case "MaxFront": return p.camera("maximizeFront");
+    case "MaxRight": return p.camera("maximizeRight");
+    case "MaxPerspective": return p.camera("maximizePerspective");
     default: p.execute(id);
   }
   return true;
