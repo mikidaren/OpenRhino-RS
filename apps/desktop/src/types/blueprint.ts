@@ -417,6 +417,7 @@ export type PickConstraint =
   | { kind: "surface-distance"; basePoint: [number, number, number]; axis: [number, number, number] };
 
 export interface InteractivePreview {
+  protectedObjects?: import("../app/protectedObjectPick").ProtectedObjectPreview;
   curves: CurveData[];
   meshes: TriMeshData[];
   guideLines: Array<{
@@ -439,6 +440,7 @@ export type InteractiveViewportPointFrame = Readonly<{plane:import("../viewport/
 export type InteractiveViewportPointSource = Readonly<{session:InteractiveSessionState;frame:InteractiveViewportPointFrame;generation:number}>;
 
 export interface InteractiveSessionState {
+  protectedObjectPick?: import("../app/protectedObjectPick").ProtectedObjectPick;
   exactCurveConstruction?: import("../app/exactCurveConstructionV2").ExactCurveConstructionCaptureV2;
   /** Render-only cache for a leased native transform, never a commit target. */
   exactGhostMesh?: TriMeshData;

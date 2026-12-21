@@ -87,6 +87,7 @@ export function mountViewportSceneHost(resources: ViewportSceneResources,
   mount.appendChild(renderer.domElement);
   renderer.domElement.style.display = "block";
   renderer.domElement.dataset.modelViewport = "true";
+  renderer.domElement.tabIndex = -1;
   rendererRef.current = renderer;
   const updateGraphicsStatus = () => setSoftwareRenderer(isSoftwareRenderer(renderer.getContext()));
   updateGraphicsStatus();
@@ -194,6 +195,7 @@ export function mountViewportSceneHost(resources: ViewportSceneResources,
   scene.add(model);
   modelRef.current = model;
   const kernelDisplay=new KernelReadDisplay();
+  kernelDisplay.setMode(displayModeRef.current);
   scene.add(kernelDisplay.group);
   kernelDisplayRef.current=kernelDisplay;
 

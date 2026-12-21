@@ -4,6 +4,8 @@ import {frontEdgeIndex,localSelectionOverlay} from "./kernelLocalSelectionV2";
 import {marqueeRectFromState,computeMarqueeCurveSelection,type MarqueeState} from "./marqueeSelect";
 import {meshMarqueeTest} from "./marqueeMesh";
 import type {PaneRect} from "./osnap";
+import type {DisplayMode} from "../types/blueprint";
+import {styleExactPresentation} from "./exactDisplayModes";
 import {nativeDocumentDisplayV2} from "./nativeDocumentDisplayV2";
 import type {KernelDisplayPick,KernelReadProjection,KernelRenderCache} from "../app/kernelReadProjection";
 import type {KernelDisplayPickV2,KernelCurveRenderCacheV2,KernelReadLeaseV2,KernelReadProjectionV2,KernelRenderCacheV2} from "../app/kernelReadProjectionV2";
@@ -66,9 +68,25 @@ export class KernelReadDisplay {
   #localFace=new THREE.MeshBasicMaterial({color:0xffae28,transparent:true,opacity:.47,side:THREE.DoubleSide,depthWrite:false,polygonOffset:true,polygonOffsetFactor:-2,polygonOffsetUnits:-2});
   #surface=new THREE.MeshStandardMaterial({color:0xbbc7da,roughness:0.75});
   #wire=new THREE.LineBasicMaterial({color:0x3a4658});
+  #curve=new THREE.LineBasicMaterial({color:0x3a4658});
+  #mode:DisplayMode="shaded";
   #selectedSurface=new THREE.MeshStandardMaterial({color:0xffd43b,roughness:.75,emissive:0x4d3b00,emissiveIntensity:.65});
   #selectedWire=new THREE.LineBasicMaterial({color:0xffd43b});
   #selectedCurveWire=new THREE.LineBasicMaterial({color:0x11bde8});
+
+  setMode(mode:DisplayMode) {
+    if(this.#mode===mode)return;
+    this.#mode=mode;
+    styleExactPresentation(this.#surface,mode,"surface");
+    // Rendered uses the existing physically lit scene, with less diffuse
+    // roughness than engineering Shaded on documents without a material.
+    this.#surface.roughness=mode==="rendered"?.42:.75;
+    styleExactPresentation(this.#wire,mode,"edge");
+    styleExactPresentation(this.#curve,mode,"curve");
+    styleExactPresentation(this.#selectedSurface,mode,"selectionSurface");
+    styleExactPresentation(this.#selectedWire,mode,"selectionEdge");
+    this.#native?.setMode(mode);
+  }
 
   sync(view:KernelReadProjection|undefined,viewV2?:KernelReadProjectionV2) {
     if(this.#frame===view&&this.#frameV2===viewV2)return;
@@ -76,7 +94,7 @@ export class KernelReadDisplay {
     this.#frame=view;
     this.#frameV2=viewV2;
     if(viewV2?.documentGraph?.status==="ready"){
-      this.#native=nativeDocumentDisplayV2(viewV2.documentGraph,this.#surface,this.#wire);
+      this.#native=nativeDocumentDisplayV2(viewV2.documentGraph,this.#surface,this.#wire,this.#mode);
       this.group.add(this.#native.root);
     }
     for(const cache of view?.caches??[]) {
@@ -107,7 +125,7 @@ export class KernelReadDisplay {
     }
     for(const cache of exactVisible?.curveCaches??[]) {
       const geometry=new THREE.BufferGeometry().setAttribute("position",positions(cache.positions));
-      const style=this.#native?.modelStyle(cache.entityId),resting=style?this.#native!.material(style,false):this.#wire;
+      const style=this.#native?.modelStyle(cache.entityId),resting=style?this.#native!.material(style,false,true):this.#curve;
       const wire=cache.representation==="line"
         ? new THREE.LineSegments(geometry,resting)
         : new THREE.Line(geometry,resting); // One connected chain; closure is explicit.
@@ -128,6 +146,7 @@ export class KernelReadDisplay {
     if(Boolean(this.#wire.clippingPlanes?.length)!==Boolean(planes.length))this.#curveClipEpoch++;
     this.#surface.clippingPlanes=planes;
     this.#wire.clippingPlanes=planes;
+    this.#curve.clippingPlanes=planes;
     this.#selectedCurveWire.clippingPlanes=planes;
     this.#localFace.clippingPlanes=planes;
     this.#selectedSurface.clippingPlanes=planes;
@@ -437,7 +456,7 @@ export class KernelReadDisplay {
   dispose() {
     this.sync(undefined);
     this.group.removeFromParent();
-    this.#surface.dispose();this.#wire.dispose();this.#selectedCurveWire.dispose();
+    this.#surface.dispose();this.#wire.dispose();this.#curve.dispose();this.#selectedCurveWire.dispose();
     this.#selectedSurface.dispose();this.#selectedWire.dispose();this.#localFace.dispose();
   }
 }

@@ -110,6 +110,16 @@ it("exact Boolean dispatch respects current minted selections, and never falls t
    solidTool:{start:async()=>{},cancel:()=>false,confirm:async()=>false,view:undefined,panel:undefined},
    exactContour:{start:async()=>{},pick:noop,cancel:noop,ui:null,preview:null}, exactMove:idle,exactAngle:idle,exactLine:idle,
  };
+ // The live exact authority must consume the official shortcuts without
+ // exposing their ordinary clipboard/metadata callbacks or split fallback.
+ for(const command of ["Cut","Group","Ungroup","Join","Lock","UnlockAll","UnlockSelected","ShowSelected","Block","Split"]){
+   const parsed=resolveCommandInput(command,undefined,{authority:"exactV2"});
+   expect(parsed).toBeTruthy();
+   await runParsedCommandV2(ports,parsed!);
+   expect(write).not.toHaveBeenCalled();
+   expect(legacy).not.toHaveBeenCalled();
+   expect(documentStore.getKernelReadProjectionV2()).toBe(view);
+ }
  const run=()=>runParsedCommandV2(ports,resolveCommandInput("BooleanUnion",undefined,{authority:"exactV2"})!);
  const readAuthority=binding.editAuthority;
  // An active selection change can occur at the same publication revision.

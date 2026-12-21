@@ -1,4 +1,6 @@
 import * as THREE from "three";
+import type {DisplayMode} from "../types/blueprint";
+import {styleExactPresentation,type ExactPresentationRole} from "./exactDisplayModes";
 import type {KernelCurveRenderCacheV2,KernelDisplayPlacementV2,KernelRenderCacheV2} from "../app/kernelReadProjectionV2";
 
 type RGBA=readonly [number,number,number,number];
@@ -25,7 +27,7 @@ function position(rows:KernelRenderCacheV2["positions"]){
 
 /** Only Three caches. The already validated Rust graph remains the owner of
  * each reference; a definition is not inserted into the root pick registry. */
-export function nativeDocumentDisplayV2(graph:DisplayGraphV2,surface:THREE.MeshStandardMaterial,wire:THREE.LineBasicMaterial){
+export function nativeDocumentDisplayV2(graph:DisplayGraphV2,surface:THREE.MeshStandardMaterial,wire:THREE.LineBasicMaterial,initialMode:DisplayMode="shaded"){
   const root=new THREE.Group(),occluders:THREE.Mesh[]=[];
   root.name="Exact native block instances";
   const layers=new Map(graph.layers.map(x=>[x.id,x])),materials=new Map(graph.materials.map(x=>[x.id,x]));
@@ -33,6 +35,8 @@ export function nativeDocumentDisplayV2(graph:DisplayGraphV2,surface:THREE.MeshS
   const instances=new Map(graph.instances.map(x=>[x.id,x])),views=new Map(graph.definitionViews.map(x=>[x.objectId,x.cache]));
   const owners=new Map(graph.objects.filter(x=>x.owner.kind==="model").map(x=>[x.entityId,x]));
   const usedGeometry=new Set<THREE.BufferGeometry>(),usedMaterial=new Set<THREE.Material>();
+  const roles=new Map<THREE.Material,{kind:ExactPresentationRole;opacity:number}>();
+  let mode=initialMode;
   const surfaces=new Map<string,THREE.MeshStandardMaterial>(),wires=new Map<string,THREE.LineBasicMaterial>();
   const reusable=new Map<string,{fill?:THREE.BufferGeometry;lines:THREE.BufferGeometry;placement:THREE.Matrix4;chain:boolean}>();
   let count=0,complete=true;
@@ -48,17 +52,20 @@ export function nativeDocumentDisplayV2(graph:DisplayGraphV2,surface:THREE.MeshS
     const color=material?.diffuse??layer?.color??defaultColor;
     return {hidden,locked,color,transparency:Math.max(0,Math.min(1,material?.transparency??color[3]/255))};
   }
-  function material(s:Style,fill:boolean){
-    const {color:[r,g,b],transparency}=s,key=[r,g,b,transparency].join(",");
+  function material(s:Style,fill:boolean,curve=false){
+    const {color:[r,g,b],transparency}=s,key=[r,g,b,transparency,curve].join(",");
     const color=new THREE.Color().setRGB(r/255,g/255,b/255,THREE.SRGBColorSpace);
     if(fill){
       let mat=surfaces.get(key);if(mat)return mat;
       mat=surface.clone();mat.color=color;
-      mat.opacity=1-transparency;mat.transparent=transparency>0;
+      roles.set(mat,{kind:"surface",opacity:1-transparency});
+      styleExactPresentation(mat,mode,"surface",1-transparency);
       surfaces.set(key,mat);usedMaterial.add(mat);return mat;
     }
     let mat=wires.get(key);if(mat)return mat;
-    mat=wire.clone();mat.color=color;mat.opacity=1-transparency;mat.transparent=transparency>0;
+    mat=wire.clone();mat.color=color;
+    roles.set(mat,{kind:curve?"curve":"edge",opacity:1-transparency});
+    styleExactPresentation(mat,mode,curve?"curve":"edge",1-transparency);
     wires.set(key,mat);usedMaterial.add(mat);return mat;
   }
   function asset(id:string){
@@ -90,13 +97,20 @@ export function nativeDocumentDisplayV2(graph:DisplayGraphV2,surface:THREE.MeshS
       if(geo.fill){
         const mesh=new THREE.Mesh(geo.fill,material(appearance,true));local.add(mesh);occluders.push(mesh);
       }
-      local.add(geo.chain?new THREE.Line(geo.lines,material(appearance,false)):new THREE.LineSegments(geo.lines,material(appearance,false)));
+      local.add(geo.chain?new THREE.Line(geo.lines,material(appearance,false,true)):new THREE.LineSegments(geo.lines,material(appearance,false)));
     }
   }
   for(const item of graph.instances)if(item.owner.kind==="model")instance(root,item);
   return {root,occluders,complete,
     modelStyle:(entityId:string)=>{const row=owners.get(entityId);return row?style(row):undefined;},
     material,
+    setMode:(next:DisplayMode)=>{
+      mode=next;
+      for(const [mat,{kind,opacity}] of roles){
+        if(mat instanceof THREE.MeshStandardMaterial)mat.roughness=next==="rendered"?.42:.75;
+        styleExactPresentation(mat,mode,kind,opacity);
+      }
+    },
     setClipping:(planes:THREE.Plane[])=>{for(const mat of usedMaterial){mat.clippingPlanes=planes;mat.needsUpdate=true;}},
     dispose:()=>{root.removeFromParent();for(const g of usedGeometry)g.dispose();for(const m of usedMaterial)m.dispose();},
   };

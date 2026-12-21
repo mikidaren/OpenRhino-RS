@@ -42,6 +42,8 @@ export interface DocumentEditsPorts {
   pushHistory: () => void;
   commit: CommandCommit;
   refuseRectangleLegacyEdit: (command: string, ids: readonly string[]) => boolean;
+  clipboardCut?: (meshes: TriMeshData[], curves: CurveData[]) => (() => void) | undefined;
+  canCutSceneObjects?: (ids: ReadonlySet<string>) => boolean;
   doUndo: () => void;
   doRedo: () => void;
   resolveSelectedCurves: () => CurveData[];
@@ -70,6 +72,43 @@ export function routeDocumentEdits(ports: DocumentEditsPorts, input: DocumentEdi
     return;
   }
 
+  if (name === "Cut") {
+    const meshIds = new Set(selectedMeshIdsRef.current), curveIds = new Set(selectedCurveIdsRef.current);
+    const ids = new Set([...meshIds, ...curveIds]);
+    if (!ids.size || refuseRectangleLegacyEdit(name,[...ids])) {
+      if (!ids.size) log("info","Cut: select editable objects first.");
+      return;
+    }
+    const meshes = sceneMeshesRef.current.filter(m=>meshIds.has(m.id));
+    const curves = sceneCurvesRef.current.filter(c=>c.id && curveIds.has(c.id));
+    const editable = stageOrdinaryDelete(ids, {
+      hiddenMeshIds:hiddenMeshIdsRef.current, lockedMeshIds:lockedMeshIdsRef.current,
+      hiddenCurveIds:hiddenCurveIdsRef.current, lockedCurveIds:lockedCurveIdsRef.current,
+      layers:layersRef.current,
+    });
+    if (!ports.clipboardCut || !ports.canCutSceneObjects?.(ids) || !editable.ok ||
+        meshes.length !== meshIds.size || curves.length !== curveIds.size || ids.size !== meshIds.size + curveIds.size ||
+        meshes.some(m=>!!m.bakeSource) || groupEditCtxRef.current || selectedLightIdRef.current || selectedAnnotationIdRef.current ||
+        groupsRef.current.some(g=>g.ids.some(id=>ids.has(id))) ||
+        blocksRef.current.some(b=>b.meshes.some(m=>ids.has(m.id)) || b.curves.some(c=>c.id && ids.has(c.id))) ||
+        blockInstancesRef.current.some(b=>b.objectIds.some(id=>ids.has(id))) ||
+        [...historyLinksRef.current].some(([a,b])=>ids.has(a)||ids.has(b))) {
+      log("error","Cut: only independently editable scene objects can be cut. No geometry or clipboard changed.");
+      return;
+    }
+    const publish = ports.clipboardCut(meshes,curves);
+    if (!publish) return;
+    if (!commit({
+      sceneMeshes:sceneMeshesRef.current.filter(m=>!meshIds.has(m.id)),
+      sceneCurves:sceneCurvesRef.current.filter(c=>!c.id||!curveIds.has(c.id)),
+      deletedMeshIds:[...new Set([...deletedMeshIdsRef.current,...meshIds])],
+      selectedMeshIds:[],selectedCurveIds:[],
+    })) return;
+    publish();
+    log("result",`Cut: ${ids.size} object(s) moved to the model clipboard. Undo restores the originals.`);
+    return;
+  }
+
   /* ---- Join ---- */
   if (name === "Join") {
     const ids = selectedCurveIdsRef.current;
@@ -91,7 +130,7 @@ export function routeDocumentEdits(ports: DocumentEditsPorts, input: DocumentEdi
       curves.some(c => layersRef.current.some(l => l.name === c.layer && (l.layerLocked || l.layerHidden)));
     const result = blocked ? null : joinOpenLines(sceneCurvesRef.current, curves, ids);
     if (result?.status === "ok") {
-      commit({ sceneCurves: result.curves, selectedCurveIds: [result.id] });
+      if (!commit({ sceneCurves: result.curves, selectedCurveIds: [result.id] })) return;
       log("result", zh ? "Join：已连接两条曲线。" : "Join: joined two curves.");
     } else if (result?.status === "gap") {
       const distance = formatMeasurement(result.distance, 1, rhinoOptionsRef.current.units);

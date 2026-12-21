@@ -1,3 +1,4 @@
+import type { RhinoDirectionSample } from "./rhinoPointModifiers";
 import { axisForKey, wantsSketchInferenceShift, wantsSketchReferenceKey, canLockAxis, type WorldAxis } from "./sketchAxis";
 import { pointOnPencilReference } from "./sketchPencilReference";
 import type { CameraPreset, InteractiveSessionState } from "../types/blueprint";
@@ -11,7 +12,8 @@ export function createPointerHover(
     "clearPickMarker" | "smartTrack" | "activePaneRef" | "setHoverSnap" | "callbacksRef" | "rendererRef" |
     "interactionProfileRef" | "computeInteractivePoint" | "setReferenceCue" | "aidsRef" |
     "setAxisEndOn" | "setInferredAxis" | "setAxisCue" | "setHoverScreen" | "cacheHoverPick" |
-    "hoverGripMeshRef" | "refreshGripColors"
+    "hoverGripMeshRef" | "refreshGripColors" | "toggleRhinoDirection" | "activeRhinoDirection" | "recordRhinoDirectionSample" |
+    "setRhinoAlt" | "clearRhinoDirection"
   >, wrap: HTMLDivElement,
 ) {
   const {
@@ -20,7 +22,8 @@ export function createPointerHover(
     curveRecordsRef, livePencilEdge, recordsRef, pencilReference, clearPickMarker, smartTrack,
     activePaneRef, setHoverSnap, callbacksRef, rendererRef, interactionProfileRef,
     computeInteractivePoint, setReferenceCue, aidsRef, setAxisEndOn, setInferredAxis, setAxisCue,
-    setHoverScreen, cacheHoverPick, hoverGripMeshRef, refreshGripColors,
+    setHoverScreen, cacheHoverPick, hoverGripMeshRef, refreshGripColors, toggleRhinoDirection,
+    activeRhinoDirection, setRhinoAlt, clearRhinoDirection,recordRhinoDirectionSample,
   } = host;
   let refreshFrame = 0;
   function cancelRefresh() {
@@ -41,7 +44,8 @@ export function createPointerHover(
       if (preset) hoverAt(clientX,clientY,preset,shiftKey,wrap.getBoundingClientRect());
     });
   }
-  let axisCursor: { x: number; y: number } | null = null;
+  let axisCursor: { x: number; y: number; shift:boolean } | null = null;
+  let rhinoSample:RhinoDirectionSample|undefined;
   let pencilDwell: number | undefined;
   const clearPencilDwell = () => window.clearTimeout(pencilDwell);
   function schedulePencilReference(clientX:number,clientY:number,preset:CameraPreset) {
@@ -161,11 +165,26 @@ export function createPointerHover(
   const onAxisKeyUp = (e: KeyboardEvent) => {
     if (e.key === "Shift" && !e.shiftKey) releasePencilShift(!downInfoRef.current);
   };
-  const onAxisBlur = () => releasePencilShift(false);
+  function refreshRhinoPoint() {
+    const cursor=axisCursor, pane=cursor&&paneAtClient(cursor.x,cursor.y);
+    if(!cursor||!pane||downInfoRef.current||!sessionRef.current)return;
+    hoverAt(cursor.x,cursor.y,pane,cursor.shift,wrap.getBoundingClientRect(),false);
+  }
+  function claimRhinoDirection(){
+    const canvas=rendererRef.current?.domElement, cursor=axisCursor;
+    if(!canvas||canvas.ownerDocument.activeElement!==canvas||interactionProfileRef.current!=="rhino"||
+        downInfoRef.current||pointerOwner.mode!=="idle"||!cursor)return false;
+    const pane=paneAtClient(cursor.x,cursor.y);
+    if(!pane||activePaneRef.current!==pane||rhinoSample?.scope.pane!==pane||!toggleRhinoDirection(rhinoSample))return false;
+    refreshRhinoPoint();
+    return true;
+  }
+  const onAxisBlur = () => { releasePencilShift(false); onLeave(); };
   function hoverAt(x:number,y:number,preset:CameraPreset,shift:boolean,rect:DOMRect, acquire=true) {
-    axisCursor = { x, y };
+    axisCursor = { x, y, shift };
+    rhinoSample = undefined;
     if (acquire) schedulePencilReference(x,y,preset);
-    const constrain=sessionRef.current?.exactCurveConstruction?.constrainPoint;
+    const constrain=activeRhinoDirection(preset)?undefined:sessionRef.current?.exactCurveConstruction?.constrainPoint;
     const computed=computeInteractivePoint(x,y,preset,constrain?false:shift);
     if(computed&&constrain)computed.point=constrain(computed.point,shift);
     setInferredAxis(computed?.pencilAxis ?? null);
@@ -178,6 +197,7 @@ export function createPointerHover(
       if (points?.length) callbacksRef.current.onViewportHoverPoint?.(points[points.length - 1]!, null);
       setHoverScreen(null); setHoverSnap(null); clearPickMarker(); return;
     }
+    rhinoSample=recordRhinoDirectionSample(preset,x,y,shift);
     cacheHoverPick(computed,x,y,preset,shift);
     setHoverScreen({x:x-rect.left,y:y-rect.top});
     setHoverSnap(computed.snap);
@@ -185,6 +205,8 @@ export function createPointerHover(
   }
   const onLeave = () => {
     axisCursor = null;
+    rhinoSample = undefined;
+    setRhinoAlt(false);clearRhinoDirection();
     clearPencilDwell();
     if (axisLock.current?.source !== "reference") setReferenceCue(null);
     setInferredAxis(null);
@@ -201,6 +223,6 @@ export function createPointerHover(
 
   return {
     cancelRefresh, refreshAfterNavigation, clearPencilDwell, hoverAt, onLeave, onAxisKey,
-    onAxisKeyUp, onAxisBlur,
+    onAxisKeyUp, onAxisBlur, refreshRhinoPoint, claimRhinoDirection,
   };
 }

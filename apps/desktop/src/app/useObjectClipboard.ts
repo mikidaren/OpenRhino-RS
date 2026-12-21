@@ -100,6 +100,17 @@ export function useObjectClipboard({
     );
   }, [log, refuseRectangleLegacyEdit, resolveSelected, resolveSelectedCurves, documentStore, session]);
 
+  const stageCutClipboard = useCallback((meshes:TriMeshData[],curves:CurveData[]) => {
+    if (documentStore.session !== session) return;
+    const staged = {meshes:meshes.map(clone),curves:curves.map(clone)};
+    return () => {
+      if (documentStore.session !== session) return;
+      clipboardOwnerRef.current = session;
+      clipboardRef.current = staged;
+      clipboardBlockLinksRef.current = [];
+    };
+  },[documentStore,session,clipboardOwnerRef,clipboardRef,clipboardBlockLinksRef]);
+
   const pasteClipboard = useCallback(() => {
     if (documentStore.session !== session) return;
     const saved = clipboardRef.current;
@@ -174,5 +185,5 @@ export function useObjectClipboard({
       `Paste: ${meshes.length} object(s) / ${curves.length} curve(s) pasted with a ${fmtVec(delta)} offset.`,
     );
   }, [commit, log, uniqueCurveName, uniqueMeshName, documentStore, session]);
-  return { offsetCopySelection, copySelectionToClipboard, pasteClipboard };
+  return { offsetCopySelection, copySelectionToClipboard, stageCutClipboard, pasteClipboard };
 }

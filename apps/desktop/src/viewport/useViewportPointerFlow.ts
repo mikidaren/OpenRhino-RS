@@ -9,26 +9,38 @@ import { createPointerRelease } from "./viewportPointerRelease";
 import { createPointerHover } from "./viewportPointerHover";
 
 /** Mount once per canvas; pointer capture and release see the same owner and press receipt. */
-export function bindViewportPointerFlow(host: PointerFlowHost, wrap: HTMLDivElement) {
+export function bindViewportPointerFlow(host: PointerFlowHost, wrap: HTMLDivElement,
+  directionControl?:{current:(()=>boolean)|null}) {
   const {
     downInfoRef, pointerOwner, setMarquee, updateControlsEnabled, cancelHandleDrag, cancelFaceDrag,
     canPaintOnlyMarquee, smartTrack, gumballRef, altKeyHeldRef, gumballDraggingRef, latchFaceCopy,
     setGumballCopy, ctrlKeyHeldRef, subObjectDragRef, gumballCopyRef, cancelGumballNumericInput,
     ctrlDollyRef, orbitingRef, finishGripDrag, lastHoverPickRef, setHoverSnap, setHoverScreen,
-    clearPickMarker,
+    clearPickMarker, setRhinoAlt, clearRhinoDirection, interactionProfileRef, sessionRef, rendererRef, paneAtClient,
   } = host;
   const groupClicks = createWorkspaceGroupClickSeries();
   const hover = createPointerHover(host, wrap);
-  const { cancelRefresh, clearPencilDwell, onAxisKey, onAxisKeyUp, onAxisBlur, onLeave } = hover;
+  const { cancelRefresh, clearPencilDwell, onAxisKey, onAxisKeyUp, onAxisBlur, onLeave, refreshRhinoPoint, claimRhinoDirection } = hover;
+  if(directionControl)directionControl.current=claimRhinoDirection;
+  const noteDirectModifiers=(e:PointerEvent)=>{
+    // The mouse receipt is authoritative even if the OS never delivered the
+    // earlier Alt key or a cached hover came from a different modifier state.
+    setRhinoAlt(interactionProfileRef.current==="rhino"&&e.altKey&&!e.getModifierState("AltGraph")&&
+      typeof Node!=="undefined"&&e.target instanceof Node&&wrap.contains(e.target)&&!!paneAtClient(e.clientX,e.clientY));
+  };
   const { onContextMenu, onMouseDownCapture, onDoubleClick, onDownCapture, onDown } = createPointerPress(host, wrap, groupClicks, cancelRefresh);
   const { onOrbitKey, onWheelCapture, onMove } = createPointerMove(host, wrap, hover);
   const { onUp, onCancel } = createPointerRelease(host, wrap, groupClicks, hover.refreshAfterNavigation);
   const directCopy=installDirectAltCopy(host,wrap);
-  const downWithCopy=(event:PointerEvent)=>{onDown(event);directCopy.down(event);};
-  const moveWithCopy=(event:PointerEvent)=>{if(!directCopy.move(event))onMove(event);};
-  const upWithCopy=(event:PointerEvent)=>{if(!directCopy.finish(event,false))onUp(event);};
+  const downWithCopy=(event:PointerEvent)=>{noteDirectModifiers(event);onDown(event);directCopy.down(event);};
+  const moveWithCopy=(event:PointerEvent)=>{noteDirectModifiers(event);if(!directCopy.move(event))onMove(event);};
+  const upWithCopy=(event:PointerEvent)=>{noteDirectModifiers(event);if(!directCopy.finish(event,false))onUp(event);};
   const cancelWithCopy=(event:PointerEvent)=>{if(!directCopy.finish(event,true))onCancel(event);};
-  const blurWithCopy=()=>{directCopy.cancel();onAxisBlur();};
+  const blurWithCopy=()=>{altKeyHeldRef.current=false;directCopy.cancel();onAxisBlur();};
+  const hide=()=>{if(wrap.ownerDocument.visibilityState==="hidden")blurWithCopy();};
+  const loseCanvasFocus=(event:FocusEvent)=>{
+    if(event.target===rendererRef.current?.domElement&&setRhinoAlt(false))refreshRhinoPoint();
+  };
   /* Tap Ctrl mid-Gumball-drag toggles Copy (Rhino tap-to-copy, on Ctrl).
      Alt works like native Rhino too: holding/tapping Alt during a drag
      turns Copy on (and keeps it on until pointerup). The held flags also
@@ -54,6 +66,7 @@ export function bindViewportPointerFlow(host: PointerFlowHost, wrap: HTMLDivElem
         updateControlsEnabled();
       }
       if (downInfoRef.current) downInfoRef.current.orbitRecords = undefined;
+      clearRhinoDirection();
       smartTrack.clearPoints();
       return;
     }
@@ -64,6 +77,12 @@ export function bindViewportPointerFlow(host: PointerFlowHost, wrap: HTMLDivElem
     }
     if (isAlt) {
       altKeyHeldRef.current = true;
+      const canvas=rendererRef.current?.domElement;
+      if(interactionProfileRef.current==="rhino" && sessionRef.current && canvas &&
+         wrap.ownerDocument.activeElement===canvas&&!e.getModifierState("AltGraph")){
+        if(setRhinoAlt(true))refreshRhinoPoint();
+        if(!e.ctrlKey&&!e.metaKey&&!e.shiftKey)e.preventDefault();
+      }
       if (gumballDraggingRef.current) {
         /* Keep Windows from handing focus to the browser menu bar mid-drag. */
         e.preventDefault();
@@ -80,7 +99,9 @@ export function bindViewportPointerFlow(host: PointerFlowHost, wrap: HTMLDivElem
   };
   const onKeyUpGumballCopy = (e: KeyboardEvent) => {
     if (e.key === "Alt" || e.code === "AltLeft" || e.code === "AltRight") {
-      altKeyHeldRef.current = false;
+      altKeyHeldRef.current = e.altKey;
+      if(setRhinoAlt(e.altKey&&!e.getModifierState("AltGraph")&&interactionProfileRef.current==="rhino"&&
+          wrap.ownerDocument.activeElement===rendererRef.current?.domElement))refreshRhinoPoint();
       return;
     }
     if (e.key !== "Control" && e.code !== "ControlLeft" && e.code !== "ControlRight") return;
@@ -101,6 +122,7 @@ export function bindViewportPointerFlow(host: PointerFlowHost, wrap: HTMLDivElem
     groupClicks.retire();
     clearPencilDwell();
     altKeyHeldRef.current=false;
+    setRhinoAlt(false);clearRhinoDirection();
     ctrlKeyHeldRef.current=false;
     downInfoRef.current=null;
     ctrlDollyRef.current=null;
@@ -129,6 +151,8 @@ export function bindViewportPointerFlow(host: PointerFlowHost, wrap: HTMLDivElem
   window.addEventListener("keyup", onKeyUpGumballCopy);
   window.addEventListener("keyup", onAxisKeyUp);
   window.addEventListener("blur", blurWithCopy);
+  wrap.addEventListener("focusout",loseCanvasFocus);
+  wrap.ownerDocument.addEventListener("visibilitychange",hide);
 
   return () => {
     directCopy.cancel();
@@ -151,6 +175,10 @@ export function bindViewportPointerFlow(host: PointerFlowHost, wrap: HTMLDivElem
     window.removeEventListener("keyup", onKeyUpGumballCopy);
     window.removeEventListener("keyup", onAxisKeyUp);
     window.removeEventListener("blur", blurWithCopy);
+    wrap.removeEventListener("focusout",loseCanvasFocus);
+    wrap.ownerDocument.removeEventListener("visibilitychange",hide);
+    setRhinoAlt(false);clearRhinoDirection();
+    if(directionControl?.current===claimRhinoDirection)directionControl.current=null;
     pointerOwner.cancel("canvas");
     finishGripDrag();
     downInfoRef.current = null;
@@ -159,12 +187,12 @@ export function bindViewportPointerFlow(host: PointerFlowHost, wrap: HTMLDivElem
   };
 }
 
-export function useViewportPointerFlow(host: PointerFlowHost) {
+export function useViewportPointerFlow(host: PointerFlowHost,directionControl?:{current:(()=>boolean)|null}) {
   const { canvasWrapRef, axisLock } = host;
   useEffect(() => {
     const wrap = canvasWrapRef.current;
-    if (wrap) return bindViewportPointerFlow(host, wrap);
+    if (wrap) return bindViewportPointerFlow(host, wrap,directionControl);
     // Remaining inputs are live refs or stable host callbacks. Changing the ownership ref retires the prior gesture.
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [canvasWrapRef, axisLock]);
+  }, [canvasWrapRef, axisLock,directionControl]);
 }

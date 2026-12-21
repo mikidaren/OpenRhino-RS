@@ -35,3 +35,34 @@ it("never selects hidden/locked group members, and refusal prevents grouping", (
   applyGroupCommand("SelGroup", {Name:"Roof"}, host);
   expect(select).toHaveBeenCalledWith(["m2"],["c2"],"SelGroup Roof");
 });
+
+it("UnlockAll clears independent object locks without touching selected-only or layer state",()=>{
+  const write=vi.fn(()=>true);
+  const layers=[{name:"Locked", color:[2,3,4] as [number,number,number],
+    layerLocked:{meshIds:["m2"],curveIds:[]}}];
+  const host={snapshot:()=>({...ids,lockedMeshIds:["m1","m2"],lockedCurveIds:["c1"],
+    layers,session:{},lang:"en",layerIsolation:null}),
+    meshes:()=>[{id:"m1"},{id:"m2"}],curves:()=>[{id:"c1"}],
+    isolateRestore:{current:null}, commit:write,log};
+  applyVisibilityCommand("Unlock",host);
+  expect(write).toHaveBeenCalledWith({lockedMeshIds:["m2"],lockedCurveIds:[]});
+  expect(layers[0]!.layerLocked.meshIds).toEqual(["m2"]);
+});
+
+it("only releases independently hidden/locked owned candidates; never reveals all on empty selection",()=>{
+  const write=vi.fn(()=>true);
+  let selectedMeshIds=["m1","m2","unknown"];
+  const layers=[{name:"Masked", color:[2,3,4] as [number,number,number],
+    layerLocked:{meshIds:["m2"],curveIds:[]},layerHidden:{meshIds:["m2"],curveIds:[]}}];
+  const host={snapshot:()=>({...ids,selectedMeshIds,selectedCurveIds:[],hiddenMeshIds:["m1","m2","unknown"],
+    lockedMeshIds:["m1","m2","unknown"],layers,session:{},lang:"en",layerIsolation:null}),
+    meshes:()=>[{id:"m1"},{id:"m2"}],curves:()=>[],
+    isolateRestore:{current:null}, commit:write,log};
+  applyVisibilityCommand("UnlockSelected",host);
+  expect(write).toHaveBeenLastCalledWith({lockedMeshIds:["m2","unknown"],lockedCurveIds:[]});
+  applyVisibilityCommand("ShowSelected",host);
+  expect(write).toHaveBeenLastCalledWith({hiddenMeshIds:["m2","unknown"],hiddenCurveIds:[]});
+  selectedMeshIds=[];
+  applyVisibilityCommand("ShowSelected",host);
+  expect(write).toHaveBeenCalledTimes(2);
+});

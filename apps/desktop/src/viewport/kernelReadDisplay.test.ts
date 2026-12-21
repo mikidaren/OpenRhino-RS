@@ -469,3 +469,32 @@ it("reads staged tight bounds without scanning geometry, keeps caller mutations 
   reads.mockRestore();h.render.sync(undefined);
   expect(h.render.selectedBodyBoundsV2(frame,body.bodyId)).toBeNull();h.render.dispose();
 });
+
+it("switches all five modes on one topology and maintains the exact pick and selected material",()=>{
+  const {render,binding,hit}=v2Setup();render.sync(undefined,binding.view);
+  const root=render.group.children[0],surface=root.children.find(o=>o instanceof THREE.Mesh) as THREE.Mesh<THREE.BufferGeometry,THREE.MeshStandardMaterial>;
+  const edge=root.children.find(o=>o instanceof THREE.LineSegments) as THREE.LineSegments<THREE.BufferGeometry,THREE.LineBasicMaterial>;
+  const geometry=surface.geometry,edgeGeometry=edge.geometry;
+  const select=hit(5.5,1.95,"body")?.pick;
+  expect(select?.bodyId).toBe("real-v2-owner");
+  render.setExactSelectionV2(binding.view,select);
+  expect(surface.material.color.getHex()).toBe(0xffd43b);
+  for(const mode of ["wireframe","shaded","rendered","ghosted","xray"] as const){
+    render.setMode(mode);
+    expect(surface.geometry).toBe(geometry);
+    expect(edge.geometry).toBe(edgeGeometry);
+    expect(hit(5.5,1.95,"body")?.pick).toEqual(select);
+    expect(surface.material.colorWrite).toBe(mode!=="wireframe");
+    expect(surface.material.opacity).toBe(mode==="ghosted"?.47:mode==="xray"?.19:1);
+    expect(edge.material.depthTest).toBe(mode!=="xray");
+  }
+  render.setExactSelectionV2(binding.view);
+  expect(surface.material.opacity).toBe(.19);
+  render.setMode("rendered");
+  expect(surface.material.roughness).toBe(.42);
+  expect(edge.material.colorWrite).toBe(false);
+  render.setMode("shaded");
+  expect(edge.material.colorWrite).toBe(true);
+  expect(surface.material.opacity).toBe(1);
+  render.dispose();
+});

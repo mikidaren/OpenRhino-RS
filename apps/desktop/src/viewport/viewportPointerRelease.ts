@@ -1,3 +1,4 @@
+import { protectedObjectRay } from "./protectedObjectRay";
 import { pickKernelAt, publishMarqueeSelection } from "./viewportPickController";
 import { validAxisPreview } from "./sketchAxis";
 import { isCurrentViewportGesture } from "../rhino/interactionPreference";
@@ -22,7 +23,7 @@ export function createPointerRelease(
     "frontRectangleRegionAt" | "curveCoversRectangleRim" | "setHoverSnap" | "setHoverScreen" |
     "cacheHoverPick" | "pickSubObjectAt" | "singlePhysicalEdge" | "renderTokenRef" |
     "pickLightOrAnnotationAt" | "pickComponentEdges" | "computeMarqueeSelection" |
-    "computeMarqueeCurveSelection" | "containerSize" | "exactUi" | "paneRectForPreset"
+    "computeMarqueeCurveSelection" | "containerSize" | "exactUi" | "paneRectForPreset" | "referenceInputs" | "osnapSuspended" | "activeRhinoDirection"
   >,
   wrap: HTMLDivElement, groupClicks: ReturnType<typeof createWorkspaceGroupClickSeries>, refreshAfterNavigation: (event: MouseEvent) => void,
 ) {
@@ -36,7 +37,7 @@ export function createPointerRelease(
     frontRectangleRegionAt, curveCoversRectangleRim, setHoverSnap, setHoverScreen, cacheHoverPick,
     pickSubObjectAt, singlePhysicalEdge, renderTokenRef, pickLightOrAnnotationAt,
     pickComponentEdges, computeMarqueeSelection, computeMarqueeCurveSelection, containerSize,
-    exactUi, paneRectForPreset,
+    exactUi, paneRectForPreset, referenceInputs, osnapSuspended, activeRhinoDirection,
   } = host;
   const pickOwnedGeometry=(e:PointerEvent,down:DownInfo,intent:"body"|"subObject")=>
     pickKernelAt({
@@ -94,6 +95,25 @@ export function createPointerRelease(
     }
     if (down.button !== 0) return;
 
+    // This mode never falls through to normal object/subobject selection.
+    const protectedPick=sessionRef.current?.protectedObjectPick;
+    if(protectedPick||down.sessionAtDown?.protectedObjectPick){
+      const view=panesRef.current.get(down.pane),preview=previewGroupRef.current;
+      if(!protectedPick?.current()||dist>=5||!view||!preview||down.sessionAtDown!==sessionRef.current||
+          down.interactionProfile!=="rhino"||e.altKey||e.target!==rendererRef.current?.domElement||
+          paneAtClient(e.clientX,e.clientY)!==down.pane)return;
+      const ray=modelRayAt(e.clientX,e.clientY,down.pane);
+      if(!ray)return;
+      const rect=wrap.getBoundingClientRect();
+      const camera=view.camera,paneHeight=paneRectForPreset(down.pane,rect.width,rect.height).height;
+      if(paneHeight<=0)return;
+      const scale=camera instanceof THREE.OrthographicCamera?(camera.top-camera.bottom)/camera.zoom:
+        2*camera.position.distanceTo(view.target)*Math.tan(camera.fov*Math.PI/360)/camera.zoom;
+      const hit=protectedObjectRay(ray,preview,protectedPick.marker,5*scale/paneHeight);
+      protectedPick.accept(hit,down.selectionCtrlKey?"remove":down.shiftKey?"add":"replace");
+      return;
+    }
+
     /* PointsOn drag ended: finish cleanly, no pick/select side effects. */
     if (down.startedOnGrip) {
       finishGripDrag();
@@ -137,18 +157,21 @@ export function createPointerRelease(
           down.sessionAtDown?.pickConstraint.kind === "surface-distance";
         if (surfacePick && down.sessionAtDown !== sessionRef.current) return;
         const pencilClick = down.interactionProfile === "sketchup" && sessionRef.current?.commandName === "Line";
-        const canReusePick = !surfacePick && !componentPick && !drawingPlane && !axisLock.current && !down.facePlane &&
+        const direction=activeRhinoDirection(down.pane);
+        const canReusePick = !direction && !surfacePick && !componentPick && !drawingPlane && !axisLock.current && !down.facePlane &&
           !pencilClick && !packedProofScope.current.enabled &&
           cachedPick !== null &&
           cachedPick.session === sessionRef.current &&
           cachedPick.aids === aidsRef.current &&
+          cachedPick.documentRevision===(referenceInputs.current.documentRevision??0) &&
+          (cachedPick.osnapSuspended===true)===osnapSuspended() &&
           cachedPick.cplane === cplaneRef.current &&
           cachedPick.pane === down.pane &&
           cachedPick.cameraKey === pickCameraKey(down.pane) &&
           cachedPick.shiftKey === e.shiftKey &&
           cachedPick.stepIndex === (sessionRef.current?.stepIndex ?? -1) &&
           Math.hypot(e.clientX - cachedPick.clientX, e.clientY - cachedPick.clientY) <= 5;
-        const constrain=currentPointSession?.exactCurveConstruction?.constrainPoint;
+        const constrain=direction?undefined:currentPointSession?.exactCurveConstruction?.constrainPoint;
         const computed =
           canReusePick && cachedPick
             ? { point: cachedPick.point, snap: cachedPick.snap }

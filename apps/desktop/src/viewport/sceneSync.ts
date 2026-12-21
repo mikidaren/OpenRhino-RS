@@ -464,6 +464,7 @@ export function syncInteractivePreview(ctx: ViewportSceneSyncContext): void {
     disposeObject(child);
   }
   if (!interactivePreview) return;
+  const protectedObjects=interactivePreview.protectedObjects;
 
   (interactivePreview.curves ?? []).forEach((curve: any, ci: number) => {
     if (!curve.points || curve.points.length < 2) return;
@@ -478,6 +479,11 @@ export function syncInteractivePreview(ctx: ViewportSceneSyncContext): void {
     const line =
       curve.closed && pts.length > 2 ? new THREE.LineLoop(geo, mat) : new THREE.Line(geo, mat);
     line.name = `preview_curve_${ci}`;
+    const receipt=protectedObjects?.curves[ci];
+    if(receipt?.source===curve&&receipt.marker===protectedObjects?.marker){
+      line.userData.protectedObject=receipt;
+      if(protectedObjects.selected.has(receipt))mat.color.setHex(0xfacc15);
+    }
     line.renderOrder = 10;
     group.add(line);
   });
@@ -518,11 +524,16 @@ export function syncInteractivePreview(ctx: ViewportSceneSyncContext): void {
     });
     const previewMesh = new THREE.Mesh(geo, mat);
     previewMesh.name = `preview_mesh_${mi}`;
+    const receipt=protectedObjects?.meshes[mi];
+    const protectedSelected=!!receipt&&receipt.source===mesh&&receipt.marker===protectedObjects?.marker&&
+      protectedObjects.selected.has(receipt);
+    if(receipt?.source===mesh&&receipt.marker===protectedObjects?.marker)previewMesh.userData.protectedObject=receipt;
+    if(protectedSelected)mat.color.setHex(0xfacc15);
     previewMesh.renderOrder = 9;
     group.add(previewMesh);
 
     const eMat = new THREE.LineBasicMaterial({
-      color: 0x7dd3fc,
+      color: protectedSelected ? 0xfacc15 : 0x7dd3fc,
       transparent: true,
       opacity: 0.95,
       depthTest: false,

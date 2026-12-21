@@ -140,6 +140,21 @@ export function createParsedCommandDispatcher(domains: DomainRoutes, extensions:
       if (response !== NEXT_COMMAND) return response;
     }
     if (!admitLegacyFaceRouteStep({ name })) return;
+    // Cut owns one transaction; the legacy compatibility pack cannot stage it.
+    if (name === "Cut") {
+      if (current()) documentEditsCommand({ name });
+      return;
+    }
+    // In particular, old ShowSelected could be consumed as a compatibility
+    // command before it got to the authoritative layer/object mask handler.
+    if (["Group","Ungroup","Lock","Unlock","UnlockAll","UnlockSelected","ShowSelected"].includes(name)) {
+      if (!current()) return;
+      const {visibleMeshes,visibleCurves,applySelection}=makeSelectionOperations();
+      const response=metadataCommand({ownsAiSession,name,pendingEditCurrent,options:parsed.options,
+        visibleMeshes,visibleCurves,applySelection});
+      if (response!==NEXT_COMMAND) return response;
+      return;
+    }
     const captureCommandPackFenceResult = captureCommandPackFenceStep({ parsed, name });
     if (!captureCommandPackFenceResult) return;
     const { capturePackValidity, validR610 } = captureCommandPackFenceResult;

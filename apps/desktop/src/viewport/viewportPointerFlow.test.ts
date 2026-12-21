@@ -3,7 +3,7 @@ import { OrbitControls } from "three/examples/jsm/controls/OrbitControls.js";
 import { afterEach, expect, it, vi } from "vitest";
 import { bindKernelViewportV2 } from "../app/kernelViewportV2";
 import { projectKernelReadReplyV2 } from "../app/kernelReadProjectionV2";
-import { setViewportInteractionProfile } from "../rhino/interactionPreference";
+import { setViewportInteractionProfile, viewportInteractionProfile } from "../rhino/interactionPreference";
 import { KernelReadDisplay, type KernelViewportV2Binding } from "./kernelReadDisplay";
 import { frontContextHit, type FrontHit } from "./frontContextHit";
 import { PointerOwner } from "./pointerOwner";
@@ -22,11 +22,21 @@ afterEach(() => {
  * Pointer-up bubbles to the window with the originating canvas as its target. */
 function fixture() {
   const events = Object.assign(new EventTarget(), { navigator: {platform:"Win32"}, clearTimeout });
-  const element = Object.assign(new EventTarget(), {
-    getBoundingClientRect: () => ({left:0, top:0, right:1000, bottom:1000, width:1000, height:1000}), focus: vi.fn(),
+  class ViewportNode extends EventTarget {
+    contains(target:unknown){return target===this;}
+  }
+  const ownerDocument = Object.assign(new EventTarget(), {
+    visibilityState:"visible" as DocumentVisibilityState,activeElement:null as EventTarget|null,
+  });
+  const element = Object.assign(new ViewportNode(), {
+    ownerDocument,
+    getBoundingClientRect: () => ({left:0, top:0, right:1000, bottom:1000, width:1000, height:1000}),
+    focus: vi.fn(()=>{ownerDocument.activeElement=element;}),
   });
   const wrap = element as unknown as HTMLDivElement;
   vi.stubGlobal("window", events);
+  vi.stubGlobal("document", ownerDocument);
+  vi.stubGlobal("Node", ViewportNode);
   const camera = new THREE.OrthographicCamera(-1,1,1,-1,.1,20);
   camera.position.z=8; camera.updateProjectionMatrix(); camera.updateMatrixWorld();
   const controls = new OrbitControls(camera);
@@ -41,7 +51,13 @@ function fixture() {
   const exactBinding = ref<KernelViewportV2Binding | undefined>(undefined);
   const onExactMarquee = vi.fn();
   const sessionRef: PointerFlowHost["sessionRef"] = ref(null);
+  let altSuspended=false;
   const host = {
+    interactionProfileRef:{get current(){return viewportInteractionProfile();}},
+    setRhinoAlt(next:boolean){const changed=altSuspended!==next;altSuspended=next;return changed;},
+    osnapSuspended:()=>altSuspended,
+    activeRhinoDirection:()=>undefined,recordRhinoDirectionSample:()=>undefined,clearRhinoDirection:vi.fn(),toggleRhinoDirection:()=>false,
+    referenceInputs:ref({documentRevision:0}),
     canvasWrapRef:ref(wrap), activePaneRef:ref("top" as const), paneAtClient:()=>"top" as const,
     panesRef:ref(new Map([["top" as const,pane]])), rendererRef:ref({domElement:wrap}),
     paneRectForPreset:()=>({left:0,top:0,width:1000,height:1000}), containerSize:()=>({w:1000,h:1000}),
@@ -78,13 +94,14 @@ function fixture() {
     const e=new Event(type,{cancelable:true});
     const data={clientX:600,clientY:500,button:0,buttons:type==="pointerup"?0:1,pointerId:1,
       shiftKey:false,ctrlKey:false,altKey:false,metaKey:false,...input};
+    Object.assign(e,{getModifierState:(key:string)=>key==="Alt"&&data.altKey});
     for(const [k,v] of Object.entries(data))Object.defineProperty(e,k,{value:v});
     // Node EventTarget has no DOM tree; feed the original dispatch target to its window listeners.
     Object.defineProperty(e,"target",{value:wrap});
     (["pointerdown","pointerleave","wheel","dblclick"].includes(type)?element:events).dispatchEvent(e);
     return e;
   }
-  return {host,callbacks,exactBinding,display,event,events,detach,onExactMarquee};
+  return {host,callbacks,exactBinding,display,event,events,detach,onExactMarquee,ownerDocument,element};
 }
 
 function exactLine(f: ReturnType<typeof fixture>, offset=0) {
@@ -173,7 +190,7 @@ it("ignores foreign releases; cancellation, profile changes and unmount retire t
 });
 
 it("real window Alt key latches Copy only for a dragging Gumball and releases held state",()=>{
-  const f=fixture(); const key=(type:string)=>f.events.dispatchEvent(Object.assign(new Event(type,{cancelable:true}),{key:"Alt"}));
+  const f=fixture(); const key=(type:string)=>f.events.dispatchEvent(Object.assign(new Event(type,{cancelable:true}),{key:"Alt",altKey:type==="keydown",getModifierState:()=>false}));
   key("keydown");expect(f.host.altKeyHeldRef.current).toBe(true);expect(f.host.setGumballCopy).not.toHaveBeenCalled();
   key("keyup");f.host.gumballDraggingRef.current=true;
   expect(key("keydown")).toBe(false);expect(f.host.setGumballCopy).toHaveBeenCalledWith(true);

@@ -1,5 +1,5 @@
 import { expect, it } from "vitest";
-import { MOUSE } from "three";
+import { MOUSE, Vector3 } from "three";
 import { applyPaneMouseProfile, createPaneCameras } from "./cameraController";
 
 // Like the viewport, every camera listens on one canvas. Only the active
@@ -45,4 +45,19 @@ it("routes SketchUp navigation in perspective and parallel panes, then restores 
     });
   }
   panes.forEach(p => p.controls.dispose());
+});
+
+it("points each inactive pane at its committed target before the first rendered frame", () => {
+  const canvas = Object.assign(new EventTarget(), {
+    style: {}, clientWidth: 800, clientHeight: 600, getRootNode: () => new EventTarget(),
+  });
+  for (const pane of createPaneCameras(canvas as unknown as HTMLElement, 4 / 3).values()) {
+    const aimedAt = pane.controls.target.clone().sub(pane.camera.position).normalize();
+    expect(pane.camera.getWorldDirection(new Vector3()).dot(aimedAt)).toBeCloseTo(1, 12);
+    const initial = pane.camera.quaternion.clone();
+    pane.controls.enabled = true;
+    pane.controls.update();
+    expect(Math.abs(pane.camera.quaternion.dot(initial))).toBeCloseTo(1, 12);
+    pane.controls.dispose();
+  }
 });

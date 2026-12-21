@@ -72,6 +72,8 @@ export function createPaneCameras(
     applyPaneMouseProfile(controls, preset);
     controls.touches = { ONE: THREE.TOUCH.ROTATE, TWO: THREE.TOUCH.DOLLY_PAN };
     controls.enabled = false;
+    // OrbitControls initializes against world origin; commit the preset target before any pane renders.
+    controls.update();
     panes.set(preset, { preset, camera, target, controls, viewHeight: 100 });
   }
   return panes;
