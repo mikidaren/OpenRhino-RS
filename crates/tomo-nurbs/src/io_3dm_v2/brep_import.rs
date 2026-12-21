@@ -1,0 +1,991 @@
+    use super::*;
+    use crate::brep::v2::*;
+    use tomo_geom::Plane;
+    pub(super) const CLASS_BREP: [u8; 16] = [
+        0xc5, 0xdb, 0xb5, 0x60, 0x60, 0xe6, 0xd3, 0x11, 0xbf, 0xe4, 0, 0x10, 0x83, 1, 0x22, 0xf0,
+    ];
+    const LINE: [u8; 16] = [
+        0xdb, 0xd4, 0xd7, 0x4e, 0x47, 0xe9, 0xd3, 0x11, 0xbf, 0xe5, 0, 0x10, 0x83, 1, 0x22, 0xf0,
+    ];
+    const ANON: u32 = 0x40008000;
+    #[derive(Copy, Clone)]
+    struct Line {
+        nurbs: bool,
+        a: Vec3,
+        b: Vec3,
+        domain: [f64; 2],
+    }
+    fn xyz(r: &mut Read<'_>) -> R<Vec3> {
+        Ok(Vec3::new(r.f64()?, r.f64()?, r.f64()?))
+    }
+    fn dom(r: &mut Read<'_>) -> R<[f64; 2]> {
+        let v = [r.f64()?, r.f64()?];
+        if v[0] >= v[1] {
+            return Err(bad("invalid parameter interval"));
+        }
+        Ok(v)
+    }
+    fn idx(r: &mut Read<'_>) -> R<usize> {
+        let n = r.u32()? as usize;
+        if n > MAX_CVS {
+            return Err(bad("B-Rep index or count too large"));
+        }
+        Ok(n)
+    }
+    fn list(r: &mut Read<'_>) -> R<Vec<usize>> {
+        let n = idx(r)?;
+        if n > r.0.len() / 4 {
+            return Err(bad("truncated topology index list"));
+        }
+        (0..n).map(|_| idx(r)).collect()
+    }
+    fn bool32(r: &mut Read<'_>) -> R<bool> {
+        match r.u32()? {
+            0 => Ok(false),
+            1 => Ok(true),
+            _ => Err(bad("invalid orientation flag")),
+        }
+    }
+    fn at<T>(a: &[T], i: usize) -> R<&T> {
+        a.get(i)
+            .ok_or_else(|| bad("missing B-Rep topology reference"))
+    }
+    fn slots<T>(raw: Chunk<'_>, mut extract: impl FnMut([u8; 16], Chunk<'_>) -> R<T>) -> R<Vec<T>> {
+        let mut p = Read(raw.data);
+        if p.byte()? != 0x10 {
+            return Err(unsupported("geometry array version"));
+        }
+        let n = idx(&mut p)?;
+        if n > p.0.len() / 16 {
+            return Err(bad("truncated geometry array"));
+        }
+        let mut crc_direct = raw.data[..5].to_vec();
+        let mut out = Vec::new();
+        for _ in 0..n {
+            let b = p.take(4)?;
+            crc_direct.extend_from_slice(b);
+            if b != 1u32.to_le_bytes() {
+                return Err(unsupported("empty geometry slot"));
+            }
+            let (id, d) = class(p.expect(CLASS)?)?;
+            out.push(extract(id, d)?);
+        }
+        p.done()?;
+        raw.check(&[&crc_direct])?;
+        Ok(out)
+    }
+    fn line(id: [u8; 16], d: Chunk<'_>, dim: i32) -> R<Line> {
+        if id == UUID_CURVE {
+            d.check(&[d.data])?;
+            let mut r = Read(d.data);
+            let ver = r.byte()?;
+            if !matches!(ver, 0x10 | 0x11)
+                || r.i32()? != dim
+                || r.i32()? != 0
+                || r.u32()? != 2
+                || r.u32()? != 2
+            {
+                return Err(unsupported(
+                    "edge or trim is not a two-pole polynomial line",
+                ));
+            }
+            r.take(56)?;
+            let k = knots(&mut r, 1, 2)?;
+            if r.u32()? != 2 {
+                return Err(bad("invalid linear NURBS controls"));
+            }
+            let point = |r: &mut Read<'_>| -> R<Vec3> {
+                Ok(Vec3::new(
+                    r.f64()?,
+                    r.f64()?,
+                    if dim == 3 { r.f64()? } else { 0. },
+                ))
+            };
+            let a = point(&mut r)?;
+            let b = point(&mut r)?;
+            if a == b {
+                return Err(bad("zero-length NURBS edge or trim"));
+            }
+            if ver == 0x11 && r.byte()? > 1 {
+                return Err(bad("invalid friendly tag"));
+            }
+            r.done()?;
+            return Ok(Line {
+                a,
+                b,
+                nurbs: true,
+                domain: [k[1], k[2]],
+            });
+        }
+        if id != LINE {
+            return Err(unsupported("non-line B-Rep edge/trim support"));
+        }
+        d.check(&[d.data])?;
+        let mut p = Read(d.data);
+        if p.byte()? != 0x10 {
+            return Err(unsupported("line archive version"));
+        }
+        let a = xyz(&mut p)?;
+        let b = xyz(&mut p)?;
+        let domain = dom(&mut p)?;
+        if p.i32()? != dim || a == b || (dim == 2 && (a.z != 0. || b.z != 0.)) {
+            return Err(bad("invalid trim/edge line"));
+        }
+        p.done()?;
+        Ok(Line {
+            a,
+            b,
+            domain,
+            nurbs: false,
+        })
+    }
+    fn rows<T>(
+        raw: Chunk<'_>,
+        min_row: usize,
+        versions: &[u8],
+        mut take: impl FnMut(&mut Read<'_>) -> R<T>,
+        tail: impl FnOnce(u8, usize, &mut Read<'_>) -> R<()>,
+    ) -> R<Vec<T>> {
+        raw.check(&[raw.data])?;
+        let mut p = Read(raw.data);
+        let ver = p.byte()?;
+        if !versions.contains(&ver) {
+            return Err(unsupported("topology array version"));
+        }
+        let n = idx(&mut p)?;
+        if n > p.0.len() / min_row {
+            return Err(bad("truncated topology array"));
+        }
+        let mut out = Vec::new();
+        for i in 0..n {
+            if idx(&mut p)? != i {
+                return Err(bad("stored topology index mismatch"));
+            }
+            out.push(take(&mut p)?);
+        }
+        tail(ver, n, &mut p)?;
+        p.done()?;
+        Ok(out)
+    }
+    struct AffineChart {
+        frame: Plane,
+        p: Vec3,
+        du: Vec3,
+        dv: Vec3,
+    }
+    struct Chart {
+        native: Native3dmFaceSupport,
+        affine: Option<AffineChart>,
+        u: [f64; 2],
+        v: [f64; 2],
+    }
+    impl Chart {
+        fn extract(id: [u8; 16], d: Chunk<'_>, scale: f64) -> R<Self> {
+            const PLANE: [u8; 16] = [
+                0xdf, 0xd4, 0xd7, 0x4e, 0x47, 0xe9, 0xd3, 0x11, 0xbf, 0xe5, 0, 0x10, 0x83, 1, 0x22,
+                0xf0,
+            ];
+            if id == PLANE {
+                d.check(&[d.data])?;
+                let mut r = Read(d.data);
+                let ver = r.byte()?;
+                if !matches!(ver, 0x10 | 0x11) {
+                    return Err(unsupported("plane surface record version"));
+                }
+                let o = xyz(&mut r)?;
+                let x = xyz(&mut r)?;
+                let y = xyz(&mut r)?;
+                let n = xyz(&mut r)?;
+                let eq = xyz(&mut r)?;
+                let offset = r.f64()?;
+                if eq != n
+                    || (eq.dot(o) + offset).abs()
+                        > 128. * f64::EPSILON * (eq.dot(o).abs() + offset.abs()).max(1.)
+                {
+                    return Err(bad("inconsistent native plane equation"));
+                }
+                let u = dom(&mut r)?;
+                let v = dom(&mut r)?;
+                let eu = if ver == 0x11 { dom(&mut r)? } else { u };
+                let ev = if ver == 0x11 { dom(&mut r)? } else { v };
+                r.done()?;
+                let base = o * scale;
+                let frame = RigidPlacement::try_from(Plane {
+                    origin: base,
+                    x_axis: x,
+                    y_axis: y,
+                    normal: n,
+                })?
+                .frame();
+                let p = base + x * (eu[0] * scale) + y * (ev[0] * scale);
+                // p is source chart (umin,vmin), not necessarily the native plane origin.
+                return Ok(Chart {
+                    native: Native3dmFaceSupport::Plane {
+                        plane_m: frame,
+                        u_domain: u,
+                        v_domain: v,
+                        u_extents: eu,
+                        v_extents: ev,
+                    },
+                    affine: Some(AffineChart {
+                        frame,
+                        p,
+                        du: x * ((eu[1] - eu[0]) * scale),
+                        dv: y * ((ev[1] - ev[0]) * scale),
+                    }),
+                    u,
+                    v,
+                });
+            }
+            let Native3dmGeometry::Surface(Surface3D::NurbsSurface { surface: s }) =
+                geom(id, d, 8)?
+            else {
+                return Err(unsupported("non-NURBS face support"));
+            };
+            if (s.degree_u, s.degree_v, s.num_u, s.num_v) != (1, 1, 2, 2) {
+                return Err(unsupported("surface lacks affine planar certificate"));
+            }
+            // A common rational weight is not sufficient: native H / w can
+            // round away a nonzero coefficient before this classifier sees it.
+            if s.control_points.iter().any(|p| p.weight != 1.) {
+                return Err(unsupported(
+                    "native bilinear B-Rep support requires all unit weights",
+                ));
+            }
+            let [p0, pv, pu, puv]: [Vec3; 4] = s
+                .control_points
+                .iter()
+                .map(|p| p.pos)
+                .collect::<Vec<_>>()
+                .try_into()
+                .map_err(|_| bad("bilinear control net"))?;
+            let a = pu - p0;
+            let b = pv - p0;
+            if !write_geometry::exact_bilinear_affine([p0, pv, pu, puv])? {
+                // Keep the original tensor-product map. For a bilinear regular
+                // surface each constant-u or constant-v trace is exactly a line;
+                // the v2 validator separately proves the complete patch regular.
+                let u = [s.knots_u[1], s.knots_u[2]];
+                let v = [s.knots_v[1], s.knots_v[2]];
+                let mut native = s;
+                for cp in &mut native.control_points {
+                    cp.pos = cp.pos * scale;
+                    if ![cp.pos.x, cp.pos.y, cp.pos.z]
+                        .into_iter()
+                        .all(f64::is_finite)
+                    {
+                        return Err(bad("non-finite converted support"));
+                    }
+                }
+                if scale != 1. {
+                    let cp = &native.control_points;
+                    if write_geometry::exact_bilinear_affine([
+                        cp[0].pos, cp[1].pos, cp[2].pos, cp[3].pos,
+                    ])? {
+                        return Err(unsupported(
+                            "unit conversion would erase non-affine native B-Rep support",
+                        ));
+                    }
+                }
+                return Ok(Chart {
+                    native: Native3dmFaceSupport::Nurbs(native),
+                    affine: None,
+                    u,
+                    v,
+                });
+            }
+            let p = p0 * scale;
+            let a = a * scale;
+            let b = b * scale;
+            if ![p.x, p.y, p.z, a.x, a.y, a.z, b.x, b.y, b.z]
+                .into_iter()
+                .all(f64::is_finite)
+            {
+                return Err(bad("non-finite affine chart after scaling"));
+            }
+            let x = a.normalize();
+            let normal = a.cross(b).normalize();
+            let y = normal.cross(x);
+            if normal.length() < 0.99 || !a.length().is_finite() || !b.length().is_finite() {
+                return Err(unsupported("degenerate affine support"));
+            }
+            let mut frame = Plane {
+                origin: p,
+                x_axis: x,
+                y_axis: y,
+                normal,
+            };
+            let u = [s.knots_u[1], s.knots_u[2]];
+            let v = [s.knots_v[1], s.knots_v[2]];
+            // Canonicalize the orthonormal chart once, not the world-space solid.
+            // Two directions specify a CAD plane; its Y axis and projected X
+            // are derived. Refuse ill-conditioned frames that cannot settle.
+            let mut stable = false;
+            for _ in 0..16 {
+                let z = frame.normal.normalize();
+                let x0 = frame.x_axis.normalize();
+                let y = z.cross(x0).normalize();
+                let x = y.cross(z);
+                let next = Plane {
+                    origin: p,
+                    x_axis: x,
+                    y_axis: y,
+                    normal: z,
+                };
+                if next == frame {
+                    stable = true;
+                    break;
+                }
+                frame = next;
+            }
+            if !stable {
+                return Err(unsupported("unstable planar reference directions"));
+            }
+            let mut native = s;
+            for cp in &mut native.control_points {
+                cp.pos = cp.pos * scale;
+            }
+            Ok(Chart {
+                native: Native3dmFaceSupport::Nurbs(native),
+                affine: Some(AffineChart {
+                    frame,
+                    p,
+                    du: a,
+                    dv: b,
+                }),
+                u,
+                v,
+            })
+        }
+        fn lift(&self, q: Vec3) -> R<([f64; 2], Vec3)> {
+            if q.x < self.u[0] || q.x > self.u[1] || q.y < self.v[0] || q.y > self.v[1] {
+                return Err(bad("trim outside support"));
+            }
+            let Some(ch) = &self.affine else {
+                return match &self.native {
+                    Native3dmFaceSupport::Nurbs(s) => Ok(([q.x, q.y], s.evaluate(q.x, q.y))),
+                    _ => Err(bad("missing native surface chart")),
+                };
+            };
+            let v = ch.du * ((q.x - self.u[0]) / (self.u[1] - self.u[0]))
+                + ch.dv * ((q.y - self.v[0]) / (self.v[1] - self.v[0]));
+            Ok(([v.dot(ch.frame.x_axis), v.dot(ch.frame.y_axis)], ch.p + v))
+        }
+    }
+    pub(super) fn unit_scale(u: u32) -> R<f64> {
+        crate::brep::v2::session_document::native_document_unit_factor(u)
+            .ok_or_else(|| unsupported("B-Rep length unit not mapped to metres"))
+    }
+    struct V {
+        pt: Vec3,
+        edges: Vec<usize>,
+    }
+    struct E {
+        crv: usize,
+        verts: [usize; 2],
+        trims: Vec<usize>,
+        range: [f64; 2],
+    }
+    struct T {
+        crv: usize,
+        verts: [usize; 2],
+        edge: usize,
+        rev: bool,
+        boundary: bool,
+        lp: usize,
+        range: [f64; 2],
+    }
+    struct L {
+        trims: Vec<usize>,
+        ty: u32,
+        face: usize,
+    }
+    struct F {
+        reversed: bool,
+        loops: Vec<usize>,
+        surf: usize,
+    }
+    pub(super) fn body(
+        d: Chunk<'_>,
+        id: [u8; 16],
+        unit: u32,
+    ) -> R<(BrepBodyV2, Native3dmBrepSource)> {
+        let scale = unit_scale(unit)?;
+        let mut p = Read(d.data);
+        let vers = p.byte()?;
+        if !matches!(vers, 0x32 | 0x33) {
+            return Err(unsupported("B-Rep record version"));
+        }
+        let c2 = slots(p.expect(ANON)?, |id, d| line(id, d, 2))?;
+        let c3 = slots(p.expect(ANON)?, |id, d| line(id, d, 3))?;
+        let charts = slots(p.expect(ANON)?, |id, d| Chart::extract(id, d, scale))?;
+        let v = rows(
+            p.expect(ANON)?,
+            40,
+            &[0x10],
+            |r| {
+                let pt = xyz(r)? * scale;
+                let edges = list(r)?;
+                let _tol = r.f64()?;
+                Ok(V { pt, edges })
+            },
+            |_, _, _| Ok(()),
+        )?;
+        let e = rows(
+            p.expect(ANON)?,
+            64,
+            &[0x10],
+            |r| {
+                let crv = idx(r)?;
+                if bool32(r)? {
+                    return Err(unsupported("reverse edge proxy"));
+                }
+                let range = dom(r)?;
+                let verts = [idx(r)?, idx(r)?];
+                let trims = list(r)?;
+                let _tol = r.f64()?;
+                if dom(r)? != range {
+                    return Err(unsupported("reparametrized edge"));
+                }
+                Ok(E {
+                    crv,
+                    verts,
+                    trims,
+                    range,
+                })
+            },
+            |_, _, _| Ok(()),
+        )?;
+        let t = rows(
+            p.expect(ANON)?,
+            132,
+            &[0x10],
+            |r| {
+                let crv = idx(r)?;
+                let range = dom(r)?;
+                let edge = idx(r)?;
+                let verts = [idx(r)?, idx(r)?];
+                let rev = bool32(r)?;
+                let boundary = match r.u32()? {
+                    1 => true,
+                    2 => false,
+                    _ => return Err(unsupported("singular, seam, or unsupported trim type")),
+                };
+                let _iso = r.u32()?;
+                let lp = idx(r)?;
+                r.take(16)?;
+                if dom(r)? != range || r.take(32)?.iter().any(|x| *x != 0) {
+                    return Err(unsupported("nonstandard trim proxy"));
+                }
+                r.take(16)?;
+                Ok(T {
+                    crv,
+                    range,
+                    edge,
+                    verts,
+                    rev,
+                    boundary,
+                    lp,
+                })
+            },
+            |_, _, _| Ok(()),
+        )?;
+        let l = rows(
+            p.expect(ANON)?,
+            16,
+            &[0x10],
+            |r| {
+                let trims = list(r)?;
+                let ty = r.u32()?;
+                let face = idx(r)?;
+                Ok(L { trims, ty, face })
+            },
+            |_, _, _| Ok(()),
+        )?;
+        let mut face_uuids = Vec::new();
+        let f = rows(
+            p.expect(ANON)?,
+            20,
+            &[0x11, 0x12],
+            |r| {
+                let loops = list(r)?;
+                let surf = idx(r)?;
+                let reversed = bool32(r)?;
+                if r.i32()? != 0 {
+                    return Err(unsupported("per-face render material channel"));
+                }
+                Ok(F {
+                    loops,
+                    surf,
+                    reversed,
+                })
+            },
+            |ver, n, r| {
+                let mut seen = BTreeSet::new();
+                for _ in 0..n {
+                    let uuid = r.bytes::<16>()?;
+                    if uuid != [0; 16] && !seen.insert(uuid) {
+                        return Err(bad("duplicate source face UUID"));
+                    }
+                    face_uuids.push(uuid);
+                }
+                if ver == 0x12 {
+                    match r.byte()? {
+                        0 => {}
+                        1 => return Err(unsupported("per-face colors")),
+                        _ => return Err(bad("invalid per-face color flag")),
+                    }
+                }
+                Ok(())
+            },
+        )?;
+        let bbox = p.take(48)?;
+        for _ in 0..2 {
+            let msh = p.expect(ANON)?;
+            if msh.data.len() != f.len() || msh.data.iter().any(|b| *b != 0) {
+                return Err(unsupported("attached mesh caches"));
+            }
+            msh.check(&[msh.data])?;
+        }
+        let solid = p.take(4)?;
+        if !matches!(
+            u32::from_le_bytes(solid.try_into().map_err(|_| bad("solid flag"))?),
+            0 | 1
+        ) {
+            return Err(unsupported("open or reversed B-Rep"));
+        }
+        if vers == 0x33 {
+            let region = p.expect(ANON)?;
+            if region.data != [1, 0, 0, 0, 1, 0, 0, 0, 0] {
+                return Err(unsupported("nonempty region topology"));
+            }
+            region.check(&[region.data])?;
+        }
+        p.done()?;
+        d.check(&[&[vers], bbox, solid])?;
+        if f.is_empty() || v.is_empty() || l.is_empty() || t.is_empty() || e.is_empty() {
+            return Err(bad("empty shell"));
+        }
+        let pr = id.iter().map(|b| format!("{b:02x}")).collect::<String>();
+        let key = |kind: &str, i: usize| format!("{pr}:{kind}:{i}");
+        let mut body = BrepBodyV2 {
+            schema: BrepSchemaV2::V2,
+            id: BodyId(pr.clone()),
+            placement: RigidPlacement::try_from(Plane::xy())?,
+            vertices: vec![],
+            edges: vec![],
+            coedges: vec![],
+            loops: vec![],
+            faces: vec![],
+            shells: vec![],
+        };
+        for (i, node) in v.iter().enumerate() {
+            let mut seen = BTreeSet::new();
+            for &j in &node.edges {
+                if !at(&e, j)?.verts.contains(&i) || !seen.insert(j) {
+                    return Err(bad("invalid vertex-edge adjacency"));
+                }
+            }
+            if seen.is_empty() {
+                return Err(bad("unreferenced vertex"));
+            }
+            body.vertices.push(Vertex {
+                id: VertexId(key("v", i)),
+                position: node.pt,
+            });
+        }
+        let normalized = ParameterRange { min: 0., max: 1. };
+        for (i, edge) in e.iter().enumerate() {
+            let [a, b] = edge.verts;
+            if a == b || !at(&v, a)?.edges.contains(&i) || !at(&v, b)?.edges.contains(&i) {
+                return Err(bad("edge endpoint back-reference mismatch"));
+            }
+            let g = at(&c3, edge.crv)?;
+            if g.domain != edge.range {
+                return Err(unsupported("partially used edge curve"));
+            }
+            if g.a * scale != v[a].pt || g.b * scale != v[b].pt {
+                return Err(bad("edge curve does not meet its declared vertices"));
+            }
+            let expected = match edge.trims.as_slice() {
+                [_] => true,
+                [a, b] if a != b => false,
+                _ => return Err(bad("non-manifold or duplicate edge uses")),
+            };
+            if edge.trims.iter().any(|&n| {
+                t.get(n)
+                    .is_none_or(|t| t.edge != i || t.boundary != expected)
+            }) {
+                return Err(bad("edge boundary type or trim back-reference mismatch"));
+            }
+            body.edges.push(Edge {
+                id: EdgeId(key("e", i)),
+                start: VertexId(key("v", a)),
+                end: VertexId(key("v", b)),
+                curve: Curve3D::Line {
+                    start: v[a].pt,
+                    end: v[b].pt,
+                },
+                domain: normalized,
+            });
+        }
+        let mut neighbor = vec![vec![]; f.len()];
+        for (i, tr) in t.iter().enumerate() {
+            let edge = at(&e, tr.edge)?;
+            if !edge.trims.contains(&i) {
+                return Err(bad("trim not in edge back-references"));
+            }
+            let twin = edge.trims.iter().copied().find(|&j| j != i);
+            let lo = at(&l, tr.lp)?;
+            if !lo.trims.contains(&i) {
+                return Err(bad("trim not in source loop"));
+            }
+            let face = at(&f, lo.face)?;
+            if let Some(j) = twin {
+                let other = at(&l, at(&t, j)?.lp)?.face;
+                at(&f, other)?;
+                neighbor[lo.face].push(other);
+            }
+            let chart = at(&charts, face.surf)?;
+            let g = at(&c2, tr.crv)?;
+            if tr.range != g.domain {
+                return Err(unsupported("partially used 2D trim"));
+            }
+            let a = edge.verts[usize::from(tr.rev)];
+            let b = edge.verts[usize::from(!tr.rev)];
+            // The source reversal is relative to the underlying surface, not its face.
+            // On a reversed face material runs against the authored trim.
+            let reversed = tr.rev ^ face.reversed;
+            if tr.verts != [a, b] {
+                return Err(bad("inconsistent native trim endpoints"));
+            }
+            if let Some(j) = twin {
+                let peer = at(&t, j)?;
+                let peer_face = at(&f, at(&l, peer.lp)?.face)?;
+                if reversed == (peer.rev ^ peer_face.reversed) {
+                    return Err(bad("inconsistent material-side twin traversal"));
+                }
+            }
+            if chart.affine.is_none() && g.a.x != g.b.x && g.a.y != g.b.y {
+                return Err(unsupported("non-isoparametric trim of a curved surface"));
+            }
+            let (_, wa) = chart.lift(g.a)?;
+            let (_, wb) = chart.lift(g.b)?;
+            // Both maps are affine on this closed interval, hence matching
+            // endpoints certify the entire lift. Never use display samples.
+            let tol = (v[a].pt.distance(v[b].pt) * 1e-12).min(1e-10);
+            if !(wa.distance(v[a].pt) <= tol && wb.distance(v[b].pt) <= tol) {
+                return Err(bad("trim lift disagrees with its topological edge"));
+            }
+            let (aa, bb) = if let Some(ch) = &chart.affine {
+                let project = |point: Vec3| {
+                    let d = point - ch.frame.origin;
+                    [d.dot(ch.frame.x_axis), d.dot(ch.frame.y_axis)]
+                };
+                (project(v[a].pt), project(v[b].pt))
+            } else {
+                ([g.a.x, g.a.y], [g.b.x, g.b.y])
+            };
+            let (aa, bb) = if face.reversed { (bb, aa) } else { (aa, bb) };
+            body.coedges.push(Coedge {
+                id: CoedgeId(key("t", i)),
+                edge: EdgeId(key("e", tr.edge)),
+                twin: twin.map(|j| CoedgeId(key("t", j))),
+                orientation: if reversed {
+                    Orientation::Reversed
+                } else {
+                    Orientation::Forward
+                },
+                pcurve: PCurve2D::Line {
+                    start: aa,
+                    end: bb,
+                    domain: normalized,
+                },
+            });
+        }
+        let mut seen = BTreeSet::new();
+        let mut stack = vec![0];
+        while let Some(i) = stack.pop() {
+            if seen.insert(i) {
+                stack.extend(neighbor[i].iter().copied());
+            }
+        }
+        if seen.len() != f.len() {
+            return Err(unsupported(
+                "multiple components need separate shell classification",
+            ));
+        }
+        for (i, lp) in l.iter().enumerate() {
+            let face = at(&f, lp.face)?;
+            if !face.loops.contains(&i) || lp.trims.len() < 3 {
+                return Err(bad("invalid loop ownership or arity"));
+            }
+            let mut seen = BTreeSet::new();
+            for &tr in &lp.trims {
+                if at(&t, tr)?.lp != i || !seen.insert(tr) {
+                    return Err(bad("duplicate or foreign trim"));
+                }
+            }
+            let mut coedges: Vec<_> = lp.trims.iter().map(|&j| CoedgeId(key("t", j))).collect();
+            if face.reversed {
+                coedges.reverse();
+            }
+            body.loops.push(Loop {
+                id: LoopId(key("l", i)),
+                coedges,
+            });
+        }
+        for (i, face) in f.iter().enumerate() {
+            let ch = at(&charts, face.surf)?;
+            let mut outer = None;
+            let mut inner_loops = vec![];
+            let mut seen = BTreeSet::new();
+            for &j in &face.loops {
+                let lp = at(&l, j)?;
+                if lp.face != i || !seen.insert(j) {
+                    return Err(bad("foreign or duplicate loop"));
+                }
+                let lid = LoopId(key("l", j));
+                match lp.ty {
+                    1 => {
+                        if outer.replace(lid).is_some() {
+                            return Err(bad("multiple outer loops"));
+                        }
+                    }
+                    2 => inner_loops.push(lid),
+                    _ => return Err(unsupported("slit or nonstandard loop")),
+                }
+            }
+            if outer.is_none() {
+                return Err(bad("missing outer loop"));
+            }
+            // Store the tight domain of retained trims, not the generally
+            // larger rectangle of the untrimmed supporting surface.
+            let (mut lo, mut hi) = ([f64::INFINITY; 2], [f64::NEG_INFINITY; 2]);
+            for &j in &face.loops {
+                for &k in &l[j].trims {
+                    let PCurve2D::Line { start, end, .. } = &body.coedges[k].pcurve else {
+                        return Err(unsupported("nonlinear planar trim bounds"));
+                    };
+                    for n in 0..2 {
+                        lo[n] = lo[n].min(start[n]).min(end[n]);
+                        hi[n] = hi[n].max(start[n]).max(end[n]);
+                    }
+                }
+            }
+            let domain = SurfaceDomain {
+                u: ParameterRange {
+                    min: lo[0],
+                    max: hi[0],
+                },
+                v: ParameterRange {
+                    min: lo[1],
+                    max: hi[1],
+                },
+            };
+            body.faces.push(Face {
+                id: FaceId(if face_uuids[i] == [0; 16] {
+                    key("f", i)
+                } else {
+                    format!(
+                        "{pr}:face:{}",
+                        face_uuids[i]
+                            .iter()
+                            .map(|b| format!("{b:02x}"))
+                            .collect::<String>()
+                    )
+                }),
+                surface: match (&ch.affine, &ch.native) {
+                    (Some(a), _) => Surface3D::Plane { frame: a.frame },
+                    (None, Native3dmFaceSupport::Nurbs(s)) => {
+                        Surface3D::NurbsSurface { surface: s.clone() }
+                    }
+                    _ => return Err(bad("missing support transform")),
+                },
+                orientation: if face.reversed {
+                    Orientation::Reversed
+                } else {
+                    Orientation::Forward
+                },
+                domain,
+                outer_loop: outer,
+                inner_loops,
+            });
+        }
+        let open = t.iter().any(|tr| tr.boundary);
+        if open && solid != 0u32.to_le_bytes() {
+            return Err(bad("solid marker contradicts free boundaries"));
+        }
+        body.shells.push(Shell {
+            id: ShellId(key("s", 0)),
+            kind: if open {
+                ShellKind::Open
+            } else {
+                ShellKind::Outer
+            },
+            faces: body.faces.iter().map(|f| f.id.clone()).collect(),
+        });
+        validate::validate(&body, 1e-9)?;
+        // Archive ownership was validated above. Preserve each source 2D basis,
+        // its directed parameter interval and original face chart even where the
+        // editable v2 equivalent uses a canonical plane in metre coordinates.
+        let trims = t
+            .iter()
+            .map(|tr| {
+                let g = &c2[tr.crv];
+                let domain = ParameterRange {
+                    min: g.domain[0],
+                    max: g.domain[1],
+                };
+                let start = [g.a.x, g.a.y];
+                let end = [g.b.x, g.b.y];
+                let curve = if g.nurbs {
+                    PCurve2D::NurbsCurve {
+                        degree: 1,
+                        knots: vec![domain.min, domain.min, domain.max, domain.max],
+                        control_points: vec![
+                            WeightedUv {
+                                position: start,
+                                weight: 1.,
+                            },
+                            WeightedUv {
+                                position: end,
+                                weight: 1.,
+                            },
+                        ],
+                        domain,
+                    }
+                } else {
+                    PCurve2D::Line { start, end, domain }
+                };
+                Native3dmTrimSource {
+                    face_index: l[tr.lp].face,
+                    loop_index: tr.lp,
+                    edge_index: tr.edge,
+                    curve_2d_index: tr.crv,
+                    reversed_edge: tr.rev,
+                    curve,
+                }
+            })
+            .collect();
+        let edges = e
+            .iter()
+            .map(|e| -> R<_> {
+                let g = at(&c3, e.crv)?;
+                let domain = ParameterRange {
+                    min: e.range[0],
+                    max: e.range[1],
+                };
+                let (a, b) = (g.a * scale, g.b * scale);
+                let curve = if g.nurbs {
+                    Curve3D::NurbsCurve {
+                        curve: NurbsCurve::new(
+                            1,
+                            vec![domain.min, domain.min, domain.max, domain.max],
+                            vec![ControlPoint::new(a, 1.), ControlPoint::new(b, 1.)],
+                            false,
+                        )?,
+                    }
+                } else {
+                    Curve3D::Line { start: a, end: b }
+                };
+                Ok(Native3dmEdgeSource {
+                    curve_index: e.crv,
+                    vertex_indices: e.verts,
+                    domain,
+                    curve,
+                })
+            })
+            .collect::<R<Vec<_>>>()?;
+        let source = Native3dmBrepSource {
+            face_reversed: f.iter().map(|face| face.reversed).collect(),
+            edges,
+            supports: charts.into_iter().map(|ch| ch.native).collect(),
+            face_surface_indices: f.iter().map(|x| x.surf).collect(),
+            trims,
+        };
+        Ok((body, source))
+    }
+
+    #[cfg(test)]
+    mod affine_native_classification_tests {
+        use super::*;
+
+        fn classify_scaled(raw: &[u8], scale: f64) -> R<Chart> {
+            let mut r = Read(raw);
+            let (id, d) = class(r.expect(CLASS)?)?;
+            assert_eq!(id, UUID_SURFACE);
+            r.done()?;
+            Chart::extract(id, d, scale)
+        }
+
+        fn classify(raw: &[u8]) -> R<Chart> {
+            classify_scaled(raw, 1.)
+        }
+
+        #[test]
+        fn native_chart_refuses_nonunit_brep_support_and_nonaffine_unit_collapse() {
+            let rational = include_bytes!(
+                "affine_predicate_fixtures/nonunit-rational-brep-support.bin"
+            );
+            let mut r = Read(rational);
+            let (id, d) = class(r.expect(CLASS).unwrap()).unwrap();
+            let Native3dmGeometry::Surface(Surface3D::NurbsSurface { surface }) =
+                geom(id, d, 8).unwrap()
+            else {
+                panic!("standalone rational NURBS route was changed");
+            };
+            assert!(surface.control_points.iter().all(|c| {
+                c.weight == 3. && c.pos.z.to_bits() == (1.0f64 / 3.).to_bits()
+            }));
+            assert!(matches!(
+                classify(rational),
+                Err(BrepV2Error::UnsupportedInterchange(reason)) if reason.contains("unit weights")
+            ));
+
+            let unit_sensitive = include_bytes!(
+                "affine_predicate_fixtures/units-collapse-nonaffine-mm.bin"
+            );
+            assert!(classify(unit_sensitive).unwrap().affine.is_none());
+            assert!(matches!(
+                classify_scaled(unit_sensitive, unit_scale(2).unwrap()),
+                Err(BrepV2Error::UnsupportedInterchange(reason)) if reason.contains("erase non-affine")
+            ));
+        }
+
+        #[test]
+        fn native_chart_exact_affine_planes_are_not_inferred_from_rounded_differences() {
+            let original = include_bytes!("affine_predicate_fixtures/affine.bin");
+            let c = classify(original).unwrap();
+            assert!(
+                c.affine.is_some(),
+                "exact affine control net must stay supported"
+            );
+            assert_eq!((c.u, c.v), ([-2., 3.], [1., 7.]));
+
+            let tiny = include_bytes!("affine_predicate_fixtures/tiny-warp.bin");
+            let clear = include_bytes!("affine_predicate_fixtures/clear-warp.bin");
+            let trapezoid = include_bytes!(
+                "affine_predicate_fixtures/planar-nonaffine-trapezoid.bin"
+            );
+            for authored in [tiny.as_slice(), clear.as_slice(), trapezoid.as_slice()] {
+                let c = classify(authored).unwrap();
+                assert!(
+                    c.affine.is_none(),
+                    "non-affine native support must not enter the plane branch"
+                );
+                let Native3dmFaceSupport::Nurbs(s) = c.native else {
+                    panic!("original exact tensor class was lost");
+                };
+                assert_eq!((s.domain_u(), s.domain_v()), ((-2., 3.), (1., 7.)));
+            }
+            let c = classify(tiny).unwrap();
+            let Native3dmFaceSupport::Nurbs(s) = c.native else {
+                panic!("tiny native warp flattened")
+            };
+            assert_eq!(
+                s.control_points[0].pos.z.to_bits(),
+                (2.0f64).powi(-54).to_bits()
+            );
+        }
+    }

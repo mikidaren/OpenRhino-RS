@@ -1,0 +1,441 @@
+{
+  "schema": "tomo.wave-j.public/1",
+  "j1_j3_harness_sha256": "35b686d91e735a6b021c942199e953aa82c3f368445166fd8fb3f53bd8262d51",
+  "j1_j3_controller_sha256": "e8b001165a15e9648ebc832c61958f24db4be7ad64bffd800bec78115c55944d",
+  "scope": "optimized Linux fresh processes; natural OS page cache; kernel and CLI workloads only; not packaged desktop/WASM performance",
+  "rust": {
+    "passed": 3083,
+    "failed": 0,
+    "ignored": 0,
+    "suites": 61
+  },
+  "j1_j3": {
+    "initial_controller_scope": {
+      "runs": 510,
+      "peak_rss_bytes": 56033280,
+      "scope": "earlier parent-driven OS wait4 high-water; superseded by fresh lightweight controller, not comparable to application heap"
+    },
+    "runs": 510,
+    "cases": {
+      "J1-curve-boolean": {
+        "samples": 30,
+        "p50_ns": 25612217,
+        "p95_ns": 61388398,
+        "peak_rss_bytes": 14942208,
+        "rss_supported_samples": 30
+      },
+      "J1-mesh-path-panic-regression": {
+        "samples": 30,
+        "p50_ns": 12343386,
+        "p95_ns": 38757779,
+        "peak_rss_bytes": 14942208,
+        "rss_supported_samples": 30
+      },
+      "J2-dxf-dirty": {
+        "samples": 30,
+        "p50_ns": 6091159,
+        "p95_ns": 23493207,
+        "peak_rss_bytes": 14942208,
+        "rss_supported_samples": 30
+      },
+      "J2-3dm-dirty": {
+        "samples": 30,
+        "p50_ns": 5836436,
+        "p95_ns": 24380834,
+        "peak_rss_bytes": 14942208,
+        "rss_supported_samples": 30
+      },
+      "J2-skp-reflection": {
+        "samples": 30,
+        "p50_ns": 11234850,
+        "p95_ns": 25602661,
+        "peak_rss_bytes": 14942208,
+        "rss_supported_samples": 30
+      },
+      "J2-skp-upstream-integrity-refusal": {
+        "samples": 30,
+        "p50_ns": 5791683,
+        "p95_ns": 10766115,
+        "peak_rss_bytes": 14942208,
+        "rss_supported_samples": 30
+      },
+      "J3-pushpull-through": {
+        "samples": 30,
+        "p50_ns": 19226166,
+        "p95_ns": 30579036,
+        "peak_rss_bytes": 14942208,
+        "rss_supported_samples": 30
+      },
+      "J3-mixed100-undo-redo": {
+        "samples": 30,
+        "p50_ns": 399518849,
+        "p95_ns": 531503161,
+        "peak_rss_bytes": 30437376,
+        "rss_supported_samples": 30
+      }
+    },
+    "binaries": [
+      {
+        "bytes": 25717480,
+        "sha256": "f33816f2a1625ac6d5782d86b67d051787c249df7ab4d072969a8ab3ee089d55",
+        "name": "j5-cardinal-release-tomo3d"
+      },
+      {
+        "bytes": 16825224,
+        "sha256": "af444d5884bccf9fdcd7d4470313909adb78f710a78bd02e167ddacc42928cb2",
+        "name": "tomo_blueprint-db5a9861ed8c02ed"
+      }
+    ]
+  },
+  "j4": {
+    "runs": 30,
+    "summary": {
+      "wall_ns": {
+        "min": 781177975,
+        "p50": 982728058,
+        "p95": 1470017454,
+        "max": 1721897939
+      },
+      "peak_rss_kib": {
+        "min": 149584,
+        "p50": 149904,
+        "p95": 150236,
+        "max": 150236
+      },
+      "initial_us": {
+        "min": 100058,
+        "p50": 138153,
+        "p95": 372124,
+        "max": 412565
+      },
+      "brute_1000_us": {
+        "min": 5082,
+        "p50": 6638,
+        "p95": 10261,
+        "max": 11980
+      },
+      "bvh_1000_us": {
+        "min": 514,
+        "p50": 755,
+        "p95": 2155,
+        "max": 93375
+      },
+      "nodes": {
+        "min": 35256,
+        "p50": 35256,
+        "p95": 35256,
+        "max": 35256
+      },
+      "one_edit_sync_us": {
+        "min": 449,
+        "p50": 704,
+        "p95": 2431,
+        "max": 4148
+      },
+      "receipt_edit_us": {
+        "min": 265,
+        "p50": 405,
+        "p95": 1652,
+        "max": 2349
+      }
+    },
+    "overlap_p50_speedup_ratio": 8.79205298013245,
+    "binary_bytes": 29858240,
+    "binary_sha256": "ce5a469685052668782c988680276ee705d0cc8bd7e5d67e0a226077195b067d",
+    "supplement_initial": {
+      "runs": 30,
+      "summary": {
+        "wall_ns": {
+          "min": 541408976,
+          "p50": 607297748,
+          "p95": 1044025555,
+          "max": 1187524112
+        },
+        "peak_rss_kib": {
+          "min": 64612,
+          "p50": 64872,
+          "p95": 65120,
+          "max": 65120
+        },
+        "ray": {
+          "linear_ns": {
+            "min": 3492333,
+            "p50": 4807822,
+            "p95": 12047274,
+            "max": 38511908
+          },
+          "indexed_ns": {
+            "min": 6506099,
+            "p50": 8626011,
+            "p95": 19774044,
+            "max": 19863758
+          },
+          "ratio_of_p50": 0.5573633050085376,
+          "paired_speed_ratio": {
+            "min": 0.36125036713912784,
+            "p50": 0.5909024574657314,
+            "p95": 0.8789971644793925,
+            "max": 1.9388027179952554
+          }
+        },
+        "marquee": {
+          "linear_ns": {
+            "min": 2452337,
+            "p50": 3444854,
+            "p95": 8966414,
+            "max": 9851416
+          },
+          "indexed_ns": {
+            "min": 1690452,
+            "p50": 2158308,
+            "p95": 5236565,
+            "max": 6060032
+          },
+          "ratio_of_p50": 1.596090085381697,
+          "paired_speed_ratio": {
+            "min": 0.5354544438959509,
+            "p50": 1.5412481766882367,
+            "p95": 3.776279858019107,
+            "max": 4.454074915362134
+          }
+        },
+        "osnap": {
+          "linear_ns": {
+            "min": 120278692,
+            "p50": 133039548,
+            "p95": 236034990,
+            "max": 281797003
+          },
+          "indexed_ns": {
+            "min": 1696071,
+            "p50": 2156781,
+            "p95": 3419171,
+            "max": 4638630
+          },
+          "ratio_of_p50": 61.68431008989786,
+          "paired_speed_ratio": {
+            "min": 37.885922347843966,
+            "p50": 61.18164182947054,
+            "p95": 91.2281514284474,
+            "max": 108.18162075297205
+          }
+        }
+      },
+      "binary_sha256": "b9f49b984ed6b9b5d1a88ce454c5117f3627ff610663fead2ac2b55433a164ae"
+    },
+    "supplement": {
+      "runs": 30,
+      "summary": {
+        "wall_ns": {
+          "min": 527504521,
+          "p50": 626799594,
+          "p95": 986800453,
+          "max": 1310762444
+        },
+        "peak_rss_kib": {
+          "min": 64976,
+          "p50": 65068,
+          "p95": 65432,
+          "max": 65432
+        },
+        "ray": {
+          "linear_ns": {
+            "min": 3604951,
+            "p50": 4912703,
+            "p95": 8980891,
+            "max": 22281432
+          },
+          "indexed_ns": {
+            "min": 2535301,
+            "p50": 3424866,
+            "p95": 5559843,
+            "max": 12349168
+          },
+          "ratio_of_p50": 1.434421959866459,
+          "paired_speed_ratio": {
+            "min": 0.773982893388592,
+            "p50": 1.5124112534429064,
+            "p95": 2.109070677640307,
+            "max": 2.3191438601065104
+          }
+        },
+        "marquee": {
+          "linear_ns": {
+            "min": 2478554,
+            "p50": 3072219,
+            "p95": 6147554,
+            "max": 13114674
+          },
+          "indexed_ns": {
+            "min": 1506414,
+            "p50": 2023778,
+            "p95": 3667045,
+            "max": 4377565
+          },
+          "ratio_of_p50": 1.5180612695661282,
+          "paired_speed_ratio": {
+            "min": 0.8720083431562833,
+            "p50": 1.5577907639047333,
+            "p95": 3.077949160086497,
+            "max": 3.5763602573734437
+          }
+        },
+        "osnap": {
+          "linear_ns": {
+            "min": 120000075,
+            "p50": 134643164,
+            "p95": 188297179,
+            "max": 241993796
+          },
+          "indexed_ns": {
+            "min": 1600711,
+            "p50": 2047526,
+            "p95": 6889283,
+            "max": 7266118
+          },
+          "ratio_of_p50": 65.75895202307565,
+          "paired_speed_ratio": {
+            "min": 22.54875667032404,
+            "p50": 63.51490188647177,
+            "p95": 110.69851574758479,
+            "max": 139.3061088446104
+          }
+        }
+      },
+      "stable_non_timing": {
+        "entities": 1001,
+        "unknown": 0,
+        "integer_pairs": 1000000,
+        "integer_disagreements": 0,
+        "ray": {
+          "name": "cardinal_forward_ray",
+          "queries": 1000,
+          "linear_tests": 1001000,
+          "visited_nodes": 103636,
+          "tested_leaves": 21509,
+          "candidate_ids": 10000,
+          "unknown_candidate_ids": 0,
+          "identical": true
+        },
+        "marquee": {
+          "name": "cardinal_orthographic_marquee",
+          "queries": 1000,
+          "linear_tests": 1001000,
+          "visited_nodes": 103640,
+          "tested_leaves": 21505,
+          "candidate_ids": 10034,
+          "unknown_candidate_ids": 0,
+          "identical": true
+        },
+        "osnap": {
+          "name": "osnap_world_radius_candidates",
+          "queries": 1000,
+          "linear_tests": 1001000,
+          "visited_nodes": 33086,
+          "tested_leaves": 2623,
+          "candidate_ids": 750,
+          "unknown_candidate_ids": 0,
+          "identical": true
+        }
+      },
+      "binary_sha256": "cf0e3b9ddb8dd931193dd65addf476aa59b42f7f8482c1163a8666c577500ea3"
+    }
+  },
+  "parity": {
+    "passed": true,
+    "carriers": {
+      "j2": {
+        "bytes": 517348,
+        "sha256": "d91a5b1de1eaebeb08d655905cab06a51e49740c8ecf583fa6c5c63be1ba81d1",
+        "streams": 4
+      },
+      "j3": {
+        "bytes": 26279100,
+        "sha256": "4012709c70940ce23c5a91885b3eab422c20c0ac349799e7b278cc1ed82b6ec3",
+        "streams": 4
+      },
+      "j4": {
+        "bytes": 41691755,
+        "sha256": "635cffc892236337ab0b59f7f9b84866a2c352ccf22468c029a9f01fe87006e8",
+        "streams": 4
+      },
+      "i5": {
+        "bytes": 11576668,
+        "sha256": "68f825bc675f0fae75f63185ff13ed7c21cc70ec57bdbe957a865f3790f5b857",
+        "streams": 4
+      }
+    },
+    "node_native_normalized": {
+      "branches": 113,
+      "bytes": 11943424,
+      "sha256": "4cc295714a466bce3562624283907749803b1de8360069b55fd927b918e0b95e",
+      "streams": 4,
+      "normalization": "only generated display UUIDv4; no geometry normalization"
+    },
+    "preset_definitions": 5,
+    "preset_comparison": "unordered JSON object keys only; exact numeric lexemes"
+  },
+  "independent": {
+    "j1": {
+      "external": "FreeCAD analytic reconstruction, not product format roundtrip",
+      "actual_analytic_checks": 8
+    },
+    "j2": {
+      "dxf": 4,
+      "rhino_source": 8,
+      "rhino_writers": 4,
+      "skp_profiles": 3,
+      "skp_writer": 6
+    },
+    "j3": {
+      "files": 36,
+      "probes": 7570,
+      "max_area_error": 2.842170943040401e-14,
+      "max_volume_error": 5.684341886080802e-14
+    },
+    "j4": {
+      "representative_closed_step_files": 8,
+      "material_probes": 22,
+      "max_volume_error": 1.07784003944289e-10
+    },
+    "j5_candidate": {
+      "rhino_readback": 4,
+      "dxf_source_audits": 4,
+      "j3_step_files": 36,
+      "j3_material_probes": 7570,
+      "j4_step_files": 8,
+      "j4_material_probes": 22,
+      "skp_scope": [
+        {
+          "file": "authored-proper.skp",
+          "profile_bodies": 2,
+          "scope": "actual raw profile parity only; no independent SketchUp geometry reader"
+        },
+        {
+          "file": "authored-reflection.skp",
+          "profile_bodies": 2,
+          "scope": "actual raw profile parity only; no independent SketchUp geometry reader"
+        },
+        {
+          "file": "authored-double-reflection.skp",
+          "profile_bodies": 2,
+          "scope": "actual raw profile parity only; no independent SketchUp geometry reader"
+        }
+      ]
+    }
+  },
+  "receipt_sha256": {
+    "cold": "7adf95fe5174f19edad1cb39b8ab4bf2bbe6cf73a36698cfac1c82f82d31a819",
+    "cold-before": "c57a8d2a48feeee9d7fd3d950e88fcfdd49326afccfba055e2fa6eeaace562b1",
+    "city": "92154e7a36ab090e0258d71974ae0ec8e623b75099f6eb83e65ffd4f3ca87409",
+    "supplement-before": "1a3e0a16ca9342a000802ce67c9a8287f3e6e9d112f189c60d803524cc9388fa",
+    "supplement": "69c94040ec5ec132b983e2299d4c32cc55af884bc90db8e7a461bb01167caa09",
+    "rust": "ecafd3646bce057b1c67c63073ae69d2f41bfe2109b2cd2a91942c2fd316a276",
+    "parity": "6fc038c9f45582ca29ca320114fe52de160f8e4fec3809b9d4067f5f8ec1c163",
+    "j1-independent": "85cecb8b3004b0d0d590271c11ebc1e4ba41f1b38cd9d95345c7a866b0bca8b3",
+    "j2-independent": "ef1153da6d67e92735b610b8074d7e1e025cb0ea525bdfcd15029a65ba3e112c",
+    "j3-independent": "bfc90334f4e9944e135cdcfe9dfa2e7a8a5ca781dcbb2610ba940ead821428a5",
+    "j4-independent": "925b15d5e8d32186939e7bd6ad5eaf22c71e85b99475bd9f38ac536865890446",
+    "j5-independent": "bcd6fbae03b1fadb864ed545a5bc6a8fa886445761adb3cbc1051e6d6d53d89d"
+  }
+}
