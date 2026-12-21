@@ -52,6 +52,107 @@
         assert!((fb_area - 28.0).abs() < 1e-6, "fallback area {fb_area}");
     }
 
+    // Exercise the actual evaluator dispatch, not a test-side reordering of
+    // an already emitted boundary. The serializer must see canonical rings.
+    fn boolean_2d_receipt() -> Vec<Vec<Curve>> {
+        let run = |a: PinValue, b: PinValue, op: &str| {
+            eval_curves(
+                "curve.boolean_2d",
+                vec![
+                    ("curve_a", a),
+                    ("curve_b", b),
+                    ("operation", PinValue::String(op.into())),
+                ],
+            )
+        };
+        let a = rect_pin(0., 0., 4., 4.);
+        let b = rect_pin(2., 2., 6., 6.);
+        let union = run(a.clone(), b.clone(), "union");
+        let expected = vec![
+            Vec3::new(0., 0., 0.), Vec3::new(4., 0., 0.),
+            Vec3::new(4., 2., 0.), Vec3::new(6., 2., 0.),
+            Vec3::new(6., 6., 0.), Vec3::new(2., 6., 0.),
+            Vec3::new(2., 4., 0.), Vec3::new(0., 4., 0.),
+        ];
+        assert_eq!(union.len(), 1);
+        assert_eq!(union[0].points, expected);
+        assert_eq!(signed_area_of(&union[0]), 28.);
+        let inter = run(a.clone(), b.clone(), "intersection");
+        let diff = run(a.clone(), b.clone(), "difference");
+        let xor = run(a.clone(), b.clone(), "xor");
+        assert_eq!(inter.len(), 1);
+        assert_eq!(signed_area_of(&inter[0]), 4.);
+        assert_eq!(diff.len(), 1);
+        assert_eq!(signed_area_of(&diff[0]), 12.);
+        assert_eq!(xor.len(), 2);
+        assert_eq!(xor.iter().map(signed_area_of).sum::<f64>(), 24.);
+        let outer = rect_pin(0., 0., 10., 10.);
+        let inner = rect_pin(4., 4., 6., 6.);
+        let hole = run(outer.clone(), inner.clone(), "difference");
+        assert_eq!(hole.len(), 2);
+        assert_eq!(signed_area_of(&hole[0]), 100.);
+        assert_eq!(signed_area_of(&hole[1]), -4.);
+        assert_eq!(hole[1].points, [
+            Vec3::new(4., 4., 0.), Vec3::new(4., 6., 0.),
+            Vec3::new(6., 6., 0.), Vec3::new(6., 4., 0.),
+        ]);
+        let far = rect_pin(-5., -4., -3., -2.);
+        let disjoint = run(a.clone(), far.clone(), "union");
+        assert_eq!(disjoint.len(), 2);
+        assert_eq!(disjoint[0].points[0], Vec3::new(-5., -4., 0.));
+        assert_eq!(disjoint[1].points[0], Vec3::zero());
+        assert_eq!(disjoint, run(far, a.clone(), "union"));
+        let touching = run(a.clone(), rect_pin(4., 4., 6., 6.), "union");
+        assert_eq!(touching.iter().map(signed_area_of).sum::<f64>(), 20.);
+        let alter = |pin: PinValue, off: usize, reverse: bool| {
+            let PinValue::Curve(mut c) = pin else { panic!("curve fixture") };
+            c.points.rotate_left(off);
+            if reverse { c.points.reverse(); }
+            PinValue::Curve(c)
+        };
+        for off in 0..4 {
+            for rev in [false, true] {
+                assert_eq!(run(alter(a.clone(), off, rev), alter(b.clone(), (off+1)%4, !rev), "union"), union);
+                assert_eq!(run(alter(outer.clone(), off, rev), alter(inner.clone(), (off+1)%4, !rev), "difference"), hole);
+            }
+        }
+        let results = vec![union, inter, diff, xor, hole, disjoint, touching];
+        for cs in &results {
+            for c in cs {
+                assert!(c.closed);
+                let p = c.points[0];
+                assert!(c.points.iter().all(|q| (p.x,p.y) <= (q.x,q.y)));
+            }
+        }
+        results
+    }
+
+    #[test]
+    fn q19a_boolean_2d_process_determinism() {
+        let expected = serde_json::to_string(&boolean_2d_receipt()).unwrap();
+        const CHILD: &str = "TOMO_TEST_BOOLEAN_2D_CHILD";
+        const MARKER: &str = "BOOLEAN_2D_RECEIPT=";
+        if std::env::var_os(CHILD).is_some() {
+            println!("{MARKER}{expected}");
+            return;
+        }
+        // Fresh process hash seeds historically changed the starting point
+        // of the union and the order of disjoint/outer/hole boundaries.
+        let module = module_path!().split_once("::").unwrap().1;
+        let name = format!("{module}::q19a_boolean_2d_process_determinism");
+        for _ in 0..4 {
+            let output = std::process::Command::new(std::env::current_exe().unwrap())
+                .args(["--exact", &name, "--nocapture"])
+                .env(CHILD, "1")
+                .output()
+                .unwrap();
+            assert!(output.status.success(), "{}", String::from_utf8_lossy(&output.stdout));
+            let stdout = String::from_utf8(output.stdout).unwrap();
+            let receipt = stdout.lines().find_map(|s| s.strip_prefix(MARKER)).expect("child ran the actual Boolean evaluator test");
+            assert_eq!(receipt, expected);
+        }
+    }
+
     #[test]
     fn q19a_offset_2d_miter_grows_square_and_fallback() {
         let curve = eval_curve(

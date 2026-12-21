@@ -117,6 +117,7 @@ fn help_text() -> &'static str {
        tomo3d render-exact <input> --out <new.png> [--input-format checkpoint|brep-v2|step-v2] [--views 4view|front|top|right|iso] [--chord-m metres]\n\
        tomo3d make2d-exact <checkpoint> [--view top|front|right|isometric] [--body-id ID] [--select semantic] [--out NEW.svg|NEW.dxf]\n\
        tomo3d section <checkpoint> --body-id ID --expect-revision N --local-axis x|y|z --offset-m M [--hatch-spacing-m M --hatch-phase-m M] [--background] [--out NEW.json|NEW.svg|NEW.dxf]\n\
+       tomo3d kernel room-areas <checkpoint> --rings ID,ID --expect-revision N\n\
        tomo3d kernel apply --commands <file> [--checkpoint-in <file>] --checkpoint-out <new-file>\n\
        tomo3d kernel bake-levels <plan.json> --checkpoint-out <new.json> [--checkpoint-in <old.json>]\n\
        tomo3d kernel step <input> --out <new.step> [--schema ap214|ap242] [--body-id ID]\n\
@@ -194,6 +195,7 @@ pub(crate) fn run(args: &[String]) -> CliResult<Value> {
         "kernel" if matches!(rest.first().map(String::as_str), Some("bake-levels")) => {
             level_bake::run(&rest[1..])
         }
+        "kernel" if matches!(rest.first().map(String::as_str), Some("room-areas")) => exact_cli::run_room_areas(&rest[1..]),
         "kernel" => scene::run_kernel(rest),
         "lint" => exact_cli::run_lint(rest),
         "clearance" => exact_cli::run_clearance(rest),

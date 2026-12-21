@@ -116,11 +116,61 @@ impl<'a> Evaluator<'a> {
                 vec![out("values", PinValue::FloatList(values))]
     }
     pub(super) fn v9_curve_mesh_short_path(&mut self, node: &NodeInstance) -> Vec<(String, PinValue)> {
-                let mesh = self.in_geometry_or(node, "geometry", fallback_box());
-                let start = clamp_usize(self.in_i64(node, "start_vertex"), 0, usize::MAX);
-                let end = clamp_usize(self.in_i64(node, "end_vertex"), 0, usize::MAX);
-                let curve = shortest_path_on_mesh(&mesh, start, end);
-                vec![out("curve", PinValue::Curve(curve))]
+        let rejected = |this: &mut Self, message: &str| {
+            this.diagnose(Some(&node.id), "warning", message.to_string());
+            vec![out("curve", PinValue::Curve(empty_curve()))]
+        };
+        let geometry = self.resolve_input(node, "geometry");
+        let valid_mesh = |mesh: &TriMesh| {
+            mesh.indices.len() % 3 == 0
+                && mesh.indices.iter().all(|&i| (i as usize) < mesh.positions.len())
+                && mesh.positions.iter().flatten().all(|x| x.is_finite())
+        };
+        // The shared list coercion adds an index offset; validate components
+        // before that operation, so an invalid index cannot overflow there.
+        if let PinValue::GeometryList(meshes) = &geometry {
+            let mut count = 0usize;
+            for mesh in meshes {
+                let Some(next) = count.checked_add(mesh.positions.len()) else {
+                    return rejected(self, "Mesh Shortest Path vertex count exceeds the mesh index range.");
+                };
+                if next > u32::MAX as usize || !valid_mesh(mesh)
+                    || (mesh.positions.is_empty() != mesh.indices.is_empty())
+                {
+                    return rejected(self, "Mesh Shortest Path has invalid mesh vertices or triangle indices.");
+                }
+                count = next;
+            }
+        }
+        let Some(mut mesh) = crate::evaluator::pin_as_mesh(&geometry) else {
+            return rejected(self, "Mesh Shortest Path requires mesh geometry.");
+        };
+        // Retain the catalog's documented empty-input default, but never
+        // replace a malformed, nonempty mesh with the demonstration box.
+        if mesh.positions.is_empty() && mesh.indices.is_empty() {
+            mesh = fallback_box();
+        }
+        if mesh.indices.is_empty() || !valid_mesh(&mesh) {
+            return rejected(self, "Mesh Shortest Path has invalid mesh vertices or triangle indices.");
+        }
+        // Never clamp an authored endpoint to another vertex. In particular
+        // usize::MAX as i64 == -1 on 64-bit hosts, which made the old clamp
+        // panic even on the default graph. Integral Float pins remain valid.
+        let vertex = |value: PinValue| match value {
+            PinValue::Int(i) => usize::try_from(i).ok().filter(|&i| i < mesh.positions.len()),
+            PinValue::Float(i) if i.is_finite() && i >= 0. && i.fract() == 0. && i < mesh.positions.len() as f64 => Some(i as usize),
+            _ => None,
+        };
+        let start = vertex(self.resolve_input(node, "start_vertex"));
+        let end = vertex(self.resolve_input(node, "end_vertex"));
+        let (Some(start), Some(end)) = (start, end) else {
+            return rejected(self, "Mesh Shortest Path endpoint must be an integral vertex index in the mesh.");
+        };
+        let curve = shortest_path_on_mesh(&mesh, start, end);
+        if curve.points.is_empty() {
+            return rejected(self, "Mesh Shortest Path found no connected edge path between the selected vertices.");
+        }
+        vec![out("curve", PinValue::Curve(curve))]
     }
     pub(super) fn v9_curve_isolines_2d(&mut self, node: &NodeInstance) -> Vec<(String, PinValue)> {
                 let cols = clamp_usize(self.in_i64(node, "cols"), 2, 256);
@@ -238,5 +288,89 @@ impl<'a> Evaluator<'a> {
                     out("blondel", PinValue::Float(result.blondel)),
                     out("compliant", PinValue::Bool(result.compliant)),
                 ]
+    }
+}
+
+
+#[cfg(test)]
+mod mesh_short_path_regression {
+    use super::*;
+
+    fn evaluate(params: Vec<(&str, PinValue)>) -> (Curve, Vec<crate::graph::EvalDiagnostic>) {
+        let graph = crate::graph::BlueprintGraph {
+            version: "1.0".into(), name: "Mesh shortest path".into(), description: String::new(),
+            nodes: vec![NodeInstance {
+                id: "path".into(), kind: "curve.mesh_short_path".into(),
+                position: [0., 0.], params: params.into_iter().map(|(k,v)| (k.into(),v)).collect(),
+                label: None,
+            }], wires: vec![],
+        };
+        let mut evaluator = Evaluator::new(&graph);
+        let result = evaluator.evaluate_output("path", "curve");
+        let PinValue::Curve(curve) = result else { panic!("expected curve output") };
+        (curve, evaluator.diagnostics)
+    }
+
+    fn rectangle() -> TriMesh {
+        let mut m = TriMesh::new("explicit rectangle");
+        m.positions = vec![[0.,0.,0.],[3.,0.,0.],[3.,4.,0.],[0.,4.,0.]];
+        m.indices = vec![0,1,2,0,2,3];
+        m
+    }
+    fn solve(mesh: TriMesh, start: PinValue, end: PinValue) -> (Curve, Vec<crate::graph::EvalDiagnostic>) {
+        evaluate(vec![("geometry",PinValue::Geometry(mesh)),("start_vertex",start),("end_vertex",end)])
+    }
+    fn refused(curve: Curve, diagnostics: Vec<crate::graph::EvalDiagnostic>) {
+        assert!(curve.points.is_empty());
+        assert!(diagnostics.iter().any(|d| d.node_id.as_deref()==Some("path") && d.message.contains("Mesh Shortest Path")));
+    }
+    #[test]
+    fn mesh_short_path_default_no_native_panic() {
+        let (curve, diagnostics) = evaluate(vec![]);
+        assert_eq!(curve.points.len(), 2);
+        assert!(!curve.closed);
+        let demo = fallback_box();
+        assert_eq!(curve.points[0], Vec3::from_f32(demo.positions[0]));
+        assert_eq!(curve.points[1], Vec3::from_f32(demo.positions[1]));
+        assert!(diagnostics.is_empty());
+    }
+    #[test]
+    fn mesh_short_path_real_triangle_edges_and_same_vertex() {
+        let (c,d)=solve(rectangle(),PinValue::Int(0),PinValue::Float(2.));
+        assert_eq!(c.points,vec![Vec3::zero(),Vec3::new(3.,4.,0.)]);
+        assert!(!c.closed && d.is_empty());
+        // Across the other diagonal there is no authored edge. The direct
+        // 5 m chord is not an edge path; the shortest legal route is 7 m.
+        let (c,d)=solve(rectangle(),PinValue::Int(1),PinValue::Int(3));
+        assert_eq!(c.points.len(),3);
+        assert_eq!(c.points[0],Vec3::new(3.,0.,0.));
+        assert_eq!(c.points[2],Vec3::new(0.,4.,0.));
+        assert!(c.points[1]==Vec3::zero() || c.points[1]==Vec3::new(3.,4.,0.));
+        assert_eq!(c.points.windows(2).map(|w|w[0].distance(w[1])).sum::<f64>(),7.);
+        assert!(d.is_empty());
+        let (c,d)=solve(rectangle(),PinValue::Int(1),PinValue::Int(1));
+        assert_eq!(c.points,vec![Vec3::new(3.,0.,0.)]);
+        assert!(d.is_empty());
+    }
+    #[test]
+    fn mesh_short_path_rejects_authored_invalid_indices_and_mesh() {
+        for bad in [PinValue::Int(-1),PinValue::Int(4),PinValue::Int(i64::MAX),PinValue::Float(1.5),PinValue::Float(f64::NAN),PinValue::Float(f64::INFINITY)] {
+            let (c,d)=solve(rectangle(),bad,PinValue::Int(1)); refused(c,d);
+        }
+        let mut bad=rectangle();bad.indices[0]=999;
+        let (c,d)=solve(bad,PinValue::Int(0),PinValue::Int(1));refused(c,d);
+        let mut bad=rectangle();bad.indices=vec![0,1];
+        let (c,d)=solve(bad,PinValue::Int(0),PinValue::Int(1));refused(c,d);
+        let mut bad=rectangle();bad.positions[0][0]=f32::NAN;
+        let (c,d)=solve(bad,PinValue::Int(0),PinValue::Int(1));refused(c,d);
+        let mut bad=rectangle();bad.indices[0]=u32::MAX;
+        let (c,d)=evaluate(vec![("geometry",PinValue::GeometryList(vec![rectangle(),bad]))]);refused(c,d);
+    }
+    #[test]
+    fn mesh_short_path_disconnected_does_not_borrow_demo_geometry() {
+        let mut m=rectangle();
+        m.positions.extend([[0.,0.,0.000001],[3.,0.,0.000001],[3.,4.,0.000001]]);
+        m.indices.extend([4,5,6]);
+        let (c,d)=solve(m,PinValue::Int(0),PinValue::Int(5));refused(c,d);
     }
 }

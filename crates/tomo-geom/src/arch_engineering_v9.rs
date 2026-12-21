@@ -10,7 +10,8 @@
 //! extraction handles disjoint, touching, nested-with-hole and concave
 //! configurations uniformly.
 
-use std::collections::{HashMap, HashSet};
+use std::cmp::Ordering;
+use std::collections::{BTreeMap, BTreeSet};
 
 use crate::curve::{Curve, CurveKind};
 use crate::math::Vec3;
@@ -84,6 +85,45 @@ fn clean_2d_points(points: &[Pt]) -> Vec<Pt> {
     out
 }
 
+// The boundary assembler may arrive at any vertex of the same directed
+// cycle. Choose a stable representative without changing its orientation.
+// Normalize signed zero (the same planar coordinate) before ordering.
+fn pt_cmp(a: Pt, b: Pt) -> Ordering {
+    a[0].total_cmp(&b[0]).then_with(|| a[1].total_cmp(&b[1]))
+}
+
+fn canonical_cycle(pts: &mut [Pt]) {
+    for p in pts.iter_mut() {
+        for x in p {
+            if *x == 0.0 {
+                *x = 0.0;
+            }
+        }
+    }
+    let n = pts.len();
+    if n == 0 {
+        return;
+    }
+    // If a touching cycle has repeated lexicographic minima, compare the
+    // following directed points as well instead of picking a seed by chance.
+    let mut first = 0;
+    for j in 1..n {
+        let ord = pt_cmp(pts[j], pts[first]);
+        let ord = if ord == Ordering::Equal {
+            (1..n)
+                .map(|k| pt_cmp(pts[(j + k) % n], pts[(first + k) % n]))
+                .find(|v| *v != Ordering::Equal)
+                .unwrap_or(Ordering::Equal)
+        } else {
+            ord
+        };
+        if ord == Ordering::Less {
+            first = j;
+        }
+    }
+    pts.rotate_left(first);
+}
+
 /// XY projection cleaned for boolean work, normalized to CCW winding.
 fn clean_polygon(curve: &Curve) -> Vec<Pt> {
     let raw: Vec<Pt> = curve.points.iter().map(|p| [p.x, p.y]).collect();
@@ -91,6 +131,7 @@ fn clean_polygon(curve: &Curve) -> Vec<Pt> {
     if pts.len() >= 3 && signed_area(&pts) < 0.0 {
         pts.reverse();
     }
+    canonical_cycle(&mut pts);
     pts
 }
 
@@ -244,7 +285,7 @@ pub fn curve_boolean_2d(a: &Curve, b: &Curve, op: CurveBool2DOp) -> Vec<Curve> {
 
     let polys: [&[Pt]; 2] = [&pa, &pb];
     let mut table = PtTable { pts: Vec::new() };
-    let mut undirected: HashSet<(usize, usize)> = HashSet::new();
+    let mut undirected: BTreeSet<(usize, usize)> = BTreeSet::new();
 
     for side in 0..2 {
         let poly = polys[side];
@@ -312,7 +353,7 @@ pub fn curve_boolean_2d(a: &Curve, b: &Curve, op: CurveBool2DOp) -> Vec<Curve> {
     }
 
     // Classify the face on the left of every directed atomic edge.
-    let mut dir_included: HashMap<(usize, usize), bool> = HashMap::new();
+    let mut dir_included: BTreeMap<(usize, usize), bool> = BTreeMap::new();
     let mut directed: Vec<(usize, usize)> = Vec::new();
     for &(u, v) in undirected.iter() {
         for (from, to) in [(u, v), (v, u)] {
@@ -350,7 +391,7 @@ pub fn curve_boolean_2d(a: &Curve, b: &Curve, op: CurveBool2DOp) -> Vec<Curve> {
         return Vec::new();
     }
 
-    let mut outgoing: HashMap<usize, Vec<usize>> = HashMap::new();
+    let mut outgoing: BTreeMap<usize, Vec<usize>> = BTreeMap::new();
     for (idx, &(from, _)) in selected.iter().enumerate() {
         outgoing.entry(from).or_default().push(idx);
     }
@@ -393,7 +434,12 @@ pub fn curve_boolean_2d(a: &Curve, b: &Curve, op: CurveBool2DOp) -> Vec<Curve> {
                 if score < 1e-12 {
                     score = std::f64::consts::TAU;
                 }
-                if score < best_score {
+                if score < best_score
+                    || (score == best_score
+                        && best.is_some_and(|idx| {
+                            pt_cmp(cp, table.pts[selected[idx].1]) == Ordering::Less
+                        }))
+                {
                     best_score = score;
                     best = Some(cand);
                 }
@@ -404,12 +450,24 @@ pub fn curve_boolean_2d(a: &Curve, b: &Curve, op: CurveBool2DOp) -> Vec<Curve> {
             }
         }
         if closed && pts.len() >= 3 {
-            let simplified = simplify_collinear(&pts);
+            let mut simplified = simplify_collinear(&pts);
             if simplified.len() >= 3 && signed_area(&simplified).abs() > 1e-12 {
+                canonical_cycle(&mut simplified);
                 loops.push(curve_from_pts(&simplified, z));
             }
         }
     }
+    // Material is on the left of every selected edge: CCW outer rings and
+    // CW holes. Never reverse a cycle during canonicalization. Order loops
+    // by their canonical directed sequences, independent of map traversal.
+    loops.sort_by(|a, b| {
+        a.points
+            .iter()
+            .zip(&b.points)
+            .map(|(a, b)| pt_cmp([a.x, a.y], [b.x, b.y]))
+            .find(|v| *v != Ordering::Equal)
+            .unwrap_or_else(|| a.points.len().cmp(&b.points.len()))
+    });
     loops
 }
 

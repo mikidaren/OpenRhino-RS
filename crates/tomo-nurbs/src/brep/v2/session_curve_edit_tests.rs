@@ -696,3 +696,281 @@ fn wave_a_curve_edit_clockwise_trim_keeps_the_authored_interval_and_world_quadra
         }
     }
 }
+
+#[test]
+fn j1_directed_corner_wire_and_atomic_history() {
+    for chamfer in [false, true] {
+        let mut s = create(vec![
+            line("a", p(0., 0., 0.), p(3., 0., 0.)),
+            line("b", p(4., 1., 0.), p(4., 5., 0.)),
+        ]);
+        let before = s.export_checkpoint_json().unwrap();
+        let mut edit = if chamfer {
+            json!({"operation":"chamfer_2d_directed","incoming":"a","outgoing":"b","connector":"new","chart":xy(),"first_setback":0.5,"second_setback":1.0,"extend":false})
+        } else {
+            json!({"operation":"fillet_2d_directed","incoming":"a","outgoing":"b","connector":"new","chart":xy(),"radius":0.5,"extend":false})
+        };
+        let command = |e: serde_json::Value| {
+            serde_json::from_value::<KernelCommandV2>(json!({"type":"curve_edit","edits":[e]}))
+                .unwrap()
+        };
+        assert!(s.execute(command(edit.clone())).is_err());
+        assert_eq!(s.export_checkpoint_json().unwrap(), before);
+        edit["extend"] = json!(true);
+        let cmd = command(edit.clone());
+        assert_eq!(serde_json::to_value(&cmd).unwrap()["edits"][0], edit);
+        s.execute_at(1, cmd).unwrap();
+        assert_eq!(
+            curve(&s, "a"),
+            Curve3D::Line {
+                start: p(0., 0., 0.),
+                end: p(3.5, 0., 0.)
+            }
+        );
+        assert_eq!(
+            curve(&s, "b"),
+            Curve3D::Line {
+                start: p(4., if chamfer { 1. } else { 0.5 }, 0.),
+                end: p(4., 5., 0.)
+            }
+        );
+        let connector = curve(&s, "new");
+        if chamfer {
+            assert_eq!(
+                connector,
+                Curve3D::Line {
+                    start: p(3.5, 0., 0.),
+                    end: p(4., 1., 0.)
+                }
+            );
+        } else {
+            assert!(matches!(connector, Curve3D::Arc { radius: 0.5, .. }));
+        }
+        let cp = s.export_checkpoint_json().unwrap();
+        let mut cold = KernelSessionV2::import_checkpoint_json("j1-corner", &cp).unwrap();
+        assert_eq!(cold.export_checkpoint_json().unwrap(), cp);
+        cold.execute(KernelCommandV2::Undo {}).unwrap();
+        assert!(cold.entity(&id("new")).is_none());
+        assert_eq!(
+            curve(&cold, "a"),
+            Curve3D::Line {
+                start: p(0., 0., 0.),
+                end: p(3., 0., 0.)
+            }
+        );
+        cold.execute(KernelCommandV2::Redo {}).unwrap();
+        assert_eq!(curve(&cold, "new"), connector);
+    }
+}
+
+#[test]
+fn j1_oriented_join_keeps_sources_and_refuses_tolerance_gap() {
+    let mut s = create(vec![
+        line("a", p(0., 0., 0.), p(4., 0., 0.)),
+        line("b", p(4., 3., 0.), p(4., 0., 0.)),
+        line("gap", p(4., 0.125, 0.), p(4., 3., 0.)),
+    ]);
+    let op = |b: &str, reverse| KernelCurveEditV2::JoinCurvesOriented {
+        pieces: vec![id("a"), id(b)],
+        result: id("joined"),
+        chart: xy(),
+        closed: false,
+        allow_reverse: reverse,
+        tolerance: 0.25,
+    };
+    let cp = s.export_checkpoint_json().unwrap();
+    assert!(execute(&mut s, vec![op("b", false)]).is_err());
+    assert!(execute(&mut s, vec![op("gap", true)]).is_err());
+    assert_eq!(s.export_checkpoint_json().unwrap(), cp);
+    let cmd = KernelCommandV2::CurveEdit {
+        edits: vec![op("b", true)],
+    };
+    let wire = serde_json::to_value(&cmd).unwrap();
+    let decoded: KernelCommandV2 = serde_json::from_value(wire).unwrap();
+    s.execute(decoded).unwrap();
+    assert_eq!(
+        curve(&s, "b"),
+        Curve3D::Line {
+            start: p(4., 3., 0.),
+            end: p(4., 0., 0.)
+        }
+    );
+    let Curve3D::NurbsCurve { curve: j } = curve(&s, "joined") else {
+        panic!("exact degree-one path required")
+    };
+    assert_eq!(j.degree, 1);
+    assert_eq!(
+        j.control_points.iter().map(|c| c.pos).collect::<Vec<_>>(),
+        [p(0., 0., 0.), p(4., 0., 0.), p(4., 3., 0.)]
+    );
+}
+
+#[test]
+fn j1_fillet_corners_native_polyline_exact_components_no_partial_publish() {
+    let points = [
+        p(0., 0., 0.),
+        p(6., 0., 0.),
+        p(6., 4., 0.),
+        p(0., 4., 0.),
+        p(0., 0., 0.),
+    ];
+    let mut s = create(vec![KernelEntityV2::Curve {
+        id: id("rect"),
+        curve: Curve3D::NurbsCurve {
+            curve: NurbsCurve::unchecked(
+                1,
+                vec![0., 0., 1., 2., 3., 4., 4.],
+                points
+                    .iter()
+                    .copied()
+                    .map(|p| ControlPoint::new(p, 1.))
+                    .collect(),
+                true,
+            ),
+        },
+    }]);
+    let source = curve(&s, "rect");
+    let ids = (0..8)
+        .map(|i| id(&format!("component-{i}")))
+        .collect::<Vec<_>>();
+    let op = |radius, results: Vec<EntityIdV2>| KernelCurveEditV2::FilletCorners2d {
+        pieces: vec![id("rect")],
+        results,
+        chart: xy(),
+        closed: true,
+        radius,
+    };
+    let cp = s.export_checkpoint_json().unwrap();
+    assert!(execute(&mut s, vec![op(2., ids.clone())]).is_err());
+    assert!(execute(&mut s, vec![op(1., ids[..7].to_vec())]).is_err());
+    let mut duplicate = ids.clone();
+    duplicate[7] = duplicate[0].clone();
+    assert!(execute(&mut s, vec![op(1., duplicate)]).is_err());
+    assert_eq!(s.export_checkpoint_json().unwrap(), cp);
+    let cmd = KernelCommandV2::CurveEdit {
+        edits: vec![op(1., ids)],
+    };
+    let wire = serde_json::to_value(&cmd).unwrap();
+    s.execute(serde_json::from_value(wire).unwrap()).unwrap();
+    assert_eq!(curve(&s, "rect"), source);
+    assert_eq!(
+        curve(&s, "component-0"),
+        Curve3D::Line {
+            start: p(1., 0., 0.),
+            end: p(5., 0., 0.)
+        }
+    );
+    for i in [1, 3, 5, 7] {
+        assert!(matches!(
+            curve(&s, &format!("component-{i}")),
+            Curve3D::Arc { radius: 1., .. }
+        ));
+    }
+    let cp = s.export_checkpoint_json().unwrap();
+    let mut cold = KernelSessionV2::import_checkpoint_json("j1-corners", &cp).unwrap();
+    assert_eq!(cold.export_checkpoint_json().unwrap(), cp);
+    cold.execute(KernelCommandV2::Undo {}).unwrap();
+    assert!(cold.entity(&id("component-0")).is_none());
+    assert_eq!(curve(&cold, "rect"), source);
+    cold.execute(KernelCommandV2::Redo {}).unwrap();
+    assert_eq!(curve(&cold, "component-0"), curve(&s, "component-0"));
+}
+
+#[test]
+fn j1_offset_split_trim_extend_room_regions_wire_and_cold_replay() {
+    let mut s = create(vec![
+        line("a", p(0., 0., 0.), p(8., 0., 0.)),
+        line("b", p(8., 0., 0.), p(8., 6., 0.)),
+        line("c1", p(2., -2., 0.), p(2., 2., 0.)),
+        line("c2", p(6., -2., 0.), p(6., 2., 0.)),
+        circle("rim", 30., 30., 8.),
+        circle("hole", 30., 30., 2.),
+        circle("island", 30., 30., 1.),
+    ]);
+    let frame = xy();
+    let before = s.export_checkpoint_json().unwrap();
+    let command = json!({"type":"curve_edit","edits":[
+      {"operation":"offset_chain_2d","pieces":["a","b"],"results":["off1","off2","off3","off4","off5"],"chart":frame,"closed":false,"distance":1.0,"corner":"round","both_sides":true},
+      {"operation":"offset_through_point_2d","pieces":["a"],"results":["through"],"chart":frame,"closed":false,"point":[4.,3.],"corner":"sharp"},
+      {"operation":"split_by_cutters_2d","curve":"a","cutters":["c2","c1"],"results":["s1","s2","s3"],"chart":frame},
+      {"operation":"trim_by_cutters_2d","curve":"a","cutters":["c1","c2"],"results":["t1","t2"],"chart":frame,"remove_at_chart_parameter":0.5},
+      {"operation":"extend_2d","curve":"b","cutters":[],"chart":frame,"end":"end","mode":"smooth","distance":3.0},
+      {"operation":"room_regions_2d","rings":["island","rim","hole"],"results":[{"outer":"room","holes":["void"]},{"outer":"inner_room","holes":[]}],"chart":frame}
+    ]});
+    let cmd: KernelCommandV2 = serde_json::from_value(command.clone()).unwrap();
+    assert!(cmd.is_mutating());
+    assert_eq!(serde_json::to_value(&cmd).unwrap(), command);
+    s.execute(cmd).unwrap();
+    assert!(matches!(curve(&s, "off4"), Curve3D::Arc { .. }));
+    assert_eq!(
+        curve(&s, "through"),
+        Curve3D::Line {
+            start: p(0., 3., 0.),
+            end: p(8., 3., 0.)
+        }
+    );
+    assert_eq!(
+        curve(&s, "s2"),
+        Curve3D::Line {
+            start: p(2., 0., 0.),
+            end: p(6., 0., 0.)
+        }
+    );
+    assert_eq!(
+        curve(&s, "t2"),
+        Curve3D::Line {
+            start: p(6., 0., 0.),
+            end: p(8., 0., 0.)
+        }
+    );
+    assert_eq!(
+        curve(&s, "b"),
+        Curve3D::Line {
+            start: p(8., 0., 0.),
+            end: p(8., 9., 0.)
+        }
+    );
+    let Curve3D::Circle { frame, radius } = curve(&s, "void") else {
+        panic!("exact hole required")
+    };
+    assert_eq!(radius, 2.);
+    assert_eq!(frame.normal, -Vec3::unit_z());
+    let after = s.export_checkpoint_json().unwrap();
+    let mut cold = KernelSessionV2::import_checkpoint_json("cold", &after).unwrap();
+    assert_eq!(cold.export_checkpoint_json().unwrap(), after);
+    cold.execute(KernelCommandV2::Undo {}).unwrap();
+    assert!(cold.entity(&id("room")).is_none());
+    assert_eq!(
+        curve(&cold, "b"),
+        Curve3D::Line {
+            start: p(8., 0., 0.),
+            end: p(8., 6., 0.)
+        }
+    );
+    assert_eq!(cold.history_depths(), (1, 1));
+    cold.execute(KernelCommandV2::Redo {}).unwrap();
+    assert_eq!(curve(&cold, "t2"), curve(&s, "t2"));
+    assert_eq!(curve(&cold, "void"), curve(&s, "void"));
+    assert_ne!(before, after);
+}
+
+#[test]
+fn j1_curve_batch_bad_late_operation_atomic() {
+    let mut s = create(vec![
+        line("a", p(0., 0., 0.), p(8., 0., 0.)),
+        line("c", p(2., -1., 0.), p(2., 1., 0.)),
+        circle("r", 0., 0., 2.),
+    ]);
+    let before = s.export_checkpoint_json().unwrap();
+    for bad in [
+        json!({"operation":"split_by_cutters_2d","curve":"a","cutters":["a"],"results":["s1"],"chart":xy()}),
+        json!({"operation":"split_by_cutters_2d","curve":"a","cutters":["c"],"results":["s1"],"chart":xy()}),
+        json!({"operation":"trim_by_cutters_2d","curve":"a","cutters":["c"],"results":["s1"],"chart":xy(),"remove_at_chart_parameter":0.25}),
+        json!({"operation":"extend_2d","curve":"a","cutters":["c"],"chart":xy(),"end":"end","mode":"line","distance":2.0}),
+        json!({"operation":"room_regions_2d","rings":["r","r"],"results":[{"outer":"room","holes":[]}],"chart":xy()}),
+    ] {
+        let j = json!({"type":"curve_edit","edits":[{"operation":"offset_2d","curve":"a","distance":1.0,"chart":xy()},bad]});
+        assert!(s.execute(serde_json::from_value(j).unwrap()).is_err());
+        assert_eq!(s.export_checkpoint_json().unwrap(), before);
+    }
+}

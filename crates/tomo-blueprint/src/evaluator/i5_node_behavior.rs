@@ -172,24 +172,7 @@ fn collect_real_node_behavior_receipts() {
     let mut raw = Vec::new();
     let mut summary = Vec::new();
     for kind in KINDS {
-        let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| snapshot(kind)));
-        let (r, n) = match result {
-            Ok(x) => x,
-            Err(e) => {
-                let msg = e
-                    .downcast_ref::<String>()
-                    .map(String::as_str)
-                    .or_else(|| e.downcast_ref::<&str>().copied())
-                    .unwrap_or("unknown panic");
-                assert_eq!(*kind, "curve.mesh_short_path");
-                assert!(msg.contains("min > max"));
-                eprintln!("PREEXISTING PANIC {kind}: {msg}");
-                let r = json!({"kind":kind,"baseline_panic":msg});
-                let n = serde_json::to_vec(&r).unwrap();
-                (r, n)
-            }
-        };
-
+        let (r, n) = snapshot(kind);
         summary.push(
             json!({"kind":kind,"bytes":n.len(),"fnv1a64":format!("{:016x}",fingerprint(&n))}),
         );
@@ -293,8 +276,22 @@ fn verify(kind: &str, size: usize, expected: u64, expected_contract: u64) {
 }
 
 #[test]
+fn actual_default_mesh_short_path_is_deterministic_and_not_a_panic() {
+    let (r, raw) = snapshot("curve.mesh_short_path");
+    assert_eq!(r["diagnostics"], json!([]));
+    assert_eq!(
+        r["outputs"],
+        json!([["curve",{"kind":"Curve","value":{"closed":false,"kind":"Polyline","points":[{"x":-1.0,"y":-1.0,"z":-1.0},{"x":-1.0,"y":1.0,"z":-1.0}]}}]])
+    );
+    assert_eq!(raw.len(), 199);
+    assert_eq!(fingerprint(&raw), 0xd2bc4723b78707e4);
+}
+
+#[test]
 fn actual_default_boolean_cycle_preserves_oriented_geometry() {
-    let (r, _) = snapshot("curve.boolean_2d");
+    let (r, raw) = snapshot("curve.boolean_2d");
+    assert_eq!(raw.len(), 351);
+    assert_eq!(fingerprint(&raw), 0x4b9ec4785178c5f6);
     assert_eq!(r["diagnostics"], json!([]));
     let out = r["outputs"].as_array().unwrap();
     assert_eq!(out.len(), 1);
@@ -317,11 +314,15 @@ fn actual_default_boolean_cycle_preserves_oriented_geometry() {
         [0., 4.],
     ];
     assert_eq!(pts.len(), expected.len());
-    assert!((0..8).any(
-        |offset| (0..8).all(|i| pts[i]["x"] == expected[(offset + i) % 8][0]
-            && pts[i]["y"] == expected[(offset + i) % 8][1]
-            && pts[i]["z"] == 0.)
-    ));
+    for (point, want) in pts.iter().zip(expected) {
+        assert_eq!(point["x"], want[0]);
+        assert_eq!(point["y"], want[1]);
+        assert_eq!(point["z"], 0.);
+    }
+    assert_eq!(
+        snapshot("curve.boolean_2d").1,
+        snapshot("curve.boolean_2d").1
+    );
 }
 #[test]
 fn node_curve_catenary() {

@@ -4,6 +4,10 @@
 use super::{BrepV2Error, PCurve2D, ParameterRange, WeightedUv};
 use std::f64::consts::{FRAC_PI_2 as Q, PI, TAU};
 
+pub mod regions;
+pub mod offset_extensions;
+pub mod corner_join;
+pub mod split_extend;
 pub type Point2 = [f64; 2];
 type R<T> = Result<T, BrepV2Error>;
 const Q3: f64 = 3. * Q;
