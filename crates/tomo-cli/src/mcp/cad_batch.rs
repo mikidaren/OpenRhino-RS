@@ -543,6 +543,7 @@ enum Profile {
     Cad,
     Ifc,
     Section,
+    Subd,
 }
 struct Server {
     state: State,
@@ -636,7 +637,7 @@ impl Server {
                     json!({
                         "protocolVersion": PROTOCOL,
                         "capabilities":{"tools":{"listChanged":false}},
-                        "serverInfo":{"name":match self.profile {Profile::Ifc=>"tomo3d-exact-ifc",Profile::Section=>"tomo3d-exact-section",Profile::Cad=>"tomo3d-exact-cad"},"version":env!("CARGO_PKG_VERSION")}
+                        "serverInfo":{"name":match self.profile {Profile::Ifc=>"tomo3d-exact-ifc",Profile::Section=>"tomo3d-exact-section",Profile::Subd=>"tomo3d-exact-subd",Profile::Cad=>"tomo3d-exact-cad"},"version":env!("CARGO_PKG_VERSION")}
                     }),
                 ))
             }
@@ -647,12 +648,20 @@ impl Server {
             }
             "tools/list" if params.is_empty() => Some(protocol_result(
                 id,
-                json!({"tools":[match self.profile {Profile::Ifc=>crate::ifc_import_cli::mcp_descriptor(),Profile::Section=>crate::exact_cli::section_descriptor(),Profile::Cad=>tool_descriptor()}]}),
+                json!({"tools":[match self.profile {Profile::Ifc=>crate::ifc_import_cli::mcp_descriptor(),Profile::Section=>crate::exact_cli::section_descriptor(),Profile::Subd=>crate::exact_cli::subd_descriptor(),Profile::Cad=>tool_descriptor()}]}),
             )),
             "tools/list" => Some(invalid_params()),
             "tools/call" => {
                 if !only(params, &["name", "arguments"]) {
                     return Some(invalid_params());
+                }
+                if self.profile == Profile::Subd {
+                    if params.get("name").and_then(Value::as_str)!=Some("tomo3d_closed_regular_limit"){return Some(protocol_error(id,-32602,"unknown tool"));}
+                    let Some(arguments)=params.get("arguments")else{return Some(invalid_params());};
+                    return Some(match crate::exact_cli::mcp_closed_subd(arguments){
+                        Ok(value)=>{let failed=value["status"]!="ok";tool_response(id,value,failed)}
+                        Err(_)=>invalid_params(),
+                    });
                 }
                 if self.profile == Profile::Section {
                     if params.get("name").and_then(Value::as_str) != Some("tomo3d_section") {
@@ -784,6 +793,8 @@ fn encode_profile_response(
             json!({"schema":"tomo.ifc-import/1","status":"error","error":"response_budget"})
         } else if profile == Profile::Section {
             json!({"schema":"tomo.section-exact/1","status":"error","error":"response_budget"})
+        } else if profile == Profile::Subd {
+            json!({"schema":"tomo.subd-closed-limit/1","status":"error","error":"response_budget"})
         } else {
             fail.value()
         };
@@ -878,3 +889,7 @@ pub(crate) fn serve_section_stdio() -> Result<usize, String> {
 #[cfg(test)]
 #[path = "cad_batch_tests.rs"]
 mod tests;
+
+pub(crate) fn serve_subd_stdio()->Result<usize,String>{
+    serve_profile(io::stdin().lock(),io::stdout().lock(),LIMITS,Profile::Subd)
+}

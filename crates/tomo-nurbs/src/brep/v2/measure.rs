@@ -123,6 +123,9 @@ fn relative_properties(b: &BrepBodyV2, t: f64) -> Result<MassProperties, BrepV2E
         });
     }
     super::validate::validate(b, t)?;
+    if super::subd_limit::periodic::candidate(b) {
+        return Err(unsupported("measure","closed periodic polynomial surface area requires certified area interval"));
+    }
     if super::fillet::spherical_star::candidate(b) {
         return super::fillet::spherical_star::properties(b,t);
     }
@@ -1013,6 +1016,11 @@ fn rational_roof_integrals(
 /// reports a roof surface area. Ordinary primitives retain their analytic
 /// mass-property path.
 pub fn volume_centroid(b: &BrepBodyV2, tolerance: f64) -> Result<SolidMoments, BrepV2Error> {
+    if super::subd_limit::periodic::candidate(b) {
+        super::validate::validate(b,tolerance)?;
+        return super::subd_limit::periodic::certificate(b,tolerance)?.moments(b,tolerance);
+    }
+
     if super::boolean::level_graph_cone::candidate(b) {
         super::validate::validate(b,tolerance)?;
         return super::boolean::level_graph_cone::certificate(b,tolerance)?.moments(b);

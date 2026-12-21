@@ -247,3 +247,26 @@ mod tests {
         assert!(regular_limit_patch(&a, 4).is_err());
     }
 }
+
+/// Complete bounded smooth regular closed cage inventory. Each original
+/// source face is extracted, never silently omitted. Geometry certification
+/// is performed by the downstream exact B-Rep conversion.
+pub fn regular_closed_limit_patches(m:&SubDMesh)->SubDResult<Vec<RegularLimitPatch>> {
+    let n=m.faces.len();
+    if !(16..=64).contains(&n)||m.vertices.len()!=n||m.reflect_plane.is_some()||m.creases.values().any(|s|*s!=0.) {
+        return Err(no("bounded smooth closed regular cage required"));
+    }
+    let patches=(0..n).map(|i|regular_limit_patch(m,i)).collect::<SubDResult<Vec<_>>>()?;
+    let mut es=BTreeMap::<(usize,usize),Vec<usize>>::new();
+    let mut vv=BTreeSet::new();
+    for(fi,q)in m.faces.iter().enumerate(){for k in 0..4{
+        let(a,b)=(q[k],q[(k+1)%4]);vv.insert(a);es.entry(edge_key(a,b)).or_default().push(fi);
+    }}
+    if vv.len()!=n||es.len()!=2*n||es.values().any(|u|u.len()!=2||u[0]==u[1]) {
+        return Err(no("closed cage edge/vertex inventory mismatch"));
+    }
+    let mut adjacency=vec![vec![];n];for u in es.values(){adjacency[u[0]].push(u[1]);adjacency[u[1]].push(u[0]);}
+    let mut visited=BTreeSet::new();let mut todo=vec![0];while let Some(i)=todo.pop(){if visited.insert(i){todo.extend(adjacency[i].iter().copied());}}
+    if visited.len()!=n{return Err(no("closed cage must be one connected component"));}
+    Ok(patches)
+}

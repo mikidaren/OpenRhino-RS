@@ -6,8 +6,32 @@
 //! traversal, analytic validation and rejects geometry outside this profile.
 use super::*;
 
+const CUBIC_K:[f64;8]=[0.,0.,0.,0.,1.,1.,1.,1.];
+fn cubic_support(s:&crate::NurbsSurface)->bool {
+    (s.degree_u,s.num_u,s.degree_v,s.num_v)==(3,4,3,4)&&s.knots_u==CUBIC_K&&s.knots_v==CUBIC_K&&s.control_points.len()==16&&s.control_points.iter().all(|p|p.weight==1.)
+}
+fn cubic_curve(c:&crate::NurbsCurve)->bool {
+    c.degree==3&&c.knots==CUBIC_K&&c.control_points.len()==4&&!c.closed&&c.control_points.iter().all(|p|p.weight==1.)
+}
+fn closed_cubic_hint(b:&BrepBodyV2)->bool {
+    super::super::subd_limit::periodic::candidate(b)
+}
+// Dispatch even if explicit charts are missing. The closed cubic profile
+// must not fall through to the natural-trim inference path.
+fn cubic_source_hint(d:&Data,faces:&[u64])->R<bool>{
+    if !(16..=64).contains(&faces.len()){return Ok(false)}
+    for &fid in faces {
+        let f=d.args(fid,"ADVANCED_FACE",4)?;
+        let sid=f[2].id()?;let v=d.get(sid)?;
+        if !v.is("B_SPLINE_SURFACE_WITH_KNOTS"){return Ok(false)}
+        let a=v.args("B_SPLINE_SURFACE_WITH_KNOTS",13)?;
+        if a[1].atom()? != "3"||a[2].atom()? != "3"{return Ok(false)}
+    }
+    Ok(true)
+}
 pub(super) fn body_candidate(b: &BrepBodyV2) -> bool {
     validate::spherical_seam_candidate(b)
+        || closed_cubic_hint(b)
         || super::super::fillet::spherical_star::candidate(b)
         || super::super::fillet::round_band::support(b).is_some()
         || section_sweep_hint(b)
@@ -389,7 +413,8 @@ fn section_source_hint(d: &Data, faces: &[u64]) -> R<bool> {
     Ok(true)
 }
 pub(super) fn source_candidate(d: &Data, shell: &[Val]) -> R<bool> {
-    if planar_source_hint(d, &shell[1].refs()?)?
+    if cubic_source_hint(d,&shell[1].refs()?)?
+        || planar_source_hint(d, &shell[1].refs()?)?
         || spherical_star_source_hint(d, &shell[1].refs()?)?
         || oblique_round_source_hint(d, &shell[1].refs()?)?
         || section_source_hint(d, &shell[1].refs()?)?
@@ -420,7 +445,7 @@ fn circ(w: &mut Writer, fr: Plane, r: f64) -> R<u64> {
     let ax = w.axis(fr)?;
     Ok(w.put(format!("CIRCLE('',#{ax},{})", real(r))))
 }
-fn support_out(w: &mut Writer, s: &Surface3D, level: bool) -> R<u64> {
+fn support_out(w: &mut Writer, s: &Surface3D, level: bool,cubic:bool) -> R<u64> {
     match s {
         Surface3D::Plane { frame } => {
             let ax = w.axis(*frame)?;
@@ -469,7 +494,7 @@ fn support_out(w: &mut Writer, s: &Surface3D, level: bool) -> R<u64> {
         Surface3D::NurbsSurface { surface }
             if section_support(surface)
                 || roof_support(surface)
-                || (level && level_support(surface)) =>
+                || (level && level_support(surface)) || (cubic && cubic_support(surface)) =>
         {
             spline_entity(w, surface)
         }
@@ -595,7 +620,7 @@ fn emit_uv(w: &mut Writer, p: PCurve2D) -> R<u64> {
         )),
     }
 }
-fn master(w: &mut Writer, e: &Edge) -> R<u64> {
+fn master(w: &mut Writer, e: &Edge,cubic:bool) -> R<u64> {
     match &e.curve {
         Curve3D::Line { start, end } if e.domain == UNIT => {
             let a = w.triple("CARTESIAN_POINT", *start)?;
@@ -621,9 +646,10 @@ fn master(w: &mut Writer, e: &Edge) -> R<u64> {
         }
         Curve3D::NurbsCurve { curve }
             if e.domain == UNIT
-                && curve.degree == 2
+                && ((curve.degree == 2
                 && curve.control_points.len() == 3
-                && curve.knots == [0., 0., 0., 1., 1., 1.]
+                && curve.knots == [0., 0., 0., 1., 1., 1.])
+                || (cubic && cubic_curve(curve)))
                 && !curve.closed =>
         {
             write_curve(w, curve, false)
@@ -635,6 +661,8 @@ fn master(w: &mut Writer, e: &Edge) -> R<u64> {
 }
 pub(super) fn write(body: &BrepBodyV2, schema: StepSchema) -> R<String> {
     validate::validate(body, 1e-9)?;
+    let cubic=closed_cubic_hint(body);
+    if cubic{super::super::subd_limit::periodic::certificate(body,1e-9)?;}
     if planar_hint(body) { certify_planar(body)?; }
     if section_sweep_hint(body) {
         super::super::section_sweep::certificate(body, 1e-9)?;
@@ -695,7 +723,7 @@ pub(super) fn write(body: &BrepBodyV2, schema: StepSchema) -> R<String> {
                 _=>{}
             }
         }
-        let surface = support_out(&mut w, &authored, level)?;
+        let surface = support_out(&mut w, &authored, level,cubic)?;
         surfaces.insert(&f.id, surface);
         for id in f.outer_loop.iter().chain(&f.inner_loops) {
             for cid in &loops
@@ -718,7 +746,7 @@ pub(super) fn write(body: &BrepBodyV2, schema: StepSchema) -> R<String> {
     }
     let mut es = HashMap::new();
     for e in &body.edges {
-        let m = master(&mut w, e)?;
+        let m = master(&mut w, e,cubic)?;
         let pc = ps.remove(&e.id).ok_or_else(|| err("detached curve"))?;
         check(pc.len() == 2, "closed edge needs two face-owned charts")?;
         let kind = if pc[0].1 == pc[1].1 {
@@ -851,14 +879,14 @@ fn read_circle(d: &Data, id: u64, scale: f64) -> R<(Plane, f64)> {
     check(r > 0. && r.is_finite(), "invalid circle radius")?;
     Ok((read_frame(d, c[1].id()?, scale)?, r))
 }
-fn read_master(d: &Data, id: u64, scale: f64) -> R<(Curve3D, ParameterRange)> {
+fn read_master(d: &Data, id: u64, scale: f64,cubic:bool) -> R<(Curve3D, ParameterRange)> {
     if spline_item(d.get(id)?, "B_SPLINE_CURVE_WITH_KNOTS") {
         let curve = spline_curve(d, id, scale, false)?;
         check(
-            curve.degree == 2
+            ((curve.degree == 2
                 && curve.control_points.len() == 3
-                && curve.knots == [0., 0., 0., 1., 1., 1.]
-                && !curve.closed,
+                && curve.knots == [0., 0., 0., 1., 1., 1.])
+                || (cubic && cubic_curve(&curve))) && !curve.closed,
             "section master must be one complete open quadratic span",
         )?;
         return Ok((Curve3D::NurbsCurve { curve }, UNIT));
@@ -1019,7 +1047,7 @@ fn read_uv(d: &Data, id: u64, surface: u64, scale: f64, level: bool) -> R<PCurve
         domain: UNIT,
     })
 }
-fn support_in(d: &Data, id: u64, scale: f64, domain: SurfaceDomain, level: bool) -> R<Surface3D> {
+fn support_in(d: &Data, id: u64, scale: f64, domain: SurfaceDomain, level: bool,cubic:bool) -> R<Surface3D> {
     let s = d.get(id)?;
     if s.is("PLANE") {
         return Ok(Surface3D::Plane {
@@ -1033,9 +1061,13 @@ fn support_in(d: &Data, id: u64, scale: f64, domain: SurfaceDomain, level: bool)
         return support(d, id, scale);
     }
     if spline_item(s, "B_SPLINE_SURFACE_WITH_KNOTS") {
+        if cubic {
+            let a=d.args(id,"B_SPLINE_SURFACE_WITH_KNOTS",13)?;
+            check(a[5].atom()?==".F."&&a[6].atom()?==".F.","periodic shell requires individually open clamped cubic supports")?;
+        }
         let surface = natural_surface(d, id, scale)?;
         check(
-            ((section_support(&surface) || roof_support(&surface))
+            ((section_support(&surface) || roof_support(&surface) || (cubic&&cubic_support(&surface)))
                 && domain == (SurfaceDomain { u: UNIT, v: UNIT }))
                 || (level
                     && level_support(&surface)
@@ -1130,6 +1162,8 @@ pub(super) fn read(
     placement: RigidPlacement,
 ) -> R<BrepBodyV2> {
     let shell = d.args(sh, "CLOSED_SHELL", 2)?;
+    let cubic=cubic_source_hint(d,&shell[1].refs()?)?;
+    if cubic {check(scale==1.,"closed cubic profile requires metre geometry")?;}
     let level = level_source_hint(d, &shell[1].refs()?)?;
     let planar=planar_source_hint(d,&shell[1].refs()?)?;
     let star=spherical_star_source_hint(d,&shell[1].refs()?)?;
@@ -1187,7 +1221,10 @@ pub(super) fn read(
                 "shared wrapper or non-forward model master",
             )?;
             let master_id = sc[1].id()?;
-            let (curve, domain) = read_master(d, master_id, scale)?;
+            let (curve, domain) = read_master(d, master_id, scale,cubic)?;
+            if cubic {
+                check(!seam&&d.get(master_id)?.is("B_SPLINE_CURVE_WITH_KNOTS")&&matches!(&curve,Curve3D::NurbsCurve{curve:c}if cubic_curve(c)),"closed cubic requires actual independent unit cubic masters and two owners")?;
+            }
             if planar || star || oblique_round {
                 check(!seam && strict_masters.insert(master_id),"invalid or shared exact master")?;
                 if matches!(curve,Curve3D::Line{..}) {
@@ -1366,7 +1403,7 @@ pub(super) fn read(
         }
         check(outer.is_some(), "missing outside trim")?;
         let domain = limits(owned.iter().map(|i| &cs[i].pcurve))?;
-        let surface = support_in(d, surf, scale, domain, level)?;
+        let surface = support_in(d, surf, scale, domain, level,cubic)?;
         order.push(fid.clone());
         check(
             faces
@@ -1490,6 +1527,9 @@ pub(super) fn read(
             )?;
         }
     }
+    if cubic{
+        check(spline_supports==faces.len()&&spline_masters.len()==edges.len()&&used_seams==0&&chart_items.len()==2*edges.len()&&d.0.values().all(|v|!v.is("LINE")&&!v.is("CIRCLE")&&!v.is("TRIMMED_CURVE")),"closed cubic requires consumed cubic masters and distinct natural charts")?;
+    }
     let b = BrepBodyV2 {
         schema: BrepSchemaV2::V2,
         id,
@@ -1524,6 +1564,9 @@ pub(super) fn read(
                 "spline faces outside certified level graph round-support profile",
             )?;
             certify_level_graph(&b)?;
+        } else if cubic {
+            check(closed_cubic_hint(&b),"closed cubic outside certified periodic profile")?;
+            super::super::subd_limit::periodic::certificate(&b,1e-9)?;
         } else {
             check(
                 roof_arrangement_hint(&b),
