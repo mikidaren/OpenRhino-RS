@@ -544,6 +544,7 @@ enum Profile {
     Ifc,
     Section,
     Subd,
+    Architecture,
 }
 struct Server {
     state: State,
@@ -637,7 +638,7 @@ impl Server {
                     json!({
                         "protocolVersion": PROTOCOL,
                         "capabilities":{"tools":{"listChanged":false}},
-                        "serverInfo":{"name":match self.profile {Profile::Ifc=>"tomo3d-exact-ifc",Profile::Section=>"tomo3d-exact-section",Profile::Subd=>"tomo3d-exact-subd",Profile::Cad=>"tomo3d-exact-cad"},"version":env!("CARGO_PKG_VERSION")}
+                        "serverInfo":{"name":match self.profile {Profile::Architecture=>"tomo3d-exact-architecture",Profile::Ifc=>"tomo3d-exact-ifc",Profile::Section=>"tomo3d-exact-section",Profile::Subd=>"tomo3d-exact-subd",Profile::Cad=>"tomo3d-exact-cad"},"version":env!("CARGO_PKG_VERSION")}
                     }),
                 ))
             }
@@ -646,14 +647,29 @@ impl Server {
             "tools/list" | "tools/call" if self.state != State::Ready => {
                 Some(protocol_error(id, -32002, "server not initialized"))
             }
-            "tools/list" if params.is_empty() => Some(protocol_result(
-                id,
-                json!({"tools":[match self.profile {Profile::Ifc=>crate::ifc_import_cli::mcp_descriptor(),Profile::Section=>crate::exact_cli::section_descriptor(),Profile::Subd=>crate::exact_cli::subd_descriptor(),Profile::Cad=>tool_descriptor()}]}),
-            )),
+            "tools/list" if params.is_empty() => {
+                let tools = match self.profile {
+                    Profile::Cad => vec![tool_descriptor()],
+                    Profile::Ifc => vec![crate::ifc_import_cli::mcp_descriptor()],
+                    Profile::Section => vec![crate::exact_cli::section_descriptor()],
+                    Profile::Subd => vec![crate::exact_cli::subd_descriptor()],
+                    Profile::Architecture => super::architecture::descriptors(),
+                };
+                Some(protocol_result(id, json!({"tools":tools})))
+            }
             "tools/list" => Some(invalid_params()),
             "tools/call" => {
                 if !only(params, &["name", "arguments"]) {
                     return Some(invalid_params());
+                }
+                if self.profile == Profile::Architecture {
+                    let (Some(name), Some(args)) =
+                        (params.get("name").and_then(Value::as_str), params.get("arguments"))
+                    else { return Some(invalid_params()); };
+                    return Some(match super::architecture::call(name, args) {
+                        Ok((value, failed)) => tool_response(id, value, failed),
+                        Err(()) => invalid_params(),
+                    });
                 }
                 if self.profile == Profile::Subd {
                     if params.get("name").and_then(Value::as_str)!=Some("tomo3d_closed_regular_limit"){return Some(protocol_error(id,-32602,"unknown tool"));}
@@ -723,7 +739,7 @@ enum Frame {
     TooLarge,
 }
 
-fn read_frame(reader: &mut impl BufRead) -> io::Result<Frame> {
+fn read_frame(reader: &mut impl BufRead, frame_bytes: usize) -> io::Result<Frame> {
     let mut line = Vec::new();
     loop {
         let chunk = reader.fill_buf()?;
@@ -734,7 +750,7 @@ fn read_frame(reader: &mut impl BufRead) -> io::Result<Frame> {
                 Frame::Line(line)
             });
         }
-        let remaining = FRAME_BYTES - line.len();
+        let remaining = frame_bytes - line.len();
         let scan = &chunk[..chunk.len().min(remaining + 1)];
         let pos = scan.iter().position(|&b| b == b'\n');
         let len = pos.unwrap_or(chunk.len());
@@ -789,7 +805,9 @@ fn encode_profile_response(
             code: "response_budget",
         };
         out.bytes.clear();
-        let failure = if profile == Profile::Ifc {
+        let failure = if profile == Profile::Architecture {
+            super::architecture::failure("response_budget", json!("encoded result exceeds the reply budget"))
+        } else if profile == Profile::Ifc {
             json!({"schema":"tomo.ifc-import/1","status":"error","error":"response_budget"})
         } else if profile == Profile::Section {
             json!({"schema":"tomo.section-exact/1","status":"error","error":"response_budget"})
@@ -823,8 +841,13 @@ fn serve_profile(
         profile,
     };
     let mut count = 0usize;
+    let frame_bytes = if profile == Profile::Architecture {
+        super::architecture::FRAME_BYTES
+    } else {
+        FRAME_BYTES
+    };
     loop {
-        let frame = read_frame(&mut reader).map_err(|e| format!("CAD MCP input: {e}"))?;
+        let frame = read_frame(&mut reader, frame_bytes).map_err(|e| format!("CAD MCP input: {e}"))?;
         let (response, stop) = match frame {
             Frame::Eof => break,
             Frame::TooLarge => (
@@ -892,4 +915,8 @@ mod tests;
 
 pub(crate) fn serve_subd_stdio()->Result<usize,String>{
     serve_profile(io::stdin().lock(),io::stdout().lock(),LIMITS,Profile::Subd)
+}
+
+pub(super) fn serve_architecture_stdio() -> Result<usize, String> {
+    serve_profile(io::stdin().lock(), io::stdout().lock(), LIMITS, Profile::Architecture)
 }

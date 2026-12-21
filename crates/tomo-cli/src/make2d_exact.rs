@@ -1164,24 +1164,23 @@ pub(crate) fn build_exact_packet(
     }))
 }
 
-fn write_exact_native_drawing(
-    session: &KernelSessionV2,
-    opt: &ExactMake2dOptions,
-    output: NativeOutput,
-) -> CliResult<Value> {
-    let bodies = exact_scene(session).map_err(|e| e.to_string())?;
-    let PreparedDrawing {
-        profile,
-        frame,
-        edges,
-        spans,
-        ..
-    } = prepare_drawing(&bodies, opt).map_err(|e| e.to_string())?;
-    let (name, encoded) = match output.format {
-        NativeFormat::Svg => ("svg", export_exact_make2d_svg(&frame, &edges, &spans)),
+fn encode_native_drawing(
+    drawing: &PreparedDrawing,
+    format: NativeFormat,
+) -> CliResult<(&'static str, String)> {
+    let (name, encoded) = match format {
+        NativeFormat::Svg => (
+            "svg",
+            export_exact_make2d_svg(&drawing.frame, &drawing.edges, &drawing.spans),
+        ),
         NativeFormat::Dxf => (
             "dxf",
-            export_exact_make2d_dxf(&frame, &edges, &spans, CadUnits::Meters),
+            export_exact_make2d_dxf(
+                &drawing.frame,
+                &drawing.edges,
+                &drawing.spans,
+                CadUnits::Meters,
+            ),
         ),
     };
     let encoded = encoded.map_err(|e| {
@@ -1198,6 +1197,32 @@ fn write_exact_native_drawing(
     if encoded.len() > MAX_NATIVE_BYTES {
         return Err(unsupported("native drawing exceeds export byte budget").to_string());
     }
+    Ok((name, encoded))
+}
+
+/// Both native artifacts share the very same complete-scene visibility proof.
+pub(crate) fn batch_front_elevation(session: &KernelSessionV2) -> CliResult<(String, String)> {
+    let bodies = exact_scene(session).map_err(|e| e.to_string())?;
+    let options = ExactMake2dOptions {
+        view: ExactView::Front,
+        ..Default::default()
+    };
+    let drawing = prepare_drawing(&bodies, &options).map_err(|e| e.to_string())?;
+    Ok((
+        encode_native_drawing(&drawing, NativeFormat::Svg)?.1,
+        encode_native_drawing(&drawing, NativeFormat::Dxf)?.1,
+    ))
+}
+
+fn write_exact_native_drawing(
+    session: &KernelSessionV2,
+    opt: &ExactMake2dOptions,
+    output: NativeOutput,
+) -> CliResult<Value> {
+    let bodies = exact_scene(session).map_err(|e| e.to_string())?;
+    let drawing = prepare_drawing(&bodies, opt).map_err(|e| e.to_string())?;
+    let (name, encoded) = encode_native_drawing(&drawing, output.format)?;
+    let PreparedDrawing { profile, spans, .. } = drawing;
     // No output or sibling staging before complete certification and encoding.
     crate::exact_io::publish_new(&output.path, encoded.as_bytes())?;
     let visible = spans

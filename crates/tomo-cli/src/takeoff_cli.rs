@@ -120,7 +120,7 @@ fn csv_cell(out: &mut String, value: &str) {
     }
 }
 
-fn record(out: &mut String, cells: &[String]) {
+pub(crate) fn record(out: &mut String, cells: &[String]) {
     for (i, cell) in cells.iter().enumerate() {
         if i != 0 {
             out.push(',');
@@ -134,7 +134,7 @@ fn metric(value: Option<f64>) -> String {
     value.map(|v| v.to_string()).unwrap_or_default()
 }
 
-fn label(input: Option<&str>) -> String {
+pub(crate) fn label(input: Option<&str>) -> String {
     // A spreadsheet must not treat external layer/material names as formulas.
     // record_json below preserves the verbatim original, even for these IDs.
     let t = input.unwrap_or_default();

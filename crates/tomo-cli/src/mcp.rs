@@ -1351,3 +1351,6 @@ mod tests {
 
 /// Explicit isolated exact-CAD stdio profile.
 pub(crate) mod cad_batch;
+
+/// Path-free architecture queries over explicit inline data.
+pub(crate) mod architecture;

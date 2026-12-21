@@ -5,6 +5,9 @@
 //! script, or an MCP client.
 
 mod animate;
+mod arch_paths;
+mod boq;
+mod convert_arch;
 mod exact_cli;
 mod exact_io;
 mod ifc_import_cli;
@@ -16,10 +19,12 @@ mod mcp;
 mod named_json;
 mod render;
 mod scene;
+mod sheet_batch;
 mod takeoff;
 mod takeoff_cli;
 
 use std::collections::{HashMap, HashSet};
+use std::io::{self, Write};
 use std::path::Path;
 use std::process::ExitCode;
 
@@ -31,54 +36,87 @@ use serde_json::{json, Value};
 use tomo_blueprint::{node_catalog, NodeSpec};
 
 fn main() -> ExitCode {
-    let args: Vec<String> = std::env::args().skip(1).collect();
+    // args() panics on a non-Unicode argument. Our JSON/command grammar is
+    // Unicode; reject rather than lossy-convert a path to a different file.
+    let args = match std::env::args_os()
+        .skip(1)
+        .enumerate()
+        .map(|(index, raw)| raw.into_string().map_err(|_| index + 1))
+        .collect::<Result<Vec<_>, _>>()
+    {
+        Ok(args) => args,
+        Err(index) => {
+            return report_failure(
+                json!({
+                    "ok": false, "errorCode": "INVALID_ARGUMENT_ENCODING",
+                    "error": format!("argument {index} is not valid Unicode")
+                }),
+                1,
+            )
+        }
+    };
     if args.is_empty() || is_help(&args) {
-        println!("{}", help_text());
-        return ExitCode::SUCCESS;
+        return if writeln!(io::stdout().lock(), "{}", help_text()).is_ok() {
+            ExitCode::SUCCESS
+        } else {
+            ExitCode::FAILURE
+        };
     }
-    let is_mcp = matches!(args.first().map(String::as_str), Some("mcp"));
-    let is_lint = matches!(
-        args.first().map(String::as_str),
-        Some("lint" | "clearance" | "shadow-exact")
-    );
-    let is_takeoff = matches!(
-        args.first().map(String::as_str),
-        Some("takeoff" | "mass-props")
-    );
+    let command = args[0].as_str();
+    let reported_convert = command == "convert" && args[1..].iter().any(|v| v == "--report-json");
     match run(&args) {
         Ok(value) => {
-            if !is_mcp {
+            if command != "mcp" {
                 if wrote_exact_step(&value) {
-                    use std::io::Write;
-                    let _ = writeln!(
-                        std::io::stderr(),
-                        "STEP (nurbs_brep): wrote only stored NURBS solids and curves; mesh-only edits and sliced display meshes are not included."
-                    );
+                    let _ = writeln!(io::stderr(), "STEP (nurbs_brep): wrote only stored NURBS solids and curves; mesh-only edits and sliced display meshes are not included.");
                 }
-                let text = serde_json::to_string_pretty(&value)
-                    .unwrap_or_else(|_| format!("\"{}\"", value));
-                println!("{text}");
+                // A closed output pipe is an I/O failure, never a panic.
+                if write_json_line(io::stdout().lock(), &value).is_err() {
+                    return ExitCode::FAILURE;
+                }
             }
-            if is_takeoff && value.get("complete").and_then(Value::as_bool) == Some(false) {
-                ExitCode::from(2)
-            } else if is_lint {
-                match value.get("status").and_then(Value::as_str) {
+            match command {
+                "convert" if reported_convert && value["ok"] != true => {
+                    ExitCode::from(if value["errorCode"] == "OUTPUT_NOT_WRITABLE" {
+                        3
+                    } else {
+                        1
+                    })
+                }
+                "convert" if reported_convert && value["complete"] == false => ExitCode::from(2),
+                "boq" | "takeoff" | "mass-props" if value["complete"] == false => ExitCode::from(2),
+                "lint" | "clearance" | "shadow-exact" => match value["status"].as_str() {
                     Some("verified") => ExitCode::SUCCESS,
                     Some("unverified") => ExitCode::from(2),
                     _ => ExitCode::FAILURE,
-                }
-            } else {
-                ExitCode::SUCCESS
+                },
+                _ => ExitCode::SUCCESS,
             }
         }
         Err(err) => {
-            let payload = json!({ "ok": false, "error": err });
-            let text =
-                serde_json::to_string_pretty(&payload).unwrap_or_else(|_| payload.to_string());
-            eprintln!("{text}");
-            ExitCode::FAILURE
+            let code = if matches!(command, "boq" | "make2d-batch") {
+                exact_io::output_error_code(&err)
+            } else {
+                1
+            };
+            let mut payload = json!({ "ok": false, "error": err });
+            if code == 3 {
+                payload["errorCode"] = json!("OUTPUT_NOT_WRITABLE");
+            }
+            report_failure(payload, code)
         }
     }
+}
+
+fn write_json_line(mut stream: impl Write, payload: &Value) -> io::Result<()> {
+    serde_json::to_writer_pretty(&mut stream, payload)?;
+    stream.write_all(b"\n")?;
+    stream.flush()
+}
+
+fn report_failure(payload: Value, code: u8) -> ExitCode {
+    let _ = write_json_line(io::stderr().lock(), &payload);
+    ExitCode::from(code)
 }
 
 // Report only completed CLI exports. Keep JSON errors and MCP output intact.
@@ -113,6 +151,9 @@ fn help_text() -> &'static str {
        tomo3d render <input> --out <preview.png> [-o <preview.png>] [--param key=value ...] [--width 1200] [--height 600] [--views 4view|perspective|front|top] [--view quad|persp] [--azimuth <deg>] [--elevation <deg>] [--bg dark|light] [--mode shaded|arctic|technical] [--json]\n\
        tomo3d animate <input> --out <demo.gif> [--param key=start..end ...] [--orbit a0..a1] [--elevation 26] [--frames 24] [--fps 12] [--ping-pong] [--width 640] [--height 480] [--views perspective|4view] [--bg dark|light] [--save-keyframes <dir>] [--json]\n\
        tomo3d make2d <input> --out <out.svg|out.dxf> [--views 4view|top|front|right|perspective] [--hidden] [--width-mm 297] [--height-mm 210] [--param key=value ...] [--json]\n\
+       tomo3d convert <input> <new-output> --report-json\n\
+       tomo3d make2d-batch <checkpoint> --levels-m Z[,Z...] --section-y-m Y --out-dir NEW_DIR [--expect-revision N]\n\
+       tomo3d boq <checkpoint> [--entity-id ID ...] [--require-complete] [--format json|csv] [--out NEW.json|NEW.csv]\n\
        tomo3d convert <input> <output> [--json]\n\
        tomo3d render-exact <input> --out <new.png> [--input-format checkpoint|brep-v2|step-v2] [--views 4view|front|top|right|iso] [--chord-m metres]\n\
        tomo3d make2d-exact <checkpoint> [--view top|front|right|isometric] [--body-id ID] [--select semantic] [--out NEW.svg|NEW.dxf]\n\
@@ -139,7 +180,10 @@ fn help_text() -> &'static str {
        tomo3d clearance <checkpoint> --a ID --b ID --min-m metres [--expect-revision N] [--tol-m metres]\n\
        tomo3d shadow-exact <checkpoint> --body-id ID --receiver-z-m Z --ray DX,DY,DZ [--point-xy-m X,Y] [--expect-revision N] [--tol-m metres]\n\
        tomo3d takeoff|mass-props <checkpoint> [--entity-id ID ...] [--curtain-entity-id ID ...] [--require-complete] [--area-error-m2 M2] [--bounds-error-m M] [--format json|csv] [--out NEW.json|NEW.csv]\n\
-       tomo3d mcp [--profile exact-cad|exact-ifc|exact-section|exact-subd]\n\
+       tomo3d mcp [--profile exact-cad|exact-ifc|exact-section|exact-subd|exact-architecture]\n\
+     \n\
+     New architecture commands: exit 0 = complete; 1 = refused or failed; 2 = reported incomplete; 3 = output not writable.\n\
+     Drawing packets: only a published index.json marks completion; an interrupted run may leave a partial directory.\n\
      \n\
      Geometry commands for `cmd` (chain with `;`):\n\
        Box w d h, Cylinder r h, Sphere r, Cone r h, Torus R r, Plane w d,\n\
@@ -216,6 +260,8 @@ pub(crate) fn run(args: &[String]) -> CliResult<Value> {
         "section" => exact_cli::run_section(rest),
         "shadow-exact" => exact_cli::run_shadow(rest),
         "takeoff" | "mass-props" => takeoff_cli::run(rest),
+        "boq" => boq::run(rest),
+        "make2d-batch" => sheet_batch::run(rest),
         "cmd" => run_cmd(rest),
         "inspect" => run_inspect(rest),
         "render" => run_render(rest),
@@ -223,6 +269,7 @@ pub(crate) fn run(args: &[String]) -> CliResult<Value> {
         "animate" => run_animate(rest),
         "make2d" => make2d::run_make2d(rest),
         "make2d-exact" => make2d_exact::run_make2d_exact(rest, exact_io::load_checkpoint),
+        "convert" if rest.iter().any(|arg| arg == "--report-json") => Ok(convert_arch::run(rest)),
         "convert" => run_convert(rest),
         "mcp" => {
             let requests = match rest {
@@ -231,7 +278,8 @@ pub(crate) fn run(args: &[String]) -> CliResult<Value> {
                 [flag, profile] if flag == "--profile" && profile == "exact-ifc" => mcp::cad_batch::serve_ifc_stdio()?,
                 [flag, profile] if flag == "--profile" && profile == "exact-section" => mcp::cad_batch::serve_section_stdio()?,
                 [flag, profile] if flag == "--profile" && profile == "exact-subd" => mcp::cad_batch::serve_subd_stdio()?,
-                _ => return Err("usage: tomo3d mcp [--profile exact-cad|exact-ifc|exact-section|exact-subd]".into()),
+                [flag, profile] if flag == "--profile" && profile == "exact-architecture" => mcp::architecture::serve_stdio()?,
+                _ => return Err("usage: tomo3d mcp [--profile exact-cad|exact-ifc|exact-section|exact-subd|exact-architecture]".into()),
             };
             Ok(json!({
                 "ok": true,
@@ -240,7 +288,7 @@ pub(crate) fn run(args: &[String]) -> CliResult<Value> {
             }))
         }
         other => Err(format!(
-            "unknown command '{other}'; expected help, catalog, eval, cmd, inspect, render, render-exact, animate, make2d, make2d-exact, kernel, ifc, lint, clearance, shadow-exact, takeoff, mass-props, convert or mcp"
+            "unknown command '{other}'; expected help, catalog, eval, cmd, inspect, render, render-exact, animate, make2d, make2d-exact, kernel, ifc, lint, clearance, shadow-exact, takeoff, mass-props, boq, make2d-batch, convert or mcp"
         )),
     }
 }
