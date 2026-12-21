@@ -18,7 +18,7 @@ fn skp_prepare_returns_one_strict_import_without_writing_the_live_session() {
     assert_eq!(before["result"]["views"], json!([]));
     assert!(cad_prepare_skp_v2(b"bad sketchup".to_vec(), "invalid".into()).is_err());
     assert!(cad_prepare_skp_v2(vec![], "invalid".into()).is_err());
-    assert!(cad_prepare_skp_v2(vec![], "bad\0id".into()).unwrap_err().contains("body ID"));
+    assert_eq!(cad_prepare_skp_v2(vec![], "bad\0id".into()).unwrap_err(), "Invalid exact SKP import namespace.");
     assert_eq!(read(0), before);
 
     // A tetrahedron needs no merging of coplanar triangles and uses outward
@@ -37,10 +37,11 @@ fn skp_prepare_returns_one_strict_import_without_writing_the_live_session() {
     let bytes = export_skp_bytes(&[tetrahedron], &[], &[], &Default::default()).unwrap();
     let candidate = cad_prepare_skp_v2(bytes, "skp-canonical".into()).unwrap();
     let command = serde_json::to_value(&candidate).unwrap();
-    let KernelCommandV2::ImportBrep { archive } = candidate else { panic!("not exact import_brep") };
-    assert_eq!(command, json!({"type":"import_brep","archive":archive}));
-    let body = decode_v2_json(&archive).unwrap();
-    assert_eq!(body.id.0, "skp-canonical");
+    let KernelCommandV2::ImportBrepBatch { archives } = candidate else { panic!("not exact import_brep_batch") };
+    assert_eq!(command, json!({"type":"import_brep_batch","archives":archives}));
+    assert_eq!(archives.len(), 1);
+    let body = decode_v2_json(&archives[0]).unwrap();
+    assert_eq!(body.id.0, "skp:13:skp-canonical");
     assert_eq!((body.vertices.len(), body.edges.len(), body.faces.len()), (4, 6, 4));
     assert_eq!(read(0), before, "preparation must not increment revision or publish geometry");
 
@@ -51,7 +52,7 @@ fn skp_prepare_returns_one_strict_import_without_writing_the_live_session() {
     assert_eq!(send(request(0))["revision"], 1);
     let committed = read(1);
     assert_eq!(committed["result"]["undoDepth"], 1);
-    assert_eq!(committed["result"]["views"][0]["entityId"], "skp-canonical");
+    assert_eq!(committed["result"]["views"][0]["entityId"], body.id.0);
     assert_eq!(send(request(0))["ok"], false, "same request may not write twice");
     assert_eq!(read(1), committed);
 }
