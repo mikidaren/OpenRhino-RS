@@ -232,9 +232,17 @@ pub fn verify_public_dwg_sections<'a>(
     // First check every access assertion and codec before touching a range.
     for page in pages {
         page.access.require_plain()?;
+    }
+    for page in pages {
         if page.codec == PublicSectionCodec::Other {
             return Err(DwgNativeError::Unsupported("unknown public DWG page codec"));
         }
+    }
+    // Do not accept a raw or version-like container in place of the
+    // separately supplied public transport. The first six bytes are used
+    // only as a conservative rejection guard, after all access assertions.
+    if super::raw_container_signature(payload) {
+        return Err(DwgNativeError::WholeFileNotSupported);
     }
     let mut by_id = BTreeMap::new();
     let mut declared_total = 0;

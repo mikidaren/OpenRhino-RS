@@ -160,9 +160,7 @@ fn units(raw: Option<u16>, policy: DwgUnitsPolicy) -> R<DwgUnits> {
     Ok(unit)
 }
 fn raw_container(bytes: &[u8]) -> bool {
-    bytes
-        .get(..6)
-        .is_some_and(|h| &h[..2] == b"AC" && h[2..].iter().all(u8::is_ascii_digit))
+    super::raw_container_signature(bytes)
 }
 
 fn handle_delta(r: &mut Read<'_>) -> R<u64> {
