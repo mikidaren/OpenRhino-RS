@@ -3,12 +3,12 @@ import { expect, it, vi } from "vitest";
 import {createExactInteractionSelectionV2} from "../app/exactInteractionSelectionV2";
 import {resolveExactBatchSelectionV2} from "../app/exactBatchTargetsV2";
 import { bindKernelViewportV2 } from "../app/kernelViewportV2";
-import { projectKernelReadReplyV2 } from "../app/kernelReadProjectionV2";
+import { projectKernelReadReplyV2, type KernelReadProjectionV2 } from "../app/kernelReadProjectionV2";
 import { KernelReadDisplay } from "./kernelReadDisplay";
 import { pickKernelAt, publishMarqueeSelection, type KernelPickHost, type KernelPickPress } from "./viewportPickController";
 
 const placement={origin:{x:0,y:0,z:0},x_axis:{x:1,y:0,z:0},y_axis:{x:0,y:1,z:0},normal:{x:0,y:0,z:1}};
-function fixture(curves=false) {
+function fixture(curves=false, grouped=false) {
   const lease={documentId:"test-owner",revision:7};
   const body={...lease,undoDepth:1,redoDepth:0,unavailable:[],caches:[{
     bodyId:"body",placement,positions:[[0,0,0],[1,0,0],[0,1,0]] as [number,number,number][],
@@ -16,11 +16,20 @@ function fixture(curves=false) {
     indices:[0,1,2],edges:[[0,0,0],[1,0,0]] as [number,number,number][],
     triangleFaceIds:["face"],edgeSegmentIds:["edge"],
   }]};
-  const view=curves?projectKernelReadReplyV2({protocolVersion:2,ok:true,...lease,result:{
+  const initial=curves?projectKernelReadReplyV2({protocolVersion:2,ok:true,...lease,result:{
     op:"read",undoDepth:1,redoDepth:0,views:[{entityId:"line",display:{
       kind:"curve",status:"ready",representation:"line",placement,positions:[[0,0,0],[1,0,0]],
     }}],
   }},lease)!:body;
+  const view:KernelReadProjectionV2=grouped?{...body,curveCaches:[{entityId:"line",placement,representation:"line",positions:[[0,0,0],[1,0,0]]}],
+    documentGraph:{status:"ready",metresPerUnit:1,unitSystem:4,sourceOmissions:[],
+      layers:[{id:"l",name:"Default",parent:null,material:null,color:[180,180,180,0],plot_color:[0,0,0,0],
+        plot_weight_mm:0,visible:true,locked:false,expanded:true}],
+      materials:[],definitions:[],instances:[],definitionViews:[],
+      groups:[{id:"g",name:"Mixed",members:["o1","o2"]}],
+      objects:["body","line"].map((entityId,i)=>({id:"o"+(i+1),entityId,name:"",owner:{kind:"model"},
+        layer:"l",mode:"normal",material:null,material_source:"layer"})),
+    }}:initial;
   const display=new KernelReadDisplay(),camera=new THREE.OrthographicCamera(-1,1,1,-1,.1,20);
   camera.position.z=8;camera.updateProjectionMatrix();camera.updateMatrixWorld();display.sync(undefined,view);
   const readLease=()=>lease, picked=vi.fn(), blocked=vi.fn(), pickedCurve=vi.fn();
@@ -33,6 +42,7 @@ function fixture(curves=false) {
   const down:KernelPickPress={pane:"top",interactionProfile:"rhino",sessionAtDown:null,ctrlKey:false,shiftKey:false,
     exactViewAtDown:view,pickReuse:{cameraKey:"top-camera"}};
   const pointer={target:host.canvas!,clientX:.25,clientY:.25,altKey:false,ctrlKey:false,metaKey:false,shiftKey:false};
+  if(grouped)host.expandGroups=(hits,allowBody,allowCurve)=>display.expandExactGroupSelectionV2(exact,hits,allowBody,allowCurve);
   return {view,host,down,pointer,display,picked,blocked,pickedCurve,readLease};
 }
 
@@ -187,4 +197,31 @@ it("stale modifier sampling never claims an ordinary object in front of exact ge
   expect(publish).not.toHaveBeenCalled();
   expect(h.picked).not.toHaveBeenCalled();
   h.display.dispose();geometry.dispose();material.dispose();
+});
+
+it("routes a real body ray to verified mixed group picks and preserves local subobject proof",()=>{
+  const f=fixture(false,true), binding=f.host.exact!;
+  expect(pickKernelAt(f.host,f.pointer,f.down,"body")).toBe(true);
+  const hits=f.picked.mock.calls[0]?.[3];
+  expect(hits?.bodies.map((pick:{bodyId:string})=>pick.bodyId)).toEqual(["body"]);
+  expect(hits?.curves.map((pick:{entityId:string})=>pick.entityId)).toEqual(["line"]);
+  expect(binding.ownsCurve(hits.curves[0])).toBe(true);
+  expect(binding.ownsCurve({...hits.curves[0]})).toBe(false);
+  expect(binding.bodyEditSelection(hits.bodies[0])).toBeDefined();
+  const publish=vi.fn();
+  expect(pickKernelAt({...f.host,wholeSelection:publish},f.pointer,{...f.down,ctrlKey:true},"body")).toBe(true);
+  expect(publish).toHaveBeenCalledWith({bodies:[expect.objectContaining({bodyId:"body"})],
+    curves:[expect.objectContaining({entityId:"line"})]},"remove");
+  expect(pickKernelAt(f.host,f.pointer,f.down,"subObject")).toBe(true);
+  expect(f.picked.mock.calls[1]?.[1]).toBe("subObject");
+  expect(f.picked.mock.calls[1]?.[3]).toBeUndefined();
+  f.display.dispose();
+});
+
+it("does not publish a partial group when an expanded member is blocked",()=>{
+  const f=fixture(false,true);
+  expect(pickKernelAt({...f.host,lockedCurves:["line"]},f.pointer,f.down,"body")).toBe(true);
+  expect(f.picked).not.toHaveBeenCalled();
+  expect(f.blocked).toHaveBeenCalledOnce();
+  f.display.dispose();
 });

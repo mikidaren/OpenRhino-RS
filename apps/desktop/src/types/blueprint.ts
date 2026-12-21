@@ -446,6 +446,10 @@ export interface InteractiveSessionState {
   exactGhostMesh?: TriMeshData;
   /** Revocable ownership of the native whole-object transform selection step. */
   exactTransformPostSelect?: () => boolean;
+  exactDocumentFinish?: () => void;
+  exactDocumentText?: (raw:string) => boolean;
+  exactDocumentPoint?: (point:[number,number,number], source?:InteractiveViewportPointSource) => void;
+  exactDocumentCancel?: () => void;
   editDotId?: string;
   viewportPointFrame?: InteractiveViewportPointFrame;
   /** SketchUp keeps its existing dimensionless Scale input after a reference. */

@@ -47,3 +47,15 @@ it("refuses duplicates and recursive definition expansion",()=>{
  const a=graph();a.objects.push(a.objects[0]!);expect(read(a)).toEqual(bad);
 });
 
+
+it("reads native nested groups and rejects membership cycles",()=>{
+ const valid=graph();
+ valid.groups.push({id:"parent",name:"Parent",members:["group"]});
+ const readback=read(valid);
+ expect(readback?.status).toBe("ready");
+ if(readback?.status==="ready")expect(readback.groups[1]?.members).toEqual(["group"]);
+ const cycle=graph();
+ cycle.groups[0]!.members.push("parent");
+ cycle.groups.push({id:"parent",name:"Parent",members:["group"]});
+ expect(read(cycle)).toEqual(bad);
+});

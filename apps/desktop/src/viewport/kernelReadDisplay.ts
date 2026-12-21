@@ -1,4 +1,5 @@
 import * as THREE from "three";
+import {exactGroupEntityIdsV2} from "../app/exactGroupEditV2";
 import {collectExactSubMarquee} from "./exactSubMarquee";
 import {frontEdgeIndex,localSelectionOverlay} from "./kernelLocalSelectionV2";
 import {marqueeRectFromState,computeMarqueeCurveSelection,type MarqueeState} from "./marqueeSelect";
@@ -6,7 +7,7 @@ import {meshMarqueeTest} from "./marqueeMesh";
 import type {PaneRect} from "./osnap";
 import type {DisplayMode} from "../types/blueprint";
 import {styleExactPresentation} from "./exactDisplayModes";
-import {nativeDocumentDisplayV2} from "./nativeDocumentDisplayV2";
+import {nativeDocumentDisplayV2,type ExactNativeBlockHitV2} from "./nativeDocumentDisplayV2";
 import type {KernelDisplayPick,KernelReadProjection,KernelRenderCache} from "../app/kernelReadProjection";
 import type {KernelDisplayPickV2,KernelCurveRenderCacheV2,KernelDisplayPlacementV2,KernelReadLeaseV2,KernelReadProjectionV2,KernelRenderCacheV2} from "../app/kernelReadProjectionV2";
 import type {ExactBatchSelectionV2} from "../app/exactBatchTargetsV2";
@@ -18,12 +19,15 @@ export type KernelViewportBinding=Readonly<{
   picked:(pick:KernelDisplayPick)=>void;
 }>;
 
+export type ExactNativeBlockPickV2=NonNullable<ExactNativeBlockHitV2["pick"]>;
 export type KernelViewportV2Binding=ReturnType<typeof bindKernelViewportV2> & Readonly<{
-  picked:(pick:KernelDisplayPickV2,intent:"body"|"subObject",extend?:boolean)=>void;
+  picked:(pick:KernelDisplayPickV2,intent:"body"|"subObject",extend?:boolean,groupHits?:ExactMarqueeSelectionV2)=>void;
+  blockEdit?:Readonly<{readLease:ReadCurveLease;picked:(pick:ExactNativeBlockPickV2)=>boolean}>;
+  groupEdit?:Readonly<{current(view:KernelReadProjectionV2):string|undefined;doubleClick(view:KernelReadProjectionV2):boolean}>;
   pickedComponents?:(picks:readonly KernelDisplayPickV2[])=>void;
   blocked?:()=>void;
   curve?: Readonly<{readLease:ReadCurveLease;selected?:ExactCurvePickV2;
-    picked:(pick:ExactCurvePickV2,point?:ExactCurveHitV2["point"])=>void;
+    picked:(pick:ExactCurvePickV2,point?:ExactCurveHitV2["point"],groupHits?:ExactMarqueeSelectionV2)=>void;
     hovering?:()=>boolean;hover?:(hit?:ExactCurveHitV2)=>void;
     preview?:import("../app/exactCornerToolV2").ExactCornerPreviewV2}>;
 }>;
@@ -286,6 +290,15 @@ export class KernelReadDisplay {
 
   /** No gesture wiring here. Callers must inhibit picking during transient
    * edits and supply the same flat ordinary occluders as body picking. */
+  pickNativeBlockV2(view:KernelReadProjectionV2,readLease:ReadCurveLease,ray:THREE.Raycaster,
+      camera:THREE.OrthographicCamera|THREE.PerspectiveCamera,ordinary:readonly THREE.Object3D[],radius:number):ExactNativeBlockHitV2|undefined {
+    const current=readLease();
+    if(this.#frameV2!==view||view.documentGraph?.status!=="ready"||!view.documentGraph.instances.length||
+      current?.documentId!==view.documentId||current.revision!==view.revision||this.#wire.clippingPlanes?.length)return;
+    return this.#native?.pickInstance(ray,camera,[...this.#residents.map(row=>row.surface),
+      ...this.#curveWires.map(row=>row.wire),...ordinary],radius);
+  }
+
   pickExactCurveV2(view:KernelReadProjectionV2,readLease:ReadCurveLease,ray:THREE.Raycaster,
                   camera:THREE.Camera,ordinary:THREE.Object3D[],allow:boolean,radius:number):(PickResult<ExactCurvePickV2>&{point?:ExactCurveHitV2["point"];surfaceTie?:true})|undefined {
     if(!Number.isFinite(radius)||radius<=0)return;
@@ -394,7 +407,10 @@ export class KernelReadDisplay {
 
   computeExactSubMarquee(binding:KernelViewportV2Binding,area:MarqueeState,camera:THREE.Camera,pane:PaneRect,allow:(id:string)=>boolean){
     if(this.#frameV2!==binding.view||binding.view.documentGraph?.status==="unavailable"||this.#wire.clippingPlanes?.length)return [];
-    return collectExactSubMarquee(binding,this.#bodyById.values(),area,camera,pane,id=>allow(id)&&!this.#native?.modelStyle(id)?.locked,objectVisible);
+    const scope=binding.groupEdit?.current(binding.view);
+    return collectExactSubMarquee(binding,this.#bodyById.values(),area,camera,pane,id=>
+      allow(id)&&!this.#native?.modelStyle(id)?.locked&&(!scope||exactGroupEntityIdsV2(binding.view,[id],scope).length>0),
+      objectVisible);
   }
 
   isExactVisibleV2(view:KernelReadProjectionV2,id:string) {
@@ -465,6 +481,44 @@ export class KernelReadDisplay {
     if(!box.isEmpty())return {box,bodies,curves};
   }
 
+  /** Expand authenticated hits, never a user-entered ID. Every member needs
+   * a current renderer resident and whole-object proof; never move part of a
+   * group when a hidden, locked or unsupported member cannot be picked. */
+  expandExactGroupSelectionV2(binding:KernelViewportV2Binding,hits:ExactMarqueeSelectionV2,
+      allowBody:(id:string)=>boolean,allowCurve:(id:string)=>boolean):ExactMarqueeSelectionV2 {
+    const {view}=binding, graph=view.documentGraph;
+    if(this.#frameV2!==view)return {bodies:[],curves:[]};
+    if(graph?.status!=="ready"||!graph.groups.length)return hits;
+    const scope=binding.groupEdit?.current(view), lease=binding.curve?.readLease;
+    const seeds=[...hits.bodies.filter(p=>!!binding.bodyEditSelection(p)).map(p=>p.bodyId),
+      ...hits.curves.filter(p=>binding.ownsCurve(p)).map(p=>p.entityId)];
+    const bodies=new Map<string,KernelDisplayPickV2>(),curves=new Map<string,ExactCurvePickV2>();
+    const receipts=new Map<string,KernelDisplayPickV2|ExactCurvePickV2|undefined>();
+    const memberPick=(id:string)=>{
+      if(receipts.has(id))return receipts.get(id);
+      const body=this.#bodyById.get(id), curve=this.#curveById.get(id);
+      let pick:KernelDisplayPickV2|ExactCurvePickV2|undefined;
+      if(body&&allowBody(id)&&objectVisible(body.surface)&&!this.#native?.modelStyle(id)?.locked){
+        pick=binding.resolveBody(body.cache);
+      }else if(curve&&lease&&allowCurve(id)&&!curve.locked&&objectVisible(curve.wire)&&
+        !this.#wire.clippingPlanes?.length&&this.#currentCurveView(view,lease)){
+        const receipt=this.#curveReceipt(view,curve);
+        if(binding.mintCurveAuthority(receipt,()=>this.ownsExactCurvePickV2(view,lease,receipt)))pick=receipt;
+      }
+      receipts.set(id,pick);
+      return pick;
+    };
+    for(const seed of new Set(seeds)){
+      const members=exactGroupEntityIdsV2(view,[seed],scope);
+      if(members.length>256)continue;
+      const picks=members.map(memberPick);
+      if(picks.some(p=>!p))continue;
+      for(const pick of picks)if(pick?.kind==="curve")curves.set(pick.entityId,pick);
+      else if(pick)bodies.set(pick.bodyId,pick);
+    }
+    return {bodies:[...bodies.values()],curves:[...curves.values()]};
+  }
+
   /** Both paths use a cropped six-plane camera frustum, not a projected
    * 2D bounding box. Near/far planes reject behind-camera vertices while
    * crossing can still intersect a face even when every corner is outside. */
@@ -497,7 +551,7 @@ export class KernelReadDisplay {
         if(binding.mintCurveAuthority(pick,()=>this.ownsExactCurvePickV2(view,lease,pick)))curves.push(pick);
       }
     }
-    return {bodies,curves};
+    return this.expandExactGroupSelectionV2(binding,{bodies,curves},allowBody,allowCurve);
   }
 
   maskV2(view:KernelReadProjectionV2,bodyId:string) {

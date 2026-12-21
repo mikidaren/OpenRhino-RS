@@ -1,3 +1,5 @@
+import type {ExactDocumentGraphV2,ExactLayerPanelActionV2} from "./exactDocumentEditV2";
+import type {KernelReadProjectionV2} from "./kernelReadProjectionV2";
 import type { CurveData, TriMeshData } from "../types/blueprint";
 import type { LayerStateEntry } from "../rhino/layerStates";
 import type { DocSnapshot, LayerState } from "./types";
@@ -21,9 +23,10 @@ interface LayerPorts {
   refuseLayerDeletion: (name: string) => boolean;
   log: (kind: "info" | "error" | "result", text: string) => void;
   onLayerAdded?: () => void;
+  tryExactLayer?: (action:ExactLayerPanelActionV2) => boolean;
 }
 
-export function collectWorkspaceLayers(layers: readonly LayerState[], allMeshesRender: readonly TriMeshData[], sceneCurves: readonly CurveData[]) {
+export function collectWorkspaceLayers(layers: readonly LayerState[], allMeshesRender: readonly TriMeshData[], sceneCurves: readonly CurveData[], exact?:KernelReadProjectionV2) {
     const map = new Map<string, LayerState & { meshIds: string[]; curveIds: string[] }>();
     for (const l of layers) map.set(l.name, { ...l, meshIds: [], curveIds: [] });
     for (const m of allMeshesRender) {
@@ -41,7 +44,27 @@ export function collectWorkspaceLayers(layers: readonly LayerState[], allMeshesR
       if (!map.has(name)) map.set(name,{name,color:c.color ?? [170,182,194],meshIds:[],curveIds:[]});
       map.get(name)!.curveIds.push(c.id);
     }
+    if(exact?.documentGraph?.status==="ready")appendNativeLayerRows(map,exact.documentGraph,exact);
     return Array.from(map.values());
+}
+
+
+function appendNativeLayerRows(map:Map<string,LayerInfo>, graph:ExactDocumentGraphV2, exact:KernelReadProjectionV2) {
+  const native=new Map<string,LayerInfo>(), curveIds=new Set(exact.curveCaches?.map(c=>c.entityId));
+  for(const l of graph.layers){
+    const pending={name:l.name,color:[l.color[0],l.color[1],l.color[2]] as [number,number,number],meshIds:[],curveIds:[]};
+    const prior=map.get(l.name);
+    const row:LayerInfo=prior?{...pending,meshIds:prior.meshIds,curveIds:prior.curveIds}:pending;
+    if(!l.visible)row.layerHidden={meshIds:row.meshIds,curveIds:row.curveIds};
+    if(l.locked)row.layerLocked={meshIds:row.meshIds,curveIds:row.curveIds};
+    map.set(l.name,row);
+    native.set(l.id,row);
+  }
+  for(const o of graph.objects)if(o.owner.kind==="model"){
+    const layer=native.get(o.layer);
+    if(layer)(curveIds.has(o.entityId)?layer.curveIds:layer.meshIds).push(o.entityId);
+  }
+  for(const o of graph.instances)if(o.owner.kind==="model")native.get(o.layer)?.meshIds.push(o.id);
 }
 
 export function createLayerPanelActions(
@@ -58,6 +81,7 @@ export function createLayerPanelActions(
     const entry = layersForInspector.find(l => l.name === name);
     if (!entry) return;
     const hide = only === "visibility";
+    if(ports.tryExactLayer?.({kind:only,name,value:hide?!entry.visible:!entry.locked}))return;
     const members = layerInfos.find(l => l.name === name)!;
     if ((hide ? entry.visible : !entry.locked) &&
         members.meshIds.every(id => (hide ? hiddenMeshIds : lockedMeshIds).includes(id)) &&
@@ -102,6 +126,7 @@ export function createLayerPanelActions(
       return;
     }
     const color = LAYER_PALETTE[layers.length % LAYER_PALETTE.length] as [number, number, number];
+    if(ports.tryExactLayer?.({kind:"add",name,color})){ports.onLayerAdded?.();return;}
     commit({ layers: [...layers, { name, color }], activeLayer: name });
     ports.onLayerAdded?.();
     log("result", `Created layer “${name}” and made it current. New objects will land on it.`);
@@ -124,11 +149,13 @@ export function createLayerPanelActions(
   };
 
   const showAllLayers = () => {
+    if(ports.tryExactLayer?.({kind:"show_all"}))return;
     applyLayerStateEntries(layersForInspector.map(l=>({...l,visible:true})), "visibility");
     log("result", "All layers shown. Individual hides preserved.");
   };
 
   const unlockAllLayers = () => {
+    if(ports.tryExactLayer?.({kind:"unlock_all"}))return;
     applyLayerStateEntries(layersForInspector.map(l=>({...l,locked:false})), "lock");
     log("result", "All layers unlocked. Individual locks preserved.");
   };

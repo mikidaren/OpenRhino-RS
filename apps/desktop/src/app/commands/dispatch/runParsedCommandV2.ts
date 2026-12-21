@@ -1,3 +1,4 @@
+import {isExactOrganizationNameV2} from "../../exactOrganizationV2";
 import {exactPointDefinitionV2,keepsExplicitExactCurveV2} from "../../exactPointCatalogV2";
 import {startExactPointCommandV2} from "../../exactPointCommandV2";
 import {startExactArrayV2} from "../../exactArrayToolV2";
@@ -64,6 +65,7 @@ export interface RunParsedCommandV2Ports {
   exactMove: ReturnType<typeof useExactMoveAppToolV2>;
   exactAngle: ReturnType<typeof useExactAngleAppToolV2>;
   exactLine: ReturnType<typeof useExactLineAppToolV2>;
+  exactOrganization?: ReturnType<typeof import("../../exactOrganizationV2").useExactOrganizationV2>;
   startProtectedSelection?: (name: import("../../protectedObjectPick").ProtectedObjectCommand) => void;
   setArraySession?: (session: InteractiveSessionState|null) => void;
   executeParsedBody: (parsed: ParsedCommand, pending?: PendingExplicitEdit | undefined, ownsAiSession?: (() => boolean) | undefined) => Promise<void>;
@@ -87,10 +89,13 @@ export async function runParsedCommandV2(ports: RunParsedCommandV2Ports, parsed:
     log("info","Split: ordered target and cutter selection is not supported here. No geometry changed.");
     return;
   }
-  if (locked && ["Cut","Group","Ungroup","Block","Lock","Unlock","UnlockAll","UnlockSelected","ShowSelected","Join"].includes(name)) {
-    log("info",name+(name==="Join"
-      ?": exact Join cannot replace source curves atomically in this document. No geometry changed."
-      :": not supported on this exact document. Model and clipboard are unchanged."));
+  if(locked&&isExactOrganizationNameV2(name)){
+    if(ports.exactOrganization)await ports.exactOrganization.run(parsed,ownsAiSession);
+    else log("info",name+": exact document tools are unavailable. No state changed.");
+    return;
+  }
+  if (locked && name==="Join") {
+    log("info","Join: exact Join cannot replace source curves atomically in this document. No geometry changed.");
     return;
   }
   if (rhino && (name==="ShowSelected" || name==="UnlockSelected")) {

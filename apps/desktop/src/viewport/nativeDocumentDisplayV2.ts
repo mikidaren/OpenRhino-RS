@@ -16,6 +16,52 @@ export type DisplayGraphV2=Readonly<{
   definitionViews:readonly Readonly<{objectId:string;cache:KernelRenderCacheV2|KernelCurveRenderCacheV2}>[];
 }>;
 type Style=Readonly<{hidden:boolean;locked:boolean;color:RGBA;transparency:number}>;
+export type ExactNativeBlockHitV2=Readonly<{claimed:true;pick?:Readonly<{instanceId:string;objectId:string}>}>;
+type BlockLeaf=Readonly<{instanceId:string;objectId:string;locked:boolean}>;
+const claim=Object.freeze({claimed:true as const});
+function visible(o:THREE.Object3D):boolean{
+  const material=(o as THREE.Mesh).material;
+  return o.visible&&(!material||(Array.isArray(material)?material.some(m=>m.visible):material.visible))&&(!o.parent||visible(o.parent));
+}
+function onCamera(camera:THREE.Camera,p:THREE.Vector3){
+  const z=p.clone().project(camera).z;
+  return Number.isFinite(z)&&Math.abs(z)<=1;
+}
+function pickNativeBlockLeaf(leaves:ReadonlyMap<THREE.Object3D,BlockLeaf>,occluders:readonly THREE.Object3D[],
+    ray:THREE.Raycaster,camera:THREE.OrthographicCamera|THREE.PerspectiveCamera,
+    ordinary:readonly THREE.Object3D[],radius:number):ExactNativeBlockHitV2|undefined {
+  if(!Number.isFinite(radius)||radius<0)return;
+  const registered=[...leaves.keys()].filter(visible);
+  const blockers=[...occluders,...ordinary].filter(visible);
+  if(!registered.length)return;
+  const prior=ray.params.Line.threshold;
+  ray.params.Line.threshold=radius;
+  try{
+    const hits=ray.intersectObjects(registered,false).filter(h=>onCamera(camera,h.point));
+    const hit=hits[0];
+    if(!hit)return;
+    const leaf=leaves.get(hit.object)!;
+    const sameLeaf=(o:THREE.Object3D)=>{
+      const sibling=leaves.get(o);
+      return sibling?.instanceId===leaf.instanceId&&sibling.objectId===leaf.objectId;
+    };
+    const epsilon=Math.max(1e-6,hit.distance*1e-7);
+    const occluded=(r:THREE.Raycaster,distance:number)=>r.intersectObjects(blockers,false)
+      .some(h=>h.distance<=distance+epsilon&&!sameLeaf(h.object)&&onCamera(camera,h.point));
+    if(occluded(ray,hit.distance))return;
+    if(leaf.locked||hits.slice(1).some(h=>h.distance<=hit.distance+epsilon&&!sameLeaf(h.object)))return claim;
+    if(hit.object instanceof THREE.Line){
+      // For near-line clicks also inspect visibility at the actual rendered point.
+      const p=hit.point.clone().project(camera);
+      if(![p.x,p.y,p.z].every(v=>Number.isFinite(v)&&Math.abs(v)<=1))return claim;
+      const actual=new THREE.Raycaster(undefined,undefined,ray.near,ray.far);
+      actual.layers.mask=ray.layers.mask;
+      actual.setFromCamera(new THREE.Vector2(p.x,p.y),camera);
+      if(occluded(actual,actual.ray.origin.distanceTo(hit.point)))return claim;
+    }
+    return {claimed:true,pick:Object.freeze({instanceId:leaf.instanceId,objectId:leaf.objectId})};
+  }finally{ray.params.Line.threshold=prior;}
+}
 const defaultColor:RGBA=[187,199,218,0],budget=4096;
 const axis=(v:{x:number;y:number;z:number})=>new THREE.Vector3(v.x,v.y,v.z);
 function placement(p:KernelDisplayPlacementV2){
@@ -29,6 +75,7 @@ function position(rows:KernelRenderCacheV2["positions"]){
  * each reference; a definition is not inserted into the root pick registry. */
 export function nativeDocumentDisplayV2(graph:DisplayGraphV2,surface:THREE.MeshStandardMaterial,wire:THREE.LineBasicMaterial,initialMode:DisplayMode="shaded"){
   const root=new THREE.Group(),occluders:THREE.Mesh[]=[];
+  const leaves=new Map<THREE.Object3D,BlockLeaf>();
   root.name="Exact native block instances";
   const layers=new Map(graph.layers.map(x=>[x.id,x])),materials=new Map(graph.materials.map(x=>[x.id,x]));
   const defs=new Map(graph.definitions.map(x=>[x.id,x])),objects=new Map(graph.objects.map(x=>[x.id,x]));
@@ -78,7 +125,7 @@ export function nativeDocumentDisplayV2(graph:DisplayGraphV2,surface:THREE.MeshS
     usedGeometry.add(lines);if(fill)usedGeometry.add(fill);
     const found={fill,lines,placement:placement(v.placement),chain};reusable.set(id,found);return found;
   }
-  function instance(holder:THREE.Group,item:DisplayGraphV2["instances"][number],parent?:Style,depth=0){
+  function instance(holder:THREE.Group,item:DisplayGraphV2["instances"][number],parent?:Style,depth=0,rootId=item.id){
     if(++count>budget||depth>32){complete=false;return;}
     const inherited=style(item,parent);if(inherited.hidden)return;
     const def=defs.get(item.definition);if(!def){complete=false;return;}
@@ -88,20 +135,26 @@ export function nativeDocumentDisplayV2(graph:DisplayGraphV2,surface:THREE.MeshS
       t[2][0],t[2][1],t[2][2],t[2][3],0,0,0,1);
     holder.add(body);
     for(const id of def.members){
-      const child=instances.get(id);if(child){instance(body,child,inherited,depth+1);continue;}
+      const child=instances.get(id);if(child){instance(body,child,inherited,depth+1,rootId);continue;}
       if(++count>budget){complete=false;return;}
       const member=objects.get(id);if(!member){complete=false;continue;}
       const appearance=style(member,inherited);if(appearance.hidden)continue;
       const geo=asset(id);if(!geo){complete=false;continue;}
       const local=new THREE.Group();local.matrixAutoUpdate=false;local.matrix.copy(geo.placement);body.add(local);
+      const leaf={instanceId:rootId,objectId:id,locked:appearance.locked};
       if(geo.fill){
         const mesh=new THREE.Mesh(geo.fill,material(appearance,true));local.add(mesh);occluders.push(mesh);
+        leaves.set(mesh,leaf);
       }
-      local.add(geo.chain?new THREE.Line(geo.lines,material(appearance,false,true)):new THREE.LineSegments(geo.lines,material(appearance,false)));
+      const line=geo.chain?new THREE.Line(geo.lines,material(appearance,false,true)):new THREE.LineSegments(geo.lines,material(appearance,false));
+      local.add(line);
+      if(geo.chain)leaves.set(line,leaf);
     }
   }
   for(const item of graph.instances)if(item.owner.kind==="model")instance(root,item);
   return {root,occluders,complete,
+    pickInstance:(ray:THREE.Raycaster,camera:THREE.OrthographicCamera|THREE.PerspectiveCamera,
+      ordinary:readonly THREE.Object3D[],radius:number)=>pickNativeBlockLeaf(leaves,occluders,ray,camera,ordinary,radius),
     modelStyle:(entityId:string)=>{const row=owners.get(entityId);return row?style(row):undefined;},
     material,
     setMode:(next:DisplayMode)=>{
@@ -112,6 +165,6 @@ export function nativeDocumentDisplayV2(graph:DisplayGraphV2,surface:THREE.MeshS
       }
     },
     setClipping:(planes:THREE.Plane[])=>{for(const mat of usedMaterial){mat.clippingPlanes=planes;mat.needsUpdate=true;}},
-    dispose:()=>{root.removeFromParent();for(const g of usedGeometry)g.dispose();for(const m of usedMaterial)m.dispose();},
+    dispose:()=>{root.removeFromParent();leaves.clear();for(const g of usedGeometry)g.dispose();for(const m of usedMaterial)m.dispose();},
   };
 }

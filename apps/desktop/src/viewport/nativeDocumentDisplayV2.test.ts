@@ -41,3 +41,30 @@ it("honors inherited visibility and locks from the native layer tree",()=>{
   expect(d.occluders).toHaveLength(0);
   d.dispose();
 });
+
+it("only picks current visible, unoccluded block leaves and claims a locked leaf without authorizing it",()=>{
+  const graph:DisplayGraphV2={
+    layers:[{id:"normal",visible:true,locked:false,parent:null,material:null,color:[37,67,97,0]}],
+    materials:[],definitions:[{id:"unit",members:["member"]}],
+    objects:[{...style,id:"member",owner,entityId:"native-line"}],
+    instances:[
+      {...style,id:"editable",owner:model,definition:"unit",metre_transform:m(2)},
+      {...style,id:"locked",mode:"locked",owner:model,definition:"unit",metre_transform:m(5)},
+      {...style,id:"hidden",mode:"hidden",owner:model,definition:"unit",metre_transform:m(8)},
+    ],
+    definitionViews:[{objectId:"member",cache:{entityId:"native-line",representation:"line",placement:mesh.placement,
+      positions:[[0,0,0],[1,0,0]]}}],
+  };
+  const d=nativeDocumentDisplayV2(graph,new THREE.MeshStandardMaterial(),new THREE.LineBasicMaterial());
+  d.root.updateMatrixWorld(true);
+  const camera=new THREE.OrthographicCamera(-10,10,10,-10,.1,50);
+  camera.position.set(0,0,10);camera.lookAt(0,0,0);camera.updateMatrixWorld(true);
+  const ray=(x:number)=>new THREE.Raycaster(new THREE.Vector3(x,0,10),new THREE.Vector3(0,0,-1));
+  expect(d.pickInstance(ray(2.5),camera,[],.05)).toEqual({claimed:true,pick:{instanceId:"editable",objectId:"member"}});
+  expect(d.pickInstance(ray(5.5),camera,[],.05)).toEqual({claimed:true});
+  expect(d.pickInstance(ray(8.5),camera,[],.05)).toBeUndefined();
+  const cover=new THREE.Mesh(new THREE.PlaneGeometry(1,1),new THREE.MeshBasicMaterial());
+  cover.position.set(2.5,0,1);cover.updateMatrixWorld();
+  expect(d.pickInstance(ray(2.5),camera,[cover],.05)).toBeUndefined();
+  cover.geometry.dispose();cover.material.dispose();d.dispose();
+});

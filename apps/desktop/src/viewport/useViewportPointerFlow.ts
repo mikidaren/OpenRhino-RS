@@ -18,7 +18,7 @@ export function bindViewportPointerFlow(host: PointerFlowHost, wrap: HTMLDivElem
     ctrlDollyRef, orbitingRef, finishGripDrag, lastHoverPickRef, setHoverSnap, setHoverScreen,
     clearPickMarker, setRhinoAlt, clearRhinoDirection, interactionProfileRef, sessionRef, rendererRef, paneAtClient,
   } = host;
-  const groupClicks = createWorkspaceGroupClickSeries();
+  const groupClicks = createWorkspaceGroupClickSeries<import("./viewportPointerPorts").NativeBlockClickV2>();
   const hover = createPointerHover(host, wrap);
   const { cancelRefresh, clearPencilDwell, onAxisKey, onAxisKeyUp, onAxisBlur, onLeave, refreshRhinoPoint, claimRhinoDirection } = hover;
   if(directionControl)directionControl.current=claimRhinoDirection;

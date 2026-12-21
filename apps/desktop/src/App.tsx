@@ -1,3 +1,4 @@
+import { applyExactLayerPanelActionV2 } from "./app/exactDocumentEditV2";
 import {exactPointDefinitionV2} from "./app/exactPointCatalogV2";
 import { beginDirectOrdinaryCopy } from "./app/directOrdinaryCopy";
 import { stageBlockDefinitionEdit, stageBlockMemberMove } from "./app/blockDefinitionEdit";
@@ -929,10 +930,11 @@ export default function App() {
     setSelectedMeshIds(ids => ids.length ? [] : ids);
     setSelectedCurveIds(ids => ids.length ? [] : ids);
   }, [clearLegacySubObjects]);
+  const exactBlockFromView=useRef<ReturnType<typeof useExactPointToolsV2>["exactOrganization"]["startBlockEdit"]>();
   const {exactV2, exactSurface, readV2, lineStartGate, primitiveGate, exactPicks, clearExactSelectionV2,
     inspectExactMass, featurePicker, exactCurveEdit, viewV2, onExactMarquee, onBeginExactGumballV2,onBeginExactSubGripV2,
-    solidTool, solidCancelRef} = useExactWorkbenchV2({documentStore, isTauri, log, rhinoOptionsRef,
-    hiddenMeshIdsRef, lockedMeshIdsRef, deletedMeshIdsRef, clearLegacySelection, blueprintFocusRef,readPointSession:()=>interactiveSessionRef.current,setPointSession(next){interactiveSessionRef.current=next;setInteractiveSession(next);}});
+    solidTool, solidCancelRef,selectedExactGroup,exitExactGroup} = useExactWorkbenchV2({documentStore, isTauri, log, rhinoOptionsRef,
+    hiddenMeshIdsRef, lockedMeshIdsRef, deletedMeshIdsRef, clearLegacySelection, blueprintFocusRef,exactBlockFromView,readPointSession:()=>interactiveSessionRef.current,setPointSession(next){interactiveSessionRef.current=next;setInteractiveSession(next);}});
   const defaultKernelCommand = useRef<DefaultKernelCommand|null>(null);
   const pendingColdKernel=useRef<ColdKernelOpen>();
   useEffect(()=>{
@@ -2423,7 +2425,7 @@ export default function App() {
   /* ---------------- interactive Rhino viewport commands ---------------- */
   const cancelInteractiveSession = useCallback(
     (message = "Command canceled.", preserveSelection=false) => {
-      const previous=interactiveSessionRef.current; primitiveGate.reset(); lineStartGate.reset(); submitExactPick.current=null; exactContourCancel.current?.(); exactMoveCancel.current?.(); if(!previous)return;
+      const previous=interactiveSessionRef.current; previous?.exactDocumentCancel?.(); primitiveGate.reset(); lineStartGate.reset(); submitExactPick.current=null; exactContourCancel.current?.(); exactMoveCancel.current?.(); if(!previous)return;
       if (previous.cellPostSelect && !preserveSelection) {
         selectedMeshIdsRef.current = []; setSelectedMeshIds([]);
         selectedCurveIdsRef.current = []; setSelectedCurveIds([]);
@@ -2957,10 +2959,11 @@ export default function App() {
     else log("error","Bake: Rust returned "+baked.kind+". No mesh fallback was used.");
   },[bakePublication,documentStore,exactEligible,exactV2,graphRef,log,result]);
 
-  const {exactContour, runExactPrimitiveV2, exactMove, exactLine, exactAngle, lineLayerReady} =
+  const {exactContour, runExactPrimitiveV2, exactMove, exactLine, exactAngle, lineLayerReady, exactOrganization} =
     useExactPointToolsV2({exactV2, viewV2, exactPicks, documentStore, primitiveGate, exactEligible, log,
       units: rhinoOptions.units, zh: lang === "zh-CN", readUnits: () => rhinoOptionsRef.current.units,
       readPlane: () => cplaneRef.current, readSession: () => interactiveSessionRef.current,
+      readLayer:()=>activeLayerRef.current,layerExists:name=>layersRef.current.some(l=>l.name.toLowerCase()===name.toLowerCase()),
       setSession(next) {interactiveSessionRef.current=next; setInteractiveSession(next); if(next)setLastCommand(next.commandName);},
       isPerspective: () => layoutModeRef.current !== "blueprint" && viewportLayoutRef.current === "single" &&
         cameraPresetRef.current === "perspective" && !clippingPlaneRef.current.enabled && !clippingSectionsRef.current.some(s=>s.enabled),
@@ -2971,7 +2974,7 @@ export default function App() {
       armPrimitive(name, submit, valid) {submitExactPick.current=submit; beginInteractiveSession(name,{},[],undefined,undefined,undefined,false,false,valid);},
       markCommit: () => {lastInteractiveCommitAtRef.current=performance.now();},
     });
-  exactContourCancel.current = exactContour.cancel;
+  exactContourCancel.current = exactContour.cancel; exactBlockFromView.current=exactOrganization.startBlockEdit;
   exactMoveCancel.current = () => {exactMove.cancel(); exactLine.cancel(); exactAngle.cancel();};
   const readLocalComponentWorkspace=useCallback(():LocalComponentWorkspace=>{
     const layer=activeLayerRef.current;
@@ -3014,7 +3017,7 @@ export default function App() {
   const handleInteractivePoint = useCallback(
     (point: Pt, snap?:unknown, curveId?:string,source?:import("./types/blueprint").InteractiveViewportPointSource) => {
       const session = interactiveSessionRef.current;
-      if (!session) return; if(session.exactCurveConstruction){session.exactCurveConstruction.point(point);return;}
+      if (!session) return; if(session.exactDocumentPoint){session.exactDocumentPoint(point,source);return;} if(session.exactCurveConstruction){session.exactCurveConstruction.point(point);return;}
       if (dispatchWorkbenchPointV2(session, {line:exactLine, angle:exactAngle, move:exactMove, contour:exactContour}, point, snap, source)) return;
       if(session.commandName==="ComponentInsert"){finishLocalComponent(session,point);return;}
       if (session.chamferPick || session.filletPick) {
@@ -3040,6 +3043,7 @@ export default function App() {
   const finishInteractive = useCallback(() => {
     const session = interactiveSessionRef.current;
     if (session?.protectedObjectPick){session.protectedObjectPick.finish();return;}
+    if (session?.exactDocumentFinish){session.exactDocumentFinish();return;}
     if (session?.exactCurveConstruction?.finish){session.exactCurveConstruction.finish();return;}
     if (!session || exactMove.text("",hoverPointRef.current) || workbenchOwnsPointSessionV2(session)) return;
     applyInteractiveOutcome(finishInteractiveSession(session, activeLayerRef.current));
@@ -3851,7 +3855,7 @@ export default function App() {
     selectedCurveIdsRef, interactiveSessionRef, pendingExplicitEdits, cplaneRef, projectNameRef, log,
     exactV2, exactSurface, lineStartGate, primitiveGate, exactPicks, clearExactSelectionV2,
     featurePicker, exactCurveEdit, viewV2, solidTool, lang, handleClearSubObject, exactEligible,
-    exactContour, runExactPrimitiveV2, lineLayerReady, exactMove, exactAngle, exactLine,
+    exactContour, runExactPrimitiveV2, lineLayerReady, exactMove, exactAngle, exactLine, exactOrganization,
     executeParsedBody, setArraySession:session=>{interactiveSessionRef.current=session;setInteractiveSession(session);},
     startProtectedSelection:name=>{
       const session=documentStore.session, revision=documentStore.revision, generation=viewportInteractionGeneration();
@@ -3868,7 +3872,7 @@ export default function App() {
       });
     },
   }, parsed, ownsAiSession);
-  }, [commit, documentStore, featurePicker, exactContour.start, exactAngle, exactLine, exactMove, exactEligible, exactV2, exactSurface, exactCurveEdit, solidTool.start, solidTool.cancel, exactPicks, clearExactSelectionV2, lang, executeParsedBody, handleClearSubObject, lineLayerReady, lineStartGate, primitiveGate, log, runExactPrimitiveV2, viewV2]);
+  }, [commit, documentStore, featurePicker, exactContour.start, exactAngle, exactLine, exactMove, exactOrganization, exactEligible, exactV2, exactSurface, exactCurveEdit, solidTool.start, solidTool.cancel, exactPicks, clearExactSelectionV2, lang, executeParsedBody, handleClearSubObject, lineLayerReady, lineStartGate, primitiveGate, log, runExactPrimitiveV2, viewV2]);
   /* Function declaration keeps aid toggles available to earlier command closures. */
   function toggleAid(key: AidKey): void {
     setAids((prev) => {
@@ -3966,8 +3970,8 @@ export default function App() {
     resetLine: lineStartGate.reset,
     consumeToolText:exactCurveEdit.text,
     finishEmpty: async () => {
-      const protectedPick=interactiveSessionRef.current?.protectedObjectPick;
-      if(protectedPick){protectedPick.finish();return true;}
+      const session=interactiveSessionRef.current, finish=session?.exactDocumentFinish??session?.protectedObjectPick?.finish;
+      if(finish){finish();return true;}
       return exactSurface.finish() || await featurePicker.finish() || await exactCurveEdit.finish();
     },
     settings: () => ({ aliases: rhinoOptionsRef.current.customAliases,
@@ -4693,6 +4697,7 @@ export default function App() {
       cancelInteractiveStep();
       return;
     }
+    if(exitExactGroup())return;
     if (activePrompt) {
       cancelPrompt();
       return;
@@ -4724,7 +4729,7 @@ export default function App() {
     }
     selectedMeshIdsRef.current = [];
     setSelectedMeshIds([]);
-  }, [activePrompt, solidTool.cancel, cancelPendingExplicitEdits, cancelInteractiveSession, cancelInteractiveStep, cancelPrompt, closeMmb, exactPicks, clearExactSelectionV2, featurePicker, exactSurface, exactCurveEdit, lineStartGate, primitiveGate, layoutOpen, mmbOpen, namedViewsOpen, optionsOpen, shortcutsOpen, finishChain, stopSubDPostSelect, syncNativeSubDSelection, handleClearSubObject, handleExitGroupEdit, stopSketchUpMaterialPick, stopSketchUpObjectPaint]);
+  }, [activePrompt, solidTool.cancel, cancelPendingExplicitEdits, exitExactGroup,cancelInteractiveSession, cancelInteractiveStep, cancelPrompt, closeMmb, exactPicks, clearExactSelectionV2, featurePicker, exactSurface, exactCurveEdit, lineStartGate, primitiveGate, layoutOpen, mmbOpen, namedViewsOpen, optionsOpen, shortcutsOpen, finishChain, stopSubDPostSelect, syncNativeSubDSelection, handleClearSubObject, handleExitGroupEdit, stopSketchUpMaterialPick, stopSketchUpObjectPaint]);
 
   const handleDeleteSmart = useCallback(() => {
     if(interactiveSessionRef.current?.commandName==="ComponentInsert"){
@@ -5209,18 +5214,18 @@ export default function App() {
     nativeSubDSelection, hiddenCurveIds, sceneCurves]);
 
   const { selectedGroupForInspector, selectedBlockForInspector } = useMemo(
-    () => groupInspectorSummary(groupBlock, [...selectedMeshIds, ...selectedCurveIds]),
-    [groupBlock, selectedMeshIds, selectedCurveIds, documentStore.revision]);
+    () => {const d=groupInspectorSummary(groupBlock,[...selectedMeshIds,...selectedCurveIds]);return {...d,selectedGroupForInspector:selectedExactGroup??d.selectedGroupForInspector};},
+    [groupBlock, selectedMeshIds, selectedCurveIds, documentStore.revision,selectedExactGroup]);
   const handleEnterGroupEditFromInspector = () =>
-    enterInspector(selectedGroupForInspector?.name, selectedBlockForInspector?.instanceId);
+    selectedExactGroup&&viewV2?.groupEdit?.doubleClick(viewV2.view) || enterInspector(selectedGroupForInspector?.name, selectedBlockForInspector?.instanceId);
 
   const viewportHiddenIds = useMemo(
     () => Array.from(new Set([...hiddenMeshIds, ...deletedMeshIds])),
     [hiddenMeshIds, deletedMeshIds],
   );
 
-  const layerInfos = useMemo(() => collectWorkspaceLayers(layers, allMeshesRender, sceneCurves),
-    [layers, allMeshesRender, sceneCurves]);
+  const layerInfos = useMemo(() => collectWorkspaceLayers(layers, allMeshesRender, sceneCurves, viewV2?.view),
+    [layers, allMeshesRender, sceneCurves, viewV2?.view]);
 
   const archPropsMapComplete = useMemo(() => {
     const next: Record<string, ArchObjectProps> = { ...archPropsMap };
@@ -5235,7 +5240,7 @@ export default function App() {
     showAllLayers, unlockAllLayers, selectLayerObjects, moveLayer } = createLayerPanelActions(
     { layers, activeLayer, sceneMeshes, sceneCurves, hiddenMeshIds, lockedMeshIds, hiddenCurveIds, lockedCurveIds },
     layerInfos, layersForInspector, lang,
-    { commit, applyMasks: applyLayerStateEntries, log,
+    { commit, applyMasks: applyLayerStateEntries, log, tryExactLayer:action=>applyExactLayerPanelActionV2({view:()=>documentStore.getKernelReadProjectionV2(),owner:()=>exactV2.active()?.controller,session:()=>documentStore.session},action,log,name=>selectActiveLayer(name)),
       refuseLayerDeletion: name => refuseRectangleLegacyEdit("Delete layer",
         sceneMeshesRef.current.filter(mesh => mesh.layer === name).map(mesh => mesh.id)),
       onLayerAdded: () => setNewLayerName("") },
@@ -5371,7 +5376,7 @@ export default function App() {
       prepareLayerMove={prepareLayerMove}
       onIsolateLayer={handleIsolateLayer}
       onImportCad={() => cadFileInputRef.current?.click()}
-      orderedLayers={layers.map(layer => layer.name)}
+      orderedLayers={layerInfos.map(layer => layer.name)}
       onMoveLayer={documentStore.hasKernelHistoryAuthority() ? undefined : moveLayer}
       documentSession={documentStore.session}
     />

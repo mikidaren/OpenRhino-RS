@@ -1,0 +1,161 @@
+import type {CurveData,InteractiveSessionState} from "../types/blueprint";
+import {exactTransformGhostV2} from "./exactTransformGhostV2";
+import type {KernelReadProjectionV2} from "./kernelReadProjectionV2";
+import {
+  startProtectedSelection,type ProtectedObjectCommand,type ProtectedObjectReceipt,type ProtectedSelectionSessionPorts,
+} from "./protectedObjectPick";
+import {namedLayerTarget} from "./rhino/currentLayerMove";
+
+const commands=["Lock","Unlock","UnlockAll","UnlockSelected","Hide","Show","ShowSelected","ChangeLayer","ChangeToCurrentLayer"] as const;
+export type ExactPropertyCommandV2=typeof commands[number];
+export const isExactPropertyCommandV2=(name:string):name is ExactPropertyCommandV2=>commands.some(command=>command===name);
+export const exactPropertyLayerNameV2=(raw:string)=>namedLayerTarget(raw,[])?.name;
+type Graph=Extract<KernelReadProjectionV2["documentGraph"],{status:"ready"}>;
+type Layer=Graph["layers"][number];
+type Row=Graph["objects"][number]|Graph["instances"][number];
+type PropertyEdit=
+  | {type:"set_locked";target:string;locked:boolean}
+  | {type:"set_visibility";target:string;visible:boolean}
+  | {type:"change_layer";target:string;layer:string};
+type PropertyPlan={edit:{kind:"properties";edit:PropertyEdit[]}}|{error:string};
+type PropertyContext={
+  graph:Graph;selectedIds?:readonly string[];activeLayer?:string;protectedIds?:readonly string[];
+};
+
+const fold=(value:string)=>value.trim().toLowerCase();
+const findLayer=(graph:Graph,key:string|undefined):Layer|undefined=>{
+  if(!key||!key.trim())return;
+  const byId=graph.layers.find(layer=>layer.id===key);
+  if(byId)return byId;
+  const matches=graph.layers.filter(layer=>fold(layer.name)===fold(key));
+  return matches.length===1?matches[0]:undefined;
+};
+
+/** Read the same inherited visibility and lock semantics as the native graph.
+ * Changing an object mode must never rewrite a layer override. */
+function layerState(layers:ReadonlyMap<string,Layer>,id:string){
+  const seen=new Set<string>();
+  let visible=true,locked=false;
+  let key:string|null=id;
+  while(key!==null){
+    const layer=layers.get(key);
+    if(!layer||seen.has(key)||seen.size>=65)return;
+    seen.add(key);visible&&=layer.visible;locked||=layer.locked;key=layer.parent;
+  }
+  return {visible,locked};
+}
+
+function canRestore(name:ProtectedObjectCommand,row:Row,layers:ReadonlyMap<string,Layer>){
+  const inherited=layerState(layers,row.layer);
+  return !!inherited?.visible&&row.owner.kind==="model"&&
+    (name==="ShowSelected"?row.mode==="hidden":row.mode==="locked"&&!inherited.locked);
+}
+
+/** All IDs here are already validated native document rows, not render IDs.
+ * A property transaction is bounded and must change the entire intended set
+ * or fail while the document is still untouched. */
+export function prepareExactPropertiesV2(name:ExactPropertyCommandV2,raw:string,{graph,selectedIds,activeLayer,protectedIds}:PropertyContext):PropertyPlan{
+  const fail=(error:string)=>({error});
+  if(name!=="ChangeLayer"&&raw.trim())return fail("This command does not take object IDs or text arguments.");
+  const editable=[...graph.objects,...graph.instances].filter(row=>row.owner.kind==="model");
+  const rows=new Map(editable.map(row=>[row.id,row]));
+  const layers=new Map(graph.layers.map(layer=>[layer.id,layer]));
+  const selected=(ids:readonly string[]|undefined)=>{
+    if(!ids?.length||ids.length>256||new Set(ids).size!==ids.length)return;
+    const all=ids.map(id=>rows.get(id));
+    return all.every((row):row is Row=>!!row)?all:undefined;
+  };
+  let edits:PropertyEdit[];
+  if(name==="Unlock"||name==="UnlockAll"||name==="Show"){
+    edits=editable.filter(row=>row.mode===(name==="Show"?"hidden":"locked")).map(({id})=>name==="Show"
+      ?{type:"set_visibility",target:id,visible:true}:{type:"set_locked",target:id,locked:false});
+  }else if(name==="UnlockSelected"||name==="ShowSelected"){
+    const targets=selected(protectedIds);
+    if(!targets||!targets.every(row=>canRestore(name,row,layers)))return fail("Select eligible protected objects using the viewport.");
+    edits=targets.map(({id})=>name==="ShowSelected"
+      ?{type:"set_visibility",target:id,visible:true}:{type:"set_locked",target:id,locked:false});
+  }else{
+    const targets=selected(selectedIds);
+    if(!targets)return fail("Select one or more current whole exact objects.");
+    for(const row of targets){
+      const state=layerState(layers,row.layer);
+      if(row.mode!=="normal"||!state?.visible||state.locked)return fail("The selection includes a hidden or locked object or layer.");
+    }
+    if(name==="Lock")edits=targets.map(({id})=>({type:"set_locked",target:id,locked:true}));
+    else if(name==="Hide")edits=targets.map(({id})=>({type:"set_visibility",target:id,visible:false}));
+    else{
+      const target=findLayer(graph,name==="ChangeLayer"?exactPropertyLayerNameV2(raw):activeLayer);
+      const state=target&&layerState(layers,target.id);
+      if(!target||!state?.visible||state.locked)return fail("Specify a unique visible, unlocked target layer.");
+      edits=targets.filter(row=>row.layer!==target.id).map(({id})=>({type:"change_layer",target:id,layer:target.id}));
+    }
+  }
+  if(!edits.length)return fail("No object properties need to change; layer overrides remain unchanged.");
+  if(edits.length>256)return fail("This operation exceeds the native single-edit limit of 256 objects; no partial edit was made.");
+  return {edit:{kind:"properties",edit:edits}};
+}
+
+/** Layer controls use a separate native edit family and never change modes on
+ * the objects underneath. The renderer resolves effective state on readback. */
+export function prepareExactLayerStateV2(graph:Graph,layerIdOrName:string,mode:"visibility"|"locked",value:boolean){
+  const layer=findLayer(graph,layerIdOrName);
+  if(!layer)return {error:"The layer is no longer uniquely available."} as const;
+  if((mode==="visibility"?layer.visible:layer.locked)===value)return {error:"The layer already has that state."} as const;
+  return {edit:{kind:"layer",edit:mode==="visibility"
+    ?[{kind:"set_visibility",id:layer.id,visible:value}]:[{kind:"set_locked",id:layer.id,locked:value}]}} as const;
+}
+
+type PostSelectName=Extract<ExactPropertyCommandV2,"Lock"|"Hide"|"ChangeLayer"|"ChangeToCurrentLayer">;
+export function startExactPropertyPostSelectV2(name:PostSelectName,ports:ProtectedSelectionSessionPorts&{
+  hasSelection():boolean;apply():void;
+}){
+  if(!ports.current()||ports.session())return false;
+  const current=()=>ports.current()&&ports.session()===mode;
+  const mode:InteractiveSessionState={commandName:name,stepIndex:0,pickedPoints:[],options:{__selecting:"Yes"},selectedTargetIds:[],
+    canFinishWithEnter:true,pickConstraint:{kind:"cplane"},prompt:name+": select exact objects, then press Enter.",
+    exactTransformPostSelect:current,exactDocumentFinish(){
+      if(!current())return;
+      if(!ports.hasSelection()){ports.report("info",name+": select at least one whole exact object.");return;}
+      ports.present(null);ports.apply();
+    }};
+  ports.present(mode);
+  return true;
+}
+
+/** The temporary protected overlay only carries validated display samples.
+ * It cannot replace or mutate the authored native entities. */
+export function startExactProtectedPropertyPickV2(name:ProtectedObjectCommand,view:KernelReadProjectionV2,
+    ports:ProtectedSelectionSessionPorts&{apply(ids:readonly string[]):void}){
+  if(!ports.current()||ports.session()){
+    ports.report("info",name+": finish the active command first. No state changed.");return;
+  }
+  const marker={},graph=view.documentGraph,meshes:ProtectedObjectReceipt[]=[],curves:ProtectedObjectReceipt[]=[];
+  if(graph?.status==="ready"){
+    const layers=new Map(graph.layers.map(layer=>[layer.id,layer]));
+    const bodies=new Map(view.caches.map(row=>[row.bodyId,row]));
+    const lines=new Map(view.curveCaches?.map(row=>[row.entityId,row]));
+    const candidates=graph.objects.filter(row=>canRestore(name,row,layers));
+    if(candidates.length>2000||
+      candidates.reduce((n,row)=>n+(bodies.get(row.entityId)?.indices.length??0),0)>600_000||
+      candidates.reduce((n,row)=>n+(lines.get(row.entityId)?.positions.length??0),0)>100_000){
+      ports.report("info",name+": the protected viewport preview exceeds its drawing limit.");return;
+    }
+    for(const row of candidates){
+      const body=bodies.get(row.entityId),curve=lines.get(row.entityId);
+      if(body){
+        const source={...exactTransformGhostV2(body),id:row.id};
+        meshes.push(Object.freeze({marker,kind:"mesh",id:row.id,source}));
+      }else if(curve){
+        const {origin,x_axis:x,y_axis:y,normal:z}=curve.placement;
+        const points=curve.positions.map(([a,b,c])=>({
+          x:origin.x+a*x.x+b*y.x+c*z.x,y:origin.y+a*x.y+b*y.y+c*z.y,z:origin.z+a*x.z+b*y.z+c*z.z}));
+        const source:CurveData={id:row.id,kind:curve.representation==="line"?"Line":"Polyline",closed:false,points};
+        curves.push(Object.freeze({marker,kind:"curve",id:row.id,source}));
+      }
+    }
+  }
+  startProtectedSelection(name,{marker,meshes,curves},ports,(chosen,close)=>{
+    if(chosen.length>256){ports.report("info",name+": choose at most 256 objects for one native edit.");return;}
+    close();ports.apply(chosen.map(receipt=>receipt.id));
+  });
+}

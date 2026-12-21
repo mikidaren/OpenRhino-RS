@@ -1,4 +1,5 @@
 import * as THREE from "three";
+import {exactGroupEntityIdsV2} from "../app/exactGroupEditV2";
 import type { CameraPreset, InteractiveSessionState } from "../types/blueprint";
 import type { ExactMarqueeSelectionV2, KernelReadDisplay, KernelViewportBinding, KernelViewportV2Binding } from "./kernelReadDisplay";
 import type { InteractionProfile } from "./interactionProfile";
@@ -25,6 +26,7 @@ export interface KernelPickHost {
   interactive: unknown;
   batchSelection?: {current:()=>boolean;publish:(hits:ExactMarqueeSelectionV2,mode:MarqueeMode)=>void};
   wholeSelection?:(hits:ExactMarqueeSelectionV2,mode:MarqueeMode)=>void;
+  expandGroups?:(hits:ExactMarqueeSelectionV2,allowBody:(id:string)=>boolean,allowCurve:(id:string)=>boolean)=>ExactMarqueeSelectionV2;
   subDPostSelect: unknown;
   hasPreview: boolean;
   lockedCurves: readonly string[];
@@ -76,14 +78,20 @@ export function pickKernelAt(
     ?host.wholeSelection:undefined;
   const publish=batch?.publish??(samePane&&exact?.view===down.exactViewAtDown?modifiedSelection:undefined);
   const curve=exact?.curve;
+  const expand=(hits:ExactMarqueeSelectionV2)=>down.interactionProfile==="rhino"?
+    host.expandGroups?.(hits,id=>!host.lockedBodies.includes(id),id=>!host.lockedCurves.includes(id))??hits:hits;
+  const count=(hits:ExactMarqueeSelectionV2)=>hits.bodies.length+hits.curves.length;
   if(intent==="body"&&exact?.view.curveCaches?.length&&curve&&samePane&&host.allows("curve")&&
       (publish||(!host.hasPreview&&!down.ctrlKey&&!down.shiftKey&&!e.ctrlKey&&!e.metaKey&&!e.shiftKey))){
     const hit=display.pickExactCurveV2(exact.view,curve.readLease,ray,camera,ordinary,down.exactViewAtDown===exact.view,5*pixelWorld);
     const pick=hit?.pick;
     if(pick&&!host.lockedCurves.includes(pick.entityId)&&
         exact.mintCurveAuthority(pick,()=>display.ownsExactCurvePickV2(exact.view,curve.readLease,pick))){
-      if(publish)publish({bodies:[],curves:[pick]},selectionMode(down,true,down.interactionProfile)!);
-      else curve.picked(pick,hit.point);
+      const hits=expand({bodies:[],curves:[pick]});
+      if(publish)publish(hits,selectionMode(down,true,down.interactionProfile)!);
+      else if(count(hits)>1)curve.picked(pick,hit.point,hits);
+      else if(count(hits))curve.picked(pick,hit.point);
+      else exact.blocked?.();
     }
     if(hit&&!(publish&&hit.surfaceTie))return true;
   }
@@ -93,13 +101,20 @@ export function pickKernelAt(
     const id=hit?.pick?.bodyId,cache=exact?.view.caches.find(item=>item.bodyId===id);
     const body=cache&&id&&!host.lockedBodies.includes(id)?exact?.resolveBody(cache):undefined;
     const mode=selectionMode(down,!!body,down.interactionProfile);
-    if(mode&&(body||!hit))publish({bodies:body?[body]:[],curves:[]},mode);
+    if(mode&&(body||!hit))publish(expand({bodies:body?[body]:[],curves:[]}),mode);
     return !!(batch||hit);
   }
   if(modifiedSelection)return !!hit;
-  if(hit?.pick) {
-    if(!host.lockedBodies.includes(hit.pick.bodyId))exact?.picked(hit.pick,intent,intent==="subObject"||down.shiftKey);
-    else exact?.blocked?.();
+  if(hit?.pick&&exact) {
+    const pick=hit.pick, scope=exact.groupEdit?.current(exact.view);
+    if(host.lockedBodies.includes(pick.bodyId)||(scope&&!exactGroupEntityIdsV2(exact.view,[pick.bodyId],scope).length))exact.blocked?.();
+    else if(intent==="subObject")exact.picked(pick,intent,true);
+    else {
+      const hits=expand({bodies:[pick],curves:[]});
+      if(count(hits)>1)exact.picked(pick,intent,down.shiftKey,hits);
+      else if(count(hits))exact.picked(pick,intent,down.shiftKey);
+      else exact.blocked?.();
+    }
     return true;
   }
   if(hit)exact?.blocked?.();

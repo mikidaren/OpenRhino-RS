@@ -102,15 +102,16 @@ export function readKernelDocumentGraphV2(input:unknown):KernelDocumentGraphDisp
     check([sourceOmissions,layers,materials,groups,definitions,objects,instances].reduce((n,a)=>n+a.length,0)+
       [...groups,...definitions].reduce((n,x)=>n+x.members.length,0)<=ROW_LIMIT);
     const layerIndex=index(layers),materialIndex=index(materials),definitionIndex=index(definitions),objectIndex=index(objects),instanceIndex=index(instances);
-    index(groups);
-    const all=index([...objects,...instances]);
+    const groupIndex=index(groups), all=index([...objects,...instances]);
+    index([...layers,...materials,...groups,...definitions,...objects,...instances]);
     const ownerOf=new Map<string,string>();
     for(const x of definitions)for(const m of x.members){check(!ownerOf.has(m));ownerOf.set(m,x.id);}
     for(const x of layers)check((x.parent===null||layerIndex.has(x.parent))&&(x.material===null||materialIndex.has(x.material)));
     for(const x of all.values())check(layerIndex.has(x.layer)&&(x.material===null||materialIndex.has(x.material))&&
       ownerOf.get(x.id)===(x.owner.kind==="model"?undefined:x.owner.id));
     for(const m of ownerOf.keys())check(all.has(m));
-    for(const x of groups)check(new Set(x.members).size===x.members.length&&x.members.every(m=>all.has(m)));
+    for(const x of groups)check(new Set(x.members).size===x.members.length&&x.members.every(m=>all.has(m)||groupIndex.has(m)));
+    ensureAcyclic(groups.map(x=>x.id),i=>groupIndex.get(i)!.members.filter(m=>groupIndex.has(m)));
     for(const x of instances)check(definitionIndex.has(x.definition));
     ensureAcyclic(layers.map(x=>x.id),i=>{const p=layerIndex.get(i)?.parent;return p?[p]:[];});
     ensureAcyclic(definitions.map(x=>x.id),i=>definitionIndex.get(i)!.members.flatMap(m=>{const x=instanceIndex.get(m);return x?[x.definition]:[];}));

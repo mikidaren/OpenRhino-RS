@@ -1,0 +1,135 @@
+import type {MeasurementUnit} from "../core/measurement";
+import type {ParsedCommand} from "../rhino/commands";
+import {viewportInteractionGeneration,viewportInteractionProfile} from "../rhino/interactionPreference";
+import type {InteractiveSessionState} from "../types/blueprint";
+import type {CPlaneState} from "../viewport/cplane";
+import type {ExactLineToolPortsV2} from "./exactLineAppToolV2";
+import {runExactDocumentEditV2,type ExactDocumentEditHostV2,type ExactDocumentEditResultV2} from "./exactDocumentEditV2";
+import {prepareExactGroupEditV2} from "./exactGroupEditV2";
+import {isExactPropertyCommandV2,exactPropertyLayerNameV2,prepareExactPropertiesV2,
+  startExactPropertyPostSelectV2,startExactProtectedPropertyPickV2} from "./exactPropertiesV2";
+import {useExactBlockToolV2,type ExactBlockOccurrencePickV2} from "./exactBlockToolV2";
+
+type BlockCommand="Block"|"Insert"|"BlockEdit";
+export const isExactOrganizationNameV2=(name:string)=>isExactPropertyCommandV2(name)||
+  ["Group","Ungroup","Block","Insert","BlockEdit","Cut"].includes(name);
+type Ports=ExactDocumentEditHostV2&{
+  selection():readonly string[]|undefined;
+  hasSubSelection():boolean;
+  sessionState():InteractiveSessionState|null;
+  present(session:InteractiveSessionState|null):void;
+  clear():void;
+  report:ExactLineToolPortsV2["report"];
+  readLayer():string;
+  layerExists(name:string):boolean;
+  readPlane():CPlaneState;
+  readUnits():MeasurementUnit;
+  pickAllowed():boolean;
+  selectedBlock?():ExactBlockOccurrencePickV2|undefined;
+};
+export function useExactOrganizationV2(p:Ports){
+  const frame=()=>{
+    const view=p.view(),owner=p.owner();
+    if(!view||!owner||viewportInteractionProfile()!=="rhino"||!p.pickAllowed())return;
+    return {view,owner,plane:p.readPlane(),units:p.readUnits(),layerName:p.readLayer(),viewportGeneration:viewportInteractionGeneration()};
+  };
+  const block=useExactBlockToolV2({read:frame,selection:p.selection,readSession:p.sessionState,setSession:p.present,report:p.report,
+    submit:(view,ids,prepare)=>{
+      const layer=p.readLayer();
+      return runExactDocumentEditV2(p,view,ids,p.layerExists(layer)?[layer]:[],prepare);
+    },
+  });
+  function report(name:string,result:ExactDocumentEditResultV2) {
+    if(result.kind==="published"||result.kind==="unchanged"){
+      if(result.kind==="published")p.clear();
+      p.report("result",name+(result.kind==="published"?": exact document updated.":": already in that state."));
+    }else p.report("error",name+": "+(result.kind==="rejected"?(result.message??result.code):"native edit was not confirmed."));
+  }
+  async function run(parsed:ParsedCommand,ownsAiSession?:()=>boolean):Promise<boolean>{
+    const n=parsed.spec.name;
+    if(!isExactOrganizationNameV2(n))return false;
+    const start=frame();
+    if(!start||parsed.inMacro||ownsAiSession||p.sessionState()){
+      p.report("info",n+": finish the active command and use a standalone Rhino exact document. No state changed.");
+      return true;
+    }
+    if(n==="Cut"){
+      p.report("info","Cut: the native session has no lossless mixed-object clipboard paste. Use Delete for removal with Undo. Neither geometry nor clipboard changed.");
+      return true;
+    }
+    if(n==="Block"||n==="Insert"||n==="BlockEdit"){
+      const name=parsed.options.Name;
+      if(parsed.explicitOptions&&[...parsed.explicitOptions].some(key=>key.toLowerCase()!=="name")){
+        p.report("info",n+": use viewport points and command-line prompts for the placement options.");return true;
+      }
+      block.start(n as BlockCommand,name?{Name:name}:undefined,n==="BlockEdit"?p.selectedBlock?.():undefined);
+      return true;
+    }
+
+    const current=()=>{const next=frame();return next?.owner===start.owner&&next.view===start.view&&next.viewportGeneration===start.viewportGeneration;};
+    const common={current,session:p.sessionState,present:p.present,report:p.report};
+    const selected=p.selection();
+    if(n==="Group"||n==="Ungroup"){
+      const apply=async()=>{
+        if(!current())return;
+        const ids=p.selection()??[];
+        const done=await runExactDocumentEditV2(p,start.view,ids,[],ctx=>{
+          const plan=prepareExactGroupEditV2(n,ctx.graph,ctx.objectIds,parsed.options);
+          return plan.kind==="ready"?{edit:plan.edit}:{error:plan.reason};
+        });
+        report(n,done);
+      };
+      if(selected?.length||p.hasSubSelection())await apply();
+      else {
+        const mode:InteractiveSessionState={commandName:n,stepIndex:0,options:{},selectedTargetIds:[],pickedPoints:[],
+          prompt:n+": select exact objects, then press Enter.",pickConstraint:{kind:"cplane"},canFinishWithEnter:true,
+          exactTransformPostSelect:()=>current()&&p.sessionState()===mode,
+          exactDocumentFinish(){
+            if(!current()||p.sessionState()!==mode)return;
+            if(!p.selection()?.length){p.report("info",n+": select whole objects first.");return;}
+            p.present(null);void apply();
+          }};
+        p.present(mode);
+      }
+      return true;
+    }
+
+    if(!isExactPropertyCommandV2(n))return false;
+    const raw=parsed.rawArgs;
+    const activeLayer=p.readLayer();
+    const name=n==="ChangeLayer"?exactPropertyLayerNameV2(raw):n==="ChangeToCurrentLayer"?activeLayer:undefined;
+    const needsSelection=n==="Hide"||n==="Lock"||n==="ChangeLayer"||n==="ChangeToCurrentLayer";
+    const applyProperties=async(protectedIds?:readonly string[],targetRaw=raw)=>{
+      if(!current())return;
+      const wanted=n==="ChangeLayer"?exactPropertyLayerNameV2(targetRaw):name;
+      const layers=wanted&&p.layerExists(wanted)?[wanted]:[];
+      const ids=needsSelection?p.selection()??[]:[];
+      if(needsSelection&&!ids.length){
+        p.report("info",n+": select whole objects first. No state changed.");return;
+      }
+      const done=await runExactDocumentEditV2(p,start.view,ids,layers,ctx=>
+        prepareExactPropertiesV2(n,targetRaw,{graph:ctx.graph,selectedIds:ctx.objectIds,activeLayer,protectedIds}));
+      report(n,done);
+    };
+    const acceptProperties=()=>{
+      if(n==="ChangeLayer"&&!raw.trim()){
+        const prompt:InteractiveSessionState={commandName:n,stepIndex:0,options:{},selectedTargetIds:[],pickedPoints:[],
+          prompt:"ChangeLayer: type the target layer name.",pickConstraint:{kind:"cplane"},canFinishWithEnter:false,
+          exactDocumentText(value){
+            if(!current()||p.sessionState()!==prompt)return true;
+            if(!value.trim())return true;
+            p.present(null);void applyProperties(undefined,value);return true;
+          }};
+        p.present(prompt);
+      }else void applyProperties();
+    };
+    if(n==="ShowSelected"||n==="UnlockSelected"){
+      if(raw.trim())p.report("info",n+": select the previewed objects in the viewport.");
+      else startExactProtectedPropertyPickV2(n,start.view,{...common,apply:ids=>void applyProperties(ids)});
+    }else if(needsSelection&&!selected?.length&&!p.hasSubSelection()){
+      startExactPropertyPostSelectV2(n,{...common,hasSelection:()=>!!p.selection()?.length,apply:acceptProperties});
+    }else acceptProperties();
+    return true;
+  }
+  return {run,startBlockEdit:(picked:ExactBlockOccurrencePickV2)=>{block.start("BlockEdit",undefined,picked);return true;}};
+}

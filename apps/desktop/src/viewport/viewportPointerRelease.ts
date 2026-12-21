@@ -9,7 +9,7 @@ import type { SnapHit } from "../types/blueprint";
 import { selectionMode } from "./selectionGesture";
 import { viewportRightAction } from "./viewportContext";
 import { opensMiddlePopup } from "./interactionProfile";
-import type { DownInfo, PointerFlowHost } from "./viewportPointerPorts";
+import type { DownInfo, NativeBlockClickV2, PointerFlowHost } from "./viewportPointerPorts";
 
 export function createPointerRelease(
   host: Pick<PointerFlowHost,
@@ -25,7 +25,7 @@ export function createPointerRelease(
     "pickLightOrAnnotationAt" | "pickComponentEdges" | "computeMarqueeSelection" |
     "computeMarqueeCurveSelection" | "containerSize" | "exactUi" | "paneRectForPreset" | "referenceInputs" | "osnapSuspended" | "activeRhinoDirection"
   >,
-  wrap: HTMLDivElement, groupClicks: ReturnType<typeof createWorkspaceGroupClickSeries>, refreshAfterNavigation: (event: MouseEvent) => void,
+  wrap: HTMLDivElement, groupClicks: ReturnType<typeof createWorkspaceGroupClickSeries<NativeBlockClickV2>>, refreshAfterNavigation: (event: MouseEvent) => void,
 ) {
   const {
     exactBinding, kernelBinding, panesRef, kernelDisplayRef, rendererRef, sessionRef, nativeSubDRef,
@@ -46,6 +46,10 @@ export function createPointerRelease(
       display:kernelDisplayRef.current,canvas:rendererRef.current?.domElement,
       interactive:sessionRef.current,subDPostSelect:nativeSubDRef.current.postSelect,
       batchSelection:current&&publish?{current,publish}:undefined,wholeSelection:publish,
+      expandGroups:(hits,allowBody,allowCurve)=>{
+        const binding=exactBinding.current;
+        return binding&&kernelDisplayRef.current?.expandExactGroupSelectionV2(binding,hits,allowBody,allowCurve)||hits;
+      },
       hasPreview:!!previewGroupRef.current?.children.length,
       lockedCurves:[...lockedCurveRef.current,...exactUi.current.hiddenCurveIds],
       lockedBodies:[...lockedRef.current,...exactUi.current.hiddenMeshIds],modelRayAt,
@@ -53,6 +57,29 @@ export function createPointerRelease(
       paneHeight:()=>wrap.getBoundingClientRect().height/(layoutRef.current==="4view"?2:1),
       paneAtClient,pickCameraKey,allows:kind=>passesSelectionFilter(kind,selectionFilterRef.current),
     },e,down,intent);
+  };
+
+  const pickBlockClick=(e:PointerEvent,down:DownInfo)=>{
+    const binding=exactBinding.current, display=kernelDisplayRef.current, cameraKey=down.pickReuse?.cameraKey;
+    if(!binding?.blockEdit||!display||binding.view!==down.exactViewAtDown||e.target!==rendererRef.current?.domElement||
+      down.interactionProfile!=="rhino"||e.altKey||e.ctrlKey||e.metaKey||e.shiftKey||down.sessionAtDown||
+      previewGroupRef.current?.children.length||binding.groupEdit?.current(binding.view)||
+      !cameraKey||cameraKey!==pickCameraKey(down.pane)||paneAtClient(e.clientX,e.clientY)!==down.pane)return false;
+    const pane=panesRef.current.get(down.pane), ray=modelRayAt(e.clientX,e.clientY,down.pane);
+    if(!pane||!ray)return false;
+    const {camera,target}=pane;
+    const unitsPerFrame=camera instanceof THREE.OrthographicCamera?(camera.top-camera.bottom)/camera.zoom:
+      2*camera.position.distanceTo(target)*Math.tan(camera.fov*Math.PI/360)/camera.zoom;
+    const {w,h}=containerSize(), paneHeight=paneRectForPreset(down.pane,w,h).height;
+    if(!(paneHeight>0))return false;
+    const hit=display.pickNativeBlockV2(binding.view,binding.blockEdit.readLease,ray,camera,
+      [...recordsRef.current.map(r=>r.object),...pickCurvesRef.current],5*unitsPerFrame/paneHeight);
+    if(!hit)return false;
+    binding.blocked?.();
+    groupClicks.record(down.interactionGeneration,hit.pick?{
+      view:binding.view,pane:down.pane,cameraKey,at:[e.clientX,e.clientY],pick:hit.pick,
+    }:undefined);
+    return true;
   };
 
   const endPointer = (e: PointerEvent, cancelled: boolean) => {
@@ -265,7 +292,12 @@ export function createPointerRelease(
           return;
         }
       }
-      if(pickOwnedGeometry(e,down,"body"))return;
+      if(!sessionRef.current&&!selectionKeys.shiftKey&&!selectionKeys.ctrlKey&&pickBlockClick(e,down))return;
+      if(pickOwnedGeometry(e,down,"body")){
+        if(!sessionRef.current&&!selectionKeys.shiftKey&&!selectionKeys.ctrlKey&&down.interactionProfile==="rhino")
+          groupClicks.record(down.interactionGeneration);
+        return;
+      }
       const preview = cb.blueprintPreviewPick;
       if (preview?.ids.size && !sessionRef.current && !down.sessionAtDown && !e.altKey &&
           !selectionKeys.shiftKey && !selectionKeys.ctrlKey && down.pickReuse?.cameraKey === pickCameraKey(down.pane)) {
