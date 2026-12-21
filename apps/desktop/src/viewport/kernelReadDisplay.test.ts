@@ -510,3 +510,186 @@ it("switches all five modes on one topology and maintains the exact pick and sel
   expect(surface.material.opacity).toBe(1);
   render.dispose();
 });
+
+it("reconciles 100 exact bodies and curves without rebuilding identical Three residents on a revision",()=>{
+  const display=new KernelReadDisplay();
+  const placement=(x:number,y=0)=>({
+    origin:{x,y,z:0}, x_axis:{x:1,y:0,z:0}, y_axis:{x:0,y:1,z:0}, normal:{x:0,y:0,z:1},
+  });
+  const body=(i:number,width=2)=>({entityId:"body-"+i,display:{
+    kind:"body",status:"ready",placement:placement(i*8),positions:[[0,0,0],[width,0,0],[width,2,0],[0,2,0]],
+    normals:cache.normals,indices:cache.indices,edges:[[0,0,0],[width,0,0],[0,2,0],[0,0,0]],
+    triangleFaceIds:cache.triangleFaceIds,edgeSegmentIds:cache.edgeSegmentIds,
+  }});
+  const curve=(i:number,length=2)=>({entityId:"curve-"+i,display:{
+    kind:"curve",status:"ready",representation:"line",placement:placement(i*8,4),positions:[[0,0,0],[length,0,0]],
+  }});
+  const frame=(revision:number,edited=false,removed=false,documentId="incremental")=>{
+    const lease={documentId,revision};
+    const rows=Array.from({length:100},(_,i)=>body(removed&&i===99?100:i,edited&&i===42?4:2));
+    const lines=Array.from({length:4},(_,i)=>curve(removed&&i===3?4:i));
+    return projectKernelReadReplyV2({protocolVersion:2,ok:true,...lease,
+      result:{op:"read",undoDepth:revision,redoDepth:0,views:[...rows,...lines]}},lease)!;
+  };
+  const a=frame(1);display.sync(undefined,a);
+  const roots=display.group.children.filter(x=>x instanceof THREE.Group);
+  const curves=display.group.children.filter(x=>x instanceof THREE.LineSegments);
+  expect(roots).toHaveLength(100);expect(curves).toHaveLength(4);
+  const meshes=roots.map(x=>x.children[0] as THREE.Mesh);
+  const wires=roots.map(x=>x.children[1] as THREE.LineSegments);
+  const objects=[...meshes,...wires,...curves];
+  const geometries=objects.map(x=>x.geometry);
+  const disposed=geometries.map(geometry=>{
+    const fn=vi.fn();geometry.addEventListener("dispose",fn);return fn;
+  });
+  const camera=new THREE.OrthographicCamera(-1,6,6,-1,.1,20);
+  camera.position.z=8;camera.updateProjectionMatrix();camera.updateMatrixWorld();
+  const ray=(x:number,y:number)=>new THREE.Raycaster(new THREE.Vector3(x,y,8),new THREE.Vector3(0,0,-1));
+  const bodyHit=(view:typeof a,x=1,y=.2,radius=0)=>
+    display.pickV2({...bindKernelViewportV2(view,()=>view),picked:vi.fn()},ray(x,y),camera,[],true,radius)?.pick;
+  const first=bodyHit(a)!;
+  const line=display.pickExactCurveV2(a,()=>a,ray(1,4),camera,[],true,.05)?.pick;
+  expect(first.bodyId).toBe("body-0");expect(line?.entityId).toBe("curve-0");
+  display.setExactSelectionV2(a,first);
+  display.setExactCurveHighlightV2(a,()=>a,line);
+  const fill=meshes[0].material,curveHighlight=curves[0].material;
+
+  const b=frame(2,true);display.sync(undefined,b);
+  expect(b.caches[0]).not.toBe(a.caches[0]); // Every worker read is freshly projected.
+  expect(b.caches[0].positions).not.toBe(a.caches[0].positions);
+  for(let i=0;i<100;i++){
+    if(i===42){
+      expect(roots[i].parent).toBeNull();
+      expect(disposed[i]).toHaveBeenCalledTimes(1);expect(disposed[100+i]).toHaveBeenCalledTimes(1);
+    }else{
+      expect(roots[i].parent===display.group).toBe(true);
+      expect(roots[i].children[0]).toBe(meshes[i]);expect(meshes[i].geometry).toBe(geometries[i]);
+      expect(roots[i].children[1]).toBe(wires[i]);expect(wires[i].geometry).toBe(geometries[100+i]);
+      expect(disposed[i]).not.toHaveBeenCalled();expect(disposed[100+i]).not.toHaveBeenCalled();
+    }
+  }
+  expect(curves.every((item,i)=>item.parent===display.group&&item.geometry===geometries[200+i])).toBe(true);
+  expect(disposed.slice(200).every(fn=>fn.mock.calls.length===0)).toBe(true);
+  expect(bodyHit(a)).toBeUndefined();expect(display.ownsExactCurvePickV2(b,()=>b,line)).toBe(false);
+  expect(meshes[0].material).not.toBe(fill);expect(curves[0].material).not.toBe(curveHighlight);
+  const renewed=bodyHit(b)!;
+  expect(renewed).toEqual({...first,revision:2});
+  const edge=bodyHit(b,.015,1,.05)!;expect(edge).toMatchObject({kind:"edge",id:"opaque-left",revision:2});
+  display.setExactSelectionV2(b,renewed,undefined,"subObject");
+  expect(roots[0].children).toHaveLength(3);
+  expect(meshes[0].material).not.toBe(fill);
+  display.setExactSelectionV2(b,renewed);
+  expect(meshes[0].material).toBe(fill);
+  expect(roots[0].children).toHaveLength(2);
+  const renewedLine=display.pickExactCurveV2(b,()=>b,ray(1,4),camera,[],true,.05)?.pick;
+  expect(renewedLine).toEqual({...line,revision:2});
+  display.setExactCurveHighlightV2(b,()=>b,renewedLine);expect(curves[0].material).toBe(curveHighlight);
+
+  const planes=[new THREE.Plane(new THREE.Vector3(1,0,0),1)];
+  display.clip(planes);
+  const c=frame(3,true,true);display.sync(undefined,c);
+  expect(roots[99].parent).toBeNull();expect(disposed[99]).toHaveBeenCalledTimes(1);
+  expect(curves[3].parent).toBeNull();expect(disposed[203]).toHaveBeenCalledTimes(1);
+  expect(display.isExactVisibleV2(c,"body-99")).toBe(false);
+  expect(display.isExactVisibleV2(c,"curve-3")).toBe(false);
+  expect(display.isExactVisibleV2(c,"body-100")).toBe(true);
+  expect(display.isExactVisibleV2(c,"curve-4")).toBe(true);
+  expect((meshes[0].material as THREE.Material).clippingPlanes).toBe(planes);
+  expect((curves[0].material as THREE.Material).clippingPlanes).toBe(planes);
+  expect(bodyHit(c)).toBeUndefined();
+  expect(display.pickExactCurveV2(c,()=>c,ray(1,4),camera,[],true,.05)?.pick).toBeUndefined();
+  display.clip([]);expect(bodyHit(c)?.revision).toBe(3);
+
+  const other=frame(3,true,true,"another-doc");display.sync(undefined,other);
+  expect(roots[0].parent).toBeNull();expect(curves[0].parent).toBeNull();
+  expect(bodyHit(other)?.documentId).toBe("another-doc");
+  display.dispose();
+  for(const fn of disposed)expect(fn).toHaveBeenCalledTimes(1);
+});
+
+it("updates placement and authored ordinal IDs without reallocating unchanged body and curve buffers",()=>{
+  const h=v2Setup(),a=h.binding.view,body=a.caches[0];
+  const curve=curvePickView([{id:"test-line",y:2,z:.5}]).curveCaches![0]!;
+  const old={...a,curveCaches:[curve]};h.render.sync(undefined,old);
+  const root=h.render.group.children[0];
+  const mesh=root.children[0] as THREE.Mesh;
+  const line=h.render.group.children[1] as THREE.LineSegments;
+  const oldGeometry=[mesh.geometry,line.geometry];
+  const origin={x:1,y:0,z:.25};
+  const movedBody={...body,placement:{...body.placement,origin},triangleFaceIds:["first-now","second-now"],edgeSegmentIds:["new-edge","left-now"]};
+  const movedCurve={...curve,placement:{...curve.placement,origin:{x:1,y:2.5,z:.5}}};
+  const next={...old,revision:6,caches:[movedBody],curveCaches:[movedCurve]};
+  h.render.sync(undefined,next);
+  expect(h.render.group.children[0]).toBe(root);expect(h.render.group.children[1]).toBe(line);
+  expect(mesh.geometry).toBe(oldGeometry[0]);expect(line.geometry).toBe(oldGeometry[1]);
+  const bounds=h.render.selectedBodyBoundsV2(next,body.bodyId);
+  expect(bounds?.min.toArray()).toEqual([1,-2,.25]);expect(bounds?.max.toArray()).toEqual([3,0,.25]);
+  const binding={...bindKernelViewportV2(next,()=>next),picked:vi.fn()};
+  const ray=new THREE.Raycaster(new THREE.Vector3(1.6,-.1,8),new THREE.Vector3(0,0,-1));
+  expect(h.render.pickV2(binding,ray,h.t.camera,[],true,0)?.pick?.id).toBe("second-now");
+  const hit=h.render.pickExactCurveV2(next,()=>next,h.t.ray(1.5,2.5),h.t.camera,[],true,.05);
+  expect(hit?.point).toMatchObject({x:1.5,y:2.5,z:.5});
+
+  const rotated={...movedBody,placement:{...movedBody.placement,
+    x_axis:{x:1,y:0,z:0},y_axis:{x:0,y:1,z:0}}};
+  const stretched={...movedCurve,positions:[[0,0,0],[2,0,0]] as const};
+  const newer={...next,revision:7,caches:[rotated],curveCaches:[stretched]};
+  const retire=vi.fn();line.geometry.addEventListener("dispose",retire);
+  const expired=h.render.maskV2(next,body.bodyId)!;expired.hide();
+  expect(h.render.isExactVisibleV2(next,body.bodyId)).toBe(false);
+  h.render.sync(undefined,newer);
+  expect(h.render.group.children[0]).toBe(root);
+  expect(mesh.geometry).toBe(oldGeometry[0]);
+  expect(retire).toHaveBeenCalledTimes(1);
+  expect(line.parent).toBeNull();
+  expect(h.render.selectedBodyBoundsV2(newer,body.bodyId)?.max.toArray()).toEqual([3,2,.25]);
+  expired.hide(); // old preview cannot mask a reused committed resident
+  expect(h.render.isExactVisibleV2(newer,body.bodyId)).toBe(true);
+  const freshRay=h.t.ray(2.5,2.5);
+  expect(h.render.pickExactCurveV2(newer,()=>newer,freshRay,h.t.camera,[],true,.05)?.pick?.entityId).toBe(curve.entityId);
+  const rewind={...newer,revision:1};
+  h.render.sync(undefined,rewind);
+  expect(root.parent).toBeNull(); // same ID with a regressed revision is not a continuation
+  h.render.dispose();
+});
+
+it("refits native layer styles and clipping without replacing any unchanged root model geometry",()=>{
+  const h=v2Setup(),base=h.binding.view,moving=base.caches[0]!;
+  const curve=curvePickView([{id:"native-curve",y:2.8,z:.5}]).curveCaches![0]!;
+  const original=[64,128,192,0] as const,other=[255,0,0,0] as const;
+  const layer={id:"layer",name:"layer",parent:null,visible:true,locked:false,material:null,color:original,
+    plot_color:original,plot_weight_mm:0,expanded:true};
+  const row=(id:string)=>({id,name:id,entityId:id,owner:{kind:"model" as const},mode:"normal" as const,
+    layer:layer.id,material:null,material_source:"layer" as const});
+  const documentGraph={status:"ready" as const,metresPerUnit:1,unitSystem:4,sourceOmissions:[],materials:[],groups:[],
+    definitions:[],instances:[],definitionViews:[],layers:[layer],objects:[row(moving.bodyId),row(curve.entityId)]};
+  const a={...base,documentGraph,curveCaches:[curve]};
+  h.render.sync(undefined,a);
+  const root=h.render.group.children.find(x=>x instanceof THREE.Group&&x.matrixAutoUpdate===false)!;
+  const mesh=root.children[0] as THREE.Mesh<THREE.BufferGeometry,THREE.MeshStandardMaterial>;
+  const wire=h.render.group.children.find(x=>x instanceof THREE.LineSegments) as THREE.LineSegments<THREE.BufferGeometry,THREE.LineBasicMaterial>;
+  const oldGeometries=[mesh.geometry,wire.geometry],oldMaterials=[mesh.material,wire.material];
+  expect(oldMaterials.map(m=>m.color.getHex())).toEqual([0x4080c0,0x4080c0]);
+  const retired=oldMaterials.map(m=>{const fn=vi.fn();m.addEventListener("dispose",fn);return fn;});
+  const planes=[new THREE.Plane(new THREE.Vector3(1,0,0),1)];
+  h.render.clip(planes);
+  const b={...a,revision:a.revision+1,documentGraph:{...documentGraph,layers:[{...layer,color:other,visible:false,locked:true}]}};
+  h.render.sync(undefined,b);
+  expect(root.parent).toBe(h.render.group);
+  expect(wire.parent).toBe(h.render.group);
+  expect(mesh.geometry).toBe(oldGeometries[0]);expect(wire.geometry).toBe(oldGeometries[1]);
+  expect(mesh.material.color.getHex()).toBe(0xff0000);expect(wire.material.color.getHex()).toBe(0xff0000);
+  expect(mesh.material.clippingPlanes).toBe(planes);expect(wire.material.clippingPlanes).toBe(planes);
+  expect(h.render.isExactVisibleV2(b,moving.bodyId)).toBe(false);
+  expect(h.render.isExactVisibleV2(b,curve.entityId)).toBe(false);
+  for(const fn of retired)expect(fn).toHaveBeenCalledTimes(1);
+
+  const c={...b,revision:b.revision+1,documentGraph:{...b.documentGraph,layers:[{...b.documentGraph.layers[0],visible:true}]}};
+  h.render.sync(undefined,c);h.render.clip([]);
+  expect(h.render.isExactVisibleV2(c,curve.entityId)).toBe(true);
+  expect(h.render.pickExactCurveV2(c,()=>c,h.t.ray(0,2.8),h.t.camera,[],true,.05)).toEqual({claimed:true});
+  expect(h.render.isExactVisibleV2(c,moving.bodyId)).toBe(true);
+  expect(h.render.pickV2({...bindKernelViewportV2(c,()=>c),picked:vi.fn()},h.t.ray(5.5,1.95),h.t.camera,[],true,0))
+    .toEqual({claimed:true});
+  h.render.dispose();
+});
