@@ -1,12 +1,12 @@
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import type { CSSProperties, PointerEvent } from "react";
 import { createPortal } from "react-dom";
-import { Circle, GripHorizontal, MousePointer2, PanelTop, X } from "lucide-react";
+import { GripHorizontal, MousePointer2, PanelTop, X } from "lucide-react";
 import { t, type AppLanguage } from "../i18n/index";
 import { findCommandSpec } from "../rhino/commands";
 import { dispatchLeftToolbarItem, leftToolbarCommand } from "../rhino/leftToolbarDispatch";
 import type { LeftToolbarGroup, LeftToolbarItem } from "../rhino/leftToolbarCatalogTypes";
-import { iconForCommand } from "../rhino/toolbarConfig";
+import { RhinoLeftToolGlyph } from "./RhinoLeftToolGlyph";
 import { RhinoCommandHint } from "./RhinoCommandHint";
 import "./RhinoLeftPalette.css";
 
@@ -28,10 +28,6 @@ const eventPoint = (e: Pick<MouseEvent, "clientX" | "clientY">): Point => ({ x: 
 const clamp = (v: number, size: number, limit: number) => Math.max(8, Math.min(v, limit - size - 8));
 function clampPanel(point: Point, rect?: DOMRect): Point {
   return { x: clamp(point.x, rect?.width ?? 0, window.innerWidth), y: clamp(point.y, rect?.height ?? 0, window.innerHeight) };
-}
-
-function buttonIcon(item?: LeftToolbarItem) {
-  return item?.command ? iconForCommand(item.command) : Circle;
 }
 
 export function RhinoLeftPalette({ groups, activeCommand, onRunCommand, onRunPrimaryBox, onNotice, language }: RhinoLeftPaletteProps) {
@@ -186,7 +182,6 @@ export function RhinoLeftPalette({ groups, activeCommand, onRunCommand, onRunPri
         {groups.map(group => {
           const primary = group.items.find(item => item.id === group.primary);
           const label = local(group);
-          const Icon = buttonIcon(primary);
           const expanded = panels.some(panel => panel.group === group.id);
           const enabled = Boolean(primary && leftToolbarCommand(primary));
           const isActive = Boolean(active && group.items.some(item => leftToolbarCommand(item)?.toLowerCase() === active));
@@ -205,7 +200,7 @@ export function RhinoLeftPalette({ groups, activeCommand, onRunCommand, onRunPri
                   if (!primary) show(group.id, event.currentTarget, true, event.detail === 0);
                   else if (run(primary, group.id, true)) event.currentTarget.blur();
                 }}>
-                <Icon size={16} strokeWidth={1.6} aria-hidden="true" />
+                <RhinoLeftToolGlyph group={group.id} item={primary} />
               </button>
           );
           return (
@@ -238,7 +233,6 @@ export function RhinoLeftPalette({ groups, activeCommand, onRunCommand, onRunPri
               <div className="rhino-left-palette__grid" role="toolbar" aria-label={label}
                 style={{ "--rhino-palette-columns": group.columns } as CSSProperties}>
                 {group.items.map(item => {
-                  const Icon = buttonIcon(item);
                   const cmd = leftToolbarCommand(item);
                   const isActive = Boolean(active && cmd?.toLowerCase() === active);
                   return (
@@ -247,7 +241,7 @@ export function RhinoLeftPalette({ groups, activeCommand, onRunCommand, onRunPri
                       {hint(item, <button type="button" className="rhino-left-palette__action" aria-label={local(item)}
                         aria-disabled={!cmd || undefined} aria-pressed={isActive || undefined}
                         onClick={event => { if (run(item, group.id)) event.currentTarget.blur(); }}>
-                        <Icon size={16} strokeWidth={1.6} aria-hidden="true" />
+                        <RhinoLeftToolGlyph group={group.id} item={item} />
                       </button>)}
                       {item.nested && <button type="button" className="rhino-left-palette__corner"
                         aria-label={zh ? `展开 ${local(item)} 子集` : `Open ${local(item)} tools`} aria-disabled={!item.nestedGroupId || undefined} title={local(item)}

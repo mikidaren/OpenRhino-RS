@@ -29,7 +29,17 @@ describe("integrated Rhino left catalog", () => {
       .toEqual([["curve-tools-2-1", "points-edit"]]);
     expect(groups[0].primary).toBe("lines-1-2");
     expect(leftToolbarCommand(groups[0].items[0])).toBe("Line");
-    for (const item of entries.filter(item => /\s/.test(item.macro?.trim() ?? ""))) {
+    const activeVariants:Record<string,string>={
+      "circle-1-2":"CircleDiameter","circle-1-3":"Circle3Pt","arc-1-2":"Arc _StartPoint",
+      "surface-creation-2-2":"Plane3Point","surface-creation-2-3":"PlaneVertical",
+      "solid-creation-3-5":"ExtrudeCrvSolid",
+      "rectangle-1-2":"Rectangle _Center","rectangle-1-3":"Rectangle _3Point",
+    };
+    expect(Object.entries(activeVariants).map(([id])=>leftToolbarCommand(entries.find(item=>item.id===id)!)))
+      .toEqual(Object.values(activeVariants));
+    const spoof=entries.find(item=>item.id==="arc-1-2")!;
+    expect(leftToolbarCommand({...spoof,macro:"Arc _Center"})).toBeNull();
+    for (const item of entries.filter(item => !activeVariants[item.id]&&/\s/.test(item.macro?.trim() ?? ""))) {
       expect(leftToolbarCommand(item)).toBeNull();
     }
   });

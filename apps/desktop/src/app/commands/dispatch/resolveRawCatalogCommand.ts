@@ -1,3 +1,4 @@
+import {exactPointDefinitionV2} from "../../exactPointCatalogV2";
 import type { CommandLog } from "./commandContracts";
 import { isModelCommandV2 } from "../../workbenchFeaturePickerV2";
 import { isWorkbenchExportV2 } from "../../workbenchExportOptionsV2";
@@ -26,7 +27,7 @@ export async function resolveRawCatalogCommand(ports: ResolveRawCatalogCommandPo
     rhinoOptionsRef, setActivePrompt, setLastCommand, lastExecutedRef, log, exactV2, exactEligible,
   } = ports;
   const sketchup = viewportInteractionProfile() === "sketchup";
-  const catalog=(exactV2.locked()||!sketchup&&exactEligible()&&/^[_!]*(?:NurbsCurve|Circle|Arc|Polyline|Rectangle)\b/i.test(text))?{authority:"exactV2"} as const:undefined, parsed=resolveSketchCommandInput(catalog?text.replace(/^([_!]*)Scale3D(?=\s|$)/i,"$1ScaleNU"):text,sketchup,inMacro,rhinoOptionsRef.current.customAliases,catalog);
+  const catalog=(exactV2.locked()||!sketchup&&exactEligible()&&/^[_!]*(?:NurbsCurve|Circle|Arc|Polyline|Rectangle|Plane3Point|PlaneVertical|ExtrudeCrvSolid)\b/i.test(text))?{authority:"exactV2"} as const:undefined, parsed=resolveSketchCommandInput(catalog?text.replace(/^([_!]*)Scale3D(?=\s|$)/i,"$1ScaleNU"):text,sketchup,inMacro,rhinoOptionsRef.current.customAliases,catalog);
   if (!parsed) {
     // On an empty Rhino document the ribbon can introduce these tools,
     // but there is no model to pick or export. Do not create an owner,
@@ -50,6 +51,7 @@ export async function resolveRawCatalogCommand(ports: ResolveRawCatalogCommandPo
   if (
     !inMacro && !(exactV2.locked()&&(isExactToolbarArgumentCommandV2(parsed.spec.name)||parsed.spec.name==="Loft"||parsed.spec.name==="PlanarSrf")) &&
     parsed.spec.interactive &&
+    !(!sketchup&&exactPointDefinitionV2(parsed.spec.name)) &&
     parsed.spec.name !== "PushPull" &&
     !parsed.hasExplicitArgs &&
     !isInteractiveViewportCommand(parsed.spec.name) &&

@@ -1,0 +1,96 @@
+import type {MeasurementUnit} from "../core/measurement";
+import type {InteractivePreview,InteractiveSessionState} from "../types/blueprint";
+import type {CPlaneState} from "../viewport/cplane";
+import type {Pt} from "./types";
+import type {ExactSurfaceFeatureV2} from "./exactSurfacePickToolV2";
+import type {createExactAppSessionV2} from "./exactAppSessionV2";
+
+export type ExactPointContextV2={id:string;plane:CPlaneState;units:MeasurementUnit};
+export type ExactPointInputV2={kind:"point";point:Pt}|{kind:"text";text:string;cursor?:Pt}|{kind:"finish"};
+export type ExactPointDraftV2={
+  prompt:string; points:Pt[]; options?:Record<string,string>; canFinish?:boolean;
+  pickConstraint?:InteractiveSessionState["pickConstraint"];
+  plane?:CPlaneState;
+  constrainPoint?(point:Pt,shift:boolean):Pt;
+  step(input:ExactPointInputV2):ExactPointStepV2;
+  preview?(point:Pt):InteractivePreview|null;
+};
+export type ExactPointStepV2=ExactPointDraftV2|{command:Readonly<Record<string,unknown>>}|{prepareRequest:ExactSurfaceFeatureV2}|{error:string};
+export type ExactPointDefinitionV2={start(raw:string,context:ExactPointContextV2):ExactPointDraftV2|undefined};
+
+type PointPortsV2={
+  name:string; raw:string; context:ExactPointContextV2;
+  operation:ReturnType<typeof createExactAppSessionV2>; eligible():boolean; current():boolean;
+  session():InteractiveSessionState|null; setSession(value:InteractiveSessionState|null):void;
+  log(kind:"info"|"error"|"result",message:string):void;
+};
+
+/** Keeps read-only drafts independent of the history owner until the sole
+ * native transaction. Retired callbacks cannot emit a command or clear a new command. */
+export function startExactPointCommandV2(definition:ExactPointDefinitionV2,p:PointPortsV2) {
+  const initial=definition.start(p.raw,p.context);
+  if(!initial||!p.current()||p.session()){
+    p.log("info",p.name+": unsupported options or unavailable point capture. No geometry changed.");
+    return;
+  }
+  const origin=p.operation.current();
+  const sourceStillCurrent=()=>{
+    const live=p.operation.current();
+    return p.current()&&(origin?live?.documentId===origin.documentId&&live.revision===origin.revision:
+      !live||live.revision===0);
+  };
+  let submitting=false;
+  function present(draft:ExactPointDraftV2) {
+    const mode:InteractiveSessionState={
+      commandName:p.name,stepIndex:draft.points.length,prompt:draft.prompt,
+      pickedPoints:draft.points,options:draft.options??{},selectedTargetIds:[],
+      centerArcPlane:draft.plane??p.context.plane,canFinishWithEnter:draft.canFinish??false,pickConstraint:draft.pickConstraint??{kind:"cplane"},
+      exactCurveConstruction:{
+        point(point){if(point.every(Number.isFinite))void step({kind:"point",point});},
+        text(text,cursor){void step(text.trim()?{kind:"text",text,cursor}:{kind:"finish"});},
+        constrainPoint:draft.constrainPoint,
+        finish(){void step({kind:"finish"});},
+        preview(point){return usable()&&point.every(Number.isFinite)?draft.preview?.(point)??null:null;},
+      },
+    };
+    const usable=()=>p.session()===mode&&sourceStillCurrent()&&!submitting;
+    async function step(input:ExactPointInputV2) {
+      if(!usable())return;
+      const next=draft.step(input);
+      if("error" in next){p.log("info",next.error);return;}
+      if(!("command" in next)&&!("prepareRequest" in next)){present(next);return;}
+      // Layer/document/selection safety is checked before/after any deferred
+      // open. Leave this capture owned until submission, so Escape revokes it.
+      submitting=true;
+      try {
+        const owner=p.operation.active()??await p.operation.ensure(()=>p.session()===mode&&sourceStillCurrent()&&p.eligible());
+        const lease=p.operation.current();
+        if(p.session()!==mode||!sourceStillCurrent())return;
+        if(!owner||owner!==p.operation.active()||!lease){
+          p.log("error",p.name+": the current document cannot accept exact geometry.");
+          return;
+        }
+        let command:Readonly<Record<string,unknown>>;
+        if("prepareRequest" in next){
+          const prepared=await owner.controller.prepareSurfaceFeature(lease,next.prepareRequest);
+          const live=p.operation.current();
+          if(p.session()!==mode||!p.current()||live?.documentId!==lease.documentId||live.revision!==lease.revision)return;
+          if(prepared.kind!=="prepared"){p.log("error",p.name+": "+prepared.code+". No geometry changed.");return;}
+          command=prepared.command;
+        }else command=next.command;
+        const result=await (command.type==="planar_srf_profile"
+          ?owner.controller.planarSrf(lease,command.profile):owner.controller.execute(lease,command));
+        if(p.session()!==mode)return;
+        if(result.kind==="published"){
+          p.setSession(null);
+          p.log("result",p.name+": exact result published.");
+        }else p.log("error",p.name+": "+(result.kind==="rejected"?result.code:result.kind)+". No mesh fallback was used.");
+      }catch{
+        if(p.session()===mode)p.log("error",p.name+": could not confirm the exact operation.");
+      }finally{submitting=false;}
+    }
+    p.setSession(mode);
+    p.log("info",draft.prompt);
+  }
+  present(initial);
+}

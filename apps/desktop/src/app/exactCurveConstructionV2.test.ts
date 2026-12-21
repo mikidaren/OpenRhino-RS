@@ -42,6 +42,24 @@ describe("live exact curve construction",()=>{
     expect(f.prepare).toHaveBeenCalledTimes(1);
     expect(f.mode()).toBeNull();
   });
+  it("pins the reviewed left solid variant to Solid=Yes through pick, confirmation, and typed height",async()=>{
+    const f=fixture();
+    f.tool.start("ExtrudeCrv","","m",frame,true);
+    expect(f.mode()).toBeNull();
+    f.tool.pick(pick);f.tool.finish();
+    let capture=f.mode()!.exactCurveConstruction!;
+    capture.text("Solid=No");
+    expect(f.mode()?.options.Solid).toBe("Yes");
+    capture=f.mode()!.exactCurveConstruction!;
+    expect(capture.preview([3,5,2])?.guideLines).toContainEqual({from:[3,5,2],to:[7,5,2]});
+    expect(f.prepare).not.toHaveBeenCalled();
+    capture.text("2m");
+    await flush();
+    expect(f.prepare).toHaveBeenCalledWith({documentId:"doc",revision:1},
+      {type:"extrude_curve",frame,profile:"source",bodyId:"output",distance:2,solid:true});
+    expect(f.execute).toHaveBeenCalledTimes(1);
+  });
+
   it("waits for distance and side, shows distinct ghosts, forwards the actual through-point to Rust",async()=>{
     const f=fixture(true);
     f.tool.start("Offset","","m",frame);

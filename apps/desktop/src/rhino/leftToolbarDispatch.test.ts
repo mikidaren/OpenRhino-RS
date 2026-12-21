@@ -34,10 +34,11 @@ describe("left toolbar variant dispatch", () => {
 
   it("accepts only the certified dedicated implementation of a documented macro", () => {
     const run: string[] = [];
-    const row = {...item, command: "Circle3Pt", macro: "Circle _3Point"};
+    const row = {...item, id:"circle-1-3", command:undefined, macro:"Circle _3Point"};
     expect(dispatchLeftToolbarItem(row, cmd => run.push(cmd), () => {}, false)).toBe(true);
     expect(run).toEqual(["Circle3Pt"]);
     expect(dispatchLeftToolbarItem({...row, macro: "Circle _Tangent"}, cmd => run.push(cmd), () => {}, false)).toBe(false);
+    expect(dispatchLeftToolbarItem({...row,id:"lines-1-1"},cmd=>run.push(cmd),()=>{},false)).toBe(false);
     expect(run).toEqual(["Circle3Pt"]);
   });
 });

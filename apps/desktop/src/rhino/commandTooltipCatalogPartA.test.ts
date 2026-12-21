@@ -27,7 +27,9 @@ it("keeps runtime category and alias metadata compatible with canonical registra
     expect(entry.category, entry.command).toBe(spec.category);
     for (const alias of entry.aliases) expect(spec.aliases, entry.command).toContain(alias);
   }
-  expect(missing).toEqual(["Curve", "Layers"]);
+  expect(missing).toEqual(["Layers"]);
+  expect(entries.get("Curve")?.aliases).toContain("Crv");
+  expect(entries.get("InterpCrv")?.aliases).not.toContain("Crv");
   expect(entries.get("InterpCrv")?.aliases).not.toContain("Curve");
 });
 

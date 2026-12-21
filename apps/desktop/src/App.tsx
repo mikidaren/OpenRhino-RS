@@ -1,3 +1,4 @@
+import {exactPointDefinitionV2} from "./app/exactPointCatalogV2";
 import { beginDirectOrdinaryCopy } from "./app/directOrdinaryCopy";
 import { stageBlockDefinitionEdit, stageBlockMemberMove } from "./app/blockDefinitionEdit";
 import { repeatCommand } from "./app/commands/dispatch/repeatCommand";
@@ -3033,6 +3034,7 @@ export default function App() {
 
   const finishInteractive = useCallback(() => {
     const session = interactiveSessionRef.current;
+    if (session?.exactCurveConstruction?.finish){session.exactCurveConstruction.finish();return;}
     if (!session || exactMove.text("",hoverPointRef.current) || workbenchOwnsPointSessionV2(session)) return;
     applyInteractiveOutcome(finishInteractiveSession(session, activeLayerRef.current));
   }, [applyInteractiveOutcome,exactMove]);
@@ -5390,7 +5392,7 @@ export default function App() {
         displayMode={displayMode}
         viewportLayout={viewportLayout}
         gumballEnabled={aids.gumball}
-        onRunCommand={name=>name!=="Line"&&!exactMove.accepts(name)&&(exactV2.locked()||exactEligible()&&isExactCurveV2(name))&&(needsFeatureArgsV2(name)||isExactToolbarArgumentCommandV2(name)||isExactSolidFeatureV2(name))?focusCommandBar(name+" "):runCommand(name)}
+        onRunCommand={name=>name!=="Line"&&!exactPointDefinitionV2(name)&&!exactMove.accepts(name)&&(exactV2.locked()||exactEligible()&&isExactCurveV2(name))&&(needsFeatureArgsV2(name)||isExactToolbarArgumentCommandV2(name)||isExactSolidFeatureV2(name))?focusCommandBar(name+" "):runCommand(name)}
         onOpenShortcuts={() => setShortcutsOpen(true)}
         onOpenOptions={() => {
           setOptionsSection(undefined);

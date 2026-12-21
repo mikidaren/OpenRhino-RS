@@ -165,7 +165,9 @@ export function createPointerHover(
   function hoverAt(x:number,y:number,preset:CameraPreset,shift:boolean,rect:DOMRect, acquire=true) {
     axisCursor = { x, y };
     if (acquire) schedulePencilReference(x,y,preset);
-    const computed=computeInteractivePoint(x,y,preset,shift);
+    const constrain=sessionRef.current?.exactCurveConstruction?.constrainPoint;
+    const computed=computeInteractivePoint(x,y,preset,constrain?false:shift);
+    if(computed&&constrain)computed.point=constrain(computed.point,shift);
     setInferredAxis(computed?.pencilAxis ?? null);
     if (axisLock.current?.source !== "reference") {
       const kind=computed?.pencilReference?.kind;

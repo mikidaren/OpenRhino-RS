@@ -1,8 +1,12 @@
 import { describe, expect, it } from "vitest";
 import { findCommandSpec } from "./commands";
+import { leftToolbarCommand } from "./leftToolbarDispatch";
 import { leftToolbarCatalogPartB as groups } from "./leftToolbarCatalogPartB";
 
 const items = groups.flatMap(group => group.items);
+const reviewed:Readonly<Record<string,string>>={
+  "surface-creation-2-2":"Plane3Point","surface-creation-2-3":"PlaneVertical","solid-creation-3-5":"ExtrudeCrvSolid",
+};
 
 describe("Rhino 9 catalog B.8–B.14", () => {
   it("keeps all 198 slots, original grids and primary identities", () => {
@@ -23,18 +27,19 @@ describe("Rhino 9 catalog B.8–B.14", () => {
     }
   });
 
-  it("retains macro and alternative slots without making them dispatchable", () => {
+  it("retains documentary macros and invokes only the reviewed dedicated variants", () => {
     const at = (id: string) => items.find(item => item.id === id);
-    expect(at("surface-creation-2-2")).toMatchObject({ labelZh: "三点平面", macro: "Plane _3Point", availability: false });
+    expect(at("surface-creation-2-2")).toMatchObject({ labelZh: "三点平面", macro: "Plane _3Point", availability: true });
     expect(at("solid-creation-3-4")).toMatchObject({ macro: "Pipe (_Cap=_Round)", availability: false });
-    expect(at("solid-creation-3-5")).toMatchObject({ macro: "ExtrudeCrv _Solid=Yes", availability: false });
+    expect(at("solid-creation-3-5")).toMatchObject({ macro: "ExtrudeCrv _Solid=Yes", availability: true });
     expect(at("solid-tools-3-4")).toMatchObject({ macro: "MoveFace _ToBoundary", availability: false });
     expect(at("surface-tools-5-7")).toMatchObject({ macro: "Zebra / EMap / CurvatureAnalysis", nested: true, availability: false });
     expect(at("subd-creation-2-6")).toMatchObject({ macro: "Revolve (SubD)", availability: false });
     expect(at("curve-tools-2-1")).toMatchObject({ nested: true, nestedGroupId: "points-edit" });
     for (const item of items.filter(item => item.macro)) {
       expect(item.command).toBeUndefined();
-      expect(item.availability).toBe(false);
+      expect(item.availability).toBe(Boolean(reviewed[item.id]));
+      expect(leftToolbarCommand(item)).toBe(reviewed[item.id]??null);
     }
   });
 
@@ -42,6 +47,7 @@ describe("Rhino 9 catalog B.8–B.14", () => {
     const enabled = items.filter(item => item.availability === true);
     expect(enabled.length).toBeGreaterThan(0);
     for (const item of enabled) {
+      if(reviewed[item.id]){expect(leftToolbarCommand(item)).toBe(reviewed[item.id]);continue;}
       expect(item.command).toMatch(/^[A-Za-z0-9]+$/);
       expect(findCommandSpec(item.command!)?.name).toBe(item.command);
       expect(item.macro).toBeUndefined();

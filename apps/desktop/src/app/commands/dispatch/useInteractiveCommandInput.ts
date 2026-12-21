@@ -51,7 +51,7 @@ export function useInteractiveCommandInput(ports: UseInteractiveCommandInputPort
     (raw: string) => {
   const session = interactiveSessionRef.current;
   if (!session) return;
-  if(session.exactCurveConstruction){session.exactCurveConstruction.text(raw);return;}
+  if(session.exactCurveConstruction){session.exactCurveConstruction.text(raw,hoverPointRef.current??undefined);return;}
   if(exactTransformText?.(raw,hoverPointRef.current))return;
   if(session.viewportPointFrame){log("info",session.commandName+": pick "+(session.commandName==="Angle"?"four":"two")+" points in the viewport, or press Esc.");return;} if(session.commandName==="ExtrudeContour"){log("info","ExtrudeContour: use the contour controls to set height and finish.");return;} if(session.commandName==="ComponentInsert"){
     log("info",lang==="zh-CN"?"请在视口拾取组件插入点，或按 Esc 取消。":"Click the insertion point in the viewport, or press Esc to cancel.");
@@ -102,7 +102,7 @@ export function useInteractiveCommandInput(ports: UseInteractiveCommandInputPort
   ) {
     raw = "c";
   }
-  if(session.exactCurveConstruction){session.exactCurveConstruction.text(raw);return;}
+  if(session.exactCurveConstruction){session.exactCurveConstruction.text(raw,hoverPointRef.current??undefined);return;}
   if(session.viewportPointFrame){exactTransformText?.(raw,hoverPointRef.current);return;}
   applyInteractiveOutcome(
     applyInteractiveTextInput(

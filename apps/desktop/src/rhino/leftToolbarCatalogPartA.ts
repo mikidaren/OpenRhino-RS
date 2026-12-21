@@ -21,13 +21,11 @@ function group(
   };
 }
 
-/** Rhino 9 reference catalog, B.1–B.7. Availability is independent of tier.
- * Exact Line has the native picker. Polyline/Circle/Rectangle require typed
- * exact arguments; InterpCrv uses an ordinary sampled curve, not that route. */
+/** Rhino 9 reference catalog, B.1–B.7. Availability is independent of tier. */
 export const leftToolbarCatalogPartA: readonly LeftToolbarGroup[] = [
   group("lines", "Lines", "直线", 5, [1, 2], [
     [1, 1, "Single line", "单一线段", "Line", "P0", true],
-    [1, 2, "Polyline", "多重直线", "Polyline", "P0", false],
+    [1, 2, "Polyline", "多重直线", "Polyline", "P0", true],
     [1, 3, "Line from both sides", "两侧直线", "Line _BothSides", "P1", false],
     [1, 4, "Line normal to surface", "垂直于曲面的直线", "Line _Normal", "P1", false],
     [1, 5, "Vertical line", "垂直于工作平面的直线", "Line _Vertical", "P1", false],
@@ -45,8 +43,8 @@ export const leftToolbarCatalogPartA: readonly LeftToolbarGroup[] = [
     [4, 2, "Polyline on mesh", "网格上的多重直线", "PolylineOnMesh", "P2", false],
   ]),
   group("curves", "Curves", "自由曲线", 5, [1, 1], [
-    [1, 1, "Control-point curve", "控制点曲线", "Curve", "P0", false],
-    [1, 2, "Interpolate points", "内插点曲线", "InterpCrv", "P0", false],
+    [1, 1, "Control-point curve", "控制点曲线", "Curve", "P0", true],
+    [1, 2, "Interpolate points", "内插点曲线", "InterpCrv", "P0", true],
     [1, 3, "Interpolate on surface", "曲面上的内插点曲线", "InterpcrvOnSrf", "P1", false],
     [1, 4, "Control-point curve on surface", "曲面上的控制点/自由曲线", "CurveOnSrf / InterpCrvOnSrf 变体", "P1", false],
     [1, 5, "Bézier handle curve", "控制杆曲线（贝塞尔）", "HandleCurve", "P1", false],
@@ -64,9 +62,9 @@ export const leftToolbarCatalogPartA: readonly LeftToolbarGroup[] = [
     [4, 2, "Tween curves", "过渡曲线", "TweenCurves", "P1", null],
   ]),
   group("circle", "Circle", "圆", 5, [1, 1], [
-    [1, 1, "Center and radius", "中心点、半径", "Circle", "P0", false],
-    [1, 2, "Diameter", "直径", "Circle _Diameter", "P0", false],
-    [1, 3, "Three-point circle", "三点", "Circle _3Point", "P0", false],
+    [1, 1, "Center and radius", "中心点、半径", "Circle", "P0", true],
+    [1, 2, "Diameter", "直径", "Circle _Diameter", "P0", true],
+    [1, 3, "Three-point circle", "三点", "Circle _3Point", "P0", true],
     [1, 4, "Circle around a curve", "环绕曲线", "Circle _AroundCurve", "P1", false],
     [1, 5, "Tangent–tangent–radius", "切、切、半径", "Circle _Tangent", "P1", false],
     [2, 1, "Tangent to three curves", "切于三条曲线", "Circle _Tangent (3 Curves)", "P1", false],
@@ -85,8 +83,8 @@ export const leftToolbarCatalogPartA: readonly LeftToolbarGroup[] = [
     [2, 3, "Fit ellipse through points", "通过点拟合椭圆", "Ellipse _FitPoints", "P1", false],
   ]),
   group("arc", "Arc", "圆弧", 4, [1, 1], [
-    [1, 1, "Center, start and angle", "中心点、起点、角度", "Arc", "P0", false],
-    [1, 2, "Start, end and point on arc", "起点、终点、弧上点", "Arc _StartPoint", "P0", false],
+    [1, 1, "Center, start and angle", "中心点、起点、角度", "Arc", "P0", true],
+    [1, 2, "Start, end and point on arc", "起点、终点、弧上点", "Arc _StartPoint", "P0", true],
     [1, 3, "Start, end and direction", "起点、终点、起点方向", "Arc _StartPoint (Direction)", "P1", false],
     [1, 4, "Start, end and radius", "起点、终点、半径", "Arc _StartPoint (Radius)", "P1", false],
     [2, 1, "Tangent arc", "切于曲线 / 切-切-半径", "Arc _Tangent", "P1", false],
@@ -94,14 +92,14 @@ export const leftToolbarCatalogPartA: readonly LeftToolbarGroup[] = [
     [2, 3, "Convert curve to arcs", "将曲线转换为圆弧", "Convert (_Output=_Arcs)", "P1", false],
   ]),
   group("rectangle", "Rectangle", "矩形", 3, [1, 1], [
-    [1, 1, "Opposite corners", "对角点矩形", "Rectangle", "P0", false],
-    [1, 2, "Center and corner", "中心点、角点", "Rectangle _Center", "P0", false],
-    [1, 3, "Three-point rectangle", "三点矩形", "Rectangle _3Point", "P0", false],
+    [1, 1, "Opposite corners", "对角点矩形", "Rectangle", "P0", true],
+    [1, 2, "Center and corner", "中心点、角点", "Rectangle _Center", "P0", true],
+    [1, 3, "Three-point rectangle", "三点矩形", "Rectangle _3Point", "P0", true],
     [2, 1, "Vertical rectangle", "垂直于工作平面", "Rectangle _Vertical", "P1", false],
     [2, 2, "Rounded rectangle", "圆角矩形", "Rectangle _Rounded", "P1", false],
   ]),
   group("polygon", "Polygon", "多边形", 4, [1, 1], [
-    [1, 1, "Center and radius (inscribed)", "中心点、半径（内接）", "Polygon", "P0", false],
+    [1, 1, "Center and radius (inscribed)", "中心点、半径（内接）", "Polygon", "P0", true],
     [1, 2, "Circumscribed polygon", "外切多边形", "Polygon _Circumscribed", "P1", false],
     [1, 3, "Polygon by edge", "边长多边形", "Polygon _Edge", "P1", false],
     [1, 4, "Square by center and corner", "正方形：中心点、角点", "Polygon _NumSides=4", "P1", false],

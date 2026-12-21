@@ -1,0 +1,58 @@
+import {describe,expect,it} from "vitest";
+import {startPlane3PointV2,startPlaneVerticalV2} from "./planeExactPointCommandsV2";
+import type {CPlaneState} from "../viewport/cplane";
+
+const xy={origin:[0,0,0],xAxis:[1,0,0],yAxis:[0,1,0]} as CPlaneState;
+const ctx={id:"sheet",plane:xy,units:"m"} as const;
+function draft(result:unknown) {
+  if (!result || typeof result!=="object" || !("step" in result)) throw new Error("Expected a point stage");
+  return result as NonNullable<ReturnType<typeof startPlane3PointV2>>;
+}
+function profile(value:unknown) {
+  if(!value||typeof value!=="object"||!("command" in value)) throw new Error("Expected native command");
+  return (value.command as {type:string;profile:unknown});
+}
+describe("native exact Rhino rectangle planes",()=>{
+  it("uses two adjacent corner picks then the actual off-base opposite-side direction",()=>{
+    const first=draft(startPlane3PointV2("",ctx));
+    expect(first.step({kind:"finish"})).toHaveProperty("error");
+    const second=draft(first.step({kind:"point",point:[10,4,1]}));
+    const third=draft(second.step({kind:"point",point:[13,4,1]}));
+    expect(third.points).toEqual([[10,4,1],[13,4,1]]);
+    expect(third.preview([20,6,2])?.guideLines).toEqual([
+      {from:[10,4,1],to:[13,4,1]},{from:[13,4,1],to:[13,6,2]},
+      {from:[13,6,2],to:[10,6,2]},{from:[10,6,2],to:[10,4,1]},
+    ]);
+    expect(third.step({kind:"point",point:[12,4,1]})).toHaveProperty("error");
+    const cmd=profile(third.step({kind:"point",point:[20,6,2]}));
+    expect(cmd.type).toBe("planar_srf_profile");
+    expect(cmd.profile).toMatchObject({bodyId:"sheet",frame:{origin:[10,4,1],xAxis:[1,0,0]},outer:[
+      {type:"line",start:[0,0],end:[3,0]},{type:"line",start:[3,0],end:[3,Math.sqrt(5)]},
+      {type:"line",start:[3,Math.sqrt(5)],end:[0,Math.sqrt(5)]},{type:"line",start:[0,Math.sqrt(5)],end:[0,0]},
+    ],holes:[]});
+  });
+
+  it("uses the captured construction-plane normal for vertical world points and signed numeric height",()=>{
+    const plane={origin:[1,2,3],xAxis:[1,0,0],yAxis:[0,0,1]} as CPlaneState;
+    const first=draft(startPlaneVerticalV2("",{...ctx,plane,units:"mm"}));
+    const second=draft(first.step({kind:"text",text:"w1m,2m,3m"}));
+    expect(second.step({kind:"point",point:[1,3,3]})).toHaveProperty("error");
+    const third=draft(second.step({kind:"point",point:[3,2,3]}));
+    expect(third.pickConstraint).toEqual({kind:"surface-distance",basePoint:[1,2,3],axis:[0,-1,0]});
+    expect(profile(third.step({kind:"text",text:"-250mm"})).profile).toMatchObject({
+      frame:{origin:[1,2,3],xAxis:[1,0,0],yAxis:[0,1,0],normal:[0,0,1]},
+      outer:[{end:[2,0]},{end:[2,.25]},{end:[0,.25]},{end:[0,0]}],
+    });
+  });
+
+  it("needs a genuine cursor side before a bare 3Point height and refuses forged options",()=>{
+    expect(startPlane3PointV2("Width=2",ctx)).toBeUndefined();
+    const first=draft(startPlane3PointV2("",ctx));
+    const second=draft(first.step({kind:"text",text:"0,0,0"}));
+    const third=draft(second.step({kind:"text",text:"2m",cursor:[3,0,0]}));
+    expect(third.step({kind:"text",text:"1m"})).toHaveProperty("error");
+    expect(profile(third.step({kind:"text",text:"1m",cursor:[0,0,3]})).profile).toMatchObject({
+      frame:{xAxis:[1,0,0],yAxis:[0,0,1],normal:[0,-1,0]},
+    });
+  });
+});
