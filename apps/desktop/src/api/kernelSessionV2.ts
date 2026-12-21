@@ -99,7 +99,7 @@ export function createKernelSessionV2Client(options: ClientOptions = {}) {
     return worker;
   }
 
-  function accept(output: unknown, h: Header) {
+  function accept(output: unknown, h: Header, passive: boolean) {
     if (typeof output !== "string") return false;
     try {
       const r = JSON.parse(output);
@@ -121,7 +121,7 @@ export function createKernelSessionV2Client(options: ClientOptions = {}) {
         live.delete(h.documentId);
         // The underlying incarnation cannot be reused after closing.
         quarantined.add(h.documentId);
-      } else if (!passiveRead(h.op)) live.set(h.documentId, r.revision);
+      } else if (!passive) live.set(h.documentId, r.revision);
       return true;
     } catch { return false; }
   }
@@ -137,9 +137,9 @@ export function createKernelSessionV2Client(options: ClientOptions = {}) {
     return pending;
   }
 
-  function send(input: string, signal?: AbortSignal): Promise<KernelSessionV2TransportReceipt> {
+  function send(input: string, signal?: AbortSignal, checkpointRead = false): Promise<KernelSessionV2TransportReceipt> {
     const h = parseHeader(input);
-    if (!h) return Promise.resolve(fault("invalidRequest"));
+    if (!h || (checkpointRead && h.op !== "checkpoint")) return Promise.resolve(fault("invalidRequest"));
     if (signal?.aborted) return Promise.resolve(fault("cancelled"));
     if (stopped) return Promise.resolve(fault("kernelUnavailable"));
     if (quarantined.has(h.documentId)) return Promise.resolve(fault("documentQuarantined"));
@@ -155,7 +155,7 @@ export function createKernelSessionV2Client(options: ClientOptions = {}) {
     // These Rust operations do not mutate. Leave the slot open for authoring
     // and retirement (New must be able to close the previous registry entry),
     // even while the old host is still preparing an export.
-    const passive = passiveRead(h.op);
+    const passive = checkpointRead || passiveRead(h.op);
     const uncertain = !passive;
     if (!passive) busy.add(h.documentId);
     const requestId = ++id;
@@ -184,7 +184,7 @@ export function createKernelSessionV2Client(options: ClientOptions = {}) {
             settle(fault("staleRevision"));
             return;
           }
-          if (accept(output, h)) settle({ kind: "reply", output: output as string });
+          if (accept(output, h, passive)) settle({ kind: "reply", output: output as string });
           else settle(fault("invalidReply", uncertain));
         },
         unavailable: () => settle(fault("kernelUnavailable", uncertain)),
@@ -197,5 +197,6 @@ export function createKernelSessionV2Client(options: ClientOptions = {}) {
       } catch { delivery.unavailable(); }
     });
   }
-  return { send, warmup, dispose: loseTransport };
+  return { send, warmup, dispose: loseTransport,
+    readCheckpoint: (input:string,signal?:AbortSignal)=>send(input,signal,true) };
 }
