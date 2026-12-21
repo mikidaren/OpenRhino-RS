@@ -24,6 +24,12 @@ export function useKernelViewportPresentation({
     quadFrames.invalidate();
   }, [kernelRead,kernelViewportV2,quadFrames]);
   useEffect(()=>{kernelDisplayRef.current?.setMode(displayMode);quadFrames.invalidate();},[displayMode,quadFrames]);
+  useEffect(()=>{
+    const display=kernelDisplayRef.current;
+    display?.setCornerPreview(kernelViewportV2?.view,kernelViewportV2?.curve?.preview);
+    quadFrames.invalidate();
+    return ()=>{display?.setCornerPreview();quadFrames.invalidate();};
+  },[kernelRead?.view,kernelViewportV2?.view,kernelViewportV2?.curve?.preview,quadFrames]);
   useEffect(() => {
     kernelDisplayRef.current?.setExactSelectionV2(kernelViewportV2?.view,exactSelectionV2,exactMarqueeSelectionV2,exactSelectionIntentV2,exactSubObjectsV2);
     quadFrames.invalidate();

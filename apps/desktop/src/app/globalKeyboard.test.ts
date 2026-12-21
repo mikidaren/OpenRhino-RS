@@ -85,6 +85,29 @@ describe("App global keyboard listener integration",()=>{
     expect(f.key("a",f.canvas,{ctrlKey:true}).defaultPrevented).toBe(false); // active field owns Ctrl+A
     f.stop();
   });
+  it("routes Delete and Backspace through an empty focused command draft only",()=>{
+    const f=fixture();
+    expect(f.key("Delete").defaultPrevented).toBe(true);
+    expect(f.key("Backspace").defaultPrevented).toBe(true);
+    expect(f.key("Backspace",f.input,{repeat:true}).defaultPrevented).toBe(true);
+    expect(f.a.deleteSmart).toHaveBeenCalledTimes(2);
+    f.input.value="12";
+    expect(f.key("Backspace").defaultPrevented).toBe(false); // edit the draft
+    f.input.value=" ";
+    f.input.selectionEnd=1;
+    expect(f.key("Delete").defaultPrevented).toBe(false);
+    f.input.selectionEnd=0;
+    expect(f.key("Delete").defaultPrevented).toBe(false);
+    f.input.value="";
+    expect(f.key("Delete",f.field).defaultPrevented).toBe(false);
+    expect(f.key("Delete",f.input,{isComposing:true}).defaultPrevented).toBe(false);
+    expect(f.key("Delete",f.input,{ctrlKey:true}).defaultPrevented).toBe(false);
+    f.doc.activeElement=f.field;
+    expect(f.key("Delete").defaultPrevented).toBe(false);
+    expect(f.a.deleteSmart).toHaveBeenCalledTimes(2);
+    f.stop();
+  });
+
   it("lets the working modal and native slider handle activation without synthesizing a command",()=>{
     const modal=fixture(true);
     expect(modal.key("s",modal.input,{ctrlKey:true}).defaultPrevented).toBe(false);

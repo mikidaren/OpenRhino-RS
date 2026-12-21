@@ -105,3 +105,88 @@ export function prepareExactCurveEditV2(
   return connector?ready({operation:"chamfer_2d",incoming:a,outgoing:b,connector,chart,first_setback,second_setback}):reject("invalidOutputId");
 }
 
+
+export const isExactPickedCornerV2=(name:string):name is ExactPickedCornerNameV2=>name==="Fillet"||name==="Chamfer";
+export type ExactPickedCornerNameV2="Fillet"|"Chamfer";
+export type ExactCornerOptionsV2=Readonly<{first:number;second:number;trim:boolean;join:boolean}>;
+export type ExactCornerCurveV2=Readonly<{
+  cache:import("./kernelReadProjectionV2").KernelLineRenderCacheV2;
+  point:XYZ;
+}>;
+export type ExactCornerCommandV2=Readonly<{type:"curve_edit";edits:readonly [{
+  incoming:string;outgoing:string;connector:string;chart:Chart;extend:true;
+}&({operation:"fillet_2d_directed";radius:number}|{operation:"chamfer_2d_directed";first_setback:number;second_setback:number})]}>;
+
+export function updateExactCornerOptionsV2(name:ExactPickedCornerNameV2,previous:ExactCornerOptionsV2,
+    raw:string,units:MeasurementUnit):ExactCornerOptionsV2|undefined{
+  const s=raw.trim();
+  if(!s)return previous;
+  if(s.length>512)return;
+  const length=(v:string)=>{const n=parseModelLength(v,units);return n!==null&&Number.isFinite(n)&&n>0?n:undefined;};
+  const next={...previous};
+  const fields=/\s*(radius|distances|distancea|distanceb|trim|join)\s*=\s*([^=]+?)(?=\s+[a-z]+\s*=|$)/igy;
+  const seen=new Set<string>();
+  const apply=(key:string,value:string)=>{
+    if(seen.has(key))return false;
+    seen.add(key);
+    if(key==="trim"||key==="join"){
+      if(!/^(yes|no)$/i.test(value))return false;
+      next[key]=/^yes$/i.test(value);return true;
+    }
+    if(name==="Fillet"){
+      const n=key==="radius"?length(value):undefined;
+      if(n===undefined)return false;
+      next.first=next.second=n;return true;
+    }
+    if(key==="distances"){
+      const pair=value.split(",").map(length);
+      if(pair.length!==2||pair[0]===undefined||pair[1]===undefined||seen.has("distancea")||seen.has("distanceb"))return false;
+      [next.first,next.second]=[pair[0],pair[1]];return true;
+    }
+    const n=length(value);
+    if(n===undefined||seen.has("distances")||!(key==="distancea"||key==="distanceb"))return false;
+    next[key==="distancea"?"first":"second"]=n;return true;
+  };
+  if(!s.includes("="))return apply(name==="Fillet"?"radius":"distances",s)?next:undefined;
+  while(fields.lastIndex<s.length){
+    const field=fields.exec(s);
+    if(!field||!apply(field[1]!.toLowerCase(),field[2]!.trim()))return;
+  }
+  return next;
+}
+
+/** Resolve the side of each proven line hit, not the authored geometry. Rust
+ * exclusively constructs the connector and replacements. Its directed command
+ * keeps incoming.start and outgoing.end and certifies perpendicular supports. */
+export function planExactPickedCornerV2(name:ExactPickedCornerNameV2,opts:ExactCornerOptionsV2,
+    a:ExactCornerCurveV2,b:ExactCornerCurveV2,chartInput:Chart,connector:string):ExactCornerCommandV2|undefined{
+  const chart=copyChart(chartInput);
+  if(!chart||!opts.trim||opts.join||a.cache.entityId===b.cache.entityId||
+      !id(connector)||connector===a.cache.entityId||connector===b.cache.entityId)return;
+  const dot=(u:XYZ,v:XYZ)=>u.x*v.x+u.y*v.y+u.z*v.z;
+  const diff=(u:XYZ,v:XYZ)=>({x:u.x-v.x,y:u.y-v.y,z:u.z-v.z});
+  const read=(h:ExactCornerCurveV2)=>{
+    const start=diff(h.cache.placement.origin,chart.origin),cursor=diff(h.point,chart.origin);
+    const [x,y,z]=h.cache.positions[1],delta={x,y,z};
+    const dx=dot(delta,chart.x_axis),dy=dot(delta,chart.y_axis);
+    if(![start.x,start.y,start.z,dx,dy,cursor.x,cursor.y,cursor.z].every(Number.isFinite)||
+        (dx===0)===(dy===0)||dot(delta,chart.normal)!==0)return;
+    return {x:dot(start,chart.x_axis),y:dot(start,chart.y_axis),dx,dy,
+      cursorX:dot(cursor,chart.x_axis),cursorY:dot(cursor,chart.y_axis)};
+  };
+  const ca=read(a),cb=read(b);
+  if(!ca||!cb||(ca.dx===0)===(cb.dx===0))return;
+  const ix=ca.dx===0?ca.x:cb.x,iy=ca.dy===0?ca.y:cb.y;
+  const keepsStart=(c:typeof ca)=>{
+    const t=c.dx!==0?(c.cursorX-ix)/c.dx:(c.cursorY-iy)/c.dy;
+    return t===0||!Number.isFinite(t)?undefined:t<0;
+  };
+  const first=keepsStart(ca),second=keepsStart(cb);
+  // Exactly one input must pick its start side. Swapping two inputs preserves
+  // the clicked sides, including unequal bevel distances.
+  if(first===undefined||second===undefined||first===second)return;
+  const incoming=(first?a:b).cache.entityId,outgoing=(first?b:a).cache.entityId;
+  const common={incoming,outgoing,connector,chart,extend:true as const};
+  return {type:"curve_edit",edits:[name==="Fillet"?{...common,operation:"fillet_2d_directed",radius:opts.first}:
+    {...common,operation:"chamfer_2d_directed",first_setback:first?opts.first:opts.second,second_setback:first?opts.second:opts.first}]};
+}

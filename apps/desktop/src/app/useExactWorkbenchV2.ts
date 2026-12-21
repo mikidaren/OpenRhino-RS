@@ -1,5 +1,5 @@
 import {exactSubGripFrameV2} from "./exactSubGripFrameV2";
-import { startTransition, useCallback, useEffect, useMemo, useRef, useSyncExternalStore } from "react";
+import { startTransition, useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
 import type { MeasurementUnit } from "../core/measurement";
 import type { ExactCurvePickV2 } from "../viewport/kernelReadDisplay";
 import { bindKernelViewportV2 } from "./kernelViewportV2";
@@ -9,6 +9,7 @@ import type { DocumentStore } from "./documentStore";
 import type { KernelDisplayPickV2, KernelReadProjectionV2 } from "./kernelReadProjectionV2";
 import type { ExactAuthoringLeaseV2 } from "./exactAuthoringV2";
 import type { ExactEditEntityV2 } from "./exactEditV2";
+import {createExactCornerToolV2,type ExactCornerPreviewV2} from "./exactCornerToolV2";
 import { createExactCurveEditPickToolV2 } from "./exactCurveEditPickToolV2";
 import { createExactSurfacePickToolV2 } from "./exactSurfacePickToolV2";
 import {createExactCurveConstructionV2,isExactCurveConstructionV2} from "./exactCurveConstructionV2";
@@ -22,6 +23,7 @@ import { createExactLineStartGateV2 } from "./exactLineAppToolV2";
 import { useExactSolidPreviewV2 } from "./useExactSolidPreviewV2";
 import { prepareExactSolidFeatureV2 } from "./exactSolidFeatureV2";
 import { uid } from "./sceneHelpers";
+import { subscribeViewportInteractionTransition } from "../rhino/interactionPreference";
 
 type Store = Pick<DocumentStore<unknown>,
   "session" | "subscribe" | "getKernelReadProjectionV2" | "bindKernelReadProjectionV2">;
@@ -137,6 +139,39 @@ export function useExactWorkbenchV2({documentStore, isTauri, log, rhinoOptionsRe
       ?? Promise.resolve({kind:"rejected", code:"ownerUnavailable"}),
     report: log,
   }), [documentStore, exactV2, log]);
+  const [cornerPreview,setCornerPreview]=useState<ExactCornerPreviewV2>();
+  const cornerTool=useMemo(()=>createExactCornerToolV2({
+    current:exactV2.current,
+    resolve(pick){
+      const binding=surfaceLive.current.bodyBindingV2;
+      if(!binding||binding.view!==documentStore.getKernelReadProjectionV2()||!binding.ownsCurve(pick)||
+         lockedMeshIdsRef.current.includes(pick.entityId)||hiddenMeshIdsRef.current.includes(pick.entityId)||
+         deletedMeshIdsRef.current.includes(pick.entityId))return;
+      const cache=binding.view.curveCaches?.find(c=>c.entityId===pick.entityId);
+      return cache?.representation==="line"?cache:undefined;
+    },
+    mintId:()=>uid("curve"),
+    execute:(lease,command)=>exactV2.active()?.controller.execute(lease,command)
+      ?? Promise.resolve({kind:"rejected",code:"ownerUnavailable"}),
+    async peek(lease,connector,command){
+      const owner=exactV2.active();
+      const receipt=await owner?.controller.peekCornerConnector(lease,connector,command);
+      const cache=receipt?.kind==="projection"&&exactV2.active()===owner?
+        receipt.projection.curveCaches?.find(c=>c.entityId===connector):undefined;
+      return {cache};
+    },
+    paint:setCornerPreview,report:log,
+  }),[exactV2,documentStore,log,lockedMeshIdsRef,hiddenMeshIdsRef,deletedMeshIdsRef]);
+  useEffect(()=>subscribeViewportInteractionTransition(()=>{cornerTool.cancel(false);}),[cornerTool]);
+  const curveTools=useMemo(()=>({
+    start(name:string,raw:string,units:MeasurementUnit,frame:KernelDisplayPlacementV2){
+      cornerTool.cancel(false);exactCurveEdit.cancel(false);
+      return cornerTool.start(name,raw,units,frame)||exactCurveEdit.start(name,raw,units,frame);
+    },
+    cancel(announce?:boolean){const a=cornerTool.cancel(announce);return exactCurveEdit.cancel(announce)||a;},
+    finish:async()=>cornerTool.finish()||await exactCurveEdit.finish(),
+    text:cornerTool.text,active:cornerTool.active,
+  }),[cornerTool,exactCurveEdit]);
   const viewV2=useMemo(()=>{
     if (!bodyBindingV2 || !subBindingV2) return;
     const clearLegacy = () => {
@@ -145,26 +180,31 @@ export function useExactWorkbenchV2({documentStore, isTauri, log, rhinoOptionsRe
       blueprintFocusRef.current = false;
     };
     return {...bodyBindingV2,...subBindingV2,
-      curve:{readLease:exactV2.current,picked:(pick:ExactCurvePickV2)=>{
-        if(featurePicker.miss())return; clearLegacy(); exactPicks.curve(bodyBindingV2.view,pick);
-        void exactSurface.pick(pick).then(async claimed=>{if(!claimed&&!await exactCurveEdit.pick(pick))startTransition(()=>log("info","Exact curve selected."));});
+      curve:{readLease:exactV2.current,hovering:cornerTool.hovering,hover:cornerTool.hover,preview:cornerPreview,
+        picked:(pick:ExactCurvePickV2,point?:import("../viewport/kernelReadDisplay").ExactCurveHitV2["point"])=>{
+          if(featurePicker.miss())return;clearLegacy();exactPicks.curve(bodyBindingV2.view,pick);
+          if(cornerTool.active()){
+            if(point)void cornerTool.pick({pick,point});
+            return;
+          }
+          void exactSurface.pick(pick).then(async claimed=>{if(!claimed&&!await exactCurveEdit.pick(pick))startTransition(()=>log("info","Exact curve selected."));});
       }},
       pickedComponents:(hits:readonly KernelDisplayPickV2[])=>{
         if(bodyBindingV2.view!==documentStore.getKernelReadProjectionV2() || !hits.length ||
             !hits.every(hit=>subBindingV2.owns(hit)))return;
-        exactSurface.cancel(false);exactCurveEdit.cancel(false);clearLegacy();
+        exactSurface.cancel(false);curveTools.cancel(false);clearLegacy();
         exactPicks.components(bodyBindingV2.view,hits);
       },
-      blocked:()=>{if(featurePicker.miss())return;clearExactSelectionV2();exactSurface.cancel(false);exactCurveEdit.cancel(false);solidCancelRef.current?.();},
+      blocked:()=>{if(featurePicker.miss())return;clearExactSelectionV2();exactSurface.cancel(false);curveTools.cancel(false);solidCancelRef.current?.();},
       picked:(pick:KernelDisplayPickV2,intent:"body"|"subObject",extend=false)=>{
         const prior=exactPicks.get().body;
-        exactSurface.cancel(false);exactCurveEdit.cancel(false);clearLegacy();
+        exactSurface.cancel(false);curveTools.cancel(false);clearLegacy();
         exactPicks.body(bodyBindingV2.view,{pick,intent,previous:extend&&prior?.intent===intent?prior.pick:undefined});
         if(featurePicker.pick(pick,intent))return;
         startTransition(()=>log("info",intent==="body"?"Exact body selected.":pick.kind==="face"?"Exact face selected.":"Exact edge selected."));
       },
     };
-  },[bodyBindingV2,subBindingV2,featurePicker,exactV2,exactSurface,exactCurveEdit,exactPicks,clearExactSelectionV2,clearLegacySelection,blueprintFocusRef,log]);
+  },[bodyBindingV2,subBindingV2,featurePicker,exactV2,exactSurface,exactCurveEdit,curveTools,cornerTool,cornerPreview,exactPicks,clearExactSelectionV2,clearLegacySelection,blueprintFocusRef,log]);
   const onExactMarquee = useCallback((hits:ExactPickGroupV2, mode:ExactPickModeV2) => {
     if (acceptWorkbenchMarqueeV2(viewV2, exactV2.current(), documentStore.getKernelReadProjectionV2(), exactPicks, hits, mode))
       blueprintFocusRef.current = false;
@@ -218,9 +258,9 @@ export function useExactWorkbenchV2({documentStore, isTauri, log, rhinoOptionsRe
   useEffect(() => {
     void exactV2.warmup();
     exactV2.dropStale();
-    return () => { exactSurface.cancel(false); exactCurveEdit.cancel(false); };
-  }, [exactV2, exactSurface, exactCurveEdit, kernelDocumentSession]);
+    return () => { exactSurface.cancel(false); curveTools.cancel(false); };
+  }, [exactV2, exactSurface, curveTools, kernelDocumentSession]);
   return {exactV2, exactSurface, readV2, lineStartGate, primitiveGate, exactPicks,
-    clearExactSelectionV2, inspectExactMass, featurePicker, exactCurveEdit, viewV2,
+    clearExactSelectionV2, inspectExactMass, featurePicker, exactCurveEdit:curveTools, viewV2,
     onExactMarquee, onBeginExactGumballV2,onBeginExactSubGripV2, solidTool, solidCancelRef};
 }

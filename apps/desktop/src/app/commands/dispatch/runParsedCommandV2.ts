@@ -4,14 +4,14 @@ import {startExactArrayV2} from "../../exactArrayToolV2";
 import type { CommandLog } from "./commandContracts";
 import { isModelCommandV2,type createWorkbenchFeaturePickerV2 } from "../../workbenchFeaturePickerV2";
 import { isWorkbenchExportV2,parseWorkbenchExportV2 } from "../../workbenchExportOptionsV2";
-import { exactDeleteTargetV2,type createExactInteractionSelectionV2 } from "../../exactInteractionSelectionV2";
+import { exactDeleteTargetsV2,type createExactInteractionSelectionV2 } from "../../exactInteractionSelectionV2";
 import { isExactSolidFeatureV2 } from "../../exactSolidFeatureV2";
 import type { ExactSolidOperationV2 } from "../../exactSolidPreviewToolV2";
 import { isExactPrimitiveV2,type ExactPrimitiveNameV2 } from "../../exactPrimitiveV2";
 import { isExactSurfaceFeatureV2 } from "../../exactSurfacePickToolV2";
 import { isExactCurveConstructionV2 } from "../../exactCurveConstructionV2";
 import type {useExactWorkbenchV2} from "../../useExactWorkbenchV2";
-import { isExactCurveEditV2 } from "../../exactCurveEditV2";
+import { isExactCurveEditV2, isExactPickedCornerV2 } from "../../exactCurveEditV2";
 import { exactFrameFromCPlaneV2,executeExactAppCurveV2,executeExactAppCommandV2,type createExactAppSessionV2 } from "../../exactAppSessionV2";
 import { isExactCurveV2 } from "../../exactCurveV2";
 import { isExplicitExactLineV2 } from "../../exactLineV2";
@@ -25,7 +25,6 @@ import type { LegacyCommandSnapshot,PendingExplicitEdit } from "./commandOwnersh
 import type { RhinoOptionsState,InteractiveSessionState } from "../../../types/blueprint";
 import type { CPlaneState } from "../../../viewport/cplane";
 import type { createExactLineStartGateV2,useExactLineAppToolV2 } from "../../exactLineAppToolV2";
-import type { createExactCurveEditPickToolV2 } from "../../exactCurveEditPickToolV2";
 import type { useExactSolidPreviewV2 } from "../../useExactSolidPreviewV2";
 import type { AppLanguage } from "../../../i18n/index";
 import type { useExactContourV2 } from "../../exactContourAppV2";
@@ -52,10 +51,10 @@ export interface RunParsedCommandV2Ports {
   exactPicks: ReturnType<typeof createExactInteractionSelectionV2>;
   clearExactSelectionV2: () => void;
   featurePicker: ReturnType<typeof createWorkbenchFeaturePickerV2>;
-  exactCurveEdit: ReturnType<typeof createExactCurveEditPickToolV2>;
+  exactCurveEdit: Pick<ReturnType<typeof useExactWorkbenchV2>["exactCurveEdit"],"start"|"cancel">;
   viewV2: (NonNullable<Parameters<typeof executeExactAppCommandV2>[5]> & {
-    owns: Parameters<typeof exactDeleteTargetV2>[2];
-    ownsCurve: Parameters<typeof exactDeleteTargetV2>[3];
+    owns: Parameters<typeof exactDeleteTargetsV2>[2];
+    ownsCurve: Parameters<typeof exactDeleteTargetsV2>[3];
   }) | undefined;
   solidTool: ReturnType<typeof useExactSolidPreviewV2>;
   lang: AppLanguage;
@@ -99,6 +98,13 @@ export async function runParsedCommandV2(ports: RunParsedCommandV2Ports, parsed:
   if (rhino && (name==="ShowSelected" || name==="UnlockSelected")) {
     if (!parsed.inMacro&&!ownsAiSession&&!raw.trim()&&ports.startProtectedSelection) ports.startProtectedSelection(name);
     else log("info",name+": use the standalone Rhino viewport selection. No state changed.");
+    return;
+  }
+  if(locked&&isExactPickedCornerV2(name)){
+    solidTool.cancel();exactSurface.cancel(false);
+    if(rhino&&!parsed.inMacro&&!ownsAiSession&&!interactiveSessionRef.current)
+      exactCurveEdit.start(name,raw,rhinoOptionsRef.current.units,exactFrameFromCPlaneV2(cplaneRef.current));
+    else log("info",name+": use standalone Rhino viewport picks to choose the retained sides. No geometry changed.");
     return;
   }
   const pointDefinition=exactPointDefinitionV2(name);
@@ -160,14 +166,14 @@ export async function runParsedCommandV2(ports: RunParsedCommandV2Ports, parsed:
   if(name==="ExtrudeCrvSolid"){log("info",name+": use a writable exact Rhino document with a closed planar curve.");return;}
   if(!isExactSolidFeatureV2(name))solidTool.cancel(); if(locked&&isExactSurfaceFeatureV2(name)){exactCurveEdit.cancel(false);if(!parsed.inMacro&&!ownsAiSession)exactSurface.start(name,raw,rhinoOptionsRef.current.units);else log("info","Exact "+name+" needs ordered viewport picks, not a macro.");return;} exactSurface.cancel(false); if(locked&&isExactCurveEditV2(name)){if(!parsed.inMacro&&!ownsAiSession)exactCurveEdit.start(name,raw,rhinoOptionsRef.current.units,exactFrameFromCPlaneV2(cplaneRef.current));else log("info","Exact "+name+" needs ordered viewport picks, not a macro.");return;} exactCurveEdit.cancel(false); if(isExactCurveV2(name)&&(locked||viewportInteractionProfile()==="rhino"&&exactEligible())){const plane=cplaneRef.current,units=rhinoOptionsRef.current.units,session=documentStore.session,rev=documentStore.revision;return executeExactAppCurveV2(exactV2,name,raw,units,plane,uid("curve"),exactEligible,()=>documentStore.session===session&&documentStore.revision===rev&&cplaneRef.current===plane&&rhinoOptionsRef.current.units===units&&lineLayerReady()&&!interactiveSessionRef.current&&ownsAiSession?.()!==false,log);} if(locked&&name==="Delete"&&!raw.trim()&&!parsed.inMacro&&!ownsAiSession){
     const snapshot=exactPicks.get(),owner=exactV2.active(),lease=exactV2.current(),view=documentStore.getKernelReadProjectionV2();
-    const entity=view&&viewV2&&exactDeleteTargetV2(snapshot,view,viewV2.owns,viewV2.ownsCurve);
-    if(!entity||!owner||!lease||snapshot.view?.documentId!==lease.documentId||snapshot.view?.revision!==lease.revision){
-      log("info",lang==="zh-CN"?"删除：请选择单个精确实体或曲线。":"Delete: select one exact body or curve.");return;
+    const entities=view&&viewV2&&exactDeleteTargetsV2(snapshot,view,viewV2.owns,viewV2.ownsCurve);
+    if(!entities||!owner||!lease||snapshot.view?.documentId!==lease.documentId||snapshot.view?.revision!==lease.revision){
+      log("info",lang==="zh-CN"?"删除：请选择可编辑的精确实体或曲线。":"Delete: select editable exact bodies or curves.");return;
     }
-    const result=await owner.controller.execute(lease,{type:"remove",entity});
-    if(result.kind==="published"||result.kind==="unchanged"){
+    const result=await owner.controller.removeEntities(lease,entities);
+    if(result.kind==="published"){
       if(exactPicks.get()===snapshot)clearExactSelectionV2();
-      log("result",lang==="zh-CN"?"已删除精确对象，可撤销。":"Deleted exact object. Undo restores it.");
+      log("result",lang==="zh-CN"?`已删除 ${entities.length} 个精确对象，可撤销。`:entities.length===1?"Deleted 1 exact object. Undo restores it.":`Deleted ${entities.length} exact objects. Undo restores them.`);
     }else log("error",result.kind==="rejected"?"Delete: "+result.code:"Delete: exact transaction not confirmed.");
     return;
   } if(locked&&(name==="Move"||exactMove.accepts?.(name))&&!raw.trim()&&!parsed.inMacro&&!ownsAiSession&&viewportInteractionProfile()==="rhino")return exactMove.start(name); if(name==="ExtrudeContour")return exactContour.start(raw,!!parsed.inMacro||!!ownsAiSession); if(isExactPrimitiveV2(name))return runExactPrimitiveV2(name,raw,!!parsed.inMacro||!!ownsAiSession,ownsAiSession).then(()=>{});

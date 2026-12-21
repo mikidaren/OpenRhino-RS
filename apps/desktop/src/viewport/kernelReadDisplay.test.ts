@@ -197,6 +197,18 @@ function curvePicker(rows=[{id:"rust-line",y:0,z:0}]){
   return {camera,renderer,view,lease,ray,pick,
     retire(){live={...lineLease,revision:8};}};
 }
+it("draws the exact corner projection without turning it into a committed pick target",()=>{
+  const h=curvePicker(),line=h.view.curveCaches![0]!;
+  const cache={...line,entityId:"draft",placement:{...line.placement,origin:{x:-.5,y:.6,z:0}}};
+  h.renderer.setCornerPreview(h.view,{lease:lineLease,cache});
+  expect(h.renderer.group.getObjectByName("exact-corner-preview")).toBeDefined();
+  expect(h.pick(0,.6)).toBeUndefined();
+  expect(h.pick(0,0)?.pick?.entityId).toBe("rust-line");
+  h.renderer.setCornerPreview(h.view,{lease:{...lineLease,revision:8},cache});
+  expect(h.renderer.group.getObjectByName("exact-corner-preview")).toBeUndefined();
+  h.renderer.dispose();
+});
+
 function ordinaryOccluder(y:number,z:number,height=.08){
   const geometry=new THREE.PlaneGeometry(.3,height),material=new THREE.MeshBasicMaterial(),mesh=new THREE.Mesh(geometry,material);
   mesh.position.set(0,y,z);mesh.updateMatrixWorld();

@@ -3885,14 +3885,15 @@ export default function App() {
   }
 
   const repeatLast = useCallback(() => repeatCommand({
-    finishFeature: () => { if (!featurePicker.active()) return false; void featurePicker.finish(); return true; },
+    finishFeature: () => { if (exactCurveEdit.active()) {void exactCurveEdit.finish();return true;}
+      if (!featurePicker.active()) return false; void featurePicker.finish(); return true; },
     creasePending: () => !!softCreaseAbort.current && !softCreaseAbort.current.signal.aborted,
     finishSubd: () => advanceEdgeFilter() || finishChain("accept"),
     pendingCommand: () => subDPostSelectRef.current,
     interactive: () => interactiveSession,
     finishInteractive, promptOpen: () => !!activePrompt, last: () => lastExecutedRef.current,
     markRepeating: value => { repeatingRef.current = value; }, issue: executeParsed, log,
-  }), [advanceEdgeFilter, activePrompt, featurePicker, executeParsed, finishChain, finishInteractive, interactiveSession, log]);
+  }), [advanceEdgeFilter, activePrompt, featurePicker, exactCurveEdit, executeParsed, finishChain, finishInteractive, interactiveSession, log]);
 
   /* RMB-click repeat is deliberately deaf for 400 ms after an interactive
      command committed — the finishing right-click must never relaunch it
@@ -3949,6 +3950,7 @@ export default function App() {
 
   const executeRaw = useCommandDispatch({
     resetLine: lineStartGate.reset,
+    consumeToolText:exactCurveEdit.text,
     finishEmpty: async () => {
       const protectedPick=interactiveSessionRef.current?.protectedObjectPick;
       if(protectedPick){protectedPick.finish();return true;}

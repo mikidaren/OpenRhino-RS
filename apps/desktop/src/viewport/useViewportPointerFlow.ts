@@ -136,7 +136,8 @@ export function bindViewportPointerFlow(host: PointerFlowHost, wrap: HTMLDivElem
     clearPickMarker();
     updateControlsEnabled();
   });
-  wrap.addEventListener("pointerleave", onLeave);
+  const leave=()=>{host.exactBinding.current?.curve?.hover?.();onLeave();};
+  wrap.addEventListener("pointerleave", leave);
   wrap.addEventListener("mousedown", onMouseDownCapture, true);
   wrap.addEventListener("keydown", onAxisKey);
   wrap.addEventListener("pointerdown", onDownCapture, true);
@@ -160,7 +161,7 @@ export function bindViewportPointerFlow(host: PointerFlowHost, wrap: HTMLDivElem
     wrap.removeEventListener("contextmenu", onContextMenu);
     clearPencilDwell();
     stopProfileTransition();
-    wrap.removeEventListener("pointerleave", onLeave);
+    wrap.removeEventListener("pointerleave", leave);
     wrap.removeEventListener("mousedown", onMouseDownCapture, true);
     wrap.removeEventListener("keydown", onAxisKey);
     wrap.removeEventListener("pointerdown", onDownCapture, true);

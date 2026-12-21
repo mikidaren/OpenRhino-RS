@@ -19,6 +19,7 @@ export function beginCommandLineLease(slot: { current: { stopped: boolean } }, d
 export interface CommandLinePorts {
   resetLine(): void;
   finishEmpty(): Promise<boolean>;
+  consumeToolText?(raw:string):boolean;
   settings(): { aliases: Record<string, string>; zh: boolean; contourActive: boolean };
   refuseSave(): boolean;
   newDocument(segments: readonly string[]): Promise<void>;
@@ -35,6 +36,7 @@ export async function dispatchCommandLine(ports: CommandLinePorts, raw: string, 
   if (owns?.() === false) return;
   ports.resetLine();
   if (!raw.trim() && await ports.finishEmpty()) return;
+  if (manual&&!owns&&ports.consumeToolText?.(raw)) return;
   const segments = parseWorkbenchMacroV2(raw);
   const { aliases, zh, contourActive } = ports.settings();
   if (contourActive) {

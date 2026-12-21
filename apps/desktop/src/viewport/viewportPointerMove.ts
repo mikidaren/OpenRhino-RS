@@ -12,7 +12,8 @@ export function createPointerMove(
     "recordsRef" | "canPaintOnlyMarquee" | "isPlainMarqueePointer" | "pickCameraKey" |
     "pickLightOrAnnotationAt" | "setMarquee" | "isDomOnlyMarqueeMove" | "pointsOnRef" | "pickGripAt" |
     "hoverGripMeshRef" | "emitCursorMove" | "setHoverScreen" | "setHoverSnap" | "smartTrack" |
-    "clearPickMarker"
+    "clearPickMarker" | "exactBinding" | "kernelDisplayRef" | "modelRayAt" | "pickCurvesRef" |
+    "lockedCurveRef" | "layoutRef" | "rendererRef" | "passesSelectionFilter" | "selectionFilterRef"
   >,
   wrap: HTMLDivElement, { refreshAfterNavigation, cancelRefresh, hoverAt }: Pick<ReturnType<typeof createPointerHover>, "refreshAfterNavigation" | "cancelRefresh" | "hoverAt">,
 ) {
@@ -22,7 +23,8 @@ export function createPointerMove(
     refreshGripColors, syncControlPolygon, callbacksRef, sessionRef, recordsRef,
     canPaintOnlyMarquee, isPlainMarqueePointer, pickCameraKey, pickLightOrAnnotationAt, setMarquee,
     isDomOnlyMarqueeMove, pointsOnRef, pickGripAt, hoverGripMeshRef, emitCursorMove, setHoverScreen,
-    setHoverSnap, smartTrack, clearPickMarker,
+    setHoverSnap, smartTrack, clearPickMarker, exactBinding, kernelDisplayRef, modelRayAt,
+    pickCurvesRef, lockedCurveRef, layoutRef, rendererRef, passesSelectionFilter, selectionFilterRef,
   } = host;
   // Do not resume a display optimization in a mixed gesture after releasing
   // a key. Existing navigation still owns input; this only retires receipts.
@@ -176,6 +178,24 @@ export function createPointerMove(
           hoverAt(e.clientX,e.clientY,pane ?? activePaneRef.current,e.shiftKey,rect);
         } else {
           emitCursorMove(e.clientX, e.clientY, pane ?? activePaneRef.current);
+          const binding=exactBinding.current,curve=binding?.curve;
+          if(binding&&curve?.hovering?.()){
+            const display=kernelDisplayRef.current,entry=pane&&panesRef.current.get(pane);
+            if(!entry||!pane||!display||e.target!==rendererRef.current?.domElement||e.altKey||e.ctrlKey||e.metaKey||e.shiftKey||
+                !passesSelectionFilter("curve",selectionFilterRef.current)){
+              curve.hover?.();return;
+            }
+            const ray=modelRayAt(e.clientX,e.clientY,pane), {camera,target}=entry;
+            const h=rect.height/(layoutRef.current==="4view"?2:1);
+            const pixelWorld=camera instanceof THREE.OrthographicCamera ? (camera.top-camera.bottom)/camera.zoom/h :
+              2*camera.position.distanceTo(target)*Math.tan(camera.fov*Math.PI/360)/camera.zoom/h;
+            const hit=ray&&display.pickExactCurveV2(binding.view,curve.readLease,ray,camera,
+              [...recordsRef.current.map(r=>r.object),...pickCurvesRef.current],true,5*pixelWorld);
+            const pick=hit&&hit.pick,point=hit&&hit.point;
+            const valid=pick&&point&&!lockedCurveRef.current.includes(pick.entityId)&&
+              binding.mintCurveAuthority(pick,()=>display.ownsExactCurvePickV2(binding.view,curve.readLease,pick));
+            curve.hover?.(valid?{pick,point}:undefined);
+          }
         }
       } else if (sessionRef.current) {
         setHoverScreen(null);

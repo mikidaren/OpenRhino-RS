@@ -71,6 +71,13 @@ describe("actual command-line scheduler", () => {
     await dispatchCommandLine(ports,"");
     expect(trace[trace.length - 1]).toBe("repeat");
   });
+  it("lets a live exact tool consume an entered option before command resolution, never for AI input",async()=>{
+    const {ports,trace}=harness({consumeToolText:raw=>raw==="Radius=250mm"});
+    await dispatchCommandLine(ports,"Radius=250mm",true);
+    expect(trace).toEqual(["line"]);
+    await dispatchCommandLine(ports,"Radius=250mm",true,()=>true);
+    expect(trace).toContain("issue:false:Radius=250mm");
+  });
   it("gives the batch owner the entire raw line and its manual origin before executing segments", async () => {
     const {ports,trace}=harness();
     const raw="Undo; BoxBatch item";await dispatchCommandLine(ports,raw,true);

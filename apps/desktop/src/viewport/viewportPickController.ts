@@ -72,7 +72,7 @@ export function pickKernelAt(
     const hit=display.pickExactCurveV2(exact.view,curve.readLease,ray,camera,ordinary,down.exactViewAtDown===exact.view,5*pixelWorld);
     const pick=hit?.pick;
     if(pick&&!host.lockedCurves.includes(pick.entityId)&&
-        exact.mintCurveAuthority(pick,()=>display.ownsExactCurvePickV2(exact.view,curve.readLease,pick)))curve.picked(pick);
+        exact.mintCurveAuthority(pick,()=>display.ownsExactCurvePickV2(exact.view,curve.readLease,pick)))curve.picked(pick,hit.point);
     if(hit)return true;
   }
   const allowed=host.allows(intent==="body"?"solid":"subObject");
