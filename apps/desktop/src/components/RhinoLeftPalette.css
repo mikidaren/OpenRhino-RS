@@ -4,6 +4,7 @@
   min-width: var(--rhino9-left-width, calc(76px / 1.35));
   flex: 0 0 var(--rhino9-left-width, calc(76px / 1.35));
   padding-inline: 2px;
+  background: #25262a;
   --rhino-palette-cell: var(--rhino9-flyout-slot, calc(34px / 1.35));
   zoom: var(--tomo-ui-scale, 1.35);
 }
@@ -21,8 +22,8 @@
   max-width: calc((100vw - 16px) / var(--tomo-ui-scale, 1.35));
   overflow: hidden;
   color: var(--text-0);
-  background: var(--bg-2);
-  border: 1px solid var(--line-strong);
+  background: #26282d;
+  border: 1px solid #484d59;
   border-radius: 4px;
   box-shadow: 0 10px 32px rgb(0 0 0 / .35);
 }
@@ -32,8 +33,8 @@
   align-items: center;
   min-height: 22px;
   padding: 2px 5px;
-  border-bottom: 1px solid var(--line-strong);
-  background: var(--bg-3);
+  border-bottom: 1px solid #484d59;
+  background: #3a3d45;
   cursor: grab;
   touch-action: none;
   user-select: none;
@@ -53,7 +54,7 @@ button.rhino-left-palette__corner {
 }
 .rhino-left-palette__title > button { width: 16px; height: 16px; }
 .rhino-left-palette__title > button:hover,
-.rhino-left-palette__action:hover { background: var(--bg-4); border-color: var(--line-strong); }
+.rhino-left-palette__action:hover { background: #343841; border-color: #464b56; }
 .rhino-left-palette__grid {
   display: grid;
   grid-template-columns: repeat(var(--rhino-palette-columns), var(--rhino9-flyout-slot, calc(34px / 1.35)));
@@ -64,9 +65,16 @@ button.rhino-left-palette__corner {
 }
 .rhino-left-palette__tile { position: relative; }
 .rhino-left-palette__action { width: 100%; height: 100%; border-radius: 3px; color: var(--accent); }
-.rhino-left-palette__action[aria-pressed="true"] { color: white; background: #1f6feb; }
+.rhino-left-palette__action[aria-pressed="true"] { color: white; background: #244775; border-color: #5fa6ff; }
+.rhino-left-palette svg[data-rhino-tool-glyph],
+.rhino-left-palette__panel svg[data-rhino-tool-glyph] {
+  display: block;
+  flex: none;
+  width: calc(27px / 1.35);
+  height: calc(27px / 1.35);
+}
 .rhino-left-palette .rhino-sidebar-btn[aria-disabled="true"],
-.rhino-left-palette__action[aria-disabled="true"] { opacity: .35; filter: grayscale(1); cursor: help; }
+.rhino-left-palette__action[aria-disabled="true"] { opacity: 0.35; filter: grayscale(1); cursor: help; }
 button.rhino-left-palette__corner {
   position: absolute;
   right: 0;

@@ -12,7 +12,6 @@ import {
   Ban,
   Bookmark,
   Box,
-  Bug,
   Camera,
   Circle,
   CircleDot,
@@ -28,18 +27,14 @@ import {
   EyeOff,
   FlipHorizontal2,
   Globe,
-  Hammer,
   Hexagon,
   History,
   Info,
   Layers,
   LayoutDashboard,
   LayoutGrid,
-  LifeBuoy,
   Link,
   Lock,
-  LockOpen,
-  Magnet,
   Minimize2,
   Minus,
   Monitor,
@@ -57,14 +52,12 @@ import {
   Scaling,
   Scan,
   Scissors,
-  Settings,
   Shuffle,
   Sparkles,
   SquareDashed,
   Spline,
   Sun,
   Torus,
-  Trash2,
   Triangle,
   Wand2,
   Waypoints,
@@ -163,36 +156,96 @@ const cad = {
   SelAll: cadTool("select"),
   ChangeLayer: cadTool("moveLayer"),
   LayerStateManager: cadTool("layerStates"),
+  New: cadTool("newDoc"),
+  Open: cadTool("openFolder"),
+  Save: cadTool("saveDisk"),
+  Grasshopper: cadTool("blueprintGh"),
+  Build: cadTool("buildRun"),
+  ImportCAD: cadTool("dxfImport"),
+  ExportDXF: cadTool("dxfExport"),
+  Hide: cadTool("hideEye"),
+  Show: cadTool("showEye"),
+  Lock: cadTool("lockPad"),
+  Unlock: cadTool("unlockPad"),
+  Options: cadTool("optionsGear"),
+  Help: cadTool("helpBadge"),
+  Circle: cadTool("circleTool"),
+  Polygon: cadTool("polygonTool"),
+  InterpCrv: cadTool("interpCurve"),
+  Sphere: cadTool("sphereSolid"),
+  Cylinder: cadTool("cylinderSolid"),
+  Cone: cadTool("coneSolid"),
+  Torus: cadTool("torusSolid"),
+  Pipe: cadTool("pipeSolid"),
+  Loft: cadTool("loftSrf"),
+  Revolve: cadTool("revolveSrf"),
+  SweepSrf: cadTool("sweepSrf"),
+  Shell: cadTool("shellSolid"),
+  BooleanUnion: cadTool("booleanUnion"),
+  BooleanDifference: cadTool("booleanDiff"),
+  BooleanIntersection: cadTool("booleanInter"),
+  Fillet: cadTool("filletCrv"),
+  Chamfer: cadTool("chamferCrv"),
+  Trim: cadTool("trimTool"),
+  Join: cadTool("joinTool"),
+  Explode: cadTool("explodeTool"),
+  Copy: cadTool("copyTool"),
+  Mirror: cadTool("mirrorTool"),
+  ArrayLinear: cadTool("arrayLinear"),
+  ArrayPolar: cadTool("arrayPolar"),
+  SubDBox: cadTool("subdBox"),
+  SubDSphere: cadTool("subdSphere"),
+  SubDCylinder: cadTool("subdCylinder"),
+  SubDPlane: cadTool("subdPlane"),
+  MeshGrid: cadTool("meshGrid"),
+  Distance: cadTool("measureRuler"),
+  Make2D: cadTool("make2dTool"),
+  Sun: cadTool("sunTool"),
+  ViewCaptureToFile: cadTool("cameraRender"),
+  PointsOn: cadTool("pointsOn"),
+  PointsOff: cadTool("pointsOff"),
+  CPlaneAxis: cadTool("cplaneAxis"),
+  Delete: cadTool("deleteTrash"),
+  Group: cadTool("groupTool"),
+  Block: cadTool("blockTool"),
+  Osnap: cadTool("osnapMagnet"),
 };
 
 /** Pure command-name → icon lookup used by ribbon buttons and flyout items. */
 export function iconForCommand(name: string): LucideIcon {
   switch (name) {
+    case "New":
+      return cad.New;
+    case "Open":
+      return cad.Open;
+    case "Save":
+      return cad.Save;
     case "Line":
       return cad.Line;
     case "Polyline":
       return cad.Polyline;
     case "Circle":
+      return cad.Circle;
     case "Sphere":
-      return Circle;
+      return cad.Sphere;
     case "Arc":
       return cad.Arc;
     case "Rectangle":
       return cad.Rectangle;
     case "Polygon":
-      return Pentagon;
+      return cad.Polygon;
     case "Helix":
       return Dna;
     case "InterpCrv":
-      return PenTool;
+      return cad.InterpCrv;
     case "Box":
       return cad.Box;
     case "Cylinder":
-      return Cylinder;
+      return cad.Cylinder;
     case "Cone":
-      return Cone;
+      return cad.Cone;
     case "Torus":
-      return Torus;
+      return cad.Torus;
     case "Plane":
     case "SrfPt":
     case "SrfPtGrid":
@@ -207,24 +260,26 @@ export function iconForCommand(name: string): LucideIcon {
     case "ExtrudeCrv":
       return cad.ExtrudeCrv;
     case "Revolve":
-      return RefreshCw;
+      return cad.Revolve;
     case "Loft":
-      return Layers;
+      return cad.Loft;
     case "Pipe":
-      return Donut;
+      return cad.Pipe;
     case "SubDBox":
     case "ToSubD":
-      return Box;
+      return cad.SubDBox;
     case "SubDSphere":
+      return cad.SubDSphere;
     case "NurbsSphere":
-      return Circle;
+      return cad.Sphere;
     case "SubDCylinder":
-      return Cylinder;
+      return cad.SubDCylinder;
     case "SubDTorus":
-    case "NurbsTorus":
       return Torus;
+    case "NurbsTorus":
+      return cad.Torus;
     case "SubDPlane":
-      return SquareDashed;
+      return cad.SubDPlane;
     case "SubDExtrude":
       return ArrowUpDown;
     case "SubDInset":
@@ -238,21 +293,21 @@ export function iconForCommand(name: string): LucideIcon {
     case "ToNURBS":
       return Spline;
     case "ToMesh":
-      return LayoutGrid;
+      return cad.MeshGrid;
     case "PointsOn":
-      return Waypoints;
+      return cad.PointsOn;
     case "PointsOff":
-      return EyeOff;
+      return cad.PointsOff;
     case "Options":
-      return Settings;
+      return cad.Options;
     case "ViewCaptureToFile":
-      return Camera;
+      return cad.ViewCaptureToFile;
     case "Sun":
-      return Sun;
+      return cad.Sun;
     case "Move":
       return cad.Move;
     case "Copy":
-      return Copy;
+      return cad.Copy;
     case "Rotate":
       return cad.Rotate;
     case "Scale":
@@ -260,31 +315,33 @@ export function iconForCommand(name: string): LucideIcon {
     case "Scale1D":
       return Scaling;
     case "Mirror":
-      return FlipHorizontal2;
+      return cad.Mirror;
     case "Twist":
       return Rotate3d;
     case "ArrayLinear":
-      return LayoutGrid;
+      return cad.ArrayLinear;
     case "ArrayPolar":
-      return Orbit;
+      return cad.ArrayPolar;
     case "Join":
-      return Link;
+      return cad.Join;
     case "Delete":
-      return Trash2;
+      return cad.Delete;
     case "Undo":
       return cad.Undo;
     case "Redo":
       return cad.Redo;
     case "BooleanUnion":
-      return Plus;
+      return cad.BooleanUnion;
     case "BooleanDifference":
-      return Scissors;
+      return cad.BooleanDifference;
     case "BooleanIntersection":
-      return CircleDot;
+      return cad.BooleanIntersection;
     case "ImportCAD":
+      return cad.ImportCAD;
     case "Import":
       return cad.Import;
     case "ExportDXF":
+      return cad.ExportDXF;
     case "ExportSTEP":
     case "ExportIGES":
     case "ExportOBJ":
@@ -299,19 +356,19 @@ export function iconForCommand(name: string): LucideIcon {
     case "Invert":
       return Shuffle;
     case "Hide":
-      return EyeOff;
+      return cad.Hide;
     case "Show":
-      return Eye;
+      return cad.Show;
     case "Isolate":
       return Scan;
     case "Lock":
-      return Lock;
+      return cad.Lock;
     case "Unlock":
-      return LockOpen;
+      return cad.Unlock;
     case "What":
       return Info;
     case "Distance":
-      return Ruler;
+      return cad.Distance;
     case "BoundingBox":
       return SquareDashed;
     case "Volume":
@@ -319,7 +376,7 @@ export function iconForCommand(name: string): LucideIcon {
     case "Area":
       return LayoutGrid;
     case "Help":
-      return LifeBuoy;
+      return cad.Help;
     case "ZoomExtents":
       return cad.ZoomExtents;
     case "ZoomSelected":
@@ -353,16 +410,17 @@ export function iconForCommand(name: string): LucideIcon {
     case "Ortho":
       return Plus;
     case "Osnap":
-      return Magnet;
+      return cad.Osnap;
     case "Gumball":
       return Axis3d;
     case "Build":
-      return Hammer;
+      return cad.Build;
     case "Grasshopper":
-      return Bug;
+      return cad.Grasshopper;
     case "Point":
-    case "CircleDiameter":
       return CircleDot;
+    case "CircleDiameter":
+      return cad.Circle;
     case "Points":
       return Waypoints;
     case "SelCrv":
@@ -372,11 +430,11 @@ export function iconForCommand(name: string): LucideIcon {
     case "SelPolysrf":
       return Box;
     case "Circle3Pt":
-      return Circle;
+      return cad.Circle;
     case "RectCenter":
       return RectangleHorizontal;
     case "Explode":
-      return Scissors;
+      return cad.Explode;
     // Rhino 9 / AI & Lab
     case "TomoAI":
       return Sparkles;
@@ -395,12 +453,12 @@ export function iconForCommand(name: string): LucideIcon {
     case "Elmo":
       return Wand2;
     case "QuadRemesh":
-      return LayoutGrid;
+      return cad.MeshGrid;
     case "ShrinkWrap":
       return Package;
     case "AutoAlignCPlane":
     case "AutoCPlane":
-      return Compass;
+      return cad.CPlaneAxis;
     case "GlobalEdgeContinuity":
       return Link;
     case "Zebra":
@@ -412,7 +470,7 @@ export function iconForCommand(name: string): LucideIcon {
     case "CurvatureGraph":
       return Activity;
     case "Make2D":
-      return DraftingCompass;
+      return cad.Make2D;
     // Research Lab quick buttons
     case "SolarCourtyard":
       return Sun;
@@ -444,17 +502,18 @@ export function iconForCommand(name: string): LucideIcon {
       return RefreshCw;
     case "Sweep1":
     case "Sweep2":
+      return cad.SweepSrf;
     case "NetworkSrf":
     case "Patch":
       return SquareDashed;
     case "UnrollSrf":
       return Layers;
     case "Shell":
-      return Box;
+      return cad.Shell;
     case "WireCut":
       return Scissors;
     case "Tube":
-      return Donut;
+      return cad.Pipe;
     case "Pyramid":
     case "TruncatedPyramid":
     case "Paraboloid":
@@ -474,12 +533,16 @@ export function iconForCommand(name: string): LucideIcon {
       return Spline;
     case "Group":
     case "Ungroup":
-      return Layers;
+      return cad.Group;
     case "Block":
     case "Insert":
-      return Package;
+      return cad.Block;
+    case "Fillet":
+      return cad.Fillet;
+    case "Chamfer":
+      return cad.Chamfer;
     case "Trim":
-      return Scissors;
+      return cad.Trim;
     case "Split":
       return cad.Split;
     // Sidebar flyout extras
@@ -542,7 +605,7 @@ export function iconForCommand(name: string): LucideIcon {
     case "ClippingPlane":
       return Scissors;
     case "JoinCopy":
-      return Link;
+      return cad.Join;
     case "AddToGroup":
     case "RemoveFromGroup":
       return Layers;
@@ -563,13 +626,13 @@ export function iconForCommand(name: string): LucideIcon {
       return FlipHorizontal2;
     case "ShowSelected":
     case "Unisolate":
-      return Eye;
+      return cad.Show;
     case "HideSwap":
-      return EyeOff;
+      return cad.Hide;
     case "UnlockSelected":
-      return LockOpen;
+      return cad.Unlock;
     case "LockSwap":
-      return Lock;
+      return cad.Lock;
     case "LayerStateManager":
       return cad.LayerStateManager;
     case "ChangeLayer":

@@ -8,6 +8,8 @@
   overflow: visible;
   justify-content: space-between;
   padding: 4px 2px;
+  background: #1b1c20;
+  border-left: 1px solid #111214;
 }
 .rhino9-panel-rail__icons { width: 100%; min-height: 0; overflow: auto; scrollbar-width: thin; }
 .rhino9-panel-rail__tools { margin-top: auto; width: 100%; }
@@ -17,15 +19,27 @@
   display: flex; flex-direction: column; align-items: center; justify-content: center;
   padding: 1px; gap: 0;
 }
-.rhino9-panel-rail button > svg { width: calc(23px / 1.35); height: calc(23px / 1.35); flex: none; }
+.rhino9-panel-rail .rhino9-panel-rail__icons > button > svg {
+  width: calc(24px / 1.35); height: calc(24px / 1.35); flex: none;
+}
+.rhino9-panel-rail .rhino9-panel-rail__tools > button > svg {
+  width: calc(18px / 1.35); height: calc(18px / 1.35); flex: none;
+}
+.rhino9-panel-rail .rhino9-panel-rail__icons > button:hover,
+.rhino9-panel-rail .rhino9-panel-rail__tools > button:hover { background: #282c35; }
+.rhino9-panel-rail .rhino9-panel-rail__icons > button.is-active {
+  background: #313640; border-color: transparent; border-radius: 4px;
+  box-shadow: inset -2.2px 0 0 #2d74da;
+}
 .rhino9-panel-rail .rhino9-panel-rail__icons > button > span { font-size: calc(10px / 1.35); }
 .rhino9-panel-rail[data-compact="true"] .rhino9-panel-rail__icons > button { min-height: calc(29px / 1.35); }
 .rhino9-panel-rail__popover {
   position: absolute; right: calc(100% + 3px); bottom: 4px; z-index: 45;
   width: min(225px, 68vw); box-sizing: border-box; max-height: min(480px, 72vh);
-  overflow: auto; padding: 5px; color: var(--text-0); background: var(--bg-2);
-  border: 1px solid var(--line); border-radius: 4px; box-shadow: 0 8px 24px #0004;
+  overflow: auto; padding: 5px; color: var(--text-0); background: #26282d;
+  border: 1px solid #484d59; border-radius: 4px; box-shadow: 0 10px 28px rgb(0 0 0 / 0.55);
 }
+.rhino9-panel-rail__option-icon { width: 16px; height: 16px; flex: none; }
 .rhino9-panel-rail__popover section + section { border-top: 1px solid var(--line); margin-top: 4px; }
 .rhino9-panel-rail__popover h3 { padding: 4px 5px 2px; font-size: 11px; margin: 0; }
 .rhino9-panel-rail .rhino9-panel-rail__popover button {
@@ -33,4 +47,4 @@
   align-items: center; justify-content: start; padding: 2px 5px; gap: 5px;
   font-size: 11px; white-space: normal;
 }
-.rhino9-panel-rail .rhino9-panel-rail__popover button[aria-disabled="true"] { opacity: .35; filter: grayscale(1); }
+.rhino9-panel-rail .rhino9-panel-rail__popover button[aria-disabled="true"] { opacity: 0.35; filter: grayscale(1); }

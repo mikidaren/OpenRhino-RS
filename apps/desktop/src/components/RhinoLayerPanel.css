@@ -6,7 +6,7 @@
   overflow-x: auto;
   flex: 0 0 auto;
   border-bottom: 1px solid #232b36;
-  background: #1a2029;
+  background: #25262a;
 }
 .rhino-layer-tools > button {
   display: grid;
@@ -17,21 +17,22 @@
   width: calc(32px / 1.35);
   height: calc(32px / 1.35);
   padding: 0;
-  border: 1px solid #2c3644;
+  border: 1px solid #464b56;
   border-radius: 4px;
-  background: #20262f;
+  background: #343841;
   color: #d7dee8;
   cursor: pointer;
 }
 .rhino-layer-tools > button:disabled { opacity: .38; cursor: not-allowed; }
-.rhino-layer-tools > button:not(:disabled):hover { background: #2a333f; }
+.rhino-layer-tools > button:not(:disabled):hover { background: #3e4450; }
 .rhino-layer-tools > button > svg { width: calc(18px / 1.35); height: calc(18px / 1.35); }
 .rhino-layer-tools__actions { display: grid; gap: 2px; padding: 3px; }
 .rhino-layer-tools__actions > button {
   text-align: start;
-  background: #20262f;
+  background: #343841;
   color: #d7dee8;
-  border: 1px solid #2c3644;
+  border: 1px solid #464b56;
   border-radius: 4px;
   padding: 3px 6px;
 }
+.rhino-layer-tools__actions > button:hover { background: #3e4450; }
