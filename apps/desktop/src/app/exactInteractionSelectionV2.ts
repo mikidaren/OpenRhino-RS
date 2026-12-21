@@ -12,6 +12,7 @@ type Snapshot = Readonly<{
   body?: ExactV2PickSelection;
   curve?: ExactCurvePickV2;
   group?: ExactPickGroupV2;
+  subObjects?:readonly KernelDisplayPickV2[];
 }>;
 const empty: Snapshot = Object.freeze({});
 
@@ -39,6 +40,13 @@ export function createExactInteractionSelectionV2() {
     clear: () => publish(empty),
     body: (view: KernelReadProjectionV2, selection: ExactV2PickSelection) => publish({view,body:selection}),
     curve: (view: KernelReadProjectionV2, pick: ExactCurvePickV2) => publish({view,curve:pick}),
+    components(view:KernelReadProjectionV2,hits:readonly KernelDisplayPickV2[]) {
+      if(!hits.length)return;
+      const last=state.view===view?state:empty;
+      const picks=groupEdit(last.subObjects??(last.body?.intent==="subObject"?[last.body.pick]:[]),
+        hits,p=>JSON.stringify([p.bodyId,p.kind,p.id]),"add");
+      publish(picks.length===1?{view,body:{intent:"subObject",pick:picks[0]}}:{view,subObjects:picks});
+    },
     marquee(view: KernelReadProjectionV2, hits: ExactPickGroupV2, mode: ExactPickModeV2) {
       if (mode !== "replace" && !hits.bodies.length && !hits.curves.length) return;
       const last = state.view === view ? state : empty;

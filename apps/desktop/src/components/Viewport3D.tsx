@@ -1,3 +1,6 @@
+import {mountExactGripPreview} from "../viewport/exactGripPreviewSceneV2";
+import {exactSubGripFrameV2} from "../app/exactSubGripFrameV2";
+import type {GripOverlayV2} from "../viewport/exactSubGripDragV2";
 import { setQuadPaneSurface } from "../viewport/quadPaneSurface";
 import { listenViewportFocusLoss } from "../viewport/viewportFocusLoss";
 import { useViewportSceneResources } from "../viewport/viewportSceneResources";
@@ -179,12 +182,16 @@ export { isSupportedCadFilename } from "../viewport/studioEnv";
 export type ExactMarqueeSelectionV2 = Readonly<{bodies:readonly KernelDisplayPickV2[];curves:readonly ExactCurvePickV2[]}>;
 export interface Viewport3DProps {
   exactBodyIdV2?:string;
+  exactSubPickV2?:import("../app/kernelReadProjectionV2").KernelDisplayPickV2;
+  onBeginExactSubGripV2?:(pick:NonNullable<Viewport3DProps["exactSubPickV2"]>,axis:[number,number,number])=>import("../viewport/sketchPullInput").SketchPullV2Lease|undefined;
   exactMarqueeSelectionV2?:ExactMarqueeSelectionV2;
   onBeginExactGumballV2?:(bodyId:string)=>((delta:GumballTransformDelta)=>boolean)|undefined;
   onExactMarquee?:(hits:ExactMarqueeSelectionV2, mode:"replace"|"add"|"toggle"|"remove")=>void;
   kernelRead?:KernelViewportBinding;
   kernelViewportV2?:KernelViewportV2Binding;
   exactSolidPreviewV2?:Readonly<{cache:import("../app/kernelReadProjectionV2").KernelRenderCacheV2;rendered:()=>void}>;
+  exactSelectionIntentV2?:"body"|"subObject";
+  exactSubObjectsV2?:readonly import("../app/kernelReadProjectionV2").KernelDisplayPickV2[];
   exactSelectionV2?: import("../app/kernelReadProjectionV2").KernelDisplayPickV2;
   interactionProfile?: InteractionProfile;
   sketchPull?: SketchPullHost;
@@ -314,7 +321,7 @@ export interface Viewport3DProps {
 const EMPTY: never[] = [];
 
 export default function Viewport3D({
-  kernelRead, kernelViewportV2, exactSolidPreviewV2, exactSelectionV2, exactMarqueeSelectionV2, exactBodyIdV2, onBeginExactGumballV2, onExactMarquee,
+  kernelRead, kernelViewportV2, exactSolidPreviewV2:solidPreview, exactSubPickV2, onBeginExactSubGripV2, exactSelectionV2, exactSelectionIntentV2, exactSubObjectsV2, exactMarqueeSelectionV2, exactBodyIdV2, onBeginExactGumballV2, onExactMarquee,
   result,
   standaloneScene,
   exactOrigins,
@@ -428,8 +435,10 @@ export default function Viewport3D({
   } = sceneResources;
   const mountRef = useRef<HTMLDivElement | null>(null);
   const kernelBinding=useRef(kernelRead),exactBinding=useRef(kernelViewportV2);
-  const exactUi=useRef({exactBodyIdV2,onBeginExactGumballV2,onExactMarquee,hiddenMeshIds,hiddenCurveIds});
-  exactUi.current={exactBodyIdV2,onBeginExactGumballV2,onExactMarquee,hiddenMeshIds,hiddenCurveIds};
+  const [gripOverlay,setGripOverlay]=useState<GripOverlayV2>();
+  const exactSolidPreviewV2=gripOverlay??solidPreview;
+  const exactUi=useRef({exactSubPickV2,onBeginExactSubGripV2,exactBodyIdV2,onBeginExactGumballV2,onExactMarquee,hiddenMeshIds,hiddenCurveIds});
+  exactUi.current={exactSubPickV2,onBeginExactSubGripV2,exactBodyIdV2,onBeginExactGumballV2,onExactMarquee,hiddenMeshIds,hiddenCurveIds};
   const [softwareRenderer, setSoftwareRenderer] = useState(false);
   const [quadFrames] = useState(createQuadFrameGate);
   // Any React commit may change model materials, overlays, or camera/layout.
@@ -1122,7 +1131,7 @@ export default function Viewport3D({
     pivotRef, gumballRef, subObjectDragRef, subObjectRef, meshesDataRef, curvesDataRef, recordsRef,
     curveRecordsRef, selectedRef, lockedRef, selectedCurveRef, lockedCurveRef, selectedLightIdRef,
     selectedAnnotationIdRef, optionsRef, aidsRef, interactionProfileRef, sessionRef, callbacksRef,
-    gumballSnapshotRef, blockDrags, exactGumballSnapshots, exactUi, exactBinding, kernelDisplayRef,
+    gumballSnapshotRef, blockDrags, exactGumballSnapshots, exactUi, exactBinding, kernelDisplayRef, paintGrip:setGripOverlay,
     auxDragRef, gumballCenterDragRef, customGumballPivotRef, gumballCopyRef, gumballDraggingRef,
     altKeyHeldRef, ctrlKeyHeldRef, staticOrbitKey, surfaceExtrudeLease, gumballNumericRef,
     gumballNumericInputRef, mountRef, canvasWrapRef, panesRef, activePaneRef, paneRectForPreset,
@@ -1207,7 +1216,8 @@ export default function Viewport3D({
       onCommit: (res) => commitRhinoGumballDrag(res),
       onCancel: cancelHandleDrag,
       resetCenter:()=>{cancelFaceDrag();auxDragRef.current=null;resetCustomGumballPivot();},
-      onClick:openGumballNumericInput,
+      onClick:(...args)=>{if(exactUi.current.exactSubPickV2){gestureOwner.current?.cancelSubGrip();return;}openGumballNumericInput(...args);},
+      exactSubGripActive:()=>!!exactUi.current.exactSubPickV2,
       onExtrudePreview: (distance, axisWorld, active) =>
         previewGumballExtrude(distance, axisWorld, active),
     }),
@@ -1622,36 +1632,17 @@ export default function Viewport3D({
     quadFrames.invalidate();
   }, [kernelRead,kernelViewportV2,quadFrames]);
   useEffect(() => {
-    kernelDisplayRef.current?.setExactSelectionV2(kernelViewportV2?.view,exactSelectionV2,exactMarqueeSelectionV2);
+    kernelDisplayRef.current?.setExactSelectionV2(kernelViewportV2?.view,exactSelectionV2,exactMarqueeSelectionV2,exactSelectionIntentV2,exactSubObjectsV2);
     quadFrames.invalidate();
   // A changed legacy view also replaces the resident display objects.
-  }, [kernelRead?.view,kernelViewportV2?.view,exactSelectionV2,exactMarqueeSelectionV2,quadFrames]);
+  }, [kernelRead?.view,kernelViewportV2?.view,exactSelectionV2,exactMarqueeSelectionV2,exactSelectionIntentV2,exactSubObjectsV2,quadFrames]);
   useEffect(() => {
     kernelDisplayRef.current?.setExactCurveHighlightV2(kernelViewportV2?.view,kernelViewportV2?.curve?.readLease,
       kernelViewportV2?.curve?.selected,exactMarqueeSelectionV2?.curves);
     quadFrames.invalidate();
   }, [kernelRead?.view,kernelViewportV2?.view,kernelViewportV2?.curve,exactMarqueeSelectionV2,quadFrames]);
-  useEffect(() => {
-    const scene=sceneRef.current;
-    if(!scene||!exactSolidPreviewV2||!kernelViewportV2)return;
-    const mask=kernelDisplayRef.current?.maskV2(kernelViewportV2.view,exactSolidPreviewV2.cache.bodyId);
-    if(!mask)return;
-    const surface=new THREE.MeshStandardMaterial({color:0x1e90ff,transparent:true,opacity:0.68,depthWrite:false,
-      polygonOffset:true,polygonOffsetFactor:-1,polygonOffsetUnits:-1});
-    const wire=new THREE.LineBasicMaterial({color:0x8ff6ff});
-    const resident=buildKernelViewportResidentV2(exactSolidPreviewV2.cache,surface,wire);
-    if(!resident){surface.dispose();wire.dispose();return;}
-    scene.add(resident.root);
-    mask.hide();
-    // The preview group is never registered with picking or scene mutation.
-    resident.surface.onAfterRender=(renderer)=>{
-      if(renderer.getRenderTarget())return;
-      resident.surface.onAfterRender=()=>{};
-      queueMicrotask(exactSolidPreviewV2.rendered);
-    };
-    quadFrames.invalidate();
-    return ()=>{resident.dispose();surface.dispose();wire.dispose();mask.restore();quadFrames.invalidate();};
-  },[exactSolidPreviewV2,kernelViewportV2?.view,quadFrames]);
+  useEffect(()=>mountExactGripPreview(sceneRef.current,kernelDisplayRef.current,kernelViewportV2?.view,
+    exactSolidPreviewV2,()=>quadFrames.invalidate()),[exactSolidPreviewV2,kernelViewportV2?.view,quadFrames]);
 
   useEffect(() => {
     syncModelGeometry({ CAD_DISPLAY_PILOT, cadPilotByRenderer, applyClippingToModel, exactMeshPass, denseOrbit, previewOrbit, curveDisplay, rectangleHitReceipts, selectionUpdater, standaloneScene, sunOrbitModel, cancelFaceDrag, faceMask, modelRef, rendererRef, recordsRef, curveRecordsRef, pickCurvesRef, selectedRef, selectedCurveRef, staticOrbitKey, subObjectDragRef, gumballDraggingRef, gumballSnapshotRef, archPropsMapRef, optionsRef, idleCurveSelectionStamp, idleMeshIds, appliedIdleCurveSelection, result, extraMeshes, extraCurves, hiddenMeshIds, lockedMeshIds, hiddenCurveIds, lockedCurveIds, dimmedMeshIds, displayMode, uvMappings, mappingWidgetVisible, exactOrigins, updateCurveSelection, updateMeshSelection });
@@ -1775,7 +1766,8 @@ export default function Viewport3D({
   useEffect(() => {
     syncGumballGeometry({
       g:gumballRef.current,pivot:pivotRef.current,options:optionsRef.current,aids,interactiveSession,
-      dragging:gumballDraggingRef.current,resetVersion:gumballResetVersionRef,customPivot:customGumballPivotRef,
+      dragging:gumballDraggingRef.current,resetVersion:gumballResetVersionRef,exactSubGrip:exactSubPickV2&&kernelViewportV2&&!lockedMeshIds.includes(exactSubPickV2.bodyId)&&!hiddenMeshIds.includes(exactSubPickV2.bodyId)
+        ?kernelViewportV2.view.caches.filter(c=>c.bodyId===exactSubPickV2.bodyId).map(c=>exactSubGripFrameV2(c,exactSubPickV2))[0]:undefined,customPivot:customGumballPivotRef,
       settings:gumballSettings,subObjectSelection,selectedMeshIds,lockedMeshIds,selectedCurveIds,lockedCurveIds,
       records:recordsRef.current,curves:curveRecordsRef.current,blockAxisDeg,surfaceExtrude,wallCut,
       auxiliary:()=>{
@@ -1817,8 +1809,10 @@ export default function Viewport3D({
     surfaceExtrude,
     gumballSettings.space,
     gumballSettings.angleSnap,
-    gumballSettings.resetVersion,exactBodyIdV2,kernelViewportV2?.view,onBeginExactGumballV2,
+    gumballSettings.resetVersion,exactSubPickV2,exactBodyIdV2,kernelViewportV2?.view,onBeginExactGumballV2,
   ]);
+
+  useEffect(()=>()=>{gestureOwner.current?.cancelSubGrip();},[exactSubPickV2,kernelViewportV2?.view]);
 
   /* Clear transient pick overlays when a session starts / ends. */
   useEffect(() => {

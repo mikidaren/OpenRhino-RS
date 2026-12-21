@@ -931,7 +931,7 @@ export default function App() {
     setSelectedCurveIds(ids => ids.length ? [] : ids);
   }, [clearLegacySubObjects]);
   const {exactV2, exactSurface, readV2, lineStartGate, primitiveGate, exactPicks, clearExactSelectionV2,
-    inspectExactMass, featurePicker, exactCurveEdit, viewV2, onExactMarquee, onBeginExactGumballV2,
+    inspectExactMass, featurePicker, exactCurveEdit, viewV2, onExactMarquee, onBeginExactGumballV2,onBeginExactSubGripV2,
     solidTool, solidCancelRef} = useExactWorkbenchV2({documentStore, isTauri, log, rhinoOptionsRef,
     hiddenMeshIdsRef, lockedMeshIdsRef, deletedMeshIdsRef, clearLegacySelection, blueprintFocusRef});
   const defaultKernelCommand = useRef<DefaultKernelCommand|null>(null);
@@ -5580,7 +5580,7 @@ export default function App() {
             <Suspense fallback={<div style={{ flex: 1, minHeight: 0, display: "grid", placeItems: "center", color: "var(--text-2)" }}>Loading viewport…</div>}>
             <ExactViewport3D selectionSource={exactPicks}
               kernelViewportV2={viewV2}
-              onBeginExactGumballV2={onBeginExactGumballV2} onExactMarquee={onExactMarquee} exactSolidPreviewV2={solidTool.view}
+              onBeginExactGumballV2={onBeginExactGumballV2} onBeginExactSubGripV2={onBeginExactSubGripV2} onExactMarquee={onExactMarquee} exactSolidPreviewV2={solidTool.view}
               kernelRead={kernelRead?.caches.length ? {view:kernelRead,resolve:documentStore.pickKernelDisplay.bind(documentStore),
                 picked:pick=>log("info",`${pick.kind==="face"?"Kernel face":"Kernel edge"}: ${pick.id}`)} : undefined}
               cadLineReferences={cadLineReferences.length ? cadLineReferences : undefined}

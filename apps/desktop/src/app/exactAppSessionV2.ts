@@ -557,11 +557,24 @@ export async function importExactAppSkpV2(operation:ExactAppSession,file:File,id
 export function armExactSketchPullV2(
   operation:ExactAppSession,view:ViewBinding|undefined,pick:KernelDisplayPickV2,viewCurrent:()=>boolean,
   gesture:string,report:Report,
+  grip?:{mode:"offset"|"pull"|"edge";axis:readonly [number,number,number]},
 ):SketchPullV2Lease|undefined {
-  const owner=operation.active(),expected=operation.current(),picked=resolveExactAppTargetV2(view,{pick,intent:"subObject"});
-  if(!owner||!expected||!owner.controller.canSave()||picked?.target.kind!=="face"||!viewCurrent()||
-     picked.authority.documentId!==expected.documentId||picked.authority.revision!==expected.revision)return;
-  const {bodyId,faceId}=picked.target,controller=owner.controller;
+  const owner=operation.active(),expected=operation.current();
+  const edge=grip?.mode==="edge";
+  const validPick=()=>edge ? pick.kind==="edge"&&view?.owns?.(pick)===true :
+    resolveExactAppTargetV2(view,{pick,intent:"subObject"})?.target.kind==="face";
+  if(!owner||!expected||!owner.controller.canSave()||!validPick()||!viewCurrent()||
+     pick.documentId!==expected.documentId||pick.revision!==expected.revision)return;
+  const {bodyId,id:faceId}=pick,controller=owner.controller;
+  if(grip&&(!grip.axis.every(Number.isFinite)||Math.abs(Math.hypot(...grip.axis)-1)>1e-8))return;
+  const command=(distance:number)=>{
+    if(grip?.mode==="edge"){
+      const values=grip.axis.map(n=>n*distance);
+      const prepared=view?.prepare?.("MoveEdge","Delta="+values.join(","),"m",{intent:"subObject",picks:[pick]});
+      return prepared?.kind==="ready"?prepared.command:undefined;
+    }
+    return {type:grip?.mode==="offset"?"offset_face":"push_pull",target:{body:bodyId,face:faceId},signed_distance:distance};
+  };
   let closed=false,committing=false,version=0,queue:Promise<void>=Promise.resolve(),pending:AbortController|undefined;
   let draft:{lease:ExactPreviewLeaseV2;receipt:SketchPullV2Receipt;version:number;painted:boolean}|undefined;
   let repaint:ReturnType<typeof setTimeout>|undefined;
@@ -595,8 +608,9 @@ export function armExactSketchPullV2(
           await retire();return undefined;
         }
         const signal=new AbortController();pending=signal;
-        const result=await controller.previewEdit(expected,gesture,bodyId,
-          {type:"push_pull",target:{body:bodyId,face:faceId},signed_distance:distance},signal.signal);
+        const next=command(distance);
+        if(!next){pending=undefined;await retire();return undefined;}
+        const result=await controller.previewEdit(expected,gesture,bodyId,next,signal.signal);
         if(pending===signal)pending=undefined;
         if(result.kind!=="preview"){await retire();return undefined;}
         const cache=result.projection.caches.find(c=>c.bodyId===bodyId);
@@ -623,7 +637,7 @@ export function armExactSketchPullV2(
         const result=await controller.commitPreview(expected,ready.lease);
         if(result.kind!=="published"){await retire();return false;}
         draft=undefined;closed=true;clearWatch();
-        report("result","Exact Push/Pull complete.");
+        report("result",grip?"Exact subobject edit committed.":"Exact Push/Pull complete.");
         return true;
       });
     },

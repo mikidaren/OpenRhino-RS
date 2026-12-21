@@ -80,7 +80,7 @@ function v2Setup() {
   return {t,lease,binding,render,sync,hit,discard(){live=undefined;}};
 }
 
-it("resolves adjacent chords of one authored edge but never a corner or coincident bodies",()=>{
+it("resolves adjacent chords and a shared corner, but never coincident bodies",()=>{
   const t=setup(), lease={documentId:"chain-stock",revision:4};
   const placement={origin:{x:0,y:0,z:0},x_axis:{x:1,y:0,z:0},y_axis:{x:0,y:1,z:0},normal:{x:0,y:0,z:1}};
   const face={bodyId:"beam",placement,positions:cache.positions,normals:cache.normals,
@@ -96,7 +96,7 @@ it("resolves adjacent chords of one authored edge but never a corner or coincide
   }
   try {
     expect(pick(["round","round"])?.pick).toEqual({...lease,kind:"edge",bodyId:"beam",id:"round"});
-    expect(pick(["round","end"])).toEqual({claimed:true});
+    expect(pick(["round","end"])?.pick).toMatchObject({kind:"edge",id:"end"});
     expect(pick(["round","round"],true)).toEqual({claimed:true});
   } finally {t.display.dispose();}
 });

@@ -1,4 +1,6 @@
 import * as THREE from "three";
+import {collectExactSubMarquee} from "./exactSubMarquee";
+import {frontEdgeIndex,localSelectionOverlay} from "./kernelLocalSelectionV2";
 import {marqueeRectFromState,computeMarqueeCurveSelection,type MarqueeState} from "./marqueeSelect";
 import {meshMarqueeTest} from "./marqueeMesh";
 import type {PaneRect} from "./osnap";
@@ -15,6 +17,7 @@ export type KernelViewportBinding=Readonly<{
 
 export type KernelViewportV2Binding=ReturnType<typeof bindKernelViewportV2> & Readonly<{
   picked:(pick:KernelDisplayPickV2,intent:"body"|"subObject",extend?:boolean)=>void;
+  pickedComponents?:(picks:readonly KernelDisplayPickV2[])=>void;
   blocked?:()=>void;
   curve?: Readonly<{readLease:ReadCurveLease;selected?:ExactCurvePickV2;picked:(pick:ExactCurvePickV2)=>void}>;
 }>;
@@ -59,6 +62,8 @@ export class KernelReadDisplay {
   #curvePickProofs=new WeakMap<ExactCurvePickV2,CurvePickProof>();
   #curveClipEpoch=0;
   #exactSelectionResting=new Map<Resident,{surface:THREE.Material|THREE.Material[];wire:THREE.Material|THREE.Material[]}>();
+  #localOverlays:THREE.Group[]=[];
+  #localFace=new THREE.MeshBasicMaterial({color:0xffae28,transparent:true,opacity:.47,side:THREE.DoubleSide,depthWrite:false,polygonOffset:true,polygonOffsetFactor:-2,polygonOffsetUnits:-2});
   #surface=new THREE.MeshStandardMaterial({color:0xbbc7da,roughness:0.75});
   #wire=new THREE.LineBasicMaterial({color:0x3a4658});
   #selectedSurface=new THREE.MeshStandardMaterial({color:0xffd43b,roughness:.75,emissive:0x4d3b00,emissiveIntensity:.65});
@@ -124,6 +129,7 @@ export class KernelReadDisplay {
     this.#surface.clippingPlanes=planes;
     this.#wire.clippingPlanes=planes;
     this.#selectedCurveWire.clippingPlanes=planes;
+    this.#localFace.clippingPlanes=planes;
     this.#selectedSurface.clippingPlanes=planes;
     this.#selectedWire.clippingPlanes=planes;
     this.#native?.setClipping(planes);
@@ -142,7 +148,7 @@ export class KernelReadDisplay {
 
   pickV2(binding:KernelViewportV2Binding,ray:THREE.Raycaster,camera:THREE.Camera,
          ordinary:THREE.Object3D[],allow:boolean,edgeRadius:number):PickResultV2|undefined {
-    const hit=this.#hit(ray,camera,ordinary,edgeRadius,r=>allow&&r.version===2&&!this.#native?.modelStyle(r.cache.bodyId)?.locked&&this.#frameV2===binding.view);
+    const hit=this.#hit(ray,camera,ordinary,edgeRadius,r=>allow&&r.version===2&&!this.#native?.modelStyle(r.cache.bodyId)?.locked&&this.#frameV2===binding.view,true);
     if(!hit||!("resident" in hit))return hit;
     const {resident,kind,index}=hit;
     if(resident.version!==2)return claim;
@@ -222,12 +228,30 @@ export class KernelReadDisplay {
     return this.#frameV2===view&&current?.documentId===view.documentId&&current.revision===view.revision;
   }
 
-  setExactSelectionV2(view:KernelReadProjectionV2|undefined,pick?:KernelDisplayPickV2,group?:ExactMarqueeSelectionV2) {
+  setExactSelectionV2(view:KernelReadProjectionV2|undefined,pick?:KernelDisplayPickV2,group?:ExactMarqueeSelectionV2,
+      intent:"body"|"subObject"="body",subObjects:readonly KernelDisplayPickV2[]=[]) {
+    for(const overlay of this.#localOverlays){
+      overlay.removeFromParent();
+      for(const child of overlay.children)(child as THREE.Mesh).geometry.dispose();
+    }
+    this.#localOverlays=[];
     for (const [resident,resting] of this.#exactSelectionResting) {
       resident.surface.material=resting.surface; resident.wire.material=resting.wire;
     }
     this.#exactSelectionResting.clear();
     if (!view || this.#frameV2!==view) return;
+    if(intent==="subObject"){
+      const seen=new Set<string>();
+      for(const selection of [pick,...subObjects]){
+        if(!selection||selection.documentId!==view.documentId||selection.revision!==view.revision)continue;
+        const resident=this.#bodyById.get(selection.bodyId),key=JSON.stringify([selection.bodyId,selection.kind,selection.id]);
+        if(!resident||!objectVisible(resident.surface)||this.#native?.modelStyle(selection.bodyId)?.locked||seen.has(key))continue;
+        seen.add(key);
+        const overlay=localSelectionOverlay(resident.cache,selection,this.#localFace,this.#selectedWire);
+        if(overlay){resident.surface.parent!.add(overlay);this.#localOverlays.push(overlay);}
+      }
+    }
+    if(intent!=="body")return;
     for(const selection of [pick,...(group?.bodies??[])]) {
       if (!selection || selection.documentId!==view.documentId || selection.revision!==view.revision) continue;
       const resident=this.#bodyById.get(selection.bodyId);
@@ -235,6 +259,11 @@ export class KernelReadDisplay {
       this.#exactSelectionResting.set(resident,{surface:resident.surface.material,wire:resident.wire.material});
       resident.surface.material=this.#selectedSurface; resident.wire.material=this.#selectedWire;
     }
+  }
+
+  computeExactSubMarquee(binding:KernelViewportV2Binding,area:MarqueeState,camera:THREE.Camera,pane:PaneRect,allow:(id:string)=>boolean){
+    if(this.#frameV2!==binding.view||binding.view.documentGraph?.status==="unavailable"||this.#wire.clippingPlanes?.length)return [];
+    return collectExactSubMarquee(binding,this.#bodyById.values(),area,camera,pane,id=>allow(id)&&!this.#native?.modelStyle(id)?.locked,objectVisible);
   }
 
   isExactVisibleV2(view:KernelReadProjectionV2,id:string) {
@@ -325,11 +354,34 @@ export class KernelReadDisplay {
   }
 
   #hit(ray:THREE.Raycaster,camera:THREE.Camera,ordinary:THREE.Object3D[],
-       edgeRadius:number,allow:(resident:Resident)=>boolean) {
+       edgeRadius:number,allow:(resident:Resident)=>boolean,exactEdgeHalo=false) {
     if(!this.#residents.length)return;
     const residents=this.#residents,owned=residents.map(r=>r.surface).filter(objectVisible);
     const hit=ray.intersectObjects(owned,false).find(h=>withinClip(camera,h.point));
-    if(!hit)return;
+    if(!hit){
+      if(!exactEdgeHalo||!Number.isFinite(edgeRadius)||edgeRadius<=0||this.#surface.clippingPlanes?.length)return;
+      const nearby=this.#bodyById.values(),outside=[...ordinary,...(this.#native?.occluders??[])].filter(objectVisible);
+      const cursorCover=ray.intersectObjects(outside,false).find(h=>withinClip(camera,h.point));
+      const blockers=[...owned,...outside],prior=ray.params.Line.threshold;
+      const candidates:{resident:Extract<Resident,{version:2}>;kind:"edge";index:number;hit:THREE.Intersection}[]=[];
+      ray.params.Line.threshold=edgeRadius;
+      try {
+        for(const resident of nearby){
+          if(!allow(resident)||!objectVisible(resident.surface)||!objectVisible(resident.wire))continue;
+          const edges=ray.intersectObject(resident.wire,false).filter(h=>h.index!==undefined&&withinClip(camera,h.point)&&
+            (!cursorCover||cursorCover.distance>h.distance+1e-6));
+          const index=frontEdgeIndex(resident.cache,resident.wire,edges,ray,camera,blockers,resident.surface);
+          if(index===null)return claim;
+          if(index===undefined)continue;
+          const edge=edges.find(h=>Math.floor(h.index!/2)===index)!;
+          candidates.push({resident,kind:"edge",index,hit:edge});
+        }
+      } finally {ray.params.Line.threshold=prior;}
+      candidates.sort((a,b)=>ray.ray.distanceSqToPoint(a.hit.point)-ray.ray.distanceSqToPoint(b.hit.point)||a.hit.distance-b.hit.distance);
+      const [first,second]=candidates;
+      if(first&&second&&first.hit.point.distanceToSquared(second.hit.point)<1e-12)return claim;
+      return first;
+    }
     const epsilon=Math.max(1e-6,hit.distance*1e-7);
     const obstruction=ray.intersectObjects([...ordinary,...(this.#native?.occluders??[])].filter(objectVisible),false)
       .find(h=>withinClip(camera,h.point)&&h.distance<=hit.distance+epsilon);
@@ -347,15 +399,15 @@ export class KernelReadDisplay {
       const edges=edgeRadius>0?ray.intersectObject(item.wire,false).filter(h=>
         h.index!==undefined&&withinClip(camera,h.point)&&h.point.distanceTo(hit.point)<=edgeRadius*1.75):[];
       if(edges.length) {
-        index=Math.floor(edges[0]!.index!/2); // non-indexed THREE.LineSegments vertex offset
-        if(edges.length>1) {
-          // The front resident owns every segment in this raycast. Adjacent
-          // tessellation chords can describe one authored V2 edge; never
-          // promote a missing ID, another edge, or a coincident body to a pick.
-          const id=item.cache.edgeSegmentIds[index];
-          if(item.version!==2 || !id || edges.some(h=>item.cache.edgeSegmentIds[Math.floor(h.index!/2)]!==id))return claim;
+        if(item.version===2){
+          const best=frontEdgeIndex(item.cache,item.wire,edges,ray,camera,
+            [...owned,...ordinary,...(this.#native?.occluders??[])].filter(objectVisible),item.surface);
+          if(best===null)return claim; // distinct authored edges geometrically overlap
+          if(best!==undefined){kind="edge";index=best;} // otherwise the visible face wins
+        } else {
+          if(edges.length>1)return claim;
+          kind="edge";index=Math.floor(edges[0]!.index!/2);
         }
-        kind="edge";
       }
     } finally {
       ray.params.Line.threshold=rayEdgeThreshold;
@@ -386,6 +438,6 @@ export class KernelReadDisplay {
     this.sync(undefined);
     this.group.removeFromParent();
     this.#surface.dispose();this.#wire.dispose();this.#selectedCurveWire.dispose();
-    this.#selectedSurface.dispose();this.#selectedWire.dispose();
+    this.#selectedSurface.dispose();this.#selectedWire.dispose();this.#localFace.dispose();
   }
 }

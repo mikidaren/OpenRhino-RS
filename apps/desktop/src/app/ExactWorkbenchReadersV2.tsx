@@ -20,7 +20,8 @@ export function ExactViewport3D({selectionSource,kernelViewportV2,...props}: Omi
     ? {...kernelViewportV2,curve:{...kernelViewportV2.curve,selected:selectedCurve}} : kernelViewportV2,
     [kernelViewportV2,selectedCurve]);
   return <Viewport3D {...props} kernelViewportV2={displayBinding} exactSelectionV2={current?.body?.pick}
-    exactBodyIdV2={current?.body?.intent==="body"?current.body.pick.bodyId:undefined} exactMarqueeSelectionV2={current?.group}/>;
+    exactSelectionIntentV2={current?.subObjects?.length?"subObject":current?.body?.intent} exactSubObjectsV2={current?.subObjects}
+    exactSubPickV2={current?.body?.intent==="subObject"?current.body.pick:undefined} exactBodyIdV2={current?.body?.intent==="body"?current.body.pick.bodyId:undefined} exactMarqueeSelectionV2={current?.group}/>;
 }
 
 export function ExactArchInspector({selectionSource,readView,...props}: Omit<ArchInspectorProps,"exactV2Selection"> &

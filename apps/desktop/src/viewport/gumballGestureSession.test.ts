@@ -62,7 +62,7 @@ function mountHandle(t: ReturnType<typeof scene>) {
   const {gumball, pivot} = mountViewportGumball({
     scene: sceneRoot, owner, domElement: canvas as unknown as HTMLElement,
     toNdc: (x, y) => new THREE.Vector2(x/400, -y/300),
-    getCamera: () => camera, isCopy: () => t.host.gumballCopyRef.current,
+    getCamera: () => camera, exactSubGripActive:()=>!!t.host.exactUi.current.exactSubPickV2, isCopy: () => t.host.gumballCopyRef.current,
     centerDragging: () => !!t.host.gumballCenterDragRef.current, resetCenter: s.resetCustomGumballPivot,
     onDragStart: s.startGumballDrag, onPreview: s.applyGumballPreview,
     onCommit: s.commitRhinoGumballDrag, onCancel: s.cancelHandleDrag, onClick: s.openGumballNumericInput,
@@ -77,7 +77,7 @@ function mountHandle(t: ReturnType<typeof scene>) {
     target.dispatchEvent(Object.assign(new Event(event, {cancelable:true}),
       {pointerId: 1, pointerType: "mouse", button: 0, clientX: x, clientY: 0, ctrlKey:false, altKey:false}));
   };
-  return { gumball, owner, pointer, pivot };
+  return { gumball, owner, pointer, pivot, camera };
 }
 
 it("clicks the X arrow, keeps invalid input open, then commits only the new value once before blur", () => {
@@ -213,4 +213,36 @@ it("settles the last face sample before a pointer release faster than the previe
   t.session.commitRhinoGumballDrag({handle, distance:2, axisWorld:handle.axisLocal, copy:false});
   expect(sequence).toEqual(["preview:2", "clear", "commit:2"]);
   expect(t.host.previewFrame.current).toBeNull();
+});
+
+it("drags a minted edge with the real pointer hit handle; no body write before final preview renders, and Escape discards a second drag",async()=>{
+  const t=scene(),lease={documentId:"doc",revision:1};
+  t.host.exactBinding.current={view:{...lease,unavailable:[],caches:[],undoDepth:1,redoDepth:0}};
+  const pick={...lease,kind:"edge" as const,id:"rim",bodyId:"box"};
+  const data={bodyId:"box",placement:{origin:{x:0,y:0,z:0},x_axis:{x:1,y:0,z:0},y_axis:{x:0,y:1,z:0},normal:{x:0,y:0,z:1}},positions:[],normals:[],indices:[],edges:[],triangleFaceIds:[],edgeSegmentIds:[]};
+  const confirm=vi.fn(async()=>true),cancel=vi.fn(),preview=vi.fn(async(d:number|null)=>d?{distance:d,cache:data}:undefined);
+  const arm=vi.fn(()=>({closed:false,preview,markRendered:()=>true,confirm,cancel}));
+  let overlay:import("./exactSubGripDragV2").GripOverlayV2|undefined;
+  t.host.paintGrip=v=>{overlay=v;};
+  t.host.exactUi.current={exactSubPickV2:pick,onBeginExactSubGripV2:arm,hiddenMeshIds:[]};
+  const {gumball,pointer,camera}=mountHandle(t);
+  try {
+    pointer("pointerdown",60);pointer("pointermove",100);
+    await vi.waitFor(()=>expect(overlay).toBeDefined());
+    expect(arm).toHaveBeenCalledWith(pick,[1,0,0]);
+    expect(preview.mock.calls[0][0]).toBeCloseTo(1);
+    const prior=overlay!;prior.rendered();expect(confirm).not.toHaveBeenCalled();
+    pointer("pointermove",140);pointer("pointerup",140);
+    prior.rendered();expect(confirm).not.toHaveBeenCalled();
+    await vi.waitFor(()=>expect(overlay).not.toBe(prior));
+    overlay!.rendered();
+    await vi.waitFor(()=>expect(confirm).toHaveBeenCalledTimes(1));
+    expect(confirm).toHaveBeenCalledWith(expect.objectContaining({distance:expect.closeTo(2,9)}));
+    expect(t.commit).not.toHaveBeenCalled();
+    t.host.pivotRef.current!.position.set(0,0,0);gumball.update(camera);
+    pointer("pointerdown",60);pointer("pointermove",100);
+    expect(arm).toHaveBeenCalledTimes(2);
+    t.session.cancelHandleDrag();pointer("pointerup",100);
+    expect(confirm).toHaveBeenCalledTimes(1);expect(t.commit).not.toHaveBeenCalled();
+  }finally{gumball.dispose();}
 });
