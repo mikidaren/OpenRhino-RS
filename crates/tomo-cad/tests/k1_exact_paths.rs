@@ -1,5 +1,5 @@
 use tomo_cad::{
-    exact_curves::{read_exact_dxf_document, ExactDxfDocumentError, ExactDxfUnitPolicy},
+    exact_curves::{ExactDxfDocumentError, ExactDxfUnitPolicy, read_exact_dxf_document},
     exact_dxf_profile::{inspect_exact_dxf_geometry, read_exact_dxf_geometry},
 };
 use tomo_geom::Vec3;
@@ -7,7 +7,9 @@ use tomo_nurbs::brep::v2::Curve3D;
 
 const HATCH: &str = include_str!("fixtures/k1/exact-hatch-edges.dxf");
 fn drawing(ent: &str) -> String {
-    format!("0\nSECTION\n2\nHEADER\n9\n$INSUNITS\n70\n6\n0\nENDSEC\n0\nSECTION\n2\nENTITIES\n{ent}0\nENDSEC\n0\nEOF\n")
+    format!(
+        "0\nSECTION\n2\nHEADER\n9\n$INSUNITS\n70\n6\n0\nENDSEC\n0\nSECTION\n2\nENTITIES\n{ent}0\nENDSEC\n0\nEOF\n"
+    )
 }
 fn lw(flags: u8, data: &[(f64, f64, f64)], extra: &str) -> String {
     let mut s = format!("0\nLWPOLYLINE\n90\n{}\n70\n{flags}\n{extra}", data.len());
@@ -147,18 +149,41 @@ fn ezdxf_authored_hatch_preserves_analytic_edges_and_three_distinct_rings() {
     assert_eq!((*radius_x, *radius_y), (2., 1.));
     assert_eq!(frame.normal, -Vec3::unit_z());
 }
+fn fixture_line_endings(source: &str) -> [String; 2] {
+    let lf = source.replace("\r\n", "\n");
+    let crlf = lf.replace('\n', "\r\n");
+    [lf, crlf]
+}
+
+fn mutate_fixture(source: &str, old: &str, new: &str) -> String {
+    let eol = if source.contains("\r\n") {
+        "\r\n"
+    } else {
+        "\n"
+    };
+    let changed = source.replacen(&old.replace('\n', eol), &new.replace('\n', eol), 1);
+    assert_ne!(changed, source, "fixture mutation did not apply: {old:?}");
+    changed
+}
+
 #[test]
 fn corrupt_hatch_loop_refuses_whole_source_not_partial_outer_contour() {
-    for ds in [
-        HATCH.replacen("73\n1\n93\n4", "73\n0\n93\n4", 1),
-        HATCH.replacen("11\n4.0\n21\n2.0", "11\n4.1\n21\n2.0", 1),
-        HATCH.replacen("91\n3", "91\n2", 1),
-        HATCH.replacen("95\n6", "95\n999999999", 1),
-    ] {
-        assert!(read_exact_dxf_document(&ds, ExactDxfUnitPolicy::RequireInsunits).is_err());
-        let r =
-            inspect_exact_dxf_geometry(ds.as_bytes(), ExactDxfUnitPolicy::RequireInsunits).unwrap();
-        assert!(!r.complete && r.curves.is_empty() && r.source_records[0].reason.is_some());
+    for fixture in fixture_line_endings(HATCH) {
+        for (old, new) in [
+            ("73\n1\n93\n4", "73\n0\n93\n4"),
+            ("11\n4.0\n21\n2.0", "11\n4.1\n21\n2.0"),
+            ("91\n3", "91\n2"),
+            ("95\n6", "95\n999999999"),
+        ] {
+            let damaged = mutate_fixture(&fixture, old, new);
+            assert!(
+                read_exact_dxf_document(&damaged, ExactDxfUnitPolicy::RequireInsunits).is_err()
+            );
+            let r =
+                inspect_exact_dxf_geometry(damaged.as_bytes(), ExactDxfUnitPolicy::RequireInsunits)
+                    .unwrap();
+            assert!(!r.complete && r.curves.is_empty() && r.source_records[0].reason.is_some());
+        }
     }
 }
 
@@ -167,7 +192,10 @@ fn hatch_clockwise_partial_ellipse_polar_degrees_are_not_ellipse_parameters() {
     // CW from geometric +45 degrees to -45 degrees on rx=2, ry=1;
     // HATCH stores angles relative to reflected Y (315 through 405).
     let x = 2.0 / 5f64.sqrt();
-    let d=drawing(&format!("0\nHATCH\n8\n0\n91\n1\n92\n1\n93\n2\n72\n3\n10\n0\n20\n0\n11\n2\n21\n0\n40\n0.5\n50\n315\n51\n45\n73\n0\n72\n1\n10\n{x}\n20\n-{}\n11\n{x}\n21\n{x}\n97\n0\n",x));
+    let d = drawing(&format!(
+        "0\nHATCH\n8\n0\n91\n1\n92\n1\n93\n2\n72\n3\n10\n0\n20\n0\n11\n2\n21\n0\n40\n0.5\n50\n315\n51\n45\n73\n0\n72\n1\n10\n{x}\n20\n-{}\n11\n{x}\n21\n{x}\n97\n0\n",
+        x
+    ));
     let r = read_exact_dxf_document(&d, ExactDxfUnitPolicy::RequireInsunits).unwrap();
     assert_eq!(r.curves.len(), 2);
     let c = &r.curves[0].geometry;
@@ -193,7 +221,9 @@ fn hatch_clockwise_partial_ellipse_polar_degrees_are_not_ellipse_parameters() {
 
 #[test]
 fn exact_hatch_linear_boundary_does_not_weld_even_a_tiny_authored_gap() {
-    let d=drawing("0\nHATCH\n91\n1\n92\n1\n93\n3\n72\n1\n10\n0\n20\n0\n11\n3\n21\n0\n72\n1\n10\n3.00000000001\n20\n0\n11\n0\n21\n2\n72\n1\n10\n0\n20\n2\n11\n0\n21\n0\n97\n0\n");
+    let d = drawing(
+        "0\nHATCH\n91\n1\n92\n1\n93\n3\n72\n1\n10\n0\n20\n0\n11\n3\n21\n0\n72\n1\n10\n3.00000000001\n20\n0\n11\n0\n21\n2\n72\n1\n10\n0\n20\n2\n11\n0\n21\n0\n97\n0\n",
+    );
     let Err(ExactDxfDocumentError::Entity {
         ordinal: 1, source, ..
     }) = read_exact_dxf_document(&d, ExactDxfUnitPolicy::RequireInsunits)
@@ -229,22 +259,29 @@ fn authored_periodic_rational_spline_retains_its_true_domain_and_seam() {
 }
 #[test]
 fn corruption_in_periodic_weighted_tail_or_knots_is_not_a_closed_curve() {
-    for s in [
-        PERIODIC.replacen("41\n2.0\n10", "41\n3.0\n10", 1),
-        PERIODIC.replacen("40\n7.0", "40\n7.25", 1),
-        PERIODIC.replace("30\n0.0\n0\nENDSEC", "30\n0.1\n0\nENDSEC"),
-    ] {
-        assert_ne!(s, PERIODIC);
-        assert!(read_exact_dxf_document(&s, ExactDxfUnitPolicy::RequireInsunits).is_err());
+    for fixture in fixture_line_endings(PERIODIC) {
+        for (old, new) in [
+            ("41\n2.0\n10", "41\n3.0\n10"),
+            ("40\n7.0", "40\n7.25"),
+            ("30\n0.0\n0\nENDSEC", "30\n0.1\n0\nENDSEC"),
+        ] {
+            let damaged = mutate_fixture(&fixture, old, new);
+            assert!(
+                read_exact_dxf_document(&damaged, ExactDxfUnitPolicy::RequireInsunits).is_err()
+            );
+        }
     }
 }
+
 #[test]
 fn rational_hatch_spline_defaults_only_an_omitted_per_pole_weight_to_one() {
-    let without_one = HATCH.replacen("20\n4.0\n42\n1.0\n10\n1.0", "20\n4.0\n10\n1.0", 1);
-    assert_ne!(without_one, HATCH);
-    let base = read_exact_dxf_document(HATCH, ExactDxfUnitPolicy::RequireInsunits).unwrap();
-    let got = read_exact_dxf_document(&without_one, ExactDxfUnitPolicy::RequireInsunits).unwrap();
-    assert_eq!(base.curves[7].geometry, got.curves[7].geometry);
+    for fixture in fixture_line_endings(HATCH) {
+        let without_one = mutate_fixture(&fixture, "20\n4.0\n42\n1.0\n10\n1.0", "20\n4.0\n10\n1.0");
+        let base = read_exact_dxf_document(&fixture, ExactDxfUnitPolicy::RequireInsunits).unwrap();
+        let got =
+            read_exact_dxf_document(&without_one, ExactDxfUnitPolicy::RequireInsunits).unwrap();
+        assert_eq!(base.curves[7].geometry, got.curves[7].geometry);
+    }
 }
 
 #[test]
@@ -273,6 +310,8 @@ fn raw_exact_paths_never_promote_extension_data_to_an_authored_vertex() {
 }
 #[test]
 fn folded_back_linear_hatch_is_not_a_valid_ring() {
-    let d=drawing("0\nHATCH\n91\n1\n92\n3\n72\n0\n73\n1\n93\n3\n10\n100000000\n20\n1\n10\n100000001\n20\n1\n10\n100000002\n20\n1\n97\n0\n");
+    let d = drawing(
+        "0\nHATCH\n91\n1\n92\n3\n72\n0\n73\n1\n93\n3\n10\n100000000\n20\n1\n10\n100000001\n20\n1\n10\n100000002\n20\n1\n97\n0\n",
+    );
     assert!(read_exact_dxf_document(&d, ExactDxfUnitPolicy::RequireInsunits).is_err());
 }
