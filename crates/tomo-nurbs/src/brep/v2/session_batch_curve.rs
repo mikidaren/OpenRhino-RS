@@ -1,0 +1,804 @@
+//! Certified world-coordinate operations on standalone exact curves. No
+//! sampled points, approximate basis normalization, or ellipse substitution.
+use super::super::projection::Dyadic;
+use super::session_batch_types::{BatchAlignAnchorV2, BatchTransformV2};
+use super::*;
+use crate::brep::v2::command::KernelTransformAxisV2;
+use tomo_geom::Plane;
+
+fn refusal(reason: &str) -> KernelSessionErrorV2 {
+    BrepV2Error::UnsupportedGeometry {
+        operation: "exact batch curve transform",
+        reason: reason.into(),
+    }
+    .into()
+}
+fn xyz(p: Vec3) -> [f64; 3] {
+    [p.x, p.y, p.z]
+}
+fn vec(p: [f64; 3]) -> Vec3 {
+    Vec3::new(p[0], p[1], p[2])
+}
+fn finite(p: Vec3) -> bool {
+    xyz(p).into_iter().all(f64::is_finite)
+}
+fn axis_index(a: KernelTransformAxisV2) -> usize {
+    match a {
+        KernelTransformAxisV2::X => 0,
+        KernelTransformAxisV2::Y => 1,
+        KernelTransformAxisV2::Z => 2,
+    }
+}
+fn cardinal(p: Vec3) -> Result<(usize, f64)> {
+    let a = xyz(p);
+    if !finite(p) || a.iter().filter(|x| **x != 0.).count() != 1 {
+        return Err(refusal("requires a finite nonzero cardinal direction"));
+    }
+    let i = a.iter().position(|x| *x != 0.).unwrap();
+    Ok((i, a[i].signum()))
+}
+fn unit(i: usize, sign: f64) -> Vec3 {
+    let mut a = [0.; 3];
+    a[i] = sign;
+    vec(a)
+}
+fn unit_from(p: Vec3) -> Result<Vec3> {
+    let (i, s) = cardinal(p)?;
+    Ok(unit(i, s))
+}
+fn unit_axis(p: Vec3) -> Result<usize> {
+    let (i, _) = cardinal(p)?;
+    if xyz(p)[i].abs() != 1. {
+        return Err(refusal("requires a unit cardinal support axis"));
+    }
+    Ok(i)
+}
+fn exact_sub(a: Vec3, b: Vec3) -> Result<Vec3> {
+    let mut q = [0.; 3];
+    for (i, (a, b)) in xyz(a).into_iter().zip(xyz(b)).enumerate() {
+        q[i] = Dyadic::from_f64(a)?.sub(Dyadic::from_f64(b)?)?.to_f64()?;
+    }
+    Ok(vec(q))
+}
+
+/// A signed coordinate permutation and positive world diagonal scale,
+/// expressed between two explicit anchors rather than rounded translation.
+#[derive(Clone, Copy)]
+struct Affine {
+    from: Vec3,
+    to: Vec3,
+    perm: [usize; 3],
+    sign: [f64; 3],
+    scale: [f64; 3],
+}
+impl Affine {
+    fn identity(from: Vec3, to: Vec3) -> Result<Self> {
+        if !finite(from) || !finite(to) {
+            return Err(refusal("nonfinite transform anchor"));
+        }
+        Ok(Self {
+            from,
+            to,
+            perm: [0, 1, 2],
+            sign: [1.; 3],
+            scale: [1.; 3],
+        })
+    }
+    fn point(self, p: Vec3) -> Result<Vec3> {
+        let (p, a, b) = (xyz(p), xyz(self.from), xyz(self.to));
+        let mut out = [0.; 3];
+        for j in 0..3 {
+            let k = self.perm[j];
+            let d = Dyadic::from_f64(p[k])?.sub(Dyadic::from_f64(a[k])?)?;
+            out[j] = Dyadic::from_f64(b[j])?
+                .add(
+                    d.mul(Dyadic::from_f64(self.sign[j])?)?
+                        .mul(Dyadic::from_f64(self.scale[j])?)?,
+                )?
+                .to_f64()?;
+        }
+        Ok(vec(out))
+    }
+    /// Unit direction through rigid signed permutation only.
+    fn direction(self, p: Vec3) -> Vec3 {
+        let p = xyz(p);
+        vec(std::array::from_fn(|j| p[self.perm[j]] * self.sign[j]))
+    }
+    fn determinant_sign(self) -> f64 {
+        let p = self.perm;
+        let inversions =
+            usize::from(p[0] > p[1]) + usize::from(p[0] > p[2]) + usize::from(p[1] > p[2]);
+        (if inversions % 2 == 0 { 1. } else { -1. }) * self.sign.into_iter().product::<f64>()
+    }
+    fn from_columns(from: Vec3, to: Vec3, cols: [Vec3; 3]) -> Result<Self> {
+        let mut a = Self::identity(from, to)?;
+        let mut seen = [false; 3];
+        for (i, col) in cols.into_iter().enumerate() {
+            let j = unit_axis(col)?;
+            if seen[j] {
+                return Err(refusal("basis is not a signed permutation"));
+            }
+            seen[j] = true;
+            a.perm[j] = i;
+            a.sign[j] = xyz(col)[j];
+        }
+        Ok(a)
+    }
+    fn rotate(pivot: Vec3, axis: Vec3, turns: i32) -> Result<Self> {
+        let (i, s) = cardinal(axis)?;
+        let q = |mut v: Vec3| {
+            for _ in 0..(turns.rem_euclid(4) * (s as i32)).rem_euclid(4) {
+                v = match i {
+                    0 => Vec3::new(v.x, -v.z, v.y),
+                    1 => Vec3::new(v.z, v.y, -v.x),
+                    _ => Vec3::new(-v.y, v.x, v.z),
+                };
+            }
+            v
+        };
+        Self::from_columns(
+            pivot,
+            pivot,
+            [q(Vec3::unit_x()), q(Vec3::unit_y()), q(Vec3::unit_z())],
+        )
+    }
+    fn scale(pivot: Vec3, factors: Vec3) -> Result<Self> {
+        let mut a = Self::identity(pivot, pivot)?;
+        a.scale = xyz(factors);
+        if !a.scale.iter().all(|v| v.is_finite() && *v > 0.) {
+            return Err(refusal("scale requires positive finite factors"));
+        }
+        Ok(a)
+    }
+    fn mirror(axis: KernelTransformAxisV2, coordinate: f64) -> Result<Self> {
+        let i = axis_index(axis);
+        let p = unit(i, coordinate);
+        let mut a = Self::identity(p, p)?;
+        a.sign[i] = -1.;
+        Ok(a)
+    }
+    fn orient(a: Plane, b: Plane) -> Result<Self> {
+        // Signed cardinal bases guarantee just one nonzero component per
+        // row of the source-to-target orientation.
+        let map = |v: Vec3| {
+            b.x_axis * v.dot(a.x_axis) + b.y_axis * v.dot(a.y_axis) + b.normal * v.dot(a.normal)
+        };
+        Self::from_columns(
+            a.origin,
+            b.origin,
+            [
+                map(Vec3::unit_x()),
+                map(Vec3::unit_y()),
+                map(Vec3::unit_z()),
+            ],
+        )
+    }
+    fn circle(self, frame: Plane, radius: f64) -> Result<(Plane, f64)> {
+        let f = if self.scale[0] == self.scale[1] && self.scale[1] == self.scale[2] {
+            self.scale[0]
+        } else {
+            // For unequal world scale only a canonical cardinal chart can
+            // prove identical scale on its tangent axes. No ellipse route.
+            let x = unit_axis(self.direction(frame.x_axis))?;
+            let y = unit_axis(self.direction(frame.y_axis))?;
+            let _ = unit_axis(self.direction(frame.normal))?;
+            if self.scale[x] != self.scale[y] {
+                return Err(refusal(
+                    "unequal in-plane scaling would require a standalone ellipse",
+                ));
+            }
+            self.scale[x]
+        };
+        let out = Plane {
+            origin: self.point(frame.origin)?,
+            x_axis: self.direction(frame.x_axis),
+            y_axis: self.direction(frame.y_axis),
+            // An improper map flips the normal of the oriented parametric
+            // frame. Keeping x/y mapped keeps every authored arc angle and
+            // sweep exactly on the reflected geometric support.
+            normal: self.direction(frame.normal) * self.determinant_sign(),
+        };
+        let r = Dyadic::from_f64(radius)?
+            .mul(Dyadic::from_f64(f)?)?
+            .to_f64()?;
+        Ok((out, r))
+    }
+    fn curve(self, curve: &Curve3D) -> Result<Curve3D> {
+        Ok(match curve {
+            Curve3D::Line { start, end } => Curve3D::Line {
+                start: self.point(*start)?,
+                end: self.point(*end)?,
+            },
+            Curve3D::NurbsCurve { curve } => {
+                let mut c = curve.clone();
+                for p in &mut c.control_points {
+                    p.pos = self.point(p.pos)?;
+                }
+                Curve3D::NurbsCurve { curve: c }
+            }
+            Curve3D::Circle { frame, radius } => {
+                let (frame, radius) = self.circle(*frame, *radius)?;
+                Curve3D::Circle { frame, radius }
+            }
+            Curve3D::Arc {
+                frame,
+                radius,
+                angles,
+            } => {
+                let (frame, radius) = self.circle(*frame, *radius)?;
+                Curve3D::Arc {
+                    frame,
+                    radius,
+                    angles: *angles,
+                }
+            }
+            _ => return Err(refusal("unsupported standalone curve kind")),
+        })
+    }
+}
+
+fn frame2(p: [Vec3; 2], normal: Vec3) -> Result<Plane> {
+    unit_axis(normal)?;
+    let x = unit_from(exact_sub(p[1], p[0])?)?;
+    if x.dot(normal) != 0. {
+        return Err(refusal("reference axis must lie in construction plane"));
+    }
+    Ok(Plane {
+        origin: p[0],
+        x_axis: x,
+        y_axis: normal.cross(x),
+        normal,
+    })
+}
+fn frame3(p: [Vec3; 3]) -> Result<Plane> {
+    let x = unit_from(exact_sub(p[1], p[0])?)?;
+    let t = exact_sub(p[2], p[0])?;
+    let y = unit_from(exact_sub(t, x * t.dot(x))?)?;
+    Ok(Plane {
+        origin: p[0],
+        x_axis: x,
+        y_axis: y,
+        normal: x.cross(y),
+    })
+}
+
+fn exact_mid(a: f64, b: f64) -> Result<f64> {
+    Ok(Dyadic::from_f64(a)?
+        .add(Dyadic::from_f64(b)?)?
+        .mul(Dyadic::from_f64(0.5)?)?
+        .to_f64()?)
+}
+fn align_value(curve: &Curve3D, i: usize, anchor: BatchAlignAnchorV2) -> Result<f64> {
+    let (lo, hi) = match curve {
+        Curve3D::Line { start, end } => {
+            let (a, b) = (xyz(*start)[i], xyz(*end)[i]);
+            (a.min(b), a.max(b))
+        }
+        Curve3D::Circle { frame, radius } => {
+            let c = xyz(frame.origin)[i];
+            // The center of a complete circle's projected extrema is
+            // always its origin. Other anchors require certified support.
+            if anchor == BatchAlignAnchorV2::Center {
+                return Ok(c);
+            }
+            let x = unit_axis(frame.x_axis)?;
+            let y = unit_axis(frame.y_axis)?;
+            unit_axis(frame.normal)?;
+            let r = if i == x || i == y { *radius } else { 0. };
+            (
+                Dyadic::from_f64(c)?.sub(Dyadic::from_f64(r)?)?.to_f64()?,
+                Dyadic::from_f64(c)?.add(Dyadic::from_f64(r)?)?.to_f64()?,
+            )
+        }
+        _ => {
+            return Err(refusal(
+                "Align requires certified actual curve bounds (line or cardinal full circle)",
+            ))
+        }
+    };
+    Ok(match anchor {
+        BatchAlignAnchorV2::Min => lo,
+        BatchAlignAnchorV2::Max => hi,
+        BatchAlignAnchorV2::Center => exact_mid(lo, hi)?,
+    })
+}
+fn set_pt(curve: &Curve3D, axes: [bool; 3], world: Vec3) -> Result<Curve3D> {
+    if !axes.into_iter().any(|a| a) || !finite(world) {
+        return Err(refusal("SetPt requires selected axes and finite point"));
+    }
+    let goal = xyz(world);
+    let project = |p: Vec3| {
+        let p = xyz(p);
+        vec(std::array::from_fn(
+            |i| if axes[i] { goal[i] } else { p[i] },
+        ))
+    };
+    Ok(match curve {
+        Curve3D::Line { start, end } => Curve3D::Line {
+            start: project(*start),
+            end: project(*end),
+        },
+        Curve3D::NurbsCurve { curve } => {
+            let mut c = curve.clone();
+            for p in &mut c.control_points {
+                p.pos = project(p.pos);
+            }
+            Curve3D::NurbsCurve { curve: c }
+        }
+        Curve3D::Circle { frame, radius } => {
+            let i = unit_axis(frame.normal)?;
+            if xyz(frame.x_axis)[i] != 0.
+                || xyz(frame.y_axis)[i] != 0.
+                || axes.iter().enumerate().any(|(j, a)| *a && j != i)
+            {
+                return Err(refusal(
+                    "SetPt cannot flatten analytic circle tangent geometry",
+                ));
+            }
+            let mut f = *frame;
+            f.origin = project(f.origin);
+            Curve3D::Circle {
+                frame: f,
+                radius: *radius,
+            }
+        }
+        Curve3D::Arc {
+            frame,
+            radius,
+            angles,
+        } => {
+            let i = unit_axis(frame.normal)?;
+            if xyz(frame.x_axis)[i] != 0.
+                || xyz(frame.y_axis)[i] != 0.
+                || axes.iter().enumerate().any(|(j, a)| *a && j != i)
+            {
+                return Err(refusal(
+                    "SetPt cannot flatten analytic arc tangent geometry",
+                ));
+            }
+            let mut f = *frame;
+            f.origin = project(f.origin);
+            Curve3D::Arc {
+                frame: f,
+                radius: *radius,
+                angles: *angles,
+            }
+        }
+        _ => return Err(refusal("unsupported standalone curve kind")),
+    })
+}
+
+/// Transform authoritative native support; validated result retains source
+/// parameterization. Caller stages all selected entities before committing.
+pub(super) fn transform_batch_curve(curve: &Curve3D, op: &BatchTransformV2) -> Result<Curve3D> {
+    checked_import_curve(curve)?;
+    use BatchTransformV2::*;
+    let out = match op {
+        Move { world_displacement } => {
+            Affine::identity(Vec3::zero(), *world_displacement)?.curve(curve)?
+        }
+        Rotate {
+            world_pivot,
+            world_axis,
+            quarter_turns,
+        } => Affine::rotate(*world_pivot, *world_axis, *quarter_turns)?.curve(curve)?,
+        Scale {
+            world_pivot,
+            factors,
+        } => Affine::scale(*world_pivot, *factors)?.curve(curve)?,
+        ScaleReference {
+            world_pivot,
+            axes,
+            reference_length,
+            target_length,
+        } => {
+            if !axes.iter().any(|v| *v) {
+                return Err(refusal("reference scale needs selected axes"));
+            }
+            let f =
+                transform::orient_exact::reference_scale_factor(*reference_length, *target_length)?;
+            Affine::scale(*world_pivot, vec(axes.map(|v| if v { f } else { 1. })))?.curve(curve)?
+        }
+        Mirror {
+            world_axis,
+            world_coordinate,
+        } => Affine::mirror(*world_axis, *world_coordinate)?.curve(curve)?,
+        Orient2Pt {
+            source,
+            target,
+            normal,
+        } => Affine::orient(frame2(*source, *normal)?, frame2(*target, *normal)?)?.curve(curve)?,
+        Orient3Pt { source, target } => {
+            Affine::orient(frame3(*source)?, frame3(*target)?)?.curve(curve)?
+        }
+        Align {
+            world_axis,
+            anchor,
+            world_coordinate,
+        } => {
+            let i = axis_index(*world_axis);
+            let a = align_value(curve, i, *anchor)?;
+            Affine::identity(unit(i, a), unit(i, *world_coordinate))?.curve(curve)?
+        }
+        SetPt { axes, world_point } => set_pt(curve, *axes, *world_point)?,
+    };
+    checked_import_curve(&out)?;
+    Ok(out)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::brep::v2::ParameterRange;
+    use crate::{ControlPoint, NurbsCurve};
+    fn p(x: f64, y: f64, z: f64) -> Vec3 {
+        Vec3::new(x, y, z)
+    }
+    fn line() -> Curve3D {
+        Curve3D::Line {
+            start: p(1., 2., 3.),
+            end: p(5., 4., 3.),
+        }
+    }
+    fn arc() -> Curve3D {
+        let mut frame = Plane::xy();
+        frame.origin = p(2., 3., 4.);
+        Curve3D::Arc {
+            frame,
+            radius: 2.,
+            angles: ParameterRange {
+                min: 0.25,
+                max: 2.25,
+            },
+        }
+    }
+    fn nurbs() -> Curve3D {
+        Curve3D::NurbsCurve {
+            curve: NurbsCurve::new(
+                2,
+                vec![0., 0., 0., 1., 1., 1.],
+                vec![
+                    ControlPoint::new(p(0., 0., 1.), 1.),
+                    ControlPoint::new(p(2., 4., 2.), 0.5),
+                    ControlPoint::new(p(4., 0., 3.), 1.),
+                ],
+                false,
+            )
+            .unwrap(),
+        }
+    }
+
+    #[test]
+    fn batch_curve_exact_world_move_rotate_orient_and_inverse() {
+        let c = line();
+        let moved = transform_batch_curve(
+            &c,
+            &BatchTransformV2::Move {
+                world_displacement: p(4., -2., 1.),
+            },
+        )
+        .unwrap();
+        assert_eq!(
+            moved,
+            Curve3D::Line {
+                start: p(5., 0., 4.),
+                end: p(9., 2., 4.)
+            }
+        );
+        let rot = BatchTransformV2::Rotate {
+            world_pivot: p(1., 2., 3.),
+            world_axis: p(0., 0., -4.),
+            quarter_turns: 1,
+        };
+        let r = transform_batch_curve(&c, &rot).unwrap();
+        assert_eq!(
+            r,
+            Curve3D::Line {
+                start: p(1., 2., 3.),
+                end: p(3., -2., 3.)
+            }
+        );
+        let back = BatchTransformV2::Rotate {
+            world_pivot: p(1., 2., 3.),
+            world_axis: p(0., 0., -4.),
+            quarter_turns: -1,
+        };
+        assert_eq!(transform_batch_curve(&r, &back).unwrap(), c);
+        let a = [p(1., 2., 3.), p(3., 2., 3.), p(2., 4., 3.)];
+        let b = [p(10., 20., 30.), p(10., 24., 30.), p(10., 21., 36.)];
+        let r = transform_batch_curve(
+            &c,
+            &BatchTransformV2::Orient3Pt {
+                source: a,
+                target: b,
+            },
+        )
+        .unwrap();
+        assert_eq!(
+            r,
+            Curve3D::Line {
+                start: p(10., 20., 30.),
+                end: p(10., 24., 32.)
+            }
+        );
+        assert_eq!(
+            transform_batch_curve(
+                &r,
+                &BatchTransformV2::Orient3Pt {
+                    source: b,
+                    target: a
+                }
+            )
+            .unwrap(),
+            c
+        );
+        let q = transform_batch_curve(
+            &c,
+            &BatchTransformV2::Orient2Pt {
+                source: [p(1., 2., 3.), p(2., 2., 3.)],
+                target: [p(0., 0., 0.), p(0., 3., 0.)],
+                normal: Vec3::unit_z(),
+            },
+        )
+        .unwrap();
+        assert_eq!(
+            q,
+            Curve3D::Line {
+                start: p(0., 0., 0.),
+                end: p(-2., 4., 0.)
+            }
+        );
+        assert!(transform_batch_curve(
+            &c,
+            &BatchTransformV2::Move {
+                world_displacement: p(2_f64.powi(55), 0., 0.)
+            }
+        )
+        .is_err());
+        assert!(transform_batch_curve(
+            &c,
+            &BatchTransformV2::Rotate {
+                world_pivot: Vec3::zero(),
+                world_axis: p(1., 1., 0.),
+                quarter_turns: 1
+            }
+        )
+        .is_err());
+    }
+
+    #[test]
+    fn batch_curve_mirror_arc_preserves_parameter_and_reverses_normal() {
+        let c = arc();
+        let m = BatchTransformV2::Mirror {
+            world_axis: KernelTransformAxisV2::X,
+            world_coordinate: 5.,
+        };
+        let r = transform_batch_curve(&c, &m).unwrap();
+        let Curve3D::Arc {
+            frame,
+            radius,
+            angles,
+        } = r
+        else {
+            panic!("analytic arc")
+        };
+        assert_eq!(frame.origin, p(8., 3., 4.));
+        assert_eq!(frame.x_axis, -Vec3::unit_x());
+        assert_eq!(frame.y_axis, Vec3::unit_y());
+        assert_eq!(frame.normal, -Vec3::unit_z());
+        assert_eq!(frame.x_axis.cross(frame.y_axis), frame.normal);
+        assert_eq!(radius, 2.);
+        assert_eq!(
+            angles,
+            ParameterRange {
+                min: 0.25,
+                max: 2.25
+            }
+        );
+        let r = Curve3D::Arc {
+            frame,
+            radius,
+            angles,
+        };
+        assert_eq!(transform_batch_curve(&r, &m).unwrap(), c);
+        let s = transform_batch_curve(
+            &c,
+            &BatchTransformV2::Scale {
+                world_pivot: Vec3::zero(),
+                factors: p(2., 2., 3.),
+            },
+        )
+        .unwrap();
+        let Curve3D::Arc {
+            frame,
+            radius,
+            angles,
+        } = s
+        else {
+            panic!("analytic arc")
+        };
+        assert_eq!(frame.origin, p(4., 6., 12.));
+        assert_eq!(radius, 4.);
+        assert_eq!(
+            angles,
+            ParameterRange {
+                min: 0.25,
+                max: 2.25
+            }
+        );
+        assert!(transform_batch_curve(
+            &c,
+            &BatchTransformV2::Scale {
+                world_pivot: Vec3::zero(),
+                factors: p(2., 3., 1.)
+            }
+        )
+        .is_err());
+    }
+
+    #[test]
+    fn batch_curve_nurbs_weights_knots_and_exact_setpt() {
+        let c = nurbs();
+        let Curve3D::NurbsCurve { curve: old } = &c else {
+            unreachable!()
+        };
+        let r = transform_batch_curve(
+            &c,
+            &BatchTransformV2::Scale {
+                world_pivot: p(1., 0., 0.),
+                factors: p(2., 0.5, 3.),
+            },
+        )
+        .unwrap();
+        let Curve3D::NurbsCurve { curve: new } = r else {
+            panic!("exact NURBS")
+        };
+        assert_eq!(new.degree, old.degree);
+        assert_eq!(new.knots, old.knots);
+        assert_eq!(new.closed, old.closed);
+        assert_eq!(
+            new.control_points
+                .iter()
+                .map(|q| q.weight)
+                .collect::<Vec<_>>(),
+            vec![1., 0.5, 1.]
+        );
+        assert_eq!(
+            new.control_points.iter().map(|q| q.pos).collect::<Vec<_>>(),
+            vec![p(-1., 0., 3.), p(3., 2., 6.), p(7., 0., 9.)]
+        );
+        let r = transform_batch_curve(
+            &c,
+            &BatchTransformV2::SetPt {
+                axes: [false, false, true],
+                world_point: p(5., 6., 7.),
+            },
+        )
+        .unwrap();
+        let Curve3D::NurbsCurve { curve: new } = r else {
+            panic!("exact NURBS")
+        };
+        assert_eq!(new.knots, old.knots);
+        assert_eq!(
+            new.control_points.iter().map(|q| q.pos).collect::<Vec<_>>(),
+            vec![p(0., 0., 7.), p(2., 4., 7.), p(4., 0., 7.)]
+        );
+        assert!(transform_batch_curve(
+            &c,
+            &BatchTransformV2::SetPt {
+                axes: [true, true, true],
+                world_point: p(1., 1., 1.)
+            }
+        )
+        .is_err());
+        let a = arc();
+        let r = transform_batch_curve(
+            &a,
+            &BatchTransformV2::SetPt {
+                axes: [false, false, true],
+                world_point: p(0., 0., 8.),
+            },
+        )
+        .unwrap();
+        let Curve3D::Arc {
+            frame,
+            radius,
+            angles,
+        } = r
+        else {
+            panic!("analytic arc")
+        };
+        assert_eq!(frame.origin, p(2., 3., 8.));
+        assert_eq!(radius, 2.);
+        assert_eq!(
+            angles,
+            ParameterRange {
+                min: 0.25,
+                max: 2.25
+            }
+        );
+        assert!(transform_batch_curve(
+            &a,
+            &BatchTransformV2::SetPt {
+                axes: [true, false, false],
+                world_point: Vec3::zero()
+            }
+        )
+        .is_err());
+    }
+
+    #[test]
+    fn batch_curve_align_exact_bound_and_reference_scale() {
+        let c = line();
+        let a = transform_batch_curve(
+            &c,
+            &BatchTransformV2::Align {
+                world_axis: KernelTransformAxisV2::X,
+                anchor: BatchAlignAnchorV2::Center,
+                world_coordinate: 10.,
+            },
+        )
+        .unwrap();
+        assert_eq!(
+            a,
+            Curve3D::Line {
+                start: p(8., 2., 3.),
+                end: p(12., 4., 3.)
+            }
+        );
+        let c = Curve3D::Circle {
+            frame: Plane::xy(),
+            radius: 2.,
+        };
+        let a = transform_batch_curve(
+            &c,
+            &BatchTransformV2::Align {
+                world_axis: KernelTransformAxisV2::Y,
+                anchor: BatchAlignAnchorV2::Max,
+                world_coordinate: 10.,
+            },
+        )
+        .unwrap();
+        let Curve3D::Circle { frame, radius } = a else {
+            panic!("circle")
+        };
+        assert_eq!(frame.origin, p(0., 8., 0.));
+        assert_eq!(radius, 2.);
+        assert!(transform_batch_curve(
+            &arc(),
+            &BatchTransformV2::Align {
+                world_axis: KernelTransformAxisV2::X,
+                anchor: BatchAlignAnchorV2::Min,
+                world_coordinate: 0.
+            }
+        )
+        .is_err());
+        let scaled = transform_batch_curve(
+            &line(),
+            &BatchTransformV2::ScaleReference {
+                world_pivot: Vec3::zero(),
+                axes: [true, false, false],
+                reference_length: 2.,
+                target_length: 4.,
+            },
+        )
+        .unwrap();
+        assert_eq!(
+            scaled,
+            Curve3D::Line {
+                start: p(2., 2., 3.),
+                end: p(10., 4., 3.)
+            }
+        );
+        assert!(transform_batch_curve(
+            &line(),
+            &BatchTransformV2::ScaleReference {
+                world_pivot: Vec3::zero(),
+                axes: [true, false, false],
+                reference_length: 3.,
+                target_length: 1.
+            }
+        )
+        .is_err());
+    }
+}

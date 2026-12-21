@@ -1,0 +1,150 @@
+//! Explicit identities and world-space parameters for atomic mixed batches.
+//! Existing body-local single-command contracts remain unchanged.
+use super::*;
+use crate::brep::v2::{command::KernelTransformAxisV2, session_document::DocumentIdV2};
+use serde::{Deserialize, Serialize};
+
+pub const MAX_BATCH_TARGETS: usize = 256;
+pub const MAX_BATCH_OUTPUTS: usize = 4096;
+pub const MAX_BATCH_WORK: usize = 262_144;
+
+#[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
+#[serde(tag = "kind", rename_all = "snake_case", deny_unknown_fields)]
+pub enum BatchTargetV2 {
+    Entity { id: EntityIdV2 },
+    Instance { id: DocumentIdV2 },
+}
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum BatchAlignAnchorV2 {
+    Min,
+    Max,
+    Center,
+}
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(tag = "kind", rename_all = "snake_case", deny_unknown_fields)]
+pub enum BatchTransformV2 {
+    Move {
+        world_displacement: Vec3,
+    },
+    Rotate {
+        world_pivot: Vec3,
+        world_axis: Vec3,
+        quarter_turns: i32,
+    },
+    Scale {
+        world_pivot: Vec3,
+        factors: Vec3,
+    },
+    ScaleReference {
+        world_pivot: Vec3,
+        axes: [bool; 3],
+        reference_length: f64,
+        target_length: f64,
+    },
+    Mirror {
+        world_axis: KernelTransformAxisV2,
+        world_coordinate: f64,
+    },
+    Orient2Pt {
+        source: [Vec3; 2],
+        target: [Vec3; 2],
+        normal: Vec3,
+    },
+    Orient3Pt {
+        source: [Vec3; 3],
+        target: [Vec3; 3],
+    },
+    Align {
+        world_axis: KernelTransformAxisV2,
+        anchor: BatchAlignAnchorV2,
+        world_coordinate: f64,
+    },
+    SetPt {
+        axes: [bool; 3],
+        world_point: Vec3,
+    },
+}
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(tag = "kind", rename_all = "snake_case", deny_unknown_fields)]
+pub enum BatchDestinationV2 {
+    Entity {
+        entity_id: EntityIdV2,
+        object_id: Option<DocumentIdV2>,
+    },
+    Instance {
+        instance_id: DocumentIdV2,
+    },
+}
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct BatchCopyV2 {
+    pub source: BatchTargetV2,
+    pub destination: BatchDestinationV2,
+}
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(tag = "kind", rename_all = "snake_case", deny_unknown_fields)]
+pub enum BatchArrayPatternV2 {
+    Linear {
+        world_step: Vec3,
+        copies: u32,
+    },
+    Polar {
+        world_pivot: Vec3,
+        world_axis: Vec3,
+        quarter_turn_step: i32,
+        copies: u32,
+    },
+    Rectangular {
+        counts: [u32; 3],
+        world_steps: [Vec3; 3],
+    },
+    Curve {
+        rail: EntityIdV2,
+        copies: u32,
+    },
+}
+
+fn read_limited<'de, D: serde::Deserializer<'de>, T: Deserialize<'de>, const LIMIT: usize>(
+    d: D,
+) -> std::result::Result<Vec<T>, D::Error> {
+    struct Limited<T, const LIMIT: usize>(std::marker::PhantomData<T>);
+    impl<'de, T: Deserialize<'de>, const LIMIT: usize> serde::de::Visitor<'de> for Limited<T, LIMIT> {
+        type Value = Vec<T>;
+        fn expecting(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+            write!(f, "array with at most {LIMIT} batch rows")
+        }
+        fn visit_seq<A: serde::de::SeqAccess<'de>>(
+            self,
+            mut a: A,
+        ) -> std::result::Result<Self::Value, A::Error> {
+            let mut rows = Vec::new();
+            while rows.len() < LIMIT {
+                match a.next_element()? {
+                    Some(row) => rows.push(row),
+                    None => return Ok(rows),
+                }
+            }
+            if a.next_element::<serde::de::IgnoredAny>()?.is_some() {
+                return Err(serde::de::Error::custom("batch row budget"));
+            }
+            Ok(rows)
+        }
+    }
+    d.deserialize_seq(Limited::<T, LIMIT>(std::marker::PhantomData))
+}
+pub(in crate::brep::v2) fn read_batch_targets<'de, D: serde::Deserializer<'de>>(
+    d: D,
+) -> std::result::Result<Vec<BatchTargetV2>, D::Error> {
+    read_limited::<D, _, MAX_BATCH_TARGETS>(d)
+}
+pub(in crate::brep::v2) fn read_batch_copies<'de, D: serde::Deserializer<'de>>(
+    d: D,
+) -> std::result::Result<Vec<BatchCopyV2>, D::Error> {
+    read_limited::<D, _, MAX_BATCH_OUTPUTS>(d)
+}
+pub(in crate::brep::v2) fn read_batch_outputs<'de, D: serde::Deserializer<'de>>(
+    d: D,
+) -> std::result::Result<Vec<BatchDestinationV2>, D::Error> {
+    read_limited::<D, _, MAX_BATCH_OUTPUTS>(d)
+}

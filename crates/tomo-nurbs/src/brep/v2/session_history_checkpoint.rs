@@ -132,6 +132,8 @@ use super::*;
         // schema to the canonical reader. Old imports omit the marker.
         #[serde(default, skip_serializing_if = "is_false", deserialize_with="present_true")]
         document_mutation: bool,
+        #[serde(default, skip_serializing_if="is_false",deserialize_with="present_true")]
+        document_batch: bool,
     }
 
     fn present_document<'de, D: Deserializer<'de>>(
@@ -454,6 +456,7 @@ use super::*;
                     evolution: edit.authored_evolution.clone(),
                     document: edit.document.as_deref().map(|doc| Named(doc.graph().clone())),
                     document_mutation: edit.document_mutation,
+                    document_batch: edit.document_batch,
                 }));
             }
             let current = self
@@ -584,6 +587,7 @@ use super::*;
                 check(!edit.records.is_empty() || doc.is_some(), "empty transaction")?;
                 let before_document = live_document.clone();
                 check(!edit.document_mutation || doc.is_some(), "document edit has no graph")?;
+                check(!edit.document_batch || edit.document_mutation && live_document.is_some(), "invalid graph batch marker")?;
                 if let Some(graph) = &doc {
                     let prior_ids = live_document.as_ref().map(|g| session_document::graph_ids(g.graph())).unwrap_or_default();
                     let next_ids = session_document::graph_ids(graph.graph());
@@ -603,6 +607,12 @@ use super::*;
                                 && old.metres_per_unit.to_bits() == new.metres_per_unit.to_bits()
                                 && old.source_omissions == new.source_omissions,
                                 "invalid live document metadata transition")?;
+                            if edit.document_batch {
+                                let inserted=edit.records.iter().filter(|Named(r)|r.before.is_none()&&r.after.is_some()).map(|Named(r)|r.id.clone()).collect();
+                                let removed=edit.records.iter().filter(|Named(r)|r.before.is_some()&&r.after.is_none()).map(|Named(r)|r.id.clone()).collect();
+                                let updated=edit.records.iter().filter(|Named(r)|r.before.is_some()&&r.after.is_some()).map(|Named(r)|r.id.clone()).collect();
+                                session_batch::validate_batch_document_transition(previous,graph,&inserted,&removed,&updated)?;
+                            } else {
                             check(previous.model_ids.difference(&graph.model_ids).cloned().collect::<BTreeSet<_>>()
                                 == edit.records.iter().filter(|Named(r)| r.before.is_some() && r.after.is_none()).map(|Named(r)| r.id.clone()).collect(),
                                 "document mutation removed a binding without geometry delta")?;
@@ -611,6 +621,8 @@ use super::*;
                                 (None, Some(_)) => !previous.model_ids.contains(&r.id) && graph.model_ids.contains(&r.id),
                                 _ => false,
                             }), "document geometry delta is not linked to graph transition")?;
+                            }
+
                         } else {
                             let g = graph.graph();
                             check(edit.records.is_empty() && g.layers.len() == 1
@@ -803,6 +815,7 @@ use super::*;
                     document: doc,
                     document_before: if edit.document_mutation { before_document } else { None },
                     document_mutation: edit.document_mutation,
+                    document_batch: edit.document_batch,
                 });
             }
             if doc_reservations.is_none() {

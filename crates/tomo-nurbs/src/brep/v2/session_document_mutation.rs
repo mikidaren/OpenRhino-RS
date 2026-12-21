@@ -202,6 +202,7 @@ impl KernelSessionV2 {
             document: Some(Arc::new(candidate)),
             document_before: old,
             document_mutation: true,
+            document_batch: false,
         }))
     }
 }

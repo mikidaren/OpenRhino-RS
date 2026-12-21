@@ -381,6 +381,28 @@ pub enum KernelCommandV2 {
         #[serde(deserialize_with = "read_native_document_bytes")]
         bytes: Vec<u8>,
     },
+    /// Atomic mixed model geometry and linked occurrence selection.
+    RemoveBatch {
+        #[serde(deserialize_with="super::session::session_batch_types::read_batch_targets")]
+        targets: Vec<super::session::session_batch_types::BatchTargetV2>,
+    },
+    TransformBatch {
+        #[serde(deserialize_with="super::session::session_batch_types::read_batch_targets")]
+        targets: Vec<super::session::session_batch_types::BatchTargetV2>,
+        transform: super::session::session_batch_types::BatchTransformV2,
+    },
+    CopyBatch {
+        #[serde(deserialize_with="super::session::session_batch_types::read_batch_copies")]
+        copies: Vec<super::session::session_batch_types::BatchCopyV2>,
+        transform: Option<super::session::session_batch_types::BatchTransformV2>,
+    },
+    ArrayBatch {
+        #[serde(deserialize_with="super::session::session_batch_types::read_batch_targets")]
+        targets: Vec<super::session::session_batch_types::BatchTargetV2>,
+        pattern: super::session::session_batch_types::BatchArrayPatternV2,
+        #[serde(deserialize_with="super::session::session_batch_types::read_batch_outputs")]
+        outputs: Vec<super::session::session_batch_types::BatchDestinationV2>,
+    },
     /// Atomically edit authored native document structure.
     DocumentEdit {
         edit: super::session_document::DocumentEditV2,
@@ -712,6 +734,7 @@ impl KernelCommandV2 {
             | Revolve { .. } | Sweep1 { .. } | Sweep2 { .. } | SectionSweep { .. } | ExtrudeProfileOptions { .. } | ExtrudeProfileToBoundary { .. }
             | Polyline { .. } | Rectangle { .. } | Circle { .. } | Arc { .. } | NurbsCurve { .. }
             | ImportBrep { .. } | ImportBrepBatch { .. } | ImportStep { .. } | Import3dmDocument { .. } | CurveEdit { .. } | DocumentEdit { .. }
+            | RemoveBatch { .. } | TransformBatch { .. } | CopyBatch { .. } | ArrayBatch { .. }
             | Remove { .. } | SetPlacement { .. } | Move { .. } | Rotate { .. }
             | Scale1d { .. } | Scale2d { .. } | Scale3d { .. } | Mirror { .. } | Orient2Pt { .. } | Orient3Pt { .. } | Scale1dReference { .. } | Scale2dReference { .. } | Mirror3Pt { .. }
             | Copy { .. } | ArrayLinear { .. } | ArrayPolar { .. } | ArrayCrv { .. } | OffsetFace { .. } | PartitionFaceRect { .. } | InsetFace { .. } | PushPull { .. } | PushPullWithMode { .. } | MoveEdge { .. }
@@ -830,6 +853,11 @@ pub struct KernelChangeV2 {
     /// the independent upserted/removed lists; old receipts omit this field.
     #[serde(default, skip_serializing_if = "is_false")]
     pub document_changed: bool,
+    /// Authored object/occurrence UUIDs (not geometry handles).
+    #[serde(default,skip_serializing_if="Vec::is_empty")]
+    pub document_upserted: Vec<super::session_document::DocumentIdV2>,
+    #[serde(default,skip_serializing_if="Vec::is_empty")]
+    pub document_removed: Vec<super::session_document::DocumentIdV2>,
 }
 
 fn is_false(value: &bool) -> bool { !*value }

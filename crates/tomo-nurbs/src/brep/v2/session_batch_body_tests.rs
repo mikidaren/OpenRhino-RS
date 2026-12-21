@@ -1,0 +1,270 @@
+use super::*;
+use crate::brep::v2::{
+    measure::volume_centroid,
+    migrate::decode_v2_json,
+    primitives,
+    sweep_extrude::{create_planar_srf, PlanarProfile, ProfileSegment},
+    BodyId,
+};
+
+fn box_at(origin: Vec3, rotated: bool) -> BrepBodyV2 {
+    let f = if rotated {
+        Plane {
+            origin,
+            x_axis: Vec3::unit_y(),
+            y_axis: -Vec3::unit_x(),
+            normal: Vec3::unit_z(),
+        }
+    } else {
+        Plane {
+            origin,
+            ..Plane::xy()
+        }
+    };
+    primitives::create_box(
+        BodyId("box".into()),
+        RigidPlacement::try_from(f).unwrap(),
+        2.,
+        3.,
+        4.,
+    )
+    .unwrap()
+}
+fn check(before: &BrepBodyV2, after: &BrepBodyV2, volume: f64) {
+    assert_eq!(before.id, after.id);
+    assert_eq!(
+        before.vertices.iter().map(|v| &v.id).collect::<Vec<_>>(),
+        after.vertices.iter().map(|v| &v.id).collect::<Vec<_>>()
+    );
+    assert_eq!(
+        before.faces.iter().map(|f| &f.id).collect::<Vec<_>>(),
+        after.faces.iter().map(|f| &f.id).collect::<Vec<_>>()
+    );
+    assert_eq!(
+        before.edges.iter().map(|e| &e.id).collect::<Vec<_>>(),
+        after.edges.iter().map(|e| &e.id).collect::<Vec<_>>()
+    );
+    assert!((volume_centroid(after, GEOMETRY_TOLERANCE).unwrap().volume - volume).abs() < 1e-8);
+    assert_eq!(
+        decode_v2_json(&serde_json::to_string(after).unwrap()).unwrap(),
+        *after
+    );
+}
+#[test]
+fn world_scale_mirror_align_on_rotated_body() {
+    let pivot = Vec3::new(10., 20., 30.);
+    let b = box_at(pivot, true);
+    assert_eq!(extrema(&b, 0).unwrap(), (7., 10.));
+    let scaled = transform_batch_body(
+        &b,
+        &BatchTransformV2::Scale {
+            world_pivot: pivot,
+            factors: Vec3::new(2., 1., 1.),
+        },
+    )
+    .unwrap();
+    check(&b, &scaled, 48.);
+    assert_eq!(extrema(&scaled, 0).unwrap(), (4., 10.));
+    assert_eq!(extrema(&scaled, 1).unwrap(), (20., 22.));
+    let mirrored = transform_batch_body(
+        &b,
+        &BatchTransformV2::Mirror {
+            world_axis: KernelTransformAxisV2::X,
+            world_coordinate: 5.,
+        },
+    )
+    .unwrap();
+    check(&b, &mirrored, 24.);
+    assert_eq!(extrema(&mirrored, 0).unwrap(), (0., 3.));
+    assert_eq!(extrema(&mirrored, 1).unwrap(), (20., 22.));
+    let aligned = transform_batch_body(
+        &b,
+        &BatchTransformV2::Align {
+            world_axis: KernelTransformAxisV2::X,
+            anchor: BatchAlignAnchorV2::Max,
+            world_coordinate: 100.,
+        },
+    )
+    .unwrap();
+    check(&b, &aligned, 24.);
+    assert_eq!(extrema(&aligned, 0).unwrap(), (97., 100.));
+    let center = transform_batch_body(
+        &b,
+        &BatchTransformV2::Align {
+            world_axis: KernelTransformAxisV2::X,
+            anchor: BatchAlignAnchorV2::Center,
+            world_coordinate: 100.,
+        },
+    )
+    .unwrap();
+    assert_eq!(extrema(&center, 0).unwrap(), (98.5, 101.5));
+}
+#[test]
+fn world_scale_eigenspace_and_survey_exactness() {
+    let p = Vec3::new(1e8, 1e8, 1e8);
+    let b = box_at(p, true);
+    let r = transform_batch_body(
+        &b,
+        &BatchTransformV2::ScaleReference {
+            world_pivot: p,
+            axes: [true, false, false],
+            reference_length: 2.,
+            target_length: 4.,
+        },
+    )
+    .unwrap();
+    check(&b, &r, 48.);
+    assert_eq!(extrema(&r, 0).unwrap(), (1e8 - 6., 1e8));
+    assert!(transform_batch_body(
+        &b,
+        &BatchTransformV2::ScaleReference {
+            world_pivot: p,
+            axes: [true, false, false],
+            reference_length: 3.,
+            target_length: 1.
+        }
+    )
+    .is_err());
+    let mut c = box_at(Vec3::zero(), false);
+    c.placement = RigidPlacement::try_from(Plane {
+        origin: Vec3::zero(),
+        x_axis: Vec3::new(0.6, 0.8, 0.),
+        y_axis: Vec3::new(-0.8, 0.6, 0.),
+        normal: Vec3::unit_z(),
+    })
+    .unwrap();
+    let z = transform_batch_body(
+        &c,
+        &BatchTransformV2::Scale {
+            world_pivot: Vec3::zero(),
+            factors: Vec3::new(2., 2., 1.),
+        },
+    )
+    .unwrap();
+    check(&c, &z, 96.);
+    assert!(transform_batch_body(
+        &c,
+        &BatchTransformV2::Scale {
+            world_pivot: Vec3::zero(),
+            factors: Vec3::new(2., 1., 1.)
+        }
+    )
+    .is_err());
+    let m = transform_batch_body(
+        &c,
+        &BatchTransformV2::Mirror {
+            world_axis: KernelTransformAxisV2::X,
+            world_coordinate: 0.,
+        },
+    )
+    .unwrap();
+    check(&c, &m, 24.);
+}
+#[test]
+fn cardinal_reference_orientation_rotation_and_refusals() {
+    let b = box_at(Vec3::zero(), false);
+    let rot = transform_batch_body(
+        &b,
+        &BatchTransformV2::Rotate {
+            world_pivot: Vec3::zero(),
+            world_axis: Vec3::unit_z(),
+            quarter_turns: 1,
+        },
+    )
+    .unwrap();
+    check(&b, &rot, 24.);
+    assert_eq!(extrema(&rot, 0).unwrap(), (-3., 0.));
+    assert!(transform_batch_body(
+        &b,
+        &BatchTransformV2::Rotate {
+            world_pivot: Vec3::zero(),
+            world_axis: Vec3::new(1., 1., 0.),
+            quarter_turns: 1
+        }
+    )
+    .is_err());
+    let delta = Vec3::new(8., 9., 0.);
+    let a = transform_batch_body(
+        &b,
+        &BatchTransformV2::Orient2Pt {
+            source: [Vec3::zero(), Vec3::unit_x()],
+            target: [delta, delta + Vec3::unit_y()],
+            normal: Vec3::unit_z(),
+        },
+    )
+    .unwrap();
+    check(&b, &a, 24.);
+    assert_eq!(a.placement.frame().origin, delta);
+    assert_eq!(a.placement.frame().x_axis, Vec3::unit_y());
+    let f = transform_batch_body(
+        &b,
+        &BatchTransformV2::Orient3Pt {
+            source: [Vec3::zero(), Vec3::unit_x(), Vec3::unit_y()],
+            target: [delta, delta + Vec3::unit_y(), delta + Vec3::unit_z()],
+        },
+    )
+    .unwrap();
+    check(&b, &f, 24.);
+    assert_eq!(f.placement.frame().normal, Vec3::unit_x());
+    assert!(transform_batch_body(
+        &b,
+        &BatchTransformV2::SetPt {
+            axes: [false, false, true],
+            world_point: Vec3::zero()
+        }
+    )
+    .is_err());
+    let cylinder = primitives::create_cylinder(
+        BodyId("c".into()),
+        RigidPlacement::try_from(Plane::xy()).unwrap(),
+        2.,
+        5.,
+    )
+    .unwrap();
+    assert!(transform_batch_body(
+        &cylinder,
+        &BatchTransformV2::Align {
+            world_axis: KernelTransformAxisV2::X,
+            anchor: BatchAlignAnchorV2::Min,
+            world_coordinate: 0.
+        }
+    )
+    .is_err());
+}
+#[test]
+fn setpt_exact_constant_open_sheet_only() {
+    let q = [[0., 0.], [4., 0.], [4., 2.], [0., 2.]];
+    let b = create_planar_srf(
+        BodyId("sheet".into()),
+        &PlanarProfile {
+            frame: Plane::xy(),
+            outer: (0..4)
+                .map(|i| ProfileSegment::Line {
+                    start: q[i],
+                    end: q[(i + 1) % 4],
+                })
+                .collect(),
+            holes: vec![],
+        },
+        GEOMETRY_TOLERANCE,
+    )
+    .unwrap();
+    let r = transform_batch_body(
+        &b,
+        &BatchTransformV2::SetPt {
+            axes: [false, false, true],
+            world_point: Vec3::new(0., 0., 7.),
+        },
+    )
+    .unwrap();
+    assert_eq!(extrema(&r, 2).unwrap(), (7., 7.));
+    assert_eq!(b.vertices, r.vertices);
+    assert!(transform_batch_body(
+        &b,
+        &BatchTransformV2::SetPt {
+            axes: [true, false, false],
+            world_point: Vec3::zero()
+        }
+    )
+    .is_err());
+}

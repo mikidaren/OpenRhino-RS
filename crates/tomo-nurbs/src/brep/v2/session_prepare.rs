@@ -42,6 +42,10 @@ impl KernelSessionV2 {
                 self.prepare_boolean_command(cmd)
             }
             ImportBrepBatch { archives } => self.prepare_body_batch(super::super::command::decode_brep_batch(archives, MAX_IMPORT_BATCH_BODIES)?).map(Some),
+            RemoveBatch { targets } => self.prepare_remove_batch(targets),
+            TransformBatch { targets, transform } => self.prepare_transform_batch(targets, transform),
+            CopyBatch { copies, transform } => self.prepare_copy_batch(copies, transform),
+            ArrayBatch { targets, pattern, outputs } => self.prepare_array_batch(targets, pattern, outputs),
             DocumentEdit { edit } => self.prepare_graph_mutation(edit),
             Import3dmDocument { bytes } => {
                 if bytes.len() > super::super::command::MAX_NATIVE_DOCUMENT_BYTES {
