@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import { createPortal } from "react-dom";
-import { ArrowDown, ArrowUp, FolderPlus, ListFilter, Plus, Trash2, Wrench } from "lucide-react";
+import { RhinoLayerRowIcon, RhinoLayerToolIcon } from "./RhinoLayerToolIcons";
 import "./RhinoLayerPanel.css";
 import type { CSSProperties, FormEvent, KeyboardEvent } from "react";
 import type { AppLanguage } from "../i18n/index";
@@ -216,30 +216,30 @@ export function RhinoLayerPanel({
     <div style={ROOT_STYLE} role="region" aria-label={zh ? "图层管理器" : "Layer Manager"}>
       <div className="rhino-layer-tools" role="group" aria-label={zh ? "图层操作" : "Layer controls"}>
         <button type="button" aria-label={zh ? "新建图层" : "New Layer"} onClick={openCreator}>
-          <Plus aria-hidden="true" />
+          <RhinoLayerToolIcon kind="newLayer" />
         </button>
         <button type="button" aria-label={zh ? "新建子图层" : "New Sublayer"} title={childUnavailable} disabled>
-          <FolderPlus aria-hidden="true" />
+          <RhinoLayerToolIcon kind="newSublayer" />
         </button>
         <button type="button" aria-label={zh ? "删除图层" : "Delete Layer"} disabled={deleteDisabled}
           onClick={() => { if (selected && !deleteDisabled) onDeleteLayer(selected); }}>
-          <Trash2 aria-hidden="true" />
+          <RhinoLayerToolIcon kind="delete" />
         </button>
         <button type="button" aria-label={zh ? "向上移动图层" : "Move Layer Up"} disabled={!onMoveLayer || orderIndex <= 0}
           onClick={() => { if (selected) onMoveLayer?.(selected, -1); }}>
-          <ArrowUp aria-hidden="true" />
+          <RhinoLayerToolIcon kind="moveUp" />
         </button>
         <button type="button" aria-label={zh ? "向下移动图层" : "Move Layer Down"}
           disabled={!onMoveLayer || orderIndex < 0 || orderIndex >= orderedLayers.length - 1}
           onClick={() => { if (selected) onMoveLayer?.(selected, 1); }}>
-          <ArrowDown aria-hidden="true" />
+          <RhinoLayerToolIcon kind="moveDown" />
         </button>
         <button type="button" aria-label={zh ? "过滤图层" : "Filter Layers"} onClick={() => search.current?.focus()}>
-          <ListFilter aria-hidden="true" />
+          <RhinoLayerToolIcon kind="filter" />
         </button>
         <button type="button" aria-label={zh ? "图层工具" : "Layer Tools"} aria-expanded={toolsOpen}
           onClick={() => setToolsOpen(open=>!open)}>
-          <Wrench aria-hidden="true" />
+          <RhinoLayerToolIcon kind="tools" />
         </button>
       </div>
       {toolsOpen && (
@@ -332,8 +332,8 @@ export function RhinoLayerPanel({
 
       {/* ── Live search filter ─────────────────────────────────────── */}
       <div style={SEARCH_ROW_STYLE}>
-        <span aria-hidden="true" style={{ fontSize: 10, lineHeight: 1, flex: "none", color: "#8b98a9" }}>
-          🔍
+        <span aria-hidden="true" style={{ display: "inline-flex", alignItems: "center", flex: "none", color: "#8b98a9" }}>
+          <RhinoLayerRowIcon kind="search" size={13} />
         </span>
         <input
           ref={search}
@@ -400,14 +400,24 @@ export function RhinoLayerPanel({
           boxSizing: "border-box",
         }}
       >
-        <span style={{ textAlign: "center" }}>✓</span>
+        <span style={{ display: "flex", justifyContent: "center", alignItems: "center" }}>
+          <RhinoLayerRowIcon kind="check" size={11} />
+        </span>
         <span style={{ overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>
           {zh ? "图层" : "Layer"}
         </span>
         <span style={{ textAlign: "center" }}>{zh ? "对象" : "Count"}</span>
-        <span style={{ textAlign: "center" }}>👁</span>
-        {onIsolateLayer && <span style={{ textAlign: "center" }} title={zh ? "隔离图层" : "Isolate layer"}>◎</span>}
-        <span style={{ textAlign: "center" }}>🔒</span>
+        <span style={{ display: "flex", justifyContent: "center", alignItems: "center" }}>
+          <RhinoLayerRowIcon kind="bulb" active size={12} />
+        </span>
+        {onIsolateLayer && (
+          <span style={{ display: "flex", justifyContent: "center", alignItems: "center" }} title={zh ? "隔离图层" : "Isolate layer"}>
+            <RhinoLayerRowIcon kind="isolate" size={12} />
+          </span>
+        )}
+        <span style={{ display: "flex", justifyContent: "center", alignItems: "center" }}>
+          <RhinoLayerRowIcon kind="lock" active size={12} />
+        </span>
         <span style={{ textAlign: "center" }}>{zh ? "颜色" : "Color"}</span>
         <span style={{ textAlign: "center" }}>{zh ? "材质" : "Material"}</span>
       </div>
@@ -487,7 +497,7 @@ export function RhinoLayerPanel({
                   cursor: "pointer",
                 }}
               >
-                ✓
+                {isActive ? <RhinoLayerRowIcon kind="check" size={13} /> : null}
               </button>
 
               {/* Name — click / double-click sets the active layer */}
@@ -586,13 +596,11 @@ export function RhinoLayerPanel({
                   background: "transparent",
                   fontSize: 11,
                   lineHeight: 1,
-                  opacity: layer.visible ? 1 : 0.35,
-                  filter: layer.visible ? "none" : "grayscale(1)",
-                  textDecoration: layer.visible ? "none" : "line-through",
+                  opacity: layer.visible ? 1 : 0.72,
                   cursor: "pointer",
                 }}
               >
-                👁
+                <RhinoLayerRowIcon kind="bulb" active={layer.visible} size={14} />
               </button>
 
               {/* Wave C-1G: Isolate layer (LayIso) */}
@@ -619,7 +627,7 @@ export function RhinoLayerPanel({
                     cursor: "pointer",
                   }}
                 >
-                  ◎
+                  <RhinoLayerRowIcon kind="isolate" size={13} />
                 </button>
               )}
 
@@ -642,12 +650,11 @@ export function RhinoLayerPanel({
                   background: "transparent",
                   fontSize: 11,
                   lineHeight: 1,
-                  opacity: layer.locked ? 1 : 0.4,
-                  filter: layer.locked ? "none" : "grayscale(1)",
+                  opacity: layer.locked ? 1 : 0.72,
                   cursor: "pointer",
                 }}
               >
-                {layer.locked ? "🔒" : "🔓"}
+                <RhinoLayerRowIcon kind="lock" active={layer.locked} size={13} />
               </button>
 
               {/* Color swatch — native 14×14 color input */}

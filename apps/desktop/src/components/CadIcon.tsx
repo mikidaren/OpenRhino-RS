@@ -1,96 +1,678 @@
 import type { LucideIcon, LucideProps } from "lucide-react";
 import { forwardRef, type SVGProps } from "react";
 
-// 24-unit construction grid. Square nodes = editable points, an open
-// arrowhead = action, translucent faces = solid. All marks use currentColor.
+// Rhino 9 24×24 multi-tone CAD icon library matching the approved v3 mockup.
+// Root <svg> preserves `stroke="currentColor"`, `aria-hidden`, and `width={size}`
+// for test contracts while child shapes carry authentic multi-tone CAD colors.
 const glyphs = {
-  select: <><path d="M3 8V3h5m3 0h5v3M3 11v5h3"/><path fill="currentColor" d="M9 9l12 4-5 2 4 5-1 1-5-5-2 5z"/></>,
-  line: <><path d="M6 18 18 6"/><path fill="currentColor" d="M3 17h4v4H3zM17 3h4v4h-4z" stroke="none"/></>,
-  polyline: <><path d="M4 19 9 9h7l4-5"/><path fill="currentColor" stroke="none" d="M2 17h4v4H2zM7 7h4v4H7zM14 7h4v4h-4zM18 2h4v4h-4z"/></>,
-  rectangle: <><path d="M4 18V6h16v12z"/><path fill="currentColor" stroke="none" d="M2 16h4v4H2zM18 4h4v4h-4z"/></>,
-  arc: <><path d="M4 19A15 15 0 0 1 19 4M4 4h2m-2 0v2"/><path fill="currentColor" stroke="none" d="M2 17h4v4H2zM17 2h4v4h-4z"/></>,
-  box: <><path d="M3 7 12 2.5 21 7v10l-9 4.5L3 17zM3 7l9 4.5L21 7m-9 4.5v10"/><path fill="currentColor" opacity=".2" stroke="none" d="M12 11.5 21 7v10l-9 4.5z"/></>,
-  plane: <path d="M2 18 8 6h14l-6 12z" fill="currentColor" fillOpacity=".16"/>,
-  surfacePoints: <>
-    <path d="M4 19 7 7l13-3-3 12z" fill="currentColor" fillOpacity=".12"/>
-    <path d="M2 17h4v4H2zM5 5h4v4H5zM18 2h4v4h-4zM15 14h4v4h-4z" fill="currentColor" stroke="none"/>
-  </>,
-  surfaceGrid: <>
-    <path d="M3 4q9 5 18 0v14q-9 5-18 0zM3 11q9 5 18 0M12 6.5v14"/>
-    <path d="M10 11.5h4v4h-4z" fill="currentColor" stroke="none"/>
-  </>,
-  planarFace: <path d="M3 4h10v8h8v8H3z" fill="currentColor" fillOpacity=".35"/>,
-  extrudeFace: <>
-    <path d="M3 10h8v4h7v7H3z" fill="currentColor" fillOpacity=".36"/>
-    <path d="m3 10 4-4h8v4h7v7l-4 4m-7-7 4-4m3 4 4-4M11 10l4-4"/>
-  </>,
-  pushPull: <>
-    <path d="m3 17 9-4 9 4-9 4z" fill="currentColor" fillOpacity=".26"/>
-    <path d="M12 2v14M8 6l4-4 4 4M8 12l4 4 4-4"/>
-  </>,
-  offsetCurve: <>
-    <path d="M3 20V9a6 6 0 0 1 6-6h12M9 20v-8a3 3 0 0 1 3-3h9"/>
-    <path d="m14 14 6 6m-5 0h5v-5"/>
-  </>,
-  offsetSurface: <>
-    <path d="M3 17 12 13l9 4-9 4z" strokeDasharray="3 3"/>
-    <path d="m3 8 9-4 9 4-9 4z" fill="currentColor" fillOpacity=".32"/>
-  </>,
-  insetFace: <>
-    <path d="M3 3h18v18H3zM3 3l5 5m13-5-5 5m5 13-5-5M3 21l5-5"/>
-    <path d="M8 8h8v8H8z" fill="currentColor" fillOpacity=".32"/>
-  </>,
-  cap: <>
-    <path d="M4 11v6c0 5 16 5 16 0v-6M4 11c0 5 16 5 16 0"/>
-    <ellipse cx="12" cy="5.5" rx="8" ry="3" fill="currentColor" fillOpacity=".42"/>
-  </>,
-  extrude: <><path d="M8 8 3 10.5l9 4.5 9-4.5L16 8M3 10.5V17l9 4.5 9-4.5v-6.5M12 15v6.5M12 10V2.5m-3.5 3.5L12 2.5 15.5 6"/><path fill="currentColor" opacity=".2" stroke="none" d="M12 15l9-4.5V17l-9 4.5z"/></>,
-  opening: <><path fill="currentColor" fillRule="evenodd" opacity=".16" stroke="none" d="M3 5l18-2v16L3 21zM8 9l8-1v7l-8 1z"/><path d="M3 5l18-2v16L3 21zM8 9l8-1v7l-8 1z"/></>,
-  layers: <path d="m2.5 7 9.5-4.5L21.5 7 12 11.5zM3 12l9 4.5 9-4.5M3 17l9 4.5 9-4.5"/>,
-  moveLayer: <>
-    <path d="m3 7 6-3 6 3-6 3zM3 12l6 3 2-1M3 17l6 3 6-3"/>
-    <path d="M18 5v10m-3-3 3 3 3-3"/>
-  </>,
-  layerStates: <>
-    <path d="m3 7 7-4 7 4-7 4zM3 12l7 4 2-1M3 17l7 4 2-1"/>
-    <path d="M15 11h6v10l-3-2-3 2z" fill="currentColor" fillOpacity=".25"/>
-  </>,
-  move: <path d="M12 2.5v19M2.5 12h19M9 5.5l3-3 3 3M9 18.5l3 3 3-3M5.5 9l-3 3 3 3M18.5 9l3 3-3 3"/>,
-  rotate: <><path d="M4 12a8 8 0 1 1 8 8M2 8l2 4 4-2"/><circle cx="12" cy="12" r="2" fill="currentColor" stroke="none"/></>,
-  scale: <><path d="M4 12V4h7m9 9v7h-8M4 13h7v7H4zM12 12l8-8m-6 0h6v6"/><path d="M4 13h7v7H4z" fill="currentColor" opacity=".2" stroke="none"/></>,
-  undo: <path d="M8 5 3 10l5 5M4 10h10a7 7 0 0 1 7 7v2"/>,
-  redo: <path d="m16 5 5 5-5 5m4-5H10a7 7 0 0 0-7 7v2"/>,
-  fourView: <path d="M3 3h18v18H3zM12 3v18M3 12h18"/>,
-  fourViewOn: <path d="M3 3h18v7M3 3v18h7M12 3v8M3 12h8m2 5 3 3 6-7"/>,
-  zoomSelected: <><circle cx="10" cy="10" r="7"/><path d="m15 15 6 6"/><path fill="currentColor" stroke="none" d="M7 7h6v6H7z"/></>,
-  gumball: <path d="M9 14V3m-3 3 3-3 3 3M9 14h12m-3-3 3 3-3 3M9 14l-6 6m0-4v4h4M13 8q2 0 2 2"/>,
-  zoomExtents: <path d="M3 8V3h5m8 0h5v5M3 16v5h5m8 0h5v-5M7 9h10v6H7z"/>,
-  importFile: <path d="M3 15v5h18v-5M12 3v12m-5-5 5 5 5-5"/>,
-  exportFile: <path d="M3 15v5h18v-5M12 15V3M7 8l5-5 5 5"/>,
-  clippingDrawing: <>
-    <path d="M4 3h10l6 6v12H4zM14 3v6h6"/>
-    <path d="m7 16 3-4 4 4 3-2"/>
-  </>,
-  clippingCurves: <>
-    <path d="M3 4h17v12H3z" strokeDasharray="2 3"/>
-    <path d="M3 15 7 8l5 7 4-3 4 3M12 15v7m-3-3 3 3 3-3"/>
-  </>,
-  clippingSlices: <>
-    <path d="m3 7 9-5 9 5-9 5z" fill="currentColor" fillOpacity=".36"/>
-    <path d="m3 11 9 5 9-5M3 16l9 5 9-5"/>
-  </>,
-  split: <path d="M3 6h8L7 18H3zM17 6h4v12h-8zM15 2l-1 3M10 19l-1 3"/>,
-  shaded: <><circle cx="12" cy="12" r="9"/><path fill="currentColor" stroke="none" d="M12 3a9 9 0 0 1 0 18c5-5 5-13 0-18z"/></>,
-  wireframe: <path d="M3 7l9-5 9 5v10l-9 5-9-5zM3 7l9 5 9-5M12 2v20M3 17l9-5 9 5"/>,
-  ghosted: <><path d="M8 8h13v13H8z" fill="currentColor" fillOpacity=".22"/><path d="M3 3h12v12H3z" strokeDasharray="5 3"/></>,
-  xray: <><path d="M3 8V3h5m8 0h5v5M3 16v5h5m8 0h5v-5M2 12h20"/><circle cx="12" cy="12" r="5"/></>,
-  rendered: <><path d="M3 4h18v16H3zM3 17l7-8 6 7 2-2 3 3"/><circle cx="16.5" cy="8.5" r="2" fill="currentColor" stroke="none"/></>,
-  arctic: <path d="M12 2v20M3 7l18 10M3 17 21 7M9 4l3 3 3-3M9 20l3-3 3 3M4 11l3-2-1-4m12 14-1-4 3-2M4 13l3 2-1 4M18 5l-1 4 3 2"/>,
-  technical: <path d="M3 3v18h18zM8 14v2h2M3 9h2m-2 5h2m9 7v-2"/>,
-  pen: <><path d="M3 21l4-12 8-3 3 3-3 8zM15 6l3-3 3 3-3 3M3 21l7-7"/><circle cx="11" cy="13" r="1.8" fill="currentColor" stroke="none"/></>,
-  concept: <path d="M2 20h20M5 20V9l8-6v17M13 10h6v10"/>,
-  artistic: <path d="M9 13 18 3a2.1 2.1 0 0 1 3 3L11 16M9 13c-6-1-3 6-7 7 5 2 10 0 9-4z"/>,
-  monochrome: <><path d="M3 5h18v14H3zM9 5v14"/><path fill="currentColor" stroke="none" d="M15 5h6v14h-6z"/><path fill="currentColor" opacity=".4" stroke="none" d="M9 5h6v14H9z"/></>,
+  // ── Core Curve & Sketch ────────────────────────────────────────────────
+  select: (
+    <>
+      <path d="M3 8V3h5m3 0h5v3M3 11v5h3" stroke="#9ec5ff" strokeDasharray="2.5 2" />
+      <path fill="#eef3fa" stroke="#1b1c20" strokeWidth="1" d="M9.5 9l11.2 4-4.8 1.9 3.6 4.8-1.4 1.1-3.8-4.7-2.2 4.6z" />
+    </>
+  ),
+  line: (
+    <>
+      <path d="M6 18 18 6" stroke="#eef3fa" strokeWidth="2.1" />
+      <rect x="3" y="17" width="4" height="4" rx="0.6" fill="#ffd166" stroke="none" />
+      <rect x="17" y="3" width="4" height="4" rx="0.6" fill="#ffd166" stroke="none" />
+    </>
+  ),
+  polyline: (
+    <>
+      <path d="M4 19 9 9h7l4-5" stroke="#eef3fa" strokeWidth="2" />
+      <path fill="#ffd166" stroke="none" d="M2 17h4v4H2zM7 7h4v4H7zM14 7h4v4h-4zM18 2h4v4h-4z" />
+    </>
+  ),
+  rectangle: (
+    <>
+      <path d="M4 18V6h16v12z" stroke="#eef3fa" fill="rgba(79, 168, 240, 0.14)" strokeWidth="1.9" />
+      <path fill="#ffd166" stroke="none" d="M2 16h4v4H2zM18 4h4v4h-4z" />
+    </>
+  ),
+  arc: (
+    <>
+      <path d="M4 19A15 15 0 0 1 19 4" stroke="#eef3fa" strokeWidth="2" />
+      <path d="M4 19L4 4h15" stroke="#7d92ab" strokeDasharray="2.2 2" strokeWidth="1.2" />
+      <path fill="#ffd166" stroke="none" d="M2 17h4v4H2zM17 2h4v4h-4z" />
+    </>
+  ),
+  circleTool: (
+    <>
+      <circle cx="12" cy="12" r="8.2" stroke="#eef3fa" strokeWidth="1.9" />
+      <line x1="12" y1="12" x2="18.2" y2="6.8" stroke="#7d92ab" strokeDasharray="2 1.8" strokeWidth="1.2" />
+      <circle cx="12" cy="12" r="1.8" fill="#ffd166" stroke="none" />
+      <circle cx="18.2" cy="6.8" r="1.4" fill="#ffd166" stroke="none" />
+    </>
+  ),
+  polygonTool: (
+    <>
+      <polygon points="12,3.4 19.6,7.8 19.6,16.2 12,20.6 4.4,16.2 4.4,7.8" stroke="#eef3fa" fill="rgba(238, 243, 250, 0.08)" strokeWidth="1.8" />
+      <circle cx="12" cy="12" r="1.7" fill="#ffd166" stroke="none" />
+    </>
+  ),
+  interpCurve: (
+    <>
+      <path d="M3 18C7 18 7.5 6 12 6s5 10 9 10" stroke="#eef3fa" strokeWidth="2" />
+      <circle cx="3.8" cy="18" r="1.8" fill="#ffd166" stroke="none" />
+      <circle cx="12" cy="6" r="1.8" fill="#ffd166" stroke="none" />
+      <circle cx="20.2" cy="16" r="1.8" fill="#ffd166" stroke="none" />
+    </>
+  ),
+
+  // ── Surfaces & Solids (Rhino Cerulean) ─────────────────────────────────
+  box: (
+    <>
+      <path d="M3 7 12 2.5 21 7v10l-9 4.5L3 17z" fill="rgba(79, 168, 240, 0.34)" stroke="#6ec0ff" strokeWidth="1.6" />
+      <path d="M3 7 12 2.5 21 7l-9 4.5z" fill="rgba(165, 216, 255, 0.42)" stroke="none" />
+      <path d="M12 11.5 21 7v10l-9 4.5z" fill="rgba(45, 116, 218, 0.35)" stroke="none" />
+      <path d="M3 7l9 4.5L21 7m-9 4.5v10" stroke="#cce8ff" strokeWidth="1.25" />
+    </>
+  ),
+  sphereSolid: (
+    <>
+      <circle cx="12" cy="12" r="8.6" fill="rgba(79, 168, 240, 0.38)" stroke="#6ec0ff" strokeWidth="1.6" />
+      <ellipse cx="12" cy="12" rx="8.6" ry="3" stroke="#b9deff" strokeWidth="1" strokeDasharray="2.2 1.8" />
+      <circle cx="9" cy="8.4" r="2.2" fill="#d8eeff" opacity="0.65" stroke="none" />
+    </>
+  ),
+  cylinderSolid: (
+    <>
+      <path d="M5 6.8v10.4c0 2.2 14 2.2 14 0V6.8" fill="rgba(79, 168, 240, 0.34)" stroke="#6ec0ff" strokeWidth="1.6" />
+      <ellipse cx="12" cy="6.8" rx="7" ry="2.6" fill="rgba(165, 216, 255, 0.48)" stroke="#cce8ff" strokeWidth="1.4" />
+    </>
+  ),
+  coneSolid: (
+    <>
+      <path d="M5 17.6 12 3.2l7 14.4c0 2.4-14 2.4-14 0z" fill="rgba(79, 168, 240, 0.36)" stroke="#6ec0ff" strokeWidth="1.6" />
+      <path d="M5 17.6c0-1.6 14-1.6 14 0" stroke="#b9deff" strokeWidth="1" strokeDasharray="2 1.8" />
+    </>
+  ),
+  torusSolid: (
+    <>
+      <ellipse cx="12" cy="12.2" rx="9.2" ry="6.2" fill="rgba(79, 168, 240, 0.34)" stroke="#6ec0ff" strokeWidth="1.6" />
+      <ellipse cx="12" cy="12.2" rx="3.8" ry="2.2" fill="#1e2229" stroke="#cce8ff" strokeWidth="1.2" />
+    </>
+  ),
+  pipeSolid: (
+    <>
+      <path d="M4.5 16.5L15.5 5.5c3-2 6 1 4 4L8.5 20.5c-2.5 2-6-1.5-4-4z" fill="rgba(79, 168, 240, 0.38)" stroke="#6ec0ff" strokeWidth="1.5" />
+      <ellipse cx="6.5" cy="18.5" rx="2.6" ry="2" transform="rotate(-45 6.5 18.5)" fill="#1e2229" stroke="#cce8ff" strokeWidth="1.1" />
+    </>
+  ),
+  plane: (
+    <path d="M2.5 18 8 6h13.5L16 18z" fill="rgba(79, 168, 240, 0.36)" stroke="#6ec0ff" strokeWidth="1.7" />
+  ),
+  surfacePoints: (
+    <>
+      <path d="M4 19 7 7l13-3-3 12z" fill="rgba(79, 168, 240, 0.28)" stroke="#6ec0ff" strokeWidth="1.6" />
+      <path d="M2 17h4v4H2zM5 5h4v4H5zM18 2h4v4h-4zM15 14h4v4h-4z" fill="#ffd166" stroke="none" />
+    </>
+  ),
+  surfaceGrid: (
+    <>
+      <path d="M3 4q9 5 18 0v14q-9 5-18 0z" fill="rgba(79, 168, 240, 0.26)" stroke="#6ec0ff" strokeWidth="1.6" />
+      <path d="M3 11q9 5 18 0M12 6.5v14" stroke="#b9deff" strokeWidth="1.1" />
+      <path d="M10 11.5h4v4h-4z" fill="#ffd166" stroke="none" />
+    </>
+  ),
+  planarFace: (
+    <path d="M3 4h10v8h8v8H3z" fill="rgba(79, 168, 240, 0.4)" stroke="#7fc1ff" strokeWidth="1.7" />
+  ),
+  extrudeFace: (
+    <>
+      <path d="M3 10h8v4h7v7H3z" fill="rgba(79, 168, 240, 0.42)" stroke="#6ec0ff" strokeWidth="1.6" />
+      <path d="m3 10 4-4h8v4h7v7l-4 4m-7-7 4-4m3 4 4-4M11 10l4-4" stroke="#cce8ff" strokeWidth="1.25" />
+    </>
+  ),
+  pushPull: (
+    <>
+      <path d="m3 17 9-4 9 4-9 4z" fill="rgba(79, 168, 240, 0.42)" stroke="#6ec0ff" strokeWidth="1.6" />
+      <path d="M12 2.5v13.5M8.2 6.3 12 2.5l3.8 3.8M8.2 12.2 12 16l3.8-3.8" stroke="#6ee7a8" strokeWidth="1.9" />
+    </>
+  ),
+  offsetCurve: (
+    <>
+      <path d="M3 20V9a6 6 0 0 1 6-6h12" stroke="#eef3fa" strokeWidth="1.8" />
+      <path d="M9 20v-8a3 3 0 0 1 3-3h9" stroke="#6ee7a8" strokeWidth="1.9" />
+      <path d="m14 14 6 6m-5 0h5v-5" stroke="#ffd166" strokeWidth="1.7" />
+    </>
+  ),
+  offsetSurface: (
+    <>
+      <path d="M3 17 12 13l9 4-9 4z" stroke="#7d92ab" strokeDasharray="3 2.2" strokeWidth="1.3" />
+      <path d="m3 8 9-4 9 4-9 4z" fill="rgba(79, 168, 240, 0.42)" stroke="#6ec0ff" strokeWidth="1.7" />
+      <path d="M12 8.2v4.8" stroke="#6ee7a8" strokeWidth="1.5" />
+    </>
+  ),
+  insetFace: (
+    <>
+      <path d="M3 3h18v18H3z" stroke="#eef3fa" fill="rgba(79, 168, 240, 0.14)" strokeWidth="1.5" />
+      <path d="M3 3l5 5m13-5-5 5m5 13-5-5M3 21l5-5" stroke="#7d92ab" strokeWidth="1.2" />
+      <path d="M8 8h8v8H8z" fill="rgba(79, 168, 240, 0.48)" stroke="#6ee7a8" strokeWidth="1.7" />
+    </>
+  ),
+  cap: (
+    <>
+      <path d="M4 11v6c0 5 16 5 16 0v-6M4 11c0 5 16 5 16 0" stroke="#6ec0ff" fill="rgba(79, 168, 240, 0.22)" strokeWidth="1.6" />
+      <ellipse cx="12" cy="5.5" rx="8" ry="3" fill="rgba(110, 231, 168, 0.48)" stroke="#6ee7a8" strokeWidth="1.6" />
+    </>
+  ),
+  extrude: (
+    <>
+      <path d="M8 8 3 10.5l9 4.5 9-4.5L16 8M3 10.5V17l9 4.5 9-4.5v-6.5M12 15v6.5" stroke="#6ec0ff" strokeWidth="1.6" />
+      <path fill="rgba(79, 168, 240, 0.36)" stroke="none" d="M3 10.5l9 4.5 9-4.5-9-4.5zM12 15l9-4.5V17l-9 4.5z" />
+      <path d="M12 10V2.5m-3.5 3.5L12 2.5 15.5 6" stroke="#6ee7a8" strokeWidth="1.9" />
+    </>
+  ),
+  opening: (
+    <>
+      <path fill="rgba(79, 168, 240, 0.28)" fillRule="evenodd" stroke="none" d="M3 5l18-2v16L3 21zM8 9l8-1v7l-8 1z" />
+      <path d="M3 5l18-2v16L3 21z" stroke="#6ec0ff" strokeWidth="1.6" />
+      <path d="M8 9l8-1v7l-8 1z" stroke="#ff7b72" strokeWidth="1.8" />
+    </>
+  ),
+  loftSrf: (
+    <>
+      <path d="M4 18.5C7 14 17 14 20 18.5L17.5 6.5c-2.5-3-8.5-3-11 0z" fill="rgba(79, 168, 240, 0.3)" stroke="#6ec0ff" strokeWidth="1.5" />
+      <path d="M6.5 6.5c2.5-3 8.5-3 11 0M5.2 12.5c3.5-2.6 10.1-2.6 13.6 0M4 18.5c3-3 13-3 16 0" stroke="#ffd166" strokeWidth="1.4" />
+    </>
+  ),
+  revolveSrf: (
+    <>
+      <line x1="12" y1="2.8" x2="12" y2="21.2" stroke="#ffd166" strokeDasharray="2.2 1.8" strokeWidth="1.3" />
+      <path d="M7 18.2c2-3.5 1.5-8.5-1.2-11.2h12.4c-2.7 2.7-3.2 7.7-1.2 11.2z" fill="rgba(79, 168, 240, 0.34)" stroke="#6ec0ff" strokeWidth="1.6" />
+      <path d="M6 12.4c1.2 2.4 10.8 2.4 12 0" stroke="#6ee7a8" strokeWidth="1.4" />
+    </>
+  ),
+  sweepSrf: (
+    <>
+      <path d="M3.5 18.5C6 10 14 9 20.5 5.5" stroke="#ffd166" strokeWidth="1.6" />
+      <path d="M5.5 19.5c2.5-6.5 9.5-7 15-10.5" stroke="#6ec0ff" strokeWidth="1.8" />
+      <circle cx="4.5" cy="18.8" r="2.2" fill="rgba(79, 168, 240, 0.45)" stroke="#cce8ff" strokeWidth="1.2" />
+    </>
+  ),
+  shellSolid: (
+    <>
+      <path d="M3.5 7.2 12 3l8.5 4.2v9.6L12 21l-8.5-4.2z" fill="rgba(79, 168, 240, 0.3)" stroke="#6ec0ff" strokeWidth="1.6" />
+      <path d="M7 9l5-2.5L17 9v6l-5 2.5L7 15z" fill="#1e2229" stroke="#6ee7a8" strokeWidth="1.3" strokeDasharray="2 1.6" />
+    </>
+  ),
+
+  // ── Booleans & Curve Editing ───────────────────────────────────────────
+  booleanUnion: (
+    <>
+      <circle cx="9.2" cy="14" r="5.6" fill="rgba(79, 168, 240, 0.46)" stroke="#9cd0ff" strokeWidth="1.5" />
+      <circle cx="14.8" cy="10" r="5.6" fill="rgba(79, 168, 240, 0.46)" stroke="#9cd0ff" strokeWidth="1.5" />
+      <path d="M9.2 8.4a5.6 5.6 0 0 1 0 11.2" fill="rgba(79, 168, 240, 0.46)" stroke="none" />
+    </>
+  ),
+  booleanDiff: (
+    <>
+      <rect x="3.5" y="8" width="11.5" height="11.5" rx="1.2" fill="rgba(79, 168, 240, 0.44)" stroke="#6ec0ff" strokeWidth="1.6" />
+      <rect x="9.5" y="4" width="11" height="11" rx="1.2" fill="rgba(255, 123, 114, 0.25)" stroke="#ff7b72" strokeWidth="1.5" strokeDasharray="2.2 1.8" />
+    </>
+  ),
+  booleanInter: (
+    <>
+      <circle cx="9" cy="12" r="5.8" stroke="#7d92ab" strokeDasharray="2.2 1.8" strokeWidth="1.2" />
+      <circle cx="15" cy="12" r="5.8" stroke="#7d92ab" strokeDasharray="2.2 1.8" strokeWidth="1.2" />
+      <path d="M12 6.8a5.8 5.8 0 0 1 0 10.4 5.8 5.8 0 0 1 0-10.4z" fill="rgba(110, 231, 168, 0.52)" stroke="#6ee7a8" strokeWidth="1.5" />
+    </>
+  ),
+  filletCrv: (
+    <>
+      <path d="M5 19V11h8V5" stroke="#7d92ab" strokeDasharray="2 1.8" strokeWidth="1.2" />
+      <path d="M5 19v-6a8 8 0 0 1 8-8h6" stroke="#6ee7a8" strokeWidth="2.1" />
+      <circle cx="13" cy="13" r="1.4" fill="#ffd166" stroke="none" />
+    </>
+  ),
+  chamferCrv: (
+    <>
+      <path d="M5 19V5h14" stroke="#7d92ab" strokeDasharray="2 1.8" strokeWidth="1.2" />
+      <path d="M5 19v-7l7-7h7" stroke="#6ee7a8" strokeWidth="2.1" />
+      <circle cx="5" cy="12" r="1.4" fill="#ffd166" stroke="none" />
+      <circle cx="12" cy="5" r="1.4" fill="#ffd166" stroke="none" />
+    </>
+  ),
+  trimTool: (
+    <>
+      <path d="M4 19 20 5" stroke="#eef3fa" strokeWidth="1.9" />
+      <path d="M4 6l10 8" stroke="#6ec0ff" strokeWidth="1.9" />
+      <path d="M14 14l6 4.8" stroke="#ff7b72" strokeDasharray="2.2 1.8" strokeWidth="1.8" />
+      <circle cx="12.2" cy="12.2" r="1.7" fill="#ffd166" stroke="none" />
+    </>
+  ),
+  joinTool: (
+    <>
+      <path d="M3.5 16c2.5-6 6-8 8.5-4" stroke="#eef3fa" strokeWidth="1.9" />
+      <path d="M12 12c2.5 4 6 2 8.5-4" stroke="#6ee7a8" strokeWidth="1.9" />
+      <circle cx="12" cy="12" r="2.2" fill="#ffd166" stroke="#1b1c20" strokeWidth="0.9" />
+    </>
+  ),
+  explodeTool: (
+    <>
+      <path d="M4 17 8.5 8M15.5 8 20 17M8 18.5h8" stroke="#eef3fa" strokeWidth="1.8" />
+      <circle cx="12" cy="11.5" r="2" fill="#ff7b72" stroke="none" />
+      <path d="M12 3v3M12 21v-2.5" stroke="#ffd166" strokeWidth="1.5" />
+    </>
+  ),
+  split: (
+    <>
+      <path d="M3 6h8L7 18H3z" fill="rgba(79, 168, 240, 0.3)" stroke="#6ec0ff" strokeWidth="1.6" />
+      <path d="M17 6h4v12h-8z" fill="rgba(110, 231, 168, 0.28)" stroke="#6ee7a8" strokeWidth="1.6" />
+      <path d="M15 2.5 9.8 21.5" stroke="#ffd166" strokeWidth="1.8" strokeDasharray="2.4 1.8" />
+    </>
+  ),
+
+  // ── Layers (Iconic Rhino RGB Stacked) ──────────────────────────────────
+  layers: (
+    <>
+      <polygon points="2.5,16.5 12,12 21.5,16.5 12,21" fill="#5da6e8" stroke="#b9deff" strokeWidth="0.7" />
+      <polygon points="2.5,12 12,7.5 21.5,12 12,16.5" fill="#51cf66" stroke="#c3f5cf" strokeWidth="0.7" />
+      <polygon points="2.5,7.5 12,3 21.5,7.5 12,12" fill="#e85d5d" stroke="#ffd0d0" strokeWidth="0.7" />
+    </>
+  ),
+  moveLayer: (
+    <>
+      <polygon points="2.5,16.5 9.2,13 15.8,16.5 9.2,20" fill="#5da6e8" stroke="#b9deff" strokeWidth="0.6" />
+      <polygon points="2.5,11.8 9.2,8.3 15.8,11.8 9.2,15.3" fill="#51cf66" stroke="#c3f5cf" strokeWidth="0.6" />
+      <polygon points="2.5,7 9.2,3.5 15.8,7 9.2,10.5" fill="#e85d5d" stroke="#ffd0d0" strokeWidth="0.6" />
+      <path d="M18.4 5v10.5m-3-3 3 3 3-3" stroke="#ffd166" strokeWidth="2" />
+    </>
+  ),
+  layerStates: (
+    <>
+      <polygon points="2.5,16.2 9.4,12.8 16.4,16.2 9.4,19.6" fill="#5da6e8" stroke="#b9deff" strokeWidth="0.6" />
+      <polygon points="2.5,11.6 9.4,8.2 16.4,11.6 9.4,15" fill="#51cf66" stroke="#c3f5cf" strokeWidth="0.6" />
+      <polygon points="2.5,7 9.4,3.6 16.4,7 9.4,10.4" fill="#e85d5d" stroke="#ffd0d0" strokeWidth="0.6" />
+      <path d="M14.8 10.8h6.4v10l-3.2-2-3.2 2z" fill="#ffd166" stroke="#fff3bf" strokeWidth="0.7" />
+    </>
+  ),
+
+  // ── Transforms, SubD & Mesh ────────────────────────────────────────────
+  move: (
+    <path d="M12 2.5v19M2.5 12h19M9 5.5l3-3 3 3M9 18.5l3 3 3-3M5.5 9l-3 3 3 3M18.5 9l3 3-3 3" stroke="#7fc1ff" strokeWidth="1.9" />
+  ),
+  copyTool: (
+    <>
+      <rect x="4" y="8" width="11" height="11" rx="1.4" stroke="#7d92ab" strokeDasharray="2.2 1.8" strokeWidth="1.5" />
+      <rect x="9" y="4" width="11" height="11" rx="1.4" fill="rgba(110, 231, 168, 0.24)" stroke="#6ee7a8" strokeWidth="1.7" />
+    </>
+  ),
+  rotate: (
+    <>
+      <path d="M4.2 12a7.8 7.8 0 1 1 7.8 7.8M2 8.2l2.2 3.8 4-2" stroke="#6ee7a8" strokeWidth="1.9" />
+      <circle cx="12" cy="12" r="2.1" fill="#ffd166" stroke="none" />
+    </>
+  ),
+  scale: (
+    <>
+      <path d="M4 12V4h7m9 9v7h-8" stroke="#7d92ab" strokeDasharray="2 1.8" strokeWidth="1.4" />
+      <path d="M4 13h7v7H4z" fill="rgba(79, 168, 240, 0.35)" stroke="#6ec0ff" strokeWidth="1.6" />
+      <path d="M12 12l8-8m-6 0h6v6" stroke="#6ee7a8" strokeWidth="1.9" />
+    </>
+  ),
+  mirrorTool: (
+    <>
+      <line x1="12" y1="2.8" x2="12" y2="21.2" stroke="#ffd166" strokeDasharray="2.4 1.8" strokeWidth="1.5" />
+      <polygon points="3.5,17.5 9.6,6.5 9.6,17.5" fill="rgba(79, 168, 240, 0.35)" stroke="#6ec0ff" strokeWidth="1.5" />
+      <polygon points="20.5,17.5 14.4,6.5 14.4,17.5" fill="rgba(110, 231, 168, 0.3)" stroke="#6ee7a8" strokeWidth="1.5" />
+    </>
+  ),
+  arrayLinear: (
+    <>
+      <rect x="3" y="9" width="4.4" height="6" rx="0.7" fill="rgba(79, 168, 240, 0.35)" stroke="#6ec0ff" strokeWidth="1.4" />
+      <rect x="9.8" y="9" width="4.4" height="6" rx="0.7" fill="rgba(110, 231, 168, 0.3)" stroke="#6ee7a8" strokeWidth="1.4" />
+      <rect x="16.6" y="9" width="4.4" height="6" rx="0.7" fill="rgba(110, 231, 168, 0.3)" stroke="#6ee7a8" strokeWidth="1.4" />
+      <path d="M4 18.8h16m-2.5-2 2.5 2-2.5 2" stroke="#ffd166" strokeWidth="1.4" />
+    </>
+  ),
+  arrayPolar: (
+    <>
+      <circle cx="12" cy="12" r="7.5" stroke="#7d92ab" strokeDasharray="2 2" strokeWidth="1.2" />
+      <circle cx="12" cy="4.5" r="2" fill="#6ec0ff" stroke="none" />
+      <circle cx="19.5" cy="12" r="2" fill="#6ee7a8" stroke="none" />
+      <circle cx="12" cy="19.5" r="2" fill="#6ee7a8" stroke="none" />
+      <circle cx="4.5" cy="12" r="2" fill="#6ee7a8" stroke="none" />
+      <circle cx="12" cy="12" r="1.5" fill="#ffd166" stroke="none" />
+    </>
+  ),
+  subdBox: (
+    <>
+      <rect x="4" y="4" width="16" height="16" rx="4.5" fill="rgba(44, 199, 199, 0.34)" stroke="#38d9d9" strokeWidth="1.7" />
+      <path d="M4 12h16M12 4v16" stroke="#a8ffff" strokeWidth="1.15" />
+    </>
+  ),
+  subdSphere: (
+    <>
+      <circle cx="12" cy="12" r="8.5" fill="rgba(44, 199, 199, 0.34)" stroke="#38d9d9" strokeWidth="1.7" />
+      <ellipse cx="12" cy="12" rx="8.5" ry="3.2" stroke="#a8ffff" strokeWidth="1" />
+      <ellipse cx="12" cy="12" rx="3.2" ry="8.5" stroke="#a8ffff" strokeWidth="1" />
+    </>
+  ),
+  subdCylinder: (
+    <>
+      <path d="M5.5 6.8v10.4c0 2.2 13 2.2 13 0V6.8" fill="rgba(44, 199, 199, 0.32)" stroke="#38d9d9" strokeWidth="1.6" />
+      <ellipse cx="12" cy="6.8" rx="6.5" ry="2.5" fill="rgba(168, 255, 255, 0.35)" stroke="#a8ffff" strokeWidth="1.3" />
+      <path d="M12 9.3v10.2M5.5 12c2.5 1.8 10.5 1.8 13 0" stroke="#a8ffff" strokeWidth="0.95" />
+    </>
+  ),
+  subdPlane: (
+    <>
+      <rect x="3.8" y="6.2" width="16.4" height="11.6" rx="2.6" fill="rgba(44, 199, 199, 0.32)" stroke="#38d9d9" strokeWidth="1.6" />
+      <path d="M3.8 12h16.4M9.4 6.2v11.6M14.6 6.2v11.6" stroke="#a8ffff" strokeWidth="1" />
+    </>
+  ),
+  meshGrid: (
+    <>
+      <polygon points="12,3.5 20.5,12 12,20.5 3.5,12" fill="rgba(185, 103, 214, 0.32)" stroke="#c678e8" strokeWidth="1.6" />
+      <path d="M12 3.5v17M3.5 12h17M7.75 7.75l8.5 8.5M16.25 7.75l-8.5 8.5" stroke="#e8c6f5" strokeWidth="1" />
+    </>
+  ),
+
+  // ── Navigation, History & Exchange ─────────────────────────────────────
+  undo: (
+    <path d="M8 5.2 3 10.2l5 5M4 10.2h10a6.8 6.8 0 0 1 6.8 6.8v1.5" stroke="#9ec5ff" strokeWidth="2.1" />
+  ),
+  redo: (
+    <path d="m16 5.2 5 5-5 5m4-5H10a6.8 6.8 0 0 0-6.8 6.8v1.5" stroke="#9ec5ff" strokeWidth="2.1" />
+  ),
+  fourView: (
+    <>
+      <rect x="3.5" y="3.5" width="17" height="17" rx="1.2" stroke="#eef3fa" fill="rgba(158, 197, 255, 0.1)" strokeWidth="1.6" />
+      <path d="M12 3.5v17M3.5 12h17" stroke="#7fc1ff" strokeWidth="1.5" />
+    </>
+  ),
+  fourViewOn: (
+    <>
+      <path d="M3 3h18v7M3 3v18h7M12 3v8M3 12h8" stroke="#7fc1ff" strokeWidth="1.7" />
+      <path d="m13 17 3 3 6-7" stroke="#6ee7a8" strokeWidth="2.1" />
+    </>
+  ),
+  zoomSelected: (
+    <>
+      <circle cx="10" cy="10" r="6.8" stroke="#eef3fa" fill="rgba(79, 168, 240, 0.14)" strokeWidth="1.8" />
+      <path d="m15 15 6 6" stroke="#eef3fa" strokeWidth="2.1" />
+      <path fill="#ffd166" stroke="none" d="M7 7h6v6H7z" />
+    </>
+  ),
+  gumball: (
+    <>
+      <path d="M9 14V3.2m-2.8 2.8L9 3.2l2.8 2.8" stroke="#4fa8f0" strokeWidth="2" />
+      <path d="M9 14h11.6m-2.8-2.8 2.8 2.8-2.8 2.8" stroke="#ff6b6b" strokeWidth="2" />
+      <path d="M9 14l-5.6 5.6m0-3.6v3.6H7" stroke="#51cf66" strokeWidth="2" />
+      <path d="M13 8.2a2.4 2.4 0 0 1 2.2 2.2" stroke="#ffd166" strokeWidth="1.6" />
+    </>
+  ),
+  zoomExtents: (
+    <>
+      <path d="M3 8V3h5m8 0h5v5M3 16v5h5m8 0h5v-5" stroke="#9ec5ff" strokeWidth="1.8" />
+      <rect x="7" y="9" width="10" height="6" fill="rgba(79, 168, 240, 0.3)" stroke="#6ec0ff" strokeWidth="1.5" />
+    </>
+  ),
+  importFile: (
+    <>
+      <path d="M3.5 15.5v4.5h17v-4.5" stroke="#cbd3df" strokeWidth="1.8" />
+      <path d="M12 3.5v11.5m-4.5-4.5L12 15l4.5-4.5" stroke="#6ec0ff" strokeWidth="2.1" />
+    </>
+  ),
+  exportFile: (
+    <>
+      <path d="M3.5 15.5v4.5h17v-4.5" stroke="#cbd3df" strokeWidth="1.8" />
+      <path d="M12 15V3.5M7.5 8 12 3.5 16.5 8" stroke="#6ee7a8" strokeWidth="2.1" />
+    </>
+  ),
+  dxfImport: (
+    <>
+      <path d="M5 3h9l5 5v12.5a.8.8 0 0 1-.8.8H5a.8.8 0 0 1-.8-.8V3.8A.8.8 0 0 1 5 3z" fill="rgba(79, 168, 240, 0.2)" stroke="#6ec0ff" strokeWidth="1.5" />
+      <path d="M14 3v5h5" stroke="#6ec0ff" strokeWidth="1.3" />
+      <path d="M11.6 10.2v6.6m-2.8-2.8 2.8 2.8 2.8-2.8" stroke="#ffd166" strokeWidth="1.9" />
+    </>
+  ),
+  dxfExport: (
+    <>
+      <path d="M5 3h9l5 5v12.5a.8.8 0 0 1-.8.8H5a.8.8 0 0 1-.8-.8V3.8A.8.8 0 0 1 5 3z" fill="rgba(110, 231, 168, 0.18)" stroke="#6ee7a8" strokeWidth="1.5" />
+      <path d="M14 3v5h5" stroke="#6ee7a8" strokeWidth="1.3" />
+      <path d="M11.6 16.8v-6.6m-2.8 2.8 2.8-2.8 2.8 2.8" stroke="#ffd166" strokeWidth="1.9" />
+    </>
+  ),
+
+  // ── Clipping & Drafting ────────────────────────────────────────────────
+  clippingDrawing: (
+    <>
+      <path d="M4 3h10l6 6v12H4zM14 3v6h6" fill="rgba(230, 237, 247, 0.12)" stroke="#cbd3df" strokeWidth="1.5" />
+      <path d="m7 16 3-4 4 4 3-2" stroke="#6ec0ff" strokeWidth="1.8" />
+    </>
+  ),
+  clippingCurves: (
+    <>
+      <path d="M3 4h17v12H3z" stroke="#7d92ab" strokeDasharray="2.2 2.4" strokeWidth="1.3" />
+      <path d="M3 15 7 8l5 7 4-3 4 3" stroke="#6ec0ff" strokeWidth="1.8" />
+      <path d="M12 15v6.5m-2.6-2.6 2.6 2.6 2.6-2.6" stroke="#ffd166" strokeWidth="1.7" />
+    </>
+  ),
+  clippingSlices: (
+    <>
+      <path d="m3 7 9-4.5L21 7l-9 4.5z" fill="rgba(255, 209, 102, 0.42)" stroke="#ffd166" strokeWidth="1.5" />
+      <path d="m3 12 9 4.5 9-4.5M3 16.8l9 4.5 9-4.5" stroke="#6ec0ff" strokeWidth="1.5" />
+    </>
+  ),
+  make2dTool: (
+    <>
+      <path d="M3 18h18M4.5 18V7.5l6-3.5v14M10.5 10.5h7v7.5" stroke="#eef3fa" strokeWidth="1.6" />
+      <path d="M13.5 13.5h2v2h-2z" fill="#7fc1ff" stroke="none" />
+    </>
+  ),
+  measureRuler: (
+    <>
+      <rect x="3" y="8.5" width="18" height="7" rx="1.2" transform="rotate(-30 12 12)" fill="rgba(255, 209, 102, 0.22)" stroke="#ffd166" strokeWidth="1.6" />
+      <path d="M7.5 14.5l1.5 2.5M10.5 12.7l1 1.7M13.5 10.9l1.5 2.5" stroke="#ffd166" strokeWidth="1.4" />
+    </>
+  ),
+
+  // ── Standard Ribbon Bespoke Icons (v3 approved) ────────────────────────
+  newDoc: (
+    <>
+      <path d="M5.5 3h8.5l5 5v12.5a1 1 0 0 1-1 1h-12.5a1 1 0 0 1-1-1V4a1 1 0 0 1 1-1z" fill="#dde4ef" stroke="#8592a6" strokeWidth="1" />
+      <path d="M14 3v5h5z" fill="#aeb8c7" stroke="none" />
+    </>
+  ),
+  openFolder: (
+    <>
+      <path d="M2.8 6.8a1.2 1.2 0 0 1 1.2-1.2h5.2l2 2.2h8.8a1.2 1.2 0 0 1 1.2 1.2v9a1.2 1.2 0 0 1-1.2 1.2H4a1.2 1.2 0 0 1-1.2-1.2z" fill="#d99f2e" stroke="#f7cf6c" strokeWidth="0.9" />
+      <path d="M2.8 10.4h18.4v7.6a1.2 1.2 0 0 1-1.2 1.2H4a1.2 1.2 0 0 1-1.2-1.2z" fill="#f0be4a" stroke="none" />
+    </>
+  ),
+  saveDisk: (
+    <>
+      <rect x="3.5" y="3.5" width="17" height="17" rx="2" fill="#4f93e6" stroke="#8ec2ff" strokeWidth="1" />
+      <rect x="7" y="3.5" width="9.5" height="5.8" rx="0.5" fill="#dce8f8" stroke="none" />
+      <rect x="7" y="13.5" width="10" height="7" rx="0.6" fill="#25354a" stroke="none" />
+    </>
+  ),
+  blueprintGh: (
+    <>
+      <circle cx="12" cy="12" r="9" fill="#3ba552" stroke="#7ee3a2" strokeWidth="1" />
+      <path d="M7.5 9c3 0 4 6 9 6" stroke="#ffffff" strokeWidth="1.5" />
+      <circle cx="7.5" cy="9" r="1.9" fill="#ffffff" stroke="none" />
+      <circle cx="16.5" cy="15" r="1.9" fill="#ffd43b" stroke="none" />
+    </>
+  ),
+  buildRun: (
+    <>
+      <circle cx="12" cy="12" r="8.6" fill="rgba(81, 207, 102, 0.2)" stroke="#51cf66" strokeWidth="1.7" />
+      <polygon points="9.8,7.6 17.4,12 9.8,16.4" fill="#51cf66" stroke="none" />
+    </>
+  ),
+  hideEye: (
+    <>
+      <path d="M2.8 12q9.2-8.2 18.4 0-9.2 8.2-18.4 0z" stroke="#e5c85c" strokeWidth="1.7" />
+      <circle cx="12" cy="12" r="2.7" fill="#e5c85c" stroke="none" />
+      <path d="M4.5 4.5l15 15" stroke="#ff7b72" strokeWidth="1.9" />
+    </>
+  ),
+  showEye: (
+    <>
+      <path d="M2.8 12q9.2-8.2 18.4 0-9.2 8.2-18.4 0z" stroke="#ffd43b" fill="rgba(255, 212, 59, 0.16)" strokeWidth="1.7" />
+      <circle cx="12" cy="12" r="2.8" fill="#ffd43b" stroke="none" />
+    </>
+  ),
+  lockPad: (
+    <>
+      <path d="M7.6 11V7.6a4.4 4.4 0 0 1 8.8 0V11" stroke="#e29d4b" strokeWidth="2" />
+      <rect x="5" y="10.8" width="14" height="10" rx="2" fill="#e29d4b" stroke="#ffd8a8" strokeWidth="0.8" />
+    </>
+  ),
+  unlockPad: (
+    <>
+      <path d="M8.2 11V7.4a4.2 4.2 0 0 1 7.6-2.2" stroke="#9ec5ff" strokeWidth="1.9" />
+      <rect x="5" y="10.8" width="14" height="10" rx="2" stroke="#9ec5ff" fill="rgba(158, 197, 255, 0.14)" strokeWidth="1.6" />
+    </>
+  ),
+  optionsGear: (
+    <>
+      <circle cx="12" cy="12" r="7.2" stroke="#e5c85c" fill="rgba(229, 200, 92, 0.15)" strokeWidth="2.4" strokeDasharray="3.2 2.4" />
+      <circle cx="12" cy="12" r="2.9" fill="#e5c85c" stroke="none" />
+    </>
+  ),
+  helpBadge: (
+    <>
+      <circle cx="12" cy="12" r="9" fill="#3a7bd5" stroke="#69a7f5" strokeWidth="0.9" />
+      <path d="M9.1 9.2a3.1 3.1 0 1 1 4.3 2.8c-.9.4-1.4 1-1.4 2" stroke="#ffffff" strokeWidth="2.2" />
+      <circle cx="12" cy="17.2" r="1.25" fill="#ffffff" stroke="none" />
+    </>
+  ),
+  shortcutsKey: (
+    <>
+      <rect x="3" y="5.5" width="18" height="13" rx="2.2" fill="#2c323d" stroke="#ffd166" strokeWidth="1.5" />
+      <path d="M6.8 9.6h1.6M11 9.6h1.6M15.2 9.6h1.6M7.2 14h9.6" stroke="#eef3fa" strokeWidth="1.6" />
+    </>
+  ),
+  sunTool: (
+    <>
+      <circle cx="12" cy="12" r="4.8" fill="#ff922b" stroke="#ffd43b" strokeWidth="1" />
+      <path d="M12 2.6v2.6M12 18.8v2.6M2.6 12h2.6M18.8 12h2.6M5.4 5.4l1.8 1.8M16.8 16.8l1.8 1.8M18.6 5.4l-1.8 1.8M7.2 16.8l-1.8 1.8" stroke="#ffd43b" strokeWidth="1.8" />
+    </>
+  ),
+  cameraRender: (
+    <>
+      <path d="M3 8.2h3.5l1.4-2.2h8.2l1.4 2.2H21a1.2 1.2 0 0 1 1.2 1.2v9a1.2 1.2 0 0 1-1.2 1.2H3a1.2 1.2 0 0 1-1.2-1.2v-9A1.2 1.2 0 0 1 3 8.2z" fill="#9aa8bc" stroke="#dce4ef" strokeWidth="1" />
+      <circle cx="12" cy="13.8" r="3.8" fill="#3a7bd5" stroke="#1b1c20" strokeWidth="1.2" />
+    </>
+  ),
+  pointsOn: (
+    <>
+      <path d="M3.5 18C6.5 10 11 5.5 20.5 6" stroke="#eef3fa" strokeWidth="1.7" />
+      <path d="M3.5 18 8 6l12.5 0" stroke="#7d92ab" strokeDasharray="2 1.8" strokeWidth="1.1" />
+      <circle cx="3.5" cy="18" r="1.9" fill="#ffd166" stroke="none" />
+      <circle cx="8" cy="6" r="1.9" fill="#ffd166" stroke="none" />
+      <circle cx="20.5" cy="6" r="1.9" fill="#ffd166" stroke="none" />
+    </>
+  ),
+  pointsOff: (
+    <>
+      <path d="M3.5 18C6.5 10 11 5.5 20.5 6" stroke="#9aa8bc" strokeWidth="1.7" />
+      <path d="M6 6l12 12" stroke="#ff7b72" strokeWidth="1.8" />
+    </>
+  ),
+  cplaneAxis: (
+    <>
+      <path d="M3.5 15.8 10 11h10.5l-6.5 4.8z" fill="rgba(79, 168, 240, 0.24)" stroke="#7d92ab" strokeWidth="1.1" />
+      <path d="M10 13.5V4" stroke="#4fa8f0" strokeWidth="1.9" />
+      <path d="M10 13.5h8.2" stroke="#ff6b6b" strokeWidth="1.9" />
+      <path d="M10 13.5l-5 4.5" stroke="#51cf66" strokeWidth="1.9" />
+    </>
+  ),
+  deleteTrash: (
+    <path d="M5.8 5.8l12.4 12.4M18.2 5.8 5.8 18.2" stroke="#ff7b72" strokeWidth="2.4" />
+  ),
+  groupTool: (
+    <>
+      <rect x="4" y="4" width="16" height="16" rx="1.6" stroke="#ffd166" strokeDasharray="2.5 2" strokeWidth="1.3" />
+      <rect x="6.6" y="7" width="5.2" height="5.2" fill="#6ec0ff" stroke="none" />
+      <circle cx="14.6" cy="14.6" r="2.8" fill="#6ee7a8" stroke="none" />
+    </>
+  ),
+  blockTool: (
+    <>
+      <path d="M12 3.2 20 7.2v9.6l-8 4-8-4V7.2z" fill="rgba(110, 231, 168, 0.28)" stroke="#6ee7a8" strokeWidth="1.6" />
+      <path d="M4 7.2l8 4 8-4M12 11.2v9.6" stroke="#c3f5cf" strokeWidth="1.1" />
+      <circle cx="12" cy="11.2" r="1.6" fill="#ffd166" stroke="none" />
+    </>
+  ),
+  osnapMagnet: (
+    <>
+      <path d="M6 4v7.5a6 6 0 0 0 12 0V4" stroke="#ff7b72" strokeWidth="3.2" />
+      <rect x="4.4" y="3.2" width="3.2" height="3.2" fill="#eef3fa" stroke="none" />
+      <rect x="16.4" y="3.2" width="3.2" height="3.2" fill="#eef3fa" stroke="none" />
+    </>
+  ),
+
+  // ── Display Mode Preview Glyphs (Rhino 9 Shaded Spheres/Modes) ─────────
+  shaded: (
+    <>
+      <circle cx="12" cy="12" r="8.8" fill="rgba(79, 168, 240, 0.35)" stroke="#6ec0ff" strokeWidth="1.5" />
+      <path fill="#4fa8f0" stroke="none" d="M12 3.2a8.8 8.8 0 0 1 0 17.6c4.6-4.4 4.6-13.2 0-17.6z" />
+      <circle cx="8.8" cy="8.5" r="2.1" fill="#d8eeff" opacity="0.65" stroke="none" />
+    </>
+  ),
+  wireframe: (
+    <path d="M3 7l9-4.5L21 7v10l-9 4.5L3 17zM3 7l9 4.5L21 7M12 2.5v19M3 17l9-4.5 9 4.5" stroke="#9ec5ff" strokeWidth="1.45" />
+  ),
+  ghosted: (
+    <>
+      <path d="M8.5 8.5h12v12h-12z" fill="rgba(165, 216, 255, 0.25)" stroke="#7fc1ff" strokeWidth="1.4" />
+      <path d="M3.5 3.5h12v12h-12z" stroke="#eef3fa" strokeDasharray="3.2 2.4" strokeWidth="1.4" />
+    </>
+  ),
+  xray: (
+    <>
+      <path d="M3 8V3h5m8 0h5v5M3 16v5h5m8 0h5v-5M2 12h20" stroke="#7fc1ff" strokeWidth="1.4" />
+      <circle cx="12" cy="12" r="4.8" fill="rgba(56, 217, 217, 0.28)" stroke="#38d9d9" strokeWidth="1.5" />
+    </>
+  ),
+  rendered: (
+    <>
+      <rect x="3" y="4" width="18" height="16" rx="1.6" fill="#233248" stroke="#6ec0ff" strokeWidth="1.4" />
+      <path d="M3 17l7-7.5 5.5 6 2-2 3.5 3.5v3H3z" fill="#5da6e8" opacity="0.7" stroke="none" />
+      <circle cx="16.5" cy="8.5" r="2.1" fill="#ffd43b" stroke="none" />
+    </>
+  ),
+  arctic: (
+    <path d="M12 2.5v19M3 7l18 10M3 17 21 7M9.2 4.5 12 7l2.8-2.5M9.2 19.5 12 17l2.8 2.5" stroke="#d8f0ff" strokeWidth="1.7" />
+  ),
+  technical: (
+    <>
+      <path d="M3 3v18h18z" fill="rgba(79, 168, 240, 0.2)" stroke="#6ec0ff" strokeWidth="1.6" />
+      <path d="M8 14v2.2h2.2M3 9h2m-2 5h2m9 7v-2" stroke="#eef3fa" strokeWidth="1.4" />
+    </>
+  ),
+  pen: (
+    <>
+      <path d="M3 21l4-12 8-3 3 3-3 8zM3 21l7-7" fill="rgba(255, 209, 102, 0.22)" stroke="#ffd166" strokeWidth="1.6" />
+      <path d="M15 6l3-3 3 3-3 3" stroke="#eef3fa" strokeWidth="1.5" />
+      <circle cx="11" cy="13" r="1.7" fill="#ffd166" stroke="none" />
+    </>
+  ),
+  concept: (
+    <>
+      <path d="M2.5 20h19" stroke="#9aa8bc" strokeWidth="1.6" />
+      <path d="M5 20V9l7.5-5.5V20z" fill="rgba(110, 231, 168, 0.26)" stroke="#6ee7a8" strokeWidth="1.5" />
+      <path d="M12.5 10h6v10z" fill="rgba(79, 168, 240, 0.26)" stroke="#6ec0ff" strokeWidth="1.5" />
+    </>
+  ),
+  artistic: (
+    <path d="M9 13 18 3a2.1 2.1 0 0 1 3 3L11 16M9 13c-6-1-3 6-7 7 5 2 10 0 9-4z" fill="rgba(240, 101, 149, 0.24)" stroke="#f06595" strokeWidth="1.6" />
+  ),
+  monochrome: (
+    <>
+      <path d="M3 5h18v14H3z" stroke="#cbd3df" strokeWidth="1.5" />
+      <path fill="#eef3fa" stroke="none" d="M15 5h6v14h-6z" />
+      <path fill="#7d8999" stroke="none" d="M9 5h6v14H9z" />
+    </>
+  ),
 } as const;
 
 export type CadGlyph = keyof typeof glyphs;

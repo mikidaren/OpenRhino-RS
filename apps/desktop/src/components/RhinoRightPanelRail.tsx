@@ -1,10 +1,11 @@
 import { useEffect, useId, useRef, useState } from "react";
-import { Box, Layers, Lightbulb, PanelRight, Plus, Settings, Sun } from "lucide-react";
+import { Plus, Settings } from "lucide-react";
 import type { AppLanguage } from "../i18n";
 import {
   DEFAULT_RHINO_RIGHT_PANELS, PANEL_RAIL_ORDER, RHINO_RAIL_PREFERENCES, RHINO_RIGHT_PANELS, TOMO_RIGHT_EXTENSIONS,
   type RhinoRightPanelId, type RhinoRightPanelPorts,
 } from "./rhinoRightPanelRegistry";
+import { RhinoPanelIcon } from "./RhinoPanelIcons";
 import "./RhinoRightPanelRail.css";
 
 const entries = [...RHINO_RIGHT_PANELS, ...TOMO_RIGHT_EXTENSIONS];
@@ -29,30 +30,6 @@ function readPreferences(): State {
 
 export function rhinoRailPanelInitiallyEnabled(id: RhinoRightPanelId) {
   return readPreferences().enabled.includes(id);
-}
-
-function RailIcon({ id }: { id: RhinoRightPanelId }) {
-  if (id === "Properties") return <svg viewBox="0 0 24 24" fill="none" strokeWidth="3" aria-hidden="true">
-    <path d="M4 12a8 8 0 0 1 8-8" stroke="#ed686c" /><path d="M12 4a8 8 0 0 1 8 8" stroke="#ffd365" />
-    <path d="M20 12a8 8 0 0 1-8 8" stroke="#69d98d" /><path d="M12 20a8 8 0 0 1-8-8" stroke="#65b8f5" />
-  </svg>;
-  if (id === "Layers") return <svg viewBox="0 0 24 24" fill="none" strokeWidth="2" aria-hidden="true">
-    <path d="M2 14l10 6 10-6" stroke="#64b6f6" /><path d="M2 10l10 6 10-6" stroke="#74d795" />
-    <path d="M12 3l10 5-10 5L2 8z" stroke="#ff7478" />
-  </svg>;
-  if (id === "Materials") return <svg viewBox="0 0 24 24" aria-hidden="true">
-    <circle cx="15" cy="15" r="6" fill="none" stroke="#ff9d43" strokeWidth="2"/>
-    <path d="M3 4l5-2 6 12-5 2z" fill="#eaf1fc"/><path d="M9 16l5-2 1 2-5 2z" fill="#9caec8"/>
-  </svg>;
-  if (id === "Sun") return <Sun color="#ffae54" aria-hidden="true" />;
-  if (id === "BoxEdit") return <Box color="#69d98d" aria-hidden="true" />;
-  if (id === "Help") return <svg viewBox="0 0 24 24" aria-hidden="true">
-    <rect x="2" y="2" width="20" height="20" rx="4" fill="#4c91e9" />
-    <path d="M9 9a3.2 3.2 0 1 1 4.4 2.9c-1 .4-1.4 1-1.4 2.2M12 17v.1"
-      fill="none" stroke="white" strokeWidth="2.3" strokeLinecap="round" />
-  </svg>;
-  if (id === "Lights") return <Lightbulb color="#ffda73" aria-hidden="true" />;
-  return id === "LayerStateManager" ? <Layers aria-hidden="true" /> : <PanelRight aria-hidden="true" />;
 }
 
 export interface RhinoRightPanelRailProps {
@@ -101,7 +78,8 @@ export function RhinoRightPanelRail({ language, enabledPanels, activePanel, onCl
       aria-checked={available && settings.enabled.includes(id)} aria-disabled={!available || undefined}
       title={available ? label : label + (zh ? "（规划中）" : " (Planned)")}
       onClick={() => toggle(id, label)}>
-      <span aria-hidden="true">{available && settings.enabled.includes(id) ? "☑" : "☐"}</span>{label}
+      <span aria-hidden="true">{available && settings.enabled.includes(id) ? "☑" : "☐"}</span>
+      <RhinoPanelIcon id={id} size={16} className="rhino9-panel-rail__option-icon" />{label}
     </button>;
   });
 
@@ -127,7 +105,7 @@ export function RhinoRightPanelRail({ language, enabledPanels, activePanel, onCl
             if (activePanel === id && onClosePanel) onClosePanel(); else open();
             setCustomize(false);
           }}>
-          <RailIcon id={id} />{!settings.compact && <span aria-hidden="true">{micro}</span>}
+          <RhinoPanelIcon id={id} size={22} />{!settings.compact && <span aria-hidden="true">{micro}</span>}
         </button>;
       })}
     </div>

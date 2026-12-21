@@ -1,27 +1,25 @@
 import { useRef } from "react";
-import {
-  Ellipsis, FolderOpen, PanelsTopLeft,
-  Play, Save, X, type LucideIcon,
-} from "lucide-react";
+import { Ellipsis, X, type LucideIcon } from "lucide-react";
 import { t, type AppLanguage } from "../i18n/index";
 import { iconForCommand, RIBBON_GROUPS, shortLabelForCommand } from "../rhino/toolbarConfig";
+import { cadTool } from "./CadIcon";
 import { RhinoCommandHint } from "./RhinoCommandHint";
 import "./StandardRibbon.css";
 
 type Action = [command:string, en:string, zh:string, icon?:LucideIcon];
 const groups: { en:string; zh:string; actions:Action[] }[] = [
   { en:"Project", zh:"项目", actions:[
-    ["Open","Open","打开工程",FolderOpen], ["Import","Import","导入文件"], ["Save","Save","保存",Save],
+    ["Open","Open","打开工程",cadTool("openFolder")], ["Import","Import","导入文件"], ["Save","Save","保存",cadTool("saveDisk")],
   ] },
   { en:"Model", zh:"建模", actions:[
     ["Polyline","Polyline","折线"], ["Rectangle","Rectangle","矩形"],
     ["ExtrudeCrv","Extrude","挤出"], ["Box","Box","盒体"],
   ] },
   { en:"Blueprint", zh:"蓝图", actions:[
-    ["Grasshopper","Canvas","画布",PanelsTopLeft], ["Build","Build","编译",Play],
+    ["Grasshopper","Canvas","画布",cadTool("blueprintGh")], ["Build","Build","编译",cadTool("buildRun")],
   ] },
   { en:"DXF", zh:"图纸交换", actions:[
-    ["ImportCAD","Import DXF","导入 DXF"], ["ExportDXF","DXF: selection first","DXF 选中优先"],
+    ["ImportCAD","Import DXF","导入 DXF",cadTool("dxfImport")], ["ExportDXF","DXF: selection first","DXF 选中优先",cadTool("dxfExport")],
   ] },
 ];
 const primary = new Set(groups.flatMap(g => g.actions.map(([cmd]) => cmd)));
