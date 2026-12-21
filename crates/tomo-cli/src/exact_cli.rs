@@ -84,6 +84,48 @@ impl<'a> ToolArgs<'a> {
 
 #[path = "ifc_cli.rs"]
 mod ifc_cli;
+/// Read-only exact room extraction for world-XY source rings. Input order
+/// does not dictate room order; the kernel returns canonical containment order.
+pub(crate) fn run_room_areas(args: &[String]) -> CliResult<Value> {
+    use tomo_geom::Vec3;
+    use tomo_nurbs::brep::v2::command::{EntityIdV2, KernelLocalPlaneV2};
+    let args = ToolArgs::new(
+        args,
+        &["--rings", "--expect-revision"],
+        &[],
+        "usage: tomo3d kernel room-areas <checkpoint> --rings ID,ID --expect-revision N",
+    )?;
+    let ids = args
+        .required("--rings")?
+        .split(',')
+        .map(|s| EntityIdV2(s.to_string()))
+        .collect::<Vec<_>>();
+    if ids.is_empty() || ids.len() > 256 || ids.iter().any(|id| id.0.is_empty()) {
+        return Err("expected 1..256 comma-separated nonempty ring IDs".into());
+    }
+    let revision = args
+        .required("--expect-revision")?
+        .parse::<u64>()
+        .map_err(|_| "invalid revision".to_string())?;
+    let session = crate::exact_io::load_checkpoint(args.path)?;
+    if session.revision() != revision {
+        return Err("checkpoint revision mismatch".into());
+    }
+    let plane = KernelLocalPlaneV2 {
+        origin: Vec3::zero(),
+        x_axis: Vec3::unit_x(),
+        y_axis: Vec3::unit_y(),
+        normal: Vec3::unit_z(),
+    };
+    let cert = session
+        .room_area_certificates(&ids, plane)
+        .map_err(|e| e.to_string())?;
+    Ok(
+        json!({"revision":revision,"chart":"world_xy","area_unit":"m2","regions":cert.iter().map(|c|
+        json!({"lower":c.lower,"upper":c.upper,"midpoint":c.midpoint()})).collect::<Vec<_>>() }),
+    )
+}
+
 pub(crate) fn run_ifc_export(args: &[String]) -> CliResult<Value> {
     ifc_cli::run(args)
 }
@@ -534,4 +576,59 @@ pub(crate) fn run_subd_refinement(args: &[String]) -> CliResult<Value> {
 
 pub(crate) fn run_ifc_export_model(args: &[String]) -> CliResult<Value> {
     ifc_cli::run_model(args)
+}
+
+#[cfg(test)]
+mod j1_room_tests {
+    use super::*;
+    use tomo_geom::{Plane, Vec3};
+    use tomo_nurbs::brep::v2::{
+        command::{EntityIdV2, KernelEntityV2},
+        session::KernelSessionV2,
+        Curve3D,
+    };
+    #[test]
+    fn room_area_cli_cold_checkpoint_exact_and_unchanged() {
+        let mut s = KernelSessionV2::new("room-cli").unwrap();
+        let records = [("outer", 4.), ("hole", 2.), ("island", 1.)]
+            .into_iter()
+            .map(|(name, radius)| KernelEntityV2::Curve {
+                id: EntityIdV2(name.into()),
+                curve: Curve3D::Circle {
+                    frame: Plane {
+                        origin: Vec3::new(500_000., 4_000_000., 0.),
+                        ..Plane::xy()
+                    },
+                    radius,
+                },
+            })
+            .collect();
+        s.import_entities_atomic_at(0, records).unwrap();
+        let cp = s.export_checkpoint_json().unwrap();
+        let path = std::env::temp_dir().join(format!("tomo-j1-room-{}.json", uuid::Uuid::new_v4()));
+        std::fs::write(&path, &cp).unwrap();
+        let args = vec![
+            path.to_string_lossy().into_owned(),
+            "--rings".into(),
+            "island,hole,outer".into(),
+            "--expect-revision".into(),
+            "1".into(),
+        ];
+        let out = run_room_areas(&args).unwrap();
+        let areas = out["regions"].as_array().unwrap();
+        assert_eq!(areas.len(), 2);
+        for (region, expected) in areas
+            .iter()
+            .zip([12. * std::f64::consts::PI, std::f64::consts::PI])
+        {
+            assert!(region["lower"].as_f64().unwrap() <= expected);
+            assert!(region["upper"].as_f64().unwrap() >= expected);
+            assert!((region["midpoint"].as_f64().unwrap() - expected).abs() < 1e-6);
+        }
+        assert_eq!(std::fs::read_to_string(&path).unwrap(), cp);
+        let mut stale = args.clone();
+        *stale.last_mut().unwrap() = "2".into();
+        assert!(run_room_areas(&stale).is_err());
+        std::fs::remove_file(path).unwrap();
+    }
 }

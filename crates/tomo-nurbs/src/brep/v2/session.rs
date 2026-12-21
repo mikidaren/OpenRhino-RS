@@ -64,7 +64,7 @@ mod session_mixed_cut;
 #[path = "session_curve_edit.rs"]
 mod session_curve_edit;
 pub(super) use session_curve_edit::read_curve_edits;
-pub use session_curve_edit::{KernelCurveBooleanOpV2, KernelCurveEditV2, KernelCurveRegionIdsV2};
+pub use session_curve_edit::{KernelCurveBooleanOpV2, KernelCurveEditV2, KernelCurveRegionIdsV2, KernelOffsetCornerV2, KernelExtendEndV2, KernelExtendModeV2};
 #[path = "session_shape_commands.rs"]
 mod session_shape_commands;
 #[cfg(test)]

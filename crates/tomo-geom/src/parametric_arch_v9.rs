@@ -991,28 +991,32 @@ pub fn solar_incidence_analysis(mesh: &TriMesh, sun_dir: Vec3) -> Vec<f64> {
 
 /// Shortest path along mesh edges from vertex `start_vertex` to
 /// `end_vertex` (indices into `mesh.positions`), returned as a polyline
-/// curve through the path vertices. Vertices sharing a position are
-/// merged, so triangle-soup meshes (e.g. `make_box`) still connect.
-/// Unreachable or out-of-range endpoints yield an empty curve.
+/// curve through the path vertices. Only identical finite f32 positions
+/// (with signed zeros normalized) are merged, so triangle-soup meshes
+/// with shared corners still connect without bridging nearby geometry.
+/// Malformed triangles, nonfinite vertices and unreachable or out-of-range
+/// endpoints yield an empty curve. Equal numerical distances are resolved
+/// by first source-vertex order, never a spatial tolerance.
 pub fn shortest_path_on_mesh(mesh: &TriMesh, start_vertex: usize, end_vertex: usize) -> Curve {
     let empty = poly_curve(Vec::new(), false);
     if mesh.positions.is_empty()
         || start_vertex >= mesh.positions.len()
         || end_vertex >= mesh.positions.len()
+        || mesh.indices.len() % 3 != 0
+        || mesh.indices.iter().any(|&i| (i as usize) >= mesh.positions.len())
+        || mesh.positions.iter().flatten().any(|x| !x.is_finite())
     {
         return empty;
     }
-    // Canonical (coincident-merged) vertex ids.
+    // Canonical IDs follow the first original vertex in each exact
+    // position class; hash-table iteration never determines path order.
     let mut canonical: Vec<usize> = Vec::with_capacity(mesh.positions.len());
     let mut canon_pts: Vec<Vec3> = Vec::new();
-    let mut by_key: HashMap<(i64, i64, i64), usize> = HashMap::new();
+    let mut by_key: HashMap<[u32; 3], usize> = HashMap::new();
     for raw in &mesh.positions {
-        let p = Vec3::from_f32(*raw);
-        let key = (
-            (p.x * 1e5).round() as i64,
-            (p.y * 1e5).round() as i64,
-            (p.z * 1e5).round() as i64,
-        );
+        let p = raw.map(|x| if x == 0.0 { 0.0 } else { x });
+        let key = p.map(f32::to_bits);
+        let p = Vec3::from_f32(p);
         let id = *by_key.entry(key).or_insert_with(|| {
             canon_pts.push(p);
             canon_pts.len() - 1
@@ -1052,7 +1056,7 @@ pub fn shortest_path_on_mesh(mesh: &TriMesh, start_vertex: usize, end_vertex: us
     let mut heap: BinaryHeap<Reverse<(OrderedDist, usize)>> = BinaryHeap::new();
     heap.push(Reverse((OrderedDist(0.0), start)));
     while let Some(Reverse((OrderedDist(d), u))) = heap.pop() {
-        if d > dist[u] + 1e-12 {
+        if d > dist[u] {
             continue;
         }
         if u == goal {
@@ -1060,7 +1064,10 @@ pub fn shortest_path_on_mesh(mesh: &TriMesh, start_vertex: usize, end_vertex: us
         }
         for &(v, w) in &adjacency[u] {
             let nd = d + w;
-            if nd < dist[v] - 1e-12 {
+            // Equal distances retain the first predecessor reached by the
+            // source-index ordered heap. No tolerance suppresses a shorter
+            // valid route at small coordinate scales.
+            if nd < dist[v] {
                 dist[v] = nd;
                 prev[v] = Some(u);
                 heap.push(Reverse((OrderedDist(nd), v)));
@@ -1826,6 +1833,72 @@ mod tests {
         let mesh = make_box(2.0, 2.0, 2.0, Vec3::zero());
         let path = shortest_path_on_mesh(&mesh, 0, 23);
         assert!(path.points.len() >= 2, "opposite box corners connect");
+    }
+
+    #[test]
+    fn shortest_path_rejects_malformed_direct_input_before_fast_paths() {
+        let mut mesh = make_box(2.0, 2.0, 2.0, Vec3::zero());
+        mesh.indices[0] = u32::MAX;
+        assert!(shortest_path_on_mesh(&mesh, 0, 1).points.is_empty());
+        assert!(shortest_path_on_mesh(&mesh, 0, 0).points.is_empty());
+        let mut mesh = make_box(2.0, 2.0, 2.0, Vec3::zero());
+        mesh.indices.pop();
+        assert!(shortest_path_on_mesh(&mesh, 0, 1).points.is_empty());
+        let mut mesh = make_box(2.0, 2.0, 2.0, Vec3::zero());
+        for x in [f32::NAN, f32::INFINITY, f32::NEG_INFINITY] {
+            mesh.positions[0][0] = x;
+            assert!(shortest_path_on_mesh(&mesh, 1, 2).points.is_empty());
+        }
+    }
+
+    #[test]
+    fn shortest_path_never_welds_nearby_distinct_triangles() {
+        let mut mesh = TriMesh::new("two disjoint nearby triangles");
+        mesh.positions = vec![
+            [0.,0.,0.], [1.,0.,0.], [0.,1.,0.],
+            [0.,0.,0.000001], [1.,0.,0.000001], [0.,1.,0.000001],
+        ];
+        mesh.indices = vec![0,1,2,3,4,5];
+        assert!(shortest_path_on_mesh(&mesh, 0, 3).points.is_empty());
+        assert!(shortest_path_on_mesh(&mesh, 1, 4).points.is_empty());
+        // Exact duplicate coordinates, including differing signs of zero,
+        // legitimately share a source position.
+        mesh.positions[3] = [-0.,0.,-0.];
+        let c = shortest_path_on_mesh(&mesh, 1, 4);
+        assert_eq!(c.points, vec![
+            Vec3::from_f32(mesh.positions[1]), Vec3::zero(),
+            Vec3::from_f32(mesh.positions[4]),
+        ]);
+    }
+
+    #[test]
+    fn shortest_path_tiny_edges_and_source_order_ties_remain_distinct() {
+        let mut mesh = TriMesh::new("two equal routes");
+        mesh.positions = vec![[0.,0.,0.],[1.,1.,0.],[1.,-1.,0.],[2.,0.,0.]];
+        mesh.indices = vec![0,2,1,1,2,3];
+        let expected = vec![Vec3::zero(),Vec3::new(1.,1.,0.),Vec3::new(2.,0.,0.)];
+        assert_eq!(shortest_path_on_mesh(&mesh,0,3).points,expected);
+        mesh.indices = vec![1,2,3,0,2,1];
+        assert_eq!(shortest_path_on_mesh(&mesh,0,3).points,expected);
+        // With distinct tiny f32 positions the path cannot collapse to
+        // the single vertex previously produced by 1e-5 grid welding.
+        for p in &mut mesh.positions {
+            for x in p { *x *= 1e-15; }
+        }
+        let c = shortest_path_on_mesh(&mesh,0,3);
+        assert_eq!(c.points.len(),3);
+        assert_eq!(c.points[1],Vec3::from_f32(mesh.positions[1]));
+        assert!(c.points.windows(2).all(|w|w[0].distance(w[1])>0.));
+    }
+
+    #[test]
+    fn shortest_path_large_finite_positions_do_not_saturate_grid_keys() {
+        let mut mesh = TriMesh::new("large finite triangle");
+        mesh.positions = vec![[f32::MAX,0.,0.],[f32::MAX,f32::MAX,0.],[f32::MAX,0.,f32::MAX]];
+        mesh.indices = vec![0,1,2];
+        let c = shortest_path_on_mesh(&mesh,0,1);
+        assert_eq!(c.points,vec![Vec3::from_f32(mesh.positions[0]),Vec3::from_f32(mesh.positions[1])]);
+        assert!(c.points[0].distance(c.points[1]).is_finite());
     }
 
     // ---- Marching squares -----------------------------------------------------
