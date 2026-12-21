@@ -10,6 +10,7 @@
   - `medium`: WASM/Tauri command wiring, UI/inspector/i18n components, behavioral Vitest suites, legacy cleanup.
   - `low`: read-only search, line-count audits, mechanical import cleanup.
 - **Shared-host worktree isolation**: when running on a shared host (local Windows/macOS), never let concurrent writing subagents share one physical directory — give each writer an isolated `git worktree` or serialize disk writes through the coordinator.
+- **Wave-start status check**: read [`docs/STATUS.md`](STATUS.md) before starting a wave to verify active file locks, baseline numbers, and open honest boundaries; report any newly discovered unsupported boundary in the PR description so PM can keep `docs/STATUS.md` accurate.
 ## 1. Parallel Account & 6-Subagent Partitioning
 
 Keep concurrent Dot accounts on **disjoint file ownership** so PRs never collide:
