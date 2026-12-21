@@ -71,6 +71,23 @@ mod session_shape_commands;
 #[path = "session_shape_commands_tests.rs"]
 mod session_shape_commands_tests;
 
+#[path = "session_batch_types.rs"]
+pub mod session_batch_types;
+#[path = "session_batch_body.rs"]
+mod session_batch_body;
+#[path = "session_batch_curve.rs"]
+mod session_batch_curve;
+#[path = "session_batch_array.rs"]
+mod session_batch_array;
+#[path = "session_batch.rs"]
+mod session_batch;
+#[cfg(test)]
+#[path = "session_batch_cache_tests.rs"]
+mod session_batch_cache_tests;
+#[cfg(test)]
+#[path = "session_batch_integration_tests.rs"]
+mod session_batch_integration_tests;
+
 #[path = "session_prepare.rs"]
 mod session_prepare;
 
@@ -154,6 +171,7 @@ struct EntityEdit {
     document: Option<Arc<ValidatedDocumentV2>>,
     document_before: Option<Arc<ValidatedDocumentV2>>,
     document_mutation: bool,
+    document_batch: bool,
 }
 
 impl EntityEdit {
@@ -169,12 +187,18 @@ impl EntityEdit {
             document: None,
             document_before: None,
             document_mutation: false,
+            document_batch: false,
         }
     }
 
     fn change(&self, reverse: bool) -> KernelChangeV2 {
         let mut change = KernelChangeV2::default();
         change.document_changed = self.document_mutation;
+        if self.document_batch {
+            let (before,after) = if reverse { (&self.document,&self.document_before) }
+                else { (&self.document_before,&self.document) };
+            session_batch::document_receipt(before.as_deref(),after.as_deref(),&mut change);
+        }
         for r in &self.records {
             let (before, after) = r.snapshots(reverse);
             if after.is_some() {
@@ -500,6 +524,7 @@ impl KernelSessionV2 {
             document: None,
             document_before: None,
             document_mutation: false,
+            document_batch: false,
         })
     }
 
@@ -602,7 +627,7 @@ impl KernelSessionV2 {
         let edit = self
             .prepare(command)?
             .ok_or(KernelSessionErrorV2::PreviewUnchanged)?;
-        if edit.document.is_some() {
+        if edit.document.is_some() && !edit.document_batch {
             return Err(KernelSessionErrorV2::NotPreviewable);
         }
         self.check_document_geometry_edit(&edit)?;
@@ -619,6 +644,13 @@ impl KernelSessionV2 {
             edit,
         });
         Ok(KernelOutputV2::Preview { lease, change })
+    }
+
+    /// Candidate graph for a live batch lease; never changes committed graph.
+    pub fn preview_document_graph(&self, lease: &PreviewLeaseV2) -> Result<Option<&DocumentGraphV2>> {
+        let preview = self.match_preview(lease)?;
+        Ok(preview.edit.document.as_deref().map(ValidatedDocumentV2::graph)
+            .or_else(||self.document_graph()))
     }
 
     fn commit_preview(&mut self, lease: &PreviewLeaseV2) -> Result<KernelOutputV2> {
@@ -779,6 +811,7 @@ impl KernelSessionV2 {
             document: None,
             document_before: None,
             document_mutation: false,
+            document_batch: false,
         }))
     }
 

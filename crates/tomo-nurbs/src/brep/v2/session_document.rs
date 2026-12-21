@@ -696,6 +696,7 @@ impl KernelSessionV2 {
                 document: None,
                 document_before: None,
                 document_mutation: false,
+            document_batch: false,
             }
         } else {
             self.prepare_entity_batch(model_entities.into_iter())?
@@ -757,3 +758,6 @@ mod mutation;
 pub use mutation::DocumentEditV2;
 
 pub(super) use mutation::verify_live_bindings;
+
+#[path="session_batch_occurrence.rs"]
+pub(super) mod batch_occurrence;
