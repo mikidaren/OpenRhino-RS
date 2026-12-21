@@ -454,6 +454,7 @@ fn curve_object_type(curve: &DwgAnalyticCurve) -> u16 {
         DwgAnalyticCurve::Arc { .. } => 17,
         DwgAnalyticCurve::Circle { .. } => 18,
         DwgAnalyticCurve::Line { .. } => 19,
+        DwgAnalyticCurve::Ellipse(_) => 0x23,
         DwgAnalyticCurve::Spline(_) => 0x24,
         DwgAnalyticCurve::LwPolyline(_) => 0x4d,
     }

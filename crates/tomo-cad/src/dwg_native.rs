@@ -14,6 +14,8 @@ pub mod public_receipt;
 pub mod section_directory;
 mod section_lz;
 mod spline;
+mod ellipse;
+pub use ellipse::DwgEllipse;
 pub use spline::DwgSpline;
 
 use object_directory::{
@@ -348,6 +350,8 @@ impl Bits<'_> {
 #[derive(Debug, PartialEq)]
 pub enum DwgAnalyticCurve {
     Spline(DwgSpline),
+    /// WCS center and semi-major vector, plane normal and native parameter interval.
+    Ellipse(DwgEllipse),
     /// Authored point coordinates and signed per-vertex bulges (tan(sweep/4)):
     /// a curved span is NOT approximated by a straight polyline edge.
     LwPolyline(DwgLwPolyline),
@@ -492,6 +496,8 @@ fn entity(
     r.take(8)?;
     let curve = if kind == 0x4d {
         lwpolyline(r, vertex_budget)?
+    } else if kind == 0x23 {
+        DwgAnalyticCurve::Ellipse(ellipse::read(r)?)
     } else if kind == 0x24 {
         DwgAnalyticCurve::Spline(spline::read(r, version, vertex_budget)?)
     } else {
@@ -867,6 +873,7 @@ fn circle_support(units: DwgUnits, center: [f64; 3], radius: f64) -> R<(Plane, f
 fn exact(source: DwgCurveEntity, units: DwgUnits) -> R<DwgExactEntity> {
     let mut curves = Vec::new();
     match &source.curve {
+        DwgAnalyticCurve::Ellipse(raw) => curves.push(ellipse::exact(raw, units)?),
         DwgAnalyticCurve::Spline(raw) => curves.push(spline::exact(raw, units)?),
         DwgAnalyticCurve::Line { start, end } => {
             curves.push(segment(units.point(*start)?, units.point(*end)?, 0.)?)
@@ -1007,11 +1014,17 @@ fn decode_records(
                 layers.insert(rec.handle, layer);
                 None
             }),
-            17 | 18 | 19 | 0x24 | 0x4d => {
+            17 | 18 | 19 | 0x23 | 0x24 | 0x4d => {
                 entity(version, kind, rec.handle, total, &mut body, &mut vertices)
                     .and_then(|raw| exact(raw, units))
                     .map(Some)
             }
+            // Identity-only exclusions. Do not claim that any annotation/HATCH
+            // payload was decoded, or synthesize geometry from its type.
+            0x01 | 0x2c => Err(Uns("native TEXT/MTEXT content and styles not decoded")),
+            0x14..=0x1a => Err(Uns("native dimension geometry and style not decoded")),
+            0x2d => Err(Uns("native LEADER annotation and references not decoded")),
+            0x4e => Err(Uns("native HATCH loops and pattern not decoded")),
             _ => Err(Uns("unsupported plain DWG object type")),
         };
         match candidate {

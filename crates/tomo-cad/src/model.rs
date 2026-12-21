@@ -8,6 +8,13 @@ use thiserror::Error;
 
 use crate::dwg::DwgHeaderInfo;
 
+#[path = "drawing_annotations.rs"]
+mod drawing_annotations;
+pub use drawing_annotations::{CadAnnotation, CadAnnotationData};
+pub(crate) use drawing_annotations::{
+    drawing_annotations, drawing_standard_fields, dxf_display_text, dxf_unicode_name,
+};
+
 /// Errors produced while importing or exporting CAD documents.
 #[derive(Debug, Error, Clone, PartialEq)]
 pub enum CadError {
@@ -213,6 +220,12 @@ impl CadEntity {
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
 pub struct CadBlock {
     pub name: String,
+    /// Original BLOCK group 70 bits; external references must never be expanded as local shapes.
+    #[serde(default)]
+    pub flags: u16,
+    /// External reference path (group 1), retained as metadata and never opened.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub xref_path: Option<String>,
     pub base_point: [f64; 3],
     pub entities: Vec<CadEntity>,
 }
@@ -263,6 +276,10 @@ pub struct CadDocument {
     pub entities: Vec<CadEntity>,
     pub bounds: CadBounds,
     pub warnings: Vec<String>,
+    /// Source annotations in block-definition or model/paper-space coordinates.
+    /// A dimension or leader is metadata, not certified dimension geometry.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub annotations: Vec<CadAnnotation>,
 }
 
 /// Options controlling DXF import.
