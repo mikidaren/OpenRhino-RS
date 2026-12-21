@@ -5,6 +5,7 @@
 - **未覆盖项**：SketchUp 模式对齐规范后续单列独立文档；TOMO3D 专属创新界面留待未来作为可选工作区模式
 - **配套命令目录**：见 [RHINO9-MENUS-AND-TOOLBARS-CATALOG.md](./RHINO9-MENUS-AND-TOOLBARS-CATALOG.md)
 - **配套交互逻辑规范（Agent 必读）**：见 [RHINO9-COMMAND-INTERACTION-SPEC.md](./RHINO9-COMMAND-INTERACTION-SPEC.md)
+- **配套快捷键与手势规范**：见 [RHINO9-SHORTCUTS-AND-HOTKEYS.md](./RHINO9-SHORTCUTS-AND-HOTKEYS.md)
 
 ![TOMO3D Rhino 9 对齐主视口规范 v3](./rhino9-main-viewport-v3.svg)
 
