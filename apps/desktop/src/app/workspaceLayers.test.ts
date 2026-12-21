@@ -1,3 +1,5 @@
+import { deserializeTomo3DProject, serializeTomo3DProject } from "../core/projectIO";
+import { workspaceTemplateLayers } from "./constants";
 import { expect, it, vi } from "vitest";
 import { makeBox } from "../core/geometry/meshBuilders";
 import type { CurveData } from "../types/blueprint";
@@ -57,4 +59,27 @@ it("recovers the Default layer in a single editable-layer deletion and reuses or
   refused.run.refuseLayerDeletion.mockReturnValue(true);
   actions(refused).deleteLayer("Frame");
   expect(refused.run.commit).not.toHaveBeenCalled();
+});
+
+it("moves only named stored layers; the actual saved file preserves order and current layer", () => {
+  const m = model();
+  m.scene.layers.push({name:"Glass",color:[10,20,30]});
+  const a = actions(m);
+  expect(a.moveLayer("Default", -1)).toBe(false);
+  expect(a.moveLayer("Display only", 1)).toBe(false);
+  expect(m.run.commit).not.toHaveBeenCalled();
+  expect(a.moveLayer("Frame", 1)).toBe(true);
+  const [patch] = m.run.commit.mock.calls[0]!;
+  expect(Object.keys(patch)).toEqual(["layers"]);
+  const file = deserializeTomo3DProject(serializeTomo3DProject({
+    name:"Test", activeLayer:m.scene.activeLayer, layers:patch.layers,
+  }));
+  expect(file.ok && file.project.layers.map(l=>l.name)).toEqual(["Default","Glass","Frame"]);
+  expect(file.ok && file.project.activeLayer).toBe("Frame");
+});
+
+it("starts Rhino with actual six template layers while preserving SketchUp's existing defaults", () => {
+  const names = (p: "rhino"|"sketchup") => workspaceTemplateLayers(p).map(layer=>layer.name);
+  expect(names("rhino")).toEqual(["Default","Layer 01","Layer 02","Layer 03","Layer 04","Layer 05"]);
+  expect(names("sketchup")).toEqual(["Default","Architecture","Structure","Mechanical","RhinoModel","Curves"]);
 });

@@ -1,7 +1,7 @@
 import { surfaceDistancePoint } from "./surfaceDistancePoint";
 import {
   cplaneZAxis, cplanePointToWorld, crossPt, normalizeCPlane, projectToCPlane, sameCPlane,
-  WORLD_TOP_CPLANE, type CPlanePt, type CPlaneState,
+  WORLD_TOP_CPLANE, WORLD_FRONT_CPLANE, WORLD_RIGHT_CPLANE, type CPlanePt, type CPlaneState,
 } from "./cplane";
 import * as THREE from "three";
 import type {
@@ -85,6 +85,8 @@ export const OSNAP_DEFAULT_ENABLED: Record<OsnapKind, boolean> = {
   Perp: false,
   Tan: false,
   Quad: false,
+  Node: false,
+  Vertex: false,
   Grid: true,
 };
 
@@ -97,10 +99,12 @@ export const OSNAP_ORDER: Exclude<OsnapKind, "Grid">[] = [
   "Perp",
   "Tan",
   "Quad",
+  "Node",
+  "Vertex",
   "Near",
 ];
 
-export type OsnapFilterKey = "end" | "near" | "point" | "mid" | "cen" | "int" | "perp" | "tan" | "quad" | "grid";
+export type OsnapFilterKey = "end" | "near" | "point" | "mid" | "cen" | "int" | "perp" | "tan" | "quad" | "node" | "vertex" | "grid";
 
 export const OSNAP_KIND_TO_FILTER: Record<OsnapKind, OsnapFilterKey> = {
   End: "end",
@@ -112,6 +116,8 @@ export const OSNAP_KIND_TO_FILTER: Record<OsnapKind, OsnapFilterKey> = {
   Perp: "perp",
   Tan: "tan",
   Quad: "quad",
+  Node: "node",
+  Vertex: "vertex",
   Grid: "grid",
 };
 
@@ -151,6 +157,8 @@ export interface BuildSnapCandidatesOptions {
   gridStep?: number;
   /** CPlane origin (grid anchor); defaults to world origin. */
   gridOrigin?: [number, number, number];
+  /** Authored SubD control vertices; smooth tessellation samples are not vertices. */
+  subdControlPoints?: Readonly<Record<string, [number, number, number][]>>;
 }
 
 /** Object snap candidates. Parameters after hiddenCurveIds are optional so older callers keep working. */
@@ -166,12 +174,16 @@ export function buildSnapCandidates(
   const mids: SnapCandidate[] = [];
   const cens: SnapCandidate[] = [];
   const quads: SnapCandidate[] = [];
+  const nodes: SnapCandidate[] = [];
+  const vertices: SnapCandidate[] = [];
   const seen: Partial<Record<SnapCandidate["kind"], Set<string>>> = {
     End: new Set(),
     Point: new Set(),
     Mid: new Set(),
     Cen: new Set(),
     Quad: new Set(),
+    Node: new Set(),
+    Vertex: new Set(),
   };
   const lists: Partial<Record<SnapCandidate["kind"], SnapCandidate[]>> = {
     End: ends,
@@ -179,6 +191,8 @@ export function buildSnapCandidates(
     Mid: mids,
     Cen: cens,
     Quad: quads,
+    Node: nodes,
+    Vertex: vertices,
   };
   // Keep distinct sub-millimetre details when zoomed in; dedupe only identical positions.
   const keyOf = (p: [number, number, number]) => `${p[0]},${p[1]},${p[2]}`;
@@ -208,6 +222,11 @@ export function buildSnapCandidates(
       add("End", pts[pts.length - 1]);
     }
     for (const p of pts) add("Point", p);
+    // Degree-one piecewise curves have true knots at their segment joins.
+    // Do not reinterpret sampled Circle/Arc/Nurbs/Helix points as knots.
+    if (curve.kind === "Polyline" || curve.kind === "Rectangle" || curve.kind === "Polygon") {
+      for (let i = curve.closed ? 0 : 1; i < pts.length - (curve.closed ? 0 : 1); i++) add("Node", pts[i]);
+    }
     const segCount = curve.closed ? pts.length : pts.length - 1;
     for (let i = 0; i < segCount; i++) {
       const a = pts[i % pts.length];
@@ -267,6 +286,7 @@ export function buildSnapCandidates(
 
   for (const mesh of meshes) {
     if (hiddenIds.has(mesh.id)) continue;
+    for (const p of _opts.subdControlPoints?.[mesh.id] ?? mesh.positions ?? []) add("Vertex", p);
     if (mesh.positions && mesh.positions.length > 0) {
       let minX = Infinity, minY = Infinity, minZ = Infinity;
       let maxX = -Infinity, maxY = -Infinity, maxZ = -Infinity;
@@ -321,7 +341,7 @@ export function buildSnapCandidates(
       }
     }
   }
-  const candidates = [...ends, ...points, ...mids, ...cens, ...quads];
+  const candidates = [...ends, ...points, ...mids, ...cens, ...quads, ...nodes, ...vertices];
   // Build on geometry changes, never in the pointer hot path. Small ad hoc
   // candidate arrays, such as face-local points, still use a linear pass.
   prepareSnapPointIndex(candidates);
@@ -831,13 +851,40 @@ export function computeInteractivePoint(
       const normal = new THREE.Vector3(...cplaneZAxis(frame));
       const offset = new THREE.Vector3(...fixedPoint).sub(new THREE.Vector3(...origin)).dot(normal);
       frame.origin = new THREE.Vector3(...origin).addScaledVector(normal, offset).toArray();
-      if (snap) {
+      if (snap && !a.osnapProject) {
         const {u,v} = projectToCPlane(frame, snap.point);
         snap = { ...snap, point: cplanePointToWorld(frame, u, v) };
       }
     }
-  } else if (snap && planarPrev && Math.abs(snap.point[2] - planarPrev[2]) > 1e-9) {
+  } else if (snap && !a.osnapProject && planarPrev && Math.abs(snap.point[2] - planarPrev[2]) > 1e-9) {
     snap = { ...snap, point: [snap.point[0], snap.point[1], planarPrev[2]] };
+  }
+
+  if (snap && a.osnap && a.osnapProject && snap.kind !== "Grid") {
+    const panePlane = preset === "front" ? WORLD_FRONT_CPLANE : preset === "right" ? WORLD_RIGHT_CPLANE : WORLD_TOP_CPLANE;
+    const useConfigured = ctx.cplane && (!sameCPlane(ctx.cplane, WORLD_TOP_CPLANE) || preset === "perspective");
+    let targetFrame = frame ?? normalizeCPlane(useConfigured ? ctx.cplane! : panePlane);
+    if (!frame && (planarPrev || ctx.referenceFixedCoordinate !== undefined)) {
+      const normal = new THREE.Vector3(...cplaneZAxis(targetFrame));
+      const origin = new THREE.Vector3(...targetFrame.origin);
+      const traceAxis = preset === "front" ? 1 : preset === "right" ? 0 : 2;
+      const reference = planarPrev ? new THREE.Vector3(...planarPrev) : origin.clone().setComponent(traceAxis,ctx.referenceFixedCoordinate!);
+      targetFrame = {...targetFrame,origin:origin.addScaledVector(normal, reference.sub(origin).dot(normal)).toArray()};
+    }
+    const sourcePoint = snap.point;
+    const {u,v} = projectToCPlane(targetFrame, sourcePoint);
+    let point = cplanePointToWorld(targetFrame, u, v);
+    if (session.pickConstraint.kind === "height") {
+      const [x,y] = session.pickConstraint.basePoint;
+      point = [x,y,point[2]];
+    }
+    const {screenX,screenY}=snap;
+    const rect=ctx.canvasWrapEl?.getBoundingClientRect();
+    const screen=rect && projectToContainer(new THREE.Vector3(...point),pane.camera,
+      paneRectForLayout(ctx.layout,preset,rect.width,rect.height));
+    // A certificate at the source edge is not valid for this projected result.
+    snap = {kind:snap.kind,point,sourcePoint,screenX:screen?.x,screenY:screen?.y,
+      ...(screenX!==undefined&&screenY!==undefined?{sourceScreen:{x:screenX,y:screenY}}:{})};
   }
 
   if (session.pickConstraint.kind === "height") {

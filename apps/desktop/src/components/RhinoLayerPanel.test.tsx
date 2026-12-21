@@ -47,3 +47,19 @@ it.each([
   expect(button("Set current layer: A-WALL")).toContain('disabled=""');
   expect(button(action)).not.toContain('disabled=""');
 });
+
+it("renders seven layer tools with no DXF/Layer State shortcuts and a separate selected-layer count", () => {
+  const noop = () => {};
+  const html = renderToStaticMarkup(<RhinoLayerPanel activeLayer="Default" language="zh-CN"
+    layers={["Default","Layer 01","Layer 02","Layer 03","Layer 04","Layer 05"]
+      .map(name => ({name,color:"#fff",visible:true,locked:false}))}
+    objectCounts={{}} onSelectActiveLayer={noop} onToggleVisible={noop} onToggleLocked={noop}
+    onChangeColor={noop} onAddLayer={noop} onDeleteLayer={noop} />);
+  expect(html).toContain("共 6 个图层，已选择 0 个图层");
+  expect(html).toContain("材质");
+  expect(html).not.toContain("Layer State");
+  expect(html).not.toContain("当前层 DXF");
+  for (const label of ["新建图层","新建子图层","删除图层","向上移动图层","向下移动图层","过滤图层","图层工具"]) {
+    expect(html).toContain(`aria-label="${label}"`);
+  }
+});

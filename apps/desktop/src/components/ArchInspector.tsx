@@ -59,6 +59,7 @@ import {ExactInspectorMassV2} from "./ExactInspectorMassV2";
 import type {InspectExactMass,InspectorPickV2} from "../app/inspectorMassV2";
 
 export interface ArchInspectorProps {
+  section?: "materials";
   subdCages?: ReadonlyMap<string,SubDCage>;
   selectedMeshes: TriMeshData[];
   allMeshes: TriMeshData[];
@@ -603,6 +604,188 @@ export default function ArchInspector(props: ArchInspectorProps) {
     { label: tr("cmd.Delete", "Delete"), icon: <Trash2 size={13} />, command: "Delete" },
   ];
 
+  // Both docks use the existing live editor and its original mutation gate.
+  function renderMaterialsSection() {
+    if (!primaryProps) return null;
+    return (
+          <Section title={L("Materials & PBR", "材质与 PBR")}>
+            <div style={{ marginBottom: "10px" }}>
+              <span style={S.fieldLabel}>{L("Quick PBR Bar", "快捷 PBR")}</span>
+              <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: "6px" }}>
+                {ARCH_PBR_PRESETS.map((preset) => {
+                  const presetHex = rgbTupleToHex(preset.color);
+                  const active =
+                    effectiveColor.toLowerCase() === presetHex &&
+                    effectiveOpacity === preset.opacity &&
+                    effectiveRoughness === preset.roughness &&
+                    effectiveMetalness === preset.metalness;
+                  return (
+                    <button
+                      key={preset.name}
+                      type="button"
+                      title={`${preset.name} · op ${preset.opacity} · rough ${preset.roughness} · metal ${preset.metalness}`}
+                      aria-pressed={active}
+                      onClick={() =>
+                        patchMaterial(
+                          {
+                            materialId: preset.materialId,
+                            customColor: presetHex,
+                            customRoughness: preset.roughness,
+                            customMetalness: preset.metalness,
+                            customOpacity: preset.opacity,
+                          },
+                          {
+                            color: [preset.color[0], preset.color[1], preset.color[2]],
+                            opacity: preset.opacity,
+                            roughness: preset.roughness,
+                            metalness: preset.metalness,
+                          },
+                        )
+                      }
+                      style={{
+                        cursor: "pointer", display: "flex", alignItems: "center", gap: "4px",
+                        textAlign: "left", borderRadius: "7px", padding: "4px 5px", minWidth: 0,
+                        boxSizing: "border-box" as const,
+                        background: active ? "#24304a" : "#141a22",
+                        border: active ? "2px solid #4da3ff" : "1px solid #2b333f",
+                        color: "#d7dee8", fontSize: "10px",
+                      }}
+                    >
+                      <span
+                        style={{
+                          width: "14px", height: "14px", borderRadius: "4px", flexShrink: 0,
+                          boxSizing: "border-box" as const,
+                          background: presetHex, border: "1px solid rgba(255,255,255,0.25)",
+                          opacity: preset.opacity,
+                        }}
+                      />
+                      {/* No nowrap/ellipsis: at ~86px wide the label wraps
+                          between words instead of ever truncating. */}
+                      <span style={{ minWidth: 0, fontWeight: 600, fontSize: "10px", lineHeight: 1.15, letterSpacing: "-0.02em", whiteSpace: "normal", overflowWrap: "break-word" }}>
+                        {preset.name}
+                      </span>
+                    </button>
+                  );
+                })}
+              </div>
+            </div>
+
+            {/* Full architectural material library is BIM-only. */}
+            {bimMode && (
+              <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: "7px", marginBottom: "10px" }}>
+                {ARCH_MATERIALS.map((mat) => {
+                  const active = primaryProps.materialId === mat.id;
+                  return (
+                    <button
+                      key={mat.id}
+                      type="button"
+                      title={`${mat.name} · ${mat.nameZh}`}
+                      aria-pressed={active}
+                      onClick={() =>
+                        patchMaterial(
+                          {
+                            materialId: mat.id,
+                            customColor: undefined,
+                            customOpacity: undefined,
+                            customRoughness: undefined,
+                            customMetalness: undefined,
+                          },
+                          {
+                            color: hexToRgbTuple(mat.color),
+                            opacity: mat.opacity,
+                            roughness: mat.roughness,
+                            metalness: mat.metalness,
+                          },
+                        )
+                      }
+                      style={{
+                        cursor: "pointer", display: "flex", alignItems: "center", gap: "8px",
+                        textAlign: "left", borderRadius: "8px", padding: "7px 8px",
+                        background: active ? "#24304a" : "#141a22",
+                        border: active ? "2px solid #4da3ff" : "1px solid #2b333f",
+                        color: "#d7dee8",
+                      }}
+                    >
+                      <span
+                        style={{
+                          width: "26px", height: "26px", borderRadius: "6px", flexShrink: 0,
+                          background: mat.color, border: "1px solid rgba(255,255,255,0.25)",
+                          opacity: mat.opacity,
+                        }}
+                      />
+                      <span style={{ minWidth: 0 }}>
+                        <span style={{ display: "block", fontSize: "12px", fontWeight: 600, whiteSpace: "nowrap", overflow: "hidden", textOverflow: "ellipsis" }}>
+                          {lang === "zh-CN" ? mat.nameZh : mat.name}
+                        </span>
+                        <span style={{ display: "block", fontSize: "11px", color: "#7e8b9d", whiteSpace: "nowrap", overflow: "hidden", textOverflow: "ellipsis" }}>
+                          {lang === "zh-CN" ? mat.name : mat.nameZh}
+                        </span>
+                      </span>
+                    </button>
+                  );
+                })}
+              </div>
+            )}
+
+            <label style={S.field}>
+              <span style={S.fieldLabel}>{tr("arch.customColor", "Custom Color")}</span>
+              <span style={{ display: "flex", gap: "8px", alignItems: "center" }}>
+                <input
+                  type="color"
+                  value={effectiveColor}
+                  onChange={(e) =>
+                    patchMaterial(
+                      { customColor: e.target.value },
+                      { color: hexToRgbTuple(e.target.value) },
+                    )
+                  }
+                  style={{ width: "44px", height: "30px", border: "1px solid #39434f", borderRadius: "6px", background: "#0f141b", padding: "2px", cursor: "pointer" }}
+                  aria-label="Custom color"
+                />
+                <code style={{ color: "#9fb0c3", fontSize: "12px" }}>{effectiveColor}</code>
+              </span>
+            </label>
+            <SliderField label={tr("arch.roughness", "Roughness")} value={effectiveRoughness} min={0} max={1} step={0.01}
+              onChange={(v) => patchMaterial({ customRoughness: v }, { roughness: v })} />
+            <SliderField label={tr("arch.metalness", "Metalness")} value={effectiveMetalness} min={0} max={1} step={0.01}
+              onChange={(v) => patchMaterial({ customMetalness: v }, { metalness: v })} />
+            <SliderField label={tr("arch.opacity", "Opacity")} value={effectiveOpacity} min={0} max={1} step={0.01}
+              onChange={(v) => patchMaterial({ customOpacity: v }, { opacity: v })} />
+            {hasCustomMaterialOverrides && (
+              <button
+                type="button"
+                style={{ ...S.btn, width: "100%" }}
+                onClick={() =>
+                  patchMaterial(
+                    {
+                      customColor: undefined,
+                      customRoughness: undefined,
+                      customMetalness: undefined,
+                      customOpacity: undefined,
+                    },
+                    {
+                      color: hexToRgbTuple(material.color),
+                      opacity: material.opacity,
+                      roughness: material.roughness,
+                      metalness: material.metalness,
+                    },
+                  )
+                }
+              >
+                {tr("arch.resetMaterial", "Reset material overrides")}
+              </button>
+            )}
+          </Section>
+    );
+  }
+
+  if (props.section === "materials") {
+    return <div style={S.root} aria-label={L("Materials", "材质")}>
+      {hasSelection && props.canUpdateArchProps?.(meshIds) !== false ? renderMaterialsSection() :
+        <p style={S.hint}>{L("Select an object with editable materials.", "选取可编辑材质的物件。")}</p>}
+    </div>;
+  }
+
   const bimToggleLabel = L("BIM / Arch Mode (Optional)", "BIM / 建筑模式 (可选)");
 
   return (
@@ -949,175 +1132,7 @@ export default function ArchInspector(props: ArchInspectorProps) {
             </div>
           </Section>
 
-          {/* ------------------------ Materials & PBR ------------------------ */}
-          <Section title={L("Materials & PBR", "材质与 PBR")}>
-            <div style={{ marginBottom: "10px" }}>
-              <span style={S.fieldLabel}>{L("Quick PBR Bar", "快捷 PBR")}</span>
-              <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: "6px" }}>
-                {ARCH_PBR_PRESETS.map((preset) => {
-                  const presetHex = rgbTupleToHex(preset.color);
-                  const active =
-                    effectiveColor.toLowerCase() === presetHex &&
-                    effectiveOpacity === preset.opacity &&
-                    effectiveRoughness === preset.roughness &&
-                    effectiveMetalness === preset.metalness;
-                  return (
-                    <button
-                      key={preset.name}
-                      type="button"
-                      title={`${preset.name} · op ${preset.opacity} · rough ${preset.roughness} · metal ${preset.metalness}`}
-                      aria-pressed={active}
-                      onClick={() =>
-                        patchMaterial(
-                          {
-                            materialId: preset.materialId,
-                            customColor: presetHex,
-                            customRoughness: preset.roughness,
-                            customMetalness: preset.metalness,
-                            customOpacity: preset.opacity,
-                          },
-                          {
-                            color: [preset.color[0], preset.color[1], preset.color[2]],
-                            opacity: preset.opacity,
-                            roughness: preset.roughness,
-                            metalness: preset.metalness,
-                          },
-                        )
-                      }
-                      style={{
-                        cursor: "pointer", display: "flex", alignItems: "center", gap: "4px",
-                        textAlign: "left", borderRadius: "7px", padding: "4px 5px", minWidth: 0,
-                        boxSizing: "border-box" as const,
-                        background: active ? "#24304a" : "#141a22",
-                        border: active ? "2px solid #4da3ff" : "1px solid #2b333f",
-                        color: "#d7dee8", fontSize: "10px",
-                      }}
-                    >
-                      <span
-                        style={{
-                          width: "14px", height: "14px", borderRadius: "4px", flexShrink: 0,
-                          boxSizing: "border-box" as const,
-                          background: presetHex, border: "1px solid rgba(255,255,255,0.25)",
-                          opacity: preset.opacity,
-                        }}
-                      />
-                      {/* No nowrap/ellipsis: at ~86px wide the label wraps
-                          between words instead of ever truncating. */}
-                      <span style={{ minWidth: 0, fontWeight: 600, fontSize: "10px", lineHeight: 1.15, letterSpacing: "-0.02em", whiteSpace: "normal", overflowWrap: "break-word" }}>
-                        {preset.name}
-                      </span>
-                    </button>
-                  );
-                })}
-              </div>
-            </div>
-
-            {/* Full architectural material library is BIM-only. */}
-            {bimMode && (
-              <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: "7px", marginBottom: "10px" }}>
-                {ARCH_MATERIALS.map((mat) => {
-                  const active = primaryProps.materialId === mat.id;
-                  return (
-                    <button
-                      key={mat.id}
-                      type="button"
-                      title={`${mat.name} · ${mat.nameZh}`}
-                      aria-pressed={active}
-                      onClick={() =>
-                        patchMaterial(
-                          {
-                            materialId: mat.id,
-                            customColor: undefined,
-                            customOpacity: undefined,
-                            customRoughness: undefined,
-                            customMetalness: undefined,
-                          },
-                          {
-                            color: hexToRgbTuple(mat.color),
-                            opacity: mat.opacity,
-                            roughness: mat.roughness,
-                            metalness: mat.metalness,
-                          },
-                        )
-                      }
-                      style={{
-                        cursor: "pointer", display: "flex", alignItems: "center", gap: "8px",
-                        textAlign: "left", borderRadius: "8px", padding: "7px 8px",
-                        background: active ? "#24304a" : "#141a22",
-                        border: active ? "2px solid #4da3ff" : "1px solid #2b333f",
-                        color: "#d7dee8",
-                      }}
-                    >
-                      <span
-                        style={{
-                          width: "26px", height: "26px", borderRadius: "6px", flexShrink: 0,
-                          background: mat.color, border: "1px solid rgba(255,255,255,0.25)",
-                          opacity: mat.opacity,
-                        }}
-                      />
-                      <span style={{ minWidth: 0 }}>
-                        <span style={{ display: "block", fontSize: "12px", fontWeight: 600, whiteSpace: "nowrap", overflow: "hidden", textOverflow: "ellipsis" }}>
-                          {lang === "zh-CN" ? mat.nameZh : mat.name}
-                        </span>
-                        <span style={{ display: "block", fontSize: "11px", color: "#7e8b9d", whiteSpace: "nowrap", overflow: "hidden", textOverflow: "ellipsis" }}>
-                          {lang === "zh-CN" ? mat.name : mat.nameZh}
-                        </span>
-                      </span>
-                    </button>
-                  );
-                })}
-              </div>
-            )}
-
-            <label style={S.field}>
-              <span style={S.fieldLabel}>{tr("arch.customColor", "Custom Color")}</span>
-              <span style={{ display: "flex", gap: "8px", alignItems: "center" }}>
-                <input
-                  type="color"
-                  value={effectiveColor}
-                  onChange={(e) =>
-                    patchMaterial(
-                      { customColor: e.target.value },
-                      { color: hexToRgbTuple(e.target.value) },
-                    )
-                  }
-                  style={{ width: "44px", height: "30px", border: "1px solid #39434f", borderRadius: "6px", background: "#0f141b", padding: "2px", cursor: "pointer" }}
-                  aria-label="Custom color"
-                />
-                <code style={{ color: "#9fb0c3", fontSize: "12px" }}>{effectiveColor}</code>
-              </span>
-            </label>
-            <SliderField label={tr("arch.roughness", "Roughness")} value={effectiveRoughness} min={0} max={1} step={0.01}
-              onChange={(v) => patchMaterial({ customRoughness: v }, { roughness: v })} />
-            <SliderField label={tr("arch.metalness", "Metalness")} value={effectiveMetalness} min={0} max={1} step={0.01}
-              onChange={(v) => patchMaterial({ customMetalness: v }, { metalness: v })} />
-            <SliderField label={tr("arch.opacity", "Opacity")} value={effectiveOpacity} min={0} max={1} step={0.01}
-              onChange={(v) => patchMaterial({ customOpacity: v }, { opacity: v })} />
-            {hasCustomMaterialOverrides && (
-              <button
-                type="button"
-                style={{ ...S.btn, width: "100%" }}
-                onClick={() =>
-                  patchMaterial(
-                    {
-                      customColor: undefined,
-                      customRoughness: undefined,
-                      customMetalness: undefined,
-                      customOpacity: undefined,
-                    },
-                    {
-                      color: hexToRgbTuple(material.color),
-                      opacity: material.opacity,
-                      roughness: material.roughness,
-                      metalness: material.metalness,
-                    },
-                  )
-                }
-              >
-                {tr("arch.resetMaterial", "Reset material overrides")}
-              </button>
-            )}
-          </Section>
+          {renderMaterialsSection()}
 
           {/* --------------------------- Quick Actions --------------------------- */}
           <div ref={quickSection} onKeyDown={quickActionKeys}>

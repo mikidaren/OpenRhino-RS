@@ -132,7 +132,11 @@ def main():
             assert after["x"]>before["x"]+70 and after["y"]>before["y"]+35, (before,after)
             corner("curves").click(); expect(panel("curves")).to_be_visible(); expect(panel("lines")).to_be_visible()
             close("curves")
-            page.mouse.click(width-6, height-5)
+            # Use the canvas, not a browser corner which may contain a status aid.
+            empty_canvas=page.locator(".viewport3d canvas").first
+            bounds=empty_canvas.bounding_box()
+            assert bounds
+            empty_canvas.click(position={"x":bounds["width"]*0.7,"y":bounds["height"]*0.68})
             expect(panel("lines")).to_be_visible()
             evidence["drag"]={"before":before,"after":after}
             print("PASS: disabled primary long press, drag-detach, independent second flyout",flush=True)

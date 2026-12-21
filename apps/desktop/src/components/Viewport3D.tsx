@@ -512,7 +512,7 @@ export default function Viewport3D({
   const packedProofKinds=packedProofBoundary?
     OSNAP_ORDER.filter(kind=>osnapFilterEnabled(aids.osnapFilters,kind)).join(","):"";
   const packedProofSupports=packedProofBoundary&&!!packedProofKinds&&
-    packedProofKinds.split(",").every(kind=>kind==="End"||kind==="Mid")&&!aids.gridSnap&&
+    packedProofKinds.split(",").every(kind=>kind==="End"||kind==="Mid")&&!aids.gridSnap&&!aids.osnapProject&&
     !osnapFilterEnabled(aids.osnapFilters,"Grid");
   const packedProofScope=useRef<PackedCadSnapScope>({enabled:false,rhino:true,layout:"single",preset:"top",
     knownUnclipped:true,osnapEnabled:true,filterKinds:[]});
@@ -1698,8 +1698,8 @@ export default function Viewport3D({
   useEffect(() => {
     const exactViewV2=kernelViewportV2?.view;
     return syncOsnapCandidates({exactViewV2,exactVisibleV2:(id:string)=>!!exactViewV2&&
-      kernelDisplayRef.current?.isExactVisibleV2(exactViewV2,id)===true, snapCandidatesRef, snapSegmentsRef, packedMixedHeld, packedMixedSource, packedProofHeld, packedProofLegacy, packedProofRead, packedProofScope, packedProofSupports, setPackedProofStatus, result, extraMeshes, extraCurves, hiddenMeshIds, hiddenCurveIds });
-  }, [result, extraMeshes, extraCurves, hiddenMeshIds, hiddenCurveIds,packedProofDocument,packedProofSupports,packedProofKinds,packedMixedReceipt,kernelViewportV2?.view]);
+      kernelDisplayRef.current?.isExactVisibleV2(exactViewV2,id)===true, snapCandidatesRef, snapSegmentsRef, packedMixedHeld, packedMixedSource, packedProofHeld, packedProofLegacy, packedProofRead, packedProofScope, packedProofSupports, setPackedProofStatus, result, extraMeshes, extraCurves, hiddenMeshIds, hiddenCurveIds, subdControlPoints });
+  }, [result, extraMeshes, extraCurves, hiddenMeshIds, hiddenCurveIds,subdControlPoints,packedProofDocument,packedProofSupports,packedProofKinds,packedMixedReceipt,kernelViewportV2?.view]);
 
   /* Live ClippingPlane: push axis/position/flip onto every model material
      and show/hide the translucent cyan section gizmo (never clipped).

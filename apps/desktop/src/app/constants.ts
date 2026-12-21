@@ -26,6 +26,17 @@ export const DEFAULT_LAYERS: LayerState[] = [
   { name: "Curves", color: [61, 211, 245] },
 ];
 
+const RHINO_TEMPLATE_LAYERS: LayerState[] = DEFAULT_LAYERS.map((layer, index) => ({
+  ...layer,
+  name: index === 0 ? "Default" : `Layer ${String(index).padStart(2, "0")}`,
+}));
+
+export const workspaceTemplateLayers = (profile: "rhino" | "sketchup") =>
+  profile === "rhino" ? RHINO_TEMPLATE_LAYERS : DEFAULT_LAYERS;
+
+export const isWorkspaceTemplateLayers = (layers: readonly LayerState[]) =>
+  layers === RHINO_TEMPLATE_LAYERS || layers === DEFAULT_LAYERS;
+
 export const LAYER_PALETTE: [number, number, number][] = [
   [214, 128, 64],
   [80, 180, 170],

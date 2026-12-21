@@ -1,0 +1,37 @@
+.rhino-layer-tools {
+  display: flex;
+  align-items: center;
+  gap: 2px;
+  padding: 3px 2px;
+  overflow-x: auto;
+  flex: 0 0 auto;
+  border-bottom: 1px solid #232b36;
+  background: #1a2029;
+}
+.rhino-layer-tools > button {
+  display: grid;
+  place-items: center;
+  flex: 0 0 auto;
+  box-sizing: border-box;
+  /* The dock applies workspace zoom. These base sizes give 32/18px at 135%. */
+  width: calc(32px / 1.35);
+  height: calc(32px / 1.35);
+  padding: 0;
+  border: 1px solid #2c3644;
+  border-radius: 4px;
+  background: #20262f;
+  color: #d7dee8;
+  cursor: pointer;
+}
+.rhino-layer-tools > button:disabled { opacity: .38; cursor: not-allowed; }
+.rhino-layer-tools > button:not(:disabled):hover { background: #2a333f; }
+.rhino-layer-tools > button > svg { width: calc(18px / 1.35); height: calc(18px / 1.35); }
+.rhino-layer-tools__actions { display: grid; gap: 2px; padding: 3px; }
+.rhino-layer-tools__actions > button {
+  text-align: start;
+  background: #20262f;
+  color: #d7dee8;
+  border: 1px solid #2c3644;
+  border-radius: 4px;
+  padding: 3px 6px;
+}

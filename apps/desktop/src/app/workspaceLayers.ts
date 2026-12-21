@@ -16,7 +16,7 @@ type LayerScene = Pick<DocSnapshot,
   "hiddenMeshIds" | "lockedMeshIds" | "hiddenCurveIds" | "lockedCurveIds"
 >;
 interface LayerPorts {
-  commit: (patch: Partial<DocSnapshot>) => void;
+  commit: (patch: Partial<DocSnapshot>) => boolean | void;
   applyMasks: (entries: LayerStateEntry[], only: "visibility" | "lock") => void;
   refuseLayerDeletion: (name: string) => boolean;
   log: (kind: "info" | "error" | "result", text: string) => void;
@@ -148,6 +148,15 @@ export function createLayerPanelActions(
     log("result", `Selected ${ids.length + curves.length} object(s) on layer “${name}”.`);
   };
 
+  const moveLayer = (name: string, direction: -1 | 1): boolean => {
+    const index = layers.findIndex(layer => layer.name === name);
+    const target = index + direction;
+    if (index < 0 || target < 0 || target >= layers.length) return false;
+    const next = [...layers];
+    [next[index], next[target]] = [next[target]!, next[index]!];
+    return commit({ layers: next }) !== false;
+  };
+
   return { toggleLayerVisible, toggleLayerLock, changeLayerColor, addLayer, deleteLayer,
-    showAllLayers, unlockAllLayers, selectLayerObjects };
+    showAllLayers, unlockAllLayers, selectLayerObjects, moveLayer };
 }

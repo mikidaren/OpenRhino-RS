@@ -1,0 +1,36 @@
+.app:not(.app--sketchup-chrome) .workspace > .right-rail.rhino9-panel-rail {
+  box-sizing: border-box;
+  flex: 0 0 var(--rhino9-right-rail, calc(48px / 1.35));
+  width: var(--rhino9-right-rail, calc(48px / 1.35));
+  min-width: 0;
+  position: relative;
+  display: flex;
+  overflow: visible;
+  justify-content: space-between;
+  padding: 4px 2px;
+}
+.rhino9-panel-rail__icons { width: 100%; min-height: 0; overflow: auto; scrollbar-width: thin; }
+.rhino9-panel-rail__tools { margin-top: auto; width: 100%; }
+.rhino9-panel-rail .rhino9-panel-rail__icons > button,
+.rhino9-panel-rail .rhino9-panel-rail__tools > button {
+  box-sizing: border-box; width: 100%; height: auto; min-height: calc(36px / 1.35);
+  display: flex; flex-direction: column; align-items: center; justify-content: center;
+  padding: 1px; gap: 0;
+}
+.rhino9-panel-rail button > svg { width: calc(23px / 1.35); height: calc(23px / 1.35); flex: none; }
+.rhino9-panel-rail .rhino9-panel-rail__icons > button > span { font-size: calc(10px / 1.35); }
+.rhino9-panel-rail[data-compact="true"] .rhino9-panel-rail__icons > button { min-height: calc(29px / 1.35); }
+.rhino9-panel-rail__popover {
+  position: absolute; right: calc(100% + 3px); bottom: 4px; z-index: 45;
+  width: min(225px, 68vw); box-sizing: border-box; max-height: min(480px, 72vh);
+  overflow: auto; padding: 5px; color: var(--text-0); background: var(--bg-2);
+  border: 1px solid var(--line); border-radius: 4px; box-shadow: 0 8px 24px #0004;
+}
+.rhino9-panel-rail__popover section + section { border-top: 1px solid var(--line); margin-top: 4px; }
+.rhino9-panel-rail__popover h3 { padding: 4px 5px 2px; font-size: 11px; margin: 0; }
+.rhino9-panel-rail .rhino9-panel-rail__popover button {
+  display: flex; flex-direction: row; width: 100%; height: auto; min-height: 17px;
+  align-items: center; justify-content: start; padding: 2px 5px; gap: 5px;
+  font-size: 11px; white-space: normal;
+}
+.rhino9-panel-rail .rhino9-panel-rail__popover button[aria-disabled="true"] { opacity: .35; filter: grayscale(1); }

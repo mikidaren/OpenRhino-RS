@@ -348,6 +348,8 @@ export type OsnapKind =
   | "Perp"
   | "Tan"
   | "Quad"
+  | "Node"
+  | "Vertex"
   | "Grid";
 
 /** One key per OsnapKind. All keys are optional so older saved states stay valid; missing keys fall back to DEFAULT_OSNAP_FILTERS. */
@@ -361,6 +363,8 @@ export interface OsnapFilters {
   perp?: boolean;
   tan?: boolean;
   quad?: boolean;
+  node?: boolean;
+  vertex?: boolean;
   grid?: boolean;
 }
 
@@ -375,6 +379,8 @@ export const DEFAULT_OSNAP_FILTERS: Required<OsnapFilters> = {
   perp: false,
   tan: false,
   quad: false,
+  node: false,
+  vertex: false,
   grid: true,
 };
 
@@ -390,6 +396,9 @@ export type PencilSurfaceRimHit = Readonly<{
   source:TriMeshData;edgeId:string;t:number;point:[number,number,number];
 }>;
 export interface SnapHit {
+  /** Original acquired geometry point when Project changes the committed point. */
+  sourcePoint?: [number, number, number];
+  sourceScreen?: { x: number; y: number };
   pencilEdge?: PencilEdgeReceipt;
   pencilRim?: PencilSurfaceRimHit;
   point: [number, number, number];
@@ -478,6 +487,8 @@ export interface ModelingAids {
   ortho: boolean;
   planar: boolean;
   osnap: boolean;
+  /** Keep acquisition on the object but land the picked point on the active CPlane. */
+  osnapProject?: boolean;
   osnapFilters?: OsnapFilters;
   smartTrack: boolean;
   gumball: boolean;

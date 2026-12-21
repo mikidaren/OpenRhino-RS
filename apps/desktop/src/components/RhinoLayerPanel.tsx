@@ -1,10 +1,9 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import { createPortal } from "react-dom";
+import { ArrowDown, ArrowUp, FolderPlus, ListFilter, Plus, Trash2, Wrench } from "lucide-react";
+import "./RhinoLayerPanel.css";
 import type { CSSProperties, FormEvent, KeyboardEvent } from "react";
 import type { AppLanguage } from "../i18n/index";
-import type { SavedLayerState } from "../rhino/layerStates";
-import { BUILT_IN_LAYER_STATE_NAMES } from "../rhino/layerStates";
-
 export interface LayerEntry {
   name: string;
   color: string;
@@ -29,14 +28,10 @@ export interface RhinoLayerPanelProps {
   prepareLayerMove?: (target: string) => (() => void) | undefined;
   /** Wave C-1E: isolate a single layer (LayIso). */
   onIsolateLayer?: (name: string) => void;
-  /** Wave C-1E: optional CAD quick actions. */
   onImportCad?: () => void;
-  onExportCad?: () => void;
-  /** Q-21B: saved layer states shown as restore/delete chips. */
-  layerStates?: readonly SavedLayerState[];
-  onSaveLayerState?: (name: string) => void;
-  onRestoreLayerState?: (name: string) => void;
-  onDeleteLayerState?: (name: string) => void;
+  orderedLayers?: readonly string[];
+  onMoveLayer?: (name: string, direction: -1 | 1) => boolean;
+  documentSession?: object;
 }
 
 /** Native `<input type="color">` requires `#rrggbb`; App colors may arrive as
@@ -69,7 +64,6 @@ const ROOT_STYLE: CSSProperties = {
   display: "flex",
   flexDirection: "column",
   width: "100%",
-  maxWidth: 280,
   minWidth: 0,
   boxSizing: "border-box",
   overflow: "hidden",
@@ -79,17 +73,6 @@ const ROOT_STYLE: CSSProperties = {
   fontSize: 11,
   fontVariantNumeric: "tabular-nums",
   userSelect: "none",
-};
-
-const TOOLBAR_STYLE: CSSProperties = {
-  display: "flex",
-  flexWrap: "wrap",
-  alignItems: "center",
-  gap: 4,
-  padding: "5px 6px",
-  borderBottom: "1px solid #232b36",
-  background: "#1a2029",
-  flex: "none",
 };
 
 function toolbarButton(disabled: boolean): CSSProperties {
@@ -108,19 +91,6 @@ function toolbarButton(disabled: boolean): CSSProperties {
     lineHeight: 1,
     cursor: disabled ? "not-allowed" : "pointer",
     flex: "none",
-  };
-}
-
-/** Slightly wider toolbar button used for the optional CAD quick actions. */
-function toolbarTextButton(disabled: boolean): CSSProperties {
-  return {
-    ...toolbarButton(disabled),
-    width: "auto",
-    minWidth: 0,
-    height: 22,
-    padding: "0 6px",
-    fontSize: 10,
-    whiteSpace: "nowrap",
   };
 }
 
@@ -156,25 +126,27 @@ export function RhinoLayerPanel({
   prepareLayerMove,
   onIsolateLayer,
   onImportCad,
-  onExportCad,
-  layerStates,
-  onSaveLayerState,
-  onRestoreLayerState,
-  onDeleteLayerState,
+  orderedLayers = [],
+  onMoveLayer,
+  documentSession,
 }: RhinoLayerPanelProps) {
   const zh = language === "zh-CN";
   // Header and rows must reserve the same optional LayIso slot.
   const layerGrid: CSSProperties = {
     display: "grid",
-    gridTemplateColumns: `14px minmax(0, 1fr) 34px repeat(${onIsolateLayer ? 3 : 2}, 22px) 28px`,
+    gridTemplateColumns: `14px minmax(0, 1fr) 34px repeat(${onIsolateLayer ? 3 : 2}, 18px) 22px 26px`,
     alignItems: "center",
     gap: onIsolateLayer ? 2 : 4,
   };
   const [query, setQuery] = useState("");
   const [creating, setCreating] = useState(false);
   const [newLayerName, setNewLayerName] = useState("");
-  const [statesOpen, setStatesOpen] = useState(true);
-  const [stateName, setStateName] = useState("");
+  const [selection, setSelection] = useState<string | null>(null);
+  const [toolsOpen, setToolsOpen] = useState(false);
+  const search = useRef<HTMLInputElement>(null);
+  useEffect(() => {
+    setSelection(null); setQuery(""); setCreating(false); setToolsOpen(false); setMenu(null);
+  }, [documentSession]);
 
   const queryNorm = query.trim().toLowerCase();
   const filtered = useMemo(
@@ -208,15 +180,9 @@ export function RhinoLayerPanel({
     return () => window.removeEventListener("resize", place);
   }, [menu, !!target]);
 
-  const totalObjects = useMemo(
-    () => layers.reduce((sum, l) => sum + (objectCounts[l.name] ?? 0), 0),
-    [layers, objectCounts],
-  );
-
-  const deleteDisabled =
-    activeLayer === "Default" ||
-    layers.length <= 1 ||
-    !layers.some((l) => l.name === activeLayer);
+  const selected = selection !== null && layers.some(layer => layer.name === selection) ? selection : null;
+  const orderIndex = selected === null ? -1 : orderedLayers.indexOf(selected);
+  const deleteDisabled = selected === null || selected === "Default" || orderIndex < 0 || layers.length <= 1;
 
   const newNameTaken =
     newLayerName.trim().length > 0 &&
@@ -232,6 +198,7 @@ export function RhinoLayerPanel({
     const name = newLayerName.trim();
     if (!name || newNameTaken) return;
     onAddLayer(name);
+    setSelection(name);
     setCreating(false);
     setNewLayerName("");
   };
@@ -240,264 +207,54 @@ export function RhinoLayerPanel({
     if (e.key === "Escape") setQuery("");
   };
 
-  const submitLayerState = (e: FormEvent<HTMLFormElement>): void => {
-    e.preventDefault();
-    const name = stateName.trim();
-    if (!name || !onSaveLayerState) return;
-    onSaveLayerState(name);
-    setStateName("");
-  };
-
   const footerSummary = zh
-    ? `共 ${layers.length} 个图层 · ${totalObjects} 个对象`
-    : `${layers.length} ${layers.length === 1 ? "layer" : "layers"} · ${totalObjects} ${
-        totalObjects === 1 ? "object" : "objects"
-      }`;
+    ? `共 ${layers.length} 个图层，已选择 ${selected ? 1 : 0} 个图层`
+    : `${layers.length} ${layers.length === 1 ? "layer" : "layers"} · ${selected ? 1 : 0} selected`;
+  const childUnavailable = zh ? "当前文档不支持子图层" : "Sublayers are unavailable in this document format";
 
   return (
-    <div style={ROOT_STYLE} aria-label={zh ? "图层管理器" : "Layer Manager"}>
-      {/* ── Toolbar: + / − / Show All / Unlock All ─────────────────── */}
-      <div style={TOOLBAR_STYLE}>
-        <button
-          type="button"
-          style={toolbarButton(false)}
-          title={zh ? "新建图层" : "New Layer"}
-          aria-label={zh ? "新建图层" : "New Layer"}
-          onClick={openCreator}
-        >
-          +
+    <div style={ROOT_STYLE} role="region" aria-label={zh ? "图层管理器" : "Layer Manager"}>
+      <div className="rhino-layer-tools" role="group" aria-label={zh ? "图层操作" : "Layer controls"}>
+        <button type="button" aria-label={zh ? "新建图层" : "New Layer"} onClick={openCreator}>
+          <Plus aria-hidden="true" />
         </button>
-        <button
-          type="button"
-          style={toolbarButton(deleteDisabled)}
-          title={
-            deleteDisabled
-              ? zh
-                ? "无法删除当前图层"
-                : "Cannot delete the current layer"
-              : zh
-                ? `删除图层 ${activeLayer}`
-                : `Delete layer ${activeLayer}`
-          }
-          aria-label={zh ? "删除图层" : "Delete Layer"}
-          disabled={deleteDisabled}
-          onClick={() => onDeleteLayer(activeLayer)}
-        >
-          −
+        <button type="button" aria-label={zh ? "新建子图层" : "New Sublayer"} title={childUnavailable} disabled>
+          <FolderPlus aria-hidden="true" />
         </button>
-        <span style={{ flex: 1 }} />
-        <button
-          type="button"
-          style={toolbarButton(!onShowAll)}
-          title={zh ? "显示全部图层" : "Show All Layers"}
-          aria-label={zh ? "显示全部" : "Show All"}
-          disabled={!onShowAll}
-          onClick={() => onShowAll?.()}
-        >
-          👁
+        <button type="button" aria-label={zh ? "删除图层" : "Delete Layer"} disabled={deleteDisabled}
+          onClick={() => { if (selected && !deleteDisabled) onDeleteLayer(selected); }}>
+          <Trash2 aria-hidden="true" />
         </button>
-        <button
-          type="button"
-          style={toolbarButton(!onUnlockAll)}
-          title={zh ? "解锁全部图层" : "Unlock All Layers"}
-          aria-label={zh ? "解锁全部" : "Unlock All"}
-          disabled={!onUnlockAll}
-          onClick={() => onUnlockAll?.()}
-        >
-          🔓
+        <button type="button" aria-label={zh ? "向上移动图层" : "Move Layer Up"} disabled={!onMoveLayer || orderIndex <= 0}
+          onClick={() => { if (selected) onMoveLayer?.(selected, -1); }}>
+          <ArrowUp aria-hidden="true" />
         </button>
-        {onImportCad && (
-          <button
-            type="button"
-            data-testid="layer-import-cad"
-            style={toolbarTextButton(false)}
-            title={
-              zh
-                ? "导入 AutoCAD DXF/DWG 图层与图元"
-                : "Import AutoCAD DXF/DWG layers & geometry"
-            }
-            aria-label={zh ? "导入 CAD" : "Import DXF"}
-            onClick={() => onImportCad()}
-          >
-            {zh ? "导入 CAD" : "Import DXF"}
-          </button>
-        )}
-        {onExportCad && (
-          <button
-            type="button"
-            data-testid="layer-export-cad"
-            style={toolbarTextButton(false)}
-            title={
-              zh ? `仅导出当前图层「${activeLayer}」的正式对象（含隐藏和锁定对象）` : `Export current layer only: ${activeLayer} (including hidden and locked objects)`
-            }
-            aria-label={zh ? "当前层 DXF" : "Layer DXF"}
-            onClick={() => onExportCad()}
-          >
-            {zh ? "当前层 DXF" : "Layer DXF"}
-          </button>
-        )}
+        <button type="button" aria-label={zh ? "向下移动图层" : "Move Layer Down"}
+          disabled={!onMoveLayer || orderIndex < 0 || orderIndex >= orderedLayers.length - 1}
+          onClick={() => { if (selected) onMoveLayer?.(selected, 1); }}>
+          <ArrowDown aria-hidden="true" />
+        </button>
+        <button type="button" aria-label={zh ? "过滤图层" : "Filter Layers"} onClick={() => search.current?.focus()}>
+          <ListFilter aria-hidden="true" />
+        </button>
+        <button type="button" aria-label={zh ? "图层工具" : "Layer Tools"} aria-expanded={toolsOpen}
+          onClick={() => setToolsOpen(open=>!open)}>
+          <Wrench aria-hidden="true" />
+        </button>
       </div>
-
-      {/* ── Q-21B: Layer States manager (save / restore / delete) ──── */}
-      <div style={{ borderBottom: "1px solid #232b36", background: "#171d26", flex: "none" }}>
-        <button
-          type="button"
-          aria-expanded={statesOpen}
-          aria-label={zh ? "图层状态" : "Layer States"}
-          title={zh ? "图层状态" : "Layer States"}
-          onClick={() => setStatesOpen((open) => !open)}
-          style={{
-            display: "flex",
-            alignItems: "center",
-            gap: 5,
-            width: "100%",
-            padding: "5px 8px",
-            border: "none",
-            background: "transparent",
-            color: "#c7d2e0",
-            fontSize: 11,
-            fontWeight: 600,
-            textAlign: "left",
-            cursor: "pointer",
-          }}
-        >
-          <span aria-hidden="true" style={{ fontSize: 9, lineHeight: 1, color: "#8b98a9" }}>
-            {statesOpen ? "▾" : "▸"}
-          </span>
-          <span>{zh ? "图层状态" : "Layer States"}</span>
-          <span style={{ flex: 1 }} />
-          <span style={{ color: "#7d8b9d", fontSize: 10, fontWeight: 400 }}>
-            {layerStates?.length ?? 0}
-          </span>
-        </button>
-        {statesOpen && (
-          <div style={{ padding: "0 6px 6px", display: "flex", flexDirection: "column", gap: 5 }}>
-            <form onSubmit={submitLayerState} style={{ display: "flex", alignItems: "center", gap: 4 }}>
-              <input
-                value={stateName}
-                onChange={(e) => setStateName(e.target.value)}
-                onKeyDown={(e) => {
-                  if (e.key === "Escape") {
-                    e.preventDefault();
-                    setStateName("");
-                  }
-                }}
-                placeholder={zh ? "状态名称…" : "State name…"}
-                aria-label={zh ? "图层状态名称" : "Layer state name"}
-                spellCheck={false}
-                autoComplete="off"
-                style={{
-                  flex: 1,
-                  minWidth: 0,
-                  height: 22,
-                  padding: "0 5px",
-                  border: "1px solid #2c3644",
-                  borderRadius: 3,
-                  background: "#0b0f16",
-                  color: "#e6edf5",
-                  fontSize: 11,
-                  outline: "none",
-                }}
-              />
-              <button
-                type="submit"
-                disabled={!stateName.trim() || !onSaveLayerState}
-                title={zh ? "保存当前图层状态" : "Save current layer state"}
-                aria-label={zh ? "保存状态" : "Save State"}
-                style={{
-                  ...toolbarButton(!stateName.trim() || !onSaveLayerState),
-                  width: "auto",
-                  padding: "0 8px",
-                  fontSize: 11,
-                }}
-              >
-                {zh ? "保存状态" : "Save State"}
-              </button>
-            </form>
-            {onRestoreLayerState && (
-              <div style={{ display: "flex", flexWrap: "wrap", gap: 4 }}>
-                {BUILT_IN_LAYER_STATE_NAMES.map((preset) => (
-                  <button
-                    key={preset}
-                    type="button"
-                    title={`${zh ? "恢复" : "Restore"} ${preset}`}
-                    aria-label={`${zh ? "恢复图层状态" : "Restore layer state"} ${preset}`}
-                    onClick={() => onRestoreLayerState(preset)}
-                    style={{
-                      padding: "2px 7px",
-                      border: "1px dashed #35507a",
-                      borderRadius: 999,
-                      background: "transparent",
-                      color: "#9fc3e8",
-                      fontSize: 10,
-                      cursor: "pointer",
-                    }}
-                  >
-                    {preset}
-                  </button>
-                ))}
-              </div>
-            )}
-            {(layerStates ?? []).length === 0 ? (
-              <div style={{ color: "#77859a", fontSize: 10, padding: "1px 2px" }}>
-                {zh ? "暂无已保存状态" : "No saved states"}
-              </div>
-            ) : (
-              <div style={{ display: "flex", flexWrap: "wrap", gap: 4 }}>
-                {(layerStates ?? []).map((saved) => (
-                  <span
-                    key={saved.name}
-                    style={{
-                      display: "inline-flex",
-                      alignItems: "center",
-                      border: "1px solid #2c3644",
-                      borderRadius: 999,
-                      background: "#0f141c",
-                      overflow: "hidden",
-                    }}
-                  >
-                    <button
-                      type="button"
-                      title={`${zh ? "恢复" : "Restore"} ${saved.name}`}
-                      aria-label={`${zh ? "恢复图层状态" : "Restore layer state"} ${saved.name}`}
-                      disabled={!onRestoreLayerState}
-                      onClick={() => onRestoreLayerState?.(saved.name)}
-                      style={{
-                        padding: "2px 4px 2px 8px",
-                        border: "none",
-                        background: "transparent",
-                        color: "#d7dee8",
-                        fontSize: 10,
-                        cursor: onRestoreLayerState ? "pointer" : "default",
-                      }}
-                    >
-                      {saved.name}
-                    </button>
-                    <button
-                      type="button"
-                      title={`${zh ? "删除" : "Delete"} ${saved.name}`}
-                      aria-label={`${zh ? "删除图层状态" : "Delete layer state"} ${saved.name}`}
-                      disabled={!onDeleteLayerState}
-                      onClick={() => onDeleteLayerState?.(saved.name)}
-                      style={{
-                        padding: "2px 7px 2px 2px",
-                        border: "none",
-                        background: "transparent",
-                        color: "#9fb0c3",
-                        fontSize: 11,
-                        lineHeight: 1,
-                        cursor: onDeleteLayerState ? "pointer" : "default",
-                      }}
-                    >
-                      ×
-                    </button>
-                  </span>
-                ))}
-              </div>
-            )}
-          </div>
-        )}
-      </div>
+      {toolsOpen && (
+        <div className="rhino-layer-tools__actions">
+          {onShowAll && <button type="button" onClick={() => { onShowAll(); setToolsOpen(false); }}>
+            {zh ? "显示全部图层" : "Show All Layers"}
+          </button>}
+          {onUnlockAll && <button type="button" onClick={() => { onUnlockAll(); setToolsOpen(false); }}>
+            {zh ? "解锁全部图层" : "Unlock All Layers"}
+          </button>}
+          {onImportCad && <button type="button" onClick={() => { onImportCad(); setToolsOpen(false); }}>
+            {zh ? "导入 CAD" : "Import DXF / DWG"}
+          </button>}
+        </div>
+      )}
 
       {/* ── Inline new-layer editor ────────────────────────────────── */}
       {creating && (
@@ -579,6 +336,7 @@ export function RhinoLayerPanel({
           🔍
         </span>
         <input
+          ref={search}
           value={query}
           onChange={(e) => setQuery(e.target.value)}
           onKeyDown={onSearchKeyDown}
@@ -644,13 +402,14 @@ export function RhinoLayerPanel({
       >
         <span style={{ textAlign: "center" }}>✓</span>
         <span style={{ overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>
-          {zh ? "名称" : "Name"}
+          {zh ? "图层" : "Layer"}
         </span>
         <span style={{ textAlign: "center" }}>{zh ? "对象" : "Count"}</span>
         <span style={{ textAlign: "center" }}>👁</span>
         {onIsolateLayer && <span style={{ textAlign: "center" }} title={zh ? "隔离图层" : "Isolate layer"}>◎</span>}
         <span style={{ textAlign: "center" }}>🔒</span>
         <span style={{ textAlign: "center" }}>{zh ? "颜色" : "Color"}</span>
+        <span style={{ textAlign: "center" }}>{zh ? "材质" : "Material"}</span>
       </div>
 
       {/* ── Dense layer table ──────────────────────────────────────── */}
@@ -679,7 +438,14 @@ export function RhinoLayerPanel({
             <div
               key={layer.name}
               role="row"
-              aria-selected={isActive}
+              aria-selected={selected === layer.name}
+              tabIndex={0}
+              onClick={() => setSelection(layer.name)}
+              onKeyDown={event => {
+                if (event.target === event.currentTarget && (event.key === " " || event.key === "Enter")) {
+                  event.preventDefault(); event.stopPropagation(); setSelection(layer.name);
+                }
+              }}
               onContextMenu={e => {
                 if ((e.target as HTMLElement).closest('input[type="color"]')) return;
                 e.preventDefault();
@@ -691,7 +457,7 @@ export function RhinoLayerPanel({
                 ...layerGrid,
                 minHeight: 24,
                 padding: "2px 8px",
-                background: isActive ? "#24304a" : "#1b212b",
+                background: selected === layer.name ? "#24304a" : "#1b212b",
                 borderBottom: "1px solid #202834",
                 boxSizing: "border-box",
                 minWidth: 0,
@@ -904,6 +670,8 @@ export function RhinoLayerPanel({
                   boxSizing: "border-box",
                 }}
               />
+              <span style={{ color: "#7d8b9d", textAlign: "center" }}
+                title={zh ? "当前文档不支持图层材质" : "Layer-level materials are unavailable in this document format"}>—</span>
             </div>
           );
         })}

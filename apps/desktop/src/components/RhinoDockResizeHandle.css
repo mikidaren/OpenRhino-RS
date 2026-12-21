@@ -1,0 +1,41 @@
+.app:not(.app--sketchup-chrome) .rhino-left-dock-frame {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  flex: 0 0 auto;
+  width: calc(var(--rhino9-left-width) * var(--tomo-ui-scale, 1.35));
+  min-height: 0;
+}
+
+.app:not(.app--sketchup-chrome) .rhino-left-dock-frame > .rhino-left-palette {
+  flex: 1 1 auto;
+}
+
+.app:not(.app--sketchup-chrome) .rhino-left-palette .rhino-left-sidebar__grid {
+  grid-template-columns: repeat(var(--rhino9-left-columns, 2), var(--rhino-palette-cell));
+}
+
+.app:not(.app--sketchup-chrome) .workspace > .right-dock:has(> .rhino-dock-resize) {
+  position: relative;
+}
+
+.rhino-dock-resize {
+  position: absolute;
+  z-index: 5;
+  inset-block: 0;
+  width: 4px;
+  cursor: col-resize;
+  touch-action: none;
+  user-select: none;
+}
+.rhino-dock-resize--left { inset-inline-end: 0; }
+.rhino-dock-resize--right {
+  inset-inline-start: 0;
+  /* The right dock itself is zoomed. Keep the edge target exactly four
+     viewport CSS px without zooming the 3D canvas or changing the rail. */
+  width: calc(4px / var(--tomo-ui-scale, 1.35));
+}
+.rhino-dock-resize:is(:hover, :focus-visible, .is-dragging) {
+  background: var(--accent, #4f9cff);
+  outline: none;
+}
