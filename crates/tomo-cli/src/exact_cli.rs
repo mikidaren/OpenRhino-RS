@@ -201,6 +201,43 @@ pub(crate) fn run_skp_export(args: &[String]) -> CliResult<Value> {
     }))
 }
 
+/// Bounded read-only diagnostic inventory. A complete recognised decode is
+/// not the same as a certified promotable closed solid.
+pub(crate) fn run_skp_inspect(args: &[String]) -> CliResult<Value> {
+    let options = ToolArgs::new(
+        args,
+        &[],
+        &["--include-hidden"],
+        "kernel skp-inspect-exact <native.skp> [--include-hidden]",
+    )?;
+    if crate::scene::extension(options.path) != "skp" {
+        return Err("native .skp input required".into());
+    }
+    let bytes =
+        crate::exact_io::read_limited_bytes(options.path, crate::exact_io::MAX_EXACT_READ_BYTES)?;
+    let opts = tomo_skp::SkpImportOptions {
+        include_hidden_layers: options.flag("--include-hidden"),
+        ..Default::default()
+    };
+    let doc = tomo_skp::inspect_skp_exact_vff(&bytes, &opts).map_err(|e| e.to_string())?;
+    let describe = |d: &tomo_skp::SkpExactDefinition| {
+        json!({"name":d.name,"guid":d.guid,"is_group":d.is_group,
+        "vertices":d.vertices_m.len(),"edges":d.edges.len(),"faces":d.faces.len(),
+        "instances":d.instances,"complete_source_geometry":d.complete_source_geometry})
+    };
+    let result = json!({"inspection_only":true,"recognized_inventory_only":true,"version":doc.version,
+      "root":describe(&doc.root),"definitions":doc.definitions.iter().map(|(id,d)|json!({"source_id":id,"record":describe(d)})).collect::<Vec<_>>(),
+      "diagnostics":doc.diagnostics,"recognized_complete":doc.diagnostics.is_empty()&&doc.root.complete_source_geometry&&doc.definitions.values().all(|d|d.complete_source_geometry)});
+    if serde_json::to_vec(&result)
+        .map_err(|e| e.to_string())?
+        .len()
+        > 1024 * 1024
+    {
+        return Err("SKP diagnostic report exceeds 1 MiB output budget".into());
+    }
+    Ok(result)
+}
+
 /// Decode source-level native SKP face loops and promote all reachable exact
 /// geometry as one undoable transaction into a fresh strict v2 checkpoint.
 /// Source IDs are returned alongside topology lineage; appearance and scene
@@ -210,7 +247,7 @@ pub(crate) fn run_skp_import(args: &[String]) -> CliResult<Value> {
     let options = ToolArgs::new(
         args,
         &["--namespace", "--checkpoint-out"],
-        &[],
+        &["--allow-cardinal-reflection"],
         "kernel skp-import <native.skp> --checkpoint-out <new.json> [--namespace ID]",
     )?;
     if crate::scene::extension(options.path) != "skp" {
@@ -224,8 +261,13 @@ pub(crate) fn run_skp_import(args: &[String]) -> CliResult<Value> {
         include_hidden_layers: true,
         ..Default::default()
     };
-    let plan = tomo_skp::prepare_skp_exact_vff_batch(namespace, &bytes, &import_options)
-        .map_err(|error| error.to_string())?;
+    let plan = tomo_skp::prepare_skp_exact_vff_batch_with_profile(
+        namespace,
+        &bytes,
+        &import_options,
+        options.flag("--allow-cardinal-reflection"),
+    )
+    .map_err(|error| error.to_string())?;
     if plan.bodies.is_empty() {
         return Err("exact SKP contains no supported reachable solid bodies".into());
     }
@@ -631,4 +673,64 @@ mod j1_room_tests {
         assert!(run_room_areas(&stale).is_err());
         std::fs::remove_file(path).unwrap();
     }
+}
+
+#[path = "native_3dm_cli.rs"]
+mod native_3dm_cli;
+pub(crate) use native_3dm_cli::{run_export as run_3dm_export, run_import as run_3dm_import};
+
+#[path = "native_dxf_cli.rs"]
+mod native_dxf_cli;
+pub(crate) use native_dxf_cli::{import as run_dxf_import, inspect as run_dxf_inspect};
+
+pub(crate) fn run_3dm_metadata(args: &[String]) -> CliResult<Value> {
+    let a = ToolArgs::new(args, &[], &[], "kernel 3dm-metadata <input.3dm>")?;
+    if crate::scene::extension(a.path) != "3dm" {
+        return Err("native .3dm required".into());
+    }
+    let bytes = crate::exact_io::read_limited_bytes(a.path, crate::exact_io::MAX_EXACT_READ_BYTES)?;
+    let report =
+        tomo_nurbs::io_3dm_v2::read_native_3dm_metadata(&bytes).map_err(|e| e.to_string())?;
+    let out = json!({"inspection_only":true,"metadata_profile":"standard_units_text_dot","report":report});
+    if serde_json::to_vec(&out).map_err(|e| e.to_string())?.len()
+        > crate::exact_io::MAX_EXACT_READ_BYTES
+    {
+        return Err("native metadata report exceeds budget".into());
+    }
+    Ok(out)
+}
+pub(crate) fn run_3dm_occurrences(args: &[String]) -> CliResult<Value> {
+    use tomo_nurbs::brep::v2::{session::KernelSessionV2, session_document::DocumentIdV2};
+    let a=ToolArgs::new(args,&["--root","--expect-revision","--limit"],&[],"kernel 3dm-occurrences <checkpoint|archive.3dm> --root UUID --expect-revision N [--limit N]")?;
+    let revision = a
+        .required("--expect-revision")?
+        .parse::<u64>()
+        .map_err(|_| "invalid revision".to_string())?;
+    let limit = a
+        .get("--limit", "4096")
+        .parse::<usize>()
+        .map_err(|_| "invalid leaf budget".to_string())?;
+    let session = if crate::scene::extension(a.path) == "3dm" {
+        let bytes =
+            crate::exact_io::read_limited_bytes(a.path, crate::exact_io::MAX_EXACT_READ_BYTES)?;
+        let mut s = KernelSessionV2::new("native-occurrence-query").map_err(|e| e.to_string())?;
+        tomo_nurbs::io_3dm_v2::import_native_3dm_document_at(&bytes, &mut s, 0)
+            .map_err(|e| e.to_string())?;
+        s
+    } else {
+        crate::exact_io::load_checkpoint(a.path)?
+    };
+    if session.revision() != revision {
+        return Err("native occurrence revision mismatch".into());
+    }
+    let leaves = session
+        .resolve_document_occurrence_leaves(&DocumentIdV2(a.required("--root")?.into()), limit)
+        .map_err(|e| e.to_string())?;
+    let out = json!({"inspection_only":true,"revision":revision,"leaves":leaves,"source_omissions":session.document_graph().map(|g|&g.source_omissions)});
+    if serde_json::to_vec(&out).map_err(|e| e.to_string())?.len()
+        > crate::exact_io::MAX_EXACT_READ_BYTES
+    {
+        return Err("native occurrence report exceeds budget".into());
+    }
+    Ok(out)
 }

@@ -427,12 +427,33 @@ pub fn prepare_skp_exact_vff_batch(
     bytes: &[u8],
     opts: &SkpImportOptions,
 ) -> Result<SkpPreparedBatch, SkpError> {
+    prepare_skp_exact_vff_batch_with_profile(namespace, bytes, opts, false)
+}
+
+/// Read-only inspection of the recognised, budget-checked native VFF source.
+/// Reported omissions are not a certificate that unrecognized records are absent.
+pub fn inspect_skp_exact_vff(
+    bytes: &[u8],
+    opts: &SkpImportOptions,
+) -> Result<crate::SkpExactImport, SkpError> {
     let invalid = |message: String| SkpError::InvalidSkp(message);
     check_native_archive_budget(bytes)?;
     if !check_integrity(bytes).map_err(|e| invalid(e.to_string()))? {
         return Err(invalid("native VFF integrity check failed".into()));
     }
-    let doc = import_skp_exact_bytes(bytes, opts)?;
+    import_skp_exact_bytes(bytes, opts)
+}
+
+/// An explicit opt-in admits exact cardinal reflection of complete closed
+/// planar components. The default remains strict proper-only.
+pub fn prepare_skp_exact_vff_batch_with_profile(
+    namespace: &str,
+    bytes: &[u8],
+    opts: &SkpImportOptions,
+    allow_cardinal_reflection: bool,
+) -> Result<SkpPreparedBatch, SkpError> {
+    let invalid = |message: String| SkpError::InvalidSkp(message);
+    let doc = inspect_skp_exact_vff(bytes, opts)?;
     if !doc.diagnostics.is_empty()
         || !doc.root.complete_source_geometry
         || doc
@@ -446,7 +467,13 @@ pub fn prepare_skp_exact_vff_batch(
             doc.diagnostics.first()
         )));
     }
-    prepare_skp_exact_batch(namespace, bytes, opts).map_err(|e| invalid(e.to_string()))
+    crate::exact_import::prepare_skp_exact_batch_from_doc(
+        namespace,
+        &doc,
+        opts,
+        allow_cardinal_reflection,
+    )
+    .map_err(|e| invalid(e.to_string()))
 }
 
 #[cfg(test)]

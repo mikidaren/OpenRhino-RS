@@ -696,6 +696,10 @@ impl KernelSessionV2 {
     }
 }
 
+#[path = "session_document_occurrences.rs"]
+mod occurrences;
+pub use occurrences::DocumentOccurrenceLeafV2;
+
 #[cfg(test)]
 #[path = "session_document_tests.rs"]
 mod tests;

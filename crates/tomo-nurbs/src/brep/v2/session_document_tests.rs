@@ -525,3 +525,164 @@ fn native_document_unit_and_root_limits_apply_to_live_and_cold_admission() {
     }
     rejects(&mut empty, graph, "root entity batch budget exceeded");
 }
+
+fn occurrence_matrix(instance: &mut DocumentInstanceV2, native: [[f64; 4]; 4], units: f64) {
+    instance.native_transform = native;
+    instance.metre_transform = native;
+    for row in &mut instance.metre_transform[..3] {
+        row[3] *= units;
+    }
+}
+fn occurrence_identity() -> [[f64; 4]; 4] {
+    [
+        [1., 0., 0., 0.],
+        [0., 1., 0., 0.],
+        [0., 0., 1., 0.],
+        [0., 0., 0., 1.],
+    ]
+}
+
+#[test]
+fn j2_occurrence_nested_exact_affine_and_body_frame_cold_history() {
+    let (mut g, model) = fixture();
+    let a = [
+        [0., -1., 0., 1e11],
+        [1., 0., 0., -1e10],
+        [0., 0., 2., 1000.],
+        [0., 0., 0., 1.],
+    ];
+    let b = [
+        [-2., 0.25, 0., 1250.],
+        [0., 1.5, 0., -2500.],
+        [0., 0., 0.5, 500.],
+        [0., 0., 0., 1.],
+    ];
+    occurrence_matrix(&mut g.instances[0], a, 0.001);
+    occurrence_matrix(&mut g.instances[2], b, 0.001);
+    let mut other = a;
+    other[0][3] = 1e10;
+    occurrence_matrix(&mut g.instances[1], other, 0.001);
+    let DocumentGeometryV2::DefinitionEntity {
+        entity: KernelEntityV2::Body { body },
+    } = &mut g.objects[1].geometry
+    else {
+        panic!()
+    };
+    body.placement = RigidPlacement::try_from(Plane {
+        origin: Vec3::new(0.5, 0.25, 0.125),
+        x_axis: Vec3::unit_y(),
+        y_axis: -Vec3::unit_x(),
+        normal: Vec3::unit_z(),
+    })
+    .unwrap();
+    let mut s = KernelSessionV2::new("j2-occurrence").unwrap();
+    s.import_document_atomic_at(0, g.clone(), model).unwrap();
+    let before = s.export_checkpoint_json().unwrap();
+    let rows = s.resolve_document_occurrence_leaves(&uid(62), 1).unwrap();
+    let [row] = rows.as_slice() else {
+        panic!("one shared leaf expected")
+    };
+    assert_eq!(row.root_instance_id, uid(62));
+    assert_eq!(row.instance_path, vec![uid(62), uid(64)]);
+    assert_eq!(row.definition_path, vec![uid(41), uid(40)]);
+    assert_eq!(row.object_id, uid(61));
+    assert_eq!(row.entity_id, entity_id("block-geometry-01"));
+    assert_eq!(
+        row.definition_to_world,
+        [
+            [0., -1.5, 0., 100000002.5],
+            [-2., 0.25, 0., -9999998.75],
+            [0., 0., 1., 2.],
+            [0., 0., 0., 1.],
+        ]
+    );
+    assert_eq!(
+        row.geometry_to_world,
+        [
+            [-1.5, 0., 0., 100000002.125],
+            [0.25, 2., 0., -9999999.6875],
+            [0., 0., 1., 2.125],
+            [0., 0., 0., 1.],
+        ]
+    );
+    assert!(row.orientation_reversed);
+    assert_eq!(row.layer, uid(11));
+    assert_eq!(row.material, None);
+    assert_eq!(row.material_source, DocumentMaterialSourceV2::Layer);
+    let second = s.resolve_document_occurrence_leaves(&uid(63), 1).unwrap();
+    assert_eq!(second[0].object_id, row.object_id);
+    assert_ne!(second[0].instance_path, row.instance_path);
+    assert_eq!(second[0].definition_to_world[0][3], 10000002.5);
+    assert_eq!(s.export_checkpoint_json().unwrap(), before);
+    assert_eq!(s.document_graph(), Some(&g));
+    let mut cold = KernelSessionV2::import_checkpoint_json("cold-j2", &before).unwrap();
+    assert_eq!(
+        cold.resolve_document_occurrence_leaves(&uid(62), 1)
+            .unwrap(),
+        rows
+    );
+    cold.execute(KernelCommandV2::Undo {}).unwrap();
+    assert!(cold
+        .resolve_document_occurrence_leaves(&uid(62), 1)
+        .is_err());
+    cold.execute(KernelCommandV2::Redo {}).unwrap();
+    assert_eq!(
+        cold.resolve_document_occurrence_leaves(&uid(62), 1)
+            .unwrap(),
+        rows
+    );
+}
+
+#[test]
+fn j2_occurrence_shared_dag_path_order_and_atomic_leaf_budget() {
+    let (mut g, model) = fixture();
+    let mut other = g.instances[2].clone();
+    other.id = uid(65);
+    g.definitions[1].members = vec![uid(65), uid(64)];
+    g.instances.push(other);
+    let mut s = KernelSessionV2::new("j2-shared").unwrap();
+    s.import_document_atomic_at(0, g, model).unwrap();
+    let before = s.export_checkpoint_json().unwrap();
+    for limit in [0, 1, 4097] {
+        assert!(s
+            .resolve_document_occurrence_leaves(&uid(62), limit)
+            .is_err());
+    }
+    assert!(s.resolve_document_occurrence_leaves(&uid(64), 2).is_err()); // not model-owned
+    assert!(s.resolve_document_occurrence_leaves(&uid(999), 2).is_err());
+    let rows = s.resolve_document_occurrence_leaves(&uid(62), 2).unwrap();
+    assert_eq!(rows.len(), 2);
+    assert_eq!(rows[0].instance_path, vec![uid(62), uid(65)]);
+    assert_eq!(rows[1].instance_path, vec![uid(62), uid(64)]);
+    assert_eq!(rows[0].object_id, rows[1].object_id);
+    assert_eq!(rows[0].geometry_to_world, rows[1].geometry_to_world);
+    assert_eq!(s.export_checkpoint_json().unwrap(), before);
+}
+
+#[test]
+fn j2_occurrence_refuses_lost_nested_displacement_without_mutating_source() {
+    let (mut g, model) = fixture();
+    g.unit_system = 4;
+    g.metres_per_unit = 1.;
+    let mut a = occurrence_identity();
+    a[0][3] = 1e8;
+    let mut b = occurrence_identity();
+    b[0][3] = 2f64.powi(-30);
+    occurrence_matrix(&mut g.instances[0], a, 1.);
+    occurrence_matrix(&mut g.instances[1], a, 1.);
+    occurrence_matrix(&mut g.instances[2], b, 1.);
+    let mut s = KernelSessionV2::new("j2-loss").unwrap();
+    // All individual instance matrices are independently valid.
+    s.import_document_atomic_at(0, g, model).unwrap();
+    let before = s.export_checkpoint_json().unwrap();
+    assert!(matches!(
+        s.resolve_document_occurrence_leaves(&uid(62), 1),
+        Err(super::super::KernelSessionErrorV2::Geometry(
+            BrepV2Error::UnsupportedGeometry {
+                operation: "resolve_document_occurrences",
+                ..
+            }
+        ))
+    ));
+    assert_eq!(s.export_checkpoint_json().unwrap(), before);
+}

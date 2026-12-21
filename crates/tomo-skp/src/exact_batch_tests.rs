@@ -1,6 +1,6 @@
 use super::*;
 use openskp::create::{DefinitionOptions, FaceOptions, InstanceOptions};
-use openskp::create_vff::{VffCreateOptions, create_vff};
+use openskp::create_vff::{create_vff, VffCreateOptions};
 use tomo_nurbs::brep::v2::command::{EntityIdV2, KernelCommandV2, KernelOutputV2};
 
 /// Two placements of one shared prism definition: inside a component, and
@@ -10,6 +10,13 @@ fn file(reflect_second: bool) -> Vec<u8> {
 }
 
 fn scene(reflect_second: bool, parent_has_solid: bool) -> Vec<u8> {
+    scene_reflections(reflect_second, parent_has_solid, false)
+}
+fn scene_reflections(
+    reflect_second: bool,
+    parent_has_solid: bool,
+    reflect_nested: bool,
+) -> Vec<u8> {
     let mut doc = create_vff(VffCreateOptions::default()).unwrap();
     let mut prism = doc
         .add_component_definition("panel", &DefinitionOptions::default())
@@ -61,6 +68,7 @@ fn scene(reflect_second: bool, parent_has_solid: bool) -> Vec<u8> {
         &leaf,
         &InstanceOptions {
             translation: [4., 0., 0.],
+            matrix3x3: reflect_nested.then_some([-1., 0., 0., 0., 1., 0., 0., 0., 1.]),
             ..Default::default()
         },
     )
@@ -70,6 +78,7 @@ fn scene(reflect_second: bool, parent_has_solid: bool) -> Vec<u8> {
         &parent,
         &InstanceOptions {
             translation: [0., 0., 8.],
+            matrix3x3: reflect_nested.then_some([-1., 0., 0., 0., 1., 0., 0., 0., 1.]),
             ..Default::default()
         },
     )
@@ -274,4 +283,55 @@ fn skp_exact_batch_stateless_plan_matches_direct_commit_without_a_shadow_session
         assert_eq!(session.body(&EntityIdV2::from(&row.body)).unwrap(), body);
     }
     assert!(prepare_skp_exact_batch("handoff", &file(true), &opts).is_err());
+}
+
+#[test]
+fn j2_native_vff_cardinal_mirror_and_double_mirror_exact_occurrences() {
+    let bytes = scene_reflections(true, false, true);
+    let opts = SkpImportOptions::default();
+    let decoded = crate::inspect_skp_exact_vff(&bytes, &opts).unwrap();
+    assert!(decoded.diagnostics.is_empty());
+    assert!(crate::prepare_skp_exact_vff_batch("mirror", &bytes, &opts).is_err());
+    let plan =
+        crate::prepare_skp_exact_vff_batch_with_profile("mirror", &bytes, &opts, true).unwrap();
+    assert_eq!(plan.bodies.len(), 2);
+    for (body, source) in plan.bodies.iter().zip(&plan.sources) {
+        assert_eq!(
+            (
+                source.vertices.len(),
+                source.edges.len(),
+                source.faces.len()
+            ),
+            (6, 9, 5)
+        );
+        validate(body, 1e-9).unwrap();
+        let leaf = decoded
+            .definitions
+            .get(&source.path.last().unwrap().definition)
+            .unwrap();
+        for (native, vertex_id) in &source.vertices {
+            let p = leaf.vertices_m[native];
+            let want = if source.path.len() == 1 {
+                Vec3::new(-p[0], p[1] + 8. * METRES_PER_INCH, p[2])
+            } else {
+                Vec3::new(
+                    p[0] - 4. * METRES_PER_INCH,
+                    p[1],
+                    p[2] + 8. * METRES_PER_INCH,
+                )
+            };
+            let vertex = body.vertices.iter().find(|v| &v.id == vertex_id).unwrap();
+            let got = body.placement.world_point(vertex.position).unwrap();
+            assert!(got.distance(want) < 1e-12, "{got:?} vs {want:?}");
+        }
+    }
+    let mut s = KernelSessionV2::new("mirror").unwrap();
+    s.import_bodies_atomic_at(0, plan.bodies).unwrap();
+    let cp = s.export_checkpoint_json().unwrap();
+    let mut cold = KernelSessionV2::import_checkpoint_json("cold", &cp).unwrap();
+    assert_eq!(cold.export_checkpoint_json().unwrap(), cp);
+    cold.execute(KernelCommandV2::Undo {}).unwrap();
+    assert_eq!(cold.entities().count(), 0);
+    cold.execute(KernelCommandV2::Redo {}).unwrap();
+    assert_eq!(cold.entities().count(), 2);
 }

@@ -126,8 +126,15 @@ fn help_text() -> &'static str {
        tomo3d ifc checkpoint <bundle.json> --out <new-checkpoint.json>\n\
        tomo3d ifc re-export <bundle.json> --out <new.ifc>\n\
        tomo3d kernel ifc-export <checkpoint> --body-id ID --mapping META.json --out NEW.ifc [--cardinal-facets|--advanced-brep]\n\
+       tomo3d kernel dxf-inspect-exact <drawing.dxf> [--units declared|mm|cm|m|in|ft]\n\
+       tomo3d kernel dxf-import-exact <drawing.dxf> --checkpoint-out NEW.json [--units declared|mm|cm|m|in|ft]\n\
+       tomo3d kernel 3dm-metadata <input.3dm>\n\
+       tomo3d kernel 3dm-occurrences <checkpoint|archive.3dm> --root UUID --expect-revision N [--limit N]\n\
+       tomo3d kernel 3dm-import <input.3dm> --checkpoint-out NEW.json\n\
+       tomo3d kernel 3dm-export <checkpoint> --version 7|8 --expect-revision N --out NEW.3dm\n\
        tomo3d kernel skp-export <input> --out <new.skp> [--body-id ID] [--input-format checkpoint|brep-v2|step-v2]\n\
-       tomo3d kernel skp-import <native.skp> --checkpoint-out <new.json> [--namespace ID]\n\
+       tomo3d kernel skp-inspect-exact <native.skp> [--include-hidden]\n\
+       tomo3d kernel skp-import <native.skp> --checkpoint-out <new.json> [--namespace ID] [--allow-cardinal-reflection]\n\
        tomo3d lint <input> [--input-format checkpoint|brep-v2|step-v2] [--tol-m metres] [--min-wall-m metres] [--require-closed] [--check-intersections [--pair-budget 1..128]]\n\
        tomo3d clearance <checkpoint> --a ID --b ID --min-m metres [--expect-revision N] [--tol-m metres]\n\
        tomo3d shadow-exact <checkpoint> --body-id ID --receiver-z-m Z --ray DX,DY,DZ [--point-xy-m X,Y] [--expect-revision N] [--tol-m metres]\n\
@@ -184,9 +191,16 @@ pub(crate) fn run(args: &[String]) -> CliResult<Value> {
         "kernel" if matches!(rest.first().map(String::as_str), Some("ifc-export")) => {
             exact_cli::run_ifc_export(&rest[1..])
         }
+        "kernel" if matches!(rest.first().map(String::as_str), Some("dxf-inspect-exact")) => exact_cli::run_dxf_inspect(&rest[1..]),
+        "kernel" if matches!(rest.first().map(String::as_str), Some("dxf-import-exact")) => exact_cli::run_dxf_import(&rest[1..]),
+        "kernel" if matches!(rest.first().map(String::as_str), Some("3dm-metadata")) => exact_cli::run_3dm_metadata(&rest[1..]),
+        "kernel" if matches!(rest.first().map(String::as_str), Some("3dm-occurrences")) => exact_cli::run_3dm_occurrences(&rest[1..]),
+        "kernel" if matches!(rest.first().map(String::as_str), Some("3dm-import")) => exact_cli::run_3dm_import(&rest[1..]),
+        "kernel" if matches!(rest.first().map(String::as_str), Some("3dm-export")) => exact_cli::run_3dm_export(&rest[1..]),
         "kernel" if matches!(rest.first().map(String::as_str), Some("skp-export")) => {
             exact_cli::run_skp_export(&rest[1..])
         }
+        "kernel" if matches!(rest.first().map(String::as_str), Some("skp-inspect-exact")) => exact_cli::run_skp_inspect(&rest[1..]),
         "kernel" if matches!(rest.first().map(String::as_str), Some("skp-import")) => {
             exact_cli::run_skp_import(&rest[1..])
         }

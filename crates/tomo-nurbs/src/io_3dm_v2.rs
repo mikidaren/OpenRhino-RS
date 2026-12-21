@@ -30,6 +30,10 @@ use std::collections::{BTreeMap, BTreeSet};
 use tomo_geom::Vec3;
 type R<T> = Result<T, BrepV2Error>;
 
+#[path="io_3dm_v2/metadata_inventory.rs"]
+mod metadata_inventory;
+pub use metadata_inventory::{read_native_3dm_metadata,Native3dmUnitSettings,Native3dmMetadataInventory,Native3dmMetadataOmission,Native3dmTextDot};
+
 #[path = "io_3dm_v2/write_container.rs"]
 mod write_container;
 #[path = "io_3dm_v2/write_document.rs"]
@@ -1216,17 +1220,7 @@ pub fn read_native_3dm(bytes: &[u8]) -> R<Native3dmGeometryFile> {
                             objects.push(o);
                         }
                         (0x10000015, 0x20008031) => {
-                            n.check(&[n.data])?;
-                            let mut q = Read(n.data);
-                            if !(100..=102).contains(&q.i32()?) {
-                                return Err(unsupported("units record version"));
-                            }
-                            let u = q.u32()?;
-                            if u == 11 || u == 0 || u > 25 {
-                                return Err(unsupported(
-                                    "unitless, custom or unknown length units",
-                                ));
-                            }
+                            let u=metadata_inventory::decode_unit_settings(n)?.unit_system;
                             if unit.replace(u).is_some() {
                                 return Err(bad("duplicate unit system"));
                             }
@@ -3317,7 +3311,7 @@ mod metadata_tests {
     }
     #[test]
     fn p2b_3dm_meta_converts_instance_translation_not_basis_on_mm_import() {
-        // Retag only the document unit setting and recompute its native checksum.
+        // Retag both the document unit code and its explicit standard scale, then recompute the native checksum.
         let mut bytes = FILE.to_vec();
         let mut r = Read(&FILE[32..]);
         r.expect(1).unwrap();
@@ -3340,6 +3334,7 @@ mod metadata_tests {
             4
         );
         bytes[off + 4..off + 8].copy_from_slice(&2u32.to_le_bytes());
+        bytes[off + 40..off+48].copy_from_slice(&0.001f64.to_le_bytes());
         let end = off + u.data.len();
         let crc = crc32(&[&bytes[off..end]]);
         bytes[end..end + 4].copy_from_slice(&crc.to_le_bytes());
