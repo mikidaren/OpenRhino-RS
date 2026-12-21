@@ -3,8 +3,9 @@
 //! at concave corners. No mesh, tessellation or duplicate profile is stored.
 
 use super::prism::{valid_shell_id, TOL};
-use super::{line_curve, ruled_wall, uv_cross, uv_signed_area, BrepFace, BrepSolid, TrimLoop};
-use crate::{NurbsError, NurbsResult};
+use super::{ruled_wall, BrepFace, BrepSolid, TrimLoop};
+use crate::planar_display_trim::{uv_cross, uv_signed_area};
+use crate::{NurbsCurve, NurbsError, NurbsResult};
 use tomo_geom::Vec3;
 use serde::{Deserialize, Serialize};
 
@@ -260,7 +261,7 @@ fn build(ring: &[XY], holes: &[Vec<XY>], height: f64) -> NurbsResult<Vec<BrepFac
     let (a, b) = (bounds.min, bounds.max);
     let cap = |z: f64, up: bool| -> NurbsResult<BrepFace> {
         let (y0, y1) = if up { (a.y, b.y) } else { (b.y, a.y) };
-        let row = |y| line_curve(Vec3::new(a.x, y, z), Vec3::new(b.x, y, z));
+        let row = |y| NurbsCurve::line(Vec3::new(a.x, y, z), Vec3::new(b.x, y, z));
         let surface = ruled_wall(&row(y1), &row(y0))?;
         let trim = |ring: &[XY]| {
             let mut points: Vec<_> = ring.iter().map(|&[x, y]| Vec3::new(x, y, z)).collect();
@@ -289,7 +290,7 @@ fn build(ring: &[XY], holes: &[Vec<XY>], height: f64) -> NurbsResult<Vec<BrepFac
     for ring in std::iter::once(ring).chain(holes.iter().map(Vec::as_slice)) {
         for i in 0..ring.len() {
             let ([x, y], [u, v]) = (ring[i], ring[(i + 1) % ring.len()]);
-            let row = |z| line_curve(Vec3::new(x, y, z), Vec3::new(u, v, z));
+            let row = |z| NurbsCurve::line(Vec3::new(x, y, z), Vec3::new(u, v, z));
             faces.push(BrepFace::new(ruled_wall(&row(height), &row(0.))?));
         }
     }

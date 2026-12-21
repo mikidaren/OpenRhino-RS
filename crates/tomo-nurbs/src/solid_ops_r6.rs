@@ -65,10 +65,6 @@ fn cp(pos: Vec3) -> ControlPoint {
     ControlPoint::unweighted(pos)
 }
 
-fn line_curve(a: Vec3, b: Vec3) -> NurbsCurve {
-    NurbsCurve::line(a, b)
-}
-
 /// Uniform parameters over `[0, 1]` (a single sample sits at 0.5).
 fn uniform_params(count: usize) -> Vec<f64> {
     (0..count)
@@ -464,7 +460,7 @@ pub fn nurbs_chamfer_srf(
         if dir_a == Vec3::zero() || dir_b == Vec3::zero() {
             return Err(invalid("chamfer edges have a vanishing surface derivative"));
         }
-        sections.push(line_curve(
+        sections.push(NurbsCurve::line(
             point_a.sub(dir_a.scale(distance)),
             point_b.sub(dir_b.scale(distance)),
         ));
@@ -1237,7 +1233,7 @@ pub fn nurbs_boss_extrude(
     check_positive(radius, "boss radius")?;
     check_positive(height, "boss height")?;
     let top = centre.add(Vec3::new(0.0, 0.0, height));
-    let profile = line_curve(
+    let profile = NurbsCurve::line(
         centre.add(Vec3::new(radius, 0.0, 0.0)),
         top.add(Vec3::new(radius, 0.0, 0.0)),
     );

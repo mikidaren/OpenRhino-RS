@@ -12,6 +12,7 @@
 
 use crate::basis::clamped_uniform_knots;
 use crate::brep::{BrepFace, BrepSolid};
+use crate::planar_display_trim::{bridge_hole, ear_clip, merge_hole, uv_cross};
 use crate::curve::NurbsCurve;
 use crate::surface::NurbsSurface;
 use crate::{NurbsError, NurbsResult};
@@ -734,10 +735,6 @@ fn uv_clean(points: &[[f64; 2]], eps: f64) -> Vec<[f64; 2]> {
     out
 }
 
-fn uv_cross(a: [f64; 2], b: [f64; 2], c: [f64; 2]) -> f64 {
-    (b[0] - a[0]) * (c[1] - a[1]) - (b[1] - a[1]) * (c[0] - a[0])
-}
-
 /// Triangle membership with a tolerance, so points on internal edges of a
 /// triangulation count for at least one triangle.
 fn point_in_triangle(p: [f64; 2], a: [f64; 2], b: [f64; 2], c: [f64; 2]) -> bool {
@@ -828,11 +825,11 @@ fn region_triangles(loops: &[Vec<[f64; 2]>]) -> Vec<[[f64; 2]; 3]> {
     }
     holes.sort_by(|a, b| max_uv_u(b).total_cmp(&max_uv_u(a)));
     for hole in &holes {
-        if let Some((outer_index, hole_index)) = crate::brep::bridge_hole(&outer, hole) {
-            crate::brep::merge_hole(&mut outer, hole, outer_index, hole_index);
+        if let Some((outer_index, hole_index)) = bridge_hole(&outer, hole) {
+            merge_hole(&mut outer, hole, outer_index, hole_index);
         }
     }
-    crate::brep::ear_clip(&outer)
+    ear_clip(&outer)
         .into_iter()
         .map(|[a, b, c]| [outer[a], outer[b], outer[c]])
         .collect()

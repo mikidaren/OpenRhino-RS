@@ -113,6 +113,7 @@ fn help_text() -> &'static str {
        tomo3d kernel apply --commands <file> [--checkpoint-in <file>] --checkpoint-out <new-file>\n\
        tomo3d kernel bake-levels <plan.json> --checkpoint-out <new.json> [--checkpoint-in <old.json>]\n\
        tomo3d kernel step <input> --out <new.step> [--schema ap214|ap242] [--body-id ID]\n\
+       tomo3d kernel ifc-export <checkpoint> --body-id ID --mapping META.json --out NEW.ifc [--cardinal-facets]\n\
        tomo3d kernel skp-export <input> --out <new.skp> [--body-id ID] [--input-format checkpoint|brep-v2|step-v2]\n\
        tomo3d kernel skp-import <native.skp> --checkpoint-out <new.json> [--namespace ID]\n\
        tomo3d lint <input> [--input-format checkpoint|brep-v2|step-v2] [--tol-m metres] [--min-wall-m metres] [--require-closed] [--check-intersections [--pair-budget 1..128]]\n\
@@ -165,6 +166,9 @@ pub(crate) fn run(args: &[String]) -> CliResult<Value> {
         "eval" => run_eval(rest),
         "kernel" if matches!(rest.first().map(String::as_str), Some("step")) => {
             exact_cli::run_exact_step(&rest[1..])
+        }
+        "kernel" if matches!(rest.first().map(String::as_str), Some("ifc-export")) => {
+            exact_cli::run_ifc_export(&rest[1..])
         }
         "kernel" if matches!(rest.first().map(String::as_str), Some("skp-export")) => {
             exact_cli::run_skp_export(&rest[1..])

@@ -349,10 +349,6 @@ fn cap_fan(profile: &NurbsCurve, centre: Vec3) -> NurbsResult<NurbsSurface> {
     )
 }
 
-fn line_curve(a: Vec3, b: Vec3) -> NurbsCurve {
-    NurbsCurve::line(a, b)
-}
-
 // ---------------------------------------------------------------------------
 // 1. Corner-point surface
 // ---------------------------------------------------------------------------
@@ -487,7 +483,7 @@ pub fn nurbs_edge_srf(edges: &[NurbsCurve]) -> NurbsResult<NurbsSurface> {
                 .ok_or_else(|| invalid("three boundary curves do not form a closed loop"))?;
             // c0: apex->B, c1: base B->C, c2: C->apex.
             let apex = curve_start(&chain[0]);
-            let degenerate = line_curve(apex, apex);
+            let degenerate = NurbsCurve::line(apex, apex);
             let v0 = chain[0].reverse(); // B -> apex
             let v1 = chain[2].clone(); // C -> apex
             Ok(NurbsSurface::coons_patch(
@@ -1177,7 +1173,7 @@ pub fn nurbs_truncated_cone(
         )));
     }
     let top = base.add(Vec3::new(0.0, 0.0, height));
-    let profile = line_curve(
+    let profile = NurbsCurve::line(
         base.add(Vec3::new(r_bottom, 0.0, 0.0)),
         top.add(Vec3::new(r_top, 0.0, 0.0)),
     );
@@ -1294,7 +1290,7 @@ pub fn nurbs_tube(
     }
     let top = base.add(Vec3::new(0.0, 0.0, height));
     let lateral = |r: f64, flip: bool| -> NurbsResult<NurbsSurface> {
-        let profile = line_curve(
+        let profile = NurbsCurve::line(
             base.add(Vec3::new(r, 0.0, 0.0)),
             top.add(Vec3::new(r, 0.0, 0.0)),
         );

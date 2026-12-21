@@ -1,7 +1,7 @@
 //! Straight extrusion with strictly contained, disjoint through openings. The only saved geometry is
 //! a single canonical topology graph. Legacy v4 reads one opening only.
 use super::*;
-use crate::brep::{bridge_hole, ear_clip_impl, merge_hole};
+use crate::planar_display_trim::{bridge_hole, ear_clip_impl, merge_hole};
 use std::collections::BTreeSet;
 
 #[derive(Debug, Clone, Serialize, Deserialize)]

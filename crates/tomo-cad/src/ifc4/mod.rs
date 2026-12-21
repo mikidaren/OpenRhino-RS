@@ -1,0 +1,678 @@
+//! Explicit, bounded IFC4 ADD2 TC1 export. No inferred BIM semantics,
+//! tessellation, scene-graph flattening or invented material/quantity data.
+mod geometry;
+mod orthogonal;
+mod spf;
+
+use serde::{Deserialize, Serialize};
+use spf::{real, reference_list, string, Ref, Spf};
+use std::collections::{BTreeMap, BTreeSet};
+use tomo_geom::{Plane, Vec3};
+use tomo_nurbs::brep::v2::{measure::measure, BodyId, BrepBodyV2, RigidPlacement};
+
+const MAX_OBJECTS: usize = 4096;
+const MAX_IDENTIFIER_BYTES: usize = 255;
+
+#[derive(Debug, thiserror::Error, PartialEq, Eq)]
+pub enum Ifc4Error {
+    #[error("invalid IFC4 source: {0}")]
+    Invalid(&'static str),
+    #[error("unsupported IFC4 source: {0}")]
+    Unsupported(&'static str),
+    #[error("IFC4 resource limit exceeded")]
+    ResourceLimit,
+}
+type R<T> = Result<T, Ifc4Error>;
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Ifc4SpatialKind {
+    Site,
+    Building,
+    Storey,
+}
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Ifc4ElementClass {
+    Wall,
+    Slab,
+    Roof,
+    BuildingElementProxy,
+}
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Ifc4GeometryKind {
+    FacetedBrep,
+    ExtrudedCircle,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Ifc4Project {
+    pub id: String,
+    pub uuid: String,
+    pub name: String,
+}
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Ifc4Spatial {
+    pub id: String,
+    pub uuid: String,
+    pub name: String,
+    pub parent_id: String,
+    pub aggregation_uuid: String,
+    pub kind: Ifc4SpatialKind,
+    pub world_frame: Plane,
+}
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Ifc4Material {
+    pub id: String,
+    pub name: String,
+}
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Ifc4MaterialBinding {
+    pub material_id: String,
+    pub relation_uuid: String,
+}
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Ifc4QuantityRequest {
+    pub set_uuid: String,
+    pub relation_uuid: String,
+    pub volume: bool,
+    pub surface_area: bool,
+}
+fn required_nullable<'de, D, T>(d: D) -> Result<Option<T>, D::Error>
+where
+    D: serde::Deserializer<'de>,
+    T: Deserialize<'de>,
+{
+    Option::deserialize(d)
+}
+/// Explicit CAD presentation metadata, independent of spatial containment,
+/// element class and physical material. The source layer ID is not an IFC
+/// GlobalId, and it is not substituted for an absent IFC Identifier.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Ifc4Layer {
+    pub id: String,
+    pub name: String,
+    #[serde(default)]
+    pub identifier: Option<String>,
+}
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Ifc4Occurrence {
+    pub body_id: BodyId,
+    pub uuid: String,
+    pub name: String,
+    pub storey_id: String,
+    pub containment_uuid: String,
+    pub class: Ifc4ElementClass,
+    #[serde(default)]
+    pub layer: Option<Ifc4Layer>,
+    #[serde(deserialize_with = "required_nullable")]
+    pub material: Option<Ifc4MaterialBinding>,
+    #[serde(deserialize_with = "required_nullable")]
+    pub quantity: Option<Ifc4QuantityRequest>,
+}
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Ifc4Model {
+    pub project: Ifc4Project,
+    pub spatial: Vec<Ifc4Spatial>,
+    pub materials: Vec<Ifc4Material>,
+    pub occurrences: Vec<Ifc4Occurrence>,
+}
+#[derive(Debug, Clone, PartialEq, Serialize)]
+pub struct Ifc4OccurrenceReceipt {
+    pub source_body_id: BodyId,
+    pub global_id: String,
+    pub product_row: usize,
+    pub representation_row: usize,
+    pub shape_representation_row: usize,
+    pub geometry_kind: Ifc4GeometryKind,
+    pub class: Ifc4ElementClass,
+    pub storey_id: String,
+    pub material_id: Option<String>,
+    pub layer_id: Option<String>,
+    pub layer_name: Option<String>,
+    pub layer_identifier: Option<String>,
+    pub world_frame: Plane,
+    pub relative_frame: Plane,
+    pub quantity_method: Option<&'static str>,
+    pub volume_m3: Option<f64>,
+    pub surface_area_m2: Option<f64>,
+}
+#[derive(Debug, Clone)]
+pub struct Ifc4Export {
+    pub text: String,
+    pub occurrences: Vec<Ifc4OccurrenceReceipt>,
+}
+
+const ALPHABET: &[u8; 64] = b"0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz_$";
+fn uuid_number(value: &str) -> R<u128> {
+    if value.len() != 36 || !value.is_ascii() {
+        return Err(Ifc4Error::Invalid("expected canonical UUID"));
+    }
+    let mut n = 0u128;
+    for (i, c) in value.bytes().enumerate() {
+        if [8, 13, 18, 23].contains(&i) {
+            if c != b'-' {
+                return Err(Ifc4Error::Invalid("expected canonical UUID"));
+            }
+            continue;
+        }
+        let x = (c as char)
+            .to_digit(16)
+            .ok_or(Ifc4Error::Invalid("expected canonical UUID"))?;
+        n = (n << 4) | u128::from(x);
+    }
+    if n == 0 {
+        return Err(Ifc4Error::Invalid("nil IFC object UUID"));
+    }
+    Ok(n)
+}
+fn encode_number(mut n: u128) -> String {
+    let mut out = [b'0'; 22];
+    for v in out.iter_mut().rev() {
+        *v = ALPHABET[(n & 63) as usize];
+        n >>= 6;
+    }
+    String::from_utf8(out.to_vec()).expect("IFC alphabet is ASCII")
+}
+/// Encode a persisted, non-nil canonical UUID network-byte-order value into
+/// the fixed 22-character IFC GlobalId alphabet. Not standard Base64.
+pub fn ifc_guid(uuid: &str) -> R<String> {
+    Ok(encode_number(uuid_number(uuid)?))
+}
+fn register(ids: &mut BTreeSet<u128>, uuid: &str) -> R<()> {
+    if !ids.insert(uuid_number(uuid)?) {
+        return Err(Ifc4Error::Invalid(
+            "duplicate IFC object or relationship UUID",
+        ));
+    }
+    Ok(())
+}
+fn identifier(v: &str) -> R<()> {
+    if v.is_empty()
+        || v.len() > MAX_IDENTIFIER_BYTES
+        || v.trim() != v
+        || v.chars().any(char::is_control)
+    {
+        return Err(Ifc4Error::Invalid("invalid source identifier"));
+    }
+    Ok(())
+}
+fn entity_id(ids: &mut BTreeSet<String>, id: &str) -> R<()> {
+    identifier(id)?;
+    if !ids.insert(id.to_owned()) {
+        return Err(Ifc4Error::Invalid("duplicate source identifier"));
+    }
+    Ok(())
+}
+fn components(v: Vec3) -> [f64; 3] {
+    [v.x, v.y, v.z]
+}
+fn cardinal(v: Vec3) -> bool {
+    let c = components(v);
+    c.iter().filter(|&&a| a == 0.).count() == 2 && c.iter().any(|&a| a.abs() == 1.)
+}
+fn exact_add(a: f64, b: f64) -> Option<f64> {
+    if !a.is_finite() || !b.is_finite() {
+        return None;
+    }
+    let z = a + b;
+    let (large, small) = if a.abs() >= b.abs() { (a, b) } else { (b, a) };
+    (z.is_finite() && small - (z - large) == 0.).then_some(z)
+}
+fn exact_sum(a: Vec3, b: Vec3) -> R<Vec3> {
+    Ok(Vec3::new(
+        exact_add(a.x, b.x).ok_or(Ifc4Error::Unsupported("inexact relative placement"))?,
+        exact_add(a.y, b.y).ok_or(Ifc4Error::Unsupported("inexact relative placement"))?,
+        exact_add(a.z, b.z).ok_or(Ifc4Error::Unsupported("inexact relative placement"))?,
+    ))
+}
+fn checked_frame(p: Plane) -> R<()> {
+    RigidPlacement::try_from(p).map_err(|_| Ifc4Error::Invalid("invalid rigid placement"))?;
+    if ![p.x_axis, p.y_axis, p.normal].into_iter().all(cardinal) {
+        return Err(Ifc4Error::Unsupported(
+            "requires exact signed cardinal IFC placement",
+        ));
+    }
+    Ok(())
+}
+fn relative(parent: Plane, child: Plane) -> R<Plane> {
+    checked_frame(parent)?;
+    checked_frame(child)?;
+    let inverse = |v: Vec3| {
+        Vec3::new(
+            v.dot(parent.x_axis),
+            v.dot(parent.y_axis),
+            v.dot(parent.normal),
+        )
+    };
+    let d = exact_sum(child.origin, -parent.origin)?;
+    let result = Plane {
+        origin: inverse(d),
+        x_axis: inverse(child.x_axis),
+        y_axis: inverse(child.y_axis),
+        normal: inverse(child.normal),
+    };
+    checked_frame(result)?;
+    let forward = |v: Vec3| parent.x_axis * v.x + parent.y_axis * v.y + parent.normal * v.z;
+    if exact_sum(parent.origin, forward(result.origin))? != child.origin
+        || forward(result.x_axis) != child.x_axis
+        || forward(result.y_axis) != child.y_axis
+        || forward(result.normal) != child.normal
+    {
+        return Err(Ifc4Error::Unsupported(
+            "IFC placement does not exactly recompose",
+        ));
+    }
+    Ok(result)
+}
+fn vector(v: Vec3) -> R<String> {
+    Ok(format!("({},{},{})", real(v.x)?, real(v.y)?, real(v.z)?))
+}
+fn axis(w: &mut Spf, p: Plane) -> R<Ref> {
+    checked_frame(p)?;
+    let x = w.entity("IFCCARTESIANPOINT", vector(p.origin)?)?;
+    let n = w.entity("IFCDIRECTION", vector(p.normal)?)?;
+    let u = w.entity("IFCDIRECTION", vector(p.x_axis)?)?;
+    w.entity("IFCAXIS2PLACEMENT3D", format!("{x},{n},{u}"))
+}
+fn place(w: &mut Spf, parent: Option<Ref>, p: Plane) -> R<Ref> {
+    let at = axis(w, p)?;
+    w.entity(
+        "IFCLOCALPLACEMENT",
+        format!(
+            "{},{at}",
+            parent.map(|x| x.to_string()).unwrap_or("$".to_owned())
+        ),
+    )
+}
+fn guid_literal(uuid: &str) -> R<String> {
+    string(&ifc_guid(uuid)?)
+}
+fn relationship(
+    w: &mut Spf,
+    keyword: &'static str,
+    uuid: &str,
+    left: Ref,
+    right: Ref,
+    related_first: bool,
+) -> R<()> {
+    let args = if related_first {
+        format!("{},$,$,$,({left}),{right}", guid_literal(uuid)?)
+    } else {
+        format!("{},$,$,$,{left},({right})", guid_literal(uuid)?)
+    };
+    w.entity(keyword, args)?;
+    Ok(())
+}
+fn spatial_rank(k: Ifc4SpatialKind) -> u8 {
+    match k {
+        Ifc4SpatialKind::Site => 0,
+        Ifc4SpatialKind::Building => 1,
+        Ifc4SpatialKind::Storey => 2,
+    }
+}
+fn spatial_keyword(k: Ifc4SpatialKind) -> (&'static str, &'static str) {
+    match k {
+        Ifc4SpatialKind::Site => ("IFCSITE", "$,$,$,$,$"),
+        Ifc4SpatialKind::Building => ("IFCBUILDING", "$,$,$"),
+        Ifc4SpatialKind::Storey => ("IFCBUILDINGSTOREY", "$"),
+    }
+}
+fn element_keyword(k: Ifc4ElementClass) -> &'static str {
+    match k {
+        Ifc4ElementClass::Wall => "IFCWALL",
+        Ifc4ElementClass::Slab => "IFCSLAB",
+        Ifc4ElementClass::Roof => "IFCROOF",
+        Ifc4ElementClass::BuildingElementProxy => "IFCBUILDINGELEMENTPROXY",
+    }
+}
+
+/// Export exactly the explicitly selected, uniquely named source occurrences.
+/// IFC4 schema subset, not a claim of complete BIM or a particular MVD.
+/// The input bodies and their local topology are never mutated.
+pub fn write_ifc4(model: &Ifc4Model, bodies: &[&BrepBodyV2]) -> R<Ifc4Export> {
+    write_ifc4_profile(model, bodies, false)
+}
+/// Explicit optional bounded cardinal polyhedral profile. This certifies the
+/// existing true polygon faces (at least three incident faces per vertex)
+/// by an exact rank-cell material proof; no geometry is retopologized.
+/// The ordinary conservative `write_ifc4` profile is unchanged.
+pub fn write_ifc4_with_cardinal_facets(model: &Ifc4Model, bodies: &[&BrepBodyV2]) -> R<Ifc4Export> {
+    write_ifc4_profile(model, bodies, true)
+}
+fn write_ifc4_profile(model: &Ifc4Model, bodies: &[&BrepBodyV2], cardinal: bool) -> R<Ifc4Export> {
+    if model.spatial.is_empty()
+        || model.occurrences.is_empty()
+        || model.spatial.len() > MAX_OBJECTS
+        || model.occurrences.len() > MAX_OBJECTS
+        || model.materials.len() > MAX_OBJECTS
+        || bodies.len() > MAX_OBJECTS
+    {
+        return Err(Ifc4Error::ResourceLimit);
+    }
+    let mut uuids = BTreeSet::new();
+    let mut ids = BTreeSet::new();
+    entity_id(&mut ids, &model.project.id)?;
+    register(&mut uuids, &model.project.uuid)?;
+    string(&model.project.name)?;
+    let mut spatial = BTreeMap::new();
+    for p in &model.spatial {
+        entity_id(&mut ids, &p.id)?;
+        register(&mut uuids, &p.uuid)?;
+        register(&mut uuids, &p.aggregation_uuid)?;
+        string(&p.name)?;
+        checked_frame(p.world_frame)?;
+        spatial.insert(p.id.as_str(), p);
+    }
+    for p in &model.spatial {
+        if p.kind == Ifc4SpatialKind::Site {
+            if p.parent_id != model.project.id {
+                return Err(Ifc4Error::Invalid("site parent is not project"));
+            }
+        } else {
+            let parent = spatial
+                .get(p.parent_id.as_str())
+                .ok_or(Ifc4Error::Invalid("missing spatial parent"))?;
+            if spatial_rank(parent.kind) + 1 != spatial_rank(p.kind) {
+                return Err(Ifc4Error::Invalid("incorrect spatial hierarchy"));
+            }
+            relative(parent.world_frame, p.world_frame)?;
+        }
+    }
+    let mut mats = BTreeMap::new();
+    for m in &model.materials {
+        entity_id(&mut ids, &m.id)?;
+        string(&m.name)?;
+        mats.insert(m.id.as_str(), m);
+    }
+    let mut live = BTreeMap::new();
+    for &b in bodies {
+        if live.insert(b.id.0.as_str(), b).is_some() {
+            return Err(Ifc4Error::Invalid("duplicate source body"));
+        }
+    }
+    let mut selected = BTreeSet::new();
+    let mut used_materials = BTreeSet::new();
+    let mut layers = BTreeMap::<&str, &Ifc4Layer>::new();
+    let mut layer_names = BTreeSet::new();
+    let mut layer_identifiers = BTreeSet::new();
+    for p in &model.occurrences {
+        entity_id(&mut ids, &p.body_id.0)?;
+        register(&mut uuids, &p.uuid)?;
+        register(&mut uuids, &p.containment_uuid)?;
+        string(&p.name)?;
+        let b = live
+            .get(p.body_id.0.as_str())
+            .ok_or(Ifc4Error::Invalid("unknown occurrence body"))?;
+        let parent = spatial
+            .get(p.storey_id.as_str())
+            .ok_or(Ifc4Error::Invalid("missing occurrence storey"))?;
+        if parent.kind != Ifc4SpatialKind::Storey {
+            return Err(Ifc4Error::Invalid("occurrence parent is not storey"));
+        }
+        relative(parent.world_frame, b.placement.frame())?;
+        selected.insert(p.body_id.0.as_str());
+        if let Some(m) = &p.material {
+            register(&mut uuids, &m.relation_uuid)?;
+            if !mats.contains_key(m.material_id.as_str()) {
+                return Err(Ifc4Error::Invalid("unknown physical material"));
+            }
+            used_materials.insert(m.material_id.as_str());
+        }
+        if let Some(layer) = &p.layer {
+            identifier(&layer.id)?;
+            string(&layer.name)?;
+            if let Some(v) = &layer.identifier {
+                string(v)?;
+            }
+            if let Some(previous) = layers.get(layer.id.as_str()) {
+                if *previous != layer {
+                    return Err(Ifc4Error::Invalid(
+                        "conflicting presentation layer metadata",
+                    ));
+                }
+            } else {
+                entity_id(&mut ids, &layer.id)?;
+                if !layer_names.insert(layer.name.as_str())
+                    || layer
+                        .identifier
+                        .as_ref()
+                        .is_some_and(|v| !layer_identifiers.insert(v.as_str()))
+                {
+                    return Err(Ifc4Error::Invalid("ambiguous presentation layer identity"));
+                }
+                layers.insert(layer.id.as_str(), layer);
+            }
+        }
+        if let Some(q) = &p.quantity {
+            register(&mut uuids, &q.set_uuid)?;
+            register(&mut uuids, &q.relation_uuid)?;
+            if !q.volume && !q.surface_area {
+                return Err(Ifc4Error::Invalid("empty quantity request"));
+            }
+        }
+    }
+    if selected.len() != live.len() {
+        return Err(Ifc4Error::Invalid("body selection must be bijective"));
+    }
+    if used_materials.len() != mats.len() {
+        return Err(Ifc4Error::Invalid("unbound physical material"));
+    }
+    let mut w = Spf::new();
+    let wcs = axis(&mut w, Plane::xy())?;
+    let ctx = w.entity(
+        "IFCGEOMETRICREPRESENTATIONCONTEXT",
+        format!("$,'Model',3,1.E-9,{wcs},$"),
+    )?;
+    let units = [
+        w.entity("IFCSIUNIT", "*,.LENGTHUNIT.,$,.METRE.")?,
+        w.entity("IFCSIUNIT", "*,.AREAUNIT.,$,.SQUARE_METRE.")?,
+        w.entity("IFCSIUNIT", "*,.VOLUMEUNIT.,$,.CUBIC_METRE.")?,
+        w.entity("IFCSIUNIT", "*,.PLANEANGLEUNIT.,$,.RADIAN.")?,
+    ];
+    let units = w.entity("IFCUNITASSIGNMENT", reference_list(&units))?;
+    let root = w.entity(
+        "IFCPROJECT",
+        format!(
+            "{},$,{},{},{},{},{},({ctx}),{units}",
+            guid_literal(&model.project.uuid)?,
+            string(&model.project.name)?,
+            "$",
+            "$",
+            "$",
+            "$"
+        ),
+    )?;
+    let mut parents = BTreeMap::<&str, (Ref, Ref, Plane)>::new();
+    let mut order = model.spatial.iter().collect::<Vec<_>>();
+    order.sort_by_key(|x| (spatial_rank(x.kind), x.id.as_str()));
+    for p in order {
+        let (parent_entity, parent_location, frame) = if p.kind == Ifc4SpatialKind::Site {
+            (root, None, Plane::xy())
+        } else {
+            let &(entity, placement, frame) = parents
+                .get(p.parent_id.as_str())
+                .ok_or(Ifc4Error::Invalid("missing parent order"))?;
+            (entity, Some(placement), frame)
+        };
+        let loc = place(&mut w, parent_location, relative(frame, p.world_frame)?)?;
+        let (key, tail) = spatial_keyword(p.kind);
+        let entity = w.entity(
+            key,
+            format!(
+                "{},$,{},{},$,{loc},$,$,.ELEMENT.,{tail}",
+                guid_literal(&p.uuid)?,
+                string(&p.name)?,
+                "$"
+            ),
+        )?;
+        relationship(
+            &mut w,
+            "IFCRELAGGREGATES",
+            &p.aggregation_uuid,
+            parent_entity,
+            entity,
+            false,
+        )?;
+        parents.insert(p.id.as_str(), (entity, loc, p.world_frame));
+    }
+    let mut material_rows = BTreeMap::new();
+    for (&id, m) in &mats {
+        material_rows.insert(
+            id,
+            w.entity("IFCMATERIAL", format!("{},$,$", string(&m.name)?))?,
+        );
+    }
+    let mut occurrences = Vec::new();
+    let mut layer_items = BTreeMap::<&str, Vec<Ref>>::new();
+    let mut order = model.occurrences.iter().collect::<Vec<_>>();
+    order.sort_by_key(|p| p.body_id.0.as_str());
+    for p in order {
+        let body = live[p.body_id.0.as_str()];
+        let (parent, loc, frame) = parents[p.storey_id.as_str()];
+        let relative_frame = relative(frame, body.placement.frame())?;
+        let placement = place(&mut w, Some(loc), relative_frame)?;
+        let (representation, shape_representation, geometry_kind) = if cardinal {
+            geometry::emit_body_profile(&mut w, body, ctx, true)?
+        } else {
+            geometry::emit_body(&mut w, body, ctx)?
+        };
+        let gid = ifc_guid(&p.uuid)?;
+        let product = w.entity(
+            element_keyword(p.class),
+            format!(
+                "{},$,{},{},$,{placement},{representation},$,.NOTDEFINED.",
+                string(&gid)?,
+                string(&p.name)?,
+                "$"
+            ),
+        )?;
+        relationship(
+            &mut w,
+            "IFCRELCONTAINEDINSPATIALSTRUCTURE",
+            &p.containment_uuid,
+            product,
+            parent,
+            true,
+        )?;
+        if let Some(m) = &p.material {
+            relationship(
+                &mut w,
+                "IFCRELASSOCIATESMATERIAL",
+                &m.relation_uuid,
+                product,
+                material_rows[m.material_id.as_str()],
+                true,
+            )?;
+        }
+        let mut volume_m3 = None;
+        let mut surface_area_m2 = None;
+        if let Some(q) = &p.quantity {
+            let mut local = body.clone();
+            local.placement = RigidPlacement::try_from(Plane::xy())
+                .map_err(|_| Ifc4Error::Invalid("identity placement"))?;
+            let prop = measure(&local).map_err(|_| {
+                Ifc4Error::Unsupported("requested local analytic geometry quantity unavailable")
+            })?;
+            let mut quantities = Vec::new();
+            if q.volume {
+                if !prop.volume.is_finite() || prop.volume <= 0. {
+                    return Err(Ifc4Error::Unsupported("unverified material volume"));
+                }
+                quantities.push(w.entity(
+                    "IFCQUANTITYVOLUME",
+                    format!("'MaterialVolume',$,$,{},$", real(prop.volume)?),
+                )?);
+                volume_m3 = Some(prop.volume);
+            }
+            if q.surface_area {
+                if !prop.area.is_finite() || prop.area <= 0. {
+                    return Err(Ifc4Error::Unsupported("unverified boundary area"));
+                }
+                quantities.push(w.entity(
+                    "IFCQUANTITYAREA",
+                    format!("'BoundaryArea',$,$,{},$", real(prop.area)?),
+                )?);
+                surface_area_m2 = Some(prop.area);
+            }
+            let qset = w.entity(
+                "IFCELEMENTQUANTITY",
+                format!(
+                    "{},$,'TOMO3D_GeometryCertificate',$,'Certified local analytic BRep',{}",
+                    guid_literal(&q.set_uuid)?,
+                    reference_list(&quantities)
+                ),
+            )?;
+            relationship(
+                &mut w,
+                "IFCRELDEFINESBYPROPERTIES",
+                &q.relation_uuid,
+                product,
+                qset,
+                true,
+            )?;
+        }
+        if let Some(layer) = &p.layer {
+            layer_items
+                .entry(layer.id.as_str())
+                .or_default()
+                .push(shape_representation);
+        }
+        occurrences.push(Ifc4OccurrenceReceipt {
+            source_body_id: p.body_id.clone(),
+            global_id: gid,
+            product_row: product.row(),
+            representation_row: representation.row(),
+            shape_representation_row: shape_representation.row(),
+            geometry_kind,
+            class: p.class,
+            storey_id: p.storey_id.clone(),
+            material_id: p.material.as_ref().map(|m| m.material_id.clone()),
+            layer_id: p.layer.as_ref().map(|m| m.id.clone()),
+            layer_name: p.layer.as_ref().map(|m| m.name.clone()),
+            layer_identifier: p.layer.as_ref().and_then(|m| m.identifier.clone()),
+            world_frame: body.placement.frame(),
+            relative_frame,
+            quantity_method: p.quantity.as_ref().map(|_| "certified_local_analytic_brep"),
+            volume_m3,
+            surface_area_m2,
+        });
+    }
+    // IfcPresentationLayerAssignment.AssignedItems accepts geometric
+    // shape representations, not IfcProductDefinitionShape or products.
+    // Emit one nonempty set per consistent authored layer identity.
+    for (id, items) in layer_items {
+        let layer = layers[id];
+        let identifier = layer
+            .identifier
+            .as_deref()
+            .map(string)
+            .transpose()?
+            .unwrap_or_else(|| "$".into());
+        w.entity(
+            "IFCPRESENTATIONLAYERASSIGNMENT",
+            format!(
+                "{},$,{},{}",
+                string(&layer.name)?,
+                reference_list(&items),
+                identifier
+            ),
+        )?;
+    }
+    Ok(Ifc4Export {
+        text: w.finish(),
+        occurrences,
+    })
+}
+
+#[cfg(test)]
+mod tests;
