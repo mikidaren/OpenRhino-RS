@@ -233,6 +233,12 @@ export function createPointerRelease(
         }
       }
       if(pickOwnedGeometry(e,down,"body"))return;
+      const preview = cb.blueprintPreviewPick;
+      if (preview?.ids.size && !sessionRef.current && !down.sessionAtDown && !e.altKey &&
+          !selectionKeys.shiftKey && !selectionKeys.ctrlKey && down.pickReuse?.cameraKey === pickCameraKey(down.pane)) {
+        const hit = contextHitAt(e.clientX, e.clientY, down.pane, true, preview.ids);
+        if (hit.kind === "picked") { preview.pick(hit.id); return; }
+      }
       if(!sessionRef.current)groupClicks.record(down.interactionGeneration);
       /* Left click pick: meshes AND curves; a closer curve hit wins.
          Reuse the pointerdown pick only for a stationary click at the

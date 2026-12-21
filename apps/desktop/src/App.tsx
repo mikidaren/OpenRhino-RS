@@ -163,6 +163,7 @@ const SketchUpWorkbenchTray = lazy(() => import("./components/sketchUpTray/Sketc
 /* Q-23B: type-only — the runtime Grasshopper importer stays lazy
    (dynamic import in importGrasshopperFile) out of the entry chunk. */
 import type { BlueprintCommentGroup } from "./components/BlueprintCanvas";
+import { accentBlueprintPreview, blueprintPreviewNodes } from "./app/blueprintLivePreview";
 import {
 DEFAULT_SUN_STUDY_STATE,
 computeSolarPosition,
@@ -4826,23 +4827,14 @@ export default function App() {
   });
 
   /* ---------------- derived render data ---------------- */
+  const publishedBlueprintPreview = graphRef.currentEvaluation?.result ?? null;
+  const blueprintPreviewSources = useMemo(() => blueprintPreviewNodes(result,publishedBlueprintPreview), [result,publishedBlueprintPreview]);
+  const viewportBlueprintResult = useMemo(() => accentBlueprintPreview(result,blueprintPreviewSources,selectedNodeId),
+    [result,blueprintPreviewSources,selectedNodeId]);
   const allMeshesRender = useMemo(() => {
     const deleted = new Set(deletedMeshIds);
-    // P-3.5C: the selected Grasshopper battery's live preview glows iconic
-    // GH neon green in the 3D viewport (heatmap / vertex-colored meshes keep
-    // their scientific palette untouched).
-    const resultMeshes = (result?.meshes ?? []).map((m) => {
-      if (
-        selectedNodeId &&
-        m.id.startsWith(`gh-preview::${selectedNodeId}::`) &&
-        !m.vertexColors?.length
-      ) {
-        return { ...m, color: [46, 213, 115] as [number, number, number], opacity: 0.9 };
-      }
-      return m;
-    });
-    return [...resultMeshes, ...sceneMeshes].filter((m) => !deleted.has(m.id));
-  }, [result, sceneMeshes, deletedMeshIds, selectedNodeId]);
+    return [...(result?.meshes ?? []), ...sceneMeshes].filter(m => !deleted.has(m.id));
+  }, [result,sceneMeshes,deletedMeshIds]);
 
   /* Q-22B: meshes dimmed while a group/block edit is active. */
   const layoutGeometry = useMemo(() => layoutOpen
@@ -4888,6 +4880,15 @@ export default function App() {
   const interactionProfile = useViewportInteractionProfile();
   const uiScale = useWorkspaceUiScale(interactionProfile);
   const rhinoChrome = interactionProfile !== "sketchup", dockWidths = useRhinoDockWidths(uiScale, rhinoChrome);
+  const blueprintPreviewIds = useMemo(() => new Set(blueprintPreviewSources.keys()), [blueprintPreviewSources]);
+  const blueprintPreviewPick = rhinoChrome && layoutMode === "split" && blueprintPreviewIds.size ? {
+    ids:blueprintPreviewIds, pick(id:string) {
+      const node = blueprintPreviewSources.get(id);
+      if (node && graphRef.currentEvaluation?.result === result && graphRef.current.nodes.some(n=>n.id===node)) {
+        setSelectedNodeId(node); blueprintFocusRef.current = true;
+      }
+    },
+  } : undefined;
   useLayoutEffect(()=>{
     const current=localComponentPlacement.current;
     if(!current)return;
@@ -5501,7 +5502,7 @@ export default function App() {
                   },
               }:undefined}
               axisLock={sketchAxisLock}
-              result={result}
+              result={rhinoChrome && layoutMode === "split" ? viewportBlueprintResult : result} blueprintPreviewPick={blueprintPreviewPick}
               exactOrigins={renderRegistry?.origins}
               standaloneScene={!groupEditCtx && !groups.length && !blockInstancesRef.current.length &&
                 !blockObjectMapRef.current.size && !historyLinksRef.current.size && !subdCagesRef.current.size
@@ -5690,6 +5691,12 @@ export default function App() {
               blueprintFocusRef.current = true;
             }}
           >
+            {rhinoChrome && <div className="bp-toolbar" onKeyDown={stopViewportToolKeys}>
+              <button type="button" className="bp-btn" aria-pressed={layoutMode==="split"}
+                onClick={()=>showWorkspaceLayout({...readWorkspaceLayout(),mode:layoutMode==="split"?"blueprint":"split"})}>
+                {lang==="zh-CN"?"实时 3D 预览":"Live 3D preview"}
+              </button>
+            </div>}
             <div style={{ flex: "1 1 auto", minHeight: 0, display: "flex", flexDirection: "column" }}>
               <Suspense fallback={null}>
               <BlueprintCanvas

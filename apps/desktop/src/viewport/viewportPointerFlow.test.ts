@@ -5,6 +5,7 @@ import { bindKernelViewportV2 } from "../app/kernelViewportV2";
 import { projectKernelReadReplyV2 } from "../app/kernelReadProjectionV2";
 import { setViewportInteractionProfile } from "../rhino/interactionPreference";
 import { KernelReadDisplay, type KernelViewportV2Binding } from "./kernelReadDisplay";
+import { frontContextHit, type FrontHit } from "./frontContextHit";
 import { PointerOwner } from "./pointerOwner";
 import { bindViewportPointerFlow } from "./useViewportPointerFlow";
 import type { DownInfo, PointerFlowHost } from "./viewportPointerPorts";
@@ -51,6 +52,7 @@ function fixture() {
     updateControlsEnabled:vi.fn(),pointsOnRef:ref(false),nativeSubDRef:ref({mode:"auto",postSelect:null}),
     callbacksRef:ref(callbacks),recordsRef:ref([]),pickCurvesRef:ref([]),lockedRef:ref<string[]>([]),lockedCurveRef:ref<string[]>([]),
     selectionFilterRef:ref(undefined),renderTokenRef:ref({}),pickCameraKey:vi.fn(()=>"camera:1"),
+    contextHitAt:vi.fn<PointerFlowHost["contextHitAt"]>(()=>({kind:"view"} as FrontHit)),
     pickMeshAndCurveAt,pickLightOrAnnotationAt:vi.fn<PointerFlowHost["pickLightOrAnnotationAt"]>(()=>({lightId:null,annotationId:null})),
     exactBinding,kernelBinding:ref(undefined),kernelDisplayRef:ref(display),previewGroupRef:ref(null),
     packedProofScope:ref({enabled:false}),exactUi:ref({onExactMarquee,hiddenMeshIds:[],hiddenCurveIds:[]}),
@@ -110,6 +112,27 @@ it("delivers a real minted curve receipt, not a body, only under the pressed cam
   expect(line.picked).toHaveBeenCalledTimes(1);
   f.event("pointerdown"); const newer=exactLine(f); f.event("pointerup");
   expect(newer.picked).not.toHaveBeenCalled();
+});
+
+it("routes only a visible front Blueprint preview to graph selection and never to document selection",()=>{
+  const f=fixture(), pick=vi.fn(), id="visual-output";
+  const cb=f.host.callbacksRef.current as PointerFlowHost["callbacksRef"]["current"];
+  cb.blueprintPreviewPick={ids:new Set([id]),pick};
+  const preview=new THREE.Mesh(new THREE.BoxGeometry(.7,.7,.3),new THREE.MeshBasicMaterial());
+  preview.position.x=.2; preview.userData.meshId=id;preview.updateMatrixWorld();
+  const blocker=preview.clone();
+  blocker.position.z=1;blocker.userData={meshId:"ordinary-wall"};blocker.updateMatrixWorld();
+  f.host.lockedRef.current=[id];
+  let models=[preview];
+  f.host.contextHitAt.mockImplementation((x,y,pane,strict,readOnly)=>
+    frontContextHit(f.host.modelRayAt(x,y).intersectObjects(models),[],(_,key)=>!!readOnly?.has(key),strict));
+  f.event("pointerdown");f.event("pointerup");
+  expect(pick).toHaveBeenCalledTimes(1); expect(pick).toHaveBeenCalledWith(id);
+  expect(f.callbacks.onSelectMeshes).not.toHaveBeenCalled();
+  models=[blocker,preview];
+  f.event("pointerdown");f.event("pointerup");
+  expect(pick).toHaveBeenCalledTimes(1);
+  preview.geometry.dispose(); (preview.material as THREE.Material).dispose();
 });
 
 it("reuses a stationary down pick, recomputes after a lock change, and preserves a modified blank",()=>{

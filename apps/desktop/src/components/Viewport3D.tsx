@@ -229,7 +229,7 @@ export interface Viewport3DProps {
   onDisplayModeChange?: (mode: DisplayMode) => void;
   onCameraPresetChange?: (preset: CameraPreset) => void;
   onViewportLayoutChange?: (layout: ViewportLayout) => void;
-  onPickMixedGroup?: (id: string, mode: "replace" | "add" | "toggle" | "remove") => boolean;
+  onPickMixedGroup?: (id: string, mode: "replace" | "add" | "toggle" | "remove") => boolean; blueprintPreviewPick?: {ids: ReadonlySet<string>; pick(id:string):void};
   onSampleMeshAppearance?: (id: string | null) => void;
   paintingWholeObject?: boolean;
   onSelectMeshes?: (ids: string[], mode: "replace" | "add" | "toggle" | "remove") => void;
@@ -350,7 +350,7 @@ export default function Viewport3D({
   onDisplayModeChange,
   onCameraPresetChange,
   onViewportLayoutChange,
-  onPickMixedGroup,
+  onPickMixedGroup, blueprintPreviewPick,
   onSampleMeshAppearance,
   paintingWholeObject=false,
   onSelectMeshes,
@@ -694,7 +694,7 @@ export default function Viewport3D({
     onDisplayModeChange,
     onCameraPresetChange,
     onViewportLayoutChange,
-    onPickMixedGroup,
+    onPickMixedGroup, blueprintPreviewPick,
     onSelectMeshes,
     onSampleMeshAppearance,
     onSelectCurves,
@@ -731,7 +731,7 @@ export default function Viewport3D({
     onDisplayModeChange,
     onCameraPresetChange,
     onViewportLayoutChange,
-    onPickMixedGroup,
+    onPickMixedGroup, blueprintPreviewPick,
     onSelectMeshes,
     onSampleMeshAppearance,
     onSelectCurves,
@@ -910,8 +910,8 @@ export default function Viewport3D({
     return pickModelRayAt(pickHost(), clientX, clientY, preset);
   }
 
-  function contextHitAt(x: number, y: number, preset: CameraPreset, exactObject=false): FrontHit {
-    return pickContextHitAt(pickHost(), x, y, preset, exactObject);
+  function contextHitAt(x: number, y: number, preset: CameraPreset, exactObject=false, readOnly?: ReadonlySet<string>): FrontHit {
+    return pickContextHitAt(pickHost(), x, y, preset, exactObject, readOnly);
   }
 
   function pickMeshAndCurveAt(

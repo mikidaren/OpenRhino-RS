@@ -7,7 +7,7 @@ import { findCommandSpec } from "../rhino/commands";
 import { dispatchLeftToolbarItem, leftToolbarCommand } from "../rhino/leftToolbarDispatch";
 import type { LeftToolbarGroup, LeftToolbarItem } from "../rhino/leftToolbarCatalogTypes";
 import { iconForCommand } from "../rhino/toolbarConfig";
-import { commandCopyTooltipEvents, useRhinoCommandCopy } from "./commandCopyPresentation";
+import { RhinoCommandHint } from "./RhinoCommandHint";
 import "./RhinoLeftPalette.css";
 
 export interface RhinoLeftPaletteProps {
@@ -39,7 +39,6 @@ export function RhinoLeftPalette({ groups, activeCommand, onRunCommand, onRunPri
   const zh = lang === "zh-CN";
   const local = (entry: { label: string; labelZh?: string }) => zh ? entry.labelZh ?? entry.label : entry.label;
   const active = (findCommandSpec(activeCommand ?? "")?.name ?? activeCommand ?? "").toLowerCase();
-  useRhinoCommandCopy();
   const [panels, setPanels] = useState<Panel[]>([]);
   const panelTopology = panels.map(panel => panel.group).join("|");
   const palette = useRef<HTMLElement | null>(null);
@@ -136,10 +135,14 @@ export function RhinoLeftPalette({ groups, activeCommand, onRunCommand, onRunPri
       else onRunCommand(command);
     }, message => onNotice?.(message), zh);
 
-  const tooltip = (item: LeftToolbarItem): string => {
-    const name = item.command ?? item.macro ?? item.label;
-    const label = zh ? `${local(item)} | ${name}` : name;
-    return leftToolbarCommand(item) ? label : label + (zh ? "（规划中）" : " (Planned)");
+  const hint = (item: LeftToolbarItem, button: JSX.Element) => {
+    const runnable = leftToolbarCommand(item);
+    const name = runnable ?? item.macro ?? item.command;
+    if (!name) return button;
+    return <RhinoCommandHint command={name} label={item.labelZh ?? item.label} language={lang}
+      tier={item.tier} planned={!runnable} macroOnly={!runnable && Boolean(item.macro)}>
+      {button}
+    </RhinoCommandHint>;
   };
   const begin = (event: PointerEvent<HTMLButtonElement>, group: string) => {
     if (event.button !== 0) return;
@@ -188,12 +191,10 @@ export function RhinoLeftPalette({ groups, activeCommand, onRunCommand, onRunPri
           const enabled = Boolean(primary && leftToolbarCommand(primary));
           const isActive = Boolean(active && group.items.some(item => leftToolbarCommand(item)?.toLowerCase() === active));
           const flyout = zh ? `展开 ${label}` : `Open ${label} flyout`;
-          return (
-            <div key={group.id} data-slot-id={group.id} className="rhino-left-sidebar__slot"
-              onContextMenu={event => { event.preventDefault(); show(group.id, event.currentTarget); }}>
+          const primaryButton = (
               <button type="button" className={`rhino-sidebar-btn${isActive ? " is-active" : ""}`}
                 aria-label={label} aria-haspopup="dialog" aria-expanded={expanded} aria-disabled={primary && !enabled ? true : undefined}
-                title={primary ? tooltip(primary) : flyout} {...commandCopyTooltipEvents}
+                title={primary?.command || primary?.macro ? undefined : flyout}
                 onPointerDown={event => begin(event, group.id)}
                 onPointerMove={event => { if (press.current?.id === event.pointerId && distance(press.current.start, eventPoint(event)) > 6) clearTimer(); }}
                 onPointerUp={clearTimer} onPointerCancel={() => { clearTimer(); press.current = null; }} onPointerLeave={clearTimer}
@@ -206,6 +207,11 @@ export function RhinoLeftPalette({ groups, activeCommand, onRunCommand, onRunPri
                 }}>
                 <Icon size={16} strokeWidth={1.6} aria-hidden="true" />
               </button>
+          );
+          return (
+            <div key={group.id} data-slot-id={group.id} className="rhino-left-sidebar__slot"
+              onContextMenu={event => { event.preventDefault(); show(group.id, event.currentTarget); }}>
+              {primary ? hint(primary, primaryButton) : primaryButton}
               <button type="button" className="rhino-left-palette__corner" aria-label={flyout} aria-haspopup="dialog" aria-expanded={expanded}
                 title={flyout} onClick={event => show(group.id, event.currentTarget, true, event.detail === 0)}
                 onContextMenu={event => { event.preventDefault(); event.stopPropagation(); show(group.id, event.currentTarget); }}>◢</button>
@@ -238,13 +244,13 @@ export function RhinoLeftPalette({ groups, activeCommand, onRunCommand, onRunPri
                   return (
                     <div key={item.id} className="rhino-left-palette__tile" data-item-id={item.id}
                       data-row={item.row} data-column={item.col} style={{ gridRow: item.row, gridColumn: item.col }}>
-                      <button type="button" className="rhino-left-palette__action" aria-label={local(item)} title={tooltip(item)}
-                        aria-disabled={!cmd || undefined} aria-pressed={isActive || undefined} {...commandCopyTooltipEvents}
+                      {hint(item, <button type="button" className="rhino-left-palette__action" aria-label={local(item)}
+                        aria-disabled={!cmd || undefined} aria-pressed={isActive || undefined}
                         onClick={event => { if (run(item, group.id)) event.currentTarget.blur(); }}>
                         <Icon size={16} strokeWidth={1.6} aria-hidden="true" />
-                      </button>
+                      </button>)}
                       {item.nested && <button type="button" className="rhino-left-palette__corner"
-                        aria-label={zh ? `展开 ${local(item)} 子集` : `Open ${local(item)} tools`} aria-disabled={!item.nestedGroupId || undefined} title={tooltip(item)}
+                        aria-label={zh ? `展开 ${local(item)} 子集` : `Open ${local(item)} tools`} aria-disabled={!item.nestedGroupId || undefined} title={local(item)}
                         onClick={event => openNested(item, event.currentTarget, event.detail === 0)}>◢</button>}
                     </div>
                   );

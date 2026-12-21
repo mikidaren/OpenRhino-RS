@@ -47,7 +47,10 @@ export function createExactBlueprintEvaluatorV2(ports:Ports){
       const meshes=result.value.map(row=>({...previewMesh(row.display),id:`gh-preview::${row.node}::${row.display.bodyId}`}));
       if(meshes.some(m=>m.positions.some(p=>!p.every(Number.isFinite))||m.edges.some(p=>!p.every(Number.isFinite))))
         return blank(start,[{severity:"error",message:"Blueprint world preview is not representable."}]);
-      return {...blank(start,[],true),meshes,exactBlueprint:{complete:true,pins:result.value.map(row=>({node:row.node,port:row.port,status:"ready"}))}};
+      return {...blank(start,[],true),meshes,exactBlueprint:{complete:true,
+        pins:result.value.map(row=>({node:row.node,port:row.port,status:"ready"})),
+        visuals:result.value.map((row,index)=>({entityId:meshes[index].id,node:row.node,port:row.port})),
+      }};
     }catch(error){
       return blank(start,[{severity:"error",message:error instanceof Error?error.message:"Exact Rust Blueprint evaluation unavailable."}]);
     }

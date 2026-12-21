@@ -3,6 +3,7 @@
  * built production Rust WASM; this suite does not run a second modeller. */
 import { describe, expect, it, vi } from "vitest";
 import ts from "typescript";
+import { accentBlueprintPreview, blueprintPreviewNodes } from "../app/blueprintLivePreview";
 import { createExactBlueprintEvaluatorV2 } from "../core/blueprint/exactBlueprintBackendV2";
 import { exactBlueprintPreviewRequestV2 } from "../core/blueprint/exactBlueprintPreviewV2";
 import { importGhxString } from "../core/blueprint/ghImport";
@@ -68,8 +69,9 @@ it.each([
   expect(runtime.evaluate).toHaveBeenCalledTimes(1);
   expect(runtime.evaluate).toHaveBeenCalledWith(JSON.stringify(receipts.rows.find(row=>row.key===key)!.request));
   expect(r.diagnostics).toEqual([]);
-  expect(r.exactBlueprint).toEqual({complete:true,pins:[{node:id,port:"geometry",status:"ready"}]});
   expect(r.meshes).toHaveLength(1);
+  expect(r.exactBlueprint).toEqual({complete:true,pins:[{node:id,port:"geometry",status:"ready"}],
+    visuals:[{entityId:r.meshes[0]!.id,node:id,port:"geometry"}]});
   expect(r.meshes[0]!.id.startsWith("gh-preview::"+id+"::")).toBe(true);
   expect(r.meshes[0]!.bakeSource).toBeUndefined();
   expect(previewEnds(r.meshes[0]!.positions.map(p=>p[0]))).toEqual(limits);
@@ -154,9 +156,14 @@ describe("App.tsx Grasshopper preview + bake wiring", () => {
     expect(rawAppSource).toContain("onBakeToScene");
   });
 
-  it("highlights the selected gh-preview node in Grasshopper green", () => {
-    expect(rawAppSource).toContain("gh-preview::");
-    expect(rawAppSource).toContain("[46, 213, 115]");
+  it("highlights only the selected current Rust output and leaves its original render data intact", async () => {
+    const output = await gate().run(source("move16"));
+    const sources = blueprintPreviewNodes(output,output);
+    expect(accentBlueprintPreview(output,sources,"box")).toBe(output);
+    const display = accentBlueprintPreview(output,sources,"move");
+    expect(display?.meshes[0].color).toEqual([46,213,115]);
+    expect(display?.meshes[0].positions).toBe(output.meshes[0].positions);
+    expect(output.meshes[0].color).toEqual([214,92,92]);
   });
 
   it("keeps a single Rust bake boundary and no mesh fallback in the app handler", () => {

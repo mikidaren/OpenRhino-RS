@@ -64,7 +64,9 @@ with sync_playwright() as pw:
             if name in relocations.get(tab, []) and name in planned:
                 expect(icon).to_have_attribute("aria-disabled", "true")
                 expect(icon).to_have_css("opacity", "0.35")
-                expect(icon).to_have_attribute("title", re.compile("规划中"))
+                assert icon.get_attribute("title") is None
+                icon.hover()
+                expect(page.get_by_role("tooltip")).to_contain_text("规划中")
                 icon.scroll_into_view_if_needed()
                 bounds = icon.bounding_box()
                 page.mouse.click(bounds["x"] + bounds["width"] / 2, bounds["y"] + bounds["height"] / 2)

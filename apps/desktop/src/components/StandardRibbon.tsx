@@ -5,6 +5,7 @@ import {
 } from "lucide-react";
 import { t, type AppLanguage } from "../i18n/index";
 import { iconForCommand, RIBBON_GROUPS, shortLabelForCommand } from "../rhino/toolbarConfig";
+import { RhinoCommandHint } from "./RhinoCommandHint";
 import "./StandardRibbon.css";
 
 type Action = [command:string, en:string, zh:string, icon?:LucideIcon];
@@ -32,23 +33,21 @@ export function StandardRibbon({lang,run}:{lang:AppLanguage;run:(name:string)=>v
   const more = useRef<HTMLDialogElement>(null);
   const zh = lang === "zh-CN";
   const label = zh ? "更多工具" : "More tools";
-  const dxfHint = zh
-    ? "导出 DXF：仅导出选中几何；未选择时导出可见几何。不含文字。"
-    : "Export DXF: selected geometry only, or visible geometry if nothing is selected; no text.";
   const button = ([cmd,en,cn,Icon=iconForCommand(cmd)]:Action) => (
-    <button key={cmd} type="button" data-command={cmd}
-      title={cmd==="ExportDXF" ? dxfHint : zh ? cn+" · "+cmd : en===cmd ? en : en+" · "+cmd}
-      onClick={e=>{
-        if (cmd==="New" && !window.confirm(zh
-          ? "清空当前模型的网格和曲线？图层和蓝图将保留。请先保存需要的内容。"
-          : "Clear the current meshes and curves? Layers and Blueprint stay. Save any work you need first.")) return;
-        if (more.current?.open) more.current.close();
-        e.currentTarget.blur();
-        run(cmd);
-      }}>
-      <Icon size={16} strokeWidth={1.7} aria-hidden="true" />
-      {zh ? cn : en}
-    </button>
+    <RhinoCommandHint key={cmd} command={cmd} language={lang}>
+      <button type="button" data-command={cmd}
+        onClick={e=>{
+          if (cmd==="New" && !window.confirm(zh
+            ? "清空当前模型的网格和曲线？图层和蓝图将保留。请先保存需要的内容。"
+            : "Clear the current meshes and curves? Layers and Blueprint stay. Save any work you need first.")) return;
+          if (more.current?.open) more.current.close();
+          e.currentTarget.blur();
+          run(cmd);
+        }}>
+        <Icon size={16} strokeWidth={1.7} aria-hidden="true" />
+        {zh ? cn : en}
+      </button>
+    </RhinoCommandHint>
   );
   return <div className="standard-tools" onKeyDown={e=>{
     // Enter and Space activate focused tools; never repeat a modeling command.

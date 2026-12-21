@@ -10,6 +10,8 @@ export interface MenuItemSpec {
   zh: string;
   tier: MenuTier;
   command?: string;
+  /** Explicit help identity only: never accepted as an executable command. */
+  helpCommand?: string;
   action?: MenuAction;
   shortcut?: string;
   hint?: { en: string; zh: string };
@@ -30,7 +32,7 @@ const cmd=(zh:string,en:string,command:string,tier:MenuTier="P0",meta:Meta={}):M
   ({kind:"item",zh,en,command,tier,...meta});
 const action=(zh:string,en:string,action:MenuAction,tier:MenuTier="P0",meta:Meta={}):MenuItemSpec=>
   ({kind:"item",zh,en,action,tier,...meta});
-const planned=(zh:string,en:string,tier:MenuTier="P2"):MenuItemSpec=>({kind:"item",zh,en,tier});
+const planned=(zh:string,en:string,tier:MenuTier="P2",helpCommand?:string):MenuItemSpec=>({kind:"item",zh,en,tier,helpCommand});
 const group=(id:string,zh:string,en:string,...entries:MenuEntry[]):MenuEntry=>({kind:"group",id,zh,en,entries});
 const sep={kind:"separator"} as const;
 const menu=(id:string,zh:string,en:string,mnemonic:string,...entries:MenuEntry[]):MenuSpec=>({id,zh,en,mnemonic,entries});
@@ -123,7 +125,7 @@ export const RHINO_MENUS:readonly MenuSpec[]=[
     group("polyline","多重直线(P)","Polyline",cmd("多重直线","Polyline","Polyline")),
     group("rectangle","矩形(G)","Rectangle",cmd("矩形","Rectangle","Rectangle")),
     group("polygon","多边形(Y)","Polygon",cmd("多边形","Polygon","Polygon")),
-    group("freeform","自由造型(F)","Free-Form",planned("控制点曲线","Control Point Curve","P0"),cmd("内插点曲线","Interpolate Curve","InterpCrv")),
+    group("freeform","自由造型(F)","Free-Form",planned("控制点曲线","Control Point Curve","P0","Curve"),cmd("内插点曲线","Interpolate Curve","InterpCrv")),
     group("circle","圆(C)","Circle",cmd("圆","Circle","Circle")),group("arc","圆弧(A)","Arc",cmd("圆弧","Arc","Arc")),
     group("ellipse","椭圆(E)","Ellipse",cmd("椭圆","Ellipse","Ellipse")),
     planned("抛物线(R)","Parabola"),planned("双曲线(H)","Hyperbola"),planned("悬链线(A)","Catenary"),

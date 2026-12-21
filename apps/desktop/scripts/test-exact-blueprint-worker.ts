@@ -49,9 +49,10 @@ const second=JSON.parse(JSON.stringify(oldGraph)) as BlueprintGraph; // durable 
 second.nodes[0].params.value={kind:"Float",value:10};
 const bodyOf=(result:EvaluationResult,width:number)=>{
   assert.deepEqual(result.diagnostics,[]);
-  assert.deepEqual(result.exactBlueprint,{complete:true,pins:[{node:"move",port:"geometry",status:"ready"}]});
   assert.equal(result.meshes.length,1,"Only the terminal Rust body is previewed, not its consumed operand");
   const [body]=result.meshes;
+  assert.deepEqual(result.exactBlueprint,{complete:true,pins:[{node:"move",port:"geometry",status:"ready"}],
+    visuals:[{entityId:body.id,node:"move",port:"geometry"}]});
   assert.equal(body.bakeSource,undefined,"Renderer cache is not authoring authority");
   // Measure bounds of Rust's derived renderer cache, not triangle indices,
   // tessellation density, TS mesh names, or other fake modelling details.
