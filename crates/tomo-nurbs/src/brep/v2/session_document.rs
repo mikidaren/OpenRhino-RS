@@ -281,7 +281,7 @@ fn invalid(reason: &str) -> BrepV2Error {
         reason: reason.into(),
     }
 }
-fn good_uuid(id: &DocumentIdV2) -> bool {
+pub(super) fn good_uuid(id: &DocumentIdV2) -> bool {
     id.0.len() == 36
         && id.0 != NIL
         && id.0.bytes().enumerate().all(|(i, b)| match i {
@@ -391,6 +391,32 @@ fn check_dag<'a>(
         return Err(invalid("cyclic document hierarchy").into());
     }
     Ok(())
+}
+
+pub(super) fn graph_ids(graph: &DocumentGraphV2) -> BTreeSet<DocumentIdV2> {
+    graph.layers.iter().map(|r| &r.id)
+        .chain(graph.materials.iter().map(|r| &r.id))
+        .chain(graph.groups.iter().map(|r| &r.id))
+        .chain(graph.definitions.iter().map(|r| &r.id))
+        .chain(graph.objects.iter().map(|r| &r.id))
+        .chain(graph.instances.iter().map(|r| &r.id))
+        .cloned().collect()
+}
+
+pub(super) fn graph_has_nested_groups(graph: &DocumentGraphV2) -> bool {
+    let groups: BTreeSet<_> = graph.groups.iter().map(|g| &g.id).collect();
+    graph.groups.iter().any(|g| g.members.iter().any(|id| groups.contains(id)))
+}
+
+pub(super) fn linked_geometry_locked(graph: &DocumentGraphV2, id: &EntityIdV2) -> Result<bool> {
+    match graph.objects.iter().find(|o| matches!(&o.geometry, DocumentGeometryV2::SessionEntity {id: linked} if linked == id)) {
+        Some(o) => Ok(o.mode == DocumentObjectModeV2::Locked || layers::effective_layer_state(graph, &o.layer)?.locked),
+        None => Ok(false)
+    }
+}
+
+pub(super) fn embedded_geometry_id(graph: &DocumentGraphV2, id: &EntityIdV2) -> bool {
+    graph.objects.iter().any(|o| matches!(&o.geometry, DocumentGeometryV2::DefinitionEntity{entity} if entity.id() == *id))
 }
 
 impl ValidatedDocumentV2 {
@@ -547,16 +573,7 @@ impl ValidatedDocumentV2 {
             }
             owners.insert(id, owner);
         }
-        for group in &graph.groups {
-            let mut seen = BTreeSet::new();
-            if group
-                .members
-                .iter()
-                .any(|id| !owners.contains_key(id) || !seen.insert(id))
-            {
-                return Err(invalid("group has missing or duplicate members").into());
-            }
-        }
+        groups::validate_group_membership(&graph)?;
         let mut listed = BTreeSet::new();
         for definition in &graph.definitions {
             for id in &definition.members {
@@ -659,7 +676,13 @@ impl KernelSessionV2 {
                 invalid("a native graph is already installed; open it in a new session").into(),
             );
         }
+        if graph_has_nested_groups(&graph) {
+            return Err(invalid("native import cannot contain authored nested group relationships").into());
+        }
         let graph = ValidatedDocumentV2::build(graph)?;
+        if self.document_mutation_seen {
+            self.check_document_id_reservation(graph.graph())?;
+        }
         let incoming: BTreeSet<_> = model_entities.iter().map(KernelEntityV2::id).collect();
         if incoming != graph.model_ids || incoming.len() != model_entities.len() {
             return Err(
@@ -671,10 +694,14 @@ impl KernelSessionV2 {
                 records: Vec::new(),
                 authored_evolution: None,
                 document: None,
+                document_before: None,
+                document_mutation: false,
             }
         } else {
             self.prepare_entity_batch(model_entities.into_iter())?
         };
+        let all = self.entities.keys().cloned().chain(incoming).collect();
+        verify_live_bindings(&graph, &all)?;
         edit.document = Some(Arc::new(graph));
         Ok(edit)
     }
@@ -683,7 +710,16 @@ impl KernelSessionV2 {
     /// the ID requires a graph-aware operation; do not silently orphan its
     /// metadata/group relationship or publish an uncommittable preview.
     pub(super) fn check_document_geometry_edit(&self, edit: &EntityEdit) -> Result<()> {
+        if edit.document_mutation { return Ok(()); }
         if let Some(graph) = &self.document {
+            for row in &edit.records {
+                if row.before.is_some() && linked_geometry_locked(graph.graph(), &row.id)? {
+                    return Err(invalid("operation would edit locked document geometry").into());
+                }
+                if row.before.is_none() && embedded_geometry_id(graph.graph(), &row.id) {
+                    return Err(invalid("entity handle collides with embedded definition geometry").into());
+                }
+            }
             if edit
                 .records
                 .iter()
@@ -703,3 +739,21 @@ pub use occurrences::DocumentOccurrenceLeafV2;
 #[cfg(test)]
 #[path = "session_document_tests.rs"]
 mod tests;
+
+#[path = "session_document_layers.rs"]
+pub mod layers;
+pub use layers::{LayerEditV2, LayerStateV2, effective_layer_state, apply_layer_edits, apply_layer_edit};
+#[path = "session_document_groups.rs"]
+mod groups;
+pub use groups::GroupEditV2;
+#[path = "session_document_properties.rs"]
+pub mod properties;
+pub use properties::{apply_property_edits, DocumentPropertyEditV2, DocumentMaterialBindingV2, DocumentEffectivePropertiesV2, DocumentEffectiveMaterialKindV2};
+#[path = "session_document_blocks.rs"]
+mod blocks;
+pub use blocks::{BlockEditV2, BlockExplodeOutputV2};
+#[path = "session_document_mutation.rs"]
+mod mutation;
+pub use mutation::DocumentEditV2;
+
+pub(super) use mutation::verify_live_bindings;

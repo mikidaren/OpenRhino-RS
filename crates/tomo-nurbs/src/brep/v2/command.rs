@@ -381,6 +381,10 @@ pub enum KernelCommandV2 {
         #[serde(deserialize_with = "read_native_document_bytes")]
         bytes: Vec<u8>,
     },
+    /// Atomically edit authored native document structure.
+    DocumentEdit {
+        edit: super::session_document::DocumentEditV2,
+    },
     Remove {
         entity: EntityIdV2,
     },
@@ -707,7 +711,7 @@ impl KernelCommandV2 {
             Box { .. } | Cylinder { .. } | Sphere { .. } | Cone { .. } | Line { .. }
             | Revolve { .. } | Sweep1 { .. } | Sweep2 { .. } | SectionSweep { .. } | ExtrudeProfileOptions { .. } | ExtrudeProfileToBoundary { .. }
             | Polyline { .. } | Rectangle { .. } | Circle { .. } | Arc { .. } | NurbsCurve { .. }
-            | ImportBrep { .. } | ImportBrepBatch { .. } | ImportStep { .. } | Import3dmDocument { .. } | CurveEdit { .. }
+            | ImportBrep { .. } | ImportBrepBatch { .. } | ImportStep { .. } | Import3dmDocument { .. } | CurveEdit { .. } | DocumentEdit { .. }
             | Remove { .. } | SetPlacement { .. } | Move { .. } | Rotate { .. }
             | Scale1d { .. } | Scale2d { .. } | Scale3d { .. } | Mirror { .. } | Orient2Pt { .. } | Orient3Pt { .. } | Scale1dReference { .. } | Scale2dReference { .. } | Mirror3Pt { .. }
             | Copy { .. } | ArrayLinear { .. } | ArrayPolar { .. } | ArrayCrv { .. } | OffsetFace { .. } | PartitionFaceRect { .. } | InsetFace { .. } | PushPull { .. } | PushPullWithMode { .. } | MoveEdge { .. }
@@ -822,7 +826,13 @@ pub struct KernelChangeV2 {
     pub upserted: Vec<EntityIdV2>,
     pub removed: Vec<EntityIdV2>,
     pub topology: TopologyEvolution,
+    /// Graph metadata or definition occurrences changed. Geometry caches use
+    /// the independent upserted/removed lists; old receipts omit this field.
+    #[serde(default, skip_serializing_if = "is_false")]
+    pub document_changed: bool,
 }
+
+fn is_false(value: &bool) -> bool { !*value }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(tag = "kind", rename_all = "snake_case", deny_unknown_fields)]

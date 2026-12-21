@@ -1,0 +1,401 @@
+//! Staged native document block edits. The owning session commits the graph
+//! and geometry delta together after validating the complete candidate.
+use super::super::KernelSessionErrorV2;
+use super::*;
+use crate::brep::v2::{projection::Dyadic, transform, BodyId, Curve3D, RigidPlacement};
+use serde::{Deserialize, Serialize};
+use tomo_geom::{Plane, Vec3};
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(tag = "operation", rename_all = "snake_case", deny_unknown_fields)]
+pub enum BlockEditV2 {
+    /// Move explicitly selected model rows into a new linked definition.
+    /// Geometry remains in its original canonical metre coordinates; the
+    /// definition datum is identity, not an inferred selection centroid.
+    Define {
+        definition: DocumentDefinitionV2,
+        #[serde(deserialize_with = "named_ids")]
+        model_objects: Vec<DocumentIdV2>,
+    },
+    Insert {
+        instance: DocumentInstanceV2,
+    },
+    /// Replace a definition leaf's geometry, keeping its existing identity.
+    EditGeometry {
+        definition: DocumentIdV2,
+        object: DocumentIdV2,
+        #[serde(with = "super::super::history_checkpoint::document_entity_codec")]
+        replacement: KernelEntityV2,
+    },
+    /// Explode one model occurrence, allocating explicit fresh identities
+    /// for every resolved leaf without consuming the shared definition.
+    Explode {
+        root: DocumentIdV2,
+        #[serde(deserialize_with = "named_rows")]
+        outputs: Vec<BlockExplodeOutputV2>,
+    },
+}
+fn named_ids<'de, D: Deserializer<'de>>(d: D) -> std::result::Result<Vec<DocumentIdV2>, D::Error> {
+    // IDs are transparent strings, not named DTO rows.
+    use serde::de::{Error, SeqAccess, Visitor};
+    struct Ids;
+    impl<'de> Visitor<'de> for Ids {
+        type Value = Vec<DocumentIdV2>;
+        fn expecting(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+            f.write_str("bounded document ID list")
+        }
+        fn visit_seq<A: SeqAccess<'de>>(
+            self,
+            mut a: A,
+        ) -> std::result::Result<Self::Value, A::Error> {
+            let mut out = Vec::new();
+            while let Some(v) = a.next_element()? {
+                if out.len() == MAX_BLOCK_EDIT {
+                    return Err(A::Error::custom("block member budget"));
+                }
+                out.push(v);
+            }
+            Ok(out)
+        }
+    }
+    d.deserialize_seq(Ids)
+}
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct BlockExplodeOutputV2 {
+    pub instance_path: Vec<DocumentIdV2>,
+    pub source_object: DocumentIdV2,
+    pub object_id: DocumentIdV2,
+    pub entity_id: EntityIdV2,
+}
+#[derive(Default)]
+pub(super) struct BlockGeometryDelta {
+    pub removed: Vec<EntityIdV2>,
+    pub added: Vec<(EntityIdV2, KernelEntityV2)>,
+}
+const MAX_BLOCK_EDIT: usize = 4096;
+fn refuse(s: &str) -> KernelSessionErrorV2 {
+    BrepV2Error::UnsupportedGeometry {
+        operation: "block edit",
+        reason: s.into(),
+    }
+    .into()
+}
+fn grouped(g: &DocumentGraphV2, id: &DocumentIdV2) -> bool {
+    g.groups.iter().any(|x| x.members.contains(id))
+}
+fn check_layer(graph: &DocumentGraphV2, id: &DocumentIdV2) -> Result<()> {
+    let mut current = Some(id);
+    for _ in 0..=MAX_TREE_DEPTH {
+        let Some(id) = current else { return Ok(()) };
+        let l = graph
+            .layers
+            .iter()
+            .find(|l| l.id == *id)
+            .ok_or_else(|| refuse("block row layer missing"))?;
+        if !l.visible || l.locked {
+            return Err(refuse("block row lies on a hidden or locked layer"));
+        }
+        current = l.parent.as_ref();
+    }
+    Err(refuse("layer hierarchy exceeds block edit budget"))
+}
+fn check_model(
+    mode: DocumentObjectModeV2,
+    owner: &DocumentOwnerV2,
+    source: DocumentMaterialSourceV2,
+) -> Result<()> {
+    if *owner != DocumentOwnerV2::Model
+        || mode != DocumentObjectModeV2::Normal
+        || source == DocumentMaterialSourceV2::Parent
+    {
+        return Err(refuse(
+            "requires an unlocked visible model row with explicit object/layer material semantics",
+        ));
+    }
+    Ok(())
+}
+fn cardinal(m: [[f64; 4]; 4]) -> Result<(Plane, bool)> {
+    check_document_affine(&m)?;
+    let col = |j| Vec3::new(m[0][j], m[1][j], m[2][j]);
+    let (x, y, z) = (col(0), col(1), col(2));
+    let axis = |v: Vec3| {
+        [v.x, v.y, v.z].iter().filter(|t| t.abs() == 1.).count() == 1
+            && [v.x, v.y, v.z].iter().all(|t| *t == 0. || t.abs() == 1.)
+    };
+    if !axis(x) || !axis(y) || !axis(z) {
+        return Err(refuse(
+            "explosion requires a signed-cardinal rigid occurrence",
+        ));
+    }
+    let reflected = x.cross(y) == -z;
+    if !reflected && x.cross(y) != z {
+        return Err(refuse("explosion axes are not a proper orthogonal frame"));
+    }
+    let f = Plane {
+        origin: col(3),
+        x_axis: if reflected { -x } else { x },
+        y_axis: y,
+        normal: z,
+    };
+    Ok((f, reflected))
+}
+fn exact_point(m: [[f64; 4]; 4], p: Vec3) -> Result<Vec3> {
+    let v = [p.x, p.y, p.z, 1.];
+    let mut out = [0.; 3];
+    for i in 0..3 {
+        let mut a = Dyadic::ZERO;
+        for j in 0..4 {
+            a = a.add(Dyadic::from_f64(m[i][j])?.mul(Dyadic::from_f64(v[j])?)?)?;
+        }
+        out[i] = a.to_f64()?;
+    }
+    Ok(Vec3::new(out[0], out[1], out[2]))
+}
+fn explode_entity(
+    entity: &KernelEntityV2,
+    leaf: &DocumentOccurrenceLeafV2,
+    id: &EntityIdV2,
+) -> Result<KernelEntityV2> {
+    let m = leaf.geometry_to_world;
+    let (frame, reflected) = cardinal(m)?;
+    if reflected != leaf.orientation_reversed {
+        return Err(refuse("occurrence orientation proof disagrees"));
+    }
+    match entity {
+        KernelEntityV2::Body { body } => {
+            let source = if reflected {
+                transform::mirror_body(body, transform::TransformAxis::X, 0., GEOMETRY_TOLERANCE)?
+                    .body
+            } else {
+                body.clone()
+            };
+            let mut b =
+                transform::copy_body(&source, BodyId(id.0.clone()), GEOMETRY_TOLERANCE)?.body;
+            b.placement = RigidPlacement::try_from(frame).map_err(BrepV2Error::from)?;
+            // Every returned corner must have a representable world location.
+            for v in &body.vertices {
+                exact_point(m, v.position)?;
+            }
+            validate::validate(&b, GEOMETRY_TOLERANCE)?;
+            Ok(KernelEntityV2::Body { body: b })
+        }
+        KernelEntityV2::Curve {
+            curve: Curve3D::Line { start, end },
+            ..
+        } => {
+            let curve = Curve3D::Line {
+                start: exact_point(m, *start)?,
+                end: exact_point(m, *end)?,
+            };
+            checked_import_curve(&curve)?;
+            Ok(KernelEntityV2::Curve {
+                id: id.clone(),
+                curve,
+            })
+        }
+        _ => Err(refuse(
+            "exact explosion of this standalone curve support is not certified",
+        )),
+    }
+}
+pub(super) fn prepare_block_edit(
+    session: &KernelSessionV2,
+    graph: &mut DocumentGraphV2,
+    edit: BlockEditV2,
+) -> Result<BlockGeometryDelta> {
+    // Not a lossy repair/export of opaque source document data.
+    if graph.source_omissions.len() > 1
+        || graph
+            .source_omissions
+            .iter()
+            .any(|x| (x.type_code, x.byte_length) != (0x10000026, 12))
+    {
+        return Err(refuse("block edit requires a complete authored graph"));
+    }
+    let mut candidate = graph.clone();
+    let mut delta = BlockGeometryDelta::default();
+    match edit {
+        BlockEditV2::Define {
+            definition,
+            model_objects,
+        } => {
+            if model_objects.is_empty()
+                || model_objects.len() > MAX_BLOCK_EDIT
+                || definition.members != model_objects
+            {
+                return Err(refuse(
+                    "definition membership must match a nonempty ordered model selection",
+                ));
+            }
+            let mut seen = BTreeSet::new();
+            for id in &model_objects {
+                if !seen.insert(id) || grouped(&candidate, id) {
+                    return Err(refuse("duplicate or grouped definition member selection"));
+                }
+                if let Some(layer) = candidate
+                    .objects
+                    .iter()
+                    .find(|o| o.id == *id)
+                    .map(|o| &o.layer)
+                    .or_else(|| {
+                        candidate
+                            .instances
+                            .iter()
+                            .find(|o| o.id == *id)
+                            .map(|o| &o.layer)
+                    })
+                {
+                    check_layer(&candidate, layer)?;
+                }
+                if let Some(o) = candidate.objects.iter_mut().find(|o| o.id == *id) {
+                    check_model(o.mode, &o.owner, o.material_source)?;
+                    let DocumentGeometryV2::SessionEntity { id: model } = &o.geometry else {
+                        return Err(refuse("definition source must be live model geometry"));
+                    };
+                    let e = session
+                        .entity(model)
+                        .ok_or_else(|| refuse("model source missing"))?
+                        .clone();
+                    delta.removed.push(model.clone());
+                    o.geometry = DocumentGeometryV2::DefinitionEntity { entity: e };
+                    o.owner = DocumentOwnerV2::Definition {
+                        id: definition.id.clone(),
+                    };
+                    o.mode = DocumentObjectModeV2::DefinitionMember;
+                } else if let Some(o) = candidate.instances.iter_mut().find(|o| o.id == *id) {
+                    check_model(o.mode, &o.owner, o.material_source)?;
+                    o.owner = DocumentOwnerV2::Definition {
+                        id: definition.id.clone(),
+                    };
+                    o.mode = DocumentObjectModeV2::DefinitionMember;
+                } else {
+                    return Err(refuse("model selection row missing"));
+                }
+            }
+            candidate.definitions.push(definition);
+        }
+        BlockEditV2::Insert { instance } => {
+            if instance.owner != DocumentOwnerV2::Model
+                || instance.mode != DocumentObjectModeV2::Normal
+            {
+                return Err(refuse("insert requires a new normal model occurrence"));
+            }
+            check_layer(&candidate, &instance.layer)?;
+            candidate.instances.push(instance);
+        }
+        BlockEditV2::EditGeometry {
+            definition,
+            object,
+            replacement,
+        } => {
+            if let Some(o) = candidate.objects.iter().find(|o| o.id == object) {
+                check_layer(&candidate, &o.layer)?;
+            }
+            let o = candidate
+                .objects
+                .iter_mut()
+                .find(|v| v.id == object)
+                .ok_or_else(|| refuse("definition object missing"))?;
+            if o.owner != (DocumentOwnerV2::Definition { id: definition })
+                || o.mode != DocumentObjectModeV2::DefinitionMember
+            {
+                return Err(refuse("foreign definition member"));
+            }
+            let DocumentGeometryV2::DefinitionEntity { entity } = &o.geometry else {
+                return Err(refuse("not embedded definition geometry"));
+            };
+            if let (Some(a), Some(b)) = (entity.body(), replacement.body()) {
+                if super::super::topology_refs(a) != super::super::topology_refs(b) {
+                    return Err(refuse(
+                        "definition body edit requires stable topology identities",
+                    ));
+                }
+            } else if entity.body().is_some() != replacement.body().is_some() {
+                return Err(refuse(
+                    "definition geometry kind cannot be silently replaced",
+                ));
+            }
+            if entity.id() != replacement.id() {
+                return Err(refuse("definition geometry handle must be preserved"));
+            }
+            o.geometry = DocumentGeometryV2::DefinitionEntity {
+                entity: replacement,
+            };
+        }
+        BlockEditV2::Explode { root, outputs } => {
+            if outputs.is_empty()
+                || outputs.len() > MAX_BLOCK_EDIT
+                || grouped(&candidate, &root)
+                || session.document_graph() != Some(graph)
+            {
+                return Err(refuse("explode requires the current ungrouped model occurrence and an explicit bounded leaf map"));
+            }
+            let leaves = session.resolve_document_occurrence_leaves(&root, MAX_BLOCK_EDIT)?;
+            if leaves.len() != outputs.len() {
+                return Err(refuse("explode leaf map count mismatch"));
+            }
+            let existing_ids = graph_ids(graph);
+            for (leaf, out) in leaves.iter().zip(outputs) {
+                if leaf.instance_path != out.instance_path
+                    || leaf.object_id != out.source_object
+                    || grouped(&candidate, &leaf.object_id)
+                {
+                    return Err(refuse(
+                        "explode source ownership/map mismatch or grouped leaf",
+                    ));
+                }
+                for id in &leaf.instance_path {
+                    let i = candidate
+                        .instances
+                        .iter()
+                        .find(|x| x.id == *id)
+                        .ok_or_else(|| refuse("occurrence missing"))?;
+                    check_layer(&candidate, &i.layer)?;
+                    if !matches!(
+                        i.mode,
+                        DocumentObjectModeV2::Normal | DocumentObjectModeV2::DefinitionMember
+                    ) || grouped(&candidate, id)
+                    {
+                        return Err(refuse("hidden, locked or grouped occurrence path"));
+                    }
+                }
+                let original = candidate
+                    .objects
+                    .iter()
+                    .find(|x| x.id == leaf.object_id)
+                    .ok_or_else(|| refuse("leaf missing"))?;
+                check_layer(&candidate, &original.layer)?;
+                if original.material_source == DocumentMaterialSourceV2::Parent {
+                    return Err(refuse(
+                        "inherited parent material cannot be implicitly flattened",
+                    ));
+                }
+                let DocumentGeometryV2::DefinitionEntity { entity } = &original.geometry else {
+                    return Err(refuse("leaf is not definition geometry"));
+                };
+                let e = explode_entity(entity, leaf, &out.entity_id)?;
+                let mut o = original.clone();
+                if existing_ids.contains(&out.object_id) {
+                    return Err(refuse("explode output document UUID must be fresh"));
+                }
+                o.id = out.object_id;
+                o.owner = DocumentOwnerV2::Model;
+                o.mode = DocumentObjectModeV2::Normal;
+                o.geometry = DocumentGeometryV2::SessionEntity {
+                    id: out.entity_id.clone(),
+                };
+                candidate.objects.push(o);
+                delta.added.push((out.entity_id, e));
+            }
+            candidate.instances.retain(|i| i.id != root);
+        }
+    }
+    ValidatedDocumentV2::build(candidate.clone())?;
+    *graph = candidate;
+    Ok(delta)
+}
+
+#[cfg(test)]
+#[path = "session_document_blocks_tests.rs"]
+mod tests;

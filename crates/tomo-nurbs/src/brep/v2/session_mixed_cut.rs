@@ -66,6 +66,8 @@ impl KernelSessionV2 {
             records,
             authored_evolution: Some(result.evolution),
             document: None,
+            document_before: None,
+            document_mutation: false,
         }))
     }
 
@@ -141,6 +143,8 @@ impl KernelSessionV2 {
             records,
             authored_evolution: Some(result.evolution),
             document: None,
+            document_before: None,
+            document_mutation: false,
         }))
     }
 }

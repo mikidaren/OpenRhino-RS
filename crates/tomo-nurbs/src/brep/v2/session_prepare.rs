@@ -1,0 +1,426 @@
+//! Checked transactional command preparation.
+use super::*;
+
+impl KernelSessionV2 {
+    pub(super) fn prepare(&self, command: KernelCommandV2) -> Result<Option<EntityEdit>> {
+        use KernelCommandV2::*;
+        match command {
+            ExtrudeProfileOptions{id,profile,direction,distance,both_sides}=>{
+                let body=super::super::extrude_options::extrude_direction(id,&profile,direction,distance,both_sides,GEOMETRY_TOLERANCE)?;
+                self.insert(KernelEntityV2::Body{body})
+            }
+            ExtrudeProfileToBoundary{id,profile,direction,target}=>{
+                let body=super::super::extrude_options::extrude_to_boundary(id,&profile,direction,self.body(&EntityIdV2::from(&target.body))?,&target.face,GEOMETRY_TOLERANCE)?;
+                self.insert(KernelEntityV2::Body{body})
+            }
+            Orient2Pt{body,source,target,normal}=>self.transform_body(body,|b|transform::orient_exact::orient_2pt_cardinal(b,source,target,normal,GEOMETRY_TOLERANCE)),
+            Orient3Pt{body,source,target}=>self.transform_body(body,|b|transform::orient_exact::orient_3pt_cardinal(b,source,target,GEOMETRY_TOLERANCE)),
+            Scale1dReference{body,local_pivot,axis,reference_length,target_length}=>self.transform_body(body,|b|transform::orient_exact::scale_1d_reference(b,local_pivot,axis.into(),reference_length,target_length,GEOMETRY_TOLERANCE)),
+            Scale2dReference{body,local_pivot,axes,reference_length,target_length}=>self.transform_body(body,|b|transform::orient_exact::scale_2d_reference(b,local_pivot,axes.map(Into::into),reference_length,target_length,GEOMETRY_TOLERANCE)),
+            Mirror3Pt{body,local_plane}=>self.transform_body(body,|b|transform::orient_exact::mirror_3pt_cardinal(b,local_plane,GEOMETRY_TOLERANCE)),
+            CurveEdit { edits } => self.prepare_curve_edits(edits),
+            cmd @ (Revolve { .. } | Sweep1 { .. } | Sweep2 { .. } | SectionSweep { .. }) => {
+                self.prepare_shape_command(cmd)
+            }
+            CutPlanarWallOpening { body, entry_face, exit_face, profile, new_outer_rim } => {
+                valid_id(&entry_face.0, "entry face")?;
+                valid_id(&exit_face.0, "exit face")?;
+                valid_id(&new_outer_rim.0, "opening rim")?;
+                self.edit_body(body, |b| {
+                    super::super::fillet::planar_wall_opening::cut_planar_wall_opening(
+                        b, &entry_face, &exit_face, &profile, new_outer_rim, GEOMETRY_TOLERANCE,
+                    )
+                })
+            }
+            SplitHeightfieldByPlane { roof, cutter, outputs } => {
+                self.prepare_closed_heightfield_cut(roof, cutter, outputs)
+            }
+            SplitMixedSurfaces { patch, plane, outputs } => {
+                self.prepare_mixed_cut(patch, plane, outputs)
+            }
+            cmd @ (Boolean { .. } | SplitSolid { .. } | CutOpening { .. }) => {
+                self.prepare_boolean_command(cmd)
+            }
+            ImportBrepBatch { archives } => self.prepare_body_batch(super::super::command::decode_brep_batch(archives, MAX_IMPORT_BATCH_BODIES)?).map(Some),
+            DocumentEdit { edit } => self.prepare_graph_mutation(edit),
+            Import3dmDocument { bytes } => {
+                if bytes.len() > super::super::command::MAX_NATIVE_DOCUMENT_BYTES {
+                    return Err(BrepV2Error::InvalidParameter {
+                        field: "native document bytes",
+                        reason: "native document exceeds 64 MiB".into(),
+                    }
+                    .into());
+                }
+                let (graph, entities) = crate::io_3dm_v2::prepare_native_3dm_document(&bytes)?;
+                self.prepare_document_edit(graph, entities).map(Some)
+            }
+            Box {
+                id,
+                placement,
+                width,
+                depth,
+                height,
+            } => self.body_insert(primitives::create_box(
+                id,
+                checked_placement(placement)?,
+                width,
+                depth,
+                height,
+            )?),
+            Cylinder {
+                id,
+                placement,
+                radius,
+                height,
+            } => self.body_insert(primitives::create_cylinder(
+                id,
+                checked_placement(placement)?,
+                radius,
+                height,
+            )?),
+            Sphere {
+                id,
+                placement,
+                radius,
+            } => self.body_insert(primitives::create_sphere(
+                id,
+                checked_placement(placement)?,
+                radius,
+            )?),
+            Cone {
+                id,
+                placement,
+                radius,
+                height,
+            } => self.body_insert(primitives::create_cone(
+                id,
+                checked_placement(placement)?,
+                radius,
+                height,
+            )?),
+            Line { id, start, end } => {
+                if distance(start, end)? <= GEOMETRY_TOLERANCE {
+                    return Err(BrepV2Error::InvalidParameter {
+                        field: "line",
+                        reason: "collapsed or sub-tolerance line".into(),
+                    }
+                    .into());
+                }
+                self.insert(KernelEntityV2::Curve {
+                    id,
+                    curve: Curve3D::Line { start, end },
+                })
+            }
+            Polyline { id, points, closed } => self.insert(KernelEntityV2::Curve {
+                id,
+                curve: super::super::session_curve_create::create_polyline(points, closed)?,
+            }),
+            Rectangle { id, placement, width, height } => self.insert(KernelEntityV2::Curve {
+                id,
+                curve: super::super::session_curve_create::create_rectangle(placement, width, height)?,
+            }),
+            Circle { id, placement, radius } => self.insert(KernelEntityV2::Curve {
+                id,
+                curve: super::super::session_curve_create::create_circle(placement, radius)?,
+            }),
+            Arc { id, placement, radius, angles } => self.insert(KernelEntityV2::Curve {
+                id,
+                curve: super::super::session_curve_create::create_arc(placement, radius, angles)?,
+            }),
+            NurbsCurve { id, degree, knots, controls, closed } => self.insert(KernelEntityV2::Curve {
+                id,
+                curve: super::super::session_curve_create::create_nurbs(degree, knots, controls, closed)?,
+            }),
+            ImportBrep { archive } => self.body_insert(migrate::decode_v2_json(&archive)?),
+            ImportStep { text } => self.body_insert(step_io::read_step(&text)?),
+            Remove { entity } => {
+                let before = self
+                    .entities
+                    .get(&entity)
+                    .cloned()
+                    .ok_or_else(|| KernelSessionErrorV2::MissingEntity(entity.clone()))?;
+                Ok(Some(EntityEdit::single(entity, Some(before), None, None)))
+            }
+            SetPlacement { entity, placement } => {
+                let body = self.body(&entity)?;
+                let placement = checked_placement(placement)?;
+                if body.placement == placement {
+                    return Ok(None);
+                }
+                let mut body = body.clone();
+                body.placement = placement;
+                let after = Some(std::sync::Arc::new(KernelEntityV2::Body { body }));
+                Ok(Some(EntityEdit::single(
+                    entity.clone(),
+                    self.entities.get(&entity).cloned(),
+                    after,
+                    None,
+                )))
+            }
+            Move {
+                body,
+                world_displacement,
+            } => self.transform_body(body, |b| {
+                transform::move_body(b, world_displacement, GEOMETRY_TOLERANCE)
+            }),
+            Rotate {
+                body,
+                world_pivot,
+                world_axis,
+                radians,
+            } => self.transform_body(body, |b| {
+                transform::rotate_body(b, world_pivot, world_axis, radians, GEOMETRY_TOLERANCE)
+            }),
+            Scale1d {
+                body,
+                local_pivot,
+                axis,
+                factor,
+            } => self.transform_body(body, |b| {
+                transform::scale_1d(b, local_pivot, axis.into(), factor, GEOMETRY_TOLERANCE)
+            }),
+            Scale2d {
+                body,
+                local_pivot,
+                axes,
+                factors,
+            } => self.transform_body(body, |b| {
+                transform::scale_2d(
+                    b,
+                    local_pivot,
+                    axes.map(Into::into),
+                    factors,
+                    GEOMETRY_TOLERANCE,
+                )
+            }),
+            Scale3d {
+                body,
+                local_pivot,
+                factors,
+            } => self.transform_body(body, |b| {
+                transform::scale_3d(b, local_pivot, factors, GEOMETRY_TOLERANCE)
+            }),
+            Mirror {
+                body,
+                local_axis,
+                local_plane_coordinate,
+            } => self.transform_body(body, |b| {
+                transform::mirror_body(
+                    b,
+                    local_axis.into(),
+                    local_plane_coordinate,
+                    GEOMETRY_TOLERANCE,
+                )
+            }),
+            Copy { body, new_body } => {
+                let id = EntityIdV2::from(&new_body);
+                valid_id(&id.0, "entity")?;
+                if self.allocated.contains(&id) {
+                    return Err(KernelSessionErrorV2::DuplicateEntity(id));
+                }
+                let result = transform::copy_body(
+                    self.body(&EntityIdV2::from(&body))?,
+                    new_body,
+                    GEOMETRY_TOLERANCE,
+                )?;
+                if EntityIdV2::from(&result.body.id) != id {
+                    return Err(BrepV2Error::InvalidParameter {
+                        field: "new_body",
+                        reason: "copy returned a different stable body ID".into(),
+                    }
+                    .into());
+                }
+                Ok(Some(EntityEdit::single(
+                    id,
+                    None,
+                    Some(std::sync::Arc::new(KernelEntityV2::Body { body: result.body })),
+                    Some(result.evolution),
+                )))
+            }
+            ArrayLinear{body,new_bodies,world_step}=>self.prepare_array_linear(body,new_bodies,world_step),
+            ArrayPolar{body,new_bodies,world_pivot,world_axis,quarter_turn_step}=>self.prepare_array_polar(body,new_bodies,world_pivot,world_axis,quarter_turn_step),
+            ArrayCrv{body,new_bodies,rail}=>self.prepare_array_crv(body,new_bodies,rail),
+            OffsetFace {
+                target,
+                signed_distance,
+            } => self.edit_body(target.body, |b| {
+                edit::offset_face(b, &target.face, signed_distance, GEOMETRY_TOLERANCE)
+            }),
+            PartitionFaceRect{target,min_uv,max_uv,new_face}=>{
+                valid_id(&new_face.0,"partition face")?;
+                self.edit_body(target.body,|b| super::super::fillet::planar_wall_opening::partition_rectangle(b,&target.face,min_uv,max_uv,new_face,GEOMETRY_TOLERANCE))
+            }
+            InsetFace{target,distance,new_face}=>{
+                valid_id(&new_face.0,"inset face")?;
+                self.edit_body(target.body,|b| super::super::fillet::planar_wall_opening::inset_rectangle(b,&target.face,distance,new_face,GEOMETRY_TOLERANCE))
+            }
+            PushPull {
+                target,
+                signed_distance,
+            } => self.edit_body(target.body, |b| {
+                edit::push_pull_face(b, &target.face, signed_distance, GEOMETRY_TOLERANCE)
+            }),
+            PushPullWithMode{target,signed_distance,mode}=>self.edit_body(target.body,|b|match mode{
+                super::super::command::KernelPushPullModeV2::Extrude=>edit::push_pull_partition_extrude(b,&target.face,signed_distance,GEOMETRY_TOLERANCE),
+                super::super::command::KernelPushPullModeV2::Extend=>edit::push_pull_extend(b,&target.face,signed_distance,GEOMETRY_TOLERANCE),
+            }),
+            MoveEdge {
+                target,
+                local_displacement,
+            } => self.edit_body(target.body, |b| {
+                edit::move_edge(b, &target.edge, local_displacement, GEOMETRY_TOLERANCE)
+            }),
+            Cap { target, new_face } => self.edit_body(target.body, |b| {
+                edit::cap(b, &target.edge, new_face, GEOMETRY_TOLERANCE)
+            }),
+            FilletEdge { target, radius, new_face } => {
+                valid_id(&new_face.0, "fillet face")?;
+                self.edit_body(target.body, |b| {
+                    super::super::fillet::edge_fillet::fillet_edge(
+                        b, &target.edge, radius, new_face, GEOMETRY_TOLERANCE,
+                    )
+                })
+            }
+            FilletEdgeChain { body, edges, radius, new_face } => {
+                valid_id(&new_face.0, "fillet chain face")?;
+                if !(2..=super::super::fillet::edge_chain::MAX_CHAIN_EDGES).contains(&edges.len()) {
+                    return Err(BrepV2Error::InvalidParameter {
+                        field: "edge chain",
+                        reason: format!("expected 2 to {} connected edges", super::super::fillet::edge_chain::MAX_CHAIN_EDGES),
+                    }.into());
+                }
+                let mut unique = BTreeSet::new();
+                for member in &edges {
+                    valid_id(&member.0, "edge chain")?;
+                    if !unique.insert(member) {
+                        return Err(BrepV2Error::InvalidParameter {
+                            field: "edge chain",
+                            reason: "duplicate selected topology ID".into(),
+                        }.into());
+                    }
+                }
+                self.edit_body(body, |b| super::super::fillet::edge_chain::fillet_edge_chain(
+                    b, &edges, radius, new_face, GEOMETRY_TOLERANCE,
+                ))
+            }
+            VariableFilletEdge { target, start_radius, end_radius, new_face } => {
+                valid_id(&new_face.0, "variable fillet face")?;
+                let law = super::super::fillet::variable_fillet::SectionRadiusLawV2 { start_radius, end_radius };
+                self.edit_body(target.body, |b| {
+                    super::super::fillet::variable_fillet::variable_section_fillet_edge(
+                        b, &target.edge, law, new_face, GEOMETRY_TOLERANCE,
+                    )
+                })
+            }
+            ChamferEdge { target, distance, new_face } => {
+                valid_id(&new_face.0, "chamfer face")?;
+                self.edit_body(target.body, |b| {
+                    super::super::fillet::edge_chamfer::chamfer_edge(
+                        b, &target.edge, distance, new_face, GEOMETRY_TOLERANCE,
+                    )
+                })
+            }
+            ChamferEdgeStar {body,members,corner_face} => {
+                for m in &members {valid_id(&m.edge.0,"chamfer star rail")?;valid_id(&m.new_face.0,"chamfer star face")?;}
+                if let Some(face)=corner_face {valid_id(&face.0,"chamfer miter face")?;self.edit_body(body,|b|super::super::fillet::edge_chamfer::chamfer_edge_star_miter(b,&members,face,GEOMETRY_TOLERANCE))}else{self.edit_body(body,|b|super::super::fillet::edge_chamfer::chamfer_edge_star(b,&members,GEOMETRY_TOLERANCE))}
+            }
+            ShellSolid { body, inward_thickness, boundary } => {
+                use super::super::command::ShellBoundaryV2;
+                match boundary {
+                    ShellBoundaryV2::Sealed { void_shell } => {
+                        valid_id(&void_shell.0, "void shell")?;
+                        self.edit_body(body, |b| super::super::fillet::shell_offset::shell_solid(
+                            b, void_shell, inward_thickness, GEOMETRY_TOLERANCE,
+                        ))
+                    }
+                    ShellBoundaryV2::Open { opening_faces } => {
+                        if opening_faces.is_empty() {
+                            return Err(BrepV2Error::InvalidParameter {
+                                field: "opening_faces",
+                                reason: "open shelling requires at least one face".into(),
+                            }.into());
+                        }
+                        self.edit_body(body, |b| super::super::fillet::shell_open_faces::shell_open_faces(
+                            b, &opening_faces, inward_thickness, GEOMETRY_TOLERANCE,
+                        ))
+                    }
+                }
+            }
+            ShellWithOpenings { body, opening_faces, inward_thickness } => {
+                if !(1..=64).contains(&opening_faces.len()) {
+                    return Err(BrepV2Error::InvalidParameter {
+                        field: "opening faces",
+                        reason: "expected 1 to 64 opening faces".into(),
+                    }.into());
+                }
+                let mut unique = BTreeSet::new();
+                for member in &opening_faces {
+                    valid_id(&member.0, "opening faces")?;
+                    if !unique.insert(member) {
+                        return Err(BrepV2Error::InvalidParameter {
+                            field: "opening faces",
+                            reason: "duplicate selected topology ID".into(),
+                        }.into());
+                    }
+                }
+                self.edit_body(body, |b| super::super::fillet::shell_openings::shell_openings(
+                    b, &opening_faces, inward_thickness, GEOMETRY_TOLERANCE,
+                ))
+            }
+            ShellBetween { body, void_shell, inward, outward } => {
+                valid_id(&void_shell.0, "void shell")?;
+                self.edit_body(body, |b| super::super::fillet::shell_offset::shell_solid_between(
+                    b, void_shell, inward, outward, GEOMETRY_TOLERANCE,
+                ))
+            }
+            ShellSupportOffsets { body, void_shell, supports } => {
+                valid_id(&void_shell.0, "void shell")?;
+                self.edit_body(body, |b| super::super::fillet::shell_offset::shell_solid_with_supports(
+                    b, void_shell, &supports, GEOMETRY_TOLERANCE,
+                ))
+            }
+            ShellSupportOffsetsWithOpenings { body, opening_faces, supports } => {
+                if !(1..=64).contains(&opening_faces.len()) {
+                    return Err(BrepV2Error::InvalidParameter {
+                        field: "opening faces",
+                        reason: "expected 1 to 64 opening faces".into(),
+                    }.into());
+                }
+                for id in &opening_faces {
+                    valid_id(&id.0, "opening face")?;
+                }
+                self.edit_body(body, |b| {
+                    super::super::fillet::shell_offset::shell_solid_with_supports_and_openings(
+                        b, &opening_faces, &supports, GEOMETRY_TOLERANCE,
+                    )
+                })
+            }
+            OffsetSolid { body, signed_distance } => self.edit_body(body, |b| {
+                super::super::fillet::shell_offset::offset_solid(b, signed_distance, GEOMETRY_TOLERANCE)
+            }),
+            SplitPlane {
+                body,
+                local_plane,
+                negative_body,
+                positive_body,
+                section_face,
+            } => self.prepare_split(
+                body,
+                local_plane.into(),
+                negative_body,
+                positive_body,
+                section_face,
+            ),
+            Undo {}
+            | Redo {}
+            | Preview { .. }
+            | CommitPreview { .. }
+            | CancelPreview { .. }
+            | ExportStep { .. }
+            | MassProperties { .. }
+            | PlanarQuery { .. }
+            | Distance { .. } => Err(KernelSessionErrorV2::NotPreviewable),
+        }
+    }
+
+}
