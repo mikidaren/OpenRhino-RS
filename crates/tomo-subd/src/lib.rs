@@ -12,6 +12,8 @@
 
 pub mod catmull_clark;
 pub mod mesh;
+pub mod regular_limit;
+pub use regular_limit::{regular_limit_patch, RegularLimitPatch};
 pub mod ops;
 pub mod ops_v9;
 pub mod ops_v9_extra;

@@ -708,3 +708,323 @@ impl AxialProfile<'_> {
         })
     }
 }
+/// One original rail and its independently authored setback/face identity.
+#[derive(Debug, Clone, PartialEq, serde::Serialize, serde::Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct ChamferStarMemberV2 {
+    pub edge: EdgeId,
+    pub setback: f64,
+    pub new_face: FaceId,
+}
+/// Chamfer three original rails of a convex trihedral corner using original
+/// owned supports, as a single atomic staged planar intersection. No new
+/// rail is mistaken for a source selection. Equal contacts are exact only.
+pub fn chamfer_edge_star(
+    body: &BrepBodyV2,
+    members: &[ChamferStarMemberV2],
+    t: f64,
+) -> ResultV2<EditedBody> {
+    const OP: &str = "chamfer_edge_star";
+    if members.len() != 3 || !t.is_finite() || t <= 0. {
+        return Err(unsupported(
+            OP,
+            "requires three owned rails and positive tolerance",
+        ));
+    }
+    edit::certify_convex_owned_sources(body, t)?;
+    let mut sorted = members.to_vec();
+    sorted.sort_by(|a, b| a.edge.cmp(&b.edge));
+    let ids: BTreeSet<_> = sorted.iter().map(|m| m.edge.clone()).collect();
+    let fresh: BTreeSet<_> = sorted.iter().map(|m| m.new_face.clone()).collect();
+    if ids.len() != 3
+        || fresh.len() != 3
+        || fresh
+            .iter()
+            .any(|id| id.0.trim().is_empty() || body.faces.iter().any(|f| &f.id == id))
+    {
+        return Err(unsupported(
+            OP,
+            "distinct original rails and fresh face IDs required",
+        ));
+    }
+    let rails = sorted
+        .iter()
+        .map(|m| {
+            body.edges
+                .iter()
+                .find(|e| e.id == m.edge)
+                .ok_or_else(|| BrepV2Error::MissingReference(TopologyId::Edge(m.edge.clone())))
+        })
+        .collect::<ResultV2<Vec<_>>>()?;
+    let common: Vec<_> = [&rails[0].start, &rails[0].end]
+        .into_iter()
+        .filter(|id| rails[1..].iter().all(|e| &e.start == *id || &e.end == *id))
+        .collect();
+    let [corner] = common.as_slice() else {
+        return Err(unsupported(
+            OP,
+            "selected rails do not share unique original corner",
+        ));
+    };
+    let incident: BTreeSet<_> = body
+        .edges
+        .iter()
+        .filter(|e| &e.start == *corner || &e.end == *corner)
+        .map(|e| e.id.clone())
+        .collect();
+    if incident != ids {
+        return Err(unsupported(
+            OP,
+            "selected rails must be complete trihedral star",
+        ));
+    }
+    let source_ends: BTreeSet<_> = rails
+        .iter()
+        .flat_map(|e| [e.start.clone(), e.end.clone()])
+        .collect();
+    let mut planes = vec![];
+    let mut owners_all = BTreeSet::new();
+    let cardinal = |v: Vec3| {
+        [
+            Vec3::unit_x(),
+            Vec3::unit_y(),
+            Vec3::unit_z(),
+            -Vec3::unit_x(),
+            -Vec3::unit_y(),
+            -Vec3::unit_z(),
+        ]
+        .contains(&v)
+    };
+    for (m, e) in sorted.iter().zip(rails) {
+        if !m.setback.is_finite() || m.setback <= t {
+            return Err(unsupported(OP, "positive finite setback required"));
+        }
+        let Curve3D::Line { start, end } = e.curve else {
+            return Err(unsupported(OP, "only straight rails"));
+        };
+        let axis = unit(end - start, OP)?;
+        if !cardinal(axis) {
+            return Err(unsupported(OP, "orthogonal rails required"));
+        }
+        let uses: BTreeSet<_> = body
+            .coedges
+            .iter()
+            .filter(|c| c.edge == e.id)
+            .map(|c| &c.id)
+            .collect();
+        let loops: BTreeSet<_> = body
+            .loops
+            .iter()
+            .filter(|l| l.coedges.iter().any(|id| uses.contains(id)))
+            .map(|l| &l.id)
+            .collect();
+        let mut owners: Vec<_> = body
+            .faces
+            .iter()
+            .filter(|f| f.outer_loop.iter().any(|id| loops.contains(id)))
+            .collect();
+        owners.sort_by(|f, g| f.id.cmp(&g.id));
+        let [f, g] = owners.as_slice() else {
+            return Err(unsupported(OP, "two planar owners required"));
+        };
+        owners_all.insert(f.id.clone());
+        owners_all.insert(g.id.clone());
+        let outward = |f: &Face| -> ResultV2<Vec3> {
+            let Surface3D::Plane { frame } = f.surface else {
+                return Err(unsupported(OP, "analytic planar support required"));
+            };
+            let n = if f.orientation == Orientation::Forward {
+                frame.normal
+            } else {
+                -frame.normal
+            };
+            if !cardinal(n) {
+                return Err(unsupported(OP, "orthogonal incident supports required"));
+            }
+            Ok(n)
+        };
+        let n1 = outward(f)?;
+        let n2 = outward(g)?;
+        if n1.dot(n2) != 0. || n1.dot(axis) != 0. || n2.dot(axis) != 0. {
+            return Err(unsupported(OP, "non-orthogonal star"));
+        }
+        let d = super::super::projection::Dyadic::from_f64;
+        let exact_delta = |p: f64, n: f64| d(p)?.sub(d(m.setback)?.mul(d(n)?)?)?.to_f64();
+        let origin = Vec3::new(
+            exact_delta(start.x, n2.x)?,
+            exact_delta(start.y, n2.y)?,
+            exact_delta(start.z, n2.z)?,
+        );
+        let n = unit(n1 + n2, OP)?;
+        let cut = Plane {
+            origin,
+            x_axis: axis,
+            y_axis: unit(n.cross(axis), OP)?,
+            normal: n,
+        };
+        planes.push((m.new_face.clone(), cut));
+    }
+    if owners_all.len() != 3 {
+        return Err(unsupported(
+            OP,
+            "source rails are not the three pairwise support intersections",
+        ));
+    }
+    let mut out = body.clone();
+    let mut retired = BTreeSet::new();
+    for (face, plane) in planes {
+        let mut next =
+            edit::clip_convex_owned_plane_allow_exact_contact(&out, plane, face.clone(), t)?;
+        stable_bevel_chart(&mut next, &face, plane, t)?;
+        retrim_new_endpoints(&out, &mut next, &face, t)?;
+        let prior = topology_ids(&out);
+        let present = topology_ids(&next);
+        if !present.is_disjoint(&retired) {
+            return Err(unsupported(OP, "retired topology identity cannot reappear"));
+        }
+        retired.extend(prior.difference(&present).cloned());
+        out = next;
+    }
+    if ids.iter().any(|id| out.edges.iter().any(|e| &e.id == id))
+        || fresh
+            .iter()
+            .any(|id| !out.faces.iter().any(|f| &f.id == id))
+        || body
+            .faces
+            .iter()
+            .any(|f| !out.faces.iter().any(|g| g.id == f.id))
+        || body.vertices.iter().any(|v| {
+            !source_ends.contains(&v.id)
+                && !out
+                    .vertices
+                    .iter()
+                    .any(|w| w.id == v.id && w.position == v.position)
+        })
+    {
+        return Err(unsupported(
+            OP,
+            "star cuts would remove unrelated source supports or vertices",
+        ));
+    }
+    validate::validate(&out, t)?;
+    let evolution = lineage(body, &out);
+    Ok(EditedBody {
+        body: out,
+        evolution,
+    })
+}
+/// Add a true triangular miter face at the common corner of equal-setback
+/// three-rail chamfers. The cap is an additional exact halfspace intersection.
+pub fn chamfer_edge_star_miter(
+    body: &BrepBodyV2,
+    members: &[ChamferStarMemberV2],
+    corner_face: FaceId,
+    t: f64,
+) -> ResultV2<EditedBody> {
+    const OP: &str = "chamfer_edge_star_miter";
+    let Some(first) = members.first() else {
+        return Err(unsupported(OP, "missing rails"));
+    };
+    let d = first.setback;
+    if members.len() != 3
+        || members.iter().any(|m| {
+            m.setback != d
+                || m.new_face == corner_face
+                || corner_face.0.starts_with(&format!("{}/", m.new_face.0))
+                || m.new_face.0.starts_with(&format!("{}/", corner_face.0))
+        })
+        || body.faces.iter().any(|f| f.id == corner_face)
+        || corner_face.0.trim().is_empty()
+    {
+        return Err(unsupported(
+            OP,
+            "equal setbacks and fresh miter identity required",
+        ));
+    }
+    let mut r = chamfer_edge_star(body, members, t)?;
+    let mut rails = members
+        .iter()
+        .map(|m| {
+            body.edges
+                .iter()
+                .find(|e| e.id == m.edge)
+                .ok_or_else(|| unsupported(OP, "missing source rail"))
+        })
+        .collect::<ResultV2<Vec<_>>>()?;
+    rails.sort_by(|a, b| a.id.cmp(&b.id));
+    let c = [&rails[0].start, &rails[0].end]
+        .into_iter()
+        .find(|id| rails.iter().all(|e| &e.start == *id || &e.end == *id))
+        .ok_or_else(|| unsupported(OP, "missing original corner"))?;
+    let source = body
+        .vertices
+        .iter()
+        .find(|v| &v.id == c)
+        .ok_or_else(|| unsupported(OP, "missing original corner vertex"))?
+        .position;
+    let mut dirs = vec![];
+    for e in rails {
+        let Curve3D::Line { start, end } = e.curve else {
+            return Err(unsupported(OP, "nonlinear source rail"));
+        };
+        dirs.push(unit(
+            if &e.start == c {
+                end - start
+            } else {
+                start - end
+            },
+            OP,
+        )?);
+    }
+    let a = dirs[0] + dirs[1];
+    let q = super::super::projection::Dyadic::from_f64;
+    let at = |p: f64, v: f64| q(p)?.add(q(v)?.mul(q(d)?)?)?.to_f64();
+    let origin = Vec3::new(at(source.x, a.x)?, at(source.y, a.y)?, at(source.z, a.z)?);
+    let normal = unit(-(dirs[0] + dirs[1] + dirs[2]), OP)?;
+    let x_axis = unit(dirs[0] - dirs[1], OP)?;
+    let cut = Plane {
+        origin,
+        x_axis,
+        y_axis: unit(normal.cross(x_axis), OP)?,
+        normal,
+    };
+    let old = r.body;
+    let mut next =
+        edit::clip_convex_owned_plane_allow_exact_contact(&old, cut, corner_face.clone(), t)?;
+    stable_bevel_chart(&mut next, &corner_face, cut, t)?;
+    retrim_new_endpoints(&old, &mut next, &corner_face, t)?;
+    let f = next
+        .faces
+        .iter()
+        .find(|f| f.id == corner_face)
+        .ok_or_else(|| unsupported(OP, "missing miter face"))?;
+    let l = next
+        .loops
+        .iter()
+        .find(|l| Some(&l.id) == f.outer_loop.as_ref())
+        .ok_or_else(|| unsupported(OP, "missing miter loop"))?;
+    if l.coedges.len() != 3
+        || next.faces.len() != old.faces.len() + 1
+        || old
+            .faces
+            .iter()
+            .any(|f| !next.faces.iter().any(|g| g.id == f.id))
+    {
+        return Err(unsupported(
+            OP,
+            "miter does not produce one genuine triangular face",
+        ));
+    }
+    let prior = topology_ids(body);
+    let before = topology_ids(&old);
+    let after = topology_ids(&next);
+    if prior.difference(&before).any(|id| after.contains(id)) {
+        return Err(unsupported(
+            OP,
+            "retired original identity must not reappear",
+        ));
+    }
+    r.evolution = lineage(body, &next);
+    r.body = next;
+    Ok(r)
+}

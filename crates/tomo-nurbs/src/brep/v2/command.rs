@@ -454,6 +454,8 @@ pub enum KernelCommandV2 {
         distance: f64,
         new_face: FaceId,
     },
+    /// Atomic three-rail chamfer based on original selected supports.
+    ChamferEdgeStar {body:BodyId,members:Vec<super::fillet::edge_chamfer::ChamferStarMemberV2>,#[serde(default)] corner_face:Option<FaceId>},
     /// Inward shell thickness in metres. The face list, when supplied, names
     /// openings on this body, not faces of a second cutter solid.
     ShellSolid {
@@ -480,7 +482,7 @@ pub enum KernelCommandV2 {
         void_shell: super::ShellId,
         supports: Vec<super::fillet::shell_offset::ShellSupportDistancesV2>,
     },
-    /// Per-face inner/outer offsets with disjoint stationary opening supports.
+    /// Per-face inner/outer offsets with certified stationary opening supports.
     ShellSupportOffsetsWithOpenings {
         body: BodyId,
         opening_faces: Vec<FaceId>,
@@ -628,7 +630,7 @@ impl KernelCommandV2 {
             | Copy { .. } | OffsetFace { .. } | PushPull { .. } | MoveEdge { .. }
             | Cap { .. } | Boolean { .. } | SplitSolid { .. } | CutOpening { .. } | CutPlanarWallOpening { .. }
             | SplitMixedSurfaces { .. } | SplitHeightfieldByPlane { .. }
-            | FilletEdge { .. } | FilletEdgeChain { .. } | VariableFilletEdge { .. } | ChamferEdge { .. }
+            | FilletEdge { .. } | FilletEdgeChain { .. } | VariableFilletEdge { .. } | ChamferEdge { .. } | ChamferEdgeStar { .. }
             | ShellSolid { .. } | ShellWithOpenings { .. } | ShellBetween { .. }
             | ShellSupportOffsets { .. } | ShellSupportOffsetsWithOpenings { .. } | OffsetSolid { .. }
             | SplitPlane { .. } | Undo {} | Redo {} => true,

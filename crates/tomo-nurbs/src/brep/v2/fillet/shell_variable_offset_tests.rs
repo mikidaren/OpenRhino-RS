@@ -411,8 +411,7 @@ fn wave_b_uniform_adjacent_apertures_keep_public_body_and_lineage() {
     original.import_bodies_atomic_at(0, vec![base]).unwrap();
     let checkpoint = original.export_checkpoint_json().unwrap();
     let recovered =
-        KernelSessionV2::import_checkpoint_json("uniform-adjacent-recovered", &checkpoint)
-            .unwrap();
+        KernelSessionV2::import_checkpoint_json("uniform-adjacent-recovered", &checkpoint).unwrap();
     let source = recovered.body(&id).unwrap();
     let openings = [
         selected_support(source, Vec3::unit_z()),
@@ -455,10 +454,16 @@ fn wave_b_variable_open_supports_refuse_contact_shift_and_near_collapse() {
         selected_support(&base, Vec3::unit_y()),
     ];
     let rows = offset_open_supports(&base, &adjacent);
-    assert!(matches!(
-        shell_solid_with_supports_and_openings(&base, &adjacent, &rows, TOL),
-        Err(BrepV2Error::UnsupportedGeometry { .. })
-    ));
+    let triple = shell_solid_with_supports_and_openings(&base, &adjacent, &rows, TOL).unwrap();
+    validate::validate(&triple.body, TOL).unwrap();
+    assert_eq!(
+        (
+            triple.body.vertices.len(),
+            triple.body.edges.len(),
+            triple.body.faces.len()
+        ),
+        (14, 21, 9)
+    );
     let mut rows = offset_open_supports(&base, &openings);
     rows.iter_mut()
         .find(|x| x.face == openings[0])
@@ -708,7 +713,10 @@ fn wave_b_asymmetric_adjacent_rejects_local_rail_collapse_despite_large_material
     let inner_section = 5.875 * 1.75;
     let admissible_gap = 0.125;
     let safe = shell_solid_with_supports_and_openings(
-        source, &openings, &supports(admissible_gap), tolerance,
+        source,
+        &openings,
+        &supports(admissible_gap),
+        tolerance,
     )
     .unwrap();
     close(

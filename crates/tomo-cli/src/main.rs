@@ -120,6 +120,7 @@ fn help_text() -> &'static str {
        tomo3d kernel apply --commands <file> [--checkpoint-in <file>] --checkpoint-out <new-file>\n\
        tomo3d kernel bake-levels <plan.json> --checkpoint-out <new.json> [--checkpoint-in <old.json>]\n\
        tomo3d kernel step <input> --out <new.step> [--schema ap214|ap242] [--body-id ID]\n\
+       tomo3d kernel tonurbs <cage.json> --face-index N|--face-indices N,N --body-id ID --checkpoint-out NEW.json\n\
        tomo3d ifc import <source.ifc> --out <new-bundle.json>\n\
        tomo3d ifc checkpoint <bundle.json> --out <new-checkpoint.json>\n\
        tomo3d ifc re-export <bundle.json> --out <new.ifc>\n\
@@ -187,6 +188,7 @@ pub(crate) fn run(args: &[String]) -> CliResult<Value> {
         "kernel" if matches!(rest.first().map(String::as_str), Some("skp-import")) => {
             exact_cli::run_skp_import(&rest[1..])
         }
+        "kernel" if matches!(rest.first().map(String::as_str), Some("tonurbs")) => exact_cli::run_tonurbs(&rest[1..]),
         "kernel" if matches!(rest.first().map(String::as_str), Some("bake-levels")) => {
             level_bake::run(&rest[1..])
         }

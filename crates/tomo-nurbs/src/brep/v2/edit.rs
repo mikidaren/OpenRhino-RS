@@ -1044,6 +1044,7 @@ fn retain_face_uses(
     face: &Face,
     kept: &BTreeSet<VertexId>,
     crossings: &BTreeMap<EdgeId, Vertex>,
+    on: Option<&BTreeSet<VertexId>>,
 ) -> Vec<ClipUse> {
     let lid = face.outer_loop.as_ref().unwrap();
     body.loops[g.loops[lid]]
@@ -1056,8 +1057,18 @@ fn retain_face_uses(
             let (a, z) = directed_edge(e, c.orientation);
             let (start, end) = match (kept.contains(a), kept.contains(z)) {
                 (true, true) => (a, z),
-                (true, false) => (a, &crossings[&e.id].id),
-                (false, true) => (&crossings[&e.id].id, z),
+                (true, false) => {
+                    if on.is_some_and(|on| on.contains(a)) {
+                        return None;
+                    }
+                    (a, &crossings[&e.id].id)
+                }
+                (false, true) => {
+                    if on.is_some_and(|on| on.contains(z)) {
+                        return None;
+                    }
+                    (&crossings[&e.id].id, z)
+                }
                 (false, false) => return None,
             };
             Some(ClipUse {
@@ -1244,6 +1255,7 @@ fn clip_half(
     crossings: &BTreeMap<EdgeId, Vertex>,
     section: &FaceId,
     t: f64,
+    on: Option<&BTreeSet<VertexId>>,
 ) -> R<BrepBodyV2> {
     let vs: BTreeMap<_, _> = source
         .vertices
@@ -1281,7 +1293,19 @@ fn clip_half(
     for (id, &fi) in &g.faces {
         let old = &source.faces[fi];
         let frame = frame(old, SPLIT)?;
-        let mut ring = retain_face_uses(source, g, old, kept, crossings);
+        if let Some(on) = on {
+            let lid = old.outer_loop.as_ref().unwrap();
+            if !source.loops[g.loops[lid]].coedges.iter().any(|id| {
+                let c = &source.coedges[g.coedges[id]];
+                let e = &source.edges[g.edges[&c.edge]];
+                [&e.start, &e.end]
+                    .into_iter()
+                    .any(|v| kept.contains(v) && !on.contains(v))
+            }) {
+                continue;
+            }
+        }
+        let mut ring = retain_face_uses(source, g, old, kept, crossings, on);
         if ring.is_empty() {
             continue;
         }
@@ -1359,6 +1383,22 @@ fn clip_half(
         out.faces.push(face);
     }
     out.edges = edges.into_values().collect();
+    if let Some(on) = on {
+        let used: BTreeSet<_> = out
+            .edges
+            .iter()
+            .flat_map(|e| [e.start.clone(), e.end.clone()])
+            .collect();
+        out.vertices.retain(|v| used.contains(&v.id));
+        for e in &out.edges {
+            if uses.get(&e.id).is_some_and(|u| u.len() == 1)
+                && on.contains(&e.start)
+                && on.contains(&e.end)
+            {
+                section_edges.insert(e.id.clone());
+            }
+        }
+    }
     for (id, rows) in uses {
         match rows.as_slice() {
             [a, b]
@@ -1538,6 +1578,7 @@ pub fn split_plane(
         &crossings,
         &section_face,
         tolerance,
+        None,
     )?;
     let positive = clip_half(
         body,
@@ -1547,6 +1588,7 @@ pub fn split_plane(
         &crossings,
         &section_face,
         tolerance,
+        None,
     )?;
     let evolution = split_lineage(body, &negative, &positive);
     Ok(SplitBody {
@@ -1554,6 +1596,150 @@ pub fn split_plane(
         positive,
         evolution,
     })
+}
+
+/// Source-side exact plane/line incidence for convex staged clipping.
+pub(super) fn certify_convex_owned_sources(b: &BrepBodyV2, t: f64) -> R<()> {
+    let g = Graph::build(b, t)?;
+    convex_shell(b, &g, t)?;
+    if b.vertices.iter().any(|v| !bounded_dyadic(v.position)) {
+        return Err(unstable(SPLIT, "source exceeds exact determinant range"));
+    }
+    for f in &b.faces {
+        let fr = frame(f, SPLIT)?;
+        if ![fr.origin, fr.normal, fr.x_axis, fr.y_axis]
+            .into_iter()
+            .all(bounded_dyadic)
+        {
+            return Err(unstable(
+                SPLIT,
+                "source chart exceeds exact determinant range",
+            ));
+        }
+        // Prove chart orthogonality over dyadic inputs without requiring the
+        // squared length of a legitimate irrational-normal chart to fit f64.
+        use super::projection::Dyadic as D;
+        let d = |v: Vec3| -> R<[D; 3]> {
+            Ok([D::from_f64(v.x)?, D::from_f64(v.y)?, D::from_f64(v.z)?])
+        };
+        let [x, y, n] = [d(fr.x_axis)?, d(fr.y_axis)?, d(fr.normal)?];
+        let dot = |a: [D; 3], b: [D; 3]| -> R<D> {
+            a[0].mul(b[0])?.add(a[1].mul(b[1])?)?.add(a[2].mul(b[2])?)
+        };
+        let cross = [
+            x[1].mul(y[2])?.sub(x[2].mul(y[1])?)?,
+            x[2].mul(y[0])?.sub(x[0].mul(y[2])?)?,
+            x[0].mul(y[1])?.sub(x[1].mul(y[0])?)?,
+        ];
+        if dot(x, y)?.significand != 0
+            || dot(x, n)?.significand != 0
+            || dot(y, n)?.significand != 0
+            || dot(cross, n)?.significand <= 0
+        {
+            return Err(unstable(
+                SPLIT,
+                "source face chart lacks exact orthogonal supports",
+            ));
+        }
+        for v in &b.vertices {
+            if g.vertex_faces[&v.id].contains(&f.id) && !exact_plane_member(v.position, fr) {
+                return Err(unstable(
+                    SPLIT,
+                    "source vertex has no exact owned support incidence",
+                ));
+            }
+        }
+    }
+    Ok(())
+}
+/// Keep the negative half of a strict convex planar body, admitting existing
+/// exact on-plane vertices/edges. Unlike split_plane this is a one-sided
+/// operation; exact point/line contacts are not returned as a second body.
+pub(super) fn clip_convex_owned_plane_allow_exact_contact(
+    body: &BrepBodyV2,
+    cut: Plane,
+    section: FaceId,
+    t: f64,
+) -> R<BrepBodyV2> {
+    let g = Graph::build(body, t)?;
+    if section.0.trim().is_empty()
+        || g.faces.contains_key(&section)
+        || g.loops
+            .contains_key(&LoopId(format!("{}/cap-loop", section.0)))
+    {
+        return Err(parameter(
+            "section_face",
+            "fresh nonempty section identity required",
+        ));
+    }
+    RigidPlacement::try_from(cut)?;
+    if !bounded_dyadic(cut.origin)
+        || !bounded_dyadic(cut.normal)
+        || body.vertices.iter().any(|v| !bounded_dyadic(v.position))
+    {
+        return Err(unstable(SPLIT, "cut outside exact determinant range"));
+    }
+    convex_shell(body, &g, t)?;
+    let mut on = BTreeSet::new();
+    let mut negative = BTreeSet::new();
+    let mut positive = BTreeSet::new();
+    let mut distances = BTreeMap::new();
+    for v in &body.vertices {
+        if exact_plane_member(v.position, cut) {
+            on.insert(v.id.clone());
+            distances.insert(v.id.clone(), 0.);
+        } else {
+            let d = split_signed(v.position, cut, t)?;
+            if d < 0. {
+                negative.insert(v.id.clone());
+            } else {
+                positive.insert(v.id.clone());
+            }
+            distances.insert(v.id.clone(), d);
+        }
+    }
+    if negative.is_empty() || positive.is_empty() {
+        return Err(unsupported(SPLIT, "no strict material separation"));
+    }
+    let mut kept = negative;
+    kept.extend(on.iter().cloned());
+    let mut crossings = BTreeMap::new();
+    for e in &body.edges {
+        let a = distances[&e.start];
+        let z = distances[&e.end];
+        if a == 0. || z == 0. || a.signum() == z.signum() {
+            continue;
+        }
+        let id = VertexId(format!("{}/section-vertex/{}", section.0, e.id.0));
+        if g.vertices.contains_key(&id) {
+            return Err(BrepV2Error::DuplicateId(TopologyId::Vertex(id)));
+        }
+        let p = crossing_point(
+            body.vertices[g.vertices[&e.start]].position,
+            body.vertices[g.vertices[&e.end]].position,
+            a,
+            z,
+            cut,
+        )?;
+        on.insert(id.clone());
+        crossings.insert(e.id.clone(), Vertex { id, position: p });
+    }
+    for i in 0..body.edges.len() + crossings.len() {
+        let id = CoedgeId(format!("{}/cap-use/{i}", section.0));
+        if g.coedges.contains_key(&id) {
+            return Err(BrepV2Error::DuplicateId(TopologyId::Coedge(id)));
+        }
+    }
+    clip_half(
+        body,
+        &g,
+        body.id.clone(),
+        &kept,
+        &crossings,
+        &section,
+        t,
+        Some(&on),
+    )
 }
 
 #[cfg(test)]

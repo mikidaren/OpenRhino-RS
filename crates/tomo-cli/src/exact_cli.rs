@@ -521,3 +521,8 @@ pub(crate) use section_cli::{mcp_descriptor as section_descriptor, mcp_section};
 pub(crate) fn run_section(args: &[String]) -> CliResult<Value> {
     section_cli::run(args)
 }
+#[path = "tonurbs_cli.rs"]
+mod tonurbs_cli;
+pub(crate) fn run_tonurbs(args: &[String]) -> CliResult<Value> {
+    tonurbs_cli::run(args)
+}

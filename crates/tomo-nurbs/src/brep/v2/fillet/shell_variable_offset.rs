@@ -167,8 +167,8 @@ pub fn shell_solid_with_supports(
 /// Hollow a certified convex planar body through planar faces while independently moving each retained inward/outward support.
 /// A selected face has (0, 0) authored distances: its aperture stays on the
 /// original shared plane and one annular rim replaces its filled cap.
-/// Adjacent apertures may share one rail at a trihedral vertex; three
-/// stationary aperture faces meeting at a vertex are not supported.
+/// Adjacent apertures share rails. A fully stationary trihedral corner
+/// may be removed only when both hulls have exactly coincident source vertices.
 pub fn shell_solid_with_supports_and_openings(
     body: &BrepBodyV2,
     opening_faces: &[FaceId],
@@ -196,7 +196,9 @@ pub fn shell_solid_with_supports_and_openings(
             .copied()
             .ok_or_else(|| parameter("supports", "missing source face"))
     })?;
-    crate::brep::v2::fillet::shell_openings::sew_prepared_openings(&outer, inner, &openings, tolerance)
+    crate::brep::v2::fillet::shell_openings::sew_prepared_openings(
+        &outer, inner, &openings, tolerance,
+    )
 }
 
 fn support_map<'a>(

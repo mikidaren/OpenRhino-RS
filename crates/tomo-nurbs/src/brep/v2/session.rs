@@ -975,6 +975,10 @@ impl KernelSessionV2 {
                     )
                 })
             }
+            ChamferEdgeStar {body,members,corner_face} => {
+                for m in &members {valid_id(&m.edge.0,"chamfer star rail")?;valid_id(&m.new_face.0,"chamfer star face")?;}
+                if let Some(face)=corner_face {valid_id(&face.0,"chamfer miter face")?;self.edit_body(body,|b|super::fillet::edge_chamfer::chamfer_edge_star_miter(b,&members,face,GEOMETRY_TOLERANCE))}else{self.edit_body(body,|b|super::fillet::edge_chamfer::chamfer_edge_star(b,&members,GEOMETRY_TOLERANCE))}
+            }
             ShellSolid { body, inward_thickness, boundary } => {
                 use super::command::ShellBoundaryV2;
                 match boundary {
