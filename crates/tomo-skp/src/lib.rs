@@ -1337,4 +1337,4 @@ mod exact_import;
 pub use exact_import::*;
 
 mod exact_export;
-pub use exact_export::{export_skp_exact_body, prepare_skp_exact_vff_batch};
+pub use exact_export::{export_skp_exact_body, prepare_skp_exact_vff_batch, prepare_skp_exact_vff_batch_with_profile, inspect_skp_exact_vff};

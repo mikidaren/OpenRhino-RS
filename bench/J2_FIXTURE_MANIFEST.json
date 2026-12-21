@@ -1,0 +1,49 @@
+{
+  "scope": "Independent public synthetic authoring, fixed source bytes from author-5; newer author.py can generate a broader corpus separately.",
+  "tools": {
+    "rhino3dm": "9.2.0",
+    "ezdxf": "1.4.5"
+  },
+  "files": [
+    {
+      "path": "crates/tomo-cad/tests/fixtures/j2/dxf-m-dirty.dxf",
+      "bytes": 16984,
+      "sha256": "1e42c66f0cee1191926b4b98f681b6866edb27e900e8c3dee0d3703d041ffb48"
+    },
+    {
+      "path": "crates/tomo-cad/tests/fixtures/j2/dxf-m-geometry.dxf",
+      "bytes": 16758,
+      "sha256": "0c6de9024425f2a0f4592e6103b0895b6f989fca44baca828a5501280794df96"
+    },
+    {
+      "path": "crates/tomo-cad/tests/fixtures/j2/dxf-mm-dirty.dxf",
+      "bytes": 17057,
+      "sha256": "923a3917e78c7e0057221569d24de92b675965d592a44d19677b572bb851745e"
+    },
+    {
+      "path": "crates/tomo-cad/tests/fixtures/j2/dxf-mm-geometry.dxf",
+      "bytes": 16815,
+      "sha256": "9e12c50447e309ba5f5ead8c98fb117ece06acc2178fe08866eec13ed2260c17"
+    },
+    {
+      "path": "crates/tomo-nurbs/src/io_3dm_v2/j2_fixtures/rhino-m-v7-dirty.3dm",
+      "bytes": 23613,
+      "sha256": "a33a3e80363a0e3b4d4647f36d35fe92638403bedaa8ee4c987794c4840b35f5"
+    },
+    {
+      "path": "crates/tomo-nurbs/src/io_3dm_v2/j2_fixtures/rhino-m-v8-dirty.3dm",
+      "bytes": 23613,
+      "sha256": "74911aeffb03822a09f0fdf250d06dec836e154390c38f457122d6ad025894ff"
+    },
+    {
+      "path": "crates/tomo-nurbs/src/io_3dm_v2/j2_fixtures/rhino-mm-v7-dirty.3dm",
+      "bytes": 23615,
+      "sha256": "1a16a2b0636be1c25af31a9b412e919292de1ed72db2848bf431080aa119e21f"
+    },
+    {
+      "path": "crates/tomo-nurbs/src/io_3dm_v2/j2_fixtures/rhino-mm-v8-dirty.3dm",
+      "bytes": 23615,
+      "sha256": "1117687561ec5ddfe1b3b128eb15226542852e9f6a87b5eacd757048b39a290d"
+    }
+  ]
+}

@@ -1311,3 +1311,6 @@ mod tests {
         assert_eq!(doc.curves[0].ordinal, 2);
     }
 }
+
+#[path = "exact_dxf_profile.rs"]
+pub mod exact_dxf_profile;

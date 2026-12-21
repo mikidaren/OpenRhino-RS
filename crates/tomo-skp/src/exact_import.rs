@@ -1,5 +1,5 @@
 //! Source-level SketchUp import. Display triangulation is never evidence of a solid.
-use super::{METRES_PER_INCH, SkpError, SkpImportOptions, is_skp_bytes, resolved_version};
+use super::{is_skp_bytes, resolved_version, SkpError, SkpImportOptions, METRES_PER_INCH};
 use openskp::model::{Definition, SkpModel};
 use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, BTreeSet};
@@ -482,8 +482,8 @@ pub fn import_skp_exact_model(
 
 use tomo_geom::{Plane, Vec3};
 use tomo_nurbs::brep::v2::{
-    BodyId, BrepBodyV2, EdgeId, FaceId, RigidPlacement, VertexId, primitives::create_box,
-    validate::validate,
+    primitives::create_box, validate::validate, BodyId, BrepBodyV2, EdgeId, FaceId, RigidPlacement,
+    VertexId,
 };
 
 #[derive(Debug, Clone, thiserror::Error, PartialEq, Eq)]
@@ -505,7 +505,11 @@ pub struct SkpPromotedBox {
 }
 
 fn pair<T: Ord>(a: T, b: T) -> (T, T) {
-    if a < b { (a, b) } else { (b, a) }
+    if a < b {
+        (a, b)
+    } else {
+        (b, a)
+    }
 }
 
 /// Promote one certified, definition-local, native cardinal box. This API
@@ -739,9 +743,13 @@ impl SkpExactInstance {
     /// cardinal rotations, not approximate orthogonality. Unsupported
     /// rotations, reflections and scales remain inspectable in the source graph.
     pub fn proper_cardinal_placement(&self) -> Result<RigidPlacement, SkpOccurrencePromotionError> {
+        RigidPlacement::try_from(self.cardinal_frame(false)?)
+            .map_err(|_| SkpOccurrencePromotionError::InvalidTransform)
+    }
+    fn cardinal_frame(&self, allow_reflection: bool) -> Result<Plane, SkpOccurrencePromotionError> {
         use SkpOccurrencePromotionError::*;
         let Some(m) = self.matrix_z_up_m else {
-            return RigidPlacement::try_from(Plane::xy()).map_err(|_| InvalidTransform);
+            return Ok(Plane::xy());
         };
         if !m.iter().all(|x| x.is_finite()) {
             return Err(InvalidTransform);
@@ -760,16 +768,15 @@ impl SkpExactInstance {
             return Err(UnsupportedLinearTransform);
         }
         let [x_axis, y_axis, normal] = columns.map(|a| Vec3::new(a[0], a[1], a[2]));
-        if x_axis.cross(y_axis) != normal {
+        if x_axis.cross(y_axis) != normal && !allow_reflection {
             return Err(Reflection);
         }
-        RigidPlacement::try_from(Plane {
+        Ok(Plane {
             origin: Vec3::new(m[9], m[10], m[11]),
             x_axis,
             y_axis,
             normal,
         })
-        .map_err(|_| InvalidTransform)
     }
 }
 
@@ -883,7 +890,38 @@ fn compose_frames(
     .map_err(|_| InvalidTransform)
 }
 
+/// Signed-cardinal composition — no rounded basis normalisation. Only
+/// certified signed permutations from source admission enter here.
+fn compose_cardinal(
+    parent: Plane,
+    child: Plane,
+    allow_reflection: bool,
+) -> Result<Plane, SkpOccurrencePromotionError> {
+    use SkpOccurrencePromotionError::{InvalidTransform, TranslationPrecision};
+    if !allow_reflection {
+        return Ok(compose_frames(
+            RigidPlacement::try_from(parent).map_err(|_| InvalidTransform)?,
+            RigidPlacement::try_from(child).map_err(|_| InvalidTransform)?,
+        )?
+        .frame());
+    }
+    let d = |v: Vec3| parent.x_axis * v.x + parent.y_axis * v.y + parent.normal * v.z;
+    let local = d(child.origin);
+    let base = parent.origin;
+    Ok(Plane {
+        origin: Vec3::new(
+            exact_translation_sum(base.x, local.x).ok_or(TranslationPrecision)?,
+            exact_translation_sum(base.y, local.y).ok_or(TranslationPrecision)?,
+            exact_translation_sum(base.z, local.z).ok_or(TranslationPrecision)?,
+        ),
+        x_axis: d(child.x_axis),
+        y_axis: d(child.y_axis),
+        normal: d(child.normal),
+    })
+}
+
 struct BatchPlan<'a> {
+    allow_reflection: bool,
     doc: &'a SkpExactImport,
     opts: &'a SkpImportOptions,
     vertices: usize,
@@ -898,7 +936,7 @@ impl BatchPlan<'_> {
         &mut self,
         definition: &SkpExactDefinition,
         address: &str,
-        pose: RigidPlacement,
+        pose: Plane,
         path: &mut Vec<SkpBatchOccurrence>,
     ) -> Result<(), SkpBatchImportError> {
         if path.len() > 64 {
@@ -970,8 +1008,20 @@ impl BatchPlan<'_> {
                         (s.body, s.vertices, s.edges, s.faces)
                     }
                 };
+            let mut frame = compose_cardinal(pose, body.placement.frame(), self.allow_reflection)
+                .map_err(|e| batch_error(address, e))?;
+            if frame.x_axis.cross(frame.y_axis) != frame.normal {
+                use tomo_nurbs::brep::v2::transform::{mirror_body, TransformAxis};
+                // Factor the reflection as a proper pose times a local X
+                // reflection. Mirror the actual B-Rep topology, never a mesh.
+                // The mirror operation retains all source topology IDs.
+                body = mirror_body(&body, TransformAxis::X, 0., 1e-9)
+                    .map_err(|e| batch_error(address, e))?
+                    .body;
+                frame.x_axis = -frame.x_axis;
+            }
             body.placement =
-                compose_frames(pose, body.placement).map_err(|e| batch_error(address, e))?;
+                RigidPlacement::try_from(frame).map_err(|e| batch_error(address, e))?;
             // Exact source placement must not collapse distinct local vertices
             // or lose more than the kernel tolerance at survey-scale offsets.
             let mut world_keys = BTreeSet::new();
@@ -1031,9 +1081,10 @@ impl BatchPlan<'_> {
                 .get(&inst.definition)
                 .ok_or_else(|| batch_error(&child, "missing definition"))?;
             let relative = inst
-                .proper_cardinal_placement()
+                .cardinal_frame(self.allow_reflection)
                 .map_err(|e| batch_error(&child, e))?;
-            let world = compose_frames(pose, relative).map_err(|e| batch_error(&child, e))?;
+            let world = compose_cardinal(pose, relative, self.allow_reflection)
+                .map_err(|e| batch_error(&child, e))?;
             path.push(SkpBatchOccurrence {
                 definition: inst.definition,
                 source_id: inst.source_id,
@@ -1073,8 +1124,24 @@ pub fn prepare_skp_exact_batch(
         return Err(batch_error("root", "invalid or oversized import namespace"));
     }
     let doc = import_skp_exact_bytes(bytes, opts)?;
+    prepare_skp_exact_batch_from_doc(namespace, &doc, opts, false)
+}
+
+pub(crate) fn prepare_skp_exact_batch_from_doc(
+    namespace: &str,
+    doc: &SkpExactImport,
+    opts: &SkpImportOptions,
+    allow_reflection: bool,
+) -> Result<SkpPreparedBatch, SkpBatchImportError> {
+    if namespace.len() > 256
+        || namespace.trim().is_empty()
+        || namespace.chars().any(char::is_control)
+    {
+        return Err(batch_error("root", "invalid or oversized import namespace"));
+    }
     let mut plan = BatchPlan {
-        doc: &doc,
+        allow_reflection,
+        doc,
         opts,
         vertices: 0,
         faces: 0,
@@ -1082,7 +1149,7 @@ pub fn prepare_skp_exact_batch(
         bodies: vec![],
         sources: vec![],
     };
-    let identity = RigidPlacement::try_from(Plane::xy()).map_err(|e| batch_error("root", e))?;
+    let identity = Plane::xy();
     // Length-prefix the namespace so slashes/ID-like names cannot alias a path.
     plan.visit(
         &doc.root,
