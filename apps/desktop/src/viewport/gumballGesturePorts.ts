@@ -65,10 +65,10 @@ export interface GumballGestureHost {
   gumballSnapshotRef: Live<GumballSnapshot | null>;
   blockDrags: Live<WeakMap<GumballSnapshot, (delta: GumballTransformDelta) => boolean | undefined>>;
   exactGumballSnapshots: Live<WeakSet<GumballSnapshot>>;
-  exactUi: Live<Pick<Viewport3DProps, "exactBodyIdV2" | "onBeginExactGumballV2" | "exactSubPickV2" | "onBeginExactSubGripV2"> & { hiddenMeshIds: readonly string[] }>;
+  exactUi: Live<Pick<Viewport3DProps, "exactGumballSelectionV2" | "onBeginExactGumballV2" | "exactSubPickV2" | "onBeginExactSubGripV2"> & { hiddenMeshIds: readonly string[];hiddenCurveIds:readonly string[] }>;
   paintGrip?:(overlay?:import("./exactSubGripDragV2").GripOverlayV2)=>void;
   exactBinding: Live<Pick<KernelViewportV2Binding, "view"> | undefined>;
-  kernelDisplayRef: Live<Pick<KernelReadDisplay, "selectedBodyBoundsV2"> | null>;
+  kernelDisplayRef: Live<Pick<KernelReadDisplay, "exactGumballTargetsV2" | "isExactVisibleV2"> | null>;
   auxDragRef: Live<{ kind: "light" | "annotation"; id: string; startPos: THREE.Vector3 } | null>;
   gumballCenterDragRef: Live<{ startPos: THREE.Vector3 } | null>;
   customGumballPivotRef: Live<{ ids: string; position: THREE.Vector3 } | null>;

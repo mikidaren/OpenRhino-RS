@@ -30,7 +30,7 @@ export function createGumballGestureSession(host: GumballGestureHost) {
   const copyPreview = createGumballCopyPreview();
   const { applySubObjectPushPullPreview, clearPushPullPreview, clearGumballExtrudeGhost } = preview;
   const numeric = createGumballGestureNumeric(host, {
-    settleSurfaceExtrude, resetCustomGumballPivot, cancelFaceDrag, clearPushPullPreview,
+    settleSurfaceExtrude, resetCustomGumballPivot, cancelFaceDrag, clearPushPullPreview, clearCopyPreview:copyPreview.clear,
     clearGumballExtrudeGhost, applySubObjectPushPullPreview, finishGumballDrag, applyGumballPreview,
   });
   const { cancelGumballNumericInput } = numeric;
@@ -69,7 +69,8 @@ export function createGumballGestureSession(host: GumballGestureHost) {
     const snap = gumballSnapshotRef.current;
     const pivot = pivotRef.current;
     if (!snap || !pivot) return;
-    if(gumballCopyRef.current) copyPreview.show(pivot,snap);
+    if(exactGumballSnapshots.current.has(snap))copyPreview.show(pivot,snap,true);
+    else if(gumballCopyRef.current) copyPreview.show(pivot,snap);
     else {copyPreview.clear();applyGumballDeltaToOriginals(pivot,snap);}
   }
   function settleSurfaceExtrude(distance?: number) {
@@ -105,7 +106,7 @@ export function createGumballGestureSession(host: GumballGestureHost) {
   function startGumballDrag(handle: RhinoGumballHandleInfo, ctrlDown: boolean, altDown: boolean) {
     const pivot = pivotRef.current;
     if (!pivot || gumballSnapshotRef.current || sessionRef.current) return;
-    const bodyId=exactUi.current.exactBodyIdV2, view=exactBinding.current?.view;
+    const exact=exactUi.current.exactGumballSelectionV2,view=exactBinding.current?.view;
     const sub=exactUi.current.exactSubPickV2;
     if(sub){
       const live=()=>!!view&&exactBinding.current?.view===view&&exactUi.current.exactSubPickV2===sub&&
@@ -123,18 +124,23 @@ export function createGumballGestureSession(host: GumballGestureHost) {
       });
       grip={owner,start,axis};gumballDraggingRef.current=true;setGumballDraggingUi(true);updateControlsEnabled();return;
     }
-    if(bodyId){
-      if(!view||ctrlDown||altDown||lockedRef.current.includes(bodyId)||exactUi.current.hiddenMeshIds.includes(bodyId)||
-        !kernelDisplayRef.current?.selectedBodyBoundsV2(view,bodyId)){gumballRef.current?.cancelDrag();return;}
-      const drag=beginExactGumballSnapshot(bodyId,handle.kind,pivot,exactUi.current.onBeginExactGumballV2,
-        ()=>exactUi.current.exactBodyIdV2===bodyId&&exactBinding.current?.view===view&&
-          !lockedRef.current.includes(bodyId)&&!exactUi.current.hiddenMeshIds.includes(bodyId));
+    if(exact){
+      const allowBody=(id:string)=>!lockedRef.current.includes(id)&&!exactUi.current.hiddenMeshIds.includes(id);
+      const allowCurve=(id:string)=>!lockedCurveRef.current.includes(id)&&!exactUi.current.hiddenCurveIds.includes(id);
+      const display=kernelDisplayRef.current;
+      const targets=view&&display?.exactGumballTargetsV2(view,exact.selection,allowBody,allowCurve);
+      if(!view||!targets||(ctrlDown&&!altDown)){gumballRef.current?.cancelDrag();return;}
+      const drag=beginExactGumballSnapshot(exact.snapshot,handle.kind,pivot,exactUi.current.onBeginExactGumballV2,
+        ()=>exactUi.current.exactGumballSelectionV2===exact&&exactBinding.current?.view===view&&
+          targets.bodies.every(({id})=>allowBody(id)&&display?.isExactVisibleV2(view,id))&&
+          targets.curves.every(({id})=>allowCurve(id)&&display?.isExactVisibleV2(view,id)),targets);
       if(!drag){gumballRef.current?.cancelDrag();return;}
       gumballSnapshotRef.current=drag.snapshot;
       exactGumballSnapshots.current.add(drag.snapshot);
       blockDrags.current.set(drag.snapshot,drag.finish);
+      staticOrbitKey.current=undefined;
       gumballDraggingRef.current=true;
-      setGumballCopy(false);setGumballDraggingUi(true);updateControlsEnabled();
+      setGumballCopy(altDown||altKeyHeldRef.current);setGumballDraggingUi(true);updateControlsEnabled();
       return;
     }
     const sub0 = subObjectRef.current;
@@ -223,7 +229,11 @@ export function createGumballGestureSession(host: GumballGestureHost) {
     settleSurfaceExtrude();
     const snap=gumballSnapshotRef.current;
     copyPreview.clear();
-    if (snap) copyPreview.restore(snap);
+    if(snap&&exactGumballSnapshots.current.has(snap)&&pivotRef.current){
+      const pivot=pivotRef.current;
+      pivot.position.copy(snap.startPos);pivot.quaternion.copy(snap.startQuat);pivot.scale.copy(snap.startScale);
+      pivot.updateMatrixWorld(true);
+    }else if(snap)copyPreview.restore(snap);
     gumballSnapshotRef.current=null;
     auxDragRef.current=null;
     gumballCenterDragRef.current=null;
@@ -313,6 +323,13 @@ export function createGumballGestureSession(host: GumballGestureHost) {
     }
     const copying = gumballCopyRef.current;
     copyPreview.clear();
+    if(exactGumballSnapshots.current.has(snap)){
+      const delta=buildGumballTransformDelta(snap,pivot,copying);
+      pivot.position.copy(snap.startPos);pivot.quaternion.copy(snap.startQuat);pivot.scale.copy(snap.startScale);
+      pivot.updateMatrixWorld(true);setGumballCopy(false);
+      if(delta)blockDrags.current.get(snap)?.(delta);
+      return;
+    }
     if (copying) copyPreview.restore(snap); else applyGumballDeltaToOriginals(pivot,snap,true);
     const delta = buildGumballTransformDelta(snap,pivot,copying);
     if (!delta) {
@@ -390,8 +407,14 @@ export function createGumballGestureSession(host: GumballGestureHost) {
     }
     finishGumballDrag();
   }
+  function cancelExactGumball() {
+    const snap=gumballSnapshotRef.current;
+    if(!snap||!exactGumballSnapshots.current.has(snap))return;
+    if(host.gumballNumericRef.current)cancelGumballNumericInput();
+    else cancelHandleDrag();
+  }
   return {
-    cancelSubGrip, applyGumballPreview, startGumballDrag, commitRhinoGumballDrag, cancelHandleDrag, cancelFaceDrag,
+    cancelSubGrip,cancelExactGumball,applyGumballPreview, startGumballDrag, commitRhinoGumballDrag, cancelHandleDrag, cancelFaceDrag,
     resetCustomGumballPivot, latchFaceCopy, settleSurfaceExtrude, clearPushPullPreview,
     paintFaceShell: preview.paintFaceShell, previewGumballExtrude: preview.previewGumballExtrude,
     ...numeric,

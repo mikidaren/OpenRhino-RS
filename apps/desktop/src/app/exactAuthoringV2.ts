@@ -21,11 +21,11 @@ type Write = "none" | "unknown" | "committed";
 export type ExactStepSchemaV2 = "ap214" | "ap242";
 type Outcome =
   | { kind: "published" | "unchanged" | "closed"; revision: number }
-  | { kind: "rejected"; code: string }
+  | { kind: "rejected"; code: string; message?: string }
   | { kind: "quarantined"; write: Write; revision: number };
 type Reply =
   | { ok: true; revision: number; data: unknown }
-  | { ok: false; code: string; uncertain: boolean };
+  | { ok: false; code: string; uncertain: boolean; message?: string };
 
 export type StagedExactAuthoringCandidateV2<T> = ExactAuthoringLeaseV2 & Readonly<{
   projection: T;
@@ -48,15 +48,6 @@ export interface ExactAuthoringPortsV2<T> {
     releaseAuthoring(): void;
   };
 }
-type HistoryDepth = {undoDepth:number;redoDepth:number};
-type RemovalGroup = {ids:readonly string[];start:number};
-type RemovalHistoryClaim = {depth:HistoryDepth; group:RemovalGroup; kind:"remove"|"undo"|"redo"};
-function historyDepth(result:unknown):HistoryDepth|undefined {
-  const r=result as Partial<HistoryDepth>|undefined;
-  if(typeof r?.undoDepth==="number"&&Number.isSafeInteger(r.undoDepth)&&r.undoDepth>=0&&
-     typeof r.redoDepth==="number"&&Number.isSafeInteger(r.redoDepth)&&r.redoDepth>=0)
-    return {undoDepth:r.undoDepth,redoDepth:r.redoDepth};
-}
 const rejected = (code: string): Outcome => ({kind:"rejected",code});
 const invalid = {ok:false,code:"invalidReply",uncertain:true} as const;
 const mutates = (op: Operation): op is WriteOperation => Object.prototype.hasOwnProperty.call(writePayload,op);
@@ -69,8 +60,6 @@ export function createExactAuthoringV2<T>({ documentId, chordTolerance, client, 
   let held = false;
   let operation = 0;
   let activePreview:ActivePreviewV2|undefined;
-  let history:HistoryDepth|undefined;
-  const removalGroups=new Map<number,RemovalGroup>();
   const begin = () => { phase = "pending"; return ++operation; };
   const lease = (): ExactAuthoringLeaseV2 => Object.freeze({documentId,revision});
   const matches = (expected: ExactAuthoringLeaseV2 | undefined | null) =>
@@ -112,7 +101,10 @@ export function createExactAuthoringV2<T>({ documentId, chordTolerance, client, 
         return invalid;
       if (data.ok === false && typeof data.error?.code === "string") {
         const uncertain = data.revision !== undefined && data.revision !== revision;
-        return {ok:false,code:data.error.code,uncertain};
+        const type=op==="execute"&&payload&&"command" in payload?(payload.command as {type?:unknown})?.type:undefined;
+        const detail=typeof type==="string"&&["transform_batch","copy_batch","array_batch","remove_batch","document_edit"].includes(type)&&
+          typeof data.error.message==="string"?data.error.message.replace(/[\u0000-\u001f\u007f]/g," ").trim().slice(0,400):"";
+        return {ok:false,code:data.error.code,uncertain,...(detail?{message:detail}:{})};
       }
       const rev = data.revision;
       if (data.ok !== true || data.result?.op !== op || data.documentId !== documentId ||
@@ -123,25 +115,12 @@ export function createExactAuthoringV2<T>({ documentId, chordTolerance, client, 
       return {ok:true,revision:rev,data};
     } catch { return invalid; }
   }
-  async function readAndPublish(write:Write,signal?:AbortSignal,edit?:true|RemovalHistoryClaim):Promise<Outcome> {
+  async function readAndPublish(write:Write,signal?:AbortSignal):Promise<Outcome> {
     const r=await request("read",signal);
     if(!r.ok)return quarantine(write);
     try {
-      const result=(r.data as {result:{views?:{entityId:string}[]}}).result, nextDepth=historyDepth(result);
-      if(edit&&edit!==true){
-        if(nextDepth?.undoDepth!==edit.depth.undoDepth||nextDepth.redoDepth!==edit.depth.redoDepth||!Array.isArray(result.views))
-          return quarantine(write);
-        const scene=new Set(result.views.map(row=>row.entityId));
-        if(edit.group.ids.some(id=>scene.has(id)!==(edit.kind==="undo")))return quarantine(write);
-      }
       const current=lease(), projection=project(r.data,current);
       if(projection===undefined||!publish(projection,current))return quarantine(write);
-      if(edit===true||edit?.kind==="remove"){
-        // A native edit invalidates redo history, including its group ranges.
-        for(const start of removalGroups.keys())if(start>=(history?.undoDepth??0))removalGroups.delete(start);
-        if(edit!==true&&edit.group.ids.length>1)removalGroups.set(edit.group.start,edit.group);
-      }
-      history=nextDepth;
     }catch{return quarantine(write);}
     settle("ready");
     return {kind:"published",revision};
@@ -219,7 +198,7 @@ export function createExactAuthoringV2<T>({ documentId, chordTolerance, client, 
     if (!r.ok) {
       if (lost(r)) return quarantine("unknown");
       settle("ready");
-      return rejected(r.code);
+      return r.message?{kind:"rejected",code:r.code,message:r.message}:rejected(r.code);
     }
     if (r.revision === revision) {
       if (!bindingMatches()) return quarantine("none");
@@ -236,64 +215,11 @@ export function createExactAuthoringV2<T>({ documentId, chordTolerance, client, 
     }
     revision = r.revision;
     // No projection means we cannot publish or pretend Rust rolled back.
-    const type=op==="execute"?(value as {type?:string}).type:undefined;
-    return readAndPublish("committed",signal,type==="undo"||type==="redo"?undefined:true);
+    return readAndPublish("committed",signal);
   }
 
-  // The existing native protocol journals one Remove per ID. Hold authoring
-  // across the sequence, verify each mutation and publish one full scene.
-  // Only this live controller groups the native records for Undo/Redo.
-  async function runRemoval(expected:ExactAuthoringLeaseV2,group:RemovalGroup,kind:RemovalHistoryClaim["kind"],
-      signal?:AbortSignal):Promise<Outcome> {
-    const error=readyError(expected);
-    if(error)return rejected(error);
-    const depth=history, count=group.ids.length;
-    if(!depth || !Number.isSafeInteger(revision+count) ||
-        kind==="undo"&&(depth.undoDepth< count || depth.undoDepth!==group.start+count) ||
-        kind==="redo"&&(depth.redoDepth<count || depth.undoDepth!==group.start))return rejected("invalidDeleteHistory");
-    if(signal?.aborted)return rejected("cancelled");
-    if(!hold())return rejected("busy");
-    begin();
-    const ids=kind==="undo"?[...group.ids].reverse():group.ids;
-    for(const id of ids){
-      // Do not cancel after dispatch: Rust could have already moved native history.
-      const r=await request("execute",undefined,{command:kind==="remove"?{type:"remove",entity:id}:{type:kind}});
-      if(!r.ok){
-        if(lost(r))return quarantine("unknown");
-        // Undo compensation cannot restore the exact old redo branch; don't
-        // publish a partial scene or silently change history on refusal.
-        if(revision!==expected.revision)return quarantine("committed");
-        settle("ready");
-        return rejected(r.code);
-      }
-      if(r.revision!==revision+1){if(revision!==expected.revision)return quarantine("committed");return quarantine("none");}
-      revision=r.revision;
-      const output=executeOutput(r), change=output?.change, restore=kind==="undo";
-      const changed=restore?change?.upserted:change?.removed, untouched=restore?change?.removed:change?.upserted;
-      if(output?.kind!=="edited" || !Array.isArray(changed) || changed.length!==1 || changed[0]!==id ||
-         !Array.isArray(untouched) || untouched.length)return quarantine("committed");
-    }
-    return readAndPublish("committed",undefined,{group,kind,depth:{
-      undoDepth:depth.undoDepth+(kind==="undo"?-count:count),
-      redoDepth:kind==="remove"?0:depth.redoDepth+(kind==="undo"?count:-count),
-    }});
-  }
-
-  const removeEntities=(expected:ExactAuthoringLeaseV2,ids:readonly string[]):Promise<Outcome>=>{
-    if(!ids.length||new Set(ids).size!==ids.length||ids.some(id=>typeof id!=="string"||!id.trim()))
-      return Promise.resolve(rejected("invalidDeleteTargets"));
-    return runRemoval(expected,{ids:[...ids],start:history?.undoDepth??0},"remove");
-  };
-  const execute=(expected:ExactAuthoringLeaseV2,command:unknown,signal?:AbortSignal)=>{
-    const type=(command as {type?:unknown}|undefined)?.type;
-    if((type==="undo"||type==="redo")&&history&&Object.keys(command as object).length===1){
-      const cursor=history.undoDepth;
-      const group=type==="redo"?removalGroups.get(cursor):
-        [...removalGroups.values()].find(g=>g.start+g.ids.length===cursor);
-      if(group)return runRemoval(expected,group,type,signal);
-    }
-    return dispatchWrite(expected,"execute",command,signal);
-  };
+  const execute=(expected:ExactAuthoringLeaseV2,command:unknown,signal?:AbortSignal)=>
+    dispatchWrite(expected,"execute",command,signal);
   const extrudeProfile = (expected: ExactAuthoringLeaseV2, profile: unknown, signal?: AbortSignal) =>
     dispatchWrite(expected,"extrude_profile",profile,signal);
   const loftSections = (expected: ExactAuthoringLeaseV2, loft: unknown, signal?: AbortSignal) =>
@@ -339,7 +265,6 @@ export function createExactAuthoringV2<T>({ documentId, chordTolerance, client, 
       return quarantine("none");
     }
     revision = next.revision;
-    history = historyDepth(candidate.projection);
     settle("ready");
     return {kind:"published",revision};
   }
@@ -506,7 +431,7 @@ export function createExactAuthoringV2<T>({ documentId, chordTolerance, client, 
     revision=r.revision;
     if(executeOutput(r)?.kind!=="edited")return quarantine("committed");
     activePreview=undefined;
-    return readAndPublish("committed",signal,true);
+    return readAndPublish("committed",signal);
   }
   async function queryStep(
     expected: ExactAuthoringLeaseV2, entity: string, schema: ExactStepSchemaV2 = "ap242", signal?: AbortSignal,
@@ -573,5 +498,5 @@ export function createExactAuthoringV2<T>({ documentId, chordTolerance, client, 
     settle("closed");
     return {kind:"closed",revision};
   }
-  return {open,stageOpen,refresh,prepareSurfaceFeature,execute,removeEntities,extrudeProfile,loftSections,planarSrf,bakeBlueprint,copyBodiesTranslated,checkpoint,queryStep,queryMeasurement,previewEdit,peekCornerConnector,markPreviewRendered,cancelPreview,commitPreview,close,canSave,canOpenAnother,state:()=>({phase,revision})};
+  return {open,stageOpen,refresh,prepareSurfaceFeature,execute,extrudeProfile,loftSections,planarSrf,bakeBlueprint,copyBodiesTranslated,checkpoint,queryStep,queryMeasurement,previewEdit,peekCornerConnector,markPreviewRendered,cancelPreview,commitPreview,close,canSave,canOpenAnother,state:()=>({phase,revision})};
 }

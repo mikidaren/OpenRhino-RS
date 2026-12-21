@@ -79,6 +79,7 @@ export interface RhinoGumballOptions {
   onBeginSurfaceExtrude?: (axis: THREE.Vector3) => boolean;
   onPreview?: (handle: RhinoGumballHandleInfo) => void;
   /** Optional host snap for pointer scaling. Numeric entry never passes here. */
+  mapPointerRotation?:(radians:number,snapped:number)=>number;
   mapPointerScale?: (factor:number, axisIndex:number, uniform:boolean)=>number;
   onCancel?: () => boolean;
   onCommit?: (result: RhinoGumballDragResult) => void;
@@ -1105,7 +1106,7 @@ export class RhinoGumball {
           : getGumballSettings().angleSnap
             ? snapGumballAngle(drag.angleAccum)
             : drag.angleAccum;
-      this._q1.setFromAxisAngle(drag.axisWorld, snapped);
+      this._q1.setFromAxisAngle(drag.axisWorld,this.opts.mapPointerRotation?.(drag.angleAccum,snapped)??snapped);
       this.opts.pivot.quaternion.copy(this._q1).multiply(drag.startQuat);
       this.opts.onPreview?.(drag.handle);
     } else if (kind === "scale") {

@@ -489,7 +489,7 @@ export function syncInteractivePreview(ctx: ViewportSceneSyncContext): void {
   });
 
   (interactivePreview.meshes ?? []).forEach((mesh: any, mi: number) => {
-    if (!mesh.positions || mesh.positions.length === 0) return;
+    if (!mesh.positions?.length && !mesh.edges?.length) return;
     const geo = new THREE.BufferGeometry();
     const pos = new Float32Array(mesh.positions.length * 3);
     mesh.positions.forEach((p: any, i: number) => {
@@ -530,7 +530,8 @@ export function syncInteractivePreview(ctx: ViewportSceneSyncContext): void {
     if(receipt?.source===mesh&&receipt.marker===protectedObjects?.marker)previewMesh.userData.protectedObject=receipt;
     if(protectedSelected)mat.color.setHex(0xfacc15);
     previewMesh.renderOrder = 9;
-    group.add(previewMesh);
+    if(mesh.positions.length)group.add(previewMesh);
+    else {geo.dispose();mat.dispose();}
 
     const eMat = new THREE.LineBasicMaterial({
       color: protectedSelected ? 0xfacc15 : 0x7dd3fc,

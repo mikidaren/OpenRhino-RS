@@ -18,7 +18,8 @@ import type {KernelDisplayPlacementV2} from "./kernelReadProjectionV2";
 import { createInspectorMassReaderV2 } from "./inspectorMassV2";
 import { createWorkbenchFeaturePickerV2 } from "./workbenchFeaturePickerV2";
 import { createExactInteractionSelectionV2, type ExactPickGroupV2, type ExactPickModeV2 } from "./exactInteractionSelectionV2";
-import { beginExactGumballV2 } from "./exactGumballInteractionV2";
+import {beginExactGumballV2,type ExactGumballCommitV2} from "./exactGumballInteractionV2";
+import {resolveExactBatchSelectionV2} from "./exactBatchTargetsV2";
 import { createExactLineStartGateV2 } from "./exactLineAppToolV2";
 import { useExactSolidPreviewV2 } from "./useExactSolidPreviewV2";
 import { prepareExactSolidFeatureV2 } from "./exactSolidFeatureV2";
@@ -209,19 +210,21 @@ export function useExactWorkbenchV2({documentStore, isTauri, log, rhinoOptionsRe
     if (acceptWorkbenchMarqueeV2(viewV2, exactV2.current(), documentStore.getKernelReadProjectionV2(), exactPicks, hits, mode))
       blueprintFocusRef.current = false;
   }, [viewV2, exactPicks, exactV2, documentStore, blueprintFocusRef]);
-  const onBeginExactGumballV2=useCallback((bodyId:string)=>{
-    const snapshot=exactPicks.get(),owner=exactV2.active(),lease=exactV2.current(),pick=snapshot.body?.pick;
-    const cache=viewV2?.view.caches.find(c=>c.bodyId===bodyId);
-    if (!owner||!lease||!cache||!pick||!viewV2||pick.bodyId!==bodyId||snapshot.body?.intent!=="body") return;
-    return beginExactGumballV2(pick,cache,
-      ()=>exactPicks.get()===snapshot && snapshot.view===documentStore.getKernelReadProjectionV2() &&
-        exactV2.active()===owner && owner.controller.canSave() && viewV2.owns(pick) ? viewV2.editAuthority() : undefined,
+  const onBeginExactGumballV2=useCallback<ExactGumballCommitV2>(snapshot=>{
+    const owner=exactV2.active(),lease=exactV2.current(),view=viewV2?.view;
+    const selection=resolveExactBatchSelectionV2(snapshot,viewV2);
+    if(!owner||!lease||!view||!selection)return;
+    const blocked=(id:string)=>lockedMeshIdsRef.current.includes(id)||hiddenMeshIdsRef.current.includes(id)||
+      deletedMeshIdsRef.current.includes(id);
+    return beginExactGumballV2(selection,view,()=>exactPicks.get()===snapshot&&
+      view===documentStore.getKernelReadProjectionV2()&&exactV2.active()===owner&&
+      owner.controller.canSave()&&!selection.bodies.some(row=>blocked(row.bodyId)),
       command=>{void owner.controller.execute(lease,command).then(result=>{
-        if(result.kind==="published"||result.kind==="unchanged") {
+        if(result.kind==="published"||result.kind==="unchanged"){
           if(exactPicks.get()===snapshot)clearExactSelectionV2();
-        } else log("error",result.kind==="rejected"?"Gumball: "+result.code:"Gumball: exact transaction not confirmed.");
-      });},()=>log("error","Gumball: unsupported exact transform; the model was not changed."));
-  },[exactPicks,exactV2,documentStore,viewV2,clearExactSelectionV2,log]);
+        }else log("error",result.kind==="rejected"?"Gumball: "+(result.message??result.code):"Gumball: exact transaction not confirmed.");
+      });},reason=>log("error","Gumball: "+reason));
+  },[exactPicks,exactV2,documentStore,viewV2,clearExactSelectionV2,log,lockedMeshIdsRef,hiddenMeshIdsRef,deletedMeshIdsRef]);
   const onBeginExactSubGripV2=useCallback((pick:KernelDisplayPickV2,axis:[number,number,number])=>{
     const snapshot=exactPicks.get();
     if(snapshot.body?.intent!=="subObject"||snapshot.body.pick!==pick||!viewV2?.owns(pick)||viewV2.ownsBody(pick))return;

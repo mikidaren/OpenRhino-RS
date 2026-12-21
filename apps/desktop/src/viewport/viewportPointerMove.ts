@@ -1,3 +1,4 @@
+import {exactBatchPostSelectV2} from "./viewportPickController";
 import { isPlatformFunctionKey } from "../app/platformKeys";
 import * as THREE from "three";
 import { dollyPaneByDragDelta } from "./cameraController";
@@ -125,7 +126,8 @@ export function createPointerMove(
       down &&
       down.button === 0 &&
       !down.interactive &&
-      (!sessionRef.current || (sessionRef.current.cellPostSelect && sessionRef.current.options.__selecting === "Yes")) &&
+      (!sessionRef.current || (down.sessionAtDown===sessionRef.current&&exactBatchPostSelectV2(sessionRef.current)?.()) ||
+        (sessionRef.current.cellPostSelect && sessionRef.current.options.__selecting === "Yes")) &&
       !down.startedOnGumball &&
       (down.exactComponentDrag || (!down.ctrlShift && down.startedOnEmpty) ||
         (down.edgeRecords && down.edgeRecords === recordsRef.current && !!callbacksRef.current.onSelectComponentEdges))

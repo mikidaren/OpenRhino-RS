@@ -1,6 +1,7 @@
 import * as THREE from "three";
 import { OrbitControls } from "three/examples/jsm/controls/OrbitControls.js";
 import { afterEach, expect, it, vi } from "vitest";
+import { createExactInteractionSelectionV2 } from "../app/exactInteractionSelectionV2";
 import { bindKernelViewportV2 } from "../app/kernelViewportV2";
 import { projectKernelReadReplyV2 } from "../app/kernelReadProjectionV2";
 import { setViewportInteractionProfile, viewportInteractionProfile } from "../rhino/interactionPreference";
@@ -75,7 +76,7 @@ function fixture() {
     passesSelectionFilter:()=>true,gripDragRef:ref(null),finishGripDrag:vi.fn(),setMarquee:vi.fn(),
     cancelGumballNumericInput:vi.fn(),canPaintOnlyMarquee:()=>false,isDomOnlyMarqueeMove:()=>false,
     lastHoverPickRef:ref(null),setHoverSnap:vi.fn(),setHoverScreen:vi.fn(),orbitingRef:ref(false),
-    axisLock:ref(null), referenceScope:()=>undefined, setReferenceCue:vi.fn(),setInferredAxis:vi.fn(),
+    axisLock:ref(null),sketchPullRef:ref(null),referenceScope:()=>undefined, setReferenceCue:vi.fn(),setInferredAxis:vi.fn(),
     smartTrack:{clearTracking:vi.fn()}, hoverGripMeshRef:ref(null),
     computeInteractivePoint:vi.fn(()=>({point:[.2,0,0] as [number,number,number],snap:null})),cacheHoverPick:vi.fn(),
     clearPickMarker:vi.fn(),emitCursorMove:vi.fn(),computeMarqueeSelection:()=>[], computeMarqueeCurveSelection:()=>[],
@@ -307,4 +308,81 @@ it("a live exact transform postselect mints only a current whole native body rec
   expect(picked).not.toHaveBeenCalled();expect(pickedComponents).not.toHaveBeenCalled();
   expect(line.picked).not.toHaveBeenCalled();
   expect(f.callbacks.onSelectMeshes).not.toHaveBeenCalled();expect(f.callbacks.onSelectCurves).not.toHaveBeenCalled();
+});
+
+it("marquee and clicks collect mixed whole native targets in postselect, then yield to command point capture",()=>{
+  const f=fixture(),line=exactLine(f,.35);
+  const cache={bodyId:"sheet",placement:{origin:{x:0,y:0,z:0},x_axis:{x:1,y:0,z:0},y_axis:{x:0,y:1,z:0},normal:{x:0,y:0,z:1}},
+    positions:[[-.8,-.6,0],[-.15,-.6,0],[-.6,.6,0]] as const,normals:[[0,0,1],[0,0,1],[0,0,1]] as const,
+    indices:[0,1,2],triangleFaceIds:["face"],edges:[[-.8,-.6,0],[-.15,-.6,0]] as const,edgeSegmentIds:["edge"]};
+  const view={...line.view,caches:[cache]},binding=bindKernelViewportV2(view,line.readLease);
+  f.exactBinding.current={...binding,picked:vi.fn(),curve:{readLease:line.readLease,picked:line.picked}};
+  f.display.sync(undefined,view);
+  const step={commandName:"Move",stepIndex:0,prompt:"Select exact objects",options:{__selecting:"Yes"},pickedPoints:[],
+    pickConstraint:{kind:"cplane" as const},canFinishWithEnter:true,selectedTargetIds:[],sourceCurve:null,
+    exactTransformPostSelect:()=>true};
+  f.host.sessionRef.current=step;
+  f.event("pointerdown",{clientX:25,clientY:25});
+  f.event("pointermove",{clientX:975,clientY:975});
+  f.event("pointerup",{clientX:975,clientY:975});
+  const [hits,mode]=f.onExactMarquee.mock.calls[0]!;
+  expect(mode).toBe("replace");
+  expect(hits.bodies).toEqual([expect.objectContaining({bodyId:"sheet"})]);
+  expect(hits.curves).toEqual([expect.objectContaining({entityId:"authored"})]);
+  expect(binding.ownsBody(hits.bodies[0])).toBe(true);
+  expect(binding.ownsCurve(hits.curves[0])).toBe(true);
+  f.event("pointerdown",{clientX:740,ctrlKey:true});f.event("pointerup",{clientX:740,ctrlKey:true});
+  expect(f.onExactMarquee).toHaveBeenLastCalledWith({bodies:[],curves:[expect.objectContaining({entityId:"authored"})]},"remove");
+  expect(line.picked).not.toHaveBeenCalled();
+  expect(f.callbacks.onSelectMeshes).not.toHaveBeenCalled();
+  expect(f.callbacks.onSelectCurves).not.toHaveBeenCalled();
+
+  const {exactTransformPostSelect,...next}=step;
+  const pointPick=vi.fn();
+  Object.assign(f.callbacks,{onViewportPickPoint:pointPick});
+  f.host.sessionRef.current={...next,options:{},stepIndex:1};
+  f.event("pointerdown");f.event("pointerup");
+  expect(pointPick).toHaveBeenCalledOnce();
+  expect(f.onExactMarquee).toHaveBeenCalledTimes(2);
+});
+
+it("uses Rhino Shift/Ctrl click and marquee to add/remove real exact curves and bodies without stealing Ctrl+Shift",()=>{
+  const f=fixture(),line=exactLine(f,.35),picks=createExactInteractionSelectionV2();
+  const cache={bodyId:"sheet",placement:{origin:{x:0,y:0,z:0},x_axis:{x:1,y:0,z:0},y_axis:{x:0,y:1,z:0},normal:{x:0,y:0,z:1}},
+    positions:[[-.8,-.6,0],[-.15,-.6,0],[-.6,.6,0]] as const,normals:[[0,0,1],[0,0,1],[0,0,1]] as const,
+    indices:[0,1,2],triangleFaceIds:["face"],edges:[[-.8,-.6,0],[-.15,-.6,0]] as const,edgeSegmentIds:["edge"]};
+  const view={...line.view,caches:[cache]},binding=bindKernelViewportV2(view,line.readLease);
+  const picked=vi.fn();
+  f.exactBinding.current={...binding,picked,curve:{readLease:line.readLease,picked:pick=>picks.curve(view,pick)}};
+  f.display.sync(undefined,view);
+  f.onExactMarquee.mockImplementation((hits,mode)=>picks.marquee(view,hits,mode));
+  const click=(clientX:number,mods:Partial<PointerEvent>={})=>{
+    f.event("pointerdown",{clientX,...mods});f.event("pointerup",{clientX,...mods});
+  };
+  click(740);expect(picks.get().curve?.entityId).toBe("authored");
+  click(250,{shiftKey:true});
+  expect(picks.get().group?.bodies.map(p=>p.bodyId)).toEqual(["sheet"]);
+  expect(picks.get().group?.curves.map(p=>p.entityId)).toEqual(["authored"]);
+  click(740,{ctrlKey:true});expect(picks.get().body?.pick.bodyId).toBe("sheet");
+  click(740,{shiftKey:true});expect(picks.get().group?.curves[0]?.entityId).toBe("authored");
+  click(250,{ctrlKey:true});expect(picks.get().curve?.entityId).toBe("authored");
+
+  const marquee=(mods:Partial<PointerEvent>)=>{
+    f.event("pointerdown",{clientX:25,clientY:50,...mods});
+    f.event("pointermove",{clientX:460,clientY:950,...mods});
+    f.event("pointerup",{clientX:460,clientY:950,...mods});
+  };
+  marquee({shiftKey:true});expect(picks.get().group?.bodies[0]?.bodyId).toBe("sheet");
+  marquee({ctrlKey:true});expect(picks.get().curve?.entityId).toBe("authored");
+
+  const before=picks.get();
+  click(250,{ctrlKey:true});
+  expect(picks.get()).toBe(before); // Subtracting an unselected sheet does not revoke the curve proof.
+  const calls=f.onExactMarquee.mock.calls.length;
+  click(510,{shiftKey:true});click(510,{ctrlKey:true}); // Modified misses cannot clear selection.
+  click(250,{ctrlKey:true,shiftKey:true});
+  expect(picked).toHaveBeenCalledOnce();
+  expect(picked).toHaveBeenCalledWith(expect.objectContaining({bodyId:"sheet",kind:"face"}),"subObject",true);
+  expect(picks.get()).toBe(before);
+  expect(f.onExactMarquee).toHaveBeenCalledTimes(calls);
 });

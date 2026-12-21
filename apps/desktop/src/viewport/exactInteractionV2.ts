@@ -1,5 +1,5 @@
 import type * as THREE from "three";
-import {buildGumballSnapshot,gumballModeForHandleKind} from "./gumball";
+import {buildGumballSnapshot,gumballModeForHandleKind,type GumballPickRecordLike} from "./gumball";
 import type {RhinoGumballHandleKind} from "./rhinoGumball";
 import type {GumballTransformDelta} from "../types/blueprint";
 
@@ -69,19 +69,21 @@ export function appendExactSnapsV2(candidates:SnapCandidate[],segments:SnapSegme
   }
 }
 
-/** Snapshot only the visual pivot: preview and cancel never mutate Rust or
- * resident display buffers. Only a current pointer-down lease can commit. */
-export function beginExactGumballSnapshot(bodyId:string,kind:RhinoGumballHandleKind,pivot:THREE.Object3D,
-    begin:((id:string)=>((delta:GumballTransformDelta)=>boolean)|undefined)|undefined, current:()=>boolean) {
-  if(!bodyId||!current()||!(kind==="move"||kind==="plane"||kind==="rotate"||kind==="scale"))return;
-  const commit=begin?.(bodyId);
+/** Snapshot presentation transforms, not authoring geometry. Only a
+ * current pointer-down lease can commit. */
+export function beginExactGumballSnapshot<T>(selection:T,kind:RhinoGumballHandleKind,pivot:THREE.Object3D,
+    begin:((selection:T)=>((delta:GumballTransformDelta)=>boolean)|undefined)|undefined,current:()=>boolean,
+    display?:{bodies:readonly GumballPickRecordLike[];curves:readonly GumballPickRecordLike[]}) {
+  if(!current()||!(kind==="move"||kind==="plane"||kind==="rotate"||kind==="scale"))return;
+  const commit=begin?.(selection);
   if(!commit)return;
-  const snapshot=buildGumballSnapshot({pivot,mode:gumballModeForHandleKind(kind),pickedMeshes:[],pickedCurves:[]});
+  const snapshot=buildGumballSnapshot({pivot,mode:gumballModeForHandleKind(kind),
+    pickedMeshes:display?.bodies??[],pickedCurves:display?.curves??[]});
   let active=true;
   return {snapshot,finish(delta:GumballTransformDelta){
     if(!active)return false;
     active=false;
-    return current()&&!delta.copy&&commit(delta);
+    return current()&&commit(delta);
   }};
 }
 

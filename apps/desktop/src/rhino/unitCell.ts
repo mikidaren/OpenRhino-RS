@@ -32,16 +32,20 @@ function heightAt(cell:UnitCell, a:Pt, point:Pt) {
   return dotPt(cplaneZAxis(cell.plane),[point[0]-a[0],point[1]-a[1],point[2]-a[2]]);
 }
 
+export function cellSpacings(cell:UnitCell,a:Pt,b:Pt,hover?:Pt):Pt {
+  const [dx,dy]=spacing(cell,a,b);
+  return [dx,dy,cell.height??(hover?heightAt(cell,a,hover):0)];
+}
+
 /** Signed spacings live in the active CPlane. The origin must never be added to a translation. */
 export function cellOffsets(state:UnitCell, a?:Pt, b?:Pt, hover?:Pt):Pt[] {
   if (!a || !b || state.counts.length!==3) return [];
   const [nx,ny,nz] = state.counts;
   if (!state.counts.every(n=>Number.isInteger(n)&&n>=1) || nx*ny*nz>state.limit) return [];
-  const [dx,dy] = spacing(state,a,b);
+  const [dx,dy,dz] = cellSpacings(state,a,b,hover);
   if ((nx>1 && Math.abs(dx)<1e-9) || (ny>1 && Math.abs(dy)<1e-9)) return [];
   const basis:CPlaneState = {...state.plane,origin:[0,0,0]};
   const axis = cplaneZAxis(basis);
-  const dz = state.height ?? (hover ? heightAt(state,a,hover) : 0);
   const levels = Math.abs(dz)>=1e-9 ? nz : 1;
   const offsets:Pt[] = [];
   for(let i=0;i<nx;i++) for(let j=0;j<ny;j++) for(let k=0;k<levels;k++) {
@@ -117,10 +121,18 @@ export function textCell(s:Session, text:string, units:RhinoUnitSystem):Outcome 
     prompt:["Array: Y number:","Array: Z number:","Array: first corner of unit cell:"][i]});
 }
 
+function worldSteps(cell:UnitCell,a:Pt,b:Pt):[Pt,Pt,Pt] {
+  const [dx,dy,dz]=cellSpacings(cell,a,b);
+  const [nx,ny,nz]=cell.counts;
+  const step=(axis:Pt,distance:number):Pt=>[axis[0]*distance,axis[1]*distance,axis[2]*distance];
+  return [step(cell.plane.xAxis,nx>1?dx:0),step(cell.plane.yAxis,ny>1?dy:0),
+    step(cplaneZAxis(cell.plane),nz>1?dz:0)];
+}
+
 export function finishCell(s:Session):Outcome {
   const cell=s.unitCell!;
   if (s.stepIndex===5) return setHeight(s,Math.abs(spacing(cell,s.pickedPoints[0],s.pickedPoints[1])[0]));
   if (s.stepIndex!==6) return pending(s);
   const offsets=cellOffsets(cell,s.pickedPoints[0],s.pickedPoints[1]);
-  return offsets.length ? {status:"commit",session:null,cellEdit:{cell,offsets}} : pending(s);
+  return offsets.length ? {status:"commit",session:null,cellEdit:{cell,offsets,worldSteps:worldSteps(cell,s.pickedPoints[0],s.pickedPoints[1])}} : pending(s);
 }

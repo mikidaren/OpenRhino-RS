@@ -9,6 +9,7 @@ import {styleExactPresentation} from "./exactDisplayModes";
 import {nativeDocumentDisplayV2} from "./nativeDocumentDisplayV2";
 import type {KernelDisplayPick,KernelReadProjection,KernelRenderCache} from "../app/kernelReadProjection";
 import type {KernelDisplayPickV2,KernelCurveRenderCacheV2,KernelDisplayPlacementV2,KernelReadLeaseV2,KernelReadProjectionV2,KernelRenderCacheV2} from "../app/kernelReadProjectionV2";
+import type {ExactBatchSelectionV2} from "../app/exactBatchTargetsV2";
 import {bindKernelViewportV2,buildKernelViewportResidentV2} from "../app/kernelViewportV2";
 
 export type KernelViewportBinding=Readonly<{
@@ -286,7 +287,7 @@ export class KernelReadDisplay {
   /** No gesture wiring here. Callers must inhibit picking during transient
    * edits and supply the same flat ordinary occluders as body picking. */
   pickExactCurveV2(view:KernelReadProjectionV2,readLease:ReadCurveLease,ray:THREE.Raycaster,
-                  camera:THREE.Camera,ordinary:THREE.Object3D[],allow:boolean,radius:number):(PickResult<ExactCurvePickV2>&{point?:ExactCurveHitV2["point"]})|undefined {
+                  camera:THREE.Camera,ordinary:THREE.Object3D[],allow:boolean,radius:number):(PickResult<ExactCurvePickV2>&{point?:ExactCurveHitV2["point"];surfaceTie?:true})|undefined {
     if(!Number.isFinite(radius)||radius<=0)return;
     const candidates=this.#curveWires.filter(({wire})=>objectVisible(wire));
     if(!candidates.length)return;
@@ -302,7 +303,13 @@ export class KernelReadDisplay {
       const firstBlock=(probe:THREE.Raycaster)=>probe.intersectObjects(occluders,false).find(h=>withinClip(camera,h.point));
       const block=firstBlock(ray);
       if(block&&block.distance<hit.distance-epsilon)return;
-      if((block&&block.distance<=hit.distance+epsilon)||hits.slice(1).some(h=>h.object!==hit.object&&h.distance<=hit.distance+epsilon))return claim;
+      if(block&&block.distance<=hit.distance+epsilon){
+        // A pending whole-object command may choose the exact body on an
+        // equal-depth tie. Do not release an ordinary occluder or a lock.
+        const exactSurface=this.#residents.some(row=>row.version===2&&row.surface===block.object);
+        return exactSurface?{...claim,surfaceTie:true}:claim;
+      }
+      if(hits.slice(1).some(h=>h.object!==hit.object&&h.distance<=hit.distance+epsilon))return claim;
       if(!allow||this.#wire.clippingPlanes?.length||!this.#currentCurveView(view,readLease))return claim;
 
       // A near miss still lands on the actual rendered line. Test visibility
@@ -429,6 +436,33 @@ export class KernelReadDisplay {
     }
     return cached.offsets.isEmpty()?null:
       cached.offsets.clone().translate(new THREE.Vector3().setFromMatrixPosition(surface.matrixWorld));
+  }
+
+  /** These are read-only presentation objects for a current whole-object
+   * gesture. Returning nothing for any stale/blocked member avoids secretly
+   * transforming only part of a mixed selection. */
+  exactGumballTargetsV2(view:KernelReadProjectionV2,selection:ExactBatchSelectionV2,
+      allowBody=(id:string)=>!!id,allowCurve=(id:string)=>!!id) {
+    if(view!==this.#frameV2)return;
+    const box=new THREE.Box3(),bodies:{id:string;object:THREE.Object3D}[]=[],curves:typeof bodies=[];
+    for(const row of selection.bodies){
+      const id=row.bodyId,resident=this.#bodyById.get(id);
+      if(!resident||resident.cache!==row||!allowBody(id)||this.#native?.modelStyle(id)?.locked)return;
+      const bounds=this.selectedBodyBoundsV2(view,id);
+      if(!bounds)return;
+      box.union(bounds);bodies.push({id,object:resident.root});
+    }
+    for(const row of selection.curves){
+      const id=row.entityId,resident=this.#curveById.get(id);
+      if(!resident||resident.cache!==row||!allowCurve(id)||resident.locked||!objectVisible(resident.wire))return;
+      const line=resident.wire;
+      line.updateWorldMatrix(true,false);
+      if(!line.geometry.boundingBox)line.geometry.computeBoundingBox();
+      const bounds=line.geometry.boundingBox;
+      if(!bounds||bounds.isEmpty())return;
+      box.union(bounds.clone().applyMatrix4(line.matrixWorld));curves.push({id,object:line});
+    }
+    if(!box.isEmpty())return {box,bodies,curves};
   }
 
   /** Both paths use a cropped six-plane camera frustum, not a projected

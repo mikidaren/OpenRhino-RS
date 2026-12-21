@@ -61,13 +61,13 @@ describe("exact interaction: committed world-space geometry only",()=>{
       expect(submit).toHaveBeenCalledTimes(1);expect(submit).toHaveBeenCalledWith(delta);expect(begin).toHaveBeenCalledWith("roof");
     }
   });
-  it("rejects unsupported grips, stale drag releases and Copy without leaking a write",()=>{
+  it("rejects unsupported grips and stale drag releases without leaking a write",()=>{
     const p=new THREE.Object3D(),submit=vi.fn(()=>true),begin=vi.fn(()=>submit);let current=true;
     expect(beginExactGumballSnapshot("roof","extrude",p,begin,()=>true)).toBeUndefined();
     expect(begin).not.toHaveBeenCalled();
     for(const copy of [true,false]){
       current=true;const drag=beginExactGumballSnapshot("roof","move",p,begin,()=>current)!;
-      p.position.z++;current=copy;
+      p.position.z++;current=false;
       expect(drag.finish(buildGumballTransformDelta(drag.snapshot,p,copy)!)).toBe(false);
     }
     expect(submit).not.toHaveBeenCalled();

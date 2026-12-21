@@ -1,13 +1,13 @@
 import { polarMatrix } from "./polarAxis";
 import { cplaneZAxis, cplanePointToWorld, crossPt, normalizeCPlane, sameCPlane, WORLD_TOP_CPLANE, type CPlaneState } from "../viewport/cplane";
 import { scaledOrientation } from "./scale1dNormals";
-import { cellOffsets, finishCell, pickCell, textCell, type UnitCell } from "./unitCell";
+import { cellOffsets, cellSpacings, finishCell, pickCell, textCell, type UnitCell } from "./unitCell";
 import { mirrorCurve, rotateCurve, scaleCurve, translateCurve, unsupportedScale2D } from "./translateCurves";
 import { changeChamfer, finishChamfer, previewChamfer, type ChamferEdit } from "./chamferCommand";
 import { changeFillet, finishFillet, previewFillet, type FilletEdit } from "./filletCommand";
 import { polarCurve, polarTransforms } from "./polarCopies";
 import { linearArrayCount, linearArrayStep, linearPreviewFits } from "./linearArrayInteraction";
-import { polarInput, validPolarAngle, validPolarCount } from "./arrayPolarInput";
+import { exactPolarQuarterTurn, polarInput, validPolarAngle, validPolarCount } from "./arrayPolarInput";
 // Authentic Rhino 3D point-picking interactive command state machine.
 import type { CurveData, InteractivePreview, InteractiveSessionState, PickConstraint, RhinoUnitSystem, TriMeshData, Vec3 } from "../types/blueprint";
 import { createCurvePrimitive, createPrimitiveMesh, extrudeCurveLocal, transformMeshLocal } from "../api/bridge";
@@ -38,7 +38,7 @@ export interface SessionStepOutcome {
   newCurves?: CurveData[];
   acceptCellSelection?: boolean;
   exactPrimitiveV2?: { intent: ExactPrimitiveIntentV2; frame: ExactPrimitiveFrameV2 };
-  cellEdit?: { cell:UnitCell; offsets:Pt[] };
+  cellEdit?: { cell:UnitCell; offsets:Pt[]; worldSteps:[Pt,Pt,Pt] };
   fillet?: FilletEdit;
   chamfer?: ChamferEdit;
   transformAction?: {
@@ -48,6 +48,8 @@ export interface SessionStepOutcome {
     rotateDegZ?: number;
     polarNormal?: Pt;
     scaleFactor?: number;
+    /** Unrounded arguments for the native exact scale-reference command. */
+    scaleReferenceLengths?: [number,number];
     /** Unit direction vector for a true arbitrary-axis 1D scale. */
     scaleAxis?: [number, number, number];
     /** True when the transform ran with the Copy=Yes option. */
@@ -123,12 +125,19 @@ const centerArcDirection=(s:InteractiveSessionState)=>readCenterArcDirection(opt
 const COPY_TRANSFORM_COMMANDS: readonly string[] = ["Scale1D", "Scale2D", "Scale", "Rotate", "Mirror"];
 function copyYes(s: InteractiveSessionState): boolean { return isYes(optVal(s.options, ["Copy"])); }
 
-function uniformScaleOutcome(s: InteractiveSessionState, pivot: Pt, factor: number): SessionStepOutcome {
+function uniformScaleOutcome(s: InteractiveSessionState, pivot: Pt, factor: number, reference?:[number,number]): SessionStepOutcome {
   return commitOut({
-    transformAction: { kind: "scale", targetIds: [...s.selectedTargetIds], scaleFactor: factor, pivot: copyPt(pivot), copy: copyYes(s) },
+    transformAction: { kind: "scale", targetIds: [...s.selectedTargetIds], scaleFactor: factor, pivot: copyPt(pivot), copy: copyYes(s),
+      ...(s.exactGhostMesh&&reference?{scaleReferenceLengths:reference}:{}) },
     logMessage: `Scale: ×${fmt2(factor)} about (${fmt2(pivot[0])}, ${fmt2(pivot[1])}, ${fmt2(pivot[2])})`,
   });
 }
+function scale2DOutcome(s:InteractiveSessionState,pivot:Pt,factor:number,reference?:[number,number]):SessionStepOutcome {
+  return commitOut({transformAction:{kind:"scale2d",targetIds:[...s.selectedTargetIds],pivot:copyPt(pivot),
+    scaleFactor:factor,copy:copyYes(s),...(s.exactGhostMesh&&reference?{scaleReferenceLengths:reference}:{})},
+    logMessage:`Scale2D: ×${fmt2(factor)} about (${fmt2(pivot[0])}, ${fmt2(pivot[1])}, ${fmt2(pivot[2])})`});
+}
+
 function scale1D(base: Pt, reference: Pt, target: Pt, factor: string | undefined, component: boolean) {
   const length = dist(base, reference);
   if (length < 1e-12) return null;
@@ -152,6 +161,11 @@ function arrayPolarCount(s: InteractiveSessionState): number {
 function arrayPolarAngle(s: InteractiveSessionState): number {
   const angle = Number(optVal(s.options, ["Angle"]));
   return validPolarAngle(angle) ? angle : 360;
+}
+function exactPolarPreview(s:InteractiveSessionState,angle:number):SessionStepOutcome {
+  if(!exactPolarQuarterTurn(arrayPolarCount(s),angle,s.polarNormal??[]))
+    return continueOut(s,{logMessage:"ArrayPolar: exact polar arrays require unique 90° quarter turns about a world axis."});
+  return continueOut({...s,stepIndex:3,options:{...s.options,Angle:String(angle)}});
 }
 const SELECTING_COMMANDS: readonly string[] = ["Move", "Copy", "Rotate", "Scale", "Scale1D", "Scale2D", "Mirror", "ArrayLinear", "ArrayPolar", "Array"];
 function cloneSession(s: InteractiveSessionState, picked?: Pt[]): InteractiveSessionState {
@@ -220,9 +234,9 @@ function derive(s: InteractiveSessionState): Pick<InteractiveSessionState, "step
       if (n === 1) return P(1, "First reference point (point to stretch) or scale factor:");
       return P(2, "Second reference point (target point) or target length:");
     case "Scale2D":
-      if (n === 0) return P(0, "Base point (world XY scale; Z unchanged):");
+      if (n === 0) return P(0, s.viewportPointFrame ? "Base point (construction plane scale):" : "Base point (world XY scale; Z unchanged):");
       if (n === 1) return P(1, "Enter one scale factor or pick the first reference point:");
-      return P(2, "Second reference point:");
+      return P(2, s.viewportPointFrame ? "Second reference point or target length:" : "Second reference point:");
     case "Mirror": return n === 0 ? P(0, "Mirror plane origin point:") : P(1, "Second point on mirror plane:");
     case "ExtrudeCrv": {
       const src = s.sourceCurve?.points[0];
@@ -236,11 +250,17 @@ function derive(s: InteractiveSessionState): Pick<InteractiveSessionState, "step
       if (n === 2) return P(2, "Start point of second angle line:");
       return P(3, "End point of second angle line:");
     case "ArrayLinear":
-      if (!linearArrayCount(s)) return P(0, "ArrayLinear: enter total count (2–1000):");
+      if (!linearArrayCount(s)) return P(0, `ArrayLinear: enter total count (2–${s.exactArray?.maxItems || 1000}):`);
       if (!n) return P(1, "First reference point (array direction start):");
       if (n === 1) return P(2, "Second reference point (direction and spacing):");
       return P(3, "ArrayLinear: Enter or click to apply, Esc to cancel.", cplane(), true);
     case "ArrayPolar":
+      if (s.exactArray) {
+        if (!n) return P(0, `Center of polar array (Axis=${s.options.Axis ?? "CPlane"}):`);
+        if (s.stepIndex < 2) return P(1, `Number of items (including original) <${arrayPolarCount(s)}>:`, cplane(), true);
+        if (s.stepIndex === 2) return P(2, `Angle to fill <${arrayPolarAngle(s)}>:`, cplane(), true);
+        return P(3, "ArrayPolar: Enter or click to apply, Esc to cancel.", cplane(), true);
+      }
       if (n === 0) return P(0, `Center of polar array (Axis=${s.options.Axis ?? "WorldZ"}, Items=${arrayPolarCount(s)}, Angle=${arrayPolarAngle(s)}):`);
       return s.stepIndex === 2
         ? P(2, `Angle to fill <${arrayPolarAngle(s)}>:`, cplane(), true)
@@ -429,6 +449,12 @@ function mirrorNormalFrom(p0: Pt, p1: Pt, plane = WORLD_TOP_CPLANE): Pt {
 function turnDirection(s: InteractiveSessionState, delta: Pt): number {
   const plane = s.viewportPointFrame?.plane;
   return plane ? angleDeg([dot(delta, plane.xAxis), dot(delta, plane.yAxis), 0]) : angleDeg(delta);
+}
+function scalePlaneLength(s:InteractiveSessionState,a:Pt,b:Pt):number{
+  const plane=s.viewportPointFrame?.plane;
+  if(!plane)return distXY(a,b);
+  const delta=sub(b,a);
+  return Math.hypot(dot(delta,plane.xAxis),dot(delta,plane.yAxis));
 }
 function distinctPlanarDirection(s: InteractiveSessionState, base: Pt, point: Pt) {
   const plane=s.viewportPointFrame?.plane;
@@ -635,20 +661,21 @@ function commitFromPoints(s: InteractiveSessionState, pts: Pt[], layer: string, 
       if (!p1) break;
       const f = p2 ? dist(p0, p2) / Math.max(dist(p0, p1), 1e-12) : dist(p0, p1);
       if (f <= 1e-12) return cancelOut("Scale cancelled: zero scale factor.");
-      return uniformScaleOutcome(s, p0, f);
+      return uniformScaleOutcome(s, p0, f,p2?[dist(p0,p1),dist(p0,p2)]:undefined);
     }
     case "Scale1D": {
       if (!p1) break;
       const result = scale1D(p0, p1, p2 ?? p1, s.options.__scaleFactor, !!s.componentTransform);
       if (!result) return continueOut(cloneSession(s), { logMessage: "Pick a direction away from the base point." });
       const { u, f, label } = result;
-      return commitOut({ transformAction: { kind: "scale1d", targetIds: [...s.selectedTargetIds], pivot: copyPt(p0), scaleAxis: u, scaleFactor: f, copy: copyYes(s) }, logMessage: `Scale1D: ×${label} along (${fmt2(u[0])}, ${fmt2(u[1])}, ${fmt2(u[2])})` });
+      return commitOut({ transformAction: { kind: "scale1d", targetIds: [...s.selectedTargetIds], pivot: copyPt(p0), scaleAxis: u, scaleFactor: f, copy: copyYes(s),
+        ...(s.exactGhostMesh&&p2&&s.options.__scaleFactor===undefined?
+          {scaleReferenceLengths:[dist(p0,p1),dist(p0,p2)] as [number,number]}:{}) }, logMessage: `Scale1D: ×${label} along (${fmt2(u[0])}, ${fmt2(u[1])}, ${fmt2(u[2])})` });
     }
     case "Scale2D": {
       if (!p1) break;
-      const l1 = distXY(p0, p1);
-      const f = p2 ? (l1 > 1e-9 ? distXY(p0, p2) / l1 : 1) : 1;
-      return commitOut({ transformAction: { kind: "scale2d", targetIds: [...s.selectedTargetIds], pivot: copyPt(p0), scaleFactor: f, copy: copyYes(s) }, logMessage: `Scale2D: ×${fmt2(f)} about (${fmt2(p0[0])}, ${fmt2(p0[1])}, ${fmt2(p0[2])})` });
+      const original=scalePlaneLength(s,p0,p1), target=p2?scalePlaneLength(s,p0,p2):original;
+      return scale2DOutcome(s,p0,original>1e-9?target/original:1,p2?[original,target]:undefined);
     }
     case "Mirror": {
       if (!p1) break;
@@ -828,6 +855,10 @@ export function finishInteractiveSession(session: InteractiveSessionState, activ
   if (cmd === "ArrayPolar" && session.pickedPoints.length >= 1) {
     const pivot = session.pickedPoints[0] as Pt;
     const count = arrayPolarCount(session); const angle = arrayPolarAngle(session);
+    if(session.exactArray){
+      if(session.stepIndex===1)return continueOut({...session,stepIndex:2});
+      if(session.stepIndex===2)return exactPolarPreview(session,angle);
+    }
     return commitOut({ transformAction: { kind: "array_polar", targetIds: [...session.selectedTargetIds], pivot: copyPt(pivot), arrayCount: count, rotateDegZ: angle, polarNormal:session.polarNormal }, logMessage: `ArrayPolar: ${count} items ${fmt(angle)}\u00b0` });
   }
   if ((cmd === "Dim" || cmd === "DimAligned") && session.pickedPoints.length >= 2) {
@@ -896,9 +927,9 @@ export function applyInteractivePoint(
       if (degrees === null) return continueOut(session, { logMessage: "Angle: pick a different endpoint for the second line." });
       return commitOut({ logMessage: `Angle: ${fmt2(degrees)}°` });
     }
-    // Match the XY denominator used for the preview and commit.
+    // Measure in the same construction plane used for preview and commit.
     case "Scale2D":
-      if (picked.length === 2 && distXY(picked[0]!,pt) <= 1e-9) {
+      if (picked.length === 2 && scalePlaneLength(session,picked[0]!,pt) <= 1e-9) {
         return continueOut(cloneSession(session), { logMessage: "Pick a reference distinct from the base point in XY." });
       }
       return picked.length < 3 ? continueOut(cloneSession(session, picked)) : commitFromPoints(session, picked, activeLayer);
@@ -950,7 +981,9 @@ export function applyInteractivePoint(
       return continueOut(cloneSession(session, picked));
     }
     case "ArrayPolar": {
+      if (isYes(session.options.__selecting) || !pt.every(Number.isFinite)) return continueOut(session);
       if (picked.length === 1) return continueOut(cloneSession(session, picked));
+      if (session.exactArray) return session.stepIndex===3 ? finishInteractiveSession(session,activeLayer) : continueOut(session);
       const pivot = picked[0] as Pt;
       const count = arrayPolarCount(session); const angle = arrayPolarAngle(session);
       return commitOut({ transformAction: { kind: "array_polar", targetIds: [...session.selectedTargetIds], pivot: copyPt(pivot), arrayCount: count, rotateDegZ: angle, polarNormal:session.polarNormal }, logMessage: `ArrayPolar: ${count} items ${fmt(angle)}\u00b0` });
@@ -1007,11 +1040,20 @@ export function computeInteractivePreview(
   const labelAt = (text: string, anchor: Pt) => { out.dimensionLabel = text; out.dimensionAnchor = copyPt(anchor); };
   const cen = centerYes(session);
 
-  if (session.exactArray && !session.exactArray.alive()) return out;
+  if (session.exactArray && !session.exactArray.alive()) return {...out,markers:[]};
   if (session.unitCell) {
     const cell = session.unitCell;
-    if (p0) guide(p0,p1 ?? cursor);
-    for (const translate of cellOffsets(cell,p0,p1 ?? cursor,session.stepIndex===5 ? cursor : undefined)) {
+    const diagonal=p1??cursor, heightHover=session.stepIndex===5?cursor:undefined;
+    if (p0) {
+      guide(p0,diagonal);
+      if(session.exactArray) {
+        if(heightHover)guide(p0,heightHover);
+        const values=cellSpacings(cell,p0,diagonal,heightHover);
+        labelAt(["X","Y","Z"].flatMap((axis,i)=>cell.counts[i]>1&&(i!==2||p1)
+          ? [axis+" "+formatMeasurement(values[i],1,units)] : []).join(" · "),heightHover??diagonal);
+      }
+    }
+    for (const translate of cellOffsets(cell,p0,diagonal,heightHover)) {
       for (const mesh of cell.meshes) out.meshes.push(previewGhostMesh(transformMeshLocal(mesh,{translate})));
       for (const curve of cell.curves) out.curves.push(translateCurve(curve,translate));
     }
@@ -1264,18 +1306,21 @@ export function computeInteractivePreview(
       if (!p0) break;
       if (picked.length === 1) {
         guide(p0, cursor);
-        labelAt(`L ${fmt(distXY(p0, cursor))}`, cursor);
+        labelAt(`L ${fmt(scalePlaneLength(session,p0,cursor))}`, cursor);
         break;
       }
-      const l1 = distXY(p0, p1 as Pt);
-      const f = l1 > 1e-9 ? distXY(p0, cursor) / l1 : 1;
+      const l1=scalePlaneLength(session,p0,p1 as Pt);
+      const f=l1>1e-9?scalePlaneLength(session,p0,cursor)/l1:1;
       const ids = new Set(session.selectedTargetIds);
       if (unsupportedScale2D(allCurves,ids)) break;
       for (const curve of allCurves) {
         if (curve.id && ids.has(curve.id)) out.curves.push(scaleCurve(curve,p0,f,true));
       }
+      const plane=session.viewportPointFrame?.plane;
       for (const m of targetMeshes(session, allMeshes)) {
-        out.meshes.push(previewGhostMesh(transformMeshLocal(m, { scale: [f, f, 1], pivot: p0 })));
+        const ghost=plane?scaleMeshAlongAxis(scaleMeshAlongAxis(m,p0,plane.xAxis,f),p0,plane.yAxis,f)
+          :transformMeshLocal(m,{scale:[f,f,1],pivot:p0});
+        out.meshes.push(previewGhostMesh(ghost));
       }
       guide(p0, p1 as Pt);
       guide(p0, cursor);
@@ -1314,7 +1359,7 @@ export function computeInteractivePreview(
       if (!step) break;
       const targets = session.exactArray?.meshes ?? targetMeshes(session, allMeshes);
       const ids = new Set(session.selectedTargetIds);
-      const curves = allCurves.filter(c => c.id && ids.has(c.id));
+      const curves = session.exactArray?.curves ?? allCurves.filter(c => c.id && ids.has(c.id));
       guide(p0, end);
       if (!linearPreviewFits(count, targets, curves)) {
         labelAt("ArrayLinear: reduce the count or selection to preview every copy.", end);
@@ -1331,11 +1376,12 @@ export function computeInteractivePreview(
     case "ArrayPolar": {
       if (!p0) break;
       const count = arrayPolarCount(session); const angle = arrayPolarAngle(session);
-      const targets = targetMeshes(session, allMeshes);
+      if (session.exactArray && session.stepIndex!==3) break;
+      const targets = session.exactArray?.meshes ?? targetMeshes(session, allMeshes);
       const ids = new Set(session.selectedTargetIds);
-      const curves = allCurves.filter(c=>c.id && ids.has(c.id));
+      const curves = session.exactArray?.curves ?? allCurves.filter(c=>c.id && ids.has(c.id));
       const vertices = targets.reduce((sum,m)=>sum+m.positions.length,0) + curves.reduce((sum,c)=>sum+c.points.length,0);
-      const budget = Math.min(512 / Math.max(1,targets.length+curves.length),200000 / Math.max(1,vertices));
+      const budget = session.exactArray ? count-1 : Math.min(512 / Math.max(1,targets.length+curves.length),200000 / Math.max(1,vertices));
       const angles = polarTransforms(p0,count,angle,budget,session.polarNormal);
       for (const transform of angles) {
         for (const m of targets) out.meshes.push(previewGhostMesh(transformMeshLocal(m,transform)));
@@ -1490,6 +1536,27 @@ export function applyInteractiveTextInput(
     next.options.Direction=direction;
     return continueOut(next,{logMessage:`ArcCenter: Direction=${direction}`});
   }
+  if (cmd==="ArrayPolar" && session.exactArray && !isYes(session.options.__selecting)) {
+    if (/^rotate\s*=\s*yes$/i.test(text) || /^zoffset\s*=\s*[+-]?0(?:\.0+)?$/i.test(text))
+      return continueOut(session,{logMessage:"ArrayPolar: copies rotate with zero ZOffset."});
+    const stepAngle=/^stepangle\s*=\s*(.+)$/i.exec(text);
+    if (/^rotate\b|^zoffset\b/i.test(text))
+      return continueOut(session,{logMessage:"ArrayPolar: the exact kernel requires Rotate=Yes and ZOffset=0."});
+    if (stepAngle) {
+      if(session.stepIndex<2)return continueOut(session);
+      const step=Number(stepAngle[1]), count=arrayPolarCount(session);
+      return exactPolarPreview(session,Math.abs(step)*count===360?step*count:step*(count-1));
+    }
+    const input=polarInput(text,Math.min(2,session.stepIndex));
+    if(input){
+      if("error" in input)return continueOut(session,{logMessage:input.error});
+      if(input.angle)return session.stepIndex>=2?exactPolarPreview(session,input.value):continueOut(session);
+      const limit=Math.min(4,session.exactArray.maxItems);
+      if(input.value>limit)return continueOut(session,{logMessage:`ArrayPolar: exact item count must be 2 to ${limit}.`});
+      if(!session.pickedPoints.length)return continueOut(session);
+      return continueOut({...session,stepIndex:2,options:{...session.options,Count:String(input.value)}});
+    }
+  }
   if (cmd==="ArrayPolar" && /^(?:axis|orientation|rotate|uselastaxis|zoffset|stepangle)\b/i.test(text)) {
     return continueOut(session,{logMessage:"Unsupported live option. Start ArrayPolar Axis=CPlane or Axis=WorldZ. Copies rotate with the array."});
   }
@@ -1571,8 +1638,12 @@ export function applyInteractiveTextInput(
       const length = parseModelLength(text, units);
       if (length !== null) {
         const next = cloneSession(session);
-        next.options.__scaleFactor = String(length / dist(next.pickedPoints[0]!,next.pickedPoints[1]!));
-        return commitFromPoints(next, next.pickedPoints, activeLayer);
+        const original=dist(next.pickedPoints[0]!,next.pickedPoints[1]!);
+        next.options.__scaleFactor=String(length/original);
+        const outcome=commitFromPoints(next,next.pickedPoints,activeLayer);
+        if(session.exactGhostMesh&&outcome.transformAction)
+          outcome.transformAction.scaleReferenceLengths=[original,length];
+        return outcome;
       }
     }
   }
@@ -1670,18 +1741,23 @@ export function applyInteractiveTextInput(
 
   // Once a first reference establishes an original size, a scalar is the
   // desired length (not a multiplier). A point still follows the path above.
-  if (cmd === "Scale" && session.scaleLengthMode !== "factor" && session.pickedPoints.length === 2) {
-    const [pivot, reference] = session.pickedPoints as [Pt, Pt];
-    const originalLength = dist(pivot, reference);
+  if ((cmd==="Scale"&&session.scaleLengthMode!=="factor" || cmd==="Scale2D"&&!!session.viewportPointFrame) &&
+      session.pickedPoints.length===2) {
+    const [pivot, reference]=session.pickedPoints as [Pt,Pt];
+    const originalLength=cmd==="Scale2D"?scalePlaneLength(session,pivot,reference):dist(pivot,reference);
     const length = parseModelLength(text, units);
     const factor = length === null || !(originalLength >= 1e-12) ? NaN : length / originalLength;
     if (!(factor > 1e-12) || !Number.isFinite(Math.fround(factor)))
       return continueOut(session, { logMessage: "Enter a positive target length (mm, cm, m, ft or in)." });
-    return uniformScaleOutcome(session, pivot, factor);
+    const lengths:[number,number]=[originalLength,length!];
+    return cmd==="Scale2D"?scale2DOutcome(session,pivot,factor,lengths):uniformScaleOutcome(session,pivot,factor,lengths);
   }
 
   // Only scalar lengths at these stages use document or explicit units.
-  const moveLike = (cmd === "Move" || cmd === "Copy" || cmd === "Distance") && session.pickedPoints.length >= 1;
+  const exactLinear = cmd==="ArrayLinear" && !!session.exactArray && session.pickedPoints.length===1;
+  if(exactLinear && dist(cursor,session.pickedPoints[0]!)<=1e-12)
+    return continueOut(session,{logMessage:"ArrayLinear: point along the desired direction before entering spacing."});
+  const moveLike = (exactLinear || cmd === "Move" || cmd === "Copy" || cmd === "Distance") && session.pickedPoints.length >= 1;
   const height = cmd === "ExtrudeCrv" && session.pickConstraint.kind === "height" ? session.pickConstraint : null;
   if (moveLike || height) {
     const length = parseModelLength(text, units);
@@ -1710,7 +1786,7 @@ export function applyInteractiveTextInput(
     }
     if (cmd === "Scale2D" && session.pickedPoints.length >= 1) {
       const pivot = session.pickedPoints[0] as Pt;
-      return commitOut({ transformAction: { kind: "scale2d", targetIds: [...session.selectedTargetIds], pivot: copyPt(pivot), scaleFactor: value, copy: copyYes(session) }, logMessage: `Scale2D: ×${fmt2(value)} about (${fmt2(pivot[0])}, ${fmt2(pivot[1])}, ${fmt2(pivot[2])})` });
+      return scale2DOutcome(session,pivot,value);
     }
     const radiusStep = ["Circle", "Sphere", "Cylinder", "Cone", "Torus", "Polygon"].includes(cmd) && session.pickedPoints.length === 1;
     if (radiusStep) {
