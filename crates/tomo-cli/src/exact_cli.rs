@@ -515,3 +515,9 @@ pub(crate) fn run_render(args: &[String]) -> CliResult<Value> {
         "raster_visit_budget_used":raster.projection_visit_budget, "gpu":false,
     }))
 }
+#[path = "section_cli.rs"]
+mod section_cli;
+pub(crate) use section_cli::{mcp_descriptor as section_descriptor, mcp_section};
+pub(crate) fn run_section(args: &[String]) -> CliResult<Value> {
+    section_cli::run(args)
+}

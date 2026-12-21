@@ -884,7 +884,7 @@ pub struct SplitBody {
     pub evolution: TopologyEvolution,
 }
 
-fn bounded_dyadic(p: Vec3) -> bool {
+pub(super) fn bounded_dyadic(p: Vec3) -> bool {
     const MIN: f64 = f64::from_bits((1023 - 200) << 52);
     const MAX: f64 = f64::from_bits((1023 + 200) << 52);
     [p.x, p.y, p.z]
@@ -993,7 +993,7 @@ fn convex_shell(body: &BrepBodyV2, g: &Graph, t: f64) -> R<()> {
     Ok(())
 }
 
-fn crossing_point(a: Vec3, z: Vec3, da: f64, dz: f64, cut: Plane) -> R<Vec3> {
+pub(super) fn crossing_point(a: Vec3, z: Vec3, da: f64, dz: f64, cut: Plane) -> R<Vec3> {
     let dv = z - a;
     let earlier = da / (da - dz);
     let later = dz / (dz - da);

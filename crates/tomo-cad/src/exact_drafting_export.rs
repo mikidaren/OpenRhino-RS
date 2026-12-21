@@ -228,7 +228,15 @@ fn has_area(a: Point, b: Point) -> bool {
 }
 
 fn geom(edge: &ProjectedEdge, t: ParameterRange, format: DrawingFormat) -> R<Option<Geometry>> {
-    match &edge.curve {
+    geom_curve(&edge.curve, t, format)
+}
+
+fn geom_curve(
+    curve: &ProjectedCurve,
+    t: ParameterRange,
+    format: DrawingFormat,
+) -> R<Option<Geometry>> {
+    match curve {
         ProjectedCurve::Line { start, end } => {
             let a = xy(*start)?;
             let b = xy(*end)?;
@@ -1178,6 +1186,9 @@ impl Dxf {
     }
 
     fn standard_tables(&mut self, f: f64) -> R<[String; 2]> {
+        self.drawing_tables(f, false)
+    }
+    fn drawing_tables(&mut self, f: f64, section: bool) -> R<[String; 2]> {
         self.section("TABLES")?;
         let types = self.table("LTYPE", 4)?;
         for (name, desc, hidden) in [
@@ -1200,17 +1211,31 @@ impl Dxf {
             }
         }
         self.pair(0, "ENDTAB")?;
-        let layers = self.table("LAYER", 3)?;
-        for (name, aci, style) in [
-            ("0", 7, "CONTINUOUS"),
-            (VISIBLE, 7, "CONTINUOUS"),
-            (HIDDEN, 8, "MAKE2D_DASH"),
-        ] {
+        let rows: &[(&str, i32, &str, i32)] = if section {
+            &[
+                ("0", 7, "CONTINUOUS", -3),
+                ("SECTION_CUT", 7, "CONTINUOUS", 50),
+                ("SECTION_HATCH", 7, "CONTINUOUS", 13),
+                ("SECTION_VISIBLE", 7, "CONTINUOUS", 25),
+                ("SECTION_HIDDEN", 8, "MAKE2D_DASH", 18),
+            ]
+        } else {
+            &[
+                ("0", 7, "CONTINUOUS", -3),
+                (VISIBLE, 7, "CONTINUOUS", -3),
+                (HIDDEN, 8, "MAKE2D_DASH", -3),
+            ]
+        };
+        let layers = self.table("LAYER", rows.len() as u16)?;
+        for &(name, aci, style, weight) in rows {
             self.symbol("LAYER", &layers, "AcDbLayerTableRecord", name)?;
             self.pair(70, 0)?;
             self.pair(62, aci)?;
             self.pair(6, style)?;
             self.pair(290, 1)?;
+            if section {
+                self.pair(370, weight)?;
+            }
         }
         self.pair(0, "ENDTAB")?;
 
@@ -1316,7 +1341,17 @@ fn write_dxf_piece(
     exact_spline_parameters: bool,
 ) -> R<()> {
     let layer = if p.hidden { HIDDEN } else { VISIBLE };
-    match &p.geometry {
+    write_dxf_geometry(w, &p.geometry, owner, f, exact_spline_parameters, layer)
+}
+fn write_dxf_geometry(
+    w: &mut Dxf,
+    geometry: &Geometry,
+    owner: &str,
+    f: f64,
+    exact_spline_parameters: bool,
+    layer: &str,
+) -> R<()> {
+    match geometry {
         Geometry::Line(a, b) => {
             w.entity("LINE", owner, layer)?;
             w.pair(100, "AcDbLine")?;
@@ -1658,3 +1693,7 @@ pub use cylinder::{
     export_isolated_cylinder_dxf, export_isolated_cylinder_svg, CoincidentHiddenStrokes,
     CylinderDrawingExchangeError, IsolatedCylinderDrawingExchange,
 };
+
+#[path = "exact_section_export.rs"]
+mod exact_section_export;
+pub use exact_section_export::{export_exact_section_dxf, export_exact_section_svg};

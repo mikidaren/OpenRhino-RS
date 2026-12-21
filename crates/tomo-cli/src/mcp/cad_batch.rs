@@ -538,10 +538,16 @@ enum State {
     Ready,
 }
 
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Profile {
+    Cad,
+    Ifc,
+    Section,
+}
 struct Server {
     state: State,
     limits: Limits,
-    ifc_profile: bool,
+    profile: Profile,
 }
 
 fn only(fields: &Map<String, Value>, allowed: &[&str]) -> bool {
@@ -630,7 +636,7 @@ impl Server {
                     json!({
                         "protocolVersion": PROTOCOL,
                         "capabilities":{"tools":{"listChanged":false}},
-                        "serverInfo":{"name":if self.ifc_profile {"tomo3d-exact-ifc"} else {"tomo3d-exact-cad"},"version":env!("CARGO_PKG_VERSION")}
+                        "serverInfo":{"name":match self.profile {Profile::Ifc=>"tomo3d-exact-ifc",Profile::Section=>"tomo3d-exact-section",Profile::Cad=>"tomo3d-exact-cad"},"version":env!("CARGO_PKG_VERSION")}
                     }),
                 ))
             }
@@ -639,21 +645,44 @@ impl Server {
             "tools/list" | "tools/call" if self.state != State::Ready => {
                 Some(protocol_error(id, -32002, "server not initialized"))
             }
-            "tools/list" if params.is_empty() => {
-                Some(protocol_result(id, json!({"tools":[if self.ifc_profile { crate::ifc_import_cli::mcp_descriptor() } else {tool_descriptor()}]})))
-            }
+            "tools/list" if params.is_empty() => Some(protocol_result(
+                id,
+                json!({"tools":[match self.profile {Profile::Ifc=>crate::ifc_import_cli::mcp_descriptor(),Profile::Section=>crate::exact_cli::section_descriptor(),Profile::Cad=>tool_descriptor()}]}),
+            )),
             "tools/list" => Some(invalid_params()),
             "tools/call" => {
                 if !only(params, &["name", "arguments"]) {
                     return Some(invalid_params());
                 }
-                if self.ifc_profile {
-                    if params.get("name").and_then(Value::as_str) != Some(crate::ifc_import_cli::MCP_TOOL) {
+                if self.profile == Profile::Section {
+                    if params.get("name").and_then(Value::as_str) != Some("tomo3d_section") {
                         return Some(protocol_error(id, -32602, "unknown tool"));
                     }
-                    let Some(arguments)=params.get("arguments") else { return Some(invalid_params()); };
+                    let Some(arguments) = params.get("arguments") else {
+                        return Some(invalid_params());
+                    };
+                    return Some(match crate::exact_cli::mcp_section(arguments) {
+                        Ok(value) => {
+                            let failed = value["status"] != "ok";
+                            tool_response(id, value, failed)
+                        }
+                        Err(_) => invalid_params(),
+                    });
+                }
+                if self.profile == Profile::Ifc {
+                    if params.get("name").and_then(Value::as_str)
+                        != Some(crate::ifc_import_cli::MCP_TOOL)
+                    {
+                        return Some(protocol_error(id, -32602, "unknown tool"));
+                    }
+                    let Some(arguments) = params.get("arguments") else {
+                        return Some(invalid_params());
+                    };
                     return Some(match crate::ifc_import_cli::mcp_import(arguments) {
-                        Ok(value) => { let failed=value["status"]!="ok"; tool_response(id,value,failed) },
+                        Ok(value) => {
+                            let failed = value["status"] != "ok";
+                            tool_response(id, value, failed)
+                        }
                         Err(_) => invalid_params(),
                     });
                 }
@@ -731,10 +760,14 @@ impl Write for BoundedOutput {
 }
 
 fn encode_response(response: &Value, cap: usize) -> Result<Vec<u8>, String> {
-    encode_profile_response(response,cap,false)
+    encode_profile_response(response, cap, Profile::Cad)
 }
 
-fn encode_profile_response(response: &Value, cap: usize, ifc_profile: bool) -> Result<Vec<u8>, String> {
+fn encode_profile_response(
+    response: &Value,
+    cap: usize,
+    profile: Profile,
+) -> Result<Vec<u8>, String> {
     let mut out = BoundedOutput {
         bytes: Vec::new(),
         cap: cap.saturating_sub(1),
@@ -747,28 +780,36 @@ fn encode_profile_response(response: &Value, cap: usize, ifc_profile: bool) -> R
             code: "response_budget",
         };
         out.bytes.clear();
-        let failure = if ifc_profile {
+        let failure = if profile == Profile::Ifc {
             json!({"schema":"tomo.ifc-import/1","status":"error","error":"response_budget"})
-        } else { fail.value() };
+        } else if profile == Profile::Section {
+            json!({"schema":"tomo.section-exact/1","status":"error","error":"response_budget"})
+        } else {
+            fail.value()
+        };
         serde_json::to_writer(&mut out, &tool_response(id, failure, true))
             .map_err(|_| "CAD MCP cannot encode budget error within response budget".to_string())?;
     }
     Ok(out.bytes)
 }
 
-fn serve_with_limits(reader: impl BufRead, writer: impl Write, limits: Limits) -> Result<usize, String> {
-    serve_profile(reader, writer, limits, false)
+fn serve_with_limits(
+    reader: impl BufRead,
+    writer: impl Write,
+    limits: Limits,
+) -> Result<usize, String> {
+    serve_profile(reader, writer, limits, Profile::Cad)
 }
 fn serve_profile(
     mut reader: impl BufRead,
     mut writer: impl Write,
     limits: Limits,
-    ifc_profile: bool,
+    profile: Profile,
 ) -> Result<usize, String> {
     let mut server = Server {
         state: State::New,
         limits,
-        ifc_profile,
+        profile,
     };
     let mut count = 0usize;
     loop {
@@ -790,8 +831,11 @@ fn serve_profile(
             .checked_add(1)
             .ok_or_else(|| "CAD MCP frame count exhausted".to_string())?;
         if let Some(response) = response {
-            let mut bytes = if ifc_profile { encode_profile_response(&response,limits.reply_bytes,true)? }
-                else { encode_response(&response, limits.reply_bytes)? };
+            let mut bytes = if profile != Profile::Cad {
+                encode_profile_response(&response, limits.reply_bytes, profile)?
+            } else {
+                encode_response(&response, limits.reply_bytes)?
+            };
             bytes.push(b'\n');
             writer
                 .write_all(&bytes)
@@ -814,7 +858,21 @@ pub(crate) fn serve_stdio() -> Result<usize, String> {
 }
 
 pub(crate) fn serve_ifc_stdio() -> Result<usize, String> {
-    serve_profile(io::stdin().lock(), io::stdout().lock(), LIMITS, true)
+    serve_profile(
+        io::stdin().lock(),
+        io::stdout().lock(),
+        LIMITS,
+        Profile::Ifc,
+    )
+}
+
+pub(crate) fn serve_section_stdio() -> Result<usize, String> {
+    serve_profile(
+        io::stdin().lock(),
+        io::stdout().lock(),
+        LIMITS,
+        Profile::Section,
+    )
 }
 
 #[cfg(test)]

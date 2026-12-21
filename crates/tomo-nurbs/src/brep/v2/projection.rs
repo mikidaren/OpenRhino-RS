@@ -92,12 +92,12 @@ pub struct ProjectedEdge {
 // significant bits. Internal terms need not be individually representable
 // as f64; only an admitted final coefficient must fit f64 exactly.
 #[derive(Clone, Copy)]
-struct Dyadic {
-    significand: i128,
+pub(super) struct Dyadic {
+    pub(super) significand: i128,
     exponent: i32,
 }
 impl Dyadic {
-    const ZERO: Self = Self { significand: 0, exponent: 0 };
+    pub(super) const ZERO: Self = Self { significand: 0, exponent: 0 };
 
     fn new(significand: i128, exponent: i32) -> Self {
         if significand == 0 {
@@ -107,7 +107,7 @@ impl Dyadic {
         Self { significand: significand >> tz, exponent: exponent + tz as i32 }
     }
 
-    fn from_f64(value: f64) -> Result<Self> {
+    pub(super) fn from_f64(value: f64) -> Result<Self> {
         if !value.is_finite() {
             return Err(invalid("projection_coordinates", "nonfinite view or model coefficient"));
         }
@@ -128,7 +128,7 @@ impl Dyadic {
         })
     }
 
-    fn add(self, rhs: Self) -> Result<Self> {
+    pub(super) fn add(self, rhs: Self) -> Result<Self> {
         if self.significand == 0 {
             return Ok(rhs);
         }
@@ -145,18 +145,18 @@ impl Dyadic {
         Ok(Self::new(s, e))
     }
 
-    fn sub(self, rhs: Self) -> Result<Self> {
+    pub(super) fn sub(self, rhs: Self) -> Result<Self> {
         self.add(rhs.negate()?)
     }
 
-    fn mul(self, rhs: Self) -> Result<Self> {
+    pub(super) fn mul(self, rhs: Self) -> Result<Self> {
         Ok(Self::new(
             self.significand.checked_mul(rhs.significand).ok_or_else(arithmetic_limit)?,
             self.exponent + rhs.exponent,
         ))
     }
 
-    fn to_f64(self) -> Result<f64> {
+    pub(super) fn to_f64(self) -> Result<f64> {
         let sig = self.significand.unsigned_abs();
         if sig == 0 {
             return Ok(0.);

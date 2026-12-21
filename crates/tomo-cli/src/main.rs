@@ -5,11 +5,11 @@
 //! script, or an MCP client.
 
 mod animate;
-mod exact_io;
 mod exact_cli;
+mod exact_io;
 mod ifc_import_cli;
-mod lint_v2;
 mod level_bake;
+mod lint_v2;
 mod make2d;
 mod make2d_exact;
 mod mcp;
@@ -25,11 +25,10 @@ use std::process::ExitCode;
 
 use crate::scene::{
     apply_param_overrides, convert_file, doc_from_json_value_with_params, eval_blueprint_graph,
-    inspect_with_preview, load_blueprint, parse_section_heights, CliResult,
-    SceneDoc,
+    inspect_with_preview, load_blueprint, parse_section_heights, CliResult, SceneDoc,
 };
-use tomo_blueprint::{node_catalog, NodeSpec};
 use serde_json::{json, Value};
+use tomo_blueprint::{node_catalog, NodeSpec};
 
 fn main() -> ExitCode {
     let args: Vec<String> = std::env::args().skip(1).collect();
@@ -38,8 +37,14 @@ fn main() -> ExitCode {
         return ExitCode::SUCCESS;
     }
     let is_mcp = matches!(args.first().map(String::as_str), Some("mcp"));
-    let is_lint = matches!(args.first().map(String::as_str), Some("lint" | "clearance" | "shadow-exact"));
-    let is_takeoff = matches!(args.first().map(String::as_str), Some("takeoff" | "mass-props"));
+    let is_lint = matches!(
+        args.first().map(String::as_str),
+        Some("lint" | "clearance" | "shadow-exact")
+    );
+    let is_takeoff = matches!(
+        args.first().map(String::as_str),
+        Some("takeoff" | "mass-props")
+    );
     match run(&args) {
         Ok(value) => {
             if !is_mcp {
@@ -68,8 +73,8 @@ fn main() -> ExitCode {
         }
         Err(err) => {
             let payload = json!({ "ok": false, "error": err });
-            let text = serde_json::to_string_pretty(&payload)
-                .unwrap_or_else(|_| payload.to_string());
+            let text =
+                serde_json::to_string_pretty(&payload).unwrap_or_else(|_| payload.to_string());
             eprintln!("{text}");
             ExitCode::FAILURE
         }
@@ -111,6 +116,7 @@ fn help_text() -> &'static str {
        tomo3d convert <input> <output> [--json]\n\
        tomo3d render-exact <input> --out <new.png> [--input-format checkpoint|brep-v2|step-v2] [--views 4view|front|top|right|iso] [--chord-m metres]\n\
        tomo3d make2d-exact <checkpoint> [--view top|front|right|isometric] [--body-id ID] [--select semantic] [--out NEW.svg|NEW.dxf]\n\
+       tomo3d section <checkpoint> --body-id ID --expect-revision N --local-axis x|y|z --offset-m M [--hatch-spacing-m M --hatch-phase-m M] [--background] [--out NEW.json|NEW.svg|NEW.dxf]\n\
        tomo3d kernel apply --commands <file> [--checkpoint-in <file>] --checkpoint-out <new-file>\n\
        tomo3d kernel bake-levels <plan.json> --checkpoint-out <new.json> [--checkpoint-in <old.json>]\n\
        tomo3d kernel step <input> --out <new.step> [--schema ap214|ap242] [--body-id ID]\n\
@@ -124,7 +130,7 @@ fn help_text() -> &'static str {
        tomo3d clearance <checkpoint> --a ID --b ID --min-m metres [--expect-revision N] [--tol-m metres]\n\
        tomo3d shadow-exact <checkpoint> --body-id ID --receiver-z-m Z --ray DX,DY,DZ [--point-xy-m X,Y] [--expect-revision N] [--tol-m metres]\n\
        tomo3d takeoff|mass-props <checkpoint> [--entity-id ID ...] [--curtain-entity-id ID ...] [--require-complete] [--area-error-m2 M2] [--bounds-error-m M] [--format json|csv] [--out NEW.json|NEW.csv]\n\
-       tomo3d mcp [--profile exact-cad|exact-ifc]\n\
+       tomo3d mcp [--profile exact-cad|exact-ifc|exact-section]\n\
      \n\
      Geometry commands for `cmd` (chain with `;`):\n\
        Box w d h, Cylinder r h, Sphere r, Cone r h, Torus R r, Plane w d,\n\
@@ -187,6 +193,7 @@ pub(crate) fn run(args: &[String]) -> CliResult<Value> {
         "kernel" => scene::run_kernel(rest),
         "lint" => exact_cli::run_lint(rest),
         "clearance" => exact_cli::run_clearance(rest),
+        "section" => exact_cli::run_section(rest),
         "shadow-exact" => exact_cli::run_shadow(rest),
         "takeoff" | "mass-props" => takeoff_cli::run(rest),
         "cmd" => run_cmd(rest),
@@ -202,7 +209,8 @@ pub(crate) fn run(args: &[String]) -> CliResult<Value> {
                 [] => mcp::serve_stdio()?,
                 [flag, profile] if flag == "--profile" && profile == "exact-cad" => mcp::cad_batch::serve_stdio()?,
                 [flag, profile] if flag == "--profile" && profile == "exact-ifc" => mcp::cad_batch::serve_ifc_stdio()?,
-                _ => return Err("usage: tomo3d mcp [--profile exact-cad|exact-ifc]".into()),
+                [flag, profile] if flag == "--profile" && profile == "exact-section" => mcp::cad_batch::serve_section_stdio()?,
+                _ => return Err("usage: tomo3d mcp [--profile exact-cad|exact-ifc|exact-section]".into()),
             };
             Ok(json!({
                 "ok": true,
@@ -317,7 +325,10 @@ fn parse_options(tokens: &[String], extra_values: &[&str]) -> CliResult<Args> {
                 Some((key, value)) => (key, Some(value.to_string())),
                 None => (rest, None),
             };
-            if VALUE_FLAGS.contains(&key) || REPEATABLE_FLAGS.contains(&key) || extra_values.contains(&key) {
+            if VALUE_FLAGS.contains(&key)
+                || REPEATABLE_FLAGS.contains(&key)
+                || extra_values.contains(&key)
+            {
                 let value = match inline {
                     Some(value) => value,
                     None => {
@@ -381,7 +392,10 @@ fn run_catalog(rest: &[String]) -> CliResult<Value> {
     let args = parse_args(rest)?;
     let all = node_catalog();
     let total = all.len();
-    let category = args.value("category").map(str::trim).filter(|v| !v.is_empty());
+    let category = args
+        .value("category")
+        .map(str::trim)
+        .filter(|v| !v.is_empty());
     let search = args
         .value("search")
         .map(str::trim)
@@ -398,7 +412,10 @@ fn run_catalog(rest: &[String]) -> CliResult<Value> {
             if let Some(needle) = &search {
                 let matches = spec.kind.to_ascii_lowercase().contains(needle.as_str())
                     || spec.title.to_ascii_lowercase().contains(needle.as_str())
-                    || spec.description.to_ascii_lowercase().contains(needle.as_str());
+                    || spec
+                        .description
+                        .to_ascii_lowercase()
+                        .contains(needle.as_str());
                 if !matches {
                     return false;
                 }
@@ -481,8 +498,8 @@ fn check_output_paths<'a>(args: &Args, flags: impl IntoIterator<Item = &'a str>)
     let mut seen = HashMap::new();
     for flag in flags {
         if let Some(path) = args.value(flag) {
-            let key = output_key(path)
-                .map_err(|err| format!("invalid --{flag} path '{path}': {err}"))?;
+            let key =
+                output_key(path).map_err(|err| format!("invalid --{flag} path '{path}': {err}"))?;
             if let Some(previous) = seen.insert(key, flag) {
                 return Err(format!(
                     "--{previous} and --{flag} target the same output path: {path}"
@@ -523,8 +540,8 @@ fn run_eval(rest: &[String]) -> CliResult<Value> {
         return Err("missing blueprint path or inline JSON".to_string());
     }
     let outputs = [
-        "out-step", "out-iges", "out-obj", "out-stl", "out-dxf", "out-gltf", "out-glb",
-        "out-ply", "out-svg", "out-pdf", "out-3dm",
+        "out-step", "out-iges", "out-obj", "out-stl", "out-dxf", "out-gltf", "out-glb", "out-ply",
+        "out-svg", "out-pdf", "out-3dm",
     ];
     check_output_paths(&args, outputs)?;
     let params = parse_param_overrides(&args)?;
@@ -543,8 +560,8 @@ fn run_cmd(rest: &[String]) -> CliResult<Value> {
         return Err("missing command string (or --script <file>)".to_string());
     }
     let outputs = [
-        "out-step", "out-obj", "out-stl", "out-dxf", "out-gltf", "out-glb", "out-ply",
-        "out-svg", "out-pdf", "out-3dm",
+        "out-step", "out-obj", "out-stl", "out-dxf", "out-gltf", "out-glb", "out-ply", "out-svg",
+        "out-pdf", "out-3dm",
     ];
     check_output_paths(&args, outputs.into_iter().chain(["out-doc"]))?;
     let mut doc = match args.value("doc") {
@@ -580,19 +597,19 @@ fn run_cmd(rest: &[String]) -> CliResult<Value> {
 
 fn run_inspect(rest: &[String]) -> CliResult<Value> {
     let args = parse_options(rest, &["extrude-height"])?;
-    let height = args.value("extrude-height")
-        .map(|s| s.parse::<f64>().map_err(|_| "invalid --extrude-height".to_string()))
+    let height = args
+        .value("extrude-height")
+        .map(|s| {
+            s.parse::<f64>()
+                .map_err(|_| "invalid --extrude-height".to_string())
+        })
         .transpose()?;
     let path = args.positional(0, "input path")?.to_string();
     let sections = args
         .value("sections")
         .map(parse_section_heights)
         .transpose()?;
-    let value = inspect_with_preview(
-        Path::new(&path),
-        height,
-        sections.as_deref(),
-    )?;
+    let value = inspect_with_preview(Path::new(&path), height, sections.as_deref())?;
     Ok(with_field(value, "command", json!("inspect")))
 }
 
@@ -600,11 +617,7 @@ fn run_convert(rest: &[String]) -> CliResult<Value> {
     let args = parse_args(rest)?;
     let input = args.positional(0, "input path")?.to_string();
     let output = args.positional(1, "output path")?.to_string();
-    let value = convert_file(
-        Path::new(&input),
-        Path::new(&output),
-        None,
-    )?;
+    let value = convert_file(Path::new(&input), Path::new(&output), None)?;
     Ok(with_field(value, "command", json!("convert")))
 }
 
@@ -841,13 +854,25 @@ mod tests {
         let original = std::fs::read(&input).unwrap();
         std::fs::write(&output, b"existing scene").unwrap();
         std::fs::write(&step, b"existing STEP").unwrap();
-        let error = run(&args(&["cmd","BooleanSplit 0 1","--doc",input.to_str().unwrap(),
-            "--out-doc",output.to_str().unwrap(),"--out-step",step.to_str().unwrap(),"--json"])).unwrap_err();
+        let error = run(&args(&[
+            "cmd",
+            "BooleanSplit 0 1",
+            "--doc",
+            input.to_str().unwrap(),
+            "--out-doc",
+            output.to_str().unwrap(),
+            "--out-step",
+            step.to_str().unwrap(),
+            "--json",
+        ]))
+        .unwrap_err();
         assert!(error.contains("exact or SubD authority"), "{error}");
         assert_eq!(std::fs::read(&input).unwrap(), original);
         assert_eq!(std::fs::read(&output).unwrap(), b"existing scene");
         assert_eq!(std::fs::read(&step).unwrap(), b"existing STEP");
-        for path in [input,output,step] { std::fs::remove_file(path).unwrap(); }
+        for path in [input, output, step] {
+            std::fs::remove_file(path).unwrap();
+        }
     }
 
     #[test]
@@ -861,8 +886,10 @@ mod tests {
         approx(value["volume"].as_f64().unwrap(), 1500.0);
         assert_eq!(value["mesh_count"], json!(1));
         assert!(value["message"].as_str().unwrap().contains("What"));
-        assert_eq!(value["command"].as_str().unwrap(),
-            "Box 10 10 10; Move 1,2,3; PushPull 2 5 extrude; What");
+        assert_eq!(
+            value["command"].as_str().unwrap(),
+            "Box 10 10 10; Move 1,2,3; PushPull 2 5 extrude; What"
+        );
     }
 
     #[test]
@@ -1049,7 +1076,10 @@ mod tests {
         );
 
         let help = run(&args(&["help"])).unwrap();
-        assert!(help["text"].as_str().unwrap().starts_with("tomo3d — TOMO3D "));
+        assert!(help["text"]
+            .as_str()
+            .unwrap()
+            .starts_with("tomo3d — TOMO3D "));
 
         assert!(run(&args(&["frobnicate"])).is_err());
     }
@@ -1161,9 +1191,13 @@ mod tests {
         assert!(entry["title"].as_str().is_some_and(|t| !t.is_empty()));
         assert!(entry.get("description").is_none());
         let inputs = entry["inputs"].as_array().unwrap();
-        assert!(inputs.iter().all(|pin| pin.as_str().is_some_and(|s| s.contains(':'))));
+        assert!(inputs
+            .iter()
+            .all(|pin| pin.as_str().is_some_and(|s| s.contains(':'))));
         assert!(inputs.iter().any(|pin| pin == &json!("width:Float")));
-        assert!(entry["outputs"].as_array().is_some_and(|pins| !pins.is_empty()));
+        assert!(entry["outputs"]
+            .as_array()
+            .is_some_and(|pins| !pins.is_empty()));
 
         // Default catalog stays bulky/backwards compatible.
         let full = run(&args(&["catalog", "--json"])).unwrap();
@@ -1174,7 +1208,9 @@ mod tests {
             .iter()
             .find(|node| node["kind"] == json!("solid.box"))
             .expect("solid.box entry");
-        assert!(full_entry["description"].as_str().is_some_and(|d| !d.is_empty()));
+        assert!(full_entry["description"]
+            .as_str()
+            .is_some_and(|d| !d.is_empty()));
         assert!(!full_entry["inputs"][0]["default_value"].is_null());
     }
 
@@ -1432,10 +1468,7 @@ mod tests {
         assert_eq!(small["views"], json!("perspective"));
         assert_eq!(small["mode"], json!("shaded"));
         assert_eq!(small["applied_params"].as_array().unwrap().len(), 1);
-        assert_eq!(
-            small["applied_params"][0]["node_id"],
-            json!("width_slider")
-        );
+        assert_eq!(small["applied_params"][0]["node_id"], json!("width_slider"));
 
         let large = run(&args(&[
             "render",

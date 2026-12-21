@@ -22,6 +22,7 @@ pub mod validate;
 
 pub mod measure;
 pub mod projection;
+pub mod section_v2;
 pub mod projection_hlr;
 pub mod projection_cylinder;
 pub mod tessellate;
