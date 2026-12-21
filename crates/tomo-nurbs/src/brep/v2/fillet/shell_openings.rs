@@ -235,7 +235,14 @@ fn reverse_inner(c: &Coedge, prefix: &str) -> R<Coedge> {
 }
 
 type Children = BTreeMap<TopologyId, Vec<TopologyId>>;
-fn split_c(c: &Coedge, q: &Coedge, prefix: &str, splits: &mut Children) -> R<[Coedge; 2]> {
+fn split_c(
+    c: &Coedge,
+    q: &Coedge,
+    prefix: &str,
+    splits: &mut Children,
+    discard_start: bool,
+    discard_end: bool,
+) -> R<Vec<Coedge>> {
     let (u, v, domain) = trim(c)?;
     let (x, y, _) = trim(q)?;
     if c.orientation != q.orientation {
@@ -253,7 +260,25 @@ fn split_c(c: &Coedge, q: &Coedge, prefix: &str, splits: &mut Children) -> R<[Co
         orientation: c.orientation,
         pcurve: PCurve2D::Line { start, end, domain },
     };
-    let out = [part(reversed, u, x), part(!reversed, y, v)];
+    let discarded = if reversed {
+        [discard_end, discard_start]
+    } else {
+        [discard_start, discard_end]
+    };
+    let mut out = vec![];
+    if !discarded[0] {
+        out.push(part(reversed, u, x));
+    }
+    if !discarded[1] {
+        out.push(part(!reversed, y, v));
+    }
+    if out.len() < 2 {
+        if let Some(p) = out.first_mut() {
+            p.id = c.id.clone();
+            p.edge = c.edge.clone();
+        }
+        return Ok(out);
+    }
     splits.insert(
         TopologyId::Coedge(c.id.clone()),
         out.iter()
@@ -434,14 +459,29 @@ pub(super) fn sew_prepared_openings(
     }
     if graph.vertex_faces.values().any(|fs| {
         let count = fs.iter().filter(|f| selected.contains(*f)).count();
-        count > 2 || (count != 0 && fs.len() != 3)
+        count != 0 && fs.len() != 3
     }) {
         return Err(unsupported(
             OP,
-            "adjacent apertures require trihedral vertices with at most two stationary supports",
+            "adjacent apertures require trihedral incident supports",
         ));
     }
     let inner = Index::new(&inner_body);
+    // At a vertex with three stationary aperture supports the two hulls
+    // contain the exact same point. It is removed with the aperture union,
+    // not welded into the resulting material boundary.
+    let discarded: BTreeSet<_> = graph
+        .vertex_faces
+        .iter()
+        .filter(|(_, fs)| fs.len() == 3 && fs.iter().all(|f| selected.contains(f)))
+        .map(|(id, _)| id.clone())
+        .collect();
+    if discarded
+        .iter()
+        .any(|v| outer.vertices.get(v) != inner.vertices.get(v))
+    {
+        return Err(ambiguous());
+    }
     for f in &body.faces {
         if !selected.contains(&f.id) {
             let o = frame(f, OP)?.origin;
@@ -501,9 +541,18 @@ pub(super) fn sew_prepared_openings(
         }
         let x = p.map(|p| xyz(p)[axis]);
         let direction = if x[3] > x[0] { 1. } else { -1. };
-        if !x.windows(2).all(|w| {
+        let allowed = [
+            discarded.contains(&e.start),
+            false,
+            discarded.contains(&e.end),
+        ];
+        if !x.windows(2).zip(allowed).all(|(w, removed)| {
             let gap = (w[1] - w[0]) * direction;
-            gap.is_finite() && gap.next_down() > tolerance
+            if removed {
+                gap == 0.
+            } else {
+                gap.is_finite() && gap.next_down() > tolerance
+            }
         }) {
             return Err(unstable(
                 OP,
@@ -533,11 +582,22 @@ pub(super) fn sew_prepared_openings(
     {
         prefix.push(':');
     }
-    let mut vertices = body.vertices.clone();
-    vertices.extend(inner_body.vertices.iter().map(|v| Vertex {
-        id: inner_vertex(&prefix, &v.id),
-        position: v.position,
-    }));
+    let mut vertices: Vec<_> = body
+        .vertices
+        .iter()
+        .filter(|v| !discarded.contains(&v.id))
+        .cloned()
+        .collect();
+    vertices.extend(
+        inner_body
+            .vertices
+            .iter()
+            .filter(|v| !discarded.contains(&v.id))
+            .map(|v| Vertex {
+                id: inner_vertex(&prefix, &v.id),
+                position: v.position,
+            }),
+    );
     let mut physical = BTreeSet::new();
     if vertices
         .iter()
@@ -556,27 +616,46 @@ pub(super) fn sew_prepared_openings(
     let mut splits = Children::new();
     for e in &body.edges {
         if joined.contains_key(&e.id) {
-            let a = edge_part(&prefix, &e.id, false);
-            let z = edge_part(&prefix, &e.id, true);
-            edges.push(put_line(
-                a.clone(),
-                e.start.clone(),
-                inner_vertex(&prefix, &e.start),
-                &points,
-                e.domain,
-            ));
-            edges.push(put_line(
-                z.clone(),
-                inner_vertex(&prefix, &e.end),
-                e.end.clone(),
-                &points,
-                e.domain,
-            ));
-            splits.insert(
-                TopologyId::Edge(e.id.clone()),
-                vec![TopologyId::Edge(a), TopologyId::Edge(z)],
-            );
+            let start = !discarded.contains(&e.start);
+            let end = !discarded.contains(&e.end);
+            let a = if end {
+                edge_part(&prefix, &e.id, false)
+            } else {
+                e.id.clone()
+            };
+            let z = if start {
+                edge_part(&prefix, &e.id, true)
+            } else {
+                e.id.clone()
+            };
+            if start {
+                edges.push(put_line(
+                    a.clone(),
+                    e.start.clone(),
+                    inner_vertex(&prefix, &e.start),
+                    &points,
+                    e.domain,
+                ));
+            }
+            if end {
+                edges.push(put_line(
+                    z.clone(),
+                    inner_vertex(&prefix, &e.end),
+                    e.end.clone(),
+                    &points,
+                    e.domain,
+                ));
+            }
+            if start && end {
+                splits.insert(
+                    TopologyId::Edge(e.id.clone()),
+                    vec![TopologyId::Edge(a), TopologyId::Edge(z)],
+                );
+            }
         } else {
+            if discarded.contains(&e.start) || discarded.contains(&e.end) {
+                return Err(ambiguous());
+            }
             edges.push(e.clone());
         }
     }
@@ -604,7 +683,15 @@ pub(super) fn sew_prepared_openings(
             let c = outer.uses[id];
             if joined.contains_key(&c.edge) {
                 touches = true;
-                boundary.extend(split_c(c, inner.uses[id], &prefix, &mut splits)?);
+                let e = outer.edges[&c.edge];
+                boundary.extend(split_c(
+                    c,
+                    inner.uses[id],
+                    &prefix,
+                    &mut splits,
+                    discarded.contains(&e.start),
+                    discarded.contains(&e.end),
+                )?);
             } else {
                 boundary.push(c.clone());
             }

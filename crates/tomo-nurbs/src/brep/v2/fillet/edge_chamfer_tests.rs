@@ -357,3 +357,89 @@ fn metric_5mm_rim_setbacks_retain_both_analytic_supports_and_reject_lost_precisi
             | Err(BrepV2Error::UnsupportedDegeneracy { .. })
     ));
 }
+#[test]
+fn h3_actual_original_three_rail_star() {
+    let b = crate::brep::v2::primitives::create_box(
+        BodyId("star".into()),
+        RigidPlacement::try_from(Plane::xy()).unwrap(),
+        4.,
+        3.,
+        2.,
+    )
+    .unwrap();
+    let rails:Vec<_>=b.edges.iter().filter(|e|matches!(e.curve,Curve3D::Line{start,end} if start==Vec3::zero()||end==Vec3::zero())).collect();
+    assert_eq!(rails.len(), 3);
+    for (n, setbacks, expected) in [
+        ("unequal", [0.5, 0.375, 0.25], 48033. / 2048.),
+        ("equal", [0.5; 3], 735. / 32.),
+    ] {
+        let members = rails
+            .iter()
+            .enumerate()
+            .map(|(i, e)| {
+                let Curve3D::Line { start, end } = e.curve else {
+                    panic!()
+                };
+                let v = end - start;
+                let k = if v.z != 0. {
+                    0
+                } else if v.y != 0. {
+                    1
+                } else {
+                    2
+                };
+                ChamferStarMemberV2 {
+                    edge: e.id.clone(),
+                    setback: setbacks[k],
+                    new_face: FaceId(format!("{n}-{i}")),
+                }
+            })
+            .collect::<Vec<_>>();
+        let r = chamfer_edge_star(&b, &members, 1e-9).unwrap();
+        let m = crate::brep::v2::measure::measure(&r.body).unwrap();
+        assert!((m.volume - expected).abs() < 1e-9, "{n}: {}", m.volume);
+        for schema in [
+            crate::brep::v2::step_io::StepSchema::Ap214,
+            crate::brep::v2::step_io::StepSchema::Ap242,
+        ] {
+            let x = crate::brep::v2::step_io::write_step(&r.body, schema).unwrap();
+            assert_eq!(crate::brep::v2::step_io::read_step(&x).unwrap(), r.body);
+        }
+    }
+}
+#[test]
+fn h3_nonbox_star_and_explicit_triangular_miter() {
+    let pts = [[0., 0.], [4., 0.], [0., 4.]];
+    let b = create_extrude_profile(
+        BodyId("nonbox-star".into()),
+        &PlanarProfile {
+            frame: Plane::xy(),
+            outer: (0..3)
+                .map(|i| ProfileSegment::Line {
+                    start: pts[i],
+                    end: pts[(i + 1) % 3],
+                })
+                .collect(),
+            holes: vec![],
+        },
+        Vec3::new(0., 0., 2.),
+        T,
+    )
+    .unwrap();
+    let make = |b: &BrepBodyV2| {
+        b.edges.iter().filter(|e|matches!(e.curve,Curve3D::Line{start,end}if start==Vec3::zero()||end==Vec3::zero())).enumerate().map(|(i,e)|ChamferStarMemberV2{edge:e.id.clone(),setback:0.5,new_face:FaceId(format!("star-{i}"))}).collect::<Vec<_>>()
+    };
+    let r = chamfer_edge_star(&b, &make(&b), T).unwrap();
+    assert!((measure(&r.body).unwrap().volume - 1429. / 96.).abs() < T);
+    let b = cuboid();
+    let r = chamfer_edge_star_miter(&b, &make(&b), FaceId("miter".into()), T).unwrap();
+    assert!((measure(&r.body).unwrap().volume - 551. / 24.).abs() < T);
+    for schema in [
+        crate::brep::v2::step_io::StepSchema::Ap214,
+        crate::brep::v2::step_io::StepSchema::Ap242,
+    ] {
+        let x = crate::brep::v2::step_io::write_step(&r.body, schema).unwrap();
+        let b = crate::brep::v2::step_io::read_step(&x).unwrap();
+        assert_eq!(b, r.body);
+    }
+}

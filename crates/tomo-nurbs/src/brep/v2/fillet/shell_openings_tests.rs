@@ -249,7 +249,7 @@ fn wave_b_shell_openings_pentagonal_sleeve_keeps_isolated_hole_and_joined_rims()
 }
 
 #[test]
-fn wave_b_shell_openings_ambiguous_corner_curvature_and_degenerate_thickness_refuse() {
+fn h3_shell_openings_stationary_corner_admits_curvature_and_degenerate_thickness_refuse() {
     let b = block();
     let prev = b.clone();
     let corner = [
@@ -257,10 +257,20 @@ fn wave_b_shell_openings_ambiguous_corner_curvature_and_degenerate_thickness_ref
         select(&b, Vec3::unit_y()),
         select(&b, Vec3::unit_z()),
     ];
-    assert!(matches!(
-        shell_openings(&b, &corner, 0.25, T),
-        Err(BrepV2Error::UnsupportedGeometry { .. })
-    ));
+    let admitted = shell_openings(&b, &corner, 0.25, T).unwrap();
+    assert_eq!(
+        (
+            admitted.body.vertices.len(),
+            admitted.body.edges.len(),
+            admitted.body.faces.len()
+        ),
+        (14, 21, 9)
+    );
+    near(
+        measure(&admitted.body).unwrap().volume,
+        72. - 5.75 * 3.75 * 2.75,
+    );
+    both_steps(&admitted.body, "three-uniform-apertures");
     let pair = &corner[1..];
     for t in [0., 1e-12, 3., 4., f64::INFINITY] {
         assert!(shell_openings(&b, pair, t, T).is_err(), "thickness {t}");
@@ -276,4 +286,74 @@ fn wave_b_shell_openings_ambiguous_corner_curvature_and_degenerate_thickness_ref
         shell_openings(&cy, &[cy.faces[0].id.clone()], 0.25, T),
         Err(BrepV2Error::UnsupportedGeometry { .. })
     ));
+}
+#[test]
+fn h3_three_stationary_supports_thin_shell_actual_topology_and_step() {
+    use crate::brep::v2::fillet::shell_offset::{
+        shell_solid_with_supports_and_openings, ShellSupportDistancesV2,
+    };
+    let b = create_box(
+        BodyId("h3-thin-three".into()),
+        RigidPlacement::try_from(Plane {
+            origin: Vec3::new(1e8, 1e7, 0.),
+            ..Plane::xy()
+        })
+        .unwrap(),
+        8.,
+        6.,
+        4.,
+    )
+    .unwrap();
+    let selections = [
+        select(&b, Vec3::unit_x()),
+        select(&b, Vec3::unit_y()),
+        select(&b, Vec3::unit_z()),
+    ];
+    let rows = b
+        .faces
+        .iter()
+        .map(|f| {
+            let n = normal(f, OP).unwrap();
+            let (inward, outward) = if selections.contains(&f.id) {
+                (0., 0.)
+            } else if n == -Vec3::unit_x() {
+                (1. / 256., 1. / 256.)
+            } else if n == -Vec3::unit_y() {
+                (1. / 512., 1. / 256.)
+            } else {
+                (1. / 1024., 1. / 1024.)
+            };
+            ShellSupportDistancesV2 {
+                face: f.id.clone(),
+                inward,
+                outward,
+            }
+        })
+        .collect::<Vec<_>>();
+    let r = shell_solid_with_supports_and_openings(&b, &selections, &rows, T).unwrap();
+    assert_eq!(
+        (
+            r.body.vertices.len(),
+            r.body.edges.len(),
+            r.body.faces.len(),
+            r.body.coedges.len()
+        ),
+        (14, 21, 9, 42)
+    );
+    assert_eq!(r.body.placement, b.placement);
+    twin_check(&r.body);
+    assert_eq!(shell_characteristic(&r.body), 2);
+    let m = measure(&r.body).unwrap();
+    near(m.volume, 62920707. / 134217728.);
+    near(m.area, 13644547. / 65536.);
+    both_steps(&r.body, "h3-three-stationary");
+    let mut disconnected = vec![
+        select(&b, Vec3::unit_x()),
+        select(&b, -Vec3::unit_x()),
+        select(&b, Vec3::unit_y()),
+        select(&b, -Vec3::unit_y()),
+    ];
+    assert!(shell_openings(&b, &disconnected, 0.125, T).is_err());
+    disconnected.reverse();
+    assert!(shell_openings(&b, &disconnected, 0.125, T).is_err());
 }
