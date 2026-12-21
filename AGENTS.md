@@ -3,6 +3,7 @@
 > **Authority & Context Pointers**
 > - **Active roadmap & acceptance gates**: GitHub Issue **#715 (`26.12.18 当前任务要求`)** is the single authoritative task spec through **P4**. It explicitly supersedes earlier pilot restrictions in `docs/CORE-KERNEL-MIGRATION.md` and `docs/KERNEL-CONSOLIDATION.md` (default-off WASM, planar-only straight-extrusion pilot, leaving TS mesh authoring as default).
 > - **Dot / multi-subagent / scheduled runs**: read [`docs/DOT-PLAYBOOK.md`](docs/DOT-PLAYBOOK.md) before dispatching subagents, opening PRs, or advancing waves.
+> - **Rhino 9 UI & command interaction specs (mandatory for frontend/command agents)**: before modifying any toolbar, menu, panel, hover tooltip, or interactive command state machine, read [`docs/prd/TOMO3D-RHINO9-UI-PRD.md`](docs/prd/TOMO3D-RHINO9-UI-PRD.md), [`docs/prd/RHINO9-MENUS-AND-TOOLBARS-CATALOG.md`](docs/prd/RHINO9-MENUS-AND-TOOLBARS-CATALOG.md), and [`docs/prd/RHINO9-COMMAND-INTERACTION-SPEC.md`](docs/prd/RHINO9-COMMAND-INTERACTION-SPEC.md). Never guess selection order, omit reference-point steps (e.g., `Scale1D` 3-point, `ArrayLinear` 2-point vector, `Trim` vs `Split` order), or invent modal dialogs.
 
 ## Core Architecture Rules (Pure Rust Through P4)
 
