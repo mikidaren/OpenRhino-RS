@@ -100,6 +100,66 @@ impl NativeExactProjectFile {
         atomic_write(&self.path, &archive.encode_v3()?, || Ok(()))
     }
 
+    /// Explicitly adopt the saved /2 belonging to the already-open ordinary
+    /// document, without replacing its incarnation or dropping its history.
+    /// The native caller authenticates file ownership and keeps its registry
+    /// locked until the returned handle is available. Older checkpoint wire
+    /// forms must be saved in the current format before live adoption.
+    pub fn adopt_live_v2(
+        &self,
+        registry: &KernelDocumentRegistryV2,
+        project_id: &str,
+        document_id: &str,
+        expected_revision: u64,
+    ) -> Result<NativeExactProjectBinding> {
+        let session = registry
+            .open
+            .get(document_id)
+            .ok_or(NativeProjectError::DocumentUnavailable)?;
+        if session.managed || session.session().active_preview().is_some() {
+            return Err(NativeProjectError::DocumentUnavailable);
+        }
+        if session.session().revision() != expected_revision {
+            return Err(NativeProjectError::StaleGeneration);
+        }
+        let _lock = self.lock()?;
+        let original = self.read()?;
+        if original.revision() != expected_revision
+            || original.checkpoint()
+                != session
+                    .checkpoint()
+                    .map_err(|_| NativeProjectError::InvalidProject)?
+        {
+            return Err(NativeProjectError::StaleGeneration);
+        }
+        let adopted = original.adopt_v2(project_id)?;
+        let binding = self.binding(document_id, &adopted, session)?;
+        atomic_write(&self.path, &adopted.encode_v3()?, || Ok(()))?;
+        Ok(binding)
+    }
+
+    fn binding(
+        &self,
+        document_id: &str,
+        archive: &NativeExactProjectArchive,
+        session: &JournaledSessionV2,
+    ) -> Result<NativeExactProjectBinding> {
+        Ok(NativeExactProjectBinding {
+            path: self.path.clone(),
+            project_id: archive
+                .project_id()
+                .ok_or(NativeProjectError::InvalidProject)?
+                .into(),
+            document_id: document_id.into(),
+            incarnation: session.native_incarnation.clone(),
+            generation: archive
+                .native_generation()
+                .ok_or(NativeProjectError::InvalidProject)?,
+            saved_revision: archive.revision(),
+            pending: None,
+        })
+    }
+
     /// Open a fresh ordinary-editable incarnation of an already adopted file.
     pub fn reopen(
         &self,
@@ -108,12 +168,9 @@ impl NativeExactProjectFile {
     ) -> Result<NativeExactProjectBinding> {
         let _lock = self.lock()?;
         let archive = self.read()?;
-        let project_id = archive
-            .project_id()
-            .ok_or(NativeProjectError::InvalidProject)?;
-        let generation = archive
-            .native_generation()
-            .ok_or(NativeProjectError::InvalidProject)?;
+        if archive.project_id().is_none() {
+            return Err(NativeProjectError::InvalidProject);
+        }
         if !valid_id(document_id)
             || archive.has_terminal_document(document_id)
             || registry.open.contains_key(document_id)
@@ -125,15 +182,7 @@ impl NativeExactProjectFile {
         }
         let session = JournaledSessionV2::restore(document_id, archive.checkpoint())
             .map_err(|_| NativeProjectError::InvalidProject)?;
-        let binding = NativeExactProjectBinding {
-            path: self.path.clone(),
-            project_id: project_id.into(),
-            document_id: document_id.into(),
-            incarnation: session.native_incarnation.clone(),
-            generation,
-            saved_revision: archive.revision(),
-            pending: None,
-        };
+        let binding = self.binding(document_id, &archive, &session)?;
         registry.open.insert(document_id.into(), session);
         Ok(binding)
     }

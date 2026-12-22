@@ -18,6 +18,7 @@ mod k4_native_workflow;
 
 mod kernel_session_host;
 mod kernel_session_v2_host;
+pub use kernel_session_v2_host::{NativeExactProjectHandleV2, NativeKernelSessionV2};
 mod legacy_kernel_dispatch;
 mod skp_v2_exchange;
 #[cfg(test)]
