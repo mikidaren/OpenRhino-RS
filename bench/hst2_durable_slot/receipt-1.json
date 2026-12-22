@@ -1,0 +1,18 @@
+{
+  "native_cli_sha256": "7727b2b5bb19674f0784d176ac53dd2cf6cce9d3030302a9d2278accf7eef623",
+  "original_checkpoint_sha256": "15923ee169b794cf71071afe408965fc8dc9642415a9807973d75b1d8b36d8c9",
+  "body_count": 200,
+  "crash_after_marker_before_terminal": {
+    "actual_process_exit": -9,
+    "status": "unknown",
+    "retry": "unknown",
+    "no_terminal": true
+  },
+  "discarded_stdout_after_terminal": {
+    "status": "committed",
+    "revision": 201,
+    "retry_terminal_bytes_identical": true
+  },
+  "power_loss_certified": false,
+  "scope": "trusted isolated one-slot native store, no live desktop"
+}

@@ -65,6 +65,9 @@ fn checked_import_curve(curve: &Curve3D) -> Result<()> {
 #[path = "session_host_context.rs"]
 pub mod host_context;
 
+#[path = "session_dependent_draft.rs"]
+pub mod dependent_draft;
+
 #[path = "session_exact_replace.rs"]
 mod session_exact_replace;
 pub use session_exact_replace::ExactReplacementV2;
@@ -706,6 +709,16 @@ impl KernelSessionV2 {
             // faithfully preview a new static document assembly.
             return Err(KernelSessionErrorV2::NotPreviewable);
         }
+        self.stage_preview(owner, expected, |s| s.prepare(command))
+    }
+
+    fn stage_preview(
+        &mut self,
+        owner: String,
+        expected: u64,
+        prepare: impl FnOnce(&Self) -> Result<Option<EntityEdit>>,
+    ) -> Result<KernelOutputV2> {
+        self.check_revision(expected)?;
         valid_id(&owner, "preview owner")?;
         if self
             .preview
@@ -715,9 +728,7 @@ impl KernelSessionV2 {
             return Err(KernelSessionErrorV2::PreviewOwned);
         }
         let generation = advance(self.preview_generation)?;
-        let edit = self
-            .prepare(command)?
-            .ok_or(KernelSessionErrorV2::PreviewUnchanged)?;
+        let edit = prepare(self)?.ok_or(KernelSessionErrorV2::PreviewUnchanged)?;
         if edit.document.is_some() && !edit.document_batch {
             return Err(KernelSessionErrorV2::NotPreviewable);
         }
