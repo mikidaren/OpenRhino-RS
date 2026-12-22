@@ -20,6 +20,7 @@ use tauri::Manager;
 pub(crate) const MAX_PROJECT_BYTES: usize = 64 * 1024 * 1024;
 const MAX_RECENT: usize = 16;
 const MAX_RECENT_BYTES: usize = 1024 * 1024;
+const NATIVE_EXACT_PROJECT_SCHEMA: &str = "tomo3d.project.kernel-session/3";
 static SEQUENCE: AtomicU64 = AtomicU64::new(0);
 static RECENT_MUTEX: Mutex<()> = Mutex::new(());
 
@@ -93,6 +94,7 @@ enum Capture {
     Skip,
     Scalar,
     Root,
+    Destination,
     Meta,
     Blueprint,
     Checkpoint,
@@ -155,6 +157,7 @@ impl<'de> Visitor<'de> for Capture {
                 ));
             }
             let mode = match (self, k.as_str()) {
+                (Self::Destination, "schemaVersion") => Self::Scalar,
                 (Self::Root, "projectMetadata" | "project") => Self::Meta,
                 (Self::Root, "kernelCheckpoint") => Self::Checkpoint,
                 (Self::Root | Self::Meta, "blueprint") => Self::Blueprint,
@@ -651,6 +654,87 @@ fn record(app_data: &Path, project: &str) -> Result<()> {
 pub(crate) fn recent_projects(app_data: &Path) -> Result<Vec<String>> {
     load_recent(&recent_dir(app_data)?.join("recent.json"))
 }
+
+fn canonical_lock_target(path: &Path) -> Result<PathBuf> {
+    let parent = path.parent().ok_or_else(unsafe_path)?;
+    checked_dir(parent, false)?;
+    let root = fs::canonicalize(parent).map_err(StorageError::io)?;
+    if regular(path)?.is_some() {
+        // Resolve the actual basename as well as the directory, e.g. an
+        // existing Windows file reached through a short-name alias.
+        let canonical = fs::canonicalize(path).map_err(StorageError::io)?;
+        if canonical.parent() != Some(root.as_path()) {
+            return Err(unsafe_path());
+        }
+        Ok(canonical)
+    } else {
+        Ok(root.join(path.file_name().ok_or_else(unsafe_path)?))
+    }
+}
+
+fn lock_native_candidate(path: &Path) -> Result<Option<File>> {
+    let name = path
+        .file_name()
+        .and_then(|s| s.to_str())
+        .ok_or_else(unsafe_path)?;
+    let Some((stem, extension)) = name.rsplit_once('.') else {
+        return Ok(None);
+    };
+    // Keep this basename and companion-lock convention aligned with
+    // NativeExactProjectFile. The latter additionally requires an owned root.
+    if !extension.eq_ignore_ascii_case("tomo")
+        || !(1..=80).contains(&stem.len())
+        || !stem
+            .bytes()
+            .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'-' | b'_'))
+    {
+        return Ok(None);
+    }
+    let lock_path = path.with_file_name(format!("{name}.native-lock"));
+    regular(&lock_path)?;
+    let mut options = OpenOptions::new();
+    options.read(true).write(true).create(true).truncate(false);
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::OpenOptionsExt;
+        options.mode(0o600);
+    }
+    let lock = options.open(lock_path).map_err(StorageError::io)?;
+    let metadata = lock.metadata().map_err(StorageError::io)?;
+    if !metadata.is_file() || is_link(&metadata) {
+        return Err(unsafe_path());
+    }
+    lock.try_lock()
+        .map_err(|e| StorageError::new("storageBusy", e.to_string()))?;
+    Ok(Some(lock))
+}
+
+fn guard_native_exact_destination(path: &Path) -> Result<()> {
+    if regular(path)?.is_some() {
+        let mut retries = 0;
+        let bytes = loop {
+            match read_bytes(path, MAX_PROJECT_BYTES) {
+                // Portable names do not take the native lock and another
+                // ordinary Save may have replaced the regular inode between
+                // stat and open. Retain read_bytes' no-symlink check.
+                Err(e) if e.code == "unsafePath" && retries < 8 && regular(path)?.is_some() => {
+                    retries += 1;
+                }
+                result => break result?,
+            }
+        };
+        if frame(&bytes, Capture::Destination)
+            .is_ok_and(|header| header.text("schemaVersion") == Some(NATIVE_EXACT_PROJECT_SCHEMA))
+        {
+            return Err(StorageError::new(
+                "nativeProjectRequired",
+                "this project has a native AI ledger and cannot be replaced by legacy Save",
+            ));
+        }
+    }
+    Ok(())
+}
+
 pub(crate) fn save_project(
     app_data: &Path,
     path: &Path,
@@ -658,8 +742,16 @@ pub(crate) fn save_project(
 ) -> Result<SavedProject> {
     let p = validate_project_path(path)?;
     validate_project(project_json.as_bytes())?;
-    checked_dir(path.parent().ok_or_else(unsafe_path)?, false)?;
-    atomic_write(path, project_json.as_bytes(), || Ok(()))?;
+    let lock_target = canonical_lock_target(path)?;
+    {
+        // Adoption can replace a /2 with /3 at this very path. Keep the same
+        // OS lock across the destination read, staging and atomic rename.
+        let _lock = lock_native_candidate(&lock_target)?;
+        // Never use a resolved alias to authorize data access. These functions
+        // apply the existing regular-file checks to the original input path.
+        guard_native_exact_destination(path)?;
+        atomic_write(path, project_json.as_bytes(), || Ok(()))?;
+    }
     Ok(SavedProject {
         path: p.into(),
         bytes: project_json.len(),
