@@ -43,6 +43,36 @@ impl KernelSessionV2 {
                     )
                 })
             }
+            MovePlanarWallOpening { body, entry_face, exit_face, outer_rim, displacement } => {
+                valid_id(&entry_face.0, "entry face")?;
+                valid_id(&exit_face.0, "exit face")?;
+                valid_id(&outer_rim.0, "opening rim")?;
+                self.edit_body(body, |b| {
+                    super::super::fillet::planar_wall_opening::move_planar_wall_opening(
+                        b, &entry_face, &exit_face, &outer_rim, displacement, GEOMETRY_TOLERANCE,
+                    )
+                })
+            }
+            CutPlanarWallOpeningMm { body, entry_face, exit_face, profile_mm, new_outer_rim } => {
+                valid_id(&entry_face.0, "entry face")?;
+                valid_id(&exit_face.0, "exit face")?;
+                valid_id(&new_outer_rim.0, "opening rim")?;
+                self.edit_body(body, |b| {
+                    super::super::fillet::planar_wall_opening::cut_planar_wall_opening_mm(
+                        b, &entry_face, &exit_face, &profile_mm, new_outer_rim, GEOMETRY_TOLERANCE,
+                    )
+                })
+            }
+            MovePlanarWallOpeningMm { body, entry_face, exit_face, outer_rim, displacement_mm } => {
+                valid_id(&entry_face.0, "entry face")?;
+                valid_id(&exit_face.0, "exit face")?;
+                valid_id(&outer_rim.0, "opening rim")?;
+                self.edit_body(body, |b| {
+                    super::super::fillet::planar_wall_opening::move_planar_wall_opening_mm(
+                        b, &entry_face, &exit_face, &outer_rim, displacement_mm, GEOMETRY_TOLERANCE,
+                    )
+                })
+            }
             SplitHeightfieldByPlane { roof, cutter, outputs } => {
                 self.prepare_closed_heightfield_cut(roof, cutter, outputs)
             }

@@ -646,6 +646,33 @@ pub enum KernelCommandV2 {
         profile: Vec<[f64; 2]>,
         new_outer_rim: super::LoopId,
     },
+    /// Move an existing, certified straight wall opening in entry-chart metres.
+    /// The wall, both rims, the jambs and all other topology retain their IDs.
+    MovePlanarWallOpening {
+        body: BodyId,
+        entry_face: FaceId,
+        exit_face: FaceId,
+        outer_rim: super::LoopId,
+        displacement: [f64; 2],
+    },
+    /// Cut in an explicit whole-millimetre entry chart. Only certified
+    /// cardinal planar/line solids with a reversible millimetre grid admit it.
+    CutPlanarWallOpeningMm {
+        body: BodyId,
+        entry_face: FaceId,
+        exit_face: FaceId,
+        profile_mm: Vec<[i64; 2]>,
+        new_outer_rim: super::LoopId,
+    },
+    /// Move a whole-millimetre planar opening in its entry chart without
+    /// treating an approximately on-grid metre coordinate as an exact one.
+    MovePlanarWallOpeningMm {
+        body: BodyId,
+        entry_face: FaceId,
+        exit_face: FaceId,
+        outer_rim: super::LoopId,
+        displacement_mm: [i64; 2],
+    },
     /// Split a bounded solid by a second solid. The cutter is retained;
     /// the outside piece keeps `body`, the inside piece uses a fresh ID.
     SplitSolid {
@@ -768,7 +795,7 @@ impl KernelCommandV2 {
             | Remove { .. } | SetPlacement { .. } | Move { .. } | Rotate { .. }
             | Scale1d { .. } | Scale2d { .. } | Scale3d { .. } | Mirror { .. } | Orient2Pt { .. } | Orient3Pt { .. } | Scale1dReference { .. } | Scale2dReference { .. } | Mirror3Pt { .. }
             | Copy { .. } | ArrayLinear { .. } | ArrayPolar { .. } | ArrayCrv { .. } | OffsetFace { .. } | PartitionFaceRect { .. } | InsetFace { .. } | PushPull { .. } | PushPullWithMode { .. } | MoveEdge { .. }
-            | Cap { .. } | Boolean { .. } | SplitSolid { .. } | CutOpening { .. } | CutPlanarWallOpening { .. }
+            | Cap { .. } | Boolean { .. } | SplitSolid { .. } | CutOpening { .. } | CutPlanarWallOpening { .. } | MovePlanarWallOpening { .. } | CutPlanarWallOpeningMm { .. } | MovePlanarWallOpeningMm { .. }
             | SplitMixedSurfaces { .. } | SplitHeightfieldByPlane { .. }
             | FilletEdge { .. } | FilletEdgeChain { .. } | VariableFilletEdge { .. } | ChamferEdge { .. } | ChamferEdgeStar { .. }
             | ShellSolid { .. } | ShellWithOpenings { .. } | ShellBetween { .. }

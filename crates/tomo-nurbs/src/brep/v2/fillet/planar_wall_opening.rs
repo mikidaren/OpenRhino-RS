@@ -391,6 +391,10 @@ fn choose_keys(prefix: &str, n: usize) -> Vec<Keys> {
         })
         .collect()
 }
+fn opening_keys(outer_rim: &LoopId, count: usize) -> (LoopId, Vec<Keys>) {
+    let prefix = format!("wall-opening:{}:{}:", outer_rim.0.len(), outer_rim.0);
+    (LoopId(format!("{prefix}exit")), choose_keys(&prefix, count))
+}
 fn line(id: &EdgeId, a: &VertexId, b: &VertexId, start: Vec3, end: Vec3) -> Edge {
     Edge {
         id: id.clone(),
@@ -548,13 +552,7 @@ pub fn cut_planar_wall_opening(
         .iter()
         .map(|x| x.from.entity.clone())
         .collect();
-    let prefix = format!(
-        "wall-opening:{}:{}:",
-        new_outer_rim.0.len(),
-        new_outer_rim.0
-    );
-    let new_inner_rim = LoopId(format!("{prefix}exit"));
-    let keys = choose_keys(&prefix, p.len());
+    let (new_inner_rim, keys) = opening_keys(&new_outer_rim, p.len());
     let mut additions = vec![
         TopologyId::Loop(new_outer_rim.clone()),
         TopologyId::Loop(new_inner_rim.clone()),
@@ -683,6 +681,14 @@ pub fn cut_planar_wall_opening(
         .collect();
     Ok(EditedBody { body: b, evolution })
 }
+
+#[path = "planar_wall_opening_move.rs"]
+mod move_opening;
+pub use move_opening::move_planar_wall_opening;
+
+#[path = "planar_wall_opening_mm.rs"]
+mod opening_mm;
+pub use opening_mm::{cut_planar_wall_opening_mm, move_planar_wall_opening_mm};
 
 #[cfg(test)]
 #[path = "planar_wall_opening_tests.rs"]
