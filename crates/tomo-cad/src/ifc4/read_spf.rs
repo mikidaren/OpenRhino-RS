@@ -1,8 +1,8 @@
-//! Strict bounded IFC4 Part 21 exchange syntax. Entity schema and semantic
+//! Strict bounded IFC Part 21 exchange syntax. Entity schema and semantic
 //! graph admission belong to the consuming importer, not to this lexer.
 //! Forward references and cycles are syntactically legal: semantic consumers
 //! must reject cycles in acyclic ownership/placement paths specifically.
-use super::Ifc4Error;
+use super::{Ifc4Error, IfcSourceSchema};
 use std::collections::BTreeMap;
 
 const MAX_BYTES: usize = super::MAX_IFC4_SPF_BYTES;
@@ -32,6 +32,7 @@ pub(super) struct SpfRow {
 }
 #[derive(Debug, Clone, PartialEq)]
 pub(super) struct SpfDocument {
+    pub(super) schema: IfcSourceSchema,
     pub(super) rows: BTreeMap<usize, SpfRow>,
 }
 type R<T> = Result<T, Ifc4Error>;
@@ -383,6 +384,14 @@ fn string_list(x: &SpfValue) -> bool {
     matches!(x,SpfValue::List(xs) if !xs.is_empty() && xs.iter().all(is_string))
 }
 pub(super) fn parse_spf(input: &str) -> R<SpfDocument> {
+    parse_spf_with_policy(input, false)
+}
+
+pub(super) fn parse_native_source_spf(input: &str) -> R<SpfDocument> {
+    parse_spf_with_policy(input, true)
+}
+
+fn parse_spf_with_policy(input: &str, allow_ifc2x3: bool) -> R<SpfDocument> {
     if input.len() > MAX_BYTES {
         return Err(limit());
     }
@@ -420,12 +429,24 @@ pub(super) fn parse_spf(input: &str) -> R<SpfDocument> {
     {
         return Err(bad("invalid SPF FILE_NAME"));
     }
-    let schema = p.row()?;
-    if schema.keyword != "FILE_SCHEMA"
-        || schema.args != [SpfValue::List(vec![SpfValue::String("IFC4".into())])]
-    {
-        return Err(Ifc4Error::Unsupported("requires IFC4 schema"));
-    }
+    let row = p.row()?;
+    let declared = match row.args.as_slice() {
+        [SpfValue::List(names)] if row.keyword == "FILE_SCHEMA" => match names.as_slice() {
+            [SpfValue::String(name)] => Some(name.as_str()),
+            _ => None,
+        },
+        _ => None,
+    };
+    let schema = match declared {
+        Some("IFC4") => IfcSourceSchema::Ifc4,
+        Some("IFC2X3") if allow_ifc2x3 => IfcSourceSchema::Ifc2x3,
+        _ if allow_ifc2x3 => {
+            return Err(Ifc4Error::Unsupported(
+                "requires a single IFC4 or IFC2X3 schema",
+            ));
+        }
+        _ => return Err(Ifc4Error::Unsupported("requires IFC4 schema")),
+    };
     p.keyword_is("ENDSEC")?;
     p.eat(b";")?;
     p.keyword_is("DATA")?;
@@ -463,7 +484,7 @@ pub(super) fn parse_spf(input: &str) -> R<SpfDocument> {
     if p.refs.into_iter().any(|id| !rows.contains_key(&id)) {
         return Err(bad("unresolved SPF reference"));
     }
-    Ok(SpfDocument { rows })
+    Ok(SpfDocument { schema, rows })
 }
 
 #[cfg(test)]

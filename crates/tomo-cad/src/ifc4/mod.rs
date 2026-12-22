@@ -4,8 +4,11 @@ mod advanced;
 mod geometry;
 mod import;
 mod import_geometry;
+mod import_legacy;
 mod read_spf;
-pub use import::{read_ifc4, Ifc4Import, Ifc4ImportedQuantity, Ifc4OpeningBinding};
+pub use import::{
+    read_ifc4, read_ifc_native_source, Ifc4Import, Ifc4ImportedQuantity, Ifc4OpeningBinding,
+};
 mod orthogonal;
 mod spf;
 
@@ -15,9 +18,9 @@ use std::collections::{BTreeMap, BTreeSet};
 use tomo_geom::{Plane, Vec3};
 use tomo_nurbs::brep::v2::{measure::measure, BodyId, BrepBodyV2, RigidPlacement};
 
-/// Common byte ceiling for native IFC4 SPF syntax admission. Transport-specific
+/// Common byte ceiling for native IFC SPF syntax admission. Transport-specific
 /// limits (e.g. MCP frames) remain separate and may be tighter.
-pub const MAX_IFC4_SPF_BYTES:usize=32*1024*1024;
+pub const MAX_IFC4_SPF_BYTES: usize = 32 * 1024 * 1024;
 
 const MAX_OBJECTS: usize = 4096;
 const MAX_IDENTIFIER_BYTES: usize = 255;
@@ -28,10 +31,33 @@ pub enum Ifc4Error {
     Invalid(&'static str),
     #[error("unsupported IFC4 source: {0}")]
     Unsupported(&'static str),
+    #[error("IFC2X3 source refused: {0}")]
+    Ifc2x3Profile(&'static str),
     #[error("IFC4 resource limit exceeded")]
     ResourceLimit,
 }
 type R<T> = Result<T, Ifc4Error>;
+
+/// Part 21 schema proven by the parsed FILE_SCHEMA record, not a caller hint.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum IfcSourceSchema {
+    Ifc4,
+    Ifc2x3,
+}
+impl IfcSourceSchema {
+    pub fn name(self) -> &'static str {
+        match self {
+            Self::Ifc4 => "IFC4",
+            Self::Ifc2x3 => "IFC2X3",
+        }
+    }
+    pub fn identity_namespace(self) -> &'static str {
+        match self {
+            Self::Ifc4 => "ifc4",
+            Self::Ifc2x3 => "ifc2x3",
+        }
+    }
+}
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]

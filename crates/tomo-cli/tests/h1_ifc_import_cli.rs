@@ -563,6 +563,154 @@ fn ifc_cli_admits_multimegabyte_spf_with_the_same_exact_semantics() {
     d.write("unsupported.ifc", unsupported);
     let failure = d.run(&["ifc", "import", "unsupported.ifc", "--out", "unsupported.json"]);
     assert!(!failure.status.success());
-    assert!(String::from_utf8_lossy(&failure.stderr).contains("requires IFC4 schema"));
+    assert!(String::from_utf8_lossy(&failure.stderr).contains("requires supported IFC2X3 owner history"));
     d.absent("unsupported.json");
+}
+
+const LEGACY_WALL: &str = include_str!("fixtures/exact-legacy-wall-ifc2x3.ifc");
+
+#[test]
+fn ifc2x3_native_file_preserves_exact_geometry_and_original_source() {
+    let d = Scratch::new();
+    d.write("legacy.ifc", LEGACY_WALL);
+    let reply = ok(d.run(&["ifc", "import", "legacy.ifc", "--out", "legacy.json"]));
+    let bundle: Value = serde_json::from_slice(&d.read("legacy.json")).unwrap();
+    let guid = "0000000000000000000008";
+    let id = format!("ifc2x3:{guid}");
+    assert_eq!(reply["source_format"], "IFC2X3");
+    assert_eq!(reply["owner_history_retained_in_source_spf"], true);
+    assert_eq!(bundle["source_format"], "IFC2X3");
+    assert_eq!(bundle["source_spf"], LEGACY_WALL);
+    assert_eq!(
+        bundle["source_products"],
+        json!([{"global_id":guid,"body_id":id}])
+    );
+    let product = &bundle["model"]["occurrences"][0];
+    assert_eq!(product["class"], "wall");
+    assert_eq!(product["name"], "Legacy exact rectangular wall");
+    assert_eq!(product["layer"]["identifier"], "LEGACY-WALL");
+    assert_eq!(bundle["model"]["materials"][0]["name"], "Concrete");
+    assert_eq!(bundle["quantities"], json!([]));
+    assert_eq!(bundle["openings"], json!([]));
+
+    ok(d.run(&["ifc", "checkpoint", "legacy.json", "--out", "exact.json"]));
+    let bound = ok(d.run(&[
+        "ifc",
+        "verify-checkpoint",
+        "legacy.json",
+        "--checkpoint",
+        "exact.json",
+    ]));
+    assert_eq!(bound["source_products"], bundle["source_products"]);
+    let cold = d.read("exact.json");
+    let mut session = KernelSessionV2::import_checkpoint_json(
+        "legacy-ifc-cold",
+        std::str::from_utf8(&cold).unwrap(),
+    )
+    .unwrap();
+    let key = EntityIdV2(id);
+    let body = session.body(&key).unwrap().clone();
+    assert_eq!(
+        (body.vertices.len(), body.edges.len(), body.faces.len()),
+        (8, 12, 6)
+    );
+    assert_eq!(body.placement.frame().origin, Vec3::new(10., 20., 4.25));
+    assert_eq!(body.placement.frame().x_axis, Vec3::unit_y());
+    let m = tomo_nurbs::brep::v2::measure::measure(&body).unwrap();
+    assert_eq!(m.volume, 2.0);
+    assert_eq!(m.area, 19.0);
+    session.execute(KernelCommandV2::Undo {}).unwrap();
+    assert!(session.body(&key).is_err());
+    session.execute(KernelCommandV2::Redo {}).unwrap();
+    assert_eq!(session.body(&key).unwrap(), &body);
+
+    refused(d.run(&[
+        "ifc",
+        "re-export",
+        "legacy.json",
+        "--out",
+        "legacy-reexport.ifc",
+    ]));
+    d.absent("legacy-reexport.ifc");
+    let proxy = LEGACY_WALL
+        .replace("=IFCWALL(", "=IFCBUILDINGELEMENTPROXY(")
+        .replace("#52,#47,$);", "#52,#47,$,.ELEMENT.);");
+    d.write("proxy.ifc", proxy);
+    ok(d.run(&["ifc", "import", "proxy.ifc", "--out", "proxy.json"]));
+    let proxy: Value = serde_json::from_slice(&d.read("proxy.json")).unwrap();
+    assert_eq!(
+        proxy["model"]["occurrences"][0]["class"],
+        "building_element_proxy"
+    );
+
+    let circular = LEGACY_WALL.replace(
+        "IFCRECTANGLEPROFILEDEF(.AREA.,$,#38,4.,2.)",
+        "IFCCIRCLEPROFILEDEF(.AREA.,$,#38,1.)",
+    );
+    d.write("circle.ifc", circular);
+    ok(d.run(&["ifc", "import", "circle.ifc", "--out", "circle.json"]));
+    let circle: Value = serde_json::from_slice(&d.read("circle.json")).unwrap();
+    let session = KernelSessionV2::import_checkpoint_json(
+        "legacy-circle-cold", circle["checkpoint"].as_str().unwrap(),
+    ).unwrap();
+    let cylinder = session.body(&key).unwrap();
+    let analytic = tomo_nurbs::brep::v2::measure::measure(cylinder).unwrap();
+    assert_eq!(analytic.volume, std::f64::consts::PI * 0.25);
+    assert_eq!(analytic.area, std::f64::consts::PI * 2.5);
+    assert_eq!(d.read("legacy.ifc"), LEGACY_WALL.as_bytes());
+
+    // The path enters semantic validation after the former 1 MiB cap.
+    let large = LEGACY_WALL.replacen("DATA;", &format!("DATA;{}", " ".repeat(2 * 1024 * 1024)), 1);
+    d.write("large-legacy.ifc", &large);
+    ok(d.run(&[
+        "ifc",
+        "import",
+        "large-legacy.ifc",
+        "--out",
+        "large-legacy.json",
+    ]));
+    let padded: Value = serde_json::from_slice(&d.read("large-legacy.json")).unwrap();
+    assert_eq!(padded["source_spf"], large);
+    assert_eq!(padded["checkpoint"], bundle["checkpoint"]);
+}
+
+#[test]
+fn ifc2x3_subset_declines_unproved_semantics_without_publishing() {
+    let d = Scratch::new();
+    for (from, to) in [
+        ("IFC2X3", "IFC4"),
+        ("IFC2X3", "IFC4X3_ADD2"),
+        ("'IFC2X3'", "'IFC2X3','IFC4'"),
+        ("#84,'Legacy SI project'", "$,'Legacy SI project'"),
+        ("IFCOWNERHISTORY(#82,#83", "IFCOWNERHISTORY(#80,#83"),
+        ("IFCOWNERHISTORY(#82,#83", "IFCOWNERHISTORY(#82,#81"),
+        (".ADDED.", ".FABRICATED."),
+        (".ADDED.", ".DELETED."),
+        ("1690000000", "-1"),
+        (".LENGTHUNIT.,$", ".LENGTHUNIT.,.MILLI."),
+        ("'SweptSolid'", "'AdvancedBrep'"),
+        ("IFCWALL(", "IFCWALLSTANDARDCASE("),
+        ("#52,#47,$);", "#52,#47,$,.NOTDEFINED.);"),
+        ("IFCMATERIAL('Concrete')", "IFCMATERIAL('Concrete',$,$)"),
+        (
+            "#54=IFCPRESENTATION",
+            "#90=IFCMATERIAL('unbound');\n#54=IFCPRESENTATION",
+        ),
+    ] {
+        let changed = LEGACY_WALL.replace(from, to);
+        assert_ne!(changed, LEGACY_WALL, "fixture edit: {from}");
+        d.write("refused.ifc", changed);
+        refused(d.run(&["ifc", "import", "refused.ifc", "--out", "refused.json"]));
+        d.absent("refused.json");
+    }
+    let mut requests = init();
+    requests.push(call(
+        3,
+        json!({"schema":"tomo.ifc-import-request/1","spf":LEGACY_WALL}),
+    ));
+    let results = d.mcp("exact-ifc", &requests);
+    assert_eq!(results[2]["result"]["isError"], true);
+    assert!(results[2]["result"]["structuredContent"]
+        .get("bundle")
+        .is_none());
 }

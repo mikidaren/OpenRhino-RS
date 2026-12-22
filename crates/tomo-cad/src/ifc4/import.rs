@@ -1,5 +1,5 @@
-//! Closed-world IFC4 semantic admission. Only explicitly understood rows are consumed.
-use super::read_spf::{parse_spf, SpfDocument, SpfValue as V};
+//! Closed-world IFC semantic admission. Only explicitly understood rows are consumed.
+use super::read_spf::{parse_native_source_spf, parse_spf, SpfDocument, SpfValue as V};
 use super::*;
 
 #[derive(Debug, Clone, Serialize)]
@@ -53,8 +53,9 @@ fn check_quantity(source: f64, native: f64) -> R<bool> {
         Err(bad())
     }
 }
+const UNSUPPORTED_SEMANTIC_RECORD: &str = "unverified IFC4 semantic record or relation";
 fn bad() -> Ifc4Error {
-    Ifc4Error::Unsupported("unverified IFC4 semantic record or relation")
+    Ifc4Error::Unsupported(UNSUPPORTED_SEMANTIC_RECORD)
 }
 fn null(v: &V) -> R<()> {
     if matches!(v, V::Null) {
@@ -201,13 +202,21 @@ fn exact_text(v: &V, s: &str) -> R<()> {
         Err(bad())
     }
 }
-fn key_id(n: usize) -> String {
-    format!("ifc4-row-{n}")
+fn key_id(d: &SpfDocument, n: usize) -> String {
+    format!("{}-row-{n}", d.schema.identity_namespace())
 }
-fn common(a: &[V], ids: &mut BTreeSet<u128>) -> R<String> {
+fn common(
+    d: &SpfDocument,
+    u: &mut BTreeSet<usize>,
+    a: &[V],
+    ids: &mut BTreeSet<u128>,
+) -> R<String> {
     let g = uuid(&a[0])?;
     register(ids, &g)?;
-    null(&a[1])?;
+    match d.schema {
+        IfcSourceSchema::Ifc4 => null(&a[1])?,
+        IfcSourceSchema::Ifc2x3 => super::import_legacy::owner_history(d, u, &a[1])?,
+    }
     Ok(g)
 }
 fn relation(
@@ -236,7 +245,7 @@ fn relation(
             return Err(bad());
         }
         let a = row(d, u, n, key, 6)?;
-        let g = common(a, ids)?;
+        let g = common(d, u, a, ids)?;
         for v in &a[2..4] {
             null(v)?;
         }
@@ -359,7 +368,31 @@ pub(super) fn certify_opening(
     Ok((body.clone(), gross, removed, net))
 }
 pub fn read_ifc4(text: &str) -> R<Ifc4Import> {
-    let d = parse_spf(text)?;
+    read_document(parse_spf(text)?)
+}
+
+/// Admit the existing IFC4 profile or a closed IFC2X3 analytic file subset.
+/// The legacy profile requires a complete source OwnerHistory graph, SI
+/// metres, cardinal placements and wall/proxy swept solids. It does not
+/// imply general IFC2X3 support or interchange with the IFC4 writer.
+pub fn read_ifc_native_source(text: &str) -> R<(IfcSourceSchema, Ifc4Import)> {
+    let d = parse_native_source_spf(text)?;
+    let schema = d.schema;
+    let imported = read_document(d).map_err(|e| match (schema, e) {
+        (
+            IfcSourceSchema::Ifc2x3,
+            Ifc4Error::Unsupported(UNSUPPORTED_SEMANTIC_RECORD),
+        ) => Ifc4Error::Ifc2x3Profile("record or relation outside the certified legacy profile"),
+        (IfcSourceSchema::Ifc2x3, Ifc4Error::Unsupported(s) | Ifc4Error::Invalid(s)) => {
+            Ifc4Error::Ifc2x3Profile(s)
+        }
+        (_, e) => e,
+    })?;
+    Ok((schema, imported))
+}
+
+fn read_document(d: SpfDocument) -> R<Ifc4Import> {
+    let legacy = d.schema == IfcSourceSchema::Ifc2x3;
     let relations = d
         .rows
         .values()
@@ -385,12 +418,12 @@ pub fn read_ifc4(text: &str) -> R<Ifc4Import> {
     };
     let pr = **pr;
     let a = row(&d, &mut u, pr, "IFCPROJECT", 9)?;
-    let g = common(a, &mut ids)?;
+    let g = common(&d, &mut u, a, &mut ids)?;
     for v in &a[3..7] {
         null(v)?;
     }
     let project = Ifc4Project {
-        id: key_id(pr),
+        id: key_id(&d, pr),
         uuid: g,
         name: txt(&a[2])?,
     };
@@ -442,7 +475,7 @@ pub fn read_ifc4(text: &str) -> R<Ifc4Import> {
                 continue;
             }
             let a = row(&d, &mut u, n, key, len)?;
-            let uuid = common(a, &mut ids)?;
+            let uuid = common(&d, &mut u, a, &mut ids)?;
             null(&a[3])?;
             null(&a[4])?;
             null(&a[6])?;
@@ -468,10 +501,10 @@ pub fn read_ifc4(text: &str) -> R<Ifc4Import> {
             let pos = place_read(&d, &mut u, &a[5], frame)?;
             frames.insert(n, (spatial_rank(kind), pos));
             spatial.push(Ifc4Spatial {
-                id: key_id(n),
+                id: key_id(&d, n),
                 uuid,
                 name: txt(&a[2])?,
-                parent_id: key_id(parent),
+                parent_id: key_id(&d, parent),
                 aggregation_uuid,
                 kind,
                 world_frame: pos.1,
@@ -481,11 +514,13 @@ pub fn read_ifc4(text: &str) -> R<Ifc4Import> {
     let mut materials = Vec::new();
     for (&n, r) in &d.rows {
         if r.keyword == "IFCMATERIAL" {
-            let a = row(&d, &mut u, n, "IFCMATERIAL", 3)?;
-            null(&a[1])?;
-            null(&a[2])?;
+            let a = row(&d, &mut u, n, "IFCMATERIAL", if legacy { 1 } else { 3 })?;
+            if !legacy {
+                null(&a[1])?;
+                null(&a[2])?;
+            }
             materials.push(Ifc4Material {
-                id: key_id(n),
+                id: key_id(&d, n),
                 name: txt(&a[0])?,
             });
         }
@@ -510,12 +545,31 @@ pub fn read_ifc4(text: &str) -> R<Ifc4Import> {
             _ => continue,
         };
         let door = matches!(class, Ifc4ElementClass::Door | Ifc4ElementClass::Window);
-        let a = row(&d, &mut u, n, &r.keyword, if door { 13 } else { 9 })?;
-        let uuid = common(a, &mut ids)?;
+        let arity = if legacy {
+            match class {
+                Ifc4ElementClass::Wall => 8,
+                Ifc4ElementClass::BuildingElementProxy => 9,
+                _ => {
+                    return Err(Ifc4Error::Ifc2x3Profile(
+                        "only wall and proxy occurrences are certified",
+                    ))
+                }
+            }
+        } else if door {
+            13
+        } else {
+            9
+        };
+        let a = row(&d, &mut u, n, &r.keyword, arity)?;
+        let uuid = common(&d, &mut u, a, &mut ids)?;
         for v in [&a[3], &a[4], &a[7]] {
             null(v)?
         }
-        if door {
+        if legacy {
+            if class == Ifc4ElementClass::BuildingElementProxy && !matches!(a[8], V::Null) {
+                en(&a[8], "ELEMENT")?;
+            }
+        } else if door {
             null(&a[8])?;
             null(&a[9])?;
             en(&a[10], "NOTDEFINED")?;
@@ -550,7 +604,14 @@ pub fn read_ifc4(text: &str) -> R<Ifc4Import> {
         if sr.args.first().map(rf).transpose()? != Some(context) {
             return Err(bad());
         }
-        let body_id = BodyId(format!("ifc4:{}", ifc_guid(&uuid)?));
+        if legacy {
+            exact_text(sr.args.get(2).ok_or_else(bad)?, "SweptSolid")?;
+        }
+        let body_id = BodyId(format!(
+            "{}:{}",
+            d.schema.identity_namespace(),
+            ifc_guid(&uuid)?
+        ));
         if occurrences.len() >= MAX_OBJECTS {
             return Err(Ifc4Error::ResourceLimit);
         }
@@ -568,21 +629,26 @@ pub fn read_ifc4(text: &str) -> R<Ifc4Import> {
         let material = if has("IFCRELASSOCIATESMATERIAL") {
             let (relation_uuid, m) =
                 relation(&d, &mut u, &mut ids, "IFCRELASSOCIATESMATERIAL", n, true)?;
-            if !materials.iter().any(|x| x.id == key_id(m)) {
+            if !materials.iter().any(|x| x.id == key_id(&d, m)) {
                 return Err(bad());
             }
             Some(Ifc4MaterialBinding {
-                material_id: key_id(m),
+                material_id: key_id(&d, m),
                 relation_uuid,
             })
         } else {
             None
         };
         let quantity = if has("IFCRELDEFINESBYPROPERTIES") {
+            if legacy {
+                return Err(Ifc4Error::Ifc2x3Profile(
+                    "property and quantity relations are not certified",
+                ));
+            }
             let (relation_uuid, q) =
                 relation(&d, &mut u, &mut ids, "IFCRELDEFINESBYPROPERTIES", n, true)?;
             let a = row(&d, &mut u, q, "IFCELEMENTQUANTITY", 6)?;
-            let set_uuid = common(a, &mut ids)?;
+            let set_uuid = common(&d, &mut u, a, &mut ids)?;
             exact_text(&a[2], "TOMO3D_GeometryCertificate")?;
             null(&a[3])?;
             exact_text(&a[4], "Certified local analytic BRep")?;
@@ -634,7 +700,7 @@ pub fn read_ifc4(text: &str) -> R<Ifc4Import> {
             body_id,
             uuid,
             name: txt(&a[2])?,
-            storey_id: key_id(parent),
+            storey_id: key_id(&d, parent),
             containment_uuid,
             class,
             layer: None,
@@ -671,7 +737,7 @@ pub fn read_ifc4(text: &str) -> R<Ifc4Import> {
                     return Err(bad());
                 }
                 occurrences[i].layer = Some(Ifc4Layer {
-                    id: key_id(n),
+                    id: key_id(&d, n),
                     name: name.clone(),
                     identifier: identifier.clone(),
                 })
@@ -684,8 +750,13 @@ pub fn read_ifc4(text: &str) -> R<Ifc4Import> {
         if r.keyword != "IFCOPENINGELEMENT" {
             continue;
         }
+        if legacy {
+            return Err(Ifc4Error::Ifc2x3Profile(
+                "openings are not certified in the legacy profile",
+            ));
+        }
         let a = row(&d, &mut u, n, "IFCOPENINGELEMENT", 9)?;
-        let opening_uuid = common(a, &mut ids)?;
+        let opening_uuid = common(&d, &mut u, a, &mut ids)?;
         let name = txt(&a[2])?;
         for v in [&a[3], &a[4], &a[7]] {
             null(v)?
@@ -706,7 +777,7 @@ pub fn read_ifc4(text: &str) -> R<Ifc4Import> {
                     return Err(bad());
                 }
                 let a = row(&d, &mut u, rel, "IFCRELVOIDSELEMENT", 6)?;
-                let rel_uuid = common(a, &mut ids)?;
+                let rel_uuid = common(&d, &mut u, a, &mut ids)?;
                 null(&a[2])?;
                 null(&a[3])?;
                 binding = Some((rel_uuid, rf(&a[4])?));
