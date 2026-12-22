@@ -542,7 +542,7 @@ pub(crate) fn run_shadow(args: &[String]) -> CliResult<Value> {
 
 pub(crate) fn run_render(args: &[String]) -> CliResult<Value> {
     use crate::render::{
-        exact::{render_exact_bodies, ExactRasterOptions, ExactView},
+        exact::{render_exact_bodies, render_exact_curves, ExactRasterOptions, ExactView},
         Bg,
     };
     let options = ToolArgs::new(
@@ -577,18 +577,56 @@ pub(crate) fn run_render(args: &[String]) -> CliResult<Value> {
     let chord_tolerance = options.positive("--chord-m", "0.001")?;
     let width = options.bounded_count("--width", "1200")?;
     let height = options.bounded_count("--height", "600")?;
-    let bodies = options.bodies()?;
+    let ro = ExactRasterOptions {
+        width,
+        height,
+        view,
+        chord_tolerance,
+        background,
+    };
+    use tomo_nurbs::brep::v2::{command::KernelEntityV2, Curve3D};
+    let bodies = if options.format()? == InputFormat::Checkpoint {
+        let session =
+            crate::exact_io::flat_render_checkpoint(options.path).map_err(|e| e.to_string())?;
+        if session
+            .entities()
+            .any(|(_, e)| matches!(e, KernelEntityV2::Curve { .. }))
+        {
+            let mut rows = Vec::new();
+            let (mut line_count, mut circle_count) = (0usize, 0usize);
+            for (id, e) in session.entities() {
+                if rows.len() == 1024 {
+                    return Err("exact curve render count exceeded".into());
+                }
+                let KernelEntityV2::Curve { curve, .. } = e else {
+                    return Err("exact render refuses mixed body/point and curve checkpoint".into());
+                };
+                match curve {
+                    Curve3D::Line { .. } => line_count += 1,
+                    Curve3D::Circle { .. } => circle_count += 1,
+                    _ => {
+                        return Err(
+                            "exact render curve profile admits only native Line and Circle".into(),
+                        )
+                    }
+                };
+                rows.push((id, curve));
+            }
+            let raster = render_exact_curves(&rows, ro)?;
+            publish_new(output, &raster.png)?;
+            return Ok(
+                json!({"ok":true,"command":"render-exact","out":output,"views":view.name(),"width":width,"height":height,"bytes":raster.png.len(),
+                "body_count":0,"curve_count":rows.len(),"line_count":line_count,"circle_count":circle_count,"profile":"curve_only_line_circle",
+                "chord_tolerance_m":chord_tolerance,"triangle_count_for_display":0,"edge_segment_count_for_display":raster.edge_segment_count,
+                "raster_visit_budget_used":raster.projection_visit_budget,"gpu":false}),
+            );
+        }
+        crate::exact_io::checkpoint_bodies(&session).map_err(|e| e.to_string())?
+    } else {
+        options.bodies()?
+    };
     let references: Vec<_> = bodies.iter().collect();
-    let raster = render_exact_bodies(
-        &references,
-        ExactRasterOptions {
-            width,
-            height,
-            view,
-            chord_tolerance,
-            background,
-        },
-    )?;
+    let raster = render_exact_bodies(&references, ro)?;
     publish_new(output, &raster.png)?;
     Ok(json!({
         "ok":true, "command":"render-exact", "out":output,
@@ -681,7 +719,9 @@ pub(crate) use native_3dm_cli::{run_export as run_3dm_export, run_import as run_
 
 #[path = "native_dxf_cli.rs"]
 mod native_dxf_cli;
-pub(crate) use native_dxf_cli::{import as run_dxf_import, inspect as run_dxf_inspect, source_audit as run_dxf_source_audit};
+pub(crate) use native_dxf_cli::{
+    import as run_dxf_import, inspect as run_dxf_inspect, source_audit as run_dxf_source_audit,
+};
 
 pub(crate) fn run_3dm_metadata(args: &[String]) -> CliResult<Value> {
     let a = ToolArgs::new(args, &[], &[], "kernel 3dm-metadata <input.3dm>")?;

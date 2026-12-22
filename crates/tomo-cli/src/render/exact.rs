@@ -10,8 +10,8 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::f64::consts::TAU;
 use tomo_geom::Vec3;
 use tomo_nurbs::brep::v2::{
-    tessellate::tessellate, BrepBodyV2, Curve3D, EdgeId, Face, Orientation, PCurve2D, ShellKind,
-    Surface3D,
+    command::EntityIdV2, tessellate::tessellate, BrepBodyV2, Curve3D, EdgeId, Face, Orientation,
+    PCurve2D, RigidPlacement, ShellKind, Surface3D,
 };
 
 const MAX_SIDE: u32 = 4096;
@@ -271,6 +271,7 @@ struct Display {
     points: Vec<Vertex>,
     triangles: Vec<[usize; 3]>,
     rails: Vec<[Vec3; 2]>,
+    curve_only: bool,
 }
 
 fn add(a: f64, b: f64, tol: f64) -> CliResult<f64> {
@@ -358,6 +359,7 @@ fn display(input: &[&BrepBodyV2], tol: f64) -> CliResult<Display> {
         points: reserve(budget.points)?,
         triangles: reserve(budget.triangles)?,
         rails: reserve(budget.wire_segments)?,
+        curve_only: false,
     };
     let origin = bodies[0].placement.frame().origin;
     for (i, (body, plan)) in bodies.into_iter().zip(plans).enumerate() {
@@ -494,7 +496,11 @@ fn views(o: ExactRasterOptions, display: &Display) -> CliResult<Vec<View>> {
             }
             let dx = hi[0] - lo[0];
             let dy = hi[1] - lo[1];
-            let scale = (0.90 * f64::from(panel.w) / dx).min(0.86 * f64::from(panel.h) / dy);
+            let scale = if display.curve_only && dx == 0. && dy == 0. {
+                1.
+            } else {
+                (0.90 * f64::from(panel.w) / dx).min(0.86 * f64::from(panel.h) / dy)
+            };
             if !dx.is_finite() || !dy.is_finite() || !(scale.is_finite() && scale > 0.) {
                 return Err(bad("no finite orthographic fit"));
             }
@@ -578,7 +584,7 @@ fn work(views: &[View], display: &Display) -> CliResult<u64> {
             if a.iter().chain(&b).any(|v| !v.is_finite()) {
                 return Err(bad("nonfinite rail projection"));
             }
-            let n = steps(a, b);
+            let n = steps(a, b).max(u32::from(display.curve_only));
             if n > MAX_SIDE.saturating_mul(2) {
                 return Err(bad("projected rail raster budget exceeded"));
             }
@@ -659,13 +665,17 @@ fn paint(
         // Chord error plus a small fraction of a pixel is allowed to avoid
         // turning coincident real rails into z-fighting noise.
         let bias = o.chord_tolerance + 0.70 / view.px_per_m;
-        let ink = match o.background {
-            Bg::Dark => [33, 38, 45],
-            Bg::Light => [38, 41, 47],
+        let ink = if d.curve_only {
+            o.background.text_rgb()
+        } else {
+            match o.background {
+                Bg::Dark => [33, 38, 45],
+                Bg::Light => [38, 41, 47],
+            }
         };
         for &rail in &d.rails {
             let [a, b] = rail.map(|p| view.screen(p));
-            let n = steps(a, b);
+            let n = steps(a, b).max(u32::from(d.curve_only));
             if n == 0 {
                 continue;
             }
@@ -707,6 +717,115 @@ pub fn render_exact_bodies(
 ) -> CliResult<ExactRaster> {
     let n = pixels(options)?;
     let d = display(bodies, options.chord_tolerance)?;
+    render_display(d, options, n)
+}
+
+/// Curve-only read-only raster. Lines and sampled analytic circles are
+/// display rails, not new model geometry or a hidden-line drawing.
+pub fn render_exact_curves(
+    input: &[(&EntityIdV2, &Curve3D)],
+    o: ExactRasterOptions,
+) -> CliResult<ExactRaster> {
+    let pixels_count = pixels(o)?;
+    if !(1..=1024).contains(&input.len()) {
+        return Err(bad("expected 1..=1024 exact display curves"));
+    }
+    let mut rows = input.to_vec();
+    rows.sort_by(|a, b| a.0.cmp(b.0));
+    if rows.windows(2).any(|r| r[0].0 == r[1].0) {
+        return Err(bad("duplicate curve identity"));
+    }
+    let anchor = match rows[0].1 {
+        Curve3D::Line { start, .. } => *start,
+        Curve3D::Circle { frame, .. } => frame.origin,
+        _ => return Err(bad("only native Line and Circle curves are admitted")),
+    };
+    let mut ns = reserve(rows.len())?;
+    let mut count = 0usize;
+    for &(_, c) in &rows {
+        let n = match c {
+            Curve3D::Line { .. } => 1,
+            Curve3D::Circle { frame, radius } => {
+                RigidPlacement::try_from(*frame).map_err(|e| bad(&e.to_string()))?;
+                if !radius.is_finite() || *radius <= 0. {
+                    return Err(bad("invalid circle radius"));
+                }
+                let q = (TAU
+                    / (4. * (o.chord_tolerance / *radius))
+                        .sqrt()
+                        .min(std::f64::consts::FRAC_PI_2))
+                .ceil()
+                .max(4.);
+                if !q.is_finite() || q > MAX_RAIL_SEGMENTS as f64 {
+                    return Err(bad("circle chord budget exceeded"));
+                }
+                (q as usize).div_ceil(4) * 4
+            }
+            _ => return Err(bad("only native Line and Circle curves are admitted")),
+        };
+        count = count
+            .checked_add(n)
+            .ok_or_else(|| bad("curve segment budget exceeded"))?;
+        if count > MAX_RAIL_SEGMENTS || count + rows.len() > MAX_POSITIONS {
+            return Err(bad("curve segment budget exceeded"));
+        }
+        ns.push(n);
+    }
+    let mut d = Display {
+        points: reserve(count + rows.len())?,
+        triangles: Vec::new(),
+        rails: reserve(count)?,
+        curve_only: true,
+    };
+    for ((_, curve), n) in rows.into_iter().zip(ns) {
+        let origin = match curve {
+            Curve3D::Circle { frame, .. } => add3(frame.origin, -anchor, o.chord_tolerance)?,
+            _ => Vec3::zero(),
+        };
+        let point = |i: usize| -> CliResult<Vec3> {
+            match curve {
+                Curve3D::Line { start, end } => add3(
+                    if i == 0 { *start } else { *end },
+                    -anchor,
+                    o.chord_tolerance,
+                ),
+                Curve3D::Circle { frame, radius } => {
+                    let (s, c) = (TAU * (i as f64 / n as f64)).sin_cos();
+                    let local = add3(
+                        frame.x_axis * (*radius * c),
+                        frame.y_axis * (*radius * s),
+                        o.chord_tolerance,
+                    )?;
+                    add3(origin, local, o.chord_tolerance)
+                }
+                _ => Err(bad("only native Line and Circle curves are admitted")),
+            }
+        };
+        let first = point(0)?;
+        let mut prev = first;
+        for i in 1..=n {
+            let next = if i == n && n > 1 { first } else { point(i)? };
+            if prev == next {
+                return Err(bad("curve display segment collapsed"));
+            }
+            d.points.push(Vertex {
+                p: prev,
+                n: Vec3::unit_z(),
+                body: 0,
+            });
+            d.rails.push([prev, next]);
+            prev = next;
+        }
+        d.points.push(Vertex {
+            p: prev,
+            n: Vec3::unit_z(),
+            body: 0,
+        });
+    }
+    render_display(d, o, pixels_count)
+}
+
+fn render_display(d: Display, options: ExactRasterOptions, n: usize) -> CliResult<ExactRaster> {
     let panels = views(options, &d)?;
     let visited = work(&panels, &d)?;
     let mut frame = reserve(n)?;
