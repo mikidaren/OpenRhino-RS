@@ -308,9 +308,8 @@ import type { UvMappingMode } from "./viewport/uvMapping";
 import {
 DEFAULT_MMB_COMMANDS,
 RHINO_COMMAND_CATALOG,
-formatCommandOptions,resolveCommandInput
+formatCommandOptions,resolveCommandInput,routeRhinoZoom,type ParsedCommand
 } from "./rhino/commands";
-import type { ParsedCommand } from "./rhino/commands";
 import {
 computeDimmedIdsForEditMode,
 expandSelectionForGroupsAndBlocks,
@@ -3830,6 +3829,7 @@ export default function App() {
   // Explicit primitive creation is already authorized; an interactive
   // point picker has not committed anything and does not block Save.
   const executeParsed = useCallback(async (parsed: ParsedCommand, ownsAiSession?: () => boolean): Promise<void> => {
+    if (routeRhinoZoom(parsed,viewportInteractionProfile(),cameraActionRef.current,log,ownsAiSession)) return;
     return runParsedCommandV2({
     documentStore, rhinoOptionsRef, setSelectedMeshIds, setSelectedCurveIds, selectedMeshIdsRef,
     selectedCurveIdsRef, interactiveSessionRef, pendingExplicitEdits, cplaneRef, projectNameRef, log,

@@ -1,3 +1,6 @@
+import type { InteractionProfile } from "../viewport/interactionProfile";
+import type { ViewportCameraActionPort } from "../viewport/viewportCameraActions";
+
 // Authentic Rhino 8/9 command catalog, aliases, interactive options and a
 // smart `Cmd Key=Val ...` / positional-argument parser for TOMO3D.
 
@@ -59,6 +62,8 @@ export interface ParsedCommand {
   /** Parsed user-supplied options only; options also contains catalog defaults. */
   explicitOptions?: ReadonlySet<string>;
   inMacro?: boolean;
+  /** ZEA / ZSA target every viewport; the base commands target the active one. */
+  allZoomPanes?: true;
 }
 
 function opt(
@@ -2727,11 +2732,11 @@ function findCatalogSpec(normalizedLower: string, context?: RhinoCommandContext)
   return index.get(legacyAI ? "tomoai" : normalizedLower) ?? null;
 }
 
-export function findCommandSpec(
+function resolveCommandToken(
   token: string,
   customAliases?: Record<string, string>,
   context?: RhinoCommandContext,
-): RhinoCommandSpec | null {
+): {spec:RhinoCommandSpec; token:string} | null {
   const t = normalizeToken(token).toLowerCase();
   if (!t) return null;
   // User-defined aliases from Rhino Options -> Aliases (backwards-compatible
@@ -2743,17 +2748,23 @@ export function findCommandSpec(
       const targetToken = normalizeToken(target).toLowerCase();
       if (!targetToken || targetToken === t) break;
       const direct = findCatalogSpec(targetToken, context);
-      if (direct) return direct;
+      if (direct) return {spec:direct,token:targetToken};
       // One hop through another custom alias, with a loop guard.
       for (const [alias2, target2] of Object.entries(customAliases)) {
         if (normalizeToken(alias2).toLowerCase() !== targetToken) continue;
-        const next = findCatalogSpec(normalizeToken(target2).toLowerCase(), context);
-        if (next) return next;
+        const nextToken = normalizeToken(target2).toLowerCase();
+        const next = findCatalogSpec(nextToken, context);
+        if (next) return {spec:next,token:nextToken};
       }
       break;
     }
   }
-  return findCatalogSpec(t, context);
+  const spec = findCatalogSpec(t, context);
+  return spec && {spec,token:t};
+}
+
+export function findCommandSpec(token:string, customAliases?:Record<string,string>, context?:RhinoCommandContext) {
+  return resolveCommandToken(token,customAliases,context)?.spec ?? null;
 }
 
 const VEC3_TOKEN = /^-?(?:\d+\.?\d*|\.\d+)(?:,-?(?:\d+\.?\d*|\.\d+)){2}$/;
@@ -2787,8 +2798,9 @@ export function resolveCommandInput(
 
   const firstSpace = trimmed.search(/\s/);
   const head = firstSpace === -1 ? trimmed : trimmed.slice(0, firstSpace);
-  const spec = findCommandSpec(head, customAliases, context);
-  if (!spec) return null;
+  const invocation = resolveCommandToken(head, customAliases, context);
+  if (!invocation) return null;
+  const {spec,token} = invocation;
 
   const rawArgs = firstSpace === -1 ? "" : trimmed.slice(firstSpace).trim();
   const options = defaultOptions(spec);
@@ -2853,7 +2865,10 @@ export function resolveCommandInput(
   // Keep both keys if the caller actually supplied both: the edit rejects that ambiguity.
   if (spec.name === "Fill" && !explicit.has("Mode") &&
       [...explicit].some(k => k.toLowerCase() === "facetype")) delete options.Mode;
-  return { spec, rawArgs, options, hasExplicitArgs: rawArgs.length > 0, explicitOptions:explicit };
+  const allZoomPanes = (spec.name === "ZoomExtents" && token === "zea") ||
+    (spec.name === "ZoomSelected" && token === "zsa");
+  return { spec, rawArgs, options, hasExplicitArgs: rawArgs.length > 0, explicitOptions:explicit,
+    ...(allZoomPanes ? {allZoomPanes:true} : {}) };
 }
 
 export function suggestCommands(
@@ -2914,4 +2929,18 @@ export function formatCommandOptions(
     .map((option) => `${option.key}=${values[option.key] ?? option.defaultValue}`)
     .join("  ");
   return `( ${inner} )`;
+}
+
+/** Camera-only commands never enter the authoring dispatcher. Repeated commands
+ * keep the alias scope from the original parsed invocation. */
+export function routeRhinoZoom(parsed:{spec:{name:string};allZoomPanes?:true}, profile:InteractionProfile,
+    camera:ViewportCameraActionPort|null, log:(kind:"result"|"info",message:string)=>void, owns?:()=>boolean) {
+  const {name}=parsed.spec;
+  if(profile!=="rhino" || (name!=="ZoomExtents" && name!=="ZoomSelected"))return false;
+  if(owns?.()===false)return true;
+  const selected=name==="ZoomSelected",all=parsed.allZoomPanes;
+  const handled=camera?.(selected?(all?"zoomAllSelected":"zoomSelected"):(all?"zoomAllExtents":"zoomExtents"));
+  log(handled?"result":"info",handled?name+": fitting "+(selected?"the selection":"all objects")+
+    (all?" in all viewports.":" in the active viewport."):name+": no eligible bounds or viewport busy.");
+  return true;
 }

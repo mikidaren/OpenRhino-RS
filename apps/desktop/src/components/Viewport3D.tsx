@@ -449,8 +449,8 @@ export default function Viewport3D({
   const kernelBinding=useRef(kernelRead),exactBinding=useRef(kernelViewportV2);
   const [gripOverlay,setGripOverlay]=useState<GripOverlayV2>();
   const exactSolidPreviewV2=gripOverlay??solidPreview;
-  const exactUi=useRef({exactSubPickV2,onBeginExactSubGripV2,exactGumballSelectionV2,onBeginExactGumballV2,onExactMarquee,hiddenMeshIds,hiddenCurveIds});
-  exactUi.current={exactSubPickV2,onBeginExactSubGripV2,exactGumballSelectionV2,onBeginExactGumballV2,onExactMarquee,hiddenMeshIds,hiddenCurveIds};
+  const exactUi=useRef({exactSubPickV2,onBeginExactSubGripV2,exactGumballSelectionV2,onBeginExactGumballV2,onExactMarquee,hiddenMeshIds,hiddenCurveIds,exactMarqueeSelectionV2,exactSelectionV2,exactSelectionIntentV2,kernelViewportV2});
+  exactUi.current={exactSubPickV2,onBeginExactSubGripV2,exactGumballSelectionV2,onBeginExactGumballV2,onExactMarquee,hiddenMeshIds,hiddenCurveIds,exactMarqueeSelectionV2,exactSelectionV2,exactSelectionIntentV2,kernelViewportV2};
   const [softwareRenderer, setSoftwareRenderer] = useState(false);
   const [quadFrames] = useState(createQuadFrameGate);
   useEffect(quadFrames.invalidate,[showRhinoCameraGuide,quadFrames]);
@@ -1868,7 +1868,7 @@ export default function Viewport3D({
     paneAt:(x,y)=>panesRef.current.get(paneAtClient(x,y)??activePaneRef.current),active:()=>panesRef.current.get(activePaneRef.current),
     rect:preset=>{const {w,h}=containerSize();return paneRectForPreset(preset,w,h);},quad:()=>layoutRef.current==="4view",
     busy:()=>!!sessionRef.current||pointerOwner.mode!=="idle",activate:setActivePanePreset,invalidate:quadFrames.invalidate,history:cameraRig.history,
-    fitExtents:all=>{const handled=cameraRig.fitViewportExtents(all);if(handled)quadFrames.invalidate();return handled;},focalLength:onFocalLengthChange,profile:()=>interactionProfileRef.current,
+    fitExtents:(all,selected)=>{const handled=cameraRig.fitViewportZoom(all,selected,exactUi.current);if(handled)quadFrames.invalidate();return handled;},focalLength:onFocalLengthChange,profile:()=>interactionProfileRef.current,
     selectedPreset:()=>cameraPresetRef.current,setPreset:p=>callbacksRef.current.onCameraPresetChange?.(p),setLayout:l=>callbacksRef.current.onViewportLayoutChange?.(l),
   });
   const isLightBackdrop = LIGHT_BACKDROP_MODES.has(displayMode);

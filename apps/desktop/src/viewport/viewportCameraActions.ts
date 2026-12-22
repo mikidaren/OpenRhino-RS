@@ -14,7 +14,7 @@ const MAXIMIZE_PRESETS={
 } as const satisfies Record<string,CameraPreset>;
 type MaximizePresetAction=keyof typeof MAXIMIZE_PRESETS;
 export type ViewportCameraAction = "maximize"|"undoView"|"redoView"|"nextPane"|"previousPane"|"zoomWindow"|
-  "zoomExtents"|"zoomAllExtents"|MaximizePresetAction|RhinoCameraKeyAction;
+  "zoomExtents"|"zoomAllExtents"|"zoomSelected"|"zoomAllSelected"|MaximizePresetAction|RhinoCameraKeyAction;
 export type ViewportCameraActionPort = (action:ViewportCameraAction)=>boolean;
 
 type View = {
@@ -117,7 +117,7 @@ type Host={
   wrap:HTMLElement; canvas():HTMLCanvasElement|undefined; paneAt(x:number,y:number):PaneState|undefined;
   active():PaneState|undefined; rect(preset:CameraPreset):PaneRect; quad():boolean;
   busy():boolean; maximize(preset:CameraPreset,force?:boolean):void; activate(preset:CameraPreset,switchSingle?:boolean):void;
-  fitExtents?(all:boolean):boolean; focalLength?(mm:number|null):void; profile?():InteractionProfile;
+  fitExtents?(all:boolean,selected?:boolean):boolean; focalLength?(mm:number|null):void; profile?():InteractionProfile;
   invalidate():void; history:History;
 };
 export function installViewportCameraActions(h:Host){
@@ -262,6 +262,7 @@ export function installViewportCameraActions(h:Host){
     if(action==="maximize"){h.focalLength?.(null);h.maximize(pane.preset);return true;}
     if(presetMaximize(action)){h.focalLength?.(null);h.maximize(MAXIMIZE_PRESETS[action],true);return true;}
     if(action==="zoomExtents"||action==="zoomAllExtents")return h.fitExtents?.(action==="zoomAllExtents")??false;
+    if(action==="zoomSelected"||action==="zoomAllSelected")return h.fitExtents?.(action==="zoomAllSelected",true)??false;
     if(action==="zoomWindow"){armed=true;return true;}
     if(action==="nextPane"||action==="previousPane"){
       const index=QUAD_CAMERA_ORDER.indexOf(pane.preset),delta=action==="nextPane"?1:-1;
@@ -315,7 +316,7 @@ export function useViewportCameraActions(inputs:HookInputs){
         const h=live.current;if(switchSingle)h.setPreset(preset);
         h.activate(preset);
       },invalidate:()=>live.current.invalidate(),
-      fitExtents:all=>live.current.fitExtents?.(all)??false,focalLength:mm=>live.current.focalLength?.(mm),profile:()=>live.current.profile?.()??"rhino",
+      fitExtents:(all,selected)=>live.current.fitExtents?.(all,selected)??false,focalLength:mm=>live.current.focalLength?.(mm),profile:()=>live.current.profile?.()??"rhino",
     });
     port.current=service.run;
     return ()=>{service.dispose();if(port.current===service.run)port.current=null;};
