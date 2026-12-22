@@ -22,11 +22,20 @@ fn arc_trim(d: &Data, id: u64) -> R<(u64, ParameterRange, bool)> {
     )?;
     Ok((a[1].id()?, r, reverse))
 }
-fn read_frame(d: &Data, id: u64, scale: f64) -> R<Plane> {
+fn read_frame(d: &Data, id: u64, scale: f64, planar_line_chart: bool) -> R<Plane> {
     let a = d.args(id, "AXIS2_PLACEMENT_3D", 4)?;
     let o = d.triple(a[1].id()?, "CARTESIAN_POINT")? * scale;
     let z = d.triple(a[2].id()?, "DIRECTION")?;
     let x = d.triple(a[3].id()?, "DIRECTION")?;
+    if planar_line_chart {
+        // Exact line-shell writers use the authored x/z and their direct
+        // cross for y. Renormalizing these already valid directions changes
+        // the UV chart by an ULP; the master-plane check uses exact vertices.
+        let frame = Plane { origin: o, x_axis: x, y_axis: z.cross(x), normal: z };
+        if let Ok(placement) = RigidPlacement::try_from(frame) {
+            return Ok(placement.frame());
+        }
+    }
     // Reuse authored directions without introducing a second unnecessary
     // normalization when they already form a certified orthonormal frame.
     // Otherwise use STEP's authoritative projected orthonormal basis.
@@ -50,7 +59,7 @@ fn read_circle(d: &Data, id: u64, scale: f64) -> R<(Plane, f64)> {
     let c = d.args(id, "CIRCLE", 3)?;
     let r = c[2].real()? * scale;
     check(r > 0. && r.is_finite(), "invalid circle radius")?;
-    Ok((read_frame(d, c[1].id()?, scale)?, r))
+    Ok((read_frame(d, c[1].id()?, scale, false)?, r))
 }
 fn read_master(d: &Data, id: u64, scale: f64,cubic:bool) -> R<(Curve3D, ParameterRange)> {
     if spline_item(d.get(id)?, "B_SPLINE_CURVE_WITH_KNOTS") {
@@ -224,7 +233,7 @@ fn support_in(d: &Data, id: u64, scale: f64, domain: SurfaceDomain, level: bool,
     let s = d.get(id)?;
     if s.is("PLANE") {
         return Ok(Surface3D::Plane {
-            frame: read_frame(d, d.args(id, "PLANE", 2)?[1].id()?, scale)?,
+            frame: read_frame(d, d.args(id, "PLANE", 2)?[1].id()?, scale, false)?,
         });
     }
     if s.is("TOROIDAL_SURFACE") || s.is("CYLINDRICAL_SURFACE") || s.is("SPHERICAL_SURFACE") {
@@ -346,6 +355,7 @@ pub(super) fn read(
     let mut cs = BTreeMap::<u64, Coedge>::new();
     let mut loops = BTreeMap::new();
     let mut faces = BTreeMap::new();
+    let mut planar_axes = BTreeMap::new();
     let mut uses: BTreeMap<u64, Vec<u64>> = BTreeMap::new();
     let mut scoped_bounds = BTreeSet::new();
     let mut outer_bounds = 0usize;
@@ -577,6 +587,9 @@ pub(super) fn read(
         check(outer.is_some(), "missing outside trim")?;
         let domain = limits(owned.iter().map(|i| &cs[i].pcurve))?;
         let surface = support_in(d, surf, scale, domain, level,cubic)?;
+        if planar {
+            planar_axes.insert(fid.clone(), d.args(surf, "PLANE", 2)?[1].id()?);
+        }
         order.push(fid.clone());
         check(
             faces
@@ -703,7 +716,7 @@ pub(super) fn read(
     if cubic{
         check(spline_supports==faces.len()&&spline_masters.len()==edges.len()&&used_seams==0&&chart_items.len()==2*edges.len()&&d.0.values().all(|v|!v.is("LINE")&&!v.is("CIRCLE")&&!v.is("TRIMMED_CURVE")),"closed cubic requires consumed cubic masters and distinct natural charts")?;
     }
-    let b = BrepBodyV2 {
+    let mut b = BrepBodyV2 {
         schema: BrepSchemaV2::V2,
         id,
         placement,
@@ -718,8 +731,17 @@ pub(super) fn read(
         edges: edges.into_values().collect(),
         vertices: vertices.into_values().collect(),
     };
+    if planar && certify_planar(&b)? {
+        // Only a positively proved translated line prism uses its direct
+        // cross-product Y axis. Retain the established normalized chart
+        // convention for other planar solids, including oblique chamfers.
+        for face in &mut b.faces {
+            face.surface = Surface3D::Plane {
+                frame: read_frame(d, planar_axes[&face.id], scale, true)?,
+            };
+        }
+    }
     validate::validate(&b, 1e-9)?;
-    if planar { certify_planar(&b)?; }
     if star { super::super::super::fillet::spherical_star::certificate(&b,1e-9)?; }
     if oblique_round {check(oblique_round_hint(&b),"not the certified quarter-circle oblique prism profile")?;}
     if b.coedges.iter().any(|c| quadratic_uv(&c.pcurve)) {

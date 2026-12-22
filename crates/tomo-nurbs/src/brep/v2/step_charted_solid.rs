@@ -41,7 +41,7 @@ pub(super) fn body_candidate(b: &BrepBodyV2) -> bool {
             !f.inner_loops.is_empty() && matches!(f.surface, Surface3D::ExtrudedSurface { .. })
         })
 }
-// Preserve original binary64 UV charts on certified convex planar shells
+// Preserve original binary64 UV charts on certified planar shells
 // when the legacy natural STEP reader would renormalize an oblique chart.
 pub(super) fn planar_hint(b:&BrepBodyV2)->bool {
     matches!(b.shells.as_slice(),[s] if s.kind==ShellKind::Outer)
@@ -52,42 +52,9 @@ pub(super) fn planar_hint(b:&BrepBodyV2)->bool {
         && b.edges.iter().all(|e|e.domain==UNIT&&matches!(e.curve,Curve3D::Line{..}))
         && b.coedges.iter().all(|c|matches!(c.pcurve,PCurve2D::Line{domain,..} if domain==UNIT))
 }
-fn certify_planar(b:&BrepBodyV2)->R<()> {
-    check(planar_hint(b),"outside bounded explicitly charted convex planar shell")?;
-    // The native validator has already certified the manifold shell and
-    // authored chart lifts to tolerance. Independently certify exact 3D
-    // supporting-plane incidence and strict convex occupancy from the real
-    // line masters. Do not multiply normalized approximate axes three
-    // times or recompute the author's original binary64 UV coordinates.
-    use super::super::projection::Dyadic as D;
-    let d=|v:Vec3|->R<[D;3]>{Ok([D::from_f64(v.x)?,D::from_f64(v.y)?,D::from_f64(v.z)?])};
-    let delta=|p:[D;3],q:[D;3]|->R<[D;3]>{Ok([p[0].sub(q[0])?,p[1].sub(q[1])?,p[2].sub(q[2])?])};
-    let dot=|p:[D;3],q:[D;3]|->R<D>{p[0].mul(q[0])?.add(p[1].mul(q[1])?)?.add(p[2].mul(q[2])?)};
-    let vs=b.vertices.iter().map(|v|(&v.id,v.position)).collect::<BTreeMap<_,_>>();
-    let es=b.edges.iter().map(|e|(&e.id,e)).collect::<BTreeMap<_,_>>();
-    let cs=b.coedges.iter().map(|c|(&c.id,c)).collect::<BTreeMap<_,_>>();
-    for e in &b.edges {
-        let Curve3D::Line{start,end}=e.curve else{unreachable!()};
-        check(vs.get(&e.start)==Some(&start)&&vs.get(&e.end)==Some(&end),"line master differs from actual vertex")?;
-    }
-    for f in &b.faces {
-        let Surface3D::Plane{frame}=f.surface else{unreachable!()};
-        let n=d(if f.orientation==Orientation::Forward{frame.normal}else{-frame.normal})?;
-        let o=d(frame.origin)?;
-        let lp=b.loops.iter().find(|l|Some(&l.id)==f.outer_loop.as_ref()).ok_or_else(||err("missing planar loop"))?;
-        let mut owned=BTreeSet::new();
-        for id in &lp.coedges {
-            let c=cs.get(id).ok_or_else(||err("missing planar coedge"))?;
-            let e=es.get(&c.edge).ok_or_else(||err("missing planar master"))?;
-            owned.insert(&e.start);owned.insert(&e.end);
-        }
-        for v in &b.vertices{
-            let s=dot(n,delta(d(v.position)?,o)?)?.significand;
-            check(if owned.contains(&v.id){s==0}else{s<0},"not a strict exact convex supporting-plane incidence")?;
-        }
-    }
-    Ok(())
-}
+#[path = "step_charted_solid/planar_proof.rs"]
+mod planar_proof;
+use planar_proof::certify_planar;
 // Bounded translated convex prism with one finite quarter-circle swept
 // wall and an oblique planar support. The native translated-cap proof (not
 // the hint) verifies the complete closed trimmed geometry.
