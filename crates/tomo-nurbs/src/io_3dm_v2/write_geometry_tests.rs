@@ -498,3 +498,17 @@ fn new_object_geometry_reopens_from_two_complete_native_archive_versions() {
         }
     }
 }
+
+#[test]
+fn native_on_point_preserves_world_and_refuses_record_type_mismatch() {
+    let pos=Vec3::new(40_000_000.125, -0.3, -0.0);
+    for unit in [2,4] {
+        let (ty, raw)=bytes(&Native3dmGeometry::Point(pos),unit);
+        let (uuid,data)=record(&raw);
+        assert_eq!((ty,uuid),(1,POINT_UUID));
+        assert!(decode_analytic_curve(uuid,&data,4,unit).is_err());
+        let Some(Native3dmGeometry::Point(out))=decode_analytic_curve(uuid,&data,ty,unit).unwrap() else{panic!("missing point")};
+        assert_eq!([out.x,out.y,out.z].map(f64::to_bits),[pos.x,pos.y,pos.z].map(f64::to_bits));
+    }
+    assert!(encode_geometry(&Native3dmGeometry::Point(Vec3::new(f64::NAN,1.,2.)),4).is_err());
+}

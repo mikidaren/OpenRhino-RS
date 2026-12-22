@@ -46,6 +46,7 @@ impl From<&BodyId> for EntityIdV2 {
 #[serde(tag = "kind", rename_all = "snake_case", deny_unknown_fields)]
 pub enum KernelEntityV2 {
     Body { body: BrepBodyV2 },
+    Point { id: EntityIdV2, #[serde(deserialize_with = "super::migrate::strict_stream_v2::point")] point: Vec3 },
     Curve { id: EntityIdV2, curve: Curve3D },
 }
 
@@ -53,14 +54,14 @@ impl KernelEntityV2 {
     pub fn id(&self) -> EntityIdV2 {
         match self {
             Self::Body { body } => EntityIdV2::from(&body.id),
-            Self::Curve { id, .. } => id.clone(),
+            Self::Curve { id, .. } | Self::Point { id, .. } => id.clone(),
         }
     }
 
     pub fn body(&self) -> Option<&BrepBodyV2> {
         match self {
             Self::Body { body } => Some(body),
-            Self::Curve { .. } => None,
+            Self::Curve { .. } | Self::Point { .. } => None,
         }
     }
 }
@@ -233,6 +234,16 @@ pub enum KernelPushPullModeV2{Extrude,Extend}
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(remote = "Self", tag = "type", rename_all = "snake_case", deny_unknown_fields)]
 pub enum KernelCommandV2 {
+    ReplaceExact { edit: super::session::ExactReplacementV2 },
+    Point {
+        id: EntityIdV2,
+        #[serde(deserialize_with = "super::migrate::strict_stream_v2::point")]
+        point: Vec3,
+    },
+    PointBatch {
+        #[serde(deserialize_with = "super::session::session_batch_types::read_batch_points")]
+        points: Vec<super::session::session_batch_types::KernelPointV2>,
+    },
     Box {
         id: BodyId,
         placement: RigidPlacement,
@@ -730,7 +741,7 @@ impl KernelCommandV2 {
     pub fn is_mutating(&self) -> bool {
         use KernelCommandV2::*;
         match self {
-            Box { .. } | Cylinder { .. } | Sphere { .. } | Cone { .. } | Line { .. }
+            ReplaceExact { .. } | Point { .. } | PointBatch { .. } | Box { .. } | Cylinder { .. } | Sphere { .. } | Cone { .. } | Line { .. }
             | Revolve { .. } | Sweep1 { .. } | Sweep2 { .. } | SectionSweep { .. } | ExtrudeProfileOptions { .. } | ExtrudeProfileToBoundary { .. }
             | Polyline { .. } | Rectangle { .. } | Circle { .. } | Arc { .. } | NurbsCurve { .. }
             | ImportBrep { .. } | ImportBrepBatch { .. } | ImportStep { .. } | Import3dmDocument { .. } | CurveEdit { .. } | DocumentEdit { .. }

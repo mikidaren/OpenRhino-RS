@@ -123,3 +123,17 @@
             Err(BrepV2Error::UnsupportedInterchange(_))
         ));
     }
+
+    #[test]
+    fn external_mcneel_point_enters_session_at_exact_si_coordinates() {
+        // Created independently with rhino3dm 9.2.0, File3dm.ToByteArray(Version=8):
+        // model units mm, layer Survey, AddPoint(1234567.25,-345.5,457.125).
+        let bytes=include_bytes!("../brep/v2/testdata/m1_native_point_mm.3dm");
+        let f=read_native_3dm(bytes).unwrap();
+        assert_eq!(f.unit_system,2);
+        assert_eq!(f.objects.len(),1);
+        assert_eq!(f.objects[0].attributes.name,"survey-datum");
+        let entities=f.prepare_session_geometry().unwrap();
+        let [KernelEntityV2::Point{point,..}]=entities.as_slice() else{panic!("expected model point")};
+        assert_eq!(*point,Vec3::new(1234567.25,-345.5,457.125)*0.001);
+    }

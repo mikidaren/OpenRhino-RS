@@ -358,6 +358,7 @@ pub fn body_bounds(b: &BrepBodyV2) -> Option<WorldAabb> {
 pub fn entity_bounds(e: &KernelEntityV2) -> Option<WorldAabb> {
     match e {
         KernelEntityV2::Body { body } => body_bounds(body),
+        KernelEntityV2::Point { point, .. } => WorldAabb::point(*point),
         KernelEntityV2::Curve { curve, .. } => curve_bounds(curve),
     }
 }

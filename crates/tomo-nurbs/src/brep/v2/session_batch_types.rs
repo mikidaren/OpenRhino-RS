@@ -4,6 +4,43 @@ use super::*;
 use crate::brep::v2::{command::KernelTransformAxisV2, session_document::DocumentIdV2};
 use serde::{Deserialize, Serialize};
 
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(remote = "Self", deny_unknown_fields)]
+pub struct KernelPointV2 {
+    pub id: EntityIdV2,
+    #[serde(deserialize_with = "crate::brep::v2::migrate::strict_stream_v2::point")]
+    pub point: Vec3,
+}
+impl Serialize for KernelPointV2 {
+    fn serialize<S: serde::Serializer>(&self, s: S) -> std::result::Result<S::Ok, S::Error> {
+        KernelPointV2::serialize(self, s)
+    }
+}
+impl<'de> Deserialize<'de> for KernelPointV2 {
+    fn deserialize<D: serde::Deserializer<'de>>(d: D) -> std::result::Result<Self, D::Error> {
+        use serde::de::{value::MapAccessDeserializer, MapAccess, Visitor};
+        struct Row;
+        impl<'de> Visitor<'de> for Row {
+            type Value = KernelPointV2;
+            fn expecting(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+                f.write_str("a named point entity ID and position")
+            }
+            fn visit_map<M: MapAccess<'de>>(
+                self,
+                a: M,
+            ) -> std::result::Result<Self::Value, M::Error> {
+                KernelPointV2::deserialize(MapAccessDeserializer::new(a))
+            }
+        }
+        d.deserialize_map(Row)
+    }
+}
+pub(in crate::brep::v2) fn read_batch_points<'de, D: serde::Deserializer<'de>>(
+    d: D,
+) -> std::result::Result<Vec<KernelPointV2>, D::Error> {
+    read_limited::<D, _, MAX_BATCH_OUTPUTS>(d)
+}
+
 pub const MAX_BATCH_TARGETS: usize = 256;
 pub const MAX_BATCH_OUTPUTS: usize = 4096;
 pub const MAX_BATCH_WORK: usize = 262_144;

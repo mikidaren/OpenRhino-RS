@@ -1,3 +1,4 @@
+import {exactSelectionTransformGhostV2} from "./exactTransformGhostV2";
 import { cplaneZAxis, type CPlanePt as Point, type CPlaneState } from "../viewport/cplane";
 import { viewportInteractionGeneration } from "../rhino/interactionPreference";
 import { beginCell } from "../rhino/unitCell";
@@ -68,6 +69,7 @@ export function startExactArrayV2(name:Kind, binding:ReturnType<typeof bindKerne
     const snapshot=readSelection(), selection=resolveExactBatchSelectionV2(snapshot,binding);
     if(!selection)return {status:"continue",session:selecting,logMessage:name+": select whole exact curves or bodies, then press Enter."};
     const meshes=selection.bodies.map(previewMesh), curves=selection.curves.map(previewCurve);
+    if(selection.points?.length)meshes.push(exactSelectionTransformGhostV2({bodies:[],curves:[],points:selection.points}));
     const vertices=meshes.reduce((n,m)=>n+m.positions.length+m.edges.length,0)+curves.reduce((n,c)=>n+c.points.length,0);
     const maxItems=1+Math.min(Math.floor(512/selection.targets.length),Math.floor(200000/Math.max(1,vertices)));
     if(maxItems<2)return reject("Selection exceeds the exact array preview limit.");

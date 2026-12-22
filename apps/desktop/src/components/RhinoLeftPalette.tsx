@@ -1,7 +1,7 @@
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import type { CSSProperties, PointerEvent } from "react";
 import { createPortal } from "react-dom";
-import { GripHorizontal, MousePointer2, PanelTop, X } from "lucide-react";
+import { CircleDot, Waypoints, GripHorizontal, MousePointer2, PanelTop, X } from "lucide-react";
 import { t, type AppLanguage } from "../i18n/index";
 import { findCommandSpec } from "../rhino/commands";
 import { dispatchLeftToolbarItem, leftToolbarCommand } from "../rhino/leftToolbarDispatch";
@@ -234,6 +234,16 @@ export function RhinoLeftPalette({ groups, activeCommand, onRunCommand, onRunPri
               </header>
               <div className="rhino-left-palette__grid" role="toolbar" aria-label={label}
                 style={{ "--rhino-palette-columns": group.columns } as CSSProperties}>
+                {group.id==="points-edit" && (["Point","Points"] as const).map((command,i)=>{
+                  // Supplemental exact creation actions: do not replace any of the
+                  // documented control-point commands or their verified glyphs.
+                  const label=zh?(i?"多个点":"单点"):command,Icon=i?Waypoints:CircleDot;
+                  const item:LeftToolbarItem={id:command,command,label,row:4,col:i+1,nested:false,tier:"P1",availability:true};
+                  return <div key={command} data-exact-command={command} className="rhino-left-palette__tile" style={{gridRow:4,gridColumn:i+1}}>
+                    {hint(item,<button type="button" className="rhino-left-palette__action" aria-label={label}
+                      onClick={event=>{if(run(item,group.id))event.currentTarget.blur();}}><Icon size={24} aria-hidden="true"/></button>)}
+                  </div>;
+                })}
                 {group.items.map(item => {
                   const cmd = leftToolbarCommand(item);
                   const isActive = Boolean(active && cmd?.toLowerCase() === active);

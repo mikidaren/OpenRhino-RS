@@ -163,6 +163,7 @@ fn explode_entity(
         return Err(refuse("occurrence orientation proof disagrees"));
     }
     match entity {
+        KernelEntityV2::Point { point, .. } => Ok(KernelEntityV2::Point { id: id.clone(), point: exact_point(m, *point)? }),
         KernelEntityV2::Body { body } => {
             let source = if reflected {
                 transform::mirror_body(body, transform::TransformAxis::X, 0., GEOMETRY_TOLERANCE)?
@@ -311,7 +312,7 @@ pub(super) fn prepare_block_edit(
                         "definition body edit requires stable topology identities",
                     ));
                 }
-            } else if entity.body().is_some() != replacement.body().is_some() {
+            } else if std::mem::discriminant(entity) != std::mem::discriminant(&replacement) {
                 return Err(refuse(
                     "definition geometry kind cannot be silently replaced",
                 ));

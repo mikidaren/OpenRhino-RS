@@ -294,8 +294,34 @@ pub fn split_by_cutters_2d(
     target: &ExactCurve2D,
     cutters: &[ExactCurve2D],
 ) -> R<Vec<SplitPiece2D>> {
+    split_by_cutters_and_points_2d(target, cutters, &[])
+}
+/// Preserve authored point cuts along with finite cutter intersections. A
+/// point is evidence only on the exact finite support, never a nearest snap.
+pub(crate) fn split_by_cutters_and_points_2d(
+    target: &ExactCurve2D,
+    cutters: &[ExactCurve2D],
+    points: &[Point2],
+) -> R<Vec<SplitPiece2D>> {
     let c = primitive(target)?;
-    let mut ts = cuts(c, cutters)?;
+    if points.len() + cutters.len() == 0 || points.len() + cutters.len() > CAP {
+        return Err(invalid("cutters", "expected 1..64 cutters and points"));
+    }
+    let mut ts = if cutters.is_empty() {
+        vec![]
+    } else {
+        cuts(c, cutters)?
+    };
+    let (lo, hi) = limits(c);
+    for &p in points {
+        let t = parameter(c, p)?;
+        if !matches!(c, Curve2D::Circle { .. }) && !(lo < t && t < hi) {
+            return Err(deg(OP, "point does not lie inside the finite target"));
+        }
+        ts.push(t);
+    }
+    ts.sort_by(f64::total_cmp);
+    ts.dedup_by(|a, b| *a == *b);
     let mut out = vec![];
     if matches!(c, Curve2D::Circle { .. }) {
         if ts.len() < 2 {

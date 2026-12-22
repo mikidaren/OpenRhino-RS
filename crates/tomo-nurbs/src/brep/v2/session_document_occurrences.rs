@@ -172,7 +172,7 @@ impl Walk<'_> {
                 definition,
                 &exact_matrix(&body_frame(body.placement.frame()))?,
             )?,
-            KernelEntityV2::Curve { .. } => *definition,
+            KernelEntityV2::Curve { .. } | KernelEntityV2::Point { .. } => *definition,
         };
         let definition_to_world = publish_matrix(definition)?;
         let geometry_to_world = publish_matrix(&geometry)?;

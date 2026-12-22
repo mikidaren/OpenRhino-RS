@@ -974,3 +974,6 @@ fn j1_curve_batch_bad_late_operation_atomic() {
         assert_eq!(s.export_checkpoint_json().unwrap(), before);
     }
 }
+
+#[path = "session_curve_pick_tests.rs"]
+mod picked;

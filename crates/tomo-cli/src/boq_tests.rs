@@ -343,3 +343,22 @@ fn boq_placed_box_measures_world_contact_and_refuses_oblique_projection() {
     assert_eq!(r.rows[0].metrics.bottom_area_m2.method, "unavailable");
     assert!(r.rows[0].metrics.net_volume_m3.value.is_some());
 }
+
+#[test]
+fn exact_point_has_identity_but_no_fabricated_takeoff_quantities() {
+    let s = session(vec![
+        boxed("box"),
+        KernelEntityV2::Point { id: EntityIdV2("stake".into()), point: Vec3::new(3.,4.,5.) },
+    ]);
+    let b = boq_report(&s, &Default::default()).unwrap();
+    assert!(b.complete);
+    let stake = b.rows.iter().find(|r| r.entity_id == "stake").unwrap();
+    assert_eq!(stake.kind, "point");
+    assert!(stake.metrics.items().iter().all(|(_,q)| q.method == "not_applicable"
+        && q.value.is_none() && q.lower.is_none() && q.upper.is_none()));
+    assert_eq!(b.layers[0].entity_count,2);
+    assert_eq!(b.layers[0].metrics.curve_length_m.applicable_count,0);
+    let t = takeoff::takeoff_report(&s,&Default::default()).unwrap();
+    assert!(t.notes.iter().any(|n| n.code == "points_not_measured"));
+    assert_eq!(t.rows.len(),1);
+}

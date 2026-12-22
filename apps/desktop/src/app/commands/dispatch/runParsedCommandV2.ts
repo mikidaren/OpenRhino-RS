@@ -1,3 +1,4 @@
+import {isOrderedExactEdit} from "../../orderedExactEditV2";
 import {isExactOrganizationNameV2} from "../../exactOrganizationV2";
 import {exactPointDefinitionV2,keepsExplicitExactCurveV2} from "../../exactPointCatalogV2";
 import {startExactPointCommandV2} from "../../exactPointCommandV2";
@@ -53,7 +54,7 @@ export interface RunParsedCommandV2Ports {
   exactPicks: ReturnType<typeof createExactInteractionSelectionV2>;
   clearExactSelectionV2: () => void;
   featurePicker: ReturnType<typeof createWorkbenchFeaturePickerV2>;
-  exactCurveEdit: Pick<ReturnType<typeof useExactWorkbenchV2>["exactCurveEdit"],"start"|"cancel">;
+  exactCurveEdit: Pick<ReturnType<typeof useExactWorkbenchV2>["exactCurveEdit"],"start"|"cancel"> & {retireOrdered?():boolean};
   viewV2: Parameters<typeof executeExactAppCommandV2>[5];
   solidTool: ReturnType<typeof useExactSolidPreviewV2>;
   lang: AppLanguage;
@@ -85,17 +86,22 @@ export async function runParsedCommandV2(ports: RunParsedCommandV2Ports, parsed:
   const name=parsed.spec.name,raw=parsed.rawArgs,locked=exactV2.locked();
   featurePicker.cancel(false);
   const rhino=viewportInteractionProfile()==="rhino";
-  if (rhino && name==="Split" && !raw.trim()) {
-    log("info","Split: ordered target and cutter selection is not supported here. No geometry changed.");
+  exactCurveEdit.retireOrdered?.();
+  if (locked && isOrderedExactEdit(name) && !(name==="Split"&&raw.trim())) {
+    solidTool.cancel();exactSurface.cancel(false);exactCurveEdit.cancel(false);
+    if(rhino&&!parsed.inMacro&&!ownsAiSession&&!interactiveSessionRef.current){
+      const plane=cplaneRef.current,units=rhinoOptionsRef.current.units,session=documentStore.session,epoch=viewportInteractionGeneration();
+      exactCurveEdit.start(name,raw,units,exactFrameFromCPlaneV2(plane),()=>session===documentStore.session&&
+        plane===cplaneRef.current&&units===rhinoOptionsRef.current.units&&isCurrentViewportGesture(epoch));
+    }else log("info",name+": use standalone Rhino viewport input. No geometry changed.");
     return;
+  }
+  if(rhino&&!locked&&name==="Split"&&!raw.trim()){
+    log("info","Split: select an exact object in a Rust document first.");return;
   }
   if(locked&&isExactOrganizationNameV2(name)){
     if(ports.exactOrganization)await ports.exactOrganization.run(parsed,ownsAiSession);
     else log("info",name+": exact document tools are unavailable. No state changed.");
-    return;
-  }
-  if (locked && name==="Join") {
-    log("info","Join: exact Join cannot replace source curves atomically in this document. No geometry changed.");
     return;
   }
   if (rhino && (name==="ShowSelected" || name==="UnlockSelected")) {
@@ -120,7 +126,7 @@ export async function runParsedCommandV2(ports: RunParsedCommandV2Ports, parsed:
     const units=rhinoOptionsRef.current.units,plane=cplaneRef.current,epoch=viewportInteractionGeneration();
     const session=documentStore.session,revision=documentStore.revision;
     startExactPointCommandV2(pointDefinition,{
-      name,raw,context:{id:uid(name.startsWith("Plane")?"body":"curve"),plane,units},
+      name,raw,context:{id:uid(name.startsWith("Plane")?"body":name==="Point"||name==="Points"?"point":"curve"),plane,units},
       operation:exactV2,eligible:exactEligible,session:()=>interactiveSessionRef.current,
       current:()=>documentStore.session===session&&documentStore.revision===revision&&cplaneRef.current===plane&&
         rhinoOptionsRef.current.units===units&&isCurrentViewportGesture(epoch)&&lineLayerReady(),
@@ -150,11 +156,20 @@ export async function runParsedCommandV2(ports: RunParsedCommandV2Ports, parsed:
     const options=parseWorkbenchExportV2(name,raw);
     if(!options){log("error",name+": "+t(lang,name==="Export3DM"||name==="ExportNative3DM"?"feature.3dmArgs":"feature.exportArgs"));return;}
     const owner=exactV2.active(),lease=exactV2.current();
+    const selection=exactPicks.get();
     try {
       const {exportExactExchangeV2}=await import("../../exactExchangeV2");
       const live=exactV2.current();
       if(!owner||!lease||owner!==exactV2.active()||lease.documentId!==live?.documentId||lease.revision!==live?.revision||ownsAiSession?.()===false)return;
-      const result=await exportExactExchangeV2(exactV2,options,projectNameRef.current,lang);
+      let exportOptions:import("../../exactExchangeV2").ExactExportOptionsV2=options;
+      if("geometry" in options && options.geometry==="model" && selection.view){
+        const binding=viewV2;
+        const batch=exactPicks.get()===selection&&binding?.view===documentStore.getKernelReadProjectionV2()&&
+          resolveExactBatchSelectionV2(selection,binding);
+        if(!batch){log("error",name+": selection is stale or not an editable whole object. No file was written.");return;}
+        exportOptions=Object.assign({},options,{ids:batch.targets.map(t=>t.id)});
+      }
+      const result=await exportExactExchangeV2(exactV2,exportOptions,projectNameRef.current,lang);
       const detail=result.ok?t(lang,result.delivery==="savedVerified"?"feature.savedVerified":"feature.downloadRequested")+": "+result.filename
         :result.code==="saveCancelled"?t(lang,"feature.saveCancelled"):options.format==="3dm"&&result.code==="nativeDocumentGraphRequired"
         ?t(lang,"feature.nativeGeometry"):result.message;

@@ -21,7 +21,7 @@ export interface KernelPickHost {
   exact?: KernelViewportV2Binding;
   legacy?: KernelViewportBinding;
   pane?: { camera: THREE.OrthographicCamera | THREE.PerspectiveCamera; target: THREE.Vector3 };
-  display?: Pick<KernelReadDisplay, "pick" | "pickV2" | "pickExactCurveV2" | "ownsExactCurvePickV2"> | null;
+  display?: Pick<KernelReadDisplay, "pick" | "pickV2" | "pickExactCurveV2" | "ownsExactCurvePickV2"> & Partial<Pick<KernelReadDisplay,"pointDisplay"|"pickPointV2">> | null;
   canvas?: EventTarget;
   interactive: unknown;
   batchSelection?: {current:()=>boolean;publish:(hits:ExactMarqueeSelectionV2,mode:MarqueeMode)=>void};
@@ -36,7 +36,7 @@ export interface KernelPickHost {
   paneHeight(): number;
   paneAtClient(x: number, y: number): CameraPreset | null;
   pickCameraKey(pane: CameraPreset): string;
-  allows(kind: "curve" | "solid" | "subObject"): boolean;
+  allows(kind: "point" | "curve" | "solid" | "subObject"): boolean;
 }
 
 /** Later command steps use point capture, not this whole-object selection lease. */
@@ -61,7 +61,7 @@ export function pickKernelAt(
       !exact||exact.view!==down.exactViewAtDown||!pane||!display||host.subDPostSelect||!samePane||
       e.altKey||e.target!==host.canvas))return true;
   const legacy=!batch&&intent==="subObject"&&down.interactionProfile==="rhino"?host.legacy:undefined;
-  if((!exact?.view.caches.length&&!exact?.view.curveCaches?.length&&!legacy?.view.caches.length)||!pane||!display||
+  if((!exact?.view.caches.length&&!exact?.view.curveCaches?.length&&!exact?.view.pointCaches?.length&&!legacy?.view.caches.length)||!pane||!display||
       e.target!==host.canvas||(!batch&&(host.interactive||down.sessionAtDown))||
       host.subDPostSelect||e.altKey)return !!batch;
   const ray=host.modelRayAt(e.clientX,e.clientY,down.pane);
@@ -80,7 +80,19 @@ export function pickKernelAt(
   const curve=exact?.curve;
   const expand=(hits:ExactMarqueeSelectionV2)=>down.interactionProfile==="rhino"?
     host.expandGroups?.(hits,id=>!host.lockedBodies.includes(id),id=>!host.lockedCurves.includes(id))??hits:hits;
-  const count=(hits:ExactMarqueeSelectionV2)=>hits.bodies.length+hits.curves.length;
+  const count=(hits:ExactMarqueeSelectionV2)=>hits.bodies.length+hits.curves.length+(hits.points?.length??0);
+  if(intent==="body"&&exact?.view.pointCaches?.length&&curve&&samePane&&exact.view===down.exactViewAtDown&&
+      (publish||(!host.hasPreview&&!e.ctrlKey&&!e.shiftKey&&!e.metaKey))){
+    const hit=display.pickPointV2?.(exact.view,curve.readLease,ray,camera,ordinary,5*pixelWorld);
+    if(hit){
+      const p=hit.pick;
+      if(p&&host.allows("point")&&!host.lockedCurves.includes(p.entityId)&&
+         exact.mintPointAuthority(p,()=>display.pointDisplay?.owns(p,exact.view,curve.readLease)===true)){
+        (publish??host.wholeSelection)?.(expand({bodies:[],curves:[],points:[p]}),publish?selectionMode(down,true,down.interactionProfile)!:"replace");
+      }else exact.blocked?.();
+      return true;
+    }
+  }
   if(intent==="body"&&exact?.view.curveCaches?.length&&curve&&samePane&&host.allows("curve")&&
       (publish||(!host.hasPreview&&!down.ctrlKey&&!down.shiftKey&&!e.ctrlKey&&!e.metaKey&&!e.shiftKey))){
     const hit=display.pickExactCurveV2(exact.view,curve.readLease,ray,camera,ordinary,down.exactViewAtDown===exact.view,5*pixelWorld);
@@ -128,7 +140,7 @@ type MarqueePress = Pick<KernelPickPress, "pane" | "interactionProfile" | "shift
   marquee: boolean; startedOnEmpty: boolean; relX: number; relY: number; edgeRecords?: unknown;
 };
 type MarqueeMode = NonNullable<ReturnType<typeof selectionMode>>;
-export type ExactMarqueeHits<Body = unknown, Curve = unknown> = { bodies: readonly Body[]; curves: readonly Curve[] };
+export type ExactMarqueeHits<Body = unknown, Curve = unknown> = { bodies: readonly Body[]; curves: readonly Curve[]; points?:ExactMarqueeSelectionV2["points"] };
 type MarqueeHost<Edge, SubD, Body, Curve> = {
   rect(): { left: number; top: number };
   currentEdgeRecords: unknown;
@@ -167,14 +179,14 @@ export function publishMarqueeSelection<Edge, SubD, Body = unknown, Curve = unkn
   if(host.exactOnly){
     const exact=host.computeExactMarqueeSelection?.(area,down.pane);
     if(!exact)return;
-    const mode=selectionMode({shiftKey:down.shiftKey,ctrlKey:down.selectionCtrlKey},!!(exact.bodies.length+exact.curves.length),down.interactionProfile);
+    const mode=selectionMode({shiftKey:down.shiftKey,ctrlKey:down.selectionCtrlKey},!!(exact.bodies.length+exact.curves.length+(exact.points?.length??0)),down.interactionProfile);
     if(mode)host.onExactMarquee?.(exact,mode);
     return;
   }
   const ids = host.computeMarqueeSelection(area, down.pane);
   const curveIds = host.computeMarqueeCurveSelection(area, down.pane);
   const exact = host.computeExactMarqueeSelection?.(area, down.pane);
-  const exactCount = (exact?.bodies.length ?? 0) + (exact?.curves.length ?? 0);
+  const exactCount = (exact?.bodies.length ?? 0) + (exact?.curves.length ?? 0) + (exact?.points?.length??0);
   const mode = selectionMode({ shiftKey: down.shiftKey, ctrlKey: down.selectionCtrlKey }, ids.length + curveIds.length + exactCount > 0, down.interactionProfile);
   if (!mode) return;
   host.onMeshes?.(ids, mode);

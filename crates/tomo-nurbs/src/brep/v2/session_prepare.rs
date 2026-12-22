@@ -5,6 +5,13 @@ impl KernelSessionV2 {
     pub(super) fn prepare(&self, command: KernelCommandV2) -> Result<Option<EntityEdit>> {
         use KernelCommandV2::*;
         match command {
+            ReplaceExact { edit } => self.prepare_mixed_candidate(mixed_witness::MixedOperation::Replacement { edit }),
+            Point { id, point } => {
+                checked_point(point)?;
+                self.insert(KernelEntityV2::Point { id, point })
+            }
+            PointBatch { points } => self.prepare_entity_batch(points.into_iter().map(|row|
+                KernelEntityV2::Point { id: row.id, point: row.point })).map(Some),
             ExtrudeProfileOptions{id,profile,direction,distance,both_sides}=>{
                 let body=super::super::extrude_options::extrude_direction(id,&profile,direction,distance,both_sides,GEOMETRY_TOLERANCE)?;
                 self.insert(KernelEntityV2::Body{body})
@@ -18,7 +25,7 @@ impl KernelSessionV2 {
             Scale1dReference{body,local_pivot,axis,reference_length,target_length}=>self.transform_body(body,|b|transform::orient_exact::scale_1d_reference(b,local_pivot,axis.into(),reference_length,target_length,GEOMETRY_TOLERANCE)),
             Scale2dReference{body,local_pivot,axes,reference_length,target_length}=>self.transform_body(body,|b|transform::orient_exact::scale_2d_reference(b,local_pivot,axes.map(Into::into),reference_length,target_length,GEOMETRY_TOLERANCE)),
             Mirror3Pt{body,local_plane}=>self.transform_body(body,|b|transform::orient_exact::mirror_3pt_cardinal(b,local_plane,GEOMETRY_TOLERANCE)),
-            CurveEdit { edits } => self.prepare_curve_edits(edits),
+            CurveEdit { edits } => self.prepare_mixed_candidate(mixed_witness::MixedOperation::CurveEdits { edits }),
             cmd @ (Revolve { .. } | Sweep1 { .. } | Sweep2 { .. } | SectionSweep { .. }) => {
                 self.prepare_shape_command(cmd)
             }

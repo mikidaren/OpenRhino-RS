@@ -22,7 +22,7 @@ export function installDirectAltCopy(host:PointerFlowHost,wrap:HTMLDivElement) {
     const press=host.downInfoRef.current;
     if(!cb||!press||!event.altKey||event.button!==0||event.ctrlKey||event.metaKey||event.shiftKey||
       press.interactionProfile!=="rhino"||press.startedOnGumball||press.startedOnGrip||host.sessionRef.current||
-      host.exactBinding.current?.view.caches.length||host.exactBinding.current?.view.curveCaches?.length)return;
+      host.exactBinding.current?.view.pointCaches?.length||host.exactBinding.current?.view.caches.length||host.exactBinding.current?.view.curveCaches?.length)return;
     const {startedOnMeshId:m,startedOnCurveId:c}=press;
     const mesh=(press.pickedMeshDistance??Infinity)<=(press.pickedCurveDistance??Infinity);
     const id=mesh?m:c,d=mesh?press.pickedMeshDistance:press.pickedCurveDistance;

@@ -106,7 +106,7 @@ export function prepareExactGroupEditV2(name:"Group"|"Ungroup",graph:ExactGroupG
 
 export function exactWholeSelectionEntityIdsV2(snapshot:Snapshot,view:KernelReadProjectionV2|undefined):string[] {
   if(!view||snapshot.view!==view||snapshot.subObjects?.length||snapshot.body?.intent==="subObject")return [];
-  return [...(snapshot.group?.bodies?.map(p=>p.bodyId)??[]),...(snapshot.group?.curves?.map(p=>p.entityId)??[]),
+  return [...(snapshot.group?.points?.map(p=>p.entityId)??[]),...(snapshot.group?.bodies?.map(p=>p.bodyId)??[]),...(snapshot.group?.curves?.map(p=>p.entityId)??[]),
     ...(snapshot.body?[snapshot.body.pick.bodyId]:[]),...(snapshot.curve?[snapshot.curve.entityId]:[])];
 }
 

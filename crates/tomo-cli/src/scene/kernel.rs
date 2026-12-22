@@ -289,9 +289,10 @@ pub(crate) fn run_kernel(args: &[String]) -> CliResult<Value> {
         return Err("new checkpoint did not preserve the exact session".into());
     }
 
-    let (mut body_count, mut curve_count) = (0, 0);
+    let (mut body_count, mut curve_count, mut point_count) = (0, 0, 0);
     for (_, entity) in session.entities() {
         match entity {
+            KernelEntityV2::Point { .. } => point_count += 1,
             KernelEntityV2::Body { .. } => body_count += 1,
             KernelEntityV2::Curve { .. } => curve_count += 1,
         }
@@ -307,5 +308,6 @@ pub(crate) fn run_kernel(args: &[String]) -> CliResult<Value> {
         "checkpoint_out": paths.checkpoint_out,
         "body_count": body_count,
         "curve_count": curve_count,
+        "point_count": point_count,
     }))
 }

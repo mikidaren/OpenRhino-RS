@@ -666,6 +666,7 @@ pub(crate) fn evaluate_blueprint_display_v2(input: &str) -> String {
 
 fn display(id: &EntityIdV2, entity: &KernelEntityV2, tolerance: f64) -> Value {
     let data = match entity {
+        KernelEntityV2::Point { point, .. } => json!({"kind":"point","status":"ready","point":point}),
         KernelEntityV2::Body { body } => match tessellate::tessellate(body, tolerance) {
             Ok(d) => json!({
                 "kind":"body", "status":"ready", "placement":d.placement,

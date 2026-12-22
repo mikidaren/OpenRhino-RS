@@ -31,6 +31,7 @@ export function useKernelViewportPresentation({
     return ()=>{display?.setCornerPreview();quadFrames.invalidate();};
   },[kernelRead?.view,kernelViewportV2?.view,kernelViewportV2?.curve?.preview,quadFrames]);
   useEffect(() => {
+    kernelDisplayRef.current?.pointDisplay.highlight(exactMarqueeSelectionV2?.points??[]);
     kernelDisplayRef.current?.setExactSelectionV2(kernelViewportV2?.view,exactSelectionV2,exactMarqueeSelectionV2,exactSelectionIntentV2,exactSubObjectsV2);
     quadFrames.invalidate();
   // A changed legacy view also replaces the resident display objects.

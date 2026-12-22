@@ -15,6 +15,8 @@ use crate::brep::v2::{
 pub struct ProjectionCacheStats {
     pub dirty_bodies: usize,
     pub dirty_curves: usize,
+    #[serde(skip_serializing_if = "zero_count")]
+    pub dirty_points: usize,
     pub bounds_recomputed: usize,
     pub display_recomputed: usize,
     pub exact_projection_recomputed: usize,
@@ -24,7 +26,9 @@ pub struct ProjectionCacheStats {
     pub index_rebuilds: usize,
     pub index_refits: usize,
 }
+fn zero_count(n: &usize) -> bool { *n == 0 }
 pub enum CachedProjection {
+    Point { projection: std::result::Result<[f64;3], String> },
     Body {
         display: ResultDisplay,
         exact_edges: std::result::Result<Arc<Vec<ProjectedEdge>>, String>,
@@ -140,6 +144,11 @@ impl SceneProjectionCacheV2 {
         let bounds = into_aabb(entity_bounds(source));
         stats.bounds_recomputed += 1;
         let projection = match &**source {
+            KernelEntityV2::Point { point, .. } => {
+                stats.dirty_points += 1;
+                stats.exact_projection_recomputed += 1;
+                CachedProjection::Point { projection: self.frame.project_point(*point).map_err(|e| e.to_string()) }
+            }
             KernelEntityV2::Body { body } => {
                 stats.dirty_bodies += 1;
                 stats.display_recomputed += 1;

@@ -1,0 +1,186 @@
+//! Graph edits normally change only authored rows. A compound picked edit or
+//! split can also affect loose geometry. Save its actual immutable command
+//! and replay it on restore rather than loosening the legacy graph validator.
+use super::*;
+use serde::{Deserialize, Serialize};
+
+#[derive(Clone, Debug, Serialize, Deserialize)]
+#[serde(tag = "kind", rename_all = "snake_case", deny_unknown_fields)]
+pub(super) enum MixedOperation {
+    CurveEdits {
+        #[serde(deserialize_with = "read_curve_edits")]
+        edits: Vec<KernelCurveEditV2>,
+    },
+    Replacement {
+        edit: ExactReplacementV2,
+    },
+}
+#[derive(Clone, Debug, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub(super) struct MixedWitness {
+    pub(super) base_revision: u64,
+    operation: MixedOperation,
+}
+
+fn invalid(s: &str) -> KernelSessionErrorV2 {
+    BrepV2Error::InvalidParameter {
+        field: "mixed exact-edit history",
+        reason: s.into(),
+    }
+    .into()
+}
+impl MixedOperation {
+    fn permitted(&self) -> bool {
+        match self {
+            Self::CurveEdits { edits } => {
+                !edits.is_empty()
+                    && edits.len() <= 256
+                    && edits.iter().all(|e| {
+                        matches!(
+                            e,
+                            KernelCurveEditV2::TrimPicked { .. }
+                                | KernelCurveEditV2::OffsetPicked { .. }
+                                | KernelCurveEditV2::ExtendPicked { .. }
+                        )
+                    })
+            }
+            Self::Replacement { .. } => true,
+        }
+    }
+    fn apply(self, s: &KernelSessionV2) -> Result<Option<EntityEdit>> {
+        match self {
+            Self::CurveEdits { edits } => s.prepare_curve_edits(edits),
+            Self::Replacement { edit } => s.prepare_exact_replacement(edit),
+        }
+    }
+    fn work(&self) -> usize {
+        match self {
+            Self::CurveEdits { edits } => edits
+                .iter()
+                .map(|e| match e {
+                    KernelCurveEditV2::TrimPicked {
+                        cutters,
+                        additional_picks,
+                        ..
+                    } => (cutters.len() + 1) * (additional_picks.len() + 1),
+                    KernelCurveEditV2::ExtendPicked { cutters, .. } => cutters.len() + 1,
+                    _ => 1,
+                })
+                .sum(),
+            Self::Replacement {
+                edit:
+                    ExactReplacementV2::SplitBatch {
+                        targets,
+                        cutters,
+                        points,
+                        ..
+                    },
+            } => targets.len() * (cutters.len() + points.len() + 1),
+            Self::Replacement {
+                edit: ExactReplacementV2::Join { sources, .. },
+            } => sources.len().saturating_mul(sources.len()),
+        }
+    }
+}
+impl MixedWitness {
+    pub(super) fn charge(
+        &self,
+        live: usize,
+        allocated: usize,
+        records: usize,
+        work: &mut usize,
+    ) -> Result<()> {
+        *work = work
+            .saturating_add(live)
+            .saturating_add(allocated)
+            .saturating_add(records)
+            .saturating_add(self.operation.work());
+        if *work > 16_777_216 || records > MAX_IMPORT_BATCH_BODIES {
+            return Err(invalid("exact witness work budget exceeded"));
+        }
+        Ok(())
+    }
+}
+fn graph_edit(edit: &EntityEdit) -> bool {
+    edit.document_mutation
+        && !edit.document_batch
+        && edit.document_before.is_some()
+        && edit.document.is_some()
+}
+impl KernelSessionV2 {
+    pub(super) fn prepare_mixed_candidate(&self, op: MixedOperation) -> Result<Option<EntityEdit>> {
+        // Loose scenes and ordinary legacy commands never copy command data.
+        let proof = (self.document.is_some() && op.permitted()).then(|| MixedWitness {
+            base_revision: self.revision,
+            operation: op.clone(),
+        });
+        let Some(mut edit) = op.apply(self)? else {
+            return Ok(None);
+        };
+        if graph_edit(&edit) {
+            edit.mixed_witness =
+                Some(proof.ok_or_else(|| invalid("unsupported mixed graph operation"))?);
+        }
+        Ok(Some(edit))
+    }
+}
+
+pub(super) fn verify(
+    w: &MixedWitness,
+    archive: &KernelSessionV2,
+    old: &Arc<ValidatedDocumentV2>,
+    new: &Arc<ValidatedDocumentV2>,
+    live: &BTreeMap<EntityIdV2, usize>,
+    pool: &[StoredEntity],
+    records: &[RecordDelta],
+    work: &mut usize,
+) -> Result<()> {
+    if !w.operation.permitted() {
+        return Err(invalid("uncertified witness operation"));
+    }
+    // Bound total reconstruction work across all such events in one archive.
+    w.charge(
+        live.len(),
+        archive.allocated_document.len(),
+        records.len(),
+        work,
+    )?;
+    let mut s = KernelSessionV2::new("replay-picked-operation")?;
+    s.revision = w.base_revision;
+    s.document = Some(Arc::clone(old));
+    for (id, i) in live {
+        let e = pool
+            .get(*i)
+            .ok_or_else(|| invalid("invalid live source slot"))?;
+        s.entities.insert(id.clone(), Arc::clone(e));
+        s.allocated.insert(id.clone());
+    }
+    // Keep every retained/retired reservation, except UUIDs this very event
+    // introduces. Output allocation must reproduce the same candidates, even
+    // after undo-and-branch. The enclosing reader separately checks retired
+    // geometry/topology reuse and the global document reservation ledger.
+    s.allocated_document = archive.allocated_document.clone();
+    let prior = session_document::graph_ids(old.graph());
+    for id in session_document::graph_ids(new.graph()).difference(&prior) {
+        s.allocated_document.remove(id);
+    }
+    let computed = w
+        .operation
+        .clone()
+        .apply(&s)?
+        .ok_or_else(|| invalid("witness did not make an edit"))?;
+    if !graph_edit(&computed)
+        || computed.document.as_deref().map(|g| g.graph()) != Some(new.graph())
+        || computed.records.len() != records.len()
+        || computed
+            .records
+            .iter()
+            .zip(records)
+            .any(|(a, b)| a.id != b.id || a.before != b.before || a.after != b.after)
+    {
+        return Err(invalid(
+            "exact mixed command does not reproduce the archived graph and geometry deltas",
+        ));
+    }
+    Ok(())
+}

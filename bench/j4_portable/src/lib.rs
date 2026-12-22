@@ -160,6 +160,9 @@ fn row(c: &SceneProjectionCacheV2, i: &EntityIdV2) -> Value {
             };
             json!({"kind":"body","display":mesh,"exact_edges":ep,"topology_all":query(topology.all_candidates()),"topology_nodes":topology.node_count()})
         }
+        CachedProjection::Point { projection } => {
+            json!({"kind":"point","projection":match projection{Ok(p)=>json!(p),Err(e)=>json!({"error":e})}})
+        }
         CachedProjection::Curve { projection } => {
             json!({"kind":"curve","projection":match projection{Ok(p)=>projected(p),Err(e)=>json!({"error":e})}})
         }

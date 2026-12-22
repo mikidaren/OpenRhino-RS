@@ -1,0 +1,482 @@
+//! Ordered, target-preserving cutter reads and one atomic replacement journal.
+//! Neither geometry IDs nor document bindings are published during preparation.
+use super::session_document::{
+    DocumentGeometryV2, DocumentIdV2, DocumentObjectModeV2, DocumentOwnerV2,
+};
+use super::*;
+use crate::brep::v2::command::KernelLocalPlaneV2;
+use serde::{Deserialize, Serialize};
+#[path = "session_exact_linear_join.rs"]
+mod linear;
+#[path = "session_exact_split_points.rs"]
+mod points;
+#[path = "session_exact_join_sheets.rs"]
+mod sheets;
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(
+    remote = "Self",
+    tag = "operation",
+    rename_all = "snake_case",
+    deny_unknown_fields
+)]
+pub enum ExactReplacementV2 {
+    Join {
+        #[serde(deserialize_with = "session_curve_edit::replacement::bounded")]
+        sources: Vec<EntityIdV2>,
+        result: EntityIdV2,
+        #[serde(deserialize_with = "session_curve_edit::replacement::chart_wire")]
+        chart: KernelLocalPlaneV2,
+        closed: bool,
+        #[serde(default, deserialize_with = "session_curve_edit::replacement::bounded")]
+        object_ids: Vec<DocumentIdV2>,
+    },
+    SplitBatch {
+        #[serde(deserialize_with = "session_curve_edit::replacement::bounded")]
+        targets: Vec<EntityIdV2>,
+        #[serde(deserialize_with = "session_curve_edit::replacement::bounded")]
+        cutters: Vec<EntityIdV2>,
+        #[serde(
+            default,
+            deserialize_with = "session_curve_edit::replacement::points_wire"
+        )]
+        points: Vec<Vec3>,
+        #[serde(deserialize_with = "session_curve_edit::replacement::chart_wire")]
+        chart: KernelLocalPlaneV2,
+        output_prefix: String,
+    },
+}
+impl<'de> Deserialize<'de> for ExactReplacementV2 {
+    fn deserialize<D: serde::Deserializer<'de>>(d: D) -> std::result::Result<Self, D::Error> {
+        struct Record;
+        impl<'de> serde::de::Visitor<'de> for Record {
+            type Value = ExactReplacementV2;
+            fn expecting(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+                f.write_str("a named exact replacement operation")
+            }
+            fn visit_map<A: serde::de::MapAccess<'de>>(
+                self,
+                a: A,
+            ) -> std::result::Result<Self::Value, A::Error> {
+                ExactReplacementV2::deserialize(serde::de::value::MapAccessDeserializer::new(a))
+            }
+        }
+        d.deserialize_map(Record)
+    }
+}
+impl Serialize for ExactReplacementV2 {
+    fn serialize<S: serde::Serializer>(&self, s: S) -> std::result::Result<S::Ok, S::Error> {
+        Self::serialize(self, s)
+    }
+}
+
+fn invalid(reason: &str) -> KernelSessionErrorV2 {
+    BrepV2Error::InvalidParameter {
+        field: "exact replacement",
+        reason: reason.into(),
+    }
+    .into()
+}
+fn distinct(ids: &[EntityIdV2]) -> bool {
+    ids.iter().collect::<BTreeSet<_>>().len() == ids.len()
+}
+type Part = (Vec<EntityIdV2>, Vec<KernelEntityV2>, Vec<DocumentIdV2>);
+
+impl KernelSessionV2 {
+    pub(super) fn prepare_exact_replacement(
+        &self,
+        edit: ExactReplacementV2,
+    ) -> Result<Option<EntityEdit>> {
+        match edit {
+            ExactReplacementV2::Join {
+                sources,
+                result,
+                chart,
+                closed,
+                object_ids,
+            } => {
+                if !(2..=64).contains(&sources.len()) || !distinct(&sources) {
+                    return Err(invalid("Join requires two to 64 distinct sources"));
+                }
+                self.check_exact_edit_access(&sources)?;
+                let entity = match self.entity(&sources[0]) {
+                    Some(KernelEntityV2::Curve { .. }) => {
+                        if let Some(curve) = linear::joined(self, &sources, closed)? {
+                            KernelEntityV2::Curve {
+                                id: result.clone(),
+                                curve,
+                            }
+                        } else {
+                            let e = self
+                                .prepare_curve_edits(vec![KernelCurveEditV2::JoinCurvesOriented {
+                                    pieces: sources.clone(),
+                                    result: result.clone(),
+                                    chart,
+                                    closed,
+                                    allow_reverse: true,
+                                    tolerance: GEOMETRY_TOLERANCE,
+                                }])?
+                                .ok_or_else(|| invalid("Join did not produce a curve"))?;
+                            let [delta] = e.records.as_slice() else {
+                                return Err(invalid("Join did not produce exactly one result"));
+                            };
+                            delta
+                                .after
+                                .as_deref()
+                                .ok_or_else(|| invalid("missing joined curve"))?
+                                .clone()
+                        }
+                    }
+                    Some(KernelEntityV2::Body { .. }) => {
+                        let input = sources
+                            .iter()
+                            .map(|id| self.body(id))
+                            .collect::<Result<Vec<_>>>()?;
+                        KernelEntityV2::Body {
+                            body: sheets::join(&input, BodyId(result.0))?,
+                        }
+                    }
+                    _ => return Err(invalid("Join requires curves or open sheet bodies")),
+                };
+                self.finish_exact_replacement(&sources, vec![entity], object_ids)
+            }
+            ExactReplacementV2::SplitBatch {
+                targets,
+                cutters,
+                points,
+                chart,
+                output_prefix,
+            } => {
+                if !(1..=64).contains(&targets.len())
+                    || !distinct(&targets)
+                    || !distinct(&cutters)
+                    || cutters.len() + points.len() == 0
+                    || cutters.len() + points.len() > 64
+                    || targets.iter().any(|t| cutters.contains(t))
+                {
+                    return Err(invalid(
+                        "Split requires bounded distinct, disjoint targets and cutters",
+                    ));
+                }
+                valid_id(&output_prefix, "split output prefix")?;
+                self.check_exact_edit_access(&targets)?;
+                self.check_exact_edit_access(&cutters)?;
+                let mut parts = Vec::new();
+                let mut total = 0;
+                for (i, t) in targets.iter().enumerate() {
+                    let key = |j: usize| EntityIdV2(format!("{output_prefix}:{i}:{j}"));
+                    let obj = self
+                        .entity(t)
+                        .ok_or_else(|| KernelSessionErrorV2::MissingEntity(t.clone()))?;
+                    let outputs = match obj {
+                        KernelEntityV2::Curve { curve, .. } => {
+                            let mut coords = points.clone();
+                            let mut knives = Vec::new();
+                            for c in &cutters {
+                                match self.entity(c) {
+                                    Some(KernelEntityV2::Curve { curve, .. }) => knives.push(curve),
+                                    Some(KernelEntityV2::Point { point, .. }) => {
+                                        coords.push(*point)
+                                    }
+                                    Some(KernelEntityV2::Body { body }) => {
+                                        coords.push(sheets::intersect_line(curve, body)?)
+                                    }
+                                    None => {
+                                        return Err(KernelSessionErrorV2::MissingEntity(c.clone()))
+                                    }
+                                }
+                            }
+                            let pieces = if knives.is_empty()
+                                && matches!(curve, Curve3D::NurbsCurve { .. })
+                            {
+                                points::split_polyline(curve, &coords)?
+                            } else if knives.is_empty() && matches!(curve, Curve3D::Line { .. }) {
+                                points::split_line(curve, &coords)?
+                            } else if !knives.is_empty()
+                                && !coords.is_empty()
+                                && matches!(curve, Curve3D::Line { .. })
+                            {
+                                let pieces = session_curve_edit::replacement::split_curves(
+                                    curve,
+                                    &knives,
+                                    &[],
+                                    chart,
+                                )?;
+                                for p in pieces.into_iter().skip(1) {
+                                    let Curve3D::Line { start, .. } = p else {
+                                        return Err(invalid("expected a straight split product"));
+                                    };
+                                    if !coords.contains(&start) {
+                                        coords.push(start)
+                                    }
+                                }
+                                points::split_line(curve, &coords)?
+                            } else {
+                                session_curve_edit::replacement::split_curves(
+                                    curve, &knives, &coords, chart,
+                                )?
+                            };
+                            pieces
+                                .into_iter()
+                                .enumerate()
+                                .map(|(j, curve)| KernelEntityV2::Curve { id: key(j), curve })
+                                .collect::<Vec<_>>()
+                        }
+                        KernelEntityV2::Body { body } => {
+                            if cutters.len() != 1 || !points.is_empty() {
+                                return Err(invalid(
+                                    "body split requires exactly one solid or planar sheet cutter",
+                                ));
+                            }
+                            let cutter = self.body(&cutters[0])?;
+                            let ids = [BodyId(key(0).0), BodyId(key(1).0)];
+                            if cutter
+                                .shells
+                                .iter()
+                                .any(|s| s.kind == crate::brep::v2::ShellKind::Open)
+                            {
+                                let plane = sheets::cutter_plane(body, cutter)?;
+                                let split = edit::split_plane(
+                                    body,
+                                    plane,
+                                    ids[0].clone(),
+                                    ids[1].clone(),
+                                    crate::brep::v2::FaceId(format!("{output_prefix}:{i}:section")),
+                                    GEOMETRY_TOLERANCE,
+                                )?;
+                                vec![
+                                    KernelEntityV2::Body {
+                                        body: split.negative,
+                                    },
+                                    KernelEntityV2::Body {
+                                        body: split.positive,
+                                    },
+                                ]
+                            } else {
+                                let e = self
+                                    .prepare(KernelCommandV2::SplitSolid {
+                                        body: body.id.clone(),
+                                        cutter: cutter.id.clone(),
+                                        inside_body: ids[1].clone(),
+                                    })?
+                                    .ok_or_else(|| invalid("no independent solid products"))?;
+                                let get = |id: &BodyId| {
+                                    e.records
+                                        .iter()
+                                        .find(|r| r.id == EntityIdV2::from(id))
+                                        .and_then(|r| r.after.as_deref())
+                                        .and_then(KernelEntityV2::body)
+                                        .ok_or_else(|| invalid("missing solid split product"))
+                                };
+                                let a = transform::copy_body(
+                                    get(&body.id)?,
+                                    ids[0].clone(),
+                                    GEOMETRY_TOLERANCE,
+                                )?
+                                .body;
+                                vec![
+                                    KernelEntityV2::Body { body: a },
+                                    KernelEntityV2::Body {
+                                        body: get(&ids[1])?.clone(),
+                                    },
+                                ]
+                            }
+                        }
+                        _ => return Err(invalid("cannot split zero-dimensional target")),
+                    };
+                    total += outputs.len();
+                    if outputs.len() < 2 || total > 256 {
+                        return Err(invalid(
+                            "expected 2 or more results per target and at most 256 per command",
+                        ));
+                    }
+                    parts.push((vec![t.clone()], outputs, vec![]));
+                }
+                self.finish_replacement_parts(parts)
+            }
+        }
+    }
+
+    pub(super) fn check_exact_edit_access(&self, ids: &[EntityIdV2]) -> Result<()> {
+        let Some(g) = self.document_graph() else {
+            return Ok(());
+        };
+        let selected = ids.iter().collect::<BTreeSet<_>>();
+        for r in &g.objects {
+            if let DocumentGeometryV2::SessionEntity { id } = &r.geometry {
+                if !selected.contains(id) {
+                    continue;
+                }
+                let state = session_document::effective_layer_state(g, &r.layer)?;
+                if r.mode != DocumentObjectModeV2::Normal
+                    || r.owner != DocumentOwnerV2::Model
+                    || !state.visible
+                    || state.locked
+                {
+                    return Err(invalid(
+                        "hidden, locked or definition-owned target or cutter",
+                    ));
+                }
+            }
+        }
+        Ok(())
+    }
+    pub(super) fn finish_exact_replacement(
+        &self,
+        sources: &[EntityIdV2],
+        outputs: Vec<KernelEntityV2>,
+        object_ids: Vec<DocumentIdV2>,
+    ) -> Result<Option<EntityEdit>> {
+        self.finish_replacement_parts(vec![(sources.to_vec(), outputs, object_ids)])
+    }
+    fn finish_replacement_parts(&self, parts: Vec<Part>) -> Result<Option<EntityEdit>> {
+        let mut graph = self.document_graph().cloned();
+        let mut records = Vec::new();
+        let mut ids = BTreeSet::new();
+        let mut uuid_seed = self.revision & 0xffff_ffff;
+        let mut used_uuids = self.allocated_document.clone();
+        let mut any_linked = false;
+        for (src, outputs, explicit) in parts {
+            if src.is_empty()
+                || src.len() > 256
+                || !distinct(&src)
+                || outputs.is_empty()
+                || outputs.len() > 256
+            {
+                return Err(invalid("invalid replacement arity"));
+            }
+            let out_ids = outputs.iter().map(KernelEntityV2::id).collect::<Vec<_>>();
+            let inserts = self.prepare_entity_batch(outputs.into_iter())?;
+            for id in src.iter().chain(&out_ids) {
+                if !ids.insert(id.clone()) {
+                    return Err(invalid("duplicate or reused replacement ID"));
+                }
+            }
+            for id in &src {
+                let before = self
+                    .entities
+                    .get(id)
+                    .cloned()
+                    .ok_or_else(|| KernelSessionErrorV2::MissingEntity(id.clone()))?;
+                records.push(RecordDelta {
+                    id: id.clone(),
+                    before: Some(before),
+                    after: None,
+                });
+            }
+            records.extend(inserts.records);
+            let Some(g) = graph.as_mut() else {
+                if !explicit.is_empty() {
+                    return Err(invalid("loose replacement has document output IDs"));
+                }
+                continue;
+            };
+            let source_set: BTreeSet<_> = src.iter().collect();
+            let linked:Vec<_>=g.objects.iter().filter(|r|matches!(&r.geometry,DocumentGeometryV2::SessionEntity{id} if source_set.contains(id))).cloned().collect();
+            let Some(first) = linked.first() else {
+                if !explicit.is_empty() {
+                    return Err(invalid("loose replacement has document output IDs"));
+                }
+                continue;
+            };
+            any_linked = true;
+            if linked.len() != src.len()
+                || (!explicit.is_empty() && explicit.len() != out_ids.len())
+            {
+                return Err(invalid(
+                    "mixed graph ownership or wrong authored output count",
+                ));
+            }
+            if g.source_omissions
+                .iter()
+                .any(|o| o.type_code != 0x10000026 || o.byte_length != 12)
+                || g.source_omissions.len() > 1
+            {
+                return Err(invalid("incomplete authored graph cannot be rewritten"));
+            }
+            let membership = |id: &DocumentIdV2| {
+                g.groups
+                    .iter()
+                    .filter(|x| x.members.contains(id))
+                    .map(|x| &x.id)
+                    .collect::<Vec<_>>()
+            };
+            for row in &linked {
+                let layer = session_document::effective_layer_state(g, &row.layer)?;
+                if !matches!(row.owner, DocumentOwnerV2::Model)
+                    || row.mode != DocumentObjectModeV2::Normal
+                    || !layer.visible
+                    || layer.locked
+                    || row.layer != first.layer
+                    || row.material != first.material
+                    || row.material_source != first.material_source
+                    || membership(&row.id) != membership(&first.id)
+                {
+                    return Err(invalid("Join/Split requires visible editable roots and compatible layer, material and groups"));
+                }
+            }
+            let retired: BTreeSet<_> = linked.iter().map(|r| r.id.clone()).collect();
+            let mut new_ids = Vec::new();
+            for (i, entity_id) in out_ids.into_iter().enumerate() {
+                let uuid = if explicit.is_empty() {
+                    loop {
+                        uuid_seed += 1;
+                        let id = DocumentIdV2(format!("4d315250-0000-4000-8000-{uuid_seed:012x}"));
+                        if used_uuids.insert(id.clone()) {
+                            break id;
+                        }
+                    }
+                } else {
+                    let id = explicit[i].clone();
+                    if !used_uuids.insert(id.clone()) {
+                        return Err(invalid("document output UUID already reserved"));
+                    };
+                    id
+                };
+                let mut row = first.clone();
+                row.id = uuid.clone();
+                row.geometry = DocumentGeometryV2::SessionEntity { id: entity_id };
+                g.objects.push(row);
+                new_ids.push(uuid);
+            }
+            g.objects.retain(|r| !retired.contains(&r.id));
+            for group in &mut g.groups {
+                if let Some(idx) = group.members.iter().position(|id| retired.contains(id)) {
+                    group.members.retain(|id| !retired.contains(id));
+                    group.members.splice(idx..idx, new_ids.clone());
+                }
+            }
+        }
+        let document = if any_linked {
+            let g = ValidatedDocumentV2::build(
+                graph.ok_or_else(|| invalid("missing replacement graph"))?,
+            )?;
+            self.check_document_id_reservation(g.graph())?;
+            let mut live: BTreeSet<_> = self.entities.keys().cloned().collect();
+            for r in &records {
+                if r.after.is_some() {
+                    live.insert(r.id.clone());
+                } else {
+                    live.remove(&r.id);
+                }
+            }
+            session_document::verify_live_bindings(&g, &live)?;
+            Some(Arc::new(g))
+        } else {
+            None
+        };
+        Ok(Some(EntityEdit {
+            records,
+            authored_evolution: None,
+            document_before: document.as_ref().and(self.document.clone()),
+            document,
+            document_mutation: any_linked,
+            document_batch: false,
+            mixed_witness: None,
+        }))
+    }
+}
+
+#[cfg(test)]
+#[path = "session_exact_replace_tests.rs"]
+mod tests;

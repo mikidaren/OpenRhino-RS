@@ -17,7 +17,7 @@ const scale = (a: Pt,value: number): Pt => [a[0]*value,a[1]*value,a[2]*value];
 const minus = (a: Pt,b: Pt): Pt => [a[0]-b[0],a[1]-b[1],a[2]-b[2]];
 const finite = (p: Pt) => p.every(Number.isFinite);
 
-function typedPoint(raw: string, context: Context, previous?: Pt): Pt | undefined {
+export function typedExactInputPointV2(raw: string, context: Context, previous?: Pt): Pt | undefined {
   const match = /^([rw])?\s*(.+)$/i.exec(raw);
   if (!match) return;
   const [ , prefix, coordinates] = match;
@@ -78,7 +78,7 @@ const family=(name:Name):ExactPointDefinitionV2=>({
           const nextDegree=/^degree\s*=\s*(\d+)$/i.exec(text)?.[1];
           if (name!=="Polyline" && nextDegree!==undefined && allowedDegree(Number(nextDegree)))
             return make(points,Number(nextDegree))!;
-          const point=typedPoint(text,context,prior);
+          const point=typedExactInputPointV2(text,context,prior);
           if (point) return add(point);
           const length=parseModelLength(text.replace(/^length\s*=\s*/i,""),context.units);
           if (name==="Polyline" && length!==null && length>EPS && prior && input.cursor) {

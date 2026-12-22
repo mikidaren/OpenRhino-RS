@@ -1,10 +1,14 @@
 //! Staged atomic planar edits.
 use super::*;
+#[path = "session_curve_pick.rs"]
+mod pick;
 
 struct Staged<'a> {
     session: &'a KernelSessionV2,
     claimed: BTreeSet<EntityIdV2>,
     records: Vec<RecordDelta>,
+    graph: Option<DocumentGraphV2>,
+    next_uuid: u64,
 }
 
 impl Staged<'_> {
@@ -467,6 +471,34 @@ impl Staged<'_> {
                 };
                 self.replace(curve, chart.spatial(output.into())?)
             }
+            TrimPicked {
+                curve,
+                cutters,
+                chart,
+                pick,
+                additional_picks,
+                output_prefix,
+            } => self.trim_picked(
+                curve,
+                cutters,
+                Chart::new(chart)?,
+                pick,
+                additional_picks,
+                output_prefix,
+            ),
+            ExtendPicked {
+                curve,
+                cutters,
+                chart,
+                pick,
+            } => self.extend_picked(curve, cutters, Chart::new(chart)?, pick),
+            OffsetPicked {
+                curve,
+                chart,
+                pick,
+                distance,
+                output_prefix,
+            } => self.offset_picked(curve, Chart::new(chart)?, pick, distance, output_prefix),
             RoomRegions2d {
                 rings,
                 results,
@@ -553,6 +585,8 @@ impl KernelSessionV2 {
             session: self,
             claimed: BTreeSet::new(),
             records: Vec::new(),
+            graph: None,
+            next_uuid: 1,
         };
         let inputs = rings
             .iter()
@@ -584,9 +618,14 @@ impl KernelSessionV2 {
             session: self,
             claimed: BTreeSet::new(),
             records: Vec::new(),
+            graph: None,
+            next_uuid: 1,
         };
         for edit in edits {
             stage.prepare(edit)?;
+        }
+        if stage.graph.is_some() {
+            return stage.finish_pick_graph();
         }
         Ok((!stage.records.is_empty()).then_some(EntityEdit {
             records: stage.records,
@@ -595,7 +634,7 @@ impl KernelSessionV2 {
             document_before: None,
             document_mutation: false,
             document_batch: false,
+            mixed_witness: None,
         }))
     }
 }
-

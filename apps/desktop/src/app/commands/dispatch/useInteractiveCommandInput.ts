@@ -42,6 +42,7 @@ export function useInteractiveCommandInput(ports: UseInteractiveCommandInputPort
     setHoverPoint(point);
     setCursorPos(point);
     const session = interactiveSessionRef.current;
+    session?.exactCurveConstruction?.hover?.(point);
     if (viewportInteractionProfile() === "sketchup" && isSketchMoveDirectionStep(session)) {
   sketchMoveDirection.preview(session, point, getSketchMoveScope());
     }

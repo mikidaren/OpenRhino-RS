@@ -203,6 +203,7 @@ impl KernelSessionV2 {
             document_before: old,
             document_mutation: true,
             document_batch: false,
+            mixed_witness: None,
         }))
     }
 }

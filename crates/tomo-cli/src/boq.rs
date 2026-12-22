@@ -244,6 +244,9 @@ pub(crate) fn boq_report(session: &KernelSessionV2, options: &BoqOptions) -> Cli
         let mut issues = vec![];
         let na = || empty("not_applicable");
         let (kind, metrics) = match e {
+            KernelEntityV2::Point { .. } => ("point", Metrics {
+                bottom_area_m2: na(), surface_area_m2: na(), net_volume_m3: na(), curve_length_m: na(),
+            }),
             KernelEntityV2::Curve { curve, .. } => (
                 "curve",
                 Metrics {

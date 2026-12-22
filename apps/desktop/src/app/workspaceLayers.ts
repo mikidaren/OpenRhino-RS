@@ -50,7 +50,7 @@ export function collectWorkspaceLayers(layers: readonly LayerState[], allMeshesR
 
 
 function appendNativeLayerRows(map:Map<string,LayerInfo>, graph:ExactDocumentGraphV2, exact:KernelReadProjectionV2) {
-  const native=new Map<string,LayerInfo>(), curveIds=new Set(exact.curveCaches?.map(c=>c.entityId));
+  const native=new Map<string,LayerInfo>(), curveIds=new Set([...(exact.curveCaches??[]),...(exact.pointCaches??[])].map(c=>c.entityId));
   for(const l of graph.layers){
     const pending={name:l.name,color:[l.color[0],l.color[1],l.color[2]] as [number,number,number],meshIds:[],curveIds:[]};
     const prior=map.get(l.name);

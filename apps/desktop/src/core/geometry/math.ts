@@ -111,6 +111,7 @@ export function cloneMesh(mesh: TriMeshData): TriMeshData {
   // Preserve authored material / scientific-colour fields (PBR + heatmap):
   // a clone that dropped vertexColors/heatmapMeta silently broke every
   // heatmap mesh routed through set_color / pbr / output.viewport.
+  if (mesh.previewPointCount !== undefined) cloned.previewPointCount=mesh.previewPointCount;
   if (mesh.opacity !== undefined) cloned.opacity = mesh.opacity;
   if (mesh.roughness !== undefined) cloned.roughness = mesh.roughness;
   if (mesh.metalness !== undefined) cloned.metalness = mesh.metalness;

@@ -1,7 +1,7 @@
 import * as THREE from "three";
 import type {DisplayMode} from "../types/blueprint";
 import {styleExactPresentation,type ExactPresentationRole} from "./exactDisplayModes";
-import type {KernelCurveRenderCacheV2,KernelDisplayPlacementV2,KernelRenderCacheV2} from "../app/kernelReadProjectionV2";
+import type {KernelPointCacheV2,KernelCurveRenderCacheV2,KernelDisplayPlacementV2,KernelRenderCacheV2} from "../app/kernelReadProjectionV2";
 
 type RGBA=readonly [number,number,number,number];
 type Owner=Readonly<{kind:"model"}|{kind:"definition";id:string}>;
@@ -13,7 +13,7 @@ export type DisplayGraphV2=Readonly<{
   definitions:readonly Readonly<{id:string;members:readonly string[]}>[];
   objects:readonly (Row&Readonly<{entityId:string}>)[];
   instances:readonly (Row&Readonly<{definition:string;metre_transform:readonly (readonly number[])[]}>) [];
-  definitionViews:readonly Readonly<{objectId:string;cache:KernelRenderCacheV2|KernelCurveRenderCacheV2}>[];
+  definitionViews:readonly Readonly<{objectId:string;cache:KernelRenderCacheV2|KernelCurveRenderCacheV2|KernelPointCacheV2}>[];
 }>;
 type Style=Readonly<{hidden:boolean;locked:boolean;color:RGBA;transparency:number}>;
 export type ExactNativeBlockHitV2=Readonly<{claimed:true;pick?:Readonly<{instanceId:string;objectId:string}>}>;
@@ -34,7 +34,7 @@ function pickNativeBlockLeaf(leaves:ReadonlyMap<THREE.Object3D,BlockLeaf>,occlud
   const registered=[...leaves.keys()].filter(visible);
   const blockers=[...occluders,...ordinary].filter(visible);
   if(!registered.length)return;
-  const prior=ray.params.Line.threshold;
+  const prior=ray.params.Line.threshold,priorPoint=ray.params.Points.threshold;ray.params.Points.threshold=radius;
   ray.params.Line.threshold=radius;
   try{
     const hits=ray.intersectObjects(registered,false).filter(h=>onCamera(camera,h.point));
@@ -60,7 +60,7 @@ function pickNativeBlockLeaf(leaves:ReadonlyMap<THREE.Object3D,BlockLeaf>,occlud
       if(occluded(actual,actual.ray.origin.distanceTo(hit.point)))return claim;
     }
     return {claimed:true,pick:Object.freeze({instanceId:leaf.instanceId,objectId:leaf.objectId})};
-  }finally{ray.params.Line.threshold=prior;}
+  }finally{ray.params.Line.threshold=prior;ray.params.Points.threshold=priorPoint;}
 }
 const defaultColor:RGBA=[187,199,218,0],budget=4096;
 const axis=(v:{x:number;y:number;z:number})=>new THREE.Vector3(v.x,v.y,v.z);
@@ -85,7 +85,7 @@ export function nativeDocumentDisplayV2(graph:DisplayGraphV2,surface:THREE.MeshS
   const roles=new Map<THREE.Material,{kind:ExactPresentationRole;opacity:number}>();
   let mode=initialMode;
   const surfaces=new Map<string,THREE.MeshStandardMaterial>(),wires=new Map<string,THREE.LineBasicMaterial>();
-  const reusable=new Map<string,{fill?:THREE.BufferGeometry;lines:THREE.BufferGeometry;placement:THREE.Matrix4;chain:boolean}>();
+  const reusable=new Map<string,{fill?:THREE.BufferGeometry;lines:THREE.BufferGeometry;placement:THREE.Matrix4;chain:boolean;point?:boolean}>();
   let count=0,complete=true;
   function style(row:Row,parent?:Style):Style{
     const layer=layers.get(row.layer);
@@ -118,12 +118,18 @@ export function nativeDocumentDisplayV2(graph:DisplayGraphV2,surface:THREE.MeshS
   function asset(id:string){
     const prior=reusable.get(id);if(prior)return prior;
     const v=views.get(id);if(!v)return;
+    if("point" in v){
+      const lines=new THREE.BufferGeometry().setAttribute("position",position([[0,0,0]]));
+      usedGeometry.add(lines);
+      const found={lines,placement:new THREE.Matrix4().makeTranslation(v.point.x,v.point.y,v.point.z),chain:false,point:true,fill:undefined};
+      reusable.set(id,found);return found;
+    }
     const chain="entityId" in v;
     const lines=new THREE.BufferGeometry().setAttribute("position",position(chain?v.positions:v.edges));
     const fill=chain?undefined:new THREE.BufferGeometry()
       .setAttribute("position",position(v.positions)).setAttribute("normal",position(v.normals)).setIndex([...v.indices]);
     usedGeometry.add(lines);if(fill)usedGeometry.add(fill);
-    const found={fill,lines,placement:placement(v.placement),chain};reusable.set(id,found);return found;
+    const found={fill,lines,placement:placement(v.placement),chain,point:false};reusable.set(id,found);return found;
   }
   function instance(holder:THREE.Group,item:DisplayGraphV2["instances"][number],parent?:Style,depth=0,rootId=item.id){
     if(++count>budget||depth>32){complete=false;return;}
@@ -142,6 +148,12 @@ export function nativeDocumentDisplayV2(graph:DisplayGraphV2,surface:THREE.MeshS
       const geo=asset(id);if(!geo){complete=false;continue;}
       const local=new THREE.Group();local.matrixAutoUpdate=false;local.matrix.copy(geo.placement);body.add(local);
       const leaf={instanceId:rootId,objectId:id,locked:appearance.locked};
+      if(geo.point){
+        const base=material(appearance,false,true);
+        const mat=new THREE.PointsMaterial({color:base.color,opacity:base.opacity,transparent:base.transparent,size:6,sizeAttenuation:false});
+        usedMaterial.add(mat);
+        const glyph=new THREE.Points(geo.lines,mat);local.add(glyph);leaves.set(glyph,leaf);continue;
+      }
       if(geo.fill){
         const mesh=new THREE.Mesh(geo.fill,material(appearance,true));local.add(mesh);occluders.push(mesh);
         leaves.set(mesh,leaf);

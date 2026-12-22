@@ -7,7 +7,7 @@ const admitted=new Uint8Array(readFileSync(new URL("../../proofs/fixtures/exact-
 const fixture=(format:"3dm"|"svg"|"dxf")=>format==="3dm"?admitted:
   new TextEncoder().encode(format==="svg"?'<?xml version="1.0"?><svg xmlns="http://www.w3.org/2000/svg"><path d="M0 0L2 2"/></svg>':
     "0\nSECTION\n2\nHEADER\n0\nENDSEC\n0\nEOF\n");
-const options: readonly ExactExportOptionsV2[]=[{format:"3dm",version:8},{format:"svg",view:"top"},{format:"dxf",view:"front",sourceBody:"solid-a"}];
+const options: readonly ExactExportOptionsV2[]=[{format:"3dm",version:8},{format:"svg",view:"top"},{format:"dxf",view:"front",sourceBody:"solid-a"},{format:"dxf",geometry:"model",ids:["point-a","line-b"]}];
 function packet(format:"3dm"|"svg"|"dxf",bytes=fixture(format)){
   return {protocolVersion:2,op:"export_exact",documentId:"original",revision:4,ok:true,
     result:{op:"export_exact",format,byteLength:bytes.byteLength,bytesBase64:btoa(Array.from(bytes,n=>String.fromCharCode(n)).join(""))}};

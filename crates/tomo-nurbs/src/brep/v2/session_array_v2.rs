@@ -94,6 +94,7 @@ impl KernelSessionV2 {
             document_before: None,
             document_mutation: false,
             document_batch: false,
+            mixed_witness: None,
         }))
     }
 

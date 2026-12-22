@@ -667,6 +667,7 @@ fn object(
                 // Natural-sheet session import synthesizes only this exact
                 // rectangle; never project arbitrary B-Rep faces to sheets.
                 let geometry=match e {
+                    KernelEntityV2::Point{point,..}=>Native3dmGeometry::Point(*point),
                     KernelEntityV2::Curve{curve,..}=>Native3dmGeometry::Curve(curve.clone()),
                     KernelEntityV2::Body{body}=>{
                         let exact_sheet=if matches!(body.shells.as_slice(),[s] if s.kind==crate::brep::v2::ShellKind::Open){

@@ -4,6 +4,7 @@ import type { KernelSessionV2TransportReceipt } from "../api/kernelSessionV2";
 
 export type ExactExportOptionsV2 =
   | Readonly<{format:"3dm";version:7|8}>
+  | Readonly<{format:"dxf";geometry:"model";ids?:readonly string[]}>
   | Readonly<{format:"svg"|"dxf";view:"top"|"bottom"|"front"|"back"|"left"|"right";sourceBody?:string}>;
 
 type Owner = {

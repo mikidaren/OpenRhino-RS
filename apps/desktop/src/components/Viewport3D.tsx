@@ -184,7 +184,7 @@ export { isSupportedCadFilename } from "../viewport/studioEnv";
 /* ------------------------------------------------------------------ */
 /* Contract props (rhino-ui-contract.md section 6)                     */
 /* ------------------------------------------------------------------ */
-export type ExactMarqueeSelectionV2 = Readonly<{bodies:readonly KernelDisplayPickV2[];curves:readonly ExactCurvePickV2[]}>;
+export type ExactMarqueeSelectionV2=import("../viewport/kernelReadDisplay").ExactMarqueeSelectionV2;
 export interface Viewport3DProps {
   viewportDirectionLockRef?: MutableRefObject<(() => boolean) | null>;
   exactGumballSelectionV2?:ExactGumballSelectionV2;

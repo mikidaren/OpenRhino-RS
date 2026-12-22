@@ -9,7 +9,7 @@ function worldPoint({origin,x_axis:x,y_axis:y,normal:z}:KernelDisplayPlacementV2
 
 /** A detached viewport-only snapshot; triangles come only from body display
  * caches, and curve samples remain line segments. It is never authored. */
-export function exactSelectionTransformGhostV2({bodies,curves}:Pick<ExactBatchSelectionV2,"bodies"|"curves">):TriMeshData {
+export function exactSelectionTransformGhostV2({bodies,curves,points}:Pick<ExactBatchSelectionV2,"bodies"|"curves"|"points">):TriMeshData {
   const ghost:TriMeshData={id:"interactive-exact-source",name:"Exact preview",layer:"Preview",color:[94,234,212],
     positions:[],normals:[],indices:[],edges:[]};
   for(const cache of bodies){
@@ -19,6 +19,9 @@ export function exactSelectionTransformGhostV2({bodies,curves}:Pick<ExactBatchSe
     for(const p of cache.normals)ghost.normals.push(worldPoint(cache.placement,p,false));
     for(const p of cache.edges)ghost.edges.push(worldPoint(cache.placement,p,true));
   }
+  // Bounds/reference points also include isolated geometry (no fake triangles).
+  if(points?.length)ghost.previewPointCount=points.length;
+  for(const {point:{x,y,z}} of points??[]){ghost.positions.push([x,y,z]);ghost.normals.push([0,0,0]);}
   for(const cache of curves){
     let previous: P | undefined;
     for(const sample of cache.positions){

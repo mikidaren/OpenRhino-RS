@@ -37,6 +37,9 @@ export function appendExactSnapsV2(candidates:SnapCandidate[],segments:SnapSegme
     const k=lineKey(a,b);
     if(!seenSegments.has(k)){seenSegments.add(k);segments.push({a,b,closedCurve:false});}
   }
+  for(const {entityId,point:{x,y,z}} of view.pointCaches??[]){
+    if(!hiddenCurves.has(entityId)&&visible(entityId))add("Point",[x,y,z]);
+  }
   for(const body of view.caches){
     if(hiddenBodies.has(body.bodyId)||!visible(body.bodyId))continue;
     const boundary=new Map<string,Point>(), seenEdges=new Set<string>();
