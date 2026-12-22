@@ -1,4 +1,6 @@
 import {createExactTransformGestureV2,isExactInteractiveTransformV2,sameExactTransformFrameV2,prepareExactExplicitTransformV2,exactBatchTransformCommandV2,type ExactTransformCommandV2} from "./exactTransformGestureV2";
+import {explicitMoveDelta} from "./exactMoveMillimetresV2";
+import {explicitOptions} from "./exactTypedEditV2";
 import type {ExactAuthoringLeaseV2} from "./exactAuthoringV2";
 import {startInteractiveSession} from "../rhino/interactive";
 import {exactSelectionTransformGhostV2} from "./exactTransformGhostV2";
@@ -44,9 +46,18 @@ export function createExactMoveAppToolV2(ports:()=>ExactMoveToolPortsV2){
       if(waiting||transform.owns()||host.readSession())return;
       const selection=current&&resolveExactBatchSelectionV2(current.selection,current.binding);
       if(!current||!selection){host.report("info",name+": select current exact objects before entering explicit parameters.");return;}
-      const prepared=prepareExactExplicitTransformV2(name,raw,current.units,current.frame);
-      if(typeof prepared==="string"){host.report("info",name+": "+prepared+". No geometry changed.");return;}
-      const command=exactBatchTransformCommandV2(selection,current.binding.view,prepared.transform,prepared.copy);
+      const args=name==="Move"?explicitOptions(raw):null;
+      const delta=args?.size===1?args.get("delta"):undefined;
+      let command:ExactTransformCommandV2|undefined;
+      if(delta){
+        const move=explicitMoveDelta(delta,selection,current.binding.view,current.units);
+        if(typeof move==="string"){host.report("info","Move: "+move+". No geometry changed.");return;}
+        command=move;
+      }else{
+        const prepared=prepareExactExplicitTransformV2(name,raw,current.units,current.frame);
+        if(typeof prepared==="string"){host.report("info",name+": "+prepared+". No geometry changed.");return;}
+        command=exactBatchTransformCommandV2(selection,current.binding.view,prepared.transform,prepared.copy);
+      }
       if(!command){host.report("info",name+": native destination budget exceeded.");return;}
       const {documentId,revision}=current.frame;
       try{
