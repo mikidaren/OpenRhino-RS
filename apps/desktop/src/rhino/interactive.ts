@@ -14,6 +14,8 @@ import { createCurvePrimitive, createPrimitiveMesh, extrudeCurveLocal, transform
 import { extrusionOffset } from "./extrusionDistance";
 import { arcPointOnPlane, centerArcOnPlane, readCenterArcDirection } from "./centerArc";
 import { formatMeasurement, parseModelLength } from "../core/measurement";
+import { canonicalMillimetrePoint, isBoundedMillimetre, millimetreBoxBounds, millimetreBoxOpposite,
+  millimetresToMetres, parseWholeMillimetrePair, parseWholeMillimetres } from "../core/architecturalMillimetres";
 import { distanceReport } from "./distanceExplicit";
 import type { ExactPrimitiveFrameV2, ExactPrimitiveIntentV2 } from "../app/exactPrimitiveV2";
 
@@ -168,8 +170,10 @@ function exactPolarPreview(s:InteractiveSessionState,angle:number):SessionStepOu
   return continueOut({...s,stepIndex:3,options:{...s.options,Angle:String(angle)}});
 }
 const SELECTING_COMMANDS: readonly string[] = ["Move", "Copy", "Rotate", "Scale", "Scale1D", "Scale2D", "Mirror", "ArrayLinear", "ArrayPolar", "Array"];
-function cloneSession(s: InteractiveSessionState, picked?: Pt[]): InteractiveSessionState {
-  return { ...s, options: { ...s.options }, pickedPoints: (picked ?? s.pickedPoints).map(copyPt), selectedTargetIds: [...s.selectedTargetIds] };
+function cloneSession(s: PrimitivePickerSession, picked?: Pt[]): PrimitivePickerSession {
+  const next={ ...s, options: { ...s.options }, pickedPoints: (picked ?? s.pickedPoints).map(copyPt), selectedTargetIds: [...s.selectedTargetIds] };
+  if(next.pickedPoints.length<2)delete next.exactBoxMillimetres;
+  return next;
 }
 function derive(s: InteractiveSessionState): Pick<InteractiveSessionState, "stepIndex" | "prompt" | "pickConstraint" | "canFinishWithEnter"> {
   const cmd = canonical(s.commandName); const n = s.pickedPoints.length; const cen = centerYes(s);
@@ -281,7 +285,7 @@ function derive(s: InteractiveSessionState): Pick<InteractiveSessionState, "step
     default: return P(0, `${cmd}:`);
   }
 }
-type PrimitivePickerSession = InteractiveSessionState & { exactPrimitiveOwner?: () => boolean };
+type PrimitivePickerSession = InteractiveSessionState & { exactPrimitiveOwner?: () => boolean; exactBoxMillimetres?: true };
 const exactPrimitiveOwner = (s: PrimitivePickerSession) => s.exactPrimitiveOwner;
 const exactPickerCommands = new Set(["Box", "Cylinder", "Sphere", "Cone"]);
 
@@ -516,7 +520,7 @@ function commitOut(partial: Omit<SessionStepOutcome, "status" | "session">): Ses
 function continueOut(session: InteractiveSessionState, partial: Omit<SessionStepOutcome, "status" | "session"> = {}): SessionStepOutcome { return { status: "continue", session: withDerived(session), ...partial }; }
 
 function commitExactPrimitive(
-  s: InteractiveSessionState, pts: Pt[], owned: () => boolean,
+  s: PrimitivePickerSession, pts: Pt[], owned: () => boolean,
 ): SessionStepOutcome {
   const cmd = canonical(s.commandName);
   const [p0, p1, p2] = pts;
@@ -534,6 +538,12 @@ function commitExactPrimitive(
     return valid(radius) ? finish({kind: cmd, radius}, p0) : rejected();
   }
   if (!p2) return rejected();
+  if (cmd==="Box" && s.exactBoxMillimetres) {
+    const bounds=millimetreBoxBounds(p0,p1,p2[2],centerYes(s));
+    return bounds
+      ? finish({kind:"BoxMillimetres",size_mm:bounds.size},millimetresToMetres(bounds.origin))
+      : continueOut(s,{logMessage:"Box: enter a nonzero whole-millimetre height (e.g. 3001mm) on a whole-millimetre base within the native bounds."});
+  }
   const signedHeight = p2[2] - p0[2];
   const height = Math.abs(signedHeight);
   if (!valid(height)) return rejected();
@@ -1680,6 +1690,27 @@ export function applyInteractiveTextInput(
     if (key.toLowerCase() === "numsides") next.options.Sides = val;
     if (key.toLowerCase() === "sides") next.options.NumSides = val;
     return continueOut(next, { logMessage: `${key}=${val}` });
+  }
+
+  const owner=cmd==="Box"?exactPrimitiveOwner(session):undefined;
+  if(owner && /mm\b/i.test(text) && (session.pickedPoints.length===1||session.pickedPoints.length===2)){
+    try { if(!owner())return cancelOut("Box: stale exact placement. No geometry was created."); }
+    catch { return cancelOut("Box: stale exact placement. No geometry was created."); }
+    const [p0,p1]=session.pickedPoints;
+    const base=canonicalMillimetrePoint(p0!);
+    const exact:PrimitivePickerSession={...session,exactBoxMillimetres:true};
+    if(!p1){
+      const size=parseWholeMillimetrePair(text);
+      const pt=base&&size&&millimetreBoxOpposite(base,...size,centerYes(session));
+      return pt
+        ? applyInteractivePoint(exact,pt,activeLayer,allMeshes,units)
+        : continueOut(session,{logMessage:"Box: enter two nonzero whole-millimetre offsets (e.g. 150mm 600mm) from a whole-millimetre base within the native bounds."});
+    }
+    const height=parseWholeMillimetres(text);
+    const z=base&&height!==null?base[2]+height:null;
+    return z!==null&&isBoundedMillimetre(z)
+      ? applyInteractivePoint(exact,[p1[0],p1[1],z/1000],activeLayer,allMeshes,units)
+      : continueOut(session,{logMessage:"Box: enter a nonzero whole-millimetre height (e.g. 3001mm) from a whole-millimetre base within the native bounds."});
   }
 
   const typedRectangleCorner = (pt:Pt) => {

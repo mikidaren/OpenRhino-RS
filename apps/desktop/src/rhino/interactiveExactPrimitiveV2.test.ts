@@ -1,11 +1,67 @@
 import {describe, expect, it} from "vitest";
-import {applyInteractivePoint,applyInteractiveTextInput,commitDefaultPrimitive,startInteractiveSession} from "./interactive";
+import {applyInteractivePoint,applyInteractiveTextInput,computeInteractivePreview,commitDefaultPrimitive,startInteractiveSession} from "./interactive";
+import {exactPrimitiveV2Command} from "../app/exactPrimitiveV2";
 
 type Pt=[number,number,number];
 const begin=(name:string, opts:Record<string,string>={}, owner=()=>true)=>
   startInteractiveSession(name,opts,[],null,undefined,undefined,false,owner);
 const pick=(s:ReturnType<typeof begin>,p:Pt)=>applyInteractivePoint(s,p,"Default",[]);
+const type=(s:ReturnType<typeof begin>,text:string)=>applyInteractiveTextInput(s,text,[99,99,99],"Default",[]);
+const wire=(out:ReturnType<typeof pick>)=>out.exactPrimitiveV2 &&
+  exactPrimitiveV2Command(out.exactPrimitiveV2.intent,"body",out.exactPrimitiveV2.frame);
 describe("v2 exact primitive picker",()=>{
+  it("uses integer millimetres in the existing three-step Box, with matching ghost bounds",()=>{
+    const corner=pick(begin("Box"),[0.15,-0.6,1.001]).session!;
+    expect(corner.prompt).toBe("Other corner of base or length:");
+    const entered=type(corner,"150mm 600 mm");
+    expect(entered).toMatchObject({status:"continue",session:{prompt:"Height:",pickedPoints:[[0.15,-0.6,1.001],[0.3,0,1.001]]}});
+    const cursor:Pt=[0.3,0,4.002];
+    const ghost=computeInteractivePreview(entered.session!,cursor,[]).meshes[0]!;
+    const command=wire(type(entered.session!,"3001mm"));
+    expect(command).toEqual({type:"box_mm",id:"body",origin_mm:[150,-600,1001],size_mm:[150,600,3001]});
+    expect(wire(pick(entered.session!,cursor))).toEqual(command);
+    for(const [axis,expected] of [[0,[0.15,0.3]],[1,[-0.6,0]],[2,[1.001,4.002]]] as const){
+      const limits=ghost.positions.map(p=>p[axis]);
+      expect(Math.min(...limits)).toBeCloseTo(expected[0],6);
+      expect(Math.max(...limits)).toBeCloseTo(expected[1],6);
+    }
+  });
+  it("supports a picked Center footprint and signed explicit whole-mm height",()=>{
+    const base=pick(begin("Box",{Center:"Yes"}),[0.15,-0.6,1.001]).session!;
+    const height=pick(base,[0.3,-0.8,1.001]).session!;
+    expect(wire(type(height,"-3001.0MM"))).toEqual({
+      type:"box_mm",id:"body",origin_mm:[0,-800,-2000],size_mm:[300,400,3001],
+    });
+    expect(wire(type(height,"3.001"))).toMatchObject({type:"box"});
+  });
+  it("never rounds, guesses mixed units, or falls back from a rejected whole-mm Box",()=>{
+    const corner=pick(begin("Box"),[0,0,0]).session!;
+    for(const bad of ["150mm 600","150.0000000000000000001mm 600mm","150mm 0mm","150mm 67108865mm"]){
+      expect(type(corner,bad)).toMatchObject({status:"continue",session:{pickedPoints:[[0,0,0]]},logMessage:expect.stringContaining("whole")});
+    }
+    const offGrid=pick(begin("Box"),[0.0001,0,0]).session!;
+    expect(type(offGrid,"150mm 600mm")).toMatchObject({status:"continue",logMessage:expect.stringContaining("whole")});
+    const height=type(corner,"150mm, 600mm").session!;
+    for (const invalid of [type(height,"0.1mm"),pick(height,[0.15,0.6,3.0011])]){
+      expect(invalid).toMatchObject({status:"continue",logMessage:expect.stringContaining("whole")});
+      expect(invalid.exactPrimitiveV2).toBeUndefined();
+      expect(invalid.newMeshes).toBeUndefined();
+    }
+    const undone=type(height,"Undo").session!;
+    const repicked=pick(undone,[0.15,0.6,0]).session!;
+    expect(wire(type(repicked,"3.001"))).toMatchObject({type:"box"});
+  });
+  it("does not commit whole-mm text after the exact picker lease expires",()=>{
+    let current=true;
+    const first=pick(begin("Box",{},()=>current),[0,0,0]).session!;
+    const height=pick(first,[0.15,0.6,0]).session!;
+    current=false;
+    expect(type(first,"150mm 600mm").status).toBe("cancel");
+    const stale=type(height,"3001mm");
+    expect(stale.status).toBe("cancel");
+    expect(stale.exactPrimitiveV2).toBeUndefined();
+    expect(stale.newMeshes).toBeUndefined();
+  });
   it("preserves Box prompts, Center and a signed typed height",()=>{
     const center=pick(begin("Box",{Center:"Yes"}),[10,20,8]).session!;
     expect(center.prompt).toBe("Other corner of base:");
