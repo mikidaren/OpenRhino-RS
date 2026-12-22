@@ -364,6 +364,15 @@ fn atomic_write(
     bytes: &[u8],
     before_rename: impl FnOnce() -> io::Result<()>,
 ) -> Result<()> {
+    atomic_publish(path, bytes, before_rename, false)
+}
+
+fn atomic_publish(
+    path: &Path,
+    bytes: &[u8],
+    before_publish: impl FnOnce() -> io::Result<()>,
+    exclusive: bool,
+) -> Result<()> {
     if bytes.len() > MAX_ARCHIVE_BYTES {
         return Err(NativeProjectError::InvalidProject);
     }
@@ -394,11 +403,23 @@ fn atomic_write(
             return Err(NativeProjectError::InvalidProject);
         }
         drop(file);
-        before_rename()?;
-        regular(path)?;
-        fs::rename(&staged.0, path)?;
+        before_publish()?;
+        if exclusive {
+            // Link the complete synced stage, never a partially written final
+            // path. Hard links cannot replace an existing entry. Do not fall
+            // back to rename or copy on filesystems that cannot do this.
+            match fs::hard_link(&staged.0, path) {
+                Err(e) if e.kind() == io::ErrorKind::AlreadyExists => {
+                    return Err(NativeProjectError::AlreadyInitialized);
+                }
+                result => result?,
+            }
+        } else {
+            regular(path)?;
+            fs::rename(&staged.0, path)?;
+        }
         // Atomic visibility, not a hardware-level power-loss guarantee. No
-        // fallible status follows rename which could mislabel a committed edit.
+        // fallible status follows publication of the committed edit.
         #[cfg(unix)]
         let _ = File::open(parent).and_then(|dir| dir.sync_all());
         return Ok(());
@@ -452,8 +473,12 @@ impl NativeProjectAuthority {
         ))
     }
     fn lock(path: &Path) -> Result<File> {
+        Self::lock_file(path, true)
+    }
+
+    fn lock_file(path: &Path, create: bool) -> Result<File> {
         regular(path)?;
-        let file = options().create(true).truncate(false).open(path)?;
+        let file = options().create(create).truncate(false).open(path)?;
         if !file.metadata()?.is_file() {
             return Err(NativeProjectError::InvalidProject);
         }

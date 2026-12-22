@@ -445,3 +445,20 @@ fn native_exact_store_lock_uses_resolved_existing_file_spelling() {
         Some(PROJECT)
     );
 }
+
+#[test]
+fn exclusive_publication_refuses_destination_created_after_staging() {
+    let fixture = Fixture::create();
+    let path = fixture.root.join("collision.tomo");
+    let rejected = atomic_publish(
+        &path,
+        b"prepared archive",
+        || fs::write(&path, b"already initialized"),
+        true,
+    );
+    assert!(matches!(rejected, Err(NativeProjectError::AlreadyInitialized)));
+    assert_eq!(fs::read(&path).unwrap(), b"already initialized");
+    assert!(!fs::read_dir(&fixture.root)
+        .unwrap()
+        .any(|entry| entry.unwrap().file_name().to_string_lossy().ends_with(".tmp")));
+}

@@ -9,6 +9,10 @@ use tomo_kernel_wasm::session_v2::{
     run_session_command_v2, KernelDocumentRegistryV2,
 };
 
+pub use tomo_kernel_wasm::session_v2::native_project::exact_store::{
+    NativeExactProjectId, NativeExactProjectRoot,
+};
+
 const SESSION_UNAVAILABLE: &str = "kernelSessionUnavailable";
 
 #[derive(Default)]
@@ -26,9 +30,47 @@ impl NativeExactProjectHandleV2 {
     pub fn document_id(&self) -> &str {
         self.binding.document_id()
     }
+
+    pub fn project_id(&self) -> &str {
+        self.binding.project_id()
+    }
 }
 
 impl NativeKernelSessionV2 {
+    /// Native-only explicit creation. Use the root and registry from the
+    /// actual Tauri app state. This is not ordinary Save or a webview invoke.
+    pub fn create_owned_native_exact(
+        &self,
+        root: &NativeExactProjectRoot,
+        document_id: &str,
+        expected_revision: u64,
+        metadata_json: &str,
+    ) -> Result<NativeExactProjectHandleV2, NativeProjectError> {
+        let registry = self.0.lock().map_err(|_| NativeProjectError::DocumentUnavailable)?;
+        for _ in 0..8 {
+            let id = NativeExactProjectId::generate();
+            match root.create_live(&registry, &id, document_id, expected_revision, metadata_json) {
+                Ok((file, binding)) => return Ok(NativeExactProjectHandleV2 { file, binding }),
+                Err(NativeProjectError::AlreadyInitialized) => continue,
+                Err(error) => return Err(error),
+            }
+        }
+        Err(NativeProjectError::AlreadyInitialized)
+    }
+
+    /// A native caller explicitly reopens an owned project, not an arbitrary
+    /// filesystem path, in the same ordinary dispatch registry.
+    pub fn reopen_owned_native_exact(
+        &self,
+        root: &NativeExactProjectRoot,
+        project: &NativeExactProjectId,
+        document_id: &str,
+    ) -> Result<NativeExactProjectHandleV2, NativeProjectError> {
+        let mut registry = self.0.lock().map_err(|_| NativeProjectError::DocumentUnavailable)?;
+        let (file, binding) = root.reopen(&mut registry, project, document_id)?;
+        Ok(NativeExactProjectHandleV2 { file, binding })
+    }
+
     /// Called by a trusted native owner after explicit approval to adopt the
     /// active document's saved file. Use the host from Tauri managed state, not
     /// a second registry. The caller must keep the returned handle for Save.
