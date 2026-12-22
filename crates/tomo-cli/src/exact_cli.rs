@@ -147,7 +147,15 @@ pub(crate) fn run_exact_step(args: &[String]) -> CliResult<Value> {
     if !matches!(crate::scene::extension(output).as_str(), "step" | "stp") {
         return Err("exact STEP output requires a .step or .stp file".into());
     }
-    let bodies = options.bodies()?;
+    let bodies = if options.format()? == InputFormat::Checkpoint {
+        if let Some(id) = options.values.get("--body-id") {
+            vec![crate::exact_io::selected_step_body(options.path, id).map_err(|e| e.to_string())?]
+        } else {
+            options.bodies()?
+        }
+    } else {
+        options.bodies()?
+    };
     let body = match options.values.get("--body-id") {
         Some(id) => bodies
             .iter()
@@ -542,7 +550,10 @@ pub(crate) fn run_shadow(args: &[String]) -> CliResult<Value> {
 
 pub(crate) fn run_render(args: &[String]) -> CliResult<Value> {
     use crate::render::{
-        exact::{render_exact_bodies, render_exact_curves, ExactRasterOptions, ExactView},
+        exact::{
+            render_exact_assembly, render_exact_bodies, render_exact_curves, ExactRasterOptions,
+            ExactView,
+        },
         Bg,
     };
     let options = ToolArgs::new(
@@ -556,8 +567,8 @@ pub(crate) fn run_render(args: &[String]) -> CliResult<Value> {
             "--chord-m",
             "--bg",
         ],
-        &[],
-        "render-exact <input> --out <new.png> [--views 4view|front|top|right|iso]",
+        &["--assembly-view"],
+        "render-exact <input> --out <new.png> [--views 4view|front|top|right|iso] [--assembly-view]",
     )?;
     let output = Path::new(options.required("--out")?);
     if crate::scene::extension(output) != "png" {
@@ -585,6 +596,10 @@ pub(crate) fn run_render(args: &[String]) -> CliResult<Value> {
         background,
     };
     use tomo_nurbs::brep::v2::{command::KernelEntityV2, Curve3D};
+    let assembly = options.values.contains_key("--assembly-view");
+    if assembly && options.format()? != InputFormat::Checkpoint {
+        return Err("assembly view requires a native checkpoint".into());
+    }
     let bodies = if options.format()? == InputFormat::Checkpoint {
         let session =
             crate::exact_io::flat_render_checkpoint(options.path).map_err(|e| e.to_string())?;
@@ -592,6 +607,9 @@ pub(crate) fn run_render(args: &[String]) -> CliResult<Value> {
             .entities()
             .any(|(_, e)| matches!(e, KernelEntityV2::Curve { .. }))
         {
+            if assembly {
+                return Err("assembly view requires all native bodies; use standalone curve preview separately".into());
+            }
             let mut rows = Vec::new();
             let (mut line_count, mut circle_count) = (0usize, 0usize);
             for (id, e) in session.entities() {
@@ -621,21 +639,34 @@ pub(crate) fn run_render(args: &[String]) -> CliResult<Value> {
                 "raster_visit_budget_used":raster.projection_visit_budget,"gpu":false}),
             );
         }
-        crate::exact_io::checkpoint_bodies(&session).map_err(|e| e.to_string())?
+        if assembly {
+            crate::exact_io::assembly_bodies(&session)
+        } else {
+            crate::exact_io::checkpoint_bodies(&session)
+        }
+        .map_err(|e| e.to_string())?
     } else {
         options.bodies()?
     };
     let references: Vec<_> = bodies.iter().collect();
-    let raster = render_exact_bodies(&references, ro)?;
+    let raster = if assembly {
+        render_exact_assembly(&references, ro)?
+    } else {
+        render_exact_bodies(&references, ro)?
+    };
     publish_new(output, &raster.png)?;
-    Ok(json!({
+    let mut receipt = json!({
         "ok":true, "command":"render-exact", "out":output,
         "views":view.name(), "width":width, "height":height, "bytes":raster.png.len(),
         "body_count":bodies.len(), "chord_tolerance_m":chord_tolerance,
         "triangle_count_for_display":raster.triangle_count,
         "edge_segment_count_for_display":raster.edge_segment_count,
         "raster_visit_budget_used":raster.projection_visit_budget, "gpu":false,
-    }))
+    });
+    if assembly {
+        receipt["profile"] = json!("bounded_all_body_assembly");
+    }
+    Ok(receipt)
 }
 #[path = "section_cli.rs"]
 mod section_cli;

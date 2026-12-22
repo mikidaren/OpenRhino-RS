@@ -14,6 +14,7 @@ use tomo_nurbs::brep::v2::{
 
 pub(crate) const MAX_EXACT_READ_BYTES: usize = 8 * 1024 * 1024;
 const MAX_TOOL_BODIES: usize = 64;
+pub(crate) const MAX_ASSEMBLY_BODIES: usize = 512;
 pub(crate) use crate::arch_paths::{
     describe_output_io, output_error_code, publish_new, publish_new_directory, publish_new_file,
     PublicationError,
@@ -119,6 +120,19 @@ pub(crate) fn flat_render_checkpoint(path: &Path) -> Result<KernelSessionV2, Exa
 pub(crate) fn checkpoint_bodies(
     session: &KernelSessionV2,
 ) -> Result<Vec<BrepBodyV2>, ExactIntakeError> {
+    checkpoint_bodies_bounded(session, MAX_TOOL_BODIES)
+}
+
+pub(crate) fn assembly_bodies(
+    session: &KernelSessionV2,
+) -> Result<Vec<BrepBodyV2>, ExactIntakeError> {
+    checkpoint_bodies_bounded(session, MAX_ASSEMBLY_BODIES)
+}
+
+fn checkpoint_bodies_bounded(
+    session: &KernelSessionV2,
+    cap: usize,
+) -> Result<Vec<BrepBodyV2>, ExactIntakeError> {
     let mut bodies = Vec::new();
     for (_, entity) in session.entities() {
         let KernelEntityV2::Body { body } = entity else {
@@ -126,7 +140,7 @@ pub(crate) fn checkpoint_bodies(
                 "a body-only operation cannot silently omit standalone curves or points",
             ));
         };
-        if bodies.len() == MAX_TOOL_BODIES {
+        if bodies.len() == cap {
             return Err(ExactIntakeError::UnsupportedScene(
                 "body cap exceeded for this headless operation",
             ));
@@ -140,6 +154,30 @@ pub(crate) fn checkpoint_bodies(
     }
     bodies.sort_by(|a, b| a.id.cmp(&b.id));
     Ok(bodies)
+}
+
+/// Explicit single-body exchange in a bounded flat all-body checkpoint.
+pub(crate) fn selected_step_body(path: &Path, id: &str) -> Result<BrepBodyV2, ExactIntakeError> {
+    let session = flat_render_checkpoint(path)?;
+    let mut found = None;
+    for (i, (_, entity)) in session.entities().enumerate() {
+        if i == MAX_ASSEMBLY_BODIES {
+            return Err(ExactIntakeError::UnsupportedScene(
+                "body cap exceeded for this headless operation",
+            ));
+        }
+        let KernelEntityV2::Body { body } = entity else {
+            return Err(ExactIntakeError::UnsupportedScene(
+                "a body-only operation cannot silently omit standalone curves or points",
+            ));
+        };
+        if body.id.0 == id {
+            found = Some(body);
+        }
+    }
+    found
+        .cloned()
+        .ok_or_else(|| ExactIntakeError::Input("exact STEP body ID was not found".into()))
 }
 
 pub(crate) fn load_bodies(

@@ -339,8 +339,12 @@ fn semantic_rails(b: &BrepBodyV2) -> CliResult<BTreeSet<&EdgeId>> {
 }
 
 fn display(input: &[&BrepBodyV2], tol: f64) -> CliResult<Display> {
-    if !(1..=MAX_BODIES).contains(&input.len()) {
-        return Err(bad("expected 1..=64 exact display bodies"));
+    display_bounded(input, tol, MAX_BODIES)
+}
+
+fn display_bounded(input: &[&BrepBodyV2], tol: f64, cap: usize) -> CliResult<Display> {
+    if !(1..=cap).contains(&input.len()) {
+        return Err(bad(&format!("expected 1..={cap} exact display bodies")));
     }
     let mut bodies = input.to_vec();
     bodies.sort_by(|a, b| a.id.0.cmp(&b.id.0));
@@ -717,6 +721,21 @@ pub fn render_exact_bodies(
 ) -> CliResult<ExactRaster> {
     let n = pixels(options)?;
     let d = display(bodies, options.chord_tolerance)?;
+    render_display(d, options, n)
+}
+
+/// Explicit bounded assembly view. All existing geometry, position,
+/// projection, work and encoded-byte budgets still apply.
+pub fn render_exact_assembly(
+    bodies: &[&BrepBodyV2],
+    options: ExactRasterOptions,
+) -> CliResult<ExactRaster> {
+    let n = pixels(options)?;
+    let d = display_bounded(
+        bodies,
+        options.chord_tolerance,
+        crate::exact_io::MAX_ASSEMBLY_BODIES,
+    )?;
     render_display(d, options, n)
 }
 
