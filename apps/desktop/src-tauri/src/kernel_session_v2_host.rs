@@ -13,10 +13,20 @@ pub use tomo_kernel_wasm::session_v2::native_project::exact_store::{
     NativeExactProjectId, NativeExactProjectRoot,
 };
 
+#[path = "kernel_session_v2_native_cad_review.rs"]
+mod native_cad_review;
+pub use native_cad_review::{
+    NativeCadReviewCandidate, NativeCadReviewDxf, NativeCadReviewError, NativeCadReviewFormat,
+    NativeCadReviewInput, NativeCadReviewStamp, NativeCadReviewSummary, MAX_NATIVE_DXF_REVIEW_BYTES,
+};
+
 const SESSION_UNAVAILABLE: &str = "kernelSessionUnavailable";
 
 #[derive(Default)]
-pub struct NativeKernelSessionV2(Mutex<KernelDocumentRegistryV2>);
+pub struct NativeKernelSessionV2(
+    Mutex<KernelDocumentRegistryV2>,
+    Mutex<native_cad_review::NativeCadReviewState>,
+);
 
 /// Native-only authority for one admitted path and one live incarnation.
 /// This is not IPC data and cannot be reconstructed from a document ID.
