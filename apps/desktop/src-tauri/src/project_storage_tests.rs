@@ -189,6 +189,76 @@ fn kernel_session_envelope_validates_opaque_checkpoint_framing_and_revision() {
     assert!(validate_project(legacy.to_string().as_bytes()).is_err());
 }
 
+fn exact_v2_project() -> serde_json::Value {
+    let checkpoint = r#"{"schema":"tomo.session-history/1","revision":0,"cursor":0,"snapshots":[],"edits":[],"current":[],"allocated":[],"allocated_topology":[]}"#;
+    json!({"app":"TOMO3D","schemaVersion":"tomo3d.project.kernel-session/2","kernelRevision":0,"kernelCheckpoint":checkpoint,"projectMetadata":project()})
+}
+
+fn exact_v3_project() -> String {
+    let mut value = exact_v2_project();
+    value["schemaVersion"] = "tomo3d.project.kernel-session/3".into();
+    value["nativeAi"] = json!({
+        "projectId":"00000000-0000-4000-a000-000000000001",
+        "generation":0,
+        "requests":[]
+    });
+    value.to_string()
+}
+
+#[test]
+fn legacy_save_never_downgrades_a_native_exact_archive() {
+    let d = Sandbox::new();
+    let native = exact_v3_project().replace(
+        "\"schemaVersion\":\"tomo3d.",
+        r#""\u0073chemaVersion":"tomo3d."#,
+    );
+    let old = exact_v2_project().to_string();
+    // A copied archive with a portable project extension still owns its ledger.
+    for name in ["tower.tomo", "copied.tomo3d.json"] {
+        let path = d.0.join(name);
+        fs::write(&path, &native).unwrap();
+        let error = save_project(&d.app(), &path, &old).unwrap_err();
+        assert_eq!(error.code, "nativeProjectRequired");
+        assert_eq!(fs::read_to_string(&path).unwrap(), native);
+    }
+    assert!(!d.app().exists(), "refused save must not update recents");
+    assert!(fs::read_dir(&d.0).unwrap().all(|entry| !entry
+        .unwrap()
+        .file_name()
+        .to_string_lossy()
+        .contains("stage")));
+}
+
+#[test]
+fn ordinary_save_and_native_adoption_share_the_same_file_lock() {
+    let d = Sandbox::new();
+    let path = d.0.join("tower.tomo");
+    let alias = d.0.join(".").join("tower.tomo");
+    let prior = exact_v2_project().to_string();
+    let mut revised = exact_v2_project();
+    revised["projectMetadata"]["name"] = "Changed".into();
+    let revised = revised.to_string();
+    fs::write(&path, &prior).unwrap();
+    let lock_file = d.0.join("tower.tomo.native-lock");
+    let lock = OpenOptions::new()
+        .create_new(true)
+        .read(true)
+        .write(true)
+        .open(&lock_file)
+        .unwrap();
+    lock.try_lock().unwrap();
+    assert_eq!(
+        save_project(&d.app(), &alias, &revised).unwrap_err().code,
+        "storageBusy"
+    );
+    assert_eq!(fs::read_to_string(&path).unwrap(), prior);
+    assert!(!d.app().exists());
+    drop(lock);
+    save_project(&d.app(), &alias, &revised).unwrap();
+    assert_eq!(open_project(&d.app(), &path).unwrap().project_json, revised);
+    assert!(lock_file.is_file(), "never unlink the stable lock inode");
+}
+
 #[test]
 fn recent_list_is_bounded_deduplicated_and_corruption_is_advisory() {
     let d = Sandbox::new();
