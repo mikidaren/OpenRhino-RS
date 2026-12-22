@@ -1,23 +1,28 @@
 import {parseModelLength,type MeasurementUnit} from "../core/measurement";
+import {canonicalMillimetrePoint,validMillimetreBox} from "../core/architecturalMillimetres";
 
 type Vector=Readonly<{x:number;y:number;z:number}>;
 export type ExactPrimitiveFrameV2=Readonly<{origin:Vector;x_axis:Vector;y_axis:Vector;normal:Vector}>;
 export type ExactPrimitiveNameV2="Box"|"Cylinder"|"Sphere"|"Cone";
 type BoxSize=Readonly<{width:number;depth:number;height:number}>;
 type RoundSize=Readonly<{radius:number;height:number}>;
-export type ExactPrimitiveIntentV2=
+type PlacedPrimitiveIntent=
   | Readonly<{kind:"Box";anchor:"center"|"bottomCenter"} & BoxSize>
   | Readonly<{kind:"Cylinder"|"Cone"} & RoundSize>
   | Readonly<{kind:"Sphere";radius:number}>;
+export type ExactPrimitiveIntentV2=PlacedPrimitiveIntent
+  | Readonly<{kind:"BoxMillimetres";size_mm:[number,number,number]}>;
 
 type Placed=Readonly<{id:string;placement:ExactPrimitiveFrameV2}>;
-export type ExactPrimitiveCommandV2=
+type PlacedPrimitiveCommand=
   | Readonly<{type:"box"} & BoxSize & Placed>
   | Readonly<{type:"cylinder"|"cone"} & RoundSize & Placed>
   | Readonly<{type:"sphere";radius:number} & Placed>;
+export type ExactPrimitiveCommandV2=PlacedPrimitiveCommand
+  | Readonly<{type:"box_mm";id:string;origin_mm:[number,number,number];size_mm:[number,number,number]}>;
 type ExactPrimitiveInputV2=
   | Readonly<{kind:"pick";name:ExactPrimitiveNameV2}>
-  | Readonly<{kind:"ready";intent:ExactPrimitiveIntentV2}>
+  | Readonly<{kind:"ready";intent:PlacedPrimitiveIntent}>
   | Readonly<{kind:"unsupported"}>;
 
 const unsupported={kind:"unsupported"} as const;
@@ -63,11 +68,24 @@ function validFrame({origin,x_axis:x,y_axis:y,normal:n}:ExactPrimitiveFrameV2) {
 /** Convert an authored placement to the v2 wire convention. No geometry
  * is constructed here: the returned command is executed by KernelSessionV2. */
 export function exactPrimitiveV2Command(
+  intent:PlacedPrimitiveIntent,id:string,frame:ExactPrimitiveFrameV2,
+):PlacedPrimitiveCommand|null;
+export function exactPrimitiveV2Command(
+  intent:ExactPrimitiveIntentV2,id:string,frame:ExactPrimitiveFrameV2,
+):ExactPrimitiveCommandV2|null;
+export function exactPrimitiveV2Command(
   intent:ExactPrimitiveIntentV2,id:string,frame:ExactPrimitiveFrameV2,
 ):ExactPrimitiveCommandV2|null {
   if(!id.trim()||/[\u0000-\u001f\u007f-\u009f]/.test(id)||!validFrame(frame))return null;
   const {origin:o,x_axis:x,y_axis:y,normal:n}=frame;
   const at=(origin:Vector):Placed=>({id,placement:{origin:{...origin},x_axis:{...x},y_axis:{...y},normal:{...n}}});
+  if(intent.kind==="BoxMillimetres"){
+    const origin_mm=canonicalMillimetrePoint([o.x,o.y,o.z]);
+    const {size_mm}=intent;
+    return origin_mm && validMillimetreBox(origin_mm,size_mm) &&
+      x.x===1 && x.y===0 && x.z===0 && y.x===0 && y.y===1 && y.z===0 && n.x===0 && n.y===0 && n.z===1
+      ? {type:"box_mm",id,origin_mm,size_mm:[...size_mm]} : null;
+  }
   if(intent.kind==="Box"){
     const {width,depth,height,anchor}=intent;
     if(![width,depth,height].every(positive))return null;
