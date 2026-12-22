@@ -842,7 +842,7 @@ fn ifc2x3_shared_storey_relation_keeps_both_products_and_one_original_guid() {
 }
 
 #[test]
-fn ifc2x3_reports_competing_property_relations_without_dropping_them() {
+fn ifc2x3_retains_distinct_source_label_sets_but_never_interprets_them_as_quantities() {
     let src = LEGACY_WALL.replace(
         "#54=IFCPRESENTATION",
         concat!(
@@ -856,10 +856,85 @@ fn ifc2x3_reports_competing_property_relations_without_dropping_them() {
         ),
     );
     let d = Scratch::new();
-    d.write("sets.ifc", src);
-    let out = d.run(&["ifc", "import", "sets.ifc", "--out", "sets.json"]);
-    assert!(!out.status.success());
-    assert!(String::from_utf8_lossy(&out.stderr)
-        .contains("IFC2X3 source refused: IFCRELDEFINESBYPROPERTIES #156 and #159 both bind #33"));
-    d.absent("sets.json");
+    d.write("sets.ifc", &src);
+    ok(d.run(&["ifc", "import", "sets.ifc", "--out", "sets.json"]));
+    let bundle: Value = serde_json::from_slice(&d.read("sets.json")).unwrap();
+    let sets = bundle["source_label_sets"].as_array().unwrap();
+    assert_eq!(sets.len(), 2);
+    for (i, (r, set, p, name, key, val)) in [
+        (156, 155, 154, "Set A", "Code", "A"),
+        (159, 158, 157, "Set B", "Status", "B"),
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        let s = &sets[i];
+        assert_eq!(s["relation_row"], r);
+        assert_eq!(s["set_row"], set);
+        assert_eq!(s["name"], name);
+        assert_eq!(s["product_row"], 33);
+        assert_eq!(s["body_id"], "ifc2x3:0000000000000000000008");
+        assert_eq!(
+            s["properties"],
+            json!([{"property_row":p,"name":key,"ifc_label":val}])
+        );
+        assert_eq!(
+            tomo_cad::ifc4::ifc_guid(s["relation_uuid"].as_str().unwrap()).unwrap(),
+            if i == 0 {
+                "000000000000000000000C"
+            } else {
+                "000000000000000000000E"
+            }
+        );
+        assert_eq!(
+            tomo_cad::ifc4::ifc_guid(s["set_uuid"].as_str().unwrap()).unwrap(),
+            if i == 0 {
+                "000000000000000000000B"
+            } else {
+                "000000000000000000000D"
+            }
+        );
+    }
+    assert_eq!(bundle["quantities"], json!([]));
+    assert!(bundle["model"]["occurrences"][0]["quantity"].is_null());
+    assert_eq!(bundle["source_spf"].as_str().unwrap(), src);
+    ok(d.run(&["ifc", "checkpoint", "sets.json", "--out", "checkpoint.json"]));
+    ok(d.run(&[
+        "ifc",
+        "verify-checkpoint",
+        "sets.json",
+        "--checkpoint",
+        "checkpoint.json",
+    ]));
+    let mut changed = bundle;
+    changed["source_label_sets"][0]["properties"][0]["ifc_label"] = json!("forged");
+    d.write("changed.json", serde_json::to_string(&changed).unwrap());
+    refused(d.run(&["ifc", "checkpoint", "changed.json", "--out", "forged.json"]));
+    d.absent("forged.json");
+    let oversized = src.replace("(#154)", &format!("({})", vec!["#154"; 4097].join(",")));
+    d.write("oversized.ifc", oversized);
+    let limited = d.run(&["ifc", "import", "oversized.ifc", "--out", "limit.json"]);
+    assert!(!limited.status.success() && String::from_utf8_lossy(&limited.stderr).contains("resource limit"));
+    d.absent("limit.json");
+    d.write("empty-label.ifc", src.replace("IFCLABEL('A')", "IFCLABEL('')"));
+    ok(d.run(&["ifc", "import", "empty-label.ifc", "--out", "empty-label.json"]));
+    let empty: Value = serde_json::from_slice(&d.read("empty-label.json")).unwrap();
+    assert_eq!(empty["source_label_sets"][0]["properties"][0]["ifc_label"], "");
+    for (from, to) in [
+        ("IFCLABEL('A')", "IFCLENGTHMEASURE(2.6)"),
+        ("IFCLABEL('A'),$", "IFCLABEL('A'),#2"),
+        ("(#154)", "(#154,#154)"),
+        ("'Set B'", "'Set A'"),
+        ("(#157)", "(#154)"),
+        ("(#33),#158", "(#33),#155"),
+        ("(#33),#158", "(#33,#33),#158"),
+        ("#33=IFCWALL(", "#33=IFCSPACE("),
+        ("#155=IFCPROPERTYSET", "#155=IFCELEMENTQUANTITY"),
+        ("000000000000000000000C", "000000000000000000000E"),
+    ] {
+        d.write("bad.ifc", src.replace(from, to));
+        let out = d.run(&["ifc", "import", "bad.ifc", "--out", "bad.json"]);
+        assert!(!out.status.success(), "accepted {from}→{to}");
+        d.absent("bad.json");
+    }
 }
