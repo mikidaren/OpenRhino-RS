@@ -157,7 +157,7 @@ fn help_text() -> &'static str {
        tomo3d make2d-batch <checkpoint> --levels-m Z[,Z...] --section-y-m Y --out-dir NEW_DIR [--expect-revision N]\n\
        tomo3d boq <checkpoint> [--entity-id ID ...] [--require-complete] [--format json|csv] [--out NEW.json|NEW.csv]\n\
        tomo3d convert <input> <output> [--json]\n\
-       tomo3d render-exact <input> --out <new.png> [--input-format checkpoint|brep-v2|step-v2] [--views 4view|front|top|right|iso] [--chord-m metres]\n\
+       tomo3d render-exact <input> --out <new.png> [--input-format checkpoint|brep-v2|step-v2] [--views 4view|front|top|right|iso] [--chord-m metres] [--assembly-view]\n\
        tomo3d make2d-exact <checkpoint> [--view top|front|right|isometric] [--body-id ID] [--select semantic] [--out NEW.svg|NEW.dxf]\n\
        tomo3d section <checkpoint> --body-id ID --expect-revision N --local-axis x|y|z --offset-m M [--hatch-spacing-m M --hatch-phase-m M] [--background] [--out NEW.json|NEW.svg|NEW.dxf]\n\
        tomo3d kernel room-areas <checkpoint> --rings ID,ID --expect-revision N\n\

@@ -141,3 +141,134 @@ fn bonus_exact_native_cli_compose_lint_make2d_and_cpu_without_rewrite() {
         original
     );
 }
+
+#[test]
+fn explicit_large_assembly_preview_and_selected_step_do_not_omit_bodies() {
+    use tomo_geom::Vec3;
+    let scratch = Scratch::new();
+    let mut session = KernelSessionV2::new("bounded-assembly-preview").unwrap();
+    for i in 0..96 {
+        session
+            .execute(KernelCommandV2::Box {
+                id: BodyId(format!("column-{i:03}")),
+                placement: RigidPlacement::try_from(Plane {
+                    origin: Vec3::new((i % 12) as f64 * 3., (i / 12) as f64 * 3., 0.),
+                    ..Plane::xy()
+                })
+                .unwrap(),
+                width: 1.,
+                depth: 1.,
+                height: 2.,
+            })
+            .unwrap();
+    }
+    let cp = session.export_checkpoint_json().unwrap();
+    fs::write(scratch.path("assembly.json"), &cp).unwrap();
+    let old = scratch.command(&[
+        "render-exact",
+        "assembly.json",
+        "--out",
+        "old.png",
+        "--views",
+        "top",
+    ]);
+    assert!(!old.status.success() && !scratch.path("old.png").exists());
+    for name in ["large.png", "repeat.png"] {
+        let o = scratch.command(&[
+            "render-exact",
+            "assembly.json",
+            "--assembly-view",
+            "--out",
+            name,
+            "--views",
+            "top",
+            "--width",
+            "480",
+            "--height",
+            "360",
+        ]);
+        assert!(o.status.success(), "{}", String::from_utf8_lossy(&o.stderr));
+        let r = json_result(&o);
+        assert_eq!(r["body_count"], 96);
+        assert_eq!(r["triangle_count_for_display"], 96 * 12);
+        assert_eq!(r["profile"], "bounded_all_body_assembly");
+    }
+    assert_eq!(
+        fs::read(scratch.path("large.png")).unwrap(),
+        fs::read(scratch.path("repeat.png")).unwrap()
+    );
+    let raw: Value = serde_json::from_str(&cp).unwrap();
+    let body = raw["current"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find_map(|i| {
+            let a = raw["snapshots"][i.as_u64().unwrap() as usize]["archive"]
+                .as_str()
+                .unwrap();
+            let b: Value = serde_json::from_str(a).unwrap();
+            (b["id"] == "column-095").then_some(a)
+        })
+        .unwrap();
+    fs::write(scratch.path("selected.brep.json"), body).unwrap();
+    for schema in ["ap214", "ap242"] {
+        let a = format!("selected-{schema}.step");
+        let b = format!("individual-{schema}.step");
+        let selected = scratch.command(&[
+            "kernel",
+            "step",
+            "assembly.json",
+            "--body-id",
+            "column-095",
+            "--schema",
+            schema,
+            "--out",
+            &a,
+        ]);
+        assert!(
+            selected.status.success(),
+            "{}",
+            String::from_utf8_lossy(&selected.stderr)
+        );
+        assert_eq!(json_result(&selected)["body_id"], "column-095");
+        let direct = scratch.command(&[
+            "kernel",
+            "step",
+            "selected.brep.json",
+            "--input-format",
+            "brep-v2",
+            "--schema",
+            schema,
+            "--out",
+            &b,
+        ]);
+        assert!(
+            direct.status.success(),
+            "{}",
+            String::from_utf8_lossy(&direct.stderr)
+        );
+        assert_eq!(
+            fs::read(scratch.path(a.as_str())).unwrap(),
+            fs::read(scratch.path(b.as_str())).unwrap()
+        );
+    }
+    for flags in [
+        vec!["kernel", "step", "assembly.json", "--out", "absent.step"],
+        vec![
+            "kernel",
+            "step",
+            "assembly.json",
+            "--body-id",
+            "nonexistent",
+            "--out",
+            "absent.step",
+        ],
+    ] {
+        assert!(!scratch.command(&flags).status.success());
+        assert!(!scratch.path("absent.step").exists());
+    }
+    assert_eq!(
+        fs::read(scratch.path("assembly.json")).unwrap(),
+        cp.as_bytes()
+    );
+}
