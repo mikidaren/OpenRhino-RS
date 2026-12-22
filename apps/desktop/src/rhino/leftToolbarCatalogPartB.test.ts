@@ -61,13 +61,16 @@ describe("Rhino 9 catalog B.8–B.14", () => {
     expect(leftToolbarCommand(at("surface-creation-2-1"))).toBe("Plane");
     expect(at("solid-tools-3-6")).toMatchObject({ availability: true });
     expect(leftToolbarCommand(at("solid-tools-3-6"))).toBe("MoveEdge");
+    expect(at("surface-creation-1-1")).toMatchObject({ availability: true });
+    expect(leftToolbarCommand(at("surface-creation-1-1"))).toBe("SrfPt");
+    expect(leftToolbarCommand(at("surface-creation-1-2"))).toBe("PlanarSrf");
+    expect(leftToolbarCommand(at("surface-creation-1-4"))).toBe("Loft");
     const greyed = [
-      "curve-tools-2-1", "points-edit-1-1", "surface-creation-1-1",
-      "surface-creation-1-2", "surface-creation-1-4", "surface-tools-1-6",
+      "curve-tools-2-1", "points-edit-1-1", "surface-tools-1-6",
       "solid-tools-4-2", "subd-creation-1-2", "subd-creation-1-3",
       "subd-creation-3-1",
     ];
-    expect(greyed).toHaveLength(10);
+    expect(greyed).toHaveLength(7);
     for (const id of greyed) {
       expect(at(id)?.availability).toBeNull();
       expect(leftToolbarCommand(at(id)!)).toBeNull();

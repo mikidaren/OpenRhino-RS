@@ -106,6 +106,11 @@ export function useExactWorkbenchV2({documentStore, isTauri, log, rhinoOptionsRe
       execute:(lease:ExactAuthoringLeaseV2,command:Readonly<Record<string,unknown>>)=>
         exactV2.active()?.controller.execute(lease,command) ?? Promise.resolve({kind:"rejected",code:"ownerUnavailable"} as const),
       mintId:()=>uid("feature"),report:log,
+      selectedCurves:()=>{
+        const sel=exactPicks.get();
+        if(sel.group?.curves.length)return sel.group.curves;
+        return sel.curve?[sel.curve]:[];
+      },
     };
     const sweep=createExactSurfacePickToolV2(ports);
     const curve=createExactCurveConstructionV2({
@@ -124,10 +129,10 @@ export function useExactWorkbenchV2({documentStore, isTauri, log, rhinoOptionsRe
         sweep.cancel(false);curve.cancel(false);
         if(name==="ExtrudeCrvSolid")return frame&&curve.start("ExtrudeCrv",raw,units,frame,true);
         if(isExactCurveConstructionV2(name))return frame&&curve.start(name,raw,units,frame);
-        return sweep.start(name,raw,units);
+        return sweep.start(name,raw,units,frame);
       },
       async pick(hit:ExactCurvePickV2){return curve.pick(hit)||await sweep.pick(hit);},
-      finish:curve.finish,
+      finish:async()=>(await sweep.finish())||curve.finish(),
       cancel(announce?:boolean){const a=curve.cancel(announce);return sweep.cancel(announce)||a;},
     };
   },[exactV2,log,documentStore,exactPicks]);

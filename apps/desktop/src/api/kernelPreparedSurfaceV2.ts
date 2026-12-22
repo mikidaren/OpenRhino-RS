@@ -28,9 +28,9 @@ export function matchesSurfacePreparationV2(feature:SurfacePreparationTargetV2,c
   if(feature.type==="curve_points")return matchesPointCurve(feature,command);
   if(feature.type==="offset_curve")
     return command.id===feature.bodyId && ["line","circle","arc"].includes(String(command.type));
-  if(feature.type!=="extrude_curve")
+  if(!["extrude_curve","planar_srf_curves","loft_curves"].includes(feature.type))
     return ["revolve","sweep1","sweep2"].includes(feature.type) && command.type===feature.type && command.id===feature.bodyId;
-  if(command.type==="sweep1")return command.id===feature.bodyId;
+  if(feature.type==="extrude_curve"&&command.type==="sweep1")return command.id===feature.bodyId;
   if(command.type!=="import_brep"||typeof command.archive!=="string")return false;
   try{
     const body=JSON.parse(command.archive);

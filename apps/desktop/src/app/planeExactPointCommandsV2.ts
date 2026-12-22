@@ -8,7 +8,7 @@ type Pt=[number,number,number];
 type Context={id:string;plane:CPlaneState;units:MeasurementUnit};
 type Input={kind:"point";point:Pt}|{kind:"text";text:string;cursor?:Pt}|{kind:"finish"};
 type Draft={
-  prompt:string;points:Pt[];options?:Record<string,string>;pickConstraint?:PickConstraint;
+  prompt:string;points:Pt[];options?:Record<string,string>;pickConstraint?:PickConstraint;canFinish?:boolean;
   step(input:Input):Draft|{command:Readonly<Record<string,unknown>>}|{error:string};
   preview(point:Pt):InteractivePreview|null;
 };
@@ -150,6 +150,94 @@ export function startPlaneV2(raw:string,ctx:Context):Draft|undefined {
         return {command:{type:"planar_srf_profile",profile:{bodyId:ctx.id,
           frame:{origin:unsignedZero(origin),xAxis:unsignedZero(xHat!),yAxis:unsignedZero(yHat!),normal:unsignedZero(up!)},
           outer:corners.map((start,i)=>({type:"line",start,end:corners[(i+1)%4]})),holes:[]}}};
+      }};
+  };
+  return drafts([]);
+}
+
+// Rhino SrfPt: three corners always make a triangle; the optional fourth
+// corner makes a planar quad (even for a twisted order) or, when it leaves
+// the first triangle's plane, an exact bilinear ruled surface.
+export function startSrfPtV2(raw:string,ctx:Context):Draft|undefined {
+  if(raw.trim()||!ctx.id||!finite(ctx.plane.origin)||!finite(ctx.plane.xAxis)||!finite(ctx.plane.yAxis))return;
+  const samePoint=(a:Pt,b:Pt)=>length(sub(a,b))===undefined;
+  function orientation(a:[number,number],b:[number,number],c:[number,number]){
+    const value=(b[0]-a[0])*(c[1]-a[1])-(b[1]-a[1])*(c[0]-a[0]);
+    return value>0?1:value<0?-1:0;
+  }
+  // Strict proper crossing: touching or collinear edges are not a bowtie.
+  function segmentsIntersect2D(a:[number,number],b:[number,number],c:[number,number],d:[number,number]){
+    return orientation(a,b,c)*orientation(a,b,d)<0&&orientation(c,d,a)*orientation(c,d,b)<0;
+  }
+  function triangleOrQuadPlanar(pts:Pt[]):{command:Readonly<Record<string,unknown>>}|{error:string} {
+    const a=pts[0],b=pts[1],c=pts[2];
+    const xAxis=unit(sub(b,a)),normal=unit(cross(sub(b,a),sub(c,a)));
+    const yAxis=xAxis&&normal?unit(cross(normal,xAxis)):undefined;
+    if(!xAxis||!normal||!yAxis)return {error:"Pick three non-collinear points."};
+    const uv=pts.map(p=>[dot(sub(p,a),xAxis),dot(sub(p,a),yAxis)] as [number,number]);
+    const signed2=uv.reduce((sum,p,i)=>{const q=uv[(i+1)%uv.length];return sum+p[0]*q[1]-q[0]*p[1];},0);
+    if(!Number.isFinite(signed2)||Math.abs(signed2)<=1e-12)return {error:"Corner points produce zero area."};
+    if(uv.length===4&&(segmentsIntersect2D(uv[0],uv[1],uv[2],uv[3])||segmentsIntersect2D(uv[1],uv[2],uv[3],uv[0])))
+      return {error:"Quad edges must not self-intersect."};
+    if(signed2<0)uv.reverse();
+    return {command:{type:"planar_srf_profile",profile:{
+      bodyId:ctx.id,
+      frame:{origin:unsignedZero(a),xAxis:unsignedZero(xAxis),yAxis:unsignedZero(yAxis),normal:unsignedZero(normal)},
+      outer:uv.map((start,i)=>({type:"line",start,end:uv[(i+1)%uv.length]})),holes:[],
+    }}};
+  }
+  const drafts=(points:Pt[]):Draft=>{
+    const [a,b,c]=points;
+    const prompt=!a?"First corner of surface:":!b?"Second corner of surface:":!c?"Third corner of surface:":"Fourth corner of surface (Enter for triangle):";
+    const canFinish=Boolean(a&&b&&c);
+    function preview(p:Pt):InteractivePreview|null {
+      if(!finite(p))return null;
+      if(!a)return null;
+      if(!b)return length(sub(p,a))?{curves:[],meshes:[],markers:[],guideLines:[{from:a,to:p}]}:null;
+      if(!c)return length(cross(sub(b,a),sub(p,a)))
+        ?{curves:[],meshes:[],markers:[],guideLines:[{from:a,to:b},{from:b,to:p},{from:p,to:a}]}
+        :null;
+      const quad=!samePoint(p,a)&&!samePoint(p,b)&&!samePoint(p,c);
+      return {curves:[],meshes:[],markers:[],guideLines:quad
+        ?[{from:a,to:b},{from:b,to:c},{from:c,to:p},{from:p,to:a}]
+        :[{from:a,to:b},{from:b,to:c},{from:c,to:a}]};
+    }
+    return {prompt,points,options:{Mode:"SrfPt"},canFinish,pickConstraint:{kind:"cplane"},preview,
+      step(input){
+        if(input.kind==="finish"){
+          if(!canFinish)return {error:prompt};
+          return triangleOrQuadPlanar([a,b,c]);
+        }
+        const previous=points[points.length-1]??ctx.plane.origin;
+        const p=input.kind==="point"?input.point:coordinate(input.text.trim(),ctx,previous);
+        if(!p||!finite(p))return {error:prompt};
+        if(!a)return drafts([[...p]]);
+        if(!b){
+          if(samePoint(p,a))return {error:"Pick a distinct second point."};
+          return drafts([a,[...p]]);
+        }
+        if(!c){
+          if(length(cross(sub(b,a),sub(p,a)))===undefined)
+            return {error:"Pick a third point not collinear with the first two."};
+          return drafts([a,b,[...p]]);
+        }
+        if(samePoint(p,a)||samePoint(p,b)||samePoint(p,c))return {error:"Pick a distinct fourth corner."};
+        const normal=unit(cross(sub(b,a),sub(c,a)));
+        const scale=Math.max(1,norm(sub(b,a)),norm(sub(c,b)),norm(sub(c,a)));
+        if(normal&&Math.abs(dot(sub(p,a),normal))<=1e-6*scale)return triangleOrQuadPlanar([a,b,c,p]);
+        return {command:{type:"loft_sections_payload",loft:{
+          bodyId:ctx.id,
+          sections:[
+            {degree:1,knots:[0,0,1,1],controlPoints:[
+              {position:unsignedZero(a),weight:1},
+              {position:unsignedZero(b),weight:1},
+            ]},
+            {degree:1,knots:[0,0,1,1],controlPoints:[
+              {position:unsignedZero(p),weight:1},
+              {position:unsignedZero(c),weight:1},
+            ]},
+          ],
+        }}};
       }};
   };
   return drafts([]);

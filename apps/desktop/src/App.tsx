@@ -3971,7 +3971,7 @@ export default function App() {
     finishEmpty: async () => {
       const session=interactiveSessionRef.current, finish=session?.exactDocumentFinish??session?.protectedObjectPick?.finish;
       if(finish){finish();return true;}
-      return exactSurface.finish() || await featurePicker.finish() || await exactCurveEdit.finish();
+      return (await exactSurface.finish()) || await featurePicker.finish() || await exactCurveEdit.finish();
     },
     settings: () => ({ aliases: rhinoOptionsRef.current.customAliases,
       zh: rhinoOptionsRef.current.appearance.language === "zh-CN",

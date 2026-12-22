@@ -79,7 +79,10 @@ export function startExactPointCommandV2(definition:ExactPointDefinitionV2,p:Poi
           command=prepared.command;
         }else command=next.command;
         const result=await (command.type==="planar_srf_profile"
-          ?owner.controller.planarSrf(lease,command.profile):owner.controller.execute(lease,command));
+          ?owner.controller.planarSrf(lease,command.profile)
+          :command.type==="loft_sections_payload"
+          ?owner.controller.loftSections(lease,command.loft)
+          :owner.controller.execute(lease,command));
         if(p.session()!==mode)return;
         if(result.kind==="published"){
           p.setSession(null);

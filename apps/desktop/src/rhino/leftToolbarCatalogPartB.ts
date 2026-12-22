@@ -85,10 +85,10 @@ export const leftToolbarCatalogPartB: readonly LeftToolbarGroup[] = [
     [3, 4, "变形控制器编辑", "CageEdit", "P1", null],
   ]),
   group("surface-creation", "Surface Creation", "建立曲面", 6, "2-1", [
-    [1, 1, "3/4 角点建立曲面", "SrfPt", "P0", null],
-    [1, 2, "平面曲线建立曲面", "PlanarSrf", "P0", null],
+    [1, 1, "3/4 角点建立曲面", "SrfPt", "P0", true],
+    [1, 2, "平面曲线建立曲面", "PlanarSrf", "P0", true],
     [1, 3, "2/3/4 边缘建立曲面", "EdgeSrf", "P0", true],
-    [1, 4, "放样", "Loft", "P0", null],
+    [1, 4, "放样", "Loft", "P0", true],
     [1, 5, "嵌面", "Patch", "P2", null],
     [1, 6, "网线建立曲面", "NetworkSrf", "P2", null],
     [2, 1, "矩形平面", "Plane", "P0", true, true],
