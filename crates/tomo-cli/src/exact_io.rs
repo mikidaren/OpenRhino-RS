@@ -13,6 +13,7 @@ use tomo_nurbs::brep::v2::{
 };
 
 pub(crate) const MAX_EXACT_READ_BYTES: usize = 8 * 1024 * 1024;
+pub(crate) const MAX_NATIVE_CHECKPOINT_BYTES: usize = 64 * 1024 * 1024;
 const MAX_TOOL_BODIES: usize = 64;
 pub(crate) const MAX_ASSEMBLY_BODIES: usize = 512;
 pub(crate) use crate::arch_paths::{
@@ -93,7 +94,14 @@ pub(crate) fn read_limited_utf8(path: &Path, limit: usize) -> CliResult<String> 
 }
 
 fn import_checkpoint(path: &Path) -> Result<KernelSessionV2, ExactIntakeError> {
-    let input = read_limited_utf8(path, MAX_EXACT_READ_BYTES).map_err(ExactIntakeError::Input)?;
+    import_checkpoint_with_limit(path, MAX_EXACT_READ_BYTES)
+}
+
+fn import_checkpoint_with_limit(
+    path: &Path,
+    limit: usize,
+) -> Result<KernelSessionV2, ExactIntakeError> {
+    let input = read_limited_utf8(path, limit).map_err(ExactIntakeError::Input)?;
     KernelSessionV2::import_checkpoint_json("tomo-cli-exact-query", &input).map_err(|err| match err
     {
         KernelSessionErrorV2::Geometry(error) => ExactIntakeError::Geometry(error),
@@ -105,8 +113,17 @@ pub(crate) fn load_checkpoint(path: &Path) -> CliResult<KernelSessionV2> {
     import_checkpoint(path).map_err(|error| error.to_string())
 }
 
+pub(crate) fn load_selected_checkpoint(path: &Path) -> CliResult<KernelSessionV2> {
+    import_checkpoint_with_limit(path, MAX_NATIVE_CHECKPOINT_BYTES).map_err(|e| e.to_string())
+}
 pub(crate) fn flat_render_checkpoint(path: &Path) -> Result<KernelSessionV2, ExactIntakeError> {
-    let session = import_checkpoint(path)?;
+    flat_checkpoint_with_limit(path, MAX_EXACT_READ_BYTES)
+}
+fn flat_checkpoint_with_limit(
+    path: &Path,
+    limit: usize,
+) -> Result<KernelSessionV2, ExactIntakeError> {
+    let session = import_checkpoint_with_limit(path, limit)?;
     if session.document_graph().is_some_and(|g| {
         !g.instances.is_empty() || !g.definitions.is_empty() || !g.source_omissions.is_empty()
     }) {
@@ -158,10 +175,15 @@ fn checkpoint_bodies_bounded(
 
 /// Explicit single-body exchange in a bounded flat all-body checkpoint.
 pub(crate) fn selected_step_body(path: &Path, id: &str) -> Result<BrepBodyV2, ExactIntakeError> {
-    let session = flat_render_checkpoint(path)?;
+    if id.trim().is_empty() || id.len() > 256 {
+        return Err(ExactIntakeError::Input(
+            "selected STEP body ID invalid".into(),
+        ));
+    }
+    let session = flat_checkpoint_with_limit(path, MAX_NATIVE_CHECKPOINT_BYTES)?;
     let mut found = None;
     for (i, (_, entity)) in session.entities().enumerate() {
-        if i == MAX_ASSEMBLY_BODIES {
+        if i == 4096 {
             return Err(ExactIntakeError::UnsupportedScene(
                 "body cap exceeded for this headless operation",
             ));

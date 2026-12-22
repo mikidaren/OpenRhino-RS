@@ -272,3 +272,116 @@ fn explicit_large_assembly_preview_and_selected_step_do_not_omit_bodies() {
         cp.as_bytes()
     );
 }
+
+#[test]
+fn explicit_measurement_and_step_admit_large_valid_history() {
+    use tomo_geom::Vec3;
+    let scratch = Scratch::new();
+    let mut session = KernelSessionV2::new("selected-large-history").unwrap();
+    for i in 0..800 {
+        session
+            .execute(KernelCommandV2::Box {
+                id: BodyId(format!("box-{i:04}")),
+                placement: RigidPlacement::try_from(Plane {
+                    origin: Vec3::new((i % 30) as f64 * 3., (i / 30) as f64 * 3., 0.),
+                    ..Plane::xy()
+                })
+                .unwrap(),
+                width: 1.,
+                depth: 1.,
+                height: 2.,
+            })
+            .unwrap();
+    }
+    let raw = session.export_checkpoint_json().unwrap();
+    assert!(raw.len() > 8 * 1024 * 1024);
+    fs::write(scratch.path("large.json"), &raw).unwrap();
+    let result = scratch.command(&[
+        "boq",
+        "large.json",
+        "--entity-id",
+        "box-0799",
+        "--require-complete",
+    ]);
+    assert!(
+        result.status.success(),
+        "{}",
+        String::from_utf8_lossy(&result.stderr)
+    );
+    let v = json_result(&result);
+    assert_eq!(v["complete"], true);
+    assert_eq!(v["rows"].as_array().unwrap().len(), 1);
+    assert_eq!(v["rows"][0]["entity_id"], "box-0799");
+    assert_eq!(v["rows"][0]["net_volume_m3"]["value"], 2.);
+    let export = scratch.command(&[
+        "kernel",
+        "step",
+        "large.json",
+        "--body-id",
+        "box-0799",
+        "--out",
+        "last.step",
+    ]);
+    assert!(
+        export.status.success(),
+        "{}",
+        String::from_utf8_lossy(&export.stderr)
+    );
+    assert_eq!(json_result(&export)["body_id"], "box-0799");
+    let s = fs::read(scratch.path("last.step")).unwrap();
+    let reject = scratch.command(&[
+        "kernel",
+        "step",
+        "large.json",
+        "--body-id",
+        "box-0799",
+        "--out",
+        "last.step",
+    ]);
+    assert!(!reject.status.success());
+    assert_eq!(fs::read(scratch.path("last.step")).unwrap(), s);
+    for args in [
+        vec!["boq", "large.json", "--require-complete"],
+        vec![
+            "boq",
+            "large.json",
+            "--entity-id",
+            "missing",
+            "--require-complete",
+        ],
+        vec![
+            "boq",
+            "large.json",
+            "--entity-id",
+            "box-0799",
+            "--entity-id",
+            "box-0799",
+        ],
+        vec![
+            "kernel",
+            "step",
+            "large.json",
+            "--body-id",
+            "missing",
+            "--out",
+            "absent.step",
+        ],
+        vec![
+            "render-exact",
+            "large.json",
+            "--assembly-view",
+            "--out",
+            "absent.png",
+        ],
+    ] {
+        assert!(
+            !scratch.command(&args).status.success(),
+            "unexpected acceptance {args:?}"
+        );
+    }
+    assert!(!scratch.path("absent.step").exists() && !scratch.path("absent.png").exists());
+    assert_eq!(
+        fs::read(scratch.path("large.json")).unwrap(),
+        raw.as_bytes()
+    );
+}
