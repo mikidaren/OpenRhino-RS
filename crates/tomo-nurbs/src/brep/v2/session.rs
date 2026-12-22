@@ -64,6 +64,8 @@ fn checked_import_curve(curve: &Curve3D) -> Result<()> {
 
 #[path = "session_host_context.rs"]
 pub mod host_context;
+#[path = "session_component.rs"]
+pub mod component;
 
 #[path = "session_dependent_draft.rs"]
 pub mod dependent_draft;

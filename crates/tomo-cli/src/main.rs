@@ -9,6 +9,7 @@ mod arch_paths;
 mod boq;
 mod convert_arch;
 mod durable_request;
+mod component_session_cli;
 mod exact_cli;
 mod exact_io;
 mod ifc_import_cli;
@@ -163,6 +164,9 @@ fn help_text() -> &'static str {
        tomo3d kernel context <checkpoint> --expect-revision N [--entity-id ID ...]\n\
        tomo3d kernel request-store init <new-store> <checkpoint>\n\
        tomo3d kernel request-store apply|status <store> <request.json>\n\
+       tomo3d kernel component-session init <checkpoint> <bindings.json> <new-archive>\n\
+       tomo3d kernel component-session apply <archive> <request.json> <new-archive>\n\
+       tomo3d kernel component-session status <archive> | extract <archive> <new-checkpoint>\n\
        tomo3d kernel apply --commands <file> [--checkpoint-in <file>] --checkpoint-out <new-file>\n\
        tomo3d kernel bake-levels <plan.json> --checkpoint-out <new.json> [--checkpoint-in <old.json>]\n\
        tomo3d kernel step <input> --out <new.step> [--schema ap214|ap242] [--body-id ID]\n\
@@ -262,6 +266,7 @@ pub(crate) fn run(args: &[String]) -> CliResult<Value> {
         }
         "kernel" if matches!(rest.first().map(String::as_str), Some("room-areas")) => exact_cli::run_room_areas(&rest[1..]),
         "kernel" if matches!(rest.first().map(String::as_str), Some("request-store")) => durable_request::run(&rest[1..]),
+        "kernel" if matches!(rest.first().map(String::as_str), Some("component-session")) => component_session_cli::run(&rest[1..]),
         "kernel" => scene::run_kernel(rest),
         "lint" => exact_cli::run_lint(rest),
         "clearance" => exact_cli::run_clearance(rest),

@@ -1,0 +1,592 @@
+{
+  "cli_sha256": "b43364763d9c45135954e90ca79274b0024c9d7d10ef8cf78dfc583db630f0b5",
+  "packet_sha256": "c15f6de996ccda044d43a11cce44e05f3b6bd9df6b206fe7ccdfadd6c6d9eeaa",
+  "reader": "FreeCAD 1.0.0",
+  "scope": "isolated native component archives, no shared head or live UI",
+  "stable_identity_count": 16,
+  "actual_native_checkpoints": 5,
+  "grid_step_cases": [
+    {
+      "phase": "seed",
+      "body": "C0",
+      "schema": "ap214",
+      "closed": true,
+      "volume_m3": 0.9,
+      "material_probes": 3,
+      "sha256": "2db5d3d39c63e5d2f7af0c75d70bafb0f4889762a76050eff1506e2d03674f9d"
+    },
+    {
+      "phase": "seed",
+      "body": "C0",
+      "schema": "ap242",
+      "closed": true,
+      "volume_m3": 0.9,
+      "material_probes": 3,
+      "sha256": "fec7005597b5c1e6d938b48d1c7773a76b37d723164de53a86716aad66d3fb0f"
+    },
+    {
+      "phase": "seed",
+      "body": "C1",
+      "schema": "ap214",
+      "closed": true,
+      "volume_m3": 0.9,
+      "material_probes": 3,
+      "sha256": "ddbf27387b4720d3b27262dcc853620310a4b8ab7aa1cf1c1491fe825ee5dfe1"
+    },
+    {
+      "phase": "seed",
+      "body": "C1",
+      "schema": "ap242",
+      "closed": true,
+      "volume_m3": 0.9,
+      "material_probes": 3,
+      "sha256": "081091ac6f491797115b87a7d56dafa591a1ec769f407095b46e3904def1ea19"
+    },
+    {
+      "phase": "seed",
+      "body": "C2",
+      "schema": "ap214",
+      "closed": true,
+      "volume_m3": 0.9,
+      "material_probes": 3,
+      "sha256": "d592206d14ed62618b52837332b0ec6ac947c48eaa7c0417a3fa3ca594e846a9"
+    },
+    {
+      "phase": "seed",
+      "body": "C2",
+      "schema": "ap242",
+      "closed": true,
+      "volume_m3": 0.9,
+      "material_probes": 3,
+      "sha256": "65f3fa6e4073140009a355d5f2a9568160107065d1329a2f2763282293136874"
+    },
+    {
+      "phase": "seed",
+      "body": "C3",
+      "schema": "ap214",
+      "closed": true,
+      "volume_m3": 0.9,
+      "material_probes": 3,
+      "sha256": "0f4684c79a25f84b38e468ed41479d5cf2f0b7cdc1b3a53b0bbd41b420bda531"
+    },
+    {
+      "phase": "seed",
+      "body": "C3",
+      "schema": "ap242",
+      "closed": true,
+      "volume_m3": 0.9,
+      "material_probes": 3,
+      "sha256": "438875cb95e6077e537bea315ee2c76d5aaf653ef064ec6131ad0cee5e236a3e"
+    },
+    {
+      "phase": "seed",
+      "body": "C4",
+      "schema": "ap214",
+      "closed": true,
+      "volume_m3": 0.9,
+      "material_probes": 3,
+      "sha256": "3d432f4a12de51e9054dc2c76f6426469d4657868815bbb8f28be482fb1bc822"
+    },
+    {
+      "phase": "seed",
+      "body": "C4",
+      "schema": "ap242",
+      "closed": true,
+      "volume_m3": 0.9,
+      "material_probes": 3,
+      "sha256": "7c15972bd8161f2440a8c20fad0a64d3f1b9891a68404f3a3643d0c34074330a"
+    },
+    {
+      "phase": "seed",
+      "body": "C5",
+      "schema": "ap214",
+      "closed": true,
+      "volume_m3": 0.9,
+      "material_probes": 3,
+      "sha256": "77c5a7b961a38b82195c2e511ef1d5edc37935c2489e95ef244ae42b6f310219"
+    },
+    {
+      "phase": "seed",
+      "body": "C5",
+      "schema": "ap242",
+      "closed": true,
+      "volume_m3": 0.9,
+      "material_probes": 3,
+      "sha256": "5beb6c2dde3c1151c197e86a60da955cff638292a5f81215e95e29834ecd0081"
+    },
+    {
+      "phase": "seed",
+      "body": "C6",
+      "schema": "ap214",
+      "closed": true,
+      "volume_m3": 0.9,
+      "material_probes": 3,
+      "sha256": "fe28e5be52a578710272a0e0b7d58137ec5a1a4b8b73fa6b39872ca5e2f25dde"
+    },
+    {
+      "phase": "seed",
+      "body": "C6",
+      "schema": "ap242",
+      "closed": true,
+      "volume_m3": 0.9,
+      "material_probes": 3,
+      "sha256": "ea1d66ad3758796a1116a787d6792830333fc5e5c459511e9767afa35bc96984"
+    },
+    {
+      "phase": "seed",
+      "body": "C7",
+      "schema": "ap214",
+      "closed": true,
+      "volume_m3": 0.9,
+      "material_probes": 3,
+      "sha256": "5f76bda6d4ccab84a1cd5cb919f9a502eb6fc55728d5775deb84940cdf0584cb"
+    },
+    {
+      "phase": "seed",
+      "body": "C7",
+      "schema": "ap242",
+      "closed": true,
+      "volume_m3": 0.9,
+      "material_probes": 3,
+      "sha256": "73365e2fb360bb8711ed41dd46fbeb2f53b67595e9f2c7903f3023e8b1c3e3f8"
+    },
+    {
+      "phase": "seed",
+      "body": "C8",
+      "schema": "ap214",
+      "closed": true,
+      "volume_m3": 0.9,
+      "material_probes": 3,
+      "sha256": "3420d0b556ea0598fed4c6f42c6f1d9de734f7cda788ff32b0c4bb797360259a"
+    },
+    {
+      "phase": "seed",
+      "body": "C8",
+      "schema": "ap242",
+      "closed": true,
+      "volume_m3": 0.9,
+      "material_probes": 3,
+      "sha256": "96514cfb3b2d8555d459690f96563fda2d8ee6270f4e876005bb395e56cff82b"
+    },
+    {
+      "phase": "seed",
+      "body": "C9",
+      "schema": "ap214",
+      "closed": true,
+      "volume_m3": 0.9,
+      "material_probes": 3,
+      "sha256": "75263066e5277cac7df351a7d34ce46d61d359103270a6b5768093560d19d636"
+    },
+    {
+      "phase": "seed",
+      "body": "C9",
+      "schema": "ap242",
+      "closed": true,
+      "volume_m3": 0.9,
+      "material_probes": 3,
+      "sha256": "919da9a91326d91d9d890764598ed29a468047b040f555a56584e20ec65502b3"
+    },
+    {
+      "phase": "seed",
+      "body": "C10",
+      "schema": "ap214",
+      "closed": true,
+      "volume_m3": 0.9,
+      "material_probes": 3,
+      "sha256": "5741e00782b153ce78feb75fc25131f9f11eec5404e37bfc114dd12153584041"
+    },
+    {
+      "phase": "seed",
+      "body": "C10",
+      "schema": "ap242",
+      "closed": true,
+      "volume_m3": 0.9,
+      "material_probes": 3,
+      "sha256": "1c3b438d506f32627dbecc298285bf19e643424613986d833f4dff26db2d38ab"
+    },
+    {
+      "phase": "seed",
+      "body": "C11",
+      "schema": "ap214",
+      "closed": true,
+      "volume_m3": 0.9,
+      "material_probes": 3,
+      "sha256": "b07bf4bb6853e1d04d012a139842df9580cfeb856daec5834f168f5f64c3a874"
+    },
+    {
+      "phase": "seed",
+      "body": "C11",
+      "schema": "ap242",
+      "closed": true,
+      "volume_m3": 0.9,
+      "material_probes": 3,
+      "sha256": "e0a1cbbd994764bbc1c615470497833549669c892e50be88dd55c9163ac05ac6"
+    },
+    {
+      "phase": "seed",
+      "body": "C12",
+      "schema": "ap214",
+      "closed": true,
+      "volume_m3": 0.9,
+      "material_probes": 3,
+      "sha256": "3fe6254c7b3d35d0a341241814765aa63e9bbdaf2f790539ba46b3d216084440"
+    },
+    {
+      "phase": "seed",
+      "body": "C12",
+      "schema": "ap242",
+      "closed": true,
+      "volume_m3": 0.9,
+      "material_probes": 3,
+      "sha256": "9fbf0548b23cac807a1bb92fe9db1750fd0d5ffc7c9bb96b03cc0f69e5d1116f"
+    },
+    {
+      "phase": "seed",
+      "body": "C13",
+      "schema": "ap214",
+      "closed": true,
+      "volume_m3": 0.9,
+      "material_probes": 3,
+      "sha256": "32359b3fb9b7b18a8f3c5d3b0a4db526969d858bfa1993468d2b403b5defeaf0"
+    },
+    {
+      "phase": "seed",
+      "body": "C13",
+      "schema": "ap242",
+      "closed": true,
+      "volume_m3": 0.9,
+      "material_probes": 3,
+      "sha256": "db29e10c12d2e69dee00f41abbe7cc14d5e63cd4895a90bb2a128912b2f62303"
+    },
+    {
+      "phase": "seed",
+      "body": "C14",
+      "schema": "ap214",
+      "closed": true,
+      "volume_m3": 0.9,
+      "material_probes": 3,
+      "sha256": "cd89b0e4793379d6315b88e04b82782d47add8294d7d351446fa55bc70f94f6e"
+    },
+    {
+      "phase": "seed",
+      "body": "C14",
+      "schema": "ap242",
+      "closed": true,
+      "volume_m3": 0.9,
+      "material_probes": 3,
+      "sha256": "edb7322d6e9ea9aa0e71a0c6bc5c176e363b3380baa21f0050d11ddada1b824b"
+    },
+    {
+      "phase": "grid",
+      "body": "C0",
+      "schema": "ap214",
+      "closed": true,
+      "volume_m3": 0.9,
+      "material_probes": 3,
+      "sha256": "a2e8707d765bb34586ac2eaac7112b393841852c5eea820deb50b0746b201250"
+    },
+    {
+      "phase": "grid",
+      "body": "C0",
+      "schema": "ap242",
+      "closed": true,
+      "volume_m3": 0.9,
+      "material_probes": 3,
+      "sha256": "50e5e52b4ab3e4f9361505e06f9beebf4d86b22392bde1f89a049bd958f3cdcc"
+    },
+    {
+      "phase": "grid",
+      "body": "C1",
+      "schema": "ap214",
+      "closed": true,
+      "volume_m3": 0.9,
+      "material_probes": 3,
+      "sha256": "8113e26ca1f2600286e2186583b99eaebcd5d133145d2a5a038ad32c77f29474"
+    },
+    {
+      "phase": "grid",
+      "body": "C1",
+      "schema": "ap242",
+      "closed": true,
+      "volume_m3": 0.9,
+      "material_probes": 3,
+      "sha256": "1d326d4c9a5b20a155e01b894f39a7ae40f24472d3b1029af070b45ce52de467"
+    },
+    {
+      "phase": "grid",
+      "body": "C2",
+      "schema": "ap214",
+      "closed": true,
+      "volume_m3": 0.9,
+      "material_probes": 3,
+      "sha256": "af17f96acbfae3c47a57e2beef2ef9fdfdd59e65d9dc2ddeac4a211c2cd16dc0"
+    },
+    {
+      "phase": "grid",
+      "body": "C2",
+      "schema": "ap242",
+      "closed": true,
+      "volume_m3": 0.9,
+      "material_probes": 3,
+      "sha256": "2240850d1d3d2cc6c38eb0c568a858c7172d215bfb54593e700334b6f3df94e0"
+    },
+    {
+      "phase": "grid",
+      "body": "C3",
+      "schema": "ap214",
+      "closed": true,
+      "volume_m3": 0.9,
+      "material_probes": 3,
+      "sha256": "ac24f9549ab4516e0dd098ef90d5209f9eadc184fdaf89fda816f3a9dc786058"
+    },
+    {
+      "phase": "grid",
+      "body": "C3",
+      "schema": "ap242",
+      "closed": true,
+      "volume_m3": 0.9,
+      "material_probes": 3,
+      "sha256": "d35ac1784425e0a2a6511a2899e9cbc09f8626892ecebae6dbcc225e2ae3b81c"
+    },
+    {
+      "phase": "grid",
+      "body": "C4",
+      "schema": "ap214",
+      "closed": true,
+      "volume_m3": 0.9,
+      "material_probes": 3,
+      "sha256": "7146edac86ff5c5d8a531d1fbf0ffdb013d724c5e374d644b1699798e6633d2c"
+    },
+    {
+      "phase": "grid",
+      "body": "C4",
+      "schema": "ap242",
+      "closed": true,
+      "volume_m3": 0.9,
+      "material_probes": 3,
+      "sha256": "0e6688e9bd9c5269dbd5576f4e326759a835a1ab83af478a04c29366fceaf7af"
+    },
+    {
+      "phase": "grid",
+      "body": "C5",
+      "schema": "ap214",
+      "closed": true,
+      "volume_m3": 0.9,
+      "material_probes": 3,
+      "sha256": "0f9de22e9d3b71b6c9881fe559e560898afa7b0a2dc7f8f574bec75673bf687a"
+    },
+    {
+      "phase": "grid",
+      "body": "C5",
+      "schema": "ap242",
+      "closed": true,
+      "volume_m3": 0.9,
+      "material_probes": 3,
+      "sha256": "0deeac5beb7608ce1e6157ab6f97ffb0f6bb2c32ec9b15650e98ab4e2cf1cc3e"
+    },
+    {
+      "phase": "grid",
+      "body": "C6",
+      "schema": "ap214",
+      "closed": true,
+      "volume_m3": 0.9,
+      "material_probes": 3,
+      "sha256": "b5d096d9663ae24c354d49fe2b305e48e2ea2f7e850143f2900f3248efcb3ddb"
+    },
+    {
+      "phase": "grid",
+      "body": "C6",
+      "schema": "ap242",
+      "closed": true,
+      "volume_m3": 0.9,
+      "material_probes": 3,
+      "sha256": "960a19e9417598a73fb82253b57ae7dac083e0647562e04c632d5d78864b7ed0"
+    },
+    {
+      "phase": "grid",
+      "body": "C7",
+      "schema": "ap214",
+      "closed": true,
+      "volume_m3": 0.9,
+      "material_probes": 3,
+      "sha256": "e6d28e254805affb8d6d955ba8c37463eef712b3a8298c72629f3041a15d42f4"
+    },
+    {
+      "phase": "grid",
+      "body": "C7",
+      "schema": "ap242",
+      "closed": true,
+      "volume_m3": 0.9,
+      "material_probes": 3,
+      "sha256": "33f9ad03c49444aeb693e0ad9493c1b59b379ce209d0027d2742752d2640d196"
+    },
+    {
+      "phase": "grid",
+      "body": "C8",
+      "schema": "ap214",
+      "closed": true,
+      "volume_m3": 0.9,
+      "material_probes": 3,
+      "sha256": "6f352d6e235d5c21bc0c1a6b853f38d79697027a86c050df62cf590e87bd9352"
+    },
+    {
+      "phase": "grid",
+      "body": "C8",
+      "schema": "ap242",
+      "closed": true,
+      "volume_m3": 0.9,
+      "material_probes": 3,
+      "sha256": "474fc8995c58ff684edbc9e97be97330783196cdf82527c15653347c77843fa1"
+    },
+    {
+      "phase": "grid",
+      "body": "C9",
+      "schema": "ap214",
+      "closed": true,
+      "volume_m3": 0.9,
+      "material_probes": 3,
+      "sha256": "1fea0ca9ce96ed4d8f375f4f1c23164bb484ead806786818d769f689796452eb"
+    },
+    {
+      "phase": "grid",
+      "body": "C9",
+      "schema": "ap242",
+      "closed": true,
+      "volume_m3": 0.9,
+      "material_probes": 3,
+      "sha256": "84f83970df6938b2658512fb02daa968617c0cc1c7657761744bec81ced1e6ac"
+    },
+    {
+      "phase": "grid",
+      "body": "C10",
+      "schema": "ap214",
+      "closed": true,
+      "volume_m3": 0.9,
+      "material_probes": 3,
+      "sha256": "f61c61ec902af4ef4c7186921afe3be34f3552ddb0cb4740b93610d921662316"
+    },
+    {
+      "phase": "grid",
+      "body": "C10",
+      "schema": "ap242",
+      "closed": true,
+      "volume_m3": 0.9,
+      "material_probes": 3,
+      "sha256": "612c64505464a2af87514b68090a711a92c314f32b454bc55f85e8caddd55844"
+    },
+    {
+      "phase": "grid",
+      "body": "C11",
+      "schema": "ap214",
+      "closed": true,
+      "volume_m3": 0.9,
+      "material_probes": 3,
+      "sha256": "cd97c3ba1a7c603df8c5c80b2f84ff5da98904a19c523de6032a0f088ac1eabe"
+    },
+    {
+      "phase": "grid",
+      "body": "C11",
+      "schema": "ap242",
+      "closed": true,
+      "volume_m3": 0.9,
+      "material_probes": 3,
+      "sha256": "dba06ff044fe065ac34de7bdb0c33e8b7af1b03a41f30e9c7ff727d9fa2b0c47"
+    },
+    {
+      "phase": "grid",
+      "body": "C12",
+      "schema": "ap214",
+      "closed": true,
+      "volume_m3": 0.9,
+      "material_probes": 3,
+      "sha256": "a47bb5f240d90a5fc58c1c3adb94df93f677aaf51c0a2bff21aa1c10c760dc40"
+    },
+    {
+      "phase": "grid",
+      "body": "C12",
+      "schema": "ap242",
+      "closed": true,
+      "volume_m3": 0.9,
+      "material_probes": 3,
+      "sha256": "3ec11d8e52fd1129ef5c36595ecda8e6a999edcbdd7f975aea1cd31ac72d3ed0"
+    },
+    {
+      "phase": "grid",
+      "body": "C13",
+      "schema": "ap214",
+      "closed": true,
+      "volume_m3": 0.9,
+      "material_probes": 3,
+      "sha256": "d9c1bf2f08b65f7685f5f49e34fc18d918320e0b2d0f10c102d193a63146e208"
+    },
+    {
+      "phase": "grid",
+      "body": "C13",
+      "schema": "ap242",
+      "closed": true,
+      "volume_m3": 0.9,
+      "material_probes": 3,
+      "sha256": "ebe99284265ec9d1c3d497ba05c70907e72bf6a1dafc27f7e440893d3c5d9beb"
+    },
+    {
+      "phase": "grid",
+      "body": "C14",
+      "schema": "ap214",
+      "closed": true,
+      "volume_m3": 0.9,
+      "material_probes": 3,
+      "sha256": "2d823a5254a2548e9e17195a8b2bc0cc204d7c3fce81e41c35dffacf12361192"
+    },
+    {
+      "phase": "grid",
+      "body": "C14",
+      "schema": "ap242",
+      "closed": true,
+      "volume_m3": 0.9,
+      "material_probes": 3,
+      "sha256": "204281a062eaf7789e0c5852119986c3cd62be5b95d79976c6c85b50c9636a41"
+    }
+  ],
+  "wall_archive_cases": [
+    {
+      "phase": "seed",
+      "scope": "native planar archive reconstruction, not STEP",
+      "volume_m3": 5.31,
+      "area_m2": 58.93999999999999,
+      "material_probes": 45
+    },
+    {
+      "phase": "opening",
+      "scope": "native planar archive reconstruction, not STEP",
+      "volume_m3": 5.31,
+      "area_m2": 58.93999999999999,
+      "material_probes": 45
+    }
+  ],
+  "step_refusals": [
+    {
+      "phase": "seed",
+      "body": "W0",
+      "schema": "ap214",
+      "stderr": "{\n  \"error\": \"unsupported interchange data: persistent IDs, curve parameters, placement or trims cannot be represented losslessly in this STEP profile\",\n  \"ok\": false\n}\n"
+    },
+    {
+      "phase": "seed",
+      "body": "W0",
+      "schema": "ap242",
+      "stderr": "{\n  \"error\": \"unsupported interchange data: persistent IDs, curve parameters, placement or trims cannot be represented losslessly in this STEP profile\",\n  \"ok\": false\n}\n"
+    },
+    {
+      "phase": "opening",
+      "body": "W0",
+      "schema": "ap214",
+      "stderr": "{\n  \"error\": \"unsupported interchange data: persistent IDs, curve parameters, placement or trims cannot be represented losslessly in this STEP profile\",\n  \"ok\": false\n}\n"
+    },
+    {
+      "phase": "opening",
+      "body": "W0",
+      "schema": "ap242",
+      "stderr": "{\n  \"error\": \"unsupported interchange data: persistent IDs, curve parameters, placement or trims cannot be represented losslessly in this STEP profile\",\n  \"ok\": false\n}\n"
+    }
+  ]
+}
