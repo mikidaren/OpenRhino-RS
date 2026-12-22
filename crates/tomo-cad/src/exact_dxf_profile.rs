@@ -401,6 +401,26 @@ pub fn inspect_exact_dxf_for_review(
     inspect_profile(input, policy, true)
 }
 
+// Validate the same encoding and drawing units for geometry and source-only audit.
+fn checked_header(
+    text: &str,
+    header: &[TextPair<'_>],
+    policy: ExactDxfUnitPolicy,
+) -> P<(Option<i32>, crate::model::CadUnits)> {
+    if !text.is_ascii() {
+        let ver = header
+            .windows(2)
+            .find(|p| p[0].code == 9 && p[0].value == "$ACADVER" && p[1].code == 1)
+            .map(|p| p[1].value);
+        if !matches!(ver, Some("AC1021" | "AC1024" | "AC1027" | "AC1032")) {
+            return Err(ExactDxfProfileError::Encoding);
+        }
+    }
+    let source_insunits = document_insunits(header)?;
+    let resolved_units = resolve_document_units(source_insunits, policy)?;
+    Ok((source_insunits, resolved_units))
+}
+
 fn inspect_profile(
     input: &[u8],
     policy: ExactDxfUnitPolicy,
@@ -416,17 +436,7 @@ fn inspect_profile(
     }
     let sections = sections(&pairs)?;
     let header = sections.get("HEADER").copied().unwrap_or_default();
-    if !text.is_ascii() {
-        let ver = header
-            .windows(2)
-            .find(|p| p[0].code == 9 && p[0].value == "$ACADVER" && p[1].code == 1)
-            .map(|p| p[1].value);
-        if !matches!(ver, Some("AC1021" | "AC1024" | "AC1027" | "AC1032")) {
-            return Err(ExactDxfProfileError::Encoding);
-        }
-    }
-    let source_insunits = document_insunits(header)?;
-    let resolved_units = resolve_document_units(source_insunits, policy)?;
+    let (source_insunits, resolved_units) = checked_header(text, header, policy)?;
     let scale = resolved_units.to_meters_factor();
     let mut layers = BTreeSet::from(["0".to_string()]);
     let mut authored_layers = BTreeSet::new();
