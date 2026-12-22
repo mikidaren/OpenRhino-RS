@@ -16,7 +16,8 @@ import {
   iconForCommand,
   shortLabelForCommand,
 } from "../rhino/toolbarConfig";
-import type { RibbonTabId } from "../rhino/toolbarConfig";
+import { isRibbonCommandPlanned } from "../rhino/ribbonAvailability";
+import type { RibbonGroup, RibbonTabId } from "../rhino/toolbarConfig";
 import { t } from "../i18n/index";
 import type { AppLanguage } from "../i18n/index";
 
@@ -60,6 +61,28 @@ const ADVANCED_DRAWING=["Make2DSVG","Make2DDXF","ExportNative3DM"];
 const EXACT_CURVE_COMMANDS = ["NurbsCurve","Offset2D","Trim2D","Fillet2D","Chamfer2D","JoinCurves"] as const;
 const EXACT_SUBOBJECT_COMMANDS = ["OffsetFace", "MoveEdge", "CutOpening", "FilletEdge", "ChamferEdge", "Shell", "OffsetSolid"] as const;
 
+function insertAfter(commands: readonly string[], anchor: string, extra: readonly string[]): string[] {
+  const index = commands.indexOf(anchor);
+  if (index < 0) return Array.from(new Set([...commands, ...extra]));
+  return Array.from(new Set([...commands.slice(0, index + 1), ...extra, ...commands.slice(index + 1)]));
+}
+
+/** Ribbon entries for a group, with exact-authority injections when active. */
+function ribbonCommands(tab: RibbonTabId, group: RibbonGroup, exactAuthority: boolean): readonly string[] {
+  if (!exactAuthority) return group.commands;
+  if (tab === "Solid" && group.label === "Sub-Object")
+    return Array.from(new Set([...group.commands, ...EXACT_SUBOBJECT_COMMANDS, ...ADVANCED_SOLIDS]));
+  if (tab === "Drafting" && group.label === "Drawing")
+    return [...group.commands, ...ADVANCED_DRAWING];
+  if (tab === "Curve" && group.label === "Curve Edit")
+    return [...group.commands, ...EXACT_CURVE_COMMANDS];
+  if (tab === "Surface" && group.label === "Create")
+    return insertAfter(group.commands, "Plane", ["Plane3Point", "PlaneVertical"]);
+  if (tab === "Solid" && group.label === "Build")
+    return insertAfter(group.commands, "ExtrudeCrv", ["ExtrudeCrvSolid"]);
+  return group.commands;
+}
+
 const rhinoToolbarIconSize = (baseline: number) => baseline * 1.25;
 // Multi-tone CadIcon glyphs for the top-bar actions, quick controls and gumball.
 const SaveGlyph = cadTool("saveDisk");
@@ -79,16 +102,16 @@ const ribbonCommandBtnStyle: CSSProperties = {
   flexShrink: 0, whiteSpace: "nowrap", overflow: "hidden",
 };
 
-const PLANNED_RIBBON_COMMANDS = new Set(["GlobalEdgeContinuity", "BatchRenderNamedViews"]);
-
 function RibbonCommandButton({
   name,
+  tab,
   onRunCommand,
   language = "en",
   exactAuthority = false,
   onPlannedCommand,
 }: {
   name: string;
+  tab: RibbonTabId;
   onRunCommand: (cmd: string) => void;
   language?: AppLanguage;
   exactAuthority?: boolean;
@@ -97,7 +120,7 @@ function RibbonCommandButton({
   const spec = findCommandSpec(name, undefined, exactAuthority ? EXACT_RIBBON_CONTEXT : undefined);
   const canonical = spec?.name ?? name;
   const Icon = iconForCommand(canonical);
-  const planned = PLANNED_RIBBON_COMMANDS.has(canonical);
+  const planned = isRibbonCommandPlanned(tab, canonical, exactAuthority);
   return (
     <RhinoCommandHint command={name} language={language} planned={planned} tier={planned ? "P2" : undefined}>
       <button
@@ -109,7 +132,9 @@ function RibbonCommandButton({
           /* Blur: a focused button would swallow Space/Enter as a re-click. */
           e.currentTarget.blur();
           if (planned) {
-            onPlannedCommand?.(language === "zh-CN" ? `${canonical}：此命令为 P2 规划项，当前版本暂未启用。` : `${canonical}: This planned P2 command is not yet enabled.`);
+            onPlannedCommand?.(language === "zh-CN"
+              ? `${canonical}：此命令暂未接入当前精确建模内核，暂未启用。`
+              : `${canonical}: This command is not yet enabled in the current exact kernel.`);
           } else onRunCommand(canonical);
         }}
         style={planned ? { ...ribbonCommandBtnStyle, opacity: 0.35, filter: "grayscale(1)" } : ribbonCommandBtnStyle}
@@ -328,11 +353,8 @@ export function RhinoTopToolbar(props: RhinoTopToolbarProps): JSX.Element {
             style={{ padding: "0 5px" }}
           >
             <div className="rhino-ribbon__group-btns" style={{ gap: 1 }}>
-              {(exactAuthority && activeTab === "Solid" && group.label === "Sub-Object"
-                ? Array.from(new Set([...group.commands, ...EXACT_SUBOBJECT_COMMANDS,...ADVANCED_SOLIDS])) : exactAuthority && activeTab==="Drafting" && group.label==="Drawing"
-                ? [...group.commands,...ADVANCED_DRAWING] : exactAuthority && activeTab === "Curve" && group.label === "Curve Edit"
-                ? [...group.commands, ...EXACT_CURVE_COMMANDS] : group.commands).map((name) => (
-                <RibbonCommandButton key={name} name={name} onRunCommand={onRunCommand} onPlannedCommand={onPlannedCommand} language={lang} exactAuthority={exactAuthority} />
+              {(ribbonCommands(activeTab, group, exactAuthority)).map((name) => (
+                <RibbonCommandButton key={name} name={name} tab={activeTab} onRunCommand={onRunCommand} onPlannedCommand={onPlannedCommand} language={lang} exactAuthority={exactAuthority} />
               ))}
             </div>
             <div className="rhino-ribbon__group-label" aria-hidden="true">

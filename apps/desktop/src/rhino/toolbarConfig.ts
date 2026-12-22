@@ -288,6 +288,14 @@ const RIBBON_COMMAND_GLYPHS: Record<string, CadGlyph> = {
   Shaded: "shaded", Wireframe: "wireframe", Ghosted: "ghosted", XRay: "xray", Rendered: "rendered",
   Arctic: "arctic", Technical: "technical", Pen: "pen", Concept: "concept", Artistic: "artistic", Monochrome: "monochrome",
   Grid: "gridToggle", Ortho: "orthoToggle", Osnap: "osnapMagnet", Gumball: "gumball",
+  // Exact-only and newly surfaced ribbon entries
+  Curve: "interpCurve", CloseCrv: "joinTool", FilletCorners: "filletCrv", EdgeSrf: "surfacePoints",
+  Plane3Point: "plane", PlaneVertical: "plane", ExtrudeCrvSolid: "extrude",
+  OffsetFace: "offsetSurface", MoveEdge: "move", CutOpening: "wireCut", OffsetSolid: "offsetSurface",
+  NurbsCurve: "interpCurve", Offset2D: "offsetCurve", Trim2D: "trimTool", Fillet2D: "filletCrv",
+  Chamfer2D: "chamferCrv", JoinCurves: "joinTool", FilletEdgeChain: "filletEdge", VariableFilletEdge: "filletEdge",
+  ShellWithOpenings: "shellSolid", SplitHeightfieldByPlane: "split", DoorwayDifference: "booleanDiff",
+  Make2DSVG: "make2dTool", Make2DDXF: "dxfExport", ExportNative3DM: "exportFile",
 };
 const ribbonCommandIcons: Record<string, LucideIcon> = Object.fromEntries(
   Object.entries(RIBBON_COMMAND_GLYPHS).map(([command, glyph]) => [command, cadTool(glyph)]),
@@ -791,6 +799,12 @@ const SHORT_LABELS_EN: Record<string, string> = {
   ClippingDrawings: "Clip2D",
   ExtractClippingSections: "ExtSec",
   ExtractClippingSlices: "ExtSlice",
+  // Exact-only ribbon entries
+  Curve: "Curve",
+  Plane3Point: "Plane3Pt",
+  PlaneVertical: "PlaneVert",
+  ExtrudeCrvSolid: "ExtrSolid",
+  OffsetSolid: "OffSolid",
 };
 
 const SHORT_LABELS_ZH: Record<string, string> = {
@@ -991,6 +1005,12 @@ const SHORT_LABELS_ZH: Record<string, string> = {
   Import: "导入",
   ExportSTEP: "导STEP",
   Help: "帮助",
+  // Exact-only ribbon entries
+  Curve: "控制点线",
+  Plane3Point: "三点面",
+  PlaneVertical: "垂直面",
+  ExtrudeCrvSolid: "实体挤出",
+  OffsetSolid: "偏移体",
 };
 
 /**
@@ -1030,15 +1050,15 @@ export const RIBBON_GROUPS: Record<RibbonTabId, RibbonGroup[]> = {
     { label: "Visibility", commands: ["Hide", "Show", "ShowSelected", "Lock", "Unlock", "Isolate", "Unisolate"] },
   ],
   Curve: [
-    { label: "Draw", commands: ["Line", "Polyline", "InterpCrv", "Circle", "Arc", "Rectangle", "Polygon"] },
+    { label: "Draw", commands: ["Line", "Polyline", "InterpCrv", "Curve", "Circle", "Arc", "Rectangle", "Polygon"] },
     { label: "More", commands: ["Helix", "Ellipse", "Spiral", "Parabola", "Catenary", "BlendCrv", "Rebuild", "Elmo", "InflateCrv", "StretchCrv"] },
-    { label: "Curve Edit", commands: ["Offset", "Fillet", "Chamfer", "Extend", "Divide", "Project", "Pull", "DupEdge", "DupBorder"] },
+    { label: "Curve Edit", commands: ["Offset", "Fillet", "Chamfer", "Extend", "Divide", "CloseCrv", "FilletCorners", "Project", "Pull", "DupEdge", "DupBorder"] },
     { label: "Solid From Curve", commands: ["ExtrudeCrv", "Pipe", "Revolve", "Loft"] },
   ],
   Surface: [
-    { label: "Create", commands: ["Plane", "SrfPt", "SrfPtGrid", "PlanarSrf", "ExtrudeSrf"] },
+    { label: "Create", commands: ["Plane", "SrfPt", "SrfPtGrid", "PlanarSrf", "EdgeSrf", "ExtrudeSrf"] },
     { label: "Build", commands: ["Loft", "ExtrudeCrv", "Revolve", "Pipe", "DevLoft", "Sweep1", "Sweep2", "NetworkSrf", "Patch"] },
-    { label: "Edit Surface", commands: ["MatchSrf", "FitSrf", "FlattenSrf", "MergeSrf", "SoftTransformSrf", "OffsetSrf", "FilletSrf", "BlendSrf", "UnrollSrf", "CreateSolid", "Cap"] },
+    { label: "Edit Surface", commands: ["MatchSrf", "FitSrf", "FlattenSrf", "MergeSrf", "SoftTransformSrf", "OffsetSrf", "FilletSrf", "BlendSrf", "UnrollSrf", "CreateSolid", "Split", "Cap"] },
     { label: "Edge", commands: ["FilletEdge", "ChamferEdge", "BlendEdge", "Shell", "GlobalEdgeContinuity"] },
   ],
   Solid: [

@@ -5385,7 +5385,7 @@ export default function App() {
     onSave={name => void handleLayerStateCommand("SaveLayerState", "", {Name:name})}
     onRestore={name => void handleLayerStateCommand("RestoreLayerState", "", {Name:name})}
     onDelete={name => void handleLayerStateCommand("LayerStateManager", "", {Action:"Delete",Name:name})} />;
-
+  const runToolbarCommand=(name:string)=>name!=="Line"&&!exactPointDefinitionV2(name)&&!exactMove.accepts(name)&&(exactV2.locked()||exactEligible()&&isExactCurveV2(name))&&(needsFeatureArgsV2(name)||isExactToolbarArgumentCommandV2(name)||isExactSolidFeatureV2(name))?focusCommandBar(name+" "):runCommand(name);
   const visibleDockTab = !rhinoChrome && (dockTab === "materials" || dockTab === "layerStates") ? "properties" : dockTab;
   const dockPanelIds = {properties:"Properties", layers:"Layers", shortcuts:"Help", layerStates:"LayerStateManager", materials:"Materials"} as const;
   const dockPanelId = dockPanelIds[visibleDockTab];
@@ -5474,7 +5474,7 @@ export default function App() {
         displayMode={displayMode}
         viewportLayout={viewportLayout}
         gumballEnabled={aids.gumball}
-        onRunCommand={name=>name!=="Line"&&!exactPointDefinitionV2(name)&&!exactMove.accepts(name)&&(exactV2.locked()||exactEligible()&&isExactCurveV2(name))&&(needsFeatureArgsV2(name)||isExactToolbarArgumentCommandV2(name)||isExactSolidFeatureV2(name))?focusCommandBar(name+" "):runCommand(name)}
+        onRunCommand={runToolbarCommand}
         onOpenShortcuts={() => setShortcutsOpen(true)}
         onOpenOptions={() => {
           setOptionsSection(undefined);
@@ -5524,7 +5524,7 @@ export default function App() {
             onRunPrimaryBox={runPrimaryBox}
             activeCommand={interactiveSession?.commandName ?? activePrompt?.spec.name ?? lastCommand}
             language={lang}
-            onRunCommand={runCommand}
+            onRunCommand={runToolbarCommand}
           />
             <div id="rhino-osnap-left-dock" style={{flex:"none",minWidth:0}} />
             <RhinoDockResizeHandle side="left" controller={dockWidths.left} language={lang} />

@@ -102,3 +102,55 @@ function start(raw:string,ctx:Context,vertical:boolean):Draft|undefined {
 
 export const startPlane3PointV2=(raw:string,context:Context)=>start(raw,context,false);
 export const startPlaneVerticalV2=(raw:string,context:Context)=>start(raw,context,true);
+
+// Two opposite corners in the CPlane's orthonormal UV frame. The picked pair
+// only spans the rectangle; the frame stays right-handed (xHat, yHat, up).
+export function startPlaneV2(raw:string,ctx:Context):Draft|undefined {
+  if(raw.trim()||!ctx.id||!finite(ctx.plane.origin)||!finite(ctx.plane.xAxis)||!finite(ctx.plane.yAxis))return;
+  const xHat=unit(ctx.plane.xAxis);
+  const up=unit(cross(ctx.plane.xAxis,ctx.plane.yAxis));
+  const yHat=up&&xHat?unit(cross(up,xHat)):undefined;
+  if(!xHat||!up||!yHat)return;
+  function planeCoordinate(text:string,a:Pt):Pt|undefined {
+    const trimmed=text.trim();
+    const p=coordinate(trimmed,ctx,a);
+    if(p)return p;
+    const pieces=trimmed.split(",");
+    if(pieces.length!==2)return;
+    const values=pieces.map(p=>parseModelLength(p.trim(),ctx.units));
+    if(values.some(n=>n===null||!Number.isFinite(n)))return;
+    const [dx,dy]=values as [number,number];
+    return add(a,add(mul(xHat!,dx),mul(yHat!,dy)));
+  }
+  const drafts=(points:Pt[]):Draft=>{
+    const [a]=points;
+    const prompt=!a?"First corner of plane:":"Other corner of plane:";
+    function preview(p:Pt):InteractivePreview|null {
+      if(!a||!finite(p))return null;
+      const d=sub(p,a),dx=dot(d,xHat!),dy=dot(d,yHat!);
+      if(Math.abs(dx)<=eps||Math.abs(dy)<=eps)return null;
+      const w=Math.abs(dx),h=Math.abs(dy);
+      const origin=add(a,add(mul(xHat!,Math.min(0,dx)),mul(yHat!,Math.min(0,dy))));
+      const c0=origin,c1=add(origin,mul(xHat!,w)),c2=add(c1,mul(yHat!,h)),c3=add(origin,mul(yHat!,h));
+      return {curves:[],meshes:[],markers:[],
+        guideLines:[{from:c0,to:c1},{from:c1,to:c2},{from:c2,to:c3},{from:c3,to:c0}],
+        dimensionLabel:`${formatMeasurement(w,1,ctx.units)} x ${formatMeasurement(h,1,ctx.units)}`,dimensionAnchor:c2};
+    }
+    return {prompt,points,options:{Mode:"Corner"},pickConstraint:{kind:"cplane"},preview,
+      step(input){
+        if(input.kind==="finish")return {error:prompt};
+        const p=input.kind==="point"?input.point:a?planeCoordinate(input.text,a):coordinate(input.text.trim(),ctx,ctx.plane.origin);
+        if(!p||!finite(p))return {error:prompt};
+        if(!a)return drafts([[...p]]);
+        const d=sub(p,a),dx=dot(d,xHat!),dy=dot(d,yHat!);
+        if(Math.abs(dx)<=eps||Math.abs(dy)<=eps)return {error:"Pick an opposite corner with nonzero width and length."};
+        const w=Math.abs(dx),h=Math.abs(dy);
+        const origin=add(a,add(mul(xHat!,Math.min(0,dx)),mul(yHat!,Math.min(0,dy))));
+        const corners:[[number,number],[number,number],[number,number],[number,number]]=[[0,0],[w,0],[w,h],[0,h]];
+        return {command:{type:"planar_srf_profile",profile:{bodyId:ctx.id,
+          frame:{origin:unsignedZero(origin),xAxis:unsignedZero(xHat!),yAxis:unsignedZero(yHat!),normal:unsignedZero(up!)},
+          outer:corners.map((start,i)=>({type:"line",start,end:corners[(i+1)%4]})),holes:[]}}};
+      }};
+  };
+  return drafts([]);
+}

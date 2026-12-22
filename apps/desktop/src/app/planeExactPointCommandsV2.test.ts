@@ -1,5 +1,5 @@
 import {describe,expect,it} from "vitest";
-import {startPlane3PointV2,startPlaneVerticalV2} from "./planeExactPointCommandsV2";
+import {startPlane3PointV2,startPlaneV2,startPlaneVerticalV2} from "./planeExactPointCommandsV2";
 import type {CPlaneState} from "../viewport/cplane";
 
 const xy={origin:[0,0,0],xAxis:[1,0,0],yAxis:[0,1,0]} as CPlaneState;
@@ -54,5 +54,85 @@ describe("native exact Rhino rectangle planes",()=>{
     expect(profile(third.step({kind:"text",text:"1m",cursor:[0,0,3]})).profile).toMatchObject({
       frame:{xAxis:[1,0,0],yAxis:[0,0,1],normal:[0,-1,0]},
     });
+  });
+});
+
+describe("native exact Rhino corner planes",()=>{
+  it("emits a CCW profile and a right-handed frame from two opposite corners",()=>{
+    const first=draft(startPlaneV2("",ctx));
+    expect(first.prompt).toBe("First corner of plane:");
+    expect(first.options).toEqual({Mode:"Corner"});
+    expect(first.pickConstraint).toEqual({kind:"cplane"});
+    expect(first.preview([1,1,0])).toBeNull();
+    expect(first.step({kind:"finish"})).toHaveProperty("error");
+    const second=draft(first.step({kind:"point",point:[1,2,0]}));
+    expect(second.prompt).toBe("Other corner of plane:");
+    expect(second.preview([3,5,0])).toMatchObject({
+      guideLines:[
+        {from:[1,2,0],to:[3,2,0]},{from:[3,2,0],to:[3,5,0]},
+        {from:[3,5,0],to:[1,5,0]},{from:[1,5,0],to:[1,2,0]},
+      ],
+      dimensionLabel:"2 m x 3 m",
+    });
+    const cmd=profile(second.step({kind:"point",point:[3,5,0]}));
+    expect(cmd.type).toBe("planar_srf_profile");
+    expect(cmd.profile).toMatchObject({
+      bodyId:"sheet",
+      frame:{origin:[1,2,0],xAxis:[1,0,0],yAxis:[0,1,0],normal:[0,0,1]},
+      outer:[
+        {type:"line",start:[0,0],end:[2,0]},{type:"line",start:[2,0],end:[2,3]},
+        {type:"line",start:[2,3],end:[0,3]},{type:"line",start:[0,3],end:[0,0]},
+      ],
+      holes:[],
+    });
+  });
+
+  it("moves the frame origin to the min-UV corner for a negative pick",()=>{
+    const first=draft(startPlaneV2("",ctx));
+    const second=draft(first.step({kind:"point",point:[5,5,0]}));
+    const cmd=profile(second.step({kind:"point",point:[2,3,0]}));
+    expect(cmd.profile).toMatchObject({
+      frame:{origin:[2,3,0],xAxis:[1,0,0],yAxis:[0,1,0],normal:[0,0,1]},
+      outer:[
+        {start:[0,0],end:[3,0]},{start:[3,0],end:[3,2]},
+        {start:[3,2],end:[0,2]},{start:[0,2],end:[0,0]},
+      ],
+    });
+  });
+
+  it("resolves w/r coordinates and a 2-value length pair on a tilted CPlane",()=>{
+    const plane={origin:[1,2,3],xAxis:[0,1,0],yAxis:[0,0,1]} as CPlaneState;
+    const tilted={...ctx,plane};
+    const first=draft(startPlaneV2("",tilted));
+    const second=draft(first.step({kind:"text",text:"w1m,2m,3m"}));
+    expect(second.points).toEqual([[1,2,3]]);
+    expect(profile(second.step({kind:"text",text:"r5m,3m,0"})).profile).toMatchObject({
+      frame:{origin:[1,2,3],xAxis:[0,1,0],yAxis:[0,0,1],normal:[1,0,0]},
+      outer:[
+        {start:[0,0],end:[5,0]},{start:[5,0],end:[5,3]},
+        {start:[5,3],end:[0,3]},{start:[0,3],end:[0,0]},
+      ],
+    });
+    const pair=profile(second.step({kind:"text",text:"5m,3m"}));
+    expect(pair.type).toBe("planar_srf_profile");
+    expect(pair.profile).toMatchObject({
+      frame:{origin:[1,2,3],xAxis:[0,1,0],yAxis:[0,0,1],normal:[1,0,0]},
+      outer:[
+        {start:[0,0],end:[5,0]},{start:[5,0],end:[5,3]},
+        {start:[5,3],end:[0,3]},{start:[0,3],end:[0,0]},
+      ],
+    });
+  });
+
+  it("rejects empty finish, collinear corners and named raw input",()=>{
+    expect(startPlaneV2("Width=2",ctx)).toBeUndefined();
+    const first=draft(startPlaneV2("",ctx));
+    expect(first.step({kind:"finish"})).toEqual({error:"First corner of plane:"});
+    expect(first.step({kind:"text",text:"nope"})).toEqual({error:"First corner of plane:"});
+    const second=draft(first.step({kind:"point",point:[2,2,0]}));
+    expect(second.step({kind:"finish"})).toEqual({error:"Other corner of plane:"});
+    expect(second.preview([5,2,0])).toBeNull();
+    expect(second.step({kind:"point",point:[5,2,0]})).toEqual({error:"Pick an opposite corner with nonzero width and length."});
+    expect(second.step({kind:"point",point:[2,6,0]})).toEqual({error:"Pick an opposite corner with nonzero width and length."});
   });
 });

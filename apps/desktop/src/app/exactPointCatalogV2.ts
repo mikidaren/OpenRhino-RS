@@ -1,6 +1,6 @@
 import {standalonePointV2} from "./standalonePointV2";
 import {conicExactPointCommandsV2} from "./conicExactPointCommandsV2";
-import {startPlane3PointV2,startPlaneVerticalV2} from "./planeExactPointCommandsV2";
+import {startPlane3PointV2,startPlaneV2,startPlaneVerticalV2} from "./planeExactPointCommandsV2";
 import type {ExactPointDefinitionV2} from "./exactPointCommandV2";
 import {pathExactPointCommandsV2} from "./pathExactPointCommandsV2";
 import {rectanglePolygonExactPointCommandsV2} from "./rectanglePolygonExactPointCommandsV2";
@@ -9,6 +9,7 @@ const definitions:Readonly<Record<string,ExactPointDefinitionV2>>={
   Point:standalonePointV2, Points:standalonePointV2,
   ...pathExactPointCommandsV2,
   ...conicExactPointCommandsV2,
+  Plane:{start:startPlaneV2},
   Plane3Point:{start:startPlane3PointV2},
   PlaneVertical:{start:startPlaneVerticalV2},
   ...rectanglePolygonExactPointCommandsV2,
