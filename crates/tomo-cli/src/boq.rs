@@ -3,7 +3,7 @@
 #[path = "boq_geometry.rs"]
 mod geometry;
 use crate::{
-    exact_io::{load_checkpoint, publish_new},
+    exact_io::{load_checkpoint, load_selected_checkpoint, publish_new},
     scene::CliResult,
     takeoff::{self, Quantity, TakeoffOptions},
 };
@@ -147,7 +147,7 @@ pub(crate) struct BoqReport {
     layers: Vec<Layer>,
     notes: Vec<Issue>,
 }
-pub(crate) fn boq_report(session: &KernelSessionV2, options: &BoqOptions) -> CliResult<BoqReport> {
+fn validated_ids(options: &BoqOptions) -> CliResult<BTreeSet<&str>> {
     const LIMIT: usize = 256;
     let ids: BTreeSet<_> = options.entity_ids.iter().map(String::as_str).collect();
     if ids.len() > LIMIT
@@ -156,6 +156,11 @@ pub(crate) fn boq_report(session: &KernelSessionV2, options: &BoqOptions) -> Cli
     {
         return Err("BOQ requires at most 256 unique, nonempty IDs of 256 bytes or less".into());
     }
+    Ok(ids)
+}
+pub(crate) fn boq_report(session: &KernelSessionV2, options: &BoqOptions) -> CliResult<BoqReport> {
+    let ids = validated_ids(options)?;
+    const LIMIT: usize = 256;
     let mut chosen = BTreeMap::new();
     let mut bodies = vec![];
     for (id, e) in session.entities() {
@@ -244,9 +249,15 @@ pub(crate) fn boq_report(session: &KernelSessionV2, options: &BoqOptions) -> Cli
         let mut issues = vec![];
         let na = || empty("not_applicable");
         let (kind, metrics) = match e {
-            KernelEntityV2::Point { .. } => ("point", Metrics {
-                bottom_area_m2: na(), surface_area_m2: na(), net_volume_m3: na(), curve_length_m: na(),
-            }),
+            KernelEntityV2::Point { .. } => (
+                "point",
+                Metrics {
+                    bottom_area_m2: na(),
+                    surface_area_m2: na(),
+                    net_volume_m3: na(),
+                    curve_length_m: na(),
+                },
+            ),
             KernelEntityV2::Curve { curve, .. } => (
                 "curve",
                 Metrics {
@@ -514,7 +525,15 @@ pub(crate) fn run(args: &[String]) -> CliResult<Value> {
     if format == Some("csv") && output.is_none() {
         return Err("--format csv requires --out; stdout is always JSON".into());
     }
-    let report = boq_report(&load_checkpoint(Path::new(file))?, &opt)?;
+    // Larger history carrier alone is not an increased measurement budget.
+    // Explicit limited ID selection is required for the 64 MiB read path.
+    let ids = validated_ids(&opt)?;
+    let session = if ids.is_empty() {
+        load_checkpoint(Path::new(file))?
+    } else {
+        load_selected_checkpoint(Path::new(file))?
+    };
+    let report = boq_report(&session, &opt)?;
     if let Some(p) = output {
         let bytes = if format == Some("csv") {
             report_csv(&report)?.into_bytes()
