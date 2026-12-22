@@ -601,8 +601,18 @@ pub(crate) fn run_render(args: &[String]) -> CliResult<Value> {
         return Err("assembly view requires a native checkpoint".into());
     }
     let bodies = if options.format()? == InputFormat::Checkpoint {
-        let session =
-            crate::exact_io::flat_render_checkpoint(options.path).map_err(|e| e.to_string())?;
+        let session = if assembly {
+            crate::exact_io::load_checkpoint(options.path)?
+        } else {
+            crate::exact_io::flat_render_checkpoint(options.path).map_err(|e| e.to_string())?
+        };
+        if assembly && session.document_graph().is_some() {
+            let (raster, inventory) = crate::render::exact::render_document_assembly(&session, ro)?;
+            publish_new(output, &raster.png)?;
+            return Ok(
+                json!({"ok":true,"command":"render-exact","out":output,"views":view.name(),"width":width,"height":height,"bytes":raster.png.len(),"body_count":inventory.model_body_count+inventory.occurrence_body_count-inventory.hidden_body_count,"profile":"bounded_native_document_translation_assembly","assembly":inventory,"chord_tolerance_m":chord_tolerance,"triangle_count_for_display":raster.triangle_count,"edge_segment_count_for_display":raster.edge_segment_count,"raster_visit_budget_used":raster.projection_visit_budget,"gpu":false}),
+            );
+        }
         if session
             .entities()
             .any(|(_, e)| matches!(e, KernelEntityV2::Curve { .. }))
@@ -625,7 +635,7 @@ pub(crate) fn run_render(args: &[String]) -> CliResult<Value> {
                     _ => {
                         return Err(
                             "exact render curve profile admits only native Line and Circle".into(),
-                        )
+                        );
                     }
                 };
                 rows.push((id, curve));
@@ -772,7 +782,12 @@ pub(crate) fn run_3dm_metadata(args: &[String]) -> CliResult<Value> {
 }
 pub(crate) fn run_3dm_occurrences(args: &[String]) -> CliResult<Value> {
     use tomo_nurbs::brep::v2::{session::KernelSessionV2, session_document::DocumentIdV2};
-    let a=ToolArgs::new(args,&["--root","--expect-revision","--limit"],&[],"kernel 3dm-occurrences <checkpoint|archive.3dm> --root UUID --expect-revision N [--limit N]")?;
+    let a = ToolArgs::new(
+        args,
+        &["--root", "--expect-revision", "--limit"],
+        &[],
+        "kernel 3dm-occurrences <checkpoint|archive.3dm> --root UUID --expect-revision N [--limit N]",
+    )?;
     let revision = a
         .required("--expect-revision")?
         .parse::<u64>()

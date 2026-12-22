@@ -8,6 +8,9 @@ use super::{
 use crate::scene::CliResult;
 use std::collections::{BTreeMap, BTreeSet};
 use std::f64::consts::TAU;
+#[path = "exact_occurrences.rs"]
+mod occurrences;
+pub(crate) use occurrences::render_document_assembly;
 use tomo_geom::Vec3;
 use tomo_nurbs::brep::v2::{
     command::EntityIdV2, tessellate::tessellate, BrepBodyV2, Curve3D, EdgeId, Face, Orientation,
@@ -263,6 +266,7 @@ fn admitted(b: &BrepBodyV2, tol: f64) -> CliResult<Admission> {
 
 #[derive(Clone, Copy)]
 struct Vertex {
+    color: Option<Rgb>,
     p: Vec3,
     n: Vec3,
     body: usize,
@@ -351,9 +355,31 @@ fn display_bounded(input: &[&BrepBodyV2], tol: f64, cap: usize) -> CliResult<Dis
     if bodies.windows(2).any(|b| b[0].id == b[1].id) {
         return Err(bad("duplicate body identity"));
     }
-    let plans = bodies
+    let rows: Vec<_> = bodies
+        .into_iter()
+        .map(|body| DisplayBody {
+            body,
+            translation: Vec3::zero(),
+            color: None,
+        })
+        .collect();
+    display_rows(&rows, tol, cap)
+}
+#[derive(Clone, Copy)]
+struct DisplayBody<'a> {
+    body: &'a BrepBodyV2,
+    translation: Vec3,
+    color: Option<Rgb>,
+}
+fn display_rows(rows: &[DisplayBody<'_>], tol: f64, cap: usize) -> CliResult<Display> {
+    if !(1..=cap).contains(&rows.len()) {
+        return Err(bad(&format!(
+            "expected 1..={cap} visible native display bodies"
+        )));
+    }
+    let plans = rows
         .iter()
-        .map(|b| admitted(b, tol))
+        .map(|r| admitted(r.body, tol))
         .collect::<CliResult<Vec<_>>>()?;
     let mut budget = Admission::default();
     for plan in &plans {
@@ -365,8 +391,10 @@ fn display_bounded(input: &[&BrepBodyV2], tol: f64, cap: usize) -> CliResult<Dis
         rails: reserve(budget.wire_segments)?,
         curve_only: false,
     };
-    let origin = bodies[0].placement.frame().origin;
-    for (i, (body, plan)) in bodies.into_iter().zip(plans).enumerate() {
+    let first = rows[0];
+    let origin = add3(first.body.placement.frame().origin, first.translation, tol)?;
+    for (i, (row, plan)) in rows.iter().zip(plans).enumerate() {
+        let body = row.body;
         let derived =
             tessellate(body, tol).map_err(|e| format!("exact render body {}: {e}", body.id.0))?;
         let mesh = derived.mesh;
@@ -382,7 +410,8 @@ fn display_bounded(input: &[&BrepBodyV2], tol: f64, cap: usize) -> CliResult<Dis
             return Err(bad("kernel display data violated its admitted layout"));
         }
         let frame = body.placement;
-        let delta = add3(frame.frame().origin, -origin, tol)?;
+        let placed_origin = add3(frame.frame().origin, row.translation, tol)?;
+        let delta = add3(placed_origin, -origin, tol)?;
         let p = |v: [f32; 3]| {
             let v = frame
                 .world_vector(Vec3::from_f32(v))
@@ -398,6 +427,7 @@ fn display_bounded(input: &[&BrepBodyV2], tol: f64, cap: usize) -> CliResult<Dis
                 return Err(bad("kernel display contains an invalid normal"));
             }
             out.points.push(Vertex {
+                color: row.color,
                 p: p(*point)?,
                 n: n.normalize(),
                 body: i,
@@ -604,7 +634,10 @@ fn work(views: &[View], display: &Display) -> CliResult<u64> {
 fn shade(v: Vertex, eye: Vec3, light: Vec3) -> Rgb {
     let n = if v.n.dot(eye) < 0. { -v.n } else { v.n };
     let half = (eye + light).normalize();
-    let base = PALETTE[v.body % PALETTE.len()];
+    let base = v
+        .color
+        .map(|rgb| rgb.map(|c| f64::from(c) / 255.))
+        .unwrap_or(PALETTE[v.body % PALETTE.len()]);
     let (diff, spec) = studio::response(
         base,
         studio_light_rgb(n),
@@ -828,6 +861,7 @@ pub fn render_exact_curves(
                 return Err(bad("curve display segment collapsed"));
             }
             d.points.push(Vertex {
+                color: None,
                 p: prev,
                 n: Vec3::unit_z(),
                 body: 0,
@@ -836,6 +870,7 @@ pub fn render_exact_curves(
             prev = next;
         }
         d.points.push(Vertex {
+            color: None,
             p: prev,
             n: Vec3::unit_z(),
             body: 0,
@@ -1132,5 +1167,44 @@ mod tests {
         )
         .unwrap_err()
         .contains("projected triangle raster budget"));
+    }
+    #[test]
+    fn translated_occurrences_occlude_on_each_iso_pixel_not_by_input_order() {
+        let body = box_at("shared-def", Vec3::new(0.3, 0., 0.), [2., 1., 1.5]);
+        let near = DisplayBody {
+            body: &body,
+            translation: Vec3::new(1.95, -2., 2.),
+            color: Some([230, 0, 0]),
+        };
+        let far = DisplayBody {
+            body: &body,
+            translation: Vec3::new(-0.05, 0., 0.),
+            color: Some([0, 0, 230]),
+        };
+        let o = options(ExactView::Iso);
+        for rows in [[near, far], [far, near]] {
+            let d = display_rows(&rows, o.chord_tolerance, 2).unwrap();
+            assert_eq!(d.triangles.len(), 24);
+            assert_eq!(d.rails.len(), 24);
+            let v = views(o, &d).unwrap();
+            let n = pixels(o).unwrap();
+            let rgb = paint(
+                &d,
+                &v,
+                o,
+                vec![o.background.rgb(); n],
+                vec![f64::NEG_INFINITY; n],
+            )
+            .unwrap();
+            let reds = rgb
+                .iter()
+                .filter(|p| u16::from(p[0]) > 2 * u16::from(p[2]))
+                .count();
+            let blues = rgb
+                .iter()
+                .filter(|p| u16::from(p[2]) > 2 * u16::from(p[0]))
+                .count();
+            assert!(reds > 100 && blues < 4, "near={reds} far={blues}");
+        }
     }
 }
