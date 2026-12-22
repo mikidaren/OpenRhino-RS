@@ -6,6 +6,10 @@ use tomo_nurbs::brep::v2::{
     session::{KernelSessionErrorV2, KernelSessionV2},
 };
 
+#[path = "session_v2_read_delta.rs"]
+mod read_delta;
+use read_delta::{ReadDelta, ReadDeltaJournal};
+
 const SCHEMA: &str = "tomo.session-replay/1";
 const MAX_ENTRIES: usize = 4_096;
 pub(crate) const MAX_ARCHIVE_BYTES: usize = 64 * 1024 * 1024;
@@ -69,22 +73,38 @@ fn bounded_entries<'de, D: serde::Deserializer<'de>>(d: D) -> Result<Vec<Entry>,
 }
 pub(crate) struct JournaledSessionV2 {
     session: KernelSessionV2,
+    read_deltas: ReadDeltaJournal,
 }
 
 impl JournaledSessionV2 {
     pub(crate) fn new(namespace: &str) -> Result<Self, KernelSessionErrorV2> {
-        Ok(Self { session: KernelSessionV2::new(namespace)? })
+        Ok(Self::from_session(KernelSessionV2::new(namespace)?))
     }
+
+    fn from_session(session: KernelSessionV2) -> Self {
+        Self { session, read_deltas: ReadDeltaJournal::default() }
+    }
+
     pub(crate) fn session(&self) -> &KernelSessionV2 { &self.session }
+
+    pub(crate) fn read_changes_since(&self, base_revision: u64) -> Option<ReadDelta<'_>> {
+        self.read_deltas.since(base_revision, self.session.revision())
+    }
 
     pub(crate) fn execute_at(
         &mut self, expected: u64, command: KernelCommandV2,
     ) -> Result<KernelReplyV2, KernelSessionErrorV2> {
-        self.session.execute_at(expected, command)
+        let had_graph = self.session.document_graph().is_some();
+        let reply = self.session.execute_at(expected, command)?;
+        self.read_deltas.record(&reply, had_graph != self.session.document_graph().is_some());
+        Ok(reply)
     }
 
     pub(crate) fn bake_blueprint_exact(&mut self, expected: u64, raw: &str) -> Result<KernelReplyV2, String> {
-        crate::blueprint_exact_v2::bake_exact_blueprint(&mut self.session, expected, raw)
+        let had_graph = self.session.document_graph().is_some();
+        let reply = crate::blueprint_exact_v2::bake_exact_blueprint(&mut self.session, expected, raw)?;
+        self.read_deltas.record(&reply, had_graph != self.session.document_graph().is_some());
+        Ok(reply)
     }
 
     pub(crate) fn checkpoint(&self) -> Result<String, ReplayErrorV2> {
@@ -104,7 +124,7 @@ impl JournaledSessionV2 {
             | "tomo.session-history/3" | "tomo.session-history/4" | "tomo.session-history/5" | "tomo.session-history/6" => {
                 let session = KernelSessionV2::import_checkpoint_json(namespace, input)
                     .map_err(|_| ReplayErrorV2::InvalidArchive)?;
-                return Ok(Self { session });
+                return Ok(Self::from_session(session));
             }
             SCHEMA => {},
             _ => return Err(ReplayErrorV2::UnsupportedArchive),

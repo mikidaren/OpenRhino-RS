@@ -35,6 +35,8 @@ const PROTOCOL: u16 = 2;
 const MAX_SAFE_REVISION: u64 = (1_u64 << 53) - 1;
 const MAX_OPEN_DOCUMENTS: usize = 64;
 const MAX_DOCUMENT_INCARNATIONS: usize = 16_384;
+const MAX_PREVIEW_OUTPUTS: usize = 256;
+const MAX_PREVIEW_DISPLAY_POINTS: usize = 350_000;
 
 /// A document ID identifies one incarnation, not a saved filename or model
 /// ID. Never reuse it after close or across host restarts with pending calls.
@@ -57,7 +59,7 @@ impl<'de> Deserialize<'de> for PreviewEntityIds {
             fn visit_seq<A: serde::de::SeqAccess<'de>>(self, mut seq: A) -> Result<Self::Value, A::Error> {
                 let mut ids = Vec::new();
                 while let Some(id) = seq.next_element::<EntityIdV2>()? {
-                    if ids.len() == 256 {
+                    if ids.len() == MAX_PREVIEW_OUTPUTS {
                         return Err(serde::de::Error::custom("preview entity ID limit"));
                     }
                     ids.push(id);
@@ -176,6 +178,8 @@ enum Request {
         entity_id: Option<EntityIdV2>,
         entity_ids: Option<PreviewEntityIds>,
         preview_lease: Option<PreviewLeaseV2>,
+        base_revision: Option<u64>,
+        base_chord_tolerance: Option<f64>,
     },
     Close {
         protocol_version: u16,
@@ -521,13 +525,20 @@ impl KernelDocumentRegistryV2 {
                     Err(e) => kernel_failure(&id, revision, &e),
                 }
             }
-            Request::Read { chord_tolerance, entity_id, entity_ids, preview_lease, .. } => {
+            Request::Read {
+                chord_tolerance, entity_id, entity_ids, preview_lease, base_revision, base_chord_tolerance, ..
+            } => {
                 if !chord_tolerance.is_finite() || chord_tolerance <= 0. {
                     return failure(Some(&id), Some(revision), "invalidTolerance", "Chord tolerance must be finite and positive");
                 }
+                let full = entity_id.is_none() && entity_ids.is_none() && preview_lease.is_none();
+                if full && base_chord_tolerance == Some(chord_tolerance) {
+                    if let Some(result) = base_revision.and_then(|base| delta_read(session, base, chord_tolerance)) {
+                        return success(&id, revision, result);
+                    }
+                }
                 let session = session.session();
                 let mut views = Vec::new();
-                let full = entity_id.is_none() && entity_ids.is_none() && preview_lease.is_none();
                 if let Some(PreviewEntityIds(ids)) = entity_ids {
                     let Some(lease) = preview_lease.as_ref().filter(|_| entity_id.is_none()) else {
                         return failure(Some(&id), Some(revision), "previewScopeRejected", "Batch preview requires a lease and no singular entityId");
@@ -536,8 +547,23 @@ impl KernelDocumentRegistryV2 {
                         Ok(entities) => entities,
                         Err(e) => return kernel_failure(&id, revision, &e),
                     };
-                    views.extend(ids.iter().zip(staged).map(|(id,e)| display(id, e, chord_tolerance)));
-                } else { match (entity_id, preview_lease) {
+                    let mut points = 0usize;
+                    for (entity, value) in ids.iter().zip(staged) {
+                        let row = display(entity, value, chord_tolerance);
+                        points += ["positions", "edges"].into_iter()
+                            .map(|key| row["display"][key].as_array().map_or(0, Vec::len)).sum::<usize>();
+                        if points > MAX_PREVIEW_DISPLAY_POINTS {
+                            return failure(Some(&id), Some(revision), "previewDisplayBudget",
+                                "Preview outputs exceed the display point budget");
+                        }
+                        views.push(row);
+                    }
+                    let (undo_depth, redo_depth) = session.history_depths();
+                    return success(&id, revision, json!({
+                        "op": "read", "undoDepth": undo_depth, "redoDepth": redo_depth, "views": views,
+                    }));
+                }
+                match (entity_id, preview_lease) {
                     (Some(entity), Some(lease)) => match session.preview_entity(&lease, &entity) {
                         Ok(Some(e)) => views.push(display(&entity, e, chord_tolerance)),
                         Ok(None) => {}
@@ -549,13 +575,16 @@ impl KernelDocumentRegistryV2 {
                     },
                     (None, None) => views.extend(session.entities().map(|(id, e)| display(id, e, chord_tolerance))),
                     (None, Some(_)) => return failure(Some(&id), Some(revision), "previewEntityRequired", "Preview read requires entityId"),
-                } }
+                }
                 let (undo_depth, redo_depth) = session.history_depths();
                 let mut result=json!({
                     "op": "read", "undoDepth": undo_depth, "redoDepth": redo_depth, "views": views,
                 });
-                if let Some(graph) = session.document_graph().filter(|_| full) {
-                    result["documentGraph"]=document_graph::document_graph_display(graph,chord_tolerance);
+                if full {
+                    result["supportsDelta"] = json!(true);
+                    if let Some(graph) = session.document_graph() {
+                        result["documentGraph"] = document_graph::document_graph_display(graph, chord_tolerance);
+                    }
                 }
                 success(&id, revision, result)
             }
@@ -567,6 +596,32 @@ impl KernelDocumentRegistryV2 {
             Request::Open { .. } | Request::StageOpen { .. } => unreachable!("open was handled before dispatch"),
         }
     }
+}
+
+/// A sparse reply only makes sense on a whole committed view at the same
+/// tessellation tolerance. Missing or evicted receipts use the normal read.
+fn delta_read(document: &JournaledSessionV2, base: u64, tolerance: f64) -> Option<Value> {
+    let delta = document.read_changes_since(base)?;
+    let session = document.session();
+    let mut views = Vec::new();
+    let mut removed = Vec::new();
+    for (id, upserted) in delta.entities {
+        if upserted {
+            views.push(display(id, session.entity(id)?, tolerance));
+        } else {
+            removed.push(id);
+        }
+    }
+    let (undo_depth, redo_depth) = session.history_depths();
+    let mut result = json!({
+        "op": "read", "baseRevision": base, "removedEntityIds": removed,
+        "undoDepth": undo_depth, "redoDepth": redo_depth, "views": views,
+    });
+    if delta.graph_changed {
+        result["documentGraph"] = session.document_graph()
+            .map_or(Value::Null, |graph| document_graph::document_graph_display(graph, tolerance));
+    }
+    Some(result)
 }
 
 // Apply a display-only world offset before using the kernel's certified

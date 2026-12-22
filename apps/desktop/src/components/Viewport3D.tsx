@@ -1,6 +1,6 @@
 import {useKernelViewportPresentation} from "../viewport/useKernelViewportPresentation";
 import { createRhinoDirectionLock } from "../viewport/rhinoPointModifiers";
-import {mountExactGripPreview} from "../viewport/exactGripPreviewSceneV2";
+import {useExactPreviewPresentationV2} from "../viewport/useExactPreviewPresentationV2";
 import {exactSubGripFrameV2} from "../app/exactSubGripFrameV2";
 import type {GripOverlayV2} from "../viewport/exactSubGripDragV2";
 import { createRhinoCameraGuide } from "../viewport/rhinoCameraGuide";
@@ -195,6 +195,7 @@ export interface Viewport3DProps {
   onExactMarquee?:(hits:ExactMarqueeSelectionV2, mode:"replace"|"add"|"toggle"|"remove")=>void;
   kernelRead?:KernelViewportBinding;
   kernelViewportV2?:KernelViewportV2Binding;
+  exactOutputPreviewV2?:import("../viewport/exactOutputsPreviewSceneV2").ExactOutputsPreviewV2;
   exactSolidPreviewV2?:Readonly<{cache:import("../app/kernelReadProjectionV2").KernelRenderCacheV2;rendered:()=>void}>;
   exactSelectionIntentV2?:"body"|"subObject";
   exactSubObjectsV2?:readonly import("../app/kernelReadProjectionV2").KernelDisplayPickV2[];
@@ -332,7 +333,7 @@ export interface Viewport3DProps {
 const EMPTY: never[] = [];
 
 export default function Viewport3D({
-  kernelRead, kernelViewportV2, exactSolidPreviewV2:solidPreview, exactSubPickV2, onBeginExactSubGripV2, exactSelectionV2, exactSelectionIntentV2, exactSubObjectsV2, exactMarqueeSelectionV2, exactGumballSelectionV2, onBeginExactGumballV2, onExactMarquee,
+  kernelRead, kernelViewportV2, exactOutputPreviewV2, exactSolidPreviewV2:solidPreview, exactSubPickV2, onBeginExactSubGripV2, exactSelectionV2, exactSelectionIntentV2, exactSubObjectsV2, exactMarqueeSelectionV2, exactGumballSelectionV2, onBeginExactGumballV2, onExactMarquee,
   result,
   standaloneScene,
   exactOrigins,
@@ -1648,8 +1649,7 @@ export default function Viewport3D({
   useEffect(() => { referencePlanesRef.current?.update(referenceImages ?? []); }, [referenceImages]);
   useKernelViewportPresentation({kernelRead,kernelViewportV2,displayMode,exactSelectionV2,exactMarqueeSelectionV2,
     exactSelectionIntentV2,exactSubObjectsV2,kernelBinding,exactBinding,kernelDisplayRef,quadFrames});
-  useEffect(()=>mountExactGripPreview(sceneRef.current,kernelDisplayRef.current,kernelViewportV2?.view,
-    exactSolidPreviewV2,()=>quadFrames.invalidate()),[exactSolidPreviewV2,kernelViewportV2?.view,quadFrames]);
+  useExactPreviewPresentationV2(sceneRef,kernelDisplayRef,kernelViewportV2?.view,exactSolidPreviewV2,exactOutputPreviewV2,quadFrames);
 
   useEffect(() => {
     syncModelGeometry({ CAD_DISPLAY_PILOT, cadPilotByRenderer, applyClippingToModel, exactMeshPass, denseOrbit, previewOrbit, curveDisplay, rectangleHitReceipts, selectionUpdater, standaloneScene, sunOrbitModel, cancelFaceDrag, faceMask, modelRef, rendererRef, recordsRef, curveRecordsRef, pickCurvesRef, selectedRef, selectedCurveRef, staticOrbitKey, subObjectDragRef, gumballDraggingRef, gumballSnapshotRef, archPropsMapRef, optionsRef, idleCurveSelectionStamp, idleMeshIds, appliedIdleCurveSelection, result, extraMeshes, extraCurves, hiddenMeshIds, lockedMeshIds, hiddenCurveIds, lockedCurveIds, dimmedMeshIds, displayMode, uvMappings, mappingWidgetVisible, exactOrigins, updateCurveSelection, updateMeshSelection });

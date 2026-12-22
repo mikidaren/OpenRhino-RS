@@ -111,6 +111,37 @@ Worker.prototype.postMessage = function(msg, ...rest) {
   }
   return send.call(this,msg,...rest);
 };
+// Fold actual observed whole-document receipts. A delta omits unchanged
+// entities, so absence in its rows does not prove absence in the model.
+seen.committedRead = (revision, documentId, from=0) => {
+  const history=new Map(), encoder=new TextEncoder();
+  let current;
+  const order=(a,b)=>{
+    const x=encoder.encode(a.entityId),y=encoder.encode(b.entityId);
+    for(let i=0;i<Math.min(x.length,y.length);i++)if(x[i]!==y[i])return x[i]-y[i];
+    return x.length-y.length;
+  };
+  for(const [i,{request:q, reply:r}] of seen.calls.entries()){
+    if(q.op!=='read'||q.entityId||q.entityIds||q.previewLease||!r.ok||!Array.isArray(r.result?.views)||
+      q.documentId!==r.documentId||(documentId&&r.documentId!==documentId))continue;
+    if(!history.has(r.documentId))history.set(r.documentId,new Map());
+    const doc=history.get(r.documentId);
+    let frame=r.result;
+    if('baseRevision' in frame){
+      const base=doc.get(frame.baseRevision);
+      if(!base||!Array.isArray(frame.removedEntityIds))continue;
+      const byId=new Map(base.views.map(row=>[row.entityId,row]));
+      for(const id of frame.removedEntityIds)byId.delete(id);
+      for(const row of frame.views)byId.set(row.entityId,row);
+      const {baseRevision,removedEntityIds,...result}=frame;
+      frame={...base,...result,views:[...byId.values()].sort(order)};
+      if(frame.documentGraph===null)delete frame.documentGraph;
+    }
+    doc.set(r.revision,frame);
+    if(i>=from&&(revision===undefined||r.revision===revision))current=frame;
+  }
+  return current;
+};
 seen.gridVisible = () => {
   let count=0, sampled=false;
   for(const [scene,{canvas}] of seen.frames) {

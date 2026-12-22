@@ -38,8 +38,8 @@ with sync_playwright() as pw:
     def receipt(start,typ):
         return wait("([m,t])=>proof.calls.slice(m).find(c=>c.request.command?.type===t&&c.reply.ok)",[start,typ])
     def model(rev):
-        ack=wait("r=>proof.calls.findLast(c=>c.request.op==='read'&&!c.request.entityId&&!c.request.previewLease&&c.reply.revision===r&&c.reply.ok)",rev)
-        return {v["entityId"]:v["display"] for v in ack["reply"]["result"]["views"]}
+        result=wait("r=>proof.committedRead(r)",rev)
+        return {v["entityId"]:v["display"] for v in result["views"]}
     def open_tool(name):
         page.locator('[data-slot-id="points-edit"] .rhino-left-palette__corner').click()
         btn=page.locator(f'[data-flyout-group="points-edit"] [data-exact-command="{name}"] button.rhino-left-palette__action')

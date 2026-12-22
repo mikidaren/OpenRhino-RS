@@ -8,6 +8,7 @@ import {
 
 function fixture(){
   let revision=7,documentId="solid-doc",binding={},generation=0,body="old";
+  let selectionVersion=0,planeVersion=0;
   const cache={bodyId:"solid"} as KernelRenderCacheV2;
   const history:string[]=[];
   const lease=()=>({documentId,revision});
@@ -39,7 +40,7 @@ function fixture(){
       return {type:"offset_solid",body:t.bodyId,signed_distance:-0.02};
   });
   const tool=createExactSolidPreviewToolV2({
-    current:()=>({controller,binding,lease:lease()}),resolve:key=>m.get(key),prepare,
+    current:()=>({controller,binding,lease:lease(),selectionVersion,planeVersion}),resolve:key=>m.get(key),prepare,
   });
   const mint=(kind:ExactSolidTargetV2["kind"]="edge")=>{
     const token=Object.freeze({bodyId:"solid",kind});
@@ -48,7 +49,8 @@ function fixture(){
     return token;
   };
   return {tool,mint,controller,prepare,pending,history,get body(){return body;},
-    revoke:{revision:()=>{revision++;},binding:()=>{binding={};},document:()=>{documentId="another";}},
+    revoke:{revision:()=>{revision++;},binding:()=>{binding={};},document:()=>{documentId="another";},
+      selection:()=>{selectionVersion++;},plane:()=>{planeVersion++;}},
     undo:()=>{const previous=history.pop();if(previous){body=previous;revision++;}return !!previous;}};
 }
 
@@ -82,7 +84,7 @@ describe("exact solid gesture",()=>{
     expect(await g.preview("valid-looking input")).toBeUndefined();
     expect(f.controller.previewEdit).not.toHaveBeenCalled();
   });
-  it.each(["revision","binding","document"] as const)("cleans stale preview on %s change without committing",async key=>{
+  it.each(["revision","binding","document","selection","plane"] as const)("cleans stale preview on %s change without committing",async key=>{
     const f=fixture(),g=f.tool.arm("ChamferEdge",f.mint(),"old")!;
     const receipt=(await g.preview("Distance=.02"))!;
     expect(g.markRendered(receipt)).toBe(true);
@@ -91,6 +93,7 @@ describe("exact solid gesture",()=>{
     await vi.waitFor(()=>expect(f.controller.cancelPreview).toHaveBeenCalledTimes(1));
     expect(f.controller.commitPreview).not.toHaveBeenCalled();
     expect(f.history).toEqual([]);
+    expect(f.body).toBe("old");
   });
   it("cancels a late native lease after Escape and cannot commit it",async()=>{
     const f=fixture();

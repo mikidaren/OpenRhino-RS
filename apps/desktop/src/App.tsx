@@ -74,7 +74,8 @@ import { isExactSolidFeatureV2 } from "./app/exactSolidFeatureV2";
 
 import { Native3dmGraphPanelV2 } from "./components/Native3dmGraphPanelV2";
 import { prepareExactAiActionV2,type AiExactBoxMetresV2 } from "./ai/exactAiActionV2";
-import { exactSaveBlockedByOwnerV2,importExactAppStepV2,isExactToolbarArgumentCommandV2,armExactSketchPullV2 } from "./app/exactAppSessionV2";
+import { exactSaveBlockedByOwnerV2,importExactAppStepV2,isExactToolbarArgumentCommandV2 } from "./app/exactAppSessionV2";
+import {useExactInteractionRefV2} from "./app/exactPreviewAuthorityV2";
 import { isExactCurveV2 } from "./app/exactCurveV2";
 import { importExactNative3dmV2 } from "./app/exactNative3dmImportV2";
 import { type ColdKernelOpenV2 } from "./app/kernelSessionProjectHostV2";
@@ -841,8 +842,7 @@ export default function App() {
   const lightNameSeqRef = useRef(0);
   const lastCurveRef = useRef<CurveData | null>(null);
   /* Wave R6-3a: CPlane stack, groups, blocks, RecordHistory parent→child links */
-  const cplaneRef = useRef(cplane);
-  // The view mirrors the live plane. Commands and validated replacements write the ref.
+  const cplaneRef = useExactInteractionRefV2(cplane);
   const cplaneStackRef = useRef<{ stack: CPlaneState[]; index: number }>({ stack: [cplane], index: 0 });
   const namedCplanesRef = useRef<Record<string, CPlaneState>>(namedCplanes);
   namedCplanesRef.current = namedCplanes;
@@ -932,9 +932,9 @@ export default function App() {
   }, [clearLegacySubObjects]);
   const exactBlockFromView=useRef<ReturnType<typeof useExactPointToolsV2>["exactOrganization"]["startBlockEdit"]>();
   const {exactV2, exactSurface, readV2, lineStartGate, primitiveGate, exactPicks, clearExactSelectionV2,
-    inspectExactMass, featurePicker, exactCurveEdit, viewV2, onExactMarquee, onBeginExactGumballV2,onBeginExactSubGripV2,
-    solidTool, solidCancelRef,selectedExactGroup,exitExactGroup} = useExactWorkbenchV2({documentStore, isTauri, log, rhinoOptionsRef,
-    hiddenMeshIdsRef, lockedMeshIdsRef, deletedMeshIdsRef, clearLegacySelection, blueprintFocusRef,exactBlockFromView,readPointSession:()=>interactiveSessionRef.current,setPointSession(next){interactiveSessionRef.current=next;setInteractiveSession(next);}});
+    inspectExactMass, featurePicker, exactCurveEdit, viewV2, onExactMarquee, onBeginExactGumballV2,onBeginExactSubGripV2,onBeginExactSketchPullV2,
+    solidTool, solidCancelRef,selectedExactGroup,exitExactGroup,arrayPreview} = useExactWorkbenchV2({documentStore, isTauri, log, rhinoOptionsRef,
+    hiddenMeshIdsRef, lockedMeshIdsRef, deletedMeshIdsRef, clearLegacySelection, blueprintFocusRef,cplaneRef,exactBlockFromView,readPointSession:()=>interactiveSessionRef.current,setPointSession(next){interactiveSessionRef.current=next;setInteractiveSession(next);}});
   const defaultKernelCommand = useRef<DefaultKernelCommand|null>(null);
   const pendingColdKernel=useRef<ColdKernelOpen>();
   useEffect(()=>{
@@ -2634,7 +2634,7 @@ export default function App() {
       setInteractiveSession(outcome.session);
       if (outcome.blockAction) { const b=outcome.blockAction; blockInstancesCommand({name:b.name,options:b.options,targetIds:b.ids,
         num:(names,fallback)=>Number(b.options[names[0]!] ?? fallback),vec:()=>b.point,applySelection:()=>{}});return; }
-      if(exactArray && !outcome.session){applyExactArrayOutcomeV2(exactArray,outcome);if(outcome.logMessage)log("info",outcome.logMessage);return;}
+      if(exactArray){applyExactArrayOutcomeV2(exactArray,outcome);if(!outcome.session){if(outcome.logMessage)log("info",outcome.logMessage);return;}}
       if(outcome.transformAction && refuseRectangleLegacyEdit(commandName,outcome.transformAction.targetIds)) return;
       if (componentTransform && outcome.transformAction) {
         const action = outcome.transformAction;
@@ -3854,7 +3854,7 @@ export default function App() {
     documentStore, rhinoOptionsRef, setSelectedMeshIds, setSelectedCurveIds, selectedMeshIdsRef,
     selectedCurveIdsRef, interactiveSessionRef, pendingExplicitEdits, cplaneRef, projectNameRef, log,
     exactV2, exactSurface, lineStartGate, primitiveGate, exactPicks, clearExactSelectionV2,
-    featurePicker, exactCurveEdit, viewV2, solidTool, lang, handleClearSubObject, exactEligible,
+    featurePicker, exactCurveEdit, viewV2, solidTool, exactArrayDraft:arrayPreview.tool, lang, handleClearSubObject, exactEligible,
     exactContour, runExactPrimitiveV2, lineLayerReady, exactMove, exactAngle, exactLine, exactOrganization,
     executeParsedBody, setArraySession:session=>{interactiveSessionRef.current=session;setInteractiveSession(session);},
     startProtectedSelection:name=>{
@@ -3872,7 +3872,7 @@ export default function App() {
       });
     },
   }, parsed, ownsAiSession);
-  }, [commit, documentStore, featurePicker, exactContour.start, exactAngle, exactLine, exactMove, exactOrganization, exactEligible, exactV2, exactSurface, exactCurveEdit, solidTool.start, solidTool.cancel, exactPicks, clearExactSelectionV2, lang, executeParsedBody, handleClearSubObject, lineLayerReady, lineStartGate, primitiveGate, log, runExactPrimitiveV2, viewV2]);
+  }, [arrayPreview.tool, commit, documentStore, featurePicker, exactContour.start, exactAngle, exactLine, exactMove, exactOrganization, exactEligible, exactV2, exactSurface, exactCurveEdit, solidTool.start, solidTool.cancel, exactPicks, clearExactSelectionV2, lang, executeParsedBody, handleClearSubObject, lineLayerReady, lineStartGate, primitiveGate, log, runExactPrimitiveV2, viewV2]);
   /* Function declaration keeps aid toggles available to earlier command closures. */
   function toggleAid(key: AidKey): void {
     setAids((prev) => {
@@ -4819,7 +4819,7 @@ export default function App() {
   // P and its toolbar button share one viewport picker.
   const sketchPull: SketchPullHost = {
     registryScope:()=>exactV2.locked()?"exclusive":exactRegistry.current?.scope, beginV2:ready=>ready&&!!readV2?.caches.length&&viewportInteractionProfile()==="sketchup"&&!sketchKeysBusy.current&&!interactiveSessionRef.current&&!groupEditCtxRef.current&&!!exactV2.active()?.controller.canSave(),
-    hitOwner:source=>sketchPullOwner(exactRegistry.current,sceneMeshesRef.current,source), exactV2Target:(pick,current)=>armExactSketchPullV2(exactV2,viewV2,pick,current,uid("pull"),log),
+    hitOwner:source=>sketchPullOwner(exactRegistry.current,sceneMeshesRef.current,source), exactV2Target:onBeginExactSketchPullV2,
     beginExact() {
       log("info",lang==="zh-CN"?"旧版精确实体只读。请在 v2 精确文档使用推拉。":"Legacy exact solids are read-only. Use Push/Pull in a v2 exact document.");
       return false;
@@ -5560,7 +5560,7 @@ export default function App() {
             <Suspense fallback={<div style={{ flex: 1, minHeight: 0, display: "grid", placeItems: "center", color: "var(--text-2)" }}>Loading viewport…</div>}>
             <ExactViewport3D selectionSource={exactPicks}
               kernelViewportV2={viewV2}
-              onBeginExactGumballV2={onBeginExactGumballV2} onBeginExactSubGripV2={onBeginExactSubGripV2} onExactMarquee={onExactMarquee} exactSolidPreviewV2={solidTool.view}
+              onBeginExactGumballV2={onBeginExactGumballV2} onBeginExactSubGripV2={onBeginExactSubGripV2} onExactMarquee={onExactMarquee} exactSolidPreviewV2={solidTool.view} exactOutputPreviewV2={arrayPreview.view}
               kernelRead={kernelRead?.caches.length ? {view:kernelRead,resolve:documentStore.pickKernelDisplay.bind(documentStore),
                 picked:pick=>log("info",`${pick.kind==="face"?"Kernel face":"Kernel edge"}: ${pick.id}`)} : undefined}
               cadLineReferences={cadLineReferences.length ? cadLineReferences : undefined}

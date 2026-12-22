@@ -398,7 +398,8 @@ export function createPointerRelease(
         const curveBlocked=new Set([...exactUi.current.hiddenCurveIds,...lockedCurveRef.current]);
         return display.computeExactMarqueeSelection(binding,area,pane.camera,paneRectForPreset(preset,w,h),
           id=>passesSelectionFilter("surface",filter)&&!bodyBlocked.has(id),id=>passesSelectionFilter("curve",filter)&&!curveBlocked.has(id),
-          id=>passesSelectionFilter("point",filter)&&!curveBlocked.has(id));
+          id=>passesSelectionFilter("point",filter)&&!curveBlocked.has(id),
+          down.interactionProfile==="rhino"&&down.selectionCtrlKey&&!down.shiftKey);
       },
       onExactMarquee:exactUi.current.onExactMarquee,
       onEdges:cb.onSelectComponentEdges,onMeshes:cb.onSelectMeshes,onCurves:cb.onSelectCurves,

@@ -22,7 +22,9 @@ import { formatCoordinateTriple,formatMeasurement,parseModelLength,type Measurem
 import type { CPlaneState } from "../viewport/cplane";
 import { createKernelSessionV2Client } from "../api/kernelSessionV2";
 import { createExactAuthoringV2, type ExactAuthoringLeaseV2, type ExactPreviewLeaseV2 } from "./exactAuthoringV2";
-import { projectKernelReadReplyV2, type KernelReadProjectionV2 } from "./kernelReadProjectionV2";
+import {
+  kernelReadProjectionSupportsDeltaV2, projectKernelReadDeltaV2, projectKernelReadReplyV2, type KernelReadProjectionV2,
+} from "./kernelReadProjectionV2";
 import type { ColdKernelOpenV2 } from "./kernelSessionProjectHostV2";
 import type { Tomo3DProjectState } from "../core/projectIO";
 
@@ -86,6 +88,7 @@ export function createExactAppSessionV2(
   }
   function prepare(id:string, client:Client, getBinding:()=>Binding|undefined) {
     return createExactAuthoringV2({documentId:id,chordTolerance:CHORD_TOLERANCE,client,project:projectKernelReadReplyV2,
+      deltaRead:{canUseBase:kernelReadProjectionSupportsDeltaV2,project:projectKernelReadDeltaV2},
       publish:(projection,lease)=>getBinding()?.accept(projection,lease) ?? false,
       leaseOwner:{
         current:()=>getBinding()?.current(),
@@ -629,7 +632,8 @@ export function armExactSketchPullV2(
       clearWatch();pending?.abort();
       return serial(async()=>{
         if(requested!==version)return undefined;
-        if(!valid()||distance===null||!Number.isFinite(distance)||distance===0){
+        if(!valid()){close();await retire();return undefined;}
+        if(distance===null||!Number.isFinite(distance)||distance===0){
           await retire();return undefined;
         }
         const signal=new AbortController();pending=signal;
@@ -650,15 +654,17 @@ export function armExactSketchPullV2(
       });
     },
     markRendered(receipt){
-      if(!valid()||committing||!draft||draft.receipt!==receipt||draft.version!==version||
+      if(!valid()){close();return false;}
+      if(committing||!draft||draft.receipt!==receipt||draft.version!==version||
          !controller.markPreviewRendered(expected,draft.lease))return false;
       clearWatch();draft.painted=true;return true;
     },
     confirm(receipt){
-      if(!valid()||committing||!draft?.painted||draft.receipt!==receipt||draft.version!==version)return Promise.resolve(false);
+      if(!valid()){close();return Promise.resolve(false);}
+      if(committing||!draft?.painted||draft.receipt!==receipt||draft.version!==version)return Promise.resolve(false);
       const ready=draft;committing=true;
       return serial(async()=>{
-        if(!valid()||draft!==ready){await retire();return false;}
+        if(!valid()||draft!==ready){close();await retire();return false;}
         const result=await controller.commitPreview(expected,ready.lease);
         if(result.kind!=="published"){await retire();return false;}
         draft=undefined;closed=true;clearWatch();
