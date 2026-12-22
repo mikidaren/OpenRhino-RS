@@ -1,13 +1,14 @@
-//! Four isolated, read-only tools; only bytes and named objects cross this boundary.
+//! Isolated, read-only tools; only bytes and named objects cross this boundary.
 //! The shared exact-profile transport also limits raw frames, replies and RPC ids.
 use crate::{boq, convert_arch, lint_v2, sheet_batch};
 use serde::Deserialize;
 use serde_json::{json, Value};
 use std::collections::BTreeSet;
-use tomo_nurbs::brep::v2::{command::KernelEntityV2, session::KernelSessionV2};
+use tomo_nurbs::brep::v2::{command::{EntityIdV2, KernelEntityV2}, session::{KernelSessionErrorV2, KernelSessionV2}};
 
 pub(super) const FRAME_BYTES: usize = 512 * 1024;
 const SCHEMA: &str = "tomo.architecture-tool/1";
+const CONTEXT: &str = "tomo3d_host_context";
 const LINT: &str = "tomo3d_document_lint";
 const BOQ: &str = "tomo3d_boq";
 const SHEETS: &str = "tomo3d_sheet_batch";
@@ -44,7 +45,11 @@ pub(super) fn descriptors() -> Vec<Value> {
         "items":{"type":"number"},"description":"Strictly increasing world Z levels in metres."});
     sheets["section_y_m"] = json!({"type":"number"});
     let format = json!({"type":"string","enum":FORMATS});
+    let mut context = doc();
+    context["entity_ids"] = json!({"type":"array","maxItems":MAX_ENTITIES,"uniqueItems":true,
+        "items":{"type":"string","minLength":1,"maxLength":128}});
     vec![
+        descriptor(CONTEXT,"Read-only explicit checkpoint context. Requested IDs are not live selection or authoring authority.",context,&["checkpoint","expected_revision"]),
         descriptor(LINT,"Read-only exact body diagnostics. Refuses omitted geometry or unexpanded scene graphs.",lint,&["checkpoint","expected_revision"]),
         descriptor(BOQ,"Exact per-layer/entity quantities. Uncertified quantities are never guessed.",quantities,&["checkpoint","expected_revision"]),
         descriptor(SHEETS,"Generate an inline UTF-8 DXF/SVG sheet set and index. No local output paths.",sheets,&["checkpoint","expected_revision","levels_m","section_y_m"]),
@@ -94,6 +99,15 @@ fn session(doc: Value, revision: u64) -> Query<KernelSessionV2> {
 
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
+struct ContextArgs {
+    checkpoint: Value,
+    expected_revision: u64,
+    #[serde(default)]
+    entity_ids: Vec<EntityIdV2>,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
 struct LintArgs {
     checkpoint: Value,
     expected_revision: u64,
@@ -128,6 +142,23 @@ struct ConvertArgs {
 
 fn query(name: &str, args: &Value) -> Query<Value> {
     match name {
+        CONTEXT => {
+            let a: ContextArgs = parse(args)?;
+            if !a.checkpoint.is_object() {
+                return Err(Problem::Invalid);
+            }
+            let s = KernelSessionV2::import_checkpoint_json("mcp-context", &a.checkpoint.to_string())
+                .map_err(|e| Problem::Refused("invalid_checkpoint", json!(e.to_string())))?;
+            let context = s.query_host_context(a.expected_revision, &a.entity_ids)
+                .map_err(|e| match e {
+                    KernelSessionErrorV2::StaleRevision { expected, actual } =>
+                        Problem::Refused("revision_mismatch", json!({"expected":expected,"actual":actual})),
+                    KernelSessionErrorV2::MissingEntity(id) =>
+                        Problem::Refused("missing_entity", json!({"entity_id":id})),
+                    other => Problem::Refused("context_refused", json!(other.to_string())),
+                })?;
+            Ok(json!(context))
+        }
         LINT => {
             let a: LintArgs = parse(args)?;
             let s = session(a.checkpoint, a.expected_revision)?;

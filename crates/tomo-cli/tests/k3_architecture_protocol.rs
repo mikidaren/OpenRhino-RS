@@ -86,7 +86,7 @@ fn data(reply: &Value) -> &Value {
 }
 
 #[test]
-fn discovery_exposes_only_four_closed_schemas_and_no_file_tools() {
+fn discovery_exposes_only_five_closed_schemas_and_no_file_tools() {
     let replies = run(vec![
         request(2, "tools/list", json!({})),
         call(3, "tomo3d_cmd", json!({"command":"Box"})),
@@ -102,6 +102,7 @@ fn discovery_exposes_only_four_closed_schemas_and_no_file_tools() {
             .map(|t| t["name"].as_str().unwrap())
             .collect::<Vec<_>>(),
         vec![
+            "tomo3d_host_context",
             "tomo3d_document_lint",
             "tomo3d_boq",
             "tomo3d_sheet_batch",
@@ -286,4 +287,47 @@ fn multi_entity_checkpoint_over_legacy_line_limit_and_bounded_oversize_refusal()
     );
     assert_eq!(r[2]["error"]["code"], -32600);
     assert_eq!(r[2]["id"], Value::Null);
+}
+
+
+#[test]
+fn explicit_context_cli_mcp_agree_on_real_checkpoint_and_refuse_stale_or_duplicate() {
+    let doc = checkpoint();
+    let dir = std::env::temp_dir().join(format!("tomo-host-context-{}", uuid::Uuid::new_v4()));
+    std::fs::create_dir(&dir).unwrap();
+    let path = dir.join("scene.json");
+    let raw = serde_json::to_vec(&doc).unwrap();
+    std::fs::write(&path, &raw).unwrap();
+    let cli = |revision: &str| Command::new(env!("CARGO_BIN_EXE_tomo3d"))
+        .args(["kernel", "context"]).arg(&path)
+        .args(["--expect-revision", revision, "--entity-id", "wall"])
+        .output().unwrap();
+    let out = cli("1");
+    assert!(out.status.success(), "{}", String::from_utf8_lossy(&out.stderr));
+    let native: Value = serde_json::from_slice(&out.stdout).unwrap();
+    let replies = run(vec![
+        call(2, "tomo3d_host_context", json!({"checkpoint":doc,"expected_revision":1,"entity_ids":["wall"]})),
+        call(3, "tomo3d_host_context", json!({"checkpoint":doc,"expected_revision":0,"entity_ids":["wall"]})),
+        call(4, "tomo3d_host_context", json!({"checkpoint":doc,"expected_revision":1,"entity_ids":["wall","wall"]})),
+        call(5, "tomo3d_host_context", json!({"checkpoint":doc,"expected_revision":1,"entity_ids":["unknown"]})),
+        call(6, "tomo3d_host_context", json!({"checkpoint":doc,"expected_revision":1,"authoring_authorized":true})),
+    ]);
+    assert_eq!(native, *data(&replies[1]));
+    assert_eq!(native["schema"], "tomo.host-context/1");
+    assert_eq!(native["requested_entities"][0]["kind"], "body");
+    assert_eq!(native["geometry_units"], "m");
+    assert_eq!(native["active_kernel_entity_count"], 1);
+    assert_eq!(native["authoring_authorized"], false);
+    assert!(native["live_selection"].is_null());
+    assert!(native["display_units"].is_null());
+    assert!(native["working_plane"].is_null());
+    for reply in &replies[2..5] {
+        assert_eq!(reply["result"]["isError"], true, "{reply}");
+    }
+    assert_eq!(replies[2]["result"]["structuredContent"]["error"]["code"], "revision_mismatch");
+    assert_eq!(replies[4]["result"]["structuredContent"]["error"]["code"], "missing_entity");
+    assert_eq!(replies[5]["error"]["code"], -32602);
+    assert!(!cli("0").status.success());
+    assert_eq!(std::fs::read(&path).unwrap(), raw);
+    std::fs::remove_dir_all(&dir).unwrap();
 }

@@ -62,6 +62,9 @@ fn checked_import_curve(curve: &Curve3D) -> Result<()> {
     }
 }
 
+#[path = "session_host_context.rs"]
+pub mod host_context;
+
 #[path = "session_exact_replace.rs"]
 mod session_exact_replace;
 pub use session_exact_replace::ExactReplacementV2;
