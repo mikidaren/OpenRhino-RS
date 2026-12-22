@@ -121,7 +121,7 @@ pub(crate) fn load_bodies(
         for (_, entity) in session.entities() {
             let KernelEntityV2::Body { body } = entity else {
                 return Err(ExactIntakeError::UnsupportedScene(
-                    "a body-only operation cannot silently omit standalone curves",
+                    "a body-only operation cannot silently omit standalone curves or points",
                 ));
             };
             if bodies.len() == MAX_TOOL_BODIES {

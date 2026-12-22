@@ -20,6 +20,7 @@ export type ExactCurveConstructionCaptureV2={
   text(raw:string,cursor?:Pt):void;
   constrainPoint?(point:Pt,shift:boolean):Pt;
   finish?():void;
+  hover?(point:Pt):void;
   preview(point:Pt):InteractivePreview|null;
 };
 type Ports={

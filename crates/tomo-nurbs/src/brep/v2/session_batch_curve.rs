@@ -368,24 +368,19 @@ fn set_pt(curve: &Curve3D, axes: [bool; 3], world: Vec3) -> Result<Curve3D> {
     })
 }
 
-/// Transform authoritative native support; validated result retains source
-/// parameterization. Caller stages all selected entities before committing.
-pub(super) fn transform_batch_curve(curve: &Curve3D, op: &BatchTransformV2) -> Result<Curve3D> {
-    checked_import_curve(curve)?;
+fn batch_affine(op: &BatchTransformV2) -> Result<Affine> {
     use BatchTransformV2::*;
-    let out = match op {
-        Move { world_displacement } => {
-            Affine::identity(Vec3::zero(), *world_displacement)?.curve(curve)?
-        }
+    match op {
+        Move { world_displacement } => Affine::identity(Vec3::zero(), *world_displacement),
         Rotate {
             world_pivot,
             world_axis,
             quarter_turns,
-        } => Affine::rotate(*world_pivot, *world_axis, *quarter_turns)?.curve(curve)?,
+        } => Affine::rotate(*world_pivot, *world_axis, *quarter_turns),
         Scale {
             world_pivot,
             factors,
-        } => Affine::scale(*world_pivot, *factors)?.curve(curve)?,
+        } => Affine::scale(*world_pivot, *factors),
         ScaleReference {
             world_pivot,
             axes,
@@ -397,20 +392,57 @@ pub(super) fn transform_batch_curve(curve: &Curve3D, op: &BatchTransformV2) -> R
             }
             let f =
                 transform::orient_exact::reference_scale_factor(*reference_length, *target_length)?;
-            Affine::scale(*world_pivot, vec(axes.map(|v| if v { f } else { 1. })))?.curve(curve)?
+            Affine::scale(*world_pivot, vec(axes.map(|v| if v { f } else { 1. })))
         }
         Mirror {
             world_axis,
             world_coordinate,
-        } => Affine::mirror(*world_axis, *world_coordinate)?.curve(curve)?,
+        } => Affine::mirror(*world_axis, *world_coordinate),
         Orient2Pt {
             source,
             target,
             normal,
-        } => Affine::orient(frame2(*source, *normal)?, frame2(*target, *normal)?)?.curve(curve)?,
-        Orient3Pt { source, target } => {
-            Affine::orient(frame3(*source)?, frame3(*target)?)?.curve(curve)?
+        } => Affine::orient(frame2(*source, *normal)?, frame2(*target, *normal)?),
+        Orient3Pt { source, target } => Affine::orient(frame3(*source)?, frame3(*target)?),
+        Align { .. } | SetPt { .. } => Err(refusal("requires geometry-specific anchors")),
+    }
+}
+
+pub(super) fn transform_batch_point(point: Vec3, op: &BatchTransformV2) -> Result<Vec3> {
+    checked_point(point)?;
+    let out = match op {
+        BatchTransformV2::Align {
+            world_axis,
+            world_coordinate,
+            ..
+        } => {
+            let mut p = xyz(point);
+            p[axis_index(*world_axis)] = *world_coordinate;
+            vec(p)
         }
+        BatchTransformV2::SetPt { axes, world_point } => {
+            if !axes.iter().any(|v| *v) {
+                return Err(refusal("SetPt needs selected axes"));
+            }
+            checked_point(*world_point)?;
+            let (src, dst) = (xyz(point), xyz(*world_point));
+            vec(std::array::from_fn(
+                |i| if axes[i] { dst[i] } else { src[i] },
+            ))
+        }
+        _ => batch_affine(op)?.point(point)?,
+    };
+    checked_point(out)?;
+    Ok(out)
+}
+
+/// Transform authoritative native support; validated result retains source
+/// parameterization. Caller stages all selected entities before committing.
+pub(super) fn transform_batch_curve(curve: &Curve3D, op: &BatchTransformV2) -> Result<Curve3D> {
+    checked_import_curve(curve)?;
+    use BatchTransformV2::*;
+    let out = match op {
+        SetPt { axes, world_point } => set_pt(curve, *axes, *world_point)?,
         Align {
             world_axis,
             anchor,
@@ -420,7 +452,7 @@ pub(super) fn transform_batch_curve(curve: &Curve3D, op: &BatchTransformV2) -> R
             let a = align_value(curve, i, *anchor)?;
             Affine::identity(unit(i, a), unit(i, *world_coordinate))?.curve(curve)?
         }
-        SetPt { axes, world_point } => set_pt(curve, *axes, *world_point)?,
+        _ => batch_affine(op)?.curve(curve)?,
     };
     checked_import_curve(&out)?;
     Ok(out)

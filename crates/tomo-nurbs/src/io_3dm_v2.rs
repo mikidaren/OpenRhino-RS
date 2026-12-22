@@ -249,6 +249,7 @@ pub enum Native3dmGeometry {
     Instance(Native3dmInstance),
     /// Canonical body coordinates are in metres.
     Body(crate::brep::v2::BrepBodyV2),
+    Point(Vec3),
     Curve(Curve3D),
     Surface(Surface3D),
 }
@@ -269,6 +270,7 @@ pub struct Native3dmGeometryFile {
 #[derive(Debug, Clone, Copy, Eq, PartialEq, serde::Serialize)]
 pub enum Native3dmSessionKind {
     Body,
+    StandalonePoint,
     StandaloneCurve,
     StandaloneSurface,
     BlockMember,
@@ -281,6 +283,7 @@ impl Native3dmObject {
             Native3dmSessionKind::BlockMember
         } else {
             match &self.geometry {
+                Native3dmGeometry::Point(_) => Native3dmSessionKind::StandalonePoint,
                 Native3dmGeometry::Body(_) => Native3dmSessionKind::Body,
                 Native3dmGeometry::Curve(_) => Native3dmSessionKind::StandaloneCurve,
                 Native3dmGeometry::Surface(_) => Native3dmSessionKind::StandaloneSurface,
@@ -298,6 +301,7 @@ impl Native3dmObject {
             .map(|b| format!("{b:02x}"))
             .collect::<String>();
         match &self.geometry {
+            Native3dmGeometry::Point(point) => Ok(KernelEntityV2::Point { id: EntityIdV2(id), point: *point }),
             Native3dmGeometry::Body(body) if body.id.0 == id => {
                 Ok(KernelEntityV2::Body { body: body.clone() })
             }
@@ -337,6 +341,7 @@ impl Native3dmGeometryFile {
         for o in &self.objects {
             match o.session_kind() {
                 Native3dmSessionKind::Body
+                | Native3dmSessionKind::StandalonePoint
                 | Native3dmSessionKind::StandaloneCurve
                 | Native3dmSessionKind::StandaloneSurface => (),
                 kind => {

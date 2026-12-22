@@ -14,6 +14,11 @@ use std::{
 };
 use tomo_geom::Vec3;
 
+fn checked_point(p: Vec3) -> Result<()> {
+    if [p.x,p.y,p.z].into_iter().all(f64::is_finite) { Ok(()) }
+    else { Err(BrepV2Error::InvalidParameter { field: "point", reason: "expected finite world coordinates".into() }.into()) }
+}
+
 fn checked_import_curve(curve: &Curve3D) -> Result<()> {
     let invalid = |reason: &str| BrepV2Error::InvalidParameter {
         field: "standalone import curve",
@@ -57,6 +62,10 @@ fn checked_import_curve(curve: &Curve3D) -> Result<()> {
     }
 }
 
+#[path = "session_exact_replace.rs"]
+mod session_exact_replace;
+pub use session_exact_replace::ExactReplacementV2;
+
 #[path = "session_boolean.rs"]
 mod session_boolean;
 #[path = "session_mixed_cut.rs"]
@@ -88,6 +97,8 @@ mod session_batch_cache_tests;
 #[path = "session_batch_integration_tests.rs"]
 mod session_batch_integration_tests;
 
+#[path = "session_mixed_witness.rs"]
+mod mixed_witness;
 #[path = "session_prepare.rs"]
 mod session_prepare;
 
@@ -172,6 +183,7 @@ struct EntityEdit {
     document_before: Option<Arc<ValidatedDocumentV2>>,
     document_mutation: bool,
     document_batch: bool,
+    mixed_witness: Option<mixed_witness::MixedWitness>,
 }
 
 impl EntityEdit {
@@ -188,6 +200,7 @@ impl EntityEdit {
             document_before: None,
             document_mutation: false,
             document_batch: false,
+            mixed_witness: None,
         }
     }
 
@@ -506,6 +519,10 @@ impl KernelSessionV2 {
                 return Err(KernelSessionErrorV2::DuplicateEntity(id));
             }
             let edit = match entity {
+                KernelEntityV2::Point { point, .. } => {
+                    checked_point(point)?;
+                    self.insert(entity)?
+                }
                 KernelEntityV2::Body { body } => self.body_insert(body)?,
                 KernelEntityV2::Curve { ref curve, .. } => {
                     checked_import_curve(curve)?;
@@ -525,6 +542,7 @@ impl KernelSessionV2 {
             document_before: None,
             document_mutation: false,
             document_batch: false,
+            mixed_witness: None,
         })
     }
 
@@ -812,6 +830,7 @@ impl KernelSessionV2 {
             document_before: None,
             document_mutation: false,
             document_batch: false,
+            mixed_witness: None,
         }))
     }
 
@@ -894,3 +913,7 @@ mod checkpoint_tests;
 #[cfg(test)]
 #[path = "session_fillet_tests.rs"]
 mod fillet_command_tests;
+
+#[cfg(test)]
+#[path = "session_point_tests.rs"]
+mod session_point_tests;

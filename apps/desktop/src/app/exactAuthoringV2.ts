@@ -405,6 +405,13 @@ export function createExactAuthoringV2<T>({ documentId, chordTolerance, client, 
     const retired=await cancelPreview(expected,result.lease);
     return retired.kind==="unchanged" ? {kind:"projection",projection:result.projection} as const : retired;
   }
+  async function peekOffsetCurve(expected:ExactAuthoringLeaseV2,command:import("./orderedExactEditV2").OffsetEdit){
+    const id=command.edits[0].output_prefix+":1";
+    const result=await previewTarget(expected,id,id,command,undefined,[]);
+    if(result.kind!=="preview")return result;
+    const retired=await cancelPreview(expected,result.lease);
+    return retired.kind==="unchanged"?{kind:"projection",projection:result.projection} as const:retired;
+  }
   function markPreviewRendered(expected:ExactAuthoringLeaseV2,token:ExactPreviewLeaseV2):boolean {
     if(readyError(expected,true)||!activePreview||activePreview.lease!==token)return false;
     activePreview.rendered=true;
@@ -498,5 +505,5 @@ export function createExactAuthoringV2<T>({ documentId, chordTolerance, client, 
     settle("closed");
     return {kind:"closed",revision};
   }
-  return {open,stageOpen,refresh,prepareSurfaceFeature,execute,extrudeProfile,loftSections,planarSrf,bakeBlueprint,copyBodiesTranslated,checkpoint,queryStep,queryMeasurement,previewEdit,peekCornerConnector,markPreviewRendered,cancelPreview,commitPreview,close,canSave,canOpenAnother,state:()=>({phase,revision})};
+  return {open,stageOpen,refresh,prepareSurfaceFeature,execute,extrudeProfile,loftSections,planarSrf,bakeBlueprint,copyBodiesTranslated,checkpoint,queryStep,queryMeasurement,previewEdit,peekCornerConnector,peekOffsetCurve,markPreviewRendered,cancelPreview,commitPreview,close,canSave,canOpenAnother,state:()=>({phase,revision})};
 }

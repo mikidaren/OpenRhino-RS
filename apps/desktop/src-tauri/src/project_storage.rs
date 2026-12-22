@@ -298,7 +298,9 @@ pub(crate) fn validate_project(bytes: &[u8]) -> Result<()> {
                                     "tomo.session-history/1"
                                     | "tomo.session-history/2"
                                     | "tomo.session-history/3"
-                                    | "tomo.session-history/4",
+                                    | "tomo.session-history/4"
+                                    | "tomo.session-history/5"
+                                    | "tomo.session-history/6",
                                 ) => {
                                     c.num("cursor").is_some()
                                         && [

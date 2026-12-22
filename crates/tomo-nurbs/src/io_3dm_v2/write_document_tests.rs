@@ -474,3 +474,21 @@ fn wave_c_document_authored_native_topgroup_is_preserved_or_refused_atomically()
         }
     }
 }
+
+#[test]
+fn authored_native_document_reopens_root_and_definition_points_as_points() {
+    let (mut g,mut entities)=authored_parts();
+    let pos=Vec3::new(20.25,-42.5,3.125);
+    for e in &mut entities {*e=KernelEntityV2::Point{id:e.id(),point:pos};}
+    for o in &mut g.objects {
+        if let DocumentGeometryV2::DefinitionEntity{entity}=&mut o.geometry {
+            *entity=KernelEntityV2::Point{id:entity.id(),point:pos};
+        }
+    }
+    let model=session(g,entities);
+    for v in [super::super::Native3dmWriteVersion::V7,super::super::Native3dmWriteVersion::V8]{
+        let bytes=super::super::write_native_3dm_document(&model,v).unwrap();
+        let parsed=read_native_3dm(&bytes).unwrap();
+        assert_eq!(parsed.objects.iter().filter(|o|matches!(o.geometry,Native3dmGeometry::Point(p) if p==pos)).count(),2);
+    }
+}

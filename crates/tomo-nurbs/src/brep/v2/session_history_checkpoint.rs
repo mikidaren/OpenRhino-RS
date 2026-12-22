@@ -8,6 +8,8 @@ use super::*;
     const SCHEMA: &str = "tomo.session-history/1";
     const CURVE_SCHEMA: &str = "tomo.session-history/2";
     const ANALYTIC_CURVE_SCHEMA: &str = "tomo.session-history/3";
+    const POINT_SCHEMA: &str = "tomo.session-history/5";
+    const WITNESS_SCHEMA: &str = "tomo.session-history/6";
     const DOCUMENT_SCHEMA: &str = "tomo.session-history/4";
     fn is_false(v: &bool) -> bool { !*v }
     fn present_true<'de,D: Deserializer<'de>>(d:D)->std::result::Result<bool,D::Error> {
@@ -78,6 +80,10 @@ use super::*;
         snapshots: Vec<Named<Snapshot>>,
         edits: Vec<Named<Edit>>,
         current: Vec<usize>,
+        /// Canonical indexed positions; even stripping one of several proof
+        /// payloads must not silently fall through to legacy graph rules.
+        #[serde(default,skip_serializing_if="Vec::is_empty")]
+        witnessed: Vec<usize>,
         allocated: Vec<EntityIdV2>,
         #[serde(deserialize_with = "read_refs")]
         allocated_topology: Vec<TopologyRef>,
@@ -91,6 +97,7 @@ use super::*;
         /// Original wire bytes go through the same strict streaming reader
         /// as ImportBrep; never erase duplicate/missing nested body fields.
         Body { archive: String },
+        Point { id: EntityIdV2, point: [f64;3] },
         Line {
             id: EntityIdV2,
             start: [f64; 3],
@@ -134,6 +141,12 @@ use super::*;
         document_mutation: bool,
         #[serde(default, skip_serializing_if="is_false",deserialize_with="present_true")]
         document_batch: bool,
+        #[serde(default, skip_serializing_if="Option::is_none", deserialize_with="present_witness")]
+        mixed_witness: Option<Named<mixed_witness::MixedWitness>>,
+    }
+
+    fn present_witness<'de, D:Deserializer<'de>>(d:D)->std::result::Result<Option<Named<mixed_witness::MixedWitness>>,D::Error> {
+        Named::deserialize(d).map(Some)
     }
 
     fn present_document<'de, D: Deserializer<'de>>(
@@ -279,6 +292,7 @@ use super::*;
     }
 
     fn snapshot_schema(snapshots: &[Named<Snapshot>]) -> &'static str {
+        if snapshots.iter().any(|s| matches!(s.0, Snapshot::Point { .. })) { return POINT_SCHEMA; }
         let mut ordinary_nurbs = false;
         for s in snapshots {
             match s.0 {
@@ -294,6 +308,7 @@ use super::*;
         fn encode(entity: &KernelEntityV2) -> Result<Self> {
             let xyz = |p: &Vec3| [p.x, p.y, p.z];
             match entity {
+                KernelEntityV2::Point { id, point } => Ok(Self::Point { id: id.clone(), point: xyz(point) }),
                 KernelEntityV2::Body { body } => Ok(Self::Body {
                     archive: serde_json::to_string(body).map_err(BrepV2Error::from)?,
                 }),
@@ -341,6 +356,11 @@ use super::*;
         }
         fn decode(self) -> Result<StoredEntity> {
             let entity = match self {
+                Self::Point { id, point: [x,y,z] } => {
+                    let point = Vec3::new(x,y,z);
+                    checked_point(point)?;
+                    KernelEntityV2::Point { id, point }
+                }
                 Self::Body { archive } => {
                     let body = migrate::decode_v2_json(&archive)?;
                     checked_placement(body.placement)?;
@@ -442,7 +462,14 @@ use super::*;
                 Ok(i)
             };
             let mut edits = Vec::new();
+            let mut witness_work=0;
+            let mut live_count:usize=0;
             for edit in self.undo.iter().chain(self.redo.iter().rev()) {
+                if let Some(w)=&edit.mixed_witness {
+                    w.charge(live_count,self.allocated_document.len(),edit.records.len(),&mut witness_work)?;
+                }
+                live_count+=edit.records.iter().filter(|r|r.before.is_none()).count();
+                live_count=live_count.checked_sub(edit.records.iter().filter(|r|r.after.is_none()).count()).ok_or_else(||invalid("invalid live count"))?;
                 let mut records = Vec::new();
                 for row in &edit.records {
                     records.push(Named(Delta {
@@ -457,6 +484,7 @@ use super::*;
                     document: edit.document.as_deref().map(|doc| Named(doc.graph().clone())),
                     document_mutation: edit.document_mutation,
                     document_batch: edit.document_batch,
+                    mixed_witness: edit.mixed_witness.clone().map(Named),
                 }));
             }
             let current = self
@@ -464,8 +492,9 @@ use super::*;
                 .values()
                 .map(&mut intern)
                 .collect::<Result<_>>()?;
+            let witnessed:Vec<_>=edits.iter().enumerate().filter_map(|(i,Named(e))|e.mixed_witness.as_ref().map(|_|i)).collect();
             serde_json::to_string(&Archive {
-                schema: if edits.iter().any(|Named(edit)| edit.document.is_some()) {
+                schema: if !witnessed.is_empty(){ WITNESS_SCHEMA } else if edits.iter().any(|Named(edit)| edit.document.is_some()) {
                     DOCUMENT_SCHEMA
                 } else {
                     snapshot_schema(&snapshots)
@@ -476,6 +505,7 @@ use super::*;
                 snapshots,
                 edits,
                 current,
+                witnessed,
                 allocated: self.allocated.iter().cloned().collect(),
                 allocated_topology: self.allocated_topology.iter().map(topology_ref).collect(),
                 allocated_document: self.document_mutation_seen.then(|| self.allocated_document.iter().cloned().collect()),
@@ -492,15 +522,18 @@ use super::*;
             let Named(archive): Named<Archive> =
                 serde_json::from_str(src).map_err(BrepV2Error::from)?;
             check(
-                archive.schema == DOCUMENT_SCHEMA
+                archive.schema == DOCUMENT_SCHEMA || archive.schema == WITNESS_SCHEMA
                     || archive.schema == snapshot_schema(&archive.snapshots),
                 "checkpoint schema does not match its snapshot kinds",
             )?;
             check(
-                (archive.schema == DOCUMENT_SCHEMA)
+                (archive.schema == DOCUMENT_SCHEMA || archive.schema == WITNESS_SCHEMA)
                     == archive.edits.iter().any(|Named(e)| e.document.is_some()),
                 "native graph checkpoint schema mismatch",
             )?;
+            let marked:Vec<_>=archive.edits.iter().enumerate().filter_map(|(i,Named(e))|e.mixed_witness.as_ref().map(|_|i)).collect();
+            check(marked==archive.witnessed && (archive.schema==WITNESS_SCHEMA)==!marked.is_empty(),
+                "exact replay witness index/schema mismatch")?;
             let doc_reservations = archive.allocated_document;
             let has_mutations = archive.edits.iter().any(|Named(e)| e.document_mutation);
             check(!has_mutations || doc_reservations.is_some(), "missing live document UUID reservations")?;
@@ -579,6 +612,7 @@ use super::*;
             let mut live_document: Option<Arc<ValidatedDocumentV2>> = None;
             let mut seen_document = BTreeSet::new();
             let mut live_document_mutated = false;
+            let mut replay_units=0usize;
             for (idx, Named(edit)) in archive.edits.into_iter().enumerate() {
                 let doc = edit.document
                     .map(|Named(g)| ValidatedDocumentV2::build(g))
@@ -588,6 +622,21 @@ use super::*;
                 let before_document = live_document.clone();
                 check(!edit.document_mutation || doc.is_some(), "document edit has no graph")?;
                 check(!edit.document_batch || edit.document_mutation && live_document.is_some(), "invalid graph batch marker")?;
+                if let Some(Named(w)) = &edit.mixed_witness {
+                    check(edit.document_mutation && !edit.document_batch && edit.evolution.is_none()
+                        && w.base_revision >= idx as u64 && w.base_revision < archive.revision,
+                        "invalid mixed exact-edit witness context")?;
+                    let prev=before_document.as_ref().ok_or_else(||invalid("mixed witness has no prior graph"))?;
+                    let graph=doc.as_ref().ok_or_else(||invalid("mixed witness has no candidate graph"))?;
+                    // Snapshot slot bounds and current identity are checked before
+                    // invoking any geometry operation on a restored scene.
+                    let decoded=edit.records.iter().map(|Named(r)| {
+                        check(live.get(&r.id).copied()==r.before,"mixed witness source snapshot mismatch")?;
+                        let slot=|n:usize|pool.get(n).cloned().ok_or_else(||invalid("mixed witness bad slot"));
+                        Ok(RecordDelta{id:r.id.clone(),before:r.before.map(slot).transpose()?,after:r.after.map(slot).transpose()?})
+                    }).collect::<Result<Vec<_>>>()?;
+                    mixed_witness::verify(w,&session,prev,graph,&live,&pool,&decoded,&mut replay_units)?;
+                }
                 if let Some(graph) = &doc {
                     let prior_ids = live_document.as_ref().map(|g| session_document::graph_ids(g.graph())).unwrap_or_default();
                     let next_ids = session_document::graph_ids(graph.graph());
@@ -612,7 +661,7 @@ use super::*;
                                 let removed=edit.records.iter().filter(|Named(r)|r.before.is_some()&&r.after.is_none()).map(|Named(r)|r.id.clone()).collect();
                                 let updated=edit.records.iter().filter(|Named(r)|r.before.is_some()&&r.after.is_some()).map(|Named(r)|r.id.clone()).collect();
                                 session_batch::validate_batch_document_transition(previous,graph,&inserted,&removed,&updated)?;
-                            } else {
+                            } else if edit.mixed_witness.is_none() {
                             check(previous.model_ids.difference(&graph.model_ids).cloned().collect::<BTreeSet<_>>()
                                 == edit.records.iter().filter(|Named(r)| r.before.is_some() && r.after.is_none()).map(|Named(r)| r.id.clone()).collect(),
                                 "document mutation removed a binding without geometry delta")?;
@@ -681,7 +730,7 @@ use super::*;
                     if let Some(after) = row.after {
                         if let Some(before) = row.before {
                             check(
-                                pool[before].body().is_some() == pool[after].body().is_some(),
+                                std::mem::discriminant(pool[before].as_ref()) == std::mem::discriminant(pool[after].as_ref()),
                                 "changed entity kind",
                             )?;
                         }
@@ -816,6 +865,7 @@ use super::*;
                     document_before: if edit.document_mutation { before_document } else { None },
                     document_mutation: edit.document_mutation,
                     document_batch: edit.document_batch,
+                    mixed_witness: edit.mixed_witness.map(|Named(w)|w),
                 });
             }
             if doc_reservations.is_none() {

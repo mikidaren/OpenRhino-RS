@@ -358,6 +358,41 @@ pub enum KernelCurveEditV2 {
         mode: KernelExtendModeV2,
         distance: Option<f64>,
     },
+    /// Select the discarded interval from the chart-space cursor; unlike the
+    /// legacy cutter query, replace the source and keep only its survivors.
+    #[serde(rename = "trim_picked")]
+    TrimPicked {
+        curve: EntityIdV2,
+        #[serde(deserialize_with = "read_bounded")]
+        cutters: Vec<EntityIdV2>,
+        #[serde(deserialize_with = "strict_chart")]
+        chart: KernelLocalPlaneV2,
+        pick: [f64; 2],
+        /// Additional clicked intervals of this same original curve, committed
+        /// together; each cursor is compared to the immutable cutter split.
+        #[serde(default, deserialize_with = "read_bounded", skip_serializing_if = "Vec::is_empty")]
+        additional_picks: Vec<[f64; 2]>,
+        output_prefix: EntityIdV2,
+    },
+    /// Positive distance selects a side; null passes through the picked point.
+    #[serde(rename = "offset_picked")]
+    OffsetPicked {
+        curve: EntityIdV2,
+        #[serde(deserialize_with = "strict_chart")]
+        chart: KernelLocalPlaneV2,
+        pick: [f64; 2],
+        distance: Option<f64>,
+        output_prefix: EntityIdV2,
+    },
+    #[serde(rename = "extend_picked")]
+    ExtendPicked {
+        curve: EntityIdV2,
+        #[serde(deserialize_with = "read_bounded")]
+        cutters: Vec<EntityIdV2>,
+        #[serde(deserialize_with = "strict_chart")]
+        chart: KernelLocalPlaneV2,
+        pick: [f64; 2],
+    },
     /// Classify individually closed curve entities as rooms, holes and islands.
     /// Geometry and area certificates must be valid before any output commits.
     #[serde(rename = "room_regions_2d")]
@@ -772,3 +807,6 @@ mod stage;
 #[cfg(test)]
 #[path = "session_curve_edit_tests.rs"]
 mod tests;
+
+#[path = "session_exact_split_curves.rs"]
+pub(super) mod replacement;

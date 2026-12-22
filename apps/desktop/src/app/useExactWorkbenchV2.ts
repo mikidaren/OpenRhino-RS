@@ -1,3 +1,4 @@
+import {orderedWorkbenchV2} from "./orderedWorkbenchV2";
 import {createExactGroupInteractionV2,exactGroupInspectorSummaryV2,exactWholeSelectionEntityIdsV2} from "./exactGroupEditV2";
 import {exactSubGripFrameV2} from "./exactSubGripFrameV2";
 import { startTransition, useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
@@ -46,7 +47,7 @@ type Ports = {
   exactBlockFromView?:Live<((hit:import("./exactBlockToolV2").ExactBlockOccurrencePickV2)=>boolean)|undefined>;
 };
 
-type MarqueeBinding = Pick<ReturnType<typeof bindKernelViewportV2>, "view" | "ownsCurve"> &
+type MarqueeBinding = Partial<Pick<ReturnType<typeof bindKernelViewportV2>,"ownsPoint">> & Pick<ReturnType<typeof bindKernelViewportV2>, "view" | "ownsCurve"> &
   Pick<ReturnType<typeof bindExactSubobjectEditV2>, "owns">;
 
 /** The current projection is compared by identity. A replacement project can
@@ -57,10 +58,11 @@ export function acceptWorkbenchMarqueeV2(binding: MarqueeBinding | undefined,
   hits: ExactPickGroupV2, mode: ExactPickModeV2) {
   if (!binding || !lease || binding.view !== published || published?.documentId !== lease.documentId ||
       published.revision !== lease.revision || published.documentGraph?.status === "unavailable") return false;
-  if (mode !== "replace" && !hits.bodies.length && !hits.curves.length) return false;
+  if (mode !== "replace" && !hits.bodies.length && !hits.curves.length && !hits.points?.length) return false;
   const bodies = hits.bodies.filter(binding.owns), curves = hits.curves.filter(binding.ownsCurve);
-  selection.marquee(binding.view, {bodies, curves}, mode);
-  return bodies.length + curves.length > 0;
+  const points=hits.points?.filter(p=>binding.ownsPoint?.(p));
+  selection.marquee(binding.view, {bodies, curves,...(points?.length?{points}:{})}, mode);
+  return bodies.length + curves.length + (points?.length??0) > 0;
 }
 
 /** This hook owns the exact document, its displayed projection, current proven
@@ -152,6 +154,20 @@ export function useExactWorkbenchV2({documentStore, isTauri, log, rhinoOptionsRe
     report: log,
   }), [documentStore, exactV2, log]);
   const [cornerPreview,setCornerPreview]=useState<ExactCornerPreviewV2>();
+  const [orderedPicking,setOrderedPicking]=useState(false);
+  const ordered=useMemo(()=>orderedWorkbenchV2({
+    setPicking:setOrderedPicking,current:exactV2.current,selection:exactPicks.get,clear:exactPicks.clear,
+    published:documentStore.getKernelReadProjectionV2,binding:()=>surfaceLive.current.bodyBindingV2,
+    session:()=>surfaceLive.current.readPointSession(),setSession:s=>surfaceLive.current.setPointSession(s),
+    blocked:id=>lockedMeshIdsRef.current.includes(id)||hiddenMeshIdsRef.current.includes(id)||deletedMeshIdsRef.current.includes(id),
+    execute:(lease,command)=>exactV2.active()?.controller.execute(lease,command)??Promise.resolve({kind:"rejected",code:"ownerUnavailable"}),
+    async peek(lease,command){
+      const owner=exactV2.active(),receipt=await owner?.controller.peekOffsetCurve(lease,command);
+      const cache=receipt?.kind==="projection"&&owner===exactV2.active()?receipt.projection.curveCaches?.find(c=>c.entityId===command.edits[0].output_prefix+":1"):undefined;
+      return cache?{lease,cache}:undefined;
+    },
+    paint:setCornerPreview,mint:()=>uid("exact"),report:log,
+  }),[documentStore,exactV2,exactPicks,log,lockedMeshIdsRef,hiddenMeshIdsRef,deletedMeshIdsRef]);
   const cornerTool=useMemo(()=>createExactCornerToolV2({
     current:exactV2.current,
     resolve(pick){
@@ -174,16 +190,17 @@ export function useExactWorkbenchV2({documentStore, isTauri, log, rhinoOptionsRe
     },
     paint:setCornerPreview,report:log,
   }),[exactV2,documentStore,log,lockedMeshIdsRef,hiddenMeshIdsRef,deletedMeshIdsRef]);
-  useEffect(()=>subscribeViewportInteractionTransition(()=>{cornerTool.cancel(false);}),[cornerTool]);
+  useEffect(()=>subscribeViewportInteractionTransition(()=>{cornerTool.cancel(false);ordered.cancel(false);}),[cornerTool,ordered]);
   const curveTools=useMemo(()=>({
-    start(name:string,raw:string,units:MeasurementUnit,frame:KernelDisplayPlacementV2){
-      cornerTool.cancel(false);exactCurveEdit.cancel(false);
-      return cornerTool.start(name,raw,units,frame)||exactCurveEdit.start(name,raw,units,frame);
+    start(name:string,raw:string,units:MeasurementUnit,frame:KernelDisplayPlacementV2,authorized?:()=>boolean){
+      ordered.cancel(false);cornerTool.cancel(false);exactCurveEdit.cancel(false);
+      return ordered.start(name,raw,units,frame,authorized)||cornerTool.start(name,raw,units,frame)||exactCurveEdit.start(name,raw,units,frame);
     },
-    cancel(announce?:boolean){const a=cornerTool.cancel(announce);return exactCurveEdit.cancel(announce)||a;},
-    finish:async()=>cornerTool.finish()||await exactCurveEdit.finish(),
-    text:cornerTool.text,active:cornerTool.active,
-  }),[cornerTool,exactCurveEdit]);
+    cancel(announce?:boolean){const a=cornerTool.cancel(announce),b=ordered.cancel(announce);return exactCurveEdit.cancel(announce)||a||b;},
+    finish:async()=>ordered.active()?ordered.finish():cornerTool.finish()||await exactCurveEdit.finish(),
+    retireOrdered:()=>ordered.cancel(false),
+    text:(raw:string)=>ordered.text(raw)||cornerTool.text(raw),active:()=>ordered.active()||cornerTool.active(),
+  }),[cornerTool,exactCurveEdit,ordered]);
   const viewV2=useMemo(()=>{
     if (!bodyBindingV2 || !subBindingV2) return;
     const clearLegacy = () => {
@@ -192,10 +209,10 @@ export function useExactWorkbenchV2({documentStore, isTauri, log, rhinoOptionsRe
       blueprintFocusRef.current = false;
     };
     const grouped=(hits:ExactPickGroupV2|undefined)=>{
-      if(!hits||hits.bodies.length+hits.curves.length<2)return false;
+      if(!hits||hits.bodies.length+hits.curves.length+(hits.points?.length??0)<2)return false;
       return acceptWorkbenchMarqueeV2({...bodyBindingV2,...subBindingV2},exactV2.current(),documentStore.getKernelReadProjectionV2(),exactPicks,hits,"replace");
     };
-    return {...bodyBindingV2,...subBindingV2,
+    return {...bodyBindingV2,...subBindingV2,orderedPicking,
       groupEdit:{current:exactGroup.current,doubleClick(view:typeof bodyBindingV2.view){
         if(view!==documentStore.getKernelReadProjectionV2())return false;
         const result=exactGroup.doubleClick(view,exactWholeSelectionEntityIdsV2(exactPicks.get(),view));
@@ -212,6 +229,7 @@ export function useExactWorkbenchV2({documentStore, isTauri, log, rhinoOptionsRe
       curve:{readLease:exactV2.current,hovering:cornerTool.hovering,hover:cornerTool.hover,preview:cornerPreview,
         picked:(pick:ExactCurvePickV2,point?:import("../viewport/kernelReadDisplay").ExactCurveHitV2["point"],groupHits?:ExactPickGroupV2)=>{
           if(featurePicker.miss())return;clearLegacy();exactPicks.curve(bodyBindingV2.view,pick);
+          if(groupHits&&ordered.marquee(groupHits,"add")||ordered.pickCurve(pick,point))return;
           if(cornerTool.active()){
             if(point)void cornerTool.pick({pick,point});
             return;
@@ -229,8 +247,9 @@ export function useExactWorkbenchV2({documentStore, isTauri, log, rhinoOptionsRe
         exactSurface.cancel(false);curveTools.cancel(false);clearLegacy();
         exactPicks.components(bodyBindingV2.view,hits);
       },
-      blocked:()=>{if(featurePicker.miss())return;clearExactSelectionV2();exactSurface.cancel(false);curveTools.cancel(false);solidCancelRef.current?.();},
+      blocked:()=>{if(ordered.active()||featurePicker.miss())return;clearExactSelectionV2();exactSurface.cancel(false);curveTools.cancel(false);solidCancelRef.current?.();},
       picked:(pick:KernelDisplayPickV2,intent:"body"|"subObject",extend=false,groupHits?:ExactPickGroupV2)=>{
+        if(ordered.active()){if(intent==="body"){exactPicks.body(bodyBindingV2.view,{pick,intent});if(groupHits)ordered.marquee(groupHits,"add");else ordered.pickBody(pick);}return;}
         const prior=exactPicks.get().body;
         exactSurface.cancel(false);curveTools.cancel(false);clearLegacy();
         exactPicks.body(bodyBindingV2.view,{pick,intent,previous:extend&&prior?.intent===intent?prior.pick:undefined});
@@ -239,11 +258,12 @@ export function useExactWorkbenchV2({documentStore, isTauri, log, rhinoOptionsRe
         startTransition(()=>log("info",intent==="body"?"Exact body selected.":pick.kind==="face"?"Exact face selected.":"Exact edge selected."));
       },
     };
-  },[bodyBindingV2,subBindingV2,featurePicker,exactV2,exactSurface,exactCurveEdit,curveTools,cornerTool,cornerPreview,exactPicks,exactGroup,exactBlockFromView,clearExactSelectionV2,clearLegacySelection,blueprintFocusRef,log]);
+  },[bodyBindingV2,subBindingV2,featurePicker,exactV2,exactSurface,exactCurveEdit,ordered,orderedPicking,curveTools,cornerTool,cornerPreview,exactPicks,exactGroup,exactBlockFromView,clearExactSelectionV2,clearLegacySelection,blueprintFocusRef,log]);
   const onExactMarquee = useCallback((hits:ExactPickGroupV2, mode:ExactPickModeV2) => {
+    if (ordered.marquee(hits,mode))return;
     if (acceptWorkbenchMarqueeV2(viewV2, exactV2.current(), documentStore.getKernelReadProjectionV2(), exactPicks, hits, mode))
       blueprintFocusRef.current = false;
-  }, [viewV2, exactPicks, exactV2, documentStore, blueprintFocusRef]);
+  }, [viewV2, ordered,exactPicks, exactV2, documentStore, blueprintFocusRef]);
   const onBeginExactGumballV2=useCallback<ExactGumballCommitV2>(snapshot=>{
     const owner=exactV2.active(),lease=exactV2.current(),view=viewV2?.view;
     const selection=resolveExactBatchSelectionV2(snapshot,viewV2);
@@ -252,7 +272,7 @@ export function useExactWorkbenchV2({documentStore, isTauri, log, rhinoOptionsRe
       deletedMeshIdsRef.current.includes(id);
     return beginExactGumballV2(selection,view,()=>exactPicks.get()===snapshot&&
       view===documentStore.getKernelReadProjectionV2()&&exactV2.active()===owner&&
-      owner.controller.canSave()&&!selection.bodies.some(row=>blocked(row.bodyId)),
+      owner.controller.canSave()&&!!resolveExactBatchSelectionV2(snapshot,viewV2)&&!selection.bodies.some(row=>blocked(row.bodyId)),
       command=>{void owner.controller.execute(lease,command).then(result=>{
         if(result.kind==="published"||result.kind==="unchanged"){
           if(exactPicks.get()===snapshot)clearExactSelectionV2();

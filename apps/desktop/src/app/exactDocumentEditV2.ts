@@ -63,7 +63,7 @@ export function planExactDocumentEditV2(view:KernelReadProjectionV2,selected:rea
       graph={...graph,layers:[...graph.layers,...additional]};
       setup.push({kind:"layer",edit:additional.map(layer=>({kind:"create",layer}))});
     }
-    const available=new Set([...view.caches.map(c=>c.bodyId),...(view.curveCaches??[]).map(c=>c.entityId)]);
+    const available=new Set([...view.caches.map(c=>c.bodyId),...(view.curveCaches??[]).map(c=>c.entityId),...(view.pointCaches??[]).map(c=>c.entityId)]);
     const rowsByEntity=new Map(graph.objects.filter(x=>x.owner.kind==="model").map(x=>[x.entityId,x]));
     const roots=new Set(graph.instances.filter(x=>x.owner.kind==="model").map(x=>x.id));
     const added:ExactDocumentGraphV2["objects"][number][]=[];

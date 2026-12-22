@@ -9,6 +9,10 @@ use crate::brep::v2::{ParameterRange, RigidPlacement};
 use std::f64::consts::TAU;
 use tomo_geom::Plane;
 
+// ON_Point, OpenNURBS class C3101A1D-F157-11d3-BFE7-0010830122F0.
+const POINT_UUID: [u8; 16] = [
+    0x1d,0x1a,0x10,0xc3,0x57,0xf1,0xd3,0x11,0xbf,0xe7,0,0x10,0x83,1,0x22,0xf0,
+];
 const LINE_UUID: [u8; 16] = [
     0xdb, 0xd4, 0xd7, 0x4e, 0x47, 0xe9, 0xd3, 0x11, 0xbf, 0xe5, 0, 0x10, 0x83, 1, 0x22, 0xf0,
 ];
@@ -376,6 +380,18 @@ pub(super) fn decode_analytic_curve(
     kind: u64,
     unit: u32,
 ) -> R<Option<Native3dmGeometry>> {
+    if id == POINT_UUID {
+        if kind != 1 { return Err(bad("point class and object type disagree")); }
+        d.check(&[d.data])?;
+        let mut p = Read(d.data);
+        if p.byte()? != 0x10 { return Err(unsupported("native point version")); }
+        let pos = Vec3::new(p.f64()?,p.f64()?,p.f64()?) * Units::new(unit)?.scale;
+        p.done()?;
+        if ![pos.x,pos.y,pos.z].into_iter().all(f64::is_finite) {
+            return Err(bad("nonfinite native point"));
+        }
+        return Ok(Some(Native3dmGeometry::Point(pos)));
+    }
     if !matches!(id, LINE_UUID | ARC_UUID) {
         return Ok(None);
     }
@@ -469,6 +485,10 @@ pub(super) fn encode_geometry(
 ) -> R<EncodedGeometry> {
     let scale = Units::new(unit_system)?;
     let (object_type, class_record) = match geometry {
+        Native3dmGeometry::Point(pos) => (1, encode_class(POINT_UUID, GEOMETRY_RECORD_LIMIT, |w| {
+            w.raw(&[0x10])?;
+            point(w,scale.point(*pos)?)
+        })?),
         Native3dmGeometry::Curve(c) => (4, curve_class(c, scale)?),
         Native3dmGeometry::Surface(Surface3D::NurbsSurface { surface }) => (
             8,

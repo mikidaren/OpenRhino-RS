@@ -194,7 +194,7 @@ export function syncSceneLights(ctx: ViewportSceneSyncContext): (() => void) | v
 
 export function syncOsnapCandidates(ctx: ViewportSceneSyncContext): (() => void) | void {
   const { snapCandidatesRef, snapSegmentsRef, packedMixedHeld, packedMixedSource, packedProofHeld, packedProofLegacy, packedProofRead, packedProofScope, packedProofSupports, setPackedProofStatus, result, extraMeshes, extraCurves, hiddenMeshIds, hiddenCurveIds } = ctx;
-  const exact=ctx.exactViewV2, hasExact=!!exact&&exact.documentGraph?.status!=="unavailable"&&!!(exact.caches.length||exact.curveCaches?.length);
+  const exact=ctx.exactViewV2, hasExact=!!exact&&exact.documentGraph?.status!=="unavailable"&&!!(exact.caches.length||exact.pointCaches?.length||exact.curveCaches?.length);
   const lease=packedProofRead.current?.()??null;
   const sameLegacy=(active:PackedSnapLease)=>{
     const old=packedProofLegacy.current;
@@ -488,7 +488,16 @@ export function syncInteractivePreview(ctx: ViewportSceneSyncContext): void {
     group.add(line);
   });
 
-  (interactivePreview.meshes ?? []).forEach((mesh: any, mi: number) => {
+  const markers=[...(interactivePreview.markers??[])];
+  (interactivePreview.meshes ?? []).forEach((source: any, mi: number) => {
+    // An exact transform ghost carries unindexed point markers at its tail.
+    // Never feed unconnected points to a non-indexed triangle renderer.
+    const n=source.previewPointCount;
+    let mesh=source;
+    if(Number.isSafeInteger(n)&&n>0&&n<=source.positions.length){
+      markers.push(...source.positions.slice(-n));
+      mesh={...source,positions:source.positions.slice(0,-n),normals:source.normals.slice(0,-n)};
+    }
     if (!mesh.positions?.length && !mesh.edges?.length) return;
     const geo = new THREE.BufferGeometry();
     const pos = new Float32Array(mesh.positions.length * 3);
@@ -594,7 +603,6 @@ export function syncInteractivePreview(ctx: ViewportSceneSyncContext): void {
     group.add(line);
   });
 
-  const markers = interactivePreview.markers ?? [];
   if (markers.length > 0) {
     const pts = markers.map((m: any) => new THREE.Vector3(m[0], m[1], m[2]));
     const geo = new THREE.BufferGeometry().setFromPoints(pts);

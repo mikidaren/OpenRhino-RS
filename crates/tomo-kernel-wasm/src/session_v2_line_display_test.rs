@@ -194,3 +194,39 @@ fn native_graph_history_four_restores_the_atomic_redo() {
     assert_eq!(execute(&mut registry,"graph-cold",2,json!({"type":"redo"}))["revision"],3);
     assert_eq!(read(&mut registry,"graph-cold",3),expected);
 }
+
+#[test]
+fn native_point_batch_wire_returns_world_points_and_reopens_exact_undo() {
+    let mut reg=KernelDocumentRegistryV2::default();
+    open(&mut reg,"points");
+    let p=json!({"x":40_000_000.125,"y":-1.25,"z":3.5});
+    let q=json!({"x":2.,"y":3.5,"z":-4.});
+    assert_eq!(execute(&mut reg,"points",0,json!({"type":"point_batch","points":[{"id":"p","point":p},{"id":"q","point":q}]}))["revision"],1);
+    let expected=json!([{"entityId":"p","display":{"kind":"point","status":"ready","point":p}},
+        {"entityId":"q","display":{"kind":"point","status":"ready","point":q}}]);
+    assert_eq!(read(&mut reg,"points",1),expected);
+    let file=rpc(&mut reg,json!({"protocolVersion":2,"documentId":"points","op":"export_exact","expectedRevision":1,"export":{"format":"dxf","geometry":"model","ids":["q"]}}));
+    use base64::Engine;
+    let bytes=base64::engine::general_purpose::STANDARD.decode(file["result"]["bytesBase64"].as_str().unwrap()).unwrap();
+    let drawing=tomo_cad::parse_dxf_str(std::str::from_utf8(&bytes).unwrap()).unwrap();
+    assert!(matches!(drawing.entities.as_slice(),[tomo_cad::CadEntity::Point{position,..}] if *position==[2.,3.5,-4.]));
+    for version in [7,8] {
+        let rhino=rpc(&mut reg,json!({"protocolVersion":2,"documentId":"points","op":"export_exact","expectedRevision":1,"export":{"format":"3dm","version":version}}));
+        assert_eq!(rhino["ok"],true,"{rhino}");
+        let bytes=base64::engine::general_purpose::STANDARD.decode(rhino["result"]["bytesBase64"].as_str().unwrap()).unwrap();
+        let f=tomo_nurbs::io_3dm_v2::read_native_3dm(&bytes).unwrap();
+        assert_eq!(f.objects.len(),2);
+        assert!(f.objects.iter().any(|o|o.attributes.name=="q" && matches!(o.geometry,tomo_nurbs::io_3dm_v2::Native3dmGeometry::Point(v) if [v.x,v.y,v.z]==[2.,3.5,-4.])));
+    }
+    for ids in [json!([]),json!(["q","q"]),json!(["missing"])] {
+        let reject=rpc(&mut reg,json!({"protocolVersion":2,"documentId":"points","op":"export_exact","expectedRevision":1,"export":{"format":"dxf","geometry":"model","ids":ids}}));
+        assert_eq!(reject["ok"],false);
+    }
+    let saved=rpc(&mut reg,json!({"protocolVersion":2,"documentId":"points","op":"checkpoint","expectedRevision":1}));
+    let archive=saved["result"]["archive"].as_str().unwrap();
+    let cold=rpc(&mut reg,json!({"protocolVersion":2,"documentId":"cold","op":"stage_open","archive":archive}));
+    assert_eq!(cold["ok"],true,"{cold}");
+    assert_eq!(read(&mut reg,"cold",1),expected);
+    assert_eq!(execute(&mut reg,"cold",1,json!({"type":"undo"}))["ok"],true);
+    assert_eq!(read(&mut reg,"cold",2),json!([]));
+}

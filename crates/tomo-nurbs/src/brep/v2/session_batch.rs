@@ -156,6 +156,9 @@ fn normalized(op: BatchTransformV2) -> Result<BatchTransformV2> {
 }
 fn transformed(record: &KernelEntityV2, op: &BatchTransformV2) -> Result<KernelEntityV2> {
     match record {
+        KernelEntityV2::Point { id, point } => Ok(KernelEntityV2::Point {
+            id: id.clone(), point: session_batch_curve::transform_batch_point(*point, op)?,
+        }),
         KernelEntityV2::Body { body } => {
             let b = session_batch_body::transform_batch_body(body, op)?;
             checked_placement(b.placement)?;
@@ -181,6 +184,7 @@ fn copied(
     op: Option<&BatchTransformV2>,
 ) -> Result<KernelEntityV2> {
     let e = match record {
+        KernelEntityV2::Point { point, .. } => KernelEntityV2::Point { id, point: *point },
         KernelEntityV2::Body { body } => KernelEntityV2::Body {
             body: transform::copy_body(body, BodyId(id.0), GEOMETRY_TOLERANCE)?.body,
         },
@@ -271,6 +275,7 @@ impl KernelSessionV2 {
             },
             document_mutation: document_batch,
             document_batch,
+            mixed_witness: None,
             document: doc,
         }))
     }

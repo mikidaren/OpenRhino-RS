@@ -1,0 +1,286 @@
+//! Resolve a pointer choice in the supplied construction plane. Cursor math
+//! chooses an interval, endpoint or side only: no sampled coordinate is ever
+//! used as a Trim/Extend intersection or as a fitted output control point.
+use super::*;
+#[path = "session_curve_pick_graph.rs"]
+mod graph;
+
+type P = [f64; 2];
+
+fn finite(p: P) -> Result<()> {
+    if p.into_iter().all(f64::is_finite) {
+        Ok(())
+    } else {
+        Err(invalid("nonfinite chart pick"))
+    }
+}
+fn delta(b: P, a: P) -> P {
+    [b[0] - a[0], b[1] - a[1]]
+}
+fn length(v: P) -> f64 {
+    v[0].hypot(v[1])
+}
+fn projected(start: P, end: P, pick: P) -> Result<(f64, f64, f64)> {
+    let v = delta(end, start);
+    let len = length(v);
+    let u = [v[0] / len, v[1] / len];
+    let q = delta(pick, start);
+    let along = q[0] * u[0] + q[1] * u[1];
+    let side = u[0] * q[1] - u[1] * q[0];
+    let t = along / len;
+    let dist = length([along - along.clamp(0., len), side]);
+    if !len.is_finite() || len <= 0. || !t.is_finite() || !side.is_finite() || !dist.is_finite() {
+        return Err(invalid("cannot resolve finite source projection"));
+    }
+    Ok((t, side, dist))
+}
+fn angle(center: P, pick: P) -> Result<f64> {
+    let d = delta(pick, center);
+    if d == [0., 0.] || !d.iter().all(|v| v.is_finite()) {
+        return Err(invalid("circular pick has no unique direction"));
+    }
+    Ok(d[1].atan2(d[0]).rem_euclid(TAU))
+}
+fn pick_parameter(c: Curve2D, pick: P) -> Result<f64> {
+    match c {
+        Curve2D::Line { start, end } => Ok(projected(start, end, pick)?.0),
+        Curve2D::Arc { center, .. } | Curve2D::Circle { center, .. } => angle(center, pick),
+    }
+}
+fn signed_side(curves: &[Curve2D], pick: P) -> Result<f64> {
+    let mut best: Option<(f64, f64)> = None;
+    let mut ambiguous = false;
+    for &c in curves {
+        let (dist, side) = match c {
+            Curve2D::Line { start, end } => {
+                let (_, s, d) = projected(start, end, pick)?;
+                (d, s)
+            }
+            Curve2D::Arc {
+                center,
+                radius,
+                sense,
+                ..
+            }
+            | Curve2D::Circle {
+                center,
+                radius,
+                sense,
+            } => {
+                let radial = radius - length(delta(pick, center));
+                (
+                    radial.abs(),
+                    if sense == CurveSense2D::Forward {
+                        radial
+                    } else {
+                        -radial
+                    },
+                )
+            }
+        };
+        if !dist.is_finite() || !side.is_finite() {
+            return Err(invalid("nonfinite offset side"));
+        }
+        match best {
+            Some((d, s)) if dist == d => {
+                ambiguous |= s.signum() != side.signum() || side == 0.;
+            }
+            Some((d, _)) if dist > d => (),
+            _ => {
+                best = Some((dist, side));
+                ambiguous = false;
+            }
+        }
+    }
+    match best {
+        Some((_, s)) if !ambiguous && s != 0. => Ok(s.signum()),
+        _ => Err(invalid(
+            "side pick lies on source or has conflicting nearest sides",
+        )),
+    }
+}
+impl Staged<'_> {
+    fn primitive_pick_source(&self, id: &EntityIdV2, chart: &Chart) -> Result<Curve2D> {
+        match chart.planar(self.source(id)?)? {
+            ExactCurve2D::Primitive(p) => Ok(p),
+            _ => Err(unsupported(
+                "pick editing requires a certified line, arc or circle",
+            )),
+        }
+    }
+    pub(super) fn trim_picked(
+        &mut self,
+        id: EntityIdV2,
+        cutters: Vec<EntityIdV2>,
+        chart: Chart,
+        pick: P,
+        additional_picks: Vec<P>,
+        prefix: EntityIdV2,
+    ) -> Result<()> {
+        finite(pick)?;
+        if cutters.contains(&id) {
+            return Err(invalid("target cannot be a cutter"));
+        }
+        valid_id(&prefix.0, "trim output prefix")?;
+        let linked = self.pick_row(&id)?.is_some();
+        for cutter in &cutters {
+            self.pick_row(cutter)?;
+        }
+        let c = self.primitive_pick_source(&id, &chart)?;
+        let source: ExactCurve2D = c.into();
+        let knives = self.chain(&cutters, &chart)?;
+        if additional_picks.len() >= LIMIT {
+            return Err(invalid("expected at most 256 trim picks"));
+        }
+        let split = split_by_cutters_2d(&source, &knives)?;
+        let mut discarded = BTreeSet::new();
+        for p in std::iter::once(pick).chain(additional_picks) {
+            finite(p)?;
+            let t = pick_parameter(c, p)?;
+            // Reject cursor choices numerically indistinguishable from a
+            // split node; no cursor coordinate alters the analytic result.
+            let mut selected = None;
+            for (i, part) in split.iter().enumerate() {
+                let q = if matches!(c, Curve2D::Circle { .. }) && part.to > TAU && t < part.from {
+                    t + TAU
+                } else {
+                    t
+                };
+                let guard =
+                    8. * f64::EPSILON * q.abs().max(part.from.abs()).max(part.to.abs()).max(1.);
+                if (q - part.from).abs() <= guard || (q - part.to).abs() <= guard {
+                    return Err(invalid("ambiguous pick at split node"));
+                }
+                if part.from < q && q < part.to && selected.replace(i).is_some() {
+                    return Err(invalid("ambiguous overlapping trim intervals"));
+                }
+            }
+            discarded.insert(selected.ok_or_else(|| invalid("pick outside the trimmed source"))?);
+        }
+        let mut outputs = split
+            .into_iter()
+            .enumerate()
+            .filter(|(i, _)| !discarded.contains(i))
+            .flat_map(|(_, part)| part.curves);
+        if linked {
+            let src = self.retire_linked_pick(&id)?;
+            for (i, part) in outputs.enumerate() {
+                let out = EntityIdV2(format!("{}:{}", prefix.0, i + 1));
+                self.create(out.clone(), chart.spatial(part.into())?)?;
+                self.add_linked_pick(&src, out, true)?;
+            }
+            return Ok(());
+        }
+        let Some(first) = outputs.next() else {
+            self.claim(&id)?;
+            let before = self
+                .session
+                .entities
+                .get(&id)
+                .cloned()
+                .ok_or_else(|| KernelSessionErrorV2::MissingEntity(id.clone()))?;
+            self.records.push(RecordDelta {
+                id,
+                before: Some(before),
+                after: None,
+            });
+            return Ok(());
+        };
+        self.replace(id.clone(), chart.spatial(first.into())?)?;
+        for (i, part) in outputs.enumerate() {
+            self.create(
+                EntityIdV2(format!("{}:{}", prefix.0, i + 1)),
+                chart.spatial(part.into())?,
+            )?;
+        }
+        Ok(())
+    }
+    pub(super) fn offset_picked(
+        &mut self,
+        id: EntityIdV2,
+        chart: Chart,
+        pick: P,
+        distance: Option<f64>,
+        prefix: EntityIdV2,
+    ) -> Result<()> {
+        finite(pick)?;
+        valid_id(&prefix.0, "offset output prefix")?;
+        let linked = self.pick_row(&id)?.cloned();
+        let closed = match self.source(&id)? {
+            Curve3D::Circle { .. } => true,
+            Curve3D::NurbsCurve { curve } => curve.closed,
+            _ => false,
+        };
+        let cs = self.offset_primitives(std::slice::from_ref(&id), &chart, closed)?;
+        let side = signed_side(&cs, pick)?;
+        let out = match distance {
+            Some(d) if d.is_finite() && d > 0. => {
+                offset_chain_2d(&cs, closed, side * d, OffsetCorner2D::Sharp)?
+            }
+            None => offset_chain_through_point_2d(&cs, closed, pick, OffsetCorner2D::Sharp)?,
+            _ => return Err(invalid("expected positive offset distance or ThroughPoint")),
+        };
+        let spatial = match out.as_slice() {
+            [only] => chart.spatial((*only).into())?,
+            _ => chart.line_chain(out.into_iter().map(Into::into).collect(), closed)?,
+        };
+        let out = EntityIdV2(format!("{}:1", prefix.0));
+        self.create(out.clone(), spatial)?;
+        if let Some(src) = linked {
+            self.add_linked_pick(&src, out, false)?;
+        }
+        Ok(())
+    }
+    pub(super) fn extend_picked(
+        &mut self,
+        id: EntityIdV2,
+        cutters: Vec<EntityIdV2>,
+        chart: Chart,
+        pick: P,
+    ) -> Result<()> {
+        finite(pick)?;
+        if cutters.contains(&id) {
+            return Err(invalid("target cannot be a boundary"));
+        }
+        self.pick_row(&id)?;
+        for boundary in &cutters {
+            self.pick_row(boundary)?;
+        }
+        let c = self.primitive_pick_source(&id, &chart)?;
+        let (start, end) = match c {
+            Curve2D::Line { start, end } => (start, end),
+            Curve2D::Arc {
+                center,
+                radius,
+                min,
+                max,
+                sense,
+            } => {
+                let at = |a: f64| [center[0] + radius * a.cos(), center[1] + radius * a.sin()];
+                let (a, b) = (at(min), at(max));
+                if sense == CurveSense2D::Forward {
+                    (a, b)
+                } else {
+                    (b, a)
+                }
+            }
+            _ => return Err(unsupported("a closed curve has no end to extend")),
+        };
+        let (a, b) = (length(delta(pick, start)), length(delta(pick, end)));
+        if !a.is_finite() || !b.is_finite() || (a - b).abs() <= 8. * f64::EPSILON * a.max(b) {
+            return Err(invalid("ambiguous endpoint: pick closer to one end"));
+        }
+        let end = if a < b {
+            ExtendEnd2D::Start
+        } else {
+            ExtendEnd2D::End
+        };
+        let out = extend_to_cutters_2d(
+            &c.into(),
+            end,
+            ExtendMode2D::Smooth,
+            &self.chain(&cutters, &chart)?,
+        )?;
+        self.replace(id, chart.spatial(out.into())?)
+    }
+}

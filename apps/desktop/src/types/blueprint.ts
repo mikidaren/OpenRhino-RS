@@ -43,6 +43,8 @@ export interface HeatmapMetadata {
 }
 
 export interface TriMeshData {
+  /** Transient exact gesture only: trailing display vertices drawn as point markers, never faces. */
+  previewPointCount?: number;
   bakeSource?: import("../core/blueprint/bakeOwnership").BakeSource;
   id: string;
   name: string;

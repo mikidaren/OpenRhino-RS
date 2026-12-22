@@ -166,7 +166,62 @@ pub fn export_scene_to_dxf(
     layers: &[CadSceneLayer],
     opts: &CadExportOptions,
 ) -> String {
+    export_scene(curves, meshes, texts, layers, opts, &[], &[])
+}
+
+/// Export exact model-space POINT and LINE records in metres, never sampled vertices or annotations.
+pub fn export_exact_points_and_lines_to_dxf(
+    points: &[(String, [f64; 3])],
+    lines: &[(String, [[f64; 3]; 2])],
+    layers: &[CadSceneLayer],
+) -> Result<String, crate::model::CadError> {
+    use crate::model::CadError::InvalidDxf;
+    if !(1..=4096).contains(&(points.len() + lines.len())) {
+        return Err(InvalidDxf("expected 1..4096 exact points and lines".into()));
+    }
+    let valid = |s: &str| {
+        !s.is_empty()
+            && s.len() <= 255
+            && !s
+                .chars()
+                .any(|c| c.is_control() || r#"<>/\":;?*|=,"#.contains(c))
+    };
+    let names: BTreeSet<_> = layers.iter().map(|l| l.name.as_str()).collect();
+    if names.len() != layers.len()
+        || !names.iter().all(|n| valid(n))
+        || points.iter().any(|(l, p)| {
+            !p.iter().all(|n| n.is_finite()) || !(l == "0" || names.contains(l.as_str()))
+        })
+    {
+        return Err(InvalidDxf("invalid point coordinates or layer".into()));
+    }
+    let canonical_names: BTreeSet<_> = names.iter().map(|name| name.to_lowercase()).collect();
+    if canonical_names.len() != names.len()
+        || lines.iter().any(|(l, p)| {
+            p[0] == p[1]
+                || !p.iter().flatten().all(|v| v.is_finite())
+                || !(l == "0" || names.contains(l.as_str()))
+        })
+    {
+        return Err(InvalidDxf("invalid exact line or ambiguous layer".into()));
+    }
+    let opts = CadExportOptions {
+        acad_version: "AC1021".into(),
+        ..Default::default()
+    };
+    Ok(export_scene(&[], &[], &[], layers, &opts, points, lines))
+}
+fn export_scene(
+    curves: &[CadSceneCurve],
+    meshes: &[CadSceneMesh],
+    texts: &[CadSceneText],
+    layers: &[CadSceneLayer],
+    opts: &CadExportOptions,
+    points: &[(String, [f64; 3])],
+    lines: &[(String, [[f64; 3]; 2])],
+) -> String {
     let mut w = DxfWriter::new();
+    let exact_model = !(points.is_empty() && lines.is_empty());
     let version = opts
         .acad_version
         .strip_prefix("AC")
@@ -189,6 +244,11 @@ pub fn export_scene_to_dxf(
     // LTYPE table: only the CONTINUOUS linetype is required.
     w.pair(0, "TABLE");
     w.pair(2, "LTYPE");
+    if exact_model {
+        w.pair(5, "10"); // Each R2007 symbol table owns a distinct persistent handle.
+        w.pair(330, "0");
+        w.pair(100, "AcDbSymbolTable");
+    }
     w.pair(70, 1);
     w.pair(0, "LTYPE");
     w.pair(2, "CONTINUOUS");
@@ -203,6 +263,11 @@ pub fn export_scene_to_dxf(
     let layer_names = collect_layer_names(layers, curves, meshes, texts);
     w.pair(0, "TABLE");
     w.pair(2, "LAYER");
+    if exact_model {
+        w.pair(5, "20"); // Each R2007 symbol table owns a distinct persistent handle.
+        w.pair(330, "0");
+        w.pair(100, "AcDbSymbolTable");
+    }
     w.pair(70, layer_names.len() as i32);
     for name in &layer_names {
         let info = layer_info(name, layers, curves, meshes, texts);
@@ -280,6 +345,29 @@ pub fn export_scene_to_dxf(
                 w.pair(0, "SEQEND");
                 w.pair(8, &curve.layer);
             }
+        }
+    }
+
+    // Exact WCS doubles are already in metres: do not add an origin or even
+    // an identity display transform (which would erase negative zero).
+    for (layer, [a, b]) in lines {
+        w.pair(0, "LINE");
+        w.pair(100, "AcDbEntity");
+        w.pair(8, layer);
+        w.pair(100, "AcDbLine");
+        for (codes, p) in [([10, 20, 30], a), ([11, 21, 31], b)] {
+            for (code, v) in codes.into_iter().zip(p) {
+                w.pair(code, v);
+            }
+        }
+    }
+    for (layer, p) in points {
+        w.pair(0, "POINT");
+        w.pair(100, "AcDbEntity");
+        w.pair(8, layer);
+        w.pair(100, "AcDbPoint");
+        for (code, v) in [10, 20, 30].into_iter().zip(p) {
+            w.pair(code, v);
         }
     }
 
@@ -401,3 +489,35 @@ pub fn try_export_scene_to_dxf(
 
 mod exchange;
 pub use exchange::{export_drawing_to_dxf, DxfAuthoredCurve, DxfExchangeDrawing};
+
+#[cfg(test)]
+mod exact_point_tests {
+    use super::*;
+    use crate::model::CadEntity;
+    #[test]
+    fn roundtrips_world_points_and_lines_at_survey_scale_on_unicode_layer() {
+        let q = [40_000_000.125, -123.25, 37.5];
+        let l = "测量高程".to_owned();
+        let p = (l.clone(), q);
+        let line = (l.clone(), [[0., 0., 0.], q]);
+        let layer = CadSceneLayer {
+            name: l.clone(),
+            color: [0, 255, 0],
+            visible: true,
+            locked: true,
+            frozen: false,
+        };
+        let text = export_exact_points_and_lines_to_dxf(&[p], &[line], &[layer]).unwrap();
+        let d = crate::parse_dxf_str(&text).unwrap();
+        assert!(
+            matches!(d.entities.as_slice(),[CadEntity::Line{start,end,..}, CadEntity::Point{layer,position,..}] if *start==[0.;3] && *end==q && *position==q && layer==&l)
+        );
+        assert!(export_exact_points_and_lines_to_dxf(&[(l.clone(), q)], &[], &[]).is_err());
+        assert!(export_exact_points_and_lines_to_dxf(
+            &[("0".into(), [0., f64::NAN, 0.])],
+            &[],
+            &[]
+        )
+        .is_err());
+    }
+}

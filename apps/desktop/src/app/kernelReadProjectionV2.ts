@@ -15,6 +15,7 @@ export type KernelRenderCacheV2 = Readonly<{
   edgeSegmentIds: readonly string[];
 }>;
 /** A committed line's presentation only; never an authoring or body-pick target. */
+export type KernelPointCacheV2 = Readonly<{entityId:string;point:Xyz}>;
 export type KernelLineRenderCacheV2 = Readonly<{
   entityId: string;
   representation: "line";
@@ -37,10 +38,11 @@ export type KernelUnavailableDisplayV2 = Readonly<{
 type NativeReadyGraph = Extract<KernelDocumentGraphDisplayV2,{status:"ready"}>;
 type ProjectedNativeGraphV2 = Extract<KernelDocumentGraphDisplayV2,{status:"unavailable"}> |
   (Omit<NativeReadyGraph,"definitionViews"> & Readonly<{
-    definitionViews:readonly Readonly<{objectId:string;cache:KernelRenderCacheV2|KernelCurveRenderCacheV2}>[];
+    definitionViews:readonly Readonly<{objectId:string;cache:KernelRenderCacheV2|KernelCurveRenderCacheV2|KernelPointCacheV2}>[];
   }>);
 export type KernelReadProjectionV2 = KernelReadLeaseV2 & Readonly<{
   caches: readonly KernelRenderCacheV2[];
+  pointCaches?:readonly KernelPointCacheV2[];
   curveCaches?: readonly KernelCurveRenderCacheV2[];
   documentGraph?: ProjectedNativeGraphV2;
   unavailable: readonly KernelUnavailableDisplayV2[];
@@ -144,15 +146,20 @@ function readyCurve(entityId: string, display: Record<string, unknown>): KernelC
     : Object.freeze({entityId,representation,placement,positions});
 }
 
+function readyPoint(entityId:string,display:Record<string,unknown>):KernelPointCacheV2|undefined {
+  if(!exactFields(display,["kind","status","point"])||!exactFields(display.point,["x","y","z"]))return;
+  const point=cloneXyz(display.point);return point&&Object.freeze({entityId,point});
+}
+
 function projectNativeDocumentGraphV2(raw:unknown):ProjectedNativeGraphV2|undefined {
   const graph=readKernelDocumentGraphV2(raw);
   if(graph?.status!=="ready")return graph;
-  const views: Array<{objectId:string;cache:KernelRenderCacheV2|KernelCurveRenderCacheV2}>=[];
+  const views: Array<{objectId:string;cache:KernelRenderCacheV2|KernelCurveRenderCacheV2|KernelPointCacheV2}>=[];
   for(const {objectId,view} of graph.definitionViews){
     if(!record(view)||!identity(view.entityId)||!record(view.display))return Object.freeze({status:"unavailable",code:"invalidDocumentGraphDisplay"});
     const d=view.display;
     if(d.status==="unavailable")continue;
-    const cache=d.status==="ready"&&(d.kind==="body"?readyBody(view.entityId,d):d.kind==="curve"?readyCurve(view.entityId,d):undefined);
+    const cache=d.status==="ready"&&(d.kind==="body"?readyBody(view.entityId,d):d.kind==="curve"?readyCurve(view.entityId,d):d.kind==="point"?readyPoint(view.entityId,d):undefined);
     if(!cache)return Object.freeze({status:"unavailable",code:"invalidDocumentGraphDisplay"});
     views.push(Object.freeze({objectId,cache}));
   }
@@ -169,6 +176,7 @@ export function projectKernelReadReplyV2(reply: unknown, current: KernelReadLeas
   if (!record(result) || result.op !== "read" || !Array.isArray(result.views) ||
       !counter(result.undoDepth) || !counter(result.redoDepth)) return;
   const caches: KernelRenderCacheV2[] = [];
+  const pointCaches: KernelPointCacheV2[]=[];
   const curveCaches: KernelCurveRenderCacheV2[] = [];
   const unavailable: KernelUnavailableDisplayV2[] = [];
   const seen = new Set<string>();
@@ -180,6 +188,10 @@ export function projectKernelReadReplyV2(reply: unknown, current: KernelReadLeas
       const cache = readyBody(entityId, display);
       if (!cache) return;
       caches.push(cache);
+    } else if(display.kind==="point" && display.status==="ready") {
+      const cache=readyPoint(entityId,display);
+      if(!cache)return;
+      pointCaches.push(cache);
     } else if (display.kind === "curve" && display.status === "ready") {
       const cache = readyCurve(entityId, display);
       if (!cache) return;
@@ -196,6 +208,7 @@ export function projectKernelReadReplyV2(reply: unknown, current: KernelReadLeas
   return Object.freeze({documentId, revision, undoDepth: result.undoDepth, redoDepth: result.redoDepth,
     ...(documentGraph?{documentGraph}:{}),
     caches: Object.freeze(caches), unavailable: Object.freeze(unavailable),
+    ...(pointCaches.length?{pointCaches:Object.freeze(pointCaches)}:{}),
     ...(curveCaches.length ? {curveCaches:Object.freeze(curveCaches)} : {})});
 }
 

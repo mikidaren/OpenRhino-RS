@@ -2,7 +2,7 @@
 //! member is not a loose model entity, and an occurrence is not a copy of its
 //! geometry. The session history owns both structure and editable root objects.
 use super::{
-    advance, checked_import_curve, checked_placement, valid_id, validate, EntityEdit, EntityIdV2,
+    advance, checked_import_curve, checked_point, checked_placement, valid_id, validate, EntityEdit, EntityIdV2,
     KernelEntityV2, KernelReplyV2, KernelSessionV2, Result, GEOMETRY_TOLERANCE,
 };
 use crate::brep::v2::BrepV2Error;
@@ -619,6 +619,7 @@ impl ValidatedDocumentV2 {
                             checked_placement(body.placement)?;
                             validate::validate(body, GEOMETRY_TOLERANCE)?;
                         }
+                        KernelEntityV2::Point { point, .. } => checked_point(*point)?,
                         KernelEntityV2::Curve { curve, .. } => checked_import_curve(curve)?,
                     }
                     entity.id()
@@ -697,6 +698,7 @@ impl KernelSessionV2 {
                 document_before: None,
                 document_mutation: false,
             document_batch: false,
+            mixed_witness: None,
             }
         } else {
             self.prepare_entity_batch(model_entities.into_iter())?

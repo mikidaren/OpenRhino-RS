@@ -1,0 +1,43 @@
+import type {ExactPickGroupV2,createExactInteractionSelectionV2} from "./exactInteractionSelectionV2";
+import type {KernelDisplayPickV2,KernelReadProjectionV2} from "./kernelReadProjectionV2";
+import type {ExactCurvePickV2} from "../viewport/kernelReadDisplay";
+import type {bindKernelViewportV2} from "./kernelViewportV2";
+import {createOrderedExactEditV2,type EditHit} from "./orderedExactEditV2";
+
+type Snapshot=ReturnType<ReturnType<typeof createExactInteractionSelectionV2>["get"]>;
+type Binding=ReturnType<typeof bindKernelViewportV2>;
+type PointPick=Readonly<{kind:"point";entityId:string;documentId:string;revision:number}>;
+
+export function orderedWorkbenchV2(ports:Omit<Parameters<typeof createOrderedExactEditV2>[0],"selected">&{
+  selection():Snapshot; binding():Binding|undefined; published():KernelReadProjectionV2|undefined; blocked(id:string):boolean;
+}){
+  const hit=(kind:EditHit["kind"],id:string,check:()=>boolean):EditHit=>{
+    const view=ports.published(),binding=ports.binding();
+    return {kind,id,owns:()=>!!binding&&ports.binding()===binding&&view===binding.view&&ports.published()===view&&
+      view.documentGraph?.status!=="unavailable"&&!ports.blocked(id)&&check()};
+  };
+  const body=(pick:KernelDisplayPickV2)=>hit("body",pick.bodyId,()=>!!ports.binding()?.bodyEditSelection(pick));
+  const curve=(pick:ExactCurvePickV2)=>hit("curve",pick.entityId,()=>!!ports.binding()?.ownsCurve(pick));
+  const point=(pick:PointPick)=>hit("point",pick.entityId,()=>{
+    const b:Binding & {ownsPoint?:(pick:PointPick)=>boolean}=ports.binding()!;
+    return b.ownsPoint?.(pick)===true;
+  });
+  type Group=ExactPickGroupV2 & {points?:readonly PointPick[]};
+  const hits=(group:Group)=>[
+    ...group.bodies.map(body),...group.curves.map(curve),...(group.points??[]).map(point)];
+  const tool=createOrderedExactEditV2({...ports,selected(){
+    const s=ports.selection();
+    if(s.view!==ports.published()||s.subObjects?.length||s.body?.intent==="subObject")return [];
+    return s.group?hits(s.group):s.body?[body(s.body.pick)]:s.curve?[curve(s.curve)]:[];
+  }});
+  const pickPoint=(pick:PointPick,mode:"replace"|"add"|"remove"|"toggle")=>tool.pickGroup([point(pick)],mode);
+  return {...tool,pickPoint,
+    pickBody:(pick:KernelDisplayPickV2)=>tool.pick(body(pick)),
+    pickCurve:(pick:ExactCurvePickV2,world?:KernelReadProjectionV2["caches"][number]["placement"]["origin"])=>tool.pick(curve(pick),world),
+    marquee(group:Group,mode:"replace"|"add"|"remove"|"toggle"){
+      if(!tool.active())return false;
+      // Physical point clicks publish through onExactMarquee, just like modified whole-object clicks.
+      if(!group.bodies.length&&!group.curves.length&&group.points?.length===1)return pickPoint(group.points[0],mode);
+      return tool.pickGroup(hits(group),mode);
+    }};
+}

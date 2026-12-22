@@ -1,8 +1,10 @@
 import type { ExactV2PickSelection } from "./exactAppSessionV2";
 import type { KernelDisplayPickV2, KernelReadProjectionV2 } from "./kernelReadProjectionV2";
+import type { ExactPointPickV2 } from "../viewport/exactPointResidentsV2";
 import type { ExactCurvePickV2 } from "../viewport/kernelReadDisplay";
 
 export type ExactPickGroupV2 = Readonly<{
+  points?:readonly ExactPointPickV2[];
   bodies: readonly KernelDisplayPickV2[];
   curves: readonly ExactCurvePickV2[];
 }>;
@@ -48,15 +50,17 @@ export function createExactInteractionSelectionV2() {
       publish(picks.length===1?{view,body:{intent:"subObject",pick:picks[0]}}:{view,subObjects:picks});
     },
     marquee(view: KernelReadProjectionV2, hits: ExactPickGroupV2, mode: ExactPickModeV2) {
-      if (mode !== "replace" && !hits.bodies.length && !hits.curves.length) return;
+      if (mode !== "replace" && !hits.bodies.length && !hits.curves.length && !hits.points?.length) return;
       const last = state.view === view ? state : empty;
       const beforeBodies=last.group?.bodies??(last.body?.intent==="body"?[last.body.pick]:[]);
       const beforeCurves=last.group?.curves??(last.curve?[last.curve]:[]);
       const bodies=groupEdit(beforeBodies,hits.bodies,p=>p.bodyId,mode);
       const curves=groupEdit(beforeCurves,hits.curves,p=>p.entityId,mode);
-      if(mode==="remove"&&bodies.length===beforeBodies.length&&curves.length===beforeCurves.length)return;
-      const count = bodies.length + curves.length;
-      publish(!count ? empty : count > 1 ? {view,group:{bodies,curves}}
+      const beforePoints=last.group?.points??[];
+      const points=groupEdit(beforePoints,hits.points??[],p=>p.entityId,mode);
+      if(mode==="remove"&&points.length===beforePoints.length&&bodies.length===beforeBodies.length&&curves.length===beforeCurves.length)return;
+      const count = bodies.length + curves.length + points.length;
+      publish(!count ? empty : (count > 1 || points.length) ? {view,group:{bodies,curves,...(points.length?{points}:{})}}
         : bodies.length ? {view,body:{intent:"body",pick:bodies[0]}} : {view,curve:curves[0]});
     },
   };

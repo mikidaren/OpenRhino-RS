@@ -1,4 +1,5 @@
 import { BufferAttribute, BufferGeometry, Group, LineSegments, Mesh, type Material } from "three";
+import type { ExactPointPickV2 } from "../viewport/exactPointResidentsV2";
 import type { ExactCurvePickV2 } from "../viewport/kernelReadDisplay";
 import type { ExactEditAuthorityV2, ExactEditEntityV2, ExactEditSelectionV2 } from "./exactEditV2";
 import { kernelDisplayPickV2, type KernelDisplayPickV2, type KernelReadLeaseV2,
@@ -47,6 +48,7 @@ export function bindKernelViewportV2(
   const minted = new WeakSet<KernelDisplayPickV2>();
   const bodyOnly = new WeakSet<KernelDisplayPickV2>();
   const committedCaches = new Set(view.caches);
+  const pointProofs=new WeakMap<ExactPointPickV2,()=>boolean>();
   const curveProofs = new WeakMap<ExactCurvePickV2,()=>boolean>();
   const active = () => {
     const current = currentLease();
@@ -78,6 +80,11 @@ export function bindKernelViewportV2(
       if (!active() || (!bodyOnly.has(pick) && !(pick.kind==="face" && minted.has(pick)))) return;
       return {documentId:pick.documentId,revision:pick.revision,targets:[{kind:"body",bodyId:pick.bodyId}]};
     },
+    mintPointAuthority(pick:ExactPointPickV2,validate:()=>boolean) {
+      if(!active()||pick.documentId!==view.documentId||pick.revision!==view.revision||!validate())return false;
+      pointProofs.set(pick,validate);return true;
+    },
+    ownsPoint(pick:ExactPointPickV2) {return !!active()&&pointProofs.get(pick)?.()===true;},
     mintCurveAuthority(pick:ExactCurvePickV2, validate:()=>boolean): boolean {
       if (!active() || pick.documentId!==view.documentId || pick.revision!==view.revision || !validate()) return false;
       curveProofs.set(pick,validate);

@@ -101,7 +101,7 @@ impl JournaledSessionV2 {
         let header: Header = serde_json::from_str(input).map_err(|_| ReplayErrorV2::InvalidArchive)?;
         match header.schema.as_str() {
             "tomo.session-history/1" | "tomo.session-history/2"
-            | "tomo.session-history/3" | "tomo.session-history/4" => {
+            | "tomo.session-history/3" | "tomo.session-history/4" | "tomo.session-history/5" | "tomo.session-history/6" => {
                 let session = KernelSessionV2::import_checkpoint_json(namespace, input)
                     .map_err(|_| ReplayErrorV2::InvalidArchive)?;
                 return Ok(Self { session });

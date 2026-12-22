@@ -79,6 +79,9 @@ describe("exact workbench commands on current, minted view picks",()=>{
     for(const name of ["FilletEdgeChain","VariableFilletEdge","ShellWithOpenings","SplitHeightfieldByPlane","DoorwayDifference","ExportNative3DM","Make2DSVG","Make2DDXF"]){
       expect(findCommandSpec(name,undefined,exact)?.name).toBe(name);expect(findCommandSpec(name)).toBeNull();
     }
+    expect(parseWorkbenchExportV2("ExportDXF","")).toEqual({format:"dxf",geometry:"model"});
+    expect(parseWorkbenchExportV2("ExportCAD","")).toEqual({format:"dxf",geometry:"model"});
+    expect(parseWorkbenchExportV2("ExportDXF","View=top")).toBeUndefined();
     expect(parseWorkbenchExportV2("Export3DM","version=7")).toEqual({format:"3dm",version:7});
     expect(parseWorkbenchExportV2("ExportNative3DM","")).toEqual({format:"3dm",version:8});
     expect(parseWorkbenchExportV2("Make2D","Format=DXF View=Front")).toEqual({format:"dxf",view:"front"});

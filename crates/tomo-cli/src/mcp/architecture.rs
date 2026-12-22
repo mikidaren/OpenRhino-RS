@@ -146,7 +146,7 @@ fn query(name: &str, args: &Value) -> Query<Value> {
                 let KernelEntityV2::Body { body } = entity else {
                     return Err(Problem::Refused(
                         "unsupported_scene",
-                        json!("standalone curves cannot be silently omitted by body lint"),
+                        json!("standalone curves or points cannot be silently omitted by body lint"),
                     ));
                 };
                 bodies.push(body);

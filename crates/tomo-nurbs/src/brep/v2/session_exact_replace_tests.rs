@@ -1,0 +1,654 @@
+use super::*;
+use crate::brep::v2::command::KernelCommandV2 as Cmd;
+use crate::brep::v2::session_document::*;
+use crate::brep::v2::*;
+use tomo_geom::Plane;
+
+fn v(x: f64, y: f64, z: f64) -> Vec3 {
+    Vec3::new(x, y, z)
+}
+fn id(s: &str) -> EntityIdV2 {
+    EntityIdV2(s.into())
+}
+fn chart() -> KernelLocalPlaneV2 {
+    KernelLocalPlaneV2 {
+        origin: Vec3::zero(),
+        x_axis: Vec3::unit_x(),
+        y_axis: Vec3::unit_y(),
+        normal: Vec3::unit_z(),
+    }
+}
+fn line(s: &mut KernelSessionV2, name: &str, a: Vec3, b: Vec3) {
+    s.execute(Cmd::Line {
+        id: id(name),
+        start: a,
+        end: b,
+    })
+    .unwrap();
+}
+fn join(src: &[&str], out: &str) -> Cmd {
+    Cmd::ReplaceExact {
+        edit: ExactReplacementV2::Join {
+            sources: src.iter().map(|s| id(s)).collect(),
+            result: id(out),
+            chart: chart(),
+            closed: false,
+            object_ids: vec![],
+        },
+    }
+}
+fn split(src: &[&str], cut: &[&str], points: Vec<Vec3>, prefix: &str) -> Cmd {
+    Cmd::ReplaceExact {
+        edit: ExactReplacementV2::SplitBatch {
+            targets: src.iter().map(|s| id(s)).collect(),
+            cutters: cut.iter().map(|s| id(s)).collect(),
+            points,
+            chart: chart(),
+            output_prefix: prefix.into(),
+        },
+    }
+}
+fn uid(n: u32) -> DocumentIdV2 {
+    DocumentIdV2(format!("00000000-0000-0000-0000-{n:012x}"))
+}
+fn doc(s: &mut KernelSessionV2, edit: DocumentEditV2) {
+    s.execute(Cmd::DocumentEdit { edit }).unwrap();
+}
+#[test]
+fn exact_replace_join_removes_sources_restores_graph_groups_and_replays() {
+    let mut s = KernelSessionV2::new("join").unwrap();
+    line(&mut s, "a", Vec3::zero(), v(2., 0., 0.));
+    line(&mut s, "b", v(2., 1., 0.), v(2., 0., 0.));
+    doc(
+        &mut s,
+        DocumentEditV2::Initialize(DocumentLayerV2 {
+            id: uid(1),
+            name: "墙".into(),
+            parent: None,
+            material: None,
+            color: [0; 4],
+            plot_color: [0; 4],
+            plot_weight_mm: 0.,
+            visible: true,
+            locked: false,
+            expanded: true,
+        }),
+    );
+    let rows = ["a", "b"]
+        .iter()
+        .enumerate()
+        .map(|(i, n)| DocumentObjectV2 {
+            id: uid(i as u32 + 2),
+            name: n.to_string(),
+            owner: DocumentOwnerV2::Model,
+            mode: DocumentObjectModeV2::Normal,
+            layer: uid(1),
+            material: None,
+            material_source: DocumentMaterialSourceV2::Layer,
+            geometry: DocumentGeometryV2::SessionEntity { id: id(n) },
+        })
+        .collect();
+    doc(&mut s, DocumentEditV2::Attach(rows));
+    doc(
+        &mut s,
+        DocumentEditV2::Group(GroupEditV2::Group {
+            id: uid(9),
+            name: "pair".into(),
+            members: vec![uid(2), uid(3)],
+        }),
+    );
+    let before = s.document_graph().unwrap().clone();
+    let revision = s.revision();
+    let wire = serde_json::to_value(join(&["a", "b"], "joined")).unwrap();
+    let reply = s.execute(serde_json::from_value(wire).unwrap()).unwrap();
+    assert_eq!(reply.revision, revision + 1);
+    assert!(s.entity(&id("a")).is_none() && s.entity(&id("b")).is_none());
+    assert_eq!(s.document_graph().unwrap().objects.len(), 1);
+    assert_eq!(s.document_graph().unwrap().objects[0].layer, uid(1));
+    assert_eq!(
+        s.document_graph().unwrap().groups[0].members,
+        vec![s.document_graph().unwrap().objects[0].id.clone()]
+    );
+    let KernelEntityV2::Curve {
+        curve: Curve3D::NurbsCurve { curve },
+        ..
+    } = s.entity(&id("joined")).unwrap()
+    else {
+        panic!("expected exact polyline")
+    };
+    assert_eq!(curve.control_points.len(), 3);
+    let mut cold =
+        KernelSessionV2::import_checkpoint_json("cold", &s.export_checkpoint_json().unwrap())
+            .unwrap();
+    cold.execute(Cmd::Undo {}).unwrap();
+    assert_eq!(cold.document_graph(), Some(&before));
+    assert_eq!(cold.entities().count(), 2);
+    cold.execute(Cmd::Redo {}).unwrap();
+    assert_eq!(cold.entities().count(), 1);
+}
+#[test]
+fn exact_replace_split_two_targets_by_curve_and_abort_last_miss_without_leak() {
+    let mut s = KernelSessionV2::new("split").unwrap();
+    for (n, y) in [("a", 0.), ("b", 2.), ("miss", 8.)] {
+        line(&mut s, n, v(0., y, 0.), v(4., y, 0.));
+    }
+    line(&mut s, "knife", v(2., -1., 0.), v(2., 4., 0.));
+    let before = s.export_checkpoint_json().unwrap();
+    assert!(s
+        .execute(split(&["a", "miss"], &["knife"], vec![], "fresh"))
+        .is_err());
+    assert_eq!(s.export_checkpoint_json().unwrap(), before);
+    s.execute(split(&["a", "b"], &["knife"], vec![], "fresh"))
+        .unwrap();
+    for (i, y) in [0., 2.].into_iter().enumerate() {
+        for (j, (u, w)) in [(0., 2.), (2., 4.)].into_iter().enumerate() {
+            let k = id(&format!("fresh:{i}:{j}"));
+            assert_eq!(
+                s.entity(&k),
+                Some(&KernelEntityV2::Curve {
+                    id: k.clone(),
+                    curve: Curve3D::Line {
+                        start: v(u, y, 0.),
+                        end: v(w, y, 0.)
+                    }
+                })
+            );
+        }
+    }
+    assert!(s.entity(&id("knife")).is_some());
+    s.execute(Cmd::Undo {}).unwrap();
+    assert!(s.entity(&id("a")).is_some() && s.entity(&id("b")).is_some());
+    assert_eq!(s.entities().count(), 4);
+}
+#[test]
+fn exact_replace_split_non_dyadic_line_parameter_directly_from_real_point_and_reject_off_line() {
+    let mut s = KernelSessionV2::new("point split").unwrap();
+    line(&mut s, "axis", v(3., 6., 9.), Vec3::zero());
+    s.execute(Cmd::Point {
+        id: id("p"),
+        point: v(1., 2., 3.),
+    })
+    .unwrap();
+    let before = s.export_checkpoint_json().unwrap();
+    assert!(s
+        .execute(split(&["axis"], &[], vec![v(1., 2., 3. + 1e-14)], "p"))
+        .is_err());
+    assert_eq!(s.export_checkpoint_json().unwrap(), before);
+    s.execute(split(&["axis"], &["p"], vec![], "g")).unwrap();
+    assert_eq!(
+        s.entity(&id("g:0:0")),
+        Some(&KernelEntityV2::Curve {
+            id: id("g:0:0"),
+            curve: Curve3D::Line {
+                start: v(3., 6., 9.),
+                end: v(1., 2., 3.)
+            }
+        })
+    );
+    assert!(s.entity(&id("p")).is_some());
+}
+fn box_body(name: &str, w: f64, d: f64, h: f64) -> BrepBodyV2 {
+    primitives::create_box(
+        BodyId(name.into()),
+        RigidPlacement::try_from(Plane::xy()).unwrap(),
+        w,
+        d,
+        h,
+    )
+    .unwrap()
+}
+fn extract_face(body: &BrepBodyV2, idx: usize, name: &str) -> BrepBodyV2 {
+    let mut b = body.clone();
+    b.id = BodyId(name.into());
+    let f = b.faces[idx].clone();
+    b.faces = vec![f.clone()];
+    b.shells[0].kind = ShellKind::Open;
+    b.shells[0].faces = vec![f.id];
+    b.loops.retain(|l| Some(&l.id) == f.outer_loop.as_ref());
+    b.coedges.retain(|c| b.loops[0].coedges.contains(&c.id));
+    for c in &mut b.coedges {
+        c.twin = None
+    }
+    b.edges.retain(|e| b.coedges.iter().any(|c| c.edge == e.id));
+    b.vertices
+        .retain(|v| b.edges.iter().any(|e| e.start == v.id || e.end == v.id));
+    validate::validate(&b, GEOMETRY_TOLERANCE).unwrap();
+    b
+}
+#[test]
+fn exact_replace_sew_two_real_planar_faces_creates_one_twin_pair_and_cold_undo() {
+    let big = box_body("box", 2., 3., 4.);
+    let a = extract_face(&big, 0, "a");
+    let b = (1..6)
+        .map(|i| extract_face(&big, i, "b"))
+        .find(|b| {
+            a.vertices
+                .iter()
+                .filter(|v| b.vertices.iter().any(|w| v.position == w.position))
+                .count()
+                == 2
+        })
+        .unwrap();
+    let mut s = KernelSessionV2::new("surface").unwrap();
+    s.import_entities_atomic_at(
+        0,
+        vec![
+            KernelEntityV2::Body { body: a },
+            KernelEntityV2::Body { body: b },
+        ],
+    )
+    .unwrap();
+    s.execute(join(&["a", "b"], "joined")).unwrap();
+    let body = s.body(&id("joined")).unwrap();
+    assert_eq!(
+        (body.faces.len(), body.edges.len(), body.vertices.len()),
+        (2, 7, 6)
+    );
+    assert_eq!(body.coedges.iter().filter(|c| c.twin.is_some()).count(), 2);
+    s.execute(Cmd::Undo {}).unwrap();
+    assert_eq!(s.entities().count(), 2);
+}
+#[test]
+fn exact_replace_join_unsorted_three_dimensional_lines_and_refuse_an_ambiguous_branch() {
+    let mut s = KernelSessionV2::new("3d-chain").unwrap();
+    line(&mut s, "a", Vec3::zero(), v(1., 2., 3.));
+    line(&mut s, "c", v(2., 5., 3.), v(3., 7., 6.));
+    line(&mut s, "b", v(2., 5., 3.), v(1., 2., 3.));
+    line(&mut s, "branch", v(1., 2., 3.), v(2., 1., 3.));
+    let initial = s.export_checkpoint_json().unwrap();
+    assert!(s.execute(join(&["a", "c", "b", "branch"], "out")).is_err());
+    assert_eq!(s.export_checkpoint_json().unwrap(), initial);
+    s.execute(join(&["a", "c", "b"], "out")).unwrap();
+    let KernelEntityV2::Curve {
+        curve: Curve3D::NurbsCurve { curve },
+        ..
+    } = s.entity(&id("out")).unwrap()
+    else {
+        panic!()
+    };
+    let poles: Vec<_> = curve.control_points.iter().map(|p| p.pos).collect();
+    assert_eq!(
+        poles,
+        vec![Vec3::zero(), v(1., 2., 3.), v(2., 5., 3.), v(3., 7., 6.)]
+    );
+}
+#[test]
+fn exact_replace_hidden_or_locked_cutter_refuses_without_writing_targets() {
+    for mode in [DocumentObjectModeV2::Hidden, DocumentObjectModeV2::Locked] {
+        let mut s = KernelSessionV2::new("guard").unwrap();
+        line(&mut s, "a", Vec3::zero(), v(4., 0., 0.));
+        line(&mut s, "knife", v(2., -1., 0.), v(2., 1., 0.));
+        doc(
+            &mut s,
+            DocumentEditV2::Initialize(DocumentLayerV2 {
+                id: uid(1),
+                name: "layer".into(),
+                parent: None,
+                material: None,
+                color: [0; 4],
+                plot_color: [0; 4],
+                plot_weight_mm: 0.,
+                visible: true,
+                locked: false,
+                expanded: true,
+            }),
+        );
+        doc(
+            &mut s,
+            DocumentEditV2::Attach(vec![DocumentObjectV2 {
+                id: uid(2),
+                name: "knife".into(),
+                owner: DocumentOwnerV2::Model,
+                mode,
+                layer: uid(1),
+                material: None,
+                material_source: DocumentMaterialSourceV2::Layer,
+                geometry: DocumentGeometryV2::SessionEntity { id: id("knife") },
+            }]),
+        );
+        let before = s.export_checkpoint_json().unwrap();
+        assert!(s.execute(split(&["a"], &["knife"], vec![], "cut")).is_err());
+        assert_eq!(s.export_checkpoint_json().unwrap(), before);
+    }
+}
+#[test]
+fn exact_replace_split_with_a_finite_sheet_checks_coverage_and_conserves_solid_volume() {
+    let base = box_body("target", 4., 4., 4.);
+    let cutter_box = box_body("hull", 2., 4., 4.);
+    let sheet = (0..6)
+        .map(|k| extract_face(&cutter_box, k, "sheet"))
+        .find(|b| b.vertices.iter().all(|v| v.position.x == 2.))
+        .unwrap();
+    let small_box = box_body("tiny", 2., 1., 1.);
+    let too_small = (0..6)
+        .map(|k| extract_face(&small_box, k, "too-small"))
+        .find(|b| b.vertices.iter().all(|v| v.position.x == 2.))
+        .unwrap();
+    let vol = measure::measure(&base).unwrap().volume;
+    let mut s = KernelSessionV2::new("sheet cutter").unwrap();
+    s.import_entities_atomic_at(
+        0,
+        [base, sheet, too_small]
+            .map(|body| KernelEntityV2::Body { body })
+            .to_vec(),
+    )
+    .unwrap();
+    let before = s.export_checkpoint_json().unwrap();
+    assert!(s
+        .execute(split(&["target"], &["too-small"], vec![], "s"))
+        .is_err());
+    assert_eq!(s.export_checkpoint_json().unwrap(), before);
+    s.execute(split(&["target"], &["sheet"], vec![], "s"))
+        .unwrap();
+    let parts =
+        ["s:0:0", "s:0:1"].map(|k| measure::measure(s.body(&id(k)).unwrap()).unwrap().volume);
+    assert_eq!(parts, [vol / 2., vol / 2.]);
+    assert!(s.entity(&id("sheet")).is_some());
+    s.execute(Cmd::Undo {}).unwrap();
+    assert_eq!(s.entities().count(), 3);
+    assert_eq!(
+        measure::measure(s.body(&id("target")).unwrap())
+            .unwrap()
+            .volume,
+        vol
+    );
+}
+
+#[test]
+fn exact_replace_solid_by_solid_keeps_both_exact_parts_and_knife() {
+    use crate::brep::v2::sweep_extrude::{create_extrude_profile, PlanarProfile, ProfileSegment};
+    let prism = |name: &str, lo: [f64; 3], hi: [f64; 3]| {
+        let corners = [
+            [lo[0], lo[1]],
+            [hi[0], lo[1]],
+            [hi[0], hi[1]],
+            [lo[0], hi[1]],
+        ];
+        create_extrude_profile(
+            BodyId(name.into()),
+            &PlanarProfile {
+                frame: Plane {
+                    origin: v(0., 0., lo[2]),
+                    ..Plane::xy()
+                },
+                outer: (0..4)
+                    .map(|i| ProfileSegment::Line {
+                        start: corners[i],
+                        end: corners[(i + 1) % 4],
+                    })
+                    .collect(),
+                holes: vec![],
+            },
+            v(0., 0., hi[2] - lo[2]),
+            GEOMETRY_TOLERANCE,
+        )
+        .unwrap()
+    };
+    let a = prism("a", [0., 0., 0.], [6., 5., 4.]);
+    let k = prism("k", [4., -1., -1.], [10., 8., 6.]);
+    let mut s = KernelSessionV2::new("solid").unwrap();
+    s.import_entities_atomic_at(
+        0,
+        vec![
+            KernelEntityV2::Body { body: a.clone() },
+            KernelEntityV2::Body { body: k.clone() },
+        ],
+    )
+    .unwrap();
+    s.execute(split(&["a"], &["k"], vec![], "pieces")).unwrap();
+    assert!(s.entity(&id("a")).is_none());
+    assert_eq!(s.body(&id("k")).unwrap(), &k);
+    assert_eq!(
+        ["pieces:0:0", "pieces:0:1"]
+            .map(|id_| measure::measure(s.body(&id(id_)).unwrap()).unwrap().volume),
+        [80., 40.]
+    );
+    let mut cold =
+        KernelSessionV2::import_checkpoint_json("reopen", &s.export_checkpoint_json().unwrap())
+            .unwrap();
+    cold.execute(Cmd::Undo {}).unwrap();
+    assert_eq!(cold.body(&id("a")).unwrap(), &a);
+}
+
+#[test]
+fn exact_replace_mix_a_line_and_box_against_a_finite_sheet_in_one_revision() {
+    let base = box_body("box", 4., 4., 4.);
+    let cb = box_body("sheet-source", 2., 4., 4.);
+    let sheet = (0..6)
+        .map(|i| extract_face(&cb, i, "plane"))
+        .find(|s| s.vertices.iter().all(|v| v.position.x == 2.))
+        .unwrap();
+    let mut s = KernelSessionV2::new("mixed").unwrap();
+    s.import_entities_atomic_at(
+        0,
+        vec![
+            KernelEntityV2::Body { body: base },
+            KernelEntityV2::Body { body: sheet },
+        ],
+    )
+    .unwrap();
+    line(&mut s, "line", v(-2., 1., 1.), v(6., 1., 1.));
+    let before = s.revision();
+    let r = s
+        .execute(split(&["box", "line"], &["plane"], vec![], "mx"))
+        .unwrap();
+    assert_eq!(r.revision, before + 1);
+    assert!(s.body(&id("mx:0:1")).is_ok());
+    assert!(
+        matches!(s.entity(&id("mx:1:0")),Some(KernelEntityV2::Curve{curve:Curve3D::Line{end,..},..}) if *end==v(2.,1.,1.))
+    );
+    s.execute(Cmd::Undo {}).unwrap();
+    assert_eq!(s.entities().count(), 3);
+}
+
+#[test]
+fn exact_replace_wire_refuses_positional_payloads_unknown_fields_and_large_selections() {
+    use serde_json::json;
+    let base = serde_json::to_value(split(&["a"], &[], vec![v(1., 2., 3.)], "cut")).unwrap();
+    for (field, bad) in [
+        ("points", json!([[1., 2., 3.]])),
+        ("points", json!([{"x":1,"y":2,"z":3,"bogus":1}])),
+        ("targets", serde_json::to_value(vec!["slot"; 65]).unwrap()),
+        ("unexpected", json!(1)),
+    ] {
+        let mut cmd = base.clone();
+        cmd["edit"][field] = bad;
+        assert!(serde_json::from_value::<Cmd>(cmd).is_err(), "{field}");
+    }
+    let mut cmd = base.clone();
+    cmd["edit"]["chart"]["normal"] = json!([0, 0, 1]);
+    assert!(serde_json::from_value::<Cmd>(cmd).is_err());
+    let mut cmd = base;
+    cmd["edit"] = json!(["split_batch", [], [], [], {}, "bad"]);
+    assert!(serde_json::from_value::<Cmd>(cmd).is_err());
+}
+
+#[test]
+fn exact_replace_moved_box_and_translated_sheet_use_their_actual_placements() {
+    let mut target = box_body("mass", 4., 4., 4.);
+    target.placement = RigidPlacement::try_from(Plane {
+        origin: v(100., 200., 300.),
+        ..Plane::xy()
+    })
+    .unwrap();
+    let b = box_body("stock", 1., 4., 4.);
+    let mut sheet = (0..6)
+        .map(|i| extract_face(&b, i, "knife"))
+        .find(|s| s.vertices.iter().all(|v| v.position.x == 0.))
+        .unwrap();
+    sheet.placement = RigidPlacement::try_from(Plane {
+        origin: v(102., 200., 300.),
+        ..Plane::xy()
+    })
+    .unwrap();
+    let mut s = KernelSessionV2::new("moved").unwrap();
+    s.import_entities_atomic_at(
+        0,
+        vec![
+            KernelEntityV2::Body { body: target },
+            KernelEntityV2::Body { body: sheet },
+        ],
+    )
+    .unwrap();
+    line(&mut s, "line", v(100., 201., 301.), v(104., 201., 301.));
+    s.execute(split(&["mass", "line"], &["knife"], vec![], "fresh"))
+        .unwrap();
+    assert_eq!(
+        measure::measure(s.body(&id("fresh:0:0")).unwrap())
+            .unwrap()
+            .volume,
+        32.
+    );
+    assert!(
+        matches!(s.entity(&id("fresh:1:0")),Some(KernelEntityV2::Curve{curve:Curve3D::Line{end,..},..}) if *end==v(102.,201.,301.))
+    );
+}
+
+#[test]
+fn exact_replace_circle_split_by_real_points_retains_seam_spanning_arc_and_radius() {
+    let mut s = KernelSessionV2::new("circle").unwrap();
+    s.execute(Cmd::Circle {
+        id: id("ring"),
+        placement: RigidPlacement::try_from(Plane::xy()).unwrap(),
+        radius: 2.,
+    })
+    .unwrap();
+    s.execute(Cmd::Point {
+        id: id("pin"),
+        point: v(0., 2., 0.),
+    })
+    .unwrap();
+    let before = s.export_checkpoint_json().unwrap();
+    assert!(s
+        .execute(split(&["ring"], &["pin"], vec![], "arc"))
+        .is_err());
+    assert!(s
+        .execute(split(&["ring"], &["pin"], vec![v(0., -2.0001, 0.)], "arc"))
+        .is_err());
+    assert_eq!(s.export_checkpoint_json().unwrap(), before);
+    s.execute(split(&["ring"], &["pin"], vec![v(0., -2., 0.)], "arc"))
+        .unwrap();
+    let angles = ["arc:0:0", "arc:0:1"].map(|k| {
+        let KernelEntityV2::Curve {
+            curve: Curve3D::Arc { radius, angles, .. },
+            ..
+        } = s.entity(&id(k)).unwrap()
+        else {
+            panic!("expected exact arc")
+        };
+        assert_eq!(*radius, 2.);
+        (angles.min, angles.max)
+    });
+    let q = std::f64::consts::FRAC_PI_2;
+    assert_eq!(angles, [(q, 3. * q), (3. * q, 5. * q)]);
+    assert!(s.entity(&id("pin")).is_some());
+    let mut cold =
+        KernelSessionV2::import_checkpoint_json("cold", &s.export_checkpoint_json().unwrap())
+            .unwrap();
+    cold.execute(Cmd::Undo {}).unwrap();
+    assert!(matches!(
+        cold.entity(&id("ring")),
+        Some(KernelEntityV2::Curve {
+            curve: Curve3D::Circle { .. },
+            ..
+        })
+    ));
+}
+
+#[test]
+fn exact_replace_join_then_point_split_keeps_corners_and_single_undo_restores_joined_entity() {
+    let mut s = KernelSessionV2::new("join-split").unwrap();
+    line(&mut s, "a", Vec3::zero(), v(2., 0., 0.));
+    line(&mut s, "b", v(2., 0., 0.), v(2., 3., 3.));
+    s.execute(join(&["b", "a"], "path")).unwrap();
+    let path = s.entity(&id("path")).unwrap().clone();
+    s.execute(Cmd::Point {
+        id: id("pin"),
+        point: v(2., 1., 1.),
+    })
+    .unwrap();
+    s.execute(split(&["path"], &["pin"], vec![], "partial"))
+        .unwrap();
+    assert!(s.entity(&id("path")).is_none());
+    let pieces = ["partial:0:0", "partial:0:1"].map(|k| s.entity(&id(k)).unwrap());
+    let corners = pieces
+        .iter()
+        .flat_map(|e| match e {
+            KernelEntityV2::Curve {
+                curve: Curve3D::Line { start, end },
+                ..
+            } => vec![*start, *end],
+            KernelEntityV2::Curve {
+                curve: Curve3D::NurbsCurve { curve },
+                ..
+            } => curve.control_points.iter().map(|p| p.pos).collect(),
+            _ => panic!("not an exact curve part"),
+        })
+        .collect::<Vec<_>>();
+    for p in [Vec3::zero(), v(2., 0., 0.), v(2., 3., 3.), v(2., 1., 1.)] {
+        assert!(corners.contains(&p))
+    }
+    s.execute(Cmd::Undo {}).unwrap();
+    assert_eq!(s.entity(&id("path")), Some(&path));
+    assert!(s.entity(&id("pin")).is_some());
+    assert!(s.entity(&id("partial:0:0")).is_none());
+    s.execute(split(&["path"], &[], vec![v(2., 0., 0.)], "kink"))
+        .unwrap();
+    assert!(["kink:0:0", "kink:0:1"].iter().all(|k| matches!(
+        s.entity(&id(k)),
+        Some(KernelEntityV2::Curve {
+            curve: Curve3D::Line { .. },
+            ..
+        })
+    )));
+}
+#[test]
+fn exact_replace_split_polyline_self_crossing_ambiguous_parameter_rolls_back() {
+    let mut s = KernelSessionV2::new("cross").unwrap();
+    s.execute(Cmd::Polyline {
+        id: id("x"),
+        points: vec![
+            v(-1., -1., 0.),
+            v(1., 1., 0.),
+            v(-1., 1., 0.),
+            v(1., -1., 0.),
+        ],
+        closed: false,
+    })
+    .unwrap();
+    let before = s.export_checkpoint_json().unwrap();
+    assert!(s
+        .execute(split(&["x"], &[], vec![Vec3::zero()], "bad"))
+        .is_err());
+    assert_eq!(s.export_checkpoint_json().unwrap(), before);
+}
+
+#[test]
+fn exact_replace_join_unordered_six_real_box_panels_certifies_closed_solid_and_rejects_overlap() {
+    let base = box_body("source", 2., 3., 4.);
+    let mut s = KernelSessionV2::new("closed-panel-join").unwrap();
+    let mut panels = (0..6)
+        .map(|k| KernelEntityV2::Body {
+            body: extract_face(&base, k, &format!("p{k}")),
+        })
+        .collect::<Vec<_>>();
+    panels.push(KernelEntityV2::Body {
+        body: extract_face(&base, 0, "duplicate"),
+    });
+    s.import_entities_atomic_at(0, panels).unwrap();
+    let initial = s.export_checkpoint_json().unwrap();
+    assert!(s.execute(join(&["p0", "duplicate"], "bad")).is_err());
+    assert_eq!(s.export_checkpoint_json().unwrap(), initial);
+    s.execute(join(&["p0", "p1", "p4", "p3", "p2", "p5"], "closed"))
+        .unwrap();
+    let b = s.body(&id("closed")).unwrap();
+    assert_eq!(b.shells[0].kind, ShellKind::Outer);
+    assert_eq!((b.vertices.len(), b.edges.len(), b.faces.len()), (8, 12, 6));
+    assert_eq!(measure::measure(b).unwrap().volume, 24.);
+    assert!(b.coedges.iter().all(|u| u.twin.is_some()));
+    let mut cold =
+        KernelSessionV2::import_checkpoint_json("cold", &s.export_checkpoint_json().unwrap())
+            .unwrap();
+    cold.execute(Cmd::Undo {}).unwrap();
+    assert_eq!(cold.entities().count(), 7);
+}

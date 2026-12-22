@@ -18,6 +18,8 @@ export function ExactViewport3D({selectionSource,kernelViewportV2,...props}: Omi
   const current=snapshot.view===kernelViewportV2?.view?snapshot:undefined;
   const selectedCurve=current?.curve;
   const gumball=useMemo(()=>{
+    // Command operands still highlight, but idle transform handles must not capture the next pick.
+    if(kernelViewportV2?.orderedPicking)return;
     const selection=resolveExactBatchSelectionV2(snapshot,kernelViewportV2);
     return selection?{snapshot,selection}:undefined;
   },[snapshot,kernelViewportV2]);

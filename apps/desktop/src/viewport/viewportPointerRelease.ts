@@ -397,7 +397,8 @@ export function createPointerRelease(
         const bodyBlocked=new Set([...exactUi.current.hiddenMeshIds,...lockedRef.current]);
         const curveBlocked=new Set([...exactUi.current.hiddenCurveIds,...lockedCurveRef.current]);
         return display.computeExactMarqueeSelection(binding,area,pane.camera,paneRectForPreset(preset,w,h),
-          id=>passesSelectionFilter("surface",filter)&&!bodyBlocked.has(id),id=>passesSelectionFilter("curve",filter)&&!curveBlocked.has(id));
+          id=>passesSelectionFilter("surface",filter)&&!bodyBlocked.has(id),id=>passesSelectionFilter("curve",filter)&&!curveBlocked.has(id),
+          id=>passesSelectionFilter("point",filter)&&!curveBlocked.has(id));
       },
       onExactMarquee:exactUi.current.onExactMarquee,
       onEdges:cb.onSelectComponentEdges,onMeshes:cb.onSelectMeshes,onCurves:cb.onSelectCurves,

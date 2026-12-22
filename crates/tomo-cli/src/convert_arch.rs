@@ -323,7 +323,7 @@ fn session_bodies(s: &KernelSessionV2) -> R<Vec<BrepBodyV2>> {
     s.entities()
         .map(|(_, e)| match e {
             KernelEntityV2::Body { body } => Ok(body.clone()),
-            _ => Err("body-only conversion cannot omit a standalone curve".into()),
+            _ => Err("body-only conversion cannot omit a standalone curve or point".into()),
         })
         .collect()
 }

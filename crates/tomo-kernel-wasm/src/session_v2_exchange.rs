@@ -21,6 +21,9 @@ use tomo_nurbs::{
     io_3dm_v2::{write_native_3dm_document, Native3dmWriteVersion},
 };
 
+#[path = "session_v2_point_exchange.rs"]
+mod point_exchange;
+
 const MAX_FILE: usize = 32 * 1024 * 1024;
 const TOL: f64 = 1e-9;
 
@@ -36,10 +39,16 @@ pub(super) enum ExportRequest {
     },
     #[serde(rename = "dxf")]
     Dxf {
-        view: View,
+        view: Option<View>,
+        geometry: Option<GeometryMode>,
+        ids: Option<Vec<String>>,
         source_body: Option<String>,
     },
 }
+
+#[derive(Clone, Copy, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub(super) enum GeometryMode { Model }
 
 #[derive(Clone, Copy, Deserialize)]
 #[serde(rename_all = "lowercase")]
@@ -74,7 +83,8 @@ pub(super) fn export_exact(
     session: &KernelSessionV2,
     request: ExportRequest,
 ) -> Result<Value, ExportError> {
-    if matches!(request, ExportRequest::Rhino { .. }) && session.document_graph().is_none() {
+    if matches!(request, ExportRequest::Rhino { .. }) && session.document_graph().is_none()
+        && (session.entities().next().is_none() || !session.entities().all(|(_,e)|matches!(e,KernelEntityV2::Point{..}))) {
         return Err(ExportError{code:"nativeDocumentGraphRequired",message:"Rhino export requires a native-compatible document graph with authored object attributes.".into()});
     }
     encode(session, request).map_err(|message| ExportError {
@@ -97,16 +107,18 @@ fn encode(session: &KernelSessionV2, request: ExportRequest) -> Result<Value, St
             };
             (
                 "3dm",
-                write_native_3dm_document(session, version).map_err(|e| e.to_string())?,
+                if session.document_graph().is_some() {write_native_3dm_document(session, version).map_err(|e| e.to_string())?} else {point_exchange::loose_rhino(session,version)?},
             )
         }
         ExportRequest::Svg { view, source_body } => {
             ("svg", drawing(session, view, source_body.as_deref(), true)?)
         }
-        ExportRequest::Dxf { view, source_body } => (
+        ExportRequest::Dxf { view:None, source_body:None, geometry:Some(GeometryMode::Model), ids } => ("dxf",point_exchange::model_points(session, ids)?),
+        ExportRequest::Dxf { view:Some(view), source_body, geometry:None, ids:None } => (
             "dxf",
             drawing(session, view, source_body.as_deref(), false)?,
         ),
+        ExportRequest::Dxf { .. } => return Err("DXF requires either a drafting view or a model-space point scope, not both.".into()),
     };
     if bytes.is_empty() || bytes.len() > MAX_FILE {
         return Err("Exact export exceeds the 32 MiB transport budget or has no content.".into());

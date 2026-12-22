@@ -153,7 +153,7 @@ pub(crate) fn build_batch(
     let mut bodies = Vec::new();
     for (_, entity) in session.entities() {
         let KernelEntityV2::Body { body } = entity else {
-            return Err("batch cannot omit standalone curves".into());
+            return Err("batch cannot omit standalone curves or points".into());
         };
         if bodies.len() == MAX_BODIES {
             return Err("batch exceeds 16 exact bodies".into());

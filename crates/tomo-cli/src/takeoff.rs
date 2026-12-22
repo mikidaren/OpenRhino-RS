@@ -557,7 +557,7 @@ pub(crate) fn takeoff_report(
     let metadata = graph.map(assignments).unwrap_or_default();
     let unassigned = Grouping::default();
     let mut chosen = BTreeMap::new();
-    let mut curves = 0;
+    let (mut curves, mut points) = (0, 0);
     for (id, entity) in session.entities() {
         if !requested.is_empty() && !requested.contains(id.0.as_str()) {
             continue;
@@ -569,6 +569,8 @@ pub(crate) fn takeoff_report(
                 }
                 chosen.insert(id.0.as_str(), body);
             }
+            KernelEntityV2::Point { .. } if requested.is_empty() => points += 1,
+            KernelEntityV2::Point { .. } => return Err(format!("takeoff entity {} is a point, not a B-Rep body", id.0)),
             KernelEntityV2::Curve { .. } if requested.is_empty() => curves += 1,
             KernelEntityV2::Curve { .. } => {
                 return Err(format!(
@@ -577,6 +579,9 @@ pub(crate) fn takeoff_report(
                 ))
             }
         }
+    }
+    if points != 0 {
+        notes.push(issue("points_not_measured", format!("{points} model-space points have no solid or sheet quantities.")));
     }
     if curves != 0 {
         notes.push(issue(
