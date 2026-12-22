@@ -165,6 +165,7 @@ fn help_text() -> &'static str {
        tomo3d kernel tonurbs <cage.json> --face-index N|--face-indices N,N|--closed-regular --body-id ID --checkpoint-out NEW.json\n\
        tomo3d ifc import <source.ifc> --out <new-bundle.json>\n\
        tomo3d ifc checkpoint <bundle.json> --out <new-checkpoint.json>\n\
+       tomo3d ifc verify-checkpoint <bundle.json> --checkpoint <checkpoint.json>\n\
        tomo3d ifc re-export <bundle.json> --out <new.ifc>\n\
        tomo3d kernel ifc-export <checkpoint> --body-id ID --mapping META.json --out NEW.ifc [--cardinal-facets|--advanced-brep]\n\
        tomo3d kernel dxf-inspect-exact <drawing.dxf> [--units declared|mm|cm|m|in|ft]\n\

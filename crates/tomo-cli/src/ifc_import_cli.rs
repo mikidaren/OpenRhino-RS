@@ -13,8 +13,11 @@ use tomo_nurbs::brep::v2::{command::EntityIdV2, session::KernelSessionV2};
 const BUNDLE_SCHEMA: &str = "tomo.ifc-import/1";
 pub(crate) const MCP_SCHEMA: &str = "tomo.ifc-import-request/1";
 pub(crate) const MCP_TOOL: &str = "tomo3d_ifc_import";
-const MAX_SPF_BYTES: usize = 1024 * 1024;
-const MAX_BUNDLE_BYTES: usize = 12 * 1024 * 1024;
+const MAX_SPF_BYTES: usize = tomo_cad::ifc4::MAX_IFC4_SPF_BYTES;
+// The IFC source is preserved inside JSON; escaping ASCII SPF can at most
+// double normal source bytes, and the independently bounded checkpoint also
+// needs room. Keep the bundle bounded without the old 1 MiB intake mismatch.
+const MAX_BUNDLE_BYTES: usize = 96 * 1024 * 1024;
 const MAX_BODIES: usize = 64;
 const MAX_MCP_SPF_BYTES: usize = 48 * 1024;
 
@@ -440,19 +443,51 @@ fn output_path<'a>(value: &'a str, extension: &str) -> CliResult<&'a Path> {
     }
 }
 
+fn read_import_bundle(input: &Path) -> CliResult<Value> {
+    let text = read_limited_utf8(input, MAX_BUNDLE_BYTES)?;
+    let Unique(bundle) = serde_json::from_str(&text)
+        .map_err(|e| format!("invalid IFC import bundle: {e}"))?;
+    Ok(bundle)
+}
+
+/// Join a detached, unedited native checkpoint back to its original verified
+/// IFC semantics. Matching an ID is not enough: native edits can retain the
+/// same BodyId. Never infer that an edited checkpoint has these IFC semantics.
+fn verify_checkpoint(input: &Path, checkpoint: &Path) -> CliResult<Value> {
+    if crate::scene::extension(input) != "json" || crate::scene::extension(checkpoint) != "json" {
+        return Err("IFC verification requires a .json import bundle and a .json checkpoint".into());
+    }
+    let bundle = read_import_bundle(input)?;
+    let extracted = read_limited_utf8(checkpoint, MAX_EXACT_READ_BYTES)?;
+    if bundle["checkpoint"].as_str() != Some(extracted.as_str()) {
+        return Err("IFC checkpoint differs from the original bundle; edited or different checkpoints do not inherit its binding".into());
+    }
+    reconcile(&bundle)?;
+    Ok(json!({
+        "ok":true, "command":"ifc verify-checkpoint", "schema":BUNDLE_SCHEMA,
+        "body_count":bundle["body_count"], "revision":bundle["revision"],
+        "source_products":bundle["source_products"], "model":bundle["model"],
+        "checkpoint_matches_source_bundle":true, "binding_scope":"original_unedited_checkpoint",
+        "editable_ifc_semantics":false, "geometry_only_checkpoint":true,
+    }))
+}
+
 pub(crate) fn run(args: &[String]) -> CliResult<Value> {
     let [action, input, flag, out] = args else {
-        return Err("usage: tomo3d ifc import <source.ifc> --out <new-bundle.json>; tomo3d ifc checkpoint <bundle.json> --out <new-checkpoint.json>; tomo3d ifc re-export <bundle.json> --out <new.ifc>".into());
+        return Err("usage: tomo3d ifc import <source.ifc> --out <new-bundle.json>; tomo3d ifc checkpoint <bundle.json> --out <new-checkpoint.json>; tomo3d ifc verify-checkpoint <bundle.json> --checkpoint <checkpoint.json>; tomo3d ifc re-export <bundle.json> --out <new.ifc>".into());
     };
-    if flag != "--out"
+    if flag != (if action == "verify-checkpoint" { "--checkpoint" } else { "--out" })
         || input.is_empty()
         || input.starts_with("--")
         || out.is_empty()
         || out.starts_with("--")
     {
-        return Err("IFC route needs one input and one explicit --out path".into());
+        return Err("IFC route requires a valid input and explicit --out or --checkpoint path".into());
     }
     let input = Path::new(input);
+    if action == "verify-checkpoint" {
+        return verify_checkpoint(input, Path::new(out));
+    }
     let output = output_path(out, if action == "re-export" { "ifc" } else { "json" })?;
     match action.as_str() {
         "import" => {
@@ -473,9 +508,7 @@ pub(crate) fn run(args: &[String]) -> CliResult<Value> {
             if crate::scene::extension(input) != "json" {
                 return Err("IFC extraction requires a .json import bundle".into());
             }
-            let text = read_limited_utf8(input, MAX_BUNDLE_BYTES)?;
-            let Unique(bundle) = serde_json::from_str(&text)
-                .map_err(|e| format!("invalid IFC import bundle: {e}"))?;
+            let bundle = read_import_bundle(input)?;
             reconcile(&bundle)?;
             let checkpoint = bundle["checkpoint"]
                 .as_str()
@@ -483,6 +516,7 @@ pub(crate) fn run(args: &[String]) -> CliResult<Value> {
             publish_new(output, checkpoint.as_bytes())?;
             Ok(
                 json!({"ok":true,"command":"ifc checkpoint","out":output,"body_count":bundle["body_count"],"revision":bundle["revision"],
+                "source_products":bundle["source_products"],
                 "geometry_only_extraction":true,"semantic_metadata_remains_in_original_bundle":true}),
             )
         }
@@ -490,9 +524,7 @@ pub(crate) fn run(args: &[String]) -> CliResult<Value> {
             if crate::scene::extension(input) != "json" {
                 return Err("IFC re-export requires a .json import bundle".into());
             }
-            let text = read_limited_utf8(input, MAX_BUNDLE_BYTES)?;
-            let Unique(bundle) = serde_json::from_str(&text)
-                .map_err(|e| format!("invalid IFC import bundle: {e}"))?;
+            let bundle = read_import_bundle(input)?;
             let (spf, profile) = reexport(&bundle)?;
             publish_new(output, spf.as_bytes())?;
             Ok(
@@ -502,7 +534,7 @@ pub(crate) fn run(args: &[String]) -> CliResult<Value> {
                 "quantity_values_recomputed_from_certified_native":true,"original_source_quantity_values_retained_in_bundle":true}),
             )
         }
-        _ => Err("unknown IFC action: expected import, checkpoint or re-export".into()),
+        _ => Err("unknown IFC action: expected import, checkpoint, verify-checkpoint or re-export".into()),
     }
 }
 
