@@ -15,6 +15,10 @@ use std::collections::{BTreeMap, BTreeSet};
 use tomo_geom::{Plane, Vec3};
 use tomo_nurbs::brep::v2::{measure::measure, BodyId, BrepBodyV2, RigidPlacement};
 
+/// Common byte ceiling for native IFC4 SPF syntax admission. Transport-specific
+/// limits (e.g. MCP frames) remain separate and may be tighter.
+pub const MAX_IFC4_SPF_BYTES:usize=32*1024*1024;
+
 const MAX_OBJECTS: usize = 4096;
 const MAX_IDENTIFIER_BYTES: usize = 255;
 

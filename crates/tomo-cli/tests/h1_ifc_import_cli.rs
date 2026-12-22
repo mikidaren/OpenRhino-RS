@@ -195,6 +195,45 @@ fn actual_ifc_import_bundle_reconcile_extract_and_undo_redo() {
     assert_eq!(d.read("bundle.json"), bytes);
 }
 #[test]
+fn verify_detached_ifc_checkpoint_recovers_only_the_original_binding() {
+    let d = Scratch::new();
+    let (source, guid) = actual_source(&d);
+    let imported = ok(d.run(&["ifc", "import", "source.ifc", "--out", "bundle.json"]));
+    let extracted = ok(d.run(&["ifc", "checkpoint", "bundle.json", "--out", "native.json"]));
+    let native = d.read("native.json");
+    let bundle = d.read("bundle.json");
+    let cli = |bundle, checkpoint| d.run(&["ifc", "verify-checkpoint", bundle, "--checkpoint", checkpoint]);
+    let bound = ok(cli("bundle.json", "native.json"));
+    assert_eq!(extracted["source_products"], imported["source_products"]);
+    assert_eq!(bound["checkpoint_matches_source_bundle"], true);
+    assert_eq!(bound["source_products"], imported["source_products"]);
+    assert_eq!(bound["model"]["occurrences"][0]["class"], "slab");
+    assert_eq!(bound["model"]["occurrences"][0]["body_id"], format!("ifc4:{guid}"));
+    assert_eq!(bound["editable_ifc_semantics"], false);
+
+    let mut edited = KernelSessionV2::import_checkpoint_json(
+        "edited-ifc", std::str::from_utf8(&native).unwrap(),
+    ).unwrap();
+    edited.execute(KernelCommandV2::Move {
+        body: BodyId(format!("ifc4:{guid}")),
+        world_displacement: Vec3::new(1., 0., 0.),
+    }).unwrap();
+    d.write("edited.json", edited.export_checkpoint_json().unwrap());
+    refused(cli("bundle.json", "edited.json"));
+    d.write("altered.json", "{}");
+    refused(cli("bundle.json", "altered.json"));
+
+    let mut altered_bundle:Value = serde_json::from_slice(&bundle).unwrap();
+    altered_bundle["model"]["occurrences"][0]["class"] = json!("wall");
+    d.write("altered-bundle.json", altered_bundle.to_string());
+    refused(cli("altered-bundle.json", "native.json"));
+
+    assert_eq!(d.read("source.ifc"), source.as_bytes());
+    assert_eq!(d.read("bundle.json"), bundle);
+    assert_eq!(d.read("native.json"), native);
+}
+
+#[test]
 fn malformed_unsupported_and_tampered_bundle_never_publish() {
     let d = Scratch::new();
     let (source, _) = actual_source(&d);
@@ -496,4 +535,34 @@ fn actual_gross_wall_void_and_analytic_circle_reexport_without_double_cut() {
     assert_eq!(b["openings"][0]["net_volume_m3"], 6.75);
     assert_eq!(b["body_count"], 2);
     assert_eq!(d.read("both.ifc"), source.as_bytes());
+}
+
+#[test]
+fn ifc_cli_admits_multimegabyte_spf_with_the_same_exact_semantics() {
+    let d = Scratch::new();
+    let (source, guid) = actual_source(&d);
+    let marker = "DATA;";
+    assert!(source.contains(marker));
+    let padding = " ".repeat(2 * 1024 * 1024);
+    let large = source.replacen(marker, &format!("{marker}{padding}"), 1);
+    assert!(large.len() > 2 * 1024 * 1024);
+    d.write("large.ifc", &large);
+    let reply = ok(d.run(&["ifc", "import", "large.ifc", "--out", "large.json"]));
+    assert_eq!(reply["body_count"], 1);
+    assert_eq!(reply["source_products"][0]["global_id"], guid);
+    let b: Value = serde_json::from_slice(&d.read("large.json")).unwrap();
+    assert_eq!(b["source_spf"], large);
+    ok(d.run(&["ifc", "checkpoint", "large.json", "--out", "large-checkpoint.json"]));
+    let ordinary = ok(d.run(&["ifc", "import", "source.ifc", "--out", "ordinary.json"]));
+    assert_eq!(ordinary["source_products"], reply["source_products"]);
+    ok(d.run(&["ifc", "checkpoint", "ordinary.json", "--out", "ordinary-checkpoint.json"]));
+    assert_eq!(d.read("large-checkpoint.json"), d.read("ordinary-checkpoint.json"));
+
+    let unsupported = large.replace("FILE_SCHEMA(('IFC4'))", "FILE_SCHEMA(('IFC2X3'))");
+    assert_ne!(unsupported, large);
+    d.write("unsupported.ifc", unsupported);
+    let failure = d.run(&["ifc", "import", "unsupported.ifc", "--out", "unsupported.json"]);
+    assert!(!failure.status.success());
+    assert!(String::from_utf8_lossy(&failure.stderr).contains("requires IFC4 schema"));
+    d.absent("unsupported.json");
 }

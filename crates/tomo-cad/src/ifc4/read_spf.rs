@@ -5,7 +5,7 @@
 use super::Ifc4Error;
 use std::collections::BTreeMap;
 
-const MAX_BYTES: usize = 32 * 1024 * 1024;
+const MAX_BYTES: usize = super::MAX_IFC4_SPF_BYTES;
 const MAX_ROWS: usize = 200_000;
 const MAX_VALUES: usize = 2_000_000;
 const MAX_LIST: usize = 200_000;
