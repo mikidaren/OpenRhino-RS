@@ -54,4 +54,24 @@ describe("Rhino 9 catalog B.8–B.14", () => {
       expect(item.tier).not.toBe("P2");
     }
   });
+
+  it("enables Plane and MoveEdge while greying out the unimplemented slots", () => {
+    const at = (id: string) => items.find(item => item.id === id)!;
+    expect(at("surface-creation-2-1")).toMatchObject({ availability: true });
+    expect(leftToolbarCommand(at("surface-creation-2-1"))).toBe("Plane");
+    expect(at("solid-tools-3-6")).toMatchObject({ availability: true });
+    expect(leftToolbarCommand(at("solid-tools-3-6"))).toBe("MoveEdge");
+    const greyed = [
+      "curve-tools-2-1", "points-edit-1-1", "surface-creation-1-1",
+      "surface-creation-1-2", "surface-creation-1-4", "surface-tools-1-6",
+      "solid-tools-4-2", "subd-creation-1-2", "subd-creation-1-3",
+      "subd-creation-3-1",
+    ];
+    expect(greyed).toHaveLength(10);
+    for (const id of greyed) {
+      expect(at(id)?.availability).toBeNull();
+      expect(leftToolbarCommand(at(id)!)).toBeNull();
+    }
+    expect(at("curve-tools-2-1")).toMatchObject({ nested: true, nestedGroupId: "points-edit" });
+  });
 });
