@@ -81,3 +81,43 @@ pub fn exact_blueprint_body_ports_v2() -> String {
         .collect();
     serde_json::to_string(&ports).expect("catalogue strings serialize")
 }
+
+/// Explicit, read-only DXF review using the same exact preparation as the native CLI.
+/// Browser callers can pass File bytes directly, without a guessed path or an
+/// active session handle. The returned candidate may not be auto-adopted.
+#[cfg_attr(target_arch = "wasm32", wasm_bindgen::prelude::wasm_bindgen)]
+pub fn prepare_reviewed_dxf_v2(bytes: &[u8]) -> String {
+    use tomo_cad::{
+        exact_curves::ExactDxfUnitPolicy,
+        exact_dxf_candidate::{prepare_reviewed_dxf, MAX_REVIEWED_DXF_BYTES},
+    };
+    let reject = |message: &str| {
+        serde_json::json!({
+            "ok": false, "error": {"code": "reviewedDxfRejected", "message": message},
+        })
+        .to_string()
+    };
+    let candidate = match prepare_reviewed_dxf(bytes, ExactDxfUnitPolicy::RequireInsunits) {
+        Ok(candidate) => candidate,
+        Err(error) => return reject(&error.to_string()),
+    };
+    // Use the same canonical JSON value as local CLI publication while
+    // never putting the explicit source-evidence object on this route.
+    let candidate = match serde_json::to_value(candidate) {
+        Ok(value) => value,
+        Err(_) => return reject("reviewed partial DXF candidate could not be serialized"),
+    };
+    #[derive(serde::Serialize)]
+    struct Reply<T> {
+        ok: bool,
+        candidate: T,
+    }
+    match serde_json::to_string(&Reply {
+        ok: true,
+        candidate,
+    }) {
+        Ok(reply) if reply.len() <= MAX_REVIEWED_DXF_BYTES => reply,
+        Ok(_) => reject("reviewed partial DXF candidate exceeds reply budget"),
+        Err(_) => reject("reviewed partial DXF candidate could not be serialized"),
+    }
+}
