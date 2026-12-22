@@ -192,7 +192,7 @@ export function createPointerMove(
             const pixelWorld=camera instanceof THREE.OrthographicCamera ? (camera.top-camera.bottom)/camera.zoom/h :
               2*camera.position.distanceTo(target)*Math.tan(camera.fov*Math.PI/360)/camera.zoom/h;
             const hit=ray&&display.pickExactCurveV2(binding.view,curve.readLease,ray,camera,
-              [...recordsRef.current.map(r=>r.object),...pickCurvesRef.current],true,5*pixelWorld);
+              [...recordsRef.current.map(r=>r.object),...pickCurvesRef.current],true,8*pixelWorld,{px:8,paneHeight:h});
             const pick=hit&&hit.pick,point=hit&&hit.point;
             const valid=pick&&point&&!lockedCurveRef.current.includes(pick.entityId)&&
               binding.mintCurveAuthority(pick,()=>display.ownsExactCurvePickV2(binding.view,curve.readLease,pick));

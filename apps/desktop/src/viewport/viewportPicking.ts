@@ -184,15 +184,23 @@ export function pickMeshAndCurveAt(
     host.pickCurves, lockedCurves, host.passesSelectionFilter("curve", filter),
   );
   if (curves.length > 0) {
-    const hits = ray.intersectObjects(curves, false);
-    for (const hit of hits) {
-      const id = hit.object.userData.curveId as string | undefined;
-      if (id && !lockedCurves.has(id)) {
-        curveId = id;
-        curveDistance = hit.distance;
-        curvePoint = hit.point;
-        break;
+    const hits = ray.intersectObjects(curves, false)
+      .filter((hit) => {
+        const id = hit.object.userData.curveId as string | undefined;
+        return !!id && !lockedCurves.has(id);
+      });
+    hits.sort((a, b) => {
+      const depthEps = Math.max(1e-4, Math.min(a.distance, b.distance) * 1e-5);
+      if (Math.abs(a.distance - b.distance) <= depthEps) {
+        return ray.ray.distanceSqToPoint(a.point) - ray.ray.distanceSqToPoint(b.point);
       }
+      return a.distance - b.distance;
+    });
+    const best = hits[0];
+    if (best) {
+      curveId = best.object.userData.curveId as string;
+      curveDistance = best.distance;
+      curvePoint = best.point;
     }
   }
   return { meshId, curveId, meshDistance, curveDistance, curvePoint };

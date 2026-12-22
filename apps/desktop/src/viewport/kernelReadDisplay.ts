@@ -1,4 +1,5 @@
 import {ExactPointResidentsV2,type ExactPointPickV2} from "./exactPointResidentsV2";
+import {collectExactCurveHits,perspectiveLineThresholdAtDepth,type ExactCurvePickAperture} from "./exactCurvePickV2";
 import {mountNativeBatchGhostV2,type NativeBatchGhostV2} from "./nativeBatchGhostV2";
 import * as THREE from "three";
 import {exactGroupEntityIdsV2} from "../app/exactGroupEditV2";
@@ -316,48 +317,91 @@ export class KernelReadDisplay {
   }
 
   pickExactCurveV2(view:KernelReadProjectionV2,readLease:ReadCurveLease,ray:THREE.Raycaster,
-                  camera:THREE.Camera,ordinary:THREE.Object3D[],allow:boolean,radius:number):(PickResult<ExactCurvePickV2>&{point?:ExactCurveHitV2["point"];surfaceTie?:true})|undefined {
-    if(!Number.isFinite(radius)||radius<=0)return;
+                  camera:THREE.Camera,ordinary:THREE.Object3D[],allow:boolean,radius:number,
+                  aperture?:ExactCurvePickAperture):(PickResult<ExactCurvePickV2>&{point?:ExactCurveHitV2["point"];surfaceTie?:true})|undefined {
+    const validAperture=!!aperture&&Number.isFinite(aperture.px)&&aperture.px>0&&Number.isFinite(aperture.paneHeight)&&aperture.paneHeight>0;
+    if(!(Number.isFinite(radius)&&radius>0)&&!validAperture)return;
     const candidates=this.#curveWires.filter(({wire})=>objectVisible(wire));
     if(!candidates.length)return;
+    const hits=collectExactCurveHits(candidates,ray,camera,radius,aperture);
+    if(!hits.length)return;
+    const occluders=[...this.#residents.map(({surface})=>surface),...(this.#native?.occluders??[]),...ordinary].filter(objectVisible);
+    const exactSurfaces=new Set<THREE.Object3D>(this.#residents.filter(row=>row.version===2).map(row=>row.surface));
+    const firstBlock=(probe:THREE.Raycaster)=>probe.intersectObjects(occluders,false).find(h=>withinClip(camera,h.point));
     const prior=ray.params.Line.threshold;
-    ray.params.Line.threshold=radius;
+    let cursorBlock:THREE.Intersection|undefined;
     try {
-      const hits=ray.intersectObjects(candidates.map(({wire})=>wire),false)
-        .filter(h=>h.index!==undefined&&withinClip(camera,h.point));
-      const [hit]=hits;
-      if(!hit)return;
-      const epsilon=Math.max(1e-6,hit.distance*1e-7);
-      const occluders=[...this.#residents.map(({surface})=>surface),...(this.#native?.occluders??[]),...ordinary].filter(objectVisible);
-      const firstBlock=(probe:THREE.Raycaster)=>probe.intersectObjects(occluders,false).find(h=>withinClip(camera,h.point));
-      const block=firstBlock(ray);
-      if(block&&block.distance<hit.distance-epsilon)return;
-      if(block&&block.distance<=hit.distance+epsilon){
-        // A pending whole-object command may choose the exact body on an
-        // equal-depth tie. Do not release an ordinary occluder or a lock.
-        const exactSurface=this.#residents.some(row=>row.version===2&&row.surface===block.object);
-        return exactSurface?{...claim,surfaceTie:true}:claim;
-      }
-      if(hits.slice(1).some(h=>h.object!==hit.object&&h.distance<=hit.distance+epsilon))return claim;
-      if(!allow||this.#wire.clippingPlanes?.length||!this.#currentCurveView(view,readLease))return claim;
+      ray.params.Line.threshold=radius;
+      cursorBlock=firstBlock(ray);
+    } finally {ray.params.Line.threshold=prior;}
 
-      // A near miss still lands on the actual rendered line. Test visibility
-      // at that pixel too, not merely at the input pointer's ray.
-      const projected=hit.point.clone().project(camera);
-      if(![projected.x,projected.y,projected.z].every(n=>Number.isFinite(n)&&Math.abs(n)<=1) ||
-        !(camera instanceof THREE.PerspectiveCamera||camera instanceof THREE.OrthographicCamera))return claim;
+    const visibleHits:(typeof hits[number]&{coplanarExactSurface:boolean})[]=[];
+    let claimedBlocked=false;
+    for(const c of hits){
+      const rayEps=Math.max(1e-5,c.distance*1e-6);
+      const proj=c.point.clone().project(camera);
+      if(![proj.x,proj.y,proj.z].every(n=>Number.isFinite(n)&&Math.abs(n)<=1)||
+        !(camera instanceof THREE.PerspectiveCamera||camera instanceof THREE.OrthographicCamera)){
+        claimedBlocked=true;continue;
+      }
       const actual=new THREE.Raycaster(undefined,undefined,ray.near,ray.far);
       actual.layers.mask=ray.layers.mask;
-      actual.params.Line.threshold=radius;
-      actual.setFromCamera(new THREE.Vector2(projected.x,projected.y),camera);
+      actual.setFromCamera(new THREE.Vector2(proj.x,proj.y),camera);
+      const actualDepth=actual.ray.origin.distanceTo(c.point);
+      const actualEps=Math.max(1e-5,actualDepth*1e-6);
+      actual.params.Line.threshold=perspectiveLineThresholdAtDepth(camera,actualDepth,radius,aperture);
       const cover=firstBlock(actual);
-      if(cover&&cover.distance<=actual.ray.origin.distanceTo(hit.point)+epsilon)return claim;
+      if(cover){
+        if(exactSurfaces.has(cover.object)){
+          if(cover.distance<actualDepth-actualEps)continue;
+        } else {
+          if(cover.distance<actualDepth-actualEps){
+            if(cursorBlock&&!exactSurfaces.has(cursorBlock.object)&&cursorBlock.distance<c.distance-rayEps)continue;
+            claimedBlocked=true;continue;
+          }
+          if(cover.distance<=actualDepth+actualEps){
+            claimedBlocked=true;continue;
+          }
+        }
+      }
+      if(cursorBlock){
+        if(!exactSurfaces.has(cursorBlock.object)){
+          if(cursorBlock.distance<c.distance-rayEps)continue;
+          if(cursorBlock.distance<=c.distance+rayEps){claimedBlocked=true;continue;}
+        } else if(cursorBlock.distance<c.distance-rayEps){
+          const coplanarBacking=!!cover&&cover.object===cursorBlock.object&&Math.abs(cover.distance-actualDepth)<=actualEps;
+          if(!coplanarBacking)continue;
+        }
+      }
+      const coplanarExactSurface=
+        (!!cover&&exactSurfaces.has(cover.object)&&Math.abs(cover.distance-actualDepth)<=actualEps)||
+        (!!cursorBlock&&exactSurfaces.has(cursorBlock.object)&&Math.abs(cursorBlock.distance-c.distance)<=rayEps);
+      visibleHits.push({...c,coplanarExactSurface});
+    }
+    if(!visibleHits.length)return claimedBlocked?claim:undefined;
 
-      const resident=candidates.find(({wire})=>wire===hit.object);
-      if(!resident||resident.locked||!view.curveCaches?.includes(resident.cache)||!this.#currentCurveView(view,readLease))return claim;
-      const {x,y,z}=hit.point;
-      return {claimed:true,pick:this.#curveReceipt(view,resident),point:Object.freeze({x,y,z})};
-    } finally {ray.params.Line.threshold=prior;}
+    const TIE_OFFSET_RATIO=0.15;
+    visibleHits.sort((a,b)=>{
+      if(Math.abs(a.offsetRatio-b.offsetRatio)>TIE_OFFSET_RATIO)return a.offsetRatio-b.offsetRatio;
+      const depthEps=Math.max(1e-5,Math.min(a.distance,b.distance)*1e-6);
+      if(Math.abs(a.distance-b.distance)>depthEps)return a.distance-b.distance;
+      if(Math.abs(a.offsetRatio-b.offsetRatio)>1e-6)return a.offsetRatio-b.offsetRatio;
+      const idA=a.resident.cache.entityId,idB=b.resident.cache.entityId;
+      return idA<idB?-1:idA>idB?1:0;
+    });
+    const best=visibleHits[0]!;
+    const eps=Math.max(1e-5,best.distance*1e-6);
+    if(visibleHits.slice(1).some(other=>{
+      if(Math.abs(other.offsetRatio-best.offsetRatio)>TIE_OFFSET_RATIO)return false;
+      if(Math.abs(other.distance-best.distance)>eps)return false;
+      return best.tangent.lengthSq()>0&&other.tangent.lengthSq()>0&&Math.abs(best.tangent.dot(other.tangent))>0.99;
+    }))return claim;
+    if(!allow||this.#wire.clippingPlanes?.length||!this.#currentCurveView(view,readLease))return claim;
+    const resident=best.resident;
+    if(resident.locked||!view.curveCaches?.includes(resident.cache)||!this.#currentCurveView(view,readLease))return claim;
+    const {x,y,z}=best.point;
+    return {claimed:true,pick:this.#curveReceipt(view,resident),point:Object.freeze({x,y,z}),
+      ...(best.coplanarExactSurface?{surfaceTie:true as const}:{})};
   }
 
   #curveReceipt(view:KernelReadProjectionV2,resident:CurveResident):ExactCurvePickV2 {
