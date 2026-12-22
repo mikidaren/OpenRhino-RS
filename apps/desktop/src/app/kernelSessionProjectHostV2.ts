@@ -107,6 +107,9 @@ export function decodeKernelSessionProjectV2(text:string):Decoded {
     if (!v2Family && typeof raw.kernelCheckpoint !== "string" && !own(raw,"kernelRevision"))
       return {kind:"legacy"};
     checkKernelSessionProjectKeys(text);
+    if (raw.app==="TOMO3D" && (
+        raw.schemaVersion==="tomo3d.project.kernel-session/3" || raw.schemaVersion==="tomo3d.project.kernel-session/4"))
+      throw Error("Native project archive cannot be opened by this file reader; the document was not changed.");
     if (Object.keys(raw).length !== envelopeKeys.length || !envelopeKeys.every(k=>own(raw,k)) ||
         raw.app !== "TOMO3D" || raw.schemaVersion !== KERNEL_SESSION_PROJECT_VERSION_V2 ||
         !counter(raw.kernelRevision) || typeof raw.kernelCheckpoint !== "string" || !raw.kernelCheckpoint.length)

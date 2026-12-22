@@ -1325,10 +1325,7 @@ export function deserializeTomo3DProject(raw: string): Tomo3DDeserializeResult {
 /* filenames                                                           */
 /* ------------------------------------------------------------------ */
 
-/** True for `.tomo3d.json` / legacy `.openrhino.json` / `.blueprint.json` project files. */
-export function isTomo3DProjectFileName(fileName: string): boolean {
-  return /\.(tomo3d|openrhino|blueprint)\.json$/i.test(fileName);
-}
+export { isTomo3DProjectFileName } from "./projectFileNames";
 
 /** Safe download filename for a project, e.g. `Tower.tomo3d.json`. */
 export function tomo3DProjectFileName(name?: string | null): string {
