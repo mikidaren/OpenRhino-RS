@@ -715,3 +715,101 @@ fn charted_level_circle_cone_native_crossing_exchange() {
         }
     }
 }
+
+fn line_prism_xy(id: &str, outline: &[[f64; 2]]) -> BrepBodyV2 {
+    let outer = outline
+        .iter()
+        .zip(outline.iter().cycle().skip(1))
+        .map(|(&start, &end)| ProfileSegment::Line { start, end })
+        .collect();
+    create_extrude_profile(
+        BodyId(id.into()),
+        &PlanarProfile { frame: Plane::xy(), outer, holes: vec![] },
+        Vec3::new(0., 0., 3.),
+        1e-9,
+    )
+    .unwrap()
+}
+
+#[test]
+fn charted_line_prisms_export_oblique_convex_and_concave_footprints() {
+    // Both rings use exact dyadic coordinates and generic oblique sides.
+    // The second contains a strict inward notch.
+    let convex = [[0., 0.], [7., 1.], [8., 6.], [2., 9.], [-1., 4.]];
+    let concave = [[0., 0.], [7., 1.], [8., 6.], [4., 3.], [2., 9.], [-1., 4.]];
+    for (id, polygon, volume) in [
+        ("convex-line-prism", convex.as_slice(), 166.5),
+        ("concave-line-prism", concave.as_slice(), 121.5),
+    ] {
+        let body = line_prism_xy(id, polygon);
+        let actual = crate::brep::v2::measure::volume_centroid(&body, 1e-9).unwrap().volume;
+        assert!((actual - volume).abs() < 1e-9, "{id}: {actual}");
+        assert_eq!(body.faces.len(), polygon.len() + 2);
+        for schema in [StepSchema::Ap214, StepSchema::Ap242] {
+            // Force the strict explicit-chart path as well as the public route.
+            let charted = super::write(&body, schema).unwrap();
+            assert_eq!(read_step(&charted).unwrap(), body);
+            let step = write_step(&body, schema).unwrap();
+            assert_eq!(step.matches("ADVANCED_FACE(").count(), polygon.len() + 2);
+            assert!(!step.contains("FACETED_BREP"));
+            assert_eq!(read_step(&step).unwrap(), body);
+        }
+    }
+}
+
+#[test]
+fn charted_line_prism_rejects_nearby_but_off_carrier_chart() {
+    let mut body = line_prism_xy("shifted-chart", &[[0., 0.], [7., 1.], [8., 6.], [2., 9.], [-1., 4.]]);
+    // Genuinely off-carrier, despite lying inside the native chart-lift tolerance.
+    let Surface3D::Plane { frame } = &mut body
+        .faces
+        .iter_mut()
+        .find(|f| f.id.0 == "side:0:0")
+        .unwrap()
+        .surface
+    else { panic!("expected plane") };
+    frame.origin.x += 2f64.powi(-44);
+    validate::validate(&body, 1e-9).unwrap();
+    let err = super::write(&body, StepSchema::Ap242).unwrap_err();
+    assert!(err.to_string().contains("chart origin is off the exact carrier"), "{err}");
+}
+
+#[test]
+fn charted_nonconvex_line_shell_needs_exact_correspondence_of_rails() {
+    let mut body = line_prism_xy(
+        "slightly-tapered-notch",
+        &[[0., 0.], [7., 1.], [8., 6.], [4., 3.], [2., 9.], [-1., 4.]],
+    );
+    let v = body.vertices.iter_mut().find(|v| v.position == Vec3::new(4., 3., 3.)).unwrap();
+    v.position.x += 2f64.powi(-44);
+    for edge in &mut body.edges {
+        let Curve3D::Line { start, end } = &mut edge.curve else { unreachable!() };
+        if edge.start == v.id {
+            *start = v.position;
+        }
+        if edge.end == v.id {
+            *end = v.position;
+        }
+    }
+    validate::validate(&body, 1e-9).unwrap();
+    assert!(super::write(&body, StepSchema::Ap242).is_err());
+}
+
+#[test]
+fn charted_concave_prism_accepts_one_exact_noncardinal_translation() {
+    let footprint = [[0., 0.], [7., 1.], [8., 6.], [4., 3.], [2., 9.], [-1., 4.]];
+    let outer = footprint
+        .iter()
+        .zip(footprint.iter().cycle().skip(1))
+        .map(|(&start, &end)| ProfileSegment::Line { start, end })
+        .collect();
+    let body = create_extrude_profile(
+        BodyId("slanted-concave-prism".into()),
+        &PlanarProfile { frame: Plane::xy(), outer, holes: vec![] },
+        Vec3::new(1., -2., 3.),
+        1e-9,
+    )
+    .unwrap();
+    let step = write_step(&body, StepSchema::Ap242).unwrap();
+    assert_eq!(read_step(&step).unwrap(), body);
+}

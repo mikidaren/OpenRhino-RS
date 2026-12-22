@@ -112,14 +112,21 @@ fn oblique_triangle_is_not_an_axis_box_special_case() {
         measure(&r.body).unwrap().volume,
         24. - 6. * 0.75 * 0.75 * 3.75,
     );
-    // This pre-existing extrusion chart contains a nonunit authored Y
-    // (1.0000000000000002); AXIS2_PLACEMENT_3D reconstructs unit Y.
-    // Shelling preserves outer faces and must not silently rewrite it.
+    // The 3–4–5 prism now has an exact translated-cap witness and
+    // preserves its authored 1.0000000000000002 Y without normalization.
+    // The shell with rim/inner wall is not that prism and still refuses.
     for schema in [StepSchema::Ap214, StepSchema::Ap242] {
-        assert!(matches!(
-            write_step(&b, schema),
-            Err(BrepV2Error::UnsupportedInterchange(_))
-        ));
+        let step = write_step(&b, schema).unwrap();
+        let back = read_step(&step).unwrap();
+        assert_eq!(back, b);
+        assert_eq!(write_step(&back, schema).unwrap(), step);
+        assert_eq!((back.vertices.len(), back.edges.len(), back.faces.len()), (6, 9, 5));
+        assert!(back.coedges.iter().all(|c| c.twin.is_some()));
+        assert!(step.contains("MANIFOLD_SOLID_BREP("));
+        assert!(!step.contains("FACETED_BREP"));
+        let measured = measure(&back).unwrap();
+        close(measured.volume, 24.);
+        close(measured.area, 60.);
         assert!(matches!(
             write_step(&r.body, schema),
             Err(BrepV2Error::UnsupportedInterchange(_))
