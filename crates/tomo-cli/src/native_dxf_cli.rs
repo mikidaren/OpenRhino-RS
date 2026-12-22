@@ -50,16 +50,46 @@ pub(crate) fn inspect(args: &[String]) -> CliResult<Value> {
     Ok(result)
 }
 pub(crate) fn source_audit(args: &[String]) -> CliResult<Value> {
-    let a=ToolArgs::new(args,&["--units"],&[],"kernel dxf-source-audit <drawing.dxf> [--units declared|mm|cm|m|in|ft]")?;
-    if crate::scene::extension(a.path)!="dxf" {return Err("native .dxf input required".into());}
-    let bytes=read_limited_bytes(a.path,2*1024*1024)?;
-    let report=tomo_cad::exact_dxf_profile::source_audit::inspect_dxf_source_audit(&bytes,units(a.get("--units","declared"))?).map_err(|e|e.to_string())?;
-    let result=serde_json::to_value(report).map_err(|e|e.to_string())?;
-    if serde_json::to_vec(&result).map_err(|e|e.to_string())?.len()>8*1024*1024 {
+    use tomo_cad::exact_dxf_profile::source_audit::{
+        inspect_dxf_source_audit, paper_space::inspect_paper_space,
+    };
+    let a = ToolArgs::new(
+        args,
+        &["--units"],
+        &["--paper-space"],
+        "kernel dxf-source-audit <drawing.dxf> [--paper-space] [--units declared|mm|cm|m|in|ft]",
+    )?;
+    if crate::scene::extension(a.path) != "dxf" {
+        return Err("native .dxf input required".into());
+    }
+    let bytes = read_limited_bytes(a.path, 2 * 1024 * 1024)?;
+    let policy = units(a.get("--units", "declared"))?;
+    let result = if a.flag("--paper-space") {
+        serde_json::to_value(inspect_paper_space(&bytes, policy).map_err(|e| e.to_string())?)
+    } else {
+        serde_json::to_value(inspect_dxf_source_audit(&bytes, policy).map_err(|e| e.to_string())?)
+    }
+    .map_err(|e| e.to_string())?;
+    const MAX_OUTPUT: usize = 8 * 1024 * 1024;
+    if a.flag("--paper-space") {
+        // Count exactly what main writes (pretty JSON and its trailing LF),
+        // before exposing any partial report on stdout.
+        crate::write_json_line(OutputBudget(MAX_OUTPUT), &result).map_err(|e| e.to_string())?;
+    } else if serde_json::to_vec(&result).map_err(|e| e.to_string())?.len() > MAX_OUTPUT {
         return Err("DXF source audit output exceeds budget".into());
     }
     Ok(result)
 }
+struct OutputBudget(usize);
+impl std::io::Write for OutputBudget {
+    fn write(&mut self, bytes: &[u8]) -> std::io::Result<usize> {
+        self.0 = self.0.checked_sub(bytes.len())
+            .ok_or_else(|| std::io::Error::other("DXF source audit output exceeds budget"))?;
+        Ok(bytes.len())
+    }
+    fn flush(&mut self) -> std::io::Result<()> { Ok(()) }
+}
+
 const REVIEWED_EVIDENCE_SCHEMA: &str = "tomo.dxf-reviewed-import/2";
 
 pub(crate) fn import(args: &[String]) -> CliResult<Value> {

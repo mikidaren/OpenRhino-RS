@@ -1,6 +1,8 @@
 //! Source-level evidence, separate from the exact geometry diagnostic.
 //! This does not promote an annotation or attributed INSERT into a curve,
 //! a building component, or a persisted native document identity.
+#[path = "dxf_paper_space_audit.rs"]
+pub mod paper_space;
 use super::*;
 use crate::model::{
     drawing_annotations, drawing_standard_fields, CadAnnotation, CadError, CadUnits,
