@@ -1,3 +1,4 @@
+import {createSplitResultPreviewV2,type SplitPreviewPortV2} from "./splitResultPreviewV2";
 import {formatMeasurement,parseModelLength,type MeasurementUnit} from "../core/measurement";
 import type {InteractiveSessionState} from "../types/blueprint";
 import type {ExactAuthoringLeaseV2} from "./exactAuthoringV2";
@@ -9,6 +10,7 @@ export const isOrderedExactEdit=(name:string):name is Name=>["Join","Split","Tri
 export type EditHit=Readonly<{id:string;kind:"body"|"curve"|"point";owns():boolean}>;
 export type OffsetEdit={type:"curve_edit";edits:[{operation:"offset_picked";curve:string;chart:KernelDisplayPlacementV2;distance:number|null;pick:[number,number];output_prefix:string}]};
 type Ports={
+  splitPreview?:SplitPreviewPortV2;
   setPicking?(active:boolean):void;
   current():ExactAuthoringLeaseV2|undefined;selected():EditHit[];clear():void;
   session():InteractiveSessionState|null;setSession(s:InteractiveSessionState|null):void;
@@ -37,11 +39,11 @@ const finite=(p:XYZ)=>[p.x,p.y,p.z].every(Number.isFinite);
 const stageCap=(s:Draft)=>s.name==="Offset"?1:s.name==="Split"&&s.step==="second"?64-s.points.length:64;
 
 export function createOrderedExactEditV2(p:Ports){
-  let d:Draft|undefined;
+  let d:Draft|undefined;const splitPreview=createSplitResultPreviewV2(p.splitPreview);
   let wanted:{draft:Draft;cmd:OffsetEdit}|undefined,flight:Promise<void>|undefined;
   const live=(s:Draft)=>d===s&&s.authorized?.()!==false&&same(p.current(),s.lease)&&[...s.first,...s.second,...s.clicks.map(c=>c.hit)].every(h=>h.owns());
   const say=(s:Draft)=>p.report("info",s.name+": "+prompt(s));
-  function clearHover(){wanted=undefined;p.paint(undefined);}
+  function clearHover(){splitPreview.clear();wanted=undefined;p.paint(undefined);}
   function cancel(announce=true){
     if(!d)return false;
     const s=d;d=undefined;p.setPicking?.(false);clearHover();
@@ -63,9 +65,16 @@ export function createOrderedExactEditV2(p:Ports){
       }
     })().finally(()=>{flight=undefined;});
   }
+  const splitCommand=(s:Draft)=>({type:"replace_exact",edit:{operation:"split_batch",targets:s.first.map(h=>h.id),cutters:s.second.map(h=>h.id),points:s.points.map(q=>({...q})),chart:s.frame,output_prefix:s.prefix}});
+  function previewSplit(s:Draft){
+    if(s.name!=="Split"||s.step==="first")return;
+    if(!s.second.length&&!s.points.length){splitPreview.clear();return;}
+    if(s.first.some(h=>h.kind==="point"))return;
+    splitPreview.show(s.lease,splitCommand(s),s.first.map(h=>h.kind==="body"?"body":"curve"),()=>live(s)&&!s.busy);
+  }
   async function commit(s:Draft,cmd:Readonly<Record<string,unknown>>){
     if(s.busy)return;
-    s.busy=true;clearHover();await flight;
+    s.busy=true;clearHover();await flight;await splitPreview.settled();
     if(!live(s)){if(d===s){cancel(false);p.report("error",s.name+": input expired. No edit sent.");}return;}
     try{
       const r=await p.execute(s.lease,cmd);
@@ -80,7 +89,7 @@ export function createOrderedExactEditV2(p:Ports){
       if(!live(s)||s.mode!==p.session()||s.busy||!point.every(Number.isFinite))return;
       if(s.step==="points"){
         if(s.points.length+s.second.length>=64){p.report("error","Split: at most 64 cutters and points combined.");return;}
-        s.points.push(xyz(point));say(s);
+        s.points.push(xyz(point));previewSplit(s);say(s);
       }
       else if(s.step==="side")void commit(s,offset(s,xyz(point)));
       else say(s);
@@ -121,7 +130,7 @@ export function createOrderedExactEditV2(p:Ports){
     if(!live(s)){cancel(false);p.report("error",s.name+": input expired. No edit sent.");return true;}
     if(s.step==="first"){advance(s);return true;}
     if(s.name==="Split"&&(s.second.length||s.points.length)){
-      await commit(s,{type:"replace_exact",edit:{operation:"split_batch",targets:s.first.map(h=>h.id),cutters:s.second.map(h=>h.id),points:s.points,chart:s.frame,output_prefix:s.prefix}});
+      await commit(s,splitCommand(s));
     }else if((s.name==="Trim"||s.name==="Extend")&&s.clicks.length){
       const op=s.name==="Trim"?"trim_picked":"extend_picked";
       await commit(s,{type:"curve_edit",edits:s.clicks.map(({hit,world,extra},i)=>({operation:op,curve:hit.id,cutters:s.first.map(h=>h.id),chart:s.frame,pick:uv(world,s.frame),
@@ -129,7 +138,7 @@ export function createOrderedExactEditV2(p:Ports){
     }else say(s);
     return true;
   }
-  function pick(h:EditHit,world?:XYZ,mode:"add"|"remove"|"toggle"="add"){
+  function pick(h:EditHit,world?:XYZ,mode:"add"|"remove"|"toggle"="add",refresh=true){
     const s=d;if(!s)return false;
     if(s.busy||!live(s)||!h.owns()||!fits(s,h))return true;
     if(s.step!=="first"&&s.step!=="second")return true;
@@ -149,6 +158,7 @@ export function createOrderedExactEditV2(p:Ports){
     const list=s.step==="first"?s.first:s.second,i=list.findIndex(v=>v.id===h.id);
     if(mode==="remove"||mode==="toggle"&&i>=0){if(i>=0)list.splice(i,1);}
     else if(i<0){if(list.length>=stageCap(s)){p.report("error",s.name+": select at most "+stageCap(s)+" objects in this step.");return true;}list.push(h);}
+    if(refresh)previewSplit(s);
     if(s.name==="Offset"&&s.first.length)advance(s);
     return true;
   }
@@ -191,7 +201,8 @@ export function createOrderedExactEditV2(p:Ports){
     if(mode==="replace"){
       if(s.step==="first")s.first=[];else s.second=[];
     }
-    for(const h of unique)pick(h,undefined,mode==="replace"?"add":mode);
+    for(const h of unique)pick(h,undefined,mode==="replace"?"add":mode,false);
+    previewSplit(s);
     return true;
   }
   return {start,finish,pick,pickGroup,text,active:()=>!!d,cancel};

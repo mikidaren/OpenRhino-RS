@@ -66,6 +66,50 @@ fn checked_import_curve(curve: &Curve3D) -> Result<()> {
 mod session_exact_replace;
 pub use session_exact_replace::ExactReplacementV2;
 
+#[path = "session_edge_srf.rs"]
+mod session_edge_srf;
+pub(crate) use session_edge_srf::read_edge_boundaries;
+#[path = "session_merge_coplanar.rs"]
+mod merge_coplanar;
+#[path = "session_architect_curves.rs"]
+mod architect_curves;
+pub use architect_curves::ArchitectDivisionV2;
+
+pub(crate) fn read_merge_targets<'de, D: serde::Deserializer<'de>>(d: D)
+    -> std::result::Result<Vec<EntityIdV2>, D::Error>
+{
+    struct Targets;
+    impl<'de> serde::de::Visitor<'de> for Targets {
+        type Value = Vec<EntityIdV2>;
+        fn expecting(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+            f.write_str("1 to 256 distinct body or sheet IDs")
+        }
+        fn visit_seq<A: serde::de::SeqAccess<'de>>(self, mut seq: A)
+            -> std::result::Result<Self::Value, A::Error>
+        {
+            let mut ids = Vec::new();
+            let mut seen = BTreeSet::new();
+            while let Some(id) = seq.next_element::<EntityIdV2>()? {
+                if ids.len() == 256 || !seen.insert(id.clone()) {
+                    return Err(serde::de::Error::custom("merge target limit or duplicate"));
+                }
+                ids.push(id);
+            }
+            if ids.is_empty() {
+                return Err(serde::de::Error::custom("empty merge targets"));
+            }
+            Ok(ids)
+        }
+    }
+    d.deserialize_seq(Targets)
+}
+
+pub(crate) fn read_architect_targets<'de, D: serde::Deserializer<'de>>(d: D)
+    -> std::result::Result<Vec<EntityIdV2>, D::Error>
+{
+    session_curve_edit::replacement::bounded(d)
+}
+
 #[path = "session_boolean.rs"]
 mod session_boolean;
 #[path = "session_mixed_cut.rs"]
@@ -457,6 +501,27 @@ impl KernelSessionV2 {
             Some(record) => record.after.as_deref(),
             None => self.entity(id),
         })
+    }
+
+    /// Read only the upserted entities of a single staged edit, in requested order.
+    /// Untouched and removed objects are not eligible for the batch preview.
+    pub fn preview_entities(
+        &self,
+        lease: &PreviewLeaseV2,
+        ids: &[EntityIdV2],
+    ) -> Result<Vec<&KernelEntityV2>> {
+        let p = self.match_preview(lease)?;
+        if !(1..=256).contains(&ids.len()) || ids.iter().collect::<BTreeSet<_>>().len() != ids.len() {
+            return Err(BrepV2Error::InvalidParameter {
+                field: "preview entity IDs",
+                reason: "expected 1 to 256 unique staged upserts".into(),
+            }.into());
+        }
+        ids.iter().map(|id| {
+            p.edit.records.iter().find(|row| &row.id == id)
+                .and_then(|row| row.after.as_deref())
+                .ok_or_else(|| KernelSessionErrorV2::MissingEntity(id.clone()))
+        }).collect()
     }
 
     /// Install a whole imported component batch as a single undoable edit.

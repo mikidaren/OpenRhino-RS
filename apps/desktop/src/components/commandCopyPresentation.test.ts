@@ -10,7 +10,9 @@ it("keeps cold toolbar labels actionable and fetches descriptions on hover or ke
   const fallback=formatRhinoCommandTooltip(command);
   expect(fallback).toMatch(/^Box\b/);
   expect(fallback).not.toContain(" — ");
-  expect(formatRhinoCommandTooltip(exact)).toMatch(/selected exact solid/i);
+  expect(formatRhinoCommandTooltip(exact)).toBe("Split — Split selected exact curves or bodies and retain all pieces");
+  expect(exact.prompt).toMatch(/targets.+Enter.+cutters or points.+Enter/i);
+  expect(exact.prompt).toContain("Point=1000mm,0,0 Normal=1,0,0");
   expect(rhinoCommandCopyReady()).toBe(false);
   commandCopyTooltipEvents.onPointerEnter();
   commandCopyTooltipEvents.onFocus();

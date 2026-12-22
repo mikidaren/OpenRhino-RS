@@ -4,6 +4,7 @@ import type { LeftToolbarItem } from "./leftToolbarCatalogTypes";
 // Source wording remains documentation. Only a reviewed stable placement can
 // select a fixed dedicated entry; no catalog macro is parsed or submitted.
 const DEDICATED_VARIANTS:Readonly<Record<string,readonly [source:string,command:string,suffix?:string]>>={
+  "solid-creation-1-4":["Sphere _Diameter","Sphere"," _Diameter"],
   "circle-1-2":["Circle _Diameter","CircleDiameter"],
   "circle-1-3":["Circle _3Point","Circle3Pt"],
   "arc-1-2":["Arc _StartPoint","Arc"," _StartPoint"],

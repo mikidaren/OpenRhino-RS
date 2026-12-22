@@ -5,7 +5,7 @@ import { leftToolbarCatalogPartB as groups } from "./leftToolbarCatalogPartB";
 
 const items = groups.flatMap(group => group.items);
 const reviewed:Readonly<Record<string,string>>={
-  "surface-creation-2-2":"Plane3Point","surface-creation-2-3":"PlaneVertical","solid-creation-3-5":"ExtrudeCrvSolid",
+  "solid-creation-1-4":"Sphere _Diameter","surface-creation-2-2":"Plane3Point","surface-creation-2-3":"PlaneVertical","solid-creation-3-5":"ExtrudeCrvSolid",
 };
 
 describe("Rhino 9 catalog B.8–B.14", () => {

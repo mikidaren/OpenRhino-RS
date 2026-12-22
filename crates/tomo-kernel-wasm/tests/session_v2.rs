@@ -215,3 +215,52 @@ fn archive_parse_rejects_a_claimed_history_above_the_record_limit() {
     assert_eq!(read(&mut r,"bound",0)["error"]["code"],"documentNotOpen");
     assert_eq!(open(&mut r,"bound")["revision"],0);
 }
+
+#[test]
+fn staged_batch_preview_reads_only_its_upserts_and_never_changes_history() {
+    let mut registry = KernelDocumentRegistryV2::default();
+    let doc = "batch-preview";
+    assert_eq!(open(&mut registry, doc)["revision"], 0);
+    let point = |id: &str, x: f64| json!({"type":"point","id":id,"point":{"x":x,"y":0.0,"z":0.0}});
+    assert_eq!(exec(&mut registry, doc, 0, point("untouched", 0.0))["revision"], 1);
+    let committed = read(&mut registry, doc, 1);
+    let preview = exec(&mut registry, doc, 1, json!({
+        "type":"preview","owner":"architect","base_revision":1,"edit":{
+            "type":"point_batch","points":[
+                {"id":"p1","point":{"x":1.0,"y":0.0,"z":0.0}},
+                {"id":"p2","point":{"x":2.0,"y":0.0,"z":0.0}}
+            ]
+        }
+    }));
+    assert_eq!(preview["ok"], true, "{preview}");
+    let lease = &preview["result"]["reply"]["output"]["lease"];
+    let batch = |ids: Value| json!({
+        "protocolVersion":2,"op":"read","documentId":doc,"expectedRevision":1,
+        "chordTolerance":0.001,"previewLease":lease,"entityIds":ids
+    });
+    let view = call(&mut registry, batch(json!(["p2","p1"])));
+    assert_eq!(view["ok"], true, "{view}");
+    assert_eq!(view["revision"], 1);
+    assert_eq!(view["result"]["undoDepth"], 1);
+    assert_eq!(view["result"]["redoDepth"], 0);
+    assert_eq!(view["result"]["views"][0]["entityId"], "p2");
+    assert_eq!(view["result"]["views"][0]["display"]["point"]["x"], 2.0);
+    assert_eq!(view["result"]["views"][1]["entityId"], "p1");
+    assert!(view["result"].get("documentGraph").is_none());
+    for ids in [json!([]), json!(["p1","p1"]), json!(["p1","untouched"]),
+        json!(["not-present"]), json!(vec!["p1";257])] {
+        let bad = call(&mut registry, batch(ids));
+        assert_eq!(bad["ok"], false, "{bad}");
+        assert_eq!(read(&mut registry, doc, 1), committed);
+    }
+    let mut mixed = batch(json!(["p1"]));
+    mixed["entityId"] = json!("p1");
+    assert_eq!(call(&mut registry, mixed)["error"]["code"], "previewScopeRejected");
+    let mut unleased = batch(json!(["p1"]));
+    unleased.as_object_mut().unwrap().remove("previewLease");
+    assert_eq!(call(&mut registry, unleased)["error"]["code"], "previewScopeRejected");
+    assert_eq!(read(&mut registry, doc, 1), committed);
+    assert_eq!(exec(&mut registry, doc, 1, json!({"type":"cancel_preview","lease":lease}))["ok"], true);
+    assert_eq!(call(&mut registry, batch(json!(["p1"])))["error"]["code"], "stalePreview");
+    assert_eq!(read(&mut registry, doc, 1), committed);
+}

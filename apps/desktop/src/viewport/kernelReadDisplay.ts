@@ -1,4 +1,5 @@
 import {ExactPointResidentsV2,type ExactPointPickV2} from "./exactPointResidentsV2";
+import {mountNativeBatchGhostV2,type NativeBatchGhostV2} from "./nativeBatchGhostV2";
 import * as THREE from "three";
 import {exactGroupEntityIdsV2} from "../app/exactGroupEditV2";
 import {collectExactSubMarquee} from "./exactSubMarquee";
@@ -22,7 +23,7 @@ export type KernelViewportBinding=Readonly<{
 
 export type ExactNativeBlockPickV2=NonNullable<ExactNativeBlockHitV2["pick"]>;
 export type KernelViewportV2Binding=ReturnType<typeof bindKernelViewportV2> & Readonly<{
-  orderedPicking?:boolean;
+  orderedPicking?:boolean;nativePreview?:NativeBatchGhostV2;
   picked:(pick:KernelDisplayPickV2,intent:"body"|"subObject",extend?:boolean,groupHits?:ExactMarqueeSelectionV2)=>void;
   blockEdit?:Readonly<{readLease:ReadCurveLease;picked:(pick:ExactNativeBlockPickV2)=>boolean}>;
   groupEdit?:Readonly<{current(view:KernelReadProjectionV2):string|undefined;doubleClick(view:KernelReadProjectionV2):boolean}>;
@@ -96,6 +97,7 @@ export class KernelReadDisplay {
   #legacyResidents:Extract<Resident,{version:1}>[]=[];
   #curveWires:CurveResident[]=[];
   #cornerWire?:THREE.Line;
+  #nativeGhost?:ReturnType<typeof mountNativeBatchGhostV2>;
   #bodyById=new Map<string,BodyResident>();
   #activeMaskRestores=new Set<()=>void>();
   #bodyBounds=new Map<string,{basis:THREE.Matrix3;offsets:THREE.Box3}>();
@@ -141,6 +143,7 @@ export class KernelReadDisplay {
     // Resident identity is presentation only. Reused buffers never retain
     // a previous frame's gesture receipts, overlays, or transient masks.
     if(exactChanged){
+      this.setNativeBatchGhost();
       this.setCornerPreview();
       this.setExactSelectionV2(undefined);
       this.setExactCurveHighlightV2();
@@ -263,6 +266,7 @@ export class KernelReadDisplay {
 
   clip(planes:THREE.Plane[]) {
     if(Boolean(this.#wire.clippingPlanes?.length)!==Boolean(planes.length))this.#curveClipEpoch++;
+    this.#nativeGhost?.clipping(planes);
     this.#surface.clippingPlanes=planes;
     this.pointDisplay.clipping(planes);
     this.#wire.clippingPlanes=planes;
@@ -666,6 +670,12 @@ export class KernelReadDisplay {
     if(this.#frameV2!==view||!this.#native)return null;
     const box=new THREE.Box3().setFromObject(this.#native.root);
     return box.isEmpty()?null:box;
+  }
+
+  setNativeBatchGhost(view?:KernelReadProjectionV2,ghost?:NativeBatchGhostV2){
+    this.#nativeGhost?.dispose();this.#nativeGhost=undefined;
+    if(!view||this.#frameV2!==view||ghost?.lease.documentId!==view.documentId||ghost.lease.revision!==view.revision)return;
+    this.#nativeGhost=mountNativeBatchGhostV2(this.group,ghost,this.#wire.clippingPlanes);
   }
 
   setCornerPreview(view?:KernelReadProjectionV2,preview?:import("../app/exactCornerToolV2").ExactCornerPreviewV2) {
