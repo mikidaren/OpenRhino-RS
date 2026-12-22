@@ -33,6 +33,9 @@ mod translated_copy;
 #[cfg(not(target_arch = "wasm32"))]
 #[path = "session_v2_native_project.rs"]
 pub mod native_project;
+#[cfg(not(target_arch = "wasm32"))]
+#[path = "session_v2_native_review_pin.rs"]
+pub mod native_review_pin;
 
 const PROTOCOL: u16 = 2;
 const MAX_SAFE_REVISION: u64 = (1_u64 << 53) - 1;
