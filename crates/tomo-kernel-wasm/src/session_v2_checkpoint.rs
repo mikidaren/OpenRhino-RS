@@ -77,6 +77,10 @@ pub(crate) struct JournaledSessionV2 {
     pub(crate) native_incarnation: std::sync::Arc<()>,
     #[cfg(not(target_arch = "wasm32"))]
     pub(crate) managed: bool,
+    /// An ordinary document may carry one typed native draft without making
+    /// the document read-only to ordinary editor commands.
+    #[cfg(not(target_arch = "wasm32"))]
+    pub(crate) native_preview: Option<tomo_nurbs::brep::v2::command::PreviewLeaseV2>,
     read_deltas: ReadDeltaJournal,
 }
 
@@ -92,11 +96,18 @@ impl JournaledSessionV2 {
             native_incarnation: std::sync::Arc::new(()),
             #[cfg(not(target_arch = "wasm32"))]
             managed: false,
+            #[cfg(not(target_arch = "wasm32"))]
+            native_preview: None,
             read_deltas: ReadDeltaJournal::default(),
         }
     }
 
     pub(crate) fn session(&self) -> &KernelSessionV2 { &self.session }
+
+    #[cfg(not(target_arch = "wasm32"))]
+    pub(crate) fn native_preview_is_live(&self) -> bool {
+        self.native_preview.as_ref().is_some_and(|lease| self.session.active_preview() == Some(lease))
+    }
 
     pub(crate) fn read_changes_since(&self, base_revision: u64) -> Option<ReadDelta<'_>> {
         self.read_deltas.since(base_revision, self.session.revision())

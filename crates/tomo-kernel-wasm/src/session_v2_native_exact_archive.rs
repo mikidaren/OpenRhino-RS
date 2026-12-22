@@ -114,6 +114,14 @@ impl NativeExactProjectArchive {
         self.0.native_ai.as_ref().map(|l| l.generation)
     }
 
+    pub(super) fn has_terminal_document(&self, document_id: &str) -> bool {
+        self.0.native_ai.as_ref().is_some_and(|l| {
+            l.requests
+                .iter()
+                .any(|r| r.terminal.original_document_id == document_id)
+        })
+    }
+
     /// Preserve the /2 checkpoint and metadata when the trusted host explicitly
     /// adopts it. The caller owns the path, project UUID and generation CAS.
     pub fn adopt_v2(&self, project_id: &str) -> Result<Self> {
@@ -170,11 +178,7 @@ impl NativeExactProjectArchive {
         {
             return invalid();
         }
-        strict_json(metadata_json.as_bytes())?;
-        metadata(metadata_json)?;
-        let metadata = RawValue::from_string(metadata_json.into())
-            .map_err(|_| NativeProjectError::InvalidProject)?;
-        let next = self.next(revision, checkpoint, metadata)?;
+        let next = self.next(revision, checkpoint, checked_metadata(metadata_json)?)?;
         next.verify_checkpoint()?;
         Ok(next)
     }
@@ -188,17 +192,50 @@ impl NativeExactProjectArchive {
         identity: NativeProjectRequestIdentity,
         terminal: NativeProjectTerminal,
     ) -> Result<Self> {
+        self.with_commit(
+            checkpoint,
+            identity,
+            terminal,
+            self.0.project_metadata.clone(),
+            false,
+        )
+    }
+
+    /// Only the bound native store uses this entry point. Its durable callback
+    /// owns an actual kernel candidate, which may contain unsaved ordinary
+    /// edits between the file revision and the confirmed receipt base.
+    pub(super) fn with_trusted_live_commit(
+        &self,
+        checkpoint: &str,
+        identity: NativeProjectRequestIdentity,
+        terminal: NativeProjectTerminal,
+        metadata_json: &str,
+    ) -> Result<Self> {
+        self.with_commit(
+            checkpoint,
+            identity,
+            terminal,
+            checked_metadata(metadata_json)?,
+            true,
+        )
+    }
+
+    fn with_commit(
+        &self,
+        checkpoint: &str,
+        identity: NativeProjectRequestIdentity,
+        terminal: NativeProjectTerminal,
+        metadata: Box<RawValue>,
+        allow_unsaved_base: bool,
+    ) -> Result<Self> {
         if self.resolve(&identity)? != NativeProjectResolution::Unknown {
             return Err(NativeProjectError::AlreadyCommitted);
         }
-        if terminal.receipt.base_revision != self.revision() {
+        let base = terminal.receipt.base_revision;
+        if base < self.revision() || (!allow_unsaved_base && base != self.revision()) {
             return Err(NativeProjectError::StaleGeneration);
         }
-        let mut next = self.next(
-            terminal.receipt.revision,
-            checkpoint,
-            self.0.project_metadata.clone(),
-        )?;
+        let mut next = self.next(terminal.receipt.revision, checkpoint, metadata)?;
         let ledger = next
             .0
             .native_ai
@@ -308,6 +345,12 @@ fn valid_change(change: &KernelChangeV2) -> bool {
         let upserted: BTreeSet<_> = change.upserted.iter().collect();
         change.removed.iter().all(|id| !upserted.contains(id))
     }
+}
+
+fn checked_metadata(json: &str) -> Result<Box<RawValue>> {
+    strict_json(json.as_bytes())?;
+    metadata(json)?;
+    RawValue::from_string(json.into()).map_err(|_| NativeProjectError::InvalidProject)
 }
 
 // The native envelope frames ordinary metadata but never reserializes it.
