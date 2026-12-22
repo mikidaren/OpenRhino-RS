@@ -169,7 +169,7 @@ fn help_text() -> &'static str {
        tomo3d ifc re-export <bundle.json> --out <new.ifc>\n\
        tomo3d kernel ifc-export <checkpoint> --body-id ID --mapping META.json --out NEW.ifc [--cardinal-facets|--advanced-brep]\n\
        tomo3d kernel dxf-inspect-exact <drawing.dxf> [--units declared|mm|cm|m|in|ft]\n\
-       tomo3d kernel dxf-import-exact <drawing.dxf> --checkpoint-out NEW.json [--units declared|mm|cm|m|in|ft]\n\
+       tomo3d kernel dxf-import-exact <drawing.dxf> (--checkpoint-out NEW.json | --reviewed-partial-out NEW.json) [--units declared|mm|cm|m|in|ft]\n\
        tomo3d kernel 3dm-metadata <input.3dm>\n\
        tomo3d kernel 3dm-occurrences <checkpoint|archive.3dm> --root UUID --expect-revision N [--limit N]\n\
        tomo3d kernel 3dm-import <input.3dm> --checkpoint-out NEW.json\n\

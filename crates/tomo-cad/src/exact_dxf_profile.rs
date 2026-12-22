@@ -54,6 +54,22 @@ pub struct ExactDxfProfileReport {
     pub unreferenced_blocks: Vec<String>,
     pub complete: bool,
 }
+/// A block definition that the exact profile did not traverse. Include its
+/// physical rows without inferring a placement or copying raw attributes.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct ExactDxfExcludedBlock {
+    pub block: String,
+    pub reason: &'static str,
+    pub records: Vec<ExactDxfExcludedBlockRecord>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct ExactDxfExcludedBlockRecord {
+    pub line: usize,
+    pub kind: String,
+    pub handle: Option<String>,
+}
+
 fn decoded_name(raw: &str) -> Option<String> {
     let decoded = crate::model::dxf_unicode_name(raw);
     (!decoded.is_empty() && !decoded.contains("\\U+")).then_some(decoded)
@@ -371,6 +387,23 @@ pub fn inspect_exact_dxf_geometry(
     input: &[u8],
     policy: ExactDxfUnitPolicy,
 ) -> P<ExactDxfProfileReport> {
+    inspect_profile(input, policy, false).map(|(report, _)| report)
+}
+
+/// Add a bounded accounting of excluded block contents for a separately
+/// reviewed partial import, without changing the strict read's scope.
+pub fn inspect_exact_dxf_for_review(
+    input: &[u8],
+    policy: ExactDxfUnitPolicy,
+) -> P<(ExactDxfProfileReport, Vec<ExactDxfExcludedBlock>)> {
+    inspect_profile(input, policy, true)
+}
+
+fn inspect_profile(
+    input: &[u8],
+    policy: ExactDxfUnitPolicy,
+    inventory_excluded_blocks: bool,
+) -> P<(ExactDxfProfileReport, Vec<ExactDxfExcludedBlock>)> {
     if input.len() > BYTES {
         return Err(ExactDxfProfileError::Limit);
     }
@@ -435,7 +468,45 @@ pub fn inspect_exact_dxf_geometry(
         .filter(|k| !reader.used.contains(*k))
         .cloned()
         .collect();
-    Ok(reader.report)
+    let mut excluded = Vec::new();
+    if inventory_excluded_blocks {
+        let mut counted = reader.report.source_records.len();
+        for name in &reader.report.unreferenced_blocks {
+            let rows = &blocks[name].rows;
+            counted = counted.saturating_add(rows.len());
+            if counted > CAP {
+                return Err(ExactDxfProfileError::Limit);
+            }
+            let reason = if name
+                .strip_prefix("*PAPER_SPACE")
+                .is_some_and(|suffix| suffix.bytes().all(|b| b.is_ascii_digit()))
+            {
+                "paper_space_block"
+            } else {
+                "unexpanded_block_definition"
+            };
+            let records = rows
+                .iter()
+                .map(|&(marker, fields)| {
+                    // Malformed nested metadata is still accounted for.
+                    let handle = entity_geometry_fields(fields)
+                        .ok()
+                        .and_then(|fields| scalar(&fields, 5).ok().flatten().map(str::to_owned));
+                    ExactDxfExcludedBlockRecord {
+                        line: marker.line,
+                        kind: marker.value.to_ascii_uppercase(),
+                        handle,
+                    }
+                })
+                .collect();
+            excluded.push(ExactDxfExcludedBlock {
+                block: name.clone(),
+                reason,
+                records,
+            });
+        }
+    }
+    Ok((reader.report, excluded))
 }
 pub fn read_exact_dxf_geometry(
     input: &[u8],
