@@ -20,7 +20,7 @@ mod kernel_session_host;
 mod kernel_session_v2_host;
 pub use kernel_session_v2_host::{
     NativeCadReviewCandidate, NativeCadReviewDxf, NativeCadReviewError, NativeCadReviewFormat,
-    NativeCadReviewInput, NativeCadReviewStamp, NativeCadReviewSummary, NativeExactProjectHandleV2,
+    NativeCadReviewInput, NativeCadReviewStamp, NativeCadReviewSummary, NativePickedCadFile, NativeExactProjectHandleV2,
     NativeExactProjectId, NativeExactProjectRoot, NativeKernelSessionV2, MAX_NATIVE_DXF_REVIEW_BYTES,
 };
 mod legacy_kernel_dispatch;
