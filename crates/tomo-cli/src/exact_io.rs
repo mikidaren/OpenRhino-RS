@@ -104,40 +104,50 @@ pub(crate) fn load_checkpoint(path: &Path) -> CliResult<KernelSessionV2> {
     import_checkpoint(path).map_err(|error| error.to_string())
 }
 
+pub(crate) fn flat_render_checkpoint(path: &Path) -> Result<KernelSessionV2, ExactIntakeError> {
+    let session = import_checkpoint(path)?;
+    if session.document_graph().is_some_and(|g| {
+        !g.instances.is_empty() || !g.definitions.is_empty() || !g.source_omissions.is_empty()
+    }) {
+        return Err(ExactIntakeError::UnsupportedScene(
+                "block definitions, instances or source omissions are not rendered or linted as a flat scene",
+            ));
+    }
+    Ok(session)
+}
+
+pub(crate) fn checkpoint_bodies(
+    session: &KernelSessionV2,
+) -> Result<Vec<BrepBodyV2>, ExactIntakeError> {
+    let mut bodies = Vec::new();
+    for (_, entity) in session.entities() {
+        let KernelEntityV2::Body { body } = entity else {
+            return Err(ExactIntakeError::UnsupportedScene(
+                "a body-only operation cannot silently omit standalone curves or points",
+            ));
+        };
+        if bodies.len() == MAX_TOOL_BODIES {
+            return Err(ExactIntakeError::UnsupportedScene(
+                "body cap exceeded for this headless operation",
+            ));
+        }
+        bodies.push(body.clone());
+    }
+    if bodies.is_empty() {
+        return Err(ExactIntakeError::UnsupportedScene(
+            "no live exact bodies in the checkpoint",
+        ));
+    }
+    bodies.sort_by(|a, b| a.id.cmp(&b.id));
+    Ok(bodies)
+}
+
 pub(crate) fn load_bodies(
     path: &Path,
     format: InputFormat,
 ) -> Result<Vec<BrepBodyV2>, ExactIntakeError> {
     if format == InputFormat::Checkpoint {
-        let session = import_checkpoint(path)?;
-        if session.document_graph().is_some_and(|g| {
-            !g.instances.is_empty() || !g.definitions.is_empty() || !g.source_omissions.is_empty()
-        }) {
-            return Err(ExactIntakeError::UnsupportedScene(
-                "block definitions, instances or source omissions are not rendered or linted as a flat scene",
-            ));
-        }
-        let mut bodies = Vec::new();
-        for (_, entity) in session.entities() {
-            let KernelEntityV2::Body { body } = entity else {
-                return Err(ExactIntakeError::UnsupportedScene(
-                    "a body-only operation cannot silently omit standalone curves or points",
-                ));
-            };
-            if bodies.len() == MAX_TOOL_BODIES {
-                return Err(ExactIntakeError::UnsupportedScene(
-                    "body cap exceeded for this headless operation",
-                ));
-            }
-            bodies.push(body.clone());
-        }
-        if bodies.is_empty() {
-            return Err(ExactIntakeError::UnsupportedScene(
-                "no live exact bodies in the checkpoint",
-            ));
-        }
-        bodies.sort_by(|a, b| a.id.cmp(&b.id));
-        return Ok(bodies);
+        return checkpoint_bodies(&flat_render_checkpoint(path)?);
     }
     let input = read_limited_utf8(path, MAX_EXACT_READ_BYTES).map_err(ExactIntakeError::Input)?;
     let body = match format {
