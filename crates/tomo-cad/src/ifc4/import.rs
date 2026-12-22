@@ -247,12 +247,17 @@ impl RelationKind {
     }
 }
 
-struct Relations(BTreeMap<(RelationKind, usize), usize>);
+struct Relations {
+    // Reconcile each membership, not merely each IFC relationship row.
+    pending: BTreeMap<(RelationKind, usize), usize>,
+    validated_containment: BTreeMap<usize, (String, usize)>,
+}
 
 impl Relations {
     fn index(d: &SpfDocument) -> R<Self> {
         let mut by_child = BTreeMap::new();
         let mut count = 0;
+        let mut extra_members = 0;
         for (&n, r) in &d.rows {
             if !r.keyword.starts_with("IFCREL") {
                 continue;
@@ -277,42 +282,68 @@ impl Relations {
                 return Err(bad());
             }
             let target = &r.args[kind.child_slot()];
-            let child = if kind == RelationKind::Voids {
-                rf(target)?
+            let members = if kind == RelationKind::Voids {
+                std::slice::from_ref(target)
             } else {
-                // The closed profile never admits shared or multi-child relationships.
-                let [target] = list(target)? else {
-                    return Err(bad());
-                };
-                rf(target)?
+                list(target)?
             };
-            if by_child.insert((kind, child), n).is_some() {
+            let shared = d.schema == IfcSourceSchema::Ifc2x3 && kind == RelationKind::Contained;
+            if members.is_empty() || (!shared && members.len() != 1) {
                 return Err(bad());
             }
+            // Keep the original relation-row budget independently of its fan-out.
+            extra_members += members.len() - 1;
+            if extra_members > MAX_OBJECTS {
+                return Err(Ifc4Error::ResourceLimit);
+            }
+            for member in members {
+                let child = rf(member)?;
+                if let Some(previous) = by_child.insert((kind, child), n) {
+                    if d.schema == IfcSourceSchema::Ifc2x3 && kind == RelationKind::Properties {
+                        return Err(Ifc4Error::Ifc2x3MultiplePropertyRelations {
+                            previous,
+                            current: n,
+                            child,
+                        });
+                    }
+                    return Err(bad());
+                }
+            }
         }
-        Ok(Self(by_child))
+        Ok(Self {
+            pending: by_child,
+            validated_containment: BTreeMap::new(),
+        })
     }
 
     fn contains(&self, kind: RelationKind, child: usize) -> bool {
-        self.0.contains_key(&(kind, child))
+        self.pending.contains_key(&(kind, child))
     }
 
     fn consume(
-        &self,
+        &mut self,
         d: &SpfDocument,
         u: &mut BTreeSet<usize>,
         ids: &mut BTreeSet<u128>,
         kind: RelationKind,
         child: usize,
     ) -> R<(String, usize)> {
-        let &n = self.0.get(&(kind, child)).ok_or_else(bad)?;
+        let n = self.pending.remove(&(kind, child)).ok_or_else(bad)?;
+        if let Some(binding) = self.validated_containment.get(&n) {
+            // First member validated the source GlobalId and OwnerHistory.
+            return Ok(binding.clone());
+        }
         let a = row(d, u, n, kind.keyword(), 6)?;
         let uuid = common(d, u, a, ids)?;
         for v in &a[2..4] {
             null(v)?;
         }
         let parent_slot = if kind.child_slot() == 4 { 5 } else { 4 };
-        Ok((uuid, rf(&a[parent_slot])?))
+        let binding = (uuid, rf(&a[parent_slot])?);
+        if kind == RelationKind::Contained && list(&a[4])?.len() > 1 {
+            self.validated_containment.insert(n, binding.clone());
+        }
+        Ok(binding)
     }
 }
 // Source operands must be actual certified cardinal boxes, not a pre-cut
@@ -456,7 +487,7 @@ fn read_document(d: SpfDocument) -> R<Ifc4Import> {
     let legacy = d.schema == IfcSourceSchema::Ifc2x3;
     // One bounded pass over relationship rows replaces per-occurrence
     // scans without loosening the certified profile's semantic checks.
-    let relations = Relations::index(&d)?;
+    let mut relations = Relations::index(&d)?;
     let mut u = BTreeSet::new();
     let mut ids = BTreeSet::new();
     let projects: Vec<_> = d
@@ -913,7 +944,11 @@ fn read_document(d: SpfDocument) -> R<Ifc4Import> {
             },
         });
     }
-    if occurrences.is_empty() || u.len() != d.rows.len() || used_materials != material_rows {
+    if occurrences.is_empty()
+        || !relations.pending.is_empty()
+        || u.len() != d.rows.len()
+        || used_materials != material_rows
+    {
         return Err(bad());
     }
     Ok(Ifc4Import {

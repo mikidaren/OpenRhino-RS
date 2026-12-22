@@ -38,6 +38,12 @@ pub enum Ifc4Error {
     Unsupported(&'static str),
     #[error("IFC2X3 source refused: {0}")]
     Ifc2x3Profile(&'static str),
+    #[error("IFC2X3 source refused: IFCRELDEFINESBYPROPERTIES #{previous} and #{current} both bind #{child}; multiple property bindings are outside the certified profile")]
+    Ifc2x3MultiplePropertyRelations {
+        previous: usize,
+        current: usize,
+        child: usize,
+    },
     #[error("IFC4 resource limit exceeded")]
     ResourceLimit,
 }
