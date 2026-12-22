@@ -1,0 +1,84 @@
+//! Only the main application page may explicitly save or stage an app-owned
+//! library UUID. Neither operation accepts a path, checkpoint or CAD payload.
+use crate::kernel_session_v2_host::{
+    LibrarySaved, LibraryStage, NativeExactProjectRoot, NativeKernelSessionV2,
+};
+use tauri::{AppHandle, Manager, WebviewWindow};
+use tomo_kernel_wasm::session_v2::native_project::NativeProjectError;
+
+fn trusted(window: &WebviewWindow) -> bool {
+    if !crate::trusted_main(window) {
+        return false;
+    }
+    let Ok(url) = window.url() else { return false };
+    let host = url.host_str();
+    let packaged = url.port().is_none()
+        && matches!(
+            (url.scheme(), host),
+            ("tauri", Some("localhost")) | ("http" | "https", Some("tauri.localhost"))
+        );
+    let dev = tauri::is_dev()
+        && url.scheme() == "http"
+        && host == Some("localhost")
+        && url.port() == Some(1420);
+    (packaged || dev) && url.username().is_empty() && url.password().is_none()
+}
+
+fn reason(error: NativeProjectError) -> &'static str {
+    match error {
+        NativeProjectError::StaleGeneration => "projectLibraryStale",
+        NativeProjectError::DocumentUnavailable => "projectLibraryUnavailable",
+        NativeProjectError::InvalidProject => "projectLibraryInvalid",
+        _ => "projectLibraryFailed",
+    }
+}
+
+async fn with_host<T: Send + 'static>(
+    window: WebviewWindow,
+    app: AppHandle,
+    f: impl FnOnce(&NativeKernelSessionV2, &NativeExactProjectRoot) -> Result<T, NativeProjectError>
+        + Send
+        + 'static,
+) -> Result<T, &'static str> {
+    if !trusted(&window) {
+        return Err("projectLibraryUntrusted");
+    }
+    tauri::async_runtime::spawn_blocking(move || {
+        let root = app
+            .try_state::<NativeExactProjectRoot>()
+            .ok_or("projectLibraryUnavailable")?;
+        let host = app
+            .try_state::<NativeKernelSessionV2>()
+            .ok_or("projectLibraryUnavailable")?;
+        f(&host, &root).map_err(reason)
+    })
+    .await
+    .map_err(|_| "projectLibraryUnavailable")?
+}
+
+#[tauri::command]
+pub(crate) async fn project_library_save_v1(
+    window: WebviewWindow,
+    app: AppHandle,
+    document_id: String,
+    expected_revision: u64,
+    metadata_json: String,
+) -> Result<LibrarySaved, &'static str> {
+    with_host(window, app, move |host, root| {
+        host.library_save(root, &document_id, expected_revision, &metadata_json)
+    })
+    .await
+}
+
+#[tauri::command]
+pub(crate) async fn project_library_stage_v1(
+    window: WebviewWindow,
+    app: AppHandle,
+    project_id: String,
+    document_id: String,
+) -> Result<LibraryStage, &'static str> {
+    with_host(window, app, move |host, root| {
+        host.library_stage(root, &project_id, &document_id)
+    })
+    .await
+}

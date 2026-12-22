@@ -1,3 +1,4 @@
+import {libraryMetadataFits} from "../api/projectLibraryPort";
 import { MAX_KERNEL_PROJECT_BYTES as MAX_BYTES } from "./projectSizeProbe";
 import {checkKernelSessionProjectKeys} from "../core/exactProjectKeys";
 import {
@@ -71,7 +72,7 @@ function metadataEnvelope(raw:unknown):Tomo3DProjectFile {
   return parsed.project;
 }
 
-function captureMetadata(state:Tomo3DProjectState):Tomo3DProjectFile {
+export function captureMetadata(state:Tomo3DProjectState):Tomo3DProjectFile {
   if (state.meshes?.length || state.curves?.length) throw Error("Rust project metadata cannot own mixed scene objects.");
   const allowed:Record<string,unknown> = {};
   for (const [k,v] of Object.entries(state)) {
@@ -171,6 +172,27 @@ export async function stageColdKernelV2(text:string,port:Port,options:ColdOpenOp
   const {archive}=decoded;
   if (!current()) throw Error("Rust project open was superseded.");
   const {revision}=await request(port,{op:"stage_open",documentId,archive:archive.kernelCheckpoint});
+  return finishStage(port,options,revision,()=>{
+    if (revision !== archive.kernelRevision) throw Error("Rust checkpoint does not match the saved revision.");
+    return archive.projectMetadata;
+  });
+}
+
+/** The metadata and revision are the same native stage receipt. Do not
+ * request a checkpoint or parse the underlying v3/v4 file in the renderer. */
+export async function stageManagedKernelV2(projectId:string,port:Port,options:ColdOpenOptions,
+    stage:(projectId:string,id:string)=>Promise<{revision:number;metadataJson:unknown}>) {
+  if(!options.current())throw Error("Library open was superseded.");
+  const result=await stage(projectId,options.documentId);
+  return finishStage(port,options,result.revision,()=>{
+    if(!libraryMetadataFits(result.metadataJson))throw Error("Unsupported native metadata size.");
+    const value:unknown=JSON.parse(result.metadataJson);
+    checkKernelSessionProjectKeys('{"projectMetadata":'+result.metadataJson+'}');
+    return metadataEnvelope(value);
+  });
+}
+async function finishStage(port:Port,{documentId,chordTolerance,current}:ColdOpenOptions,revision:number,
+    readMetadata:()=>Tomo3DProjectFile):Promise<ColdKernelOpenV2> {
   const lease={documentId,revision};
   let retirement:Promise<void>|undefined;
   const retire=()=>retirement ??= request(port,{op:"close",documentId,expectedRevision:revision}).then(closed=>{
@@ -179,15 +201,15 @@ export async function stageColdKernelV2(text:string,port:Port,options:ColdOpenOp
   const stillCurrent=()=>!retirement && current();
   try {
     if (!stillCurrent()) throw Error("Rust project open was superseded.");
-    if (revision !== archive.kernelRevision) throw Error("Rust checkpoint does not match the saved revision.");
+    const projectMetadata=readMetadata();
     const snapshot=await request(port,{op:"read",documentId,expectedRevision:revision,chordTolerance});
     if (!stillCurrent()) throw Error("Rust project open was superseded.");
     const projection=projectKernelReadReplyV2(snapshot.raw,lease);
     if (!projection) throw Error("Invalid Rust read receipt for the staged project.");
-    return Object.freeze({...lease,token:Object.freeze({}),projection,projectMetadata:archive.projectMetadata,
+    return Object.freeze({...lease,token:Object.freeze({}),projection,projectMetadata,
       current:stillCurrent,retire});
   } catch(e) {
-    void retire().catch(()=>{}); // Best effort only after a correlated successful stage.
+    await retire().catch(()=>{}); // Best effort only after a correlated successful stage.
     throw e;
   }
 }

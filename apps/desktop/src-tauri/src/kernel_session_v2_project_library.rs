@@ -1,0 +1,119 @@
+//! App-private exact projects. Each live incarnation retains its own native
+//! file authority; the current viewport and one staged replacement may coexist.
+use super::*;
+use serde::Serialize;
+use std::collections::HashMap;
+
+const MAX_METADATA_BYTES: usize = 48 * 1024;
+pub(super) type OwnedHandles = HashMap<String, NativeExactProjectHandleV2>;
+
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+pub(crate) struct LibrarySaved {
+    pub project_id: String,
+    pub document_id: String,
+    pub revision: u64,
+}
+
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+pub(crate) struct LibraryStage {
+    #[serde(flatten)]
+    pub saved: LibrarySaved,
+    pub metadata_json: String,
+}
+
+fn receipt(handle: &NativeExactProjectHandleV2) -> LibrarySaved {
+    LibrarySaved {
+        project_id: handle.project_id().to_owned(),
+        document_id: handle.document_id().to_owned(),
+        revision: handle.binding.saved_revision(),
+    }
+}
+
+impl NativeKernelSessionV2 {
+    pub(crate) fn library_save(
+        &self,
+        root: &NativeExactProjectRoot,
+        document_id: &str,
+        revision: u64,
+        metadata_json: &str,
+    ) -> Result<LibrarySaved, NativeProjectError> {
+        NativeExactProjectId::parse(document_id)?;
+        if metadata_json.len() > MAX_METADATA_BYTES {
+            return Err(NativeProjectError::InvalidProject);
+        }
+        // Both commands lock handles before the registry. Ordinary kernel
+        // dispatch uses only the registry. Never call dispatch recursively.
+        let mut handles = self
+            .2
+            .lock()
+            .map_err(|_| NativeProjectError::DocumentUnavailable)?;
+        let mut registry = self
+            .0
+            .lock()
+            .map_err(|_| NativeProjectError::DocumentUnavailable)?;
+        handles.retain(|_, h| h.binding.is_open_in(&registry));
+        if let Some(handle) = handles.get_mut(document_id) {
+            handle.file.save_ordinary(
+                &mut registry,
+                &mut handle.binding,
+                revision,
+                metadata_json,
+            )?;
+            return Ok(receipt(handle));
+        }
+        if handles.len() >= 2 {
+            return Err(NativeProjectError::DocumentUnavailable);
+        }
+        for _ in 0..8 {
+            let id = NativeExactProjectId::generate();
+            match root.create_live(&registry, &id, document_id, revision, metadata_json) {
+                Ok((file, binding)) => {
+                    let handle = NativeExactProjectHandleV2 { file, binding };
+                    let saved = receipt(&handle);
+                    handles.insert(document_id.to_owned(), handle);
+                    return Ok(saved);
+                }
+                Err(NativeProjectError::AlreadyInitialized) => continue,
+                Err(error) => return Err(error),
+            }
+        }
+        Err(NativeProjectError::AlreadyInitialized)
+    }
+
+    pub(crate) fn library_stage(
+        &self,
+        root: &NativeExactProjectRoot,
+        project_id: &str,
+        fresh_document_id: &str,
+    ) -> Result<LibraryStage, NativeProjectError> {
+        let id = NativeExactProjectId::parse(project_id)?;
+        NativeExactProjectId::parse(fresh_document_id)?;
+        let mut handles = self
+            .2
+            .lock()
+            .map_err(|_| NativeProjectError::DocumentUnavailable)?;
+        let mut registry = self
+            .0
+            .lock()
+            .map_err(|_| NativeProjectError::DocumentUnavailable)?;
+        handles.retain(|_, h| h.binding.is_open_in(&registry));
+        if handles.len() >= 2 || handles.contains_key(fresh_document_id) {
+            return Err(NativeProjectError::DocumentUnavailable);
+        }
+        let (file, binding, metadata_json) =
+            root.reopen_with_metadata(&mut registry, &id, fresh_document_id, MAX_METADATA_BYTES)?;
+        let handle = NativeExactProjectHandleV2 { file, binding };
+        let saved = receipt(&handle);
+        handles.insert(fresh_document_id.to_owned(), handle);
+        Ok(LibraryStage {
+            saved,
+            metadata_json,
+        })
+    }
+}
+
+#[cfg(test)]
+#[path = "kernel_session_v2_project_library_tests.rs"]
+mod tests;

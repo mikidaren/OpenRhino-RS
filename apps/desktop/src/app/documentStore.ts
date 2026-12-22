@@ -414,9 +414,16 @@ export class DocumentStore<E> {
 
   /** Atomically install a detached, correlated stage_open projection and retire only an empty session. */
   replaceWithColdKernelV2(patch:Partial<DocSnapshot>,capture:()=>E,publish:(next:Scene)=>void,
-      view:KernelReadProjectionV2,lease:KernelReadLeaseV2,adoption:object,current:()=>boolean) {
+      view:KernelReadProjectionV2,lease:KernelReadLeaseV2,adoption:object,current:()=>boolean,
+      confirmedManagedPrior?:KernelReadProjectionV2) {
     return this.#withMutation(false,()=>{
-      if(!current()||!adoption||!this.#isEmptyHost()||this.hasHistory||this.hasKernelHistoryAuthority()||
+      // Only the explicit managed-open flow passes the exact prior view after
+      // a native stage/read and discard confirmation. Ordinary file opens stay cold.
+      const prior=this.#kernel;
+      const matching=confirmedManagedPrior && prior?.protocol===2 && prior.active &&
+        prior.session===this.session && !prior.adoption && !prior.holdsAuthoring && prior.view===confirmedManagedPrior;
+      if(!current()||!adoption||!this.#isEmptyHost()||this.hasHistory||
+          (confirmedManagedPrior ? !matching : this.hasKernelHistoryAuthority())||
           this.#kernel?.adoption&&this.#kernel.session===this.session||
           (this.getKernelReadProjection()??this.getKernelReadProjectionV2())?.documentId===lease.documentId||
           !lease.documentId||!validReadV2(view,lease,lease.documentId)||

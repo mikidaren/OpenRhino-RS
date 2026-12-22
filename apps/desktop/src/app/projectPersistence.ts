@@ -1,3 +1,4 @@
+import type {KernelReadProjectionV2} from "./kernelReadProjectionV2";
 import type { Tomo3DProjectState, Tomo3DProjectFile } from "../core/projectIO";
 import type { ReferenceImage } from "../core/referenceImage";
 import type { DocSnapshot } from "./types";
@@ -115,7 +116,7 @@ type OpenPort = {
   rustProjectLocked:()=>boolean; refuseRustReplacement:()=>boolean; hasProjectWork:()=>boolean;
   blankLayoutSheet:DocSnapshot["layoutSheet"];
   confirm:(message:string)=>boolean; lang:string; log:FileNotice; setStatus:(status:string)=>void;
-  publish:(patch:Partial<DocSnapshot>,cold?:{opened:ColdKernelOpen|ColdKernelOpenV2;current:()=>boolean},confirmedNew?:ConfirmedExactNewV2)=>boolean;
+  publish:(patch:Partial<DocSnapshot>,cold?:{opened:ColdKernelOpen|ColdKernelOpenV2;current:()=>boolean;managedPrior?:KernelReadProjectionV2},confirmedNew?:ConfirmedExactNewV2)=>boolean;
   adoptV2:(raw:string,current:()=>boolean,publish:(candidate:ColdKernelOpenV2)=>boolean)=>Promise<boolean>;
   setPendingCold:(opened:ColdKernelOpen|undefined)=>void;
   resetBeforeLegacyPublish:(p:Tomo3DProjectFile)=>void;
@@ -126,8 +127,30 @@ export function createProjectReplace({
   store,legacyKernel,interactive,currentProjectName,readCurrentSaveProject,rustProjectLocked,
   refuseRustReplacement,hasProjectWork,blankLayoutSheet,confirm,lang,log,setStatus,publish,adoptV2,
   setPendingCold,resetBeforeLegacyPublish,afterPublish,
-}:OpenPort):ApplyProject {
-  return async function applyTomo3DProject(ticket,payload,sourceName,creating=false,v2Archive,confirmedNew) {
+}:OpenPort) {
+  const confirmDiscard=()=>confirm(lang==="zh-CN"
+    ?"替换当前工程？任何未保存的修改都会丢失。":"Replace the current project? Any unsaved changes will be lost.");
+  async function fromLibrary(ticket:OpenTicket,id:string,prior:KernelReadProjectionV2|undefined,ready:()=>boolean,
+      stage:(current:()=>boolean,install:(candidate:ColdKernelOpenV2)=>boolean)=>Promise<boolean>) {
+    const current=()=>ticket.unchanged()&&ready()&&!interactive()&&(!!prior||!hasProjectWork()&&!rustProjectLocked());
+    if(!current())throw Error("Use a blank workspace or a ready exact project to open a library slot.");
+    let restored:Tomo3DProjectFile|undefined;
+    const installed=await stage(current,c=>{
+      if(!current()||!c.current()||hasProjectWork()&&!confirmDiscard()||!current()||!c.current())return false;
+      const p=c.projectMetadata;
+      const patch:Partial<DocSnapshot>={exactRegistry:null,sceneMeshes:[],sceneCurves:[],graph:p.blueprint,
+        modelUnits:p.options?.units??DEFAULT_RHINO_OPTIONS.units,cplane:p.cplane??WORLD_TOP_CPLANE,
+        layoutSheet:p.layoutSheet??blankLayoutSheet,commentGroups:p.commentGroups??[],annotations:p.annotations??[],
+        referenceImages:p.referenceImages??[],layers:p.layers,activeLayer:p.activeLayer,selectedMeshIds:[],selectedCurveIds:[]};
+      if(!publish(patch,{opened:c,current,managedPrior:prior}))return false;
+      restored=p;return true;
+    });
+    if(!installed||!restored)return false;
+    resetBeforeLegacyPublish(restored);
+    await afterPublish(restored,{ticket,creating:false,example:false,sourceName:id});
+    return true;
+  }
+  const applyTomo3DProject:ApplyProject=async function(ticket,payload,sourceName,creating=false,v2Archive,confirmedNew) {
       if (confirmedNew && (!creating || sourceName !== undefined || v2Archive || payload.kind !== "legacy")) return false;
       let p=payload.project;
       const migrated=payload.kind==="legacy" && payload.migratedFromV1;
@@ -190,9 +213,7 @@ export function createProjectReplace({
       // Only a complete, still-current user file may ask to replace work.
       // Internal examples and New have their own entry-point policies.
       if (!canReplace()) return false;
-      if (!creating && sourceName !== undefined && hasProjectWork() && !confirm(lang === "zh-CN"
-        ? "替换当前工程？任何未保存的修改都会丢失。"
-        : "Replace the current project? Any unsaved changes will be lost.")) return false;
+      if (!creating && sourceName !== undefined && hasProjectWork() && !confirmDiscard()) return false;
       if (!canReplace()) return false;
       const example = !creating && sourceName === undefined;
       const cutaway = example ? p.layerStates?.find(s => s.name === "Cutaway") : undefined;
@@ -273,4 +294,5 @@ export function createProjectReplace({
       if (ready) setStatus(visibilityOnOpen ?? `Opened project “${p.name}”.`);
       return true;
   };
+  return Object.assign(applyTomo3DProject,{fromLibrary});
 }

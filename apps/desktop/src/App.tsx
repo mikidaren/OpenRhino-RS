@@ -278,6 +278,7 @@ const PluginManagerModal = lazy(() => import("./components/PluginManagerModal"))
 /* Q-21B: type-only import (erased at build) — the runtime layer-state
    manager is lazy-loaded via dynamic import() below. */
 import type { LayerStateEntry,SavedLayerState } from "./rhino/layerStates";
+import {readProjectSnapshot} from "./app/readProjectSnapshot";
 import { DocumentStore,type DocumentUndoScope } from "./app/documentStore";
 import { createOpenGate,rustProjectProtected } from "./app/projectOpen";
 /* Q-16B: type-only import (erased at build) — the runtime serializer is
@@ -1222,7 +1223,7 @@ export default function App() {
 
   const commit = useCallback(
     (patch: Partial<DocSnapshot>, record: boolean | "replace" = true, scope:DocumentUndoScope="full",
-      cold?:{opened:ColdKernelOpen|ColdKernelOpenV2;current:()=>boolean}, confirmedNew?:ConfirmedExactNewV2) => {
+      cold?:{opened:ColdKernelOpen|ColdKernelOpenV2;current:()=>boolean;managedPrior?:ColdKernelOpenV2["projection"]}, confirmedNew?:ConfirmedExactNewV2) => {
       endColdStart();
       const publish=(next:ReturnType<typeof documentStore.getSnapshot>)=>{
         const nextOwners = patch.blockInstances && blockMemberIndex(patch.blockInstances);
@@ -1242,7 +1243,7 @@ export default function App() {
         ? documentStore.replaceWithBlankAfterExactV2(patch,takeSnapshot,publish,confirmedNew.view,confirmedNew.current)
         : cold&&record==="replace"
         ? ("projection" in cold.opened
-          ? documentStore.replaceWithColdKernelV2(patch,takeSnapshot,publish,cold.opened.projection,cold.opened,cold.opened.token,cold.current)
+          ? documentStore.replaceWithColdKernelV2(patch,takeSnapshot,publish,cold.opened.projection,cold.opened,cold.opened.token,cold.current,cold.managedPrior)
           : documentStore.replaceWithColdKernel(patch,takeSnapshot,publish,cold.opened.reply,cold.opened.token,cold.current))
         : documentStore.commit(patch,takeSnapshot,publish,record==="replace"?"replace":record?"record":"update",scope);
       if(!changed) {
@@ -3238,37 +3239,16 @@ export default function App() {
       if (edit.session === documentStore.session) edit.cancelled = true;
   }, [documentStore,lineStartGate]);
 
-  const readCurrentSaveProject = (snapshot:ReturnType<typeof documentStore.getSnapshot>, projectName:string) => ({
-          ...snapshot.exactRegistry?.projectBodies(),
-          ...(snapshot.cadLineReferences.length ? {cadLineReferences:snapshot.cadLineReferences} : {}),
-          name: projectName,
-          meshes: snapshot.sceneMeshes,
-          curves: snapshot.sceneCurves,
-          layers: layersRef.current,
-          activeLayer: activeLayerRef.current,
-          blueprint: graphRef.current,
-          commentGroups: pendingCommentGroupsRef.current,
-          annotations: annotationsRef.current,
-          layoutSheet: layoutSheetRef.current,
-          namedViews: namedViewsRef.current,
-          cplane: cplaneRef.current,
-          lights: sceneLightsRef.current,
-          displayMode: displayModeRef.current,
-          options: optionsWithModelUnits(rhinoOptionsRef.current,snapshot.modelUnits),
-          referenceImages: referenceImagesRef.current,
-          subdCages: Array.from(subdCagesRef.current, ([meshId, cage]) => ({ meshId, cage })),
-          hiddenMeshIds: hiddenMeshIdsRef.current,
-          hiddenCurveIds: hiddenCurveIdsRef.current,
-          lockedMeshIds: lockedMeshIdsRef.current,
-          lockedCurveIds: lockedCurveIdsRef.current,
-          archPropsMap: archPropsMapRef.current,
-          groups: groupsRef.current,
-          blocks: blocksRef.current,
-          blockInstances: blockInstancesRef.current,
-          historyLinks: [...historyLinksRef.current],
-          sunStudy: sunStudyStateRef.current,
-          layerStates: savedLayerStatesRef.current,
-  });
+  const readCurrentSaveProject = (snapshot:ReturnType<typeof documentStore.getSnapshot>,projectName:string) =>
+    readProjectSnapshot(snapshot,projectName,{
+      layers:layersRef,activeLayer:activeLayerRef,blueprint:graphRef,commentGroups:pendingCommentGroupsRef,
+      annotations:annotationsRef,layoutSheet:layoutSheetRef,namedViews:namedViewsRef,cplane:cplaneRef,
+      lights:sceneLightsRef,displayMode:displayModeRef,referenceImages:referenceImagesRef,
+      hiddenMeshIds:hiddenMeshIdsRef,hiddenCurveIds:hiddenCurveIdsRef,lockedMeshIds:lockedMeshIdsRef,lockedCurveIds:lockedCurveIdsRef,
+      archPropsMap:archPropsMapRef,groups:groupsRef,blocks:blocksRef,blockInstances:blockInstancesRef,
+      sunStudy:sunStudyStateRef,layerStates:savedLayerStatesRef,
+    },{options:optionsWithModelUnits(rhinoOptionsRef.current,snapshot.modelUnits),
+      subdCages:Array.from(subdCagesRef.current,([meshId,cage])=>({meshId,cage})),historyLinks:[...historyLinksRef.current]});
 
   const saveTomo3DProject=useMemo(()=>createProjectSave({
     store:documentStore,refuseSaveDuringExplicitEdit,readCurrentSaveProject,rustProjectLocked,log,
@@ -3924,6 +3904,24 @@ export default function App() {
     dispatchRawCommand({
       repeat: repeatLast,
       guard(text, commandToken, inMacro) {
+        if(/^(?:SaveToLibrary|OpenFromLibrary)$/i.test(commandToken)){
+          return import("./app/managedProjectCommand").then(({runManagedProjectCommand})=>runManagedProjectCommand(text,{
+            desktop:isTauri,manual:!inMacro&&!ownsAiSession,log,
+            save:async()=>{
+              if(refuseSaveDuringExplicitEdit())throw Error("Finish the current edit before saving.");
+              return exactV2.saveManaged(()=>readCurrentSaveProject(documentStore.getSnapshot(),graphRef.current.name?.trim()||projectNameRef.current||"Untitled"));
+            },
+            open:async id=>{
+              const ticket=beginDocumentIntent(),view=documentStore.getKernelReadProjectionV2(),owner=exactV2.active();
+              const snapshot=()=>JSON.stringify(readCurrentSaveProject(documentStore.getSnapshot(),projectNameRef.current));
+              const prior=view?snapshot():undefined;
+              const ready=()=>documentStore.getKernelReadProjectionV2()===view && !exactEditSubmitting() &&
+                ![...pendingExplicitEdits.current].some(e=>!e.cancelled && e.session===documentStore.session) &&
+                (!view||!!owner&&owner===exactV2.active()&&owner.controller.canSave()&&snapshot()===prior);
+              return applyTomo3DProject.fromLibrary(ticket,id,view,ready,(current,install)=>exactV2.adopt({managedProject:id},current,install));
+            }
+          }));
+        }
         if(/^_?restoreautosave$/i.test(commandToken)){
           if(!inMacro&&!ownsAiSession&&/^_?restoreautosave$/i.test(text))return restoreAutosave();
           log("info","RestoreAutosave: run the standalone command without arguments.");
@@ -3963,6 +3961,7 @@ export default function App() {
     }, raw, inMacro, ownsAiSession),
     [commit, dispatchExact, readWall, cancelEdgeFilter, applySunStudyCommand, exactEligible, exactV2,
       executeParsed, handleLayerStateCommand, handlePluginCommand, log, repeatLast, saveTomo3DProject,
+      applyTomo3DProject,beginDocumentIntent,exactEditSubmitting,isTauri,refuseSaveDuringExplicitEdit,
       triggerOpenProject, triggerImportGh, documentStore, restoreAutosave, rhinoOptionsRef],
   );
 

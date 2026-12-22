@@ -125,3 +125,18 @@ it("does not enter a later parsed command family after a pending layer lookup lo
   release(); expect(await work).toBe(true);
   expect(seen).toEqual(["layer"]);
 });
+
+it("routes library commands from the physical command line only, without cancelling previews or starting a batch", async()=>{
+  const {ports,trace}=harness({consumeToolText:()=>{throw Error("must not consume as a point or distance")}});
+  await dispatchCommandLine(ports,"SaveToLibrary",true);
+  expect(trace.splice(0)).toEqual(["issue:false:SaveToLibrary"]);
+  for(const [raw,manual,owner] of [
+    ["SaveToLibrary",false,undefined],
+    ["SaveToLibrary",true,()=>true],
+    ["Box; SaveToLibrary",true,undefined],
+    ["OpenFromLibrary 2222; Box",true,undefined],
+  ] as const) {
+    await dispatchCommandLine(ports,raw,manual,owner);
+    expect(trace.splice(0)).toEqual(["error:Project library commands must be entered directly and alone."]);
+  }
+});

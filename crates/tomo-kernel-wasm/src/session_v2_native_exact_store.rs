@@ -137,6 +137,35 @@ impl NativeExactProjectRoot {
         id: &NativeExactProjectId,
         document_id: &str,
     ) -> Result<(NativeExactProjectFile, NativeExactProjectBinding)> {
+        let (file, binding, ()) = self.reopen_inspecting(registry, id, document_id, |_| Ok(()))?;
+        Ok((file, binding))
+    }
+
+    /// Return the ordinary metadata from precisely the generation installed in
+    /// the registry. Refuse oversized metadata before creating an incarnation.
+    pub fn reopen_with_metadata(
+        &self,
+        registry: &mut KernelDocumentRegistryV2,
+        id: &NativeExactProjectId,
+        document_id: &str,
+        metadata_limit: usize,
+    ) -> Result<(NativeExactProjectFile, NativeExactProjectBinding, String)> {
+        self.reopen_inspecting(registry, id, document_id, |archive| {
+            let text = archive.project_metadata_json();
+            if text.len() > metadata_limit {
+                return Err(NativeProjectError::InvalidProject);
+            }
+            Ok(text.to_owned())
+        })
+    }
+
+    fn reopen_inspecting<T>(
+        &self,
+        registry: &mut KernelDocumentRegistryV2,
+        id: &NativeExactProjectId,
+        document_id: &str,
+        inspect: impl FnOnce(&NativeExactProjectArchive) -> Result<T>,
+    ) -> Result<(NativeExactProjectFile, NativeExactProjectBinding, T)> {
         validate_private_root(&self.0)?;
         let mut file = NativeExactProjectFile::from_owned_directory(&self.0, &id.filename())?;
         file.private_root = true;
@@ -145,8 +174,9 @@ impl NativeExactProjectRoot {
         let _lock = NativeProjectAuthority::lock_file(&file.lock_path, false)?;
         let archive = file.read()?;
         NativeExactProjectFile::match_project(&archive, id.as_str())?;
+        let projection = inspect(&archive)?;
         let binding = file.install_reopened(registry, document_id, &archive)?;
-        Ok((file, binding))
+        Ok((file, binding, projection))
     }
 }
 
@@ -178,6 +208,16 @@ pub struct NativeExactProjectBinding {
 }
 
 impl NativeExactProjectBinding {
+    pub fn saved_revision(&self) -> u64 {
+        self.saved_revision
+    }
+
+    /// Do not treat a matching renderer ID as authority over a live file.
+    pub fn is_open_in(&self, registry: &KernelDocumentRegistryV2) -> bool {
+        registry.open.get(&self.document_id)
+            .is_some_and(|s| Arc::ptr_eq(&s.native_incarnation, &self.incarnation))
+    }
+
     pub fn document_id(&self) -> &str {
         &self.document_id
     }
@@ -442,7 +482,9 @@ impl NativeExactProjectFile {
         metadata_json: &str,
     ) -> Result<()> {
         let session = self.bound_session(registry, binding)?;
-        if session.session().revision() != expected_revision || session.native_preview_is_live() {
+        if session.session().revision() != expected_revision
+            || session.session().active_preview().is_some()
+        {
             return Err(NativeProjectError::StaleGeneration);
         }
         let _lock = self.lock()?;
