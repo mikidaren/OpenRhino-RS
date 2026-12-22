@@ -1,6 +1,8 @@
 //! Explicit source-level diagnostics for a bounded exact curve DXF profile.
 //! Never uses the legacy display tessellator.
 use super::*;
+#[path = "dxf_source_audit.rs"]
+pub mod source_audit;
 #[path = "exact_dxf_affine.rs"]
 mod dxfinsert;
 use dxfinsert::AffineInsert as Pose;

@@ -681,7 +681,7 @@ pub(crate) use native_3dm_cli::{run_export as run_3dm_export, run_import as run_
 
 #[path = "native_dxf_cli.rs"]
 mod native_dxf_cli;
-pub(crate) use native_dxf_cli::{import as run_dxf_import, inspect as run_dxf_inspect};
+pub(crate) use native_dxf_cli::{import as run_dxf_import, inspect as run_dxf_inspect, source_audit as run_dxf_source_audit};
 
 pub(crate) fn run_3dm_metadata(args: &[String]) -> CliResult<Value> {
     let a = ToolArgs::new(args, &[], &[], "kernel 3dm-metadata <input.3dm>")?;

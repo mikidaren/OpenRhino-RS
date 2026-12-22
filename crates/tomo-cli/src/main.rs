@@ -172,8 +172,9 @@ fn help_text() -> &'static str {
        tomo3d ifc verify-checkpoint <bundle.json> --checkpoint <checkpoint.json>\n\
        tomo3d ifc re-export <bundle.json> --out <new.ifc>\n\
        tomo3d kernel ifc-export <checkpoint> --body-id ID --mapping META.json --out NEW.ifc [--cardinal-facets|--advanced-brep]\n\
+       tomo3d kernel dxf-source-audit <drawing.dxf> [--units declared|mm|cm|m|in|ft]\n\
        tomo3d kernel dxf-inspect-exact <drawing.dxf> [--units declared|mm|cm|m|in|ft]\n\
-       tomo3d kernel dxf-import-exact <drawing.dxf> (--checkpoint-out NEW.json | --reviewed-partial-out NEW.json) [--units declared|mm|cm|m|in|ft]\n\
+       tomo3d kernel dxf-import-exact <drawing.dxf> (--checkpoint-out NEW.json | --reviewed-partial-out NEW.json [--with-source-evidence]) [--units declared|mm|cm|m|in|ft]\n\
        tomo3d kernel 3dm-metadata <input.3dm>\n\
        tomo3d kernel 3dm-occurrences <checkpoint|archive.3dm> --root UUID --expect-revision N [--limit N]\n\
        tomo3d kernel 3dm-import <input.3dm> --checkpoint-out NEW.json\n\
@@ -240,6 +241,7 @@ pub(crate) fn run(args: &[String]) -> CliResult<Value> {
         "kernel" if matches!(rest.first().map(String::as_str), Some("ifc-export")) => {
             exact_cli::run_ifc_export(&rest[1..])
         }
+        "kernel" if matches!(rest.first().map(String::as_str), Some("dxf-source-audit")) => exact_cli::run_dxf_source_audit(&rest[1..]),
         "kernel" if matches!(rest.first().map(String::as_str), Some("dxf-inspect-exact")) => exact_cli::run_dxf_inspect(&rest[1..]),
         "kernel" if matches!(rest.first().map(String::as_str), Some("dxf-import-exact")) => exact_cli::run_dxf_import(&rest[1..]),
         "kernel" if matches!(rest.first().map(String::as_str), Some("3dm-metadata")) => exact_cli::run_3dm_metadata(&rest[1..]),
