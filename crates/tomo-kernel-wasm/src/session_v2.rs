@@ -404,6 +404,17 @@ impl KernelDocumentRegistryV2 {
             return failure(Some(id), Some(revision), "nativeProjectAuthorityRequired",
                 "Managed exact projects accept mutations only through the bound native authority");
         }
+        #[cfg(not(target_arch = "wasm32"))]
+        if session.native_preview_is_live()
+            && matches!(&request, Request::Close { .. } | Request::Execute {
+                command: KernelCommandV2::Preview { .. } | KernelCommandV2::CommitPreview { .. }
+                    | KernelCommandV2::CancelPreview { .. },
+                ..
+            })
+        {
+            return failure(Some(id), Some(revision), "nativeProjectAuthorityRequired",
+                "This exact draft can only be replaced, committed, or cancelled by its native authority");
+        }
         if let Some(n) = expected.filter(|n| *n != revision) {
             return kernel_failure(id, revision, &KernelSessionErrorV2::StaleRevision {
                 expected: n, actual: revision,

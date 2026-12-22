@@ -28,6 +28,8 @@ use tomo_nurbs::brep::v2::{
 
 #[path = "session_v2_native_exact_archive.rs"]
 pub mod exact_archive;
+#[path = "session_v2_native_exact_store.rs"]
+pub mod exact_store;
 
 const SCHEMA: &str = "tomo.native-managed-exact-project/1";
 const MAX_REQUESTS: usize = 1_024;
@@ -326,6 +328,20 @@ fn regular(path: &Path) -> Result<Option<Metadata>> {
         Err(e) => Err(e.into()),
     }
 }
+fn read_existing(path: &Path) -> Result<Vec<u8>> {
+    let m = regular(path)?.ok_or(NativeProjectError::DocumentUnavailable)?;
+    if m.len() > MAX_ARCHIVE_BYTES as u64 {
+        return Err(NativeProjectError::InvalidProject);
+    }
+    let file = File::open(path)?;
+    let mut bytes = Vec::new();
+    file.take(MAX_ARCHIVE_BYTES as u64 + 1)
+        .read_to_end(&mut bytes)?;
+    if bytes.len() > MAX_ARCHIVE_BYTES {
+        return Err(NativeProjectError::InvalidProject);
+    }
+    Ok(bytes)
+}
 fn options() -> OpenOptions {
     let mut opts = OpenOptions::new();
     opts.read(true).write(true);
@@ -445,17 +461,7 @@ impl NativeProjectAuthority {
         Ok(file)
     }
     fn read(path: &Path, project_id: &str) -> Result<ManagedArchive> {
-        let m = regular(path)?.ok_or(NativeProjectError::DocumentUnavailable)?;
-        if m.len() > MAX_ARCHIVE_BYTES as u64 {
-            return Err(NativeProjectError::InvalidProject);
-        }
-        let file = File::open(path)?;
-        let mut bytes = Vec::new();
-        file.take(MAX_ARCHIVE_BYTES as u64 + 1)
-            .read_to_end(&mut bytes)?;
-        if bytes.len() > MAX_ARCHIVE_BYTES {
-            return Err(NativeProjectError::InvalidProject);
-        }
+        let bytes = read_existing(path)?;
         let state: ManagedArchive =
             serde_json::from_slice(&bytes).map_err(|_| NativeProjectError::InvalidProject)?;
         state.check(project_id)?;

@@ -1,0 +1,432 @@
+//! Native authority for an existing ordinary .tomo inside an app-owned
+//! directory. The archive itself owns the generation, checkpoint, metadata
+//! and historical receipts. The companion file is an OS lock, never data.
+//!
+//! The caller owns the directory and excludes non-cooperating writers,
+//! authenticates the original request and controls the live registry. This
+//! is not a renderer command or an arbitrary path/wire-command write API.
+use super::exact_archive::NativeExactProjectArchive;
+use super::{
+    atomic_write, non_link, read_existing, regular, uuid, valid_id, KernelCommandV2,
+    KernelDocumentRegistryV2, KernelOutputV2, KernelReplyV2, NativeLinearArrayProvenance,
+    NativePendingPreview, NativeProjectAuthority, NativeProjectCommit, NativeProjectError,
+    NativeProjectRequestIdentity, NativeProjectResolution, NativeProjectTerminal, PreviewLeaseV2,
+    Result, MAX_DOCUMENT_INCARNATIONS, MAX_OPEN_DOCUMENTS,
+};
+use crate::session_v2_checkpoint::JournaledSessionV2;
+use std::{
+    fs::{self, File},
+    io,
+    path::{Path, PathBuf},
+    sync::Arc,
+};
+
+pub struct NativeExactProjectFile {
+    root: PathBuf,
+    path: PathBuf,
+    lock_path: PathBuf,
+}
+
+/// An unforgeable binding to one registry incarnation and one saved
+/// generation. In-process pending work is deliberately not rehydrated.
+pub struct NativeExactProjectBinding {
+    path: PathBuf,
+    project_id: String,
+    document_id: String,
+    incarnation: Arc<()>,
+    generation: u64,
+    saved_revision: u64,
+    pending: Option<NativePendingPreview>,
+}
+
+impl NativeExactProjectBinding {
+    pub fn document_id(&self) -> &str {
+        &self.document_id
+    }
+
+    pub fn project_id(&self) -> &str {
+        &self.project_id
+    }
+}
+
+impl NativeExactProjectFile {
+    /// Only one already existing ASCII basename ending in `.tomo` is
+    /// admitted. The host supplies an owned directory, not a renderer path.
+    pub fn from_owned_directory(root: &Path, name: &str) -> Result<Self> {
+        if !safe_archive_name(name) {
+            return Err(NativeProjectError::InvalidProject);
+        }
+        let root = NativeProjectAuthority::from_owned_directory(root)?.root;
+        let path = root.join(name);
+        if regular(&path)?.is_none() {
+            return Err(NativeProjectError::DocumentUnavailable);
+        }
+        // Canonicalize the existing non-link leaf as well as its parent so
+        // every cooperating writer derives one lock name for Windows aliases.
+        let path = fs::canonicalize(path)?;
+        let name = path
+            .file_name()
+            .and_then(|s| s.to_str())
+            .filter(|s| safe_archive_name(s))
+            .ok_or(NativeProjectError::InvalidProject)?;
+        if path.parent() != Some(root.as_path()) {
+            return Err(NativeProjectError::InvalidProject);
+        }
+        let lock_path = root.join(format!("{name}.native-lock"));
+        Ok(Self {
+            root,
+            path,
+            lock_path,
+        })
+    }
+
+    fn lock(&self) -> Result<File> {
+        let metadata = fs::symlink_metadata(&self.root)?;
+        if !metadata.is_dir() || !non_link(&metadata) {
+            return Err(NativeProjectError::InvalidProject);
+        }
+        NativeProjectAuthority::lock(&self.lock_path)
+    }
+
+    fn read(&self) -> Result<NativeExactProjectArchive> {
+        NativeExactProjectArchive::decode(&read_existing(&self.path)?)
+    }
+
+    /// Explicit native adoption only. Restore-check the /2 file, retain its
+    /// exact metadata/checkpoint, and replace it once at the same path.
+    pub fn adopt_v2(&self, project_id: &str) -> Result<()> {
+        let _lock = self.lock()?;
+        let archive = self.read()?.adopt_v2(project_id)?;
+        atomic_write(&self.path, &archive.encode_v3()?, || Ok(()))
+    }
+
+    /// Open a fresh ordinary-editable incarnation of an already adopted file.
+    pub fn reopen(
+        &self,
+        registry: &mut KernelDocumentRegistryV2,
+        document_id: &str,
+    ) -> Result<NativeExactProjectBinding> {
+        let _lock = self.lock()?;
+        let archive = self.read()?;
+        let project_id = archive
+            .project_id()
+            .ok_or(NativeProjectError::InvalidProject)?;
+        let generation = archive
+            .native_generation()
+            .ok_or(NativeProjectError::InvalidProject)?;
+        if !valid_id(document_id)
+            || archive.has_terminal_document(document_id)
+            || registry.open.contains_key(document_id)
+            || registry.retired.contains(document_id)
+            || registry.open.len() >= MAX_OPEN_DOCUMENTS
+            || registry.open.len() + registry.retired.len() >= MAX_DOCUMENT_INCARNATIONS
+        {
+            return Err(NativeProjectError::DocumentUnavailable);
+        }
+        let session = JournaledSessionV2::restore(document_id, archive.checkpoint())
+            .map_err(|_| NativeProjectError::InvalidProject)?;
+        let binding = NativeExactProjectBinding {
+            path: self.path.clone(),
+            project_id: project_id.into(),
+            document_id: document_id.into(),
+            incarnation: session.native_incarnation.clone(),
+            generation,
+            saved_revision: archive.revision(),
+            pending: None,
+        };
+        registry.open.insert(document_id.into(), session);
+        Ok(binding)
+    }
+
+    fn bound_session<'a>(
+        &self,
+        registry: &'a mut KernelDocumentRegistryV2,
+        binding: &NativeExactProjectBinding,
+    ) -> Result<&'a mut JournaledSessionV2> {
+        if self.path != binding.path {
+            return Err(NativeProjectError::InvalidProject);
+        }
+        let session = registry
+            .open
+            .get_mut(&binding.document_id)
+            .ok_or(NativeProjectError::DocumentUnavailable)?;
+        if session.managed || !Arc::ptr_eq(&session.native_incarnation, &binding.incarnation) {
+            return Err(NativeProjectError::DocumentUnavailable);
+        }
+        Ok(session)
+    }
+
+    fn match_project(state: &NativeExactProjectArchive, project_id: &str) -> Result<()> {
+        if !uuid(project_id) || state.project_id() != Some(project_id) {
+            return Err(NativeProjectError::InvalidProject);
+        }
+        Ok(())
+    }
+
+    fn cas(state: &NativeExactProjectArchive, binding: &NativeExactProjectBinding) -> Result<()> {
+        if state.native_generation() != Some(binding.generation)
+            || state.revision() != binding.saved_revision
+        {
+            return Err(NativeProjectError::StaleGeneration);
+        }
+        Ok(())
+    }
+
+    /// Save the actual ordinary live checkpoint and metadata with the existing
+    /// ledger. A save never manufactures an AI row or changes kernel history.
+    pub fn save_ordinary(
+        &self,
+        registry: &mut KernelDocumentRegistryV2,
+        binding: &mut NativeExactProjectBinding,
+        expected_revision: u64,
+        metadata_json: &str,
+    ) -> Result<()> {
+        let session = self.bound_session(registry, binding)?;
+        if session.session().revision() != expected_revision || session.native_preview_is_live() {
+            return Err(NativeProjectError::StaleGeneration);
+        }
+        let _lock = self.lock()?;
+        let state = self.read()?;
+        Self::match_project(&state, &binding.project_id)?;
+        Self::cas(&state, binding)?;
+        // An unchanged revision on the bound live incarnation has the same
+        // committed geometry. Preserve the original checkpoint bytes for a
+        // metadata-only Save, including a still-admitted /2 replay payload.
+        let exported;
+        let checkpoint = if state.revision() == expected_revision {
+            state.checkpoint()
+        } else {
+            exported = session
+                .checkpoint()
+                .map_err(|_| NativeProjectError::InvalidProject)?;
+            &exported
+        };
+        let next = state.with_ordinary_checkpoint(expected_revision, checkpoint, metadata_json)?;
+        let generation = next
+            .native_generation()
+            .ok_or(NativeProjectError::InvalidProject)?;
+        atomic_write(&self.path, &next.encode_v3()?, || Ok(()))?;
+        binding.generation = generation;
+        binding.saved_revision = expected_revision;
+        Ok(())
+    }
+
+    /// Authorize a typed, exact prepared edit. Identical pending requests may
+    /// retry; a different owner, identity or edit must not replace this lease.
+    pub fn preview(
+        &self,
+        registry: &mut KernelDocumentRegistryV2,
+        binding: &mut NativeExactProjectBinding,
+        request: &NativeProjectRequestIdentity,
+        owner: &str,
+        base_revision: u64,
+        edit: KernelCommandV2,
+    ) -> Result<KernelReplyV2> {
+        let session = self.bound_session(registry, binding)?;
+        let _lock = self.lock()?;
+        let state = self.read()?;
+        Self::match_project(&state, &binding.project_id)?;
+        if state.resolve(request)? != NativeProjectResolution::Unknown {
+            return Err(NativeProjectError::AlreadyCommitted);
+        }
+        Self::cas(&state, binding)?;
+        if base_revision < state.revision() || session.session().revision() != base_revision {
+            return Err(NativeProjectError::StaleGeneration);
+        }
+        if let Some(pending) = &binding.pending {
+            if &pending.identity != request
+                || pending.edit != edit
+                || pending.lease.owner != owner
+                || pending.lease.base_revision != base_revision
+            {
+                return Err(NativeProjectError::RequestConflict);
+            }
+            if session.native_preview.as_ref() != Some(&pending.lease)
+                || !session.native_preview_is_live()
+            {
+                return Err(NativeProjectError::DocumentUnavailable);
+            }
+            return Ok(pending.reply.clone());
+        }
+        if session.session().active_preview().is_some() {
+            return Err(NativeProjectError::DocumentUnavailable);
+        }
+        let linear_array = NativeLinearArrayProvenance::from_edit(&edit, session)?;
+        let reply = session
+            .execute_at(
+                base_revision,
+                KernelCommandV2::Preview {
+                    owner: owner.into(),
+                    base_revision,
+                    edit: Box::new(edit.clone()),
+                },
+            )
+            .map_err(NativeProjectError::Kernel)?;
+        let KernelOutputV2::Preview { lease, change } = &reply.output else {
+            return Err(NativeProjectError::InvalidProject);
+        };
+        if linear_array
+            .as_ref()
+            .is_some_and(|r| !r.matches_change(change))
+        {
+            session
+                .execute_at(
+                    base_revision,
+                    KernelCommandV2::CancelPreview {
+                        lease: lease.clone(),
+                    },
+                )
+                .map_err(NativeProjectError::Kernel)?;
+            return Err(NativeProjectError::InvalidProject);
+        }
+        session.native_preview = Some(lease.clone());
+        binding.pending = Some(NativePendingPreview {
+            identity: request.clone(),
+            edit,
+            lease: lease.clone(),
+            reply: reply.clone(),
+            linear_array,
+        });
+        Ok(reply)
+    }
+
+    /// Retire only this binding's pending draft, never a later ordinary draft.
+    /// A real ordinary edit may already have superseded the lease.
+    pub fn cancel(
+        &self,
+        registry: &mut KernelDocumentRegistryV2,
+        binding: &mut NativeExactProjectBinding,
+    ) -> Result<()> {
+        let session = self.bound_session(registry, binding)?;
+        if let Some(pending) = &binding.pending {
+            if session.native_preview.as_ref() == Some(&pending.lease) {
+                if session.native_preview_is_live() {
+                    session
+                        .execute_at(
+                            pending.lease.base_revision,
+                            KernelCommandV2::CancelPreview {
+                                lease: pending.lease.clone(),
+                            },
+                        )
+                        .map_err(NativeProjectError::Kernel)?;
+                }
+                session.native_preview = None;
+            }
+            binding.pending = None;
+        }
+        Ok(())
+    }
+
+    /// Resolve a lost acknowledgement from disk without installing or
+    /// replaying anything. Require the same project identity.
+    pub fn resolve(
+        &self,
+        project_id: &str,
+        request: &NativeProjectRequestIdentity,
+    ) -> Result<NativeProjectResolution> {
+        let _lock = self.lock()?;
+        let state = self.read()?;
+        Self::match_project(&state, project_id)?;
+        state.resolve(request)
+    }
+
+    /// Commit the genuine prepared lease only when the bound current file
+    /// generation still matches. The trusted host checks user approval,
+    /// selection/plane generation and confirmation of the rendered draft.
+    pub fn commit(
+        &self,
+        registry: &mut KernelDocumentRegistryV2,
+        binding: &mut NativeExactProjectBinding,
+        request: &NativeProjectRequestIdentity,
+        lease: &PreviewLeaseV2,
+        metadata_json: &str,
+    ) -> Result<NativeProjectCommit> {
+        self.commit_with(registry, binding, request, lease, metadata_json, || Ok(()))
+    }
+
+    fn commit_with(
+        &self,
+        registry: &mut KernelDocumentRegistryV2,
+        binding: &mut NativeExactProjectBinding,
+        request: &NativeProjectRequestIdentity,
+        lease: &PreviewLeaseV2,
+        metadata_json: &str,
+        before_rename: impl FnOnce() -> io::Result<()>,
+    ) -> Result<NativeProjectCommit> {
+        let session = self.bound_session(registry, binding)?;
+        let _lock = self.lock()?;
+        let state = self.read()?;
+        Self::match_project(&state, &binding.project_id)?;
+        if let NativeProjectResolution::Committed(terminal) = state.resolve(request)? {
+            return Ok(NativeProjectCommit::AlreadyCommitted(terminal));
+        }
+        Self::cas(&state, binding)?;
+        let pending = binding
+            .pending
+            .as_ref()
+            .filter(|p| &p.identity == request && &p.lease == lease)
+            .ok_or(NativeProjectError::RequestConflict)?;
+        if session.native_preview.as_ref() != Some(lease) || !session.native_preview_is_live() {
+            return Err(NativeProjectError::StaleGeneration);
+        }
+
+        let original_document_id = binding.document_id.clone();
+        let linear_array = pending.linear_array.clone();
+        let mut generation = binding.generation;
+        let reply = session
+            .commit_preview_with_checkpoint_at(lease.base_revision, lease, |checkpoint, receipt| {
+                // The checkpoint is the actual candidate, including committed
+                // ordinary edits not saved since the last file generation.
+                let next = state.with_trusted_live_commit(
+                    checkpoint,
+                    request.clone(),
+                    NativeProjectTerminal {
+                        original_document_id: original_document_id.clone(),
+                        receipt: receipt.clone(),
+                        linear_array: linear_array.clone(),
+                    },
+                    metadata_json,
+                )?;
+                let next_generation = next
+                    .native_generation()
+                    .ok_or(NativeProjectError::InvalidProject)?;
+                atomic_write(&self.path, &next.encode_v3()?, before_rename)?;
+                generation = next_generation;
+                Ok::<_, NativeProjectError>(())
+            })
+            .map_err(NativeProjectError::Kernel)??;
+
+        session.native_preview = None;
+        binding.pending = None;
+        binding.generation = generation;
+        binding.saved_revision = reply.revision;
+        Ok(NativeProjectCommit::Installed(NativeProjectTerminal {
+            original_document_id,
+            receipt: reply,
+            linear_array,
+        }))
+    }
+}
+
+fn safe_archive_name(name: &str) -> bool {
+    let Some((stem, extension)) = name.rsplit_once('.') else {
+        return false;
+    };
+    if !extension.eq_ignore_ascii_case("tomo")
+        || !(1..=80).contains(&stem.len())
+        || !stem
+            .bytes()
+            .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'-' | b'_'))
+    {
+        return false;
+    }
+    let upper = stem.to_ascii_uppercase();
+    !(matches!(upper.as_str(), "CON" | "PRN" | "AUX" | "NUL")
+        || ((upper.starts_with("COM") || upper.starts_with("LPT"))
+            && upper.len() == 4
+            && upper.as_bytes()[3].is_ascii_digit()))
+}
+
+#[cfg(test)]
+#[path = "session_v2_native_exact_store_tests.rs"]
+mod tests;

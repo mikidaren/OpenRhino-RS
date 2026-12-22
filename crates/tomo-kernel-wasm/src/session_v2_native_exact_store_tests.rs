@@ -1,0 +1,447 @@
+use super::*;
+use crate::session_v2::run_session_command_v2;
+use serde_json::{json, Value};
+use tomo_geom::{Plane, Vec3};
+use tomo_nurbs::brep::v2::{command::EntityIdV2, RigidPlacement};
+
+const FILE: &str = "Existing_fixture.tomo";
+const PROJECT: &str = "12345678-aaaa-4aaa-8aaa-123456789012";
+const META: &str = r#"{"app":"TOMO3D","schemaVersion":2,"name":"Existing","savedAt":"today","activeLayer":"a","layers":[],"meshes":[],"curves":[],"blueprint":{"nodes":[],"wires":[]}}"#;
+const DOC: &str = "ordinary-window";
+
+struct Fixture {
+    root: PathBuf,
+    old: Vec<u8>,
+}
+impl Fixture {
+    fn create() -> Self {
+        let root = std::env::temp_dir().join(format!(
+            "ordinary-exact-test-{}-{}",
+            std::process::id(),
+            super::super::STAGE.fetch_add(1, std::sync::atomic::Ordering::Relaxed),
+        ));
+        fs::create_dir(&root).unwrap();
+        let mut seed = JournaledSessionV2::new("original-v2-file").unwrap();
+        seed.execute_at(0, serde_json::from_value(json!({
+            "type":"box","id":"source","placement":RigidPlacement::try_from(Plane::xy()).unwrap(),
+            "width":1.,"depth":1.,"height":3.
+        })).unwrap()).unwrap();
+        let old=format!(r#"{{"app":"TOMO3D","schemaVersion":"tomo3d.project.kernel-session/2","kernelRevision":1,"kernelCheckpoint":{},"projectMetadata":{META}}}"#,
+            serde_json::to_string(&seed.checkpoint().unwrap()).unwrap()).into_bytes();
+        fs::write(root.join(FILE), &old).unwrap();
+        Self { root, old }
+    }
+    fn store(&self) -> NativeExactProjectFile {
+        NativeExactProjectFile::from_owned_directory(&self.root, FILE).unwrap()
+    }
+    fn bytes(&self) -> Vec<u8> {
+        fs::read(self.root.join(FILE)).unwrap()
+    }
+}
+impl Drop for Fixture {
+    fn drop(&mut self) {
+        let _ = fs::remove_dir_all(&self.root);
+    }
+}
+
+fn key(n: u64, fingerprint: char) -> NativeProjectRequestIdentity {
+    NativeProjectRequestIdentity::new(
+        &format!("00000000-0000-4000-a000-{n:012x}"),
+        &fingerprint.to_string().repeat(64),
+    )
+    .unwrap()
+}
+
+fn edit_line(id: &str) -> KernelCommandV2 {
+    KernelCommandV2::Line {
+        id: EntityIdV2(id.into()),
+        start: Vec3::zero(),
+        end: Vec3::new(1., 0., 0.),
+    }
+}
+
+fn array() -> KernelCommandV2 {
+    serde_json::from_value(json!({
+        "type":"array_batch",
+        "targets":[{"kind":"entity","id":"source"}],
+        "pattern":{"kind":"linear","world_step":{"x":8.,"y":0.,"z":0.},"copies":2},
+        "outputs":[{"kind":"entity","entity_id":"column-1"},{"kind":"entity","entity_id":"column-2"}]
+    })).unwrap()
+}
+
+fn native_preview(
+    store: &NativeExactProjectFile,
+    registry: &mut KernelDocumentRegistryV2,
+    binding: &mut NativeExactProjectBinding,
+    request: &NativeProjectRequestIdentity,
+    base: u64,
+    edit: KernelCommandV2,
+) -> PreviewLeaseV2 {
+    let draft = store
+        .preview(registry, binding, request, "trusted-host", base, edit)
+        .unwrap();
+    let KernelOutputV2::Preview { lease, .. } = draft.output else {
+        panic!("missing real draft")
+    };
+    lease
+}
+
+fn execute(
+    registry: &mut KernelDocumentRegistryV2,
+    document: &str,
+    rev: u64,
+    command: KernelCommandV2,
+) -> Value {
+    let input = json!({"op":"execute","protocolVersion":2,"documentId":document,
+        "expectedRevision":rev,"command":command})
+    .to_string();
+    serde_json::from_str(&run_session_command_v2(registry, &input)).unwrap()
+}
+
+#[test]
+fn native_exact_store_same_file_commit_retains_unsaved_cad_history_and_rejects_raw_lease_writes() {
+    let fixture = Fixture::create();
+    let store = fixture.store();
+    assert_eq!(fixture.bytes(), fixture.old);
+    assert!(store.adopt_v2("not-a-project-uuid").is_err());
+    assert_eq!(fixture.bytes(), fixture.old);
+    store.adopt_v2(PROJECT).unwrap();
+    let before = fixture.bytes();
+    assert_eq!(
+        NativeExactProjectArchive::decode(&before)
+            .unwrap()
+            .native_generation(),
+        Some(0)
+    );
+    assert!(store.adopt_v2(PROJECT).is_err());
+    assert_eq!(fixture.bytes(), before);
+    let mut reg = KernelDocumentRegistryV2::default();
+    let mut binding = store.reopen(&mut reg, DOC).unwrap();
+
+    // This ordinary wire edit has not been saved yet. The durable commit must
+    // persist it, current metadata and the actual new AI receipt together.
+    assert_eq!(execute(&mut reg, DOC, 1, edit_line("manual"))["ok"], true);
+    let request = key(1, 'a');
+    let lease = native_preview(&store, &mut reg, &mut binding, &request, 2, array());
+    assert_eq!(
+        native_preview(&store, &mut reg, &mut binding, &request, 2, array()),
+        lease
+    );
+    assert!(matches!(
+        store.preview(
+            &mut reg,
+            &mut binding,
+            &request,
+            "trusted-host",
+            2,
+            edit_line("forged")
+        ),
+        Err(NativeProjectError::RequestConflict)
+    ));
+    for command in [
+        KernelCommandV2::CommitPreview {
+            lease: lease.clone(),
+        },
+        KernelCommandV2::CancelPreview {
+            lease: lease.clone(),
+        },
+        KernelCommandV2::Preview {
+            owner: "trusted-host".into(),
+            base_revision: 2,
+            edit: Box::new(edit_line("replacement")),
+        },
+    ] {
+        let denied = execute(&mut reg, DOC, 2, command);
+        assert_eq!(
+            denied["error"]["code"], "nativeProjectAuthorityRequired",
+            "{denied}"
+        );
+    }
+    assert_eq!(reg.open[DOC].session().active_preview(), Some(&lease));
+    assert_eq!(fixture.bytes(), before);
+    assert_eq!(
+        store.resolve(PROJECT, &request).unwrap(),
+        NativeProjectResolution::Unknown
+    );
+
+    let metadata = META.replace("\"Existing\"", "\"New ordinary metadata\"");
+    let NativeProjectCommit::Installed(terminal) = store
+        .commit(&mut reg, &mut binding, &request, &lease, &metadata)
+        .unwrap()
+    else {
+        panic!("new approval must install once")
+    };
+    assert_eq!(terminal.receipt.revision, 3);
+    assert_eq!(terminal.receipt.base_revision, 2);
+    assert_eq!(terminal.linear_array.as_ref().unwrap().world_step.x, 8.);
+    assert!(reg.open[DOC].session().active_preview().is_none());
+    let installed = fixture.bytes();
+    let archive = NativeExactProjectArchive::decode(&installed).unwrap();
+    assert_eq!(archive.project_metadata_json(), metadata);
+    assert_eq!(archive.revision(), 3);
+    assert_eq!(archive.native_generation(), Some(1));
+    assert_eq!(
+        store
+            .commit(&mut reg, &mut binding, &request, &lease, &metadata)
+            .unwrap(),
+        NativeProjectCommit::AlreadyCommitted(terminal.clone())
+    );
+    assert_eq!(fixture.bytes(), installed);
+    // Simulate lost commit acknowledgement and open a new process/registry.
+    let cold_store = fixture.store();
+    assert_eq!(
+        cold_store.resolve(PROJECT, &request).unwrap(),
+        NativeProjectResolution::Committed(terminal.clone())
+    );
+    assert!(matches!(
+        cold_store.resolve(PROJECT, &key(1, 'c')),
+        Err(NativeProjectError::RequestConflict)
+    ));
+    assert!(cold_store
+        .resolve("12345678-aaaa-4aaa-8aaa-123456789013", &request)
+        .is_err());
+    let mut cold = KernelDocumentRegistryV2::default();
+    let mut cold_binding = cold_store.reopen(&mut cold, "after-restart").unwrap();
+    let col = EntityIdV2("column-1".into());
+    let manual = EntityIdV2("manual".into());
+    assert_eq!(
+        cold.open["after-restart"]
+            .session()
+            .body(&col)
+            .unwrap()
+            .placement
+            .frame()
+            .origin
+            .x,
+        8.
+    );
+    assert!(cold.open["after-restart"]
+        .session()
+        .entity(&manual)
+        .is_some());
+    assert_eq!(
+        execute(&mut cold, "after-restart", 3, KernelCommandV2::Undo {})["ok"],
+        true
+    );
+    assert!(cold.open["after-restart"].session().entity(&col).is_none());
+    assert!(cold.open["after-restart"]
+        .session()
+        .entity(&manual)
+        .is_some());
+    cold_store
+        .save_ordinary(&mut cold, &mut cold_binding, 4, &metadata)
+        .unwrap();
+    let mut reopened = KernelDocumentRegistryV2::default();
+    cold_store.reopen(&mut reopened, "after-undo").unwrap();
+    assert!(reopened.open["after-undo"].session().entity(&col).is_none());
+    assert_eq!(
+        reopened.open["after-undo"].session().history_depths(),
+        (2, 1)
+    );
+    assert_eq!(
+        cold_store.resolve(PROJECT, &request).unwrap(),
+        NativeProjectResolution::Committed(terminal)
+    );
+    assert_eq!(
+        execute(&mut reopened, "after-undo", 4, KernelCommandV2::Redo {})["ok"],
+        true
+    );
+    assert!(reopened.open["after-undo"].session().entity(&col).is_some());
+    for name in fs::read_dir(&fixture.root)
+        .unwrap()
+        .map(|p| p.unwrap().file_name())
+    {
+        assert!(
+            name == FILE || name == "Existing_fixture.tomo.native-lock",
+            "unexpected sidecar {name:?}"
+        );
+    }
+}
+
+#[test]
+fn native_exact_store_real_rename_failure_and_stale_cas_never_consume_lease() {
+    let fixture = Fixture::create();
+    let store = fixture.store();
+    store.adopt_v2(PROJECT).unwrap();
+    let before = fixture.bytes();
+    let mut reg = KernelDocumentRegistryV2::default();
+    let mut stale = KernelDocumentRegistryV2::default();
+    let mut binding = store.reopen(&mut reg, DOC).unwrap();
+    let mut stale_binding = store.reopen(&mut stale, DOC).unwrap();
+    let request = key(1, 'a');
+    let other = key(2, 'b');
+    let lease = native_preview(
+        &store,
+        &mut reg,
+        &mut binding,
+        &request,
+        1,
+        edit_line("ours"),
+    );
+    let stale_lease = native_preview(
+        &store,
+        &mut stale,
+        &mut stale_binding,
+        &other,
+        1,
+        edit_line("other"),
+    );
+    assert!(matches!(
+        store.commit(&mut stale, &mut binding, &request, &lease, META),
+        Err(NativeProjectError::DocumentUnavailable)
+    ));
+    assert!(store
+        .commit(&mut reg, &mut binding, &request, &lease, "{}")
+        .is_err());
+    assert_eq!(reg.open[DOC].session().active_preview(), Some(&lease));
+    assert_eq!(fixture.bytes(), before);
+    let lock =
+        NativeProjectAuthority::lock(&fixture.root.join("Existing_fixture.tomo.native-lock"))
+            .unwrap();
+    assert!(matches!(
+        store.commit(&mut reg, &mut binding, &request, &lease, META),
+        Err(NativeProjectError::Io(_))
+    ));
+    drop(lock);
+    let failed = store.commit_with(&mut reg, &mut binding, &request, &lease, META, || {
+        // Break the actual fs::rename source *after* staging/syncing/reading
+        // candidate bytes, leaving the original destination file untouched.
+        let stages = fs::read_dir(&fixture.root)?
+            .flatten()
+            .filter(|p| {
+                p.file_name()
+                    .to_string_lossy()
+                    .starts_with(".exact-authority-")
+            })
+            .collect::<Vec<_>>();
+        assert_eq!(stages.len(), 1);
+        fs::remove_file(stages[0].path())?;
+        Ok(())
+    });
+    assert!(matches!(failed,Err(NativeProjectError::Io(e)) if e.kind()==io::ErrorKind::NotFound));
+    assert_eq!(fixture.bytes(), before);
+    assert_eq!(reg.open[DOC].session().active_preview(), Some(&lease));
+    assert_eq!(reg.open[DOC].session().revision(), 1);
+    assert_eq!(
+        store.resolve(PROJECT, &request).unwrap(),
+        NativeProjectResolution::Unknown
+    );
+
+    store
+        .commit(&mut reg, &mut binding, &request, &lease, META)
+        .unwrap();
+    let after = fixture.bytes();
+    assert!(matches!(
+        store.commit(&mut stale, &mut stale_binding, &other, &stale_lease, META),
+        Err(NativeProjectError::StaleGeneration)
+    ));
+    assert_eq!(
+        stale.open[DOC].session().active_preview(),
+        Some(&stale_lease)
+    );
+    assert_eq!(stale.open[DOC].session().revision(), 1);
+    assert_eq!(fixture.bytes(), after);
+    assert_eq!(
+        store.resolve(PROJECT, &other).unwrap(),
+        NativeProjectResolution::Unknown
+    );
+    store.cancel(&mut stale, &mut stale_binding).unwrap();
+    assert!(stale.open[DOC].session().active_preview().is_none());
+}
+
+#[test]
+fn native_exact_store_allows_ordinary_edit_but_refuses_its_superseded_ai_draft() {
+    let fixture = Fixture::create();
+    for name in [
+        "../outside.tomo",
+        "CON.tomo",
+        "a/b.tomo",
+        "model.tomo:stream",
+        "other.dxf",
+    ] {
+        assert!(
+            NativeExactProjectFile::from_owned_directory(&fixture.root, name).is_err(),
+            "{name}"
+        );
+    }
+    let store = fixture.store();
+    store.adopt_v2(PROJECT).unwrap();
+    let before = fixture.bytes();
+    let mut reg = KernelDocumentRegistryV2::default();
+    let mut binding = store.reopen(&mut reg, DOC).unwrap();
+    let request = key(1, 'a');
+    let lease = native_preview(
+        &store,
+        &mut reg,
+        &mut binding,
+        &request,
+        1,
+        edit_line("draft"),
+    );
+    assert_eq!(execute(&mut reg, DOC, 1, edit_line("manual"))["ok"], true);
+    assert_eq!(reg.open[DOC].session().revision(), 2);
+    assert!(reg.open[DOC].session().active_preview().is_none());
+    assert!(store
+        .commit(&mut reg, &mut binding, &request, &lease, META)
+        .is_err());
+    assert_eq!(fixture.bytes(), before);
+    assert_eq!(
+        store.resolve(PROJECT, &request).unwrap(),
+        NativeProjectResolution::Unknown
+    );
+    store.cancel(&mut reg, &mut binding).unwrap();
+    store
+        .save_ordinary(&mut reg, &mut binding, 2, META)
+        .unwrap();
+    let archive = NativeExactProjectArchive::decode(&fixture.bytes()).unwrap();
+    assert_eq!(archive.revision(), 2);
+    assert_eq!(archive.native_generation(), Some(1));
+}
+
+#[test]
+fn native_exact_store_metadata_only_save_preserves_adopted_replay_bytes() {
+    let fixture = Fixture::create();
+    let legacy = r#"{"schema":"tomo.session-replay/1","revision":0,"entries":[]}"#;
+    let old = format!(
+        r#"{{"app":"TOMO3D","schemaVersion":"tomo3d.project.kernel-session/2","kernelRevision":0,"kernelCheckpoint":{},"projectMetadata":{META}}}"#,
+        serde_json::to_string(legacy).unwrap()
+    );
+    fs::write(fixture.root.join(FILE), old).unwrap();
+    let store = fixture.store();
+    store.adopt_v2(PROJECT).unwrap();
+    let mut registry = KernelDocumentRegistryV2::default();
+    let mut binding = store.reopen(&mut registry, DOC).unwrap();
+    let metadata = META.replace("\"Existing\"", "\"Renamed without geometry\"");
+    assert_ne!(
+        registry.open[DOC].checkpoint().unwrap(),
+        legacy,
+        "kernel exports a modern history archive"
+    );
+    store
+        .save_ordinary(&mut registry, &mut binding, 0, &metadata)
+        .unwrap();
+    let archive = NativeExactProjectArchive::decode(&fixture.bytes()).unwrap();
+    assert_eq!(archive.checkpoint(), legacy);
+    assert_eq!(archive.project_metadata_json(), metadata);
+    assert_eq!(archive.revision(), 0);
+    assert_eq!(archive.native_generation(), Some(1));
+}
+
+#[test]
+fn native_exact_store_lock_uses_resolved_existing_file_spelling() {
+    let fixture = Fixture::create();
+    let name = "Existing_fixture.TOMO";
+    let path = fixture.root.join(name);
+    let temporary = fixture.root.join("test-intermediate");
+    fs::rename(fixture.root.join(FILE), &temporary).unwrap();
+    fs::rename(temporary, &path).unwrap();
+    let store = NativeExactProjectFile::from_owned_directory(&fixture.root, name).unwrap();
+    store.adopt_v2(PROJECT).unwrap();
+    assert!(fixture.root.join(format!("{name}.native-lock")).is_file());
+    assert_eq!(
+        NativeExactProjectArchive::decode(&fs::read(path).unwrap())
+            .unwrap()
+            .project_id(),
+        Some(PROJECT)
+    );
+}
