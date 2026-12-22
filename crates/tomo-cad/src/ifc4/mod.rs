@@ -9,6 +9,7 @@ mod native_source;
 mod read_spf;
 pub use import::{
     read_ifc4, read_ifc_native_source, Ifc4Import, Ifc4ImportedQuantity, Ifc4OpeningBinding,
+    IfcSourceLabel, IfcSourceLabelSet,
 };
 pub use native_source::{
     prepare_ifc4_source, prepare_ifc_file_source, IfcNativeSource, IfcNativeSourceError,
@@ -38,11 +39,13 @@ pub enum Ifc4Error {
     Unsupported(&'static str),
     #[error("IFC2X3 source refused: {0}")]
     Ifc2x3Profile(&'static str),
-    #[error("IFC2X3 source refused: IFCRELDEFINESBYPROPERTIES #{previous} and #{current} both bind #{child}; multiple property bindings are outside the certified profile")]
-    Ifc2x3MultiplePropertyRelations {
-        previous: usize,
-        current: usize,
+    #[error("IFC2X3 source refused: IFCRELDEFINESBYPROPERTIES #{relation} links {child_kind} #{child} to {set_kind} #{set}; only single-wall/proxy text property sets are certified as source evidence")]
+    Ifc2x3PropertyScope {
+        relation: usize,
         child: usize,
+        child_kind: String,
+        set: usize,
+        set_kind: String,
     },
     #[error("IFC4 resource limit exceeded")]
     ResourceLimit,

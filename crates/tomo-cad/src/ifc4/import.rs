@@ -1,6 +1,9 @@
 //! Closed-world IFC semantic admission. Only explicitly understood rows are consumed.
 use super::read_spf::{parse_native_source_spf, parse_spf, SpfDocument, SpfValue as V};
 use super::*;
+#[path = "legacy_source_labels.rs"]
+mod legacy_source_labels;
+pub use legacy_source_labels::{IfcSourceLabel, IfcSourceLabelSet};
 
 #[derive(Debug, Clone, Serialize)]
 pub struct Ifc4OpeningBinding {
@@ -23,6 +26,7 @@ pub struct Ifc4Import {
     pub bodies: Vec<BrepBodyV2>,
     pub openings: Vec<Ifc4OpeningBinding>,
     pub quantities: Vec<Ifc4ImportedQuantity>,
+    pub source_label_sets: Vec<IfcSourceLabelSet>,
     /// Actual source geometry kinds, keyed by imported occurrence BodyID.
     pub geometry_kinds: Vec<(BodyId, Ifc4GeometryKind)>,
 }
@@ -250,12 +254,14 @@ impl RelationKind {
 struct Relations {
     // Reconcile each membership, not merely each IFC relationship row.
     pending: BTreeMap<(RelationKind, usize), usize>,
+    legacy_label_relations: BTreeMap<usize, Vec<usize>>,
     validated_containment: BTreeMap<usize, (String, usize)>,
 }
 
 impl Relations {
     fn index(d: &SpfDocument) -> R<Self> {
         let mut by_child = BTreeMap::new();
+        let mut legacy_label_relations = BTreeMap::<usize, Vec<usize>>::new();
         let mut count = 0;
         let mut extra_members = 0;
         for (&n, r) in &d.rows {
@@ -298,20 +304,30 @@ impl Relations {
             }
             for member in members {
                 let child = rf(member)?;
-                if let Some(previous) = by_child.insert((kind, child), n) {
-                    if d.schema == IfcSourceSchema::Ifc2x3 && kind == RelationKind::Properties {
-                        return Err(Ifc4Error::Ifc2x3MultiplePropertyRelations {
-                            previous,
-                            current: n,
+                if d.schema == IfcSourceSchema::Ifc2x3 && kind == RelationKind::Properties {
+                    let rows = legacy_label_relations.entry(child).or_default();
+                    // Preserve the original admission order for single bindings;
+                    // identify an unsupported source when another is encountered.
+                    if let Some(&first) = rows.first() {
+                        legacy_source_labels::check_relation_scope(
+                            d,
+                            first,
                             child,
-                        });
+                            &d.rows[&first].args[5],
+                        )?;
+                        legacy_source_labels::check_relation_scope(d, n, child, &r.args[5])?;
                     }
+                    rows.push(n);
+                    continue;
+                }
+                if by_child.insert((kind, child), n).is_some() {
                     return Err(bad());
                 }
             }
         }
         Ok(Self {
             pending: by_child,
+            legacy_label_relations,
             validated_containment: BTreeMap::new(),
         })
     }
@@ -613,6 +629,8 @@ fn read_document(d: SpfDocument) -> R<Ifc4Import> {
             });
         }
     }
+    let mut source_label_sets = Vec::new();
+    let mut label_count = 0;
     let mut quantities_expected = BTreeMap::new();
     let mut occurrences = Vec::new();
     let mut geometry_kinds = Vec::new();
@@ -719,6 +737,24 @@ fn read_document(d: SpfDocument) -> R<Ifc4Import> {
         } else {
             None
         };
+        if let Some(rows) = relations.legacy_label_relations.remove(&n) {
+            let mut names = BTreeSet::new();
+            for relation in rows {
+                let set = legacy_source_labels::read_set(
+                    &d,
+                    &mut u,
+                    &mut ids,
+                    n,
+                    &body_id,
+                    relation,
+                    &mut label_count,
+                )?;
+                if !names.insert(set.name.clone()) {
+                    return Err(bad());
+                }
+                source_label_sets.push(set);
+            }
+        }
         let quantity = if relations.contains(RelationKind::Properties, n) {
             if legacy {
                 return Err(Ifc4Error::Ifc2x3Profile(
@@ -946,6 +982,7 @@ fn read_document(d: SpfDocument) -> R<Ifc4Import> {
     }
     if occurrences.is_empty()
         || !relations.pending.is_empty()
+        || !relations.legacy_label_relations.is_empty()
         || u.len() != d.rows.len()
         || used_materials != material_rows
     {
@@ -961,6 +998,7 @@ fn read_document(d: SpfDocument) -> R<Ifc4Import> {
         bodies,
         openings,
         quantities,
+        source_label_sets,
         geometry_kinds,
     })
 }

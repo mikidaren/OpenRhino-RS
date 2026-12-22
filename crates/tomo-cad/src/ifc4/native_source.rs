@@ -64,6 +64,8 @@ pub struct IfcNativeSource<'source> {
     revision: u64,
     body_count: usize,
     model: Ifc4Model,
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    source_label_sets: Vec<super::IfcSourceLabelSet>,
     openings: Vec<Ifc4OpeningBinding>,
     quantities: Vec<Ifc4ImportedQuantity>,
     source_products: Vec<IfcSourceProduct>,
@@ -278,6 +280,7 @@ fn certify_source<'source>(
         revision: cold.revision(),
         body_count: ids.len(),
         model: imported.model,
+        source_label_sets: imported.source_label_sets,
         openings: imported.openings,
         quantities: imported.quantities,
         source_products: products,
