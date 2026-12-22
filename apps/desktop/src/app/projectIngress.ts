@@ -1,4 +1,5 @@
 import { isTomo3DProjectFileName, probesProjectFile } from "../core/projectFileNames";
+import { MAX_KERNEL_PROJECT_BYTES, oversizedSessionJson } from "./projectSizeProbe";
 import type { ChangeEvent } from "react";
 import type { CurveData, TriMeshData } from "../types/blueprint";
 import { readOpenFile, type OpenProjectPayload, type OpenTicket } from "./projectOpen";
@@ -41,11 +42,19 @@ export function createProjectIngress({
   // Return false only for plain non-project JSON in the shared importer.
   async function routeProjectFile(ticket: OpenTicket, file: File, allowCad = false) {
     let legacyInput:Pick<File,"name"|"text">=file;
-    if (/\.tomo$/i.test(file.name) && file.size>64*1024*1024) {
-      if(ticket.current())log("error","Open: project file exceeds 64 MiB.");
-      return true;
+    if (file.size>MAX_KERNEL_PROJECT_BYTES && probesProjectFile(file.name)) {
+      try {
+        if (/\.tomo$/i.test(file.name) || await oversizedSessionJson(file,ticket.current)) {
+          if(ticket.current())log("error","Open: project file exceeds 64 MiB.");
+          return true;
+        }
+      } catch {
+        if(ticket.current())log("error",`Open: failed to read ${file.name}.`);
+        return true;
+      }
+      if(!ticket.current())return true;
     }
-    if (probesProjectFile(file.name) && file.size<=64*1024*1024) {
+    if (probesProjectFile(file.name) && file.size<=MAX_KERNEL_PROJECT_BYTES) {
       let body:string;
       try { body=await file.text(); }
       catch { if(ticket.current())log("error",`Open: failed to read ${file.name}.`);return true; }

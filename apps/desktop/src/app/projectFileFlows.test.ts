@@ -128,6 +128,21 @@ describe("desktop project extension routing",()=>{
     expect(read).not.toHaveBeenCalled();expect(f.apply).not.toHaveBeenCalled();
     expect(f.log).toHaveBeenCalledWith("error",expect.stringMatching(/64 MiB/));
   });
+  it.each(["survey.tomo3d.json","survey.openrhino.json","survey.blueprint.json","renamed.json"])(
+    "refuses an oversized V2 %s before reading the whole file, even with the schema after a large field",async name=>{
+      const f=ports(),input=file(name,JSON.stringify({note:"x".repeat(81000),...JSON.parse(archive(2))}));
+      Object.defineProperty(input,"size",{value:64*1024*1024+1});
+      const read=vi.spyOn(input,"text");
+      await f.ingress.onImportFile(picker(input));
+      expect(read).not.toHaveBeenCalled();expect(f.apply).not.toHaveBeenCalled();expect(f.geometry).not.toHaveBeenCalled();
+      expect(f.log).toHaveBeenCalledWith("error",expect.stringMatching(/64 MiB/));
+    });
+  it("keeps large ordinary projects valid even with a V2 marker in the nested description",async()=>{
+    const f=ports(),input=file("legacy.tomo3d.json",JSON.stringify({description:{schemaVersion:"tomo3d.project.kernel-session/2"},...JSON.parse(text)}));
+    Object.defineProperty(input,"size",{value:64*1024*1024+1});
+    await f.ingress.onOpenProjectFile(picker(input));
+    expect(f.apply).toHaveBeenCalledOnce();
+  });
   it("reads ordinary project bytes only once across the two codec probes",async()=>{
     const f=ports(),input=file("plan.tomo",text),read=vi.fn(async()=>text);
     input.text=read;
