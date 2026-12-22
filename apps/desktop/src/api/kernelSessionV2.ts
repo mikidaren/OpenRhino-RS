@@ -1,3 +1,4 @@
+import {createManagedProjectPort,type LibraryInvoke} from "./projectLibraryPort";
 import { invoke } from "@tauri-apps/api/core";
 import {matchesSurfacePreparationV2,type SurfacePreparationTargetV2} from "./kernelPreparedSurfaceV2";
 
@@ -14,7 +15,7 @@ export type KernelSessionV2TransportReceipt =
   | { kind: "reply"; output: string }
   | { kind: "transportError"; code: Fault; uncertain: boolean };
 
-type ClientOptions = { native?: boolean; invokeNative?: NativeInvoke; makeWorker?: () => Worker; timeoutMs?: number };
+type ClientOptions = { invokeLibrary?:LibraryInvoke; native?: boolean; invokeNative?: NativeInvoke; makeWorker?: () => Worker; timeoutMs?: number };
 type Delivery = { finish: (output: unknown) => void; unavailable: () => void };
 const fault = (code: Fault, uncertain = false): KernelSessionV2TransportReceipt =>
   ({ kind: "transportError", code, uncertain });
@@ -197,6 +198,7 @@ export function createKernelSessionV2Client(options: ClientOptions = {}) {
       } catch { delivery.unavailable(); }
     });
   }
-  return { send, warmup, dispose: loseTransport,
+  return { ...createManagedProjectPort({native,invoke:options.invokeLibrary??invoke<unknown>,stopped:()=>stopped,live,busy,quarantined}),
+    send, warmup, dispose: loseTransport,
     readCheckpoint: (input:string,signal?:AbortSignal)=>send(input,signal,true) };
 }

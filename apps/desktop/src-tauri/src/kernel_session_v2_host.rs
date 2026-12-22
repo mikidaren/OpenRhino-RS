@@ -13,6 +13,10 @@ pub use tomo_kernel_wasm::session_v2::native_project::exact_store::{
     NativeExactProjectId, NativeExactProjectRoot,
 };
 
+#[path = "kernel_session_v2_project_library.rs"]
+mod project_library;
+pub(crate) use project_library::{LibrarySaved, LibraryStage};
+
 #[path = "kernel_session_v2_native_cad_review.rs"]
 mod native_cad_review;
 pub use native_cad_review::{
@@ -26,6 +30,7 @@ const SESSION_UNAVAILABLE: &str = "kernelSessionUnavailable";
 pub struct NativeKernelSessionV2(
     Mutex<KernelDocumentRegistryV2>,
     Mutex<native_cad_review::NativeCadReviewState>,
+    Mutex<project_library::OwnedHandles>,
 );
 
 /// Native-only authority for one admitted path and one live incarnation.

@@ -9,6 +9,7 @@
 //! native Rust importer are rejected with an error.
 
 mod cad_diagnostics;
+mod project_library;
 mod project_recovery;
 mod project_startup;
 mod project_storage;
@@ -610,6 +611,8 @@ pub fn run() {
             cad_exchange_audit_v1,
             cad_public_dwg_audit_v1,
             cad_prepare_architectural_skp_v1,
+            project_library::project_library_save_v1,
+            project_library::project_library_stage_v1,
             project_storage::desktop_project_save,
             project_storage::desktop_project_open,
             project_storage::desktop_project_recent,

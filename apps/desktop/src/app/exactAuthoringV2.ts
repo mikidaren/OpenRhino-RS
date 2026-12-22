@@ -319,6 +319,12 @@ export function createExactAuthoringV2<T>({ documentId, chordTolerance, client, 
 
   /** The IO owner captures/validates metadata and returns a deferred download.
    * The supplied port can send exactly one checkpoint at this owned revision. */
+  async function librarySave(expected:ExactAuthoringLeaseV2,write:()=>Promise<string>) {
+    if(readyError(expected))throw Error("SaveToLibrary: exact document is busy or changed.");
+    begin();
+    try{return await write();}
+    finally{settle("ready");} // persistence cannot mutate the kernel model
+  }
   async function checkpoint<W>(
     expected: ExactAuthoringLeaseV2, prepare: PrepareCheckpointV2<W>, signal?: AbortSignal,
   ): Promise<Outcome | {kind:"checkpoint";revision:number;prepared:W}> {
@@ -615,5 +621,5 @@ export function createExactAuthoringV2<T>({ documentId, chordTolerance, client, 
     settle("closed");
     return {kind:"closed",revision};
   }
-  return {open,stageOpen,refresh,prepareSurfaceFeature,execute,extrudeProfile,loftSections,planarSrf,bakeBlueprint,copyBodiesTranslated,checkpoint,queryStep,queryMeasurement,previewEdit,previewOutputs,peekCornerConnector,peekOffsetCurve,peekM2,markPreviewRendered,markPreviewOutputsRendered,cancelPreview,cancelPreviewOutputs,commitPreview,commitPreviewOutputs,close,canSave,canOpenAnother,state:()=>({phase,revision})};
+  return {open,stageOpen,refresh,prepareSurfaceFeature,execute,extrudeProfile,loftSections,planarSrf,bakeBlueprint,copyBodiesTranslated,librarySave,checkpoint,queryStep,queryMeasurement,previewEdit,previewOutputs,peekCornerConnector,peekOffsetCurve,peekM2,markPreviewRendered,markPreviewOutputsRendered,cancelPreview,cancelPreviewOutputs,commitPreview,commitPreviewOutputs,close,canSave,canOpenAnother,state:()=>({phase,revision})};
 }

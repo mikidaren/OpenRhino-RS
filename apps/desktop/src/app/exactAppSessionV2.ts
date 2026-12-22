@@ -30,7 +30,7 @@ import type { Tomo3DProjectState } from "../core/projectIO";
 
 const CHORD_TOLERANCE = 0.001;
 type KernelClient = ReturnType<typeof createKernelSessionV2Client>;
-type Client = Pick<KernelClient,"send"|"dispose"> & Partial<Pick<KernelClient,"warmup"|"readCheckpoint">>;
+type Client = Pick<KernelClient,"send"|"dispose"> & Partial<Pick<KernelClient,"warmup"|"readCheckpoint"|"saveManaged"|"stageManaged">>;
 type Binding = {
   current(): ExactAuthoringLeaseV2 | undefined | null;
   holdAuthoring(): boolean;
@@ -136,7 +136,7 @@ export function createExactAppSessionV2(
     if (opened.kind==="rejected" && active()===next) {owner=undefined;retire(next);}
   }
   async function adopt(
-    text:string, stillCurrent:()=>boolean, install:(candidate:ColdKernelOpenV2, lease:ExactAuthoringLeaseV2)=>boolean,
+    source:string|{managedProject:string}, stillCurrent:()=>boolean, install:(candidate:ColdKernelOpenV2, lease:ExactAuthoringLeaseV2)=>boolean,
   ) {
     const id=makeId(),client=makeClient(),previous=active();
     let binding:Binding|undefined;
@@ -148,8 +148,11 @@ export function createExactAppSessionV2(
     };
     const result=await controller.stageOpen(
       async ()=>{
-        const {stageColdKernelV2}=await import("./kernelSessionProjectHostV2");
-        return stageColdKernelV2(text,port,{documentId:id,chordTolerance:CHORD_TOLERANCE,current:stillCurrent});
+        const {stageColdKernelV2,stageManagedKernelV2}=await import("./kernelSessionProjectHostV2");
+        const options={documentId:id,chordTolerance:CHORD_TOLERANCE,current:stillCurrent};
+        if(typeof source==="string")return stageColdKernelV2(source,port,options);
+        if(!native||!client.stageManaged)throw Error("Requires the desktop native kernel.");
+        return stageManagedKernelV2(source.managedProject,port,options,client.stageManaged);
       },
       (candidate,lease)=>{
         if(!stillCurrent() || !install(candidate,lease))return false;
@@ -162,6 +165,16 @@ export function createExactAppSessionV2(
     );
     if(result.kind!=="published")client.dispose();
     return result.kind==="published";
+  }
+  async function saveManaged(readMetadata:()=>Tomo3DProjectState) {
+    const owner=active(),lease=current();
+    if(!native||!owner||!lease||!owner.client.saveManaged||!owner.controller.canSave())
+      throw Error("SaveToLibrary requires a ready desktop exact document.");
+    const {captureMetadata}=await import("./kernelSessionProjectHostV2");
+    if(active()!==owner||current()?.revision!==lease.revision||!owner.controller.canSave())
+      throw Error("The source document changed before SaveToLibrary.");
+    const metadataJson=JSON.stringify({...captureMetadata(readMetadata()),savedAt:new Date().toISOString()});
+    return owner.controller.librarySave(lease,()=>owner.client.saveManaged!(lease.documentId,lease.revision,metadataJson));
   }
   async function checkpoint(readMetadata:()=>Tomo3DProjectState) {
     const owner=active(),lease=current();
@@ -203,7 +216,7 @@ export function createExactAppSessionV2(
     if(owner&&lease)void owner.controller.execute(lease,{type});
     return true;
   }
-  return {active,current,locked,warmup,ensure,adopt,dropStale,checkpoint,autosaveCheckpoint,history};
+  return {active,current,locked,warmup,ensure,adopt,saveManaged,dropStale,checkpoint,autosaveCheckpoint,history};
 }
 
 export function exactSaveBlockedByOwnerV2(session: Pick<ReturnType<typeof createExactAppSessionV2>, "locked"|"active">, legacyLocked:boolean, legacyReady:boolean, interactive:boolean): boolean {

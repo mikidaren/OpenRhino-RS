@@ -34,6 +34,18 @@ export interface CommandLinePorts {
 
 export async function dispatchCommandLine(ports: CommandLinePorts, raw: string, manual = false, owns?: CommandOwner): Promise<void> {
   if (owns?.() === false) return;
+  // Explicit desktop persistence is not macro text or a tool operand. Decide
+  // before cancelling a preview, replacing a line lease or resetting a picker.
+  if (/\b(?:SaveToLibrary|OpenFromLibrary)\b/i.test(raw)) {
+    const parts=parseWorkbenchMacroV2(raw);
+    if(parts.some(part=>/^(?:SaveToLibrary|OpenFromLibrary)(?:\s|$)/i.test(part))) {
+      if(!manual||owns||parts.length!==1||parts[0]!==raw.trim()){
+        ports.log("error","Project library commands must be entered directly and alone.");return;
+      }
+      if(ports.settings().contourActive){ports.log("info","Finish or cancel the active exact contour first.");return;}
+      return ports.issue(raw.trim(),false);
+    }
+  }
   ports.resetLine();
   if (!raw.trim() && await ports.finishEmpty()) return;
   if (manual&&!owns&&ports.consumeToolText?.(raw)) return;
