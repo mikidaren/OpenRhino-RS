@@ -19,6 +19,10 @@ use tomo_kernel_wasm::session_v2::{
     native_review_pin::NativeDocumentRevisionV2, KernelDocumentRegistryV2,
 };
 
+#[path = "kernel_session_v2_native_cad_picker.rs"]
+mod picked_source;
+pub use picked_source::NativePickedCadFile;
+
 const NATIVE_REVIEW_LIFETIME: Duration = Duration::from_secs(120);
 
 type Result<T> = std::result::Result<T, NativeCadReviewError>;

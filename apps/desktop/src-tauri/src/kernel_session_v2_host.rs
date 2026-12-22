@@ -17,7 +17,7 @@ pub use tomo_kernel_wasm::session_v2::native_project::exact_store::{
 mod native_cad_review;
 pub use native_cad_review::{
     NativeCadReviewCandidate, NativeCadReviewDxf, NativeCadReviewError, NativeCadReviewFormat,
-    NativeCadReviewInput, NativeCadReviewStamp, NativeCadReviewSummary, MAX_NATIVE_DXF_REVIEW_BYTES,
+    NativeCadReviewInput, NativeCadReviewStamp, NativeCadReviewSummary, NativePickedCadFile, MAX_NATIVE_DXF_REVIEW_BYTES,
 };
 
 const SESSION_UNAVAILABLE: &str = "kernelSessionUnavailable";
