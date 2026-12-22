@@ -1,0 +1,44 @@
+{
+  "cli_sha256": "53de8bdb0abcd3373b18a13936e64a06430a91e27c4f581f9f6fa8e640e883d1",
+  "scope": "isolated native durable dependent draft, not active project",
+  "original_checkpoint_sha256": "46a2e8132607e9057a211db758c2f0019ca16b77eb3b2e06ac686945505f1498",
+  "terminal_sha256": "7e945bc97d85b805b8f16193a7836851c5e8b641f3a65a18be89881c96478fc6",
+  "revision": 2,
+  "retry_terminal_raw_unchanged": true,
+  "protected_peer_raw_unchanged": true,
+  "reader": "FreeCAD 1.0.0",
+  "results": [
+    {
+      "body": "wall",
+      "schema": "ap214",
+      "closed": true,
+      "volume_m3": 6.437499999999999,
+      "probes": 5,
+      "step_sha256": "70d7e55f59962cd570dacb895b2d1c8de222a8be556cf7eb9fed72984873a72e"
+    },
+    {
+      "body": "wall",
+      "schema": "ap242",
+      "closed": true,
+      "volume_m3": 6.437499999999999,
+      "probes": 5,
+      "step_sha256": "57cdb269b2f439be66cc4348351e85f7d11de6d5c986cc84a519cacfbc24910b"
+    },
+    {
+      "body": "slab",
+      "schema": "ap214",
+      "closed": true,
+      "volume_m3": 7.999999999999999,
+      "probes": 3,
+      "step_sha256": "082b1120759c155013ad63708c366588648fca164a188aecb806824591b24dfd"
+    },
+    {
+      "body": "slab",
+      "schema": "ap242",
+      "closed": true,
+      "volume_m3": 7.999999999999999,
+      "probes": 3,
+      "step_sha256": "513783b0407fc89e9a7a4e298039428d202f563c1f3fe1e41a097a88cf62b14c"
+    }
+  ]
+}
