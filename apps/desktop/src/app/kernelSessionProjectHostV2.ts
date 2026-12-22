@@ -1,3 +1,4 @@
+import { MAX_KERNEL_PROJECT_BYTES as MAX_BYTES } from "./projectSizeProbe";
 import {checkKernelSessionProjectKeys} from "../core/exactProjectKeys";
 import {
   deserializeTomo3DProject, serializeTomo3DProjectStrict,
@@ -8,7 +9,6 @@ import {
 } from "./kernelReadProjectionV2";
 
 export const KERNEL_SESSION_PROJECT_VERSION_V2 = "tomo3d.project.kernel-session/2" as const;
-const MAX_BYTES = 64 * 1024 * 1024;
 const SNAPSHOT_DATE = "2000-01-01T00:00:00.000Z";
 const utf8 = new TextEncoder();
 
