@@ -16,6 +16,7 @@ import type { ExactEditEntityV2 } from "./exactEditV2";
 import {createExactCornerToolV2,type ExactCornerPreviewV2} from "./exactCornerToolV2";
 import { createExactCurveEditPickToolV2 } from "./exactCurveEditPickToolV2";
 import { createExactSurfacePickToolV2 } from "./exactSurfacePickToolV2";
+import { createExactRevolveToolV2 } from "./exactRevolveToolV2";
 import {createExactCurveConstructionV2,isExactCurveConstructionV2} from "./exactCurveConstructionV2";
 import type {InteractiveSessionState} from "../types/blueprint";
 import type {KernelDisplayPlacementV2} from "./kernelReadProjectionV2";
@@ -113,27 +114,30 @@ export function useExactWorkbenchV2({documentStore, isTauri, log, rhinoOptionsRe
       },
     };
     const sweep=createExactSurfacePickToolV2(ports);
+    const resolve=(hit:ExactCurvePickV2)=>{
+      const binding=surfaceLive.current.bodyBindingV2;
+      if(!binding||binding.view!==documentStore.getKernelReadProjectionV2()||!binding.ownsCurve(hit))return;
+      return binding.view.curveCaches?.find(c=>c.entityId===hit.entityId);
+    };
+    const selected=()=>exactPicks.get().curve;
+    const session=()=>surfaceLive.current.readPointSession();
+    const setSession=(next:InteractiveSessionState|null)=>surfaceLive.current.setPointSession(next);
+    const revolve=createExactRevolveToolV2({...ports,resolve,selected,session,setSession});
     const curve=createExactCurveConstructionV2({
       ...ports,
-      resolve(hit){
-        const binding=surfaceLive.current.bodyBindingV2;
-        if(!binding||binding.view!==documentStore.getKernelReadProjectionV2()||!binding.ownsCurve(hit))return;
-        return binding.view.curveCaches?.find(c=>c.entityId===hit.entityId);
-      },
-      selected:()=>exactPicks.get().curve,
-      session:()=>surfaceLive.current.readPointSession(),
-      setSession:next=>surfaceLive.current.setPointSession(next),
+      resolve,selected,session,setSession,
     });
     return {
       start(name:string,raw:string,units:MeasurementUnit,frame?:KernelDisplayPlacementV2){
-        sweep.cancel(false);curve.cancel(false);
+        sweep.cancel(false);curve.cancel(false);revolve.cancel(false);
+        if(name==="Revolve"&&!raw.trim()&&frame)return revolve.start(raw,units,frame);
         if(name==="ExtrudeCrvSolid")return frame&&curve.start("ExtrudeCrv",raw,units,frame,true);
         if(isExactCurveConstructionV2(name))return frame&&curve.start(name,raw,units,frame);
         return sweep.start(name,raw,units,frame);
       },
-      async pick(hit:ExactCurvePickV2){return curve.pick(hit)||await sweep.pick(hit);},
-      finish:async()=>(await sweep.finish())||curve.finish(),
-      cancel(announce?:boolean){const a=curve.cancel(announce);return sweep.cancel(announce)||a;},
+      async pick(hit:ExactCurvePickV2){return revolve.pick(hit)||curve.pick(hit)||await sweep.pick(hit);},
+      finish:async()=>(await sweep.finish())||revolve.finish()||curve.finish(),
+      cancel(announce?:boolean){const a=curve.cancel(announce),b=revolve.cancel(announce);return sweep.cancel(announce)||a||b;},
     };
   },[exactV2,log,documentStore,exactPicks]);
   const clearExactSelectionV2 = exactPicks.clear;

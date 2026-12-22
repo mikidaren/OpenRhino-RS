@@ -1,3 +1,4 @@
+import {isOrderedBooleanNameV2} from "../../orderedBooleanV2";
 import {isM2EditV2} from "../../m2NamesV2";
 import {isOrderedExactEdit} from "../../orderedExactEditV2";
 import {isExactOrganizationNameV2} from "../../exactOrganizationV2";
@@ -89,7 +90,7 @@ export async function runParsedCommandV2(ports: RunParsedCommandV2Ports, parsed:
   featurePicker.cancel(false);
   const rhino=viewportInteractionProfile()==="rhino";
   exactCurveEdit.retireOrdered?.();
-  if(isM2EditV2(name,raw)&&(locked||rhino&&(exactEligible()||name==="Sphere"))){
+  if(isM2EditV2(name,raw)&&!(isOrderedBooleanNameV2(name)&&exactPicks.get().body?.previous)&&(locked||rhino&&(exactEligible()||name==="Sphere"))){
     solidTool.cancel();exactSurface.cancel(false);exactCurveEdit.cancel(false);
     if(!rhino||parsed.inMacro||ownsAiSession||interactiveSessionRef.current){log("info",name+": use standalone exact Rhino input.");return;}
     const plane=cplaneRef.current,units=rhinoOptionsRef.current.units,session=documentStore.session,epoch=viewportInteractionGeneration(),ticket=primitiveGate.request();

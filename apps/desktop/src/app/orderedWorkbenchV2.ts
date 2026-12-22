@@ -30,7 +30,7 @@ export function orderedWorkbenchV2(ports:Omit<Parameters<typeof createOrderedExa
   function selected(){
     const s=ports.selection();
     if(s.view!==ports.published()||s.subObjects?.length||s.body?.intent==="subObject")return [];
-    return s.group?hits(s.group):s.body?[body(s.body.pick)]:s.curve?[curve(s.curve)]:[];
+    return s.group?hits(s.group):s.body?(s.body.previous?[body(s.body.previous),body(s.body.pick)]:[body(s.body.pick)]):s.curve?[curve(s.curve)]:[];
   }
   const m1=createOrderedExactEditV2({...ports,selected}),m2=ports.makeExtra?.(selected);
   const tool={start(...args:Parameters<typeof m1.start>){return m2?.start(...args)||m1.start(...args);},

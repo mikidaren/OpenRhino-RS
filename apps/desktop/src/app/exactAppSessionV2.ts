@@ -293,7 +293,7 @@ export function resolveExactAppTargetV2(view:ReturnType<typeof bindKernelViewpor
 const typedTransforms=new Set(["Rotate","Rotate3D","Scale1D","Scale2D","Scale","ScaleNU","Scale3D","Mirror","Copy"]);
 export const isExactAppTypedTransformV2=(name:string)=>typedTransforms.has(name);
 export const isExactToolbarArgumentCommandV2=(name:string)=>typedTransforms.has(name)||
-  (isExactCurveV2(name)||(isExactCurveEditV2(name)&&name!=="JoinCurves")||["Line","Split","PushPull","OffsetFace","MoveEdge","CutOpening","Revolve"].includes(name));
+  (isExactCurveV2(name)||(isExactCurveEditV2(name)&&name!=="JoinCurves")||["Line","Split","PushPull","OffsetFace","MoveEdge","CutOpening"].includes(name));
 
 export function prepareExactAppEditV2(
   name:string,raw:string,units:MeasurementUnit,view:ReturnType<typeof bindKernelViewportV2>|undefined,
