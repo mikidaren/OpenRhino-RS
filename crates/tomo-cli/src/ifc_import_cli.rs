@@ -2,16 +2,17 @@
 //! one atomically published bundle. Extraction replays the bounded SPF source
 //! and compares the complete derived archive, rather than trusting a sidecar.
 use crate::{
-    exact_io::{publish_new, read_limited_utf8, MAX_EXACT_READ_BYTES},
+    exact_io::{publish_new, read_limited_utf8},
     named_json::Unique,
     scene::CliResult,
 };
 use serde_json::{json, Value};
-use std::{collections::BTreeSet, path::Path};
-use tomo_cad::ifc4::{ifc_guid, read_ifc4, read_ifc_native_source, Ifc4Import, IfcSourceSchema};
-use tomo_nurbs::brep::v2::{command::EntityIdV2, session::KernelSessionV2};
+use std::path::Path;
+use tomo_cad::ifc4::{
+    prepare_ifc4_source, prepare_ifc_file_source, IfcNativeSource,
+    IFC_SOURCE_BUNDLE_SCHEMA as BUNDLE_SCHEMA, MAX_IFC_SOURCE_CHECKPOINT_BYTES,
+};
 
-const BUNDLE_SCHEMA: &str = "tomo.ifc-import/1";
 pub(crate) const MCP_SCHEMA: &str = "tomo.ifc-import-request/1";
 pub(crate) const MCP_TOOL: &str = "tomo3d_ifc_import";
 const MAX_SPF_BYTES: usize = tomo_cad::ifc4::MAX_IFC4_SPF_BYTES;
@@ -19,168 +20,21 @@ const MAX_SPF_BYTES: usize = tomo_cad::ifc4::MAX_IFC4_SPF_BYTES;
 // double normal source bytes, and the independently bounded checkpoint also
 // needs room. Keep the bundle bounded without the old 1 MiB intake mismatch.
 const MAX_BUNDLE_BYTES: usize = 96 * 1024 * 1024;
-const MAX_BODIES: usize = 64;
 const MAX_MCP_SPF_BYTES: usize = 48 * 1024;
-
-fn check_input_len(text: &str) -> CliResult<()> {
-    if text.is_empty() || text.len() > MAX_SPF_BYTES {
-        return Err("IFC SPF input exceeds byte budget or is empty".into());
-    }
-    Ok(())
-}
 
 // Existing transcode and inline MCP contracts are still IFC4-only.
 pub(crate) fn build_bundle(text: &str) -> CliResult<Value> {
-    check_input_len(text)?;
-    let imported = read_ifc4(text).map_err(|e| e.to_string())?;
-    bundle_from_import(text, IfcSourceSchema::Ifc4, imported)
+    let source = prepare_ifc4_source(text).map_err(|e| e.to_string())?;
+    bundle_value(&source)
 }
 
 fn build_file_bundle(text: &str) -> CliResult<Value> {
-    check_input_len(text)?;
-    let (schema, imported) = read_ifc_native_source(text).map_err(|e| e.to_string())?;
-    bundle_from_import(text, schema, imported)
+    let source = prepare_ifc_file_source(text).map_err(|e| e.to_string())?;
+    bundle_value(&source)
 }
 
-fn bundle_from_import(
-    text: &str,
-    schema: IfcSourceSchema,
-    mut imported: Ifc4Import,
-) -> CliResult<Value> {
-    let namespace = schema.identity_namespace();
-    if imported.bodies.is_empty() || imported.bodies.len() > MAX_BODIES {
-        return Err("IFC import exceeds body budget or contains no bodies".into());
-    }
-    let mut ids = BTreeSet::new();
-    for body in &imported.bodies {
-        if !ids.insert(body.id.0.clone()) {
-            return Err("IFC native importer returned duplicate body identity".into());
-        }
-    }
-    let mut mapped = BTreeSet::new();
-    let mut guids = BTreeSet::new();
-    let mut products = Vec::new();
-    let mut requested_quantities = std::collections::BTreeMap::new();
-    for occurrence in &imported.model.occurrences {
-        let id = &occurrence.body_id.0;
-        let guid = ifc_guid(&occurrence.uuid).map_err(|e| e.to_string())?;
-        if *id != format!("{namespace}:{guid}")
-            || !ids.contains(id)
-            || !mapped.insert(id.clone())
-            || !guids.insert(guid.clone())
-        {
-            return Err(
-                "IFC imported semantic occurrence and body identity do not reconcile".into(),
-            );
-        }
-        products.push(json!({"global_id":guid,"body_id":id}));
-        if let Some(q) = &occurrence.quantity {
-            requested_quantities.insert(id.clone(), (q.volume, q.surface_area));
-        }
-    }
-    products.sort_by(|a, b| a["global_id"].as_str().cmp(&b["global_id"].as_str()));
-    if mapped != ids {
-        return Err("IFC imported bodies and semantic occurrence inventory differ".into());
-    }
-    // Opening cutter IDs are provenance only, not live material products.
-    // The importer must already have cut and certified the host geometry.
-    let mut opening_hosts = BTreeSet::new();
-    for opening in &imported.openings {
-        let opening_guid = ifc_guid(&opening.opening_uuid).map_err(|e| e.to_string())?;
-        let host_guid = ifc_guid(&opening.host_uuid).map_err(|e| e.to_string())?;
-        let relation_guid = ifc_guid(&opening.relation_uuid).map_err(|e| e.to_string())?;
-        if opening.host_body_id.0 != format!("{namespace}:{host_guid}")
-            || opening.opening_body_id.0 != format!("{namespace}:{opening_guid}")
-            || opening.gross_body.id != opening.host_body_id
-            || opening.opening_body.id != opening.opening_body_id
-            || !ids.contains(&opening.host_body_id.0)
-            || ids.contains(&opening.opening_body_id.0)
-            || !opening_hosts.insert(opening.host_body_id.0.clone())
-            || !guids.insert(opening_guid)
-            || !guids.insert(relation_guid)
-            || [
-                opening.gross_volume_m3,
-                opening.removed_volume_m3,
-                opening.net_volume_m3,
-            ]
-            .into_iter()
-            .any(|v| !v.is_finite() || v <= 0.)
-            || opening.removed_volume_m3 >= opening.gross_volume_m3
-            || opening.net_volume_m3 >= opening.gross_volume_m3
-            || opening.gross_volume_m3 - opening.removed_volume_m3 != opening.net_volume_m3
-        {
-            return Err("IFC opening provenance does not reconcile with the cut host".into());
-        }
-    }
-    let mut reported_quantities = BTreeSet::new();
-    for q in &imported.quantities {
-        let expected = requested_quantities
-            .get(&q.body_id.0)
-            .ok_or("IFC unexpected quantity evidence")?;
-        if !reported_quantities.insert(q.body_id.0.clone())
-            || (
-                q.source_volume_m3.is_some(),
-                q.source_surface_area_m2.is_some(),
-            ) != *expected
-            || (
-                q.native_volume_m3.is_some(),
-                q.native_surface_area_m2.is_some(),
-            ) != *expected
-            || !matches!(
-                q.method,
-                "exact_binary64" | "canonical_15_significant_decimal"
-            )
-            || [
-                q.source_volume_m3,
-                q.source_surface_area_m2,
-                q.native_volume_m3,
-                q.native_surface_area_m2,
-            ]
-            .into_iter()
-            .flatten()
-            .any(|v| !v.is_finite() || v <= 0.)
-        {
-            return Err("IFC imported quantity evidence does not reconcile".into());
-        }
-    }
-    if reported_quantities.len() != requested_quantities.len() {
-        return Err("IFC imported quantity evidence is incomplete".into());
-    }
-    let mut session = KernelSessionV2::new("cli-native-ifc-import").map_err(|e| e.to_string())?;
-    session
-        .import_bodies_atomic_at(0, imported.bodies)
-        .map_err(|e| e.to_string())?;
-    let checkpoint = session
-        .export_checkpoint_json()
-        .map_err(|e| e.to_string())?;
-    if checkpoint.len() > MAX_EXACT_READ_BYTES {
-        return Err("IFC native checkpoint exceeds byte budget".into());
-    }
-    let cold = KernelSessionV2::import_checkpoint_json("cli-ifc-cold", &checkpoint)
-        .map_err(|e| e.to_string())?;
-    if cold.revision() != session.revision()
-        || cold.history_depths() != session.history_depths()
-        || !cold.entities().eq(session.entities())
-        || cold.document_graph() != session.document_graph()
-        || cold.export_checkpoint_json().map_err(|e| e.to_string())? != checkpoint
-    {
-        return Err("IFC native checkpoint failed exact cold roundtrip".into());
-    }
-    for id in &ids {
-        cold.body(&EntityIdV2(id.clone()))
-            .map_err(|e| e.to_string())?;
-    }
-    imported
-        .quantities
-        .sort_by(|a, b| a.body_id.cmp(&b.body_id));
-    imported
-        .openings
-        .sort_by(|a, b| a.opening_uuid.cmp(&b.opening_uuid));
-    let bundle = json!({"schema":BUNDLE_SCHEMA,"source_format":schema.name(),"source_spf":text,
-        "checkpoint":checkpoint, "revision":cold.revision(),"body_count":ids.len(),
-        "model":imported.model,"openings":imported.openings,"quantities":imported.quantities,"source_products":products,
-        "binding":"cold_reparse_complete_source_and_checkpoint",
-        "editable_geometry_requires_explicit_checkpoint_extraction":true});
+fn bundle_value(source: &IfcNativeSource<'_>) -> CliResult<Value> {
+    let bundle = serde_json::to_value(source).map_err(|e| e.to_string())?;
     if serde_json::to_vec(&bundle)
         .map_err(|e| e.to_string())?
         .len()
@@ -191,18 +45,18 @@ fn bundle_from_import(
     Ok(bundle)
 }
 
-fn reconcile(bundle: &Value) -> CliResult<()> {
+fn reconcile(bundle: &Value) -> CliResult<IfcNativeSource<'_>> {
     if bundle["schema"].as_str() != Some(BUNDLE_SCHEMA) {
         return Err("unsupported IFC import bundle schema".into());
     }
     let text = bundle["source_spf"]
         .as_str()
         .ok_or("IFC bundle needs source SPF text")?;
-    let canonical = build_file_bundle(text)?;
-    if &canonical != bundle {
+    let source = prepare_ifc_file_source(text).map_err(|e| e.to_string())?;
+    if &bundle_value(&source)? != bundle {
         return Err("IFC bundle source, metadata and native checkpoint do not reconcile".into());
     }
-    Ok(())
+    Ok(source)
 }
 
 // Re-export verifies the exact native representation and source semantics,
@@ -484,11 +338,15 @@ fn verify_checkpoint(input: &Path, checkpoint: &Path) -> CliResult<Value> {
         return Err("IFC verification requires a .json import bundle and a .json checkpoint".into());
     }
     let bundle = read_import_bundle(input)?;
-    let extracted = read_limited_utf8(checkpoint, MAX_EXACT_READ_BYTES)?;
+    let extracted = read_limited_utf8(checkpoint, MAX_IFC_SOURCE_CHECKPOINT_BYTES)?;
     if bundle["checkpoint"].as_str() != Some(extracted.as_str()) {
         return Err("IFC checkpoint differs from the original bundle; edited or different checkpoints do not inherit its binding".into());
     }
-    reconcile(&bundle)?;
+    let original = reconcile(&bundle)?;
+    // The stored field was only the cheap prefilter; source-derived binding is authoritative.
+    if !original.matches_checkpoint(extracted.as_bytes()) {
+        return Err("IFC checkpoint differs from the certified source binding".into());
+    }
     Ok(json!({
         "ok":true, "command":"ifc verify-checkpoint", "schema":BUNDLE_SCHEMA,
         "body_count":bundle["body_count"], "revision":bundle["revision"],
@@ -538,11 +396,8 @@ pub(crate) fn run(args: &[String]) -> CliResult<Value> {
                 return Err("IFC extraction requires a .json import bundle".into());
             }
             let bundle = read_import_bundle(input)?;
-            reconcile(&bundle)?;
-            let checkpoint = bundle["checkpoint"]
-                .as_str()
-                .ok_or("IFC bundle checkpoint is absent")?;
-            publish_new(output, checkpoint.as_bytes())?;
+            let original = reconcile(&bundle)?;
+            publish_new(output, original.checkpoint().as_bytes())?;
             Ok(
                 json!({"ok":true,"command":"ifc checkpoint","out":output,"body_count":bundle["body_count"],"revision":bundle["revision"],
                 "source_products":bundle["source_products"],

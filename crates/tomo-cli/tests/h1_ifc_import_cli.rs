@@ -714,3 +714,37 @@ fn ifc2x3_subset_declines_unproved_semantics_without_publishing() {
         .get("bundle")
         .is_none());
 }
+
+#[test]
+fn native_ifc_source_is_owned_and_cli_publishes_the_same_checkpoint_binding() {
+    use tomo_cad::ifc4::{
+        prepare_ifc4_source, prepare_ifc_file_source, IfcNativeSource, IfcSourceSchema,
+    };
+    let owned: IfcNativeSource<'static> =
+        prepare_ifc_file_source(LEGACY_WALL.to_owned()).unwrap();
+    assert_eq!(owned.source_format(), IfcSourceSchema::Ifc2x3);
+    assert_eq!(owned.source_spf(), LEGACY_WALL);
+    assert_eq!(owned.revision(), 1);
+    assert_eq!(owned.model().occurrences.len(), 1);
+    let product = &owned.source_products()[0];
+    assert_eq!(product.global_id(), "0000000000000000000008");
+    assert_eq!(product.body_id(), "ifc2x3:0000000000000000000008");
+    assert!(prepare_ifc4_source(LEGACY_WALL).is_err());
+    assert!(prepare_ifc_file_source("").is_err());
+    assert!(prepare_ifc_file_source(LEGACY_WALL.replace(".ADDED.", ".DELETED.")).is_err());
+
+    let exact = owned.checkpoint();
+    assert!(owned.matches_checkpoint(exact.as_bytes()));
+    let mut edited = KernelSessionV2::import_checkpoint_json("edit-owned-ifc", exact).unwrap();
+    edited.execute(KernelCommandV2::Move {
+        body: BodyId(product.body_id().to_owned()),
+        world_displacement: Vec3::new(1., 0., 0.),
+    }).unwrap();
+    assert!(!owned.matches_checkpoint(edited.export_checkpoint_json().unwrap().as_bytes()));
+
+    let d = Scratch::new();
+    d.write("source.ifc", owned.source_spf());
+    ok(d.run(&["ifc", "import", "source.ifc", "--out", "source.json"]));
+    let canonical = serde_json::to_value(&owned).unwrap();
+    assert_eq!(d.read("source.json"), serde_json::to_vec(&canonical).unwrap());
+}

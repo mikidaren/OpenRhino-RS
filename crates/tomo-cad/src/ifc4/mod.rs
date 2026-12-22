@@ -5,9 +5,14 @@ mod geometry;
 mod import;
 mod import_geometry;
 mod import_legacy;
+mod native_source;
 mod read_spf;
 pub use import::{
     read_ifc4, read_ifc_native_source, Ifc4Import, Ifc4ImportedQuantity, Ifc4OpeningBinding,
+};
+pub use native_source::{
+    prepare_ifc4_source, prepare_ifc_file_source, IfcNativeSource, IfcNativeSourceError,
+    IfcSourceProduct, IFC_SOURCE_BUNDLE_SCHEMA, MAX_IFC_SOURCE_CHECKPOINT_BYTES,
 };
 mod orthogonal;
 mod spf;
@@ -39,9 +44,11 @@ pub enum Ifc4Error {
 type R<T> = Result<T, Ifc4Error>;
 
 /// Part 21 schema proven by the parsed FILE_SCHEMA record, not a caller hint.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
 pub enum IfcSourceSchema {
+    #[serde(rename = "IFC4")]
     Ifc4,
+    #[serde(rename = "IFC2X3")]
     Ifc2x3,
 }
 impl IfcSourceSchema {
