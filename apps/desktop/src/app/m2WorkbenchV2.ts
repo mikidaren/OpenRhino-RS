@@ -1,5 +1,6 @@
 import {createArchitectCurveToolsV2} from "./architectCurveToolsV2";
 import {createOrderedWireCutV2} from "./orderedWireCutV2";
+import {createOrderedBooleanV2} from "./orderedBooleanV2";
 import {prepareEdgeSrfV2} from "./edgeSrfCommandV2";
 import {prepareMergeAllCoplanarFacesV2} from "./exactMergeCoplanarV2";
 import {createSphereDiameterV2} from "./m2SphereDiameterV2";
@@ -19,7 +20,7 @@ export function createM2WorkbenchV2(p:M2ToolPorts,read:()=>KernelReadProjectionV
     if(bodies.length!==hits.length)return;
     return prepareMergeAllCoplanarFacesV2({targets:hits.map(h=>({kind:"entity",id:h.id})),bodies,curves:[]});
   });
-  const drivers:M2Tool[]=[createSphereDiameterV2(ports),selection,createArchitectCurveToolsV2(ports),createOrderedWireCutV2(ports)];
+  const drivers:M2Tool[]=[createSphereDiameterV2(ports),selection,createArchitectCurveToolsV2(ports),createOrderedWireCutV2(ports),createOrderedBooleanV2(ports)];
   return {start(...args){for(const t of drivers)if(t.start(...args)){
       if(t.active()){active=t;setPicking(true);}return true;}return false;},
     active:()=>!!active?.active(),cancel(announce){const had=active?.cancel(announce)??false;sync();return had;},
