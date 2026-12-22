@@ -1,0 +1,20 @@
+{
+  "source_sha256": "ad78cc54ad3c52483040b71dcb5cafda6f3660bdc9f229e21b22ece2cc773815",
+  "cli_sha256": "55f3061abf1c7c97e7c4e24c2176df19abaffb7906b13593c423cda199e5ca3d",
+  "bundle_v2_sha256": "3a308f3a5a9065e0ad3a3261d5f87bae4785591e746b1f988f33438ab559c285",
+  "checkpoint_v1_v2_raw_identical": true,
+  "native_fragments": 441,
+  "fragment_kinds": {
+    "line": 438,
+    "circle": 3
+  },
+  "source_records_omitted": 67,
+  "native_ellipse_omitted": 1,
+  "source_bindings_verified": 441,
+  "cold_undo_redo_raw_entities_identical": true,
+  "ezdxf_version": "1.4.5",
+  "audit_errors": 0,
+  "audit_fixes": 0,
+  "source_bytes_exact": true,
+  "scope": "explicit reviewed partial native curves and original source evidence; not full drawing geometry"
+}
