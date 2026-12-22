@@ -18,7 +18,9 @@ mod k4_native_workflow;
 
 mod kernel_session_host;
 mod kernel_session_v2_host;
-pub use kernel_session_v2_host::{NativeExactProjectHandleV2, NativeKernelSessionV2};
+pub use kernel_session_v2_host::{
+    NativeExactProjectHandleV2, NativeExactProjectId, NativeExactProjectRoot, NativeKernelSessionV2,
+};
 mod legacy_kernel_dispatch;
 mod skp_v2_exchange;
 #[cfg(test)]
@@ -554,6 +556,17 @@ pub fn run() {
         .manage(kernel_session_host::NativeKernelSession::default())
         .manage(kernel_session_v2_host::NativeKernelSessionV2::default())
         .manage(project_startup::PendingStartupFiles::capture(std::env::args_os().skip(1)))
+        .setup(|app| {
+            use tauri::Manager;
+            // Optional native authority. If unavailable, leave ordinary
+            // editing/Save alone. Native consumers use try_state, never IPC.
+            if let Ok(path) = app.path().app_data_dir() {
+                if let Ok(root) = NativeExactProjectRoot::from_trusted_app_data_dir(&path) {
+                    app.manage(root);
+                }
+            }
+            Ok(())
+        })
         .invoke_handler(tauri::generate_handler![
             get_catalog,
             get_presets,

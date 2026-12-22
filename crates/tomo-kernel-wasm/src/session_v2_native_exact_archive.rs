@@ -79,6 +79,31 @@ fn invalid<T>() -> Result<T> {
 }
 
 impl NativeExactProjectArchive {
+    pub(super) fn from_live_checkpoint(
+        project_id: &str,
+        revision: u64,
+        checkpoint: String,
+        metadata_json: &str,
+    ) -> Result<Self> {
+        if !uuid(project_id) || !safe_revision(revision) || checkpoint.len() > MAX_ARCHIVE_BYTES {
+            return invalid();
+        }
+        let archive = Self(ArchiveFrame {
+            app: "TOMO3D".into(),
+            schema_version: Schema::V3,
+            kernel_revision: revision,
+            kernel_checkpoint: checkpoint,
+            project_metadata: checked_metadata(metadata_json)?,
+            native_ai: Some(Ledger {
+                project_id: project_id.into(),
+                generation: 0,
+                requests: Vec::new(),
+            }),
+        });
+        archive.verify_checkpoint()?;
+        Ok(archive)
+    }
+
     /// Accept the exact five-key /2 or six-key /3 envelope. Verify the inner
     /// checkpoint with the actual kernel without installing it in the registry.
     pub fn decode(bytes: &[u8]) -> Result<Self> {

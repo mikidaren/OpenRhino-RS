@@ -7,7 +7,7 @@
 //! is not a renderer command or an arbitrary path/wire-command write API.
 use super::exact_archive::NativeExactProjectArchive;
 use super::{
-    atomic_write, non_link, read_existing, regular, uuid, valid_id, KernelCommandV2,
+    atomic_publish, atomic_write, non_link, read_existing, regular, uuid, valid_id, KernelCommandV2,
     KernelDocumentRegistryV2, KernelOutputV2, KernelReplyV2, NativeLinearArrayProvenance,
     NativePendingPreview, NativeProjectAuthority, NativeProjectCommit, NativeProjectError,
     NativeProjectRequestIdentity, NativeProjectResolution, NativeProjectTerminal, PreviewLeaseV2,
@@ -25,6 +25,143 @@ pub struct NativeExactProjectFile {
     root: PathBuf,
     path: PathBuf,
     lock_path: PathBuf,
+    private_root: bool,
+}
+
+/// Stable project identity, not a path or an access credential.
+pub struct NativeExactProjectId(String);
+
+impl NativeExactProjectId {
+    pub fn generate() -> Self {
+        Self(::uuid::Uuid::new_v4().to_string())
+    }
+
+    pub fn parse(value: &str) -> Result<Self> {
+        if !uuid(value) {
+            return Err(NativeProjectError::InvalidProject);
+        }
+        Ok(Self(value.into()))
+    }
+
+    pub fn as_str(&self) -> &str {
+        &self.0
+    }
+
+    fn filename(&self) -> String {
+        format!("{}.tomo", self.0)
+    }
+}
+
+const PROJECT_DIRECTORY: &str = "native-exact-projects-v2";
+
+/// The native desktop host provisions this once from its platform app-data
+/// directory. It is not deserializable, is not a renderer input, and does not
+/// admit filenames chosen by the caller.
+pub struct NativeExactProjectRoot(PathBuf);
+
+impl NativeExactProjectRoot {
+    /// `app_data` is the resolved per-user application directory from the
+    /// trusted platform host. Windows protection comes from its inherited
+    /// app-data ACL; Unix additionally requires no group/world directory bits.
+    pub fn from_trusted_app_data_dir(app_data: &Path) -> Result<Self> {
+        if !app_data.is_absolute() {
+            return Err(NativeProjectError::InvalidProject);
+        }
+        match fs::symlink_metadata(app_data) {
+            Ok(_) => {}
+            Err(e) if e.kind() == io::ErrorKind::NotFound => fs::create_dir_all(app_data)?,
+            Err(e) => return Err(e.into()),
+        }
+        let app_data = NativeProjectAuthority::from_owned_directory(app_data)?.root;
+        let root = app_data.join(PROJECT_DIRECTORY);
+        let builder = fs::DirBuilder::new();
+        #[cfg(unix)]
+        let builder = {
+            use std::os::unix::fs::DirBuilderExt;
+            let mut builder = builder;
+            builder.mode(0o700);
+            builder
+        };
+        match builder.create(&root) {
+            Err(e) if e.kind() == io::ErrorKind::AlreadyExists => {}
+            result => result?,
+        }
+        validate_private_root(&root)?;
+        Ok(Self(root))
+    }
+
+    /// Snapshot the current native document, without replacing it, advancing
+    /// its history, or importing a checkpoint supplied by another transport.
+    pub fn create_live(
+        &self,
+        registry: &KernelDocumentRegistryV2,
+        id: &NativeExactProjectId,
+        document_id: &str,
+        expected_revision: u64,
+        metadata_json: &str,
+    ) -> Result<(NativeExactProjectFile, NativeExactProjectBinding)> {
+        let session = registry.open.get(document_id).ok_or(NativeProjectError::DocumentUnavailable)?;
+        if session.managed || session.session().active_preview().is_some() {
+            return Err(NativeProjectError::DocumentUnavailable);
+        }
+        if session.session().revision() != expected_revision {
+            return Err(NativeProjectError::StaleGeneration);
+        }
+        validate_private_root(&self.0)?;
+        let name = id.filename();
+        let file = NativeExactProjectFile {
+            root: self.0.clone(),
+            path: self.0.join(&name),
+            lock_path: self.0.join(format!("{name}.native-lock")),
+            private_root: true,
+        };
+        if regular(&file.path)?.is_some() {
+            return Err(NativeProjectError::AlreadyInitialized);
+        }
+        let checkpoint = session.checkpoint().map_err(|_| NativeProjectError::InvalidProject)?;
+        let archive = NativeExactProjectArchive::from_live_checkpoint(
+            id.as_str(), expected_revision, checkpoint, metadata_json,
+        )?;
+        let bytes = archive.encode_v3()?;
+        let binding = file.binding(document_id, &archive, session)?;
+        let _lock = file.lock()?;
+        atomic_publish(&file.path, &bytes, || Ok(()), true)?;
+        Ok((file, binding))
+    }
+
+    /// Reopen an app-owned project by identity into the same host registry.
+    pub fn reopen(
+        &self,
+        registry: &mut KernelDocumentRegistryV2,
+        id: &NativeExactProjectId,
+        document_id: &str,
+    ) -> Result<(NativeExactProjectFile, NativeExactProjectBinding)> {
+        validate_private_root(&self.0)?;
+        let mut file = NativeExactProjectFile::from_owned_directory(&self.0, &id.filename())?;
+        file.private_root = true;
+        // Creation always provisions this lock. An unknown or unowned archive
+        // must not create a new lock merely because reopen was attempted.
+        let _lock = NativeProjectAuthority::lock_file(&file.lock_path, false)?;
+        let archive = file.read()?;
+        NativeExactProjectFile::match_project(&archive, id.as_str())?;
+        let binding = file.install_reopened(registry, document_id, &archive)?;
+        Ok((file, binding))
+    }
+}
+
+fn validate_private_root(path: &Path) -> Result<()> {
+    let metadata = fs::symlink_metadata(path)?;
+    if !metadata.is_dir() || !non_link(&metadata) || fs::canonicalize(path)? != path {
+        return Err(NativeProjectError::InvalidProject);
+    }
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        if metadata.permissions().mode() & 0o077 != 0 {
+            return Err(NativeProjectError::InvalidProject);
+        }
+    }
+    Ok(())
 }
 
 /// An unforgeable binding to one registry incarnation and one saved
@@ -77,10 +214,14 @@ impl NativeExactProjectFile {
             root,
             path,
             lock_path,
+            private_root: false,
         })
     }
 
     fn lock(&self) -> Result<File> {
+        if self.private_root {
+            validate_private_root(&self.root)?;
+        }
         let metadata = fs::symlink_metadata(&self.root)?;
         if !metadata.is_dir() || !non_link(&metadata) {
             return Err(NativeProjectError::InvalidProject);
@@ -168,6 +309,15 @@ impl NativeExactProjectFile {
     ) -> Result<NativeExactProjectBinding> {
         let _lock = self.lock()?;
         let archive = self.read()?;
+        self.install_reopened(registry, document_id, &archive)
+    }
+
+    fn install_reopened(
+        &self,
+        registry: &mut KernelDocumentRegistryV2,
+        document_id: &str,
+        archive: &NativeExactProjectArchive,
+    ) -> Result<NativeExactProjectBinding> {
         if archive.project_id().is_none() {
             return Err(NativeProjectError::InvalidProject);
         }
@@ -182,7 +332,7 @@ impl NativeExactProjectFile {
         }
         let session = JournaledSessionV2::restore(document_id, archive.checkpoint())
             .map_err(|_| NativeProjectError::InvalidProject)?;
-        let binding = self.binding(document_id, &archive, &session)?;
+        let binding = self.binding(document_id, archive, &session)?;
         registry.open.insert(document_id.into(), session);
         Ok(binding)
     }
