@@ -280,3 +280,93 @@ it("keeps the first mixed Copy destination on a second requested placement and e
   await vi.waitFor(()=>expect(f.session).toBeNull());
   expect(f.calls[0]).toMatchObject({command:{type:"copy_batch",transform:{kind:"move",world_displacement:{x:1,y:0,z:0}}}});
 });
+
+describe("whole-millimetre Move",()=>{
+  it.each([
+    ["r600mm,-150mm,3001mm",[600,-150,3001]],
+    ["w750mm,-150mm,3001mm",[600,-150,3001]],
+    ["600mm",[600,0,0]],
+  ])("sends one integer displacement for %s without converting through a metre difference",async(raw,delta)=>{
+    const f=await fixture();
+    f.tool.start("Move");
+    await f.tool.point([0.15,0,0],f.source());
+    expect(computeInteractivePreview(f.session!,[0.75,0,0],[]).meshes).toHaveLength(1);
+    f.tool.text(String(raw),[0.75,0,0]);
+    await vi.waitFor(()=>expect(f.session).toBeNull());
+    expect(f.calls.map(q=>q.op)).toEqual(["execute","read"]);
+    expect(f.calls[0]).toMatchObject({expectedRevision:1,command:{type:"move_mm",body:"body",world_displacement_mm:delta}});
+  });
+  it("allows a typed current base and keeps invalid scalar/vector inputs read-only",async()=>{
+    const f=await fixture();
+    f.tool.start("Move");
+    f.tool.text("w150mm,0,0",[0,0,0]);
+    expect(f.session?.pickedPoints).toEqual([[0.15,0,0]]);
+    for(const raw of ["600mm","0.001mm","r600mm,2mx,0","r67108865mm,0,0","r0mm,0,0"]){
+      f.tool.text(raw,[1,1,0]);expect(f.calls).toEqual([]);
+      expect(f.session?.pickedPoints).toEqual([[0.15,0,0]]);
+    }
+    f.tool.text("r600mm,0,0",[1,1,0]);
+    await vi.waitFor(()=>expect(f.session).toBeNull());
+    expect(f.calls[0]?.command).toEqual({type:"move_mm",body:"body",world_displacement_mm:[600,0,0]});
+  });
+  it("refuses mixed and curve-only certified mm requests without touching a subset",async()=>{
+    const f=await fixture(WORLD_TOP_CPLANE,true);
+    for(const selectCurve of [false,true]){
+      if(selectCurve)f.selectCurve();
+      f.tool.start("Move");await f.tool.point([0,0,0],f.source());
+      f.tool.text("r600mm,0,0",[1,0,0]);
+      expect(f.calls).toEqual([]);
+      expect(f.report).toHaveBeenLastCalledWith("info",expect.stringContaining("one loose exact body"));
+      f.tool.cancel();
+      await f.tool.explicit("Move","Delta=600mm,0,0");
+      expect(f.calls).toEqual([]);
+    }
+  });
+  it("keeps mixed selections atomic when their integer mm vector is exactly representable in binary metres",async()=>{
+    const f=await fixture(WORLD_TOP_CPLANE,true);
+    f.tool.start("Move");await f.tool.point([0,0,0],f.source());
+    f.tool.text("r1000mm,-125mm,0",[1,0,0]);
+    await vi.waitFor(()=>expect(f.session).toBeNull());
+    expect(f.calls.map(q=>q.op)).toEqual(["execute","read"]);
+    expect(f.calls[0]?.command).toEqual({type:"transform_batch",targets:[{kind:"entity",id:"body"},{kind:"entity",id:"line"}],
+      transform:{kind:"move",world_displacement:{x:1,y:-0.125,z:0}}});
+  });
+  it("uses the same exact integer contract for an explicit world delta",async()=>{
+    const f=await fixture();
+    await f.tool.explicit("Move","Delta=600mm,-150mm,3001mm");
+    expect(f.calls[0]?.command).toEqual({type:"move_mm",body:"body",world_displacement_mm:[600,-150,3001]});
+  });
+});
+
+describe("exact mixed-unit compatibility",()=>{
+  it.each([
+    ["Delta=600,0,0",{x:.6,y:0,z:0},[600,0,0]],
+    ["Delta=0.6m,0,0",{x:.6,y:0,z:0},[600,0,0]],
+    ["Delta=-150,0,3001",{x:-.15,y:0,z:3.001},[-150,0,3001]],
+    ["Delta=62.5,0,0",{x:.0625,y:0,z:0}],
+    ["Delta=125mm,0,0",{x:.125,y:0,z:0}],
+    ["Delta=125mm,1m,0",{x:.125,y:1,z:0}],
+    ["Delta=62.5mm,25cm,0",{x:.0625,y:.25,z:0}],
+    ["Delta=125.0mm,500,0",{x:.125,y:.5,z:0}],
+    ["Delta=0mm,125in,0",{x:0,y:3.175,z:0},[0,3175,0]],
+  ])("preserves exactly representable native routes for %s",async(raw,delta,mm?:number[])=>{
+    const f=await fixture();
+    await f.tool.explicit("Move",String(raw));
+    expect(f.calls[0]?.command).toMatchObject(mm?{type:"move_mm",world_displacement_mm:mm}:
+      {type:"transform_batch",transform:{kind:"move",world_displacement:delta}});
+  });
+  it.each([false,true])("keeps certified directional length for mixed=%s",async(mixed)=>{
+    const f=await fixture(WORLD_TOP_CPLANE,mixed);
+    f.tool.start("Move");await f.tool.point([0,0,0],f.source());
+    f.tool.text("5000mm",[3,4,0]);
+    await vi.waitFor(()=>expect(f.session).toBeNull());
+    expect(f.calls.map(q=>q.op)).toEqual(["execute","read"]);
+    expect(f.calls[0]?.command).toMatchObject({type:"transform_batch",transform:{kind:"move",world_displacement:{x:3,y:4,z:0}}});
+  });
+  it("does not round near-but-uncertified input into a dyadic or integer displacement",async()=>{
+    const f=await fixture();
+    for(const raw of ["Delta=600.00000000000001mm,0,0","Delta=62.5000000000000001mm,0,0","Delta=0.1mm,1m,0","Delta=600.00000000000001,0,0","Delta=0.60000000000000001m,0,0"]){
+      await f.tool.explicit("Move",raw);expect(f.calls).toEqual([]);
+    }
+  });
+});

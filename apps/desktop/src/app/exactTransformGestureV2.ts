@@ -9,6 +9,8 @@ import {explicitOptions,numeric,triple} from "./exactTypedEditV2";
 import type {KernelReadProjectionV2} from "./kernelReadProjectionV2";
 import type {ExactMoveFrameV2} from "./exactTwoPointMoveV2";
 
+import {exactMmMoveCommand,hasMmSuffix,moveMmGesture,type ExactMoveMm} from "./exactMoveMillimetresV2";
+
 type Axis="x"|"y"|"z";
 type Axes=[boolean,boolean,boolean];
 type BatchTransform =
@@ -17,7 +19,7 @@ type BatchTransform =
   | {kind:"scale";world_pivot:Vec3;factors:Vec3}
   | {kind:"scale_reference";world_pivot:Vec3;axes:Axes;reference_length:number;target_length:number}
   | {kind:"mirror";world_axis:Axis;world_coordinate:number};
-export type ExactTransformCommandV2=
+export type ExactTransformCommandV2=ExactMoveMm
   | {type:"transform_batch";targets:readonly ExactBatchTargetV2[];transform:BatchTransform}
   | {type:"copy_batch";copies:readonly {source:ExactBatchTargetV2;destination:ExactBatchDestinationV2}[];transform:BatchTransform};
 const names = new Set(["Move","Copy","Rotate","Scale","Scale1D","Scale2D","Mirror"]);
@@ -247,6 +249,15 @@ export function createExactTransformGestureV2(ports:()=>ExactMoveToolPortsV2){
     text(raw:string,cursor:CPlanePt){
       const state=active;
       if(!state||state.pending||!valid(state)||!cursor.every(Number.isFinite))return;
+      if(state.session.commandName==="Move"&&hasMmSuffix(raw)){
+        const parsed=moveMmGesture(raw,state.session.pickedPoints[0],cursor,state.current.units);
+        if(typeof parsed==="string"){ports().report("info","Move: "+parsed+".");return;}
+        if("base" in parsed)return publish(applyInteractivePoint(state.session,parsed.base,"Default",[],state.current.units));
+        const cmd=exactMmMoveCommand(parsed.delta,state.targets,state.current.binding.view);
+        if(typeof cmd==="string"){ports().report("info","Move: "+cmd+". No geometry changed.");return;}
+        const {documentId,revision}=state.current.frame;
+        return submit(state,()=>ports().execute({documentId,revision},cmd));
+      }
       if(!raw.trim()&&state.session.commandName==="Copy"){
         const [base,...targets]=state.session.pickedPoints, host=ports();
         if(!base||!targets.length){host.report("info",state.session.prompt);return;}
