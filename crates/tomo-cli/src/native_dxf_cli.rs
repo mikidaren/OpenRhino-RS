@@ -6,7 +6,7 @@ use serde_json::{json, Value};
 use std::path::Path;
 use tomo_cad::{
     exact_curves::ExactDxfUnitPolicy,
-    exact_dxf_candidate::{prepare_reviewed_dxf, prepare_reviewed_dxf_with_source_evidence},
+    exact_dxf_candidate::{prepare_dxf_attributed_review, prepare_reviewed_dxf, prepare_reviewed_dxf_with_source_evidence},
     exact_dxf_profile::{inspect_exact_dxf_geometry, read_exact_dxf_geometry},
     CadUnits,
 };
@@ -91,6 +91,49 @@ impl std::io::Write for OutputBudget {
 }
 
 const REVIEWED_EVIDENCE_SCHEMA: &str = "tomo.dxf-reviewed-import/2";
+const ATTRIBUTED_REVIEW_SCHEMA: &str = "tomo.dxf-attributed-review/1";
+
+#[derive(Copy, Clone, PartialEq, Eq)]
+enum ReviewMode {
+    GeometryOnly,
+    SourceEvidence,
+    Attributed,
+}
+pub(crate) fn inspect_attributed_review(args: &[String]) -> CliResult<Value> {
+    let a = ToolArgs::new(args, &["--units"], &[],
+        "kernel dxf-inspect-attributed-review <drawing.dxf> [--units declared|mm|cm|m|in|ft]")?;
+    if crate::scene::extension(a.path) != "dxf" { return Err("native .dxf input required".into()); }
+    let bytes = read_limited_bytes(a.path, 2 * 1024 * 1024)?;
+    let (report, excluded_blocks, source_audit) =
+        tomo_cad::exact_dxf_profile::source_audit::inspect_reviewed_attributed_with_source_evidence(
+            &bytes, units(a.get("--units", "declared"))?,
+        ).map_err(|e| e.to_string())?;
+    let result = json!({
+        "schema":"tomo.dxf-attributed-inspection/1",
+        "inspection_only":true,
+        "native_geometry_profile":"attributed_insert_cardinal_v1",
+        "review_candidate_only":true,
+        "complete_drawing":false,
+        "project_committed":false,
+        "diagnostic":{"inspection_only":true,"profile":"exact_curve_geometry","report":report},
+        "source_audit":source_audit,
+        "excluded_blocks":excluded_blocks
+    });
+    if serde_json::to_vec_pretty(&result).map_err(|e|e.to_string())?.len() >= MAX_EXACT_READ_BYTES {
+        return Err("attributed DXF inspection exceeds output budget".into());
+    }
+    Ok(result)
+}
+pub(crate) fn attributed_review(args: &[String]) -> CliResult<Value> {
+    let a = ToolArgs::new(args, &["--units", "--out"], &[],
+        "kernel dxf-prepare-attributed-review <drawing.dxf> --out NEW.json [--units declared|mm|cm|m|in|ft]")?;
+    if crate::scene::extension(a.path) != "dxf" { return Err("native .dxf input required".into()); }
+    let out = Path::new(a.required("--out")?);
+    if crate::scene::extension(out) != "json" { return Err("attributed DXF review bundle must end in .json".into()); }
+    let source = read_limited_bytes(a.path, 2 * 1024 * 1024)?;
+    publish_reviewed(&source, units(a.get("--units", "declared"))?, out, ReviewMode::Attributed)
+}
+
 
 pub(crate) fn import(args: &[String]) -> CliResult<Value> {
     let a = ToolArgs::new(
@@ -124,7 +167,7 @@ pub(crate) fn import(args: &[String]) -> CliResult<Value> {
     let bytes = read_limited_bytes(a.path, if source_evidence{2*1024*1024}else{MAX_EXACT_READ_BYTES})?;
     let units = units(a.get("--units", "declared"))?;
     if reviewed {
-        return publish_reviewed(&bytes, units, out, source_evidence);
+        return publish_reviewed(&bytes, units, out, if source_evidence { ReviewMode::SourceEvidence } else { ReviewMode::GeometryOnly });
     }
 
     let report = read_exact_dxf_geometry(&bytes, units).map_err(|e| e.to_string())?;
@@ -178,22 +221,22 @@ fn publish_reviewed(
     bytes: &[u8],
     units: ExactDxfUnitPolicy,
     out: &Path,
-    source_evidence: bool,
+    mode: ReviewMode,
 ) -> CliResult<Value> {
-    let evidence = if source_evidence {
-        Some(prepare_reviewed_dxf_with_source_evidence(bytes, units).map_err(|e| e.to_string())?)
-    } else {
-        None
+    let evidence = match mode {
+        ReviewMode::Attributed => Some(prepare_dxf_attributed_review(bytes, units).map_err(|e| e.to_string())?),
+        ReviewMode::SourceEvidence => Some(prepare_reviewed_dxf_with_source_evidence(bytes, units).map_err(|e| e.to_string())?),
+        ReviewMode::GeometryOnly => None,
     };
     let candidate;
     let (geometry, schema) = match &evidence {
-        Some(evidence) => (&evidence.candidate, REVIEWED_EVIDENCE_SCHEMA),
+        Some(evidence) => (&evidence.candidate, if mode == ReviewMode::Attributed { ATTRIBUTED_REVIEW_SCHEMA } else { REVIEWED_EVIDENCE_SCHEMA }),
         None => {
             candidate = prepare_reviewed_dxf(bytes, units).map_err(|e| e.to_string())?;
             (&candidate, candidate.schema)
         }
     };
-    let result = json!({
+    let mut result = json!({
         "ok": true, "schema": schema, "reviewed_partial_out": out,
         "geometry_only": geometry.geometry_only, "complete_drawing": geometry.complete_drawing,
         "revision": geometry.revision, "source_records": geometry.source_records.len(),
@@ -206,13 +249,21 @@ fn publish_reviewed(
     if let Some(evidence) = &evidence {
         // Explicit local opt-in: the byte-preserved source and lineage are
         // not on the geometry-only product candidate path.
-        bundle["schema"] = json!(REVIEWED_EVIDENCE_SCHEMA);
+        bundle["schema"] = json!(schema);
         bundle["source_utf8"] = json!(evidence.source_utf8);
         bundle["source_identity"] = json!("original_utf8_bytes_preserved_local_bundle");
         bundle["source_audit"] = json!(evidence.source_audit);
         bundle["exact_traversal_complete"] = json!(evidence.exact_traversal_complete);
         bundle["native_session_segments_complete"] = json!(geometry.session_omissions.is_empty());
         bundle["source_bindings"] = json!(evidence.source_bindings);
+    }
+    if mode == ReviewMode::Attributed {
+        for value in [&mut result, &mut bundle] {
+            value["review_candidate_only"] = json!(true);
+            value["project_committed"] = json!(false);
+            value["user_confirmation_required"] = json!(true);
+            value["native_geometry_profile"] = json!("attributed_insert_cardinal_v1");
+        }
     }
     let wire = serde_json::to_vec(&bundle).map_err(|e| e.to_string())?;
     if wire.len() > MAX_EXACT_READ_BYTES {

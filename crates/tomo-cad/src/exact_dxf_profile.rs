@@ -1,10 +1,12 @@
 //! Explicit source-level diagnostics for a bounded exact curve DXF profile.
 //! Never uses the legacy display tessellator.
 use super::*;
-#[path = "dxf_source_audit.rs"]
-pub mod source_audit;
+#[path = "exact_dxf_attributed.rs"]
+mod attributed;
 #[path = "exact_dxf_affine.rs"]
 mod dxfinsert;
+#[path = "dxf_source_audit.rs"]
+pub mod source_audit;
 use dxfinsert::AffineInsert as Pose;
 use serde::Serialize;
 use std::collections::{BTreeMap, BTreeSet};
@@ -144,6 +146,7 @@ fn sections<'a, 'b>(pairs: &'a [TextPair<'b>]) -> P<BTreeMap<&'b str, &'a [TextP
 }
 struct Block<'a, 'b> {
     base: Vec3,
+    owner: Option<String>,
     external: bool,
     rows: Vec<Record<'a, 'b>>,
 }
@@ -178,6 +181,7 @@ fn block_map<'a, 'b>(rows: &'a [TextPair<'b>], scale: f64) -> P<BTreeMap<String,
                     name,
                     Block {
                         base,
+                        owner: scalar(&f, 330).ok().flatten().map(str::to_owned),
                         external,
                         rows: vec![],
                     },
@@ -389,7 +393,7 @@ pub fn inspect_exact_dxf_geometry(
     input: &[u8],
     policy: ExactDxfUnitPolicy,
 ) -> P<ExactDxfProfileReport> {
-    inspect_profile(input, policy, false).map(|(report, _)| report)
+    inspect_profile(input, policy, false, &[]).map(|(report, _)| report)
 }
 
 /// Add a bounded accounting of excluded block contents for a separately
@@ -398,7 +402,7 @@ pub fn inspect_exact_dxf_for_review(
     input: &[u8],
     policy: ExactDxfUnitPolicy,
 ) -> P<(ExactDxfProfileReport, Vec<ExactDxfExcludedBlock>)> {
-    inspect_profile(input, policy, true)
+    inspect_profile(input, policy, true, &[])
 }
 
 // Validate the same encoding and drawing units for geometry and source-only audit.
@@ -425,6 +429,7 @@ fn inspect_profile(
     input: &[u8],
     policy: ExactDxfUnitPolicy,
     inventory_excluded_blocks: bool,
+    attributed: &[source_audit::AttributedInsert],
 ) -> P<(ExactDxfProfileReport, Vec<ExactDxfExcludedBlock>)> {
     if input.len() > BYTES {
         return Err(ExactDxfProfileError::Limit);
@@ -472,8 +477,14 @@ fn inspect_profile(
             complete: true,
         },
     };
-    for row in records(sections["ENTITIES"])? {
+    let roots = records(sections["ENTITIES"])?;
+    for &row in &roots {
         reader.visit(row, Pose::identity(), "0", &[])?;
+    }
+    if !attributed.is_empty() {
+        let owners =
+            attributed::block_record_owners(sections.get("TABLES").copied().unwrap_or_default())?;
+        reader.expand_attributed(&roots, attributed, &owners)?;
     }
     reader.report.unreferenced_blocks = blocks
         .keys()
@@ -574,16 +585,14 @@ mod j2_tests {
     fn genuine_dirty_source_inventory_and_strict_refusal() {
         let r = inspect_exact_dxf_geometry(DIRTY, ExactDxfUnitPolicy::RequireInsunits).unwrap();
         assert!(!r.complete);
-        assert!(
-            r.source_records
-                .iter()
-                .any(|x| x.kind == "TEXT" && x.disposition == "omitted")
-        );
-        assert!(
-            r.source_records
-                .iter()
-                .any(|x| x.kind == "POINT" && x.disposition == "omitted")
-        );
+        assert!(r
+            .source_records
+            .iter()
+            .any(|x| x.kind == "TEXT" && x.disposition == "omitted"));
+        assert!(r
+            .source_records
+            .iter()
+            .any(|x| x.kind == "POINT" && x.disposition == "omitted"));
         assert!(matches!(
             read_exact_dxf_geometry(DIRTY, ExactDxfUnitPolicy::RequireInsunits),
             Err(ExactDxfProfileError::Incomplete(_))
@@ -601,13 +610,11 @@ mod j2_tests {
         assert_eq!(r.source_records.len(), 2);
         assert!(r.source_records.iter().all(|i| i.reason.is_some()));
         assert!(read_exact_dxf_geometry(t, ExactDxfUnitPolicy::RequireInsunits).is_err());
-        assert!(
-            inspect_exact_dxf_geometry(
-                t,
-                ExactDxfUnitPolicy::Explicit(crate::model::CadUnits::Millimeters)
-            )
-            .is_err()
-        );
+        assert!(inspect_exact_dxf_geometry(
+            t,
+            ExactDxfUnitPolicy::Explicit(crate::model::CadUnits::Millimeters)
+        )
+        .is_err());
         assert!(matches!(
             inspect_exact_dxf_geometry(&[0xff, 0xfe], ExactDxfUnitPolicy::RequireInsunits),
             Err(ExactDxfProfileError::Encoding)
