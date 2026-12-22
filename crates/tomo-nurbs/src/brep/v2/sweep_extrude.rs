@@ -674,7 +674,7 @@ impl Builder {
 
 /// Open, trimmed analytic plane with ordered outer and inner boundaries.
 pub fn create_planar_srf(id: BodyId, profile: &PlanarProfile, tolerance: f64) -> R<BrepBodyV2> {
-    build(id, profile, None, tolerance)
+    build(id, profile, None, tolerance, false)
 }
 /// Capped translation in body coordinates. Both normal signs and skew
 /// displacements are supported; a sweep parallel to the profile is refused.
@@ -684,7 +684,18 @@ pub fn create_extrude_profile(
     displacement: Vec3,
     tolerance: f64,
 ) -> R<BrepBodyV2> {
-    build(id, profile, Some(displacement), tolerance)
+    build(id, profile, Some(displacement), tolerance, false)
+}
+
+/// Private integer-grid path; the admitted profile is already a strictly
+/// simple orthogonal XY ring and the positive Z distance is an exact integer.
+pub(super) fn create_extrude_cardinal_xy_profile(
+    id: BodyId,
+    profile: &PlanarProfile,
+    height: f64,
+    tolerance: f64,
+) -> R<BrepBodyV2> {
+    build(id, profile, Some(Vec3::new(0., 0., height)), tolerance, true)
 }
 
 fn exact_line_to_arc_join(previous: ProfileSegment, next: ProfileSegment) -> Option<Uv> {
@@ -731,7 +742,13 @@ fn exact_line_to_arc_join(previous: ProfileSegment, next: ProfileSegment) -> Opt
     (point == end).then_some(end)
 }
 
-fn build(id: BodyId, profile: &PlanarProfile, delta: Option<Vec3>, tol: f64) -> R<BrepBodyV2> {
+fn build(
+    id: BodyId,
+    profile: &PlanarProfile,
+    delta: Option<Vec3>,
+    tol: f64,
+    exact_cardinal_sides: bool,
+) -> R<BrepBodyV2> {
     let rings = prepare(profile, tol)?;
     let frame = profile.frame;
     let closed = delta.is_some();
@@ -819,8 +836,23 @@ fn build(id: BodyId, profile: &PlanarProfile, delta: Option<Vec3>, tol: f64) -> 
                 let (curve, interval) = seg.curve(frame);
                 let (surface, uv) = match curve {
                     Curve3D::Line { start, end } => {
-                        let x = (end - start).normalize();
-                        let normal = x.cross(d).normalize();
+                        let side = end - start;
+                        let (x, normal, w, du, dv) = if exact_cardinal_sides {
+                            // A unit side axis is a signed canonical basis
+                            // vector, not length × reciprocal(length).
+                            let (x, w) = if side.z == 0. && side.y == 0. && side.x != 0. {
+                                (Vec3::new(side.x.signum(), 0., 0.), side.x.abs())
+                            } else if side.z == 0. && side.x == 0. && side.y != 0. {
+                                (Vec3::new(0., side.y.signum(), 0.), side.y.abs())
+                            } else {
+                                return Err(invalid("whole-millimetre prism side is not cardinal in XY"));
+                            };
+                            (x, x.cross(Vec3::unit_z()), w, 0., d.z)
+                        } else {
+                            let x = side.normalize();
+                            let normal = x.cross(d).normalize();
+                            (x, normal, start.distance(end), d.dot(x), d.dot(normal.cross(x)))
+                        };
                         let y = normal.cross(x);
                         let plane = Plane {
                             origin: start,
@@ -829,9 +861,6 @@ fn build(id: BodyId, profile: &PlanarProfile, delta: Option<Vec3>, tol: f64) -> 
                             normal,
                         };
                         RigidPlacement::try_from(plane)?;
-                        let w = start.distance(end);
-                        let du = d.dot(x);
-                        let dv = d.dot(y);
                         (
                             Surface3D::Plane { frame: plane },
                             [[0., 0.], [w, 0.], [w + du, dv], [du, dv]],
