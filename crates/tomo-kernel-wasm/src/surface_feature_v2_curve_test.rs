@@ -65,6 +65,183 @@ fn stale_or_degenerate_preparation_does_not_touch_the_document() {
     assert_eq!(session.revision(),1);
 }
 
+fn surface_session(name: &str, commands: Vec<KernelCommandV2>) -> KernelSessionV2 {
+    let mut session = KernelSessionV2::new(name).unwrap();
+    for command in commands {
+        session.execute(command).unwrap();
+    }
+    session
+}
+fn circle(id: &str, frame: Plane, radius: f64) -> KernelCommandV2 {
+    KernelCommandV2::Circle {
+        id: EntityIdV2(id.into()),
+        placement: RigidPlacement::try_from(frame).unwrap(),
+        radius,
+    }
+}
+fn closed_polyline(id: &str, points: Vec<Vec3>) -> KernelCommandV2 {
+    KernelCommandV2::Polyline { id: EntityIdV2(id.into()), points, closed: true }
+}
+fn open_line(id: &str, start: Vec3, end: Vec3) -> KernelCommandV2 {
+    KernelCommandV2::Line { id: EntityIdV2(id.into()), start, end }
+}
+fn open_nurbs(id: &str, degree: usize, knots: Vec<f64>, controls: Vec<[f64; 4]>) -> KernelCommandV2 {
+    KernelCommandV2::NurbsCurve {
+        id: EntityIdV2(id.into()), degree, knots, controls, closed: false,
+    }
+}
+fn planar_request(body: &str, curves: &[&str], frame: Plane) -> String {
+    json!({"type":"planar_srf_curves","bodyId":body,"curves":curves,"frame":frame}).to_string()
+}
+fn loft_request(body: &str, sections: &[&str]) -> String {
+    json!({"type":"loft_curves","bodyId":body,"sections":sections}).to_string()
+}
+fn imported_body(session: &KernelSessionV2, id: &str) -> tomo_nurbs::brep::v2::BrepBodyV2 {
+    match session.entity(&EntityIdV2(id.into())) {
+        Some(KernelEntityV2::Body { body }) => body.clone(),
+        _ => panic!("expected a real B-rep body {id}"),
+    }
+}
+fn assert_open_sheet(session: &KernelSessionV2, id: &str, face_count: Option<usize>) {
+    let body = imported_body(session, id);
+    assert_eq!(body.shells.len(), 1);
+    assert_eq!(body.shells[0].kind, ShellKind::Open);
+    if let Some(count) = face_count {
+        assert_eq!(body.faces.len(), count);
+    }
+}
+
+#[test]
+fn planar_srf_from_one_closed_circle_is_one_open_sheet_and_undoes_atomically() {
+    let mut session = surface_session("u2-planar-circle", vec![circle("ring", Plane::xy(), 2.)]);
+    let command =
+        prepare_surface_feature(&session, &planar_request("sheet", &["ring"], Plane::xy())).unwrap();
+    assert_eq!(session.revision(), 1);
+    assert!(session.entity(&EntityIdV2("sheet".into())).is_none());
+    session.execute(command).unwrap();
+    assert_open_sheet(&session, "sheet", Some(1));
+    assert!(session.entity(&EntityIdV2("ring".into())).is_some());
+    session.execute(KernelCommandV2::Undo {}).unwrap();
+    assert!(session.entity(&EntityIdV2("sheet".into())).is_none());
+    assert!(session.entity(&EntityIdV2("ring".into())).is_some());
+}
+
+#[test]
+fn planar_srf_from_a_closed_polyline_is_one_open_sheet() {
+    let points = vec![
+        Vec3::new(0., 0., 0.), Vec3::new(4., 0., 0.), Vec3::new(4., 3., 0.), Vec3::new(0., 3., 0.),
+    ];
+    let mut session = surface_session("u2-planar-polyline", vec![closed_polyline("loop", points)]);
+    let command =
+        prepare_surface_feature(&session, &planar_request("sheet", &["loop"], Plane::xy())).unwrap();
+    session.execute(command).unwrap();
+    assert_open_sheet(&session, "sheet", Some(1));
+}
+
+#[test]
+fn planar_srf_uses_the_largest_ring_as_outer_and_the_rest_as_holes() {
+    let rectangle = vec![
+        Vec3::new(0., 0., 0.), Vec3::new(6., 0., 0.), Vec3::new(6., 5., 0.), Vec3::new(0., 5., 0.),
+    ];
+    let mut session = surface_session(
+        "u2-planar-hole",
+        vec![
+            closed_polyline("outer", rectangle),
+            circle("inner", Plane { origin: Vec3::new(3., 2.5, 0.), ..Plane::xy() }, 1.),
+        ],
+    );
+    let command = prepare_surface_feature(
+        &session, &planar_request("sheet", &["outer", "inner"], Plane::xy()),
+    ).unwrap();
+    session.execute(command).unwrap();
+    let body = imported_body(&session, "sheet");
+    assert_eq!(body.shells.len(), 1);
+    assert_eq!(body.shells[0].kind, ShellKind::Open);
+    assert_eq!(body.faces.len(), 1);
+    assert_eq!(body.faces[0].inner_loops.len(), 1);
+    assert!(session.entity(&EntityIdV2("outer".into())).is_some());
+    assert!(session.entity(&EntityIdV2("inner".into())).is_some());
+}
+
+#[test]
+fn planar_srf_rejects_open_non_coplanar_duplicate_and_missing_curves() {
+    let tilted = Plane {
+        origin: Vec3::new(0., 0., 0.),
+        x_axis: Vec3::new(1., 0., 0.),
+        y_axis: Vec3::new(0., 0., 1.),
+        normal: Vec3::new(0., -1., 0.),
+    };
+    let session = surface_session(
+        "u2-planar-reject",
+        vec![
+            open_line("line", Vec3::new(0., 0., 0.), Vec3::new(1., 0., 0.)),
+            circle("flat", Plane::xy(), 1.),
+            circle("tilted", tilted, 1.),
+        ],
+    );
+    assert!(prepare_surface_feature(&session, &planar_request("sheet", &["line"], Plane::xy())).is_err());
+    assert!(prepare_surface_feature(&session, &planar_request("sheet", &["flat", "tilted"], Plane::xy())).is_err());
+    assert!(prepare_surface_feature(&session, &planar_request("sheet", &["flat", "flat"], Plane::xy())).is_err());
+    assert!(prepare_surface_feature(&session, &planar_request("sheet", &["absent"], Plane::xy())).is_err());
+    assert_eq!(session.revision(), 3);
+}
+
+#[test]
+fn loft_of_two_parallel_lines_is_a_ruled_open_sheet_and_undoes_atomically() {
+    let mut session = surface_session(
+        "u2-loft-ruled",
+        vec![
+            open_line("a", Vec3::new(0., 0., 0.), Vec3::new(0., 4., 0.)),
+            open_line("b", Vec3::new(2., 0., 0.), Vec3::new(2., 4., 0.)),
+        ],
+    );
+    let command = prepare_surface_feature(&session, &loft_request("sheet", &["a", "b"])).unwrap();
+    assert_eq!(session.revision(), 2);
+    session.execute(command).unwrap();
+    assert_open_sheet(&session, "sheet", None);
+    assert!(session.entity(&EntityIdV2("a".into())).is_some());
+    assert!(session.entity(&EntityIdV2("b".into())).is_some());
+    session.execute(KernelCommandV2::Undo {}).unwrap();
+    assert!(session.entity(&EntityIdV2("sheet".into())).is_none());
+    assert!(session.entity(&EntityIdV2("a".into())).is_some());
+}
+
+#[test]
+fn loft_of_three_open_nurbs_sections_is_an_interpolating_open_sheet() {
+    let section = |id: &str, z: f64| {
+        open_nurbs(
+            id,
+            2,
+            vec![0., 0., 0., 1., 1., 1.],
+            vec![[0., 0., z, 1.], [1., 1., z, 1.], [2., 0., z, 1.]],
+        )
+    };
+    let mut session = surface_session(
+        "u2-loft-nurbs",
+        vec![section("a", 0.), section("b", 1.), section("c", 2.)],
+    );
+    let command =
+        prepare_surface_feature(&session, &loft_request("sheet", &["a", "b", "c"])).unwrap();
+    session.execute(command).unwrap();
+    assert_open_sheet(&session, "sheet", None);
+}
+
+#[test]
+fn loft_rejects_single_closed_duplicate_and_missing_sections() {
+    let session = surface_session(
+        "u2-loft-reject",
+        vec![
+            open_line("a", Vec3::new(0., 0., 0.), Vec3::new(0., 4., 0.)),
+            open_line("b", Vec3::new(2., 0., 0.), Vec3::new(2., 4., 0.)),
+            circle("ring", Plane::xy(), 1.),
+        ],
+    );
+    assert!(prepare_surface_feature(&session, &loft_request("sheet", &["a"])).is_err());
+    assert!(prepare_surface_feature(&session, &loft_request("sheet", &["ring", "a"])).is_err());
+    assert!(prepare_surface_feature(&session, &loft_request("sheet", &["a", "a"])).is_err());
+    assert!(prepare_surface_feature(&session, &loft_request("sheet", &["a", "absent"])).is_err());
+}
+
 #[test]
 fn offset_through_point_and_capped_circle_use_canonical_analytic_geometry() {
     use tomo_nurbs::brep::v2::{ShellKind,Surface3D};

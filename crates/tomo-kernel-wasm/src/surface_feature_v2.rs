@@ -3,12 +3,15 @@
 use serde::Deserialize;
 #[path = "point_curves_v2.rs"]
 mod point_curves;
+use std::collections::BTreeSet;
+use std::f64::consts::PI;
 use tomo_geom::{Plane,Vec3};
+use tomo_nurbs::{ControlPoint, NurbsCurve};
 use tomo_nurbs::brep::v2::{
     command::{EntityIdV2, KernelCommandV2, KernelEntityV2},
     session::KernelSessionV2,
-    BodyId, Curve3D, RigidPlacement,
-    sweep_extrude::{create_extrude_profile, PlanarProfile, ProfileSegment},
+    BodyId, Curve3D, RigidPlacement, ShellKind,
+    sweep_extrude::{create_extrude_profile, create_loft, create_planar_srf, PlanarProfile, ProfileSegment},
 };
 
 #[derive(Deserialize)]
@@ -20,6 +23,8 @@ enum Feature {
     Sweep2 { body_id: BodyId, profile: EntityIdV2, rail_a: EntityIdV2, rail_b: EntityIdV2 },
     ExtrudeCurve { body_id: BodyId, profile: EntityIdV2, frame: Plane, distance: f64, solid: Option<bool> },
     OffsetCurve { body_id: BodyId, profile: EntityIdV2, frame: Plane, side_point: Vec3, distance: Option<f64> },
+    PlanarSrfCurves { body_id: BodyId, curves: Vec<EntityIdV2>, frame: Plane },
+    LoftCurves { body_id: BodyId, sections: Vec<EntityIdV2> },
 }
 fn curve<'a>(session:&'a KernelSessionV2, id:&EntityIdV2) -> Result<&'a Curve3D,String> {
     match session.entity(id) {
@@ -31,7 +36,8 @@ pub(crate) fn prepare_surface_feature(session:&KernelSessionV2, raw:&str) -> Res
     let feature:Feature=serde_json::from_str(raw).map_err(|e|e.to_string())?;
     let body_id=match &feature {
         Feature::CurvePoints{body_id,..}|Feature::Revolve{body_id,..}|Feature::Sweep1{body_id,..}|Feature::Sweep2{body_id,..}
-        |Feature::ExtrudeCurve{body_id,..}|Feature::OffsetCurve{body_id,..}=>body_id
+        |Feature::ExtrudeCurve{body_id,..}|Feature::OffsetCurve{body_id,..}
+        |Feature::PlanarSrfCurves{body_id,..}|Feature::LoftCurves{body_id,..}=>body_id
     };
     if body_id.0.is_empty() || body_id.0.len()>128 || body_id.0.trim()!=body_id.0 || body_id.0.chars().any(char::is_control)
         || session.entity(&EntityIdV2::from(body_id)).is_some()
@@ -48,6 +54,10 @@ pub(crate) fn prepare_surface_feature(session:&KernelSessionV2, raw:&str) -> Res
             extrude(body_id,curve(session,&profile)?,frame,distance,solid)?,
         Feature::OffsetCurve { body_id,profile,frame,side_point,distance } =>
             offset(EntityIdV2(body_id.0),curve(session,&profile)?,frame,side_point,distance)?,
+        Feature::PlanarSrfCurves { body_id, curves, frame } =>
+            planar_srf_curves(session, body_id, &curves, frame)?,
+        Feature::LoftCurves { body_id, sections } =>
+            loft_curves(session, body_id, &sections)?,
 
         Feature::Revolve { body_id,profile,origin,axis,radians } => KernelCommandV2::Revolve {
             id:body_id,placement,profile:curve(session,&profile)?.clone(),
@@ -131,7 +141,6 @@ fn extrude(id:BodyId,source:&Curve3D,frame:Plane,distance:f64,solid:Option<bool>
     let uv=|point:Vec3|{ let v=point-frame.origin; [v.dot(frame.x_axis),v.dot(frame.y_axis)] };
     let cap=match source {
         Curve3D::Circle{frame:basis,radius}=>{
-            use std::f64::consts::PI;
             Some(PlanarProfile{frame:*basis,outer:[0.,PI].map(|start_angle| ProfileSegment::Arc{
                 center:[0.,0.],radius:*radius,start_angle,sweep_angle:PI,
             }).to_vec(),holes:vec![]})
@@ -160,6 +169,184 @@ fn extrude(id:BodyId,source:&Curve3D,frame:Plane,distance:f64,solid:Option<bool>
     Ok(KernelCommandV2::Sweep1{
         id,placement:RigidPlacement::try_from(Plane::xy()).map_err(|e|e.to_string())?,
         rail:Curve3D::Line{start:frame.origin,end:frame.origin+displacement},profile:source.clone(),
+    })
+}
+
+/// Exact planar sheet: one outer ring plus up to 32 inner rings, each a
+/// closed coplanar circle or degree-one line chain. The first curve selects
+/// the orthonormal basis; every other curve must lie on that same plane.
+fn planar_srf_curves(
+    session: &KernelSessionV2, id: BodyId, curve_ids: &[EntityIdV2], fallback_frame: Plane,
+) -> Result<KernelCommandV2, String> {
+    if curve_ids.is_empty() || curve_ids.len() > 33 {
+        return Err("Exact PlanarSrf requires between one and 33 curves.".into());
+    }
+    let mut seen = BTreeSet::new();
+    for cid in curve_ids {
+        if !seen.insert(cid.0.as_str()) {
+            return Err("Each exact PlanarSrf curve must be distinct.".into());
+        }
+    }
+    let curves = curve_ids.iter().map(|cid| curve(session, cid)).collect::<Result<Vec<_>, _>>()?;
+    let basis = match curves[0] {
+        Curve3D::Circle { frame, .. } => {
+            RigidPlacement::try_from(*frame).map_err(|e| e.to_string())?;
+            *frame
+        }
+        Curve3D::NurbsCurve { curve } if curve.closed && curve.degree == 1 => {
+            let points = curve.control_points.iter().map(|p| p.pos).collect::<Vec<_>>();
+            let mut found = None;
+            'search: for i in 0..points.len() {
+                for j in (i + 1)..points.len() {
+                    for k in (j + 1)..points.len() {
+                        let a = points[j] - points[i];
+                        let b = points[k] - points[i];
+                        if a.cross(b).length() > TOL {
+                            found = Some((points[i], a.normalize(), a.cross(b).normalize()));
+                            break 'search;
+                        }
+                    }
+                }
+            }
+            let Some((origin, x_axis, mut normal)) = found else {
+                return Err("Exact PlanarSrf requires non-collinear closed planar curves.".into());
+            };
+            if RigidPlacement::try_from(fallback_frame).is_ok()
+                && normal.dot(fallback_frame.normal) < 0.0
+            {
+                normal = -normal;
+            }
+            let y_axis = normal.cross(x_axis).normalize();
+            Plane { origin, x_axis, y_axis, normal }
+        }
+        _ => {
+            RigidPlacement::try_from(fallback_frame).map_err(|e| e.to_string())?;
+            fallback_frame
+        }
+    };
+    let uv = |p: Vec3| {
+        let v = p - basis.origin;
+        [v.dot(basis.x_axis), v.dot(basis.y_axis)]
+    };
+    let on_basis = |p: Vec3| (p - basis.origin).dot(basis.normal).abs() <= 1e-6;
+    let mut rings: Vec<(f64, Vec<ProfileSegment>, Vec<ProfileSegment>)> =
+        Vec::with_capacity(curves.len());
+    for source in &curves {
+        let ring = match source {
+            Curve3D::Circle { frame: cf, radius } => {
+                if cf.normal.dot(basis.normal).abs() <= 1.0 - 1e-6
+                    || !on_basis(cf.origin)
+                    || !radius.is_finite()
+                    || *radius <= TOL
+                {
+                    return Err("Every PlanarSrf curve must be a non-degenerate coplanar closed loop.".into());
+                }
+                let center = uv(cf.origin);
+                let (r, mut ccw, mut cw) = (*radius, Vec::new(), Vec::new());
+                for (start_angle, sweep_angle) in [(0.0, PI), (PI, PI)] {
+                    ccw.push(ProfileSegment::Arc { center, radius: r, start_angle, sweep_angle });
+                }
+                for (start_angle, sweep_angle) in [(0.0, -PI), (-PI, -PI)] {
+                    cw.push(ProfileSegment::Arc { center, radius: r, start_angle, sweep_angle });
+                }
+                (PI * r * r, ccw, cw)
+            }
+            Curve3D::NurbsCurve { curve } if curve.closed => {
+                if curve.degree != 1
+                    || curve.control_points.len() > 257
+                    || curve.control_points.iter().any(|p| p.weight != 1.0 || !on_basis(p.pos))
+                {
+                    return Err("Every PlanarSrf curve must be a non-degenerate coplanar closed loop.".into());
+                }
+                let mut uv_pts = curve.control_points.iter().map(|p| uv(p.pos)).collect::<Vec<_>>();
+                if uv_pts.first() != uv_pts.last() || uv_pts.len() < 4 {
+                    return Err("An exact closed PlanarSrf line chain needs a closed seam with three sides.".into());
+                }
+                let signed2: f64 = uv_pts
+                    .windows(2)
+                    .map(|w| w[0][0] * w[1][1] - w[1][0] * w[0][1])
+                    .sum();
+                if !signed2.is_finite() || signed2.abs() <= 1e-12 {
+                    return Err("An exact closed PlanarSrf line chain must enclose area.".into());
+                }
+                if signed2 < 0.0 {
+                    uv_pts.reverse();
+                }
+                let mut cw_pts = uv_pts.clone();
+                cw_pts.reverse();
+                let ccw = uv_pts.windows(2).map(|w| ProfileSegment::Line { start: w[0], end: w[1] }).collect();
+                let cw = cw_pts.windows(2).map(|w| ProfileSegment::Line { start: w[0], end: w[1] }).collect();
+                (0.5 * signed2.abs(), ccw, cw)
+            }
+            _ => return Err("Exact PlanarSrf requires closed coplanar line chains or circles.".into()),
+        };
+        rings.push(ring);
+    }
+    let mut outer_idx = 0;
+    for (i, ring) in rings.iter().enumerate() {
+        if ring.0 > rings[outer_idx].0 {
+            outer_idx = i;
+        }
+    }
+    let outer = rings[outer_idx].1.clone();
+    let holes = rings
+        .iter()
+        .enumerate()
+        .filter(|(i, _)| *i != outer_idx)
+        .map(|(_, ring)| ring.2.clone())
+        .collect::<Vec<_>>();
+    if holes.len() > 32 || outer.len() + holes.iter().map(Vec::len).sum::<usize>() > 256 {
+        return Err("The exact PlanarSrf profile is too complex.".into());
+    }
+    let body = create_planar_srf(id, &PlanarProfile { frame: basis, outer, holes }, TOL)
+        .map_err(|e| e.to_string())?;
+    if body.shells.len() != 1 || body.shells[0].kind != ShellKind::Open || body.faces.len() != 1 {
+        return Err("The exact PlanarSrf did not produce a single open sheet.".into());
+    }
+    Ok(KernelCommandV2::ImportBrep {
+        archive: serde_json::to_string(&body).map_err(|e| e.to_string())?,
+    })
+}
+
+/// Exact open loft through two to eight open sections (lines or NURBS).
+fn loft_curves(
+    session: &KernelSessionV2, id: BodyId, section_ids: &[EntityIdV2],
+) -> Result<KernelCommandV2, String> {
+    if section_ids.len() < 2 || section_ids.len() > 8 {
+        return Err("Exact Loft requires between two and eight sections.".into());
+    }
+    let mut seen = BTreeSet::new();
+    for sid in section_ids {
+        if !seen.insert(sid.0.as_str()) {
+            return Err("Each exact Loft section must be distinct.".into());
+        }
+    }
+    let mut sections = Vec::with_capacity(section_ids.len());
+    for sid in section_ids {
+        let section = match curve(session, sid)? {
+            Curve3D::Line { start, end } => {
+                if start.distance(*end) <= TOL {
+                    return Err("An exact Loft section line is degenerate.".into());
+                }
+                NurbsCurve::new(
+                    1,
+                    vec![0.0, 0.0, 1.0, 1.0],
+                    vec![ControlPoint::new(*start, 1.0), ControlPoint::new(*end, 1.0)],
+                    false,
+                )
+                .map_err(|e| e.to_string())?
+            }
+            Curve3D::NurbsCurve { curve } if !curve.closed => curve.clone(),
+            _ => return Err("Exact Loft currently supports 2–8 open lines or open NURBS curves.".into()),
+        };
+        sections.push(section);
+    }
+    let body = create_loft(id, &sections, 1e-8).map_err(|e| e.to_string())?;
+    if body.shells.len() != 1 || body.shells[0].kind != ShellKind::Open {
+        return Err("The exact Loft did not produce a single open shell.".into());
+    }
+    Ok(KernelCommandV2::ImportBrep {
+        archive: serde_json::to_string(&body).map_err(|e| e.to_string())?,
     })
 }
 
