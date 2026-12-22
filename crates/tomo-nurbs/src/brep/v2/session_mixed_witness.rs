@@ -79,6 +79,15 @@ impl MixedOperation {
             Self::Replacement {
                 edit: ExactReplacementV2::Join { sources, .. },
             } => sources.len().saturating_mul(sources.len()),
+            Self::Replacement {
+                edit: ExactReplacementV2::FilletCorners { sources, .. },
+            } => sources.len().saturating_mul(256),
+            Self::Replacement {
+                edit: ExactReplacementV2::CloseCurve { sources, .. },
+            } => sources.len().saturating_mul(4096),
+            Self::Replacement {
+                edit: ExactReplacementV2::WireCut { targets, .. },
+            } => targets.len().saturating_mul(256),
         }
     }
 }

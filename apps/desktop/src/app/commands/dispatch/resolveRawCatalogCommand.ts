@@ -1,3 +1,4 @@
+import {isM2EditV2} from "../../m2NamesV2";
 import {isOrderedExactEdit} from "../../orderedExactEditV2";
 import {exactPointDefinitionV2} from "../../exactPointCatalogV2";
 import type { CommandLog } from "./commandContracts";
@@ -50,7 +51,7 @@ export async function resolveRawCatalogCommand(ports: ResolveRawCatalogCommandPo
   }
   log("command", sketchup && !inMacro && !parsed.hasExplicitArgs && parsed.spec.name==="Line" ? SUPER_LINE : text);
   if (
-    !inMacro && !(exactV2.locked()&&(isOrderedExactEdit(parsed.spec.name)||isExactToolbarArgumentCommandV2(parsed.spec.name)||parsed.spec.name==="Loft"||parsed.spec.name==="PlanarSrf")) &&
+    !inMacro && !((exactV2.locked()||viewportInteractionProfile()==="rhino")&&isM2EditV2(parsed.spec.name,parsed.rawArgs)) && !(exactV2.locked()&&(isOrderedExactEdit(parsed.spec.name)||isExactToolbarArgumentCommandV2(parsed.spec.name)||parsed.spec.name==="Loft"||parsed.spec.name==="PlanarSrf")) &&
     parsed.spec.interactive &&
     !(!sketchup&&exactPointDefinitionV2(parsed.spec.name)) &&
     parsed.spec.name !== "PushPull" &&

@@ -1,0 +1,351 @@
+//! Curve authoring with one journal entry. Poles and analytic supports come
+//! exclusively from the immutable source entity, not a display cache.
+use super::session_curve_edit::Chart;
+use super::*;
+use crate::brep::v2::{
+    command::KernelLocalPlaneV2,
+    curve_2d::{corner_join::fillet_corners_2d, Curve2D},
+    session_curve_create::create_nurbs,
+};
+use crate::curve::NurbsCurve;
+use serde::{Deserialize, Serialize};
+
+#[path = "session_architect_divide.rs"]
+mod divide;
+#[cfg(test)]
+#[path = "session_architect_curves_tests.rs"]
+mod tests;
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(tag = "mode", rename_all = "snake_case", deny_unknown_fields)]
+pub enum ArchitectDivisionV2 {
+    Count { segments: u32 },
+    Length { spacing: f64 },
+}
+
+fn bad(s: &str) -> KernelSessionErrorV2 {
+    BrepV2Error::InvalidParameter {
+        field: "architect curve command",
+        reason: s.into(),
+    }
+    .into()
+}
+fn unsupported(s: &str) -> KernelSessionErrorV2 {
+    BrepV2Error::UnsupportedGeometry {
+        operation: "architect curve editing",
+        reason: s.into(),
+    }
+    .into()
+}
+fn source<'a>(s: &'a KernelSessionV2, id: &EntityIdV2) -> Result<&'a Curve3D> {
+    match s.entity(id) {
+        Some(KernelEntityV2::Curve { curve, .. }) => Ok(curve),
+        Some(_) => Err(bad("expected a standalone curve")),
+        None => Err(KernelSessionErrorV2::MissingEntity(id.clone())),
+    }
+}
+fn input(s: &KernelSessionV2, ids: &[EntityIdV2], prefix: &str) -> Result<()> {
+    if !(1..=64).contains(&ids.len()) || ids.iter().collect::<BTreeSet<_>>().len() != ids.len() {
+        return Err(bad("expected one to 64 distinct source curves"));
+    }
+    // This prefix is replicated into as many as 256 model and history IDs.
+    if prefix.len() > 192 {
+        return Err(bad("output prefix exceeds 192 UTF-8 bytes"));
+    }
+    valid_id(prefix, "output prefix")?;
+    s.check_exact_edit_access(ids)
+}
+fn named(prefix: &str, i: usize) -> EntityIdV2 {
+    EntityIdV2(format!("{prefix}:{i}"))
+}
+fn check_poly(c: &NurbsCurve) -> bool {
+    let n = c.control_points.len();
+    c.degree == 1
+        && (2..=4096).contains(&n)
+        && c.knots.len() == n + 2
+        && c.knots[0] == c.knots[1]
+        && c.knots[n] == c.knots[n + 1]
+        && c.knots[1..=n].windows(2).all(|w| w[0] < w[1])
+        && c.control_points.iter().all(|p| p.weight == 1.)
+        && (c.control_points[0].pos == c.control_points[n - 1].pos) == c.closed
+}
+fn ctrl(p: Vec3, w: f64) -> [f64; 4] {
+    [p.x, p.y, p.z, w]
+}
+
+/// A chain of quadratic rational Bézier cells. In a quarter turn the ratio
+/// w1²/(w0*w2)=1/2 is exact with (1,1,2) or (2,1,1), unlike sqrt(1/2)
+/// rounded to binary64. Alternating the weights prevents exponential growth.
+struct Quad {
+    p: Vec<[f64; 4]>,
+    end: Vec3,
+    w: f64,
+}
+impl Quad {
+    fn new(p: Vec3) -> Self {
+        Self {
+            p: vec![ctrl(p, 1.)],
+            end: p,
+            w: 1.,
+        }
+    }
+    fn line(&mut self, end: Vec3) -> Result<()> {
+        if self.end == end {
+            return Err(bad("zero-length line in composite curve"));
+        }
+        // Repeated start is an exact (nonconstant) straight Bézier span.
+        // Select a representable true midpoint when available for regular
+        // endpoint derivatives, falling back only if it rounds off the line.
+        let mid = Vec3::new(
+            self.end.x * 0.5 + end.x * 0.5,
+            self.end.y * 0.5 + end.y * 0.5,
+            self.end.z * 0.5 + end.z * 0.5,
+        );
+        let mids = [
+            (self.end.x, end.x, mid.x),
+            (self.end.y, end.y, mid.y),
+            (self.end.z, end.z, mid.z),
+        ];
+        let regular = mids.iter().all(|&(a, b, m)| {
+            let x = a * 0.5;
+            let y = b * 0.5;
+            let z = m - x;
+            x * 2. == a && y * 2. == b && (x - (m - z)) + (y - z) == 0.
+        });
+        self.p
+            .push(ctrl(if regular { mid } else { self.end }, self.w));
+        self.p.push(ctrl(end, self.w));
+        self.end = end;
+        Ok(())
+    }
+    fn quarter(&mut self, tangent: Vec3, end: Vec3) {
+        self.w = if self.w == 1. { 2. } else { 1. };
+        self.p.push(ctrl(tangent, 1.));
+        self.p.push(ctrl(end, self.w));
+        self.end = end;
+    }
+    fn finish(self, closed: bool) -> Result<Curve3D> {
+        let n = (self.p.len() - 1) / 2;
+        let mut knots = vec![0.; 3];
+        for i in 1..n {
+            knots.extend([i as f64; 2]);
+        }
+        knots.extend([n as f64; 3]);
+        Ok(create_nurbs(2, knots, self.p, closed)?)
+    }
+}
+fn round(curve: &Curve3D, chart: &Chart, radius: f64) -> Result<Curve3D> {
+    let Curve3D::NurbsCurve { curve: c } = curve else {
+        return Err(unsupported("FilletCorners requires an authored polyline"));
+    };
+    if !check_poly(c) || c.control_points.len() > 256 {
+        return Err(unsupported(
+            "expected a bounded clamped unit-weight linear polyline",
+        ));
+    }
+    let uv = c
+        .control_points
+        .iter()
+        .map(|p| chart.project(p.pos))
+        .collect::<Result<Vec<_>>>()?;
+    let segments = uv
+        .windows(2)
+        .map(|p| Curve2D::Line {
+            start: p[0],
+            end: p[1],
+        })
+        .collect::<Vec<_>>();
+    let rounded = fillet_corners_2d(&segments, radius, c.closed)?;
+    let Some(Curve2D::Line { start, .. }) = rounded.first() else {
+        return Err(bad("missing first trimmed line"));
+    };
+    let mut path = Quad::new(chart.lift(*start)?);
+    let mut turns = 0;
+    for (i, &part) in rounded.iter().enumerate() {
+        match part {
+            Curve2D::Line { start, end } => {
+                if chart.lift(start)? != path.end {
+                    return Err(bad("fillet chain disconnected"));
+                }
+                path.line(chart.lift(end)?)?;
+            }
+            Curve2D::Arc { center, .. } => {
+                let (Some(Curve2D::Line { end: a, .. }), Some(Curve2D::Line { start: b, .. })) = (
+                    i.checked_sub(1).and_then(|j| rounded.get(j)),
+                    rounded.get((i + 1) % rounded.len()),
+                ) else {
+                    return Err(bad("missing incident tangent lines"));
+                };
+                let mut t = [0.; 2];
+                for k in 0..2 {
+                    t[k] = if a[k] == center[k] {
+                        b[k]
+                    } else if b[k] == center[k] {
+                        a[k]
+                    } else {
+                        return Err(bad("uncertified quarter tangency"));
+                    };
+                }
+                path.quarter(chart.lift(t)?, chart.lift(*b)?);
+                turns += 1;
+            }
+            _ => return Err(bad("unexpected rounded support")),
+        }
+    }
+    if turns == 0 {
+        return Err(bad("polyline has no corners to fillet"));
+    }
+    path.finish(c.closed)
+}
+fn transverse(c: &NurbsCurve) -> Result<bool> {
+    let o = c.control_points[0].pos;
+    let axis = c
+        .control_points
+        .iter()
+        .map(|p| p.pos - o)
+        .find(|v| v.length() > GEOMETRY_TOLERANCE);
+    let Some(v) = axis else {
+        return Ok(false);
+    };
+    let l = v.length();
+    if !l.is_finite() {
+        return Err(bad("unrepresentable closure span"));
+    }
+    let axis = v * (1. / l);
+    Ok(c.control_points
+        .iter()
+        .map(|p| (p.pos - o).cross(axis).length())
+        .any(|n| n.is_finite() && n > GEOMETRY_TOLERANCE))
+}
+fn close(curve: &Curve3D) -> Result<Curve3D> {
+    if let Curve3D::Arc {
+        frame,
+        radius,
+        angles,
+    } = curve
+    {
+        // Convert only symbolically cardinal phases, preserving every original
+        // quarter support (including reversed frames); append one true chord.
+        let q = std::f64::consts::FRAC_PI_2;
+        let k = |a: f64| {
+            (-8i32..=8)
+                .find(|&i| i as f64 * q == a)
+                .ok_or_else(|| unsupported("CloseCrv arc requires quarter-turn endpoints"))
+        };
+        let a = k(angles.min)?;
+        let b = k(angles.max)?;
+        if !(1..=3).contains(&(b - a)) {
+            return Err(bad("expected an open arc, not a full turn"));
+        }
+        let ch = Chart::new(KernelLocalPlaneV2 {
+            origin: frame.origin,
+            x_axis: frame.x_axis,
+            y_axis: frame.y_axis,
+            normal: frame.normal,
+        })?;
+        let radial = |i: i32| {
+            [[*radius, 0.], [0., *radius], [-*radius, 0.], [0., -*radius]][i.rem_euclid(4) as usize]
+        };
+        let start = ch.lift(radial(a))?;
+        let mut out = Quad::new(start);
+        for i in a..b {
+            let u = radial(i);
+            let v = radial(i + 1);
+            out.quarter(ch.lift([u[0] + v[0], u[1] + v[1]])?, ch.lift(v)?);
+        }
+        out.line(start)?;
+        return out.finish(true);
+    }
+    let Curve3D::NurbsCurve { curve: c } = curve else {
+        return Err(unsupported("CloseCrv requires an open noncollinear curve; lines and closed conics cannot be closed"));
+    };
+    let p = c.degree;
+    let n = c.control_points.len();
+    if c.closed || p == 0 || n <= p || n > 4096 || !transverse(c)? {
+        return Err(bad(
+            "curve is closed, collapsed, collinear, or exceeds control limit",
+        ));
+    }
+    let (a, b) = c.domain();
+    if !c.knots[..=p].iter().all(|&k| k == a) || !c.knots[n..].iter().all(|&k| k == b) {
+        return Err(unsupported(
+            "CloseCrv requires an exactly clamped authoring basis",
+        ));
+    }
+    let first = c.control_points[0].pos;
+    let last = c.control_points[n - 1].pos;
+    let mut poles = c
+        .control_points
+        .iter()
+        .map(|q| ctrl(q.pos, q.weight))
+        .collect::<Vec<_>>();
+    let mut knots = c.knots.clone();
+    if first != last {
+        if distance(first, last)? <= GEOMETRY_TOLERANCE {
+            return Err(bad("sub-tolerance closing chord"));
+        }
+        let next = b + (b - a);
+        if !next.is_finite() || next <= b {
+            return Err(bad("cannot allocate a finite closing knot span"));
+        }
+        knots.pop();
+        knots.extend(std::iter::repeat(next).take(p + 1));
+        // The old spans, original weights and knot parameterization are
+        // unchanged. The new homogeneous poles describe precisely one chord.
+        for _ in 1..p {
+            poles.push(ctrl(last, c.control_points[n - 1].weight));
+        }
+        poles.push(ctrl(first, c.control_points[0].weight));
+    }
+    Ok(create_nurbs(p, knots, poles, true)?)
+}
+
+impl KernelSessionV2 {
+    pub(super) fn prepare_architect_curve_replacement(
+        &self,
+        sources: Vec<EntityIdV2>,
+        prefix: String,
+        fillet: Option<(KernelLocalPlaneV2, f64)>,
+    ) -> Result<Option<EntityEdit>> {
+        input(self, &sources, &prefix)?;
+        let operation = fillet
+            .map(|(chart, radius)| Chart::new(chart).map(|c| (c, radius)))
+            .transpose()?;
+        let mut parts = Vec::with_capacity(sources.len());
+        for (i, id) in sources.into_iter().enumerate() {
+            let curve = source(self, &id)?;
+            let out = match &operation {
+                Some((chart, radius)) => round(curve, chart, *radius)?,
+                None => close(curve)?,
+            };
+            parts.push((
+                vec![id],
+                vec![KernelEntityV2::Curve {
+                    id: named(&prefix, i + 1),
+                    curve: out,
+                }],
+                vec![],
+            ));
+        }
+        self.finish_replacement_parts(parts)
+    }
+    pub(super) fn prepare_architect_divide(
+        &self,
+        sources: Vec<EntityIdV2>,
+        prefix: String,
+        division: ArchitectDivisionV2,
+        mark_ends: bool,
+    ) -> Result<Option<EntityEdit>> {
+        input(self, &sources, &prefix)?;
+        let mut rows = Vec::new();
+        for id in &sources {
+            for point in divide::nodes(source(self, id)?, &division, mark_ends, 256 - rows.len())? {
+                rows.push(super::session_batch_types::KernelPointV2 {
+                    id: named(&prefix, rows.len() + 1),
+                    point,
+                });
+            }
+        }
+        self.prepare(KernelCommandV2::PointBatch { points: rows })
+    }
+}

@@ -1,0 +1,285 @@
+use super::*;
+use crate::brep::v2::session_document::*;
+use serde_json::{json, Value as V};
+fn id(n: &str) -> EntityIdV2 {
+    EntityIdV2(n.into())
+}
+fn p(x: f64, y: f64, z: f64) -> Vec3 {
+    Vec3::new(x, y, z)
+}
+fn xy() -> V {
+    json!({"origin":p(0.,0.,0.),"x_axis":p(1.,0.,0.),"y_axis":p(0.,1.,0.),"normal":p(0.,0.,1.)})
+}
+fn run(s: &mut KernelSessionV2, v: V) -> Result<KernelReplyV2> {
+    s.execute(serde_json::from_value(v).unwrap())
+}
+fn poly(s: &mut KernelSessionV2, id: &str, pts: &[(f64, f64)], closed: bool) {
+    run(s,json!({"type":"polyline","id":id,"points":pts.iter().map(|(x,y)|p(*x,*y,0.)).collect::<Vec<_>>(),"closed":closed})).unwrap();
+}
+fn initial() -> KernelSessionV2 {
+    KernelSessionV2::new("real-curve-command").unwrap()
+}
+fn fillet(src: &[&str], r: f64) -> V {
+    json!({"type":"replace_exact","edit":{"operation":"fillet_corners","sources":src,"output_prefix":"f","chart":xy(),"radius":r}})
+}
+fn close_cmd(src: &[&str]) -> V {
+    json!({"type":"replace_exact","edit":{"operation":"close_curve","sources":src,"output_prefix":"c"}})
+}
+fn div(src: &[&str], d: V, mark: bool) -> V {
+    json!({"type":"divide_curve","sources":src,"output_prefix":"p","mark_ends":mark,"division":d})
+}
+fn contour(s: &KernelSessionV2, n: &str) -> NurbsCurve {
+    match s.entity(&id(n)) {
+        Some(KernelEntityV2::Curve {
+            curve: Curve3D::NurbsCurve { curve },
+            ..
+        }) => curve.clone(),
+        other => panic!("expected one NURBS contour, got {other:?}"),
+    }
+}
+fn pos(s: &KernelSessionV2, n: usize) -> Vec3 {
+    match s.entity(&id(&format!("p:{n}"))) {
+        Some(KernelEntityV2::Point { point, .. }) => *point,
+        other => panic!("expected real point, got {other:?}"),
+    }
+}
+fn attached(s: &mut KernelSessionV2, locked: bool) {
+    let uid = |i| DocumentIdV2(format!("00000000-0000-0000-0000-{i:012x}"));
+    let layer = DocumentLayerV2 {
+        id: uid(1),
+        name: "图层".into(),
+        parent: None,
+        material: None,
+        color: [1, 2, 3, 0],
+        plot_color: [0; 4],
+        plot_weight_mm: 0.1,
+        visible: true,
+        locked,
+        expanded: true,
+    };
+    s.execute(KernelCommandV2::DocumentEdit {
+        edit: DocumentEditV2::Initialize(layer),
+    })
+    .unwrap();
+    let obj = DocumentObjectV2 {
+        id: uid(2),
+        name: "原件".into(),
+        layer: uid(1),
+        material: None,
+        material_source: DocumentMaterialSourceV2::Layer,
+        owner: DocumentOwnerV2::Model,
+        mode: DocumentObjectModeV2::Normal,
+        geometry: DocumentGeometryV2::SessionEntity { id: id("one") },
+    };
+    s.execute(KernelCommandV2::DocumentEdit {
+        edit: DocumentEditV2::Attach(vec![obj]),
+    })
+    .unwrap();
+}
+#[test]
+fn architect_curve_fillet_is_one_exact_tangent_contour_and_cold_atomic_replacement() {
+    let mut s = initial();
+    poly(&mut s, "one", &[(0., 0.), (8., 0.), (8., 5.)], false);
+    poly(
+        &mut s,
+        "two",
+        &[(0., 0.), (5., 0.), (5., 5.), (0., 5.)],
+        true,
+    );
+    attached(&mut s, false);
+    let before = s.revision();
+    run(&mut s, fillet(&["one", "two"], 1.)).unwrap();
+    assert_eq!(s.revision(), before + 1);
+    let c = contour(&s, "f:1");
+    assert!(!c.closed);
+    assert_eq!((c.degree, c.control_points.len()), (2, 7));
+    assert_eq!(c.evaluate(1.), p(7., 0., 0.));
+    assert_eq!(c.evaluate(2.), p(8., 1., 0.));
+    let t = c.evaluate(1.5);
+    assert!(((t.x - 7.).powi(2) + (t.y - 1.).powi(2) - 1.).abs() < 1e-13);
+    assert!((t.x - 7.8).abs() < 1e-13 && (t.y - 0.4).abs() < 1e-13); // not a chord
+    let handles = &c.control_points;
+    assert_eq!(handles[3].pos, p(8., 0., 0.));
+    assert_eq!(
+        [handles[2].weight, handles[3].weight, handles[4].weight],
+        [1., 1., 2.]
+    );
+    assert!(contour(&s, "f:2").closed);
+    assert!(s.entity(&id("one")).is_none());
+    let bytes = s.export_checkpoint_json().unwrap();
+    let mut cold = KernelSessionV2::import_checkpoint_json("cold", &bytes).unwrap();
+    assert_eq!(cold.export_checkpoint_json().unwrap(), bytes);
+    let g = cold.document_graph().unwrap();
+    assert!(
+        matches!(&g.objects[0].geometry,DocumentGeometryV2::SessionEntity{id:k} if k==&id("f:1"))
+    );
+    cold.execute(KernelCommandV2::Undo {}).unwrap();
+    assert!(cold.entity(&id("one")).is_some() && cold.entity(&id("two")).is_some());
+    assert!(cold.entity(&id("f:2")).is_none());
+    cold.execute(KernelCommandV2::Redo {}).unwrap();
+    assert_eq!(contour(&cold, "f:1"), c);
+}
+#[test]
+fn architect_curve_close_preserves_old_rational_parameterization_and_adds_exact_chord() {
+    let mut s = initial();
+    run(&mut s,json!({"type":"nurbs_curve","id":"one","degree":2,"knots":[0.,0.,0.,1.,1.,1.],"controls":[[0.,0.,0.,1.],[2.,4.,0.,2.],[4.,0.,0.,1.]],"closed":false})).unwrap();
+    let original = contour(&s, "one");
+    run(&mut s, close_cmd(&["one"])).unwrap();
+    let c = contour(&s, "c:1");
+    assert!(c.closed);
+    for t in [0., 0.125, 0.5, 0.875, 1.] {
+        assert_eq!(original.evaluate(t), c.evaluate(t));
+    }
+    assert_eq!(c.evaluate(2.), p(0., 0., 0.));
+    let mid = c.evaluate(1.5);
+    assert_eq!((mid.y, mid.z), (0., 0.));
+    assert!(mid.x > 0. && mid.x < 4.);
+    assert!(run(&mut s, close_cmd(&["c:1"])).is_err());
+}
+#[test]
+fn architect_curve_close_quarter_arc_keeps_curved_edge_and_adds_chord() {
+    let mut s = initial();
+    let c = Curve3D::Arc {
+        frame: tomo_geom::Plane::xy(),
+        radius: 4.,
+        angles: crate::brep::v2::ParameterRange {
+            min: 0.,
+            max: std::f64::consts::FRAC_PI_2,
+        },
+    };
+    let Curve3D::NurbsCurve { curve: n } = close(&c).unwrap() else {
+        panic!()
+    };
+    assert!(n.closed);
+    let a = n.evaluate(0.5);
+    assert!((a.x * a.x + a.y * a.y - 16.).abs() < 1e-12);
+    let b = n.evaluate(1.5);
+    assert!((b.x + b.y - 4.).abs() < 1e-12);
+    assert_eq!(n.evaluate(2.), n.evaluate(0.));
+    poly(&mut s, "bad", &[(0., 0.), (2., 0.), (4., 0.)], false);
+    let checkpoint = s.export_checkpoint_json().unwrap();
+    assert!(run(&mut s, close_cmd(&["bad"])).is_err());
+    assert_eq!(checkpoint, s.export_checkpoint_json().unwrap());
+}
+#[test]
+fn architect_curve_divide_length_and_count_are_real_stations_not_equal_parameters() {
+    let mut s = initial();
+    poly(&mut s, "one", &[(0., 0.), (6., 0.), (6., 2.)], false);
+    run(
+        &mut s,
+        div(&["one"], json!({"mode":"count","segments":4}), true),
+    )
+    .unwrap();
+    assert_eq!(
+        (pos(&s, 2), pos(&s, 3), pos(&s, 4)),
+        (p(2., 0., 0.), p(4., 0., 0.), p(6., 0., 0.))
+    );
+    assert_eq!((pos(&s, 1), pos(&s, 5)), (p(0., 0., 0.), p(6., 2., 0.)));
+    let doc = s.export_checkpoint_json().unwrap();
+    let mut cold = KernelSessionV2::import_checkpoint_json("cold", &doc).unwrap();
+    cold.execute(KernelCommandV2::Undo {}).unwrap();
+    assert!(cold.entity(&id("p:1")).is_none() && cold.entity(&id("one")).is_some());
+    cold.execute(KernelCommandV2::Redo {}).unwrap();
+    assert_eq!(pos(&cold, 4), p(6., 0., 0.));
+    let mut s = initial();
+    poly(&mut s, "one", &[(0., 0.), (3., 0.), (3., 5.)], false);
+    run(
+        &mut s,
+        div(&["one"], json!({"mode":"length","spacing":2.5}), false),
+    )
+    .unwrap();
+    assert_eq!(
+        (pos(&s, 1), pos(&s, 2), pos(&s, 3)),
+        (p(2.5, 0., 0.), p(3., 2., 0.), p(3., 4.5, 0.))
+    );
+    assert!(s.entity(&id("p:4")).is_none());
+}
+#[test]
+fn architect_curve_divide_circle_follows_analytic_support_seam_once_multiple_sources() {
+    let mut s = initial();
+    run(
+        &mut s,
+        json!({"type":"circle","id":"circle","placement":xy(),"radius":4.}),
+    )
+    .unwrap();
+    poly(&mut s, "chain", &[(0., 0.), (4., 0.)], false);
+    run(
+        &mut s,
+        div(
+            &["circle", "chain"],
+            json!({"mode":"count","segments":8}),
+            true,
+        ),
+    )
+    .unwrap();
+    assert_eq!(pos(&s, 1), p(4., 0., 0.));
+    assert_eq!(pos(&s, 3), p(0., 4., 0.));
+    let a = pos(&s, 2);
+    assert!((a.x - 8f64.sqrt()).abs() < 1e-14 && (a.y - 8f64.sqrt()).abs() < 1e-14);
+    assert_eq!(pos(&s, 9), p(0., 0., 0.));
+    assert_eq!(pos(&s, 17), p(4., 0., 0.));
+    assert!(s.entity(&id("p:18")).is_none());
+}
+#[test]
+fn architect_curve_rejections_do_not_partially_publish_or_reserve_ids() {
+    let mut s = initial();
+    poly(&mut s, "one", &[(0., 0.), (4., 0.), (4., 3.)], false);
+    poly(&mut s, "short", &[(0., 0.), (1., 0.), (1., 1.)], false);
+    run(
+        &mut s,
+        json!({"type":"point","id":"pt","point":p(0.,0.,0.)}),
+    )
+    .unwrap();
+    let before = s.export_checkpoint_json().unwrap();
+    for req in [
+        fillet(&["one", "short"], 1.),
+        fillet(&["one"], 0.),
+        close_cmd(&["one", "pt"]),
+        div(&["one", "pt"], json!({"mode":"count","segments":4}), true),
+        div(
+            &["one", "short"],
+            json!({"mode":"count","segments":200}),
+            true,
+        ),
+        div(&["one"], json!({"mode":"length","spacing":0}), true),
+        div(&["one"], json!({"mode":"count","segments":1}), false),
+    ] {
+        assert!(run(&mut s, req).is_err());
+        assert_eq!(s.export_checkpoint_json().unwrap(), before);
+    }
+    // The formerly staged output name is still free after the failed second target.
+    run(&mut s, fillet(&["one"], 0.5)).unwrap();
+    let before = s.export_checkpoint_json().unwrap();
+    let req = div(&["f:1"], json!({"mode":"length","spacing":1.}), true);
+    assert!(run(&mut s, req).is_err());
+    assert_eq!(s.export_checkpoint_json().unwrap(), before);
+    let mut s = initial();
+    poly(&mut s, "one", &[(0., 0.), (4., 0.), (4., 3.)], false);
+    attached(&mut s, true);
+    let before = s.export_checkpoint_json().unwrap();
+    for req in [
+        fillet(&["one"], 0.5),
+        close_cmd(&["one"]),
+        div(&["one"], json!({"mode":"count","segments":3}), true),
+    ] {
+        assert!(run(&mut s, req).is_err());
+        assert_eq!(s.export_checkpoint_json().unwrap(), before);
+    }
+}
+
+#[test]
+fn architect_curve_rejects_unresolvable_short_large_radius_arc_and_overlong_output_names() {
+    let mut s = initial();
+    run(&mut s,json!({"type":"arc","id":"large","placement":xy(),"radius":1e12,"angles":{"min":1.,"max":1.0000000001}})).unwrap();
+    poly(&mut s, "one", &[(0., 0.), (4., 0.), (4., 3.)], false);
+    let old = s.export_checkpoint_json().unwrap();
+    assert!(run(
+        &mut s,
+        div(&["large"], json!({"mode":"count","segments":4}), true)
+    )
+    .is_err());
+    let mut bad = div(&["one"], json!({"mode":"count","segments":4}), true);
+    bad["output_prefix"] = json!("x".repeat(193));
+    assert!(run(&mut s, bad).is_err());
+    assert_eq!(old, s.export_checkpoint_json().unwrap());
+}

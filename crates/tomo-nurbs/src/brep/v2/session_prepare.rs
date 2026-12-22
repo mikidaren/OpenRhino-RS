@@ -6,6 +6,10 @@ impl KernelSessionV2 {
         use KernelCommandV2::*;
         match command {
             ReplaceExact { edit } => self.prepare_mixed_candidate(mixed_witness::MixedOperation::Replacement { edit }),
+            EdgeSrf { id, boundaries } => self.prepare_edge_srf(id, boundaries),
+            MergeAllCoplanarFaces { targets } => self.prepare_merge_all_coplanar_faces(targets),
+            DivideCurve { sources, output_prefix, division, mark_ends } =>
+                self.prepare_architect_divide(sources, output_prefix, division, mark_ends),
             Point { id, point } => {
                 checked_point(point)?;
                 self.insert(KernelEntityV2::Point { id, point })

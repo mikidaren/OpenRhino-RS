@@ -32,11 +32,17 @@ describe("integrated Rhino left catalog", () => {
     const activeVariants:Record<string,string>={
       "circle-1-2":"CircleDiameter","circle-1-3":"Circle3Pt","arc-1-2":"Arc _StartPoint",
       "surface-creation-2-2":"Plane3Point","surface-creation-2-3":"PlaneVertical",
-      "solid-creation-3-5":"ExtrudeCrvSolid",
+      "solid-creation-1-4":"Sphere _Diameter","solid-creation-3-5":"ExtrudeCrvSolid",
       "rectangle-1-2":"Rectangle _Center","rectangle-1-3":"Rectangle _3Point",
     };
     expect(Object.entries(activeVariants).map(([id])=>leftToolbarCommand(entries.find(item=>item.id===id)!)))
       .toEqual(Object.values(activeVariants));
+    const diameter=entries.find(item=>item.id==="solid-creation-1-4")!;
+    expect(leftToolbarCommand({...diameter,id:"solid-creation-1-3"})).toBeNull();
+    expect(leftToolbarCommand({...diameter,macro:"Sphere _Radius"})).toBeNull();
+    expect(leftToolbarCommand({...diameter,macro:"Sphere _Diameter; Delete"})).toBeNull();
+    expect(leftToolbarCommand(entries.find(item=>item.id==="solid-creation-1-3")!)).toBe("Sphere");
+    expect(leftToolbarCommand(entries.find(item=>item.id==="surface-tools-4-2")!)).toBe("Split");
     const spoof=entries.find(item=>item.id==="arc-1-2")!;
     expect(leftToolbarCommand({...spoof,macro:"Arc _Center"})).toBeNull();
     for (const item of entries.filter(item => !activeVariants[item.id]&&/\s/.test(item.macro?.trim() ?? ""))) {

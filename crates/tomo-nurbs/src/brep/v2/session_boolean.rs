@@ -383,3 +383,18 @@ fn split_outputs(
 #[cfg(test)]
 #[path = "session_boolean_tests.rs"]
 mod tests;
+
+/// Certified difference/intersection for an ephemeral, exact extruded cutter.
+/// No temporary body is inserted into the session or its allocation ledger.
+pub(super) fn wire_split_pair(source:&BrepBodyV2,blade:&BrepBodyV2,outside_id:BodyId,inside_id:BodyId)->Result<(BrepBodyV2,BrepBodyV2)> {
+    let outside=placed_boolean(source,blade,BooleanOpV2::Difference)?;
+    let inside=placed_boolean(source,blade,BooleanOpV2::Intersection)?;
+    let result=split_outputs(source,outside,inside,inside_id)?;
+    let [a,b]:[_;2]=result.bodies.try_into().map_err(|_|invalid("wire_cut","expected two solid products"))?;
+    let a=crate::brep::v2::transform::copy_body(&a,outside_id,GEOMETRY_TOLERANCE)?.body;
+    for body in [&a,&b] {
+        validate::validate(body,GEOMETRY_TOLERANCE)?;
+        if body.shells.iter().any(|s|s.kind==crate::brep::v2::ShellKind::Open){return Err(invalid("wire_cut","open product"))}
+    }
+    Ok((a,b))
+}

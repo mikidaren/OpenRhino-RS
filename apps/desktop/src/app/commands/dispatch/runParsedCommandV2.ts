@@ -1,3 +1,4 @@
+import {isM2EditV2} from "../../m2NamesV2";
 import {isOrderedExactEdit} from "../../orderedExactEditV2";
 import {isExactOrganizationNameV2} from "../../exactOrganizationV2";
 import {exactPointDefinitionV2,keepsExplicitExactCurveV2} from "../../exactPointCatalogV2";
@@ -87,6 +88,18 @@ export async function runParsedCommandV2(ports: RunParsedCommandV2Ports, parsed:
   featurePicker.cancel(false);
   const rhino=viewportInteractionProfile()==="rhino";
   exactCurveEdit.retireOrdered?.();
+  if(isM2EditV2(name,raw)&&(locked||rhino&&(exactEligible()||name==="Sphere"))){
+    solidTool.cancel();exactSurface.cancel(false);exactCurveEdit.cancel(false);
+    if(!rhino||parsed.inMacro||ownsAiSession||interactiveSessionRef.current){log("info",name+": use standalone exact Rhino input.");return;}
+    const plane=cplaneRef.current,units=rhinoOptionsRef.current.units,session=documentStore.session,epoch=viewportInteractionGeneration(),ticket=primitiveGate.request();
+    const allowed=()=>ticket()&&(name!=="Sphere"||lineLayerReady())&&session===documentStore.session&&plane===cplaneRef.current&&units===rhinoOptionsRef.current.units&&isCurrentViewportGesture(epoch);
+    if(!locked){
+      if(name!=="Sphere"||!exactEligible()){log("info",name+": select geometry in a writable exact document first.");return;}
+      if(!await exactV2.ensure(()=>allowed()&&exactEligible())||!allowed())return;
+    }
+    if(allowed())exactCurveEdit.start(name,raw,units,exactFrameFromCPlaneV2(plane),allowed);
+    return;
+  }
   if (locked && isOrderedExactEdit(name) && !(name==="Split"&&raw.trim())) {
     solidTool.cancel();exactSurface.cancel(false);exactCurveEdit.cancel(false);
     if(rhino&&!parsed.inMacro&&!ownsAiSession&&!interactiveSessionRef.current){

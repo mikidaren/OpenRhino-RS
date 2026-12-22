@@ -44,6 +44,34 @@ pub struct KernelDocumentRegistryV2 {
     retired: BTreeSet<String>,
 }
 
+struct PreviewEntityIds(Vec<EntityIdV2>);
+
+impl<'de> Deserialize<'de> for PreviewEntityIds {
+    fn deserialize<D: serde::Deserializer<'de>>(d: D) -> Result<Self, D::Error> {
+        struct Ids;
+        impl<'de> serde::de::Visitor<'de> for Ids {
+            type Value = PreviewEntityIds;
+            fn expecting(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+                f.write_str("1 to 256 staged preview entity IDs")
+            }
+            fn visit_seq<A: serde::de::SeqAccess<'de>>(self, mut seq: A) -> Result<Self::Value, A::Error> {
+                let mut ids = Vec::new();
+                while let Some(id) = seq.next_element::<EntityIdV2>()? {
+                    if ids.len() == 256 {
+                        return Err(serde::de::Error::custom("preview entity ID limit"));
+                    }
+                    ids.push(id);
+                }
+                if ids.is_empty() {
+                    return Err(serde::de::Error::custom("empty preview entity IDs"));
+                }
+                Ok(PreviewEntityIds(ids))
+            }
+        }
+        d.deserialize_seq(Ids)
+    }
+}
+
 #[derive(Deserialize)]
 #[serde(
     tag = "op",
@@ -146,6 +174,7 @@ enum Request {
         expected_revision: u64,
         chord_tolerance: f64,
         entity_id: Option<EntityIdV2>,
+        entity_ids: Option<PreviewEntityIds>,
         preview_lease: Option<PreviewLeaseV2>,
     },
     Close {
@@ -492,14 +521,23 @@ impl KernelDocumentRegistryV2 {
                     Err(e) => kernel_failure(&id, revision, &e),
                 }
             }
-            Request::Read { chord_tolerance, entity_id, preview_lease, .. } => {
+            Request::Read { chord_tolerance, entity_id, entity_ids, preview_lease, .. } => {
                 if !chord_tolerance.is_finite() || chord_tolerance <= 0. {
                     return failure(Some(&id), Some(revision), "invalidTolerance", "Chord tolerance must be finite and positive");
                 }
                 let session = session.session();
                 let mut views = Vec::new();
-                let full = entity_id.is_none() && preview_lease.is_none();
-                match (entity_id, preview_lease) {
+                let full = entity_id.is_none() && entity_ids.is_none() && preview_lease.is_none();
+                if let Some(PreviewEntityIds(ids)) = entity_ids {
+                    let Some(lease) = preview_lease.as_ref().filter(|_| entity_id.is_none()) else {
+                        return failure(Some(&id), Some(revision), "previewScopeRejected", "Batch preview requires a lease and no singular entityId");
+                    };
+                    let staged = match session.preview_entities(lease, &ids) {
+                        Ok(entities) => entities,
+                        Err(e) => return kernel_failure(&id, revision, &e),
+                    };
+                    views.extend(ids.iter().zip(staged).map(|(id,e)| display(id, e, chord_tolerance)));
+                } else { match (entity_id, preview_lease) {
                     (Some(entity), Some(lease)) => match session.preview_entity(&lease, &entity) {
                         Ok(Some(e)) => views.push(display(&entity, e, chord_tolerance)),
                         Ok(None) => {}
@@ -511,7 +549,7 @@ impl KernelDocumentRegistryV2 {
                     },
                     (None, None) => views.extend(session.entities().map(|(id, e)| display(id, e, chord_tolerance))),
                     (None, Some(_)) => return failure(Some(&id), Some(revision), "previewEntityRequired", "Preview read requires entityId"),
-                }
+                } }
                 let (undo_depth, redo_depth) = session.history_depths();
                 let mut result=json!({
                     "op": "read", "undoDepth": undo_depth, "redoDepth": redo_depth, "views": views,

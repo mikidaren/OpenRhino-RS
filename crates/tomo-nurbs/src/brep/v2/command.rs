@@ -231,10 +231,29 @@ where
 #[serde(rename_all="snake_case")]
 pub enum KernelPushPullModeV2{Extrude,Extend}
 
+fn default_true() -> bool { true }
+
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(remote = "Self", tag = "type", rename_all = "snake_case", deny_unknown_fields)]
 pub enum KernelCommandV2 {
     ReplaceExact { edit: super::session::ExactReplacementV2 },
+    EdgeSrf {
+        id: BodyId,
+        #[serde(deserialize_with = "super::session::read_edge_boundaries")]
+        boundaries: Vec<EntityIdV2>,
+    },
+    MergeAllCoplanarFaces {
+        #[serde(deserialize_with = "super::session::read_merge_targets")]
+        targets: Vec<EntityIdV2>,
+    },
+    DivideCurve {
+        #[serde(deserialize_with = "super::session::read_architect_targets")]
+        sources: Vec<EntityIdV2>,
+        output_prefix: String,
+        division: super::session::ArchitectDivisionV2,
+        #[serde(default = "default_true")]
+        mark_ends: bool,
+    },
     Point {
         id: EntityIdV2,
         #[serde(deserialize_with = "super::migrate::strict_stream_v2::point")]
@@ -741,7 +760,7 @@ impl KernelCommandV2 {
     pub fn is_mutating(&self) -> bool {
         use KernelCommandV2::*;
         match self {
-            ReplaceExact { .. } | Point { .. } | PointBatch { .. } | Box { .. } | Cylinder { .. } | Sphere { .. } | Cone { .. } | Line { .. }
+            ReplaceExact { .. } | EdgeSrf { .. } | MergeAllCoplanarFaces { .. } | DivideCurve { .. } | Point { .. } | PointBatch { .. } | Box { .. } | Cylinder { .. } | Sphere { .. } | Cone { .. } | Line { .. }
             | Revolve { .. } | Sweep1 { .. } | Sweep2 { .. } | SectionSweep { .. } | ExtrudeProfileOptions { .. } | ExtrudeProfileToBoundary { .. }
             | Polyline { .. } | Rectangle { .. } | Circle { .. } | Arc { .. } | NurbsCurve { .. }
             | ImportBrep { .. } | ImportBrepBatch { .. } | ImportStep { .. } | Import3dmDocument { .. } | CurveEdit { .. } | DocumentEdit { .. }

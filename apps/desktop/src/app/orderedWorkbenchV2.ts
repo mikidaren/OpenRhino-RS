@@ -1,3 +1,4 @@
+import type {M2Tool} from "./m2ToolPortsV2";
 import type {ExactPickGroupV2,createExactInteractionSelectionV2} from "./exactInteractionSelectionV2";
 import type {KernelDisplayPickV2,KernelReadProjectionV2} from "./kernelReadProjectionV2";
 import type {ExactCurvePickV2} from "../viewport/kernelReadDisplay";
@@ -9,6 +10,7 @@ type Binding=ReturnType<typeof bindKernelViewportV2>;
 type PointPick=Readonly<{kind:"point";entityId:string;documentId:string;revision:number}>;
 
 export function orderedWorkbenchV2(ports:Omit<Parameters<typeof createOrderedExactEditV2>[0],"selected">&{
+  makeExtra?(selected:()=>EditHit[]):M2Tool;
   selection():Snapshot; binding():Binding|undefined; published():KernelReadProjectionV2|undefined; blocked(id:string):boolean;
 }){
   const hit=(kind:EditHit["kind"],id:string,check:()=>boolean):EditHit=>{
@@ -25,11 +27,18 @@ export function orderedWorkbenchV2(ports:Omit<Parameters<typeof createOrderedExa
   type Group=ExactPickGroupV2 & {points?:readonly PointPick[]};
   const hits=(group:Group)=>[
     ...group.bodies.map(body),...group.curves.map(curve),...(group.points??[]).map(point)];
-  const tool=createOrderedExactEditV2({...ports,selected(){
+  function selected(){
     const s=ports.selection();
     if(s.view!==ports.published()||s.subObjects?.length||s.body?.intent==="subObject")return [];
     return s.group?hits(s.group):s.body?[body(s.body.pick)]:s.curve?[curve(s.curve)]:[];
-  }});
+  }
+  const m1=createOrderedExactEditV2({...ports,selected}),m2=ports.makeExtra?.(selected);
+  const tool={start(...args:Parameters<typeof m1.start>){return m2?.start(...args)||m1.start(...args);},
+    cancel(announce?:boolean){const a=m2?.cancel(announce);return m1.cancel(announce)||!!a;},
+    active:()=>!!m2?.active()||m1.active(),finish:()=>m2?.active()?m2.finish():m1.finish(),
+    text:(raw:string)=>m2?.active()?m2.text(raw):m1.text(raw),
+    pick:(...args:Parameters<typeof m1.pick>)=>m2?.active()?m2.pick(args[0]):m1.pick(...args),
+    pickGroup:(...args:Parameters<typeof m1.pickGroup>)=>m2?.active()?!!m2.pickGroup?.(...args):m1.pickGroup(...args)};
   const pickPoint=(pick:PointPick,mode:"replace"|"add"|"remove"|"toggle")=>tool.pickGroup([point(pick)],mode);
   return {...tool,pickPoint,
     pickBody:(pick:KernelDisplayPickV2)=>tool.pick(body(pick)),

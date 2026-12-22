@@ -12,6 +12,8 @@ mod linear;
 mod points;
 #[path = "session_exact_join_sheets.rs"]
 mod sheets;
+#[path = "session_wire_cut.rs"]
+mod wire_cut;
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(
@@ -21,6 +23,30 @@ mod sheets;
     deny_unknown_fields
 )]
 pub enum ExactReplacementV2 {
+    FilletCorners {
+        #[serde(deserialize_with = "session_curve_edit::replacement::bounded")]
+        sources: Vec<EntityIdV2>,
+        output_prefix: String,
+        #[serde(deserialize_with = "session_curve_edit::replacement::chart_wire")]
+        chart: KernelLocalPlaneV2,
+        radius: f64,
+    },
+    CloseCurve {
+        #[serde(deserialize_with = "session_curve_edit::replacement::bounded")]
+        sources: Vec<EntityIdV2>,
+        output_prefix: String,
+    },
+    WireCut {
+        wire: EntityIdV2,
+        #[serde(deserialize_with = "session_curve_edit::replacement::bounded")]
+        targets: Vec<EntityIdV2>,
+        #[serde(deserialize_with = "super::super::migrate::strict_stream_v2::point")]
+        direction: Vec3,
+        depth: f64,
+        both_sides: bool,
+        keep_all: bool,
+        output_prefix: String,
+    },
     Join {
         #[serde(deserialize_with = "session_curve_edit::replacement::bounded")]
         sources: Vec<EntityIdV2>,
@@ -80,7 +106,7 @@ fn invalid(reason: &str) -> KernelSessionErrorV2 {
 fn distinct(ids: &[EntityIdV2]) -> bool {
     ids.iter().collect::<BTreeSet<_>>().len() == ids.len()
 }
-type Part = (Vec<EntityIdV2>, Vec<KernelEntityV2>, Vec<DocumentIdV2>);
+pub(super) type Part = (Vec<EntityIdV2>, Vec<KernelEntityV2>, Vec<DocumentIdV2>);
 
 impl KernelSessionV2 {
     pub(super) fn prepare_exact_replacement(
@@ -88,6 +114,12 @@ impl KernelSessionV2 {
         edit: ExactReplacementV2,
     ) -> Result<Option<EntityEdit>> {
         match edit {
+            ExactReplacementV2::FilletCorners { sources, output_prefix, chart, radius } =>
+                self.prepare_architect_curve_replacement(sources, output_prefix, Some((chart, radius))),
+            ExactReplacementV2::CloseCurve { sources, output_prefix } =>
+                self.prepare_architect_curve_replacement(sources, output_prefix, None),
+            ExactReplacementV2::WireCut { wire, targets, direction, depth, both_sides, keep_all, output_prefix } =>
+                self.prepare_wire_cut(wire, targets, direction, depth, both_sides, keep_all, output_prefix),
             ExactReplacementV2::Join {
                 sources,
                 result,
@@ -329,7 +361,7 @@ impl KernelSessionV2 {
     ) -> Result<Option<EntityEdit>> {
         self.finish_replacement_parts(vec![(sources.to_vec(), outputs, object_ids)])
     }
-    fn finish_replacement_parts(&self, parts: Vec<Part>) -> Result<Option<EntityEdit>> {
+    pub(super) fn finish_replacement_parts(&self, parts: Vec<Part>) -> Result<Option<EntityEdit>> {
         let mut graph = self.document_graph().cloned();
         let mut records = Vec::new();
         let mut ids = BTreeSet::new();
