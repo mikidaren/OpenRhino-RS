@@ -392,3 +392,23 @@ fn recent_display_aliases_do_not_duplicate_lexically_identical_paths() {
         );
     }
 }
+
+#[test]
+fn legacy_storage_never_overwrites_or_opens_a_reviewed_source_archive() {
+    let d = Sandbox::new();
+    let mut value: serde_json::Value = serde_json::from_str(&exact_v3_project()).unwrap();
+    value["schemaVersion"] = json!("tomo3d.project.kernel-session/4");
+    value["reviewedCadSource"] = json!({"sourceUtf8":"native only"});
+    let native = value.to_string();
+    let old = exact_v2_project().to_string();
+    for name in ["reviewed.tomo", "reviewed-copy.tomo3d.json"] {
+        let path = d.0.join(name);
+        fs::write(&path, &native).unwrap();
+        assert_eq!(
+            save_project(&d.app(), &path, &old).unwrap_err().code,
+            "nativeProjectRequired"
+        );
+        assert!(open_project(&d.app(), &path).is_err());
+        assert_eq!(fs::read_to_string(&path).unwrap(), native);
+    }
+}

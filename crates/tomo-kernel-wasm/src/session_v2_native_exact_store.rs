@@ -6,6 +6,7 @@
 //! authenticates the original request and controls the live registry. This
 //! is not a renderer command or an arbitrary path/wire-command write API.
 use super::exact_archive::NativeExactProjectArchive;
+use super::reviewed_source::{NativeReviewedCadSource, IMPORT_REVISION};
 use super::{
     atomic_publish, atomic_write, non_link, read_existing, regular, uuid, valid_id, KernelCommandV2,
     KernelDocumentRegistryV2, KernelOutputV2, KernelReplyV2, NativeLinearArrayProvenance,
@@ -371,6 +372,66 @@ impl NativeExactProjectFile {
         Ok(())
     }
 
+    /// Native authority only: the host authenticates its one-use review
+    /// before calling, and holds the live registry lock until publication.
+    /// Only the byte-verified pristine revision-zero project may be imported.
+    pub fn install_reviewed_cad(
+        &self,
+        registry: &mut KernelDocumentRegistryV2,
+        binding: &mut NativeExactProjectBinding,
+        source: &NativeReviewedCadSource,
+    ) -> Result<u64> {
+        self.install_reviewed_cad_with(registry, binding, source, || Ok(()))
+    }
+
+    fn install_reviewed_cad_with(
+        &self,
+        registry: &mut KernelDocumentRegistryV2,
+        binding: &mut NativeExactProjectBinding,
+        source: &NativeReviewedCadSource,
+        before_rename: impl FnOnce() -> io::Result<()>,
+    ) -> Result<u64> {
+        let session = self.bound_session(registry, binding)?;
+        if session.session().revision() != 0
+            || binding.pending.is_some()
+            || session.session().active_preview().is_some()
+        {
+            return Err(NativeProjectError::DocumentUnavailable);
+        }
+        let _lock = self.lock()?;
+        let state = self.read()?;
+        Self::match_project(&state, &binding.project_id)?;
+        Self::cas(&state, binding)?;
+        let empty = JournaledSessionV2::new(&binding.document_id)
+            .map_err(NativeProjectError::Kernel)?
+            .checkpoint()
+            .map_err(|_| NativeProjectError::InvalidProject)?;
+        let live = session
+            .checkpoint()
+            .map_err(|_| NativeProjectError::InvalidProject)?;
+        if state.checkpoint() != empty || live != empty {
+            return Err(NativeProjectError::DocumentUnavailable);
+        }
+        // A private staged session is never registered under another ID.
+        // The live slot retains its existing pin identity and binding.
+        let mut imported = source.stage(&binding.document_id)?;
+        imported.native_incarnation = session.native_incarnation.clone();
+        let next = state.with_reviewed_cad_source(source)?;
+        let generation = next
+            .native_generation()
+            .ok_or(NativeProjectError::InvalidProject)?;
+        let bytes = next.encode_native()?;
+        // A newly published /4 must pass the same complete cold decoder that
+        // will reopen it after a crash, before changing either file or model.
+        NativeExactProjectArchive::decode(&bytes)?;
+        atomic_write(&self.path, &bytes, before_rename)?;
+        // No fallible operation follows the durable replacement.
+        *session = imported;
+        binding.generation = generation;
+        binding.saved_revision = IMPORT_REVISION;
+        Ok(IMPORT_REVISION)
+    }
+
     /// Save the actual ordinary live checkpoint and metadata with the existing
     /// ledger. A save never manufactures an AI row or changes kernel history.
     pub fn save_ordinary(
@@ -404,7 +465,7 @@ impl NativeExactProjectFile {
         let generation = next
             .native_generation()
             .ok_or(NativeProjectError::InvalidProject)?;
-        atomic_write(&self.path, &next.encode_v3()?, || Ok(()))?;
+        atomic_write(&self.path, &next.encode_native()?, || Ok(()))?;
         binding.generation = generation;
         binding.saved_revision = expected_revision;
         Ok(())
@@ -589,7 +650,7 @@ impl NativeExactProjectFile {
                 let next_generation = next
                     .native_generation()
                     .ok_or(NativeProjectError::InvalidProject)?;
-                atomic_write(&self.path, &next.encode_v3()?, before_rename)?;
+                atomic_write(&self.path, &next.encode_native()?, before_rename)?;
                 generation = next_generation;
                 Ok::<_, NativeProjectError>(())
             })

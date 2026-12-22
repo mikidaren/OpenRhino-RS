@@ -7,6 +7,7 @@
 //! store, the codec detects inconsistent records, not a coordinated rewrite
 //! of an app-owned file.
 use super::{
+    reviewed_source::{NativeReviewedCadSource, ReviewedSourceFrame, IMPORT_REVISION},
     safe_revision, uuid, valid_id, NativeLinearArrayProvenance, NativeProjectError,
     NativeProjectRequestIdentity, NativeProjectResolution, NativeProjectTerminal, Result,
     MAX_ARCHIVE_BYTES, MAX_REQUESTS,
@@ -27,6 +28,8 @@ enum Schema {
     V2,
     #[serde(rename = "tomo3d.project.kernel-session/3")]
     V3,
+    #[serde(rename = "tomo3d.project.kernel-session/4")]
+    V4,
 }
 
 /// Validated checkpoint and app-owned historical request ledger. Decoding a
@@ -54,6 +57,12 @@ struct ArchiveFrame {
         deserialize_with = "present_ledger"
     )]
     native_ai: Option<Ledger>,
+    #[serde(
+        default,
+        skip_serializing_if = "Option::is_none",
+        deserialize_with = "present_reviewed_source"
+    )]
+    reviewed_cad_source: Option<ReviewedSourceFrame>,
 }
 
 #[derive(Clone, Deserialize, Serialize)]
@@ -99,25 +108,44 @@ impl NativeExactProjectArchive {
                 generation: 0,
                 requests: Vec::new(),
             }),
+            reviewed_cad_source: None,
         });
         archive.verify_checkpoint()?;
         Ok(archive)
     }
 
-    /// Accept the exact five-key /2 or six-key /3 envelope. Verify the inner
-    /// checkpoint with the actual kernel without installing it in the registry.
+    /// /2 and /3 remain unchanged. /4 adds an independently verified historic
+    /// source receipt, never a binding of edited geometry to that source.
+    /// Verify the kernel checkpoint without installing it in the live registry.
     pub fn decode(bytes: &[u8]) -> Result<Self> {
         strict_json(bytes)?;
         let Named(frame) = serde_json::from_slice::<Named<ArchiveFrame>>(bytes)
             .map_err(|_| NativeProjectError::InvalidProject)?;
         if frame.app != "TOMO3D"
-            || (frame.schema_version == Schema::V3) != frame.native_ai.is_some()
+            || (frame.schema_version != Schema::V2) != frame.native_ai.is_some()
+            || (frame.schema_version == Schema::V4) != frame.reviewed_cad_source.is_some()
         {
             return invalid();
         }
         let archive = Self(frame);
         metadata(archive.project_metadata_json())?;
         archive.verify_checkpoint()?;
+        if let Some(source) = archive.reviewed_cad_source()? {
+            if archive.revision() < IMPORT_REVISION
+                || archive.native_generation() == Some(0)
+                || (archive.revision() == IMPORT_REVISION
+                    && archive.checkpoint() != source.original_checkpoint())
+                || archive.0.native_ai.as_ref().is_some_and(|ledger| {
+                    ledger
+                        .requests
+                        .iter()
+                        .any(|row| row.terminal.receipt.revision <= IMPORT_REVISION)
+                })
+            {
+                return invalid();
+            }
+            source.stage("native-reviewed-source-check")?;
+        }
         Ok(archive)
     }
 
@@ -137,6 +165,37 @@ impl NativeExactProjectArchive {
     }
     pub fn native_generation(&self) -> Option<u64> {
         self.0.native_ai.as_ref().map(|l| l.generation)
+    }
+
+    /// Native-only original source evidence. For an edited archive these
+    /// bindings still describe the import snapshot, not the current head.
+    pub fn reviewed_cad_source(&self) -> Result<Option<NativeReviewedCadSource>> {
+        self.0
+            .reviewed_cad_source
+            .as_ref()
+            .map(ReviewedSourceFrame::restore)
+            .transpose()
+    }
+
+    pub(super) fn with_reviewed_cad_source(
+        &self,
+        source: &NativeReviewedCadSource,
+    ) -> Result<Self> {
+        let metadata = self.project_metadata_json();
+        if self.0.schema_version != Schema::V3
+            || self.revision() != 0
+            || !pristine_import_metadata(metadata)
+        {
+            return Err(NativeProjectError::DocumentUnavailable);
+        }
+        let mut next = self.next(
+            IMPORT_REVISION,
+            source.original_checkpoint(),
+            self.0.project_metadata.clone(),
+        )?;
+        next.0.schema_version = Schema::V4;
+        next.0.reviewed_cad_source = Some(ReviewedSourceFrame::capture(source)?);
+        Ok(next)
     }
 
     pub(super) fn has_terminal_document(&self, document_id: &str) -> bool {
@@ -167,6 +226,13 @@ impl NativeExactProjectArchive {
     /// project or silently down-convert a ledger-bearing archive to /2.
     pub fn encode_v3(&self) -> Result<Vec<u8>> {
         if self.0.schema_version != Schema::V3 {
+            return invalid();
+        }
+        self.encode_native()
+    }
+
+    pub(super) fn encode_native(&self) -> Result<Vec<u8>> {
+        if self.0.schema_version == Schema::V2 {
             return invalid();
         }
         bounded_json(&self.0, MAX_ARCHIVE_BYTES)
@@ -290,11 +356,12 @@ impl NativeExactProjectArchive {
             .ok_or(NativeProjectError::InvalidProject)?;
         Ok(Self(ArchiveFrame {
             app: self.0.app.clone(),
-            schema_version: Schema::V3,
+            schema_version: self.0.schema_version,
             kernel_revision: revision,
             kernel_checkpoint: checkpoint.into(),
             project_metadata: metadata,
             native_ai: Some(ledger),
+            reviewed_cad_source: self.0.reviewed_cad_source.clone(),
         }))
     }
 
@@ -370,6 +437,28 @@ fn valid_change(change: &KernelChangeV2) -> bool {
         let upserted: BTreeSet<_> = change.upserted.iter().collect();
         change.removed.iter().all(|id| !upserted.contains(id))
     }
+}
+
+// This first import path is deliberately not Append, Merge, or project
+// replacement. Layer settings are kept byte-for-byte; refuse authored
+// blueprint, annotations, sheet and other nonempty project-level content.
+fn pristine_import_metadata(json: &str) -> bool {
+    let Ok(serde_json::Value::Object(meta)) = serde_json::from_str(json) else {
+        return false;
+    };
+    let empty = |value: &serde_json::Value| value.as_array().is_some_and(Vec::is_empty);
+    let blueprint_empty = meta
+        .get("blueprint")
+        .and_then(|b| b.as_object())
+        .is_some_and(|b| {
+            b.len() == 2 && b.get("nodes").is_some_and(empty) && b.get("wires").is_some_and(empty)
+        });
+    blueprint_empty
+        && meta.iter().all(|(key, value)| match key.as_str() {
+            "app" | "schemaVersion" | "name" | "savedAt" | "activeLayer" | "layers"
+            | "blueprint" => true,
+            _ => empty(value) || value.is_null(),
+        })
 }
 
 fn checked_metadata(json: &str) -> Result<Box<RawValue>> {
@@ -464,6 +553,11 @@ fn named<'de, D: Deserializer<'de>, T: Deserialize<'de>>(d: D) -> std::result::R
 fn present_ledger<'de, D: Deserializer<'de>>(
     d: D,
 ) -> std::result::Result<Option<Ledger>, D::Error> {
+    named(d).map(Some)
+}
+fn present_reviewed_source<'de, D: Deserializer<'de>>(
+    d: D,
+) -> std::result::Result<Option<ReviewedSourceFrame>, D::Error> {
     named(d).map(Some)
 }
 fn bounded_rows<'de, D: Deserializer<'de>>(

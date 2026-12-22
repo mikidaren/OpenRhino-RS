@@ -31,6 +31,9 @@ pub mod exact_archive;
 #[path = "session_v2_native_exact_store.rs"]
 pub mod exact_store;
 
+#[path = "session_v2_native_reviewed_source.rs"]
+pub mod reviewed_source;
+
 const SCHEMA: &str = "tomo.native-managed-exact-project/1";
 const MAX_REQUESTS: usize = 1_024;
 static STAGE: AtomicU64 = AtomicU64::new(0);
