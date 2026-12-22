@@ -77,7 +77,7 @@ pub struct DxfSourceAuditV1 {
     pub coverage: &'static str,
 }
 
-fn canonical_handle(raw: &str, line: usize) -> A<String> {
+pub(super) fn canonical_handle(raw: &str, line: usize) -> A<String> {
     if raw.is_empty() || raw.len() > 16 || !raw.bytes().all(|c| c.is_ascii_hexdigit()) {
         return Err(bad(line, "invalid handle"));
     }
@@ -99,7 +99,7 @@ fn key(f: &[Field], line: usize) -> A<RawSourceKey> {
         line,
     })
 }
-fn owner(f: &[Field], line: usize) -> A<Option<String>> {
+pub(super) fn owner(f: &[Field], line: usize) -> A<Option<String>> {
     one(f, 330, line)?
         .map(|v| canonical_handle(v, line))
         .transpose()
@@ -248,6 +248,26 @@ pub fn inspect_reviewed_with_source_evidence(
         return Err(DxfSourceAuditError::Limit);
     }
     let (report, excluded) = inspect_exact_dxf_for_review(input, policy)?;
+    let audit = audit_from_report(input, &report)?;
+    Ok((report, excluded, audit))
+}
+/// Explicit reviewed-only curve expansion, using checked physical source
+/// sequencing, never promoting attributes themselves into geometry or a complete drawing.
+pub fn inspect_reviewed_attributed_with_source_evidence(
+    input: &[u8],
+    policy: ExactDxfUnitPolicy,
+) -> A<(
+    ExactDxfProfileReport,
+    Vec<ExactDxfExcludedBlock>,
+    DxfSourceAuditV1,
+)> {
+    if input.len() > MAX_AUDIT_BYTES {
+        return Err(DxfSourceAuditError::Limit);
+    }
+    let old = inspect_exact_dxf_geometry(input, policy)?;
+    let evidence = audit_from_report(input, &old)?;
+    let (report, excluded) =
+        inspect_profile(input, policy, true, &evidence.attributed_root_inserts)?;
     let audit = audit_from_report(input, &report)?;
     Ok((report, excluded, audit))
 }

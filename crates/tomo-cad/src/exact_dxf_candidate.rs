@@ -5,6 +5,7 @@ use crate::{
     exact_dxf_profile::{
         inspect_exact_dxf_for_review,
         source_audit::{
+            inspect_reviewed_attributed_with_source_evidence,
             inspect_reviewed_with_source_evidence, DxfSourceAuditError, DxfSourceAuditV1,
         },
         ExactDxfExcludedBlock, ExactDxfProfileCurve, ExactDxfProfileError, ExactDxfProfileReport,
@@ -142,8 +143,30 @@ pub fn prepare_reviewed_dxf_with_source_evidence(
     source: &[u8],
     units: ExactDxfUnitPolicy,
 ) -> Result<ReviewedDxfSourceEvidence<'_>, ReviewedDxfError> {
-    let (report, excluded_blocks, source_audit) =
-        inspect_reviewed_with_source_evidence(source, units)?;
+    compile_reviewed_evidence(
+        source,
+        inspect_reviewed_with_source_evidence(source, units)?,
+    )
+}
+
+/// Independently reviewed attributed-block candidate. Never a committed project.
+pub fn prepare_dxf_attributed_review(
+    source: &[u8],
+    units: ExactDxfUnitPolicy,
+) -> Result<ReviewedDxfSourceEvidence<'_>, ReviewedDxfError> {
+    compile_reviewed_evidence(
+        source,
+        inspect_reviewed_attributed_with_source_evidence(source, units)?,
+    )
+}
+fn compile_reviewed_evidence(
+    source: &[u8],
+    (report, excluded_blocks, source_audit): (
+        ExactDxfProfileReport,
+        Vec<ExactDxfExcludedBlock>,
+        DxfSourceAuditV1,
+    ),
+) -> Result<ReviewedDxfSourceEvidence<'_>, ReviewedDxfError> {
     let source_utf8 = std::str::from_utf8(source)
         .map_err(|_| ReviewedDxfError::InvalidBinding("source bytes lost certified UTF-8"))?;
     let exact_traversal_complete = report.complete;

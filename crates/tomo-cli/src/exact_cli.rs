@@ -761,6 +761,8 @@ pub(crate) use native_3dm_cli::{run_export as run_3dm_export, run_import as run_
 #[path = "native_dxf_cli.rs"]
 mod native_dxf_cli;
 pub(crate) use native_dxf_cli::{
+    attributed_review as run_dxf_attributed_review,
+    inspect_attributed_review as run_dxf_attributed_inspect,
     import as run_dxf_import, inspect as run_dxf_inspect, source_audit as run_dxf_source_audit,
 };
 
