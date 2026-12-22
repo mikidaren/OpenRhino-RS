@@ -146,6 +146,9 @@ mod mixed_witness;
 #[path = "session_prepare.rs"]
 mod session_prepare;
 
+#[path = "session_durable_preview.rs"]
+mod session_durable_preview;
+
 #[path = "session_document.rs"]
 pub mod session_document;
 use session_document::{DocumentGraphV2, ValidatedDocumentV2};
@@ -202,6 +205,7 @@ pub enum KernelSessionErrorV2 {
 type Result<T> = std::result::Result<T, KernelSessionErrorV2>;
 type StoredEntity = Arc<KernelEntityV2>;
 
+#[derive(Clone)]
 struct RecordDelta {
     id: EntityIdV2,
     before: Option<StoredEntity>,
@@ -220,6 +224,7 @@ impl RecordDelta {
 
 /// One revision and history item, even when an operation consumes and
 /// produces more than one entity. Each entity key appears at most once.
+#[derive(Clone)]
 struct EntityEdit {
     records: Vec<RecordDelta>,
     authored_evolution: Option<TopologyEvolution>,
