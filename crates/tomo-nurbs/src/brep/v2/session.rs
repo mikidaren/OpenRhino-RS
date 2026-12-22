@@ -1003,3 +1003,7 @@ mod fillet_command_tests;
 #[cfg(test)]
 #[path = "session_point_tests.rs"]
 mod session_point_tests;
+
+#[path = "session_wall_thickness.rs"]
+mod wall_thickness;
+pub use wall_thickness::MAX_WALL_THICKNESS_EDITS;

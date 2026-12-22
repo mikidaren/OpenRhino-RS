@@ -1758,3 +1758,8 @@ pub(super) fn clip_convex_owned_plane_allow_exact_contact(
 #[cfg(test)]
 #[path = "edit_planar_support_tests.rs"]
 mod tests;
+
+#[path = "edit_wall_thickness.rs"]
+mod wall_thickness;
+pub(super) use wall_thickness::resize_wall;
+pub use wall_thickness::{WallThicknessAxisV1, WallThicknessEditV1};
