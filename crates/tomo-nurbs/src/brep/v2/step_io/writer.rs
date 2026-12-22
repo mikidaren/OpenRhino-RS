@@ -14,6 +14,16 @@ pub fn write_step(body: &BrepBodyV2, schema: StepSchema) -> R<String> {
         check(read_step(&explicit)?==*body,"explicit charted STEP must preserve every native record")?;
         return Ok(explicit);
     }
+    if rebuilt!=*body {
+        // Keep the original metre/native write route byte-for-byte for all
+        // bodies it already represents. Only the narrow cutter-certified
+        // whole-mm portal can use the explicitly declared standard SI profile.
+        if let Ok(grid)=cardinal_portal_mm::into_integer(body) {
+            let explicit=encode_step_domain(&grid,schema,true)?;
+            check(read_step(&explicit)?==*body,"whole-mm portal STEP must preserve every native record")?;
+            return Ok(explicit);
+        }
+    }
     check(&rebuilt == body,
         "persistent IDs, curve parameters, placement or trims cannot be represented losslessly in this STEP profile")?;
     Ok(s)
@@ -149,7 +159,11 @@ pub(super) fn write_apex_cone_charts<'a>(
 }
 
 pub(super) fn encode_step(body: &BrepBodyV2, schema: StepSchema) -> R<String> {
+    encode_step_domain(body,schema,false)
+}
+fn encode_step_domain(body:&BrepBodyV2,schema:StepSchema,cardinal_mm:bool)->R<String>{
     if charted_solid::body_candidate(body) {
+        check(!cardinal_mm,"whole-mm portal cannot take charted fallback")?;
         return charted_solid::write(body, schema);
     }
 
@@ -245,6 +259,7 @@ pub(super) fn encode_step(body: &BrepBodyV2, schema: StepSchema) -> R<String> {
     let mut w = Writer {
         entities: vec![],
         affine_mm: affine_sheet::emit_mm(body)?,
+        integer_portal:cardinal_mm,
     };
     let revolution = if body
         .faces
@@ -755,24 +770,28 @@ pub(super) fn encode_step(body: &BrepBodyV2, schema: StepSchema) -> R<String> {
         }
     };
     let fine = revolution.as_ref().is_some_and(|p| !p.full);
-    finish_file(body, schema, w, solid, open, fine)
+    finish_file_domain(body, schema, w, solid, open, fine,cardinal_mm)
 }
 pub(super) fn finish_file(
     body: &BrepBodyV2,
     schema: StepSchema,
-    mut w: Writer,
+    w: Writer,
     solid: u64,
     open: bool,
     fine: bool,
 ) -> R<String> {
-    let mu = w.put(if w.affine_mm {
+    finish_file_domain(body,schema,w,solid,open,fine,false)
+}
+fn finish_file_domain(body:&BrepBodyV2,schema:StepSchema,mut w:Writer,solid:u64,open:bool,fine:bool,cardinal_mm:bool)->R<String>{
+    check(!cardinal_mm||(!w.affine_mm&&!open),"invalid whole-mm portal writer mode")?;
+    let mu = w.put(if w.affine_mm||cardinal_mm {
         "(LENGTH_UNIT()NAMED_UNIT(*)SI_UNIT(.MILLI.,.METRE.))"
     } else {
         "(LENGTH_UNIT()NAMED_UNIT(*)SI_UNIT($,.METRE.))"
     });
     let rad = w.put("(NAMED_UNIT(*)PLANE_ANGLE_UNIT()SI_UNIT($,.RADIAN.))");
     let ster = w.put("(NAMED_UNIT(*)SI_UNIT($,.STERADIAN.)SOLID_ANGLE_UNIT())");
-    let accuracy = if w.affine_mm || fine {
+    let accuracy = if w.affine_mm || fine || cardinal_mm {
         "1.E-9"
     } else {
         "1.E-12"
@@ -780,7 +799,8 @@ pub(super) fn finish_file(
     let tol = w.put(format!(
         "UNCERTAINTY_MEASURE_WITH_UNIT(LENGTH_MEASURE({accuracy}),#{mu},'distance_accuracy_value','')"
     ));
-    let context=w.put(format!("(GEOMETRIC_REPRESENTATION_CONTEXT(3)GLOBAL_UNCERTAINTY_ASSIGNED_CONTEXT((#{tol}))GLOBAL_UNIT_ASSIGNED_CONTEXT((#{mu},#{rad},#{ster}))REPRESENTATION_CONTEXT('','3D'))"));
+    let profile=if cardinal_mm{cardinal_portal_mm::MARKER}else{""};
+    let context=w.put(format!("(GEOMETRIC_REPRESENTATION_CONTEXT(3)GLOBAL_UNCERTAINTY_ASSIGNED_CONTEXT((#{tol}))GLOBAL_UNIT_ASSIGNED_CONTEXT((#{mu},#{rad},#{ster}))REPRESENTATION_CONTEXT('{profile}','3D'))"));
     let ax = w.axis(identity()?.frame())?;
     let rep = w.put(format!(
         "{}('',(#{ax},#{solid}),#{context})",

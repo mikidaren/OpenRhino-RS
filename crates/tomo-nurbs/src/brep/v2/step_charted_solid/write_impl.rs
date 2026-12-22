@@ -243,6 +243,7 @@ pub(super) fn write(body: &BrepBodyV2, schema: StepSchema) -> R<String> {
     let mut w = Writer {
         entities: vec![],
         affine_mm: false,
+        integer_portal:false,
     };
     let ctx=w.put("(GEOMETRIC_REPRESENTATION_CONTEXT(2)PARAMETRIC_REPRESENTATION_CONTEXT()REPRESENTATION_CONTEXT('','2D'))");
     let mut vs = HashMap::new();

@@ -12,6 +12,7 @@ fn writer_refuses_inconsistent_public_spline_grid() {
     let mut w = Writer {
         entities: vec![],
         affine_mm: false,
+        integer_portal:false,
     };
     assert!(matches!(
         spline_entity(&mut w, &s),
@@ -289,6 +290,7 @@ fn mm_model_with_two_chart_seam() -> String {
     let mut w = Writer {
         entities: vec![],
         affine_mm: false,
+        integer_portal:false,
     };
     let ctx=w.put("(GEOMETRIC_REPRESENTATION_CONTEXT(2)PARAMETRIC_REPRESENTATION_CONTEXT()REPRESENTATION_CONTEXT('','chart'))");
     fn r(i: u64) -> String {

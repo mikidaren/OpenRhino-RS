@@ -26,6 +26,7 @@ mod sealed_u_void_writer;
 
 #[path = "../step_charted_solid.rs"]
 mod charted_solid;
+mod cardinal_portal_mm;
 
 type R<T> = Result<T, BrepV2Error>;
 fn err(s: impl Into<String>) -> BrepV2Error {

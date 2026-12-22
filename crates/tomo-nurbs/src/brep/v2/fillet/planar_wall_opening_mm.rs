@@ -147,3 +147,17 @@ pub fn move_planar_wall_opening_mm(
         move_planar_wall_opening(stock, entry, exit, outer_rim, displacement, t)
     })
 }
+
+/// Exact whole-mm exchange coordinate conversion for the independently
+/// certified planar wall STEP profile. Unlike the editing recoder, this
+/// includes the placement origin. No metric snapping is permitted.
+pub(in crate::brep::v2) fn recode_wall_step_mm(body:&BrepBodyV2,into_mm:bool)->R<BrepBodyV2>{
+    let mut copy=body.clone();
+    let recode:fn(f64)->R<f64>=if into_mm {to_mm}else{to_metres};
+    recode_lengths(&mut copy,recode)?;
+    let mut frame=copy.placement.frame();
+    for axis in [frame.x_axis,frame.y_axis,frame.normal]{Axis::new(axis).map_err(|_|unsupported_chart())?;}
+    frame.origin=Vec3::new(recode(frame.origin.x)?,recode(frame.origin.y)?,recode(frame.origin.z)?);
+    copy.placement=RigidPlacement::try_from(frame)?;
+    Ok(copy)
+}
