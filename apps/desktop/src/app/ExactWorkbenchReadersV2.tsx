@@ -1,6 +1,7 @@
 import {lazy, useMemo, useSyncExternalStore} from "react";
 import type {Viewport3DProps} from "../components/Viewport3D";
-import type {ArchInspectorProps} from "../components/ArchInspector";
+import type {ArchInspectorProps, ExactV2MultiSelection} from "../components/ArchInspector";
+import RhinoStatusBar, {type RhinoStatusBarProps} from "../components/RhinoStatusBar";
 import type {createExactInteractionSelectionV2} from "./exactInteractionSelectionV2";
 import {resolveExactBatchSelectionV2} from "./exactBatchTargetsV2";
 import type {KernelReadProjectionV2} from "./kernelReadProjectionV2";
@@ -9,6 +10,40 @@ const Viewport3D = lazy(() => import("../components/Viewport3D"));
 const ArchInspector = lazy(() => import("../components/ArchInspector"));
 
 type ExactSelectionSourceV2 = Pick<ReturnType<typeof createExactInteractionSelectionV2>, "get" | "subscribe">;
+type ExactInteractionSelectionV2 = ReturnType<ExactSelectionSourceV2["get"]>;
+
+export function countExactObjectsV2(readView: KernelReadProjectionV2 | undefined): number {
+  if (!readView) return 0;
+  return readView.caches.length + (readView.curveCaches?.length ?? 0) + (readView.pointCaches?.length ?? 0);
+}
+
+export function collectExactSelectionV2(
+  snapshot: ExactInteractionSelectionV2,
+  readView: KernelReadProjectionV2 | undefined,
+): ExactV2MultiSelection {
+  if (!readView || snapshot.view !== readView) {
+    return {bodyIds: [], curveIds: [], pointIds: []};
+  }
+  const bodies = new Set<string>();
+  const curves = new Set<string>();
+  const points = new Set<string>();
+  if (snapshot.body?.pick.bodyId) bodies.add(snapshot.body.pick.bodyId);
+  if (snapshot.curve?.entityId) curves.add(snapshot.curve.entityId);
+  if (snapshot.group) {
+    for (const pick of snapshot.group.bodies) bodies.add(pick.bodyId);
+    for (const pick of snapshot.group.curves) curves.add(pick.entityId);
+    for (const pick of snapshot.group.points ?? []) points.add(pick.entityId);
+  }
+  return {bodyIds: [...bodies], curveIds: [...curves], pointIds: [...points]};
+}
+
+export function countExactSelectionV2(
+  snapshot: ExactInteractionSelectionV2,
+  readView: KernelReadProjectionV2 | undefined,
+): number {
+  const {bodyIds, curveIds, pointIds} = collectExactSelectionV2(snapshot, readView);
+  return bodyIds.length + curveIds.length + pointIds.length;
+}
 
 // Keep a committed selection's render work at the two consumers instead of
 // synchronously rebuilding the entire workbench on each exact pointer-up.
@@ -31,8 +66,23 @@ export function ExactViewport3D({selectionSource,kernelViewportV2,...props}: Omi
     exactSubPickV2={current?.body?.intent==="subObject"?current.body.pick:undefined} exactGumballSelectionV2={gumball} exactMarqueeSelectionV2={current?.group}/>;
 }
 
-export function ExactArchInspector({selectionSource,readView,...props}: Omit<ArchInspectorProps,"exactV2Selection"> &
+export function ExactArchInspector({selectionSource,readView,...props}: Omit<ArchInspectorProps,"exactV2Selection"|"exactV2MultiSelection"> &
     {selectionSource:ExactSelectionSourceV2;readView:KernelReadProjectionV2|undefined}) {
-  const snapshot=useSyncExternalStore(selectionSource.subscribe,selectionSource.get);
-  return <ArchInspector {...props} exactV2Selection={snapshot.view===readView?snapshot.body??null:null}/>;
+  const snapshot=useSyncExternalStore(selectionSource.subscribe,selectionSource.get,selectionSource.get);
+  const single = snapshot.view===readView ? snapshot.body??null : null;
+  const multi = useMemo(() => {
+    if (single || !readView || snapshot.view !== readView) return null;
+    const collected = collectExactSelectionV2(snapshot, readView);
+    const total = collected.bodyIds.length + collected.curveIds.length + collected.pointIds.length;
+    return total > 0 ? collected : null;
+  }, [single, snapshot, readView]);
+  return <ArchInspector {...props} exactV2Selection={single} exactV2MultiSelection={multi}/>;
+}
+
+export function ExactRhinoStatusBar({selectionSource,readView,selectedCount,totalObjects,...props}: RhinoStatusBarProps &
+    {selectionSource:ExactSelectionSourceV2;readView:KernelReadProjectionV2|undefined}) {
+  const snapshot=useSyncExternalStore(selectionSource.subscribe,selectionSource.get,selectionSource.get);
+  const exactSelected = countExactSelectionV2(snapshot, readView);
+  const exactTotal = countExactObjectsV2(readView);
+  return <RhinoStatusBar {...props} selectedCount={selectedCount + exactSelected} totalObjects={totalObjects + exactTotal} />;
 }

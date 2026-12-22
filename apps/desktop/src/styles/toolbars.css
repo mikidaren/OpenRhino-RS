@@ -1114,3 +1114,12 @@
   width: calc(22px / 1.35);
   height: calc(22px / 1.35);
 }
+.app:not(.app--sketchup-chrome) .rhino-top-toolbar .standard-tools > div svg,
+.app:not(.app--sketchup-chrome) .rhino-top-toolbar .standard-tools > button svg {
+  width: calc(22px / 1.35);
+  height: calc(22px / 1.35);
+}
+.app:not(.app--sketchup-chrome) .rhino-top-toolbar .standard-tools dialog svg {
+  width: 16px;
+  height: 16px;
+}

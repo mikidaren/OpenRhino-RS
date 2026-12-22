@@ -832,9 +832,13 @@ export function computeInteractivePoint(
      onto the construction plane (the old cplane bug). */
   let snap = ctx.findOsnapHit(clientX, clientY, preset);
 
-  /* Planar: lock the normal coordinate to the previous point. */
+  /* Planar: lock the normal coordinate to the previous point.
+     Box base corners must stay coplanar with corner 1 even when Planar is off,
+     because exact v2 rejects non-coplanar base corners after previewing them. */
   const cellHeight = session.stepIndex===5 ? session.unitCell : undefined;
-  const planarPrev = !cellHeight && a.planar && session.pickedPoints.length > 0
+  const boxBaseCorner = session.commandName === "Box" && session.pickedPoints.length === 1 &&
+    session.pickConstraint.kind === "cplane";
+  const planarPrev = !cellHeight && (a.planar || boxBaseCorner) && session.pickedPoints.length > 0
     ? session.pickedPoints[session.pickedPoints.length - 1]
     : null;
   let frame: CPlaneState | undefined;
@@ -957,7 +961,7 @@ export function computeInteractivePoint(
     return { point: [end.x, end.y, end.z], snap: null };
   }
   const fixedReference = ctx.referenceFixedCoordinate;
-  const zPlane = fixedReference ?? (a.planar && last ? last[2] : 0);
+  const zPlane = fixedReference ?? ((a.planar || boxBaseCorner) && last ? last[2] : 0);
   /* Pane-aware construction plane when no object snap hits:
      front -> XZ (y = last?.y ?? 0), right -> YZ (x = last?.x ?? 0),
      top & perspective -> XY (z = zPlane). Ortho/Grid act on the plane's

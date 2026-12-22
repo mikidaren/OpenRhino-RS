@@ -54,3 +54,26 @@
 }
 .skip-to-standard:focus { transform: none; }
 @media (max-width: 640px) { .skip-to-standard { display: none; } }
+
+/* Match Rhino 9 135% zoom normalization used by CPlanes / Surface Tools. */
+.app:not(.app--sketchup-chrome) .standard-tools {
+  gap: calc(6px / 1.35);
+}
+.app:not(.app--sketchup-chrome) .standard-tools > div {
+  padding-right: calc(6px / 1.35);
+}
+.app:not(.app--sketchup-chrome) .standard-tools > div > span {
+  font-size: var(--ui-fs-meta, calc(11px / 1.35));
+  margin-inline: calc(3px / 1.35) calc(5px / 1.35);
+}
+.app:not(.app--sketchup-chrome) .standard-tools > div button,
+.app:not(.app--sketchup-chrome) .standard-tools > button {
+  height: var(--rhino9-slot, calc(32px / 1.35));
+  font-size: var(--ui-fs-body, calc(12px / 1.35));
+  gap: calc(4px / 1.35);
+  padding-inline: calc(6px / 1.35);
+}
+.app:not(.app--sketchup-chrome) .standard-tools dialog button {
+  height: 31px;
+  font-size: 12px;
+}
