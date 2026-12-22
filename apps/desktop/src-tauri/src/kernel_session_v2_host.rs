@@ -1,20 +1,82 @@
 //! Native transport for the shared Rust v2 document registry.
 
 use std::sync::Mutex;
-use tomo_kernel_wasm::session_v2::{run_session_command_v2, KernelDocumentRegistryV2};
+use tomo_kernel_wasm::session_v2::{
+    native_project::{
+        exact_store::{NativeExactProjectBinding, NativeExactProjectFile},
+        NativeProjectError,
+    },
+    run_session_command_v2, KernelDocumentRegistryV2,
+};
 
 const SESSION_UNAVAILABLE: &str = "kernelSessionUnavailable";
 
 #[derive(Default)]
-pub(crate) struct NativeKernelSessionV2(Mutex<KernelDocumentRegistryV2>);
+pub struct NativeKernelSessionV2(Mutex<KernelDocumentRegistryV2>);
+
+/// Native-only authority for one admitted path and one live incarnation.
+/// This is not IPC data and cannot be reconstructed from a document ID.
+#[must_use]
+pub struct NativeExactProjectHandleV2 {
+    file: NativeExactProjectFile,
+    binding: NativeExactProjectBinding,
+}
+
+impl NativeExactProjectHandleV2 {
+    pub fn document_id(&self) -> &str {
+        self.binding.document_id()
+    }
+}
 
 impl NativeKernelSessionV2 {
+    /// Called by a trusted native owner after explicit approval to adopt the
+    /// active document's saved file. Use the host from Tauri managed state, not
+    /// a second registry. The caller must keep the returned handle for Save.
+    pub fn adopt_saved_native_exact(
+        &self,
+        file: NativeExactProjectFile,
+        project_id: &str,
+        document_id: &str,
+        expected_revision: u64,
+    ) -> Result<NativeExactProjectHandleV2, NativeProjectError> {
+        let registry = self
+            .0
+            .lock()
+            .map_err(|_| NativeProjectError::DocumentUnavailable)?;
+        let binding = file.adopt_live_v2(&registry, project_id, document_id, expected_revision)?;
+        Ok(NativeExactProjectHandleV2 { file, binding })
+    }
+
+    /// Save the same ordinary document used by dispatch. No caller-supplied
+    /// checkpoint or receipt is accepted; the archive retains its native ledger.
+    pub fn save_owned_native_exact(
+        &self,
+        project: &mut NativeExactProjectHandleV2,
+        expected_revision: u64,
+        metadata_json: &str,
+    ) -> Result<(), NativeProjectError> {
+        let mut registry = self
+            .0
+            .lock()
+            .map_err(|_| NativeProjectError::DocumentUnavailable)?;
+        project.file.save_ordinary(
+            &mut registry,
+            &mut project.binding,
+            expected_revision,
+            metadata_json,
+        )
+    }
+
     pub(crate) fn dispatch(&self, request: &str) -> Result<String, String> {
         // A poisoned registry may have an unknown committed revision. Do not reset it.
         let mut registry = self.0.lock().map_err(|_| SESSION_UNAVAILABLE.to_owned())?;
         Ok(run_session_command_v2(&mut registry, request))
     }
 }
+
+#[cfg(test)]
+#[path = "kernel_session_v2_live_project_tests.rs"]
+mod live_project_tests;
 
 #[cfg(test)]
 mod tests {
