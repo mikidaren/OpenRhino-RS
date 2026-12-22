@@ -73,6 +73,10 @@ fn bounded_entries<'de, D: serde::Deserializer<'de>>(d: D) -> Result<Vec<Entry>,
 }
 pub(crate) struct JournaledSessionV2 {
     session: KernelSessionV2,
+    #[cfg(not(target_arch = "wasm32"))]
+    pub(crate) native_incarnation: std::sync::Arc<()>,
+    #[cfg(not(target_arch = "wasm32"))]
+    pub(crate) managed: bool,
     read_deltas: ReadDeltaJournal,
 }
 
@@ -82,7 +86,14 @@ impl JournaledSessionV2 {
     }
 
     fn from_session(session: KernelSessionV2) -> Self {
-        Self { session, read_deltas: ReadDeltaJournal::default() }
+        Self {
+            session,
+            #[cfg(not(target_arch = "wasm32"))]
+            native_incarnation: std::sync::Arc::new(()),
+            #[cfg(not(target_arch = "wasm32"))]
+            managed: false,
+            read_deltas: ReadDeltaJournal::default(),
+        }
     }
 
     pub(crate) fn session(&self) -> &KernelSessionV2 { &self.session }
@@ -98,6 +109,21 @@ impl JournaledSessionV2 {
         let reply = self.session.execute_at(expected, command)?;
         self.read_deltas.record(&reply, had_graph != self.session.document_graph().is_some());
         Ok(reply)
+    }
+
+    #[cfg(not(target_arch = "wasm32"))]
+    pub(crate) fn commit_preview_with_checkpoint_at<E>(
+        &mut self,
+        expected: u64,
+        lease: &tomo_nurbs::brep::v2::command::PreviewLeaseV2,
+        persist: impl FnOnce(&str, &KernelReplyV2) -> Result<(), E>,
+    ) -> Result<Result<KernelReplyV2, E>, KernelSessionErrorV2> {
+        let had_graph = self.session.document_graph().is_some();
+        let result = self.session.commit_preview_with_checkpoint_at(expected, lease, persist)?;
+        if let Ok(reply) = &result {
+            self.read_deltas.record(reply, had_graph != self.session.document_graph().is_some());
+        }
+        Ok(result)
     }
 
     pub(crate) fn bake_blueprint_exact(&mut self, expected: u64, raw: &str) -> Result<KernelReplyV2, String> {
