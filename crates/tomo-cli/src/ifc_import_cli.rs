@@ -8,6 +8,7 @@ use crate::{
 };
 use serde_json::{json, Value};
 use std::{collections::BTreeSet, path::Path};
+use tomo_cad::ifc4::{ifc_guid, read_ifc4, read_ifc_native_source, Ifc4Import, IfcSourceSchema};
 use tomo_nurbs::brep::v2::{command::EntityIdV2, session::KernelSessionV2};
 
 const BUNDLE_SCHEMA: &str = "tomo.ifc-import/1";
@@ -21,12 +22,32 @@ const MAX_BUNDLE_BYTES: usize = 96 * 1024 * 1024;
 const MAX_BODIES: usize = 64;
 const MAX_MCP_SPF_BYTES: usize = 48 * 1024;
 
-pub(crate) fn build_bundle(text: &str) -> CliResult<Value> {
-    use tomo_cad::ifc4::{ifc_guid, read_ifc4};
+fn check_input_len(text: &str) -> CliResult<()> {
     if text.is_empty() || text.len() > MAX_SPF_BYTES {
         return Err("IFC SPF input exceeds byte budget or is empty".into());
     }
-    let mut imported = read_ifc4(text).map_err(|e| e.to_string())?;
+    Ok(())
+}
+
+// Existing transcode and inline MCP contracts are still IFC4-only.
+pub(crate) fn build_bundle(text: &str) -> CliResult<Value> {
+    check_input_len(text)?;
+    let imported = read_ifc4(text).map_err(|e| e.to_string())?;
+    bundle_from_import(text, IfcSourceSchema::Ifc4, imported)
+}
+
+fn build_file_bundle(text: &str) -> CliResult<Value> {
+    check_input_len(text)?;
+    let (schema, imported) = read_ifc_native_source(text).map_err(|e| e.to_string())?;
+    bundle_from_import(text, schema, imported)
+}
+
+fn bundle_from_import(
+    text: &str,
+    schema: IfcSourceSchema,
+    mut imported: Ifc4Import,
+) -> CliResult<Value> {
+    let namespace = schema.identity_namespace();
     if imported.bodies.is_empty() || imported.bodies.len() > MAX_BODIES {
         return Err("IFC import exceeds body budget or contains no bodies".into());
     }
@@ -43,7 +64,7 @@ pub(crate) fn build_bundle(text: &str) -> CliResult<Value> {
     for occurrence in &imported.model.occurrences {
         let id = &occurrence.body_id.0;
         let guid = ifc_guid(&occurrence.uuid).map_err(|e| e.to_string())?;
-        if *id != format!("ifc4:{guid}")
+        if *id != format!("{namespace}:{guid}")
             || !ids.contains(id)
             || !mapped.insert(id.clone())
             || !guids.insert(guid.clone())
@@ -68,8 +89,8 @@ pub(crate) fn build_bundle(text: &str) -> CliResult<Value> {
         let opening_guid = ifc_guid(&opening.opening_uuid).map_err(|e| e.to_string())?;
         let host_guid = ifc_guid(&opening.host_uuid).map_err(|e| e.to_string())?;
         let relation_guid = ifc_guid(&opening.relation_uuid).map_err(|e| e.to_string())?;
-        if opening.host_body_id.0 != format!("ifc4:{host_guid}")
-            || opening.opening_body_id.0 != format!("ifc4:{opening_guid}")
+        if opening.host_body_id.0 != format!("{namespace}:{host_guid}")
+            || opening.opening_body_id.0 != format!("{namespace}:{opening_guid}")
             || opening.gross_body.id != opening.host_body_id
             || opening.opening_body.id != opening.opening_body_id
             || !ids.contains(&opening.host_body_id.0)
@@ -155,7 +176,7 @@ pub(crate) fn build_bundle(text: &str) -> CliResult<Value> {
     imported
         .openings
         .sort_by(|a, b| a.opening_uuid.cmp(&b.opening_uuid));
-    let bundle = json!({"schema":BUNDLE_SCHEMA,"source_format":"IFC4","source_spf":text,
+    let bundle = json!({"schema":BUNDLE_SCHEMA,"source_format":schema.name(),"source_spf":text,
         "checkpoint":checkpoint, "revision":cold.revision(),"body_count":ids.len(),
         "model":imported.model,"openings":imported.openings,"quantities":imported.quantities,"source_products":products,
         "binding":"cold_reparse_complete_source_and_checkpoint",
@@ -177,7 +198,7 @@ fn reconcile(bundle: &Value) -> CliResult<()> {
     let text = bundle["source_spf"]
         .as_str()
         .ok_or("IFC bundle needs source SPF text")?;
-    let canonical = build_bundle(text)?;
+    let canonical = build_file_bundle(text)?;
     if &canonical != bundle {
         return Err("IFC bundle source, metadata and native checkpoint do not reconcile".into());
     }
@@ -301,6 +322,11 @@ pub(crate) fn reexport(bundle: &Value) -> CliResult<(String, &'static str)> {
         Ifc4OccurrenceProfile, Ifc4Opening, Ifc4ProfileBinding,
     };
     reconcile(bundle)?;
+    if bundle["source_format"] != "IFC4" {
+        return Err(
+            "IFC2X3 re-export is not certified; the original SPF is retained in the bundle".into(),
+        );
+    }
     let original = read_ifc4(bundle["source_spf"].as_str().ok_or("missing IFC source")?)
         .map_err(|e| e.to_string())?;
     let mut bodies = original.bodies.iter().collect::<Vec<_>>();
@@ -495,14 +521,17 @@ pub(crate) fn run(args: &[String]) -> CliResult<Value> {
                 return Err("native IFC import requires an .ifc input".into());
             }
             let text = read_limited_utf8(input, MAX_SPF_BYTES)?;
-            let bundle = build_bundle(&text)?;
+            let bundle = build_file_bundle(&text)?;
             let bytes = serde_json::to_vec(&bundle).map_err(|e| e.to_string())?;
             publish_new(output, &bytes)?;
-            Ok(
-                json!({"ok":true,"command":"ifc import","schema":BUNDLE_SCHEMA,"out":output,
+            let mut receipt = json!({"ok":true,"command":"ifc import","schema":BUNDLE_SCHEMA,"out":output,
                 "body_count":bundle["body_count"],"revision":bundle["revision"],"source_products":bundle["source_products"],"bytes":bytes.len(),
-                "semantic_metadata_retained":true,"native_checkpoint_embedded":true}),
-            )
+                "semantic_metadata_retained":true,"native_checkpoint_embedded":true});
+            if bundle["source_format"] == "IFC2X3" {
+                receipt["source_format"] = bundle["source_format"].clone();
+                receipt["owner_history_retained_in_source_spf"] = json!(true);
+            }
+            Ok(receipt)
         }
         "checkpoint" => {
             if crate::scene::extension(input) != "json" {
