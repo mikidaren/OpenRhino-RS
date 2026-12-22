@@ -3,6 +3,7 @@ import * as THREE from "three";
 import type { Viewport3DProps } from "../components/Viewport3D";
 import type { CameraPreset, ViewportLayout } from "../types/blueprint";
 import type { RetainedDxfAssets } from "../cad/retainedDxfArchive";
+import { selectedExactZoomBounds } from "./selectedExactZoomBounds";
 import { committedWorldFitBounds } from "./committedWorldFitBounds";
 import type { KernelViewportV2Binding } from "./kernelReadDisplay";
 import type { PaneState } from "./cameraController";
@@ -204,9 +205,13 @@ export function createViewportCameraRig(
 
   /** View shortcuts operate on live panes without issuing a model command.
    * All extents frames every standard pane without forcing layout changes. */
-  function fitViewportExtents(all:boolean):boolean {
-    const current=activePaneRef.current, box=computeModelBox(true), {w,h}=containerSize();
-    if(!box||w<=0||h<=0)return true;
+  function fitViewportExtents(all:boolean, selection?:{exact?:THREE.Box3}):boolean {
+    const current=activePaneRef.current, {w,h}=containerSize();
+    const ordinary = selection ? computeSelectedBox() : null;
+    const box = selection
+      ? (ordinary && selection.exact ? ordinary.union(selection.exact) : ordinary ?? selection.exact)
+      : computeModelBox(true);
+    if(!box||w<=0||h<=0)return false;
     const targets=all?new Set([...FOUR_PRESETS,current]):new Set([current]);
     for(const key of targets){
       const pane=panesRef.current.get(key);
@@ -216,6 +221,12 @@ export function createViewportCameraRig(
       done();
     }
     return true;
+  }
+
+  function fitViewportZoom(all:boolean, selected:boolean|undefined, ui:Parameters<typeof selectedExactZoomBounds>[2]) {
+    if(!selected)return fitViewportExtents(all);
+    const exact=selectedExactZoomBounds(exactBinding.current?.view,kernelDisplayRef.current,ui);
+    return fitViewportExtents(all,{exact});
   }
 
   function fitSelectedPanes() {
@@ -233,7 +244,7 @@ export function createViewportCameraRig(
 
   return { history, recordViewChange, containerSize, paneRectForPreset, paneAtClient, ndcForClient, syncCameraSizes, updateControlsEnabled,
     applyEffectivePixelRatio, setActivePanePreset, computeModelBox, computeSelectedBox, fitPaneToBox, fitPanes, fitAllPanes,
-    fitSelectedPanes,fitViewportExtents, fitReadyCad, syncCadRenderOwner, pendingCadFit, framedImportBounds, cadFitsDone,
+    fitSelectedPanes,fitViewportExtents,fitViewportZoom, fitReadyCad, syncCadRenderOwner, pendingCadFit, framedImportBounds, cadFitsDone,
     resetCadFit() { lastCadAssets = undefined; pendingCadFit.current = undefined; lastDpr = 0; } };
 }
 

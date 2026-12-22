@@ -371,7 +371,9 @@ export default function CommandBar({
     // overrides the typed command; exact aliases still run canonically.
     const picked = showSuggestions && safeHighlight >= 0 ? suggestions[safeHighlight] : undefined;
     const exact = showSuggestions ? findCommandSpec(text, customAliases, catalog) : null;
-    run(picked?.name ?? exact?.name ?? text);
+    // A typed Zoom alias carries camera scope; autocomplete must not turn ZSA into ZS.
+    const zoom = exact?.name === "ZoomExtents" || exact?.name === "ZoomSelected";
+    run(picked?.name ?? (zoom ? text : exact?.name ?? text));
   };
 
   const pencilEscapeHeld=useRef(false);

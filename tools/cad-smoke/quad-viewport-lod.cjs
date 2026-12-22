@@ -117,7 +117,7 @@ async function run() {
     });
     await logs.last().filter({hasText:/Opened project.*quad-smoke\.tomo3d\.json/i}).waitFor();
     await command("4View",/4View.*split/i);
-    await command("ZoomExtents",/ZoomExtents: fitting/i);
+    await command("ZEA",/ZoomExtents: fitting all objects in all viewports/i);
     const boxRect=await canvas.boundingBox();
     const sample=(action="scan") => canvas.evaluate(scanFrame,action);
     const move=async(x,y)=>page.mouse.move(boxRect.x+x*boxRect.width,boxRect.y+y*boxRect.height);
