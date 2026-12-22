@@ -16,6 +16,7 @@ export interface KineticTimelineProps {
   open: boolean;
   onToggleOpen: () => void;
   language: AppLanguage;
+  hideCollapsedBar?: boolean;
 }
 
 const CYCLE_SECONDS = 4; // one full 0 → 1 sweep at 1× speed
@@ -93,7 +94,7 @@ function formatValue(value: number): string {
   return String(Math.round(value));
 }
 
-export function KineticTimeline({ graph, onUpdateSlider, open, onToggleOpen, language }: KineticTimelineProps) {
+export function KineticTimeline({ graph, onUpdateSlider, open, onToggleOpen, language, hideCollapsedBar = false }: KineticTimelineProps) {
   const zh = language === "zh-CN";
   const L = {
     kinetic: zh ? "动态建筑" : "Kinetic",
@@ -348,6 +349,7 @@ export function KineticTimeline({ graph, onUpdateSlider, open, onToggleOpen, lan
   };
 
   if (!open) {
+    if (hideCollapsedBar) return null;
     return (
       <div className="kinetic-timeline kinetic-timeline--collapsed">
         <button

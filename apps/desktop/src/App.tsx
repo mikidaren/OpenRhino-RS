@@ -227,7 +227,7 @@ const LayoutSheetView = lazy(() => import("./components/LayoutSheetView"));
    layout-sheet initializer value is inlined below (same values as
    defaultLayoutSheet) so App never statically imports drafting. */
 import type { DraftingAnnotation,LayoutSheet } from "./viewport/drafting";
-import { ExactArchInspector,ExactViewport3D } from "./app/ExactWorkbenchReadersV2";
+import { ExactArchInspector, ExactRhinoStatusBar, ExactViewport3D } from "./app/ExactWorkbenchReadersV2";
 import { retainedExportNotice } from "./cad/retainedExportNotice";
 import type { ImportBounds } from "./cad/importArrival";
 import { mixedGroupPick } from "./rhino/mixedGroupPick";
@@ -5323,7 +5323,9 @@ export default function App() {
   });
 
   const modelingStatus = (
-    <RhinoStatusBar
+    <ExactRhinoStatusBar
+        selectionSource={exactPicks}
+        readView={readV2}
         language={lang}
         cursorPos={cursorPos}
         units={rhinoOptions.units}
@@ -5394,7 +5396,8 @@ export default function App() {
   const openPanel = (tab: DockTab) => () => { if (sunStudyOpen) applySunStudyCommand("SunOff"); setDockTab(tab); setRightDockOpen(true); };
   const rightPanels: RhinoRightPanelPorts = {Properties:openPanel("properties"), Layers:openPanel("layers"),
     Help:openPanel("shortcuts"), LayerStateManager:openPanel("layerStates"), Materials:openPanel("materials"),
-    Sun:() => { if (!sunStudyOpen) runCommand("Sun"); }, BlueprintParameters:() => chooseLayout("split")};
+    Sun:() => { if (!sunStudyOpen) runCommand("Sun"); }, BlueprintParameters:() => chooseLayout("split"),
+    KineticTimeline:() => setKineticOpen(v => !v)};
   const closeRailPanel = () => activeDockPanel === "Sun" ? applySunStudyCommand("SunOff") : setRightDockOpen(false);
   const dockTitle = RHINO_RIGHT_PANELS.find(([id]) => id === dockPanelId)?.[lang === "zh-CN" ? 1 : 2];
   return (
@@ -6123,7 +6126,10 @@ export default function App() {
           </nav>
         ))}
         {rhinoChrome && <RhinoRightPanelRail language={lang} enabledPanels={rightPanels} activePanel={activeDockPanel}
-          onClosePanel={closeRailPanel} onPlannedPanel={message => log("info",message)} />}
+          extraActivePanels={kineticOpen ? ["KineticTimeline"] : undefined}
+          onClosePanel={closeRailPanel}
+          onDisablePanel={id => { if (id === "KineticTimeline") setKineticOpen(false); }}
+          onPlannedPanel={message => log("info",message)} />}
       </main>
 
       <Suspense fallback={null}>
@@ -6133,6 +6139,7 @@ export default function App() {
         open={kineticOpen}
         onToggleOpen={() => setKineticOpen((v) => !v)}
         language={lang}
+        hideCollapsedBar={rhinoChrome}
       />
       </Suspense>
 

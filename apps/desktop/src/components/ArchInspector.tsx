@@ -93,6 +93,7 @@ export interface ArchInspectorProps {
     intent: "body" | "subObject";
     pick: InspectorPickV2;
   } | null;
+  exactV2MultiSelection?: ExactV2MultiSelection | null;
   /** Active Group/Block edit context (optional; shows the edit banner). */
   groupEditCtx?:
     | { kind: "group"; name: string; memberIds: string[] }
@@ -390,13 +391,19 @@ function DefinitionPreset({zh,apply}:{zh:boolean;apply:(id:ArchObjectProps["mate
   </span>;
 }
 
+export interface ExactV2MultiSelection {
+  bodyIds: readonly string[];
+  curveIds: readonly string[];
+  pointIds: readonly string[];
+}
+
 export default function ArchInspector(props: ArchInspectorProps) {
   const {
     selectedMeshes, allMeshes, subObject, archPropsMap, levels, layers, units,
     onUpdateArchProps, onUpdateMeshPbr, onRenameMesh, onResizeMesh, onAssignLayer,
     onSubObjectPushPull, onSubObjectInset, onSubObjectDelete,
     onClearSubObject, onRunCommand, language,
-    selectedGroup, selectedBlock, exactV2Selection, groupEditCtx, onEnterGroupEdit, onExitGroupEdit,
+    selectedGroup, selectedBlock, exactV2Selection, exactV2MultiSelection, groupEditCtx, onEnterGroupEdit, onExitGroupEdit,
   } = props;
   const lang: AppLanguage = language === "zh-CN" ? "zh-CN" : "en";
   const tr = (key: string, fallback?: string): string => t(lang, key, fallback);
@@ -405,6 +412,10 @@ export default function ArchInspector(props: ArchInspectorProps) {
   const exact = exactV2Selection;
   const exactKind = !exact?.pick.bodyId.trim() ? null
     : exact.intent === "body" ? "body" : exact.pick.id.trim() ? exact.pick.kind : null;
+  const exactMultiIds = exactV2MultiSelection
+    ? [...exactV2MultiSelection.bodyIds, ...exactV2MultiSelection.curveIds, ...exactV2MultiSelection.pointIds]
+    : [];
+  const exactMultiCount = exactMultiIds.length;
   /** Inline bilingual label for strings that have no i18n key yet. */
   const L = (en: string, zh: string): string => (lang === "zh-CN" ? zh : en);
 
@@ -844,7 +855,32 @@ export default function ArchInspector(props: ArchInspectorProps) {
           </div>
         </section>
       )}
-      {!exactKind && subObject && (
+      {!exactKind && exactMultiCount > 0 && exactV2MultiSelection && (
+        <section style={{ ...S.section, borderColor: "var(--gold)" }} aria-label={tr("arch.exactSelection")} data-testid="exact-v2-multi-selection-card">
+          <div style={S.sectionBody}>
+            <div style={{ display: "flex", alignItems: "center", gap: 6, color: "var(--gold)" }}>
+              <Crosshair size={15} aria-hidden="true" />
+              <strong>{tr("arch.exactV2")} · {L(`${exactMultiCount} objects selected`, `已选 ${exactMultiCount} 个精确对象`)}</strong>
+            </div>
+            {exactV2MultiSelection.bodyIds.length > 0 && (
+              <div style={S.statRow}><span>{L("Bodies", "实体")}</span><span>{exactV2MultiSelection.bodyIds.length}</span></div>
+            )}
+            {exactV2MultiSelection.curveIds.length > 0 && (
+              <div style={S.statRow}><span>{L("Curves", "曲线")}</span><span>{exactV2MultiSelection.curveIds.length}</span></div>
+            )}
+            {exactV2MultiSelection.pointIds.length > 0 && (
+              <div style={S.statRow}><span>{L("Points", "点")}</span><span>{exactV2MultiSelection.pointIds.length}</span></div>
+            )}
+            <div style={{ display: "flex", flexWrap: "wrap", gap: 4, marginTop: 4 }}>
+              {exactMultiIds.slice(0, 8).map(id => <code key={id} style={{ fontSize: "11px" }}>{id}</code>)}
+              {exactMultiIds.length > 8 && (
+                <span style={{ ...S.hint, margin: 0 }}>+{exactMultiIds.length - 8}</span>
+              )}
+            </div>
+          </div>
+        </section>
+      )}
+      {!exactKind && exactMultiCount === 0 && subObject && (
         <section style={S.subCard} aria-label={tr("arch.subObject", "Sub-object selection")}>
           <div style={{ display: "flex", alignItems: "center", gap: "6px", marginBottom: "8px" }}>
             <Crosshair size={15} style={{ color: "#ffb020" }} />
@@ -1040,7 +1076,7 @@ export default function ArchInspector(props: ArchInspectorProps) {
         </section>
       )}
 
-      {!hasSelection && !subObject && !exactKind && (
+      {!hasSelection && !subObject && !exactKind && exactMultiCount === 0 && (
         <section style={S.section}>
           <div style={{ ...S.sectionBody, textAlign: "center", padding: "18px 14px" }}>
             <Box size={22} style={{ color: "#5f7089" }} />

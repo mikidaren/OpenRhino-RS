@@ -337,6 +337,16 @@ const PANEL_ART: Record<RhinoRightPanelId, ReactNode> = {
       <circle cx="10.5" cy="13.2" r="1.2" fill="#ffd166" />
     </>
   ),
+  KineticTimeline: (
+    <>
+      <rect x="2.6" y="4.2" width="18.8" height="15.6" rx="3" fill="#252c38" stroke="#6c7f99" strokeWidth="1" />
+      <line x1="5.2" y1="15.2" x2="18.8" y2="15.2" stroke="#5c728d" strokeWidth="1.6" strokeLinecap="round" />
+      <line x1="5.2" y1="15.2" x2="12.8" y2="15.2" stroke="#2cc7c7" strokeWidth="1.8" strokeLinecap="round" />
+      <polygon points="8.6,13.1 10.6,15.2 8.6,17.3 6.6,15.2" fill="#ffd43b" />
+      <polygon points="15.8,13.1 17.8,15.2 15.8,17.3 13.8,15.2" fill="#ff6b6b" />
+      <polygon points="9.6,6.8 16.2,9.8 9.6,12.8" fill="#ff6b6b" stroke="#ffd8d8" strokeWidth="0.7" strokeLinejoin="round" />
+    </>
+  ),
 };
 
 export const RHINO_PANEL_ICON_IDS = Object.keys(PANEL_ART) as RhinoRightPanelId[];

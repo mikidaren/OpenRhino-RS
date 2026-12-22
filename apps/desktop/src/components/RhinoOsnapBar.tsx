@@ -180,7 +180,7 @@ export function RhinoOsnapBar({ aids, filters, onToggleFilter, onToggleProject, 
           else if (activeMode !== "floating") move({ mode: "floating", x: window.innerWidth / 3, y: window.innerHeight / 3, folded: false });
           else move({ mode: "bottom" });
         }}>
-        ⋮⋮
+        {activeMode === "left" ? `⋮⋮ ${zh ? "锁点" : "OSnap"}` : "⋮⋮"}
       </button>}
       {activeMode === "floating" && (
         <button type="button" className="rhino-osnap-bar__fold" aria-expanded={!folded}
@@ -194,7 +194,7 @@ export function RhinoOsnapBar({ aids, filters, onToggleFilter, onToggleProject, 
           <label key={choice.key} className="rhino-osnap-bar__check" title={zh ? choice.local : choice.en}>
             <input type="checkbox" aria-label={zh ? choice.local : choice.en}
               data-osnap-mode={choice.key} checked={choice.checked} onChange={choice.change} disabled={!choice.change} />
-            <span>{zh ? (activeMode === "left" ? choice.compact : choice.local) : choice.en}</span>
+            <span>{zh ? choice.local : choice.en}</span>
           </label>
         ))}
       </div>

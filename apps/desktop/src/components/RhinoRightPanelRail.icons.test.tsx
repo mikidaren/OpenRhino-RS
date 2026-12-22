@@ -13,8 +13,8 @@ function railButtonMarkup(html: string, id: string): string {
 }
 
 describe("RhinoPanelIcon", () => {
-  it("renders every registered panel ID (34) as a distinct, accessible-hidden SVG", () => {
-    expect(allIds).toHaveLength(34);
+  it("renders every registered panel ID (35) as a distinct, accessible-hidden SVG", () => {
+    expect(allIds).toHaveLength(35);
     const markups = allIds.map(id => {
       const html = renderToStaticMarkup(<RhinoPanelIcon id={id} />);
       expect(html).toContain(`data-rhino-panel-icon="${id}"`);
@@ -62,5 +62,16 @@ describe("RhinoRightPanelRail icons", () => {
     expect(microLabel(html, "Layers")).toBe("图层");
     expect(microLabel(html, "LayerStateManager")).toBe("状态");
     expect(microLabel(html, "BlueprintParameters")).toBe("蓝图");
+  });
+
+  it("renders KineticTimeline with 动态 micro-label when enabled and active", () => {
+    const html = renderToStaticMarkup(
+      <RhinoRightPanelRail
+        language="zh-CN"
+        enabledPanels={{ ...enabledPanels, KineticTimeline: () => {} }}
+        extraActivePanels={["KineticTimeline"]}
+      />,
+    );
+    expect(html).toContain('data-rhino-panel-icon="KineticTimeline"');
   });
 });

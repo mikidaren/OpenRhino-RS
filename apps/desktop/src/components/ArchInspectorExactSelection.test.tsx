@@ -47,4 +47,16 @@ describe("ArchInspector exact selection", () => {
     expect(html).not.toContain("exact-v2-selection-card");
     expect(html).toContain("Ctrl+Shift select");
   });
+  it("renders multi-selection exact v2 card with counts and IDs instead of No object selected", () => {
+    const html = render({
+      exactV2Selection: null,
+      exactV2MultiSelection: { bodyIds: ["body_a", "body_b"], curveIds: ["curve_1"], pointIds: [] },
+    });
+    expect(html).toContain("exact-v2-multi-selection-card");
+    expect(html).toContain("3 objects selected");
+    expect(html).toContain("body_a");
+    expect(html).toContain("body_b");
+    expect(html).toContain("curve_1");
+    expect(html).not.toContain("No object selected");
+  });
 });

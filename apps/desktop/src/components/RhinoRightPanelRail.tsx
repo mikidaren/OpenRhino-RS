@@ -19,6 +19,7 @@ const MICRO_ZH: Partial<Record<RhinoRightPanelId, string>> = {
   BlueprintParameters: "蓝图",
   QuantityTakeoff: "算量",
   PluginExtensions: "插件",
+  KineticTimeline: "动态",
 };
 
 function readPreferences(): State {
@@ -43,11 +44,13 @@ export interface RhinoRightPanelRailProps {
   language: AppLanguage;
   enabledPanels: RhinoRightPanelPorts;
   activePanel?: RhinoRightPanelId;
+  extraActivePanels?: readonly RhinoRightPanelId[];
   onClosePanel?: () => void;
+  onDisablePanel?: (id: RhinoRightPanelId) => void;
   onPlannedPanel?: (message: string) => void;
 }
 
-export function RhinoRightPanelRail({ language, enabledPanels, activePanel, onClosePanel, onPlannedPanel }: RhinoRightPanelRailProps) {
+export function RhinoRightPanelRail({ language, enabledPanels, activePanel, extraActivePanels, onClosePanel, onDisablePanel, onPlannedPanel }: RhinoRightPanelRailProps) {
   const zh = language === "zh-CN";
   const [settings, setSettings] = useState(readPreferences);
   const [customize, setCustomize] = useState(false);
@@ -74,7 +77,11 @@ export function RhinoRightPanelRail({ language, enabledPanels, activePanel, onCl
       onPlannedPanel?.(zh ? `${label}：规划中，当前版本暂未启用。` : `${label}: This planned panel is not yet available.`);
       return;
     }
-    if (activePanel === id && settings.enabled.includes(id)) onClosePanel?.();
+    const wasEnabled = settings.enabled.includes(id);
+    if (wasEnabled) {
+      if (activePanel === id) onClosePanel?.();
+      onDisablePanel?.(id);
+    }
     setSettings(prev => ({ ...prev, enabled: prev.enabled.includes(id) ? prev.enabled.filter(x => x !== id) : [...prev.enabled, id] }));
   }
 
@@ -101,14 +108,15 @@ export function RhinoRightPanelRail({ language, enabledPanels, activePanel, onCl
     <div className="rhino9-panel-rail__icons">
       {railOrder.map(id => {
         const open = enabledPanels[id];
-        if (!open || !settings.enabled.includes(id)) return null;
+        const isActive = activePanel === id || Boolean(extraActivePanels?.includes(id));
+        if (!open || (!settings.enabled.includes(id) && !isActive)) return null;
         const entry = entries.find(item => item[0] === id)!;
         const label = entry[zh ? 1 : 2];
         const micro = zh ? (MICRO_ZH[id] ?? label.slice(0, 2)) : label.slice(0, 2);
-        return <button type="button" key={id} data-panel={id} className={activePanel === id ? "is-active" : ""}
+        return <button type="button" key={id} data-panel={id} className={isActive ? "is-active" : ""}
           aria-label={id === "Properties" ? (zh ? "打开属性" : "Open Properties") :
             id === "Layers" ? (zh ? "打开图层" : "Open Layers") : label} title={label}
-          aria-pressed={activePanel === id} onClick={() => {
+          aria-pressed={isActive} onClick={() => {
             if (activePanel === id && onClosePanel) onClosePanel(); else open();
             setCustomize(false);
           }}>
