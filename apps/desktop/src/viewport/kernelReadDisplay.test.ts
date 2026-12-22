@@ -693,3 +693,26 @@ it("refits native layer styles and clipping without replacing any unchanged root
     .toEqual({claimed:true});
   h.render.dispose();
 });
+
+it("allows committed preview-masked bodies to be subtracted by a Rhino window without exposing a body pick",()=>{
+  const {render,binding,sync}=v2Setup();
+  sync();
+  const camera=new THREE.OrthographicCamera(4,8,3,-1,.1,20);
+  camera.position.z=8;camera.updateProjectionMatrix();camera.updateMatrixWorld();
+  const area={startX:90,startY:90,curX:310,curY:310};
+  const test=(subtract=false,allowBody=allow)=>
+    render.computeExactMarqueeSelection(binding,area,camera,pane,allowBody,allow,allow,subtract).bodies;
+  const mask=render.maskV2(binding.view,"real-v2-owner")!;
+  mask.hide();
+  expect(render.isExactVisibleV2(binding.view,"real-v2-owner")).toBe(false);
+  expect(test()).toEqual([]);
+  expect(test(true).map(b=>b.bodyId)).toEqual(["real-v2-owner"]);
+  expect(binding.faceEditSelection(test(true))).toBeUndefined();
+  expect(test(true,()=>false)).toEqual([]);
+  render.group.visible=false;
+  expect(test(true)).toEqual([]);
+  render.group.visible=true;
+  mask.restore();
+  expect(test().map(b=>b.bodyId)).toEqual(["real-v2-owner"]);
+  render.dispose();
+});

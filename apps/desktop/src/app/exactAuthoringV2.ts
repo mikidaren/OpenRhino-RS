@@ -6,19 +6,48 @@ import {matchesSurfacePreparationV2} from "../api/kernelPreparedSurfaceV2";
 import type {ExactSurfaceFeatureV2,PreparedSurfaceV2} from "./exactSurfacePickToolV2";
 import {decodeExactPlanarProfileV2} from "./exactProfileV2";
 import {decodeExactMeasurementV2,prepareExactMeasurementV2} from "./exactMeasurementV2";
+import {hasKernelReadDeltaFieldsV2} from "./kernelReadProjectionV2";
 
 export type ExactTranslatedCopyV2 = Readonly<{sourceId:string;newBodyId:string;displacement:Readonly<{x:number;y:number;z:number}>}>;
 export type ExactAuthoringLeaseV2 = Readonly<{ documentId: string; revision: number }>;
-export type ExactPreviewLeaseV2 = Readonly<ExactAuthoringLeaseV2 & {bodyId:string;owner:string;generation:number}>;
+type PreviewOwnerV2 = Readonly<ExactAuthoringLeaseV2 & {owner:string;generation:number}>;
+export type ExactPreviewLeaseV2 = PreviewOwnerV2 & Readonly<{bodyId:string}>;
+export type ExactPreviewOutputV2 = Readonly<{id:string;kind:"body"|"curve"|"point"}>;
+export type ExactPreviewOutputsLeaseV2 = PreviewOwnerV2 & Readonly<{outputs:readonly ExactPreviewOutputV2[]}>;
+type PreviewTokenV2 = ExactPreviewLeaseV2 | ExactPreviewOutputsLeaseV2;
+type SinglePreviewTargetV2 = {bodyId:string;curveSources?:readonly string[];m2?:NonNullable<ReturnType<typeof m2PreviewPlan>>};
+type MultiPreviewTargetV2 = Pick<ExactPreviewOutputsLeaseV2,"outputs">&{stillCurrent:()=>boolean};
+type PreviewReadV2 = {previewLease:WirePreviewLeaseV2}&({entityId:string}|{entityIds:readonly string[]});
+export const EXACT_PREVIEW_OUTPUT_LIMIT_V2=256; // Match the bounded native preview_entities contract.
+function previewAuthorityMatches(check?:()=>boolean):boolean {
+  try{return check===undefined||check()===true;}catch{return false;}
+}
+type PreviewChangeV2 = {upserted?:unknown;removed?:unknown;document_changed?:unknown;
+  document_upserted?:unknown;document_removed?:unknown};
+
+function exactOutputIdsV2(outputs:readonly ExactPreviewOutputV2[],ids:unknown):boolean {
+  if(!Array.isArray(ids)||ids.length!==outputs.length)return false;
+  const seen=new Set(ids);
+  return seen.size===outputs.length&&outputs.every(({id})=>seen.has(id));
+}
+function onlyOutputUpsertsV2(outputs:readonly ExactPreviewOutputV2[],change?:PreviewChangeV2):boolean {
+  const empty=(value:unknown)=>Array.isArray(value)&&value.length===0;
+  return !!change&&exactOutputIdsV2(outputs,change.upserted)&&empty(change.removed)&&
+    (change.document_changed===undefined||change.document_changed===false)&&
+    (change.document_upserted===undefined||empty(change.document_upserted))&&
+    (change.document_removed===undefined||empty(change.document_removed));
+}
 type WirePreviewLeaseV2 = Readonly<{session:string;owner:string;generation:number;base_revision:number}>;
-type ActivePreviewV2 = {lease:ExactPreviewLeaseV2;wire:WirePreviewLeaseV2;rendered:boolean};
-export type ExactPreviewOutcomeV2<T> = Outcome |
-  {kind:"preview";revision:number;lease:ExactPreviewLeaseV2;projection:T};
+type ActivePreviewV2<T> = {lease:PreviewTokenV2;wire:WirePreviewLeaseV2;rendered:boolean;
+  stillCurrent?:()=>boolean;projection?:T};
+export type ExactPreviewOutcomeV2<T,L extends PreviewTokenV2 = ExactPreviewLeaseV2> = Outcome |
+  {kind:"preview";revision:number;lease:L;projection:T};
 type Phase = "new" | "ready" | "closed" | "pending" | "quarantined";
 const writePayload = {execute:"command",extrude_profile:"profile",loft_sections:"loft",planar_srf:"profile",bake_blueprint_exact:"blueprint",copy_bodies_translated:"transfers"} as const;
 type WriteOperation = keyof typeof writePayload;
 type Operation = "open" | "read" | "prepare_surface_feature" | "measure_angle" | "measure_curve_length" | WriteOperation | "close";
 type WritePayload = Partial<Record<typeof writePayload[WriteOperation],unknown>>;
+type ReadBaseV2 = {baseRevision:number;baseChordTolerance:number};
 type Write = "none" | "unknown" | "committed";
 export type ExactStepSchemaV2 = "ap214" | "ap242";
 type Outcome =
@@ -43,6 +72,10 @@ export interface ExactAuthoringPortsV2<T> {
   chordTolerance: number;
   client: { send(input: string, signal?: AbortSignal): Promise<KernelSessionV2TransportReceipt> };
   project(fullCommittedRead: unknown, current: ExactAuthoringLeaseV2): T | undefined;
+  deltaRead?: {
+    canUseBase(projection:T): boolean;
+    project(reply:unknown,current:ExactAuthoringLeaseV2,base:T): T | undefined;
+  };
   publish(projection: T, current: ExactAuthoringLeaseV2): boolean;
   leaseOwner?: {
     current(): ExactAuthoringLeaseV2 | undefined | null;
@@ -56,12 +89,13 @@ const mutates = (op: Operation): op is WriteOperation => Object.prototype.hasOwn
 const lost = (r: Extract<Reply,{ok:false}>) =>
   r.uncertain || ["documentQuarantined","documentNotOpen","staleRevision","documentAlreadyOpen"].includes(r.code);
 
-export function createExactAuthoringV2<T>({ documentId, chordTolerance, client, project, publish, leaseOwner }: ExactAuthoringPortsV2<T>) {
+export function createExactAuthoringV2<T>({ documentId, chordTolerance, client, project, publish, leaseOwner, deltaRead }: ExactAuthoringPortsV2<T>) {
   let phase: Phase = "new";
   let revision = 0;
   let held = false;
   let operation = 0;
-  let activePreview:ActivePreviewV2|undefined;
+  let activePreview:ActivePreviewV2<T>|undefined;
+  let committed: {revision:number;projection:T} | undefined;
   const begin = () => { phase = "pending"; return ++operation; };
   const lease = (): ExactAuthoringLeaseV2 => Object.freeze({documentId,revision});
   const matches = (expected: ExactAuthoringLeaseV2 | undefined | null) =>
@@ -83,7 +117,7 @@ export function createExactAuthoringV2<T>({ documentId, chordTolerance, client, 
     return {kind:"quarantined",write,revision};
   }
   async function request(
-    op: Operation, signal?: AbortSignal, payload?: WritePayload | {entityId:string;previewLease:WirePreviewLeaseV2} | {entityIds:readonly string[];previewLease:WirePreviewLeaseV2} | {feature:ExactSurfaceFeatureV2},
+    op: Operation, signal?: AbortSignal, payload?: WritePayload | PreviewReadV2 | {feature:ExactSurfaceFeatureV2} | ReadBaseV2,
     preparedInput?:string,
   ): Promise<Reply> {
     let input: string;
@@ -117,12 +151,23 @@ export function createExactAuthoringV2<T>({ documentId, chordTolerance, client, 
       return {ok:true,revision:rev,data};
     } catch { return invalid; }
   }
+  async function readCommitted(signal?:AbortSignal) {
+    const base=committed&&deltaRead?.canUseBase(committed.projection)?committed:undefined;
+    const r=await request("read",signal,base?{baseRevision:base.revision,baseChordTolerance:chordTolerance}:undefined);
+    return {r,base};
+  }
+  function projectCommitted(data:unknown,current:ExactAuthoringLeaseV2,base:typeof committed) {
+    return hasKernelReadDeltaFieldsV2(data)
+      ? base&&deltaRead?.project(data,current,base.projection)
+      : project(data,current);
+  }
   async function readAndPublish(write:Write,signal?:AbortSignal):Promise<Outcome> {
-    const r=await request("read",signal);
+    const {r,base}=await readCommitted(signal);
     if(!r.ok)return quarantine(write);
     try {
-      const current=lease(), projection=project(r.data,current);
+      const current=lease(), projection=projectCommitted(r.data,current,base);
       if(projection===undefined||!publish(projection,current))return quarantine(write);
+      committed={revision,projection};
     }catch{return quarantine(write);}
     settle("ready");
     return {kind:"published",revision};
@@ -148,14 +193,14 @@ export function createExactAuthoringV2<T>({ documentId, chordTolerance, client, 
     if (error) return rejected(error);
     if (signal?.aborted) return rejected("cancelled");
     begin();
-    const r = await request("read",signal);
+    const {r,base} = await readCommitted(signal);
     if (!r.ok) {
       if (lost(r)) return quarantine("none");
       settle("ready");
       return rejected(r.code);
     }
     try {
-      if (project(r.data,lease()) === undefined || !bindingMatches()) return quarantine("none");
+      if (projectCommitted(r.data,lease(),base) === undefined || !bindingMatches()) return quarantine("none");
     } catch { return quarantine("none"); }
     // This Store already owns the committed revision; it admits only advances.
     settle("ready");
@@ -267,6 +312,7 @@ export function createExactAuthoringV2<T>({ documentId, chordTolerance, client, 
       return quarantine("none");
     }
     revision = next.revision;
+    committed={revision,projection:candidate.projection};
     settle("ready");
     return {kind:"published",revision};
   }
@@ -326,7 +372,7 @@ export function createExactAuthoringV2<T>({ documentId, chordTolerance, client, 
   }
   function executeOutput(r:Extract<Reply,{ok:true}>) {
     return (r.data as {result:{reply:{output?:{kind?:string;lease?:WirePreviewLeaseV2;
-      change?:{upserted?:unknown;removed?:unknown}}}}}).result.reply.output;
+      change?:PreviewChangeV2}}}}).result.reply.output;
   }
   function unexpectedAdvance(next:number):Outcome {
     revision=next;
@@ -350,95 +396,140 @@ export function createExactAuthoringV2<T>({ documentId, chordTolerance, client, 
     const cleaned=await discardPreview();
     return cleaned.kind==="quarantined"?cleaned:rejected(code);
   }
+  function previewTarget(expected:ExactAuthoringLeaseV2,owner:string,target:SinglePreviewTargetV2,command:unknown,
+    signal?:AbortSignal):Promise<ExactPreviewOutcomeV2<T>>;
+  function previewTarget(expected:ExactAuthoringLeaseV2,owner:string,target:MultiPreviewTargetV2,command:unknown,
+    signal?:AbortSignal):Promise<ExactPreviewOutcomeV2<T,ExactPreviewOutputsLeaseV2>>;
   async function previewTarget(
-    expected:ExactAuthoringLeaseV2,owner:string,bodyId:string,command:unknown,signal?:AbortSignal,
-    curveSources?:readonly string[],m2?:NonNullable<ReturnType<typeof m2PreviewPlan>>,
-  ):Promise<ExactPreviewOutcomeV2<T>> {
+    expected:ExactAuthoringLeaseV2,owner:string,target:SinglePreviewTargetV2|MultiPreviewTargetV2,command:unknown,
+    signal?:AbortSignal,
+  ):Promise<ExactPreviewOutcomeV2<T,PreviewTokenV2>> {
     const error=readyError(expected,true);
     if(error)return rejected(error);
-    if(!owner.trim()||!bodyId.trim()||!command||typeof command!=="object"||Array.isArray(command))
-      return rejected("invalidRequest");
+    if(!owner.trim()||("bodyId" in target&&!target.bodyId.trim())||
+       !command||typeof command!=="object"||Array.isArray(command))return rejected("invalidRequest");
     if(signal?.aborted)return rejected("cancelled");
-    const previous=activePreview;
-    if(previous&&(previous.lease.owner!==owner||previous.lease.bodyId!==bodyId))return rejected("previewOwned");
+    const stillCurrent="outputs" in target?target.stillCurrent:undefined;
+    if(!previewAuthorityMatches(stillCurrent))return rejected("stalePreviewAuthority");
+    const previous=activePreview?.lease;
+    if(previous&&(previous.owner!==owner||
+       ("outputs" in previous ? !("outputs" in target) : !("bodyId" in target)||previous.bodyId!==target.bodyId)))
+      return rejected("previewOwned");
     if(!hold())return rejected("busy");
     begin();
-    if(previous)previous.rendered=false;
+    if(activePreview)activePreview.rendered=false;
     const r=await request("execute",undefined,{command:{type:"preview",owner,base_revision:revision,edit:command}});
     if(!r.ok)return lost(r)?quarantine("none"):rejectPreview(r.code);
     if(r.revision!==revision)return unexpectedAdvance(r.revision);
-    const output=executeOutput(r),native=output?.lease;
+    const output=executeOutput(r),native=output?.lease,priorWire=activePreview?.wire;
     if(output?.kind!=="preview"||!native||typeof native.session!=="string"||!native.session||
       native.owner!==owner||native.base_revision!==revision||!Number.isSafeInteger(native.generation)||native.generation<1||
-      (previous&&(previous.wire.session!==native.session||previous.wire.generation>=native.generation)))return quarantine("none");
+      (priorWire&&(priorWire.session!==native.session||priorWire.generation>=native.generation)))return quarantine("none");
     const wire=Object.freeze({session:native.session,owner,generation:native.generation,base_revision:revision});
-    const pending=Object.freeze({...lease(),owner,bodyId,generation:wire.generation});
-    activePreview={lease:pending,wire,rendered:false};
+    const pending=Object.freeze({...lease(),owner,generation:wire.generation,
+      ...("outputs" in target?{outputs:target.outputs}:{bodyId:target.bodyId})});
+    activePreview={lease:pending,wire,rendered:false,stillCurrent};
     const changed=output.change;
+    const m2="bodyId" in target?target.m2:undefined;
     const requested=m2?m2PreviewIds(m2,changed):undefined;
-    if(m2?!requested:(!Array.isArray(changed?.upserted)||!changed.upserted.includes(bodyId)||
+    if(m2){
+      if(!requested)return rejectPreview("invalidPreviewTarget");
+    }else if("outputs" in target){
+      if(!onlyOutputUpsertsV2(target.outputs,changed))return rejectPreview("invalidPreviewTarget");
+    }else if(!Array.isArray(changed?.upserted)||!changed.upserted.includes(target.bodyId)||
        new Set(changed.upserted).size!==changed.upserted.length||
-       changed.upserted.some(id=>id!==bodyId&&!curveSources?.includes(id))||
-       !Array.isArray(changed.removed)||changed.removed.length))return rejectPreview("invalidPreviewTarget");
+       changed.upserted.some(id=>id!==target.bodyId&&!target.curveSources?.includes(id))||
+       !Array.isArray(changed.removed)||changed.removed.length)return rejectPreview("invalidPreviewTarget");
     if(signal?.aborted||!bindingMatches())return rejectPreview(signal?.aborted?"cancelled":"staleRevision");
-    const view=await request("read",undefined,requested&&requested.length>1?{entityIds:requested,previewLease:wire}:{entityId:requested?.[0]??bodyId,previewLease:wire});
+    if(!previewAuthorityMatches(stillCurrent))return rejectPreview("stalePreviewAuthority");
+    const ids="outputs" in target ? target.outputs : [{id:target.bodyId,kind:target.curveSources?"curve":"body"}];
+    const view=await request("read",undefined,{previewLease:wire,
+      ...(requested ? (requested.length>1 ? {entityIds:requested} : {entityId:requested[0]}) :
+        "outputs" in target ? {entityIds:ids.map(o=>o.id)} : {entityId:target.bodyId})});
     if(!view.ok)return lost(view)?quarantine("none"):rejectPreview(view.code);
     if(signal?.aborted||!bindingMatches())return rejectPreview(signal?.aborted?"cancelled":"staleRevision");
+    if(!previewAuthorityMatches(stillCurrent))return rejectPreview("stalePreviewAuthority");
     const rows=(view.data as {result:{views?:unknown}}).result.views;
-    if(m2?!m2PreviewRows(m2,requested!,rows):(!Array.isArray(rows)||rows.length!==1||rows[0]?.entityId!==bodyId||
-       rows[0]?.display?.kind!==(curveSources?"curve":"body")||rows[0]?.display?.status!=="ready"))
-      return rejectPreview("invalidPreviewDisplay");
+    const expectedKinds=new Map(ids.map(o=>[o.id,o.kind]));
+    if(m2?!m2PreviewRows(m2,requested!,rows):(!Array.isArray(rows)||rows.length!==ids.length||new Set(rows.map(row=>row?.entityId)).size!==ids.length||
+       rows.some(row=>!expectedKinds.has(row?.entityId)||row?.display?.kind!==expectedKinds.get(row.entityId)||
+         row.display.status!=="ready")))return rejectPreview("invalidPreviewDisplay");
     let projection:T|undefined;
     try{projection=project(view.data,lease());}
     catch{return rejectPreview("invalidPreviewDisplay");}
     if(projection===undefined)return rejectPreview("invalidPreviewDisplay");
+    activePreview.projection=projection;
     phase="ready"; // Keep the Store hold until a confirmed commit or cancellation.
     return {kind:"preview",revision,lease:pending,projection};
   }
   const previewEdit=(expected:ExactAuthoringLeaseV2,owner:string,bodyId:string,command:unknown,signal?:AbortSignal)=>
-    previewTarget(expected,owner,bodyId,command,signal);
+    previewTarget(expected,owner,{bodyId},command,signal);
+  /** Detached native batch draft. The expected output identities are pinned
+   * before RPC; deletions and document graph/instance edits need a separate
+   * presentation contract and must not be certified by geometry alone.
+   * The host must pin selection, construction plane, and object authority
+   * in stillCurrent; those can change without advancing the Rust revision. */
+  function previewOutputs(expected:ExactAuthoringLeaseV2,owner:string,outputs:readonly ExactPreviewOutputV2[],command:unknown,
+      stillCurrent:()=>boolean,signal?:AbortSignal):Promise<ExactPreviewOutcomeV2<T,ExactPreviewOutputsLeaseV2>> {
+    if(typeof stillCurrent!=="function"||!Array.isArray(outputs)||!outputs.length||outputs.length>EXACT_PREVIEW_OUTPUT_LIMIT_V2||
+       outputs.some(o=>!o||typeof o.id!=="string"||!o.id.trim()||(o.kind!=="curve"&&o.kind!=="body"&&o.kind!=="point"))||
+       new Set(outputs.map(o=>o.id)).size!==outputs.length)return Promise.resolve(rejected("invalidPreviewTarget"));
+    return previewTarget(expected,owner,{outputs:Object.freeze(outputs.map(({id,kind})=>Object.freeze({id,kind}))),stillCurrent},command,signal);
+  }
   /** A hover is only a targeted connector read; close the native lease before
    * exposing it, so save/undo do not depend on the lifetime of a pointermove. */
   async function peekCornerConnector(expected:ExactAuthoringLeaseV2,connector:string,command:ExactCornerCommandV2){
     const edit=command.edits[0];
     if(edit.connector!==connector||edit.incoming===connector||edit.outgoing===connector)
       return rejected("invalidPreviewTarget");
-    const result=await previewTarget(expected,connector,connector,command,undefined,[edit.incoming,edit.outgoing]);
+    const result=await previewTarget(expected,connector,{bodyId:connector,curveSources:[edit.incoming,edit.outgoing]},command);
     if(result.kind!=="preview")return result;
     const retired=await cancelPreview(expected,result.lease);
     return retired.kind==="unchanged" ? {kind:"projection",projection:result.projection} as const : retired;
   }
   async function peekOffsetCurve(expected:ExactAuthoringLeaseV2,command:import("./orderedExactEditV2").OffsetEdit){
     const id=command.edits[0].output_prefix+":1";
-    const result=await previewTarget(expected,id,id,command,undefined,[]);
+    const result=await previewTarget(expected,id,{bodyId:id,curveSources:[]},command);
     if(result.kind!=="preview")return result;
     const retired=await cancelPreview(expected,result.lease);
     return retired.kind==="unchanged"?{kind:"projection",projection:result.projection} as const:retired;
   }
   async function peekM2(expected:ExactAuthoringLeaseV2,command:M2Command,splitKinds?:readonly ("curve"|"body")[]){
     const plan=m2PreviewPlan(command,splitKinds);if(!plan)return rejected("invalidPreviewTarget");
-    const result=await previewTarget(expected,plan.owner,plan.owner,command,undefined,undefined,plan);
+    const result=await previewTarget(expected,plan.owner,{bodyId:plan.owner,m2:plan},command);
     if(result.kind!=="preview")return result;
     const retired=await cancelPreview(expected,result.lease);
     return retired.kind==="unchanged"?{kind:"projection",projection:result.projection} as const:retired;
   }
   function markPreviewRendered(expected:ExactAuthoringLeaseV2,token:ExactPreviewLeaseV2):boolean {
-    if(readyError(expected,true)||!activePreview||activePreview.lease!==token)return false;
+    if(readyError(expected,true)||!activePreview||activePreview.lease!==token||"outputs" in token)return false;
     activePreview.rendered=true;
     return true;
   }
-  async function cancelPreview(expected:ExactAuthoringLeaseV2,token:ExactPreviewLeaseV2):Promise<Outcome> {
+  function markPreviewOutputsRendered(expected:ExactAuthoringLeaseV2,token:ExactPreviewOutputsLeaseV2,
+      paintedIds:readonly string[],projection:T):boolean {
+    if(readyError(expected,true)||!activePreview||activePreview.lease!==token||!("outputs" in token)||
+       activePreview.projection!==projection||
+       !previewAuthorityMatches(activePreview.stillCurrent)||!exactOutputIdsV2(token.outputs,paintedIds))return false;
+    activePreview.rendered=true;
+    return true;
+  }
+  async function cancelPreviewTarget(expected:ExactAuthoringLeaseV2,token:PreviewTokenV2):Promise<Outcome> {
     if(phase!=="ready")return rejected(phase==="pending"?"busy":phase);
     // Cleanup is safe even when the Store has already detached this incarnation.
     if(!matches(expected)||!activePreview||activePreview.lease!==token)return rejected("stalePreview");
     begin();
     return discardPreview();
   }
-  async function commitPreview(expected:ExactAuthoringLeaseV2,token:ExactPreviewLeaseV2,signal?:AbortSignal):Promise<Outcome> {
+  async function commitPreviewTarget(expected:ExactAuthoringLeaseV2,token:PreviewTokenV2,signal?:AbortSignal):Promise<Outcome> {
     const error=readyError(expected,true);
     if(error)return rejected(error);
     const draft=activePreview;
     if(!draft||draft.lease!==token)return rejected("stalePreview");
+    if(!previewAuthorityMatches(draft.stillCurrent)){
+      begin();
+      return rejectPreview("stalePreviewAuthority");
+    }
     if(!draft.rendered)return rejected("previewNotRendered");
     begin();
     if(signal?.aborted)return rejectPreview("cancelled");
@@ -446,10 +537,18 @@ export function createExactAuthoringV2<T>({ documentId, chordTolerance, client, 
     if(!r.ok)return lost(r)?quarantine("unknown"):rejectPreview(r.code);
     if(r.revision===revision)return quarantine("none");
     revision=r.revision;
-    if(executeOutput(r)?.kind!=="edited")return quarantine("committed");
+    const output=executeOutput(r);
+    if(output?.kind!=="edited"||("outputs" in token&&!onlyOutputUpsertsV2(token.outputs,output.change)))
+      return quarantine("committed");
     activePreview=undefined;
     return readAndPublish("committed",signal);
   }
+  const cancelPreview=(expected:ExactAuthoringLeaseV2,token:ExactPreviewLeaseV2)=>cancelPreviewTarget(expected,token);
+  const cancelPreviewOutputs=(expected:ExactAuthoringLeaseV2,token:ExactPreviewOutputsLeaseV2)=>cancelPreviewTarget(expected,token);
+  const commitPreview=(expected:ExactAuthoringLeaseV2,token:ExactPreviewLeaseV2,signal?:AbortSignal)=>
+    commitPreviewTarget(expected,token,signal);
+  const commitPreviewOutputs=(expected:ExactAuthoringLeaseV2,token:ExactPreviewOutputsLeaseV2,signal?:AbortSignal)=>
+    commitPreviewTarget(expected,token,signal);
   async function queryStep(
     expected: ExactAuthoringLeaseV2, entity: string, schema: ExactStepSchemaV2 = "ap242", signal?: AbortSignal,
   ): Promise<Outcome | {kind:"step";revision:number;text:string}> {
@@ -512,8 +611,9 @@ export function createExactAuthoringV2<T>({ documentId, chordTolerance, client, 
       settle("ready");
       return rejected(r.code);
     }
+    committed=undefined;
     settle("closed");
     return {kind:"closed",revision};
   }
-  return {open,stageOpen,refresh,prepareSurfaceFeature,execute,extrudeProfile,loftSections,planarSrf,bakeBlueprint,copyBodiesTranslated,checkpoint,queryStep,queryMeasurement,previewEdit,peekCornerConnector,peekOffsetCurve,peekM2,markPreviewRendered,cancelPreview,commitPreview,close,canSave,canOpenAnother,state:()=>({phase,revision})};
+  return {open,stageOpen,refresh,prepareSurfaceFeature,execute,extrudeProfile,loftSections,planarSrf,bakeBlueprint,copyBodiesTranslated,checkpoint,queryStep,queryMeasurement,previewEdit,previewOutputs,peekCornerConnector,peekOffsetCurve,peekM2,markPreviewRendered,markPreviewOutputsRendered,cancelPreview,cancelPreviewOutputs,commitPreview,commitPreviewOutputs,close,canSave,canOpenAnother,state:()=>({phase,revision})};
 }

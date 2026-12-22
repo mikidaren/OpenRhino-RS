@@ -9,7 +9,9 @@ import { exactFrameFromCPlaneV2, isExactToolbarArgumentCommandV2, armExactSketch
 import { bindExactSubobjectEditV2 } from "../app/exactSubobjectEditV2";
 import { bindKernelViewportV2 } from "../app/kernelViewportV2";
 import { findCommandSpec, rhinoCommandCatalog, suggestCommands } from "../rhino/commands";
-import { WORLD_TOP_CPLANE } from "../viewport/cplane";
+import { WORLD_FRONT_CPLANE, WORLD_TOP_CPLANE } from "../viewport/cplane";
+import {createExactInteractionSelectionV2} from "../app/exactInteractionSelectionV2";
+import {captureExactPreviewAuthorityV2,createExactInteractionRefV2} from "../app/exactPreviewAuthorityV2";
 
 const placement={origin:{x:0,y:0,z:0},x_axis:{x:1,y:0,z:0},y_axis:{x:0,y:1,z:0},normal:{x:0,y:0,z:1}};
 function harness(beforePreview?:()=>Promise<void>,beforeMeasure?:()=>Promise<void>,frame=placement){
@@ -170,8 +172,16 @@ async function sketchPullHarness(beforePreview?:()=>Promise<void>){
   const original=h.store.getKernelReadProjectionV2()!,view=bindKernelViewportV2(original,h.session.current);
   const pick=view.resolve(original.caches[0],"face",0)!, messages:string[]=[];
   let current=true;
-  const arm=()=>armExactSketchPullV2(h.session,view,pick,()=>current,"p-gesture",(_kind,message)=>messages.push(message))!;
-  return {...h,original,view,pick,messages,arm,stale:()=>{current=false;}};
+  const selection=createExactInteractionSelectionV2(), plane=createExactInteractionRefV2(WORLD_TOP_CPLANE);
+  const arm=()=>{
+    const authority=captureExactPreviewAuthorityV2(()=>({selectionVersion:selection.version,planeVersion:plane.version}));
+    return armExactSketchPullV2(h.session,view,pick,()=>current&&authority(),"p-gesture",(_kind,message)=>messages.push(message))!;
+  };
+  const changeAndRestore={
+    selection(){const before=selection.get();selection.body(original,{intent:"subObject",pick});selection.clear();expect(selection.get()).toBe(before);},
+    plane(){const before=plane.current;plane.current=WORLD_FRONT_CPLANE;plane.current=before;expect(plane.current).toBe(before);},
+  };
+  return {...h,original,view,pick,messages,arm,changeAndRestore,stale:()=>{current=false;}};
 }
 describe("SketchUp P exact app lease",()=>{
   it("wires the true viewport and publishes only after the last painted receipt is confirmed",async()=>{
@@ -191,6 +201,17 @@ describe("SketchUp P exact app lease",()=>{
       {expectedRevision:1,command:{type:"preview",edit:{type:"push_pull",target:{body:"body-a",face:"face-a"},signed_distance:.25}}},
       {expectedRevision:1,command:{type:"commit_preview"}},
     ]);
+  });
+  it.each(["selection","plane"] as const)("retires a painted draft even if %s changed and was restored at the same revision (N5)",async change=>{
+    const h=await sketchPullHarness(), gesture=h.arm(), receipt=(await gesture.preview(.25))!;
+    expect(gesture.markRendered(receipt)).toBe(true);
+    h.changeAndRestore[change]();
+    expect(h.session.current()?.revision).toBe(1);
+    expect(await gesture.confirm(receipt)).toBe(false);
+    await vi.waitFor(()=>expect(h.session.active()?.controller.canSave()).toBe(true));
+    expect(h.calls.slice(-1)[0]?.command).toMatchObject({type:"cancel_preview"});
+    expect(h.calls.some(row=>(row.command as {type?:string}|undefined)?.type==="commit_preview")).toBe(false);
+    expect(h.store.getKernelReadProjectionV2()).toBe(h.original);
   });
   it("coalesces pending pointer samples and cleans up the newest draft on numeric invalidation",async()=>{
     let release!:()=>void,launched!:()=>void;

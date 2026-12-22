@@ -29,8 +29,8 @@ export function meshMarqueeTest(camera:THREE.Camera,pane:PaneRect,r:MarqueeRect)
   if (!view) return ()=>false;
   const matrix=new THREE.Matrix4(),frustum=new THREE.Frustum();
   const a=new THREE.Vector3(),b=new THREE.Vector3(),c=new THREE.Vector3();
-  return ({object,box}:MarqueeMeshLike)=>{
-    if (!object.visible || box.isEmpty()) return false;
+  return ({object,box}:MarqueeMeshLike,presentationMasked=false)=>{
+    if ((!object.visible&&!presentationMasked) || box.isEmpty()) return false;
     object.updateWorldMatrix(true,false);
     frustum.setFromProjectionMatrix(matrix.multiplyMatrices(view,object.matrixWorld));
     if (!frustum.intersectsBox(box)) return false;

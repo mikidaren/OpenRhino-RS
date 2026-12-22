@@ -45,7 +45,7 @@ export interface RunParsedCommandV2Ports {
   selectedCurveIdsRef: React.MutableRefObject<string[]>;
   interactiveSessionRef: React.MutableRefObject<InteractiveSessionState | null>;
   pendingExplicitEdits: React.MutableRefObject<Set<PendingExplicitEdit>>;
-  cplaneRef: React.MutableRefObject<CPlaneState>;
+  cplaneRef: React.MutableRefObject<CPlaneState>&{readonly version?:number};
   projectNameRef: React.MutableRefObject<string>;
   log: CommandLog;
   exactV2: ReturnType<typeof createExactAppSessionV2>;
@@ -58,6 +58,7 @@ export interface RunParsedCommandV2Ports {
   exactCurveEdit: Pick<ReturnType<typeof useExactWorkbenchV2>["exactCurveEdit"],"start"|"cancel"> & {retireOrdered?():boolean};
   viewV2: Parameters<typeof executeExactAppCommandV2>[5];
   solidTool: ReturnType<typeof useExactSolidPreviewV2>;
+  exactArrayDraft?: ReturnType<typeof import("../../exactArrayDraftV2").createExactArrayDraftV2>;
   lang: AppLanguage;
   handleClearSubObject: () => void;
   exactEligible: () => boolean;
@@ -154,7 +155,9 @@ export async function runParsedCommandV2(ports: RunParsedCommandV2Ports, parsed:
       log("info",name+": use standalone viewport picks; ArrayPolar may specify Axis=CPlane or Axis=WorldZ. No geometry changed.");return;
     }
     const ready=startExactArrayV2(name,viewV2,exactPicks.get,exactV2,()=>cplaneRef.current,log,
-      axis?{Axis:axis==="cplane"?"CPlane":"WorldZ"}:{});
+      {Axis:axis?(axis==="cplane"?"CPlane":"WorldZ"):undefined,draft:ports.exactArrayDraft,
+        readView:documentStore.getKernelReadProjectionV2,
+        readAuthority:()=>({selectionVersion:exactPicks.version,planeVersion:cplaneRef.version??0})});
     if(ready.session) ports.setArraySession(ready.session);
     log("info",ready.logMessage??ready.session?.prompt??name);
     return;

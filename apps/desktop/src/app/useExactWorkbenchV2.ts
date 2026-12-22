@@ -26,9 +26,11 @@ import {beginExactGumballV2,type ExactGumballCommitV2} from "./exactGumballInter
 import {resolveExactBatchSelectionV2} from "./exactBatchTargetsV2";
 import { createExactLineStartGateV2 } from "./exactLineAppToolV2";
 import { useExactSolidPreviewV2 } from "./useExactSolidPreviewV2";
+import { useExactArrayDraftV2 } from "./useExactArrayDraftV2";
 import { prepareExactSolidFeatureV2 } from "./exactSolidFeatureV2";
 import { uid } from "./sceneHelpers";
 import { subscribeViewportInteractionTransition } from "../rhino/interactionPreference";
+import {captureExactPreviewAuthorityV2} from "./exactPreviewAuthorityV2";
 
 type Store = Pick<DocumentStore<unknown>,
   "session" | "subscribe" | "getKernelReadProjectionV2" | "bindKernelReadProjectionV2">;
@@ -44,6 +46,7 @@ type Ports = {
   deletedMeshIdsRef: Live<readonly string[]>;
   clearLegacySelection(): void;
   blueprintFocusRef: {current:boolean};
+  cplaneRef: Readonly<{version:number}>;
   readPointSession():InteractiveSessionState|null;
   setPointSession(next:InteractiveSessionState|null):void;
   exactBlockFromView?:Live<((hit:import("./exactBlockToolV2").ExactBlockOccurrencePickV2)=>boolean)|undefined>;
@@ -70,7 +73,7 @@ export function acceptWorkbenchMarqueeV2(binding: MarqueeBinding | undefined,
 /** This hook owns the exact document, its displayed projection, current proven
  * picks and edit tool lifetimes. None of the UI's cached geometry is writable. */
 export function useExactWorkbenchV2({documentStore, isTauri, log, rhinoOptionsRef, hiddenMeshIdsRef,
-  lockedMeshIdsRef, deletedMeshIdsRef, clearLegacySelection, blueprintFocusRef,readPointSession,setPointSession,exactBlockFromView}: Ports) {
+  lockedMeshIdsRef, deletedMeshIdsRef, clearLegacySelection, blueprintFocusRef,cplaneRef,readPointSession,setPointSession,exactBlockFromView}: Ports) {
   const kernelDocumentSession = documentStore.session;
   const exactV2 = useMemo(() => createExactAppSessionV2(documentStore, isTauri), [documentStore, isTauri]);
   const readV2=useSyncExternalStore(documentStore.subscribe,documentStore.getKernelReadProjectionV2);
@@ -80,6 +83,10 @@ export function useExactWorkbenchV2({documentStore, isTauri, log, rhinoOptionsRe
   // alive through pointer-up, but invalidate it on cancellation or replacement.
   const primitiveGate=useMemo(createExactLineStartGateV2,[]);
   const exactPicks = useMemo(createExactInteractionSelectionV2, []);
+  const arrayPreview=useExactArrayDraftV2(log);
+  useEffect(()=>exactPicks.subscribe(arrayPreview.tool.invalidate),[exactPicks,arrayPreview.tool]);
+  useEffect(()=>subscribeViewportInteractionTransition(arrayPreview.tool.invalidate),[arrayPreview.tool]);
+  useEffect(()=>{arrayPreview.tool.invalidate();},[arrayPreview.tool,cplaneRef.version,readV2,kernelDocumentSession]);
   const exactGroup=useMemo(createExactGroupInteractionV2,[]);
   const priorGroupSeed=useRef<{view:typeof readV2;body?:KernelDisplayPickV2;curve?:ExactCurvePickV2}>();
   const groupSnapshot=useSyncExternalStore(exactPicks.subscribe,()=>readV2?.documentGraph?.status==="ready"&&readV2.documentGraph.groups.length
@@ -293,6 +300,12 @@ export function useExactWorkbenchV2({documentStore, isTauri, log, rhinoOptionsRe
         }else log("error",result.kind==="rejected"?"Gumball: "+(result.message??result.code):"Gumball: exact transaction not confirmed.");
       });},reason=>log("error","Gumball: "+reason));
   },[exactPicks,exactV2,documentStore,viewV2,clearExactSelectionV2,log,lockedMeshIdsRef,hiddenMeshIdsRef,deletedMeshIdsRef]);
+  const readPreviewAuthority=useCallback(()=>({selectionVersion:exactPicks.version,planeVersion:cplaneRef.version}),[exactPicks,cplaneRef]);
+  const onBeginExactSketchPullV2=useCallback((pick:KernelDisplayPickV2,viewCurrent:()=>boolean)=>{
+    const current=captureExactPreviewAuthorityV2(readPreviewAuthority);
+    return armExactSketchPullV2(exactV2,viewV2,pick,()=>current()&&viewCurrent()&&
+      viewV2?.view===documentStore.getKernelReadProjectionV2(),uid("pull"),log);
+  },[exactV2,viewV2,readPreviewAuthority,documentStore,log]);
   const onBeginExactSubGripV2=useCallback((pick:KernelDisplayPickV2,axis:[number,number,number])=>{
     const snapshot=exactPicks.get();
     if(snapshot.body?.intent!=="subObject"||snapshot.body.pick!==pick||!viewV2?.owns(pick)||viewV2.ownsBody(pick))return;
@@ -300,13 +313,15 @@ export function useExactWorkbenchV2({documentStore, isTauri, log, rhinoOptionsRe
     if(!frame)return;
     const dot=(v:readonly number[])=>v.reduce((sum,c,i)=>sum+c*axis[i],0);
     if(pick.kind==="face"?dot(frame.normal)<1-1e-8:frame.tangent&&Math.abs(dot(frame.tangent))>1-1e-8)return;
-    const live=()=>exactPicks.get()===snapshot&&snapshot.view===documentStore.getKernelReadProjectionV2()&&
+    const current=captureExactPreviewAuthorityV2(readPreviewAuthority);
+    const live=()=>current()&&snapshot.view===documentStore.getKernelReadProjectionV2()&&
       !lockedMeshIdsRef.current.includes(pick.bodyId)&&!hiddenMeshIdsRef.current.includes(pick.bodyId)&&!deletedMeshIdsRef.current.includes(pick.bodyId);
     const mode=pick.kind==="edge"?"edge":rhinoOptionsRef.current.modelingAids?.pushPullMode==="extrude"?"pull":"offset";
     return armExactSketchPullV2(exactV2,viewV2,pick,live,uid("grip"),log,{mode,axis});
-  },[exactPicks,viewV2,documentStore,lockedMeshIdsRef,hiddenMeshIdsRef,deletedMeshIdsRef,rhinoOptionsRef,exactV2,log]);
+  },[exactPicks,viewV2,documentStore,lockedMeshIdsRef,hiddenMeshIdsRef,deletedMeshIdsRef,rhinoOptionsRef,exactV2,log,readPreviewAuthority]);
   const solidTool=useExactSolidPreviewV2({
-    current(){const owner=exactV2.active(),lease=exactV2.current();return owner&&lease&&viewV2?{lease,controller:owner.controller,binding:viewV2}:undefined;},
+    current(){const owner=exactV2.active(),lease=exactV2.current();return owner&&lease&&viewV2&&viewV2.view===documentStore.getKernelReadProjectionV2()
+      ?{lease,controller:owner.controller,binding:viewV2,...readPreviewAuthority()}:undefined;},
     resolve(value){const cur=exactPicks.get().body,lease=exactV2.current();if(!cur||cur!==value||!lease||!viewV2?.owns(cur.pick))return;
       const {pick,previous}=cur; const bodyId=pick.bodyId;
       if(cur.intent==="body")return {kind:"body",bodyId,lease};
@@ -333,5 +348,5 @@ export function useExactWorkbenchV2({documentStore, isTauri, log, rhinoOptionsRe
   }, [exactV2, exactSurface, curveTools, kernelDocumentSession]);
   return {exactV2, exactSurface, readV2, lineStartGate, primitiveGate, exactPicks,
     clearExactSelectionV2, inspectExactMass, featurePicker, exactCurveEdit:curveTools, viewV2,
-    onExactMarquee, onBeginExactGumballV2,onBeginExactSubGripV2, selectedExactGroup,exitExactGroup,solidTool, solidCancelRef};
+    onExactMarquee, onBeginExactGumballV2,onBeginExactSubGripV2,onBeginExactSketchPullV2, selectedExactGroup,exitExactGroup,solidTool, solidCancelRef,arrayPreview};
 }

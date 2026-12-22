@@ -14,7 +14,7 @@ export type KernelRenderCacheV2 = Readonly<{
   triangleFaceIds: readonly string[];
   edgeSegmentIds: readonly string[];
 }>;
-/** A committed line's presentation only; never an authoring or body-pick target. */
+/** Presentation of a native point; never authoring geometry or a body-pick target. */
 export type KernelPointCacheV2 = Readonly<{entityId:string;point:Xyz}>;
 export type KernelLineRenderCacheV2 = Readonly<{
   entityId: string;
@@ -165,22 +165,33 @@ function projectNativeDocumentGraphV2(raw:unknown):ProjectedNativeGraphV2|undefi
   }
   return Object.freeze({...graph,definitionViews:Object.freeze(views)});
 }
-/** For a correlated, full committed read only: do not pass targeted or preview reads,
- * which Rust v2 does not distinguish on the reply envelope. Coordinates stay body-local
- * and the renderer applies placement once. This snapshot owns no authoring geometry. */
-export function projectKernelReadReplyV2(reply: unknown, current: KernelReadLeaseV2): KernelReadProjectionV2 | undefined {
+const deltaCapable = new WeakSet<KernelReadProjectionV2>();
+
+/** Only a projection of a full, explicitly capable reply (or its descendants)
+ * can seed an incremental read. Projected caches, not raw wire arrays, are reused. */
+export const kernelReadProjectionSupportsDeltaV2 = (view:KernelReadProjectionV2):boolean => deltaCapable.has(view);
+
+export function hasKernelReadDeltaFieldsV2(reply:unknown):boolean {
+  return record(reply) && record(reply.result) &&
+    ("baseRevision" in reply.result || "removedEntityIds" in reply.result);
+}
+
+function readResult(reply:unknown,current:KernelReadLeaseV2) {
   if (!record(reply) || reply.ok !== true || reply.protocolVersion !== 2 ||
       !identity(reply.documentId) || reply.documentId !== current.documentId ||
       !counter(reply.revision) || reply.revision !== current.revision) return;
-  const {result, revision, documentId} = reply;
+  const {result} = reply;
   if (!record(result) || result.op !== "read" || !Array.isArray(result.views) ||
       !counter(result.undoDepth) || !counter(result.redoDepth)) return;
+  return result as Record<string,unknown>&{views:unknown[];undoDepth:number;redoDepth:number};
+}
+
+function readViews(views:readonly unknown[], seen:Set<string>) {
   const caches: KernelRenderCacheV2[] = [];
   const pointCaches: KernelPointCacheV2[]=[];
   const curveCaches: KernelCurveRenderCacheV2[] = [];
   const unavailable: KernelUnavailableDisplayV2[] = [];
-  const seen = new Set<string>();
-  for (const view of result.views) {
+  for (const view of views) {
     if (!record(view) || !identity(view.entityId) || seen.has(view.entityId) || !record(view.display)) return;
     const {display, entityId} = view;
     seen.add(entityId);
@@ -204,12 +215,102 @@ export function projectKernelReadReplyV2(reply: unknown, current: KernelReadLeas
       return;
     }
   }
-  const documentGraph=projectNativeDocumentGraphV2(result.documentGraph);
-  return Object.freeze({documentId, revision, undoDepth: result.undoDepth, redoDepth: result.redoDepth,
-    ...(documentGraph?{documentGraph}:{}),
-    caches: Object.freeze(caches), unavailable: Object.freeze(unavailable),
-    ...(pointCaches.length?{pointCaches:Object.freeze(pointCaches)}:{}),
-    ...(curveCaches.length ? {curveCaches:Object.freeze(curveCaches)} : {})});
+  return {caches,curveCaches,pointCaches,unavailable};
+}
+
+type ReadViews = {
+  caches:readonly KernelRenderCacheV2[];
+  curveCaches?:readonly KernelCurveRenderCacheV2[];
+  pointCaches?:readonly KernelPointCacheV2[];
+  unavailable:readonly KernelUnavailableDisplayV2[];
+};
+function snapshot(current:KernelReadLeaseV2, undoDepth:number, redoDepth:number, views:ReadViews,
+  documentGraph:ProjectedNativeGraphV2|undefined, supportsDelta:boolean):KernelReadProjectionV2 {
+  const {documentId,revision}=current, {caches,curveCaches,pointCaches,unavailable}=views;
+  const view=Object.freeze({documentId,revision,undoDepth,redoDepth,
+    ...(documentGraph?{documentGraph}:{}),caches:Object.freeze(caches),unavailable:Object.freeze(unavailable),
+    ...(pointCaches?.length?{pointCaches:Object.freeze(pointCaches)}:{}),
+    ...(curveCaches?.length?{curveCaches:Object.freeze(curveCaches)}:{})});
+  if(supportsDelta)deltaCapable.add(view);
+  return view;
+}
+
+/** For a correlated, full committed read only: do not pass targeted or preview reads
+ * as a committed snapshot. Coordinates stay body-local and the renderer applies
+ * placement once. This snapshot owns no authoring geometry. */
+export function projectKernelReadReplyV2(reply:unknown,current:KernelReadLeaseV2):KernelReadProjectionV2|undefined {
+  const result=readResult(reply,current);
+  if(!result||hasKernelReadDeltaFieldsV2(reply))return;
+  const views=readViews(result.views,new Set());
+  if(!views)return;
+  return snapshot(current,result.undoDepth,result.redoDepth,views,
+    projectNativeDocumentGraphV2(result.documentGraph),result.supportsDelta===true);
+}
+
+const byBodyId=(x:KernelRenderCacheV2)=>x.bodyId;
+const byEntityId=(x:KernelCurveRenderCacheV2|KernelPointCacheV2|KernelUnavailableDisplayV2)=>x.entityId;
+// Rust EntityIdV2 is an ordered UTF-8 String. Compare Unicode scalar values
+// rather than locale collation or JS UTF-16 order for the uncommon astral ID.
+function compareEntityIds(a:string,b:string):number {
+  for(let i=0;i<Math.min(a.length,b.length);){
+    const x=a.codePointAt(i)!, y=b.codePointAt(i)!;
+    if(x!==y)return x-y;
+    i+=x>0xffff?2:1;
+  }
+  return a.length-b.length;
+}
+
+function mergeViews<T>(previous:readonly T[], changed:readonly T[], dirty:Set<string>, id:(value:T)=>string):readonly T[] {
+  const retain=(row:T)=>!dirty.has(id(row));
+  const retained=previous.every(retain)?previous:previous.filter(retain);
+  return changed.length?retained.concat(changed).sort((a,b)=>compareEntityIds(id(a),id(b))):retained;
+}
+
+/** A correlated whole-document delta must name the exact retained base; never
+ * reinterpret an invalid delta as a full read or publish only its dirty views. */
+export function projectKernelReadDeltaV2(
+  reply:unknown,current:KernelReadLeaseV2,base:KernelReadProjectionV2,
+):KernelReadProjectionV2|undefined {
+  const result=readResult(reply,current);
+  if(!result||!deltaCapable.has(base)||base.documentId!==current.documentId||
+      result.baseRevision!==base.revision||base.revision>current.revision||!Array.isArray(result.removedEntityIds))return;
+  const dirty=new Set<string>();
+  for(const id of result.removedEntityIds){
+    if(!identity(id)||dirty.has(id))return;
+    dirty.add(id);
+  }
+  if(base.revision===current.revision){
+    if(dirty.size||result.views.length||"documentGraph" in result||
+        result.undoDepth!==base.undoDepth||result.redoDepth!==base.redoDepth)return;
+    return base;
+  }
+  const changed=readViews(result.views,dirty);
+  if(!changed)return;
+  const views:ReadViews={
+    caches:mergeViews(base.caches,changed.caches,dirty,byBodyId),
+    curveCaches:mergeViews(base.curveCaches??[],changed.curveCaches,dirty,byEntityId),
+    pointCaches:mergeViews(base.pointCaches??[],changed.pointCaches,dirty,byEntityId),
+    unavailable:mergeViews(base.unavailable,changed.unavailable,dirty,byEntityId),
+  };
+  let documentGraph=base.documentGraph;
+  if("documentGraph" in result){
+    const raw=result.documentGraph;
+    if(raw===null)documentGraph=undefined;
+    else {
+      if(!record(raw))return;
+      documentGraph=projectNativeDocumentGraphV2(raw);
+      if(!documentGraph||raw.status!==documentGraph.status||
+          (raw.status==="unavailable"&&documentGraph.status==="unavailable"&&raw.code!==documentGraph.code))return;
+    }
+  }
+  if(documentGraph?.status==="ready"&&(dirty.size||documentGraph!==base.documentGraph)){
+    const entityIds=new Set([
+      ...views.caches.map(byBodyId),...(views.curveCaches??[]).map(byEntityId),
+      ...(views.pointCaches??[]).map(byEntityId),...views.unavailable.map(byEntityId),
+    ]);
+    if(documentGraph.objects.some(o=>o.owner.kind==="model"&&!entityIds.has(o.entityId)))return;
+  }
+  return snapshot(current,result.undoDepth,result.redoDepth,views,documentGraph,true);
 }
 
 /** A renderer may pick only an ordinal of a cache from the current committed snapshot. */

@@ -71,9 +71,20 @@ with sync_playwright() as pw:
  def event(start,name):
     return wait("([m,n])=>proof.calls.slice(m).find(c=>c.request.command?.type===n&&c.reply.ok)",[start,name])
  def model(rev):
-    p=wait("""r=>proof.calls.findLast(c=>c.request.op==='read'&&!c.request.previewLease&&!c.request.entityId&&
-      c.reply.revision===r&&c.reply.ok)""",rev)
-    return {v["entityId"]:v["display"] for v in p["reply"]["result"]["views"]}
+    return wait("""r=>{
+      const snapshots=new Map();
+      for(const c of proof.calls){
+        const {request:q,reply:p}=c;
+        if(q.op!=='read'||q.previewLease||q.entityId||q.entityIds||!p.ok)continue;
+        const {baseRevision,removedEntityIds,views}=p.result;
+        if(baseRevision!==undefined&&!snapshots.has(baseRevision))throw Error('missing committed display base');
+        const rows=new Map(baseRevision===undefined?[]:snapshots.get(baseRevision));
+        for(const id of removedEntityIds??[])rows.delete(id);
+        for(const row of views)rows.set(row.entityId,row.display);
+        snapshots.set(p.revision,rows);
+      }
+      return snapshots.has(r)?Object.fromEntries(snapshots.get(r)):null;
+    }""",rev)
  def undo(before_rev, before):
     start=mark();canvas.focus();page.keyboard.press("Control+z")
     rev=event(start,"undo")["reply"]["revision"]
@@ -216,9 +227,20 @@ with sync_playwright() as pw:
     rev,before,_=scene();marquee();start=mark();issue("ArrayLinear");issue("3");click([0,0,0]);hover([0,8,0])
     wait("()=>proof.ghosts().length>0")
     assert not page.evaluate("m=>proof.calls.slice(m).some(c=>c.request.command?.type==='array_batch')",start)
-    click([0,8,0]);page.keyboard.press("Enter")
-    ack,after=verify_edit(start,"array_batch",rev,before)
-    assert ack["request"]["command"]["pattern"]=={"kind":"linear","copies":2,"world_step":{"x":0,"y":8,"z":0}},ack
+    click([0,8,0])
+    preview=event(start,"preview")
+    cmd=preview["request"]["command"]["edit"]
+    assert cmd["type"]=="array_batch" and sorted(t["id"] for t in cmd["targets"])==sorted(before),cmd
+    assert cmd["pattern"]=={"kind":"linear","copies":2,"world_step":{"x":0,"y":8,"z":0}},cmd
+    output_ids=[d["entity_id"] for d in cmd["outputs"]]
+    painted=wait("m=>proof.calls.slice(m).find(c=>c.request.entityIds&&c.request.previewLease&&c.reply.ok)",start)
+    assert painted["request"]["entityIds"]==output_ids
+    assert sorted(v["entityId"] for v in painted["reply"]["result"]["views"])==sorted(output_ids)
+    page.keyboard.press("Enter"); page.mouse.wheel(0,400)
+    ack=event(start,"commit_preview")
+    assert ack["reply"]["revision"]==rev+1
+    assert sorted(ack["reply"]["result"]["reply"]["output"]["change"]["upserted"])==sorted(output_ids)
+    after=model(rev+1)
     assert len(after)==12,after.keys()
     undo(rev+1,before)
     print("PASS mixed ArrayLinear two-point vector, real preview, eight copies, one undo",flush=True)

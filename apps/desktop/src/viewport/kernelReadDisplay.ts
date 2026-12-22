@@ -78,10 +78,11 @@ const sameBasis=(a:KernelDisplayPlacementV2,b:KernelDisplayPlacementV2)=>
   a===b||samePosition(a.x_axis,b.x_axis)&&samePosition(a.y_axis,b.y_axis)&&samePosition(a.normal,b.normal);
 
 const visible=(o:THREE.Object3D):boolean=>o.visible&&(!o.parent||visible(o.parent));
-const objectVisible=(o:THREE.Object3D)=>{
+const materialVisible=(o:THREE.Object3D)=>{
   const mat=(o as THREE.Mesh).material;
-  return visible(o)&&(!mat||(Array.isArray(mat)?mat.some(m=>m.visible):mat.visible));
+  return !mat||(Array.isArray(mat)?mat.some(m=>m.visible):mat.visible);
 };
+const objectVisible=(o:THREE.Object3D)=>visible(o)&&materialVisible(o);
 function withinClip(camera:THREE.Camera,point:THREE.Vector3) {
   const z=point.clone().project(camera).z;
   return Number.isFinite(z)&&z>=-1&&z<=1;
@@ -99,7 +100,7 @@ export class KernelReadDisplay {
   #cornerWire?:THREE.Line;
   #nativeGhost?:ReturnType<typeof mountNativeBatchGhostV2>;
   #bodyById=new Map<string,BodyResident>();
-  #activeMaskRestores=new Set<()=>void>();
+  #activeMasks=new Map<THREE.Object3D,()=>void>();
   #bodyBounds=new Map<string,{basis:THREE.Matrix3;offsets:THREE.Box3}>();
   #curveById=new Map<string,CurveResident>();
   #highlightedCurves=new Set<CurveResident>();
@@ -147,7 +148,7 @@ export class KernelReadDisplay {
       this.setCornerPreview();
       this.setExactSelectionV2(undefined);
       this.setExactCurveHighlightV2();
-      for(const restore of this.#activeMaskRestores)restore();
+      for(const restore of this.#activeMasks.values())restore();
     }
     const reuse=!!prior&&!!viewV2&&prior.documentId===viewV2.documentId&&prior.revision<=viewV2.revision;
     const graphChanged=exactChanged&&(!reuse||prior?.documentGraph!==viewV2?.documentGraph);
@@ -503,11 +504,18 @@ export class KernelReadDisplay {
     if(!box.isEmpty())return {box,bodies,curves};
   }
 
+  /** A detached preview masks drawing, not the user's right to deselect
+   * the committed source. Do not apply this exception to normal or subobject
+   * picks, and never infer mask status from a hidden flag alone. */
+  #canSubtractMasked(surface:THREE.Object3D){
+    return this.#activeMasks.has(surface)&&!!surface.parent&&visible(surface.parent)&&materialVisible(surface);
+  }
+
   /** Expand authenticated hits, never a user-entered ID. Every member needs
    * a current renderer resident and whole-object proof; never move part of a
    * group when a hidden, locked or unsupported member cannot be picked. */
   expandExactGroupSelectionV2(binding:KernelViewportV2Binding,hits:ExactMarqueeSelectionV2,
-      allowBody:(id:string)=>boolean,allowCurve:(id:string)=>boolean,allowPoint=allowCurve):ExactMarqueeSelectionV2 {
+      allowBody:(id:string)=>boolean,allowCurve:(id:string)=>boolean,allowPoint=allowCurve,subtract=false):ExactMarqueeSelectionV2 {
     const {view}=binding, graph=view.documentGraph;
     if(this.#frameV2!==view)return {bodies:[],curves:[]};
     if(graph?.status!=="ready"||!graph.groups.length)return hits;
@@ -522,7 +530,8 @@ export class KernelReadDisplay {
       if(receipts.has(id))return receipts.get(id);
       const body=this.#bodyById.get(id), curve=this.#curveById.get(id);
       let pick:KernelDisplayPickV2|ExactCurvePickV2|ExactPointPickV2|undefined;
-      if(body&&allowBody(id)&&objectVisible(body.surface)&&!this.#native?.modelStyle(id)?.locked){
+      if(body&&allowBody(id)&&(objectVisible(body.surface)||(subtract&&this.#canSubtractMasked(body.surface)))&&
+          !this.#native?.modelStyle(id)?.locked){
         pick=binding.resolveBody(body.cache);
       }else if(curve&&lease&&allowCurve(id)&&!curve.locked&&objectVisible(curve.wire)&&
         !this.#wire.clippingPlanes?.length&&this.#currentCurveView(view,lease)){
@@ -552,7 +561,7 @@ export class KernelReadDisplay {
    * 2D bounding box. Near/far planes reject behind-camera vertices while
    * crossing can still intersect a face even when every corner is outside. */
   computeExactMarqueeSelection(binding:KernelViewportV2Binding,area:MarqueeState,camera:THREE.Camera,pane:PaneRect,
-      allowBody:(id:string)=>boolean,allowCurve:(id:string)=>boolean,allowPoint=allowCurve) {
+      allowBody:(id:string)=>boolean,allowCurve:(id:string)=>boolean,allowPoint=allowCurve,subtract=false) {
     const bodies:KernelDisplayPickV2[]=[],curves:ExactCurvePickV2[]=[];
     const {view}=binding;
     if(this.#frameV2!==view||view.documentGraph?.status==="unavailable"||this.#wire.clippingPlanes?.length)return {bodies,curves};
@@ -563,9 +572,10 @@ export class KernelReadDisplay {
     camera.updateWorldMatrix(true,false);
     const test=meshMarqueeTest(camera,pane,marqueeRectFromState(m));
     for(const [id,{surface,cache}] of this.#bodyById){
-      if(!allowBody(id)||!objectVisible(surface)||this.#native?.modelStyle(id)?.locked)continue;
+      const masked=subtract&&this.#canSubtractMasked(surface);
+      if(!allowBody(id)||(!masked&&!objectVisible(surface))||this.#native?.modelStyle(id)?.locked)continue;
       if(!surface.geometry.boundingBox)surface.geometry.computeBoundingBox();
-      if(!test({id,object:surface,box:surface.geometry.boundingBox!}))continue;
+      if(!test({id,object:surface,box:surface.geometry.boundingBox!},masked))continue;
       // This is a body hit, not a specific face. Only the issuing binding can
       // later authenticate this receipt for a body edit on the current lease.
       const body=binding.resolveBody(cache);
@@ -582,7 +592,7 @@ export class KernelReadDisplay {
     }
     const points=lease?this.pointDisplay.marquee(view,lease,m,camera,pane)
       .filter(p=>allowPoint(p.entityId)&&binding.mintPointAuthority(p,()=>this.pointDisplay.owns(p,view,lease))):[];
-    return this.expandExactGroupSelectionV2(binding,{bodies,curves,...(points.length?{points}:{})},allowBody,allowCurve,allowPoint);
+    return this.expandExactGroupSelectionV2(binding,{bodies,curves,...(points.length?{points}:{})},allowBody,allowCurve,allowPoint,subtract);
   }
 
   maskV2(view:KernelReadProjectionV2,bodyId:string) {
@@ -591,13 +601,14 @@ export class KernelReadDisplay {
     if(!row||!objectVisible(row.surface))return;
     const {surface,wire}=row, surfaceVisible=surface.visible, wireVisible=wire.visible;
     const restore=()=>{
-      if(!this.#activeMaskRestores.delete(restore))return;
+      if(this.#activeMasks.get(surface)!==restore)return;
+      this.#activeMasks.delete(surface);
       surface.visible=surfaceVisible;wire.visible=wireVisible;
     };
     return {
       hide:()=>{
-        if(this.#frameV2!==view)return;
-        this.#activeMaskRestores.add(restore);
+        if(this.#frameV2!==view||this.#activeMasks.has(surface)||!objectVisible(surface))return;
+        this.#activeMasks.set(surface,restore);
         surface.visible=false;wire.visible=false;
       },
       restore,

@@ -78,8 +78,7 @@ class Live:
     def click(self,v):self.p.mouse.click(*self.xy(v))
     def mark(self):return self.p.evaluate('proof.calls.length')
     def read(self,rev):
-        return self.wait("""r=>proof.calls.findLast(c=>c.request.op==='read'&&!c.request.previewLease&&!c.request.entityId
-          &&c.reply.ok&&c.reply.revision===r)""",rev)['reply']['result']
+        return self.wait('r=>proof.committedRead(r)',rev)
     def committed(self,start,kind):
         row=self.wait("""([m,k])=>proof.calls.slice(m).find(c=>c.request.op==='execute'&&c.request.command?.type===k)""",[start,kind])
         assert row['reply']['ok'],row;return row

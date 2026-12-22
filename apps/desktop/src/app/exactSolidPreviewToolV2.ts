@@ -1,5 +1,6 @@
 import type {createExactAuthoringV2,ExactAuthoringLeaseV2,ExactPreviewLeaseV2} from "./exactAuthoringV2";
 import type {KernelReadProjectionV2,KernelRenderCacheV2} from "./kernelReadProjectionV2";
+import {sameExactPreviewAuthorityV2,type ExactPreviewAuthorityV2} from "./exactPreviewAuthorityV2";
 
 type Authoring=ReturnType<typeof createExactAuthoringV2<KernelReadProjectionV2>>;
 type PreviewController=Pick<Authoring,"previewEdit"|"markPreviewRendered"|"commitPreview"|"cancelPreview">;
@@ -14,7 +15,7 @@ export type ExactSolidPreviewCommandV2=
       {kind:"sealed";void_shell:string}|{kind:"open";opening_faces:readonly string[]}}
   | {type:"offset_solid";body:string;signed_distance:number};
 
-type Context=Readonly<{controller:PreviewController;binding:object;lease:ExactAuthoringLeaseV2}>;
+type Context=Readonly<{controller:PreviewController;binding:object;lease:ExactAuthoringLeaseV2}>&ExactPreviewAuthorityV2;
 export type ExactSolidPreviewPortsV2={
   current():Context|undefined;
   /** Must query the active committed viewport's minting proof, never match a string ID alone. */
@@ -69,6 +70,7 @@ export function createExactSolidPreviewToolV2(ports:ExactSolidPreviewPortsV2){
          (picked.kind==="face"&&(!picked.ids.length||new Set(picked.ids).size!==picked.ids.length||!picked.ids.every(validId))))
         return;
       const expected=Object.freeze({...live.lease}),{controller,binding}=live,bodyId=picked.bodyId;
+      const authority={selectionVersion:live.selectionVersion,planeVersion:live.planeVersion};
       const target:ExactSolidTargetV2=Object.freeze({...picked,lease:expected,
         ...(picked.kind==="face"?{ids:Object.freeze([...picked.ids])}:{})});
       activeCancel?.();
@@ -77,7 +79,7 @@ export function createExactSolidPreviewToolV2(ports:ExactSolidPreviewPortsV2){
       const valid=()=>{
         const context=ports.current(),source=ports.resolve(brandedPick);
         return !closed&&context?.controller===controller&&context.binding===binding&&sameLease(context.lease,expected)&&
-          !!source&&sameTarget(target,source);
+          sameExactPreviewAuthorityV2(authority,context)&&!!source&&sameTarget(target,source);
       };
       async function retire(){
         const previous=draft;draft=undefined;

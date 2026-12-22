@@ -2,6 +2,7 @@ import type { ExactV2PickSelection } from "./exactAppSessionV2";
 import type { KernelDisplayPickV2, KernelReadProjectionV2 } from "./kernelReadProjectionV2";
 import type { ExactPointPickV2 } from "../viewport/exactPointResidentsV2";
 import type { ExactCurvePickV2 } from "../viewport/kernelReadDisplay";
+import {createExactInteractionRefV2} from "./exactPreviewAuthorityV2";
 
 export type ExactPickGroupV2 = Readonly<{
   points?:readonly ExactPointPickV2[];
@@ -21,11 +22,11 @@ const empty: Snapshot = Object.freeze({});
 /** Retain the actual proof objects, never reconstruct a pick from an entity ID.
  * A marquee retains explicit whole-object targets; it cannot authorize a subobject edit. */
 export function createExactInteractionSelectionV2() {
-  let state = empty;
+  const state = createExactInteractionRefV2(empty);
   const listeners = new Set<() => void>();
   const publish = (next: Snapshot) => {
-    if (next === state) return;
-    state = next;
+    if (next === state.current) return;
+    state.current = next;
     for (const listener of listeners) listener();
   };
   const groupEdit = <T>(before: readonly T[], hits: readonly T[], id: (p: T) => string, mode: ExactPickModeV2) => {
@@ -37,21 +38,22 @@ export function createExactInteractionSelectionV2() {
     return [...map.values()];
   };
   return {
-    get: () => state,
+    get: () => state.current,
+    get version(){return state.version;},
     subscribe(listener: () => void) { listeners.add(listener); return () => {listeners.delete(listener);}; },
     clear: () => publish(empty),
     body: (view: KernelReadProjectionV2, selection: ExactV2PickSelection) => publish({view,body:selection}),
     curve: (view: KernelReadProjectionV2, pick: ExactCurvePickV2) => publish({view,curve:pick}),
     components(view:KernelReadProjectionV2,hits:readonly KernelDisplayPickV2[]) {
       if(!hits.length)return;
-      const last=state.view===view?state:empty;
+      const last=state.current.view===view?state.current:empty;
       const picks=groupEdit(last.subObjects??(last.body?.intent==="subObject"?[last.body.pick]:[]),
         hits,p=>JSON.stringify([p.bodyId,p.kind,p.id]),"add");
       publish(picks.length===1?{view,body:{intent:"subObject",pick:picks[0]}}:{view,subObjects:picks});
     },
     marquee(view: KernelReadProjectionV2, hits: ExactPickGroupV2, mode: ExactPickModeV2) {
       if (mode !== "replace" && !hits.bodies.length && !hits.curves.length && !hits.points?.length) return;
-      const last = state.view === view ? state : empty;
+      const last = state.current.view === view ? state.current : empty;
       const beforeBodies=last.group?.bodies??(last.body?.intent==="body"?[last.body.pick]:[]);
       const beforeCurves=last.group?.curves??(last.curve?[last.curve]:[]);
       const bodies=groupEdit(beforeBodies,hits.bodies,p=>p.bodyId,mode);

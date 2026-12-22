@@ -1040,7 +1040,7 @@ export function computeInteractivePreview(
   const labelAt = (text: string, anchor: Pt) => { out.dimensionLabel = text; out.dimensionAnchor = copyPt(anchor); };
   const cen = centerYes(session);
 
-  if (session.exactArray && !session.exactArray.alive()) return {...out,markers:[]};
+  if (session.exactArray && (!session.exactArray.alive()||session.exactArray.nativePreviewActive?.())) return {...out,markers:[]};
   if (session.unitCell) {
     const cell = session.unitCell;
     const diagonal=p1??cursor, heightHover=session.stepIndex===5?cursor:undefined;

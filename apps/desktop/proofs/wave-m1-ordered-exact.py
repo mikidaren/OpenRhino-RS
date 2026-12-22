@@ -48,8 +48,8 @@ def verify(browser,name):
         assert q["reply"].get("ok"),q
         return q
     def views(rev):
-        r=wait("""r=>proof.calls.findLast(x=>x.request.op==='read'&&!x.request.entityId&&!x.request.previewLease&&x.reply.revision===r&&x.reply.ok)""",rev)
-        return {v["entityId"]:v["display"] for v in r["reply"]["result"]["views"]}
+        result=wait("r=>proof.committedRead(r)",rev)
+        return {v["entityId"]:v["display"] for v in result["views"]}
     def make(a,b):
         fmt=lambda p:",".join(str(c)+"m" for c in p)
         start=mark();issue("Line From="+fmt(a)+" To="+fmt(b))

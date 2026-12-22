@@ -1,5 +1,8 @@
 import {expect,it,vi} from "vitest";
 import {bindKernelViewportV2} from "./kernelViewportV2";
+import {createExactArrayDraftV2} from "./exactArrayDraftV2";
+import type {ExactOutputsPreviewV2} from "../viewport/exactOutputsPreviewSceneV2";
+import type {ExactAuthoringLeaseV2,ExactPreviewOutputV2} from "./exactAuthoringV2";
 import {applyExactArrayOutcomeV2,startExactArrayV2} from "./exactArrayToolV2";
 import type {KernelCurveRenderCacheV2,KernelReadProjectionV2,KernelRenderCacheV2} from "./kernelReadProjectionV2";
 import type {createExactAppSessionV2} from "./exactAppSessionV2";
@@ -23,19 +26,34 @@ const view:KernelReadProjectionV2={...lease,caches:[cache,surface],curveCaches:[
 const click=(s:State,p:[number,number,number])=>applyInteractivePoint(s,p,"Default",[]).session!;
 const textOutcome=(s:State,value:string)=>applyInteractiveTextInput(s,value,[0,0,0],"Default",[]);
 const text=(s:State,value:string)=>textOutcome(s,value).session!;
-const setup=(name:"Array"|"ArrayLinear"|"ArrayPolar",selected=true,plane=WORLD_TOP_CPLANE)=>{
-  const binding=bindKernelViewportV2(view,()=>lease);
+const setup=(name:"Array"|"ArrayLinear"|"ArrayPolar",selected=true,plane=WORLD_TOP_CPLANE,useNativePreview=false,withPoint=false)=>{
+  const point={entityId:"point",point:{x:4,y:6,z:1}};
+  const sourceView=withPoint?{...view,pointCaches:[point]}:view;
+  const binding=bindKernelViewportV2(sourceView,()=>lease);
   const linePick={...lease,kind:"curve" as const,entityId:"line"};
   binding.mintCurveAuthority(linePick,()=>true);
-  const original:Selection={view,group:{bodies:[binding.resolveBody(cache)!,binding.resolveBody(surface)!],curves:[linePick]}};
+  const pointPick={...lease,kind:"point" as const,entityId:point.entityId};
+  if(withPoint)binding.mintPointAuthority(pointPick,()=>true);
+  const original:Selection={view:sourceView,group:{bodies:[binding.resolveBody(cache)!,binding.resolveBody(surface)!],curves:[linePick],
+    ...(withPoint?{points:[pointPick]}:{})}};
   let selection=selected?original:{};
   type Receipt = {kind:"published";revision:number} | {kind:"rejected";code:string;message:string};
   const execute=vi.fn(async (_lease:unknown,_packet:unknown):Promise<Receipt>=>({kind:"published",revision:8}));
-  const bridge={controller:{canSave:()=>true,execute}};
+  let overlay:ExactOutputsPreviewV2|undefined,selectionVersion=0,planeVersion=0;
+  const previewOutputs=vi.fn(async (p:ExactAuthoringLeaseV2,owner:string,outputs:readonly ExactPreviewOutputV2[],_command:unknown)=>
+    ({kind:"preview" as const,lease:{...p,owner,generation:1,outputs},revision:p.revision,projection:view}));
+  const commitPreviewOutputs=vi.fn(async()=>({kind:"published" as const,revision:8}));
+  const cancelPreviewOutputs=vi.fn(async()=>({kind:"unchanged" as const,revision:7}));
+  const markPreviewOutputsRendered=vi.fn(()=>true);
+  const bridge={controller:{canSave:()=>true,execute,previewOutputs,commitPreviewOutputs,cancelPreviewOutputs,markPreviewOutputsRendered}};
   const owner={active:()=>bridge,current:()=>lease} as unknown as ReturnType<typeof createExactAppSessionV2>;
   const report=vi.fn();
-  return {session:startExactArrayV2(name,binding,()=>selection,owner,()=>plane,report).session!,
-    select:(value=original)=>{selection=value;},execute,report};
+  const draft=useNativePreview?createExactArrayDraftV2(v=>overlay=v,report):undefined;
+  return {session:startExactArrayV2(name,binding,()=>selection,owner,()=>plane,report,{draft,
+    readAuthority:()=>({selectionVersion,planeVersion}),mintOwner:()=>"command-owner"}).session!,
+    select:(value=original)=>{selection=value;selectionVersion++;draft?.invalidate();},
+    bumpPlane:()=>{planeVersion++;draft?.invalidate();},execute,report,previewOutputs,
+    commitPreviewOutputs,cancelPreviewOutputs,overlay:()=>overlay};
 };
 
 const xyz=(x:number,y:number,z:number)=>({x,y,z});
@@ -141,4 +159,79 @@ it("surfaces the exact kernel refusal without retrying through the legacy path",
   await Promise.resolve();
   expect(context.report).toHaveBeenCalledWith("error",expect.stringMatching(/exactly orthogonal/));
   expect(context.execute).toHaveBeenCalledTimes(1);
+});
+
+const flush=async()=>{for(let i=0;i<10;i++)await Promise.resolve();};
+it("routes final exact ArrayLinear mouse picks to a real draft before accepting Enter",async()=>{
+  const p=setup("ArrayLinear",true,WORLD_TOP_CPLANE,true);
+  const one=click(text(p.session,"3"),[1,2,5]);
+  const second=applyInteractivePoint(one,[2,4,8],"Default",[]);
+  applyExactArrayOutcomeV2(one.exactArray!,second);
+  await flush();
+  expect(p.previewOutputs).toHaveBeenCalledTimes(1);
+  expect(p.previewOutputs.mock.calls[0][2].map(o=>o.kind)).toEqual(["body","body","curve","body","body","curve"]);
+  expect(p.previewOutputs.mock.calls[0][3]).toMatchObject({type:"array_batch",
+    pattern:{kind:"linear",world_step:{x:1,y:2,z:3},copies:2}});
+  expect(ghosts(second.session!,[2,4,8]).meshes).toEqual([]);
+  expect(p.execute).not.toHaveBeenCalled();
+  applyExactArrayOutcomeV2(one.exactArray!,finishInteractiveSession(second.session!,"Default"));
+  await flush();expect(p.commitPreviewOutputs).not.toHaveBeenCalled();
+  const native=p.overlay()!;
+  native.rendered(native.lease.outputs.map(o=>o.id),native.projection);
+  await flush();
+  expect(p.commitPreviewOutputs).toHaveBeenCalledTimes(1);
+  expect(p.previewOutputs).toHaveBeenCalledTimes(1);
+  expect(p.execute).not.toHaveBeenCalled();
+});
+
+it("requests actual point output rows and respects the native 256-output cap",async()=>{
+  const p=setup("ArrayLinear",true,WORLD_TOP_CPLANE,true,true);
+  expect(p.session.exactArray?.maxItems).toBe(65); // 64 stations * 4 mixed sources
+  const one=click(text(p.session,"3"),[1,2,5]);
+  applyExactArrayOutcomeV2(one.exactArray!,applyInteractivePoint(one,[2,4,8],"Default",[]));
+  await flush();
+  expect(p.previewOutputs.mock.calls[0][2].map(o=>o.kind)).toEqual(
+    ["body","body","curve","point","body","body","curve","point"]);
+  expect(p.execute).not.toHaveBeenCalled();
+});
+
+it("cancels the staged ArrayLinear on a workplane version advance even if its object reference is unchanged",async()=>{
+  const p=setup("ArrayLinear",true,WORLD_TOP_CPLANE,true);
+  const one=click(text(p.session,"3"),[1,2,5]);
+  const second=applyInteractivePoint(one,[2,4,8],"Default",[]);
+  applyExactArrayOutcomeV2(one.exactArray!,second);
+  await flush();expect(p.overlay()).toBeDefined();
+  p.bumpPlane();
+  await flush();
+  expect(p.cancelPreviewOutputs).toHaveBeenCalledTimes(1);
+  applyExactArrayOutcomeV2(one.exactArray!,finishInteractiveSession(second.session!,"Default"));
+  expect(p.commitPreviewOutputs).not.toHaveBeenCalled();
+  expect(p.execute).not.toHaveBeenCalled();
+});
+
+it("stages the exact rectangular pattern after the last Z spacing input and before Enter",async()=>{
+  const p=setup("Array",true,WORLD_TOP_CPLANE,true);
+  const counts=["2","2","2"].reduce(text,p.session);
+  const base=click(click(counts,[0,0,0]),[4,5,0]);
+  const ready=textOutcome(base,"ZSpacing=3m");
+  applyExactArrayOutcomeV2(base.exactArray!,ready);
+  await flush();
+  expect(p.previewOutputs.mock.calls[0][3]).toMatchObject({pattern:{kind:"rectangular",counts:[2,2,2],
+    world_steps:[xyz(4,0,0),xyz(0,5,0),xyz(0,0,3)]}});
+  expect(p.previewOutputs.mock.calls[0][2]).toHaveLength(21);
+  expect(p.commitPreviewOutputs).not.toHaveBeenCalled();
+});
+
+it("stages the exact polar pattern after fill angle input and cancels on Escape",async()=>{
+  const p=setup("ArrayPolar",true,WORLD_TOP_CPLANE,true);
+  const count=text(click(p.session,[1,2,3]),"4");
+  const ready=textOutcome(count,"360");
+  applyExactArrayOutcomeV2(count.exactArray!,ready);
+  await flush();
+  expect(p.previewOutputs.mock.calls[0][3]).toMatchObject({pattern:{kind:"polar",world_pivot:xyz(1,2,3),
+    world_axis:xyz(0,0,1),quarter_turn_step:1,copies:3}});
+  ready.session?.exactDocumentCancel?.();
+  await flush();
+  expect(p.cancelPreviewOutputs).toHaveBeenCalledTimes(1);
+  expect(p.commitPreviewOutputs).not.toHaveBeenCalled();
 });

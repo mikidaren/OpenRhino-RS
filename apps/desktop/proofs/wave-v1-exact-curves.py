@@ -77,8 +77,10 @@ with sync_playwright() as pw:
         field.press("Enter")
 
     def model_ids(start, ids, present):
-        wait("""([m,ids,yes])=>proof.calls.slice(m).findLast(c=>c.request.op==='read'&&!c.request.previewLease&&!c.request.entityId&&c.reply.ok&&
-          ids.every(id=>c.reply.result.views.some(v=>v.entityId===id)===yes))""", [start, ids, present])
+        wait("""([m,ids,yes])=>{
+          const frame=proof.committedRead(undefined,undefined,m);
+          return frame&&ids.every(id=>frame.views.some(v=>v.entityId===id)===yes);
+        }""", [start, ids, present])
 
     def xy(p):
         pos=page.evaluate("p=>proof.xy(p)", p)
