@@ -1,0 +1,93 @@
+{
+  "scope": "exact bounded native cardinal single rectangular portal; no general STEP claim",
+  "reader": "FreeCAD 1.0.0",
+  "cli_sha256": "44943c1b00ed4254286595e66891d3f6a889bc83f6b46fb4d5023f43db20ce0a",
+  "before_sha256": "1f7e4ec2063142b9af0223a724aba29d39207c4d4df791bab1b5830c0934adf4",
+  "after_sha256": "2615ecdf83d90e0e974898e0583235c75055793c9837d5d8acc04c466bb4c74d",
+  "results": [
+    {
+      "phase": "before",
+      "schema": "ap214",
+      "volume_m3": 5.31,
+      "area_m2": 58.93999999999998,
+      "material_probes": 45,
+      "closed": true,
+      "native_structural_equal": true,
+      "native_archive_bytes_equal": false,
+      "signed_zero_differences": 14,
+      "cold_step_bytes_equal": true,
+      "cold_mm_edit_equal": true,
+      "step_sha256": "ac5cc359065e1655569844e586e090517b7704b8205542f34ce54849b8316cf8"
+    },
+    {
+      "phase": "before",
+      "schema": "ap242",
+      "volume_m3": 5.31,
+      "area_m2": 58.93999999999998,
+      "material_probes": 45,
+      "closed": true,
+      "native_structural_equal": true,
+      "native_archive_bytes_equal": false,
+      "signed_zero_differences": 14,
+      "cold_step_bytes_equal": true,
+      "cold_mm_edit_equal": true,
+      "step_sha256": "751587c657aa00aa1cf2591df5c022a34d0ac705134eff456355ddaa9ea9366a"
+    },
+    {
+      "phase": "after",
+      "schema": "ap214",
+      "volume_m3": 5.31,
+      "area_m2": 58.93999999999998,
+      "material_probes": 45,
+      "closed": true,
+      "native_structural_equal": true,
+      "native_archive_bytes_equal": false,
+      "signed_zero_differences": 14,
+      "cold_step_bytes_equal": true,
+      "cold_mm_edit_equal": true,
+      "step_sha256": "99a665c633f3f8180f125c55c6c2118120a78d970b9fe0f7cebac2db8262a432"
+    },
+    {
+      "phase": "after",
+      "schema": "ap242",
+      "volume_m3": 5.31,
+      "area_m2": 58.93999999999998,
+      "material_probes": 45,
+      "closed": true,
+      "native_structural_equal": true,
+      "native_archive_bytes_equal": false,
+      "signed_zero_differences": 14,
+      "cold_step_bytes_equal": true,
+      "cold_mm_edit_equal": true,
+      "step_sha256": "b74e9d0c25022b079118c51f8cb3fcc90c53638754ad790aae5b11e5cb99985f"
+    },
+    {
+      "phase": "placed-peer",
+      "schema": "ap214",
+      "volume_m3": 5.31,
+      "area_m2": 58.93999999999998,
+      "material_probes": 45,
+      "closed": true,
+      "native_structural_equal": true,
+      "native_archive_bytes_equal": false,
+      "signed_zero_differences": 14,
+      "cold_step_bytes_equal": true,
+      "cold_mm_edit_equal": true,
+      "step_sha256": "516d110ed89d258644136733f2971a5116964c6ffcd46aff989a59a8d8a98081"
+    },
+    {
+      "phase": "placed-peer",
+      "schema": "ap242",
+      "volume_m3": 5.31,
+      "area_m2": 58.93999999999998,
+      "material_probes": 45,
+      "closed": true,
+      "native_structural_equal": true,
+      "native_archive_bytes_equal": false,
+      "signed_zero_differences": 14,
+      "cold_step_bytes_equal": true,
+      "cold_mm_edit_equal": true,
+      "step_sha256": "2dfd1779bd666fd105575e8dfece25396bec2a10576b07d6d87c13e7879a69af"
+    }
+  ]
+}

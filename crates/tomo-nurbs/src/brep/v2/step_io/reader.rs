@@ -38,7 +38,10 @@ pub fn read_step(text: &str) -> R<BrepBodyV2> {
     let repr = d.args(d.unique(rep_kind)?, rep_kind, 3)?;
     let items = repr[1].refs()?;
     let solid = d.unique(body_kind)?;
-    let scale = d.scale(repr[2].id()?)?;
+    let context=repr[2].id()?;
+    let declared_scale=d.scale(context)?;
+    let cardinal_mm=cardinal_portal_mm::declared(&d,context,declared_scale,open,sealed_box)?;
+    let scale=if cardinal_mm{1.}else{declared_scale};
     for &i in &items {
         if i != solid {
             check(
@@ -66,6 +69,7 @@ pub fn read_step(text: &str) -> R<BrepBodyV2> {
     };
     let shell = d.args(shell_id, shell_kind, 2)?;
     if !open && !sealed_box && charted_solid::source_candidate(&d, shell)? {
+        check(!cardinal_mm,"whole-mm portal must use the ordinary native solid reader")?;
         let placement = certify_single_representation(&d, scale, rep_kind, false)?;
         return charted_solid::read(&d, scale, shell_id, BodyId(name(&a[0], solid)?), placement);
     }
@@ -697,6 +701,9 @@ pub fn read_step(text: &str) -> R<BrepBodyV2> {
     distinct!(body.faces);
     // Convert all lengths to body-local metres before certifying ownership,
     // orientation and volume. An exchange file is never a trusted solid.
+    if cardinal_mm {
+        body=cardinal_portal_mm::into_metric(&body)?;
+    }
     if let Some((id, profile)) = flipped {
         let convex = matches!(profile, sealed_box_void_plan::SealedVoidProfile::Convex);
         void_orientation::orient_planar_void(&mut body, &id, convex)?;

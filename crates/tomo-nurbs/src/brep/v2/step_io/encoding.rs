@@ -3,6 +3,7 @@ use super::*;
 pub(super) struct Writer {
     pub(super) entities: Vec<String>,
     pub(super) affine_mm: bool,
+    pub(super) integer_portal:bool,
 }
 impl Writer {
     pub(super) fn put(&mut self, s: impl Into<String>) -> u64 {
@@ -20,11 +21,12 @@ impl Writer {
                 .map(affine_mm::mm_literal);
             return Ok(self.put(format!("{k}('',({x},{y},{z}))")));
         }
+        let emit=|v:f64|real(if self.integer_portal&&v==0.{0.}else{v});
         Ok(self.put(format!(
             "{k}('',({},{},{}))",
-            real(p.x),
-            real(p.y),
-            real(p.z)
+            emit(p.x),
+            emit(p.y),
+            emit(p.z)
         )))
     }
     pub(super) fn axis(&mut self, f: Plane) -> R<u64> {

@@ -689,6 +689,7 @@ pub use move_opening::move_planar_wall_opening;
 #[path = "planar_wall_opening_mm.rs"]
 mod opening_mm;
 pub use opening_mm::{cut_planar_wall_opening_mm, move_planar_wall_opening_mm};
+pub(in crate::brep::v2) use opening_mm::recode_wall_step_mm;
 
 #[cfg(test)]
 #[path = "planar_wall_opening_tests.rs"]
