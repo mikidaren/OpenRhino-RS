@@ -1,28 +1,24 @@
 //! In-process review of trusted native-selected source bytes, not a file
-//! picker, renderer command, model import, or authority to edit a model.
+//! picker or renderer command. An explicitly accepted stamp can be
+//! installed only into its own pristine native-bound project.
 //! The native owner must call the focus, selection, and CPlane hooks at its
 //! actual accepted viewport events and confirm the reviewed summary itself.
-use super::NativeKernelSessionV2;
+use super::{NativeExactProjectHandleV2, NativeKernelSessionV2};
 use serde::Serialize;
 use std::{
     sync::{Arc, Weak},
     time::{Duration, Instant},
 };
-use tomo_cad::{
-    exact_curves::ExactDxfUnitPolicy,
-    exact_dxf_candidate::{
-        prepare_reviewed_dxf_with_source_evidence, ReviewedDxfCandidate, ReviewedDxfSourceBinding,
-    },
-    exact_dxf_profile::source_audit::DxfSourceAuditV1,
-    ifc4::{prepare_ifc_file_source, IfcNativeSource, IfcSourceSchema, MAX_IFC4_SPF_BYTES},
+use tomo_cad::ifc4::{IfcSourceSchema, MAX_IFC4_SPF_BYTES};
+pub use tomo_kernel_wasm::session_v2::native_project::reviewed_source::{
+    NativeReviewedCadSource as NativeCadReviewCandidate, NativeReviewedDxf as NativeCadReviewDxf,
+    MAX_NATIVE_DXF_REVIEW_BYTES,
 };
+use tomo_kernel_wasm::session_v2::native_project::NativeProjectError;
 use tomo_kernel_wasm::session_v2::{
     native_review_pin::NativeDocumentRevisionV2, KernelDocumentRegistryV2,
 };
 
-// The stricter host-side DXF source-evidence profile is capped independently
-// of the geometry-only preparation route.
-pub const MAX_NATIVE_DXF_REVIEW_BYTES: usize = 2 * 1024 * 1024;
 const NATIVE_REVIEW_LIFETIME: Duration = Duration::from_secs(120);
 
 type Result<T> = std::result::Result<T, NativeCadReviewError>;
@@ -36,6 +32,8 @@ pub enum NativeCadReviewError {
     Busy,
     UnknownStamp,
     Stale,
+    DestinationUnavailable,
+    ArchiveCommitFailed,
 }
 
 /// Trusted bytes from a native source selection mechanism. Never derive this
@@ -69,76 +67,35 @@ pub struct NativeCadReviewSummary {
     pub session_omissions: usize,
 }
 
-/// Owned source, exact geometry and lineage kept together in Rust only.
-pub struct NativeCadReviewDxf {
-    source_utf8: String,
-    geometry: ReviewedDxfCandidate,
-    source_audit: DxfSourceAuditV1,
-    source_bindings: Vec<ReviewedDxfSourceBinding>,
-    exact_traversal_complete: bool,
-}
-
-impl NativeCadReviewDxf {
-    pub fn source_utf8(&self) -> &str {
-        &self.source_utf8
-    }
-
-    pub fn geometry(&self) -> &ReviewedDxfCandidate {
-        &self.geometry
-    }
-
-    pub fn source_audit(&self) -> &DxfSourceAuditV1 {
-        &self.source_audit
-    }
-
-    pub fn source_bindings(&self) -> &[ReviewedDxfSourceBinding] {
-        &self.source_bindings
-    }
-
-    pub fn exact_traversal_complete(&self) -> bool {
-        self.exact_traversal_complete
-    }
-}
-
-/// A successful native confirmation returns the read-only evidence, never a
-/// commit lease. It has no renderer deserialization or serialization route.
-#[must_use]
-pub enum NativeCadReviewCandidate {
-    Dxf(Box<NativeCadReviewDxf>),
-    Ifc(Box<IfcNativeSource<'static>>),
-}
-
-impl NativeCadReviewCandidate {
-    fn summary(&self) -> NativeCadReviewSummary {
-        match self {
-            Self::Dxf(dxf) => NativeCadReviewSummary {
-                format: NativeCadReviewFormat::Dxf,
-                exact_entities: dxf.geometry.entity_ids.len(),
-                source_omissions: dxf
-                    .geometry
-                    .source_records
-                    .iter()
-                    .filter(|row| row.reason.is_some())
-                    .count(),
-                excluded_block_records: dxf
-                    .geometry
-                    .excluded_blocks
-                    .iter()
-                    .map(|block| block.records.len())
-                    .sum(),
-                session_omissions: dxf.geometry.session_omissions.len(),
+fn summary(candidate: &NativeCadReviewCandidate) -> NativeCadReviewSummary {
+    match candidate {
+        NativeCadReviewCandidate::Dxf(dxf) => NativeCadReviewSummary {
+            format: NativeCadReviewFormat::Dxf,
+            exact_entities: dxf.geometry().entity_ids.len(),
+            source_omissions: dxf
+                .geometry()
+                .source_records
+                .iter()
+                .filter(|row| row.reason.is_some())
+                .count(),
+            excluded_block_records: dxf
+                .geometry()
+                .excluded_blocks
+                .iter()
+                .map(|block| block.records.len())
+                .sum(),
+            session_omissions: dxf.geometry().session_omissions.len(),
+        },
+        NativeCadReviewCandidate::Ifc(ifc) => NativeCadReviewSummary {
+            format: match ifc.source_format() {
+                IfcSourceSchema::Ifc4 => NativeCadReviewFormat::Ifc4,
+                IfcSourceSchema::Ifc2x3 => NativeCadReviewFormat::Ifc2x3,
             },
-            Self::Ifc(ifc) => NativeCadReviewSummary {
-                format: match ifc.source_format() {
-                    IfcSourceSchema::Ifc4 => NativeCadReviewFormat::Ifc4,
-                    IfcSourceSchema::Ifc2x3 => NativeCadReviewFormat::Ifc2x3,
-                },
-                exact_entities: ifc.source_products().len(),
-                source_omissions: 0,
-                excluded_block_records: 0,
-                session_omissions: 0,
-            },
-        }
+            exact_entities: ifc.source_products().len(),
+            source_omissions: 0,
+            excluded_block_records: 0,
+            session_omissions: 0,
+        },
     }
 }
 
@@ -155,37 +112,17 @@ impl NativeCadReviewInput {
     }
 
     fn prepare(self) -> Result<NativeCadReviewCandidate> {
-        match self {
-            Self::Dxf(bytes) => {
-                let source_utf8 =
-                    String::from_utf8(bytes).map_err(|_| NativeCadReviewError::SourceRejected)?;
-                let evidence = prepare_reviewed_dxf_with_source_evidence(
-                    source_utf8.as_bytes(),
-                    ExactDxfUnitPolicy::RequireInsunits,
-                )
-                .map_err(|_| NativeCadReviewError::SourceRejected)?;
-                let geometry = evidence.candidate;
-                let source_audit = evidence.source_audit;
-                let source_bindings = evidence.source_bindings;
-                let exact_traversal_complete = evidence.exact_traversal_complete;
-                Ok(NativeCadReviewCandidate::Dxf(Box::new(
-                    NativeCadReviewDxf {
-                        source_utf8,
-                        geometry,
-                        source_audit,
-                        source_bindings,
-                        exact_traversal_complete,
-                    },
-                )))
-            }
-            Self::Ifc(bytes) => {
-                let source =
-                    String::from_utf8(bytes).map_err(|_| NativeCadReviewError::SourceRejected)?;
-                let ifc = prepare_ifc_file_source(source)
-                    .map_err(|_| NativeCadReviewError::SourceRejected)?;
-                Ok(NativeCadReviewCandidate::Ifc(Box::new(ifc)))
-            }
+        let (bytes, dxf) = match self {
+            Self::Dxf(bytes) => (bytes, true),
+            Self::Ifc(bytes) => (bytes, false),
+        };
+        let source = String::from_utf8(bytes).map_err(|_| NativeCadReviewError::SourceRejected)?;
+        if dxf {
+            NativeCadReviewCandidate::prepare_dxf(source)
+        } else {
+            NativeCadReviewCandidate::prepare_ifc(source)
         }
+        .map_err(|_| NativeCadReviewError::SourceRejected)
     }
 }
 
@@ -398,7 +335,7 @@ impl NativeKernelSessionV2 {
         candidate: NativeCadReviewCandidate,
         clock: impl FnOnce() -> Instant,
     ) -> Result<(NativeCadReviewStamp, NativeCadReviewSummary)> {
-        let summary = candidate.summary();
+        let summary = summary(&candidate);
         let registry = self
             .0
             .lock()
@@ -449,21 +386,39 @@ impl NativeKernelSessionV2 {
             .1
             .lock()
             .map_err(|_| NativeCadReviewError::HostUnavailable)?;
-        if !review
-            .pending
-            .as_ref()
-            .is_some_and(|pending| Arc::ptr_eq(&pending.stamp, &stamp.0))
-        {
-            return Err(NativeCadReviewError::UnknownStamp);
+        Ok(take_current_review(&registry, &mut review, stamp, clock())?.candidate)
+    }
+
+    /// Called by the trusted native owner only after the user approved the
+    /// displayed summary. No renderer input/path or source bytes are accepted.
+    /// A failed acceptance also consumes the stamp; review again to retry.
+    pub fn accept_native_cad_review(
+        &self,
+        stamp: &NativeCadReviewStamp,
+        project: &mut NativeExactProjectHandleV2,
+    ) -> Result<u64> {
+        let mut registry = self
+            .0
+            .lock()
+            .map_err(|_| NativeCadReviewError::HostUnavailable)?;
+        let mut review = self
+            .1
+            .lock()
+            .map_err(|_| NativeCadReviewError::HostUnavailable)?;
+        let pending = take_current_review(&registry, &mut review, stamp, Instant::now())?;
+        if pending.scope.document.document_id() != project.document_id() {
+            return Err(NativeCadReviewError::DestinationUnavailable);
         }
-        let pending = review
-            .pending
-            .take()
-            .ok_or(NativeCadReviewError::UnknownStamp)?;
-        if !review.valid(&registry, &pending.scope, pending.expires, clock()) {
-            return Err(NativeCadReviewError::Stale);
-        }
-        Ok(pending.candidate)
+        project
+            .file
+            .install_reviewed_cad(&mut registry, &mut project.binding, &pending.candidate)
+            .map_err(|error| match error {
+                NativeProjectError::StaleGeneration => NativeCadReviewError::Stale,
+                NativeProjectError::DocumentUnavailable => {
+                    NativeCadReviewError::DestinationUnavailable
+                }
+                _ => NativeCadReviewError::ArchiveCommitFailed,
+            })
     }
 
     pub fn cancel_native_cad_review(&self, stamp: &NativeCadReviewStamp) -> Result<()> {
@@ -481,6 +436,29 @@ impl NativeKernelSessionV2 {
         review.pending = None;
         Ok(())
     }
+}
+
+fn take_current_review(
+    registry: &KernelDocumentRegistryV2,
+    review: &mut NativeCadReviewState,
+    stamp: &NativeCadReviewStamp,
+    now: Instant,
+) -> Result<PendingReview> {
+    if !review
+        .pending
+        .as_ref()
+        .is_some_and(|pending| Arc::ptr_eq(&pending.stamp, &stamp.0))
+    {
+        return Err(NativeCadReviewError::UnknownStamp);
+    }
+    let pending = review
+        .pending
+        .take()
+        .ok_or(NativeCadReviewError::UnknownStamp)?;
+    if !review.valid(registry, &pending.scope, pending.expires, now) {
+        return Err(NativeCadReviewError::Stale);
+    }
+    Ok(pending)
 }
 
 #[cfg(test)]

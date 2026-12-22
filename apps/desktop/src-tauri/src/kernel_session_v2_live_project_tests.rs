@@ -323,3 +323,91 @@ fn app_owned_reopen_refuses_unknown_or_wrong_identity_without_mutation() {
     assert_eq!(fs::metadata(wrong_lock).unwrap().len(), 0);
     call(&host, json!({"protocolVersion":2,"op":"open","documentId":"unbound"}));
 }
+
+#[test]
+fn accepted_cad_review_publishes_only_to_the_stamp_bound_pristine_native_project() {
+    let dir = Temp::new("reviewed-install");
+    let host = NativeKernelSessionV2::default();
+    let bind = |doc: &str, name: &str, project: &str| {
+        call(
+            &host,
+            json!({"protocolVersion":2,"op":"open","documentId":doc}),
+        );
+        fs::write(dir.0.join(name), legacy_file(&host, doc, 0)).unwrap();
+        host.adopt_saved_native_exact(
+            NativeExactProjectFile::from_owned_directory(&dir.0, name).unwrap(),
+            project,
+            doc,
+            0,
+        )
+        .unwrap()
+    };
+    let mut owner = bind("review-owner", "owner.tomo", PROJECT);
+    let mut other = bind(
+        "review-other",
+        "other.tomo",
+        "00000000-0000-4000-a000-000000000002",
+    );
+    let owner_path = dir.0.join("owner.tomo");
+    let other_path = dir.0.join("other.tomo");
+    let owner_before = fs::read(&owner_path).unwrap();
+    let other_before = fs::read(&other_path).unwrap();
+    host.set_native_cad_review_document("review-owner", 0)
+        .unwrap();
+    let source =
+        include_bytes!("../../../../crates/tomo-cli/tests/fixtures/exact-legacy-wall-ifc2x3.ifc");
+    let prepare = || {
+        host.prepare_native_cad_review(
+            "review-owner",
+            0,
+            NativeCadReviewInput::Ifc(source.to_vec()),
+        )
+        .unwrap()
+    };
+    let (wrong, _) = prepare();
+    assert_eq!(
+        host.accept_native_cad_review(&wrong, &mut other),
+        Err(NativeCadReviewError::DestinationUnavailable)
+    );
+    assert_eq!(
+        host.accept_native_cad_review(&wrong, &mut owner),
+        Err(NativeCadReviewError::UnknownStamp)
+    );
+    assert_eq!(fs::read(&owner_path).unwrap(), owner_before);
+    assert_eq!(fs::read(&other_path).unwrap(), other_before);
+
+    let (stale, _) = prepare();
+    host.note_native_cad_review_selection_change("review-owner")
+        .unwrap();
+    assert_eq!(
+        host.accept_native_cad_review(&stale, &mut owner),
+        Err(NativeCadReviewError::Stale)
+    );
+    assert_eq!(fs::read(&owner_path).unwrap(), owner_before);
+
+    let (stamp, summary) = prepare();
+    assert_eq!(summary.format, NativeCadReviewFormat::Ifc2x3);
+    assert_eq!(host.accept_native_cad_review(&stamp, &mut owner), Ok(1));
+    assert_eq!(
+        host.accept_native_cad_review(&stamp, &mut owner),
+        Err(NativeCadReviewError::UnknownStamp)
+    );
+    assert_eq!(fs::read(&other_path).unwrap(), other_before);
+    let published = NativeExactProjectArchive::decode(&fs::read(&owner_path).unwrap()).unwrap();
+    assert_eq!(published.revision(), 1);
+    assert_eq!(
+        published.checkpoint(),
+        checkpoint(&host, owner.document_id(), 1)
+    );
+    assert_eq!(
+        execute(&host, owner.document_id(), 1, json!({"type":"undo"}))["revision"],
+        2
+    );
+    host.save_owned_native_exact(&mut owner, 2, &metadata().to_string())
+        .unwrap();
+    let edited = NativeExactProjectArchive::decode(&fs::read(&owner_path).unwrap()).unwrap();
+    assert_eq!(edited.revision(), 2);
+    let historical = edited.reviewed_cad_source().unwrap().unwrap();
+    assert_eq!(historical.original_checkpoint(), published.checkpoint());
+    assert_ne!(historical.original_checkpoint(), edited.checkpoint());
+}

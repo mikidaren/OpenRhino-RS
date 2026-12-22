@@ -462,3 +462,176 @@ fn exclusive_publication_refuses_destination_created_after_staging() {
         .unwrap()
         .any(|entry| entry.unwrap().file_name().to_string_lossy().ends_with(".tmp")));
 }
+
+const REVIEW_DXF: &str = include_str!("../../tomo-cad/tests/fixtures/hst4/house-plan.dxf");
+const REVIEW_IFC: &str = include_str!("../../tomo-cli/tests/fixtures/exact-legacy-wall-ifc2x3.ifc");
+
+fn blank_native_fixture(
+    metadata: &str,
+) -> (Fixture, KernelDocumentRegistryV2, NativeExactProjectBinding) {
+    let mut fixture = Fixture::create();
+    let fresh = JournaledSessionV2::new("native-review-blank")
+        .unwrap()
+        .checkpoint()
+        .unwrap();
+    fixture.old = serde_json::to_vec(&json!({
+        "app":"TOMO3D", "schemaVersion":"tomo3d.project.kernel-session/2",
+        "kernelRevision": 0, "kernelCheckpoint": fresh,
+        "projectMetadata": serde_json::from_str::<Value>(metadata).unwrap()
+    }))
+    .unwrap();
+    fs::write(fixture.root.join(FILE), &fixture.old).unwrap();
+    let store = fixture.store();
+    store.adopt_v2(PROJECT).unwrap();
+    let mut registry = KernelDocumentRegistryV2::default();
+    let binding = store.reopen(&mut registry, DOC).unwrap();
+    (fixture, registry, binding)
+}
+
+#[test]
+fn native_exact_store_cold_accepts_a_bound_historical_dxf_source() {
+    let (fixture, mut registry, mut binding) = blank_native_fixture(META);
+    let store = fixture.store();
+    let prepared = NativeReviewedCadSource::prepare_dxf(REVIEW_DXF.into()).unwrap();
+    let old_bytes = fixture.bytes();
+    let pin = registry.pin_native_document_revision(DOC, 0).unwrap();
+    let failed = store.install_reviewed_cad_with(&mut registry, &mut binding, &prepared, || {
+        Err(io::Error::other("injected atomic rename failure"))
+    });
+    assert!(matches!(failed, Err(NativeProjectError::Io(_))));
+    assert_eq!(fixture.bytes(), old_bytes);
+    assert!(registry.is_native_document_revision_current(&pin));
+    assert_eq!(binding.generation, 0);
+    assert_eq!(binding.saved_revision, 0);
+    assert_eq!(
+        store
+            .install_reviewed_cad(&mut registry, &mut binding, &prepared)
+            .unwrap(),
+        1
+    );
+    assert!(!registry.is_native_document_revision_current(&pin));
+    assert!(pin.same_incarnation(&registry.pin_native_document_revision(DOC, 1).unwrap()));
+    let session = registry.open.get(DOC).unwrap();
+    assert_eq!(session.session().entities().count(), 441);
+    assert_eq!(session.session().history_depths(), (1, 0));
+
+    let archive_bytes = fixture.bytes();
+    let archive = NativeExactProjectArchive::decode(&archive_bytes).unwrap();
+    assert_eq!(archive.revision(), 1);
+    assert_eq!(archive.checkpoint(), prepared.original_checkpoint());
+    assert!(archive.encode_v3().is_err());
+    let NativeReviewedCadSource::Dxf(historical) = archive.reviewed_cad_source().unwrap().unwrap()
+    else {
+        panic!("DXF lost its source type");
+    };
+    assert_eq!(historical.source_utf8(), REVIEW_DXF);
+    assert_eq!(historical.source_bindings().len(), 441);
+    assert_eq!(
+        historical
+            .geometry()
+            .source_records
+            .iter()
+            .filter(|r| r.reason.is_some())
+            .count(),
+        67
+    );
+    assert_eq!(historical.geometry().session_omissions.len(), 1);
+    let wire = String::from_utf8(archive_bytes).unwrap();
+    let altered = wire.replace("\"session_omissions\":[{", "\"session_omissions\":[null,{");
+    assert_ne!(altered, wire);
+    assert!(NativeExactProjectArchive::decode(altered.as_bytes()).is_err());
+    assert!(NativeExactProjectArchive::decode(
+        wire.replace(
+            "tomo3d.project.kernel-session/4",
+            "tomo3d.project.kernel-session/3"
+        )
+        .as_bytes(),
+    )
+    .is_err());
+
+    // Ordinary Undo is an atomic geometry edit, never deletes source history.
+    assert_eq!(
+        execute(&mut registry, DOC, 1, KernelCommandV2::Undo {})["revision"],
+        2
+    );
+    assert_eq!(
+        registry.open.get(DOC).unwrap().session().entities().count(),
+        0
+    );
+    store
+        .save_ordinary(&mut registry, &mut binding, 2, META)
+        .unwrap();
+    let mut cold = KernelDocumentRegistryV2::default();
+    store.reopen(&mut cold, "reviewed-dxf-cold").unwrap();
+    let after = NativeExactProjectArchive::decode(&fixture.bytes()).unwrap();
+    assert_eq!(after.revision(), 2);
+    let old = after.reviewed_cad_source().unwrap().unwrap();
+    assert_eq!(old.original_checkpoint(), prepared.original_checkpoint());
+    assert_ne!(after.checkpoint(), old.original_checkpoint());
+    assert_eq!(
+        execute(&mut cold, "reviewed-dxf-cold", 2, KernelCommandV2::Redo {})["revision"],
+        3
+    );
+    assert_eq!(
+        cold.open
+            .get("reviewed-dxf-cold")
+            .unwrap()
+            .session()
+            .entities()
+            .count(),
+        441
+    );
+}
+
+#[test]
+fn native_exact_store_preserves_ifc_source_and_rejects_nonblank_project() {
+    let prepared = NativeReviewedCadSource::prepare_ifc(REVIEW_IFC.into()).unwrap();
+    let (fixture, mut registry, mut binding) = blank_native_fixture(META);
+    let store = fixture.store();
+    assert_eq!(
+        store
+            .install_reviewed_cad(&mut registry, &mut binding, &prepared)
+            .unwrap(),
+        1
+    );
+    let published = fixture.bytes();
+    assert!(store
+        .install_reviewed_cad(&mut registry, &mut binding, &prepared)
+        .is_err());
+    assert_eq!(fixture.bytes(), published);
+    let persisted = NativeExactProjectArchive::decode(&published).unwrap();
+    let NativeReviewedCadSource::Ifc(source) = persisted.reviewed_cad_source().unwrap().unwrap()
+    else {
+        panic!("IFC lost its source type");
+    };
+    assert_eq!(source.source_spf(), REVIEW_IFC);
+    assert_eq!(
+        source.source_format(),
+        tomo_cad::ifc4::IfcSourceSchema::Ifc2x3
+    );
+    assert_eq!(source.source_products().len(), 1);
+    assert_eq!(source.checkpoint(), persisted.checkpoint());
+    let mut cold = KernelDocumentRegistryV2::default();
+    store.reopen(&mut cold, "reviewed-ifc-cold").unwrap();
+    assert_eq!(
+        cold.open
+            .get("reviewed-ifc-cold")
+            .unwrap()
+            .session()
+            .entities()
+            .count(),
+        1
+    );
+
+    let nonblank = META.replace("\"nodes\":[]", "\"nodes\":[{\"id\":\"authored\"}]");
+    let (occupied, mut occupied_registry, mut occupied_binding) = blank_native_fixture(&nonblank);
+    let original = occupied.bytes();
+    assert!(occupied
+        .store()
+        .install_reviewed_cad(&mut occupied_registry, &mut occupied_binding, &prepared,)
+        .is_err());
+    assert_eq!(occupied.bytes(), original);
+    assert!(occupied_registry
+        .pin_native_document_revision(DOC, 0)
+        .is_some());
+}

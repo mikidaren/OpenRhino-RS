@@ -21,6 +21,7 @@ pub(crate) const MAX_PROJECT_BYTES: usize = 64 * 1024 * 1024;
 const MAX_RECENT: usize = 16;
 const MAX_RECENT_BYTES: usize = 1024 * 1024;
 const NATIVE_EXACT_PROJECT_SCHEMA: &str = "tomo3d.project.kernel-session/3";
+const NATIVE_REVIEWED_PROJECT_SCHEMA: &str = "tomo3d.project.kernel-session/4";
 static SEQUENCE: AtomicU64 = AtomicU64::new(0);
 static RECENT_MUTEX: Mutex<()> = Mutex::new(());
 
@@ -723,12 +724,15 @@ fn guard_native_exact_destination(path: &Path) -> Result<()> {
                 result => break result?,
             }
         };
-        if frame(&bytes, Capture::Destination)
-            .is_ok_and(|header| header.text("schemaVersion") == Some(NATIVE_EXACT_PROJECT_SCHEMA))
-        {
+        if frame(&bytes, Capture::Destination).is_ok_and(|header| {
+            matches!(
+                header.text("schemaVersion"),
+                Some(NATIVE_EXACT_PROJECT_SCHEMA | NATIVE_REVIEWED_PROJECT_SCHEMA)
+            )
+        }) {
             return Err(StorageError::new(
                 "nativeProjectRequired",
-                "this project has a native AI ledger and cannot be replaced by legacy Save",
+                "this native project cannot be replaced by legacy Save",
             ));
         }
     }
