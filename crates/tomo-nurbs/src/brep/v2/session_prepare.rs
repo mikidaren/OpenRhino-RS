@@ -112,6 +112,12 @@ impl KernelSessionV2 {
                 depth,
                 height,
             )?),
+            BoxMm { id, origin_mm, size_mm } =>
+                self.body_insert(super::super::architectural_mm::box_mm(id, origin_mm, size_mm)?),
+            ExtrudeOrthogonalPrismMm { id, origin_mm, outline_mm, height_mm } =>
+                self.body_insert(super::super::architectural_mm::extrude_orthogonal_prism_mm(
+                    id, origin_mm, &outline_mm, height_mm, GEOMETRY_TOLERANCE,
+                )?),
             Cylinder {
                 id,
                 placement,
@@ -207,6 +213,9 @@ impl KernelSessionV2 {
                 world_displacement,
             } => self.transform_body(body, |b| {
                 transform::move_body(b, world_displacement, GEOMETRY_TOLERANCE)
+            }),
+            MoveMm { body, world_displacement_mm } => self.transform_body(body, |b| {
+                transform::move_body_mm(b, world_displacement_mm, GEOMETRY_TOLERANCE)
             }),
             Rotate {
                 body,

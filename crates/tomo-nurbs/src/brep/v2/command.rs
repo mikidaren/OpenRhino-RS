@@ -270,6 +270,20 @@ pub enum KernelCommandV2 {
         depth: f64,
         height: f64,
     },
+    /// Axis-aligned native box with explicit integer-millimetre input.
+    BoxMm {
+        id: BodyId,
+        origin_mm: [i64; 3],
+        size_mm: [i64; 3],
+    },
+    /// Closed prism from one simple cardinal local XY outline along local +Z.
+    ExtrudeOrthogonalPrismMm {
+        id: BodyId,
+        origin_mm: [i64; 3],
+        #[serde(deserialize_with = "super::architectural_mm::read_outline")]
+        outline_mm: Vec<[i64; 2]>,
+        height_mm: i64,
+    },
     Cylinder {
         id: BodyId,
         placement: RigidPlacement,
@@ -447,6 +461,11 @@ pub enum KernelCommandV2 {
     Move {
         body: BodyId,
         world_displacement: Vec3,
+    },
+    /// Certified grid-only rigid translation; keeps all body-local B-Rep records.
+    MoveMm {
+        body: BodyId,
+        world_displacement_mm: [i64; 3],
     },
     Rotate {
         body: BodyId,
@@ -787,12 +806,12 @@ impl KernelCommandV2 {
     pub fn is_mutating(&self) -> bool {
         use KernelCommandV2::*;
         match self {
-            ReplaceExact { .. } | EdgeSrf { .. } | MergeAllCoplanarFaces { .. } | DivideCurve { .. } | Point { .. } | PointBatch { .. } | Box { .. } | Cylinder { .. } | Sphere { .. } | Cone { .. } | Line { .. }
+            ReplaceExact { .. } | EdgeSrf { .. } | MergeAllCoplanarFaces { .. } | DivideCurve { .. } | Point { .. } | PointBatch { .. } | Box { .. } | BoxMm { .. } | ExtrudeOrthogonalPrismMm { .. } | Cylinder { .. } | Sphere { .. } | Cone { .. } | Line { .. }
             | Revolve { .. } | Sweep1 { .. } | Sweep2 { .. } | SectionSweep { .. } | ExtrudeProfileOptions { .. } | ExtrudeProfileToBoundary { .. }
             | Polyline { .. } | Rectangle { .. } | Circle { .. } | Arc { .. } | NurbsCurve { .. }
             | ImportBrep { .. } | ImportBrepBatch { .. } | ImportStep { .. } | Import3dmDocument { .. } | CurveEdit { .. } | DocumentEdit { .. }
             | RemoveBatch { .. } | TransformBatch { .. } | CopyBatch { .. } | ArrayBatch { .. }
-            | Remove { .. } | SetPlacement { .. } | Move { .. } | Rotate { .. }
+            | Remove { .. } | SetPlacement { .. } | Move { .. } | MoveMm { .. } | Rotate { .. }
             | Scale1d { .. } | Scale2d { .. } | Scale3d { .. } | Mirror { .. } | Orient2Pt { .. } | Orient3Pt { .. } | Scale1dReference { .. } | Scale2dReference { .. } | Mirror3Pt { .. }
             | Copy { .. } | ArrayLinear { .. } | ArrayPolar { .. } | ArrayCrv { .. } | OffsetFace { .. } | PartitionFaceRect { .. } | InsetFace { .. } | PushPull { .. } | PushPullWithMode { .. } | MoveEdge { .. }
             | Cap { .. } | Boolean { .. } | SplitSolid { .. } | CutOpening { .. } | CutPlanarWallOpening { .. } | MovePlanarWallOpening { .. } | CutPlanarWallOpeningMm { .. } | MovePlanarWallOpeningMm { .. }

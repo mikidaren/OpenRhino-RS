@@ -181,6 +181,17 @@ pub fn move_body(
     Ok(outcome(body, after))
 }
 
+pub(super) fn move_body_mm(
+    body: &BrepBodyV2,
+    displacement_mm: [i64; 3],
+    tolerance: f64,
+) -> EditResult<TransformResult> {
+    let placement = super::architectural_mm::moved_placement(body, displacement_mm, tolerance)?;
+    let mut after = body.clone();
+    after.placement = placement;
+    Ok(outcome(body, after))
+}
+
 fn axis_of(v: Vec3) -> Option<(TransformAxis, i32)> {
     let v = xyz(v);
     let index = v.iter().position(|x| *x != 0.)?;

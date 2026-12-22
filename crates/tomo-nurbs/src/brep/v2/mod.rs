@@ -19,6 +19,7 @@ pub mod primitives;
 pub mod section_sweep;
 pub mod sweep_extrude;
 pub mod extrude_options;
+mod architectural_mm;
 pub mod validate;
 
 pub mod measure;
