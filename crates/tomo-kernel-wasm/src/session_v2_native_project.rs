@@ -26,6 +26,9 @@ use tomo_nurbs::brep::v2::{
     },
 };
 
+#[path = "session_v2_native_exact_archive.rs"]
+pub mod exact_archive;
+
 const SCHEMA: &str = "tomo.native-managed-exact-project/1";
 const MAX_REQUESTS: usize = 1_024;
 static STAGE: AtomicU64 = AtomicU64::new(0);

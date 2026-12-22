@@ -191,7 +191,7 @@ impl JournaledSessionV2 {
 fn replayable(command: &KernelCommandV2) -> bool {
     command.is_mutating()
 }
-fn bounded_json(value: &impl Serialize, limit: usize) -> Option<String> {
+pub(crate) fn bounded_json(value: &impl Serialize, limit: usize) -> Option<String> {
     struct Sink(Vec<u8>, usize);
     impl io::Write for Sink {
         fn write(&mut self, data: &[u8]) -> io::Result<usize> {
