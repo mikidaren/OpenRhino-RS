@@ -1,4 +1,4 @@
-import {expect,it,vi} from "vitest";
+import {describe,expect,it,vi} from "vitest";
 import type {ChangeEvent} from "react";
 import {serializeTomo3DProjectStrict,type Tomo3DProjectFile} from "../core/projectIO";
 import {DocumentStore} from "./documentStore";
@@ -92,4 +92,54 @@ it("a successful but superseded V2 checkpoint cannot publish a browser download 
   expect(await running).toBe(false);
   expect(download).not.toHaveBeenCalled();
   expect(didDownload).not.toHaveBeenCalled();
+});
+
+describe("desktop project extension routing",()=>{
+  const ports=()=>{
+    const f=fixture(), apply=vi.fn(async()=>true), geometry=vi.fn();
+    return {...f,apply,geometry,ingress:createProjectIngress({
+      beginOpen:f.begin,beginDocumentIntent:f.begin,applyTomo3DProject:apply,log:f.log,setStatus:f.status,tomo3dmLabel:"private",
+      captureNativeRhino:()=>()=>true,importNativeRhino:vi.fn(),importStep:vi.fn(),
+      importGrasshopperFile:vi.fn(),importReferenceImage:vi.fn(),openCadFile:vi.fn(),openSkpFile:vi.fn(),handleImportedGeometry:geometry,
+    })};
+  };
+  const archive=(version:number)=>JSON.stringify({app:"TOMO3D",schemaVersion:`tomo3d.project.kernel-session/${version}`,
+    kernelRevision:1,kernelCheckpoint:"opaque-native-checkpoint",projectMetadata:JSON.parse(text)});
+  for(const route of ["open","import","drop"] as const){
+    it(`${route}: .TOMO exact V2 uses the project host, never geometry`,async()=>{
+      const f=ports(),raw=archive(2),input=file("设计.TOMO",raw);
+      if(route==="drop")await f.ingress.onImportDroppedFiles([input],1);
+      else await f.ingress[route==="open"?"onOpenProjectFile":"onImportFile"](picker(input));
+      expect(f.apply).toHaveBeenCalledOnce();
+      expect(f.apply).toHaveBeenCalledWith(expect.anything(),{kind:"legacy",project:JSON.parse(text)},input.name,false,raw);
+      expect(f.geometry).not.toHaveBeenCalled();
+    });
+  }
+  it.each([3,4])("native-only version %i never falls through to ordinary import",async version=>{
+    const f=ports(),input=file("review.tomo",archive(version));
+    await f.ingress.onImportFile(picker(input));
+    expect(f.apply).not.toHaveBeenCalled();expect(f.geometry).not.toHaveBeenCalled();
+    expect(f.log).toHaveBeenCalledWith("error",expect.stringMatching(/Open:.*archive/i));
+  });
+  it("rejects oversized .tomo without reading it into renderer memory",async()=>{
+    const f=ports(),input=file("oversize.tomo",""),read=vi.fn();
+    Object.defineProperties(input,{size:{value:64*1024*1024+1},text:{value:read}});
+    await f.ingress.onOpenProjectFile(picker(input));
+    expect(read).not.toHaveBeenCalled();expect(f.apply).not.toHaveBeenCalled();
+    expect(f.log).toHaveBeenCalledWith("error",expect.stringMatching(/64 MiB/));
+  });
+  it("reads ordinary project bytes only once across the two codec probes",async()=>{
+    const f=ports(),input=file("plan.tomo",text),read=vi.fn(async()=>text);
+    input.text=read;
+    await f.ingress.onImportFile(picker(input));
+    expect(f.apply).toHaveBeenCalledOnce();expect(read).toHaveBeenCalledOnce();
+  });
+  it("reserves .tomo and rejects mixed project drops before any document action",async()=>{
+    const f=ports(),bad=file("model.tomo","{}");
+    await f.ingress.onImportFile(picker(bad));
+    expect(f.log).toHaveBeenCalledWith("error",expect.stringMatching(/^Open:/));
+    const good=file("model.tomo",text);
+    await f.ingress.onImportDroppedFiles([good],2);
+    expect(f.apply).not.toHaveBeenCalled();
+  });
 });

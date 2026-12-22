@@ -27,7 +27,7 @@ export function routeFileExchange(ports: FileExchangePorts, input: FileExchangeI
           ? ".dxf"
           : name === "ImportPLY"
             ? ".ply"
-            : ".dxf,.ply,.obj,.stl,.gltf,.glb,.svg,.off,.3dm,.step,.stp,.iges,.json,.gh,.ghx,.jpg,.jpeg,.png,.skp";
+            : ".dxf,.ply,.obj,.stl,.gltf,.glb,.svg,.off,.3dm,.step,.stp,.iges,.tomo,.json,.gh,.ghx,.jpg,.jpeg,.png,.skp";
     }
     fileInputRef.current?.click();
     log(

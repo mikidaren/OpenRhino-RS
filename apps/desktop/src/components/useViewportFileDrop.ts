@@ -1,3 +1,4 @@
+import { isTomo3DProjectFileName } from "../core/projectFileNames";
 import { useRef, useState, type DragEvent as ReactDragEvent } from "react";
 import { isSupportedCadFilename } from "../viewport/studioEnv";
 import type { Viewport3DProps } from "./Viewport3D";
@@ -26,7 +27,7 @@ export function useViewportFileDrop(onImportDroppedFiles: Viewport3DProps["onImp
     event.preventDefault();
     cadDragCounterRef.current = 0;
     setCadDragOver(false);
-    const files = Array.from(event.dataTransfer?.files ?? []).filter(file => isSupportedCadFilename(file.name) || /\.(jpe?g|png)$/i.test(file.name));
+    const files = Array.from(event.dataTransfer?.files ?? []).filter(file => isTomo3DProjectFileName(file.name) || isSupportedCadFilename(file.name) || /\.(jpe?g|png)$/i.test(file.name));
     if (files.length === 0 || !onImportDroppedFiles) return;
     const maybe = onImportDroppedFiles(files, event.dataTransfer.files.length);
     if (maybe && typeof (maybe as Promise<void>).catch === "function") {

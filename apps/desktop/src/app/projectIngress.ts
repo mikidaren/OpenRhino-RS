@@ -1,3 +1,4 @@
+import { isTomo3DProjectFileName, probesProjectFile } from "../core/projectFileNames";
 import type { ChangeEvent } from "react";
 import type { CurveData, TriMeshData } from "../types/blueprint";
 import { readOpenFile, type OpenProjectPayload, type OpenTicket } from "./projectOpen";
@@ -39,8 +40,16 @@ export function createProjectIngress({
 
   // Return false only for plain non-project JSON in the shared importer.
   async function routeProjectFile(ticket: OpenTicket, file: File, allowCad = false) {
-    if (/\.json$/i.test(file.name) && file.size<=64*1024*1024) {
-      const body=await file.text().catch(()=>"");
+    let legacyInput:Pick<File,"name"|"text">=file;
+    if (/\.tomo$/i.test(file.name) && file.size>64*1024*1024) {
+      if(ticket.current())log("error","Open: project file exceeds 64 MiB.");
+      return true;
+    }
+    if (probesProjectFile(file.name) && file.size<=64*1024*1024) {
+      let body:string;
+      try { body=await file.text(); }
+      catch { if(ticket.current())log("error",`Open: failed to read ${file.name}.`);return true; }
+      legacyInput={name:file.name,text:async()=>body};
       if(!ticket.current())return true;
       let decode:typeof import("./kernelSessionProjectHostV2").decodeKernelSessionProjectV2;
       try {
@@ -57,7 +66,7 @@ export function createProjectIngress({
         return true;
       }
     }
-    const read = await readOpenFile(ticket, file, allowCad);
+    const read = await readOpenFile(ticket, legacyInput, allowCad);
     if (!ticket.current() || read.kind === "superseded") return true;
     if (read.kind === "error") {
       log("error", `Open: ${read.message}`);
@@ -86,7 +95,7 @@ export function createProjectIngress({
       /* Q-16B: a project file picked through the shared Import picker
          (File > Open routes here) restores the full document. Plain .json
          that is not a project (e.g. glTF) falls through to CAD import. */
-      const ticket = /\.json$/i.test(file.name) ? beginOpen() : undefined;
+      const ticket = probesProjectFile(file.name) ? beginOpen() : undefined;
       if (ticket && await routeProjectFile(ticket, file, true)) return;
       if (/\.(step|stp)$/i.test(file.name)){await importStep(file);return;}
       /* Wave C-1I: native CAD files open the layer picker dialog. */
@@ -146,7 +155,14 @@ export function createProjectIngress({
   async function onImportDroppedFiles(files: File[], originalCount?: number) {
       const dropped = files ?? [];
       if (dropped.length === 0) return; if(dropped.length===1&&/\.(step|stp)$/i.test(dropped[0].name)){await importStep(dropped[0]);return;}
-      const ticket = dropped.some(file => /\.json$/i.test(file.name)) ? beginOpen() : undefined;
+      if (dropped.some(file=>isTomo3DProjectFileName(file.name)) && (dropped.length!==1 || (originalCount??1)!==1)) {
+        log("error","Open: drop one project at a time. The current document was not changed.");
+        return;
+      }
+      if(dropped.length===1 && isTomo3DProjectFileName(dropped[0].name)){
+        await routeProjectFile(beginOpen(),dropped[0]);return;
+      }
+      const ticket = dropped.some(file => probesProjectFile(file.name)) ? beginOpen() : undefined;
       const hasGh = dropped.some(file => /\.(gh|ghx)$/i.test(file.name));
       const batchIntent = ticket ?? (hasGh ? beginDocumentIntent() : undefined);
       if (hasGh && dropped.length === 1) {
