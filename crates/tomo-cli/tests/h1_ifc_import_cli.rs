@@ -748,3 +748,118 @@ fn native_ifc_source_is_owned_and_cli_publishes_the_same_checkpoint_binding() {
     let canonical = serde_json::to_value(&owned).unwrap();
     assert_eq!(d.read("source.json"), serde_json::to_vec(&canonical).unwrap());
 }
+
+/// Two independent placement/geometry graphs; only the real spatial parent,
+/// OwnerHistory, context and the containment relationship are shared.
+fn legacy_pair() -> String {
+    let mut extra =
+        String::from("#133=IFCWALL('000000000000000000000B',#84,'Second wall',$,$,#152,#147,$);\n");
+    for src in LEGACY_WALL.lines().filter(|line| {
+        line.strip_prefix('#')
+            .and_then(|s| s.split_once('='))
+            .and_then(|(n, _)| n.parse::<u32>().ok())
+            .is_some_and(|n| (36..=52).contains(&n))
+    }) {
+        let mut row = src.replace("10.,20.,0.25", "16.,20.,0.25");
+        for n in 36..=52 {
+            row = row.replace(&format!("#{n}"), &format!("#{}", n + 100));
+        }
+        extra.push_str(&row);
+        extra.push('\n');
+    }
+    LEGACY_WALL
+        .replace("(#33),#4);", "(#133,#33),#4);")
+        .replace("#54=IFCPRESENTATION", &(extra + "#54=IFCPRESENTATION"))
+}
+
+#[test]
+fn ifc2x3_shared_storey_relation_keeps_both_products_and_one_original_guid() {
+    let d = Scratch::new();
+    let src = legacy_pair();
+    d.write("two.ifc", &src);
+    ok(d.run(&["ifc", "import", "two.ifc", "--out", "two.json"]));
+    let b: Value = serde_json::from_slice(&d.read("two.json")).unwrap();
+    assert_eq!(b["source_spf"], src);
+    assert_eq!(b["body_count"], 2);
+    let products = b["model"]["occurrences"].as_array().unwrap();
+    assert_eq!(products.len(), 2);
+    for p in products {
+        assert_eq!(p["storey_id"], "ifc2x3-row-4");
+        assert_eq!(
+            p["containment_uuid"],
+            "00000000-0000-0000-0000-00000000000a"
+        );
+    }
+    ok(d.run(&[
+        "ifc",
+        "checkpoint",
+        "two.json",
+        "--out",
+        "two-checkpoint.json",
+    ]));
+    ok(d.run(&[
+        "ifc",
+        "verify-checkpoint",
+        "two.json",
+        "--checkpoint",
+        "two-checkpoint.json",
+    ]));
+    let chk = d.read("two-checkpoint.json");
+    let cold =
+        KernelSessionV2::import_checkpoint_json("cold-pair", std::str::from_utf8(&chk).unwrap())
+            .unwrap();
+    for (guid, x) in [
+        ("0000000000000000000008", 10.),
+        ("000000000000000000000B", 16.),
+    ] {
+        let id = EntityIdV2(format!("ifc2x3:{guid}"));
+        let body = cold.body(&id).unwrap();
+        assert_eq!(body.id.0, id.0);
+        assert_eq!(body.placement.frame().origin, Vec3::new(x, 20., 4.25));
+        assert_eq!(
+            tomo_nurbs::brep::v2::measure::measure(body).unwrap().volume,
+            2.
+        );
+    }
+    for list in ["()", "(#33,#33)", "(#33,#133,#5)", "(#33,#999)", "(#33)"] {
+        d.write(
+            "invalid.ifc",
+            src.replace("(#133,#33),#4);", &format!("{list},#4);")),
+        );
+        refused(d.run(&["ifc", "import", "invalid.ifc", "--out", "invalid.json"]));
+        d.absent("invalid.json");
+    }
+    d.write("duplicate.ifc",src.replace("#54=IFCPRESENTATION",
+        "#155=IFCRELCONTAINEDINSPATIALSTRUCTURE('000000000000000000000C',#84,$,$,(#133),#4);\n#54=IFCPRESENTATION"));
+    refused(d.run(&["ifc", "import", "duplicate.ifc", "--out", "invalid.json"]));
+    d.absent("invalid.json");
+    let oversized = format!("({}),#4);", vec!["#33"; 4098].join(","));
+    d.write("oversized.ifc", src.replace("(#133,#33),#4);", &oversized));
+    let limit = d.run(&["ifc", "import", "oversized.ifc", "--out", "invalid.json"]);
+    assert!(!limit.status.success());
+    assert!(String::from_utf8_lossy(&limit.stderr).contains("resource limit"));
+    d.absent("invalid.json");
+}
+
+#[test]
+fn ifc2x3_reports_competing_property_relations_without_dropping_them() {
+    let src = LEGACY_WALL.replace(
+        "#54=IFCPRESENTATION",
+        concat!(
+            "#154=IFCPROPERTYSINGLEVALUE('Code',$,IFCLABEL('A'),$);\n",
+            "#155=IFCPROPERTYSET('000000000000000000000B',#84,'Set A',$,(#154));\n",
+            "#156=IFCRELDEFINESBYPROPERTIES('000000000000000000000C',#84,$,$,(#33),#155);\n",
+            "#157=IFCPROPERTYSINGLEVALUE('Status',$,IFCLABEL('B'),$);\n",
+            "#158=IFCPROPERTYSET('000000000000000000000D',#84,'Set B',$,(#157));\n",
+            "#159=IFCRELDEFINESBYPROPERTIES('000000000000000000000E',#84,$,$,(#33),#158);\n",
+            "#54=IFCPRESENTATION"
+        ),
+    );
+    let d = Scratch::new();
+    d.write("sets.ifc", src);
+    let out = d.run(&["ifc", "import", "sets.ifc", "--out", "sets.json"]);
+    assert!(!out.status.success());
+    assert!(String::from_utf8_lossy(&out.stderr)
+        .contains("IFC2X3 source refused: IFCRELDEFINESBYPROPERTIES #156 and #159 both bind #33"));
+    d.absent("sets.json");
+}
