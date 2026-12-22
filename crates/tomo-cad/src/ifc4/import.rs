@@ -219,39 +219,101 @@ fn common(
     }
     Ok(g)
 }
-fn relation(
-    d: &SpfDocument,
-    u: &mut BTreeSet<usize>,
-    ids: &mut BTreeSet<u128>,
-    key: &str,
-    child: usize,
-    related_first: bool,
-) -> R<(String, usize)> {
-    let mut answer = None;
-    for (&n, r) in &d.rows {
-        if r.keyword != key || r.args.len() != 6 {
-            continue;
+#[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+enum RelationKind {
+    Aggregates,
+    Contained,
+    Material,
+    Properties,
+    Voids,
+}
+
+impl RelationKind {
+    fn keyword(self) -> &'static str {
+        match self {
+            Self::Aggregates => "IFCRELAGGREGATES",
+            Self::Contained => "IFCRELCONTAINEDINSPATIALSTRUCTURE",
+            Self::Material => "IFCRELASSOCIATESMATERIAL",
+            Self::Properties => "IFCRELDEFINESBYPROPERTIES",
+            Self::Voids => "IFCRELVOIDSELEMENT",
         }
-        let (ls, other) = if related_first {
-            (&r.args[4], &r.args[5])
-        } else {
-            (&r.args[5], &r.args[4])
-        };
-        let a = list(ls)?;
-        if !a.iter().any(|x| matches!(x,V::Ref(x) if *x==child)) {
-            continue;
+    }
+
+    fn child_slot(self) -> usize {
+        match self {
+            Self::Aggregates | Self::Voids => 5,
+            Self::Contained | Self::Material | Self::Properties => 4,
         }
-        if a.len() != 1 || answer.is_some() {
-            return Err(bad());
+    }
+}
+
+struct Relations(BTreeMap<(RelationKind, usize), usize>);
+
+impl Relations {
+    fn index(d: &SpfDocument) -> R<Self> {
+        let mut by_child = BTreeMap::new();
+        let mut count = 0;
+        for (&n, r) in &d.rows {
+            if !r.keyword.starts_with("IFCREL") {
+                continue;
+            }
+            count += 1;
+            if count > MAX_OBJECTS {
+                return Err(Ifc4Error::ResourceLimit);
+            }
+            let Some(kind) = [
+                RelationKind::Aggregates,
+                RelationKind::Contained,
+                RelationKind::Material,
+                RelationKind::Properties,
+                RelationKind::Voids,
+            ]
+            .into_iter()
+            .find(|kind| kind.keyword() == r.keyword) else {
+                // Unrecognized rows remain unconsumed and fail the final profile check.
+                continue;
+            };
+            if r.args.len() != 6 {
+                return Err(bad());
+            }
+            let target = &r.args[kind.child_slot()];
+            let child = if kind == RelationKind::Voids {
+                rf(target)?
+            } else {
+                // The closed profile never admits shared or multi-child relationships.
+                let [target] = list(target)? else {
+                    return Err(bad());
+                };
+                rf(target)?
+            };
+            if by_child.insert((kind, child), n).is_some() {
+                return Err(bad());
+            }
         }
-        let a = row(d, u, n, key, 6)?;
-        let g = common(d, u, a, ids)?;
+        Ok(Self(by_child))
+    }
+
+    fn contains(&self, kind: RelationKind, child: usize) -> bool {
+        self.0.contains_key(&(kind, child))
+    }
+
+    fn consume(
+        &self,
+        d: &SpfDocument,
+        u: &mut BTreeSet<usize>,
+        ids: &mut BTreeSet<u128>,
+        kind: RelationKind,
+        child: usize,
+    ) -> R<(String, usize)> {
+        let &n = self.0.get(&(kind, child)).ok_or_else(bad)?;
+        let a = row(d, u, n, kind.keyword(), 6)?;
+        let uuid = common(d, u, a, ids)?;
         for v in &a[2..4] {
             null(v)?;
         }
-        answer = Some((g, rf(other)?));
+        let parent_slot = if kind.child_slot() == 4 { 5 } else { 4 };
+        Ok((uuid, rf(&a[parent_slot])?))
     }
-    answer.ok_or_else(bad)
 }
 // Source operands must be actual certified cardinal boxes, not a pre-cut
 // host or an arbitrary bounding-box approximation.
@@ -379,10 +441,9 @@ pub fn read_ifc_native_source(text: &str) -> R<(IfcSourceSchema, Ifc4Import)> {
     let d = parse_native_source_spf(text)?;
     let schema = d.schema;
     let imported = read_document(d).map_err(|e| match (schema, e) {
-        (
-            IfcSourceSchema::Ifc2x3,
-            Ifc4Error::Unsupported(UNSUPPORTED_SEMANTIC_RECORD),
-        ) => Ifc4Error::Ifc2x3Profile("record or relation outside the certified legacy profile"),
+        (IfcSourceSchema::Ifc2x3, Ifc4Error::Unsupported(UNSUPPORTED_SEMANTIC_RECORD)) => {
+            Ifc4Error::Ifc2x3Profile("record or relation outside the certified legacy profile")
+        }
         (IfcSourceSchema::Ifc2x3, Ifc4Error::Unsupported(s) | Ifc4Error::Invalid(s)) => {
             Ifc4Error::Ifc2x3Profile(s)
         }
@@ -393,19 +454,9 @@ pub fn read_ifc_native_source(text: &str) -> R<(IfcSourceSchema, Ifc4Import)> {
 
 fn read_document(d: SpfDocument) -> R<Ifc4Import> {
     let legacy = d.schema == IfcSourceSchema::Ifc2x3;
-    let relations = d
-        .rows
-        .values()
-        .filter(|r| r.keyword.starts_with("IFCREL"))
-        .count();
-    if relations > MAX_OBJECTS
-        || d.rows
-            .len()
-            .checked_mul(relations.max(1))
-            .is_none_or(|w| w > 8_000_000)
-    {
-        return Err(Ifc4Error::ResourceLimit);
-    }
+    // One bounded pass over relationship rows replaces per-occurrence
+    // scans without loosening the certified profile's semantic checks.
+    let relations = Relations::index(&d)?;
     let mut u = BTreeSet::new();
     let mut ids = BTreeSet::new();
     let projects: Vec<_> = d
@@ -485,7 +536,7 @@ fn read_document(d: SpfDocument) -> R<Ifc4Import> {
                 null(v)?
             }
             let (aggregation_uuid, parent) =
-                relation(&d, &mut u, &mut ids, "IFCRELAGGREGATES", n, false)?;
+                relations.consume(&d, &mut u, &mut ids, RelationKind::Aggregates, n)?;
             let frame = if kind == Ifc4SpatialKind::Site {
                 if parent != pr {
                     return Err(bad());
@@ -512,8 +563,14 @@ fn read_document(d: SpfDocument) -> R<Ifc4Import> {
         }
     }
     let mut materials = Vec::new();
+    let mut material_rows = BTreeSet::new();
+    let mut used_materials = BTreeSet::new();
     for (&n, r) in &d.rows {
         if r.keyword == "IFCMATERIAL" {
+            if material_rows.len() >= MAX_OBJECTS {
+                return Err(Ifc4Error::ResourceLimit);
+            }
+            material_rows.insert(n);
             let a = row(&d, &mut u, n, "IFCMATERIAL", if legacy { 1 } else { 3 })?;
             if !legacy {
                 null(&a[1])?;
@@ -578,14 +635,8 @@ fn read_document(d: SpfDocument) -> R<Ifc4Import> {
         } else {
             en(&a[8], "NOTDEFINED")?
         }
-        let (containment_uuid, parent) = relation(
-            &d,
-            &mut u,
-            &mut ids,
-            "IFCRELCONTAINEDINSPATIALSTRUCTURE",
-            n,
-            true,
-        )?;
+        let (containment_uuid, parent) =
+            relations.consume(&d, &mut u, &mut ids, RelationKind::Contained, n)?;
         let (rank, p) = frames.get(&parent).copied().ok_or_else(bad)?;
         if rank != 2 {
             return Err(bad());
@@ -623,15 +674,13 @@ fn read_document(d: SpfDocument) -> R<Ifc4Import> {
             &mut u,
         )?;
         geometry_kinds.push((body_id.clone(), kind));
-        let has = |key: &str| {
-            d.rows.values().any(|r|r.keyword==key&&matches!(r.args.get(4),Some(V::List(a)) if a.iter().any(|x|matches!(x,V::Ref(x) if *x==n))))
-        };
-        let material = if has("IFCRELASSOCIATESMATERIAL") {
+        let material = if relations.contains(RelationKind::Material, n) {
             let (relation_uuid, m) =
-                relation(&d, &mut u, &mut ids, "IFCRELASSOCIATESMATERIAL", n, true)?;
-            if !materials.iter().any(|x| x.id == key_id(&d, m)) {
+                relations.consume(&d, &mut u, &mut ids, RelationKind::Material, n)?;
+            if !material_rows.contains(&m) {
                 return Err(bad());
             }
+            used_materials.insert(m);
             Some(Ifc4MaterialBinding {
                 material_id: key_id(&d, m),
                 relation_uuid,
@@ -639,14 +688,14 @@ fn read_document(d: SpfDocument) -> R<Ifc4Import> {
         } else {
             None
         };
-        let quantity = if has("IFCRELDEFINESBYPROPERTIES") {
+        let quantity = if relations.contains(RelationKind::Properties, n) {
             if legacy {
                 return Err(Ifc4Error::Ifc2x3Profile(
                     "property and quantity relations are not certified",
                 ));
             }
             let (relation_uuid, q) =
-                relation(&d, &mut u, &mut ids, "IFCRELDEFINESBYPROPERTIES", n, true)?;
+                relations.consume(&d, &mut u, &mut ids, RelationKind::Properties, n)?;
             let a = row(&d, &mut u, q, "IFCELEMENTQUANTITY", 6)?;
             let set_uuid = common(&d, &mut u, a, &mut ids)?;
             exact_text(&a[2], "TOMO3D_GeometryCertificate")?;
@@ -767,23 +816,8 @@ fn read_document(d: SpfDocument) -> R<Ifc4Import> {
             en(&a[8], "NOTDEFINED")?;
             Ifc4OpeningType::NotDefined
         };
-        let mut binding = None;
-        for (&rel, r) in &d.rows {
-            if r.keyword == "IFCRELVOIDSELEMENT"
-                && r.args.len() == 6
-                && matches!(r.args[5],V::Ref(x) if x==n)
-            {
-                if binding.is_some() {
-                    return Err(bad());
-                }
-                let a = row(&d, &mut u, rel, "IFCRELVOIDSELEMENT", 6)?;
-                let rel_uuid = common(&d, &mut u, a, &mut ids)?;
-                null(&a[2])?;
-                null(&a[3])?;
-                binding = Some((rel_uuid, rf(&a[4])?));
-            }
-        }
-        let (relation_uuid, host) = binding.ok_or_else(bad)?;
+        let (relation_uuid, host) =
+            relations.consume(&d, &mut u, &mut ids, RelationKind::Voids, n)?;
         if !opened.insert(host) {
             return Err(bad());
         }
@@ -879,14 +913,7 @@ fn read_document(d: SpfDocument) -> R<Ifc4Import> {
             },
         });
     }
-    if occurrences.is_empty()
-        || u.len() != d.rows.len()
-        || materials.iter().any(|m| {
-            !occurrences
-                .iter()
-                .any(|p| p.material.as_ref().is_some_and(|b| b.material_id == m.id))
-        })
-    {
+    if occurrences.is_empty() || u.len() != d.rows.len() || used_materials != material_rows {
         return Err(bad());
     }
     Ok(Ifc4Import {

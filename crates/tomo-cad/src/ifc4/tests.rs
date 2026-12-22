@@ -624,3 +624,53 @@ fn explicit_layer_assignment_applies_to_opt_in_cardinal_doorway_only() {
         .unwrap();
     }
 }
+
+#[test]
+fn bounded_ifc4_import_indexes_large_certified_relationship_graph() {
+    let mut m = model(Plane::xy());
+    let prototype = m.occurrences.pop().unwrap();
+    let mut bodies = Vec::new();
+    for i in 0..384 {
+        let id = BodyId(format!("wall-{i}"));
+        let frame = Plane {
+            origin: Vec3::new(i as f64 * 4., 0., 0.),
+            ..Plane::xy()
+        };
+        bodies.push(
+            create_box(
+                id.clone(),
+                RigidPlacement::try_from(frame).unwrap(),
+                2.,
+                1.,
+                0.25,
+            )
+            .unwrap(),
+        );
+        let mut occurrence = prototype.clone();
+        let uuid = 100 + i as u64 * 5;
+        occurrence.body_id = id;
+        occurrence.uuid = u(uuid);
+        occurrence.containment_uuid = u(uuid + 1);
+        occurrence.material.as_mut().unwrap().relation_uuid = u(uuid + 2);
+        let quantity = occurrence.quantity.as_mut().unwrap();
+        quantity.set_uuid = u(uuid + 3);
+        quantity.relation_uuid = u(uuid + 4);
+        m.occurrences.push(occurrence);
+    }
+
+    let refs = bodies.iter().collect::<Vec<_>>();
+    let spf = write_ifc4(&m, &refs).unwrap().text;
+    let rows = spf.lines().filter(|line| line.starts_with('#')).count();
+    let relations = spf.matches("=IFCREL").count();
+    assert!(
+        rows * relations > 8_000_000,
+        "rows={rows}; relations={relations}"
+    );
+    let imported = read_ifc4(&spf).unwrap();
+    assert_eq!(imported.bodies.len(), bodies.len());
+    assert_eq!(imported.quantities.len(), bodies.len());
+    assert!(imported
+        .quantities
+        .iter()
+        .all(|q| q.native_volume_m3 == Some(0.5)));
+}
