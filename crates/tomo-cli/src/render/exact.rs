@@ -11,6 +11,8 @@ use std::f64::consts::TAU;
 #[path = "exact_occurrences.rs"]
 mod occurrences;
 pub(crate) use occurrences::render_document_assembly;
+#[path = "exact_annulus.rs"]
+mod annulus;
 use tomo_geom::Vec3;
 use tomo_nurbs::brep::v2::{
     command::EntityIdV2, tessellate::tessellate, BrepBodyV2, Curve3D, EdgeId, Face, Orientation,
@@ -101,6 +103,7 @@ struct Admission {
     points: usize,
     wire_segments: usize,
     ring_work: usize,
+    annulus: bool,
 }
 impl Admission {
     fn add(&mut self, b: Self) -> CliResult<()> {
@@ -202,9 +205,18 @@ fn admitted(b: &BrepBodyV2, tol: f64) -> CliResult<Admission> {
     // Its fixed subdivision count can be reserved before kernel allocation.
     // The kernel still verifies the actual analytic topology, trims and
     // orientation. No probing of unsupported families with uncharged work.
+    if shell.kind == ShellKind::Outer
+        && b.faces.len() == 6
+        && b.edges.len() == 12
+        && b.faces
+            .iter()
+            .any(|f| matches!(f.surface, Surface3D::ExtrudedSurface { .. }))
+    {
+        return annulus::admit_display_annulus(b, tol, shell_work);
+    }
     if shell.kind != ShellKind::Outer || b.faces.len() != 3 || b.edges.len() != 3 {
         return Err(bad(
-            "only planar linear shells and full capped cylinders are admitted",
+            "only planar linear shells, full capped cylinders and certified full axial annuli are admitted",
         ));
     }
     let cylinder = b
@@ -261,6 +273,7 @@ fn admitted(b: &BrepBodyV2, tol: f64) -> CliResult<Admission> {
         points: 12 * n,
         wire_segments: 2 * n + 1,
         ring_work: shell_work,
+        annulus: false,
     })
 }
 
@@ -309,7 +322,11 @@ fn face_normal(f: &Face) -> Option<Vec3> {
         -frame.normal
     })
 }
+#[cfg(test)]
 fn semantic_rails(b: &BrepBodyV2) -> CliResult<BTreeSet<&EdgeId>> {
+    semantic_rails_for(b, false)
+}
+fn semantic_rails_for(b: &BrepBodyV2, annulus: bool) -> CliResult<BTreeSet<&EdgeId>> {
     let loops: BTreeMap<_, _> = b.loops.iter().map(|l| (&l.id, l)).collect();
     let coedges: BTreeMap<_, _> = b.coedges.iter().map(|c| (&c.id, c)).collect();
     let mut by_edge: BTreeMap<&EdgeId, Vec<&Face>> = BTreeMap::new();
@@ -329,6 +346,13 @@ fn semantic_rails(b: &BrepBodyV2) -> CliResult<BTreeSet<&EdgeId>> {
         let crease = match sides.as_slice() {
             [_] => true,
             [a, z] if a.id == z.id => false, // periodic self-seam
+            [a, z]
+                if annulus
+                    && matches!(a.surface, Surface3D::ExtrudedSurface { .. })
+                    && matches!(z.surface, Surface3D::ExtrudedSurface { .. }) =>
+            {
+                false
+            }
             [a, z] => match (face_normal(a), face_normal(z)) {
                 (Some(a), Some(z)) => a.dot(z) < 1. - 1e-12, // genuine face-normal break, not triangulation
                 _ => true, // capped-cylinder rim (the only admitted mixed support)
@@ -450,7 +474,7 @@ fn display_rows(rows: &[DisplayBody<'_>], tol: f64, cap: usize) -> CliResult<Dis
             }
             out.triangles.push(q);
         }
-        let creases = semantic_rails(body)?;
+        let creases = semantic_rails_for(body, plan.annulus)?;
         let known_edges = body.edges.iter().map(|e| &e.id).collect::<BTreeSet<_>>();
         for (pair, id) in mesh.edges.chunks_exact(2).zip(&derived.edge_segment_ids) {
             if !known_edges.contains(id) {
@@ -1206,5 +1230,65 @@ mod tests {
                 .count();
             assert!(reds > 100 && blues < 4, "near={reds} far={blues}");
         }
+    }
+    #[test]
+    fn native_annular_display_keeps_true_hole_and_bounded_requested_tolerance() {
+        use tomo_nurbs::brep::v2::sweep_extrude::{
+            create_extrude_profile, PlanarProfile, ProfileSegment,
+        };
+        let ring = |radius| {
+            vec![ProfileSegment::Arc {
+                center: [0., 0.],
+                radius,
+                start_angle: 0.,
+                sweep_angle: TAU,
+            }]
+        };
+        let body = create_extrude_profile(
+            BodyId("annular-display".into()),
+            &PlanarProfile {
+                frame: Plane::xy(),
+                outer: ring(3.),
+                holes: vec![ring(2.75)],
+            },
+            Vec3::new(0., 0., 3.),
+            1e-8,
+        )
+        .unwrap();
+        let mut o = options(ExactView::Top);
+        o.chord_tolerance = 0.01;
+        let a = admitted(&body, o.chord_tolerance).unwrap();
+        assert!(a.annulus);
+        let d = display(&[&body], o.chord_tolerance).unwrap();
+        let views = views(o, &d).unwrap();
+        let n = pixels(o).unwrap();
+        let rgb = paint(
+            &d,
+            &views,
+            o,
+            vec![o.background.rgb(); n],
+            vec![f64::NEG_INFINITY; n],
+        )
+        .unwrap();
+        let at = |x: f64, y: f64| {
+            let p = views[0].screen(Vec3::new(x, y, 3.));
+            rgb[views[0].at(o.width, p[0] as u32, p[1] as u32)]
+        };
+        assert_eq!(at(0., 0.), o.background.rgb());
+        assert_ne!(at(2.875, 0.), o.background.rgb());
+        let png = render_exact_bodies(&[&body], o).unwrap();
+        assert_eq!(png.png, render_exact_bodies(&[&body], o).unwrap().png);
+        o.chord_tolerance = 1e-6;
+        assert!(render_exact_bodies(&[&body], o).is_err());
+        let mut bad_body = body.clone();
+        bad_body
+            .faces
+            .iter_mut()
+            .find(|f| !f.inner_loops.is_empty())
+            .unwrap()
+            .inner_loops
+            .clear();
+        o.chord_tolerance = 0.01;
+        assert!(render_exact_bodies(&[&bad_body], o).is_err());
     }
 }
