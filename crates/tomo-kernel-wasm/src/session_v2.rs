@@ -30,6 +30,9 @@ mod curve_length;
 use angle::AnglePointV2;
 #[path = "session_v2_translated_copy.rs"]
 mod translated_copy;
+#[cfg(not(target_arch = "wasm32"))]
+#[path = "session_v2_native_project.rs"]
+pub mod native_project;
 
 const PROTOCOL: u16 = 2;
 const MAX_SAFE_REVISION: u64 = (1_u64 << 53) - 1;
@@ -396,6 +399,11 @@ impl KernelDocumentRegistryV2 {
             return failure(Some(id), None, "documentNotOpen", "Document incarnation is not open");
         };
         let revision = session.session().revision();
+        #[cfg(not(target_arch = "wasm32"))]
+        if session.managed && !matches!(request, Request::Read { .. } | Request::Checkpoint { .. }) {
+            return failure(Some(id), Some(revision), "nativeProjectAuthorityRequired",
+                "Managed exact projects accept mutations only through the bound native authority");
+        }
         if let Some(n) = expected.filter(|n| *n != revision) {
             return kernel_failure(id, revision, &KernelSessionErrorV2::StaleRevision {
                 expected: n, actual: revision,
