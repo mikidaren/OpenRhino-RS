@@ -4292,8 +4292,9 @@ export default function App() {
     aiPanelGeneration.current = { session: aiDocumentSession, key: aiPanelGeneration.current.key + 1 };
   }
   const aiDocumentIsCurrent = () => documentStore.session === aiDocumentSession;
+  const aiExactProjectLocked = () => !!exactV2.active() || rustProjectLocked();
   const runAiCommand = (cmd: string) => {
-    const allowed=()=>aiDocumentIsCurrent()&&(!rustProjectLocked()||cmd==="Undo");
+    const allowed=()=>aiDocumentIsCurrent()&&(!aiExactProjectLocked()||cmd==="Undo");
     if (!allowed()) return false;
     void executeRaw(cmd, false, allowed);
     return true;
@@ -6169,7 +6170,7 @@ export default function App() {
           key={aiPanelGeneration.current.key}
           open={tomoAIOpen}
           onClose={() => setTomoAIOpen(false)}
-          onRunCommand={runAiCommand} exactProjectLocked={rustProjectLocked} prepareExactBoxV2={(metres:AiExactBoxMetresV2)=>{const revision=documentStore.revision,plane=cplaneRef.current;return (exactV2.active()||exactEligible())?prepareExactAiActionV2(metres,(raw,allowed)=>runExactPrimitiveV2("Box",raw,true,allowed),()=>documentStore.revision===revision&&cplaneRef.current===plane,aiDocumentIsCurrent):undefined;}}
+          onRunCommand={runAiCommand} exactProjectLocked={aiExactProjectLocked} prepareExactBoxV2={(metres:AiExactBoxMetresV2)=>{const revision=documentStore.revision,plane=cplaneRef.current;return (exactV2.active()||exactEligible())?prepareExactAiActionV2(metres,(raw,allowed)=>runExactPrimitiveV2("Box",raw,true,allowed),()=>documentStore.revision===revision&&cplaneRef.current===plane,aiDocumentIsCurrent):undefined;}}
           isCurrentProject={aiDocumentIsCurrent}
           language={lang}
           promptSignal={tomoAISignal?.session === aiDocumentSession ? tomoAISignal : null}

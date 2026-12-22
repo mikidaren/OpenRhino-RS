@@ -9,6 +9,7 @@ import {captureCadDrawingBatch,prepareDrawingExtrusion} from "../app/aiDrawingEv
 import {DocumentStore} from "../app/documentStore";
 import type {TriMeshData} from "../types/blueprint";
 import {beforeEach, expect, it, vi} from "vitest";
+import {generateTomoAiPlan, planTomoAiLocal, TOMO_AI_CONFIG_STORAGE_KEY} from "../ai/tomoAiEngine";
 import {TomoAIPanel} from "./TomoAIPanel";
 
 const hooks=vi.hoisted(()=>{
@@ -41,6 +42,11 @@ vi.mock("react",async original=>({
   useMemo:(compute:()=>unknown)=>compute(),useEffect:hooks.useEffect,
 }));
 
+vi.mock("../ai/tomoAiEngine", async original=>{
+  const actual=await original<typeof import("../ai/tomoAiEngine")>();
+  return {...actual,generateTomoAiPlan:vi.fn(actual.generateTomoAiPlan),planTomoAiLocal:vi.fn(actual.planTomoAiLocal)};
+});
+
 type Node={type?:unknown;props?:Record<string,unknown>};
 function all(node:unknown):Node[]{
   if(Array.isArray(node))return node.flatMap(all);
@@ -61,7 +67,7 @@ function findButton(tree:unknown,label:string):Node {
 function click(node:Node){return (node.props!.onClick as ()=>void|Promise<void>)();}
 function type(node:Node,value:string){(node.props!.onChange as (e:{target:{value:string}})=>void)({target:{value}});}
 
-beforeEach(()=>hooks.restart());
+beforeEach(()=>{hooks.restart();vi.clearAllMocks();});
 it("does not let an old V2 Run callback consume a newer preview",async()=>{
   const onRunCommand=vi.fn();
   const confirmOld=vi.fn(async()=>"published" as const),confirmNew=vi.fn(async()=>"published" as const);
@@ -456,4 +462,100 @@ it("awaits one typed v2 Box, and refuses manual script in a locked project",asyn
   click(findButton(render(),"Run"));
   expect(onRunCommand).not.toHaveBeenCalled();
   expect(text(render())).toContain("Manual AI scripts are unavailable in an exact project. Use a supported exact action.");
+});
+
+
+const exactPlannerUnavailable="Native AI planning is unavailable for this exact project. No plan was applied.";
+
+it.each(["Generate Plan","alias"] as const)("refuses exact %s before legacy or online planning",async entry=>{
+  const prompt="build a six-floor twisted tower",onRunCommand=vi.fn();
+  const request=vi.fn(async()=>{throw Error("No provider should be involved");});
+  const consent=vi.fn(()=>true);
+  vi.stubGlobal("fetch",request);
+  vi.stubGlobal("window",{confirm:consent});
+  vi.stubGlobal("localStorage",{
+    getItem:(key:string)=>key===TOMO_AI_CONFIG_STORAGE_KEY?JSON.stringify({provider:"magpie",baseUrl:"https://example.invalid"}):null,
+    setItem:vi.fn(),
+  });
+  const options={open:true,onClose:()=>{},onRunCommand,exactProjectLocked:()=>true,
+    ...(entry==="alias"?{promptSignal:{seq:1,prompt,session:{}}}:{})};
+  function render(){hooks.render();return TomoAIPanel(options);}
+  try {
+    if(entry==="alias"){render();hooks.flushEffects();}
+    else{type(findByLabel(render(),"Natural-language plan prompt"),prompt);await click(findButton(render(),entry));}
+    const view=render();
+    expect(generateTomoAiPlan).not.toHaveBeenCalled();
+    expect(planTomoAiLocal).not.toHaveBeenCalled();
+    expect(consent).not.toHaveBeenCalled();
+    expect(request).not.toHaveBeenCalled();
+    expect(panelText(view)).toContain(exactPlannerUnavailable);
+    expect(findByLabel(view,"Command script (editable)").props?.value).toBe("");
+    expect(findButton(view,"Run").props?.disabled).toBe(true);
+    expect(onRunCommand).not.toHaveBeenCalled();
+  } finally {vi.unstubAllGlobals();}
+});
+
+it.each([moveDefaultPrompt,"model from selected DXF contour"])("does not stage an ordinary preview from exact Generate: %s",async prompt=>{
+  const prepareMove=vi.fn(),prepareDrawing=vi.fn(),onRunCommand=vi.fn();
+  function render(){hooks.render();return TomoAIPanel({open:true,onClose:()=>{},onRunCommand,
+    exactProjectLocked:()=>true,prepareMove,prepareDrawing});}
+  type(findByLabel(render(),"Natural-language plan prompt"),prompt);
+  await click(findButton(render(),"Generate Plan"));
+  expect(prepareMove).not.toHaveBeenCalled();
+  expect(prepareDrawing).not.toHaveBeenCalled();
+  expect(onRunCommand).not.toHaveBeenCalled();
+  expect(panelText(render())).toContain(exactPlannerUnavailable);
+});
+
+it.each(["move","drawing"] as const)("cancels an ordinary %s confirmation if exact mode takes ownership",async kind=>{
+  let locked=false;
+  const move=moveGuardFixture656("loose",false),drawing=cadGuardFixture656(false);
+  const store=kind==="move"?move.store:drawing.store,revision=store.revision;
+  const onRunCommand=vi.fn();
+  function render(){hooks.render();return TomoAIPanel({open:true,onClose:()=>{},onRunCommand,
+    exactProjectLocked:()=>locked,prepareMove:move.prepareMove,prepareDrawing:drawing.prepareDrawing});}
+  type(findByLabel(render(),"Natural-language plan prompt"),
+    kind==="move"?moveDefaultPrompt:"model from selected DXF contour");
+  await click(findButton(render(),"Generate Plan"));
+  if(kind==="drawing"){
+    type(findByLabel(render(),"Extrusion height (unit required)"),"3 m");
+    await click(findButton(render(),"Validate and preview extrusion"));
+  }
+  const confirmation=findButton(render(),kind==="move"?"Confirm Move":"Confirm extrusion");
+  expect(confirmation).toBeDefined();
+  locked=true;
+  await click(confirmation);
+  expect(store.revision).toBe(revision);
+  expect(move.publish).not.toHaveBeenCalled();
+  expect(drawing.publish).not.toHaveBeenCalled();
+  expect(onRunCommand).not.toHaveBeenCalled();
+  expect(panelText(render())).toContain(exactPlannerUnavailable);
+});
+
+it("drops an ordinary provider result after exact mode takes ownership",async()=>{
+  let locked=false,finish!:()=>void;
+  const request=vi.fn(()=>new Promise(resolve=>{
+    finish=()=>resolve({ok:true,json:async()=>({choices:[{message:{content:"Box 99 99 99"}}]})});
+  }));
+  vi.stubGlobal("fetch",request);
+  vi.stubGlobal("window",{confirm:()=>true});
+  vi.stubGlobal("localStorage",{
+    getItem:(key:string)=>key===TOMO_AI_CONFIG_STORAGE_KEY?JSON.stringify({provider:"magpie",baseUrl:"https://example.invalid"}):null,
+    setItem:vi.fn(),
+  });
+  const onRunCommand=vi.fn();
+  function render(){hooks.render();return TomoAIPanel({open:true,onClose:()=>{},onRunCommand,exactProjectLocked:()=>locked});}
+  try {
+    type(findByLabel(render(),"Natural-language plan prompt"),"build a six-floor twisted tower");
+    click(findButton(render(),"Generate Plan"));
+    expect(request).toHaveBeenCalledOnce();
+    locked=true;
+    finish();
+    await vi.waitFor(()=>expect(panelText(render())).toContain(exactPlannerUnavailable));
+    const view=render();
+    expect(panelText(view)).toContain(exactPlannerUnavailable);
+    expect(findByLabel(view,"Command script (editable)").props?.value).toBe("");
+    expect(findButton(view,"Run").props?.disabled).toBe(true);
+    expect(onRunCommand).not.toHaveBeenCalled();
+  } finally {vi.unstubAllGlobals();}
 });

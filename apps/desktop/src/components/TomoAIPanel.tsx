@@ -947,9 +947,21 @@ export function TomoAIPanel({
     ? "精确 AI 试点暂不支持移动对象或图块，未修改工程。"
     : "Moving objects or blocks is not supported in the exact AI pilot. No change was made.");
 
+  // The only registered writable exact AI action here is the typed V2 Box.
+  // It never uses the ordinary planner or the command script interpreter.
+  const handleLockedProjectIntent = (boxPrompt?: string) => {
+    if (!exactProjectLocked?.()) return false;
+    clearPlan();
+    if (boxPrompt !== undefined && previewExplicitBox(boxPrompt)) return true;
+    setStatus(zh
+      ? "当前精确工程无法使用原生 AI 规划，未应用任何方案。"
+      : "Native AI planning is unavailable for this exact project. No plan was applied.");
+    return true;
+  };
+
   /* `TomoAI Prompt="…"` (command line / aliases AI, Tomo3DAI). */
   useEffect(() => {
-    if (!promptSignal || promptSignal.seq === lastSignalSeqRef.current) return;
+    if (!promptSignal || promptSignal.seq === lastSignalSeqRef.current || isCurrentProject?.() === false) return;
     lastSignalSeqRef.current = promptSignal.seq;
     discardExactCreation();
     planRequestGate.invalidate();
@@ -957,6 +969,8 @@ export function TomoAIPanel({
     if (promptSignal.prompt.trim() && automaticSheetPreview && isAutomaticSheetWish(promptSignal.prompt)) {
       setPrompt(promptSignal.prompt);
       void startDrawingSheetPreview();
+    } else if (promptSignal.prompt.trim() && handleLockedProjectIntent(promptSignal.prompt)) {
+      setPrompt(promptSignal.prompt);
     } else if (promptSignal.prompt.trim() &&
         (previewExplicitExtrusion(promptSignal.prompt) || previewExplicitBox(promptSignal.prompt))) {
       setPrompt(promptSignal.prompt);
@@ -986,7 +1000,7 @@ export function TomoAIPanel({
     setActiveTab("plan");
     setCollapsed(false);
     setSettingsOpen(false);
-  }, [promptSignal, zh, planRequestGate,prepareDrawing,drawingSheetReader,automaticSheetPreview,exactOnlyPilot]);
+  }, [promptSignal, zh, planRequestGate,prepareDrawing,drawingSheetReader,automaticSheetPreview,exactOnlyPilot,exactProjectLocked,isCurrentProject]);
 
   /* Panel close abandons in-flight work so a delayed result cannot
      overwrite edits made after reopening. */
@@ -1103,6 +1117,10 @@ export function TomoAIPanel({
 
   /** Click a skill card → instantly populate the preview plan + script. */
   const applySkill = (skill: TomoSkill) => {
+    if (handleLockedProjectIntent()) {
+      setActiveTab("plan");
+      return;
+    }
     invalidatePendingPlan();
     setPrompt(zh ? skill.titleZh || skill.name : skill.titleEn || skill.name);
     setScript(skill.commands,"proposal");
@@ -1124,8 +1142,10 @@ export function TomoAIPanel({
     ? `将选中图块沿 Z 轴移动 ${mm} mm`
     : `Move the selected block by ${mm} mm along Z`;
   const previewMove = (text: string) => {
-    clearPlan();
+    if (isCurrentProject?.() === false) return;
     setPrompt(text);
+    if (handleLockedProjectIntent()) return;
+    clearPlan();
     if(exactOnlyPilot) {refuseExactPilotMove();return;}
     const receipt = prepareMove?.(text);
     if (receipt) {
@@ -1141,11 +1161,12 @@ export function TomoAIPanel({
   /** BYOK plan generation with local fallback + diagnostics. */
   const generatePlan = async () => {
     if (loadingPlan || !prompt.trim() || isCurrentProject?.() === false) return;
-    if (previewExplicitExtrusion(prompt)) return;
+    if (!exactProjectLocked?.() && previewExplicitExtrusion(prompt)) return;
     if (automaticSheetPreview && isAutomaticSheetWish(prompt)) {
       await startDrawingSheetPreview();
       return;
     }
+    if (handleLockedProjectIntent(prompt)) return;
     const notice = drawingInputNotice(prompt, zh);
     if (notice) {
       clearPlan();
@@ -1167,7 +1188,7 @@ export function TomoAIPanel({
         window.confirm(zh
           ? `向 ${target} 发送本次输入、模型、通用指令和生成参数，用于生成建模命令？如已填密钥，将用于验证。不会附带工程、场景或技能。取消则使用本地引擎。`
           : `Send this prompt, model, system instructions and generation settings to ${target} for command planning? Any entered key is used for authentication. No project, scene or skills are attached. Cancel to plan locally.`));
-      if (!planRequestGate.isCurrent(requestId)) return;
+      if (!planRequestGate.isCurrent(requestId) || handleLockedProjectIntent()) return;
       setScript(plan.commands,"proposal");
       setPlanSummary(plan.summary);
       setPlanNotes(plan.tokenUsage ? [...plan.notes, tokenUsageNote(plan.tokenUsage, zh)] : plan.notes);
@@ -1183,7 +1204,7 @@ export function TomoAIPanel({
             : `Plan generated with ${usedLabel}.`,
       );
     } catch {
-      if (!planRequestGate.isCurrent(requestId)) return;
+      if (!planRequestGate.isCurrent(requestId) || handleLockedProjectIntent()) return;
       setStatus(
         zh
           ? "规划失败，可继续本地建模。"
@@ -1749,6 +1770,7 @@ export function TomoAIPanel({
                       }}
                     /></label>
                     <button type="button" style={planBtnStyle} disabled={!drawingHeight.trim()} onClick={()=>{
+                      if (isCurrentProject?.() === false || handleLockedProjectIntent()) return;
                       if(drawing.kind==="ready") drawing.cancel();
                       if(prepareDrawing) setDrawing(prepareDrawing(drawingHeight));
                     }}>{zh ? "校验并预览挤出" : "Validate and preview extrusion"}</button>
@@ -1760,6 +1782,7 @@ export function TomoAIPanel({
                         {" "}{Number(drawing.area.toPrecision(8))} m² · {Number(drawing.volume.toPrecision(8))} m³</div>
                       <div>{zh ? "底面 Z（保留原轮廓）" : "Base Z (retained from source contour)"}: {drawing.baseZ} m</div>
                       <button type="button" style={runBtnStyle} onClick={()=>{
+                        if (isCurrentProject?.() === false || handleLockedProjectIntent()) return;
                         try {
                           const ok=drawing.confirm();
                           setStatus(ok ? (zh ? "已创建一个可编辑挤出体，原轮廓保留。" : "Created one editable extrusion. Source contour retained.")
@@ -1786,6 +1809,7 @@ export function TomoAIPanel({
                     <div>{move.preview}</div>
                   </div>
                   <button type="button" style={runBtnStyle} onClick={()=>{
+                    if (isCurrentProject?.() === false || handleLockedProjectIntent()) return;
                     try {
                       const ok=move.confirm();
                       setStatus(ok ? (move.kind==="mesh"
