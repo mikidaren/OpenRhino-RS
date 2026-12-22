@@ -9,7 +9,7 @@ use std::fs::{self, File};
 use std::io::{self, Read};
 use std::path::{Path, PathBuf};
 use tomo_nurbs::brep::v2::{
-    command::{KernelCommandV2, KernelEntityV2},
+    command::{EntityIdV2, KernelCommandV2, KernelEntityV2},
     session::KernelSessionV2,
 };
 use uuid::Uuid;
@@ -239,7 +239,38 @@ fn publish(target: &Path, text: &str) -> CliResult<()> {
     })
 }
 
+fn context(args: &[String]) -> CliResult<Value> {
+    const USAGE: &str = "usage: tomo3d kernel context <checkpoint> --expect-revision N [--entity-id ID ...]";
+    let (checkpoint, flags) = args.split_first().ok_or_else(|| USAGE.to_string())?;
+    if checkpoint.starts_with("--") || flags.len() % 2 != 0 {
+        return Err(USAGE.into());
+    }
+    let mut revision = None;
+    let mut ids = Vec::new();
+    for pair in flags.chunks_exact(2) {
+        match pair[0].as_str() {
+            "--expect-revision" if revision.is_none() => {
+                revision = Some(pair[1].parse::<u64>().map_err(|_| USAGE.to_string())?);
+            }
+            "--entity-id" if ids.len() < tomo_nurbs::brep::v2::session::host_context::MAX_CONTEXT_ENTITIES => {
+                ids.push(EntityIdV2(pair[1].clone()));
+            }
+            _ => return Err(USAGE.into()),
+        }
+    }
+    let revision = revision.ok_or_else(|| USAGE.to_string())?;
+    let raw = read_bounded(Path::new(checkpoint), MAX_CHECKPOINT_BYTES, "kernel checkpoint")?;
+    let session = KernelSessionV2::import_checkpoint_json("cli-context", &raw)
+        .map_err(|e| format!("invalid kernel checkpoint: {e}"))?;
+    let report = session.query_host_context(revision, &ids)
+        .map_err(|e| format!("host context refused: {e}"))?;
+    serde_json::to_value(report).map_err(|e| e.to_string())
+}
+
 pub(crate) fn run_kernel(args: &[String]) -> CliResult<Value> {
+    if args.first().is_some_and(|arg| arg == "context") {
+        return context(&args[1..]);
+    }
     let paths = paths(args)?;
     let target = new_output(&paths.checkpoint_out)?;
     let batch = load_batch(&paths.commands)?;
